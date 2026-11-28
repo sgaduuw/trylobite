@@ -5,7 +5,7 @@ use std::string::String;
 use std::vec::Vec;
 
 use crate::check::check;
-use crate::fs::{Fs, Time};
+use crate::fs::{Fs, Inode, Time};
 use crate::key::NAME_LEN;
 use crate::layout::*;
 use crate::mem::MemStore;
@@ -76,6 +76,22 @@ fn a_damaged_node_is_noticed() {
     image[at] ^= 1;
     let mut bad = Fs::new(MemStore::from_image(&image));
     assert_eq!(bad.mount(), Err(E_IO));
+}
+
+#[test]
+fn a_walk_asks_each_directory_it_searches_and_new_files_are_the_owners() {
+    let mut fs = new(20);
+    fs.owner = (7, 8);
+    let a = fs.create(ROOT_INO, &cps("a"), T_DIR, MODE_DIR).unwrap();
+    let f = fs.create(a.ino, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    assert_eq!((a.uid, a.gid, f.uid, f.gid), (7, 8, 7, 8));
+    // Only the root may be searched: a/f is out of reach, a itself not.
+    let only_root = |d: &Inode| d.ino == ROOT_INO;
+    assert_eq!(fs.walk_path_with(ROOT_INO, &cps("a/f"), only_root).err(), Some(E_ACCES));
+    let last = fs.walk_path_with(ROOT_INO, &cps("a"), only_root).unwrap();
+    assert_eq!(last.dir, ROOT_INO);
+    // A path with no last name searches nothing.
+    assert!(fs.walk_path_with(ROOT_INO, &cps("/"), |_| false).is_ok());
 }
 
 #[test]

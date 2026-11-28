@@ -1,5 +1,6 @@
 //! chmod MODE FILE...: give each FILE the permissions MODE, in octal
-//! (755, 0644), as Unix's chmod with a numeric mode. Exit with 0, or
+//! (755, 0644, 4755 for a setuid program), as Unix's chmod with a
+//! numeric mode. Only a file's owner, or root, may. Exit with 0, or
 //! with 1 if one cannot be changed (said on standard error).
 #![no_std]
 
@@ -30,5 +31,5 @@ fn octal(s: &str) -> Option<u32> {
         return None;
     }
     let n = s.bytes().fold(0, |n, b| n * 8 + (b - b'0') as u32);
-    (n <= 0o777).then_some(n)
+    (n <= 0o7777).then_some(n)
 }

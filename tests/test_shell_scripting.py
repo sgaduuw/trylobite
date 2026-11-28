@@ -236,7 +236,7 @@ def test_scripts_from_files_and_strings(shell):
     on = bin_disk(add=SCRIPT, lib="hello_from() { echo hello from $1; }\nx=set\n")
     typed = (
         "sh add 1 2 3\necho $?\n"
-        "./add 5 5\n"
+        "chmod 755 add\n./add 5 5\n"
         "sh -c 'echo $0 got $1' me it\n"
         ". lib\nhello_from lib; echo $x\n"
         "sh nope\necho $?\n"

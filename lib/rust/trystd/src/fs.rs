@@ -389,8 +389,10 @@ impl Metadata {
 pub struct Permissions(u32);
 
 impl Permissions {
+    /// The bits of `mode` there are: rwx for owner, group and others,
+    /// and setuid, setgid and sticky (0o7777).
     pub fn from_mode(mode: u32) -> Permissions {
-        Permissions(mode & 0o777)
+        Permissions(mode & sys::MODE_MAX as u32)
     }
 
     pub fn mode(&self) -> u32 {

@@ -1,0 +1,149 @@
+"""Permissions: the file server checks each call against the mode, owner
+and group of what it touches (user/rust/fsd, docs/filesystem.md), for
+the user the calling process runs as (tests/asuser.rs makes one that is
+not root)."""
+
+import re
+
+import pytest
+
+from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+
+ASUSER = ROOT / "tests" / "asuser.rs"
+
+
+@pytest.fixture(scope="module")
+def shell():
+    return assemble_file(ROOT / "shell.s")
+
+
+def said(shell, typed: str, max_steps: int = 40_000_000) -> str:
+    result = run_image(
+        shell,
+        input=typed,
+        disk=bin_disk(programs=(ASUSER,), users=True),
+        max_steps=max_steps,
+    )
+    assert result.exit_code == 0, result.console
+    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
+    return re.sub(r"\d{4}-\d\d-\d\d \d\d:\d\d ", "", out)  # ls -l's times
+
+
+def test_reading_and_writing_follow_the_mode(shell):
+    out = said(
+        shell,
+        "echo secret > /s\nchmod 600 /s\nasuser 7 7 head /s\n"
+        "chmod 644 /s\nasuser 7 7 head /s\nasuser 7 7 touch /s\n"
+        "chmod 666 /s\nasuser 7 7 touch /s\nhead /s\n",
+    )
+    assert out == (
+        "$ echo secret > /s\n$ chmod 600 /s\n"
+        "$ asuser 7 7 head /s\nhead: /s: permission denied\nsh: exit 1\n"
+        "$ chmod 644 /s\n$ asuser 7 7 head /s\nsecret\n"
+        "$ asuser 7 7 touch /s\ntouch: /s: permission denied\nsh: exit 1\n"
+        "$ chmod 666 /s\n$ asuser 7 7 touch /s\n"
+        "$ head /s\nsecret\n$ \n"  # root reads whatever the mode
+    ), out
+
+
+def test_names_come_and_go_where_a_directory_lets_them(shell):
+    out = said(
+        shell,
+        "asuser 7 7 touch /new\nmkdir /home\nchown 7:7 /home\n"
+        "asuser 7 7 touch /home/mine\nasuser 7 7 sh -c 'mkdir /home/d'\nls -l /home\n"
+        "asuser 8 8 sh -c 'rm /home/mine'\nasuser 7 7 sh -c 'rm /home/mine'\n"
+        "asuser 7 7 mv /home/d /d\n",
+    )
+    assert out == (
+        "$ asuser 7 7 touch /new\ntouch: /new: permission denied\nsh: exit 1\n"
+        "$ mkdir /home\n$ chown 7:7 /home\n"
+        "$ asuser 7 7 touch /home/mine\n$ asuser 7 7 sh -c 'mkdir /home/d'\n"
+        "$ ls -l /home\n"
+        "drwxr-xr-x  2    7    7       2 d/\n"  # the maker's
+        "-rw-r--r--  1    7    7       0 mine\n"
+        "$ asuser 8 8 sh -c 'rm /home/mine'\nsh: /home/mine: permission denied\n"
+        "sh: exit 1\n"
+        "$ asuser 7 7 sh -c 'rm /home/mine'\n"
+        "$ asuser 7 7 mv /home/d /d\nmv: /home/d: permission denied\nsh: exit 1\n"
+        "$ \n"
+    ), out
+
+
+def test_a_directory_without_search_permission_hides_its_files(shell):
+    out = said(
+        shell,
+        "mkdir /d\necho x > /d/f\nchmod 700 /d\nasuser 7 7 head /d/f\n"
+        "asuser 7 7 ls /d\nasuser 7 7 stat /d/f\nchmod 711 /d\n"
+        "asuser 7 7 head /d/f\nasuser 7 7 ls /d\n",
+    )
+    assert out == (
+        "$ mkdir /d\n$ echo x > /d/f\n$ chmod 700 /d\n"
+        "$ asuser 7 7 head /d/f\nhead: /d/f: permission denied\nsh: exit 1\n"
+        "$ asuser 7 7 ls /d\nls: /d: permission denied\nsh: exit 1\n"
+        "$ asuser 7 7 stat /d/f\nstat: /d/f: permission denied\nsh: exit 1\n"
+        "$ chmod 711 /d\n"
+        "$ asuser 7 7 head /d/f\nx\n"  # search, without read: by name only
+        "$ asuser 7 7 ls /d\nls: /d: permission denied\nsh: exit 1\n"
+        "$ \n"
+    ), out
+
+
+def test_only_the_owner_changes_the_mode_and_only_root_gives_a_file_away(shell):
+    out = said(
+        shell,
+        "mkdir /home\nchown 7 /home\nasuser 7 7 touch /home/f\n"
+        "asuser 8 8 chmod 600 /home/f\nasuser 7 7 chmod 4755 /home/f\n"
+        "asuser 7 7 chown 7:7 /home/f\nasuser 7 7 chown 8 /home/f\n"
+        "asuser 7 7 chown :0 /home/f\nchown 9:9 /home/f\nls -l /home\n",
+    )
+    assert out == (
+        "$ mkdir /home\n$ chown 7 /home\n$ asuser 7 7 touch /home/f\n"
+        "$ asuser 8 8 chmod 600 /home/f\nchmod: /home/f: not allowed\nsh: exit 1\n"
+        "$ asuser 7 7 chmod 4755 /home/f\n"
+        "$ asuser 7 7 chown 7:7 /home/f\n"  # to its own group: and setuid goes
+        "$ asuser 7 7 chown 8 /home/f\nchown: /home/f: not allowed\nsh: exit 1\n"
+        "$ asuser 7 7 chown :0 /home/f\nchown: /home/f: not allowed\nsh: exit 1\n"
+        "$ chown 9:9 /home/f\n$ ls -l /home\n"
+        "-rwxr-xr-x  1    9    9       0 f\n$ \n"  # the owner's chown took setuid away
+    ), out
+
+
+def test_a_program_runs_only_with_an_x_and_a_setuid_one_as_its_owner(shell):
+    out = said(
+        shell,
+        "cp /bin/id /myid\nchmod 644 /myid\n/myid\nchmod 755 /myid\n"
+        "asuser 7 7 /myid\nchmod 4755 /myid\nasuser 7 7 /myid\nls -l /myid\n"
+        "chown 7 /myid\nasuser 8 8 /myid\n",
+    )
+    assert out.startswith(
+        "$ cp /bin/id /myid\n$ chmod 644 /myid\n"
+        "$ /myid\nsh: /myid: permission denied\n"
+        "$ chmod 755 /myid\n"
+        "$ asuser 7 7 /myid\nuid=7 gid=7 groups=7\n"
+        "$ chmod 4755 /myid\n"
+        "$ asuser 7 7 /myid\nuid=7 gid=7 euid=0(root) groups=7\n"
+        "$ ls -l /myid\n-rwsr-xr-x  1    0    0"
+    ), out
+    assert out.endswith(
+        "$ chown 7 /myid\n$ asuser 8 8 /myid\nuid=8 gid=8 euid=7 groups=8\n$ \n"
+    ), out
+
+
+def test_a_copy_keeps_the_permissions_so_a_program_stays_one(shell):
+    out = said(shell, "cp /bin/echo /e\n/e hi\nls -l /e\n")
+    assert "$ /e hi\nhi\n$ ls -l /e\n-rwxr-xr-x " in out, out
+
+
+def test_in_a_sticky_directory_only_the_owner_removes_a_file(shell):
+    out = said(
+        shell,
+        "mkdir /tmp\nchmod 1777 /tmp\nasuser 7 7 touch /tmp/a\n"
+        "asuser 8 8 sh -c 'rm /tmp/a'\nasuser 8 8 mv /tmp/a /tmp/b\n"
+        "ls -l /\nasuser 7 7 sh -c 'rm /tmp/a'\n",
+    )
+    assert (
+        "$ asuser 8 8 sh -c 'rm /tmp/a'\nsh: /tmp/a: not allowed\nsh: exit 1\n" in out
+    )
+    assert "$ asuser 8 8 mv /tmp/a /tmp/b\nmv: /tmp/a: not allowed\nsh: exit 1\n" in out
+    assert "drwxrwxrwt " in out, out
+    assert out.endswith("$ asuser 7 7 sh -c 'rm /tmp/a'\n$ \n"), out

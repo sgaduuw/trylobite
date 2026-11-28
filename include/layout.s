@@ -1350,7 +1350,17 @@
         .equ  NO_INO, 0
         .equ  MODE_FILE, 420              # a new file's permissions: 0o644
         .equ  MODE_DIR, 493               # ... and a directory's: 0o755
+        .equ  MODE_PROGRAM, 493           # ... and a program file's, as tools/fs.py
+                                          # puts one: 0o755, anyone may run it
         .equ  MODE_MAX, 4095              # permission bits there are: 0o7777
+        .equ  MODE_SETUID, 2048           # 0o4000: a program runs as its owner
+        .equ  MODE_SETGID, 1024           # 0o2000: kept, but means nothing yet
+        .equ  MODE_STICKY, 512            # 0o1000: in a directory, only a file's
+                                          # owner (or the directory's, or root)
+                                          # may remove or rename it
+        .equ  MAY_READ,   4               # the permission bits of one class
+        .equ  MAY_WRITE,  2               # (owner 0o700, group 0o070, others
+        .equ  MAY_EXEC,   1               # 0o007), each class's lowest digit
 
 # A program file: EXEC_MAGIC, the image's size, then the program's image,
 # as assembled to run from V_USER (its first word there, so its first
