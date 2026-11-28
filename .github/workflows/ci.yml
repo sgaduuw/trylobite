@@ -24,8 +24,16 @@ jobs:
         run: uv run ruff check tests tools
       - name: Format
         run: uv run ruff format --check tests tools
+      - name: Programs built before
+        # tests/kernel.py keeps each program of bin/ it builds, under a
+        # digest of everything it is built from, so a stale one is never used.
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/trylobite
+          key: programs-${{ hashFiles('bin/**', 'lib/**', 'include/**', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
+          restore-keys: programs-
       - name: Test
-        run: uv run pytest
+        run: uv run pytest -n auto
       - name: Keep damaged disks
         # tests/conftest.py keeps each disk a test found damaged, with how
         # to replay the run that wrote it.
