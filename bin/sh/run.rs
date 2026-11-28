@@ -374,10 +374,11 @@ impl Shell {
                     | sys::E_NOPROC
                     | sys::E_NAMETOOLONG => out.b(b"sh: no such program: ").b(&name),
                     sys::E_2BIG => out.b(b"sh: the environment is too large for ").b(&name),
+                    sys::E_ACCES => out.b(b"sh: ").b(&name).b(b": permission denied"),
                     code => out.b(b"sh: cannot start it: ").n(code),
                 };
                 out.nl();
-                Err(Stop(if e.raw_os_error() == Some(sys::E_NOEXEC) { NOT_STARTED } else { NOT_FOUND }))
+                Err(Stop(if matches!(e.raw_os_error(), Some(sys::E_NOEXEC | sys::E_ACCES)) { NOT_STARTED } else { NOT_FOUND }))
             }
         }
     }

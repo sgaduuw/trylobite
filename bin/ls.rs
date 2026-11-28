@@ -104,11 +104,18 @@ fn entry(name: &str, m: &Metadata, opts: &Opts) {
         return;
     }
     line.byte(if m.is_dir() { b'd' } else { b'-' });
-    for shift in [6, 3, 0] {
+    // setuid, setgid and sticky show in the x of owner, group and
+    // others: s or t over an x, S or T where there is none.
+    for (shift, special, mark) in [(6, 0o4000, b's'), (3, 0o2000, b's'), (0, 0o1000, b't')] {
         let bits = m.mode() >> shift;
-        for (bit, c) in [(4, b'r'), (2, b'w'), (1, b'x')] {
-            line.byte(if bits & bit != 0 { c } else { b'-' });
-        }
+        line.byte(if bits & 4 != 0 { b'r' } else { b'-' });
+        line.byte(if bits & 2 != 0 { b'w' } else { b'-' });
+        line.byte(match (bits & 1 != 0, m.mode() & special != 0) {
+            (true, true) => mark,
+            (false, true) => mark - 32, // S or T
+            (true, false) => b'x',
+            (false, false) => b'-',
+        });
     }
     line.num_right(m.nlink() as i64, 3).str(" ");
     line.num_right(m.uid() as i64, 4).str(" ");

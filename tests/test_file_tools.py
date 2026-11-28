@@ -49,7 +49,7 @@ def test_head_says_the_first_lines_of_files_or_its_input(shell):
     )
     assert said(shell, "ls bin | head -n 2\nhead -n 1 < notes\n", on) == (
         "$ ls bin | head -n 2\n"
-        f"{_size('chmod')} chmod\n{_size('cp')} cp\n"
+        f"{_size('chmod')} chmod\n{_size('chown')} chown\n"
         "$ head -n 1 < notes\none apple\n$ \n"
     )
 
