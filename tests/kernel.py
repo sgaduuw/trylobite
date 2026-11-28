@@ -480,10 +480,20 @@ def built(source: Path) -> list[int]:
 
 
 def bin_sources() -> list[Path]:
-    """The programs of bin/, assembly, Trice (.tc) and Rust (.rs) alike,
-    in name order, as ls lists them."""
-    bin_ = ROOT / "bin"
-    return sorted([*bin_.glob("*.s"), *bin_.glob("*.tc"), *bin_.glob("*.rs")])
+    """The programs of bin/ and of sbin/ (the system's), assembly, Trice
+    (.tc) and Rust (.rs) alike, each directory's in name order, as ls
+    lists them."""
+    found = []
+    for name in ("bin", "sbin"):
+        d = ROOT / name
+        found += sorted([*d.glob("*.s"), *d.glob("*.tc"), *d.glob("*.rs")])
+    return found
+
+
+def disk_path(source: Path) -> str:
+    """Where a program's source goes on the disk: bin/NAME, or sbin/NAME
+    for one of sbin/'s."""
+    return f"{'sbin' if source.parent.name == 'sbin' else 'bin'}/{source.stem}"
 
 
 def shell_filesystem(blocks: int):
@@ -493,7 +503,7 @@ def shell_filesystem(blocks: int):
     from tools.fs import Filesystem
 
     if not _SH:
-        _SH.append(_BIN.get("sh") or built(ROOT / "bin" / "sh.rs"))
+        _SH.append(_BIN.get("bin/sh") or built(ROOT / "bin" / "sh.rs"))
     made = Filesystem.new(blocks)
     free = len(made.free_blocks())
     made.mkdir("bin")
@@ -508,8 +518,9 @@ def bin_disk(
     users: bool = False,
     **texts: str,
 ) -> tuple[Path, int]:
-    """A new disk holding a filesystem with every program of bin/ in /bin,
-    as the shell expects, and these text files in /: (path, blocks). Each
+    """A new disk holding a filesystem with every program of bin/ in /bin
+    and of sbin/ in /sbin, as the shell expects, and these text files in
+    /: (path, blocks). Each
     source in programs is built and goes in /bin too. etc_init, if given,
     is /etc/init, what init starts (user/init.s); without it init starts
     every server. users puts the repository's etc/passwd and etc/group
@@ -518,11 +529,12 @@ def bin_disk(
 
     if not _BIN:
         for source in bin_sources():
-            _BIN[source.stem] = built(source)
+            _BIN[disk_path(source)] = built(source)
     made = Filesystem.new(blocks)
     made.mkdir("bin")
-    for name, trytes in _BIN.items():
-        made.write_trytes(f"bin/{name}", trytes)
+    made.mkdir("sbin")
+    for path, trytes in _BIN.items():
+        made.write_trytes(path, trytes)
     for source in programs:
         made.write_trytes(f"bin/{source.stem}", built(source))
     for name, text in texts.items():

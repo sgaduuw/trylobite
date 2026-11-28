@@ -545,7 +545,7 @@
                                           # E_PERM (not a child of init: only the
                                           # servers and /etc/init's programs may).
                                           # The machine's clock stays as it is;
-                                          # the kernel keeps the offset (bin/ntpd)
+                                          # the kernel keeps the offset (sbin/ntpd)
         .equ  SYS_MONOTONIC, 53           # monotonic(): the machine's monotonic
                                           # clock, for intervals: a0 = whole
                                           # seconds since the machine started,
@@ -1246,8 +1246,8 @@
         .equ  NO_PARENT, -1               # PCB_PARENT of init and of orphans:
                                           # process numbers are never negative
 
-# Time (docs/kernel.md, The time of day): bin/ntpd registers as "ntp"
-# with protocol NTP_PROTOCOL once it runs, and bin/ntpctl asks it.
+# Time (docs/kernel.md, The time of day): sbin/ntpd registers as "ntp"
+# with protocol NTP_PROTOCOL once it runs, and sbin/ntpctl asks it.
         .equ  NTP_PROTOCOL, 1
         .equ  NTP_STATUS, 0               # status(buffer, size): ntpd's state as
                                           # text, lines of words (docs/kernel.md),

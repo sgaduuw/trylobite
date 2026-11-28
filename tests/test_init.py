@@ -30,7 +30,7 @@ def test_init_starts_the_servers_before_the_shell_and_ends_after_it():
     )
     assert result.exit_code == 0, result.console
     # Every server is up by the shell's first prompt, so ls works at once.
-    assert "$ ls\nbin/\n$ exit\n" in result.console
+    assert "$ ls\nbin/\nsbin/\n$ exit\n" in result.console
     lines = result.console.splitlines()
     assert lines[-3:-1] == [
         "trylobite: process 7 exited with code 0",  # the shell,
@@ -366,7 +366,7 @@ def test_a_long_etc_init_is_read_to_its_end():
 def test_the_repository_etc_init_is_read_whole():
     # Its last line, named here, lies past what one read takes.
     etc = (ROOT / "etc" / "init").read_text()
-    result = boot(etc.replace("# /bin/httpd", "/bin/spin"))
+    result = boot(etc.replace("# /sbin/httpd", "/bin/spin"))
     assert trouble(result.console) == []
     assert "init: started /bin/spin, process " in result.console
 
