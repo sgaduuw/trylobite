@@ -116,11 +116,15 @@ def test_programs_come_from_the_disk(shell):
 
 
 def test_a_text_file_is_not_a_program(shell):
-    result = session(shell, "/notes\nhello\n", bin_disk(notes="li a0, 4\n", empty=""))
+    # Without an x it may not even be tried, as on Unix; with one, it is
+    # not a program.
+    on = bin_disk(notes="li a0, 4\n", empty="")
+    result = session(shell, "/notes\nchmod 755 /notes\n/notes\nhello\n", on)
+    assert "$ /notes\nsh: /notes: permission denied\n" in result.console
     assert "$ /notes\nsh: not a program: /notes\n$ hello\nhello from" in result.console
-    result = session(shell, "/empty\n/bin\n", bin_disk(empty=""))
+    result = session(shell, "chmod 755 /empty\n/empty\n/bin\n", bin_disk(empty=""))
     assert "sh: not a program: /empty\n" in result.console
-    assert "sh: not a program: /bin\n" in result.console  # nor is a directory
+    assert "sh: /bin: permission denied\n" in result.console  # nor is a directory
 
 
 def test_a_word_without_a_slash_is_looked_for_in_bin(shell):

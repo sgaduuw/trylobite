@@ -119,7 +119,8 @@ fn parent(fs: &mut Disk, path: &str) -> tryfs::Result<(i64, Vec<i32>)> {
     Ok((last.dir, p[last.start..last.end].to_vec()))
 }
 
-/// Make `path` a file holding `trytes`, made if missing.
+/// Make `path` a file holding `trytes`, made if missing: with MODE_FILE,
+/// or MODE_PROGRAM (0o755) for a program file.
 fn put(fs: &mut Disk, path: &str, trytes: &[i64]) -> tryfs::Result<()> {
     let (dir, name) = parent(fs, path)?;
     let node = fs.iget(dir)?;
@@ -131,7 +132,10 @@ fn put(fs: &mut Disk, path: &str, trytes: &[i64]) -> tryfs::Result<()> {
             fs.truncate(ino)?;
             ino
         }
-        None => fs.create(dir, &name, T_FILE, MODE_FILE)?.ino,
+        None => {
+            let program = trytes.len() >= 3 && tryfs::mem::join([trytes[0], trytes[1], trytes[2]]) == EXEC_MAGIC;
+            fs.create(dir, &name, T_FILE, if program { MODE_PROGRAM } else { MODE_FILE })?.ino
+        }
     };
     for (k, chunk) in trytes.chunks(PAGE as usize).enumerate() {
         let (b, _) = fs.bmap_alloc(ino, k as i64)?;

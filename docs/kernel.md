@@ -1255,7 +1255,8 @@ split at blanks into several arguments, and an empty one gives none.
 
 **Status.** Every command leaves a status in `$?`: a program's exit
 code, 128 and the signal for one a signal ended, 255 for a fault, 127
-for a program not found and 126 for a file that is not a program, a
+for a program not found and 126 for a file that is not a program or
+may not be run, a
 built-in's own (0 done, 1 not, having said why), and 1 for a line the
 shell could not run (a file it could not open to redirect). A
 pipeline's status is its last command's. `exit` with no

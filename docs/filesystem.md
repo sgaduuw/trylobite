@@ -116,8 +116,8 @@ written from the start usually has one extent.
 |------|------|----------|
 | 0 | `IN_TYPE` | `T_FILE` (1) or `T_DIR` (2) |
 | 1 | `IN_MODE` | its permissions, Unix's bits up to 0o7777 (`MODE_MAX`): a new file's are 0o644 (`MODE_FILE`), a directory's 0o755 (`MODE_DIR`) |
-| 2 | `IN_UID` | its owner: 0 until there are users |
-| 3 | `IN_GID` | its group: 0 too |
+| 2 | `IN_UID` | its owner: the effective user id of the process whose call made it (root, 0, for the host tool) |
+| 3 | `IN_GID` | its group: that process's effective group id |
 | 4 | `IN_LINKS` | a file's names; a directory's 2 (its name and its `.`) and one for each subdirectory's `..` |
 | 5 | `IN_SIZE` | a file's size in trytes; a directory's entries, `.` and `..` counted |
 | 6 | `IN_ATIME` | when it was last read |
@@ -273,9 +273,34 @@ file's last block) and `E_BUSY`.
 | `FS_CHMOD` (16) | `chmod(path, mode)` | sets its permissions; a mode outside 0 to 0o7777 is `E_INVAL` |
 | `FS_CHOWN` (17) | `chown(path, uid, gid)` | sets its owner and group, `KEEP_ID` (−1) leaving one as it is; any other negative is `E_INVAL` |
 
-There are no users yet, so the server checks no permissions: anyone may
-read, write, `chmod` or `chown` anything. The fields are there so that
-tools can show and keep them, and a later kernel can enforce them.
+### Permissions
+
+The server checks each call against the mode, owner and group of what
+it touches, for the user its caller's process runs as: it asks the
+kernel (`getcred`, docs/kernel.md, Users) for the effective user and
+group ids and the supplementary groups at the start of every file call.
+As on Unix, the owner's three bits count for a caller that owns the
+file, the group's for one in its group, the others' for anyone else
+(`MAY_READ` 4, `MAY_WRITE` 2, `MAY_EXEC` 1), and root (user 0) may do
+anything but run a file that no class may run. A refusal is `E_ACCES`
+(−30), or `E_PERM` (−21) for what only an owner or root may do.
+
+| What | Needs |
+|------|-------|
+| any path | search (x) on each directory a name is looked up in, the last included: `E_ACCES` there, for a name that exists or not |
+| `open` | read (r) for reading, write (w) for writing, both for both; a directory read; a file `open` with `O_CREAT` makes is the caller's whatever its mode |
+| making a name (`open` with `O_CREAT`, `mkdir`), removing one (`unlink`, `rmdir`) or `rename` | write on the directory, both directories for `rename`, and write on a directory that `rename` moves to another parent, whose `..` changes. In a sticky directory (`MODE_STICKY`, 0o1000, as `/tmp` is on Unix) only the file's owner, the directory's or root may remove or rename a name: `E_PERM` |
+| `spawnf` | x on the file; a directory is `E_ACCES`. With `MODE_SETUID` (0o4000) the program runs as the file's owner, effective and saved (`spawnw`'s run-as); `MODE_SETGID` is kept but means nothing yet |
+| `chdir` | x on the directory |
+| `chmod` | the owner or root: `E_PERM` |
+| `chown` | root gives anything to anyone; the owner may only give it one of its own groups, and that takes away setuid and setgid. Else `E_PERM` |
+| `utimes` | the owner or root for any times; anyone who may write it for both now (`UTIME_NOW`, as `touch` asks) |
+| `stat`, `getcwd`, `statfs` | nothing more |
+
+A descriptor is checked once, when `open` gives it: reading and writing
+through it, by its process or a child that inherited it, ask nothing
+more, as on Unix. The host tool checks nothing, and makes what it puts
+root's, a program file 0o755 (`MODE_PROGRAM`) and anything else 0o644.
 
 Numbers 1 to 4 and 7 were `close`, `read`, `lseek`, `readdir` and
 `write` before `FS_PROTOCOL` 2; they are descriptor calls on what
@@ -385,13 +410,17 @@ kernel image (only `pingpong`) is a program file, which `spawnf`
 name in the first of `$PATH`'s directories (`/bin:/sbin`) that has
 one, as a Unix shell searches, with the line's
 words (redirections left out) as its arguments. Nothing there, or
-no filesystem, is `sh: no such program: NAME`; a text file or a
-directory is `sh: not a program: NAME`. The programs in `bin/` are
+no filesystem, is `sh: no such program: NAME`; a file no one may run
+(no x bit), or a directory, is `sh: NAME: permission denied`, and a
+text file with an x is `sh: not a program: NAME`. The programs in `bin/` are
 meant for `/bin`: besides `hello`, `fail` and `spin`, which tests run,
 they are `echo`, `upper`, `wc`, `head`, `grep`, `sort`, `diff` and
 `less` for text, and `cp`, `mv`, `touch`, `find` and `tar` for files,
-and `ls`, `stat` (every field of an inode, its times to the nanosecond)
-and `chmod MODE PATH...` (an octal mode) for what the inodes hold;
+and `ls`, `stat` (every field of an inode, its times to the nanosecond),
+`chmod MODE PATH...` (an octal mode, setuid's 4000 included) and
+`chown OWNER[:GROUP] PATH...` (names from /etc/passwd and /etc/group,
+or numbers) for what the inodes hold; `cp` gives a new copy its
+original's permissions, so a copied program can still be run;
 `touch` sets an existing file's times to now
 (docs/kernel.md, The shell). The system's programs are in `sbin/`, for
 `/sbin`: the daemons `/etc/init` starts and `fsck`, `ifconfig` and
@@ -510,7 +539,10 @@ directory with anything in it.
 
 ## Later
 
-- Users, and permission checks on the fields every inode already has.
+- A umask, and a mode for `open` and `mkdir` to make with: everything
+  is made 0o644 or 0o755 now.
+- setgid: a directory's group for what is made in it, and a program
+  running in its file's group.
 - A repair mode for `fsck`: link counts, directory sizes, the
   superblock's counts, entries naming nothing, and unreachable inodes
   into a `lost+found`. It has to go through the file server, which
