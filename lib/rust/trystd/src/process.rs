@@ -182,7 +182,12 @@ impl Command {
                     break;
                 }
             }
-            if let Err(e) = dup2(theirs.raw(), fd as i32) {
+            if theirs.raw() == fd as i32 {
+                // Already in place (an accepted connection that came as
+                // descriptor 0): dropping it would close what the child
+                // is to get.
+                core::mem::forget(theirs);
+            } else if let Err(e) = dup2(theirs.raw(), fd as i32) {
                 result = Err(e);
                 break;
             }

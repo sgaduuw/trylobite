@@ -8,7 +8,7 @@ use crate::layout::*;
 use crate::mem::{page_left, user_at};
 use crate::proc::Proc;
 use crate::kdata::{read, write};
-use crate::word::{Word, addr, load_at, load_small_at};
+use crate::word::{Word, addr, entropy, load_at, load_small_at};
 use crate::{desc, devices, info, ipc, jobs, mm, names, procinfo, signal, thread, wait};
 
 /// The caller goes on (resume).
@@ -46,7 +46,7 @@ pub extern "C" fn rk_syscall(p: *mut u8) -> i32 {
 
 /// Each call's routine, by its number (SYS_ in include/layout.s): one
 /// indirect call, where a chain of tests took 40 for the last.
-static CALLS: [fn(Proc) -> i32; SYS_KILLPG as usize + 1] = [
+static CALLS: [fn(Proc) -> i32; SYS_RANDOM as usize + 1] = [
     sys_putc,           // 0
     sys_send,           // 1
     sys_recv,           // 2
@@ -106,6 +106,11 @@ static CALLS: [fn(Proc) -> i32; SYS_KILLPG as usize + 1] = [
     jobs::sys_setpgrp,  // 56
     jobs::sys_getpgrp,  // 57
     jobs::sys_killpg,   // 58
+    nocall,             // 59
+    nocall,             // 60
+    nocall,             // 61
+    nocall,             // 62
+    sys_random,         // 63
 ];
 
 const _: () = assert!(
@@ -127,6 +132,7 @@ const _: () = assert!(
         && SYS_SETPGRP == 56
         && SYS_GETPGRP == 57
         && SYS_KILLPG == 58
+        && SYS_RANDOM == 63
 );
 
 /// A number that names no call.
@@ -369,6 +375,24 @@ fn sys_clock(p: Proc) -> i32 {
     p.set(PCB_A1, micros);
     done(p, seconds)
 }
+
+/// random(): 32 random bits in a0, 0 to 2^32 - 1, from the machine's
+/// entropy source, for keys (trystd::random). The source's words are
+/// all equally likely, so of those that come to below 2^42 counted from
+/// the smallest (four in seven), the low 32 bits are too; the others are
+/// passed over. It cannot fail.
+fn sys_random(p: Proc) -> i32 {
+    const HALF: Word = (WORDS - 1) / 2;
+    loop {
+        let u = entropy() + HALF;
+        if u < 1 << 42 {
+            return done(p, u & 0xffff_ffff);
+        }
+    }
+}
+
+/// 3^27, the number of words.
+const WORDS: Word = 7_625_597_484_987;
 
 /// A second in microseconds.
 const MICROS: Word = 1_000_000;

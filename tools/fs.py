@@ -541,6 +541,16 @@ def libraries(source: Path) -> list[Path]:
 ROOT = Path(__file__).resolve().parent.parent
 RUST_TARGET = "riscv32imac-unknown-none-elf"
 TRYSTD = ROOT / "lib" / "rust" / "trystd"  # the system library, a crate
+# Libraries a program may use besides trystd, each added to its project
+# only when its source names it (`tryssh::`), so a tool that does not
+# pays nothing to build them. Their crates.io dependencies, all
+# trycrypto's, are locked in CRATES_LOCK, which every program project
+# that uses one starts from.
+LIBRARIES = {
+    "trycrypto": ROOT / "lib" / "rust" / "trycrypto",
+    "tryssh": ROOT / "lib" / "rust" / "tryssh",
+}
+CRATES_LOCK = ROOT / "lib" / "rust" / "trycrypto" / "Cargo.lock"
 _CARGO_TOML = """\
 [package]
 name = "{name}"
@@ -553,11 +563,20 @@ crate-type = ["staticlib"]
 
 [dependencies]
 trystd = {{ path = "{trystd}" }}
-
+{libraries}
 [profile.release]
 opt-level = "s"
 panic = "abort"
 codegen-units = 1
+{profiles}"""
+
+
+# The curve arithmetic built for size: at "s", LLVM unrolls the 32-bit
+# limb products of curve25519-dalek's scalar multiplication into 24,000
+# trytes.
+_CRYPTO_PROFILES = """
+[profile.release.package."*"]
+opt-level = "z"
 """
 
 
@@ -578,9 +597,25 @@ def rust_ir(source: Path) -> list[Path]:
     name = re.sub(r"\W", "_", source.stem).lower()
     project = work / name
     project.mkdir(parents=True, exist_ok=True)
+    used = libraries_used(source)
     (project / "Cargo.toml").write_text(
-        _CARGO_TOML.format(name=name, source=source.resolve(), trystd=TRYSTD)
+        _CARGO_TOML.format(
+            name=name,
+            source=source.resolve(),
+            trystd=TRYSTD,
+            libraries="".join(f'{n} = {{ path = "{LIBRARIES[n]}" }}\n' for n in used),
+            profiles=_CRYPTO_PROFILES if used else "",
+        )
     )
+    # The locked versions: cargo keeps every entry of the lock that the
+    # project needs and only adds the project itself, so a program is
+    # built from exactly the crates the repository names, checksums and
+    # all.
+    lock = project / "Cargo.lock"
+    if used:
+        lock.write_bytes(CRATES_LOCK.read_bytes())
+    else:
+        lock.unlink(missing_ok=True)
     # The pinned toolchain: rustup reads the copy here (tools/toolchain.py).
     (project / "rust-toolchain.toml").write_text(toolchain.TOOLCHAIN_FILE.read_text())
     env, target = toolchain.cargo_env(project, work / "target")
@@ -591,7 +626,7 @@ def rust_ir(source: Path) -> list[Path]:
     # Cleaned first, so its IR is written afresh: a build cargo thinks is
     # up to date writes none.
     clean = ["clean", "--quiet", "-p", name]
-    build = ["build", "--quiet", "-Zbuild-std=core,alloc"]
+    build = ["build", "--quiet", "-Zbuild-std=core,alloc", "--message-format=json"]
     for command in (clean, build):
         done = subprocess.run(
             [cargo, *command, *target_args],
@@ -602,18 +637,48 @@ def rust_ir(source: Path) -> list[Path]:
         )
         if done.returncode != 0:
             raise FsError(done.stderr.strip())
+    # Each crate of this build by the hash cargo gave it, from its
+    # artifacts (libtrystd-HASH.rlib): the IR beside another build's
+    # crate of the same name, built with other settings, names other
+    # symbols.
+    hashes: dict[str, str] = {}
+    for line in done.stdout.splitlines():
+        message = json.loads(line) if line.startswith("{") else {}
+        if message.get("reason") != "compiler-artifact":
+            continue
+        for artifact in message.get("filenames", []):
+            m = re.fullmatch(r"lib(\w+)-([0-9a-f]+)\.(rlib|a)", Path(artifact).name)
+            if m:
+                hashes[m.group(1)] = m.group(2)
 
-    def newest(pattern: str) -> list[Path]:
-        return sorted(release.rglob(pattern), key=lambda p: p.stat().st_mtime)
+    def ir(crate: str) -> Path | None:
+        if crate in hashes:
+            exact = sorted(release.rglob(f"{crate}-{hashes[crate]}.ll"))
+            if exact:
+                return exact[0]
+        others = sorted(release.rglob(f"{crate}-*.ll"), key=lambda p: p.stat().st_mtime)
+        return others[-1] if others else None
 
-    program = newest(f"{name}-*.ll")
-    core = newest("core-*.ll")
-    if not program or not core:
+    program, core = ir(name), ir("core")
+    if program is None or core is None:
         found = ", ".join(sorted(p.name for p in release.rglob("*.ll"))) or "none"
         raise FsError(f"cargo left no LLVM IR for {source} (in {release}: {found})")
-    alloc = newest("alloc-*.ll")
-    trystd = newest("trystd-*.ll")
-    return [program[-1], core[-1], *alloc[-1:], *trystd[-1:]]
+    # The program first, then core, alloc, trystd and, for a program
+    # using a library, every crate it brought in that left IR for the
+    # target (proc macros and build scripts run on the host and leave
+    # none). Not compiler_builtins, which build-std makes: the runtime in
+    # lib/rust/start.s and detrytus' own helpers stand in for it.
+    skip = {name, "core", "alloc", "trystd", "compiler_builtins"}
+    rest = ["alloc", "trystd"] + sorted(set(hashes) - skip)
+    return [program, core, *filter(None, (ir(c) for c in rest))]
+
+
+def libraries_used(source: Path) -> list[str]:
+    """The LIBRARIES a program names, in the file itself or in the
+    directory of modules beside it (bin/sh.rs keeps its in bin/sh/)."""
+    files = [source, *sorted(source.with_suffix("").glob("**/*.rs"))]
+    text = "".join(f.read_text() for f in files if f.is_file())
+    return [n for n in LIBRARIES if re.search(rf"\b{n}::", text)]
 
 
 def assemble(source: Path) -> bytes:
