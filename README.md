@@ -479,7 +479,7 @@ uv sync
 ```
 
 ```bash
-uv run pytest
+uv run pytest -n auto   # in parallel, a worker a core
 ```
 
 ```bash

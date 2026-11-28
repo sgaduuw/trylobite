@@ -1,5 +1,6 @@
 """Run every test on a machine with one hart and on one with three, with
-the Rust parts of the kernel and file server built afresh first; and when
+the Rust parts of the kernel and file server built afresh first (in
+parallel with pytest -n auto, as pytest-xdist runs them); and when
 a test finds a disk damaged, keep it, and how to replay the run that
 wrote it, in test-failures/ (or $TRYLOBITE_FAILURES)."""
 
@@ -7,12 +8,14 @@ import os
 import re
 import shlex
 import shutil
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from tests import kernel
+from tools import fs
 from tools import kernel as kernel_rust
 from tools import server as server_rust
 from tools.fs import FsError
@@ -20,10 +23,20 @@ from tools.fs import FsError
 FAILURES = Path(os.environ.get("TRYLOBITE_FAILURES") or kernel.ROOT / "test-failures")
 
 
-@pytest.fixture(autouse=True, scope="session")
-def kernel_built():
-    """kernel/trykern.s, which include/kernel.s includes (tools/kernel.py),
-    and user/fsd-rust.s, which user/fsd.s does (tools/server.py)."""
+def pytest_configure(config):
+    """Build kernel/trykern.s, which include/kernel.s includes
+    (tools/kernel.py), and user/fsd-rust.s, which user/fsd.s does
+    (tools/server.py), once, before any test. In a parallel run
+    (pytest -n, pytest-xdist) the first process builds them, and the
+    programs of bin/ (tests/kernel.py keeps them built), before its
+    workers start; each worker builds any other Rust in a directory of
+    its own."""
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    if worker:
+        os.environ["TRYLOBITE_RUST_DIR"] = str(
+            Path(tempfile.gettempdir()) / f"trylobite-rust-{os.getuid()}-{worker}"
+        )
+        return
     try:
         kernel_rust.build()
         server_rust.build()
@@ -31,6 +44,10 @@ def kernel_built():
         pytest.exit(
             f"cannot build the kernel's or file server's Rust: {e}", returncode=1
         )
+    if config.getoption("numprocesses", None):
+        fs.tryfs_binary()
+        for source in kernel.bin_sources():
+            kernel.built(source)
 
 
 @pytest.fixture(autouse=True, params=[1, 3], ids=["1hart", "3harts"])

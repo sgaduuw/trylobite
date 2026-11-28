@@ -342,9 +342,14 @@ Tests build the kernel with purpose-made user programs
 (`tests/kernel.py`: `run(init, prog1, prog2)`, with `files`,
 `disk_server`, `console` and `pipes` to add those servers, and `disk`
 and `input` for the machine) and read the kernel's console output.
-Shell tests build `shell.s` itself, on a disk of `bin/` programs from `bin_disk`. The
-whole suite takes about three minutes; while fixing, run the files you
-touched. When you change the kernel, add a test that fails without your
+Shell tests build `shell.s` itself, on a disk of `bin/` programs from `bin_disk`.
+Run the whole suite in parallel, `uv run pytest -n auto` (pytest-xdist):
+about six minutes on four cores, against 25 one at a time. The first
+process builds the kernel, the file server and every program of `bin/`
+before its workers start, and `tests/kernel.py` keeps built programs in
+`~/.cache/trylobite` (or `$TRYLOBITE_CACHE`) under a digest of what they
+are built from, so a later run builds only what changed. While fixing,
+run the files you touched. When you change the kernel, add a test that fails without your
 change, and see it fail: break the code it guards, run it, restore.
 
 When a test finds a disk damaged (`Filesystem.load` checks every disk it

@@ -6,6 +6,8 @@ memory after a run is read with `detrytus debug` and its `xp` command.
 DETRYTUS names the binary; without it, `detrytus` on the PATH is used.
 """
 
+import functools
+import hashlib
 import itertools
 import json
 import os
@@ -423,15 +425,75 @@ _BIN: dict[str, list[int]] = {}
 
 _SH: list[list[int]] = []
 
+# Built programs, kept between runs: $TRYLOBITE_CACHE, or ~/.cache/trylobite.
+CACHE = Path(os.environ.get("TRYLOBITE_CACHE") or Path.home() / ".cache" / "trylobite")
+
+# What a program of bin/ is built from besides its own source (and its
+# directory of parts, as bin/sh/): change any of these and every program
+# is built again.
+_BUILD_INPUTS = ("lib", "include", "tools/fs.py", "tools/toolchain.py")
+_BUILD_FILES = ("rust-toolchain.toml", "detrytus.rev")
+
+
+def _build_key(source: Path) -> str:
+    """A digest of everything source's program is built from, and of the
+    detrytus that builds it."""
+    digest = hashlib.sha256()
+    parts = source.parent / source.stem
+    files = [source, *(sorted(parts.rglob("*")) if parts.is_dir() else [])]
+    for name in _BUILD_INPUTS:
+        path = ROOT / name
+        files += sorted(path.rglob("*")) if path.is_dir() else [path]
+    files += [ROOT / name for name in _BUILD_FILES]
+    for file in files:
+        if file.is_file() and "target" not in file.relative_to(ROOT).parts:
+            digest.update(str(file.relative_to(ROOT)).encode() + b"\0")
+            digest.update(file.read_bytes())
+    digest.update(_detrytus_digest())
+    return digest.hexdigest()[:24]
+
+
+@functools.cache
+def _detrytus_digest() -> bytes:
+    """A digest of the detrytus binary itself, which a fresh install of
+    the same commit leaves the same."""
+    binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
+    return hashlib.sha256(Path(binary).read_bytes()).digest() if binary else b""
+
+
+def built(source: Path) -> list[int]:
+    """The program file of a program's source, from the cache when nothing
+    it is built from has changed since, else built and kept there."""
+    from tools.fs import assemble, program_file
+
+    kept = CACHE / "programs" / f"{source.stem}-{_build_key(source)}.json"
+    try:
+        return json.loads(kept.read_text())
+    except (OSError, ValueError):
+        pass
+    trytes = program_file(assemble(source))
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    partial = kept.with_suffix(f".{os.getpid()}.tmp")
+    partial.write_text(json.dumps(trytes))
+    partial.replace(kept)  # whole or not at all, for other workers
+    return trytes
+
+
+def bin_sources() -> list[Path]:
+    """The programs of bin/, assembly, Trice (.tc) and Rust (.rs) alike,
+    in name order, as ls lists them."""
+    bin_ = ROOT / "bin"
+    return sorted([*bin_.glob("*.s"), *bin_.glob("*.tc"), *bin_.glob("*.rs")])
+
 
 def shell_filesystem(blocks: int):
     """A new filesystem of `blocks` blocks holding only /bin/sh, the shell
     init starts (bin/sh.rs), for a shell test that wants its disk bare;
     and how many blocks /bin and the shell take past an empty one's."""
-    from tools.fs import Filesystem, assemble, program_file
+    from tools.fs import Filesystem
 
     if not _SH:
-        _SH.append(_BIN.get("sh") or program_file(assemble(ROOT / "bin" / "sh.rs")))
+        _SH.append(_BIN.get("sh") or built(ROOT / "bin" / "sh.rs"))
     made = Filesystem.new(blocks)
     free = len(made.free_blocks())
     made.mkdir("bin")
@@ -450,21 +512,17 @@ def bin_disk(
     source in programs is built and goes in /bin too. etc_init, if given,
     is /etc/init, what init starts (user/init.s); without it init starts
     every server."""
-    from tools.fs import Filesystem, assemble, program_file
+    from tools.fs import Filesystem
 
     if not _BIN:
-        bin_ = ROOT / "bin"
-        sources = [*bin_.glob("*.s"), *bin_.glob("*.tc"), *bin_.glob("*.rs")]
-        for source in sorted(sources):
-            # Assembly, Trice (.tc) and Rust (.rs) alike, in name order, as ls
-            # lists them.
-            _BIN[source.stem] = program_file(assemble(source))
+        for source in bin_sources():
+            _BIN[source.stem] = built(source)
     made = Filesystem.new(blocks)
     made.mkdir("bin")
     for name, trytes in _BIN.items():
         made.write_trytes(f"bin/{name}", trytes)
     for source in programs:
-        made.write_trytes(f"bin/{source.stem}", program_file(assemble(source)))
+        made.write_trytes(f"bin/{source.stem}", built(source))
     for name, text in texts.items():
         made.write(name, text)
     if etc_init is not None:

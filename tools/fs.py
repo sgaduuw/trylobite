@@ -568,7 +568,13 @@ def rust_ir(source: Path) -> list[Path]:
     cargo = shutil.which("cargo")
     if cargo is None:
         raise FsError("no cargo to build Rust with")
-    work = Path(tempfile.gettempdir()) / f"trylobite-rust-{os.getuid()}"
+    # One directory per user, or $TRYLOBITE_RUST_DIR: the tests give each
+    # worker of a parallel run its own, as two builds at once in one
+    # would clean each other's IR away.
+    work = Path(
+        os.environ.get("TRYLOBITE_RUST_DIR")
+        or Path(tempfile.gettempdir()) / f"trylobite-rust-{os.getuid()}"
+    )
     name = re.sub(r"\W", "_", source.stem).lower()
     project = work / name
     project.mkdir(parents=True, exist_ok=True)
