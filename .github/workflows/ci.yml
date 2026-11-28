@@ -50,7 +50,7 @@ jobs:
       - name: Use files from the shell
         run: |
           printf 'hello, disk\n' > notes
-          make BLOCKS=100
+          make BLOCKS=243
           tools/fs.py put disk.img notes
           tools/fs.py mkdir disk.img docs
           tools/fs.py put disk.img notes docs/again
@@ -60,7 +60,7 @@ jobs:
           grep -qx '1 5 38' out.txt
           grep -q ' inodes, .* blocks in use' out.txt
           grep -qE '^ +[0-9]+ +9 run +4 +[0-9]+ ps$' out.txt  # sh is 9, after /etc/init's dhcp and ntpd
-          grep -qE '^disk0 +100 ' out.txt
+          grep -qE '^disk0 +243 ' out.txt
           grep -qx 'trylobite 0.1.0 detrytus' out.txt
           tools/fs.py ls disk.img docs
           tools/fs.py cat disk.img docs/motd | grep -q 'made in the shell'

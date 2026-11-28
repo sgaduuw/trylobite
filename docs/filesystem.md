@@ -468,7 +468,7 @@ $ wc notes more
 ## The host tool
 
 ```bash
-tools/fs.py new disk.img 100 notes.txt bin/*.rs sbin/*.rs  # in /bin and /sbin
+tools/fs.py new disk.img 243 notes.txt bin/*.rs sbin/*.rs  # in /bin and /sbin
 tools/fs.py ls disk.img
 tools/fs.py ls disk.img bin
 tools/fs.py mkdir disk.img docs

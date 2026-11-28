@@ -117,7 +117,7 @@ trylobite: process 1 exited with code 0
 trylobite: all processes exited after 3 timer interrupts
 ```
 
-The shell build boots from a disk. `make` builds `disk.img`, 100
+The shell build boots from a disk. `make` builds `disk.img`, 243
 blocks with the kernel in its boot blocks and every program of `bin/`
 (Rust, over the system library trystd) in `/bin`, and of `sbin/`, the
 system's daemons and admin tools (`fsck`, `ifconfig`, `ntpd`), in `/sbin`; add a note to it and give the
@@ -145,7 +145,7 @@ trylobite: memory: 59049 pages (1162261467 trytes), 59030 free
 trylobite: harts: 1
 trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
-trylobite: disk0: block device, 100 blocks, at page -14
+trylobite: disk0: block device, 243 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
 trylobite: process table: 27 slots, 11 programs in the image
 trylobite: starting init
@@ -223,7 +223,7 @@ trylobite: memory: 59049 pages (1162261467 trytes), 59030 free
 trylobite: harts: 1
 trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
-trylobite: disk0: block device, 100 blocks, at page -14
+trylobite: disk0: block device, 243 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
 trylobite: process table: 27 slots, 11 programs in the image
 trylobite: starting init

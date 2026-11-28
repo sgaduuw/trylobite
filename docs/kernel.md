@@ -24,7 +24,7 @@ the image is the same either way.
 The firmware enters the kernel on hart 0, which sets up its page
 allocator and then says what it found, on its log, before it starts
 init (`kernel/rust/trykern/src/boot.rs`). This is the boot of the `shell.s` build, with
-a disk of 100 blocks:
+a disk of 243 blocks:
 
 ```text
 trylobite: version 0.1.0, a microkernel for detrytus, the balanced-ternary machine
@@ -32,7 +32,7 @@ trylobite: memory: 59049 pages (1162261467 trytes), 59030 free
 trylobite: harts: 1
 trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
-trylobite: disk0: block device, 100 blocks, at page -14
+trylobite: disk0: block device, 243 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
 trylobite: process table: 27 slots, 9 programs in the image
 trylobite: starting init
@@ -1268,7 +1268,7 @@ the prompt drops the line typed so far. **Ctrl-Z** stops the job (Job
 control, above).
 
 ```bash
-tools/fs.py new disk.img 100 notes.txt bin/*.rs
+tools/fs.py new disk.img 243 notes.txt bin/*.rs
 tools/fs.py mkdir disk.img docs
 tools/fs.py put disk.img README.md docs
 printf 'ls\nls bin\ncat docs/README.md\nwrite docs/motd hello\nhello > docs/hi\n' > session.txt
