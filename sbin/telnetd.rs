@@ -1,15 +1,17 @@
-//! telnetd [-p PORT] [-n COUNT]: a remote shell. It takes TCP
-//! connections on port 23, or PORT, and gives each one a shell,
-//! /bin/sh, whose standard input, output and error are the connection,
-//! through a pipe each way: bin/telnet, or any Telnet client, reaches the
-//! machine's shell as if at the console. With -n it serves COUNT
+//! telnetd [-p PORT] [-n COUNT]: remote logins. It takes TCP
+//! connections on port 23, or PORT, and gives each one /bin/login -r,
+//! whose standard input, output and error are the connection, through a
+//! pipe each way: bin/telnet, or any Telnet client, logs in and reaches
+//! the user's shell as if at the console. With -n it serves COUNT
 //! connections and exits once they have ended; without, it serves for
 //! ever.
 //!
-//! There are no users or passwords yet: whoever reaches the port has the
-//! shell. So nothing starts it unasked: /etc/init has a line for it to
-//! uncomment, and on `detrytus run --net user` only the host itself can
-//! reach it, through `--forward 2323:23` (`telnet localhost 2323`).
+//! login asks for a password, and over telnet lets no one in who has
+//! none (bin/login.rs), so a user needs one set with passwd first; root
+//! has none on a new disk. /etc/init starts telnetd, and on
+//! `detrytus run --net user` only the host itself can reach it, through
+//! `--forward 2323:23` (`telnet localhost 2323`). Telnet itself is not
+//! encrypted: the password crosses the network as typed.
 //!
 //! It speaks the Telnet protocol (RFC 854): it says it will ECHO and
 //! SUPPRESS-GO-AHEAD, so the client sends each key as typed and the
@@ -18,8 +20,9 @@
 //! the shell takes for Enter, and the shell's newlines into CR LF.
 //! Ctrl-C (or the protocol's Interrupt Process) is SIGINT to what the
 //! shell runs; at the prompt, where it runs nothing, it is the key that
-//! drops the line. When the shell exits the connection closes, and when
-//! the client goes the shell's input ends, which ends it.
+//! drops the line. When the shell exits, login does and the connection
+//! closes, and when the client goes the shell's input ends, which ends
+//! it.
 //!
 //! In Rust, over trystd's net, process and thread: a thread for each
 //! connection carries the shell's output, and another the client's keys.
@@ -103,11 +106,11 @@ fn run() -> i32 {
     0
 }
 
-/// Give the client a shell, and carry its output until it ends.
+/// Give the client a login, and carry its output until it ends.
 fn serve(stream: Arc<TcpStream>) {
     let mut net = &*stream;
     let Some((mut shell, output)) = start_shell() else {
-        let _ = net.write_all(b"telnetd: cannot start /bin/sh\r\n");
+        let _ = net.write_all(b"telnetd: cannot start /bin/login\r\n");
         let _ = stream.shutdown(Shutdown::Write);
         return;
     };
@@ -156,13 +159,14 @@ fn serve(stream: Arc<TcpStream>) {
     let _ = typing.join();
 }
 
-/// /bin/sh, its standard input a pipe from us and its output and error
-/// one pipe to us: the shell, and that pipe's end.
+/// /bin/login -r, its standard input a pipe from us and its output and
+/// error one pipe to us: login, and that pipe's end.
 fn start_shell() -> Option<(process::Child, File)> {
     let (read, write) = process::pipe().ok()?;
     let _ = read.set_inherit(false);
     let error = write.try_clone().ok()?;
-    let shell = Command::new("sh")
+    let shell = Command::new("/bin/login")
+        .arg("-r")
         .stdin(Stdio::piped())
         .stdout(Stdio::from(write))
         .stderr(Stdio::from(error))
@@ -255,12 +259,15 @@ fn answer(net: &mut &TcpStream, verb: u8, option: u8) {
     let _ = net.write_all(&[IAC, reply, option]);
 }
 
-/// Send SIGINT to what shell `pid` runs: false if it runs nothing.
+/// Send SIGINT to what the shell that login `pid` runs runs: false if
+/// it runs nothing (or there is no shell yet, at login's prompts).
 fn interrupt(pid: u32) -> bool {
+    let all: Vec<(u32, os::ProcInfo)> = os::processes().collect();
+    let shells: Vec<u32> = all.iter().filter(|(_, p)| p.parent == Some(pid)).map(|&(q, _)| q).collect();
     let mut any = false;
-    for (child, p) in os::processes() {
-        if p.parent == Some(pid) {
-            let _ = signal::kill(child as i32, sys::SIGINT);
+    for (child, p) in &all {
+        if p.parent.is_some_and(|q| shells.contains(&q)) {
+            let _ = signal::kill(*child as i32, sys::SIGINT);
             any = true;
         }
     }

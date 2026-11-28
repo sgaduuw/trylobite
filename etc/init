@@ -6,6 +6,11 @@
 # path, and its arguments: init starts it with the console as standard
 # output and error, starts it again if it faults or is killed, and lets
 # it be once it exits. The shell starts after them all.
+#
+# A line `login` has the console ask who you are (bin/login) instead of
+# giving root's shell. Root has no password on a new disk: set one with
+# passwd, and add users to /etc/passwd and /etc/group.
+# login
 
 pipe
 net
@@ -17,10 +22,11 @@ ip
 # The time of day from pool.ntp.org, kept right (sbin/ntpd):
 /sbin/ntpd
 
-# A remote shell on port 23 (sbin/telnetd). Anyone who reaches the port
-# gets the shell, with no password: with detrytus run --net user, only
-# the host can, through --forward 2323:23 (telnet localhost 2323).
-# /sbin/telnetd
+# Remote logins on port 23 (sbin/telnetd): login asks for a password, and
+# lets no one in who has none (set one with passwd). With detrytus run
+# --net user, only the host can reach it, through --forward 2323:23
+# (telnet localhost 2323).
+/sbin/telnetd
 
 # A web server for the whole disk, on port 80:
 # /sbin/httpd

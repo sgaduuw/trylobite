@@ -351,10 +351,12 @@ in capitals) and `wc` (lines, words and code points), `cp`, `mv`,
 `top`, `kill`, `free`, `uptime`, `uname`, `dmesg`, `sleep`, `df` and
 `date` (docs/kernel.md, System tools), and `ping`, `ifconfig`, `host`,
 `nc`, `dhcp` (which `/etc/init` starts, to take the address from the
-network) and `telnet` for the network, with `telnetd`, a remote shell
-(`/etc/init` has it commented out: there are no passwords yet; with
-`detrytus run --net user --forward 2323:23`, `telnet localhost 2323` on
-the host reaches the machine's shell). Then `rfact` (a table of factorials up to
+network) and `telnet` for the network, with `telnetd`, remote logins
+(`/etc/init` starts it; with `detrytus run --net user --forward
+2323:23`, `telnet localhost 2323` on the host logs in to the machine,
+once a user has a password), and `id`, `whoami`, `login`, `passwd` and
+`su` for users (docs/kernel.md, Users; an `/etc/init` line `login` has
+the console ask who you are). Then `rfact` (a table of factorials up to
 34!, with `println!` and 128-bit integers), `rmandel` (the Mandelbrot
 set in characters, in `f32` floating point on detrytus's binary
 coprocessor), `rsqrt` (square roots printed with `{}`, a program of two
@@ -455,7 +457,7 @@ emulator, so trylobite has never run on hardware.
 | `kernel/data.s` | the process table, buffers, messages |
 | `kernel/pagetables.s` | the boot address space and the kernel's shared leaf table |
 | `user/` | programs built into the kernel image: `demo-init`, `ping` and `pong` for the demo; `init`, `pingpong` and the servers `fsd`, `diskd`, `consd`, `piped`, `netd` and `ipd` for the shell |
-| `bin/` | programs for the disk, in Rust over trystd, each built on its own: the shell `sh` (its parts in `bin/sh/`), `hello`, `fail`, `spin`, `echo`, `upper`, `wc`, the file tools `head`, `grep`, `sort`, `diff`, `find`, `tar`, `less`, `cp`, `mv`, `touch`, `ls`, `stat`, `chmod`, the system tools `ps`, `top`, `kill`, `free`, `uptime`, `uname`, `dmesg`, `sleep`, `df`, `date`, `ping`, `host`, `nc` and `telnet` for the network, and `rfact`, `rmandel`, `rsqrt`, `rsort`, `tee`, `xargs`, `fetch`, `vi` and `stty` |
+| `bin/` | programs for the disk, in Rust over trystd, each built on its own: the shell `sh` (its parts in `bin/sh/`), `hello`, `fail`, `spin`, `echo`, `upper`, `wc`, the file tools `head`, `grep`, `sort`, `diff`, `find`, `tar`, `less`, `cp`, `mv`, `touch`, `ls`, `stat`, `chmod`, the system tools `ps`, `top`, `kill`, `free`, `uptime`, `uname`, `dmesg`, `sleep`, `df`, `date`, `ping`, `host`, `nc` and `telnet` for the network, `id`, `whoami`, `login`, `passwd`, `su` and `chown` for users, and `rfact`, `rmandel`, `rsqrt`, `rsort`, `tee`, `xargs`, `fetch`, `vi` and `stty` |
 | `sbin/` | the system's programs, for `/sbin`: `fsck` (checks the mounted filesystem), `ifconfig`, the daemons `/etc/init` starts, `dhcp`, `ntpd`, the remote shell `telnetd` and the web server `httpd`, and `ntpctl` |
 | `demo.s` | the kernel for a 40-page machine, with init, ping and pong |
 | `shell.s` | a 243-page machine starting the shell and its servers |

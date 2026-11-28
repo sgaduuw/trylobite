@@ -1,6 +1,6 @@
-"""sbin/telnetd gives a TCP connection a shell, and bin/telnet reaches
-it: both on one machine, over a loop link, telnetd started by
-/etc/init."""
+"""sbin/telnetd gives a TCP connection a login and then a shell, and
+bin/telnet reaches it: both on one machine, over a loop link, telnetd
+started by /etc/init."""
 
 import re
 
@@ -14,12 +14,12 @@ def shell():
     return assemble_file(ROOT / "shell.s")
 
 
-def session(shell, typed: str, etc_init: str | None = None) -> str:
+def session(shell, typed: str, etc_init: str | None = None, **disk) -> str:
     """What the shell said to typed, the kernel's messages left out."""
     result = run_image(
         shell,
         input=typed,
-        disk=bin_disk(etc_init=etc_init),
+        disk=bin_disk(etc_init=etc_init, **disk),
         link="loop",
         ram_pages=729,  # Rust programs beside the shell's
         max_steps=400_000_000,
@@ -31,13 +31,45 @@ def session(shell, typed: str, etc_init: str | None = None) -> str:
 TELNETD = "pipe\nnet\nip\n/sbin/telnetd -n 1\n"
 
 
+USERS = {
+    "passwd": "ada:x:1000:100:Ada:/:/bin/sh\n",
+    "group": "users:x:100:\n",
+    "passwords": {"ada": "secret"},
+}
+
+
 def test_telnet_reaches_a_remote_shell(shell):
-    out = session(shell, "echo 'echo hi | upper' | telnet 10.0.0.2\nps\n", TELNETD)
+    out = session(
+        shell,
+        "telnet 10.0.0.2 < keys\nps\n",
+        TELNETD,
+        keys="ada\nsecret\nwhoami\necho hi | upper\n",
+        **USERS,
+    )
     assert out.startswith(
-        "$ echo 'echo hi | upper' | telnet 10.0.0.2\n"
-        # The remote shell echoes what it reads, prompts, and says hi.
-        "$ echo hi | upper\nHI\n$ \n"
+        "$ telnet 10.0.0.2 < keys\n"
+        # login asks, not echoing the password; then the remote shell
+        # echoes what it reads, prompts, and says hi.
+        "login: ada\nPassword: \n$ whoami\nada\n$ echo hi | upper\nHI\n$ \n"
         "$ ps\n"
+    ), out
+
+
+def test_no_one_without_a_password_logs_in_remotely(shell):
+    # Root has none on a new disk; ada gets three tries.
+    out = session(
+        shell,
+        "telnet 10.0.0.2 < keys\n",
+        TELNETD,
+        keys="root\nada\nwrong\nnobody\nx\n",
+        **USERS,
+    )
+    assert out == (
+        "$ telnet 10.0.0.2 < keys\n"
+        "login: root\nLogin incorrect\n"
+        "login: ada\nPassword: \nLogin incorrect\n"
+        "login: nobody\nPassword: \nLogin incorrect\n"
+        "$ \n"
     ), out
 
 

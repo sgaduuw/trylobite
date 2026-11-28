@@ -277,9 +277,10 @@ def build(
 
 # The kernel's boot report ends with this line, and init in shell.s ends
 # its own (each server it started) with the second, just before the shell
-# prints its first prompt.
+# prints its first prompt (or the third, for login: an /etc/init line).
 BOOT_END = "trylobite: starting init\n"
 SHELL_START = "init: starting sh\n"
+LOGIN_START = "init: starting login\n"
 
 
 def after_boot(console: str) -> str:
@@ -288,8 +289,11 @@ def after_boot(console: str) -> str:
     when it starts one."""
     _, found, rest = console.partition(BOOT_END)
     assert found, console
-    _, found, shell = rest.partition(SHELL_START)
-    return shell if found else rest
+    for start in (SHELL_START, LOGIN_START):
+        _, found, shell = rest.partition(start)
+        if found:
+            return shell
+    return rest
 
 
 @dataclass
@@ -512,10 +516,13 @@ def shell_filesystem(blocks: int):
 
 
 def bin_disk(
-    blocks: int = 90,
+    blocks: int = 150,
     programs: tuple[Path, ...] = (),
     etc_init: str | None = None,
     users: bool = False,
+    passwd: str = "",
+    group: str = "",
+    passwords: dict[str, str] | None = None,
     **texts: str,
 ) -> tuple[Path, int]:
     """A new disk holding a filesystem with every program of bin/ in /bin
@@ -523,8 +530,10 @@ def bin_disk(
     /: (path, blocks). Each
     source in programs is built and goes in /bin too. etc_init, if given,
     is /etc/init, what init starts (user/init.s); without it init starts
-    every server. users puts the repository's etc/passwd and etc/group
-    in /etc too."""
+    every server. users puts the repository's etc/passwd, etc/group and
+    etc/shadow (mode 600) in /etc too, with the lines of passwd and group
+    added to the first two and a hash of each user's password of
+    passwords set in the third."""
     from tools.fs import Filesystem
 
     if not _BIN:
@@ -539,13 +548,24 @@ def bin_disk(
         made.write_trytes(f"bin/{source.stem}", built(source))
     for name, text in texts.items():
         made.write(name, text)
+    users = users or bool(passwd or group or passwords)
     if etc_init is not None or users:
         made.mkdir("etc")
     if etc_init is not None:
         made.write("etc/init", etc_init)
     if users:
-        for name in ("passwd", "group"):
-            made.write(f"etc/{name}", (ROOT / "etc" / name).read_text())
+        from tools.fs import password_hash
+
+        made.write("etc/passwd", (ROOT / "etc" / "passwd").read_text() + passwd)
+        made.write("etc/group", (ROOT / "etc" / "group").read_text() + group)
+        hashes = {n: password_hash(p) for n, p in (passwords or {}).items()}
+        lines = []
+        for line in (ROOT / "etc" / "shadow").read_text().splitlines():
+            name = line.split(":")[0]
+            lines.append(f"{name}:{hashes.pop(name)}:" if name in hashes else line)
+        lines += [f"{n}:{h}:" for n, h in hashes.items()]
+        made.write("etc/shadow", "".join(f"{x}\n" for x in lines))
+        made.chmod("etc/shadow", 0o600)
     path = new_disk()
     made.save(path)
     return path, blocks
