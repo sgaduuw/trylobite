@@ -108,6 +108,9 @@ fn kill(p: Proc) -> Word {
         if q.space().pid() == 0 {
             return E_PERM; // init, which the rest needs, or a thread of it
         }
+        if !crate::cred::may_signal(p, q) {
+            return E_PERM; // another user's
+        }
         return send(q, sig);
     }
     let parent = if on_behalf == FOR_SELF {

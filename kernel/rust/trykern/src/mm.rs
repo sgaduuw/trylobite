@@ -413,9 +413,17 @@ fn spawnw(p: Proc) -> Word {
     if n > 0 && (from.is_null() || page_left(args) < n) {
         return E_FAULT;
     }
+    // A setuid program: only root may start one as another user.
+    let uid = p.get(PCB_A5);
+    if uid != KEEP_ID && (uid < 0 || !crate::cred::is_root(p)) {
+        return if uid < 0 { E_INVAL } else { E_PERM };
+    }
     let child = spawn(p, pid, 0, above);
     if child >= 0 {
         give_args(Proc::of(child), from, n);
+        if uid != KEEP_ID {
+            crate::cred::run_as(Proc::of(child), uid);
+        }
     }
     child
 }

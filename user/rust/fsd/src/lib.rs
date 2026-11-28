@@ -491,7 +491,7 @@ impl Server {
         for fb in 0..n as usize {
             self.fs.store.read_into(blocks[fb], fb)?;
         }
-        let child = sys::call(SYS_SPAWNW, 0, self.caller, self.a[1], self.a[2], 0);
+        let child = sys::call(SYS_SPAWNW, 0, self.caller, self.a[1], self.a[2], KEEP_ID);
         if child < 0 {
             return Err(child);
         }

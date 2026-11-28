@@ -142,8 +142,8 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 7 | `spawn(program)` | the new process's number; −1 no free slot, −2 no such program, −3 not enough memory |
 | 8 | `hart()` | the number of the hart running the caller, −4 to +4 |
 | 10 | `wait(pid)` | how child `pid` ended, once it has: `a0` 0 exited, 1 faulted or 2 killed, `a1` its exit code, trap cause, or the signal that ended it; `a0` −2 if `pid` is not the caller's child |
-| 13 | `kill(pid, for, sig)` | sends signal `sig` (Signals; 0 only checks) to `pid`'s process, a child of the caller when `for` is `FOR_SELF` (−1), or, for a driver, a child of process `for`: 0, and it ends before it runs again; 2 (`KILL_CAUGHT`) it goes on, catching, ignoring or blocking the signal; 3 (`KILL_STOPPED`) it stopped (Job control); 1 (`KILL_ENDED`) if it had ended already; −2 if `pid` is not that process's child, −10 no such signal, −21 `for` from a process that drives nothing. With `for` `KILL_ANY` (−2), any process but init: as before, or −2 none, or it has ended; −21 for init |
-| 15 | `spawnw(window, for, args, n)` | starts the program file whose first block is in block window `window`, and each next block in the next window (docs/filesystem.md), as the caller's child when `for` is `FOR_SELF` (−1), or as the child of process `for`, whose call the caller holds, with the `n` trytes of arguments at `args` in that parent's memory (docs/filesystem.md, Program arguments): as `spawn`, with −2 when there is no window or no program in it, its image is larger than `EXEC_MAX` or runs past the windows the caller has, or `for` is not waiting for the caller, −10 (`E_INVAL`) for `n` below 0 or above `ARG_MAX`, −12 (`E_FAULT`) for arguments not all in the parent's memory |
+| 13 | `kill(pid, for, sig)` | sends signal `sig` (Signals; 0 only checks) to `pid`'s process, a child of the caller when `for` is `FOR_SELF` (−1), or, for a driver, a child of process `for`: 0, and it ends before it runs again; 2 (`KILL_CAUGHT`) it goes on, catching, ignoring or blocking the signal; 3 (`KILL_STOPPED`) it stopped (Job control); 1 (`KILL_ENDED`) if it had ended already; −2 if `pid` is not that process's child, −10 no such signal, −21 `for` from a process that drives nothing. With `for` `KILL_ANY` (−2), any process but init that the caller may signal (Users): as before, or −2 none, or it has ended; −21 for init or another user's |
+| 15 | `spawnw(window, for, args, n)` | starts the program file whose first block is in block window `window`, and each next block in the next window (docs/filesystem.md), as the caller's child when `for` is `FOR_SELF` (−1), or as the child of process `for`, whose call the caller holds, with the `n` trytes of arguments at `args` in that parent's memory (docs/filesystem.md, Program arguments): as `spawn`, with −2 when there is no window or no program in it, its image is larger than `EXEC_MAX` or runs past the windows the caller has, or `for` is not waiting for the caller, −10 (`E_INVAL`) for `n` below 0 or above `ARG_MAX`, −12 (`E_FAULT`) for arguments not all in the parent's memory. `a5` is `KEEP_ID` (−1), or a user id the child runs as, effective and saved: a setuid program, which only a root caller may start (−21), as the file server does (Users) |
 | 16 | `close(fd)` | empties descriptor `fd`: 0; −8 if it names nothing |
 | 17 | `give(pid, handle)` | puts the caller's `handle`, 0 to 26, in the lowest free descriptor of process `pid`, whose call the caller holds: the descriptor; −9 none free, −2 `pid` is not waiting for the caller, −10 no such handle |
 | 18 | `dup2(fd, to)` | makes descriptor `to` a copy of `fd`, closing what `to` held: `to`; −8 if `fd` names nothing or `to` is not 0 to 8 |
@@ -185,7 +185,11 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 55 | `waitpid(pid, options)` | as `wait`, and with `options` `WAIT_UNTRACED` (1) also when child `pid` stops: `a0` 3 (`WAIT_STOPPED`), `a1` the signal, once for each stop (Job control); −10 another option |
 | 56 | `setpgrp(pid, pgrp, held)` | puts process `pid`, the caller (or `FOR_SELF`) or a child of it, in process group `pgrp`: `PGRP_NEW` (−1) a new one it leads, or a group the caller or one of its descendants is in; with `pid` `PGRP_CHILDREN` (−3), chooses the group the caller's next children join, from their first instruction: `PGRP_NEW` (each its own), such a group, or `PGRP_SAME` (−2, the caller's), and with `held` 1 they start held, stopped until released; with `pid` `PGRP_RELEASE` (−4), lets the caller's held descendants in group `pgrp` go: 0; −2 not a child, −21 (`E_PERM`) a group it may not join, −10 |
 | 57 | `getpgrp(pid)` | the process group of process `pid`, or the caller's with `FOR_SELF`; −2 no such process |
-| 58 | `killpg(pgrp, for, sig)` | sends `sig` to each process of group `pgrp` that descends from the caller (`FOR_SELF`), or for a driver from process `for`, or with `KILL_ANY` each but init: 3 (`KILL_STOPPED`) if one stopped, else 2 (`KILL_CAUGHT`) if one went on, else 0; −2 none, −10, −21 as `kill` |
+| 58 | `killpg(pgrp, for, sig)` | sends `sig` to each process of group `pgrp` that descends from the caller (`FOR_SELF`), or for a driver from process `for`, or with `KILL_ANY` each but init and those of other users the caller may not signal (Users): 3 (`KILL_STOPPED`) if one stopped, else 2 (`KILL_CAUGHT`) if one went on, else 0; −2 none, −10, −21 as `kill` |
+| 59 | `getcred(pid, buffer)` | the `CR_` words of process `pid`, or the caller's with `FOR_SELF`, at the word-aligned `buffer`: its real, effective and saved user ids, the same group ids, and its supplementary groups (Users): 0; −2 no such process, or it has ended, −12 not all in one page of the caller's |
+| 60 | `setuid(ruid, euid, suid)` | changes the caller's process's user ids, `KEEP_ID` (−1) leaving one: a process whose effective id is root (0) may name any, any other only ids among the three it has: 0; −21 (`E_PERM`), −10 a negative id; all change or none |
+| 61 | `setgid(rgid, egid, sgid)` | the same for its group ids, root still meaning effective user id 0 |
+| 62 | `setgroups(buffer, n)` | makes the `n` words at the word-aligned `buffer` the caller's process's supplementary groups: 0; −21 not root, −10 `n` above `NGROUPS` (9) or a negative id, −12 |
 
 Numbers 9, 11, 12 and 14 are free: console input, blocks and
 files are not system calls but calls to the console server, the disk
@@ -334,18 +338,20 @@ its name, 8 code points and a 0 from `PI_NAME`. A process's name is the
 last part of the first argument `spawnw` gave it (`/bin/ps` is `ps`), or
 for a program of the kernel image what it gave `name` as it started:
 `init`, `consd`, `piped`, `diskd`, `fsd`. Init starts the shell from
-the disk with `sh` as its first argument, so it is `sh`.
+the disk with `sh` as its first argument, so it is `sh`. `ps` adds
+the user each runs as, its effective id (`getcred`), by its name in
+/etc/passwd, or as a number when that has none (Users).
 
 ```text
 $ ps
-  PID  PPID STATE    PAGES       TIME NAME
-    0     - receive     4       2515 init
-    1     0 receive     4       7976 consd
-    2     0 receive     4        253 piped
-    3     0 receive     5       5840 diskd
-    4     0 receive     9       2785 fsd
-    5     0 wait        5       1939 sh
-    6     5 run         4       3502 ps
+  PID  PPID USER     STATE    PAGES       TIME NAME
+    0     - root     receive     4       2515 init
+    1     0 root     receive     4       7976 consd
+    2     0 root     receive     4        253 piped
+    3     0 root     receive     5       5840 diskd
+    4     0 root     receive     9       2785 fsd
+    5     0 root     wait        5       1939 sh
+    6     5 root     run         4       3502 ps
 ```
 
 `top [-n COUNT]` clears the terminal and shows a header in the shape
@@ -634,6 +640,42 @@ in a new group, not held.
 trystd has it as `process::set_group`, `set_children_group`,
 `release_group` and `group`, `signal::kill_group`, `Child::wait_or_stop`
 and `ExitStatus::stopped`, and `os::State::Stopped`.
+
+## Users
+
+Each process runs as a user and a group (`cred.rs`): a real, an
+effective and a saved user id, the same three group ids, and up to
+`NGROUPS` (9) supplementary groups, in its first thread's record
+(`PCB_RUID` to `PCB_GROUPS`), so its threads share them. A new process
+starts with its parent's, and init's record starts zeroed, so init and
+everything it starts, the servers and the shell, run as root, user 0,
+until a program changes its own: a login program checks a password,
+then becomes the user and starts a shell. The kernel gives no number a
+meaning but root's; names are for /etc/passwd and /etc/group, which
+programs read (trystd's `users`) and the kernel never does.
+
+The effective ids are the ones that count. `setuid(r, e, s)` and
+`setgid(r, e, s)` change the three ids as Unix's setresuid and
+setresgid: root may name any id, anyone else only one of the three it
+has, so a setuid program can drop to the real user and back. Only root
+may `setgroups`. `getcred` reads any living process's ids: the file
+server asks it for each caller's, since it checks permissions itself
+(docs/filesystem.md), and `ps` for its USER column.
+
+A user signals only its own processes: `kill` and `killpg` with
+`KILL_ANY` reach a process only for root, or when its real or saved
+user id is the sender's real or effective one, as on Unix. A parent
+signals its own children whatever they run as, and a driver acting for
+a process (the console's Ctrl-C) is root anyway. `spawnw`'s `a5` starts
+a child as another user, effective and saved, for a root caller only:
+the file server's for a program file with the setuid bit.
+
+trystd has the calls as `users::cred`, `getuid`, `geteuid`, `getgid`,
+`getegid`, `setresuid`, `setresgid`, `setuid`, `setgid` and
+`setgroups`, and reads `/etc/passwd` and `/etc/group` (`user_by_uid`,
+`user_by_name`, `group_by_gid`, `groups_of`): lines of
+`name:x:uid:gid:gecos:home:shell` and `name:x:gid:member,member`.
+`bin/id` and `bin/whoami` say who a process is.
 
 ## The environment
 
@@ -1287,7 +1329,7 @@ and the small calls `putc`, `puts`, `getpid`, `hart`, `yield` and
 `exit`), `info` (the
 `log` and `info` calls above), `names` (`register` and `lookup`),
 `desc` (descriptors), `procinfo` (`proc`, `name`, `sleep`, `alarm`),
-`wait` (`wait`, `waitpid`, `kill`, and burying a process), `signal` (`sigaction`, `sigmask`, `sigreturn`, sending and taking signals, stopping and continuing), `jobs` (process groups: `setpgrp`, `getpgrp`, `killpg`, and telling a parent of a stop), `sched` (which
+`wait` (`wait`, `waitpid`, `kill`, and burying a process), `signal` (`sigaction`, `sigmask`, `sigreturn`, sending and taking signals, stopping and continuing), `jobs` (process groups: `setpgrp`, `getpgrp`, `killpg`, and telling a parent of a stop), `cred` (users: `getcred`, `setuid`, `setgid`, `setgroups`, and who may signal whom), `sched` (which
 process runs next, and the sleepers the clock wakes) and `ipc` (`send`,
 `recv`, `call`, `receive`, `reply`, `copyin`, `copyout`, `notify`, and
 what servers hear when a process ends) and `mm` (the page allocator,

@@ -515,6 +515,7 @@ def bin_disk(
     blocks: int = 90,
     programs: tuple[Path, ...] = (),
     etc_init: str | None = None,
+    users: bool = False,
     **texts: str,
 ) -> tuple[Path, int]:
     """A new disk holding a filesystem with every program of bin/ in /bin
@@ -522,7 +523,8 @@ def bin_disk(
     /: (path, blocks). Each
     source in programs is built and goes in /bin too. etc_init, if given,
     is /etc/init, what init starts (user/init.s); without it init starts
-    every server."""
+    every server. users puts the repository's etc/passwd and etc/group
+    in /etc too."""
     from tools.fs import Filesystem
 
     if not _BIN:
@@ -537,9 +539,13 @@ def bin_disk(
         made.write_trytes(f"bin/{source.stem}", built(source))
     for name, text in texts.items():
         made.write(name, text)
-    if etc_init is not None:
+    if etc_init is not None or users:
         made.mkdir("etc")
+    if etc_init is not None:
         made.write("etc/init", etc_init)
+    if users:
+        for name in ("passwd", "group"):
+            made.write(f"etc/{name}", (ROOT / "etc" / name).read_text())
     path = new_disk()
     made.save(path)
     return path, blocks
