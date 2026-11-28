@@ -10,9 +10,12 @@ build = "../trystd/build.rs"
 path = "src/lib.rs"
 
 [features]
+# The checker (fsck), which needs a heap: the host's disk tool and
+# sbin/fsck build with it; the file server builds without.
+alloc = []
 # The host's side: a store holding a whole disk image in memory, and the
-# checker (fsck). The file server builds without it, for detrytus.
-std = []
+# checker. The file server builds without it, for detrytus.
+std = ["alloc"]
 
 # The tests walk thousands of files through a whole disk image.
 [profile.test]

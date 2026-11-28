@@ -36,7 +36,7 @@
 //! process group of its own, starts each job in a new group, and gives
 //! the job's group the console's foreground while it waits for it, if
 //! its standard input is the console (a remote shell's is a connection,
-//! bin/telnetd), so that Ctrl-C ends the whole job and Ctrl-Z stops it;
+//! sbin/telnetd), so that Ctrl-C ends the whole job and Ctrl-Z stops it;
 //! at the prompt the console is the shell's, with Ctrl-C a key that
 //! drops the line. A stopped job, or one started with &, is listed by
 //! `jobs`, and `fg` and `bg` set it going again, in the foreground or

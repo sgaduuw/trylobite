@@ -225,7 +225,7 @@ def test_find_tests(shell):
     assert out == (
         "$ find . -name '*.txt'\n./docs/a.txt\n./docs/sub/c.txt\n"
         "$ find docs -type d\ndocs\ndocs/sub\n"
-        "$ find / -maxdepth 1 -type d\n/\n/bin\n/docs\n"
+        "$ find / -maxdepth 1 -type d\n/\n/bin\n/docs\n/sbin\n"
         "$ find docs -name '[ab].*' -type f\ndocs/a.txt\ndocs/b.md\n"
         "$ find /bin -name 'f?nd'\n/bin/find\n$ \n"
     )

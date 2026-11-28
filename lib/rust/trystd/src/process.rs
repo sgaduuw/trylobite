@@ -78,7 +78,7 @@ pub struct Command {
 
 impl Command {
     /// The program: a path if it has a slash, else the first file of
-    /// that name in the directories $PATH lists (/bin if it is not set),
+    /// that name in the directories $PATH lists (/bin:/sbin if it is not set),
     /// as the shell finds one. It is also the child's first argument.
     pub fn new<S: AsRef<[u8]>>(program: S) -> Command {
         let program = program.as_ref();
@@ -236,7 +236,7 @@ impl Command {
         if self.program.contains(&b'/') {
             return spawn(&self.program);
         }
-        let dirs = env::var_bytes("PATH").unwrap_or_else(|| Vec::from(&b"/bin"[..]));
+        let dirs = env::var_bytes("PATH").unwrap_or_else(|| Vec::from(&b"/bin:/sbin"[..]));
         let mut last = io::Error::from_raw(sys::E_NOENT);
         for dir in dirs.split(|&c| c == b':') {
             let mut path = Vec::from(if dir.is_empty() { &b"."[..] } else { dir });

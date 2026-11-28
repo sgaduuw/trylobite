@@ -1,6 +1,6 @@
 //! ntpsd OFFSET: an NTP server for the tests, on UDP port 123, whose
 //! time is the machine's own clock moved by OFFSET seconds, so that
-//! bin/ntpd finds the clock OFFSET seconds off. `ntpsd 60 | ntpd -n
+//! sbin/ntpd finds the clock OFFSET seconds off. `ntpsd 60 | ntpd -n
 //! 10.0.0.2` runs the two side by side, as tests/dnsd.tc is run; it
 //! ends once no question has come for IDLE ticks. OFFSET "kiss" answers with a kiss
 //! of death instead, as a server that will not serve does.

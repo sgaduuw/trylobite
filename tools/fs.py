@@ -15,7 +15,8 @@
 
 A file is text, each code point one tryte between 1 and 9,841, or a
 program: `put` given an image assembled by `detrytus asm` (a .dti file)
-stores it as a program file in /bin, where the shell finds it, and
+stores it as a program file in /bin (in /sbin if the file is in a
+directory named sbin), where the shell finds it, and
 given a .s file assembles it first, or a Trice .tc file builds it
 first, linked with the .tc files it imports, or a Rust .rs file builds
 it with cargo and `detrytus ll` (docs/rust.md) (with $DETRYTUS, or
@@ -541,6 +542,7 @@ def libraries(source: Path) -> list[Path]:
 ROOT = Path(__file__).resolve().parent.parent
 RUST_TARGET = "riscv32imac-unknown-none-elf"
 TRYSTD = ROOT / "lib" / "rust" / "trystd"  # the system library, a crate
+TRYFS = ROOT / "lib" / "rust" / "tryfs"  # the filesystem, for sbin/fsck
 _CARGO_TOML = """\
 [package]
 name = "{name}"
@@ -553,7 +555,7 @@ crate-type = ["staticlib"]
 
 [dependencies]
 trystd = {{ path = "{trystd}" }}
-
+{more}
 [profile.release]
 opt-level = "s"
 panic = "abort"
@@ -578,8 +580,14 @@ def rust_ir(source: Path) -> list[Path]:
     name = re.sub(r"\W", "_", source.stem).lower()
     project = work / name
     project.mkdir(parents=True, exist_ok=True)
+    # A program that names tryfs (sbin/fsck) gets the filesystem's crate
+    # too, with its checker, which needs alloc.
+    uses_tryfs = re.search(r"\btryfs::", source.read_text()) is not None
+    more = (
+        f'tryfs = {{ path = "{TRYFS}", features = ["alloc"] }}\n' if uses_tryfs else ""
+    )
     (project / "Cargo.toml").write_text(
-        _CARGO_TOML.format(name=name, source=source.resolve(), trystd=TRYSTD)
+        _CARGO_TOML.format(name=name, source=source.resolve(), trystd=TRYSTD, more=more)
     )
     # The pinned toolchain: rustup reads the copy here (tools/toolchain.py).
     (project / "rust-toolchain.toml").write_text(toolchain.TOOLCHAIN_FILE.read_text())
@@ -613,7 +621,8 @@ def rust_ir(source: Path) -> list[Path]:
         raise FsError(f"cargo left no LLVM IR for {source} (in {release}: {found})")
     alloc = newest("alloc-*.ll")
     trystd = newest("trystd-*.ll")
-    return [program[-1], core[-1], *alloc[-1:], *trystd[-1:]]
+    tryfs = newest("tryfs-*.ll") if uses_tryfs else []
+    return [program[-1], core[-1], *alloc[-1:], *trystd[-1:], *tryfs[-1:]]
 
 
 def assemble(source: Path) -> bytes:
@@ -656,16 +665,19 @@ def kernel(file: Path) -> bytes:
 def put(fs: Filesystem, file: Path, path: str | None = None) -> str:
     """Add a host file: an assembled image, or a .s, .tc or .rs file built
     here, as a program, anything else as text. A program is named after its
-    file without .dti, .s, .tc or .rs and goes in /bin, made if missing; text keeps its
-    file's name and goes in /. A path puts it there instead, or in that
-    directory if one is there. Returns where it went."""
+    file without .dti, .s, .tc or .rs and goes in /bin, made if missing, or
+    in /sbin if its file is in a directory named sbin (the system's
+    programs: sbin/ in the repository); text keeps its file's name and goes
+    in /. A path puts it there instead, or in that directory if one is
+    there. Returns where it went."""
     data = assemble(file) if file.suffix in (".s", ".tc", ".rs") else file.read_bytes()
     program = data[:4] == DTI_MAGIC
     name = file.stem if program else file.name
     if path is None:
-        if program and fs.lookup("bin") is None:
-            fs.mkdir("bin")
-        path = f"/bin/{name}" if program else f"/{name}"
+        home = "sbin" if file.resolve().parent.name == "sbin" else "bin"
+        if program and fs.lookup(home) is None:
+            fs.mkdir(home)
+        path = f"/{home}/{name}" if program else f"/{name}"
     elif fs.is_dir(path):
         path = f"{path.rstrip('/')}/{name}"
     if program:
