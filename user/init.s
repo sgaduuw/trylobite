@@ -13,7 +13,9 @@
 # file, by a path that starts with a slash, and its arguments, words
 # split at spaces, which init starts through the file server, with the
 # console as its standard output and error, in the file's order, after
-# the servers. Empty lines and lines that start with # say nothing.
+# the servers. A line `login` has the console run /bin/login, which
+# asks who you are and starts that user's shell, instead of the shell.
+# Empty lines and lines that start with # say nothing.
 # Without /etc/init, or with no file server to read it, every server of
 # init_rows starts and no program.
 #
@@ -183,7 +185,7 @@ init_shend:
         lw    t0, init_shtries
         addi  t0, t0, 1
         sw    t0, init_shtries
-        la    a1, init_shname
+        lw    a1, init_shname_p
         li    t1, INIT_RETRIES
         bgt   t0, t1, 2f
         la    a2, init_again
@@ -357,7 +359,7 @@ init_startsh:
         addi  sp, sp, -3
         sw    ra, 0(sp)
         la    a1, init_starting
-        la    a2, init_shname
+        lw    a2, init_shname_p
         li    a3, 0
         call  init_say
         lw    ra, 0(sp)
@@ -370,15 +372,15 @@ init_startsh:
         bltz  a1, 2f
         li    a0, SYS_CALL
         li    a2, FS_SPAWN
-        la    a3, init_shfile
-        la    a4, init_shname
-        li    a5, 3                    # "sh" and its 0
+        lw    a3, init_shfile_p
+        lw    a4, init_shname_p
+        lw    a5, init_shlen           # "sh" and its 0
 1:      sys
 2:      bltz  a0, 3f
         sw    a0, init_sh
         ret
 3:      la    a1, init_nostart
-        la    a2, init_shfile
+        lw    a2, init_shfile_p
         li    a3, 0
         call  init_say
         li    a1, INIT_LOST
@@ -444,7 +446,18 @@ init_readtab:
 12:     lt    t0, 0(s2)
         li    t1, '/'
         beq   t0, t1, 20f              # a program file
-
+        la    a0, init_kwlogin         # "login": the console asks who
+        mv    a1, s2                   # you are before the shell
+        call  init_streq
+        beqz  a0, 16f
+        la    t0, init_loginfile
+        sw    t0, init_shfile_p
+        la    t0, init_loginname
+        sw    t0, init_shname_p
+        li    t0, 6                    # "login" and its 0
+        sw    t0, init_shlen
+        j     4b
+16:
         la    s3, init_rows            # else a server: which row?
         la    s4, init_want
 13:     lw    t0, ROW_PROG(s3)
@@ -760,6 +773,12 @@ init_again:    .string " ended, starting it again"
 init_giveup:   .string " ended too often, giving up on it"
 init_shname:   .string "sh"
 init_shfile:   .string "/bin/sh"
+init_loginname: .string "login"
+init_loginfile: .string "/bin/login"
+init_kwlogin:  .string "login"
+init_shfile_p: .word init_shfile       # what runs on the console: the shell,
+init_shname_p: .word init_shname       # or with "login" in /etc/init,
+init_shlen:    .word 3                 # /bin/login, its name's trytes and 0
 init_con:      .string "console"
 init_pipe:     .string "pipe"
 init_disk:     .string "disk"
