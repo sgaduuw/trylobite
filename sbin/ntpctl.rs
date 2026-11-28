@@ -1,4 +1,4 @@
-//! ntpctl [-s status|sources|all]: show what bin/ntpd knows, as
+//! ntpctl [-s status|sources|all]: show what sbin/ntpd knows, as
 //! OpenNTPD's ntpctl and ntpq -p do: whether the clock is set, from
 //! which server, when it was last stepped and by how much, and for each
 //! source its address, its own reference, stratum, when it last

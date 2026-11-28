@@ -30,7 +30,7 @@ uv run pytest    # builds both itself first
 uv run ruff check tests tools
 uv run ruff format --check tests tools
 detrytus run demo.s --ram-pages 40
-make BLOCKS=100  # disk.img: the kernel in its boot blocks, every program of bin/ (Makefile)
+make BLOCKS=243  # disk.img: the kernel in its boot blocks, bin/ in /bin, sbin/ in /sbin (Makefile)
 printf 'hello\nls bin\necho a b | upper\nexit\n' | detrytus run --input - --disk disk.img
 make run         # the shell on detrytus' default 59,049 pages with that disk and the network
 make benchmark   # time the emulator: 3 Rust programs sorting 10,000 lines
@@ -154,10 +154,14 @@ pipe.
   (`thread`, `sync`) and the time of day (`time`), the heap for `Vec`,
   `String` and `Box`, and `println!`. A program says `use
   trystd::prelude::*;` and `trystd::main!(run);` (`bin/echo.rs` is the
-  smallest, `bin/cp.rs` a full one, `bin/httpd.rs` a larger; one too
+  smallest, `bin/cp.rs` a full one, `sbin/httpd.rs` a larger; one too
   big for a file keeps its modules in a directory of its name, named
   with `#[path]`, as `bin/sh.rs` does with `bin/sh/`);
-  `tests/rstd.rs` tests the library from inside. Userland is meant to
+  `tests/rstd.rs` tests the library from inside. A program for
+  everyone goes in `bin/`; a daemon `/etc/init` starts, or a tool for
+  running the machine (`fsck`, `ifconfig`), goes in `sbin/`, which
+  becomes `/sbin`. A program whose source names `tryfs::` (`sbin/fsck.rs`)
+  is built with `lib/rust/tryfs` too (tools/fs.py, `rust_ir`). Userland is meant to
   be Rust alone, so trystd sits on the kernel's calls with no C library
   under it; its numbers come from `include/layout.s`, which its
   `build.rs` reads, so none is repeated. When a tool needs a call trystd

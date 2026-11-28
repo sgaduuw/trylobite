@@ -19,7 +19,7 @@
 # A send to a host whose Ethernet address is not known waits for ARP;
 # one such send waits at a time. A datagram to 255.255.255.255 goes to
 # every host on the wire, with no ARP, and one to 255.255.255.255 comes
-# to its port as if to our own address, as DHCP needs (bin/dhcp).
+# to its port as if to our own address, as DHCP needs (sbin/dhcp).
 #
 # TCP: a connection is a descriptor this server gives (SYS_GIVE), its
 # handle the connection's number: IP_CONNECT makes one, IP_LISTEN and

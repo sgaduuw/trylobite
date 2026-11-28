@@ -1,0 +1,253 @@
+//! fsck [-v]: check the filesystem on the disk, the one the file server
+//! has mounted at /, as Unix's fsck does, and say what is wrong with it.
+//! The checks are lib/rust/tryfs's checker, the same code as the host's
+//! `tools/fs.py check IMAGE`: every node's sum and level, no block used
+//! twice, keys in order, entries naming inodes that are there, links and
+//! sizes that add up, extents within their files and the disk, every
+//! inode reachable from the root, and the superblock's counts.
+//!
+//! It reads the disk itself, block by block from the disk server, into
+//! its own block windows, and writes nothing: the file server keeps the
+//! disk, and only it changes what is on it. That works while the file
+//! server works on, because the disk is copy-on-write: the tree a
+//! superblock names is never written over until a newer superblock is on
+//! the disk. So fsck reads the superblock's commit number before and
+//! after; if it is the same, every block it read was the committed tree's
+//! and what it found stands. If the file server committed in between, it
+//! checks again, up to three times.
+//!
+//! With -v it also says how many inodes and blocks are in use. Exit with
+//! 0 if the filesystem is sound, 4 if it is not (each problem on
+//! standard output, a line each), or 8 if it cannot check: no disk
+//! server, no filesystem on the disk, or a disk that changed under every
+//! try (said on standard error). Those are the BSD and Linux fsck's
+//! numbers.
+#![no_std]
+
+extern crate alloc;
+
+use alloc::alloc::{Layout, alloc_zeroed};
+use alloc::string::String;
+
+use trystd::prelude::*;
+use trystd::sys::{self, Server};
+use tryfs::layout::*;
+use tryfs::{Fs, Result, Slot, Store, check};
+
+trystd::main!(run);
+
+const USAGE: &str = "usage: fsck [-v]";
+const TRIES: usize = 3;
+// Exit codes, as fsck(8)'s.
+const SOUND: i32 = 0;
+const UNSOUND: i32 = 4;
+const CANNOT: i32 = 8;
+
+static DISK: Server = Server::new(b"disk\0", DISK_PROTOCOL as i32);
+
+unsafe extern "C" {
+    #[link_name = "detrytus.lw"]
+    fn lw(p: *const u8) -> i64;
+}
+
+/// Block windows to read into: the tree needs four at once (tryfs's
+/// store.rs); the rest are a cache.
+const NS: usize = 6;
+const NONE: i64 = -1;
+
+#[derive(Clone, Copy)]
+struct Win {
+    block: i64,
+    used: u32,
+    checked: bool,
+    made: bool,
+}
+
+/// A read-only store: blocks read from the disk server into this
+/// process's block windows, the one used least recently replaced.
+struct Disk {
+    w: [Win; NS],
+    clock: u32,
+}
+
+/// Window `k`'s centre, as the disk server takes it.
+fn centre(k: usize) -> i64 {
+    V_BLOCK + PAGE * k as i64
+}
+
+impl Disk {
+    fn new() -> Disk {
+        Disk { w: [Win { block: NONE, used: 0, checked: false, made: false }; NS], clock: 0 }
+    }
+
+    /// Forget every block, so that each is read again.
+    fn clear(&mut self) {
+        for w in self.w.iter_mut() {
+            w.block = NONE;
+        }
+    }
+}
+
+impl Store for Disk {
+    fn load(&mut self, b: i64) -> Result<Slot> {
+        self.clock += 1;
+        if let Some(k) = (0..NS).find(|&k| self.w[k].block == b) {
+            self.w[k].used = self.clock;
+            return Ok(k);
+        }
+        let k = (0..NS).min_by_key(|&k| self.w[k].used).unwrap_or(0);
+        if !self.w[k].made {
+            let r = sys::call(sys::SYS_WINDOW, &[k as i32]);
+            if r < 0 {
+                return Err(r as i64);
+            }
+            self.w[k].made = true;
+        }
+        self.w[k].block = NONE; // nothing, unless the read works
+        match DISK.call(DK_READ as i32, &[b as i32, centre(k) as i32]) {
+            Ok(0) => {}
+            Ok(r) => return Err(r as i64),
+            Err(e) => return Err(e.raw_os_error().unwrap_or(sys::E_IO) as i64),
+        }
+        self.w[k] = Win { block: b, used: self.clock, checked: false, made: true };
+        Ok(k)
+    }
+
+    #[inline(always)]
+    fn word(&self, s: Slot, i: usize) -> i64 {
+        let p = (centre(s) + BLOCK_W0) as usize as *const u8;
+        unsafe { lw(p.wrapping_add(3 * i)) }
+    }
+
+    fn forget(&mut self, b: i64) {
+        for w in self.w.iter_mut() {
+            if w.block == b {
+                w.block = NONE;
+            }
+        }
+    }
+
+    fn checked(&self, s: Slot) -> bool {
+        self.w[s].checked
+    }
+
+    fn set_checked(&mut self, s: Slot) {
+        self.w[s].checked = true;
+    }
+
+    // Mounting and checking read: nothing below is ever asked of a
+    // store that only they use.
+    fn zero(&mut self, _b: i64) -> Result<Slot> {
+        Err(E_INVAL)
+    }
+
+    fn set_word(&mut self, _s: Slot, _i: usize, _w: i64) {}
+
+    fn copy_to(&mut self, _s: Slot, _to: i64) -> Result<Slot> {
+        Err(E_INVAL)
+    }
+
+    fn set_node(&mut self, _s: Slot) {}
+
+    fn set_seq(&mut self, _seq: i64) {}
+
+    fn flush(&mut self) -> Result<()> {
+        Ok(())
+    }
+
+    fn discard(&mut self) {}
+}
+
+/// The commit the superblock on the disk now names, read afresh.
+fn disk_seq(fs: &mut Fs<Disk>) -> Result<i64> {
+    fs.store.forget(0);
+    let s = fs.store.load(0)?;
+    Ok(fs.store.word(s, SB_SEQ as usize))
+}
+
+/// What a failed mount means, as well as fsck can say.
+fn why_not(fs: &mut Fs<Disk>, e: i64) -> String {
+    if e != E_IO {
+        return String::from(io::Error::from_raw(e as i32).description());
+    }
+    if fs.root == 0 {
+        return String::from("the superblock is damaged (its sum is wrong)");
+    }
+    // Mounting walked the tree and stopped at something; the checker's
+    // walk says where, if it was a node.
+    match check::records(fs) {
+        Err(e) => e,
+        Ok(_) => String::from("a block is used twice, or a node is at the wrong level, or an extent reaches outside the disk"),
+    }
+}
+
+/// The filesystem, in the heap: its bit sets of blocks are thousands of
+/// trytes, more than the stack has room for.
+fn filesystem() -> &'static mut Fs<Disk> {
+    let p = unsafe { alloc_zeroed(Layout::new::<Fs<Disk>>()) } as *mut Fs<Disk>;
+    if p.is_null() {
+        eprintln!("fsck: no memory");
+        trystd::process::exit(CANNOT);
+    }
+    unsafe {
+        (&raw mut (*p).store).write(Disk::new());
+        let fs = &mut *p;
+        fs.reset();
+        fs
+    }
+}
+
+fn run() -> i32 {
+    let mut verbose = false;
+    for arg in env::args().skip(1) {
+        match arg {
+            "-v" => verbose = true,
+            _ => {
+                eprintln!("{USAGE}");
+                return CANNOT;
+            }
+        }
+    }
+    if DISK.pid().is_err() {
+        eprintln!("fsck: no disk server");
+        return CANNOT;
+    }
+    let fs = filesystem();
+    for _ in 0..TRIES {
+        fs.store.clear();
+        fs.reset();
+        let Ok(before) = disk_seq(fs) else {
+            eprintln!("fsck: cannot read the disk");
+            return CANNOT;
+        };
+        let found = match fs.mount() {
+            Ok(()) => Ok(check::check(fs)),
+            Err(e) => Err((e, why_not(fs, e))),
+        };
+        if disk_seq(fs) != Ok(before) {
+            continue; // the file server committed: look again
+        }
+        return match found {
+            Err((e, _)) if e == E_NOFS => {
+                eprintln!("fsck: no filesystem on the disk");
+                CANNOT
+            }
+            Err((_, why)) => {
+                println!("{why}");
+                UNSOUND
+            }
+            Ok(bad) => {
+                for b in &bad {
+                    println!("{b}");
+                }
+                if verbose {
+                    let used = fs.blocks - fs.free_blocks();
+                    println!("{} inodes, {used} of {} blocks in use, commit {}", fs.inodes, fs.blocks, fs.seq);
+                }
+                if bad.is_empty() { SOUND } else { UNSOUND }
+            }
+        };
+    }
+    eprintln!("fsck: the disk kept changing while it was checked; try again");
+    CANNOT
+}

@@ -24,7 +24,7 @@ the image is the same either way.
 The firmware enters the kernel on hart 0, which sets up its page
 allocator and then says what it found, on its log, before it starts
 init (`kernel/rust/trykern/src/boot.rs`). This is the boot of the `shell.s` build, with
-a disk of 100 blocks:
+a disk of 243 blocks:
 
 ```text
 trylobite: version 0.1.0, a microkernel for detrytus, the balanced-ternary machine
@@ -32,7 +32,7 @@ trylobite: memory: 59049 pages (1162261467 trytes), 59030 free
 trylobite: harts: 1
 trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
-trylobite: disk0: block device, 100 blocks, at page -14
+trylobite: disk0: block device, 243 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
 trylobite: process table: 27 slots, 9 programs in the image
 trylobite: starting init
@@ -290,7 +290,7 @@ keeps an offset from it, which `clock` adds, and a step changes the
 offset; it is gone at power off, as the machine has no battery to keep
 it. Only init's children may step it, the servers and the programs
 `/etc/init` names, which the person who wrote that file chose: what
-the shell runs may not (`E_PERM`), as on Unix only root may. `bin/ntpd`
+the shell runs may not (`E_PERM`), as on Unix only root may. `sbin/ntpd`
 keeps the clock right over the network (SNTP, RFC 4330): started from
 `/etc/init` (the repository's starts it), it looks up `pool.ntp.org`,
 or the server it is given, and each round asks up to four of its
@@ -304,7 +304,7 @@ name up again). `ntpd -q SERVER` steps the clock once and exits, and
 offset, round trip and stratum.
 
 Between rounds ntpd serves as `ntp` (`NTP_PROTOCOL` 1), and
-`bin/ntpctl` asks it, as OpenNTPD's `ntpctl` or `ntpq -p` do: `ntpctl
+`sbin/ntpctl` asks it, as OpenNTPD's `ntpctl` or `ntpq -p` do: `ntpctl
 -s status` says how many sources answer, whether and from which the
 clock was set, and when it was last stepped and by how much; `ntpctl
 -s sources` lists each source's address, its own reference, stratum,
@@ -701,8 +701,8 @@ trystd (`trystd::env`) reads the environment with `var`, `var_bytes`,
 `vars` and `vars_bytes`; `set_var` and `remove_var` build a new block on
 the heap and name it, and `Command::env` and `env_remove` change a
 child's for its start alone. `Command` looks a name without a slash up
-in the directories of `$PATH`, as the shell does, `/bin` if it is not
-set.
+in the directories of `$PATH`, as the shell does, `/bin:/sbin` if it is
+not set.
 
 ## The console
 
@@ -891,7 +891,7 @@ A datagram sent to 255.255.255.255 goes to every host on the wire
 datagram to 255.255.255.255 comes to its port as if to the machine's own
 address (its checksum taken over that address); nothing else to
 everyone is taken, and the echo service answers no broadcast. That is
-what DHCP needs: **`bin/dhcp`** broadcasts a DISCOVER from port 68, takes
+what DHCP needs: **`sbin/dhcp`** broadcasts a DISCOVER from port 68, takes
 the first OFFER, REQUESTs it, and gives what the ACK says to the IP
 server (`IP_CONFIG` and `IP_NAMESERVER`): the address, the prefix length
 from the mask, the first router and the first name server. It asks from
@@ -903,7 +903,7 @@ of it, and starts over after 60 s when nobody answers; with no answer
 at all the machine keeps 10.0.0.2. detrytus's `--net user` leases
 10.0.0.15/24.
 
-**`bin/telnetd [-p PORT] [-n COUNT]`** is a remote shell: it takes TCP
+**`sbin/telnetd [-p PORT] [-n COUNT]`** is a remote shell: it takes TCP
 connections on port 23 and gives each a `/bin/sh` whose standard input,
 output and error are the connection, through a pipe each way, speaking
 the Telnet protocol (RFC 854). It says it will ECHO and
@@ -921,7 +921,7 @@ server that echoes (telnetd), where Ctrl-C goes to the server too, and
 otherwise in line mode, editing a line on the console and sending it at
 Enter, so it talks to any TCP service; Ctrl-] ends it.
 
-`bin/ping HOST [COUNT]`, `bin/ifconfig [ADDRESS/PREFIX [GATEWAY]]`
+`bin/ping HOST [COUNT]`, `sbin/ifconfig [ADDRESS/PREFIX [GATEWAY]]`
 (`ifconfig nameserver ADDRESS` sets the name server), `bin/host NAME
 [SERVER]` and `bin/nc` are its tools in the shell; a HOST is an address
 or a name. `nc HOST PORT` connects,
@@ -963,7 +963,30 @@ as `fs`, protocol `FS_PROTOCOL`, and clients find it by that name. It
 also starts program files: a program from the disk is the file server's
 doing, not the kernel's (`spawnw`). `tools/fs.py` makes and changes
 filesystems on the host, and stores a `.s` or `.dti` file as a program,
-in `/bin`.
+in `/bin`, or in `/sbin` for one of the repository's `sbin/`.
+
+**`/bin` and `/sbin`.** As on Unix, `/bin` holds the tools anyone uses
+and `/sbin` the system's own programs: the daemons `/etc/init` starts
+(`dhcp`, `ntpd`, `telnetd`, `httpd`) and the tools for running the
+machine (`fsck`, `ifconfig`, `ntpctl`). Their sources are in `bin/` and
+`sbin/`, and `make` and the tests put each directory's programs in its
+namesake on the disk. Both are on the default `$PATH`, `/bin:/sbin`:
+there are no users yet, so everyone is the administrator.
+
+**fsck.** `sbin/fsck [-v]` checks the filesystem the file server has
+mounted, with `lib/rust/tryfs`'s checker, the code behind the host's
+`tools/fs.py check IMAGE` (docs/filesystem.md, Checking): sums and
+levels, no block used twice, keys in order, entries, links and sizes,
+extents, every inode reachable, the superblock's counts. It reads the
+disk itself, from the disk server into its own block windows, and
+writes nothing. That is safe while the file server works on, because
+the tree a superblock names is never written over until a newer
+superblock is on the disk: `fsck` reads the superblock's commit number
+(`SB_SEQ`) before and after, and if a commit came in between it checks
+again, up to three times. It prints each problem on a line and exits
+with 0 (sound), 4 (problems found) or 8 (it could not check), the BSD
+and Linux numbers; `-v` adds the inodes and blocks in use. It repairs
+nothing.
 
 ## Pipes
 
@@ -993,7 +1016,7 @@ starts with `#`, says nothing. A line names either
   words split at spaces (no quoting): init has the file server start
   it, after the servers and in the file's order, with the console as
   its standard output and error and no standard input, and says
-  `init: started /bin/httpd, process 7`.
+  `init: started /sbin/httpd, process 7`.
 
 Init reads all of it, a piece at a time, and keeps the words of the
 lines that say something, at most 729 characters of them (`INIT_TAB`;
@@ -1003,16 +1026,16 @@ kernel's log a line it cannot follow (`init: /etc/init: no server named www`, `i
 start /bin/nothing`). Without `/etc/init`, or without a file server to
 read it, init starts every server and no program, so a disk with no
 `/etc` starts the same servers as the `etc/init` that `make` puts on
-`disk.img`, which also starts `bin/dhcp -d` and `bin/ntpd`, and has
-the remote shell `bin/telnetd` commented out:
+`disk.img`, which also starts `sbin/dhcp -d` and `sbin/ntpd`, and has
+the remote shell `sbin/telnetd` commented out:
 
 ```text
 pipe
 net
 ip
-/bin/dhcp -d
-/bin/ntpd
-# /bin/telnetd
+/sbin/dhcp -d
+/sbin/ntpd
+# /sbin/telnetd
 ```
 
 Then:
@@ -1028,7 +1051,7 @@ Then:
   server first: `init: disk ended, starting it again`.
 - A program from `/etc/init` that exits is done, and is not started
   again: a one-off job. One that faults or is killed is, as a server
-  is: `init: /bin/httpd ended, starting it again`.
+  is: `init: /sbin/httpd ended, starting it again`.
 - Each server, program and the shell is started again at most 3 times
   (`INIT_RETRIES`). Then init gives up on it (`init: disk ended too
   often, giving up on it`): a server stays down with what needs it, and
@@ -1077,7 +1100,8 @@ what is there, so any terminal follows:
 The keys arrive as ANSI sequences (`ESC [ A`, `ESC O H`, `ESC [ 3 ~`,
 ...); any other sequence, and other control characters, do nothing.
 Tab completes the first word of a command (at the start of the line or
-after `|`) from the built-ins, `pingpong` and the files of `/bin`, and
+after `|`) from the built-ins, `pingpong` and the files of `$PATH`'s
+directories (`/bin` and `/sbin`), and
 any other word, or one holding a slash, as a path, from its
 directory. One name is typed out, with a space after it, or a slash
 after a directory. Several are typed as far as they agree; when that
@@ -1186,7 +1210,7 @@ alone. `export` makes a variable part of the environment of every
 program the shell starts from then on, and an exported variable's
 every change goes there at once (`trystd::env::set_var`). The shell
 starts with its own environment's variables, exported, and gives `PATH`
-(`/bin`) and `HOME` (`/`) those values if it came without them. In a
+(`/bin:/sbin`) and `HOME` (`/`) those values if it came without them. In a
 word, `$NAME` and `${NAME}` are a variable's value, nothing if it is not
 set; `${NAME:-WORD}` is WORD when it is unset or empty, `${NAME-WORD}`
 when it is unset, `${#NAME}` its length; `$?` is the last command's
@@ -1204,8 +1228,8 @@ code exits with `$?`.
 
 **Programs.** `pingpong` is in the kernel image. Any other word names a
 program file: a path if it holds a slash, else the first file of that
-name in the directories `$PATH` lists, separated by `:` (`/bin` when
-`PATH` is not set), which the file server starts as the shell's child,
+name in the directories `$PATH` lists, separated by `:` (`/bin:/sbin`
+when `PATH` is not set), which the file server starts as the shell's child,
 with the line's words as its arguments, the command first (`wc notes
 more`, `echo hi`), and the shell's environment. A program
 finds them as `argc` and `argv` at `V_ARGV` (docs/filesystem.md,
@@ -1286,7 +1310,7 @@ the prompt drops the line typed so far. **Ctrl-Z** stops the job (Job
 control, above).
 
 ```bash
-tools/fs.py new disk.img 100 notes.txt bin/*.rs
+tools/fs.py new disk.img 243 notes.txt bin/*.rs
 tools/fs.py mkdir disk.img docs
 tools/fs.py put disk.img README.md docs
 printf 'ls\nls bin\ncat docs/README.md\nwrite docs/motd hello\nhello > docs/hi\n' > session.txt

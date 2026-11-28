@@ -11,7 +11,7 @@
 //! without a network should not have it in the middle of a session.
 //!
 //! While it waits it serves as "ntp" (NTP_PROTOCOL): NTP_STATUS gives
-//! its state as text, which bin/ntpctl shows (docs/kernel.md, The time
+//! its state as text, which sbin/ntpctl shows (docs/kernel.md, The time
 //! of day, for the format).
 //!
 //! -q asks once, sets the clock and exits, as ntpd -q does. -n asks

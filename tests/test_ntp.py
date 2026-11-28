@@ -1,4 +1,4 @@
-"""bin/ntpd sets the time of day from an NTP server. The tests need no
+"""sbin/ntpd sets the time of day from an NTP server. The tests need no
 internet: tests/ntpsd.rs serves on the machine's own address over a loop
 link, with a time a fixed offset from the machine's clock, and detrytus
 --clock fixes that clock, so runs repeat exactly."""
@@ -64,7 +64,7 @@ def test_ntpd_asks_and_only_init_s_programs_set_the_clock(shell):
 
 
 def test_ntpd_from_etc_init_sets_the_clock(shell):
-    etc_init = "pipe\nnet\nip\n/bin/ntpsd 3600\n/bin/ntpd 10.0.0.2\n"
+    etc_init = "pipe\nnet\nip\n/bin/ntpsd 3600\n/sbin/ntpd 10.0.0.2\n"
     out = session(shell, "sleep 5000000\ndate +%T\n", etc_init)
     assert re.search(
         # Loading the shell from disk meanwhile can slow the answer.
@@ -92,7 +92,7 @@ def test_ntpd_from_etc_init_sets_the_clock(shell):
 
 
 def test_ntpctl_shows_a_source_that_does_not_answer(shell):
-    etc_init = "pipe\nnet\nip\n/bin/ntpd 10.0.0.9\n"
+    etc_init = "pipe\nnet\nip\n/sbin/ntpd 10.0.0.9\n"
     out = session(shell, "sleep 9000000\nntpctl -s all\n", etc_init)
     assert re.search(
         r"\$ ntpctl -s all\n"

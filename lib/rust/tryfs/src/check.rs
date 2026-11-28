@@ -5,10 +5,10 @@
 //! sizes add up, extents stay within their files, every inode is
 //! reachable from the root, and the superblock's counts are right.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::format;
-use std::string::String;
-use std::vec::Vec;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
 
 use crate::fs::{Fs, Inode};
 use crate::key::{self, Key, NAME_LEN};
@@ -88,7 +88,7 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
     let mut bad = Vec::new();
     let all = match records(fs) {
         Ok(all) => all,
-        Err(e) => return std::vec![e],
+        Err(e) => return alloc::vec![e],
     };
     let mut inodes: BTreeMap<i64, Inode> = BTreeMap::new();
     let mut entries: Vec<(i64, Vec<i32>, i64, i64)> = Vec::new(); // dir, name, ino, type
@@ -198,7 +198,7 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
     }
     // Reachable from the root, going down.
     let mut seen = BTreeSet::from([ROOT_INO]);
-    let mut todo = std::vec![ROOT_INO];
+    let mut todo = alloc::vec![ROOT_INO];
     while let Some(dir) = todo.pop() {
         for (d, _, ino, _) in &entries {
             if *d == dir && seen.insert(*ino) && inodes.get(ino).is_some_and(Inode::is_dir) {
