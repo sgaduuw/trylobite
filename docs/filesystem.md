@@ -382,7 +382,8 @@ file or directory`, and carry on.
 A command that is neither built in nor one of the programs in the
 kernel image (only `pingpong`) is a program file, which `spawnf`
 (`FS_SPAWN`) starts: the path given, if it holds a slash, or else the file of that
-name in `/bin`, as a Unix shell searches its `PATH`, with the line's
+name in the first of `$PATH`'s directories (`/bin:/sbin`) that has
+one, as a Unix shell searches, with the line's
 words (redirections left out) as its arguments. Nothing there, or
 no filesystem, is `sh: no such program: NAME`; a text file or a
 directory is `sh: not a program: NAME`. The programs in `bin/` are
@@ -392,7 +393,9 @@ they are `echo`, `upper`, `wc`, `head`, `grep`, `sort`, `diff` and
 and `ls`, `stat` (every field of an inode, its times to the nanosecond)
 and `chmod MODE PATH...` (an octal mode) for what the inodes hold;
 `touch` sets an existing file's times to now
-(docs/kernel.md, The shell).
+(docs/kernel.md, The shell). The system's programs are in `sbin/`, for
+`/sbin`: the daemons `/etc/init` starts and `fsck`, `ifconfig` and
+`ntpctl` (docs/kernel.md, Files).
 
 ## Program files
 
@@ -465,7 +468,7 @@ $ wc notes more
 ## The host tool
 
 ```bash
-tools/fs.py new disk.img 100 notes.txt bin/*.rs   # programs go in /bin
+tools/fs.py new disk.img 100 notes.txt bin/*.rs sbin/*.rs  # in /bin and /sbin
 tools/fs.py ls disk.img
 tools/fs.py ls disk.img bin
 tools/fs.py mkdir disk.img docs
@@ -494,17 +497,24 @@ does: mounting walks the tree and checks each node's sum, level and
 that no block is used twice, and then every key must be in order, every
 entry must name an inode that is there, every inode must be reached
 from the root with as many links as names, extents must stay within
-their file's size, and the superblock's counts must be right. It refuses a name, text or path that does not fit.
+their file's size, and the superblock's counts must be right
+(`lib/rust/tryfs/src/check.rs`). Inside the machine, `sbin/fsck` runs
+the same checker on the mounted disk (docs/kernel.md, Files). The tool
+refuses a name, text or path that does not fit.
 Given an image assembled by `detrytus asm`, or a `.s` file, which it
 assembles with `detrytus` first, `put` and `new` store it as a program
 file, named after the file without `.dti` or `.s`, in `/bin` unless a
-path is given, and refuse one that does not lie between `V_USER − 1`
+path is given (in `/sbin` for a file in a directory named `sbin`), and refuse one that does not lie between `V_USER − 1`
 and `EXEC_MAX` trytes above it. `cat` refuses a program file, and `rm` a
 directory with anything in it.
 
 ## Later
 
 - Users, and permission checks on the fields every inode already has.
+- A repair mode for `fsck`: link counts, directory sizes, the
+  superblock's counts, entries naming nothing, and unreachable inodes
+  into a `lost+found`. It has to go through the file server, which
+  keeps the disk and its own idea of what is on it.
 - Checksums on file data, and more than one superblock, as bcachefs
   keeps, so that a damaged block is found and the last commit survives
   one.

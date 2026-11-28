@@ -1,4 +1,4 @@
-"""bin/telnetd gives a TCP connection a shell, and bin/telnet reaches
+"""sbin/telnetd gives a TCP connection a shell, and bin/telnet reaches
 it: both on one machine, over a loop link, telnetd started by
 /etc/init."""
 
@@ -28,7 +28,7 @@ def session(shell, typed: str, etc_init: str | None = None) -> str:
     return re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
 
 
-TELNETD = "pipe\nnet\nip\n/bin/telnetd -n 1\n"
+TELNETD = "pipe\nnet\nip\n/sbin/telnetd -n 1\n"
 
 
 def test_telnet_reaches_a_remote_shell(shell):

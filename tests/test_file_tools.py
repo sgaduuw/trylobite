@@ -31,7 +31,7 @@ def said(shell, typed: str, on=None) -> str:
 def test_touch_makes_empty_files_and_leaves_others_alone(shell):
     on = bin_disk(notes=NOTES)
     assert said(shell, "touch a b notes\nls\ntouch\n", on) == (
-        "$ touch a b notes\n$ ls\n0 a\n0 b\nbin/\n40 notes\n"
+        "$ touch a b notes\n$ ls\n0 a\n0 b\nbin/\n40 notes\nsbin/\n"
         "$ touch\nusage: touch FILE...\nsh: exit 1\n$ \n"
     )
     assert said(shell, "touch no/a bin\n", on) == (

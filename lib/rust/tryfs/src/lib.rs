@@ -25,6 +25,8 @@
 
 #[cfg(any(test, feature = "std"))]
 extern crate std;
+#[cfg(feature = "alloc")]
+extern crate alloc;
 
 pub mod layout {
     //! include/layout.s's numbers, every one an i64.
@@ -41,7 +43,7 @@ pub mod store;
 pub mod sum;
 pub mod tree;
 
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 pub mod check;
 #[cfg(feature = "std")]
 pub mod mem;

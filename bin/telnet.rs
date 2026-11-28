@@ -1,5 +1,5 @@
 //! telnet HOST [PORT]: talk to a TCP service, port 23 (a remote shell,
-//! bin/telnetd) unless PORT says, as Unix's telnet does: what is typed
+//! sbin/telnetd) unless PORT says, as Unix's telnet does: what is typed
 //! goes to it, what it sends is printed, until it closes the connection
 //! or Ctrl-] is typed.
 //!

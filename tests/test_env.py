@@ -33,9 +33,9 @@ def test_a_program_reads_changes_and_passes_on_its_environment(shell):
         "$ export GREETING=hi\n"
         "$ renv\n"
         'start Ok("hi")\n'
-        'vars [("PATH", "/bin"), ("HOME", "/"), ("A", "uno"), ("B", "two")]\n'
+        'vars [("PATH", "/bin:/sbin"), ("HOME", "/"), ("A", "uno"), ("B", "two")]\n'
         "missing Err(NotPresent)\n"
-        'child "PATH=/bin\\nHOME=/\\nA=uno\\nC=three\\n"\n'
+        'child "PATH=/bin:/sbin\\nHOME=/\\nA=uno\\nC=three\\n"\n'
         "after Err(NotPresent)\n"
         'name "" invalid argument\n'
         'name "x=y" invalid argument\n'
@@ -43,14 +43,14 @@ def test_a_program_reads_changes_and_passes_on_its_environment(shell):
         'kept Ok("uno")\n'
         "fault true\n"
         "unended true\n"
-        'still "PATH=/bin\\nHOME=/\\nA=uno\\nB=two\\n"\n'
+        'still "PATH=/bin:/sbin\\nHOME=/\\nA=uno\\nB=two\\n"\n'
         "$ \n"
     )
 
 
 def test_the_shell_starts_with_path_and_home(shell):
     assert said(shell, "env\necho $PATH $HOME\n") == (
-        "$ env\nPATH=/bin\nHOME=/\n$ echo $PATH $HOME\n/bin /\n$ \n"
+        "$ env\nPATH=/bin:/sbin\nHOME=/\n$ echo $PATH $HOME\n/bin:/sbin /\n$ \n"
     )
 
 
@@ -64,7 +64,7 @@ def test_a_variable_is_the_shells_until_exported(shell):
         "$ printenv A\nsh: exit 1\n"
         "$ export A\n$ printenv A\none\n"
         "$ export B='two words' C\n$ printenv B C\ntwo words\n\n"
-        "$ unset A B\n$ printenv\nPATH=/bin\nHOME=/\nC=\n$ \n"
+        "$ unset A B\n$ printenv\nPATH=/bin:/sbin\nHOME=/\nC=\n$ \n"
     )
 
 
@@ -73,7 +73,7 @@ def test_assignments_before_a_command_are_for_it_alone(shell):
     assert said(shell, typed) == (
         "$ X=1 Y=2 printenv X Y\n1\n2\n"
         "$ printenv X\nsh: exit 1\n"
-        "$ X=3 env\nPATH=/bin\nHOME=/\nX=3\n"
+        "$ X=3 env\nPATH=/bin:/sbin\nHOME=/\nX=3\n"
         "$ echo $X.\n.\n$ \n"
     )
 
@@ -140,8 +140,8 @@ def test_export_and_set_list_variables(shell):
     typed = "A='x y'\nexport B=1\nexport\nset\n"
     assert said(shell, typed) == (
         "$ A='x y'\n$ export B=1\n$ export\n"
-        "export PATH=/bin\nexport HOME=/\nexport B=1\n"
-        "$ set\nPATH=/bin\nHOME=/\nA='x y'\nB=1\n$ \n"
+        "export PATH=/bin:/sbin\nexport HOME=/\nexport B=1\n"
+        "$ set\nPATH=/bin:/sbin\nHOME=/\nA='x y'\nB=1\n$ \n"
     )
 
 

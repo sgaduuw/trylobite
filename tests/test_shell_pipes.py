@@ -39,7 +39,7 @@ def test_a_built_in_can_write_into_a_pipe_or_read_from_one(shell):
     on = bin_disk(notes="one two\nthree\n")
     assert said(shell, "cat notes | wc\nhello | cat\nls | upper\n", on) == (
         f"$ cat notes | wc\n2 3 14\n$ hello | cat\n{HELLO}"
-        "$ ls | upper\nBIN/\n14 NOTES\n$ \n"
+        "$ ls | upper\nBIN/\n14 NOTES\nSBIN/\n$ \n"
     )
 
 

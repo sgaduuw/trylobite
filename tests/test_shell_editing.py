@@ -121,7 +121,7 @@ def test_nothing_to_complete_rings_the_bell(shell):
 def test_names_with_a_leading_dot_complete_only_when_asked(shell):
     on = bin_disk(**{".hidden": "secret\n", "seen": "shown\n"})
     out = said(shell, "cat \t\t\b\b\b\b\ncat .\t\n", on)
-    assert f"$ cat {BEL}\nbin/   seen\n$ cat " in out
+    assert f"$ cat {BEL}\nbin/   sbin/  seen\n$ cat " in out
     assert "$ cat .hidden \nsecret\n" in out
 
 
