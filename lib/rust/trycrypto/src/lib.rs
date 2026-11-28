@@ -9,7 +9,8 @@
 //!   and the one-time authenticator.
 //! - `x25519_dalek`: Diffie-Hellman key agreement on Curve25519.
 //! - `ed25519_dalek`: Ed25519 signatures.
-//! - `hmac`, `pbkdf2`: HMAC, and PBKDF2 over it, for password hashes.
+//! - `hmac`, `pbkdf2`: HMAC, and PBKDF2 over it, for password hashes;
+//!   `password` writes and checks /etc/shadow's with them.
 //! - `subtle`: comparisons in constant time, for authenticators.
 //! - `base64ct`: Base64 in constant time, for key files.
 //!
@@ -17,6 +18,10 @@
 //! which tools/fs.py builds every program that uses it from.
 //! Randomness comes from `trystd::random`, the machine's entropy source.
 #![no_std]
+
+extern crate alloc;
+
+pub mod password;
 
 pub use base64ct;
 pub use chacha20;

@@ -678,6 +678,45 @@ trystd has the calls as `users::cred`, `getuid`, `geteuid`, `getgid`,
 `name:x:uid:gid:gecos:home:shell` and `name:x:gid:member,member`.
 `bin/id` and `bin/whoami` say who a process is.
 
+**Logging in.** Passwords are in `/etc/shadow`, a line per user,
+`name:hash`, which only root may read or write (mode 600). A hash is
+PBKDF2 over HMAC-SHA-256 (RFC 8018), written as passlib's
+pbkdf2_sha256 writes it, `$pbkdf2-sha256$ROUNDS$SALT$HASH`, with a
+random 16-byte salt from the kernel's `random` and 2,000 rounds; each
+hash keeps its rounds, so a later default can be higher. None of it is
+our own: `trycrypto::password` puts the RustCrypto crates' `pbkdf2`,
+`hmac` and `sha2` together, and compares in constant time with
+`subtle`. `tools/fs.py hash PASSWORD` makes the same hash on the host
+with Python's hashlib. An empty hash is no password; one that is not a
+hash (`*`, `!`) is an account no password opens.
+
+- **`bin/login [-r]`** reads a name and a password, not echoed, checks
+  the hash, then becomes the user (`users::become_user`: their groups,
+  as `/etc/group` lists them and their own, then their group and user
+  ids, all three), goes to their home, sets `USER`, `LOGNAME`, `HOME`
+  and `SHELL` and runs their shell. A user with no password needs
+  only their name at the console, and with `-r` (remote, as telnetd
+  starts it) may not log in at all. Every failure says only `Login
+  incorrect`, a name with no such user asked for a password all the
+  same. At the console, where it stays root to ask again, it starts
+  each session from a process of its own (`login -s NAME`), since a
+  child inherits all three of its parent's ids.
+- **`bin/passwd [NAME]`** and **`passwd -d NAME`** change a password,
+  or remove one (root only). They are setuid root (mode 4755, as
+  `tools/fs.py` makes them): anyone may change their own, giving the
+  old password first if there is one, root anyone's. The file is
+  written anew beside the old and renamed over it
+  (`users::set_shadow_hash`).
+- **`bin/su [-c COMMAND] [NAME]`**, setuid root too, becomes NAME (root
+  if none) and runs their shell or `sh -c COMMAND`, asking for NAME's
+  password unless root runs it. A user with no password cannot be
+  become by anyone else.
+
+The console stays root's shell unless `/etc/init` says `login`, so a
+new disk and the tests start as before; root has no password there,
+and the remote logins of `sbin/telnetd` let no one in until a user has
+one.
+
 ## The environment
 
 Each process has an environment: `NAME=value` strings, each ended by
@@ -904,19 +943,22 @@ of it, and starts over after 60 s when nobody answers; with no answer
 at all the machine keeps 10.0.0.2. detrytus's `--net user` leases
 10.0.0.15/24.
 
-**`sbin/telnetd [-p PORT] [-n COUNT]`** is a remote shell: it takes TCP
-connections on port 23 and gives each a `/bin/sh` whose standard input,
-output and error are the connection, through a pipe each way, speaking
-the Telnet protocol (RFC 854). It says it will ECHO and
+**`sbin/telnetd [-p PORT] [-n COUNT]`** gives remote logins: it takes
+TCP connections on port 23 and gives each a `/bin/login -r` (Users,
+below) whose standard input, output and error are the connection,
+through a pipe each way, speaking the Telnet protocol (RFC 854); login
+then runs the user's shell. It says it will ECHO and
 SUPPRESS-GO-AHEAD, so a client sends each key as typed and the shell's
 own echo and line editing work as at the console; CR LF and CR NUL
 from the client become CR, the shell's newlines go out as CR LF, and
 Ctrl-C (or Interrupt Process) is `SIGINT` to what the shell runs, or
 the key that drops the line at the prompt. A shell whose standard input
-is not the console leaves the console's foreground alone. There are no
-users or passwords, so nothing starts it unasked: `/etc/init` has a
-line for it to uncomment. On `--net user` only the host reaches it,
-through detrytus' `--forward 2323:23` (`telnet localhost 2323`).
+is not the console leaves the console's foreground alone. Over telnet
+login lets in no one without a password, and root has none on a new
+disk, so a user needs one set with `passwd` first; Telnet sends it
+unencrypted. `/etc/init` starts it. On `--net user` only the host
+reaches it, through detrytus' `--forward 2323:23` (`telnet localhost
+2323`).
 **`bin/telnet HOST [PORT]`** is the client: in character mode with a
 server that echoes (telnetd), where Ctrl-C goes to the server too, and
 otherwise in line mode, editing a line on the console and sending it at
@@ -1060,18 +1102,25 @@ kernel's log a line it cannot follow (`init: /etc/init: no server named www`, `i
 start /bin/nothing`). Without `/etc/init`, or without a file server to
 read it, init starts every server and no program, so a disk with no
 `/etc` starts the same servers as the `etc/init` that `make` puts on
-`disk.img`, which also starts `sbin/dhcp -d` and `sbin/ntpd`, and has
-the remote shells `sbin/telnetd` and `sbin/sshd` commented out:
+`disk.img`, which also starts `sbin/dhcp -d`, `sbin/ntpd` and the
+remote logins of `sbin/telnetd`, and has the line `login` and the
+secure shell `sbin/sshd` commented out:
 
 ```text
+# login
 pipe
 net
 ip
 /sbin/dhcp -d
 /sbin/ntpd
-# /sbin/telnetd
+/sbin/telnetd
 # /sbin/sshd
 ```
+
+A line **`login`** has the console run `/bin/login` instead of the
+shell (Users): it asks who you are, and runs their shell; when that
+exits it asks again, and at the end of input (Ctrl-D at its prompt) it
+exits, which powers the machine off as the shell's exit does.
 
 Then:
 
