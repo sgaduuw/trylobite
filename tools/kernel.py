@@ -32,9 +32,9 @@ ROOT = Path(__file__).resolve().parent.parent
 CRATE = ROOT / "kernel" / "rust" / "trykern"
 OUT = ROOT / "kernel" / "trykern.s"
 RUST_TARGET = "riscv32imac-unknown-none-elf"
-SECTIONS = "kernel,kdata"
+SECTIONS = "kernel,kdata"  # include/kernel.s and kernel/data.s place them
 # What build-std builds beside core, which the kernel does not take.
-TOOLCHAIN_CRATES = ("compiler_builtins", "rustc_std_workspace_core")  # include/kernel.s and kernel/data.s place them
+TOOLCHAIN_CRATES = ("compiler_builtins", "rustc_std_workspace_core")
 
 
 class BuildError(Exception):

@@ -7,17 +7,25 @@
 //!   it from the key, keeps the first 32 bytes of the stream as the next
 //!   key and hands out the bytes after them ("fast key erasure"), so the
 //!   bytes a draw gave cannot be worked out from the key left behind.
-//! - **The input pool** is a SHA-256 digest that events are hashed into:
-//!   the time of every external interrupt (a packet arriving, a key
-//!   pressed, a disk transfer ending), by the hart's cycle count and the
-//!   monotonic clock's nanoseconds, with the interrupt's source. Events
-//!   wait in a small buffer, a few words each, and are hashed in when it
-//!   fills, so an interrupt costs a few stores, not a hash.
+//! - **Events** are the times of external interrupts (a packet
+//!   arriving, a key pressed, a disk transfer ending): the hart's cycle
+//!   count and the monotonic clock's nanoseconds, with the interrupt's
+//!   source. Each is xored into the next two words of a ring of
+//!   EVENT_WORDS, which only collects them: an interrupt costs a dozen
+//!   instructions, where hashing it would cost tens of thousands of
+//!   steps with interrupts off (SHA-256's 32-bit arithmetic is long on a
+//!   ternary machine). Xoring in a value an attacker knows or picks
+//!   takes nothing away from what the ring already holds; SHA-256 at the
+//!   reseed does the mixing.
 //! - **Reseeding** replaces the key with the SHA-256 of the old key, the
-//!   input pool, the events waiting and fresh words from the machine's
-//!   entropy source (the `entropy` CSR, detrytus platform.md, The
-//!   entropy source). At boot, and then at the first draw after 1, 2, 4
-//!   ... seconds, up to every RESEED_MAX seconds of the monotonic clock.
+//!   ring of events, anything `stir` hashed in, and fresh words from the
+//!   machine's entropy source (the `entropy` CSR, detrytus platform.md, The
+//!   entropy source). The first draw seeds the generator, taking up the
+//!   boot's interrupts too; later ones reseed it first once 1, 2, 4 ...
+//!   seconds have passed, up to every RESEED_MAX seconds of the
+//!   monotonic clock. Not at boot: a reseed is five SHA-256 blocks, some
+//!   100,000 steps, which would hold up every boot for a pool most runs
+//!   never draw on.
 //!
 //! The entropy CSR is the hardware source: the host's /dev/urandom in
 //! the emulator, a noise source on real hardware (an FPGA's ring
@@ -36,18 +44,14 @@ use chacha20::cipher::{KeyIvInit, StreamCipher};
 use sha2::{Digest, Sha256};
 
 use crate::layout::*;
-use crate::word::{Word, addr, csr, load_at};
+use crate::word::{Word, addr, csr, entropy, load_at};
 
-/// The `entropy` CSR: a fresh random word at each read.
-const CSR_ENTROPY: i32 = -2187;
 /// The `cycle` CSR: this hart's cycles since it started.
 const CSR_CYCLE: i32 = -8748;
 
-/// Words an event takes in the buffer: its source, the cycle count and
-/// the monotonic clock's nanoseconds.
-const EVENT_WORDS: usize = 3;
-/// Events the buffer holds before they are hashed into the input pool.
-const EVENTS: usize = 8;
+/// Words in the ring of events: two an event, the last eight events'
+/// worth before they start to pile up on earlier ones.
+const EVENT_WORDS: usize = 16;
 /// Words from the entropy source at each reseed: 8 × 27 trits, some
 /// 342 bits, more than the 256 of the key.
 const SOURCE_WORDS: usize = 8;
@@ -58,26 +62,36 @@ const RESEED_MAX: Word = 64;
 struct Pool {
     /// The generator's key.
     key: [u8; 32],
-    /// The input pool: the digest every batch of events is hashed into.
+    /// What `stir` hashed in since the last reseed.
     input: [u8; 32],
-    /// Events not hashed in yet, EVENT_WORDS each.
-    events: [Word; EVENTS * EVENT_WORDS],
-    /// Words of `events` in use.
-    used: usize,
-    /// When to reseed next, in monotonic seconds.
+    /// The ring of events since the last reseed.
+    events: [Word; EVENT_WORDS],
+    /// Where the next event goes in it.
+    next: usize,
+    /// When to reseed next, in monotonic seconds: 0, at once, until the
+    /// first draw has seeded the generator.
     reseed_at: Word,
     /// Seconds from one reseed to the next: doubles to RESEED_MAX.
     interval: Word,
+    /// Bytes drawn ahead for `u32`, as Linux batches get_random_u32:
+    /// the last `left` of them not given out yet.
+    batch: [u8; BATCH],
+    left: usize,
 }
+
+/// Bytes `u32` draws at a time: one ChaCha20 block, less the next key.
+const BATCH: usize = 32;
 
 /// The one pool, guarded by the kernel lock.
 static mut POOL: Pool = Pool {
     key: [0; 32],
     input: [0; 32],
-    events: [0; EVENTS * EVENT_WORDS],
-    used: 0,
+    events: [0; EVENT_WORDS],
+    next: 0,
     reseed_at: 0,
     interval: 1,
+    batch: [0; BATCH],
+    left: 0,
 };
 
 fn pool() -> &'static mut Pool {
@@ -93,25 +107,16 @@ fn monotonic() -> (Word, Word) {
     (s, load_at(power, POWER_MONO_NS))
 }
 
-/// Seed the generator from the entropy source. Hart 0 calls it at boot,
-/// before any process can ask for a byte.
-pub fn seed() {
-    reseed(pool());
-}
-
 /// Note an event from `source` (an interrupt's source number) at this
-/// moment. Cheap: three stores, and every EVENTS events one hash.
+/// moment: two xors into the ring.
 pub fn event(source: Word) {
     let p = pool();
     let (_, ns) = monotonic();
-    let at = p.used;
-    p.events[at] = source;
-    p.events[at + 1] = csr(CSR_CYCLE);
-    p.events[at + 2] = ns;
-    p.used = at + EVENT_WORDS;
-    if p.used == p.events.len() {
-        fold(p);
-    }
+    let at = p.next;
+    p.events[at] ^= csr(CSR_CYCLE);
+    // Nanoseconds are below 2^30, and a source fits above them.
+    p.events[at + 1] ^= ns + (source << 30);
+    p.next = (at + 2) % EVENT_WORDS;
 }
 
 /// Hash `bytes` from some other source into the input pool, for the
@@ -127,8 +132,13 @@ pub fn stir(bytes: &[u8]) {
 }
 
 /// Fill `out` with random bytes.
+#[allow(dead_code)]
 pub fn fill(out: &mut [u8]) {
-    let p = pool();
+    draw(pool(), out);
+}
+
+/// Fill `out` from the generator, reseeding first when it is time.
+fn draw(p: &mut Pool, out: &mut [u8]) {
     if monotonic().0 >= p.reseed_at {
         reseed(p);
     }
@@ -140,32 +150,41 @@ pub fn fill(out: &mut [u8]) {
     p.key = next;
 }
 
-/// Hash the waiting events into the input pool.
-fn fold(p: &mut Pool) {
-    let mut h = Sha256::new();
-    h.update(b"trylobite events");
-    h.update(p.input);
-    absorb_words(&mut h, &p.events[..p.used]);
-    p.input = h.finalize().into();
-    p.used = 0;
+/// 32 random bits, for the random() call: four bytes of a batch drawn
+/// ahead, so most calls cost no ChaCha20 block.
+pub fn u32() -> u32 {
+    let p = pool();
+    if p.left < 4 || monotonic().0 >= p.reseed_at {
+        let mut batch = [0; BATCH];
+        draw(p, &mut batch);
+        p.batch = batch;
+        p.left = BATCH;
+    }
+    let at = BATCH - p.left;
+    p.left -= 4;
+    let b = &mut p.batch[at..at + 4];
+    let r = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    // Given out once: none of it stays behind.
+    b.fill(0);
+    r
 }
 
-/// A new key from the old one, the input pool, the waiting events and
+/// A new key from the old one, the events, what `stir` hashed in and
 /// fresh words from the entropy source; the pool starts over.
 fn reseed(p: &mut Pool) {
     let mut h = Sha256::new();
     h.update(b"trylobite reseed");
     h.update(p.key);
     h.update(p.input);
-    absorb_words(&mut h, &p.events[..p.used]);
+    absorb_words(&mut h, &p.events);
     for _ in 0..SOURCE_WORDS {
-        h.update(csr(CSR_ENTROPY).to_le_bytes());
+        h.update(entropy().to_le_bytes());
     }
     let (s, ns) = monotonic();
     absorb_words(&mut h, &[csr(CSR_CYCLE), s, ns]);
     p.key = h.finalize().into();
     p.input = [0; 32];
-    p.used = 0;
+    p.events = [0; EVENT_WORDS];
     p.reseed_at = s + p.interval;
     if p.interval < RESEED_MAX {
         p.interval *= 2;

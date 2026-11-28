@@ -46,8 +46,6 @@ macro_rules! msg {
 pub extern "C" fn rk_boot_report() {
     // When it booted, by the real-time clock, for uptime (info).
     kdata::write::booted(load_at(addr(V_POWER), POWER_CLOCK));
-    // Random bytes from the start, before init can ask for any.
-    crate::random::seed();
     msg!(msg_version);
     puts(kdata::version());
     msg!(msg_about);

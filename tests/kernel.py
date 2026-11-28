@@ -557,14 +557,17 @@ def run_image(
     link: str | None = None,
     clock: int | None = None,
     console_size: tuple[int, int] | None = None,
+    seed: int | None = None,
 ) -> Run:
     """Run an image; input, if given, is what the console has to read,
     disk, if given, is (file, blocks) for its block device, and link, if
     given, is the network device's link, as detrytus --net takes it;
     clock, if given, fixes the real-time clock to start that many seconds
     after 1970 (detrytus --clock), else it is the host's; console_size,
-    if given, is the console's (rows, columns), else it is not known. The
-    machine has the RAM image.ram_pages names unless ram_pages says otherwise."""
+    if given, is the console's (rows, columns), else it is not known;
+    seed, if given, makes the entropy source a repeatable stream (detrytus
+    --seed), else it is the host's /dev/urandom. The machine has the RAM
+    image.ram_pages names unless ram_pages says otherwise."""
     harts = HARTS if harts is None else harts
     ram_pages = image.ram_pages if ram_pages is None else ram_pages
     hotplug = hotplug_options(plug, unplug)
@@ -585,6 +588,7 @@ def run_image(
         *(["--net", link] if link else []),
         *(["--clock", str(clock)] if clock is not None else []),
         *(["--console-size", "{}x{}".format(*console_size)] if console_size else []),
+        *(["--seed", str(seed)] if seed is not None else []),
         str(image.path),
     )
     code: int | None = None
