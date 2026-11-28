@@ -24,7 +24,7 @@ the image is the same either way.
 The firmware enters the kernel on hart 0, which sets up its page
 allocator and then says what it found, on its log, before it starts
 init (`kernel/rust/trykern/src/boot.rs`). This is the boot of the `shell.s` build, with
-a disk of 130 blocks:
+a disk of 243 blocks:
 
 ```text
 trylobite: version 0.1.0, a microkernel for detrytus, the balanced-ternary machine
@@ -32,7 +32,7 @@ trylobite: memory: 59049 pages (1162261467 trytes), 59030 free
 trylobite: harts: 1
 trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
-trylobite: disk0: block device, 130 blocks, at page -14
+trylobite: disk0: block device, 243 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
 trylobite: process table: 27 slots, 9 programs in the image
 trylobite: starting init
@@ -142,8 +142,8 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 7 | `spawn(program)` | the new process's number; −1 no free slot, −2 no such program, −3 not enough memory |
 | 8 | `hart()` | the number of the hart running the caller, −4 to +4 |
 | 10 | `wait(pid)` | how child `pid` ended, once it has: `a0` 0 exited, 1 faulted or 2 killed, `a1` its exit code, trap cause, or the signal that ended it; `a0` −2 if `pid` is not the caller's child |
-| 13 | `kill(pid, for, sig)` | sends signal `sig` (Signals; 0 only checks) to `pid`'s process, a child of the caller when `for` is `FOR_SELF` (−1), or, for a driver, a child of process `for`: 0, and it ends before it runs again; 2 (`KILL_CAUGHT`) it goes on, catching, ignoring or blocking the signal; 3 (`KILL_STOPPED`) it stopped (Job control); 1 (`KILL_ENDED`) if it had ended already; −2 if `pid` is not that process's child, −10 no such signal, −21 `for` from a process that drives nothing. With `for` `KILL_ANY` (−2), any process but init: as before, or −2 none, or it has ended; −21 for init |
-| 15 | `spawnw(window, for, args, n)` | starts the program file whose first block is in block window `window`, and each next block in the next window (docs/filesystem.md), as the caller's child when `for` is `FOR_SELF` (−1), or as the child of process `for`, whose call the caller holds, with the `n` trytes of arguments at `args` in that parent's memory (docs/filesystem.md, Program arguments): as `spawn`, with −2 when there is no window or no program in it, its image is larger than `EXEC_MAX` or runs past the windows the caller has, or `for` is not waiting for the caller, −10 (`E_INVAL`) for `n` below 0 or above `ARG_MAX`, −12 (`E_FAULT`) for arguments not all in the parent's memory |
+| 13 | `kill(pid, for, sig)` | sends signal `sig` (Signals; 0 only checks) to `pid`'s process, a child of the caller when `for` is `FOR_SELF` (−1), or, for a driver, a child of process `for`: 0, and it ends before it runs again; 2 (`KILL_CAUGHT`) it goes on, catching, ignoring or blocking the signal; 3 (`KILL_STOPPED`) it stopped (Job control); 1 (`KILL_ENDED`) if it had ended already; −2 if `pid` is not that process's child, −10 no such signal, −21 `for` from a process that drives nothing. With `for` `KILL_ANY` (−2), any process but init that the caller may signal (Users): as before, or −2 none, or it has ended; −21 for init or another user's |
+| 15 | `spawnw(window, for, args, n)` | starts the program file whose first block is in block window `window`, and each next block in the next window (docs/filesystem.md), as the caller's child when `for` is `FOR_SELF` (−1), or as the child of process `for`, whose call the caller holds, with the `n` trytes of arguments at `args` in that parent's memory (docs/filesystem.md, Program arguments): as `spawn`, with −2 when there is no window or no program in it, its image is larger than `EXEC_MAX` or runs past the windows the caller has, or `for` is not waiting for the caller, −10 (`E_INVAL`) for `n` below 0 or above `ARG_MAX`, −12 (`E_FAULT`) for arguments not all in the parent's memory. `a5` is `KEEP_ID` (−1), or a user id the child runs as, effective and saved: a setuid program, which only a root caller may start (−21), as the file server does (Users) |
 | 16 | `close(fd)` | empties descriptor `fd`: 0; −8 if it names nothing |
 | 17 | `give(pid, handle)` | puts the caller's `handle`, 0 to 26, in the lowest free descriptor of process `pid`, whose call the caller holds: the descriptor; −9 none free, −2 `pid` is not waiting for the caller, −10 no such handle |
 | 18 | `dup2(fd, to)` | makes descriptor `to` a copy of `fd`, closing what `to` held: `to`; −8 if `fd` names nothing or `to` is not 0 to 8 |
@@ -185,7 +185,11 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 55 | `waitpid(pid, options)` | as `wait`, and with `options` `WAIT_UNTRACED` (1) also when child `pid` stops: `a0` 3 (`WAIT_STOPPED`), `a1` the signal, once for each stop (Job control); −10 another option |
 | 56 | `setpgrp(pid, pgrp, held)` | puts process `pid`, the caller (or `FOR_SELF`) or a child of it, in process group `pgrp`: `PGRP_NEW` (−1) a new one it leads, or a group the caller or one of its descendants is in; with `pid` `PGRP_CHILDREN` (−3), chooses the group the caller's next children join, from their first instruction: `PGRP_NEW` (each its own), such a group, or `PGRP_SAME` (−2, the caller's), and with `held` 1 they start held, stopped until released; with `pid` `PGRP_RELEASE` (−4), lets the caller's held descendants in group `pgrp` go: 0; −2 not a child, −21 (`E_PERM`) a group it may not join, −10 |
 | 57 | `getpgrp(pid)` | the process group of process `pid`, or the caller's with `FOR_SELF`; −2 no such process |
-| 58 | `killpg(pgrp, for, sig)` | sends `sig` to each process of group `pgrp` that descends from the caller (`FOR_SELF`), or for a driver from process `for`, or with `KILL_ANY` each but init: 3 (`KILL_STOPPED`) if one stopped, else 2 (`KILL_CAUGHT`) if one went on, else 0; −2 none, −10, −21 as `kill` |
+| 58 | `killpg(pgrp, for, sig)` | sends `sig` to each process of group `pgrp` that descends from the caller (`FOR_SELF`), or for a driver from process `for`, or with `KILL_ANY` each but init and those of other users the caller may not signal (Users): 3 (`KILL_STOPPED`) if one stopped, else 2 (`KILL_CAUGHT`) if one went on, else 0; −2 none, −10, −21 as `kill` |
+| 59 | `getcred(pid, buffer)` | the `CR_` words of process `pid`, or the caller's with `FOR_SELF`, at the word-aligned `buffer`: its real, effective and saved user ids, the same group ids, and its supplementary groups (Users): 0; −2 no such process, or it has ended, −12 not all in one page of the caller's |
+| 60 | `setuid(ruid, euid, suid)` | changes the caller's process's user ids, `KEEP_ID` (−1) leaving one: a process whose effective id is root (0) may name any, any other only ids among the three it has: 0; −21 (`E_PERM`), −10 a negative id; all change or none |
+| 61 | `setgid(rgid, egid, sgid)` | the same for its group ids, root still meaning effective user id 0 |
+| 62 | `setgroups(buffer, n)` | makes the `n` words at the word-aligned `buffer` the caller's process's supplementary groups: 0; −21 not root, −10 `n` above `NGROUPS` (9) or a negative id, −12 |
 | 63 | `random()` | 32 random bits, 0 to 2<sup>32</sup> − 1, from the machine's `entropy` CSR (detrytus platform.md, The entropy source), for keys: the CSR's words are all equally likely, and the kernel keeps the low 32 bits of those below 2<sup>42</sup> counted from the smallest, passing over the rest; it cannot fail. Unpredictable unless the machine runs with `detrytus run --seed` (trystd `random::fill`) |
 
 Numbers 9, 11, 12 and 14 are free: console input, blocks and
@@ -287,7 +291,7 @@ keeps an offset from it, which `clock` adds, and a step changes the
 offset; it is gone at power off, as the machine has no battery to keep
 it. Only init's children may step it, the servers and the programs
 `/etc/init` names, which the person who wrote that file chose: what
-the shell runs may not (`E_PERM`), as on Unix only root may. `bin/ntpd`
+the shell runs may not (`E_PERM`), as on Unix only root may. `sbin/ntpd`
 keeps the clock right over the network (SNTP, RFC 4330): started from
 `/etc/init` (the repository's starts it), it looks up `pool.ntp.org`,
 or the server it is given, and each round asks up to four of its
@@ -301,7 +305,7 @@ name up again). `ntpd -q SERVER` steps the clock once and exits, and
 offset, round trip and stratum.
 
 Between rounds ntpd serves as `ntp` (`NTP_PROTOCOL` 1), and
-`bin/ntpctl` asks it, as OpenNTPD's `ntpctl` or `ntpq -p` do: `ntpctl
+`sbin/ntpctl` asks it, as OpenNTPD's `ntpctl` or `ntpq -p` do: `ntpctl
 -s status` says how many sources answer, whether and from which the
 clock was set, and when it was last stepped and by how much; `ntpctl
 -s sources` lists each source's address, its own reference, stratum,
@@ -335,18 +339,20 @@ its name, 8 code points and a 0 from `PI_NAME`. A process's name is the
 last part of the first argument `spawnw` gave it (`/bin/ps` is `ps`), or
 for a program of the kernel image what it gave `name` as it started:
 `init`, `consd`, `piped`, `diskd`, `fsd`. Init starts the shell from
-the disk with `sh` as its first argument, so it is `sh`.
+the disk with `sh` as its first argument, so it is `sh`. `ps` adds
+the user each runs as, its effective id (`getcred`), by its name in
+/etc/passwd, or as a number when that has none (Users).
 
 ```text
 $ ps
-  PID  PPID STATE    PAGES       TIME NAME
-    0     - receive     4       2515 init
-    1     0 receive     4       7976 consd
-    2     0 receive     4        253 piped
-    3     0 receive     5       5840 diskd
-    4     0 receive     9       2785 fsd
-    5     0 wait        5       1939 sh
-    6     5 run         4       3502 ps
+  PID  PPID USER     STATE    PAGES       TIME NAME
+    0     - root     receive     4       2515 init
+    1     0 root     receive     4       7976 consd
+    2     0 root     receive     4        253 piped
+    3     0 root     receive     5       5840 diskd
+    4     0 root     receive     9       2785 fsd
+    5     0 root     wait        5       1939 sh
+    6     5 root     run         4       3502 ps
 ```
 
 `top [-n COUNT]` clears the terminal and shows a header in the shape
@@ -636,6 +642,42 @@ trystd has it as `process::set_group`, `set_children_group`,
 `release_group` and `group`, `signal::kill_group`, `Child::wait_or_stop`
 and `ExitStatus::stopped`, and `os::State::Stopped`.
 
+## Users
+
+Each process runs as a user and a group (`cred.rs`): a real, an
+effective and a saved user id, the same three group ids, and up to
+`NGROUPS` (9) supplementary groups, in its first thread's record
+(`PCB_RUID` to `PCB_GROUPS`), so its threads share them. A new process
+starts with its parent's, and init's record starts zeroed, so init and
+everything it starts, the servers and the shell, run as root, user 0,
+until a program changes its own: a login program checks a password,
+then becomes the user and starts a shell. The kernel gives no number a
+meaning but root's; names are for /etc/passwd and /etc/group, which
+programs read (trystd's `users`) and the kernel never does.
+
+The effective ids are the ones that count. `setuid(r, e, s)` and
+`setgid(r, e, s)` change the three ids as Unix's setresuid and
+setresgid: root may name any id, anyone else only one of the three it
+has, so a setuid program can drop to the real user and back. Only root
+may `setgroups`. `getcred` reads any living process's ids: the file
+server asks it for each caller's, since it checks permissions itself
+(docs/filesystem.md), and `ps` for its USER column.
+
+A user signals only its own processes: `kill` and `killpg` with
+`KILL_ANY` reach a process only for root, or when its real or saved
+user id is the sender's real or effective one, as on Unix. A parent
+signals its own children whatever they run as, and a driver acting for
+a process (the console's Ctrl-C) is root anyway. `spawnw`'s `a5` starts
+a child as another user, effective and saved, for a root caller only:
+the file server's for a program file with the setuid bit.
+
+trystd has the calls as `users::cred`, `getuid`, `geteuid`, `getgid`,
+`getegid`, `setresuid`, `setresgid`, `setuid`, `setgid` and
+`setgroups`, and reads `/etc/passwd` and `/etc/group` (`user_by_uid`,
+`user_by_name`, `group_by_gid`, `groups_of`): lines of
+`name:x:uid:gid:gecos:home:shell` and `name:x:gid:member,member`.
+`bin/id` and `bin/whoami` say who a process is.
+
 ## The environment
 
 Each process has an environment: `NAME=value` strings, each ended by
@@ -660,8 +702,8 @@ trystd (`trystd::env`) reads the environment with `var`, `var_bytes`,
 `vars` and `vars_bytes`; `set_var` and `remove_var` build a new block on
 the heap and name it, and `Command::env` and `env_remove` change a
 child's for its start alone. `Command` looks a name without a slash up
-in the directories of `$PATH`, as the shell does, `/bin` if it is not
-set.
+in the directories of `$PATH`, as the shell does, `/bin:/sbin` if it is
+not set.
 
 ## The console
 
@@ -850,7 +892,7 @@ A datagram sent to 255.255.255.255 goes to every host on the wire
 datagram to 255.255.255.255 comes to its port as if to the machine's own
 address (its checksum taken over that address); nothing else to
 everyone is taken, and the echo service answers no broadcast. That is
-what DHCP needs: **`bin/dhcp`** broadcasts a DISCOVER from port 68, takes
+what DHCP needs: **`sbin/dhcp`** broadcasts a DISCOVER from port 68, takes
 the first OFFER, REQUESTs it, and gives what the ACK says to the IP
 server (`IP_CONFIG` and `IP_NAMESERVER`): the address, the prefix length
 from the mask, the first router and the first name server. It asks from
@@ -862,7 +904,7 @@ of it, and starts over after 60 s when nobody answers; with no answer
 at all the machine keeps 10.0.0.2. detrytus's `--net user` leases
 10.0.0.15/24.
 
-**`bin/telnetd [-p PORT] [-n COUNT]`** is a remote shell: it takes TCP
+**`sbin/telnetd [-p PORT] [-n COUNT]`** is a remote shell: it takes TCP
 connections on port 23 and gives each a `/bin/sh` whose standard input,
 output and error are the connection, through a pipe each way, speaking
 the Telnet protocol (RFC 854). It says it will ECHO and
@@ -880,7 +922,7 @@ server that echoes (telnetd), where Ctrl-C goes to the server too, and
 otherwise in line mode, editing a line on the console and sending it at
 Enter, so it talks to any TCP service; Ctrl-] ends it.
 
-**`bin/sshd [-p PORT] [-n COUNT] [-h HOSTKEY] [-a AUTHORIZED_KEYS]`**
+**`sbin/sshd [-p PORT] [-n COUNT] [-h HOSTKEY] [-a AUTHORIZED_KEYS]`**
 is a secure shell server (SSH 2, RFCs 4251-4254) on port 22, and
 **`bin/ssh [-p PORT] [-i IDENTITY] [-l USER] [-T] [USER@]HOST
 [COMMAND...]`** its client; both speak to OpenSSH. They speak one modern
@@ -909,11 +951,11 @@ fingerprint, `-y -f FILE` its public line. Keys protected by a
 passphrase are not read. There is no rekeying yet: a second key exchange,
 which OpenSSH starts after about a gigabyte, ends the session. The curve arithmetic wants a deep stack,
 so all three run their work on a thread with 177,147 trytes of it.
-`/etc/init` has `/bin/sshd` commented out; with `--net user`, detrytus'
+`/etc/init` has `/sbin/sshd` commented out; with `--net user`, detrytus'
 `--forward 2222:22` lets the host's `ssh -p 2222 root@localhost` in,
 and the machine's `ssh 10.0.0.1` reaches the host's own sshd.
 
-`bin/ping HOST [COUNT]`, `bin/ifconfig [ADDRESS/PREFIX [GATEWAY]]`
+`bin/ping HOST [COUNT]`, `sbin/ifconfig [ADDRESS/PREFIX [GATEWAY]]`
 (`ifconfig nameserver ADDRESS` sets the name server), `bin/host NAME
 [SERVER]` and `bin/nc` are its tools in the shell; a HOST is an address
 or a name. `nc HOST PORT` connects,
@@ -955,7 +997,30 @@ as `fs`, protocol `FS_PROTOCOL`, and clients find it by that name. It
 also starts program files: a program from the disk is the file server's
 doing, not the kernel's (`spawnw`). `tools/fs.py` makes and changes
 filesystems on the host, and stores a `.s` or `.dti` file as a program,
-in `/bin`.
+in `/bin`, or in `/sbin` for one of the repository's `sbin/`.
+
+**`/bin` and `/sbin`.** As on Unix, `/bin` holds the tools anyone uses
+and `/sbin` the system's own programs: the daemons `/etc/init` starts
+(`dhcp`, `ntpd`, `telnetd`, `httpd`) and the tools for running the
+machine (`fsck`, `ifconfig`, `ntpctl`). Their sources are in `bin/` and
+`sbin/`, and `make` and the tests put each directory's programs in its
+namesake on the disk. Both are on the default `$PATH`, `/bin:/sbin`:
+there are no users yet, so everyone is the administrator.
+
+**fsck.** `sbin/fsck [-v]` checks the filesystem the file server has
+mounted, with `lib/rust/tryfs`'s checker, the code behind the host's
+`tools/fs.py check IMAGE` (docs/filesystem.md, Checking): sums and
+levels, no block used twice, keys in order, entries, links and sizes,
+extents, every inode reachable, the superblock's counts. It reads the
+disk itself, from the disk server into its own block windows, and
+writes nothing. That is safe while the file server works on, because
+the tree a superblock names is never written over until a newer
+superblock is on the disk: `fsck` reads the superblock's commit number
+(`SB_SEQ`) before and after, and if a commit came in between it checks
+again, up to three times. It prints each problem on a line and exits
+with 0 (sound), 4 (problems found) or 8 (it could not check), the BSD
+and Linux numbers; `-v` adds the inodes and blocks in use. It repairs
+nothing.
 
 ## Pipes
 
@@ -985,7 +1050,7 @@ starts with `#`, says nothing. A line names either
   words split at spaces (no quoting): init has the file server start
   it, after the servers and in the file's order, with the console as
   its standard output and error and no standard input, and says
-  `init: started /bin/httpd, process 7`.
+  `init: started /sbin/httpd, process 7`.
 
 Init reads all of it, a piece at a time, and keeps the words of the
 lines that say something, at most 729 characters of them (`INIT_TAB`;
@@ -995,17 +1060,17 @@ kernel's log a line it cannot follow (`init: /etc/init: no server named www`, `i
 start /bin/nothing`). Without `/etc/init`, or without a file server to
 read it, init starts every server and no program, so a disk with no
 `/etc` starts the same servers as the `etc/init` that `make` puts on
-`disk.img`, which also starts `bin/dhcp -d` and `bin/ntpd`, and has
-the remote shells `bin/telnetd` and `bin/sshd` commented out:
+`disk.img`, which also starts `sbin/dhcp -d` and `sbin/ntpd`, and has
+the remote shells `sbin/telnetd` and `sbin/sshd` commented out:
 
 ```text
 pipe
 net
 ip
-/bin/dhcp -d
-/bin/ntpd
-# /bin/telnetd
-# /bin/sshd
+/sbin/dhcp -d
+/sbin/ntpd
+# /sbin/telnetd
+# /sbin/sshd
 ```
 
 Then:
@@ -1021,7 +1086,7 @@ Then:
   server first: `init: disk ended, starting it again`.
 - A program from `/etc/init` that exits is done, and is not started
   again: a one-off job. One that faults or is killed is, as a server
-  is: `init: /bin/httpd ended, starting it again`.
+  is: `init: /sbin/httpd ended, starting it again`.
 - Each server, program and the shell is started again at most 3 times
   (`INIT_RETRIES`). Then init gives up on it (`init: disk ended too
   often, giving up on it`): a server stays down with what needs it, and
@@ -1070,7 +1135,8 @@ what is there, so any terminal follows:
 The keys arrive as ANSI sequences (`ESC [ A`, `ESC O H`, `ESC [ 3 ~`,
 ...); any other sequence, and other control characters, do nothing.
 Tab completes the first word of a command (at the start of the line or
-after `|`) from the built-ins, `pingpong` and the files of `/bin`, and
+after `|`) from the built-ins, `pingpong` and the files of `$PATH`'s
+directories (`/bin` and `/sbin`), and
 any other word, or one holding a slash, as a path, from its
 directory. One name is typed out, with a space after it, or a slash
 after a directory. Several are typed as far as they agree; when that
@@ -1179,7 +1245,7 @@ alone. `export` makes a variable part of the environment of every
 program the shell starts from then on, and an exported variable's
 every change goes there at once (`trystd::env::set_var`). The shell
 starts with its own environment's variables, exported, and gives `PATH`
-(`/bin`) and `HOME` (`/`) those values if it came without them. In a
+(`/bin:/sbin`) and `HOME` (`/`) those values if it came without them. In a
 word, `$NAME` and `${NAME}` are a variable's value, nothing if it is not
 set; `${NAME:-WORD}` is WORD when it is unset or empty, `${NAME-WORD}`
 when it is unset, `${#NAME}` its length; `$?` is the last command's
@@ -1197,8 +1263,8 @@ code exits with `$?`.
 
 **Programs.** `pingpong` is in the kernel image. Any other word names a
 program file: a path if it holds a slash, else the first file of that
-name in the directories `$PATH` lists, separated by `:` (`/bin` when
-`PATH` is not set), which the file server starts as the shell's child,
+name in the directories `$PATH` lists, separated by `:` (`/bin:/sbin`
+when `PATH` is not set), which the file server starts as the shell's child,
 with the line's words as its arguments, the command first (`wc notes
 more`, `echo hi`), and the shell's environment. A program
 finds them as `argc` and `argv` at `V_ARGV` (docs/filesystem.md,
@@ -1279,7 +1345,7 @@ the prompt drops the line typed so far. **Ctrl-Z** stops the job (Job
 control, above).
 
 ```bash
-tools/fs.py new disk.img 100 notes.txt bin/*.rs
+tools/fs.py new disk.img 243 notes.txt bin/*.rs
 tools/fs.py mkdir disk.img docs
 tools/fs.py put disk.img README.md docs
 printf 'ls\nls bin\ncat docs/README.md\nwrite docs/motd hello\nhello > docs/hi\n' > session.txt
@@ -1298,7 +1364,7 @@ and the small calls `putc`, `puts`, `getpid`, `hart`, `yield` and
 `exit`), `info` (the
 `log` and `info` calls above), `names` (`register` and `lookup`),
 `desc` (descriptors), `procinfo` (`proc`, `name`, `sleep`, `alarm`),
-`wait` (`wait`, `waitpid`, `kill`, and burying a process), `signal` (`sigaction`, `sigmask`, `sigreturn`, sending and taking signals, stopping and continuing), `jobs` (process groups: `setpgrp`, `getpgrp`, `killpg`, and telling a parent of a stop), `sched` (which
+`wait` (`wait`, `waitpid`, `kill`, and burying a process), `signal` (`sigaction`, `sigmask`, `sigreturn`, sending and taking signals, stopping and continuing), `jobs` (process groups: `setpgrp`, `getpgrp`, `killpg`, and telling a parent of a stop), `cred` (users: `getcred`, `setuid`, `setgid`, `setgroups`, and who may signal whom), `sched` (which
 process runs next, and the sleepers the clock wakes) and `ipc` (`send`,
 `recv`, `call`, `receive`, `reply`, `copyin`, `copyout`, `notify`, and
 what servers hear when a process ends) and `mm` (the page allocator,

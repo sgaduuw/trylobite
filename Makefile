@@ -1,8 +1,10 @@
 # Build a disk for the shell and boot it.
 #
 #   make           disk.img: a bootable filesystem with the kernel (shell.s)
-#                  in its boot blocks, every program of bin/ in /bin and
-#                  etc/init, what init starts, in /etc; and kernel/trykern.s
+#                  in its boot blocks, every program of bin/ in /bin, of
+#                  sbin/ in /sbin, and etc/init, what init starts, and
+#                  etc/passwd and etc/group, the users and groups, in
+#                  /etc; and kernel/trykern.s
 #                  and user/fsd-rust.s, the Rust parts of the kernel and of
 #                  the file server
 #   make kernel    kernel/trykern.s and user/fsd-rust.s alone (tools/kernel.py,
@@ -35,7 +37,7 @@
 # shell.s or demo.s. tools/fs.py builds tools/rust/tryfs, the host's disk
 # tool, with cargo.
 
-BLOCKS ?= 130
+BLOCKS ?= 243
 DISK ?= disk.img
 NET ?= user
 RAM_PAGES ?=
@@ -46,6 +48,9 @@ FSD_RUST := user/fsd-rust.s
 FSD_SOURCES := $(shell find user/rust lib/rust/tryfs -type f -not -path '*/target/*') lib/rust/trystd/build.rs include/layout.s
 
 PROGRAMS := $(sort $(wildcard bin/*.s bin/*.tc bin/*.rs))
+# The system's programs: daemons that /etc/init starts, and tools for
+# running the machine (fsck, ifconfig). They go in /sbin.
+SYSTEM := $(sort $(wildcard sbin/*.s sbin/*.tc sbin/*.rs))
 # The modules of a program too big for one file, such as bin/sh/.
 MODULES := $(shell find bin -mindepth 2 -type f -name "*.rs")
 # What a program can include, import or link against.
@@ -67,10 +72,12 @@ $(KERNEL_RUST): $(KERNEL_SOURCES) tools/kernel.py
 $(FSD_RUST): $(FSD_SOURCES) tools/server.py
 	tools/server.py -o $@
 
-$(DISK): $(PROGRAMS) $(MODULES) $(SOURCES) $(BOOT_SOURCES) etc/init tools/fs.py $(shell find tools/rust -type f -not -path '*/target/*')
-	tools/fs.py new $@.tmp $(BLOCKS) $(PROGRAMS) --boot shell.s
+$(DISK): $(PROGRAMS) $(SYSTEM) $(MODULES) $(SOURCES) $(BOOT_SOURCES) etc/init etc/passwd etc/group tools/fs.py $(shell find tools/rust -type f -not -path '*/target/*')
+	tools/fs.py new $@.tmp $(BLOCKS) $(PROGRAMS) $(SYSTEM) --boot shell.s
 	tools/fs.py mkdir $@.tmp etc
 	tools/fs.py put $@.tmp etc/init etc/init
+	tools/fs.py put $@.tmp etc/passwd etc/passwd
+	tools/fs.py put $@.tmp etc/group etc/group
 	mv $@.tmp $@
 
 run: $(DISK)

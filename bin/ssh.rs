@@ -1,7 +1,7 @@
 //! ssh [-p PORT] [-i IDENTITY] [-l USER] [-T] [USER@]HOST [COMMAND...]:
 //! the SSH client. It signs in to HOST as USER (root unless -l or USER@
 //! says) and gives a shell there, or runs COMMAND, as OpenSSH's ssh
-//! does: on bin/sshd on another machine, or on the host's own sshd
+//! does: on sbin/sshd on another machine, or on the host's own sshd
 //! through `detrytus run --net user` (the host is 10.0.0.1 there).
 //!
 //! - **The server's key.** The first time, its key is remembered in

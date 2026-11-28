@@ -2,7 +2,7 @@
 //! (SYS_MONOTONIC), for measuring how long something takes;
 //! `SystemTime::now()` reads the time of day (SYS_CLOCK), and
 //! `duration_since` measures from `UNIX_EPOCH` or any other moment.
-//! `step_clock` moves the time of day, for bin/ntpd.
+//! `step_clock` moves the time of day, for sbin/ntpd.
 //!
 //! The time of day jumps when it is stepped; an `Instant` does not: it
 //! counts real time since the machine started, steadily, to the
@@ -135,7 +135,7 @@ const MICROS: i64 = 1_000_000;
 /// Move the time of day by `micros` microseconds, later when positive
 /// (SYS_STEPCLOCK). Not in std, which cannot set the clock. Only a
 /// process init started may (PermissionDenied for the rest): the
-/// servers and the programs /etc/init names, such as bin/ntpd.
+/// servers and the programs /etc/init names, such as sbin/ntpd.
 pub fn step_clock(micros: i64) -> crate::io::Result<()> {
     let mut secs = micros / MICROS; // both towards 0, so of one sign
     let mut us = (micros % MICROS) as i32;

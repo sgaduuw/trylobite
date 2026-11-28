@@ -1,4 +1,4 @@
-"""bin/ssh, bin/sshd and bin/ssh-keygen (lib/rust/tryssh): a key made,
+"""bin/ssh, sbin/sshd and bin/ssh-keygen (lib/rust/tryssh): a key made,
 authorized, and used to reach a shell and run commands, both ends on one
 machine over a loop link, sshd started by /etc/init."""
 
@@ -32,7 +32,7 @@ def session(shell, typed: str, etc_init: str | None = None, blocks: int = 120) -
 def sshd(connections: int) -> str:
     """An /etc/init with sshd serving that many connections and then
     stopping, so that the machine can power off."""
-    return f"pipe\nnet\nip\n/bin/sshd -n {connections}\n"
+    return f"pipe\nnet\nip\n/sbin/sshd -n {connections}\n"
 
 
 def test_ssh_runs_a_command_with_an_authorized_key(shell):

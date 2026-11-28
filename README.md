@@ -117,9 +117,10 @@ trylobite: process 1 exited with code 0
 trylobite: all processes exited after 3 timer interrupts
 ```
 
-The shell build boots from a disk. `make` builds `disk.img`, 100
+The shell build boots from a disk. `make` builds `disk.img`, 243
 blocks with the kernel in its boot blocks and every program of `bin/`
-(Rust, over the system library trystd) in `/bin`; add a note to it and give the
+(Rust, over the system library trystd) in `/bin`, and of `sbin/`, the
+system's daemons and admin tools (`fsck`, `ifconfig`, `ntpd`), in `/sbin`; add a note to it and give the
 shell a session to read:
 
 ```bash
@@ -144,7 +145,7 @@ trylobite: memory: 59049 pages (1162261467 trytes), 59030 free
 trylobite: harts: 1
 trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
-trylobite: disk0: block device, 130 blocks, at page -14
+trylobite: disk0: block device, 243 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
 trylobite: process table: 27 slots, 11 programs in the image
 trylobite: starting init
@@ -154,13 +155,14 @@ init: started fs, process 3
 init: started pipe, process 4
 init: started net, process 5
 init: started ip, process 6
-init: started /bin/dhcp, process 7
-init: started /bin/ntpd, process 8
+init: started /sbin/dhcp, process 7
+init: started /sbin/ntpd, process 8
 init: starting sh
 $ ls
 bin/
 etc/
 34 notes.txt
+sbin/
 $ cat notes.txt
 Ternary computers count in trits.
 $ fail
@@ -221,7 +223,7 @@ trylobite: memory: 59049 pages (1162261467 trytes), 59030 free
 trylobite: harts: 1
 trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
-trylobite: disk0: block device, 130 blocks, at page -14
+trylobite: disk0: block device, 243 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
 trylobite: process table: 27 slots, 11 programs in the image
 trylobite: starting init
@@ -231,13 +233,14 @@ init: started fs, process 3
 init: started pipe, process 4
 init: started net, process 5
 init: started ip, process 6
-init: started /bin/dhcp, process 7
-init: started /bin/ntpd, process 8
+init: started /sbin/dhcp, process 7
+init: started /sbin/ntpd, process 8
 init: starting sh
 $ ls
 bin/
 etc/
 34 notes.txt
+sbin/
 $ echo typed live
 typed live
 trylobite: process 9 exited with code 0
@@ -456,11 +459,12 @@ emulator, so trylobite has never run on hardware.
 | `kernel/data.s` | the process table, buffers, messages |
 | `kernel/pagetables.s` | the boot address space and the kernel's shared leaf table |
 | `user/` | programs built into the kernel image: `demo-init`, `ping` and `pong` for the demo; `init`, `pingpong` and the servers `fsd`, `diskd`, `consd`, `piped`, `netd` and `ipd` for the shell |
-| `bin/` | programs for the disk, in Rust over trystd, each built on its own: the shell `sh` (its parts in `bin/sh/`), `hello`, `fail`, `spin`, `echo`, `upper`, `wc`, the file tools `head`, `grep`, `sort`, `diff`, `find`, `tar`, `less`, `cp`, `mv`, `touch`, `ls`, `stat`, `chmod`, the system tools `ps`, `top`, `kill`, `free`, `uptime`, `uname`, `dmesg`, `sleep`, `df`, `date`, `ntpd`, `ntpctl`, `dhcp`, `ping`, `ifconfig`, `host`, `nc`, `telnet` and the remote shell `telnetd` for the network, `ssh`, `sshd` and `ssh-keygen` (over `lib/rust/tryssh`), and `rfact`, `rmandel`, `rsqrt`, `rsort`, `tee`, `xargs`, `fetch`, `httpd`, `vi` and `stty` |
+| `bin/` | programs for the disk, in Rust over trystd, each built on its own: the shell `sh` (its parts in `bin/sh/`), `hello`, `fail`, `spin`, `echo`, `upper`, `wc`, the file tools `head`, `grep`, `sort`, `diff`, `find`, `tar`, `less`, `cp`, `mv`, `touch`, `ls`, `stat`, `chmod`, the system tools `ps`, `top`, `kill`, `free`, `uptime`, `uname`, `dmesg`, `sleep`, `df`, `date`, `ping`, `host`, `nc`, `telnet` and `ssh` for the network, `ssh-keygen`, and `rfact`, `rmandel`, `rsqrt`, `rsort`, `tee`, `xargs`, `fetch`, `vi` and `stty` |
+| `sbin/` | the system's programs, for `/sbin`: `fsck` (checks the mounted filesystem), `ifconfig`, the daemons `/etc/init` starts, `dhcp`, `ntpd`, the remote shells `telnetd` and `sshd` and the web server `httpd`, and `ntpctl` |
 | `demo.s` | the kernel for a 40-page machine, with init, ping and pong |
 | `shell.s` | a 243-page machine starting the shell and its servers |
 | `docs/` | the kernel and the filesystem, described |
-| `Makefile` | `make` builds `disk.img` with the kernel in its boot blocks and the programs of `bin/`, and the kernel's Rust part; `make run` boots it; `make benchmark` times the emulator |
+| `Makefile` | `make` builds `disk.img` with the kernel in its boot blocks and the programs of `bin/` and `sbin/`, and the kernel's Rust part; `make run` boots it; `make benchmark` times the emulator |
 | `lib/rust/trycrypto` | audited cryptography from crates.io (RustCrypto's sha2, chacha20, poly1305, hmac, pbkdf2; dalek's curve25519, x25519, ed25519), locked in its `Cargo.lock`, for programs that name it |
 | `lib/rust/tryssh` | the SSH protocol over trycrypto: packets, key exchange, keys and key files, channels |
 | `lib/rust/tryfs` | the filesystem's format, shared by the file server and the host tool |

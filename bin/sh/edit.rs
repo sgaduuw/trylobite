@@ -11,6 +11,7 @@
 //! tail is printed again after a change. What a key prints is gathered
 //! and written before the next key is read.
 
+use trystd::env;
 use trystd::fs::{self, File};
 use trystd::prelude::*;
 use trystd::sys;
@@ -495,28 +496,36 @@ impl Editor {
     }
 
     /// Call `name` with each name Tab may complete to: the built-ins,
-    /// the image's programs and /bin's files for a command, else the
-    /// names in the word's directory.
+    /// the image's programs and the files of $PATH's directories (/bin
+    /// and /sbin) for a command, else the names in the word's directory.
     fn names(&mut self) {
-        let mut path = [0u8; LINE_MAX];
-        let dir: &[u8] = if self.tab.cmd {
+        if self.tab.cmd {
             for &(b, _) in BUILTINS {
                 self.name(b);
             }
             for &(p, _) in crate::run::PROGRAMS {
                 self.name(p);
             }
-            b"/bin"
-        } else {
-            // As typed, but for its last slash, or . if nothing was.
-            let n = self.tab.dlen;
-            path[..n].copy_from_slice(&self.tab.dir[..n]);
-            match n {
-                0 => b".",
-                1 => &path[..1],
-                _ => &path[..n - 1],
+            let path = env::var_bytes("PATH").unwrap_or_else(|| Vec::from(crate::vars::PATH));
+            for dir in path.split(|&c| c == b':') {
+                self.names_in(if dir.is_empty() { b"." } else { dir });
             }
+            return;
+        }
+        // As typed, but for its last slash, or . if nothing was.
+        let mut path = [0u8; LINE_MAX];
+        let n = self.tab.dlen;
+        path[..n].copy_from_slice(&self.tab.dir[..n]);
+        let dir: &[u8] = match n {
+            0 => b".",
+            1 => &path[..1],
+            _ => &path[..n - 1],
         };
+        self.names_in(dir);
+    }
+
+    /// Call `name` with each name in directory `dir`.
+    fn names_in(&mut self, dir: &[u8]) {
         let Ok(dir) = File::open(dir) else {
             return; // nothing there: no names
         };

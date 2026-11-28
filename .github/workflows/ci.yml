@@ -13,7 +13,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.3.3
       - name: Toolchain
         # The release rust-toolchain.toml pins, with rust-src and the
-        # target, builds the kernel's Rust and the programs of bin/.
+        # target, builds the kernel's Rust and the programs of bin/ and sbin/.
         run: rustup toolchain install
       - name: Install detrytus
         run: tools/install-detrytus
@@ -30,7 +30,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/trylobite
-          key: programs-${{ hashFiles('bin/**', 'lib/**', 'include/**', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
+          key: programs-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'include/**', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
           restore-keys: programs-
       - name: Test
         run: uv run pytest -n auto
@@ -50,16 +50,17 @@ jobs:
       - name: Use files from the shell
         run: |
           printf 'hello, disk\n' > notes
-          make BLOCKS=130
+          make BLOCKS=243
           tools/fs.py put disk.img notes
           tools/fs.py mkdir disk.img docs
           tools/fs.py put disk.img notes docs/again
-          printf 'ls\nls bin\ncat notes\ncat docs/again\nwrite docs/motd made in the shell\ncd docs\npwd\ncat again\nhello\nhello > hi\ncat < hi\nhello | upper | wc\nps\ndf\nuname -a\nexit\n' | detrytus run shell.s --max-steps 50000000 --input - --disk disk.img | tee out.txt
+          printf 'ls\nls bin\ncat notes\ncat docs/again\nwrite docs/motd made in the shell\ncd docs\npwd\ncat again\nhello\nhello > hi\ncat < hi\nhello | upper | wc\nps\ndf\nfsck -v\nuname -a\nexit\n' | detrytus run shell.s --max-steps 50000000 --input - --disk disk.img | tee out.txt
           grep -q 'hello from a balanced-ternary machine' out.txt
           grep -qx '/docs' out.txt
           grep -qx '1 5 38' out.txt
-          grep -qE '^ +[0-9]+ +9 run +4 +[0-9]+ ps$' out.txt  # sh is 9, after /etc/init's dhcp and ntpd
-          grep -qE '^disk0 +100 ' out.txt
+          grep -q ' inodes, .* blocks in use' out.txt
+          grep -qE '^ +[0-9]+ +9 root +run +[0-9]+ +[0-9]+ ps$' out.txt  # sh is 9, after /etc/init's dhcp and ntpd
+          grep -qE '^disk0 +243 ' out.txt
           grep -qx 'trylobite 0.1.0 detrytus' out.txt
           tools/fs.py ls disk.img docs
           tools/fs.py cat disk.img docs/motd | grep -q 'made in the shell'

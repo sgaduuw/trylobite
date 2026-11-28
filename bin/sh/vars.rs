@@ -12,7 +12,7 @@ use trystd::prelude::*;
 
 /// Where commands are looked for, and home, when the environment does
 /// not say.
-pub const PATH: &[u8] = b"/bin";
+pub const PATH: &[u8] = b"/bin:/sbin";
 pub const HOME: &[u8] = b"/";
 
 pub struct Var {

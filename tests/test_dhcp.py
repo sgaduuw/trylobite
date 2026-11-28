@@ -1,4 +1,4 @@
-"""bin/dhcp takes the machine's address from a DHCP server, through the
+"""sbin/dhcp takes the machine's address from a DHCP server, through the
 IP server's broadcasts. tests/dhcpsd.rs is the server, on the machine
 itself over a loop link, so that runs repeat exactly; detrytus' own
 server (--net user) answers the same way on a live machine."""
@@ -59,7 +59,7 @@ def test_dhcp_sets_the_address_the_server_gives(shell):
 
 
 def test_dhcp_from_etc_init_keeps_the_lease(shell):
-    etc_init = "pipe\nnet\nip\n/bin/dhcpsd 10.0.0.42\n/bin/dhcp -d\n"
+    etc_init = "pipe\nnet\nip\n/bin/dhcpsd 10.0.0.42\n/sbin/dhcp -d\n"
     out = session(shell, "sleep 3000000\nifconfig\nps\n", etc_init)
     assert (
         "dhcp: inet 10.0.0.42/24 gateway 10.0.0.1 nameserver 10.0.0.9 lease 7200 s\n"

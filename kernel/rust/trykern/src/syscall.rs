@@ -9,7 +9,7 @@ use crate::mem::{page_left, user_at};
 use crate::proc::Proc;
 use crate::kdata::{read, write};
 use crate::word::{Word, addr, entropy, load_at, load_small_at};
-use crate::{desc, devices, info, ipc, jobs, mm, names, procinfo, signal, thread, wait};
+use crate::{cred, desc, devices, info, ipc, jobs, mm, names, procinfo, signal, thread, wait};
 
 /// The caller goes on (resume).
 pub const RESUME: i32 = 0;
@@ -106,10 +106,10 @@ static CALLS: [fn(Proc) -> i32; SYS_RANDOM as usize + 1] = [
     jobs::sys_setpgrp,  // 56
     jobs::sys_getpgrp,  // 57
     jobs::sys_killpg,   // 58
-    nocall,             // 59
-    nocall,             // 60
-    nocall,             // 61
-    nocall,             // 62
+    cred::sys_getcred,  // 59
+    cred::sys_setuid,   // 60
+    cred::sys_setgid,   // 61
+    cred::sys_setgroups, // 62
     sys_random,         // 63
 ];
 
@@ -132,6 +132,10 @@ const _: () = assert!(
         && SYS_SETPGRP == 56
         && SYS_GETPGRP == 57
         && SYS_KILLPG == 58
+        && SYS_GETCRED == 59
+        && SYS_SETUID == 60
+        && SYS_SETGID == 61
+        && SYS_SETGROUPS == 62
         && SYS_RANDOM == 63
 );
 
