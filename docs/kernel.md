@@ -953,9 +953,11 @@ starts with `#`, says nothing. A line names either
   its standard output and error and no standard input, and says
   `init: started /bin/httpd, process 7`.
 
-Init reads at most 729 characters of it (`INIT_TAB`) and keeps at most
-9 programs (`INIT_PROGS`), and says on the kernel's log a line it
-cannot follow (`init: /etc/init: no server named www`, `init: cannot
+Init reads all of it, a piece at a time, and keeps the words of the
+lines that say something, at most 729 characters of them (`INIT_TAB`;
+`init: /etc/init: too long, leaving out the rest from /bin/x` past
+that), and at most 9 programs (`INIT_PROGS`), and says on the
+kernel's log a line it cannot follow (`init: /etc/init: no server named www`, `init: cannot
 start /bin/nothing`). Without `/etc/init`, or without a file server to
 read it, init starts every server and no program, so a disk with no
 `/etc` starts the same servers as the `etc/init` that `make` puts on
