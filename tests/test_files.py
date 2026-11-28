@@ -576,9 +576,9 @@ msg:    .string "hello from a file\\n"
     assert said(result) == [
         3,  # the child: processes 1 and 2 are the servers
         42,
-        L["E_NOEXEC"],
-        L["E_NOEXEC"],
-        L["E_NOEXEC"],
+        L["E_ACCES"],  # a text file, 0o644: nobody may run it
+        L["E_ACCES"],  # nor a directory
+        L["E_ACCES"],
         L["E_NOENT"],
     ]
 

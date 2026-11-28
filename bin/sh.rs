@@ -405,6 +405,8 @@ pub fn fail(path: &[u8], e: &io::Error) -> i32 {
         sys::E_BUSY => b"busy",
         sys::E_INVAL => b"invalid argument",
         sys::E_2BIG => b"the environment is full",
+        sys::E_ACCES => b"permission denied",
+        sys::E_PERM => b"not allowed",
         _ => {
             out.b(b"error ").n(code).nl();
             return 1;

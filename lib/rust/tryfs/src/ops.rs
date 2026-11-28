@@ -82,8 +82,8 @@ impl<S: Store> Fs<S> {
             ino,
             typ,
             mode,
-            uid: 0,
-            gid: 0,
+            uid: self.owner.0,
+            gid: self.owner.1,
             links: if dir { 2 } else { 1 },
             size: if dir { 2 } else { 0 },
             atime: self.now,
@@ -124,6 +124,14 @@ impl<S: Store> Fs<S> {
     /// not there on the way, E_NOTDIR for one that is not a directory,
     /// E_NAMETOOLONG for one too long.
     pub fn walk_path(&mut self, cwd: i64, path: &[i32]) -> Result<Last> {
+        self.walk_path_with(cwd, path, |_| true)
+    }
+
+    /// [`Fs::walk_path`], asking `search` of each directory it looks a
+    /// name up in, the last one included (not when the path has no last
+    /// name, as `/`): E_ACCES as soon as it says no. The file server's
+    /// check for search permission (x) on a directory.
+    pub fn walk_path_with(&mut self, cwd: i64, path: &[i32], search: impl Fn(&Inode) -> bool) -> Result<Last> {
         if path.is_empty() {
             return Err(E_NOENT);
         }
@@ -142,9 +150,15 @@ impl<S: Store> Fs<S> {
                 i += 1;
             }
             if i == path.len() {
+                if start < end && !search(&self.iget(dir)?) {
+                    return Err(E_ACCES);
+                }
                 return Ok(Last { dir, start, end });
             }
             let here = self.iget(dir)?;
+            if !search(&here) {
+                return Err(E_ACCES);
+            }
             match self.lookup(&here, &path[start..end])? {
                 Some(next) => dir = next,
                 None => return Err(E_NOENT),
