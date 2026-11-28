@@ -318,7 +318,7 @@ def test_ctrl_z_stops_a_job_and_fg_sets_it_going_in_the_foreground(shell):
     assert "[1]+ stopped  upper\n" in out
     assert "\n148\n" in out
     assert "[1]+ stopped  upper\n$ ps" in out
-    assert re.search(r"\d+ +\d+ stopped .* upper\n", out), out
+    assert re.search(r"\d+ +\d+ +\S+ +stopped .* upper\n", out), out
     assert "fg %up\nupper\nXY\n" in out
 
 

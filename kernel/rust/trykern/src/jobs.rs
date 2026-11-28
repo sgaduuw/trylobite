@@ -169,7 +169,8 @@ fn killpg(p: Proc) -> Word {
     let mut r = 0;
     for q in members(g) {
         let reach = match root {
-            None => q != Proc::of(0), // init, which the rest needs
+            // Init, which the rest needs, never; another user's only for root.
+            None => q != Proc::of(0) && crate::cred::may_signal(p, q),
             Some(a) => descends(q, a),
         };
         if !reach {

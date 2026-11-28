@@ -412,13 +412,15 @@ pub fn sys_sigmask(p: Proc) -> i32 {
 /// A new process `c` of parent `parent` (spawn): as across fork and
 /// exec, it keeps what its parent ignores and blocks; what the parent
 /// caught is its default again, since the handlers are not there. It
-/// joins the group the parent chose for its children (jobs.rs).
+/// joins the group the parent chose for its children (jobs.rs), and
+/// runs as its parent's user (cred.rs).
 pub fn inherit(c: Proc, parent: Word) {
     if !(0..NPROC).contains(&parent) {
         c.set(PCB_PGRP, c.pid()); // init, or an orphan: a group of its own
         return;
     }
     let par = Proc::of(parent);
+    crate::cred::inherit(c, par); // and its user and groups
     jobs::join(c, par.space());
     c.set(PCB_SIGIGN, par.space().get(PCB_SIGIGN));
     c.set(PCB_SIGMASK, par.get(PCB_SIGMASK));

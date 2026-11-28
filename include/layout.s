@@ -279,7 +279,11 @@
                                           # a4 trytes at a3 in the parent's
                                           # memory (see ARG_MAX), or a4 = 0 for
                                           # none; E_INVAL (a4 negative or above
-                                          # ARG_MAX), E_FAULT (not all there)
+                                          # ARG_MAX), E_FAULT (not all there).
+                                          # a5: KEEP_ID, or a user id the child
+                                          # runs as, effective and saved (a
+                                          # setuid program): only for an
+                                          # effective root, else E_PERM
         .equ  FOR_SELF, -1                # spawnw, kill: the caller is the parent
         .equ  KILL_ANY, -2                # kill: any process but init (bin/kill):
                                           # E_NOPROC (none, or ended), E_PERM (init)
@@ -720,6 +724,46 @@
                                           # source (detrytus platform.md), for
                                           # keys (trystd::random); cannot fail
 
+# Users (docs/kernel.md, Users). Each process has a real, an effective
+# and a saved user id, the same three group ids, and up to NGROUPS
+# supplementary groups; a new process starts with its parent's, so
+# init and everything it starts are root (ROOT_UID), until a login
+# program changes its own and starts a shell. The effective ids are the
+# ones that count: for files (the file server asks with getcred) and for
+# kill. Names for the numbers are in /etc/passwd and /etc/group, which
+# the kernel never reads.
+        .equ  SYS_GETCRED, 59             # getcred(pid, buffer): the CR_ words
+                                          # of process a1, or the caller's
+                                          # (FOR_SELF), at the (word-aligned)
+                                          # buffer a2: 0, E_NOPROC, E_FAULT
+        .equ  CR_RUID,    0               # its real user id,
+        .equ  CR_EUID,    3               # its effective one,
+        .equ  CR_SUID,    6               # and its saved one,
+        .equ  CR_RGID,    9               # the same three for its group,
+        .equ  CR_EGID,   12
+        .equ  CR_SGID,   15
+        .equ  CR_NGROUPS, 18              # how many supplementary groups,
+        .equ  CR_GROUPS, 21               # and they, a word each
+        .equ  NGROUPS,    9               # supplementary groups a process may have
+        .equ  CRED,      CR_GROUPS + 3 * NGROUPS   # trytes getcred fills,
+                                          # from CR_RUID - 1
+        .equ  SYS_SETUID, 60              # setuid(ruid, euid, suid): change the
+                                          # caller's user ids, KEEP_ID to leave
+                                          # one: an effective root may name any,
+                                          # anyone else only ids among its three:
+                                          # 0, E_PERM, E_INVAL (negative)
+        .equ  SYS_SETGID, 61              # setgid(rgid, egid, sgid): as setuid,
+                                          # for the group ids (root: effective
+                                          # user id ROOT_UID)
+        .equ  SYS_SETGROUPS, 62           # setgroups(buffer, n): the caller's
+                                          # supplementary groups, the n words at
+                                          # the (word-aligned) buffer: 0, E_PERM
+                                          # (not root), E_INVAL (n above NGROUPS,
+                                          # or a negative id), E_FAULT
+        .equ  ROOT_UID,   0               # the user every check lets through
+        .equ  ROOT_GID,   0
+        .equ  KEEP_ID,   -1               # setuid, setgid, spawnw, chown: leave it
+
 # Files (docs/filesystem.md) come from the file server, which registers
 # as "fs" with protocol FS_PROTOCOL; a program looks it up once, and
 # treats a missing server, or another version, as no filesystem. A file
@@ -802,7 +846,6 @@
         .equ  FS_CHOWN,  17               # chown(path, uid, gid): its owner and
                                           # group, KEEP_ID to leave one: 0, E_INVAL
                                           # (negative), as open fails
-        .equ  KEEP_ID,   -1
         .equ  FS_NOPS,   18               # how many FS_ operations there are
         .equ  PATH_MAX, 243               # trytes a path may have, its 0 not counted
 
@@ -1002,6 +1045,7 @@
         .equ  E_INTR,   -28               # a call a caught signal interrupted
         .equ  E_2BIG,   -29               # environ, spawn: the environment block
                                           # runs past ENV_MAX
+        .equ  E_ACCES,  -30               # files: the permissions do not allow it
 
         .equ  O_RDONLY, 0                 # open: the access mode is the flags mod
         .equ  O_WRONLY, 1                 # 3. Add any of O_CREAT (make a file not
@@ -1163,7 +1207,16 @@
         .equ  PCB_STOP,   PCB_HELD + 3    # the signal that stopped it, or 0
         .equ  PCB_STOPWAIT, PCB_STOP + 3  # 1 while that stop is for waitpid to
                                           # report
-        .equ  PCB_SIZE,   PCB_STOPWAIT + 3
+        .equ  PCB_RUID,   PCB_STOPWAIT + 3   # its user ids: real,
+        .equ  PCB_EUID,   PCB_RUID + 3    # effective,
+        .equ  PCB_SUID,   PCB_EUID + 3    # and saved (SYS_SETUID)
+        .equ  PCB_RGID,   PCB_SUID + 3    # its group ids, the same
+        .equ  PCB_EGID,   PCB_RGID + 3
+        .equ  PCB_SGID,   PCB_EGID + 3
+        .equ  PCB_NGROUPS, PCB_SGID + 3   # how many supplementary groups,
+        .equ  PCB_GROUPS, PCB_NGROUPS + 3 # and they, NGROUPS words
+        .equ  PCB_SIZE,   PCB_GROUPS + 3 * NGROUPS
+        .assert (PCB_RUID - CR_RUID == PCB_EGID - CR_EGID) * (PCB_RUID - CR_RUID == PCB_GROUPS - CR_GROUPS), "getcred copies the record's ids in CR_ order"
         .assert PCB_SIZE % 3 == 0, "PCB_SIZE is not whole words"
         .assert PCB_NOTES + NPROC <= PCB_TURN - 1, "PCB_NOTES runs into PCB_TURN's trytes"
         .assert (PCB_SIGNALS + 1) % 3 == 0, "receive reads PCB_SIGNALS a word at a time"

@@ -75,6 +75,7 @@ def start_from(
     parent: str = "FOR_SELF",
     args: str = "0",
     n: str = "0",
+    run_as: str = "KEEP_ID",
 ) -> str:
     """Read the block, or each of a list into the windows from this one on,
     spawnw with n trytes of arguments at args, and exit with the child's
@@ -88,6 +89,7 @@ def start_from(
         li    a2, {parent}
         li    a3, {args}
         li    a4, {n}
+        li    a5, {run_as}
         sys
         bltz  a0, 9f
         mv    s1, a0
@@ -114,6 +116,45 @@ def test_a_program_file_runs_from_the_window():
     assert "hello from the disk\n" in result.console
     assert result.code_of(2) == 42  # the child
     assert result.code_of(0) == 42  # and its parent, which waited for it
+
+
+# Exit with 100 * its effective user id + its real one.
+WHO = program("""
+        li    a0, SYS_GETCRED
+        li    a1, FOR_SELF
+        la    a2, cred
+        sys
+        la    t0, cred
+        lw    a1, CR_EUID(t0)
+        li    t1, 100
+        mul   a1, a1, t1
+        lw    t1, CR_RUID(t0)
+        add   a1, a1, t1
+        li    a0, SYS_EXIT
+        sys
+cred:   .words CRED / 3
+""")
+
+
+def test_a_root_caller_may_start_a_program_as_another_user():
+    disk, first = disk_with(who=program_file(WHO))
+    result = run(start_from(first["who"], run_as="7"), disk=disk)
+    assert result.code_of(0) == 700  # effective 7, real still root's 0
+    assert run(start_from(first["who"]), disk=disk).code_of(0) == 0
+
+
+def test_only_root_may_start_one_as_another_user():
+    disk, first = disk_with(who=program_file(WHO))
+    become = """
+        li    a0, SYS_SETUID
+        li    a1, 5
+        li    a2, 5
+        li    a3, 5
+        sys"""
+    result = run(become + start_from(first["who"], run_as="7"), disk=disk)
+    assert result.code_of(0) == -21  # E_PERM
+    result = run(become + start_from(first["who"], run_as="5"), disk=disk)
+    assert result.code_of(0) == -21  # even as itself: only root names one
 
 
 def test_the_whole_image_lands_and_nothing_else():
@@ -211,6 +252,7 @@ def test_a_large_program_gives_its_pages_back():
         li    a2, FOR_SELF
         li    a3, 0
         li    a4, 0
+        li    a5, KEEP_ID
         sys
         mv    s1, a0
         {wait_for("s1")}

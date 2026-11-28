@@ -68,8 +68,9 @@ def test_free_adds_up(shell):
 def test_ps_lists_every_process_by_name(shell):
     out = said(shell, "ps\n/bin/ps\n")
     rows = [line.split() for line in out.splitlines() if line[:1] == " "]
-    assert rows[0] == ["PID", "PPID", "STATE", "PAGES", "TIME", "NAME"]
-    table = {int(r[0]): (r[1], r[2], r[5]) for r in rows[1:10]}
+    assert rows[0] == ["PID", "PPID", "USER", "STATE", "PAGES", "TIME", "NAME"]
+    assert {r[2] for r in rows[1:] if r[0] != "PID"} == {"0"}  # no /etc/passwd
+    table = {int(r[0]): (r[1], r[3], r[6]) for r in rows[1:10]}
     assert table == {
         0: ("-", "receive", "init"),
         1: ("0", "receive", "consd"),
@@ -81,7 +82,31 @@ def test_ps_lists_every_process_by_name(shell):
         7: ("0", "wait", "sh"),
         8: ("7", "run", "ps"),
     }
-    assert rows[-1][1:3] + rows[-1][5:] == ["7", "run", "ps"]  # not /bin/ps
+    last = rows[-1]
+    assert [last[1], last[3], last[6]] == ["7", "run", "ps"]  # not /bin/ps
+
+
+def test_ps_names_each_process_user(shell):
+    out = said(shell, "ps\n", on=bin_disk(users=True))
+    rows = [line.split() for line in out.splitlines() if line[:1] == " "]
+    assert {r[2] for r in rows[1:]} == {"root"}, out
+
+
+def test_id_and_whoami_name_root_and_other_users(shell):
+    out = said(shell, "whoami\nid\nid nobody\nid nemo\n", on=bin_disk(users=True))
+    assert out == (
+        "$ whoami\nroot\n"
+        "$ id\nuid=0(root) gid=0(root) groups=0(root)\n"
+        "$ id nobody\nuid=65534(nobody) gid=65534(nobody) groups=65534(nobody)\n"
+        "$ id nemo\nid: nemo: no such user\nsh: exit 1\n$ \n"
+    ), out
+
+
+def test_whoami_gives_the_number_without_a_name(shell):
+    out = said(shell, "whoami\n")
+    assert out == (
+        "$ whoami\nwhoami: cannot find name for user ID 0\nsh: exit 1\n$ \n"
+    ), out
 
 
 def test_kill_ends_a_server_and_init_starts_it_again(shell):
@@ -95,7 +120,7 @@ def test_kill_ends_a_server_and_init_starts_it_again(shell):
     ), out
     assert "process 4 killed" in result.console
     assert "init: pipe ended, starting it again" in result.console
-    assert re.search(r" 0 receive +4 +\d+ piped\n", out), out
+    assert re.search(r" 0 +0 +receive +4 +\d+ piped\n", out), out
 
 
 def test_sleep_waits_its_ticks(shell):
