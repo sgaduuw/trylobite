@@ -25,7 +25,7 @@ def shell():
 WHEN = 1_700_000_000
 
 
-def tree_disk(blocks: int = 90, **texts: str):
+def tree_disk(blocks: int = 120, **texts: str):
     """A disk of bin/ with a small tree, docs/ holding a.txt, b.md and
     sub/c.txt, beside the texts."""
     disk = bin_disk(blocks, **texts)

@@ -1,0 +1,21 @@
+[package]
+name = "trycrypto"
+version = "0.1.0"
+edition = "2024"
+description = "Cryptography for trylobite programs: audited RustCrypto and dalek crates, and the kernel's random numbers"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+trystd = { path = "../trystd" }
+sha2 = { version = "0.11", default-features = false }
+chacha20 = { version = "0.10", default-features = false, features = ["legacy"] }
+poly1305 = { version = "0.9", default-features = false }
+curve25519-dalek = { version = "5", default-features = false, features = ["zeroize"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
+x25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
+subtle = { version = "2.6", default-features = false }
+base64ct = { version = "1.8", default-features = false }
+hmac = { version = "0.13", default-features = false }
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }

@@ -719,6 +719,10 @@
                                           # KILL_CAUGHT if one went on, else 0
                                           # (each ends); E_NOPROC (no such
                                           # process), E_INVAL, E_PERM
+        .equ  SYS_RANDOM, 63              # random(): a0 = 32 random bits, 0 to
+                                          # 2^32 - 1, from the machine's entropy
+                                          # source (detrytus platform.md), for
+                                          # keys (trystd::random); cannot fail
 
 # Users (docs/kernel.md, Users). Each process has a real, an effective
 # and a saved user id, the same three group ids, and up to NGROUPS

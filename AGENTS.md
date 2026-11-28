@@ -161,7 +161,17 @@ pipe.
   everyone goes in `bin/`; a daemon `/etc/init` starts, or a tool for
   running the machine (`fsck`, `ifconfig`), goes in `sbin/`, which
   becomes `/sbin`. A program whose source names `tryfs::` (`sbin/fsck.rs`)
-  is built with `lib/rust/tryfs` too (tools/fs.py, `rust_ir`). Userland is meant to
+  is built with `lib/rust/tryfs` too (tools/fs.py, `rust_ir`). **No cryptography of
+  our own:** hashing, ciphers, MACs, key exchange and signatures come
+  from `lib/rust/trycrypto`, which re-exports audited `no_std` crates
+  (RustCrypto, dalek) pinned by its `Cargo.lock`; add a crate there,
+  with `default-features = false`, rather than writing one.
+  `tools/fs.py` links trycrypto and `lib/rust/tryssh` into a program
+  whose source names them (`LIBRARIES`), builds those crates at
+  opt-level z, and they are big: curve25519 alone is about 70,000
+  trytes, and its arithmetic needs a thread with a deep stack
+  (`thread::with_stack(177_147, ...)`). Random numbers are
+  `trystd::random`, the kernel's `random()`. Userland is meant to
   be Rust alone, so trystd sits on the kernel's calls with no C library
   under it; its numbers come from `include/layout.s`, which its
   `build.rs` reads, so none is repeated. When a tool needs a call trystd
