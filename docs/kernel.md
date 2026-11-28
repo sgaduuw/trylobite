@@ -880,6 +880,39 @@ server that echoes (telnetd), where Ctrl-C goes to the server too, and
 otherwise in line mode, editing a line on the console and sending it at
 Enter, so it talks to any TCP service; Ctrl-] ends it.
 
+**`bin/sshd [-p PORT] [-n COUNT] [-h HOSTKEY] [-a AUTHORIZED_KEYS]`**
+is a secure shell server (SSH 2, RFCs 4251-4254) on port 22, and
+**`bin/ssh [-p PORT] [-i IDENTITY] [-l USER] [-T] [USER@]HOST
+[COMMAND...]`** its client; both speak to OpenSSH. They speak one modern
+suite and nothing else: curve25519-sha256 key exchange with OpenSSH's
+strict key exchange, ssh-ed25519 keys and chacha20-poly1305@openssh.com.
+The protocol is ours (`lib/rust/tryssh`), the cryptography is not:
+`lib/rust/trycrypto` holds audited crates (RustCrypto's sha2, chacha20
+and poly1305, dalek's curve25519, x25519 and ed25519), with random
+numbers from `random()` (call 63). sshd makes its host key,
+`/etc/ssh/ssh_host_ed25519_key`, the first time it runs, and takes
+user root only, by public key, from `/.ssh/authorized_keys` (root's
+home is `/`); there are no passwords yet. Each connection gets a
+process of its own (`sshd -i`, the connection its standard input),
+running the command it asks for or `/bin/sh`, with standard output and
+error on one pipe (a process has nine descriptors); with a terminal
+asked for, Ctrl-C reaches the program as `SIGINT`. The client checks
+the server's key against `~/.ssh/known_hosts`, adding a host it has
+not seen and refusing one whose key changed, signs in with
+`~/.ssh/id_ed25519`, or a password typed on the console if the server
+takes one, and asks for a terminal when it runs on the console: `~.`
+at the start of a line ends it. It exits with the remote program's
+code, or 255. **`bin/ssh-keygen [-f FILE] [-C COMMENT]`** makes a key
+(`~/.ssh/id_ed25519` and `.pub`, in OpenSSH's own formats, so either
+side's keys work on the other), and `-l -f FILE` prints a key's
+fingerprint, `-y -f FILE` its public line. Keys protected by a
+passphrase are not read. There is no rekeying yet: a second key exchange,
+which OpenSSH starts after about a gigabyte, ends the session. The curve arithmetic wants a deep stack,
+so all three run their work on a thread with 177,147 trytes of it.
+`/etc/init` has `/bin/sshd` commented out; with `--net user`, detrytus'
+`--forward 2222:22` lets the host's `ssh -p 2222 root@localhost` in,
+and the machine's `ssh 10.0.0.1` reaches the host's own sshd.
+
 `bin/ping HOST [COUNT]`, `bin/ifconfig [ADDRESS/PREFIX [GATEWAY]]`
 (`ifconfig nameserver ADDRESS` sets the name server), `bin/host NAME
 [SERVER]` and `bin/nc` are its tools in the shell; a HOST is an address
@@ -963,7 +996,7 @@ start /bin/nothing`). Without `/etc/init`, or without a file server to
 read it, init starts every server and no program, so a disk with no
 `/etc` starts the same servers as the `etc/init` that `make` puts on
 `disk.img`, which also starts `bin/dhcp -d` and `bin/ntpd`, and has
-the remote shell `bin/telnetd` commented out:
+the remote shells `bin/telnetd` and `bin/sshd` commented out:
 
 ```text
 pipe
@@ -972,6 +1005,7 @@ ip
 /bin/dhcp -d
 /bin/ntpd
 # /bin/telnetd
+# /bin/sshd
 ```
 
 Then:

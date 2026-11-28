@@ -22,5 +22,11 @@ ip
 # the host can, through --forward 2323:23 (telnet localhost 2323).
 # /bin/telnetd
 
+# A secure shell on port 22 (bin/sshd), root only, by key: put the keys
+# that may sign in in /.ssh/authorized_keys. With detrytus run --net
+# user, the host reaches it through --forward 2222:22 (ssh -p 2222
+# root@localhost).
+# /bin/sshd
+
 # A web server for the whole disk, on port 80:
 # /bin/httpd

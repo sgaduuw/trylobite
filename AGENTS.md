@@ -157,7 +157,17 @@ pipe.
   smallest, `bin/cp.rs` a full one, `bin/httpd.rs` a larger; one too
   big for a file keeps its modules in a directory of its name, named
   with `#[path]`, as `bin/sh.rs` does with `bin/sh/`);
-  `tests/rstd.rs` tests the library from inside. Userland is meant to
+  `tests/rstd.rs` tests the library from inside. **No cryptography of
+  our own:** hashing, ciphers, MACs, key exchange and signatures come
+  from `lib/rust/trycrypto`, which re-exports audited `no_std` crates
+  (RustCrypto, dalek) pinned by its `Cargo.lock`; add a crate there,
+  with `default-features = false`, rather than writing one.
+  `tools/fs.py` links trycrypto and `lib/rust/tryssh` into a program
+  whose source names them (`LIBRARIES`), builds those crates at
+  opt-level z, and they are big: curve25519 alone is about 70,000
+  trytes, and its arithmetic needs a thread with a deep stack
+  (`thread::with_stack(177_147, ...)`). Random numbers are
+  `trystd::random`, the kernel's `random()`. Userland is meant to
   be Rust alone, so trystd sits on the kernel's calls with no C library
   under it; its numbers come from `include/layout.s`, which its
   `build.rs` reads, so none is repeated. When a tool needs a call trystd

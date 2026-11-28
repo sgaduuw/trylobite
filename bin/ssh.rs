@@ -297,7 +297,7 @@ fn session(o: &Options, link: &Arc<Link>, rx: &mut Receiver) -> io::Result<i32> 
     let mut w = Writer::msg(CHANNEL_OPEN);
     w.string(b"session").u32(0).u32(WINDOW).u32(MAX_DATA);
     link.send(&w.0)?;
-    let p = expect_channel(rx)?;
+    let p = expect_channel(link, rx)?;
     let mut r = Reader::new(&p[1..]);
     if p[0] != CHANNEL_OPEN_CONFIRMATION {
         return Err(transport::error("server refused a session"));
@@ -310,7 +310,7 @@ fn session(o: &Options, link: &Arc<Link>, rx: &mut Receiver) -> io::Result<i32> 
         let mut pty = Writer::new();
         pty.string(term.as_bytes()).u32(cols as u32).u32(rows as u32).u32(0).u32(0).string(&[0]);
         link.request(b"pty-req", true, &pty.0)?;
-        if expect_channel(rx)?[0] != CHANNEL_SUCCESS {
+        if expect_channel(link, rx)?[0] != CHANNEL_SUCCESS {
             Line::new().str("PTY allocation request failed").eprint();
         }
     }
@@ -322,7 +322,7 @@ fn session(o: &Options, link: &Arc<Link>, rx: &mut Receiver) -> io::Result<i32> 
         }
         None => link.request(b"shell", true, &[])?,
     }
-    if expect_channel(rx)?[0] != CHANNEL_SUCCESS {
+    if expect_channel(link, rx)?[0] != CHANNEL_SUCCESS {
         return Err(transport::error("server refused to start the program"));
     }
     if o.terminal {
@@ -339,12 +339,25 @@ fn session(o: &Options, link: &Arc<Link>, rx: &mut Receiver) -> io::Result<i32> 
     code
 }
 
-/// The next reply about the channel, other traffic dealt with.
-fn expect_channel(rx: &mut Receiver) -> io::Result<Vec<u8>> {
+/// The next reply about the channel, other traffic dealt with: OpenSSH's
+/// sshd gives a session its window only once the program starts, before
+/// it says so.
+fn expect_channel(link: &Link, rx: &mut Receiver) -> io::Result<Vec<u8>> {
     loop {
         let p = rx.next()?;
+        let mut r = Reader::new(&p[1..]);
         match p[0] {
-            GLOBAL_REQUEST | CHANNEL_WINDOW_ADJUST | EXT_INFO | USERAUTH_BANNER => {}
+            CHANNEL_WINDOW_ADJUST => {
+                let _ours = r.u32()?;
+                link.adjust(r.u32()?);
+            }
+            GLOBAL_REQUEST => {
+                let _name = r.string()?;
+                if r.bool()? {
+                    link.send(&[REQUEST_FAILURE])?;
+                }
+            }
+            EXT_INFO | USERAUTH_BANNER => {}
             _ => return Ok(p),
         }
     }

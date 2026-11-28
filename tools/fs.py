@@ -580,6 +580,23 @@ opt-level = "z"
 """
 
 
+def crate_hashes(messages: str) -> dict[str, str]:
+    """Each crate of a build by the hash cargo gave it, from the
+    artifacts its JSON messages name (libtrystd-HASH.rlib): the IR
+    beside another build's crate of the same name, built with other
+    settings, names other symbols."""
+    hashes: dict[str, str] = {}
+    for line in messages.splitlines():
+        message = json.loads(line) if line.startswith("{") else {}
+        if message.get("reason") != "compiler-artifact":
+            continue
+        for artifact in message.get("filenames", []):
+            m = re.fullmatch(r"lib(\w+)-([0-9a-f]+)\.(rlib|a)", Path(artifact).name)
+            if m:
+                hashes[m.group(1)] = m.group(2)
+    return hashes
+
+
 def rust_ir(source: Path) -> list[Path]:
     """The LLVM IR rustc writes for a Rust program and for core, built
     from source with it (detrytus docs/rust.md): the program's module
@@ -637,19 +654,7 @@ def rust_ir(source: Path) -> list[Path]:
         )
         if done.returncode != 0:
             raise FsError(done.stderr.strip())
-    # Each crate of this build by the hash cargo gave it, from its
-    # artifacts (libtrystd-HASH.rlib): the IR beside another build's
-    # crate of the same name, built with other settings, names other
-    # symbols.
-    hashes: dict[str, str] = {}
-    for line in done.stdout.splitlines():
-        message = json.loads(line) if line.startswith("{") else {}
-        if message.get("reason") != "compiler-artifact":
-            continue
-        for artifact in message.get("filenames", []):
-            m = re.fullmatch(r"lib(\w+)-([0-9a-f]+)\.(rlib|a)", Path(artifact).name)
-            if m:
-                hashes[m.group(1)] = m.group(2)
+    hashes = crate_hashes(done.stdout)
 
     def ir(crate: str) -> Path | None:
         if crate in hashes:
@@ -669,7 +674,7 @@ def rust_ir(source: Path) -> list[Path]:
     # none). Not compiler_builtins, which build-std makes: the runtime in
     # lib/rust/start.s and detrytus' own helpers stand in for it.
     skip = {name, "core", "alloc", "trystd", "compiler_builtins"}
-    rest = ["alloc", "trystd"] + sorted(set(hashes) - skip)
+    rest = ["alloc", "trystd", *sorted(set(hashes) - skip)]
     return [program, core, *filter(None, (ir(c) for c in rest))]
 
 
