@@ -352,10 +352,34 @@ def test_programs_start_again_with_a_server_that_ends():
     assert console.count("init: started /bin/spin, process ") == 2
 
 
-def test_a_long_etc_init_is_read_as_far_as_init_can():
-    result = boot("pipe\n" + "#" * 800 + "\nnet\n")
-    assert trouble(result.console) == [
-        "init: /etc/init: too long, reading the start of it"
-    ]
+def test_a_long_etc_init_is_read_to_its_end():
+    # Comments and empty lines take no room, however long: the repository's
+    # etc/init, its first 729 characters cut off before, is read whole.
+    text = "pipe\n" + ("#" * 800 + "\n\n") * 3 + "net\n" + "# " + "x" * 300
+    result = boot(text)
+    assert result.exit_code == 0, result.console
+    assert trouble(result.console) == []
     assert "init: started pipe, process 4" in result.console
-    assert "init: started net" not in result.console
+    assert "init: started net, process 5" in result.console
+
+
+def test_the_repository_etc_init_is_read_whole():
+    # Its last line, named here, lies past what one read takes.
+    etc = (ROOT / "etc" / "init").read_text()
+    result = boot(etc.replace("# /bin/httpd", "/bin/spin"))
+    assert trouble(result.console) == []
+    assert "init: started /bin/spin, process " in result.console
+
+
+def test_etc_init_with_more_words_than_init_keeps():
+    # Each line's words fill INIT_TAB (729 trytes): the line that does not
+    # fit, and the rest, are left out and said.
+    # Eight lines of 81 trytes each (9 + 1 + 70 + 1) leave 81: not enough.
+    lines = [f"/bin/spin {'a' * 70}" for _ in range(8)]
+    lines += [f"/bin/spin {'a' * 75}", "/bin/touch /made"]
+    result = boot("\n".join(lines) + "\n")
+    assert trouble(result.console) == [
+        "init: /etc/init: too long, leaving out the rest from /bin/spin"
+    ]
+    assert result.console.count("init: started /bin/spin, process ") == 8
+    assert "started /bin/touch" not in result.console

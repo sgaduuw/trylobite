@@ -51,7 +51,8 @@
                                        # not to be started again
         .equ  INIT_BOOT, 3             # the bootstrap rows, which /etc/init
                                        # needs: console, disk and file servers
-        .equ  INIT_TAB, 729            # the most of /etc/init init reads
+        .equ  INIT_TAB, 729            # the most of /etc/init's words init keeps
+        .equ  INIT_RBUF, 243           # trytes of it read at a time
         .equ  INIT_PROGS, 9            # the most programs it may name
         .equ  INIT_RETRIES, 3          # starts again each may have
         .equ  INIT_LOST, 1             # init's exit code once it gives up on
@@ -386,7 +387,10 @@ init_startsh:
 # init_readtab: read /etc/init, if the file server is up and the file
 # is there: want each server it names, and what that needs, and note
 # each program file it names, in init_pargs and init_plen. Without it,
-# want every server. Clobbers s0..s4.
+# want every server. The file is read a piece at a time (init_getc), and
+# only the words of its lines that say something are kept, in init_tab,
+# so it may be any length and have any amount of comment. Clobbers
+# s0..s4.
 init_readtab:
         addi  sp, sp, -3
         sw    ra, 0(sp)
@@ -398,56 +402,28 @@ init_readtab:
         li    a4, O_RDONLY
         sys
         bltz  a0, 30f                  # no /etc/init: every server
-        mv    s0, a0                   # s0: its descriptor
-        la    s1, init_tab             # s1: where the next read goes, up to
-1:      la    a3, init_tab_full        # one tryte past INIT_TAB, so as to
-        sub   a3, a3, s1               # tell a file that is too long
-        beqz  a3, 2f
-        li    a0, SYS_READ
-        mv    a1, s0
-        mv    a2, s1
-        sys
-        blez  a0, 3f                   # the end, or it cannot be read
-        add   s1, s1, a0
-        j     1b
-2:      la    a1, init_tabname         # "/etc/init: too long, ..."
-        la    a2, init_toolong
-        li    a3, 0
-        call  init_say
-        la    s1, init_tab_full
-        addi  s1, s1, -1               # INIT_TAB trytes of it
-3:      st    zero, 0(s1)
-        li    a0, SYS_CLOSE
-        mv    a1, s0
-        sys
+        sw    a0, init_tabfd
 
-# Each line in turn. Its words are written back over it, each ended by a
-# 0, as the arguments of a program are (FS_SPAWN), from s1, which never
-# passes s0.
-        la    s0, init_tab             # s0: the next tryte of the text
-        mv    s1, s0                   # s1: where the next word tryte goes
-4:      lt    t0, 0(s0)
-        beqz  t0, 29f                  # the end
+# Each line in turn. Its words go in init_tab, each ended by a 0, as the
+# arguments of a program are (FS_SPAWN), from s1.
+        la    s1, init_tab             # s1: where the next word tryte goes
+4:      call  init_getc
+        beqz  t0, 28f                  # the end
         li    t1, ' '                  # spaces before it
-        bne   t0, t1, 5f
-        addi  s0, s0, 1
-        j     4b
-5:      li    t1, '\n'                 # an empty line
-        bne   t0, t1, 6f
-        addi  s0, s0, 1
-        j     4b
-6:      li    t1, '#'                  # a comment, to the end of the line
+        beq   t0, t1, 4b
+        li    t1, '\n'                 # an empty line
+        beq   t0, t1, 4b
+        li    t1, '#'                  # a comment, to the end of the line
         bne   t0, t1, 8f
-7:      lt    t0, 0(s0)
-        beqz  t0, 4b
-        addi  s0, s0, 1
+7:      call  init_getc
+        beqz  t0, 28f
         li    t1, '\n'
         bne   t0, t1, 7b
         j     4b
-8:      mv    s2, s1                   # s2: the line's words
-9:      lt    t0, 0(s0)
+8:      mv    s2, s1                   # s2: the line's words, the first
+        j     10f                      # tryte of which is in t0
+9:      call  init_getc
         beqz  t0, 11f                  # the end of the text: of the line too
-        addi  s0, s0, 1
         li    t1, '\n'
         beq   t0, t1, 11f
         li    t1, ' '
@@ -455,7 +431,10 @@ init_readtab:
         lt    t2, -1(s1)               # one space ends a word; more say
         beqz  t2, 9b                   # nothing
         li    t0, 0
-10:     st    t0, 0(s1)
+10:     la    t1, init_tab_full        # room for this tryte and a 0 after
+        addi  t1, t1, -1
+        bge   s1, t1, 27f
+        st    t0, 0(s1)
         addi  s1, s1, 1
         j     9b
 11:     lt    t2, -1(s1)               # the last word's end, unless a space
@@ -518,6 +497,17 @@ init_readtab:
         sw    t0, init_nprogs
         j     4b
 
+27:     st    zero, 0(s1)              # (init_tab_full's spare tryte at most)
+        la    a1, init_tabname         # "/etc/init: too long, ..."
+        la    a2, init_toolong
+        mv    a3, s2                   # this line, and the rest, left out
+        li    a4, 0
+        call  init_say
+28:     li    a0, SYS_CLOSE
+        lw    a1, init_tabfd
+        sys
+        j     29f
+
 30:     la    t0, init_want            # every server
         la    t1, init_pids
         li    t2, 1
@@ -527,6 +517,30 @@ init_readtab:
         j     31b
 29:     lw    ra, 0(sp)
         addi  sp, sp, 3
+        ret
+
+# init_getc: t0 = the next tryte of /etc/init, from init_rbuf, which it
+# fills again with a read of init_tabfd once it is used up; 0 at the end,
+# or if the file cannot be read. Clobbers a0..a5, t1.
+init_getc:
+        lw    a0, init_rpos
+        lw    a1, init_rend
+        bne   a0, a1, 1f
+        li    a0, SYS_READ
+        lw    a1, init_tabfd
+        la    a2, init_rbuf
+        li    a3, INIT_RBUF
+        sys
+        blez  a0, 2f                   # the end, or it cannot be read
+        la    a1, init_rbuf
+        add   t1, a1, a0
+        sw    t1, init_rend
+        mv    a0, a1
+1:      lt    t0, 0(a0)
+        addi  a0, a0, 1
+        sw    a0, init_rpos
+        ret
+2:      li    t0, 0
         ret
 
 # init_startprogs: start each program that is down and neither done nor
@@ -755,9 +769,13 @@ init_ip:       .string "ip"
 init_myname:   .string "init"
 init_tabname:  .string "/etc/init"
 init_colon:    .string ": "
-init_toolong:  .string ": too long, reading the start of it"
+init_toolong:  .string ": too long, leaving out the rest from "
 init_toomany:  .string ": too many programs, leaving out "
 init_nostart:  .string "cannot start "
-init_tab:      .zero INIT_TAB + 1      # /etc/init, then its words
-init_tab_full: .zero 1                 # (a read reaching here: too long)
+init_tabfd:    .word 0                 # /etc/init's descriptor while init reads it
+init_rpos:     .word 0                 # the next unread tryte of init_rbuf,
+init_rend:     .word 0                 # and where what was read of it ends
+init_rbuf:     .zero INIT_RBUF         # /etc/init, a piece at a time
+init_tab:      .zero INIT_TAB          # the words of /etc/init's lines
+init_tab_full: .zero 1                 # (a 0 for a line cut short there)
         .nocompress
