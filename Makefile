@@ -35,7 +35,7 @@
 # shell.s or demo.s. tools/fs.py builds tools/rust/tryfs, the host's disk
 # tool, with cargo.
 
-BLOCKS ?= 100
+BLOCKS ?= 130
 DISK ?= disk.img
 NET ?= user
 RAM_PAGES ?=

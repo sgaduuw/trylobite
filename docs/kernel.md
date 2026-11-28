@@ -24,7 +24,7 @@ the image is the same either way.
 The firmware enters the kernel on hart 0, which sets up its page
 allocator and then says what it found, on its log, before it starts
 init (`kernel/rust/trykern/src/boot.rs`). This is the boot of the `shell.s` build, with
-a disk of 100 blocks:
+a disk of 130 blocks:
 
 ```text
 trylobite: version 0.1.0, a microkernel for detrytus, the balanced-ternary machine
@@ -32,7 +32,7 @@ trylobite: memory: 59049 pages (1162261467 trytes), 59030 free
 trylobite: harts: 1
 trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
-trylobite: disk0: block device, 100 blocks, at page -14
+trylobite: disk0: block device, 130 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
 trylobite: process table: 27 slots, 9 programs in the image
 trylobite: starting init
@@ -186,6 +186,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 56 | `setpgrp(pid, pgrp, held)` | puts process `pid`, the caller (or `FOR_SELF`) or a child of it, in process group `pgrp`: `PGRP_NEW` (−1) a new one it leads, or a group the caller or one of its descendants is in; with `pid` `PGRP_CHILDREN` (−3), chooses the group the caller's next children join, from their first instruction: `PGRP_NEW` (each its own), such a group, or `PGRP_SAME` (−2, the caller's), and with `held` 1 they start held, stopped until released; with `pid` `PGRP_RELEASE` (−4), lets the caller's held descendants in group `pgrp` go: 0; −2 not a child, −21 (`E_PERM`) a group it may not join, −10 |
 | 57 | `getpgrp(pid)` | the process group of process `pid`, or the caller's with `FOR_SELF`; −2 no such process |
 | 58 | `killpg(pgrp, for, sig)` | sends `sig` to each process of group `pgrp` that descends from the caller (`FOR_SELF`), or for a driver from process `for`, or with `KILL_ANY` each but init: 3 (`KILL_STOPPED`) if one stopped, else 2 (`KILL_CAUGHT`) if one went on, else 0; −2 none, −10, −21 as `kill` |
+| 63 | `random()` | 32 random bits, 0 to 2<sup>32</sup> − 1, from the machine's `entropy` CSR (detrytus platform.md, The entropy source), for keys: the CSR's words are all equally likely, and the kernel keeps the low 32 bits of those below 2<sup>42</sup> counted from the smallest, passing over the rest; it cannot fail. Unpredictable unless the machine runs with `detrytus run --seed` (trystd `random::fill`) |
 
 Numbers 9, 11, 12 and 14 are free: console input, blocks and
 files are not system calls but calls to the console server, the disk

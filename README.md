@@ -144,7 +144,7 @@ trylobite: memory: 59049 pages (1162261467 trytes), 59030 free
 trylobite: harts: 1
 trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
-trylobite: disk0: block device, 100 blocks, at page -14
+trylobite: disk0: block device, 130 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
 trylobite: process table: 27 slots, 11 programs in the image
 trylobite: starting init
@@ -221,7 +221,7 @@ trylobite: memory: 59049 pages (1162261467 trytes), 59030 free
 trylobite: harts: 1
 trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
-trylobite: disk0: block device, 100 blocks, at page -14
+trylobite: disk0: block device, 130 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
 trylobite: process table: 27 slots, 11 programs in the image
 trylobite: starting init

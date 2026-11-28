@@ -1,0 +1,12 @@
+[package]
+name = "tryssh"
+version = "0.1.0"
+edition = "2024"
+description = "The SSH protocol for trylobite's ssh and sshd: packets, key exchange, keys and their files, over trycrypto's primitives"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+trystd = { path = "../trystd" }
+trycrypto = { path = "../trycrypto" }
