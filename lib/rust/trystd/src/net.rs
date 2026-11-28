@@ -224,7 +224,7 @@ impl TcpStream {
     }
 
     /// The connection a descriptor names, such as one a parent passed as
-    /// standard input (an inetd-style server, bin/sshd -i). Its peer is
+    /// standard input (an inetd-style server, sbin/sshd -i). Its peer is
     /// not known: peer_addr says 0.0.0.0:0.
     pub fn from_fd(fd: OwnedFd) -> TcpStream {
         TcpStream {

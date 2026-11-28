@@ -542,16 +542,18 @@ def libraries(source: Path) -> list[Path]:
 ROOT = Path(__file__).resolve().parent.parent
 RUST_TARGET = "riscv32imac-unknown-none-elf"
 TRYSTD = ROOT / "lib" / "rust" / "trystd"  # the system library, a crate
-TRYFS = ROOT / "lib" / "rust" / "tryfs"  # the filesystem, for sbin/fsck
 # Libraries a program may use besides trystd, each added to its project
 # only when its source names it (`tryssh::`), so a tool that does not
-# pays nothing to build them. Their crates.io dependencies, all
-# trycrypto's, are locked in CRATES_LOCK, which every program project
-# that uses one starts from.
+# pays nothing to build them: the dependency line for each. tryfs is the
+# filesystem's crate with its checker, which needs alloc (sbin/fsck).
+# The crates.io dependencies, all trycrypto's, are locked in CRATES_LOCK,
+# which every program project that uses one of CRYPTO starts from.
 LIBRARIES = {
-    "trycrypto": ROOT / "lib" / "rust" / "trycrypto",
-    "tryssh": ROOT / "lib" / "rust" / "tryssh",
+    "trycrypto": f'path = "{ROOT / "lib" / "rust" / "trycrypto"}"',
+    "tryssh": f'path = "{ROOT / "lib" / "rust" / "tryssh"}"',
+    "tryfs": f'path = "{ROOT / "lib" / "rust" / "tryfs"}", features = ["alloc"]',
 }
+CRYPTO = {"trycrypto", "tryssh"}
 CRATES_LOCK = ROOT / "lib" / "rust" / "trycrypto" / "Cargo.lock"
 _CARGO_TOML = """\
 [package]
@@ -582,6 +584,23 @@ opt-level = "z"
 """
 
 
+def crate_hashes(messages: str) -> dict[str, str]:
+    """Each crate of a build by the hash cargo gave it, from the
+    artifacts its JSON messages name (libtrystd-HASH.rlib): the IR
+    beside another build's crate of the same name, built with other
+    settings, names other symbols."""
+    hashes: dict[str, str] = {}
+    for line in messages.splitlines():
+        message = json.loads(line) if line.startswith("{") else {}
+        if message.get("reason") != "compiler-artifact":
+            continue
+        for artifact in message.get("filenames", []):
+            m = re.fullmatch(r"lib(\w+)-([0-9a-f]+)\.(rlib|a)", Path(artifact).name)
+            if m:
+                hashes[m.group(1)] = m.group(2)
+    return hashes
+
+
 def rust_ir(source: Path) -> list[Path]:
     """The LLVM IR rustc writes for a Rust program and for core, built
     from source with it (detrytus docs/rust.md): the program's module
@@ -600,14 +619,14 @@ def rust_ir(source: Path) -> list[Path]:
     project = work / name
     project.mkdir(parents=True, exist_ok=True)
     used = libraries_used(source)
+    crypto = CRYPTO.intersection(used)
     (project / "Cargo.toml").write_text(
         _CARGO_TOML.format(
             name=name,
             source=source.resolve(),
             trystd=TRYSTD,
-            libraries=tryfs_dependency(source)
-            + "".join(f'{n} = {{ path = "{LIBRARIES[n]}" }}\n' for n in used),
-            profiles=_CRYPTO_PROFILES if used else "",
+            libraries="".join(f"{n} = {{ {LIBRARIES[n]} }}\n" for n in used),
+            profiles=_CRYPTO_PROFILES if crypto else "",
         )
     )
     # The locked versions: cargo keeps every entry of the lock that the
@@ -615,7 +634,7 @@ def rust_ir(source: Path) -> list[Path]:
     # built from exactly the crates the repository names, checksums and
     # all.
     lock = project / "Cargo.lock"
-    if used:
+    if crypto:
         lock.write_bytes(CRATES_LOCK.read_bytes())
     else:
         lock.unlink(missing_ok=True)
@@ -640,10 +659,6 @@ def rust_ir(source: Path) -> list[Path]:
         )
         if done.returncode != 0:
             raise FsError(done.stderr.strip())
-    # Each crate of this build by the hash cargo gave it, from its
-    # artifacts (libtrystd-HASH.rlib): the IR beside another build's
-    # crate of the same name, built with other settings, names other
-    # symbols.
     hashes = crate_hashes(done.stdout)
 
     def ir(crate: str) -> Path | None:
@@ -666,28 +681,6 @@ def rust_ir(source: Path) -> list[Path]:
     skip = {name, "core", "alloc", "trystd", "compiler_builtins"}
     rest = ["alloc", "trystd", *sorted(set(hashes) - skip)]
     return [program, core, *filter(None, (ir(c) for c in rest))]
-
-
-def crate_hashes(messages: str) -> dict[str, str]:
-    """Each crate's hash, from cargo's JSON messages of a build."""
-    hashes: dict[str, str] = {}
-    for line in messages.splitlines():
-        message = json.loads(line) if line.startswith("{") else {}
-        if message.get("reason") != "compiler-artifact":
-            continue
-        for artifact in message.get("filenames", []):
-            m = re.fullmatch(r"lib(\w+)-([0-9a-f]+)\.(rlib|a)", Path(artifact).name)
-            if m:
-                hashes[m.group(1)] = m.group(2)
-    return hashes
-
-
-def tryfs_dependency(source: Path) -> str:
-    """A program that names tryfs (sbin/fsck) gets the filesystem's crate
-    too, with its checker, which needs alloc."""
-    if re.search(r"\btryfs::", source.read_text()) is None:
-        return ""
-    return f'tryfs = {{ path = "{TRYFS}", features = ["alloc"] }}\n'
 
 
 def libraries_used(source: Path) -> list[str]:

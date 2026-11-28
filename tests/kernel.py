@@ -512,7 +512,7 @@ def shell_filesystem(blocks: int):
 
 
 def bin_disk(
-    blocks: int = 90,
+    blocks: int = 120,
     programs: tuple[Path, ...] = (),
     etc_init: str | None = None,
     users: bool = False,
