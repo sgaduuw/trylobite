@@ -127,8 +127,11 @@ def test_a_hart_gone_before_it_was_started_can_join_later():
         LONG,
         LONG,
         harts=1,
-        plug=[(150_000, 1), (200_000, 1)],
-        unplug=[(150_000, 1)],
+        # The step matters: at a few, hart 0 takes the first event alone
+        # and starts the hart before it sees the second (150,000 once the
+        # process records grew by the users' ids).
+        plug=[(160_000, 1), (210_000, 1)],
+        unplug=[(160_000, 1)],
     )
     assert result.exit_code == 0
     assert "trylobite: hart 1 joined" in result.console

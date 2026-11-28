@@ -9,6 +9,7 @@
 
 mod boot;
 mod console;
+mod cred;
 mod desc;
 mod devices;
 mod harts;

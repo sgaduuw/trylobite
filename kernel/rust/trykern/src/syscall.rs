@@ -9,7 +9,7 @@ use crate::mem::{page_left, user_at};
 use crate::proc::Proc;
 use crate::kdata::{read, write};
 use crate::word::{Word, addr, load_at, load_small_at};
-use crate::{desc, devices, info, ipc, jobs, mm, names, procinfo, signal, thread, wait};
+use crate::{cred, desc, devices, info, ipc, jobs, mm, names, procinfo, signal, thread, wait};
 
 /// The caller goes on (resume).
 pub const RESUME: i32 = 0;
@@ -46,7 +46,7 @@ pub extern "C" fn rk_syscall(p: *mut u8) -> i32 {
 
 /// Each call's routine, by its number (SYS_ in include/layout.s): one
 /// indirect call, where a chain of tests took 40 for the last.
-static CALLS: [fn(Proc) -> i32; SYS_KILLPG as usize + 1] = [
+static CALLS: [fn(Proc) -> i32; SYS_SETGROUPS as usize + 1] = [
     sys_putc,           // 0
     sys_send,           // 1
     sys_recv,           // 2
@@ -106,6 +106,10 @@ static CALLS: [fn(Proc) -> i32; SYS_KILLPG as usize + 1] = [
     jobs::sys_setpgrp,  // 56
     jobs::sys_getpgrp,  // 57
     jobs::sys_killpg,   // 58
+    cred::sys_getcred,  // 59
+    cred::sys_setuid,   // 60
+    cred::sys_setgid,   // 61
+    cred::sys_setgroups, // 62
 ];
 
 const _: () = assert!(
@@ -127,6 +131,10 @@ const _: () = assert!(
         && SYS_SETPGRP == 56
         && SYS_GETPGRP == 57
         && SYS_KILLPG == 58
+        && SYS_GETCRED == 59
+        && SYS_SETUID == 60
+        && SYS_SETGID == 61
+        && SYS_SETGROUPS == 62
 );
 
 /// A number that names no call.
