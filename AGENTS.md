@@ -359,6 +359,12 @@ error, and in `replay.txt` the command to run the machine again, its
 clock fixed at the second the run started. CI uploads that directory as
 the `test-failures` artifact when the tests fail.
 
+A fixed clock repeats the run's steps but not its times, and a file's
+times are data that go into node sums, so a replay may come out clean.
+The first such failure (a node sum within 2^32 of the smallest word,
+which `detrytus ll` split wrongly, detrytus#87) reproduced only once
+the emulator's host clock reads were recorded in a run and played back.
+
 ## Git
 
 `main` holds merged, CI-green work. Branch from it, open a pull request,
