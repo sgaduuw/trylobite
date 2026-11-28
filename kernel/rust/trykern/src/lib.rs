@@ -21,6 +21,7 @@ mod mm;
 mod names;
 mod proc;
 mod procinfo;
+mod random;
 mod sched;
 mod signal;
 mod syscall;

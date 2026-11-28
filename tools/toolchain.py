@@ -26,7 +26,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TOOLCHAIN_FILE = ROOT / "rust-toolchain.toml"
 TARGET = "riscv32imac-unknown-none-elf"
-RUSTFLAGS = ["--emit=llvm-ir,link", "-Zunstable-options", "-Cpanic=immediate-abort"]
+RUSTFLAGS = [
+    "--emit=llvm-ir,link",
+    "-Zunstable-options",
+    "-Cpanic=immediate-abort",
+    # sha2's rolled-up rounds: the unrolled ones are many times the code.
+    '--cfg=sha2_backend_soft="compact"',
+]
 
 
 def pinned() -> str:
@@ -69,6 +75,12 @@ def sysroot(cwd: Path) -> Path:
     return Path(done.stdout.strip())
 
 
+def cargo_home() -> Path:
+    """Where cargo keeps the crates it fetches."""
+    home = os.environ.get("CARGO_HOME")
+    return Path(home) if home else Path.home() / ".cargo"
+
+
 def cargo_env(cwd: Path, target_dir: Path) -> tuple[dict[str, str], Path]:
     """The environment to run cargo in, in cwd, for detrytus' Rust
     target: build-std allowed, IR written, panics as traps, and the
@@ -86,6 +98,9 @@ def cargo_env(cwd: Path, target_dir: Path) -> tuple[dict[str, str], Path]:
         *RUSTFLAGS,
         f"--remap-path-prefix={src}=/rustc/{commit}",
         f"--remap-path-prefix={ROOT}=/trylobite",
+        # Crates from crates.io (the kernel's chacha20 and sha2) are
+        # under cargo's home, wherever that is on this machine.
+        f"--remap-path-prefix={cargo_home()}=/cargo",
     ]
     target = target_dir / f"{info.get('release', 'unknown')}-{commit[:9]}"
     env = {

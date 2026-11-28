@@ -53,5 +53,10 @@ pub fn store_at(p: *mut u8, off: Word, w: Word) {
 
 /// The wall clock in ticks.
 pub fn time() -> Word {
-    unsafe { csrr(CSR_TIME) }
+    csr(CSR_TIME)
+}
+
+/// The CSR numbered `n` (detrytus isa.md 8.2).
+pub fn csr(n: i32) -> Word {
+    unsafe { csrr(n) }
 }
