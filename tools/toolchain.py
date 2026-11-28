@@ -30,7 +30,8 @@ RUSTFLAGS = [
     "--emit=llvm-ir,link",
     "-Zunstable-options",
     "-Cpanic=immediate-abort",
-    # sha2's rolled-up rounds: the unrolled ones are many times the code.
+    # sha2's loop of rounds rather than its unrolled one (lib/rust/trycrypto):
+    # SHA-512 unrolled is 84,000 trytes, half of what a program may hold.
     '--cfg=sha2_backend_soft="compact"',
 ]
 
@@ -76,9 +77,8 @@ def sysroot(cwd: Path) -> Path:
 
 
 def cargo_home() -> Path:
-    """Where cargo keeps the crates it fetches."""
-    home = os.environ.get("CARGO_HOME")
-    return Path(home) if home else Path.home() / ".cargo"
+    """Where cargo keeps what it fetches: $CARGO_HOME, or ~/.cargo."""
+    return Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
 
 
 def cargo_env(cwd: Path, target_dir: Path) -> tuple[dict[str, str], Path]:
@@ -98,8 +98,7 @@ def cargo_env(cwd: Path, target_dir: Path) -> tuple[dict[str, str], Path]:
         *RUSTFLAGS,
         f"--remap-path-prefix={src}=/rustc/{commit}",
         f"--remap-path-prefix={ROOT}=/trylobite",
-        # Crates from crates.io (the kernel's chacha20 and sha2) are
-        # under cargo's home, wherever that is on this machine.
+        # The crates.io sources (lib/rust/trycrypto's), wherever cargo keeps them.
         f"--remap-path-prefix={cargo_home()}=/cargo",
     ]
     target = target_dir / f"{info.get('release', 'unknown')}-{commit[:9]}"

@@ -19,6 +19,10 @@ unsafe extern "C" {
 /// The wall clock, the `time` CSR (detrytus isa.md 8.2).
 const CSR_TIME: i32 = -8747;
 
+/// A fresh random word, the `entropy` CSR (detrytus platform.md, The
+/// entropy source).
+const CSR_ENTROPY: i32 = -2187;
+
 /// The kernel address a word holds, as a pointer. Every kernel address
 /// is within ±2^31 (include/layout.s, MEM_MAX), so the i32 keeps it.
 pub fn addr(w: Word) -> *mut u8 {
@@ -59,4 +63,10 @@ pub fn time() -> Word {
 /// The CSR numbered `n` (detrytus isa.md 8.2).
 pub fn csr(n: i32) -> Word {
     unsafe { csrr(n) }
+}
+
+/// A random word from the hardware, every value as likely as any other
+/// (unless the machine runs with a fixed seed, `detrytus run --seed`).
+pub fn entropy() -> Word {
+    unsafe { csrr(CSR_ENTROPY) }
 }

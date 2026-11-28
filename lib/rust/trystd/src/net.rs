@@ -222,6 +222,16 @@ impl TcpStream {
     pub fn into_fd(self) -> OwnedFd {
         self.fd
     }
+
+    /// The connection a descriptor names, such as one a parent passed as
+    /// standard input (an inetd-style server, bin/sshd -i). Its peer is
+    /// not known: peer_addr says 0.0.0.0:0.
+    pub fn from_fd(fd: OwnedFd) -> TcpStream {
+        TcpStream {
+            fd,
+            peer: SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0),
+        }
+    }
 }
 
 impl Read for TcpStream {
