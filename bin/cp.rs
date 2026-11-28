@@ -1,6 +1,7 @@
 //! cp FROM TO, cp FROM... DIR: copy file FROM to TO, made or emptied
 //! first, or each FROM into directory DIR under its own last name, as
-//! Unix's cp does. Directories are not copied, nor a file onto itself.
+//! Unix's cp does. Directories are not copied, nor a file onto itself;
+//! a new file gets the permissions of the one it copies.
 //! Exit with 0, or with 1 if anything fails (said on standard error).
 #![no_std]
 
@@ -46,14 +47,23 @@ fn copy(from: &str, to: &str) -> bool {
         Ok(f) => f,
         Err(e) => return failed(from, e.description()),
     };
+    let new = fs::metadata(to).is_err();
     let mut output = match File::create(to) {
         Ok(f) => f,
         Err(e) => return failed(to, e.description()),
     };
-    match io::copy(&mut input, &mut output) {
-        Ok(_) => true,
-        Err(e) => failed(to, e.description()),
+    if let Err(e) = io::copy(&mut input, &mut output) {
+        return failed(to, e.description());
     }
+    // A new copy has the original's permissions (a program stays one
+    // to run), less setuid and setgid, as Unix's cp gives it.
+    if new {
+        let mode = what.mode() & 0o777;
+        if let Err(e) = fs::set_permissions(to, fs::Permissions::from_mode(mode)) {
+            return failed(to, e.description());
+        }
+    }
+    true
 }
 
 fn failed(name: &str, why: &str) -> bool {

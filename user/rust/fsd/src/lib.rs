@@ -64,12 +64,62 @@ struct Basics {
 
 const CLOSED: File = File { ino: NO_INO, pos: 0, flags: 0, cursor: Cursor::Dot, after: Key::empty() };
 
+/// Who a call is for: its process's effective ids and supplementary
+/// groups (getcred), which the permissions are checked against.
+#[derive(Clone, Copy)]
+struct Who {
+    uid: i64,
+    gid: i64,
+    ngroups: usize,
+    groups: [i64; NGROUPS as usize],
+}
+
+impl Who {
+    fn root(&self) -> bool {
+        self.uid == ROOT_UID
+    }
+
+    fn in_group(&self, g: i64) -> bool {
+        self.gid == g || self.groups[..self.ngroups].contains(&g)
+    }
+
+    /// Whether it may do `want` (MAY_ bits) to `node`, as Unix decides:
+    /// the owner's bits if it owns it, else the group's if it is in the
+    /// group, else the others'. Root may do anything but run a file no
+    /// class may run.
+    fn may(&self, node: &Inode, want: i64) -> bool {
+        let mode = node.mode as i32; // i32: the machine's own shifts
+        if self.root() {
+            return want & MAY_EXEC == 0 || node.is_dir() || mode & 0o111 != 0;
+        }
+        let bits = if node.uid == self.uid {
+            mode >> 6
+        } else if self.in_group(node.gid) {
+            mode >> 3
+        } else {
+            mode
+        };
+        bits as i64 & want == want
+    }
+
+    /// E_ACCES unless it may do `want` to `node`.
+    fn check(&self, node: &Inode, want: i64) -> Result<()> {
+        if self.may(node, want) { Ok(()) } else { Err(E_ACCES) }
+    }
+
+    /// Whether it may change `node`'s permissions and times: its owner or root.
+    fn owns(&self, node: &Inode) -> bool {
+        self.root() || node.uid == self.uid
+    }
+}
+
 struct Server {
     fs: Fs<Windows>,
     files: [File; NF],
     cwd: [i64; NP], // each process's current directory; NO_INO for the root
     caller: i64,
     whose: i64,
+    who: Who,
     /// The call's words after its operation.
     a: [i64; 3],
 }
@@ -157,6 +207,14 @@ impl Server {
         }
         self.caller = who;
         self.whose = sys::more(4);
+        if op >= 0 {
+            // A file call: whom it is for. A descriptor call is checked
+            // already, when the file was opened.
+            if let Err(e) = self.whom() {
+                sys::call(SYS_REPLY, self.caller, e, 0, 0, 0);
+                return;
+            }
+        }
         // The time, for what the call changes: a read changes nothing
         // but now and then an access time (Server::accessed).
         if !matches!(op, IO_READ | IO_LSEEK | IO_READDIR | FS_STAT | FS_GETCWD | FS_STATFS) {
@@ -176,6 +234,24 @@ impl Server {
             Err(e) => e,
         };
         sys::call(SYS_REPLY, self.caller, answer, 0, 0, 0);
+    }
+
+    /// Learn whom the call is for: its process's ids, which also own
+    /// what the call makes.
+    fn whom(&mut self) -> Result<()> {
+        let buf = sys::words();
+        if sys::call(SYS_GETCRED, self.whose, sys::addr(buf) + CR_RUID, 0, 0, 0) != 0 {
+            return Err(E_NOPROC);
+        }
+        let w = |at: i64| sys::word(buf, (at as u32 / 3) as usize);
+        let ngroups = (w(CR_NGROUPS) as usize).min(NGROUPS as usize);
+        let mut groups = [0; NGROUPS as usize];
+        for (k, g) in groups.iter_mut().enumerate().take(ngroups) {
+            *g = w(CR_GROUPS + 3 * k as i64);
+        }
+        self.who = Who { uid: w(CR_EUID), gid: w(CR_EGID), ngroups, groups };
+        self.fs.owner = (self.who.uid, self.who.gid);
+        Ok(())
     }
 
     /// Take the time of day as the call's.
@@ -308,8 +384,8 @@ impl Server {
     /// The call's path argument `k`, followed up to its last name.
     fn last(&mut self, k: usize, path: &mut Path) -> Result<tryfs::ops::Last> {
         self.path_in(self.a[k], path)?;
-        let cwd = self.cwd();
-        self.fs.walk_path(cwd, path.cps())
+        let (cwd, who) = (self.cwd(), self.who);
+        self.fs.walk_path_with(cwd, path.cps(), |d| who.may(d, MAY_EXEC))
     }
 
     /// The inode the call's path argument `k` names.
@@ -318,8 +394,31 @@ impl Server {
         let mut path = Path::new();
         let path = &mut path;
         self.path_in(self.a[k], path)?;
-        let cwd = self.cwd();
-        self.fs.resolve(cwd, path.cps())
+        let (cwd, who) = (self.cwd(), self.who);
+        let last = self.fs.walk_path_with(cwd, path.cps(), |d| who.may(d, MAY_EXEC))?;
+        if last.start == last.end {
+            return Ok(last.dir); // the root, or a path of slashes
+        }
+        let dir = self.fs.iget(last.dir)?;
+        self.fs.lookup(&dir, &path.c[last.start..last.end])?.ok_or(E_NOENT)
+    }
+
+    /// E_ACCES unless the caller may write in directory `dir`: add,
+    /// remove or rename a name there.
+    fn writable(&mut self, dir: i64) -> Result<Inode> {
+        let d = self.fs.iget(dir)?;
+        self.who.check(&d, MAY_WRITE)?;
+        Ok(d)
+    }
+
+    /// The caller may remove (or rename) `ino` from directory `dir`, which
+    /// it may write in: unless the directory is sticky, where only the
+    /// file's owner, the directory's or root may (E_PERM, as Unix's).
+    fn removable(&mut self, dir: &Inode, ino: i64) -> Result<()> {
+        if dir.mode & MODE_STICKY == 0 || self.who.owns(dir) {
+            return Ok(());
+        }
+        if self.who.owns(&self.fs.iget(ino)?) { Ok(()) } else { Err(E_PERM) }
     }
 
     /// E_BUSY if some process has inode `ino` open or as its current
@@ -386,6 +485,7 @@ impl Server {
                 match self.fs.lookup(&dir, name)? {
                     Some(ino) => ino,
                     None => {
+                        self.who.check(&dir, MAY_WRITE)?;
                         made = true;
                         self.fs.create(last.dir, name, T_FILE, MODE_FILE)?.ino
                     }
@@ -397,6 +497,16 @@ impl Server {
         let node = self.fs.iget(ino)?;
         if node.is_dir() && access != O_RDONLY as i32 {
             return Err(E_ISDIR);
+        }
+        if !made {
+            // One the call made is the caller's to read and write, as on
+            // Unix, whatever the mode.
+            let want = match access {
+                0 => MAY_READ, // O_RDONLY
+                1 => MAY_WRITE, // O_WRONLY
+                _ => MAY_READ | MAY_WRITE,
+            };
+            self.who.check(&node, want)?;
         }
         if !node.is_dir() && access != O_RDONLY as i32 && trunc && !made && node.size > 0 {
             self.fs.truncate(ino)?;
@@ -462,9 +572,15 @@ impl Server {
     fn spawn(&mut self) -> Result<i64> {
         let ino = self.resolve(0)?;
         let node = self.fs.iget(ino)?;
-        if node.is_dir() || node.size < EXEC_HEAD {
+        if node.is_dir() {
+            return Err(E_ACCES); // as Unix says for a directory
+        }
+        self.who.check(&node, MAY_EXEC)?;
+        if node.size < EXEC_HEAD {
             return Err(E_NOEXEC);
         }
+        // A setuid program runs as its owner.
+        let run_as = if node.mode & MODE_SETUID != 0 { node.uid } else { KEEP_ID };
         let first = self.fs.bmap(ino, 0)?;
         if first == NO_BLOCK {
             return Err(E_NOEXEC);
@@ -491,7 +607,7 @@ impl Server {
         for fb in 0..n as usize {
             self.fs.store.read_into(blocks[fb], fb)?;
         }
-        let child = sys::call(SYS_SPAWNW, 0, self.caller, self.a[1], self.a[2], KEEP_ID);
+        let child = sys::call(SYS_SPAWNW, 0, self.caller, self.a[1], self.a[2], run_as);
         if child < 0 {
             return Err(child);
         }
@@ -519,6 +635,8 @@ impl Server {
         }
         let dir = self.fs.iget(last.dir)?;
         let ino = self.fs.lookup(&dir, name)?.ok_or(E_NOENT)?;
+        self.who.check(&dir, MAY_WRITE)?;
+        self.removable(&dir, ino)?;
         if !self.fs.iget(ino)?.is_dir() {
             self.busy(ino)?;
         }
@@ -536,6 +654,11 @@ impl Server {
         if name.is_empty() {
             return Err(E_EXIST); // the root
         }
+        let dir = self.fs.iget(last.dir)?;
+        if self.fs.lookup(&dir, name)?.is_some() {
+            return Err(E_EXIST); // before E_ACCES, as on Unix
+        }
+        self.who.check(&dir, MAY_WRITE)?;
         self.fs.create(last.dir, name, T_DIR, MODE_DIR)?;
         Ok(0)
     }
@@ -557,6 +680,8 @@ impl Server {
         }
         let dir = self.fs.iget(last.dir)?;
         if let Some(ino) = self.fs.lookup(&dir, name)? {
+            self.who.check(&dir, MAY_WRITE)?;
+            self.removable(&dir, ino)?;
             // Not empty before busy, as the shell's own directory with
             // files in it is "not empty" on Unix too.
             if self.fs.iget(ino)?.is_dir() && self.fs.dir_empty(ino)? {
@@ -571,9 +696,11 @@ impl Server {
     #[inline(never)]
     fn chdir(&mut self) -> Result<i64> {
         let ino = self.resolve(0)?;
-        if !self.fs.iget(ino)?.is_dir() {
+        let node = self.fs.iget(ino)?;
+        if !node.is_dir() {
             return Err(E_NOTDIR);
         }
+        self.who.check(&node, MAY_EXEC)?;
         if let Some(c) = self.cwd.get_mut(self.whose as usize) {
             *c = ino;
         }
@@ -664,7 +791,24 @@ impl Server {
             return Err(E_EXIST);
         }
         let (fname, tname) = (&from.c[a.start..a.end], &to.c[b.start..b.end]);
-        let tdir = self.fs.iget(b.dir)?;
+        let sdir = self.writable(a.dir)?;
+        let tdir = self.writable(b.dir)?;
+        if !is_dots(fname) {
+            let moving = self.fs.lookup(&sdir, fname)?.ok_or(E_NOENT)?;
+            self.removable(&sdir, moving)?;
+            if a.dir != b.dir {
+                // A directory moving elsewhere has its .. rewritten.
+                let m = self.fs.iget(moving)?;
+                if m.is_dir() {
+                    self.who.check(&m, MAY_WRITE)?;
+                }
+            }
+        }
+        if !is_dots(tname) {
+            if let Some(old) = self.fs.lookup(&tdir, tname)? {
+                self.removable(&tdir, old)?;
+            }
+        }
         if !is_dots(tname) {
             if let Some(old) = self.fs.lookup(&tdir, tname)? {
                 let src = self.fs.iget(a.dir)?;
@@ -688,6 +832,15 @@ impl Server {
             return Err(E_FAULT);
         }
         let mut node = self.fs.iget(ino)?;
+        // Its owner (or root) may set any times; anyone who may write
+        // it, only now for both, as touch does.
+        let to_now = sys::word(buf, 1) == UTIME_NOW && sys::word(buf, 3) == UTIME_NOW;
+        if !self.who.owns(&node) {
+            if !to_now {
+                return Err(E_PERM);
+            }
+            self.who.check(&node, MAY_WRITE)?;
+        }
         let now = self.fs.now;
         let set = |t: &mut Time, i: usize| -> Result<()> {
             let (secs, nanos) = (sys::word(buf, i), sys::word(buf, i + 1));
@@ -713,7 +866,14 @@ impl Server {
         if !(0..=MODE_MAX).contains(&mode) {
             return Err(E_INVAL);
         }
-        self.change(|node| node.mode = mode)
+        let who = self.who;
+        self.change(|node| {
+            if !who.owns(node) {
+                return Err(E_PERM);
+            }
+            node.mode = mode;
+            Ok(())
+        })
     }
 
     /// chown(path, uid, gid): its owner and group.
@@ -723,21 +883,33 @@ impl Server {
         if (uid < 0 && uid != KEEP_ID) || (gid < 0 && gid != KEEP_ID) {
             return Err(E_INVAL);
         }
+        let who = self.who;
         self.change(|node| {
+            if !who.root() {
+                // Its owner may give it one of its own groups, and that
+                // is all: no one but root gives a file away.
+                let to_self = uid == KEEP_ID || uid == node.uid;
+                if node.uid != who.uid || !to_self || (gid != KEEP_ID && !who.in_group(gid)) {
+                    return Err(E_PERM);
+                }
+                // As Unix does, a file that changes hands is no longer setuid.
+                node.mode &= !(MODE_SETUID | MODE_SETGID);
+            }
             if uid != KEEP_ID {
                 node.uid = uid;
             }
             if gid != KEEP_ID {
                 node.gid = gid;
             }
+            Ok(())
         })
     }
 
     /// Change what the path names, which changes its change time.
-    fn change(&mut self, f: impl FnOnce(&mut Inode)) -> Result<i64> {
+    fn change(&mut self, f: impl FnOnce(&mut Inode) -> Result<()>) -> Result<i64> {
         let ino = self.resolve(0)?;
         let mut node = self.fs.iget(ino)?;
-        f(&mut node);
+        f(&mut node)?;
         node.ctime = self.fs.now;
         self.fs.iput(&node)?;
         Ok(0)

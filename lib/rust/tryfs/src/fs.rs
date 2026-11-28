@@ -107,6 +107,9 @@ pub struct Fs<S: Store> {
     pub inodes: i64,
     /// The time this call happens at: what it stamps on what it changes.
     pub now: Time,
+    /// Who this call is for, the owner and group of what it makes: the
+    /// file server's caller (root, 0 and 0, for the host's tool).
+    pub owner: (i64, i64),
     committed: Head,
     pub(crate) used: Bits,
     pub(crate) fresh: Bits,
@@ -153,6 +156,7 @@ impl<S: Store> Fs<S> {
             next_ino: 0,
             inodes: 0,
             now: Time { secs: 0, nanos: 0 },
+            owner: (0, 0),
             committed: none,
             used: Bits::new(),
             fresh: Bits::new(),
@@ -177,6 +181,7 @@ impl<S: Store> Fs<S> {
         self.next_ino = 0;
         self.inodes = 0;
         self.now = Time { secs: 0, nanos: 0 };
+        self.owner = (0, 0);
         self.committed = Head { root: 0, next_ino: 0, inodes: 0 };
         self.used.empty();
         self.fresh.empty();
