@@ -740,7 +740,9 @@ def _ab64(data: bytes) -> str:
     return base64.b64encode(data).decode().rstrip("=").replace("+", ".")
 
 
-def password_hash(password: str, salt: bytes | None = None, rounds: int = PASSWORD_ROUNDS) -> str:
+def password_hash(
+    password: str, salt: bytes | None = None, rounds: int = PASSWORD_ROUNDS
+) -> str:
     """A password's hash for /etc/shadow, as passwd makes it:
     `$pbkdf2-sha256$ROUNDS$SALT$HASH`, with a random salt if none."""
     salt = os.urandom(16) if salt is None else salt
@@ -795,6 +797,15 @@ def change(args: argparse.Namespace) -> None:
     fs.save(args.image)
 
 
+def list_dir(image: Path, path: str) -> None:
+    """ls: a directory's files and sizes."""
+    for name, node in Filesystem.load(image).listdir(path):
+        if node.is_dir:
+            print(f"{'':8} {name}/")
+        else:
+            print(f"{node.size:8} {name}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -831,6 +842,9 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("check", help="check the filesystem (fsck)")
     p.add_argument("image", type=Path)
     args = parser.parse_args(argv)
+    if args.command == "hash":
+        print(password_hash(args.password))
+        return 0
 
     try:
         if args.command == "new":
@@ -841,15 +855,9 @@ def main(argv: list[str] | None = None) -> int:
                 put(fs, file)
             fs.save(args.image)
         elif args.command == "ls":
-            for name, node in Filesystem.load(args.image).listdir(args.path):
-                if node.is_dir:
-                    print(f"{'':8} {name}/")
-                else:
-                    print(f"{node.size:8} {name}")
+            list_dir(args.image, args.path)
         elif args.command == "check":
             Filesystem.load(args.image)
-        elif args.command == "hash":
-            print(password_hash(args.password))
         elif args.command == "cat":
             sys.stdout.write(Filesystem.load(args.image).read(args.path))
         else:

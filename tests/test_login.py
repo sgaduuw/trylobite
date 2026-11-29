@@ -37,13 +37,16 @@ def console(shell, typed: str, etc_init: str = "login\n", **users) -> str:
 def test_root_logs_in_at_the_console_without_a_password(shell):
     out = console(shell, "root\nid\nexit\n")
     # After the shell, login asks again; the end of input ends it.
-    assert out == "login: root\n$ id\nuid=0(root) gid=0(root) groups=0(root)\n$ exit\nlogin: \n", out
+    assert out == (
+        "login: root\n$ id\nuid=0(root) gid=0(root) groups=0(root)\n$ exit\nlogin: \n"
+    ), out
 
 
 def test_a_user_logs_in_with_their_password(shell):
     out = console(
         shell,
-        "ada\nwrong\nada\nsecret\nid\npwd\necho $USER $HOME $SHELL\nhead /etc/shadow\nexit\n",
+        "ada\nwrong\nada\nsecret\nid\npwd\necho $USER $HOME $SHELL\n"
+        "head /etc/shadow\nexit\n",
         passwords={"ada": "secret"},
     )
     assert out == (
@@ -86,7 +89,8 @@ def test_passwd_changes_your_own_password(shell):
 def test_passwd_wants_the_old_password_and_the_new_twice(shell):
     out = console(
         shell,
-        "ada\nsecret\npasswd\nguess\npasswd\nsecret\none\ntwo\npasswd root\npasswd -d ada\nexit\n",
+        "ada\nsecret\npasswd\nguess\npasswd\nsecret\none\ntwo\n"
+        "passwd root\npasswd -d ada\nexit\n",
         passwords={"ada": "secret"},
     )
     assert out == (
@@ -104,7 +108,8 @@ def test_passwd_wants_the_old_password_and_the_new_twice(shell):
 def test_root_sets_and_removes_anyones_password(shell):
     out = console(
         shell,
-        "passwd ada\npw\npw\nhead -n 1 /etc/shadow\npasswd -d ada\ngrep ada /etc/shadow\n",
+        "passwd ada\npw\npw\nhead -n 1 /etc/shadow\n"
+        "passwd -d ada\ngrep ada /etc/shadow\n",
         etc_init="",
     )
     assert out.startswith(
@@ -119,7 +124,8 @@ def test_root_sets_and_removes_anyones_password(shell):
 def test_su_asks_for_the_other_users_password(shell):
     out = console(
         shell,
-        "ada\nsecret\nsu -c id\nrootpw\nsu -c whoami\nwrong\nsu nobody\nx\nsu nemo\nexit\n",
+        "ada\nsecret\nsu -c id\nrootpw\nsu -c whoami\nwrong\n"
+        "su nobody\nx\nsu nemo\nexit\n",
         passwd=ADA + "nemo:x:1001:100:Nemo:/:/bin/sh\n",
         passwords={"ada": "secret", "root": "rootpw"},
     )
@@ -135,15 +141,14 @@ def test_su_asks_for_the_other_users_password(shell):
 
 def test_root_becomes_anyone_with_su(shell):
     out = console(shell, "su -c id ada\n", etc_init="")
-    assert out == "$ su -c id ada\nuid=1000(ada) gid=100(users) groups=100(users),50(staff)\n$ \n", out
+    assert out == (
+        "$ su -c id ada\nuid=1000(ada) gid=100(users) groups=100(users),50(staff)\n$ \n"
+    ), out
 
 
 def test_the_host_and_the_machine_agree_on_hashes():
     # Python's hashlib and the pbkdf2 crate: the same key for the same
     # salt; the machine's side is checked by every login above.
     h = password_hash("secret", salt=b"0123456789abcdef", rounds=1000)
-    assert h == (
-        "$pbkdf2-sha256$1000$MDEyMzQ1Njc4OWFiY2RlZg$"
-        + h.rsplit("$", 1)[1]
-    )
+    assert h == ("$pbkdf2-sha256$1000$MDEyMzQ1Njc4OWFiY2RlZg$" + h.rsplit("$", 1)[1])
     assert len(h.rsplit("$", 1)[1]) == 43  # 32 bytes, unpadded
