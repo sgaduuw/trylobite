@@ -2,6 +2,9 @@
 every one a test would otherwise build in its own timing, built in
 parallel."""
 
+import os
+import queue
+
 import pytest
 
 from tests import kernel
@@ -38,6 +41,43 @@ def test_prebuilt_programs_are_in_the_cache_whole(jobs, tmp_path, monkeypatch):
 
     monkeypatch.setattr(fs, "assemble", refuse)
     assert kernel.built(source) == expected
+
+
+def test_each_pool_process_builds_in_a_rust_directory_of_its_own(monkeypatch):
+    slots = queue.SimpleQueue()
+    for slot in range(3):
+        slots.put(slot)
+    found = []
+    for _ in range(3):
+        monkeypatch.delenv("TRYLOBITE_RUST_DIR", raising=False)
+        kernel._claim_slot(slots, str(fs.CACHE))
+        found.append(os.environ["TRYLOBITE_RUST_DIR"])
+    monkeypatch.delenv("TRYLOBITE_RUST_DIR")
+    assert len(set(found)) == 3
+    assert all(f.startswith(str(fs.rust_work_dir())) for f in found)
+
+
+def test_no_more_processes_than_the_cap_are_started(monkeypatch, tmp_path):
+    monkeypatch.setattr(fs, "CACHE", tmp_path / "cache")
+    started = []
+
+    class Pool(kernel.ProcessPoolExecutor):
+        def __init__(self, jobs, **kwargs):
+            started.append(jobs)
+            super().__init__(jobs, **kwargs)
+
+    monkeypatch.setattr(kernel, "ProcessPoolExecutor", Pool)
+    kernel.prebuild([kernel.ROOT / "tests" / "crash.s"], 64)
+    assert started == [kernel.PREBUILD_MAX_JOBS]
+
+
+@pytest.mark.parametrize("jobs", [1, 2])
+def test_a_program_that_does_not_build_stops_the_run_on_any_pool(
+    jobs, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(fs, "CACHE", tmp_path / "cache")
+    with pytest.raises(fs.FsError):
+        kernel.prebuild([kernel.ROOT / "tests" / "missing.s"], jobs)
 
 
 def test_a_program_that_does_not_build_stops_the_run(monkeypatch, tmp_path):

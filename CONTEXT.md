@@ -3272,6 +3272,10 @@ one at once.
   that each directory builds core once; the directories stay between
   runs, as a worker's did. Workers now build no Rust, so theirs stay
   unused when everything is prebuilt.
+- **At most `PREBUILD_MAX_JOBS` (4) processes**, however many workers:
+  each slot's directory is 270 to 295 MB kept for good (core and alloc
+  built for the target) and runs a rustc with threads of its own, so more
+  of them on a large machine cost disk and memory for little time.
 - With one process (`-n 1`) it builds serially in the controller, as
   before; without `-n` nothing is prebuilt, as before.
 - A program that does not build stops the run with its error, before

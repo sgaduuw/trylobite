@@ -481,6 +481,13 @@ def heaviest_first(sources: list[Path]) -> list[Path]:
     )
 
 
+# At most this many build processes, however many workers: each keeps a
+# Rust directory of its own for good (270 to 295 MB, core and alloc built
+# for the target) and runs a rustc that uses several threads itself, so
+# more of them on a large machine cost disk and memory for little time.
+PREBUILD_MAX_JOBS = 4
+
+
 def _claim_slot(slots, cache: str) -> None:
     """Start of a pool process: take a number, and build in a directory of
     its own (rust_ir: builds that share one clean each other's IR away),
@@ -494,6 +501,7 @@ def prebuild(sources: list[Path], jobs: int) -> None:
     processes, so that nothing builds one while a test is being timed, or
     two workers race to. A program that does not build raises its error."""
     sources = heaviest_first(sources)
+    jobs = min(jobs, PREBUILD_MAX_JOBS)
     if jobs <= 1:
         for source in sources:
             built(source)
