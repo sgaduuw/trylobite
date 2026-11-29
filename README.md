@@ -141,13 +141,13 @@ kernel as a file and runs the same disk.
 
 ```text
 trylobite: version 0.1.0, a microkernel for detrytus, the balanced-ternary machine
-trylobite: memory: 59049 pages (1162261467 trytes), 59030 free
+trylobite: memory: 59049 pages (1162261467 trytes), 59028 free
 trylobite: harts: 1
 trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
 trylobite: disk0: block device, 243 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
-trylobite: process table: 27 slots, 11 programs in the image
+trylobite: process table: 27 slots, 10 programs in the image
 trylobite: starting init
 init: started console, process 1
 init: started disk, process 2
@@ -157,38 +157,44 @@ init: started net, process 5
 init: started ip, process 6
 init: started /sbin/dhcp, process 7
 init: started /sbin/ntpd, process 8
+init: started /sbin/telnetd, process 9
 init: starting sh
 $ ls
 bin/
+docs/
 etc/
 34 notes.txt
 sbin/
+34 shout
 $ cat notes.txt
 Ternary computers count in trits.
 $ fail
-trylobite: process 9 exited with code 3
+trylobite: process 11 exited with code 3
 sh: exit 3
 $ echo "one   arg" two
 one   arg two
-trylobite: process 10 exited with code 0
-$ hello | upper | wc
-trylobite: process 11 exited with code 0
 trylobite: process 12 exited with code 0
-1 5 38
+$ hello | upper | wc
 trylobite: process 13 exited with code 0
-$ cat notes.txt | upper > shout
 trylobite: process 14 exited with code 0
+1 5 38
+trylobite: process 15 exited with code 0
+$ cat notes.txt | upper > shout
+trylobite: process 16 exited with code 0
 $ cat shout
 TERNARY COMPUTERS COUNT IN TRITS.
 $ mkdir docs
+sh: docs: file exists
 $ cd docs
 $ pwd
 /docs
 $ exit
-trylobite: process 8 exited with code 0
+trylobite: process 10 exited with code 0
 trylobite: process 7 killed
+trylobite: process 8 killed
+trylobite: process 9 killed
 trylobite: process 0 exited with code 0
-trylobite: all processes exited after 11 timer interrupts
+trylobite: all processes exited after 140 timer interrupts
 ```
 
 The lines starting `trylobite:` are the kernel's log. It opens with
@@ -219,13 +225,13 @@ changes, and the steps a second; `BENCH=--no-jit` passes options on.)
 
 ```text
 trylobite: version 0.1.0, a microkernel for detrytus, the balanced-ternary machine
-trylobite: memory: 59049 pages (1162261467 trytes), 59030 free
+trylobite: memory: 59049 pages (1162261467 trytes), 59028 free
 trylobite: harts: 1
 trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
 trylobite: disk0: block device, 243 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
-trylobite: process table: 27 slots, 11 programs in the image
+trylobite: process table: 27 slots, 10 programs in the image
 trylobite: starting init
 init: started console, process 1
 init: started disk, process 2
@@ -235,6 +241,7 @@ init: started net, process 5
 init: started ip, process 6
 init: started /sbin/dhcp, process 7
 init: started /sbin/ntpd, process 8
+init: started /sbin/telnetd, process 9
 init: starting sh
 $ ls
 bin/
@@ -243,13 +250,15 @@ etc/
 sbin/
 $ echo typed live
 typed live
-trylobite: process 9 exited with code 0
+trylobite: process 11 exited with code 0
 $ spin
-trylobite: process 10 killed
+trylobite: process 12 killed
 sh: killed
 $ exit
-trylobite: process 8 exited with code 0
+trylobite: process 10 exited with code 0
 trylobite: process 7 killed
+trylobite: process 8 killed
+trylobite: process 9 killed
 trylobite: process 0 exited with code 0
 trylobite: all processes exited after 201 timer interrupts
 ```
