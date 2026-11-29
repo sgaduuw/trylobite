@@ -1407,7 +1407,7 @@
         .equ  EXEC_IMAGE, BLOCK_W0 + 6    # word 2: the image's first word
         .equ  EXEC_HEAD, 6                # trytes before the image
         .equ  EXEC_ONE, PAGE - EXEC_HEAD  # ... and what one block holds
-        .equ  EXEC_LOW, 9842              # trytes of it in the process's own page,
+        .equ  EXEC_LOW, 9843              # trytes of it in the process's own page,
                                           # from V_USER - 1 to the page's top
 
 # A program's arguments (spawnw). The parent gives a block of strings,

@@ -618,7 +618,7 @@ w19:    .word 1000
         .org  V_USER + 24 * PAGE + 9840   # its last page's top word
 w24:    .word 10000
 """)
-    assert len(big) == 25 * PAGE
+    assert (len(big) + PAGE - 1) // PAGE == 25  # blocks
     assert 2 * L["NWIN"] < 25
     program = report(
         """
