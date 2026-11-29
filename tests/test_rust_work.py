@@ -2,8 +2,10 @@
 checkout, so that two checkouts of the repository (agents' worktrees) on
 one machine do not build each other's sources, or pick up each other's IR."""
 
+import contextlib
 import fcntl
 import os
+import threading
 import time
 
 import pytest
@@ -98,3 +100,58 @@ def test_a_kernel_build_holds_its_directory_against_another(tmp_path, monkeypatc
         pytest.raises(BlockingIOError),
     ):
         fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+class StoppedBuildError(Exception):
+    """Raised by a stubbed rust_ir: the build got as far as the IR."""
+
+
+def build_waits_for_the_lock(work, start, monkeypatch, module):
+    """A build holds work for the whole build: with the directory held,
+    `start` does not reach module.rust_ir (stubbed to say so and stop);
+    once it is released, it does."""
+    reached = threading.Event()
+
+    def stub(*_args, **_kwargs):
+        reached.set()
+        raise StoppedBuildError
+
+    monkeypatch.setattr(module, "rust_ir", stub)
+
+    def build():
+        with contextlib.suppress(StoppedBuildError):
+            start()
+
+    with toolchain.locked(work):
+        thread = threading.Thread(target=build, daemon=True)
+        thread.start()
+        assert not reached.wait(1), "the build did not wait for the lock"
+    assert reached.wait(10), "the build did not go on once the lock was free"
+    thread.join(10)
+
+
+def test_a_program_build_waits_for_its_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRYLOBITE_RUST_DIR", str(tmp_path))
+    build_waits_for_the_lock(
+        tmp_path, lambda: fs.assemble(fs.ROOT / "bin" / "echo.rs"), monkeypatch, fs
+    )
+
+
+def test_a_kernel_build_waits_for_its_directory(tmp_path, monkeypatch):
+    monkeypatch.setattr(kernel_rust, "work_dir", lambda: tmp_path)
+    build_waits_for_the_lock(
+        tmp_path,
+        lambda: kernel_rust.build(tmp_path / "out.s"),
+        monkeypatch,
+        kernel_rust,
+    )
+
+
+def test_a_file_server_build_waits_for_its_directory(tmp_path, monkeypatch):
+    monkeypatch.setattr(server_rust, "work_dir", lambda: tmp_path)
+    build_waits_for_the_lock(
+        tmp_path,
+        lambda: server_rust.build(tmp_path / "out.s"),
+        monkeypatch,
+        server_rust,
+    )

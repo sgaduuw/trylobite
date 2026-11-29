@@ -77,7 +77,9 @@ def test_a_program_that_does_not_build_stops_the_run_on_any_pool(
 ):
     monkeypatch.setattr(fs, "CACHE", tmp_path / "cache")
     with pytest.raises(fs.FsError):
-        kernel.prebuild([kernel.ROOT / "tests" / "missing.s"], jobs)
+        # A file that exists, but is a server's source, not a program's: it
+        # does not assemble on its own.
+        kernel.prebuild([kernel.ROOT / "user" / "diskd.s"], jobs)
 
 
 def test_a_program_that_does_not_build_stops_the_run(monkeypatch, tmp_path):
