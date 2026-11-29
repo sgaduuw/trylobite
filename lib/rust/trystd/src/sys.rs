@@ -35,6 +35,8 @@ unsafe extern "C" {
     fn raw_argc() -> i32;
     #[link_name = "argv"]
     fn raw_argv() -> *const *const u8;
+    #[link_name = "envp"]
+    fn raw_envp() -> *const u8;
     fn exit(code: i32) -> !;
 }
 
@@ -139,6 +141,11 @@ pub(crate) fn argc() -> i32 {
 
 pub(crate) fn argv() -> *const *const u8 {
     unsafe { raw_argv() }
+}
+
+/// The environment block the program started with (spawn's a2).
+pub(crate) fn envp() -> *const u8 {
+    unsafe { raw_envp() }
 }
 
 /// End the process with exit code `code`, as it is.

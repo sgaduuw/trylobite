@@ -125,8 +125,8 @@ def test_tee_copies_to_files_too(shell):
 
 
 def test_xargs_runs_a_command_on_the_words_it_reads(shell):
-    # 100 words of 9 letters take 1,000 trytes as arguments: more than
-    # ARG_MAX (243), so echo runs as many times as it takes.
+    # 100 words of 9 letters take 1,000 trytes as arguments, well within
+    # ARG_MAX (59,049), so echo runs once for all of them.
     words = " ".join(f"word{k:05}" for k in range(100))
     disk = bin_disk(notes=NOTES, words=words + "\n", empty="")
     out = session(
@@ -138,7 +138,7 @@ def test_xargs_runs_a_command_on_the_words_it_reads(shell):
     )
     assert out == (
         "$ echo a b  c | xargs echo x\nx a b c\n"
-        "$ xargs < words | wc\n5 100 1000\n"
+        "$ xargs < words | wc\n1 100 1000\n"
         "$ xargs echo nothing < empty\nnothing\n"
         "$ xargs nosuch < notes\nxargs: nosuch: no such file or directory\n"
         "sh: exit 127\n"

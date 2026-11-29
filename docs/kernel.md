@@ -69,8 +69,15 @@ The first two regions are shared by every address space. A new process
 costs four pages: a root, a mid and a leaf table, and its own page,
 into which `spawn` copies the program image loaded at boot, or
 `spawnw` a program file read from the disk. A program runs from
-`V_USER − 1` up and its stack from `V_USER` down, through the lower
-half of its page (below its arguments, for a program file). A program
+`V_USER − 1` up and its stack from below its environment and
+arguments, just under `V_USER`, down through the lower half of its
+page and on into the pages below, which the kernel maps as the stack
+reaches them: a page fault there (`rk_fault`), or a kernel copy into
+it, maps every page from the lowest it has down to that one
+(`PCB_STACK`). The stack may grow down to `STACK_LEAF`, one unmapped
+page above the block windows and device pages, some 3,260 pages; a
+page past that, or no RAM for it, ends the process with the fault, as
+before. A program
 file's image may go on past its own page through as many pages above
 it as it needs, which `spawnw` makes: `rsqrt`, whose float formatting
 comes to about 22,000 trytes, takes one, `sshd` nine. There is no
@@ -771,12 +778,12 @@ one.
 
 Each process has an environment: `NAME=value` strings, each ended by
 0, and an empty string after the last, so that an empty environment is
-a single 0, at most `ENV_MAX` (729) trytes in all. Its record holds
+a single 0, at most `ENV_MAX` (59,049) trytes in all. Its record holds
 where the block is in its memory (`PCB_ENVP`, in the process's first
 thread's record). Every spawn, of an image program (`spawn`) or a
-program file (`spawnw`), copies the parent's block to `V_ENV` in the
-child's page, after its arguments and below its stack, and makes that
-the child's; with `spawnw` for another process the parent is that
+program file (`spawnw`), copies the parent's block to the top of the
+child's stack, just below `USER_SP`, above its arguments, makes that the
+child's, and starts it with `a2` pointing at it; with `spawnw` for another process the parent is that
 process, so the file server starts a program with its client's
 environment. A spawn whose parent's block has no end within `ENV_MAX`
 fails with `E_2BIG`, or `E_FAULT` if it is not all in its memory, and
@@ -1377,7 +1384,7 @@ name in the directories `$PATH` lists, separated by `:` (`/bin:/sbin`
 when `PATH` is not set), which the file server starts as the shell's child,
 with the line's words as its arguments, the command first (`wc notes
 more`, `echo hi`), and the shell's environment. A program
-finds them as `argc` and `argv` at `V_ARGV` (docs/filesystem.md,
+finds them as `argc` and `argv` in `a0` and `a1` (docs/filesystem.md,
 Program arguments). Those in `bin/` behave as their Unix namesakes, in
 a small way, and say what fails on standard error as `NAME: why`:
 

@@ -18,7 +18,9 @@ pub fn uva(p: Proc, a: Word) -> Option<(*mut u8, Word)> {
 /// through memory, and copies between processes ask this for every page
 /// they touch. Its own page is the common case and needs no table; any
 /// other is whatever its leaf table maps there, if that is a page of RAM
-/// it owns (a device's registers, at a negative page, are not).
+/// it owns (a device's registers, at a negative page, are not). An
+/// address in the stack's reach that it has no page for yet gets one
+/// (mm::grow_stack), as a fault there would.
 pub fn user_at(p: Proc, a: Word) -> *mut u8 {
     let p = p.space(); // a thread's memory is its process's
     let none = core::ptr::null_mut();
@@ -35,7 +37,13 @@ pub fn user_at(p: Proc, a: Word) -> *mut u8 {
     let from = from as i32;
     let k = from / PAGE as i32; // the k-th page from its lowest
     let off = from - pages(k as Word);
-    let entry = load_at(page_at(p.get(PCB_LEAFPG)), 3 * (k - LEAF_HALF as i32) as Word);
+    let leaf = page_at(p.get(PCB_LEAFPG));
+    let mut entry = load_at(leaf, 3 * (k - LEAF_HALF as i32) as Word);
+    if entry == 0 && k < LEAF_HALF as i32 && crate::mm::grow_stack(p, k - LEAF_HALF as i32) {
+        // In the stack's reach (grow_stack refuses below it): its pages
+        // come as anything reaches them, the kernel's copies included.
+        entry = load_at(leaf, 3 * (k - LEAF_HALF as i32) as Word);
+    }
     let page = ((entry - USER_FLAGS) as i32 / PAGE as i32) as Word;
     if page <= 0 || entry != pages(page) as Word + USER_FLAGS {
         return none; // nothing there, or not RAM of its own

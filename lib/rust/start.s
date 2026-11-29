@@ -3,7 +3,7 @@
 # include/layout.s and this file included ahead of it.
 #
 # spawnw starts a process at V_USER with a0 = argc, a1 = argv, a block
-# of words. Rust lays out an array of pointers 4 bytes (trytes) apiece,
+# of words, and a2 = its environment block. Rust lays out an array of pointers 4 bytes (trytes) apiece,
 # each byte 0..255, so the start code copies argv that way onto the
 # stack and calls main(argc, argv). What main returns, an i32 held as
 # its unsigned value, is the exit code.
@@ -15,6 +15,8 @@
         .section program, V_USER, V_USER
         .gp   USER_GP                  # set by spawnw
 _start: la    tp, rt$more              # the first thread's own words (sys)
+        la    t0, rt$argc              # its environment, for trystd's env
+        sw    a2, 6(t0)
         mv    s1, a0
         mv    s2, a1
         li    t0, 4                    # room for argc pointers, in words
@@ -287,12 +289,16 @@ argc:   la    t0, rt$argc
 argv:   la    t0, rt$argc
         lw    a0, 3(t0)
         ret
+envp:   la    t0, rt$argc
+        lw    a0, 6(t0)
+        ret
 
         .align 1
 rt$more: .word 0                        # a1, a2 and a3 (sys), the first thread's
         .word 0
         .word 0
-rt$argc: .word 0                        # argc, then argv
+rt$argc: .word 0                        # argc, then argv, then envp
+        .word 0
         .word 0
 
 # strlen(s)

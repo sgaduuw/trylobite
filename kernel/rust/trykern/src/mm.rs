@@ -125,7 +125,15 @@ fn words(p: *mut u8, n: i32) -> *mut u8 {
 /// in now, and if that is not all of it, the process waits as
 /// ST_LOADING for `caller` to hand over the rest (loadw). Its process
 /// number, or E_NOSLOT or E_NOMEM.
-fn spawn(caller: Proc, parent: Word, image: i32, above: i32) -> Word {
+///
+/// Its stack starts as Unix's exec lays one out: its environment, a
+/// copy of its parent's, just below USER_SP; below that its arguments,
+/// the `args` = (address, trytes, how many strings) block in the
+/// parent's memory (spawnw checked it is there), each string ending in
+/// a 0; below those a word per argument holding its address and a 0
+/// word (argv); and sp below all of it. It starts with a0 = argc, a1 =
+/// argv and a2 = the environment.
+fn spawn(caller: Proc, parent: Word, image: i32, above: i32, args: (Word, Word, Word)) -> Word {
     // The parent's environment, which the child gets a copy of.
     let env = if parent == NO_PARENT {
         None
@@ -141,8 +149,21 @@ fn spawn(caller: Proc, parent: Word, image: i32, above: i32) -> Word {
         return E_NOSLOT;
     };
 
+    // Where its stack starts: the environment (a lone 0 without one),
+    // then the arguments and a 0 after the last, then argv.
+    let (args_at, nargs, argc) = args;
+    let nenv = env.map_or(1, |(_, _, n)| n);
+    let env_at = USER_SP - 1 - nenv;
+    let str_at = env_at - 1 - nargs;
+    let argv_at = (str_at - 2 - 3 * argc).div_euclid(3) * 3;
+    let sp = USER_SP - SP_ALIGN * (USER_SP - argv_at + SP_ALIGN - 1).div_euclid(SP_ALIGN);
+    let stack = stack_entry(argv_at - 1).map_or(0, |e| -e);
+    if stack > -(STACK_LEAF as i32) {
+        return E_2BIG; // below where a stack may reach
+    }
+
     // Check memory before taking any.
-    if (read::free_count() as i32) < PAGES_PER_PROCESS as i32 + above {
+    if (read::free_count() as i32) < PAGES_PER_PROCESS as i32 + above + stack {
         return E_NOMEM;
     }
 
@@ -199,14 +220,38 @@ fn spawn(caller: Proc, parent: Word, image: i32, above: i32) -> Word {
     s.set(PCB_IMAGE, 1 + above as Word);
     s.set(PCB_MAPPED, 1 + above as Word);
 
+    // Its stack's first pages, and what starts on them.
+    grow_stack(s, -stack);
     if let Some((from, envp, n)) = env {
-        ipc::copy_mem(from, envp, s, V_ENV, n); // env_len found it all there
+        ipc::copy_mem(from, envp, s, env_at, n); // env_len found it all there
     }
-    s.set(PCB_ENVP, V_ENV); // all 0 without one: an empty environment
+    s.set(PCB_ENVP, env_at); // all 0 without one: an empty environment
+    if argc > 0 {
+        let from = Proc::of(parent);
+        ipc::copy_mem(from, args_at, s, str_at, nargs); // spawnw found it all there
+        // A word for each string: where it starts.
+        let mut word = argv_at;
+        let mut starts = true;
+        each_tryte(s, str_at, nargs, |k, t| {
+            if starts {
+                store(user_at(s, word), str_at + k);
+                word += 3;
+            }
+            starts = t == 0;
+        });
+        // Named after argv[0], as far as a path goes.
+        let mut name = [0u8; PATH_MAX as usize + 1];
+        let n = nargs.min(PATH_MAX);
+        each_tryte(s, str_at, n, |k, t| name[k as usize] = t);
+        procinfo::name(s, name.as_mut_ptr(), n);
+    }
+    s.set(PCB_A0, argc);
+    s.set(PCB_A1, argv_at);
+    s.set(PCB_A2, env_at);
 
     s.set(PCB_PTBR, ptbr(root, s));
     s.set(PCB_PC, V_USER);
-    s.set(0, USER_SP);
+    s.set(0, sp);
     s.set(PCB_GP, USER_GP); // programs address their data from gp
 
     if image == 0 {
@@ -369,7 +414,7 @@ pub extern "C" fn rk_spawn_init() -> i32 {
     write::next_slot(kdata::procs_base() as isize as Word); // spawn starts with slot 0
     let none = Proc(core::ptr::null_mut());
     let (page, above) = image(0);
-    (spawn(none, NO_PARENT, page as i32, above) >= 0) as i32
+    (spawn(none, NO_PARENT, page as i32, above, (0, 0, 0)) >= 0) as i32
 }
 
 /// spawn(program): start program image a1 as the caller's child. Its
@@ -382,7 +427,7 @@ pub extern "C" fn rk_sys_spawn(p: *mut u8) {
         E_NOPROG
     } else {
         let (page, above) = image(n as i32);
-        spawn(p, p.space().pid(), page as i32, above) // a thread's are its process's
+        spawn(p, p.space().pid(), page as i32, above, (0, 0, 0)) // a thread's are its process's
     };
     p.set(PCB_A0, r);
 }
@@ -441,14 +486,18 @@ fn spawnw(p: Proc) -> Word {
             None => return E_NOPROC,
         }
     };
-    // The arguments must all be there: one page, as ARG_MAX is far
-    // below one.
+    // The arguments must all be there; count the strings.
     let (args, n) = (p.get(PCB_A3), p.get(PCB_A4));
     if n < 0 || n > ARG_MAX {
         return E_INVAL;
     }
-    let from = user_at(parent, args);
-    if n > 0 && (from.is_null() || page_left(args) < n) {
+    let mut argc = 0;
+    let mut starts = true;
+    let there = each_tryte(parent, args, n, |_, t| {
+        argc += starts as Word;
+        starts = t == 0;
+    });
+    if !there {
         return E_FAULT;
     }
     // A setuid program: only root may start one as another user.
@@ -456,9 +505,8 @@ fn spawnw(p: Proc) -> Word {
     if uid != KEEP_ID && (uid < 0 || !crate::cred::is_root(p)) {
         return if uid < 0 { E_INVAL } else { E_PERM };
     }
-    let child = spawn(p, pid, 0, above);
+    let child = spawn(p, pid, 0, above, (args, n, argc));
     if child >= 0 {
-        give_args(Proc::of(child), from, n);
         if uid != KEEP_ID {
             crate::cred::run_as(Proc::of(child), uid);
         }
@@ -505,30 +553,75 @@ pub fn loader_ended(sp: Proc) {
     }
 }
 
-/// Give process `c`, just made by spawnw, the `n` trytes of arguments
-/// at kernel address `from`: copy them to V_ARGS in its page, a pointer
-/// to each to V_ARGV, and start it with a0 = how many and a1 = V_ARGV.
-/// The page below V_USER is still all 0, so each string and the list
-/// end with a 0 whatever the block holds. It is named after argv[0].
-fn give_args(c: Proc, from: *mut u8, n: Word) {
-    let centre = page_at(c.get(PCB_USERPG));
-    let mut argv = centre.wrapping_offset((V_ARGV - V_USER) as isize);
-    let strings = centre.wrapping_offset((V_ARGS - V_USER) as isize);
-    let mut count = 0;
-    let mut starts = true; // the next tryte starts one
-    for k in 0..n {
-        if starts {
-            store(argv, V_ARGS + k);
-            argv = argv.wrapping_offset(3);
-            count += 1;
+/// Call `f` with each of the `n` trytes at `a` in process `p`'s memory
+/// and its index, a page at a time: false, having stopped, at one it
+/// does not have.
+fn each_tryte(p: Proc, a: Word, n: Word, mut f: impl FnMut(Word, u8)) -> bool {
+    let mut k = 0;
+    while k < n {
+        let at = user_at(p, a + k);
+        if at.is_null() {
+            return false;
         }
-        let t = trytes::get(from.wrapping_offset(k as isize));
-        trytes::put(strings.wrapping_offset(k as isize), t);
-        starts = t == 0; // a 0 ends this one
+        let left = page_left(a + k).min(n - k);
+        let mut j = 0;
+        while j < left {
+            f(k + j, trytes::get(at.wrapping_offset(j as isize)));
+            j += 1;
+        }
+        k += left;
     }
-    c.set(PCB_A0, count);
-    c.set(PCB_A1, V_ARGV);
-    procinfo::name(c, strings, ARG_MAX); // argv[0], or none
+    true
+}
+
+/// The leaf entry of address `a` if it lies in the stack's reach below
+/// the process's own page (-1 down to STACK_LEAF); Some of a value below
+/// STACK_LEAF for one further down still, None for any other address.
+pub fn stack_entry(a: Word) -> Option<i32> {
+    let below = V_USER - 9841 - a; // trytes below its own page's first, 1 on
+    if below <= 0 || a < USER_LOW {
+        return None;
+    }
+    Some(-((below + PAGE - 1) / PAGE) as i32)
+}
+
+/// Map process `sp`'s stack down to leaf entry `e` (negative), zeroed
+/// pages from below the lowest it has; true if it reaches there now,
+/// false past STACK_LEAF or out of memory.
+pub fn grow_stack(sp: Proc, e: i32) -> bool {
+    let have = sp.get(PCB_STACK) as i32;
+    let need = -e;
+    if need <= have {
+        return true;
+    }
+    if e < STACK_LEAF as i32 || (read::free_count() as i32) < need - have {
+        return false;
+    }
+    let leaf = page_at(sp.get(PCB_LEAFPG));
+    let mut k = have;
+    while k < need {
+        k += 1;
+        let page = alloc_page();
+        store(words(leaf, -k), phys(page) + USER_FLAGS);
+    }
+    sp.set(PCB_STACK, need as Word);
+    sp.set(PCB_MAPPED, sp.get(PCB_MAPPED) + (need - have) as Word);
+    true
+}
+
+/// A page fault (kernel/trap.s, on_fault): a load or store into a
+/// page of the stack's reach it does not have yet maps the pages down to
+/// there, and the process goes on (1); anything else ends it (0).
+#[unsafe(no_mangle)]
+pub extern "C" fn rk_fault(p: *mut u8, cause: i32, a: i32) -> i32 {
+    let sp = Proc(p).space();
+    if cause != CAUSE_LOAD_PAGE as i32 && cause != CAUSE_STORE_PAGE as i32 {
+        return 0;
+    }
+    match stack_entry(a as Word) {
+        Some(e) if -e > sp.get(PCB_STACK) as i32 => grow_stack(sp, e) as i32,
+        _ => 0,
+    }
 }
 
 /// window(k): give the caller block window a1, a zeroed page at V_BLOCK
@@ -657,6 +750,11 @@ fn free_space(p: Proc) {
     for _ in 0..(p.get(PCB_IMAGE) + p.get(PCB_HEAP)) as i32 {
         free_page(page_of(load(entry), USER_FLAGS));
         entry = words(entry, 1);
+    }
+    let mut entry = words(leaf, -1);
+    for _ in 0..p.get(PCB_STACK) as i32 {
+        free_page(page_of(load(entry), USER_FLAGS));
+        entry = words(entry, -1);
     }
     let mut entry = words(leaf, -(LEAF_HALF as i32));
     for _ in 0..NWIN as i32 {

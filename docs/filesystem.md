@@ -439,12 +439,13 @@ and copies in what the windows hold. A file longer than the windows
 leaves the process waiting (`ST_LOADING`, `loading` in `ps`): the
 file server reads the next blocks into the same windows and hands them
 over with `loadw`, as many rounds as the file takes, and the process
-starts at `V_USER`, once the last is in, with `gp` at `USER_GP` and
-`sp` at `USER_SP`, as `spawn` starts a built-in program. If the loader
-ends first, the waiting process is ended too, as killed. `USER_SP` is `V_USER`: the stack
-grows down from just below the image, through the lower half of the
-page, towards the arguments and environment at its bottom (Program
-arguments), about 8,100 trytes of it. The program's heap starts at
+starts at `V_USER`, once the last is in, with `gp` at `USER_GP`, as
+`spawn` starts a built-in program. If the loader ends first, the
+waiting process is ended too, as killed. Its stack's top is `USER_SP`,
+`V_USER`, just below the image: its environment and arguments go
+there (Program arguments), and `sp` starts below them, from where the
+stack grows down through the lower half of the page and on into pages
+the kernel maps as it reaches them (docs/kernel.md). The program's heap starts at
 the page after its image's last (`brk(BRK_QUERY)` says where).
 
 A program for the disk is a file of its own, assembled where it loads
@@ -463,13 +464,14 @@ hello:  ...
 
 A program started with `spawnw` (and so with `spawnf`) gets arguments,
 as a C program gets `argc` and `argv`: it starts with `a0` the number
-of them and `a1` the address `V_ARGV`, where a word per argument holds
-the address of its string, ended by 0, and a 0 word follows the last.
-The parent names a block of at most `ARG_MAX` (243) trytes in its own
-memory, the strings one after another, each ended by 0 (the last may
-end at the block's end instead); `spawnw` copies it into the bottom of
-the lower half of the child's page, below its stack, from `V_ARGS`,
-and builds the list at `V_ARGV`, the page's first word. The block is read in the
+of them and `a1` the address of `argv`, where a word per argument
+holds the address of its string, ended by 0, and a 0 word follows the
+last. The parent names a block of at most `ARG_MAX` (59,049) trytes
+in its own memory, over as many pages as it takes, the strings one
+after another, each ended by 0 (the last may end at the block's end
+instead); `spawnw` copies it to the top of the child's stack, just
+below its environment, and builds `argv` below the strings, as Unix's
+exec lays out a new stack; `sp` starts below `argv`. The block is read in the
 parent's memory whoever calls, so the file server passes its client's
 `args` and `n` straight to `spawnw` without copying them. A count out of
 range is `E_INVAL`, a block not all in the parent's memory `E_FAULT`,
@@ -478,8 +480,8 @@ arguments: `a0` is 0 and the list is just its 0 word.
 
 Every spawn, `spawn`, `spawnw` and so `spawnf`, also gives the child
 an **environment**: `NAME=value` strings, each ended by 0, then an empty
-string, at most `ENV_MAX` (729) trytes, which it finds at `V_ENV`, just
-after the argument strings. It is a copy of the parent's: the block the
+string, at most `ENV_MAX` (59,049) trytes, which it finds at `a2`, at
+the very top of its stack, above the argument strings. It is a copy of the parent's: the block the
 parent last named with `environ` (docs/kernel.md, The environment), or
 the one it started with. So the file server's `spawnw` gives a program
 its client's environment, not the server's, without the protocol
