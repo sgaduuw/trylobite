@@ -1,6 +1,7 @@
 """bin/ssh, sbin/sshd and bin/ssh-keygen (lib/rust/tryssh): a key made,
 authorized, and used to reach a shell and run commands, both ends on one
-machine over a loop link, sshd started by /etc/init."""
+machine over a loop link, sshd started by /etc/init; users of
+/etc/passwd signing in by key or password and running as themselves."""
 
 import re
 
@@ -14,12 +15,21 @@ def shell():
     return assemble_file(ROOT / "shell.s")
 
 
-def session(shell, typed: str, etc_init: str | None = None, blocks: int = 120) -> str:
-    """What the shell said to typed, the kernel's messages left out."""
+ADA = "ada:x:1000:100:Ada:/home/ada:/bin/sh\n"
+USERS = "users:x:100:\n"
+ADA_HOME = "mkdir /home\nmkdir /home/ada\nchown ada /home/ada\n"
+
+
+def session(
+    shell, typed: str, etc_init: str | None = None, blocks: int = 120, **users
+) -> str:
+    """What the shell said to typed, the kernel's messages left out. The
+    disk has the repository's /etc/passwd, with sshd's users."""
+    users.setdefault("users", True)
     result = run_image(
         shell,
         input=typed,
-        disk=bin_disk(blocks, etc_init=etc_init),
+        disk=bin_disk(blocks, etc_init=etc_init, **users),
         link="loop",
         ram_pages=2187,  # three Rust programs with big stacks beside the shell's
         max_steps=3_000_000_000,
@@ -80,3 +90,64 @@ def test_ssh_gives_a_shell_on_a_terminal(shell):
     )
     assert "far away\n" in out
     assert out.endswith("sh: exit 4\n$ \n")
+
+
+def test_a_user_signs_in_with_their_password(shell):
+    out = session(
+        shell,
+        ADA_HOME + "sleep 60000000\n"
+        "ssh ada@10.0.0.2\nwrong\nsecret\n"
+        "id\npwd\necho $USER $HOME $SHELL\nexit 5\n",
+        sshd(1),
+        passwd=ADA,
+        group=USERS,
+        passwords={"ada": "secret"},
+    )
+    assert (
+        "ada@10.0.0.2's password: \nPermission denied, please try again.\n"
+        "ada@10.0.0.2's password: \n"
+    ) in out
+    assert "uid=1000(ada) gid=100(users) groups=100(users)\n" in out
+    assert "pwd\n/home/ada\n" in out
+    assert "ada /home/ada /bin/sh\n" in out
+    assert out.endswith("sh: exit 5\n$ \n")
+
+
+def test_each_user_has_their_own_authorized_keys(shell):
+    out = session(
+        shell,
+        ADA_HOME + "mkdir /home/ada/.ssh\nssh-keygen -C test\n"
+        "cp /.ssh/id_ed25519.pub /home/ada/.ssh/authorized_keys\n"
+        "sleep 2000000\ntouch e\n"
+        "ssh ada@10.0.0.2 'whoami; pwd; touch made; ls -l made' < e\n"
+        "ssh 10.0.0.2 echo root < e\n"
+        "chmod 666 /home/ada/.ssh/authorized_keys\n"
+        "ssh ada@10.0.0.2 echo writable < e\n",
+        sshd(3),
+        passwd=ADA,
+        group=USERS,
+    )
+    assert re.search(r"ada\n/home/ada\n-rw-r--r-- +1 +1000 +100 ", out), out
+    # Root has no authorized_keys; one anyone may write to is not trusted.
+    assert out.count("ssh: 10.0.0.2: permission denied\nsh: exit 255\n") == 2
+    assert "\nroot\n" not in out and "\nwritable\n" not in out
+    assert "/home/ada/.ssh/authorized_keys: not trusted" in out
+
+
+def test_root_and_strangers_cannot_sign_in_with_a_password(shell):
+    out = session(
+        shell,
+        "sleep 60000000\n"  # sshd makes its host key first
+        "ssh 10.0.0.2\ntoor\ntoor\ntoor\n"
+        "ssh zed@10.0.0.2\nx\nx\nx\n"
+        "echo done\n",
+        sshd(2),
+        passwd="",
+        group="",
+        passwords={"root": "toor"},
+    )
+    # Root signs in by key only; zed is no user. Both fail as a wrong
+    # password does.
+    assert out.count("Permission denied, please try again.\n") == 6
+    assert out.count("ssh: 10.0.0.2: permission denied\nsh: exit 255\n") == 2
+    assert "$ echo done\ndone\n" in out

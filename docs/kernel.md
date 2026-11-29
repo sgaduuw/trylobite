@@ -1025,10 +1025,20 @@ The protocol is ours (`lib/rust/tryssh`), the cryptography is not:
 and poly1305, dalek's curve25519, x25519 and ed25519), with random
 numbers from `random()` (call 63). sshd makes its host key,
 `/etc/ssh/ssh_host_ed25519_key`, the first time it runs, and takes
-user root only, by public key, from `/.ssh/authorized_keys` (root's
-home is `/`); there are no passwords yet. Each connection gets a
+any user of `/etc/passwd`: by public key, from the user's
+`~/.ssh/authorized_keys` (`-a` takes a pattern, `%h` the user's home
+and `%u` their name, as OpenSSH's AuthorizedKeysFile; root's home is
+`/`), which counts only if it is the user's or root's and nobody else
+may write to it; or by password, checked against `/etc/shadow` as
+`login` checks it. As with `login -r`, a user with no password cannot
+sign in with one, and root signs in by key only (OpenSSH's
+`PermitRootLogin prohibit-password`); a name that is no user's is
+refused after as long a check as a wrong password. Each connection gets a
 process of its own (`sshd -i`, the connection its standard input),
-running the command it asks for or `/bin/sh`, with standard output and
+which, once the client has signed in, becomes the user for good (their
+groups, group id and user id), goes to their home and runs the command
+it asks for with their shell's `-c`, or the shell, with `USER`,
+`LOGNAME`, `HOME` and `SHELL` set, and standard output and
 error on one pipe (a process has nine descriptors); with a terminal
 asked for, Ctrl-C reaches the program as `SIGINT`. The client checks
 the server's key against `~/.ssh/known_hosts`, adding a host it has
