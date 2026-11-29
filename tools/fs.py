@@ -44,6 +44,7 @@ import argparse
 import ast
 import base64
 import contextlib
+import fcntl
 import functools
 import hashlib
 import json
@@ -54,6 +55,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -617,6 +619,52 @@ def crate_hashes(messages: str) -> dict[str, str]:
     return hashes
 
 
+def rust_work_dir(slot: str = "") -> Path:
+    """Where this checkout builds Rust programs: one directory per user
+    and per checkout (a digest of its path), and per slot (a test worker,
+    a prebuild process), so that two checkouts on one machine, such as
+    agents' worktrees, never share a target directory or a project whose
+    Cargo.toml names the other's sources."""
+    where = hashlib.sha256(str(ROOT).encode()).hexdigest()[:8]
+    name = f"trylobite-rust-{os.getuid()}-{where}" + (f"-{slot}" if slot else "")
+    return Path(tempfile.gettempdir()) / name
+
+
+def rust_dir() -> Path:
+    """The Rust work directory: $TRYLOBITE_RUST_DIR, which the tests set
+    to a slot's, or the checkout's own."""
+    given = os.environ.get("TRYLOBITE_RUST_DIR")
+    return Path(given) if given else rust_work_dir()
+
+
+@contextlib.contextmanager
+def rust_lock():
+    """Hold the Rust work directory for one build, from cargo's clean to
+    the end of `detrytus ll` reading its IR: a second build in it (another
+    run in the same checkout) waits, rather than clean the IR away."""
+    work = rust_dir()
+    work.mkdir(parents=True, exist_ok=True)
+    with (work / ".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def find_ir(
+    release: Path, crate: str, hashes: dict[str, str], since: float = 0.0
+) -> Path | None:
+    """The IR of a crate of this build. For a crate cargo named by its
+    hash, only the IR of that hash, never another build's of the same name
+    (other settings, other symbols). The program's own library has no hash
+    in cargo's messages (a staticlib's file has none), so for a crate not
+    named, the newest IR of that name written since `since`, the start of
+    this build."""
+    if crate in hashes:
+        found = sorted(release.rglob(f"{crate}-{hashes[crate]}.ll"))
+        return found[0] if found else None
+    fresh = [p for p in release.rglob(f"{crate}-*.ll") if p.stat().st_mtime >= since]
+    return max(fresh, key=lambda p: p.stat().st_mtime, default=None)
+
+
 def rust_ir(source: Path) -> list[Path]:
     """The LLVM IR rustc writes for a Rust program and for core, built
     from source with it (detrytus docs/rust.md): the program's module
@@ -624,13 +672,7 @@ def rust_ir(source: Path) -> list[Path]:
     cargo = shutil.which("cargo")
     if cargo is None:
         raise FsError("no cargo to build Rust with")
-    # One directory per user, or $TRYLOBITE_RUST_DIR: the tests give each
-    # worker of a parallel run its own, as two builds at once in one
-    # would clean each other's IR away.
-    work = Path(
-        os.environ.get("TRYLOBITE_RUST_DIR")
-        or Path(tempfile.gettempdir()) / f"trylobite-rust-{os.getuid()}"
-    )
+    work = rust_dir()
     name = re.sub(r"\W", "_", source.stem).lower()
     project = work / name
     project.mkdir(parents=True, exist_ok=True)
@@ -665,6 +707,7 @@ def rust_ir(source: Path) -> list[Path]:
     # up to date writes none.
     clean = ["clean", "--quiet", "-p", name]
     build = ["build", "--quiet", "-Zbuild-std=core,alloc", "--message-format=json"]
+    started = time.time() - 1  # file times may be coarse
     for command in (clean, build):
         done = subprocess.run(
             [cargo, *command, *target_args],
@@ -678,12 +721,7 @@ def rust_ir(source: Path) -> list[Path]:
     hashes = crate_hashes(done.stdout)
 
     def ir(crate: str) -> Path | None:
-        if crate in hashes:
-            exact = sorted(release.rglob(f"{crate}-{hashes[crate]}.ll"))
-            if exact:
-                return exact[0]
-        others = sorted(release.rglob(f"{crate}-*.ll"), key=lambda p: p.stat().st_mtime)
-        return others[-1] if others else None
+        return find_ir(release, crate, hashes, started)
 
     program, core = ir(name), ir("core")
     if program is None or core is None:
@@ -716,12 +754,13 @@ def assemble(source: Path) -> bytes:
     binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
     if binary is None:
         raise FsError("no detrytus command to assemble with: set DETRYTUS")
-    with tempfile.TemporaryDirectory() as work:
+    with tempfile.TemporaryDirectory() as work, contextlib.ExitStack() as locks:
         out = Path(work) / "program.dti"
         if source.suffix == ".tc":
             # The program first: it imports lib/start.s, which places it.
             command = ["link", str(source), *map(str, libraries(source))]
         elif source.suffix == ".rs":
+            locks.enter_context(rust_lock())
             includes = [LAYOUT, ROOT / "lib" / "rust" / "start.s"]
             command = ["ll", *map(str, rust_ir(source))]
             for include in includes:

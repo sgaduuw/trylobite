@@ -486,10 +486,7 @@ def _claim_slot(slots, cache: str) -> None:
     its own (rust_ir: builds that share one clean each other's IR away),
     kept between runs like a worker's, into the cache the run uses."""
     fs.CACHE = Path(cache)
-    work = (
-        Path(tempfile.gettempdir()) / f"trylobite-rust-{os.getuid()}-build{slots.get()}"
-    )
-    os.environ["TRYLOBITE_RUST_DIR"] = str(work)
+    os.environ["TRYLOBITE_RUST_DIR"] = str(fs.rust_work_dir(f"build{slots.get()}"))
 
 
 def prebuild(sources: list[Path], jobs: int) -> None:

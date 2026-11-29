@@ -8,7 +8,6 @@ import os
 import re
 import shlex
 import shutil
-import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -41,9 +40,7 @@ def pytest_configure(config):
     of its own."""
     worker = os.environ.get("PYTEST_XDIST_WORKER")
     if worker:
-        os.environ["TRYLOBITE_RUST_DIR"] = str(
-            Path(tempfile.gettempdir()) / f"trylobite-rust-{os.getuid()}-{worker}"
-        )
+        os.environ["TRYLOBITE_RUST_DIR"] = str(fs.rust_work_dir(worker))
         return
     try:
         kernel_rust.build()
