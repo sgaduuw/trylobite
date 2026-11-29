@@ -46,7 +46,7 @@ pub extern "C" fn rk_syscall(p: *mut u8) -> i32 {
 
 /// Each call's routine, by its number (SYS_ in include/layout.s): one
 /// indirect call, where a chain of tests took 40 for the last.
-static CALLS: [fn(Proc) -> i32; SYS_RANDOM as usize + 1] = [
+static CALLS: [fn(Proc) -> i32; SYS_LOADW as usize + 1] = [
     sys_putc,           // 0
     sys_send,           // 1
     sys_recv,           // 2
@@ -111,6 +111,7 @@ static CALLS: [fn(Proc) -> i32; SYS_RANDOM as usize + 1] = [
     cred::sys_setgid,   // 61
     cred::sys_setgroups, // 62
     sys_random,         // 63
+    sys_loadw,          // 64
 ];
 
 const _: () = assert!(
@@ -137,6 +138,7 @@ const _: () = assert!(
         && SYS_SETGID == 61
         && SYS_SETGROUPS == 62
         && SYS_RANDOM == 63
+        && SYS_LOADW == 64
 );
 
 /// A number that names no call.
@@ -382,6 +384,11 @@ fn sys_clock(p: Proc) -> i32 {
 
 /// random(): 32 random bits in a0, 0 to 2^32 - 1, from the kernel's
 /// entropy pool (random.rs), for keys (trystd::random). It cannot fail.
+fn sys_loadw(p: Proc) -> i32 {
+    mm::rk_sys_loadw(p.0);
+    RESUME
+}
+
 fn sys_random(p: Proc) -> i32 {
     done(p, random::u32() as Word)
 }

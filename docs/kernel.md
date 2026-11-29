@@ -63,7 +63,7 @@ pointer (detrytus docs/rust.md, Pointers):
 |--------|---------------|----------|
 | direct map | mid entries −16 to −1, pages −108,256 to −3,281 | physical memory up to `MEM_MAX`, kernel only: kernel virtual = physical + `DMAP` (−16·3¹⁷) |
 | kernel | −19 to −15, −9 to −4 | kernel data and stack (−19), kernel code (−18 to −16, `NKCODE` pages), the binary floating point coprocessor, which every process may use; the block device, the interrupt controller, the hart controller (its slots, and this hart's own), power off, console; page 0 unmapped |
-| process | 6561 (`V_USER`) and up | the process's code, data and stack; the pages above its own that a large program's image takes; its block windows |
+| process | mid entry +1: pages 3,281 to 9,841, `V_USER` (page 6,561) in the middle | its block windows and device registers at the bottom (from `V_BLOCK`); its code, data and stack from `V_USER`, then the pages above its own that a large program's image takes, then its heap |
 
 The first two regions are shared by every address space. A new process
 costs four pages: a root, a mid and a leaf table, and its own page,
@@ -71,20 +71,25 @@ into which `spawn` copies the program image loaded at boot, or
 `spawnw` a program file read from the disk. A program runs from
 `V_USER − 1` up and its stack from `V_USER` down, through the lower
 half of its page (below its arguments, for a program file). A program
-file's image may go on past its own page, through up to `NXPAGE` (9)
-pages above it, which `spawnw` makes as it needs them: `rsqrt`, whose
-float formatting comes to about 22,000 trytes, takes one. A program
-of the kernel image may take more than its page the same way: its first
-word, at `V_USER + IMAGE_PAGES` (the far end of the stack's half of its
-page), says how many pages its image takes in all, and `spawn` copies
-them all. Block
-windows take up to nine more pages, as a process asks for them, from
-`V_BLOCK`, past those; a driver also has its device's registers mapped
-past them, at `V_DEVICE`. Past the devices' pages is the **heap**, from
-`HEAP_START` (the first tryte of page `V_HEAP`): `brk` maps zeroed pages
-there, up to `HEAP_MAX` (3,259, the rest of the process's leaf table), as the process asks, never takes one back
+file's image may go on past its own page through as many pages above
+it as it needs, which `spawnw` makes: `rsqrt`, whose float formatting
+comes to about 22,000 trytes, takes one, `sshd` nine. There is no
+limit but the leaf table's `LEAF_HALF` (3,280) entries above `V_USER`
+and the RAM to fill them: a file longer than the caller's windows
+arrives in rounds (`loadw`; docs/filesystem.md, Program files). A
+program of the kernel image may take more than its page the same way:
+its first word, at `V_USER + IMAGE_PAGES` (the far end of the stack's
+half of its page), says how many pages its image takes in all, and
+`spawn` copies them all (`PCB_IMAGE` counts them). Block windows take
+up to nine pages, as a process asks for them, from `V_BLOCK`, at the
+bottom of the leaf table, out of the image's way; a driver also has
+its device's registers mapped past them, at `V_DEVICE`. Past the
+image is the **heap**, from the first tryte of the page after the
+image's last: `brk` maps zeroed pages there, up to the leaf table's
+last entry (`USER_TOP`), as the process asks, never takes one back
 before the process ends, and records only how many it has
-(`PCB_HEAP`); the leaf table says which they are. trystd's heap
+(`PCB_HEAP`); the leaf table says which they are, and is the record of
+every page the process owns (`uva` and `release` read it). trystd's heap
 (`lib/rust/trystd/src/heap.rs`) is Rust's allocator over it.
 
 The binary floating point coprocessor (detrytus platform.md, page −15)
@@ -143,7 +148,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 8 | `hart()` | the number of the hart running the caller, −4 to +4 |
 | 10 | `wait(pid)` | how child `pid` ended, once it has: `a0` 0 exited, 1 faulted or 2 killed, `a1` its exit code, trap cause, or the signal that ended it; `a0` −2 if `pid` is not the caller's child |
 | 13 | `kill(pid, for, sig)` | sends signal `sig` (Signals; 0 only checks) to `pid`'s process, a child of the caller when `for` is `FOR_SELF` (−1), or, for a driver, a child of process `for`: 0, and it ends before it runs again; 2 (`KILL_CAUGHT`) it goes on, catching, ignoring or blocking the signal; 3 (`KILL_STOPPED`) it stopped (Job control); 1 (`KILL_ENDED`) if it had ended already; −2 if `pid` is not that process's child, −10 no such signal, −21 `for` from a process that drives nothing. With `for` `KILL_ANY` (−2), any process but init that the caller may signal (Users): as before, or −2 none, or it has ended; −21 for init or another user's |
-| 15 | `spawnw(window, for, args, n)` | starts the program file whose first block is in block window `window`, and each next block in the next window (docs/filesystem.md), as the caller's child when `for` is `FOR_SELF` (−1), or as the child of process `for`, whose call the caller holds, with the `n` trytes of arguments at `args` in that parent's memory (docs/filesystem.md, Program arguments): as `spawn`, with −2 when there is no window or no program in it, its image is larger than `EXEC_MAX` or runs past the windows the caller has, or `for` is not waiting for the caller, −10 (`E_INVAL`) for `n` below 0 or above `ARG_MAX`, −12 (`E_FAULT`) for arguments not all in the parent's memory. `a5` is `KEEP_ID` (−1), or a user id the child runs as, effective and saved: a setuid program, which only a root caller may start (−21), as the file server does (Users) |
+| 15 | `spawnw(window, for, args, n)` | starts the program file whose first block is in block window `window`, and each next block in the next window (docs/filesystem.md), as the caller's child when `for` is `FOR_SELF` (−1), or as the child of process `for`, whose call the caller holds, with the `n` trytes of arguments at `args` in that parent's memory (docs/filesystem.md, Program arguments): as `spawn`, with −2 when there is no window or no program in it, or `for` is not waiting for the caller, −46 (`E_2BIG`) when its image takes more pages than an address space has, −10 (`E_INVAL`) for `n` below 0 or above `ARG_MAX`, −12 (`E_FAULT`) for arguments not all in the parent's memory. When the windows from `window` on do not hold the whole file, the child waits (`ST_LOADING`) for the caller to hand it the rest with `loadw`; `a1` says how many trytes are still to come, 0 when it has started. `a5` is `KEEP_ID` (−1), or a user id the child runs as, effective and saved: a setuid program, which only a root caller may start (−21), as the file server does (Users) |
 | 16 | `close(fd)` | empties descriptor `fd`: 0; −8 if it names nothing |
 | 17 | `give(pid, handle)` | puts the caller's `handle`, 0 to 26, in the lowest free descriptor of process `pid`, whose call the caller holds: the descriptor; −9 none free, −2 `pid` is not waiting for the caller, −10 no such handle |
 | 18 | `dup2(fd, to)` | makes descriptor `to` a copy of `fd`, closing what `to` held: `to`; −8 if `fd` names nothing or `to` is not 0 to 8 |
@@ -158,7 +163,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 27 | `copyout(pid, from, to, n)` | copies `n` trytes from its own `from` to `to` in process `pid`: as `copyin` |
 | 28 | `register(name, version)` | gives the caller the server name at `name` (a string of 1 to 8 code points) with protocol version `version`: 0; −15 another process has it, −16 all 9 names are taken, −10 `version` below 1 or an empty name, −11 a name too long, −12 not in the caller's memory. Registering a name it has again changes the version |
 | 29 | `lookup(name, how, pid)` | `a0` the process that registered `name`, `a1` its version; −5 nobody has it (`how` `LOOKUP_NOW`, 0), or with `LOOKUP_WAIT` (1) waits until somebody registers it, or with `LOOKUP_WHILE` (2) waits only while process `pid` lives: −2 once it has ended (or if it never was); −10, −11 and −12 as `register` |
-| 30 | `window(k)` | makes block window `k`, 0 to 8, a zeroed page at `V_BLOCK + PAGE × k`, unless the caller has it already: 0; −10 no such window, −3 no memory |
+| 30 | `window(k)` | makes block window `k`, 0 to 8, a zeroed page at `V_BLOCK + PAGE × k` (leaf entry `k − LEAF_HALF`), unless the caller has it already: 0; −10 no such window, −3 no memory |
 | 31 | `drive(source)` | makes the caller the driver of device source `source` (`SRC_CONSOLE`, 1, `SRC_DISK`, 2, or `SRC_NET`, 3), its registers mapped at `V_DEVICE + PAGE × (source − 1)` until it ends: 0; −19 it has a driver, −10 no such source, −21 the caller runs a program file |
 | 32 | `arm(source)` | lets the source the caller drives interrupt once: 0; −21 it does not drive it |
 | 33 | `phys(address)` | the physical address of the caller's `address`, for a device to use: −12 nothing there, −21 the caller drives no device |
@@ -169,7 +174,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 38 | `sleep(until)` | waits until the `time` CSR reaches `until`: 0 |
 | 39 | `notify(pid)` | tells process `pid`, without waiting, that the caller wants its attention: its `receive` gives a `NOTE_SIGNAL` notice naming the caller, once however often it was notified since: 0; −2 no such process, −3 `pid` is the caller |
 | 40 | `alarm(until, how)` | when the `time` CSR reaches `until`, the caller's `receive` gives a `NOTE_ALARM` notice (`how` `ALARM_NOTICE`, 0), or its process gets `SIGALRM` (`ALARM_SIGNAL`, 1); a later alarm replaces an earlier one, and `NO_ALARM` (−1) cancels it: 0; −10 another `how` |
-| 41 | `brk(end)` | makes the caller's heap reach `end`, in whole zeroed pages from `HEAP_START`: the break, the first address past the heap; an `end` inside the heap, or `BRK_QUERY` (0), only asks, since the heap never shrinks; −10 (`E_INVAL`) for an `end` below `HEAP_START` or past `HEAP_MAX` pages, −3 (`E_NOMEM`) when the pages are not there, and then it maps none |
+| 41 | `brk(end)` | makes the caller's heap reach `end`, in whole zeroed pages from its start, the first tryte of the page after its image: the break, the first address past the heap (at first, its start); an `end` inside the heap, or `BRK_QUERY` (0), only asks, since the heap never shrinks; −10 (`E_INVAL`) for an `end` below its start or past `USER_TOP`, −3 (`E_NOMEM`) when the pages are not there, and then it maps none |
 | 42 | `clock()` | the time of day, from the machine's real-time clock: `a0` whole seconds since 1970-01-01 00:00:00 UTC (Unix time, negative before 1970), `a1` the microseconds past that second, 0 to 999,999; it cannot fail (System tools, The time of day) |
 | 43 | `stepclock(seconds, micros)` | moves the time of day `clock` gives by `seconds` and `micros` (−999,999 to 999,999, of the seconds' sign when they are not 0): 0; −10 (`E_INVAL`) for micros out of range or of the other sign, −21 (`E_PERM`) for a caller that is not init's child: only the servers and the programs `/etc/init` names may (The time of day) |
 | 44 | `thread(entry, stack, arg, tp)` | starts a thread of the caller's process at `entry`, with `sp` = `stack`, `a0` = `arg`, `tp` = `tp` and the caller's `gp` (Threads): its number; −1 (`E_NOSLOT`) |
@@ -859,8 +864,8 @@ and `stty size` says it as `ROWS COLUMNS`.
 
 A block is one page, and a process's own page holds its code, so blocks
 travel through **block windows**: up to nine pages, window `k` at
-`V_BLOCK + PAGE × k`, above the process's own and the `NXPAGE` a large
-program's image may take, each made by
+`V_BLOCK + PAGE × k`, at the bottom of the process's leaf table, clear
+of its image and heap, each made by
 `window` and freed when the process ends. The disk belongs to a
 process, the **disk server** (`user/diskd.s`), which registers as
 `disk`, protocol `DISK_PROTOCOL`: a call to it with `DK_READ` or

@@ -37,9 +37,8 @@
         .equ  NPROG_MAX, 27               # programs a build may add
         .equ  IMAGE_PAGES, -9840          # a program image's first word, from its
                                           # page's centre: 0 for an image of one
-                                          # page, else how many pages it takes, at
-                                          # most 1 + NXPAGE, the next image starting
-                                          # after its last. A program of several
+                                          # page, else how many pages it takes, the
+                                          # next image starting after its last. A program of several
                                           # sets it with .org V_USER + IMAGE_PAGES:
                                           # the stack's end of its first page, which
                                           # the kernel reads before the stack grows
@@ -100,11 +99,20 @@
                                           # foreground process: kills it
         .equ  CTRL_Z, 26                  # ... and this stops it (SIGTSTP)
         .equ  V_USER, SUPER               # every process runs from here
-        .equ  NXPAGE, 9                   # pages a program file's image may take
-                                          # above its own, V_USER + PAGE * k for
-                                          # k = 1 to NXPAGE, as spawnw makes them
-        .equ  V_BLOCK, V_USER + PAGE * (NXPAGE + 1)   # its block windows, NWIN
-                                          # pages from here, each made by SYS_WINDOW
+        .equ  LEAF_HALF, 3280             # a leaf table's entries run from
+                                          # -LEAF_HALF to +LEAF_HALF: the process's
+                                          # pages are V_USER + PAGE * k for those k
+        .assert 2 * LEAF_HALF + 1 == SUPER_PAGES, "LEAF_HALF is not half a leaf table"
+        .equ  USER_LOW, V_USER - PAGE * LEAF_HALF - 9841   # its lowest tryte
+        .equ  USER_TOP, V_USER + PAGE * LEAF_HALF + 9842   # the first tryte past
+                                          # its highest
+        # Its image runs up from its own page (leaf entry 0) through as
+        # many pages as it takes (PCB_IMAGE), and its heap follows on
+        # from there (SYS_BRK); the block windows and device pages are
+        # at the bottom of the leaf table, out of their way.
+        .equ  V_BLOCK, V_USER - PAGE * LEAF_HALF   # its block windows, NWIN
+                                          # pages from here (leaf entries
+                                          # -LEAF_HALF on), each made by SYS_WINDOW
         .equ  USER_GP, V_USER             # every process starts with gp here
         .equ  USER_SP, V_USER             # and sp here: the first push lands just
                                           # below the image, which runs from
@@ -283,7 +291,13 @@
                                           # a5: KEEP_ID, or a user id the child
                                           # runs as, effective and saved (a
                                           # setuid program): only for an
-                                          # effective root, else E_PERM
+                                          # effective root, else E_PERM. E_2BIG:
+                                          # its image takes more pages than an
+                                          # address space has. Windows a1 on that
+                                          # do not hold the whole file leave the
+                                          # child ST_LOADING, for SYS_LOADW; a1
+                                          # = the trytes still to come (0: it
+                                          # has started)
         .equ  FOR_SELF, -1                # spawnw, kill: the caller is the parent
         .equ  KILL_ANY, -2                # kill: any process but init (bin/kill):
                                           # E_NOPROC (none, or ended), E_PERM (init)
@@ -522,12 +536,13 @@
         .equ  ALARM_NOTICE, 0             # alarm's a2: a NOTE_ALARM notice,
         .equ  ALARM_SIGNAL, 1             # or SIGALRM for the caller's process
         .equ  SYS_BRK,   41               # brk(end): make the caller's heap reach
-                                          # end, in whole pages from HEAP_START;
-                                          # it never shrinks, and end BRK_QUERY
-                                          # only asks: the break, the first
-                                          # address past the heap; E_INVAL (end
-                                          # outside HEAP_START .. HEAP_START +
-                                          # HEAP_MAX * PAGE), E_NOMEM
+                                          # end, in whole pages from its start,
+                                          # the first tryte of the page after its
+                                          # image's last; it never shrinks, and
+                                          # end BRK_QUERY only asks: the break,
+                                          # the first address past the heap (at
+                                          # first, its start); E_INVAL (end below
+                                          # its start or past USER_TOP), E_NOMEM
         .equ  BRK_QUERY, 0
         .equ  SYS_CLOCK, 42               # clock(): the time of day, from the
                                           # machine's real-time clock: a0 = whole
@@ -723,6 +738,18 @@
                                           # 2^32 - 1, from the machine's entropy
                                           # source (detrytus platform.md), for
                                           # keys (trystd::random); cannot fail
+        .equ  SYS_LOADW, 64               # loadw(pid, window): give process a1,
+                                          # which the caller's spawnw left waiting
+                                          # for the rest of its image
+                                          # (ST_LOADING), the next part of it: the
+                                          # program file's next trytes, from the
+                                          # first of block window a2 on through
+                                          # the windows after it the caller has,
+                                          # as many as the image still needs. How
+                                          # many it still needs after that: 0, and
+                                          # it has started; E_NOPROC (no such
+                                          # process waits for the caller), E_INVAL
+                                          # (no window a2)
 
 # Users (docs/kernel.md, Users). Each process has a real, an effective
 # and a saved user id, the same three group ids, and up to NGROUPS
@@ -1144,13 +1171,9 @@
         .equ  V_DEVICE, V_BLOCK + NWIN * PAGE   # a driver's device registers,
                                           # past its windows: source s's at
                                           # V_DEVICE + PAGE * (s - 1)
-        .equ  HEAP_LEAF, NXPAGE + NWIN + NSRC + 1   # the heap's first leaf entry,
-        .equ  V_HEAP, V_USER + PAGE * HEAP_LEAF     # past the devices' pages:
-        .equ  HEAP_START, V_HEAP - 9841   # its first tryte, where brk starts
-        .equ  HEAP_MAX, 3281 - HEAP_LEAF  # pages a heap may have: the rest
-                                          # of the process's leaf table
-        .equ  PCB_HEAP,   132             # pages of heap it has (brk), from
-                                          # V_HEAP: their leaf entries say where
+        .equ  PCB_HEAP,   132             # pages of heap it has (brk), from leaf
+                                          # entry PCB_IMAGE on: those entries say
+                                          # which
         .equ  PCB_SERVES, 159             # 1 once it has called receive: it is told
                                           # of every process that ends (of its
                                           # children's, it is told from the start)
@@ -1181,14 +1204,16 @@
         .equ  PCB_SIGNALS, PCB_RANG + 2   # NPROC trytes (in the words from
                                           # PCB_RANG + 3): 1 for each process that
                                           # has notified it since receive last told it
-        .equ  PCB_XPAGES, PCB_SIGNALS + NPROC + 1   # the pages of its image above
-                                          # its own, NXPAGE words, 0 for none: page
-                                          # k at V_USER + PAGE * k is word k - 1
-        .equ  PCB_WINS,   PCB_XPAGES + 3 * NXPAGE   # its block windows' pages,
-                                          # NWIN words, 0 for none; so the page
-                                          # at V_USER + PAGE * k is word k - 1 of
-                                          # PCB_XPAGES for k = 1 to NXPAGE + NWIN
-        .equ  PCB_SIGMASK, PCB_WINS + 3 * NWIN   # the signals it blocks
+        .equ  PCB_IMAGE,  PCB_SIGNALS + NPROC + 1   # the pages its image takes,
+                                          # its own and those above it: leaf
+                                          # entries 0 to PCB_IMAGE - 1
+        .equ  PCB_MAPPED, PCB_IMAGE + 3   # the pages its leaf table maps that
+                                          # are its own: image, windows and heap
+        .equ  PCB_LOADER, PCB_MAPPED + 3  # while ST_LOADING: the process giving
+                                          # it the rest of its image (SYS_LOADW),
+        .equ  PCB_LOADED, PCB_LOADER + 3  # ... how many trytes it has so far,
+        .equ  PCB_IMGSIZE, PCB_LOADED + 3 # ... and how many it takes in all
+        .equ  PCB_SIGMASK, PCB_IMGSIZE + 3   # the signals it blocks
         .equ  PCB_SIGNOTE, PCB_SIGMASK + 3   # 1 when a signal may be there for
                                           # it to take: resume looks (signal.rs)
         .equ  PCB_SIGALRM, PCB_SIGNOTE + 3   # its alarm's how (ALARM_SIGNAL)
@@ -1246,6 +1271,9 @@
         .equ  ST_SLEEP,  -11              # blocked in SYS_SLEEP, until its saved a1
         .equ  ST_STOPPED, -12             # its process is stopped (PCB_STOP): it
                                           # runs again at SIGCONT
+        .equ  ST_LOADING, -13             # spawnw has made it, and its image is
+                                          # still coming (SYS_LOADW): it starts
+                                          # once the whole image is in
         .equ  NO_FOREGROUND, -1           # CN_FOREGROUND: the console is nobody's
         .equ  NO_PARENT, -1               # PCB_PARENT of init and of orphans:
                                           # process numbers are never negative
@@ -1365,21 +1393,22 @@
 # A program file: EXEC_MAGIC, the image's size, then the program's image,
 # as assembled to run from V_USER (its first word there, so its first
 # tryte at V_USER - 1). The file runs on through as many blocks as it
-# needs; the caller of spawnw reads them into consecutive block windows.
-# spawnw copies the image into a fresh page at V_USER, and the pages
-# above it as far as it reaches (NXPAGE at most); the rest stays 0. The
-# magic word's low tryte, its first, is negative, which no text file's
-# first tryte is.
+# needs, of any number: its image may take every page from V_USER up
+# that the heap does not. The caller of spawnw reads as many of them as
+# it has windows for into consecutive block windows; spawnw makes the
+# process with every page its image takes, zeroed, and copies in what
+# the windows hold. If that is not all of it, the process waits
+# (ST_LOADING) while its caller reads the next blocks into its windows
+# and hands them over with SYS_LOADW, and starts once it has the last.
+# The magic word's low tryte, its first, is negative, which no text
+# file's first tryte is.
         .equ  EXEC_MAGIC, -20261125       # word 0 of a program file's first block
         .equ  EXEC_SIZE, BLOCK_W0 + 3     # word 1: the image's size, in trytes
         .equ  EXEC_IMAGE, BLOCK_W0 + 6    # word 2: the image's first word
         .equ  EXEC_HEAD, 6                # trytes before the image
-        .equ  EXEC_MAX, NWIN * PAGE - EXEC_HEAD   # trytes an image may have:
-                                          # what NWIN windows hold
         .equ  EXEC_ONE, PAGE - EXEC_HEAD  # ... and what one block holds
-        .equ  EXEC_LOW, 9842              # trytes of it in the process's own page,
+        .equ  EXEC_LOW, 9843              # trytes of it in the process's own page,
                                           # from V_USER - 1 to the page's top
-        .assert EXEC_MAX <= EXEC_LOW + NXPAGE * PAGE, "an image of EXEC_MAX trytes runs into the block windows"
 
 # A program's arguments (spawnw). The parent gives a block of strings,
 # each ended by a 0 (the last may end at the block's end instead): the

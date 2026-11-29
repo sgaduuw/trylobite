@@ -7,8 +7,8 @@ use crate::word::{Word, addr, load_at};
 
 /// Where address `a` of process `p` is in the kernel, through the direct
 /// map, and how many trytes its page has from there; None when the
-/// process has nothing there: its own page, a page of its image above
-/// that, a block window or a page of heap it has.
+/// process has nothing there: no page of its own (image, block window,
+/// heap) at that leaf entry.
 pub fn uva(p: Proc, a: Word) -> Option<(*mut u8, Word)> {
     let at = user_at(p, a);
     (!at.is_null()).then(|| (at, page_left(a)))
@@ -16,52 +16,37 @@ pub fn uva(p: Proc, a: Word) -> Option<(*mut u8, Word)> {
 
 /// uva's address alone, or null, for process or thread `p`: an Option of two values comes back
 /// through memory, and copies between processes ask this for every page
-/// they touch.
+/// they touch. Its own page is the common case and needs no table; any
+/// other is whatever its leaf table maps there, if that is a page of RAM
+/// it owns (a device's registers, at a negative page, are not).
 pub fn user_at(p: Proc, a: Word) -> *mut u8 {
     let p = p.space(); // a thread's memory is its process's
     let none = core::ptr::null_mut();
-    let from = a - (V_USER - 9841); // trytes from its own page's first
-    if from < 0 || from > i32::MAX as Word {
+    let own = a - (V_USER - 9841); // trytes from its own page's first
+    if own >= 0 && own < PAGE {
+        // Its own page, where most of what the kernel reads is.
+        return page_at(p.get(PCB_USERPG)).wrapping_offset((own - 9841) as isize);
+    }
+    let from = a - USER_LOW; // trytes from its lowest page's first
+    if from < 0 || from >= USER_TOP - USER_LOW {
         return none;
     }
-    // In 32 bits from here: a 64-bit division is a helper call.
+    // In 32 bits from here (below 3^17): a 64-bit division is a helper call.
     let from = from as i32;
-    if from < PAGE as i32 {
-        // Its own page, where most of what the kernel reads is.
-        return page_at(p.get(PCB_USERPG)).wrapping_offset((from - 9841) as isize);
-    }
-    let k = from / PAGE as i32; // k: the k-th page above its own
+    let k = from / PAGE as i32; // the k-th page from its lowest
     let off = from - pages(k as Word);
-    let page = if k == 0 {
-        p.get(PCB_USERPG)
-    } else if k <= (NXPAGE + NWIN) as i32 {
-        // Image pages, then windows: PCB_WINS follows on from PCB_XPAGES.
-        let page = p.get(PCB_XPAGES + (3 * (k - 1)) as Word);
-        if page == 0 {
-            return none;
-        }
-        page
-    } else {
-        let h = k - HEAP_LEAF as i32; // which page of its heap
-        if h < 0 || h as Word >= p.get(PCB_HEAP) {
-            return none;
-        }
-        // Its leaf entry says which page.
-        let leaf = page_at(p.get(PCB_LEAFPG)).wrapping_offset((3 * HEAP_LEAF) as isize);
-        ((load_at(leaf, (3 * h) as Word) - USER_FLAGS) as i32 / PAGE as i32) as Word
-    };
+    let entry = load_at(page_at(p.get(PCB_LEAFPG)), 3 * (k - LEAF_HALF as i32) as Word);
+    let page = ((entry - USER_FLAGS) as i32 / PAGE as i32) as Word;
+    if page <= 0 || entry != pages(page) as Word + USER_FLAGS {
+        return none; // nothing there, or not RAM of its own
+    }
     page_at(page).wrapping_offset((off - 9841) as isize)
 }
 
 /// How many trytes the page of user address `a` has from `a` on, for an
 /// address user_at found.
 pub fn page_left(a: Word) -> Word {
-    let from = (a - (V_USER - 9841)) as i32;
-    let off = if from < PAGE as i32 {
-        from
-    } else {
-        from % PAGE as i32
-    };
+    let off = (a - USER_LOW) as i32 % PAGE as i32;
     (PAGE as i32 - off) as Word
 }
 

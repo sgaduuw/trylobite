@@ -162,10 +162,12 @@ pub fn post(sp: Proc, sig: Word) -> Word {
 
 /// Whether thread `t` waits in a system call a signal may cut short:
 /// any but a call a server holds (ST_REPLY), and not an ending, nor a
-/// stopped thread, which takes its signals once it goes on.
+/// stopped thread, which takes its signals once it goes on, nor a
+/// process whose image is still coming (ST_LOADING), which takes them
+/// once it starts.
 fn interruptible(t: Proc) -> bool {
     let s = t.state();
-    s < 0 && ![ST_REPLY, ST_ZOMBIE, ST_DYING, ST_STOPPED].iter().any(|&x| s == x as i32)
+    s < 0 && ![ST_REPLY, ST_ZOMBIE, ST_DYING, ST_STOPPED, ST_LOADING].iter().any(|&x| s == x as i32)
 }
 
 /// Stop process `sp` by signal `sig`: each thread parks on its way to

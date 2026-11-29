@@ -199,14 +199,15 @@ def program_file(data: bytes) -> list[int]:
     """A program file's trytes, from an assembled image: EXEC_MAGIC, the
     image's size, then the image, from V_USER - 1 to its last tryte, with
     any gap between its segments zero. It must be assembled to load where
-    it runs, and have at most EXEC_MAX trytes from V_USER - 1."""
-    low, high = L["V_USER"] - 1, L["V_USER"] - 1 + L["EXEC_MAX"]
+    it runs, from V_USER - 1 up to at most the top of the process's
+    address space (USER_TOP), however many blocks that takes."""
+    low, high = L["V_USER"] - 1, L["USER_TOP"]
     image: list[int] = []
     for start, trytes in read_dti(data):
         if not low <= start <= start + len(trytes) <= high:
             raise FsError(
-                f"a program loads and runs from V_USER ({L['V_USER']}) and has "
-                f"at most {L['EXEC_MAX']} trytes, but fills {start} to "
+                f"a program loads and runs from V_USER ({L['V_USER']}) up to "
+                f"USER_TOP ({L['USER_TOP']}), but fills {start} to "
                 f"{start + len(trytes) - 1}"
             )
         at = start - low

@@ -1,7 +1,8 @@
 """spawnw: start a program from a file. The caller reads the file's blocks
 into consecutive block windows, from the disk server, and the kernel
 copies the image after EXEC_MAGIC and its size into a fresh page at
-V_USER, and the pages above it as far as it reaches (include/layout.s).
+V_USER, and the pages above it as far as it reaches (include/layout.s);
+what the windows do not hold comes after, by loadw.
 tools/fs.py makes the program files, from images assembled to run at
 V_USER."""
 
@@ -215,18 +216,124 @@ def test_a_program_of_several_blocks_runs_from_as_many_windows():
     assert run(start_from(every["big"], window=6), disk=disk).code_of(0) == 123
 
 
-def test_every_block_must_be_in_the_windows():
+def loadw(child: str, window: int) -> str:
+    return f"""
+        li    a0, SYS_LOADW
+        mv    a1, {child}
+        li    a2, {window}
+        sys"""
+
+
+def spawnw_from_window_0(parent: str) -> str:
+    return f"""
+        li    a0, SYS_SPAWNW
+        li    a1, 0
+        mv    a2, {parent}
+        li    a3, 0
+        li    a4, 0
+        li    a5, KEEP_ID
+        sys"""
+
+
+def test_the_rest_of_an_image_comes_by_loadw():
+    # The first two blocks: the child waits for the rest, which spawnw
+    # says in a1; the third, read into window 0, completes it.
     disk, _, every = disk_blocks(8, big=program_file(BIG))
-    # Only the first two: the third window is not there.
-    assert run(start_from(every["big"][:2]), disk=disk).code_of(0) == E_NOPROG
-    # The last window cannot have a block after it.
-    assert run(start_from(every["big"], window=7), disk=disk).code_of(0) == E_NOPROG
+    first, second, third = every["big"]
+    body = f"""
+{read_into(0, first)}
+{read_into(1, second)}
+        li    t0, FOR_SELF
+{spawnw_from_window_0("t0")}
+        mv    s1, a0
+        mv    s2, a1                   # what is still to come
+{read_into(0, third)}
+{loadw("s1", 0)}
+        mv    s3, a0                   # 0: it has it all
+{loadw("s1", 0)}
+        mv    s4, a0                   # E_NOPROC: loading no longer
+        {wait_for("s1")}
+        li    t0, PAGE
+        sub   s2, s2, t0               # 0: a block's worth was still to come
+        add   a1, a1, s2
+        add   a1, a1, s3
+        li    t0, 1000
+        mul   s4, s4, t0
+        add   a1, a1, s4
+        {exit_with("a1")}
+"""
+    assert run(body, disk=disk).code_of(0) == 123 + 1000 * fs.L["E_NOPROC"]
 
 
-def test_an_image_larger_than_the_windows_hold_is_refused():
-    head = fs.split_word(fs.L["EXEC_MAGIC"]) + fs.split_word(fs.L["EXEC_MAX"] + 1)
+def test_only_the_loader_may_load_and_only_from_a_window():
+    disk, _, every = disk_blocks(8, big=program_file(BIG))
+    body = f"""
+{read_into(0, every["big"][0])}
+        li    t0, FOR_SELF
+{spawnw_from_window_0("t0")}
+        mv    s1, a0
+{loadw("s1", 5)}
+        mv    s2, a0                   # E_INVAL: no window 5
+        li    s3, 0
+{loadw("s3", 0)}
+        mv    s3, a0                   # E_NOPROC: process 0 is not loading
+        li    a0, SYS_KILL             # a loading process can be killed
+        mv    a1, s1
+        li    a2, FOR_SELF
+        li    a3, SIGKILL
+        sys
+        {wait_for("s1")}
+        li    t0, 100
+        mul   s2, s2, t0
+        add   a1, a1, s2               # the signal
+        li    t0, 10000
+        mul   s3, s3, t0
+        add   a1, a1, s3
+        {exit_with("a1")}
+"""
+    expect = fs.L["SIGKILL"] + 100 * fs.L["E_INVAL"] + 10000 * fs.L["E_NOPROC"]
+    assert run(body, disk=disk).code_of(0) == expect
+
+
+def test_a_program_still_loading_ends_with_its_loader():
+    # Program 1 starts BIG from its first block alone, for init, whose
+    # call it holds, and ends: BIG can never have the rest, so it ends
+    # too, killed, and init hears so.
+    disk, _, every = disk_blocks(8, big=program_file(BIG))
+    init = f"""
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        li    a0, SYS_CALL
+        mv    a1, s1
+        li    a2, 0
+        sys
+        mv    s2, a0                   # BIG's process number
+        {wait_for("s2")}
+        {exit_with("a0")}
+"""
+    loader = f"""
+{read_into(0, every["big"][0])}
+        li    a0, SYS_RECEIVE
+        sys
+        mv    s1, a0                   # the caller
+{spawnw_from_window_0("s1")}
+        mv    a2, a0
+        li    a0, SYS_REPLY
+        mv    a1, s1
+        sys
+        {exit_with("zero")}
+"""
+    result = run(init, prog1=loader, disk=disk)
+    assert result.code_of(0) == fs.L["WAIT_KILLED"]
+
+
+def test_an_image_larger_than_an_address_space_is_refused():
+    most = fs.L["EXEC_LOW"] + fs.L["LEAF_HALF"] * fs.PAGE
+    head = fs.split_word(fs.L["EXEC_MAGIC"]) + fs.split_word(most + 1)
     disk, first = disk_with(huge=head + [0] * 30)
-    assert run(start_from(first["huge"]), disk=disk).code_of(0) == E_NOPROG
+    assert run(start_from(first["huge"]), disk=disk).code_of(0) == fs.L["E_2BIG"]
     head = fs.split_word(fs.L["EXEC_MAGIC"]) + fs.split_word(-1)
     disk, first = disk_with(neg=head + [0] * 30)
     assert run(start_from(first["neg"]), disk=disk).code_of(0) == E_NOPROG
@@ -307,10 +414,11 @@ def test_a_program_file_is_the_magic_word_the_size_and_the_image(tmp_path):
         made.read("bin/greet")
 
 
-def test_a_program_must_run_from_v_user_and_fit_the_windows():
-    most = fs.L["EXEC_MAX"]
+def test_a_program_must_run_from_v_user_and_fit_its_address_space():
     with pytest.raises(FsError, match="V_USER"):
         program_file(program(".org V_USER - 9840\n        .word 1"))
-    with pytest.raises(FsError, match="V_USER"):
-        program_file(program(f".zero {most + 1}"))
-    assert len(program_file(program(f".zero {most}"))) == fs.L["NWIN"] * fs.PAGE
+    with pytest.raises(FsError, match="USER_TOP"):
+        program_file(program(".org USER_TOP + 1\n        .word 1"))
+    # Past nine windows' worth, as many blocks as it takes.
+    file = program_file(program(f".zero {10 * fs.PAGE}"))
+    assert len(file) == 10 * fs.PAGE + fs.L["EXEC_HEAD"]  # eleven blocks
