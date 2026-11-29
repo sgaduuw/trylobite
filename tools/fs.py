@@ -44,6 +44,7 @@ import argparse
 import ast
 import base64
 import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -737,6 +738,61 @@ def assemble(source: Path) -> bytes:
         return out.read_bytes()
 
 
+# Built programs, kept between runs: $TRYLOBITE_CACHE, or ~/.cache/trylobite.
+CACHE = Path(os.environ.get("TRYLOBITE_CACHE") or Path.home() / ".cache" / "trylobite")
+
+# What a program of bin/ is built from besides its own source (and its
+# directory of parts, as bin/sh/): change any of these and every program
+# is built again.
+_BUILD_INPUTS = ("lib", "include", "tools/fs.py", "tools/toolchain.py")
+_BUILD_FILES = ("rust-toolchain.toml", "detrytus.rev")
+
+
+@functools.cache
+def _detrytus_digest() -> bytes:
+    """A digest of the detrytus binary itself, which a fresh install of
+    the same commit leaves the same."""
+    binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
+    return hashlib.sha256(Path(binary).read_bytes()).digest() if binary else b""
+
+
+def build_key(source: Path) -> str:
+    """A digest of everything source's program is built from, and of the
+    detrytus that builds it."""
+    source = source.resolve()
+    digest = hashlib.sha256()
+    parts = source.parent / source.stem
+    files = [source, *(sorted(parts.rglob("*")) if parts.is_dir() else [])]
+    for name in _BUILD_INPUTS:
+        path = ROOT / name
+        files += sorted(path.rglob("*")) if path.is_dir() else [path]
+    files += [ROOT / name for name in _BUILD_FILES]
+    for file in files:
+        if file.is_file() and "target" not in file.relative_to(ROOT).parts:
+            digest.update(str(file.relative_to(ROOT)).encode() + b"\0")
+            digest.update(file.read_bytes())
+    digest.update(_detrytus_digest())
+    return digest.hexdigest()[:24]
+
+
+def built(source: Path) -> list[int]:
+    """The program file of a program's source, from the cache when nothing
+    it is built from has changed since, else built and kept there. Only
+    for a source under the repository, whose inputs the key covers: bin/,
+    sbin/, and the tests' own programs."""
+    kept = CACHE / "programs" / f"{source.stem}-{build_key(source)}.json"
+    try:
+        return json.loads(kept.read_text())
+    except (OSError, ValueError):
+        pass
+    trytes = program_file(assemble(source))
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    partial = kept.with_suffix(f".{os.getpid()}.tmp")
+    partial.write_text(json.dumps(trytes))
+    partial.replace(kept)  # whole or not at all, for other workers
+    return trytes
+
+
 def _ab64(data: bytes) -> str:
     return base64.b64encode(data).decode().rstrip("=").replace("+", ".")
 
@@ -765,8 +821,14 @@ def put(fs: Filesystem, file: Path, path: str | None = None) -> str:
     programs: sbin/ in the repository); text keeps its file's name and goes
     in /. A path puts it there instead, or in that directory if one is
     there. Returns where it went."""
-    data = assemble(file) if file.suffix in (".s", ".tc", ".rs") else file.read_bytes()
-    program = data[:4] == DTI_MAGIC
+    source = file.suffix in (".s", ".tc", ".rs")
+    trytes: list[int] | None = None
+    if source and file.resolve().parent in (ROOT / "bin", ROOT / "sbin"):
+        trytes = built(file)  # the repository's own: kept, as the tests keep them
+        data = b""
+    else:
+        data = assemble(file) if source else file.read_bytes()
+    program = trytes is not None or data[:4] == DTI_MAGIC
     name = file.stem if program else file.name
     if path is None:
         home = "sbin" if file.resolve().parent.name == "sbin" else "bin"
@@ -776,7 +838,7 @@ def put(fs: Filesystem, file: Path, path: str | None = None) -> str:
     elif fs.is_dir(path):
         path = f"{path.rstrip('/')}/{name}"
     if program:
-        fs.write_trytes(path, program_file(data))
+        fs.write_trytes(path, program_file(data) if trytes is None else trytes)
     else:
         fs.write(path, data.decode())
     return path

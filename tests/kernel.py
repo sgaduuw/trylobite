@@ -6,8 +6,6 @@ memory after a run is read with `detrytus debug` and its `xp` command.
 DETRYTUS names the binary; without it, `detrytus` on the PATH is used.
 """
 
-import functools
-import hashlib
 import itertools
 import json
 import os
@@ -19,6 +17,8 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
+
+from tools.fs import built
 
 ROOT = Path(__file__).parent.parent
 
@@ -450,59 +450,6 @@ _BIN: dict[str, list[int]] = {}
 
 
 _SH: list[list[int]] = []
-
-# Built programs, kept between runs: $TRYLOBITE_CACHE, or ~/.cache/trylobite.
-CACHE = Path(os.environ.get("TRYLOBITE_CACHE") or Path.home() / ".cache" / "trylobite")
-
-# What a program of bin/ is built from besides its own source (and its
-# directory of parts, as bin/sh/): change any of these and every program
-# is built again.
-_BUILD_INPUTS = ("lib", "include", "tools/fs.py", "tools/toolchain.py")
-_BUILD_FILES = ("rust-toolchain.toml", "detrytus.rev")
-
-
-def _build_key(source: Path) -> str:
-    """A digest of everything source's program is built from, and of the
-    detrytus that builds it."""
-    digest = hashlib.sha256()
-    parts = source.parent / source.stem
-    files = [source, *(sorted(parts.rglob("*")) if parts.is_dir() else [])]
-    for name in _BUILD_INPUTS:
-        path = ROOT / name
-        files += sorted(path.rglob("*")) if path.is_dir() else [path]
-    files += [ROOT / name for name in _BUILD_FILES]
-    for file in files:
-        if file.is_file() and "target" not in file.relative_to(ROOT).parts:
-            digest.update(str(file.relative_to(ROOT)).encode() + b"\0")
-            digest.update(file.read_bytes())
-    digest.update(_detrytus_digest())
-    return digest.hexdigest()[:24]
-
-
-@functools.cache
-def _detrytus_digest() -> bytes:
-    """A digest of the detrytus binary itself, which a fresh install of
-    the same commit leaves the same."""
-    binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
-    return hashlib.sha256(Path(binary).read_bytes()).digest() if binary else b""
-
-
-def built(source: Path) -> list[int]:
-    """The program file of a program's source, from the cache when nothing
-    it is built from has changed since, else built and kept there."""
-    from tools.fs import assemble, program_file
-
-    kept = CACHE / "programs" / f"{source.stem}-{_build_key(source)}.json"
-    try:
-        return json.loads(kept.read_text())
-    except (OSError, ValueError):
-        pass
-    trytes = program_file(assemble(source))
-    kept.parent.mkdir(parents=True, exist_ok=True)
-    partial = kept.with_suffix(f".{os.getpid()}.tmp")
-    partial.write_text(json.dumps(trytes))
-    partial.replace(kept)  # whole or not at all, for other workers
-    return trytes
 
 
 def bin_sources() -> list[Path]:
