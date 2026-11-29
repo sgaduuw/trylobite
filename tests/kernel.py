@@ -40,6 +40,7 @@ def _table_pages() -> int:
 TABLE_PAGES = _table_pages()
 RAM_PAGES = 60 + TABLE_PAGES  # RAM of a machine build() makes, unless a test says
 SHELL_RAM_PAGES = 243  # ... and of one an assembled file (shell.s) runs on
+TEST_PASSWORD_ROUNDS = 10  # the guest checks a hash at its own rounds, in the emulator
 # Harts the machine has when a test does not say: the suite runs once
 # with each of these (tests/conftest.py sets it).
 HARTS = 1
@@ -594,6 +595,7 @@ def bin_disk(
     passwd: str = "",
     group: str = "",
     passwords: dict[str, str] | None = None,
+    password_rounds: int = TEST_PASSWORD_ROUNDS,
     **texts: str,
 ) -> tuple[Path, int]:
     """A new disk holding a filesystem with every program of bin/ in /bin
@@ -604,7 +606,7 @@ def bin_disk(
     every server. users puts the repository's etc/passwd, etc/group and
     etc/shadow (mode 600) in /etc too, with the lines of passwd and group
     added to the first two and a hash of each user's password of
-    passwords set in the third."""
+    passwords set in the third, at password_rounds."""
     from tools.fs import Filesystem
 
     made = Filesystem(_system_image(blocks))
@@ -622,7 +624,10 @@ def bin_disk(
 
         made.write("etc/passwd", (ROOT / "etc" / "passwd").read_text() + passwd)
         made.write("etc/group", (ROOT / "etc" / "group").read_text() + group)
-        hashes = {n: password_hash(p) for n, p in (passwords or {}).items()}
+        hashes = {
+            n: password_hash(p, rounds=password_rounds)
+            for n, p in (passwords or {}).items()
+        }
         lines = []
         for line in (ROOT / "etc" / "shadow").read_text().splitlines():
             name = line.split(":")[0]

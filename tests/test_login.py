@@ -146,6 +146,23 @@ def test_root_becomes_anyone_with_su(shell):
     ), out
 
 
+def test_the_machine_checks_a_hash_of_many_rounds(shell):
+    # The disks of the tests above keep rounds few; here the machine checks
+    # a hash of a thousand.
+    out = console(
+        shell,
+        "ada\nwrong\nada\nsecret\nid\nexit\n",
+        passwords={"ada": "secret"},
+        password_rounds=1000,
+    )
+    assert out == (
+        "login: ada\nPassword: \nLogin incorrect\n"
+        "login: ada\nPassword: \n"
+        "$ id\nuid=1000(ada) gid=100(users) groups=100(users),50(staff)\n"
+        "$ exit\nlogin: \n"
+    ), out
+
+
 def test_the_host_and_the_machine_agree_on_hashes():
     # Python's hashlib and the pbkdf2 crate: the same key for the same
     # salt; the machine's side is checked by every login above.
