@@ -83,6 +83,7 @@
         .equ  V_HART,    -6 * PAGE        # ... and this hart's own
         .equ  V_POWER,   -5 * PAGE        # power-off register
         .equ  V_CONSOLE, -4 * PAGE        # console output register
+        .equ  HALT_NOINIT, 98             # power-off code: init could not start
         .equ  V_FPU,    -15 * PAGE        # binary floating point coprocessor
                                           # (detrytus platform.md, page -15): every
                                           # process may use it, at its physical

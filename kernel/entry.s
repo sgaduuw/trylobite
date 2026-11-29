@@ -51,6 +51,6 @@ timer_on:
 
 1:      la    a0, msg_noinit
         call  kputs
-        li    a0, 98
+        li    a0, HALT_NOINIT
         j     halt
         .nocompress

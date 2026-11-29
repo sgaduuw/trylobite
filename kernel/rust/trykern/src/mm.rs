@@ -51,6 +51,9 @@ pub extern "C" fn rk_page_init() {
     let (last, above) = image(read::nprog() as i32 - 1);
     let tables = last + 1 + above as Word;
     let p_free = tables + table_pages();
+    if p_free - 1 > ram {
+        too_small(ram, p_free - 1);
+    }
     write::fresh_page(p_free);
     write::free_count((ram - p_free + 1).max(0)); // pages p_free to ram_pages
     // The process table, then each slot's epoch, then each hart's seen
@@ -70,6 +73,24 @@ pub extern "C" fn rk_page_init() {
         store((&raw const kdata::sleep_at).cast_mut(), sleep);
         store((&raw const kdata::run_at).cast_mut(), sleep + 3 * NPROC);
     }
+}
+
+/// Stop: `ram` pages cannot hold the images and the tables, which run
+/// to page `need`. Nothing else could start, so say why and power off
+/// with init's code for not starting (kernel/entry.s).
+fn too_small(ram: Word, need: Word) -> ! {
+    unsafe extern "C" {
+        static msg_toosmall: u8;
+        static msg_needs: u8;
+        /// kernel/sched.s: power off with code a0.
+        fn halt(code: i32) -> !;
+    }
+    crate::console::puts(unsafe { &raw const msg_toosmall });
+    crate::console::putn(ram as i32);
+    crate::console::puts(unsafe { &raw const msg_needs });
+    crate::console::putn(need as i32);
+    crate::console::putc(b'\n' as i32);
+    unsafe { halt(HALT_NOINIT as i32) }
 }
 
 /// The pages the process table, the slots' epochs, the harts' seen

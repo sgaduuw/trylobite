@@ -29,7 +29,7 @@ make kernel      # kernel/trykern.s and user/fsd-rust.s, the Rust of the kernel 
 uv run pytest    # builds both itself first
 uv run ruff check tests tools
 uv run ruff format --check tests tools
-detrytus run demo.s --ram-pages 40
+detrytus run demo.s --ram-pages 81
 make BLOCKS=243  # disk.img: the kernel in its boot blocks, bin/ in /bin, sbin/ in /sbin (Makefile)
 printf 'hello\nls bin\necho a b | upper\nexit\n' | detrytus run --input - --disk disk.img
 make run         # the shell on detrytus' default 59,049 pages with that disk and the network

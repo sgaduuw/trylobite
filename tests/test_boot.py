@@ -45,6 +45,20 @@ def test_the_kernel_says_what_it_found_before_it_starts_init(harts):
     ]
 
 
+def test_too_little_memory_for_the_tables_is_said_and_powers_off():
+    # The process table and its company come after the images; a
+    # machine without room for them stops at once, saying how many it
+    # needs, rather than running off the end of its RAM.
+    symbols = run(DONE).image.symbols
+    need = symbols["P_PROG0"] + symbols["NPROG"] + TABLE_PAGES - 1
+    result = run(DONE, ram_pages=need - 1)
+    assert result.exit_code == symbols["HALT_NOINIT"], result.console
+    assert result.console == (
+        f"trylobite: too little memory: {need - 1} pages of RAM, "
+        f"the kernel needs {need}\n"
+    )
+
+
 def test_no_disk_is_said():
     lines = report(run(DONE).console)
     assert "trylobite: disk0: block device, no disk, at page -14" in lines

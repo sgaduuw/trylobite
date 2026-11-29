@@ -44,9 +44,9 @@ jobs:
           path: test-failures/
           if-no-files-found: ignore
       - name: Boot the demo
-        run: detrytus run demo.s --ram-pages 40
+        run: detrytus run demo.s --ram-pages 81
       - name: Boot the demo on three harts
-        run: detrytus run demo.s --ram-pages 40 --harts 3
+        run: detrytus run demo.s --ram-pages 81 --harts 3
       - name: Use files from the shell
         run: |
           printf 'hello, disk\n' > notes
