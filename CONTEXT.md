@@ -3195,3 +3195,23 @@ files.
   tests/kernel.py; `Run.procs()` finds the table), `run` allows 20
   million steps, and tests that filled the old tables (every slot,
   descriptor, handle or file) now fill the new ones.
+### 2026-11-29 · Tests that keep every worker busy
+
+CI took 25 minutes for a suite whose work, spread evenly, takes six.
+`--dist load` gave one worker all twelve `test_ssh.py` tests in one
+chunk, and the other three idled for most of its 575 seconds.
+
+- **`--dist worksteal`**, in `pyproject.toml`'s `addopts`: a worker that
+  runs dry takes tests from the tail of another's queue. It only acts
+  with `-n`, so a plain `pytest` is unchanged.
+- **The slow modules start first** (`SLOW_FIRST` in `tests/conftest.py`,
+  `test_ssh`, `test_login`, `test_telnet`, `test_crypto`): stealing evens
+  out the end of a run, but a long test that starts last still ends
+  last. A short list kept by hand, rather than a marker on each test or
+  recorded timings, because a marker would have to be added to every
+  new slow test and timings need a cache CI does not keep; the cost of
+  a stale list is only the old order, and `tests/test_ordering.py`
+  fails if a name is not a module any more. Refresh it from
+  `--durations`.
+- Nothing is skipped or loosened: the same tests run, in another order,
+  and they were already independent of order under xdist.

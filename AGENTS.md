@@ -362,7 +362,10 @@ about six minutes on four cores, against 25 one at a time. The first
 process builds the kernel, the file server and every program of `bin/`
 before its workers start, and `tests/kernel.py` keeps built programs in
 `~/.cache/trylobite` (or `$TRYLOBITE_CACHE`) under a digest of what they
-are built from, so a later run builds only what changed. While fixing,
+are built from, so a later run builds only what changed. Workers take
+tests with `--dist worksteal` (set in `pyproject.toml`), and
+`tests/conftest.py` starts the slowest modules first (`SLOW_FIRST`).
+While fixing,
 run the files you touched. When you change the kernel, add a test that fails without your
 change, and see it fail: break the code it guards, run it, restore.
 

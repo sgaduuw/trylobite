@@ -20,6 +20,13 @@ from tools import kernel as kernel_rust
 from tools import server as server_rust
 from tools.fs import FsError
 
+# The modules that take longest, slowest first (a run's --durations shows
+# them): they start first, so that no worker is left with one of them
+# when the rest are done (pytest_collection_modifyitems). A short list
+# kept by hand, and tests/test_ordering.py fails if a name stops being a
+# module; a module missing from it only runs in its usual place.
+SLOW_FIRST = ("test_ssh", "test_login", "test_telnet", "test_crypto")
+
 FAILURES = Path(os.environ.get("TRYLOBITE_FAILURES") or kernel.ROOT / "test-failures")
 
 
@@ -48,6 +55,18 @@ def pytest_configure(config):
         fs.tryfs_binary()
         for source in kernel.bin_sources():
             kernel.built(source)
+
+
+def slow_first(items: list) -> None:
+    """Move the tests of SLOW_FIRST's modules to the front, in its order,
+    keeping every other order (the sort is stable). Nothing is dropped or
+    added: only when a worker meets each test changes."""
+    rank = {name: n for n, name in enumerate(SLOW_FIRST)}
+    items.sort(key=lambda item: rank.get(item.path.stem, len(rank)))
+
+
+def pytest_collection_modifyitems(items):
+    slow_first(items)
 
 
 @pytest.fixture(autouse=True, params=[1, 3], ids=["1hart", "3harts"])
