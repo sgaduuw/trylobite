@@ -359,8 +359,9 @@ and `input` for the machine) and read the kernel's console output.
 Shell tests build `shell.s` itself, on a disk of `bin/` programs from `bin_disk`.
 Run the whole suite in parallel, `uv run pytest -n auto` (pytest-xdist):
 about six minutes on four cores, against 25 one at a time. The first
-process builds the kernel, the file server and every program of `bin/`
-before its workers start, and `tests/kernel.py` keeps built programs in
+process builds the kernel, the file server and every program of `bin/`,
+`sbin/` and `tests/` (on as many processes as workers) before its workers
+start, and `tests/kernel.py` keeps built programs in
 `~/.cache/trylobite` (or `$TRYLOBITE_CACHE`) under a digest of what they
 are built from, so a later run builds only what changed (`tools/fs.py`'s
 `built`, which `tools/fs.py put` and `make` use for the programs of

@@ -34,10 +34,11 @@ def pytest_configure(config):
     """Build kernel/trykern.s, which include/kernel.s includes
     (tools/kernel.py), and user/fsd-rust.s, which user/fsd.s does
     (tools/server.py), once, before any test. In a parallel run
-    (pytest -n, pytest-xdist) the first process builds them, and the
-    programs of bin/ (tests/kernel.py keeps them built), before its
-    workers start; each worker builds any other Rust in a directory of
-    its own."""
+    (pytest -n, pytest-xdist) the first process builds them, and every
+    program the tests use (those of bin/, sbin/ and tests/, which
+    tests/kernel.py keeps built; `prebuild` makes them in parallel),
+    before its workers start; a worker builds other Rust in a directory
+    of its own."""
     worker = os.environ.get("PYTEST_XDIST_WORKER")
     if worker:
         os.environ["TRYLOBITE_RUST_DIR"] = str(
@@ -53,8 +54,13 @@ def pytest_configure(config):
         )
     if config.getoption("numprocesses", None):
         fs.tryfs_binary()
-        for source in kernel.bin_sources():
-            kernel.built(source)
+        try:
+            kernel.prebuild(
+                [*kernel.bin_sources(), *kernel.own_sources()],
+                config.getoption("numprocesses"),
+            )
+        except FsError as e:
+            pytest.exit(f"cannot build the programs: {e}", returncode=1)
 
 
 def slow_first(items: list) -> None:

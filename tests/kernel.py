@@ -8,6 +8,7 @@ DETRYTUS names the binary; without it, `detrytus` on the PATH is used.
 
 import itertools
 import json
+import multiprocessing
 import os
 import re
 import shutil
@@ -15,9 +16,11 @@ import struct
 import subprocess
 import tempfile
 import time
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+from tools import fs
 from tools.fs import built
 
 ROOT = Path(__file__).parent.parent
@@ -461,6 +464,50 @@ def bin_sources() -> list[Path]:
         d = ROOT / name
         found += sorted([*d.glob("*.s"), *d.glob("*.tc"), *d.glob("*.rs")])
     return found
+
+
+def own_sources() -> list[Path]:
+    """The programs the tests build themselves, beside them: assembly,
+    Trice and Rust sources directly in tests/ (bin_disk's `programs`)."""
+    d = ROOT / "tests"
+    return sorted([*d.glob("*.s"), *d.glob("*.tc"), *d.glob("*.rs")])
+
+
+def heaviest_first(sources: list[Path]) -> list[Path]:
+    """Sources in the order to build them on a pool: those that use the
+    crypto libraries, which take the longest, first."""
+    return sorted(
+        sources, key=lambda s: not fs.CRYPTO.intersection(fs.libraries_used(s))
+    )
+
+
+def _claim_slot(slots, cache: str) -> None:
+    """Start of a pool process: take a number, and build in a directory of
+    its own (rust_ir: builds that share one clean each other's IR away),
+    kept between runs like a worker's, into the cache the run uses."""
+    fs.CACHE = Path(cache)
+    work = (
+        Path(tempfile.gettempdir()) / f"trylobite-rust-{os.getuid()}-build{slots.get()}"
+    )
+    os.environ["TRYLOBITE_RUST_DIR"] = str(work)
+
+
+def prebuild(sources: list[Path], jobs: int) -> None:
+    """Build each source into the program cache (built), on `jobs`
+    processes, so that nothing builds one while a test is being timed, or
+    two workers race to. A program that does not build raises its error."""
+    sources = heaviest_first(sources)
+    if jobs <= 1:
+        for source in sources:
+            built(source)
+        return
+    slots = multiprocessing.Queue()
+    for slot in range(jobs):
+        slots.put(slot)
+    with ProcessPoolExecutor(
+        jobs, initializer=_claim_slot, initargs=(slots, str(fs.CACHE))
+    ) as pool:
+        list(pool.map(built, sources))
 
 
 def disk_path(source: Path) -> str:
