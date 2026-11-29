@@ -25,7 +25,3 @@ ban-relative-imports = "all"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# With -n, a worker that runs out of tests takes some from the tail of
-# another's queue, rather than each getting a fixed chunk (--dist load),
-# so one module's tests do not all end up behind one worker.
-addopts = "--dist worksteal"

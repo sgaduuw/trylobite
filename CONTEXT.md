@@ -3201,9 +3201,10 @@ CI took 25 minutes for a suite whose work, spread evenly, takes six.
 `--dist load` gave one worker all twelve `test_ssh.py` tests in one
 chunk, and the other three idled for most of its 575 seconds.
 
-- **`--dist worksteal`**, in `pyproject.toml`'s `addopts`: a worker that
-  runs dry takes tests from the tail of another's queue. It only acts
-  with `-n`, so a plain `pytest` is unchanged.
+- **`--dist worksteal`**, passed by CI (`pytest -n auto --dist worksteal`;
+  not in `addopts`, which would make `pytest -p no:xdist` fail on an
+  unknown option): a worker that runs dry takes tests from the tail of
+  another's queue.
 - **The slow modules start first** (`SLOW_FIRST` in `tests/conftest.py`,
   `test_ssh`, `test_login`, `test_telnet`, `test_crypto`): stealing evens
   out the end of a run, but a long test that starts last still ends
@@ -3226,10 +3227,13 @@ chunk, and the other three idled for most of its 575 seconds.
   key, and there are no `restore-keys`, which would restore another
   pin's binary: moving the pin always rebuilds.
 - **The binary the tests use is the one cached**: the directory is put
-  first on `PATH`, and "Check detrytus" fails the job unless the `rev`
-  file the install wrote there (a hit restores it with the binary) is
-  `detrytus.rev` and `command -v detrytus` is that directory's. The
-  program cache's keys already hash the binary (`tests/kernel.py`).
+  first on `PATH`, and "Check detrytus" fails the job unless cargo's own
+  record of the install (`~/.detrytus/.crates.toml`, which a hit restores
+  with the binary, `?rev=<sha>#<sha>`) names `detrytus.rev`, and
+  `command -v detrytus` is that directory's. The record is cargo's, not
+  something the workflow writes from `detrytus.rev`, so a wrong
+  restore does fail it. The program cache's keys already hash the binary
+  (`tools/fs.py`).
 - Not testable from here: the first run after this change builds and
   saves, the next on the same pin shows "Cache hit" and a skipped
   "Install detrytus".
@@ -3251,7 +3255,12 @@ after the tests had built and kept the same ones (`~/.cache/trylobite`).
   `tools/fs.py put` may include others, and is built each time, as
   before. A stale program is therefore never used: a changed source,
   library, pin or detrytus is another key (`tests/test_program_cache.py`
-  changes each and checks the program is built again).
+  changes each and checks the program is built again). The key is taken
+  again after the build, and a program whose inputs changed meanwhile is
+  returned but not kept: an edit that landed mid-build would otherwise
+  be cached under the old source's key.
+- **CI's "Programs built before" key** also hashes `tests/*.rs`, `*.s` and
+  `*.tc`, which the tests build into the same cache now.
 
 ### 2026-11-29 · Every program is built before the workers start, in parallel
 
