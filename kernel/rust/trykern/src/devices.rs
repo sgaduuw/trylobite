@@ -108,6 +108,8 @@ pub extern "C" fn rk_device_irqs() {
             break;
         }
         store_at(irq(src), IRQ_ENABLE, 0);
+        // When it came is a little randomness.
+        crate::random::event(src);
         write::irq_armed(read::irq_armed() - 1);
         let d = load(slot(src));
         if d != 0 {
