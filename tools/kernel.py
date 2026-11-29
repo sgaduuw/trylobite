@@ -20,7 +20,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 try:
@@ -47,13 +46,17 @@ def run(command: list[str], **kwargs) -> None:
         raise BuildError(done.stderr.strip() or done.stdout.strip())
 
 
+def work_dir() -> Path:
+    """This checkout's directory for the crate's cargo target."""
+    return toolchain.work_dir("kernel", root=ROOT)
+
+
 def rust_ir() -> list[Path]:
     """The LLVM IR of the crate and of core, the crate's first."""
     cargo = shutil.which("cargo")
     if cargo is None:
         raise BuildError("no cargo to build the kernel's Rust with")
-    work = Path(tempfile.gettempdir()) / f"trylobite-kernel-{os.getuid()}"
-    env, target = toolchain.cargo_env(CRATE, work)
+    env, target = toolchain.cargo_env(CRATE, work_dir())
     args = ["--release", "--target", RUST_TARGET]
     # Cleaned first, so its IR is written afresh: a build cargo thinks is
     # up to date writes none.
@@ -92,14 +95,15 @@ def build(out: Path = OUT) -> Path:
         raise BuildError(
             "no detrytus command: run tools/install-detrytus, or set DETRYTUS"
         )
-    ir = rust_ir()
-    names = roots(ir[0])
-    if not names:
-        raise BuildError("trykern defines no rk_* function")
-    command = [binary, "ll", "--signed-pointers", "--sections", SECTIONS]
-    for name in names:
-        command += ["--root", name]
-    run([*command, *map(str, ir), "-o", str(out)])
+    with toolchain.locked(work_dir()):
+        ir = rust_ir()
+        names = roots(ir[0])
+        if not names:
+            raise BuildError("trykern defines no rk_* function")
+        command = [binary, "ll", "--signed-pointers", "--sections", SECTIONS]
+        for name in names:
+            command += ["--root", name]
+        run([*command, *map(str, ir), "-o", str(out)])
     return out
 
 

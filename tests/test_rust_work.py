@@ -8,7 +8,9 @@ import time
 
 import pytest
 
-from tools import fs
+from tools import fs, toolchain
+from tools import kernel as kernel_rust
+from tools import server as server_rust
 
 
 def test_two_checkouts_build_in_different_directories(tmp_path, monkeypatch):
@@ -66,3 +68,33 @@ def test_a_build_holds_its_directory_against_another(tmp_path, monkeypatch):
         fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
     with (tmp_path / ".lock").open("w") as other:
         fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)  # free again
+
+
+def test_the_kernels_and_file_servers_builds_have_directories_for_each_checkout(
+    tmp_path, monkeypatch
+):
+    """The same naming as the programs': a build of a checkout never
+    shares a target directory with another checkout's, or with another
+    kind of build in the same one."""
+    monkeypatch.setattr(kernel_rust, "ROOT", tmp_path / "one")
+    monkeypatch.setattr(server_rust, "ROOT", tmp_path / "one")
+    monkeypatch.setattr(fs, "ROOT", tmp_path / "one")
+    one = (kernel_rust.work_dir(), server_rust.work_dir(), fs.rust_work_dir())
+    assert len(set(one)) == 3
+    monkeypatch.setattr(kernel_rust, "ROOT", tmp_path / "two")
+    monkeypatch.setattr(server_rust, "ROOT", tmp_path / "two")
+    monkeypatch.setattr(fs, "ROOT", tmp_path / "two")
+    two = (kernel_rust.work_dir(), server_rust.work_dir(), fs.rust_work_dir())
+    assert not set(one) & set(two)
+    assert kernel_rust.work_dir().name.startswith("trylobite-kernel-")
+    assert server_rust.work_dir().name.startswith("trylobite-fsd-")
+
+
+def test_a_kernel_build_holds_its_directory_against_another(tmp_path, monkeypatch):
+    monkeypatch.setattr(toolchain, "work_dir", lambda *_a, **_k: tmp_path)
+    with (
+        toolchain.locked(kernel_rust.work_dir()),
+        (tmp_path / ".lock").open("w") as other,
+        pytest.raises(BlockingIOError),
+    ):
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)

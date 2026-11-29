@@ -3341,6 +3341,11 @@ IR.
   so it still takes the newest IR of its name, but only one written since
   this build started. The same six programs build to the same bytes with
   the old and new lookup.
-- Not changed, same pattern: `tools/kernel.py` and `tools/server.py`
-  build in `trylobite-kernel-<uid>` and `trylobite-fsd-<uid>`, with the
-  source in the checkout; two checkouts alternate their builds there.
+- **The kernel's and file server's builds too**: `tools/kernel.py` and
+  `tools/server.py` built in `trylobite-kernel-<uid>` and
+  `trylobite-fsd-<uid>`, with the same problem. The naming and the lock
+  are one helper now, `toolchain.work_dir(kind, slot, root)` and
+  `toolchain.locked(dir)`, which `fs.rust_work_dir`, the kernel's and the
+  server's `work_dir` use; both builds hold the lock from `cargo clean`
+  to the end of `detrytus ll`. `trykern.s` and `fsd-rust.s` built in the
+  new directories are byte-identical to the old ones.

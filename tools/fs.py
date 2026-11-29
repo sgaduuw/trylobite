@@ -44,7 +44,6 @@ import argparse
 import ast
 import base64
 import contextlib
-import fcntl
 import functools
 import hashlib
 import json
@@ -620,14 +619,8 @@ def crate_hashes(messages: str) -> dict[str, str]:
 
 
 def rust_work_dir(slot: str = "") -> Path:
-    """Where this checkout builds Rust programs: one directory per user
-    and per checkout (a digest of its path), and per slot (a test worker,
-    a prebuild process), so that two checkouts on one machine, such as
-    agents' worktrees, never share a target directory or a project whose
-    Cargo.toml names the other's sources."""
-    where = hashlib.sha256(str(ROOT).encode()).hexdigest()[:8]
-    name = f"trylobite-rust-{os.getuid()}-{where}" + (f"-{slot}" if slot else "")
-    return Path(tempfile.gettempdir()) / name
+    """Where this checkout builds Rust programs (toolchain.work_dir)."""
+    return toolchain.work_dir("rust", slot, ROOT)
 
 
 def rust_dir() -> Path:
@@ -637,16 +630,9 @@ def rust_dir() -> Path:
     return Path(given) if given else rust_work_dir()
 
 
-@contextlib.contextmanager
 def rust_lock():
-    """Hold the Rust work directory for one build, from cargo's clean to
-    the end of `detrytus ll` reading its IR: a second build in it (another
-    run in the same checkout) waits, rather than clean the IR away."""
-    work = rust_dir()
-    work.mkdir(parents=True, exist_ok=True)
-    with (work / ".lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
+    """toolchain.locked for the Rust work directory."""
+    return toolchain.locked(rust_dir())
 
 
 def find_ir(

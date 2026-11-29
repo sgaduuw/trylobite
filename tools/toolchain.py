@@ -16,10 +16,14 @@ of the machine building them is left in them.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import hashlib
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -34,6 +38,29 @@ RUSTFLAGS = [
     # SHA-512 unrolled is 84,000 trytes, half of what a program may hold.
     '--cfg=sha2_backend_soft="compact"',
 ]
+
+
+def work_dir(kind: str, slot: str = "", root: Path = ROOT) -> Path:
+    """Where a build of `kind` ("rust" for the programs, "kernel", "fsd")
+    keeps its cargo projects and target directory: one per user, per
+    checkout (a digest of its path) and per slot (a test worker, a prebuild
+    process). Their Cargo.toml and sources name one checkout's files, so
+    two checkouts on one machine, such as agents' worktrees, must never
+    share one."""
+    where = hashlib.sha256(str(root).encode()).hexdigest()[:8]
+    name = f"trylobite-{kind}-{os.getuid()}-{where}" + (f"-{slot}" if slot else "")
+    return Path(tempfile.gettempdir()) / name
+
+
+@contextlib.contextmanager
+def locked(work: Path):
+    """Hold a work directory for one build, from cargo's clean to the end
+    of `detrytus ll` reading its IR: a second build in it (another run of
+    the same checkout) waits, rather than clean the IR away."""
+    work.mkdir(parents=True, exist_ok=True)
+    with (work / ".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def pinned() -> str:

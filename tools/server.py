@@ -55,13 +55,17 @@ LABEL = re.compile(r"^([A-Za-z_$.][\w$.]*):", re.M)
 NAME = re.compile(r"[A-Za-z_$.][\w$.]*")
 
 
+def work_dir() -> Path:
+    """This checkout's directory for the crates' cargo target."""
+    return toolchain.work_dir("fsd", root=ROOT)
+
+
 def rust_ir() -> list[Path]:
     """The LLVM IR of the crate, of tryfs and of core."""
     cargo = shutil.which("cargo")
     if cargo is None:
         raise BuildError("no cargo to build the file server's Rust with")
-    work = Path(tempfile.gettempdir()) / f"trylobite-fsd-{os.getuid()}"
-    env, target = toolchain.cargo_env(CRATE, work)
+    env, target = toolchain.cargo_env(CRATE, work_dir())
     args = ["--release", "--target", RUST_TARGET]
     # Cleaned first, so their IR is written afresh: a build cargo thinks
     # is up to date writes none.
@@ -154,8 +158,8 @@ def build(out: Path = OUT) -> Path:
         raise BuildError(
             "no detrytus command: run tools/install-detrytus, or set DETRYTUS"
         )
-    ir = rust_ir()
-    with tempfile.TemporaryDirectory() as work:
+    with toolchain.locked(work_dir()), tempfile.TemporaryDirectory() as work:
+        ir = rust_ir()
         raw = Path(work) / "fsd.s"
         run([binary, "ll", "--root", ENTRY, *map(str, ir), "-o", str(raw)])
         text = raw.read_text()
