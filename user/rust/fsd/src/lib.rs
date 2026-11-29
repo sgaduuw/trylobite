@@ -129,7 +129,8 @@ struct Server {
 /// those zeros would take a page and so two of RAM. brk's pages are
 /// zeroed, so only what is not zero in a new server is set.
 fn server() -> &'static mut Server {
-    let at = (HEAP_START + 7) & !7; // as Rust aligns an i64
+    let start = sys::call(SYS_BRK, BRK_QUERY, 0, 0, 0, 0); // the heap's start
+    let at = (start + 7) & !7; // as Rust aligns an i64
     let end = at + core::mem::size_of::<Server>() as i64;
     if sys::call(SYS_BRK, end, 0, 0, 0, 0) < 0 {
         sys::exit(E_NOMEM);
@@ -565,9 +566,10 @@ impl Server {
 
     /// spawnf(path, args, n): start the program file path names as the
     /// caller's child, with the n trytes of arguments at args in the
-    /// caller's memory. Its blocks are read into windows 0 on, where
-    /// spawnw finds them. The child starts in the caller's current
-    /// directory.
+    /// caller's memory. A file of any length: its blocks go through the
+    /// windows NWIN at a time, the first lot to spawnw and each next to
+    /// loadw, until the child has its whole image and starts. The child
+    /// starts in the caller's current directory.
     #[inline(never)]
     fn spawn(&mut self) -> Result<i64> {
         let ino = self.resolve(0)?;
@@ -588,34 +590,51 @@ impl Server {
         let s = self.fs.store.load(first)?;
         let magic = self.fs.store.word(s, 0);
         let size = self.fs.store.word(s, 1); // EXEC_SIZE
-        if magic != EXEC_MAGIC || !(0..=EXEC_MAX).contains(&size) || size + EXEC_HEAD > node.size {
+        if magic != EXEC_MAGIC || size < 0 || size + EXEC_HEAD > node.size {
             return Err(E_NOEXEC);
         }
-        let n = (size + EXEC_HEAD + PAGE - 1) / PAGE;
-        let mut blocks = [NO_BLOCK; NWIN as usize];
-        for fb in 0..n {
-            let b = self.fs.bmap(ino, fb)?;
-            if b == NO_BLOCK {
-                return Err(E_NOEXEC); // a hole: not one the tools make
-            }
-            blocks[fb as usize] = b;
-        }
+        let end = size + EXEC_HEAD; // the file's trytes that matter
         // What the call changed (its access time) goes first: the windows
         // are about to hold the program, so none may be dirty.
         self.accessed(ino)?;
         self.fs.commit()?;
-        for fb in 0..n as usize {
-            self.fs.store.read_into(blocks[fb], fb)?;
+        let mut child = E_NOPROC;
+        let mut fb = 0; // the next block to hand over
+        loop {
+            // This lot's blocks first, then read: looking them up may use
+            // any window.
+            let n = ((end - fb * PAGE + PAGE - 1) / PAGE).min(NWIN);
+            let mut blocks = [NO_BLOCK; NWIN as usize];
+            for k in 0..n {
+                let b = self.fs.bmap(ino, fb + k)?;
+                if b == NO_BLOCK {
+                    return Err(E_NOEXEC); // a hole: not one the tools make
+                }
+                blocks[k as usize] = b;
+            }
+            for k in 0..n as usize {
+                self.fs.store.read_into(blocks[k], k)?;
+            }
+            let left = if fb == 0 {
+                child = sys::call(SYS_SPAWNW, 0, self.caller, self.a[1], self.a[2], run_as);
+                if child < 0 {
+                    return Err(child);
+                }
+                let here = self.cwd.get(self.whose as usize).copied().unwrap_or(NO_INO);
+                if let Some(c) = self.cwd.get_mut(child as usize) {
+                    *c = here;
+                }
+                sys::more(0) // a1: the trytes of its image still to come
+            } else {
+                sys::call(SYS_LOADW, child, 0, 0, 0, 0)
+            };
+            if left <= 0 {
+                // Started, or killed before it had all of it (its parent
+                // hears how it ended, as of any child).
+                return Ok(child);
+            }
+            fb = (end - left) / PAGE; // the kernel took whole windows
         }
-        let child = sys::call(SYS_SPAWNW, 0, self.caller, self.a[1], self.a[2], run_as);
-        if child < 0 {
-            return Err(child);
-        }
-        let here = self.cwd.get(self.whose as usize).copied().unwrap_or(NO_INO);
-        if let Some(c) = self.cwd.get_mut(child as usize) {
-            *c = here;
-        }
-        Ok(child)
     }
 
     /// unlink(path): remove a file's name, and the file once it has no

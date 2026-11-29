@@ -196,10 +196,11 @@ A file is trytes. Two kinds use this:
 
 - **Text**: one code point per tryte, 1 to 9,841.
 - **Programs**: `EXEC_MAGIC` as the first word, the image's size in
-  trytes as the second (`EXEC_SIZE`), then the program's image, at most
-  `EXEC_MAX` (177,141) trytes: as many blocks as the file server's nine
-  windows hold, less the two words. The magic word's first tryte is
-  negative, which no text file's is.
+  trytes as the second (`EXEC_SIZE`), then the program's image, in as
+  many blocks as it takes: up to the top of a process's address space
+  (`USER_TOP`, about 64.6 million trytes from `V_USER`), less what its
+  heap needs. The magic word's first tryte is negative, which no text
+  file's is.
 
 ## The file server's calls
 
@@ -431,16 +432,20 @@ original's permissions, so a copied program can still be run;
 Every process runs from `V_USER`, so a program is assembled to run
 there and needs no relocating: its image is what it holds from
 `V_USER − 1` (the low tryte of its first word, at `V_USER`) upward.
-`spawnw`, given the file's blocks in consecutive block windows, checks
-the magic word and that the windows hold the whole image, copies the
-image to `V_USER` in a fresh page, and on into as many pages above it
-as it needs (`NXPAGE` at most), clears the rest, and starts the new
-process at `V_USER` with `gp` at `USER_GP` and `sp` at `USER_SP`, as
-`spawn` starts a built-in program. `USER_SP` is `V_USER`: the stack
+`spawnw`, given the file's first blocks in consecutive block windows,
+checks the magic word, makes the process with every page its image
+takes (its own at `V_USER` and as many above it as it needs, zeroed),
+and copies in what the windows hold. A file longer than the windows
+leaves the process waiting (`ST_LOADING`, `loading` in `ps`): the
+file server reads the next blocks into the same windows and hands them
+over with `loadw`, as many rounds as the file takes, and the process
+starts at `V_USER`, once the last is in, with `gp` at `USER_GP` and
+`sp` at `USER_SP`, as `spawn` starts a built-in program. If the loader
+ends first, the waiting process is ended too, as killed. `USER_SP` is `V_USER`: the stack
 grows down from just below the image, through the lower half of the
 page, towards the arguments and environment at its bottom (Program
-arguments), about 8,100 trytes of it. Since the file server has nine windows, a program
-file has at most nine blocks.
+arguments), about 8,100 trytes of it. The program's heap starts at
+the page after its image's last (`brk(BRK_QUERY)` says where).
 
 A program for the disk is a file of its own, assembled where it loads
 and runs:
@@ -534,7 +539,7 @@ Given an image assembled by `detrytus asm`, or a `.s` file, which it
 assembles with `detrytus` first, `put` and `new` store it as a program
 file, named after the file without `.dti` or `.s`, in `/bin` unless a
 path is given (in `/sbin` for a file in a directory named `sbin`), and refuse one that does not lie between `V_USER − 1`
-and `EXEC_MAX` trytes above it. `cat` refuses a program file, and `rm` a
+and `USER_TOP`. `cat` refuses a program file, and `rm` a
 directory with anything in it.
 
 ## Later

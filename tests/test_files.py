@@ -583,6 +583,59 @@ msg:    .string "hello from a file\\n"
     ]
 
 
+def test_spawnf_starts_a_program_of_more_blocks_than_its_windows():
+    # 25 blocks, nearly three times the server's NWIN windows: they go
+    # through them in lots, spawnw then loadw, and the child gets its
+    # whole image, words in the pages each lot brings, with its heap
+    # starting past it.
+    big = disk_program("""
+        lw    a1, w1
+        lw    t0, w9
+        add   a1, a1, t0
+        lw    t0, w10
+        add   a1, a1, t0
+        lw    t0, w19
+        add   a1, a1, t0
+        lw    t0, w24
+        add   a1, a1, t0
+        mv    s1, a1
+        li    a0, SYS_BRK
+        li    a1, BRK_QUERY
+        sys
+        li    t0, V_USER + 25 * PAGE - 9841   # past the image's 25 pages
+        sub   a0, a0, t0
+        add   a1, s1, a0
+        li    a0, SYS_EXIT
+        sys
+        .org  V_USER + PAGE
+w1:     .word 1
+        .org  V_USER + 9 * PAGE
+w9:     .word 10
+        .org  V_USER + 10 * PAGE
+w10:    .word 100
+        .org  V_USER + 19 * PAGE
+w19:    .word 1000
+        .org  V_USER + 24 * PAGE + 9840   # its last page's top word
+w24:    .word 10000
+""")
+    assert len(big) == 25 * PAGE
+    assert 25 > 2 * L["NWIN"]
+    program = report(
+        """
+        CALL_FS
+        li    a2, FS_SPAWN
+        la    a3, p
+        li    a5, 0
+        sys
+        mv    s1, a0""",
+        wait_for("s1") + "\n        mv    a0, a1",
+        data=string("p", "/bin/big"),
+    )
+    on = disk(48, dirs=("bin",), bin__big=big)
+    result = run(program, disk=on, ram_pages=L["P_PROG0"] + 80 + fs_more_pages())
+    assert said(result) == [3, 11111]
+
+
 def test_a_killed_reader_leaves_the_server_usable():
     # A child is killed as soon as it starts, perhaps while the server
     # holds its call; the parent then reads the same file.

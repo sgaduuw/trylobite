@@ -67,9 +67,9 @@ pub extern "C" fn rk_sys_drive(p: *mut u8) {
             E_BUSY
         } else {
             store(s, me);
-            // Leaf entry NXPAGE + NWIN + source.
+            // Leaf entry NWIN - LEAF_HALF + source - 1, at V_DEVICE + PAGE * (source - 1).
             let entry = page_at(p.get(PCB_LEAFPG))
-                .wrapping_offset(3 * (NXPAGE + NWIN) as isize + 3 * src as i32 as isize);
+                .wrapping_offset(3 * (NWIN - LEAF_HALF - 1) as isize + 3 * src as i32 as isize);
             store(entry, DEV_PTE[src as usize - 1]);
             0
         }

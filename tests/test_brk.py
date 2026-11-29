@@ -1,12 +1,16 @@
-"""brk: a process's heap, whole pages from HEAP_START (include/layout.s),
+"""brk: a process's heap, whole pages from the page after its image,
 which the kernel maps as the process asks and takes back when it ends.
+These programs take one page, so their heaps start at the first tryte
+of the next (HEAP_START here), and may reach the leaf table's last
+entry, LEAF_HALF pages on.
 trystd's heap (lib/rust/trystd) builds Rust's allocator on it (tests/test_rust.py)."""
 
 from tests.kernel import exit_with, run, wait_for
 from tools import fs
 
 L = fs.L
-START = L["HEAP_START"]
+HEAP_START = "(V_USER + 9842)"  # a one-page program's heap
+START = L["V_USER"] + 9842
 PAGE = L["PAGE"]
 
 
@@ -21,7 +25,7 @@ def test_the_heap_starts_empty_and_grows_a_page_at_a_time():
     program = f"""
         {brk("BRK_QUERY")}
         mv    s1, a0
-        {brk("HEAP_START + 1")}
+        {brk(f"{HEAP_START} + 1")}
         sub   a1, a0, s1               # one page
         {exit_with("a1")}
 """
@@ -36,16 +40,16 @@ def test_the_heap_starts_empty_and_grows_a_page_at_a_time():
 
 def test_heap_pages_are_zeroed_and_writable_to_their_last_word():
     program = f"""
-        {brk("HEAP_START + PAGE + 1")}  # two pages
-        li    t0, HEAP_START + 1
+        {brk(f"{HEAP_START} + PAGE + 1")}  # two pages
+        li    t0, {HEAP_START} + 1
         lw    s1, 0(t0)                # 0: a fresh page
         li    t1, 40
         sw    t1, 0(t0)
-        li    t0, HEAP_START + 2 * PAGE - 2   # the second page's last word
+        li    t0, {HEAP_START} + 2 * PAGE - 2   # the second page's last word
         li    t1, 2
         sw    t1, 0(t0)
         lw    a1, 0(t0)
-        li    t0, HEAP_START + 1
+        li    t0, {HEAP_START} + 1
         lw    t1, 0(t0)
         add   a1, a1, t1
         add   a1, a1, s1
@@ -56,13 +60,13 @@ def test_heap_pages_are_zeroed_and_writable_to_their_last_word():
 
 def test_it_never_shrinks_and_refuses_ends_outside_it():
     program = f"""
-        {brk("HEAP_START + 2 * PAGE")}
-        {brk("HEAP_START + 1")}        # inside it: only asks
-        li    t0, HEAP_START
+        {brk(f"{HEAP_START} + 2 * PAGE")}
+        {brk(f"{HEAP_START} + 1")}        # inside it: only asks
+        li    t0, {HEAP_START}
         sub   s1, a0, t0
-        {brk("HEAP_START - 1")}
+        {brk(f"{HEAP_START} - 1")}
         mv    s2, a0
-        {brk("HEAP_START + HEAP_MAX * PAGE + 1")}
+        {brk(f"{HEAP_START} + LEAF_HALF * PAGE + 1")}
         add   a1, s2, a0
         li    t0, 1000
         mul   a1, a1, t0
@@ -77,10 +81,10 @@ def test_it_never_shrinks_and_refuses_ends_outside_it():
 
 def test_all_the_pages_or_none():
     program = f"""
-        {brk("HEAP_START + HEAP_MAX * PAGE")}  # far more than the machine has
+        {brk(f"{HEAP_START} + LEAF_HALF * PAGE")}  # far more than the machine has
         mv    s1, a0
         {brk("BRK_QUERY")}
-        li    t0, HEAP_START
+        li    t0, {HEAP_START}
         sub   a1, a0, t0               # still empty: 0
         add   a1, a1, s1
         {exit_with("a1")}
@@ -90,8 +94,8 @@ def test_all_the_pages_or_none():
 
 def test_system_calls_reach_the_heap():
     program = f"""
-        {brk("HEAP_START + 1")}
-        li    t0, HEAP_START
+        {brk(f"{HEAP_START} + 1")}
+        li    t0, {HEAP_START}
         li    t1, 'o'
         st    t1, 0(t0)
         li    t1, 'k'
@@ -99,7 +103,7 @@ def test_system_calls_reach_the_heap():
         li    t1, 10
         st    t1, 2(t0)
         li    a0, SYS_PUTS
-        li    a1, HEAP_START
+        li    a1, {HEAP_START}
         sys
         {exit_with("a0")}
 """
@@ -148,7 +152,7 @@ info:   .words SYSINFO / 3
 pinfo:  .words PROCINFO / 3
 """
     child = f"""
-        {brk("HEAP_START + 2 * PAGE + 1")}  # three pages
+        {brk(f"{HEAP_START} + 2 * PAGE + 1")}  # three pages
         li    a0, SYS_SEND
         li    a1, 0
         li    a2, 1
@@ -161,19 +165,18 @@ pinfo:  .words PROCINFO / 3
 
 
 def test_a_heap_may_fill_the_rest_of_its_leaf_table():
-    # HEAP_MAX pages, to the last entry of the process's leaf table, on a
+    # LEAF_HALF pages, to the last entry of the process's leaf table, on a
     # machine with the RAM for them; its last word is writable.
     program = f"""
-        {brk("HEAP_START + HEAP_MAX * PAGE")}
-        li    t0, HEAP_START + HEAP_MAX * PAGE - 2
+        {brk(f"{HEAP_START} + LEAF_HALF * PAGE")}
+        li    t0, {HEAP_START} + LEAF_HALF * PAGE - 2
         li    t1, 7
         sw    t1, 0(t0)
         lw    a1, 0(t0)
-        li    t0, HEAP_START + HEAP_MAX * PAGE
+        li    t0, {HEAP_START} + LEAF_HALF * PAGE
         sub   a0, a0, t0               # 0: the break is where it asked
         add   a1, a1, a0
         {exit_with("a1")}
 """
-    assert L["HEAP_LEAF"] + L["HEAP_MAX"] - 1 == (3**8 - 1) // 2
-    result = run(program, ram_pages=L["HEAP_MAX"] + 100, max_steps=200_000_000)
+    result = run(program, ram_pages=L["LEAF_HALF"] + 100, max_steps=200_000_000)
     assert result.code_of(0) == 7

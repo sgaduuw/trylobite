@@ -113,6 +113,8 @@ pub enum State {
     Zombie,
     /// Stopped by a signal, until SIGCONT.
     Stopped,
+    /// Started by spawnw, its image still coming (loadw).
+    Loading,
     /// A state this library does not know.
     Other(i32),
 }
@@ -134,6 +136,7 @@ impl State {
             sys::ST_DYING => State::Dying,
             sys::ST_ZOMBIE => State::Zombie,
             sys::ST_STOPPED => State::Stopped,
+            sys::ST_LOADING => State::Loading,
             other => State::Other(other),
         }
     }
@@ -155,6 +158,7 @@ impl State {
             State::Dying => "dying",
             State::Zombie => "zombie",
             State::Stopped => "stopped",
+            State::Loading => "loading",
             State::Other(_) => "?",
         }
     }

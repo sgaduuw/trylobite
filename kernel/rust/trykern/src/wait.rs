@@ -156,6 +156,7 @@ pub fn bury(p: Proc) {
     devices::rk_drv_ended(p.0); // its devices go
     names::rk_srv_ended(pid as i32); // and its names
     desc::rk_desc_ended(p.0, pid as i32); // and its descriptors
+    crate::mm::loader_ended(p); // and any program it was loading
     for q in Proc::table() {
         if q.get(PCB_PARENT) == pid {
             q.set(PCB_PARENT, NO_PARENT);

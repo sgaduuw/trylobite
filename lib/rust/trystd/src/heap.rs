@@ -2,7 +2,8 @@
 //! `alloc` (`Vec`, `String`, `Box`, `format!`).
 //!
 //! The memory comes from the kernel's `brk` (lib/rust/start.s), which
-//! maps whole pages from HEAP_START and never takes them back. Free
+//! maps whole pages from the page after the program's image (where
+//! `brk(BRK_QUERY)` says the heap starts) and never takes them back. Free
 //! blocks are a list in address order, each starting with its size and
 //! the next block's address; an allocation takes the first that fits
 //! and leaves what is left over on the list, and a block given back is

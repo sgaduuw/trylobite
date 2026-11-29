@@ -63,7 +63,7 @@ fn image(n: i32) -> (Word, i32) {
     let mut k = 0;
     loop {
         let says = load_at(page_at(page), IMAGE_PAGES);
-        let above = if says > 1 { (says - 1).min(NXPAGE) as i32 } else { 0 };
+        let above = if says > 1 { (says - 1) as i32 } else { 0 };
         if k >= n {
             return (page, above);
         }
@@ -120,9 +120,11 @@ fn words(p: *mut u8, n: i32) -> *mut u8 {
 /// NO_PARENT): with `image` not 0, the program image the build loaded
 /// from that page, copied whole, `above` pages more after it; with
 /// `image` 0, the program file in the block windows of `caller` from
-/// window PCB_A1 on (spawnw has checked it), whose image takes `above`
-/// pages above the process's own. Its process number, or E_NOSLOT or
-/// E_NOMEM.
+/// window PCB_A1 on (spawnw has checked its head), whose image takes
+/// `above` pages above the process's own: what those windows hold goes
+/// in now, and if that is not all of it, the process waits as
+/// ST_LOADING for `caller` to hand over the rest (loadw). Its process
+/// number, or E_NOSLOT or E_NOMEM.
 fn spawn(caller: Proc, parent: Word, image: i32, above: i32) -> Word {
     // The parent's environment, which the child gets a copy of.
     let env = if parent == NO_PARENT {
@@ -178,11 +180,10 @@ fn spawn(caller: Proc, parent: Word, image: i32, above: i32) -> Word {
     }
     store(m, KLEAF_PTR);
     store(words(m, 1), phys(leaf) + PTE_PTR);
-    // Leaf entry 0: the process's page, at V_USER; entries 1 to NXPAGE
-    // its image's pages above it, if any.
+    // Leaf entry 0: the process's page, at V_USER; entries 1 on its
+    // image's pages above it, if any.
     let mut entry = page_at(leaf);
     store(entry, phys(user) + USER_FLAGS);
-    let mut x = s.at(PCB_XPAGES);
     for k in 0..above {
         let page = if image != 0 {
             let page = take_page(); // copied over whole, as the first
@@ -192,19 +193,11 @@ fn spawn(caller: Proc, parent: Word, image: i32, above: i32) -> Word {
         } else {
             alloc_page()
         };
-        store(x, page);
         entry = words(entry, 1);
         store(entry, phys(page) + USER_FLAGS);
-        x = words(x, 1);
     }
-
-    if image == 0 {
-        // Copy its image in, from the caller's windows.
-        let w = caller.get(PCB_A1) as i32; // the first window
-        let head = page_at(load(words(caller.space().at(PCB_WINS), w)));
-        let from = pages(w as Word) as Word + V_BLOCK + EXEC_IMAGE - 1;
-        ipc::copy_mem(caller, from, s, V_USER - 1, load_at(head, EXEC_SIZE));
-    }
+    s.set(PCB_IMAGE, 1 + above as Word);
+    s.set(PCB_MAPPED, 1 + above as Word);
 
     if let Some((from, envp, n)) = env {
         ipc::copy_mem(from, envp, s, V_ENV, n); // env_len found it all there
@@ -215,8 +208,59 @@ fn spawn(caller: Proc, parent: Word, image: i32, above: i32) -> Word {
     s.set(PCB_PC, V_USER);
     s.set(0, USER_SP);
     s.set(PCB_GP, USER_GP); // programs address their data from gp
+
+    if image == 0 {
+        // Its image, from the caller's windows: as much as they hold.
+        let w = caller.get(PCB_A1); // the first window
+        let head = page_at(window_page(caller.space(), w));
+        s.set(PCB_IMGSIZE, load_at(head, EXEC_SIZE));
+        s.set(PCB_LOADER, caller.space().pid());
+        s.set(PCB_STATE, ST_LOADING);
+        let from = pages(w) as Word + V_BLOCK + EXEC_IMAGE - 1;
+        load_part(caller, s, from, window_trytes(caller, w) - EXEC_HEAD);
+        return s.pid();
+    }
     s.ready(); // a hart waiting for work can run it
     s.pid()
+}
+
+/// Window `w`'s page in process `sp`'s leaf table, 0 for none (or no
+/// such window).
+fn window_page(sp: Proc, w: Word) -> Word {
+    if w < 0 || w >= NWIN {
+        return 0;
+    }
+    let entry = load(words(page_at(sp.get(PCB_LEAFPG)), w as i32 - LEAF_HALF as i32));
+    if entry == 0 { 0 } else { page_of(entry, USER_FLAGS) }
+}
+
+/// The trytes the windows of `p` hold from window `w` on, to the first
+/// it does not have.
+fn window_trytes(p: Proc, w: Word) -> Word {
+    let sp = p.space();
+    let mut k = w;
+    while window_page(sp, k) != 0 {
+        k += 1;
+    }
+    pages(k - w) as Word
+}
+
+/// Copy the next part of loading process `s`'s image, at most `n`
+/// trytes of what remains, from address `from` in the memory of
+/// `loader`; once it has the whole image it starts. How many trytes it
+/// still needs.
+fn load_part(loader: Proc, s: Proc, from: Word, n: Word) -> Word {
+    let done = s.get(PCB_LOADED);
+    let n = n.min(s.get(PCB_IMGSIZE) - done);
+    ipc::copy_mem(loader, from, s, V_USER - 1 + done, n);
+    let done = done + n;
+    s.set(PCB_LOADED, done);
+    let left = s.get(PCB_IMGSIZE) - done;
+    if left == 0 {
+        s.set(PCB_LOADER, 0);
+        s.ready(); // a hart waiting for work can run it
+    }
+    left
 }
 
 /// The length of the environment block at `envp` in process `p`'s
@@ -344,54 +388,48 @@ pub extern "C" fn rk_sys_spawn(p: *mut u8) {
 }
 
 /// spawnw(window, for, args, n): start the program file the caller has
-/// read into its block windows, its first block in window a1 and the
-/// rest in the windows after it. Window a1 must hold one: it starts with
-/// EXEC_MAGIC, so a text file is refused, as is a window the caller does
-/// not have, and the windows from it on must hold all EXEC_SIZE trytes
-/// of its image. The new process is the caller's child, or with a2 not
-/// FOR_SELF the child of process a2, whose call the caller holds: so the
-/// file server starts a program for the process that asked. Its
-/// arguments are the a4 trytes at a3 in the parent's memory, read there
-/// whoever calls, so the file server passes on its client's without
-/// copying them (ARG_MAX in include/layout.s).
+/// read into its block windows, its first block in window a1 and as
+/// many of the next as it has windows for in the windows after it.
+/// Window a1 must hold one: it starts with EXEC_MAGIC, so a text file
+/// is refused, as is a window the caller does not have. The child gets
+/// every page its image takes and what the windows hold of it; if that
+/// is not the whole image, it waits (ST_LOADING) for the caller to hand
+/// over the rest with loadw: a1 says how many trytes are still to come,
+/// 0 when it has started. The new process is the caller's child, or
+/// with a2 not FOR_SELF the child of process a2, whose call the caller
+/// holds: so the file server starts a program for the process that
+/// asked. Its arguments are the a4 trytes at a3 in the parent's memory,
+/// read there whoever calls, so the file server passes on its client's
+/// without copying them (ARG_MAX in include/layout.s).
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_sys_spawnw(p: *mut u8) {
     let p = Proc(p);
     let r = spawnw(p);
     p.set(PCB_A0, r);
+    if r >= 0 {
+        let c = Proc::of(r);
+        p.set(PCB_A1, c.get(PCB_IMGSIZE) - c.get(PCB_LOADED)); // still to come
+    }
 }
 
 fn spawnw(p: Proc) -> Word {
     let w = p.get(PCB_A1);
-    if w < 0 || w >= NWIN {
-        return E_NOPROG;
-    }
-    let page = load(words(p.space().at(PCB_WINS), w as i32));
+    let page = window_page(p.space(), w);
     if page == 0 {
         return E_NOPROG;
     }
     let head = page_at(page);
     let size = load_at(head, EXEC_SIZE);
-    if load_at(head, BLOCK_W0) != EXEC_MAGIC || size < 0 || size > EXEC_MAX {
+    if load_at(head, BLOCK_W0) != EXEC_MAGIC || size < 0 {
         return E_NOPROG;
     }
-    // The whole file in the windows.
-    let mut at = pages(w) as Word + V_BLOCK - 9841;
-    let mut left = size + EXEC_HEAD;
-    while left > 0 {
-        if user_at(p, at).is_null() {
-            return E_NOPROG;
-        }
-        let k = page_left(at);
-        at += k;
-        left -= k;
+    // The pages its image takes above the process's own: as many as the
+    // leaf table has above entry 0, at most.
+    let above = if size <= EXEC_LOW { 0 } else { (size - EXEC_LOW + PAGE - 1) / PAGE };
+    if above > LEAF_HALF {
+        return E_2BIG;
     }
-    // The pages its image takes above the process's own.
-    let above = if size <= EXEC_LOW {
-        0
-    } else {
-        ((size - EXEC_LOW) as i32 + PAGE as i32 - 1) / PAGE as i32
-    };
+    let above = above as i32;
 
     let to = p.get(PCB_A2);
     let (parent, pid) = if to == FOR_SELF {
@@ -428,6 +466,45 @@ fn spawnw(p: Proc) -> Word {
     child
 }
 
+/// loadw(pid, window): hand process a1, which the caller's spawnw left
+/// waiting for the rest of its image, the program file's next trytes:
+/// from window a2's first on, through the windows after it the caller
+/// has. How many it still needs: 0 once it has them all, and then it
+/// has started. E_NOPROC if no such process waits for the caller,
+/// E_INVAL for a window the caller does not have.
+#[unsafe(no_mangle)]
+pub extern "C" fn rk_sys_loadw(p: *mut u8) {
+    let p = Proc(p);
+    let pid = p.get(PCB_A1);
+    let w = p.get(PCB_A2);
+    let r = if pid < 0 || pid >= NPROC {
+        E_NOPROC
+    } else {
+        let s = Proc::of(pid);
+        if !s.is(ST_LOADING) || s.get(PCB_LOADER) != p.space().pid() {
+            E_NOPROC
+        } else if window_page(p.space(), w) == 0 {
+            E_INVAL
+        } else {
+            let from = pages(w) as Word + V_BLOCK - 9841;
+            load_part(p, s, from, window_trytes(p, w))
+        }
+    };
+    p.set(PCB_A0, r);
+}
+
+/// Process `sp` has ended: any process it was loading (spawnw, loadw)
+/// will never get the rest of its image, so it ends too, as killed.
+pub fn loader_ended(sp: Proc) {
+    let me = sp.pid();
+    for q in Proc::table() {
+        if q.is(ST_LOADING) && q.get(PCB_LOADER) == me {
+            q.set(PCB_LOADER, 0);
+            thread::end(q, WAIT_KILLED, SIGKILL);
+        }
+    }
+}
+
 /// Give process `c`, just made by spawnw, the `n` trytes of arguments
 /// at kernel address `from`: copy them to V_ARGS in its page, a pointer
 /// to each to V_ARGV, and start it with a0 = how many and a1 = V_ARGV.
@@ -455,7 +532,8 @@ fn give_args(c: Proc, from: *mut u8, n: Word) {
 }
 
 /// window(k): give the caller block window a1, a zeroed page at V_BLOCK
-/// + PAGE * a1, unless it has one there already.
+/// + PAGE * a1 (leaf entry a1 - LEAF_HALF), unless it has one there
+/// already.
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_sys_window(p: *mut u8) {
     let p = Proc(p);
@@ -463,29 +541,30 @@ pub extern "C" fn rk_sys_window(p: *mut u8) {
     let sp = p.space(); // a thread's windows are its process's
     let r = if k < 0 || k >= NWIN {
         E_INVAL
+    } else if window_page(sp, k) != 0 {
+        0
+    } else if read::free_count() == 0 {
+        E_NOMEM
     } else {
-        let k = k as i32;
-        let win = words(sp.at(PCB_WINS), k);
-        if load(win) != 0 {
-            0
-        } else if read::free_count() == 0 {
-            E_NOMEM
-        } else {
-            let page = alloc_page();
-            store(win, page);
-            // Leaf entry NXPAGE + 1 + k: the window.
-            let entry = words(page_at(sp.get(PCB_LEAFPG)), NXPAGE as i32 + 1 + k);
-            store(entry, phys(page) + USER_FLAGS);
-            0
-        }
+        let page = alloc_page();
+        let entry = words(page_at(sp.get(PCB_LEAFPG)), k as i32 - LEAF_HALF as i32);
+        store(entry, phys(page) + USER_FLAGS);
+        sp.set(PCB_MAPPED, sp.get(PCB_MAPPED) + 1);
+        0
     };
     p.set(PCB_A0, r);
 }
 
+/// Where process `p`'s heap starts: the first tryte of the page after
+/// its image's last (leaf entry PCB_IMAGE).
+fn heap_start(p: Proc) -> Word {
+    V_USER + pages(p.get(PCB_IMAGE)) as Word - 9841
+}
+
 /// brk(end): make the caller's heap reach end, a page at a time from
-/// HEAP_START (leaf entries HEAP_LEAF on), and give back the break. It
-/// never shrinks: an end inside it, or BRK_QUERY, only asks. All the
-/// pages it needs, or none.
+/// its start, the page after its image (leaf entries PCB_IMAGE on), and
+/// give back the break. It never shrinks: an end inside it, or
+/// BRK_QUERY, only asks. All the pages it needs, or none.
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_sys_brk(p: *mut u8) {
     let p = Proc(p);
@@ -494,11 +573,12 @@ pub extern "C" fn rk_sys_brk(p: *mut u8) {
 }
 
 fn brk(p: Proc, end: Word) -> Word {
-    // Pages, at most HEAP_MAX, and trytes of heap, within an i32.
+    // Pages and trytes of heap, within an i32: below 3^17.
+    let start = heap_start(p);
     let mut have = p.get(PCB_HEAP) as i32;
     if end != BRK_QUERY {
-        let off = end - HEAP_START; // trytes from the heap's start
-        if off < 0 || off > HEAP_MAX * PAGE {
+        let off = end - start; // trytes from the heap's start
+        if off < 0 || end > USER_TOP {
             return E_INVAL;
         }
         let need = (off as i32 + PAGE as i32 - 1) / PAGE as i32;
@@ -506,17 +586,19 @@ fn brk(p: Proc, end: Word) -> Word {
             if (read::free_count() as i32) < need - have {
                 return E_NOMEM;
             }
-            let mut entry = words(page_at(p.get(PCB_LEAFPG)), HEAP_LEAF as i32 + have);
+            let first_entry = p.get(PCB_IMAGE) as i32;
+            let mut entry = words(page_at(p.get(PCB_LEAFPG)), first_entry + have);
+            p.set(PCB_MAPPED, p.get(PCB_MAPPED) + (need - have) as Word);
             while have < need {
                 let page = alloc_page(); // zeroed, as a new page should be
                 store(entry, phys(page) + USER_FLAGS);
                 entry = words(entry, 1);
                 have += 1;
-                p.set(PCB_HEAP, have as Word);
             }
+            p.set(PCB_HEAP, have as Word);
         }
     }
-    phys(have as Word) + HEAP_START // the break
+    phys(have as Word) + start // the break
 }
 
 /// phys(address): the physical address of the caller's address a1,
@@ -566,25 +648,25 @@ pub extern "C" fn rk_release(p: *mut u8) {
     wait::bury(sp);
 }
 
-/// Give back the pages of process `p`, whose address space no hart uses.
+/// Give back the pages of process `p`, whose address space no hart uses:
+/// its image's and its heap's, leaf entries 0 on, and its block
+/// windows', from -LEAF_HALF; the leaf table says which they are.
 fn free_space(p: Proc) {
-    // Its heap first, while its leaf table, which says where, is there.
-    let mut entry = words(page_at(p.get(PCB_LEAFPG)), HEAP_LEAF as i32);
-    for _ in 0..p.get(PCB_HEAP) as i32 {
+    let leaf = page_at(p.get(PCB_LEAFPG));
+    let mut entry = leaf;
+    for _ in 0..(p.get(PCB_IMAGE) + p.get(PCB_HEAP)) as i32 {
         free_page(page_of(load(entry), USER_FLAGS));
+        entry = words(entry, 1);
+    }
+    let mut entry = words(leaf, -(LEAF_HALF as i32));
+    for _ in 0..NWIN as i32 {
+        let e = load(entry);
+        if e != 0 {
+            free_page(page_of(e, USER_FLAGS));
+        }
         entry = words(entry, 1);
     }
     free_page(p.get(PCB_ROOTPG));
     free_page(p.get(PCB_MIDPG));
     free_page(p.get(PCB_LEAFPG));
-    free_page(p.get(PCB_USERPG));
-    // Its image's pages above its own, and its block windows.
-    let mut x = p.at(PCB_XPAGES);
-    for _ in 0..(NXPAGE + NWIN) as i32 {
-        let page = load(x);
-        if page != 0 {
-            free_page(page);
-        }
-        x = words(x, 1);
-    }
 }

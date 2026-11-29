@@ -265,4 +265,4 @@ fs_found:   .words 2                   # and what it found
         .include "fsd-rust.s"
 fs_end: .word 0                        # where the image ends
         .equ  FS_PAGES, 1 + (fs_end - V_USER - 9841 + PAGE - 1) / PAGE
-        .assert FS_PAGES <= 1 + NXPAGE, "the file server's image takes more pages than a program may"
+        .assert FS_PAGES <= 1 + LEAF_HALF, "the file server's image takes more pages than an address space has"

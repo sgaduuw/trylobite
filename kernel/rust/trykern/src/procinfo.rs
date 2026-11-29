@@ -44,14 +44,9 @@ fn proc_info(p: Proc) -> Word {
     let pages = if state == ST_ZOMBIE {
         0 // none once it has ended
     } else {
-        // Its own, each image page above it and window it has, its heap.
-        let mut pages = PAGES_PER_PROCESS + q.get(PCB_HEAP);
-        for k in 0..NXPAGE + NWIN {
-            if q.get(PCB_XPAGES + 3 * k) != 0 {
-                pages += 1;
-            }
-        }
-        pages
+        // Its tables, and every page of its own they map: its image's,
+        // its windows' and its heap's (a thread's record has none).
+        PAGES_PER_PROCESS - 1 + q.get(PCB_MAPPED).max(1)
     };
     store_at(b, PI_PAGES, pages);
     store_at(b, PI_CPU, q.get(PCB_CPU));
