@@ -14,6 +14,9 @@
 #                  it (NET=user by default)
 #   make benchmark time the emulator sorting 10,000 lines on disk.img
 #   make clean     remove disk.img, kernel/trykern.s and user/fsd-rust.s
+#   make clean-rust remove this checkout's Rust build directories in the
+#                  temporary directory (1.9 GB: run it before removing a
+#                  worktree; tools/clean-rust)
 #
 # The kernel is on the disk: tools/fs.py new --boot puts shell.s's RAM
 # pages in blocks that block 0's boot record names, and detrytus run
@@ -59,7 +62,7 @@ SOURCES := $(shell find lib include -type f -not -path '*/target/*')
 # What the kernel on the disk is built from.
 BOOT_SOURCES := shell.s $(wildcard firmware/*.s kernel/*.s user/*.s) $(KERNEL_RUST) $(FSD_RUST)
 
-.PHONY: all disk kernel run benchmark clean
+.PHONY: all disk kernel run benchmark clean clean-rust
 
 all: disk kernel
 
@@ -91,3 +94,6 @@ benchmark: $(DISK) $(KERNEL_RUST)
 
 clean:
 	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) $(FSD_RUST)
+
+clean-rust:
+	tools/clean-rust

@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""Remove this checkout's Rust build directories (the programs', the
+kernel's and the file server's, every test worker's and prebuild
+process's), about 1.9 GB: nothing else does, so run it before removing a
+worktree. The next build makes them again, building core from scratch."""
+
+import shutil
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from tools import toolchain  # noqa: E402  (after the path it needs)
+
+for directory in toolchain.checkout_dirs():
+    print(f"removing {directory}")
+    shutil.rmtree(directory, ignore_errors=True)

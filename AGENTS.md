@@ -34,6 +34,7 @@ make BLOCKS=243  # disk.img: the kernel in its boot blocks, bin/ in /bin, sbin/ 
 printf 'hello\nls bin\necho a b | upper\nexit\n' | detrytus run --input - --disk disk.img
 make run         # the shell on detrytus' default 59,049 pages with that disk and the network
 make benchmark   # time the emulator: 3 Rust programs sorting 10,000 lines
+make clean-rust  # remove this checkout's Rust build directories (1.9 GB, in $TMPDIR)
 ```
 
 `demo.s` is the multi-hart demo (init starts ping and pong); `shell.s`
@@ -51,6 +52,13 @@ The Rust that builds the kernel's crate and the programs is pinned to
 an exact release in `rust-toolchain.toml`, so that a build, and `make
 benchmark`'s step count, is the same on every machine. Move it in its
 own commit, and give the benchmark's step count before and after.
+
+Rust is built in directories of the temporary directory named for the
+checkout (`tools/toolchain.py`, `work_dir`), about 1.9 GB each, which
+nothing removes: run `make clean-rust` before removing a worktree. (The
+older `trylobite-rust-<uid>*`, `trylobite-kernel-<uid>` and
+`trylobite-fsd-<uid>` directories, with no checkout digest in the name,
+are not used any more and can be deleted.)
 
 Judge each check by its exit status, run on its own, never through a
 pipe.

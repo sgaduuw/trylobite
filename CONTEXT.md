@@ -3195,6 +3195,7 @@ files.
   tests/kernel.py; `Run.procs()` finds the table), `run` allows 20
   million steps, and tests that filled the old tables (every slot,
   descriptor, handle or file) now fill the new ones.
+
 ### 2026-11-29 · Tests that keep every worker busy
 
 CI took 25 minutes for a suite whose work, spread evenly, takes six.
@@ -3351,3 +3352,14 @@ IR.
   server's `work_dir` use; both builds hold the lock from `cargo clean`
   to the end of `detrytus ll`. `trykern.s` and `fsd-rust.s` built in the
   new directories are byte-identical to the old ones.
+
+### 2026-11-29 · Removing the per-checkout Rust directories
+
+The directories `work_dir` names (the programs', the kernel's, the file
+server's, a slot each for test workers and prebuild processes) are about
+1.9 GB for a checkout and are never removed. `make clean-rust`
+(`tools/clean-rust`, over `toolchain.checkout_dirs`) removes every one
+of this checkout's and no one else's, and AGENTS.md says to run it
+before removing a worktree. The older directories without a digest in
+the name are unused and can be deleted by hand; nothing here deletes
+them.

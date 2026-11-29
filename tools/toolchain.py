@@ -52,6 +52,16 @@ def work_dir(kind: str, slot: str = "", root: Path = ROOT) -> Path:
     return Path(tempfile.gettempdir()) / name
 
 
+def checkout_dirs(root: Path = ROOT) -> list[Path]:
+    """Every work directory this checkout has made, of any kind and slot
+    (work_dir's names), and no other checkout's or user's."""
+    base = f"-{os.getuid()}-{hashlib.sha256(str(root).encode()).hexdigest()[:8]}"
+    found = Path(tempfile.gettempdir()).glob(f"trylobite-*{base}*")
+    return sorted(
+        d for d in found if re.fullmatch(rf"trylobite-\w+{base}(-\w+)?", d.name)
+    )
+
+
 @contextlib.contextmanager
 def locked(work: Path):
     """Hold a work directory for one build, from cargo's clean to the end
