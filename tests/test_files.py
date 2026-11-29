@@ -619,7 +619,7 @@ w19:    .word 1000
 w24:    .word 10000
 """)
     assert len(big) == 25 * PAGE
-    assert 25 > 2 * L["NWIN"]
+    assert 2 * L["NWIN"] < 25
     program = report(
         """
         CALL_FS
