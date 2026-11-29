@@ -8,7 +8,6 @@ import os
 import re
 import shlex
 import shutil
-import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -20,6 +19,16 @@ from tools import kernel as kernel_rust
 from tools import server as server_rust
 from tools.fs import FsError
 
+# The modules that take longest, slowest first (a run's --durations shows
+# them). Under xdist (pytest -n --dist worksteal) each worker is given a
+# contiguous slice of the tests in this order and, when it runs dry, steals
+# from the tail of another's queue: so these head the first workers'
+# slices, start early, and the many short tests behind them are what the
+# others steal. A short list kept by hand, and tests/test_ordering.py
+# fails if a name stops being a module; a module missing from it only
+# runs in its usual place.
+SLOW_FIRST = ("test_ssh", "test_login", "test_harts", "test_boot")
+
 FAILURES = Path(os.environ.get("TRYLOBITE_FAILURES") or kernel.ROOT / "test-failures")
 
 
@@ -27,15 +36,14 @@ def pytest_configure(config):
     """Build kernel/trykern.s, which include/kernel.s includes
     (tools/kernel.py), and user/fsd-rust.s, which user/fsd.s does
     (tools/server.py), once, before any test. In a parallel run
-    (pytest -n, pytest-xdist) the first process builds them, and the
-    programs of bin/ (tests/kernel.py keeps them built), before its
-    workers start; each worker builds any other Rust in a directory of
-    its own."""
+    (pytest -n, pytest-xdist) the first process builds them, and every
+    program the tests use (those of bin/, sbin/ and tests/, which
+    tests/kernel.py keeps built; `prebuild` makes them in parallel),
+    before its workers start; a worker builds other Rust in a directory
+    of its own."""
     worker = os.environ.get("PYTEST_XDIST_WORKER")
     if worker:
-        os.environ["TRYLOBITE_RUST_DIR"] = str(
-            Path(tempfile.gettempdir()) / f"trylobite-rust-{os.getuid()}-{worker}"
-        )
+        os.environ["TRYLOBITE_RUST_DIR"] = str(fs.rust_work_dir(worker))
         return
     try:
         kernel_rust.build()
@@ -46,8 +54,29 @@ def pytest_configure(config):
         )
     if config.getoption("numprocesses", None):
         fs.tryfs_binary()
-        for source in kernel.bin_sources():
-            kernel.built(source)
+        try:
+            kernel.prebuild(
+                [*kernel.bin_sources(), *kernel.own_sources()],
+                config.getoption("numprocesses"),
+            )
+        except FsError as e:
+            pytest.exit(f"cannot build the programs: {e}", returncode=1)
+
+
+def slow_first(items: list) -> None:
+    """Move the tests of SLOW_FIRST's modules to the front, in its order,
+    keeping every other order (the sort is stable). Nothing is dropped or
+    added: only where in the run each test is changes."""
+    rank = {name: n for n, name in enumerate(SLOW_FIRST)}
+    items.sort(key=lambda item: rank.get(item.path.stem, len(rank)))
+
+
+def pytest_collection_modifyitems(config, items):
+    """Only under xdist, where a worker is what orders the tests (every
+    worker sorts the same way, as xdist needs): a plain `pytest`, with
+    `-x` or `-k`, keeps the files' order."""
+    if hasattr(config, "workerinput"):
+        slow_first(items)
 
 
 @pytest.fixture(autouse=True, params=[1, 3], ids=["1hart", "3harts"])

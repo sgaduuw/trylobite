@@ -15,8 +15,29 @@ jobs:
         # The release rust-toolchain.toml pins, with rust-src and the
         # target, builds the kernel's Rust and the programs of bin/ and sbin/.
         run: rustup toolchain install
+      - name: Detrytus built before
+        # Building it takes one to a minute and a half. It is installed
+        # into a directory of its own, so that what is kept is only it
+        # and cargo's record of what it is. The key has no restore-keys:
+        # a partial match would be another pin's detrytus.
+        id: detrytus
+        uses: actions/cache@v4
+        with:
+          path: ~/.detrytus
+          key: detrytus-${{ runner.os }}-${{ hashFiles('detrytus.rev', 'rust-toolchain.toml', 'tools/install-detrytus') }}
       - name: Install detrytus
-        run: tools/install-detrytus
+        if: steps.detrytus.outputs.cache-hit != 'true'
+        run: tools/install-detrytus --root ~/.detrytus
+      - name: Use that detrytus
+        run: echo ~/.detrytus/bin >> "$GITHUB_PATH"
+      - name: Check detrytus
+        # Built or restored, it is the commit detrytus.rev pins, by what
+        # cargo recorded when it installed it (not by anything this
+        # workflow writes), and the one the steps below run.
+        run: |
+          grep -qF "?rev=$(tr -d '[:space:]' < detrytus.rev)#$(tr -d '[:space:]' < detrytus.rev)" ~/.detrytus/.crates.toml
+          test "$(command -v detrytus)" = "$HOME/.detrytus/bin/detrytus"
+          detrytus --version
       - run: uv sync
       - name: Build the kernel's Rust
         run: make kernel
@@ -25,15 +46,16 @@ jobs:
       - name: Format
         run: uv run ruff format --check tests tools
       - name: Programs built before
-        # tests/kernel.py keeps each program of bin/ it builds, under a
-        # digest of everything it is built from, so a stale one is never used.
+        # The programs of bin/ and sbin/ and those of tests/ that
+        # tools/fs.py `built` keeps, under a digest of everything each is
+        # built from, so a stale one is never used; `make` uses them too.
         uses: actions/cache@v4
         with:
           path: ~/.cache/trylobite
-          key: programs-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'include/**', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
+          key: programs-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'include/**', 'tests/*.rs', 'tests/*.s', 'tests/*.tc', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
           restore-keys: programs-
       - name: Test
-        run: uv run pytest -n auto
+        run: uv run pytest -n auto --dist worksteal
       - name: Keep damaged disks
         # tests/conftest.py keeps each disk a test found damaged, with how
         # to replay the run that wrote it.

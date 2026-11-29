@@ -44,6 +44,7 @@ import argparse
 import ast
 import base64
 import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -53,6 +54,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -616,6 +618,39 @@ def crate_hashes(messages: str) -> dict[str, str]:
     return hashes
 
 
+def rust_work_dir(slot: str = "") -> Path:
+    """Where this checkout builds Rust programs (toolchain.work_dir)."""
+    return toolchain.work_dir("rust", slot, ROOT)
+
+
+def rust_dir() -> Path:
+    """The Rust work directory: $TRYLOBITE_RUST_DIR, which the tests set
+    to a slot's, or the checkout's own."""
+    given = os.environ.get("TRYLOBITE_RUST_DIR")
+    return Path(given) if given else rust_work_dir()
+
+
+def rust_lock():
+    """toolchain.locked for the Rust work directory."""
+    return toolchain.locked(rust_dir())
+
+
+def find_ir(
+    release: Path, crate: str, hashes: dict[str, str], since: float = 0.0
+) -> Path | None:
+    """The IR of a crate of this build. For a crate cargo named by its
+    hash, only the IR of that hash, never another build's of the same name
+    (other settings, other symbols). The program's own library has no hash
+    in cargo's messages (a staticlib's file has none), so for a crate not
+    named, the newest IR of that name written since `since`, the start of
+    this build."""
+    if crate in hashes:
+        found = sorted(release.rglob(f"{crate}-{hashes[crate]}.ll"))
+        return found[0] if found else None
+    fresh = [p for p in release.rglob(f"{crate}-*.ll") if p.stat().st_mtime >= since]
+    return max(fresh, key=lambda p: p.stat().st_mtime, default=None)
+
+
 def rust_ir(source: Path) -> list[Path]:
     """The LLVM IR rustc writes for a Rust program and for core, built
     from source with it (detrytus docs/rust.md): the program's module
@@ -623,13 +658,7 @@ def rust_ir(source: Path) -> list[Path]:
     cargo = shutil.which("cargo")
     if cargo is None:
         raise FsError("no cargo to build Rust with")
-    # One directory per user, or $TRYLOBITE_RUST_DIR: the tests give each
-    # worker of a parallel run its own, as two builds at once in one
-    # would clean each other's IR away.
-    work = Path(
-        os.environ.get("TRYLOBITE_RUST_DIR")
-        or Path(tempfile.gettempdir()) / f"trylobite-rust-{os.getuid()}"
-    )
+    work = rust_dir()
     name = re.sub(r"\W", "_", source.stem).lower()
     project = work / name
     project.mkdir(parents=True, exist_ok=True)
@@ -664,6 +693,7 @@ def rust_ir(source: Path) -> list[Path]:
     # up to date writes none.
     clean = ["clean", "--quiet", "-p", name]
     build = ["build", "--quiet", "-Zbuild-std=core,alloc", "--message-format=json"]
+    started = time.time() - 1  # file times may be coarse
     for command in (clean, build):
         done = subprocess.run(
             [cargo, *command, *target_args],
@@ -677,12 +707,7 @@ def rust_ir(source: Path) -> list[Path]:
     hashes = crate_hashes(done.stdout)
 
     def ir(crate: str) -> Path | None:
-        if crate in hashes:
-            exact = sorted(release.rglob(f"{crate}-{hashes[crate]}.ll"))
-            if exact:
-                return exact[0]
-        others = sorted(release.rglob(f"{crate}-*.ll"), key=lambda p: p.stat().st_mtime)
-        return others[-1] if others else None
+        return find_ir(release, crate, hashes, started)
 
     program, core = ir(name), ir("core")
     if program is None or core is None:
@@ -715,12 +740,13 @@ def assemble(source: Path) -> bytes:
     binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
     if binary is None:
         raise FsError("no detrytus command to assemble with: set DETRYTUS")
-    with tempfile.TemporaryDirectory() as work:
+    with tempfile.TemporaryDirectory() as work, contextlib.ExitStack() as locks:
         out = Path(work) / "program.dti"
         if source.suffix == ".tc":
             # The program first: it imports lib/start.s, which places it.
             command = ["link", str(source), *map(str, libraries(source))]
         elif source.suffix == ".rs":
+            locks.enter_context(rust_lock())
             includes = [LAYOUT, ROOT / "lib" / "rust" / "start.s"]
             command = ["ll", *map(str, rust_ir(source))]
             for include in includes:
@@ -735,6 +761,64 @@ def assemble(source: Path) -> bytes:
         if done.returncode != 0:
             raise FsError(done.stderr.strip())
         return out.read_bytes()
+
+
+# Built programs, kept between runs: $TRYLOBITE_CACHE, or ~/.cache/trylobite.
+CACHE = Path(os.environ.get("TRYLOBITE_CACHE") or Path.home() / ".cache" / "trylobite")
+
+# What a program of bin/ is built from besides its own source (and its
+# directory of parts, as bin/sh/): change any of these and every program
+# is built again.
+_BUILD_INPUTS = ("lib", "include", "tools/fs.py", "tools/toolchain.py")
+_BUILD_FILES = ("rust-toolchain.toml", "detrytus.rev")
+
+
+@functools.cache
+def _detrytus_digest() -> bytes:
+    """A digest of the detrytus binary itself, which a fresh install of
+    the same commit leaves the same."""
+    binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
+    return hashlib.sha256(Path(binary).read_bytes()).digest() if binary else b""
+
+
+def build_key(source: Path) -> str:
+    """A digest of everything source's program is built from, and of the
+    detrytus that builds it."""
+    source = source.resolve()
+    digest = hashlib.sha256()
+    parts = source.parent / source.stem
+    files = [source, *(sorted(parts.rglob("*")) if parts.is_dir() else [])]
+    for name in _BUILD_INPUTS:
+        path = ROOT / name
+        files += sorted(path.rglob("*")) if path.is_dir() else [path]
+    files += [ROOT / name for name in _BUILD_FILES]
+    for file in files:
+        if file.is_file() and "target" not in file.relative_to(ROOT).parts:
+            digest.update(str(file.relative_to(ROOT)).encode() + b"\0")
+            digest.update(file.read_bytes())
+    digest.update(_detrytus_digest())
+    return digest.hexdigest()[:24]
+
+
+def built(source: Path) -> list[int]:
+    """The program file of a program's source, from the cache when nothing
+    it is built from has changed since, else built and kept there. Only
+    for a source under the repository, whose inputs the key covers: bin/,
+    sbin/, and the tests' own programs."""
+    key = build_key(source)
+    kept = CACHE / "programs" / f"{source.stem}-{key}.json"
+    try:
+        return json.loads(kept.read_text())
+    except (OSError, ValueError):
+        pass
+    trytes = program_file(assemble(source))
+    if build_key(source) != key:
+        return trytes  # an input changed during the build: it is no key's program
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    partial = kept.with_suffix(f".{os.getpid()}.tmp")
+    partial.write_text(json.dumps(trytes))
+    partial.replace(kept)  # whole or not at all, for other workers
+    return trytes
 
 
 def _ab64(data: bytes) -> str:
@@ -765,8 +849,14 @@ def put(fs: Filesystem, file: Path, path: str | None = None) -> str:
     programs: sbin/ in the repository); text keeps its file's name and goes
     in /. A path puts it there instead, or in that directory if one is
     there. Returns where it went."""
-    data = assemble(file) if file.suffix in (".s", ".tc", ".rs") else file.read_bytes()
-    program = data[:4] == DTI_MAGIC
+    source = file.suffix in (".s", ".tc", ".rs")
+    trytes: list[int] | None = None
+    if source and file.resolve().parent in (ROOT / "bin", ROOT / "sbin"):
+        trytes = built(file)  # the repository's own: kept, as the tests keep them
+        data = b""
+    else:
+        data = assemble(file) if source else file.read_bytes()
+    program = trytes is not None or data[:4] == DTI_MAGIC
     name = file.stem if program else file.name
     if path is None:
         home = "sbin" if file.resolve().parent.name == "sbin" else "bin"
@@ -776,7 +866,7 @@ def put(fs: Filesystem, file: Path, path: str | None = None) -> str:
     elif fs.is_dir(path):
         path = f"{path.rstrip('/')}/{name}"
     if program:
-        fs.write_trytes(path, program_file(data))
+        fs.write_trytes(path, program_file(data) if trytes is None else trytes)
     else:
         fs.write(path, data.decode())
     return path

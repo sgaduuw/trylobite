@@ -3195,3 +3195,171 @@ files.
   tests/kernel.py; `Run.procs()` finds the table), `run` allows 20
   million steps, and tests that filled the old tables (every slot,
   descriptor, handle or file) now fill the new ones.
+
+### 2026-11-29 · Tests that keep every worker busy
+
+CI took 25 minutes for a suite whose work, spread evenly, takes six.
+`--dist load` gave one worker all twelve `test_ssh.py` tests in one
+chunk, and the other three idled for most of its 575 seconds.
+
+- **`--dist worksteal`**, passed by CI (`pytest -n auto --dist worksteal`;
+  not in `addopts`, which would make `pytest -p no:xdist` fail on an
+  unknown option): a worker that runs dry takes tests from the tail of
+  another's queue.
+- **The slow modules start first** (`SLOW_FIRST` in `tests/conftest.py`,
+  `test_ssh`, `test_login`, `test_harts`, `test_boot`; refreshed at detrytus
+  f31c9b6, whose 3-hart fix took telnet and crypto out of the slow set),
+  and only under
+  xdist (the worker's `workerinput`), so a plain `pytest -x` keeps the
+  files' order. What happens: worksteal gives each worker a contiguous
+  slice of the collected order and steals from the tail of the others',
+  so the slow tests head the first workers' slices, and the short tests
+  behind them are what the rest steal. It is not an even spread of the
+  slow ones (that was measured and was worse), and slow tests still
+  start late in a run; it evens out the end, 657 s against 710 s in
+  review's measurement. A short list kept by hand, rather than a marker
+  on each test or recorded timings, because a marker would have to be
+  added to every new slow test and timings need a cache CI does not
+  keep; the cost of a stale list is only the old order, and
+  `tests/test_ordering.py` fails if a name is not a module any more.
+  Refresh it from `--durations`.
+- Nothing is skipped or loosened: the same tests run, in another order,
+  and they were already independent of order under xdist.
+
+### 2026-11-29 · CI keeps the detrytus it built
+
+"Install detrytus" built it with cargo on every run, 55 to 94 seconds.
+
+- **It is cached** (`actions/cache`), in `~/.detrytus` (`tools/install-detrytus
+  --root`), keyed on the runner's OS, `detrytus.rev`, `rust-toolchain.toml`
+  (the Rust it is built with) and the install script. A new pin is a new
+  key, and there are no `restore-keys`, which would restore another
+  pin's binary: moving the pin always rebuilds.
+- **The binary the tests use is the one cached**: the directory is put
+  first on `PATH`, and "Check detrytus" fails the job unless cargo's own
+  record of the install (`~/.detrytus/.crates.toml`, which a hit restores
+  with the binary, `?rev=<sha>#<sha>`) names `detrytus.rev`, and
+  `command -v detrytus` is that directory's. The record is cargo's, not
+  something the workflow writes from `detrytus.rev`, so a wrong
+  restore does fail it. The program cache's keys already hash the binary
+  (`tools/fs.py`).
+- Not testable from here: the first run after this change builds and
+  saves, the next on the same pin shows "Cache hit" and a skipped
+  "Install detrytus".
+
+### 2026-11-29 · `make` and the tests share one program cache
+
+CI's "Use files from the shell" step spent 72 of its 75 seconds in
+`tools/fs.py new ... bin/*.rs`, building all 61 programs again, minutes
+after the tests had built and kept the same ones (`~/.cache/trylobite`).
+
+- **The digest and the cache moved to `tools/fs.py`** (`build_key`,
+  `built`, `CACHE`), where the build they describe is, and
+  `tests/kernel.py` imports `built` from there: one decision, one place.
+  Their keys change once, because `tools/fs.py` is one of the inputs.
+- **`put` uses `built` for the files of `bin/` and `sbin/` only.** The
+  key hashes the source, its directory of parts, `lib/`, `include/`, the
+  toolchain pin and `detrytus.rev`, and the detrytus binary. That covers
+  everything those programs include; an arbitrary file given to
+  `tools/fs.py put` may include others, and is built each time, as
+  before. A stale program is therefore never used: a changed source,
+  library, pin or detrytus is another key (`tests/test_program_cache.py`
+  changes each and checks the program is built again). The key is taken
+  again after the build, and a program whose inputs changed meanwhile is
+  returned but not kept: an edit that landed mid-build would otherwise
+  be cached under the old source's key.
+- **CI's "Programs built before" key** also hashes `tests/*.rs`, `*.s` and
+  `*.tc`, which the tests build into the same cache now.
+
+### 2026-11-29 · Every program is built before the workers start, in parallel
+
+The controller built the 61 programs of `bin/` and `sbin/` one at a
+time (70 seconds cold), and left the test-only ones (`tests/*.rs`,
+`dnsd.tc`, `crash.s`) to the first test that used one: 20 to 40 seconds
+of cargo inside that test's timing, and two workers could build the same
+one at once.
+
+- **`prebuild(sources, jobs)`** (`tests/kernel.py`) builds `bin_sources()`
+  and `own_sources()` (every source directly in `tests/`: a glob, so a
+  new test program is covered without a list to keep) through `built`,
+  so the cache keys and its atomic write are unchanged. The crypto
+  programs go first, since they take longest.
+- **A pool of processes, not threads, each with its own
+  `TRYLOBITE_RUST_DIR`** (`build0`...), because builds that share a
+  target directory clean each other's IR away (`rust_ir`). The cost is
+  that each directory builds core once; the directories stay between
+  runs, as a worker's did. Workers now build no Rust, so theirs stay
+  unused when everything is prebuilt.
+- **At most `PREBUILD_MAX_JOBS` (4) processes**, however many workers:
+  each slot's directory is 270 to 295 MB kept for good (core and alloc
+  built for the target) and runs a rustc with threads of its own, so more
+  of them on a large machine cost disk and memory for little time.
+- With one process (`-n 1`) it builds serially in the controller, as
+  before; without `-n` nothing is prebuilt, as before.
+- A program that does not build stops the run with its error, before
+  any test (`pytest.exit`), rather than failing the first test that
+  needs it.
+
+### 2026-11-29 · bin_disk starts from a copy
+
+`bin_disk` cost 0.9 to 1.1 seconds a call, about 519 calls a run (16% of
+the suite's summed time): a `tryfs` process for each of the 61 programs
+and the directories, every time.
+
+- **The /bin and /sbin image is made once per process for each disk size
+  asked for** (`_system_image`, keyed on `blocks`, since the filesystem's
+  size is fixed when it is made) and each call starts from a copy of its
+  bytes; its texts, programs, `/etc` and users are still written per
+  call. A warm call dropped to a few milliseconds, 0.13 s with users
+  (their password hashing).
+- **Nothing read the timestamps this changes.** The image's files are
+  stamped when the template is made, not when each disk is. A grep of the
+  tests found none that look at the time of a file in /bin or /sbin:
+  `ls -l` tests strip the time or match the mode only, and tests that
+  need a time set it (`utimes`).
+- `tests/test_bin_disk.py` pins the result against the file-by-file
+  construction (every path's type, mode, owner, contents and the free
+  blocks, three shapes), and that one disk's changes do not reach the
+  next; it fails if the template ignores the size.
+
+### 2026-11-29 · Rust is built in a directory for each checkout
+
+The Rust work directories (`rust_ir`) were named by user and slot
+(`trylobite-rust-<uid>`, `-gwN`, `-buildN`), and the `Cargo.toml` in
+them names one checkout's sources by absolute path. Two checkouts of
+the repository on one machine (agents' worktrees) building at once could
+compile each other's source and keep it under their own key, and the
+fallback to the newest `<crate>-*.ll` by time could pick another build's
+IR.
+
+- **`fs.rust_work_dir(slot)`** puts a digest of the checkout's path in
+  every name (`$TRYLOBITE_RUST_DIR` still overrides, as the tests' slots
+  do through it). Old directories in the temporary directory are
+  orphaned: delete `trylobite-rust-<uid>*` without the digest.
+- **`rust_lock`** holds the directory from `cargo clean` to the end of
+  `detrytus ll` (an `flock`), so a second build in it, another run of the
+  same checkout, waits instead of cleaning the IR away.
+- **`find_ir`**: a crate cargo named by hash gets only that hash's IR, or
+  none. The program itself has no hash (its staticlib's file has none),
+  so it still takes the newest IR of its name, but only one written since
+  this build started. The same six programs build to the same bytes with
+  the old and new lookup.
+- **The kernel's and file server's builds too**: `tools/kernel.py` and
+  `tools/server.py` built in `trylobite-kernel-<uid>` and
+  `trylobite-fsd-<uid>`, with the same problem. The naming and the lock
+  are one helper now, `toolchain.work_dir(kind, slot, root)` and
+  `toolchain.locked(dir)`, which `fs.rust_work_dir`, the kernel's and the
+  server's `work_dir` use; both builds hold the lock from `cargo clean`
+  to the end of `detrytus ll`. `trykern.s` and `fsd-rust.s` built in the
+  new directories are byte-identical to the old ones.
+
+### 2026-11-29 · Removing the per-checkout Rust directories
+
+The directories `work_dir` names (the programs', the kernel's, the file
+server's, a slot each for test workers and prebuild processes) are about
+1.9 GB for a checkout and are never removed. `make clean-rust`
+(`tools/clean-rust`, over `toolchain.checkout_dirs`) removes every one
+of this checkout's and no one else's, and AGENTS.md says to run it
+before removing a worktree. The older directories without a digest in
+the name are unused and can be deleted by hand; nothing here deletes
+them.

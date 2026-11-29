@@ -6,10 +6,9 @@ memory after a run is read with `detrytus debug` and its `xp` command.
 DETRYTUS names the binary; without it, `detrytus` on the PATH is used.
 """
 
-import functools
-import hashlib
 import itertools
 import json
+import multiprocessing
 import os
 import re
 import shutil
@@ -17,8 +16,12 @@ import struct
 import subprocess
 import tempfile
 import time
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+
+from tools import fs
+from tools.fs import built
 
 ROOT = Path(__file__).parent.parent
 
@@ -451,59 +454,6 @@ _BIN: dict[str, list[int]] = {}
 
 _SH: list[list[int]] = []
 
-# Built programs, kept between runs: $TRYLOBITE_CACHE, or ~/.cache/trylobite.
-CACHE = Path(os.environ.get("TRYLOBITE_CACHE") or Path.home() / ".cache" / "trylobite")
-
-# What a program of bin/ is built from besides its own source (and its
-# directory of parts, as bin/sh/): change any of these and every program
-# is built again.
-_BUILD_INPUTS = ("lib", "include", "tools/fs.py", "tools/toolchain.py")
-_BUILD_FILES = ("rust-toolchain.toml", "detrytus.rev")
-
-
-def _build_key(source: Path) -> str:
-    """A digest of everything source's program is built from, and of the
-    detrytus that builds it."""
-    digest = hashlib.sha256()
-    parts = source.parent / source.stem
-    files = [source, *(sorted(parts.rglob("*")) if parts.is_dir() else [])]
-    for name in _BUILD_INPUTS:
-        path = ROOT / name
-        files += sorted(path.rglob("*")) if path.is_dir() else [path]
-    files += [ROOT / name for name in _BUILD_FILES]
-    for file in files:
-        if file.is_file() and "target" not in file.relative_to(ROOT).parts:
-            digest.update(str(file.relative_to(ROOT)).encode() + b"\0")
-            digest.update(file.read_bytes())
-    digest.update(_detrytus_digest())
-    return digest.hexdigest()[:24]
-
-
-@functools.cache
-def _detrytus_digest() -> bytes:
-    """A digest of the detrytus binary itself, which a fresh install of
-    the same commit leaves the same."""
-    binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
-    return hashlib.sha256(Path(binary).read_bytes()).digest() if binary else b""
-
-
-def built(source: Path) -> list[int]:
-    """The program file of a program's source, from the cache when nothing
-    it is built from has changed since, else built and kept there."""
-    from tools.fs import assemble, program_file
-
-    kept = CACHE / "programs" / f"{source.stem}-{_build_key(source)}.json"
-    try:
-        return json.loads(kept.read_text())
-    except (OSError, ValueError):
-        pass
-    trytes = program_file(assemble(source))
-    kept.parent.mkdir(parents=True, exist_ok=True)
-    partial = kept.with_suffix(f".{os.getpid()}.tmp")
-    partial.write_text(json.dumps(trytes))
-    partial.replace(kept)  # whole or not at all, for other workers
-    return trytes
-
 
 def bin_sources() -> list[Path]:
     """The programs of bin/ and of sbin/ (the system's), assembly, Trice
@@ -514,6 +464,55 @@ def bin_sources() -> list[Path]:
         d = ROOT / name
         found += sorted([*d.glob("*.s"), *d.glob("*.tc"), *d.glob("*.rs")])
     return found
+
+
+def own_sources() -> list[Path]:
+    """The programs the tests build themselves, beside them: assembly,
+    Trice and Rust sources directly in tests/ (bin_disk's `programs`)."""
+    d = ROOT / "tests"
+    return sorted([*d.glob("*.s"), *d.glob("*.tc"), *d.glob("*.rs")])
+
+
+def heaviest_first(sources: list[Path]) -> list[Path]:
+    """Sources in the order to build them on a pool: those that use the
+    crypto libraries, which take the longest, first."""
+    return sorted(
+        sources, key=lambda s: not fs.CRYPTO.intersection(fs.libraries_used(s))
+    )
+
+
+# At most this many build processes, however many workers: each keeps a
+# Rust directory of its own for good (270 to 295 MB, core and alloc built
+# for the target) and runs a rustc that uses several threads itself, so
+# more of them on a large machine cost disk and memory for little time.
+PREBUILD_MAX_JOBS = 4
+
+
+def _claim_slot(slots, cache: str) -> None:
+    """Start of a pool process: take a number, and build in a directory of
+    its own (rust_ir: builds that share one clean each other's IR away),
+    kept between runs like a worker's, into the cache the run uses."""
+    fs.CACHE = Path(cache)
+    os.environ["TRYLOBITE_RUST_DIR"] = str(fs.rust_work_dir(f"build{slots.get()}"))
+
+
+def prebuild(sources: list[Path], jobs: int) -> None:
+    """Build each source into the program cache (built), on `jobs`
+    processes, so that nothing builds one while a test is being timed, or
+    two workers race to. A program that does not build raises its error."""
+    sources = heaviest_first(sources)
+    jobs = min(jobs, PREBUILD_MAX_JOBS)
+    if jobs <= 1:
+        for source in sources:
+            built(source)
+        return
+    slots = multiprocessing.Queue()
+    for slot in range(jobs):
+        slots.put(slot)
+    with ProcessPoolExecutor(
+        jobs, initializer=_claim_slot, initargs=(slots, str(fs.CACHE))
+    ) as pool:
+        list(pool.map(built, sources))
 
 
 def disk_path(source: Path) -> str:
@@ -537,6 +536,29 @@ def shell_filesystem(blocks: int):
     return made, free - len(made.free_blocks())
 
 
+_SYSTEM: dict[int, bytes] = {}
+
+
+def _system_image(blocks: int) -> bytes:
+    """A filesystem of `blocks` blocks holding /bin and /sbin with every
+    program: each one is a transaction of the host tool (a process), some
+    seventy for the whole set, so it is made once for each size a process
+    asks for, and bin_disk starts from a copy of its bytes."""
+    if blocks not in _SYSTEM:
+        from tools.fs import Filesystem
+
+        if not _BIN:
+            for source in bin_sources():
+                _BIN[disk_path(source)] = built(source)
+        made = Filesystem.new(blocks)
+        made.mkdir("bin")
+        made.mkdir("sbin")
+        for path, trytes in _BIN.items():
+            made.write_trytes(path, trytes)
+        _SYSTEM[blocks] = made.image.read_bytes()
+    return _SYSTEM[blocks]
+
+
 def bin_disk(
     blocks: int = 150,
     programs: tuple[Path, ...] = (),
@@ -558,14 +580,7 @@ def bin_disk(
     passwords set in the third."""
     from tools.fs import Filesystem
 
-    if not _BIN:
-        for source in bin_sources():
-            _BIN[disk_path(source)] = built(source)
-    made = Filesystem.new(blocks)
-    made.mkdir("bin")
-    made.mkdir("sbin")
-    for path, trytes in _BIN.items():
-        made.write_trytes(path, trytes)
+    made = Filesystem(_system_image(blocks))
     for source in programs:
         made.write_trytes(f"bin/{source.stem}", built(source))
     for name, text in texts.items():
