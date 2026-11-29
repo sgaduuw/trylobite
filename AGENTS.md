@@ -367,8 +367,9 @@ are built from, so a later run builds only what changed (`tools/fs.py`'s
 `built`, which `tools/fs.py put` and `make` use for the programs of
 `bin/` and `sbin/` too). Give it
 `--dist worksteal` (CI does: `uv run pytest -n auto --dist worksteal`),
-so that a worker that runs dry takes tests from another's queue;
-`tests/conftest.py` starts the slowest modules first (`SLOW_FIRST`).
+so that a worker that runs dry takes tests from another's queue, and
+`tests/conftest.py` starts the slowest modules first under `-n`
+(`SLOW_FIRST`); a plain `pytest` keeps the files' order.
 While fixing,
 run the files you touched. When you change the kernel, add a test that fails without your
 change, and see it fail: break the code it guards, run it, restore.

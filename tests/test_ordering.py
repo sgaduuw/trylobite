@@ -30,3 +30,19 @@ def test_slow_modules_come_first_in_their_order():
 def test_every_slow_module_exists():
     for name in conftest.SLOW_FIRST:
         assert (HERE / f"{name}.py").is_file(), name
+
+
+def collected():
+    return [item("test_pipes", "a"), item("test_ssh", "b"), item("test_boot", "c")]
+
+
+def test_a_plain_run_keeps_the_files_order():
+    items = collected()
+    conftest.pytest_collection_modifyitems(SimpleNamespace(), items)
+    assert [i.name for i in items] == ["a", "b", "c"]
+
+
+def test_an_xdist_worker_starts_the_slow_modules_first():
+    items = collected()
+    conftest.pytest_collection_modifyitems(SimpleNamespace(workerinput={}), items)
+    assert [i.name for i in items] == ["b", "a", "c"]
