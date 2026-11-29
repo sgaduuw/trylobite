@@ -208,6 +208,35 @@
         .equ  IPD_CLIENT, IPD_IHDR + IPD_UDATA - 6   # where IPD_TX holds one
 
 ip_main:
+        li    a0, SYS_BRK              # the per-process tables are its heap,
+        li    a1, BRK_QUERY            # NPROC words each, one after another
+        sys
+        addi  t0, a0, 1                # t0: the first word's centre
+        li    t1, 3 * NPROC
+        sw    t0, ip_uport
+        add   t0, t0, t1
+        sw    t0, ip_ubuf
+        add   t0, t0, t1
+        sw    t0, ip_usize
+        add   t0, t0, t1
+        sw    t0, ip_udead
+        add   t0, t0, t1
+        sw    t0, ip_tlport
+        add   t0, t0, t1
+        sw    t0, ip_hkind
+        add   t0, t0, t1
+        sw    t0, ip_htcb
+        add   t0, t0, t1
+        sw    t0, ip_hbuf
+        add   t0, t0, t1
+        sw    t0, ip_hn
+        add   t0, t0, t1
+        sw    t0, ip_hdone
+        add   t0, t0, t1
+        addi  a1, t0, -1
+        li    a0, SYS_BRK
+        sys
+        bltz  a0, ip_quit
         li    a0, SYS_NAME             # for ps: a program of the image
         la    a1, ip_myname            # has no argv[0] to name it
         sys
@@ -467,14 +496,16 @@ ip_notice:
 # too long to see acknowledged.
 ip_alarm:
         csrr  s1, time                 # s1: now
+        lw    t0, ip_rany
+        beqz  t0, ip_alarmt            # no receive waits: no need to look
         li    s0, 0                    # s0: a process
 1:      li    t0, 3
         mul   s2, s0, t0
-        la    t0, ip_usize
+        lw    t0, ip_usize
         add   t0, t0, s2
         lw    t1, 0(t0)
         beqz  t1, 2f                   # no receive waits
-        la    t1, ip_udead
+        lw    t1, ip_udead
         add   t1, t1, s2
         lw    t1, 0(t1)
         beqz  t1, 2f                   # it waits for ever
@@ -487,6 +518,7 @@ ip_alarm:
 2:      addi  s0, s0, 1
         li    t0, NPROC
         blt   s0, t0, 1b
+ip_alarmt:
         call  ip_ttimers               # and each connection's
         csrr  s1, time
         lw    a1, ip_spid
@@ -735,7 +767,7 @@ ip_bind:
 5:      call  ip_unbind                # its old port, and what came to it
         li    t0, 3
         mul   t0, s0, t0
-        la    t1, ip_uport
+        lw    t1, ip_uport
         add   t1, t1, t0
         sw    s1, 0(t1)
         mv    a5, s1
@@ -857,18 +889,20 @@ ip_urecv:
         j     ip_answer
 1:      li    t0, 3                    # nothing yet: hold the call
         mul   t0, s0, t0
-        la    t1, ip_ubuf
+        lw    t1, ip_ubuf
         add   t1, t1, t0
         sw    s1, 0(t1)
-        la    t1, ip_usize
+        lw    t1, ip_usize
         add   t1, t1, t0
         addi  t2, s2, 1
         sw    t2, 0(t1)
+        li    t2, 1                    # some receive may wait now
+        sw    t2, ip_rany
         li    t2, 0                    # for ever,
         beqz  s3, 2f
         csrr  t2, time                 # or until then
         add   t2, t2, s3
-2:      la    t1, ip_udead
+2:      lw    t1, ip_udead
         add   t1, t1, t0
         sw    t2, 0(t1)
         call  ip_rearm
@@ -931,13 +965,13 @@ ip_udp:
         mv    s0, a0                   # s0: whose port
         li    t0, 3
         mul   t0, s0, t0
-        la    t1, ip_usize
+        lw    t1, ip_usize
         add   t1, t1, t0
         lw    s2, 0(t1)
         beqz  s2, ip_keep              # no receive waits: keep it
         sw    zero, 0(t1)
         addi  s2, s2, -1               # s2: the receive's size
-        la    t1, ip_ubuf
+        lw    t1, ip_ubuf
         add   t1, t1, t0
         lw    a3, 0(t1)
         li    a2, E_NOROOM
@@ -1099,7 +1133,7 @@ ip_ucopy:
 ip_myport:
         li    t0, 3
         mul   t0, s0, t0
-        la    t1, ip_uport
+        lw    t1, ip_uport
         add   t1, t1, t0
         lw    a0, 0(t1)
         ret
@@ -1108,7 +1142,7 @@ ip_myport:
 # Clobbers t0..t2.
 ip_owner:
         blez  a0, 3f                   # port 0 is nobody's
-        la    t0, ip_uport
+        lw    t0, ip_uport
         li    t1, 0
 1:      lw    t2, 0(t0)
         beq   t2, a0, 2f
@@ -1126,10 +1160,10 @@ ip_owner:
 ip_unbind:
         li    t0, 3
         mul   t0, s0, t0
-        la    t1, ip_uport
+        lw    t1, ip_uport
         add   t1, t1, t0
         sw    zero, 0(t1)
-        la    t1, ip_usize
+        lw    t1, ip_usize
         add   t1, t1, t0
         sw    zero, 0(t1)
         la    t0, ip_qowner
@@ -1182,14 +1216,18 @@ ip_rearm:
         bltz  a1, 3f
         bge   t0, a1, 2f
 3:      mv    a1, t0
-2:      li    t1, 0                    # t1: a process
+2:      lw    t2, ip_rany
+        beqz  t2, ip_rearmt            # no receive waits: no need to look
+        li    a3, 0                    # a3: 1 once one is seen to wait
+        li    t1, 0                    # t1: a process
 4:      li    t2, 3
         mul   t2, t1, t2
-        la    t3, ip_usize
+        lw    t3, ip_usize
         add   t3, t3, t2
         lw    t3, 0(t3)
         beqz  t3, 6f
-        la    t3, ip_udead
+        li    a3, 1
+        lw    t3, ip_udead
         add   t3, t3, t2
         lw    t0, 0(t3)
         beqz  t0, 6f                   # it waits for ever
@@ -1199,6 +1237,8 @@ ip_rearm:
 6:      addi  t1, t1, 1
         li    t2, NPROC
         blt   t1, t2, 4b
+        sw    a3, ip_rany
+ip_rearmt:
         la    t3, ip_tcbs              # and each connection's
         li    t1, IPD_NTCP
 7:      lw    t0, IT_STATE(t3)
@@ -1600,7 +1640,7 @@ ip_listen:
         bgt   a2, t0, ip_answer
         beqz  a2, 2f
         li    a5, E_BUSY
-        la    t0, ip_tlport
+        lw    t0, ip_tlport
         li    t1, 0                    # t1: a process
 1:      lw    t2, 0(t0)
         bne   t2, a2, 3f
@@ -1611,7 +1651,7 @@ ip_listen:
         blt   t1, t2, 1b
 2:      li    t0, 3
         mul   t0, s0, t0
-        la    t1, ip_tlport
+        lw    t1, ip_tlport
         add   t1, t1, t0
         sw    a2, 0(t1)
         li    a5, 0
@@ -1621,7 +1661,7 @@ ip_listen:
 ip_accept:
         li    t0, 3
         mul   t0, s0, t0
-        la    t1, ip_tlport
+        lw    t1, ip_tlport
         add   t1, t1, t0
         lw    t1, 0(t1)
         beqz  t1, ip_answer            # not listening
@@ -1664,19 +1704,21 @@ ip_twrite:
 ip_thold:                              # hold call s4 of process s0
         li    t0, 3
         mul   t0, s0, t0
-        la    t1, ip_hkind
+        lw    t1, ip_hkind
         add   t1, t1, t0
         sw    s4, 0(t1)
-        la    t1, ip_htcb
+        li    t1, 1                    # some call is held now
+        sw    t1, ip_hany
+        lw    t1, ip_htcb
         add   t1, t1, t0
         sw    a2, 0(t1)
-        la    t1, ip_hbuf
+        lw    t1, ip_hbuf
         add   t1, t1, t0
         sw    a3, 0(t1)
-        la    t1, ip_hn
+        lw    t1, ip_hn
         add   t1, t1, t0
         sw    a4, 0(t1)
-        la    t1, ip_hdone
+        lw    t1, ip_hdone
         add   t1, t1, t0
         sw    zero, 0(t1)
         j     ip_wait
@@ -1703,10 +1745,10 @@ ip_tended:
         sw    ra, 0(sp)
         li    t0, 3
         mul   t0, s0, t0
-        la    t1, ip_hkind
+        lw    t1, ip_hkind
         add   t1, t1, t0
         sw    zero, 0(t1)
-        la    t1, ip_tlport
+        lw    t1, ip_tlport
         add   t1, t1, t0
         sw    zero, 0(t1)
         addi  s1, s0, 1                # s1: its mark
@@ -1740,17 +1782,22 @@ ip_tended:
 ip_tserve:
         addi  sp, sp, -3
         sw    ra, 0(sp)
+        lw    t0, ip_hany
+        beqz  t0, ip_tsv2              # no call held: no need to look
+        sw    zero, ip_hany            # until one is seen still held
         li    s0, 0                    # s0: a process
 ip_tsv1:
         li    t0, 3
         mul   s7, s0, t0               # s7: its entries' offset
-        la    t0, ip_hkind
+        lw    t0, ip_hkind
         add   t0, t0, s7
         lw    s4, 0(t0)                # s4: its held call
         beqz  s4, ip_tsvnext
+        li    t0, 1                    # held, perhaps still after this
+        sw    t0, ip_hany
         li    t0, IPD_HACCEPT
         beq   s4, t0, ip_tsvaccept
-        la    t0, ip_htcb
+        lw    t0, ip_htcb
         add   t0, t0, s7
         lw    a0, 0(t0)
         call  ip_tcb
@@ -1767,7 +1814,7 @@ ip_tsv1:
         bne   t0, t1, ip_tsvnext       # or nothing yet
         lw    a2, IT_ERR(s3)
         j     ip_tsvreply
-2:      la    t0, ip_hn
+2:      lw    t0, ip_hn
         add   t0, t0, s7
         lw    t1, 0(t0)
         ble   s5, t1, 3f
@@ -1777,7 +1824,7 @@ ip_tsv1:
         li    a0, SYS_COPYOUT
         mv    a1, s0
         mv    a2, s6
-        la    t0, ip_hbuf
+        lw    t0, ip_hbuf
         add   t0, t0, s7
         lw    a3, 0(t0)
         mv    a4, s5
@@ -1799,7 +1846,7 @@ ip_tsv1:
         beqz  s8, ip_tsvreply
         li    a2, E_FAULT
 ip_tsvreply:                           # answer process s0's held call: a2
-        la    t0, ip_hkind
+        lw    t0, ip_hkind
         add   t0, t0, s7
         sw    zero, 0(t0)
         li    a0, SYS_REPLY
@@ -1821,10 +1868,10 @@ ip_tsvwrite:                           # a write: room for some of the rest
         li    t0, IPD_TBUF
         sub   s6, t0, s5               # s6: its room
         beqz  s6, ip_tsvnext
-        la    t0, ip_hn
+        lw    t0, ip_hn
         add   t0, t0, s7
         lw    t1, 0(t0)
-        la    t0, ip_hdone
+        lw    t0, ip_hdone
         add   t0, t0, s7
         lw    s8, 0(t0)                # s8: written so far
         sub   t1, t1, s8               # t1: the rest
@@ -1834,7 +1881,7 @@ ip_tsvwrite:                           # a write: room for some of the rest
         add   a3, a0, s5
         li    a0, SYS_COPYIN
         mv    a1, s0
-        la    t0, ip_hbuf
+        lw    t0, ip_hbuf
         add   t0, t0, s7
         lw    a2, 0(t0)
         add   a2, a2, s8
@@ -1845,10 +1892,10 @@ ip_tsvwrite:                           # a write: room for some of the rest
         add   t0, s5, s6
         sw    t0, IT_LEN(s3)
         add   s8, s8, s6
-        la    t0, ip_hdone
+        lw    t0, ip_hdone
         add   t0, t0, s7
         sw    s8, 0(t0)
-        la    t0, ip_hn
+        lw    t0, ip_hn
         add   t0, t0, s7
         lw    a2, 0(t0)
         beq   s8, a2, ip_tsvreply      # all of it
@@ -1879,7 +1926,7 @@ ip_tsvaccept:                          # an accept: a connection established
         sw    zero, IT_STATE(s3)
         mv    a2, s5
         j     ip_tsvreply
-4:      la    t0, ip_hkind
+4:      lw    t0, ip_hkind
         add   t0, t0, s7
         sw    zero, 0(t0)
         mv    a2, a0
@@ -2877,7 +2924,7 @@ ip_tfind:
 # ip_tlistener: a0 = the process listening on TCP port a0, IPD_NONE for
 # nobody. Clobbers t0..t2.
 ip_tlistener:
-        la    t0, ip_tlport
+        lw    t0, ip_tlport
         li    t1, 0
 1:      lw    t2, 0(t0)
         beq   t2, a0, 2f
@@ -2909,7 +2956,7 @@ ip_tport:
 4:      addi  t0, t0, IT_SIZE
         addi  t1, t1, -1
         bnez  t1, 3b
-        la    t0, ip_tlport
+        lw    t0, ip_tlport
         li    t1, NPROC
 5:      lw    t2, 0(t0)
         beq   t2, a0, 6f
@@ -2948,20 +2995,25 @@ ip_usport:  .word 0                    # ip_uout's source port
 ip_idst:    .word 0                    # the packet looked at: to whom
 ip_ephem:   .word IPD_EPHEMERAL        # the port bind(0) tries next
 ip_qnext:   .word 0                    # the next kept datagram's number
-ip_uport:   .words NPROC               # each process's port, 0 for none,
-ip_ubuf:    .words NPROC               # its waiting receive's buffer,
-ip_usize:   .words NPROC               # size plus 1 (0 for none),
-ip_udead:   .words NPROC               # and time limit (0 for none)
+ip_uport:   .word 0                   # each process's port, 0 for none,
+ip_ubuf:    .word 0                   # its waiting receive's buffer,
+ip_usize:   .word 0                   # size plus 1 (0 for none),
+ip_udead:   .word 0                   # and time limit (0 for none)
 ip_qowner:  .words IPD_SLOTS           # each slot's process plus 1 (0 free),
 ip_qlen:    .words IPD_SLOTS           # its datagram's length,
 ip_qseq:    .words IPD_SLOTS           # and number, the oldest least
 ip_arps:    .words 3 * IPD_ARPS        # address, Ethernet address halves
-ip_tlport:  .words NPROC               # each process's TCP listening port,
-ip_hkind:   .words NPROC               # its held call on a connection (IPD_H...),
-ip_htcb:    .words NPROC               # on which,
-ip_hbuf:    .words NPROC               # its buffer,
-ip_hn:      .words NPROC               # its n,
-ip_hdone:   .words NPROC               # and, writing, how much has gone
+ip_tlport:  .word 0                   # each process's TCP listening port,
+ip_rany:    .word 0                    # 0 when no receive waits (ip_usize all
+                                       # 0): set when one may, cleared by
+                                       # ip_rearm when it sees none
+ip_hany:    .word 0                    # the same for held calls (ip_hkind),
+                                       # cleared by ip_tserve
+ip_hkind:   .word 0                   # its held call on a connection (IPD_H...),
+ip_htcb:    .word 0                   # on which,
+ip_hbuf:    .word 0                   # its buffer,
+ip_hn:      .word 0                   # its n,
+ip_hdone:   .word 0                   # and, writing, how much has gone
 ip_gsrc:    .word 0                    # the segment being looked at: from,
 ip_gsport:  .word 0                    # its ports,
 ip_gdport:  .word 0
@@ -2982,4 +3034,6 @@ ip_tcbs:    .words IPD_NTCP * IT_SIZE / 3   # the connections
 ip_name:    .string "ip"
 ip_netname: .string "net"
 ip_myname:  .string "ipd"
+ip_end:
+        .assert ip_end <= V_USER + 9842, "ipd's image outgrew its page: move a table to its heap"
         .nocompress

@@ -6,11 +6,8 @@ schedule:
         lw    t0, PCB_STATE(s0)
         li    t1, ST_RUNNING
         bne   t0, t1, pick             # it blocked or exited
-        li    t0, ST_READY             # preempted or yielded: it can run again
-        sw    t0, PCB_STATE(s0)
-        lw    t0, nready
-        addi  t0, t0, 1
-        sw    t0, nready
+        mv    a0, s0                   # preempted or yielded: it can run
+        call  rk_requeue               # again, after those ready (sched.rs)
 
 # pick: run the next ready process after s0, any record: s0's turn last
 # (rk_pick, kernel/rust/trykern/src/sched.rs, which also wakes the
@@ -79,6 +76,10 @@ idle:
         add   t1, t1, s2
         csrr  t2, time
         sw    t2, 0(t1)
+        li    t0, PTBR_BOOT            # leave the address space of whatever
+        csrw  ptbr, t0                 # ran here last: it may end on another
+                                       # hart while this one waits, and its
+                                       # tables go back as free pages
         call  klock_give
         wfi
         call  klock_take
@@ -111,7 +112,7 @@ idle:
 
 # a0 = the number of the process in s0.
 current_pid:
-        la    t0, procs
+        lw    t0, procs_at
         sub   t0, s0, t0
         li    t1, PCB_SIZE
         div   a0, t0, t1

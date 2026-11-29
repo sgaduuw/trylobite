@@ -49,9 +49,34 @@ pub extern "C" fn rk_page_init() {
     let ram = load_at(addr(V_POWER), POWER_RAM).min(MEM_MAX);
     write::ram_pages(ram);
     let (last, above) = image(read::nprog() as i32 - 1);
-    let p_free = last + 1 + above as Word;
+    let tables = last + 1 + above as Word;
+    let p_free = tables + table_pages();
     write::fresh_page(p_free);
     write::free_count((ram - p_free + 1).max(0)); // pages p_free to ram_pages
+    // The process table, then each slot's epoch, then each hart's seen
+    // epochs, in pages of their own after the images (kernel/data.s):
+    // one run of pages is one run of the direct map. Nothing has written
+    // them since reset, which leaves RAM zero (detrytus docs/platform.md),
+    // so every slot starts ST_EXITED, free, as when the table was in the
+    // image; clearing its 32 pages here would cost boot millions of steps.
+    let procs = first(tables) as isize as Word + 1; // the first word's centre
+    let epochs = procs + NPROC * PCB_SIZE;
+    unsafe {
+        store((&raw const kdata::procs_at).cast_mut(), procs);
+        store((&raw const kdata::epochs_at).cast_mut(), epochs);
+        let seen = epochs + 3 * NPROC;
+        store((&raw const kdata::seen_at).cast_mut(), seen);
+        let sleep = seen + 3 * NHART * NPROC;
+        store((&raw const kdata::sleep_at).cast_mut(), sleep);
+        store((&raw const kdata::run_at).cast_mut(), sleep + 3 * NPROC);
+    }
+}
+
+/// The pages the process table, the slots' epochs, the harts' seen
+/// epochs, the sleepers' list and the run queue take, together.
+const fn table_pages() -> Word {
+    let trytes = NPROC * PCB_SIZE + 3 * NPROC + 3 * NHART * NPROC + 2 * 3 * NPROC;
+    (trytes + PAGE - 1) / PAGE
 }
 
 /// Program `n`'s image, as the build loaded it: its first page, and how
@@ -383,6 +408,7 @@ pub fn free_slot() -> Option<Proc> {
 /// coprocessor bank or translations belong to yet. The next free_slot
 /// looks after it.
 pub fn claim(s: Proc, space: Proc) {
+    crate::sched::unlist(s); // its last tenant may still be on the lists
     unsafe { core::ptr::write_bytes(s.at(-1), 0, PCB_SIZE as usize) };
     s.set(PCB_SPACE, space.pid()); // before anything reaches its descriptors
     // No hart's coprocessor bank is its yet: it starts from its zeroed

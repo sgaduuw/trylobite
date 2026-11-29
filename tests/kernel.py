@@ -21,7 +21,20 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
-RAM_PAGES = 40  # RAM of a machine build() makes, unless a test says
+
+
+def _table_pages() -> int:
+    """The pages the kernel takes at boot for the process table and what
+    goes with it, after the program images (mm.rs, table_pages)."""
+    from tools import fs
+
+    k = fs.L
+    trytes = k["NPROC"] * (k["PCB_SIZE"] + 9) + 3 * k["NHART"] * k["NPROC"]
+    return -(-trytes // k["PAGE"])
+
+
+TABLE_PAGES = _table_pages()
+RAM_PAGES = 60 + TABLE_PAGES  # RAM of a machine build() makes, unless a test says
 SHELL_RAM_PAGES = 243  # ... and of one an assembled file (shell.s) runs on
 # Harts the machine has when a test does not say: the suite runs once
 # with each of these (tests/conftest.py sets it).
@@ -307,6 +320,15 @@ class Run:
     hotplug: list[str]  # the --plug and --unplug options it ran with
     input_options: list[str]  # --input FILE, if it was given console input
     disk_options: list[str]  # --disk FILE --disk-blocks N, if it had a disk
+
+    def procs(self) -> int:
+        """The process table's physical address, once the program has
+        stopped: rk_page_init took pages for it and left their address,
+        through the direct map, in procs_at."""
+        k = self.image.symbols
+        (at,) = self.words([self.image.labels["procs_at"] + k["KOFF"]])
+        assert at is not None
+        return at - k["DMAP"]
 
     def words(self, addresses: list[int]) -> list[int | None]:
         """Words of physical memory once the program has stopped, each
@@ -635,7 +657,7 @@ def run(
     prog1: str = DONE,
     prog2: str = DONE,
     ram_pages: int | None = None,
-    max_steps: int = 2_000_000,
+    max_steps: int = 20_000_000,
     harts: int | None = None,
     plug: list[tuple[int, int]] = (),
     unplug: list[tuple[int, int]] = (),

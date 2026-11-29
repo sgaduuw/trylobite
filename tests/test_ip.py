@@ -153,7 +153,7 @@ def test_ifconfig_says_and_sets_the_address():
         "ifconfig\nifconfig nameserver x\n",
         disk=bin_disk(),
         link="loop",
-        max_steps=10_000_000,
+        max_steps=30_000_000,
     )
     assert result.exit_code == 0, result.console
     out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)

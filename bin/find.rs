@@ -14,8 +14,8 @@
 //! cannot be read (said on standard error, and the walk goes on) or
 //! output fails, and 2 for an expression find does not know.
 //!
-//! A program has nine descriptors, so a directory is not kept open while
-//! the walk is below it: its names are read into a buffer on the heap
+//! A directory is not kept open while the walk is below it, so a deep
+//! tree takes no descriptor per level: its names are read into a buffer on the heap
 //! first, and the directory closed. The paths still to visit wait on the
 //! heap too, not in a recursion, so a deep tree needs no deep stack.
 #![no_std]

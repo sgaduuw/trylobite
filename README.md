@@ -102,7 +102,7 @@ trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
 trylobite: disk0: block device, no disk, at page -14
 trylobite: net0: network device, no link, at page -16
-trylobite: process table: 27 slots, 3 programs in the image
+trylobite: process table: 243 slots, 3 programs in the image
 trylobite: starting init
 init: starting pong and ping
 trylobite: process 0 exited with code 0
@@ -147,7 +147,7 @@ trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
 trylobite: disk0: block device, 243 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
-trylobite: process table: 27 slots, 10 programs in the image
+trylobite: process table: 243 slots, 10 programs in the image
 trylobite: starting init
 init: started console, process 1
 init: started disk, process 2
@@ -231,7 +231,7 @@ trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
 trylobite: disk0: block device, 243 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
-trylobite: process table: 27 slots, 10 programs in the image
+trylobite: process table: 243 slots, 10 programs in the image
 trylobite: starting init
 init: started console, process 1
 init: started disk, process 2

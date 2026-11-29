@@ -150,8 +150,8 @@ fn serve_all() -> i32 {
         };
         served += 1;
         // Each connection is a process of its own, `sshd -i` with the
-        // connection as its standard input: a process has NDESC (9)
-        // descriptors, and a session needs six for its pipes.
+        // connection as its standard input; a session needs six
+        // descriptors for its pipes, of a process's NDESC.
         // The IP server gives a connection marked not to be inherited.
         let _ = stream.as_fd().set_inherit(true);
         let child = Command::new(&me)
@@ -505,9 +505,7 @@ fn session(link: &Arc<Link>, rx: &mut Receiver, login: &Login) -> io::Result<()>
 /// Start the user's shell, or `SHELL -c command`, and a thread carrying
 /// its output to the channel until it ends.
 fn start(link: &Arc<Link>, login: &Login, command: Option<&[u8]>, pty: bool) -> io::Result<(Program, thread::JoinHandle<()>)> {
-    // Standard output and error are one pipe, as a terminal would be:
-    // a process has NDESC (9) descriptors, and a second pipe, with the
-    // spares spawn keeps, would take more.
+    // Standard output and error are one pipe, as a terminal would be.
     let (out_read, out_write) = process::pipe()?;
     let _ = out_read.set_inherit(false);
     let err_write = out_write.try_clone()?;

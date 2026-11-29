@@ -220,4 +220,6 @@ dk_blocks: .words NPROC                # operation plus 1 (0 for none), the
 dk_bufs: .words NPROC                  # block, and the buffer
 dk_name: .string "disk"
 dk_myname: .string "diskd"
+dk_end:
+        .assert dk_end <= V_USER + 9842, "diskd's image outgrew its page: move a table to its heap"
         .nocompress

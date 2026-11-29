@@ -111,7 +111,7 @@ pub extern "C" fn rk_sys_sleep(p: *mut u8) -> i32 {
         return 0; // that time has come
     }
     p.set(PCB_STATE, ST_SLEEP); // its saved a1 keeps the time
-    crate::sched::sleeps_until(p.get(PCB_A1));
+    crate::sched::sleeps_until(p, p.get(PCB_A1));
     1
 }
 
@@ -132,7 +132,7 @@ pub extern "C" fn rk_sys_alarm(p: *mut u8) {
     if until >= 0 {
         // 0 means none: time 1 has come as surely.
         p.set(PCB_ALARM, until.max(1));
-        crate::sched::sleeps_until(until.max(1));
+        crate::sched::sleeps_until(p, until.max(1));
     }
     p.set(PCB_A0, 0);
 }

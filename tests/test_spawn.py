@@ -3,6 +3,7 @@
 from tests.kernel import (
     DONE,
     EXIT,
+    TABLE_PAGES,
     _assemble,
     build,
     exit_with,
@@ -13,7 +14,7 @@ from tests.kernel import (
 from tools import fs
 
 NPROC = fs.L["NPROC"]
-P_FREE = fs.L["P_PROG0"] + 3  # the tests' builds have three programs
+P_FREE = fs.L["P_PROG0"] + 3 + TABLE_PAGES  # three programs, then the tables
 PAGES_PER_PROCESS = fs.L["PAGES_PER_PROCESS"]
 
 WAIT = "li a0, SYS_RECV\n        sys\n        " + DONE  # holds its pages
@@ -76,15 +77,17 @@ def test_spawn_fails_when_memory_runs_out():
 def test_spawn_fails_when_the_table_is_full():
     # Room in memory for one process more than there are slots: init and
     # NPROC - 1 children fill the table, and the next spawn finds no slot.
-    calls = "\n        ".join(spawn(1) for _ in range(NPROC - 1))
     init = f"""
-        {calls}
+        li    s1, NPROC - 1
+1:      {spawn(1)}
+        addi  s1, s1, -1
+        bnez  s1, 1b
         {spawn(1)}
         mv    a1, a0
         {EXIT}
     """
     pages = P_FREE + PAGES_PER_PROCESS * (NPROC + 1)
-    result = run(init, WAIT, ram_pages=pages, max_steps=10_000_000)
+    result = run(init, WAIT, ram_pages=pages, max_steps=100_000_000)
     assert result.code_of(0) == -1
 
 
@@ -148,7 +151,7 @@ msg_b:  .string "B\\n"
         bne   s1, t0, 1b
         {DONE}
     """
-    result = run(init, first, second, max_steps=10_000_000)
+    result = run(init, first, second, max_steps=100_000_000)
     assert result.exit_code == 0
     assert result.console.count("A\n") == 1
     # Slots 2 to NPROC - 1, then slot 1 again (slot 0 is init's).
@@ -179,7 +182,7 @@ def test_a_recycled_page_table_starts_empty():
     result = run_image(image)
     assert result.exit_code == 1  # deadlock: program 2 waits forever
     k = image.symbols
-    procs = image.labels["procs"] + k["KOFF"]  # physical address
+    procs = result.procs()
 
     def record(slot: int, offset: int) -> int:
         return procs + slot * k["PCB_SIZE"] + offset
@@ -221,7 +224,7 @@ def test_a_build_may_add_up_to_nprog_max_programs():
         {EXIT}
 {progs}""",
     )
-    pages = fs.L["P_PROG0"] + last + 1 + 3 * PAGES_PER_PROCESS
+    pages = fs.L["P_PROG0"] + last + 1 + TABLE_PAGES + 3 * PAGES_PER_PROCESS
     result = run_image(image, ram_pages=pages)
     assert result.code_of(0) == last + fs.L["E_NOPROG"]
 
@@ -264,9 +267,9 @@ far:    la    t0, middle
         {EXIT}
 """,
     )
-    # Free from P_PROG0 + 5 to the last page: init, the log's page, and
-    # program 1 with its two pages more.
-    pages = fs.L["P_PROG0"] + 5 - 1 + 2 * PAGES_PER_PROCESS + 1 + 2
+    # Free from P_PROG0 + 5, past the process table's pages, to the last
+    # page: init, the log's page, and program 1 with its two pages more.
+    pages = fs.L["P_PROG0"] + 5 - 1 + TABLE_PAGES + 2 * PAGES_PER_PROCESS + 1 + 2
     assert run_image(image, ram_pages=pages).code_of(0) == 7 * 1000 + 42
     short = run_image(image, ram_pages=pages - 1)  # program 1 does not fit
     assert short.code_of(0) == 7 * 1000 + fs.L["E_NOMEM"]

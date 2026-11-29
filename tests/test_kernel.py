@@ -168,7 +168,7 @@ def test_labels_are_the_addresses_code_runs_at():
     assert image.labels["kentry"] == k["P_KCODE"] * k["PAGE"] - 9840 - k["KOFF"]
     load = image.labels["kentry"] + k["KOFF"]
     assert load in image.trytes  # the code itself sits at the load address
-    assert image.labels["procs"] % 3 == 0  # .words: a word-aligned table
+    assert image.labels["procs_at"] % 3 == 0  # .word: word-aligned
 
 
 def test_the_kernel_alone_says_how_to_build_it():

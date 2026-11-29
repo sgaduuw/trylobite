@@ -124,9 +124,10 @@ struct Server {
     a: [i64; 3],
 }
 
-/// The server's state, about 14,000 trytes (most of it the bit sets of
-/// which blocks are in use), in its heap rather than its image, where
-/// those zeros would take a page and so two of RAM. brk's pages are
+/// The server's state, a few pages (the bit sets of which blocks are in
+/// use, a record for each of NFILE files and a directory for each of
+/// NPROC processes), in its heap rather than its image, where those
+/// zeros would take pages, and so twice as many of RAM. brk's pages are
 /// zeroed, so only what is not zero in a new server is set.
 fn server() -> &'static mut Server {
     let start = sys::call(SYS_BRK, BRK_QUERY, 0, 0, 0, 0); // the heap's start

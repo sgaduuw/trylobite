@@ -352,8 +352,8 @@
         .equ  FD_NOINHERIT, 1             # a child does not get a copy: for a
                                           # descriptor a parent keeps for later,
                                           # such as a pipe's other end
-        .equ  NDESC,      9               # descriptors per process
-        .equ  NHANDLE,   27               # handles a server may give, 0 to 26
+        .equ  NDESC,     81               # descriptors per process
+        .equ  NHANDLE,  243               # handles a server may give, 0 to 242
         .equ  STDIN,      0
         .equ  STDOUT,     1
         .equ  STDERR,     2
@@ -1092,7 +1092,7 @@
         .equ  O_CREAT,  3                 # writing) and O_APPEND (write at its end,
         .equ  O_TRUNC,  9                 # each time): ternary digits of 0 or 1,
         .equ  O_APPEND, 27                # so they add as Unix flags OR together
-        .equ  NFILE, 27                   # files the file server keeps open, a
+        .equ  NFILE, 243                  # files the file server keeps open, a
         .equ  FD,           9             # record each, its handle the index:
                                           # three words each,
         .equ  FD_INO,       0             # the inode, NO_INO when closed,
@@ -1128,7 +1128,7 @@
 # One record per process, in words. Register r is saved at 3 * (r + 13), so
 # sp (r-13) is at 0 and t6 (r13) at 78; r0 has a slot that is never used.
 
-        .equ  NPROC, 27
+        .equ  NPROC, 243
         .equ  PCB_SP,      0              # saved sp
         .equ  PCB_TP,      6              # saved tp
         .equ  PCB_GP,      9              # saved gp
@@ -1193,16 +1193,14 @@
         .equ  PCB_SERVES, 159             # 1 once it has called receive: it is told
                                           # of every process that ends (of its
                                           # children's, it is told from the start)
-        .equ  PCB_NOTES,  161             # NPROC trytes, 161 to 187 (in the words
-                                          # at 162 to 186): 1 for each process
-                                          # that has ended since receive last told it
+        # 161 to 188 were PCB_NOTES, which outgrew them (below)
         .equ  PCB_TURN,   189             # receive: the caller it took last
         .equ  PCB_DESCS,  192             # NDESC descriptors, three words each: the
                                           # server plus 1 (0 for none), the handle
                                           # and its flags (FD_NOINHERIT or 0)
         .equ  DESC,         9             # trytes per descriptor
-        .equ  PCB_CLOSED, PCB_DESCS + NDESC * DESC - 1   # NHANDLE trytes, 272 to
-                                          # 298 (in the words at 273 to 297): 1 for
+        .equ  PCB_CLOSED, PCB_DESCS + NDESC * DESC - 1   # NHANDLE trytes (in
+                                          # the words from PCB_CLOSED + 1): 1 for
                                           # each of its handles that no descriptor
                                           # has named since receive last told it
         .equ  PCB_CPU,    PCB_CLOSED + NHANDLE + 1   # ticks it has run in user
@@ -1220,7 +1218,10 @@
         .equ  PCB_SIGNALS, PCB_RANG + 2   # NPROC trytes (in the words from
                                           # PCB_RANG + 3): 1 for each process that
                                           # has notified it since receive last told it
-        .equ  PCB_IMAGE,  PCB_SIGNALS + NPROC + 1   # the pages its image takes,
+        .equ  PCB_NOTES,  PCB_SIGNALS + NPROC   # NPROC trytes (in the words
+                                          # from PCB_NOTES + 1): 1 for each process
+                                          # that has ended since receive last told it
+        .equ  PCB_IMAGE,  PCB_NOTES + NPROC + 1   # the pages its image takes,
                                           # its own and those above it: leaf
                                           # entries 0 to PCB_IMAGE - 1
         .equ  PCB_MAPPED, PCB_IMAGE + 3   # the pages its leaf table maps that
@@ -1260,10 +1261,19 @@
         .equ  PCB_SGID,   PCB_EGID + 3
         .equ  PCB_NGROUPS, PCB_SGID + 3   # how many supplementary groups,
         .equ  PCB_GROUPS, PCB_NGROUPS + 3 # and they, NGROUPS words
-        .equ  PCB_SIZE,   PCB_GROUPS + 3 * NGROUPS
+        # A server's own, in the record of the thread that gave the handles:
+        .equ  PCB_REFS,   PCB_GROUPS + 3 * NGROUPS   # NHANDLE words: how many
+                                          # descriptors, in every process, name
+                                          # each of its handles (desc.rs); at 0
+                                          # it gets NOTE_CLOSED
+        .equ  PCB_NAMED,  PCB_REFS + 3 * NHANDLE   # ... and how many in all
+        .equ  PCB_LISTED, PCB_NAMED + 3   # 1 while on the sleepers' list
+                                          # (sched.rs)
+        .equ  PCB_QUEUED, PCB_LISTED + 3  # 1 while on the run queue (sched.rs)
+        .equ  PCB_SIZE,   PCB_QUEUED + 3
         .assert (PCB_RUID - CR_RUID == PCB_EGID - CR_EGID) * (PCB_RUID - CR_RUID == PCB_GROUPS - CR_GROUPS), "getcred copies the record's ids in CR_ order"
         .assert PCB_SIZE % 3 == 0, "PCB_SIZE is not whole words"
-        .assert PCB_NOTES + NPROC <= PCB_TURN - 1, "PCB_NOTES runs into PCB_TURN's trytes"
+        .assert (PCB_NOTES + 1) % 3 == 0, "receive reads PCB_NOTES a word at a time"
         .assert (PCB_SIGNALS + 1) % 3 == 0, "receive reads PCB_SIGNALS a word at a time"
         .assert (NPROC % 3 == 0) * (NHANDLE % 3 == 0), "receive reads PCB_NOTES and PCB_CLOSED a word at a time"
         .assert PCB_IRQS + NSRC <= 125, "PCB_IRQS runs into PCB_RETRY's word"
