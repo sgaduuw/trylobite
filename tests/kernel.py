@@ -531,6 +531,29 @@ def shell_filesystem(blocks: int):
     return made, free - len(made.free_blocks())
 
 
+_SYSTEM: dict[int, bytes] = {}
+
+
+def _system_image(blocks: int) -> bytes:
+    """A filesystem of `blocks` blocks holding /bin and /sbin with every
+    program: each one is a transaction of the host tool (a process), some
+    seventy for the whole set, so it is made once for each size a process
+    asks for, and bin_disk starts from a copy of its bytes."""
+    if blocks not in _SYSTEM:
+        from tools.fs import Filesystem
+
+        if not _BIN:
+            for source in bin_sources():
+                _BIN[disk_path(source)] = built(source)
+        made = Filesystem.new(blocks)
+        made.mkdir("bin")
+        made.mkdir("sbin")
+        for path, trytes in _BIN.items():
+            made.write_trytes(path, trytes)
+        _SYSTEM[blocks] = made.image.read_bytes()
+    return _SYSTEM[blocks]
+
+
 def bin_disk(
     blocks: int = 150,
     programs: tuple[Path, ...] = (),
@@ -552,14 +575,7 @@ def bin_disk(
     passwords set in the third."""
     from tools.fs import Filesystem
 
-    if not _BIN:
-        for source in bin_sources():
-            _BIN[disk_path(source)] = built(source)
-    made = Filesystem.new(blocks)
-    made.mkdir("bin")
-    made.mkdir("sbin")
-    for path, trytes in _BIN.items():
-        made.write_trytes(path, trytes)
+    made = Filesystem(_system_image(blocks))
     for source in programs:
         made.write_trytes(f"bin/{source.stem}", built(source))
     for name, text in texts.items():
