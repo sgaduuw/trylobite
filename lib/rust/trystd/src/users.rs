@@ -264,3 +264,140 @@ pub fn users() -> Vec<User> {
     });
     all
 }
+
+/// Where the password hashes are: a line per user, `name:hash`, which
+/// only root may read or write (mode 600). An empty hash is no password;
+/// one that is not a hash (`*`, `!`) is an account no password opens.
+pub const SHADOW: &str = "/etc/shadow";
+
+/// User `name`'s password hash from /etc/shadow: None if the file has
+/// no line for it, or cannot be read (not root).
+pub fn shadow_hash(name: &str) -> Option<String> {
+    let mut found = None;
+    lines(SHADOW, 2, |f| {
+        if f[0] == name {
+            found = Some(String::from(f[1]));
+        }
+        found.is_some()
+    });
+    found
+}
+
+/// Set user `name`'s password hash in /etc/shadow, adding a line for it
+/// if there is none: the file is written anew beside the old one, mode
+/// 600 and root's (a setuid program makes it, whose group is still its
+/// user's), and renamed over it, so that a reader sees one or the other.
+pub fn set_shadow_hash(name: &str, hash: &str) -> io::Result<()> {
+    let old = match crate::fs::read_to_string(SHADOW) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let mut text = String::new();
+    let mut done = false;
+    for line in old.lines() {
+        if line.split(':').next() == Some(name) && !done {
+            let rest = line.splitn(3, ':').nth(2);
+            text.push_str(name);
+            text.push(':');
+            text.push_str(hash);
+            if let Some(rest) = rest {
+                text.push(':');
+                text.push_str(rest);
+            }
+            done = true;
+        } else {
+            text.push_str(line);
+        }
+        text.push('\n');
+    }
+    if !done {
+        text.push_str(name);
+        text.push(':');
+        text.push_str(hash);
+        text.push('\n');
+    }
+    let new = "/etc/shadow.new";
+    let _ = crate::fs::remove_file(new);
+    let mut f = crate::fs::OpenOptions::new().write(true).create_new(true).open(new)?;
+    crate::fs::set_permissions(new, crate::fs::Permissions::from_mode(0o600))?;
+    crate::fs::chown(new, Some(ROOT as i32), Some(sys::ROOT_GID))?;
+    io::Write::write_all(&mut f, text.as_bytes())?;
+    drop(f);
+    crate::fs::rename(new, SHADOW)
+}
+
+/// Print `prompt` on standard output and read a line from standard
+/// input, as typed at the console or over telnet: echoed if `echo` (a
+/// name), not if not (a password, as Unix's getpass). Backspace erases,
+/// Ctrl-U the whole line, Ctrl-C drops it (an empty line). None at the
+/// end of the input, or Ctrl-D on an empty line.
+pub fn ask(prompt: &str, echo: bool) -> Option<String> {
+    const BS: u8 = 8;
+    const DEL: u8 = 127;
+    const CTRL_D: u8 = 4;
+    const CTRL_U: u8 = 21;
+    const CR: u8 = 13;
+    let out = |b: &[u8]| {
+        let _ = io::write_fd(sys::STDOUT, b);
+    };
+    out(prompt.as_bytes());
+    let mut line: Vec<u8> = Vec::new();
+    let mut key = [0u8; 1];
+    loop {
+        match io::read_fd(sys::STDIN, &mut key) {
+            Ok(1) => {}
+            _ => {
+                out(b"\n");
+                return None;
+            }
+        }
+        match key[0] {
+            CR | b'\n' => break,
+            CTRL_D if line.is_empty() => {
+                out(b"\n");
+                return None;
+            }
+            k if k == sys::CTRL_C as u8 => {
+                line.clear();
+                break;
+            }
+            BS | DEL => {
+                if line.pop().is_some() && echo {
+                    out(b"\x08 \x08");
+                }
+            }
+            CTRL_U => {
+                if echo {
+                    for _ in 0..line.len() {
+                        out(b"\x08 \x08");
+                    }
+                }
+                line.clear();
+            }
+            k if k >= b' ' => {
+                line.push(k);
+                if echo {
+                    out(&key);
+                }
+            }
+            _ => {}
+        }
+    }
+    out(b"\n");
+    Some(String::from_utf8_lossy(&line).into_owned())
+}
+
+/// Become `user` for good, as login and su do (root only, E_PERM): its
+/// groups (its own and those /etc/group lists it in) as the
+/// supplementary ones, its group and then its user id, all three each.
+pub fn become_user(user: &User) -> io::Result<()> {
+    let mut groups = groups_of(&user.name);
+    if !groups.contains(&user.gid) {
+        groups.insert(0, user.gid);
+    }
+    groups.truncate(sys::NGROUPS as usize);
+    setgroups(&groups)?;
+    setgid(user.gid)?;
+    setuid(user.uid)
+}

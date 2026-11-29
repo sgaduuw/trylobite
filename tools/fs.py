@@ -10,7 +10,10 @@
     tools/fs.py cat IMAGE PATH                a file's text, to stdout
     tools/fs.py put IMAGE FILE [PATH]         add a file, or replace it
     tools/fs.py mkdir IMAGE PATH              make a directory
+    tools/fs.py chmod IMAGE MODE PATH         set a file's mode (octal)
     tools/fs.py rm IMAGE PATH                 remove a file or empty directory
+    tools/fs.py hash PASSWORD                 a password's hash, for
+                                              /etc/shadow
     tools/fs.py check IMAGE                   check it all (fsck)
 
 A file is text, each code point one tryte between 1 and 9,841, or a
@@ -39,7 +42,9 @@ from __future__ import annotations
 
 import argparse
 import ast
+import base64
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -96,6 +101,12 @@ HALF = PAGE // 2  # 9841: the largest tryte, and a block's last offset
 TRYTE_BYTES = 2
 BLOCK_BYTES = PAGE * TRYTE_BYTES
 DTI_MAGIC = b"DTI\x01"
+# The programs that run as the file's owner, root (mode 4755): they
+# read and write /etc/shadow for whoever runs them.
+SETUID = ("/bin/passwd", "/bin/su")
+# Password hashes, as bin/login checks them (trycrypto::password):
+# PBKDF2-HMAC-SHA-256 written as passlib's pbkdf2_sha256.
+PASSWORD_ROUNDS = 2000
 
 
 class FsError(Exception):
@@ -498,8 +509,11 @@ class Filesystem:
         self.write_trytes(path, [ord(c) for c in text])
 
     def write_trytes(self, path: str, trytes: list[int]) -> None:
-        """Make a file of any trytes, or replace one at the same path."""
+        """Make a file of any trytes, or replace one at the same path.
+        A program of SETUID is made setuid."""
         self._run("put", _path(path), self._file("put", trytes))
+        if _path(path) in SETUID:
+            self.chmod(path, L["MODE_PROGRAM"] | L["MODE_SETUID"])
 
     def remove(self, path: str) -> None:
         """Remove a file, or a directory with nothing in it."""
@@ -722,6 +736,20 @@ def assemble(source: Path) -> bytes:
         return out.read_bytes()
 
 
+def _ab64(data: bytes) -> str:
+    return base64.b64encode(data).decode().rstrip("=").replace("+", ".")
+
+
+def password_hash(
+    password: str, salt: bytes | None = None, rounds: int = PASSWORD_ROUNDS
+) -> str:
+    """A password's hash for /etc/shadow, as passwd makes it:
+    `$pbkdf2-sha256$ROUNDS$SALT$HASH`, with a random salt if none."""
+    salt = os.urandom(16) if salt is None else salt
+    key = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, rounds)
+    return f"$pbkdf2-sha256${rounds}${_ab64(salt)}${_ab64(key)}"
+
+
 def kernel(file: Path) -> bytes:
     """A kernel to boot, as an image: a .dti file, or a build such as
     shell.s assembled."""
@@ -762,9 +790,20 @@ def change(args: argparse.Namespace) -> None:
         fs.set_boot(boot_image(kernel(args.kernel)))
     elif args.command == "mkdir":
         fs.mkdir(args.path)
+    elif args.command == "chmod":
+        fs.chmod(args.path, int(args.mode, 8))
     else:
         fs.remove(args.path)
     fs.save(args.image)
+
+
+def list_dir(image: Path, path: str) -> None:
+    """ls: a directory's files and sizes."""
+    for name, node in Filesystem.load(image).listdir(path):
+        if node.is_dir:
+            print(f"{'':8} {name}/")
+        else:
+            print(f"{node.size:8} {name}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -791,12 +830,21 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("mkdir", help="make a directory")
     p.add_argument("image", type=Path)
     p.add_argument("path")
+    p = sub.add_parser("chmod", help="set a file's mode, in octal")
+    p.add_argument("image", type=Path)
+    p.add_argument("mode")
+    p.add_argument("path")
+    p = sub.add_parser("hash", help="a password's hash, for /etc/shadow")
+    p.add_argument("password")
     p = sub.add_parser("rm", help="remove a file or an empty directory")
     p.add_argument("image", type=Path)
     p.add_argument("path")
     p = sub.add_parser("check", help="check the filesystem (fsck)")
     p.add_argument("image", type=Path)
     args = parser.parse_args(argv)
+    if args.command == "hash":
+        print(password_hash(args.password))
+        return 0
 
     try:
         if args.command == "new":
@@ -807,11 +855,7 @@ def main(argv: list[str] | None = None) -> int:
                 put(fs, file)
             fs.save(args.image)
         elif args.command == "ls":
-            for name, node in Filesystem.load(args.image).listdir(args.path):
-                if node.is_dir:
-                    print(f"{'':8} {name}/")
-                else:
-                    print(f"{node.size:8} {name}")
+            list_dir(args.image, args.path)
         elif args.command == "check":
             Filesystem.load(args.image)
         elif args.command == "cat":

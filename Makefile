@@ -3,7 +3,8 @@
 #   make           disk.img: a bootable filesystem with the kernel (shell.s)
 #                  in its boot blocks, every program of bin/ in /bin, of
 #                  sbin/ in /sbin, and etc/init, what init starts, and
-#                  etc/passwd and etc/group, the users and groups, in
+#                  etc/passwd, etc/group and etc/shadow (mode 600), the
+#                  users, groups and password hashes, in
 #                  /etc; and kernel/trykern.s
 #                  and user/fsd-rust.s, the Rust parts of the kernel and of
 #                  the file server
@@ -72,12 +73,14 @@ $(KERNEL_RUST): $(KERNEL_SOURCES) tools/kernel.py
 $(FSD_RUST): $(FSD_SOURCES) tools/server.py
 	tools/server.py -o $@
 
-$(DISK): $(PROGRAMS) $(SYSTEM) $(MODULES) $(SOURCES) $(BOOT_SOURCES) etc/init etc/passwd etc/group tools/fs.py $(shell find tools/rust -type f -not -path '*/target/*')
+$(DISK): $(PROGRAMS) $(SYSTEM) $(MODULES) $(SOURCES) $(BOOT_SOURCES) etc/init etc/passwd etc/group etc/shadow tools/fs.py $(shell find tools/rust -type f -not -path '*/target/*')
 	tools/fs.py new $@.tmp $(BLOCKS) $(PROGRAMS) $(SYSTEM) --boot shell.s
 	tools/fs.py mkdir $@.tmp etc
 	tools/fs.py put $@.tmp etc/init etc/init
 	tools/fs.py put $@.tmp etc/passwd etc/passwd
 	tools/fs.py put $@.tmp etc/group etc/group
+	tools/fs.py put $@.tmp etc/shadow etc/shadow
+	tools/fs.py chmod $@.tmp 600 etc/shadow
 	mv $@.tmp $@
 
 run: $(DISK)

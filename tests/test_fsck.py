@@ -55,7 +55,7 @@ def test_fsck_finds_a_sound_disk_sound(shell):
     )
     assert "$ fsck\n$ echo $?\n0\n" in out
     assert re.search(
-        r"\$ fsck -v\n\d+ inodes, \d+ of 120 blocks in use, commit \d+\n", out
+        r"\$ fsck -v\n\d+ inodes, \d+ of 150 blocks in use, commit \d+\n", out
     ), out
 
 

@@ -1,0 +1,154 @@
+"""Logging in: bin/login at the console (an /etc/init line `login`),
+passwords in /etc/shadow as PBKDF2 hashes (trycrypto::password), and
+the setuid programs that change them and change user: bin/passwd and
+bin/su."""
+
+import re
+
+import pytest
+
+from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+from tools.fs import password_hash
+
+ADA = "ada:x:1000:100:Ada:/etc:/bin/sh\n"
+USERS_GROUP = "users:x:100:\nstaff:x:50:ada\n"
+
+
+@pytest.fixture(scope="module")
+def shell():
+    return assemble_file(ROOT / "shell.s")
+
+
+def console(shell, typed: str, etc_init: str = "login\n", **users) -> str:
+    """What the console said to typed, the kernel's messages left out."""
+    users.setdefault("passwd", ADA)
+    users.setdefault("group", USERS_GROUP)
+    result = run_image(
+        shell,
+        input=typed,
+        disk=bin_disk(etc_init=etc_init, users=True, **users),
+        ram_pages=729,
+        max_steps=2_000_000_000,  # about 100,000,000 a password checked
+    )
+    assert result.exit_code == 0, result.console
+    return re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
+
+
+def test_root_logs_in_at_the_console_without_a_password(shell):
+    out = console(shell, "root\nid\nexit\n")
+    # After the shell, login asks again; the end of input ends it.
+    assert out == (
+        "login: root\n$ id\nuid=0(root) gid=0(root) groups=0(root)\n$ exit\nlogin: \n"
+    ), out
+
+
+def test_a_user_logs_in_with_their_password(shell):
+    out = console(
+        shell,
+        "ada\nwrong\nada\nsecret\nid\npwd\necho $USER $HOME $SHELL\n"
+        "head /etc/shadow\nexit\n",
+        passwords={"ada": "secret"},
+    )
+    assert out == (
+        "login: ada\nPassword: \nLogin incorrect\n"  # the password not echoed
+        "login: ada\nPassword: \n"
+        "$ id\nuid=1000(ada) gid=100(users) groups=100(users),50(staff)\n"
+        "$ pwd\n/etc\n"
+        "$ echo $USER $HOME $SHELL\nada /etc /bin/sh\n"
+        "$ head /etc/shadow\nhead: /etc/shadow: permission denied\nsh: exit 1\n"
+        "$ exit\nlogin: \n"
+    ), out
+
+
+def test_no_such_user_is_asked_for_a_password_all_the_same(shell):
+    out = console(shell, "nobody\n\nzed\nx\n")
+    assert out == (
+        "login: nobody\nPassword: \nLogin incorrect\n"  # locked: *
+        "login: zed\nPassword: \nLogin incorrect\nlogin: \n"
+    ), out
+
+
+def test_passwd_changes_your_own_password(shell):
+    out = console(
+        shell,
+        "ada\nsecret\npasswd\nsecret\nnew one\nnew one\nexit\n"
+        "ada\nsecret\nada\nnew one\nwhoami\nls -l /etc/shadow\nexit\n",
+        passwords={"ada": "secret"},
+    )
+    assert out.startswith(
+        "login: ada\nPassword: \n"
+        "$ passwd\nChanging password for ada\nCurrent password: \nNew password: \n"
+        "Retype new password: \npasswd: password changed\n"
+        "$ exit\n"
+        "login: ada\nPassword: \nLogin incorrect\n"
+        "login: ada\nPassword: \n$ whoami\nada\n"
+        "$ ls -l /etc/shadow\n-rw-------  1    0    0 "  # still root's, 600
+    ), out
+
+
+def test_passwd_wants_the_old_password_and_the_new_twice(shell):
+    out = console(
+        shell,
+        "ada\nsecret\npasswd\nguess\npasswd\nsecret\none\ntwo\n"
+        "passwd root\npasswd -d ada\nexit\n",
+        passwords={"ada": "secret"},
+    )
+    assert out == (
+        "login: ada\nPassword: \n"
+        "$ passwd\nChanging password for ada\nCurrent password: \n"
+        "passwd: incorrect password\nsh: exit 1\n"
+        "$ passwd\nChanging password for ada\nCurrent password: \nNew password: \n"
+        "Retype new password: \npasswd: the passwords differ\nsh: exit 1\n"
+        "$ passwd root\npasswd: only root may change another's password\nsh: exit 1\n"
+        "$ passwd -d ada\npasswd: only root may change another's password\nsh: exit 1\n"
+        "$ exit\nlogin: \n"
+    ), out
+
+
+def test_root_sets_and_removes_anyones_password(shell):
+    out = console(
+        shell,
+        "passwd ada\npw\npw\nhead -n 1 /etc/shadow\n"
+        "passwd -d ada\ngrep ada /etc/shadow\n",
+        etc_init="",
+    )
+    assert out.startswith(
+        "$ passwd ada\nChanging password for ada\nNew password: \n"
+        "Retype new password: \npasswd: password changed\n"
+        "$ head -n 1 /etc/shadow\nroot::\n"
+        "$ passwd -d ada\npasswd: password changed\n"
+        "$ grep ada /etc/shadow\nada:\n"
+    ), out
+
+
+def test_su_asks_for_the_other_users_password(shell):
+    out = console(
+        shell,
+        "ada\nsecret\nsu -c id\nrootpw\nsu -c whoami\nwrong\n"
+        "su nobody\nx\nsu nemo\nexit\n",
+        passwd=ADA + "nemo:x:1001:100:Nemo:/:/bin/sh\n",
+        passwords={"ada": "secret", "root": "rootpw"},
+    )
+    assert out == (
+        "login: ada\nPassword: \n"
+        "$ su -c id\nPassword: \nuid=0(root) gid=0(root) groups=0(root)\n"
+        "$ su -c whoami\nPassword: \nsu: incorrect password\nsh: exit 1\n"
+        "$ su nobody\nPassword: \nsu: incorrect password\nsh: exit 1\n"  # locked
+        "$ su nemo\nsu: nemo has no password; set one with passwd\nsh: exit 1\n"
+        "$ exit\nlogin: \n"
+    ), out
+
+
+def test_root_becomes_anyone_with_su(shell):
+    out = console(shell, "su -c id ada\n", etc_init="")
+    assert out == (
+        "$ su -c id ada\nuid=1000(ada) gid=100(users) groups=100(users),50(staff)\n$ \n"
+    ), out
+
+
+def test_the_host_and_the_machine_agree_on_hashes():
+    # Python's hashlib and the pbkdf2 crate: the same key for the same
+    # salt; the machine's side is checked by every login above.
+    h = password_hash("secret", salt=b"0123456789abcdef", rounds=1000)
+    assert h == ("$pbkdf2-sha256$1000$MDEyMzQ1Njc4OWFiY2RlZg$" + h.rsplit("$", 1)[1])
+    assert len(h.rsplit("$", 1)[1]) == 43  # 32 bytes, unpadded

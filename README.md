@@ -141,13 +141,13 @@ kernel as a file and runs the same disk.
 
 ```text
 trylobite: version 0.1.0, a microkernel for detrytus, the balanced-ternary machine
-trylobite: memory: 59049 pages (1162261467 trytes), 59030 free
+trylobite: memory: 59049 pages (1162261467 trytes), 59028 free
 trylobite: harts: 1
 trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
 trylobite: disk0: block device, 243 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
-trylobite: process table: 27 slots, 11 programs in the image
+trylobite: process table: 27 slots, 10 programs in the image
 trylobite: starting init
 init: started console, process 1
 init: started disk, process 2
@@ -157,38 +157,44 @@ init: started net, process 5
 init: started ip, process 6
 init: started /sbin/dhcp, process 7
 init: started /sbin/ntpd, process 8
+init: started /sbin/telnetd, process 9
 init: starting sh
 $ ls
 bin/
+docs/
 etc/
 34 notes.txt
 sbin/
+34 shout
 $ cat notes.txt
 Ternary computers count in trits.
 $ fail
-trylobite: process 9 exited with code 3
+trylobite: process 11 exited with code 3
 sh: exit 3
 $ echo "one   arg" two
 one   arg two
-trylobite: process 10 exited with code 0
-$ hello | upper | wc
-trylobite: process 11 exited with code 0
 trylobite: process 12 exited with code 0
-1 5 38
+$ hello | upper | wc
 trylobite: process 13 exited with code 0
-$ cat notes.txt | upper > shout
 trylobite: process 14 exited with code 0
+1 5 38
+trylobite: process 15 exited with code 0
+$ cat notes.txt | upper > shout
+trylobite: process 16 exited with code 0
 $ cat shout
 TERNARY COMPUTERS COUNT IN TRITS.
 $ mkdir docs
+sh: docs: file exists
 $ cd docs
 $ pwd
 /docs
 $ exit
-trylobite: process 8 exited with code 0
+trylobite: process 10 exited with code 0
 trylobite: process 7 killed
+trylobite: process 8 killed
+trylobite: process 9 killed
 trylobite: process 0 exited with code 0
-trylobite: all processes exited after 11 timer interrupts
+trylobite: all processes exited after 140 timer interrupts
 ```
 
 The lines starting `trylobite:` are the kernel's log. It opens with
@@ -219,13 +225,13 @@ changes, and the steps a second; `BENCH=--no-jit` passes options on.)
 
 ```text
 trylobite: version 0.1.0, a microkernel for detrytus, the balanced-ternary machine
-trylobite: memory: 59049 pages (1162261467 trytes), 59030 free
+trylobite: memory: 59049 pages (1162261467 trytes), 59028 free
 trylobite: harts: 1
 trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
 trylobite: disk0: block device, 243 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
-trylobite: process table: 27 slots, 11 programs in the image
+trylobite: process table: 27 slots, 10 programs in the image
 trylobite: starting init
 init: started console, process 1
 init: started disk, process 2
@@ -235,6 +241,7 @@ init: started net, process 5
 init: started ip, process 6
 init: started /sbin/dhcp, process 7
 init: started /sbin/ntpd, process 8
+init: started /sbin/telnetd, process 9
 init: starting sh
 $ ls
 bin/
@@ -243,13 +250,15 @@ etc/
 sbin/
 $ echo typed live
 typed live
-trylobite: process 9 exited with code 0
+trylobite: process 11 exited with code 0
 $ spin
-trylobite: process 10 killed
+trylobite: process 12 killed
 sh: killed
 $ exit
-trylobite: process 8 exited with code 0
+trylobite: process 10 exited with code 0
 trylobite: process 7 killed
+trylobite: process 8 killed
+trylobite: process 9 killed
 trylobite: process 0 exited with code 0
 trylobite: all processes exited after 201 timer interrupts
 ```
@@ -351,14 +360,16 @@ in capitals) and `wc` (lines, words and code points), `cp`, `mv`,
 `top`, `kill`, `free`, `uptime`, `uname`, `dmesg`, `sleep`, `df` and
 `date` (docs/kernel.md, System tools), and `ping`, `ifconfig`, `host`,
 `nc`, `dhcp` (which `/etc/init` starts, to take the address from the
-network) and `telnet` for the network, with `telnetd`, a remote shell
-(`/etc/init` has it commented out: there are no passwords yet; with
-`detrytus run --net user --forward 2323:23`, `telnet localhost 2323` on
-the host reaches the machine's shell), and `ssh`, `sshd` and `ssh-keygen`, a
+network) and `telnet` for the network, with `telnetd`, remote logins
+(`/etc/init` starts it; with `detrytus run --net user --forward
+2323:23`, `telnet localhost 2323` on the host logs in to the machine,
+once a user has a password), and `ssh`, `sshd` and `ssh-keygen`, a
 secure shell that speaks to OpenSSH both ways (`/etc/init` has `sshd`
-commented out too; with `--forward 2222:22`, `ssh -p 2222
+commented out; with `--forward 2222:22`, `ssh -p 2222
 root@localhost` on the host, with the host's key in the machine's
-`/.ssh/authorized_keys`). Then `rfact` (a table of factorials up to
+`/.ssh/authorized_keys`), and `id`, `whoami`, `login`, `passwd` and
+`su` for users (docs/kernel.md, Users; an `/etc/init` line `login` has
+the console ask who you are). Then `rfact` (a table of factorials up to
 34!, with `println!` and 128-bit integers), `rmandel` (the Mandelbrot
 set in characters, in `f32` floating point on detrytus's binary
 coprocessor), `rsqrt` (square roots printed with `{}`, a program of two
@@ -459,8 +470,8 @@ emulator, so trylobite has never run on hardware.
 | `kernel/data.s` | the process table, buffers, messages |
 | `kernel/pagetables.s` | the boot address space and the kernel's shared leaf table |
 | `user/` | programs built into the kernel image: `demo-init`, `ping` and `pong` for the demo; `init`, `pingpong` and the servers `fsd`, `diskd`, `consd`, `piped`, `netd` and `ipd` for the shell |
-| `bin/` | programs for the disk, in Rust over trystd, each built on its own: the shell `sh` (its parts in `bin/sh/`), `hello`, `fail`, `spin`, `echo`, `upper`, `wc`, the file tools `head`, `grep`, `sort`, `diff`, `find`, `tar`, `less`, `cp`, `mv`, `touch`, `ls`, `stat`, `chmod`, the system tools `ps`, `top`, `kill`, `free`, `uptime`, `uname`, `dmesg`, `sleep`, `df`, `date`, `ping`, `host`, `nc`, `telnet` and `ssh` for the network, `ssh-keygen`, and `rfact`, `rmandel`, `rsqrt`, `rsort`, `tee`, `xargs`, `fetch`, `vi` and `stty` |
-| `sbin/` | the system's programs, for `/sbin`: `fsck` (checks the mounted filesystem), `ifconfig`, the daemons `/etc/init` starts, `dhcp`, `ntpd`, the remote shells `telnetd` and `sshd` and the web server `httpd`, and `ntpctl` |
+| `bin/` | programs for the disk, in Rust over trystd, each built on its own: the shell `sh` (its parts in `bin/sh/`), `hello`, `fail`, `spin`, `echo`, `upper`, `wc`, the file tools `head`, `grep`, `sort`, `diff`, `find`, `tar`, `less`, `cp`, `mv`, `touch`, `ls`, `stat`, `chmod`, the system tools `ps`, `top`, `kill`, `free`, `uptime`, `uname`, `dmesg`, `sleep`, `df`, `date`, `ping`, `host`, `nc`, `telnet` and `ssh` for the network, `ssh-keygen`, `id`, `whoami`, `login`, `passwd`, `su` and `chown` for users, and `rfact`, `rmandel`, `rsqrt`, `rsort`, `tee`, `xargs`, `fetch`, `vi` and `stty` |
+| `sbin/` | the system's programs, for `/sbin`: `fsck` (checks the mounted filesystem), `ifconfig`, the daemons `/etc/init` starts, `dhcp`, `ntpd`, the remote logins of `telnetd` and `sshd` and the web server `httpd`, and `ntpctl` |
 | `demo.s` | the kernel for a 40-page machine, with init, ping and pong |
 | `shell.s` | a 243-page machine starting the shell and its servers |
 | `docs/` | the kernel and the filesystem, described |
