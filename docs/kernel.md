@@ -451,6 +451,51 @@ reach servers with nobody left to serve. A device like the disk moves memory by 
 address, which `phys` gives; it could write any page, which is why a
 program file read from the disk may not drive one.
 
+## Random numbers
+
+The kernel keeps an entropy pool, as Linux does, and every random byte
+a program gets comes from it (`kernel/rust/trykern/src/random.rs`). It
+is in the kernel rather than a server because only the kernel can read
+the machine's entropy source and see when interrupts come, and because
+randomness has to work from boot, before any server runs, and go on
+working whatever server dies. Its cryptography is not ours: ChaCha20
+and SHA-256 are RustCrypto's `chacha20` and `sha2` crates.
+
+- **The generator** is ChaCha20 under a 32-byte key. Each draw runs it
+  from the key, keeps the first 32 bytes of the stream as the next key
+  and gives out the bytes after them ("fast key erasure"): the key left
+  behind tells nothing of the bytes already given.
+- **Events** are the times of external interrupts (a frame arriving,
+  a key pressed, a disk transfer ending): the hart's `cycle` count and
+  the monotonic clock's nanoseconds, with the interrupt's source. Each
+  is xored into the next two words of a ring of sixteen, which only
+  collects them, so an interrupt costs a dozen instructions. Hashing
+  each one would cost tens of thousands of steps with interrupts off,
+  since SHA-256's 32-bit arithmetic is long on a ternary machine (and
+  did: it made a ping to the machine's own address time out). Xoring in
+  a value an attacker knows or picks takes nothing from what the ring
+  holds; the hash at the reseed does the mixing.
+- **Reseeding** makes the next key the SHA-256 of the old key, the ring
+  of events and eight fresh words (some 342 bits) from the `entropy`
+  CSR (detrytus platform.md, The entropy source). The first draw seeds
+  the generator, with the boot's interrupts in it, and later draws
+  reseed first once 1, 2, 4 ... seconds have passed since the last
+  reseed, then every 64. Not at boot: a reseed is some 100,000 steps,
+  which every boot would pay for a pool most runs never draw on.
+- **`random()`** (63) gives 32 bits: four bytes of 32 drawn ahead, as
+  Linux batches `get_random_u32`, so most calls run no ChaCha20 block.
+  `trystd::random` fills buffers from it.
+
+The `entropy` CSR is the hardware source: the host's `/dev/urandom` in
+the emulator, and on real hardware a noise source (an FPGA's ring
+oscillators, say) behind the same CSR, with nothing here changing for
+it. Another source, such as a device of its own, would hand its bytes
+to `random::stir`, which hashes them in for the next reseed. The output is
+good while any one input is: with `detrytus run --seed N` the entropy
+source is a repeatable stream, no use for keys, but interrupt timings
+still go in; with `--seed` and `--clock` both, as the tests run, every
+draw repeats exactly.
+
 ## Descriptors
 
 Each process has nine, 0 to 8, in its record, and
@@ -1370,7 +1415,7 @@ process runs next, and the sleepers the clock wakes) and `ipc` (`send`,
 `recv`, `call`, `receive`, `reply`, `copyin`, `copyout`, `notify`, and
 what servers hear when a process ends) and `mm` (the page allocator,
 `spawn`, `spawnw`, `window`, `brk`, `phys`, and giving a process's
-pages back), `devices` (`drive`, `arm` and device interrupts), `harts`
+pages back), `devices` (`drive`, `arm` and device interrupts), `random` (the entropy pool, above), `harts`
 (starting harts, hot-plug, waking an idle one) and `boot` (the boot
 report), with `console` (the kernel's messages, through
 kernel/console.s), `mem` (where a process's address is in the kernel), `proc` (a process's record), `kdata` (the kernel's globals),

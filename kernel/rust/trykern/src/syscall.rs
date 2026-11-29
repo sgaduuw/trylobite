@@ -8,8 +8,8 @@ use crate::layout::*;
 use crate::mem::{page_left, user_at};
 use crate::proc::Proc;
 use crate::kdata::{read, write};
-use crate::word::{Word, addr, entropy, load_at, load_small_at};
-use crate::{cred, desc, devices, info, ipc, jobs, mm, names, procinfo, signal, thread, wait};
+use crate::word::{Word, addr, load_at, load_small_at};
+use crate::{cred, desc, devices, info, ipc, jobs, mm, names, procinfo, random, signal, thread, wait};
 
 /// The caller goes on (resume).
 pub const RESUME: i32 = 0;
@@ -380,23 +380,11 @@ fn sys_clock(p: Proc) -> i32 {
     done(p, seconds)
 }
 
-/// random(): 32 random bits in a0, 0 to 2^32 - 1, from the machine's
-/// entropy source, for keys (trystd::random). The source's words are
-/// all equally likely, so of those that come to below 2^42 counted from
-/// the smallest (four in seven), the low 32 bits are too; the others are
-/// passed over. It cannot fail.
+/// random(): 32 random bits in a0, 0 to 2^32 - 1, from the kernel's
+/// entropy pool (random.rs), for keys (trystd::random). It cannot fail.
 fn sys_random(p: Proc) -> i32 {
-    const HALF: Word = (WORDS - 1) / 2;
-    loop {
-        let u = entropy() + HALF;
-        if u < 1 << 42 {
-            return done(p, u & 0xffff_ffff);
-        }
-    }
+    done(p, random::u32() as Word)
 }
-
-/// 3^27, the number of words.
-const WORDS: Word = 7_625_597_484_987;
 
 /// A second in microseconds.
 const MICROS: Word = 1_000_000;
