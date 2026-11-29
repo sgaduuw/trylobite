@@ -3206,7 +3206,9 @@ chunk, and the other three idled for most of its 575 seconds.
   unknown option): a worker that runs dry takes tests from the tail of
   another's queue.
 - **The slow modules start first** (`SLOW_FIRST` in `tests/conftest.py`,
-  `test_ssh`, `test_login`, `test_telnet`, `test_crypto`), and only under
+  `test_ssh`, `test_login`, `test_harts`, `test_boot`; refreshed at detrytus
+  f31c9b6, whose 3-hart fix took telnet and crypto out of the slow set),
+  and only under
   xdist (the worker's `workerinput`), so a plain `pytest -x` keeps the
   files' order. What happens: worksteal gives each worker a contiguous
   slice of the collected order and steals from the tail of the others',

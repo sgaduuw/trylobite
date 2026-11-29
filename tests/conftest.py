@@ -27,7 +27,7 @@ from tools.fs import FsError
 # others steal. A short list kept by hand, and tests/test_ordering.py
 # fails if a name stops being a module; a module missing from it only
 # runs in its usual place.
-SLOW_FIRST = ("test_ssh", "test_login", "test_telnet", "test_crypto")
+SLOW_FIRST = ("test_ssh", "test_login", "test_harts", "test_boot")
 
 FAILURES = Path(os.environ.get("TRYLOBITE_FAILURES") or kernel.ROOT / "test-failures")
 

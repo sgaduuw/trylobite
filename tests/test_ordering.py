@@ -13,13 +13,14 @@ def item(module: str, name: str) -> SimpleNamespace:
 
 
 def test_slow_modules_come_first_in_their_order():
+    first, second, third = conftest.SLOW_FIRST[:3]
     items = [
         item("test_pipes", "a"),
-        item("test_crypto", "b"),
-        item("test_ssh", "c"),
-        item("test_boot", "d"),
-        item("test_ssh", "e"),
-        item("test_login", "f"),
+        item(third, "b"),
+        item(first, "c"),
+        item("test_nothing_slow", "d"),
+        item(first, "e"),
+        item(second, "f"),
     ]
     before = list(items)
     conftest.slow_first(items)
@@ -33,7 +34,11 @@ def test_every_slow_module_exists():
 
 
 def collected():
-    return [item("test_pipes", "a"), item("test_ssh", "b"), item("test_boot", "c")]
+    return [
+        item("test_pipes", "a"),
+        item(conftest.SLOW_FIRST[0], "b"),
+        item("test_x", "c"),
+    ]
 
 
 def test_a_plain_run_keeps_the_files_order():
