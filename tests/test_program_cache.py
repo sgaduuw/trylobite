@@ -104,3 +104,22 @@ def test_put_of_a_program_elsewhere_is_built_each_time(tree, monkeypatch):
     for _ in range(2):
         fs.put(fs.Filesystem.new(20), other)
     assert built == [other, other]
+
+
+def test_a_source_changed_while_it_builds_is_not_kept_under_its_old_key(
+    tree, monkeypatch
+):
+    """An edit that lands during a build is the program of neither
+    source: it must not come back when the edit is undone."""
+    source = tree / "bin" / "tiny.s"
+    real = fs.assemble
+
+    def edited_meanwhile(path):
+        path.write_text(source_text(2))
+        return real(path)
+
+    monkeypatch.setattr(fs, "assemble", edited_meanwhile)
+    fs.built(source)
+    monkeypatch.setattr(fs, "assemble", real)
+    source.write_text(source_text(1))
+    assert fs.built(source) == fs.program_file(real(source))

@@ -780,12 +780,15 @@ def built(source: Path) -> list[int]:
     it is built from has changed since, else built and kept there. Only
     for a source under the repository, whose inputs the key covers: bin/,
     sbin/, and the tests' own programs."""
-    kept = CACHE / "programs" / f"{source.stem}-{build_key(source)}.json"
+    key = build_key(source)
+    kept = CACHE / "programs" / f"{source.stem}-{key}.json"
     try:
         return json.loads(kept.read_text())
     except (OSError, ValueError):
         pass
     trytes = program_file(assemble(source))
+    if build_key(source) != key:
+        return trytes  # an input changed during the build: it is no key's program
     kept.parent.mkdir(parents=True, exist_ok=True)
     partial = kept.with_suffix(f".{os.getpid()}.tmp")
     partial.write_text(json.dumps(trytes))
