@@ -6,6 +6,7 @@ memory after a run is read with `detrytus debug` and its `xp` command.
 DETRYTUS names the binary; without it, `detrytus` on the PATH is used.
 """
 
+import atexit
 import itertools
 import json
 import multiprocessing
@@ -50,7 +51,33 @@ LOAD_PAGE_FAULT = 7
 BREAKPOINT = 5
 REGISTERS = {"a0": 1, "a1": 2, "a2": 3}
 
-_WORK = Path(tempfile.mkdtemp(prefix="trylobite-"))
+
+def _work_dir() -> Path:
+    """This process's directory for the files a test makes (disks,
+    images, typed input). The first process of a run to import this
+    module (pytest itself, or the xdist controller) makes a directory
+    for the whole run, names it in the environment, and removes it as it
+    exits; a process it starts (an xdist worker, a build pool's) inherits
+    the name and works in a directory inside it. So a worker or child
+    that dies without cleaning up leaves nothing once the run ends, and
+    a disk a failed test keeps is copied out before then (conftest.py)."""
+    run = os.environ.get(_RUN_DIR)
+    if run and Path(run).is_dir():
+        return Path(tempfile.mkdtemp(dir=run))
+    made = Path(tempfile.mkdtemp(prefix="trylobite-"))
+    os.environ[_RUN_DIR] = str(made)
+    owner = os.getpid()
+
+    def remove() -> None:
+        if os.getpid() == owner:  # not in a forked child, which inherits this
+            shutil.rmtree(made, ignore_errors=True)
+
+    atexit.register(remove)
+    return made
+
+
+_RUN_DIR = "_TRYLOBITE_WORK_RUN"
+_WORK = _work_dir()
 _names = itertools.count()
 
 

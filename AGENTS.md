@@ -388,6 +388,10 @@ image, the input, the disk as the run found it, the emulator's standard
 error, and in `replay.txt` the command to run the machine again, its
 clock fixed at the second the run started. CI uploads that directory as
 the `test-failures` artifact when the tests fail.
+Everything else a test makes (disks, images, typed input) goes in one
+`trylobite-*` directory under `$TMPDIR` per run, which the run's first
+process removes as it exits, failed or interrupted; xdist workers and
+the processes they start work inside it (`tests/kernel.py`).
 
 A fixed clock repeats the run's steps but not its times, and a file's
 times are data that go into node sums, so a replay may come out clean.
