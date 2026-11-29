@@ -64,3 +64,17 @@ def test_a_disk_is_not_changed_by_the_one_before_it():
     plain, _ = kernel.bin_disk(150)
     assert "/bin/renv" in tree(Filesystem.load(other))
     assert "/bin/renv" not in tree(Filesystem.load(plain))
+
+
+def test_a_test_disks_passwords_are_hashed_with_few_rounds():
+    # Every login in the emulator pays the hash's own rounds, so disks made
+    # for tests keep them few; one that asks for more gets them.
+    path, _ = kernel.bin_disk(150, passwords={"ada": "secret"}, users=True)
+    shadow = Filesystem(path.read_bytes()).read("etc/shadow")
+    ada = next(x for x in shadow.splitlines() if x.startswith("ada:"))
+    assert ada.split("$")[2] == str(kernel.TEST_PASSWORD_ROUNDS)
+    path, _ = kernel.bin_disk(
+        150, passwords={"ada": "secret"}, password_rounds=1000, users=True
+    )
+    shadow = Filesystem(path.read_bytes()).read("etc/shadow")
+    assert "$pbkdf2-sha256$1000$" in shadow
