@@ -108,16 +108,25 @@
                                           # its highest
         # Its image runs up from its own page (leaf entry 0) through as
         # many pages as it takes (PCB_IMAGE), and its heap follows on
-        # from there (SYS_BRK); the block windows and device pages are
-        # at the bottom of the leaf table, out of their way.
+        # from there (SYS_BRK). Its stack runs down from below the image,
+        # through the lower half of its own page and on into the pages
+        # below, which the kernel maps as the stack reaches them
+        # (STACK_LEAF, PCB_STACK); the block windows and device pages are
+        # at the bottom of the leaf table, out of everything's way.
         .equ  V_BLOCK, V_USER - PAGE * LEAF_HALF   # its block windows, NWIN
                                           # pages from here (leaf entries
                                           # -LEAF_HALF on), each made by SYS_WINDOW
         .equ  USER_GP, V_USER             # every process starts with gp here
-        .equ  USER_SP, V_USER             # and sp here: the first push lands just
-                                          # below the image, which runs from
-                                          # V_USER - 1 up, and the stack grows down
-                                          # through the lower half of its page
+        .equ  USER_SP, V_USER             # the top of every stack: the image runs
+                                          # from V_USER - 1 up. A process starts
+                                          # with its environment and arguments
+                                          # just below it (spawn), and sp below
+                                          # those, at USER_SP less a multiple of
+                                          # SP_ALIGN; a server that has none may
+                                          # start its stack at USER_SP
+        .equ  SP_ALIGN, 144               # what sp starts a multiple of below
+                                          # USER_SP: whole words, and the same
+                                          # remainder by 16 as USER_SP for Rust
 
 # --- page-table entries (detrytus isa.md 9.3), as values ----------------------
 
@@ -145,6 +154,9 @@
         .equ  CAUSE_SYSCALL, 4
         .equ  CAUSE_TIMER, -1
         .equ  CAUSE_EXTERNAL, -2          # devices and hot-plug events, on hart 0
+        .equ  CAUSE_LOAD_PAGE, 7          # a load page fault (detrytus isa.md 8.5)
+        .equ  CAUSE_STORE_PAGE, 8         # a store page fault: either, in the
+                                          # stack's pages not yet mapped, maps them
         .equ  EDELEG_ALL, 29523           # trits 1..9: every exception to ring 0
         .equ  IDELEG_KERNEL, 36           # trits 2 and 3 to ring 0: devices and
                                           # hot-plug events, and the mailbox doorbell
@@ -682,7 +694,7 @@
         .equ  SIGFRAME, SF_SIG + 3        # trytes in a frame
 
 # The environment (docs/kernel.md, The environment): NAME=value strings a
-# process passes on to the programs it starts. See V_ENV.
+# process passes on to the programs it starts. See ENV_MAX.
         .equ  SYS_ENVIRON, 54             # environ(address): make the block at
                                           # a1 the caller's environment, which
                                           # every process it starts from now on
@@ -1171,6 +1183,10 @@
         .equ  V_DEVICE, V_BLOCK + NWIN * PAGE   # a driver's device registers,
                                           # past its windows: source s's at
                                           # V_DEVICE + PAGE * (s - 1)
+        .equ  STACK_LEAF, NWIN + NSRC + 1 - LEAF_HALF   # the lowest leaf entry a
+                                          # stack may grow to: all above the device
+                                          # pages but one, left unmapped as a guard
+        .equ  V_STACK_LOW, V_USER + PAGE * STACK_LEAF - 9841   # its first tryte
         .equ  PCB_HEAP,   132             # pages of heap it has (brk), from leaf
                                           # entry PCB_IMAGE on: those entries say
                                           # which
@@ -1208,12 +1224,16 @@
                                           # its own and those above it: leaf
                                           # entries 0 to PCB_IMAGE - 1
         .equ  PCB_MAPPED, PCB_IMAGE + 3   # the pages its leaf table maps that
-                                          # are its own: image, windows and heap
+                                          # are its own: image, stack, windows
+                                          # and heap
         .equ  PCB_LOADER, PCB_MAPPED + 3  # while ST_LOADING: the process giving
                                           # it the rest of its image (SYS_LOADW),
         .equ  PCB_LOADED, PCB_LOADER + 3  # ... how many trytes it has so far,
         .equ  PCB_IMGSIZE, PCB_LOADED + 3 # ... and how many it takes in all
-        .equ  PCB_SIGMASK, PCB_IMGSIZE + 3   # the signals it blocks
+        .equ  PCB_STACK,  PCB_IMGSIZE + 3 # the pages of stack it has below its
+                                          # own: leaf entries -1 to -PCB_STACK,
+                                          # mapped as the stack reaches them
+        .equ  PCB_SIGMASK, PCB_STACK + 3  # the signals it blocks
         .equ  PCB_SIGNOTE, PCB_SIGMASK + 3   # 1 when a signal may be there for
                                           # it to take: resume looks (signal.rs)
         .equ  PCB_SIGALRM, PCB_SIGNOTE + 3   # its alarm's how (ALARM_SIGNAL)
@@ -1223,7 +1243,7 @@
         .equ  PCB_SIGIGN, PCB_SIGCATCH + 3   # those it ignores (SIG_IGN)
         .equ  PCB_SIGENTRY, PCB_SIGIGN + 3   # where caught signals run
         .equ  PCB_ENVP,   PCB_SIGENTRY + 3   # where its environment block is,
-                                          # in its memory (environ, V_ENV)
+                                          # in its memory (environ; spawn puts it at the top of its stack)
         .equ  PCB_PGRP,   PCB_ENVP + 3    # its process group
         .equ  PCB_CPGRP,  PCB_PGRP + 3    # the group its children join: 0 its
                                           # own, 1 each a new one, g + 2 group g
@@ -1413,22 +1433,18 @@
 # A program's arguments (spawnw). The parent gives a block of strings,
 # each ended by a 0 (the last may end at the block's end instead): the
 # shell gives the command's words, the command first, as Unix's argv.
-# spawnw copies them into the lower half of the child's page, which
-# nothing else uses, and starts it with a0 = how many (argc) and a1 =
-# V_ARGV, a word per argument holding its address, then a 0 word.
-        .equ  ARG_MAX, 243                # trytes of arguments, their 0s included
-        .equ  V_ARGV, V_USER - 9840       # argv: the page's first word, and
-                                          # ARG_MAX + 1 words from there
-        .equ  V_ARGS, V_ARGV - 1 + 3 * (ARG_MAX + 1)   # the strings, after it
+# spawn copies them to the top of the child's stack, below its
+# environment, with a word per argument holding its address and a 0
+# word after them (argv) below those, and starts it with a0 = how many
+# (argc), a1 = argv and a2 = the environment, and sp below all of it:
+# as Unix's exec lays out a new stack.
+        .equ  ARG_MAX, 59049              # trytes of arguments, their 0s included
 
 # A program's environment. Its block is NAME=value strings, each ended by
 # a 0, and an empty string after the last, so an empty environment is a
 # single 0. Every spawn copies the parent's (the one PCB_ENVP names in the
-# parent's memory: so the file server's spawnw gives its client's) to
-# V_ENV in the child's page, after its arguments, and makes that the
+# parent's memory: so the file server's spawnw gives its client's) to the
+# top of the child's stack, just below USER_SP, and makes that the
 # child's own, so a program that never calls environ passes on what it
 # got. A process with no parent, as init, starts with an empty one.
-        .equ  ENV_MAX, 729                # trytes of environment, every 0 included
-        .equ  V_ENV, V_ARGS + ARG_MAX + 1 # its first tryte; the stack stops
-                                          # above V_ENV + ENV_MAX
-        .assert V_ENV + ENV_MAX < V_USER - 4096, "the environment leaves the stack too little of its half page"
+        .equ  ENV_MAX, 59049              # trytes of environment, every 0 included

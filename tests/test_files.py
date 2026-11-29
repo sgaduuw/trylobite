@@ -193,7 +193,7 @@ def test_what_cannot_be_opened_says_why():
         """
         CALL_FS
         li    a2, FS_OPEN
-        li    a3, V_USER - 9842
+        li    a3, V_USER + 2 * PAGE    # no page there: neither image nor stack
         li    a4, O_RDONLY
         sys""",
         data=string("missing", "nope")

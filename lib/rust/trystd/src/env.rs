@@ -2,8 +2,9 @@
 //! as std::env has them.
 //!
 //! The environment is a block of NAME=value strings, each ended by a 0,
-//! and an empty string after the last (include/layout.s, V_ENV). A
-//! program starts with its parent's at V_ENV; `set_var` and `remove_var`
+//! and an empty string after the last (include/layout.s, ENV_MAX). A
+//! program starts with a copy of its parent's, at the top of its stack;
+//! `set_var` and `remove_var`
 //! build a new block on the heap and make it the one the kernel copies
 //! into every program this one starts from then on (SYS_ENVIRON).
 
@@ -101,7 +102,7 @@ pub fn set_current_dir<P: AsRef<[u8]>>(path: P) -> io::Result<()> {
 }
 
 /// The environment block this program made, once it has made one; until
-/// then it is the one it started with, at V_ENV.
+/// then it is the one it started with, where spawn put it (its a2).
 static mut BLOCK: Option<Vec<u8>> = None;
 static ENV_LOCK: LibLock = LibLock::new();
 
@@ -113,7 +114,7 @@ fn with_block<T>(f: impl FnOnce(&[u8]) -> T) -> T {
     let r = match block {
         Some(b) => f(&b[..b.len() - 1]),
         None => {
-            let start = sys::V_ENV as usize as *const u8;
+            let start = sys::envp();
             let mut n = 0;
             // Strings until the empty one, within ENV_MAX.
             unsafe {
