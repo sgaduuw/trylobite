@@ -6,7 +6,15 @@ the harness builds the server in and init starts it first."""
 import re
 
 from tests import kernel
-from tests.kernel import EXIT, _assemble, exit_with, find_servers, new_disk, wait_for
+from tests.kernel import (
+    EXIT,
+    TABLE_PAGES,
+    _assemble,
+    exit_with,
+    find_servers,
+    new_disk,
+    wait_for,
+)
 from tools import fs
 from tools.fs import PAGE, Filesystem, program_file
 
@@ -239,9 +247,19 @@ def test_descriptors_are_the_lowest_free_and_there_are_ndesc():
 def test_closing_frees_the_file_for_another_open():
     # More opens than the server keeps files: each close lets the kernel
     # tell the server the file's handle is free.
-    step = open_("f") + "\n        mv    s1, a0" + close(0) + "\n        mv    a0, s1"
-    program = report(*[step] * (L["NFILE"] + 2), data=string("f", "f"))
-    assert said(run(program, disk=disk(f="x"))) == [0] * (L["NFILE"] + 2)
+    # A loop, saying each open's descriptor: NFILE + 2 steps would not
+    # fit in a page.
+    step = (
+        "        li    s2, NFILE + 2\n9:"
+        + open_("f")
+        + "\n        mv    s1, a0"
+        + close(0)
+        + "\n        mv    a0, s1\n        call  putn"
+        + "\n        addi  s2, s2, -1\n        bnez  s2, 9b"
+    )
+    program = report(step, data=string("f", "f"))
+    said_ = said(run(program, disk=disk(f="x"), max_steps=100_000_000))
+    assert said_ == [0] * (L["NFILE"] + 2) + [0]  # and the last again
 
 
 def test_copies_of_a_descriptor_share_the_file_and_its_position():
@@ -440,7 +458,7 @@ def test_descriptors_go_with_their_process():
         li    a1, 0
         {exit_with("s1")}
 """
-    result = run(init, child, disk=disk(f="x"), max_steps=10_000_000)
+    result = run(init, child, disk=disk(f="x"), max_steps=100_000_000)
     assert result.code_of(0) == 3 + children - 1  # after the two servers
     assert L["NDESC"] * children > L["NFILE"]
     assert said(result) == list(range(L["NDESC"])) * children
@@ -452,10 +470,12 @@ def test_a_server_without_pages_for_its_windows_says_so():
     # and the two servers take 4 each, the disk server a window more,
     # leaving one window, and an open needs two: block 0 and the tree's
     # root. Each page the file server's image takes past one costs two
-    # more: one in the image, one in its process; and its state takes a
-    # page of heap.
+    # more: one in the image, one in its process; and its state takes
+    # four pages of heap (with a record for each of NFILE files and a
+    # directory for each of NPROC processes). The process table's pages
+    # come before them all.
     program = report(open_("f"), data=string("f", "f"))
-    pages = L["P_PROG0"] + 5 + 15 + fs_more_pages()
+    pages = L["P_PROG0"] + 5 + 18 + fs_more_pages() + TABLE_PAGES
     assert said(run(program, ram_pages=pages, disk=disk(f="x"))) == [L["E_NOMEM"]]
     assert said(run(program, ram_pages=pages + 1, disk=disk(f="x"))) == [0]
 
@@ -521,7 +541,7 @@ def test_two_processes_read_files_at_once():
         # Five processes and the disk server's windows for both files: a
         # read the server has no page for fails, which reader takes as
         # the end of the file.
-        ram_pages=L["P_PROG0"] + 34 + fs_more_pages(),
+        ram_pages=L["P_PROG0"] + 36 + fs_more_pages() + TABLE_PAGES,
     )
     sums = sum(map(ord, a)), sum(map(ord, b))
     assert sorted(result.code_of(p) for p in (3, 4)) == sorted(sums)
@@ -632,7 +652,9 @@ w24:    .word 10000
         data=string("p", "/bin/big"),
     )
     on = disk(48, dirs=("bin",), bin__big=big)
-    result = run(program, disk=on, ram_pages=L["P_PROG0"] + 80 + fs_more_pages())
+    result = run(
+        program, disk=on, ram_pages=L["P_PROG0"] + 80 + fs_more_pages() + TABLE_PAGES
+    )
     assert said(result) == [3, 11111]
 
 

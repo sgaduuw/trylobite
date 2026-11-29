@@ -53,7 +53,7 @@ def test_info_says_memory_the_process_table_and_harts():
         data=WORDS,
     )
     result = run(program)
-    assert said(result)[:7] == [0, RAM_PAGES, 27, 1, kernel.HARTS, 1, 1]
+    assert said(result)[:7] == [0, RAM_PAGES, L["NPROC"], 1, kernel.HARTS, 1, 1]
     assert "0.1.0" in result.console
 
 

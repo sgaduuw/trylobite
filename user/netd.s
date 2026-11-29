@@ -124,6 +124,9 @@ nt_hold:
         addi  a3, a3, 1
         sw    a3, 0(t0)
         sw    a2, 3 * NPROC(t0)
+        lw    t1, -3(s1)               # one more held: the count before
+        addi  t1, t1, 1                # the table
+        sw    t1, -3(s1)
         j     nt_poll
 
 nt_address:
@@ -160,12 +163,10 @@ nt_notice:
         bne   a1, t0, nt_wait
         li    t0, 3
         mul   t0, a2, t0
-        la    t1, nt_sends
-        add   t1, t1, t0
-        sw    zero, 0(t1)
-        la    t1, nt_recvs
-        add   t1, t1, t0
-        sw    zero, 0(t1)
+        la    a0, nt_sends
+        call  nt_drop
+        la    a0, nt_recvs
+        call  nt_drop
         lw    t0, nt_listener
         bne   t0, a2, 1f
         li    t0, NT_IDLE
@@ -205,6 +206,9 @@ nt_next:
         addi  s2, s2, -1               # s2: its length
         lw    a2, 3 * NPROC(t0)
         sw    zero, 0(t0)
+        lw    t1, nt_nsends
+        addi  t1, t1, -1
+        sw    t1, nt_nsends
         li    a0, SYS_COPYIN
         mv    a1, s0
         li    a3, NT_TXBUF
@@ -254,6 +258,9 @@ nt_rx:
         addi  s2, s2, -1               # s2: the reader's size
         lw    a3, 3 * NPROC(t0)
         sw    zero, 0(t0)
+        lw    t1, nt_nrecvs
+        addi  t1, t1, -1
+        sw    t1, nt_nrecvs
         li    t0, NT_REGS
         lw    s3, NET_RX_LEN(t0)       # s3: the frame's length
         li    a2, E_NOROOM
@@ -322,6 +329,9 @@ nt_txreply:
 # nt_find: s0 = the first process after a1, in turn, with a call in the
 # table at a0, and t0 its entry; s0 = NT_IDLE if none has.
 nt_find:
+        li    s0, NT_IDLE
+        lw    t2, -3(a0)               # none held: no need to look
+        beqz  t2, 3f
         mv    s0, a1
         li    t2, NPROC                # t2: how many are left to look at
 1:      addi  s0, s0, 1
@@ -338,6 +348,18 @@ nt_find:
         li    s0, NT_IDLE
 3:      ret
 
+# nt_drop: process t0 / 3 no longer has a call held in the table at a0,
+# if it had one. Clobbers t1, t2.
+nt_drop:
+        add   t1, a0, t0
+        lw    t2, 0(t1)
+        beqz  t2, 1f
+        sw    zero, 0(t1)
+        lw    t2, -3(a0)
+        addi  t2, t2, -1
+        sw    t2, -3(a0)
+1:      ret
+
 nt_txpid: .word NT_IDLE                # whose send is in flight
 nt_txgone: .word 0                     # 1 if that process has ended since
 nt_txlast: .word NPROC - 1             # whose send was started last
@@ -345,10 +367,14 @@ nt_rxlast: .word NPROC - 1             # who was given a frame last
 nt_held: .word 0                       # 1 while window 1 holds a frame
 nt_listener: .word NT_IDLE             # who listens, NT_IDLE for nobody
 nt_told: .word 0                       # 1 once the listener knows of it
+nt_nsends: .word 0                     # how many sends are held, and
 nt_sends: .words NPROC                 # each process's waiting send: its
 nt_sbufs: .words NPROC                 # length plus 1 (0 for none), and frame
+nt_nrecvs: .word 0                     # how many receives
 nt_recvs: .words NPROC                 # each process's waiting receive: its
 nt_rbufs: .words NPROC                 # size plus 1 (0 for none), and buffer
 nt_name: .string "net"
 nt_myname: .string "netd"
+nt_end:
+        .assert nt_end <= V_USER + 9842, "netd's image outgrew its page: move a table to its heap"
         .nocompress

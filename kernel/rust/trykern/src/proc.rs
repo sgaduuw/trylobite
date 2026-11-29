@@ -108,6 +108,7 @@ impl Proc {
             kdata::write::nready(kdata::read::nready() + 1);
         }
         self.set(PCB_STATE, ST_READY);
+        crate::sched::enqueue(self);
         wake_one();
     }
 

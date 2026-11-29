@@ -79,8 +79,8 @@ def test_complaints_reach_the_console_and_the_file_stays_empty(shell):
 
 
 def test_redirected_files_are_closed_each_time(shell):
-    # More redirections than the file server keeps files open (NFILE):
-    # each command's file closes at the next prompt.
+    # Each command's file closes at the next prompt: thirty of them,
+    # the file server's open files (NFILE) never fill.
     on = bin_disk()
     out = said(shell, "pwd >> p\n" * 30 + "cat p\n", on)
     assert out.endswith("$ cat p\n" + "/\n" * 30 + "$ \n")

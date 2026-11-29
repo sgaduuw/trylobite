@@ -10,9 +10,11 @@ from tests.kernel import (
     run_image,
     wait_for,
 )
+from tools import fs
 
 E_NOCHILD = -2  # include/layout.s
 WAIT_EXITED, WAIT_FAULTED = 0, 1
+NPROC = fs.L["NPROC"]
 
 
 def spin(rounds: int) -> str:
@@ -109,7 +111,7 @@ def test_a_parent_waiting_on_a_child_that_never_ends_is_a_deadlock():
 
 def process_states(result, image) -> list[int]:
     k = image.symbols
-    procs = image.labels["procs"] + k["KOFF"]  # physical address
+    procs = result.procs()
     slots = range(k["NPROC"])
     return result.words([procs + s * k["PCB_SIZE"] + k["PCB_STATE"] for s in slots])
 
@@ -139,8 +141,8 @@ def test_children_of_an_exited_parent_leave_nothing_behind():
 
 
 def test_a_reaped_child_frees_its_slot_for_the_next_spawn():
-    # NPROC is 9: init and a child at a time, spawned and reaped 12 times.
-    # Without reaping, the ninth spawn would find no free slot.
+    # Init and a child at a time, spawned and reaped NPROC + 3 times.
+    # Without reaping, the last few spawns would find no free slot.
     init = f"""
         li    s2, 0
 1:      li    a0, SYS_SPAWN
@@ -150,8 +152,8 @@ def test_a_reaped_child_frees_its_slot_for_the_next_spawn():
         mv    s1, a0
         {wait_for("s1")}
         addi  s2, s2, 1
-        li    t0, 12
+        li    t0, NPROC + 3
         blt   s2, t0, 1b
 2:      {exit_with("s2")}
 """
-    assert run(init, exit_code(0)).code_of(0) == 12
+    assert run(init, exit_code(0), max_steps=50_000_000).code_of(0) == NPROC + 3

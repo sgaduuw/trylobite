@@ -4,7 +4,16 @@ each server."""
 
 import tomllib
 
-from tests.kernel import DONE, ROOT, assemble_file, bin_disk, new_disk, run, run_image
+from tests.kernel import (
+    DONE,
+    ROOT,
+    TABLE_PAGES,
+    assemble_file,
+    bin_disk,
+    new_disk,
+    run,
+    run_image,
+)
 
 
 def report(console: str) -> list[str]:
@@ -15,23 +24,39 @@ def report(console: str) -> list[str]:
 
 
 def test_the_kernel_says_what_it_found_before_it_starts_init(harts):
-    result = run(DONE, ram_pages=40, disk=(new_disk(), 5))
+    ram = 40 + TABLE_PAGES
+    result = run(DONE, ram_pages=ram, disk=(new_disk(), 5))
     assert result.exit_code == 0, result.console
     symbols = result.image.symbols
-    first_free = symbols["P_PROG0"] + symbols["NPROG"]  # a page each, no fs here
-    free = 40 - first_free  # + 1, less the log's page
+    # a page each, no fs here, then the process table's pages
+    first_free = symbols["P_PROG0"] + symbols["NPROG"] + TABLE_PAGES
+    free = ram - first_free  # + 1, less the log's page
     assert report(result.console) == [
         "trylobite: version 0.1.0, a microkernel for detrytus, the "
         "balanced-ternary machine",
-        f"trylobite: memory: 40 pages ({40 * 19683} trytes), {free} free",
+        f"trylobite: memory: {ram} pages ({ram * 19683} trytes), {free} free",
         f"trylobite: harts: {harts}",
         "trylobite: irq0: interrupt controller, 3 sources, at page -13",
         "trylobite: cons0: console, at page -1",
         "trylobite: disk0: block device, 5 blocks, at page -14",
         "trylobite: net0: network device, no link, at page -16",
-        "trylobite: process table: 27 slots, 3 programs in the image",
+        "trylobite: process table: 243 slots, 3 programs in the image",
         "trylobite: starting init",
     ]
+
+
+def test_too_little_memory_for_the_tables_is_said_and_powers_off():
+    # The process table and its company come after the images; a
+    # machine without room for them stops at once, saying how many it
+    # needs, rather than running off the end of its RAM.
+    symbols = run(DONE).image.symbols
+    need = symbols["P_PROG0"] + symbols["NPROG"] + TABLE_PAGES - 1
+    result = run(DONE, ram_pages=need - 1)
+    assert result.exit_code == symbols["HALT_NOINIT"], result.console
+    assert result.console == (
+        f"trylobite: too little memory: {need - 1} pages of RAM, "
+        f"the kernel needs {need}\n"
+    )
 
 
 def test_no_disk_is_said():

@@ -13,7 +13,7 @@
 use crate::ipc;
 use crate::layout::*;
 use crate::proc::Proc;
-use crate::word::{Word, load, load_at, load_small_at, store_at};
+use crate::word::{Word, load, load_at, store_at};
 
 /// A descriptor, by address.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -152,6 +152,7 @@ fn dup2(p: Proc) -> Word {
         let (server, handle) = (to.server(), to.handle()); // what it held
         to.set(from.server(), from.handle());
         to.set_flags(0);
+        named(from.server(), from.handle());
         if server != 0 {
             unref(p, server, handle);
         }
@@ -183,6 +184,7 @@ fn give(p: Proc) -> Word {
     let d = Desc::of(client, fd);
     d.set(p.pid() + 1, handle);
     d.set_flags(0);
+    named(p.pid() + 1, handle);
     // A descriptor names it again: a notice not yet taken is stale.
     p.set_tryte(PCB_CLOSED + handle, 0);
     fd
@@ -207,24 +209,28 @@ pub extern "C" fn rk_sys_fdflags(p: *mut u8) {
     p.set(PCB_A0, r);
 }
 
+/// A descriptor now names `handle` of server `server` - 1: count it,
+/// in the server's record (PCB_REFS, PCB_NAMED).
+fn named(server: Word, handle: Word) {
+    count(server, handle, 1);
+}
+
+/// Add `by` to the descriptors naming `handle` of server `server` - 1;
+/// how many are left.
+fn count(server: Word, handle: Word, by: Word) -> Word {
+    let s = Proc::of(server - 1);
+    let n = s.get(PCB_REFS + 3 * handle) + by;
+    s.set(PCB_REFS + 3 * handle, n);
+    s.set(PCB_NAMED, s.get(PCB_NAMED) + by);
+    n
+}
+
 /// A descriptor of process `p` naming `handle` of server `server` - 1
 /// is gone. If none is left anywhere, tell the server, if it is still
 /// there and is not `p` ending itself, with a NOTE_CLOSED notice.
 fn unref(p: Proc, server: Word, handle: Word) {
-    // One walk over every record's descriptors, by pointer: they are
-    // DESC trytes apart, and a record's are PCB_SIZE from the last's.
-    let (base, end) = Proc::bounds();
-    let mut rec = base;
-    while rec < end {
-        let mut d = Proc(rec).at(PCB_DESCS);
-        let last = Proc(rec).at(PCB_DESCS + NDESC * DESC);
-        while d < last {
-            if load_small_at(d, 0) == server as i32 && load_small_at(d, 3) == handle as i32 {
-                return; // still named
-            }
-            d = d.wrapping_offset(DESC as isize);
-        }
-        rec = rec.wrapping_offset(PCB_SIZE as isize);
+    if count(server, handle, -1) > 0 {
+        return; // still named
     }
     let Some(s) = Proc::alive(server - 1).filter(|&s| s != p) else {
         return;
@@ -246,6 +252,9 @@ pub extern "C" fn rk_desc_ended(p: *mut u8, pid: i32) {
             d.set(0, 0);
             unref(p, server, handle);
         }
+    }
+    if p.get(PCB_NAMED) == 0 {
+        return; // nothing names it: no need to look
     }
     let it = pid as Word + 1;
     for q in Proc::table() {
@@ -269,8 +278,9 @@ pub extern "C" fn rk_desc_inherit(child: *mut u8, parent: i32) {
     let parent = Proc::of(parent as Word);
     for fd in 0..NDESC {
         let from = Desc::of(parent, fd);
-        if from.flags() == 0 {
+        if from.flags() == 0 && from.server() != 0 {
             Desc::of(child, fd).set(from.server(), from.handle());
+            named(from.server(), from.handle());
         }
     }
 }

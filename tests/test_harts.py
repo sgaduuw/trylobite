@@ -3,7 +3,15 @@ and only the middle nine are used."""
 
 import re
 
-from tests.kernel import SPAWN_BOTH, build, detrytus, exit_with, run, wait_for
+from tests.kernel import (
+    RAM_PAGES,
+    SPAWN_BOTH,
+    build,
+    detrytus,
+    exit_with,
+    run,
+    wait_for,
+)
 from tools import fs
 
 
@@ -184,7 +192,7 @@ msg:    .string "A\\n"
         li    a1, 0
         sys
     """
-    result = run(init, a, b, harts=3, max_steps=20_000_000)
+    result = run(init, a, b, harts=3, max_steps=200_000_000)
     assert result.exit_code == 0
     # Precondition: both tenants of slot 1 ran on hart -1.
     assert [c for p, c in result.exits() if p == 1] == [-1, -1]
@@ -199,7 +207,7 @@ def test_harts_waiting_for_the_kernel_lock_sleep():
     # cost over 100000 instructions here; sleeping costs under 20000.
     image = build(SPAWN_BOTH, SPIN_THEN_HART, SPIN_THEN_HART)
     done = detrytus(
-        "run", "--ram-pages", "40", "--harts", "3", "--trace", str(image.path)
+        "run", "--ram-pages", str(RAM_PAGES), "--harts", "3", "--trace", str(image.path)
     )
     assert done.returncode == 0, done.stderr[-300:]
     start, end = image.labels["klock_take"], image.labels["klock_give"]

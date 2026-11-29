@@ -4,7 +4,7 @@ and the several block windows a server keeps its blocks in."""
 
 import re
 
-from tests.kernel import EXIT, exit_with, new_disk, run, wait_for
+from tests.kernel import EXIT, TABLE_PAGES, exit_with, new_disk, run, wait_for
 from tests.test_files import PUTN, said
 
 E_NOPROC, E_SELF, E_FAULT, E_INVAL = -2, -3, -12, -10  # include/layout.s
@@ -451,7 +451,7 @@ def test_block_windows_are_freed_with_their_process():
         li    s1, 0
 9:      {exit_with("s1")}
 """
-    result = run(init, child, ram_pages=35, disk_server=True)
+    result = run(init, child, ram_pages=35 + TABLE_PAGES, disk_server=True)
     assert result.code_of(0) == 0
     assert [c for p, c in result.exits() if p != 0] == [0, 0, 0]
 

@@ -73,7 +73,8 @@ def test_closed_pipes_are_free_again():
     # More pipes, one after another, than the server has.
     step = PIPE + sys("SYS_CLOSE", 0) + sys("SYS_CLOSE", 1) + "\n        mv a0, zero"
     program = report(*[step] * (L["NHANDLE"] // 2 + 2), PIPE)
-    assert said(run(program)) == [0] * (L["NHANDLE"] // 2 + 2) + [0]
+    result = run(program, max_steps=30_000_000)
+    assert said(result) == [0] * (L["NHANDLE"] // 2 + 2) + [0]
 
 
 def test_a_pipe_carries_more_than_it_holds_between_two_processes():

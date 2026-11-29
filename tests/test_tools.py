@@ -120,7 +120,11 @@ def test_kill_ends_a_server_and_init_starts_it_again(shell):
     ), out
     assert "process 4 killed" in result.console
     assert "init: pipe ended, starting it again" in result.console
-    assert re.search(r" 0 +0 +receive +4 +\d+ piped\n", out), out
+    # Its pages: its own four, and its pipes' buffers in its heap.
+    k = result.image.symbols
+    ring = k["PP_NPIPE"] * k["PP_SIZE"]
+    pages = k["PAGES_PER_PROCESS"] + -(-ring // k["PAGE"])
+    assert re.search(rf" 0 +0 +receive +{pages} +\d+ piped\n", out), out
 
 
 def test_sleep_waits_its_ticks(shell):

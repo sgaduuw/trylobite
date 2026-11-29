@@ -31,11 +31,22 @@ irq_armed: .word 0                     # sources armed by their drivers
 drivers: .words NSRC                   # each source's driver's record, 0 for
                                        # none (devices.rs)
 
-procs:  .words NPROC * PCB_SIZE / 3     # the process table
-        .assert procs - kgp <= 363, "the process table starts out of c.lagp's reach of gp: move kgp"
-
-epochs: .words NPROC                   # tenants each slot has had (see resume)
-seen:   .words NHART * NPROC           # the epoch each hart last flushed, by slot
+# The process table and what goes with it are too big for this page:
+# rk_page_init takes pages for them at boot, one after another, and
+# these say where, through the direct map.
+procs_at:  .word 0                     # the process table, NPROC records
+epochs_at: .word 0                     # NPROC words: tenants each slot has had
+                                       # (see resume)
+seen_at:   .word 0                     # NHART * NPROC words: the epoch each
+                                       # hart last flushed, by slot
+sleep_at:  .word 0                     # NPROC words: the sleepers' list, the
+                                       # processes that sleep or have an alarm
+                                       # (sched.rs), nsleep of them
+nsleep:    .word 0
+run_at:    .word 0                     # NPROC words: the run queue, a ring of
+                                       # the ready, oldest first (sched.rs),
+run_head:  .word 0                     # its oldest's index
+nrun:      .word 0                     # and how many it holds
 fpu_owner: .words NHART                # whose bank each hart's coprocessor
                                        # holds: a record, or 0 (see resume)
 
@@ -92,6 +103,8 @@ msg_ticks:    .string " timer interrupts\n"
 msg_deadlock: .string "trylobite: deadlock, every process is waiting\n"
 msg_panic:    .string "trylobite: panic, trap in the kernel, cause "
 msg_noinit:   .string "trylobite: cannot start init\n"
+msg_toosmall: .string "trylobite: too little memory: "
+msg_needs:    .string " pages of RAM, the kernel needs "
 msg_rpanic:   .string "trylobite: panic in the kernel's Rust\n"
 msg_hart:     .string "trylobite: hart "
 msg_joined:   .string " joined\n"

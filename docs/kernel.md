@@ -34,7 +34,7 @@ trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
 trylobite: disk0: block device, 243 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
-trylobite: process table: 27 slots, 9 programs in the image
+trylobite: process table: 243 slots, 9 programs in the image
 trylobite: starting init
 ```
 
@@ -221,7 +221,9 @@ from its status in `a0`. A process that ends keeps its slot until its
 parent waits for it, or until the parent ends too.
 
 Process numbers are handed out round-robin, so a number is not reused
-until the table of `NPROC` (27) wraps around.
+until the table of `NPROC` (243) wraps around. The table lives in
+pages of its own, which the kernel takes at boot right after the
+program images (`rk_page_init`).
 
 ## System tools
 
@@ -1046,7 +1048,7 @@ which, once the client has signed in, becomes the user for good (their
 groups, group id and user id), goes to their home and runs the command
 it asks for with their shell's `-c`, or the shell, with `USER`,
 `LOGNAME`, `HOME` and `SHELL` set, and standard output and
-error on one pipe (a process has nine descriptors); with a terminal
+error on one pipe, as a terminal would have them; with a terminal
 asked for, Ctrl-C reaches the program as `SIGINT`. The client checks
 the server's key against `~/.ssh/known_hosts`, adding a host it has
 not seen and refusing one whose key changed, signs in with
@@ -1418,8 +1420,8 @@ a small way, and say what fails on standard error as `NAME: why`:
   tar reads once its trytes are written out as bytes; each member
   keeps its mode, owner, group and modification time, and `-x` restores
   the mode and the time. Both walk a tree with the paths
-  still to visit on the heap: a program has nine descriptors and half a
-  page of stack, too few for one open directory and a frame per level.
+  still to visit on the heap, so a deep tree takes neither an open
+  directory nor a stack frame per level.
 - `cp FROM TO` copies a file, and `mv FROM TO` renames one, or a
   directory (`FS_RENAME`), replacing a file of that name; both take
   several names and a directory last (`cp a b dir`) to copy or move
@@ -1452,7 +1454,7 @@ any, and marks its own ends `FD_NOINHERIT` so that a reader sees the end
 when its writer goes. A built-in takes one place in a pipeline
 (`ls | wc`, `hello | cat`) and runs in the shell once the programs have
 started; two would wait for each other. The same goes for a function
-or compound command. A process has nine descriptors, so a pipeline
+or compound command. A process has `NDESC` (81) descriptors, so a pipeline
 with a command that runs in the shell, inside redirections, can run
 out: `sh: no descriptor left to redirect with`.
 

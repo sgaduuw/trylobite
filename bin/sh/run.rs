@@ -15,7 +15,7 @@
 //! change the shell's own descriptors while the command starts or runs,
 //! then the shell puts them back: what each held waits in a spare
 //! descriptor, kept out of children, on a stack (`saves`). A process has
-//! only NDESC (9) descriptors, so redirections nest only so deep.
+//! NDESC (81) descriptors, so redirections nest only so deep.
 //!
 //! A command's status is a program's exit code, 128 and the signal for
 //! one a signal ended, 255 for a fault, a built-in's own, 127 or 126 for

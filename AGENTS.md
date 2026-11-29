@@ -29,7 +29,7 @@ make kernel      # kernel/trykern.s and user/fsd-rust.s, the Rust of the kernel 
 uv run pytest    # builds both itself first
 uv run ruff check tests tools
 uv run ruff format --check tests tools
-detrytus run demo.s --ram-pages 40
+detrytus run demo.s --ram-pages 81
 make BLOCKS=243  # disk.img: the kernel in its boot blocks, bin/ in /bin, sbin/ in /sbin (Makefile)
 printf 'hello\nls bin\necho a b | upper\nexit\n' | detrytus run --input - --disk disk.img
 make run         # the shell on detrytus' default 59,049 pages with that disk and the network
@@ -90,7 +90,7 @@ pipe.
   pages go back at once, but its slot stays `ST_ZOMBIE`, with how it
   ended in its saved `a0` and `a1`, until `wait` reaps it or the parent
   ends. A program that spawns in a loop must wait for its children, or
-  run out of the table's `NPROC` (27) slots.
+  run out of the table's `NPROC` (243) slots.
 - **Hart 0 handles hot-plug.** It is the hart controller's event hart and
   can never be removed. A hart asked to go only stops itself in `pick`,
   where it holds no process: anything it ran is back in the table.

@@ -105,11 +105,11 @@ resume:
         bnez  t0, on_kill
         lw    t0, PCB_SIGNOTE(s0)      # a signal may be there for it: take
         bnez  t0, on_signal            # it before it runs on (signal.rs)
-        la    t0, procs
+        lw    t0, procs_at
         sub   t0, s0, t0
         li    t1, PCB_SIZE
         div   t2, t0, t1               # t2: the slot
-        la    t0, epochs
+        lw    t0, epochs_at
         li    t1, 3
         mul   t3, t2, t1
         add   t0, t0, t3
@@ -121,7 +121,7 @@ resume:
         add   t0, t0, t2
         li    t1, 3
         mul   t0, t0, t1
-        la    t1, seen
+        lw    t1, seen_at
         add   t0, t0, t1               # t0: the epoch this hart last saw
         lw    t1, 0(t0)
         beq   t1, t4, 1f

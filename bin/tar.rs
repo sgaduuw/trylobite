@@ -158,8 +158,8 @@ fn member_name<'a>(h: &Header, buf: &'a mut [u8; 256]) -> &'a [u8] {
 }
 
 /// The names in directory `path`, "." and ".." left out, each ended
-/// with a 0, read whole before the directory is closed: a program has
-/// nine descriptors, too few to keep one open per level.
+/// with a 0, read whole before the directory is closed, so a deep tree
+/// takes no descriptor per level.
 fn names(path: &[u8]) -> io::Result<Vec<u8>> {
     let mut names: Vec<u8> = Vec::new();
     let dir = File::open(path)?;

@@ -634,4 +634,6 @@ cn_out: .zero CN_CHUNK                 # what a write prints
 cn_in:  .zero CN_CHUNK                 # what a read gives
 cn_name: .string "console"
 cn_myname: .string "consd"
+cn_end:
+        .assert cn_end <= V_USER + 9842, "consd's image outgrew its page: move a table to its heap"
         .nocompress

@@ -37,6 +37,16 @@
         .equ  PP_WRITER, 2             # or a held write
 
 pp_main:
+        li    a0, SYS_BRK              # the pipes' buffers are its heap
+        li    a1, BRK_QUERY
+        sys
+        la    t0, pp_ring
+        sw    a0, 0(t0)
+        li    t0, PP_NPIPE * PP_SIZE
+        add   a1, a0, t0
+        li    a0, SYS_BRK
+        sys
+        bltz  a0, pp_fail
         li    a0, SYS_NAME             # for ps: a program of the image
         la    a1, pp_myname            # has no argv[0] to name it
         sys
@@ -45,6 +55,7 @@ pp_main:
         li    a2, PIPE_PROTOCOL
         sys
         bgez  a0, pp_wait
+pp_fail:
         mv    a1, a0                   # why it cannot serve
         li    a0, SYS_EXIT
         sys
@@ -340,7 +351,7 @@ pp_put:
         li    t5, 1                    # t5: 1 putting
 1:      li    t0, PP_SIZE
         mul   t1, s1, t0
-        la    t0, pp_ring
+        lw    t0, pp_ring
         add   t1, t1, t0               # t1: the pipe's buffer
         la    t0, pp_heads
         add   t0, t0, s2
@@ -396,5 +407,8 @@ pp_dones: .words NPROC                 # and, writing, how much has gone in
 pp_name:  .string "pipe"
 pp_myname: .string "piped"
 pp_tmp:   .zero PP_CHUNK               # what one copy moves
-pp_ring:  .zero PP_NPIPE * PP_SIZE     # the pipes' buffers
+pp_ring:  .word 0                     # where the pipes' buffers start,
+                                       # PP_SIZE trytes each, in its heap
+pp_end:
+        .assert pp_end <= V_USER + 9842, "piped's image outgrew its page: move a table to its heap"
         .nocompress

@@ -91,7 +91,7 @@ The demo boots the kernel on three harts and starts two processes that
 pass messages:
 
 ```bash
-detrytus run demo.s --ram-pages 40 --harts 3
+detrytus run demo.s --ram-pages 81 --harts 3
 ```
 
 ```text
@@ -102,7 +102,7 @@ trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
 trylobite: disk0: block device, no disk, at page -14
 trylobite: net0: network device, no link, at page -16
-trylobite: process table: 27 slots, 3 programs in the image
+trylobite: process table: 243 slots, 3 programs in the image
 trylobite: starting init
 init: starting pong and ping
 trylobite: process 0 exited with code 0
@@ -147,7 +147,7 @@ trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
 trylobite: disk0: block device, 243 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
-trylobite: process table: 27 slots, 10 programs in the image
+trylobite: process table: 243 slots, 10 programs in the image
 trylobite: starting init
 init: started console, process 1
 init: started disk, process 2
@@ -231,7 +231,7 @@ trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
 trylobite: disk0: block device, 243 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
-trylobite: process table: 27 slots, 10 programs in the image
+trylobite: process table: 243 slots, 10 programs in the image
 trylobite: starting init
 init: started console, process 1
 init: started disk, process 2
@@ -392,7 +392,8 @@ Building them needs rustup, which installs the Rust that
 
 The kernel asks the machine how much RAM it has (detrytus' RAM size
 register), so `--ram-pages` can be anything from enough for the
-programs (about 40 pages for `demo.s`; the tests give `shell.s` 243,
+programs and the kernel's tables (about 75 pages for `demo.s`, which
+says so and powers off when there are too few; the tests give `shell.s` 243,
 room to spare) up to 101,695, the most its direct map reaches; boot
 touches none of the free pages, so a large machine starts at once and
 costs the emulator only the pages programs use. Without `--ram-pages`

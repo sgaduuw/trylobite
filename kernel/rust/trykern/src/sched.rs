@@ -13,8 +13,33 @@ use crate::word::{Word, load, store, time};
 /// what then).
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_pick(cur: *mut u8) -> *mut u8 {
-    // Only once the earliest time one waits for has come: a scan of the
-    // table on every switch costs a quantum's worth of steps.
+    due();
+    let _ = cur; // its turn is last: rk_requeue put it at the back
+    // The oldest on the run queue that is still ready: one that stopped
+    // or ended since it joined is passed over (it joins again when ready).
+    let ring = kdata::run_base();
+    loop {
+        let n = read::nrun() as i32;
+        if n == 0 {
+            write::nready(0);
+            return core::ptr::null_mut();
+        }
+        let head = read::run_head() as i32;
+        let q = Proc::of(load(words(ring, head)));
+        write::run_head(((head + 1) % NPROC as i32) as Word);
+        write::nrun((n - 1) as Word);
+        q.set(PCB_QUEUED, 0);
+        if q.is(ST_READY) {
+            write::nready((read::nready() - 1).max(0));
+            q.set(PCB_STATE, ST_RUNNING);
+            return q.0;
+        }
+    }
+}
+
+/// Wake the sleepers, and sample the load, once their times have come.
+#[inline(always)]
+fn due() {
     let now = time();
     if read::sleepers() != 0 && now >= read::next_wake() {
         wake_sleepers();
@@ -22,32 +47,31 @@ pub extern "C" fn rk_pick(cur: *mut u8) -> *mut u8 {
     if now >= read::next_load() {
         sample_load(now);
     }
-    // nready counts the ready: with none, or with only cur, no walk.
-    let n = read::nready();
-    if n == 0 {
-        return core::ptr::null_mut();
+}
+
+/// Process `p` is ready: put it at the back of the run queue, unless it
+/// is on it still (it stopped or blocked since it joined, and is ready
+/// again before its turn came).
+pub fn enqueue(p: Proc) {
+    if p.get(PCB_QUEUED) != 0 {
+        return;
     }
-    write::nready(n - 1);
-    let cur = Proc(cur);
-    if n == 1 && cur.is(ST_READY) {
-        cur.set(PCB_STATE, ST_RUNNING);
-        return cur.0;
-    }
-    // The records after cur, then those up to cur: two plain walks, as a
-    // wrapping one costs twice the steps a slot, on every switch. One is
-    // ready, as nready counts.
-    let (base, end) = Proc::bounds();
-    let after = cur.at(PCB_SIZE);
-    let mut q = first_ready(after, end);
-    if q.is_null() {
-        q = first_ready(base, after);
-    }
-    if q.is_null() {
-        write::nready(0); // never so, while nready counts right
-        return q;
-    }
-    Proc(q).set(PCB_STATE, ST_RUNNING);
-    q
+    let n = read::nrun() as i32;
+    let at = (read::run_head() as i32 + n) % NPROC as i32;
+    store(words(kdata::run_base(), at), p.pid());
+    write::nrun((n + 1) as Word);
+    p.set(PCB_QUEUED, 1);
+}
+
+/// requeue: process `p`, which ran until preempted or yielded, is ready
+/// again, behind those already ready (schedule, kernel/sched.s).
+#[unsafe(no_mangle)]
+pub extern "C" fn rk_requeue(p: *mut u8) {
+    due(); // a sleeper whose time has come goes before it
+    let p = Proc(p);
+    p.set(PCB_STATE, ST_READY);
+    write::nready(read::nready() + 1);
+    enqueue(p);
 }
 
 /// Fold the processes ready or running into the load averages, once
@@ -85,26 +109,22 @@ fn sample_load(now: Word) {
     write::next_load(due);
 }
 
-/// The first ready record from `at` up to `end`, or null.
-#[inline(always)]
-fn first_ready(mut at: *mut u8, end: *mut u8) -> *mut u8 {
-    while at < end {
-        if Proc(at).is(ST_READY) {
-            return at;
-        }
-        at = at.wrapping_offset(PCB_SIZE as isize);
-    }
-    core::ptr::null_mut()
-}
-
 /// Make ready each sleeper whose time has come, and ring each alarm
 /// whose time has come (its receive gives NOTE_ALARM); sleepers becomes
 /// whether any still sleep or have an alarm set, and next_wake the
 /// earliest time one waits for.
+///
+/// Only the sleepers' list is walked, not the table: those that no
+/// longer sleep or wait for an alarm leave it.
 fn wake_sleepers() {
     let mut now = time();
     let mut any = false;
-    for q in Proc::table() {
+    let list = kdata::sleep_base();
+    let mut n = read::nsleep() as i32;
+    let mut i = 0;
+    while i < n {
+        let at = words(list, i);
+        let q = Proc::of(load(at));
         let alarm = q.get(PCB_ALARM);
         if alarm != 0 {
             if alarm <= now {
@@ -128,16 +148,67 @@ fn wake_sleepers() {
                 later(until, &mut any);
             }
         }
+        if q.is(ST_SLEEP) || q.get(PCB_ALARM) != 0 {
+            i += 1;
+        } else {
+            n -= 1; // it leaves: the last takes its place
+            store(at, load(words(list, n)));
+            q.set(PCB_LISTED, 0);
+        }
     }
+    write::nsleep(n as Word);
     write::sleepers(any as Word);
 }
 
-/// The caller now sleeps or has an alarm, until `at`: sleepers says
-/// so, and next_wake keeps the earliest time any waits for.
-pub fn sleeps_until(at: Word) {
+/// Word `k` of the words from `at`.
+#[inline(always)]
+fn words(at: *mut u8, k: i32) -> *mut u8 {
+    at.wrapping_offset(3 * k as isize)
+}
+
+/// Process `p` now sleeps or has an alarm, until `at`: it joins the
+/// sleepers' list if not on it, sleepers says one may wait, and
+/// next_wake keeps the earliest time any waits for.
+pub fn sleeps_until(p: Proc, at: Word) {
+    if p.get(PCB_LISTED) == 0 {
+        let n = read::nsleep();
+        store(words(kdata::sleep_base(), n as i32), p.pid());
+        write::nsleep(n + 1);
+        p.set(PCB_LISTED, 1);
+    }
     let mut any = read::sleepers() != 0;
     later(at, &mut any);
     write::sleepers(1);
+}
+
+/// Take record `s` off the sleepers' list and the run queue if it is
+/// on them: its slot is about to have a new tenant (mm::claim).
+pub fn unlist(s: Proc) {
+    if s.get(PCB_QUEUED) != 0 {
+        // Its entry goes, and those behind it close up.
+        let ring = kdata::run_base();
+        let (head, n) = (read::run_head() as i32, read::nrun() as i32);
+        let me = s.pid();
+        let at = |k: i32| words(ring, (head + k) % NPROC as i32);
+        if let Some(k) = (0..n).find(|&k| load(at(k)) == me) {
+            for j in k..n - 1 {
+                store(at(j), load(at(j + 1)));
+            }
+            write::nrun((n - 1) as Word);
+        }
+        s.set(PCB_QUEUED, 0);
+    }
+    if s.get(PCB_LISTED) == 0 {
+        return;
+    }
+    let list = kdata::sleep_base();
+    let n = read::nsleep() as i32;
+    let me = s.pid();
+    if let Some(i) = (0..n).find(|&i| load(words(list, i)) == me) {
+        store(words(list, i), load(words(list, n - 1)));
+        write::nsleep((n - 1) as Word);
+    }
+    s.set(PCB_LISTED, 0);
 }
 
 /// One still waits, until `at`: keep the earliest in next_wake.
@@ -172,7 +243,12 @@ pub extern "C" fn rk_stuck() -> i32 {
     // minutes off (ntpd sleeps 1,024 s). Ask the table, so that a machine
     // whose last sleeper was killed powers off now rather than then.
     if read::sleepers() != 0 {
-        if Proc::table().any(|q| q.is(ST_SLEEP) || q.get(PCB_ALARM) != 0) {
+        let list = kdata::sleep_base();
+        let n = read::nsleep() as i32;
+        if (0..n).any(|i| {
+            let q = Proc::of(load(words(list, i)));
+            q.is(ST_SLEEP) || q.get(PCB_ALARM) != 0
+        }) {
             return 0; // the clock will wake a sleeper
         }
         write::sleepers(0);
