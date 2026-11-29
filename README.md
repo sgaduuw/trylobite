@@ -367,7 +367,8 @@ once a user has a password), and `ssh`, `sshd` and `ssh-keygen`, a
 secure shell that speaks to OpenSSH both ways (`/etc/init` has `sshd`
 commented out; with `--forward 2222:22`, `ssh -p 2222
 root@localhost` on the host, with the host's key in the machine's
-`/.ssh/authorized_keys`), and `id`, `whoami`, `login`, `passwd` and
+`/.ssh/authorized_keys`, or any other user by their own
+`~/.ssh/authorized_keys` or their password), and `id`, `whoami`, `login`, `passwd` and
 `su` for users (docs/kernel.md, Users; an `/etc/init` line `login` has
 the console ask who you are). Then `rfact` (a table of factorials up to
 34!, with `println!` and 128-bit integers), `rmandel` (the Mandelbrot

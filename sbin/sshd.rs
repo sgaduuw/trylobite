@@ -12,12 +12,25 @@
 //!   says, an Ed25519 key in OpenSSH's format (bin/ssh-keygen). When there
 //!   is none, sshd makes one and says its fingerprint, which clients
 //!   remember (known_hosts) to know it is this machine they reach again.
-//! - **Users.** There is one user, root, until the machine has more:
-//!   other names are refused. A client signs in with public-key
-//!   authentication (RFC 4252, 7), a key whose line is in
-//!   AUTHORIZED_KEYS, ~/.ssh/authorized_keys unless -a says (root's home
-//!   is /). There are no passwords yet.
-//! - **A session** (RFC 4254) is a shell or one command, `sh -c COMMAND`,
+//! - **Users** are those of /etc/passwd. A client signs in as one with
+//!   public-key authentication (RFC 4252, 7), a key whose line is in
+//!   the user's AUTHORIZED_KEYS, %h/.ssh/authorized_keys unless -a says
+//!   (%h is the user's home, %u their name, as OpenSSH's
+//!   AuthorizedKeysFile; root's home is /). The file must be the user's
+//!   or root's and writable by no one else, as OpenSSH's StrictModes
+//!   has it, or it counts for nothing.
+//! - **Passwords** (RFC 4252, 8) are checked as login checks them,
+//!   against /etc/shadow (trycrypto::password). As with `login -r`, a
+//!   user with no password cannot sign in with one; and root signs in
+//!   by key only (OpenSSH's PermitRootLogin prohibit-password). A name
+//!   that is no user's costs as long a check as one that is, and both
+//!   fail alike. Changing an expired password is not offered.
+//! - **After signing in** the connection's process becomes the user for
+//!   good (their groups, group id and user id, as login does), goes to
+//!   their home and runs their shell from /etc/passwd with USER,
+//!   LOGNAME, HOME and SHELL set: what the client sends from then on
+//!   reaches nothing that runs as root.
+//! - **A session** (RFC 4254) is a shell or one command, `SHELL -c COMMAND`,
 //!   on a channel. With a terminal (ssh's pty-req, which it asks for when
 //!   run on one) it behaves as telnetd: the shell echoes and edits the
 //!   line itself, Enter comes as CR, Ctrl-C is SIGINT to what the shell
@@ -33,12 +46,15 @@
 
 extern crate alloc;
 
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use trycrypto::password;
 use trystd::fs::File;
 use trystd::net::{Ipv4Addr, TcpListener, TcpStream};
 use trystd::prelude::*;
 use trystd::process::{ChildStdin, Command, Stdio};
+use trystd::users::{self, User};
 use trystd::{os, sys};
 use tryssh::channel::{self, Link, MAX_DATA, WINDOW};
 use tryssh::keys::{self, SigningKey, VerifyingKey};
@@ -50,6 +66,17 @@ trystd::main!(run);
 
 const PORT: u16 = 22;
 const HOST_KEY: &str = "/etc/ssh/ssh_host_ed25519_key";
+/// Where a user's authorized keys are: %h their home, %u their name.
+const AUTHORIZED_KEYS: &str = "%h/.ssh/authorized_keys";
+/// A hash checked when there is no user's to check, so that a name
+/// that is no one's takes as long to refuse as a wrong password: it is
+/// one (ROUNDS rounds), which no password a client sends will match,
+/// with a salt and key of zeros.
+const NO_HASH: &str = "$pbkdf2-sha256$2000$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+/// The methods a client may go on with.
+const METHODS: &[u8] = b"publickey,password";
+/// Mode bits that let someone besides a file's owner change it.
+const WRITABLE_BY_OTHERS: u32 = 0o022;
 /// What a connection's thread needs: the curve arithmetic keeps tables of
 /// points on the stack.
 const STACK: usize = 177_147;
@@ -73,7 +100,7 @@ fn serve_all() -> i32 {
     // not a signal that ends us.
     let _ = signal::signal(signal::SIGPIPE, signal::Handler::Catch(|_| {}));
     let (mut port, mut count, mut inetd) = (PORT, None, false);
-    let (mut host_key, mut authorized) = (String::from(HOST_KEY), tryssh::user_file("authorized_keys"));
+    let (mut host_key, mut authorized) = (String::from(HOST_KEY), String::from(AUTHORIZED_KEYS));
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "-i" {
@@ -190,12 +217,19 @@ fn connection(stream: Arc<TcpStream>, key: &SigningKey, authorized: &str) {
             return;
         }
     };
-    if let Err((code, why)) = authenticate(&mut tx, &mut rx, &id, authorized) {
-        transport::disconnect(&mut tx, code, why);
+    let user = match authenticate(&mut tx, &mut rx, &id, authorized) {
+        Ok(user) => user,
+        Err((code, why)) => {
+            transport::disconnect(&mut tx, code, why);
+            return;
+        }
+    };
+    let Some(login) = become_user(&user) else {
+        transport::disconnect(&mut tx, DISCONNECT_BY_APPLICATION, "cannot become the user");
         return;
-    }
+    };
     let link = Arc::new(Link::new(tx));
-    if let Err(e) = session(&link, &mut rx) {
+    if let Err(e) = session(&link, &mut rx, &login) {
         if e.kind() != io::ErrorKind::UnexpectedEof {
             Line::new().str("sshd: ").error(&e).eprint();
         }
@@ -208,9 +242,10 @@ fn proto(_: io::Error) -> Refusal {
     (DISCONNECT_PROTOCOL_ERROR, "protocol error")
 }
 
-/// The user authentication service (RFC 4252): Ok once the client has
-/// signed with an authorized key.
-fn authenticate(tx: &mut transport::Sender, rx: &mut Receiver, id: &[u8; 32], authorized: &str) -> Result<(), Refusal> {
+/// The user authentication service (RFC 4252): the user, once the
+/// client has signed with one of their authorized keys or given their
+/// password.
+fn authenticate(tx: &mut transport::Sender, rx: &mut Receiver, id: &[u8; 32], authorized: &str) -> Result<User, Refusal> {
     let p = rx.next().map_err(proto)?;
     let mut r = Reader::new(&p[1..]);
     if p[0] != SERVICE_REQUEST || r.string().map_err(proto)? != b"ssh-userauth" {
@@ -232,18 +267,21 @@ fn authenticate(tx: &mut transport::Sender, rx: &mut Receiver, id: &[u8; 32], au
         if service != b"ssh-connection" {
             return Err((DISCONNECT_SERVICE_NOT_AVAILABLE, "only ssh-connection"));
         }
-        let ok = match method {
-            b"publickey" if user == b"root" => publickey(tx, &mut r, id, user, authorized).map_err(proto)?,
+        // Each request names its user, who may not be the last's.
+        let account = core::str::from_utf8(user).ok().and_then(users::user_by_name);
+        let ok = match (method, &account) {
+            (b"publickey", Some(a)) => publickey(tx, &mut r, id, a, &keys_file(authorized, a)).map_err(proto)?,
+            (b"password", _) => Some(by_password(&mut r, account.as_ref()).map_err(proto)?),
             _ => Some(false),
         };
-        match ok {
-            Some(true) => {
+        match (ok, account) {
+            (Some(true), Some(account)) => {
                 tx.send(&[USERAUTH_SUCCESS]).map_err(proto)?;
-                return Ok(());
+                return Ok(account);
             }
             // Answered already (PK_OK): not a try.
-            None => continue,
-            Some(false) => {}
+            (None, _) => continue,
+            _ => {}
         }
         if method != b"none" {
             tries += 1;
@@ -252,7 +290,7 @@ fn authenticate(tx: &mut transport::Sender, rx: &mut Receiver, id: &[u8; 32], au
             return Err((DISCONNECT_NO_MORE_AUTH_METHODS, "too many authentication failures"));
         }
         let mut w = Writer::msg(USERAUTH_FAILURE);
-        w.string(b"publickey").bool(false);
+        w.string(METHODS).bool(false);
         tx.send(&w.0).map_err(proto)?;
     }
 }
@@ -264,7 +302,7 @@ fn publickey(
     tx: &mut transport::Sender,
     r: &mut Reader,
     id: &[u8; 32],
-    user: &[u8],
+    user: &User,
     authorized: &str,
 ) -> io::Result<Option<bool>> {
     let signed = r.bool()?;
@@ -276,7 +314,7 @@ fn publickey(
     let Ok(key) = keys::parse_public_blob(blob) else {
         return Ok(Some(false));
     };
-    if !is_authorized(&key, authorized) {
+    if !is_authorized(&key, authorized, user) {
         return Ok(Some(false));
     }
     if !signed {
@@ -287,16 +325,72 @@ fn publickey(
     }
     let sig = r.string()?;
     let mut message = Writer::new();
-    message.string(id).byte(USERAUTH_REQUEST).string(user).string(b"ssh-connection");
+    message.string(id).byte(USERAUTH_REQUEST).string(user.name.as_bytes()).string(b"ssh-connection");
     message.string(b"publickey").bool(true).string(alg).string(blob);
     Ok(Some(keys::verify(&key, &message.0, sig)))
 }
 
-fn is_authorized(key: &VerifyingKey, path: &str) -> bool {
+/// A password request: true if it is `account`'s password. Root, a
+/// user with no password and a name that is no one's are never let in,
+/// but are made to wait as long as a wrong password would.
+fn by_password(r: &mut Reader, account: Option<&User>) -> io::Result<bool> {
+    let change = r.bool()?;
+    let typed = r.string()?;
+    let hash = account
+        .filter(|a| a.uid != users::ROOT)
+        .and_then(|a| users::shadow_hash(&a.name))
+        .filter(|h| !h.is_empty());
+    let good = password::verify(typed, hash.as_deref().unwrap_or(NO_HASH));
+    // A new password with the old one is a change, which is not offered.
+    Ok(good && hash.is_some() && !change)
+}
+
+/// The authorized keys file of `user`: `pattern` with %h their home
+/// (/ as nothing, so that root's are /.ssh/...) and %u their name.
+fn keys_file(pattern: &str, user: &User) -> String {
+    let home = user.home.trim_end_matches('/');
+    pattern.replace("%h", home).replace("%u", &user.name)
+}
+
+/// Whether `key` is among those in `path`, a file `user` or root owns
+/// that no one else may write to.
+fn is_authorized(key: &VerifyingKey, path: &str, user: &User) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    let owner = meta.uid() as u32;
+    if (owner != user.uid && owner != users::ROOT) || meta.mode() & WRITABLE_BY_OTHERS != 0 {
+        Line::new().str("sshd: ").str(path).str(": not trusted: must be ").str(&user.name).str("'s or root's and writable by no one else").eprint();
+        return false;
+    }
     let Ok(text) = fs::read(path) else {
         return false;
     };
     keys::public_keys(&text).iter().any(|(_, k)| k == key)
+}
+
+/// What a signed-in user's session runs as.
+struct Login {
+    shell: String,
+    home: String,
+    name: String,
+}
+
+/// Become `user` for good, in their home: what their session runs,
+/// None if this process cannot become them.
+fn become_user(user: &User) -> Option<Login> {
+    if users::geteuid() != user.uid {
+        if let Err(e) = users::become_user(user) {
+            Line::new().str("sshd: cannot become ").str(&user.name).str(": ").error(&e).eprint();
+            return None;
+        }
+    }
+    let home = if user.home.is_empty() { "/" } else { user.home.as_str() };
+    if env::set_current_dir(home).is_err() {
+        let _ = env::set_current_dir("/");
+    }
+    let shell = if user.shell.is_empty() { "/bin/sh" } else { user.shell.as_str() };
+    Some(Login { shell: String::from(shell), home: String::from(home), name: user.name.clone() })
 }
 
 /// What the session runs, once the client has said.
@@ -307,7 +401,7 @@ struct Program {
 }
 
 /// The connection protocol (RFC 4254) for one session channel.
-fn session(link: &Arc<Link>, rx: &mut Receiver) -> io::Result<()> {
+fn session(link: &Arc<Link>, rx: &mut Receiver, login: &Login) -> io::Result<()> {
     let mut pty = false;
     let mut program: Option<Program> = None;
     let mut open = false;
@@ -349,14 +443,14 @@ fn session(link: &Arc<Link>, rx: &mut Receiver) -> io::Result<()> {
                     }
                     b"shell" | b"exec" if program.is_none() => {
                         let command = if kind == b"exec" { Some(r.string()?.to_vec()) } else { None };
-                        match start(link, command.as_deref(), pty) {
+                        match start(link, login, command.as_deref(), pty) {
                             Ok((p, out)) => {
                                 program = Some(p);
                                 output = Some(out);
                                 true
                             }
                             Err(e) => {
-                                Line::new().str("sshd: cannot start /bin/sh: ").error(&e).eprint();
+                                Line::new().str("sshd: cannot start ").str(&login.shell).str(": ").error(&e).eprint();
                                 false
                             }
                         }
@@ -408,16 +502,17 @@ fn session(link: &Arc<Link>, rx: &mut Receiver) -> io::Result<()> {
     }
 }
 
-/// Start the shell, or `sh -c command`, and a thread carrying its output
-/// to the channel until it ends.
-fn start(link: &Arc<Link>, command: Option<&[u8]>, pty: bool) -> io::Result<(Program, thread::JoinHandle<()>)> {
+/// Start the user's shell, or `SHELL -c command`, and a thread carrying
+/// its output to the channel until it ends.
+fn start(link: &Arc<Link>, login: &Login, command: Option<&[u8]>, pty: bool) -> io::Result<(Program, thread::JoinHandle<()>)> {
     // Standard output and error are one pipe, as a terminal would be:
     // a process has NDESC (9) descriptors, and a second pipe, with the
     // spares spawn keeps, would take more.
     let (out_read, out_write) = process::pipe()?;
     let _ = out_read.set_inherit(false);
     let err_write = out_write.try_clone()?;
-    let mut cmd = Command::new("sh");
+    let mut cmd = Command::new(&login.shell);
+    cmd.env("USER", &login.name).env("LOGNAME", &login.name).env("HOME", &login.home).env("SHELL", &login.shell);
     if let Some(c) = command {
         cmd.arg("-c").arg(core::str::from_utf8(c).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "command is not UTF-8"))?);
     }
