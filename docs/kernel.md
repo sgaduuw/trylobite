@@ -1015,7 +1015,7 @@ the key that drops the line at the prompt. A shell whose standard input
 is not the console leaves the console's foreground alone. Over telnet
 login lets in no one without a password, and root has none on a new
 disk, so a user needs one set with `passwd` first; Telnet sends it
-unencrypted. `/etc/init` starts it. On `--net user` only the host
+unencrypted. `/etc/init` has it commented out. On `--net user` only the host
 reaches it, through detrytus' `--forward 2323:23` (`telnet localhost
 2323`).
 **`bin/telnet HOST [PORT]`** is the client: in character mode with a
@@ -1062,7 +1062,7 @@ fingerprint, `-y -f FILE` its public line. Keys protected by a
 passphrase are not read. There is no rekeying yet: a second key exchange,
 which OpenSSH starts after about a gigabyte, ends the session. The curve arithmetic wants a deep stack,
 so all three run their work on a thread with 177,147 trytes of it.
-`/etc/init` has `/sbin/sshd` commented out; with `--net user`, detrytus'
+`/etc/init` starts `/sbin/sshd`; with `--net user`, detrytus'
 `--forward 2222:22` lets the host's `ssh -p 2222 root@localhost` in,
 and the machine's `ssh 10.0.0.1` reaches the host's own sshd.
 
@@ -1112,7 +1112,7 @@ in `/bin`, or in `/sbin` for one of the repository's `sbin/`.
 
 **`/bin` and `/sbin`.** As on Unix, `/bin` holds the tools anyone uses
 and `/sbin` the system's own programs: the daemons `/etc/init` starts
-(`dhcp`, `ntpd`, `telnetd`, `httpd`) and the tools for running the
+(`dhcp`, `ntpd`, `sshd`, `telnetd`, `httpd`) and the tools for running the
 machine (`fsck`, `ifconfig`, `ntpctl`). Their sources are in `bin/` and
 `sbin/`, and `make` and the tests put each directory's programs in its
 namesake on the disk. Both are on the default `$PATH`, `/bin:/sbin`:
@@ -1172,8 +1172,8 @@ start /bin/nothing`). Without `/etc/init`, or without a file server to
 read it, init starts every server and no program, so a disk with no
 `/etc` starts the same servers as the `etc/init` that `make` puts on
 `disk.img`, which also starts `sbin/dhcp -d`, `sbin/ntpd` and the
-remote logins of `sbin/telnetd`, and has the line `login` and the
-secure shell `sbin/sshd` commented out:
+secure shell `sbin/sshd`, and has the line `login` and the
+unencrypted remote logins of `sbin/telnetd` commented out:
 
 ```text
 # login
@@ -1182,8 +1182,8 @@ net
 ip
 /sbin/dhcp -d
 /sbin/ntpd
-/sbin/telnetd
-# /sbin/sshd
+/sbin/sshd
+# /sbin/telnetd
 ```
 
 A line **`login`** has the console run `/bin/login` instead of the

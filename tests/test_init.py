@@ -371,6 +371,15 @@ def test_the_repository_etc_init_is_read_whole():
     assert "init: started /bin/spin, process " in result.console
 
 
+def test_the_repository_etc_init_starts_sshd_and_not_telnetd():
+    # Remote logins are the secure shell's: telnet sends passwords as typed.
+    result = boot((ROOT / "etc" / "init").read_text())
+    assert result.exit_code == 0, result.console
+    assert trouble(result.console) == []
+    assert "init: started /sbin/sshd, process " in result.console
+    assert "telnetd" not in result.console
+
+
 def test_etc_init_with_more_words_than_init_keeps():
     # Each line's words fill INIT_TAB (729 trytes): the line that does not
     # fit, and the rest, are left out and said.

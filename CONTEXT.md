@@ -3363,3 +3363,12 @@ of this checkout's and no one else's, and AGENTS.md says to run it
 before removing a worktree. The older directories without a digest in
 the name are unused and can be deleted by hand; nothing here deletes
 them.
+
+### 2026-11-30 · /etc/init starts sshd, not telnetd
+
+A new `disk.img` started `sbin/telnetd` on port 23 and had `sbin/sshd`
+commented out, so the remote login on by default sent passwords as
+typed. `etc/init` now starts sshd and has telnetd commented out. sshd
+takes process 9, as telnetd did, so the shell is still 10. On a disk's
+first boot sshd makes its host key, `/etc/ssh/ssh_host_ed25519_key`,
+in the background; the console is not held up by it.
