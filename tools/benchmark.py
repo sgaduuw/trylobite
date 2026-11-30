@@ -5,11 +5,14 @@ pipeline sorting 10,000 lines on the shell's disk.
     tools/benchmark.py DISK [detrytus run options ...]
 
 DISK is a disk built by `make` (it is copied, not changed). The words
-are the same every run (a fixed seed), so the step count is too: a
+are the same every run (a fixed seed), and so are the machine's entropy
+and real-time clock (--seed, --clock), so the step count is too: a
 change to the emulator that changes it has changed what the machine
-does, not just how fast. Extra options go to `detrytus run`, such as
---no-jit or --ram-pages N. DETRYTUS names the binary, else `detrytus`
-on the PATH.
+does, not just how fast. Without them the machine reads the host's
+random source and clock, and on more than one hart the count moves.
+Extra options go to `detrytus run`, such as --no-jit, --harts N or
+--ram-pages N, and win over the benchmark's own. DETRYTUS names the
+binary, else `detrytus` on the PATH.
 """
 
 from __future__ import annotations
@@ -27,6 +30,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LINES = 10_000
 COMMAND = "rsort < words | tee sorted | rsort -r -u | wc"
+SEED = 1958  # the entropy CSR's stream
+CLOCK = 1767225600  # the real-time clock starts at 2026-01-01 00:00 UTC
 
 
 def words() -> str:
@@ -37,6 +42,17 @@ def words() -> str:
         for _ in range(LINES)
     )
     return "\n".join(lines) + "\n"
+
+
+def run_args(detrytus: str, image: Path, script: Path, options: list[str]) -> list[str]:
+    """The benchmark's detrytus run; options given win over its own."""
+    argv = [detrytus, "run", str(ROOT / "shell.s"), "--disk", str(image)]
+    argv += ["--input", str(script), "--stats", "--max-steps", "10000000000"]
+    argv += ["--ram-pages", "6561"]
+    for flag, default in (("--seed", SEED), ("--clock", CLOCK)):
+        if flag not in options:
+            argv += [flag, str(default)]
+    return argv + options
 
 
 def main() -> int:
@@ -55,9 +71,7 @@ def main() -> int:
         text.write_text(words())
         subprocess.run([ROOT / "tools/fs.py", "put", image, text, "words"], check=True)
         script.write_text(f"{COMMAND}\nexit\n")
-        argv = [detrytus, "run", str(ROOT / "shell.s"), "--disk", str(image)]
-        argv += ["--input", str(script), "--stats", "--max-steps", "10000000000"]
-        argv += ["--ram-pages", "6561", *options]
+        argv = run_args(detrytus, image, script, options)
         start = time.perf_counter()
         done = subprocess.run(argv, capture_output=True, text=True)
         seconds = time.perf_counter() - start
