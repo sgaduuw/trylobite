@@ -157,7 +157,7 @@ init: started net, process 5
 init: started ip, process 6
 init: started /sbin/dhcp, process 7
 init: started /sbin/ntpd, process 8
-init: started /sbin/telnetd, process 9
+init: started /sbin/sshd, process 9
 init: starting sh
 $ ls
 bin/
@@ -241,7 +241,7 @@ init: started net, process 5
 init: started ip, process 6
 init: started /sbin/dhcp, process 7
 init: started /sbin/ntpd, process 8
-init: started /sbin/telnetd, process 9
+init: started /sbin/sshd, process 9
 init: starting sh
 $ ls
 bin/
@@ -360,12 +360,12 @@ in capitals) and `wc` (lines, words and code points), `cp`, `mv`,
 `top`, `kill`, `free`, `uptime`, `uname`, `dmesg`, `sleep`, `df` and
 `date` (docs/kernel.md, System tools), and `ping`, `ifconfig`, `host`,
 `nc`, `dhcp` (which `/etc/init` starts, to take the address from the
-network) and `telnet` for the network, with `telnetd`, remote logins
-(`/etc/init` starts it; with `detrytus run --net user --forward
+network) and `telnet` for the network, with `telnetd`, unencrypted remote logins
+(`/etc/init` has it commented out; with `detrytus run --net user --forward
 2323:23`, `telnet localhost 2323` on the host logs in to the machine,
 once a user has a password), and `ssh`, `sshd` and `ssh-keygen`, a
-secure shell that speaks to OpenSSH both ways (`/etc/init` has `sshd`
-commented out; with `--forward 2222:22`, `ssh -p 2222
+secure shell that speaks to OpenSSH both ways (`/etc/init` starts
+`sshd`; with `detrytus run --net user --forward 2222:22`, `ssh -p 2222
 root@localhost` on the host, with the host's key in the machine's
 `/.ssh/authorized_keys`, or any other user by their own
 `~/.ssh/authorized_keys` or their password), and `id`, `whoami`, `login`, `passwd` and

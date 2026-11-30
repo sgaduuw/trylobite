@@ -119,17 +119,22 @@ fn serve_all() -> i32 {
             _ => return usage(),
         }
     }
-    let Some(key) = load_host_key(&host_key) else {
-        return 1;
-    };
     if inetd {
+        let Some(key) = load_host_key(&host_key) else {
+            return 1;
+        };
         // One connection, standard input, from the listening sshd.
         let stream = TcpStream::from_fd(trystd::fs::OwnedFd::from_raw(sys::STDIN));
         let _ = stream.as_fd().set_inherit(false);
         connection(Arc::new(stream), &key, &authorized);
         return 0;
     }
-    drop(key);
+    // The listener only makes the key when there is none: reading one
+    // costs a scalar multiplication (some 6 million steps) on every boot,
+    // which each connection's `sshd -i` does again anyway.
+    if fs::read(&host_key).is_err() && load_host_key(&host_key).is_none() {
+        return 1;
+    }
     let listener = match TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)) {
         Ok(l) => l,
         Err(e) => {

@@ -22,17 +22,18 @@ ip
 # The time of day from pool.ntp.org, kept right (sbin/ntpd):
 /sbin/ntpd
 
-# Remote logins on port 23 (sbin/telnetd): login asks for a password, and
-# lets no one in who has none (set one with passwd). With detrytus run
-# --net user, only the host can reach it, through --forward 2323:23
-# (telnet localhost 2323).
-/sbin/telnetd
-
 # A secure shell on port 22 (sbin/sshd): users sign in by key (the keys
 # in their ~/.ssh/authorized_keys; root's home is /) or with their
-# password (root by key only). With detrytus run --net user, the host
-# reaches it through --forward 2222:22 (ssh -p 2222 root@localhost).
-# /sbin/sshd
+# password (root by key only). It makes its host key the first time it
+# runs. With detrytus run --net user, the host reaches it through
+# --forward 2222:22 (ssh -p 2222 root@localhost).
+/sbin/sshd
+
+# Remote logins on port 23 (sbin/telnetd), unencrypted: the password
+# crosses the network as typed. login lets no one in who has none.
+# With detrytus run --net user, the host reaches it through
+# --forward 2323:23 (telnet localhost 2323).
+# /sbin/telnetd
 
 # A web server for the whole disk, on port 80:
 # /sbin/httpd
