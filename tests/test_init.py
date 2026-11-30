@@ -2,6 +2,7 @@
 order and then the shell."""
 
 from tests.kernel import ROOT, _assemble, assemble_file, bin_disk, run_image
+from tools.fs import Filesystem
 
 
 def trouble(console: str) -> list[str]:
@@ -378,6 +379,19 @@ def test_the_repository_etc_init_starts_sshd_and_not_telnetd():
     assert trouble(result.console) == []
     assert "init: started /sbin/sshd, process " in result.console
     assert "telnetd" not in result.console
+
+
+def test_sshd_makes_its_host_key_for_its_first_client_not_at_boot():
+    # Making one takes some 60 million steps: at boot, a scripted session
+    # on a new disk ran out of detrytus run's default 10 million.
+    disk = bin_disk(etc_init=(ROOT / "etc" / "init").read_text())
+    shell = assemble_file(ROOT / "shell.s")
+    typed = "ls\nhello | upper | wc\necho done\nexit\n"
+    result = run_image(shell, input=typed, disk=disk)
+    assert result.exit_code == 0, result.console
+    assert "1 5 38\n" in result.console
+    assert "made host key" not in result.console
+    assert Filesystem.load(disk[0]).lookup("etc/ssh") is None
 
 
 def test_etc_init_with_more_words_than_init_keeps():

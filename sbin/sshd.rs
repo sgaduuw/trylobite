@@ -10,7 +10,8 @@
 //!
 //! - **The host key** is HOSTKEY, /etc/ssh/ssh_host_ed25519_key unless -h
 //!   says, an Ed25519 key in OpenSSH's format (bin/ssh-keygen). When there
-//!   is none, sshd makes one and says its fingerprint, which clients
+//!   is none, sshd makes one when its first client connects (not at
+//!   start, since it takes a while) and says its fingerprint, which clients
 //!   remember (known_hosts) to know it is this machine they reach again.
 //! - **Users** are those of /etc/passwd. A client signs in as one with
 //!   public-key authentication (RFC 4252, 7), a key whose line is in
@@ -129,12 +130,6 @@ fn serve_all() -> i32 {
         connection(Arc::new(stream), &key, &authorized);
         return 0;
     }
-    // The listener only makes the key when there is none: reading one
-    // costs a scalar multiplication (some 6 million steps) on every boot,
-    // which each connection's `sshd -i` does again anyway.
-    if fs::read(&host_key).is_err() && load_host_key(&host_key).is_none() {
-        return 1;
-    }
     let listener = match TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)) {
         Ok(l) => l,
         Err(e) => {
@@ -154,6 +149,14 @@ fn serve_all() -> i32 {
             }
         };
         served += 1;
+        // The host key is made for the first client, not at boot: making
+        // one is some 60 million steps, which would hold up the rest of a
+        // new machine's boot. It is made here, before any `sshd -i`, so
+        // that two first clients cannot make two. Reading one that is
+        // there is left to `sshd -i`, which does it anyway.
+        if served == 1 && fs::read(&host_key).is_err() && load_host_key(&host_key).is_none() {
+            return 1;
+        }
         // Each connection is a process of its own, `sshd -i` with the
         // connection as its standard input; a session needs six
         // descriptors for its pipes, of a process's NDESC.
