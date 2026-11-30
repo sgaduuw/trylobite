@@ -24,9 +24,9 @@ ip
 
 # A secure shell on port 22 (sbin/sshd): users sign in by key (the keys
 # in their ~/.ssh/authorized_keys; root's home is /) or with their
-# password (root by key only). It makes its host key the first time it
-# runs. With detrytus run --net user, the host reaches it through
-# --forward 2222:22 (ssh -p 2222 root@localhost).
+# password (root by key only). It makes its host key when its first
+# client connects. With detrytus run --net user, the host reaches it
+# through --forward 2222:22 (ssh -p 2222 root@localhost).
 /sbin/sshd
 
 # Remote logins on port 23 (sbin/telnetd), unencrypted: the password

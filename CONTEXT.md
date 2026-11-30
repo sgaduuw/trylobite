@@ -3411,3 +3411,14 @@ before, twice the blocks cost 5.6 times the steps.
 rounds removed were rsort running alone, which detrytus batches, and
 the rest overlaps more (1.40 instructions a round, from 1.24), and a
 round with two harts running costs the host about 3x.
+
+### 2026-11-30 · sshd makes its host key for its first client
+
+Making the host key at boot, as the entry above had it, cost some 60
+million steps on a new disk's first boot, and a scripted session (the
+README's first example, `detrytus run --input`, capped at 10 million
+steps) ran out before the shell got through it on one hart. The
+listening sshd now makes the key when its first client connects, before
+starting that client's `sshd -i`, so two first clients cannot make two;
+the client waits for it once. Boot does no key work at all, and CI's
+shell step is back to its 50 million.

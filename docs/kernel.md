@@ -1033,7 +1033,8 @@ The protocol is ours (`lib/rust/tryssh`), the cryptography is not:
 `lib/rust/trycrypto` holds audited crates (RustCrypto's sha2, chacha20
 and poly1305, dalek's curve25519, x25519 and ed25519), with random
 numbers from `random()` (call 63). sshd makes its host key,
-`/etc/ssh/ssh_host_ed25519_key`, the first time it runs, and takes
+`/etc/ssh/ssh_host_ed25519_key`, when its first client connects
+(making one is some 60 million steps, too long to hold up boot), and takes
 any user of `/etc/passwd`: by public key, from the user's
 `~/.ssh/authorized_keys` (`-a` takes a pattern, `%h` the user's home
 and `%u` their name, as OpenSSH's AuthorizedKeysFile; root's home is
