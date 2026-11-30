@@ -6,8 +6,14 @@
 //! `brk(BRK_QUERY)` says the heap starts) and never takes them back. Free
 //! blocks are a list in address order, each starting with its size and
 //! the next block's address; an allocation takes the first that fits
-//! and leaves what is left over on the list, and a block given back is
-//! merged with the free blocks either side of it. Sizes and addresses
+//! and leaves what is left over on the list. A block given back goes on
+//! a second list, PENDING, in any order, at no cost; the next
+//! allocation sorts those by address and merges them into the first in
+//! one pass, each with the free blocks either side of it. The list it
+//! finds is the one giving each back in its place would have made, but
+//! N blocks freed together cost N log N, not a walk of the list each
+//! (rsort's 10,000 strings, freed in sorted order, so scattered: about
+//! a third of `make benchmark`). Sizes and addresses
 //! are multiples of UNIT, so a free block always has room for its two
 //! fields. Threads share the heap, so once there are any each call
 //! holds LOCK.
@@ -32,6 +38,8 @@ struct Free {
 struct Heap;
 
 static mut LIST: *mut Free = null_mut();
+/// Blocks given back since the last allocation, in no order.
+static mut PENDING: *mut Free = null_mut();
 /// The break, rounded up to a unit: where the heap ends; 0 before the
 /// first allocation asks the kernel.
 static mut TOP: usize = 0;
@@ -42,37 +50,102 @@ fn round(n: usize, to: usize) -> usize {
     (n + to - 1) / to * to
 }
 
-/// Put the block at `at`, `size` bytes, on the list, merged with its
-/// neighbours.
+/// Give the block at `at`, `size` bytes, back: on PENDING, for
+/// `settle` to merge into the list.
 unsafe fn give(at: usize, size: usize) {
     unsafe {
-        let mut prev: *mut Free = null_mut();
-        let mut cur = LIST;
-        while !cur.is_null() && (cur as usize) < at {
-            prev = cur;
-            cur = (*cur).next;
-        }
         let block = at as *mut Free;
         (*block).size = size;
-        (*block).next = cur;
-        if !cur.is_null() && at + size == cur as usize {
-            (*block).size += (*cur).size;
-            (*block).next = (*cur).next;
+        (*block).next = PENDING;
+        PENDING = block;
+    }
+}
+
+/// Merge PENDING into the list: sorted by address, each block joined to
+/// a free neighbour it touches. The walk stops at the last of them.
+unsafe fn settle() {
+    unsafe {
+        if PENDING.is_null() {
+            return;
         }
-        if prev.is_null() {
-            LIST = block;
-        } else if prev as usize + (*prev).size == at {
-            (*prev).size += (*block).size;
-            (*prev).next = (*block).next;
-        } else {
-            (*prev).next = block;
+        let mut give = sort(PENDING);
+        PENDING = null_mut();
+        let mut list = LIST;
+        let mut tail: *mut Free = null_mut();
+        while !give.is_null() {
+            let block = if list.is_null() || (give as usize) < (list as usize) {
+                let b = give;
+                give = (*b).next;
+                b
+            } else {
+                let b = list;
+                list = (*b).next;
+                b
+            };
+            if tail.is_null() {
+                LIST = block;
+                tail = block;
+            } else if tail as usize + (*tail).size == block as usize {
+                (*tail).size += (*block).size;
+            } else {
+                (*tail).next = block;
+                tail = block;
+            }
         }
+        // The rest of the list is in order already; only its first block
+        // may touch the last one placed.
+        if !list.is_null() && tail as usize + (*tail).size == list as usize {
+            (*tail).size += (*list).size;
+            list = (*list).next;
+        }
+        (*tail).next = list;
+    }
+}
+
+/// The blocks from `head` on, sorted by address: a merge sort of the
+/// links, taking no memory.
+unsafe fn sort(head: *mut Free) -> *mut Free {
+    unsafe {
+        if head.is_null() || (*head).next.is_null() {
+            return head;
+        }
+        // Split after the middle: `slow` ends at the first half's end.
+        let (mut slow, mut fast) = (head, (*head).next);
+        while !fast.is_null() && !(*fast).next.is_null() {
+            slow = (*slow).next;
+            fast = (*(*fast).next).next;
+        }
+        let back = (*slow).next;
+        (*slow).next = null_mut();
+        let (mut a, mut b) = (sort(head), sort(back));
+        let mut first: *mut Free = null_mut();
+        let mut tail: *mut Free = null_mut();
+        while !a.is_null() && !b.is_null() {
+            let next = if (a as usize) < (b as usize) {
+                let n = a;
+                a = (*a).next;
+                n
+            } else {
+                let n = b;
+                b = (*b).next;
+                n
+            };
+            if tail.is_null() {
+                first = next;
+            } else {
+                (*tail).next = next;
+            }
+            tail = next;
+        }
+        (*tail).next = if a.is_null() { b } else { a };
+        first
     }
 }
 
 /// Take `size` bytes at a multiple of `align` from the list, or null.
 unsafe fn take(size: usize, align: usize) -> *mut u8 {
     unsafe {
+        settle();
         let mut prev: *mut Free = null_mut();
         let mut cur = LIST;
         while !cur.is_null() {
@@ -191,6 +264,7 @@ unsafe fn realloc(p: *mut u8, l: Layout, new: usize) -> *mut u8 {
 /// holds them all: true if it did.
 unsafe fn take_at(at: usize, size: usize) -> bool {
     unsafe {
+        settle();
         let mut prev: *mut Free = null_mut();
         let mut cur = LIST;
         while !cur.is_null() && (cur as usize) < at {
