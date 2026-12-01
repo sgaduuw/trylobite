@@ -69,5 +69,7 @@ pub fn save_key(path: &str, key: &trycrypto::ed25519_dalek::SigningKey, comment:
     public.push('\n');
     let mut pub_path = alloc::string::String::from(path);
     pub_path.push_str(".pub");
-    fs::write(&pub_path, public.as_bytes())
+    // 644 at most, as OpenSSH: public, but never another user's to replace.
+    let mut file = fs::File::options().write(true).create(true).truncate(true).mode(0o644).open(&pub_path)?;
+    file.write_all(public.as_bytes())
 }

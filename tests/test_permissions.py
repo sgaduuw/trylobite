@@ -11,6 +11,7 @@ from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 
 ASUSER = ROOT / "tests" / "asuser.rs"
 MKMODE = ROOT / "tests" / "mkmode.rs"
+SUBSTGRAB = ROOT / "tests" / "substgrab.rs"
 
 
 @pytest.fixture(scope="module")
@@ -22,7 +23,7 @@ def said(shell, typed: str, max_steps: int = 40_000_000) -> str:
     result = run_image(
         shell,
         input=typed,
-        disk=bin_disk(programs=(ASUSER, MKMODE), users=True),
+        disk=bin_disk(programs=(ASUSER, MKMODE, SUBSTGRAB), users=True),
         max_steps=max_steps,
     )
     assert result.exit_code == 0, result.console
@@ -181,3 +182,18 @@ def test_umask_refuses_what_is_not_a_mode(shell):
         "$ umask 777\n$ echo $?\n0\n$ umask\n0777\n"  # the largest mode
         "$ umask 0\n$ umask\n0000\n$ umask 22\n$ umask\n0022\n$ \n"
     ), out
+
+
+def test_a_substitutions_output_is_never_another_users_to_write(shell):
+    # The shell keeps $(...)'s output in a file and reads it back, so with
+    # the default mode less a umask of 0 another user could rewrite it
+    # while the command runs: injection into whatever the shell runs next.
+    out = said(
+        shell,
+        "umask 0\nasuser 7 7 substgrab &\necho got $(echo real; sleep 30000000)\n"
+        "touch /done\nwait\n",
+        max_steps=2_000_000_000,
+    )
+    assert "got real\n" in out, out  # the precondition: the substitution ran
+    assert "substgrab: refused\n" in out, out
+    assert "got evil" not in out, out

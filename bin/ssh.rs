@@ -175,7 +175,9 @@ fn check_host(o: &Options, key: &VerifyingKey) -> Result<(), &'static str> {
     line.push_str(&keys::public_line(key, ""));
     line.push('\n');
     let saved = tryssh::make_parent(&path).and_then(|()| {
-        let mut f = fs::File::options().append(true).create(true).open(&path)?;
+        // 644 at most, as OpenSSH: anyone may read it, but one who could
+        // write it could vouch for any host's key.
+        let mut f = fs::File::options().append(true).create(true).mode(0o644).open(&path)?;
         f.write_all(line.as_bytes())
     });
     let mut l = Line::new();
