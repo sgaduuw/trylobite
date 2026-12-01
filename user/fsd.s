@@ -262,6 +262,12 @@ fs_words:   .words (PATH_MAX + 3) / 3  # what goes out: stat's words, a name,
                                        # the current directory's path
 fs_runas:   .words SPAWNAS / 3         # an FS_SPAWNAS record: at SA_RUNAS, the
                                        # ids spawnas is to run a program as
+# The kernel reads spawnas' RA_ record only when it lies wholly in one
+# page (mm.rs, run_as_record: E_FAULT otherwise), so a record that came
+# to straddle a page boundary as the image grew would fail every spawn.
+# The image's pages start at V_USER - 9841 + k * PAGE, as USER_LOW's do.
+        .equ  FS_RA_AT, fs_runas + SA_RUNAS + RA_UID - 1 - (V_USER - 9841)
+        .assert FS_RA_AT / PAGE == (FS_RA_AT + RUNAS - 1) / PAGE, "the file server's spawnas record crosses a page"
 fs_key:     .words KEY_MAX             # a key fs_find looks for
 fs_found:   .words 2                   # and what it found
 

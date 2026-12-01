@@ -3710,8 +3710,10 @@ choices, and what was turned down:
   svcd's never change, so the window is gone. All four fields share one
   check, before anything starts. No supplementary-group field: the
   signal rule matches user ids only, so a supervisor calling setgroups
-  on itself opens no window. The file server writes `KEEP_ID` there, so
-  setuid and setgid programs keep their caller's real ids, as on Unix.
+  on itself opens no window. For `FS_SPAWN` the file server writes
+  `KEEP_ID` there, so setuid and setgid programs keep their caller's
+  real ids, as on Unix; `FS_SPAWNAS` passes on the real ids its root
+  caller names (below).
 - **The server always uses `spawnas`.** Each id is `KEEP_ID` for a bit
   that is clear, so one call serves every program file. The ids sit in
   a word-aligned buffer the server keeps for the purpose, since the
