@@ -295,6 +295,10 @@ pub struct Fs<S: Store> {
     pub(crate) held: Bits,
     /// Where the next allocation looks first.
     rotor: i64,
+    /// Whether this call may take the reserve's blocks
+    /// ([`Fs::reserve`]): only a call that frees space or moves an access
+    /// time opens it.
+    pub(crate) reserve_open: bool,
     /// The inodes iget last read or iput last wrote, and the extents
     /// bmap last found: (inode, first file block, blocks, first disk
     /// block), CACHED of each, the oldest replaced. A file read a few
@@ -336,6 +340,7 @@ impl<S: Store> Fs<S> {
             freed: Bits::new(),
             held: Bits::new(),
             rotor: FS_SUPERS,
+            reserve_open: false,
             icache: [None; CACHED],
             ecache: [None; CACHED],
             inext: 0,
@@ -366,6 +371,7 @@ impl<S: Store> Fs<S> {
         self.freed.empty();
         self.held.empty();
         self.rotor = FS_SUPERS;
+        self.reserve_open = false;
         self.forget_cached();
         self.inext = 0;
         self.enext = 0;
@@ -712,9 +718,25 @@ impl<S: Store> Fs<S> {
         Ok(s)
     }
 
+    /// Whether no more than the reserve is free, so that only a call
+    /// with the reserve open may allocate. Freed and held blocks are in
+    /// `used`, so they count as taken, as [`Fs::free_blocks`] counts
+    /// them. Counting starts at the rotor, where the free run usually
+    /// begins, and wraps to block 0 where [`Fs::alloc`] wraps to
+    /// FS_SUPERS: the same blocks, since [`Fs::mark_supers`] keeps 0 to
+    /// FS_SUPERS - 1 in `used` always. The rotor is one past a block of
+    /// the disk, so never past `blocks`.
+    fn short(&self) -> bool {
+        !self.used.clear_at_least(self.reserve() + 1, self.rotor, self.blocks)
+    }
+
     /// A free block, fresh: one after `near` if there is one, else the
-    /// first free one. E_NOSPC if there are none.
+    /// first free one. E_NOSPC if there are none, or none beyond the
+    /// reserve for a call that has not opened it.
     pub fn alloc(&mut self, near: i64) -> Result<i64> {
+        if !self.reserve_open && self.short() {
+            return Err(E_NOSPC);
+        }
         let from = if self.in_range(near) { near } else { self.rotor };
         let b = match self.used.first_clear(from, self.blocks) {
             Some(b) => b,
@@ -730,8 +752,11 @@ impl<S: Store> Fs<S> {
     /// Nodes are taken from the end of the disk and data from the start,
     /// so that copying a node at every change does not scatter free
     /// blocks among a file's, and the free space between stays in one
-    /// run. E_NOSPC if there are none.
+    /// run. E_NOSPC as for [`Fs::alloc`].
     pub fn alloc_node(&mut self) -> Result<i64> {
+        if !self.reserve_open && self.short() {
+            return Err(E_NOSPC);
+        }
         let b = self.used.last_clear(FS_SUPERS, self.blocks).ok_or(E_NOSPC)?;
         self.used.set(b);
         self.fresh.set(b);
@@ -739,8 +764,10 @@ impl<S: Store> Fs<S> {
     }
 
     /// Block `b` if it is free, fresh: for growing an extent in place.
+    /// False, as for a block in use, when [`Fs::alloc`] would say
+    /// E_NOSPC; the caller then asks it, and it does.
     pub fn alloc_at(&mut self, b: i64) -> bool {
-        if !self.in_range(b) || self.used.has(b) {
+        if !self.in_range(b) || self.used.has(b) || !self.reserve_open && self.short() {
             return false;
         }
         self.used.set(b);

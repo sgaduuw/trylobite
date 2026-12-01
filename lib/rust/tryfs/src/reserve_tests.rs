@@ -3,6 +3,7 @@
 use crate::fs::Fs;
 use crate::layout::*;
 use crate::mem::MemStore;
+use crate::tests::{cps, new, ok};
 
 #[test]
 fn the_reserve_is_a_share_of_the_disk_up_to_reserve_blocks() {
@@ -21,4 +22,88 @@ fn the_reserve_is_a_share_of_the_disk_up_to_reserve_blocks() {
         fs.blocks = blocks;
         assert_eq!(fs.reserve(), want, "{blocks} blocks");
     }
+}
+
+/// Write data blocks into file `ino` from block 0, each a call of its
+/// own (bmap_alloc, then iput of the new size) and committed, until one
+/// fails, which is aborted: its error, the blocks free when it failed
+/// (counted before the abort gives back what the call took) and how many
+/// blocks were written.
+fn fill(fs: &mut Fs<MemStore>, ino: i64) -> (i64, i64, i64) {
+    let mut n = 0;
+    loop {
+        let wrote = fs.bmap_alloc(ino, n).and_then(|_| {
+            let mut node = fs.iget(ino)?;
+            node.size = (n + 1) * PAGE;
+            fs.iput(&node)
+        });
+        if let Err(e) = wrote {
+            let free = fs.free_blocks();
+            fs.abort();
+            return (e, free, n);
+        }
+        fs.commit().unwrap();
+        n += 1;
+    }
+}
+
+/// A 243-block disk filled as far as ordinary calls go: `a` and `y` of
+/// one data block each, a directory `d`, an empty file `x`, and `fill`
+/// written until a call said E_NOSPC. The filesystem, `fill`'s inode and
+/// its blocks.
+fn full() -> (Fs<MemStore>, i64, i64) {
+    let mut fs = new(243);
+    for (name, typ, mode, blocks) in [
+        ("a", T_FILE, MODE_FILE, 1),
+        ("d", T_DIR, MODE_DIR, 0),
+        ("x", T_FILE, MODE_FILE, 0),
+        ("y", T_FILE, MODE_FILE, 1),
+    ] {
+        let mut node = fs.create(ROOT_INO, &cps(name), typ, mode).unwrap();
+        if blocks == 1 {
+            fs.bmap_alloc(node.ino, 0).unwrap();
+            node.size = PAGE;
+            fs.iput(&node).unwrap();
+        }
+    }
+    let f = fs.create(ROOT_INO, &cps("fill"), T_FILE, MODE_FILE).unwrap().ino;
+    fs.commit().unwrap();
+    let (e, _, n) = fill(&mut fs, f);
+    assert_eq!(e, E_NOSPC);
+    (fs, f, n)
+}
+
+#[test]
+fn ordinary_writes_stop_at_the_reserve() {
+    let mut fs = new(243);
+    assert_eq!(fs.reserve(), 9);
+    let f = fs.create(ROOT_INO, &cps("fill"), T_FILE, MODE_FILE).unwrap().ino;
+    fs.commit().unwrap();
+    let (e, free, n) = fill(&mut fs, f);
+    assert_eq!(e, E_NOSPC);
+    // Allocations take one block at a time and each refuses once only
+    // the reserve is free, so the refusal finds exactly the reserve.
+    assert_eq!(free, 9);
+    assert!(n > 200, "{n}");
+    ok(&mut fs);
+}
+
+#[test]
+fn a_disk_too_small_for_a_reserve_fills_to_its_last_block() {
+    let mut fs = new(26);
+    assert_eq!(fs.reserve(), 0);
+    let f = fs.create(ROOT_INO, &cps("fill"), T_FILE, MODE_FILE).unwrap().ino;
+    fs.commit().unwrap();
+    let (e, free, _) = fill(&mut fs, f);
+    assert_eq!((e, free), (E_NOSPC, 0));
+}
+
+#[test]
+fn a_full_disk_keeps_its_reserve_and_its_files() {
+    let (mut fs, f, n) = full();
+    // The abort gave back what the refused call took, and the commit
+    // before it left at least the reserve free.
+    assert!(fs.free_blocks() >= fs.reserve(), "{}", fs.free_blocks());
+    assert_eq!(fs.iget(f).unwrap().size, n * PAGE);
+    ok(&mut fs);
 }

@@ -106,6 +106,8 @@ impl Bits {
     /// `from` - 1, are not in the set. It stops as soon as it has counted
     /// `n`, so started where the free run usually begins it looks at a
     /// word or two; only a nearly full set makes it look everywhere.
+    /// `from` must be at most `end`, or blocks `end` to `from` - 1 are
+    /// counted in the wrap.
     pub fn clear_at_least(&self, n: i64, from: i64, end: i64) -> bool {
         let mut need = n;
         for (start, stop) in [(from, end), (0, from)] {
@@ -161,6 +163,23 @@ mod tests {
         assert!(b.clear_at_least(2, 100, 100)); // from at the end: all of 0..100
         let e = Bits::new();
         assert!(e.clear_at_least(64, 0, 64) && !e.clear_at_least(65, 0, 64));
+    }
+
+    #[test]
+    fn clear_at_least_counts_each_block_once_in_the_wrap() {
+        let mut b = Bits::new();
+        for k in 0..100 {
+            b.set(k);
+        }
+        b.clear(55);
+        assert!(b.clear_at_least(1, 50, 100));
+        assert!(!b.clear_at_least(2, 50, 100));
+        let mut c = Bits::new();
+        for k in 0..100 {
+            c.set(k);
+        }
+        c.clear(10);
+        assert!(!c.clear_at_least(2, 50, 100));
     }
 
     #[test]
