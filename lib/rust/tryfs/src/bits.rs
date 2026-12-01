@@ -102,19 +102,76 @@ impl Bits {
         None
     }
 
-    /// How many of blocks 0 to `end` - 1 are in the set.
-    pub fn count(&self, end: i64) -> i64 {
-        let mut n = 0;
-        let mut b = 0;
-        while b < end {
-            if b % 32 == 0 && b + 32 <= end {
-                n += self.w[b as usize / 32].count_ones() as i64;
-                b += 32;
-            } else {
-                n += self.has(b) as i64;
-                b += 1;
+    /// Whether at least `n` of blocks `from` to `end` - 1, then 0 to
+    /// `from` - 1, are not in the set. It stops as soon as it has counted
+    /// `n`, so started where the free run usually begins it looks at a
+    /// word or two; only a nearly full set makes it look everywhere.
+    pub fn clear_at_least(&self, n: i64, from: i64, end: i64) -> bool {
+        let mut need = n;
+        for (start, stop) in [(from, end), (0, from)] {
+            let mut b = start;
+            while b < stop && need > 0 {
+                if b % 32 == 0 && b + 32 <= stop {
+                    // A whole word: a full one costs nothing, any other
+                    // is counted at once.
+                    need -= 32 - self.w[b as usize / 32].count_ones() as i64;
+                    b += 32;
+                } else {
+                    need -= !self.has(b) as i64;
+                    b += 1;
+                }
             }
         }
+        need <= 0
+    }
+
+    /// How many of blocks 0 to `end` - 1 are in the set. No bit is ever
+    /// set outside the words `lo` to `hi` - 1, so only those are walked.
+    pub fn count(&self, end: i64) -> i64 {
+        let words = (end as usize).div_ceil(32).min(self.hi);
+        let mut n = 0;
+        for i in self.lo..words {
+            let mut word = self.w[i];
+            let below = end as usize - i * 32; // blocks of this word under end
+            if below < 32 {
+                word &= (1 << below) - 1;
+            }
+            n += word.count_ones() as i64;
+        }
         n
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clear_at_least_counts_round_from_where_it_starts() {
+        let mut b = Bits::new();
+        for k in 0..100 {
+            b.set(k);
+        }
+        b.clear(40);
+        b.clear(97);
+        assert!(b.clear_at_least(2, 50, 100)); // 97, then 40 after wrapping
+        assert!(!b.clear_at_least(3, 50, 100)); // there are only two
+        assert!(b.clear_at_least(1, 98, 100)); // found only by wrapping
+        assert!(b.clear_at_least(0, 0, 100));
+        assert!(b.clear_at_least(2, 100, 100)); // from at the end: all of 0..100
+        let e = Bits::new();
+        assert!(e.clear_at_least(64, 0, 64) && !e.clear_at_least(65, 0, 64));
+    }
+
+    #[test]
+    fn count_walks_only_the_words_in_use() {
+        let mut b = Bits::new();
+        for k in [9_600, 9_601, 9_660] {
+            b.set(k); // words 300 and 301 only
+        }
+        b.clear(9_601);
+        assert_eq!(b.count(19_683), 2);
+        assert_eq!(b.count(9_650), 1); // still only below end
+        assert_eq!(Bits::new().count(19_683), 0);
     }
 }
