@@ -3922,39 +3922,55 @@ should stop writes and nothing else.
     with `E_NOSPC`, aborted, and the disk is as it was.
   - A disk below 243 blocks keeps less than a two-level tree's worst
     call: 8 leaves and the root, 9 blocks.
-### 2026-12-01 · FS_SPAWNAS: a user id for a program file
+
+### 2026-12-01 · FS_SPAWNAS: the ids for a program file
 
 `svcd` (docs/superpowers/specs/2026-12-01-service-users-design.md)
-starts each daemon as its own user, so the file server's spawn needed a
-user id that only root may name. `FS_SPAWN` had no word for it: a call
-carries the operation and three words, and `spawnf(path, args, n)` uses
-all three. Packing the id beside `n` would have limited ids, which
-`setuid` and `chown` take whole (the packing the kernel's `spawnas` rejected,
-above), and changing `FS_SPAWN` to take a record would
-have changed every caller for one that needs it. So a new operation,
-`FS_SPAWNAS`, takes a three-word record (arguments, length, user), read
-with `copyin` as `utimes` reads its times. `FS_SPAWN` is unchanged and
-`FS_PROTOCOL` stays 5: adding an operation does not move it (FS_STATFS,
-FS_RENAME above; the umask entry says when it does).
+starts each daemon wholly as its own user, so the file server's spawn
+needed ids that only root may name. `FS_SPAWN` had no word for them: a
+call carries the operation and three words, and `spawnf(path, args, n)`
+uses all three. Packing an id beside `n` would have limited ids, which
+`setuid` and `chown` take whole (the packing the kernel's `spawnas`
+rejected, above), and changing `FS_SPAWN` to take a record would have
+changed every caller for one that needs it. So a new operation,
+`FS_SPAWNAS`, takes a record: the arguments, their length, and the
+kernel's `RA_` record, read with `copyin` as `utimes` reads its times.
+`FS_SPAWN` is unchanged and `FS_PROTOCOL` stays 5: adding an operation
+does not move it (FS_STATFS, FS_RENAME above; the umask entry says when
+it does).
 
 - **The file server checks the caller, not the kernel.** The server is
-  root to the kernel, so the kernel's `spawnas` would take any id from it; whether
-  its client may name one is the server's question, asked before the
-  path is looked up, so a refused call starts nothing.
-- **A setuid file still runs as its owner** when an id is given, as a
-  Unix exec after `setuid` would; the file's bit has the last word.
-- **The real id is the caller's job.** The server's run-as sets the
-  effective and saved ids, as a setuid program needs (its real id stays
-  the user who ran it). A service started with only that would keep a
-  real id of 0 and could `setuid` back to root, so `svcd` sets its own
-  real id to the service user's before the call and back after, as it
-  does its groups.
-- **One argument by reference.** The server's `spawn` first took
-  `(args, n, uid)` as three `i64`s: each takes two registers on the
-  32-bit target, the machine has six for arguments, and what did not
-  fit arrived wrong (every spawn failed with `E_FAULT`). It takes a
-  `&Spawn` now. Keep a Rust function of the server or kernel to a few
-  words of arguments.
+  root to the kernel, so the kernel's `spawnas` would take any id from
+  it; whether its client may name one is the server's question, asked
+  before the path is looked up, so a refused call starts nothing.
+- **The kernel's record, inside the server's.** The ids sit at
+  `SA_RUNAS` in the order `spawnas` reads them, so the order is defined
+  once. The server copies the caller's record whole into its run-as
+  buffer and hands the kernel the `RA_` record inside it, copying no
+  field; `FS_SPAWN` fills the same buffer with its arguments and
+  `KEEP_ID`s, so one `spawn` serves both. That kept the server in its
+  four pages (`FS_PAGES`): a version that read the ids into an array and
+  wrote them back measured 69,384 trytes, over the 68,890 four pages
+  hold, and this one 68,775 (2026-12-01, `fs_end - V_USER` in a
+  `shell.s` listing).
+- **A setuid or setgid file has the last word** on the effective and
+  saved ids, as a Unix exec after `setresuid` would; the real ids are
+  what was named.
+- **Real ids, so that svcd changes none of its own.** The first version
+  named only the user, and svcd set its own real user id to the
+  service's around each spawn, so that the service would not keep a
+  real id of 0 to `setuid` back to. While it did, the service's user
+  could SIGKILL svcd, since the signal rule matches the target's real
+  and saved ids, and a review reproduced it (tests/test_svcd_review.py).
+  With the real ids in the record (the kernel's `RA_RUID` and
+  `RA_RGID`), svcd lends only its supplementary groups, which the
+  signal rule does not look at.
+- **No arguments at all.** The server's `spawn` first took `(args, n,
+  uid)` as three `i64`s: each takes two registers on the 32-bit target,
+  the machine has six for arguments, and what did not fit arrived wrong
+  (every spawn failed with `E_FAULT`). It takes none now: what it starts
+  with waits in the run-as buffer. Keep a Rust function of the server
+  or kernel to a few words of arguments.
 
 ### 2026-12-01 · svcd: daemons as their own users
 
@@ -3975,12 +3991,14 @@ program's job, easier in Rust, and later answers `svctl`.
   unknown `svc.` key is said and left out, so a newer key breaks no
   older file. Service keys become its environment with `PATH` and
   `HOME`, and nothing of svcd's own: a service sees what its file says.
-- **svcd changes its own ids around each start.** There is no `exec`:
-  a child takes its parent's ids, so svcd sets its environment, groups
-  and real user id to the service's, has the file server start the
-  program as the user (`spawnas`, which sets effective and saved), and
-  puts its own back, which its effective id, root throughout, allows.
-  A service so has all three ids its user's and cannot become root.
+- **svcd lends only its supplementary groups.** There is no `exec`: a
+  child takes its parent's ids, so svcd sets its environment and
+  supplementary groups to the service's, has the file server start the
+  program with the service's user and group ids, real ones included
+  (`FS_SPAWNAS`), and puts its own back, which its effective id, root
+  throughout, allows. Its user and group ids never change, so there is
+  no moment in which a service may signal it. A service so has all its
+  ids its user's and cannot become root.
 - **A service file is root's, in its user's group, mode 640 or less.**
   It says what root starts, so nobody else may change it, and others
   may not read it, since a later `secrets=` key will name a file of the
@@ -4008,7 +4026,9 @@ program's job, easier in Rust, and later answers `svctl`.
   group's number. A process that makes a group of its own, as an
   interactive shell does, escapes that; ending a remote session's group
   belongs with the remote logins.
-- **svcd's size.** Its program file is about 34,600 trytes (2026-12-01): reading `/etc/passwd`,
+- **svcd's size.** Its program file is 34,845 trytes (2026-12-01, the length
+  of `tools/fs.py`'s `built` for it, once it stopped switching its own
+  ids; 35,242 before): reading `/etc/passwd`,
   `/etc/group` and each service file with trystd's `String` and `Vec`
   costs what it costs, but it has no `core::fmt`, and its directory is
   put in order as it is read, which saved some 6,000 trytes of the

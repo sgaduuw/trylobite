@@ -41,8 +41,12 @@ Settled with Eelco, 2026-12-01.
 
 - **PR 8 (umask)** and **PR 9 (setgid)** from the filesystem robustness
   effort, for a shared group-writable webroot. Assume both land; do not
-  duplicate them. This design does not need PR 9's spawn-with-group:
-  `svcd` sets its own group ids before each spawn instead (below).
+  duplicate them. Both are on this branch's base (umask merged as #143;
+  PR 9 at `9db63ee`).
+- **PR 9's `spawnas`** in the kernel, with its real ids (`RA_RUID`,
+  `RA_RGID`): `FS_SPAWNAS` passes the service's user, group and real
+  ids through it, so `svcd` changes none of its own ids but its
+  supplementary groups (below).
 
 ## The design
 
@@ -76,12 +80,15 @@ Settled with Eelco, 2026-12-01.
 - On start, lists `/etc/svc.d` and starts every entry not disabled, in
   `svc.after` order and otherwise name order.
 - For each service, before spawning: sets its own environment
-  (`environ`) to the one built for the service, sets its own group ids
-  (`setgid`, all three) and supplementary groups (`setgroups`) to the
-  service user's, and its own real user id to the service user's, then
-  spawns through `FS_SPAWNAS` with the service's user id (below), then
-  restores its own environment, real user id and groups. Being
-  root (effective user 0 throughout), it may change its groups back.
+  (`environ`) to the one built for the service and its supplementary
+  groups (`setgroups`) to the service user's, then spawns through
+  `FS_SPAWNAS` naming the service user's user and group ids, effective,
+  saved and real (below), then restores its own environment and groups.
+  Being root (effective user 0 throughout), it may change its groups
+  back. Its own user and group ids never change: while svcd's real id
+  was a service user's, that user could signal it. Lending the
+  supplementary groups opens no such moment, since the signal rule
+  matches user ids only.
 - Supervises: a service that exits is done; one that faults or is
   killed restarts, up to a retry limit, then `svcd` gives up on it and
   says so on the console. A bad entry is said and skipped; it never
@@ -90,26 +97,37 @@ Settled with Eelco, 2026-12-01.
   so `svctl` can read it later; the control channel itself is a later
   PR.
 
-### `FS_SPAWNAS`: spawn with a user id
+### `FS_SPAWNAS`: spawn as another user
 
-- The file server gains a spawn that takes a user id to run the child
-  as, which only a root caller may give (`E_PERM` otherwise), passed to
-  the kernel's `spawnas` record. `KEEP_ID` keeps today's behaviour; a setuid file
-  still runs as its owner whatever id is given, as a Unix exec after
-  `setuid` would.
-- As built (planning, 2026-12-01): `FS_SPAWN` has no word left (a call
-  carries the operation and three words, and `spawnf(path, args, n)`
-  uses them all), so it is a new operation, `FS_SPAWNAS = 19` (after
-  `FS_UMASK = 18`, which merged first), `spawnas(path, how)`, whose
-  `how` is a three-word record in the caller's memory (`SA_ARGS`,
-  `SA_N`, `SA_UID`), read as `utimes` reads its times. `FS_SPAWN` is
-  unchanged, and `FS_PROTOCOL` stays 5, since adding an operation does
-  not move it (CONTEXT.md).
-- That run-as sets the effective and saved user ids, not the real
-  one, so `svcd` sets its own real id to the service user's before the
-  spawn and back after (below); otherwise a service could `setuid` back
-  to root.
-- trystd has it as `process::spawn_file_as(path, args, uid)`.
+- The file server gains a spawn that takes the ids to run the child as,
+  which only a root caller may name (`E_PERM` otherwise): the user and
+  group, effective and saved, and the real user and real group, each
+  `KEEP_ID` to keep the caller's. The server passes them on in the
+  kernel's `spawnas` record (PR 9), which applies them before the child
+  runs. `KEEP_ID` everywhere keeps `FS_SPAWN`'s behaviour.
+- A setuid file still runs as its owner, and a setgid one in its group,
+  whatever user and group are named, as a Unix exec after `setresuid`
+  would; the real ids are as named. `FS_SPAWN` names no real ids, so a
+  setuid program it starts keeps its caller's, as before.
+- As built (2026-12-01): `FS_SPAWN` has no word left (a call carries the
+  operation and three words, and `spawnf(path, args, n)` uses them all),
+  so it is a new operation, `FS_SPAWNAS = 19` (after `FS_UMASK = 18`,
+  which merged first), `spawnfas(path, how)`, whose `how` is a record in
+  the caller's memory: `SA_ARGS`, `SA_N`, then at `SA_RUNAS` an `RA_`
+  record as the kernel's `spawnas` takes it, so the field order is
+  defined once (include/layout.s). It is read as `utimes` reads its
+  times, and every id is checked (`E_INVAL`, then `E_PERM`) before the
+  path is looked up. `FS_SPAWN` is unchanged, and `FS_PROTOCOL` stays 5,
+  since adding an operation does not move it (CONTEXT.md).
+- Real ids in the record, rather than `svcd` setting its own real id
+  around the spawn (the first version): while svcd's real id was the
+  service user's, that user could SIGKILL svcd, since the signal rule
+  matches the target's real and saved ids, and a review reproduced it
+  (tests/test_svcd_review.py). With the kernel setting the child's real
+  ids, svcd's user ids never change.
+- trystd has it as `process::spawn_file_as(path, args, ids)`, `ids` a
+  `process::RunAs` with an `Option<u32>` per id, `None` to keep this
+  program's.
 - docs/filesystem.md has its row.
 
 ### `/etc/svc.d/<name>`: one service per file

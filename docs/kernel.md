@@ -738,7 +738,7 @@ among its ids to setuid back to, and the supervisor never changes its
 own real id, which would let the daemon kill it in between. `spawnas`
 reads its record from the caller's memory as `getcred` writes its
 buffer, and that may grow the caller's stack, as `getcred`'s buffer can.
-A root client of the file server names the same ids for a program file
+A root client of the file server names all four for a program file
 with `FS_SPAWNAS` (docs/filesystem.md), as `sbin/svcd` starts a
 service.
 
@@ -1539,13 +1539,15 @@ is, or has a line with no `=`, is said
 (`svcd: /etc/svc.d/web: no such user`) and left out, and the others
 start all the same.
 
-To start a service, svcd sets its own environment, supplementary
-groups, its three group ids and its real user id to the service's, has
-the file server start the program as the user (`spawnas`,
-docs/filesystem.md, which sets the effective and saved user ids), then
-puts its own back, which it may, since its effective id stays root's
-throughout. The service so has all three user ids its user's, and cannot
-become root again. It stays in the foreground, its standard output and
+To start a service, svcd sets its own environment and supplementary
+groups to the service's, has the file server start the program with the
+service's user and group ids, effective, saved and real (`FS_SPAWNAS`,
+docs/filesystem.md), then puts its own back, which it may, since it
+stays root throughout. Its own user and group ids never change, so there
+is no moment in which the service's user may signal it (Users); the
+groups it lends open none, since the signal rule looks at user ids
+alone. The service so has all its ids its user's, and cannot become
+root again. It stays in the foreground, its standard output and
 error on the console, as init's programs' are. svcd says each start
 (`svcd: started dhcp, process 10`). A service that exits is done; one
 that faults or is killed starts again, at most 3 times

@@ -15,12 +15,14 @@
 //!
 //! Each service starts with its user's real, effective and saved user
 //! and group ids and supplementary groups, so it cannot become root
-//! again, and with only its own environment: svcd sets its own to the
-//! service's, has the file server start the program as the user
-//! (FS_SPAWNAS, which sets the effective and saved user ids), and puts
-//! its own back. One that exits is done; one that faults or is killed
-//! starts again, RETRIES times at most. What svcd knows of each service
-//! is kept for svctl, whose control channel comes later.
+//! again, and with only its own environment: svcd sets its own
+//! environment and supplementary groups to the service's, has the file
+//! server start the program with the user's ids, real ones included
+//! (FS_SPAWNAS), and puts its own back. Its own user and group ids never
+//! change, so no service may signal it at any moment. One that exits is
+//! done; one that faults or is killed starts again, RETRIES times at
+//! most. What svcd knows of each service is kept for svctl, whose
+//! control channel comes later.
 #![no_std]
 
 use trystd::prelude::*;
@@ -240,8 +242,8 @@ fn order(all: &[Service]) -> Vec<usize> {
     done
 }
 
-/// Start service `s` as its user, with its environment, then become
-/// `me` again.
+/// Start service `s` wholly as its user, with its environment and
+/// groups, then take back svcd's own environment and groups.
 fn start(s: &mut Service, me: &users::Cred) {
     let mut started = Err(io::Error::from_raw(sys::E_INVAL));
     let mut set = true;
@@ -250,24 +252,26 @@ fn start(s: &mut Service, me: &users::Cred) {
             set = false;
         }
     }
-    let became = users::setgroups(&s.groups)
-        .and_then(|_| users::setgid(s.gid))
-        .and_then(|_| users::setresuid(Some(s.uid), None, None));
+    // The user and group ids go to the file server, real ones included,
+    // so svcd's own never change: while its real id was the service
+    // user's, that user could have killed it. The supplementary groups
+    // are lent, which opens no such moment, since the signal rule looks
+    // at user ids alone.
+    let became = users::setgroups(&s.groups);
     if set && became.is_ok() {
-        started = spawn(&s.args, RunAs { uid: Some(s.uid), ..RunAs::default() });
+        let (uid, gid) = (Some(s.uid), Some(s.gid));
+        started = spawn(&s.args, RunAs { uid, gid, ruid: uid, rgid: gid });
     }
-    // Back to root's: its effective id never left, so each may.
-    let back = users::setresuid(Some(me.ruid), None, None)
-        .and_then(|_| users::setresgid(Some(me.rgid), Some(me.egid), Some(me.sgid)))
-        .and_then(|_| users::setgroups(me.groups()));
+    // Back to root's groups: its effective id never left, so it may.
+    let back = users::setgroups(me.groups());
     for (key, _) in &s.env {
         let _ = env::remove_var(key);
     }
     if back.is_err() {
-        // Going on as the service's user would start the next service
-        // with its ids: be killed instead, which init answers with a new
-        // svcd (and the end of this one's group).
-        say(&["cannot become root again"]);
+        // Going on in the service's groups would leave svcd holding
+        // them: be killed instead, which init answers with a new svcd
+        // (and the end of this one's group).
+        say(&["cannot take back its own groups"]);
         let _ = signal::raise(signal::SIGKILL);
     }
     match (set, became, started) {
