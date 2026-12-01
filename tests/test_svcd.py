@@ -49,6 +49,24 @@ def nouser(fs: Filesystem) -> None:
     fs.chmod("etc/svc.d/nouser", 0o640)
 
 
+def test_a_service_user_and_its_groups_as_the_files_say(shell):
+    # svcd reads /etc/passwd and /etc/group once and looks each service's
+    # user up in what it read: the first line of a name, as user_by_name
+    # finds it, and the groups that list it, in order, as groups_of gives
+    # them, its own first.
+    console = boot(
+        shell,
+        {"alpha": "svc.cmd=/bin/svcwho alpha\nsvc.user=_httpd\n"},
+        passwd="_httpd:x:99:99::/var/empty:/sbin/nologin\n",
+        group="web:x:90:_httpd\nnot:x:92:_dhcp\nlogs:x:91:ada,_httpd\n",
+    )
+    said = who(console, "alpha")
+    assert len(said) == 1, console  # precondition: it started
+    assert said[0].startswith(
+        f"uid={HTTPD},{HTTPD},{HTTPD} gid={HTTPD},{HTTPD},{HTTPD} groups={HTTPD},90,91 "
+    ), console
+
+
 def test_a_service_runs_as_its_own_user_with_its_own_environment(shell):
     console = boot(
         shell,

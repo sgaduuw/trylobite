@@ -4052,9 +4052,9 @@ program's job, easier in Rust, and later answers `svctl`.
   group's number. A process that makes a group of its own, as an
   interactive shell does, escapes that; ending a remote session's group
   belongs with the remote logins.
-- **svcd's size.** Its program file is 34,845 trytes (2026-12-01, the length
-  of `tools/fs.py`'s `built` for it, once it stopped switching its own
-  ids; 35,242 before): reading `/etc/passwd`,
+- **svcd's size.** Its program file is 35,361 trytes (2026-12-02, the length
+  of `tools/fs.py`'s `built` for it, reading /etc/passwd and /etc/group
+  once; 34,845 before that, 35,242 while it switched its own ids): reading `/etc/passwd`,
   `/etc/group` and each service file with trystd's `String` and `Vec`
   costs what it costs, but it has no `core::fmt`, and its directory is
   put in order as it is read, which saved some 6,000 trytes of the

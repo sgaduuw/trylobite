@@ -121,11 +121,17 @@ fn load() -> Vec<Service> {
             names.insert(at, String::from(e.file_name()));
         }
     }
-    names.iter().filter_map(|n| service(n)).collect()
+    // /etc/passwd and /etc/group once for all of them, not both for each
+    // service as a lookup by name reads them: a file read measured about
+    // 270,000 steps on format 4, a stat about 90,000 (CONTEXT.md, svcd).
+    let known = users::users();
+    let groups = users::groups();
+    names.iter().filter_map(|n| service(n, &known, &groups)).collect()
 }
 
-/// The service of file `name`, or None, said, if it is no good.
-fn service(name: &str) -> Option<Service> {
+/// The service of file `name`, or None, said, if it is no good: its user
+/// and groups from `known` and `listed`, /etc/passwd and /etc/group.
+fn service(name: &str, known: &[users::User], listed: &[users::Group]) -> Option<Service> {
     let mut path = String::from(DIR);
     path.push('/');
     path.push_str(name);
@@ -176,7 +182,8 @@ fn service(name: &str) -> Option<Service> {
             _ => own.push((String::from(key), String::from(value))),
         }
     }
-    let Some(u) = users::user_by_name(&user) else {
+    // The first of that name, as user_by_name finds it.
+    let Some(u) = known.iter().find(|k| k.name == user) else {
         return bad("no such user");
     };
     if meta.gid() != u.gid as i32 {
@@ -193,7 +200,8 @@ fn service(name: &str) -> Option<Service> {
     if args.is_empty() {
         return bad("svc.cmd names no program");
     }
-    let mut groups = users::groups_of(&u.name);
+    // Those that list it as a member, in order, as groups_of gives them.
+    let mut groups: Vec<u32> = listed.iter().filter(|g| g.members.contains(&u.name)).map(|g| g.gid).collect();
     if !groups.contains(&u.gid) {
         groups.insert(0, u.gid);
     }
