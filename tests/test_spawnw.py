@@ -201,11 +201,14 @@ def start_as(
     record: str = "record",
     parent_setup: str = "",
     then: str = "",
+    ruid: str = "KEEP_ID",
+    rgid: str = "KEEP_ID",
 ) -> str:
     """Take group 3, run parent_setup, fill the record with uid and gid,
-    and spawnas from window 0 with the record's address `record`: exit
-    with the child's code. If spawnas fails, run `then` with its failure
-    in a0 (by default nothing) and exit with a0."""
+    effective and saved, and ruid and rgid, real, and spawnas from window
+    0 with the record's address `record`: exit with the child's code. If
+    spawnas fails, run `then` with its failure in a0 (by default nothing)
+    and exit with a0."""
     return f"""
         {SETGID_3}
 {parent_setup}
@@ -215,6 +218,10 @@ def start_as(
         sw    t1, RA_UID(t0)
         li    t1, {gid}
         sw    t1, RA_GID(t0)
+        li    t1, {ruid}
+        sw    t1, RA_RUID(t0)
+        li    t1, {rgid}
+        sw    t1, RA_RGID(t0)
         li    a0, SYS_SPAWNAS
         li    a1, 0
         li    a2, FOR_SELF
@@ -237,14 +244,18 @@ record: .words RUNAS / 3
 def test_a_root_caller_may_start_a_program_as_another_user_and_group():
     disk, first = disk_with(whoall=program_file(WHOALL))
     cases = {
-        ("5", "7"): 57703,  # effective and saved 5 and 7, real 0 and 3
-        ("KEEP_ID", "7"): 7703,
-        ("5", "KEEP_ID"): 53303,
-        ("KEEP_ID", "KEEP_ID"): 3303,  # all the parent's
+        ("5", "7", "KEEP_ID", "KEEP_ID"): 57703,  # effective and saved 5 and 7,
+        # real the parent's, 0 and 3
+        ("KEEP_ID", "7", "KEEP_ID", "KEEP_ID"): 7703,
+        ("5", "KEEP_ID", "KEEP_ID", "KEEP_ID"): 53303,
+        ("KEEP_ID", "KEEP_ID", "KEEP_ID", "KEEP_ID"): 3303,  # all the parent's
+        ("5", "7", "5", "7"): 57757,  # every id named
+        ("KEEP_ID", "KEEP_ID", "5", "7"): 3357,  # only the real ones
     }
-    for (uid, gid), code in cases.items():
-        result = run(start_as(first["whoall"], uid, gid), disk=disk)
-        assert result.code_of(0) == code, (uid, gid)
+    for (uid, gid, ruid, rgid), code in cases.items():
+        program = start_as(first["whoall"], uid, gid, ruid=ruid, rgid=rgid)
+        result = run(program, disk=disk)
+        assert result.code_of(0) == code, (uid, gid, ruid, rgid)
 
 
 # After a refused spawnas, keep its failure in s2, start the same file
@@ -271,33 +282,53 @@ BECOME_5 = """
 
 # The last whole word of the page: V_USER is its centre and a multiple of
 # 3, so its top tryte is V_USER + 9841, and the word at V_USER + 9840
-# holds 9839 to 9841. The record's second word, 3 on, would hold 9842 to
-# 9844: past the page.
+# holds 9839 to 9841. A record whose last word is that one starts
+# RUNAS - 3 trytes below it (FITS, 9831: its four words hold 9830 to
+# 9841); one word further on, its last word would hold 9842 to 9844,
+# past the page.
 LAST_WORD = 9840
-PAST_PAGE = f"V_USER + {LAST_WORD}"
+FITS = LAST_WORD - (fs.L["RUNAS"] - 3)
+PAST_PAGE = f"V_USER + {FITS + 3}"
+
+
+K = "KEEP_ID"
 
 
 @pytest.mark.parametrize(
-    "uid, gid, record, parent_setup, failure, plain",
+    "ids, record, parent_setup, failure, plain",
     [
-        ("5", "7", "record + 1", "", fs.L["E_FAULT"], 3303),  # not aligned
-        ("5", "7", PAST_PAGE, "", fs.L["E_FAULT"], 3303),  # runs past the page
-        ("5", "-2", "record", "", fs.L["E_INVAL"], 3303),  # a group below KEEP_ID
-        ("-2", "7", "record", "", fs.L["E_INVAL"], 3303),  # a user below it
-        # Not root: not even its own group may be named.
-        ("KEEP_ID", "3", "record", BECOME_5, fs.L["E_PERM"], 53353),
+        (("5", "7", K, K), "record + 1", "", fs.L["E_FAULT"], 3303),  # not aligned
+        (("5", "7", K, K), PAST_PAGE, "", fs.L["E_FAULT"], 3303),  # past the page
+        (("5", "-2", K, K), "record", "", fs.L["E_INVAL"], 3303),  # group below KEEP_ID
+        (("-2", "7", K, K), "record", "", fs.L["E_INVAL"], 3303),  # a user below it
+        ((K, K, "-2", K), "record", "", fs.L["E_INVAL"], 3303),  # a real user
+        # A good effective pair does not start a child with a bad real id.
+        (("5", "7", K, "-2"), "record", "", fs.L["E_INVAL"], 3303),
+        # Not root: not even its own group may be named, nor a real id.
+        ((K, "3", K, K), "record", BECOME_5, fs.L["E_PERM"], 53353),
+        ((K, K, "5", K), "record", BECOME_5, fs.L["E_PERM"], 53353),
+        ((K, K, K, "3"), "record", BECOME_5, fs.L["E_PERM"], 53353),
     ],
 )
 def test_spawnas_refuses_a_bad_record_and_starts_nothing(
-    uid, gid, record, parent_setup, failure, plain
+    ids, record, parent_setup, failure, plain
 ):
-    # The page-edge case's precondition: the word is the page's last, whole.
+    # The page-edge case's precondition: the word is the page's last, whole,
+    # and the record's last word is RA_RGID, RUNAS - 3 from its first.
     assert fs.L["V_USER"] % 3 == 0 and LAST_WORD % 3 == 0
     assert fs.L["PAGE"] // 2 == LAST_WORD + 1  # its top tryte is the page's
-    assert fs.L["RA_GID"] - fs.L["RA_UID"] == 3  # so the second word is past it
+    assert fs.L["RA_RGID"] - fs.L["RA_UID"] == fs.L["RUNAS"] - 3
+    uid, gid, ruid, rgid = ids
     disk, first = disk_with(whoall=program_file(WHOALL))
     program = start_as(
-        first["whoall"], uid, gid, record, parent_setup, then=PLAIN_AFTER
+        first["whoall"],
+        uid,
+        gid,
+        record,
+        parent_setup,
+        then=PLAIN_AFTER,
+        ruid=ruid,
+        rgid=rgid,
     )
     result = run(program, disk=disk)
     assert result.code_of(0) == failure
@@ -318,20 +349,55 @@ def test_a_non_root_caller_may_spawnas_keeping_both_ids():
 
 
 def test_a_record_ending_on_the_pages_last_tryte_is_read():
-    # Words at 9837 and 9840 hold 9836 to 9841: exactly the page's last six.
-    assert fs.L["PAGE"] // 2 == 9841
-    setup = """
-        li    t0, V_USER + 9837
+    # Words at 9831 to 9840 hold 9830 to 9841: exactly the page's last
+    # twelve trytes.
+    assert fs.L["PAGE"] // 2 == 9841 and FITS == 9831
+    assert fs.L["RA_RGID"] == fs.L["RUNAS"] - 3  # the last word, at 9840
+    setup = f"""
+        li    t0, V_USER + {FITS}
         li    t1, 5
         sw    t1, RA_UID(t0)
         li    t1, 7
-        sw    t1, RA_GID(t0)"""
+        sw    t1, RA_GID(t0)
+        li    t1, 6
+        sw    t1, RA_RUID(t0)
+        li    t1, 8
+        sw    t1, RA_RGID(t0)"""
     disk, first = disk_with(whoall=program_file(WHOALL))
     result = run(
-        start_as(first["whoall"], "KEEP_ID", "KEEP_ID", "V_USER + 9837", setup),
+        start_as(first["whoall"], "KEEP_ID", "KEEP_ID", f"V_USER + {FITS}", setup),
         disk=disk,
     )
-    assert result.code_of(0) == 57703
+    assert result.code_of(0) == 57768  # the real ids too, from the last word
+
+
+# Ask for root back, setuid(0, 0, 0), and exit with what it says.
+BACK_TO_ROOT = program("""
+        li    a0, SYS_SETUID
+        li    a1, 0
+        li    a2, 0
+        li    a3, 0
+        sys
+        mv    a1, a0
+        li    a0, SYS_EXIT
+        sys
+""")
+
+
+@pytest.mark.parametrize(
+    "ruid, rgid, code",
+    [
+        # The parent's real user, root, still among its ids: it may.
+        ("KEEP_ID", "KEEP_ID", 0),
+        # Real ids 5 and 7 too: no 0 left among its ids.
+        ("5", "7", fs.L["E_PERM"]),
+    ],
+)
+def test_a_child_given_real_ids_cannot_become_root_again(ruid, rgid, code):
+    disk, first = disk_with(back=program_file(BACK_TO_ROOT))
+    program = start_as(first["back"], "5", "7", ruid=ruid, rgid=rgid)
+    result = run(program, disk=disk)
+    assert result.code_of(0) == code
 
 
 def test_the_whole_image_lands_and_nothing_else():

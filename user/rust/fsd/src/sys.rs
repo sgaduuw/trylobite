@@ -98,8 +98,8 @@ pub fn words() -> *mut u8 {
     (&raw const fs_words).cast_mut()
 }
 
-/// The record spawnas reads (RA_UID, RA_GID), a buffer of its own: its
-/// first word's address.
+/// The record spawnas reads (RA_UID to RA_RGID), a buffer of its own:
+/// its first word's address.
 pub fn runas() -> *mut u8 {
     (&raw const fs_runas).cast_mut()
 }

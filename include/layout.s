@@ -811,24 +811,33 @@
 # it into a5 beside the user would cap both ids at half a word while
 # setuid, setgid and chown take any non-negative word: a file's owner
 # could then name an id its program could not run as. So the ids are a
-# record in the caller's memory, as getcred's buffer is.
+# record in the caller's memory, as getcred's buffer is. It names the
+# real ids too, so that a root supervisor can start a daemon as its own
+# user without changing its own real id around the call: a child left
+# with real id 0 could setuid back to root, and while the supervisor's
+# real id was the daemon's, the daemon could kill it.
         .equ  SYS_SPAWNAS, 65             # spawnas(window, for, args, n, ids): as
                                           # spawnw, a1 to a4 and its results,
                                           # but a5 is the address of a
                                           # word-aligned RA_ record in the
                                           # caller's memory: the ids the child
-                                          # runs as, effective and saved, each
-                                          # KEEP_ID to leave it (the real ids
-                                          # and groups stay the parent's). After
+                                          # runs as, effective and saved, then
+                                          # real, each KEEP_ID to leave the
+                                          # parent's (the supplementary groups
+                                          # stay the parent's); the caller's
+                                          # own ids never change. After
                                           # spawnw's errors: E_FAULT (the record
                                           # not aligned or not all in one page),
                                           # E_INVAL (an id below KEEP_ID), E_PERM
                                           # (an id named, by a caller whose
                                           # effective user is not root); then
                                           # nothing has started
-        .equ  RA_UID,     0               # the user id to run as,
-        .equ  RA_GID,     3               # and the group id
-        .equ  RUNAS,      RA_GID + 3      # trytes spawnas reads, from RA_UID - 1
+        .equ  RA_UID,     0               # the user id to run as, effective
+                                          # and saved,
+        .equ  RA_GID,     3               # and the group id,
+        .equ  RA_RUID,    6               # the real user id,
+        .equ  RA_RGID,    9               # and the real group id
+        .equ  RUNAS,      RA_RGID + 3     # trytes spawnas reads, from RA_UID - 1
 
 # Files (docs/filesystem.md) come from the file server, which registers
 # as "fs" with protocol FS_PROTOCOL; a program looks it up once, and
@@ -1491,7 +1500,9 @@
                                           # puts one: 0o755, anyone may run it
         .equ  MODE_MAX, 4095              # permission bits there are: 0o7777
         .equ  MODE_SETUID, 2048           # 0o4000: a program runs as its owner
-        .equ  MODE_SETGID, 1024           # 0o2000: a program runs in its file's group
+        .equ  MODE_SETGID, 1024           # 0o2000: a program runs in its file's
+                                          # group; a directory passes its group
+                                          # on to what is made in it
         .equ  MODE_STICKY, 512            # 0o1000: in a directory, only a file's
                                           # owner (or the directory's, or root)
                                           # may remove or rename it

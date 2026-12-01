@@ -375,8 +375,8 @@ anything but run a file that no class may run. A refusal is `E_ACCES`
 |------|-------|
 | any path | search (x) on each directory a name is looked up in, the last included: `E_ACCES` there, for a name that exists or not |
 | `open` | read (r) for reading, write (w) for writing, both for both; a directory read; a file `open` with `O_CREAT` makes is the caller's whatever its mode |
-| making a name (`open` with `O_CREAT`, `mkdir`), removing one (`unlink`, `rmdir`) or `rename` | write on the directory, both directories for `rename`, and write on a directory that `rename` moves to another parent, whose `..` changes. In a sticky directory (`MODE_STICKY`, 0o1000, as `/tmp` is on Unix) only the file's owner, the directory's or root may remove or rename a name: `E_PERM`. What a new name's group and setgid bit are is the rule just below this table |
-| `spawnf` | x on the file; a directory is `E_ACCES`. With `MODE_SETUID` (0o4000) the program runs as the file's owner, effective and saved; with `MODE_SETGID` (0o2000) it runs in the file's group, effective and saved, its real ids and supplementary groups the caller's. Both go through `spawnas`, which takes the user and the group together, each `KEEP_ID` for a bit that is clear (so a program with neither bit also starts with `spawnas`) |
+| making a name (`open` with `O_CREAT`, `mkdir`), removing one (`unlink`, `rmdir`) or `rename` | write on the directory, both directories for `rename`, and write on a directory that `rename` moves to another parent, whose `..` changes. In a sticky directory (`MODE_STICKY`, 0o1000, as `/tmp` is on Unix) only the file's owner, the directory's or root may remove or rename a name: `E_PERM`. What a new name's group and setgid bit are is the rule two paragraphs below this table (Who owns what is made) |
+| `spawnf` | x on the file; a directory is `E_ACCES`. With `MODE_SETUID` (0o4000) the program runs as the file's owner, effective and saved; with `MODE_SETGID` (0o2000) it runs in the file's group, effective and saved, its real ids and supplementary groups the caller's. Both go through `spawnas`, which takes the user and the group together, each `KEEP_ID` for a bit that is clear, and the real ids `KEEP_ID` always (so a program with neither bit also starts with `spawnas`) |
 | `chdir` | x on the directory |
 | `chmod` | the owner or root: `E_PERM`. An owner who is not in the file's group (and not root) finds `MODE_SETGID` cleared on a file, as at creation; a directory keeps it |
 | `chown` | root gives anything to anyone; the owner may only give it one of its own groups, and that takes away setuid and setgid. Else `E_PERM` |
@@ -462,10 +462,10 @@ parent's entry for it gives its name.
 The umask sits beside it: kept by the server per process, set and read
 by `FS_UMASK`, passed to a child by `spawnf` as the current directory is,
 and forgotten with the process. A process the kernel starts from its
-image (`spawn`), or that a `spawnw` or `spawnas` caller other than the server starts,
-has the default 0o022 (`UMASK_DEFAULT`). It is lost with the server,
-which init restarts: every process then has 0o022 again, as every current
-directory is the root.
+image (`spawn`), or that a `spawnw` or `spawnas` caller other than the
+server starts, has the default 0o022 (`UMASK_DEFAULT`). It is lost with
+the server, which init restarts: every process then has 0o022 again, as
+every current directory is the root.
 
 ## The file server
 
@@ -559,7 +559,7 @@ original's permissions, so a copied program can still be run;
 Every process runs from `V_USER`, so a program is assembled to run
 there and needs no relocating: its image is what it holds from
 `V_USER − 1` (the low tryte of its first word, at `V_USER`) upward.
-`spawnw` (and `spawnas`, which differs only in naming a group), given the file's first blocks in consecutive block windows,
+`spawnw`, given the file's first blocks in consecutive block windows,
 checks the magic word, makes the process with every page its image
 takes (its own at `V_USER` and as many above it as it needs, zeroed),
 and copies in what the windows hold. A file longer than the windows
@@ -572,8 +572,13 @@ waiting process is ended too, as killed. Its stack's top is `USER_SP`,
 `V_USER`, just below the image: its environment and arguments go
 there (Program arguments), and `sp` starts below them, from where the
 stack grows down through the lower half of the page and on into pages
-the kernel maps as it reaches them (docs/kernel.md). The program's heap starts at
-the page after its image's last (`brk(BRK_QUERY)` says where).
+the kernel maps as it reaches them (docs/kernel.md). The program's heap
+starts at the page after its image's last (`brk(BRK_QUERY)` says
+where). `spawnas` loads a program the same way; it differs from
+`spawnw` only in the ids the child runs as, which it reads from a
+record of four in the caller's memory, effective and saved user and
+group, then real user and group (docs/kernel.md, System calls), where
+`spawnw` takes one user id in a register.
 
 A program for the disk is a file of its own, assembled where it loads
 and runs:
@@ -589,30 +594,30 @@ hello:  ...
 
 ## Program arguments
 
-A program started with `spawnw` or `spawnas` (and so with `spawnf`) gets arguments,
-as a C program gets `argc` and `argv`: it starts with `a0` the number
-of them and `a1` the address of `argv`, where a word per argument
-holds the address of its string, ended by 0, and a 0 word follows the
-last. The parent names a block of at most `ARG_MAX` (59,049) trytes
-in its own memory, over as many pages as it takes, the strings one
-after another, each ended by 0 (the last may end at the block's end
-instead); `spawnw` copies it to the top of the child's stack, just
-below its environment, and builds `argv` below the strings, as Unix's
-exec lays out a new stack; `sp` starts below `argv`. The block is read in the
+A program started with `spawnw` or `spawnas` (and so with `spawnf`) gets
+arguments, as a C program gets `argc` and `argv`: it starts with `a0`
+the number of them and `a1` the address of `argv`, where a word per
+argument holds the address of its string, ended by 0, and a 0 word
+follows the last. The parent names a block of at most `ARG_MAX` (59,049)
+trytes in its own memory, over as many pages as it takes, the strings
+one after another, each ended by 0 (the last may end at the block's end
+instead); `spawnw` copies it to the top of the child's stack, just below
+its environment, and builds `argv` below the strings, as Unix's exec
+lays out a new stack; `sp` starts below `argv`. The block is read in the
 parent's memory whoever calls, so the file server passes its client's
-`args` and `n` straight to `spawnas` without copying them. A count out of
-range is `E_INVAL`, a block not all in the parent's memory `E_FAULT`,
+`args` and `n` straight to `spawnas` without copying them. A count out
+of range is `E_INVAL`, a block not all in the parent's memory `E_FAULT`,
 and no program starts. A count of 0 starts the program with no
 arguments: `a0` is 0 and the list is just its 0 word.
 
-Every spawn, `spawn`, `spawnw`, `spawnas` and so `spawnf`, also gives the child
-an **environment**: `NAME=value` strings, each ended by 0, then an empty
-string, at most `ENV_MAX` (59,049) trytes, which it finds at `a2`, at
-the very top of its stack, above the argument strings. It is a copy of the parent's: the block the
-parent last named with `environ` (docs/kernel.md, The environment), or
-the one it started with. So the file server's `spawnas` gives a program
-its client's environment, not the server's, without the protocol
-changing.
+Every spawn, `spawn`, `spawnw`, `spawnas` and so `spawnf`, also gives
+the child an **environment**: `NAME=value` strings, each ended by 0,
+then an empty string, at most `ENV_MAX` (59,049) trytes, which it finds
+at `a2`, at the very top of its stack, above the argument strings. It is
+a copy of the parent's: the block the parent last named with `environ`
+(docs/kernel.md, The environment), or the one it started with. So the
+file server's `spawnas` gives a program its client's environment, not
+the server's, without the protocol changing.
 
 The shell gives a program the words of its command line, split at
 spaces, the command first as typed (`wc`, or `/bin/wc`), without the

@@ -9,6 +9,7 @@
 //! and costs the emulator only the pages used. Page 0 is the boot page
 //! and is never free, so 0 also means "none".
 
+use crate::cred::RunAs;
 use crate::desc;
 use crate::ipc;
 use crate::kdata::{self, read, write};
@@ -496,14 +497,21 @@ pub extern "C" fn rk_sys_spawn(p: *mut u8) {
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_sys_spawnw(p: *mut u8) {
     let p = Proc(p);
-    let r = spawn_file(p, Ok((p.get(PCB_A5), KEEP_ID)));
+    let ids = RunAs {
+        uid: p.get(PCB_A5),
+        gid: KEEP_ID,
+        ruid: KEEP_ID,
+        rgid: KEEP_ID,
+    };
+    let r = spawn_file(p, Ok(ids));
     started(p, r);
 }
 
 /// spawnas(window, for, args, n, ids): spawnw, but the child runs as the
-/// user and group ids of the RA_ record at a5 in the caller's memory, a
-/// setgid program's group as well as a setuid one's user. spawnw has no
-/// register left for a group (include/layout.s, SYS_SPAWNAS).
+/// ids of the RA_ record at a5 in the caller's memory: a setgid
+/// program's group as well as a setuid one's user, and real ids for a
+/// supervisor starting a daemon as its own user. spawnw has no register
+/// left for them (include/layout.s, SYS_SPAWNAS).
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_sys_spawnas(p: *mut u8) {
     let p = Proc(p);
@@ -521,11 +529,11 @@ fn started(p: Proc, r: Word) {
     }
 }
 
-/// The user and group ids of spawnas' record at a5, read as getcred
-/// writes its buffer; E_FAULT when it is not aligned or not all in one
-/// page of the caller's. spawn_file reports that only after the
-/// arguments' errors, so spawnw's keep their order.
-fn run_as_record(p: Proc) -> Result<(Word, Word), Word> {
+/// The ids of spawnas' record at a5, read as getcred writes its buffer;
+/// E_FAULT when it is not aligned or not all in one page of the
+/// caller's. spawn_file reports that only after the arguments' errors,
+/// so spawnw's keep their order.
+fn run_as_record(p: Proc) -> Result<RunAs, Word> {
     let at = p.get(PCB_A5);
     if at % 3 != 0 {
         return Err(E_FAULT); // words must be aligned
@@ -537,13 +545,18 @@ fn run_as_record(p: Proc) -> Result<(Word, Word), Word> {
         return Err(E_FAULT); // not all in one page
     }
     let b = first.wrapping_offset((1 - RA_UID) as isize);
-    Ok((load_at(b, RA_UID), load_at(b, RA_GID)))
+    Ok(RunAs {
+        uid: load_at(b, RA_UID),
+        gid: load_at(b, RA_GID),
+        ruid: load_at(b, RA_RUID),
+        rgid: load_at(b, RA_RGID),
+    })
 }
 
-/// Start the program file in the caller's windows (spawnw), as the user
-/// and group in `ids`, each KEEP_ID to leave the parent's; or `ids`'
-/// failure, once the arguments have passed.
-fn spawn_file(p: Proc, ids: Result<(Word, Word), Word>) -> Word {
+/// Start the program file in the caller's windows (spawnw), as `ids`,
+/// each KEEP_ID to leave the parent's; or `ids`' failure, once the
+/// arguments have passed.
+fn spawn_file(p: Proc, ids: Result<RunAs, Word>) -> Word {
     let w = p.get(PCB_A1);
     let page = window_page(p.space(), w);
     if page == 0 {
@@ -586,21 +599,21 @@ fn spawn_file(p: Proc, ids: Result<(Word, Word), Word>) -> Word {
     if !there {
         return E_FAULT;
     }
-    // A setuid or setgid program: only root may start one as another
-    // user or group. Both ids are checked before anything starts, so a
-    // bad group cannot leave a child running as the user.
-    let (uid, gid) = match ids {
+    // A setuid or setgid program, or a daemon: only root may start one
+    // as another user or group. Every id is checked before anything
+    // starts, so a bad one cannot leave a child running as the others.
+    let ids = match ids {
         Ok(ids) => ids,
         Err(e) => return e,
     };
-    for id in [uid, gid] {
+    for id in ids.all() {
         if id != KEEP_ID && (id < 0 || !crate::cred::is_root(p)) {
             return if id < 0 { E_INVAL } else { E_PERM };
         }
     }
     let child = spawn(p, pid, 0, above, (args, n, argc));
     if child >= 0 {
-        crate::cred::run_as(Proc::of(child), uid, gid);
+        crate::cred::run_as(Proc::of(child), ids);
     }
     child
 }

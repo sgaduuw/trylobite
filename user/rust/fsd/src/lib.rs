@@ -693,6 +693,10 @@ impl Server {
                 let runas = sys::runas();
                 sys::set_word(runas, (RA_UID / 3) as usize, run_uid);
                 sys::set_word(runas, (RA_GID / 3) as usize, run_gid);
+                // The real ids stay the caller's, as Unix's setuid and
+                // setgid programs keep them.
+                sys::set_word(runas, (RA_RUID / 3) as usize, KEEP_ID);
+                sys::set_word(runas, (RA_RGID / 3) as usize, KEEP_ID);
                 child = sys::call(
                     SYS_SPAWNAS,
                     0,

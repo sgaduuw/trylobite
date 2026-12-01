@@ -3670,10 +3670,24 @@ choices, and what was turned down:
   in the caller's memory, as `getcred` writes its buffer.
 - **`spawnw` is unchanged.** Its a5 stays the user id, so its docs and
   tests stay true. Both calls share `spawn_file`, which checks the
-  record and both ids after the arguments and before anything starts,
+  record and every id in it after the arguments and before anything
+  starts,
   so all of it changes or none. Reading the record is not free of
   effects: it can grow the caller's stack, as `getcred` does, which is
   harmless.
+- **`spawnas` names the real ids too**, at the service-users work's
+  request. A root supervisor, svcd, starts each daemon as its
+  own user. With only effective and saved ids in the record, the child
+  kept real id 0 and could setuid back to root; the workaround, svcd
+  setting its own real id to the daemon's around each spawn, opened a
+  window in which the daemon could SIGKILL svcd, since the signal rule
+  matches the target's real and saved ids, and a review reproduced it.
+  With `RA_RUID` and `RA_RGID` the kernel sets the child's real ids and
+  svcd's never change, so the window is gone. All four fields share one
+  check, before anything starts. No supplementary-group field: the
+  signal rule matches user ids only, so a supervisor calling setgroups
+  on itself opens no window. The file server writes `KEEP_ID` there, so
+  setuid and setgid programs keep their caller's real ids, as on Unix.
 - **The server always uses `spawnas`.** Each id is `KEEP_ID` for a bit
   that is clear, so one call serves every program file. The ids sit in
   a word-aligned buffer the server keeps for the purpose, since the
