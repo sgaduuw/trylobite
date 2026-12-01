@@ -1138,9 +1138,11 @@ turn, so one alone stays still across every other commit), and if a
 commit came in between it checks again, up to three times. It prints
 each problem on a line and exits with 0 (sound), 4 (problems found) or
 8 (it could not check), the BSD and Linux numbers. It could not check
-when there is no filesystem on the disk, when the disk server refused a
-read (`fsck: cannot read the disk`, whichever block it was: a failing
-disk is not a damaged filesystem), or when the disk changed under every
+when there is no filesystem on the disk, when a read failed for any
+reason but a block past the disk's end (`fsck: cannot read the disk`,
+whichever block it was, the comparison's reads included, and whether
+the disk server refused it or was gone: a disk not read is not a
+damaged filesystem), or when the disk changed under every
 try. With neither superblock usable it says `both superblocks are
 unusable`. `-v` adds the inodes and blocks in use. It repairs nothing.
 

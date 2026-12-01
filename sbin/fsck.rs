@@ -20,7 +20,7 @@
 //! With -v it also says how many inodes and blocks are in use. Exit with
 //! 0 if the filesystem is sound, 4 if it is not (each problem on
 //! standard output, a line each), or 8 if it cannot check: no disk
-//! server, no filesystem on the disk, a disk that refused a read, or a
+//! server, no filesystem on the disk, a read that failed, or a
 //! disk that changed under every try (said on standard error). Those are
 //! the BSD and Linux fsck's numbers.
 #![no_std]
@@ -69,10 +69,12 @@ struct Win {
 struct Disk {
     w: [Win; NS],
     clock: u32,
-    /// Whether the disk server refused a read (E_IO: a failing disk) since
-    /// the last [`Disk::clear`]. The mount takes a block it cannot read for
-    /// a missing superblock, so only this tells a failing disk from one
-    /// with no filesystem or a damaged one.
+    /// Whether a read failed since the last [`Disk::clear`] for any reason
+    /// but E_NOBLOCK, a block past the disk's end: the disk server refused
+    /// it (E_IO, E_FAULT, E_INVAL), the server was gone (E_NOPROC), or no
+    /// window could be had for it. The mount takes a block it cannot read
+    /// for a missing superblock, so only this tells a disk that was not
+    /// read from one with no filesystem or a damaged one.
     refused: bool,
 }
 
@@ -86,9 +88,11 @@ impl Disk {
         Disk { w: [Win { block: NONE, used: 0, checked: false, made: false }; NS], clock: 0, refused: false }
     }
 
-    /// Note a failed read: `e` is its error, returned as it is.
+    /// Note a failed read: `e` is its error, returned as it is. Only
+    /// E_NOBLOCK says something of the disk (it is smaller); every other
+    /// error is a read that did not happen.
     fn refuse(&mut self, e: i64) -> i64 {
-        if e == E_IO {
+        if e != E_NOBLOCK {
             self.refused = true;
         }
         e
@@ -114,7 +118,7 @@ impl Store for Disk {
         if !self.w[k].made {
             let r = sys::call(sys::SYS_WINDOW, &[k as i32]);
             if r < 0 {
-                return Err(r as i64);
+                return Err(self.refuse(r as i64));
             }
             self.w[k].made = true;
         }
@@ -228,13 +232,15 @@ fn run() -> i32 {
             Ok(()) => Ok(check::check(fs)),
             Err(e) => Err((e, why_not(fs, e))),
         };
-        // Before anything is said of the disk: a refused block is not a
-        // fault in what is on it.
+        let after = fs.newest_seq();
+        // Before anything is said of the disk, the comparison's own read
+        // included: a refused block is not a fault in what is on it, nor
+        // a commit in between.
         if fs.store.refused {
             eprintln!("fsck: cannot read the disk");
             return CANNOT;
         }
-        if fs.newest_seq() != before {
+        if after != before {
             continue; // the file server committed: look again
         }
         return match found {
