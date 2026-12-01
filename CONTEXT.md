@@ -3712,10 +3712,13 @@ choices, and what was turned down:
   group. It only matters once a wrong `chmod` or a group-writable
   program already exists, so it is defence in depth. The test is the
   caller's effective uid not being 0, taken from the call being served
-  (`Who`), not from whoever opened the descriptor: a descriptor a child
-  inherits is written by the child. `write` clears the bits in the inode
+  (`Who`), not from whoever opened the descriptor or called last: a
+  descriptor a child inherits is written by the child, and a process
+  that drops root after opening writes as the user it now is. That
+  needs `serve` to refresh `Who` for `IO_WRITE` too; it did not at
+  first, and a write then saw whoever made the last file call. `write` clears the bits in the inode
   it already rewrites for the size and times (no extra commit work), and
-  `open` with `O_TRUNC` that empties a file does the same; root keeps
+  `open` with `O_TRUNC` on a non-empty file does the same (an empty one cannot run, and any later non-root write clears the bits); root keeps
   them, since `install` may rewrite a setuid program on purpose. Linux
   also keeps setgid on a file whose group has no execute bit, because
   that combination means mandatory locking; trylobite has none, so it

@@ -223,9 +223,12 @@ impl Server {
         }
         self.caller = who;
         self.whose = sys::more(4);
-        if op >= 0 {
-            // A file call: whom it is for. A descriptor call is checked
-            // already, when the file was opened.
+        if op >= 0 || op == IO_WRITE {
+            // A file call: whom it is for. A write is the one descriptor
+            // call that also needs it, for it clears setuid and setgid
+            // for anyone but root, and that is the process writing now,
+            // not whoever opened the descriptor or called last. Other
+            // descriptor calls were checked when the file was opened.
             if let Err(e) = self.whom() {
                 sys::call(SYS_REPLY, self.caller, e, 0, 0, 0);
                 return;

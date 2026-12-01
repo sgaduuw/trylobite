@@ -14,6 +14,7 @@ MKMODE = ROOT / "tests" / "mkmode.rs"
 SUBSTGRAB = ROOT / "tests" / "substgrab.rs"
 MODEGRAB = ROOT / "tests" / "modegrab.rs"
 DIRGRAB = ROOT / "tests" / "dirgrab.rs"
+DROPWRITE = ROOT / "tests" / "dropwrite.rs"
 
 
 @pytest.fixture(scope="module")
@@ -26,7 +27,9 @@ def said(shell, typed: str, max_steps: int = 40_000_000, **disk) -> str:
         shell,
         input=typed,
         disk=bin_disk(
-            programs=(ASUSER, MKMODE, SUBSTGRAB, MODEGRAB, DIRGRAB), users=True, **disk
+            programs=(ASUSER, MKMODE, SUBSTGRAB, MODEGRAB, DIRGRAB, DROPWRITE),
+            users=True,
+            **disk,
         ),
         max_steps=max_steps,
     )
@@ -256,6 +259,32 @@ def test_a_write_to_a_file_with_neither_bit_changes_no_other_bit(shell):
     assert after == "-rwxrwxrwt"
 
 
+def modes(out: str) -> list[str]:
+    return re.findall(r"^(-[-rwxsStT]{9}) ", out, re.M)
+
+
+def test_a_write_after_root_drops_privilege_clears_setuid(shell):
+    # The descriptor was opened as root; the write is the dropped process's.
+    out = said(
+        shell,
+        "cp /bin/id /prog\nchmod 4777 /prog\nls -l /prog\n"
+        "dropwrite drop /prog\nls -l /prog\n",
+    )
+    assert "sh:" not in out, out
+    assert modes(out) == ["-rwsrwxrwx", "-rwxrwxrwx"], out
+
+
+def test_a_write_by_root_keeps_setuid_whoever_called_the_server_last(shell):
+    # Another call as uid 7 comes between root's open and root's write.
+    out = said(
+        shell,
+        "cp /bin/id /prog\nchmod 4777 /prog\nls -l /prog\n"
+        "dropwrite bounce /prog\nls -l /prog\n",
+    )
+    assert "sh:" not in out, out
+    assert modes(out) == ["-rwsrwxrwx", "-rwsrwxrwx"], out
+
+
 def test_a_copy_keeps_the_permissions_so_a_program_stays_one(shell):
     out = said(shell, "cp /bin/echo /e\n/e hi\nls -l /e\n")
     assert "$ /e hi\nhi\n$ ls -l /e\n-rwxr-xr-x " in out, out
@@ -390,6 +419,9 @@ def test_tar_x_never_lets_another_user_plant_a_file_in_a_private_directory(shell
         "asuser 7 7 dirgrab /x/d 30 s &\n"
         "cd x\ntar xf ../a.tar\ncd ..\ntouch /done\nwait\nls -l x/d0\n",
         max_steps=2_000_000_000,
+        # 60 directories, their files and the archive: the default 150
+        # blocks ran out (no space left) once dropwrite joined the disk.
+        blocks=200,
     )
     assert "dirgrab: read" not in out, out
     tries = re.search(r"dirgrab: refused, tries (\d+)\n", out)
