@@ -39,7 +39,8 @@ def pytest_configure(config):
     (pytest -n, pytest-xdist) the first process builds them, and every
     program the tests use (those of bin/, sbin/ and tests/, which
     tests/kernel.py keeps built; `prebuild` makes them in parallel),
-    before its workers start; a worker builds other Rust in a directory
+    before its workers start, and the host tool tools/rust/tryfs, which
+    the workers run as $TRYFS; a worker builds other Rust in a directory
     of its own."""
     worker = os.environ.get("PYTEST_XDIST_WORKER")
     if worker:
@@ -53,7 +54,10 @@ def pytest_configure(config):
             f"cannot build the kernel's or file server's Rust: {e}", returncode=1
         )
     if config.getoption("numprocesses", None):
-        fs.tryfs_binary()
+        # Workers inherit $TRYFS and never run cargo for the host tool:
+        # even with nothing to rebuild, cargo removes target/release/tryfs
+        # and links it again, and a worker running it then finds no file.
+        os.environ["TRYFS"] = fs.tryfs_binary()
         try:
             kernel.prebuild(
                 [*kernel.bin_sources(), *kernel.own_sources()],
