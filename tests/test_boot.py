@@ -109,15 +109,33 @@ def boot_from(disk: tuple, session: str, harts: int) -> tuple[int, str]:
     return done.returncode, done.stdout
 
 
+# Free blocks a bootable disk keeps once the kernel is in. Reading or
+# starting a file updates its access time by a copy-on-write commit, which
+# needs a free block, so a full disk fails every spawn as "cannot start".
+# Four: one the superblocks take (block 1 becomes a superblock), two so a
+# commit can follow another while the blocks the first freed are held for
+# one more commit, and one for a tree node that grows.
+HEADROOM = 4
+
+
 def bootable_disk(**texts: str) -> tuple:
     """bin_disk with shell.s, the kernel, in its boot blocks (tools/fs.py
-    new --boot, as make builds disk.img)."""
+    new --boot, as make builds disk.img). It has bin_disk's default size,
+    not a hand-picked one: a size picked to fit left no room once /sbin/fsck
+    grew a block (it was raised by hand twice), and that size's system
+    image is already built for every other test. HEADROOM free blocks are
+    asserted, so growth fails here saying how many are left."""
     from tools.fs import Filesystem, boot_image
 
-    path, blocks = bin_disk(blocks=126, **texts)
+    path, blocks = bin_disk(**texts)
     made = Filesystem.load(path)
     made.set_boot(boot_image(assemble_file(ROOT / "shell.s").path.read_bytes()))
     made.save(path)
+    info = made.info()
+    assert len(info["free"]) >= HEADROOM, (
+        f"the {blocks}-block disk has {len(info['free'])} free blocks after "
+        f"the kernel, needs {HEADROOM}: raise bin_disk's default size; {info}"
+    )
     return path, blocks
 
 
