@@ -254,8 +254,10 @@ fn umask(_: &mut Shell, args: &[Arg]) -> i32 {
             Err(e) => fail(b"umask", &e),
         };
     };
-    // Four octal digits reach past UMASK_MAX (0o1000), which is no mode either.
-    let octal = !text.is_empty() && text.len() <= 4 && text.iter().all(|c| (b'0'..=b'7').contains(c));
+    // Four octal digits run to 0o7777, so from 0o1000 up they pass UMASK_MAX:
+    // no mode either.
+    let octal =
+        !text.is_empty() && text.len() <= 4 && text.iter().all(|c| (b'0'..=b'7').contains(c));
     let mask = if octal {
         text.iter().fold(0u32, |n, c| n * 8 + (c - b'0') as u32)
     } else {

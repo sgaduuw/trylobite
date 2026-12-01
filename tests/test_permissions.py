@@ -168,10 +168,16 @@ def test_umask_shows_sets_and_reaches_what_the_shell_starts(shell):
 
 
 def test_umask_refuses_what_is_not_a_mode(shell):
-    # A built-in's failure is not reported as "sh: exit N", only a program's.
-    out = said(shell, "umask 999\numask 1000\numask 0\numask\numask 22\numask\n")
+    # A built-in's failure is not reported as "sh: exit N" (only a
+    # program's is), so $? is what reads the status back.
+    out = said(
+        shell,
+        "umask 999\necho $?\numask 1000\necho $?\numask 777\necho $?\numask\n"
+        "umask 0\numask\numask 22\numask\n",
+    )
     assert out == (
-        "$ umask 999\nsh: umask: not a mode: 999\n"
-        "$ umask 1000\nsh: umask: not a mode: 1000\n"
+        "$ umask 999\nsh: umask: not a mode: 999\n$ echo $?\n2\n"
+        "$ umask 1000\nsh: umask: not a mode: 1000\n$ echo $?\n2\n"
+        "$ umask 777\n$ echo $?\n0\n$ umask\n0777\n"  # the largest mode
         "$ umask 0\n$ umask\n0000\n$ umask 22\n$ umask\n0022\n$ \n"
     ), out
