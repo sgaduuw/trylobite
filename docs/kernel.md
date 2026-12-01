@@ -1133,10 +1133,14 @@ the tree a superblock names is never written over until a newer
 superblock is on the disk: `fsck` reads the newer commit number
 (`SB_SEQ`) of the two superblocks before and after (they are written in
 turn, so one alone stays still across every other commit), and if a
-commit came in between it checks again, up to three times. It prints each problem on a line and exits
-with 0 (sound), 4 (problems found) or 8 (it could not check), the BSD
-and Linux numbers; `-v` adds the inodes and blocks in use. It repairs
-nothing.
+commit came in between it checks again, up to three times. It prints
+each problem on a line and exits with 0 (sound), 4 (problems found) or
+8 (it could not check), the BSD and Linux numbers. It could not check
+when there is no filesystem on the disk, when the disk server refused a
+read (`fsck: cannot read the disk`, whichever block it was: a failing
+disk is not a damaged filesystem), or when the disk changed under every
+try. With neither superblock usable it says `both superblocks are
+unusable`. `-v` adds the inodes and blocks in use. It repairs nothing.
 
 ## Pipes
 

@@ -20,9 +20,9 @@
 //! With -v it also says how many inodes and blocks are in use. Exit with
 //! 0 if the filesystem is sound, 4 if it is not (each problem on
 //! standard output, a line each), or 8 if it cannot check: no disk
-//! server, no filesystem on the disk, or a disk that changed under every
-//! try (said on standard error). Those are the BSD and Linux fsck's
-//! numbers.
+//! server, no filesystem on the disk, a disk that refused a read, or a
+//! disk that changed under every try (said on standard error). Those are
+//! the BSD and Linux fsck's numbers.
 #![no_std]
 
 extern crate alloc;
@@ -33,7 +33,7 @@ use alloc::string::String;
 use trystd::prelude::*;
 use trystd::sys::{self, Server};
 use tryfs::layout::*;
-use tryfs::{Fs, Result, Slot, Store, Super, check};
+use tryfs::{Fs, Result, Slot, Store, check};
 
 trystd::main!(run);
 
@@ -69,6 +69,11 @@ struct Win {
 struct Disk {
     w: [Win; NS],
     clock: u32,
+    /// Whether the disk server refused a read (E_IO: a failing disk) since
+    /// the last [`Disk::clear`]. The mount takes a block it cannot read for
+    /// a missing superblock, so only this tells a failing disk from one
+    /// with no filesystem or a damaged one.
+    refused: bool,
 }
 
 /// Window `k`'s centre, as the disk server takes it.
@@ -78,11 +83,20 @@ fn centre(k: usize) -> i64 {
 
 impl Disk {
     fn new() -> Disk {
-        Disk { w: [Win { block: NONE, used: 0, checked: false, made: false }; NS], clock: 0 }
+        Disk { w: [Win { block: NONE, used: 0, checked: false, made: false }; NS], clock: 0, refused: false }
     }
 
-    /// Forget every block, so that each is read again.
+    /// Note a failed read: `e` is its error, returned as it is.
+    fn refuse(&mut self, e: i64) -> i64 {
+        if e == E_IO {
+            self.refused = true;
+        }
+        e
+    }
+
+    /// Forget every block, so that each is read again, and every refusal.
     fn clear(&mut self) {
+        self.refused = false;
         for w in self.w.iter_mut() {
             w.block = NONE;
         }
@@ -107,8 +121,8 @@ impl Store for Disk {
         self.w[k].block = NONE; // nothing, unless the read works
         match DISK.call(DK_READ as i32, &[b as i32, centre(k) as i32]) {
             Ok(0) => {}
-            Ok(r) => return Err(r as i64),
-            Err(e) => return Err(e.raw_os_error().unwrap_or(sys::E_IO) as i64),
+            Ok(r) => return Err(self.refuse(r as i64)),
+            Err(e) => return Err(self.refuse(e.raw_os_error().unwrap_or(sys::E_IO) as i64)),
         }
         self.w[k] = Win { block: b, used: self.clock, checked: false, made: true };
         Ok(k)
@@ -164,16 +178,7 @@ fn why_not(fs: &mut Fs<Disk>, e: i64) -> String {
     if e != E_IO {
         return String::from(io::Error::from_raw(e as i32).description());
     }
-    // A failed mount leaves every sound superblock Good or TreeDamaged.
-    if !fs.supers.iter().any(|s| matches!(s, Super::Good(_) | Super::TreeDamaged(_))) {
-        return String::from("both superblocks are damaged (their sums or their fields are wrong)");
-    }
-    // Mounting walked the tree and stopped at something; the checker's
-    // walk says where, if it was a node.
-    match check::records(fs) {
-        Err(e) => e,
-        Ok(_) => String::from("a block is used twice, or a node is at the wrong level, or an extent reaches outside the disk"),
-    }
+    check::why_not_mounted(fs)
 }
 
 /// The filesystem, in the heap: its bit sets of blocks are thousands of
@@ -211,8 +216,9 @@ fn run() -> i32 {
     for _ in 0..TRIES {
         fs.store.clear();
         fs.reset();
-        // E_IO is no sound superblock, which the mount below says; any
-        // other error is the disk not being read.
+        // E_IO is no sound superblock, which the mount below says (a
+        // refused read, which the check after it says); any other error
+        // is the disk not being read.
         let before = fs.newest_seq();
         if matches!(before, Err(e) if e != E_IO) {
             eprintln!("fsck: cannot read the disk");
@@ -222,6 +228,12 @@ fn run() -> i32 {
             Ok(()) => Ok(check::check(fs)),
             Err(e) => Err((e, why_not(fs, e))),
         };
+        // Before anything is said of the disk: a refused block is not a
+        // fault in what is on it.
+        if fs.store.refused {
+            eprintln!("fsck: cannot read the disk");
+            return CANNOT;
+        }
         if fs.newest_seq() != before {
             continue; // the file server committed: look again
         }

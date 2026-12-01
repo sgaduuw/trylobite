@@ -112,6 +112,23 @@ pub fn supers<S: Store>(fs: &Fs<S>) -> Vec<String> {
     bad
 }
 
+/// What a mount that failed with E_IO means, as well as the checker can
+/// say: neither superblock was usable, or the tree of the newest sound
+/// one was damaged, and the checker's walk says where if it was a node.
+/// Unusable, not damaged: one may be missing and the other damaged.
+pub fn why_not_mounted<S: Store>(fs: &mut Fs<S>) -> String {
+    // A failed mount leaves every sound superblock Good or TreeDamaged.
+    if !fs.supers.iter().any(|s| matches!(s, Super::Good(_) | Super::TreeDamaged(_))) {
+        return String::from("both superblocks are unusable (their sums or their fields are wrong)");
+    }
+    match records(fs) {
+        Err(e) => e,
+        Ok(_) => String::from(
+            "a block is used twice, or a node is at the wrong level, or an extent reaches outside the disk",
+        ),
+    }
+}
+
 /// Check the whole filesystem, as mounted or committed (a call's new
 /// nodes have their sums filled in only at the commit): a list of what
 /// is wrong, empty if nothing is.

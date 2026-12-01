@@ -439,6 +439,31 @@ fn newest_seq_reads_both_superblocks() {
 }
 
 #[test]
+fn a_failed_mount_says_which_of_two_things_went_wrong() {
+    let mut fs = new(10);
+    fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap();
+    let image = fs.store.image();
+    let mut bad = image.clone();
+    for b in 0..FS_SUPERS as usize {
+        flip(&mut bad, b, SB_SEQ as usize);
+    }
+    let mut back = Fs::new(MemStore::from_image(&bad));
+    assert_eq!(back.mount(), Err(E_IO));
+    assert_eq!(back.supers, [Super::Damaged, Super::Damaged]);
+    assert!(crate::check::why_not_mounted(&mut back).starts_with("both superblocks are unusable"));
+    let mut bad = image.clone();
+    for b in FS_SUPERS as usize..10 {
+        flip(&mut bad, b, N_ITEMS as usize + 2);
+    }
+    let mut back = Fs::new(MemStore::from_image(&bad));
+    assert_eq!(back.mount(), Err(E_IO));
+    assert!(matches!(back.supers, [Super::TreeDamaged(_), Super::TreeDamaged(_)]), "{:?}", back.supers);
+    let why = crate::check::why_not_mounted(&mut back);
+    assert!(!why.starts_with("both superblocks"), "{why}");
+}
+
+#[test]
 fn reset_forgets_what_mount_learned() {
     let mut fs = new(10);
     let first = fs.root;
