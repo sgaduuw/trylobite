@@ -34,6 +34,13 @@ domain term or changes what one means updates this list.
 - **Fresh block**: one the current call allocated; nothing on the disk
   points to it, so it may change in place and be written early.
   *Freed* blocks are those the call stopped using (`fs.rs`).
+- **FS_SPAWNAS, spawnfas**: file-server operation 19, `spawnf` with
+  the child's ids: its record is the arguments, their length and a
+  run-as record at `SA_RUNAS`, which the server hands the kernel's
+  `spawnas` from inside its own buffer; naming any id is root's
+  (`Server::spawnfas`, `user/rust/fsd/src/lib.rs`; trystd's
+  `process::spawn_file_as`). Prose calls it `spawnfas`, so that
+  `spawnas` means the kernel's call.
 - **Held block, the hold**: a block freed by the last commit, or used
   by the older superblock's tree alone, kept in use until the next
   commit so that the fallback's tree stays whole; rebuilt at mount
@@ -67,10 +74,19 @@ domain term or changes what one means updates this list.
   set by `run_as` (`cred.rs`) for a caller whose effective user is root:
   `spawnw` names the user, effective and saved, in `a5`; `spawnas` names
   the group and the real ids as well, in a run-as record. The file
-  server applies a setuid or setgid bit this way, always with `spawnas`.
+  server applies a setuid or setgid bit this way, always with `spawnas`,
+  and the ids a root client names with `FS_SPAWNAS`.
 - **Sealing**: filling in a node's `N_SEQ` and `N_SUM` before it is
   written (`node::seal`); the commit seals new nodes children first, so
   each parent can record its child sums (`Fs::seal_tree`).
+- **Service, service file**: a daemon `svcd` starts, from the file of
+  its name in `/etc/svc.d`: `key=value` lines, the `svc.` keys svcd's
+  and the rest the service's environment. The file must be root's, in
+  the service user's group, mode 640 or less (docs/kernel.md, Services).
+- **Service user**: the user a service runs as, `svc.user` or `_NAME`
+  (`_dhcp`, `_httpd`): a group of its own, a locked password,
+  `/sbin/nologin`, and the home `/var/empty`, which does not exist
+  (`etc/passwd`).
 - **Setgid directory**: a directory with `MODE_SETGID`: what is made in
   it takes its group, not the caller's, and a directory made in it is
   setgid too (`Server::make`). Its owner may set the bit whatever its
@@ -86,6 +102,11 @@ domain term or changes what one means updates this list.
 - **Superblocks**: blocks 0 and 1 (`FS_SUPERS`), written in turn by a
   commit's parity; each holds the root table, the counts and, on a disk
   the kernel boots from, the boot record (docs/filesystem.md).
+- **svcd**: `sbin/svcd.rs`, the supervisor `/etc/init` starts as root.
+  It starts each service with all its user's ids through `FS_SPAWNAS`,
+  changing only its own environment and supplementary groups around the
+  call, so that no service may signal it, and starts again one that
+  faults, `RETRIES` (3) times at most (docs/kernel.md, Services).
 - **Torn write**: a block write cut part way by a power failure, its
   first words new and the rest as before (`MemStore`'s power cut,
   `lib/rust/tryfs/src/power.rs`).
@@ -3950,11 +3971,14 @@ it does).
   once. The server copies the caller's record whole into its run-as
   buffer and hands the kernel the `RA_` record inside it, copying no
   field; `FS_SPAWN` fills the same buffer with its arguments and
-  `KEEP_ID`s, so one `spawn` serves both. That kept the server in its
-  four pages (`FS_PAGES`): a version that read the ids into an array and
-  wrote them back measured 69,384 trytes, over the 68,890 four pages
-  hold, and this one 68,775 (2026-12-01, `fs_end - V_USER` in a
-  `shell.s` listing).
+  `KEEP_ID`s, so one `spawn` serves both, taking no arguments. It is
+  also the smaller shape. On the tree before format 4, when four pages
+  (68,890 trytes) were the server's limit, a version that read the ids
+  into an array and wrote them back measured 69,384 trytes, and this one
+  68,775 (2026-12-01, `fs_end - V_USER` in a `shell.s` listing). Format
+  4 (#145) took the server to five pages (`FS_PAGES`, 88,573 trytes);
+  with this design on that tree it measures 75,087 (2026-12-01, the
+  same way). The array version was not measured there.
 - **A setuid or setgid file has the last word** on the effective and
   saved ids, as a Unix exec after `setresuid` would; the real ids are
   what was named.

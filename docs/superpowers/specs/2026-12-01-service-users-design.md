@@ -42,7 +42,7 @@ Settled with Eelco, 2026-12-01.
 - **PR 8 (umask)** and **PR 9 (setgid)** from the filesystem robustness
   effort, for a shared group-writable webroot. Assume both land; do not
   duplicate them. Both are on this branch's base (umask merged as #143;
-  PR 9 at `9db63ee`).
+  PR 9 is #147, at `da2d494`).
 - **PR 9's `spawnas`** in the kernel, with its real ids (`RA_RUID`,
   `RA_RGID`): `FS_SPAWNAS` passes the service's user, group and real
   ids through it, so `svcd` changes none of its own ids but its
