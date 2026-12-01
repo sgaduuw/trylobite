@@ -455,7 +455,7 @@ The server (`user/rust/fsd`, with its system-call stubs and start in
 `user/fsd-rust.s`, which `user/fsd.s` includes; `make kernel` builds it
 with the kernel's Rust. Its image takes `FS_PAGES` (5) pages, the only
 built-in program of more than one (its `IMAGE_PAGES` word, kernel.md,
-Memory): 73,296 trytes measured on 2026-12-01, of 88,573 that five
+Memory): 73,344 trytes measured on 2026-12-01, of 88,573 that five
 pages hold, `user/fsd.s` working the count out from the image's end.
 `tools/server.py` also checks that its deepest chain of
 calls fits its stack, about 9,800 trytes below `V_USER`, and fails the
@@ -662,7 +662,9 @@ damaged (its sum or its fields are wrong)`, `none of this version` or
 on a disk with a boot record, `the disk may not boot until the next
 commit rewrites block 0`. A disk that does not mount because no
 superblock is sound says `both superblocks are unusable (their sums or
-their fields are wrong)`. Inside the machine, `sbin/fsck` runs the same
+their fields are wrong)`; one whose trees are damaged names the node
+its walk of the newest tree finds wrong, the root among them when it
+is not the node the root table records. Inside the machine, `sbin/fsck` runs the same
 checker on the mounted disk (docs/kernel.md, Files). The tool refuses a
 name, text or path that does not fit.
 Given an image assembled by `detrytus asm`, or a `.s` file, which it

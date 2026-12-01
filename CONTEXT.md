@@ -3618,7 +3618,7 @@ choices, and what was turned down:
   68,890 trytes at the two superblocks (69,870), and the plan said not
   to shrink unrelated code to dodge it, so `FS_PAGES`, which
   `user/fsd.s` works out, became 5, two more pages of RAM. Measured
-  2026-12-01: the image 66,864 trytes before the branch, 73,296 after it
+  2026-12-01: the image 66,864 trytes before the branch, 73,344 after it
   and the umask work it was rebased on (88,573 fit five pages); the
   stack 8,529 before, 8,553 after, of 9,597; the state in its heap one
   bit set larger (+2,472), 65,784 with the umasks.
