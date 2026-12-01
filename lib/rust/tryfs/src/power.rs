@@ -46,10 +46,14 @@ pub(crate) type State = BTreeMap<String, Option<Vec<i64>>>;
 const DISK_BLOCKS: usize = 60;
 const NOW: Time = Time { secs: 1_800_000_000, nanos: 5 };
 
-/// `n` trytes that differ from path to path, each in the balanced range.
+/// `n` trytes that differ from path to path and from length to length,
+/// each in the balanced range (a tryte has PAGE values, 3^9). The length
+/// is in the seed so that a put replacing a file differs from the old
+/// contents from its first tryte: a block of the old file overwritten in
+/// place before the superblock must show in the state before.
 fn pattern(path: &str, n: usize) -> Vec<i64> {
-    let seed = path.chars().fold(7_i64, |h, c| (h * 31 + c as i64) % 19683);
-    (0..n as i64).map(|i| (seed + i * 7919) % 19683 - 9841).collect()
+    let seed = path.chars().fold(7 + n as i64, |h, c| (h * 31 + c as i64) % PAGE);
+    (0..n as i64).map(|i| (seed + i * 7919) % PAGE - PAGE / 2).collect()
 }
 
 /// The directory a path's last name is in, and that name.
@@ -141,12 +145,13 @@ fn walk(fs: &mut Fs<MemStore>, dir: i64, prefix: &str, out: &mut State) {
     }
 }
 
-/// The filesystem on this image, mounted as another program would.
-pub(crate) fn mounted(image: &[u8]) -> Fs<MemStore> {
+/// The filesystem on this image, mounted as another program would; a
+/// failure is a panic naming `what` the image is.
+pub(crate) fn mounted(image: &[u8], what: impl core::fmt::Display) -> Fs<MemStore> {
     let mut fs = Fs::new(MemStore::from_image(image));
     fs.now = NOW;
     if let Err(e) = fs.mount() {
-        panic!("mount: {e}");
+        panic!("{what}: mount: {e}");
     }
     fs
 }
@@ -160,19 +165,19 @@ pub(crate) fn images() -> Vec<(Vec<u8>, State)> {
     let mut image = fs.store.image();
     let mut steps = Vec::new();
     for op in OPS {
-        steps.push((image.clone(), state(&mut mounted(&image))));
-        let mut fs = mounted(&image);
+        steps.push((image.clone(), state(&mut mounted(&image, format_args!("before {op:?}")))));
+        let mut fs = mounted(&image, format_args!("before {op:?}"));
         apply(&mut fs, op).unwrap();
         fs.commit().unwrap();
         image = fs.store.image();
     }
-    steps.push((image.clone(), state(&mut mounted(&image))));
+    steps.push((image.clone(), state(&mut mounted(&image, "after the last op"))));
     steps
 }
 
 /// The block writes committing `op` on `before` takes.
 pub(crate) fn writes_of(before: &[u8], op: &Op) -> usize {
-    let mut fs = mounted(before);
+    let mut fs = mounted(before, format_args!("before {op:?}"));
     fs.store.cut_after(usize::MAX, 0);
     apply(&mut fs, op).unwrap();
     fs.commit().unwrap();
@@ -183,7 +188,7 @@ pub(crate) fn writes_of(before: &[u8], op: &Op) -> usize {
 /// next writing only its first `torn` words: the commit's result and the
 /// disk it left.
 pub(crate) fn cut_run(before: &[u8], op: &Op, k: usize, torn: usize) -> (Result<()>, Vec<u8>) {
-    let mut fs = mounted(before);
+    let mut fs = mounted(before, format_args!("before {op:?}"));
     fs.store.cut_after(k, torn);
     if let Err(e) = apply(&mut fs, op) {
         panic!("{op:?}: {e}"); // no write happens before the commit
@@ -203,11 +208,50 @@ fn every_cut_leaves_the_state_before_or_after() {
         assert!(w >= 2, "{op:?}: a commit writes a node and a superblock");
         for k in 0..=w {
             let (result, disk) = cut_run(before, op, k, 0);
-            let mut fs = mounted(&disk);
+            let mut fs = mounted(&disk, format_args!("{op:?} cut after {k} of {w}"));
             let want = if k == w { now } else { was };
             assert_eq!(result.is_ok(), k == w, "{op:?} cut after {k} of {w}");
+            // Every block, those state() cannot reach too.
+            assert!(k < w || disk == steps[i + 1].0, "{op:?}: the whole commit's disk is not the image after");
             assert_eq!(&state(&mut fs), want, "{op:?} cut after {k} of {w}");
             assert!(check(&mut fs).is_empty(), "{op:?} cut after {k}: {:?}", check(&mut fs));
+        }
+    }
+}
+
+/// The ops of [`OPS`] before the `i`-th, each committed, in one mount of
+/// the formatted disk, as the file server runs them: what one commit
+/// leaves in the store and the Fs is what the next one starts from.
+fn one_mount(steps: &[(Vec<u8>, State)], i: usize) -> Fs<MemStore> {
+    let mut fs = mounted(&steps[0].0, "the formatted disk");
+    for op in &OPS[..i] {
+        apply(&mut fs, op).unwrap();
+        fs.commit().unwrap();
+    }
+    fs
+}
+
+#[test]
+fn every_cut_in_one_mount_leaves_the_state_before_or_after() {
+    let steps = images();
+    for (i, op) in OPS.iter().enumerate() {
+        let (was, now) = (&steps[i].1, &steps[i + 1].1);
+        let mut dry = one_mount(&steps, i);
+        dry.store.cut_after(usize::MAX, 0);
+        apply(&mut dry, op).unwrap();
+        dry.commit().unwrap();
+        let w = dry.store.writes();
+        assert!(w >= 2, "{op:?}: a commit writes a node and a superblock");
+        for k in 0..=w {
+            let mut fs = one_mount(&steps, i);
+            fs.store.cut_after(k, 0);
+            apply(&mut fs, op).unwrap();
+            let result = fs.commit();
+            let mut again = mounted(&fs.store.disk_image(), format_args!("one mount, {op:?} cut after {k} of {w}"));
+            let want = if k == w { now } else { was };
+            assert_eq!(result.is_ok(), k == w, "{op:?} cut after {k} of {w}");
+            assert_eq!(&state(&mut again), want, "{op:?} cut after {k} of {w}");
+            assert!(check(&mut again).is_empty(), "{op:?} cut after {k}: {:?}", check(&mut again));
         }
     }
 }
