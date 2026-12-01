@@ -53,15 +53,31 @@ domain term or changes what one means updates this list.
 - **Root table**: the trees a filesystem holds, `ROOT_MAX` entries of
   `RT_WORDS` words from `SB_TABLE` in each superblock; entries never
   move (docs/filesystem.md, The superblocks).
-- **Run-as user**: the user `spawnw` starts a child as, effective and
-  saved, given in `a5` by a root caller: how the file server applies a
-  setuid bit (`cred.rs`, `run_as`).
+- **Run-as record**: the `RA_` record `spawnas` reads at `a5`, `RUNAS`
+  trytes in the caller's memory: `RA_UID` and `RA_GID`, the user and
+  group the child runs as, effective and saved, then `RA_RUID` and
+  `RA_RGID`, its real ones, each `KEEP_ID` to leave the parent's
+  (`include/layout.s`; `RunAs` in `cred.rs`).
+- **Run-as user**: the ids a child starts as in place of its parent's,
+  set by `run_as` (`cred.rs`) for a caller whose effective user is root:
+  `spawnw` names the user, effective and saved, in `a5`; `spawnas` names
+  the group and the real ids as well, in a run-as record. The file
+  server applies a setuid or setgid bit this way, always with `spawnas`.
 - **Sealing**: filling in a node's `N_SEQ` and `N_SUM` before it is
   written (`node::seal`); the commit seals new nodes children first, so
   each parent can record its child sums (`Fs::seal_tree`).
+- **Setgid directory**: a directory with `MODE_SETGID`: what is made in
+  it takes its group, not the caller's, and a directory made in it is
+  setgid too (`Server::make`). Its owner may set the bit whatever its
+  groups, where a file's owner must be in the file's group
+  (`Who::keeps_setgid`), and `tar x` keeps a setgid bit a directory
+  inherited when it restores the archived mode.
 - **Slot**: an entry of the kernel's process table, `NPROC` (243) of
   them; its index is the process id. A thread is a slot whose
   `PCB_SPACE` names another's address space.
+- **spawnas**: `SYS_SPAWNAS` (65), `spawnw` with the child's ids in a
+  run-as record, since `spawnw` has no register left for a group
+  (`rk_sys_spawnas` in `kernel/rust/trykern/src/mm.rs`).
 - **Superblocks**: blocks 0 and 1 (`FS_SUPERS`), written in turn by a
   commit's parity; each holds the root table, the counts and, on a disk
   the kernel boots from, the boot record (docs/filesystem.md).
@@ -3534,10 +3550,10 @@ shell step is back to its 50 million.
   adds them back there. They had created at the default mode and chmodded
   after the data, so a copy of a 0o600 key was readable, at umask 0
   writable, by anyone for the whole copy (tests/modegrab.rs races it).
-  `tar x` makes a directory member with its bits too, or another user could plant
-  a file in it and have a private member written into theirs
-  (tests/dirgrab.rs); parents the archive does not name stay at the
-  default mode, as in GNU tar.
+  `tar x` makes a directory member with its bits too, or another user
+  could plant a file in it and have a private member written into
+  theirs (tests/dirgrab.rs); parents the archive does not name stay at
+  the default mode, as in GNU tar.
 - **The mode is validated only when a name is made.** `open` of an
   existing file ignores a mode a caller had no reason to set, so one
   that leaves junk in the register still opens what exists; only a
@@ -3723,6 +3739,7 @@ choices, and what was turned down:
   write clears the bits); root keeps them, since `install` may rewrite
   a setuid program on purpose. Linux also keeps setgid on a file whose
   group has no execute bit, because that combination means mandatory
-  locking; trylobite has none, so it clears the bit regardless. Contents change in no other way: `rename`
-  and `unlink` move names, `spawnf` reads, and the host's disk tool is a
-  tool of the person who owns the disk image.
+  locking; trylobite has none, so it clears the bit regardless.
+  Contents change in no other way: `rename` and `unlink` move names,
+  `spawnf` reads, and the host's disk tool is a tool of the person who
+  owns the disk image.

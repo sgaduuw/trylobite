@@ -17,10 +17,12 @@
 //! is a tar file any tar reads, once its trytes are written out as bytes.
 //! Each member keeps its mode, owner, group and modification time;
 //! taking it out restores the mode and the time (not the owner, as a
-//! Unix tar run by an ordinary user does). A name longer than 100 is split into the
-//! header's prefix. Members whose names climb out with `..` are not
-//! taken out, and a leading `/` is dropped, as GNU tar does. Exit with 0,
-//! or with 2 if anything failed (said on standard error).
+//! Unix tar run by an ordinary user does), and a directory keeps a
+//! setgid bit it inherited from a setgid parent, as GNU tar's does. A
+//! name longer than 100 is split into the header's prefix. Members
+//! whose names climb out with `..` are not taken out, and a leading `/`
+//! is dropped, as GNU tar does. Exit with 0, or with 2 if anything
+//! failed (said on standard error).
 #![no_std]
 
 use trystd::fs::{self, File, OpenOptions};

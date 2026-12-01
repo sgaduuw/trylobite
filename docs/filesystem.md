@@ -387,8 +387,9 @@ anything but run a file that no class may run. A refusal is `E_ACCES`
 A descriptor is checked once, when `open` gives it: reading and writing
 through it, by its process or a child that inherited it, ask nothing
 more, as on Unix (a write still clears setuid and setgid, by the
-writer's identity at that call). The host tool checks nothing, and makes what it puts
-root's, a program file 0o755 (`MODE_PROGRAM`) and anything else 0o644.
+writer's identity at that call). The host tool checks nothing, and
+makes what it puts root's, a program file 0o755 (`MODE_PROGRAM`) and
+anything else 0o644.
 
 A file or directory a call makes has the mode the call gave less the
 caller's umask (`mode & ~umask`, as on Unix): a mask of 0o022 takes
@@ -398,8 +399,9 @@ nine permission bits. A program that makes a new copy of a file or
 directory (`cp`, `tar -x`) asks for the original's mode when it makes it,
 so the copy is never wider than the original while it is written.
 
-Who owns what is made, and its setgid bit, is one rule for `open` with
-`O_CREAT` and `mkdir` (`Server::make`) and for `chmod` (`Who::keeps_setgid`):
+Who owns what is made, and its setgid bit, is one rule for `open`
+with `O_CREAT` and `mkdir` (`Server::make`) and for `chmod`
+(`Who::keeps_setgid`):
 
 - The new name's owner is the caller; its group is the directory's when
   the directory is setgid, else the caller's group.
