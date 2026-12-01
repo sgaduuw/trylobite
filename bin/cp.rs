@@ -63,7 +63,7 @@ fn copy(from: &str, to: &str) -> bool {
     }
     // The umask took its share at creation, so give the copy the
     // original's permissions whole (a program stays one to run), less
-    // setuid and setgid, as Unix's cp gives it.
+    // setuid, setgid and sticky, as Unix's cp gives it.
     if new {
         if let Err(e) = fs::set_permissions(to, fs::Permissions::from_mode(mode)) {
             return failed(to, e.description());

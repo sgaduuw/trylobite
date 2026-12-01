@@ -415,9 +415,8 @@ impl Tar<'_> {
     /// the last part too, made with that mode's permission bits: made
     /// wider and chmodded after, another user could put a file in it, and
     /// keep a descriptor, before the members meant to be private arrive.
-    /// The owner's bits are always on, so a read-only member still takes
-    /// its files; `restore` gives the whole mode after. One there already
-    /// is fine.
+    /// `restore` gives the whole mode right after. One there already is
+    /// fine.
     fn make_dirs(&mut self, path: &[u8], whole: Option<u32>) {
         for (i, &c) in path.iter().enumerate() {
             if c == b'/' && i > 0 {
@@ -425,7 +424,7 @@ impl Tar<'_> {
             }
         }
         if let Some(mode) = whole {
-            let mode = (mode & sys::UMASK_MAX as u32) | 0o700;
+            let mode = mode & sys::UMASK_MAX as u32;
             if let Err(e) = fs::DirBuilder::new().mode(mode).create(path) {
                 if !fs::metadata(path).is_ok_and(|m| m.is_dir()) {
                     self.complain(path, &e);

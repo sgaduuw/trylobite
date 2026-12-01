@@ -3455,8 +3455,7 @@ shell step is back to its 50 million.
   adds them back there. They had created at the default mode and chmodded
   after the data, so a copy of a 0o600 key was readable, at umask 0
   writable, by anyone for the whole copy (tests/modegrab.rs races it).
-  `tar x` makes a directory member with its bits too (owner's always on,
-  so a read-only one still takes its files), or another user could plant
+  `tar x` makes a directory member with its bits too, or another user could plant
   a file in it and have a private member written into theirs
   (tests/dirgrab.rs); parents the archive does not name stay at the
   default mode, as in GNU tar.
