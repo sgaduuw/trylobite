@@ -3716,12 +3716,13 @@ choices, and what was turned down:
   descriptor a child inherits is written by the child, and a process
   that drops root after opening writes as the user it now is. That
   needs `serve` to refresh `Who` for `IO_WRITE` too; it did not at
-  first, and a write then saw whoever made the last file call. `write` clears the bits in the inode
-  it already rewrites for the size and times (no extra commit work), and
-  `open` with `O_TRUNC` on a non-empty file does the same (an empty one cannot run, and any later non-root write clears the bits); root keeps
-  them, since `install` may rewrite a setuid program on purpose. Linux
-  also keeps setgid on a file whose group has no execute bit, because
-  that combination means mandatory locking; trylobite has none, so it
-  clears the bit regardless. Contents change in no other way: `rename`
+  first, and a write then saw whoever made the last file call. `write`
+  clears the bits in the inode it already rewrites for the size and
+  times (no extra commit work), and `open` with `O_TRUNC` on a non-empty
+  file does the same (an empty one cannot run, and any later non-root
+  write clears the bits); root keeps them, since `install` may rewrite
+  a setuid program on purpose. Linux also keeps setgid on a file whose
+  group has no execute bit, because that combination means mandatory
+  locking; trylobite has none, so it clears the bit regardless. Contents change in no other way: `rename`
   and `unlink` move names, `spawnf` reads, and the host's disk tool is a
   tool of the person who owns the disk image.

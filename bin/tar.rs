@@ -473,7 +473,11 @@ impl Tar<'_> {
 /// as far as the filesystem allows.
 fn restore(h: &Header, path: &[u8]) {
     if let Some(mode) = read_octal(h, MODE) {
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode as u32));
+        // As GNU tar does: a directory keeps the setgid bit it inherited
+        // from a setgid parent, so what goes in it takes that group too.
+        let kept = fs::metadata(path)
+            .map_or(0, |m| if m.is_dir() { m.mode() & sys::MODE_SETGID as u32 } else { 0 });
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode as u32 | kept));
     }
     if let Some(secs) = read_octal(h, MTIME) {
         let t = SystemTime::from_unix_seconds(secs as i64);

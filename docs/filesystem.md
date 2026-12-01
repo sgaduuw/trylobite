@@ -386,7 +386,8 @@ anything but run a file that no class may run. A refusal is `E_ACCES`
 
 A descriptor is checked once, when `open` gives it: reading and writing
 through it, by its process or a child that inherited it, ask nothing
-more, as on Unix. The host tool checks nothing, and makes what it puts
+more, as on Unix (a write still clears setuid and setgid, by the
+writer's identity at that call). The host tool checks nothing, and makes what it puts
 root's, a program file 0o755 (`MODE_PROGRAM`) and anything else 0o644.
 
 A file or directory a call makes has the mode the call gave less the

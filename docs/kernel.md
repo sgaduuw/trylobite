@@ -1512,8 +1512,9 @@ and the small calls `putc`, `puts`, `getpid`, `hart`, `yield` and
 process runs next, and the sleepers the clock wakes) and `ipc` (`send`,
 `recv`, `call`, `receive`, `reply`, `copyin`, `copyout`, `notify`, and
 what servers hear when a process ends) and `mm` (the page allocator,
-`spawn`, `spawnw`, `window`, `brk`, `phys`, and giving a process's
-pages back), `devices` (`drive`, `arm` and device interrupts), `random` (the entropy pool, above), `harts`
+`spawn`, `spawnw`, `spawnas`, `window`, `brk`, `phys`, and giving a process's
+pages back), `devices` (`drive`, `arm` and device interrupts),
+`random` (the entropy pool, above), `harts`
 (starting harts, hot-plug, waking an idle one) and `boot` (the boot
 report), with `console` (the kernel's messages, through
 kernel/console.s), `mem` (where a process's address is in the kernel), `proc` (a process's record), `kdata` (the kernel's globals),
