@@ -32,11 +32,18 @@ uv run ruff check tests tools
 uv run ruff format --check tests tools
 detrytus run demo.s --ram-pages 81
 make BLOCKS=243  # disk.img: the kernel in its boot blocks, bin/ in /bin, sbin/ in /sbin (Makefile)
-printf 'hello\nls bin\necho a b | upper\nexit\n' | detrytus run --input - --disk disk.img
+printf 'hello\nls bin\necho a b | upper\nexit\n' | detrytus run --max-steps 18000000 --input - --disk disk.img
 make run         # the shell on detrytus' default 59,049 pages with that disk and the network
 make benchmark   # time the emulator: 3 Rust programs sorting 10,000 lines
 make clean-rust  # remove this checkout's Rust build directories (1.9 GB, in $TMPDIR)
 ```
+
+The scripted run names a budget because it is past detrytus' default 10
+million for a scripted run: 15,160,271 steps (detrytus `--stats`, one
+hart, a `make BLOCKS=243` disk, 2026-12-02), 10,602,043 on the same disk
+with `/sbin/svcd` left out of `/etc/init`. The difference is svcd's boot
+and the services it starts (CONTEXT.md, svcd); 18 million leaves a fifth
+to spare.
 
 `demo.s` is the multi-hart demo (init starts ping and pong); `shell.s`
 is the shell build (init starts the servers, then the shell), which CI also runs with a disk made by `tools/fs.py`.

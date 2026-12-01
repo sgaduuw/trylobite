@@ -416,6 +416,18 @@ def test_the_repository_daemons_start_sshd_and_not_telnetd():
     assert "httpd" not in result.console
 
 
+# Steps the session below takes on its disk (the repository's /etc/init
+# and /etc/svc.d, bin_disk's 150 blocks), by detrytus --stats, 2026-12-02
+# after #148: 10,926,571 on one hart, 7,443,737 on three, the same to a
+# few dozen steps run to run. svcd's boot is most of what is over the old
+# 10 million: it lists /etc/svc.d and stats and reads each file, and a
+# first read measured about 274,000 steps, its access-time commit most of
+# that, a stat about 90,000 (CONTEXT.md, svcd).
+# About a fifth more for margin, and still far under the 60 million a host
+# key made at boot would add, which is what the test is for.
+SESSION_STEPS = 13_000_000
+
+
 def test_sshd_makes_its_host_key_for_its_first_client_not_at_boot():
     # Making one takes some 60 million steps: at boot, a scripted session
     # on a new disk ran out of detrytus run's default 10 million.
@@ -424,7 +436,7 @@ def test_sshd_makes_its_host_key_for_its_first_client_not_at_boot():
     )
     shell = assemble_file(ROOT / "shell.s")
     typed = "ls\nhello | upper | wc\necho done\nexit\n"
-    result = run_image(shell, input=typed, disk=disk)
+    result = run_image(shell, input=typed, disk=disk, max_steps=SESSION_STEPS)
     assert result.exit_code == 0, result.console
     assert "1 5 38\n" in result.console
     assert "made host key" not in result.console

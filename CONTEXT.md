@@ -3977,8 +3977,9 @@ it does).
   into an array and wrote them back measured 69,384 trytes, and this one
   68,775 (2026-12-01, `fs_end - V_USER` in a `shell.s` listing). Format
   4 (#145) took the server to five pages (`FS_PAGES`, 88,573 trytes);
-  with this design on that tree it measures 75,087 (2026-12-01, the
-  same way). The array version was not measured there.
+  with this design, after the full-disk reserve (#148), it measures
+  77,343 (2026-12-02, the same way). The array version was not measured
+  there.
 - **A setuid or setgid file has the last word** on the effective and
   saved ids, as a Unix exec after `setresuid` would; the real ids are
   what was named.
@@ -4052,6 +4053,48 @@ program's job, easier in Rust, and later answers `svctl`.
   group's number. A process that makes a group of its own, as an
   interactive shell does, escapes that; ending a remote session's group
   belongs with the remote logins.
+- **svcd's boot, measured** (2026-12-02, again after #148). On format 4
+  a scripted session that ended under detrytus' default 10 million steps
+  no longer did. Method: exact instruction counts from detrytus
+  `--stats`, one hart, the init test's disk (the repository's
+  `/etc/init` and `/etc/svc.d`), the shell asleep until svcd was done
+  (idle costs nothing: 6 s of sleep against 1 s, 5,889 steps), and a
+  scratch copy of svcd that exits after a chosen stage, each figure the
+  difference from the stage before:
+
+  | | steps |
+  |---|---|
+  | init spawning svcd (any program: 432,444, `/bin/echo`) | 507,043 |
+  | listing `/etc/svc.d` (4 names) | 266,828 |
+  | a stat of each file | 359,410 |
+  | reading each file, the first time | 1,095,706 |
+  | (reading each again: 401,520) | |
+  | `/etc/passwd` and `/etc/group`, read once | 623,052 |
+  | parsing, `String` and `Vec` | about 102,000 |
+  | all of loading | 2,446,933 |
+  | starting dhcp and sshd through `FS_SPAWNAS` | 1,569,438 |
+
+  The start costs what init's own start of the same two does (1,592,215),
+  so the cost is in svcd's file operations: a first read about 274,000
+  steps, a later read of the same file about 100,000, a stat about
+  90,000. The difference is the relatime access-time commit of a first
+  read, which the filesystem work measured at about 204,000 steps.
+  Since #148 (P1) no access time is written when the clock is not past
+  the file's modification and change times, but under the test harness
+  the clock is past them (the disk is written before the machine boots),
+  so every first read still commits and svcd's boot cost the same after
+  #148 as before. Before svcd read `/etc/passwd` and `/etc/group` once
+  per load they were read for each service, 8 reads, 1,246,000 steps;
+  a full boot is now 8,605,347 steps. The rest is the price of a
+  directory of service files, accepted: the tests and AGENTS.md's
+  example that boot it name a measured budget (tests/test_init.py,
+  `SESSION_STEPS`). CI's loopback ping step waits for svcd before
+  pinging: read once, svcd started dhcp and sshd inside the ping's
+  window on one hart and both pings went unanswered (four runs of four,
+  against none with the svcd before; the host clock times a ping, so
+  this is load-dependent too). The first ping is lost whenever dhcp and
+  sshd run, as on main, so the step checks the second. Making svcd's
+  start cheaper would mean fewer files, which is the spec's design.
 - **svcd's size.** Its program file is 35,361 trytes (2026-12-02, the length
   of `tools/fs.py`'s `built` for it, reading /etc/passwd and /etc/group
   once; 34,845 before that, 35,242 while it switched its own ids): reading `/etc/passwd`,
