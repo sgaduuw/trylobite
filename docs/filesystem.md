@@ -22,38 +22,92 @@ A block is one page, 19,683 trytes or 6,561 words. Memory is centred
 (detrytus isa.md 5.2), so offsets are given from a block's centre, as
 a program's block window sees them: trytes run
 from −9,841 to 9,841 and words sit at −9,840, −9,837, ..., 9,840. A
-word's low tryte comes first. The superblock's words after the boot
+word's low tryte comes first. The superblocks' words after the boot
 record, and a node's, are numbered from the block's first word instead:
 word `k` is at `BLOCK_W0 + 3k`.
 
-Block 0 is the superblock. Every other block is free, a node of the
-tree, a file's data, or one of the kernel's (the boot record's). Which
-blocks are free is not on the disk: mounting walks the tree and marks
-every block it reaches, so there is no map to keep in step with it, and
-no way for the two to disagree. A filesystem has 2 to `FS_MAX_BLOCKS`
-(19,683) blocks; the disk may have more.
+Blocks 0 and 1 are the superblocks. Every other block is free, a node
+of the tree, a file's data, or one of the kernel's (the boot record's).
+Which blocks are free is not on the disk: mounting walks the tree and
+marks every block it reaches, so there is no map to keep in step with
+it, and no way for the two to disagree. A filesystem has 3 to
+`FS_MAX_BLOCKS` (19,683) blocks, the two superblocks and a root leaf at
+least; the disk may have more.
 
-## The superblock
+## The superblocks
+
+There are `FS_SUPERS` (2) superblocks, blocks 0 and 1, written in turn:
+commit `n` writes block `n & 1`, so the superblock of the commit before
+stays whole on the disk while the next one is written, and a disk whose
+newest superblock or tree is damaged still holds the commit before.
 
 | Word | Name | Contents |
 |------|------|----------|
 | 0 | `FS_HEAD_MAGIC` | `FS_MAGIC`: a blank disk, all zeros, is not a filesystem |
-| 1 | `FS_HEAD_VERSION` | `FS_VERSION`, 3 (1 was a flat directory and a FAT, 2 an inode table) |
+| 1 | `FS_HEAD_VERSION` | `FS_VERSION`, 4 (1 was a flat directory and a FAT, 2 an inode table, 3 a B-tree with one superblock) |
 | 2 | `FS_HEAD_BLOCKS` | how many blocks the filesystem has |
 | 3 | `FS_HEAD_BOOT` | `BOOT_MAGIC` (20,261,128) on a disk the kernel boots from, else 0 |
 | 4 | `BOOT_FIRST` | the kernel's first block |
 | 5 | `BOOT_COUNT` | how many blocks it has |
 | 6 | `BOOT_PAGE` | the RAM page its first block loads into: 1 |
 | 7 | `BOOT_ENTRY` | where it starts: `FW_BOOT`, the firmware |
-| 9 | `SB_ROOT` | the tree's root node |
-| 10 | `SB_SEQ` | how many commits there have been: the one that wrote this |
-| 11 | `SB_NEXT_INO` | the next inode number to hand out; numbers are not used again |
-| 12 | `SB_INODES` | inodes in use |
-| 13 | `SB_SUM` | the sum of words 0 to 12 |
+| 9 | `SB_SEQ` | the commit that wrote this superblock, counting up: its parity is the block it is in |
+| 10 | `SB_NEXT_INO` | the next inode number to hand out; numbers are not used again |
+| 11 | `SB_INODES` | inodes in use |
+| 12 | `SB_SUM` | the sum of words 0 to `SB_WORDS` − 1 (2,361), this word counted as 0 |
+| 13 (`SB_TABLE`) | | the root table, below: `ROOT_MAX` (81) entries of `RT_WORDS` (29) words |
 
 A sum runs over words from 0, `s = 2s + w` for each, kept within a
-word (`FS_SUM_RADIX`). A superblock or node whose sum is wrong is
-damaged, and the filesystem does not mount (`E_IO`).
+word (`FS_SUM_RADIX`). A node whose sum is wrong is damaged, and so is
+a superblock.
+
+The **root table** has an entry for each tree the filesystem holds.
+Entries never move, so an index names one for good, and one not in use
+is all zeros (`RT_NONE`). This version uses entry 0 alone, the live
+filesystem; the room for more is the table's purpose (snapshots and
+transactions, which later versions add as new kinds):
+
+| Word | Name | Contents |
+|------|------|----------|
+| 0 | `RT_KIND` | `RT_NONE` (0), not in use, or `RT_LIVE` (1), the live filesystem |
+| 1 | `RT_ROOT` | the tree's root node: entry 0's is word 14, `SB_ROOT` |
+| 2 | `RT_SUM` | that node's sum (`N_SUM`), so a read of the root can tell it is the node written |
+| 3 | `RT_ORIGIN` | the index of the entry it was made from: entry 0's own, 0 |
+| 4 | `RT_BASE` | the commit it was made at: 0 for entry 0 |
+| 5 | `RT_ATTACH` | the inode it is attached to: `ROOT_INO` for entry 0 |
+| 6 | `RT_TIME` | when it was made, two words, seconds since 1970 and nanoseconds |
+| 8 | `RT_OWNER` | who made it |
+| 9 | `RT_NAME` | its name, `NAME_WORDS` words packed as a directory entry's name: none for entry 0 |
+
+Mounting reads both superblocks. One is **sound** when its magic and
+version are this format's, its sum is right, its `SB_SEQ`'s parity is
+the block it is in (so two sound superblocks never share a commit, and
+a copy in the wrong block is damaged), its filesystem has 3 to
+`FS_MAX_BLOCKS` blocks, entry 0 is `RT_LIVE` with a root past the
+superblocks and within the filesystem, and its boot record names blocks
+of the disk past the superblocks. The mount takes the sound superblock
+of the higher commit and walks its tree (The tree, below); if the tree
+is damaged, it falls back to the other sound one and its tree. It
+fails:
+
+- with `E_NOFS` when neither superblock is of this format, having no
+  `FS_MAGIC` or another `FS_VERSION`: a disk of format 3 is no
+  filesystem, and nothing is written to it;
+- with `E_NOFS` too, without falling back, when a superblock with a
+  right sum holds an entry past entry 0 of a kind other than `RT_NONE`:
+  a newer version wrote it, and reading half of its disk, or falling
+  back to the older superblock and committing over the newer, could
+  destroy what that version meant;
+- with `E_IO` when a superblock is of this format but none is sound, or
+  every sound one's tree is damaged.
+
+Mounting writes nothing. The next commit writes the superblock the
+mount did not take, so a damaged one is written whole again at the
+first commit after the mount, and the disk has two again. A superblock
+write cut off by a power failure, at any length, leaves the block
+holding the commit before last, still sound, or the new commit whole,
+or damaged, so the mount finds exactly the state before the commit or
+the one after, never a mixture.
 
 Words 3 to 8 are detrytus' **boot record** (detrytus
 docs/platform.md, Booting from a disk): with no program, `detrytus run
@@ -61,9 +115,13 @@ docs/platform.md, Booting from a disk): with no program, `detrytus run
 RAM pages from `BOOT_PAGE` and jumps to `BOOT_ENTRY`. `tools/fs.py new
 --boot shell.s` and `tools/fs.py boot` put a build's pages 1 and up
 (the kernel, the firmware and the built-in programs) in the first run
-of free blocks long enough, and fill the record in; the file server
-leaves both alone, and never allocates the kernel's blocks. Word 8
-stays 0.
+of free blocks long enough, never a superblock, and fill the record in.
+The boot ROM reads block 0's record alone, but both superblocks carry
+it: the filesystem keeps the record it mounted with and writes it into
+every superblock it writes, and never allocates the kernel's blocks. So
+a damaged block 0 mounts from block 1 with the kernel's blocks still in
+use, and the next commit, which writes block 0, gives the boot ROM its
+record back; until then the disk may not boot. Word 8 stays 0.
 
 ## The tree
 
@@ -77,14 +135,21 @@ order.
 | 2 | `N_COUNT` | how many items it holds |
 | 3 | `N_USED` | the words its items take |
 | 4 | `N_SEQ` | the commit that wrote it |
-| 5 | `N_SUM` | the sum of the header and items, this word counted as 0 |
+| 5 | `N_SUM` | the sum of the header and items, this word counted as 0; its parent records it too |
 | 9 (`N_ITEMS`) | | the first item |
 
 An item is its key's length and its value's, in words (`IT_KLEN`,
 `IT_VLEN`), then its key, then its value. A leaf's items are the
-filesystem's records. An inner node's values are each one block, the
-child holding keys from that item's key up to the next item's; the
-first covers every key below the second. A leaf that would overflow
+filesystem's records. An inner node's values are each a child of
+`CHILD_WORDS` (2) words, its block (`CH_BLOCK`) and its sum
+(`CH_SUM`), the child holding keys from that item's key up to the next
+item's; the first covers every key below the second. A read that
+reaches a node compares its sum with the one its parent records (for
+the root, `RT_SUM`), so a write the disk lost, or put in another block,
+is found as damage (`E_IO`) rather than read as the node it replaced. A
+new node's sum is known only once its contents are final, so the commit
+seals the new nodes children first, each parent recording its
+children's sums and the superblock the root's (Transactions). A leaf that would overflow
 splits in two by words, and the split goes up the way to it; a root that
 splits gets a new root above it. A node left empty is taken out of its
 parent, and a root with one child gives way to it. There are no links
@@ -160,11 +225,30 @@ Every call that changes the filesystem is one transaction:
    *fresh*: nothing on the disk points to them.
 2. Blocks the call stops using (old nodes, a removed file's data) are
    *freed*, but stay in use until the commit, since the tree on the
-   disk still points to them.
-3. To commit, the server writes every block it changed, then the
-   superblock naming the new root. Only then are the freed blocks free.
+   disk still points to them, and held one commit longer (below).
+3. To commit, the server seals every new node, children before parents,
+   so that each parent records its children's sums and the root table
+   the root's; writes every block it changed and flushes them; then
+   writes the superblock naming the new root, in the block the last
+   commit did not write, and flushes again, so the superblock reaches
+   the disk only once the tree it names is all there. Then the blocks
+   the commit before freed are free, and those this one freed are
+   *held* in their place.
 4. A call that fails part way aborts: it forgets its changed blocks and
    gives back its fresh ones, and the disk still holds the last commit.
+
+Freed blocks stay in use for one more commit, held, because the older
+superblock still names the tree they are in, and a mount that falls
+back to it needs that tree whole. The hold is not on the disk either:
+mounting rebuilds it by walking the other sound superblock's tree past
+every block the mounted tree uses (copied on write, such a block is the
+same node with the same nodes under it), holding the rest, and holding
+the blocks the older superblock's boot record alone names, since when
+that superblock is block 0 the boot ROM still loads them. If that walk
+finds the older tree damaged, the mount still succeeds, the older
+superblock is marked as having a damaged tree, and what was held stays
+held: holding too much is harmless. `statfs` counts held blocks as in
+use, since none can be had before the next commit.
 
 So the machine may power off at any time and the disk holds a whole
 filesystem: the old one until the superblock is written, the new one
@@ -268,7 +352,7 @@ file's last block) and `E_BUSY`.
 | `FS_RMDIR` (10) | `rmdir(path)` | removes an empty directory (`E_NOTEMPTY` otherwise); the root is `E_BUSY`, a name `.` or `..` `E_INVAL` |
 | `FS_CHDIR` (11) | `chdir(path)` | makes the directory the caller's current one; a file is `E_NOTDIR` |
 | `FS_GETCWD` (12) | `getcwd(buffer, n)` | the current directory's path from the root, ended with 0, to the buffer: its length. `E_NOROOM` (Unix's `ERANGE`) when it and its 0 need more than `n` trytes, `E_NAMETOOLONG` when it is longer than `PATH_MAX` |
-| `FS_STATFS` (13) | `statfs(buffer)` | how full the disk is, four words at the word-aligned buffer: `SF_BLOCKS` (in the filesystem) and `SF_BFREE` (free), `SF_INODES` and `SF_IFREE`. Inodes take no fixed room, so `SF_IFREE` is as many as the free blocks would hold as leaves of inodes (`INODES_PER_BLOCK`, 344, each), and `SF_INODES` those and the ones in use. `bin/df` says them |
+| `FS_STATFS` (13) | `statfs(buffer)` | how full the disk is, four words at the word-aligned buffer: `SF_BLOCKS` (in the filesystem) and `SF_BFREE` (free, held blocks not among them: Transactions), `SF_INODES` and `SF_IFREE`. Inodes take no fixed room, so `SF_IFREE` is as many as the free blocks would hold as leaves of inodes (`INODES_PER_BLOCK`, 344, each), and `SF_INODES` those and the ones in use. `bin/df` says them |
 | `FS_RENAME` (14) | `rename(from, to)` | gives what `from` names the name `to`, in the same directory or another; a directory moved to another parent gets that as its `..`. A file already named `to` is replaced, and freed if that was its last name; the same file under both names is left alone. Below, what it refuses |
 | `FS_UTIMES` (15) | `utimes(path, times)` | sets its access and modification times from four words at the word-aligned `times`: seconds and nanoseconds for each. Nanoseconds of `UTIME_NOW` (−1) set that time to now, `UTIME_OMIT` (−2) leave it, and any other outside 0 to 999,999,999 is `E_INVAL`. The change time becomes now |
 | `FS_CHMOD` (16) | `chmod(path, mode)` | sets its permissions; a mode outside 0 to 0o7777 is `E_INVAL` |
@@ -369,13 +453,17 @@ directory is the root.
 The server (`user/rust/fsd`, with its system-call stubs and start in
 `user/fsd.s`) is Rust built with `tools/server.py` into
 `user/fsd-rust.s`, which `user/fsd.s` includes; `make kernel` builds it
-with the kernel's Rust. Its image takes `FS_PAGES` (4) pages, the only
+with the kernel's Rust. Its image takes `FS_PAGES` (5) pages, the only
 built-in program of more than one (its `IMAGE_PAGES` word, kernel.md,
-Memory). `tools/server.py` also checks that its deepest chain of
+Memory): 73,296 trytes measured on 2026-12-01, of 88,573 that five
+pages hold, `user/fsd.s` working the count out from the image's end.
+`tools/server.py` also checks that its deepest chain of
 calls fits its stack, about 9,800 trytes below `V_USER`, and fails the
-build if it does not. Its state, about 14,000 trytes, most of it the
-sets of which blocks are in use, is in its heap (`brk`), not its image,
-where those zeros would take a page. Searching a leaf and summing a
+build if it does not. Its state, 65,784 trytes measured on 2026-12-01,
+most of it the records of its `NFILE` open files, then four sets of
+blocks (in use, fresh, freed and held) and each process's current
+directory and umask, is in its heap (`brk`), not its image, where those
+zeros would take pages. Searching a leaf and summing a
 node are loops in `user/fsd.s` (a register wraps as the sum does), and
 a name's code points are its words' trytes, rather than Rust's 64-bit
 arithmetic, which takes dozens of steps for each number; the crate's
@@ -396,7 +484,9 @@ its name, `disk`, when it starts, waiting for it; with none, or one of
 another protocol, every call finds no filesystem.
 
 The server mounts the filesystem at its first call, and again after the
-disk refused a block, walking the whole tree; so a disk it cannot read
+disk refused a block, walking the whole tree of the superblock it takes
+and the nodes of the other's that differ (The superblocks,
+Transactions); so a disk it cannot read
 is `E_NOFS` and a damaged one `E_IO`, for every call until one mounts.
 It takes for granted that nothing else writes the disk while it runs: a
 block another process writes through the disk server is not seen in its
@@ -543,18 +633,38 @@ which it builds with `cargo` the first time (or runs the one `$TRYFS`
 names). That program takes the commands above and more (`mv`, `rmdir`,
 `chmod`, `chown`, `utimes`, `stat`, `info`, `get`) on an image, and
 answers in lines of JSON, which is how the tests read a disk:
-`tools.fs.Filesystem` wraps it.
+`tools.fs.Filesystem` wraps it. `info` gives the filesystem's numbers
+(`blocks`, `disk_blocks`, `inodes`, `next_ino`, `root`, `seq`, `boot`),
+`supers`, each superblock's state as mounting found it (`good`,
+`damaged`, `missing` or `tree damaged`) and its commit, `super`, the one
+the filesystem's state is from, `free`, the blocks the mounted tree and
+boot record leave, held ones included since the next commit frees them,
+and `held`, those the older superblock alone still needs.
+
+A command that changes the image ends with two commits, the second of
+nothing (`Fs::commit_both`), so both superblocks name its tree: an image
+made on the host falls back to the same state from either, holds no
+blocks, and has the boot record in block 0 whichever block the first
+commit wrote. A new image has commit 2 in block 0 and commit 1 in block
+1.
 
 Images are detrytus disk files, two bytes per tryte, as long as the
 filesystem. The tool checks an image when it opens one, as `check`
-does: mounting walks the tree and checks each node's sum, level and
-that no block is used twice, and then every key must be in order, every
-entry must name an inode that is there, every inode must be reached
-from the root with as many links as names, extents must stay within
-their file's size, and the superblock's counts must be right
-(`lib/rust/tryfs/src/check.rs`). Inside the machine, `sbin/fsck` runs
-the same checker on the mounted disk (docs/kernel.md, Files). The tool
-refuses a name, text or path that does not fit.
+does: mounting walks the tree and checks each node's sum, the sum its
+parent records, its level and that no block is used twice, and then
+every key must be in order, every entry must name an inode that is
+there, every inode must be reached from the root with as many links as
+names, extents must stay within their file's size, and the superblock's
+counts must be right (`lib/rust/tryfs/src/check.rs`). `check` says
+first what mounting found wrong with either superblock: `superblock 1:
+damaged (its sum or its fields are wrong)`, `none of this version` or
+`commit N's tree is damaged`, and, when block 0 is damaged or missing
+on a disk with a boot record, `the disk may not boot until the next
+commit rewrites block 0`. A disk that does not mount because no
+superblock is sound says `both superblocks are unusable (their sums or
+their fields are wrong)`. Inside the machine, `sbin/fsck` runs the same
+checker on the mounted disk (docs/kernel.md, Files). The tool refuses a
+name, text or path that does not fit.
 Given an image assembled by `detrytus asm`, or a `.s` file, which it
 assembles with `detrytus` first, `put` and `new` store it as a program
 file, named after the file without `.dti` or `.s`, in `/bin` unless a
@@ -570,11 +680,11 @@ directory with anything in it.
   superblock's counts, entries naming nothing, and unreachable inodes
   into a `lost+found`. It has to go through the file server, which
   keeps the disk and its own idea of what is on it.
-- Checksums on file data, and more than one superblock, as bcachefs
-  keeps, so that a damaged block is found and the last commit survives
-  one.
+- Checksums on file data, as bcachefs keeps, so that a damaged data
+  block is found as the tree's nodes are.
 - Snapshots: since nothing reachable from a superblock is written
-  over, keeping an old root is most of one.
+  over, keeping an old root is most of one, and the root table has
+  room for its entry.
 - Inline data: a small file's trytes as an item in the tree instead of
   a block of its own.
 

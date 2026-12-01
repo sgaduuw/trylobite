@@ -1124,9 +1124,11 @@ there are no users yet, so everyone is the administrator.
 
 **fsck.** `sbin/fsck [-v]` checks the filesystem the file server has
 mounted, with `lib/rust/tryfs`'s checker, the code behind the host's
-`tools/fs.py check IMAGE` (docs/filesystem.md, Checking): sums and
-levels, no block used twice, keys in order, entries, links and sizes,
-extents, every inode reachable, the superblock's counts. It reads the
+`tools/fs.py check IMAGE` (docs/filesystem.md, The host tool): what
+mounting found wrong with either superblock, each node's sum and the
+one its parent records, levels, no block used twice, keys in order,
+entries, links and sizes, extents, every inode reachable, the
+superblock's counts. It reads the
 disk itself, from the disk server into its own block windows, and
 writes nothing. That is safe while the file server works on, because
 the tree a superblock names is never written over until a newer

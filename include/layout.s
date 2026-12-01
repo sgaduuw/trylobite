@@ -1340,7 +1340,7 @@
 # or a file's data. Where a program's block window addresses a block,
 # offsets are in trytes from its centre: memory is centred (detrytus isa.md 5.2),
 # so a block's words sit at -9840, -9837, ..., 9840, and its trytes run
-# from -9841 to 9841. The superblock's and nodes' fields after the boot
+# from -9841 to 9841. The superblocks' and nodes' fields after the boot
 # record are numbered in words instead, from the block's first (word 0
 # at BLOCK_W0, word k at BLOCK_W0 + 3 * k), as lib/rust/tryfs reads them.
 
@@ -1380,7 +1380,8 @@
 # key order, each its key's length and its value's in words, its key,
 # its value. A leaf's items are the filesystem's records; an inner
 # node's say which node holds keys from theirs on: each value is a
-# block, and the first item's covers every key below the second's.
+# child, its block and its sum (CH_BLOCK, CH_SUM), and the first item's
+# covers every key below the second's.
         .equ  NODE_MAGIC, 20261130        # node word 0
         .equ  N_LEVEL,  1                 # 0 for a leaf, its children's + 1 above
         .equ  N_COUNT,  2                 # items in it
@@ -1398,7 +1399,7 @@
                                           # block,
         .equ  CH_SUM, 1                   # and its sum (N_SUM), so a read of the
                                           # child can tell it is the one written
-        .equ  CHILD_WORDS, 2
+        .equ  CHILD_WORDS, 2              # words of an inner node's item value
 # Keys compare word by word, a shorter key first when one is the start
 # of the other: every key starts with an inode number and a kind, so
 # each inode's records sit together, its own record first.
@@ -1443,7 +1444,7 @@
         .equ  RT_OWNER, 8                 # who made it,
         .equ  RT_NAME, 9                  # and its name, NAME_WORDS words packed
                                           # as a directory entry's name is
-        .equ  RT_WORDS, RT_NAME + NAME_WORDS
+        .equ  RT_WORDS, RT_NAME + NAME_WORDS   # words an entry takes
         .equ  ROOT_MAX, 81                # entries a root table holds
         .equ  RT_NONE, 0                  # an entry that is not in use
         .equ  RT_LIVE, 1                  # one that is

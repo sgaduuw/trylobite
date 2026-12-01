@@ -12,11 +12,12 @@
 //! A word is an `i64` here, as in the kernel: every number on the disk is
 //! a word, and include/layout.s names them all ([`layout`]).
 //!
-//! Changes are transactions. Nothing reachable from the superblock's root
-//! is ever written over: a node about to change is first copied to a
+//! Changes are transactions. Nothing reachable from either superblock's
+//! root is ever written over: a node about to change is first copied to a
 //! free block ([`Fs::cow`]), and so up to the root, and the blocks the
-//! old version used become free only once the superblock naming the new
-//! root is on the disk ([`Fs::commit`]). A call that fails part way
+//! old version used become free only at the commit after the one whose
+//! superblock names the new root, since until then the older superblock
+//! still names their tree ([`Fs::commit`]). A call that fails part way
 //! leaves the disk as it was ([`Fs::abort`]). Only file data is written
 //! in place.
 
