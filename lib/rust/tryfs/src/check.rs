@@ -1,12 +1,15 @@
-//! The checker (fsck): everything a filesystem must be, checked from a
-//! mounted one. Mounting has already checked each node's sum and level,
-//! that each is the node its parent records, and that no block is used
-//! twice; this checks the children's sums again, since the disk may have
-//! lost a write since, and the keys' order and the records' meaning:
+//! The checker (fsck): what a filesystem's tree and records must be,
+//! checked from a mounted one. Mounting has already checked each node's
+//! sum and level, that each is the node its parent records, and that no
+//! block is used twice; this checks the children's sums again, and the
+//! root's against the root table, since the disk may have lost a write
+//! since, and after a mount that failed it is the only walk that says
+//! which node is wrong. Then the keys' order and the records' meaning:
 //! entries name inodes that are there, links and sizes add up, extents
-//! stay within their files, every inode is reachable from the root, and
-//! the superblock's counts are right. It says first what mounting found
-//! wrong with either superblock.
+//! stay within their files and the disk and do not overlap, every inode
+//! is reachable from the root, and the superblock's inode count and next
+//! inode number agree with the tree. It says first what mounting found
+//! wrong with either superblock. File data is not read.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -28,10 +31,18 @@ pub struct Record {
 
 /// Every leaf item in key order, checking the tree's shape on the way:
 /// keys rise within each node and stay within what their parent says,
-/// and each child is of the sum its parent records.
+/// each child is of the sum its parent records, and the root of the sum
+/// the root table records. A root the table does not name yet (a call's
+/// own, before its commit) has no recorded sum to compare.
 pub fn records<S: Store>(fs: &mut Fs<S>) -> Result<Vec<Record>, String> {
     let mut out = Vec::new();
     let root = fs.root;
+    if root == fs.live.root {
+        let s = fs.node(root).map_err(|e| format!("node {root}: unreadable ({e})"))?;
+        if fs.store.word(s, N_SUM as usize) != fs.live.sum {
+            return Err(format!("the root, node {root}: its sum is not the one the root table records"));
+        }
+    }
     collect(fs, root, None, None, &mut out)?;
     Ok(out)
 }

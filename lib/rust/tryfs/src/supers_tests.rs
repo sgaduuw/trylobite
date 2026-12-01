@@ -1085,3 +1085,96 @@ fn super_used_follows_each_commit() {
     assert_eq!((fs.seq, fs.super_used), (4, 0));
     assert_eq!(remount(&fs).super_used, fs.super_used);
 }
+
+#[test]
+fn a_mount_that_fails_on_the_roots_sum_says_so() {
+    let mut fs = new(10);
+    fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap(); // commit 3, in block 1
+    let root = fs.root;
+    let mut st = MemStore::from_image(&fs.store.image());
+    let s = st.load(root).unwrap();
+    node::seal(&mut st, s, 99);
+    let mut image = st.image();
+    flip(&mut image, 0, SB_INODES as usize);
+    let mut back = Fs::new(MemStore::from_image(&image));
+    assert_eq!(back.mount(), Err(E_IO));
+    assert_eq!(back.supers, [Super::Damaged, Super::TreeDamaged(3)]);
+    let why = crate::check::why_not_mounted(&mut back);
+    assert!(why.contains("root"), "the message names neither the root nor its sum: {why}");
+}
+
+/// Two committed trees whose roots are inner nodes and share a leaf:
+/// the image, the older root, the newest, and the shared leaf. A file
+/// made last changes only the first leaf (the root directory's inode)
+/// and the last, so with enough leaves some between are both trees'.
+fn two_trees() -> (MemStore, i64, i64, i64) {
+    let mut fs = new(200);
+    for i in 0..1200 {
+        fs.create(ROOT_INO, &cps(&std::format!("file-{i:04}")), T_FILE, MODE_FILE).unwrap();
+    }
+    fs.commit().unwrap();
+    let old = fs.root;
+    fs.create(ROOT_INO, &cps("zzz"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap();
+    let newest = fs.root;
+    assert_ne!(old, newest);
+    let mut st = MemStore::from_image(&fs.store.image());
+    let children = |st: &mut MemStore, root: i64| {
+        let s = st.load(root).unwrap();
+        assert!(node::level(st, s) > 0);
+        let mut pos = node::ITEMS;
+        let mut out = Vec::new();
+        for _ in 0..node::count(st, s) {
+            out.push(node::value(st, s, pos, CH_BLOCK as usize));
+            pos += node::size(st, s, pos);
+        }
+        out
+    };
+    let older = children(&mut st, old);
+    let leaf = children(&mut st, newest).into_iter().find(|c| older.contains(c)).expect("a leaf both trees share");
+    (st, old, newest, leaf)
+}
+
+/// `st` with node `b` sealed again for another commit: a sound node, but
+/// not the one its parent or the root table records.
+fn resealed(mut st: MemStore, b: i64) -> MemStore {
+    let s = st.load(b).unwrap();
+    node::seal(&mut st, s, 99);
+    MemStore::from_image(&st.image())
+}
+
+/// Mount `st`'s image, which must fail with both trees tried and found
+/// damaged, and say why as the checker does.
+fn both_trees_fail(st: &MemStore, newest: i64) -> String {
+    let mut back = Fs::new(MemStore::from_image(&st.image()));
+    assert_eq!(back.mount(), Err(E_IO));
+    assert!(
+        back.supers.iter().all(|s| matches!(s, Super::TreeDamaged(_))),
+        "both trees tried and damaged: {:?}",
+        back.supers
+    );
+    assert_eq!(back.root, newest, "the newest superblock's root, for the checker");
+    crate::check::why_not_mounted(&mut back)
+}
+
+/// Both trees damaged at a leaf they share: the mount tries the newest,
+/// then the older, and fails. The checker compares the newest root with
+/// the newest superblock's RT_SUM, which it matches, and finds the leaf;
+/// compared with the older superblock's, the last one the mount took, it
+/// would blame the root.
+#[test]
+fn a_mount_that_fails_on_both_trees_blames_the_shared_leaf_not_the_root() {
+    let (st, _, newest, leaf) = two_trees();
+    let why = both_trees_fail(&resealed(st, leaf), newest);
+    assert!(why.contains(&std::format!("child {leaf}'s sum")), "{why}");
+}
+
+/// The newest root a lost write and the older tree damaged too: the
+/// checker names the root, after a mount that took both superblocks.
+#[test]
+fn a_mount_that_fails_on_both_trees_and_the_roots_sum_says_so() {
+    let (st, _, newest, leaf) = two_trees();
+    let why = both_trees_fail(&resealed(resealed(st, leaf), newest), newest);
+    assert!(why.starts_with(&std::format!("the root, node {newest}")), "{why}");
+}

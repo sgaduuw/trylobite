@@ -423,8 +423,9 @@ impl<S: Store> Fs<S> {
     /// this version does not know: a newer version wrote it, and half
     /// reading its disk, or falling back to the older superblock, could
     /// write over what it meant. E_IO if no superblock is sound or every
-    /// sound one's tree is damaged; `root` is then the newest sound one's,
-    /// for a checker to walk. Mounting writes nothing. [`Fs::supers`] says
+    /// sound one's tree is damaged; the fields are then the newest sound
+    /// one's, `root` and `live` together, for a checker to walk and
+    /// compare. Mounting writes nothing. [`Fs::supers`] says
     /// what each held.
     pub fn mount(&mut self) -> Result<()> {
         self.mounted = false;
@@ -459,7 +460,7 @@ impl<S: Store> Fs<S> {
             self.freed.empty();
             self.held.empty();
             self.take_super(b as i64)?;
-            newest = newest.or(Some(self.root));
+            newest = newest.or(Some(b));
             self.mark_supers();
             self.mark_boot();
             match self.walk(self.root, -1, self.live.sum, false) {
@@ -474,7 +475,12 @@ impl<S: Store> Fs<S> {
                 Err(e) => return Err(e),
             }
         }
-        self.root = newest.unwrap_or(0);
+        // The newest sound superblock's fields whole, not the last one
+        // tried: a checker compares its root with its root table entry.
+        match newest {
+            Some(b) => self.take_super(b as i64)?,
+            None => (self.root, self.live.root) = (0, 0),
+        }
         Err(if missing { E_NOFS } else { E_IO })
     }
 
