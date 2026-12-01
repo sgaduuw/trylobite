@@ -161,6 +161,9 @@ fn processes() -> io::Result<()> {
     }
     // This program's own standard output is as it was.
     println!("still here, process {}", trystd::process::id() > 0);
+    // Root starts a program file as another user: id says so.
+    let status = trystd::process::spawn_file_as(b"/bin/id", b"id\0", 7)?.wait()?;
+    println!("as 7 {status}");
     machine()
 }
 

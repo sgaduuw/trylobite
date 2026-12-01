@@ -64,6 +64,16 @@ struct Basics {
 
 const CLOSED: File = File { ino: NO_INO, pos: 0, flags: 0, cursor: Cursor::Dot, after: Key::empty() };
 
+/// What spawnf and spawnas start a program with: its arguments (n
+/// trytes at args in the caller's memory) and the user it runs as, or
+/// KEEP_ID. One argument by reference, not three words: an i64 takes two
+/// registers, and the machine has six for arguments.
+struct Spawn {
+    args: i64,
+    n: i64,
+    uid: i64,
+}
+
 /// Who a call is for: its process's effective ids and supplementary
 /// groups (getcred), which the permissions are checked against.
 #[derive(Clone, Copy)]
@@ -315,7 +325,8 @@ impl Server {
         match op {
             FS_OPEN => self.open(),
             FS_STAT => self.stat(),
-            FS_SPAWN => self.spawn(),
+            FS_SPAWN => self.spawn(&Spawn { args: self.a[1], n: self.a[2], uid: KEEP_ID }),
+            FS_SPAWNAS => self.spawnas(),
             FS_UNLINK => self.unlink(),
             FS_MKDIR => self.mkdir(),
             FS_RMDIR => self.rmdir(),
@@ -648,14 +659,45 @@ impl Server {
         Ok(n)
     }
 
+    /// spawnas(path, how): spawnf, with the arguments and a user id to run
+    /// the child as in the record at how (SA_ words), which only a root
+    /// caller may name: svcd starts each service as its own user so. The
+    /// record is read and checked before the path is looked up, so a call
+    /// that fails starts nothing.
+    #[inline(never)]
+    fn spawnas(&mut self) -> Result<i64> {
+        let at = self.a[1];
+        Self::aligned(at)?;
+        let buf = sys::words();
+        if sys::call(SYS_COPYIN, self.caller, at + SA_ARGS - 1, sys::addr(buf) - 1, SPAWNAS, 0) != 0 {
+            return Err(E_FAULT);
+        }
+        let w = |at: i64| sys::word(buf, (at as u32 / 3) as usize);
+        let how = Spawn { args: w(SA_ARGS), n: w(SA_N), uid: w(SA_UID) };
+        let uid = how.uid;
+        if uid != KEEP_ID {
+            if uid < 0 {
+                return Err(E_INVAL);
+            }
+            // The server is root to the kernel, so the kernel's spawnas
+            // would take any id from it: whether the caller may name one
+            // is asked here.
+            if !self.who.root() {
+                return Err(E_PERM);
+            }
+        }
+        self.spawn(&how)
+    }
+
     /// spawnf(path, args, n): start the program file path names as the
     /// caller's child, with the n trytes of arguments at args in the
-    /// caller's memory. A file of any length: its blocks go through the
-    /// windows NWIN at a time, the first lot to spawnas and each next to
+    /// caller's memory, as user `how.uid` (effective and saved) or, with
+    /// KEEP_ID, as the caller. A file of any length: its blocks go through
+    /// the windows NWIN at a time, the first lot to spawnas and each next to
     /// loadw, until the child has its whole image and starts. The child
     /// starts in the caller's current directory.
     #[inline(never)]
-    fn spawn(&mut self) -> Result<i64> {
+    fn spawn(&mut self, how: &Spawn) -> Result<i64> {
         let ino = self.resolve(0)?;
         let node = self.fs.iget(ino)?;
         if node.is_dir() {
@@ -665,9 +707,11 @@ impl Server {
         if node.size < EXEC_HEAD {
             return Err(E_NOEXEC);
         }
-        // A setuid program runs as its owner, a setgid one in its file's
-        // group (its real ids and supplementary groups stay the caller's).
-        let run_uid = if node.mode & MODE_SETUID != 0 { node.uid } else { KEEP_ID };
+        // A setuid program runs as its owner, whatever user it was asked
+        // to run as, as a Unix exec after setuid would; a setgid one in
+        // its file's group (its real ids and supplementary groups stay
+        // the caller's).
+        let run_uid = if node.mode & MODE_SETUID != 0 { node.uid } else { how.uid };
         let run_gid = if node.mode & MODE_SETGID != 0 { node.gid } else { KEEP_ID };
         let first = self.fs.bmap(ino, 0)?;
         if first == NO_BLOCK {
@@ -717,8 +761,8 @@ impl Server {
                     SYS_SPAWNAS,
                     0,
                     self.caller,
-                    self.a[1],
-                    self.a[2],
+                    how.args,
+                    how.n,
                     sys::addr(runas),
                 );
                 if child < 0 {

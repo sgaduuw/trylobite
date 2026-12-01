@@ -316,6 +316,23 @@ pub fn spawn_file(path: &[u8], args: &[u8]) -> io::Result<Child> {
     Ok(Child::of(pid))
 }
 
+/// `spawn_file`, with the child running as user `uid`, effective and
+/// saved (FS_SPAWNAS): for root only (E_PERM otherwise), as svcd starts a
+/// service. The real user id stays this program's, as do the groups: set
+/// those first. A setuid file still runs as its owner.
+pub fn spawn_file_as(path: &[u8], args: &[u8], uid: u32) -> io::Result<Child> {
+    let path = CPath::new(path)?;
+    let mut how: sys::Words<{ sys::SPAWNAS as usize + 4 }> = sys::Words::new();
+    // The address as a call's argument word carries it; the id whole, so
+    // that no u32 reads as KEEP_ID.
+    how.set_word_i64(sys::SA_ARGS, args.as_ptr() as i32 as i64);
+    how.set_word_i64(sys::SA_N, args.len() as i64);
+    how.set_word_i64(sys::SA_UID, uid as i64);
+    let _ = io::stdout().flush();
+    let pid = FS.call(sys::FS_SPAWNAS, &[path.ptr(), how.ptr() as i32])?;
+    Ok(Child::of(pid))
+}
+
 /// Start program `number` of the kernel image (SYS_SPAWN), as the shell
 /// starts pingpong: no arguments, this program's descriptors.
 pub fn spawn_image(number: i32) -> io::Result<Child> {

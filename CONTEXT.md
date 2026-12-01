@@ -3922,3 +3922,36 @@ should stop writes and nothing else.
     with `E_NOSPC`, aborted, and the disk is as it was.
   - A disk below 243 blocks keeps less than a two-level tree's worst
     call: 8 leaves and the root, 9 blocks.
+### 2026-12-01 · FS_SPAWNAS: a user id for a program file
+
+`svcd` (docs/superpowers/specs/2026-12-01-service-users-design.md)
+starts each daemon as its own user, so the file server's spawn needed a
+user id that only root may name. `FS_SPAWN` had no word for it: a call
+carries the operation and three words, and `spawnf(path, args, n)` uses
+all three. Packing the id beside `n` would have limited ids, which
+`setuid` and `chown` take whole (the packing the kernel's `spawnas` rejected,
+above), and changing `FS_SPAWN` to take a record would
+have changed every caller for one that needs it. So a new operation,
+`FS_SPAWNAS`, takes a three-word record (arguments, length, user), read
+with `copyin` as `utimes` reads its times. `FS_SPAWN` is unchanged and
+`FS_PROTOCOL` stays 5: adding an operation does not move it (FS_STATFS,
+FS_RENAME above; the umask entry says when it does).
+
+- **The file server checks the caller, not the kernel.** The server is
+  root to the kernel, so the kernel's `spawnas` would take any id from it; whether
+  its client may name one is the server's question, asked before the
+  path is looked up, so a refused call starts nothing.
+- **A setuid file still runs as its owner** when an id is given, as a
+  Unix exec after `setuid` would; the file's bit has the last word.
+- **The real id is the caller's job.** The server's run-as sets the
+  effective and saved ids, as a setuid program needs (its real id stays
+  the user who ran it). A service started with only that would keep a
+  real id of 0 and could `setuid` back to root, so `svcd` sets its own
+  real id to the service user's before the call and back after, as it
+  does its groups.
+- **One argument by reference.** The server's `spawn` first took
+  `(args, n, uid)` as three `i64`s: each takes two registers on the
+  32-bit target, the machine has six for arguments, and what did not
+  fit arrived wrong (every spawn failed with `E_FAULT`). It takes a
+  `&Spawn` now. Keep a Rust function of the server or kernel to a few
+  words of arguments.

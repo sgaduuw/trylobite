@@ -738,6 +738,9 @@ among its ids to setuid back to, and the supervisor never changes its
 own real id, which would let the daemon kill it in between. `spawnas`
 reads its record from the caller's memory as `getcred` writes its
 buffer, and that may grow the caller's stack, as `getcred`'s buffer can.
+A root client of the file server names a user for a program file
+with `FS_SPAWNAS` (docs/filesystem.md), as `sbin/svcd` starts a
+service.
 
 trystd has the calls as `users::cred`, `getuid`, `geteuid`, `getgid`,
 `getegid`, `setresuid`, `setresgid`, `setuid`, `setgid` and

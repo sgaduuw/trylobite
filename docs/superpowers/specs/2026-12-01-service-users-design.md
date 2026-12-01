@@ -64,8 +64,9 @@ Settled with Eelco, 2026-12-01.
 - For each service, before spawning: sets its own environment
   (`environ`) to the one built for the service, sets its own group ids
   (`setgid`, all three) and supplementary groups (`setgroups`) to the
-  service user's, then spawns through `FS_SPAWN` with the service's
-  user id (below), then restores its own environment and groups. Being
+  service user's, and its own real user id to the service user's, then
+  spawns through `FS_SPAWNAS` with the service's user id (below), then
+  restores its own environment, real user id and groups. Being
   root (effective user 0 throughout), it may change its groups back.
 - Supervises: a service that exits is done; one that faults or is
   killed restarts, up to a retry limit, then `svcd` gives up on it and
@@ -75,13 +76,27 @@ Settled with Eelco, 2026-12-01.
   so `svctl` can read it later; the control channel itself is a later
   PR.
 
-### `FS_SPAWN` with a user id
+### `FS_SPAWNAS`: spawn with a user id
 
-- The file server's spawn gains a user id to run the child as, which
-  only a root caller may give (`E_PERM` otherwise), passed to `spawnw`'s
-  `a5`. `KEEP_ID` keeps today's behaviour, setuid bit included.
-- trystd gains it, typed (for example `process::spawn_file_as`).
-- docs/filesystem.md's `FS_SPAWN` row and `FS_PROTOCOL` change with it.
+- The file server gains a spawn that takes a user id to run the child
+  as, which only a root caller may give (`E_PERM` otherwise), passed to
+  the kernel's `spawnas` record. `KEEP_ID` keeps today's behaviour; a setuid file
+  still runs as its owner whatever id is given, as a Unix exec after
+  `setuid` would.
+- As built (planning, 2026-12-01): `FS_SPAWN` has no word left (a call
+  carries the operation and three words, and `spawnf(path, args, n)`
+  uses them all), so it is a new operation, `FS_SPAWNAS = 19` (after
+  `FS_UMASK = 18`, which merged first), `spawnas(path, how)`, whose
+  `how` is a three-word record in the caller's memory (`SA_ARGS`,
+  `SA_N`, `SA_UID`), read as `utimes` reads its times. `FS_SPAWN` is
+  unchanged, and `FS_PROTOCOL` stays 5, since adding an operation does
+  not move it (CONTEXT.md).
+- That run-as sets the effective and saved user ids, not the real
+  one, so `svcd` sets its own real id to the service user's before the
+  spawn and back after (below); otherwise a service could `setuid` back
+  to root.
+- trystd has it as `process::spawn_file_as(path, args, uid)`.
+- docs/filesystem.md has its row.
 
 ### `/etc/svc.d/<name>`: one service per file
 
