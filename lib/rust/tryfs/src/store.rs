@@ -11,7 +11,10 @@
 //! store may write a dirty block early to make room, but only a fresh
 //! one, which nothing on the disk points to yet (every changed node is,
 //! and so is a new data block); [`Store::seal`] is called on a node
-//! before it is written. The superblock, block 0, goes last of all.
+//! before it is written. A flush writes its dirty blocks in any order:
+//! what must reach the disk before what is the caller's to say, by
+//! flushing in turn ([`crate::Fs::commit`] flushes the tree, then the
+//! superblock naming it).
 
 use crate::Result;
 
@@ -100,7 +103,7 @@ pub trait Store {
     /// The commit the nodes written from now on belong to.
     fn set_seq(&mut self, seq: i64);
 
-    /// Write every dirty block, block 0 last, sealing each node first.
+    /// Write every dirty block, in any order, sealing each node first.
     fn flush(&mut self) -> Result<()>;
 
     /// Drop every change since the last flush: dirty blocks are

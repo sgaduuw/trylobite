@@ -3,11 +3,12 @@
 
 use std::vec::Vec;
 
-use crate::fs::{Boot, Fs, Root, Time, read_root, word_of, write_root};
+use crate::check::check;
+use crate::fs::{Boot, Fs, Root, Super, Time, read_root, word_of, write_root};
 use crate::layout::*;
 use crate::mem::MemStore;
 use crate::store::Store;
-use crate::tests::{cps, new, remount};
+use crate::tests::{cps, names, new, remount};
 
 /// Damage word `word` of block `block` in a disk image: its low tryte's
 /// low byte xored with 1, a bit the disk lost.
@@ -66,18 +67,26 @@ fn a_root_of_a_kind_this_version_does_not_know_refuses_the_mount() {
 
 #[test]
 fn a_superblock_without_a_live_root_is_damaged() {
+    // Both, or the mount falls back to the other one.
     let mut image = new(10).store.image();
-    set_super_word(&mut image, 0, (SB_TABLE + RT_KIND) as usize, RT_NONE);
-    assert_eq!(Fs::new(MemStore::from_image(&image)).mount(), Err(E_IO));
+    for b in 0..FS_SUPERS as usize {
+        set_super_word(&mut image, b, (SB_TABLE + RT_KIND) as usize, RT_NONE);
+    }
+    let mut fs = Fs::new(MemStore::from_image(&image));
+    assert_eq!(fs.mount(), Err(E_IO));
+    assert_eq!(fs.supers, [Super::Damaged, Super::Damaged]);
 }
 
 #[test]
 fn the_whole_root_table_is_summed() {
     // The last word of the last entry: a sum that stopped short of the
-    // table's end would let a damaged entry pass for a sound one.
+    // table's end would let a damaged entry pass for a sound one. Block
+    // 1 is sound, so the mount falls back to it.
     let mut image = new(10).store.image();
     flip(&mut image, 0, SB_WORDS as usize - 1);
-    assert_eq!(Fs::new(MemStore::from_image(&image)).mount(), Err(E_IO));
+    let mut fs = Fs::new(MemStore::from_image(&image));
+    assert_eq!(fs.mount(), Ok(()));
+    assert_eq!(fs.supers, [Super::Damaged, Super::Good(1)]);
 }
 
 #[test]
@@ -204,7 +213,9 @@ fn the_boot_record_is_kept_through_commits() {
 fn a_boot_record_cannot_name_a_superblock() {
     let mut fs = new(20);
     fs.boot = Some(Boot { first: FS_SUPERS - 1, count: 1, page: 1, entry: FW_BOOT });
-    fs.commit().unwrap();
+    // Into both superblocks: a commit writes one, and the mount would fall
+    // back to the other, which has no record.
+    fs.commit_both().unwrap();
     assert_eq!(Fs::new(MemStore::from_image(&fs.store.image())).mount(), Err(E_IO));
 }
 
@@ -212,23 +223,28 @@ fn a_boot_record_cannot_name_a_superblock() {
 fn the_boot_record_is_written_to_words_3_to_8() {
     // Raw words, not a read back through the crate: a read and a write
     // that agreed on the wrong words would pass a round trip, and the
-    // boot ROM reads these words, not this crate.
+    // boot ROM reads these words, not this crate. Both superblocks, each
+    // as its own commit wrote it.
     let mut image = new(20).store.image();
     let eight = word_of(BOOT_ENTRY) + 1;
-    set_super_word(&mut image, 0, eight, 9); // a word 8 that is not 0
+    for b in 0..FS_SUPERS as usize {
+        set_super_word(&mut image, b, eight, 9); // a word 8 that is not 0
+    }
     let mut fs = Fs::new(MemStore::from_image(&image));
     fs.mount().unwrap();
     fs.boot = Some(Boot { first: 5, count: 2, page: 111, entry: 222 });
     assert!(fs.alloc_at(5) && fs.alloc_at(6));
-    fs.commit().unwrap();
-    let mut st = MemStore::from_image(&fs.store.image());
-    let s = st.load(0).unwrap();
-    let w = |at: i64| st.word(s, word_of(at));
-    assert_eq!(
-        [w(FS_HEAD_BOOT), w(BOOT_FIRST), w(BOOT_COUNT), w(BOOT_PAGE), w(BOOT_ENTRY)],
-        [BOOT_MAGIC, 5, 2, 111, 222]
-    );
-    assert_eq!(st.word(s, eight), 0, "word 8");
+    fs.commit_both().unwrap();
+    let st = MemStore::from_image(&fs.store.image());
+    for b in 0..FS_SUPERS as usize {
+        let w = |at: i64| st.word(b, word_of(at));
+        assert_eq!(
+            [w(FS_HEAD_BOOT), w(BOOT_FIRST), w(BOOT_COUNT), w(BOOT_PAGE), w(BOOT_ENTRY)],
+            [BOOT_MAGIC, 5, 2, 111, 222],
+            "block {b}"
+        );
+        assert_eq!(st.word(b, eight), 0, "block {b}'s word 8");
+    }
 }
 
 #[test]
@@ -269,14 +285,16 @@ fn a_changed_boot_record_is_a_change_an_abort_undoes() {
     fs.boot = None;
     fs.abort();
     assert_eq!(fs.boot, record);
-    // And a record taken away goes from the disk.
+    // And a record taken away goes from the disk: from both superblocks
+    // once both are written (commit 3, in block 1, had it).
     fs.boot = None;
-    fs.commit().unwrap();
+    fs.commit_both().unwrap();
     let again = remount(&fs);
     assert_eq!(again.boot, None);
-    let mut st = MemStore::from_image(&fs.store.image());
-    let s = st.load(0).unwrap();
-    assert_eq!(st.word(s, word_of(FS_HEAD_BOOT)), 0);
+    let st = MemStore::from_image(&fs.store.image());
+    for b in 0..FS_SUPERS as usize {
+        assert_eq!(st.word(b, word_of(FS_HEAD_BOOT)), 0, "block {b}");
+    }
 }
 
 #[test]
@@ -284,8 +302,227 @@ fn a_boot_record_must_lie_within_the_disk() {
     for (first, count) in [(FS_SUPERS, 0), (19, 2)] {
         let mut fs = new(20);
         fs.boot = Some(Boot { first, count, page: 1, entry: FW_BOOT });
-        fs.commit().unwrap();
+        fs.commit_both().unwrap(); // both, or the mount falls back
         let got = Fs::new(MemStore::from_image(&fs.store.image())).mount();
         assert_eq!(got, Err(E_IO), "first {first}, count {count}");
     }
+}
+
+#[test]
+fn format_writes_both_superblocks() {
+    let fs = new(10);
+    assert_eq!(fs.seq, 2);
+    assert_eq!(fs.free_blocks(), 10 - 3); // two superblocks and the leaf
+    let again = remount(&fs);
+    assert_eq!((again.supers, again.super_used), ([Super::Good(2), Super::Good(1)], 0));
+}
+
+#[test]
+fn each_commit_writes_the_other_superblock() {
+    let mut fs = new(10);
+    fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap();
+    let again = remount(&fs);
+    assert_eq!((again.supers, again.super_used, again.seq), ([Super::Good(2), Super::Good(3)], 1, 3));
+    fs.create(ROOT_INO, &cps("g"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap();
+    assert_eq!(remount(&fs).supers, [Super::Good(4), Super::Good(3)]);
+}
+
+#[test]
+fn a_damaged_superblock_mounts_from_the_other() {
+    let mut fs = new(10);
+    fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap(); // commit 3, in block 1
+    let mut image = fs.store.image();
+    flip(&mut image, 1, SB_INODES as usize);
+    let mut back = Fs::new(MemStore::from_image(&image));
+    back.mount().unwrap();
+    assert_eq!((back.supers, back.super_used), ([Super::Good(2), Super::Damaged], 0));
+    assert!(names(&mut back, ROOT_INO).is_empty()); // commit 2's state
+    assert_eq!(check(&mut back), ["superblock 1: damaged (its sum or its fields are wrong)"]);
+}
+
+#[test]
+fn both_superblocks_damaged_is_e_io() {
+    let mut image = new(10).store.image();
+    flip(&mut image, 0, SB_INODES as usize);
+    flip(&mut image, 1, SB_INODES as usize);
+    let before = image.clone();
+    let mut fs = Fs::new(MemStore::from_image(&image));
+    assert_eq!(fs.mount(), Err(E_IO));
+    assert_eq!(fs.supers, [Super::Damaged, Super::Damaged]);
+    assert_eq!(fs.store.image(), before); // mount wrote nothing
+}
+
+#[test]
+fn a_superblock_in_the_wrong_block_is_damaged() {
+    let fs = new(10);
+    let mut image = fs.store.image();
+    let w = 2 * PAGE as usize; // bytes in a block
+    let one = image[w..2 * w].to_vec();
+    image[..w].copy_from_slice(&one); // commit 1, odd, in block 0
+    let mut back = Fs::new(MemStore::from_image(&image));
+    back.mount().unwrap();
+    assert_eq!(back.supers, [Super::Damaged, Super::Good(1)]);
+}
+
+#[test]
+fn a_disk_of_version_3_is_no_filesystem() {
+    let mut image = new(10).store.image();
+    for b in 0..FS_SUPERS as usize {
+        set_super_word(&mut image, b, 1, 3); // FS_HEAD_VERSION, word 1
+    }
+    let before = image.clone();
+    let mut fs = Fs::new(MemStore::from_image(&image));
+    assert_eq!(fs.mount(), Err(E_NOFS));
+    assert_eq!(fs.supers, [Super::Missing, Super::Missing]);
+    assert_eq!(fs.store.image(), before);
+}
+
+#[test]
+fn the_newest_tree_damaged_mounts_the_one_before() {
+    let mut fs = new(10);
+    fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap(); // commit 3: its root is fs.root
+    let mut image = fs.store.image();
+    flip(&mut image, fs.root as usize, N_ITEMS as usize + 2);
+    let mut back = Fs::new(MemStore::from_image(&image));
+    back.mount().unwrap();
+    assert_eq!((back.supers, back.super_used), ([Super::Good(2), Super::TreeDamaged(3)], 0));
+    assert!(names(&mut back, ROOT_INO).is_empty());
+    assert_eq!(check(&mut back), ["superblock 1: commit 3's tree is damaged"]);
+}
+
+#[test]
+fn a_damaged_block_0_keeps_the_kernels_blocks_and_heals() {
+    let mut fs = new(20);
+    fs.boot = Some(Boot { first: 5, count: 2, page: 1, entry: FW_BOOT });
+    assert!(fs.alloc_at(5) && fs.alloc_at(6));
+    fs.commit_both().unwrap(); // commits 3 and 4: block 0 is the newer
+    let mut image = fs.store.image();
+    flip(&mut image, 0, SB_INODES as usize);
+    let mut back = Fs::new(MemStore::from_image(&image));
+    back.mount().unwrap();
+    assert_eq!((back.super_used, back.boot.map(|b| b.first)), (1, Some(5)));
+    assert!(back.in_use(5) && back.in_use(6));
+    assert_eq!(check(&mut back), [
+        "superblock 0: damaged (its sum or its fields are wrong)",
+        "the disk will not boot until the next commit rewrites block 0",
+    ]);
+    back.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    back.commit().unwrap(); // commit 4 again, into block 0
+    let healed = remount(&back);
+    assert_eq!(healed.supers, [Super::Good(4), Super::Good(3)]);
+    let at = ((FS_HEAD_BOOT - BLOCK_W0) / 3) as usize; // block 0's record, read raw, as the firmware does
+    assert_eq!(MemStore::from_image(&back.store.image()).word(0, at), BOOT_MAGIC);
+}
+
+#[test]
+fn fewer_than_three_blocks_is_no_filesystem() {
+    let mut fs = Fs::new(MemStore::new(4));
+    assert_eq!(fs.format(FS_SUPERS), Err(E_INVAL));
+}
+
+#[test]
+fn newest_seq_reads_both_superblocks() {
+    let mut fs = new(10);
+    assert_eq!(fs.newest_seq(), Ok(2));
+    fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap();
+    assert_eq!(fs.newest_seq(), Ok(3));
+}
+
+#[test]
+fn reset_forgets_what_mount_learned() {
+    let mut fs = remount(&new(10));
+    fs.reset();
+    assert_eq!((fs.supers, fs.super_used, fs.boot, fs.live), ([Super::Missing; 2], 0, None, Root::EMPTY));
+}
+
+#[test]
+fn format_keeps_the_boot_record_block_0_had() {
+    let record = Boot { first: 5, count: 2, page: 1, entry: FW_BOOT };
+    let mut fs = new(20);
+    fs.boot = Some(record);
+    assert!(fs.alloc_at(5) && fs.alloc_at(6));
+    fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    fs.commit_both().unwrap();
+    let mut again = Fs::new(MemStore::from_image(&fs.store.image()));
+    again.format(20).unwrap();
+    assert!(names(&mut again, ROOT_INO).is_empty(), "a new, empty filesystem");
+    assert_eq!(again.boot, Some(record));
+    // Raw, in both superblocks: the boot ROM reads block 0's words.
+    let st = MemStore::from_image(&again.store.image());
+    for b in 0..FS_SUPERS as usize {
+        let w = |at: i64| st.word(b, word_of(at));
+        assert_eq!(
+            [w(FS_HEAD_BOOT), w(BOOT_FIRST), w(BOOT_COUNT), w(BOOT_PAGE), w(BOOT_ENTRY)],
+            [BOOT_MAGIC, 5, 2, 1, FW_BOOT],
+            "block {b}"
+        );
+    }
+    let back = remount(&again);
+    assert!(back.in_use(5) && back.in_use(6) && !back.in_use(7));
+}
+
+#[test]
+fn a_fallback_walks_its_tree_afresh() {
+    // Copy-on-write copies only the path to a change, so the newer tree
+    // shares leaves with the older, and a walk of the newer that stops at
+    // the damage has marked some of them already. Walked again on top of
+    // those marks, the older tree would look like blocks used twice.
+    let mut fs = new(60);
+    let mut last = None;
+    for i in 0..300 {
+        last = Some(fs.create(ROOT_INO, &cps(&std::format!("m{i:03}")), T_FILE, MODE_FILE).unwrap());
+    }
+    fs.commit().unwrap(); // commit 3, in block 1
+    let three = remount(&fs);
+    // The newest inode's record: the last key, so the last leaf alone
+    // changes, and the walk reaches it after every shared one.
+    let mut node = last.unwrap();
+    node.mode = 0o600;
+    fs.iput(&node).unwrap();
+    fs.commit().unwrap(); // commit 4, in block 0
+    let four = remount(&fs);
+    let blocks = FS_SUPERS..60;
+    let new: Vec<i64> = blocks.clone().filter(|&b| four.in_use(b) && !three.in_use(b) && b != four.root).collect();
+    let shared = blocks.filter(|&b| four.in_use(b) && three.in_use(b)).count();
+    assert_eq!((new.len(), shared > 0), (1, true), "one new leaf, and leaves shared before it");
+    let mut image = fs.store.image();
+    flip(&mut image, new[0] as usize, N_ITEMS as usize + 2);
+    let mut back = Fs::new(MemStore::from_image(&image));
+    back.mount().unwrap();
+    assert_eq!((back.supers, back.super_used), ([Super::TreeDamaged(4), Super::Good(3)], 1));
+    assert_eq!(names(&mut back, ROOT_INO).len(), 300);
+}
+
+#[test]
+fn a_failed_mount_leaves_the_newest_sound_root_to_report_on() {
+    // sbin/fsck walks `root` after a failed mount to say where the damage
+    // is: the newest sound superblock's tree, not the last one tried.
+    let mut fs = new(10);
+    let two = fs.root;
+    fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap(); // commit 3, in block 1
+    let three = fs.root;
+    assert_ne!(two, three);
+    let mut image = fs.store.image();
+    for b in [two, three] {
+        flip(&mut image, b as usize, N_ITEMS as usize + 2);
+    }
+    let mut back = Fs::new(MemStore::from_image(&image));
+    assert_eq!(back.mount(), Err(E_IO));
+    assert_eq!(back.supers, [Super::TreeDamaged(2), Super::TreeDamaged(3)]);
+    assert_eq!(back.root, three);
+    // With no sound superblock there is no tree to name.
+    let mut image = fs.store.image();
+    for b in 0..FS_SUPERS as usize {
+        flip(&mut image, b, SB_INODES as usize);
+    }
+    let mut back = Fs::new(MemStore::from_image(&image));
+    back.root = 7;
+    assert_eq!(back.mount(), Err(E_IO));
+    assert_eq!(back.root, 0);
 }

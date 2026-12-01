@@ -8,10 +8,10 @@ use std::string::String;
 use std::vec::Vec;
 
 use crate::check::check;
-use crate::fs::{Fs, Time};
+use crate::fs::{Fs, Super, Time};
 use crate::layout::*;
 use crate::mem::MemStore;
-use crate::tests::{cps, names};
+use crate::tests::{cps, names, remount};
 use crate::Result;
 
 /// A change, committed on its own as the file server commits each call.
@@ -253,5 +253,56 @@ fn every_cut_in_one_mount_leaves_the_state_before_or_after() {
             assert_eq!(&state(&mut again), want, "{op:?} cut after {k} of {w}");
             assert!(check(&mut again).is_empty(), "{op:?} cut after {k}: {:?}", check(&mut again));
         }
+    }
+}
+
+/// The commit's last write, its superblock, torn: the block keeps what
+/// the disk had past the words that reached it, the superblock of the
+/// commit before last. Torn before word SB_SEQ, only words the two
+/// commits share are down (the header: this script sets no boot
+/// record), so that one is still whole; torn after it and before
+/// SB_SUM, the block is damaged. Either way the state is the one
+/// before, and the next commit writes that block whole. A tear from
+/// SB_SUM + 1 on is whole when the entry words past it match the commit
+/// before last's, as they do while the root goes back to the same block
+/// (alloc_node takes the last free one) and RT_SUM is 0, so it is not
+/// pinned here.
+#[test]
+fn a_torn_superblock_leaves_the_state_before_and_heals() {
+    let steps = images();
+    for (i, op) in OPS.iter().enumerate() {
+        let w = writes_of(&steps[i].0, op);
+        for torn in [1, SB_SEQ as usize, SB_SEQ as usize + 1, SB_SUM as usize] {
+            let what = std::format!("{op:?} torn after {torn} words");
+            let (result, disk) = cut_run(&steps[i].0, op, w - 1, torn);
+            assert_eq!(result, Err(E_IO), "{what}");
+            let mut fs = mounted(&disk, &what);
+            assert_eq!(state(&mut fs), steps[i].1, "{what}");
+            let b = 1 - fs.super_used; // the block that tore
+            let want: Vec<String> = if torn <= SB_SEQ as usize {
+                assert_eq!(fs.supers[b], Super::Good(fs.seq - 1), "{what}");
+                Vec::new()
+            } else {
+                std::vec![std::format!("superblock {b}: damaged (its sum or its fields are wrong)")]
+            };
+            assert_eq!(check(&mut fs), want, "{what}");
+            fs.create(ROOT_INO, &cps("heal"), T_DIR, MODE_DIR).unwrap();
+            fs.commit().unwrap();
+            let mut healed = remount(&fs);
+            assert_eq!(healed.supers[b], Super::Good(fs.seq), "{what}");
+            assert!(check(&mut healed).is_empty(), "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_superblock_torn_past_its_summed_words_is_whole() {
+    let steps = images();
+    for (i, op) in OPS.iter().enumerate() {
+        let w = writes_of(&steps[i].0, op);
+        let (_, disk) = cut_run(&steps[i].0, op, w - 1, SB_WORDS as usize);
+        let mut fs = mounted(&disk, format_args!("{op:?} torn past its summed words"));
+        assert_eq!(state(&mut fs), steps[i + 1].1);
+        assert!(check(&mut fs).is_empty());
     }
 }

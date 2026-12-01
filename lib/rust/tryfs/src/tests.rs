@@ -55,7 +55,7 @@ fn a_new_filesystem_is_an_empty_root() {
     assert!(root.is_dir());
     assert_eq!((root.links, root.size, root.parent), (2, 2, ROOT_INO));
     assert_eq!(root.mtime, Time { secs: 1_800_000_000, nanos: 5 });
-    assert_eq!(fs.free_blocks(), 10 - 2); // the superblock and the leaf
+    assert_eq!(fs.free_blocks(), 10 - 3); // two superblocks and the leaf
     let mut fs = remount(&fs);
     ok(&mut fs);
     assert_eq!(fs.inodes, 1);
@@ -118,7 +118,7 @@ fn files_and_directories_come_and_go() {
     fs.commit().unwrap();
     ok(&mut fs);
     assert_eq!(fs.inodes, 1);
-    assert_eq!(fs.free_blocks(), 20 - 2);
+    assert_eq!(fs.free_blocks(), 20 - 3); // two superblocks and the leaf
 }
 
 #[test]
@@ -160,7 +160,8 @@ fn many_files_split_the_tree_and_go_again() {
     }
     fs.commit().unwrap();
     ok(&mut fs);
-    assert_eq!(fs.free_blocks(), 200 - 2, "the tree shrank back to one leaf");
+    // Two superblocks and the leaf.
+    assert_eq!(fs.free_blocks(), 200 - 3, "the tree shrank back to one leaf");
 }
 
 #[test]
@@ -192,8 +193,9 @@ fn the_old_tree_stays_on_the_disk_until_the_commit() {
     fs.create(ROOT_INO, &cps("two"), T_FILE, MODE_FILE).unwrap();
     assert_ne!(fs.root, old_root);
     let mut mid = fs.store.image();
-    // Everything but the superblock may differ: put the old one back.
-    let sb = PAGE as usize * 2;
+    // Everything but the superblocks may differ: put both old ones back,
+    // as either may be the one a commit writes.
+    let sb = 2 * PAGE as usize * FS_SUPERS as usize;
     mid[..sb].copy_from_slice(&before[..sb]);
     let mut old = Fs::new(MemStore::from_image(&mid));
     old.mount().unwrap();

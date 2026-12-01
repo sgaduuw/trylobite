@@ -3,14 +3,15 @@
 //! and that no block is used twice; this checks the keys' order and the
 //! records' meaning: entries name inodes that are there, links and
 //! sizes add up, extents stay within their files, every inode is
-//! reachable from the root, and the superblock's counts are right.
+//! reachable from the root, and the superblock's counts are right. It
+//! says first what mounting found wrong with either superblock.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::fs::{Fs, Inode};
+use crate::fs::{Fs, Inode, Super};
 use crate::key::{self, Key, NAME_LEN};
 use crate::layout::*;
 use crate::node;
@@ -82,13 +83,35 @@ fn collect<S: Store>(
     Ok(())
 }
 
+/// What is wrong with the superblocks, as mounting found them: one the
+/// filesystem did not mount from, and that the next commit writes over.
+pub fn supers<S: Store>(fs: &Fs<S>) -> Vec<String> {
+    let mut bad = Vec::new();
+    for (b, found) in fs.supers.iter().enumerate() {
+        match found {
+            Super::Missing => bad.push(format!("superblock {b}: none of this version")),
+            Super::Damaged => bad.push(format!("superblock {b}: damaged (its sum or its fields are wrong)")),
+            Super::TreeDamaged(seq) => bad.push(format!("superblock {b}: commit {seq}'s tree is damaged")),
+            Super::Good(_) | Super::Newer => {}
+        }
+    }
+    // The boot ROM reads block 0's record alone.
+    if !matches!(fs.supers[0], Super::Good(_)) && fs.boot.is_some() {
+        bad.push(String::from("the disk will not boot until the next commit rewrites block 0"));
+    }
+    bad
+}
+
 /// Check the whole filesystem: a list of what is wrong, empty if
 /// nothing is.
 pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
-    let mut bad = Vec::new();
+    let mut bad = supers(fs);
     let all = match records(fs) {
         Ok(all) => all,
-        Err(e) => return alloc::vec![e],
+        Err(e) => {
+            bad.push(e);
+            return bad;
+        }
     };
     let mut inodes: BTreeMap<i64, Inode> = BTreeMap::new();
     let mut entries: Vec<(i64, Vec<i32>, i64, i64)> = Vec::new(); // dir, name, ino, type
@@ -227,7 +250,7 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
             if end > blocks {
                 bad.push(format!("file {ino}: a block past its size"));
             }
-            if start < 1 || start + len > fs.blocks {
+            if start < FS_SUPERS || start + len > fs.blocks {
                 bad.push(format!("file {ino}: blocks outside the disk"));
             }
             prev_end = end;

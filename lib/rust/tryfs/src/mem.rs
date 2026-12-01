@@ -252,9 +252,10 @@ impl Store for MemStore {
             return Err(E_IO);
         }
         let mut dirty: Vec<usize> = self.dirty.drain().collect();
-        // In ascending order, block 0 last: the superblock names the new
-        // tree only once all of it is on the disk.
-        dirty.sort_by_key(|&s| (s == 0, s));
+        // In ascending order, so that a power cut after k writes is one
+        // disk, the same each run. Which order is the caller's to choose:
+        // Fs::commit flushes the tree, then the superblock on its own.
+        dirty.sort();
         for &s in &dirty {
             if self.nodes.contains(&s) {
                 node::seal(self, s, self.seq);
