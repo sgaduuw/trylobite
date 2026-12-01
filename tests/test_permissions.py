@@ -156,6 +156,42 @@ def test_a_setgid_program_runs_in_its_files_group_for_someone_who_is_not_root(sh
     ), out
 
 
+def test_a_name_made_in_a_setgid_directory_takes_its_group(shell):
+    out = said(
+        shell,
+        "mkdir /pub\nchown 0:5 /pub\nchmod 2777 /pub\nmkdir /plain\nchmod 777 /plain\n"
+        "ls -l /\n"
+        "asuser 7 7 touch /pub/f\nasuser 7 7 sh -c 'mkdir /pub/d'\n"
+        "asuser 7 7 sh -c 'mkdir /pub/d/e'\ntouch /pub/r\n"
+        "asuser 7 7 touch /plain/f\n"
+        "ls -l /pub\nls -l /pub/d\nls -l /plain\n",
+    )
+    # The fixture built what the test is about: a setgid directory.
+    assert re.search(r"^drwxrwsrwx .* pub/$", out, re.M), out
+    assert "$ ls -l /pub\n" in out, out
+    assert "drwxr-sr-x  3    7    5       3 d/\n" in out, out
+    assert "-rw-r--r--  1    7    5       0 f\n" in out, out
+    assert "-rw-r--r--  1    0    5       0 r\n" in out, out
+    assert "drwxr-sr-x  2    7    5       2 e/\n" in out, out
+    assert "-rw-r--r--  1    7    7       0 f\n" in out, out
+
+
+def test_a_creator_outside_the_group_cannot_make_a_setgid_file(shell):
+    out = said(
+        shell,
+        "mkdir /pub\nchown 0:5 /pub\nchmod 2777 /pub\nmkdir /plain\nchmod 777 /plain\n"
+        "asuser 7 7 mkmode 2755 /pub/p\nmkmode 2755 /pub/q\n"
+        "asuser 7 7 mkmode 2755 /plain/r\nasuser 7 7 mkmode -d 2755 /pub/dd\n"
+        "ls -l /pub\nls -l /plain\n",
+    )
+    # Four creations ran, none refused.
+    assert "mkmode:" not in out, out
+    assert "-rwxr-xr-x  1    7    5       0 p\n" in out, out  # not in group 5
+    assert "-rwxr-sr-x  1    0    5       0 q\n" in out, out  # root keeps it
+    assert "-rwxr-sr-x  1    7    7       0 r\n" in out, out  # its own group
+    assert "drwxr-sr-x  2    7    5       2 dd/\n" in out, out  # a directory keeps it
+
+
 def test_a_copy_keeps_the_permissions_so_a_program_stays_one(shell):
     out = said(shell, "cp /bin/echo /e\n/e hi\nls -l /e\n")
     assert "$ /e hi\nhi\n$ ls -l /e\n-rwxr-xr-x " in out, out

@@ -107,6 +107,15 @@ impl Who {
         if self.may(node, want) { Ok(()) } else { Err(E_ACCES) }
     }
 
+    /// Whether a new name of group `gid` may keep a setgid bit it asked
+    /// for: root may, a directory does (the design clears the bit on a
+    /// file only), and so does a caller in `gid`. Without that, someone
+    /// could make a file in another group's setgid directory, with the
+    /// bit and any program in it, and run it in a group it is not in.
+    fn keeps_setgid(&self, gid: i64, is_dir: bool) -> bool {
+        self.root() || is_dir || self.in_group(gid)
+    }
+
     /// Whether it may change `node`'s permissions and times: its owner or root.
     fn owns(&self, node: &Inode) -> bool {
         self.root() || node.uid == self.uid
@@ -370,6 +379,33 @@ impl Server {
         Ok((asked as i32 & !(self.mask() as i32)) as i64)
     }
 
+    /// Make `name` in `dir`, a file or directory (`typ`), asked for with
+    /// mode `asked`: the one path of open's O_CREAT and mkdir, so that the
+    /// group and the setgid bit are decided once. The mode goes through
+    /// new_mode (the umask). The name's group is the directory's if that is
+    /// setgid, else the caller's; a directory made in a setgid one is
+    /// setgid too (after the umask, which cannot reach the bit); and a file
+    /// asked for with the bit loses it unless the caller may keep it
+    /// (Who::keeps_setgid). The group goes through Fs's `owner`, put back
+    /// after, so tryfs and the host tool stay as they are.
+    #[inline(never)]
+    fn make(&mut self, dir: &Inode, name: &[i32], typ: i64, asked: i64) -> Result<Inode> {
+        let mut mode = self.new_mode(asked)?;
+        let inherit = dir.mode & MODE_SETGID != 0;
+        let gid = if inherit { dir.gid } else { self.who.gid };
+        if typ == T_DIR && inherit {
+            mode |= MODE_SETGID;
+        }
+        if mode & MODE_SETGID != 0 && !self.who.keeps_setgid(gid, typ == T_DIR) {
+            mode &= !MODE_SETGID;
+        }
+        let owner = self.fs.owner;
+        self.fs.owner.1 = gid;
+        let made = self.fs.create(dir.ino, name, typ, mode);
+        self.fs.owner = owner;
+        made
+    }
+
     /// Copy the path at `at` in the caller's memory: E_FAULT if it is not
     /// all there, E_NAMETOOLONG if it has no 0 within PATH_MAX + 1 trytes.
     fn path_in(&mut self, at: i64, out: &mut Path) -> Result<()> {
@@ -518,9 +554,9 @@ impl Server {
                     Some(ino) => ino,
                     None => {
                         self.who.check(&dir, MAY_WRITE)?;
-                        let mode = self.new_mode(self.a[2])?;
+                        let asked = self.a[2];
                         made = true;
-                        self.fs.create(last.dir, name, T_FILE, mode)?.ino
+                        self.make(&dir, name, T_FILE, asked)?.ino
                     }
                 }
             }
@@ -599,7 +635,7 @@ impl Server {
     /// spawnf(path, args, n): start the program file path names as the
     /// caller's child, with the n trytes of arguments at args in the
     /// caller's memory. A file of any length: its blocks go through the
-    /// windows NWIN at a time, the first lot to spawnw and each next to
+    /// windows NWIN at a time, the first lot to spawnas and each next to
     /// loadw, until the child has its whole image and starts. The child
     /// starts in the caller's current directory.
     #[inline(never)]
@@ -730,8 +766,8 @@ impl Server {
             return Err(E_EXIST); // before E_ACCES, as on Unix
         }
         self.who.check(&dir, MAY_WRITE)?;
-        let mode = self.new_mode(self.a[1])?;
-        self.fs.create(last.dir, name, T_DIR, mode)?;
+        let asked = self.a[1];
+        self.make(&dir, name, T_DIR, asked)?;
         Ok(0)
     }
 
