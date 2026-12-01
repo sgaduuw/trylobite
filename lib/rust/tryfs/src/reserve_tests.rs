@@ -174,3 +174,52 @@ fn clearing_setuid_after_a_truncation_needs_no_block() {
     node.mode &= !(MODE_SETUID | MODE_SETGID);
     assert_eq!(fs.iput(&node), Ok(()));
 }
+
+#[test]
+fn every_allocator_leaves_the_reserve() {
+    // Each of the three allocators, alone in a call, takes what it can:
+    // fill() reaches the reserve through whichever guard trips first, so
+    // it cannot tell whether every one refuses. A call that grows a
+    // file's extent block after block (alloc_at) or starts extents in a
+    // leaf it already copied (alloc) allocates no node to stop it.
+    let mut fs = new(243);
+    let r = fs.reserve();
+    assert_eq!(r, 9);
+    fs.commit().unwrap();
+    assert!(fs.free_blocks() > r);
+    let mut taken = 0;
+    while fs.alloc(0).is_ok() {
+        taken += 1;
+    }
+    assert!(taken > 200, "{taken}");
+    assert_eq!(fs.free_blocks(), r, "alloc");
+    assert_eq!(fs.alloc(0), Err(E_NOSPC));
+    fs.abort();
+    while fs.alloc_node().is_ok() {}
+    assert_eq!(fs.free_blocks(), r, "alloc_node");
+    assert_eq!(fs.alloc_node(), Err(E_NOSPC));
+    fs.abort();
+    for b in FS_SUPERS..fs.blocks {
+        fs.alloc_at(b);
+    }
+    assert_eq!(fs.free_blocks(), r, "alloc_at");
+    fs.abort();
+    ok(&mut fs);
+}
+
+#[test]
+fn one_long_write_stops_at_the_reserve() {
+    let mut fs = new(243);
+    let f = fs.create(ROOT_INO, &cps("big"), T_FILE, MODE_FILE).unwrap().ino;
+    fs.commit().unwrap();
+    let mut n = 0;
+    let e = loop {
+        match fs.bmap_alloc(f, n) {
+            Ok(_) => n += 1,
+            Err(e) => break e,
+        }
+    };
+    assert_eq!((e, fs.free_blocks()), (E_NOSPC, fs.reserve()));
+    fs.abort();
+    ok(&mut fs);
+}
