@@ -44,6 +44,11 @@ def who(console: str, label: str) -> list[str]:
     return re.findall(rf"svcwho {label} ([^\n]*)", console)
 
 
+def nouser(fs: Filesystem) -> None:
+    fs.write("etc/svc.d/nouser", "svc.cmd=/bin/svcwho nouser\n")
+    fs.chmod("etc/svc.d/nouser", 0o640)
+
+
 def test_a_service_runs_as_its_own_user_with_its_own_environment(shell):
     console = boot(
         shell,
@@ -55,8 +60,10 @@ def test_a_service_runs_as_its_own_user_with_its_own_environment(shell):
             "TASTE=salty\nsvc.colour=red\n",
             "dhcp": "svc.cmd=/bin/svcwho dhcp\n",  # _dhcp, by its name
         },
-        # There is no _nouser, so it has no group to be put in either.
-        change=lambda fs: fs.write("etc/svc.d/nouser", "svc.cmd=/bin/svcwho nouser\n"),
+        # There is no _nouser, so the disk tool has no group to put it in:
+        # root's, mode 640, so that it passes the checks made before its
+        # user is looked up.
+        change=nouser,
     )
     base = "PATH=/bin:/sbin;HOME=/var/empty"
     httpd = f"uid={HTTPD},{HTTPD},{HTTPD} gid={HTTPD},{HTTPD},{HTTPD} groups={HTTPD}"
@@ -85,7 +92,8 @@ def test_a_service_runs_as_its_own_user_with_its_own_environment(shell):
 )
 def test_an_entry_others_could_change_or_read_is_left_out(shell, change):
     services = {
-        "bad": "svc.cmd=/bin/svcwho bad\nsvc.user=_httpd\n",
+        # svc.secret: nothing of a file left out is said on the console.
+        "bad": "svc.cmd=/bin/svcwho bad\nsvc.user=_httpd\nsvc.secret=hunter2\n",
         "good": "svc.cmd=/bin/svcwho good\nsvc.user=_httpd\n",
     }
     console = boot(shell, services, change=change)
@@ -94,6 +102,7 @@ def test_an_entry_others_could_change_or_read_is_left_out(shell, change):
         "with mode 640 or less" in console
     ), console
     assert who(console, "bad") == []
+    assert "hunter2" not in console and "svc.secret" not in console
     assert len(who(console, "good")) == 1  # the others still start
 
 
@@ -102,6 +111,17 @@ def test_a_faulting_service_is_started_again_until_svcd_gives_up(shell):
     assert console.count(" faulted") == 4  # the first start and three more
     assert console.count("svcd: dhcp ended, starting it again\n") == 3
     assert console.count("svcd: dhcp ended too often, giving up on it\n") == 1
+
+
+def test_svc_disabled_is_0_or_1(shell):
+    services = {
+        "on": "svc.cmd=/bin/svcwho on\nsvc.user=_dhcp\nsvc.disabled=0\n",
+        "yes": "svc.cmd=/bin/svcwho yes\nsvc.user=_dhcp\nsvc.disabled=yes\n",
+    }
+    console = boot(shell, services)
+    assert len(who(console, "on")) == 1, console
+    assert "svcd: /etc/svc.d/yes: svc.disabled is neither 0 nor 1" in console
+    assert who(console, "yes") == []
 
 
 def test_services_start_in_after_order_and_a_disabled_one_not_at_all(shell):
@@ -152,3 +172,21 @@ def test_the_repository_services_are_on_the_disk_as_svcd_takes_them():
     assert groups == {"dhcp": DHCP, "httpd": HTTPD, "sshd": 0, "telnetd": 0}
     for name, node in made.listdir("etc/svc.d"):
         assert (node.uid, node.mode & 0o7777) == (L["ROOT_UID"], 0o640), name
+
+
+def test_the_disk_tool_finds_the_service_user_as_trystd_does():
+    # A line whose ids do not read as a u32 is no user (trystd::users), so
+    # the next one with the name is; lines end at \n, a \r before it
+    # dropped, and \v splits nothing.
+    from tools.fs import put_services
+
+    passwd = (
+        "# users\nzed:x:1:1:\v_web:x:5:5:/:/x\n_web:x: 7:7:a:/:/x\n"
+        "_web:x:8:-8:b:/:/x\r\n_web:x:9:+34:c:/:/x\r\n"
+    )
+    made = Filesystem.new(8)
+    made.mkdir("etc")
+    made.write("etc/passwd", passwd)
+    put_services(made, {"web": "svc.user=_web\r\n", "zed": "svc.user=zed\n"})
+    groups = {n: node.gid for n, node in made.listdir("etc/svc.d")}
+    assert groups == {"web": 34, "zed": 1}

@@ -910,18 +910,46 @@ def put(fs: Filesystem, file: Path, path: str | None = None) -> str:
     return path
 
 
+def text_lines(text: str) -> list[str]:
+    """Lines as Rust's str::lines makes them, which trystd and sbin/svcd
+    read with: split at \n only, a \r before it dropped, no empty last
+    line. Python's splitlines also splits at \v, \f and other separators,
+    and so would read a file otherwise than the machine does."""
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return [line.removesuffix("\r") for line in lines]
+
+
+def _id(field: str) -> int | None:
+    """An id as Rust's u32::from_str reads one: an optional +, then digits
+    only, below 2^32. Python's int also takes spaces, _ and -."""
+    if not re.fullmatch(r"\+?[0-9]+", field) or int(field) >= 2**32:
+        return None
+    return int(field)
+
+
 def service_group(fs: Filesystem, name: str, text: str) -> int:
-    """The group of service `name`'s user, by the image's own /etc/passwd:
-    svc.user from its text, or _NAME, as sbin/svcd reads it."""
+    """The group of service `name`'s user, as sbin/svcd finds it: the last
+    svc.user of its text, or _NAME, then the first line of the image's own
+    /etc/passwd with that name and ids that read, by trystd::users' rules
+    (comments and empty lines left out, fields split at :, at least four)."""
     user = f"_{name}"
-    for line in text.splitlines():
+    for line in text_lines(text):
+        if not line or line.startswith("#"):
+            continue
         key, eq, value = line.partition("=")
         if eq and key == "svc.user":
             user = value
-    for line in fs.read("etc/passwd").splitlines():
-        fields = line.split(":")
-        if len(fields) >= 4 and fields[0] == user:
-            return int(fields[3])
+    for line in text_lines(fs.read("etc/passwd")):
+        if not line or line.startswith("#"):
+            continue
+        fields = line.split(":")[:7]
+        if len(fields) < 4 or fields[0] != user:
+            continue
+        uid, gid = _id(fields[2]), _id(fields[3])
+        if uid is not None and gid is not None:
+            return gid
     raise FsError(f"service {name}: no user {user} in /etc/passwd")
 
 

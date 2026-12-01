@@ -1523,7 +1523,7 @@ The `svc.` keys are svcd's:
 | `svc.cmd` | the program and its words, split at spaces, no shell; a bare name is looked for in `/sbin`, then `/bin` (not the service's `PATH`) | the file's name |
 | `svc.user` | the user it runs as, from `/etc/passwd`; its group from there, its supplementary groups from `/etc/group`. `root` for a daemon that becomes the user who signs in (`sshd`, `telnetd`) | `_NAME` |
 | `svc.after` | services to start first, names split at spaces; a cycle is said, and its services not started | name order |
-| `svc.disabled` | `1`: keep the entry, start nothing | started |
+| `svc.disabled` | `1`: keep the entry, start nothing; `0`: start it. Any other value makes the entry bad | started |
 
 Another `svc.` key is said and left out, so a newer key breaks no file.
 Every other key is the service's own, and goes in its environment as
@@ -1531,8 +1531,11 @@ written, with `PATH` (`/bin:/sbin`, unless the file gives one) and `HOME`
 (the user's): nothing of svcd's own environment, another service's, or
 an `svc.` key reaches it. A file must be root's, in the service user's
 group, and neither writable by that group nor open to others (mode 640
-or less), since it says what root starts; one that is not, that names
-no user there is, or has a line with no `=`, is said
+or less), since it says what root starts: its owner and mode are
+checked before it is read, its group once its user is known, and
+nothing it says is repeated on the console (an unknown `svc.` key, say)
+before both have passed. One that is not so, that names no user there
+is, or has a line with no `=`, is said
 (`svcd: /etc/svc.d/web: no such user`) and left out, and the others
 start all the same.
 
@@ -1544,7 +1547,7 @@ puts its own back, which it may, since its effective id stays root's
 throughout. The service so has all three user ids its user's, and cannot
 become root again. It stays in the foreground, its standard output and
 error on the console, as init's programs' are. svcd says each start
-(`svcd: started dhcp, process 9`). A service that exits is done; one
+(`svcd: started dhcp, process 10`). A service that exits is done; one
 that faults or is killed starts again, at most 3 times
 (`svcd: dhcp ended, starting it again`), then svcd gives up on it
 (`svcd: dhcp ended too often, giving up on it`). It keeps each service's

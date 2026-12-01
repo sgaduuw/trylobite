@@ -38,6 +38,9 @@ const RETRIES: u32 = 3;
 const PROGRAMS: [&str; 2] = ["/sbin/", "/bin/"];
 /// The service's PATH unless its file gives one, as Command's default.
 const PATH: &str = "/bin:/sbin";
+/// Why a service file is left out that someone else could have written,
+/// or that others could read.
+const UNSAFE: &str = "not root's, in the service user's group, with mode 640 or less";
 
 #[derive(Clone, Copy, PartialEq)]
 enum State {
@@ -133,6 +136,12 @@ fn service(name: &str) -> Option<Service> {
         Ok(_) => return bad("not a file"),
         Err(e) => return bad(e.description()),
     };
+    // What root starts: only root may change it, nor others read it. The
+    // owner and mode first, before anything of it is read or said; its
+    // group once its user is known.
+    if meta.uid() != sys::ROOT_UID || meta.mode() & 0o027 != 0 {
+        return bad(UNSAFE);
+    }
     let text = match fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) => return bad(e.description()),
@@ -143,6 +152,7 @@ fn service(name: &str) -> Option<Service> {
     let mut after = Vec::new();
     let mut disabled = false;
     let mut own = Vec::new();
+    let mut unknown = Vec::new();
     for line in text.lines() {
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -154,18 +164,24 @@ fn service(name: &str) -> Option<Service> {
             "svc.cmd" => cmd = String::from(value),
             "svc.user" => user = String::from(value),
             "svc.after" => after = value.split(' ').filter(|w| !w.is_empty()).map(String::from).collect(),
-            "svc.disabled" => disabled = value == "1",
+            "svc.disabled" => match value {
+                "0" => disabled = false,
+                "1" => disabled = true,
+                _ => return bad("svc.disabled is neither 0 nor 1"),
+            },
             "" => return bad("a line with no key"),
-            _ if key.starts_with("svc.") => say(&[&path, ": ", key, ": not svcd's, left out"]),
+            _ if key.starts_with("svc.") => unknown.push(key),
             _ => own.push((String::from(key), String::from(value))),
         }
     }
     let Some(u) = users::user_by_name(&user) else {
         return bad("no such user");
     };
-    // What root starts: only root may change it, nor others read it.
-    if meta.uid() != sys::ROOT_UID || meta.gid() != u.gid as i32 || meta.mode() & 0o027 != 0 {
-        return bad("not root's, in the service user's group, with mode 640 or less");
+    if meta.gid() != u.gid as i32 {
+        return bad(UNSAFE);
+    }
+    for key in unknown {
+        say(&[&path, ": ", key, ": not svcd's, left out"]);
     }
     let mut args = Vec::new();
     for word in cmd.split(' ').filter(|w| !w.is_empty()) {

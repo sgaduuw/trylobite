@@ -3984,7 +3984,15 @@ program's job, easier in Rust, and later answers `svctl`.
 - **A service file is root's, in its user's group, mode 640 or less.**
   It says what root starts, so nobody else may change it, and others
   may not read it, since a later `secrets=` key will name a file of the
-  same mode. A file that is not so is said and skipped, not fatal.
+  same mode. A file that is not so is said and skipped, not fatal. Its
+  owner and mode are checked before it is read, and nothing it says is
+  repeated on the console until its group has passed too (review,
+  2026-12-01): a file someone else could write must not get its words
+  onto root's console.
+- **The disk tool reads `/etc/passwd` as trystd does** (tools/fs.py
+  `text_lines`, `_id`): lines split at \n only, ids as Rust's u32 reads
+  them, a line whose ids do not read skipped. `make` and svcd then agree
+  on a service's group even for an odd file.
 - **Service users have a home that is not there.** Root's home is `/`,
   so a service user with home `/` would let root's
   `/.ssh/authorized_keys` sign in as it through sshd. `/var/empty` does

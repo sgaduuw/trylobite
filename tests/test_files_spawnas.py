@@ -114,6 +114,33 @@ def test_a_bad_record_starts_nothing():
     assert said(result) == [L["E_FAULT"], L["E_FAULT"], L["E_INVAL"], 3, 0]
 
 
+def test_the_record_is_checked_before_the_path_is_looked_up():
+    # No such file, but the id or the caller is wrong first: nothing of the
+    # filesystem is asked about a call that may not be made.
+    become = """
+        li    a0, SYS_SETUID
+        li    a1, KEEP_ID
+        li    a2, 5
+        li    a3, KEEP_ID
+        sys"""
+    program = report(
+        spawnas("nope", "-2"),
+        spawnas("nope", "7", at="la    a4, rec + 1"),
+        spawnas("nope", "KEEP_ID"),  # a good record: then the path
+        become,
+        spawnas("nope", "7"),
+        data=string("nope", "/bin/nope") + RECORD,
+    )
+    result = run(program, disk=disk(dirs=("bin",)))
+    assert said(result) == [
+        L["E_INVAL"],
+        L["E_FAULT"],
+        L["E_NOENT"],
+        0,
+        L["E_PERM"],
+    ]
+
+
 def test_the_record_carries_the_arguments():
     program = report(
         *started_and_ended(spawnas("p", "7", args="args", n="args_end - args")),
