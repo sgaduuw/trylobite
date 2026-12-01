@@ -530,6 +530,13 @@ class Filesystem:
 
     # --- changes
 
+    def batch(self, commands: list[tuple[str, ...]]) -> None:
+        """Run host tool commands, each its fields without the image, in
+        one process: each still a transaction of its own, but the image is
+        read and written once, for a test that makes thousands."""
+        lines = "".join("\t".join(fields) + "\n" for fields in commands)
+        self._run("batch", stdin=lines.encode())
+
     def mkdir(self, path: str) -> int:
         self._run("mkdir", _path(path))
         return self.stat(path).number
