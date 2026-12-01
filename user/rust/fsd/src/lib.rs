@@ -484,7 +484,7 @@ impl Server {
 
     // --- the FS_ calls ------------------------------------------------------
 
-    /// open(path, flags): the caller's lowest free descriptor, at the start
+    /// open(path, flags, mode): the caller's lowest free descriptor, at the start
     /// of the file or directory, for reading, writing or both (flags mod
     /// 3). O_CREAT makes an empty file if the name is free, O_TRUNC
     /// empties a file opened for writing, and O_APPEND writes at the end

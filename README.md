@@ -401,7 +401,7 @@ code. The programs use **trystd**, trylobite's own small version of
 Rust's standard library. There is no C compiler yet, so no software has
 been ported from elsewhere.
 
-Some things that are missing: a repair mode for `fsck`, a umask, SSH
+Some things that are missing: a repair mode for `fsck`, SSH
 rekeying (a session ends after about a gigabyte), and passphrases on
 SSH keys.
 

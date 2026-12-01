@@ -168,7 +168,8 @@ impl OpenOptions {
 
     /// The permission bits of a file this open makes, less the umask, as
     /// std's `OpenOptionsExt::mode`. The file server judges it: a value
-    /// past the permission bits wraps negative here and is E_INVAL there.
+    /// outside the permission bits (or one that wraps negative) is E_INVAL
+    /// there.
     pub fn mode(&mut self, mode: u32) -> &mut Self {
         self.mode = mode;
         self
