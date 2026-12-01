@@ -10,11 +10,13 @@
 //! A slot that changed is dirty until [`Store::flush`] writes it. The
 //! store may write a dirty block early to make room, but only a fresh
 //! one, which nothing on the disk points to yet (every changed node is,
-//! and so is a new data block); [`Store::seal`] is called on a node
-//! before it is written. A flush writes its dirty blocks in any order:
-//! what must reach the disk before what is the caller's to say, by
-//! flushing in turn ([`crate::Fs::commit`] flushes the tree, then the
-//! superblock naming it).
+//! and so is a new data block), and a node written early is sealed
+//! ([`crate::node::seal`]) so that it reads back sound. A flush seals
+//! nothing: [`crate::Fs::commit`] has sealed every new node, children
+//! first, since a parent records its children's sums. It writes its dirty
+//! blocks in any order: what must reach the disk before what is the
+//! caller's to say, by flushing in turn ([`crate::Fs::commit`] flushes
+//! the tree, then the superblock naming it).
 
 use crate::Result;
 
@@ -96,14 +98,14 @@ pub trait Store {
     fn set_checked(&mut self, s: Slot);
 
     /// Say that slot `s` holds a node, so that it is sealed (its sequence
-    /// number and sum filled in, [`crate::node::seal`]) before it is
-    /// written.
+    /// number and sum filled in, [`crate::node::seal`]) if it is written
+    /// early.
     fn set_node(&mut self, s: Slot);
 
-    /// The commit the nodes written from now on belong to.
+    /// The commit the nodes written early from now on belong to.
     fn set_seq(&mut self, seq: i64);
 
-    /// Write every dirty block, in any order, sealing each node first.
+    /// Write every dirty block, in any order, as it is.
     fn flush(&mut self) -> Result<()>;
 
     /// Drop every change since the last flush: dirty blocks are

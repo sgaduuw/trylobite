@@ -444,7 +444,7 @@ impl<S: Store> Fs<S> {
             newest = newest.or(Some(self.root));
             self.mark_supers();
             self.mark_boot();
-            match self.walk(self.root, -1) {
+            match self.walk(self.root, -1, self.live.sum) {
                 Ok(()) => {
                     self.super_used = b;
                     self.committed = Head { next_ino: self.next_ino, inodes: self.inodes, boot: self.boot };
@@ -547,15 +547,19 @@ impl<S: Store> Fs<S> {
 
     /// Mark node `b` and everything under it in use: E_IO for a node that
     /// is damaged, at the wrong level (`level`, or any at the root: -1),
-    /// or a block used twice.
-    fn walk(&mut self, b: i64, level: i64) -> Result<()> {
+    /// not of the sum `sum` its parent (or the root table) records, or a
+    /// block used twice.
+    fn walk(&mut self, b: i64, level: i64, sum: i64) -> Result<()> {
         if !self.in_range(b) || self.used.has(b) {
             return Err(E_IO);
         }
         self.used.set(b);
         let s = self.node(b)?;
         let here = node::level(&self.store, s);
-        if (level >= 0 && here != level) || !(0..crate::tree::DEPTH as i64).contains(&here) {
+        if (level >= 0 && here != level)
+            || !(0..crate::tree::DEPTH as i64).contains(&here)
+            || self.store.word(s, N_SUM as usize) != sum
+        {
             return Err(E_IO); // and so the walk goes at most DEPTH deep
         }
         let n = node::count(&self.store, s);
@@ -564,8 +568,9 @@ impl<S: Store> Fs<S> {
             let s = self.node(b)?; // the walk below may have moved it
             let next = pos + node::size(&self.store, s, pos);
             if here > 0 {
-                let child = node::value(&self.store, s, pos, 0);
-                self.walk(child, here - 1)?;
+                let child = node::value(&self.store, s, pos, CH_BLOCK as usize);
+                let sum = node::value(&self.store, s, pos, CH_SUM as usize);
+                self.walk(child, here - 1, sum)?;
             } else if node::klen(&self.store, s, pos) == 3
                 && self.store.word(s, pos + IT_KEY as usize + 1) == K_EXTENT
             {
@@ -593,6 +598,21 @@ impl<S: Store> Fs<S> {
             node::verify(&self.store, s)?;
             self.store.set_checked(s);
             self.store.set_node(s);
+        }
+        Ok(s)
+    }
+
+    /// Node `b`'s slot, as [`Fs::node`], reached from a parent that
+    /// records its sum as `sum`: E_IO if it is not the node written there
+    /// (a lost or misplaced write of a sound node). A fresh node's sum is
+    /// filled in at the commit, and the root has no parent (the mount
+    /// compares it with the root table's), so neither is compared: a walk
+    /// down from the root goes through this alone. The fresh set is asked
+    /// last, only when the sums differ: a read asks for every level.
+    pub fn child(&mut self, b: i64, sum: i64) -> Result<Slot> {
+        let s = self.node(b)?;
+        if b != self.root && self.store.word(s, N_SUM as usize) != sum && !self.fresh.has(b) {
+            return Err(E_IO);
         }
         Ok(s)
     }
@@ -675,7 +695,9 @@ impl<S: Store> Fs<S> {
 
     /// Put what this call did on the disk: every changed block, then the
     /// superblock naming the new root, in the block the last commit did
-    /// not write. Then the blocks the old tree used are free. E_IO if the
+    /// not write. Each new node is sealed first, children before parents,
+    /// since a parent records its children's sums and the superblock the
+    /// root's. Then the blocks the old tree used are free. E_IO if the
     /// disk refused, after which the filesystem must be mounted again.
     pub fn commit(&mut self) -> Result<()> {
         if !self.changed() {
@@ -698,12 +720,17 @@ impl<S: Store> Fs<S> {
         let seq = self.seq + 1;
         self.store.set_seq(seq);
         // The live entry changes in place (a Root is costly to copy in the
-        // file server), and goes back if the disk refuses. The root
-        // node's sum is not recorded yet: RT_SUM is 0.
+        // file server), and goes back if the disk refuses.
         let was = (self.live.root, self.live.sum);
         self.live.root = self.root;
-        self.live.sum = 0;
-        if let Err(e) = self.write_super(seq) {
+        let written = match self.seal_tree(seq) {
+            Ok(sum) => {
+                self.live.sum = sum;
+                self.write_super(seq)
+            }
+            Err(e) => Err(e),
+        };
+        if let Err(e) = written {
             self.mounted = false;
             self.store.discard();
             (self.live.root, self.live.sum) = was;
@@ -716,6 +743,59 @@ impl<S: Store> Fs<S> {
         self.fresh.empty();
         self.committed = Head { next_ino: self.next_ino, inodes: self.inodes, boot: self.boot };
         Ok(())
+    }
+
+    /// Seal every fresh node of the tree for commit `seq`, children
+    /// first, writing each one's sum into its parent: the root's sum (a
+    /// root that is not fresh: the sum it has). Fresh nodes hang only from
+    /// fresh parents (a change copies the path up to the root), so the
+    /// walk goes down into fresh children alone. Not recursive, so that
+    /// the file server's stack stays bounded: a stack of each node's block
+    /// and the position of the child it is at, and every slot found again
+    /// after a load, which may have moved it.
+    fn seal_tree(&mut self, seq: i64) -> Result<i64> {
+        use crate::tree::DEPTH;
+        let mut block = [0; DEPTH];
+        let mut pos = [0; DEPTH];
+        block[0] = self.root;
+        pos[0] = node::ITEMS;
+        let mut top = 0; // the stack's last entry
+        let mut sealed = None; // the sum of the child just sealed, for its parent
+        loop {
+            // The one load: an item taken or a sum put back is a turn.
+            let (b, p) = (block[top], pos[top]);
+            let s = self.node(b)?;
+            if let Some(sum) = sealed.take() {
+                let at = node::value_at(&self.store, s, p) + CH_SUM as usize;
+                self.store.set_word(s, at, sum);
+                pos[top] = p + node::size(&self.store, s, p);
+                continue;
+            }
+            let fresh = self.fresh.has(b); // only the root may not be
+            if fresh && node::level(&self.store, s) > 0 && p < node::end(&self.store, s) {
+                let c = node::value(&self.store, s, p, CH_BLOCK as usize);
+                if self.fresh.has(c) {
+                    if top + 1 == DEPTH {
+                        return Err(E_IO);
+                    }
+                    top += 1;
+                    block[top] = c;
+                    pos[top] = node::ITEMS;
+                } else {
+                    pos[top] = p + node::size(&self.store, s, p);
+                }
+                continue;
+            }
+            if fresh {
+                node::seal(&mut self.store, s, seq);
+            }
+            let sum = self.store.word(s, N_SUM as usize);
+            if top == 0 {
+                return Ok(sum);
+            }
+            top -= 1;
+            sealed = Some(sum);
+        }
     }
 
     /// Flush every changed block, then write superblock `seq` and flush

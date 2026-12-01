@@ -1,10 +1,12 @@
 //! The checker (fsck): everything a filesystem must be, checked from a
-//! mounted one. Mounting has already checked each node's sum and level
-//! and that no block is used twice; this checks the keys' order and the
-//! records' meaning: entries name inodes that are there, links and
-//! sizes add up, extents stay within their files, every inode is
-//! reachable from the root, and the superblock's counts are right. It
-//! says first what mounting found wrong with either superblock.
+//! mounted one. Mounting has already checked each node's sum and level,
+//! that each is the node its parent records, and that no block is used
+//! twice; this checks the children's sums again, since the disk may have
+//! lost a write since, and the keys' order and the records' meaning:
+//! entries name inodes that are there, links and sizes add up, extents
+//! stay within their files, every inode is reachable from the root, and
+//! the superblock's counts are right. It says first what mounting found
+//! wrong with either superblock.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -25,7 +27,8 @@ pub struct Record {
 }
 
 /// Every leaf item in key order, checking the tree's shape on the way:
-/// keys rise within each node and stay within what their parent says.
+/// keys rise within each node and stay within what their parent says,
+/// and each child is of the sum its parent records.
 pub fn records<S: Store>(fs: &mut Fs<S>) -> Result<Vec<Record>, String> {
     let mut out = Vec::new();
     let root = fs.root;
@@ -72,12 +75,17 @@ fn collect<S: Store>(
         if level == 0 {
             out.push(Record { key: *k, value: v.clone() });
         } else {
-            if v.len() != 1 {
-                return Err(format!("node {b}: a child that is not one block"));
+            if v.len() != CHILD_WORDS as usize {
+                return Err(format!("node {b}: a child that is not a block and a sum"));
+            }
+            let (c, sum) = (v[CH_BLOCK as usize], v[CH_SUM as usize]);
+            let cs = fs.node(c).map_err(|e| format!("node {c}: unreadable ({e})"))?;
+            if fs.store.word(cs, N_SUM as usize) != sum {
+                return Err(format!("node {b}: child {c}'s sum is not the one it records"));
             }
             let lo = if i > 0 { Some(k) } else { lo };
             let next = items.get(i + 1).map(|(k, _)| k).or(hi);
-            collect(fs, v[0], lo, next, out)?;
+            collect(fs, c, lo, next, out)?;
         }
     }
     Ok(())
@@ -104,8 +112,9 @@ pub fn supers<S: Store>(fs: &Fs<S>) -> Vec<String> {
     bad
 }
 
-/// Check the whole filesystem: a list of what is wrong, empty if
-/// nothing is.
+/// Check the whole filesystem, as mounted or committed (a call's new
+/// nodes have their sums filled in only at the commit): a list of what
+/// is wrong, empty if nothing is.
 pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
     let mut bad = supers(fs);
     let all = match records(fs) {

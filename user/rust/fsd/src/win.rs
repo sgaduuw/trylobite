@@ -82,9 +82,12 @@ impl Windows {
         Ok(())
     }
 
-    /// Write window `k`'s block, sealing it first if it is a node.
-    fn write(&mut self, k: usize) -> Result<()> {
-        if self.w[k].node {
+    /// Write window `k`'s block, sealing it first if it is a node and
+    /// `seal`: a fresh node written before the commit is sealed so that it
+    /// reads back sound, and the commit's flush writes the nodes it has
+    /// sealed, each parent holding its children's sums, as they are.
+    fn write(&mut self, k: usize, seal: bool) -> Result<()> {
+        if seal && self.w[k].node {
             tryfs::node::seal(self, k, self.seq);
         }
         self.disk_call(DK_WRITE, self.w[k].block, k)?;
@@ -108,7 +111,7 @@ impl Windows {
                 }
             }
             let k = best.ok_or(E_IO)?;
-            self.write(k)?;
+            self.write(k, true)?;
         }
         let k = best.ok_or(E_IO)?;
         self.make(k)?;
@@ -124,7 +127,7 @@ impl Windows {
         }
         if let Some(other) = self.find(b) {
             if self.w[other].dirty {
-                self.write(other)?;
+                self.write(other, true)?; // early, as victim's
             }
             self.w[other].block = NONE;
         }
@@ -242,7 +245,7 @@ impl Store for Windows {
         let mut result = Ok(());
         for k in 0..NW {
             if self.w[k].dirty && self.w[k].block != 0 {
-                if let Err(e) = self.write(k) {
+                if let Err(e) = self.write(k, false) {
                     result = Err(e);
                 }
             }
@@ -250,7 +253,7 @@ impl Store for Windows {
         result?;
         if let Some(k) = self.find(0) {
             if self.w[k].dirty {
-                self.write(k)?;
+                self.write(k, false)?;
             }
         }
         Ok(())

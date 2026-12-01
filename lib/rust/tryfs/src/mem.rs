@@ -2,16 +2,15 @@
 //! the tests use it. A disk image file is detrytus' (docs/platform.md):
 //! each tryte a little-endian i16, PAGE of them to a block.
 //!
-//! The blocks change in place, so the disk is them; a flush only seals
-//! the nodes. For the power-cut tests ([`MemStore::cut_after`]) it also
-//! keeps a disk of its own, which gets each flushed block in the order a
-//! disk would, until the power goes.
+//! The blocks change in place, so the disk is them, and a flush writes
+//! nothing (Fs::commit has sealed the nodes). For the power-cut tests
+//! ([`MemStore::cut_after`]) it also keeps a disk of its own, which gets
+//! each flushed block in the order a disk would, until the power goes.
 
 use std::collections::{HashMap, HashSet};
 use std::vec::Vec;
 
 use crate::layout::*;
-use crate::node;
 use crate::store::{Slot, Store};
 use crate::Result;
 
@@ -23,9 +22,7 @@ pub struct MemStore {
     /// Blocks changed since the last flush, as they were before.
     undo: HashMap<usize, Vec<i64>>,
     dirty: HashSet<usize>,
-    nodes: HashSet<usize>,
     checked: HashSet<usize>,
-    seq: i64,
     cut: Option<Cut>,
 }
 
@@ -106,9 +103,7 @@ impl MemStore {
             blocks,
             undo: HashMap::new(),
             dirty: HashSet::new(),
-            nodes: HashSet::new(),
             checked: HashSet::new(),
-            seq: 0,
             cut: None,
         }
     }
@@ -202,7 +197,6 @@ impl Store for MemStore {
         self.keep(s);
         self.blocks[s].iter_mut().for_each(|w| *w = 0);
         self.dirty.insert(s);
-        self.nodes.remove(&s);
         self.checked.insert(s);
         Ok(s)
     }
@@ -228,7 +222,6 @@ impl Store for MemStore {
 
     fn forget(&mut self, b: i64) {
         self.dirty.remove(&(b as usize));
-        self.nodes.remove(&(b as usize));
     }
 
     fn checked(&self, s: Slot) -> bool {
@@ -239,13 +232,10 @@ impl Store for MemStore {
         self.checked.insert(s);
     }
 
-    fn set_node(&mut self, s: Slot) {
-        self.nodes.insert(s);
-    }
+    // Nothing is written before a flush, so no node is sealed here.
+    fn set_node(&mut self, _s: Slot) {}
 
-    fn set_seq(&mut self, seq: i64) {
-        self.seq = seq;
-    }
+    fn set_seq(&mut self, _seq: i64) {}
 
     fn flush(&mut self) -> Result<()> {
         if self.cut.as_ref().is_some_and(|c| c.off) {
@@ -256,12 +246,6 @@ impl Store for MemStore {
         // disk, the same each run. Which order is the caller's to choose:
         // Fs::commit flushes the tree, then the superblock on its own.
         dirty.sort();
-        for &s in &dirty {
-            if self.nodes.contains(&s) {
-                node::seal(self, s, self.seq);
-            }
-        }
-        self.dirty.clear(); // sealing set them dirty again
         if let Some(cut) = &mut self.cut {
             for &s in &dirty {
                 if !cut.write(s, &self.blocks[s]) {

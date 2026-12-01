@@ -1,14 +1,18 @@
 //! The superblocks and the root table they hold: what mounts, what is
 //! damage, and what this version refuses.
 
+use std::string::String;
 use std::vec::Vec;
 
 use crate::check::check;
 use crate::fs::{Boot, Fs, Root, Super, Time, read_root, word_of, write_root};
 use crate::layout::*;
 use crate::mem::MemStore;
+use crate::node;
 use crate::store::Store;
 use crate::tests::{cps, names, new, remount};
+use crate::tree::Item;
+use crate::Key;
 
 /// Damage word `word` of block `block` in a disk image: its low tryte's
 /// low byte xored with 1, a bit the disk lost.
@@ -132,7 +136,14 @@ fn the_live_entry_sits_where_the_layout_says() {
     let w = |k: i64| st.word(s, (SB_TABLE + k) as usize);
     assert_eq!(w(RT_KIND), RT_LIVE);
     assert_eq!(w(RT_ROOT), fs.root);
-    assert_eq!(w(RT_SUM), 0);
+    // RT_SUM is the root node's sum, read raw from the node's block, and
+    // not 0, so that the comparison says something.
+    let rs = st.load(fs.root).unwrap();
+    let root_sum = st.word(rs, N_SUM as usize);
+    assert_ne!(root_sum, 0);
+    let s = st.load(0).unwrap();
+    let w = |k: i64| st.word(s, (SB_TABLE + k) as usize);
+    assert_eq!(w(RT_SUM), root_sum);
     assert_eq!(w(RT_ORIGIN), 0);
     assert_eq!(w(RT_BASE), 0);
     assert_eq!(w(RT_ATTACH), ROOT_INO);
@@ -572,4 +583,197 @@ fn a_superblock_naming_a_root_or_size_it_cannot_have_is_damaged() {
         assert_eq!(fs.mount(), Ok(()), "word {word} = {value}");
         assert_eq!(fs.supers, [Super::Damaged, Super::Good(1)], "word {word} = {value}");
     }
+}
+
+/// A filesystem whose root is an inner node over several leaves.
+fn tall() -> Fs<MemStore> {
+    let mut fs = new(200);
+    for i in 0..400 {
+        fs.create(ROOT_INO, &cps(&std::format!("file-{i:03}")), T_FILE, MODE_FILE).unwrap();
+    }
+    fs.commit().unwrap();
+    fs
+}
+
+#[test]
+fn inner_nodes_record_each_childs_sum() {
+    let mut fs = tall();
+    let root = fs.root;
+    let s = fs.node(root).unwrap();
+    assert!(node::level(&fs.store, s) > 0);
+    let n = node::count(&fs.store, s);
+    let mut pos = node::ITEMS;
+    for _ in 0..n {
+        let s = fs.node(root).unwrap();
+        let vlen = node::vlen(&fs.store, s, pos);
+        let c = node::value(&fs.store, s, pos, CH_BLOCK as usize);
+        let sum = node::value(&fs.store, s, pos, CH_SUM as usize);
+        let next = pos + node::size(&fs.store, s, pos);
+        assert_eq!(vlen, CHILD_WORDS as usize);
+        let cs = fs.node(c).unwrap();
+        assert_eq!(fs.store.word(cs, N_SUM as usize), sum);
+        pos = next;
+    }
+    let rs = fs.node(root).unwrap();
+    assert_eq!(fs.live.sum, fs.store.word(rs, N_SUM as usize));
+    // Raw in the superblock too, and every node's own sum sound when read
+    // afresh: a parent sealed before its child's sum went in would not be.
+    let st = MemStore::from_image(&fs.store.image());
+    let b = (fs.seq & 1) as usize;
+    assert_eq!(st.word(b, (SB_TABLE + RT_SUM) as usize), fs.live.sum);
+    let mut again = remount(&fs);
+    assert!(check(&mut again).is_empty(), "{:?}", check(&mut again));
+}
+
+/// Node `b`'s last item's child.
+fn last_child(fs: &mut Fs<MemStore>, b: i64) -> i64 {
+    let s = fs.node(b).unwrap();
+    assert!(node::level(&fs.store, s) > 0, "node {b} is a leaf");
+    let mut pos = node::ITEMS;
+    for _ in 1..node::count(&fs.store, s) {
+        pos += node::size(&fs.store, s, pos);
+    }
+    node::value(&fs.store, s, pos, CH_BLOCK as usize)
+}
+
+/// tall(), then a file "zzz", committed: the image after, the old tree's
+/// root and last leaf, the new tree's, and zzz's inode number. zzz's
+/// inode is the highest key, so the new last leaf is fresh in that commit,
+/// and the old one, a sound node it replaced, is still on the disk.
+fn zzz() -> (Vec<u8>, [usize; 2], [usize; 2], i64) {
+    let mut fs = tall();
+    let before = fs.store.image();
+    let r = fs.root;
+    let old = [r, last_child(&mut fs, r)];
+    let zzz = fs.create(ROOT_INO, &cps("zzz"), T_FILE, MODE_FILE).unwrap().ino;
+    fs.commit().unwrap();
+    let r = fs.root;
+    let new = [r, last_child(&mut fs, r)];
+    let image = fs.store.image();
+    let w = 2 * PAGE as usize;
+    let block = |im: &[u8], b: i64| im[b as usize * w..(b as usize + 1) * w].to_vec();
+    for i in 0..2 {
+        assert_ne!(old[i], new[i], "a new block for each");
+        assert!(!fs.in_use(old[i]), "the old one is free");
+        assert_eq!(block(&image, old[i]), block(&before, old[i]), "and still on the disk");
+        assert_ne!(block(&image, new[i]), block(&image, old[i]), "and not the new one");
+    }
+    let s = fs.node(new[1]).unwrap();
+    let mut pos = node::ITEMS;
+    for _ in 1..node::count(&fs.store, s) {
+        pos += node::size(&fs.store, s, pos);
+    }
+    let k = node::key(&fs.store, s, pos);
+    assert_eq!((k.ino(), k.kind()), (zzz, K_INODE), "the new last leaf ends with zzz's inode");
+    (image, old.map(|b| b as usize), new.map(|b| b as usize), zzz)
+}
+
+/// [`zzz`]'s image, its new last leaf, its old one, and zzz's inode.
+fn stale_leaf() -> (Vec<u8>, usize, usize, i64) {
+    let (image, old, new, zzz) = zzz();
+    (image, new[1], old[1], zzz)
+}
+
+/// `image` with block `from` copied over block `to`: a sound node in the
+/// wrong place, as a lost or misplaced write leaves one.
+fn copied(image: &[u8], from: usize, to: usize) -> Vec<u8> {
+    let w = 2 * PAGE as usize;
+    let mut out = image.to_vec();
+    out.copy_within(from * w..(from + 1) * w, to * w);
+    out
+}
+
+#[test]
+fn a_stale_child_is_caught_by_its_parent() {
+    let (image, new_leaf, old_leaf, _) = stale_leaf();
+    let image = copied(&image, old_leaf, new_leaf); // a sound node, the wrong one
+    let mut fs = Fs::new(MemStore::from_image(&image));
+    fs.mount().unwrap();
+    assert!(matches!(fs.supers[fs.super_used ^ 1], Super::TreeDamaged(_)), "{:?}", fs.supers);
+    assert!(!names(&mut fs, ROOT_INO).contains(&String::from("zzz")));
+}
+
+#[test]
+fn a_stale_root_is_caught_by_the_superblock() {
+    let (image, old, new, _) = zzz();
+    let image = copied(&image, old[0], new[0]);
+    let mut fs = Fs::new(MemStore::from_image(&image));
+    fs.mount().unwrap();
+    assert!(matches!(fs.supers[fs.super_used ^ 1], Super::TreeDamaged(_)), "{:?}", fs.supers);
+    assert!(!names(&mut fs, ROOT_INO).contains(&String::from("zzz")));
+}
+
+#[test]
+fn a_read_through_a_stale_child_fails() {
+    let (image, new_leaf, old_leaf, zzz) = stale_leaf();
+    let mut fs = Fs::new(MemStore::from_image(&image));
+    fs.mount().unwrap();
+    let node = fs.iget(zzz).unwrap(); // read from the sound disk
+    fs.forget_cached();
+    fs.store = MemStore::from_image(&copied(&image, old_leaf, new_leaf)); // the disk lost a write after the mount
+    // iget says E_IO for a record that is not there too: get tells a
+    // stale leaf (E_IO) from one without the record (Ok(false)).
+    let mut it = Item::new();
+    assert_eq!(fs.get(&Key::inode(zzz), &mut it), Err(E_IO));
+    assert_eq!(fs.iget(zzz).map(|n| n.ino), Err(E_IO));
+    // A write goes down the same way, and must not copy the stale leaf
+    // into the next commit's tree.
+    assert_eq!(fs.iput(&node), Err(E_IO));
+    fs.abort();
+    let bad = check(&mut fs);
+    assert!(bad.iter().any(|e| e.ends_with("'s sum is not the one it records")), "{bad:?}");
+}
+
+/// Node `b`'s items' keys.
+fn keys_of(fs: &mut Fs<MemStore>, b: i64) -> Vec<Key> {
+    let s = fs.node(b).unwrap();
+    let mut pos = node::ITEMS;
+    let mut out = Vec::new();
+    for _ in 0..node::count(&fs.store, s) {
+        out.push(node::key(&fs.store, s, pos));
+        pos += node::size(&fs.store, s, pos);
+    }
+    out
+}
+
+#[test]
+fn a_root_that_gives_way_to_a_stale_child_fails() {
+    // A root left with one child gives way to it, and the next commit
+    // records that child's sum as the root's: it must be the node its
+    // parent recorded, or the commit would make a lost write the tree.
+    let mut fs = new(50);
+    let keys: Vec<Key> = (1000..1500).map(Key::inode).collect();
+    for k in &keys {
+        fs.put(k, &[7; INODE_WORDS as usize]).unwrap();
+    }
+    fs.commit().unwrap();
+    let three = fs.root;
+    assert_eq!(keys_of(&mut fs, three).len(), 2, "a root over two leaves");
+    let s = fs.node(three).unwrap();
+    let left = node::value(&fs.store, s, node::ITEMS, CH_BLOCK as usize);
+    let old_right = last_child(&mut fs, three);
+    let before = fs.store.image();
+    // The last record: a new right leaf, the old one left on the disk.
+    fs.put(&keys[499], &[8; INODE_WORDS as usize]).unwrap();
+    fs.commit().unwrap();
+    let four = fs.root;
+    let new_right = last_child(&mut fs, four);
+    let s = fs.node(four).unwrap();
+    assert_eq!(node::value(&fs.store, s, node::ITEMS, CH_BLOCK as usize), left, "the same left leaf");
+    assert_ne!(new_right, old_right);
+    let image = fs.store.image();
+    let w = 2 * PAGE as usize;
+    let block = |im: &[u8], b: i64| im[b as usize * w..(b as usize + 1) * w].to_vec();
+    assert_eq!(block(&image, old_right), block(&before, old_right), "the old right leaf is on the disk");
+    let mut fs = Fs::new(MemStore::from_image(&image));
+    fs.mount().unwrap();
+    let gone = keys_of(&mut fs, left);
+    fs.store = MemStore::from_image(&copied(&image, old_right as usize, new_right as usize));
+    // Every record of the left leaf: the last delete leaves the root one
+    // child, the right leaf, which the disk has lost the write of.
+    let (last, rest) = gone.split_last().unwrap();
+    for k in rest {
+        assert_eq!(fs.delete(k), Ok(true));
+    }
+    assert_eq!(fs.delete(last), Err(E_IO));
 }
