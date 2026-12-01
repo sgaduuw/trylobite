@@ -411,3 +411,33 @@ fn the_last_but_one_tree_survives_a_cut_in_the_next_commit() {
         }
     }
 }
+
+/// Two cuts with a reboot between, in the same commit: the first cut at
+/// every write (and a superblock torn after one word), a mount afresh,
+/// which rebuilds the hold from the disk the cut left, then the same op
+/// cut again at every write. The older superblock's tree must still be
+/// whole: with the newest tree damaged, the mount falls back to it.
+#[test]
+fn a_reboot_between_two_cuts_keeps_the_fallback() {
+    let steps = images();
+    let mut runs = 0;
+    for i in 1..OPS.len() {
+        let after_i = &steps[i + 1].0;
+        let at = newest_of(&mounted(after_i, format_args!("after op {i}")));
+        let next = OPS.get(i + 1).unwrap_or(&OPS[0]);
+        let w = writes_of(after_i, next);
+        let firsts = (0..w).map(|k| (k, 0)).chain([(w - 1, 1)]);
+        for (k1, torn) in firsts {
+            let (_, first) = cut_run(after_i, next, k1, torn);
+            let w2 = writes_of(&first, next);
+            for k2 in 0..w2 {
+                let (_, disk) = cut_run(&first, next, k2, 0);
+                let what =
+                    std::format!("op {i}, {next:?} cut after {k1} (torn {torn}), rebooted, cut after {k2} of {w2}");
+                falls_back(disk, at, &steps[i].1, &what);
+                runs += 1;
+            }
+        }
+    }
+    assert!(runs > 0);
+}
