@@ -2,132 +2,155 @@
 
 ## Intent
 
-Each daemon runs as a user of its own (`_dhcp`, `_httpd`), not as root,
-so that a fault in one cannot touch another's files or processes. The
-servers init needs (console, disk, files, pipes, network) stay as they
-are. Daemons move out of `/etc/init` into one file each under
-`/etc/svc.d`, which carries how init starts the daemon and the daemon's
-own settings. A later tool, `svctl`, manages them, borrowing rcctl's
-ideas but not its name.
+Each daemon that needs no special right runs as a user of its own
+(`_dhcp`, `_httpd`), not as root, so that a fault in one cannot touch
+another's files or processes. The servers init needs (console, disk,
+files, pipes, network) stay as they are. Daemons move out of
+`/etc/init` into one file each under `/etc/svc.d`, which carries how
+they start and their own settings. A Rust supervisor, `svcd`, reads
+that directory, starts and restarts them, and later answers `svctl`,
+a management tool borrowing rcctl's ideas but not its name.
 
 Settled with Eelco, 2026-12-01.
 
 ## What exists (main at 8920d28)
 
-- `user/init.s` starts the bootstrap rows (consd, diskd, fsd) first and
-  unconditionally, since it needs them to read `/etc/init`. Then the
-  servers `/etc/init` names (`pipe`, `net`, `ip`), in `init_rows` order,
-  then program lines (a path and words), then the shell or `login`.
+- `user/init.s` (assembly) starts the bootstrap rows (consd, diskd,
+  fsd) first and unconditionally, since it needs them to read
+  `/etc/init`. Then the servers `/etc/init` names (`pipe`, `net`, `ip`),
+  in `init_rows` order, then program lines (a path and words, through
+  the file server's `FS_SPAWN`), then the shell or `login`.
 - A program that exits is done; one that faults or is killed starts
   again, up to `INIT_RETRIES`. A server that ends takes down and
   restarts what needs it.
 - Everything init starts runs as root. `spawnw` takes a user id in `a5`
-  (root callers only); there is no group argument (PR 9 adds one).
+  (root callers only); `FS_SPAWN` passes none, so a program runs as its
+  caller unless the file is setuid.
+- A new process starts with its parent's user ids, group ids and
+  supplementary groups (docs/kernel.md, Users). There is no `exec`.
 - `environ(address)` sets the environment every later child copies
   (docs/kernel.md, The environment).
 - Signals with `KILL_ANY` already refuse other users' processes; no
   change needed.
 - ipd and netd check nothing about the caller: any user may set
-  addresses or listen on any port. So dhcp, sshd and httpd can run
+  addresses or listen on any port. So dhcp and httpd can run
   unprivileged today. (That openness is a gap of its own; see Left out.)
-- `stepclock` is limited to init's children, not to root, so ntpd keeps
-  working as `_ntpd`.
+- `stepclock` is limited to init's children.
 
 ## Depends on
 
 - **PR 8 (umask)** and **PR 9 (setgid)** from the filesystem robustness
-  effort. Assume both land; do not duplicate them. PR 9's kernel change
-  for spawning with a group is what lets init start a service with its
-  group as well as its user.
+  effort, for a shared group-writable webroot. Assume both land; do not
+  duplicate them. This design does not need PR 9's spawn-with-group:
+  `svcd` sets its own group ids before each spawn instead (below).
 
 ## The design
 
-### `/etc/init`: the critical set
+### init and `/etc/init`: unchanged in code
 
-- Keeps the server names and `login`. Program lines move out (below).
-- consd, diskd and fsd stay hard-coded, started before the file is
-  read; they run as root, as now.
-- A file that cannot be parsed: init says so on the console and starts
-  only the bootstrap rows and the shell, not a guess.
-- Critical servers keep today's policy: an ending server restarts with
-  everything that needs it.
+- `init.s` needs no change. `/etc/init` keeps its server names, `login`,
+  and program lines, which init starts as root and supervises as now.
+- Program lines are for the few programs that need what only init's
+  children have. Today that is `ntpd`, which `stepclock` requires to be
+  init's child (Eelco, 2026-12-01: ntpd stays here, as root, rather
+  than give the kernel a group number to trust).
+- `/sbin/svcd` is one of those program lines. Init restarts it if it
+  faults; it should never exit on its own.
 
-### `/etc/svc.d/<name>`: one daemon per file
+### `svcd`: the supervisor (`sbin/svcd.rs`, Rust, runs as root)
+
+- On start, lists `/etc/svc.d` and starts every entry not disabled, in
+  `svc.after` order and otherwise name order.
+- For each service, before spawning: sets its own environment
+  (`environ`) to the one built for the service, sets its own group ids
+  (`setgid`, all three) and supplementary groups (`setgroups`) to the
+  service user's, then spawns through `FS_SPAWN` with the service's
+  user id (below), then restores its own environment and groups. Being
+  root (effective user 0 throughout), it may change its groups back.
+- Supervises: a service that exits is done; one that faults or is
+  killed restarts, up to a retry limit, then `svcd` gives up on it and
+  says so on the console. A bad entry is said and skipped; it never
+  stops the others.
+- Its state per service (process, state, restarts, last exit) is kept
+  so `svctl` can read it later; the control channel itself is a later
+  PR.
+
+### `FS_SPAWN` with a user id
+
+- The file server's spawn gains a user id to run the child as, which
+  only a root caller may give (`E_PERM` otherwise), passed to `spawnw`'s
+  `a5`. `KEEP_ID` keeps today's behaviour, setuid bit included.
+- trystd gains it, typed (for example `process::spawn_file_as`).
+- docs/filesystem.md's `FS_SPAWN` row and `FS_PROTOCOL` change with it.
+
+### `/etc/svc.d/<name>`: one service per file
 
 - The file name is the service name. An empty file is a valid entry.
 - Lines are `key=value`. Empty lines and lines starting with `#` say
   nothing.
-- `svc.<key>` lines are init's; every other key is the service's own
+- `svc.<key>` lines are `svcd`'s; every other key is the service's own
   setting. The prefix keeps the two apart so a daemon's own `user` or
-  `cmd` never collides with init's, and init can add keys later.
-- Init's keys:
-  - `svc.cmd`: the program and its arguments, split at spaces, no shell.
-    Default: the file name, looked up in `/sbin` then `/bin` (fixed, not
-    the service's `PATH`). An absolute path skips the lookup.
-  - `svc.user`: default `_<name>`, looked up in `/etc/passwd`. Its group
-    is the passwd entry's group.
-  - `svc.after`: names of other services or critical servers to start
-    first. A critical server may never wait on a service; a load-time
-    error, not a hang.
-  - `svc.restart`, `svc.reload`, `svc.disabled`: reserved for the
-    builder or a later PR; keep the parser accepting unknown `svc.`
-    keys with a warning so adding one breaks no file.
+  `cmd` never collides, and `svcd` can add keys later.
+- `svcd`'s keys:
+  - `svc.cmd`: the program and its arguments, split at spaces, no
+    shell. Default: the file name, looked up in `/sbin` then `/bin`
+    (fixed, not the service's `PATH`). An absolute path skips the
+    lookup.
+  - `svc.user`: default `_<name>`, from `/etc/passwd`; its group and
+    supplementary groups from the passwd entry and `/etc/group`.
+    `root` is allowed, for daemons that switch users (sshd, telnetd).
+  - `svc.after`: names of other services to start first. A cycle is
+    an error said at load, not a hang.
+  - `svc.disabled=1`: keep the entry, start nothing.
+  - Unknown `svc.` keys: said, ignored, so adding one breaks no file.
 - Service keys become the service's environment, `key=value` as
-  written. Init builds each service's environment only from that file
-  plus a fixed base (`PATH`, `HOME` from passwd); nothing from init's
-  own environment and no `svc.` key reaches it.
-- File mode `root:_<name> 0640`. Init refuses (says, skips) a file
-  that others can read or anyone but root can write. Secrets, if
-  needed later, go in a file a `secrets=` key names, same mode.
-- A service must stay in the foreground; its standard output and error
-  go to the console, as program lines' do now.
-- Started after every critical server is up, in `svc.after` order and
-  otherwise name order. A service that exits is done; one that faults
-  or is killed restarts up to `INIT_RETRIES`, then init gives up on it
-  and boot continues. A bad file is said and skipped.
-- Shutdown: services end before critical servers.
+  written, plus a fixed base (`PATH`, `HOME` from passwd). Nothing of
+  `svcd`'s own environment and no `svc.` key reaches it.
+- File mode: owned by root, group the service's, not readable by
+  others, writable by root only. `svcd` refuses (says, skips) an entry
+  that is not. Secrets, if needed later, go in a file a `secrets=` key
+  names, same mode.
+- A service stays in the foreground; its standard output and error go
+  to the console, as init's programs' do.
 
 ### Service users
 
-- `/etc/passwd` and `/etc/group` gain `_dhcp`, `_ntpd`, `_sshd`,
-  `_telnetd`, `_httpd`: one user and one group each, shell
-  `/bin/false` or equivalent, password locked in `/etc/shadow`.
-- sshd may need to read users' `authorized_keys` and switch to the
-  user who logs in. If it cannot as `_sshd`, it stays root for now and
-  the gap is written down, not papered over.
+- `/etc/passwd`, `/etc/group` and `/etc/shadow` gain `_dhcp`, `_httpd`,
+  one user and one group each, a shell that refuses logins, password
+  locked. `_ntpd` waits until ntpd can leave init.
+- sshd and telnetd stay root (`svc.user=root`): they switch to the user
+  who logs in.
 
-### Migration
+### Migration (the repository's `etc/`)
 
-- The repository's `/etc/init` moves `dhcp -d`, `ntpd`, `sshd` (and the
-  commented telnetd, httpd) to `etc/svc.d/` files. `dhcp -d` becomes
-  `svc.cmd=dhcp -d`, or dhcp reads a setting; the builder's call.
-- Program lines left in an old `/etc/init`: either still accepted, as
-  root, with a warning, or refused. Builder's call; document it.
+- `etc/init`: keeps `pipe`, `net`, `ip`, `/sbin/ntpd`, gains
+  `/sbin/svcd`; loses dhcp, sshd, and the commented telnetd and httpd.
+- `etc/svc.d/dhcp` (`svc.cmd=dhcp -d`), `etc/svc.d/sshd`
+  (`svc.user=root`), `etc/svc.d/telnetd` and `etc/svc.d/httpd` with
+  `svc.disabled=1` (both off today).
+- `make` and `tools/fs.py` put `etc/svc.d` on the disk with those
+  modes and groups.
 
 ### `svctl` (later PR)
 
 Verbs after rcctl: `enable`, `disable`, `start`, `stop`, `restart`,
 `check`, `reload`, `get`, `set`, `ls all|on|off|started|stopped|failed|
-rogue`. Enabled means the file exists. Packages ship disabled defaults
-in a system directory (for example `/usr/share/svc/`); `enable` copies
-one into `/etc/svc.d`, after which it is the admin's. No `order` verb:
-order is `svc.after` plus the two phases. Critical servers are shown
-but `enable`, `disable` and `stop` refuse them. Needs init to keep
-per-service state (process, state, restarts, last exit) and a control
-channel; build those in the PR that needs them, not before.
+rogue`. Enabled means the file exists and is not disabled. Packages
+ship disabled defaults in a system directory (for example
+`/usr/share/svc/`); `enable` copies one into `/etc/svc.d`, after which
+it is the admin's. No `order` verb. Programs in `/etc/init` are shown
+but refused. Talks to `svcd` over a control channel added in that PR.
 
 ## Left out
 
 - **Network privilege.** ipd and netd accept any caller. Who may set
   addresses or listen below 1024 is a separate decision.
-- `svc.restart` policies beyond today's, resource limits, reserved
-  process slots.
+- **ntpd as `_ntpd`**, until the clock right is settled otherwise.
+- Restart policies beyond the default, resource limits.
 
 ## Delivery
 
-1. Service users in passwd/group/shadow; init starts program lines as
-   a user (needs a way to pass a user id through the file server's
-   spawn; PR 9 for the group).
-2. `/etc/svc.d` loading, key parsing, the per-service environment and
-   file-mode checks; move the repository's daemons there.
-3. Per-service state and the control channel, then `svctl`.
+1. `FS_SPAWN` with a user id, in fsd, trystd and docs, with tests.
+2. `svcd`, the `/etc/svc.d` format, service users, and moving the
+   repository's daemons, with tests.
+3. The control channel and `svctl`.
