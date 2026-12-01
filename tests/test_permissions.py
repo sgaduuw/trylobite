@@ -182,14 +182,32 @@ def test_a_creator_outside_the_group_cannot_make_a_setgid_file(shell):
         "mkdir /pub\nchown 0:5 /pub\nchmod 2777 /pub\nmkdir /plain\nchmod 777 /plain\n"
         "asuser 7 7 mkmode 2755 /pub/p\nmkmode 2755 /pub/q\n"
         "asuser 7 7 mkmode 2755 /plain/r\nasuser 7 7 mkmode -d 2755 /pub/dd\n"
+        "asuser 7 5 mkmode 2755 /pub/s\n"
         "ls -l /pub\nls -l /plain\n",
     )
-    # Four creations ran, none refused.
+    # Five creations ran, none refused.
     assert "mkmode:" not in out, out
     assert "-rwxr-xr-x  1    7    5       0 p\n" in out, out  # not in group 5
     assert "-rwxr-sr-x  1    0    5       0 q\n" in out, out  # root keeps it
     assert "-rwxr-sr-x  1    7    7       0 r\n" in out, out  # its own group
     assert "drwxr-sr-x  2    7    5       2 dd/\n" in out, out  # a directory keeps it
+    assert "-rwxr-sr-x  1    7    5       0 s\n" in out, out  # a member keeps it
+
+
+def test_chmod_by_an_owner_outside_the_group_clears_setgid_on_a_file(shell):
+    out = said(
+        shell,
+        "mkdir /home\nchown 7 /home\ntouch /home/f\nchown 7:5 /home/f\n"
+        "asuser 7 7 chmod 2755 /home/f\ntouch /home/g\nchown 7:7 /home/g\n"
+        "asuser 7 7 chmod 2755 /home/g\ntouch /home/h\nchown 7:5 /home/h\n"
+        "chmod 2755 /home/h\nmkdir /home/dd\nchown 7:5 /home/dd\n"
+        "asuser 7 7 chmod 2775 /home/dd\nls -l /home\n",
+    )
+    assert "chmod:" not in out, out
+    assert "-rwxr-xr-x  1    7    5" in out, out  # f: owner not in group 5
+    assert "-rwxr-sr-x  1    7    7" in out, out  # g: its own group
+    assert "-rwxr-sr-x  1    7    5" in out, out  # h: root keeps it
+    assert "drwxrwsr-x  2    7    5" in out, out  # dd: a directory keeps it
 
 
 def test_a_copy_keeps_the_permissions_so_a_program_stays_one(shell):

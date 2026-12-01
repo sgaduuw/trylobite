@@ -997,6 +997,12 @@ impl Server {
                 return Err(E_PERM);
             }
             node.mode = mode;
+            // As Linux does, an owner outside the file's group cannot set
+            // its setgid bit: it would run the file with a group it is not
+            // in. The same predicate as creation (Who::keeps_setgid).
+            if !who.keeps_setgid(node.gid, node.is_dir()) {
+                node.mode &= !MODE_SETGID;
+            }
             Ok(())
         })
     }

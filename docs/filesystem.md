@@ -378,7 +378,7 @@ anything but run a file that no class may run. A refusal is `E_ACCES`
 | making a name (`open` with `O_CREAT`, `mkdir`), removing one (`unlink`, `rmdir`) or `rename` | write on the directory, both directories for `rename`, and write on a directory that `rename` moves to another parent, whose `..` changes. In a sticky directory (`MODE_STICKY`, 0o1000, as `/tmp` is on Unix) only the file's owner, the directory's or root may remove or rename a name: `E_PERM` |
 | `spawnf` | x on the file; a directory is `E_ACCES`. With `MODE_SETUID` (0o4000) the program runs as the file's owner, effective and saved (`spawnw`'s run-as); with `MODE_SETGID` (0o2000) it runs in the file's group, effective and saved, its real group and supplementary groups the caller's (`spawnas`, so the group goes with the user id in one call) |
 | `chdir` | x on the directory |
-| `chmod` | the owner or root: `E_PERM` |
+| `chmod` | the owner or root: `E_PERM`. An owner who is not in the file's group (and not root) finds `MODE_SETGID` cleared on a file, as at creation; a directory keeps it |
 | `chown` | root gives anything to anyone; the owner may only give it one of its own groups, and that takes away setuid and setgid. Else `E_PERM` |
 | `utimes` | the owner or root for any times; anyone who may write it for both now (`UTIME_NOW`, as `touch` asks) |
 | `stat`, `getcwd`, `statfs` | nothing more |
