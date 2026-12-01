@@ -135,7 +135,7 @@ def bootable_disk(**texts: str) -> tuple:
     assert len(info["free"]) >= HEADROOM, (
         f"the {blocks}-block disk has {len(info['free'])} free blocks after "
         f"the kernel, needs {HEADROOM}: pass blocks= here, or raise bin_disk's "
-        f"default and update tests/test_fsck.py:58; {info}"
+        f"default and update test_fsck_finds_a_sound_disk_sound; {info}"
     )
     return path, blocks
 
