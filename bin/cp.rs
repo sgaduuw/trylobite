@@ -5,7 +5,7 @@
 //! Exit with 0, or with 1 if anything fails (said on standard error).
 #![no_std]
 
-use trystd::fs::{self, File};
+use trystd::fs::{self, File, OpenOptions};
 use trystd::prelude::*;
 use trystd::sys;
 
@@ -48,17 +48,23 @@ fn copy(from: &str, to: &str) -> bool {
         Err(e) => return failed(from, e.description()),
     };
     let new = fs::metadata(to).is_err();
-    let mut output = match File::create(to) {
+    // A new copy is made with the original's permissions, never wider than
+    // it while data is written: a copy of a private file at the default
+    // mode would be readable (at umask 0 writable) by anyone for the whole
+    // copy, and a descriptor taken then outlives a chmod afterwards. The
+    // mode of a file that is there already is ignored, and kept.
+    let mode = what.mode() & sys::UMASK_MAX as u32;
+    let mut output = match OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(to) {
         Ok(f) => f,
         Err(e) => return failed(to, e.description()),
     };
     if let Err(e) = io::copy(&mut input, &mut output) {
         return failed(to, e.description());
     }
-    // A new copy has the original's permissions (a program stays one
-    // to run), less setuid and setgid, as Unix's cp gives it.
+    // The umask took its share at creation, so give the copy the
+    // original's permissions whole (a program stays one to run), less
+    // setuid, setgid and sticky, as Unix's cp gives it.
     if new {
-        let mode = what.mode() & 0o777;
         if let Err(e) = fs::set_permissions(to, fs::Permissions::from_mode(mode)) {
             return failed(to, e.description());
         }

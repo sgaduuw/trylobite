@@ -23,7 +23,7 @@
 //! or with 2 if anything failed (said on standard error).
 #![no_std]
 
-use trystd::fs::{self, File};
+use trystd::fs::{self, File, OpenOptions};
 use trystd::prelude::*;
 use trystd::sys;
 use trystd::time::SystemTime;
@@ -384,12 +384,13 @@ impl Tar<'_> {
                 continue;
             }
             if is_dir {
-                self.make_dirs(&path, true);
+                let mode = read_octal(&h, MODE).map_or(sys::MODE_MKDIR as u32, |m| m as u32);
+                self.make_dirs(&path, Some(mode));
                 self.skip(from, records)?;
                 restore(&h, &path);
             } else if kind == REGULAR || kind == 0 {
-                self.make_dirs(&path, false);
-                self.extract_file(from, &path, size)?;
+                self.make_dirs(&path, None);
+                self.extract_file(from, &h, &path, size)?;
                 restore(&h, &path);
             } else {
                 let e = io::Error::new(io::ErrorKind::Unsupported, "not a file or directory; skipped");
@@ -409,16 +410,22 @@ impl Tar<'_> {
         Ok(())
     }
 
-    /// Make the directories `path` lies in, and with `whole` the last part
-    /// too; one there already is fine.
-    fn make_dirs(&mut self, path: &[u8], whole: bool) {
+    /// Make the directories `path` lies in (at the default mode, as GNU
+    /// tar does for parents the archive does not name), and with `whole`
+    /// the last part too, made with that mode's permission bits: made
+    /// wider and chmodded after, another user could put a file in it, and
+    /// keep a descriptor, before the members meant to be private arrive.
+    /// `restore` gives the whole mode right after. One there already is
+    /// fine.
+    fn make_dirs(&mut self, path: &[u8], whole: Option<u32>) {
         for (i, &c) in path.iter().enumerate() {
             if c == b'/' && i > 0 {
                 let _ = fs::create_dir(&path[..i]);
             }
         }
-        if whole {
-            if let Err(e) = fs::create_dir(path) {
+        if let Some(mode) = whole {
+            let mode = mode & sys::UMASK_MAX as u32;
+            if let Err(e) = fs::DirBuilder::new().mode(mode).create(path) {
                 if !fs::metadata(path).is_ok_and(|m| m.is_dir()) {
                     self.complain(path, &e);
                 }
@@ -426,8 +433,17 @@ impl Tar<'_> {
         }
     }
 
-    fn extract_file(&mut self, from: &mut Archive, path: &[u8], size: u64) -> io::Result<()> {
-        let mut file = match File::create(path) {
+    /// Take a file out, made with the header's permissions (less setuid and
+    /// the rest, which `restore` gives after the data is in) so that a
+    /// private member is never readable or writable by others while it is
+    /// written; a file that is there already keeps its mode until `restore`.
+    fn extract_file(&mut self, from: &mut Archive, h: &Header, path: &[u8], size: u64) -> io::Result<()> {
+        let mut open = OpenOptions::new();
+        open.write(true).create(true).truncate(true);
+        if let Some(mode) = read_octal(h, MODE) {
+            open.mode(mode as u32 & sys::UMASK_MAX as u32);
+        }
+        let mut file = match open.open(path) {
             Ok(f) => Some(f),
             Err(e) => {
                 self.complain(path, &e);
