@@ -3501,9 +3501,10 @@ choices, and what was turned down:
   again; until then `check` says it may not.
 - **The sum covers the whole table, not the entries in use.** A mount
   refuses a superblock holding an entry of a kind it does not know, and
-  that scan reads all 81 entries; only a sum over them lets it trust an
-  unused entry's zero kind. Summing 2,362 words is a few thousand steps
-  in the assembly loop per commit and per mount.
+  that scan reads all `ROOT_MAX` entries; only a sum over them lets it
+  trust an unused entry's zero kind. Summing `SB_WORDS` words (2,362 in
+  this version) is a few thousand steps in the assembly loop per commit
+  and per mount.
 - **An unknown kind refuses the mount, with no fallback.** A newer
   version wrote it; falling back to the older superblock and committing
   would write over what that version meant. `E_NOFS`, as for another
@@ -3523,12 +3524,15 @@ choices, and what was turned down:
   an unchanged root keeps it.
 - **Accepted limits.** A fresh node written early to free a window, and
   then lost by the disk, is never compared: its sum is filled in at the
-  commit from what comes back. That needs a call changing more than nine
-  nodes and emptying none, a tree of three levels (about 50,000 long
-  names). The hold walk does not compare sums on the blocks it shares
-  with the mounted tree, whose own walk compared them. A root that
-  `delete` gave way to is sealed from the sum it loaded with, compared
-  with its parent's record when it took over.
+  commit from what comes back. That needs a call changing more nodes
+  than the server has windows (`NWIN`) and emptying none, so a tree of
+  three levels: the test that reaches the early write
+  (`tests/test_files_windows.py`) needed 26,000 directories in each of
+  two, every name `NAME_MAX` − 1 code points long (measured 2026-12-01:
+  14,000 each was not enough). The hold walk does not compare sums on
+  the blocks it shares with the mounted tree, whose own walk compared
+  them. A root that `delete` gave way to is sealed from the sum it
+  loaded with, compared with its parent's record when it took over.
 - **The file server takes five pages.** Its image crossed four pages'
   68,890 trytes at the two superblocks (69,870), and the plan said not
   to shrink unrelated code to dodge it, so `FS_PAGES`, which
@@ -3540,10 +3544,16 @@ choices, and what was turned down:
 - **The benchmark cannot show this.** `make benchmark` (about 616M
   steps) moves by about 16M between the pipe server's scheduling modes
   on every build, so the server's own ticks from `ps` were measured
-  instead, with a fixed seed and clock. The child sums cost about
-  +309,000 per `wc` of the benchmark's words file (+1.3%: the benchmark's
-  clock makes every read due an access time, so each `wc` commits about
-  860 times, each paying the seal's fixed cost) and +52,000 per
-  `ls -l /bin` (+1.6%: one sum read and compare per level); the mount's
-  walk +16,476 once. The hold costs +8,161 at a mount whose older tree
-  differs by one node, and +3,408 over a session of writes.
+  instead, with a fixed seed and clock. The child sums, with the live
+  root compared after the mount, cost about +329,000 per `wc` of the
+  benchmark's words file (1.4% of the run: the benchmark's clock makes
+  every read due an access time, so each `wc` commits about 860 times,
+  each paying the seal's fixed cost), about +61,000 per `ls -l /bin`
+  (1.7%: one sum read and compare per level), and about +18,200 at the
+  mount's walk. Those add Task 7's two rounds, both measured 2026-12-01:
+  the child sums (+309,000, +52,000, +16,476) and the live-root
+  comparison (+20,000, +9,000, +1,744). The hold, measured 2026-12-01
+  in Task 8, costs +8,161 at a mount whose older tree differs by one
+  node and +3,408 over a session of writes. Tasks 8 to 12 did not
+  measure `wc` and `ls` again, so the later changes' share of them is
+  unmeasured.

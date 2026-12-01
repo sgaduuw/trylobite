@@ -85,7 +85,7 @@ the block it is in (so two sound superblocks never share a commit, and
 a copy in the wrong block is damaged), its filesystem has 3 to
 `FS_MAX_BLOCKS` blocks, entry 0 is `RT_LIVE` with a root past the
 superblocks and within the filesystem, and its boot record names blocks
-of the disk past the superblocks. The mount takes the sound superblock
+of the filesystem past the superblocks. The mount takes the sound superblock
 of the higher commit and walks its tree (The tree, below); if the tree
 is damaged, it falls back to the other sound one and its tree. It
 fails:
@@ -149,8 +149,9 @@ the root, `RT_SUM`), so a write the disk lost, or put in another block,
 is found as damage (`E_IO`) rather than read as the node it replaced. A
 new node's sum is known only once its contents are final, so the commit
 seals the new nodes children first, each parent recording its
-children's sums and the superblock the root's (Transactions). A leaf that would overflow
-splits in two by words, and the split goes up the way to it; a root that
+children's sums and the superblock the root's (Transactions). A leaf
+that would overflow splits in two by words, and the split goes up the
+way to it; a root that
 splits gets a new root above it. A node left empty is taken out of its
 parent, and a root with one child gives way to it. There are no links
 between siblings, which copy-on-write would have to keep up: the next
