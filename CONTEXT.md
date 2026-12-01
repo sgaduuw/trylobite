@@ -3448,11 +3448,18 @@ shell step is back to its 50 million.
   chmodded to it afterwards: a chmod leaves a window, and a descriptor
   taken in it is checked only at open, so it outlives the chmod.
   The same holds for any copy of a file: `cp` and `tar x` open the new
-  file with the source's (or member's) permission bits, less setuid and
-  setgid, and chmod only afterwards to restore them whole and add those
-  two. They had created at the default mode and chmodded after the data,
-  so a copy of a 0o600 key was readable, at umask 0 writable, by anyone
-  for the whole copy (tests/modegrab.rs races it).
+  file with the source's (or member's) permission bits, `& 0o777`, so
+  setuid, setgid and sticky are dropped at creation. A chmod follows the
+  data: for cp it restores the bits whole (the umask took a share at
+  creation) and still drops those three, as Unix's cp does; only `tar x`
+  adds them back there. They had created at the default mode and chmodded
+  after the data, so a copy of a 0o600 key was readable, at umask 0
+  writable, by anyone for the whole copy (tests/modegrab.rs races it).
+  `tar x` makes a directory member with its bits too (owner's always on,
+  so a read-only one still takes its files), or another user could plant
+  a file in it and have a private member written into theirs
+  (tests/dirgrab.rs); parents the archive does not name stay at the
+  default mode, as in GNU tar.
 - **The mode is validated only when a name is made.** `open` of an
   existing file ignores a mode a caller had no reason to set, so one
   that leaves junk in the register still opens what exists; only a

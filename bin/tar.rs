@@ -384,11 +384,12 @@ impl Tar<'_> {
                 continue;
             }
             if is_dir {
-                self.make_dirs(&path, true);
+                let mode = read_octal(&h, MODE).map_or(sys::MODE_MKDIR as u32, |m| m as u32);
+                self.make_dirs(&path, Some(mode));
                 self.skip(from, records)?;
                 restore(&h, &path);
             } else if kind == REGULAR || kind == 0 {
-                self.make_dirs(&path, false);
+                self.make_dirs(&path, None);
                 self.extract_file(from, &h, &path, size)?;
                 restore(&h, &path);
             } else {
@@ -409,16 +410,23 @@ impl Tar<'_> {
         Ok(())
     }
 
-    /// Make the directories `path` lies in, and with `whole` the last part
-    /// too; one there already is fine.
-    fn make_dirs(&mut self, path: &[u8], whole: bool) {
+    /// Make the directories `path` lies in (at the default mode, as GNU
+    /// tar does for parents the archive does not name), and with `whole`
+    /// the last part too, made with that mode's permission bits: made
+    /// wider and chmodded after, another user could put a file in it, and
+    /// keep a descriptor, before the members meant to be private arrive.
+    /// The owner's bits are always on, so a read-only member still takes
+    /// its files; `restore` gives the whole mode after. One there already
+    /// is fine.
+    fn make_dirs(&mut self, path: &[u8], whole: Option<u32>) {
         for (i, &c) in path.iter().enumerate() {
             if c == b'/' && i > 0 {
                 let _ = fs::create_dir(&path[..i]);
             }
         }
-        if whole {
-            if let Err(e) = fs::create_dir(path) {
+        if let Some(mode) = whole {
+            let mode = (mode & sys::UMASK_MAX as u32) | 0o700;
+            if let Err(e) = fs::DirBuilder::new().mode(mode).create(path) {
                 if !fs::metadata(path).is_ok_and(|m| m.is_dir()) {
                     self.complain(path, &e);
                 }
@@ -434,7 +442,7 @@ impl Tar<'_> {
         let mut open = OpenOptions::new();
         open.write(true).create(true).truncate(true);
         if let Some(mode) = read_octal(h, MODE) {
-            open.mode(mode as u32 & 0o777);
+            open.mode(mode as u32 & sys::UMASK_MAX as u32);
         }
         let mut file = match open.open(path) {
             Ok(f) => Some(f),

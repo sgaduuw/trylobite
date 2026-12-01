@@ -53,7 +53,7 @@ fn copy(from: &str, to: &str) -> bool {
     // mode would be readable (at umask 0 writable) by anyone for the whole
     // copy, and a descriptor taken then outlives a chmod afterwards. The
     // mode of a file that is there already is ignored, and kept.
-    let mode = what.mode() & 0o777;
+    let mode = what.mode() & sys::UMASK_MAX as u32;
     let mut output = match OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(to) {
         Ok(f) => f,
         Err(e) => return failed(to, e.description()),

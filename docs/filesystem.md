@@ -307,8 +307,10 @@ root's, a program file 0o755 (`MODE_PROGRAM`) and anything else 0o644.
 A file or directory a call makes has the mode the call gave less the
 caller's umask (`mode & ~umask`, as on Unix): a mask of 0o022 takes
 write from the group and others. `open` and `mkdir` check the mode only
-when they make a name; `chmod` ignores the umask. A program that copies a file (`cp`, `tar -x`) asks for the original's mode when it makes the copy, so the copy is never wider than the original while it is written. A mask holds only the
-nine permission bits.
+when they make a name; `chmod` ignores the umask. A mask holds only the
+nine permission bits. A program that makes a new copy of a file or
+directory (`cp`, `tar -x`) asks for the original's mode when it makes it,
+so the copy is never wider than the original while it is written.
 
 Numbers 1 to 4 and 7 were `close`, `read`, `lseek`, `readdir` and
 `write` before `FS_PROTOCOL` 2; they are descriptor calls on what

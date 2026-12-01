@@ -13,6 +13,7 @@ ASUSER = ROOT / "tests" / "asuser.rs"
 MKMODE = ROOT / "tests" / "mkmode.rs"
 SUBSTGRAB = ROOT / "tests" / "substgrab.rs"
 MODEGRAB = ROOT / "tests" / "modegrab.rs"
+DIRGRAB = ROOT / "tests" / "dirgrab.rs"
 
 
 @pytest.fixture(scope="module")
@@ -25,7 +26,7 @@ def said(shell, typed: str, max_steps: int = 40_000_000, **disk) -> str:
         shell,
         input=typed,
         disk=bin_disk(
-            programs=(ASUSER, MKMODE, SUBSTGRAB, MODEGRAB), users=True, **disk
+            programs=(ASUSER, MKMODE, SUBSTGRAB, MODEGRAB, DIRGRAB), users=True, **disk
         ),
         max_steps=max_steps,
     )
@@ -222,15 +223,18 @@ def grabbed(shell, make: str, path: str, check: str) -> str:
 def test_cp_makes_a_private_file_private_from_the_start(shell):
     # cp used to create the copy at the default mode and chmod it to the
     # original's afterwards, so at umask 0 anyone could write it, or read it,
-    # while the data went in. It is a race, so only [3harts] can lose it.
+    # while the data went in. A race, though the long copy loses it on
+    # [1hart] too.
     out = grabbed(
         shell, ("", "cp secret copy"), "/copy", "ls -l copy\ndiff secret copy"
     )
     assert out.endswith(
         "-rw-------  1    0    0   36000 copy\n$ diff secret copy\n$ \n"
     ), out
-    assert "modegrab: refused\n" in out, out
     assert "modegrab: held\n" not in out, out
+    # The precondition: it saw the file while it was only part written.
+    least = re.search(r"modegrab: refused, least (\d+)\n", out)
+    assert least and 0 <= int(least[1]) < len(SECRET), out
 
 
 def test_tar_x_makes_a_private_file_private_from_the_start(shell):
@@ -244,5 +248,29 @@ def test_tar_x_makes_a_private_file_private_from_the_start(shell):
     assert out.endswith(
         "-rw-------  1    0    0   36000 secret\n$ diff keep secret\n$ \n"
     ), out
-    assert "modegrab: refused\n" in out, out
     assert "modegrab: held\n" not in out, out
+    # The precondition: it saw the file while it was only part written.
+    least = re.search(r"modegrab: refused, least (\d+)\n", out)
+    assert least and 0 <= int(least[1]) < len(SECRET), out
+
+
+def test_tar_x_never_lets_another_user_plant_a_file_in_a_private_directory(shell):
+    # tar x made a directory at the default mode and chmodded it after, so
+    # at umask 0 another user could make a file in it in the gap and keep
+    # the descriptor: tar then wrote the private member into their file.
+    # The gap is one instant per directory, so there are 30 of them.
+    names = [f"d{n}" for n in range(30)]
+    make = "".join(
+        f"mkmode -d 700 {d}\necho key > {d}/s\nchmod 600 {d}/s\n" for d in names
+    )
+    out = said(
+        shell,
+        f"umask 0\n{make}tar cf a.tar {' '.join(names)}\nmkdir x\n"
+        "asuser 7 7 dirgrab /x/d 30 s &\n"
+        "cd x\ntar xf ../a.tar\ncd ..\ntouch /done\nwait\nls -l x/d0\n",
+        max_steps=2_000_000_000,
+    )
+    assert "dirgrab: read" not in out, out
+    tries = re.search(r"dirgrab: refused, tries (\d+)\n", out)
+    assert tries and int(tries[1]) > 0, out  # it tried while the directories were there
+    assert out.endswith("-rw-------  1    0    0       4 s\n$ \n"), out
