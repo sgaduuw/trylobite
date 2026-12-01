@@ -1130,9 +1130,10 @@ extents, every inode reachable, the superblock's counts. It reads the
 disk itself, from the disk server into its own block windows, and
 writes nothing. That is safe while the file server works on, because
 the tree a superblock names is never written over until a newer
-superblock is on the disk: `fsck` reads the superblock's commit number
-(`SB_SEQ`) before and after, and if a commit came in between it checks
-again, up to three times. It prints each problem on a line and exits
+superblock is on the disk: `fsck` reads the newer commit number
+(`SB_SEQ`) of the two superblocks before and after (they are written in
+turn, so one alone stays still across every other commit), and if a
+commit came in between it checks again, up to three times. It prints each problem on a line and exits
 with 0 (sound), 4 (problems found) or 8 (it could not check), the BSD
 and Linux numbers; `-v` adds the inodes and blocks in use. It repairs
 nothing.

@@ -11,10 +11,11 @@
 //! disk, and only it changes what is on it. That works while the file
 //! server works on, because the disk is copy-on-write: the tree a
 //! superblock names is never written over until a newer superblock is on
-//! the disk. So fsck reads the superblock's commit number before and
-//! after; if it is the same, every block it read was the committed tree's
-//! and what it found stands. If the file server committed in between, it
-//! checks again, up to three times.
+//! the disk. So fsck reads the newer of the two superblocks' commits
+//! before and after (the superblocks are written in turn, so one alone
+//! stays still across every other commit); if it is the same, every block
+//! it read was the committed tree's and what it found stands. If the file
+//! server committed in between, it checks again, up to three times.
 //!
 //! With -v it also says how many inodes and blocks are in use. Exit with
 //! 0 if the filesystem is sound, 4 if it is not (each problem on
@@ -32,7 +33,7 @@ use alloc::string::String;
 use trystd::prelude::*;
 use trystd::sys::{self, Server};
 use tryfs::layout::*;
-use tryfs::{Fs, Result, Slot, Store, check};
+use tryfs::{Fs, Result, Slot, Store, Super, check};
 
 trystd::main!(run);
 
@@ -158,20 +159,14 @@ impl Store for Disk {
     fn discard(&mut self) {}
 }
 
-/// The commit the superblock on the disk now names, read afresh.
-fn disk_seq(fs: &mut Fs<Disk>) -> Result<i64> {
-    fs.store.forget(0);
-    let s = fs.store.load(0)?;
-    Ok(fs.store.word(s, SB_SEQ as usize))
-}
-
 /// What a failed mount means, as well as fsck can say.
 fn why_not(fs: &mut Fs<Disk>, e: i64) -> String {
     if e != E_IO {
         return String::from(io::Error::from_raw(e as i32).description());
     }
-    if fs.root == 0 {
-        return String::from("the superblock is damaged (its sum is wrong)");
+    // A failed mount leaves every sound superblock Good or TreeDamaged.
+    if !fs.supers.iter().any(|s| matches!(s, Super::Good(_) | Super::TreeDamaged(_))) {
+        return String::from("both superblocks are damaged (their sums or their fields are wrong)");
     }
     // Mounting walked the tree and stopped at something; the checker's
     // walk says where, if it was a node.
@@ -216,15 +211,18 @@ fn run() -> i32 {
     for _ in 0..TRIES {
         fs.store.clear();
         fs.reset();
-        let Ok(before) = disk_seq(fs) else {
+        // E_IO is no sound superblock, which the mount below says; any
+        // other error is the disk not being read.
+        let before = fs.newest_seq();
+        if matches!(before, Err(e) if e != E_IO) {
             eprintln!("fsck: cannot read the disk");
             return CANNOT;
-        };
+        }
         let found = match fs.mount() {
             Ok(()) => Ok(check::check(fs)),
             Err(e) => Err((e, why_not(fs, e))),
         };
-        if disk_seq(fs) != Ok(before) {
+        if fs.newest_seq() != before {
             continue; // the file server committed: look again
         }
         return match found {
