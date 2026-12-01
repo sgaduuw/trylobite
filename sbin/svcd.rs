@@ -24,7 +24,7 @@
 #![no_std]
 
 use trystd::prelude::*;
-use trystd::process::{Child, ExitStatus};
+use trystd::process::{Child, ExitStatus, RunAs};
 use trystd::sys::{self, Received};
 use trystd::users;
 
@@ -254,7 +254,7 @@ fn start(s: &mut Service, me: &users::Cred) {
         .and_then(|_| users::setgid(s.gid))
         .and_then(|_| users::setresuid(Some(s.uid), None, None));
     if set && became.is_ok() {
-        started = spawn(&s.args, s.uid);
+        started = spawn(&s.args, RunAs { uid: Some(s.uid), ..RunAs::default() });
     }
     // Back to root's: its effective id never left, so each may.
     let back = users::setresuid(Some(me.ruid), None, None)
@@ -288,18 +288,18 @@ fn start(s: &mut Service, me: &users::Cred) {
     }
 }
 
-/// Start the program the words of `args` name as user `uid`: a bare name
-/// from PROGRAMS, the first that has it.
-fn spawn(args: &[u8], uid: u32) -> io::Result<Child> {
+/// Start the program the words of `args` name as `ids`: a bare name from
+/// PROGRAMS, the first that has it.
+fn spawn(args: &[u8], ids: RunAs) -> io::Result<Child> {
     let program = &args[..args.iter().position(|&c| c == 0).unwrap_or(args.len())];
     if program.contains(&b'/') {
-        return process::spawn_file_as(program, args, uid);
+        return process::spawn_file_as(program, args, ids);
     }
     let mut last = io::Error::from_raw(sys::E_NOENT);
     for dir in PROGRAMS {
         let mut path = Vec::from(dir.as_bytes());
         path.extend_from_slice(program);
-        match process::spawn_file_as(&path, args, uid) {
+        match process::spawn_file_as(&path, args, ids) {
             Err(e) if e.raw_os_error() == Some(sys::E_NOENT) => last = e,
             r => return r,
         }

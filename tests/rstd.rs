@@ -161,9 +161,15 @@ fn processes() -> io::Result<()> {
     }
     // This program's own standard output is as it was.
     println!("still here, process {}", trystd::process::id() > 0);
-    // Root starts a program file as another user: id says so.
-    let status = trystd::process::spawn_file_as(b"/bin/id", b"id\0", 7)?.wait()?;
+    // Root starts a program file as another user: id says so. Then wholly
+    // as another user and group, real ids too: id shows no euid then.
+    use trystd::process::RunAs;
+    let as7 = RunAs { uid: Some(7), ..RunAs::default() };
+    let status = trystd::process::spawn_file_as(b"/bin/id", b"id\0", as7)?.wait()?;
     println!("as 7 {status}");
+    let whole = RunAs { uid: Some(7), gid: Some(5), ruid: Some(7), rgid: Some(5) };
+    let status = trystd::process::spawn_file_as(b"/bin/id", b"id\0", whole)?.wait()?;
+    println!("wholly 7 {status}");
     machine()
 }
 

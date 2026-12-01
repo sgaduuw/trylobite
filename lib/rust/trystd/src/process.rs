@@ -316,18 +316,40 @@ pub fn spawn_file(path: &[u8], args: &[u8]) -> io::Result<Child> {
     Ok(Child::of(pid))
 }
 
-/// `spawn_file`, with the child running as user `uid`, effective and
-/// saved (FS_SPAWNAS): for root only (E_PERM otherwise), as svcd starts a
-/// service. The real user id stays this program's, as do the groups: set
-/// those first. A setuid file still runs as its owner.
-pub fn spawn_file_as(path: &[u8], args: &[u8], uid: u32) -> io::Result<Child> {
+/// The ids a child of `spawn_file_as` runs as, each None to keep this
+/// program's: the user and group, effective and saved, and the real user
+/// and group (the kernel's RA_ record). A supervisor starting a daemon as
+/// its own user names all four, so that the child has no root id left to
+/// go back to and the supervisor never changes its own.
+#[derive(Clone, Copy, Default)]
+pub struct RunAs {
+    pub uid: Option<u32>,
+    pub gid: Option<u32>,
+    pub ruid: Option<u32>,
+    pub rgid: Option<u32>,
+}
+
+/// `spawn_file`, with the child running as `ids` (FS_SPAWNAS): naming
+/// any is root's (E_PERM otherwise), as svcd starts a service. The
+/// supplementary groups stay this program's: set those first. A setuid
+/// file still runs as its owner and a setgid one in its group, whatever
+/// user and group are named.
+pub fn spawn_file_as(path: &[u8], args: &[u8], ids: RunAs) -> io::Result<Child> {
     let path = CPath::new(path)?;
     let mut how: sys::Words<{ sys::SPAWNAS as usize + 4 }> = sys::Words::new();
-    // The address as a call's argument word carries it; the id whole, so
+    // The address as a call's argument word carries it; each id whole, so
     // that no u32 reads as KEEP_ID.
     how.set_word_i64(sys::SA_ARGS, args.as_ptr() as i32 as i64);
     how.set_word_i64(sys::SA_N, args.len() as i64);
-    how.set_word_i64(sys::SA_UID, uid as i64);
+    let fields = [
+        (sys::RA_UID, ids.uid),
+        (sys::RA_GID, ids.gid),
+        (sys::RA_RUID, ids.ruid),
+        (sys::RA_RGID, ids.rgid),
+    ];
+    for (at, id) in fields {
+        how.set_word_i64(sys::SA_RUNAS + at, id.map_or(sys::KEEP_ID as i64, |v| v as i64));
+    }
     let _ = io::stdout().flush();
     let pid = FS.call(sys::FS_SPAWNAS, &[path.ptr(), how.ptr() as i32])?;
     Ok(Child::of(pid))

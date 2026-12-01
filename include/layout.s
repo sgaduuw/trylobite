@@ -939,22 +939,25 @@
                                           # UMASK_MAX, or stays when it is KEEP_ID
                                           # (a read): the previous mask, E_INVAL.
                                           # A child of spawnf inherits it
-        .equ  FS_SPAWNAS, 19              # spawnas(path, how): spawnf, with the
+        .equ  FS_SPAWNAS, 19              # spawnfas(path, how): spawnf, with the
                                           # SA_ words of the (word-aligned) record
                                           # at how: the arguments, their length,
-                                          # and the user the child runs as,
-                                          # effective and saved, or KEEP_ID; a
-                                          # record because spawnf's call has no
-                                          # word left. A setuid file still runs as
-                                          # its owner. As spawnf fails, and
+                                          # and at SA_RUNAS the ids the child runs
+                                          # as, the kernel's RA_ record (SYS_SPAWNAS):
+                                          # user and group, effective and saved,
+                                          # then real, each KEEP_ID to leave the
+                                          # caller's. A record because spawnf's
+                                          # call has no word left. A setuid file
+                                          # still runs as its owner, a setgid one
+                                          # in its group. As spawnf fails, and
                                           # E_FAULT (the record), E_INVAL (an id
                                           # below KEEP_ID), E_PERM (an id from a
                                           # caller whose effective user is not
                                           # root), all before anything starts
-        .equ  SA_ARGS,    0               # spawnas: the arguments' address,
+        .equ  SA_ARGS,    0               # spawnfas: the arguments' address,
         .equ  SA_N,       3               # ... their length in trytes,
-        .equ  SA_UID,     6               # ... and the user id
-        .equ  SPAWNAS,    9               # trytes spawnas reads, from SA_ARGS - 1
+        .equ  SA_RUNAS,   6               # ... and an RA_ record of the ids
+        .equ  SPAWNAS,    SA_RUNAS + RUNAS # trytes spawnfas reads, from SA_ARGS - 1
         .equ  FS_NOPS,   20               # how many FS_ operations there are
         .equ  UMASK_DEFAULT, 18           # 0o022: what a process starts with (a
                                           # child of spawn, which is not spawnf)
