@@ -3955,3 +3955,53 @@ FS_RENAME above; the umask entry says when it does).
   fit arrived wrong (every spawn failed with `E_FAULT`). It takes a
   `&Spawn` now. Keep a Rust function of the server or kernel to a few
   words of arguments.
+
+### 2026-12-01 · svcd: daemons as their own users
+
+Daemons that need no right of root's run as users of their own (`_dhcp`,
+`_httpd`), so that a fault in one cannot touch another's files or
+processes. They moved out of `/etc/init` into `/etc/svc.d`, a file
+each, which `sbin/svcd`, a Rust supervisor that `/etc/init` starts,
+reads (docs/kernel.md, Services). init stays assembly and keeps the
+servers it needs; supervising daemons with settings of their own is a
+program's job, easier in Rust, and later answers `svctl`.
+
+- **ntpd stays in `/etc/init`, as root.** `stepclock` is for init's
+  children only. Letting `_ntpd` set the clock would have meant giving
+  the kernel a group number to trust; Eelco chose to leave ntpd where it
+  is, as root, until the clock right is settled otherwise.
+- **`svc.` keys are svcd's, the rest the service's.** The prefix keeps
+  a daemon's own `user` or `cmd` from colliding with svcd's, and an
+  unknown `svc.` key is said and left out, so a newer key breaks no
+  older file. Service keys become its environment with `PATH` and
+  `HOME`, and nothing of svcd's own: a service sees what its file says.
+- **svcd changes its own ids around each start.** There is no `exec`:
+  a child takes its parent's ids, so svcd sets its environment, groups
+  and real user id to the service's, has the file server start the
+  program as the user (`spawnas`, which sets effective and saved), and
+  puts its own back, which its effective id, root throughout, allows.
+  A service so has all three ids its user's and cannot become root.
+- **A service file is root's, in its user's group, mode 640 or less.**
+  It says what root starts, so nobody else may change it, and others
+  may not read it, since a later `secrets=` key will name a file of the
+  same mode. A file that is not so is said and skipped, not fatal.
+- **Service users have a home that is not there.** Root's home is `/`,
+  so a service user with home `/` would let root's
+  `/.ssh/authorized_keys` sign in as it through sshd. `/var/empty` does
+  not exist, and their shell is `/sbin/nologin`, as on BSD.
+- **init ends a program with its process group.** It killed a program
+  by its pid, which `svcd` cannot catch, and the kernel lets orphans run
+  on: svcd's services survived it, so the machine did not power off
+  cleanly at the shell's exit, and a restarted svcd started every
+  service twice. Each program line now leads a group, and init ends the
+  group (`killpg` with `KILL_ANY`, since by then the services may be
+  orphans) at shutdown, when a server it needs ends, and when the
+  program ends, before reaping it, while its zombie still holds the
+  group's number. A process that makes a group of its own, as an
+  interactive shell does, escapes that; ending a remote session's group
+  belongs with the remote logins.
+- **svcd's size.** Its program file is about 34,600 trytes (2026-12-01): reading `/etc/passwd`,
+  `/etc/group` and each service file with trystd's `String` and `Vec`
+  costs what it costs, but it has no `core::fmt`, and its directory is
+  put in order as it is read, which saved some 6,000 trytes of the
+  library's sort.

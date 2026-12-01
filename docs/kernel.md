@@ -1009,7 +1009,8 @@ server (`IP_CONFIG` and `IP_NAMESERVER`): the address, the prefix length
 from the mask, the first router and the first name server. It asks from
 the address the machine has, not 0.0.0.0 as RFC 2131 says, so the
 machine works on while it asks; servers answer to everyone. `dhcp -n`
-asks and prints, setting nothing; `dhcp -d`, which `/etc/init` starts,
+asks and prints, setting nothing; `dhcp -d`, which svcd starts as `_dhcp`
+(`/etc/svc.d/dhcp`, Services),
 keeps the lease, asking again (a REQUEST for the address it has) at half
 of it, and starts over after 60 s when nobody answers; with no answer
 at all the machine keeps 10.0.0.2. detrytus's `--net user` leases
@@ -1028,7 +1029,7 @@ the key that drops the line at the prompt. A shell whose standard input
 is not the console leaves the console's foreground alone. Over telnet
 login lets in no one without a password, and root has none on a new
 disk, so a user needs one set with `passwd` first; Telnet sends it
-unencrypted. `/etc/init` has it commented out. On `--net user` only the host
+unencrypted. `/etc/svc.d/telnetd` has it off (`svc.disabled=1`). On `--net user` only the host
 reaches it, through detrytus' `--forward 2323:23` (`telnet localhost
 2323`).
 **`bin/telnet HOST [PORT]`** is the client: in character mode with a
@@ -1076,7 +1077,7 @@ fingerprint, `-y -f FILE` its public line. Keys protected by a
 passphrase are not read. There is no rekeying yet: a second key exchange,
 which OpenSSH starts after about a gigabyte, ends the session. The curve arithmetic wants a deep stack,
 so all three run their work on a thread with 177,147 trytes of it.
-`/etc/init` starts `/sbin/sshd`; with `--net user`, detrytus'
+svcd starts `/sbin/sshd`, as root (`/etc/svc.d/sshd`); with `--net user`, detrytus'
 `--forward 2222:22` lets the host's `ssh -p 2222 root@localhost` in,
 and the machine's `ssh 10.0.0.1` reaches the host's own sshd.
 
@@ -1128,9 +1129,10 @@ in `/bin`, or in `/sbin` for one of the repository's `sbin/`. trystd's
 mode ask for 0o777 and 0o666, so the default umask makes them 0o755 and 0o644.
 
 **`/bin` and `/sbin`.** As on Unix, `/bin` holds the tools anyone uses
-and `/sbin` the system's own programs: the daemons `/etc/init` starts
-(`dhcp`, `ntpd`, `sshd`, `telnetd`, `httpd`) and the tools for running the
-machine (`fsck`, `ifconfig`, `ntpctl`). Their sources are in `bin/` and
+and `/sbin` the system's own programs: the daemons (`dhcp`, `ntpd`,
+`sshd`, `telnetd`, `httpd`, and `svcd`, which starts most of them), the
+tools for running the machine (`fsck`, `ifconfig`, `ntpctl`) and
+`nologin`, the shell of an account nobody logs in to. Their sources are in `bin/` and
 `sbin/`, and `make` and the tests put each directory's programs in its
 namesake on the disk. Both are on the default `$PATH`, `/bin:/sbin`:
 there are no users yet, so everyone is the administrator.
@@ -1185,9 +1187,13 @@ starts with `#`, says nothing. A line names either
   register; or
 - a program file, by a path that starts with `/`, and its arguments,
   words split at spaces (no quoting): init has the file server start
-  it, after the servers and in the file's order, with the console as
-  its standard output and error and no standard input, and says
-  `init: started /sbin/httpd, process 7`.
+  it, after the servers and in the file's order, as root, in a process
+  group of its own, with the console as its standard output and error
+  and no standard input, and says `init: started /sbin/svcd, process 7`.
+  Daemons are not program lines but services of `/etc/svc.d`, which the
+  program line `/sbin/svcd` starts, each as its own user (Services,
+  below); a program line is for what must be init's own child, as
+  `ntpd` is, since only init's children may set the clock.
 
 Init reads all of it, a piece at a time, and keeps the words of the
 lines that say something, at most 729 characters of them (`INIT_TAB`;
@@ -1197,19 +1203,16 @@ kernel's log a line it cannot follow (`init: /etc/init: no server named www`, `i
 start /bin/nothing`). Without `/etc/init`, or without a file server to
 read it, init starts every server and no program, so a disk with no
 `/etc` starts the same servers as the `etc/init` that `make` puts on
-`disk.img`, which also starts `sbin/dhcp -d`, `sbin/ntpd` and the
-secure shell `sbin/sshd`, and has the line `login` and the
-unencrypted remote logins of `sbin/telnetd` commented out:
+`disk.img`, which also starts `sbin/ntpd` and `sbin/svcd`, and has the
+line `login` commented out:
 
 ```text
 # login
 pipe
 net
 ip
-/sbin/dhcp -d
 /sbin/ntpd
-/sbin/sshd
-# /sbin/telnetd
+/sbin/svcd
 ```
 
 A line **`login`** has the console run `/bin/login` instead of the
@@ -1222,15 +1225,20 @@ Then:
 - When the shell exits, init exits with its code, and the machine
   powers off once only servers asleep in `receive` are left. A shell
   that faults or is killed is started again.
-  Init ends the programs from `/etc/init` first, so that only servers
-  are left.
+  Init ends the programs from `/etc/init` first, each with its process
+  group (`killpg`), so that only servers are left: `svcd`'s services go
+  with it.
 - When a server ends, init ends what needs it (the file server needs the
   disk server, and the programs and the shell need them all, since they
   hold their process numbers and handles), then starts them again, the
   server first: `init: disk ended, starting it again`.
 - A program from `/etc/init` that exits is done, and is not started
   again: a one-off job. One that faults or is killed is, as a server
-  is: `init: /sbin/httpd ended, starting it again`.
+  is: `init: /sbin/svcd ended, starting it again`. Either way, what is
+  left of its process group is ended first, while its zombie still
+  holds the group's number: its children are orphans by then, so init
+  sends with `KILL_ANY`. Without that a restarted `svcd` would start a
+  second copy of every service beside the first.
 - Each server, program and the shell is started again at most 3 times
   (`INIT_RETRIES`). Then init gives up on it (`init: disk ended too
   often, giving up on it`): a server stays down with what needs it, and
@@ -1498,6 +1506,71 @@ tools/fs.py put disk.img README.md docs
 printf 'ls\nls bin\ncat docs/README.md\nwrite docs/motd hello\nhello > docs/hi\n' > session.txt
 detrytus run shell.s --input session.txt --disk disk.img
 ```
+
+## Services
+
+**`sbin/svcd`** starts the daemons that need no right of root's, each as
+a user of its own, so that a fault in one cannot touch another's files
+or processes, and keeps them running. `/etc/init` starts it, as root;
+it never exits on its own, and init starts it again if it faults.
+
+Each file of **`/etc/svc.d`** is a service of that name, `key=value` a
+line at a time, empty lines and lines starting with `#` saying nothing.
+The `svc.` keys are svcd's:
+
+| Key | Says | If not given |
+|-----|------|--------------|
+| `svc.cmd` | the program and its words, split at spaces, no shell; a bare name is looked for in `/sbin`, then `/bin` (not the service's `PATH`) | the file's name |
+| `svc.user` | the user it runs as, from `/etc/passwd`; its group from there, its supplementary groups from `/etc/group`. `root` for a daemon that becomes the user who signs in (`sshd`, `telnetd`) | `_NAME` |
+| `svc.after` | services to start first, names split at spaces; a cycle is said, and its services not started | name order |
+| `svc.disabled` | `1`: keep the entry, start nothing | started |
+
+Another `svc.` key is said and left out, so a newer key breaks no file.
+Every other key is the service's own, and goes in its environment as
+written, with `PATH` (`/bin:/sbin`, unless the file gives one) and `HOME`
+(the user's): nothing of svcd's own environment, another service's, or
+an `svc.` key reaches it. A file must be root's, in the service user's
+group, and neither writable by that group nor open to others (mode 640
+or less), since it says what root starts; one that is not, that names
+no user there is, or has a line with no `=`, is said
+(`svcd: /etc/svc.d/web: no such user`) and left out, and the others
+start all the same.
+
+To start a service, svcd sets its own environment, supplementary
+groups, its three group ids and its real user id to the service's, has
+the file server start the program as the user (`spawnas`,
+docs/filesystem.md, which sets the effective and saved user ids), then
+puts its own back, which it may, since its effective id stays root's
+throughout. The service so has all three user ids its user's, and cannot
+become root again. It stays in the foreground, its standard output and
+error on the console, as init's programs' are. svcd says each start
+(`svcd: started dhcp, process 9`). A service that exits is done; one
+that faults or is killed starts again, at most 3 times
+(`svcd: dhcp ended, starting it again`), then svcd gives up on it
+(`svcd: dhcp ended too often, giving up on it`). It keeps each service's
+process, state, starts and last exit, for `svctl`, which is to come with
+its control channel; until then a call to svcd is `E_INVAL`.
+
+The repository's `etc/svc.d`, which `make` puts on `disk.img` with
+those modes (`tools/fs.py services`), starts `dhcp -d` as `_dhcp` and the
+secure shell `sshd` as root; `telnetd` (root) and `httpd` (`_httpd`) are
+there with `svc.disabled=1`. `_dhcp` and `_httpd` have their own groups,
+a locked password and `/sbin/nologin` as their shell, and a home,
+`/var/empty`, that is not there: a home of `/` would be root's, whose
+`/.ssh/authorized_keys` would then sign in as them.
+
+**A process that leaves the group.** svcd's services are in svcd's
+process group (init's `killpg` ends them with it), and so are their
+children, unless one makes a group of its own, as an interactive shell
+does for job control: a shell under `sshd` or `telnetd`. Such a process
+is not ended with svcd, at its restart or when the console's shell
+exits: it runs on as an orphan. A session's shell whose connection
+process (`sshd -i`) went with svcd reads the end of its input and
+exits, as on Unix; one still waiting for anything else when init exits
+keeps the machine on, or has the kernel power it off reporting a
+deadlock, rather than cleanly. (Reasoned from the code, not tested
+here.) Ending a session's group belongs with the remote logins, not
+with init.
 
 ## Rust in the kernel
 

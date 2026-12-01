@@ -11,6 +11,8 @@
     tools/fs.py put IMAGE FILE [PATH]         add a file, or replace it
     tools/fs.py mkdir IMAGE PATH              make a directory
     tools/fs.py chmod IMAGE MODE PATH         set a file's mode (octal)
+    tools/fs.py services IMAGE DIR            put DIR's service files in
+                                              /etc/svc.d (sbin/svcd)
     tools/fs.py rm IMAGE PATH                 remove a file or empty directory
     tools/fs.py hash PASSWORD                 a password's hash, for
                                               /etc/shadow
@@ -908,8 +910,37 @@ def put(fs: Filesystem, file: Path, path: str | None = None) -> str:
     return path
 
 
+def service_group(fs: Filesystem, name: str, text: str) -> int:
+    """The group of service `name`'s user, by the image's own /etc/passwd:
+    svc.user from its text, or _NAME, as sbin/svcd reads it."""
+    user = f"_{name}"
+    for line in text.splitlines():
+        key, eq, value = line.partition("=")
+        if eq and key == "svc.user":
+            user = value
+    for line in fs.read("etc/passwd").splitlines():
+        fields = line.split(":")
+        if len(fields) >= 4 and fields[0] == user:
+            return int(fields[3])
+    raise FsError(f"service {name}: no user {user} in /etc/passwd")
+
+
+def put_services(fs: Filesystem, services: dict[str, str]) -> None:
+    """Put each service file in /etc/svc.d as sbin/svcd accepts one: root's,
+    in its user's group, mode 640. The image's /etc/passwd must be in."""
+    for path in ("etc", "etc/svc.d"):
+        if fs.lookup(path) is None:
+            fs.mkdir(path)
+    for name, text in services.items():
+        path = f"etc/svc.d/{name}"
+        fs.write(path, text)
+        fs.chown(path, L["ROOT_UID"], service_group(fs, name, text))
+        fs.chmod(path, 0o640)
+
+
 def change(args: argparse.Namespace) -> None:
-    """put, boot, mkdir or rm: load the image, change it, save it."""
+    """put, boot, mkdir, chmod, services or rm: load the image, change it,
+    save it."""
     fs = Filesystem.load(args.image)
     if args.command == "put":
         put(fs, args.file, args.path)
@@ -919,6 +950,8 @@ def change(args: argparse.Namespace) -> None:
         fs.mkdir(args.path)
     elif args.command == "chmod":
         fs.chmod(args.path, int(args.mode, 8))
+    elif args.command == "services":
+        put_services(fs, {f.name: f.read_text() for f in sorted(args.dir.iterdir())})
     else:
         fs.remove(args.path)
     fs.save(args.image)
@@ -961,6 +994,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("image", type=Path)
     p.add_argument("mode")
     p.add_argument("path")
+    p = sub.add_parser("services", help="put service files in /etc/svc.d")
+    p.add_argument("image", type=Path)
+    p.add_argument("dir", type=Path)
     p = sub.add_parser("hash", help="a password's hash, for /etc/shadow")
     p.add_argument("password")
     p = sub.add_parser("rm", help="remove a file or an empty directory")

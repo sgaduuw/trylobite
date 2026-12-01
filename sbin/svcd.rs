@@ -1,0 +1,311 @@
+//! svcd: start the services of /etc/svc.d, each as a user of its own,
+//! and keep them running (docs/kernel.md, svcd). /etc/init starts it,
+//! as root; it never exits on its own.
+//!
+//! A file of /etc/svc.d is a service of that name, a `key=value` line
+//! at a time, empty lines and lines starting with # saying nothing. The
+//! `svc.` keys are svcd's: `svc.cmd`, the program and its words (split
+//! at spaces, no shell; the name, from /sbin then /bin, if not given),
+//! `svc.user` (`_NAME` if not given), `svc.after`, services to start
+//! first, and `svc.disabled=1`. Any other key is the service's own, and
+//! goes in its environment, with PATH and HOME. A file must be root's,
+//! in the service user's group, and neither writable by that group nor
+//! open to others, since it says what root starts: one that is not, or
+//! that names no user there is, is said and left out.
+//!
+//! Each service starts with its user's real, effective and saved user
+//! and group ids and supplementary groups, so it cannot become root
+//! again, and with only its own environment: svcd sets its own to the
+//! service's, has the file server start the program as the user
+//! (FS_SPAWNAS, which sets the effective and saved user ids), and puts
+//! its own back. One that exits is done; one that faults or is killed
+//! starts again, RETRIES times at most. What svcd knows of each service
+//! is kept for svctl, whose control channel comes later.
+#![no_std]
+
+use trystd::prelude::*;
+use trystd::process::{Child, ExitStatus};
+use trystd::sys::{self, Received};
+use trystd::users;
+
+trystd::main!(run);
+
+const DIR: &str = "/etc/svc.d";
+/// Starts again a service may have after its first, as init's programs.
+const RETRIES: u32 = 3;
+/// Where a bare command is looked for, in this order: fixed, not the
+/// service's PATH, which its file says.
+const PROGRAMS: [&str; 2] = ["/sbin/", "/bin/"];
+/// The service's PATH unless its file gives one, as Command's default.
+const PATH: &str = "/bin:/sbin";
+
+#[derive(Clone, Copy, PartialEq)]
+enum State {
+    Disabled,
+    Waiting,
+    Running,
+    Done,
+    Failed,
+}
+
+struct Service {
+    name: String,
+    /// The command's words, each ended by 0, the program first.
+    args: Vec<u8>,
+    uid: u32,
+    gid: u32,
+    groups: Vec<u32>,
+    /// Its environment, in the order set: PATH and HOME, then its keys.
+    env: Vec<(String, String)>,
+    after: Vec<String>,
+    state: State,
+    child: Option<Child>,
+    restarts: u32,
+    last: Option<ExitStatus>,
+}
+
+fn run() -> i32 {
+    // Nothing of svcd's own environment reaches a service.
+    for (key, _) in env::vars_bytes() {
+        let _ = env::remove_var(&key);
+    }
+    let Ok(me) = users::cred(None) else { return 1 };
+    let mut all = load();
+    let first = order(&all);
+    for (i, s) in all.iter_mut().enumerate() {
+        if s.state == State::Waiting && !first.contains(&i) {
+            s.state = State::Failed; // in a cycle: said by order
+        }
+    }
+    for i in first {
+        start(&mut all[i], &me);
+    }
+    loop {
+        match sys::receive() {
+            Received::Notice { note, about } if note == sys::NOTE_ENDED => {
+                if let Some(s) = all.iter_mut().find(|s| s.child.as_ref().is_some_and(|c| c.id() == about as u32)) {
+                    ended(s, &me);
+                }
+            }
+            Received::Call { from, .. } => {
+                let _ = sys::reply(from, sys::E_INVAL); // svctl's, later
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `svcd: ` and the rest, on standard error (the console).
+fn say(what: &[&str]) {
+    let mut line = Line::new();
+    line.str("svcd: ");
+    for s in what {
+        line.str(s);
+    }
+    line.eprint();
+}
+
+/// Every service of DIR that can be read, by name.
+fn load() -> Vec<Service> {
+    let mut names: Vec<String> = Vec::new();
+    if let Ok(dir) = fs::read_dir(DIR) {
+        // In order as they come: a sort would cost the program more
+        // than the few names it puts in order.
+        for e in dir.flatten() {
+            let at = names.iter().position(|n| n.as_str() > e.file_name()).unwrap_or(names.len());
+            names.insert(at, String::from(e.file_name()));
+        }
+    }
+    names.iter().filter_map(|n| service(n)).collect()
+}
+
+/// The service of file `name`, or None, said, if it is no good.
+fn service(name: &str) -> Option<Service> {
+    let mut path = String::from(DIR);
+    path.push('/');
+    path.push_str(name);
+    let bad = |why: &str| {
+        say(&[&path, ": ", why]);
+        None
+    };
+    let meta = match fs::metadata(&path) {
+        Ok(m) if m.is_file() => m,
+        Ok(_) => return bad("not a file"),
+        Err(e) => return bad(e.description()),
+    };
+    let text = match fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) => return bad(e.description()),
+    };
+    let mut cmd = String::from(name);
+    let mut user = String::from("_");
+    user.push_str(name);
+    let mut after = Vec::new();
+    let mut disabled = false;
+    let mut own = Vec::new();
+    for line in text.lines() {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            return bad("a line with no =");
+        };
+        match key {
+            "svc.cmd" => cmd = String::from(value),
+            "svc.user" => user = String::from(value),
+            "svc.after" => after = value.split(' ').filter(|w| !w.is_empty()).map(String::from).collect(),
+            "svc.disabled" => disabled = value == "1",
+            "" => return bad("a line with no key"),
+            _ if key.starts_with("svc.") => say(&[&path, ": ", key, ": not svcd's, left out"]),
+            _ => own.push((String::from(key), String::from(value))),
+        }
+    }
+    let Some(u) = users::user_by_name(&user) else {
+        return bad("no such user");
+    };
+    // What root starts: only root may change it, nor others read it.
+    if meta.uid() != sys::ROOT_UID || meta.gid() != u.gid as i32 || meta.mode() & 0o027 != 0 {
+        return bad("not root's, in the service user's group, with mode 640 or less");
+    }
+    let mut args = Vec::new();
+    for word in cmd.split(' ').filter(|w| !w.is_empty()) {
+        args.extend_from_slice(word.as_bytes());
+        args.push(0);
+    }
+    if args.is_empty() {
+        return bad("svc.cmd names no program");
+    }
+    let mut groups = users::groups_of(&u.name);
+    if !groups.contains(&u.gid) {
+        groups.insert(0, u.gid);
+    }
+    groups.truncate(sys::NGROUPS as usize);
+    let mut env = Vec::new();
+    env.push((String::from("PATH"), String::from(PATH)));
+    env.push((String::from("HOME"), u.home.clone()));
+    env.extend(own);
+    Some(Service {
+        name: String::from(name),
+        args,
+        uid: u.uid,
+        gid: u.gid,
+        groups,
+        env,
+        after,
+        state: if disabled { State::Disabled } else { State::Waiting },
+        child: None,
+        restarts: 0,
+        last: None,
+    })
+}
+
+/// The services to start, in order: each after those its svc.after
+/// names, else by name. One in a cycle is said and not started; a name
+/// with no service, or a disabled one, orders nothing.
+fn order(all: &[Service]) -> Vec<usize> {
+    let waits = |s: &Service, done: &[usize]| {
+        s.after.iter().any(|a| {
+            all.iter().position(|t| &t.name == a).is_some_and(|k| all[k].state == State::Waiting && !done.contains(&k))
+        })
+    };
+    let mut done = Vec::new();
+    loop {
+        let next = (0..all.len()).find(|&i| all[i].state == State::Waiting && !done.contains(&i) && !waits(&all[i], &done));
+        match next {
+            Some(i) => done.push(i),
+            None => break,
+        }
+    }
+    for (i, s) in all.iter().enumerate() {
+        if s.state == State::Waiting && !done.contains(&i) {
+            say(&[&s.name, ": svc.after makes a cycle, not started"]);
+        }
+    }
+    done
+}
+
+/// Start service `s` as its user, with its environment, then become
+/// `me` again.
+fn start(s: &mut Service, me: &users::Cred) {
+    let mut started = Err(io::Error::from_raw(sys::E_INVAL));
+    let mut set = true;
+    for (key, value) in &s.env {
+        if env::set_var(key, value).is_err() {
+            set = false;
+        }
+    }
+    let became = users::setgroups(&s.groups)
+        .and_then(|_| users::setgid(s.gid))
+        .and_then(|_| users::setresuid(Some(s.uid), None, None));
+    if set && became.is_ok() {
+        started = spawn(&s.args, s.uid);
+    }
+    // Back to root's: its effective id never left, so each may.
+    let back = users::setresuid(Some(me.ruid), None, None)
+        .and_then(|_| users::setresgid(Some(me.rgid), Some(me.egid), Some(me.sgid)))
+        .and_then(|_| users::setgroups(me.groups()));
+    for (key, _) in &s.env {
+        let _ = env::remove_var(key);
+    }
+    if back.is_err() {
+        // Going on as the service's user would start the next service
+        // with its ids: be killed instead, which init answers with a new
+        // svcd (and the end of this one's group).
+        say(&["cannot become root again"]);
+        let _ = signal::raise(signal::SIGKILL);
+    }
+    match (set, became, started) {
+        (false, _, _) => {
+            say(&[&s.name, ": its environment is too big"]);
+            s.state = State::Failed;
+        }
+        (_, Err(e), _) | (_, _, Err(e)) => {
+            say(&[&s.name, ": cannot start: ", e.description()]);
+            s.state = State::Failed;
+        }
+        (_, _, Ok(child)) => {
+            let mut line = Line::new();
+            line.str("svcd: started ").str(&s.name).str(", process ").num(child.id() as i64).eprint();
+            s.child = Some(child);
+            s.state = State::Running;
+        }
+    }
+}
+
+/// Start the program the words of `args` name as user `uid`: a bare name
+/// from PROGRAMS, the first that has it.
+fn spawn(args: &[u8], uid: u32) -> io::Result<Child> {
+    let program = &args[..args.iter().position(|&c| c == 0).unwrap_or(args.len())];
+    if program.contains(&b'/') {
+        return process::spawn_file_as(program, args, uid);
+    }
+    let mut last = io::Error::from_raw(sys::E_NOENT);
+    for dir in PROGRAMS {
+        let mut path = Vec::from(dir.as_bytes());
+        path.extend_from_slice(program);
+        match process::spawn_file_as(&path, args, uid) {
+            Err(e) if e.raw_os_error() == Some(sys::E_NOENT) => last = e,
+            r => return r,
+        }
+    }
+    Err(last)
+}
+
+/// Service `s`'s process has ended: done if it exited, else started
+/// again until it has been too often.
+fn ended(s: &mut Service, me: &users::Cred) {
+    let status = s.child.take().and_then(|mut c| c.wait().ok());
+    s.last = status;
+    if s.last.is_some_and(|st| st.code().is_some()) {
+        s.state = State::Done;
+        return;
+    }
+    s.restarts += 1;
+    if s.restarts > RETRIES {
+        say(&[&s.name, " ended too often, giving up on it"]);
+        s.state = State::Failed;
+        return;
+    }
+    say(&[&s.name, " ended, starting it again"]);
+    start(s, me);
+}

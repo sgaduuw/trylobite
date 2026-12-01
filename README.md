@@ -129,17 +129,19 @@ init: started fs, process 3
 init: started pipe, process 4
 init: started net, process 5
 init: started ip, process 6
-init: started /sbin/dhcp, process 7
-init: started /sbin/ntpd, process 8
-init: started /sbin/sshd, process 9
+init: started /sbin/ntpd, process 7
+init: started /sbin/svcd, process 8
 init: starting sh
-$
+$ svcd: started dhcp, process 10
+svcd: started sshd, process 11
 ```
 
 First the kernel reports what it found: memory, cores, devices. Then
 init starts the console, disk, filesystem, pipe and network services,
-each a separate process, then the daemons listed in `/etc/init`, and
-finally the shell, `sh`. Notice the negative page numbers: the kernel
+each a separate process, then the programs listed in `/etc/init`
+(`ntpd`, and `svcd`, which starts the daemons of `/etc/svc.d`, each as
+a user of its own, and says so as it goes), and finally the shell,
+`sh`. Notice the negative page numbers: the kernel
 lives at negative addresses and programs at positive ones.
 
 ### A scripted session
@@ -269,7 +271,7 @@ The machine makes its host key the first time someone connects, which
 takes a moment. Root logs in by key only. Other users (`/etc/passwd`)
 can use their own `~/.ssh/authorized_keys`, or a password set with
 `passwd`. `telnetd` is on the disk too, but switched off in
-`/etc/init`, since telnet sends passwords unencrypted.
+`/etc/svc.d/telnetd`, since telnet sends passwords unencrypted.
 
 ### Two machines
 
@@ -334,12 +336,13 @@ Every program here is written in Rust.
 | System | `ps`, `top`, `kill`, `free`, `uptime`, `uname`, `dmesg`, `sleep`, `df`, `date`, `stty`, `printenv`, `fsck`, `ntpctl` |
 | Network | `ping`, `ifconfig`, `host`, `nc`, `fetch` (an HTTP client), `telnet`, `ssh`, `ssh-keygen` |
 | Users | `id`, `whoami`, `login`, `passwd`, `su` |
-| Daemons, in `/sbin` | `dhcp`, `ntpd`, `sshd`, `telnetd`, `httpd` (a web server) |
+| Daemons, in `/sbin` | `dhcp`, `ntpd`, `sshd`, `telnetd`, `httpd` (a web server), and `svcd`, which starts all but `ntpd` |
 | Toys and examples | `hello`, `upper`, `echo`, `fail` (exits with 3), `spin` (loops for ever; try Ctrl-C), `rfact` (factorials up to 34!), `rmandel` (the Mandelbrot set), `rsqrt` (square roots), `rsort`, `rthreads` (counts primes on several cores) |
 
-`/etc/init` lists what starts at boot. Uncomment `login` there to have
-the console ask who you are instead of handing you a root shell. Root
-has no password on a new disk.
+`/etc/init` lists what starts at boot, and `/etc/svc.d` the daemons,
+a file each (`svc.disabled=1` turns one off). Uncomment `login` in
+`/etc/init` to have the console ask who you are instead of handing you
+a root shell. Root has no password on a new disk.
 
 ## How it works
 
@@ -429,7 +432,7 @@ SSH keys.
 | `user/` | programs built into the kernel image: `init` and the services |
 | `bin/`, `sbin/` | the programs for the disk's `/bin` and `/sbin` |
 | `lib/rust/` | `trystd` (the standard library), `tryfs` (the disk format), `tryssh` and `trycrypto` (SSH and audited cryptography) |
-| `etc/` | `/etc/init`, `passwd`, `group` and `shadow` for new disks |
+| `etc/` | `/etc/init`, `svc.d/`, `passwd`, `group` and `shadow` for new disks |
 | `tools/` | host tools: `fs.py` for disk images, the build scripts, `install-detrytus`, `benchmark.py` |
 | `tests/` | the test suite, and a harness that builds kernels with test programs |
 | `demo.s`, `shell.s` | the two kernel builds: the two-process demo, and the full system |

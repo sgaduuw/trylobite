@@ -149,7 +149,10 @@ pipe.
   the servers with `lookup(LOOKUP_NOW)`; the programs it runs start at
   process 8. Tests build their own init with `run(init, ...)`, which
   starts the servers they ask for first (`tests/kernel.py`, `SERVERS`);
-  `bin_disk(etc_init=...)` gives a `shell.s` test its own `/etc/init`.
+  `bin_disk(etc_init=...)` gives a `shell.s` test its own `/etc/init`,
+  and `bin_disk(services=...)` its own `/etc/svc.d` (`tests/test_svcd.py`).
+  Each program line runs in a process group of its own, which init ends
+  with it, so `sbin/svcd`'s services go with svcd.
 - **A new program goes in `bin/`, on the disk**, unless another program
   spawns it by number (ping, pong and the servers) or the kernel
   starts it (init); the shell is one too (`bin/sh.rs`). Every program
@@ -167,7 +170,8 @@ pipe.
   big for a file keeps its modules in a directory of its name, named
   with `#[path]`, as `bin/sh.rs` does with `bin/sh/`);
   `tests/rstd.rs` tests the library from inside. A program for
-  everyone goes in `bin/`; a daemon `/etc/init` starts, or a tool for
+  everyone goes in `bin/`; a daemon (a service of `etc/svc.d`, which
+  `sbin/svcd` starts as its own user, or a program line of `/etc/init`), or a tool for
   running the machine (`fsck`, `ifconfig`), goes in `sbin/`, which
   becomes `/sbin`. A program whose source names `tryfs::` (`sbin/fsck.rs`)
   is built with `lib/rust/tryfs` too (tools/fs.py, `rust_ir`). **No cryptography of

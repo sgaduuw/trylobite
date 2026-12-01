@@ -1,0 +1,3 @@
+# A web server for the whole disk, on port 80 (sbin/httpd), as user
+# _httpd: it serves what that user may read. Off until wanted.
+svc.disabled=1

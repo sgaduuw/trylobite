@@ -46,10 +46,24 @@ Settled with Eelco, 2026-12-01.
 
 ## The design
 
-### init and `/etc/init`: unchanged in code
+### init and `/etc/init`: one change, process groups
 
-- `init.s` needs no change. `/etc/init` keeps its server names, `login`,
-  and program lines, which init starts as root and supervises as now.
+- `/etc/init` keeps its server names, `login`, and program lines, which
+  init starts as root and supervises as now.
+- `init.s` changes in one way (found in planning, settled with the
+  coordinator, 2026-12-01): each program line runs in a process group of
+  its own, and init ends a program with that group (`killpg`, with
+  `KILL_ANY` so orphans in it are reached), at shutdown, when a server
+  it needs ends, and when the program ends, before reaping or
+  restarting it. Why: init ended a program by SIGKILL to its pid alone,
+  which `svcd` cannot catch, and the kernel lets orphans run on, so
+  `svcd`'s services outlived it: the machine did not power off cleanly
+  at the shell's exit, and a restarted `svcd` started a second copy of
+  each service. Services join `svcd`'s group by default, so they go
+  with it.
+- A process under `svcd` that makes a group of its own (a shell doing
+  job control in an sshd session) is not ended with it; docs/kernel.md,
+  Services, says what happens to one. Not fixed here.
 - Program lines are for the few programs that need what only init's
   children have. Today that is `ntpd`, which `stepclock` requires to be
   init's child (Eelco, 2026-12-01: ntpd stays here, as root, rather

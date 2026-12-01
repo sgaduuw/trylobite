@@ -626,8 +626,8 @@ or numbers) for what the inodes hold; `cp` gives a new copy its
 original's permissions, so a copied program can still be run;
 `touch` sets an existing file's times to now
 (docs/kernel.md, The shell). The system's programs are in `sbin/`, for
-`/sbin`: the daemons `/etc/init` starts and `fsck`, `ifconfig` and
-`ntpctl` (docs/kernel.md, Files).
+`/sbin`: the daemons (`svcd` and the services it starts, docs/kernel.md,
+Services) and `fsck`, `ifconfig` and `ntpctl` (docs/kernel.md, Files).
 
 ## Program files
 

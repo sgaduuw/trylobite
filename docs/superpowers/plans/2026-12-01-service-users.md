@@ -105,7 +105,7 @@ Settled with the coordinator: without it, `svcd`'s services outlive a SIGKILL to
 
 ### Task 8: `sbin/svcd.rs` and its tests
 
-**Files:** Create `sbin/svcd.rs`, `tests/test_svcd.py`, a test program `tests/whoami-svc.rs` (prints `getcred`'s three user ids, the environment, and whether `setuid(0)` worked).
+**Files:** Create `sbin/svcd.rs`, `tests/test_svcd.py`, a test program `tests/svcwho.rs` (prints `getcred`'s three user ids, the environment, and whether `setuid(0)` worked).
 
 - Load: list `/etc/svc.d` (missing: nothing to do), each regular file a service. Mode check (owner root, group the service user's, mode & 0o027 == 0), parse (`key=value`, `#` and empty lines say nothing; `svc.cmd`, `svc.user`, `svc.after`, `svc.disabled`; unknown `svc.` keys said and ignored; other keys the environment), user and groups from `/etc/passwd` and `/etc/group`, `PATH=/bin:/sbin` and `HOME` added. Order: `svc.after`, else name order; a cycle said, its members not started.
 - Start one: environment, `setgroups`, `setresgid(g, g, g)`, `setresuid(uid, -, -)`, `spawn_file_as(path, args, uid)` (`/sbin/NAME` then `/bin/NAME` for a bare name), then put back root's real id, groups, group ids and an empty environment. Said: `svcd: started dhcp, process 9`.

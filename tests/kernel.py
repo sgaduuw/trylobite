@@ -587,6 +587,11 @@ def _system_image(blocks: int) -> bytes:
     return _SYSTEM[blocks]
 
 
+def repository_services() -> dict[str, str]:
+    """The repository's etc/svc.d, name to text, for bin_disk(services=)."""
+    return {p.name: p.read_text() for p in sorted((ROOT / "etc" / "svc.d").iterdir())}
+
+
 def bin_disk(
     blocks: int = 150,
     programs: tuple[Path, ...] = (),
@@ -596,6 +601,7 @@ def bin_disk(
     group: str = "",
     passwords: dict[str, str] | None = None,
     password_rounds: int = TEST_PASSWORD_ROUNDS,
+    services: dict[str, str] | None = None,
     **texts: str,
 ) -> tuple[Path, int]:
     """A new disk holding a filesystem with every program of bin/ in /bin
@@ -606,15 +612,17 @@ def bin_disk(
     every server. users puts the repository's etc/passwd, etc/group and
     etc/shadow (mode 600) in /etc too, with the lines of passwd and group
     added to the first two and a hash of each user's password of
-    passwords set in the third, at password_rounds."""
-    from tools.fs import Filesystem
+    passwords set in the third, at password_rounds. services, name to text,
+    are /etc/svc.d's files, as make puts the repository's (tools/fs.py
+    put_services), and bring the users too."""
+    from tools.fs import Filesystem, put_services
 
     made = Filesystem(_system_image(blocks))
     for source in programs:
         made.write_trytes(f"bin/{source.stem}", built(source))
     for name, text in texts.items():
         made.write(name, text)
-    users = users or bool(passwd or group or passwords)
+    users = users or bool(passwd or group or passwords or services)
     if etc_init is not None or users:
         made.mkdir("etc")
     if etc_init is not None:
@@ -635,6 +643,8 @@ def bin_disk(
         lines += [f"{n}:{h}:" for n, h in hashes.items()]
         made.write("etc/shadow", "".join(f"{x}\n" for x in lines))
         made.chmod("etc/shadow", 0o600)
+    if services:
+        put_services(made, services)
     path = new_disk()
     made.save(path)
     return path, blocks
