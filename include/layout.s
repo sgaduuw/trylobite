@@ -1412,14 +1412,20 @@
         # take, so that a full disk can still be emptied. The worst such call
         # is a rename replacing a file: 7 records (both directories' inodes
         # and entries, the replaced inode and its extents, the moved inode),
-        # its extents over 2 leaves, so 8 leaves' paths; at four levels
-        # 8 x 3 + the shared root = 25, rounded up to 3^3. Measured
-        # 2026-12-01 on a full-size disk (19,683 blocks, 52,000 files of
-        # 59-code-point names in two directories and four files of 1,100
-        # one-block extents, a tree of three levels): at most 8 (that
-        # rename), unlink 7, rmdir 6, truncation 4, an access time 3. Four
-        # levels need more than 31,752 leaves (a root of 252 children of
-        # 126 each), more than the disk has.
+        # its extents over 2 leaves, so 8 leaves' paths. Growth alone does
+        # not reach four levels: that takes more than 31,752 leaves (a root
+        # of 252 children of 126 each), more than the disk has, if nodes stay
+        # at least half full. They need not: delete removes an emptied node
+        # and collapses a one-child root but never merges, so churn can leave
+        # sparse inner nodes and reach four levels on few live blocks. At
+        # four levels the worst call takes 8 x 3 + the shared root = 25
+        # blocks, rounded up to 3^3 = 27; five levels need far more churn
+        # than a disk's life gives. Measured 2026-12-01 on a full-size disk
+        # (19,683 blocks, 52,000 files of 59-code-point names in two
+        # directories and four files of 1,100 one-block extents, a tree of
+        # three levels), in a scratch copy that is not kept, so it cannot be
+        # re-run from the tree: at most 8 blocks (that rename), unlink 7,
+        # rmdir 6, truncation 4, an access time 3.
         .equ  RESERVE_BLOCKS, 27
         # But at most blocks / RESERVE_SHARE, so a disk below 27 blocks, the
         # 3-block minimum among them, keeps no reserve and fills to its last
