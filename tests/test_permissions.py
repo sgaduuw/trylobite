@@ -10,6 +10,7 @@ import pytest
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 
 ASUSER = ROOT / "tests" / "asuser.rs"
+MKMODE = ROOT / "tests" / "mkmode.rs"
 
 
 @pytest.fixture(scope="module")
@@ -21,7 +22,7 @@ def said(shell, typed: str, max_steps: int = 40_000_000) -> str:
     result = run_image(
         shell,
         input=typed,
-        disk=bin_disk(programs=(ASUSER,), users=True),
+        disk=bin_disk(programs=(ASUSER, MKMODE), users=True),
         max_steps=max_steps,
     )
     assert result.exit_code == 0, result.console
@@ -147,3 +148,30 @@ def test_in_a_sticky_directory_only_the_owner_removes_a_file(shell):
     assert "$ asuser 8 8 mv /tmp/a /tmp/b\nmv: /tmp/a: not allowed\nsh: exit 1\n" in out
     assert "drwxrwxrwt " in out, out
     assert out.endswith("$ asuser 7 7 sh -c 'rm /tmp/a'\n$ \n"), out
+
+
+def test_umask_shows_sets_and_reaches_what_the_shell_starts(shell):
+    out = said(
+        shell,
+        "mkdir /w\ncd /w\numask\numask 077\numask\necho x > f\nmkdir d\ntouch g\n"
+        "mkmode 4755 s\nls -l\nasuser 7 7 sh -c umask\n",
+    )
+    assert out == (
+        "$ mkdir /w\n$ cd /w\n$ umask\n0022\n$ umask 077\n$ umask\n0077\n"
+        "$ echo x > f\n$ mkdir d\n$ touch g\n$ mkmode 4755 s\n$ ls -l\n"
+        "drwx------  2    0    0       2 d/\n"
+        "-rw-------  1    0    0       2 f\n"
+        "-rw-------  1    0    0       0 g\n"
+        "-rws------  1    0    0       0 s\n"
+        "$ asuser 7 7 sh -c umask\n0077\n$ \n"
+    ), out
+
+
+def test_umask_refuses_what_is_not_a_mode(shell):
+    # A built-in's failure is not reported as "sh: exit N", only a program's.
+    out = said(shell, "umask 999\numask 1000\numask 0\numask\numask 22\numask\n")
+    assert out == (
+        "$ umask 999\nsh: umask: not a mode: 999\n"
+        "$ umask 1000\nsh: umask: not a mode: 1000\n"
+        "$ umask 0\n$ umask\n0000\n$ umask 22\n$ umask\n0022\n$ \n"
+    ), out
