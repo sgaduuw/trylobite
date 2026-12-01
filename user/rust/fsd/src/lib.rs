@@ -117,6 +117,10 @@ struct Server {
     fs: Fs<Windows>,
     files: [File; NF],
     cwd: [i64; NP], // each process's current directory; NO_INO for the root
+    /// Each process's file creation mask. Initialised to UMASK_DEFAULT in
+    /// server() rather than zero meaning the default: zero is a real
+    /// mask, and would leave every process's files open to all.
+    umask: [i64; NP],
     caller: i64,
     whose: i64,
     who: Who,
@@ -144,6 +148,7 @@ fn server() -> &'static mut Server {
         }
         let srv = &mut *p;
         srv.fs.reset();
+        srv.umask = [UMASK_DEFAULT; NP];
         srv
     }
 }
@@ -273,12 +278,13 @@ impl Server {
     }
 
     /// A handle no descriptor names any more: its file is closed. A
-    /// process ended: forget its current directory.
+    /// process ended: forget its current directory and its umask.
     fn notice(&mut self, what: i64, x: i64) {
         if what == NOTE_CLOSED && (0..NF as i64).contains(&x) {
             self.files[x as usize].ino = NO_INO;
         } else if what == NOTE_ENDED && (0..NP as i64).contains(&x) {
             self.cwd[x as usize] = NO_INO;
+            self.umask[x as usize] = UMASK_DEFAULT;
         }
     }
 
@@ -301,6 +307,7 @@ impl Server {
             FS_UTIMES => self.utimes(),
             FS_CHMOD => self.chmod(),
             FS_CHOWN => self.chown(),
+            FS_UMASK => self.umask(),
             _ => Err(E_INVAL),
         }
     }
@@ -339,6 +346,16 @@ impl Server {
         match self.cwd.get(self.whose as usize) {
             Some(&NO_INO) | None => ROOT_INO,
             Some(&d) => d,
+        }
+    }
+
+    /// The caller's process's umask.
+    // Nothing reads it until open and mkdir take a mode (PR 8, task 2).
+    #[allow(dead_code)]
+    fn mask(&self) -> i64 {
+        match self.umask.get(self.whose as usize) {
+            Some(&m) => m,
+            None => UMASK_DEFAULT,
         }
     }
 
@@ -625,6 +642,10 @@ impl Server {
                 if let Some(c) = self.cwd.get_mut(child as usize) {
                     *c = here;
                 }
+                let mask = self.mask();
+                if let Some(m) = self.umask.get_mut(child as usize) {
+                    *m = mask;
+                }
                 sys::more(0) // a1: the trytes of its image still to come
             } else {
                 sys::call(SYS_LOADW, child, 0, 0, 0, 0)
@@ -725,6 +746,23 @@ impl Server {
             *c = ino;
         }
         Ok(0)
+    }
+
+    /// umask(mask): the caller's process's mask becomes `mask`, or stays
+    /// when it is KEEP_ID; the previous one.
+    #[inline(never)]
+    fn umask(&mut self) -> Result<i64> {
+        let mask = self.a[0];
+        if mask != KEEP_ID && !(0..=UMASK_MAX).contains(&mask) {
+            return Err(E_INVAL);
+        }
+        let old = self.mask();
+        if mask != KEEP_ID {
+            if let Some(m) = self.umask.get_mut(self.whose as usize) {
+                *m = mask;
+            }
+        }
+        Ok(old)
     }
 
     /// getcwd(buffer, n): the path from the root to the caller's current
