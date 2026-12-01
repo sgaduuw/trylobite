@@ -3442,6 +3442,11 @@ shell step is back to its 50 million.
   changes nothing, as `chown` uses it for "leave this one", so a
   caller need not set a mask to read it (Unix's set-and-restore, which
   races with anything else making files in the process).
+- **A setuid program asks for a private mode at creation.** It
+  inherits its caller's umask, so anything it makes private (passwd's
+  `/etc/shadow.new`, an ssh key) is created with that mode, not
+  chmodded to it afterwards: a chmod leaves a window, and a descriptor
+  taken in it is checked only at open, so it outlives the chmod.
 - **The mode is validated only when a name is made.** `open` of an
   existing file ignores a mode a caller had no reason to set, so one
   that leaves junk in the register still opens what exists; only a

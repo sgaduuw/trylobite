@@ -12,6 +12,7 @@ from tools.fs import password_hash
 
 ADA = "ada:x:1000:100:Ada:/etc:/bin/sh\n"
 USERS_GROUP = "users:x:100:\nstaff:x:50:ada\n"
+SHADOWGRAB = ROOT / "tests" / "shadowgrab.rs"
 
 
 @pytest.fixture(scope="module")
@@ -84,6 +85,24 @@ def test_passwd_changes_your_own_password(shell):
         "login: ada\nPassword: \n$ whoami\nada\n"
         "$ ls -l /etc/shadow\n-rw-------  1    0    0 "  # still root's, 600
     ), out
+
+
+def test_a_caller_with_umask_0_never_holds_the_new_shadow(shell):
+    # passwd runs with its caller's umask, so /etc/shadow.new must be made
+    # 600, not chmodded to it afterwards: a descriptor taken before the
+    # chmod is checked only at open, and outlives the chmod and the rename.
+    # It is a race, so only [3harts] can lose it; [1hart] passes either way.
+    out = console(
+        shell,
+        "ada\nsecret\numask 0\nshadowgrab &\npasswd\nsecret\nnew one\nnew one\n"
+        "wait\nexit\n",
+        passwords={"ada": "secret"},
+        programs=(SHADOWGRAB,),
+    )
+    # The precondition: passwd got as far as replacing /etc/shadow.
+    assert "passwd: password changed\n" in out, out
+    assert "shadowgrab: refused\n" in out, out
+    assert "shadowgrab: held\n" not in out, out
 
 
 def test_passwd_wants_the_old_password_and_the_new_twice(shell):

@@ -319,7 +319,12 @@ pub fn set_shadow_hash(name: &str, hash: &str) -> io::Result<()> {
     }
     let new = "/etc/shadow.new";
     let _ = crate::fs::remove_file(new);
-    let mut f = crate::fs::OpenOptions::new().write(true).create_new(true).open(new)?;
+    // Made 600 from the start: a setuid caller's umask is its user's, so
+    // the default 0o666 would leave it open to them until the chmod, and
+    // a descriptor taken in that moment outlives the chmod. The chmod
+    // stays, to make it exactly 600 whatever the mask.
+    let mut f =
+        crate::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(new)?;
     crate::fs::set_permissions(new, crate::fs::Permissions::from_mode(0o600))?;
     crate::fs::chown(new, Some(ROOT as i32), Some(sys::ROOT_GID))?;
     io::Write::write_all(&mut f, text.as_bytes())?;
