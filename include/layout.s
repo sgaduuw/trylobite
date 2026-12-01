@@ -825,15 +825,19 @@
 # lseek(offset, whence): the new position, E_INVAL. readdir(buffer): the
 # next entry's inode, its name to the buffer (NAME_MAX + 1 trytes); 0 at
 # the end; E_NOTDIR.
-        .equ  FS_PROTOCOL, 4              # the calls below, as they are now: a
+        .equ  FS_PROTOCOL, 5              # the calls below, as they are now: a
                                           # change a client would misread moves it on
-                                          # (4: the B-tree, its times and owners)
-        .equ  FS_OPEN,    0               # open(path, flags): the caller's lowest
+                                          # (4: the B-tree, its times and owners;
+                                          # 5: umask, and a mode for open and mkdir)
+        .equ  FS_OPEN,    0               # open(path, flags, mode): the caller's lowest
                                           # free descriptor, E_NOENT, E_NOTDIR,
                                           # E_NAMETOOLONG, E_MFILE (no descriptor
                                           # free, or NFILE files open), E_INVAL,
                                           # E_ISDIR (a directory, to write);
-                                          # with O_CREAT also E_NOSPC
+                                          # with O_CREAT also E_NOSPC; a file it
+                                          # makes has mode (0 to MODE_MAX, else
+                                          # E_INVAL, checked only then) less the
+                                          # umask
         # 1 to 4 were close, read, lseek and readdir: descriptor calls now
         .equ  FS_STAT,    5               # stat(path, buffer): 0, the ST_ words at
                                           # the (word-aligned) buffer; as open fails
@@ -845,7 +849,9 @@
         # 7 was write
         .equ  FS_UNLINK,  8               # unlink(path): 0, E_ISDIR, E_BUSY (open),
                                           # E_INVAL (. or ..), as open fails
-        .equ  FS_MKDIR,   9               # mkdir(path): 0, E_EXIST, E_NOSPC, E_INVAL
+        .equ  FS_MKDIR,   9               # mkdir(path, mode): 0, E_EXIST, E_NOSPC,
+                                          # E_INVAL (a mode outside 0 to MODE_MAX);
+                                          # the directory has mode less the umask
         .equ  FS_RMDIR,  10               # rmdir(path): 0, E_NOTEMPTY, E_NOTDIR,
                                           # E_BUSY (open, or the root), E_INVAL
         .equ  FS_CHDIR,  11               # chdir(path): 0, E_NOTDIR, as open fails.
@@ -886,7 +892,18 @@
         .equ  FS_CHOWN,  17               # chown(path, uid, gid): its owner and
                                           # group, KEEP_ID to leave one: 0, E_INVAL
                                           # (negative), as open fails
-        .equ  FS_NOPS,   18               # how many FS_ operations there are
+        .equ  FS_UMASK,  18               # umask(mask): the caller's process's file
+                                          # creation mask becomes mask, 0 to
+                                          # UMASK_MAX, or stays when it is KEEP_ID
+                                          # (a read): the previous mask, E_INVAL.
+                                          # A child of spawnf inherits it
+        .equ  FS_NOPS,   19               # how many FS_ operations there are
+        .equ  UMASK_DEFAULT, 18           # 0o022: what a process starts with (a
+                                          # child of spawn, which is not spawnf)
+        .equ  UMASK_MAX, 511              # 0o777: the permission bits a mask holds
+        .equ  MODE_OPEN, 438              # 0o666: the mode a caller with no opinion
+                                          # gives open when it creates
+        .equ  MODE_MKDIR, 511             # 0o777: the same for mkdir
         .equ  PATH_MAX, 243               # trytes a path may have, its 0 not counted
 
 # Blocks come from the disk server, which registers as "disk" with
@@ -1407,8 +1424,11 @@
         .equ  T_DIR, 2                    # a directory
         .equ  ROOT_INO, 1                 # the root directory, /
         .equ  NO_INO, 0
-        .equ  MODE_FILE, 420              # a new file's permissions: 0o644
-        .equ  MODE_DIR, 493               # ... and a directory's: 0o755
+        .equ  MODE_FILE, 420              # the permissions the host tool gives a
+                                          # file: 0o644
+        .equ  MODE_DIR, 493               # ... and a directory's (mkfs's root
+                                          # too): 0o755 (a running process's are
+                                          # what it asks, less its umask)
         .equ  MODE_PROGRAM, 493           # ... and a program file's, as tools/fs.py
                                           # puts one: 0o755, anyone may run it
         .equ  MODE_MAX, 4095              # permission bits there are: 0o7777

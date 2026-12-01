@@ -115,7 +115,7 @@ written from the start usually has one extent.
 | Word | Name | Contents |
 |------|------|----------|
 | 0 | `IN_TYPE` | `T_FILE` (1) or `T_DIR` (2) |
-| 1 | `IN_MODE` | its permissions, Unix's bits up to 0o7777 (`MODE_MAX`): a new file's are 0o644 (`MODE_FILE`), a directory's 0o755 (`MODE_DIR`) |
+| 1 | `IN_MODE` | its permissions, Unix's bits up to 0o7777 (`MODE_MAX`): a new file's are what `open` asked for and a directory's what `mkdir` did, less the umask (0o644 and 0o755 under trystd's defaults of 0o666 and 0o777 and the 0o022 default umask; `MODE_FILE` and `MODE_DIR` are the host tool's) |
 | 2 | `IN_UID` | its owner: the effective user id of the process whose call made it (root, 0, for the host tool) |
 | 3 | `IN_GID` | its group: that process's effective group id |
 | 4 | `IN_LINKS` | a file's names; a directory's 2 (its name and its `.`) and one for each subdirectory's `..` |
@@ -260,11 +260,11 @@ file's last block) and `E_BUSY`.
 
 | Operation | Call | Does |
 |-----------|------|------|
-| `FS_OPEN` (0) | `open(path, flags)` | gives the caller's lowest free descriptor (of `NDESC`, 81), at position 0 of the file or directory. `flags` is below. `E_MFILE` when the caller has no descriptor free, or the server has `NFILE` (243) files open; with `O_CREAT` the file may have been made by then |
+| `FS_OPEN` (0) | `open(path, flags, mode)` | gives the caller's lowest free descriptor (of `NDESC`, 81), at position 0 of the file or directory. `flags` is below. `E_MFILE` when the caller has no descriptor free, or the server has `NFILE` (243) files open; with `O_CREAT` the file may have been made by then, and has `mode` less the umask: a mode outside 0 to 0o7777 (`MODE_MAX`) is `E_INVAL`, checked only when a name is made, so a caller that leaves junk in the register can still open what exists |
 | `FS_STAT` (5) | `stat(path, buffer)` | `STAT` (48) trytes at the word-aligned buffer, a word each but the times: `ST_INO`, `ST_TYPE`, `ST_LINKS`, `ST_SIZE`, `ST_MODE`, `ST_UID`, `ST_GID`, then `ST_ATIME`, `ST_MTIME`, `ST_CTIME` and `ST_BTIME`, two words each (seconds, nanoseconds), and `ST_BLOCKS`, the disk blocks its data takes |
 | `FS_SPAWN` (6) | `spawnf(path, args, n)` | starts the program file at the path as the caller's child, with the `n` trytes of arguments at `args` in the caller's memory (Program arguments): the server reads its blocks into consecutive windows (the first stays where its cache read it if the rest fit after it), and gives them to `spawnw` with the caller as the parent. Anything but a program file is `E_NOEXEC` |
 | `FS_UNLINK` (8) | `unlink(path)` | removes a file's name from its directory, and frees the file when no name is left. A directory is `E_ISDIR`, a name `.` or `..` `E_INVAL` |
-| `FS_MKDIR` (9) | `mkdir(path)` | makes an empty directory, holding `.` and `..`: `E_EXIST` if the name is taken |
+| `FS_MKDIR` (9) | `mkdir(path, mode)` | makes an empty directory, holding `.` and `..`, with `mode` less the umask: `E_EXIST` if the name is taken, `E_INVAL` for a mode outside 0 to 0o7777, checked only when the name is free |
 | `FS_RMDIR` (10) | `rmdir(path)` | removes an empty directory (`E_NOTEMPTY` otherwise); the root is `E_BUSY`, a name `.` or `..` `E_INVAL` |
 | `FS_CHDIR` (11) | `chdir(path)` | makes the directory the caller's current one; a file is `E_NOTDIR` |
 | `FS_GETCWD` (12) | `getcwd(buffer, n)` | the current directory's path from the root, ended with 0, to the buffer: its length. `E_NOROOM` (Unix's `ERANGE`) when it and its 0 need more than `n` trytes, `E_NAMETOOLONG` when it is longer than `PATH_MAX` |
@@ -273,6 +273,7 @@ file's last block) and `E_BUSY`.
 | `FS_UTIMES` (15) | `utimes(path, times)` | sets its access and modification times from four words at the word-aligned `times`: seconds and nanoseconds for each. Nanoseconds of `UTIME_NOW` (−1) set that time to now, `UTIME_OMIT` (−2) leave it, and any other outside 0 to 999,999,999 is `E_INVAL`. The change time becomes now |
 | `FS_CHMOD` (16) | `chmod(path, mode)` | sets its permissions; a mode outside 0 to 0o7777 is `E_INVAL` |
 | `FS_CHOWN` (17) | `chown(path, uid, gid)` | sets its owner and group, `KEEP_ID` (−1) leaving one as it is; any other negative is `E_INVAL` |
+| `FS_UMASK` (18) | `umask(mask)` | makes `mask` (0 to 0o777, `UMASK_MAX`) the caller's file creation mask and gives the previous one; `KEEP_ID` leaves it, a read; anything else is `E_INVAL` |
 
 ### Permissions
 
@@ -302,6 +303,12 @@ A descriptor is checked once, when `open` gives it: reading and writing
 through it, by its process or a child that inherited it, ask nothing
 more, as on Unix. The host tool checks nothing, and makes what it puts
 root's, a program file 0o755 (`MODE_PROGRAM`) and anything else 0o644.
+
+A file or directory a call makes has the mode the call gave less the
+caller's umask (`mode & ~umask`, as on Unix): a mask of 0o022 takes
+write from the group and others. `open` and `mkdir` check the mode only
+when they make a name; `chmod` ignores the umask. A mask holds only the
+nine permission bits.
 
 Numbers 1 to 4 and 7 were `close`, `read`, `lseek`, `readdir` and
 `write` before `FS_PROTOCOL` 2; they are descriptor calls on what
@@ -348,6 +355,14 @@ parent's current directory; one the kernel starts from its image
 (`spawn`) starts at the root. The server finds a directory's path for
 `getcwd` by climbing: each directory's `..` is its parent, and the
 parent's entry for it gives its name.
+
+The umask sits beside it: kept by the server per process, set and read
+by `FS_UMASK`, passed to a child by `spawnf` as the current directory is,
+and forgotten with the process. A process the kernel starts from its
+image (`spawn`), or that a `spawnw` caller other than the server starts,
+has the default 0o022 (`UMASK_DEFAULT`). It is lost with the server,
+which init restarts: every process then has 0o022 again, as every current
+directory is the root.
 
 ## The file server
 
@@ -402,8 +417,11 @@ a file. `write PATH TEXT` makes the file hold the rest of the line,
 replacing what it held; `rm PATH`, `mkdir PATH` and `rmdir PATH` make
 the calls of those names. `cd [DIR]` moves the shell to the directory,
 or to `/` with none, and `pwd` prints where it is; programs it starts
-from the disk start there. They say what went wrong as Unix tools do, `sh: PATH: no such
-file or directory`, and carry on.
+from the disk start there. `umask [MODE]` prints or sets the shell's
+mask, and the shell's own `mkdir` and `write` make with it (0o777 and
+0o666 less the mask); programs it starts inherit it. They say what
+went wrong as Unix tools do, `sh: PATH: no such file or directory`,
+and carry on.
 
 A command that is neither built in nor one of the programs in the
 kernel image (only `pingpong`) is a program file, which `spawnf`
@@ -546,8 +564,6 @@ directory with anything in it.
 
 ## Later
 
-- A umask, and a mode for `open` and `mkdir` to make with: everything
-  is made 0o644 or 0o755 now.
 - setgid: a directory's group for what is made in it, and a program
   running in its file's group.
 - A repair mode for `fsck`: link counts, directory sizes, the

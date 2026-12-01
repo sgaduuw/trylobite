@@ -47,7 +47,9 @@ pub fn make_parent(path: &str) -> trystd::io::Result<()> {
     if fs::exists(dir)? {
         return Ok(());
     }
-    fs::create_dir(dir)?;
+    // 700 at creation, not after: a chmod leaves a moment when the
+    // caller's umask decides, and what is opened then stays open.
+    fs::DirBuilder::new().mode(0o700).create(dir)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
 }
 
@@ -58,7 +60,8 @@ pub fn save_key(path: &str, key: &trycrypto::ed25519_dalek::SigningKey, comment:
     use trystd::fs;
     use trystd::io::Write;
     make_parent(path)?;
-    let mut file = fs::File::options().write(true).create_new(true).open(path)?;
+    // 600 at creation, as make_parent; the chmod makes it exact.
+    let mut file = fs::File::options().write(true).create_new(true).mode(0o600).open(path)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     file.write_all(keys::write_private(key, comment).as_bytes())?;
     drop(file);
@@ -66,5 +69,7 @@ pub fn save_key(path: &str, key: &trycrypto::ed25519_dalek::SigningKey, comment:
     public.push('\n');
     let mut pub_path = alloc::string::String::from(path);
     pub_path.push_str(".pub");
-    fs::write(&pub_path, public.as_bytes())
+    // 644 at most, as OpenSSH: public, but never another user's to replace.
+    let mut file = fs::File::options().write(true).create(true).truncate(true).mode(0o644).open(&pub_path)?;
+    file.write_all(public.as_bytes())
 }

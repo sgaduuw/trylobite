@@ -103,12 +103,13 @@ def said(result) -> list[int]:
     return [int(n) for n in text.split() if re.fullmatch(r"-?\d+", n)]
 
 
-def open_(path: str, flags: str = "O_RDONLY") -> str:
+def open_(path: str, flags: str = "O_RDONLY", mode: int | str = "MODE_OPEN") -> str:
     return f"""
         CALL_FS
         li    a2, FS_OPEN
         la    a3, {path}
         li    a4, {flags}
+        li    a5, {mode}
         sys"""
 
 

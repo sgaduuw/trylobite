@@ -1,11 +1,12 @@
-//! rstd [net | threads]: a test of trystd, the Rust system library, from
+//! rstd [net | threads | modes]: a test of trystd, the Rust system library, from
 //! the inside: each check prints a line saying what it found, which
 //! tests/test_trystd.py compares with what it should be. With `net`, the
 //! sockets too, against the IP server's echo service on port 7 (a
-//! machine with a link); with `threads`, threads and their locks alone.
+//! machine with a link); with `threads`, threads and their locks alone;
+//! with `modes`, the umask and the modes of new files and directories.
 #![no_std]
 
-use trystd::fs::{self, File, OpenOptions};
+use trystd::fs::{self, DirBuilder, File, OpenOptions};
 use trystd::io::{BufReader, SeekFrom};
 use trystd::net::{Ipv4Addr, TcpStream, UdpSocket};
 use trystd::prelude::*;
@@ -22,6 +23,11 @@ fn run() -> io::Result<()> {
         println!("done");
         return Ok(());
     }
+    if args.get(1) == Some(&"modes") {
+        modes()?;
+        println!("done");
+        return Ok(());
+    }
     files()?;
     directories()?;
     processes()?;
@@ -29,6 +35,23 @@ fn run() -> io::Result<()> {
         sockets()?;
     }
     println!("done");
+    Ok(())
+}
+
+fn modes() -> io::Result<()> {
+    let old = fs::umask(0o027)?;
+    println!("umask {:o} {:o}", old, fs::get_umask()?);
+    OpenOptions::new().write(true).create(true).mode(0o666).open("/m1")?;
+    DirBuilder::new().mode(0o777).create("/m2")?;
+    fs::create_dir("/m3")?;
+    File::create("/m4")?;
+    let mode = |p: &str| -> io::Result<u32> { Ok(fs::metadata(p)?.permissions().mode()) };
+    println!("modes {:o} {:o} {:o} {:o}", mode("/m1")?, mode("/m2")?, mode("/m3")?, mode("/m4")?);
+    // 0o1000 is past the permission bits; u32::MAX as an i32 is KEEP_ID,
+    // which would be a read, so umask refuses it itself.
+    let kind = |r: io::Result<u32>| r.err().map(|e| e.kind());
+    println!("refused {:?} {:?}", kind(fs::umask(0o1000)).unwrap(), kind(fs::umask(u32::MAX)).unwrap());
+    println!("kept {:o}", fs::get_umask()?);
     Ok(())
 }
 

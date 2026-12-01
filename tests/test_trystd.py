@@ -79,6 +79,20 @@ def test_sockets_from_rust(shell):
     )
 
 
+def test_modes_and_umask_from_rust(shell):
+    out = session(shell, "rstd modes\n")
+    assert out == (
+        "$ rstd modes\n"
+        'args ["rstd", "modes"]\n'
+        "umask 22 27\n"
+        "modes 640 750 750 640\n"
+        "refused InvalidInput InvalidInput\n"
+        "kept 27\n"
+        "done\n"
+        "$ \n"
+    )
+
+
 def test_threads_and_locks_from_rust(shell):
     out = session(shell, "rstd threads\n")
     assert out == (

@@ -112,6 +112,7 @@ pub struct OpenOptions {
     truncate: bool,
     create: bool,
     create_new: bool,
+    mode: u32,
 }
 
 impl Default for OpenOptions {
@@ -129,6 +130,8 @@ impl OpenOptions {
             truncate: false,
             create: false,
             create_new: false,
+            // std's default; the umask turns it into 0o644.
+            mode: sys::MODE_OPEN as u32,
         }
     }
 
@@ -163,6 +166,15 @@ impl OpenOptions {
         self
     }
 
+    /// The permission bits of a file this open makes, less the umask, as
+    /// std's `OpenOptionsExt::mode`. The file server judges it: a value
+    /// outside the permission bits (or one that wraps negative) is E_INVAL
+    /// there.
+    pub fn mode(&mut self, mode: u32) -> &mut Self {
+        self.mode = mode;
+        self
+    }
+
     pub fn open<P: AsRef<[u8]>>(&self, path: P) -> io::Result<File> {
         let path = path.as_ref();
         let writing = self.write || self.append;
@@ -187,7 +199,7 @@ impl OpenOptions {
             flags += sys::O_APPEND;
         }
         let path = CPath::new(path)?;
-        let fd = FS.call(sys::FS_OPEN, &[path.ptr(), flags])?;
+        let fd = FS.call(sys::FS_OPEN, &[path.ptr(), flags, self.mode as i32])?;
         Ok(File { fd: OwnedFd(fd) })
     }
 }
@@ -536,8 +548,57 @@ pub fn remove_file<P: AsRef<[u8]>>(path: P) -> io::Result<()> {
     path_call(sys::FS_UNLINK, path.as_ref())
 }
 
+/// Make a directory with the default mode: `DirBuilder::new().create`.
 pub fn create_dir<P: AsRef<[u8]>>(path: P) -> io::Result<()> {
-    path_call(sys::FS_MKDIR, path.as_ref())
+    DirBuilder::new().create(path)
+}
+
+/// How to make a directory, as std's: the mode is 0o777 less the umask
+/// unless `mode` says otherwise.
+#[derive(Clone, Debug)]
+pub struct DirBuilder {
+    mode: u32,
+}
+
+impl Default for DirBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DirBuilder {
+    pub fn new() -> DirBuilder {
+        DirBuilder { mode: sys::MODE_MKDIR as u32 }
+    }
+
+    /// The permission bits of the directory, less the umask, as std's
+    /// `DirBuilderExt::mode`. The file server judges it, as for a file.
+    pub fn mode(&mut self, mode: u32) -> &mut Self {
+        self.mode = mode;
+        self
+    }
+
+    pub fn create<P: AsRef<[u8]>>(&self, path: P) -> io::Result<()> {
+        let path = CPath::new(path.as_ref())?;
+        FS.call(sys::FS_MKDIR, &[path.ptr(), self.mode as i32]).map(|_| ())
+    }
+}
+
+/// Set this process's umask (FS_UMASK) and return the old one: the
+/// permission bits a file or directory it makes never gets.
+pub fn umask(mask: u32) -> io::Result<u32> {
+    // The client checks this one itself: u32::MAX as an i32 is KEEP_ID,
+    // which the server reads as "do not set", so it would quietly be a
+    // read. Anything else past UMASK_MAX the server refuses as well.
+    if mask > sys::UMASK_MAX as u32 {
+        return Err(io::Error::from_raw(sys::E_INVAL));
+    }
+    FS.call(sys::FS_UMASK, &[mask as i32]).map(|old| old as u32)
+}
+
+/// This process's umask, as it is (FS_UMASK with KEEP_ID).
+pub fn get_umask() -> io::Result<u32> {
+    FS.call(sys::FS_UMASK, &[sys::KEEP_ID]).map(|old| old as u32)
 }
 
 /// Remove an empty directory.

@@ -117,6 +117,10 @@ struct Server {
     fs: Fs<Windows>,
     files: [File; NF],
     cwd: [i64; NP], // each process's current directory; NO_INO for the root
+    /// Each process's file creation mask. Initialised to UMASK_DEFAULT in
+    /// server() rather than zero meaning the default: zero is a real
+    /// mask, and would leave every process's files open to all.
+    umask: [i64; NP],
     caller: i64,
     whose: i64,
     who: Who,
@@ -144,6 +148,7 @@ fn server() -> &'static mut Server {
         }
         let srv = &mut *p;
         srv.fs.reset();
+        srv.umask = [UMASK_DEFAULT; NP];
         srv
     }
 }
@@ -273,12 +278,13 @@ impl Server {
     }
 
     /// A handle no descriptor names any more: its file is closed. A
-    /// process ended: forget its current directory.
+    /// process ended: forget its current directory and its umask.
     fn notice(&mut self, what: i64, x: i64) {
         if what == NOTE_CLOSED && (0..NF as i64).contains(&x) {
             self.files[x as usize].ino = NO_INO;
         } else if what == NOTE_ENDED && (0..NP as i64).contains(&x) {
             self.cwd[x as usize] = NO_INO;
+            self.umask[x as usize] = UMASK_DEFAULT;
         }
     }
 
@@ -301,6 +307,7 @@ impl Server {
             FS_UTIMES => self.utimes(),
             FS_CHMOD => self.chmod(),
             FS_CHOWN => self.chown(),
+            FS_UMASK => self.umask(),
             _ => Err(E_INVAL),
         }
     }
@@ -340,6 +347,27 @@ impl Server {
             Some(&NO_INO) | None => ROOT_INO,
             Some(&d) => d,
         }
+    }
+
+    /// The caller's process's umask.
+    fn mask(&self) -> i64 {
+        match self.umask.get(self.whose as usize) {
+            Some(&m) => m,
+            None => UMASK_DEFAULT,
+        }
+    }
+
+    /// The mode a new file or directory gets: what the caller asked for
+    /// less the umask. Checked only where a name is about to be made, so
+    /// that an old caller's junk register, or the argument of an open of
+    /// a file already there, never fails a call. The mask holds only the
+    /// 0o777 bits, so a special bit asked for survives it. `i32`, as the
+    /// other mode arithmetic here: `i64` bit operations are helper calls.
+    fn new_mode(&self, asked: i64) -> Result<i64> {
+        if !(0..=MODE_MAX).contains(&asked) {
+            return Err(E_INVAL);
+        }
+        Ok((asked as i32 & !(self.mask() as i32)) as i64)
     }
 
     /// Copy the path at `at` in the caller's memory: E_FAULT if it is not
@@ -456,11 +484,13 @@ impl Server {
 
     // --- the FS_ calls ------------------------------------------------------
 
-    /// open(path, flags): the caller's lowest free descriptor, at the start
+    /// open(path, flags, mode): the caller's lowest free descriptor, at the start
     /// of the file or directory, for reading, writing or both (flags mod
     /// 3). O_CREAT makes an empty file if the name is free, O_TRUNC
     /// empties a file opened for writing, and O_APPEND writes at the end
-    /// each time. A directory opens for reading only.
+    /// each time. A file O_CREAT makes has the mode in a5 less the umask
+    /// (E_INVAL outside 0..=MODE_MAX, only when it is made). A directory
+    /// opens for reading only.
     #[inline(never)]
     fn open(&mut self) -> Result<i64> {
         let h = self.files.iter().position(|f| f.ino == NO_INO).ok_or(E_MFILE)?;
@@ -488,8 +518,9 @@ impl Server {
                     Some(ino) => ino,
                     None => {
                         self.who.check(&dir, MAY_WRITE)?;
+                        let mode = self.new_mode(self.a[2])?;
                         made = true;
-                        self.fs.create(last.dir, name, T_FILE, MODE_FILE)?.ino
+                        self.fs.create(last.dir, name, T_FILE, mode)?.ino
                     }
                 }
             }
@@ -625,6 +656,10 @@ impl Server {
                 if let Some(c) = self.cwd.get_mut(child as usize) {
                     *c = here;
                 }
+                let mask = self.mask();
+                if let Some(m) = self.umask.get_mut(child as usize) {
+                    *m = mask;
+                }
                 sys::more(0) // a1: the trytes of its image still to come
             } else {
                 sys::call(SYS_LOADW, child, 0, 0, 0, 0)
@@ -664,7 +699,7 @@ impl Server {
         Ok(0)
     }
 
-    /// mkdir(path): a new, empty directory.
+    /// mkdir(path, mode): a new, empty directory with `mode` less the umask.
     #[inline(never)]
     fn mkdir(&mut self) -> Result<i64> {
         let mut path = Path::new();
@@ -679,7 +714,8 @@ impl Server {
             return Err(E_EXIST); // before E_ACCES, as on Unix
         }
         self.who.check(&dir, MAY_WRITE)?;
-        self.fs.create(last.dir, name, T_DIR, MODE_DIR)?;
+        let mode = self.new_mode(self.a[1])?;
+        self.fs.create(last.dir, name, T_DIR, mode)?;
         Ok(0)
     }
 
@@ -725,6 +761,23 @@ impl Server {
             *c = ino;
         }
         Ok(0)
+    }
+
+    /// umask(mask): the caller's process's mask becomes `mask`, or stays
+    /// when it is KEEP_ID; the previous one.
+    #[inline(never)]
+    fn umask(&mut self) -> Result<i64> {
+        let mask = self.a[0];
+        if mask != KEEP_ID && !(0..=UMASK_MAX).contains(&mask) {
+            return Err(E_INVAL);
+        }
+        let old = self.mask();
+        if mask != KEEP_ID {
+            if let Some(m) = self.umask.get_mut(self.whose as usize) {
+                *m = mask;
+            }
+        }
+        Ok(old)
     }
 
     /// getcwd(buffer, n): the path from the root to the caller's current
