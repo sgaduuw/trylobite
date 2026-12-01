@@ -1,8 +1,14 @@
 //! The blocks a full disk keeps back for the calls that free space.
 
+use std::format;
+use std::string::String;
+use std::vec::Vec;
+
 use crate::fs::Fs;
+use crate::key::{Key, NAME_LEN};
 use crate::layout::*;
 use crate::mem::MemStore;
+use crate::node;
 use crate::tests::{cps, new, ok};
 
 #[test]
@@ -222,4 +228,145 @@ fn one_long_write_stops_at_the_reserve() {
     assert_eq!((e, fs.free_blocks()), (E_NOSPC, fs.reserve()));
     fs.abort();
     ok(&mut fs);
+}
+
+/// Every leaf of the tree, left to right: its block and its keys.
+fn leaves(fs: &mut Fs<MemStore>) -> Vec<(i64, Vec<Key>)> {
+    let mut out = Vec::new();
+    let root = fs.root;
+    walk(fs, root, &mut out);
+    out
+}
+
+fn walk(fs: &mut Fs<MemStore>, b: i64, out: &mut Vec<(i64, Vec<Key>)>) {
+    let s = fs.node(b).unwrap();
+    let level = node::level(&fs.store, s);
+    let end = node::end(&fs.store, s);
+    let (mut pos, mut keys, mut kids) = (node::ITEMS, Vec::new(), Vec::new());
+    while pos < end {
+        if level == 0 {
+            keys.push(node::key(&fs.store, s, pos));
+        } else {
+            kids.push(node::value(&fs.store, s, pos, CH_BLOCK as usize));
+        }
+        pos += node::size(&fs.store, s, pos);
+    }
+    if level == 0 {
+        out.push((b, keys));
+    } else {
+        for k in kids {
+            walk(fs, k, out);
+        }
+    }
+}
+
+fn name_of(k: &Key) -> String {
+    let mut n = [0; NAME_LEN];
+    let len = k.name(&mut n);
+    n[..len].iter().map(|&c| char::from_u32(c as u32).unwrap()).collect()
+}
+
+/// A 51-code-point name that sorts as its number does.
+fn nm(i: u64) -> String {
+    format!("n{:0>50}", i)
+}
+
+/// The number in a root entry's key that `nm` made, or None.
+fn root_numeric(k: &Key) -> Option<u64> {
+    if k.ino() != ROOT_INO || k.kind() != K_DIRENT {
+        return None;
+    }
+    name_of(k).strip_prefix('n').and_then(|d| d.parse().ok())
+}
+
+fn dirent_leaves(ls: &[(i64, Vec<Key>)]) -> usize {
+    ls.iter().filter(|(_, ks)| ks.iter().any(|k| k.ino() == ROOT_INO && k.kind() == K_DIRENT)).count()
+}
+
+/// The `nm` number each leaf starts with, for the leaves that start with one.
+fn starts(ls: &[(i64, Vec<Key>)]) -> Vec<u64> {
+    ls.iter().filter_map(|(_, ks)| root_numeric(&ks[0])).collect()
+}
+
+/// A tree with root entry `to` alone in its leaf L, and the leaf before
+/// it full (`fill`) or with room: the filesystem and `to`.
+fn shaped(fill: bool) -> (Fs<MemStore>, String) {
+    let mut fs = new(729);
+    fs.create(ROOT_INO, &cps("x"), T_FILE, MODE_FILE).unwrap();
+    for i in 1..=1200u64 {
+        fs.create(ROOT_INO, &cps(&nm(i * 1000)), T_FILE, MODE_FILE).unwrap();
+        if i % 50 == 0 {
+            fs.commit().unwrap();
+        }
+    }
+    fs.commit().unwrap();
+    let ls = leaves(&mut fs);
+    let lp_last = root_numeric(ls[1].1.last().unwrap()).unwrap();
+    let l_first = root_numeric(&ls[2].1[0]).unwrap();
+    let l_rest: Vec<u64> = ls[2].1[1..].iter().map(|k| root_numeric(k).unwrap()).collect();
+    let to = nm(l_first);
+    let to_key = Key::dirent(ROOT_INO, &cps(&to));
+    if fill {
+        let mut f = lp_last + 1;
+        loop {
+            let ls = leaves(&mut fs);
+            let s = fs.node(ls[1].0).unwrap();
+            if !node::fits(&fs.store, s, &to_key, 2) {
+                break;
+            }
+            assert!(f < l_first);
+            fs.create(ROOT_INO, &cps(&nm(f)), T_FILE, MODE_FILE).unwrap();
+            fs.commit().unwrap();
+            let ls2 = leaves(&mut fs);
+            assert_eq!(dirent_leaves(&ls2), dirent_leaves(&ls), "a filler split L'");
+            assert!(ls2[1].1.iter().any(|k| root_numeric(k) == Some(f)), "filler not in L'");
+            f += 1;
+        }
+    }
+    for i in l_rest {
+        fs.unlink(ROOT_INO, &cps(&nm(i))).unwrap();
+    }
+    fs.commit().unwrap();
+    let ls = leaves(&mut fs);
+    assert_eq!(ls[2].1.len(), 1);
+    assert_eq!(name_of(&ls[2].1[0]), to);
+    let s = fs.node(ls[1].0).unwrap();
+    assert_eq!(node::fits(&fs.store, s, &to_key, 2), !fill);
+    ok(&mut fs);
+    (fs, to)
+}
+
+#[test]
+fn a_replacing_rename_never_splits_a_leaf() {
+    let mut runs = 0;
+    for fill in [false, true] {
+        let (mut fs, to) = shaped(fill);
+        let before = starts(&leaves(&mut fs));
+        let free0 = fs.free_blocks();
+        fs.rename(ROOT_INO, &cps("x"), ROOT_INO, &cps(&to)).unwrap();
+        let took = free0 - fs.free_blocks();
+        let after = starts(&leaves(&mut fs));
+        fs.commit().unwrap();
+        ok(&mut fs);
+        let new: Vec<u64> = after.iter().copied().filter(|k| !before.contains(k)).collect();
+        assert!(new.is_empty(), "fill={fill}: a replacing rename split a leaf, new leaf starts {new:?}, took {took}");
+        runs += 1;
+    }
+    assert_eq!(runs, 2);
+}
+
+#[test]
+fn the_reserve_nests_and_closes_after_an_error() {
+    let mut fs = new(243);
+    fs.create(ROOT_INO, &cps("a"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap();
+    assert_eq!(fs.unlink(ROOT_INO, &cps("missing")), Err(E_NOENT));
+    assert!(!fs.reserve_open);
+    let r = fs.with_reserve(|fs| {
+        fs.unlink(ROOT_INO, &cps("a"))?;
+        assert!(fs.reserve_open, "an inner freeing call closed the outer reserve");
+        Ok(())
+    });
+    assert_eq!(r, Ok(()));
+    assert!(!fs.reserve_open);
 }

@@ -336,10 +336,11 @@ impl<S: Store> Fs<S> {
         if node.is_dir() && self.within(tdir, ino)? {
             return Err(E_INVAL);
         }
-        // A replacing rename needs no split: the new entry has the key
-        // and the value size of the one it replaces, and every inode
-        // record is the same size, so each leaf it touches is written in
-        // place once copied. Only the copies come from the reserve.
+        // A replacing rename needs no split: rename_into writes the new
+        // entry over the one it replaces, the same key and value size,
+        // and every inode record is the same size, so each leaf it
+        // touches is written in place once copied, and its deletes only
+        // take items out. Only the copies come from the reserve.
         if old.is_some() {
             self.with_reserve(|fs| fs.rename_into(src, from, tdir, to, node, old))
         } else {
@@ -366,15 +367,22 @@ impl<S: Store> Fs<S> {
             src.links -= 1;
         }
         self.iput(&src)?;
-        // A file it replaces loses that name.
         let mut dst = self.iget(tdir)?;
         if let Some(old) = old {
-            self.unlink_entry(&mut dst, to)?;
+            // A file it replaces loses that name. The entry is written
+            // over where it is, never taken out and put back, so its leaf
+            // cannot empty and send it to a full neighbour that would
+            // split. The directory keeps its size, as link and
+            // unlink_entry together would leave it.
+            self.put(&Key::dirent(tdir, to), &[node.ino, node.typ])?;
+            dst.mtime = self.now;
+            dst.ctime = self.now;
             let gone = self.iget(old)?;
             self.drop_link(gone)?;
+        } else {
+            // Into the new one.
+            self.link(&mut dst, to, &node)?;
         }
-        // Into the new one.
-        self.link(&mut dst, to, &node)?;
         if node.is_dir() && fdir != tdir {
             dst.links += 1;
             node.parent = tdir;
