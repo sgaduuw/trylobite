@@ -728,9 +728,12 @@ A user signals only its own processes: `kill` and `killpg` with
 user id is the sender's real or effective one, as on Unix. A parent
 signals its own children whatever they run as, and a driver acting for
 a process (the console's Ctrl-C) is root anyway. `spawnw`'s `a5` starts
-a child as another user, and `spawnas` a group as well, effective and
-saved, for a root caller only: the file server's for a program file
-with the setuid bit.
+a child as another user, and `spawnas` as another user or group or
+both, effective and saved, for a root caller only: the file server's
+`spawnas` for a program file with the setuid or setgid bit (it uses it
+for every program file, `KEEP_ID` for a bit that is clear). `spawnas`
+reads its record from the caller's memory as `getcred` writes its
+buffer, and that may grow the caller's stack, as `getcred`'s buffer can.
 
 trystd has the calls as `users::cred`, `getuid`, `geteuid`, `getgid`,
 `getegid`, `setresuid`, `setresgid`, `setuid`, `setgid` and

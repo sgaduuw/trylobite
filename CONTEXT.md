@@ -3017,7 +3017,7 @@ does (docs/filesystem.md, Permissions).
   (`MODE_PROGRAM`), and `cp` keeps a file's permissions, so a copied
   program still runs; root needs any x bit to run a file, as on Unix.
 - **Sticky directories** cost a few lines and make a shared `/tmp`
-  safe, so they are in; setgid programs followed (`spawnas`), setgid directories are not yet.
+  safe, so they are in; setgid directories and programs are not yet.
 
 ### 2026-11-28 · ssh, sshd and a library of audited crypto
 
@@ -3517,11 +3517,15 @@ shell step is back to its 50 million.
   changes nothing, as `chown` uses it for "leave this one", so a
   caller need not set a mask to read it (Unix's set-and-restore, which
   races with anything else making files in the process).
-- **A setuid program asks for a private mode at creation.** It
-  inherits its caller's umask, so anything it makes private (passwd's
-  `/etc/shadow.new`, an ssh key) is created with that mode, not
-  chmodded to it afterwards: a chmod leaves a window, and a descriptor
-  taken in it is checked only at open, so it outlives the chmod.
+- **A program makes its own-use files with the mode it wants.** Any
+  program inherits its caller's umask, setuid or not, so a file it
+  makes for its own use (passwd's `/etc/shadow.new`, an ssh key, the
+  shell's `$(...)` file) is created with that mode, 0o600 for a private
+  one, not chmodded to it afterwards: a chmod leaves a window, and a
+  descriptor taken in it is checked only at open, so it outlives the
+  chmod. A public own-use file (`known_hosts`, a `.pub`) asks for 0o644,
+  a cap, so a caller whose umask is 0o002 does not get a group-writable
+  one.
   The same holds for any copy of a file: `cp` and `tar x` open the new
   file with the source's (or member's) permission bits, `& 0o777`, so
   setuid, setgid and sticky are dropped at creation. A chmod follows the
@@ -3650,3 +3654,41 @@ choices, and what was turned down:
   node and +3,408 over a session of writes. Tasks 8 to 12 did not
   measure `wc` and `ls` again, so the later changes' share of them is
   unmeasured.
+
+### 2026-12-01 · spawnas, and one rule for setgid
+
+- **`spawnas` as a new call, 65.** `spawnw` already uses all five
+  argument registers (window, for, args, n, and the user id in a5), and
+  a Rust helper has no sixth. A setgid program needs a group as well.
+  Three ways to fit it in lost: packing the two ids into a5 caps both
+  at half a word, while `setuid`, `setgid` and `chown` take any
+  non-negative word, so a file owned by a larger id could not run as
+  its owner; packing `window` and `for` into one register is bounded
+  but makes a call nobody can read; and a pending "run the next child
+  as" on the caller is hidden state, which a second thread could
+  interleave with. So a5 of `spawnas` is the address of an `RA_` record
+  in the caller's memory, as `getcred` writes its buffer.
+- **`spawnw` is unchanged.** Its a5 stays the user id, so its docs and
+  tests stay true. Both calls share `spawn_file`, which checks the
+  record and both ids after the arguments and before anything starts,
+  so all of it changes or none. Reading the record is not free of
+  effects: it can grow the caller's stack, as `getcred` does, which is
+  harmless.
+- **The server always uses `spawnas`.** Each id is `KEEP_ID` for a bit
+  that is clear, so one call serves every program file. The ids sit in
+  a word-aligned buffer the server keeps for the purpose, since the
+  buffer every stat and node sum fills could be overwritten between
+  filling it and the call.
+- **One predicate for creation and for `chmod`.** `Who::keeps_setgid`
+  decides both whether a new file keeps a setgid bit it asked for and
+  whether `chmod` leaves one: root, a caller in the file's group, or a
+  directory. Two copies of that rule would drift, and the gap would be a
+  way to get a program that runs in a group its maker is not in (make it
+  in another group's setgid directory, or chmod the bit onto a file
+  given to a group the owner is outside).
+- **Directories keep the bit by design.** A setgid directory only
+  passes its group to what is made in it, so keeping it gives no one a
+  group they are not in. Linux clears it on `chmod` by a non-member as
+  well; here it is kept, so a directory made in a setgid one stays setgid
+  whatever its maker's groups. A setgid file with no group x bit is not
+  special-cased: the x check is the caller's, as for any program.
