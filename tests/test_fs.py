@@ -33,6 +33,17 @@ def test_the_numbers_fit_their_blocks():
     assert L["IN_PARENT"] == L["INODE_WORDS"] - 1
 
 
+def test_the_superblock_holds_a_root_table():
+    assert (L["FS_VERSION"], L["FS_SUPERS"]) == (4, 2)
+    assert L["SB_SUM"] < L["SB_TABLE"]
+    assert L["SB_ROOT"] == L["SB_TABLE"] + L["RT_ROOT"]  # the live entry is entry 0
+    assert L["RT_WORDS"] == L["RT_NAME"] + L["NAME_WORDS"]
+    assert L["SB_WORDS"] == L["SB_TABLE"] + L["ROOT_MAX"] * L["RT_WORDS"]
+    assert L["SB_WORDS"] <= L["BLOCK_WORDS"]
+    assert (L["RT_NONE"], L["RT_LIVE"]) == (0, 1)
+    assert (L["CH_BLOCK"], L["CH_SUM"], L["CHILD_WORDS"]) == (0, 1, 2)
+
+
 @pytest.mark.parametrize("value", [0, 1, -1, 9841, -9842, 3**26, -(3**27 - 1) // 2])
 def test_a_word_splits_into_trytes_and_back(value):
     trytes = fs.split_word(value)
