@@ -136,6 +136,9 @@ def join_word(trytes: list[int]) -> int:
     return trytes[0] + PAGE * (trytes[1] + PAGE * trytes[2])
 
 
+WORD_MAX = (PAGE**3 - 1) // 2  # the largest word: three trytes
+
+
 @dataclass
 class Block:
     """One block's trytes, reached by offset from its centre."""
@@ -163,6 +166,23 @@ class Block:
         assert offset % 3 == 0, "words are aligned"
         i = offset + HALF
         self.trytes[i - 1 : i + 2] = split_word(value)
+
+
+def superblock_sum(block: Block) -> int:
+    """The sum a superblock's SB_SUM word holds, as lib/rust/tryfs's
+    sum.rs works it out: over words 0 to SB_WORDS - 1, SB_SUM taken as 0,
+    s = s * FS_SUM_RADIX + w, wrapped into a word's range as a 27-trit
+    register would. For a test that changes a superblock and keeps it
+    sound."""
+    total = 0
+    for i in range(L["SB_WORDS"]):
+        w = 0 if i == L["SB_SUM"] else block.word(L["BLOCK_W0"] + 3 * i)
+        total = total * L["FS_SUM_RADIX"] + w
+        if total > WORD_MAX:
+            total -= 2 * WORD_MAX + 1
+        elif total < -WORD_MAX:
+            total += 2 * WORD_MAX + 1
+    return total
 
 
 # --- programs ---------------------------------------------------------------------
@@ -428,7 +448,15 @@ class Filesystem:
         self._run("check")
 
     def info(self) -> dict:
-        """The superblock, and the free blocks."""
+        """The superblocks and the blocks, as the host tool's mount found
+        them: "supers", each superblock's {"state": "good", "damaged",
+        "missing" or "tree damaged", "seq": its commit, or None}; "super",
+        the block mounted; "free", the blocks from FS_SUPERS that the
+        mounted tree and boot record do not use (held ones included);
+        "held", those the older superblock's tree or boot record alone
+        still needs, free after the next commit; "boot", the boot
+        record's [first, count] or None; and "blocks", "disk_blocks",
+        "inodes", "next_ino", "root" and "seq" of the mounted one."""
         return json.loads(self._run("info"))
 
     @property
