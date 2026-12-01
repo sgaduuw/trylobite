@@ -1,0 +1,34 @@
+//! dropwrite MODE PATH: open PATH for append as root, then change who
+//! the process is and write through that same descriptor.
+//!   drop: give up root (setuid 7) then write
+//!   bounce: be uid 7 for one open call, be root again, then write
+#![no_std]
+
+use trystd::fs::OpenOptions;
+use trystd::prelude::*;
+use trystd::users;
+
+trystd::main!(run);
+
+fn run() -> i32 {
+    let mut args = env::args().skip(1);
+    let (Some(mode), Some(path)) = (args.next(), args.next()) else { return 2 };
+    let Ok(mut f) = OpenOptions::new().write(true).append(true).open(path) else { return 3 };
+    if mode == "drop" {
+        if users::setgid(7).and_then(|_| users::setuid(7)).is_err() {
+            return 4;
+        }
+    } else {
+        if users::setresuid(None, Some(7), None).is_err() {
+            return 4;
+        }
+        let _ = OpenOptions::new().read(true).open("/bin/id");
+        if users::setresuid(None, Some(0), None).is_err() {
+            return 6;
+        }
+    }
+    match f.write_all(b"x") {
+        Ok(()) => 0,
+        Err(_) => 5,
+    }
+}

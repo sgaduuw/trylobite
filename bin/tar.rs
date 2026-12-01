@@ -17,10 +17,12 @@
 //! is a tar file any tar reads, once its trytes are written out as bytes.
 //! Each member keeps its mode, owner, group and modification time;
 //! taking it out restores the mode and the time (not the owner, as a
-//! Unix tar run by an ordinary user does). A name longer than 100 is split into the
-//! header's prefix. Members whose names climb out with `..` are not
-//! taken out, and a leading `/` is dropped, as GNU tar does. Exit with 0,
-//! or with 2 if anything failed (said on standard error).
+//! Unix tar run by an ordinary user does), and a directory keeps a
+//! setgid bit it inherited from a setgid parent, as GNU tar's does. A
+//! name longer than 100 is split into the header's prefix. Members
+//! whose names climb out with `..` are not taken out, and a leading `/`
+//! is dropped, as GNU tar does. Exit with 0, or with 2 if anything
+//! failed (said on standard error).
 #![no_std]
 
 use trystd::fs::{self, File, OpenOptions};
@@ -473,7 +475,11 @@ impl Tar<'_> {
 /// as far as the filesystem allows.
 fn restore(h: &Header, path: &[u8]) {
     if let Some(mode) = read_octal(h, MODE) {
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode as u32));
+        // As GNU tar does: a directory keeps the setgid bit it inherited
+        // from a setgid parent, so what goes in it takes that group too.
+        let kept = fs::metadata(path)
+            .map_or(0, |m| if m.is_dir() { m.mode() & sys::MODE_SETGID as u32 } else { 0 });
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode as u32 | kept));
     }
     if let Some(secs) = read_octal(h, MTIME) {
         let t = SystemTime::from_unix_seconds(secs as i64);

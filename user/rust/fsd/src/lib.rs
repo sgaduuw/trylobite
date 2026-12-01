@@ -107,6 +107,15 @@ impl Who {
         if self.may(node, want) { Ok(()) } else { Err(E_ACCES) }
     }
 
+    /// Whether a new name of group `gid` may keep a setgid bit it asked
+    /// for: root may, a directory does (the design clears the bit on a
+    /// file only), and so does a caller in `gid`. Without that, someone
+    /// could make a file in another group's setgid directory, with the
+    /// bit and any program in it, and run it in a group it is not in.
+    fn keeps_setgid(&self, gid: i64, is_dir: bool) -> bool {
+        self.root() || is_dir || self.in_group(gid)
+    }
+
     /// Whether it may change `node`'s permissions and times: its owner or root.
     fn owns(&self, node: &Inode) -> bool {
         self.root() || node.uid == self.uid
@@ -214,9 +223,12 @@ impl Server {
         }
         self.caller = who;
         self.whose = sys::more(4);
-        if op >= 0 {
-            // A file call: whom it is for. A descriptor call is checked
-            // already, when the file was opened.
+        if op >= 0 || op == IO_WRITE {
+            // A file call: whom it is for. A write is the one descriptor
+            // call that also needs it, for it clears setuid and setgid
+            // for anyone but root, and that is the process writing now,
+            // not whoever opened the descriptor or called last. Other
+            // descriptor calls were checked when the file was opened.
             if let Err(e) = self.whom() {
                 sys::call(SYS_REPLY, self.caller, e, 0, 0, 0);
                 return;
@@ -370,6 +382,33 @@ impl Server {
         Ok((asked as i32 & !(self.mask() as i32)) as i64)
     }
 
+    /// Make `name` in `dir`, a file or directory (`typ`), asked for with
+    /// mode `asked`: the one path of open's O_CREAT and mkdir, so that the
+    /// group and the setgid bit are decided once. The mode goes through
+    /// new_mode (the umask). The name's group is the directory's if that is
+    /// setgid, else the caller's; a directory made in a setgid one is
+    /// setgid too (after the umask, which cannot reach the bit); and a file
+    /// asked for with the bit loses it unless the caller may keep it
+    /// (Who::keeps_setgid). The group goes through Fs's `owner`, put back
+    /// after, so tryfs and the host tool stay as they are.
+    #[inline(never)]
+    fn make(&mut self, dir: &Inode, name: &[i32], typ: i64, asked: i64) -> Result<Inode> {
+        let mut mode = self.new_mode(asked)?;
+        let inherit = dir.mode & MODE_SETGID != 0;
+        let gid = if inherit { dir.gid } else { self.who.gid };
+        if typ == T_DIR && inherit {
+            mode |= MODE_SETGID;
+        }
+        if mode & MODE_SETGID != 0 && !self.who.keeps_setgid(gid, typ == T_DIR) {
+            mode &= !MODE_SETGID;
+        }
+        let owner = self.fs.owner;
+        self.fs.owner.1 = gid;
+        let made = self.fs.create(dir.ino, name, typ, mode);
+        self.fs.owner = owner;
+        made
+    }
+
     /// Copy the path at `at` in the caller's memory: E_FAULT if it is not
     /// all there, E_NAMETOOLONG if it has no 0 within PATH_MAX + 1 trytes.
     fn path_in(&mut self, at: i64, out: &mut Path) -> Result<()> {
@@ -518,9 +557,9 @@ impl Server {
                     Some(ino) => ino,
                     None => {
                         self.who.check(&dir, MAY_WRITE)?;
-                        let mode = self.new_mode(self.a[2])?;
+                        let asked = self.a[2];
                         made = true;
-                        self.fs.create(last.dir, name, T_FILE, mode)?.ino
+                        self.make(&dir, name, T_FILE, asked)?.ino
                     }
                 }
             }
@@ -543,6 +582,12 @@ impl Server {
         }
         if !node.is_dir() && access != O_RDONLY as i32 && trunc && !made && node.size > 0 {
             self.fs.truncate(ino)?;
+            if !self.who.root() && node.mode & (MODE_SETUID | MODE_SETGID) != 0 {
+                // The same rule as write: emptying a file is changing it.
+                let mut emptied = self.fs.iget(ino)?;
+                emptied.mode &= !(MODE_SETUID | MODE_SETGID);
+                self.fs.iput(&emptied)?;
+            }
         }
         // On the disk before the caller has a descriptor for it.
         self.fs.commit()?;
@@ -599,7 +644,7 @@ impl Server {
     /// spawnf(path, args, n): start the program file path names as the
     /// caller's child, with the n trytes of arguments at args in the
     /// caller's memory. A file of any length: its blocks go through the
-    /// windows NWIN at a time, the first lot to spawnw and each next to
+    /// windows NWIN at a time, the first lot to spawnas and each next to
     /// loadw, until the child has its whole image and starts. The child
     /// starts in the caller's current directory.
     #[inline(never)]
@@ -613,8 +658,10 @@ impl Server {
         if node.size < EXEC_HEAD {
             return Err(E_NOEXEC);
         }
-        // A setuid program runs as its owner.
-        let run_as = if node.mode & MODE_SETUID != 0 { node.uid } else { KEEP_ID };
+        // A setuid program runs as its owner, a setgid one in its file's
+        // group (its real ids and supplementary groups stay the caller's).
+        let run_uid = if node.mode & MODE_SETUID != 0 { node.uid } else { KEEP_ID };
+        let run_gid = if node.mode & MODE_SETGID != 0 { node.gid } else { KEEP_ID };
         let first = self.fs.bmap(ino, 0)?;
         if first == NO_BLOCK {
             return Err(E_NOEXEC);
@@ -648,7 +695,25 @@ impl Server {
                 self.fs.store.read_into(blocks[k], k)?;
             }
             let left = if fb == 0 {
-                child = sys::call(SYS_SPAWNW, 0, self.caller, self.a[1], self.a[2], run_as);
+                // spawnas reads the ids from memory, so they sit in a
+                // buffer of their own: words() is the out-buffer of every
+                // node sum and stat, and a read in between would have
+                // overwritten them.
+                let runas = sys::runas();
+                sys::set_word(runas, (RA_UID / 3) as usize, run_uid);
+                sys::set_word(runas, (RA_GID / 3) as usize, run_gid);
+                // The real ids stay the caller's, as Unix's setuid and
+                // setgid programs keep them.
+                sys::set_word(runas, (RA_RUID / 3) as usize, KEEP_ID);
+                sys::set_word(runas, (RA_RGID / 3) as usize, KEEP_ID);
+                child = sys::call(
+                    SYS_SPAWNAS,
+                    0,
+                    self.caller,
+                    self.a[1],
+                    self.a[2],
+                    sys::addr(runas),
+                );
                 if child < 0 {
                     return Err(child);
                 }
@@ -714,8 +779,8 @@ impl Server {
             return Err(E_EXIST); // before E_ACCES, as on Unix
         }
         self.who.check(&dir, MAY_WRITE)?;
-        let mode = self.new_mode(self.a[1])?;
-        self.fs.create(last.dir, name, T_DIR, mode)?;
+        let asked = self.a[1];
+        self.make(&dir, name, T_DIR, asked)?;
         Ok(0)
     }
 
@@ -945,6 +1010,12 @@ impl Server {
                 return Err(E_PERM);
             }
             node.mode = mode;
+            // As Linux does, an owner outside the file's group cannot set
+            // its setgid bit: it would run the file with a group it is not
+            // in. The same predicate as creation (Who::keeps_setgid).
+            if !who.keeps_setgid(node.gid, node.is_dir()) {
+                node.mode &= !MODE_SETGID;
+            }
             Ok(())
         })
     }
@@ -1060,6 +1131,12 @@ impl Server {
         node.size = node.size.max(pos + count);
         node.mtime = self.fs.now;
         node.ctime = self.fs.now;
+        // As Linux does, a write by anyone but root ends a setuid or setgid
+        // program: whoever may write it could otherwise run their own
+        // code as its owner. This call's caller, not the descriptor's opener.
+        if !self.who.root() {
+            node.mode &= !(MODE_SETUID | MODE_SETGID);
+        }
         self.fs.iput(&node)?;
         // Every change is made: the trytes last, so that a buffer that is
         // not all the caller's fails the call with nothing changed.

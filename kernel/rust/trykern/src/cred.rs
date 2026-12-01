@@ -26,10 +26,39 @@ pub fn inherit(c: Proc, par: Proc) {
     }
 }
 
-/// A setuid program's child `c`: it runs as `uid`, effective and saved.
-pub fn run_as(c: Proc, uid: Word) {
-    c.set(PCB_EUID, uid);
-    c.set(PCB_SUID, uid);
+/// The ids a new child runs as (spawnw, spawnas), each KEEP_ID to leave
+/// the one it inherited: the user and group, effective and saved, and
+/// the real user and group (spawnas' RA_ record, in its order).
+#[derive(Clone, Copy)]
+pub struct RunAs {
+    pub uid: Word,
+    pub gid: Word,
+    pub ruid: Word,
+    pub rgid: Word,
+}
+
+impl RunAs {
+    /// Every id, to check them together.
+    pub fn all(self) -> [Word; 4] {
+        [self.uid, self.gid, self.ruid, self.rgid]
+    }
+}
+
+/// A setuid or setgid program's child `c`, or a supervisor's daemon: it
+/// runs as `ids`. Real ids too, so that a child root starts as another
+/// user has no 0 left among its ids to setuid back to.
+pub fn run_as(c: Proc, ids: RunAs) {
+    let set = |id: Word, at: &[Word]| {
+        if id != KEEP_ID {
+            for &a in at {
+                c.set(a, id);
+            }
+        }
+    };
+    set(ids.uid, &[PCB_EUID, PCB_SUID]);
+    set(ids.gid, &[PCB_EGID, PCB_SGID]);
+    set(ids.ruid, &[PCB_RUID]);
+    set(ids.rgid, &[PCB_RGID]);
 }
 
 /// Whether process `p` acts as root: its effective user id.

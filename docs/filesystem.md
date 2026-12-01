@@ -346,7 +346,7 @@ file's last block) and `E_BUSY`.
 |-----------|------|------|
 | `FS_OPEN` (0) | `open(path, flags, mode)` | gives the caller's lowest free descriptor (of `NDESC`, 81), at position 0 of the file or directory. `flags` is below. `E_MFILE` when the caller has no descriptor free, or the server has `NFILE` (243) files open; with `O_CREAT` the file may have been made by then, and has `mode` less the umask: a mode outside 0 to 0o7777 (`MODE_MAX`) is `E_INVAL`, checked only when a name is made, so a caller that leaves junk in the register can still open what exists |
 | `FS_STAT` (5) | `stat(path, buffer)` | `STAT` (48) trytes at the word-aligned buffer, a word each but the times: `ST_INO`, `ST_TYPE`, `ST_LINKS`, `ST_SIZE`, `ST_MODE`, `ST_UID`, `ST_GID`, then `ST_ATIME`, `ST_MTIME`, `ST_CTIME` and `ST_BTIME`, two words each (seconds, nanoseconds), and `ST_BLOCKS`, the disk blocks its data takes |
-| `FS_SPAWN` (6) | `spawnf(path, args, n)` | starts the program file at the path as the caller's child, with the `n` trytes of arguments at `args` in the caller's memory (Program arguments): the server reads its blocks into consecutive windows (the first stays where its cache read it if the rest fit after it), and gives them to `spawnw` with the caller as the parent. Anything but a program file is `E_NOEXEC` |
+| `FS_SPAWN` (6) | `spawnf(path, args, n)` | starts the program file at the path as the caller's child, with the `n` trytes of arguments at `args` in the caller's memory (Program arguments): the server reads its blocks into consecutive windows (the first stays where its cache read it if the rest fit after it), and gives them to `spawnas` with the caller as the parent: the child runs as the file's owner for a setuid file and in its group for a setgid one (Permissions). Anything but a program file is `E_NOEXEC` |
 | `FS_UNLINK` (8) | `unlink(path)` | removes a file's name from its directory, and frees the file when no name is left. A directory is `E_ISDIR`, a name `.` or `..` `E_INVAL` |
 | `FS_MKDIR` (9) | `mkdir(path, mode)` | makes an empty directory, holding `.` and `..`, with `mode` less the umask: `E_EXIST` if the name is taken, `E_INVAL` for a mode outside 0 to 0o7777, checked only when the name is free |
 | `FS_RMDIR` (10) | `rmdir(path)` | removes an empty directory (`E_NOTEMPTY` otherwise); the root is `E_BUSY`, a name `.` or `..` `E_INVAL` |
@@ -375,18 +375,21 @@ anything but run a file that no class may run. A refusal is `E_ACCES`
 |------|-------|
 | any path | search (x) on each directory a name is looked up in, the last included: `E_ACCES` there, for a name that exists or not |
 | `open` | read (r) for reading, write (w) for writing, both for both; a directory read; a file `open` with `O_CREAT` makes is the caller's whatever its mode |
-| making a name (`open` with `O_CREAT`, `mkdir`), removing one (`unlink`, `rmdir`) or `rename` | write on the directory, both directories for `rename`, and write on a directory that `rename` moves to another parent, whose `..` changes. In a sticky directory (`MODE_STICKY`, 0o1000, as `/tmp` is on Unix) only the file's owner, the directory's or root may remove or rename a name: `E_PERM` |
-| `spawnf` | x on the file; a directory is `E_ACCES`. With `MODE_SETUID` (0o4000) the program runs as the file's owner, effective and saved (`spawnw`'s run-as); `MODE_SETGID` is kept but means nothing yet |
+| making a name (`open` with `O_CREAT`, `mkdir`), removing one (`unlink`, `rmdir`) or `rename` | write on the directory, both directories for `rename`, and write on a directory that `rename` moves to another parent, whose `..` changes. In a sticky directory (`MODE_STICKY`, 0o1000, as `/tmp` is on Unix) only the file's owner, the directory's or root may remove or rename a name: `E_PERM`. What a new name's group and setgid bit are is the rule in Who owns what is made, below this table |
+| `spawnf` | x on the file; a directory is `E_ACCES`. With `MODE_SETUID` (0o4000) the program runs as the file's owner, effective and saved; with `MODE_SETGID` (0o2000) it runs in the file's group, effective and saved, its real ids and supplementary groups the caller's. Both go through `spawnas`, which takes the user and the group together, each `KEEP_ID` for a bit that is clear, and the real ids `KEEP_ID` always (so a program with neither bit also starts with `spawnas`) |
+| `write`, and `open` with `O_TRUNC` on a non-empty file | w on the file, as `open` checked. By a caller whose effective user is not root, either clears `MODE_SETUID` and `MODE_SETGID` on the file (Linux's rule: otherwise whoever may write a setuid program could run their own code as its owner), and moves its change time as any mode change does; root's keeps them, as `install` needs, and a file with neither bit is not touched. The group's execute bit does not matter: there is no mandatory locking here, so setgid is cleared regardless |
 | `chdir` | x on the directory |
-| `chmod` | the owner or root: `E_PERM` |
+| `chmod` | the owner or root: `E_PERM`. An owner who is not in the file's group (and not root) finds `MODE_SETGID` cleared on a file, as at creation; a directory keeps it |
 | `chown` | root gives anything to anyone; the owner may only give it one of its own groups, and that takes away setuid and setgid. Else `E_PERM` |
 | `utimes` | the owner or root for any times; anyone who may write it for both now (`UTIME_NOW`, as `touch` asks) |
 | `stat`, `getcwd`, `statfs` | nothing more |
 
 A descriptor is checked once, when `open` gives it: reading and writing
 through it, by its process or a child that inherited it, ask nothing
-more, as on Unix. The host tool checks nothing, and makes what it puts
-root's, a program file 0o755 (`MODE_PROGRAM`) and anything else 0o644.
+more, as on Unix (a write still clears setuid and setgid, by the
+writer's identity at that call). The host tool checks nothing, and
+makes what it puts root's, a program file 0o755 (`MODE_PROGRAM`) and
+anything else 0o644.
 
 A file or directory a call makes has the mode the call gave less the
 caller's umask (`mode & ~umask`, as on Unix): a mask of 0o022 takes
@@ -396,6 +399,24 @@ nine permission bits. A program that makes a new copy of a file or
 directory (`cp`, `tar -x`) asks for the original's mode when it makes it,
 so the copy is never wider than the original while it is written.
 
+Who owns what is made, and its setgid bit, is one rule for `open`
+with `O_CREAT` and `mkdir` (`Server::make`) and for `chmod`
+(`Who::keeps_setgid`):
+
+- The new name's owner is the caller; its group is the directory's when
+  the directory is setgid, else the caller's group.
+- A directory made in a setgid directory is setgid too, whatever the
+  umask (the mask cannot reach that bit).
+- A file asked for with `MODE_SETGID` keeps it only for root or a caller
+  in the file's group. Otherwise it is made without the bit: anyone could
+  else make a program in another group's setgid directory and run it in
+  that group.
+- `chmod` by an owner who is not in the file's group (and not root)
+  clears `MODE_SETGID` on a file, as Linux does.
+- A directory keeps the bit through both, which Linux does not do for
+  `chmod`: the bit on a directory only passes a group on, so keeping it
+  gives no one a group they are not in. This is by design.
+
 Numbers 1 to 4 and 7 were `close`, `read`, `lseek`, `readdir` and
 `write` before `FS_PROTOCOL` 2; they are descriptor calls on what
 `open` gave now:
@@ -404,7 +425,7 @@ Numbers 1 to 4 and 7 were `close`, `read`, `lseek`, `readdir` and
 |-----------------|------|
 | `close(fd)` | empties the descriptor; the file closes when no descriptor names it |
 | `read(fd, buffer, n)` | copies up to `n` trytes from the position, and moves it past them: how many, never past the end of the file or of the block the position is in, so a caller loops until it gets 0. A directory is `E_ISDIR` |
-| `write(fd, buffer, n)` | copies up to `n` trytes to the position, or the end with `O_APPEND`, and moves it past them: how many, never past the end of the block the position is in, so a caller loops. A write past the end grows the file, leaving holes; one past its last block is `E_FBIG` |
+| `write(fd, buffer, n)` | copies up to `n` trytes to the position, or the end with `O_APPEND`, and moves it past them: how many, never past the end of the block the position is in, so a caller loops. A write past the end grows the file, leaving holes; one past its last block is `E_FBIG`. A write by a caller whose effective user is not root clears `MODE_SETUID` and `MODE_SETGID` on the file, in the same transaction (Permissions); the caller is the process making this write call, found afresh for each one, not the one that opened the descriptor |
 | `iocall(fd, IO_LSEEK, offset, whence)` | sets the position to `offset` from the start, where it is or the end (`SEEK_SET`, `SEEK_CUR`, `SEEK_END`): the new position. It may pass the end, but not the start |
 | `iocall(fd, IO_READDIR, buffer, 0)` | the next entry of a directory: its name to the buffer, `NAME_MAX + 1` trytes, ended with 0, and its inode as the result; 0 at the end. `.` and `..` come first, then the rest in name order. The position counts one per entry, and seeking back to 0 starts again. A file is `E_NOTDIR` |
 
@@ -445,10 +466,10 @@ parent's entry for it gives its name.
 The umask sits beside it: kept by the server per process, set and read
 by `FS_UMASK`, passed to a child by `spawnf` as the current directory is,
 and forgotten with the process. A process the kernel starts from its
-image (`spawn`), or that a `spawnw` caller other than the server starts,
-has the default 0o022 (`UMASK_DEFAULT`). It is lost with the server,
-which init restarts: every process then has 0o022 again, as every current
-directory is the root.
+image (`spawn`), or that a `spawnw` or `spawnas` caller other than the
+server starts, has the default 0o022 (`UMASK_DEFAULT`). It is lost with
+the server, which init restarts: every process then has 0o022 again, as
+every current directory is the root.
 
 ## The file server
 
@@ -555,8 +576,13 @@ waiting process is ended too, as killed. Its stack's top is `USER_SP`,
 `V_USER`, just below the image: its environment and arguments go
 there (Program arguments), and `sp` starts below them, from where the
 stack grows down through the lower half of the page and on into pages
-the kernel maps as it reaches them (docs/kernel.md). The program's heap starts at
-the page after its image's last (`brk(BRK_QUERY)` says where).
+the kernel maps as it reaches them (docs/kernel.md). The program's heap
+starts at the page after its image's last (`brk(BRK_QUERY)` says
+where). `spawnas` loads a program the same way; it differs from
+`spawnw` only in the ids the child runs as, which it reads from a
+record of four in the caller's memory, effective and saved user and
+group, then real user and group (docs/kernel.md, System calls), where
+`spawnw` takes one user id in a register.
 
 A program for the disk is a file of its own, assembled where it loads
 and runs:
@@ -572,30 +598,30 @@ hello:  ...
 
 ## Program arguments
 
-A program started with `spawnw` (and so with `spawnf`) gets arguments,
-as a C program gets `argc` and `argv`: it starts with `a0` the number
-of them and `a1` the address of `argv`, where a word per argument
-holds the address of its string, ended by 0, and a 0 word follows the
-last. The parent names a block of at most `ARG_MAX` (59,049) trytes
-in its own memory, over as many pages as it takes, the strings one
-after another, each ended by 0 (the last may end at the block's end
-instead); `spawnw` copies it to the top of the child's stack, just
-below its environment, and builds `argv` below the strings, as Unix's
-exec lays out a new stack; `sp` starts below `argv`. The block is read in the
+A program started with `spawnw` or `spawnas` (and so with `spawnf`) gets
+arguments, as a C program gets `argc` and `argv`: it starts with `a0`
+the number of them and `a1` the address of `argv`, where a word per
+argument holds the address of its string, ended by 0, and a 0 word
+follows the last. The parent names a block of at most `ARG_MAX` (59,049)
+trytes in its own memory, over as many pages as it takes, the strings
+one after another, each ended by 0 (the last may end at the block's end
+instead); `spawnw` copies it to the top of the child's stack, just below
+its environment, and builds `argv` below the strings, as Unix's exec
+lays out a new stack; `sp` starts below `argv`. The block is read in the
 parent's memory whoever calls, so the file server passes its client's
-`args` and `n` straight to `spawnw` without copying them. A count out of
-range is `E_INVAL`, a block not all in the parent's memory `E_FAULT`,
+`args` and `n` straight to `spawnas` without copying them. A count out
+of range is `E_INVAL`, a block not all in the parent's memory `E_FAULT`,
 and no program starts. A count of 0 starts the program with no
 arguments: `a0` is 0 and the list is just its 0 word.
 
-Every spawn, `spawn`, `spawnw` and so `spawnf`, also gives the child
-an **environment**: `NAME=value` strings, each ended by 0, then an empty
-string, at most `ENV_MAX` (59,049) trytes, which it finds at `a2`, at
-the very top of its stack, above the argument strings. It is a copy of the parent's: the block the
-parent last named with `environ` (docs/kernel.md, The environment), or
-the one it started with. So the file server's `spawnw` gives a program
-its client's environment, not the server's, without the protocol
-changing.
+Every spawn, `spawn`, `spawnw`, `spawnas` and so `spawnf`, also gives
+the child an **environment**: `NAME=value` strings, each ended by 0,
+then an empty string, at most `ENV_MAX` (59,049) trytes, which it finds
+at `a2`, at the very top of its stack, above the argument strings. It is
+a copy of the parent's: the block the parent last named with `environ`
+(docs/kernel.md, The environment), or the one it started with. So the
+file server's `spawnas` gives a program its client's environment, not
+the server's, without the protocol changing.
 
 The shell gives a program the words of its command line, split at
 spaces, the command first as typed (`wc`, or `/bin/wc`), without the
@@ -678,8 +704,6 @@ directory with anything in it.
 
 ## Later
 
-- setgid: a directory's group for what is made in it, and a program
-  running in its file's group.
 - A repair mode for `fsck`: link counts, directory sizes, the
   superblock's counts, entries naming nothing, and unreachable inodes
   into a `lost+found`. It has to go through the file server, which

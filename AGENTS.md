@@ -188,7 +188,7 @@ pipe.
   program. A disk program is built on its own, loading where it runs,
   at `V_USER` (docs/filesystem.md, Program files); `include/layout.s`
   must therefore assemble without `NPROG`. It finds its arguments with
-  `env::args()`, the command first (`spawnw`), and has descriptors 0, 1
+  `env::args()`, the command first (`spawnas`), and has descriptors 0, 1
   and 2 from its parent. Make it behave as its Unix namesake, in a small
   way: operands as arguments, standard input when a filter is given no
   file, complaints on standard error as `NAME: what: why` (an

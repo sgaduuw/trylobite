@@ -203,6 +203,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 61 | `setgid(rgid, egid, sgid)` | the same for its group ids, root still meaning effective user id 0 |
 | 62 | `setgroups(buffer, n)` | makes the `n` words at the word-aligned `buffer` the caller's process's supplementary groups: 0; −21 not root, −10 `n` above `NGROUPS` (9) or a negative id, −12 |
 | 63 | `random()` | 32 random bits, 0 to 2<sup>32</sup> − 1, from the machine's `entropy` CSR (detrytus platform.md, The entropy source), for keys: the CSR's words are all equally likely, and the kernel keeps the low 32 bits of those below 2<sup>42</sup> counted from the smallest, passing over the rest; it cannot fail. Unpredictable unless the machine runs with `detrytus run --seed` (trystd `random::fill`) |
+| 65 | `spawnas(window, for, args, n, ids)` | as `spawnw` for `window`, `for`, `args` and `n`, its results and its failures, but the child runs as the ids in the record at `ids`, a word-aligned `RA_` record of four words (`RUNAS`, 12 trytes) in the caller's memory: `RA_UID` and `RA_GID`, effective and saved, and `RA_RUID` and `RA_RGID`, real, each `KEEP_ID` (−1) to leave the parent's (the supplementary groups stay the parent's, and the caller's own ids never change). After `spawnw`'s failures, and before anything starts, all four checked together: −12 (`E_FAULT`) for a record not aligned or not all in one page of the caller's, −10 (`E_INVAL`) for an id below `KEEP_ID`, −21 (`E_PERM`) for an id named by a caller that is not root. `spawnw` has no register left for a group, and packing one into its `a5` would cap ids at half a word (Users) |
 
 Numbers 9, 11, 12 and 14 are free: console input, blocks and
 files are not system calls but calls to the console server, the disk
@@ -727,8 +728,16 @@ A user signals only its own processes: `kill` and `killpg` with
 user id is the sender's real or effective one, as on Unix. A parent
 signals its own children whatever they run as, and a driver acting for
 a process (the console's Ctrl-C) is root anyway. `spawnw`'s `a5` starts
-a child as another user, effective and saved, for a root caller only:
-the file server's for a program file with the setuid bit.
+a child as another user, and `spawnas` as another user or group or
+both, effective and saved, and with other real ids, for a root caller
+only. The file server uses `spawnas` for a program file with the
+setuid or setgid bit, leaving the real ids the caller's (it uses it
+for every program file, `KEEP_ID` for a bit that is clear); a root
+supervisor names the real ids too, so that its daemon has no 0 left
+among its ids to setuid back to, and the supervisor never changes its
+own real id, which would let the daemon kill it in between. `spawnas`
+reads its record from the caller's memory as `getcred` writes its
+buffer, and that may grow the caller's stack, as `getcred`'s buffer can.
 
 trystd has the calls as `users::cred`, `getuid`, `geteuid`, `getgid`,
 `getegid`, `setresuid`, `setresgid`, `setuid`, `setgid` and
@@ -783,14 +792,15 @@ Each process has an environment: `NAME=value` strings, each ended by
 a single 0, at most `ENV_MAX` (59,049) trytes in all. Its record holds
 where the block is in its memory (`PCB_ENVP`, in the process's first
 thread's record). Every spawn, of an image program (`spawn`) or a
-program file (`spawnw`), copies the parent's block to the top of the
-child's stack, just below `USER_SP`, above its arguments, makes that the
-child's, and starts it with `a2` pointing at it; with `spawnw` for another process the parent is that
-process, so the file server starts a program with its client's
-environment. A spawn whose parent's block has no end within `ENV_MAX`
-fails with `E_2BIG`, or `E_FAULT` if it is not all in its memory, and
-starts nothing. Init, with no parent, starts with an empty one, and
-gives it to the servers and the shell.
+program file (`spawnw`, `spawnas`), copies the parent's block to the
+top of the child's stack, just below `USER_SP`, above its arguments,
+makes that the child's, and starts it with `a2` pointing at it; with
+`spawnw` or `spawnas` for another process the parent is that process,
+so the file server, which starts programs with `spawnas`, gives each
+its client's environment. A spawn whose parent's block has no end
+within `ENV_MAX` fails with `E_2BIG`, or `E_FAULT` if it is not all in
+its memory, and starts nothing. Init, with no parent, starts with an
+empty one, and gives it to the servers and the shell.
 
 `environ(address)` names another block in the caller's memory, checked
 as a spawn checks it; the kernel reads it only when the process
@@ -1498,12 +1508,13 @@ and the small calls `putc`, `puts`, `getpid`, `hart`, `yield` and
 `exit`), `info` (the
 `log` and `info` calls above), `names` (`register` and `lookup`),
 `desc` (descriptors), `procinfo` (`proc`, `name`, `sleep`, `alarm`),
-`wait` (`wait`, `waitpid`, `kill`, and burying a process), `signal` (`sigaction`, `sigmask`, `sigreturn`, sending and taking signals, stopping and continuing), `jobs` (process groups: `setpgrp`, `getpgrp`, `killpg`, and telling a parent of a stop), `cred` (users: `getcred`, `setuid`, `setgid`, `setgroups`, and who may signal whom), `sched` (which
+`wait` (`wait`, `waitpid`, `kill`, and burying a process), `signal` (`sigaction`, `sigmask`, `sigreturn`, sending and taking signals, stopping and continuing), `jobs` (process groups: `setpgrp`, `getpgrp`, `killpg`, and telling a parent of a stop), `cred` (users: `getcred`, `setuid`, `setgid`, `setgroups`, `spawnas`'s `run_as`, and who may signal whom), `sched` (which
 process runs next, and the sleepers the clock wakes) and `ipc` (`send`,
 `recv`, `call`, `receive`, `reply`, `copyin`, `copyout`, `notify`, and
 what servers hear when a process ends) and `mm` (the page allocator,
-`spawn`, `spawnw`, `window`, `brk`, `phys`, and giving a process's
-pages back), `devices` (`drive`, `arm` and device interrupts), `random` (the entropy pool, above), `harts`
+`spawn`, `spawnw`, `spawnas`, `window`, `brk`, `phys`, and giving a process's
+pages back), `devices` (`drive`, `arm` and device interrupts),
+`random` (the entropy pool, above), `harts`
 (starting harts, hot-plug, waking an idle one) and `boot` (the boot
 report), with `console` (the kernel's messages, through
 kernel/console.s), `mem` (where a process's address is in the kernel), `proc` (a process's record), `kdata` (the kernel's globals),

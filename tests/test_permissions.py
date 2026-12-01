@@ -14,6 +14,7 @@ MKMODE = ROOT / "tests" / "mkmode.rs"
 SUBSTGRAB = ROOT / "tests" / "substgrab.rs"
 MODEGRAB = ROOT / "tests" / "modegrab.rs"
 DIRGRAB = ROOT / "tests" / "dirgrab.rs"
+DROPWRITE = ROOT / "tests" / "dropwrite.rs"
 
 
 @pytest.fixture(scope="module")
@@ -26,7 +27,9 @@ def said(shell, typed: str, max_steps: int = 40_000_000, **disk) -> str:
         shell,
         input=typed,
         disk=bin_disk(
-            programs=(ASUSER, MKMODE, SUBSTGRAB, MODEGRAB, DIRGRAB), users=True, **disk
+            programs=(ASUSER, MKMODE, SUBSTGRAB, MODEGRAB, DIRGRAB, DROPWRITE),
+            users=True,
+            **disk,
         ),
         max_steps=max_steps,
     )
@@ -133,6 +136,153 @@ def test_a_program_runs_only_with_an_x_and_a_setuid_one_as_its_owner(shell):
     assert out.endswith(
         "$ chown 7 /myid\n$ asuser 8 8 /myid\nuid=8 gid=8 euid=7 groups=8\n$ \n"
     ), out
+
+
+def test_a_setgid_program_runs_in_its_files_group_for_someone_who_is_not_root(shell):
+    out = said(
+        shell,
+        "cp /bin/id /myid\nchmod 755 /myid\nchown 0:5 /myid\nasuser 7 7 /myid\n"
+        "chmod 2755 /myid\nasuser 7 7 /myid\nls -l /myid\n"
+        "chmod 6755 /myid\nasuser 7 7 /myid\n"
+        "chmod 2644 /myid\nasuser 7 7 /myid\n",
+    )
+    assert "$ asuser 7 7 /myid\nuid=7 gid=7 groups=7\n$ chmod 2755 /myid\n" in out, out
+    assert "$ asuser 7 7 /myid\nuid=7 gid=7 egid=5 groups=7\n$ ls -l /myid\n" in out, (
+        out
+    )
+    assert "$ ls -l /myid\n-rwxr-sr-x  1    0    5" in out, out
+    assert "$ asuser 7 7 /myid\nuid=7 gid=7 euid=0(root) egid=5 groups=7\n" in out, out
+    assert out.endswith(
+        "$ chmod 2644 /myid\n$ asuser 7 7 /myid\n"
+        # asuser is the program that spawns, so it is the one that complains
+        "asuser: /myid: permission denied\nsh: exit 127\n$ \n"
+    ), out
+
+
+def test_a_name_made_in_a_setgid_directory_takes_its_group(shell):
+    out = said(
+        shell,
+        "mkdir /pub\nchown 0:5 /pub\nchmod 2777 /pub\nmkdir /plain\nchmod 777 /plain\n"
+        "ls -l /\n"
+        "asuser 7 7 touch /pub/f\nasuser 7 7 sh -c 'mkdir /pub/d'\n"
+        "asuser 7 7 sh -c 'mkdir /pub/d/e'\ntouch /pub/r\n"
+        "asuser 7 7 touch /plain/f\n"
+        "ls -l /pub\nls -l /pub/d\nls -l /plain\n",
+    )
+    # The fixture built what the test is about: a setgid directory.
+    assert re.search(r"^drwxrwsrwx .* pub/$", out, re.M), out
+    assert "$ ls -l /pub\n" in out, out
+    assert "drwxr-sr-x  3    7    5       3 d/\n" in out, out
+    assert "-rw-r--r--  1    7    5       0 f\n" in out, out
+    assert "-rw-r--r--  1    0    5       0 r\n" in out, out
+    assert "drwxr-sr-x  2    7    5       2 e/\n" in out, out
+    assert "-rw-r--r--  1    7    7       0 f\n" in out, out
+
+
+def test_a_creator_outside_the_group_cannot_make_a_setgid_file(shell):
+    out = said(
+        shell,
+        "mkdir /pub\nchown 0:5 /pub\nchmod 2777 /pub\nmkdir /plain\nchmod 777 /plain\n"
+        "asuser 7 7 mkmode 2755 /pub/p\nmkmode 2755 /pub/q\n"
+        "asuser 7 7 mkmode 2755 /plain/r\nasuser 7 7 mkmode -d 2755 /pub/dd\n"
+        "asuser 7 5 mkmode 2755 /pub/s\n"
+        "ls -l /pub\nls -l /plain\n",
+    )
+    # Five creations ran, none refused.
+    assert "mkmode:" not in out, out
+    assert "-rwxr-xr-x  1    7    5       0 p\n" in out, out  # not in group 5
+    assert "-rwxr-sr-x  1    0    5       0 q\n" in out, out  # root keeps it
+    assert "-rwxr-sr-x  1    7    7       0 r\n" in out, out  # its own group
+    assert "drwxr-sr-x  2    7    5       2 dd/\n" in out, out  # a directory keeps it
+    assert "-rwxr-sr-x  1    7    5       0 s\n" in out, out  # a member keeps it
+
+
+def test_chmod_by_an_owner_outside_the_group_clears_setgid_on_a_file(shell):
+    out = said(
+        shell,
+        "mkdir /home\nchown 7 /home\ntouch /home/f\nchown 7:5 /home/f\n"
+        "asuser 7 7 chmod 2755 /home/f\ntouch /home/g\nchown 7:7 /home/g\n"
+        "asuser 7 7 chmod 2755 /home/g\ntouch /home/h\nchown 7:5 /home/h\n"
+        "chmod 2755 /home/h\nmkdir /home/dd\nchown 7:5 /home/dd\n"
+        "asuser 7 7 chmod 2775 /home/dd\nls -l /home\n",
+    )
+    assert "chmod:" not in out, out
+    assert "-rwxr-xr-x  1    7    5" in out, out  # f: owner not in group 5
+    assert "-rwxr-sr-x  1    7    7" in out, out  # g: its own group
+    assert "-rwxr-sr-x  1    7    5" in out, out  # h: root keeps it
+    assert "drwxrwsr-x  2    7    5" in out, out  # dd: a directory keeps it
+
+
+def _program_after(shell, mode: str, caller: str, command: str) -> tuple[str, str]:
+    """`ls -l /prog` before and after `caller` runs `command` on a copy of
+    /bin/id of the given mode (a program anyone may write)."""
+    out = said(
+        shell,
+        f"cp /bin/id /prog\nchmod {mode} /prog\nls -l /prog\n"
+        f"{caller}sh -c '{command}'\nls -l /prog\n",
+    )
+    assert "sh:" not in out and "denied" not in out, out
+    rows = re.findall(r"^(-[-rwxsStT]{9}) ", out, re.M)
+    assert len(rows) == 2, out
+    return rows[0], rows[1]
+
+
+def test_a_write_by_someone_who_is_not_root_clears_setuid(shell):
+    before, after = _program_after(shell, "4777", "asuser 7 7 ", "echo x >> /prog")
+    assert before == "-rwsrwxrwx"  # the fixture built what the test is about
+    assert after == "-rwxrwxrwx"
+
+
+def test_a_write_by_someone_who_is_not_root_clears_setgid(shell):
+    before, after = _program_after(shell, "2777", "asuser 7 7 ", "echo x >> /prog")
+    assert before == "-rwxrwsrwx"
+    assert after == "-rwxrwxrwx"
+
+
+def test_a_truncate_by_someone_who_is_not_root_clears_both(shell):
+    before, after = _program_after(shell, "6777", "asuser 7 7 ", ": > /prog")
+    assert before == "-rwsrwsrwx"
+    assert after == "-rwxrwxrwx"
+
+
+def test_a_write_by_root_keeps_setuid_and_setgid(shell):
+    before, after = _program_after(shell, "6777", "", "echo x >> /prog")
+    assert before == "-rwsrwsrwx"
+    assert after == "-rwsrwsrwx"
+    before, after = _program_after(shell, "6777", "", ": > /prog")
+    assert after == "-rwsrwsrwx"
+
+
+def test_a_write_to_a_file_with_neither_bit_changes_no_other_bit(shell):
+    before, after = _program_after(shell, "1777", "asuser 7 7 ", "echo x >> /prog")
+    assert before == "-rwxrwxrwt"
+    assert after == "-rwxrwxrwt"
+
+
+def modes(out: str) -> list[str]:
+    return re.findall(r"^(-[-rwxsStT]{9}) ", out, re.M)
+
+
+def test_a_write_after_root_drops_privilege_clears_setuid(shell):
+    # The descriptor was opened as root; the write is the dropped process's.
+    out = said(
+        shell,
+        "cp /bin/id /prog\nchmod 4777 /prog\nls -l /prog\n"
+        "dropwrite drop /prog\nls -l /prog\n",
+    )
+    assert "sh:" not in out, out
+    assert modes(out) == ["-rwsrwxrwx", "-rwxrwxrwx"], out
+
+
+def test_a_write_by_root_keeps_setuid_whoever_called_the_server_last(shell):
+    # Another call as uid 7 comes between root's open and root's write.
+    out = said(
+        shell,
+        "cp /bin/id /prog\nchmod 4777 /prog\nls -l /prog\n"
+        "dropwrite bounce /prog\nls -l /prog\n",
+    )
+    assert "sh:" not in out, out
+    assert modes(out) == ["-rwsrwxrwx", "-rwsrwxrwx"], out
 
 
 def test_a_copy_keeps_the_permissions_so_a_program_stays_one(shell):
@@ -269,6 +419,9 @@ def test_tar_x_never_lets_another_user_plant_a_file_in_a_private_directory(shell
         "asuser 7 7 dirgrab /x/d 30 s &\n"
         "cd x\ntar xf ../a.tar\ncd ..\ntouch /done\nwait\nls -l x/d0\n",
         max_steps=2_000_000_000,
+        # 60 directories, their files and the archive: the default 150
+        # blocks ran out (no space left) once dropwrite joined the disk.
+        blocks=200,
     )
     assert "dirgrab: read" not in out, out
     tries = re.search(r"dirgrab: refused, tries (\d+)\n", out)

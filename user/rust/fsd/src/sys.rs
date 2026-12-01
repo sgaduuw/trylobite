@@ -26,6 +26,7 @@ unsafe extern "C" {
     /// trytes, and the words of what goes out or in.
     static fs_pathbuf: u8;
     static fs_words: u8;
+    static fs_runas: u8;
     static fs_key: u8;
     static fs_found: u8;
 }
@@ -95,6 +96,12 @@ pub fn pathbuf() -> *mut u8 {
 /// The words buffer: its first word's address (a word's centre).
 pub fn words() -> *mut u8 {
     (&raw const fs_words).cast_mut()
+}
+
+/// The record spawnas reads (RA_UID to RA_RGID), a buffer of its own:
+/// its first word's address.
+pub fn runas() -> *mut u8 {
+    (&raw const fs_runas).cast_mut()
 }
 
 /// An address as a call's argument.
