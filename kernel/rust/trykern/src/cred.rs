@@ -26,10 +26,18 @@ pub fn inherit(c: Proc, par: Proc) {
     }
 }
 
-/// A setuid program's child `c`: it runs as `uid`, effective and saved.
-pub fn run_as(c: Proc, uid: Word) {
-    c.set(PCB_EUID, uid);
-    c.set(PCB_SUID, uid);
+/// A setuid or setgid program's child `c` (spawnw, spawnas): it runs as
+/// `uid` and `gid`, effective and saved, each KEEP_ID to leave the ids
+/// it inherited.
+pub fn run_as(c: Proc, uid: Word, gid: Word) {
+    if uid != KEEP_ID {
+        c.set(PCB_EUID, uid);
+        c.set(PCB_SUID, uid);
+    }
+    if gid != KEEP_ID {
+        c.set(PCB_EGID, gid);
+        c.set(PCB_SGID, gid);
+    }
 }
 
 /// Whether process `p` acts as root: its effective user id.

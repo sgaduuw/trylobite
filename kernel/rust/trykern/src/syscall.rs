@@ -46,7 +46,7 @@ pub extern "C" fn rk_syscall(p: *mut u8) -> i32 {
 
 /// Each call's routine, by its number (SYS_ in include/layout.s): one
 /// indirect call, where a chain of tests took 40 for the last.
-static CALLS: [fn(Proc) -> i32; SYS_LOADW as usize + 1] = [
+static CALLS: [fn(Proc) -> i32; SYS_SPAWNAS as usize + 1] = [
     sys_putc,           // 0
     sys_send,           // 1
     sys_recv,           // 2
@@ -112,6 +112,7 @@ static CALLS: [fn(Proc) -> i32; SYS_LOADW as usize + 1] = [
     cred::sys_setgroups, // 62
     sys_random,         // 63
     sys_loadw,          // 64
+    sys_spawnas,        // 65
 ];
 
 const _: () = assert!(
@@ -139,6 +140,7 @@ const _: () = assert!(
         && SYS_SETGROUPS == 62
         && SYS_RANDOM == 63
         && SYS_LOADW == 64
+        && SYS_SPAWNAS == 65
 );
 
 /// A number that names no call.
@@ -213,6 +215,13 @@ fn sys_kill(p: Proc) -> i32 {
 fn sys_spawnw(p: Proc) -> i32 {
     {
         mm::rk_sys_spawnw(p.0);
+        RESUME
+    }
+}
+
+fn sys_spawnas(p: Proc) -> i32 {
+    {
+        mm::rk_sys_spawnas(p.0);
         RESUME
     }
 }

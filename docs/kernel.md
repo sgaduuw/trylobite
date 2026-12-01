@@ -203,6 +203,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 61 | `setgid(rgid, egid, sgid)` | the same for its group ids, root still meaning effective user id 0 |
 | 62 | `setgroups(buffer, n)` | makes the `n` words at the word-aligned `buffer` the caller's process's supplementary groups: 0; −21 not root, −10 `n` above `NGROUPS` (9) or a negative id, −12 |
 | 63 | `random()` | 32 random bits, 0 to 2<sup>32</sup> − 1, from the machine's `entropy` CSR (detrytus platform.md, The entropy source), for keys: the CSR's words are all equally likely, and the kernel keeps the low 32 bits of those below 2<sup>42</sup> counted from the smallest, passing over the rest; it cannot fail. Unpredictable unless the machine runs with `detrytus run --seed` (trystd `random::fill`) |
+| 65 | `spawnas(window, for, args, n, ids)` | as `spawnw` for `window`, `for`, `args` and `n`, its results and its failures, but the child runs as the user and group ids in the record at `ids`, a word-aligned `RA_` record in the caller's memory: `RA_UID` and `RA_GID`, effective and saved, each `KEEP_ID` (−1) to leave the parent's (the real ids and the supplementary groups stay the parent's). After `spawnw`'s failures, and before anything starts: −12 (`E_FAULT`) for a record not aligned or not all in one page of the caller's, −10 (`E_INVAL`) for an id below `KEEP_ID`, −21 (`E_PERM`) for an id named by a caller that is not root. `spawnw` has no register left for a group, and packing one into its `a5` would cap ids at half a word (Users) |
 
 Numbers 9, 11, 12 and 14 are free: console input, blocks and
 files are not system calls but calls to the console server, the disk
@@ -727,8 +728,9 @@ A user signals only its own processes: `kill` and `killpg` with
 user id is the sender's real or effective one, as on Unix. A parent
 signals its own children whatever they run as, and a driver acting for
 a process (the console's Ctrl-C) is root anyway. `spawnw`'s `a5` starts
-a child as another user, effective and saved, for a root caller only:
-the file server's for a program file with the setuid bit.
+a child as another user, and `spawnas` a group as well, effective and
+saved, for a root caller only: the file server's for a program file
+with the setuid bit.
 
 trystd has the calls as `users::cred`, `getuid`, `geteuid`, `getgid`,
 `getegid`, `setresuid`, `setresgid`, `setuid`, `setgid` and
@@ -1498,7 +1500,7 @@ and the small calls `putc`, `puts`, `getpid`, `hart`, `yield` and
 `exit`), `info` (the
 `log` and `info` calls above), `names` (`register` and `lookup`),
 `desc` (descriptors), `procinfo` (`proc`, `name`, `sleep`, `alarm`),
-`wait` (`wait`, `waitpid`, `kill`, and burying a process), `signal` (`sigaction`, `sigmask`, `sigreturn`, sending and taking signals, stopping and continuing), `jobs` (process groups: `setpgrp`, `getpgrp`, `killpg`, and telling a parent of a stop), `cred` (users: `getcred`, `setuid`, `setgid`, `setgroups`, and who may signal whom), `sched` (which
+`wait` (`wait`, `waitpid`, `kill`, and burying a process), `signal` (`sigaction`, `sigmask`, `sigreturn`, sending and taking signals, stopping and continuing), `jobs` (process groups: `setpgrp`, `getpgrp`, `killpg`, and telling a parent of a stop), `cred` (users: `getcred`, `setuid`, `setgid`, `setgroups`, `spawnas`'s `run_as`, and who may signal whom), `sched` (which
 process runs next, and the sleepers the clock wakes) and `ipc` (`send`,
 `recv`, `call`, `receive`, `reply`, `copyin`, `copyout`, `notify`, and
 what servers hear when a process ends) and `mm` (the page allocator,

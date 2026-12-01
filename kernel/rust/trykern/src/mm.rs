@@ -1,6 +1,6 @@
-//! Physical pages and address spaces: the page allocator, spawn and
-//! spawnw, window, brk, phys, and giving a process's pages back when it
-//! ends (release).
+//! Physical pages and address spaces: the page allocator, spawn,
+//! spawnw and spawnas, window, brk, phys, and giving a process's pages
+//! back when it ends (release).
 //!
 //! Free pages are those never handed out, fresh_page up to ram_pages,
 //! and a list of those given back, threaded through the pages
@@ -13,7 +13,7 @@ use crate::desc;
 use crate::ipc;
 use crate::kdata::{self, read, write};
 use crate::layout::*;
-use crate::mem::{page_at, page_left, pages, user_at};
+use crate::mem::{page_at, page_left, pages, user_at, uva};
 use crate::proc::Proc;
 use crate::procinfo;
 use crate::thread;
@@ -496,7 +496,24 @@ pub extern "C" fn rk_sys_spawn(p: *mut u8) {
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_sys_spawnw(p: *mut u8) {
     let p = Proc(p);
-    let r = spawnw(p);
+    let r = spawn_file(p, Ok((p.get(PCB_A5), KEEP_ID)));
+    started(p, r);
+}
+
+/// spawnas(window, for, args, n, ids): spawnw, but the child runs as the
+/// user and group ids of the RA_ record at a5 in the caller's memory, a
+/// setgid program's group as well as a setuid one's user. spawnw has no
+/// register left for a group (include/layout.s, SYS_SPAWNAS).
+#[unsafe(no_mangle)]
+pub extern "C" fn rk_sys_spawnas(p: *mut u8) {
+    let p = Proc(p);
+    let r = spawn_file(p, run_as_record(p));
+    started(p, r);
+}
+
+/// spawnw's and spawnas' results: the child's number in a0, or a
+/// failure, and the trytes of its image still to come in a1.
+fn started(p: Proc, r: Word) {
     p.set(PCB_A0, r);
     if r >= 0 {
         let c = Proc::of(r);
@@ -504,7 +521,29 @@ pub extern "C" fn rk_sys_spawnw(p: *mut u8) {
     }
 }
 
-fn spawnw(p: Proc) -> Word {
+/// The user and group ids of spawnas' record at a5, read as getcred
+/// writes its buffer; E_FAULT when it is not aligned or not all in one
+/// page of the caller's. spawn_file reports that only after the
+/// arguments' errors, so spawnw's keep their order.
+fn run_as_record(p: Proc) -> Result<(Word, Word), Word> {
+    let at = p.get(PCB_A5);
+    if at % 3 != 0 {
+        return Err(E_FAULT); // words must be aligned
+    }
+    let Some((first, left)) = uva(p, at + RA_UID - 1) else {
+        return Err(E_FAULT);
+    };
+    if left < RUNAS {
+        return Err(E_FAULT); // not all in one page
+    }
+    let b = first.wrapping_offset((1 - RA_UID) as isize);
+    Ok((load_at(b, RA_UID), load_at(b, RA_GID)))
+}
+
+/// Start the program file in the caller's windows (spawnw), as the user
+/// and group in `ids`, each KEEP_ID to leave the parent's; or `ids`'
+/// failure, once the arguments have passed.
+fn spawn_file(p: Proc, ids: Result<(Word, Word), Word>) -> Word {
     let w = p.get(PCB_A1);
     let page = window_page(p.space(), w);
     if page == 0 {
@@ -547,16 +586,21 @@ fn spawnw(p: Proc) -> Word {
     if !there {
         return E_FAULT;
     }
-    // A setuid program: only root may start one as another user.
-    let uid = p.get(PCB_A5);
-    if uid != KEEP_ID && (uid < 0 || !crate::cred::is_root(p)) {
-        return if uid < 0 { E_INVAL } else { E_PERM };
+    // A setuid or setgid program: only root may start one as another
+    // user or group. Both ids are checked before anything starts, so a
+    // bad group cannot leave a child running as the user.
+    let (uid, gid) = match ids {
+        Ok(ids) => ids,
+        Err(e) => return e,
+    };
+    for id in [uid, gid] {
+        if id != KEEP_ID && (id < 0 || !crate::cred::is_root(p)) {
+            return if id < 0 { E_INVAL } else { E_PERM };
+        }
     }
     let child = spawn(p, pid, 0, above, (args, n, argc));
     if child >= 0 {
-        if uid != KEEP_ID {
-            crate::cred::run_as(Proc::of(child), uid);
-        }
+        crate::cred::run_as(Proc::of(child), uid, gid);
     }
     child
 }

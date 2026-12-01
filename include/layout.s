@@ -304,7 +304,8 @@
                                           # a5: KEEP_ID, or a user id the child
                                           # runs as, effective and saved (a
                                           # setuid program): only for an
-                                          # effective root, else E_PERM. E_2BIG:
+                                          # effective root, else E_PERM; a group
+                                          # as well takes SYS_SPAWNAS. E_2BIG:
                                           # its image takes more pages than an
                                           # address space has. Windows a1 on that
                                           # do not hold the whole file leave the
@@ -802,7 +803,32 @@
                                           # or a negative id), E_FAULT
         .equ  ROOT_UID,   0               # the user every check lets through
         .equ  ROOT_GID,   0
-        .equ  KEEP_ID,   -1               # setuid, setgid, spawnw, chown: leave it
+        .equ  KEEP_ID,   -1               # setuid, setgid, spawnw, spawnas, chown:
+                                          # leave it
+# spawnas starts a program file as a user and a group: a setgid program,
+# or one both setuid and setgid. spawnw has no register left for the
+# group (a1 to a5 are taken, and a Rust helper has no a6), and packing
+# it into a5 beside the user would cap both ids at half a word while
+# setuid, setgid and chown take any non-negative word: a file's owner
+# could then name an id its program could not run as. So the ids are a
+# record in the caller's memory, as getcred's buffer is.
+        .equ  SYS_SPAWNAS, 65             # spawnas(window, for, args, n, ids): as
+                                          # spawnw, a1 to a4 and its results,
+                                          # but a5 is the address of a
+                                          # word-aligned RA_ record in the
+                                          # caller's memory: the ids the child
+                                          # runs as, effective and saved, each
+                                          # KEEP_ID to leave it (the real ids
+                                          # and groups stay the parent's). After
+                                          # spawnw's errors: E_FAULT (the record
+                                          # not aligned or not all in one page),
+                                          # E_INVAL (an id below KEEP_ID), E_PERM
+                                          # (an id named, by a caller whose
+                                          # effective user is not root); then
+                                          # nothing has started
+        .equ  RA_UID,     0               # the user id to run as,
+        .equ  RA_GID,     3               # and the group id
+        .equ  RUNAS,      RA_GID + 3      # trytes spawnas reads, from RA_UID - 1
 
 # Files (docs/filesystem.md) come from the file server, which registers
 # as "fs" with protocol FS_PROTOCOL; a program looks it up once, and

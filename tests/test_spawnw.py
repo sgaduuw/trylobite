@@ -158,6 +158,156 @@ def test_only_root_may_start_one_as_another_user():
     assert result.code_of(0) == -21  # even as itself: only root names one
 
 
+# Exit with every id getcred reports but the saved user id and the
+# groups, a decimal digit each: euid egid sgid ruid rgid.
+WHOALL = program("""
+        li    a0, SYS_GETCRED
+        li    a1, FOR_SELF
+        la    a2, cred
+        sys
+        la    t0, cred
+        li    t2, 10
+        lw    a1, CR_EUID(t0)
+        mul   a1, a1, t2
+        lw    t1, CR_EGID(t0)
+        add   a1, a1, t1
+        mul   a1, a1, t2
+        lw    t1, CR_SGID(t0)
+        add   a1, a1, t1
+        mul   a1, a1, t2
+        lw    t1, CR_RUID(t0)
+        add   a1, a1, t1
+        mul   a1, a1, t2
+        lw    t1, CR_RGID(t0)
+        add   a1, a1, t1
+        li    a0, SYS_EXIT
+        sys
+cred:   .words CRED / 3
+""")
+
+# The parent's group ids are 3, so that a child's are told from root's 0.
+SETGID_3 = """
+        li    a0, SYS_SETGID
+        li    a1, 3
+        li    a2, 3
+        li    a3, 3
+        sys"""
+
+
+def start_as(
+    block: int,
+    uid: str,
+    gid: str,
+    record: str = "record",
+    parent_setup: str = "",
+    then: str = "",
+) -> str:
+    """Take group 3, run parent_setup, fill the record with uid and gid,
+    and spawnas from window 0 with the record's address `record`: exit
+    with the child's code. If spawnas fails, run `then` with its failure
+    in a0 (by default nothing) and exit with a0."""
+    return f"""
+        {SETGID_3}
+{parent_setup}
+{read_into(0, block)}
+        la    t0, record
+        li    t1, {uid}
+        sw    t1, RA_UID(t0)
+        li    t1, {gid}
+        sw    t1, RA_GID(t0)
+        li    a0, SYS_SPAWNAS
+        li    a1, 0
+        li    a2, FOR_SELF
+        li    a3, 0
+        li    a4, 0
+        li    a5, {record}
+        sys
+        bltz  a0, 8f
+        mv    s1, a0
+        {wait_for("s1")}
+        mv    a0, a1
+        j     9f
+8:
+{then}
+9:      {exit_with("a0")}
+record: .words RUNAS / 3
+"""
+
+
+def test_a_root_caller_may_start_a_program_as_another_user_and_group():
+    disk, first = disk_with(whoall=program_file(WHOALL))
+    cases = {
+        ("5", "7"): 57703,  # effective and saved 5 and 7, real 0 and 3
+        ("KEEP_ID", "7"): 7703,
+        ("5", "KEEP_ID"): 53303,
+        ("KEEP_ID", "KEEP_ID"): 3303,  # all the parent's
+    }
+    for (uid, gid), code in cases.items():
+        result = run(start_as(first["whoall"], uid, gid), disk=disk)
+        assert result.code_of(0) == code, (uid, gid)
+
+
+# After a refused spawnas, keep its failure in s2, start the same file
+# with a plain spawnw, wait for it, and leave with the failure in a0.
+PLAIN_AFTER = f"""
+        mv    s2, a0
+        li    a0, SYS_SPAWNW
+        li    a1, 0
+        li    a2, FOR_SELF
+        li    a3, 0
+        li    a4, 0
+        li    a5, KEEP_ID
+        sys
+        mv    s1, a0
+        {wait_for("s1")}
+        mv    a0, s2"""
+
+BECOME_5 = """
+        li    a0, SYS_SETUID
+        li    a1, 5
+        li    a2, 5
+        li    a3, 5
+        sys"""
+
+# The last whole word of the page: V_USER is its centre and a multiple of
+# 3, so its top tryte is V_USER + 9841, and the word at V_USER + 9840
+# holds 9839 to 9841. The record's second word, 3 on, would hold 9842 to
+# 9844: past the page.
+LAST_WORD = 9840
+PAST_PAGE = f"V_USER + {LAST_WORD}"
+
+
+@pytest.mark.parametrize(
+    "uid, gid, record, parent_setup, failure, plain",
+    [
+        ("5", "7", "record + 1", "", fs.L["E_FAULT"], 3303),  # not aligned
+        ("5", "7", PAST_PAGE, "", fs.L["E_FAULT"], 3303),  # runs past the page
+        ("5", "-2", "record", "", fs.L["E_INVAL"], 3303),  # a group below KEEP_ID
+        ("-2", "7", "record", "", fs.L["E_INVAL"], 3303),  # a user below it
+        # Not root: not even its own group may be named.
+        ("KEEP_ID", "3", "record", BECOME_5, fs.L["E_PERM"], 53353),
+    ],
+)
+def test_spawnas_refuses_a_bad_record_and_starts_nothing(
+    uid, gid, record, parent_setup, failure, plain
+):
+    # The page-edge case's precondition: the word is the page's last, whole.
+    assert fs.L["V_USER"] % 3 == 0 and LAST_WORD % 3 == 0
+    assert fs.L["PAGE"] // 2 == LAST_WORD + 1  # its top tryte is the page's
+    assert fs.L["RA_GID"] - fs.L["RA_UID"] == 3  # so the second word is past it
+    disk, first = disk_with(whoall=program_file(WHOALL))
+    program = start_as(
+        first["whoall"], uid, gid, record, parent_setup, then=PLAIN_AFTER
+    )
+    result = run(program, disk=disk)
+    assert result.code_of(0) == failure
+    # The plain spawnw's child is process 2 (1 is the disk server), so
+    # spawnas took no slot, and it runs as the parent: no ids changed.
+    children = [pid for pid, _ in result.exits() if pid >= 2]
+    assert children == [2], result.console  # one child, once
+    assert result.code_of(2) == plain
+
+
 def test_the_whole_image_lands_and_nothing_else():
     # The image's last word sits at the page's top word; below V_USER the
     # page is clear, and the child has no window of its own.
