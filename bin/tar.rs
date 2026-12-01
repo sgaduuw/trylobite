@@ -23,7 +23,7 @@
 //! or with 2 if anything failed (said on standard error).
 #![no_std]
 
-use trystd::fs::{self, File};
+use trystd::fs::{self, File, OpenOptions};
 use trystd::prelude::*;
 use trystd::sys;
 use trystd::time::SystemTime;
@@ -389,7 +389,7 @@ impl Tar<'_> {
                 restore(&h, &path);
             } else if kind == REGULAR || kind == 0 {
                 self.make_dirs(&path, false);
-                self.extract_file(from, &path, size)?;
+                self.extract_file(from, &h, &path, size)?;
                 restore(&h, &path);
             } else {
                 let e = io::Error::new(io::ErrorKind::Unsupported, "not a file or directory; skipped");
@@ -426,8 +426,17 @@ impl Tar<'_> {
         }
     }
 
-    fn extract_file(&mut self, from: &mut Archive, path: &[u8], size: u64) -> io::Result<()> {
-        let mut file = match File::create(path) {
+    /// Take a file out, made with the header's permissions (less setuid and
+    /// the rest, which `restore` gives after the data is in) so that a
+    /// private member is never readable or writable by others while it is
+    /// written; a file that is there already keeps its mode until `restore`.
+    fn extract_file(&mut self, from: &mut Archive, h: &Header, path: &[u8], size: u64) -> io::Result<()> {
+        let mut open = OpenOptions::new();
+        open.write(true).create(true).truncate(true);
+        if let Some(mode) = read_octal(h, MODE) {
+            open.mode(mode as u32 & 0o777);
+        }
+        let mut file = match open.open(path) {
             Ok(f) => Some(f),
             Err(e) => {
                 self.complain(path, &e);

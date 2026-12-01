@@ -119,6 +119,22 @@ def test_cp_over_a_longer_file_leaves_only_the_copy(shell):
     assert Filesystem.load(on[0]).read("long") == NOTES
 
 
+def test_a_new_copy_ends_with_the_originals_mode_and_an_old_one_keeps_its_own(shell):
+    # A read-only original still copies (made, it is the maker's to write),
+    # and the copy ends at the original's mode whatever the umask.
+    on = bin_disk(notes=NOTES, old="x")
+    made = Filesystem.load(on[0])
+    made.chmod("notes", 0o444)
+    made.write("prog", "run\n")
+    made.chmod("prog", 0o755)
+    made.chmod("old", 0o640)
+    made.save(on[0])
+    said(shell, "umask 77\ncp notes ro\ncp prog exe\ncp notes old\n", on)
+    made = Filesystem.load(on[0])
+    assert made.read("ro") == NOTES
+    assert [made.stat(n).mode for n in ("ro", "exe", "old")] == [0o444, 0o755, 0o640]
+
+
 def test_what_cp_cannot_do_it_says(shell):
     on = bin_disk(notes=NOTES, other="x")
     typed = "cp notes\ncp nope x\ncp bin x\ncp notes /notes\ncp notes other x\n"

@@ -3447,6 +3447,12 @@ shell step is back to its 50 million.
   `/etc/shadow.new`, an ssh key) is created with that mode, not
   chmodded to it afterwards: a chmod leaves a window, and a descriptor
   taken in it is checked only at open, so it outlives the chmod.
+  The same holds for any copy of a file: `cp` and `tar x` open the new
+  file with the source's (or member's) permission bits, less setuid and
+  setgid, and chmod only afterwards to restore them whole and add those
+  two. They had created at the default mode and chmodded after the data,
+  so a copy of a 0o600 key was readable, at umask 0 writable, by anyone
+  for the whole copy (tests/modegrab.rs races it).
 - **The mode is validated only when a name is made.** `open` of an
   existing file ignores a mode a caller had no reason to set, so one
   that leaves junk in the register still opens what exists; only a

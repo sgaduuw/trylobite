@@ -12,6 +12,7 @@ from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 ASUSER = ROOT / "tests" / "asuser.rs"
 MKMODE = ROOT / "tests" / "mkmode.rs"
 SUBSTGRAB = ROOT / "tests" / "substgrab.rs"
+MODEGRAB = ROOT / "tests" / "modegrab.rs"
 
 
 @pytest.fixture(scope="module")
@@ -19,11 +20,13 @@ def shell():
     return assemble_file(ROOT / "shell.s")
 
 
-def said(shell, typed: str, max_steps: int = 40_000_000) -> str:
+def said(shell, typed: str, max_steps: int = 40_000_000, **disk) -> str:
     result = run_image(
         shell,
         input=typed,
-        disk=bin_disk(programs=(ASUSER, MKMODE, SUBSTGRAB), users=True),
+        disk=bin_disk(
+            programs=(ASUSER, MKMODE, SUBSTGRAB, MODEGRAB), users=True, **disk
+        ),
         max_steps=max_steps,
     )
     assert result.exit_code == 0, result.console
@@ -197,3 +200,49 @@ def test_a_substitutions_output_is_never_another_users_to_write(shell):
     assert "got real\n" in out, out  # the precondition: the substitution ran
     assert "substgrab: refused\n" in out, out
     assert "got evil" not in out, out
+
+
+SECRET = "private key\n" * 3000  # 36,000 bytes: a long copy is a wide window
+
+
+def grabbed(shell, make: str, path: str, check: str) -> str:
+    """What happens to another user's attempt to open path while root, at
+    umask 0, makes it from a private /secret by make; check ends the run
+    with what shows the copy was made."""
+    return said(
+        shell,
+        f"umask 0\nchmod 600 secret\n{make[0]}asuser 7 7 modegrab {path} &\n"
+        f"{make[1]}\ntouch /done\nwait\n{check}\n",
+        max_steps=2_000_000_000,
+        blocks=400,
+        secret=SECRET,
+    )
+
+
+def test_cp_makes_a_private_file_private_from_the_start(shell):
+    # cp used to create the copy at the default mode and chmod it to the
+    # original's afterwards, so at umask 0 anyone could write it, or read it,
+    # while the data went in. It is a race, so only [3harts] can lose it.
+    out = grabbed(
+        shell, ("", "cp secret copy"), "/copy", "ls -l copy\ndiff secret copy"
+    )
+    assert out.endswith(
+        "-rw-------  1    0    0   36000 copy\n$ diff secret copy\n$ \n"
+    ), out
+    assert "modegrab: refused\n" in out, out
+    assert "modegrab: held\n" not in out, out
+
+
+def test_tar_x_makes_a_private_file_private_from_the_start(shell):
+    # The same of tar x, which gave the file its member's mode after it.
+    out = grabbed(
+        shell,
+        ("tar cf a.tar secret\nmv secret keep\n", "tar xf a.tar"),
+        "/secret",
+        "ls -l secret\ndiff keep secret",
+    )
+    assert out.endswith(
+        "-rw-------  1    0    0   36000 secret\n$ diff keep secret\n$ \n"
+    ), out
+    assert "modegrab: refused\n" in out, out
+    assert "modegrab: held\n" not in out, out
