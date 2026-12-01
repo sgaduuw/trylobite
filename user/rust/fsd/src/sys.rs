@@ -10,9 +10,9 @@ unsafe extern "C" {
     fn fs_exit(code: i32) -> !;
     /// SYS_CLOCK's seconds and microseconds, as two words at `out`.
     fn fs_clock(out: *mut u8);
-    /// A node's sum over `n` words from `p`, N_SUM's counted as 0, as a
-    /// word at `out` (lib/rust/tryfs/src/sum.rs).
-    fn fs_sum(p: *const u8, n: i32, out: *mut u8);
+    /// A block's sum over `n` words from `p`, word `skip` counted as 0,
+    /// as a word at `out` (lib/rust/tryfs/src/sum.rs).
+    fn fs_sum(p: *const u8, n: i32, skip: i32, out: *mut u8);
     /// node::find in the leaf whose first word is at `node`, for the `n`
     /// words at `key`: the position and 1 if found exactly, at `out`.
     fn fs_find(node: *const u8, key: *const u8, n: i32, strict: i32, out: *mut u8);
@@ -51,10 +51,10 @@ pub fn clock() -> (i64, i64) {
     (word(out, 0), word(out, 1) * 1000)
 }
 
-/// The sum of the `n` words from `p`, word N_SUM counted as 0.
-pub fn sum(p: *const u8, n: usize) -> i64 {
+/// The sum of the `n` words from `p`, word `skip` counted as 0.
+pub fn sum(p: *const u8, n: usize, skip: usize) -> i64 {
     let out = words();
-    unsafe { fs_sum(p, n as i32, out) };
+    unsafe { fs_sum(p, n as i32, skip as i32, out) };
     word(out, 0)
 }
 

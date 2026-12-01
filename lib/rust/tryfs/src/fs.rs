@@ -14,7 +14,6 @@ use crate::bits::Bits;
 use crate::layout::*;
 use crate::node;
 use crate::store::Store;
-use crate::sum;
 use crate::Result;
 
 /// A time: seconds since 1970-01-01 UTC and nanoseconds.
@@ -129,16 +128,6 @@ pub struct Fs<S: Store> {
 
 pub(crate) const CACHED: usize = 4;
 
-/// The superblock's words that the sum covers, read from slot `s`.
-fn head_sum<S: Store>(st: &S, s: usize) -> i64 {
-    let mut sum = 0;
-    for i in 0..SB_WORDS as usize {
-        let w = if i == SB_SUM as usize { 0 } else { st.word(s, i) };
-        sum = sum::step(sum, w);
-    }
-    sum
-}
-
 /// A superblock word's index from its offset from the block's centre.
 const fn word_of(offset: i64) -> usize {
     ((offset - BLOCK_W0) / 3) as usize
@@ -244,7 +233,7 @@ impl<S: Store> Fs<S> {
         {
             return Err(E_NOFS);
         }
-        if st.word(s, SB_SUM as usize) != head_sum(st, s) {
+        if st.word(s, SB_SUM as usize) != st.sum_words(s, SB_WORDS as usize, SB_SUM as usize) {
             return Err(E_IO);
         }
         self.blocks = st.word(s, word_of(FS_HEAD_BLOCKS));
@@ -431,7 +420,7 @@ impl<S: Store> Fs<S> {
         st.set_word(s, SB_SEQ as usize, seq);
         st.set_word(s, SB_NEXT_INO as usize, self.next_ino);
         st.set_word(s, SB_INODES as usize, self.inodes);
-        let sum = head_sum(st, s);
+        let sum = st.sum_words(s, SB_WORDS as usize, SB_SUM as usize);
         st.set_word(s, SB_SUM as usize, sum);
         if let Err(e) = self.store.flush() {
             self.mounted = false;

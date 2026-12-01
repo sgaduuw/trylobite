@@ -180,8 +180,7 @@ impl Store for Windows {
     }
 
     fn sum_words(&self, s: Slot, n: usize, skip: usize) -> i64 {
-        debug_assert_eq!(skip, tryfs::layout::N_SUM as usize);
-        sys::sum(base(s), n)
+        sys::sum(base(s), n, skip)
     }
 
     fn set_word(&mut self, s: Slot, i: usize, w: i64) {
