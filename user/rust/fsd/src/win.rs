@@ -4,6 +4,9 @@
 //! needed, a clean one first, else a dirty one written out early (only
 //! ever a fresh block or a new data block, which the disk's tree does
 //! not point to yet, so writing it early is safe; tryfs's store.rs).
+//! A superblock is never written early, and a flush writes every dirty
+//! window in any order: Fs::commit flushes the tree, then the superblock
+//! naming it, on its own.
 
 use tryfs::layout::*;
 use tryfs::{Result, Slot, Store};
@@ -106,7 +109,7 @@ impl Windows {
         }
         if best.is_none() {
             for k in 0..NW {
-                if self.w[k].block != 0 && best.is_none_or(|b| self.w[k].used < self.w[b].used) {
+                if self.w[k].block >= FS_SUPERS && best.is_none_or(|b| self.w[k].used < self.w[b].used) {
                     best = Some(k);
                 }
             }
@@ -244,19 +247,13 @@ impl Store for Windows {
     fn flush(&mut self) -> Result<()> {
         let mut result = Ok(());
         for k in 0..NW {
-            if self.w[k].dirty && self.w[k].block != 0 {
+            if self.w[k].dirty {
                 if let Err(e) = self.write(k, false) {
                     result = Err(e);
                 }
             }
         }
-        result?;
-        if let Some(k) = self.find(0) {
-            if self.w[k].dirty {
-                self.write(k, false)?;
-            }
-        }
-        Ok(())
+        result
     }
 
     fn discard(&mut self) {
