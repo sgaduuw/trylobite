@@ -41,6 +41,15 @@ def call(op: str, path: str) -> str:
         sys"""
 
 
+def mkdir(path: str, mode: int | str = "MODE_MKDIR") -> str:
+    return f"""
+        CALL_FS
+        li    a2, FS_MKDIR
+        la    a3, {path}
+        li    a4, {mode}
+        sys"""
+
+
 CLOSE_0 = close(0)
 
 
@@ -186,18 +195,18 @@ def test_unlink_frees_a_file_and_refuses_what_it_cannot_remove():
 
 def test_mkdir_and_rmdir():
     program = report(
-        call("FS_MKDIR", "a"),
-        call("FS_MKDIR", "ab"),
-        call("FS_MKDIR", "a"),
-        call("FS_MKDIR", "nope"),
+        mkdir("a"),
+        mkdir("ab"),
+        mkdir("a"),
+        mkdir("nope"),
         open_("abf", W + C),
-        call("FS_MKDIR", "ac"),
+        mkdir("ac"),
         open_("ac"),
         call("FS_RMDIR", "a"),  # not empty
         call("FS_RMDIR", "ac"),  # open
         call("FS_RMDIR", "f"),
         call("FS_RMDIR", "root"),
-        call("FS_MKDIR", "dot"),
+        mkdir("dot"),
         data=string("a", "a")
         + string("ab", "/a/b/")
         + string("abf", "a/b/f")
@@ -255,7 +264,7 @@ def test_a_full_disk_says_so_and_stays_whole():
         write(0, 1),
         lseek(0, PAGE, "SEEK_SET"),
         write(0, 1),  # a second block: there is none
-        call("FS_MKDIR", "d"),
+        mkdir("d"),
         data=string("p", "f") + string("text", "x") + string("d", "d"),
     )
     on = disk(4)
@@ -273,6 +282,7 @@ def test_two_processes_write_at_once():
         li    a2, FS_OPEN
         la    a3, {p}path
         li    a4, {W + C}
+        li    a5, MODE_OPEN
         sys
         mv    s2, a0
         li    s1, 30

@@ -187,7 +187,7 @@ impl OpenOptions {
             flags += sys::O_APPEND;
         }
         let path = CPath::new(path)?;
-        let fd = FS.call(sys::FS_OPEN, &[path.ptr(), flags])?;
+        let fd = FS.call(sys::FS_OPEN, &[path.ptr(), flags, sys::MODE_OPEN])?;
         Ok(File { fd: OwnedFd(fd) })
     }
 }
@@ -537,7 +537,8 @@ pub fn remove_file<P: AsRef<[u8]>>(path: P) -> io::Result<()> {
 }
 
 pub fn create_dir<P: AsRef<[u8]>>(path: P) -> io::Result<()> {
-    path_call(sys::FS_MKDIR, path.as_ref())
+    let path = CPath::new(path.as_ref())?;
+    FS.call(sys::FS_MKDIR, &[path.ptr(), sys::MODE_MKDIR]).map(|_| ())
 }
 
 /// Remove an empty directory.

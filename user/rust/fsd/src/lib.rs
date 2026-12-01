@@ -350,13 +350,24 @@ impl Server {
     }
 
     /// The caller's process's umask.
-    // Nothing reads it until open and mkdir take a mode (PR 8, task 2).
-    #[allow(dead_code)]
     fn mask(&self) -> i64 {
         match self.umask.get(self.whose as usize) {
             Some(&m) => m,
             None => UMASK_DEFAULT,
         }
+    }
+
+    /// The mode a new file or directory gets: what the caller asked for
+    /// less the umask. Checked only where a name is about to be made, so
+    /// that an old caller's junk register, or the argument of an open of
+    /// a file already there, never fails a call. The mask holds only the
+    /// 0o777 bits, so a special bit asked for survives it. `i32`, as the
+    /// other mode arithmetic here: `i64` bit operations are helper calls.
+    fn new_mode(&self, asked: i64) -> Result<i64> {
+        if !(0..=MODE_MAX).contains(&asked) {
+            return Err(E_INVAL);
+        }
+        Ok((asked as i32 & !(self.mask() as i32)) as i64)
     }
 
     /// Copy the path at `at` in the caller's memory: E_FAULT if it is not
@@ -477,7 +488,9 @@ impl Server {
     /// of the file or directory, for reading, writing or both (flags mod
     /// 3). O_CREAT makes an empty file if the name is free, O_TRUNC
     /// empties a file opened for writing, and O_APPEND writes at the end
-    /// each time. A directory opens for reading only.
+    /// each time. A file O_CREAT makes has the mode in a5 less the umask
+    /// (E_INVAL outside 0..=MODE_MAX, only when it is made). A directory
+    /// opens for reading only.
     #[inline(never)]
     fn open(&mut self) -> Result<i64> {
         let h = self.files.iter().position(|f| f.ino == NO_INO).ok_or(E_MFILE)?;
@@ -505,8 +518,9 @@ impl Server {
                     Some(ino) => ino,
                     None => {
                         self.who.check(&dir, MAY_WRITE)?;
+                        let mode = self.new_mode(self.a[2])?;
                         made = true;
-                        self.fs.create(last.dir, name, T_FILE, MODE_FILE)?.ino
+                        self.fs.create(last.dir, name, T_FILE, mode)?.ino
                     }
                 }
             }
@@ -685,7 +699,7 @@ impl Server {
         Ok(0)
     }
 
-    /// mkdir(path): a new, empty directory.
+    /// mkdir(path, mode): a new, empty directory with `mode` less the umask.
     #[inline(never)]
     fn mkdir(&mut self) -> Result<i64> {
         let mut path = Path::new();
@@ -700,7 +714,8 @@ impl Server {
             return Err(E_EXIST); // before E_ACCES, as on Unix
         }
         self.who.check(&dir, MAY_WRITE)?;
-        self.fs.create(last.dir, name, T_DIR, MODE_DIR)?;
+        let mode = self.new_mode(self.a[1])?;
+        self.fs.create(last.dir, name, T_DIR, mode)?;
         Ok(0)
     }
 

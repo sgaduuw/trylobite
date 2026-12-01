@@ -829,12 +829,15 @@
                                           # change a client would misread moves it on
                                           # (4: the B-tree, its times and owners;
                                           # 5: umask, and a mode for open and mkdir)
-        .equ  FS_OPEN,    0               # open(path, flags): the caller's lowest
+        .equ  FS_OPEN,    0               # open(path, flags, mode): the caller's lowest
                                           # free descriptor, E_NOENT, E_NOTDIR,
                                           # E_NAMETOOLONG, E_MFILE (no descriptor
                                           # free, or NFILE files open), E_INVAL,
                                           # E_ISDIR (a directory, to write);
-                                          # with O_CREAT also E_NOSPC
+                                          # with O_CREAT also E_NOSPC; a file it
+                                          # makes has mode (0 to MODE_MAX, else
+                                          # E_INVAL, checked only then) less the
+                                          # umask
         # 1 to 4 were close, read, lseek and readdir: descriptor calls now
         .equ  FS_STAT,    5               # stat(path, buffer): 0, the ST_ words at
                                           # the (word-aligned) buffer; as open fails
@@ -846,7 +849,9 @@
         # 7 was write
         .equ  FS_UNLINK,  8               # unlink(path): 0, E_ISDIR, E_BUSY (open),
                                           # E_INVAL (. or ..), as open fails
-        .equ  FS_MKDIR,   9               # mkdir(path): 0, E_EXIST, E_NOSPC, E_INVAL
+        .equ  FS_MKDIR,   9               # mkdir(path, mode): 0, E_EXIST, E_NOSPC,
+                                          # E_INVAL (a mode outside 0 to MODE_MAX);
+                                          # the directory has mode less the umask
         .equ  FS_RMDIR,  10               # rmdir(path): 0, E_NOTEMPTY, E_NOTDIR,
                                           # E_BUSY (open, or the root), E_INVAL
         .equ  FS_CHDIR,  11               # chdir(path): 0, E_NOTDIR, as open fails.
