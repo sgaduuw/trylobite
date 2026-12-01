@@ -354,7 +354,9 @@ impl Shell {
         path.push(b'.');
         path.extend_from_slice(&expand::number(self.substs as i32));
         let mark = self.saves.len();
-        let file = match fs::File::create(&path) {
+        // 600 whatever the umask: another user who could write it while
+        // the command runs could change what the shell reads back.
+        let file = match fs::File::options().write(true).create(true).truncate(true).mode(0o600).open(&path) {
             Ok(f) => f.into_fd(),
             Err(e) => {
                 fail(&path, &e);

@@ -4,7 +4,7 @@ a slash, and programs that start in their parent's."""
 
 from tests.kernel import wait_for
 from tests.test_files import disk, disk_program, open_, read, report, run, said, string
-from tests.test_files_write import call
+from tests.test_files_write import call, mkdir
 from tools import fs
 from tools.fs import Filesystem
 
@@ -92,10 +92,10 @@ def test_what_chdir_and_getcwd_refuse():
 def test_relative_paths_change_the_filesystem_and_a_current_directory_is_busy():
     program = report(
         call("FS_CHDIR", "d"),
-        call("FS_MKDIR", "sub"),
+        mkdir("sub"),
         open_("subf", "O_WRONLY + O_CREAT"),
         call("FS_UNLINK", "dotf"),  # ./old
-        call("FS_MKDIR", "e"),
+        mkdir("e"),
         call("FS_CHDIR", "e"),
         call("FS_RMDIR", "here"),  # /d/e, the current directory
         call("FS_RMDIR", "dot"),  # .

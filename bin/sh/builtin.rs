@@ -1,8 +1,9 @@
 //! The built-ins: exit; ls, cat, write, rm, mkdir, rmdir, cd and pwd,
-//! which use the filesystem through the file server; and export, unset,
-//! env and set for variables. Each prints to descriptors 1 and 2 as they
-//! are, so redirections and pipes reach it, and gives a status: 0 when
-//! it did what it was asked, 1 when not, having said why, as Unix's.
+//! which use the filesystem through the file server; umask, the mask it
+//! makes files with; and export, unset, env and set for variables. Each
+//! prints to descriptors 1 and 2 as they are, so redirections and pipes
+//! reach it, and gives a status: 0 when it did what it was asked, 1 when
+//! not, having said why, as Unix's.
 
 use trystd::fs::{self, File, OpenOptions};
 use trystd::prelude::*;
@@ -27,6 +28,7 @@ pub const BUILTINS: &[(&[u8], Builtin)] = &[
     (b"rmdir", rmdir),
     (b"cd", cd),
     (b"pwd", pwd),
+    (b"umask", umask),
     (b"export", export),
     (b"unset", unset),
     (b"env", env),
@@ -231,6 +233,43 @@ fn cd(sh: &mut Shell, args: &[Arg]) -> i32 {
     match env::set_current_dir(&dir) {
         Ok(()) => 0,
         Err(e) => fail(&dir, &e),
+    }
+}
+
+/// umask [MODE]: show the mask new files and directories are made with,
+/// as four octal digits, or set it to MODE (1 to 4 octal digits). A
+/// built-in because the mask is this process's own, which what it starts
+/// then inherits, as `cd` is.
+fn umask(_: &mut Shell, args: &[Arg]) -> i32 {
+    let Some(text) = arg(args, 1) else {
+        return match fs::get_umask() {
+            Ok(mask) => {
+                let mut out = Out::new(1);
+                for shift in [9, 6, 3, 0] {
+                    out.c(b'0' + (mask >> shift & 7) as u8);
+                }
+                out.nl();
+                0
+            }
+            Err(e) => fail(b"umask", &e),
+        };
+    };
+    // Four octal digits run to 0o7777, so from 0o1000 up they pass UMASK_MAX:
+    // no mode either.
+    let octal =
+        !text.is_empty() && text.len() <= 4 && text.iter().all(|c| (b'0'..=b'7').contains(c));
+    let mask = if octal {
+        text.iter().fold(0u32, |n, c| n * 8 + (c - b'0') as u32)
+    } else {
+        u32::MAX
+    };
+    if mask > sys::UMASK_MAX as u32 {
+        Out::err().b(b"sh: umask: not a mode: ").b(text).nl();
+        return 2;
+    }
+    match fs::umask(mask) {
+        Ok(_) => 0,
+        Err(e) => fail(b"umask", &e),
     }
 }
 

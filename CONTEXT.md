@@ -1153,7 +1153,8 @@ point to.
   Unix's root; init is refused, since everything else depends on it. A
   server killed this way is started again by init, as when it faults.
 - **Adding `FS_STATFS` did not move `FS_PROTOCOL`**: no older client
-  sends it, so none can misread it.
+  sends it, so none can misread it. (Giving `open` and `mkdir` a mode
+  did, to 5: see 2026-12-01.)
 - **`bin_disk` and CI's disk grew to 27 blocks**: fifteen programs no
   longer fit in 13 or 20.
 
@@ -3422,3 +3423,37 @@ listening sshd now makes the key when its first client connects, before
 starting that client's `sshd -i`, so two first clients cannot make two;
 the client waits for it once. Boot does no key work at all, and CI's
 shell step is back to its 50 million.
+
+### 2026-12-01 · umask kept by the file server
+
+- **In the file server, not the kernel.** The file server already keeps
+  each process's current directory, learns of a process's end, and is
+  where `spawnf` makes a child, so the umask rides on all of that. The
+  kernel would have needed a process-record field, a system call and a
+  register for a value only the file server reads. It is the same
+  per-process state as the cwd, with the same lifetime.
+- **0o022 for a process the server never saw.** A child of `spawn` (the
+  kernel's, from an image) or of a `spawnw` caller other than the server
+  has no inherited mask, and an empty slot must mean something safe:
+  0o022, Unix's usual default, so such a process does not make
+  group-writable files. A server restart resets everyone to it, as it
+  resets every current directory to the root.
+- **`KEEP_ID` is the read.** `umask(KEEP_ID)` returns the mask and
+  changes nothing, as `chown` uses it for "leave this one", so a
+  caller need not set a mask to read it (Unix's set-and-restore, which
+  races with anything else making files in the process).
+- **A setuid program asks for a private mode at creation.** It
+  inherits its caller's umask, so anything it makes private (passwd's
+  `/etc/shadow.new`, an ssh key) is created with that mode, not
+  chmodded to it afterwards: a chmod leaves a window, and a descriptor
+  taken in it is checked only at open, so it outlives the chmod.
+- **The mode is validated only when a name is made.** `open` of an
+  existing file ignores a mode a caller had no reason to set, so one
+  that leaves junk in the register still opens what exists; only a
+  create can be refused for it (`E_INVAL`).
+- **`FS_PROTOCOL` moved to 5**, where adding `FS_STATFS` did not: that
+  was a new operation no old client sends, but `open` and `mkdir` now
+  read a register (a5, a4) an old caller leaves as whatever was in it,
+  so an old client against a new server would create files with junk
+  modes, or fail with `E_INVAL`. A changed meaning of an existing call
+  moves the number.
