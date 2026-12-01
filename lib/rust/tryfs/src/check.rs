@@ -95,9 +95,11 @@ pub fn supers<S: Store>(fs: &Fs<S>) -> Vec<String> {
             Super::Good(_) | Super::Newer => {}
         }
     }
-    // The boot ROM reads block 0's record alone.
-    if !matches!(fs.supers[0], Super::Good(_)) && fs.boot.is_some() {
-        bad.push(String::from("the disk will not boot until the next commit rewrites block 0"));
+    // The boot ROM reads block 0's record alone. A sound block 0 whose
+    // tree is damaged still boots: its record and the kernel's blocks are
+    // whole. One that is damaged or missing may have lost the record.
+    if matches!(fs.supers[0], Super::Damaged | Super::Missing) && fs.boot.is_some() {
+        bad.push(String::from("the disk may not boot until the next commit rewrites block 0"));
     }
     bad
 }

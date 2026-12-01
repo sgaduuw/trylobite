@@ -256,43 +256,81 @@ fn every_cut_in_one_mount_leaves_the_state_before_or_after() {
     }
 }
 
-/// The commit's last write, its superblock, torn: the block keeps what
-/// the disk had past the words that reached it, the superblock of the
-/// commit before last. Torn before word SB_SEQ, only words the two
-/// commits share are down (the header: this script sets no boot
-/// record), so that one is still whole; torn after it and before
-/// SB_SUM, the block is damaged. Either way the state is the one
-/// before, and the next commit writes that block whole. A tear from
-/// SB_SUM + 1 on is whole when the entry words past it match the commit
-/// before last's, as they do while the root goes back to the same block
-/// (alloc_node takes the last free one) and RT_SUM is 0, so it is not
-/// pinned here.
+/// Every torn superblock, at every length that leaves a distinct disk:
+/// words past entry 0 are zero in every superblock this version writes
+/// (entries 1 on are RT_NONE), so a tear past SB_TABLE + RT_WORDS leaves
+/// the disk a tear there does. Whatever reaches the disk, it mounts, it
+/// holds exactly the state before or the state after, and check agrees.
+/// Which lengths give which depends on the words the two superblocks
+/// share (the boot record, the root's block, RT_SUM), so no length is
+/// pinned to an outcome; each outcome is asserted to occur.
 #[test]
-fn a_torn_superblock_leaves_the_state_before_and_heals() {
+fn every_torn_superblock_length_is_before_or_after() {
+    use crate::store::Store as _;
     let steps = images();
+    let last = (SB_TABLE + RT_WORDS) as usize;
+    let mut seen = (0usize, 0usize, 0usize); // before and whole, before and damaged, after
     for (i, op) in OPS.iter().enumerate() {
         let w = writes_of(&steps[i].0, op);
-        for torn in [1, SB_SEQ as usize, SB_SEQ as usize + 1, SB_SUM as usize] {
+        let before = mounted(&steps[i].0, format_args!("before {op:?}"));
+        let b = 1 - before.super_used; // the block this commit writes
+        let (old, new) = (MemStore::from_image(&steps[i].0), MemStore::from_image(&steps[i + 1].0));
+        assert!((last..SB_WORDS as usize).all(|k| old.word(b, k) == new.word(b, k)), "{op:?}");
+        for torn in 1..=last {
             let what = std::format!("{op:?} torn after {torn} words");
             let (result, disk) = cut_run(&steps[i].0, op, w - 1, torn);
             assert_eq!(result, Err(E_IO), "{what}");
             let mut fs = mounted(&disk, &what);
-            assert_eq!(state(&mut fs), steps[i].1, "{what}");
-            let b = 1 - fs.super_used; // the block that tore
-            let want: Vec<String> = if torn <= SB_SEQ as usize {
-                assert_eq!(fs.supers[b], Super::Good(fs.seq - 1), "{what}");
-                Vec::new()
+            let got = state(&mut fs);
+            if got == steps[i + 1].1 {
+                assert_eq!((fs.super_used, fs.supers[b]), (b, Super::Good(before.seq + 1)), "{what}");
+                assert!(check(&mut fs).is_empty(), "{what}");
+                seen.2 += 1;
             } else {
-                std::vec![std::format!("superblock {b}: damaged (its sum or its fields are wrong)")]
-            };
-            assert_eq!(check(&mut fs), want, "{what}");
+                assert_eq!(got, steps[i].1, "{what}: neither the state before nor after");
+                assert_eq!((fs.super_used, fs.seq), (1 - b, before.seq), "{what}");
+                match fs.supers[b] {
+                    Super::Good(s) => {
+                        assert_eq!(s, before.seq - 1, "{what}");
+                        assert!(check(&mut fs).is_empty(), "{what}");
+                        seen.0 += 1;
+                    }
+                    Super::Damaged => {
+                        let want = std::format!("superblock {b}: damaged (its sum or its fields are wrong)");
+                        assert_eq!(check(&mut fs), [want], "{what}");
+                        seen.1 += 1;
+                    }
+                    s => panic!("{what}: the torn block is {s:?}"),
+                }
+            }
+        }
+    }
+    assert!(seen.0 > 0 && seen.1 > 0 && seen.2 > 0, "{seen:?}");
+}
+
+/// Whatever a torn superblock leaves, the next commit writes the block
+/// the mount did not take whole: both superblocks sound, check clean.
+#[test]
+fn a_torn_superblock_heals_at_the_next_commit() {
+    let steps = images();
+    let mut damaged = 0;
+    for (i, op) in OPS.iter().enumerate() {
+        let w = writes_of(&steps[i].0, op);
+        for torn in [1, SB_SEQ as usize + 1, SB_SUM as usize, SB_SUM as usize + 1] {
+            let what = std::format!("{op:?} torn after {torn} words");
+            let (_, disk) = cut_run(&steps[i].0, op, w - 1, torn);
+            let mut fs = mounted(&disk, &what);
+            let b = 1 - fs.super_used; // the block the next commit writes
+            damaged += usize::from(fs.supers[b] == Super::Damaged);
             fs.create(ROOT_INO, &cps("heal"), T_DIR, MODE_DIR).unwrap();
             fs.commit().unwrap();
             let mut healed = remount(&fs);
             assert_eq!(healed.supers[b], Super::Good(fs.seq), "{what}");
+            assert_eq!(healed.supers[1 - b], Super::Good(fs.seq - 1), "{what}");
             assert!(check(&mut healed).is_empty(), "{what}");
         }
     }
+    assert!(damaged > 0, "no tear left a damaged block to heal");
 }
 
 #[test]
