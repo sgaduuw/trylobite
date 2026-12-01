@@ -1018,3 +1018,29 @@ fn a_mount_forgets_what_was_held_before() {
     fs.mount().unwrap();
     assert_eq!((fs.supers, fs.held_count()), ([Super::Good(2), Super::Good(1)], 0));
 }
+
+/// A commit that moves the boot record leaves the older superblock naming
+/// the old kernel's blocks, and when that is block 0 the boot ROM still
+/// reads them. The commit holds them in memory; a mount afresh must hold
+/// them too, or the first transaction after a reboot may write over the
+/// kernel block 0 boots.
+#[test]
+fn a_remount_holds_the_blocks_the_older_boot_record_alone_names() {
+    let mut fs = new(20);
+    fs.boot = Some(Boot { first: 5, count: 2, page: 1, entry: FW_BOOT });
+    assert!(fs.alloc_at(5) && fs.alloc_at(6));
+    fs.commit_both().unwrap(); // commits 3 and 4: block 0 is the newer
+    fs.release(5);
+    fs.release(6);
+    assert!(fs.alloc_at(8) && fs.alloc_at(9));
+    fs.boot = Some(Boot { first: 8, count: 2, page: 1, entry: FW_BOOT });
+    fs.commit().unwrap(); // commit 5, into block 1: block 0 still names 5 and 6
+    assert!(fs.is_held(5) && fs.is_held(6), "precondition: the commit holds the old kernel's blocks");
+    let again = remount(&fs);
+    assert_eq!((again.supers, again.super_used), ([Super::Good(4), Super::Good(5)], 1));
+    assert_eq!(
+        (again.in_use(5), again.in_use(6), again.held_count()),
+        (true, true, fs.held_count()),
+        "a mount afresh holds what the commit held"
+    );
+}

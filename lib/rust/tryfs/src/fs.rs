@@ -19,7 +19,8 @@
 //! older superblock names the tree they are in until the next commit
 //! writes over it, and a fallback to it needs that tree whole. Mount
 //! rebuilds the hold by walking the older superblock's tree past the
-//! blocks the newer one shares.
+//! blocks the newer one shares, and holds the blocks the older one's
+//! boot record alone names.
 
 use crate::bits::Bits;
 use crate::layout::*;
@@ -476,11 +477,14 @@ impl<S: Store> Fs<S> {
     }
 
     /// Hold the blocks the tree of each sound superblock but `mounted`
-    /// uses alone, walking it past the blocks the mounted tree shares.
-    /// One whose tree is damaged becomes TreeDamaged, and what it held
-    /// stays held: holding too much is harmless. So a superblock not
-    /// mounted that stays Good has its tree whole, and the fallback to it
-    /// is really there.
+    /// uses alone, walking it past the blocks the mounted tree shares,
+    /// and those its boot record alone names: a commit that moved the
+    /// boot record held the old kernel's blocks, and when the older
+    /// superblock is block 0 the boot ROM still loads them. One whose
+    /// tree is damaged becomes TreeDamaged, and what it held stays held:
+    /// holding too much is harmless. So a superblock not mounted that
+    /// stays Good has its tree whole, and the fallback to it is really
+    /// there.
     fn hold_older(&mut self, mounted: usize) -> Result<()> {
         for b in 0..FS_SUPERS as usize {
             let Super::Good(seq) = self.supers[b] else { continue };
@@ -496,6 +500,18 @@ impl<S: Store> Fs<S> {
                 Ok(()) => {}
                 Err(E_IO) => self.supers[b] = Super::TreeDamaged(seq),
                 Err(e) => return Err(e),
+            }
+            // Loaded again: the walk may have moved it. read_super found
+            // the record within the disk, past the superblocks. A block
+            // already in use is the mounted state's (its own kernel, or a
+            // block it reused) or the older tree's, held just now.
+            let s = self.store.load(b as i64)?;
+            if let Some(Boot { first, count, .. }) = read_boot(&self.store, s) {
+                for k in first..first + count {
+                    if !self.used.has(k) {
+                        self.mark(k, true);
+                    }
+                }
             }
         }
         Ok(())
