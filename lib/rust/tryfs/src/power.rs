@@ -197,6 +197,34 @@ pub(crate) fn cut_run(before: &[u8], op: &Op, k: usize, torn: usize) -> (Result<
     (result, fs.store.disk_image())
 }
 
+/// A disk of DISK_BLOCKS filled as far as ordinary calls go: `/keep` of
+/// one tryte, then `/big` grown a data block a commit at a time until a
+/// call said E_NOSPC, that call aborted. Its image.
+fn full_image() -> Vec<u8> {
+    let mut fs = Fs::new(MemStore::new(DISK_BLOCKS));
+    fs.now = NOW;
+    fs.format(DISK_BLOCKS as i64).unwrap();
+    apply(&mut fs, &Op::Put("/keep", 1)).unwrap();
+    fs.commit().unwrap();
+    let big = fs.create(ROOT_INO, &cps("big"), T_FILE, MODE_FILE).unwrap().ino;
+    fs.commit().unwrap();
+    let mut n = 0;
+    loop {
+        let wrote = fs.bmap_alloc(big, n).and_then(|_| {
+            let mut node = fs.iget(big)?;
+            node.size = (n + 1) * PAGE;
+            fs.iput(&node)
+        });
+        if let Err(e) = wrote {
+            assert_eq!(e, E_NOSPC, "the fill ended in {e}");
+            fs.abort();
+            return fs.store.image();
+        }
+        fs.commit().unwrap();
+        n += 1;
+    }
+}
+
 #[test]
 fn every_cut_leaves_the_state_before_or_after() {
     let steps = images();
@@ -440,4 +468,30 @@ fn a_reboot_between_two_cuts_keeps_the_fallback() {
         }
     }
     assert!(runs > 0);
+}
+
+#[test]
+fn every_cut_of_a_delete_at_the_reserve_is_before_or_after() {
+    // DISK_BLOCKS (60) keeps a reserve of 2. /keep, then /big filled
+    // a block a commit until E_NOSPC (the refused call aborted).
+    let before = full_image(); // builds that image; asserts the fill ended in E_NOSPC
+    let op = Op::Unlink("/big");
+    let mut dry = mounted(&before, "dry");
+    apply(&mut dry, &op).unwrap();
+    dry.commit().unwrap();
+    assert_eq!(dry.held_count(), 0); // precondition: the release commit ran
+    let after = state(&mut mounted(&dry.store.image(), "after"));
+    let was = state(&mut mounted(&before, "before"));
+    let w = writes_of(&before, &op);
+    assert!(w >= 3, "a node and two superblocks: {w}");
+    let mut cuts = 0;
+    for k in 0..=w {
+        let (_, disk) = cut_run(&before, &op, k, 0);
+        let mut fs = mounted(&disk, format_args!("cut after {k}"));
+        let got = state(&mut fs);
+        assert!(got == was || got == after, "cut after {k}");
+        assert!(check(&mut fs).is_empty(), "cut after {k}: {:?}", check(&mut fs));
+        cuts += 1;
+    }
+    assert_eq!(cuts, w + 1);
 }

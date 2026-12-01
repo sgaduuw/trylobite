@@ -9,7 +9,7 @@ use crate::key::{Key, NAME_LEN};
 use crate::layout::*;
 use crate::mem::MemStore;
 use crate::node;
-use crate::tests::{cps, new, ok};
+use crate::tests::{cps, new, ok, remount};
 
 #[test]
 fn the_reserve_is_a_share_of_the_disk_up_to_reserve_blocks() {
@@ -369,4 +369,24 @@ fn the_reserve_nests_and_closes_after_an_error() {
     });
     assert_eq!(r, Ok(()));
     assert!(!fs.reserve_open);
+}
+
+#[test]
+fn a_delete_at_the_reserve_gives_its_blocks_back_at_once() {
+    let (mut fs, _, n) = full();
+    let (free, held) = (fs.free_blocks(), fs.held_count());
+    fs.unlink(ROOT_INO, &cps("fill")).unwrap();
+    fs.commit().unwrap();
+    // One leaf, the root, is copied and the old one freed: no net
+    // node. So what comes free is what was held and fill's data.
+    assert_eq!(fs.held_count(), 0);
+    assert_eq!(fs.free_blocks(), free + held + n);
+    // And the next ordinary call has room.
+    let mut g = fs.create(ROOT_INO, &cps("again"), T_FILE, MODE_FILE).unwrap();
+    fs.bmap_alloc(g.ino, 0).unwrap();
+    g.size = PAGE;
+    fs.iput(&g).unwrap();
+    fs.commit().unwrap();
+    ok(&mut fs);
+    ok(&mut remount(&fs));
 }

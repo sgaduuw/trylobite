@@ -836,13 +836,38 @@ impl<S: Store> Fs<S> {
     /// since a parent records its children's sums and the superblock the
     /// root's. Then the blocks held since the commit before are free, and
     /// those this one freed are held in their place: the older superblock
-    /// now names the tree they are in. E_IO if the disk refused, after
-    /// which the filesystem must be mounted again.
+    /// now names the tree they are in. When fewer blocks are free beyond
+    /// the reserve than are held, a commit of nothing follows, which
+    /// frees the held ones at once: a delete on a full disk gives its
+    /// blocks back to the next call rather than the one after. E_IO if
+    /// the disk refused either, after which the filesystem must be
+    /// mounted again; a refused second one leaves this commit's state
+    /// on the disk, as a superblock torn past its summed words does.
     pub fn commit(&mut self) -> Result<()> {
         if !self.changed() {
             return Ok(());
         }
-        self.write_commit()
+        self.write_commit()?;
+        // The release: free < reserve + held. A full disk settles with
+        // the reserve plus the last commit's old path free and as many
+        // held, so `free <= reserve` never holds after a commit; a delete
+        // holds its old path and the file's data, more than is free, and
+        // then the hold, not the data, is what fills the disk. During a
+        // fill (held equal to what is free beyond the reserve) and on a
+        // roomy disk it does not fire, and the fallback is kept. The
+        // cost, accepted: after a release, until the next commit, the
+        // older superblock names this same tree, so a damaged newest
+        // tree has no older one to fall back to (CONTEXT.md, "A full disk
+        // stops writes, not reads", its accepted limits). Both
+        // superblocks keep their parity and the root table's sum: the
+        // second writes the other block, naming the root this one sealed.
+        if !self.held.is_empty() {
+            let need = self.reserve() + self.held_count();
+            if !self.used.clear_at_least(need, self.rotor, self.blocks) {
+                self.write_commit()?;
+            }
+        }
+        Ok(())
     }
 
     /// [`Fs::commit`], then a commit of nothing, so that both superblocks
