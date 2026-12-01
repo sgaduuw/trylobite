@@ -3439,9 +3439,9 @@ shell step is back to its 50 million.
   group-writable files. A server restart resets everyone to it, as it
   resets every current directory to the root.
 - **`KEEP_ID` is the read.** `umask(KEEP_ID)` returns the mask and
-  changes nothing, as `chown` uses it for "leave this one", so there is
-  no second operation, and no way to read a mask by setting it (Unix's
-  set-and-restore race).
+  changes nothing, as `chown` uses it for "leave this one", so a
+  caller need not set a mask to read it (Unix's set-and-restore, which
+  races with anything else making files in the process).
 - **The mode is validated only when a name is made.** `open` of an
   existing file ignores a mode a caller had no reason to set, so one
   that leaves junk in the register still opens what exists; only a

@@ -1103,16 +1103,15 @@ disk tool shares, with `user/fsd.s` its start), reads it into its block
 windows and answers `call`s to open files and to make and
 remove files and directories, and descriptor calls to read, write and
 list what was opened, keeping each open file and each process's current
-directory and umask; each call that changes something is a transaction, on the
-disk before the reply or not at all. It registers
-as `fs`, protocol `FS_PROTOCOL`, and clients find it by that name. It
+directory and umask; each call that changes something is a transaction,
+on the disk before the reply or not at all. It registers as `fs`, protocol `FS_PROTOCOL`, and clients find it by that name. It
 also starts program files: a program from the disk is the file server's
 doing, not the kernel's (`spawnw`). `tools/fs.py` makes and changes
 filesystems on the host, and stores a `.s` or `.dti` file as a program,
 in `/bin`, or in `/sbin` for one of the repository's `sbin/`. trystd's
 `fs` gives a program the modes: `OpenOptions::mode`, `DirBuilder` (with
 `mode`) and `umask`/`get_umask`; `create_dir` and a create that names no
-mode ask for 0o777 and 0o666, so the umask makes them 0o755 and 0o644.
+mode ask for 0o777 and 0o666, so the default umask makes them 0o755 and 0o644.
 
 **`/bin` and `/sbin`.** As on Unix, `/bin` holds the tools anyone uses
 and `/sbin` the system's own programs: the daemons `/etc/init` starts
@@ -1268,7 +1267,9 @@ left out unless the word starts with one.
 
 **Built-ins:** `exit [CODE]`, `ls [DIR]`, `cat [PATH]` (standard input
 without one), `write PATH TEXT`, `rm PATH`, `mkdir PATH`, `rmdir PATH`,
-`cd [DIR]` (`$HOME` without one), `pwd` and `umask [MODE]` (the mask as four octal digits without one; `sh: umask: not a mode: X`, status 2, for anything but octal 0 to 777); and for variables `export
+`cd [DIR]` (`$HOME` without one), `pwd` and `umask [MODE]` (the mask as
+four octal digits without one; `sh: umask: not a mode: X`, status 2, for
+anything but octal 0 to 777); and for variables `export
 [NAME[=VALUE]]...`, `unset NAME...`, `env` (the environment) and `set`
 (every variable); and for scripts `true`, `false`, `:`, `test EXPR`
 and `[ EXPR ]` (`-e -f -d -s FILE`, `-z -n S`, `S = T`, `S != T`, `N

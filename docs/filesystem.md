@@ -417,7 +417,9 @@ a file. `write PATH TEXT` makes the file hold the rest of the line,
 replacing what it held; `rm PATH`, `mkdir PATH` and `rmdir PATH` make
 the calls of those names. `cd [DIR]` moves the shell to the directory,
 or to `/` with none, and `pwd` prints where it is; programs it starts
-from the disk start there. They say what went wrong as Unix tools do, `sh: PATH: no such
+from the disk start there. `umask [MODE]` prints or sets the shell's
+mask, and the shell's own `mkdir` and `write` make with it (0o777 and
+0o666 less the mask); programs it starts inherit it. They say what went wrong as Unix tools do, `sh: PATH: no such
 file or directory`, and carry on.
 
 A command that is neither built in nor one of the programs in the
