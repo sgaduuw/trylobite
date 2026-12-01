@@ -3532,7 +3532,13 @@ choices, and what was turned down:
   14,000 each was not enough). The hold walk does not compare sums on
   the blocks it shares with the mounted tree, whose own walk compared
   them. A root that `delete` gave way to is sealed from the sum it
-  loaded with, compared with its parent's record when it took over.
+  loaded with, compared with its parent's record when it took over. A
+  commit now needs one more free block, since what it frees is held, so
+  on a disk within about two blocks of full the first read of a file
+  just written fails with `E_NOSPC`: its access-time commit copies the
+  leaf while the old one is held. The next pull request, on a full disk
+  (a best-effort access time and a block reserve, which Eelco decided
+  on 2026-12-01), addresses it.
 - **The file server takes five pages.** Its image crossed four pages'
   68,890 trytes at the two superblocks (69,870), and the plan said not
   to shrink unrelated code to dodge it, so `FS_PAGES`, which

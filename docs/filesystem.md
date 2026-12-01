@@ -141,22 +141,21 @@ order.
 An item is its key's length and its value's, in words (`IT_KLEN`,
 `IT_VLEN`), then its key, then its value. A leaf's items are the
 filesystem's records. An inner node's values are each a child of
-`CHILD_WORDS` (2) words, its block (`CH_BLOCK`) and its sum
-(`CH_SUM`), the child holding keys from that item's key up to the next
-item's; the first covers every key below the second. A read that
-reaches a node compares its sum with the one its parent records (for
-the root, `RT_SUM`), so a write the disk lost, or put in another block,
-is found as damage (`E_IO`) rather than read as the node it replaced. A
-new node's sum is known only once its contents are final, so the commit
+`CHILD_WORDS` (2) words, its block (`CH_BLOCK`) and its sum (`CH_SUM`),
+the child holding keys from that item's key up to the next item's; the
+first covers every key below the second. A read that reaches a node
+compares its sum with the one its parent records (for the root,
+`RT_SUM`), so a write the disk lost, or put in another block, is found
+as damage (`E_IO`) rather than read as the node it replaced. A new
+node's sum is known only once its contents are final, so the commit
 seals the new nodes children first, each parent recording its
 children's sums and the superblock the root's (Transactions). A leaf
 that would overflow splits in two by words, and the split goes up the
-way to it; a root that
-splits gets a new root above it. A node left empty is taken out of its
-parent, and a root with one child gives way to it. There are no links
-between siblings, which copy-on-write would have to keep up: the next
-leaf is found from the parent's next key. A tree has at most 8 levels,
-far more than `FS_MAX_BLOCKS` blocks need.
+way to it; a root that splits gets a new root above it. A node left
+empty is taken out of its parent, and a root with one child gives way
+to it. There are no links between siblings, which copy-on-write would
+have to keep up: the next leaf is found from the parent's next key. A
+tree has at most 8 levels, far more than `FS_MAX_BLOCKS` blocks need.
 
 Keys compare word by word, a shorter key first when one is the start of
 the other. Every key starts with an inode number and a kind, so each
