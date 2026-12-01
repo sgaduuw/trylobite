@@ -52,12 +52,13 @@ impl<S: Store> Fs<S> {
     /// Go down from the root to the leaf that holds `k`, or would.
     fn descend(&mut self, k: &[i64], path: &mut Path) -> Result<()> {
         let mut b = self.root;
+        let mut sum = self.live.sum; // the root's, as the root table records it
         path.depth = 0;
         loop {
             if path.depth == DEPTH {
                 return Err(E_IO);
             }
-            let s = self.node(b)?;
+            let s = self.child(b, sum)?;
             path.block[path.depth] = b;
             if node::level(&self.store, s) == 0 {
                 path.depth += 1;
@@ -69,7 +70,8 @@ impl<S: Store> Fs<S> {
             let (pos, _) = node::child_for(&self.store, s, k);
             path.pos[path.depth] = pos;
             path.depth += 1;
-            b = node::value(&self.store, s, pos, 0);
+            b = node::value(&self.store, s, pos, CH_BLOCK as usize);
+            sum = node::value(&self.store, s, pos, CH_SUM as usize);
         }
     }
 
@@ -87,6 +89,7 @@ impl<S: Store> Fs<S> {
                 None => k.words(),
             };
             let mut b = self.root;
+            let mut sum = self.live.sum; // the root's, as the root table records it
             let mut upper: Option<(i64, usize)> = None; // the next leaf's separator
             let mut levels = 0;
             let s = loop {
@@ -94,7 +97,7 @@ impl<S: Store> Fs<S> {
                 if levels > DEPTH {
                     return Err(E_IO);
                 }
-                let s = self.node(b)?;
+                let s = self.child(b, sum)?;
                 if node::level(&self.store, s) == 0 {
                     break s;
                 }
@@ -105,7 +108,8 @@ impl<S: Store> Fs<S> {
                 if let Some(next) = next {
                     upper = Some((b, next));
                 }
-                b = node::value(&self.store, s, pos, 0);
+                b = node::value(&self.store, s, pos, CH_BLOCK as usize);
+                sum = node::value(&self.store, s, pos, CH_SUM as usize);
             };
             let (pos, _) = node::find(&self.store, s, kw, strict);
             if pos < node::end(&self.store, s) {
@@ -164,13 +168,14 @@ impl<S: Store> Fs<S> {
             b = self.cow(path.block[level])?;
             let s = self.node(b)?;
             let pos = path.pos[level];
+            // The child is fresh: its sum is filled in at the commit.
             let at = node::value_at(&self.store, s, pos);
-            self.store.set_word(s, at, child);
+            self.store.set_word(s, at + CH_BLOCK as usize, child);
             split = match split {
                 None => None,
                 Some((sep, right)) => {
                     let next = pos + node::size(&self.store, s, pos);
-                    self.insert_at(b, next, &sep, &[right])?
+                    self.insert_at(b, next, &sep, &[right, 0])?
                 }
             };
         }
@@ -183,9 +188,9 @@ impl<S: Store> Fs<S> {
             let nb = self.alloc_node()?;
             let s = self.store.zero(nb)?;
             node::init(&mut self.store, s, up);
-            node::insert(&mut self.store, s, node::ITEMS, &first, &[b]);
+            node::insert(&mut self.store, s, node::ITEMS, &first, &[b, 0]);
             let end = node::end(&self.store, s);
-            node::insert(&mut self.store, s, end, &sep, &[right]);
+            node::insert(&mut self.store, s, end, &sep, &[right, 0]);
             self.root = nb;
         }
         Ok(())
@@ -269,7 +274,7 @@ impl<S: Store> Fs<S> {
                 empty = node::count(&self.store, s) == 0;
             } else {
                 let at = node::value_at(&self.store, s, pos);
-                self.store.set_word(s, at, child);
+                self.store.set_word(s, at + CH_BLOCK as usize, child);
             }
         }
         self.root = b;
@@ -282,8 +287,12 @@ impl<S: Store> Fs<S> {
             }
             let old = self.root;
             if n == 1 {
-                // A root with one child: the child is the root.
-                self.root = node::value(&self.store, s, node::ITEMS, 0);
+                // A root with one child: the child is the root, if it is
+                // the node its parent says.
+                let c = node::value(&self.store, s, node::ITEMS, CH_BLOCK as usize);
+                let sum = node::value(&self.store, s, node::ITEMS, CH_SUM as usize);
+                self.child(c, sum)?;
+                self.root = c;
             } else {
                 // Every leaf went: an empty leaf is the root.
                 let nb = self.alloc_node()?;

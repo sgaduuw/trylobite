@@ -2,19 +2,30 @@
 //! and transactions. The tree is in tree.rs, inodes, directories and
 //! files in ops.rs.
 //!
+//! Blocks 0 to FS_SUPERS - 1 are superblocks, written in turn: commit n
+//! writes block n & 1 ([`super_block`]), so the one before stays whole
+//! on the disk while the next is written, and a superblock is sound only
+//! in the block its commit's parity names, which makes two sound ones of
+//! one commit impossible. [`Fs::mount`] takes the newer sound one, and
+//! the other when the newer one's tree is damaged.
+//!
 //! Which blocks are in use is not on the disk: [`Fs::mount`] works it
-//! out by walking the tree, which owns every block but the superblock
+//! out by walking the tree, which owns every block but the superblocks
 //! and the boot record's. While a call runs, blocks it allocates are
 //! *fresh* (nothing on the disk points to them, so they may change in
 //! place and be written at any time) and blocks it stops using are
 //! *freed*, but stay in use until the commit, since the tree on the disk
-//! still points to them.
+//! still points to them. They stay in use one commit more, *held*: the
+//! older superblock names the tree they are in until the next commit
+//! writes over it, and a fallback to it needs that tree whole. Mount
+//! rebuilds the hold by walking the older superblock's tree past the
+//! blocks the newer one shares, and holds the blocks the older one's
+//! boot record alone names.
 
 use crate::bits::Bits;
 use crate::layout::*;
 use crate::node;
-use crate::store::Store;
-use crate::sum;
+use crate::store::{Slot, Store};
 use crate::Result;
 
 /// A time: seconds since 1970-01-01 UTC and nanoseconds.
@@ -86,25 +97,189 @@ impl Inode {
     }
 }
 
-/// The superblock's fields that change, as one call left them.
+/// An entry of the superblock's root table: a tree and where it came
+/// from. Entry 0 is the live filesystem; the table has room for more
+/// (snapshots, transactions, subvolumes), and entries never move, so
+/// `origin` names one for good.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Root {
+    /// RT_NONE or RT_LIVE.
+    pub kind: i64,
+    /// The tree's root node.
+    pub root: i64,
+    /// That node's sum.
+    pub sum: i64,
+    /// The index of the entry it was made from.
+    pub origin: i64,
+    /// The commit it was made at.
+    pub base: i64,
+    /// The inode it is attached to.
+    pub attach: i64,
+    pub made: Time,
+    /// Who made it.
+    pub owner: i64,
+    /// Its name, packed as a directory entry's is.
+    pub name: [i64; NAME_WORDS as usize],
+}
+
+impl Root {
+    pub const EMPTY: Root = Root {
+        kind: RT_NONE,
+        root: 0,
+        sum: 0,
+        origin: 0,
+        base: 0,
+        attach: 0,
+        made: Time { secs: 0, nanos: 0 },
+        owner: 0,
+        name: [0; NAME_WORDS as usize],
+    };
+
+    /// Word `k` of the entry, as the disk has it.
+    fn word(&self, k: i64) -> i64 {
+        const NANOS: i64 = RT_TIME + 1;
+        match k {
+            RT_KIND => self.kind,
+            RT_ROOT => self.root,
+            RT_SUM => self.sum,
+            RT_ORIGIN => self.origin,
+            RT_BASE => self.base,
+            RT_ATTACH => self.attach,
+            RT_TIME => self.made.secs,
+            NANOS => self.made.nanos,
+            RT_OWNER => self.owner,
+            _ => self.name[(k - RT_NAME) as usize],
+        }
+    }
+
+    /// Set word `k` of the entry.
+    fn set_word(&mut self, k: i64, w: i64) {
+        const NANOS: i64 = RT_TIME + 1;
+        match k {
+            RT_KIND => self.kind = w,
+            RT_ROOT => self.root = w,
+            RT_SUM => self.sum = w,
+            RT_ORIGIN => self.origin = w,
+            RT_BASE => self.base = w,
+            RT_ATTACH => self.attach = w,
+            RT_TIME => self.made.secs = w,
+            NANOS => self.made.nanos = w,
+            RT_OWNER => self.owner = w,
+            _ => self.name[(k - RT_NAME) as usize] = w,
+        }
+    }
+}
+
+/// The root table entry whose first word is word `at` of slot `s`.
+pub(crate) fn read_root<S: Store>(st: &S, s: Slot, at: usize) -> Root {
+    let mut r = Root::EMPTY;
+    for k in 0..RT_WORDS {
+        r.set_word(k, st.word(s, at + k as usize));
+    }
+    r
+}
+
+/// Write `r` as the root table entry whose first word is word `at` of
+/// slot `s`.
+pub(crate) fn write_root<S: Store>(st: &mut S, s: Slot, at: usize, r: &Root) {
+    for k in 0..RT_WORDS {
+        st.set_word(s, at + k as usize, r.word(k));
+    }
+}
+
+/// detrytus' boot record (its docs/platform.md, Booting from a disk):
+/// the blocks holding the kernel's image, the page the boot ROM loads
+/// the first into and where it starts. The boot ROM reads block 0's
+/// alone, but every superblock carries it, in words 3 to 7 (BOOT_MAGIC
+/// first), so that it survives whichever superblock mounts and is
+/// written forward: a damaged block 0 mounts from block 1 with the
+/// kernel's blocks still in use, and the next commit rewrites block 0.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Boot {
+    pub first: i64,
+    pub count: i64,
+    pub page: i64,
+    pub entry: i64,
+}
+
+/// The boot record in words 3 to 7 of superblock slot `s`, if word 3 is
+/// BOOT_MAGIC.
+fn read_boot<S: Store>(st: &S, s: Slot) -> Option<Boot> {
+    if st.word(s, word_of(FS_HEAD_BOOT)) != BOOT_MAGIC {
+        return None;
+    }
+    Some(Boot {
+        first: st.word(s, word_of(BOOT_FIRST)),
+        count: st.word(s, word_of(BOOT_COUNT)),
+        page: st.word(s, word_of(BOOT_PAGE)),
+        entry: st.word(s, word_of(BOOT_ENTRY)),
+    })
+}
+
+/// Whether a boot record names blocks a disk of `blocks` blocks can
+/// give it: at least one, none a superblock, none past the end.
+fn boot_fits(boot: &Option<Boot>, blocks: i64) -> bool {
+    match boot {
+        None => true,
+        Some(b) => b.first >= FS_SUPERS && b.count >= 1 && b.first + b.count <= blocks,
+    }
+}
+
+/// The superblock commit `seq` is written to: the one place its parity
+/// is worked out (a `%` on a word would be a helper call).
+const fn super_block(seq: i64) -> i64 {
+    seq & 1
+}
+
+/// What one superblock holds, as [`Fs::mount`] found it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Super {
+    /// No superblock of this version: no FS_MAGIC, or another FS_VERSION.
+    Missing,
+    /// A wrong sum, parity, block count, root, boot record or entry 0.
+    Damaged,
+    /// A root table entry of a kind this version does not read.
+    Newer,
+    /// Sound, of that commit.
+    Good(i64),
+    /// Sound, of that commit, its tree damaged.
+    TreeDamaged(i64),
+}
+
+/// The superblock's fields that change, as one call left them. The
+/// root is the live entry's.
 #[derive(Clone, Copy)]
 struct Head {
-    root: i64,
     next_ino: i64,
     inodes: i64,
+    boot: Option<Boot>,
 }
 
 pub struct Fs<S: Store> {
     pub store: S,
+    /// What [`Fs::mount`] found in each superblock, and Good for one a
+    /// commit has written since. Good for one not mounted means its tree
+    /// walked whole: the fallback to it is there.
+    pub supers: [Super; FS_SUPERS as usize],
+    /// The superblock holding the state this Fs has: the one
+    /// [`Fs::mount`] took, then the one each commit writes, which a mount
+    /// afresh would take.
+    pub super_used: usize,
     /// Whether the disk holds a filesystem this crate can read, as far as
     /// [`Fs::mount`] found.
     pub mounted: bool,
     /// Blocks in the filesystem.
     pub blocks: i64,
+    /// The live tree's root node as this call has it.
     pub root: i64,
+    /// The root table's live entry as the last commit wrote it, its root
+    /// included: what an abort goes back to.
+    pub live: Root,
     pub seq: i64,
     pub next_ino: i64,
     pub inodes: i64,
+    /// The boot record this call has: what the next commit writes.
+    pub boot: Option<Boot>,
     /// The time this call happens at: what it stamps on what it changes.
     pub now: Time,
     /// Who this call is for, the owner and group of what it makes: the
@@ -114,6 +289,10 @@ pub struct Fs<S: Store> {
     pub(crate) used: Bits,
     pub(crate) fresh: Bits,
     pub(crate) freed: Bits,
+    /// Blocks the older superblock's tree uses and the newer one does not,
+    /// in `used` too, so that nothing is put there before the next commit
+    /// makes that tree no superblock's.
+    pub(crate) held: Bits,
     /// Where the next allocation looks first.
     rotor: i64,
     /// The inodes iget last read or iput last wrote, and the extents
@@ -129,39 +308,34 @@ pub struct Fs<S: Store> {
 
 pub(crate) const CACHED: usize = 4;
 
-/// The superblock's words that the sum covers, read from slot `s`.
-fn head_sum<S: Store>(st: &S, s: usize) -> i64 {
-    let mut sum = 0;
-    for i in 0..SB_WORDS as usize {
-        let w = if i == SB_SUM as usize { 0 } else { st.word(s, i) };
-        sum = sum::step(sum, w);
-    }
-    sum
-}
-
 /// A superblock word's index from its offset from the block's centre.
-const fn word_of(offset: i64) -> usize {
+pub(crate) const fn word_of(offset: i64) -> usize {
     ((offset - BLOCK_W0) / 3) as usize
 }
 
 impl<S: Store> Fs<S> {
     pub const fn new(store: S) -> Self {
-        let none = Head { root: 0, next_ino: 0, inodes: 0 };
+        let none = Head { next_ino: 0, inodes: 0, boot: None };
         Fs {
             store,
+            supers: [Super::Missing; FS_SUPERS as usize],
+            super_used: 0,
             mounted: false,
             blocks: 0,
             root: 0,
+            live: Root::EMPTY,
             seq: 0,
             next_ino: 0,
             inodes: 0,
+            boot: None,
             now: Time { secs: 0, nanos: 0 },
             owner: (0, 0),
             committed: none,
             used: Bits::new(),
             fresh: Bits::new(),
             freed: Bits::new(),
-            rotor: 1,
+            held: Bits::new(),
+            rotor: FS_SUPERS,
             icache: [None; CACHED],
             ecache: [None; CACHED],
             inext: 0,
@@ -174,128 +348,291 @@ impl<S: Store> Fs<S> {
     /// file server's heap) rather than in its image, where its bit sets
     /// would take thousands of trytes of zeros.
     pub fn reset(&mut self) {
+        self.supers = [Super::Missing; FS_SUPERS as usize];
+        self.super_used = 0;
         self.mounted = false;
         self.blocks = 0;
         self.root = 0;
+        self.live = Root::EMPTY;
         self.seq = 0;
         self.next_ino = 0;
         self.inodes = 0;
+        self.boot = None;
         self.now = Time { secs: 0, nanos: 0 };
         self.owner = (0, 0);
-        self.committed = Head { root: 0, next_ino: 0, inodes: 0 };
+        self.committed = Head { next_ino: 0, inodes: 0, boot: None };
         self.used.empty();
         self.fresh.empty();
         self.freed.empty();
-        self.rotor = 1;
+        self.held.empty();
+        self.rotor = FS_SUPERS;
         self.forget_cached();
         self.inext = 0;
         self.enext = 0;
     }
 
     /// Make a new, empty filesystem of `blocks` blocks on the store's
-    /// disk: a superblock, a root directory and a leaf holding it. The
-    /// boot record is left as it was.
+    /// disk: two superblocks, a root directory and a leaf holding it.
+    /// The boot record block 0 had is kept, and written into both.
     pub fn format(&mut self, blocks: i64) -> Result<()> {
-        if !(2..=FS_MAX_BLOCKS).contains(&blocks) {
+        if !(FS_SUPERS + 1..=FS_MAX_BLOCKS).contains(&blocks) {
             return Err(E_INVAL);
         }
         self.used.empty();
         self.fresh.empty();
         self.freed.empty();
+        self.held.empty();
         self.blocks = blocks;
         self.seq = 0;
-        self.used.set(0);
+        self.mark_supers();
+        // Block 0's record, as the boot ROM reads it. Whatever else the
+        // superblocks held goes: each commit writes its superblock whole.
         let s = self.store.load(0)?;
-        // A new superblock: whatever was there before but the boot
-        // record goes.
-        for i in 0..BLOCK_WORDS as usize {
-            let boot = (word_of(FS_HEAD_BOOT)..=word_of(BOOT_ENTRY) + 1).contains(&i);
-            if !boot && self.store.word(s, i) != 0 {
-                self.store.set_word(s, i, 0);
-            }
+        self.boot = read_boot(&self.store, s);
+        if !boot_fits(&self.boot, blocks) {
+            return Err(E_IO);
         }
-        self.mark_boot()?;
+        self.mark_boot();
         let leaf = self.alloc_node()?;
         let s = self.store.zero(leaf)?;
         node::init(&mut self.store, s, 0);
         self.root = leaf;
+        // No tree is committed yet: the commit below fills in the root.
+        self.live = Root {
+            kind: RT_LIVE,
+            attach: ROOT_INO,
+            made: self.now,
+            owner: self.owner.0,
+            ..Root::EMPTY
+        };
         self.next_ino = ROOT_INO;
         self.inodes = 0;
-        self.committed = Head { root: 0, next_ino: ROOT_INO, inodes: 0 };
+        self.committed = Head { next_ino: ROOT_INO, inodes: 0, boot: self.boot };
         self.mounted = true;
         let ino = self.new_inode(T_DIR, MODE_DIR, ROOT_INO)?;
         debug_assert_eq!(ino.ino, ROOT_INO);
-        self.commit()
+        // Commits 1 and 2: block 1, then block 0, both naming this tree.
+        self.commit_both()
     }
 
-    /// Read the superblock and walk the tree, to learn which blocks are
-    /// in use: E_NOFS if the disk holds no filesystem of this version,
-    /// E_IO if what it holds is damaged.
+    /// Read the superblocks and walk the tree of the newest sound one,
+    /// to learn which blocks are in use; if that tree is damaged, the
+    /// other's. Then the other sound one's tree, to hold the blocks it
+    /// alone uses ([`Fs::hold_older`]). E_NOFS if neither superblock is
+    /// of this version, or if either holds a root table entry of a kind
+    /// this version does not know: a newer version wrote it, and half
+    /// reading its disk, or falling back to the older superblock, could
+    /// write over what it meant. E_IO if no superblock is sound or every
+    /// sound one's tree is damaged; the fields are then the newest sound
+    /// one's, `root` and `live` together, for a checker to walk and
+    /// compare. Mounting writes nothing. [`Fs::supers`] says
+    /// what each held.
     pub fn mount(&mut self) -> Result<()> {
         self.mounted = false;
         self.forget_cached();
-        self.used.empty();
-        self.fresh.empty();
-        self.freed.empty();
-        let s = self.store.load(0).map_err(|e| if e == E_NOMEM { e } else { E_NOFS })?;
-        let st = &self.store;
-        if st.word(s, word_of(FS_HEAD_MAGIC)) != FS_MAGIC
-            || st.word(s, word_of(FS_HEAD_VERSION)) != FS_VERSION
-        {
+        // matches!, not ==: the derived comparison is a function the
+        // file server would carry for these two tests alone.
+        let (mut missing, mut newer) = (true, false);
+        for b in 0..FS_SUPERS as usize {
+            let found = self.read_super(b as i64)?;
+            self.supers[b] = found;
+            missing &= matches!(found, Super::Missing);
+            newer |= matches!(found, Super::Newer);
+        }
+        if newer {
             return Err(E_NOFS);
         }
-        if st.word(s, SB_SUM as usize) != head_sum(st, s) {
-            return Err(E_IO);
+        let mut newest = None;
+        loop {
+            // The sound superblock of the highest commit not yet tried: a
+            // damaged tree makes it TreeDamaged, so it is tried once.
+            let mut best = None;
+            for (b, &found) in self.supers.iter().enumerate() {
+                if let Super::Good(seq) = found {
+                    if best.is_none_or(|(_, most)| seq > most) {
+                        best = Some((b, seq));
+                    }
+                }
+            }
+            let Some((b, seq)) = best else { break };
+            self.used.empty();
+            self.fresh.empty();
+            self.freed.empty();
+            self.held.empty();
+            self.take_super(b as i64)?;
+            newest = newest.or(Some(b));
+            self.mark_supers();
+            self.mark_boot();
+            match self.walk(self.root, -1, self.live.sum, false) {
+                Ok(()) => {
+                    self.super_used = b;
+                    self.committed = Head { next_ino: self.next_ino, inodes: self.inodes, boot: self.boot };
+                    self.hold_older(b)?;
+                    self.mounted = true;
+                    return Ok(());
+                }
+                Err(E_IO) => self.supers[b] = Super::TreeDamaged(seq),
+                Err(e) => return Err(e),
+            }
         }
+        // The newest sound superblock's fields whole, not the last one
+        // tried: a checker compares its root with its root table entry.
+        match newest {
+            Some(b) => self.take_super(b as i64)?,
+            None => (self.root, self.live.root) = (0, 0),
+        }
+        Err(if missing { E_NOFS } else { E_IO })
+    }
+
+    /// Hold the blocks the tree of each sound superblock but `mounted`
+    /// uses alone, walking it past the blocks the mounted tree shares,
+    /// and those its boot record alone names: a commit that moved the
+    /// boot record held the old kernel's blocks, and when the older
+    /// superblock is block 0 the boot ROM still loads them. One whose
+    /// tree is damaged becomes TreeDamaged, and what it held stays held:
+    /// holding too much is harmless. So a superblock not mounted that
+    /// stays Good has its tree whole, and the fallback to it is really
+    /// there.
+    fn hold_older(&mut self, mounted: usize) -> Result<()> {
+        for b in 0..FS_SUPERS as usize {
+            let Super::Good(seq) = self.supers[b] else { continue };
+            if b == mounted {
+                continue;
+            }
+            // Its root and sum alone: read_super found them sound, and a
+            // whole Root is costly to copy in the file server.
+            let s = self.store.load(b as i64)?;
+            let root = self.store.word(s, (SB_TABLE + RT_ROOT) as usize);
+            let sum = self.store.word(s, (SB_TABLE + RT_SUM) as usize);
+            match self.walk(root, -1, sum, true) {
+                Ok(()) => {}
+                Err(E_IO) => self.supers[b] = Super::TreeDamaged(seq),
+                Err(e) => return Err(e),
+            }
+            // Loaded again: the walk may have moved it. read_super found
+            // the record within the disk, past the superblocks. A block
+            // already in use is the mounted state's (its own kernel, or a
+            // block it reused) or the older tree's, held just now.
+            let s = self.store.load(b as i64)?;
+            if let Some(Boot { first, count, .. }) = read_boot(&self.store, s) {
+                for k in first..first + count {
+                    if !self.used.has(k) {
+                        self.mark(k, true);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// What superblock `b` holds, as [`Super`] says, reading only it. A
+    /// block the disk cannot give is Missing, as a disk too small for it.
+    fn read_super(&mut self, b: i64) -> Result<Super> {
+        let s = match self.store.load(b) {
+            Ok(s) => s,
+            Err(E_NOMEM) => return Err(E_NOMEM),
+            Err(_) => return Ok(Super::Missing),
+        };
+        let st = &self.store;
+        if st.word(s, word_of(FS_HEAD_MAGIC)) != FS_MAGIC || st.word(s, word_of(FS_HEAD_VERSION)) != FS_VERSION {
+            return Ok(Super::Missing);
+        }
+        if st.word(s, SB_SUM as usize) != st.sum_words(s, SB_WORDS as usize, SB_SUM as usize) {
+            return Ok(Super::Damaged);
+        }
+        // Only the live entry is in use in this version.
+        for i in 1..ROOT_MAX {
+            if st.word(s, (SB_TABLE + i * RT_WORDS + RT_KIND) as usize) != RT_NONE {
+                return Ok(Super::Newer);
+            }
+        }
+        let seq = st.word(s, SB_SEQ as usize);
+        let blocks = st.word(s, word_of(FS_HEAD_BLOCKS));
+        let root = st.word(s, SB_ROOT as usize);
+        if super_block(seq) != b
+            || !(FS_SUPERS + 1..=FS_MAX_BLOCKS).contains(&blocks)
+            || st.word(s, (SB_TABLE + RT_KIND) as usize) != RT_LIVE
+            || !(FS_SUPERS..blocks).contains(&root)
+            || !boot_fits(&read_boot(st, s), blocks)
+        {
+            return Ok(Super::Damaged);
+        }
+        Ok(Super::Good(seq))
+    }
+
+    /// Take the fields of superblock `b`, which [`Fs::read_super`] found
+    /// sound.
+    fn take_super(&mut self, b: i64) -> Result<()> {
+        let s = self.store.load(b)?;
+        let st = &self.store;
+        self.live = read_root(st, s, SB_TABLE as usize);
         self.blocks = st.word(s, word_of(FS_HEAD_BLOCKS));
-        self.root = st.word(s, SB_ROOT as usize);
+        self.root = self.live.root;
         self.seq = st.word(s, SB_SEQ as usize);
         self.next_ino = st.word(s, SB_NEXT_INO as usize);
         self.inodes = st.word(s, SB_INODES as usize);
-        if !(2..=FS_MAX_BLOCKS).contains(&self.blocks) || !self.in_range(self.root) {
-            return Err(E_IO);
-        }
-        self.used.set(0);
-        self.mark_boot()?;
-        self.walk(self.root, -1)?;
-        self.committed = Head { root: self.root, next_ino: self.next_ino, inodes: self.inodes };
-        self.mounted = true;
+        self.boot = read_boot(st, s);
         Ok(())
     }
 
-    /// Mark the boot record's blocks in use.
-    fn mark_boot(&mut self) -> Result<()> {
-        let s = self.store.load(0)?;
-        let st = &self.store;
-        if st.word(s, word_of(FS_HEAD_BOOT)) != BOOT_MAGIC {
-            return Ok(());
+    /// The highest commit of a sound superblock on the disk now, read
+    /// afresh (E_IO if neither is sound): for a checker that reads while
+    /// the file server writes, to tell whether a commit came between.
+    pub fn newest_seq(&mut self) -> Result<i64> {
+        let mut newest = None;
+        for b in 0..FS_SUPERS {
+            self.store.forget(b);
+            if let Super::Good(seq) = self.read_super(b)? {
+                newest = newest.max(Some(seq));
+            }
         }
-        let first = st.word(s, word_of(BOOT_FIRST));
-        let n = st.word(s, word_of(BOOT_COUNT));
-        if first < 1 || n < 1 || first + n > self.blocks {
-            return Err(E_IO);
-        }
-        for b in first..first + n {
+        newest.ok_or(E_IO)
+    }
+
+    /// Mark the superblocks in use, so that nothing else is put there.
+    fn mark_supers(&mut self) {
+        for b in 0..FS_SUPERS {
             self.used.set(b);
         }
-        Ok(())
     }
 
+    /// Mark the boot record's blocks in use; [`boot_fits`] has said they
+    /// are blocks of this disk.
+    fn mark_boot(&mut self) {
+        if let Some(Boot { first, count, .. }) = self.boot {
+            for b in first..first + count {
+                self.used.set(b);
+            }
+        }
+    }
+
+    /// Whether `b` is a block the tree or a file may have.
     fn in_range(&self, b: i64) -> bool {
-        0 < b && b < self.blocks
+        FS_SUPERS <= b && b < self.blocks
     }
 
     /// Mark node `b` and everything under it in use: E_IO for a node that
     /// is damaged, at the wrong level (`level`, or any at the root: -1),
-    /// or a block used twice.
-    fn walk(&mut self, b: i64, level: i64) -> Result<()> {
-        if !self.in_range(b) || self.used.has(b) {
+    /// not of the sum `sum` its parent (or the root table) records, or a
+    /// block used twice. With `hold`, for the older superblock's tree
+    /// after the mounted one's: a block already in use but not held ends
+    /// its branch, since the mounted tree has it and, copied on write, it
+    /// is the same node with the same nodes under it; every other block
+    /// is held as well, and one held twice is used twice.
+    fn walk(&mut self, b: i64, level: i64, sum: i64, hold: bool) -> Result<()> {
+        if !self.in_range(b) {
             return Err(E_IO);
         }
-        self.used.set(b);
+        if self.used.has(b) {
+            return if hold && !self.held.has(b) { Ok(()) } else { Err(E_IO) };
+        }
+        self.mark(b, hold);
         let s = self.node(b)?;
         let here = node::level(&self.store, s);
-        if (level >= 0 && here != level) || !(0..crate::tree::DEPTH as i64).contains(&here) {
+        if (level >= 0 && here != level)
+            || !(0..crate::tree::DEPTH as i64).contains(&here)
+            || self.store.word(s, N_SUM as usize) != sum
+        {
             return Err(E_IO); // and so the walk goes at most DEPTH deep
         }
         let n = node::count(&self.store, s);
@@ -304,8 +641,9 @@ impl<S: Store> Fs<S> {
             let s = self.node(b)?; // the walk below may have moved it
             let next = pos + node::size(&self.store, s, pos);
             if here > 0 {
-                let child = node::value(&self.store, s, pos, 0);
-                self.walk(child, here - 1)?;
+                let child = node::value(&self.store, s, pos, CH_BLOCK as usize);
+                let sum = node::value(&self.store, s, pos, CH_SUM as usize);
+                self.walk(child, here - 1, sum, hold)?;
             } else if node::klen(&self.store, s, pos) == 3
                 && self.store.word(s, pos + IT_KEY as usize + 1) == K_EXTENT
             {
@@ -316,14 +654,25 @@ impl<S: Store> Fs<S> {
                 }
                 for d in start..start + len {
                     if self.used.has(d) {
+                        if hold && !self.held.has(d) {
+                            continue; // a block of the file the mounted tree has too
+                        }
                         return Err(E_IO);
                     }
-                    self.used.set(d);
+                    self.mark(d, hold);
                 }
             }
             pos = next;
         }
         Ok(())
+    }
+
+    /// Mark block `b` in use, and held with `hold`.
+    fn mark(&mut self, b: i64, hold: bool) {
+        self.used.set(b);
+        if hold {
+            self.held.set(b);
+        }
     }
 
     /// Node `b`'s slot, its sum checked if it was just read.
@@ -337,13 +686,31 @@ impl<S: Store> Fs<S> {
         Ok(s)
     }
 
+    /// Node `b`'s slot, as [`Fs::node`], reached from a parent, or for
+    /// the live root from the root table, that records its sum as `sum`:
+    /// E_IO if it is not the node written there (a lost or misplaced write
+    /// of a sound node). Not compared: a fresh node, whose sum is filled
+    /// in at the commit, and a root that is not the live one (the child
+    /// [`Fs::delete`] gave way to, compared when it took over). The fresh
+    /// set is asked only when the sums differ: a read asks for every level.
+    pub fn child(&mut self, b: i64, sum: i64) -> Result<Slot> {
+        let s = self.node(b)?;
+        if self.store.word(s, N_SUM as usize) != sum
+            && !self.fresh.has(b)
+            && !(b == self.root && b != self.live.root)
+        {
+            return Err(E_IO);
+        }
+        Ok(s)
+    }
+
     /// A free block, fresh: one after `near` if there is one, else the
     /// first free one. E_NOSPC if there are none.
     pub fn alloc(&mut self, near: i64) -> Result<i64> {
         let from = if self.in_range(near) { near } else { self.rotor };
         let b = match self.used.first_clear(from, self.blocks) {
             Some(b) => b,
-            None => self.used.first_clear(1, from).ok_or(E_NOSPC)?,
+            None => self.used.first_clear(FS_SUPERS, from).ok_or(E_NOSPC)?,
         };
         self.used.set(b);
         self.fresh.set(b);
@@ -357,7 +724,7 @@ impl<S: Store> Fs<S> {
     /// blocks among a file's, and the free space between stays in one
     /// run. E_NOSPC if there are none.
     pub fn alloc_node(&mut self) -> Result<i64> {
-        let b = self.used.last_clear(1, self.blocks).ok_or(E_NOSPC)?;
+        let b = self.used.last_clear(FS_SUPERS, self.blocks).ok_or(E_NOSPC)?;
         self.used.set(b);
         self.fresh.set(b);
         Ok(b)
@@ -407,43 +774,154 @@ impl<S: Store> Fs<S> {
     pub fn changed(&self) -> bool {
         !self.fresh.is_empty()
             || !self.freed.is_empty()
-            || self.root != self.committed.root
+            || self.root != self.live.root
             || self.next_ino != self.committed.next_ino
             || self.inodes != self.committed.inodes
+            || self.boot != self.committed.boot
     }
 
     /// Put what this call did on the disk: every changed block, then the
-    /// superblock naming the new root. Then the blocks the old tree used
-    /// are free. E_IO if the disk refused, after which the filesystem
-    /// must be mounted again.
+    /// superblock naming the new root, in the block the last commit did
+    /// not write. Each new node is sealed first, children before parents,
+    /// since a parent records its children's sums and the superblock the
+    /// root's. Then the blocks held since the commit before are free, and
+    /// those this one freed are held in their place: the older superblock
+    /// now names the tree they are in. E_IO if the disk refused, after
+    /// which the filesystem must be mounted again.
     pub fn commit(&mut self) -> Result<()> {
         if !self.changed() {
             return Ok(());
         }
+        self.write_commit()
+    }
+
+    /// [`Fs::commit`], then a commit of nothing, so that both superblocks
+    /// hold this state: for a disk made or changed on the host, which
+    /// then names one tree from either, and has the boot record in block
+    /// 0 whichever block the first commit wrote.
+    pub fn commit_both(&mut self) -> Result<()> {
+        self.commit()?;
+        self.write_commit()
+    }
+
+    /// The commit itself, whether anything changed or not.
+    fn write_commit(&mut self) -> Result<()> {
         let seq = self.seq + 1;
         self.store.set_seq(seq);
-        let s = self.store.load(0)?;
-        let st = &mut self.store;
-        st.set_word(s, word_of(FS_HEAD_MAGIC), FS_MAGIC);
-        st.set_word(s, word_of(FS_HEAD_VERSION), FS_VERSION);
-        st.set_word(s, word_of(FS_HEAD_BLOCKS), self.blocks);
-        st.set_word(s, SB_ROOT as usize, self.root);
-        st.set_word(s, SB_SEQ as usize, seq);
-        st.set_word(s, SB_NEXT_INO as usize, self.next_ino);
-        st.set_word(s, SB_INODES as usize, self.inodes);
-        let sum = head_sum(st, s);
-        st.set_word(s, SB_SUM as usize, sum);
-        if let Err(e) = self.store.flush() {
+        // The live entry changes in place (a Root is costly to copy in the
+        // file server), and goes back if the disk refuses.
+        let was = (self.live.root, self.live.sum);
+        let written = match self.seal_tree(seq) {
+            Ok(sum) => {
+                (self.live.root, self.live.sum) = (self.root, sum);
+                self.write_super(seq)
+            }
+            Err(e) => Err(e),
+        };
+        if let Err(e) = written {
             self.mounted = false;
             self.store.discard();
+            (self.live.root, self.live.sum) = was;
             return Err(e);
         }
         self.seq = seq;
-        self.used.remove_all(&self.freed);
+        self.super_used = super_block(seq) as usize;
+        self.supers[self.super_used] = Super::Good(seq);
+        self.used.remove_all(&self.held);
+        self.held.empty();
+        self.held.add_all(&self.freed);
         self.freed.empty();
         self.fresh.empty();
-        self.committed = Head { root: self.root, next_ino: self.next_ino, inodes: self.inodes };
+        self.committed = Head { next_ino: self.next_ino, inodes: self.inodes, boot: self.boot };
         Ok(())
+    }
+
+    /// Seal every fresh node of the tree for commit `seq`, children
+    /// first, writing each one's sum into its parent: the root's sum. An
+    /// unchanged live root keeps the sum the root table records, not one
+    /// read from its block, so that a lost write of it is not recorded as
+    /// sound; the other root that is not fresh, the child [`Fs::delete`]
+    /// gave way to, has the sum its parent recorded, compared then. Fresh
+    /// nodes hang only from fresh parents (a change copies the path up to
+    /// the root), so the walk goes down into fresh children alone. Not
+    /// recursive, so that the file server's stack stays bounded: a stack
+    /// of each node's block and the position of the child it is at, and
+    /// every slot found again after a load, which may have moved it.
+    fn seal_tree(&mut self, seq: i64) -> Result<i64> {
+        use crate::tree::DEPTH;
+        if self.root == self.live.root {
+            return Ok(self.live.sum); // not fresh: the live root is in use
+        }
+        let mut block = [0; DEPTH];
+        let mut pos = [0; DEPTH];
+        block[0] = self.root;
+        pos[0] = node::ITEMS;
+        let mut top = 0; // the stack's last entry
+        let mut sealed = None; // the sum of the child just sealed, for its parent
+        loop {
+            // The one load: an item taken or a sum put back is a turn.
+            let (b, p) = (block[top], pos[top]);
+            let s = self.node(b)?;
+            if let Some(sum) = sealed.take() {
+                let at = node::value_at(&self.store, s, p) + CH_SUM as usize;
+                self.store.set_word(s, at, sum);
+                pos[top] = p + node::size(&self.store, s, p);
+                continue;
+            }
+            let fresh = self.fresh.has(b); // only the root may not be
+            if fresh && node::level(&self.store, s) > 0 && p < node::end(&self.store, s) {
+                let c = node::value(&self.store, s, p, CH_BLOCK as usize);
+                if self.fresh.has(c) {
+                    if top + 1 == DEPTH {
+                        return Err(E_IO);
+                    }
+                    top += 1;
+                    block[top] = c;
+                    pos[top] = node::ITEMS;
+                } else {
+                    pos[top] = p + node::size(&self.store, s, p);
+                }
+                continue;
+            }
+            if fresh {
+                node::seal(&mut self.store, s, seq);
+            }
+            let sum = self.store.word(s, N_SUM as usize);
+            if top == 0 {
+                return Ok(sum);
+            }
+            top -= 1;
+            sealed = Some(sum);
+        }
+    }
+
+    /// Flush every changed block, then write superblock `seq` and flush
+    /// it: the superblock goes on the disk only once the tree it names
+    /// is all there. It is made from zeros, not read, so nothing of a
+    /// damaged one is left behind, and the other superblock, the last
+    /// commit's, is not touched.
+    fn write_super(&mut self, seq: i64) -> Result<()> {
+        self.store.flush()?;
+        let st = &mut self.store;
+        let s = st.zero(super_block(seq))?;
+        st.set_word(s, word_of(FS_HEAD_MAGIC), FS_MAGIC);
+        st.set_word(s, word_of(FS_HEAD_VERSION), FS_VERSION);
+        st.set_word(s, word_of(FS_HEAD_BLOCKS), self.blocks);
+        // The boot record's words; word 8 after them stays 0.
+        if let Some(b) = &self.boot {
+            st.set_word(s, word_of(FS_HEAD_BOOT), BOOT_MAGIC);
+            st.set_word(s, word_of(BOOT_FIRST), b.first);
+            st.set_word(s, word_of(BOOT_COUNT), b.count);
+            st.set_word(s, word_of(BOOT_PAGE), b.page);
+            st.set_word(s, word_of(BOOT_ENTRY), b.entry);
+        }
+        write_root(st, s, SB_TABLE as usize, &self.live);
+        st.set_word(s, SB_SEQ as usize, seq);
+        st.set_word(s, SB_NEXT_INO as usize, self.next_ino);
+        st.set_word(s, SB_INODES as usize, self.inodes);
+        let sum = st.sum_words(s, SB_WORDS as usize, SB_SUM as usize);
+        st.set_word(s, SB_SUM as usize, sum);
+        self.store.flush()
     }
 
     /// Forget what this call did: the disk still holds the tree as the
@@ -454,9 +932,10 @@ impl<S: Store> Fs<S> {
         self.used.remove_all(&self.fresh);
         self.fresh.empty();
         self.freed.empty();
-        self.root = self.committed.root;
+        self.root = self.live.root;
         self.next_ino = self.committed.next_ino;
         self.inodes = self.committed.inodes;
+        self.boot = self.committed.boot;
     }
 
     /// Forget what the caches hold of the record of key `k`, which is
@@ -504,7 +983,8 @@ impl<S: Store> Fs<S> {
         self.ecache[self.enext] = Some(e);
     }
 
-    /// How many blocks are free, counting those this call freed as used.
+    /// How many blocks are free, counting those this call freed and those
+    /// held as used: none of them can be had now.
     pub fn free_blocks(&self) -> i64 {
         self.blocks - self.used.count(self.blocks)
     }
@@ -512,5 +992,16 @@ impl<S: Store> Fs<S> {
     /// Whether block `b` is in use.
     pub fn in_use(&self, b: i64) -> bool {
         self.used.has(b)
+    }
+
+    /// Whether block `b` is held: freed by the last commit, or used by
+    /// the older superblock's tree alone, and so in use until the next.
+    pub fn is_held(&self, b: i64) -> bool {
+        self.held.has(b)
+    }
+
+    /// How many blocks are held.
+    pub fn held_count(&self) -> i64 {
+        self.held.count(self.blocks)
     }
 }

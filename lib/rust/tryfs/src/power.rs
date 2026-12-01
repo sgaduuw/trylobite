@@ -1,0 +1,443 @@
+//! Power cuts: each op of a short script committed on a disk that loses
+//! power after its k-th block write, for every k, and the image that
+//! leaves mounted again. It must hold the state before the op or the
+//! state after it, and nothing else.
+
+use std::collections::BTreeMap;
+use std::string::String;
+use std::vec::Vec;
+
+use crate::check::check;
+use crate::fs::{Fs, Super, Time};
+use crate::layout::*;
+use crate::mem::MemStore;
+use crate::tests::{cps, flip, names, remount};
+use crate::Result;
+
+/// A change, committed on its own as the file server commits each call.
+#[derive(Debug)]
+pub(crate) enum Op {
+    /// Make or replace a file of that many trytes of [`pattern`].
+    Put(&'static str, usize),
+    Mkdir(&'static str),
+    Rename(&'static str, &'static str),
+    Unlink(&'static str),
+    Rmdir(&'static str),
+    /// Make that many empty files `/m000`... in one commit: enough to
+    /// split leaves and grow an inner node.
+    Many(usize),
+}
+
+pub(crate) const OPS: &[Op] = &[
+    Op::Put("/a", 1),
+    Op::Mkdir("/d"),
+    Op::Put("/d/b", 2 * PAGE as usize + 5),
+    Op::Put("/a", 3 * PAGE as usize),
+    Op::Rename("/d/b", "/c"),
+    Op::Many(300),
+    Op::Rename("/a", "/c"),
+    Op::Unlink("/c"),
+    Op::Rmdir("/d"),
+];
+
+/// Every path's contents: a file's trytes, or None for a directory.
+pub(crate) type State = BTreeMap<String, Option<Vec<i64>>>;
+
+const DISK_BLOCKS: usize = 60;
+const NOW: Time = Time { secs: 1_800_000_000, nanos: 5 };
+
+/// `n` trytes that differ from path to path and from length to length,
+/// each in the balanced range (a tryte has PAGE values, 3^9). The length
+/// is in the seed so that a put replacing a file differs from the old
+/// contents from its first tryte: a block of the old file overwritten in
+/// place before the superblock must show in the state before.
+fn pattern(path: &str, n: usize) -> Vec<i64> {
+    let seed = path.chars().fold(7 + n as i64, |h, c| (h * 31 + c as i64) % PAGE);
+    (0..n as i64).map(|i| (seed + i * 7919) % PAGE - PAGE / 2).collect()
+}
+
+/// The directory a path's last name is in, and that name.
+fn parent(fs: &mut Fs<MemStore>, path: &str) -> Result<(i64, Vec<i32>)> {
+    let p = cps(path);
+    let last = fs.walk_path(ROOT_INO, &p)?;
+    Ok((last.dir, p[last.start..last.end].to_vec()))
+}
+
+/// Do `op`, uncommitted. A put is the host tool's: create or truncate,
+/// then a block at a time, then the size and times.
+pub(crate) fn apply(fs: &mut Fs<MemStore>, op: &Op) -> Result<()> {
+    match *op {
+        Op::Put(path, n) => {
+            let (dir, name) = parent(fs, path)?;
+            let node = fs.iget(dir)?;
+            let ino = match fs.lookup(&node, &name)? {
+                Some(ino) => {
+                    fs.truncate(ino)?;
+                    ino
+                }
+                None => fs.create(dir, &name, T_FILE, MODE_FILE)?.ino,
+            };
+            for (k, chunk) in pattern(path, n).chunks(PAGE as usize).enumerate() {
+                let (b, _) = fs.bmap_alloc(ino, k as i64)?;
+                fs.store.set_trytes(b, chunk);
+            }
+            let mut node = fs.iget(ino)?;
+            node.size = n as i64;
+            node.mtime = fs.now;
+            node.ctime = fs.now;
+            fs.iput(&node)
+        }
+        Op::Mkdir(path) => {
+            let (dir, name) = parent(fs, path)?;
+            fs.create(dir, &name, T_DIR, MODE_DIR).map(|_| ())
+        }
+        Op::Rename(from, to) => {
+            let (fdir, fname) = parent(fs, from)?;
+            let (tdir, tname) = parent(fs, to)?;
+            fs.rename(fdir, &fname, tdir, &tname)
+        }
+        Op::Unlink(path) => {
+            let (dir, name) = parent(fs, path)?;
+            fs.unlink(dir, &name)
+        }
+        Op::Rmdir(path) => {
+            let (dir, name) = parent(fs, path)?;
+            fs.rmdir(dir, &name)
+        }
+        Op::Many(n) => {
+            for i in 0..n {
+                fs.create(ROOT_INO, &cps(&std::format!("m{i:03}")), T_FILE, MODE_FILE)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Every path under the root and its contents.
+pub(crate) fn state(fs: &mut Fs<MemStore>) -> State {
+    let mut out = State::new();
+    walk(fs, ROOT_INO, "", &mut out);
+    out
+}
+
+fn walk(fs: &mut Fs<MemStore>, dir: i64, prefix: &str, out: &mut State) {
+    let node = fs.iget(dir).unwrap();
+    for name in names(fs, dir) {
+        let path = std::format!("{prefix}/{name}");
+        let ino = fs.lookup(&node, &cps(&name)).unwrap().unwrap();
+        let it = fs.iget(ino).unwrap();
+        if it.is_dir() {
+            out.insert(path.clone(), None);
+            walk(fs, ino, &path, out);
+        } else {
+            let mut data = Vec::with_capacity(it.size as usize);
+            let mut fb = 0;
+            while (data.len() as i64) < it.size {
+                match fs.bmap(ino, fb).unwrap() {
+                    NO_BLOCK => data.extend(std::iter::repeat_n(0, PAGE as usize)),
+                    b => data.extend(fs.store.trytes(b)),
+                }
+                fb += 1;
+            }
+            data.truncate(it.size as usize);
+            out.insert(path, Some(data));
+        }
+    }
+}
+
+/// The filesystem on this image, mounted as another program would; a
+/// failure is a panic naming `what` the image is.
+pub(crate) fn mounted(image: &[u8], what: impl core::fmt::Display) -> Fs<MemStore> {
+    let mut fs = Fs::new(MemStore::from_image(image));
+    fs.now = NOW;
+    if let Err(e) = fs.mount() {
+        panic!("{what}: mount: {e}");
+    }
+    fs
+}
+
+/// The disk and its state before each op of [`OPS`] and after the last,
+/// each op applied to the image before it, mounted, and committed.
+pub(crate) fn images() -> Vec<(Vec<u8>, State)> {
+    let mut fs = Fs::new(MemStore::new(DISK_BLOCKS));
+    fs.now = NOW;
+    fs.format(DISK_BLOCKS as i64).unwrap();
+    let mut image = fs.store.image();
+    let mut steps = Vec::new();
+    for op in OPS {
+        steps.push((image.clone(), state(&mut mounted(&image, format_args!("before {op:?}")))));
+        let mut fs = mounted(&image, format_args!("before {op:?}"));
+        apply(&mut fs, op).unwrap();
+        fs.commit().unwrap();
+        image = fs.store.image();
+    }
+    steps.push((image.clone(), state(&mut mounted(&image, "after the last op"))));
+    steps
+}
+
+/// The block writes committing `op` on `before` takes.
+pub(crate) fn writes_of(before: &[u8], op: &Op) -> usize {
+    let mut fs = mounted(before, format_args!("before {op:?}"));
+    fs.store.cut_after(usize::MAX, 0);
+    apply(&mut fs, op).unwrap();
+    fs.commit().unwrap();
+    fs.store.writes()
+}
+
+/// Commit `op` on `before` with power lost after `k` block writes, the
+/// next writing only its first `torn` words: the commit's result and the
+/// disk it left.
+pub(crate) fn cut_run(before: &[u8], op: &Op, k: usize, torn: usize) -> (Result<()>, Vec<u8>) {
+    let mut fs = mounted(before, format_args!("before {op:?}"));
+    fs.store.cut_after(k, torn);
+    if let Err(e) = apply(&mut fs, op) {
+        panic!("{op:?}: {e}"); // no write happens before the commit
+    }
+    let result = fs.commit();
+    (result, fs.store.disk_image())
+}
+
+#[test]
+fn every_cut_leaves_the_state_before_or_after() {
+    let steps = images();
+    for (i, op) in OPS.iter().enumerate() {
+        let (before, was) = (&steps[i].0, &steps[i].1);
+        let now = &steps[i + 1].1;
+        assert_ne!(was, now, "{op:?} changes nothing");
+        let w = writes_of(before, op); // a dry run, cut_after(usize::MAX, 0)
+        assert!(w >= 2, "{op:?}: a commit writes a node and a superblock");
+        for k in 0..=w {
+            let (result, disk) = cut_run(before, op, k, 0);
+            let mut fs = mounted(&disk, format_args!("{op:?} cut after {k} of {w}"));
+            let want = if k == w { now } else { was };
+            assert_eq!(result.is_ok(), k == w, "{op:?} cut after {k} of {w}");
+            // Every block, those state() cannot reach too.
+            assert!(k < w || disk == steps[i + 1].0, "{op:?}: the whole commit's disk is not the image after");
+            assert_eq!(&state(&mut fs), want, "{op:?} cut after {k} of {w}");
+            assert!(check(&mut fs).is_empty(), "{op:?} cut after {k}: {:?}", check(&mut fs));
+        }
+    }
+}
+
+/// The ops of [`OPS`] before the `i`-th, each committed, in one mount of
+/// the formatted disk, as the file server runs them: what one commit
+/// leaves in the store and the Fs is what the next one starts from.
+fn one_mount(steps: &[(Vec<u8>, State)], i: usize) -> Fs<MemStore> {
+    let mut fs = mounted(&steps[0].0, "the formatted disk");
+    for op in &OPS[..i] {
+        apply(&mut fs, op).unwrap();
+        fs.commit().unwrap();
+    }
+    fs
+}
+
+#[test]
+fn every_cut_in_one_mount_leaves_the_state_before_or_after() {
+    let steps = images();
+    for (i, op) in OPS.iter().enumerate() {
+        let (was, now) = (&steps[i].1, &steps[i + 1].1);
+        let mut dry = one_mount(&steps, i);
+        dry.store.cut_after(usize::MAX, 0);
+        apply(&mut dry, op).unwrap();
+        dry.commit().unwrap();
+        let w = dry.store.writes();
+        assert!(w >= 2, "{op:?}: a commit writes a node and a superblock");
+        for k in 0..=w {
+            let mut fs = one_mount(&steps, i);
+            fs.store.cut_after(k, 0);
+            apply(&mut fs, op).unwrap();
+            let result = fs.commit();
+            let mut again = mounted(&fs.store.disk_image(), format_args!("one mount, {op:?} cut after {k} of {w}"));
+            let want = if k == w { now } else { was };
+            assert_eq!(result.is_ok(), k == w, "{op:?} cut after {k} of {w}");
+            assert_eq!(&state(&mut again), want, "{op:?} cut after {k} of {w}");
+            assert!(check(&mut again).is_empty(), "{op:?} cut after {k}: {:?}", check(&mut again));
+        }
+    }
+}
+
+/// Every torn superblock, at every length that leaves a distinct disk:
+/// words past entry 0 are zero in every superblock this version writes
+/// (entries 1 on are RT_NONE), so a tear past SB_TABLE + RT_WORDS leaves
+/// the disk a tear there does. Whatever reaches the disk, it mounts, it
+/// holds exactly the state before or the state after, and check agrees.
+/// Which lengths give which depends on the words the two superblocks
+/// share (the boot record, the root's block, RT_SUM), so no length is
+/// pinned to an outcome; each outcome is asserted to occur.
+#[test]
+fn every_torn_superblock_length_is_before_or_after() {
+    use crate::store::Store as _;
+    let steps = images();
+    let last = (SB_TABLE + RT_WORDS) as usize;
+    let mut seen = (0usize, 0usize, 0usize); // before and whole, before and damaged, after
+    for (i, op) in OPS.iter().enumerate() {
+        let w = writes_of(&steps[i].0, op);
+        let before = mounted(&steps[i].0, format_args!("before {op:?}"));
+        let b = 1 - before.super_used; // the block this commit writes
+        let (old, new) = (MemStore::from_image(&steps[i].0), MemStore::from_image(&steps[i + 1].0));
+        assert!((last..SB_WORDS as usize).all(|k| old.word(b, k) == new.word(b, k)), "{op:?}");
+        for torn in 1..=last {
+            let what = std::format!("{op:?} torn after {torn} words");
+            let (result, disk) = cut_run(&steps[i].0, op, w - 1, torn);
+            assert_eq!(result, Err(E_IO), "{what}");
+            let mut fs = mounted(&disk, &what);
+            let got = state(&mut fs);
+            if got == steps[i + 1].1 {
+                assert_eq!((fs.super_used, fs.supers[b]), (b, Super::Good(before.seq + 1)), "{what}");
+                assert!(check(&mut fs).is_empty(), "{what}");
+                seen.2 += 1;
+            } else {
+                assert_eq!(got, steps[i].1, "{what}: neither the state before nor after");
+                assert_eq!((fs.super_used, fs.seq), (1 - b, before.seq), "{what}");
+                match fs.supers[b] {
+                    Super::Good(s) => {
+                        assert_eq!(s, before.seq - 1, "{what}");
+                        assert!(check(&mut fs).is_empty(), "{what}");
+                        seen.0 += 1;
+                    }
+                    Super::Damaged => {
+                        let want = std::format!("superblock {b}: damaged (its sum or its fields are wrong)");
+                        assert_eq!(check(&mut fs), [want], "{what}");
+                        seen.1 += 1;
+                    }
+                    s => panic!("{what}: the torn block is {s:?}"),
+                }
+            }
+        }
+    }
+    assert!(seen.0 > 0 && seen.1 > 0 && seen.2 > 0, "{seen:?}");
+}
+
+/// Whatever a torn superblock leaves, the next commit writes the block
+/// the mount did not take whole: both superblocks sound, check clean.
+#[test]
+fn a_torn_superblock_heals_at_the_next_commit() {
+    let steps = images();
+    let mut damaged = 0;
+    for (i, op) in OPS.iter().enumerate() {
+        let w = writes_of(&steps[i].0, op);
+        for torn in [1, SB_SEQ as usize + 1, SB_SUM as usize, SB_SUM as usize + 1] {
+            let what = std::format!("{op:?} torn after {torn} words");
+            let (_, disk) = cut_run(&steps[i].0, op, w - 1, torn);
+            let mut fs = mounted(&disk, &what);
+            let b = 1 - fs.super_used; // the block the next commit writes
+            damaged += usize::from(fs.supers[b] == Super::Damaged);
+            fs.create(ROOT_INO, &cps("heal"), T_DIR, MODE_DIR).unwrap();
+            fs.commit().unwrap();
+            let mut healed = remount(&fs);
+            assert_eq!(healed.supers[b], Super::Good(fs.seq), "{what}");
+            assert_eq!(healed.supers[1 - b], Super::Good(fs.seq - 1), "{what}");
+            assert!(check(&mut healed).is_empty(), "{what}");
+        }
+    }
+    assert!(damaged > 0, "no tear left a damaged block to heal");
+}
+
+#[test]
+fn a_superblock_torn_past_its_summed_words_is_whole() {
+    let steps = images();
+    for (i, op) in OPS.iter().enumerate() {
+        let w = writes_of(&steps[i].0, op);
+        let (_, disk) = cut_run(&steps[i].0, op, w - 1, SB_WORDS as usize);
+        let mut fs = mounted(&disk, format_args!("{op:?} torn past its summed words"));
+        assert_eq!(state(&mut fs), steps[i + 1].1);
+        assert!(check(&mut fs).is_empty());
+    }
+}
+
+/// The newest tree's root, its commit and the superblock holding it.
+fn newest_of(fs: &Fs<MemStore>) -> (usize, i64, usize) {
+    let b = fs.supers.iter().position(|&s| s == Super::Good(fs.seq)).unwrap();
+    (fs.live.root as usize, fs.seq, b)
+}
+
+/// `disk`, left by a cut in the commit after `newest`'s, with that newest
+/// tree's root damaged: it must mount from the older superblock, holding
+/// the state `want` its tree has, and check must name only the damage.
+fn falls_back(mut disk: Vec<u8>, (root, seq, b): (usize, i64, usize), want: &State, what: &str) {
+    flip(&mut disk, root, N_ITEMS as usize + 2);
+    let mut fs = mounted(&disk, what);
+    assert_eq!((fs.super_used, fs.seq), (1 - b, seq - 1), "{what}");
+    assert_eq!(&state(&mut fs), want, "{what}");
+    assert_eq!(check(&mut fs), [std::format!("superblock {b}: commit {seq}'s tree is damaged")], "{what}");
+}
+
+/// The tree the older superblock names stays whole through the next
+/// commit, however far it got: with the newest tree damaged, the mount
+/// falls back to the state before the last op. Without the hold, that
+/// commit's fresh nodes land on blocks of the older tree, which the
+/// commit before freed, and the fallback fails its sums. Each cut starts
+/// from a mount afresh, which rebuilds the hold by walking the older
+/// tree, and from one mount since the format, where each commit hands
+/// what it freed to the hold.
+#[test]
+fn the_last_but_one_tree_survives_a_cut_in_the_next_commit() {
+    let steps = images();
+    for i in 1..OPS.len() {
+        let after_i = &steps[i + 1].0; // op i committed: its tree is the newest
+        let newest = mounted(after_i, format_args!("after op {i}"));
+        let at = newest_of(&newest);
+        assert_eq!(at.2, newest.super_used, "op {i}");
+        let next = OPS.get(i + 1).unwrap_or(&OPS[0]);
+        // What there is to protect: the older superblock's tree, as the
+        // mount falls back to it, has a root of its own and blocks the
+        // newest tree does not use, and every block it uses is in use now.
+        let mut damaged = after_i.clone();
+        flip(&mut damaged, at.0, N_ITEMS as usize + 2);
+        let mut older = mounted(&damaged, format_args!("op {i}'s tree damaged"));
+        assert_eq!(state(&mut older), steps[i].1, "op {i}: the fallback");
+        assert_ne!(older.live.root as usize, at.0, "op {i}");
+        assert!(newest.held_count() > 0, "op {i}: nothing held");
+        let all_held = (0..newest.blocks).all(|x| !older.in_use(x) || newest.in_use(x));
+        assert!(all_held, "op {i}: the older tree is not all held");
+        let w = writes_of(after_i, next);
+        for k in 0..w {
+            let (_, disk) = cut_run(after_i, next, k, 0);
+            falls_back(disk, at, &steps[i].1, &std::format!("op {i}, {next:?} cut after {k} of {w}"));
+        }
+        let mut dry = one_mount(&steps, i + 1);
+        let at = newest_of(&dry);
+        dry.store.cut_after(usize::MAX, 0);
+        apply(&mut dry, next).unwrap();
+        dry.commit().unwrap();
+        let w = dry.store.writes();
+        for k in 0..w {
+            let mut fs = one_mount(&steps, i + 1);
+            fs.store.cut_after(k, 0);
+            apply(&mut fs, next).unwrap();
+            assert_eq!(fs.commit(), Err(E_IO), "one mount, op {i}, cut after {k} of {w}");
+            let what = std::format!("one mount, op {i}, {next:?} cut after {k} of {w}");
+            falls_back(fs.store.disk_image(), at, &steps[i].1, &what);
+        }
+    }
+}
+
+/// Two cuts with a reboot between, in the same commit: the first cut at
+/// every write (and a superblock torn after one word), a mount afresh,
+/// which rebuilds the hold from the disk the cut left, then the same op
+/// cut again at every write. The older superblock's tree must still be
+/// whole: with the newest tree damaged, the mount falls back to it.
+#[test]
+fn a_reboot_between_two_cuts_keeps_the_fallback() {
+    let steps = images();
+    let mut runs = 0;
+    for i in 1..OPS.len() {
+        let after_i = &steps[i + 1].0;
+        let at = newest_of(&mounted(after_i, format_args!("after op {i}")));
+        let next = OPS.get(i + 1).unwrap_or(&OPS[0]);
+        let w = writes_of(after_i, next);
+        let firsts = (0..w).map(|k| (k, 0)).chain([(w - 1, 1)]);
+        for (k1, torn) in firsts {
+            let (_, first) = cut_run(after_i, next, k1, torn);
+            let w2 = writes_of(&first, next);
+            for k2 in 0..w2 {
+                let (_, disk) = cut_run(&first, next, k2, 0);
+                let what =
+                    std::format!("op {i}, {next:?} cut after {k1} (torn {torn}), rebooted, cut after {k2} of {w2}");
+                falls_back(disk, at, &steps[i].1, &what);
+                runs += 1;
+            }
+        }
+    }
+    assert!(runs > 0);
+}

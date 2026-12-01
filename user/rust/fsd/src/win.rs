@@ -4,6 +4,9 @@
 //! needed, a clean one first, else a dirty one written out early (only
 //! ever a fresh block or a new data block, which the disk's tree does
 //! not point to yet, so writing it early is safe; tryfs's store.rs).
+//! A superblock is never written early, and a flush writes every dirty
+//! window in any order: Fs::commit flushes the tree, then the superblock
+//! naming it, on its own.
 
 use tryfs::layout::*;
 use tryfs::{Result, Slot, Store};
@@ -82,9 +85,12 @@ impl Windows {
         Ok(())
     }
 
-    /// Write window `k`'s block, sealing it first if it is a node.
-    fn write(&mut self, k: usize) -> Result<()> {
-        if self.w[k].node {
+    /// Write window `k`'s block, sealing it first if it is a node and
+    /// `seal`: a fresh node written before the commit is sealed so that it
+    /// reads back sound, and the commit's flush writes the nodes it has
+    /// sealed, each parent holding its children's sums, as they are.
+    fn write(&mut self, k: usize, seal: bool) -> Result<()> {
+        if seal && self.w[k].node {
             tryfs::node::seal(self, k, self.seq);
         }
         self.disk_call(DK_WRITE, self.w[k].block, k)?;
@@ -103,12 +109,12 @@ impl Windows {
         }
         if best.is_none() {
             for k in 0..NW {
-                if self.w[k].block != 0 && best.is_none_or(|b| self.w[k].used < self.w[b].used) {
+                if self.w[k].block >= FS_SUPERS && best.is_none_or(|b| self.w[k].used < self.w[b].used) {
                     best = Some(k);
                 }
             }
             let k = best.ok_or(E_IO)?;
-            self.write(k)?;
+            self.write(k, true)?;
         }
         let k = best.ok_or(E_IO)?;
         self.make(k)?;
@@ -124,7 +130,7 @@ impl Windows {
         }
         if let Some(other) = self.find(b) {
             if self.w[other].dirty {
-                self.write(other)?;
+                self.write(other, true)?; // early, as victim's
             }
             self.w[other].block = NONE;
         }
@@ -180,8 +186,7 @@ impl Store for Windows {
     }
 
     fn sum_words(&self, s: Slot, n: usize, skip: usize) -> i64 {
-        debug_assert_eq!(skip, tryfs::layout::N_SUM as usize);
-        sys::sum(base(s), n)
+        sys::sum(base(s), n, skip)
     }
 
     fn set_word(&mut self, s: Slot, i: usize, w: i64) {
@@ -242,19 +247,13 @@ impl Store for Windows {
     fn flush(&mut self) -> Result<()> {
         let mut result = Ok(());
         for k in 0..NW {
-            if self.w[k].dirty && self.w[k].block != 0 {
-                if let Err(e) = self.write(k) {
+            if self.w[k].dirty {
+                if let Err(e) = self.write(k, false) {
                     result = Err(e);
                 }
             }
         }
-        result?;
-        if let Some(k) = self.find(0) {
-            if self.w[k].dirty {
-                self.write(k)?;
-            }
-        }
-        Ok(())
+        result
     }
 
     fn discard(&mut self) {

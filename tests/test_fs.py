@@ -25,12 +25,25 @@ def test_the_tool_reads_layout_as_the_assembler_does():
 def test_the_numbers_fit_their_blocks():
     # A directory entry's key is its directory, its kind and its name,
     # three code points to a word; the superblock's words follow the boot
-    # record; an inode's last word is its parent.
+    # record, SB_SEQ the first of them; an inode's last word is its parent.
     assert L["KEY_MAX"] == 2 + L["NAME_WORDS"]
     assert 3 * L["NAME_WORDS"] >= L["NAME_MAX"]
-    assert L["BOOT_ENTRY"] < L["BLOCK_W0"] + 3 * L["SB_ROOT"]
+    sb = ("SB_SEQ", "SB_NEXT_INO", "SB_INODES", "SB_SUM", "SB_TABLE", "SB_ROOT")
+    assert min(L[k] for k in sb) == L["SB_SEQ"]
+    assert L["BOOT_ENTRY"] < L["BLOCK_W0"] + 3 * L["SB_SEQ"]
     assert L["SB_SUM"] < L["SB_WORDS"]
     assert L["IN_PARENT"] == L["INODE_WORDS"] - 1
+
+
+def test_the_superblock_holds_a_root_table():
+    assert (L["FS_VERSION"], L["FS_SUPERS"]) == (4, 2)
+    assert L["SB_SUM"] < L["SB_TABLE"]
+    assert L["SB_ROOT"] == L["SB_TABLE"] + L["RT_ROOT"]  # the live entry is entry 0
+    assert L["RT_WORDS"] == L["RT_NAME"] + L["NAME_WORDS"]
+    assert L["SB_WORDS"] == L["SB_TABLE"] + L["ROOT_MAX"] * L["RT_WORDS"]
+    assert L["SB_WORDS"] <= L["BLOCK_WORDS"]
+    assert (L["RT_NONE"], L["RT_LIVE"]) == (0, 1)
+    assert (L["CH_BLOCK"], L["CH_SUM"], L["CHILD_WORDS"]) == (0, 1, 2)
 
 
 @pytest.mark.parametrize("value", [0, 1, -1, 9841, -9842, 3**26, -(3**27 - 1) // 2])
@@ -46,9 +59,15 @@ def test_a_new_filesystem_is_an_empty_root():
     assert (root.type, root.links, root.size) == (L["T_DIR"], 2, 2)  # . and ..
     assert (root.mode, root.parent) == (L["MODE_DIR"], L["ROOT_INO"])
     assert made.listdir() == []
-    assert made.free_blocks() == [1]  # the superblock, and the leaf at the end
+    assert made.free_blocks() == []  # two superblocks and the leaf
     info = made.info()
     assert (info["blocks"], info["inodes"], info["boot"]) == (3, 1, None)
+
+
+def test_a_new_filesystem_has_two_superblocks():
+    info = Filesystem.new(3).info()
+    assert info["supers"] == [{"state": "good", "seq": 2}, {"state": "good", "seq": 1}]
+    assert (info["super"], info["held"], info["free"]) == (0, [], [])
 
 
 def test_files_and_directories_survive_a_save_and_a_load(tmp_path):
@@ -112,7 +131,10 @@ def test_a_big_file_is_one_extent():
 
 
 def test_replacing_and_removing_give_blocks_back():
-    made = Filesystem.new(6)
+    # Seven blocks: two superblocks and the leaf leave four. The first
+    # write copies the leaf and takes two; the second needs the leaf's
+    # copy and a block while the first's two are in use until its commit.
+    made = Filesystem.new(7)
     free = len(made.free_blocks())
     made.write("a", "x" * (2 * PAGE))
     assert len(made.free_blocks()) == free - 2
@@ -196,7 +218,7 @@ def test_names_are_checked(name):
 
 
 def test_a_name_may_use_all_its_room():
-    made = Filesystem.new(4)
+    made = Filesystem.new(5)  # two superblocks, the leaf, its copy and the file's block
     name = "x" * L["NAME_MAX"]
     made.write(name, "full")
     assert made.read(name) == "full"
@@ -227,10 +249,16 @@ def test_damage_is_noticed(tmp_path):
     with pytest.raises(FsError, match="damaged"):
         Filesystem.load(image)
 
-    # A superblock whose sum does not match.
+    # A superblock whose sum does not match: block 0 alone mounts from
+    # block 1, and the check names it; both, and nothing mounts.
     blocks = [fs.Block(list(b.trytes)) for b in good]
     at = L["BLOCK_W0"] + 3 * L["SB_NEXT_INO"]
     blocks[0].set_word(at, blocks[0].word(at) + 1)
+    made.set_raw(blocks)
+    made.save(image)
+    with pytest.raises(FsError, match="superblock 0: damaged"):
+        Filesystem.load(image)
+    blocks[1].set_word(at, blocks[1].word(at) + 1)
     made.set_raw(blocks)
     made.save(image)
     with pytest.raises(FsError, match="damaged"):
@@ -283,6 +311,14 @@ def test_a_kernel_goes_in_free_blocks_that_the_boot_record_names(tmp_path):
     image = tmp_path / "disk.img"
     made.save(image)
     assert Filesystem.load(image).boot_blocks() == boot  # and the check passes
+
+
+def test_a_kernel_never_goes_in_block_1():
+    made = Filesystem.new(12)
+    made.set_boot(pages(1))
+    assert made.boot_blocks() == range(2, 3)
+    heads = [made.raw()[b].word(L["FS_HEAD_BOOT"]) for b in (0, 1)]
+    assert heads == [L["BOOT_MAGIC"]] * 2
 
 
 def test_the_record_sits_between_the_header_and_the_superblock():

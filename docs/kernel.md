@@ -1124,18 +1124,27 @@ there are no users yet, so everyone is the administrator.
 
 **fsck.** `sbin/fsck [-v]` checks the filesystem the file server has
 mounted, with `lib/rust/tryfs`'s checker, the code behind the host's
-`tools/fs.py check IMAGE` (docs/filesystem.md, Checking): sums and
-levels, no block used twice, keys in order, entries, links and sizes,
-extents, every inode reachable, the superblock's counts. It reads the
+`tools/fs.py check IMAGE` (docs/filesystem.md, The host tool): what
+mounting found wrong with either superblock, each node's sum and the
+one its parent records, levels, no block used twice, keys in order,
+entries, links and sizes, extents, every inode reachable, the
+superblock's counts. It reads the
 disk itself, from the disk server into its own block windows, and
 writes nothing. That is safe while the file server works on, because
 the tree a superblock names is never written over until a newer
-superblock is on the disk: `fsck` reads the superblock's commit number
-(`SB_SEQ`) before and after, and if a commit came in between it checks
-again, up to three times. It prints each problem on a line and exits
-with 0 (sound), 4 (problems found) or 8 (it could not check), the BSD
-and Linux numbers; `-v` adds the inodes and blocks in use. It repairs
-nothing.
+superblock is on the disk: `fsck` reads the newer commit number
+(`SB_SEQ`) of the two superblocks before and after (they are written in
+turn, so one alone stays still across every other commit), and if a
+commit came in between it checks again, up to three times. It prints
+each problem on a line and exits with 0 (sound), 4 (problems found) or
+8 (it could not check), the BSD and Linux numbers. It could not check
+when there is no filesystem on the disk, when a read failed for any
+reason but a block past the disk's end (`fsck: cannot read the disk`,
+whichever block it was, the comparison's reads included, and whether
+the disk server refused it or was gone: a disk not read is not a
+damaged filesystem), or when the disk changed under every
+try. With neither superblock usable it says `both superblocks are
+unusable`. `-v` adds the inodes and blocks in use. It repairs nothing.
 
 ## Pipes
 

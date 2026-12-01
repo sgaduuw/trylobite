@@ -23,27 +23,17 @@ def said(shell, typed: str, disk) -> str:
     return re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
 
 
-WORD_MAX = (3**27 - 1) // 2
-
-
 def miscount_inodes(disk) -> None:
-    """Make the superblock count one inode too many, with its sum made
-    right again, so that the file server still mounts the disk (it does
-    not count) but the checker sees the count is wrong."""
+    """Make the superblock a mount takes count one inode too many, with
+    its sum made right again, so that the file server still mounts the
+    disk from it (it does not count) but the checker sees the count is
+    wrong."""
     path, _ = disk
     blocks = fs.read_blocks(path)
-    sb = blocks[0]
-    at = lambda i: fs.L["BLOCK_W0"] + 3 * i  # noqa: E731
-    sb.set_word(at(fs.L["SB_INODES"]), sb.word(at(fs.L["SB_INODES"])) + 1)
-    total = 0
-    for i in range(fs.L["SB_WORDS"]):
-        w = 0 if i == fs.L["SB_SUM"] else sb.word(at(i))
-        total = total * fs.L["FS_SUM_RADIX"] + w  # tryfs's sum.rs
-        if total > WORD_MAX:
-            total -= 2 * WORD_MAX + 1
-        elif total < -WORD_MAX:
-            total += 2 * WORD_MAX + 1
-    sb.set_word(at(fs.L["SB_SUM"]), total)
+    sb = blocks[fs.Filesystem(path.read_bytes()).info()["super"]]
+    at = fs.L["BLOCK_W0"] + 3 * fs.L["SB_INODES"]
+    sb.set_word(at, sb.word(at) + 1)
+    sb.set_word(fs.L["BLOCK_W0"] + 3 * fs.L["SB_SUM"], fs.superblock_sum(sb))
     fs.write_blocks(path, blocks)
 
 

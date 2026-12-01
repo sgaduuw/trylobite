@@ -1335,12 +1335,12 @@
                                           # buffer: how many; E_FAULT
 
 # --- the filesystem (docs/filesystem.md) ----------------------------------------
-# Block 0 is the superblock; every other block is free, a node of the
-# B-tree that holds every inode, directory entry and extent, or a
-# file's data. Where a program's block window addresses a block, offsets
-# are in trytes from its centre: memory is centred (detrytus isa.md 5.2),
+# Blocks 0 and 1 are the two superblocks; every other block is free, a
+# node of the B-tree that holds every inode, directory entry and extent,
+# or a file's data. Where a program's block window addresses a block,
+# offsets are in trytes from its centre: memory is centred (detrytus isa.md 5.2),
 # so a block's words sit at -9840, -9837, ..., 9840, and its trytes run
-# from -9841 to 9841. The superblock's and nodes' fields after the boot
+# from -9841 to 9841. The superblocks' and nodes' fields after the boot
 # record are numbered in words instead, from the block's first (word 0
 # at BLOCK_W0, word k at BLOCK_W0 + 3 * k), as lib/rust/tryfs reads them.
 
@@ -1362,20 +1362,26 @@
         .equ  BOOT_COUNT, BLOCK_W0 + 15   # word 5: how many blocks it has
         .equ  BOOT_PAGE, BLOCK_W0 + 18    # word 6: the page its first goes to
         .equ  BOOT_ENTRY, BLOCK_W0 + 21   # word 7: where it starts: FW_BOOT
-        .equ  FS_VERSION, 3               # 1: a FAT, 2: an inode table, 3: a B-tree
+        .equ  FS_VERSION, 4               # 1: a FAT, 2: an inode table, 3: a B-tree,
+                                          # 4: two superblocks and a root table
+        .equ  FS_SUPERS, 2                # superblocks, blocks 0 and 1: a commit
+                                          # writes the one that is not the newest
         .equ  FS_MAX_BLOCKS, 19683        # blocks a filesystem may have
-        .equ  SB_ROOT,     9              # superblock word 9: the tree's root node
-        .equ  SB_SEQ,     10              # the commit that wrote it, counting up
-        .equ  SB_NEXT_INO, 11             # the next inode number to hand out
-        .equ  SB_INODES,  12              # inodes in use
-        .equ  SB_SUM,     13              # the sum (FS_SUM) of words 0 to SB_WORDS - 1
-        .equ  SB_WORDS,   14
+        .equ  SB_SEQ,      9              # superblock word 9: the commit that wrote
+                                          # it, counting up
+        .equ  SB_NEXT_INO, 10             # the next inode number to hand out
+        .equ  SB_INODES,  11              # inodes in use
+        .equ  SB_SUM,     12              # the sum (FS_SUM) of words 0 to SB_WORDS - 1,
+                                          # this word counted as 0
+        .equ  SB_TABLE,   13              # the root table starts here: ROOT_MAX entries
+                                          # of RT_WORDS words, entry 0 the live tree
 
 # A node of the tree: a header, then items packed one after another in
 # key order, each its key's length and its value's in words, its key,
 # its value. A leaf's items are the filesystem's records; an inner
 # node's say which node holds keys from theirs on: each value is a
-# block, and the first item's covers every key below the second's.
+# child, its block and its sum (CH_BLOCK, CH_SUM), and the first item's
+# covers every key below the second's.
         .equ  NODE_MAGIC, 20261130        # node word 0
         .equ  N_LEVEL,  1                 # 0 for a leaf, its children's + 1 above
         .equ  N_COUNT,  2                 # items in it
@@ -1389,6 +1395,11 @@
         .equ  IT_KEY,   2                 # and its key, then its value
         .equ  FS_SUM_RADIX, 2             # a sum: s = s * 2 + w, word by word,
                                           # from 0, kept within a word
+        .equ  CH_BLOCK, 0                 # an inner node's item value: the child's
+                                          # block,
+        .equ  CH_SUM, 1                   # and its sum (N_SUM), so a read of the
+                                          # child can tell it is the one written
+        .equ  CHILD_WORDS, 2              # words of an inner node's item value
 # Keys compare word by word, a shorter key first when one is the start
 # of the other: every key starts with an inode number and a kind, so
 # each inode's records sit together, its own record first.
@@ -1418,6 +1429,27 @@
         .equ  EX_START, 0                 # an extent's words: its first block,
         .equ  EX_LEN,   1                 # and how many, ending at file block end - 1
         .equ  EXTENT_WORDS, 2
+# The root table, in a superblock from SB_TABLE: one entry per tree, as
+# many as ROOT_MAX, and entries never move, so an index names one for
+# good. Entry 0 is the live filesystem; room for more is the table's
+# purpose (a block's word k is at BLOCK_W0 + 3 * k, as above).
+        .equ  RT_KIND, 0                  # an entry's words: RT_NONE or RT_LIVE,
+        .equ  RT_ROOT, 1                  # the tree's root node (a block),
+        .equ  RT_SUM, 2                   # that node's sum (N_SUM),
+        .equ  RT_ORIGIN, 3                # the index of the entry it was made from,
+        .equ  RT_BASE, 4                  # the commit it was made at,
+        .equ  RT_ATTACH, 5                # the inode it is attached to,
+        .equ  RT_TIME, 6                  # when it was made: two words, seconds
+                                          # since 1970 and nanoseconds,
+        .equ  RT_OWNER, 8                 # who made it,
+        .equ  RT_NAME, 9                  # and its name, NAME_WORDS words packed
+                                          # as a directory entry's name is
+        .equ  RT_WORDS, RT_NAME + NAME_WORDS   # words an entry takes
+        .equ  ROOT_MAX, 81                # entries a root table holds
+        .equ  RT_NONE, 0                  # an entry that is not in use
+        .equ  RT_LIVE, 1                  # one that is
+        .equ  SB_ROOT, SB_TABLE + RT_ROOT # the live tree's root node: entry 0's
+        .equ  SB_WORDS, SB_TABLE + ROOT_MAX * RT_WORDS   # words a superblock uses
         .equ  NO_BLOCK, 0                 # a data block that is not there: it
                                           # reads as zeros (block 0 never is one)
         .equ  T_FILE, 1                   # a regular file

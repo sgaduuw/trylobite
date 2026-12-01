@@ -11,11 +11,11 @@ use crate::layout::*;
 use crate::mem::MemStore;
 use crate::tree::Item;
 
-fn cps(s: &str) -> Vec<i32> {
+pub(crate) fn cps(s: &str) -> Vec<i32> {
     s.chars().map(|c| c as i32).collect()
 }
 
-fn new(blocks: usize) -> Fs<MemStore> {
+pub(crate) fn new(blocks: usize) -> Fs<MemStore> {
     let mut fs = Fs::new(MemStore::new(blocks));
     fs.now = Time { secs: 1_800_000_000, nanos: 5 };
     fs.format(blocks as i64).unwrap();
@@ -27,14 +27,20 @@ fn ok(fs: &mut Fs<MemStore>) {
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
+/// Damage word `word` of block `block` in a disk image: its low tryte's
+/// low byte xored with 1, a bit the disk lost.
+pub(crate) fn flip(image: &mut [u8], block: usize, word: usize) {
+    image[(block * PAGE as usize + 3 * word) * 2] ^= 1;
+}
+
 /// Mount the disk afresh from its image, as another program would.
-fn remount(fs: &Fs<MemStore>) -> Fs<MemStore> {
+pub(crate) fn remount(fs: &Fs<MemStore>) -> Fs<MemStore> {
     let mut again = Fs::new(MemStore::from_image(&fs.store.image()));
     again.mount().unwrap();
     again
 }
 
-fn names(fs: &mut Fs<MemStore>, dir: i64) -> Vec<String> {
+pub(crate) fn names(fs: &mut Fs<MemStore>, dir: i64) -> Vec<String> {
     let mut out = Vec::new();
     let mut it = Item::new();
     let mut after = None;
@@ -55,7 +61,7 @@ fn a_new_filesystem_is_an_empty_root() {
     assert!(root.is_dir());
     assert_eq!((root.links, root.size, root.parent), (2, 2, ROOT_INO));
     assert_eq!(root.mtime, Time { secs: 1_800_000_000, nanos: 5 });
-    assert_eq!(fs.free_blocks(), 10 - 2); // the superblock and the leaf
+    assert_eq!(fs.free_blocks(), 10 - 3); // two superblocks and the leaf
     let mut fs = remount(&fs);
     ok(&mut fs);
     assert_eq!(fs.inodes, 1);
@@ -118,7 +124,9 @@ fn files_and_directories_come_and_go() {
     fs.commit().unwrap();
     ok(&mut fs);
     assert_eq!(fs.inodes, 1);
-    assert_eq!(fs.free_blocks(), 20 - 2);
+    // Two superblocks and the leaf; what the last commit freed, the tree
+    // before it, is held until the next.
+    assert_eq!(fs.free_blocks() + fs.held_count(), 20 - 3);
 }
 
 #[test]
@@ -158,9 +166,11 @@ fn many_files_split_the_tree_and_go_again() {
             ok(&mut fs);
         }
     }
-    fs.commit().unwrap();
+    // Both superblocks: the settled count, nothing held.
+    fs.commit_both().unwrap();
     ok(&mut fs);
-    assert_eq!(fs.free_blocks(), 200 - 2, "the tree shrank back to one leaf");
+    // Two superblocks and the leaf.
+    assert_eq!(fs.free_blocks(), 200 - 3, "the tree shrank back to one leaf");
 }
 
 #[test]
@@ -170,12 +180,14 @@ fn an_aborted_call_leaves_the_disk_as_it_was() {
     fs.commit().unwrap();
     let image = fs.store.image();
     let free = fs.free_blocks();
+    let held = fs.held_count();
+    assert!(held > 0, "the commit's old leaf is held");
     fs.create(ROOT_INO, &cps("lost"), T_DIR, MODE_DIR).unwrap();
     let f = fs.resolve(ROOT_INO, &cps("kept")).unwrap();
     fs.bmap_alloc(f, 0).unwrap();
     fs.abort();
     assert_eq!(fs.store.image(), image);
-    assert_eq!(fs.free_blocks(), free);
+    assert_eq!((fs.free_blocks(), fs.held_count()), (free, held), "what the last commit freed stays held");
     assert_eq!(names(&mut fs, ROOT_INO), ["kept"]);
     ok(&mut fs);
 }
@@ -192,8 +204,9 @@ fn the_old_tree_stays_on_the_disk_until_the_commit() {
     fs.create(ROOT_INO, &cps("two"), T_FILE, MODE_FILE).unwrap();
     assert_ne!(fs.root, old_root);
     let mut mid = fs.store.image();
-    // Everything but the superblock may differ: put the old one back.
-    let sb = PAGE as usize * 2;
+    // Everything but the superblocks may differ: put both old ones back,
+    // as either may be the one a commit writes.
+    let sb = 2 * PAGE as usize * FS_SUPERS as usize;
     mid[..sb].copy_from_slice(&before[..sb]);
     let mut old = Fs::new(MemStore::from_image(&mid));
     old.mount().unwrap();
@@ -233,9 +246,12 @@ fn file_blocks_grow_extents_and_holes_read_as_none() {
     assert_eq!(fs.bmap(f.ino, 2).unwrap(), b0 + 2);
     assert_eq!(fs.bmap(f.ino, 3).unwrap(), NO_BLOCK);
     assert_eq!(fs.bmap(f.ino, 9).unwrap(), NO_BLOCK);
+    // Settled counts, both superblocks naming the tree and nothing held,
+    // so that the difference is the file's three blocks alone.
+    fs.commit_both().unwrap();
     let free = fs.free_blocks();
     fs.unlink(ROOT_INO, &cps("data")).unwrap();
-    fs.commit().unwrap();
+    fs.commit_both().unwrap();
     assert_eq!(fs.free_blocks(), free + 3);
     ok(&mut fs);
 }

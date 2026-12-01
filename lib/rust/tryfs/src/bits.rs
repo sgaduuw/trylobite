@@ -56,6 +56,16 @@ impl Bits {
         }
     }
 
+    /// Add to `self` every bit `other` has.
+    pub fn add_all(&mut self, other: &Bits) {
+        for i in other.lo..other.hi {
+            self.w[i] |= other.w[i];
+        }
+        // An empty `other` (lo WORDS, hi 0) leaves the range as it is.
+        self.lo = self.lo.min(other.lo);
+        self.hi = self.hi.max(other.hi);
+    }
+
     /// The first block from `from` up to `end` - 1 that is not in the
     /// set, if any.
     pub fn first_clear(&self, from: i64, end: i64) -> Option<i64> {

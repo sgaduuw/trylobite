@@ -1,16 +1,22 @@
-//! The checker (fsck): everything a filesystem must be, checked from a
-//! mounted one. Mounting has already checked each node's sum and level
-//! and that no block is used twice; this checks the keys' order and the
-//! records' meaning: entries name inodes that are there, links and
-//! sizes add up, extents stay within their files, every inode is
-//! reachable from the root, and the superblock's counts are right.
+//! The checker (fsck): what a filesystem's tree and records must be,
+//! checked from a mounted one. Mounting has already checked each node's
+//! sum and level, that each is the node its parent records, and that no
+//! block is used twice; this checks the children's sums again, and the
+//! root's against the root table, since the disk may have lost a write
+//! since, and after a mount that failed it is the only walk that says
+//! which node is wrong. Then the keys' order and the records' meaning:
+//! entries name inodes that are there, links and sizes add up, extents
+//! stay within their files and the disk and do not overlap, every inode
+//! is reachable from the root, and the superblock's inode count and next
+//! inode number agree with the tree. It says first what mounting found
+//! wrong with either superblock. File data is not read.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::fs::{Fs, Inode};
+use crate::fs::{Fs, Inode, Super};
 use crate::key::{self, Key, NAME_LEN};
 use crate::layout::*;
 use crate::node;
@@ -24,10 +30,19 @@ pub struct Record {
 }
 
 /// Every leaf item in key order, checking the tree's shape on the way:
-/// keys rise within each node and stay within what their parent says.
+/// keys rise within each node and stay within what their parent says,
+/// each child is of the sum its parent records, and the root of the sum
+/// the root table records. A root the table does not name yet (a call's
+/// own, before its commit) has no recorded sum to compare.
 pub fn records<S: Store>(fs: &mut Fs<S>) -> Result<Vec<Record>, String> {
     let mut out = Vec::new();
     let root = fs.root;
+    if root == fs.live.root {
+        let s = fs.node(root).map_err(|e| format!("node {root}: unreadable ({e})"))?;
+        if fs.store.word(s, N_SUM as usize) != fs.live.sum {
+            return Err(format!("the root, node {root}: its sum is not the one the root table records"));
+        }
+    }
     collect(fs, root, None, None, &mut out)?;
     Ok(out)
 }
@@ -71,24 +86,71 @@ fn collect<S: Store>(
         if level == 0 {
             out.push(Record { key: *k, value: v.clone() });
         } else {
-            if v.len() != 1 {
-                return Err(format!("node {b}: a child that is not one block"));
+            if v.len() != CHILD_WORDS as usize {
+                return Err(format!("node {b}: a child that is not a block and a sum"));
+            }
+            let (c, sum) = (v[CH_BLOCK as usize], v[CH_SUM as usize]);
+            let cs = fs.node(c).map_err(|e| format!("node {c}: unreadable ({e})"))?;
+            if fs.store.word(cs, N_SUM as usize) != sum {
+                return Err(format!("node {b}: child {c}'s sum is not the one it records"));
             }
             let lo = if i > 0 { Some(k) } else { lo };
             let next = items.get(i + 1).map(|(k, _)| k).or(hi);
-            collect(fs, v[0], lo, next, out)?;
+            collect(fs, c, lo, next, out)?;
         }
     }
     Ok(())
 }
 
-/// Check the whole filesystem: a list of what is wrong, empty if
-/// nothing is.
-pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
+/// What is wrong with the superblocks, as mounting found them: one the
+/// filesystem did not mount from, and that the next commit writes over.
+pub fn supers<S: Store>(fs: &Fs<S>) -> Vec<String> {
     let mut bad = Vec::new();
+    for (b, found) in fs.supers.iter().enumerate() {
+        match found {
+            Super::Missing => bad.push(format!("superblock {b}: none of this version")),
+            Super::Damaged => bad.push(format!("superblock {b}: damaged (its sum or its fields are wrong)")),
+            Super::TreeDamaged(seq) => bad.push(format!("superblock {b}: commit {seq}'s tree is damaged")),
+            Super::Good(_) | Super::Newer => {}
+        }
+    }
+    // The boot ROM reads block 0's record alone. A sound block 0 whose
+    // tree is damaged still boots: its record and the kernel's blocks are
+    // whole. One that is damaged or missing may have lost the record.
+    if matches!(fs.supers[0], Super::Damaged | Super::Missing) && fs.boot.is_some() {
+        bad.push(String::from("the disk may not boot until the next commit rewrites block 0"));
+    }
+    bad
+}
+
+/// What a mount that failed with E_IO means, as well as the checker can
+/// say: neither superblock was usable, or the tree of the newest sound
+/// one was damaged, and the checker's walk says where if it was a node.
+/// Unusable, not damaged: one may be missing and the other damaged.
+pub fn why_not_mounted<S: Store>(fs: &mut Fs<S>) -> String {
+    // A failed mount leaves every sound superblock Good or TreeDamaged.
+    if !fs.supers.iter().any(|s| matches!(s, Super::Good(_) | Super::TreeDamaged(_))) {
+        return String::from("both superblocks are unusable (their sums or their fields are wrong)");
+    }
+    match records(fs) {
+        Err(e) => e,
+        Ok(_) => String::from(
+            "a block is used twice, or a node is at the wrong level, or an extent reaches outside the disk",
+        ),
+    }
+}
+
+/// Check the whole filesystem, as mounted or committed (a call's new
+/// nodes have their sums filled in only at the commit): a list of what
+/// is wrong, empty if nothing is.
+pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
+    let mut bad = supers(fs);
     let all = match records(fs) {
         Ok(all) => all,
-        Err(e) => return alloc::vec![e],
+        Err(e) => {
+            bad.push(e);
+            return bad;
+        }
     };
     let mut inodes: BTreeMap<i64, Inode> = BTreeMap::new();
     let mut entries: Vec<(i64, Vec<i32>, i64, i64)> = Vec::new(); // dir, name, ino, type
@@ -227,7 +289,7 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
             if end > blocks {
                 bad.push(format!("file {ino}: a block past its size"));
             }
-            if start < 1 || start + len > fs.blocks {
+            if start < FS_SUPERS || start + len > fs.blocks {
                 bad.push(format!("file {ino}: blocks outside the disk"));
             }
             prev_end = end;

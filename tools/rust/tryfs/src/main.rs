@@ -16,7 +16,8 @@
 //!     tryfs stat IMAGE PATH                  what PATH names, as JSON, with
 //!                                            "data": each file block's disk block
 //!     tryfs istat IMAGE INO                  the same for an inode, by number
-//!     tryfs info IMAGE                       the superblock and the free blocks, as JSON
+//!     tryfs info IMAGE                       the superblocks, the free and the
+//!                                            held blocks, as JSON
 //!     tryfs check IMAGE                      check it all (fsck): what is wrong, exit 1
 //!     tryfs boot IMAGE FILE PAGE ENTRY       FILE's trytes as the boot record's blocks
 //!     tryfs noboot IMAGE                     no boot record
@@ -26,6 +27,12 @@
 //! FILEs of trytes are as disk images are: each tryte a little-endian
 //! i16. Paths start at the root. Times are now, or TRYFS_TIME's seconds
 //! if it is set, so that a build can be repeated exactly.
+//!
+//! A command that changes the filesystem (in a batch, each line that
+//! does) ends with two commits, the second of nothing (`Fs::commit_both`),
+//! so that both superblocks name its tree: an image made here falls back
+//! to the same state from either, holds no blocks for the older one, and
+//! has the boot record in block 0 whichever block the first commit wrote.
 
 use std::io::{self, BufRead, Read, Write};
 use std::process::ExitCode;
@@ -35,7 +42,7 @@ use tryfs::key::NAME_LEN;
 use tryfs::layout::*;
 use tryfs::mem::MemStore;
 use tryfs::tree::Item;
-use tryfs::{Fs, Inode, Store, Time};
+use tryfs::{Boot, Fs, Inode, Store, Super, Time};
 
 type Disk = Fs<MemStore>;
 
@@ -204,42 +211,29 @@ fn inode_json(fs: &mut Disk, name: Option<&str>, node: &Inode) -> tryfs::Result<
     ))
 }
 
-/// Where the boot record's words are, from a block's first word.
-fn word_of(offset: i64) -> usize {
-    ((offset - BLOCK_W0) / 3) as usize
-}
-
 /// The boot record's blocks: (first, count), if there is one.
-fn boot_record(fs: &mut Disk) -> tryfs::Result<Option<(i64, i64)>> {
-    let s = fs.store.load(0)?;
-    if fs.store.word(s, word_of(FS_HEAD_BOOT)) != BOOT_MAGIC {
-        return Ok(None);
-    }
-    Ok(Some((fs.store.word(s, word_of(BOOT_FIRST)), fs.store.word(s, word_of(BOOT_COUNT)))))
+fn boot_record(fs: &Disk) -> Option<(i64, i64)> {
+    fs.boot.map(|b| (b.first, b.count))
 }
 
 /// No boot record: its blocks are free again.
-fn noboot(fs: &mut Disk) -> tryfs::Result<()> {
-    if let Some((first, n)) = boot_record(fs)? {
+fn noboot(fs: &mut Disk) {
+    if let Some((first, n)) = boot_record(fs) {
         for b in first..first + n {
             fs.release(b);
         }
     }
-    let s = fs.store.load(0)?;
-    for at in [FS_HEAD_BOOT, BOOT_FIRST, BOOT_COUNT, BOOT_PAGE, BOOT_ENTRY] {
-        fs.store.set_word(s, word_of(at), 0);
-    }
-    Ok(())
+    fs.boot = None;
 }
 
 /// Put `image`'s trytes in the first run of free blocks long enough, and
 /// make the boot record name them.
 fn boot(fs: &mut Disk, image: &[i64], page: i64, entry: i64) -> tryfs::Result<()> {
-    noboot(fs)?;
+    noboot(fs);
     let n = (image.len() as i64 + PAGE - 1) / PAGE;
-    let mut first = 1;
+    let mut first = FS_SUPERS;
     let mut run = 0;
-    let mut b = 1;
+    let mut b = FS_SUPERS;
     while run < n && b < fs.blocks {
         if fs.in_use(b) {
             run = 0;
@@ -260,24 +254,44 @@ fn boot(fs: &mut Disk, image: &[i64], page: i64, entry: i64) -> tryfs::Result<()
         fs.store.zero(b)?;
         fs.store.set_trytes(b, chunk);
     }
-    let s = fs.store.load(0)?;
-    for (at, w) in [(FS_HEAD_BOOT, BOOT_MAGIC), (BOOT_FIRST, first), (BOOT_COUNT, n), (BOOT_PAGE, page), (BOOT_ENTRY, entry)] {
-        fs.store.set_word(s, word_of(at), w);
-    }
+    fs.boot = Some(Boot { first, count: n, page, entry });
     Ok(())
 }
 
+/// What one superblock holds, as JSON: its state and its commit.
+fn super_json(found: Super) -> String {
+    let (state, seq) = match found {
+        Super::Missing => ("missing", None),
+        Super::Damaged => ("damaged", None),
+        Super::Newer => ("newer", None), // the mount refuses it, so info never says it
+        Super::Good(seq) => ("good", Some(seq)),
+        Super::TreeDamaged(seq) => ("tree damaged", Some(seq)),
+    };
+    let seq = seq.map_or(String::from("null"), |s| s.to_string());
+    format!("{{\"state\": \"{state}\", \"seq\": {seq}}}")
+}
+
+fn list(blocks: impl Iterator<Item = i64>) -> String {
+    blocks.map(|b| b.to_string()).collect::<Vec<_>>().join(", ")
+}
+
+/// The superblocks, and the blocks: "free" those the mounted tree and
+/// boot record leave, held ones included, since the next commit frees
+/// them; "held" those the older superblock alone still needs.
 fn info(fs: &mut Disk) -> tryfs::Result<String> {
-    let free: Vec<String> = (1..fs.blocks).filter(|&b| !fs.in_use(b)).map(|b| b.to_string()).collect();
-    let boot = match boot_record(fs)? {
+    let supers: Vec<String> = fs.supers.iter().map(|&s| super_json(s)).collect();
+    let free = list((FS_SUPERS..fs.blocks).filter(|&b| !fs.in_use(b) || fs.is_held(b)));
+    let held = list((FS_SUPERS..fs.blocks).filter(|&b| fs.is_held(b)));
+    let boot = match boot_record(fs) {
         Some((first, n)) => format!("[{first}, {n}]"),
         None => String::from("null"),
     };
     Ok(format!(
-        "{{\"blocks\": {}, \"disk_blocks\": {}, \"free\": [{}], \"inodes\": {}, \"next_ino\": {}, \"root\": {}, \"seq\": {}, \"boot\": {boot}}}",
+        "{{\"blocks\": {}, \"disk_blocks\": {}, \"supers\": [{}], \"super\": {}, \"free\": [{free}], \"held\": [{held}], \"inodes\": {}, \"next_ino\": {}, \"root\": {}, \"seq\": {}, \"boot\": {boot}}}",
         fs.blocks,
         fs.store.len(),
-        free.join(", "),
+        supers.join(", "),
+        fs.super_used,
         fs.inodes,
         fs.next_ino,
         fs.root,
@@ -390,7 +404,7 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
             String::new()
         }
         "noboot" => {
-            noboot(fs).map_err(fail)?;
+            noboot(fs);
             String::new()
         }
         other => return Err(format!("no command {other}")),
@@ -426,7 +440,9 @@ fn run(args: &[String]) -> Result<(), String> {
                 match command(&mut fs, &fields) {
                     Ok(out) => {
                         print!("{out}");
-                        fs.commit().map_err(error_name)?;
+                        if fs.changed() {
+                            fs.commit_both().map_err(error_name)?;
+                        }
                     }
                     Err(e) => {
                         fs.abort();
@@ -443,7 +459,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let out = command(&mut fs, &all)?;
             print!("{out}");
             if fs.changed() {
-                fs.commit().map_err(error_name)?;
+                fs.commit_both().map_err(error_name)?;
                 save(&fs, image)?;
             }
             Ok(())

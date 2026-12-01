@@ -466,17 +466,19 @@ def test_descriptors_go_with_their_process():
 
 
 def test_a_server_without_pages_for_its_windows_says_so():
-    # The build has 5 programs, so 15 pages from P_PROG0 + 5 would be
+    # The build has 5 programs, so 16 pages from P_PROG0 + 5 would be
     # free, less one for the kernel's log, if each took one page; init
     # and the two servers take 4 each, the disk server a window more,
-    # leaving one window, and an open needs two: block 0 and the tree's
-    # root. Each page the file server's image takes past one costs two
+    # leaving two windows, and an open needs three: blocks 0 and 1, the
+    # superblocks the mount reads, and the tree's root (a window is made
+    # for each block until there are NWIN, win.rs). Each page the file
+    # server's image takes past one costs two
     # more: one in the image, one in its process; and its state takes
     # four pages of heap (with a record for each of NFILE files and a
     # directory for each of NPROC processes). The process table's pages
     # come before them all.
     program = report(open_("f"), data=string("f", "f"))
-    pages = L["P_PROG0"] + 5 + 18 + fs_more_pages() + TABLE_PAGES
+    pages = L["P_PROG0"] + 5 + 19 + fs_more_pages() + TABLE_PAGES
     assert said(run(program, ram_pages=pages, disk=disk(f="x"))) == [L["E_NOMEM"]]
     assert said(run(program, ram_pages=pages + 1, disk=disk(f="x"))) == [0]
 
@@ -539,10 +541,11 @@ def test_two_processes_read_files_at_once():
         reader("b", "b"),
         disk=disk(10, dirs=("d",), d__a=a, b=b),
         max_steps=150_000_000,
-        # Five processes and the disk server's windows for both files: a
+        # Five processes and the disk server's windows for both files,
+        # and one for block 1, the second superblock the mount reads: a
         # read the server has no page for fails, which reader takes as
         # the end of the file.
-        ram_pages=L["P_PROG0"] + 36 + fs_more_pages() + TABLE_PAGES,
+        ram_pages=L["P_PROG0"] + 37 + fs_more_pages() + TABLE_PAGES,
     )
     sums = sum(map(ord, a)), sum(map(ord, b))
     assert sorted(result.code_of(p) for p in (3, 4)) == sorted(sums)

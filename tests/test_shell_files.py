@@ -19,9 +19,10 @@ def shell():
 
 def disk(blocks: int = 8, dirs: tuple[str, ...] = (), **files: str):
     """A new disk holding a filesystem with the shell, /bin/sh, and these
-    directories and text files: (path, blocks). blocks counts those left
-    once the shell is on it, so that the blocks a test makes are numbered
-    from 1 + SH_BLOCKS. A file's name may hold slashes, as __ ."""
+    directories and text files: (path, blocks). blocks is the
+    filesystem's size less the shell's blocks, so that the blocks a test
+    makes are numbered from 2 + SH_BLOCKS, after the two superblocks and
+    the shell's. A file's name may hold slashes, as __ ."""
     path = new_disk()
     made, _ = shell_filesystem(blocks + SH_BLOCKS)
     for name in dirs:
@@ -74,7 +75,13 @@ def test_cat_follows_a_path(shell):
 
 def test_cat_reads_a_file_over_several_blocks(shell):
     text = "".join(chr(ord("a") + i % 26) for i in range(2 * PAGE + 5)) + "\n"
-    on = disk(6, big=text)
+    # Eight: two superblocks, the leaf and big's three blocks leave two
+    # (the host tool frees the leaf the write copied). The first read of
+    # a file just written stamps its access time (relatime), a commit
+    # that copies the leaf and holds the old one until the next: starting
+    # /bin/sh takes one, and cat's read of big the other, which frees the
+    # first.
+    on = disk(8, big=text)
     assert said(shell, "cat big\n", on) == f"$ cat big\n{text}$ \n"
 
 
@@ -134,7 +141,9 @@ def test_write_replaces_a_file_and_frees_what_it_held(shell):
     said(shell, "write motd new text\n", on)
     made = Filesystem.load(on[0])
     assert made.read("motd") == "new text\n"
-    assert len(made.free_blocks()) == 8 - 3  # 0, the tree's leaf and motd's block
+    # Blocks 0 and 1, the tree's leaf and motd's block: free counts held
+    # blocks, which only the older superblock's tree still needs.
+    assert len(made.free_blocks()) == 8 - 4
 
 
 def test_mkdir_rm_and_rmdir(shell):
@@ -155,14 +164,20 @@ def test_mkdir_rm_and_rmdir(shell):
     )
     made = Filesystem.load(on[0])
     assert [name for name, _ in made.listdir()] == ["bin"]
-    # All but block 0, the shell's and the tree's one leaf, at the end.
-    assert made.free_blocks() == list(range(1 + SH_BLOCKS, 7 + SH_BLOCKS))
+    # All but blocks 0 and 1, the shell's and the tree's one leaf, at the
+    # end (held blocks count as free).
+    assert made.free_blocks() == list(range(2 + SH_BLOCKS, 7 + SH_BLOCKS))
 
 
 def test_a_full_disk_is_said(shell):
-    # One block is free: b needs it for its data and another for the
-    # leaf's new copy, but a directory takes no block of its own.
-    on = disk(4, a="first\n")
+    # Six: two superblocks, the leaf and a's block leave two. Starting
+    # /bin/sh stamps its access time (relatime: its first read since it
+    # was written), a commit that copies the leaf into one and holds the
+    # old leaf, so one is free. b needs it for its data and another for
+    # the leaf's new copy, but a directory takes no block of its own:
+    # mkdir copies the leaf into it, and its commit frees the held one,
+    # which cat's first read of a then copies the leaf into.
+    on = disk(6, a="first\n")
     out = said(shell, "write b more\nmkdir d\ncat a\n", on)
     assert out.endswith(
         "$ write b more\nsh: b: no space left\n$ mkdir d\n$ cat a\nfirst\n$ \n"
