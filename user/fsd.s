@@ -260,6 +260,7 @@ fs_more_w:  .words 5                   # a1 to a5 of the last call
 fs_pathbuf: .words (PATH_MAX + 3) / 3  # a path coming in, PATH_MAX + 1 trytes
 fs_words:   .words (PATH_MAX + 3) / 3  # what goes out: stat's words, a name,
                                        # the current directory's path
+fs_runas:   .words 2                   # the ids spawnas is to run a program as
 fs_key:     .words KEY_MAX             # a key fs_find looks for
 fs_found:   .words 2                   # and what it found
 

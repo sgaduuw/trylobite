@@ -376,7 +376,7 @@ anything but run a file that no class may run. A refusal is `E_ACCES`
 | any path | search (x) on each directory a name is looked up in, the last included: `E_ACCES` there, for a name that exists or not |
 | `open` | read (r) for reading, write (w) for writing, both for both; a directory read; a file `open` with `O_CREAT` makes is the caller's whatever its mode |
 | making a name (`open` with `O_CREAT`, `mkdir`), removing one (`unlink`, `rmdir`) or `rename` | write on the directory, both directories for `rename`, and write on a directory that `rename` moves to another parent, whose `..` changes. In a sticky directory (`MODE_STICKY`, 0o1000, as `/tmp` is on Unix) only the file's owner, the directory's or root may remove or rename a name: `E_PERM` |
-| `spawnf` | x on the file; a directory is `E_ACCES`. With `MODE_SETUID` (0o4000) the program runs as the file's owner, effective and saved (`spawnw`'s run-as); `MODE_SETGID` is kept but means nothing yet |
+| `spawnf` | x on the file; a directory is `E_ACCES`. With `MODE_SETUID` (0o4000) the program runs as the file's owner, effective and saved (`spawnw`'s run-as); with `MODE_SETGID` (0o2000) it runs in the file's group, effective and saved, its real group and supplementary groups the caller's (`spawnas`, so the group goes with the user id in one call) |
 | `chdir` | x on the directory |
 | `chmod` | the owner or root: `E_PERM` |
 | `chown` | root gives anything to anyone; the owner may only give it one of its own groups, and that takes away setuid and setgid. Else `E_PERM` |
@@ -678,8 +678,7 @@ directory with anything in it.
 
 ## Later
 
-- setgid: a directory's group for what is made in it, and a program
-  running in its file's group.
+- setgid on a directory: its group for what is made in it.
 - A repair mode for `fsck`: link counts, directory sizes, the
   superblock's counts, entries naming nothing, and unreachable inodes
   into a `lost+found`. It has to go through the file server, which

@@ -613,8 +613,10 @@ impl Server {
         if node.size < EXEC_HEAD {
             return Err(E_NOEXEC);
         }
-        // A setuid program runs as its owner.
-        let run_as = if node.mode & MODE_SETUID != 0 { node.uid } else { KEEP_ID };
+        // A setuid program runs as its owner, a setgid one in its file's
+        // group (its real ids and supplementary groups stay the caller's).
+        let run_uid = if node.mode & MODE_SETUID != 0 { node.uid } else { KEEP_ID };
+        let run_gid = if node.mode & MODE_SETGID != 0 { node.gid } else { KEEP_ID };
         let first = self.fs.bmap(ino, 0)?;
         if first == NO_BLOCK {
             return Err(E_NOEXEC);
@@ -648,7 +650,21 @@ impl Server {
                 self.fs.store.read_into(blocks[k], k)?;
             }
             let left = if fb == 0 {
-                child = sys::call(SYS_SPAWNW, 0, self.caller, self.a[1], self.a[2], run_as);
+                // spawnas reads the ids from memory, so they sit in a
+                // buffer of their own: words() is the out-buffer of every
+                // node sum and stat, and a read in between would have
+                // overwritten them.
+                let runas = sys::runas();
+                sys::set_word(runas, (RA_UID / 3) as usize, run_uid);
+                sys::set_word(runas, (RA_GID / 3) as usize, run_gid);
+                child = sys::call(
+                    SYS_SPAWNAS,
+                    0,
+                    self.caller,
+                    self.a[1],
+                    self.a[2],
+                    sys::addr(runas),
+                );
                 if child < 0 {
                     return Err(child);
                 }

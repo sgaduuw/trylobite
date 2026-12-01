@@ -135,6 +135,27 @@ def test_a_program_runs_only_with_an_x_and_a_setuid_one_as_its_owner(shell):
     ), out
 
 
+def test_a_setgid_program_runs_in_its_files_group_for_someone_who_is_not_root(shell):
+    out = said(
+        shell,
+        "cp /bin/id /myid\nchmod 755 /myid\nchown 0:5 /myid\nasuser 7 7 /myid\n"
+        "chmod 2755 /myid\nasuser 7 7 /myid\nls -l /myid\n"
+        "chmod 6755 /myid\nasuser 7 7 /myid\n"
+        "chmod 2644 /myid\nasuser 7 7 /myid\n",
+    )
+    assert "$ asuser 7 7 /myid\nuid=7 gid=7 groups=7\n$ chmod 2755 /myid\n" in out, out
+    assert "$ asuser 7 7 /myid\nuid=7 gid=7 egid=5 groups=7\n$ ls -l /myid\n" in out, (
+        out
+    )
+    assert "$ ls -l /myid\n-rwxr-sr-x  1    0    5" in out, out
+    assert "$ asuser 7 7 /myid\nuid=7 gid=7 euid=0(root) egid=5 groups=7\n" in out, out
+    assert out.endswith(
+        "$ chmod 2644 /myid\n$ asuser 7 7 /myid\n"
+        # asuser is the program that spawns, so it is the one that complains
+        "asuser: /myid: permission denied\nsh: exit 127\n$ \n"
+    ), out
+
+
 def test_a_copy_keeps_the_permissions_so_a_program_stays_one(shell):
     out = said(shell, "cp /bin/echo /e\n/e hi\nls -l /e\n")
     assert "$ /e hi\nhi\n$ ls -l /e\n-rwxr-xr-x " in out, out

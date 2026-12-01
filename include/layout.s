@@ -1491,7 +1491,7 @@
                                           # puts one: 0o755, anyone may run it
         .equ  MODE_MAX, 4095              # permission bits there are: 0o7777
         .equ  MODE_SETUID, 2048           # 0o4000: a program runs as its owner
-        .equ  MODE_SETGID, 1024           # 0o2000: kept, but means nothing yet
+        .equ  MODE_SETGID, 1024           # 0o2000: a program runs in its file's group
         .equ  MODE_STICKY, 512            # 0o1000: in a directory, only a file's
                                           # owner (or the directory's, or root)
                                           # may remove or rename it

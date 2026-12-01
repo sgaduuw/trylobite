@@ -308,6 +308,32 @@ def test_spawnas_refuses_a_bad_record_and_starts_nothing(
     assert result.code_of(2) == plain
 
 
+def test_a_non_root_caller_may_spawnas_keeping_both_ids():
+    disk, first = disk_with(whoall=program_file(WHOALL))
+    result = run(
+        start_as(first["whoall"], "KEEP_ID", "KEEP_ID", parent_setup=BECOME_5),
+        disk=disk,
+    )
+    assert result.code_of(0) == 53353  # as spawnw: euid 5, groups 3, real 5 and 3
+
+
+def test_a_record_ending_on_the_pages_last_tryte_is_read():
+    # Words at 9837 and 9840 hold 9836 to 9841: exactly the page's last six.
+    assert fs.L["PAGE"] // 2 == 9841
+    setup = """
+        li    t0, V_USER + 9837
+        li    t1, 5
+        sw    t1, RA_UID(t0)
+        li    t1, 7
+        sw    t1, RA_GID(t0)"""
+    disk, first = disk_with(whoall=program_file(WHOALL))
+    result = run(
+        start_as(first["whoall"], "KEEP_ID", "KEEP_ID", "V_USER + 9837", setup),
+        disk=disk,
+    )
+    assert result.code_of(0) == 57703
+
+
 def test_the_whole_image_lands_and_nothing_else():
     # The image's last word sits at the page's top word; below V_USER the
     # page is clear, and the child has no window of its own.

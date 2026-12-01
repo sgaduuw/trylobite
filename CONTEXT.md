@@ -3017,7 +3017,7 @@ does (docs/filesystem.md, Permissions).
   (`MODE_PROGRAM`), and `cp` keeps a file's permissions, so a copied
   program still runs; root needs any x bit to run a file, as on Unix.
 - **Sticky directories** cost a few lines and make a shared `/tmp`
-  safe, so they are in; setgid directories and programs are not yet.
+  safe, so they are in; setgid programs followed (`spawnas`), setgid directories are not yet.
 
 ### 2026-11-28 · ssh, sshd and a library of audited crypto
 
