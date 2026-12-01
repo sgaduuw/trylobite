@@ -13,7 +13,7 @@
 use crate::bits::Bits;
 use crate::layout::*;
 use crate::node;
-use crate::store::Store;
+use crate::store::{Slot, Store};
 use crate::Result;
 
 /// A time: seconds since 1970-01-01 UTC and nanoseconds.
@@ -85,10 +85,100 @@ impl Inode {
     }
 }
 
-/// The superblock's fields that change, as one call left them.
+/// An entry of the superblock's root table: a tree and where it came
+/// from. Entry 0 is the live filesystem; the table has room for more
+/// (snapshots, transactions, subvolumes), and entries never move, so
+/// `origin` names one for good.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Root {
+    /// RT_NONE or RT_LIVE.
+    pub kind: i64,
+    /// The tree's root node.
+    pub root: i64,
+    /// That node's sum.
+    pub sum: i64,
+    /// The index of the entry it was made from.
+    pub origin: i64,
+    /// The commit it was made at.
+    pub base: i64,
+    /// The inode it is attached to.
+    pub attach: i64,
+    pub made: Time,
+    /// Who made it.
+    pub owner: i64,
+    /// Its name, packed as a directory entry's is.
+    pub name: [i64; NAME_WORDS as usize],
+}
+
+impl Root {
+    pub const EMPTY: Root = Root {
+        kind: RT_NONE,
+        root: 0,
+        sum: 0,
+        origin: 0,
+        base: 0,
+        attach: 0,
+        made: Time { secs: 0, nanos: 0 },
+        owner: 0,
+        name: [0; NAME_WORDS as usize],
+    };
+
+    /// Word `k` of the entry, as the disk has it.
+    fn word(&self, k: i64) -> i64 {
+        const NANOS: i64 = RT_TIME + 1;
+        match k {
+            RT_KIND => self.kind,
+            RT_ROOT => self.root,
+            RT_SUM => self.sum,
+            RT_ORIGIN => self.origin,
+            RT_BASE => self.base,
+            RT_ATTACH => self.attach,
+            RT_TIME => self.made.secs,
+            NANOS => self.made.nanos,
+            RT_OWNER => self.owner,
+            _ => self.name[(k - RT_NAME) as usize],
+        }
+    }
+
+    /// Set word `k` of the entry.
+    fn set_word(&mut self, k: i64, w: i64) {
+        const NANOS: i64 = RT_TIME + 1;
+        match k {
+            RT_KIND => self.kind = w,
+            RT_ROOT => self.root = w,
+            RT_SUM => self.sum = w,
+            RT_ORIGIN => self.origin = w,
+            RT_BASE => self.base = w,
+            RT_ATTACH => self.attach = w,
+            RT_TIME => self.made.secs = w,
+            NANOS => self.made.nanos = w,
+            RT_OWNER => self.owner = w,
+            _ => self.name[(k - RT_NAME) as usize] = w,
+        }
+    }
+}
+
+/// The root table entry whose first word is word `at` of slot `s`.
+pub(crate) fn read_root<S: Store>(st: &S, s: Slot, at: usize) -> Root {
+    let mut r = Root::EMPTY;
+    for k in 0..RT_WORDS {
+        r.set_word(k, st.word(s, at + k as usize));
+    }
+    r
+}
+
+/// Write `r` as the root table entry whose first word is word `at` of
+/// slot `s`.
+pub(crate) fn write_root<S: Store>(st: &mut S, s: Slot, at: usize, r: &Root) {
+    for k in 0..RT_WORDS {
+        st.set_word(s, at + k as usize, r.word(k));
+    }
+}
+
+/// The superblock's fields that change, as one call left them. The
+/// root is the live entry's.
 #[derive(Clone, Copy)]
 struct Head {
-    root: i64,
     next_ino: i64,
     inodes: i64,
 }
@@ -100,7 +190,11 @@ pub struct Fs<S: Store> {
     pub mounted: bool,
     /// Blocks in the filesystem.
     pub blocks: i64,
+    /// The live tree's root node as this call has it.
     pub root: i64,
+    /// The root table's live entry as the last commit wrote it, its root
+    /// included: what an abort goes back to.
+    pub live: Root,
     pub seq: i64,
     pub next_ino: i64,
     pub inodes: i64,
@@ -135,12 +229,13 @@ const fn word_of(offset: i64) -> usize {
 
 impl<S: Store> Fs<S> {
     pub const fn new(store: S) -> Self {
-        let none = Head { root: 0, next_ino: 0, inodes: 0 };
+        let none = Head { next_ino: 0, inodes: 0 };
         Fs {
             store,
             mounted: false,
             blocks: 0,
             root: 0,
+            live: Root::EMPTY,
             seq: 0,
             next_ino: 0,
             inodes: 0,
@@ -166,12 +261,13 @@ impl<S: Store> Fs<S> {
         self.mounted = false;
         self.blocks = 0;
         self.root = 0;
+        self.live = Root::EMPTY;
         self.seq = 0;
         self.next_ino = 0;
         self.inodes = 0;
         self.now = Time { secs: 0, nanos: 0 };
         self.owner = (0, 0);
-        self.committed = Head { root: 0, next_ino: 0, inodes: 0 };
+        self.committed = Head { next_ino: 0, inodes: 0 };
         self.used.empty();
         self.fresh.empty();
         self.freed.empty();
@@ -208,9 +304,17 @@ impl<S: Store> Fs<S> {
         let s = self.store.zero(leaf)?;
         node::init(&mut self.store, s, 0);
         self.root = leaf;
+        // No tree is committed yet: the commit below fills in the root.
+        self.live = Root {
+            kind: RT_LIVE,
+            attach: ROOT_INO,
+            made: self.now,
+            owner: self.owner.0,
+            ..Root::EMPTY
+        };
         self.next_ino = ROOT_INO;
         self.inodes = 0;
-        self.committed = Head { root: 0, next_ino: ROOT_INO, inodes: 0 };
+        self.committed = Head { next_ino: ROOT_INO, inodes: 0 };
         self.mounted = true;
         let ino = self.new_inode(T_DIR, MODE_DIR, ROOT_INO)?;
         debug_assert_eq!(ino.ino, ROOT_INO);
@@ -219,7 +323,9 @@ impl<S: Store> Fs<S> {
 
     /// Read the superblock and walk the tree, to learn which blocks are
     /// in use: E_NOFS if the disk holds no filesystem of this version,
-    /// E_IO if what it holds is damaged.
+    /// E_IO if what it holds is damaged. A root table entry of a kind
+    /// this version does not know is E_NOFS too: a newer version wrote
+    /// it, and half reading its disk could write over what it meant.
     pub fn mount(&mut self) -> Result<()> {
         self.mounted = false;
         self.forget_cached();
@@ -236,18 +342,28 @@ impl<S: Store> Fs<S> {
         if st.word(s, SB_SUM as usize) != st.sum_words(s, SB_WORDS as usize, SB_SUM as usize) {
             return Err(E_IO);
         }
+        // Only the live entry is in use in this version.
+        for i in 1..ROOT_MAX {
+            if st.word(s, (SB_TABLE + i * RT_WORDS + RT_KIND) as usize) != RT_NONE {
+                return Err(E_NOFS);
+            }
+        }
+        self.live = read_root(st, s, SB_TABLE as usize);
         self.blocks = st.word(s, word_of(FS_HEAD_BLOCKS));
-        self.root = st.word(s, SB_ROOT as usize);
+        self.root = self.live.root;
         self.seq = st.word(s, SB_SEQ as usize);
         self.next_ino = st.word(s, SB_NEXT_INO as usize);
         self.inodes = st.word(s, SB_INODES as usize);
-        if !(2..=FS_MAX_BLOCKS).contains(&self.blocks) || !self.in_range(self.root) {
+        if self.live.kind != RT_LIVE
+            || !(2..=FS_MAX_BLOCKS).contains(&self.blocks)
+            || !self.in_range(self.root)
+        {
             return Err(E_IO);
         }
         self.used.set(0);
         self.mark_boot()?;
         self.walk(self.root, -1)?;
-        self.committed = Head { root: self.root, next_ino: self.next_ino, inodes: self.inodes };
+        self.committed = Head { next_ino: self.next_ino, inodes: self.inodes };
         self.mounted = true;
         Ok(())
     }
@@ -396,7 +512,7 @@ impl<S: Store> Fs<S> {
     pub fn changed(&self) -> bool {
         !self.fresh.is_empty()
             || !self.freed.is_empty()
-            || self.root != self.committed.root
+            || self.root != self.live.root
             || self.next_ino != self.committed.next_ino
             || self.inodes != self.committed.inodes
     }
@@ -412,11 +528,20 @@ impl<S: Store> Fs<S> {
         let seq = self.seq + 1;
         self.store.set_seq(seq);
         let s = self.store.load(0)?;
+        // The live entry changes in place (a Root is costly to copy in the
+        // file server), and goes back if the disk refuses. The root
+        // node's sum is not recorded yet: RT_SUM is 0.
+        let was = (self.live.root, self.live.sum);
+        self.live.root = self.root;
+        self.live.sum = 0;
         let st = &mut self.store;
         st.set_word(s, word_of(FS_HEAD_MAGIC), FS_MAGIC);
         st.set_word(s, word_of(FS_HEAD_VERSION), FS_VERSION);
         st.set_word(s, word_of(FS_HEAD_BLOCKS), self.blocks);
-        st.set_word(s, SB_ROOT as usize, self.root);
+        write_root(st, s, SB_TABLE as usize, &self.live);
+        for i in (SB_TABLE + RT_WORDS) as usize..SB_WORDS as usize {
+            st.set_word(s, i, 0);
+        }
         st.set_word(s, SB_SEQ as usize, seq);
         st.set_word(s, SB_NEXT_INO as usize, self.next_ino);
         st.set_word(s, SB_INODES as usize, self.inodes);
@@ -425,13 +550,14 @@ impl<S: Store> Fs<S> {
         if let Err(e) = self.store.flush() {
             self.mounted = false;
             self.store.discard();
+            (self.live.root, self.live.sum) = was;
             return Err(e);
         }
         self.seq = seq;
         self.used.remove_all(&self.freed);
         self.freed.empty();
         self.fresh.empty();
-        self.committed = Head { root: self.root, next_ino: self.next_ino, inodes: self.inodes };
+        self.committed = Head { next_ino: self.next_ino, inodes: self.inodes };
         Ok(())
     }
 
@@ -443,7 +569,7 @@ impl<S: Store> Fs<S> {
         self.used.remove_all(&self.fresh);
         self.fresh.empty();
         self.freed.empty();
-        self.root = self.committed.root;
+        self.root = self.live.root;
         self.next_ino = self.committed.next_ino;
         self.inodes = self.committed.inodes;
     }

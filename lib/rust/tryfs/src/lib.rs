@@ -48,7 +48,7 @@ pub mod check;
 #[cfg(feature = "std")]
 pub mod mem;
 
-pub use fs::{Fs, Inode, Time};
+pub use fs::{Fs, Inode, Root, Time};
 pub use key::Key;
 pub use store::{Slot, Store};
 
@@ -60,3 +60,5 @@ pub type Result<T> = core::result::Result<T, Error>;
 mod tests;
 #[cfg(all(test, feature = "std"))]
 mod power;
+#[cfg(all(test, feature = "std"))]
+mod supers_tests;

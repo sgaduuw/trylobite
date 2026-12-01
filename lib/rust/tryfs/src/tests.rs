@@ -15,7 +15,7 @@ pub(crate) fn cps(s: &str) -> Vec<i32> {
     s.chars().map(|c| c as i32).collect()
 }
 
-fn new(blocks: usize) -> Fs<MemStore> {
+pub(crate) fn new(blocks: usize) -> Fs<MemStore> {
     let mut fs = Fs::new(MemStore::new(blocks));
     fs.now = Time { secs: 1_800_000_000, nanos: 5 };
     fs.format(blocks as i64).unwrap();
@@ -28,7 +28,7 @@ fn ok(fs: &mut Fs<MemStore>) {
 }
 
 /// Mount the disk afresh from its image, as another program would.
-fn remount(fs: &Fs<MemStore>) -> Fs<MemStore> {
+pub(crate) fn remount(fs: &Fs<MemStore>) -> Fs<MemStore> {
     let mut again = Fs::new(MemStore::from_image(&fs.store.image()));
     again.mount().unwrap();
     again
