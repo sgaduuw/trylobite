@@ -1104,7 +1104,8 @@ windows and answers `call`s to open files and to make and
 remove files and directories, and descriptor calls to read, write and
 list what was opened, keeping each open file and each process's current
 directory and umask; each call that changes something is a transaction,
-on the disk before the reply or not at all. It registers as `fs`, protocol `FS_PROTOCOL`, and clients find it by that name. It
+on the disk before the reply or not at all. It registers as `fs`,
+protocol `FS_PROTOCOL`, and clients find it by that name. It
 also starts program files: a program from the disk is the file server's
 doing, not the kernel's (`spawnw`). `tools/fs.py` makes and changes
 filesystems on the host, and stores a `.s` or `.dti` file as a program,

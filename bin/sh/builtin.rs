@@ -1,9 +1,9 @@
 //! The built-ins: exit; ls, cat, write, rm, mkdir, rmdir, cd and pwd,
 //! which use the filesystem through the file server; umask, the mask it
-//! makes files with; and export, unset,
-//! env and set for variables. Each prints to descriptors 1 and 2 as they
-//! are, so redirections and pipes reach it, and gives a status: 0 when
-//! it did what it was asked, 1 when not, having said why, as Unix's.
+//! makes files with; and export, unset, env and set for variables. Each
+//! prints to descriptors 1 and 2 as they are, so redirections and pipes
+//! reach it, and gives a status: 0 when it did what it was asked, 1 when
+//! not, having said why, as Unix's.
 
 use trystd::fs::{self, File, OpenOptions};
 use trystd::prelude::*;

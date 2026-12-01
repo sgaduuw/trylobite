@@ -1424,10 +1424,11 @@
         .equ  T_DIR, 2                    # a directory
         .equ  ROOT_INO, 1                 # the root directory, /
         .equ  NO_INO, 0
-        .equ  MODE_FILE, 420              # the permissions the host tool (and mkfs's
-                                          # root) gives a file: 0o644
-        .equ  MODE_DIR, 493               # ... and a directory's: 0o755 (a running
-                                          # process's are what it asks, less its umask)
+        .equ  MODE_FILE, 420              # the permissions the host tool gives a
+                                          # file: 0o644
+        .equ  MODE_DIR, 493               # ... and a directory's (mkfs's root
+                                          # too): 0o755 (a running process's are
+                                          # what it asks, less its umask)
         .equ  MODE_PROGRAM, 493           # ... and a program file's, as tools/fs.py
                                           # puts one: 0o755, anyone may run it
         .equ  MODE_MAX, 4095              # permission bits there are: 0o7777
