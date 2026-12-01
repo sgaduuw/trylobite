@@ -261,7 +261,9 @@ pub struct Fs<S: Store> {
     /// commit has written since. Good for one not mounted means its tree
     /// walked whole: the fallback to it is there.
     pub supers: [Super; FS_SUPERS as usize],
-    /// The superblock [`Fs::mount`] took.
+    /// The superblock holding the state this Fs has: the one
+    /// [`Fs::mount`] took, then the one each commit writes, which a mount
+    /// afresh would take.
     pub super_used: usize,
     /// Whether the disk holds a filesystem this crate can read, as far as
     /// [`Fs::mount`] found.
@@ -817,7 +819,8 @@ impl<S: Store> Fs<S> {
             return Err(e);
         }
         self.seq = seq;
-        self.supers[super_block(seq) as usize] = Super::Good(seq);
+        self.super_used = super_block(seq) as usize;
+        self.supers[self.super_used] = Super::Good(seq);
         self.used.remove_all(&self.held);
         self.held.empty();
         self.held.add_all(&self.freed);

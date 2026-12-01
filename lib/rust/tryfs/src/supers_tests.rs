@@ -1044,3 +1044,19 @@ fn a_remount_holds_the_blocks_the_older_boot_record_alone_names() {
         "a mount afresh holds what the commit held"
     );
 }
+
+/// super_used names the superblock holding the state the Fs has: the one
+/// the mount took, then the one each commit writes, which a mount afresh
+/// would take. The host tool reports it after changes in one batch.
+#[test]
+fn super_used_follows_each_commit() {
+    let mut fs = new(10);
+    assert_eq!((fs.seq, fs.super_used), (2, 0), "format's second commit is block 0's");
+    fs.create(ROOT_INO, &cps("a"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap();
+    assert_eq!((fs.seq, fs.super_used), (3, 1));
+    assert_eq!(remount(&fs).super_used, fs.super_used);
+    fs.commit_both().unwrap(); // nothing changed: the second commit alone
+    assert_eq!((fs.seq, fs.super_used), (4, 0));
+    assert_eq!(remount(&fs).super_used, fs.super_used);
+}
