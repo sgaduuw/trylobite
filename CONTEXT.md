@@ -3,6 +3,81 @@
 The decisions behind trylobite and why they were made. Add an entry at
 the end when you make one someone might later want to undo.
 
+## Glossary
+
+What each term means here and where it lives. A change that adds a
+domain term or changes what one means updates this list.
+
+- **ASID**: a process's address-space number for the TLB, its slot's
+  number plus 1; a slot spawned into again starts a new epoch, and each
+  hart runs `fence.vm` for it once (AGENTS.md, `resume`).
+- **Block window**: a page of a process's at `V_BLOCK + PAGE * k`, for
+  k below `NWIN` (9), made with `SYS_WINDOW`; disk calls copy a block
+  into or out of one. The file server keeps its block cache in its
+  windows (`user/rust/fsd/src/win.rs`).
+- **Child sum**: the sum (`N_SUM`) of an inner node's child, kept in
+  the parent's item value beside the child's block (`CH_SUM`,
+  `CH_BLOCK`); a read compares the child with it (docs/filesystem.md,
+  The tree).
+- **Commit**: putting one call's changes on the disk, `Fs::commit`:
+  seal the new nodes, flush them, write the superblock in the other
+  block, flush again (`lib/rust/tryfs/src/fs.rs`). `SB_SEQ` counts them.
+- **Descriptor, handle**: a descriptor is a (server, handle) pair in a
+  process's record, `NDESC` (81) of them, put there only by that server
+  (`SYS_GIVE`); the handle is the server's own number for what it gave
+  (`kernel/rust/trykern/src/desc.rs`).
+- **Direct map**: every physical page up to `MEM_MAX` mapped at
+  physical + `DMAP` in every address space, for the kernel, which
+  reaches physical memory through it (`include/layout.s`).
+- **Fallback**: a mount taking the older sound superblock because the
+  newest one's tree is damaged (`Fs::mount`).
+- **Fresh block**: one the current call allocated; nothing on the disk
+  points to it, so it may change in place and be written early.
+  *Freed* blocks are those the call stopped using (`fs.rs`).
+- **Held block, the hold**: a block freed by the last commit, or used
+  by the older superblock's tree alone, kept in use until the next
+  commit so that the fallback's tree stays whole; rebuilt at mount
+  (`Fs::held`, `hold_older`).
+- **Host tool**: `tools/rust/tryfs`, a host program over the tryfs crate
+  that makes and reads disk images, run through `tools/fs.py`.
+- **Image**: a program as loaded, in pages from `P_PROG0`; its first
+  word (`IMAGE_PAGES`) says how many pages it takes if more than one.
+  The file server's is `FS_PAGES`, which `user/fsd.s` works out.
+- **Live entry**: entry 0 of the root table, kind `RT_LIVE`: the
+  filesystem's tree.
+- **Lookup, server**: a server is a process that answers others' calls
+  and registers a name (`SYS_REGISTER`); a client finds it with
+  `SYS_LOOKUP` and checks its protocol version (`names.rs`).
+- **Process record**: a slot's words, at the `PCB_` offsets in
+  `include/layout.s` (`kernel/rust/trykern/src/proc.rs`).
+- **Root table**: the trees a filesystem holds, `ROOT_MAX` entries of
+  `RT_WORDS` words from `SB_TABLE` in each superblock; entries never
+  move (docs/filesystem.md, The superblocks).
+- **Run-as user**: the user `spawnw` starts a child as, effective and
+  saved, given in `a5` by a root caller: how the file server applies a
+  setuid bit (`cred.rs`, `run_as`).
+- **Sealing**: filling in a node's `N_SEQ` and `N_SUM` before it is
+  written (`node::seal`); the commit seals new nodes children first, so
+  each parent can record its child sums (`Fs::seal_tree`).
+- **Slot**: an entry of the kernel's process table, `NPROC` (243) of
+  them; its index is the process id. A thread is a slot whose
+  `PCB_SPACE` names another's address space.
+- **Superblocks**: blocks 0 and 1 (`FS_SUPERS`), written in turn by a
+  commit's parity; each holds the root table, the counts and, on a disk
+  the kernel boots from, the boot record (docs/filesystem.md).
+- **Torn write**: a block write cut part way by a power failure, its
+  first words new and the rest as before (`MemStore`'s power cut,
+  `lib/rust/tryfs/src/power.rs`).
+- **Transaction**: every file-server call that changes the disk, ended
+  by a commit or an abort (`Fs::abort`), so the disk holds the tree as
+  the last commit left it.
+- **trystd**: the system library every Rust program depends on, with
+  std's names over the kernel's calls (`lib/rust/trystd`).
+- **tryfs**: the filesystem format as one `no_std` crate, shared by the
+  file server and the host tool (`lib/rust/tryfs`).
+- **Umask**: a process's file creation mask, kept by the file server per
+  process (`FS_UMASK`), `UMASK_DEFAULT` (0o022) when it has none.
+
 ---
 
 ### 2026-11-18 · A separate repository, with detrytus pinned

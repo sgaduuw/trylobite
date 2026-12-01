@@ -3,7 +3,8 @@
 Instructions for AI coding agents working on trylobite. Read this before
 your first change; [`CONTEXT.md`](CONTEXT.md) records why things are the
 way they are, and gets a new entry when you make a decision of the same
-weight.
+weight. Its Glossary, near the top, defines the domain terms: a change
+that adds a term or changes what one means updates it.
 
 [`docs/kernel.md`](docs/kernel.md) is the reference: the memory map,
 every system call, each server and its protocol, and the shell.
