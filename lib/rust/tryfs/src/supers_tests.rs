@@ -777,3 +777,84 @@ fn a_root_that_gives_way_to_a_stale_child_fails() {
     }
     assert_eq!(fs.delete(last), Err(E_IO));
 }
+
+/// The root's lost write after the mount, as a_read_through_a_stale_child_fails
+/// is a child's: a read through the old tree's root, sound and still on the
+/// disk, must fail.
+#[test]
+fn a_read_through_a_stale_root_fails() {
+    let (image, old, new, zzz) = zzz();
+    let mut fs = Fs::new(MemStore::from_image(&image));
+    fs.mount().unwrap();
+    assert!(fs.iget(zzz).is_ok(), "zzz is there on the sound disk");
+    fs.forget_cached();
+    fs.store = MemStore::from_image(&copied(&image, old[0], new[0])); // the root's write lost
+    let mut it = Item::new();
+    assert_eq!(fs.get(&Key::inode(zzz), &mut it), Err(E_IO), "a read through a stale root");
+}
+
+/// A commit that leaves the root as it is must not take a stale root's sum
+/// into the root table: a lost change that moves no count would then mount
+/// and check clean.
+#[test]
+fn a_commit_that_keeps_the_root_keeps_its_recorded_sum() {
+    let mut fs = tall();
+    let before = fs.store.image();
+    let old_root = fs.root as usize;
+    let ino = fs.next_ino - 1;
+    let mut n = fs.iget(ino).unwrap();
+    n.mtime = Time { secs: 1_900_000_000, nanos: 7 };
+    fs.iput(&n).unwrap();
+    fs.commit().unwrap();
+    let new_root = fs.root as usize;
+    let image = fs.store.image();
+    let w = 2 * PAGE as usize;
+    assert_ne!(old_root, new_root);
+    assert_eq!(
+        image[old_root * w..(old_root + 1) * w],
+        before[old_root * w..(old_root + 1) * w],
+        "the old root is still on the disk"
+    );
+    let mut fs = Fs::new(MemStore::from_image(&image));
+    fs.mount().unwrap();
+    fs.forget_cached();
+    fs.store = MemStore::from_image(&copied(&image, old_root, new_root)); // the root's write lost
+    let _ = fs.commit_both();
+    let mut m = Fs::new(MemStore::from_image(&fs.store.image()));
+    let silent = m.mount().is_ok() && check(&mut m).is_empty() && m.iget(ino).map(|n| n.mtime.secs) != Ok(1_900_000_000);
+    assert!(!silent, "the stale root mounted and checked clean with the mtime change gone");
+}
+
+/// The child a root gave way to is the root until the commit, with a sum
+/// the root table does not hold yet: a read through it, in the same call,
+/// still works.
+#[test]
+fn a_root_given_way_to_reads_before_the_commit() {
+    let mut fs = new(50);
+    let keys: Vec<Key> = (1000..1500).map(Key::inode).collect();
+    for k in &keys {
+        fs.put(k, &[7; INODE_WORDS as usize]).unwrap();
+    }
+    fs.commit().unwrap();
+    let mut fs = remount(&fs);
+    let root = fs.root;
+    assert_eq!(keys_of(&mut fs, root).len(), 2, "a root over two leaves");
+    let s = fs.node(root).unwrap();
+    let left = node::value(&fs.store, s, node::ITEMS, CH_BLOCK as usize);
+    let right = last_child(&mut fs, root);
+    let gone = keys_of(&mut fs, left);
+    for k in &gone {
+        assert_eq!(fs.delete(k), Ok(true));
+    }
+    assert_eq!(fs.root, right, "the root gave way to the right leaf");
+    assert!(!fs.is_fresh(right) && fs.root != fs.live.root);
+    let mut it = Item::new();
+    assert_eq!(fs.get(&keys[499], &mut it), Ok(true));
+    fs.commit().unwrap();
+    // The records are not a filesystem's, so not check: the tree's shape
+    // and sums, and the record read again.
+    let mut again = remount(&fs);
+    let left_over = 1 + keys.len() - gone.len(); // the root directory's inode too
+    assert_eq!(crate::check::records(&mut again).map(|r| r.len()).ok(), Some(left_over));
+    assert_eq!(again.get(&keys[499], &mut it), Ok(true));
+}

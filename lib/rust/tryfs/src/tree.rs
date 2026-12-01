@@ -52,7 +52,7 @@ impl<S: Store> Fs<S> {
     /// Go down from the root to the leaf that holds `k`, or would.
     fn descend(&mut self, k: &[i64], path: &mut Path) -> Result<()> {
         let mut b = self.root;
-        let mut sum = 0; // the root's is not compared (Fs::child)
+        let mut sum = self.live.sum; // the root's, as the root table records it
         path.depth = 0;
         loop {
             if path.depth == DEPTH {
@@ -89,7 +89,7 @@ impl<S: Store> Fs<S> {
                 None => k.words(),
             };
             let mut b = self.root;
-            let mut sum = 0; // the root's is not compared (Fs::child)
+            let mut sum = self.live.sum; // the root's, as the root table records it
             let mut upper: Option<(i64, usize)> = None; // the next leaf's separator
             let mut levels = 0;
             let s = loop {

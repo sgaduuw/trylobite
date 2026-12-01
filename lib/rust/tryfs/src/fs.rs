@@ -602,16 +602,19 @@ impl<S: Store> Fs<S> {
         Ok(s)
     }
 
-    /// Node `b`'s slot, as [`Fs::node`], reached from a parent that
-    /// records its sum as `sum`: E_IO if it is not the node written there
-    /// (a lost or misplaced write of a sound node). A fresh node's sum is
-    /// filled in at the commit, and the root has no parent (the mount
-    /// compares it with the root table's), so neither is compared: a walk
-    /// down from the root goes through this alone. The fresh set is asked
-    /// last, only when the sums differ: a read asks for every level.
+    /// Node `b`'s slot, as [`Fs::node`], reached from a parent, or for
+    /// the live root from the root table, that records its sum as `sum`:
+    /// E_IO if it is not the node written there (a lost or misplaced write
+    /// of a sound node). Not compared: a fresh node, whose sum is filled
+    /// in at the commit, and a root that is not the live one (the child
+    /// [`Fs::delete`] gave way to, compared when it took over). The fresh
+    /// set is asked only when the sums differ: a read asks for every level.
     pub fn child(&mut self, b: i64, sum: i64) -> Result<Slot> {
         let s = self.node(b)?;
-        if b != self.root && self.store.word(s, N_SUM as usize) != sum && !self.fresh.has(b) {
+        if self.store.word(s, N_SUM as usize) != sum
+            && !self.fresh.has(b)
+            && !(b == self.root && b != self.live.root)
+        {
             return Err(E_IO);
         }
         Ok(s)
@@ -722,10 +725,9 @@ impl<S: Store> Fs<S> {
         // The live entry changes in place (a Root is costly to copy in the
         // file server), and goes back if the disk refuses.
         let was = (self.live.root, self.live.sum);
-        self.live.root = self.root;
         let written = match self.seal_tree(seq) {
             Ok(sum) => {
-                self.live.sum = sum;
+                (self.live.root, self.live.sum) = (self.root, sum);
                 self.write_super(seq)
             }
             Err(e) => Err(e),
@@ -746,15 +748,21 @@ impl<S: Store> Fs<S> {
     }
 
     /// Seal every fresh node of the tree for commit `seq`, children
-    /// first, writing each one's sum into its parent: the root's sum (a
-    /// root that is not fresh: the sum it has). Fresh nodes hang only from
-    /// fresh parents (a change copies the path up to the root), so the
-    /// walk goes down into fresh children alone. Not recursive, so that
-    /// the file server's stack stays bounded: a stack of each node's block
-    /// and the position of the child it is at, and every slot found again
-    /// after a load, which may have moved it.
+    /// first, writing each one's sum into its parent: the root's sum. An
+    /// unchanged live root keeps the sum the root table records, not one
+    /// read from its block, so that a lost write of it is not recorded as
+    /// sound; the other root that is not fresh, the child [`Fs::delete`]
+    /// gave way to, has the sum its parent recorded, compared then. Fresh
+    /// nodes hang only from fresh parents (a change copies the path up to
+    /// the root), so the walk goes down into fresh children alone. Not
+    /// recursive, so that the file server's stack stays bounded: a stack
+    /// of each node's block and the position of the child it is at, and
+    /// every slot found again after a load, which may have moved it.
     fn seal_tree(&mut self, seq: i64) -> Result<i64> {
         use crate::tree::DEPTH;
+        if self.root == self.live.root {
+            return Ok(self.live.sum); // not fresh: the live root is in use
+        }
         let mut block = [0; DEPTH];
         let mut pos = [0; DEPTH];
         block[0] = self.root;
