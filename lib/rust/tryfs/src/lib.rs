@@ -58,3 +58,5 @@ pub type Result<T> = core::result::Result<T, Error>;
 
 #[cfg(all(test, feature = "std"))]
 mod tests;
+#[cfg(all(test, feature = "std"))]
+mod power;

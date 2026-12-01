@@ -1,6 +1,11 @@
 //! The host's store: a whole disk image in memory, as the disk tool and
 //! the tests use it. A disk image file is detrytus' (docs/platform.md):
 //! each tryte a little-endian i16, PAGE of them to a block.
+//!
+//! The blocks change in place, so the disk is them; a flush only seals
+//! the nodes. For the power-cut tests ([`MemStore::cut_after`]) it also
+//! keeps a disk of its own, which gets each flushed block in the order a
+//! disk would, until the power goes.
 
 use std::collections::{HashMap, HashSet};
 use std::vec::Vec;
@@ -21,6 +26,52 @@ pub struct MemStore {
     nodes: HashSet<usize>,
     checked: HashSet<usize>,
     seq: i64,
+    cut: Option<Cut>,
+}
+
+/// A power cut to come: the disk as the block writes since
+/// [`MemStore::cut_after`] have left it, and how many of them it takes.
+struct Cut {
+    disk: Vec<Vec<i64>>,
+    /// Block writes the disk takes in all; the next one is torn.
+    budget: usize,
+    /// Words of that torn write that reach the disk.
+    torn: usize,
+    /// Block writes the disk has taken.
+    writes: usize,
+    /// Whether the power has gone.
+    off: bool,
+}
+
+impl Cut {
+    /// Write `block` over disk block `s`, if the power holds: whether it
+    /// did.
+    fn write(&mut self, s: usize, block: &[i64]) -> bool {
+        if self.off {
+            return false;
+        }
+        if self.writes == self.budget {
+            self.disk[s][..self.torn].copy_from_slice(&block[..self.torn]);
+            self.off = true;
+            return false;
+        }
+        self.disk[s].copy_from_slice(block);
+        self.writes += 1;
+        true
+    }
+}
+
+/// The disk image file of `blocks`.
+fn image_of(blocks: &[Vec<i64>]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(blocks.len() * W * 6);
+    for block in blocks {
+        for &w in block {
+            for t in split(w) {
+                out.extend_from_slice(&(t as i16).to_le_bytes());
+            }
+        }
+    }
+    out
 }
 
 /// A balanced digit of base 3^9 and what is left above it.
@@ -58,6 +109,7 @@ impl MemStore {
             nodes: HashSet::new(),
             checked: HashSet::new(),
             seq: 0,
+            cut: None,
         }
     }
 
@@ -75,15 +127,32 @@ impl MemStore {
 
     /// The disk image file of these blocks.
     pub fn image(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.blocks.len() * W * 6);
-        for block in &self.blocks {
-            for &w in block {
-                for t in split(w) {
-                    out.extend_from_slice(&(t as i16).to_le_bytes());
-                }
-            }
+        image_of(&self.blocks)
+    }
+
+    /// Lose power after `writes` more block writes: the one after writes
+    /// only its first `torn` words (0: none of it), and every flush from
+    /// then on fails, E_IO. `usize::MAX` writes is no cut, only a count.
+    /// Called with nothing dirty, as right after a mount.
+    pub fn cut_after(&mut self, writes: usize, torn: usize) {
+        assert!(self.dirty.is_empty(), "a cut starts with nothing dirty");
+        assert!(torn <= W, "a torn write of {torn} words, in a block of {W}");
+        self.cut = Some(Cut { disk: self.blocks.clone(), budget: writes, torn, writes: 0, off: false });
+    }
+
+    /// The block writes that reached the disk since [`MemStore::cut_after`],
+    /// a torn one not counted.
+    pub fn writes(&self) -> usize {
+        self.cut.as_ref().map_or(0, |c| c.writes)
+    }
+
+    /// The disk image file of the disk as the writes since
+    /// [`MemStore::cut_after`] left it; without a cut, [`MemStore::image`].
+    pub fn disk_image(&self) -> Vec<u8> {
+        match &self.cut {
+            Some(c) => image_of(&c.disk),
+            None => self.image(),
         }
-        out
     }
 
     pub fn len(&self) -> usize {
@@ -179,14 +248,26 @@ impl Store for MemStore {
     }
 
     fn flush(&mut self) -> Result<()> {
+        if self.cut.as_ref().is_some_and(|c| c.off) {
+            return Err(E_IO);
+        }
         let mut dirty: Vec<usize> = self.dirty.drain().collect();
-        dirty.sort();
-        for s in dirty {
+        // In ascending order, block 0 last: the superblock names the new
+        // tree only once all of it is on the disk.
+        dirty.sort_by_key(|&s| (s == 0, s));
+        for &s in &dirty {
             if self.nodes.contains(&s) {
                 node::seal(self, s, self.seq);
             }
         }
-        self.dirty.clear();
+        self.dirty.clear(); // sealing set them dirty again
+        if let Some(cut) = &mut self.cut {
+            for &s in &dirty {
+                if !cut.write(s, &self.blocks[s]) {
+                    return Err(E_IO); // the undo stays, for discard
+                }
+            }
+        }
         self.undo.clear();
         Ok(())
     }

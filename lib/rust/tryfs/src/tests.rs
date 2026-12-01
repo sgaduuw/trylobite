@@ -11,7 +11,7 @@ use crate::layout::*;
 use crate::mem::MemStore;
 use crate::tree::Item;
 
-fn cps(s: &str) -> Vec<i32> {
+pub(crate) fn cps(s: &str) -> Vec<i32> {
     s.chars().map(|c| c as i32).collect()
 }
 
@@ -34,7 +34,7 @@ fn remount(fs: &Fs<MemStore>) -> Fs<MemStore> {
     again
 }
 
-fn names(fs: &mut Fs<MemStore>, dir: i64) -> Vec<String> {
+pub(crate) fn names(fs: &mut Fs<MemStore>, dir: i64) -> Vec<String> {
     let mut out = Vec::new();
     let mut it = Item::new();
     let mut after = None;
