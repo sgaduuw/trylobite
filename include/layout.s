@@ -1407,6 +1407,25 @@
         .equ  FS_SUPERS, 2                # superblocks, blocks 0 and 1: a commit
                                           # writes the one that is not the newest
         .equ  FS_MAX_BLOCKS, 19683        # blocks a filesystem may have
+        # The reserve: blocks only a call that frees space (unlink, rmdir, a
+        # truncation, a rename replacing a file) or moves an access time may
+        # take, so that a full disk can still be emptied. The worst such call
+        # is a rename replacing a file: 7 records (both directories' inodes
+        # and entries, the replaced inode and its extents, the moved inode),
+        # its extents over 2 leaves, so 8 leaves' paths; at four levels
+        # 8 x 3 + the shared root = 25, rounded up to 3^3. Measured
+        # 2026-12-01 on a full-size disk (19,683 blocks, 52,000 files of
+        # 59-code-point names in two directories and four files of 1,100
+        # one-block extents, a tree of three levels): at most 8 (that
+        # rename), unlink 7, rmdir 6, truncation 4, an access time 3. Four
+        # levels need more than 31,752 leaves (a root of 252 children of
+        # 126 each), more than the disk has.
+        .equ  RESERVE_BLOCKS, 27
+        # But at most blocks / RESERVE_SHARE, so a disk below 27 blocks, the
+        # 3-block minimum among them, keeps no reserve and fills to its last
+        # block; 243 blocks keep 9, a two-level tree's worst call (8 leaves
+        # and the root).
+        .equ  RESERVE_SHARE, 27
         .equ  SB_SEQ,      9              # superblock word 9: the commit that wrote
                                           # it, counting up
         .equ  SB_NEXT_INO, 10             # the next inode number to hand out

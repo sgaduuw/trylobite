@@ -22,7 +22,7 @@ pub(crate) fn new(blocks: usize) -> Fs<MemStore> {
     fs
 }
 
-fn ok(fs: &mut Fs<MemStore>) {
+pub(crate) fn ok(fs: &mut Fs<MemStore>) {
     let bad = check(fs);
     assert!(bad.is_empty(), "{bad:#?}");
 }

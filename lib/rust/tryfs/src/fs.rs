@@ -371,6 +371,14 @@ impl<S: Store> Fs<S> {
         self.enext = 0;
     }
 
+    /// Blocks only a call that frees space or moves an access time may
+    /// take: [`RESERVE_BLOCKS`], or a share of a small disk
+    /// ([`RESERVE_SHARE`]), none below that many blocks. u32 division,
+    /// the machine's own, as `statfs` does it.
+    pub fn reserve(&self) -> i64 {
+        RESERVE_BLOCKS.min((self.blocks as u32 / RESERVE_SHARE as u32) as i64)
+    }
+
     /// Make a new, empty filesystem of `blocks` blocks on the store's
     /// disk: two superblocks, a root directory and a leaf holding it.
     /// The boot record block 0 had is kept, and written into both.
