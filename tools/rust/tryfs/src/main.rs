@@ -35,7 +35,7 @@ use tryfs::key::NAME_LEN;
 use tryfs::layout::*;
 use tryfs::mem::MemStore;
 use tryfs::tree::Item;
-use tryfs::{Fs, Inode, Store, Time};
+use tryfs::{Boot, Fs, Inode, Store, Time};
 
 type Disk = Fs<MemStore>;
 
@@ -204,42 +204,29 @@ fn inode_json(fs: &mut Disk, name: Option<&str>, node: &Inode) -> tryfs::Result<
     ))
 }
 
-/// Where the boot record's words are, from a block's first word.
-fn word_of(offset: i64) -> usize {
-    ((offset - BLOCK_W0) / 3) as usize
-}
-
 /// The boot record's blocks: (first, count), if there is one.
-fn boot_record(fs: &mut Disk) -> tryfs::Result<Option<(i64, i64)>> {
-    let s = fs.store.load(0)?;
-    if fs.store.word(s, word_of(FS_HEAD_BOOT)) != BOOT_MAGIC {
-        return Ok(None);
-    }
-    Ok(Some((fs.store.word(s, word_of(BOOT_FIRST)), fs.store.word(s, word_of(BOOT_COUNT)))))
+fn boot_record(fs: &Disk) -> Option<(i64, i64)> {
+    fs.boot.map(|b| (b.first, b.count))
 }
 
 /// No boot record: its blocks are free again.
-fn noboot(fs: &mut Disk) -> tryfs::Result<()> {
-    if let Some((first, n)) = boot_record(fs)? {
+fn noboot(fs: &mut Disk) {
+    if let Some((first, n)) = boot_record(fs) {
         for b in first..first + n {
             fs.release(b);
         }
     }
-    let s = fs.store.load(0)?;
-    for at in [FS_HEAD_BOOT, BOOT_FIRST, BOOT_COUNT, BOOT_PAGE, BOOT_ENTRY] {
-        fs.store.set_word(s, word_of(at), 0);
-    }
-    Ok(())
+    fs.boot = None;
 }
 
 /// Put `image`'s trytes in the first run of free blocks long enough, and
 /// make the boot record name them.
 fn boot(fs: &mut Disk, image: &[i64], page: i64, entry: i64) -> tryfs::Result<()> {
-    noboot(fs)?;
+    noboot(fs);
     let n = (image.len() as i64 + PAGE - 1) / PAGE;
-    let mut first = 1;
+    let mut first = FS_SUPERS;
     let mut run = 0;
-    let mut b = 1;
+    let mut b = FS_SUPERS;
     while run < n && b < fs.blocks {
         if fs.in_use(b) {
             run = 0;
@@ -260,16 +247,13 @@ fn boot(fs: &mut Disk, image: &[i64], page: i64, entry: i64) -> tryfs::Result<()
         fs.store.zero(b)?;
         fs.store.set_trytes(b, chunk);
     }
-    let s = fs.store.load(0)?;
-    for (at, w) in [(FS_HEAD_BOOT, BOOT_MAGIC), (BOOT_FIRST, first), (BOOT_COUNT, n), (BOOT_PAGE, page), (BOOT_ENTRY, entry)] {
-        fs.store.set_word(s, word_of(at), w);
-    }
+    fs.boot = Some(Boot { first, count: n, page, entry });
     Ok(())
 }
 
 fn info(fs: &mut Disk) -> tryfs::Result<String> {
     let free: Vec<String> = (1..fs.blocks).filter(|&b| !fs.in_use(b)).map(|b| b.to_string()).collect();
-    let boot = match boot_record(fs)? {
+    let boot = match boot_record(fs) {
         Some((first, n)) => format!("[{first}, {n}]"),
         None => String::from("null"),
     };
@@ -390,7 +374,7 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
             String::new()
         }
         "noboot" => {
-            noboot(fs).map_err(fail)?;
+            noboot(fs);
             String::new()
         }
         other => return Err(format!("no command {other}")),

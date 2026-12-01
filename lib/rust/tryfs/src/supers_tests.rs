@@ -3,7 +3,7 @@
 
 use std::vec::Vec;
 
-use crate::fs::{Fs, Root, Time, read_root, write_root};
+use crate::fs::{Boot, Fs, Root, Time, read_root, word_of, write_root};
 use crate::layout::*;
 use crate::mem::MemStore;
 use crate::store::Store;
@@ -185,4 +185,107 @@ fn a_root_entry_reads_and_writes_each_field_at_its_offset() {
         st2.set_word(s2, at + (RT_NAME + k) as usize, 200 + k);
     }
     assert_eq!(read_root(&st2, s2, at), r);
+}
+
+#[test]
+fn the_boot_record_is_kept_through_commits() {
+    let mut fs = new(20);
+    fs.boot = Some(Boot { first: 5, count: 2, page: 1, entry: FW_BOOT });
+    assert!(fs.alloc_at(5) && fs.alloc_at(6));
+    fs.commit().unwrap();
+    fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap();
+    let again = remount(&fs);
+    assert_eq!(again.boot, Some(Boot { first: 5, count: 2, page: 1, entry: FW_BOOT }));
+    assert!(again.in_use(5) && again.in_use(6) && !again.in_use(7));
+}
+
+#[test]
+fn a_boot_record_cannot_name_a_superblock() {
+    let mut fs = new(20);
+    fs.boot = Some(Boot { first: FS_SUPERS - 1, count: 1, page: 1, entry: FW_BOOT });
+    fs.commit().unwrap();
+    assert_eq!(Fs::new(MemStore::from_image(&fs.store.image())).mount(), Err(E_IO));
+}
+
+#[test]
+fn the_boot_record_is_written_to_words_3_to_8() {
+    // Raw words, not a read back through the crate: a read and a write
+    // that agreed on the wrong words would pass a round trip, and the
+    // boot ROM reads these words, not this crate.
+    let mut image = new(20).store.image();
+    let eight = word_of(BOOT_ENTRY) + 1;
+    set_super_word(&mut image, 0, eight, 9); // a word 8 that is not 0
+    let mut fs = Fs::new(MemStore::from_image(&image));
+    fs.mount().unwrap();
+    fs.boot = Some(Boot { first: 5, count: 2, page: 111, entry: 222 });
+    assert!(fs.alloc_at(5) && fs.alloc_at(6));
+    fs.commit().unwrap();
+    let mut st = MemStore::from_image(&fs.store.image());
+    let s = st.load(0).unwrap();
+    let w = |at: i64| st.word(s, word_of(at));
+    assert_eq!(
+        [w(FS_HEAD_BOOT), w(BOOT_FIRST), w(BOOT_COUNT), w(BOOT_PAGE), w(BOOT_ENTRY)],
+        [BOOT_MAGIC, 5, 2, 111, 222]
+    );
+    assert_eq!(st.word(s, eight), 0, "word 8");
+}
+
+#[test]
+fn the_boot_record_is_read_from_words_3_to_7() {
+    let mut image = new(20).store.image();
+    for (at, w) in [
+        (FS_HEAD_BOOT, BOOT_MAGIC),
+        (BOOT_FIRST, 5),
+        (BOOT_COUNT, 2),
+        (BOOT_PAGE, 111),
+        (BOOT_ENTRY, 222),
+    ] {
+        set_super_word(&mut image, 0, word_of(at), w);
+    }
+    let mut fs = Fs::new(MemStore::from_image(&image));
+    fs.mount().unwrap();
+    assert_eq!(fs.boot, Some(Boot { first: 5, count: 2, page: 111, entry: 222 }));
+    assert!(fs.in_use(5) && fs.in_use(6) && !fs.in_use(7));
+    // Without the magic there is no record, whatever the other words say.
+    set_super_word(&mut image, 0, word_of(FS_HEAD_BOOT), 0);
+    let mut fs = Fs::new(MemStore::from_image(&image));
+    fs.mount().unwrap();
+    assert_eq!(fs.boot, None);
+    assert!(!fs.in_use(5));
+}
+
+#[test]
+fn a_changed_boot_record_is_a_change_an_abort_undoes() {
+    let mut fs = new(20);
+    let record = Some(Boot { first: 5, count: 1, page: 1, entry: FW_BOOT });
+    fs.boot = record;
+    assert!(fs.changed());
+    fs.abort();
+    assert_eq!(fs.boot, None);
+    assert!(!fs.changed());
+    fs.boot = record;
+    fs.commit().unwrap();
+    fs.boot = None;
+    fs.abort();
+    assert_eq!(fs.boot, record);
+    // And a record taken away goes from the disk.
+    fs.boot = None;
+    fs.commit().unwrap();
+    let again = remount(&fs);
+    assert_eq!(again.boot, None);
+    let mut st = MemStore::from_image(&fs.store.image());
+    let s = st.load(0).unwrap();
+    assert_eq!(st.word(s, word_of(FS_HEAD_BOOT)), 0);
+}
+
+#[test]
+fn a_boot_record_must_lie_within_the_disk() {
+    for (first, count) in [(FS_SUPERS, 0), (19, 2)] {
+        let mut fs = new(20);
+        fs.boot = Some(Boot { first, count, page: 1, entry: FW_BOOT });
+        fs.commit().unwrap();
+        let got = Fs::new(MemStore::from_image(&fs.store.image())).mount();
+        assert_eq!(got, Err(E_IO), "first {first}, count {count}");
+    }
 }

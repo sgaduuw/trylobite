@@ -175,12 +175,39 @@ pub(crate) fn write_root<S: Store>(st: &mut S, s: Slot, at: usize, r: &Root) {
     }
 }
 
+/// detrytus' boot record (its docs/platform.md, Booting from a disk):
+/// the blocks holding the kernel's image, the page the boot ROM loads
+/// the first into and where it starts. Every superblock carries it, in
+/// words 3 to 7 (BOOT_MAGIC first), so a disk boots from either.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Boot {
+    pub first: i64,
+    pub count: i64,
+    pub page: i64,
+    pub entry: i64,
+}
+
+/// The boot record in words 3 to 7 of superblock slot `s`, if word 3 is
+/// BOOT_MAGIC.
+fn read_boot<S: Store>(st: &S, s: Slot) -> Option<Boot> {
+    if st.word(s, word_of(FS_HEAD_BOOT)) != BOOT_MAGIC {
+        return None;
+    }
+    Some(Boot {
+        first: st.word(s, word_of(BOOT_FIRST)),
+        count: st.word(s, word_of(BOOT_COUNT)),
+        page: st.word(s, word_of(BOOT_PAGE)),
+        entry: st.word(s, word_of(BOOT_ENTRY)),
+    })
+}
+
 /// The superblock's fields that change, as one call left them. The
 /// root is the live entry's.
 #[derive(Clone, Copy)]
 struct Head {
     next_ino: i64,
     inodes: i64,
+    boot: Option<Boot>,
 }
 
 pub struct Fs<S: Store> {
@@ -198,6 +225,8 @@ pub struct Fs<S: Store> {
     pub seq: i64,
     pub next_ino: i64,
     pub inodes: i64,
+    /// The boot record this call has: what the next commit writes.
+    pub boot: Option<Boot>,
     /// The time this call happens at: what it stamps on what it changes.
     pub now: Time,
     /// Who this call is for, the owner and group of what it makes: the
@@ -223,13 +252,13 @@ pub struct Fs<S: Store> {
 pub(crate) const CACHED: usize = 4;
 
 /// A superblock word's index from its offset from the block's centre.
-const fn word_of(offset: i64) -> usize {
+pub(crate) const fn word_of(offset: i64) -> usize {
     ((offset - BLOCK_W0) / 3) as usize
 }
 
 impl<S: Store> Fs<S> {
     pub const fn new(store: S) -> Self {
-        let none = Head { next_ino: 0, inodes: 0 };
+        let none = Head { next_ino: 0, inodes: 0, boot: None };
         Fs {
             store,
             mounted: false,
@@ -239,6 +268,7 @@ impl<S: Store> Fs<S> {
             seq: 0,
             next_ino: 0,
             inodes: 0,
+            boot: None,
             now: Time { secs: 0, nanos: 0 },
             owner: (0, 0),
             committed: none,
@@ -265,9 +295,10 @@ impl<S: Store> Fs<S> {
         self.seq = 0;
         self.next_ino = 0;
         self.inodes = 0;
+        self.boot = None;
         self.now = Time { secs: 0, nanos: 0 };
         self.owner = (0, 0);
-        self.committed = Head { next_ino: 0, inodes: 0 };
+        self.committed = Head { next_ino: 0, inodes: 0, boot: None };
         self.used.empty();
         self.fresh.empty();
         self.freed.empty();
@@ -291,11 +322,11 @@ impl<S: Store> Fs<S> {
         self.seq = 0;
         self.used.set(0);
         let s = self.store.load(0)?;
-        // A new superblock: whatever was there before but the boot
-        // record goes.
+        self.boot = read_boot(&self.store, s);
+        // A new superblock: whatever was there before goes, and the
+        // commit below writes the boot record back.
         for i in 0..BLOCK_WORDS as usize {
-            let boot = (word_of(FS_HEAD_BOOT)..=word_of(BOOT_ENTRY) + 1).contains(&i);
-            if !boot && self.store.word(s, i) != 0 {
+            if self.store.word(s, i) != 0 {
                 self.store.set_word(s, i, 0);
             }
         }
@@ -314,7 +345,7 @@ impl<S: Store> Fs<S> {
         };
         self.next_ino = ROOT_INO;
         self.inodes = 0;
-        self.committed = Head { next_ino: ROOT_INO, inodes: 0 };
+        self.committed = Head { next_ino: ROOT_INO, inodes: 0, boot: self.boot };
         self.mounted = true;
         let ino = self.new_inode(T_DIR, MODE_DIR, ROOT_INO)?;
         debug_assert_eq!(ino.ino, ROOT_INO);
@@ -354,6 +385,7 @@ impl<S: Store> Fs<S> {
         self.seq = st.word(s, SB_SEQ as usize);
         self.next_ino = st.word(s, SB_NEXT_INO as usize);
         self.inodes = st.word(s, SB_INODES as usize);
+        self.boot = read_boot(st, s);
         if self.live.kind != RT_LIVE
             || !(2..=FS_MAX_BLOCKS).contains(&self.blocks)
             || !self.in_range(self.root)
@@ -363,21 +395,18 @@ impl<S: Store> Fs<S> {
         self.used.set(0);
         self.mark_boot()?;
         self.walk(self.root, -1)?;
-        self.committed = Head { next_ino: self.next_ino, inodes: self.inodes };
+        self.committed = Head { next_ino: self.next_ino, inodes: self.inodes, boot: self.boot };
         self.mounted = true;
         Ok(())
     }
 
-    /// Mark the boot record's blocks in use.
+    /// Mark the boot record's blocks in use: E_IO if it names a
+    /// superblock or a block past the disk's end.
     fn mark_boot(&mut self) -> Result<()> {
-        let s = self.store.load(0)?;
-        let st = &self.store;
-        if st.word(s, word_of(FS_HEAD_BOOT)) != BOOT_MAGIC {
+        let Some(Boot { first, count: n, .. }) = self.boot else {
             return Ok(());
-        }
-        let first = st.word(s, word_of(BOOT_FIRST));
-        let n = st.word(s, word_of(BOOT_COUNT));
-        if first < 1 || n < 1 || first + n > self.blocks {
+        };
+        if first < FS_SUPERS || n < 1 || first + n > self.blocks {
             return Err(E_IO);
         }
         for b in first..first + n {
@@ -515,6 +544,7 @@ impl<S: Store> Fs<S> {
             || self.root != self.live.root
             || self.next_ino != self.committed.next_ino
             || self.inodes != self.committed.inodes
+            || self.boot != self.committed.boot
     }
 
     /// Put what this call did on the disk: every changed block, then the
@@ -538,6 +568,26 @@ impl<S: Store> Fs<S> {
         st.set_word(s, word_of(FS_HEAD_MAGIC), FS_MAGIC);
         st.set_word(s, word_of(FS_HEAD_VERSION), FS_VERSION);
         st.set_word(s, word_of(FS_HEAD_BLOCKS), self.blocks);
+        // The boot record's words, and word 8 after them, which stays 0.
+        const MAGIC: usize = word_of(FS_HEAD_BOOT);
+        const FIRST: usize = word_of(BOOT_FIRST);
+        const COUNT: usize = word_of(BOOT_COUNT);
+        const ONTO: usize = word_of(BOOT_PAGE);
+        const ENTRY: usize = word_of(BOOT_ENTRY);
+        for i in MAGIC..=ENTRY + 1 {
+            let w = match &self.boot {
+                None => 0,
+                Some(b) => match i {
+                    MAGIC => BOOT_MAGIC,
+                    FIRST => b.first,
+                    COUNT => b.count,
+                    ONTO => b.page,
+                    ENTRY => b.entry,
+                    _ => 0,
+                },
+            };
+            st.set_word(s, i, w);
+        }
         write_root(st, s, SB_TABLE as usize, &self.live);
         for i in (SB_TABLE + RT_WORDS) as usize..SB_WORDS as usize {
             st.set_word(s, i, 0);
@@ -557,7 +607,7 @@ impl<S: Store> Fs<S> {
         self.used.remove_all(&self.freed);
         self.freed.empty();
         self.fresh.empty();
-        self.committed = Head { next_ino: self.next_ino, inodes: self.inodes };
+        self.committed = Head { next_ino: self.next_ino, inodes: self.inodes, boot: self.boot };
         Ok(())
     }
 
@@ -572,6 +622,7 @@ impl<S: Store> Fs<S> {
         self.root = self.live.root;
         self.next_ino = self.committed.next_ino;
         self.inodes = self.committed.inodes;
+        self.boot = self.committed.boot;
     }
 
     /// Forget what the caches hold of the record of key `k`, which is

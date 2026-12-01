@@ -48,7 +48,7 @@ pub mod check;
 #[cfg(feature = "std")]
 pub mod mem;
 
-pub use fs::{Fs, Inode, Root, Time};
+pub use fs::{Boot, Fs, Inode, Root, Time};
 pub use key::Key;
 pub use store::{Slot, Store};
 
