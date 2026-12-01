@@ -15,7 +15,11 @@
 //! *fresh* (nothing on the disk points to them, so they may change in
 //! place and be written at any time) and blocks it stops using are
 //! *freed*, but stay in use until the commit, since the tree on the disk
-//! still points to them.
+//! still points to them. They stay in use one commit more, *held*: the
+//! older superblock names the tree they are in until the next commit
+//! writes over it, and a fallback to it needs that tree whole. Mount
+//! rebuilds the hold by walking the older superblock's tree past the
+//! blocks the newer one shares.
 
 use crate::bits::Bits;
 use crate::layout::*;
@@ -253,7 +257,8 @@ struct Head {
 pub struct Fs<S: Store> {
     pub store: S,
     /// What [`Fs::mount`] found in each superblock, and Good for one a
-    /// commit has written since.
+    /// commit has written since. Good for one not mounted means its tree
+    /// walked whole: the fallback to it is there.
     pub supers: [Super; FS_SUPERS as usize],
     /// The superblock [`Fs::mount`] took.
     pub super_used: usize,
@@ -281,6 +286,10 @@ pub struct Fs<S: Store> {
     pub(crate) used: Bits,
     pub(crate) fresh: Bits,
     pub(crate) freed: Bits,
+    /// Blocks the older superblock's tree uses and the newer one does not,
+    /// in `used` too, so that nothing is put there before the next commit
+    /// makes that tree no superblock's.
+    pub(crate) held: Bits,
     /// Where the next allocation looks first.
     rotor: i64,
     /// The inodes iget last read or iput last wrote, and the extents
@@ -322,6 +331,7 @@ impl<S: Store> Fs<S> {
             used: Bits::new(),
             fresh: Bits::new(),
             freed: Bits::new(),
+            held: Bits::new(),
             rotor: FS_SUPERS,
             icache: [None; CACHED],
             ecache: [None; CACHED],
@@ -351,6 +361,7 @@ impl<S: Store> Fs<S> {
         self.used.empty();
         self.fresh.empty();
         self.freed.empty();
+        self.held.empty();
         self.rotor = FS_SUPERS;
         self.forget_cached();
         self.inext = 0;
@@ -367,6 +378,7 @@ impl<S: Store> Fs<S> {
         self.used.empty();
         self.fresh.empty();
         self.freed.empty();
+        self.held.empty();
         self.blocks = blocks;
         self.seq = 0;
         self.mark_supers();
@@ -402,13 +414,15 @@ impl<S: Store> Fs<S> {
 
     /// Read the superblocks and walk the tree of the newest sound one,
     /// to learn which blocks are in use; if that tree is damaged, the
-    /// other's. E_NOFS if neither superblock is of this version, or if
-    /// either holds a root table entry of a kind this version does not
-    /// know: a newer version wrote it, and half reading its disk, or
-    /// falling back to the older superblock, could write over what it
-    /// meant. E_IO if no superblock is sound or every sound one's tree is
-    /// damaged; `root` is then the newest sound one's, for a checker to
-    /// walk. Mounting writes nothing. [`Fs::supers`] says what each held.
+    /// other's. Then the other sound one's tree, to hold the blocks it
+    /// alone uses ([`Fs::hold_older`]). E_NOFS if neither superblock is
+    /// of this version, or if either holds a root table entry of a kind
+    /// this version does not know: a newer version wrote it, and half
+    /// reading its disk, or falling back to the older superblock, could
+    /// write over what it meant. E_IO if no superblock is sound or every
+    /// sound one's tree is damaged; `root` is then the newest sound one's,
+    /// for a checker to walk. Mounting writes nothing. [`Fs::supers`] says
+    /// what each held.
     pub fn mount(&mut self) -> Result<()> {
         self.mounted = false;
         self.forget_cached();
@@ -440,14 +454,16 @@ impl<S: Store> Fs<S> {
             self.used.empty();
             self.fresh.empty();
             self.freed.empty();
+            self.held.empty();
             self.take_super(b as i64)?;
             newest = newest.or(Some(self.root));
             self.mark_supers();
             self.mark_boot();
-            match self.walk(self.root, -1, self.live.sum) {
+            match self.walk(self.root, -1, self.live.sum, false) {
                 Ok(()) => {
                     self.super_used = b;
                     self.committed = Head { next_ino: self.next_ino, inodes: self.inodes, boot: self.boot };
+                    self.hold_older(b)?;
                     self.mounted = true;
                     return Ok(());
                 }
@@ -457,6 +473,32 @@ impl<S: Store> Fs<S> {
         }
         self.root = newest.unwrap_or(0);
         Err(if missing { E_NOFS } else { E_IO })
+    }
+
+    /// Hold the blocks the tree of each sound superblock but `mounted`
+    /// uses alone, walking it past the blocks the mounted tree shares.
+    /// One whose tree is damaged becomes TreeDamaged, and what it held
+    /// stays held: holding too much is harmless. So a superblock not
+    /// mounted that stays Good has its tree whole, and the fallback to it
+    /// is really there.
+    fn hold_older(&mut self, mounted: usize) -> Result<()> {
+        for b in 0..FS_SUPERS as usize {
+            let Super::Good(seq) = self.supers[b] else { continue };
+            if b == mounted {
+                continue;
+            }
+            // Its root and sum alone: read_super found them sound, and a
+            // whole Root is costly to copy in the file server.
+            let s = self.store.load(b as i64)?;
+            let root = self.store.word(s, (SB_TABLE + RT_ROOT) as usize);
+            let sum = self.store.word(s, (SB_TABLE + RT_SUM) as usize);
+            match self.walk(root, -1, sum, true) {
+                Ok(()) => {}
+                Err(E_IO) => self.supers[b] = Super::TreeDamaged(seq),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
     }
 
     /// What superblock `b` holds, as [`Super`] says, reading only it. A
@@ -548,12 +590,19 @@ impl<S: Store> Fs<S> {
     /// Mark node `b` and everything under it in use: E_IO for a node that
     /// is damaged, at the wrong level (`level`, or any at the root: -1),
     /// not of the sum `sum` its parent (or the root table) records, or a
-    /// block used twice.
-    fn walk(&mut self, b: i64, level: i64, sum: i64) -> Result<()> {
-        if !self.in_range(b) || self.used.has(b) {
+    /// block used twice. With `hold`, for the older superblock's tree
+    /// after the mounted one's: a block already in use but not held ends
+    /// its branch, since the mounted tree has it and, copied on write, it
+    /// is the same node with the same nodes under it; every other block
+    /// is held as well, and one held twice is used twice.
+    fn walk(&mut self, b: i64, level: i64, sum: i64, hold: bool) -> Result<()> {
+        if !self.in_range(b) {
             return Err(E_IO);
         }
-        self.used.set(b);
+        if self.used.has(b) {
+            return if hold && !self.held.has(b) { Ok(()) } else { Err(E_IO) };
+        }
+        self.mark(b, hold);
         let s = self.node(b)?;
         let here = node::level(&self.store, s);
         if (level >= 0 && here != level)
@@ -570,7 +619,7 @@ impl<S: Store> Fs<S> {
             if here > 0 {
                 let child = node::value(&self.store, s, pos, CH_BLOCK as usize);
                 let sum = node::value(&self.store, s, pos, CH_SUM as usize);
-                self.walk(child, here - 1, sum)?;
+                self.walk(child, here - 1, sum, hold)?;
             } else if node::klen(&self.store, s, pos) == 3
                 && self.store.word(s, pos + IT_KEY as usize + 1) == K_EXTENT
             {
@@ -581,14 +630,25 @@ impl<S: Store> Fs<S> {
                 }
                 for d in start..start + len {
                     if self.used.has(d) {
+                        if hold && !self.held.has(d) {
+                            continue; // a block of the file the mounted tree has too
+                        }
                         return Err(E_IO);
                     }
-                    self.used.set(d);
+                    self.mark(d, hold);
                 }
             }
             pos = next;
         }
         Ok(())
+    }
+
+    /// Mark block `b` in use, and held with `hold`.
+    fn mark(&mut self, b: i64, hold: bool) {
+        self.used.set(b);
+        if hold {
+            self.held.set(b);
+        }
     }
 
     /// Node `b`'s slot, its sum checked if it was just read.
@@ -700,8 +760,10 @@ impl<S: Store> Fs<S> {
     /// superblock naming the new root, in the block the last commit did
     /// not write. Each new node is sealed first, children before parents,
     /// since a parent records its children's sums and the superblock the
-    /// root's. Then the blocks the old tree used are free. E_IO if the
-    /// disk refused, after which the filesystem must be mounted again.
+    /// root's. Then the blocks held since the commit before are free, and
+    /// those this one freed are held in their place: the older superblock
+    /// now names the tree they are in. E_IO if the disk refused, after
+    /// which the filesystem must be mounted again.
     pub fn commit(&mut self) -> Result<()> {
         if !self.changed() {
             return Ok(());
@@ -740,7 +802,9 @@ impl<S: Store> Fs<S> {
         }
         self.seq = seq;
         self.supers[super_block(seq) as usize] = Super::Good(seq);
-        self.used.remove_all(&self.freed);
+        self.used.remove_all(&self.held);
+        self.held.empty();
+        self.held.add_all(&self.freed);
         self.freed.empty();
         self.fresh.empty();
         self.committed = Head { next_ino: self.next_ino, inodes: self.inodes, boot: self.boot };
@@ -894,7 +958,8 @@ impl<S: Store> Fs<S> {
         self.ecache[self.enext] = Some(e);
     }
 
-    /// How many blocks are free, counting those this call freed as used.
+    /// How many blocks are free, counting those this call freed and those
+    /// held as used: none of them can be had now.
     pub fn free_blocks(&self) -> i64 {
         self.blocks - self.used.count(self.blocks)
     }
@@ -902,5 +967,16 @@ impl<S: Store> Fs<S> {
     /// Whether block `b` is in use.
     pub fn in_use(&self, b: i64) -> bool {
         self.used.has(b)
+    }
+
+    /// Whether block `b` is held: freed by the last commit, or used by
+    /// the older superblock's tree alone, and so in use until the next.
+    pub fn is_held(&self, b: i64) -> bool {
+        self.held.has(b)
+    }
+
+    /// How many blocks are held.
+    pub fn held_count(&self) -> i64 {
+        self.held.count(self.blocks)
     }
 }

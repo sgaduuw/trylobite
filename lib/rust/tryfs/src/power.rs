@@ -11,7 +11,7 @@ use crate::check::check;
 use crate::fs::{Fs, Super, Time};
 use crate::layout::*;
 use crate::mem::MemStore;
-use crate::tests::{cps, names, remount};
+use crate::tests::{cps, flip, names, remount};
 use crate::Result;
 
 /// A change, committed on its own as the file server commits each call.
@@ -342,5 +342,72 @@ fn a_superblock_torn_past_its_summed_words_is_whole() {
         let mut fs = mounted(&disk, format_args!("{op:?} torn past its summed words"));
         assert_eq!(state(&mut fs), steps[i + 1].1);
         assert!(check(&mut fs).is_empty());
+    }
+}
+
+/// The newest tree's root, its commit and the superblock holding it.
+fn newest_of(fs: &Fs<MemStore>) -> (usize, i64, usize) {
+    let b = fs.supers.iter().position(|&s| s == Super::Good(fs.seq)).unwrap();
+    (fs.live.root as usize, fs.seq, b)
+}
+
+/// `disk`, left by a cut in the commit after `newest`'s, with that newest
+/// tree's root damaged: it must mount from the older superblock, holding
+/// the state `want` its tree has, and check must name only the damage.
+fn falls_back(mut disk: Vec<u8>, (root, seq, b): (usize, i64, usize), want: &State, what: &str) {
+    flip(&mut disk, root, N_ITEMS as usize + 2);
+    let mut fs = mounted(&disk, what);
+    assert_eq!((fs.super_used, fs.seq), (1 - b, seq - 1), "{what}");
+    assert_eq!(&state(&mut fs), want, "{what}");
+    assert_eq!(check(&mut fs), [std::format!("superblock {b}: commit {seq}'s tree is damaged")], "{what}");
+}
+
+/// The tree the older superblock names stays whole through the next
+/// commit, however far it got: with the newest tree damaged, the mount
+/// falls back to the state before the last op. Without the hold, that
+/// commit's fresh nodes land on blocks of the older tree, which the
+/// commit before freed, and the fallback fails its sums. Each cut starts
+/// from a mount afresh, which rebuilds the hold by walking the older
+/// tree, and from one mount since the format, where each commit hands
+/// what it freed to the hold.
+#[test]
+fn the_last_but_one_tree_survives_a_cut_in_the_next_commit() {
+    let steps = images();
+    for i in 1..OPS.len() {
+        let after_i = &steps[i + 1].0; // op i committed: its tree is the newest
+        let newest = mounted(after_i, format_args!("after op {i}"));
+        let at = newest_of(&newest);
+        assert_eq!(at.2, newest.super_used, "op {i}");
+        let next = OPS.get(i + 1).unwrap_or(&OPS[0]);
+        // What there is to protect: the older superblock's tree, as the
+        // mount falls back to it, has a root of its own and blocks the
+        // newest tree does not use, and every block it uses is in use now.
+        let mut damaged = after_i.clone();
+        flip(&mut damaged, at.0, N_ITEMS as usize + 2);
+        let mut older = mounted(&damaged, format_args!("op {i}'s tree damaged"));
+        assert_eq!(state(&mut older), steps[i].1, "op {i}: the fallback");
+        assert_ne!(older.live.root as usize, at.0, "op {i}");
+        assert!(newest.held_count() > 0, "op {i}: nothing held");
+        let all_held = (0..newest.blocks).all(|x| !older.in_use(x) || newest.in_use(x));
+        assert!(all_held, "op {i}: the older tree is not all held");
+        let w = writes_of(after_i, next);
+        for k in 0..w {
+            let (_, disk) = cut_run(after_i, next, k, 0);
+            falls_back(disk, at, &steps[i].1, &std::format!("op {i}, {next:?} cut after {k} of {w}"));
+        }
+        let mut dry = one_mount(&steps, i + 1);
+        let at = newest_of(&dry);
+        dry.store.cut_after(usize::MAX, 0);
+        apply(&mut dry, next).unwrap();
+        dry.commit().unwrap();
+        let w = dry.store.writes();
+        for k in 0..w {
+            let mut fs = one_mount(&steps, i + 1);
+            fs.store.cut_after(k, 0);
+            apply(&mut fs, next).unwrap();
+            assert_eq!(fs.commit(), Err(E_IO), "one mount, op {i}, cut after {k} of {w}");
+            let what = std::format!("one mount, op {i}, {next:?} cut after {k} of {w}");
+            falls_back(fs.store.disk_image(), at, &steps[i].1, &what);
+        }
     }
 }

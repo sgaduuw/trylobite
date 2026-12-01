@@ -10,15 +10,9 @@ use crate::layout::*;
 use crate::mem::MemStore;
 use crate::node;
 use crate::store::Store;
-use crate::tests::{cps, names, new, remount};
+use crate::tests::{cps, flip, names, new, remount};
 use crate::tree::Item;
 use crate::Key;
-
-/// Damage word `word` of block `block` in a disk image: its low tryte's
-/// low byte xored with 1, a bit the disk lost.
-fn flip(image: &mut [u8], block: usize, word: usize) {
-    image[(block * PAGE as usize + 3 * word) * 2] ^= 1;
-}
 
 /// Set word `word` of superblock `block` in a disk image, and sum it
 /// again, so that the superblock is sound and only says something else.
@@ -446,9 +440,31 @@ fn newest_seq_reads_both_superblocks() {
 
 #[test]
 fn reset_forgets_what_mount_learned() {
-    let mut fs = remount(&new(10));
+    let mut fs = new(10);
+    let first = fs.root;
+    fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap();
+    let mut fs = remount(&fs);
+    assert!(fs.is_held(first));
     fs.reset();
     assert_eq!((fs.supers, fs.super_used, fs.boot, fs.live), ([Super::Missing; 2], 0, None, Root::EMPTY));
+    assert!(!fs.is_held(first) && !fs.in_use(first));
+}
+
+/// A format over a mounted filesystem forgets what was held: the commit
+/// would otherwise free those blocks again, the new tree's among them.
+#[test]
+fn format_forgets_what_was_held() {
+    let mut fs = new(20);
+    let first = fs.root;
+    fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap();
+    assert!(fs.is_held(first));
+    fs.format(20).unwrap();
+    assert_eq!(fs.root, first, "the new leaf goes where the first one was");
+    assert!(fs.in_use(fs.root) && !fs.is_held(fs.root));
+    assert_eq!((fs.free_blocks(), fs.held_count()), (17, 0));
+    assert!(check(&mut remount(&fs)).is_empty());
 }
 
 #[test]
@@ -654,7 +670,7 @@ fn zzz() -> (Vec<u8>, [usize; 2], [usize; 2], i64) {
     let block = |im: &[u8], b: i64| im[b as usize * w..(b as usize + 1) * w].to_vec();
     for i in 0..2 {
         assert_ne!(old[i], new[i], "a new block for each");
-        assert!(!fs.in_use(old[i]), "the old one is free");
+        assert!(fs.is_held(old[i]), "the old one is held, free after the next commit");
         assert_eq!(block(&image, old[i]), block(&before, old[i]), "and still on the disk");
         assert_ne!(block(&image, new[i]), block(&image, old[i]), "and not the new one");
     }
@@ -857,4 +873,148 @@ fn a_root_given_way_to_reads_before_the_commit() {
     let left_over = 1 + keys.len() - gone.len(); // the root directory's inode too
     assert_eq!(crate::check::records(&mut again).map(|r| r.len()).ok(), Some(left_over));
     assert_eq!(again.get(&keys[499], &mut it), Ok(true));
+}
+
+#[test]
+fn blocks_a_commit_frees_wait_one_more_commit() {
+    let mut fs = new(20);
+    assert_eq!((fs.free_blocks(), fs.held_count()), (17, 0));
+    let first = fs.root;
+    fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap();
+    assert!(fs.is_held(first) && fs.in_use(first));
+    assert_eq!((fs.free_blocks(), fs.held_count()), (16, 1));
+    fs.create(ROOT_INO, &cps("g"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap();
+    assert!(!fs.in_use(first));
+    assert_eq!((fs.free_blocks(), fs.held_count()), (16, 1));
+}
+
+#[test]
+fn a_remount_holds_what_the_older_tree_alone_uses() {
+    let mut fs = new(20);
+    let first = fs.root;
+    fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap();
+    let again = remount(&fs);
+    assert!(again.is_held(first));
+    assert_eq!(again.held_count(), 1);
+    assert_eq!(again.supers, [Super::Good(2), Super::Good(3)]);
+}
+
+/// The older tree's data blocks are held too, in the mount that freed
+/// them and in a mount afresh, which finds them through its extents.
+#[test]
+fn a_remount_holds_the_data_blocks_the_older_tree_alone_uses() {
+    let mut fs = new(20);
+    let f = fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    let (data, _) = fs.bmap_alloc(f.ino, 0).unwrap();
+    let mut node = fs.iget(f.ino).unwrap();
+    node.size = PAGE;
+    fs.iput(&node).unwrap();
+    fs.commit_both().unwrap(); // commits 3 and 4 name the file, nothing held
+    let leaf = fs.root;
+    fs.unlink(ROOT_INO, &cps("f")).unwrap();
+    fs.commit().unwrap(); // commit 5: the leaf and the data block freed
+    let again = remount(&fs);
+    for (what, fs) in [("one mount", &fs), ("a mount afresh", &again)] {
+        assert!(fs.is_held(data) && fs.in_use(data), "{what}");
+        assert!(fs.is_held(leaf) && fs.in_use(leaf), "{what}");
+        assert_eq!(fs.held_count(), 2, "{what}");
+    }
+    assert_eq!(again.supers, [Super::Good(4), Super::Good(5)]);
+}
+
+/// Damage the older tree alone: the newer mounts, the older is reported
+/// and what its walk held stays held, and the next commit, which writes
+/// over the older superblock, heals it.
+#[test]
+fn a_damaged_older_tree_is_reported_and_heals() {
+    let mut fs = new(20);
+    let first = fs.root; // commit 2's root, in commit 3's hold alone
+    fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap(); // commit 3, in block 1
+    let mut image = fs.store.image();
+    flip(&mut image, first as usize, N_ITEMS as usize + 2);
+    let mut back = Fs::new(MemStore::from_image(&image));
+    back.mount().unwrap();
+    assert_eq!((back.supers, back.super_used), ([Super::TreeDamaged(2), Super::Good(3)], 1));
+    assert!(back.is_held(first));
+    assert_eq!(check(&mut back), ["superblock 0: commit 2's tree is damaged"]);
+    back.create(ROOT_INO, &cps("g"), T_FILE, MODE_FILE).unwrap();
+    back.commit().unwrap(); // commit 4, into block 0
+    let mut healed = remount(&back);
+    assert_eq!(healed.supers, [Super::Good(4), Super::Good(3)]);
+    assert!(check(&mut healed).is_empty());
+}
+
+/// The older tree's walk compares each node with the sum its parent
+/// records, as the mount's does: a sound node in the wrong place there,
+/// a lost write of it, damages the older tree.
+#[test]
+fn a_stale_node_in_the_older_tree_is_caught() {
+    let (image, old, new, _) = zzz();
+    let mut whole = Fs::new(MemStore::from_image(&image));
+    whole.mount().unwrap();
+    assert_eq!(whole.supers, [Super::Good(4), Super::Good(3)], "sound before the copy");
+    let image = copied(&image, new[1], old[1]); // the old last leaf, now the new one's words
+    let mut fs = Fs::new(MemStore::from_image(&image));
+    fs.mount().unwrap();
+    assert_eq!((fs.supers, fs.super_used), ([Super::Good(4), Super::TreeDamaged(3)], 0));
+}
+
+/// An older tree whose root names its old last leaf twice, its sums all
+/// sound: the leaf is held at the first and used twice at the second.
+#[test]
+fn a_node_the_older_tree_uses_twice_damages_it() {
+    let (image, old, _, _) = zzz();
+    let mut st = MemStore::from_image(&image);
+    let s = st.load(old[1] as i64).unwrap();
+    let leaf_sum = st.word(s, N_SUM as usize);
+    let s = st.load(old[0] as i64).unwrap();
+    let at = node::value_at(&st, s, node::ITEMS);
+    assert_ne!(st.word(s, at + CH_BLOCK as usize), old[1] as i64, "the first child is another leaf");
+    st.set_word(s, at + CH_BLOCK as usize, old[1] as i64);
+    st.set_word(s, at + CH_SUM as usize, leaf_sum);
+    node::seal(&mut st, s, 3);
+    let root_sum = st.word(s, N_SUM as usize);
+    let mut image = st.image();
+    set_super_word(&mut image, 1, (SB_TABLE + RT_SUM) as usize, root_sum); // commit 3's
+    let mut fs = Fs::new(MemStore::from_image(&image));
+    fs.mount().unwrap();
+    assert_eq!((fs.supers, fs.super_used), ([Super::Good(4), Super::TreeDamaged(3)], 0));
+}
+
+/// An older tree with two extents naming one block no tree else uses.
+#[test]
+fn a_data_block_the_older_tree_uses_twice_damages_it() {
+    let mut fs = new(30);
+    let d = 10;
+    assert!(!fs.in_use(d));
+    let mut e = [0; EXTENT_WORDS as usize];
+    (e[EX_START as usize], e[EX_LEN as usize]) = (d, 1);
+    let keys = [Key::extent(ROOT_INO + 1, 1), Key::extent(ROOT_INO + 2, 1)];
+    for k in &keys {
+        fs.put(k, &e).unwrap();
+    }
+    fs.commit().unwrap(); // commit 3, its leaf in the older tree alone after the next
+    for k in &keys {
+        assert_eq!(fs.delete(k), Ok(true));
+    }
+    fs.commit().unwrap(); // commit 4
+    let again = remount(&fs);
+    assert_eq!((again.supers, again.super_used), ([Super::Good(4), Super::TreeDamaged(3)], 0));
+}
+
+/// A mount learns what is held afresh, whatever the Fs held before: the
+/// file server mounts its Fs again after a commit the disk refused.
+#[test]
+fn a_mount_forgets_what_was_held_before() {
+    let mut fs = new(20);
+    fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap();
+    assert_eq!(fs.held_count(), 1);
+    fs.store = MemStore::from_image(&new(20).store.image()); // a disk nothing is held on
+    fs.mount().unwrap();
+    assert_eq!((fs.supers, fs.held_count()), ([Super::Good(2), Super::Good(1)], 0));
 }
