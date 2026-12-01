@@ -210,6 +210,52 @@ def test_chmod_by_an_owner_outside_the_group_clears_setgid_on_a_file(shell):
     assert "drwxrwsr-x  2    7    5" in out, out  # dd: a directory keeps it
 
 
+def _program_after(shell, mode: str, caller: str, command: str) -> tuple[str, str]:
+    """`ls -l /prog` before and after `caller` runs `command` on a copy of
+    /bin/id of the given mode (a program anyone may write)."""
+    out = said(
+        shell,
+        f"cp /bin/id /prog\nchmod {mode} /prog\nls -l /prog\n"
+        f"{caller}sh -c '{command}'\nls -l /prog\n",
+    )
+    assert "sh:" not in out and "denied" not in out, out
+    rows = re.findall(r"^(-[-rwxsStT]{9}) ", out, re.M)
+    assert len(rows) == 2, out
+    return rows[0], rows[1]
+
+
+def test_a_write_by_someone_who_is_not_root_clears_setuid(shell):
+    before, after = _program_after(shell, "4777", "asuser 7 7 ", "echo x >> /prog")
+    assert before == "-rwsrwxrwx"  # the fixture built what the test is about
+    assert after == "-rwxrwxrwx"
+
+
+def test_a_write_by_someone_who_is_not_root_clears_setgid(shell):
+    before, after = _program_after(shell, "2777", "asuser 7 7 ", "echo x >> /prog")
+    assert before == "-rwxrwsrwx"
+    assert after == "-rwxrwxrwx"
+
+
+def test_a_truncate_by_someone_who_is_not_root_clears_both(shell):
+    before, after = _program_after(shell, "6777", "asuser 7 7 ", ": > /prog")
+    assert before == "-rwsrwsrwx"
+    assert after == "-rwxrwxrwx"
+
+
+def test_a_write_by_root_keeps_setuid_and_setgid(shell):
+    before, after = _program_after(shell, "6777", "", "echo x >> /prog")
+    assert before == "-rwsrwsrwx"
+    assert after == "-rwsrwsrwx"
+    before, after = _program_after(shell, "6777", "", ": > /prog")
+    assert after == "-rwsrwsrwx"
+
+
+def test_a_write_to_a_file_with_neither_bit_changes_no_other_bit(shell):
+    before, after = _program_after(shell, "1777", "asuser 7 7 ", "echo x >> /prog")
+    assert before == "-rwxrwxrwt"
+    assert after == "-rwxrwxrwt"
+
+
 def test_a_copy_keeps_the_permissions_so_a_program_stays_one(shell):
     out = said(shell, "cp /bin/echo /e\n/e hi\nls -l /e\n")
     assert "$ /e hi\nhi\n$ ls -l /e\n-rwxr-xr-x " in out, out

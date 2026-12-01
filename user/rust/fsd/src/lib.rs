@@ -579,6 +579,12 @@ impl Server {
         }
         if !node.is_dir() && access != O_RDONLY as i32 && trunc && !made && node.size > 0 {
             self.fs.truncate(ino)?;
+            if !self.who.root() && node.mode & (MODE_SETUID | MODE_SETGID) != 0 {
+                // The same rule as write: emptying a file is changing it.
+                let mut emptied = self.fs.iget(ino)?;
+                emptied.mode &= !(MODE_SETUID | MODE_SETGID);
+                self.fs.iput(&emptied)?;
+            }
         }
         // On the disk before the caller has a descriptor for it.
         self.fs.commit()?;
@@ -1122,6 +1128,12 @@ impl Server {
         node.size = node.size.max(pos + count);
         node.mtime = self.fs.now;
         node.ctime = self.fs.now;
+        // As Linux does, a write by anyone but root ends a setuid or setgid
+        // program: whoever may write it could otherwise run their own
+        // code as its owner. This call's caller, not the descriptor's opener.
+        if !self.who.root() {
+            node.mode &= !(MODE_SETUID | MODE_SETGID);
+        }
         self.fs.iput(&node)?;
         // Every change is made: the trytes last, so that a buffer that is
         // not all the caller's fails the call with nothing changed.

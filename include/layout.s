@@ -831,7 +831,12 @@
                                           # E_INVAL (an id below KEEP_ID), E_PERM
                                           # (an id named, by a caller whose
                                           # effective user is not root); then
-                                          # nothing has started
+                                          # nothing has started. With several
+                                          # fields wrong the error is the first
+                                          # offending field's, in the order
+                                          # RA_UID, RA_GID, RA_RUID, RA_RGID,
+                                          # E_INVAL or E_PERM as that field
+                                          # earns: not a precedence by class
         .equ  RA_UID,     0               # the user id to run as, effective
                                           # and saved,
         .equ  RA_GID,     3               # and the group id,

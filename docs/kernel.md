@@ -797,10 +797,10 @@ top of the child's stack, just below `USER_SP`, above its arguments,
 makes that the child's, and starts it with `a2` pointing at it; with
 `spawnw` or `spawnas` for another process the parent is that process,
 so the file server, which starts programs with `spawnas`, gives each
-its client's environment. A spawn whose parent's block has no end within `ENV_MAX`
-fails with `E_2BIG`, or `E_FAULT` if it is not all in its memory, and
-starts nothing. Init, with no parent, starts with an empty one, and
-gives it to the servers and the shell.
+its client's environment. A spawn whose parent's block has no end
+within `ENV_MAX` fails with `E_2BIG`, or `E_FAULT` if it is not all in
+its memory, and starts nothing. Init, with no parent, starts with an
+empty one, and gives it to the servers and the shell.
 
 `environ(address)` names another block in the caller's memory, checked
 as a spawn checks it; the kernel reads it only when the process

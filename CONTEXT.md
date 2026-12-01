@@ -3671,8 +3671,7 @@ choices, and what was turned down:
 - **`spawnw` is unchanged.** Its a5 stays the user id, so its docs and
   tests stay true. Both calls share `spawn_file`, which checks the
   record and every id in it after the arguments and before anything
-  starts,
-  so all of it changes or none. Reading the record is not free of
+  starts, so all of it changes or none. Reading the record is not free of
   effects: it can grow the caller's stack, as `getcred` does, which is
   harmless.
 - **`spawnas` names the real ids too**, at the service-users work's
@@ -3706,3 +3705,20 @@ choices, and what was turned down:
   well; here it is kept, so a directory made in a setgid one stays setgid
   whatever its maker's groups. A setgid file with no group x bit is not
   special-cased: the x check is the caller's, as for any program.
+- **A write by anyone but root clears setuid and setgid**, Linux's rule,
+  decided 2026-12-01. A setuid or setgid program that someone other than
+  root may write is an escalation waiting for a mistake: they replace its
+  contents, the bit stays, and their code runs as the file's owner or
+  group. It only matters once a wrong `chmod` or a group-writable
+  program already exists, so it is defence in depth. The test is the
+  caller's effective uid not being 0, taken from the call being served
+  (`Who`), not from whoever opened the descriptor: a descriptor a child
+  inherits is written by the child. `write` clears the bits in the inode
+  it already rewrites for the size and times (no extra commit work), and
+  `open` with `O_TRUNC` that empties a file does the same; root keeps
+  them, since `install` may rewrite a setuid program on purpose. Linux
+  also keeps setgid on a file whose group has no execute bit, because
+  that combination means mandatory locking; trylobite has none, so it
+  clears the bit regardless. Contents change in no other way: `rename`
+  and `unlink` move names, `spawnf` reads, and the host's disk tool is a
+  tool of the person who owns the disk image.
