@@ -730,6 +730,21 @@ impl<S: Store> Fs<S> {
         !self.used.clear_at_least(self.reserve() + 1, self.rotor, self.blocks)
     }
 
+    /// Run `f` with the reserve open, then put it back as it was, whether
+    /// `f` worked or not: for an operation that frees space, which on a
+    /// full disk still needs blocks to copy the nodes it changes before
+    /// the commit gives back what it freed. It opens for the operation,
+    /// not the whole call, because one transaction can free and then
+    /// write: the host's put truncates a file, then writes its new data,
+    /// and that data must stop at the reserve like any other.
+    pub(crate) fn with_reserve<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let was = self.reserve_open;
+        self.reserve_open = true;
+        let r = f(self);
+        self.reserve_open = was;
+        r
+    }
+
     /// A free block, fresh: one after `near` if there is one, else the
     /// first free one. E_NOSPC if there are none, or none beyond the
     /// reserve for a call that has not opened it.

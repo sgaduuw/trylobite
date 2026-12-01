@@ -238,20 +238,22 @@ impl<S: Store> Fs<S> {
     }
 
     /// Remove file `name` from directory `dir`: E_NOENT, E_ISDIR, E_INVAL
-    /// for `.` or `..`.
+    /// for `.` or `..`. It frees space, so it may use the reserve.
     pub fn unlink(&mut self, dir: i64, name: &[i32]) -> Result<()> {
-        let mut parent = self.iget(dir)?;
-        if is_dots(name) {
-            return Err(E_INVAL);
-        }
-        let ino = self.lookup(&parent, name)?.ok_or(E_NOENT)?;
-        let node = self.iget(ino)?;
-        if node.is_dir() {
-            return Err(E_ISDIR);
-        }
-        self.unlink_entry(&mut parent, name)?;
-        self.iput(&parent)?;
-        self.drop_link(node)
+        self.with_reserve(|fs| {
+            let mut parent = fs.iget(dir)?;
+            if is_dots(name) {
+                return Err(E_INVAL);
+            }
+            let ino = fs.lookup(&parent, name)?.ok_or(E_NOENT)?;
+            let node = fs.iget(ino)?;
+            if node.is_dir() {
+                return Err(E_ISDIR);
+            }
+            fs.unlink_entry(&mut parent, name)?;
+            fs.iput(&parent)?;
+            fs.drop_link(node)
+        })
     }
 
     /// Whether directory `dir` holds nothing but `.` and `..`.
@@ -262,26 +264,29 @@ impl<S: Store> Fs<S> {
     }
 
     /// Remove empty directory `name` from directory `dir`: E_NOENT,
-    /// E_NOTDIR, E_NOTEMPTY, E_INVAL for `.` or `..`.
+    /// E_NOTDIR, E_NOTEMPTY, E_INVAL for `.` or `..`. It frees space, so
+    /// it may use the reserve.
     pub fn rmdir(&mut self, dir: i64, name: &[i32]) -> Result<()> {
-        let mut parent = self.iget(dir)?;
-        if is_dots(name) {
-            return Err(E_INVAL);
-        }
-        let ino = self.lookup(&parent, name)?.ok_or(E_NOENT)?;
-        let node = self.iget(ino)?;
-        if !node.is_dir() {
-            return Err(E_NOTDIR);
-        }
-        if !self.dir_empty(ino)? {
-            return Err(E_NOTEMPTY);
-        }
-        self.unlink_entry(&mut parent, name)?;
-        parent.links -= 1; // its ..
-        self.iput(&parent)?;
-        self.delete(&Key::inode(ino))?;
-        self.inodes -= 1;
-        Ok(())
+        self.with_reserve(|fs| {
+            let mut parent = fs.iget(dir)?;
+            if is_dots(name) {
+                return Err(E_INVAL);
+            }
+            let ino = fs.lookup(&parent, name)?.ok_or(E_NOENT)?;
+            let node = fs.iget(ino)?;
+            if !node.is_dir() {
+                return Err(E_NOTDIR);
+            }
+            if !fs.dir_empty(ino)? {
+                return Err(E_NOTEMPTY);
+            }
+            fs.unlink_entry(&mut parent, name)?;
+            parent.links -= 1; // its ..
+            fs.iput(&parent)?;
+            fs.delete(&Key::inode(ino))?;
+            fs.inodes -= 1;
+            Ok(())
+        })
     }
 
     /// Whether directory `dir` is `ancestor` or inside it.
@@ -302,14 +307,15 @@ impl<S: Store> Fs<S> {
     /// directory `tdir`, replacing a file of that name. E_NOENT, E_ISDIR
     /// (to is a directory), E_EXIST (from is a directory and to exists),
     /// E_INVAL (. or .., or a directory into itself), and the failures of
-    /// [`Fs::create`] for the new name.
+    /// [`Fs::create`] for the new name. One that replaces a file frees
+    /// space, so it may use the reserve.
     pub fn rename(&mut self, fdir: i64, from: &[i32], tdir: i64, to: &[i32]) -> Result<()> {
         if is_dots(from) || is_dots(to) {
             return Err(E_INVAL);
         }
-        let mut src = self.iget(fdir)?;
+        let src = self.iget(fdir)?;
         let ino = self.lookup(&src, from)?.ok_or(E_NOENT)?;
-        let mut node = self.iget(ino)?;
+        let node = self.iget(ino)?;
         let dst = self.iget(tdir)?;
         if !dst.is_dir() {
             return Err(E_NOTDIR);
@@ -330,6 +336,30 @@ impl<S: Store> Fs<S> {
         if node.is_dir() && self.within(tdir, ino)? {
             return Err(E_INVAL);
         }
+        // A replacing rename needs no split: the new entry has the key
+        // and the value size of the one it replaces, and every inode
+        // record is the same size, so each leaf it touches is written in
+        // place once copied. Only the copies come from the reserve.
+        if old.is_some() {
+            self.with_reserve(|fs| fs.rename_into(src, from, tdir, to, node, old))
+        } else {
+            self.rename_into(src, from, tdir, to, node, old)
+        }
+    }
+
+    /// The changing half of [`Fs::rename`], once its checks have passed:
+    /// move `node`, named `from` in directory `src`, to `to` in directory
+    /// `tdir`, dropping file `old` that had that name.
+    fn rename_into(
+        &mut self,
+        mut src: Inode,
+        from: &[i32],
+        tdir: i64,
+        to: &[i32],
+        mut node: Inode,
+        old: Option<i64>,
+    ) -> Result<()> {
+        let fdir = src.ino;
         // Out of the old directory.
         self.unlink_entry(&mut src, from)?;
         if node.is_dir() && fdir != tdir {
@@ -478,14 +508,17 @@ impl<S: Store> Fs<S> {
         }
     }
 
-    /// Empty file `ino`: its blocks go, its size is 0.
+    /// Empty file `ino`: its blocks go, its size is 0. It frees space, so
+    /// it may use the reserve; what the caller writes after it may not.
     pub fn truncate(&mut self, ino: i64) -> Result<()> {
-        self.free_data(ino, 0)?;
-        let mut node = self.iget(ino)?;
-        node.size = 0;
-        node.mtime = self.now;
-        node.ctime = self.now;
-        self.iput(&node)
+        self.with_reserve(|fs| {
+            fs.free_data(ino, 0)?;
+            let mut node = fs.iget(ino)?;
+            node.size = 0;
+            node.mtime = fs.now;
+            node.ctime = fs.now;
+            fs.iput(&node)
+        })
     }
 
     /// Note that inode `ino` was read, if that is news: its access time

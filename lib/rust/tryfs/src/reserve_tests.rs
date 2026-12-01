@@ -107,3 +107,70 @@ fn a_full_disk_keeps_its_reserve_and_its_files() {
     assert_eq!(fs.iget(f).unwrap().size, n * PAGE);
     ok(&mut fs);
 }
+
+/// Allocate ordinary blocks within the current transaction until one is
+/// refused, so that exactly the reserve is free. A full disk settles with
+/// the reserve plus the old path the last commit freed, so a call that
+/// copies no more nodes than that would never reach the reserve; after
+/// this, any copy must come from it. The caller aborts, never commits.
+fn squeeze(fs: &mut Fs<MemStore>) {
+    while fs.alloc(0).is_ok() {}
+    assert_eq!(fs.free_blocks(), fs.reserve());
+}
+
+#[test]
+fn calls_that_free_space_may_take_the_reserve() {
+    let mut done = 0;
+    for call in ["unlink", "rmdir", "truncate", "rename over"] {
+        let (mut fs, _, _) = full();
+        let y = fs.resolve(ROOT_INO, &cps("y")).unwrap();
+        squeeze(&mut fs);
+        // Precondition: no ordinary call can have a block.
+        assert_eq!(fs.create(ROOT_INO, &cps("new"), T_FILE, MODE_FILE).map(|_| ()), Err(E_NOSPC), "{call}");
+        let run = |fs: &mut Fs<MemStore>| match call {
+            "unlink" => fs.unlink(ROOT_INO, &cps("a")),
+            "rmdir" => fs.rmdir(ROOT_INO, &cps("d")),
+            "truncate" => fs.truncate(y),
+            _ => fs.rename(ROOT_INO, &cps("x"), ROOT_INO, &cps("y")),
+        };
+        assert_eq!(run(&mut fs), Ok(()), "{call}");
+        assert!(fs.free_blocks() < fs.reserve(), "{call} took nothing from the reserve");
+        fs.abort();
+        // And on the disk as it was, committed and whole.
+        assert_eq!(run(&mut fs), Ok(()), "{call}");
+        fs.commit().unwrap();
+        ok(&mut fs);
+        done += 1;
+    }
+    assert_eq!(done, 4);
+}
+
+#[test]
+fn a_rename_that_replaces_nothing_is_ordinary() {
+    let (mut fs, _, _) = full();
+    squeeze(&mut fs);
+    assert_eq!(fs.rename(ROOT_INO, &cps("x"), ROOT_INO, &cps("z")), Err(E_NOSPC));
+}
+
+#[test]
+fn a_truncation_does_not_lend_the_reserve_to_the_data_after_it() {
+    // The host's put: truncate, then write, in one transaction.
+    let (mut fs, _, _) = full();
+    let a = fs.resolve(ROOT_INO, &cps("a")).unwrap();
+    squeeze(&mut fs);
+    assert_eq!(fs.truncate(a), Ok(()));
+    assert_eq!(fs.bmap_alloc(a, 0).map(|_| ()), Err(E_NOSPC));
+}
+
+#[test]
+fn clearing_setuid_after_a_truncation_needs_no_block() {
+    // The server's open with O_TRUNC by anyone but root: the inode's
+    // leaf is already this call's copy, so its put is in place.
+    let (mut fs, _, _) = full();
+    let y = fs.resolve(ROOT_INO, &cps("y")).unwrap();
+    squeeze(&mut fs);
+    fs.truncate(y).unwrap();
+    let mut node = fs.iget(y).unwrap();
+    node.mode &= !(MODE_SETUID | MODE_SETGID);
+    assert_eq!(fs.iput(&node), Ok(()));
+}
