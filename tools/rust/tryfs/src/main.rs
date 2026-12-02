@@ -145,8 +145,10 @@ fn put(fs: &mut Disk, path: &str, trytes: &[i64]) -> tryfs::Result<()> {
         }
     };
     for (k, chunk) in trytes.chunks(PAGE as usize).enumerate() {
-        let (b, _) = fs.bmap_alloc(ino, k as i64)?;
-        fs.store.set_trytes(b, chunk);
+        fs.write_block(ino, k as i64, chunk.len() == PAGE as usize, |st, s| {
+            st.set_trytes(s, chunk);
+            Ok(())
+        })?;
     }
     let mut node = fs.iget(ino)?;
     node.size = trytes.len() as i64;
@@ -251,8 +253,8 @@ fn boot(fs: &mut Disk, image: &[i64], page: i64, entry: i64) -> tryfs::Result<()
         if !fs.alloc_at(b) {
             return Err(E_NOSPC); // the run is free, but filling it would take the reserve
         }
-        fs.store.zero(b)?;
-        fs.store.set_trytes(b, chunk);
+        let s = fs.store.zero(b)?;
+        fs.store.set_trytes(s, chunk);
     }
     fs.boot = Some(Boot { first, count: n, page, entry });
     Ok(())

@@ -9,12 +9,11 @@
 //! and `..` included, and its links are 2 and one for each
 //! subdirectory's `..`. A file's data is its extents ([`crate::data`]).
 
-use crate::extent::Extent;
 use crate::fs::{Fs, Inode, Time};
 use crate::key::{Key, NAME_LEN};
 use crate::layout::*;
 use crate::store::Store;
-use crate::tree::{Item, VALUE_MAX};
+use crate::tree::Item;
 use crate::Result;
 
 const DOT: i32 = '.' as i32;
@@ -422,58 +421,6 @@ impl<S: Store> Fs<S> {
             None => self.seek(&Key::dirent(dir, &[]), false, it)?,
         };
         Ok(found && it.key.ino() == dir && it.key.kind() == K_DIRENT)
-    }
-
-    /// The disk block holding file block `fb` of inode `ino`, allocating a
-    /// zeroed one for a hole, next to the block before it if that is free
-    /// (which grows its extent), else near it: the block, and whether it
-    /// is new. E_NOSPC, E_FBIG past the largest file.
-    pub fn bmap_alloc(&mut self, ino: i64, fb: i64) -> Result<(i64, bool)> {
-        if !(0..FS_MAX_BLOCKS).contains(&fb) {
-            return Err(E_FBIG);
-        }
-        let b = self.bmap(ino, fb)?;
-        if b != NO_BLOCK {
-            return Ok((b, false));
-        }
-        let mut it = Item::new();
-        let before = Key::extent(ino, fb);
-        if fb > 0 && self.get(&before, &mut it)? {
-            // An extent ends right here: grow it if it has room and the
-            // next disk block is free. It keeps its birth, and the new
-            // block's sum starts at 0 (from_value leaves those past len so).
-            let mut e = Extent::from_value(it.value()).ok_or(E_IO)?;
-            let next = e.start + e.len;
-            if e.len < EXT_MAX && self.alloc_at(next) {
-                self.delete(&before)?;
-                e.len += 1;
-                self.put_extent(ino, fb + 1, &e, &mut it.value)?;
-                self.store.zero(next)?;
-                return Ok((next, true));
-            }
-            let b = self.alloc(next)?;
-            return self.new_extent(ino, fb, b, &mut it.value);
-        }
-        let b = self.alloc(0)?;
-        self.new_extent(ino, fb, b, &mut it.value)
-    }
-
-    /// A new extent of one block `b` for file block `fb`, born in the
-    /// commit this call goes out in. `buf` is the caller's value buffer.
-    fn new_extent(&mut self, ino: i64, fb: i64, b: i64, buf: &mut [i64; VALUE_MAX]) -> Result<(i64, bool)> {
-        let e = Extent { start: b, len: 1, birth: self.this_commit(), sums: [0; EXT_MAX as usize] };
-        self.put_extent(ino, fb + 1, &e, buf)?;
-        self.store.zero(b)?;
-        Ok((b, true))
-    }
-
-    /// Put extent `e` of inode `ino`, ending before file block `end`,
-    /// through the caller's value buffer `buf`: a buffer of its own would
-    /// be a second one on the file server's stack, which is tight, in the
-    /// deepest chain of calls (a rename's free_data).
-    fn put_extent(&mut self, ino: i64, end: i64, e: &Extent, buf: &mut [i64; VALUE_MAX]) -> Result<()> {
-        let n = e.value(buf);
-        self.put(&Key::extent(ino, end), &buf[..n])
     }
 
     /// Empty file `ino`: its blocks go, its size is 0. It frees space, so

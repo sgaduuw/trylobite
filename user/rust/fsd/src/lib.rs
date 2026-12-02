@@ -1211,7 +1211,16 @@ impl Server {
         let pos = if (f.flags / O_APPEND as i32) % 3 == 1 { node.size } else { f.pos };
         let (fb, off) = in_block(pos);
         let count = n.min(PAGE - off);
-        let (b, _) = self.fs.bmap_alloc(f.ino, fb)?;
+        // A buffer that is not all the caller's fails the call, which is
+        // then aborted, so nothing of it stays.
+        let (caller, from) = (self.caller, self.a[1]);
+        self.fs.write_block(f.ino, fb, off == 0 && count == PAGE, |st, s| {
+            if sys::call(SYS_COPYIN, caller, from, win::first_tryte(s) + off, count, 0) != 0 {
+                return Err(E_FAULT);
+            }
+            st.mark_dirty(s);
+            Ok(())
+        })?;
         node = self.fs.iget(f.ino)?;
         node.size = node.size.max(pos + count);
         node.mtime = self.fs.now;
@@ -1223,13 +1232,6 @@ impl Server {
             node.mode &= !(MODE_SETUID | MODE_SETGID);
         }
         self.fs.iput(&node)?;
-        // Every change is made: the trytes last, so that a buffer that is
-        // not all the caller's fails the call with nothing changed.
-        let s = self.fs.store.load(b)?;
-        if sys::call(SYS_COPYIN, self.caller, self.a[1], win::first_tryte(s) + off, count, 0) != 0 {
-            return Err(E_FAULT);
-        }
-        self.fs.store.mark_dirty(s);
         self.moved = Some((h, pos + count));
         Ok(count)
     }

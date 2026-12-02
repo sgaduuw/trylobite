@@ -5,6 +5,7 @@ use std::string::String;
 use std::vec::Vec;
 
 use crate::check::check;
+use crate::data_tests::put;
 use crate::fs::{Boot, Fs, Root, Super, Time, read_root, word_of, write_root};
 use crate::layout::*;
 use crate::mem::MemStore;
@@ -933,7 +934,7 @@ fn a_remount_holds_what_the_older_tree_alone_uses() {
 fn a_remount_holds_the_data_blocks_the_older_tree_alone_uses() {
     let mut fs = new(20);
     let f = fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap();
-    let (data, _) = fs.bmap_alloc(f.ino, 0).unwrap();
+    let data = put(&mut fs, f.ino, 0, &[]).unwrap();
     let mut node = fs.iget(f.ino).unwrap();
     node.size = PAGE;
     fs.iput(&node).unwrap();

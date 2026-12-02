@@ -5,6 +5,7 @@ use std::string::String;
 use std::vec::Vec;
 
 use crate::check::check;
+use crate::data_tests::put;
 use crate::fs::{Fs, Inode, Time};
 use crate::key::NAME_LEN;
 use crate::layout::*;
@@ -193,7 +194,7 @@ fn an_aborted_call_leaves_the_disk_as_it_was() {
     assert!(held > 0, "the commit's old leaf is held");
     fs.create(ROOT_INO, &cps("lost"), T_DIR, MODE_DIR).unwrap();
     let f = fs.resolve(ROOT_INO, &cps("kept")).unwrap();
-    fs.bmap_alloc(f, 0).unwrap();
+    put(&mut fs, f, 0, &[]).unwrap();
     fs.abort();
     assert_eq!(fs.store.image(), image);
     assert_eq!((fs.free_blocks(), fs.held_count()), (free, held), "what the last commit freed stays held");
@@ -228,10 +229,9 @@ fn file_blocks_grow_extents_and_holes_read_as_none() {
     let mut fs = new(40);
     let f = fs.create(ROOT_INO, &cps("data"), T_FILE, MODE_FILE).unwrap();
     for fb in 0..5 {
-        let (_, new) = fs.bmap_alloc(f.ino, fb).unwrap();
-        assert!(new);
+        put(&mut fs, f.ino, fb, &[]).unwrap();
     }
-    let (b9, _) = fs.bmap_alloc(f.ino, 9).unwrap();
+    let b9 = put(&mut fs, f.ino, 9, &[]).unwrap();
     let mut node = fs.iget(f.ino).unwrap();
     node.size = 10 * PAGE;
     fs.iput(&node).unwrap();
@@ -243,7 +243,6 @@ fn file_blocks_grow_extents_and_holes_read_as_none() {
     }
     assert_eq!(fs.bmap(f.ino, 7).unwrap(), NO_BLOCK);
     assert_eq!(fs.bmap(f.ino, 9).unwrap(), b9);
-    assert_eq!(fs.bmap_alloc(f.ino, 2).unwrap(), (b0 + 2, false));
     let extents = crate::check::records(&mut fs).unwrap().iter().filter(|r| r.key.kind() == K_EXTENT).count();
     assert_eq!(extents, 2);
     fs.free_data(f.ino, 3).unwrap();
@@ -276,10 +275,10 @@ fn extent_of(fs: &mut Fs<MemStore>, ino: i64, end: i64) -> crate::extent::Extent
 fn an_extent_records_the_commit_that_wrote_it() {
     let mut fs = new(40);
     let f = fs.create(ROOT_INO, &cps("data"), T_FILE, MODE_FILE).unwrap();
-    fs.bmap_alloc(f.ino, 0).unwrap();
+    put(&mut fs, f.ino, 0, &[]).unwrap();
     fs.commit().unwrap();
     let c = fs.seq; // the commit that wrote block 0
-    fs.bmap_alloc(f.ino, 1).unwrap(); // grows the extent, in the next commit
+    put(&mut fs, f.ino, 1, &[]).unwrap(); // grows the extent, in the next commit
     let mut node = fs.iget(f.ino).unwrap();
     node.size = 2 * PAGE;
     fs.iput(&node).unwrap();
@@ -296,7 +295,7 @@ fn an_extent_stops_at_ext_max() {
     let mut fs = new(40);
     let f = fs.create(ROOT_INO, &cps("data"), T_FILE, MODE_FILE).unwrap();
     for fb in 0..=EXT_MAX {
-        fs.bmap_alloc(f.ino, fb).unwrap();
+        put(&mut fs, f.ino, fb, &[]).unwrap();
     }
     let mut node = fs.iget(f.ino).unwrap();
     node.size = (EXT_MAX + 1) * PAGE;
@@ -332,7 +331,7 @@ fn giving_back_the_end_of_an_extent_keeps_its_birth_and_the_sums_before_it() {
     let mut fs = new(40);
     let f = fs.create(ROOT_INO, &cps("data"), T_FILE, MODE_FILE).unwrap();
     for fb in 0..5 {
-        fs.bmap_alloc(f.ino, fb).unwrap();
+        put(&mut fs, f.ino, fb, &[]).unwrap();
     }
     let mut e = extent_of(&mut fs, f.ino, 5);
     assert_eq!(e.len, 5, "the precondition: one extent of 5");
@@ -351,7 +350,7 @@ fn giving_back_the_end_of_an_older_extent_keeps_the_commit_it_was_born_in() {
     let mut fs = new(40);
     let f = fs.create(ROOT_INO, &cps("data"), T_FILE, MODE_FILE).unwrap();
     for fb in 0..5 {
-        fs.bmap_alloc(f.ino, fb).unwrap();
+        put(&mut fs, f.ino, fb, &[]).unwrap();
     }
     let mut node = fs.iget(f.ino).unwrap();
     node.size = 5 * PAGE;
@@ -388,7 +387,7 @@ fn a_full_disk_says_so_and_changes_nothing() {
     fs.commit().unwrap();
     let mut fb = 0;
     loop {
-        match fs.bmap_alloc(f.ino, fb) {
+        match put(&mut fs, f.ino, fb, &[]) {
             Ok(_) => {
                 let mut node = fs.iget(f.ino).unwrap();
                 node.size = (fb + 1) * PAGE;
@@ -475,7 +474,7 @@ fn a_mixed_workload_against_a_model() {
             _ => {
                 if let Some(&ino) = model.get(&name) {
                     let fb = rand(3) as i64;
-                    fs.bmap_alloc(ino, fb).unwrap();
+                    put(&mut fs, ino, fb, &[]).unwrap();
                     let mut node = fs.iget(ino).unwrap();
                     node.size = node.size.max((fb + 1) * PAGE);
                     fs.iput(&node).unwrap();

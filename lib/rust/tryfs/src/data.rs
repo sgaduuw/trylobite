@@ -1,16 +1,22 @@
-//! A file's data: where its blocks are, and giving them back.
+//! A file's data: where its blocks are, writing them, and giving them
+//! back.
 //!
 //! A file's data is its extents, [ino, K_EXTENT, end] = [first block,
 //! length, birth, sums...] (see [`crate::extent`]): file blocks end -
 //! length to end - 1, in disk blocks first to first + length - 1. A file
 //! block no extent covers is a hole, and reads as zeros.
+//!
+//! A committed block is never written over: a write copies it to a
+//! fresh block first ([`Fs::write_block`]), as the tree copies a node,
+//! so a power cut leaves the old data under the old tree. Each block's
+//! sum goes into its extent as it is written.
 
 use crate::extent::Extent;
 use crate::fs::Fs;
 use crate::key::Key;
 use crate::layout::*;
-use crate::store::Store;
-use crate::tree::Item;
+use crate::store::{Slot, Store};
+use crate::tree::{Item, VALUE_MAX};
 use crate::Result;
 
 impl<S: Store> Fs<S> {
@@ -38,6 +44,159 @@ impl<S: Store> Fs<S> {
         }
         self.cache_extent((ino, first, e.len, e.start));
         Ok(e.start + fb - first)
+    }
+
+    /// The sum of the data block in slot `s`: FS_SUM over every one of its
+    /// words, none skipped, since a data block keeps its sum in its extent
+    /// and not in itself. A block of zeros sums to 0.
+    pub fn data_sum(&self, s: Slot) -> i64 {
+        self.store.sum_words(s, BLOCK_WORDS as usize, BLOCK_WORDS as usize)
+    }
+
+    /// Write file block `fb` of inode `ino`: make it a block of this call
+    /// (bmap_write), let `fill` write into its slot, then record
+    /// its sum in its extent. `whole` says `fill` writes every tryte, so
+    /// the old data need not be read. The disk block. E_FBIG outside
+    /// 0..FS_MAX_BLOCKS, E_NOSPC, E_IO for old data that fails its sum, and
+    /// whatever `fill` says; after a failure the call must be aborted.
+    pub fn write_block(
+        &mut self,
+        ino: i64,
+        fb: i64,
+        whole: bool,
+        fill: impl FnOnce(&mut S, Slot) -> Result<()>,
+    ) -> Result<i64> {
+        let b = self.bmap_write(ino, fb, whole)?;
+        let s = self.store.load(b)?;
+        fill(&mut self.store, s)?;
+        let sum = self.data_sum(s);
+        self.store.set_checked(s);
+        self.set_sum(ino, fb, sum)?;
+        Ok(b)
+    }
+
+    /// File block `fb` of inode `ino` as a block of this call, holding
+    /// what it held (zeros for a hole, nothing read when `whole`), in the
+    /// store: its disk block. A block this call already wrote is written
+    /// again in place. A committed one is checked against its sum, then
+    /// copied to a fresh block, and its extent split around `fb`: the
+    /// pieces before and after keep its birth and their sums, and the old
+    /// block is freed at the commit, so the trees the superblocks name
+    /// keep their data. Not inlined, so that its Item is not in the frame
+    /// of write_block's caller beside set_sum's, on the file server's
+    /// stack.
+    #[inline(never)]
+    fn bmap_write(&mut self, ino: i64, fb: i64, whole: bool) -> Result<i64> {
+        if !(0..FS_MAX_BLOCKS).contains(&fb) {
+            return Err(E_FBIG);
+        }
+        let mut it = Item::new();
+        // The extent holding fb, if one does: its end and itself.
+        let mut held = None;
+        if self.seek(&Key::extent(ino, fb), true, &mut it)? && it.key.ino() == ino && it.key.kind() == K_EXTENT {
+            let e = Extent::from_value(it.value()).ok_or(E_IO)?;
+            if e.first(it.key.w[2]) <= fb {
+                held = Some((it.key.w[2], e));
+            }
+        }
+        let (first, old) = match &held {
+            Some((end, e)) => (e.first(*end), e.start + fb - e.first(*end)),
+            None => (fb, NO_BLOCK),
+        };
+        if old != NO_BLOCK && self.is_fresh(old) {
+            return Ok(old);
+        }
+        // Where fb's new block goes: after the extent ending at fb, which
+        // it then grows, when that block is free and the extent has room;
+        // else near it, or near the old block. Only another extent can end
+        // at fb, and only when fb begins the one holding it.
+        let mut near = if old == NO_BLOCK { 0 } else { old + 1 };
+        let before = Key::extent(ino, fb);
+        let mut prev = None;
+        if fb > 0 && first == fb && self.get(&before, &mut it)? {
+            let e = Extent::from_value(it.value()).ok_or(E_IO)?;
+            near = e.start + e.len;
+            prev = Some(e);
+        }
+        // Copying bad data would give it a good sum: the old block must be
+        // what was written. Checked once a load, as a node is (a slot
+        // checked already, or written by this filesystem, is what its sum
+        // says), and copied from this same slot, before any other load can
+        // take it and a second read bring back other data.
+        let mut src = None;
+        if let (Some((_, e)), false) = (&held, whole) {
+            let s = self.store.load(old)?;
+            if !self.store.checked(s) && self.data_sum(s) != e.sums[(fb - first) as usize] {
+                return Err(E_IO);
+            }
+            src = Some(s);
+        }
+        let grow = prev.is_some_and(|e| e.len < EXT_MAX) && self.alloc_at(near);
+        let b = if grow { near } else { self.alloc(near)? };
+        match src {
+            Some(s) => self.store.copy_to(s, b)?,
+            None => self.store.zero(b)?,
+        };
+        if let Some((end, mut e)) = held {
+            let i = fb - first;
+            if i > 0 {
+                // The piece before, ending at fb.
+                e.value(&mut it.value);
+                let n = Extent::shorten(&mut it.value, i);
+                self.put(&before, &it.value[..n])?;
+            }
+            if fb + 1 < end {
+                // The piece after, under the extent's own key.
+                let rest = (end - fb - 1) as usize;
+                e.sums.copy_within(i as usize + 1..e.len as usize, 0);
+                e.sums[rest..].fill(0);
+                e.start = old + 1;
+                e.len = rest as i64;
+                self.put_extent(ino, end, &e, &mut it.value)?;
+            } else {
+                self.delete(&Key::extent(ino, end))?; // fb + 1: put below
+            }
+            self.release(old);
+        }
+        match prev {
+            Some(mut e) if grow => {
+                // It keeps its birth: older is safe, younger would free a
+                // block a snapshot still has. The new block's sum is 0
+                // until written.
+                self.delete(&before)?;
+                e.len += 1;
+                self.put_extent(ino, fb + 1, &e, &mut it.value)?;
+            }
+            _ => {
+                let e = Extent { start: b, len: 1, birth: self.this_commit(), sums: [0; EXT_MAX as usize] };
+                self.put_extent(ino, fb + 1, &e, &mut it.value)?;
+            }
+        }
+        Ok(b)
+    }
+
+    /// Record `sum` as file block `fb`'s in the extent holding it, which
+    /// bmap_write has just made or kept in this call. Not inlined,
+    /// for its Item, as bmap_write.
+    #[inline(never)]
+    fn set_sum(&mut self, ino: i64, fb: i64, sum: i64) -> Result<()> {
+        let mut it = Item::new();
+        let found = self.seek(&Key::extent(ino, fb), true, &mut it)?;
+        let k = it.key;
+        let first = k.w[2] - it.value[EX_LEN as usize];
+        if !found || k.ino() != ino || k.kind() != K_EXTENT || fb < first {
+            return Err(E_IO); // bmap_write mapped it: another answer is damage
+        }
+        it.value[EX_SUMS as usize + (fb - first) as usize] = sum;
+        self.put(&k, &it.value[..it.len])
+    }
+
+    /// Put extent `e` of inode `ino`, ending before file block `end`,
+    /// through the caller's value buffer `buf`: a buffer of its own would
+    /// be a second one on the file server's stack, which is tight.
+    fn put_extent(&mut self, ino: i64, end: i64, e: &Extent, buf: &mut [i64; VALUE_MAX]) -> Result<()> {
+        let n = e.value(buf);
+        self.put(&Key::extent(ino, end), &buf[..n])
     }
 
     /// Give back inode `ino`'s data blocks from file block `from` on.

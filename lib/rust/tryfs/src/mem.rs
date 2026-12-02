@@ -163,9 +163,9 @@ impl MemStore {
         self.blocks[b as usize].iter().flat_map(|&w| split(w)).collect()
     }
 
-    /// Write trytes into block `b` from its first, the rest left as it was.
-    pub fn set_trytes(&mut self, b: i64, trytes: &[i64]) {
-        let s = b as usize;
+    /// Write trytes into the block in slot `s` from its first, the rest
+    /// left as it was.
+    pub fn set_trytes(&mut self, s: Slot, trytes: &[i64]) {
         self.keep(s);
         let block = &mut self.blocks[s];
         for (i, t) in trytes.chunks(3).enumerate() {
