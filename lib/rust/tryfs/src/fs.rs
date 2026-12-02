@@ -722,15 +722,12 @@ impl<S: Store> Fs<S> {
     }
 
     /// Whether no more than the reserve is free, so that only a call
-    /// with the reserve open may allocate. Freed and held blocks are in
-    /// `used`, so they count as taken, as [`Fs::free_blocks`] counts
-    /// them. Counting starts at the rotor, where the free run usually
-    /// begins, and wraps to block 0 where [`Fs::alloc`] wraps to
-    /// FS_SUPERS: the same blocks, since [`Fs::mark_supers`] keeps 0 to
-    /// FS_SUPERS - 1 in `used` always. The rotor is one past a block of
-    /// the disk, so never past `blocks`.
+    /// with the reserve open may allocate. It reads [`Fs::free_blocks`],
+    /// as statfs and the release in [`Fs::commit`] do: one free count,
+    /// so that what a program is told it may have and what the server
+    /// lets it have cannot drift apart.
     fn short(&self) -> bool {
-        !self.used.clear_at_least(self.reserve() + 1, self.rotor, self.blocks)
+        self.free_blocks() <= self.reserve()
     }
 
     /// Run `f` with the reserve open, then put it back as it was, whether
@@ -869,11 +866,12 @@ impl<S: Store> Fs<S> {
         // accepted limits). Both
         // superblocks keep their parity and the root table's sum: the
         // second writes the other block, naming the root this one sealed.
-        if !self.held.is_empty() {
-            let need = self.reserve() + self.held_count();
-            if !self.used.clear_at_least(need, self.rotor, self.blocks) {
-                self.write_commit()?;
-            }
+        // The counts read here are kept as blocks change (Bits::len); a
+        // debug build checks them against a walk of the words.
+        debug_assert_eq!(self.used.len(), self.used.count(self.blocks));
+        debug_assert_eq!(self.held.len(), self.held.count(self.blocks));
+        if !self.held.is_empty() && self.free_blocks() < self.reserve() + self.held_count() {
+            self.write_commit()?;
         }
         Ok(())
     }
@@ -1067,9 +1065,11 @@ impl<S: Store> Fs<S> {
     }
 
     /// How many blocks are free, counting those this call freed and those
-    /// held as used: none of them can be had now.
+    /// held as used: none of them can be had now. Kept as blocks change
+    /// ([`Bits::len`]), so reading it costs the same on any disk: no bit
+    /// is ever set at or past `blocks`, so the count is of this disk.
     pub fn free_blocks(&self) -> i64 {
-        self.blocks - self.used.count(self.blocks)
+        self.blocks - self.used.len()
     }
 
     /// Whether block `b` is in use.
@@ -1083,8 +1083,8 @@ impl<S: Store> Fs<S> {
         self.held.has(b)
     }
 
-    /// How many blocks are held.
+    /// How many blocks are held, kept as they change ([`Bits::len`]).
     pub fn held_count(&self) -> i64 {
-        self.held.count(self.blocks)
+        self.held.len()
     }
 }

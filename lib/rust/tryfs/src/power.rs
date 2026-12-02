@@ -11,7 +11,7 @@ use crate::check::check;
 use crate::fs::{Fs, Super, Time};
 use crate::layout::*;
 use crate::mem::MemStore;
-use crate::tests::{cps, flip, names, remount};
+use crate::tests::{counts_ok, cps, flip, names, remount};
 use crate::Result;
 
 /// A change, committed on its own as the file server commits each call.
@@ -153,6 +153,7 @@ pub(crate) fn mounted(image: &[u8], what: impl core::fmt::Display) -> Fs<MemStor
     if let Err(e) = fs.mount() {
         panic!("{what}: mount: {e}");
     }
+    counts_ok(&fs);
     fs
 }
 
@@ -194,6 +195,7 @@ pub(crate) fn cut_run(before: &[u8], op: &Op, k: usize, torn: usize) -> (Result<
         panic!("{op:?}: {e}"); // no write happens before the commit
     }
     let result = fs.commit();
+    counts_ok(&fs);
     (result, fs.store.disk_image())
 }
 

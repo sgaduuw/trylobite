@@ -23,8 +23,16 @@ pub(crate) fn new(blocks: usize) -> Fs<MemStore> {
 }
 
 pub(crate) fn ok(fs: &mut Fs<MemStore>) {
+    counts_ok(fs);
     let bad = check(fs);
     assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// The counts the free blocks and the release read, kept as blocks
+/// change ([`crate::bits::Bits::len`]), agree with a walk of the words.
+pub(crate) fn counts_ok(fs: &Fs<MemStore>) {
+    assert_eq!(fs.used.len(), fs.used.count(fs.blocks), "used: kept against walked");
+    assert_eq!(fs.held.len(), fs.held.count(fs.blocks), "held: kept against walked");
 }
 
 /// Damage word `word` of block `block` in a disk image: its low tryte's
