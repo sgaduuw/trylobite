@@ -57,7 +57,7 @@ def test_appending_across_the_inline_limit_keeps_every_line(shell):
     assert 10 * 201 <= INLINE_MAX < 11 * 201, "precondition: the eleventh moves"
     on = bin_disk(etc_init="")
     typed = "".join(f"echo {line} >> f\ncat f\n" for line in lines)
-    # 65,516,517 steps on one hart (2026-12-02), each command a spawn.
+    # 65,530,242 steps on one hart (2026-12-02), each command a spawn.
     out = console(shell, typed, on, max_steps=90_000_000)
     for k, line in enumerate(lines):
         so_far = "".join(f"{x}\n" for x in lines[: k + 1])
@@ -143,8 +143,9 @@ def test_a_large_file_still_reads_back(shell):
     text = "".join(f"{k:05} of a file of three blocks\n" for k in range(1250))
     assert 2 * PAGE < len(text) < 3 * PAGE, "precondition: three blocks"
     on = bin_disk(etc_init="", big=text)
-    # 48,343,713 steps on one hart (2026-12-02): cp's writes are 256
-    # trytes, each a commit.
+    # 9,744,653 steps on one hart (2026-12-02): cp writes 6,561 trytes a
+    # call (io::copy's COPY_CHUNK), each a commit; 48,343,713 when it
+    # wrote 256.
     out = console(shell, "cp big copy\nwc copy\n", on, max_steps=70_000_000)
     assert f"$ wc copy\n1250 8750 {len(text)} copy\n" in out, out
     made = Filesystem.load(on[0])
