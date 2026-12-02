@@ -88,6 +88,7 @@ fn files() -> io::Result<()> {
         Err(e) => println!("write-only read: {e}"),
     }
     println!("copy {}", fs::copy("/notes", "/t2")?);
+    copy_in_chunks()?;
     fs::rename("/t2", "/t3")?;
     println!(
         "renamed {} {}",
@@ -96,6 +97,34 @@ fn files() -> io::Result<()> {
     );
     fs::remove_file("/t3")?;
     println!("removed {}", fs::exists("/t3")?);
+    Ok(())
+}
+
+/// A writer that counts the write calls it passes on.
+struct Counted<W> {
+    inner: W,
+    writes: usize,
+}
+
+impl<W: Write> Write for Counted<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.writes += 1;
+        self.inner.write(buf)
+    }
+}
+
+/// io::copy of a one-block file: each write call into a committed block
+/// copies and sums the whole block, so the number of calls is the cost.
+fn copy_in_chunks() -> io::Result<()> {
+    let data: Vec<u8> = (0..19_683u32).map(|i| (i % 251) as u8).collect();
+    fs::write("/big", &data)?;
+    let mut out = Counted { inner: File::create("/big2")?, writes: 0 };
+    let n = io::copy(&mut File::open("/big")?, &mut out)?;
+    drop(out.inner);
+    let same = fs::read("/big2")? == data;
+    println!("copied {n} in {} writes, same {same}", out.writes);
+    fs::remove_file("/big")?;
+    fs::remove_file("/big2")?;
     Ok(())
 }
 

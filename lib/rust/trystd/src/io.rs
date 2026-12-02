@@ -237,9 +237,18 @@ pub trait Read {
     }
 }
 
-/// How much `read_to_end` and `copy` move at a time: a block's worth is
-/// the most one read of a file gives.
+/// How much `read_to_end`, `BufReader` and standard input and output
+/// move at a time.
 const CHUNK: usize = 256;
+
+/// How much `copy` moves at a time: 6,561 (3⁸), a third of a 19,683-tryte
+/// block. A file write stops at the end of its block and copies and sums
+/// that whole block if it is committed, so the write calls per block are
+/// the cost: 256 took 77, this takes 3, and a divisor of the block keeps
+/// every call inside one. The buffer is on the caller's stack: a main
+/// stack grows as it is reached, but a thread's is a fixed heap block
+/// (`thread::DEFAULT_STACK`, 16,384), which a whole block would overrun.
+const COPY_CHUNK: usize = 6_561;
 
 /// A sink for bytes.
 pub trait Write {
@@ -533,7 +542,7 @@ impl<W: Write + ?Sized> Write for &mut W {
 
 /// Copy everything from `reader` to `writer`: how many bytes.
 pub fn copy<R: Read + ?Sized, W: Write + ?Sized>(reader: &mut R, writer: &mut W) -> Result<u64> {
-    let mut chunk = [0u8; CHUNK];
+    let mut chunk = [0u8; COPY_CHUNK];
     let mut total = 0u64;
     loop {
         match reader.read(&mut chunk)? {

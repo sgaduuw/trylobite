@@ -419,13 +419,17 @@ costs 27,731 ticks more than it did (115,490 against 87,759, less a
 program that reads an empty file in the same run), mostly the block's
 sum (not isolated), and a later read, once its window is loaded, 108
 more (6,774 against 6,666, the same way). Write calls of `cp` are the
-size of the chunk it writes, 256 trytes, so a block of 19,683 trytes
-takes about 77 of them, each copying and summing the block; a larger
-chunk would cut that cost, and is not part of this change.
+size of the chunk `io::copy` writes, then 256 trytes, so a block of
+19,683 trytes took about 77 of them, each copying and summing the
+block. The chunk is now 6,561 trytes, three calls a block (`COPY_CHUNK`
+in `lib/rust/trystd/src/io.rs`, which says why not a whole block): `cp`'s
+test took 10,403,075 steps with it on 2026-12-02, one hart, and its
+budget is 11.5M.
 
 The step budgets of tests that write much had to follow. Counted by
 `detrytus --stats` with one hart on 2026-12-02: `cp`'s test took
-24,025,103 steps on main and 28,017,092 now (its budget 25M, now 31M),
+24,025,103 steps on main and 28,017,092 with the 256-tryte chunk (its
+budget 25M, then 31M, now 11.5M as above),
 the redirected-files test 18,049,340 and 19,652,201 (20M), the daemons
 test 8,602,347 and 9,526,607 (10M) and the two-writers test 10,515,129
 and 16,569,465 (20M).
