@@ -254,9 +254,11 @@ pipe.
   `FS_PAGES` (6) pages (the `IMAGE_PAGES` word), so programs after it in
   a build sit `FS_PAGES - 1` pages further on (`shell.s`,
   `tests/kernel.py`), and each extra page costs two of RAM, one for the
-  image and one for the process. `tools/server.py` refuses a build whose
-  image outgrows that or whose deepest call chain outgrows the stack
-  below `V_USER`: keep op methods `#[inline(never)]`, paths on the
+  image and one for the process; it also maps `FS_STACK_PAGES` of stack
+  at boot (`fs_main`), which the tests' RAM formulas count.
+  `tools/server.py` refuses a build whose image outgrows that or whose
+  deepest call chain outgrows the stack mapped at boot, so that no page
+  is taken mid-call: keep op methods `#[inline(never)]`, paths on the
   stack only in the call that uses them, and no recursion but the
   mount's walk. Every call that changes the disk is a transaction
   (`Fs::commit` or `Fs::abort`): change only through tryfs, and never

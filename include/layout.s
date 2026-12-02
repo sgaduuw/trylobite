@@ -518,8 +518,9 @@
         .equ  PI_STATE,   0               # one of the ST_ values below
         .equ  PI_PARENT,  3               # its parent, or NO_PARENT
         .equ  PI_PAGES,   6               # pages it holds: its four, its image's
-                                          # above its own, its block windows and
-                                          # its heap; 0 once ended
+                                          # above its own, its stack's below it,
+                                          # its block windows and its heap; 0
+                                          # once ended
         .equ  PI_CPU,     9               # ticks it has run in user mode
         .equ  PI_NAME,   11               # its name: PROC_NAME trytes from here
         .equ  PROC_NAME,  9               # PROC_NAME_MAX code points and a 0
