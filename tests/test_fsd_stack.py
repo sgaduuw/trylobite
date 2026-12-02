@@ -66,13 +66,25 @@ f:
 
 
 def test_the_build_fits_the_deepest_call_in_the_stack_mapped_at_boot():
-    # The lower half of its own page and FS_STACK_PAGES below, less
-    # fs_find's word (user/fsd.s), which the translation's frames leave out.
-    budget = 9841 + L["FS_STACK_PAGES"] * L["PAGE"] - 3
+    # Down to the lowest word fs_main's store maps, V_USER - 9840 -
+    # FS_STACK_PAGES * PAGE, less the assembly's largest frame, which the
+    # translation's frames leave out.
+    budget = 9840 + L["FS_STACK_PAGES"] * L["PAGE"] - server.ASM_LEAF
+    assert server.ASM_LEAF >= 3  # fs_find's word at least (user/fsd.s)
     assert server.check_stack(chain(budget - 3)) == budget - 3
     assert server.check_stack(chain(budget)) == budget
-    with pytest.raises(BuildError, match=rf"may take {budget + 3} trytes.*fsd_main"):
-        server.check_stack(chain(budget + 3))
+    with pytest.raises(BuildError, match=rf"may take {budget + 1} trytes.*fsd_main"):
+        server.check_stack(chain(budget + 1))
+
+
+def test_the_largest_assembly_frame_is_kept_off_the_stack():
+    # A frame the translation cannot see: the largest of the assembly's,
+    # however many functions there are and however a frame is made.
+    fsd = "fs_a:\n        addi  sp, sp, -3\n        ret\n"
+    more = "fs_b:\n        addi  sp, sp, -12\n        addi  sp, sp, -6\n        ret\n"
+    assert server.asm_leaf([fsd]) == 3
+    assert server.asm_leaf([fsd, more]) == 18
+    assert server.asm_leaf([]) == 0
 
 
 def seek_and_read(block: int) -> str:
@@ -154,3 +166,40 @@ info:   .words SYSINFO / 3
     assert len(made.free_blocks()) == free_blocks + 2  # b's extent freed
     assert more_pages == 0  # the server's pages, its stack's among them
     assert less_free == 0  # and the machine's free pages
+
+
+def through_a_pointer(depth: int) -> str:
+    """fsd_main calls f, which calls g only through a pointer, g's
+    address in data as the translation writes a vtable."""
+    return f"""
+fsd_main:
+        addi  sp, sp, -366
+        call  f
+f:
+        addi  sp, sp, -6
+        lw    t4, 0(a0)
+        jalr  ra, 0(t4)
+        addi  sp, sp, 6
+        ret
+g:
+        addi  sp, sp, -{depth - 372}
+        addi  sp, sp, {depth - 372}
+        ret
+vtable:
+        .tryte (g) % 256, (g) / 256 % 256, (g) / 65536 % 256, (g) / 16777216 % 256
+"""
+
+
+def test_a_call_through_a_pointer_counts_against_the_stack():
+    with pytest.raises(BuildError):
+        server.check_stack(through_a_pointer(server.STACK + 3))
+    assert server.check_stack(through_a_pointer(server.STACK)) == server.STACK
+    # Any entry of a vtable's line, not only its first.
+    shallow = (
+        through_a_pointer(server.STACK + 3).replace(
+            ".tryte (g) % 256,", ".tryte (h) % 256, (h) / 256 % 256, (g) % 256,"
+        )
+        + "h:\n        ret\n"
+    )
+    with pytest.raises(BuildError):
+        server.check_stack(shallow)
