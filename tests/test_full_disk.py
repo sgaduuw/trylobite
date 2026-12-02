@@ -49,12 +49,16 @@ def test_a_full_disk_refuses_writes_serves_reads_and_recovers_by_rm(shell):
     text = "\n".join(out)
     refused = out.index("fill: /fill: no space left")
     n = int(out[refused + 1])  # the blocks fill got in
+    assert n > 0, text  # or growing system programs make the bounds pass
     # The system programs take most of 150 blocks, so what is left to
     # fill is `free`; it fills all but the reserve and the path the last
     # commits need (a few blocks), whatever the programs weigh.
     free = len(info["free"])
     assert free - reserve - 4 <= n <= free - reserve, (n, free, reserve, text)
     # The read, then a program started from the disk, on a full disk.
+    # Smoke checks here: the fill leaves free the path an access time
+    # needs. Their guard is reserve_tests' access-time tests. The release
+    # is guarded by the second df, not by the write after rm.
     assert out[out.index("$ cat notes") + 1] == "hello", text
     assert out[out.index("$ hello") + 1] == "hello from a balanced-ternary machine", (
         text
@@ -63,8 +67,9 @@ def test_a_full_disk_refuses_writes_serves_reads_and_recovers_by_rm(shell):
     # The fill stops when a block and the copies of its path (one leaf,
     # and the root on a taller tree) no longer fit beside the reserve,
     # and the commit before gave its old path back, so at most that path
-    # is left over the reserve.
-    assert full[2] <= 2, text
+    # is left over the reserve, and a commit never leaves free at or below
+    # the reserve (Fs::commit), so at least one.
+    assert 1 <= full[2] <= 2, text
     assert freed[2] >= n, text  # fill's blocks came back at once
     assert out[out.index("$ cat more") + 1] == "again", text
     made = Filesystem.load(disk[0])  # checked as it loads

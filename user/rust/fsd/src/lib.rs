@@ -905,7 +905,8 @@ impl Server {
         // What an ordinary call can use, as Unix's f_bavail: the reserve
         // is for the calls that free space (unlink, truncate, rename),
         // so a program that reads "free" to decide whether to write
-        // stops where the server would refuse it.
+        // stops about where the server would refuse it: a write also
+        // copies its path.
         let free = (self.fs.free_blocks() - self.fs.reserve()).max(0);
         let ifree = free * INODES_PER_BLOCK;
         // u32 division: the machine's own, where an i64's is a long loop.
