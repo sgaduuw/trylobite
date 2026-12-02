@@ -407,14 +407,17 @@ a write that copies costs more than one in place did:
 The last row is what loading `echo` costs the server: it sums the
 program's blocks, once for each load. Taking it off the append leaves
 the data write: 101,330 on main and 146,870 now at 243 blocks, 172,935
-at 6,561 (on main it did not depend on the disk's size, and now it
-does: each commit walks its fresh, freed and held block sets word by
-word from their lowest block to their highest, and an overwrite now
-takes a data block near the start of the disk while nodes come from the
-end, so those walks span the disk, about 4 steps a disk block, measured
-2026-12-02 at 055e1ed; main pays the same on any call that allocates a
-data block, as the `cp` row shows; a per-word summary in `Bits` would
-remove it, and is left to a follow-up). The first read of a 243-tryte file after boot
+at 6,561. These figures grew with the disk, about 4 steps a disk block:
+each commit walked its fresh, freed and held block sets word by word
+from their lowest block to their highest, and an overwrite takes a data
+block near the start of the disk while nodes come from the end, so
+those walks spanned the disk (main paid the same on any call that
+allocates a data block, as the `cp` row shows). A set now marks the
+words it may have bits in, one bit a word, and those marks one bit for
+each 32 words, and its walks visit only the marked words. In fsd steps
+from a trace, 1 hart, measured 2026-12-02: an append cost 184,630,
+210,480 and 264,278 at 243, 6,561 and 19,683 blocks before (8803633),
+and 186,039, 187,003 and 187,012 after. The first read of a 243-tryte file after boot
 costs 27,731 ticks more than it did (115,490 against 87,759, less a
 program that reads an empty file in the same run), mostly the block's
 sum (not isolated), and a later read, once its window is loaded, 108
@@ -650,7 +653,7 @@ The server (`user/rust/fsd`, with its system-call stubs and start in
 `user/fsd-rust.s`, which `user/fsd.s` includes; `make kernel` builds it
 with the kernel's Rust. Its image takes `FS_PAGES` (5) pages, the only
 built-in program of more than one (its `IMAGE_PAGES` word, kernel.md,
-Memory): 83,745 trytes measured on 2026-12-02 (77,199 at main's
+Memory): 84,483 trytes measured on 2026-12-02 (77,199 at main's
 7c230dc), of 88,573 that five pages hold, `user/fsd.s` working the count
 out from the image's end. `tools/server.py` also checks that its deepest
 chain of calls fits its stack, which it measured at 9,225 trytes (9,114
