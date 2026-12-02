@@ -4,8 +4,13 @@ taken while it serves a call, where one the kernel has not got would
 end it with the call half done; and tools/server.py refuses a build
 whose deepest chain of calls could reach past them."""
 
-from tests.test_files import run
-from tools import fs
+import pytest
+
+from tests.test_files import disk, open_, report, run, said, string
+from tests.test_files_rename import rename
+from tools import fs, server
+from tools.fs import PAGE, Filesystem
+from tools.kernel import BuildError
 
 L = fs.L
 
@@ -45,3 +50,107 @@ def test_the_file_server_has_its_stack_pages_from_boot():
     assert stack == L["FS_STACK_PAGES"]
     # procinfo counts them: its tables and every page its leaf maps.
     assert pages == L["PAGES_PER_PROCESS"] - 1 + mapped
+
+
+def chain(depth: int) -> str:
+    """A translation whose one chain of calls takes depth trytes: the
+    entry's frame and its callee's."""
+    return f"""
+fsd_main:
+        addi  sp, sp, -366
+        call  f
+f:
+        addi  sp, sp, -{depth - 366}
+        ret
+"""
+
+
+def test_the_build_fits_the_deepest_call_in_the_stack_mapped_at_boot():
+    # The lower half of its own page and FS_STACK_PAGES below, less
+    # fs_find's word (user/fsd.s), which the translation's frames leave out.
+    budget = 9841 + L["FS_STACK_PAGES"] * L["PAGE"] - 3
+    assert server.check_stack(chain(budget - 3)) == budget - 3
+    assert server.check_stack(chain(budget)) == budget
+    with pytest.raises(BuildError, match=rf"may take {budget + 3} trytes.*fsd_main"):
+        server.check_stack(chain(budget + 3))
+
+
+def seek_and_read(block: int) -> str:
+    """A tryte of the file open as s4, from its block'th block."""
+    return f"""
+        li    a0, SYS_IOCALL
+        mv    a1, s4
+        li    a2, IO_LSEEK
+        li    a3, {block} * PAGE
+        li    a4, SEEK_SET
+        sys
+        li    a0, SYS_READ
+        mv    a1, s4
+        la    a2, buf
+        li    a3, 1
+        sys"""
+
+
+def pages_and_free(pages: str, free: str) -> str:
+    """The file server's (s1's) pages from procinfo in one register, the
+    machine's free pages in another; a0 the first."""
+    return f"""
+        li    a0, SYS_PROC
+        mv    a1, s1
+        la    a2, pinfo
+        sys
+        la    t0, pinfo
+        lw    {pages}, PI_PAGES(t0)
+        li    a0, SYS_INFO
+        la    a1, info
+        sys
+        la    t0, info
+        lw    {free}, SI_FREE(t0)
+        mv    a0, {pages}"""
+
+
+def test_the_deepest_call_takes_no_page():
+    # The measured deepest chain (tools/server.py's stack_depth) is a
+    # rename that replaces a file with extents, which go: rename_into,
+    # drop_link, free_data, then the tree's put. Reading a tryte from
+    # each of ten blocks first makes all NWIN block windows, which are
+    # made as blocks come in (win.rs), so that a page the rename takes
+    # could only be its stack's; the heap is the server's from its start.
+    assert L["NWIN"] < 10
+    program = report(
+        """
+        li    a0, SYS_LOOKUP
+        la    a1, fs_name
+        li    a2, LOOKUP_WAIT
+        sys
+        mv    s1, a0""",
+        open_("big") + "\n        mv    s4, a0",
+        *[seek_and_read(k) for k in range(10)],
+        pages_and_free("s2", "s3"),
+        rename("a", "b"),
+        pages_and_free("s5", "s6") + "\n        sub   a0, s5, s2",
+        "        sub   a0, s6, s3",
+        data="""
+        .align 3
+pinfo:  .words PROCINFO / 3
+info:   .words SYSINFO / 3
+"""
+        + string("fs_name", "fs")
+        + string("big", "big")
+        + string("a", "a")
+        + string("b", "b"),
+    )
+    on = disk(40, big="o" * (10 * PAGE), a="new", b="o" * (PAGE + 1))
+    free_blocks = len(Filesystem.load(on[0]).free_blocks())
+    numbers = said(run(program, disk=on))
+    # The server's number, big's descriptor, ten reads, the server's
+    # pages, the rename's answer, then what moved across it.
+    assert len(numbers) == 16, numbers
+    _, _, *reads, _, renamed, more_pages, less_free = numbers
+    assert reads == [1] * 10
+    assert renamed == 0
+    made = Filesystem.load(on[0])
+    assert made.read("b") == "new"
+    assert len(made.free_blocks()) == free_blocks + 2  # b's extent freed
+    assert more_pages == 0  # the server's pages, its stack's among them
+    assert less_free == 0  # and the machine's free pages

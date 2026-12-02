@@ -8,7 +8,7 @@ target, and `detrytus ll` translates their LLVM IR into assembly, only
 the server's entry (fsd_main) and what it calls. user/fsd.s includes
 the result in its program's section, after its start code and runtime.
 The build fails if the deepest chain of calls could take more stack
-than the server has (STACK).
+than the server maps at boot (STACK).
 
 A program of the image shares the build's one symbol table with the
 kernel and every other program (AGENTS.md), and the kernel's Rust has
@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tools import toolchain
+from tools import fs, toolchain
 from tools.kernel import RUST_TARGET, BuildError, run
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -41,11 +41,19 @@ PREFIX = "fs$"
 RUNTIME = {"abort", "memcpy", "memmove", "memset", "memcmp", "bcmp"}
 CRATES = ("fsd", "tryfs", "core")
 
-# The stack is below V_USER, in the image's first page: fs_main points
-# sp at V_USER and the page's lower half is all it has (V_ARGV's word
-# is at its bottom). The deepest chain of calls must fit, with room for
-# the system calls' own words.
-STACK = 9840 - 243
+# The stack runs down from V_USER, where fs_main points sp, through the
+# lower half of the image's first page (9,841 trytes) and the
+# FS_STACK_PAGES pages below it, which fs_main maps at boot. The
+# deepest chain of calls must fit in those, so that no page is taken
+# while the server serves a call: past them the stack would still grow,
+# but a page the kernel has not got then ends the server mid-call.
+# Less ASM_LEAF, the frame of fs_find, the one function of user/fsd.s
+# that takes stack, whose frame the translation's frames leave out
+# (the frame walk sees only the translation). System calls take none
+# of the user stack (kernel/trap.s switches to the process record), and
+# the server catches no signals, so nothing else goes below it.
+ASM_LEAF = 3
+STACK = 9841 + fs.L["FS_STACK_PAGES"] * fs.PAGE - ASM_LEAF
 
 # Functions that call themselves, and how deep they may go: tryfs's
 # mount walks the tree, which is at most DEPTH (tree.rs) levels.
