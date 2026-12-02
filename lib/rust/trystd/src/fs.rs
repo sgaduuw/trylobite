@@ -380,7 +380,10 @@ impl Metadata {
         Ok(self.mtime)
     }
 
-    /// When it was last read (relatime: at most a day late).
+    /// When it was last read, as relatime has it: moved by a read only
+    /// while it is no later than the file's last change (there is no
+    /// 24-hour rule), and not at all when the clock is not past that
+    /// change or the disk has no block for it.
     pub fn accessed(&self) -> io::Result<SystemTime> {
         Ok(self.atime)
     }

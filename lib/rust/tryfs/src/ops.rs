@@ -238,20 +238,22 @@ impl<S: Store> Fs<S> {
     }
 
     /// Remove file `name` from directory `dir`: E_NOENT, E_ISDIR, E_INVAL
-    /// for `.` or `..`.
+    /// for `.` or `..`. It frees space, so it may use the reserve.
     pub fn unlink(&mut self, dir: i64, name: &[i32]) -> Result<()> {
-        let mut parent = self.iget(dir)?;
-        if is_dots(name) {
-            return Err(E_INVAL);
-        }
-        let ino = self.lookup(&parent, name)?.ok_or(E_NOENT)?;
-        let node = self.iget(ino)?;
-        if node.is_dir() {
-            return Err(E_ISDIR);
-        }
-        self.unlink_entry(&mut parent, name)?;
-        self.iput(&parent)?;
-        self.drop_link(node)
+        self.with_reserve(|fs| {
+            let mut parent = fs.iget(dir)?;
+            if is_dots(name) {
+                return Err(E_INVAL);
+            }
+            let ino = fs.lookup(&parent, name)?.ok_or(E_NOENT)?;
+            let node = fs.iget(ino)?;
+            if node.is_dir() {
+                return Err(E_ISDIR);
+            }
+            fs.unlink_entry(&mut parent, name)?;
+            fs.iput(&parent)?;
+            fs.drop_link(node)
+        })
     }
 
     /// Whether directory `dir` holds nothing but `.` and `..`.
@@ -262,26 +264,29 @@ impl<S: Store> Fs<S> {
     }
 
     /// Remove empty directory `name` from directory `dir`: E_NOENT,
-    /// E_NOTDIR, E_NOTEMPTY, E_INVAL for `.` or `..`.
+    /// E_NOTDIR, E_NOTEMPTY, E_INVAL for `.` or `..`. It frees space, so
+    /// it may use the reserve.
     pub fn rmdir(&mut self, dir: i64, name: &[i32]) -> Result<()> {
-        let mut parent = self.iget(dir)?;
-        if is_dots(name) {
-            return Err(E_INVAL);
-        }
-        let ino = self.lookup(&parent, name)?.ok_or(E_NOENT)?;
-        let node = self.iget(ino)?;
-        if !node.is_dir() {
-            return Err(E_NOTDIR);
-        }
-        if !self.dir_empty(ino)? {
-            return Err(E_NOTEMPTY);
-        }
-        self.unlink_entry(&mut parent, name)?;
-        parent.links -= 1; // its ..
-        self.iput(&parent)?;
-        self.delete(&Key::inode(ino))?;
-        self.inodes -= 1;
-        Ok(())
+        self.with_reserve(|fs| {
+            let mut parent = fs.iget(dir)?;
+            if is_dots(name) {
+                return Err(E_INVAL);
+            }
+            let ino = fs.lookup(&parent, name)?.ok_or(E_NOENT)?;
+            let node = fs.iget(ino)?;
+            if !node.is_dir() {
+                return Err(E_NOTDIR);
+            }
+            if !fs.dir_empty(ino)? {
+                return Err(E_NOTEMPTY);
+            }
+            fs.unlink_entry(&mut parent, name)?;
+            parent.links -= 1; // its ..
+            fs.iput(&parent)?;
+            fs.delete(&Key::inode(ino))?;
+            fs.inodes -= 1;
+            Ok(())
+        })
     }
 
     /// Whether directory `dir` is `ancestor` or inside it.
@@ -302,14 +307,15 @@ impl<S: Store> Fs<S> {
     /// directory `tdir`, replacing a file of that name. E_NOENT, E_ISDIR
     /// (to is a directory), E_EXIST (from is a directory and to exists),
     /// E_INVAL (. or .., or a directory into itself), and the failures of
-    /// [`Fs::create`] for the new name.
+    /// [`Fs::create`] for the new name. One that replaces a file frees
+    /// space, so it may use the reserve.
     pub fn rename(&mut self, fdir: i64, from: &[i32], tdir: i64, to: &[i32]) -> Result<()> {
         if is_dots(from) || is_dots(to) {
             return Err(E_INVAL);
         }
-        let mut src = self.iget(fdir)?;
+        let src = self.iget(fdir)?;
         let ino = self.lookup(&src, from)?.ok_or(E_NOENT)?;
-        let mut node = self.iget(ino)?;
+        let node = self.iget(ino)?;
         let dst = self.iget(tdir)?;
         if !dst.is_dir() {
             return Err(E_NOTDIR);
@@ -330,21 +336,53 @@ impl<S: Store> Fs<S> {
         if node.is_dir() && self.within(tdir, ino)? {
             return Err(E_INVAL);
         }
+        // A replacing rename needs no split: rename_into writes the new
+        // entry over the one it replaces, the same key and value size,
+        // and every inode record is the same size, so each leaf it
+        // touches is written in place once copied, and its deletes only
+        // take items out. Only the copies come from the reserve.
+        if old.is_some() {
+            self.with_reserve(|fs| fs.rename_into(src, from, tdir, to, node, old))
+        } else {
+            self.rename_into(src, from, tdir, to, node, old)
+        }
+    }
+
+    /// The changing half of [`Fs::rename`], once its checks have passed:
+    /// move `node`, named `from` in directory `src`, to `to` in directory
+    /// `tdir`, dropping file `old` that had that name.
+    fn rename_into(
+        &mut self,
+        mut src: Inode,
+        from: &[i32],
+        tdir: i64,
+        to: &[i32],
+        mut node: Inode,
+        old: Option<i64>,
+    ) -> Result<()> {
+        let fdir = src.ino;
         // Out of the old directory.
         self.unlink_entry(&mut src, from)?;
         if node.is_dir() && fdir != tdir {
             src.links -= 1;
         }
         self.iput(&src)?;
-        // A file it replaces loses that name.
         let mut dst = self.iget(tdir)?;
         if let Some(old) = old {
-            self.unlink_entry(&mut dst, to)?;
+            // A file it replaces loses that name. The entry is written
+            // over where it is, never taken out and put back, so its leaf
+            // cannot empty and send it to a full neighbour that would
+            // split. The directory keeps its size, as link and
+            // unlink_entry together would leave it.
+            self.put(&Key::dirent(tdir, to), &[node.ino, node.typ])?;
+            dst.mtime = self.now;
+            dst.ctime = self.now;
             let gone = self.iget(old)?;
             self.drop_link(gone)?;
+        } else {
+            // Into the new one.
+            self.link(&mut dst, to, &node)?;
         }
-        // Into the new one.
-        self.link(&mut dst, to, &node)?;
         if node.is_dir() && fdir != tdir {
             dst.links += 1;
             node.parent = tdir;
@@ -478,34 +516,65 @@ impl<S: Store> Fs<S> {
         }
     }
 
-    /// Empty file `ino`: its blocks go, its size is 0.
+    /// Empty file `ino`: its blocks go, its size is 0. It frees space, so
+    /// it may use the reserve; what the caller writes after it may not.
     pub fn truncate(&mut self, ino: i64) -> Result<()> {
-        self.free_data(ino, 0)?;
-        let mut node = self.iget(ino)?;
-        node.size = 0;
-        node.mtime = self.now;
-        node.ctime = self.now;
-        self.iput(&node)
+        self.with_reserve(|fs| {
+            fs.free_data(ino, 0)?;
+            let mut node = fs.iget(ino)?;
+            node.size = 0;
+            node.mtime = fs.now;
+            node.ctime = fs.now;
+            fs.iput(&node)
+        })
     }
 
     /// Note that inode `ino` was read, if that is news: its access time
     /// moves only while it is no later than its last change, as Linux's
     /// relatime has it, so reading a file does not write the disk every
-    /// time.
+    /// time. It moves only to a time past that change, too: with the
+    /// clock not past the file's times, the new access time would leave
+    /// the file still due, so every read would write one and record
+    /// nothing a reader can use.
+    ///
+    /// Best effort, so that a full disk still serves reads: the update
+    /// may take the reserve, and with no block at all it is skipped and
+    /// the read is served with the old access time, as Linux does. The
+    /// skip aborts the call, which is safe only because the access time
+    /// was all it had changed; after other changes, or on any other
+    /// error, the error is the caller's, as before.
     pub fn accessed(&mut self, ino: i64) -> Result<()> {
-        if !self.atime_due(ino)? {
+        let node = self.iget(ino)?;
+        if past_changes(&node, node.atime) || !past_changes(&node, self.now) {
             return Ok(());
         }
-        let mut node = self.iget(ino)?;
-        node.atime = self.now;
-        self.iput(&node)
+        let alone = !self.changed();
+        let r = self.with_reserve(|fs| {
+            let mut node = fs.iget(ino)?;
+            node.atime = fs.now;
+            fs.iput(&node)
+        });
+        match r {
+            Err(E_NOSPC) if alone => {
+                self.abort();
+                Ok(())
+            }
+            r => r,
+        }
     }
 
     /// Whether a read should bring the access time up: whether it is no
     /// later than the modification or change time.
     pub fn atime_due(&mut self, ino: i64) -> Result<bool> {
         let node = self.iget(ino)?;
-        let later = |a: Time, b: Time| (a.secs, a.nanos) > (b.secs, b.nanos);
-        Ok(!(later(node.atime, node.mtime) && later(node.atime, node.ctime)))
+        Ok(!past_changes(&node, node.atime))
     }
+}
+
+/// Whether time `t` is later than both of `node`'s changes, its
+/// modification and its change time. The one predicate for relatime, so
+/// that whether a file is due and whether an access time ends that agree.
+fn past_changes(node: &Inode, t: Time) -> bool {
+    let later = |a: Time, b: Time| (a.secs, a.nanos) > (b.secs, b.nanos);
+    later(t, node.mtime) && later(t, node.ctime)
 }

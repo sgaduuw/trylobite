@@ -1178,3 +1178,29 @@ fn a_mount_that_fails_on_both_trees_and_the_roots_sum_says_so() {
     let why = both_trees_fail(&resealed(resealed(st, leaf), newest), newest);
     assert!(why.starts_with(&std::format!("the root, node {newest}")), "{why}");
 }
+
+/// A sound older superblock's boot record is checked against that
+/// superblock's own size, not the mounted one's, so it can name blocks
+/// past this disk. They are no blocks of this disk: the free count, and
+/// the kept counts behind it, must not take them.
+#[test]
+fn a_block_the_older_superblock_names_past_this_disk_is_not_counted() {
+    let mut fs = new(40);
+    fs.boot = Some(Boot { first: 30, count: 2, page: 1, entry: FW_BOOT });
+    assert!(fs.alloc_at(30) && fs.alloc_at(31));
+    fs.commit_both().unwrap();
+    let mut image = fs.store.image();
+    let older = 1 - fs.super_used;
+    set_super_word(&mut image, older, word_of(FS_HEAD_BLOCKS), 60);
+    set_super_word(&mut image, older, word_of(BOOT_FIRST), 45);
+    let mut again = Fs::new(MemStore::from_image(&image));
+    again.mount().unwrap();
+    assert!(matches!(again.supers[older], Super::Good(_)), "precondition: the older superblock is sound");
+    assert_eq!(again.blocks, 40, "precondition: the newer superblock is mounted");
+    let mut st = MemStore::from_image(&image);
+    let s = st.load(older as i64).unwrap();
+    assert_eq!(st.word(s, word_of(BOOT_FIRST)), 45, "precondition: its boot record names blocks past the disk");
+    let free = (0..again.blocks).filter(|&b| !again.in_use(b)).count() as i64;
+    assert_eq!(again.free_blocks(), free, "free blocks are this disk's");
+    crate::tests::counts_ok(&again);
+}

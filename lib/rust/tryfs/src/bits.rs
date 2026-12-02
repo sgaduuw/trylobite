@@ -1,6 +1,7 @@
 //! A set of block numbers, one bit each, up to FS_MAX_BLOCKS. It
 //! remembers the range of its words it has set bits in, so emptying it
-//! after each call costs only what the call touched.
+//! after each call costs only what the call touched, and how many bits
+//! are set, so that the free count costs nothing to read.
 
 use crate::layout::FS_MAX_BLOCKS;
 
@@ -10,11 +11,12 @@ pub struct Bits {
     w: [u32; WORDS],
     lo: usize, // the words that may have bits set: lo to hi - 1
     hi: usize,
+    n: i64, // bits set: every method that changes w keeps it
 }
 
 impl Bits {
     pub const fn new() -> Self {
-        Bits { w: [0; WORDS], lo: WORDS, hi: 0 }
+        Bits { w: [0; WORDS], lo: WORDS, hi: 0, n: 0 }
     }
 
     #[inline]
@@ -26,14 +28,29 @@ impl Bits {
     pub fn set(&mut self, b: i64) {
         let b = b as usize;
         let i = b / 32;
-        self.w[i] |= 1 << (b % 32);
+        let m = 1 << (b % 32);
+        if self.w[i] & m == 0 {
+            self.w[i] |= m;
+            self.n += 1;
+        }
         self.lo = self.lo.min(i);
         self.hi = self.hi.max(i + 1);
     }
 
     pub fn clear(&mut self, b: i64) {
         let b = b as usize;
-        self.w[b / 32] &= !(1 << (b % 32));
+        let i = b / 32;
+        let m = 1 << (b % 32);
+        if self.w[i] & m != 0 {
+            self.w[i] &= !m;
+            self.n -= 1;
+        }
+    }
+
+    /// How many bits are set, kept as they change: [`Bits::count`] walks
+    /// the words for the same number, and is the check on it.
+    pub fn len(&self) -> i64 {
+        self.n
     }
 
     pub fn is_empty(&self) -> bool {
@@ -47,19 +64,28 @@ impl Bits {
         }
         self.lo = WORDS;
         self.hi = 0;
+        self.n = 0;
     }
 
     /// Take away from `self` every bit `other` has.
     pub fn remove_all(&mut self, other: &Bits) {
         for i in other.lo..other.hi {
-            self.w[i] &= !other.w[i];
+            let x = self.w[i] & other.w[i]; // the bits that go
+            if x != 0 {
+                self.w[i] &= !x;
+                self.n -= x.count_ones() as i64;
+            }
         }
     }
 
     /// Add to `self` every bit `other` has.
     pub fn add_all(&mut self, other: &Bits) {
         for i in other.lo..other.hi {
-            self.w[i] |= other.w[i];
+            let x = other.w[i] & !self.w[i]; // the bits that come
+            if x != 0 {
+                self.w[i] |= x;
+                self.n += x.count_ones() as i64;
+            }
         }
         // An empty `other` (lo WORDS, hi 0) leaves the range as it is.
         self.lo = self.lo.min(other.lo);
@@ -102,19 +128,80 @@ impl Bits {
         None
     }
 
-    /// How many of blocks 0 to `end` - 1 are in the set.
+    /// How many of blocks 0 to `end` - 1 are in the set. No bit is ever
+    /// set outside the words `lo` to `hi` - 1, so only those are walked.
     pub fn count(&self, end: i64) -> i64 {
+        let words = (end as usize).div_ceil(32).min(self.hi);
         let mut n = 0;
-        let mut b = 0;
-        while b < end {
-            if b % 32 == 0 && b + 32 <= end {
-                n += self.w[b as usize / 32].count_ones() as i64;
-                b += 32;
-            } else {
-                n += self.has(b) as i64;
-                b += 1;
+        for i in self.lo..words {
+            let mut word = self.w[i];
+            let below = end as usize - i * 32; // blocks of this word under end
+            if below < 32 {
+                word &= (1 << below) - 1;
             }
+            n += word.count_ones() as i64;
         }
         n
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn len_matches_count_after_every_change() {
+        fn same(b: &Bits, what: &str) {
+            assert_eq!(b.len(), b.count(FS_MAX_BLOCKS), "after {what}");
+        }
+        let mut a = Bits::new();
+        same(&a, "new");
+        a.set(5);
+        same(&a, "set");
+        a.set(5);
+        same(&a, "setting a set bit");
+        a.set(40);
+        a.set(9_600);
+        same(&a, "set in other words");
+        a.clear(40);
+        same(&a, "clear");
+        a.clear(40);
+        same(&a, "clearing a cleared bit");
+        a.clear(41);
+        same(&a, "clearing a bit never set");
+        let mut o = Bits::new();
+        for k in [5, 6, 9_600, 19_000] {
+            o.set(k);
+        }
+        a.add_all(&o); // 5 and 9,600 are in both
+        same(&a, "add_all overlapping");
+        a.add_all(&Bits::new());
+        same(&a, "add_all of nothing");
+        let mut r = Bits::new();
+        for k in [6, 7, 19_000] {
+            r.set(k);
+        }
+        a.remove_all(&r); // 7 is not in a
+        same(&a, "remove_all of bits a lacks");
+        a.remove_all(&r);
+        same(&a, "remove_all again");
+        assert_eq!(a.len(), 2); // 5 and 9,600
+        a.empty();
+        same(&a, "empty");
+        a.set(3);
+        same(&a, "set after empty");
+        assert_eq!(a.len(), 1);
+    }
+
+    #[test]
+    fn count_walks_only_the_words_in_use() {
+        let mut b = Bits::new();
+        for k in [9_600, 9_601, 9_660] {
+            b.set(k); // words 300 and 301 only
+        }
+        b.clear(9_601);
+        assert_eq!(b.count(19_683), 2);
+        assert_eq!(b.count(9_650), 1); // still only below end
+        assert_eq!(Bits::new().count(19_683), 0);
     }
 }

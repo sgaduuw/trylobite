@@ -17,7 +17,10 @@
 //! *freed*, but stay in use until the commit, since the tree on the disk
 //! still points to them. They stay in use one commit more, *held*: the
 //! older superblock names the tree they are in until the next commit
-//! writes over it, and a fallback to it needs that tree whole. Mount
+//! writes over it, and a fallback to it needs that tree whole. The
+//! exception is a release ([`Fs::commit`]): when a commit holds more than
+//! is free beyond the reserve, a commit of nothing follows at once, both
+//! superblocks name one tree, and the held blocks are free. Mount
 //! rebuilds the hold by walking the older superblock's tree past the
 //! blocks the newer one shares, and holds the blocks the older one's
 //! boot record alone names.
@@ -295,6 +298,10 @@ pub struct Fs<S: Store> {
     pub(crate) held: Bits,
     /// Where the next allocation looks first.
     rotor: i64,
+    /// Whether this call may take the reserve's blocks
+    /// ([`Fs::reserve`]): only a call that frees space or moves an access
+    /// time opens it.
+    pub(crate) reserve_open: bool,
     /// The inodes iget last read or iput last wrote, and the extents
     /// bmap last found: (inode, first file block, blocks, first disk
     /// block), CACHED of each, the oldest replaced. A file read a few
@@ -336,6 +343,7 @@ impl<S: Store> Fs<S> {
             freed: Bits::new(),
             held: Bits::new(),
             rotor: FS_SUPERS,
+            reserve_open: false,
             icache: [None; CACHED],
             ecache: [None; CACHED],
             inext: 0,
@@ -366,9 +374,18 @@ impl<S: Store> Fs<S> {
         self.freed.empty();
         self.held.empty();
         self.rotor = FS_SUPERS;
+        self.reserve_open = false;
         self.forget_cached();
         self.inext = 0;
         self.enext = 0;
+    }
+
+    /// Blocks only a call that frees space or moves an access time may
+    /// take: [`RESERVE_BLOCKS`], or a share of a small disk
+    /// ([`RESERVE_SHARE`]), none below that many blocks. u32 division,
+    /// the machine's own, as `statfs` does it.
+    pub fn reserve(&self) -> i64 {
+        RESERVE_BLOCKS.min((self.blocks as u32 / RESERVE_SHARE as u32) as i64)
     }
 
     /// Make a new, empty filesystem of `blocks` blocks on the store's
@@ -383,6 +400,7 @@ impl<S: Store> Fs<S> {
         self.freed.empty();
         self.held.empty();
         self.blocks = blocks;
+        self.rotor = FS_SUPERS; // an Fs may have had a bigger disk
         self.seq = 0;
         self.mark_supers();
         // Block 0's record, as the boot ROM reads it. Whatever else the
@@ -430,6 +448,7 @@ impl<S: Store> Fs<S> {
     pub fn mount(&mut self) -> Result<()> {
         self.mounted = false;
         self.forget_cached();
+        self.rotor = FS_SUPERS; // the disk may be smaller than the last
         // matches!, not ==: the derived comparison is a function the
         // file server would carry for these two tests alone.
         let (mut missing, mut newer) = (true, false);
@@ -510,13 +529,16 @@ impl<S: Store> Fs<S> {
                 Err(e) => return Err(e),
             }
             // Loaded again: the walk may have moved it. read_super found
-            // the record within the disk, past the superblocks. A block
-            // already in use is the mounted state's (its own kernel, or a
-            // block it reused) or the older tree's, held just now.
+            // the record past the superblocks and within that
+            // superblock's own disk, which may say more blocks than the
+            // mounted one: a block past this disk is none of its, and is
+            // not counted. A block already in use is the mounted state's
+            // (its own kernel, or a block it reused) or the older tree's,
+            // held just now.
             let s = self.store.load(b as i64)?;
             if let Some(Boot { first, count, .. }) = read_boot(&self.store, s) {
                 for k in first..first + count {
-                    if !self.used.has(k) {
+                    if self.in_range(k) && !self.used.has(k) {
                         self.mark(k, true);
                     }
                 }
@@ -704,9 +726,37 @@ impl<S: Store> Fs<S> {
         Ok(s)
     }
 
+    /// Whether no more than the reserve is free, so that only a call
+    /// with the reserve open may allocate. It reads [`Fs::free_blocks`],
+    /// as statfs and the release in [`Fs::commit`] do: one free count,
+    /// so that what a program is told it may have and what the server
+    /// lets it have cannot drift apart.
+    fn short(&self) -> bool {
+        self.free_blocks() <= self.reserve()
+    }
+
+    /// Run `f` with the reserve open, then put it back as it was, whether
+    /// `f` worked or not: for an operation that frees space, which on a
+    /// full disk still needs blocks to copy the nodes it changes before
+    /// the commit gives back what it freed. It opens for the operation,
+    /// not the whole call, because one transaction can free and then
+    /// write: the host's put truncates a file, then writes its new data,
+    /// and that data must stop at the reserve like any other.
+    pub(crate) fn with_reserve<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let was = self.reserve_open;
+        self.reserve_open = true;
+        let r = f(self);
+        self.reserve_open = was;
+        r
+    }
+
     /// A free block, fresh: one after `near` if there is one, else the
-    /// first free one. E_NOSPC if there are none.
+    /// first free one. E_NOSPC if there are none, or none beyond the
+    /// reserve for a call that has not opened it.
     pub fn alloc(&mut self, near: i64) -> Result<i64> {
+        if !self.reserve_open && self.short() {
+            return Err(E_NOSPC);
+        }
         let from = if self.in_range(near) { near } else { self.rotor };
         let b = match self.used.first_clear(from, self.blocks) {
             Some(b) => b,
@@ -722,8 +772,11 @@ impl<S: Store> Fs<S> {
     /// Nodes are taken from the end of the disk and data from the start,
     /// so that copying a node at every change does not scatter free
     /// blocks among a file's, and the free space between stays in one
-    /// run. E_NOSPC if there are none.
+    /// run. E_NOSPC as for [`Fs::alloc`].
     pub fn alloc_node(&mut self) -> Result<i64> {
+        if !self.reserve_open && self.short() {
+            return Err(E_NOSPC);
+        }
         let b = self.used.last_clear(FS_SUPERS, self.blocks).ok_or(E_NOSPC)?;
         self.used.set(b);
         self.fresh.set(b);
@@ -731,8 +784,10 @@ impl<S: Store> Fs<S> {
     }
 
     /// Block `b` if it is free, fresh: for growing an extent in place.
+    /// False, as for a block in use, when [`Fs::alloc`] would say
+    /// E_NOSPC; the caller then asks it, and it does.
     pub fn alloc_at(&mut self, b: i64) -> bool {
-        if !self.in_range(b) || self.used.has(b) {
+        if !self.in_range(b) || self.used.has(b) || !self.reserve_open && self.short() {
             return false;
         }
         self.used.set(b);
@@ -786,13 +841,47 @@ impl<S: Store> Fs<S> {
     /// since a parent records its children's sums and the superblock the
     /// root's. Then the blocks held since the commit before are free, and
     /// those this one freed are held in their place: the older superblock
-    /// now names the tree they are in. E_IO if the disk refused, after
-    /// which the filesystem must be mounted again.
+    /// now names the tree they are in. When fewer blocks are free beyond
+    /// the reserve than are held, a commit of nothing follows, which
+    /// frees the held ones at once: a delete on a full disk gives its
+    /// blocks back to the next call rather than the one after. E_IO if
+    /// the disk refused either, after which nothing of the call is left
+    /// in memory and the filesystem must be mounted again; a refused
+    /// second one leaves this commit's state on the disk, as a superblock
+    /// torn past its summed words does.
     pub fn commit(&mut self) -> Result<()> {
         if !self.changed() {
             return Ok(());
         }
-        self.write_commit()
+        self.write_commit()?;
+        // The release fires on any commit that holds more than is free
+        // beyond the reserve (free < reserve + held), full disk or not:
+        // a delete of more blocks than that fires it on a disk with room
+        // to spare. The full disk is why it exists. A full disk settles
+        // with the reserve plus the last commit's old path free and as
+        // many held, so `free <= reserve` never holds in memory after a
+        // commit (a mount after a cut before a release can come up
+        // there, and its first commit frees the hold: docs/filesystem.md);
+        // a delete there holds its old path and the file's data, more
+        // than is free, and the hold, not the data, fills the disk. A
+        // fill (held equal to what is free beyond the reserve) and a
+        // commit freeing less than that do not fire it, and keep the
+        // fallback. The cost, accepted: after a release, until the next
+        // commit, the older superblock names this same tree, so a
+        // damaged newest tree has no older one to fall back to; that
+        // follows any delete bigger than the free space beyond the
+        // reserve (CONTEXT.md, "A full disk stops writes, not reads", its
+        // accepted limits). Both
+        // superblocks keep their parity and the root table's sum: the
+        // second writes the other block, naming the root this one sealed.
+        // The counts read here are kept as blocks change (Bits::len); a
+        // debug build checks them against a walk of the words.
+        debug_assert_eq!(self.used.len(), self.used.count(self.blocks));
+        debug_assert_eq!(self.held.len(), self.held.count(self.blocks));
+        if !self.held.is_empty() && self.free_blocks() < self.reserve() + self.held_count() {
+            self.write_commit()?;
+        }
+        Ok(())
     }
 
     /// [`Fs::commit`], then a commit of nothing, so that both superblocks
@@ -819,9 +908,16 @@ impl<S: Store> Fs<S> {
             Err(e) => Err(e),
         };
         if let Err(e) = written {
+            // Nothing of the refused call is left for a later commit: its
+            // fresh blocks may hold older sealed nodes on the disk, and a
+            // commit with no mount between (the file server commits after
+            // any call that returns Ok, lseek's among them) would seal
+            // them and name that tree. A refused release has nothing to
+            // forget: its commit had none fresh or freed, and what it
+            // held stays held, since the older superblock still names it.
             self.mounted = false;
-            self.store.discard();
             (self.live.root, self.live.sum) = was;
+            self.abort();
             return Err(e);
         }
         self.seq = seq;
@@ -984,9 +1080,11 @@ impl<S: Store> Fs<S> {
     }
 
     /// How many blocks are free, counting those this call freed and those
-    /// held as used: none of them can be had now.
+    /// held as used: none of them can be had now. Kept as blocks change
+    /// ([`Bits::len`]), so reading it costs the same on any disk: no bit
+    /// is ever set at or past `blocks`, so the count is of this disk.
     pub fn free_blocks(&self) -> i64 {
-        self.blocks - self.used.count(self.blocks)
+        self.blocks - self.used.len()
     }
 
     /// Whether block `b` is in use.
@@ -1000,8 +1098,8 @@ impl<S: Store> Fs<S> {
         self.held.has(b)
     }
 
-    /// How many blocks are held.
+    /// How many blocks are held, kept as they change ([`Bits::len`]).
     pub fn held_count(&self) -> i64 {
-        self.held.count(self.blocks)
+        self.held.len()
     }
 }

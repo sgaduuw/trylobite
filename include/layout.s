@@ -904,9 +904,11 @@
                                           # as the SF_ words at the (word-aligned)
                                           # buffer: 0, E_FAULT (bin/df)
         .equ  SF_BLOCKS,  0               # blocks in the filesystem,
-        .equ  SF_BFREE,   3               # ... of them free
+        .equ  SF_BFREE,   3               # ... of them an ordinary change can use:
+                                          # free less the reserve, floored at 0
+                                          # (held ones are not free)
         .equ  SF_INODES,  6               # inodes: those in use and SF_IFREE,
-        .equ  SF_IFREE,   9               # as many more as the free blocks' leaves
+        .equ  SF_IFREE,   9               # as many more as the SF_BFREE blocks' leaves
                                           # would hold (INODES_PER_BLOCK each)
         .equ  INODES_PER_BLOCK, 344       # inode items a node's room holds
         .equ  STATFS,    12               # trytes statfs fills, from SF_BLOCKS - 1
@@ -1123,7 +1125,9 @@
         .equ  E_NOEXEC, -13               # spawnf: not a program file
         .equ  E_IO,     -14               # the disk refused (disk calls, files)
         .equ  E_EXIST,  -15               # mkdir, register: the name is taken
-        .equ  E_NOSPC,  -16               # no free block or inode, or a full directory
+        .equ  E_NOSPC,  -16               # no free block (beyond the reserve for a call
+                                          # that does not free space) or inode, or a
+                                          # full directory
         .equ  E_NOTEMPTY, -17             # rmdir: it holds more than . and ..
         .equ  E_FBIG,   -18               # write: past a file's last block
         .equ  E_BUSY,   -19               # unlink, rmdir: a process has it open,
@@ -1407,6 +1411,38 @@
         .equ  FS_SUPERS, 2                # superblocks, blocks 0 and 1: a commit
                                           # writes the one that is not the newest
         .equ  FS_MAX_BLOCKS, 19683        # blocks a filesystem may have
+        # The reserve: blocks only a call that frees space (unlink, rmdir, a
+        # truncation, a rename replacing a file) or moves an access time may
+        # take, so that a full disk can still be emptied. The worst such call
+        # is a rename replacing a file: 7 records (both directories' inodes
+        # and entries, the replaced inode and its extents, the moved inode),
+        # its extents over 2 leaves, so 8 leaves' paths. Growth alone does
+        # not reach four levels: that takes more than 31,752 leaves (a root
+        # of 252 children of 126 each), more than the disk has, if nodes stay
+        # at least half full. They need not: delete removes an emptied node
+        # and collapses a one-child root but never merges, so churn can leave
+        # sparse inner nodes and reach four levels on few live blocks. At
+        # four levels the worst call takes 8 x 3 + the shared root = 25
+        # blocks, rounded up to 3^3 = 27; five levels need far more churn
+        # than a disk's life gives. Measured 2026-12-02, re-runnable: the
+        # tryfs test in lib/rust/tryfs/src/reserve_tests.rs
+        # every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree
+        # asserts each call's peak is at most RESERVE_BLOCKS. A peak is the
+        # fewest free blocks the call succeeds with, the rest taken: what
+        # its copies allocate before the commit gives back what it frees.
+        # On 2,187 blocks, a three-level tree of
+        # 59-code-point names in two directories: a rename replacing a file
+        # of 1,000 one-block extents (over two leaves) from the other
+        # directory 9, an unlink of an empty file 6, of a file of 400 such
+        # extents 5, rmdir 5, a truncation of the 1,000-extent file 4, an
+        # access time 3. (A first measurement, 2026-12-01, was in a scratch
+        # copy not kept; its figures are dropped, not carried.)
+        .equ  RESERVE_BLOCKS, 27
+        # But at most blocks / RESERVE_SHARE, so a disk below 27 blocks, the
+        # 3-block minimum among them, keeps no reserve and fills to its last
+        # block; 243 blocks keep 9, a two-level tree's worst call (8 leaves
+        # and the root).
+        .equ  RESERVE_SHARE, 27
         .equ  SB_SEQ,      9              # superblock word 9: the commit that wrote
                                           # it, counting up
         .equ  SB_NEXT_INO, 10             # the next inode number to hand out

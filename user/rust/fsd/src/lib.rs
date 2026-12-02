@@ -243,6 +243,10 @@ impl Server {
         match result {
             Ok(_) => {
                 if let Err(e) = self.fs.commit() {
+                    // All or nothing here too, not only in the crate: a
+                    // call that returns Ok without mounting again (lseek)
+                    // commits next, and must find nothing of this one.
+                    self.fs.abort();
                     result = Err(e);
                 }
             }
@@ -280,7 +284,10 @@ impl Server {
     }
 
     /// The file was read: bring its access time up if it is due
-    /// (relatime), taking the time only then.
+    /// (relatime), taking the time only then. The crate leaves it if the
+    /// clock is not past the file's changes, since the file would stay
+    /// due; on a full disk it skips an update it has no block for, so
+    /// the read is still served.
     fn accessed(&mut self, ino: i64) -> Result<()> {
         if self.fs.atime_due(ino)? {
             self.stamp();
@@ -899,7 +906,12 @@ impl Server {
         let to = self.a[0];
         Self::aligned(to)?;
         let out = sys::words();
-        let free = self.fs.free_blocks();
+        // What an ordinary call can use, as Unix's f_bavail: the reserve
+        // is for the calls that free space (unlink, truncate, rename),
+        // so a program that reads "free" to decide whether to write
+        // stops about where the server would refuse it: a write also
+        // copies its path.
+        let free = (self.fs.free_blocks() - self.fs.reserve()).max(0);
         let ifree = free * INODES_PER_BLOCK;
         // u32 division: the machine's own, where an i64's is a long loop.
         let put = |at: i64, w: i64| sys::set_word(out, (at as u32 / 3) as usize, w);

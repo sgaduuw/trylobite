@@ -62,4 +62,6 @@ mod tests;
 #[cfg(all(test, feature = "std"))]
 mod power;
 #[cfg(all(test, feature = "std"))]
+mod reserve_tests;
+#[cfg(all(test, feature = "std"))]
 mod supers_tests;
