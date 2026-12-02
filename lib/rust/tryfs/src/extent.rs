@@ -1,9 +1,10 @@
 //! An extent's value: where a run of a file's blocks is on the disk, the
 //! commit that wrote its first block (its birth) and a sum for each
-//! block. [`Extent`] is the one reader and writer of the words, and
-//! [`extent_ok`] the one test of a sound one, for mount and the checker
-//! both: whoever builds an extent and whoever accepts it share one
-//! predicate, since two would drift.
+//! block. [`Extent`] is the one reader and writer of the words, through
+//! [`ExtentHead`] for the first three and the length, and [`extent_ok`]
+//! the one test of a sound one, for mount and the checker both: whoever
+//! builds an extent and whoever accepts it share one predicate, since two
+//! would drift.
 
 use crate::layout::*;
 use crate::tree::VALUE_MAX;
@@ -23,21 +24,48 @@ pub struct Extent {
     pub sums: [i64; EXT_MAX as usize],
 }
 
+/// An extent without its sums, its fields [`Extent`]'s: what
+/// [`extent_ok`] judges, which is all a mount needs, and decoding the sums
+/// of every extent at every mount was a cost for nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExtentHead {
+    pub start: i64,
+    pub len: i64,
+    pub birth: i64,
+}
+
+impl ExtentHead {
+    /// The head of a value of `n` words whose first EX_SUMS words are
+    /// `w`, or None unless it has 1 to EXT_MAX blocks and exactly a sum
+    /// for each: a value this crate wrote always does, so another is
+    /// damage. Inlined into from_value, which every write calls: as a call
+    /// of its own it cost steps there and grew the file server.
+    #[inline]
+    pub fn of(w: &[i64], n: usize) -> Option<ExtentHead> {
+        if w.len() < EX_SUMS as usize || n < EX_SUMS as usize {
+            return None;
+        }
+        let len = w[EX_LEN as usize];
+        if !(1..=EXT_MAX).contains(&len) || n != EX_SUMS as usize + len as usize {
+            return None;
+        }
+        Some(ExtentHead { start: w[EX_START as usize], len, birth: w[EX_BIRTH as usize] })
+    }
+}
+
 impl Extent {
-    /// The extent a value holds, or None unless it has 1 to EXT_MAX
-    /// blocks and exactly a sum for each: a value this crate wrote
-    /// always does, so another is damage.
+    /// The extent a value holds, or None unless its head is sound
+    /// ([`ExtentHead::of`]).
     pub fn from_value(v: &[i64]) -> Option<Extent> {
-        if v.len() < EX_SUMS as usize {
-            return None;
-        }
-        let len = v[EX_LEN as usize];
-        if !(1..=EXT_MAX).contains(&len) || v.len() != EX_SUMS as usize + len as usize {
-            return None;
-        }
+        let h = ExtentHead::of(v, v.len())?;
         let mut sums = [0; EXT_MAX as usize];
-        sums[..len as usize].copy_from_slice(&v[EX_SUMS as usize..]);
-        Some(Extent { start: v[EX_START as usize], len, birth: v[EX_BIRTH as usize], sums })
+        sums[..h.len as usize].copy_from_slice(&v[EX_SUMS as usize..]);
+        Some(Extent { start: h.start, len: h.len, birth: h.birth, sums })
+    }
+
+    /// Its head, for [`extent_ok`].
+    pub fn head(&self) -> ExtentHead {
+        ExtentHead { start: self.start, len: self.len, birth: self.birth }
     }
 
     /// Write the value into `out`, EX_SUMS + len words: how many.
@@ -69,7 +97,7 @@ impl Extent {
 /// in a commit that has happened by then, and its first and last blocks
 /// on the disk (`in_range`). A leaf is rewritten whenever an item in it
 /// changes, so none of its extents can be born after its own commit.
-pub fn extent_ok(e: &Extent, leaf_seq: i64, in_range: impl Fn(i64) -> bool) -> bool {
+pub fn extent_ok(e: &ExtentHead, leaf_seq: i64, in_range: impl Fn(i64) -> bool) -> bool {
     (1..=leaf_seq).contains(&e.birth) && in_range(e.start) && in_range(e.start + e.len - 1)
 }
 
@@ -99,12 +127,26 @@ mod tests {
     }
 
     #[test]
+    fn a_head_is_read_from_the_first_words_and_the_length_alone() {
+        // A mount reads only the first EX_SUMS words of a value and its
+        // length: the head must judge the length as from_value does.
+        let mut e = Extent { start: 40, len: 3, birth: 7, sums: [0; EXT_MAX as usize] };
+        e.sums[..3].copy_from_slice(&[5, -6, 7]);
+        let mut v = [0; VALUE_MAX];
+        let n = e.value(&mut v);
+        assert_eq!(ExtentHead::of(&v[..EX_SUMS as usize], n), Some(e.head()));
+        assert_eq!(ExtentHead::of(&v[..EX_SUMS as usize], n - 1), None); // a sum short
+        assert_eq!(ExtentHead::of(&v[..EX_SUMS as usize], n + 1), None); // one too many
+        assert_eq!(ExtentHead::of(&v[..2], n), None); // too few words to read it from
+    }
+
+    #[test]
     fn birth_after_its_leaf_or_out_of_range_is_not_ok() {
-        let e = Extent { start: 40, len: 3, birth: 7, sums: [0; EXT_MAX as usize] };
+        let e = ExtentHead { start: 40, len: 3, birth: 7 };
         let all = |_: i64| true;
         assert!(extent_ok(&e, 7, all));
         assert!(!extent_ok(&e, 6, all));
-        assert!(!extent_ok(&Extent { birth: 0, ..e }, 7, all));
+        assert!(!extent_ok(&ExtentHead { birth: 0, ..e }, 7, all));
         assert!(!extent_ok(&e, 7, |b| b < 42));
     }
 }

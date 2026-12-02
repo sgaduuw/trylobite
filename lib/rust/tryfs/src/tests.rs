@@ -327,6 +327,29 @@ fn a_mount_refuses_an_extent_born_after_its_leaf() {
 }
 
 #[test]
+fn a_mount_refuses_an_extent_of_the_wrong_length_or_off_the_disk() {
+    // The mount reads an extent's head and its value's length only
+    // (ExtentHead), so the length must still be judged there: a value a
+    // sum short or long, or blocks outside the disk, fails the mount. A
+    // sound one, put the same way, mounts: the control.
+    let mount = |start: i64, len: i64, words: usize| {
+        let mut fs = new(30);
+        let e = crate::extent::Extent { start, len, birth: fs.this_commit(), sums: [0; EXT_MAX as usize] };
+        let mut v = [0; crate::tree::VALUE_MAX];
+        e.value(&mut v);
+        fs.put(&crate::Key::extent(ROOT_INO + 1, len), &v[..words]).unwrap();
+        fs.commit_both().unwrap(); // both superblocks name the leaf
+        Fs::new(MemStore::from_image(&fs.store.image())).mount()
+    };
+    let n = EX_SUMS as usize + 2;
+    assert_eq!(mount(10, 2, n), Ok(()), "the control: a sound extent mounts");
+    assert_eq!(mount(10, 2, n - 1), Err(E_IO), "a sum short");
+    assert_eq!(mount(10, 2, n + 1), Err(E_IO), "a sum too many");
+    assert_eq!(mount(10, 2, EX_SUMS as usize - 1), Err(E_IO), "no room for a head");
+    assert_eq!(mount(29, 2, n), Err(E_IO), "its last block off the disk");
+}
+
+#[test]
 fn giving_back_the_end_of_an_extent_keeps_its_birth_and_the_sums_before_it() {
     let mut fs = new(40);
     let f = fs.create(ROOT_INO, &cps("data"), T_FILE, MODE_FILE).unwrap();

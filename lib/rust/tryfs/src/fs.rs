@@ -27,11 +27,10 @@
 //! boot record alone names.
 
 use crate::bits::Bits;
-use crate::extent::{Extent, extent_ok};
+use crate::extent::{ExtentHead, extent_ok};
 use crate::layout::*;
 use crate::node;
 use crate::store::{Slot, Store};
-use crate::tree::VALUE_MAX;
 use crate::Result;
 
 /// A time: seconds since 1970-01-01 UTC and nanoseconds.
@@ -695,22 +694,22 @@ impl<S: Store> Fs<S> {
     }
 
     /// The blocks, first and how many, of the extent at `pos` of the leaf
-    /// in slot `s`, if it is a sound one ([`extent_ok`]). Not inlined and
-    /// not returning the [`Extent`], so that neither it nor its value
-    /// buffer is in the frame of [`Fs::walk`], which recurses on the file
-    /// server's tight stack.
+    /// in slot `s`, if it is a sound one ([`extent_ok`]). Only its head is
+    /// read ([`ExtentHead`]): its sums are the reads' to check, not the mount's.
+    /// Not inlined, so that its words are not in the frame of
+    /// [`Fs::walk`], which recurses on the file server's tight stack.
     #[inline(never)]
     fn leaf_extent(&self, s: Slot, pos: usize) -> Option<(i64, i64)> {
         let n = node::vlen(&self.store, s, pos);
-        if n > VALUE_MAX {
-            return None;
+        let mut w = [0; EX_SUMS as usize];
+        if n < w.len() {
+            return None; // and no word of another item is read
         }
-        let mut v = [0; VALUE_MAX];
-        for (i, w) in v[..n].iter_mut().enumerate() {
-            *w = node::value(&self.store, s, pos, i);
+        for (i, x) in w.iter_mut().enumerate() {
+            *x = node::value(&self.store, s, pos, i);
         }
         let leaf_seq = self.store.word(s, N_SEQ as usize);
-        let e = Extent::from_value(&v[..n])?;
+        let e = ExtentHead::of(&w, n)?;
         extent_ok(&e, leaf_seq, |b| self.in_range(b)).then_some((e.start, e.len))
     }
 

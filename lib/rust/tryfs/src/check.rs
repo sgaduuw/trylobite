@@ -177,7 +177,7 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
                 entries.push((ino, name[..n].to_vec(), r.value[DE_INO as usize], r.value[DE_TYPE as usize]));
             }
             K_EXTENT if r.key.len == 3 => match Extent::from_value(&r.value) {
-                Some(e) if extent_ok(&e, r.seq, in_range) => {
+                Some(e) if extent_ok(&e.head(), r.seq, in_range) => {
                     extents.entry(ino).or_default().push((r.key.w[2], e.start, e.len));
                 }
                 Some(e) => bad.push(format!(
