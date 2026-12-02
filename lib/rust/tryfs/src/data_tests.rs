@@ -441,3 +441,87 @@ fn a_node_that_fails_its_sum_names_its_block() {
     let _ = again.mount();
     assert_eq!(again.bad_block, root, "a node that fails its own sum is named");
 }
+
+/// A store that counts loads, node or data, to see what a read costs.
+struct Loads {
+    disk: MemStore,
+    n: usize,
+}
+
+impl Store for Loads {
+    fn load(&mut self, b: i64) -> Result<Slot> {
+        self.n += 1;
+        self.disk.load(b)
+    }
+    fn zero(&mut self, b: i64) -> Result<Slot> {
+        self.disk.zero(b)
+    }
+    fn word(&self, s: Slot, i: usize) -> i64 {
+        self.disk.word(s, i)
+    }
+    fn set_word(&mut self, s: Slot, i: usize, w: i64) {
+        self.disk.set_word(s, i, w)
+    }
+    fn sum_words(&self, s: Slot, n: usize, skip: usize) -> i64 {
+        self.disk.sum_words(s, n, skip)
+    }
+    fn copy_to(&mut self, s: Slot, to: i64) -> Result<Slot> {
+        self.disk.copy_to(s, to)
+    }
+    fn forget(&mut self, b: i64) {
+        self.disk.forget(b)
+    }
+    fn checked(&self, s: Slot) -> bool {
+        self.disk.checked(s)
+    }
+    fn set_checked(&mut self, s: Slot) {
+        self.disk.set_checked(s)
+    }
+    fn set_node(&mut self, s: Slot) {
+        self.disk.set_node(s)
+    }
+    fn set_seq(&mut self, seq: i64) {
+        self.disk.set_seq(seq)
+    }
+    fn flush(&mut self) -> Result<()> {
+        self.disk.flush()
+    }
+    fn discard(&mut self) {
+        self.disk.discard()
+    }
+}
+
+#[test]
+fn a_checked_block_read_again_takes_no_tree_lookup() {
+    let mut fs = new(40);
+    let f = file(&mut fs, "f", 2);
+    fs.commit().unwrap();
+    let image = fs.store.image();
+    let mut fs = Fs::new(Loads { disk: MemStore::from_image(&image), n: 0 });
+    fs.mount().unwrap();
+    let before = fs.store.n;
+    assert!(fs.read_block(f, 1).unwrap().is_some());
+    assert!(fs.store.n - before >= 2, "precondition: the first read looked in the tree");
+    let before = fs.store.n;
+    assert!(fs.read_block(f, 1).unwrap().is_some());
+    assert_eq!(fs.store.n - before, 1, "a checked block is loaded, and no node with it");
+}
+
+#[test]
+fn a_node_not_the_one_its_parent_names_is_named() {
+    let mut fs = new(40);
+    let f = file(&mut fs, "f", 1);
+    fs.commit().unwrap();
+    let mut fs = remount(&fs);
+    let root = fs.root;
+    assert_eq!(root, fs.live.root, "precondition: the root table records this root's sum");
+    // Read and checked at the mount, so its own sum is not asked again:
+    // what is left to find is a sound node that is not the one the root
+    // table names, as a misplaced write leaves it.
+    let s = fs.node(root).unwrap();
+    let sum = fs.store.word(s, N_SUM as usize);
+    fs.store.set_word(s, N_SUM as usize, if sum > 0 { sum - 1 } else { sum + 1 });
+    assert_eq!(fs.bad_block, NO_BLOCK, "precondition: nothing is wrong yet");
+    assert_eq!(fs.bmap_sum(f, 0), Err(E_IO));
+    assert_eq!(fs.bad_block, root, "the node that is not its parent's is named");
+}
