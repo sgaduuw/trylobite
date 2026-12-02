@@ -63,6 +63,7 @@ N = len(WORDS)
         (WORDS, N - 1),
         (WORDS, N // 2),
         (WORDS, N),  # past the end, as a data block's: every word counts
+        (WORDS[:10], 20),  # further past it: still every word, and no more
         ([], 0),
         ([WORD_MAX] * 60, 60),  # wraps upward at every step
         ([-WORD_MAX] * 60, 60),  # and downward
@@ -73,6 +74,7 @@ N = len(WORDS)
         "skip-last",
         "skip-middle",
         "skip-past-end",
+        "skip-far-past-end",
         "no-words",
         "all-max",
         "all-min",
