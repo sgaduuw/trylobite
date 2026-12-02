@@ -19,7 +19,7 @@
 //! Nothing moves a file back: one truncated to 0 has neither, and its
 //! next small write goes inline.
 
-use crate::fs::Fs;
+use crate::fs::{Fs, CACHED};
 use crate::key::Key;
 use crate::layout::*;
 use crate::node;
@@ -74,11 +74,10 @@ impl<S: Store> Fs<S> {
         // has no blocks, so finding the value settles it, and only a small
         // file in blocks takes a second lookup.
         if self.iget(ino)?.size <= INLINE_MAX {
-            if let Some((b, at, n)) = self.find_value(&Key::inline(ino))? {
+            if let Some((s, at, n)) = self.inline_slot(ino)? {
                 if pos >= 3 * n as i64 {
                     return Ok(Span::Zeros);
                 }
-                let s = self.node(b)?;
                 return Ok(Span::At(s, 3 * at + pos as usize));
             }
         }
@@ -86,6 +85,39 @@ impl<S: Store> Fs<S> {
             Some(s) => Ok(Span::At(s, off)),
             None => Ok(Span::Zeros),
         }
+    }
+
+    /// File `ino`'s inline value: its leaf's slot, checked, the value's
+    /// first word in it and its words; None if it has none. Where the
+    /// last read found it (`vcache`), at the cost of loading the leaf,
+    /// if the tree has not changed since (`generation`) and the leaf's
+    /// slot is still checked; else one lookup. A slot read again from the
+    /// disk takes the lookup rather than a check of its own sum alone,
+    /// as read_block takes it for a block: the walk also asks the parent
+    /// whether this is the node written there, which a sound node in
+    /// the wrong place would pass on its own sum.
+    fn inline_slot(&mut self, ino: i64) -> Result<Option<(Slot, usize, usize)>> {
+        let g = self.generation;
+        if let Some(&(_, b, at, n, _)) = self.vcache.iter().flatten().find(|c| c.0 == ino && c.4 == g) {
+            let s = self.store.load(b)?;
+            if self.store.checked(s) {
+                return Ok(Some((s, at, n)));
+            }
+        }
+        let Some((b, at, n)) = self.find_value(&Key::inline(ino))? else {
+            return Ok(None);
+        };
+        let s = self.node(b)?;
+        // In place of this inode's entry if it has one, else the oldest.
+        let k = match self.vcache.iter().position(|c| c.is_some_and(|c| c.0 == ino)) {
+            Some(k) => k,
+            None => {
+                self.vnext = (self.vnext + 1) % CACHED;
+                self.vnext
+            }
+        };
+        self.vcache[k] = Some((ino, b, at, n, g));
+        Ok(Some((s, at, n)))
     }
 
     /// Write `count` trytes of file `ino` at `pos` through `fill`, which

@@ -445,9 +445,9 @@ fn a_write_to_a_file_past_inline_max_asks_the_tree_nothing_more() {
 }
 
 #[test]
-fn a_later_read_of_an_inline_file_takes_one_lookup() {
-    // An inline file's read asks for its value and nothing else: no
-    // search for an extent first, which no cache could answer.
+fn a_first_read_of_an_inline_file_takes_one_lookup() {
+    // An inline file's first read asks for its value and nothing else:
+    // no search for an extent first, which no cache could answer.
     let mut fs = new(40);
     let a = file(&mut fs, "a");
     write(&mut fs, a, 0, &pattern(243)).unwrap();
@@ -460,7 +460,77 @@ fn a_later_read_of_an_inline_file_takes_one_lookup() {
         fs.node(b).unwrap();
     });
     let mut fs = counted(&image, a);
-    assert!(matches!(fs.read_at(a, 0).unwrap(), Span::At(..)));
-    let later = loads(&mut fs, |fs| assert!(matches!(fs.read_at(a, 0).unwrap(), Span::At(..))));
-    assert_eq!(later, value, "read_at did more than find the value");
+    let first = loads(&mut fs, |fs| assert!(matches!(fs.read_at(a, 0).unwrap(), Span::At(..))));
+    assert_eq!(first, value, "read_at did more than find the value");
+}
+
+#[test]
+fn a_repeat_read_of_an_inline_file_loads_only_its_leaf() {
+    // As a block read is while its extent is cached: the leaf is where
+    // the first read found the value, since nothing changed the tree.
+    let data = pattern(243);
+    let mut fs = new(40);
+    let a = file(&mut fs, "a");
+    write(&mut fs, a, 0, &data).unwrap();
+    fs.commit().unwrap();
+    let mut fs = counted(&fs.store.image(), a);
+    let first = loads(&mut fs, |fs| assert!(matches!(fs.read_at(a, 0).unwrap(), Span::At(..))));
+    assert!(first > 1, "precondition: the first read walked the tree");
+    let mut got = None;
+    let again = loads(&mut fs, |fs| {
+        if let Span::At(s, t) = fs.read_at(a, 100).unwrap() {
+            got = Some(fs.store.disk.trytes(s as i64)[t..t + 143].to_vec());
+        }
+    });
+    assert_eq!(again, 1, "a repeat read walked the tree");
+    assert_eq!(got.as_deref(), Some(&data[100..]), "and found the value's trytes");
+}
+
+#[test]
+fn a_read_after_the_leaf_changes_finds_the_value_where_it_is_now() {
+    // Each create puts a directory entry before a's value in the same
+    // leaf, this call's own and so changed in place: the value moves
+    // under a place the last read found, until the leaf splits and it
+    // goes to another block. Every read must find it where it is.
+    let data = pattern(243);
+    let mut fs = new(100);
+    let a = file(&mut fs, "a");
+    write(&mut fs, a, 0, &data).unwrap();
+    fs.commit().unwrap();
+    file(&mut fs, "b");
+    let place = |fs: &mut Fs<MemStore>| fs.find_value(&Key::inline(a)).unwrap().unwrap();
+    let (leaf, _, _) = place(&mut fs);
+    assert!(fs.is_fresh(leaf), "precondition: the leaf is this call's");
+    let (mut moved, mut split) = (0, false);
+    for k in 0..200 {
+        assert_eq!(read(&mut fs, a).unwrap(), data);
+        let (b, at, _) = place(&mut fs);
+        let name = std::format!("{k:0>40}");
+        file(&mut fs, &name);
+        let (nb, nat, _) = place(&mut fs);
+        moved += usize::from(nb == b && nat != at);
+        assert_eq!(read(&mut fs, a).unwrap(), data, "a read after create {k}");
+        if nb != b {
+            split = true;
+            break;
+        }
+    }
+    assert!(moved > 0, "precondition: the value moved within its leaf");
+    assert!(split, "precondition: a split took the value to another block");
+}
+
+#[test]
+fn a_read_after_an_abort_finds_the_value_as_committed() {
+    let data = pattern(243);
+    let mut fs = new(40);
+    let a = file(&mut fs, "a");
+    write(&mut fs, a, 0, &data).unwrap();
+    fs.commit().unwrap();
+    file(&mut fs, "b");
+    assert_eq!(read(&mut fs, a).unwrap(), data);
+    let (leaf, _, _) = fs.find_value(&Key::inline(a)).unwrap().unwrap();
+    assert!(fs.is_fresh(leaf), "precondition: the read found the value in this call's leaf");
+    fs.abort();
+    assert!(!fs.is_fresh(leaf), "precondition: the abort let that leaf go");
+    assert_eq!(read(&mut fs, a).unwrap(), data);
 }
