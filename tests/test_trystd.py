@@ -40,6 +40,7 @@ def test_files_directories_and_processes_from_rust(shell):
         "create_new AlreadyExists\n"
         "write-only read: bad descriptor\n"
         f"copy {len(NOTES)}\n"
+        "copied 19683 in 3 writes, same true\n"
         "renamed false hello notes\n"
         "removed false\n"
         "cwd /d\n"
