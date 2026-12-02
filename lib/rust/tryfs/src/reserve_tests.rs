@@ -514,3 +514,40 @@ fn a_skipped_access_time_leaves_nothing_behind() {
     ok(&mut fs);
     ok(&mut remount(&fs));
 }
+
+// A reserve-using access time, committed on a full disk, settles with
+// the reserve free again, in at most two superblock writes, and is not
+// due again (relatime).
+#[test]
+fn an_access_time_from_the_reserve_commits_and_settles() {
+    let (mut fs, _, _) = full();
+    let a = fs.resolve(ROOT_INO, &cps("a")).unwrap();
+    fs.now = Time { secs: 1_900_000_000, nanos: 0 };
+    assert!(fs.atime_due(a).unwrap());
+    let r = fs.reserve();
+    let taken: Vec<i64> = (0..fs.blocks).filter(|&b| !fs.in_use(b)).skip(r as usize).collect();
+    for &b in &taken {
+        fs.used.set(b);
+    }
+    assert_eq!(fs.free_blocks(), r);
+    assert!(fs.create(ROOT_INO, &cps("new"), T_FILE, MODE_FILE).is_err()); // precondition
+    fs.abort();
+    let seq0 = fs.seq;
+    assert_eq!(fs.accessed(a), Ok(()));
+    assert!(fs.free_blocks() < r, "took the reserve");
+    fs.commit().unwrap();
+    let writes = fs.seq - seq0;
+    assert!((1..=2).contains(&writes), "writes {writes}");
+    assert!(fs.free_blocks() >= r, "free {} reserve {r} after commit", fs.free_blocks());
+    assert_eq!(fs.iget(a).unwrap().atime, fs.now);
+    assert!(!fs.atime_due(a).unwrap());
+    let seq1 = fs.seq;
+    assert_eq!(fs.accessed(a), Ok(()));
+    fs.commit().unwrap();
+    assert_eq!(fs.seq, seq1);
+    for &b in &taken {
+        fs.used.clear(b);
+    }
+    ok(&mut fs);
+    ok(&mut remount(&fs));
+}
