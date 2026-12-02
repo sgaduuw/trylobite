@@ -534,3 +534,49 @@ fn a_read_after_an_abort_finds_the_value_as_committed() {
     assert!(!fs.is_fresh(leaf), "precondition: the abort let that leaf go");
     assert_eq!(read(&mut fs, a).unwrap(), data);
 }
+
+#[test]
+fn a_move_to_a_block_on_a_full_disk_is_e_nospc_and_changes_nothing() {
+    use crate::data_tests::{extents, put};
+    use crate::fs::Time;
+    let mut fs = new(40);
+    let s = file(&mut fs, "s");
+    let data: Vec<i64> = (0..100).map(|i| i % 9 - 4).collect();
+    write(&mut fs, s, 0, &data).unwrap();
+    fs.commit().unwrap();
+    let big = file(&mut fs, "big");
+    fs.commit().unwrap();
+    let mut n = 0;
+    loop {
+        let wrote = put(&mut fs, big, n, &[]).and_then(|_| {
+            let mut node = fs.iget(big)?;
+            node.size = (n + 1) * PAGE;
+            fs.iput(&node)
+        });
+        if let Err(e) = wrote {
+            assert_eq!(e, E_NOSPC);
+            fs.abort();
+            break;
+        }
+        fs.commit().unwrap();
+        n += 1;
+    }
+    let before = fs.iget(s).unwrap();
+    let value = inline_of(&mut fs, s);
+    assert!(value.is_some(), "precondition: inline");
+    let counts = (fs.free_blocks(), fs.used.len(), fs.held_count());
+    fs.now = Time { secs: 1_900_000_000, nanos: 0 };
+    let more: Vec<i64> = (0..3000).map(|i| i % 5 - 2).collect();
+    assert_eq!(write(&mut fs, s, 100, &more), Err(E_NOSPC), "the move found no block");
+    fs.abort();
+    assert_eq!(fs.iget(s).unwrap().size, before.size);
+    assert_eq!(fs.iget(s).unwrap().mtime, before.mtime);
+    assert_eq!(read(&mut fs, s).unwrap(), data);
+    assert_eq!(inline_of(&mut fs, s), value);
+    assert!(extents(&mut fs, s).is_empty(), "no extent");
+    assert_eq!((fs.free_blocks(), fs.used.len(), fs.held_count()), counts, "no orphan block");
+    ok(&mut fs);
+    let mut again = remount(&fs);
+    assert_eq!(read(&mut again, s).unwrap(), data);
+    ok(&mut again);
+}
