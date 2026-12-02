@@ -400,6 +400,7 @@ impl<S: Store> Fs<S> {
         self.freed.empty();
         self.held.empty();
         self.blocks = blocks;
+        self.rotor = FS_SUPERS; // an Fs may have had a bigger disk
         self.seq = 0;
         self.mark_supers();
         // Block 0's record, as the boot ROM reads it. Whatever else the
@@ -447,6 +448,7 @@ impl<S: Store> Fs<S> {
     pub fn mount(&mut self) -> Result<()> {
         self.mounted = false;
         self.forget_cached();
+        self.rotor = FS_SUPERS; // the disk may be smaller than the last
         // matches!, not ==: the derived comparison is a function the
         // file server would carry for these two tests alone.
         let (mut missing, mut newer) = (true, false);
@@ -527,13 +529,16 @@ impl<S: Store> Fs<S> {
                 Err(e) => return Err(e),
             }
             // Loaded again: the walk may have moved it. read_super found
-            // the record within the disk, past the superblocks. A block
-            // already in use is the mounted state's (its own kernel, or a
-            // block it reused) or the older tree's, held just now.
+            // the record past the superblocks and within that
+            // superblock's own disk, which may say more blocks than the
+            // mounted one: a block past this disk is none of its, and is
+            // not counted. A block already in use is the mounted state's
+            // (its own kernel, or a block it reused) or the older tree's,
+            // held just now.
             let s = self.store.load(b as i64)?;
             if let Some(Boot { first, count, .. }) = read_boot(&self.store, s) {
                 for k in first..first + count {
-                    if !self.used.has(k) {
+                    if self.in_range(k) && !self.used.has(k) {
                         self.mark(k, true);
                     }
                 }

@@ -457,3 +457,49 @@ fn an_access_time_is_compared_to_the_nanosecond() {
     let before = Time { secs: T.secs, nanos: T.nanos - 1 };
     assert_eq!(read_at(&mut fs, a, before, 2), (0, T));
 }
+
+/// A 243-block disk with the rotor, where `alloc` looks first, past
+/// block 40: an Fs a bigger disk has used.
+fn rotor_past_40() -> Fs<MemStore> {
+    let mut fs = new(243);
+    let mut last = 0;
+    for _ in 0..60 {
+        last = fs.alloc(0).unwrap();
+    }
+    assert!(last >= 40, "precondition: the rotor is past 40, at {}", last + 1);
+    fs
+}
+
+#[test]
+fn a_smaller_disk_after_a_bigger_one_allocates_only_its_own_blocks() {
+    // The rotor must start again when the Fs takes another disk, by
+    // format or by mount: alloc wraps from FS_SUPERS up to it, so one
+    // left past the end hands out a block past the disk when the first
+    // call finds every block of its own taken, as an unlink (the reserve
+    // open) on a full disk does. A first call that finds a free block
+    // puts the rotor back inside the disk, so that is the case to test.
+    let small = new(40).store.image();
+    let mut runs = 0;
+    for how in ["format", "mount"] {
+        let mut fs = rotor_past_40();
+        if how == "format" {
+            fs.format(40).unwrap();
+        } else {
+            fs.store = MemStore::from_image(&small);
+            fs.mount().unwrap();
+        }
+        assert_eq!(fs.blocks, 40, "{how}");
+        let taken: Vec<i64> = (0..fs.blocks).filter(|&b| !fs.in_use(b)).collect();
+        for &b in &taken {
+            fs.used.set(b);
+        }
+        assert_eq!(fs.free_blocks(), 0, "{how}: precondition");
+        assert_eq!(fs.with_reserve(|fs| fs.alloc(0)), Err(E_NOSPC), "{how}");
+        for &b in &taken {
+            fs.used.clear(b);
+        }
+        counts_ok(&fs);
+        runs += 1;
+    }
+    assert_eq!(runs, 2);
+}

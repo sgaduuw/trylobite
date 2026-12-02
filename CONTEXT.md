@@ -3860,10 +3860,11 @@ should stop writes and nothing else.
   the disk (nodes at its end, data at its start), so the cost grew with
   the disk; 415,990 and 442,061 once `Bits` keeps a count of its set
   bits (70e50b9), +1,349 and -3,585 against 1c3822d. The second is
-  below the base because `remove_all` and `add_all` now skip the words
-  where nothing changes. The guard, `statfs` and the release read that
-  one count, `Fs::free_blocks`, so they cannot disagree on what is free,
-  and none of them walks the bitmap, full disk or not.
+  below the base, probably because `remove_all` and `add_all` now skip
+  the words where nothing changes (not isolated by measurement). The
+  guard, `statfs` and the release read that one count,
+  `Fs::free_blocks`, so they cannot disagree on what is free, and none
+  of them walks the bitmap, full disk or not.
 - **Accepted limits.**
   - The release fires on any commit that holds more than is free beyond
     the reserve, so after any delete bigger than the free space beyond
