@@ -680,19 +680,26 @@ fn depth(fs: &mut Fs<MemStore>) -> i64 {
 /// The reserve's sizing, re-runnable: each call that may take the
 /// reserve, on a three-level tree, needs no more than RESERVE_BLOCKS
 /// free blocks. include/layout.s and CONTEXT.md cite what it prints.
-/// 2,187 blocks keep the full reserve of 27 (a 27th of the disk is 81).
-/// Two directories of 59-code-point names grow the tree to three levels.
-/// Then two files get one-block extents that cannot merge, every other
-/// file block written: one in db with 1,000, more than a leaf's 6,552
-/// words hold at 7 words an extent, so over two leaves as the sizing
-/// assumes, and one in da with 400. The calls: the worst, a rename
-/// replacing the 1,000-extent file from the other directory; an unlink
-/// of an empty file and of the 400-extent one; an rmdir; a truncation of
-/// the 1,000-extent file; and an access time. Run with --nocapture to
-/// see the figures.
+/// DISK blocks keep the full reserve of 27 (a 27th of the disk is
+/// 259) and hold the files below. Two directories of 59-code-point names
+/// grow the tree to three levels. Then two files get one-block extents
+/// that cannot merge, every other file block written: one in db with
+/// 1,000, over two leaves, and one in da with 400. A third, in da, is
+/// written block after block so that its extents are full (EXT_MAX
+/// blocks, 20 words a record with its key: more words for
+/// the same blocks than one-block extents, fewer leaves per disk block);
+/// it has FULL_EXTENTS of them, over at least 3 leaves. The calls: a
+/// rename replacing the 1,000-extent file from the other directory, and
+/// one replacing the full-extent file; an unlink of an empty file, of
+/// the 400-extent one and of the full-extent one; an rmdir; a truncation
+/// of the 1,000-extent file and of the full-extent one; and an access
+/// time. Run with --nocapture to see the figures.
+const DISK: usize = 7000;
+const FULL_EXTENTS: i64 = 400;
+
 #[test]
 fn every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree() {
-    let mut fs = new(2187);
+    let mut fs = new(DISK);
     assert_eq!(fs.reserve(), RESERVE_BLOCKS, "precondition: the full reserve");
     let da = fs.create(ROOT_INO, &cps("da"), T_DIR, MODE_DIR).unwrap().ino;
     let db = fs.create(ROOT_INO, &cps("db"), T_DIR, MODE_DIR).unwrap().ino;
@@ -726,6 +733,20 @@ fn every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree() {
         }
         fs.commit().unwrap();
     }
+    // The third file, in da: contiguous, so every extent is full (EXT_MAX
+    // blocks) and the most words of extent per block of the disk's data
+    // that a file can have except for one-block extents; 3 leaves' worth.
+    let fc_name = long('a', 2);
+    let fc = fs.resolve(da, &cps(&fc_name)).unwrap();
+    for k in 0..FULL_EXTENTS * EXT_MAX {
+        put(&mut fs, fc, k, &[]).unwrap();
+        if k % EXT_MAX == EXT_MAX - 1 {
+            let mut node = fs.iget(fc).unwrap();
+            node.size = (k + 1) * PAGE;
+            fs.iput(&node).unwrap();
+            fs.commit().unwrap();
+        }
+    }
     assert_eq!(depth(&mut fs), 3, "precondition: three levels");
     let extents = |fs: &mut Fs<MemStore>, ino: i64| {
         let ls = leaves(fs);
@@ -737,14 +758,22 @@ fn every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree() {
     assert_eq!(records, 1000, "precondition: one-block extents that did not merge");
     assert!(spread >= 2, "precondition: the extents over more than one leaf ({spread})");
     assert_eq!(extents(&mut fs, fa).0, 400, "precondition: one-block extents that did not merge");
+    let (records, spread) = extents(&mut fs, fc);
+    assert_eq!(records as i64, FULL_EXTENTS, "precondition: full extents that did not split");
+    std::println!("the full-extent file: {records} extents over {spread} leaves");
+    assert!(spread >= 3, "precondition: the full extents over at least 3 leaves ({spread})");
     let image = fs.store.image();
     let mid_a = long('a', (i / 2) & !1);
+    let mid_b = long('b', (i / 2) | 1);
     let later = Time { secs: fs.now.secs + 1, nanos: 0 };
     let results = [
         ("rename replacing the 1,000-extent file, across directories", peak(&image, &|fs| fs.rename(da, &cps(&mid_a), db, &cps(&fb_name)))),
         ("unlink of an empty file", peak(&image, &|fs| fs.unlink(da, &cps(&mid_a)))),
         ("unlink of the 400-extent file", peak(&image, &|fs| fs.unlink(da, &cps(&fa_name)))),
         ("rmdir", peak(&image, &|fs| fs.rmdir(ROOT_INO, &cps("empty")))),
+        ("rename replacing the full-extent file", peak(&image, &|fs| fs.rename(db, &cps(&mid_b), da, &cps(&fc_name)))),
+        ("unlink of the full-extent file", peak(&image, &|fs| fs.unlink(da, &cps(&fc_name)))),
+        ("truncation of the full-extent file", peak(&image, &|fs| fs.truncate(fc))),
         ("truncation of the 1,000-extent file", peak(&image, &|fs| fs.truncate(fb))),
         ("access time", peak(&image, &|fs| {
             fs.now = later;

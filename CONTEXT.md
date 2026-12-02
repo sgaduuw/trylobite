@@ -3804,17 +3804,21 @@ should stop writes and nothing else.
   at most `RESERVE_BLOCKS` and prints them with `--nocapture`. A peak is
   the fewest free blocks the call succeeds with, every other free block
   taken: what its copies allocate before the commit gives back what it
-  frees. On 2,187 blocks (the full reserve) and a three-level tree of
+  frees. Re-measured on format 5 (2026-12-02), on 7,000 blocks (the
+  full reserve) and a three-level tree of
   59-code-point names in two directories: a rename replacing a file of
-  1,000 one-block extents, which span two leaves as the sizing assumes,
-  from the other directory 9; an unlink of an empty file 6, of a file of
-  400 such extents 5; rmdir 5; a truncation of the 1,000-extent file 4;
-  an access time 3. The first measurement, 2026-12-01, was in a scratch
+  1,000 one-block extents, which span two leaves, from the other
+  directory 9, and one replacing a file of 400 full extents (12 blocks
+  each), which span 3 leaves, 9; an unlink of an empty file 6, of a file
+  of 400 one-block extents 6, of the 400 full extents 6; rmdir 5; a
+  truncation of the 1,000-extent file 4 and of the full-extent one 4; an
+  access time 3. The format 4 figures were the same but for the
+  400-extent unlink, 5 then. A third leaf of extents did not raise the
+  worst call. The first measurement, 2026-12-01, was in a scratch
   copy that was not kept, so nothing could re-run it; the final review
   found that, and its figures are dropped rather than carried. The
-  review's own probe used files of 400 extents, which fit one leaf (6,552
-  words at 7 an extent), so it never met the two-leaf case; the test's
-  1,000-extent file does, and the rename's peak stayed 9.
+  review's own probe used files of 400 extents, which fit one leaf then
+  (6,552 words at 7 an extent), so it never met the two-leaf case.
 - **The cap, and why the minimum disk keeps none.** A disk gives up at
   most a 27th of itself: 243 blocks keep 9, a two-level tree's worst
   call (8 leaves and the root); below 27 blocks it keeps none, so the
@@ -3917,7 +3921,8 @@ should stop writes and nothing else.
   Its stack, in trytes: 8,553 and 9,096, of 9,597, which leaves 501
   spare (it was 1,044), so the next addition to the server may meet the
   build's stack check. The smallest disk `make` builds went from 132 to
-  137 blocks (1c3822d against 1b3e185); two tests that fill a disk close
+  137 blocks (1c3822d against 1b3e185), and to 144 on format 5 (2026-12-02,
+  143 fails); two tests that fill a disk close
   to full, `tests/test_ssh.py` and `tests/test_text_tools.py`, needed
   120 and then 128 blocks, and any like them needs the reserve in its
   arithmetic.

@@ -1448,19 +1448,25 @@
         # sparse inner nodes and reach four levels on few live blocks. At
         # four levels the worst call takes 8 x 3 + the shared root = 25
         # blocks, rounded up to 3^3 = 27; five levels need far more churn
-        # than a disk's life gives. Measured 2026-12-02, re-runnable: the
+        # than a disk's life gives. Measured 2026-12-02 on format 5 (the
+        # format 4 figures of the same day were within one block of these,
+        # and its worst call was the same), re-runnable: the
         # tryfs test in lib/rust/tryfs/src/reserve_tests.rs
         # every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree
         # asserts each call's peak is at most RESERVE_BLOCKS. A peak is the
         # fewest free blocks the call succeeds with, the rest taken: what
         # its copies allocate before the commit gives back what it frees.
-        # On 2,187 blocks, a three-level tree of
+        # On 7,000 blocks, a three-level tree of
         # 59-code-point names in two directories: a rename replacing a file
         # of 1,000 one-block extents (over two leaves) from the other
-        # directory 9, an unlink of an empty file 6, of a file of 400 such
-        # extents 5, rmdir 5, a truncation of the 1,000-extent file 4, an
-        # access time 3. (A first measurement, 2026-12-01, was in a scratch
-        # copy not kept; its figures are dropped, not carried.)
+        # directory 9, the same replacing a file of 400 full extents (12
+        # blocks each, over 3 leaves) 9, an unlink of an empty file 6, of
+        # the 400 full extents 6, of 400 one-block extents 6, rmdir 5, a
+        # truncation of the 1,000-extent file 4 and of the full-extent one
+        # 4, an access time 3. A third leaf of extents did not raise the
+        # worst call: a freeing call walks one leaf's path at a time.
+        # (The 2026-12-01 first measurement was in a scratch copy not
+        # kept; its figures are dropped, not carried.)
         .equ  RESERVE_BLOCKS, 27
         # But at most blocks / RESERVE_SHARE, so a disk below 27 blocks, the
         # 3-block minimum among them, keeps no reserve and fills to its last
