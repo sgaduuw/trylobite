@@ -904,9 +904,11 @@
                                           # as the SF_ words at the (word-aligned)
                                           # buffer: 0, E_FAULT (bin/df)
         .equ  SF_BLOCKS,  0               # blocks in the filesystem,
-        .equ  SF_BFREE,   3               # ... of them free
+        .equ  SF_BFREE,   3               # ... of them an ordinary change can use:
+                                          # free less the reserve, floored at 0
+                                          # (held ones are not free)
         .equ  SF_INODES,  6               # inodes: those in use and SF_IFREE,
-        .equ  SF_IFREE,   9               # as many more as the free blocks' leaves
+        .equ  SF_IFREE,   9               # as many more as the SF_BFREE blocks' leaves
                                           # would hold (INODES_PER_BLOCK each)
         .equ  INODES_PER_BLOCK, 344       # inode items a node's room holds
         .equ  STATFS,    12               # trytes statfs fills, from SF_BLOCKS - 1
@@ -1123,7 +1125,9 @@
         .equ  E_NOEXEC, -13               # spawnf: not a program file
         .equ  E_IO,     -14               # the disk refused (disk calls, files)
         .equ  E_EXIST,  -15               # mkdir, register: the name is taken
-        .equ  E_NOSPC,  -16               # no free block or inode, or a full directory
+        .equ  E_NOSPC,  -16               # no free block (beyond the reserve for a call
+                                          # that does not free space) or inode, or a
+                                          # full directory
         .equ  E_NOTEMPTY, -17             # rmdir: it holds more than . and ..
         .equ  E_FBIG,   -18               # write: past a file's last block
         .equ  E_BUSY,   -19               # unlink, rmdir: a process has it open,

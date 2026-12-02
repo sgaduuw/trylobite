@@ -2907,8 +2907,8 @@ B-tree of every record, in Rust (docs/filesystem.md). The choices:
   file's records sit together, directories have no size limit, and
   there is no inode table or free map to size at format time. Balanced
   ternary keys compare word by word with no sign trickery, and a 6,561
-  word block holds hundreds of items, so growth keeps the tree to two
-  or three levels on any disk detrytus has. Churn can make four, not
+  word block holds hundreds of items, so growth keeps the tree to one
+  to three levels on any disk detrytus has. Churn can make four, not
   growth: `delete` never merges leaves, so nodes need not stay half
   full (2026-12-01, "A full disk stops writes, not reads").
 - **Copy-on-write, committed by the superblock.** A call copies the
@@ -2952,7 +2952,9 @@ B-tree of every record, in Rust (docs/filesystem.md). The choices:
   slow. The tests' step budgets grew, and CI's shell session, which
   lists /bin, needs more than detrytus' default 10 million.
 - **Relatime.** Reading moves the access time only when it is no later
-  than the last change, as Linux does, so reads do not write the disk.
+  than the last change, as Linux's relatime does but with no 24-hour
+  rule, and best effort on a full disk, so reads do not write the disk
+  (2026-12-01, "A full disk stops writes, not reads").
 - **No permission checks yet.** Mode, uid and gid are stored, shown and
   set (`chmod`, `chown`, `utimes`, FS_PROTOCOL 4), but there are no
   users to check them against.
@@ -3667,7 +3669,7 @@ choices, and what was turned down:
   instead, with a fixed seed and clock. The child sums, with the live
   root compared after the mount, cost about +329,000 per `wc` of the
   benchmark's words file (1.4% of the run: the benchmark's clock makes
-  every read due an access time, so each `wc` commits about 860 times,
+  every read due an access time, so each `wc` commits about 860 times (until P1, 2026-12-02),
   each paying the seal's fixed cost), about +61,000 per `ls -l /bin`
   (1.7%: one sum read and compare per level), and about +18,200 at the
   mount's walk. Those add Task 7's two rounds, both measured 2026-12-01:
@@ -3807,9 +3809,9 @@ should stop writes and nothing else.
   every read would write one; one predicate, `past_changes`, decides
   both whether a file is due and whether the new time ends it. Under
   the benchmark's clock, which makes every read due, that cut the
-  commits of `make benchmark` from 1,314 (1c3822d, without `ps`; 1,317
-  with) to 1,002 (the head's `ps` variant, `ps` adding none), and its
-  steps from 630.0M to 588.0M (587,971,099, without `ps`).
+  commits of `make benchmark` from 1,314 to 1,002 and its steps from
+  630.0M to 588.0M (587,971,099), both without `ps` (with `ps`: 1,317
+  and 1,002 commits).
 - **The release commit.** Without more, a full disk still could not be
   emptied: a delete holds its old path and the file's data until the
   next commit, and the hold, not the data, fills the disk. After a
@@ -3829,10 +3831,18 @@ should stop writes and nothing else.
   the host tool's `boot` says `E_NOSPC` rather than `E_IO` when the
   reserve refuses a block of the run it found.
 - **No `FS_VERSION` bump and no `FS_PROTOCOL` bump.** The reserve is
-  policy, not format: a disk made before it mounts and works, with a
-  reserve once mounted. An old client reading `SF_BFREE` sees less free
+  policy, not format: a disk made before it mounts, and is read and
+  refused writes by the same rule. One already filled into the reserve
+  (free at or below it) reads, refuses every write and create with
+  `E_NOSPC`, and can free space only while its free blocks cover the
+  copies of the deleting call (a probe with 2 free blocks and a
+  three-level tree could not unlink its big file). Such a disk is
+  rebuilt: its files are read off and put on a new disk, as for a format
+  change (nothing carries over, 2026-12-01). A disk made with the
+  reserve cannot reach this state, since no commit leaves free at or
+  below the reserve. An old client reading `SF_BFREE` sees less free
   space, never a wrong register.
-- **Measured.** The file server's image, in trytes: 74,238 at the
+- **Measured, 2026-12-01 and 2026-12-02.** The file server's image, in trytes: 74,238 at the
   branch's start (Task 0) and 77,055 at 43d861a, of 88,573 for five pages.
   Its stack, in trytes: 8,553 and 9,096, of 9,597, which leaves 501
   spare (it was 1,044), so the next addition to the server may meet the

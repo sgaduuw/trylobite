@@ -282,17 +282,25 @@ reserve in its arithmetic: the two that did (`tests/test_ssh.py`,
 `tests/test_text_tools.py`) went from 120 to 128 blocks, each saying in
 its docstring what it needs.
 
-A commit that holds more than is free beyond the reserve, which is any
-commit after a delete bigger than that free space, commits nothing once
+A commit that holds more than is free beyond the reserve, which a delete
+bigger than that free space always does, commits nothing once
 more (the *release commit*, in `Fs::commit`, so the host tool does it
 too): the second superblock names the same tree, so the older one
 names it too and nothing is held, and the blocks the delete freed are
 free at once, for the next call. Without it a full disk could not be
-emptied: what `rm` frees would stay held until a commit that has no
-block to be made with. The cost: until the next commit, the older
+emptied: what `rm` frees would stay held until the next commit, and
+the call that makes it needs free blocks to copy its path, which a full
+disk has none of. The cost: until the next commit, the older
 superblock names the same tree as the newer, so a damaged newest tree
 has no older one to fall back to. A commit that holds no more than is
 free beyond the reserve does not release, and keeps the fallback.
+
+The reserve is policy, not format: a disk made before it mounts and is
+read, and refused writes, by the same rule. One already filled into the
+reserve (free at or below it) is rebuilt, its files read off and put on a
+new disk, since it can free space only while its free blocks cover the
+copies of the deleting call; a disk made with the reserve cannot reach
+that state, since no commit leaves free at or below the reserve.
 
 So the machine may power off at any time and the disk holds a whole
 filesystem: the old one until the superblock is written, the new one
@@ -383,7 +391,7 @@ kernel has no page for one of the server's windows (below). The
 others are `E_NOENT` (no such name), `E_NOTDIR` (a name on the way is a
 file), `E_NAMETOOLONG`, `E_BADF` (no such open descriptor, or not open
 for this), `E_ISDIR`, `E_MFILE`, `E_INVAL`, `E_NOEXEC`, `E_EXIST`,
-`E_NOSPC` (no free block), `E_NOTEMPTY`, `E_FBIG` (past a
+`E_NOSPC` (no free block beyond the reserve, for a call that does not free space), `E_NOTEMPTY`, `E_FBIG` (past a
 file's last block) and `E_BUSY`.
 
 | Operation | Call | Does |
