@@ -763,7 +763,10 @@
                                           # many it still needs after that: 0, and
                                           # it has started; E_NOPROC (no such
                                           # process waits for the caller), E_INVAL
-                                          # (no window a2)
+                                          # (no window a2). a2 = LOADW_ABANDON
+                                          # instead gives it up: it ends, killed,
+                                          # as when its loader ends: 0
+        .equ  LOADW_ABANDON, -1           # loadw: end the child, not load it
 
 # Users (docs/kernel.md, Users). Each process has a real, an effective
 # and a saved user id, the same three group ids, and up to NGROUPS

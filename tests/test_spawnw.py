@@ -458,7 +458,7 @@ def test_a_program_of_several_blocks_runs_from_as_many_windows():
     assert run(start_from(every["big"], window=6), disk=disk).code_of(0) == 123
 
 
-def loadw(child: str, window: int) -> str:
+def loadw(child: str, window: int | str) -> str:
     return f"""
         li    a0, SYS_LOADW
         mv    a1, {child}
@@ -569,6 +569,83 @@ def test_a_program_still_loading_ends_with_its_loader():
 """
     result = run(init, prog1=loader, disk=disk)
     assert result.code_of(0) == fs.L["WAIT_KILLED"]
+
+
+def test_a_loader_may_abandon_a_program_it_is_loading():
+    # loadw's LOADW_ABANDON: the loader gives up a child it cannot finish
+    # (a block that fails its sum, a disk error) and stays. The child
+    # ends as when its loader ends, killed, and its parent hears so,
+    # while the loader still runs. Only the loader may: init, the
+    # parent, gets E_NOPROC.
+    disk, _, every = disk_blocks(8, big=program_file(BIG))
+    init = f"""
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0                   # the loader
+        li    a0, SYS_CALL
+        mv    a1, s1
+        li    a2, 0
+        sys
+        mv    s2, a0                   # BIG's process number
+        li    a0, SYS_LOADW
+        mv    a1, s2
+        li    a2, LOADW_ABANDON
+        sys
+        mv    s3, a0                   # E_NOPROC: not its loader
+        li    a0, SYS_CALL
+        mv    a1, s1
+        li    a2, 0
+        sys                            # the loader abandons it
+        mv    s4, a0                   # what its loadw said
+        li    a0, 0
+        li    a1, 0
+        bnez  s4, 1f                   # still loading: waiting would hang
+        {wait_for("s2")}
+1:      li    t0, 100
+        mul   a1, a1, t0
+        add   a0, a0, a1               # how it ended, and the signal
+        li    t0, 10000
+        mul   s3, s3, t0
+        add   a0, a0, s3
+        li    t0, 1000000
+        mul   s4, s4, t0
+        add   s5, a0, s4
+        li    a0, SYS_CALL             # the loader has run all along: now
+        mv    a1, s1                   # it may go
+        li    a2, 0
+        sys
+        {exit_with("s5")}
+"""
+    loader = f"""
+{read_into(0, every["big"][0])}
+        li    a0, SYS_RECEIVE
+        sys
+        mv    s1, a0                   # the caller
+{spawnw_from_window_0("s1")}
+        mv    s2, a0
+        mv    a2, a0
+        li    a0, SYS_REPLY
+        mv    a1, s1
+        sys
+        li    a0, SYS_RECEIVE
+        sys
+{loadw("s2", "LOADW_ABANDON")}
+        mv    a2, a0
+        li    a0, SYS_REPLY
+        mv    a1, s1
+        sys
+        li    a0, SYS_RECEIVE
+        sys
+        li    a0, SYS_REPLY
+        mv    a1, s1
+        li    a2, 0
+        sys
+        {exit_with("zero")}
+"""
+    result = run(init, prog1=loader, disk=disk)
+    killed, kill, noproc = (fs.L[n] for n in ("WAIT_KILLED", "SIGKILL", "E_NOPROC"))
+    assert result.code_of(0) == killed + 100 * kill + 10000 * noproc
 
 
 def test_an_image_larger_than_an_address_space_is_refused():

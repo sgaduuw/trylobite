@@ -666,7 +666,9 @@ file server reads the next blocks into the same windows and hands them
 over with `loadw`, as many rounds as the file takes, and the process
 starts at `V_USER`, once the last is in, with `gp` at `USER_GP`, as
 `spawn` starts a built-in program. If the loader ends first, the
-waiting process is ended too, as killed. Its stack's top is `USER_SP`,
+waiting process is ended too, as killed, and so it is when the loader
+gives it up (`loadw` with `LOADW_ABANDON`), as the file server does
+when a later block cannot be read or fails its sum. Its stack's top is `USER_SP`,
 `V_USER`, just below the image: its environment and arguments go
 there (Program arguments), and `sp` starts below them, from where the
 stack grows down through the lower half of the page and on into pages
