@@ -152,6 +152,18 @@ def stack_depth(text: str, entry: str = ENTRY) -> tuple[int, list[str]]:
     return deepest(entry, ())
 
 
+def check_stack(text: str) -> int:
+    """The translation's deepest chain of calls, in trytes; a BuildError
+    naming it if it could take more stack than STACK."""
+    depth, chain = stack_depth(text)
+    if depth > STACK:
+        raise BuildError(
+            f"the file server may take {depth} trytes of stack, more than "
+            f"{STACK}: {' -> '.join(chain)}"
+        )
+    return depth
+
+
 def build(out: Path = OUT) -> Path:
     binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
     if binary is None:
@@ -163,12 +175,7 @@ def build(out: Path = OUT) -> Path:
         raw = Path(work) / "fsd.s"
         run([binary, "ll", "--root", ENTRY, *map(str, ir), "-o", str(raw)])
         text = raw.read_text()
-        depth, chain = stack_depth(text)
-        if depth > STACK:
-            raise BuildError(
-                f"the file server may take {depth} trytes of stack, more than "
-                f"{STACK}: {' -> '.join(chain)}"
-            )
+        check_stack(text)
         out.write_text(prefixed(text))
     return out
 
