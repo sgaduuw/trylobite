@@ -201,7 +201,7 @@ Reading moves the access time only while it is no later than the
 modification or change time, as Linux's `relatime` has it: so `ls -lu`
 says whether a file was read since it last changed, and reading does
 not write the disk every time. It moves only to a time later than both:
-with the clock behind the file's changes, reading leaves it as it is,
+with the clock not past the file's changes, reading leaves it as it is,
 since the new time would still be due and every read would write one.
 
 ## Directories

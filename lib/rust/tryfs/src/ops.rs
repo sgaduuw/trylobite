@@ -533,7 +533,7 @@ impl<S: Store> Fs<S> {
     /// moves only while it is no later than its last change, as Linux's
     /// relatime has it, so reading a file does not write the disk every
     /// time. It moves only to a time past that change, too: with the
-    /// clock behind the file's times, the new access time would leave
+    /// clock not past the file's times, the new access time would leave
     /// the file still due, so every read would write one and record
     /// nothing a reader can use.
     ///

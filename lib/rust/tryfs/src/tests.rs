@@ -436,3 +436,16 @@ fn an_access_time_past_the_changes_is_written_once() {
     ok(&mut fs);
     ok(&mut remount(&fs));
 }
+
+#[test]
+fn an_access_time_is_compared_to_the_nanosecond() {
+    // Equal skips; one nanosecond past writes; one before skips.
+    let (mut fs, a) = due_at(T);
+    assert_eq!(read_at(&mut fs, a, T, 2), (0, T));
+    let past = Time { secs: T.secs, nanos: T.nanos + 1 };
+    assert_eq!(read_at(&mut fs, a, past, 1), (1, past));
+    assert!(!fs.atime_due(a).unwrap());
+    let (mut fs, a) = due_at(T);
+    let before = Time { secs: T.secs, nanos: T.nanos - 1 };
+    assert_eq!(read_at(&mut fs, a, before, 2), (0, T));
+}
