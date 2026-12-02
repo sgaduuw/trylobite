@@ -314,7 +314,11 @@ time is due; an ordinary write is refused until then.
 (`lib/rust/tryfs/src/power.rs`) cuts there with each of 40 files of a
 full 243-block disk as the one deleted: 18 came up with no more than the
 reserve free (at it exactly, none below), and an `rm` then a write
-worked after every one (2026-12-02).
+worked after every one (2026-12-02). That was measured for deletes. A
+cut before a replacing `rename`'s release came up one block below the
+reserve in a review probe, and all 40 of those recovered too, but
+recovery from below the reserve is not measured beyond that probe; a
+disk that does not recover is rebuilt as above.
 
 So the machine may power off at any time and the disk holds a whole
 filesystem: the old one until the superblock is written, the new one

@@ -3880,7 +3880,10 @@ should stop writes and nothing else.
   then. `a_cut_before_a_release_comes_up_at_the_reserve_and_recovers`
   (`power.rs`) cuts there for each of 40 files of a full 243-block disk:
   18 came up at the reserve exactly, and all 40 recovered (2026-12-02,
-  found in the final review). An old client reading `SF_BFREE` sees
+  found in the final review). That holds for deletes: a cut before a
+  replacing rename's release came up one block below the reserve in the
+  reviewer's probe, all 40 recovered, and recovery from there is not
+  measured beyond it; a disk that does not recover is rebuilt. An old client reading `SF_BFREE` sees
   less free space, never a wrong register.
 - **Measured, 2026-12-01 and 2026-12-02.** The file server's image, in trytes: 74,238 at the
   branch's start (Task 0) and 77,055 at 43d861a, of 88,573 for five pages.
