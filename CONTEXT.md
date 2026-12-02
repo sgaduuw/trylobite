@@ -4481,8 +4481,40 @@ earlier formats.
   append and 11,900 an inline file's later read (measured at 52f2b92).
   The inode the caller has just read is cached, so the size costs no
   lookup.
+- **A repeat read of an inline file loads its leaf alone.** `read_at`
+  remembers where it found a value (`vcache`, CACHED places like
+  `icache` and `ecache`), each with the tree's generation, a count that
+  every change to the tree moves on (`forget_for`, where put,
+  size_value and delete start, so the splits and copies they make are
+  inside it); an abort, a mount or a reset empties the cache. A place is
+  used only at its own generation, so its validity never rests on
+  reasoning about which keys a change moved. It is used only while the
+  leaf's slot is still checked: a leaf read again from the disk takes
+  the lookup, which also asks the parent whether it is the node written
+  there, as `read_block` takes a lookup for a block not checked. In fsd
+  ticks a later read of a 243-tryte inline file went from 11,729 to
+  7,201 over an empty file's (6,640 for a cached block on main).
+- **What the block rows' excess is** (a step trace, fsd's user steps by
+  function and caller, 2026-12-02). Of an append's 6,235 more steps
+  than main, 4,620 is a node's sum: a node's sum covers its used words,
+  and the leaf holding a file's records also holds the inline files'
+  values (924 words more there, five steps each). That is the price of
+  small files in the tree. A later block read's 4,224 more is the size
+  check's `iget` (a copy of the inode's record) and a second position
+  split. Beyond that the figures move with the build: fsd's `memcpy`
+  copies word by word only when its two ends fall alike against the
+  three-tryte words, about 270 against 770 steps for an inode, and
+  where they fall shifts with the image, so a change that runs on
+  neither path moved a block read by 6,040 steps. Reading the size from
+  the inode cache without the copy made the compiler stop inlining
+  `iget` and cost more everywhere, which is why an earlier try at it
+  measured worse. Taking the second `iget` out cleanly means the caller passing
+  the inode it already holds (a signature change to `read_at` and
+  `write_at`); left, since the build's own movement is larger than what
+  it would save.
 - **The file server took a sixth page.** Its image grew from 84,483 to
-  91,755 trytes (2026-12-02, against e227af2, `fs_end - V_USER`), past
+  92,802 trytes (2026-12-02, against e227af2, `fs_end - V_USER`; 91,755
+  before the place cache), past
   the 88,573 five pages hold, after cuts in the same change (one
   `write_block` body through `&mut dyn`, `up` never inlined) took back
   what they could; `user/fsd.s` works out `FS_PAGES` from the image's
@@ -4497,18 +4529,18 @@ against 105: 10 files' blocks, less one boot block for the bigger
 kernel), the smallest disk `make` builds is 134 blocks against 144, and
 100 files of 500 trytes take 5 blocks, not 100 (the host tool). In fsd
 ticks from `ps` ((n = 25 less n = 5) / 20, seed 1958, a 243-block disk),
-the first read of a 243-tryte file after boot is 27,360 cheaper, a
-`cp` onto one 55,257 cheaper and an append to one 31,648 cheaper; an
-append that moves a file to a block costs 136,553 more than an append
+the first read of a 243-tryte file after boot is 26,765 cheaper, a
+`cp` onto one 52,840 cheaper and an append to one 30,721 cheaper; an
+append that moves a file to a block costs 137,645 more than an append
 into a committed block that it reads first. A later read of an inline
-file costs 5,089 more than one of a block in a window (the value's
-lookup against a cached extent's none). An append to a file in blocks
-is 6,249 above main and a later read of one 4,224, with no lookup more
-(counted in loads by the crate's tests); what those are was not
-profiled, and the empty file's `cat`, a path no build of this change
-touched, moved by up to 1,235 between three builds, so ticks this close
-are weak evidence. `make benchmark` takes 588,700,257 steps against
-586,390,825, with 738 commits against 762.
+file costs 561 more than one of a block in a window, over an empty
+file's. An append to a file in blocks is 7,203 above main and a later
+read of one 10,373, with no lookup more (counted in loads by the
+crate's tests); see "What the block rows' excess is" above, and the
+empty file's `cat`, a path no build of this change touched, moved by up
+to 1,601 between five builds. `make benchmark` takes 597,599,307 steps
+against 586,390,825, with 738 commits against 762 (588,700,257 at
+7f078eb, with the same 738 commits; not traced).
 
 The step budgets did not move: the four that write much all fell (one
 hart, `detrytus --stats`, step limit lifted): `cp` 10,434,827 to
@@ -4521,5 +4553,6 @@ still 9 of 27.
 - **Limits.**
   - A truncation never moves a file back inline, so a file that grew
     past `INLINE_MAX` once keeps a block until it is emptied.
-  - A later read of an inline file is one lookup, where a block in a
-    window with its extent cached is none.
+  - A first read of an inline file, or one after any change to the
+    tree, is one lookup, where a block in a window with its extent
+    cached is none.

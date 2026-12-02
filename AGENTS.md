@@ -39,9 +39,10 @@ make clean-rust  # remove this checkout's Rust build directories (1.9 GB, in $TM
 ```
 
 The scripted run names a budget because it is past detrytus' default 10
-million for a scripted run: 15,812,503 steps (detrytus `--stats`, one
+million for a scripted run: 15,837,191 steps (detrytus `--stats`, one
 hart, a `make BLOCKS=243` disk, 2026-12-02, with small files inline),
-10,962,039 on the same disk with `/sbin/svcd` left out of `/etc/init`.
+10,911,744 on the same disk with the `/sbin/svcd` line taken out of
+`/etc/init`.
 The difference is svcd's boot and the services it starts (CONTEXT.md,
 svcd); 18 million leaves about an eighth to spare.
 
