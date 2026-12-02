@@ -159,15 +159,35 @@ impl<S: Store> Fs<S> {
     ///
     /// The disk block. E_FBIG outside 0..FS_MAX_BLOCKS, E_NOSPC, E_IO for
     /// old data that fails its sum, and whatever `fill` says; after a
-    /// failure the call must be aborted. Not inlined, so that its Item
-    /// is in no caller's frame on the file server's stack.
-    #[inline(never)]
+    /// failure the call must be aborted.
     pub fn write_block(
         &mut self,
         ino: i64,
         fb: i64,
         whole: bool,
         fill: impl FnOnce(&mut S, Slot) -> Result<()>,
+    ) -> Result<i64> {
+        // One body for every fill, called through a reference: a body
+        // for each would be a copy of all of it, and the file server
+        // writes through two (a write's copy from the caller, and an
+        // inline file's move to its block, Fs::write_at), on an image
+        // that has pages to the tryte.
+        let mut fill = Some(fill);
+        self.write_block_dyn(ino, fb, whole, &mut |st, s| match fill.take() {
+            Some(f) => f(st, s),
+            None => Err(E_IO), // called once, by fill_block
+        })
+    }
+
+    /// [`Fs::write_block`]'s body. Not inlined, so that its Item is in no
+    /// caller's frame on the file server's stack.
+    #[inline(never)]
+    fn write_block_dyn(
+        &mut self,
+        ino: i64,
+        fb: i64,
+        whole: bool,
+        fill: &mut dyn FnMut(&mut S, Slot) -> Result<()>,
     ) -> Result<i64> {
         if !(0..FS_MAX_BLOCKS).contains(&fb) {
             return Err(E_FBIG);
@@ -279,7 +299,7 @@ impl<S: Store> Fs<S> {
         &mut self,
         b: i64,
         was: Option<i64>,
-        fill: impl FnOnce(&mut S, Slot) -> Result<()>,
+        fill: &mut dyn FnMut(&mut S, Slot) -> Result<()>,
     ) -> Result<i64> {
         let s = self.store.load(b)?;
         if let Some(sum) = was {

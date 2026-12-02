@@ -234,6 +234,13 @@ impl<S: Store> Fs<S> {
     /// Finish a change to fresh leaf `b` on `path`: copy each node above
     /// it and point it at the fresh child, put in the separator of a
     /// split, splitting in turn, and give a root that split a new root.
+    ///
+    /// Not inlined, and room_at always is: once size_value calls both too,
+    /// the compiler's own choice took the file server's deepest chain (a
+    /// rename freeing a file's data, putting a cut extent) 177 trytes past
+    /// its stack, and put and up apart, with room_at in insert_at, is the
+    /// shape that fits.
+    #[inline(never)]
     fn up(&mut self, path: &Path, b: i64, split: Option<(Key, i64)>) -> Result<()> {
         let (mut b, mut split) = (b, split);
         let mut level = path.depth - 1;
@@ -287,7 +294,9 @@ impl<S: Store> Fs<S> {
     /// halves end up about even with them counted. The block and position
     /// the item is at now, and the new right half's first key and block
     /// if it split: that key stays its first, since a new item never goes
-    /// in before it and a growing one keeps its key.
+    /// in before it and a growing one keeps its key. Always inlined, for
+    /// the file server's stack (see [`Fs::up`]).
+    #[inline(always)]
     fn room_at(&mut self, b: i64, pos: usize, need: usize, grows: bool) -> Result<(i64, usize, Option<(Key, i64)>)> {
         let s = self.node(b)?;
         if node::has_room(&self.store, s, need) {
