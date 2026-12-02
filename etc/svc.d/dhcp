@@ -1,0 +1,5 @@
+# The address from the network's DHCP server, kept (sbin/dhcp), as
+# user _dhcp. A file of /etc/svc.d is a service svcd starts (docs/kernel.md,
+# svcd): svc. keys are svcd's, any other goes in the service's
+# environment.
+svc.cmd=dhcp -d

@@ -4,8 +4,9 @@
 #                  in its boot blocks, every program of bin/ in /bin, of
 #                  sbin/ in /sbin, and etc/init, what init starts, and
 #                  etc/passwd, etc/group and etc/shadow (mode 600), the
-#                  users, groups and password hashes, in
-#                  /etc; and kernel/trykern.s
+#                  users, groups and password hashes, and etc/svc.d, the
+#                  services sbin/svcd starts (root's, each in its user's
+#                  group, mode 640), in /etc; and kernel/trykern.s
 #                  and user/fsd-rust.s, the Rust parts of the kernel and of
 #                  the file server
 #   make kernel    kernel/trykern.s and user/fsd-rust.s alone (tools/kernel.py,
@@ -78,7 +79,9 @@ $(KERNEL_RUST): $(KERNEL_SOURCES) tools/kernel.py
 $(FSD_RUST): $(FSD_SOURCES) tools/server.py
 	tools/server.py -o $@
 
-$(DISK): $(PROGRAMS) $(SYSTEM) $(MODULES) $(SOURCES) $(BOOT_SOURCES) etc/init etc/passwd etc/group etc/shadow tools/fs.py $(shell find tools/rust -type f -not -path '*/target/*')
+SERVICES := $(sort $(wildcard etc/svc.d/*))
+
+$(DISK): $(PROGRAMS) $(SYSTEM) $(MODULES) $(SOURCES) $(BOOT_SOURCES) etc/init etc/passwd etc/group etc/shadow $(SERVICES) tools/fs.py $(shell find tools/rust -type f -not -path '*/target/*')
 	tools/fs.py new $@.tmp $(BLOCKS) $(PROGRAMS) $(SYSTEM) --boot shell.s
 	tools/fs.py mkdir $@.tmp etc
 	tools/fs.py put $@.tmp etc/init etc/init
@@ -86,6 +89,7 @@ $(DISK): $(PROGRAMS) $(SYSTEM) $(MODULES) $(SOURCES) $(BOOT_SOURCES) etc/init et
 	tools/fs.py put $@.tmp etc/group etc/group
 	tools/fs.py put $@.tmp etc/shadow etc/shadow
 	tools/fs.py chmod $@.tmp 600 etc/shadow
+	tools/fs.py services $@.tmp etc/svc.d
 	mv $@.tmp $@
 
 run: $(DISK)

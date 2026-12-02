@@ -11,6 +11,8 @@
     tools/fs.py put IMAGE FILE [PATH]         add a file, or replace it
     tools/fs.py mkdir IMAGE PATH              make a directory
     tools/fs.py chmod IMAGE MODE PATH         set a file's mode (octal)
+    tools/fs.py services IMAGE DIR            put DIR's service files in
+                                              /etc/svc.d (sbin/svcd)
     tools/fs.py rm IMAGE PATH                 remove a file or empty directory
     tools/fs.py hash PASSWORD                 a password's hash, for
                                               /etc/shadow
@@ -908,8 +910,65 @@ def put(fs: Filesystem, file: Path, path: str | None = None) -> str:
     return path
 
 
+def text_lines(text: str) -> list[str]:
+    """Lines as Rust's str::lines makes them, which trystd and sbin/svcd
+    read with: split at \n only, a \r before it dropped, no empty last
+    line. Python's splitlines also splits at \v, \f and other separators,
+    and so would read a file otherwise than the machine does."""
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return [line.removesuffix("\r") for line in lines]
+
+
+def _id(field: str) -> int | None:
+    """An id as Rust's u32::from_str reads one: an optional +, then digits
+    only, below 2^32. Python's int also takes spaces, _ and -."""
+    if not re.fullmatch(r"\+?[0-9]+", field) or int(field) >= 2**32:
+        return None
+    return int(field)
+
+
+def service_group(fs: Filesystem, name: str, text: str) -> int:
+    """The group of service `name`'s user, as sbin/svcd finds it: the last
+    svc.user of its text, or _NAME, then the first line of the image's own
+    /etc/passwd with that name and ids that read, by trystd::users' rules
+    (comments and empty lines left out, fields split at :, at least four)."""
+    user = f"_{name}"
+    for line in text_lines(text):
+        if not line or line.startswith("#"):
+            continue
+        key, eq, value = line.partition("=")
+        if eq and key == "svc.user":
+            user = value
+    for line in text_lines(fs.read("etc/passwd")):
+        if not line or line.startswith("#"):
+            continue
+        fields = line.split(":")[:7]
+        if len(fields) < 4 or fields[0] != user:
+            continue
+        uid, gid = _id(fields[2]), _id(fields[3])
+        if uid is not None and gid is not None:
+            return gid
+    raise FsError(f"service {name}: no user {user} in /etc/passwd")
+
+
+def put_services(fs: Filesystem, services: dict[str, str]) -> None:
+    """Put each service file in /etc/svc.d as sbin/svcd accepts one: root's,
+    in its user's group, mode 640. The image's /etc/passwd must be in."""
+    for path in ("etc", "etc/svc.d"):
+        if fs.lookup(path) is None:
+            fs.mkdir(path)
+    for name, text in services.items():
+        path = f"etc/svc.d/{name}"
+        fs.write(path, text)
+        fs.chown(path, L["ROOT_UID"], service_group(fs, name, text))
+        fs.chmod(path, 0o640)
+
+
 def change(args: argparse.Namespace) -> None:
-    """put, boot, mkdir or rm: load the image, change it, save it."""
+    """put, boot, mkdir, chmod, services or rm: load the image, change it,
+    save it."""
     fs = Filesystem.load(args.image)
     if args.command == "put":
         put(fs, args.file, args.path)
@@ -919,6 +978,8 @@ def change(args: argparse.Namespace) -> None:
         fs.mkdir(args.path)
     elif args.command == "chmod":
         fs.chmod(args.path, int(args.mode, 8))
+    elif args.command == "services":
+        put_services(fs, {f.name: f.read_text() for f in sorted(args.dir.iterdir())})
     else:
         fs.remove(args.path)
     fs.save(args.image)
@@ -961,6 +1022,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("image", type=Path)
     p.add_argument("mode")
     p.add_argument("path")
+    p = sub.add_parser("services", help="put service files in /etc/svc.d")
+    p.add_argument("image", type=Path)
+    p.add_argument("dir", type=Path)
     p = sub.add_parser("hash", help="a password's hash, for /etc/shadow")
     p.add_argument("password")
     p = sub.add_parser("rm", help="remove a file or an empty directory")

@@ -34,6 +34,13 @@ domain term or changes what one means updates this list.
 - **Fresh block**: one the current call allocated; nothing on the disk
   points to it, so it may change in place and be written early.
   *Freed* blocks are those the call stopped using (`fs.rs`).
+- **FS_SPAWNAS, spawnfas**: file-server operation 19, `spawnf` with
+  the child's ids: its record is the arguments, their length and a
+  run-as record at `SA_RUNAS`, which the server hands the kernel's
+  `spawnas` from inside its own buffer; naming any id is root's
+  (`Server::spawnfas`, `user/rust/fsd/src/lib.rs`; trystd's
+  `process::spawn_file_as`). Prose calls it `spawnfas`, so that
+  `spawnas` means the kernel's call.
 - **Held block, the hold**: a block freed by the last commit, or used
   by the older superblock's tree alone, kept in use until the next
   commit so that the fallback's tree stays whole; rebuilt at mount
@@ -67,10 +74,19 @@ domain term or changes what one means updates this list.
   set by `run_as` (`cred.rs`) for a caller whose effective user is root:
   `spawnw` names the user, effective and saved, in `a5`; `spawnas` names
   the group and the real ids as well, in a run-as record. The file
-  server applies a setuid or setgid bit this way, always with `spawnas`.
+  server applies a setuid or setgid bit this way, always with `spawnas`,
+  and the ids a root client names with `FS_SPAWNAS`.
 - **Sealing**: filling in a node's `N_SEQ` and `N_SUM` before it is
   written (`node::seal`); the commit seals new nodes children first, so
   each parent can record its child sums (`Fs::seal_tree`).
+- **Service, service file**: a daemon `svcd` starts, from the file of
+  its name in `/etc/svc.d`: `key=value` lines, the `svc.` keys svcd's
+  and the rest the service's environment. The file must be root's, in
+  the service user's group, mode 640 or less (docs/kernel.md, Services).
+- **Service user**: the user a service runs as, `svc.user` or `_NAME`
+  (`_dhcp`, `_httpd`): a group of its own, a locked password,
+  `/sbin/nologin`, and the home `/var/empty`, which does not exist
+  (`etc/passwd`).
 - **Setgid directory**: a directory with `MODE_SETGID`: what is made in
   it takes its group, not the caller's, and a directory made in it is
   setgid too (`Server::make`). Its owner may set the bit whatever its
@@ -86,6 +102,11 @@ domain term or changes what one means updates this list.
 - **Superblocks**: blocks 0 and 1 (`FS_SUPERS`), written in turn by a
   commit's parity; each holds the root table, the counts and, on a disk
   the kernel boots from, the boot record (docs/filesystem.md).
+- **svcd**: `sbin/svcd.rs`, the supervisor `/etc/init` starts as root.
+  It starts each service with all its user's ids through `FS_SPAWNAS`,
+  changing only its own environment and supplementary groups around the
+  call, so that no service may signal it, and starts again one that
+  faults, `RETRIES` (3) times at most (docs/kernel.md, Services).
 - **Torn write**: a block write cut part way by a power failure, its
   first words new and the rest as before (`MemStore`'s power cut,
   `lib/rust/tryfs/src/power.rs`).
@@ -3710,8 +3731,10 @@ choices, and what was turned down:
   svcd's never change, so the window is gone. All four fields share one
   check, before anything starts. No supplementary-group field: the
   signal rule matches user ids only, so a supervisor calling setgroups
-  on itself opens no window. The file server writes `KEEP_ID` there, so
-  setuid and setgid programs keep their caller's real ids, as on Unix.
+  on itself opens no window. For `FS_SPAWN` the file server writes
+  `KEEP_ID` there, so setuid and setgid programs keep their caller's
+  real ids, as on Unix; `FS_SPAWNAS` passes on the real ids its root
+  caller names (below).
 - **The server always uses `spawnas`.** Each id is `KEEP_ID` for a bit
   that is clear, so one call serves every program file. The ids sit in
   a word-aligned buffer the server keeps for the purpose, since the
@@ -3922,3 +3945,160 @@ should stop writes and nothing else.
     with `E_NOSPC`, aborted, and the disk is as it was.
   - A disk below 243 blocks keeps less than a two-level tree's worst
     call: 8 leaves and the root, 9 blocks.
+
+### 2026-12-01 · FS_SPAWNAS: the ids for a program file
+
+`svcd` (docs/superpowers/specs/2026-12-01-service-users-design.md)
+starts each daemon wholly as its own user, so the file server's spawn
+needed ids that only root may name. `FS_SPAWN` had no word for them: a
+call carries the operation and three words, and `spawnf(path, args, n)`
+uses all three. Packing an id beside `n` would have limited ids, which
+`setuid` and `chown` take whole (the packing the kernel's `spawnas`
+rejected, above), and changing `FS_SPAWN` to take a record would have
+changed every caller for one that needs it. So a new operation,
+`FS_SPAWNAS`, takes a record: the arguments, their length, and the
+kernel's `RA_` record, read with `copyin` as `utimes` reads its times.
+`FS_SPAWN` is unchanged and `FS_PROTOCOL` stays 5: adding an operation
+does not move it (FS_STATFS, FS_RENAME above; the umask entry says when
+it does).
+
+- **The file server checks the caller, not the kernel.** The server is
+  root to the kernel, so the kernel's `spawnas` would take any id from
+  it; whether its client may name one is the server's question, asked
+  before the path is looked up, so a refused call starts nothing.
+- **The kernel's record, inside the server's.** The ids sit at
+  `SA_RUNAS` in the order `spawnas` reads them, so the order is defined
+  once. The server copies the caller's record whole into its run-as
+  buffer and hands the kernel the `RA_` record inside it, copying no
+  field; `FS_SPAWN` fills the same buffer with its arguments and
+  `KEEP_ID`s, so one `spawn` serves both, taking no arguments. It is
+  also the smaller shape. On the tree before format 4, when four pages
+  (68,890 trytes) were the server's limit, a version that read the ids
+  into an array and wrote them back measured 69,384 trytes, and this one
+  68,775 (2026-12-01, `fs_end - V_USER` in a `shell.s` listing). Format
+  4 (#145) took the server to five pages (`FS_PAGES`, 88,573 trytes);
+  with this design, after the full-disk reserve (#148), it measures
+  77,343 (2026-12-02, the same way). The array version was not measured
+  there.
+- **A setuid or setgid file has the last word** on the effective and
+  saved ids, as a Unix exec after `setresuid` would; the real ids are
+  what was named.
+- **Real ids, so that svcd changes none of its own.** The first version
+  named only the user, and svcd set its own real user id to the
+  service's around each spawn, so that the service would not keep a
+  real id of 0 to `setuid` back to. While it did, the service's user
+  could SIGKILL svcd, since the signal rule matches the target's real
+  and saved ids, and a review reproduced it (tests/test_svcd_review.py).
+  With the real ids in the record (the kernel's `RA_RUID` and
+  `RA_RGID`), svcd lends only its supplementary groups, which the
+  signal rule does not look at.
+- **No arguments at all.** The server's `spawn` first took `(args, n,
+  uid)` as three `i64`s: each takes two registers on the 32-bit target,
+  the machine has six for arguments, and what did not fit arrived wrong
+  (every spawn failed with `E_FAULT`). It takes none now: what it starts
+  with waits in the run-as buffer. Keep a Rust function of the server
+  or kernel to a few words of arguments.
+
+### 2026-12-01 · svcd: daemons as their own users
+
+Daemons that need no right of root's run as users of their own (`_dhcp`,
+`_httpd`), so that a fault in one cannot touch another's files or
+processes. They moved out of `/etc/init` into `/etc/svc.d`, a file
+each, which `sbin/svcd`, a Rust supervisor that `/etc/init` starts,
+reads (docs/kernel.md, Services). init stays assembly and keeps the
+servers it needs; supervising daemons with settings of their own is a
+program's job, easier in Rust, and later answers `svctl`.
+
+- **ntpd stays in `/etc/init`, as root.** `stepclock` is for init's
+  children only. Letting `_ntpd` set the clock would have meant giving
+  the kernel a group number to trust; Eelco chose to leave ntpd where it
+  is, as root, until the clock right is settled otherwise.
+- **`svc.` keys are svcd's, the rest the service's.** The prefix keeps
+  a daemon's own `user` or `cmd` from colliding with svcd's, and an
+  unknown `svc.` key is said and left out, so a newer key breaks no
+  older file. Service keys become its environment with `PATH` and
+  `HOME`, and nothing of svcd's own: a service sees what its file says.
+- **svcd lends only its supplementary groups.** There is no `exec`: a
+  child takes its parent's ids, so svcd sets its environment and
+  supplementary groups to the service's, has the file server start the
+  program with the service's user and group ids, real ones included
+  (`FS_SPAWNAS`), and puts its own back, which its effective id, root
+  throughout, allows. Its user and group ids never change, so there is
+  no moment in which a service may signal it. A service so has all its
+  ids its user's and cannot become root.
+- **A service file is root's, in its user's group, mode 640 or less.**
+  It says what root starts, so nobody else may change it, and others
+  may not read it, since a later `secrets=` key will name a file of the
+  same mode. A file that is not so is said and skipped, not fatal. Its
+  owner and mode are checked before it is read, and nothing it says is
+  repeated on the console until its group has passed too (review,
+  2026-12-01): a file someone else could write must not get its words
+  onto root's console.
+- **The disk tool reads `/etc/passwd` as trystd does** (tools/fs.py
+  `text_lines`, `_id`): lines split at \n only, ids as Rust's u32 reads
+  them, a line whose ids do not read skipped. `make` and svcd then agree
+  on a service's group even for an odd file.
+- **Service users have a home that is not there.** Root's home is `/`,
+  so a service user with home `/` would let root's
+  `/.ssh/authorized_keys` sign in as it through sshd. `/var/empty` does
+  not exist, and their shell is `/sbin/nologin`, as on BSD.
+- **init ends a program with its process group.** It killed a program
+  by its pid, which `svcd` cannot catch, and the kernel lets orphans run
+  on: svcd's services survived it, so the machine did not power off
+  cleanly at the shell's exit, and a restarted svcd started every
+  service twice. Each program line now leads a group, and init ends the
+  group (`killpg` with `KILL_ANY`, since by then the services may be
+  orphans) at shutdown, when a server it needs ends, and when the
+  program ends, before reaping it, while its zombie still holds the
+  group's number. A process that makes a group of its own, as an
+  interactive shell does, escapes that; ending a remote session's group
+  belongs with the remote logins.
+- **svcd's boot, measured** (2026-12-02, again after #148). On format 4
+  a scripted session that ended under detrytus' default 10 million steps
+  no longer did. Method: exact instruction counts from detrytus
+  `--stats`, one hart, the init test's disk (the repository's
+  `/etc/init` and `/etc/svc.d`), the shell asleep until svcd was done
+  (idle costs nothing: 6 s of sleep against 1 s, 5,889 steps), and a
+  scratch copy of svcd that exits after a chosen stage, each figure the
+  difference from the stage before:
+
+  | | steps |
+  |---|---|
+  | init spawning svcd (any program: 432,444, `/bin/echo`) | 507,043 |
+  | listing `/etc/svc.d` (4 names) | 266,828 |
+  | a stat of each file | 359,410 |
+  | reading each file, the first time | 1,095,706 |
+  | (reading each again: 401,520) | |
+  | `/etc/passwd` and `/etc/group`, read once | 623,052 |
+  | parsing, `String` and `Vec` | about 102,000 |
+  | all of loading | 2,446,933 |
+  | starting dhcp and sshd through `FS_SPAWNAS` | 1,569,438 |
+
+  The start costs what init's own start of the same two does (1,592,215),
+  so the cost is in svcd's file operations: a first read about 274,000
+  steps, a later read of the same file about 100,000, a stat about
+  90,000. The difference is the relatime access-time commit of a first
+  read, which the filesystem work measured at about 204,000 steps.
+  Since #148 (P1) no access time is written when the clock is not past
+  the file's modification and change times, but under the test harness
+  the clock is past them (the disk is written before the machine boots),
+  so every first read still commits and svcd's boot cost the same after
+  #148 as before. Before svcd read `/etc/passwd` and `/etc/group` once
+  per load they were read for each service, 8 reads, 1,246,000 steps;
+  a full boot is now 8,605,347 steps. The rest is the price of a
+  directory of service files, accepted: the tests and AGENTS.md's
+  example that boot it name a measured budget (tests/test_init.py,
+  `SESSION_STEPS`). CI's loopback ping step waits for svcd before
+  pinging: read once, svcd started dhcp and sshd inside the ping's
+  window on one hart and both pings went unanswered (four runs of four,
+  against none with the svcd before; the host clock times a ping, so
+  this is load-dependent too). The first ping is lost whenever dhcp and
+  sshd run, as on main, so the step checks the second. Making svcd's
+  start cheaper would mean fewer files, which is the spec's design.
+- **svcd's size.** Its program file is 35,361 trytes (2026-12-02, the length
+  of `tools/fs.py`'s `built` for it, reading /etc/passwd and /etc/group
+  once; 34,845 before that, 35,242 while it switched its own ids): reading `/etc/passwd`,
+  `/etc/group` and each service file with trystd's `String` and `Vec`
+  costs what it costs, but it has no `core::fmt`, and its directory is
+  put in order as it is read, which saved some 6,000 trytes of the
+  library's sort.

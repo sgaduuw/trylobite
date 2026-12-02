@@ -428,6 +428,7 @@ file's last block) and `E_BUSY`.
 | `FS_CHMOD` (16) | `chmod(path, mode)` | sets its permissions; a mode outside 0 to 0o7777 is `E_INVAL` |
 | `FS_CHOWN` (17) | `chown(path, uid, gid)` | sets its owner and group, `KEEP_ID` (−1) leaving one as it is; any other negative is `E_INVAL` |
 | `FS_UMASK` (18) | `umask(mask)` | makes `mask` (0 to 0o777, `UMASK_MAX`) the caller's file creation mask and gives the previous one; `KEEP_ID` leaves it, a read; anything else is `E_INVAL` |
+| `FS_SPAWNAS` (19) | `spawnfas(path, how)` | `spawnf`, with its arguments and the ids to run the child as in a record at the word-aligned `how`: `SA_ARGS`, the arguments' address, `SA_N`, their length in trytes, and at `SA_RUNAS` the kernel's `RA_` record (`spawnas`, docs/kernel.md): the user and the group the child runs as, effective and saved, then its real user and real group, each `KEEP_ID` to keep the caller's. A record because `spawnf`'s call has no word left. Only a caller whose effective user is root may name an id: `E_PERM` otherwise; `E_INVAL` for an id below `KEEP_ID`, from anyone; `E_FAULT` for a record not all in the caller's memory; each before the path is looked up, so nothing starts. The supplementary groups stay the caller's. A setuid file still runs as its owner and a setgid one in its group, whatever is named, as a Unix exec after `setresuid` would, and the real ids are as named. `sbin/svcd` names all four, its service's user and group, so that the service has no root id to go back to and svcd never changes its own |
 
 ### Permissions
 
@@ -446,7 +447,7 @@ anything but run a file that no class may run. A refusal is `E_ACCES`
 | any path | search (x) on each directory a name is looked up in, the last included: `E_ACCES` there, for a name that exists or not |
 | `open` | read (r) for reading, write (w) for writing, both for both; a directory read; a file `open` with `O_CREAT` makes is the caller's whatever its mode |
 | making a name (`open` with `O_CREAT`, `mkdir`), removing one (`unlink`, `rmdir`) or `rename` | write on the directory, both directories for `rename`, and write on a directory that `rename` moves to another parent, whose `..` changes. In a sticky directory (`MODE_STICKY`, 0o1000, as `/tmp` is on Unix) only the file's owner, the directory's or root may remove or rename a name: `E_PERM`. What a new name's group and setgid bit are is the rule in Who owns what is made, below this table |
-| `spawnf` | x on the file; a directory is `E_ACCES`. With `MODE_SETUID` (0o4000) the program runs as the file's owner, effective and saved; with `MODE_SETGID` (0o2000) it runs in the file's group, effective and saved, its real ids and supplementary groups the caller's. Both go through `spawnas`, which takes the user and the group together, each `KEEP_ID` for a bit that is clear, and the real ids `KEEP_ID` always (so a program with neither bit also starts with `spawnas`) |
+| `spawnf` | x on the file; a directory is `E_ACCES`. With `MODE_SETUID` (0o4000) the program runs as the file's owner, effective and saved; with `MODE_SETGID` (0o2000) it runs in the file's group, effective and saved, its real ids and supplementary groups the caller's. Both go through `spawnas`, which takes the user and the group together, each `KEEP_ID` for a bit that is clear, and the real ids `KEEP_ID` always (so a program with neither bit also starts with `spawnas`). `FS_SPAWNAS` names the user and group that a clear bit leaves, and the real ids; naming any is root's |
 | `write`, and `open` with `O_TRUNC` on a non-empty file | w on the file, as `open` checked. By a caller whose effective user is not root, either clears `MODE_SETUID` and `MODE_SETGID` on the file (Linux's rule: otherwise whoever may write a setuid program could run their own code as its owner), and moves its change time as any mode change does; root's keeps them, as `install` needs, and a file with neither bit is not touched. The group's execute bit does not matter: there is no mandatory locking here, so setgid is cleared regardless |
 | `chdir` | x on the directory |
 | `chmod` | the owner or root: `E_PERM`. An owner who is not in the file's group (and not root) finds `MODE_SETGID` cleared on a file, as at creation; a directory keeps it |
@@ -625,8 +626,8 @@ or numbers) for what the inodes hold; `cp` gives a new copy its
 original's permissions, so a copied program can still be run;
 `touch` sets an existing file's times to now
 (docs/kernel.md, The shell). The system's programs are in `sbin/`, for
-`/sbin`: the daemons `/etc/init` starts and `fsck`, `ifconfig` and
-`ntpctl` (docs/kernel.md, Files).
+`/sbin`: the daemons (`svcd` and the services it starts, docs/kernel.md,
+Services) and `fsck`, `ifconfig` and `ntpctl` (docs/kernel.md, Files).
 
 ## Program files
 
@@ -668,21 +669,22 @@ hello:  ...
 
 ## Program arguments
 
-A program started with `spawnw` or `spawnas` (and so with `spawnf`) gets
-arguments, as a C program gets `argc` and `argv`: it starts with `a0`
-the number of them and `a1` the address of `argv`, where a word per
-argument holds the address of its string, ended by 0, and a 0 word
-follows the last. The parent names a block of at most `ARG_MAX` (59,049)
-trytes in its own memory, over as many pages as it takes, the strings
-one after another, each ended by 0 (the last may end at the block's end
-instead); `spawnw` copies it to the top of the child's stack, just below
-its environment, and builds `argv` below the strings, as Unix's exec
-lays out a new stack; `sp` starts below `argv`. The block is read in the
-parent's memory whoever calls, so the file server passes its client's
-`args` and `n` straight to `spawnas` without copying them. A count out
-of range is `E_INVAL`, a block not all in the parent's memory `E_FAULT`,
-and no program starts. A count of 0 starts the program with no
-arguments: `a0` is 0 and the list is just its 0 word.
+A program started with `spawnw` or `spawnas` (and so with `spawnf` and
+`FS_SPAWNAS`) gets arguments, as a C program gets `argc` and `argv`: it
+starts with `a0` the number of them and `a1` the address of `argv`,
+where a word per argument holds the address of its string, ended by 0,
+and a 0 word follows the last. The parent names a block of at most
+`ARG_MAX` (59,049) trytes in its own memory, over as many pages as it
+takes, the strings one after another, each ended by 0 (the last may end
+at the block's end instead); `spawnw` copies it to the top of the
+child's stack, just below its environment, and builds `argv` below the
+strings, as Unix's exec lays out a new stack; `sp` starts below `argv`.
+The block is read in the parent's memory whoever calls, so the file
+server passes its client's `args` and `n` straight to `spawnas` without
+copying them. A count out of range is `E_INVAL`, a block not all in the
+parent's memory `E_FAULT`, and no program starts. A count of 0 starts
+the program with no arguments: `a0` is 0 and the list is just its 0
+word.
 
 Every spawn, `spawn`, `spawnw`, `spawnas` and so `spawnf`, also gives
 the child an **environment**: `NAME=value` strings, each ended by 0,

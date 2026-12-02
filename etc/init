@@ -3,9 +3,13 @@
 #
 # A line names a server, by the name it registers: init starts it, and
 # what it needs, in its own order. Or it names a program file, by its
-# path, and its arguments: init starts it with the console as standard
-# output and error, starts it again if it faults or is killed, and lets
-# it be once it exits. The shell starts after them all.
+# path, and its arguments: init starts it as root, in a process group of
+# its own, with the console as standard output and error, starts it
+# again if it faults or is killed, and lets it be once it exits. The
+# shell starts after them all.
+#
+# Daemons are services of /etc/svc.d, which svcd starts, each as its
+# own user; a program line is for what must be init's child.
 #
 # A line `login` has the console ask who you are (bin/login) instead of
 # giving root's shell. Root has no password on a new disk: set one with
@@ -16,24 +20,10 @@ pipe
 net
 ip
 
-# The address from the network's DHCP server, kept (sbin/dhcp):
-/sbin/dhcp -d
-
-# The time of day from pool.ntp.org, kept right (sbin/ntpd):
+# The time of day from pool.ntp.org, kept right (sbin/ntpd): here, as
+# root, since only init's children may set the clock.
 /sbin/ntpd
 
-# A secure shell on port 22 (sbin/sshd): users sign in by key (the keys
-# in their ~/.ssh/authorized_keys; root's home is /) or with their
-# password (root by key only). It makes its host key when its first
-# client connects. With detrytus run --net user, the host reaches it
-# through --forward 2222:22 (ssh -p 2222 root@localhost).
-/sbin/sshd
-
-# Remote logins on port 23 (sbin/telnetd), unencrypted: the password
-# crosses the network as typed. login lets no one in who has none.
-# With detrytus run --net user, the host reaches it through
-# --forward 2323:23 (telnet localhost 2323).
-# /sbin/telnetd
-
-# A web server for the whole disk, on port 80:
-# /sbin/httpd
+# The services of /etc/svc.d (sbin/svcd): dhcp, sshd, and telnetd and
+# httpd, which are off.
+/sbin/svcd

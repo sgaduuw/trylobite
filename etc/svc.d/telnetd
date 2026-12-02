@@ -1,0 +1,7 @@
+# Remote logins on port 23 (sbin/telnetd), unencrypted: the password
+# crosses the network as typed, so it is off; login lets no one in who
+# has none. With detrytus run --net user, the host reaches it through
+# --forward 2323:23 (telnet localhost 2323). Root, since login becomes
+# the user who logs in.
+svc.user=root
+svc.disabled=1

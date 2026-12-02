@@ -29,6 +29,13 @@
 #   server first.
 # - A program that exits is done and is not started again; one that
 #   faults or is killed is.
+# - Each program runs in a process group of its own, which its children
+#   join unless they choose another, and init ends a program with its
+#   group (killpg): when the shell exits, when a server it needs ends,
+#   and when the program itself ends, before it is reaped or started
+#   again. A program that starts others (sbin/svcd starts the services
+#   of /etc/svc.d) so takes them with it, rather than leaving them to
+#   run on as orphans beside the copies its next start makes.
 # - Each server, program and the shell may be started again
 #   INIT_RETRIES times. After that init gives up on it: a server stays
 #   down, and so does every row that needs it, and the shell runs
@@ -149,9 +156,17 @@ init_whichprog:
         j     1b
 
 # The program of s0, s1, s2 has ended: if it exited, it is done; else it
-# starts again.
+# starts again. Whatever is left of its group goes first, while its
+# zombie still holds the group's number (its children are orphans now,
+# no longer init's descendants, hence KILL_ANY).
 init_progend:
+        mv    s4, a2
+        li    a0, SYS_KILLPG
         mv    a1, a2
+        li    a2, KILL_ANY
+        li    a3, SIGKILL
+        sys
+        mv    a1, s4
         li    a0, SYS_WAIT
         sys
         bnez  a0, 1f                   # not WAIT_EXITED
@@ -558,11 +573,17 @@ init_getc:
 
 # init_startprogs: start each program that is down and neither done nor
 # given up on, through the file server, with the console as standard
-# output and error, which init holds only meanwhile. One that cannot
-# start is said and given up on. Clobbers s0..s5.
+# output and error, which init holds only meanwhile, each in a process
+# group of its own. One that cannot start is said and given up on.
+# Clobbers s0..s5.
 init_startprogs:
         addi  sp, sp, -3
         sw    ra, 0(sp)
+        li    a0, SYS_SETPGRP          # each program leads its own group,
+        li    a1, PGRP_CHILDREN        # which init ends it with
+        li    a2, PGRP_NEW
+        li    a3, 0
+        sys
         la    s0, init_pargs           # s0: its arguments,
         la    s1, init_plen            # s1: how many trytes they take,
         la    s2, init_ppids           # s2: its process,
@@ -616,7 +637,12 @@ init_startprogs:
         li    a0, SYS_CLOSE
         li    a1, STDERR
         sys
-9:      lw    ra, 0(sp)
+9:      li    a0, SYS_SETPGRP          # the servers and the shell stay in
+        li    a1, PGRP_CHILDREN        # init's group
+        li    a2, PGRP_SAME
+        li    a3, 0
+        sys
+        lw    ra, 0(sp)
         addi  sp, sp, 3
         ret
 
@@ -644,17 +670,22 @@ init_opencon:
         sys
 9:      ret
 
-# init_stopprogs: end each program that runs, and wait for it. Clobbers
-# s0, s5.
+# init_stopprogs: end each program that runs, with its group, and wait
+# for it. Clobbers s0, s5.
 init_stopprogs:
         la    s0, init_ppids
         lw    s5, init_nprogs
 1:      beqz  s5, 9f
         lw    a1, 0(s0)
         bltz  a1, 2f                   # down, or done
-        li    a0, SYS_KILL
-        li    a3, SIGKILL
+        li    a0, SYS_KILLPG           # its group is its number; KILL_ANY
+        li    a3, SIGKILL              # reaches the orphans in it too,
+        li    a2, KILL_ANY             # which are no longer init's descendants
+        sys
+        li    a0, SYS_KILL             # and itself, should it have left
+        lw    a1, 0(s0)                # that group for another
         li    a2, FOR_SELF
+        li    a3, SIGKILL
         sys
         li    a0, SYS_WAIT
         lw    a1, 0(s0)

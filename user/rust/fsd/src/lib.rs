@@ -64,6 +64,11 @@ struct Basics {
 
 const CLOSED: File = File { ino: NO_INO, pos: 0, flags: 0, cursor: Cursor::Dot, after: Key::empty() };
 
+/// The words of the run-as buffer (`sys::runas()`, an FS_SPAWNAS record)
+/// that hold its RA_ record, every one an id: indices, as usize, which
+/// the 32-bit target counts with in half the instructions of an i64.
+const IDS: core::ops::Range<usize> = (SA_RUNAS / 3) as usize..((SA_RUNAS + RUNAS) / 3) as usize;
+
 /// Who a call is for: its process's effective ids and supplementary
 /// groups (getcred), which the permissions are checked against.
 #[derive(Clone, Copy)]
@@ -315,7 +320,8 @@ impl Server {
         match op {
             FS_OPEN => self.open(),
             FS_STAT => self.stat(),
-            FS_SPAWN => self.spawn(),
+            FS_SPAWN => self.spawnf(),
+            FS_SPAWNAS => self.spawnfas(),
             FS_UNLINK => self.unlink(),
             FS_MKDIR => self.mkdir(),
             FS_RMDIR => self.rmdir(),
@@ -648,12 +654,60 @@ impl Server {
         Ok(n)
     }
 
-    /// spawnf(path, args, n): start the program file path names as the
-    /// caller's child, with the n trytes of arguments at args in the
-    /// caller's memory. A file of any length: its blocks go through the
-    /// windows NWIN at a time, the first lot to spawnas and each next to
-    /// loadw, until the child has its whole image and starts. The child
-    /// starts in the caller's current directory.
+    /// spawnf(path, args, n): spawn as the caller, the record its
+    /// arguments with every id KEEP_ID.
+    #[inline(never)]
+    fn spawnf(&mut self) -> Result<i64> {
+        let runas = sys::runas();
+        sys::set_word(runas, (SA_ARGS / 3) as usize, self.a[1]);
+        sys::set_word(runas, (SA_N / 3) as usize, self.a[2]);
+        for k in IDS {
+            sys::set_word(runas, k, KEEP_ID);
+        }
+        self.spawn()
+    }
+
+    /// spawnfas(path, how): spawnf, with the arguments and the ids to run
+    /// the child as in the record at how (SA_ words, the ids an RA_ record
+    /// at SA_RUNAS), which only a root caller may name: svcd starts each
+    /// service wholly as its own user so. The record is read and checked
+    /// before the path is looked up, so a call that fails starts nothing.
+    #[inline(never)]
+    fn spawnfas(&mut self) -> Result<i64> {
+        let at = self.a[1];
+        Self::aligned(at)?;
+        // Into the run-as buffer whole, so that its RA_ record is the one
+        // the kernel reads, with no copying of fields.
+        let buf = sys::runas();
+        if sys::call(SYS_COPYIN, self.caller, at + SA_ARGS - 1, sys::addr(buf) - 1, SPAWNAS, 0) != 0 {
+            return Err(E_FAULT);
+        }
+        // Every id before any is used, as the kernel checks its record: a
+        // bad one is E_INVAL whoever asks. The server is root to the
+        // kernel, so the kernel's spawnas would take any id from it:
+        // whether the caller may name one is asked here.
+        let mut named = false;
+        for k in IDS {
+            let id = sys::word(buf, k);
+            if id < KEEP_ID {
+                return Err(E_INVAL);
+            }
+            named |= id != KEEP_ID;
+        }
+        if named && !self.who.root() {
+            return Err(E_PERM);
+        }
+        self.spawn()
+    }
+
+    /// Start the program file path names as the caller's child, with the
+    /// arguments (SA_N trytes at SA_ARGS in the caller's memory) and the
+    /// ids (each KEEP_ID to keep the caller's) of the FS_SPAWNAS record in
+    /// the run-as buffer, which spawnf or spawnfas has filled. A file of
+    /// any length: its blocks go through the windows NWIN at a time, the
+    /// first lot to spawnas and each next to loadw, until the child has
+    /// its whole image and starts. The child starts in the caller's
+    /// current directory.
     #[inline(never)]
     fn spawn(&mut self) -> Result<i64> {
         let ino = self.resolve(0)?;
@@ -665,10 +719,18 @@ impl Server {
         if node.size < EXEC_HEAD {
             return Err(E_NOEXEC);
         }
-        // A setuid program runs as its owner, a setgid one in its file's
-        // group (its real ids and supplementary groups stay the caller's).
-        let run_uid = if node.mode & MODE_SETUID != 0 { node.uid } else { KEEP_ID };
-        let run_gid = if node.mode & MODE_SETGID != 0 { node.gid } else { KEEP_ID };
+        // A setuid program runs as its owner and a setgid one in its
+        // file's group, whatever user and group it was asked to run as,
+        // as a Unix exec after setresuid would: the real ids are what was
+        // asked (the caller's for spawnf), the supplementary groups the
+        // caller's.
+        let runas = sys::runas();
+        if node.mode & MODE_SETUID != 0 {
+            sys::set_word(runas, ((SA_RUNAS + RA_UID) / 3) as usize, node.uid);
+        }
+        if node.mode & MODE_SETGID != 0 {
+            sys::set_word(runas, ((SA_RUNAS + RA_GID) / 3) as usize, node.gid);
+        }
         let first = self.fs.bmap(ino, 0)?;
         if first == NO_BLOCK {
             return Err(E_NOEXEC);
@@ -706,20 +768,13 @@ impl Server {
                 // buffer of their own: words() is the out-buffer of every
                 // node sum and stat, and a read in between would have
                 // overwritten them.
-                let runas = sys::runas();
-                sys::set_word(runas, (RA_UID / 3) as usize, run_uid);
-                sys::set_word(runas, (RA_GID / 3) as usize, run_gid);
-                // The real ids stay the caller's, as Unix's setuid and
-                // setgid programs keep them.
-                sys::set_word(runas, (RA_RUID / 3) as usize, KEEP_ID);
-                sys::set_word(runas, (RA_RGID / 3) as usize, KEEP_ID);
                 child = sys::call(
                     SYS_SPAWNAS,
                     0,
                     self.caller,
-                    self.a[1],
-                    self.a[2],
-                    sys::addr(runas),
+                    sys::word(runas, (SA_ARGS / 3) as usize),
+                    sys::word(runas, (SA_N / 3) as usize),
+                    sys::addr(runas) + SA_RUNAS,
                 );
                 if child < 0 {
                     return Err(child);

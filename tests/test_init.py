@@ -1,7 +1,16 @@
 """init (user/init.s): program 0 of shell.s, which starts the servers in
 order and then the shell."""
 
-from tests.kernel import ROOT, _assemble, assemble_file, bin_disk, run_image
+import re
+
+from tests.kernel import (
+    ROOT,
+    _assemble,
+    assemble_file,
+    bin_disk,
+    repository_services,
+    run_image,
+)
 from tools.fs import Filesystem
 
 
@@ -344,6 +353,21 @@ def test_init_ends_the_programs_when_the_shell_exits():
     ]
 
 
+def test_init_ends_a_program_with_its_group():
+    # sh -c runs spin as its child, in sh's group, which init made sh's own:
+    # ending the group ends both, so the machine powers off. Ending sh alone
+    # left spin running for ever (sbin/svcd's services, the same way).
+    result = boot("/bin/sh -c spin\n", input="sleep 2000000\nps\nexit\n")
+    assert result.exit_code == 0, result.console
+    assert "init: started /bin/sh, process 4" in result.console
+    spin = re.search(r"^ +(\d+) +4 +\S+ .* spin$", result.console, re.MULTILINE)
+    assert spin, result.console  # spin is sh's child
+    lines = result.console.splitlines()
+    assert f"trylobite: process {spin.group(1)} killed" in lines
+    assert lines[-2] == "trylobite: process 0 exited with code 0"
+    assert lines[-1].startswith("trylobite: all processes exited")
+
+
 def test_programs_start_again_with_a_server_that_ends():
     # Killing the file server from the shell ends spin too, and both start
     # again.
@@ -367,27 +391,52 @@ def test_a_long_etc_init_is_read_to_its_end():
 def test_the_repository_etc_init_is_read_whole():
     # Its last line, named here, lies past what one read takes.
     etc = (ROOT / "etc" / "init").read_text()
-    result = boot(etc.replace("# /sbin/httpd", "/bin/spin"))
+    assert etc.rstrip().endswith("/sbin/svcd") and len(etc) > 243  # INIT_RBUF
+    result = boot(etc.replace("/sbin/svcd", "/bin/spin"))
     assert trouble(result.console) == []
     assert "init: started /bin/spin, process " in result.console
 
 
-def test_the_repository_etc_init_starts_sshd_and_not_telnetd():
-    # Remote logins are the secure shell's: telnet sends passwords as typed.
-    result = boot((ROOT / "etc" / "init").read_text())
+def test_the_repository_daemons_start_sshd_and_not_telnetd():
+    # init starts ntpd and svcd; svcd starts dhcp and sshd, and not telnetd
+    # or httpd, which are off. Remote logins are the secure shell's:
+    # telnet sends passwords as typed.
+    result = boot(
+        (ROOT / "etc" / "init").read_text(),
+        input="sleep 6000000\nexit\n",  # until svcd has started them
+        services=repository_services(),
+    )
     assert result.exit_code == 0, result.console
     assert trouble(result.console) == []
-    assert "init: started /sbin/sshd, process " in result.console
+    assert "init: started /sbin/ntpd, process " in result.console
+    assert "init: started /sbin/svcd, process " in result.console
+    assert "svcd: started dhcp, process " in result.console
+    assert "svcd: started sshd, process " in result.console
     assert "telnetd" not in result.console
+    assert "httpd" not in result.console
+
+
+# Steps the session below takes on its disk (the repository's /etc/init
+# and /etc/svc.d, bin_disk's 150 blocks), by detrytus --stats, 2026-12-02
+# after #148: 10,926,571 on one hart, 7,443,737 on three, the same to a
+# few dozen steps run to run. svcd's boot is most of what is over the old
+# 10 million: it lists /etc/svc.d and stats and reads each file, and a
+# first read measured about 274,000 steps, its access-time commit most of
+# that, a stat about 90,000 (CONTEXT.md, svcd).
+# About a fifth more for margin, and still far under the 60 million a host
+# key made at boot would add, which is what the test is for.
+SESSION_STEPS = 13_000_000
 
 
 def test_sshd_makes_its_host_key_for_its_first_client_not_at_boot():
     # Making one takes some 60 million steps: at boot, a scripted session
     # on a new disk ran out of detrytus run's default 10 million.
-    disk = bin_disk(etc_init=(ROOT / "etc" / "init").read_text())
+    disk = bin_disk(
+        etc_init=(ROOT / "etc" / "init").read_text(), services=repository_services()
+    )
     shell = assemble_file(ROOT / "shell.s")
     typed = "ls\nhello | upper | wc\necho done\nexit\n"
-    result = run_image(shell, input=typed, disk=disk)
+    result = run_image(shell, input=typed, disk=disk, max_steps=SESSION_STEPS)
     assert result.exit_code == 0, result.console
     assert "1 5 38\n" in result.console
     assert "made host key" not in result.console
