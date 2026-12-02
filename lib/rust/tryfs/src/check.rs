@@ -6,10 +6,11 @@
 //! since, and after a mount that failed it is the only walk that says
 //! which node is wrong. Then the keys' order and the records' meaning:
 //! entries name inodes that are there, links and sizes add up, extents
-//! stay within their files and the disk and do not overlap, every inode
-//! is reachable from the root, and the superblock's inode count and next
-//! inode number agree with the tree. It says first what mounting found
-//! wrong with either superblock. File data is not read.
+//! stay within their files and the disk and do not overlap, inline data
+//! belongs to a file with no extents and is as long as its size says,
+//! every inode is reachable from the root, and the superblock's inode
+//! count and next inode number agree with the tree. It says first what
+//! mounting found wrong with either superblock. File data is not read.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -160,6 +161,7 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
     let mut inodes: BTreeMap<i64, Inode> = BTreeMap::new();
     let mut entries: Vec<(i64, Vec<i32>, i64, i64)> = Vec::new(); // dir, name, ino, type
     let mut extents: BTreeMap<i64, Vec<(i64, i64, i64)>> = BTreeMap::new(); // ino: end, start, len
+    let mut inline: BTreeMap<i64, usize> = BTreeMap::new(); // ino: words
     let disk_blocks = fs.blocks;
     let in_range = |b: i64| (FS_SUPERS..disk_blocks).contains(&b);
     for r in &all {
@@ -186,6 +188,9 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
                 )),
                 None => bad.push(format!("file {ino}: an extent whose length and sums do not fit")),
             },
+            K_INLINE if r.key.len == 2 => {
+                inline.insert(ino, r.value.len());
+            }
             _ => bad.push(format!("inode {ino}: a record of kind {kind} that makes no sense")),
         }
     }
@@ -285,6 +290,32 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
     for ino in inodes.keys() {
         if !seen.contains(ino) {
             bad.push(format!("inode {ino}: not reachable from the root"));
+        }
+    }
+
+    // Inline data: a regular file's alone, of ceil(size / 3) words.
+    for (ino, &words) in &inline {
+        let Some(node) = inodes.get(ino) else {
+            bad.push(format!("inline data of inode {ino}, which is not there"));
+            continue;
+        };
+        if node.is_dir() {
+            bad.push(format!("directory {ino}: has inline data"));
+            continue;
+        }
+        if node.typ != T_FILE {
+            continue; // its type is reported already
+        }
+        if node.size > INLINE_MAX {
+            bad.push(format!("file {ino}: inline, but its size {} is past {INLINE_MAX}", node.size));
+        } else {
+            let want = (node.size + 2) / 3;
+            if words as i64 != want {
+                bad.push(format!("file {ino}: {words} words inline for size {}, should be {want}", node.size));
+            }
+        }
+        if extents.contains_key(ino) {
+            bad.push(format!("file {ino}: both inline data and extents"));
         }
     }
 

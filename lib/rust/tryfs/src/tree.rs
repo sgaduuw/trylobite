@@ -21,8 +21,18 @@ use crate::Result;
 /// can make four, since delete never merges leaves).
 pub(crate) const DEPTH: usize = 8;
 
-/// The words of the longest value, an inode's.
+/// The words of the longest value an [`Item`] holds, an inode's. An
+/// inline value is longer, and is read and written in its leaf
+/// ([`Fs::size_value`]) instead.
 pub const VALUE_MAX: usize = INODE_WORDS as usize;
+
+/// Words the longest item [`Fs::size_value`] makes may take: an eighth of
+/// a leaf's room, so that either half of a split has room for it.
+const SIZED_MAX: usize = node::ROOM / 8;
+
+// An inline item of INLINE_MAX trytes, three to a word, under its
+// two-word key, is one of those.
+const _: () = assert!(IT_KEY as usize + 2 + (INLINE_MAX as usize).div_ceil(3) <= SIZED_MAX);
 
 // An extent of EXT_MAX blocks is as long a value, no more: it sits in an
 // Item on the file server's stack, which is why EXT_MAX is no larger.
@@ -149,11 +159,10 @@ impl<S: Store> Fs<S> {
         self.forget_for(k);
         let mut path = Path { depth: 0, block: [0; DEPTH], pos: [0; DEPTH] };
         self.descend(k.words(), &mut path)?;
-        let mut level = path.depth - 1;
-        let mut b = self.cow(path.block[level])?;
+        let b = self.cow(path.block[path.depth - 1])?;
         let s = self.node(b)?;
         let (pos, exact) = node::find(&self.store, s, k.words(), false);
-        let mut split = if exact && node::vlen(&self.store, s, pos) == v.len() {
+        let split = if exact && node::vlen(&self.store, s, pos) == v.len() {
             // The same size: the new value over the old, as an inode's
             // record is at every write.
             let at = node::value_at(&self.store, s, pos);
@@ -167,6 +176,47 @@ impl<S: Store> Fs<S> {
             }
             self.insert_at(b, pos, k, v)?
         };
+        self.up(&path, b, split)
+    }
+
+    /// Make the value of item `k` exactly `vlen` words, in its leaf: put
+    /// there as zeros if it is absent, its old words kept and new ones
+    /// zero if it grows, its tail cut if it shrinks. For a value too long
+    /// for an [`Item`] (an inline one): the leaf's block, fresh, and the
+    /// value's first word in it, where the caller reads and writes it.
+    /// The caller loads that block just before, since any other load may
+    /// move it to another slot. E_INVAL for an item of more than an
+    /// eighth of a leaf.
+    pub fn size_value(&mut self, k: &Key, vlen: usize) -> Result<(i64, usize)> {
+        if IT_KEY as usize + k.len + vlen > SIZED_MAX {
+            return Err(E_INVAL);
+        }
+        self.forget_for(k);
+        let mut path = Path { depth: 0, block: [0; DEPTH], pos: [0; DEPTH] };
+        self.descend(k.words(), &mut path)?;
+        let b = self.cow(path.block[path.depth - 1])?;
+        let s = self.node(b)?;
+        let (pos, exact) = node::find(&self.store, s, k.words(), false);
+        let old = if exact { node::vlen(&self.store, s, pos) } else { 0 };
+        let need = if exact { vlen.saturating_sub(old) } else { IT_KEY as usize + k.len + vlen };
+        let (hb, hpos, split) = self.room_at(b, pos, need, exact)?;
+        let s = self.node(hb)?;
+        if exact {
+            node::resize(&mut self.store, s, hpos, vlen);
+        } else {
+            node::insert_zeroed(&mut self.store, s, hpos, k, vlen);
+        }
+        let at = node::value_at(&self.store, s, hpos);
+        self.up(&path, b, split)?;
+        Ok((hb, at))
+    }
+
+    /// Finish a change to fresh leaf `b` on `path`: copy each node above
+    /// it and point it at the fresh child, put in the separator of a
+    /// split, splitting in turn, and give a root that split a new root.
+    fn up(&mut self, path: &Path, b: i64, split: Option<(Key, i64)>) -> Result<()> {
+        let (mut b, mut split) = (b, split);
+        let mut level = path.depth - 1;
         while level > 0 {
             level -= 1;
             let child = b;
@@ -205,16 +255,27 @@ impl<S: Store> Fs<S> {
     /// if it does not fit: the new right half's first key and block if it
     /// split.
     fn insert_at(&mut self, b: i64, pos: usize, k: &Key, v: &[i64]) -> Result<Option<(Key, i64)>> {
+        let (hb, hpos, split) = self.room_at(b, pos, IT_KEY as usize + k.len + v.len(), false)?;
+        let s = self.node(hb)?;
+        node::insert(&mut self.store, s, hpos, k, v);
+        Ok(split)
+    }
+
+    /// Make room for `need` more words at position `pos` of fresh node
+    /// `b`, for a new item there or, with `grows`, for the item there to
+    /// grow: splitting the node by words if they do not fit, so that the
+    /// halves end up about even with them counted. The block and position
+    /// the item is at now, and the new right half's first key and block
+    /// if it split: that key stays its first, since a new item never goes
+    /// in before it and a growing one keeps its key.
+    fn room_at(&mut self, b: i64, pos: usize, need: usize, grows: bool) -> Result<(i64, usize, Option<(Key, i64)>)> {
         let s = self.node(b)?;
-        if node::fits(&self.store, s, k, v.len()) {
-            node::insert(&mut self.store, s, pos, k, v);
-            return Ok(None);
+        if node::has_room(&self.store, s, need) {
+            return Ok((b, pos, None));
         }
-        // Split by words, so that the halves end up about even with the
-        // new item counted.
         let level = node::level(&self.store, s);
         let end = node::end(&self.store, s);
-        let total = node::used(&self.store, s) + key::KEY_WORDS + v.len();
+        let total = node::used(&self.store, s) + need;
         let mut cut = node::ITEMS;
         let mut kept = 0;
         while cut < end && (kept == 0 || cut - node::ITEMS < total / 2) {
@@ -238,16 +299,16 @@ impl<S: Store> Fs<S> {
         }
         self.store.set_word(s, N_COUNT as usize, kept as i64);
         self.store.set_word(s, N_USED as usize, (cut - node::ITEMS) as i64);
-        // The new item goes to whichever half its position is in.
-        if pos <= cut && !(pos == cut && kept == 0) {
-            node::insert(&mut self.store, s, pos, k, v);
-        } else {
-            let r = self.node(rb)?;
-            node::insert(&mut self.store, r, pos - cut + node::ITEMS, k, v);
-        }
         let r = self.node(rb)?;
         let sep = node::key(&self.store, r, node::ITEMS);
-        Ok(Some((sep, rb)))
+        // The item is in whichever half its position is in: one growing
+        // there starts before the cut, a new one goes in at the cut, the
+        // left half's end (the loop above kept at least one item).
+        if pos < cut || (pos == cut && !grows) {
+            Ok((b, pos, Some((sep, rb))))
+        } else {
+            Ok((rb, pos - cut + node::ITEMS, Some((sep, rb))))
+        }
     }
 
     /// Take away the item of key `k`: false if there was none.

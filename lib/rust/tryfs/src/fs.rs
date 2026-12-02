@@ -677,6 +677,8 @@ impl<S: Store> Fs<S> {
             } else if node::klen(&self.store, s, pos) == 3
                 && self.store.word(s, pos + IT_KEY as usize + 1) == K_EXTENT
             {
+                // Only an extent names blocks: an inline value is the
+                // leaf's own words, under the leaf's sum, checked above.
                 let (start, len) = self.leaf_extent(s, pos).ok_or(E_IO)?;
                 for d in start..start + len {
                     if self.used.has(d) {

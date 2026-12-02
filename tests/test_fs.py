@@ -33,14 +33,20 @@ def test_the_numbers_fit_their_blocks():
     assert L["BOOT_ENTRY"] < L["BLOCK_W0"] + 3 * L["SB_SEQ"]
     assert L["SB_SUM"] < L["SB_WORDS"]
     assert L["IN_PARENT"] == L["INODE_WORDS"] - 1
-    # An extent of EXT_MAX blocks is the longest value there is, which is
-    # what the file server has room for on its stack.
+    # An extent of EXT_MAX blocks is the longest value but an inline one,
+    # which is what the file server has room for on its stack.
     assert (L["EX_START"], L["EX_LEN"], L["EX_BIRTH"], L["EX_SUMS"]) == (0, 1, 2, 3)
     assert L["EX_SUMS"] + L["EXT_MAX"] == L["INODE_WORDS"]
+    # An inline value is a file's trytes three to a word: at INLINE_MAX
+    # (3^7) it is 729 words, and its item under an eighth of a leaf's room.
+    assert (L["K_INODE"], L["K_DIRENT"], L["K_EXTENT"], L["K_INLINE"]) == (-1, 0, 1, 2)
+    assert L["INLINE_MAX"] == 3**7
+    room = L["BLOCK_WORDS"] - L["N_ITEMS"]
+    assert L["IT_KEY"] + 2 + -(-L["INLINE_MAX"] // 3) <= room // 8
 
 
 def test_the_superblock_holds_a_root_table():
-    assert (L["FS_VERSION"], L["FS_SUPERS"]) == (5, 2)
+    assert (L["FS_VERSION"], L["FS_SUPERS"]) == (6, 2)
     assert L["SB_SUM"] < L["SB_TABLE"]
     assert L["SB_ROOT"] == L["SB_TABLE"] + L["RT_ROOT"]  # the live entry is entry 0
     assert L["RT_WORDS"] == L["RT_NAME"] + L["NAME_WORDS"]

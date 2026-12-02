@@ -1429,10 +1429,10 @@
         .equ  BOOT_COUNT, BLOCK_W0 + 15   # word 5: how many blocks it has
         .equ  BOOT_PAGE, BLOCK_W0 + 18    # word 6: the page its first goes to
         .equ  BOOT_ENTRY, BLOCK_W0 + 21   # word 7: where it starts: FW_BOOT
-        .equ  FS_VERSION, 5               # 1: a FAT, 2: an inode table, 3: a B-tree,
+        .equ  FS_VERSION, 6               # 1: a FAT, 2: an inode table, 3: a B-tree,
                                           # 4: two superblocks and a root table,
                                           # 5: data copied on write, each extent's
-                                          # birth and sums
+                                          # birth and sums, 6: small files inline
         .equ  FS_SUPERS, 2                # superblocks, blocks 0 and 1: a commit
                                           # writes the one that is not the newest
         .equ  FS_MAX_BLOCKS, 19683        # blocks a filesystem may have
@@ -1516,6 +1516,9 @@
         .equ  K_INODE, -1                 # [ino, K_INODE]: the inode
         .equ  K_DIRENT, 0                 # [dir, K_DIRENT, name...]: an entry
         .equ  K_EXTENT, 1                 # [ino, K_EXTENT, end]: file blocks up to end
+        .equ  K_INLINE, 2                 # [ino, K_INLINE]: a small file's trytes, three
+                                          # to a word as a block holds them, in place
+                                          # of extents: a file has one or the other
         .equ  KEY_MAX,  22                # words in the longest key, a dirent's
         .equ  NAME_MAX, 60                # code points in a name; one is left for 0
         .equ  NAME_WORDS, 20              # words a name packs into: 3 code points
@@ -1541,9 +1544,15 @@
         .equ  EX_BIRTH, 2                 # the commit its first block was written in,
         .equ  EX_SUMS,  3                 # and a sum per block, block i's at EX_SUMS + i
         .equ  EXT_MAX,  12                # blocks in an extent: EX_SUMS + EXT_MAX is
-                                          # INODE_WORDS, the longest value, which fits
-                                          # tree::Item's words on the file server's
-                                          # stack, where a leaf holds over 300 such items
+                                          # INODE_WORDS, the longest value but an
+                                          # inline one, which fits tree::Item's words
+                                          # on the file server's stack, where a leaf
+                                          # holds over 300 such items
+        .equ  INLINE_MAX, 2187            # trytes a file may keep inline (3^7): its
+                                          # value is 729 words, so an inline item is
+                                          # under an eighth of a leaf's room and a leaf
+                                          # holds at least eight; read and written in
+                                          # place in the leaf, never through an Item
 # The root table, in a superblock from SB_TABLE: one entry per tree, as
 # many as ROOT_MAX, and entries never move, so an index names one for
 # good. Entry 0 is the live filesystem; room for more is the table's
