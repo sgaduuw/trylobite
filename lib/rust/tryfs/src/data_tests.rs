@@ -37,7 +37,7 @@ pub(crate) fn put(fs: &mut Fs<MemStore>, ino: i64, fb: i64, trytes: &[i64]) -> R
 
 /// Inode `ino`'s extents in file order: each one's first file block and
 /// the extent.
-fn extents(fs: &mut Fs<MemStore>, ino: i64) -> Vec<(i64, Extent)> {
+pub(crate) fn extents(fs: &mut Fs<MemStore>, ino: i64) -> Vec<(i64, Extent)> {
     let mut out = Vec::new();
     let mut it = Item::new();
     let mut k = Key::extent(ino, -1);

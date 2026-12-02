@@ -211,6 +211,26 @@ impl<S: Store> Fs<S> {
         Ok((hb, at))
     }
 
+    /// Where the value of item `k` is, without copying it: its leaf's
+    /// block, the value's first word in it and its length, or None if
+    /// there is no such item. For a value too long for an [`Item`] (an
+    /// inline one). The nodes on the way are checked as for any read; the
+    /// caller loads the leaf ([`Fs::node`]) right before using it, since
+    /// any other load may move it to another slot. Not inlined, so that
+    /// its path is in no caller's frame on the file server's stack.
+    #[inline(never)]
+    pub fn find_value(&mut self, k: &Key) -> Result<Option<(i64, usize, usize)>> {
+        let mut path = Path { depth: 0, block: [0; DEPTH], pos: [0; DEPTH] };
+        self.descend(k.words(), &mut path)?;
+        let b = path.block[path.depth - 1];
+        let s = self.node(b)?;
+        let (pos, exact) = node::find(&self.store, s, k.words(), false);
+        if !exact {
+            return Ok(None);
+        }
+        Ok(Some((b, node::value_at(&self.store, s, pos), node::vlen(&self.store, s, pos))))
+    }
+
     /// Finish a change to fresh leaf `b` on `path`: copy each node above
     /// it and point it at the fresh child, put in the separator of a
     /// split, splitting in turn, and give a root that split a new root.

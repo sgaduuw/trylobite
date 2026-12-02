@@ -718,7 +718,7 @@ fn an_inline_key_sorts_after_its_inodes_extents() {
 
 /// Inode `ino`'s inline value as its leaf holds it, every word
 /// (check::records reads each value whole, past an Item's VALUE_MAX).
-fn inline_of(fs: &mut Fs<MemStore>, ino: i64) -> Option<Vec<i64>> {
+pub(crate) fn inline_of(fs: &mut Fs<MemStore>, ino: i64) -> Option<Vec<i64>> {
     let k = crate::Key::inline(ino);
     crate::check::records(fs).unwrap().into_iter().find(|r| r.key == k).map(|r| r.value)
 }

@@ -32,6 +32,10 @@ pub(crate) enum Op {
     /// `with`, the rest of the block kept, at [`LATER`], which its
     /// modification time records: the whole block when `n` is PAGE.
     Overwrite(&'static str, i64, i64, usize),
+    /// Write `n` trytes all `with` at `pos` of the file through write_at,
+    /// at [`LATER`], as the file server writes: the size grows to their
+    /// end if it was short of it.
+    WriteAt(&'static str, i64, i64, usize),
 }
 
 pub(crate) const OPS: &[Op] = &[
@@ -122,6 +126,14 @@ pub(crate) fn apply(fs: &mut Fs<MemStore>, op: &Op) -> Result<()> {
             fs.now = LATER;
             let ino = fs.resolve(ROOT_INO, &cps(path))?;
             put(fs, ino, fb, &std::vec![with; n])?;
+            let mut node = fs.iget(ino)?;
+            node.mtime = fs.now;
+            fs.iput(&node)
+        }
+        Op::WriteAt(path, pos, with, n) => {
+            fs.now = LATER;
+            let ino = fs.resolve(ROOT_INO, &cps(path))?;
+            crate::inline_tests::write(fs, ino, pos, &std::vec![with; n])?;
             let mut node = fs.iget(ino)?;
             node.mtime = fs.now;
             fs.iput(&node)
@@ -808,4 +820,43 @@ fn cut_overwrite(n: usize) {
         }
     }
     assert_eq!((old, new), (w, 1), "only the whole commit holds the new block");
+}
+
+/// Moving an inline file to a block is one transaction: a cut anywhere
+/// in the commit of the write that takes it past INLINE_MAX leaves the
+/// old inline file under the old tree or the new block under the new,
+/// never both or neither, and the file reads without E_IO either way.
+#[test]
+fn a_cut_move_to_a_block_is_wholly_old_or_wholly_new() {
+    let mut fs = Fs::new(MemStore::new(DISK_BLOCKS));
+    fs.now = NOW;
+    fs.format(DISK_BLOCKS as i64).unwrap();
+    let f = fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap().ino;
+    crate::inline_tests::write(&mut fs, f, 0, &[1; 2000]).unwrap();
+    fs.commit().unwrap();
+    assert!(crate::tests::inline_of(&mut fs, f).is_some(), "precondition: the file is inline");
+    let before = fs.store.image();
+    let op = Op::WriteAt("/f", 1900, 2, 300);
+    let w = writes_of(&before, &op);
+    let mut moved = std::vec![1; 1900];
+    moved.extend([2; 300]);
+    let (mut old, mut new) = (0, 0);
+    for k in 0..=w {
+        let what = std::format!("{op:?} cut after {k} of {w}");
+        let (result, disk) = cut_run(&before, &op, k, 0);
+        assert_eq!(result.is_ok(), k == w, "{what}");
+        let mut fs = mounted(&disk, &what);
+        assert!(check(&mut fs).is_empty(), "{what}: {:?}", check(&mut fs));
+        let inline = crate::tests::inline_of(&mut fs, f).is_some();
+        let blocks = crate::data_tests::extents(&mut fs, f).len();
+        let data = crate::inline_tests::read(&mut fs, f).expect(&what);
+        let mtime = fs.iget(f).unwrap().mtime;
+        if data == [1; 2000] && inline && blocks == 0 && mtime == NOW {
+            old += 1;
+        } else {
+            assert!(data == moved && !inline && blocks == 1 && mtime == LATER, "{what}: neither wholly old nor wholly new");
+            new += 1;
+        }
+    }
+    assert_eq!((old, new), (w, 1), "only the whole commit holds the moved file");
 }
