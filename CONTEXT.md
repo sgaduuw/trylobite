@@ -3774,12 +3774,23 @@ should stop writes and nothing else.
   extents, the moved inode) with the extents over 2 leaves, so 8
   leaves' paths. At four levels that is 8 x 3 + the shared root = 25
   blocks, rounded up to 3^3 = 27; five levels need far more churn than
-  a disk's life gives. Measured 2026-12-01 on a full-size disk (19,683
-  blocks, 52,000 files of 59-code-point names in two directories and
-  four files of 1,100 one-block extents, a tree of three levels), in a
-  scratch copy that is not kept, so it cannot be re-run from the tree: at
-  most 8 blocks for the rename, unlink 7, rmdir 6, truncation 4, an
-  access time 3.
+  a disk's life gives. Measured 2026-12-02 by a test that re-runs it,
+  `every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree`
+  in `lib/rust/tryfs/src/reserve_tests.rs`, which asserts each peak is
+  at most `RESERVE_BLOCKS` and prints them with `--nocapture`. A peak is
+  the fewest free blocks the call succeeds with, every other free block
+  taken: what its copies allocate before the commit gives back what it
+  frees. On 2,187 blocks (the full reserve) and a three-level tree of
+  59-code-point names in two directories: a rename replacing a file of
+  1,000 one-block extents, which span two leaves as the sizing assumes,
+  from the other directory 9; an unlink of an empty file 6, of a file of
+  400 such extents 5; rmdir 5; a truncation of the 1,000-extent file 4;
+  an access time 3. The first measurement, 2026-12-01, was in a scratch
+  copy that was not kept, so nothing could re-run it; the final review
+  found that, and its figures are dropped rather than carried. The
+  review's own probe used files of 400 extents, which fit one leaf (6,552
+  words at 7 an extent), so it never met the two-leaf case; the test's
+  1,000-extent file does, and the rename's peak stayed 9.
 - **The cap, and why the minimum disk keeps none.** A disk gives up at
   most a 27th of itself: 243 blocks keep 9, a two-level tree's worst
   call (8 leaves and the root); below 27 blocks it keeps none, so the

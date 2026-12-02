@@ -1424,12 +1424,19 @@
         # sparse inner nodes and reach four levels on few live blocks. At
         # four levels the worst call takes 8 x 3 + the shared root = 25
         # blocks, rounded up to 3^3 = 27; five levels need far more churn
-        # than a disk's life gives. Measured 2026-12-01 on a full-size disk
-        # (19,683 blocks, 52,000 files of 59-code-point names in two
-        # directories and four files of 1,100 one-block extents, a tree of
-        # three levels), in a scratch copy that is not kept, so it cannot be
-        # re-run from the tree: at most 8 blocks (that rename), unlink 7,
-        # rmdir 6, truncation 4, an access time 3.
+        # than a disk's life gives. Measured 2026-12-02, re-runnable: the
+        # tryfs test in lib/rust/tryfs/src/reserve_tests.rs
+        # every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree
+        # asserts each call's peak is at most RESERVE_BLOCKS. A peak is the
+        # fewest free blocks the call succeeds with, the rest taken: what
+        # its copies allocate before the commit gives back what it frees.
+        # On 2,187 blocks, a three-level tree of
+        # 59-code-point names in two directories: a rename replacing a file
+        # of 1,000 one-block extents (over two leaves) from the other
+        # directory 9, an unlink of an empty file 6, of a file of 400 such
+        # extents 5, rmdir 5, a truncation of the 1,000-extent file 4, an
+        # access time 3. (A first measurement, 2026-12-01, was in a scratch
+        # copy not kept; its figures are dropped, not carried.)
         .equ  RESERVE_BLOCKS, 27
         # But at most blocks / RESERVE_SHARE, so a disk below 27 blocks, the
         # 3-block minimum among them, keeps no reserve and fills to its last

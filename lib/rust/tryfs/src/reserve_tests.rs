@@ -636,3 +636,115 @@ fn an_access_time_from_the_reserve_commits_and_settles() {
     ok(&mut fs);
     ok(&mut remount(&fs));
 }
+
+/// The fewest free blocks with which `call` succeeds on the committed
+/// disk `image`, every other free block taken: the blocks its copies
+/// allocate before the commit gives back what it frees, which is what
+/// the reserve must cover. The call gets the store as it is after a
+/// mount; a refusal at k free is E_NOSPC, and the search stops at 60.
+fn peak(image: &[u8], call: &dyn Fn(&mut Fs<MemStore>) -> crate::Result<()>) -> i64 {
+    for k in 0..=60 {
+        let mut fs = Fs::new(MemStore::from_image(image));
+        fs.mount().unwrap();
+        let taken: Vec<i64> = (0..fs.blocks).filter(|&b| !fs.in_use(b)).skip(k as usize).collect();
+        for &b in &taken {
+            fs.used.set(b);
+        }
+        assert_eq!(fs.free_blocks(), k, "precondition: {k} blocks free");
+        match call(&mut fs) {
+            Ok(()) => return k,
+            Err(E_NOSPC) => {}
+            Err(e) => panic!("the call failed with {e} at {k} free"),
+        }
+    }
+    panic!("the call needs more than 60 blocks");
+}
+
+/// The levels of the tree, its leaves counted as one.
+fn depth(fs: &mut Fs<MemStore>) -> i64 {
+    let root = fs.root;
+    let s = fs.node(root).unwrap();
+    node::level(&fs.store, s) + 1
+}
+
+/// The reserve's sizing, re-runnable: each call that may take the
+/// reserve, on a three-level tree, needs no more than RESERVE_BLOCKS
+/// free blocks. include/layout.s and CONTEXT.md cite what it prints.
+/// 2,187 blocks keep the full reserve of 27 (a 27th of the disk is 81).
+/// Two directories of 59-code-point names grow the tree to three levels.
+/// Then two files get one-block extents that cannot merge, every other
+/// file block written: one in db with 1,000, more than a leaf's 6,552
+/// words hold at 7 words an extent, so over two leaves as the sizing
+/// assumes, and one in da with 400. The calls: the worst, a rename
+/// replacing the 1,000-extent file from the other directory; an unlink
+/// of an empty file and of the 400-extent one; an rmdir; a truncation of
+/// the 1,000-extent file; and an access time. Run with --nocapture to
+/// see the figures.
+#[test]
+fn every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree() {
+    let mut fs = new(2187);
+    assert_eq!(fs.reserve(), RESERVE_BLOCKS, "precondition: the full reserve");
+    let da = fs.create(ROOT_INO, &cps("da"), T_DIR, MODE_DIR).unwrap().ino;
+    let db = fs.create(ROOT_INO, &cps("db"), T_DIR, MODE_DIR).unwrap().ino;
+    fs.create(ROOT_INO, &cps("empty"), T_DIR, MODE_DIR).unwrap();
+    fs.commit().unwrap();
+    let long = |d: char, i: usize| format!("{d}{:0>58}", i);
+    let mut i = 0;
+    while depth(&mut fs) < 3 {
+        for _ in 0..200 {
+            let (dir, d) = if i % 2 == 0 { (da, 'a') } else { (db, 'b') };
+            fs.create(dir, &cps(&long(d, i)), T_FILE, MODE_FILE).unwrap();
+            i += 1;
+        }
+        fs.commit().unwrap();
+        assert!(i < 60_000, "no third level");
+    }
+    // The first file of da and the last of db. A hole between each two
+    // blocks keeps their extents apart, whichever disk blocks they get.
+    let fa_name = long('a', 0);
+    let fb_name = long('b', if (i - 1) % 2 == 1 { i - 1 } else { i - 2 });
+    let fa = fs.resolve(da, &cps(&fa_name)).unwrap();
+    let fb = fs.resolve(db, &cps(&fb_name)).unwrap();
+    for k in 0..1000 {
+        for (ino, n) in [(fa, 400), (fb, 1000)] {
+            if k < n {
+                fs.bmap_alloc(ino, 2 * k).unwrap();
+                let mut node = fs.iget(ino).unwrap();
+                node.size = (2 * k + 1) * PAGE;
+                fs.iput(&node).unwrap();
+            }
+        }
+        fs.commit().unwrap();
+    }
+    assert_eq!(depth(&mut fs), 3, "precondition: three levels");
+    let extents = |fs: &mut Fs<MemStore>, ino: i64| {
+        let ls = leaves(fs);
+        let records = ls.iter().flat_map(|(_, ks)| ks).filter(|k| k.ino() == ino && k.kind() == K_EXTENT).count();
+        let spread = ls.iter().filter(|(_, ks)| ks.iter().any(|k| k.ino() == ino && k.kind() == K_EXTENT)).count();
+        (records, spread)
+    };
+    let (records, spread) = extents(&mut fs, fb);
+    assert_eq!(records, 1000, "precondition: one-block extents that did not merge");
+    assert!(spread >= 2, "precondition: the extents over more than one leaf ({spread})");
+    assert_eq!(extents(&mut fs, fa).0, 400, "precondition: one-block extents that did not merge");
+    let image = fs.store.image();
+    let mid_a = long('a', (i / 2) & !1);
+    let later = Time { secs: fs.now.secs + 1, nanos: 0 };
+    let results = [
+        ("rename replacing the 1,000-extent file, across directories", peak(&image, &|fs| fs.rename(da, &cps(&mid_a), db, &cps(&fb_name)))),
+        ("unlink of an empty file", peak(&image, &|fs| fs.unlink(da, &cps(&mid_a)))),
+        ("unlink of the 400-extent file", peak(&image, &|fs| fs.unlink(da, &cps(&fa_name)))),
+        ("rmdir", peak(&image, &|fs| fs.rmdir(ROOT_INO, &cps("empty")))),
+        ("truncation of the 1,000-extent file", peak(&image, &|fs| fs.truncate(fb))),
+        // A skipped access time is Ok with nothing changed: count it refused.
+        ("access time", peak(&image, &|fs| {
+            fs.now = later;
+            fs.accessed(fb)?;
+            if fs.changed() { Ok(()) } else { Err(E_NOSPC) }
+        })),
+    ];
+    for (what, blocks) in results {
+        std::println!("{what}: {blocks} blocks");
+        assert!(blocks <= RESERVE_BLOCKS, "{what} needs {blocks} blocks, more than the reserve");
+    }
+}
