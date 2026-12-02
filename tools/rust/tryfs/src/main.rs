@@ -167,11 +167,12 @@ fn get(fs: &mut Disk, path: &str) -> tryfs::Result<Vec<i64>> {
     let mut out = Vec::with_capacity(node.size as usize);
     let mut fb = 0;
     while (out.len() as i64) < node.size {
-        let b = fs.bmap(ino, fb)?;
-        if b == NO_BLOCK {
-            out.extend(std::iter::repeat_n(0, PAGE as usize));
-        } else {
-            out.extend(fs.store.trytes(b));
+        // Through read_block: a block is given only if it is what was
+        // written, and a damaged one is E_IO, not trytes.
+        match fs.read_block(ino, fb)? {
+            // A MemStore's slot is its block.
+            Some(s) => out.extend(fs.store.trytes(s as i64)),
+            None => out.extend(std::iter::repeat_n(0, PAGE as usize)),
         }
         fb += 1;
     }

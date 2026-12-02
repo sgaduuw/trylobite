@@ -9,7 +9,8 @@
 //! A committed block is never written over: a write copies it to a
 //! fresh block first ([`Fs::write_block`]), as the tree copies a node,
 //! so a power cut leaves the old data under the old tree. Each block's
-//! sum goes into its extent as it is written.
+//! sum goes into its extent as it is written, and is checked when the
+//! block is read into a window ([`Fs::read_block`]).
 
 use crate::extent::Extent;
 use crate::fs::Fs;
@@ -20,30 +21,49 @@ use crate::tree::{Item, VALUE_MAX};
 use crate::Result;
 
 impl<S: Store> Fs<S> {
+    /// The disk block of file block `fb` of inode `ino`, if an extent
+    /// bmap found lately covers it.
+    fn cached_block(&self, ino: i64, fb: i64) -> Option<i64> {
+        for &(i, first, len, start) in self.ecache.iter().flatten() {
+            if i == ino && first <= fb && fb < first + len {
+                return Some(start + fb - first);
+            }
+        }
+        None
+    }
+
     /// The disk block holding file block `fb` of inode `ino`, or NO_BLOCK
     /// for a hole.
     pub fn bmap(&mut self, ino: i64, fb: i64) -> Result<i64> {
-        for &(i, first, len, start) in self.ecache.iter().flatten() {
-            if i == ino && first <= fb && fb < first + len {
-                return Ok(start + fb - first);
-            }
+        if let Some(b) = self.cached_block(ino, fb) {
+            return Ok(b);
         }
+        Ok(self.bmap_sum(ino, fb)?.0)
+    }
+
+    /// The disk block holding file block `fb` of inode `ino` and the sum
+    /// its extent records for it, or (NO_BLOCK, 0) for a hole. Not
+    /// inlined, so that its Item and extent are not in the frame of
+    /// bmap's callers, on the file server's stack.
+    #[inline(never)]
+    pub fn bmap_sum(&mut self, ino: i64, fb: i64) -> Result<(i64, i64)> {
         let mut it = Item::new();
         if !self.seek(&Key::extent(ino, fb), true, &mut it)? {
-            return Ok(NO_BLOCK);
+            return Ok((NO_BLOCK, 0));
         }
         let k = it.key;
         if k.ino() != ino || k.kind() != K_EXTENT {
-            return Ok(NO_BLOCK);
+            return Ok((NO_BLOCK, 0));
         }
         let end = k.w[2];
         let e = Extent::from_value(it.value()).ok_or(E_IO)?;
         let first = e.first(end);
         if fb < first {
-            return Ok(NO_BLOCK);
+            return Ok((NO_BLOCK, 0));
         }
         self.cache_extent((ino, first, e.len, e.start));
-        Ok(e.start + fb - first)
+        // fb < end, which seek found it by, so the index is below len.
+        Ok((e.start + fb - first, e.sums[(fb - first) as usize]))
     }
 
     /// The sum of the data block in slot `s`: FS_SUM over every one of its
@@ -51,6 +71,47 @@ impl<S: Store> Fs<S> {
     /// and not in itself. A block of zeros sums to 0.
     pub fn data_sum(&self, s: Slot) -> i64 {
         self.store.sum_words(s, BLOCK_WORDS as usize, BLOCK_WORDS as usize)
+    }
+
+    /// Check the data block `b`, in slot `s`, against `sum`, its extent's:
+    /// once a load, as a node is, so nothing if the slot is checked
+    /// already (it was written by this call, or read and found good).
+    /// E_IO on a mismatch, with `bad_block` naming `b`; the slot stays
+    /// unchecked, so that a second read finds it again. Not inlined: a
+    /// sum is a loop of its own, and not to be copied into each caller.
+    #[inline(never)]
+    pub fn check_data(&mut self, s: Slot, b: i64, sum: i64) -> Result<()> {
+        if self.store.checked(s) {
+            return Ok(());
+        }
+        if self.data_sum(s) != sum {
+            self.bad_block = b;
+            return Err(E_IO);
+        }
+        self.store.set_checked(s);
+        Ok(())
+    }
+
+    /// The slot holding file block `fb` of inode `ino`, its data checked
+    /// against the sum its extent records, or None for a hole (which
+    /// reads as zeros). E_IO if the block is not what was written.
+    /// A block already in a window and checked costs no tree lookup: the
+    /// sum is looked up only for one not checked yet, and the slot loaded
+    /// again after the lookup, which reads nodes and may have taken it.
+    pub fn read_block(&mut self, ino: i64, fb: i64) -> Result<Option<Slot>> {
+        if let Some(b) = self.cached_block(ino, fb) {
+            let s = self.store.load(b)?;
+            if self.store.checked(s) {
+                return Ok(Some(s));
+            }
+        }
+        let (b, sum) = self.bmap_sum(ino, fb)?;
+        if b == NO_BLOCK {
+            return Ok(None);
+        }
+        let s = self.store.load(b)?;
+        self.check_data(s, b, sum)?;
+        Ok(Some(s))
     }
 
     /// Write file block `fb` of inode `ino`: make it a block of this call
@@ -119,16 +180,13 @@ impl<S: Store> Fs<S> {
             prev = Some(e);
         }
         // Copying bad data would give it a good sum: the old block must be
-        // what was written. Checked once a load, as a node is (a slot
-        // checked already, or written by this filesystem, is what its sum
-        // says), and copied from this same slot, before any other load can
-        // take it and a second read bring back other data.
+        // what was written. Checked once a load (check_data), and copied
+        // from this same slot, before any other load can take it and a
+        // second read bring back other data.
         let mut src = None;
         if let (Some((_, e)), false) = (&held, whole) {
             let s = self.store.load(old)?;
-            if !self.store.checked(s) && self.data_sum(s) != e.sums[(fb - first) as usize] {
-                return Err(E_IO);
-            }
+            self.check_data(s, old, e.sums[(fb - first) as usize])?;
             src = Some(s);
         }
         let grow = prev.is_some_and(|e| e.len < EXT_MAX) && self.alloc_at(near);
@@ -154,7 +212,9 @@ impl<S: Store> Fs<S> {
                 e.len = rest as i64;
                 self.put_extent(ino, end, &e, &mut it.value)?;
             } else {
-                self.delete(&Key::extent(ino, end))?; // fb + 1: put below
+                // The extent ended at fb + 1: its key is the new
+                // extent's, put below, so it goes first.
+                self.delete(&Key::extent(ino, end))?;
             }
             self.release(old);
         }
@@ -183,9 +243,12 @@ impl<S: Store> Fs<S> {
         let mut it = Item::new();
         let found = self.seek(&Key::extent(ino, fb), true, &mut it)?;
         let k = it.key;
-        let first = k.w[2] - it.value[EX_LEN as usize];
-        if !found || k.ino() != ino || k.kind() != K_EXTENT || fb < first {
+        if !found || k.ino() != ino || k.kind() != K_EXTENT {
             return Err(E_IO); // bmap_write mapped it: another answer is damage
+        }
+        let first = k.w[2] - it.value[EX_LEN as usize];
+        if fb < first {
+            return Err(E_IO);
         }
         it.value[EX_SUMS as usize + (fb - first) as usize] = sum;
         self.put(&k, &it.value[..it.len])

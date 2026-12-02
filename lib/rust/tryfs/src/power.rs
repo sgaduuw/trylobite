@@ -12,6 +12,7 @@ use crate::data_tests::put;
 use crate::fs::{Fs, Super, Time};
 use crate::layout::*;
 use crate::mem::MemStore;
+use crate::store::Store;
 use crate::tests::{counts_ok, cps, flip, names, remount};
 use crate::Result;
 
@@ -771,8 +772,12 @@ fn a_cut_overwrite_is_wholly_old_or_wholly_new() {
         let mut fs = mounted(&disk, &what);
         assert!(check(&mut fs).is_empty(), "{what}: {:?}", check(&mut fs));
         let node = fs.iget(f).unwrap();
+        // Through read_block, as a reader gets it: a cut must not leave a
+        // block whose sum is not its data's.
         let block = |fs: &mut Fs<MemStore>, fb| {
+            let s = fs.read_block(f, fb).expect(&what).expect("a block of the file");
             let b = fs.bmap(f, fb).unwrap();
+            assert!(fs.store.checked(s));
             fs.store.trytes(b)
         };
         for fb in [0, 2] {

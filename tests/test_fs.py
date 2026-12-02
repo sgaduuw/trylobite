@@ -293,6 +293,25 @@ def test_damage_is_noticed(tmp_path):
         Filesystem.load(image)
 
 
+def test_get_of_a_damaged_data_block_fails():
+    made = Filesystem.new(7)
+    made.write("a", "x" * (2 * PAGE))
+    first, second = made.stat("a").data
+    assert made.read("a") == "x" * (2 * PAGE), "precondition: the file reads whole"
+    blocks = made.raw()
+    blocks[second].set_tryte(0, blocks[second].tryte(0) + 1)  # data, not a node
+    made.set_raw(blocks)
+    # The mount reads no data: only the read of the block finds it.
+    with pytest.raises(FsError, match="damaged"):
+        made.read_trytes("a")
+    # Damage to the first block is found as well, the second one mended.
+    blocks[second].set_tryte(0, blocks[second].tryte(0) - 1)
+    blocks[first].set_tryte(0, blocks[first].tryte(0) + 1)
+    made.set_raw(blocks)
+    with pytest.raises(FsError, match="damaged"):
+        made.read_trytes("a")
+
+
 def test_the_command_line(tmp_path, capsys):
     note = tmp_path / "note"
     note.write_text("hello, disk\n")

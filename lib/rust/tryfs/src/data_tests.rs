@@ -1,6 +1,7 @@
 //! File data: every write of a committed block goes to a fresh one, and
 //! each block's sum is recorded in its extent.
 
+use std::cell::Cell;
 use std::vec::Vec;
 
 use crate::extent::Extent;
@@ -9,7 +10,7 @@ use crate::key::Key;
 use crate::layout::*;
 use crate::mem::{join, split, MemStore};
 use crate::store::{Slot, Store};
-use crate::tests::{cps, new, ok};
+use crate::tests::{cps, new, ok, remount};
 use crate::tree::Item;
 use crate::Result;
 
@@ -275,4 +276,168 @@ fn a_partial_write_copies_the_data_it_checked() {
     let t = fs.store.disk.trytes(b);
     assert_eq!(&t[..3], &[5; 3]);
     assert!(t[3..].iter().all(|&x| x == 2), "the copy is of the block as its sum was checked, read once");
+}
+
+/// `fs`'s disk with word `word` of disk block `b` damaged, mounted
+/// afresh: a mount reads no data block, so nothing has checked it.
+fn damaged(fs: &Fs<MemStore>, b: i64, word: usize) -> Fs<MemStore> {
+    let mut image = fs.store.image();
+    crate::tests::flip(&mut image, b as usize, word);
+    let mut again = Fs::new(MemStore::from_image(&image));
+    again.mount().unwrap();
+    again
+}
+
+#[test]
+fn a_damaged_data_block_reads_as_e_io() {
+    let mut fs = new(40);
+    let f = file(&mut fs, "f", 3);
+    fs.commit().unwrap();
+    let b = fs.bmap(f, 1).unwrap();
+    let mut fs = damaged(&fs, b, 5);
+    assert_eq!(fs.bad_block, NO_BLOCK, "precondition: nothing is wrong yet");
+    assert_eq!(fs.read_block(f, 1), Err(E_IO));
+    assert_eq!(fs.bad_block, b, "the block that failed is named");
+    for fb in [0, 2] {
+        let s = fs.read_block(f, fb).unwrap().expect("a block of the file");
+        let b = fs.bmap(f, fb).unwrap();
+        assert!(fs.store.trytes(b).iter().all(|&t| t == fb + 1));
+        assert!(fs.store.checked(s));
+    }
+    assert_eq!(fs.read_block(f, 1), Err(E_IO), "it does not read as good the second time");
+}
+
+#[test]
+fn a_partial_write_over_damage_fails_and_a_whole_one_replaces_it() {
+    let mut fs = new(40);
+    let f = file(&mut fs, "f", 2);
+    fs.commit().unwrap();
+    let b = fs.bmap(f, 0).unwrap();
+    let mut fs = damaged(&fs, b, 5);
+    let partial = fs.write_block(f, 0, false, |st, s| {
+        set_at(st, s, 0, &[7; 3]);
+        Ok(())
+    });
+    assert_eq!(partial, Err(E_IO));
+    assert_eq!(fs.bad_block, b, "the copy's check names the block too");
+    fs.abort();
+    assert_eq!(fs.bmap(f, 0).unwrap(), b, "after the abort the old block is still the file's");
+    let new = put(&mut fs, f, 0, &[2; PAGE as usize]).unwrap();
+    assert_ne!(new, b);
+    fs.commit().unwrap();
+    // Read from the disk, not from a slot the write left checked.
+    let mut again = remount(&fs);
+    assert!(again.read_block(f, 0).unwrap().is_some(), "the replacement's sum is recorded");
+    assert!(again.store.trytes(new).iter().all(|&t| t == 2));
+    ok(&mut fs);
+}
+
+#[test]
+fn a_hole_reads_as_zeros_and_has_no_sum() {
+    let mut fs = new(40);
+    let f = file(&mut fs, "f", 0);
+    put(&mut fs, f, 3, &[1; PAGE as usize]).unwrap();
+    fs.commit().unwrap();
+    for fb in 0..3 {
+        assert_eq!(fs.read_block(f, fb), Ok(None), "block {fb} is a hole");
+        assert_eq!(fs.bmap_sum(f, fb), Ok((NO_BLOCK, 0)));
+    }
+    let (b, sum) = fs.bmap_sum(f, 3).unwrap();
+    assert_eq!(b, fs.bmap(f, 3).unwrap());
+    assert_eq!(sum, sum_of(&mut fs, b));
+    assert!(fs.read_block(f, 3).unwrap().is_some());
+    assert_eq!(fs.bad_block, NO_BLOCK);
+}
+
+/// A store that counts the sums of whole data blocks, the way
+/// data_sum asks for them: skipping no word.
+struct Counting {
+    disk: MemStore,
+    sums: Cell<usize>,
+}
+
+impl Store for Counting {
+    fn load(&mut self, b: i64) -> Result<Slot> {
+        self.disk.load(b)
+    }
+    fn zero(&mut self, b: i64) -> Result<Slot> {
+        self.disk.zero(b)
+    }
+    fn word(&self, s: Slot, i: usize) -> i64 {
+        self.disk.word(s, i)
+    }
+    fn set_word(&mut self, s: Slot, i: usize, w: i64) {
+        self.disk.set_word(s, i, w)
+    }
+    fn sum_words(&self, s: Slot, n: usize, skip: usize) -> i64 {
+        if n == BLOCK_WORDS as usize && skip == BLOCK_WORDS as usize {
+            self.sums.set(self.sums.get() + 1);
+        }
+        self.disk.sum_words(s, n, skip)
+    }
+    fn copy_to(&mut self, s: Slot, to: i64) -> Result<Slot> {
+        self.disk.copy_to(s, to)
+    }
+    fn forget(&mut self, b: i64) {
+        self.disk.forget(b)
+    }
+    fn checked(&self, s: Slot) -> bool {
+        self.disk.checked(s)
+    }
+    fn set_checked(&mut self, s: Slot) {
+        self.disk.set_checked(s)
+    }
+    fn set_node(&mut self, s: Slot) {
+        self.disk.set_node(s)
+    }
+    fn set_seq(&mut self, seq: i64) {
+        self.disk.set_seq(seq)
+    }
+    fn flush(&mut self) -> Result<()> {
+        self.disk.flush()
+    }
+    fn discard(&mut self) {
+        self.disk.discard()
+    }
+}
+
+#[test]
+fn a_data_block_is_summed_once_per_load() {
+    let mut fs = new(40);
+    let f = file(&mut fs, "f", 2);
+    fs.commit().unwrap();
+    let image = fs.store.image();
+    let mut fs = Fs::new(Counting { disk: MemStore::from_image(&image), sums: Cell::new(0) });
+    fs.mount().unwrap();
+    for _ in 0..3 {
+        assert!(fs.read_block(f, 1).unwrap().is_some());
+    }
+    assert_eq!(fs.store.sums.get(), 1, "three reads of one block, one sum");
+    assert!(fs.read_block(f, 0).unwrap().is_some());
+    assert_eq!(fs.store.sums.get(), 2, "another block is another sum");
+    // A partial write of a block read and checked checks nothing again:
+    // the one sum it takes is the new block's, for its extent.
+    fs.write_block(f, 1, false, |st, s| {
+        set_at(&mut st.disk, s, 0, &[5; 3]);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(fs.store.sums.get(), 3, "the old block, checked already, is not summed again");
+}
+
+#[test]
+fn a_node_that_fails_its_sum_names_its_block() {
+    let mut fs = new(40);
+    file(&mut fs, "f", 1);
+    fs.commit().unwrap();
+    let root = fs.root;
+    // A word of the root's first item's key, as tests/test_fs.py damages it.
+    let mut image = fs.store.image();
+    crate::tests::flip(&mut image, root as usize, N_ITEMS as usize + 2);
+    let mut again = Fs::new(MemStore::from_image(&image));
+    assert_eq!(again.bad_block, NO_BLOCK, "precondition: nothing is wrong yet");
+    // The mount may fall back to the older superblock's tree and succeed;
+    // it has found the root damaged on the way.
+    let _ = again.mount();
+    assert_eq!(again.bad_block, root, "a node that fails its own sum is named");
 }

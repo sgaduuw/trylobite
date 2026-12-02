@@ -314,6 +314,10 @@ pub struct Fs<S: Store> {
     pub(crate) ecache: [Option<(i64, i64, i64, i64)>; CACHED],
     pub(crate) inext: usize,
     pub(crate) enext: usize,
+    /// The last block whose sum did not match, a node's or a file's data:
+    /// NO_BLOCK (0, a superblock, never either) when nothing is wrong.
+    /// The file server logs it, and sets it back.
+    pub bad_block: i64,
 }
 
 pub(crate) const CACHED: usize = 4;
@@ -351,6 +355,7 @@ impl<S: Store> Fs<S> {
             ecache: [None; CACHED],
             inext: 0,
             enext: 0,
+            bad_block: NO_BLOCK,
         }
     }
 
@@ -381,6 +386,7 @@ impl<S: Store> Fs<S> {
         self.forget_cached();
         self.inext = 0;
         self.enext = 0;
+        self.bad_block = NO_BLOCK;
     }
 
     /// Blocks only a call that frees space or moves an access time may
@@ -720,7 +726,7 @@ impl<S: Store> Fs<S> {
     pub fn node(&mut self, b: i64) -> Result<usize> {
         let s = self.store.load(b)?;
         if !self.store.checked(s) {
-            node::verify(&self.store, s)?;
+            node::verify(&self.store, s).inspect_err(|_| self.bad_block = b)?;
             self.store.set_checked(s);
             self.store.set_node(s);
         }
@@ -740,6 +746,7 @@ impl<S: Store> Fs<S> {
             && !self.fresh.has(b)
             && !(b == self.root && b != self.live.root)
         {
+            self.bad_block = b;
             return Err(E_IO);
         }
         Ok(s)
