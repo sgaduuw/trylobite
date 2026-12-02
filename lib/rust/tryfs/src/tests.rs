@@ -347,6 +347,24 @@ fn giving_back_the_end_of_an_extent_keeps_its_birth_and_the_sums_before_it() {
 }
 
 #[test]
+fn giving_back_the_end_of_an_older_extent_keeps_the_commit_it_was_born_in() {
+    let mut fs = new(40);
+    let f = fs.create(ROOT_INO, &cps("data"), T_FILE, MODE_FILE).unwrap();
+    for fb in 0..5 {
+        fs.bmap_alloc(f.ino, fb).unwrap();
+    }
+    let mut node = fs.iget(f.ino).unwrap();
+    node.size = 5 * PAGE;
+    fs.iput(&node).unwrap();
+    fs.commit().unwrap();
+    let born = extent_of(&mut fs, f.ino, 5).birth;
+    assert!(born < fs.this_commit(), "precondition: the extent is older than this call");
+    fs.free_data(f.ino, 3).unwrap();
+    let kept = extent_of(&mut fs, f.ino, 3);
+    assert_eq!((kept.len, kept.birth), (3, born), "what stays keeps its birth, not this call's commit");
+}
+
+#[test]
 fn the_checker_reports_an_extent_born_after_its_leaf() {
     let mut fs = new(40);
     let f = fs.create(ROOT_INO, &cps("data"), T_FILE, MODE_FILE).unwrap();
