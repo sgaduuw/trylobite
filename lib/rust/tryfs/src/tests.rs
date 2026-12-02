@@ -891,6 +891,19 @@ fn reading_an_inline_file_sized_past_its_value_is_e_io() {
     assert!(matches!(fs.read_at(f, 6), Err(E_IO)), "at the first tryte past the value too");
 }
 
+/// put takes no inline key: an inline value is longer than an Item, and
+/// seek cuts what it copies to VALUE_MAX words, so a value put back from
+/// an Item would lose its tail. Inline values are sized in their leaf
+/// (size_value) and written there. A debug build's check, so only there.
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "an inline value is never put")]
+fn put_refuses_an_inline_key() {
+    let mut fs = new(20);
+    let f = fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap().ino;
+    let _ = fs.put(&crate::Key::inline(f), &[1, 2]);
+}
+
 #[test]
 fn check_reports_inline_data_past_inline_max_or_of_no_inode() {
     let mut fs = new(40);

@@ -46,7 +46,11 @@ struct Path {
     pos: [usize; DEPTH],
 }
 
-/// An item found: its key and its value.
+/// An item found: its key and its value, cut to VALUE_MAX words. An
+/// inline value is longer, so an Item holding one holds only its first
+/// VALUE_MAX words: never put one back ([`Fs::put`] refuses an inline
+/// key in a debug build), and read inline values in the leaf
+/// ([`Fs::find_value`]).
 pub struct Item {
     pub key: Key,
     pub len: usize,
@@ -91,7 +95,10 @@ impl<S: Store> Fs<S> {
     }
 
     /// The first item whose key is `k` or more (more than `k` when
-    /// `strict`), into `out`: false if there is none.
+    /// `strict`), into `out`: false if there is none. A value longer than
+    /// VALUE_MAX words (an inline one) is cut to VALUE_MAX, with `len`
+    /// saying so, not its own length: its key is right, its words are
+    /// not all there (see [`Item`]).
     pub fn seek(&mut self, k: &Key, strict: bool, out: &mut Item) -> Result<bool> {
         // Where to look again when the leaf ends before an item: the
         // next leaf's first key. Rare, so made only then (keys are big to
@@ -154,8 +161,13 @@ impl<S: Store> Fs<S> {
     }
 
     /// Put an item of key `k` and value `v`, in place of one of that key
-    /// if there is one.
+    /// if there is one. Never an inline value: those are sized in their
+    /// leaf ([`Fs::size_value`]), and one put back from an [`Item`] would
+    /// lose every word past VALUE_MAX.
     pub fn put(&mut self, k: &Key, v: &[i64]) -> Result<()> {
+        // Checked in debug builds only: the file server's image and its
+        // stack have no room to spare, and no caller passes one.
+        debug_assert!(k.kind() != K_INLINE, "an inline value is never put: it would be cut to an Item's");
         self.forget_for(k);
         let mut path = Path { depth: 0, block: [0; DEPTH], pos: [0; DEPTH] };
         self.descend(k.words(), &mut path)?;
