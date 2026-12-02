@@ -28,9 +28,10 @@ pub(crate) enum Op {
     /// Make that many empty files `/m000`... in one commit: enough to
     /// split leaves and grow an inner node.
     Many(usize),
-    /// Write file block `fb` of the file all trytes `with`, at [`LATER`],
-    /// which its modification time records.
-    Overwrite(&'static str, i64, i64),
+    /// Write the first `n` trytes of file block `fb` of the file all
+    /// `with`, the rest of the block kept, at [`LATER`], which its
+    /// modification time records: the whole block when `n` is PAGE.
+    Overwrite(&'static str, i64, i64, usize),
 }
 
 pub(crate) const OPS: &[Op] = &[
@@ -117,10 +118,10 @@ pub(crate) fn apply(fs: &mut Fs<MemStore>, op: &Op) -> Result<()> {
             }
             Ok(())
         }
-        Op::Overwrite(path, fb, with) => {
+        Op::Overwrite(path, fb, with, n) => {
             fs.now = LATER;
             let ino = fs.resolve(ROOT_INO, &cps(path))?;
-            put(fs, ino, fb, &[with; PAGE as usize])?;
+            put(fs, ino, fb, &std::vec![with; n])?;
             let mut node = fs.iget(ino)?;
             node.mtime = fs.now;
             fs.iput(&node)
@@ -747,9 +748,20 @@ fn a_cut_before_a_release_comes_up_at_the_reserve_and_recovers() {
 /// to a fresh one, so a cut anywhere in its commit leaves the old block
 /// under the old tree or the new block under the new, never new data
 /// under the old inode. Written in place, a cut after the data's write
-/// and before the superblock's would leave 2s under the old mtime.
+/// and before the superblock's would leave 2s under the old mtime. Both
+/// ways a write fills a block: a whole one, from nothing, and a part of
+/// one, which checks the old block against its sum and copies it first
+/// (write_block's copy_to), so the kept trytes must come through too.
 #[test]
 fn a_cut_overwrite_is_wholly_old_or_wholly_new() {
+    for n in [PAGE as usize, 100] {
+        cut_overwrite(n);
+    }
+}
+
+/// Overwrite the first `n` trytes of the middle block of a committed
+/// file of 1s with 2s, cut after every write of the commit in turn.
+fn cut_overwrite(n: usize) {
     let mut fs = Fs::new(MemStore::new(DISK_BLOCKS));
     fs.now = NOW;
     fs.format(DISK_BLOCKS as i64).unwrap();
@@ -762,7 +774,7 @@ fn a_cut_overwrite_is_wholly_old_or_wholly_new() {
     fs.iput(&node).unwrap();
     fs.commit().unwrap();
     let before = fs.store.image();
-    let op = Op::Overwrite("/f", 1, 2);
+    let op = Op::Overwrite("/f", 1, 2, n);
     let w = writes_of(&before, &op);
     let (mut old, mut new) = (0, 0);
     for k in 0..=w {
@@ -787,7 +799,11 @@ fn a_cut_overwrite_is_wholly_old_or_wholly_new() {
         if data.iter().all(|&t| t == 1) && node.mtime == NOW {
             old += 1;
         } else {
-            assert!(data.iter().all(|&t| t == 2) && node.mtime == LATER, "{what}: neither wholly old nor wholly new");
+            let (written, kept) = data.split_at(n);
+            assert!(
+                written.iter().all(|&t| t == 2) && kept.iter().all(|&t| t == 1) && node.mtime == LATER,
+                "{what}: neither wholly old nor wholly new"
+            );
             new += 1;
         }
     }
