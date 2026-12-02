@@ -72,3 +72,5 @@ mod supers_tests;
 mod data_tests;
 #[cfg(all(test, feature = "std"))]
 mod inline_tests;
+#[cfg(all(test, feature = "std"))]
+mod model_tests;
