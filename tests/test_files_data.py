@@ -81,7 +81,9 @@ def numbers(result) -> list[int]:
 
 
 def test_a_damaged_data_block_reads_as_an_error(shell):
-    on = bin_disk(etc_init="", notes="kept on a ternary disk\n", other="fine\n")
+    # Past INLINE_MAX, so that notes is in a data block, not its leaf.
+    notes = "kept on a ternary disk\n" * 100
+    on = bin_disk(etc_init="", notes=notes, other="fine\n")
     b = damage(on, "notes", 0)
     out = console(shell, "cat notes\ncat notes\ncat other\n", on)
     # Each time: the block is not taken as good after a failure.
@@ -227,10 +229,12 @@ def test_a_program_with_its_magic_damaged_fails_as_damaged():
     # Not as a file that is no program (E_NOEXEC): the first block, which
     # spawn reads the magic word and the size from, is checked before
     # either is believed.
+    # Padded past INLINE_MAX, so that the program is in a data block.
     greet = disk_program("""
         li    a0, SYS_EXIT
         li    a1, 0
         sys
+        .zero INLINE_MAX
 """)
     on = disk(dirs=("bin",), bin__greet=greet)
     b = damage(on, "bin/greet", 0, tryte=0)  # the magic word's low tryte

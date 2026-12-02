@@ -140,6 +140,21 @@ def test_a_big_file_is_one_extent():
     assert len(made.free_blocks()) == free + 6
 
 
+def test_put_of_a_small_file_makes_it_inline():
+    # A file of at most INLINE_MAX trytes is kept in its leaf, with no
+    # data block, and reads back whole.
+    made = Filesystem.new(7)
+    free = len(made.free_blocks())
+    trytes = [(i * 37) % 200 - 100 for i in range(100)]
+    made.write_trytes("small", trytes)
+    node = made.stat("small")
+    assert (node.size, node.blocks, node.data) == (100, 0, [])
+    assert made.read_trytes("small") == trytes
+    # Only the leaf's copy is in use beyond what was free, held until the
+    # next commit: no block for the data.
+    assert len(made.free_blocks()) == free
+
+
 def test_replacing_and_removing_give_blocks_back():
     # Seven blocks: two superblocks and the leaf leave four. The first
     # write copies the leaf and takes two; the second needs the leaf's
@@ -148,8 +163,11 @@ def test_replacing_and_removing_give_blocks_back():
     free = len(made.free_blocks())
     made.write("a", "x" * (2 * PAGE))
     assert len(made.free_blocks()) == free - 2
-    made.write("a", "short")
+    made.write("a", "y" * PAGE)
     assert len(made.free_blocks()) == free - 1
+    assert made.read("a") == "y" * PAGE
+    made.write("a", "short")  # inline: no block at all
+    assert len(made.free_blocks()) == free
     assert made.read("a") == "short"
     made.remove("a")
     assert len(made.free_blocks()) == free

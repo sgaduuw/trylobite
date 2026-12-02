@@ -41,14 +41,17 @@ def disk_with(blocks: int = 5, **files: list[int] | str):
 
 
 def disk_blocks(blocks: int = 5, **files: list[int] | str):
-    """As disk_with, and each file's blocks too."""
+    """As disk_with, and each file's blocks too. spawnw takes a file's
+    blocks as read from the disk, not through the file server, so every
+    file is made to have one: one of INLINE_MAX trytes or fewer, which
+    the host tool would keep inline, is padded with zeros past that,
+    which spawnw never reads (a program's header says its size)."""
     path = new_disk()
     made = Filesystem.new(blocks)
     for name, contents in files.items():
-        if isinstance(contents, str):
-            made.write(name, contents)
-        else:
-            made.write_trytes(name, contents)
+        trytes = [ord(c) for c in contents] if isinstance(contents, str) else contents
+        pad = max(0, fs.L["INLINE_MAX"] + 1 - len(trytes))
+        made.write_trytes(name, trytes + [0] * pad)
     made.save(path)
     every = {name: made.stat(name).data for name, _ in made.listdir()}
     first = {name: blocks[0] for name, blocks in every.items()}

@@ -174,7 +174,8 @@ def test_unlink_frees_a_file_and_refuses_what_it_cannot_remove():
         + string("d", "d")
         + string("dot", "d/."),
     )
-    on = disk(dirs=("d",), a="x" * (PAGE + 1), d__b="y")
+    # b past INLINE_MAX, so that it has a block to free as a has.
+    on = disk(dirs=("d",), a="x" * (PAGE + 1), d__b="y" * (L["INLINE_MAX"] + 1))
     free = len(after(on).free_blocks())
     assert said(run(program, disk=on)) == [
         0,

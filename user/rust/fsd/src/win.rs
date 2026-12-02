@@ -147,6 +147,34 @@ impl Windows {
     pub fn mark_dirty(&mut self, k: usize) {
         self.w[k].dirty = true;
     }
+
+    /// Make window `k`, which must not be dirty, a scratch window: zeroed,
+    /// clean and no block's, so that nothing takes it for one or writes
+    /// it out. spawn puts an inline program in window 0 so, where a
+    /// program's first block goes. Touched, so that the next load takes
+    /// another window while a clean one is left.
+    pub fn scratch(&mut self, k: usize) -> Result<()> {
+        self.make(k)?;
+        let p = base(k).wrapping_sub(1); // the first tryte
+        unsafe { core::ptr::write_bytes(p, 0, 3 * BLOCK_WORDS as usize) };
+        self.w[k] = Win { block: NONE, used: 0, dirty: false, checked: false, node: false };
+        self.touch(k);
+        Ok(())
+    }
+
+    /// Copy `n` words of slot `from`, from its word `at`, to the start of
+    /// scratch window `k`, which stays clean. E_IO if `from` is `k` or `k`
+    /// has a block: the copy would read what it writes, or dirty a block
+    /// behind the store's back.
+    pub fn copy_to_scratch(&mut self, from: Slot, at: usize, k: usize, n: usize) -> Result<()> {
+        if from == k || self.w[k].block != NONE {
+            return Err(E_IO);
+        }
+        let pa = base(from).wrapping_sub(1);
+        let pb = base(k).wrapping_sub(1);
+        unsafe { core::ptr::copy_nonoverlapping(pa.wrapping_add(3 * at), pb, 3 * n) };
+        Ok(())
+    }
 }
 
 impl Store for Windows {

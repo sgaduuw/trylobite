@@ -199,7 +199,7 @@ def test_df_counts_blocks_and_inodes(shell):
     before, after = ([int(n.rstrip("%")) for n in row[1:7]] for row in rows)
     assert before[0] == after[0] == blocks
     assert before[1] + before[2] == blocks
-    assert after[1] == before[1] + 1  # the new file's block
+    assert after[1] == before[1]  # the new file is inline: no block
     # Inodes take no room of their own: the free ones are as many as the
     # free blocks would hold, and the total those and the ones in use.
     per = fs.L["INODES_PER_BLOCK"]
