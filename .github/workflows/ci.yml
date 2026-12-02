@@ -81,7 +81,7 @@ jobs:
           grep -qx '/docs' out.txt
           grep -qx '1 5 38' out.txt
           grep -q ' inodes, .* blocks in use' out.txt
-          grep -qE '^ +[0-9]+ +10 root +run +[0-9]+ +[0-9]+ ps$' out.txt  # sh is 10, after /etc/init's dhcp, ntpd and sshd
+          grep -qE '^ +[0-9]+ +9 root +run +[0-9]+ +[0-9]+ ps$' out.txt  # sh is 9, after /etc/init's ntpd and svcd
           grep -qE '^disk0 +243 ' out.txt
           grep -qx 'trylobite 0.1.0 detrytus' out.txt
           tools/fs.py ls disk.img docs

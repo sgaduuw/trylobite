@@ -25,16 +25,17 @@ def shell():
 WHEN = 1_700_000_000
 
 
-def tree_disk(blocks: int = 128, **texts: str):
+def tree_disk(blocks: int = 150, **texts: str):
     """A disk of bin/ with a small tree, docs/ holding a.txt, b.md and
     sub/c.txt, beside the texts.
 
-    128 blocks, not 120: the file server keeps a reserve of 4 free blocks
-    at this size (min(27, blocks / 27)) that a write cannot take. With
-    its tree the disk starts with 11 free at 120, 7 usable, and tar's
-    extraction ran out on the last file (300 lines); 122 (13 free, 9
-    usable) is the smallest that passes, so 128 (19 free, 15 usable)
-    keeps a margin of 6."""
+    150 blocks, bin_disk's default, whose system image the other tests
+    build already. The file server keeps a reserve of min(27, blocks /
+    27) free blocks that a write cannot take, and tar's extraction needs
+    9 of the ordinary ones (main's measurement, 2026-12-02). With svcd and
+    nologin in /sbin, and this tree, the disk starts with 38 free, 5 of
+    them the reserve, 33 usable; 128 would leave 16 free, 12 usable
+    (measured 2026-12-02)."""
     disk = bin_disk(blocks, **texts)
     fs = Filesystem.load(disk[0])
     fs.mkdir("docs")

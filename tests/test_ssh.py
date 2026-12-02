@@ -21,18 +21,19 @@ ADA_HOME = "mkdir /home\nmkdir /home/ada\nchown ada /home/ada\n"
 
 
 def session(
-    shell, typed: str, etc_init: str | None = None, blocks: int = 128, **users
+    shell, typed: str, etc_init: str | None = None, blocks: int = 150, **users
 ) -> str:
     """What the shell said to typed, the kernel's messages left out. The
     disk has the repository's /etc/passwd, with sshd's users.
 
-    128 blocks, not 120: the file server keeps a reserve of 4 free blocks
-    at this size (min(27, blocks / 27)) that a write cannot take, and the
-    host key, the keys and the home directories a session makes need
-    between 9 and 10 of the ordinary ones. At 120 the disk starts with
-    11 free, 7 usable, and sshd could not save its host key; 123 is the
-    smallest that passes (14 free, 10 usable, no margin), so 128 (19
-    free, 15 usable) keeps 5."""
+    150 blocks, bin_disk's default, whose system image the other tests
+    build already. The file server keeps a reserve of min(27, blocks /
+    27) free blocks that a write cannot take, and the host key, the keys
+    and the home directories a session makes need between 9 and 10 of
+    the ordinary ones (main's measurement, 2026-12-02). With svcd and
+    nologin in /sbin this disk starts with 38 free, 5 of them the
+    reserve, 33 usable; 128 would leave 16 free, 12 usable (measured
+    2026-12-02)."""
     users.setdefault("users", True)
     result = run_image(
         shell,
