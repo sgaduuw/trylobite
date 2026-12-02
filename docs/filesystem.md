@@ -298,9 +298,9 @@ refused at the reserve like any write. The host tool keeps the same rule.
 
 What the reserve keeps costs disk. The smallest disk `make` builds grew
 from 132 to 137 blocks (measured at 1b3e185 against 1c3822d, the commit
-before the reserve), and to 144 with format 5's sums and wider extents
-(measured 2026-12-02: 143 fails, 144 builds). A test that fills a disk close to full has the
-reserve in its arithmetic: the two that did (`tests/test_ssh.py`,
+before the reserve), and to 144 on format 5 (measured 2026-12-02: 143
+fails, 144 builds; the cause of the 7 more is not bisected). A test that
+fills a disk close to full has the reserve in its arithmetic: the two that did (`tests/test_ssh.py`,
 `tests/test_text_tools.py`) went from 120 to 128 blocks, each saying in
 its docstring what it needs.
 

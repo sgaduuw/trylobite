@@ -34,8 +34,8 @@
 # BENCH passes options to the benchmark's detrytus run (BENCH=--no-jit).
 # BLOCKS sets the disk's size in blocks (the build needs at least 144,
 # measured 2026-12-02 at format 5 by building from a clean kernel with
-# 143, which failed, and 144; format 4 needed 137, 7 fewer,
-# docs/filesystem.md), DISK its file name, and NET the
+# 143, which failed, and 144; format 4 needed 137, and the cause of
+# the 7 more is not bisected, docs/filesystem.md), DISK its file name, and NET the
 # network (user, loop, udp:LOCAL,PEER, or empty for none). RAM_PAGES
 # gives make run that many pages of RAM instead of detrytus' default
 # (59,049). Building the

@@ -1464,7 +1464,8 @@
         # the 400 full extents 6, of 400 one-block extents 6, rmdir 5, a
         # truncation of the 1,000-extent file 4 and of the full-extent one
         # 4, an access time 3. A third leaf of extents did not raise the
-        # worst call: a freeing call walks one leaf's path at a time.
+        # worst call; that a freeing call walks one leaf's path at a time
+        # is read from free_data, not measured.
         # (The 2026-12-01 first measurement was in a scratch copy not
         # kept; its figures are dropped, not carried.)
         .equ  RESERVE_BLOCKS, 27

@@ -3922,8 +3922,9 @@ should stop writes and nothing else.
   spare (it was 1,044), so the next addition to the server may meet the
   build's stack check. The smallest disk `make` builds went from 132 to
   137 blocks (1c3822d against 1b3e185), and to 144 on format 5 (2026-12-02,
-  143 fails); two tests that fill a disk close
-  to full, `tests/test_ssh.py` and `tests/test_text_tools.py`, needed
+  143 fails; the cause of the 7 more is not bisected); two tests that
+  fill a disk close to full, `tests/test_ssh.py` and
+  `tests/test_text_tools.py`, needed
   120 and then 128 blocks, and any like them needs the reserve in its
   arithmetic.
   What the guards cost a write, in fsd ticks from `ps`, measured

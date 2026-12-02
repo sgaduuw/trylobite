@@ -677,6 +677,9 @@ fn depth(fs: &mut Fs<MemStore>) -> i64 {
     node::level(&fs.store, s) + 1
 }
 
+const DISK: usize = 7000;
+const FULL_EXTENTS: i64 = 400;
+
 /// The reserve's sizing, re-runnable: each call that may take the
 /// reserve, on a three-level tree, needs no more than RESERVE_BLOCKS
 /// free blocks. include/layout.s and CONTEXT.md cite what it prints.
@@ -686,17 +689,13 @@ fn depth(fs: &mut Fs<MemStore>) -> i64 {
 /// that cannot merge, every other file block written: one in db with
 /// 1,000, over two leaves, and one in da with 400. A third, in da, is
 /// written block after block so that its extents are full (EXT_MAX
-/// blocks, 20 words a record with its key: more words for
-/// the same blocks than one-block extents, fewer leaves per disk block);
-/// it has FULL_EXTENTS of them, over at least 3 leaves. The calls: a
+/// blocks: 20 words a record with its key, the fewest words per block
+/// and the most per record); it has FULL_EXTENTS of them, over at least 3 leaves. The calls: a
 /// rename replacing the 1,000-extent file from the other directory, and
 /// one replacing the full-extent file; an unlink of an empty file, of
 /// the 400-extent one and of the full-extent one; an rmdir; a truncation
 /// of the 1,000-extent file and of the full-extent one; and an access
 /// time. Run with --nocapture to see the figures.
-const DISK: usize = 7000;
-const FULL_EXTENTS: i64 = 400;
-
 #[test]
 fn every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree() {
     let mut fs = new(DISK);
@@ -734,8 +733,8 @@ fn every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree() {
         fs.commit().unwrap();
     }
     // The third file, in da: contiguous, so every extent is full (EXT_MAX
-    // blocks) and the most words of extent per block of the disk's data
-    // that a file can have except for one-block extents; 3 leaves' worth.
+    // blocks): 20 words a record, the fewest words per block and the
+    // most per record, over 3 leaves.
     let fc_name = long('a', 2);
     let fc = fs.resolve(da, &cps(&fc_name)).unwrap();
     for k in 0..FULL_EXTENTS * EXT_MAX {
