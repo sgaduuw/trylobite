@@ -11,6 +11,12 @@ domain term or changes what one means updates this list.
 - **ASID**: a process's address-space number for the TLB, its slot's
   number plus 1; a slot spawned into again starts a new epoch, and each
   hart runs `fence.vm` for it once (AGENTS.md, `resume`).
+- **Birth commit, birth**: the commit an extent's first block was written
+  in (`EX_BIRTH`). A block added to the extent later keeps it, so it may
+  look older than the block, never younger; the freeing rule of the
+  snapshot work, which goes by birth, needs that. Mount refuses one
+  after the commit that wrote its leaf (`extent_ok`,
+  `lib/rust/tryfs/src/extent.rs`).
 - **Block window**: a page of a process's at `V_BLOCK + PAGE * k`, for
   k below `NWIN` (9), made with `SYS_WINDOW`; disk calls copy a block
   into or out of one. The file server keeps its block cache in its
@@ -22,6 +28,13 @@ domain term or changes what one means updates this list.
 - **Commit**: putting one call's changes on the disk, `Fs::commit`:
   seal the new nodes, flush them, write the superblock in the other
   block, flush again (`lib/rust/tryfs/src/fs.rs`). `SB_SEQ` counts them.
+- **Data sum**: the sum of a data block's 6,561 words, every one (a
+  node's skips its own `N_SUM`), kept in its extent (`EX_SUMS`), not in
+  the block. Checked once each time the block is loaded into a window
+  (`Fs::check_data`), and `E_IO` with `fsd: bad sum in block N` when it
+  fails. Mounting and `check` do not read data blocks, so do not check
+  it (`lib/rust/tryfs/src/data.rs`; the sum itself is `fs_sum` in
+  `user/fs_sum.s`).
 - **Descriptor, handle**: a descriptor is a (server, handle) pair in a
   process's record, `NDESC` (81) of them, put there only by that server
   (`SYS_GIVE`); the handle is the server's own number for what it gave
@@ -2938,8 +2951,10 @@ B-tree of every record, in Rust (docs/filesystem.md). The choices:
   every call is a transaction and a crash leaves the old or the new
   tree, never half. That replaced the old server's "gather everything,
   then change" discipline, which every new call had to get right by
-  hand. File data is still written in place, as in most Unix
-  filesystems; checksummed data and spare superblocks are later work.
+  hand. File data was still written in place, as in most Unix
+  filesystems; it is copied on write and checksummed since 2026-12-02
+  ("File data is copied on write and summed", below), and spare
+  superblocks came with the root table.
 - **No free map on the disk.** Mounting walks the tree and marks what it
   reaches. The walk reads each node once, and only nodes: data
   blocks are counted from the extents. A map that could disagree with the tree is gone, along
@@ -3900,13 +3915,13 @@ should stop writes and nothing else.
   copies of the deleting call (a probe with 2 free blocks and a
   three-level tree could not unlink its big file). Such a disk is
   rebuilt: its files are read off and put on a new disk, as for a format
-  change (nothing carries over, 2026-12-01). No commit leaves free at
-  or below the reserve in memory, but a disk made with the reserve can
-  come up there after power is lost between a delete's commit and its
-  release commit, since the mount holds what the delete freed while the
-  older superblock names it. Its first commit frees that hold (since
-  2026-12-02 its first changing call, which settles first), so any
-  call that may take the reserve (an `rm` of another file, a read whose
+  change (nothing carries over, 2026-12-01). No commit leaves free at or
+  below the reserve in memory, but a disk made with the reserve can come
+  up there after power is lost between a delete's commit and its release
+  commit, since the mount holds what the delete freed while the older
+  superblock names it. Its first commit frees that hold (since
+  2026-12-02 its first changing call, which settles first), so any call
+  that may take the reserve (an `rm` of another file, a read whose
   access time is due) recovers it; an ordinary write is refused until
   then. `a_cut_before_a_release_comes_up_at_the_reserve_and_recovers`
   (`power.rs`) cuts there for each of 40 files of a full 243-block disk:
@@ -3914,19 +3929,22 @@ should stop writes and nothing else.
   found in the final review). That holds for deletes: a cut before a
   replacing rename's release came up one block below the reserve in the
   reviewer's probe, all 40 recovered, and recovery from there is not
-  measured beyond it; a disk that does not recover is rebuilt. An old client reading `SF_BFREE` sees
-  less free space, never a wrong register.
-- **Measured, 2026-12-01 and 2026-12-02.** The file server's image, in trytes: 74,238 at the
-  branch's start (Task 0) and 77,055 at 43d861a, of 88,573 for five pages.
-  Its stack, in trytes: 8,553 and 9,096, of 9,597, which leaves 501
-  spare (it was 1,044), so the next addition to the server may meet the
-  build's stack check. The smallest disk `make` builds went from 132 to
-  137 blocks (1c3822d against 1b3e185), and to 144 on format 5 (2026-12-02,
-  143 fails; the cause of the 7 more is not bisected); two tests that
-  fill a disk close to full, `tests/test_ssh.py` and
-  `tests/test_text_tools.py`, needed
-  120 and then 128 blocks, and any like them needs the reserve in its
-  arithmetic.
+  measured beyond it; a disk that does not recover is rebuilt. An old
+  client reading `SF_BFREE` sees less free space, never a wrong
+  register.
+- **Measured, 2026-12-01 and 2026-12-02.** The file server's image, in
+  trytes: 74,238 at the branch's start (Task 0) and 77,055 at 43d861a,
+  of 88,573 for five pages. Its stack, in trytes: 8,553 and 9,096, of
+  9,597, which leaves 501 spare (it was 1,044), so the next addition to
+  the server may meet the build's stack check. The smallest disk `make`
+  builds went from 132 to 137 blocks (1c3822d against
+  1b3e185). It is 144 at 7c230dc, main before the format 5 branch, and
+  144 on format 5, so format 5 did not move it (2026-12-02, building
+  with 137 to 144: 143 fails and 144 builds at both); the 7 blocks came
+  with other changes on main, not bisected. Two tests that fill a disk
+  close to full, `tests/test_ssh.py` and `tests/test_text_tools.py`,
+  needed 120 and then 128 blocks, and any like them needs the reserve in
+  its arithmetic.
   What the guards cost a write, in fsd ticks from `ps`, measured
   2026-12-02: 1 hart, seed 1958, the clock at 2027-01-01, `cp` of a
   243-tryte file n times, per write (n = 25 less n = 5) / 20. At 243
@@ -4186,3 +4204,119 @@ server keeps in memory follows the disk, not the call.
   9,597. With this change: image 77,199 and stack 9,114, 483 spare.
   Step counts of reads are not re-measured: the commits are the same
   ones, made inside `note_read` instead of `serve`.
+
+### 2026-12-02 · File data is copied on write and summed
+
+Until format 5 a data block was written over where it lay, so a power cut
+could leave a file with a half-new block under a tree that said nothing
+had changed, and a block the disk damaged was found by nobody until a
+program printed garbage. The tree already copied nodes and summed them;
+the data now follows the same rules (docs/filesystem.md, File data).
+`FS_VERSION` 5 with no converter, `FS_PROTOCOL` still 5: a disk of format
+4 is rebuilt, its files read off and put on a new disk, as for earlier
+changes of format.
+
+- **An extent is `[start, len, birth, sum per block]`.** The sums have to
+  live where the block's other facts do, the extent, so that one tree
+  update records a block and its sum together. The birth is the
+  commit the extent's first block was written in; it is there for the
+  freeing rule of the snapshot work (PR 4, not built), which must never
+  take a block for older than it is. A block added to an extent keeps its
+  birth, so it may look older, never younger. Mount refuses a birth after
+  the commit that wrote the leaf (one predicate, `extent_ok`, for mount
+  and for the checker).
+- **At most `EXT_MAX` (12) blocks an extent.** The value is then
+  `EX_SUMS + 12` = 15 words, `tree::Item`'s size, and that lives on the
+  file server's stack, which has 372 trytes spare (9,225 of 9,597 at
+  83,745 trytes of image, measured 2026-12-02). A longer extent would
+  have needed the stack or a second kind of item. A file written from the
+  start has one extent a 12 blocks; a compile-time assert pins the
+  sizes together.
+- **A write copies a committed block, and nothing else is written over.**
+  The copy is the point: the old data stays under the old tree until the
+  commit. The old block is checked against its sum first, unless the
+  write covers the whole block, because copying bad data would give it a
+  good sum. The block is filled and summed before the tree changes, so
+  one update of the extent carries the sum (before, a second walk, a seek
+  and a put, did that). A block made fresh in the same call is written in
+  place, since nothing points to it.
+- **A read sums a block once per window load, not per call.** The window
+  remembers it checked the slot (`Store::checked`); a block already in a
+  window and good costs no lookup. A failure is `E_IO`, and the server
+  names the disk block on the console (`fsd: bad sum in block N`), reset
+  after every call so a stale one is never named later. A program load
+  sums each block of the program once a load; `spawn` checks the first
+  before it believes the header's size and magic.
+- **A loader may abandon the child it is loading.** `loadw(pid,
+  LOADW_ABANDON)`. A damaged block fails the sum but stays unchecked, so
+  each retry of a spawn whose second lot was bad made another child that
+  waited for blocks that would never come, until spawns answered
+  `E_NOMEM`; found in review, and the test
+  `test_a_damaged_long_program_leaves_no_half_loaded_child` was red
+  without the kernel call and again without the server's use of it. The
+  kernel ends it as killed, as when its loader exits, its parent hears
+  `WAIT_KILLED` (docs/kernel.md, System calls). A spawn whose damaged
+  extent follows a hole now answers `E_IO`, not `E_NOEXEC`.
+- **`fs_sum` moved to `user/fs_sum.s`, at 5 steps a word (it was 7).**
+  Summing a block is 6,561 words, so the loop is the cost of every
+  load. It has a test of its own against the crate's sum on the machine
+  (`tests/test_fs_sum.py`), including skipped words.
+- **Mount judges an extent by its head.** It used to decode every sum of
+  every extent to ask three things; `ExtentHead` reads the first words
+  only, and `extent_ok` takes it, so the rule still lives in one place.
+
+**What it costs**, measured 2026-12-02 against main (7c230dc, built in a
+separate worktree), 1 hart, seed 1958, the clock at 2027-01-01. Ticks are
+fsd's user ticks from `ps`, per command, (n = 25 less n = 5) / 20, the
+disk of 243 or 6,561 blocks, a 243-tryte file `f` of `x`s:
+
+| per command | 243, main | 243, now | 6,561, main | 6,561, now |
+|---|---|---|---|---|
+| `cp f g` onto an existing file | 422,563 | 455,156 | 448,628 | 481,221 |
+| `echo 123456789 >> g` (committed block) | 132,356 | 189,294 | 132,356 | 215,359 |
+| `echo 123456789` (no file; the load alone) | 31,026 | 42,424 | 31,026 | 42,424 |
+| `cat f`, later reads (n = 25 less 5) | 25,708 | 25,637 | | |
+| `cat` of an empty file, the same | 19,042 | 18,863 | | |
+
+The first `cat f` after boot less the first `cat` of an empty file (two
+runs): 87,759 on main, 115,490 now. Each command includes its program's
+spawn, which is why the `echo` row is there: it is the cost of loading
+`echo` (the load sums its blocks), and what is left of the append
+without it is 101,330 on main and 146,870 and 172,935 now. That the
+append on main did not depend on the disk's size and now does is
+not explained. The "mostly the block's sum" of the first read is an
+inference, not a measurement of the sum alone. Steps by `detrytus
+--stats`, 1 hart, of each test's run with its step limit lifted by a
+scratch pytest plugin (not in the repository): cp 24,025,103 on main, 28,017,092 now (budget
+25M, raised to 31M with its measurement in the test); redirected files
+18,049,340 and 19,652,201 (20M, which leaves 1.7%); daemons 8,602,347 and
+9,526,607 (10M); two writers 10,515,129 and 16,569,465 (20M). `make
+benchmark`: 589,287,301 steps on main, 585,713,925 now, the sorting
+pipeline's count; its commits, read as the superblock's `SB_SEQ` before
+and after the run on a copy of the disk, 1,002 on main and 763 now (why
+fewer is not investigated). The server's image: 77,199 trytes on main,
+83,745 now, of 88,573; its stack 9,114 and 9,225 of 9,597. The reserve's
+worst call stays 9 blocks of 27 (`reserve_tests`, with 400 full extents
+now over three leaves; rerun 2026-12-02, at most 9). The smallest disk `make` builds is 144 blocks on
+main and 144 now: format 5 did not move it (the 137 of the full-disk
+entry above became 144 on main before this branch; the cause of that is
+not bisected).
+
+An investigation of the write path found a write call at about 23.6k
+steps on main and about 98k with sums and copies, before the speed-ups
+(cp's tree, 1 hart; its harness is not in the repository, and the
+per-call figure was not remeasured after the speed-ups). `cp` writes 256-tryte chunks (`trystd` `io::CHUNK`), so a
+block of 19,683 trytes takes about 77 write calls, each copying and
+summing the block. Raising `CHUNK` would cut this for every writer and is a
+follow-up outside this change.
+
+- **Accepted limits.**
+  - A write that copies a block pays the copy and the sum on every call,
+    not once per block; large writes help by writing whole blocks, which
+    skip the check and the read.
+  - Mounting and `check` do not verify data blocks, so a damaged one is
+    found at its first read, not at mount.
+  - The birth is the commit of an extent's first block, so after growth
+    it overstates the age of its later blocks.
+  - Three tests sit close to their budgets: redirected files at 98%,
+    daemons at 95% and cp at 90% of theirs, measured above.

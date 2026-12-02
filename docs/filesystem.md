@@ -181,8 +181,13 @@ last grows the extent when the next disk block is free, so a file
 written from the start has one extent per `EXT_MAX` blocks. The most
 is 12 because `EX_SUMS + EXT_MAX` is the 15 words of the longest value,
 which the file server holds on its stack. A block added to an extent
-keeps the extent's birth, which never moves later; mounting refuses an
-extent born after the commit that wrote its leaf, or before commit 1.
+keeps the extent's birth, which never moves later, so the birth may be
+older than the block it sits beside, never younger: the rule for freeing
+blocks that goes by birth (not built yet, with snapshots under Later)
+must never take a block for older than it is. A write into the middle
+of an extent splits it, and each piece keeps the birth and the sums of
+its blocks; mounting refuses an extent born after the commit that wrote
+its leaf, or before commit 1.
 
 ## Inodes
 
@@ -243,7 +248,8 @@ Every call that changes the filesystem is one transaction:
 1. A node about to change is first copied to a free block, and its
    parent to point to the copy, and so up to the root; a node this call
    has already copied changes in place. Blocks the call allocates are
-   *fresh*: nothing on the disk points to them.
+   *fresh*: nothing on the disk points to them. A data block follows
+   the same rule (File data, below).
 2. Blocks the call stops using (old nodes, a removed file's data) are
    *freed*, but stay in use until the commit, since the tree on the
    disk still points to them, and held one commit longer (below).
@@ -298,9 +304,12 @@ refused at the reserve like any write. The host tool keeps the same rule.
 
 What the reserve keeps costs disk. The smallest disk `make` builds grew
 from 132 to 137 blocks (measured at 1b3e185 against 1c3822d, the commit
-before the reserve), and to 144 on format 5 (measured 2026-12-02: 143
-fails, 144 builds; the cause of the 7 more is not bisected). A test that
-fills a disk close to full has the reserve in its arithmetic: the two that did (`tests/test_ssh.py`,
+before the reserve). It is 144 at main's 7c230dc and 144 at format 5
+(measured 2026-12-02 by building with each of 137 to 144: 143 fails and
+144 builds at both), so copy-on-write data and sums did not move it; the
+7 blocks between 1c3822d and 7c230dc came with other changes on main
+(not bisected). A test that fills a disk close to full has the
+reserve in its arithmetic: the two that did (`tests/test_ssh.py`,
 `tests/test_text_tools.py`) went from 120 to 128 blocks, each saying in
 its docstring what it needs.
 
@@ -346,9 +355,9 @@ disk that does not recover is rebuilt as above.
 
 So the machine may power off at any time and the disk holds a whole
 filesystem: the old one until the superblock is written, the new one
-after. The one exception is file data, which a write puts in the file's
-block in place, as most Unix filesystems do; a new block is fresh like
-any other. A new data block goes after the one before it in the file
+after. File data is no exception (File data, below): a committed data
+block is never written over, and a new block is fresh like any other.
+A new data block goes after the one before it in the file
 if that is free, else the first free one from there on, else the first
 from where the last search stopped (wrapping round), so files tend to
 lie in runs. A node goes in the last free block instead: nodes gather
@@ -356,6 +365,65 @@ at the end of the disk and data at the start, so copying nodes at every
 change does not leave free blocks scattered among a file's, and the free
 space between stays in one run, where `tools/fs.py boot` can put a
 kernel.
+
+## File data
+
+A write never writes over a committed data block. It copies the block
+to a fresh one, writes the new trytes into the copy, takes the copy's
+sum and records it, with the rest of the extent's change, in one update
+of the extent, so a power cut leaves the old data under the old tree.
+The old block is freed at the commit, like an old node. The old block is
+read first, and its sum checked, unless the write covers the whole block
+(then nothing of the old data is kept, and the copy starts from zeros).
+A block this call already made is fresh, and a second write to it in
+the same call goes in place. A write call changes at most one block,
+since it stops at the end of the block the position is in, so each call
+is one such copy.
+
+A block's sum is a node's (`s = 2s + w`, above) over every one of its
+6,561 words; it is kept in its extent (`EX_SUMS`), not in the block.
+The file server checks it when it reads a block into a window, once for
+each time the window is loaded, not for every `read` call: a block
+already in a window and found good is not summed again. A block that
+fails answers `E_IO`, and the server writes `fsd: bad sum in block N`
+to the console, N being the disk block, so a damaged data block is
+named as a damaged node is. A program load checks every block it hands
+the kernel, and `spawn` checks the first before it believes the header;
+a lot that fails abandons the child (Program files). The host tool's
+`get` checks too. Mounting and `check` do not read data blocks, so a
+data block that is wrong is found when it is read, not at mount. A
+hole has no block and no sum.
+
+These checks are not free. Measured on 2026-12-02 against main (7c230dc)
+with one hart, in fsd ticks from `ps`, over 20 commands (25 less 5),
+a write that copies costs more than one in place did:
+
+| Per command | 243 blocks, main | 243 blocks, now | 6,561 blocks, main | 6,561 blocks, now |
+|---|---|---|---|---|
+| `cp` of a 243-tryte file onto a file | 422,563 | 455,156 | 448,628 | 481,221 |
+| `echo` of 10 trytes appended to a committed block | 132,356 | 189,294 | 132,356 | 215,359 |
+| `echo` with no file (a program load alone) | 31,026 | 42,424 | 31,026 | 42,424 |
+
+The last row is what loading `echo` costs the server: it sums the
+program's blocks, once for each load. Taking it off the append leaves
+the data write: 101,330 on main and 146,870 now at 243 blocks, 172,935
+at 6,561 (on main it did not depend on the disk's size, and now it does; why is
+not isolated). The
+first read of a 243-tryte file after boot costs 27,731 ticks more than
+it did (115,490 against 87,759, less a program that reads an empty file
+in the same run), mostly the block's sum (not isolated), and a later read, once its
+window is loaded, 108 more (6,774 against 6,666, the same way). Write
+calls of `cp` are the size of the chunk it writes, 256 trytes, so a
+block of 19,683 trytes takes about 77 of them, each copying and summing
+the block; a larger chunk would cut that cost, and is
+not part of this change.
+
+The step budgets of tests that write much had to follow. Counted by
+`detrytus --stats` with one hart on 2026-12-02: `cp`'s test took
+24,025,103 steps on main and 28,017,092 now (its budget 25M, now 31M),
+the redirected-files test 18,049,340 and 19,652,201 (20M), the daemons
+test 8,602,347 and 9,526,607 (10M) and the two-writers test 10,515,129
+and 16,569,465 (20M).
 
 ## Paths
 
@@ -573,11 +641,11 @@ The server (`user/rust/fsd`, with its system-call stubs and start in
 `user/fsd-rust.s`, which `user/fsd.s` includes; `make kernel` builds it
 with the kernel's Rust. Its image takes `FS_PAGES` (5) pages, the only
 built-in program of more than one (its `IMAGE_PAGES` word, kernel.md,
-Memory): 73,344 trytes measured on 2026-12-01, of 88,573 that five
-pages hold, `user/fsd.s` working the count out from the image's end.
-`tools/server.py` also checks that its deepest chain of
-calls fits its stack, about 9,800 trytes below `V_USER`, and fails the
-build if it does not. Its state, 65,784 trytes measured on 2026-12-01,
+Memory): 83,745 trytes measured on 2026-12-02 (77,199 at main's
+7c230dc), of 88,573 that five pages hold, `user/fsd.s` working the count
+out from the image's end. `tools/server.py` also checks that its deepest
+chain of calls fits its stack, which it measured at 9,225 trytes (9,114
+at 7c230dc) of the 9,597 it allows, and fails the build if it does not. Its state, 65,784 trytes measured on 2026-12-01,
 most of it the records of its `NFILE` open files, then four sets of
 blocks (in use, fresh, freed and held) and each process's current
 directory and umask, is in its heap (`brk`), not its image, where those
@@ -655,31 +723,34 @@ Services) and `fsck`, `ifconfig` and `ntpctl` (docs/kernel.md, Files).
 
 ## Program files
 
-Every process runs from `V_USER`, so a program is assembled to run
-there and needs no relocating: its image is what it holds from
-`V_USER − 1` (the low tryte of its first word, at `V_USER`) upward.
-`spawnw`, given the file's first blocks in consecutive block windows,
-checks the magic word, makes the process with every page its image
-takes (its own at `V_USER` and as many above it as it needs, zeroed),
-and copies in what the windows hold. A file longer than the windows
-leaves the process waiting (`ST_LOADING`, `loading` in `ps`): the
-file server reads the next blocks into the same windows and hands them
-over with `loadw`, as many rounds as the file takes, and the process
-starts at `V_USER`, once the last is in, with `gp` at `USER_GP`, as
-`spawn` starts a built-in program. If the loader ends first, the
-waiting process is ended too, as killed, and so it is when the loader
-gives it up (`loadw` with `LOADW_ABANDON`), as the file server does
-when a later block cannot be read or fails its sum. Its stack's top is `USER_SP`,
-`V_USER`, just below the image: its environment and arguments go
-there (Program arguments), and `sp` starts below them, from where the
-stack grows down through the lower half of the page and on into pages
-the kernel maps as it reaches them (docs/kernel.md). The program's heap
-starts at the page after its image's last (`brk(BRK_QUERY)` says
-where). `spawnas` loads a program the same way; it differs from
-`spawnw` only in the ids the child runs as, which it reads from a
-record of four in the caller's memory, effective and saved user and
-group, then real user and group (docs/kernel.md, System calls), where
-`spawnw` takes one user id in a register.
+Every process runs from `V_USER`, so a program is assembled to run there
+and needs no relocating: its image is what it holds from `V_USER − 1`
+(the low tryte of its first word, at `V_USER`) upward. `spawnw`, given
+the file's first blocks in consecutive block windows, checks the magic
+word, makes the process with every page its image takes (its own at
+`V_USER` and as many above it as it needs, zeroed), and copies in what
+the windows hold. A file longer than the windows leaves the process
+waiting (`ST_LOADING`, `loading` in `ps`): the file server reads the
+next blocks into the same windows and hands them over with `loadw`, as
+many rounds as the file takes, and the process starts at `V_USER`, once
+the last is in, with `gp` at `USER_GP`, as `spawn` starts a built-in
+program. If the loader ends first, the waiting process is ended too, as
+killed, and so it is when the loader gives it up (`loadw` with
+`LOADW_ABANDON`), as the file server does when a later block cannot be
+read or fails its sum, so a damaged program no longer leaves a child
+waiting for blocks that never come. A spawn whose first block fails its
+sum answers `E_IO`, as one whose damaged extent follows a hole now does
+(that one answered `E_NOEXEC`). Its stack's top is `USER_SP`, `V_USER`,
+just below the image: its environment and arguments go there (Program
+arguments), and `sp` starts below them, from where the stack grows down
+through the lower half of the page and on into pages the kernel maps as
+it reaches them (docs/kernel.md). The program's heap starts at the page
+after its image's last (`brk(BRK_QUERY)` says where). `spawnas` loads a
+program the same way; it differs from `spawnw` only in the ids the child
+runs as, which it reads from a record of four in the caller's memory,
+effective and saved user and group, then real user and group
+(docs/kernel.md, System calls), where `spawnw` takes one user id in a
+register.
 
 A program for the disk is a file of its own, assembled where it loads
 and runs:
@@ -807,8 +878,6 @@ directory with anything in it.
   superblock's counts, entries naming nothing, and unreachable inodes
   into a `lost+found`. It has to go through the file server, which
   keeps the disk and its own idea of what is on it.
-- Checksums on file data, as bcachefs keeps, so that a damaged data
-  block is found as the tree's nodes are.
 - Snapshots: since nothing reachable from a superblock is written
   over, keeping an old root is most of one, and the root table has
   room for its entry.
