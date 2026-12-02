@@ -734,8 +734,11 @@ def run(
     )
     if ram_pages is None:
         # RAM_PAGES, and the pages the file server's image takes past one,
-        # each twice: in the image and in its process.
+        # each twice: in the image and in its process; and the stack
+        # pages it maps at boot.
         ram_pages = RAM_PAGES + 2 * (image.symbols.get("FS_PAGES", 1) - 1)
+        if files:
+            ram_pages += image.symbols["FS_STACK_PAGES"]
     return run_image(
         image, ram_pages, max_steps, harts, plug, unplug, input, disk, link, clock
     )

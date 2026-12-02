@@ -29,8 +29,9 @@ def run(*args, **options):
 def fs_more_pages() -> int:
     """The RAM pages the file server takes more than a server of one
     page: each page of its image past the first is in the image and in
-    its process."""
-    return 2 * (kernel.build(kernel.DONE, files=True).symbols["FS_PAGES"] - 1)
+    its process, and it maps FS_STACK_PAGES of stack at boot."""
+    k = kernel.build(kernel.DONE, files=True).symbols
+    return 2 * (k["FS_PAGES"] - 1) + k["FS_STACK_PAGES"]
 
 
 # putn: print a0 in decimal and a space, in one puts, so that a child's
@@ -473,7 +474,8 @@ def test_a_server_without_pages_for_its_windows_says_so():
     # superblocks the mount reads, and the tree's root (a window is made
     # for each block until there are NWIN, win.rs). Each page the file
     # server's image takes past one costs two
-    # more: one in the image, one in its process; and its state takes
+    # more: one in the image, one in its process; it maps its stack
+    # pages at boot (fs_more_pages has both); and its state takes
     # four pages of heap (with a record for each of NFILE files and a
     # directory for each of NPROC processes). The process table's pages
     # come before them all.

@@ -1272,6 +1272,13 @@
                                           # stack may grow to: all above the device
                                           # pages but one, left unmapped as a guard
         .equ  V_STACK_LOW, V_USER + PAGE * STACK_LEAF - 9841   # its first tryte
+        .equ  FS_STACK_PAGES, 1           # the stack pages below its own the file
+                                          # server maps at boot (user/fsd.s,
+                                          # fs_main), and tools/server.py fits its
+                                          # deepest chain of calls in: a page taken
+                                          # while it serves could be one the kernel
+                                          # has not got, which ends it with the call
+                                          # half done
         .equ  PCB_HEAP,   132             # pages of heap it has (brk), from leaf
                                           # entry PCB_IMAGE on: those entries say
                                           # which
