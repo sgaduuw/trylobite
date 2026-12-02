@@ -4,7 +4,7 @@
 
 use std::vec::Vec;
 
-use crate::data_tests::extents;
+use crate::data_tests::{extents, Loads};
 use crate::fs::Fs;
 use crate::inline::Span;
 use crate::key::Key;
@@ -370,6 +370,8 @@ fn a_position_past_the_largest_file_is_e_fbig() {
     // Not wrapped into a small one: 2^32 + 5 as a u32 is 5.
     let mut fs = new(40);
     let f = file(&mut fs, "f");
+    // Committed, so that the abort below leaves the file there to read.
+    fs.commit().unwrap();
     for pos in [FS_MAX_BLOCKS * PAGE, (1 << 32) + 5, -1] {
         assert!(matches!(fs.read_at(f, pos), Err(E_FBIG)), "read at {pos}");
         assert_eq!(fs.write_at(f, pos, 1, |_, _, _| Ok(())), Err(E_FBIG), "write at {pos}");
@@ -400,4 +402,65 @@ fn a_small_write_to_a_file_in_blocks_stays_in_blocks() {
     let mut want = std::vec![1; 30];
     want[10..15].fill(2);
     assert_eq!(read(&mut remount(&fs), f).unwrap(), want);
+}
+
+/// `image` mounted on a store that counts loads, with file `ino`'s inode
+/// cached, as the file server has it when it reads or writes.
+fn counted(image: &[u8], ino: i64) -> Fs<Loads> {
+    let mut fs = Fs::new(Loads { disk: MemStore::from_image(image), n: 0 });
+    fs.mount().unwrap();
+    fs.iget(ino).unwrap();
+    fs
+}
+
+/// The loads `call` makes.
+fn loads(fs: &mut Fs<Loads>, call: impl FnOnce(&mut Fs<Loads>)) -> usize {
+    let before = fs.store.n;
+    call(fs);
+    fs.store.n - before
+}
+
+#[test]
+fn a_write_to_a_file_past_inline_max_asks_the_tree_nothing_more() {
+    // A file in blocks, past INLINE_MAX, cannot be inline, so write_at
+    // costs what write_block does: no lookup to learn whether it is.
+    let mut fs = new(40);
+    let a = file(&mut fs, "a");
+    write(&mut fs, a, 0, &pattern(3000)).unwrap();
+    fs.commit().unwrap();
+    let image = fs.store.image();
+    let fill = |st: &mut Loads, s: Slot, i: usize| {
+        st.disk.set_trytes_at(s, i, &[1, 2, 3]);
+        Ok(())
+    };
+    let mut twin = counted(&image, a);
+    assert!(twin.read_block(a, 0).unwrap().is_some(), "precondition: in a block");
+    let by_block = loads(&mut twin, |fs| {
+        fs.write_block(a, 0, false, |st, s| fill(st, s, 2990)).unwrap();
+    });
+    let mut fs = counted(&image, a);
+    assert!(fs.read_block(a, 0).unwrap().is_some());
+    let by_at = loads(&mut fs, |fs| fs.write_at(a, 2990, 3, fill).unwrap());
+    assert_eq!(by_at, by_block, "write_at looked in the tree for an inline value");
+}
+
+#[test]
+fn a_later_read_of_an_inline_file_takes_one_lookup() {
+    // An inline file's read asks for its value and nothing else: no
+    // search for an extent first, which no cache could answer.
+    let mut fs = new(40);
+    let a = file(&mut fs, "a");
+    write(&mut fs, a, 0, &pattern(243)).unwrap();
+    fs.commit().unwrap();
+    let image = fs.store.image();
+    let mut twin = counted(&image, a);
+    let value = loads(&mut twin, |fs| {
+        let (b, _, n) = fs.find_value(&Key::inline(a)).unwrap().unwrap();
+        assert_eq!(n, 81, "precondition: inline, 243 trytes");
+        fs.node(b).unwrap();
+    });
+    let mut fs = counted(&image, a);
+    assert!(matches!(fs.read_at(a, 0).unwrap(), Span::At(..)));
+    let later = loads(&mut fs, |fs| assert!(matches!(fs.read_at(a, 0).unwrap(), Span::At(..))));
+    assert_eq!(later, value, "read_at did more than find the value");
 }

@@ -66,22 +66,26 @@ impl<S: Store> Fs<S> {
     /// `bad_block` naming it; E_FBIG past the largest file.
     pub fn read_at(&mut self, ino: i64, pos: i64) -> Result<Span> {
         let (fb, off) = in_block(pos)?;
-        // The blocks first: read_block costs no tree lookup for a block
-        // whose extent is cached, and a file with a block has no inline
-        // value. Only a file with no block at pos in its first INLINE_MAX
-        // trytes takes the second lookup.
-        if let Some(s) = self.read_block(ino, fb)? {
-            return Ok(Span::At(s, off));
-        }
-        if pos < INLINE_MAX {
+        // The inode's size tells which lookup to make, at no cost: the
+        // caller has just read the inode, so it is cached. A file past
+        // INLINE_MAX cannot be inline, and read_block costs no lookup for
+        // a block whose extent is cached. A file within it is nearly
+        // always inline, so its value is asked for first; an inline file
+        // has no blocks, so finding the value settles it, and only a small
+        // file in blocks takes a second lookup.
+        if self.iget(ino)?.size <= INLINE_MAX {
             if let Some((b, at, n)) = self.find_value(&Key::inline(ino))? {
-                if pos < 3 * n as i64 {
-                    let s = self.node(b)?;
-                    return Ok(Span::At(s, 3 * at + pos as usize));
+                if pos >= 3 * n as i64 {
+                    return Ok(Span::Zeros);
                 }
+                let s = self.node(b)?;
+                return Ok(Span::At(s, 3 * at + pos as usize));
             }
         }
-        Ok(Span::Zeros)
+        match self.read_block(ino, fb)? {
+            Some(s) => Ok(Span::At(s, off)),
+            None => Ok(Span::Zeros),
+        }
     }
 
     /// Write `count` trytes of file `ino` at `pos` through `fill`, which
@@ -114,15 +118,22 @@ impl<S: Store> Fs<S> {
         Ok(())
     }
 
-    /// Where a write to file `ino` ending at `end` puts its trytes. One
-    /// lookup tells both whether it has extents and whether it is inline:
-    /// K_INLINE sorts after K_EXTENT, so the first item from its first
-    /// extent's key on is an extent, its inline value, or neither. Not
-    /// inlined, so that its Item and inode are in no caller's frame on the
-    /// file server's stack while write_block runs.
+    /// Where a write to file `ino` ending at `end` puts its trytes. A
+    /// file whose size is past INLINE_MAX cannot be inline (a size only
+    /// lags its data during a call, never leads it), so it goes to its
+    /// blocks with no lookup, as every write to a large file does. For
+    /// any other, one lookup tells both whether it has extents and
+    /// whether it is inline: K_INLINE sorts after K_EXTENT, so the first
+    /// item from its first extent's key on is an extent, its inline
+    /// value, or neither. Not inlined, so that its Item and inode are in
+    /// no caller's frame on the file server's stack while write_block
+    /// runs.
     #[inline(never)]
     fn goes(&mut self, ino: i64, end: i64) -> Result<Goes> {
         let node = self.iget(ino)?;
+        if node.size > INLINE_MAX {
+            return Ok(Goes::Blocks);
+        }
         let mut it = Item::new();
         let kind = if self.seek(&Key::extent(ino, 0), false, &mut it)? && it.key.ino() == ino {
             it.key.kind()

@@ -508,9 +508,9 @@ fn a_node_that_fails_its_sum_names_its_block() {
 }
 
 /// A store that counts loads, node or data, to see what a read costs.
-struct Loads {
-    disk: MemStore,
-    n: usize,
+pub(crate) struct Loads {
+    pub(crate) disk: MemStore,
+    pub(crate) n: usize,
 }
 
 impl Store for Loads {
