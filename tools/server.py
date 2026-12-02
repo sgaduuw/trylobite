@@ -129,7 +129,9 @@ def functions(text: str) -> tuple[dict[str, int], dict[str, set[str]]]:
             pointers.add(current)
     # A call through a pointer may reach any function whose address the
     # translation writes as data (a dyn's vtable, every entry of a line):
-    # count each as its callee.
+    # count each as its callee. Not seen: a function's address taken with
+    # `la`, or a tail call through a register (`jalr zero, 0(reg)`); the
+    # translation has neither today (checked 2026-12-03).
     taken = {
         name
         for line in re.findall(r"^\s*\.tryte\b.*$", text, re.M)
@@ -176,7 +178,8 @@ def stack_depth(text: str, entry: str = ENTRY) -> tuple[int, list[str]]:
 # The stack runs down from V_USER, where fs_main points sp, through the
 # lower half of the image's first page and the FS_STACK_PAGES pages below
 # it, which fs_main maps at boot: 9,840 trytes of whole words in the
-# half (a word at sp covers sp to sp + 2, so the lowest is at
+# half (a word is centred: the one at sp covers sp - 1 to sp + 1, so
+# the lowest is at
 # V_USER - 9840, where fs_main's store goes for page 0) and PAGE for
 # each page. The deepest chain of calls must fit in those, so that no
 # page is taken while the server serves a call: past them the stack
