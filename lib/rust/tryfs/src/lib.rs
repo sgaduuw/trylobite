@@ -36,6 +36,7 @@ pub mod layout {
 }
 
 pub mod bits;
+pub mod data;
 pub mod extent;
 pub mod fs;
 pub mod key;
