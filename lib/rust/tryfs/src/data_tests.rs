@@ -380,6 +380,40 @@ fn a_hole_reads_as_zeros_and_has_no_sum() {
     assert_eq!(fs.bad_block, NO_BLOCK);
 }
 
+#[test]
+fn bmap_sums_answers_a_run_of_blocks_across_extents_and_holes() {
+    // Extents [0, 1), [1, 2) and [2, 4) side by side (a rewrite of block 1
+    // splits the first file's one), holes at 4 and 5, then [6, 7) and a
+    // hole past the end: every way a run can start, end and cross.
+    let mut fs = new(60);
+    let f = file(&mut fs, "f", 4);
+    fs.commit().unwrap();
+    put(&mut fs, f, 1, &[7; PAGE as usize]).unwrap();
+    put(&mut fs, f, 6, &[8; PAGE as usize]).unwrap();
+    let mut node = fs.iget(f).unwrap();
+    node.size = 7 * PAGE;
+    fs.iput(&node).unwrap();
+    fs.commit().unwrap();
+    let all = extents(&mut fs, f);
+    let firsts: Vec<i64> = all.iter().map(|(first, _)| *first).collect();
+    assert_eq!(firsts, [0, 1, 2, 6], "precondition: the extents the test is about");
+    // What each block should be, from the extents as the tree has them.
+    let want = |fb: i64| {
+        all.iter()
+            .find(|(first, e)| *first <= fb && fb < first + e.len)
+            .map_or((NO_BLOCK, 0), |(first, e)| (e.start + fb - first, e.sums[(fb - first) as usize]))
+    };
+    for (fb, n) in [(0, 9), (1, 3), (3, 4), (4, 2), (5, 2), (7, 3), (2, 1)] {
+        let mut blocks = std::vec![-77; n];
+        let mut sums = std::vec![-77; n];
+        fs.bmap_sums(f, fb, &mut blocks, &mut sums).unwrap();
+        let got: Vec<(i64, i64)> = blocks.into_iter().zip(sums).collect();
+        let expected: Vec<(i64, i64)> = (fb..fb + n as i64).map(want).collect();
+        assert_eq!(got, expected, "{n} blocks from {fb}");
+    }
+    ok(&mut fs);
+}
+
 /// A store that counts the sums of whole data blocks, the way
 /// data_sum asks for them: skipping no word.
 struct Counting {

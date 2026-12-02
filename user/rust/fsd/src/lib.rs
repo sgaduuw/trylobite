@@ -835,20 +835,18 @@ impl Server {
     /// Read the `n` blocks of program file `ino` from file block `fb` into
     /// windows 0 to n - 1, each checked against its sum before the kernel
     /// takes it, so that a damaged program never runs. Every block and
-    /// sum is looked up first: the lookups may use any window.
+    /// sum is looked up first, an extent a lookup: the lookups may use
+    /// any window.
     #[inline(never)]
     fn lot(&mut self, ino: i64, fb: i64, n: i64) -> Result<()> {
+        let n = n as usize;
         let mut blocks = [NO_BLOCK; NWIN as usize];
         let mut sums = [0; NWIN as usize];
-        for k in 0..n {
-            let (b, sum) = self.fs.bmap_sum(ino, fb + k)?;
-            if b == NO_BLOCK {
-                return Err(E_NOEXEC); // a hole: not one the tools make
-            }
-            blocks[k as usize] = b;
-            sums[k as usize] = sum;
+        self.fs.bmap_sums(ino, fb, &mut blocks[..n], &mut sums[..n])?;
+        if blocks[..n].contains(&NO_BLOCK) {
+            return Err(E_NOEXEC); // a hole: not one the tools make
         }
-        for k in 0..n as usize {
+        for k in 0..n {
             self.fs.store.read_into(blocks[k], k)?;
             self.fs.check_data(k, blocks[k], sums[k])?;
         }

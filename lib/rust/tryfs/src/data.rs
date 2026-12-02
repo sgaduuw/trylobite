@@ -42,28 +42,53 @@ impl<S: Store> Fs<S> {
     }
 
     /// The disk block holding file block `fb` of inode `ino` and the sum
-    /// its extent records for it, or (NO_BLOCK, 0) for a hole. Not
-    /// inlined, so that its Item and extent are not in the frame of
-    /// bmap's callers, on the file server's stack.
-    #[inline(never)]
+    /// its extent records for it, or (NO_BLOCK, 0) for a hole.
     pub fn bmap_sum(&mut self, ino: i64, fb: i64) -> Result<(i64, i64)> {
+        let (mut b, mut sum) = ([NO_BLOCK], [0]);
+        self.bmap_sums(ino, fb, &mut b, &mut sum)?;
+        Ok((b[0], sum[0]))
+    }
+
+    /// The disk blocks holding file blocks `fb` on of inode `ino`, as many
+    /// as `blocks` has room for (and `sums`, which must be as long), and
+    /// the sum each one's extent records: NO_BLOCK and 0 for a hole. One
+    /// tree lookup an extent, not a block, for a program load, which wants
+    /// a window's worth at once. Not inlined, so that its Item and extent
+    /// are not in the frame of its callers, on the file server's stack.
+    #[inline(never)]
+    pub fn bmap_sums(&mut self, ino: i64, fb: i64, blocks: &mut [i64], sums: &mut [i64]) -> Result<()> {
         let mut it = Item::new();
-        if !self.seek(&Key::extent(ino, fb), true, &mut it)? {
-            return Ok((NO_BLOCK, 0));
+        let mut k = 0;
+        while k < blocks.len() {
+            let at = fb + k as i64;
+            let left = (blocks.len() - k) as i64;
+            // Holes from at: up to the next extent, or all that are left
+            // when there is none.
+            let mut run = left;
+            if self.seek(&Key::extent(ino, at), true, &mut it)? && it.key.ino() == ino && it.key.kind() == K_EXTENT {
+                let end = it.key.w[2];
+                let e = Extent::from_value(it.value()).ok_or(E_IO)?;
+                let first = e.first(end);
+                if first <= at {
+                    self.cache_extent((ino, first, e.len, e.start));
+                    // at < end, which seek found it by: from block at -
+                    // first of it to its end, or as many as are left.
+                    let n = (end - at).min(left) as usize;
+                    let i = (at - first) as usize;
+                    for j in 0..n {
+                        blocks[k + j] = e.start + (i + j) as i64;
+                        sums[k + j] = e.sums[i + j];
+                    }
+                    k += n;
+                    continue;
+                }
+                run = (first - at).min(left);
+            }
+            blocks[k..k + run as usize].fill(NO_BLOCK);
+            sums[k..k + run as usize].fill(0);
+            k += run as usize;
         }
-        let k = it.key;
-        if k.ino() != ino || k.kind() != K_EXTENT {
-            return Ok((NO_BLOCK, 0));
-        }
-        let end = k.w[2];
-        let e = Extent::from_value(it.value()).ok_or(E_IO)?;
-        let first = e.first(end);
-        if fb < first {
-            return Ok((NO_BLOCK, 0));
-        }
-        self.cache_extent((ino, first, e.len, e.start));
-        // fb < end, which seek found it by, so the index is below len.
-        Ok((e.start + fb - first, e.sums[(fb - first) as usize]))
+        Ok(())
     }
 
     /// The sum of the data block in slot `s`: FS_SUM over every one of its
