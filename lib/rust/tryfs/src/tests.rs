@@ -905,3 +905,85 @@ fn a_version_5_disk_does_not_mount() {
     assert_eq!(old.mount(), Err(E_NOFS));
     assert!(old.supers.iter().all(|s| matches!(s, crate::Super::Missing)), "another version, not damage");
 }
+
+/// Fill a leaf around file f, `before` files ahead of it, until it has
+/// less room than f's inline value needs (grown from 10 words, or new),
+/// then size it to INLINE_MAX's words: whether the leaf split with the
+/// value first in the right half, and whether last in the left. None if
+/// the fill itself split the leaf.
+fn split_around(before: usize, grow: bool) -> Option<(bool, bool)> {
+    use crate::node;
+    let words = ((INLINE_MAX + 2) / 3) as usize;
+    let ten: Vec<i64> = (1..=10).collect();
+    let mut fs = new(40);
+    let room = |fs: &mut Fs<MemStore>| {
+        let s = fs.node(fs.root).unwrap();
+        (node::level(&fs.store, s) == 0).then(|| node::ROOM - node::used(&fs.store, s))
+    };
+    for n in 0..before {
+        fs.create(ROOT_INO, &cps(&std::format!("a-{n:04}")), T_FILE, MODE_FILE).unwrap();
+    }
+    let f = fs.create(ROOT_INO, &cps("inline"), T_FILE, MODE_FILE).unwrap().ino;
+    let need = if grow {
+        set_inline(&mut fs, f, &ten);
+        set_size(&mut fs, f, 30);
+        words - ten.len()
+    } else {
+        IT_KEY as usize + 2 + words
+    };
+    let mut n = 0;
+    while room(&mut fs)? >= need {
+        fs.create(ROOT_INO, &cps(&std::format!("z-{n:04}")), T_FILE, MODE_FILE).unwrap();
+        n += 1;
+    }
+    room(&mut fs)?;
+    let k = crate::Key::inline(f);
+    let (b, at) = fs.size_value(&k, words).unwrap();
+    let s = fs.node(fs.root).unwrap();
+    assert_eq!((node::level(&fs.store, s), node::count(&fs.store, s)), (1, 2), "before={before}: the leaf split");
+    let second = node::ITEMS + node::size(&fs.store, s, node::ITEMS);
+    let lb = node::value(&fs.store, s, node::ITEMS, CH_BLOCK as usize);
+    let rb = node::value(&fs.store, s, second, CH_BLOCK as usize);
+    let r = fs.node(rb).unwrap();
+    let first_right = node::key(&fs.store, r, node::ITEMS) == k;
+    let l = fs.node(lb).unwrap();
+    let (mut p, mut last) = (node::ITEMS, node::ITEMS);
+    while p < node::end(&fs.store, l) {
+        last = p;
+        p += node::size(&fs.store, l, p);
+    }
+    let last_left = node::key(&fs.store, l, last) == k;
+    // The caller's write through the words named, at the value's end.
+    let s = fs.node(b).unwrap();
+    fs.store.set_word(s, at + words - 1, 7);
+    set_size(&mut fs, f, INLINE_MAX);
+    fs.commit().unwrap();
+    let mut want = std::vec![0; words];
+    if grow {
+        want[..10].copy_from_slice(&ten);
+    }
+    want[words - 1] = 7;
+    assert_eq!(inline_of(&mut fs, f).unwrap(), want, "before={before}");
+    ok(&mut fs);
+    let mut again = remount(&fs);
+    ok(&mut again);
+    assert_eq!(inline_of(&mut again, f).unwrap(), want, "before={before}");
+    Some((first_right, last_left))
+}
+
+#[test]
+fn size_value_at_the_cut_puts_a_growing_item_right_and_a_new_one_left() {
+    // A growing item at the cut is the right half's first; a new one
+    // there goes at the left half's end, before the right half's first
+    // key. Sweep f's place until each case comes up.
+    for grow in [true, false] {
+        let (mut runs, mut at_cut) = (0, 0);
+        for before in 0..330 {
+            let Some((first_right, last_left)) = split_around(before, grow) else { continue };
+            runs += 1;
+            at_cut += usize::from(if grow { first_right } else { last_left });
+        }
+        assert!(runs > 100, "grow={grow}: precondition, {runs} splits");
+        assert!(at_cut > 0, "grow={grow}: precondition, the item at the cut");
+    }
+}
