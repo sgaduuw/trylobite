@@ -1449,7 +1449,8 @@
         # sparse inner nodes and reach four levels on few live blocks. At
         # four levels the worst call takes 8 x 3 + the shared root = 25
         # blocks, rounded up to 3^3 = 27; five levels need far more churn
-        # than a disk's life gives. Measured 2026-12-02 on format 5 (the
+        # than a disk's life gives. Measured 2026-12-02 on format 5 and
+        # again on format 6, with the same figures for the same calls (the
         # format 4 figures of the same day were within one block of these,
         # and its worst call was the same, but they were taken on 2,187
         # blocks without the full-extent file, so the two are not like for
@@ -1466,9 +1467,12 @@
         # blocks each, over 3 leaves) 9, an unlink of an empty file 6, of
         # the 400 full extents 6, of 400 one-block extents 6, rmdir 5, a
         # truncation of the 1,000-extent file 4 and of the full-extent one
-        # 4, an access time 3. A third leaf of extents did not raise the
-        # worst call; that a freeing call walks one leaf's path at a time
-        # is read from free_data, not measured.
+        # 4, an access time 3; and, format 6, of a file inline at
+        # INLINE_MAX trytes, an unlink 5, a truncation 3 and a rename
+        # replacing it 8, since its value lives in a leaf and freeing it
+        # copies that leaf's path, no data block. A third leaf of extents
+        # did not raise the worst call; that a freeing call walks one
+        # leaf's path at a time is read from free_data, not measured.
         # (The 2026-12-01 first measurement was in a scratch copy not
         # kept; its figures are dropped, not carried.)
         .equ  RESERVE_BLOCKS, 27
@@ -1552,7 +1556,11 @@
                                           # value is 729 words, so an inline item is
                                           # under an eighth of a leaf's room and a leaf
                                           # holds at least eight; read and written in
-                                          # place in the leaf, never through an Item
+                                          # place in the leaf, never through an Item.
+                                          # It covers 10 of the 71 files of a make
+                                          # BLOCKS=243 disk, /etc's text and two small
+                                          # programs (measured 2026-12-02 with the host
+                                          # tool), which saves their 10 blocks
 # The root table, in a superblock from SB_TABLE: one entry per tree, as
 # many as ROOT_MAX, and entries never move, so an index names one for
 # good. Entry 0 is the live filesystem; room for more is the table's

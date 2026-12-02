@@ -171,6 +171,7 @@ inode's records sit together, its own record first:
 | `[ino, K_INODE]` (−1) | the inode, `INODE_WORDS` (15) words, below |
 | `[dir, K_DIRENT, name...]` (0) | an entry of directory `dir`: the inode it names (`DE_INO`) and that inode's type (`DE_TYPE`) |
 | `[ino, K_EXTENT, end]` (1) | a run of the file's data: its first disk block (`EX_START`) and how many (`EX_LEN`, at most `EXT_MAX`, 12), for the file's blocks `end − EX_LEN` to `end − 1`, the commit its first block was written in (`EX_BIRTH`) and a sum for each block (`EX_SUMS` + i for block i) |
+| `[ino, K_INLINE]` (2) | a small file's trytes in place of extents, `⌈size / 3⌉` words, three trytes to a word as a block holds them (Small files) |
 
 An extent is keyed by its end so that the extent holding file block `b`
 is the first whose key is after `[ino, K_EXTENT, b]`. A block of a file
@@ -308,10 +309,12 @@ before the reserve). It is 144 at main's 7c230dc and 144 at format 5
 (measured 2026-12-02 by building with each of 137 to 144: 143 fails and
 144 builds at both), so copy-on-write data and sums did not move it; the
 7 blocks between 1b3e185 (137) and 7c230dc came with other changes on
-main (not bisected). A test that fills a disk close to full has the
-reserve in its arithmetic: the two that did (`tests/test_ssh.py`,
-`tests/test_text_tools.py`) went from 120 to 128 blocks, each saying in
-its docstring what it needs.
+main (not bisected). Format 6 took it to 134 (measured 2026-12-02: 133
+fails and 134 builds, against 143 and 144 at e227af2, main before it),
+since its small files take no block (Small files). A test that fills a
+disk close to full has the reserve in its arithmetic: the two that did
+(`tests/test_ssh.py`, `tests/test_text_tools.py`) went from 120 to 128
+blocks, each saying in its docstring what it needs.
 
 A commit that holds more than is free beyond the reserve, which a delete
 bigger than that free space always does, is followed by a commit of
@@ -436,6 +439,88 @@ budget 25M, then 31M, now 11.5M as above),
 the redirected-files test 18,049,340 and 19,652,201 (20M), the daemons
 test 8,602,347 and 9,526,607 (10M) and the two-writers test 10,515,129
 and 16,569,465 (20M).
+
+## Small files
+
+A regular file of at most `INLINE_MAX` (2,187, 3^7) trytes keeps them
+in the tree, as the value of its `[ino, K_INLINE]` item, instead of in a
+block of its own: `⌈size / 3⌉` words, word `k` holding trytes `3k` to
+`3k + 2` in the order a data block's word `k` holds them. A file is
+inline or has extents, never both. A write to a file with no extents
+whose end stays within `INLINE_MAX` goes inline, the item sized to the
+new end in place, grown with zeros, so a gap reads as zeros. Any other
+write to an inline file first moves it to block 0, a fresh block with
+its sum, and deletes the item, in the same transaction, so a power cut
+leaves the file inline or in its block, never both or neither. A
+truncation does not move it back: `O_TRUNC` deletes whichever the file
+has, and the empty file's next small write goes inline again, as any
+empty file's does. A directory has no inline data.
+
+The leaf's own sum covers the value: damage to it is found as damage to
+any node is, at mount or when the leaf is read, and the file has no sum
+of its own. The value is read and written in place in its leaf
+(`Fs::read_at`, `Fs::write_at`, the calls every reader and writer of a
+file goes through, inline or not), never through a `tree::Item`, whose
+15 words are on the file server's stack. 2,187 trytes keep an inline
+item (2 header words, a 2-word key and 729 words) under an eighth of a
+leaf, so a leaf holds at least eight; the aim is a web site's small
+HTML, CSS and icon files. A program may be inline too: `spawn` copies
+its value into a block window and checks the header there, so the
+header has one path whatever holds it.
+
+What it saves and costs, measured 2026-12-02 against main (e227af2,
+built in a worktree of its own), one hart:
+
+- **The disk.** A `make BLOCKS=243` disk has 71 files, 10 of them
+  (14%) at most `INLINE_MAX`: every file of `/etc` and `/etc/svc.d`,
+  `/bin/fail` and `/bin/spin` (the host tool's `ls`). It
+  has 114 free blocks against 105: the 10 blocks those files took, less
+  one more boot block for the kernel, which grew with the file server's
+  sixth page. 100 files of 500 trytes take 5 blocks of a new 1,000-block
+  filesystem, against 100 (the host tool, free blocks before and after).
+- **The file server**, in fsd's ticks from `ps`, per command, over 20
+  commands (25 less 5), a 243-block disk, seed 1958, the clock at
+  2027-01-01:
+
+| Per command | main | inline |
+|---|---|---|
+| `cp` of a 243-tryte file onto a 243-tryte file | 460,291 | 412,148 |
+| `echo` of 10 trytes appended to a 243-tryte file | 190,713 | 159,108 |
+| the same, to a 2,500-tryte file, in blocks on both | 190,696 | 202,772 |
+| the same, to a 2,180-tryte file, which it moves to a block (a new file each command) | 255,877 | 392,473 |
+| `echo` with no file (a program load alone) | 43,014 | 44,077 |
+| `cat` of a 243-tryte file, later reads | 25,292 | 37,655 |
+| `cat` of an empty file, later reads | 18,652 | 19,120 |
+| `cat` of a 2,500-tryte file, in blocks on both, later reads | 94,532 | 91,139 |
+
+The first `cat` of the 243-tryte file after boot, less the first `cat`
+of an empty file (two runs), costs 93,735 inline against 114,717 on
+main, with no data block to read and sum. A later read costs more:
+18,535 against 6,640, each less the empty file's. On main the 2,180-tryte
+row appends into each file's committed block, which it reads and sums
+first, as each command names another file; inline it is the move,
+136,596 more. A write to a file in blocks costs about 12,000 more than
+on main, and a later read of an inline file about 11,900 more than one
+of a block already in a window: `write_at` looks the file up in the tree
+on every call to learn which it is (`Fs::goes`), and `read_at` looks for
+an extent first, finds none, and looks up the value, where a block in a
+window whose extent is cached costs no lookup. That cause is read from
+the code, not profiled.
+
+- **Steps** (`detrytus --stats`, step limit lifted, one hart): `cp`'s
+  test 10,434,827 on main and 10,226,338 inline (its budget 11.5M), the
+  redirected-files test 19,690,451 and 17,866,016 (20M), the daemons
+  test 9,543,136 and 9,310,637 (10M) and the two-writers test
+  16,613,669 and 9,074,735 (20M). `make benchmark` takes 601,420,192
+  steps against 586,390,825, with 723 commits against 762 (the
+  superblock's `SB_SEQ` before and after, on a copy of its disk): its
+  `tee` makes fewer, larger writes, so the extra steps are not more
+  writes. Its writes to `sorted` are in blocks after the first 2,187
+  trytes, and each pays the lookup above; 723 of them at the append's
+  12,076 ticks would be about 9M of the 15M, an inference from those
+  figures, the rest not accounted for.
+- **The file server's image** is 91,746 trytes against 84,483, six
+  pages (The file server).
 
 ## Paths
 
@@ -651,13 +736,15 @@ every current directory is the root.
 The server (`user/rust/fsd`, with its system-call stubs and start in
 `user/fsd.s`) is Rust built with `tools/server.py` into
 `user/fsd-rust.s`, which `user/fsd.s` includes; `make kernel` builds it
-with the kernel's Rust. Its image takes `FS_PAGES` (5) pages, the only
+with the kernel's Rust. Its image takes `FS_PAGES` (6) pages, the only
 built-in program of more than one (its `IMAGE_PAGES` word, kernel.md,
-Memory): 84,483 trytes measured on 2026-12-02 (77,199 at main's
-7c230dc), of 88,573 that five pages hold, `user/fsd.s` working the count
-out from the image's end. `tools/server.py` also checks that its deepest
-chain of calls fits its stack, which it measured at 9,225 trytes (9,114
-at 7c230dc) of the 9,597 it allows, and fails the build if it does not.
+Memory): 91,746 trytes measured on 2026-12-02 (84,483 at e227af2, before
+small files, of the 88,573 five pages hold; 77,199 at 7c230dc), of
+108,256 that six pages hold, `user/fsd.s` working the count out from the
+image's end. `tools/server.py` also checks that its deepest chain of
+calls fits its stack, which it measured at 9,504 trytes (9,225 at
+e227af2, 9,114 at 7c230dc) of the 9,597 it allows, and fails the build
+if it does not.
 Its state, 65,784 trytes measured on 2026-12-01, most of it the records
 of its `NFILE` open files, then four sets of blocks (in use, fresh,
 freed and held) and each process's current directory and umask, is in
@@ -756,7 +843,9 @@ waiting for blocks that never come. One given up is nobody's child, so
 its slot goes back as soon as it ends: the spawn's caller hears only
 `E_IO`, never its number, and could not wait for it. A spawn whose
 first block fails its sum answers `E_IO`, as one whose damaged extent
-follows a hole now does (that one answered `E_NOEXEC`). Its stack's top is `USER_SP`, `V_USER`,
+follows a hole now does (that one answered `E_NOEXEC`). An inline
+program (Small files) has no block: the server copies its value into a
+window and hands the kernel that, its leaf's sum already checked. Its stack's top is `USER_SP`, `V_USER`,
 just below the image: its environment and arguments go there (Program
 arguments), and `sp` starts below them, from where the stack grows down
 through the lower half of the page and on into pages the kernel maps as
@@ -868,7 +957,9 @@ does: mounting walks the tree and checks each node's sum, the sum its
 parent records, its level and that no block is used twice, and then
 every key must be in order, every entry must name an inode that is
 there, every inode must be reached from the root with as many links as
-names, extents must stay within their file's size, and the superblock's
+names, extents must stay within their file's size, an inline value must
+be a regular file's, with no extent beside it, `⌈size / 3⌉` words for a
+size of at most `INLINE_MAX`, and the superblock's
 counts must be right (`lib/rust/tryfs/src/check.rs`). `check` says
 first what mounting found wrong with either superblock: `superblock 1:
 damaged (its sum or its fields are wrong)`, `none of this version` or
@@ -897,8 +988,6 @@ directory with anything in it.
 - Snapshots: since nothing reachable from a superblock is written
   over, keeping an old root is most of one, and the root table has
   room for its entry.
-- Inline data: a small file's trytes as an item in the tree instead of
-  a block of its own.
 
 ## Credits
 

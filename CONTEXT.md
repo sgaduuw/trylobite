@@ -65,6 +65,12 @@ domain term or changes what one means updates this list.
 - **Image**: a program as loaded, in pages from `P_PROG0`; its first
   word (`IMAGE_PAGES`) says how many pages it takes if more than one.
   The file server's is `FS_PAGES`, which `user/fsd.s` works out.
+- **Inline data, inline file**: a regular file's trytes kept as the
+  value of its `[ino, K_INLINE]` item, `⌈size / 3⌉` words, in place of
+  extents, while its size is at most `INLINE_MAX` (2,187); covered by
+  its leaf's sum. A write past that moves it to block 0 in the same
+  transaction, and nothing moves it back (`Fs::write_at`, `Fs::read_at`,
+  `lib/rust/tryfs/src/inline.rs`; docs/filesystem.md, Small files).
 - **Live entry**: entry 0 of the root table, kind `RT_LIVE`: the
   filesystem's tree.
 - **Lookup, server**: a server is a process that answers others' calls
@@ -4429,3 +4435,83 @@ method of that entry's investigation), measured 2026-12-02:
 marked words lie, within the bound of 20 `top` bits and 32 `sum` bits a
 marked word. The server's image: 83,745 trytes before, 84,483 after, of
 88,573; its stack 9,225 both, of 9,597.
+
+### 2026-12-02 · Small files live in the tree
+
+A file of a few hundred trytes took a whole block of 19,683, and every
+first read of one loaded and summed that block. Format 6 keeps a
+regular file of at most `INLINE_MAX` trytes as the value of a
+`[ino, K_INLINE]` item, in its leaf (docs/filesystem.md, Small files).
+`FS_VERSION` 6, no converter: a disk of format 5 is rebuilt, as for
+earlier formats.
+
+- **Inline or extents, never both.** A write to a file with no extents
+  that ends within `INLINE_MAX` goes inline; any other write to an
+  inline file moves it to block 0, fresh and summed, and deletes the
+  item, in the same transaction. One rule, checked by `goes`, so no
+  file is ever read from two places, and the checker refuses one that
+  has both. A truncation deletes whichever the file has and does not
+  move a file back, which keeps the rule simple (Eelco's call); an
+  emptied file has nothing to move, so its next small write goes
+  inline.
+- **2,187 trytes (3^7).** The value is then 729 words, so an inline
+  item is under an eighth of a leaf and a leaf holds at least eight:
+  a full leaf splits as it would for any item. The aim is a web site's
+  small HTML, CSS and icon files; what was measured is a `make
+  BLOCKS=243` disk, where it covers 10 of the 71 files, every file of
+  `/etc` and two small programs, most programs being larger (2026-12-02).
+- **No sum of its own.** The leaf's sum covers the value, so damage is
+  found as a node's is, and `E_IO`, never wrong trytes.
+- **In place, never through an Item.** `size_value` sizes the item in
+  its leaf and returns where its words are; the caller reads or writes
+  them there. `tree::Item` (15 words) and `VALUE_MAX` stay as they were,
+  since a value-sized buffer would not fit the file server's stack.
+- **One call for every reader and writer.** `read_at` and `write_at`
+  hide which a file is, so the host tool and the file server share them,
+  and a program's header is read from a window whatever holds it
+  (`spawn` copies an inline program's value into one).
+- **The file server took a sixth page.** Its image grew from 84,483 to
+  91,746 trytes (2026-12-02, against e227af2, `fs_end - V_USER`), past
+  the 88,573 five pages hold, after cuts in the same change (one
+  `write_block` body through `&mut dyn`, `up` never inlined) took back
+  what they could; `user/fsd.s` works out `FS_PAGES` from the image's
+  end, so it became 6 by itself, two more pages of RAM. Its stack is
+  9,504 of 9,597 (9,225 before), 93 spare, which is now the tighter of
+  the two limits.
+
+**What it saves and costs**, measured 2026-12-02 against main (e227af2,
+in a worktree of its own), one hart; docs/filesystem.md, Small files,
+has the table. A `make BLOCKS=243` disk has 9 more free blocks (114
+against 105: 10 files' blocks, less one boot block for the bigger
+kernel), the smallest disk `make` builds is 134 blocks against 144, and
+100 files of 500 trytes take 5 blocks, not 100 (the host tool). In fsd
+ticks from `ps` ((n = 25 less n = 5) / 20, seed 1958, a 243-block disk),
+the first read of a 243-tryte file after boot is 20,982 cheaper, a
+`cp` onto one 48,143 cheaper and an append to one 31,605 cheaper; an
+append that moves a file to a block costs 136,596 more than an append
+into a committed block that it reads first. Two things cost more:
+
+- A write to a file already in blocks costs about 12,000 ticks more a
+  call (190,696 to 202,772 for an append to a 2,500-tryte file), and a
+  later read of an inline file about 11,900 more than one of a block in
+  a window. `goes` looks the file up in the tree on every write, and
+  `read_at` looks for an extent, finds none and looks up the value, where
+  a cached extent costs no lookup. That cause is read from the code, not
+  profiled, and no cure has been tried.
+- `make benchmark` takes 601,420,192 steps against 586,390,825 with
+  fewer commits (723 against 762), so the growth is not more writes;
+  723 writes at the append's 12,076 extra ticks would be about 9M of the
+  15M (an inference from those figures; the rest is not accounted for).
+
+The step budgets did not move: the four that write much all fell (one
+hart, `detrytus --stats`, step limit lifted): `cp` 10,434,827 to
+10,226,338, redirected files 19,690,451 to 17,866,016, daemons
+9,543,136 to 9,310,637, two writers 16,613,669 to 9,074,735. The
+reserve's peaks with an inline file at `INLINE_MAX` (`reserve_tests`):
+an unlink 5, a truncation 3, a rename replacing it 8, the worst call
+still 9 of 27.
+
+- **Limits.**
+  - A truncation never moves a file back inline, so a file that grew
+    past `INLINE_MAX` once keeps a block until it is emptied.
+  - The per-call lookup above, on every write and on an inline read.
