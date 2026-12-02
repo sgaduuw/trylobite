@@ -44,8 +44,9 @@ domain term or changes what one means updates this list.
 - **Held block, the hold**: a block freed by the last commit, or used
   by the older superblock's tree alone, kept in use until the next
   commit so that the fallback's tree stays whole; rebuilt at mount
-  (`Fs::held`, `hold_older`). Given up at once by a commit that holds
-  more than is free beyond the reserve (the release commit).
+  (`Fs::held`, `hold_older`). Given up by the release commit, a commit
+  of nothing that the next changing call writes first (`Fs::settle`)
+  when more is held than is free beyond the reserve.
 - **Host tool**: `tools/rust/tryfs`, a host program over the tryfs crate
   that makes and reads disk images, run through `tools/fs.py`.
 - **Image**: a program as loaded, in pages from `P_PROG0`; its first
@@ -3832,12 +3833,12 @@ should stop writes and nothing else.
   putting `to`: a put into an emptied leaf could land in a full
   neighbour and split, which the sizing above does not allow.
 - **Access times are best effort, in the crate.** `Fs::accessed` may
-  take the reserve, and when it finds no block it skips the update and
-  the read is served with the old time, as Linux does. Only a lone
-  `E_NOSPC` is skipped: the call must have changed nothing else, so the
-  abort is safe, and `E_IO`, or an `E_NOSPC` after other changes, still
-  fails. The server's `read` and `spawn` reach it through
-  `Server::accessed`. A related change (P1, approved 2026-12-02): an
+  take the reserve, and when it finds no block the update is skipped and
+  the read is served with the old time, as Linux does. As first built,
+  only a lone `E_NOSPC` was skipped, and `E_IO` still failed the read;
+  since 2026-12-02 ("Answers that tell the truth") any failure drops the
+  time, in `Fs::note_read`, which the server's `read` and `spawn` reach
+  through `Server::accessed`. A related change (P1, approved 2026-12-02): an
   access time is not written when `now` is not past the file's
   modification and change times, since the file would still be due and
   every read would write one; one predicate, `past_changes`, decides
@@ -3850,7 +3851,8 @@ should stop writes and nothing else.
   emptied: a delete holds its old path and the file's data until the
   next commit, and the hold, not the data, fills the disk. After a
   commit that holds more than is free beyond the reserve (free <
-  reserve + held), `Fs::commit` writes a commit of nothing once more, so
+  reserve + held), a commit of nothing follows (since 2026-12-02 written
+  by the next changing call, `Fs::settle`: "Answers that tell the truth"), so
   both superblocks name the tree and nothing is held, and the freed
   blocks are free for the next call. The condition is not `free <=
   reserve`: a full disk settles with the reserve plus the last commit's
@@ -3884,7 +3886,8 @@ should stop writes and nothing else.
   hold, which the older superblock still names. Tests:
   `a_commit_after_a_refused_one_writes_nothing` (red before the fix) and
   `a_commit_after_a_refused_release_writes_nothing`, in `power.rs`.
-  The server's arm has no runnable check: no test disk refuses writes.
+  The server's arm had no runnable check then, since no test disk
+  refused writes; `tests/test_files_refused.py` (2026-12-02) makes one.
 - **No `FS_VERSION` bump and no `FS_PROTOCOL` bump.** The reserve is
   policy, not format: a disk made before it mounts, and is read and
   refused writes by the same rule. One already filled into the reserve
@@ -3897,7 +3900,8 @@ should stop writes and nothing else.
   or below the reserve in memory, but a disk made with the reserve can
   come up there after power is lost between a delete's commit and its
   release commit, since the mount holds what the delete freed while the
-  older superblock names it. Its first commit frees that hold, so any
+  older superblock names it. Its first commit frees that hold (since
+  2026-12-02 its first changing call, which settles first), so any
   call that may take the reserve (an `rm` of another file, a read whose
   access time is due) recovers it; an ordinary write is refused until
   then. `a_cut_before_a_release_comes_up_at_the_reserve_and_recovers`
@@ -4102,3 +4106,77 @@ program's job, easier in Rust, and later answers `svctl`.
   costs what it costs, but it has no `core::fmt`, and its directory is
   put in order as it is read, which saved some 6,000 trytes of the
   library's sort.
+
+### 2026-12-02 · Answers that tell the truth
+
+The full-disk work (#148) made a refused commit leave nothing behind on
+the disk; the file server's answers still lied about what had happened
+in three ways found in its review, and a fourth (readdir) found here. The rule now: a call that reports an
+error did not happen, and one that happened reports success. What the
+server keeps in memory follows the disk, not the call.
+
+- **A write moves the position only once its commit lands.** `write`
+  set `files[h].pos` before `serve` committed, so a refused commit
+  answered `E_IO` and left the position past trytes that were never
+  written. It now leaves the new position in `Server::moved`, which
+  `serve` applies after `Fs::commit` returns Ok. `read` keeps setting
+  its own: its reply no longer depends on a commit (below). `lseek`
+  changes nothing on the disk.
+- **A listing moves on only once the name is out.** `readdir` stored
+  its cursor's key before copying the name to the caller, so a listing
+  that answered `E_FAULT` skipped that entry at the next call. Same
+  class, no disk involved.
+- **An access time never fails a read.** A read copied its trytes out,
+  then updated the access time, then `serve` committed, so a disk that
+  refused the commit, or a damaged node on the way, turned a delivered
+  read into `E_IO` (and moved the position anyway). `Fs::note_read` now
+  makes the access time its own transaction: due, stamped with the time
+  a closure gives (the server's clock call, made only then), committed;
+  on any failure it aborts and the read answers its count. `accessed`
+  lost its own skip of a lone `E_NOSPC`, so the one policy is in one
+  place. It does nothing when the call has other changes: it commits on
+  its own, so it must neither carry them to the disk nor throw them
+  away (fsd's `read` and `spawn` have none). A refused commit leaves the
+  filesystem to be mounted again, so the next call meets the disk's
+  trouble rather than this read.
+- **A call writes one commit: the release is the next call's.** After
+  a delete bigger than the free space beyond the reserve, `Fs::commit`
+  wrote the delete's commit and then the release commit; a refused
+  release answered `E_IO` although the delete was on the disk, so an
+  `rm` could report failure and have happened, and a retried `O_EXCL`
+  create meet `EEXIST`. Ruling 13 of #148 had kept `E_IO` so the caller
+  heard the disk was failing. Eelco ruled on 2026-12-02 that answers
+  must be truthful at all times, and both choices then on offer broke
+  that: `E_IO` lies about the delete, and Ok with the refusal swallowed
+  hides a failed write from everyone. So the second write moved out of
+  the call. `Fs::commit` writes one commit; `Fs::settle` writes the
+  release, under the same condition (free < reserve + held), and fsd's
+  `enter` calls it at the start of every call that is not read-only,
+  before the call changes anything. A delete whose commit lands answers
+  Ok; a refused release fails the next changing call, which has done
+  nothing, so the disk's trouble is still told, to a call it is true
+  for. Reads do not settle, so a full or failing disk still serves them.
+  The purpose stands: the freed blocks are free before the next call
+  needs one. A side effect: a disk that comes up held at the reserve
+  after a cut before a release now recovers at its first changing call,
+  an ordinary write included, not only at a call that may take the
+  reserve. The host tool ends every change with `commit_both`, two
+  commits, so it needs no settle. Tests: `power.rs`
+  `a_delete_whose_commit_lands_is_ok_and_the_next_call_releases` (red
+  before: the delete's call wrote two superblocks), seven release tests
+  moved to settle, and `test_full_disk` (rm, then a write on the full
+  disk) seen red with fsd's settle removed.
+- **A disk that refuses writes, for tests.** `tests/test_files_refused.py`
+  runs on a device smaller than the filesystem it holds (`--disk-blocks`,
+  past the last block in use and short of the filesystem's last block):
+  nodes come from the highest free block (`Fs::alloc_node`), which is
+  past the device, so every commit fails, `E_IO`, while every block in
+  use reads. The first such check of the server's refused-commit arm.
+  Each test was seen red before the fix: the write's position 5 for 0,
+  the read `E_IO` for its count, the listing `b` skipped.
+- **Measured, 2026-12-02** (the stack by `tools/server.py`'s
+  `stack_depth`, the image as `fs_end - V_USER`, the same script for
+  both). At ac6ca89: image 77,343 of 88,573 trytes, stack 9,096 of
+  9,597. With this change: image 77,199 and stack 9,114, 483 spare.
+  Step counts of reads are not re-measured: the commits are the same
+  ones, made inside `note_read` instead of `serve`.

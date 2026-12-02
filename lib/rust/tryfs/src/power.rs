@@ -481,12 +481,13 @@ fn every_cut_of_a_delete_at_the_reserve_is_before_or_after() {
     let mut dry = mounted(&before, "dry");
     apply(&mut dry, &op).unwrap();
     dry.commit().unwrap();
+    dry.settle().unwrap();
     assert_eq!(dry.held_count(), 0); // precondition: the release commit ran
     let after = state(&mut mounted(&dry.store.image(), "after"));
     let was = state(&mut mounted(&before, "before"));
     assert_ne!(was, after, "the delete changes nothing");
     let w = writes_of(&before, &op);
-    assert!(w >= 3, "a node and two superblocks: {w}");
+    assert!(w >= 2, "a node and the superblock: {w}");
     let mut cuts = 0;
     for k in 0..=w {
         let (_, disk) = cut_run(&before, &op, k, 0);
@@ -508,10 +509,14 @@ fn a_torn_release_superblock_is_after() {
     dry.commit().unwrap();
     let after = state(&mut mounted(&dry.store.image(), "after"));
     assert_ne!(after, state(&mut mounted(&before, "before")));
-    let w = writes_of(&before, &op);
+    let w = writes_of(&before, &op); // the delete's own commit
     for torn in 1..=SB_WORDS as usize {
-        let (result, disk) = cut_run(&before, &op, w - 1, torn);
-        assert_eq!(result, Err(E_IO), "torn {torn}");
+        let mut fs = mounted(&before, format_args!("torn {torn}"));
+        fs.store.cut_after(w, torn);
+        apply(&mut fs, &op).unwrap();
+        assert_eq!(fs.commit(), Ok(()), "torn {torn}");
+        assert_eq!(fs.settle(), Err(E_IO), "torn {torn}");
+        let disk = fs.store.disk_image();
         let mut fs = mounted(&disk, format_args!("torn {torn}"));
         assert_eq!(state(&mut fs), after, "torn {torn}");
         let c = check(&mut fs);
@@ -525,6 +530,7 @@ fn the_commit_after_a_release_restores_the_fallback() {
     let mut fs = mounted(&before, "before");
     apply(&mut fs, &Op::Unlink("/big")).unwrap();
     fs.commit().unwrap();
+    fs.settle().unwrap();
     assert_eq!(fs.held_count(), 0);
     let after = state(&mut mounted(&fs.store.image(), "after"));
     fs.create(ROOT_INO, &cps("next"), T_DIR, MODE_DIR).unwrap();
@@ -584,9 +590,10 @@ fn a_commit_after_a_refused_release_writes_nothing() {
     let w = writes_of(&before, &op);
     let mut fs = mounted(&before, "before");
     let held_before = fs.held_count();
-    fs.store.cut_after(w - 1, 0);
+    fs.store.cut_after(w, 0);
     apply(&mut fs, &op).unwrap();
-    assert_eq!(fs.commit(), Err(E_IO));
+    assert_eq!(fs.commit(), Ok(()));
+    assert_eq!(fs.settle(), Err(E_IO));
     assert!(fs.held_count() > held_before, "precondition: the delete's commit held what it freed");
     let disk = fs.store.disk_image();
     assert!(disk != before, "precondition: the delete's own commit reached the disk");
@@ -597,13 +604,48 @@ fn a_commit_after_a_refused_release_writes_nothing() {
     assert!(fs.store.image() == disk, "a commit after a refused release wrote the disk");
 }
 
+/// A delete's call ends at its own commit: once that lands it answers
+/// Ok, whatever the disk does next, since the delete happened. The
+/// release is the next changing call's (`Fs::settle`), before it changes
+/// anything, so a disk that refuses it fails that call with nothing
+/// done, and the call after a mount releases.
+#[test]
+fn a_delete_whose_commit_lands_is_ok_and_the_next_call_releases() {
+    let before = full_image();
+    let op = Op::Unlink("/big");
+    let w = writes_of(&before, &op);
+    let mut fs = mounted(&before, "before");
+    let seq0 = fs.seq;
+    fs.store.cut_after(w, 0); // every write after the delete's commit is refused
+    apply(&mut fs, &op).unwrap();
+    assert_eq!(fs.commit(), Ok(()));
+    assert_eq!(fs.seq - seq0, 1, "the delete's call wrote more than its own commit");
+    assert!(fs.mounted);
+    let disk = fs.store.disk_image();
+    assert!(mounted(&disk, "after").resolve(ROOT_INO, &cps("big")).is_err(), "the delete is on the disk");
+    // Precondition: a release is due.
+    assert!(fs.held_count() > 0 && fs.free_blocks() < fs.reserve() + fs.held_count());
+    assert_eq!(fs.settle(), Err(E_IO));
+    assert!(!fs.mounted, "the next call mounts again");
+    assert!(!fs.changed());
+    assert!(fs.store.disk_image() == disk, "the refused release wrote the disk");
+    // The disk works again: the call after a mount releases.
+    let mut up = mounted(&disk, "up");
+    assert!(up.free_blocks() < up.reserve() + up.held_count(), "precondition: due after the mount too");
+    assert_eq!(up.settle(), Ok(()));
+    assert_eq!(up.held_count(), 0);
+    assert!(up.free_blocks() > up.reserve());
+    counts_ok(&up);
+    assert!(check(&mut up).is_empty());
+}
+
 /// A cut after a delete's own commit and before its release superblock:
 /// the delete is on the disk, and the mount holds what it freed, since
 /// the older superblock still names the tree that has it. So the disk
-/// can come up with no more than the reserve free, which no commit
-/// leaves in memory. It recovers at its first commit, which frees the
-/// hold: here an rm of another file, which may take the reserve, then an
-/// ordinary write. Each of 40 one-block files of a two-level tree, on a
+/// can come up with no more than the reserve free, which no settled
+/// state leaves in memory. It recovers at its first changing call, which
+/// settles first (`Fs::settle`) and so frees the hold: here an rm of
+/// another file, then an ordinary write. Each of 40 one-block files of a two-level tree, on a
 /// disk filled until a write was refused, is the deleted one in turn.
 #[test]
 fn a_cut_before_a_release_comes_up_at_the_reserve_and_recovers() {
@@ -651,6 +693,7 @@ fn a_cut_before_a_release_comes_up_at_the_reserve_and_recovers() {
         let seq = dry.seq;
         dry.unlink(ROOT_INO, &cps(victim)).unwrap();
         dry.commit().unwrap();
+        dry.settle().unwrap();
         if dry.seq - seq != 2 {
             continue; // no release, so no cut before one
         }
@@ -658,16 +701,20 @@ fn a_cut_before_a_release_comes_up_at_the_reserve_and_recovers() {
         let mut cut = mounted(&before, &what);
         cut.store.cut_after(dry.store.writes() - 1, 0);
         cut.unlink(ROOT_INO, &cps(victim)).unwrap();
-        assert_eq!(cut.commit(), Err(E_IO), "{what}");
+        assert_eq!(cut.commit(), Ok(()), "{what}");
+        assert_eq!(cut.settle(), Err(E_IO), "{what}");
         let mut up = mounted(&cut.store.disk_image(), &what);
         assert!(up.resolve(ROOT_INO, &cps(victim)).is_err(), "{what}: the delete is on the disk");
         if up.free_blocks() <= up.reserve() {
             at_reserve += 1;
         }
         least = least.min(up.free_blocks() - up.reserve());
+        up.settle().unwrap(); // the first changing call's first step
+        assert!(up.free_blocks() > up.reserve(), "{what}: settling freed the hold");
         up.unlink(ROOT_INO, &cps(other)).unwrap_or_else(|e| panic!("{what}, then rm {other}: {e}"));
         up.commit().unwrap();
-        assert!(up.free_blocks() > up.reserve(), "{what}: the first commit freed the hold");
+        up.settle().unwrap(); // the write's call settles first, as every changing call
+        assert!(up.free_blocks() > up.reserve(), "{what}: the rm's hold freed for the write");
         let mut again = up.create(ROOT_INO, &cps("again"), T_FILE, MODE_FILE).unwrap();
         up.bmap_alloc(again.ino, 0).unwrap();
         again.size = PAGE;

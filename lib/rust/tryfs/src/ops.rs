@@ -537,29 +537,46 @@ impl<S: Store> Fs<S> {
     /// the file still due, so every read would write one and record
     /// nothing a reader can use.
     ///
-    /// Best effort, so that a full disk still serves reads: the update
-    /// may take the reserve, and with no block at all it is skipped and
-    /// the read is served with the old access time, as Linux does. The
-    /// skip aborts the call, which is safe only because the access time
-    /// was all it had changed; after other changes, or on any other
-    /// error, the error is the caller's, as before.
+    /// It may take the reserve, so that a full disk still records reads;
+    /// whether a read is served whatever happens here is
+    /// [`Fs::note_read`]'s to decide.
     pub fn accessed(&mut self, ino: i64) -> Result<()> {
         let node = self.iget(ino)?;
         if past_changes(&node, node.atime) || !past_changes(&node, self.now) {
             return Ok(());
         }
-        let alone = !self.changed();
-        let r = self.with_reserve(|fs| {
+        self.with_reserve(|fs| {
             let mut node = fs.iget(ino)?;
             node.atime = fs.now;
             fs.iput(&node)
-        });
-        match r {
-            Err(E_NOSPC) if alone => {
-                self.abort();
-                Ok(())
+        })
+    }
+
+    /// Inode `ino` was read, by a call that changes nothing else: bring
+    /// its access time up if it is due ([`Fs::accessed`]), at the time
+    /// `clock` gives, asked only then, and commit that on its own. Best
+    /// effort, so it never fails: the read it notes has been served, and
+    /// a read that reported an error after delivering its data would say
+    /// the read did not happen. Whatever stops it (no block even in the
+    /// reserve, as Linux skips the time on a full disk, a damaged node, a
+    /// disk that refuses the commit) drops the time, which aborts the
+    /// call: safe because the call changed nothing else, which is checked
+    /// first rather than trusted. A refused commit leaves the filesystem
+    /// to be mounted again, so the next call meets the disk's trouble.
+    pub fn note_read(&mut self, ino: i64, clock: impl FnOnce() -> Time) {
+        if self.changed() {
+            return;
+        }
+        let r = self.atime_due(ino).and_then(|due| {
+            if due {
+                self.now = clock();
+                self.accessed(ino)?;
+                self.commit()?;
             }
-            r => r,
+            Ok(())
+        });
+        if r.is_err() {
+            self.abort();
         }
     }
 

@@ -140,6 +140,10 @@ struct Server {
     who: Who,
     /// The call's words after its operation.
     a: [i64; 3],
+    /// Where a write leaves its file's position: (handle, position),
+    /// applied by serve once the write's commit lands, since a write the
+    /// disk refused did not happen and must not move it.
+    moved: Option<(usize, i64)>,
 }
 
 /// The server's state, a few pages (the bit sets of which blocks are in
@@ -191,6 +195,13 @@ fn in_block(pos: i64) -> (i64, i64) {
     ((p / PAGE as u32) as i64, (p % PAGE as u32) as i64)
 }
 
+/// Whether call `op` only reads: it changes nothing but now and then an
+/// access time, which is its own best-effort commit (Server::accessed).
+/// Such a call takes no time stamp and does not settle.
+fn reads_only(op: i64) -> bool {
+    matches!(op, IO_READ | IO_LSEEK | IO_READDIR | FS_STAT | FS_GETCWD | FS_STATFS)
+}
+
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     sys::exit(E_IO)
@@ -239,11 +250,11 @@ impl Server {
                 return;
             }
         }
-        // The time, for what the call changes: a read changes nothing
-        // but now and then an access time (Server::accessed).
-        if !matches!(op, IO_READ | IO_LSEEK | IO_READDIR | FS_STAT | FS_GETCWD | FS_STATFS) {
+        // The time, for what the call changes.
+        if !reads_only(op) {
             self.stamp();
         }
+        self.moved = None;
         let mut result = self.call(op);
         match result {
             Ok(_) => {
@@ -253,6 +264,8 @@ impl Server {
                     // commits next, and must find nothing of this one.
                     self.fs.abort();
                     result = Err(e);
+                } else if let Some((h, pos)) = self.moved {
+                    self.files[h].pos = pos;
                 }
             }
             Err(_) => self.fs.abort(),
@@ -289,16 +302,15 @@ impl Server {
     }
 
     /// The file was read: bring its access time up if it is due
-    /// (relatime), taking the time only then. The crate leaves it if the
-    /// clock is not past the file's changes, since the file would stay
-    /// due; on a full disk it skips an update it has no block for, so
-    /// the read is still served.
-    fn accessed(&mut self, ino: i64) -> Result<()> {
-        if self.fs.atime_due(ino)? {
-            self.stamp();
-            self.fs.accessed(ino)?;
-        }
-        Ok(())
+    /// (relatime), taking the time only then, and commit it on its own.
+    /// It cannot fail: the read has delivered its data, so whatever
+    /// stops the time (a full disk, a disk refusing the commit) drops it
+    /// rather than turn the read into an error (`Fs::note_read`).
+    fn accessed(&mut self, ino: i64) {
+        self.fs.note_read(ino, || {
+            let (secs, nanos) = sys::clock();
+            Time { secs, nanos }
+        });
     }
 
     /// A handle no descriptor names any more: its file is closed. A
@@ -316,7 +328,7 @@ impl Server {
         if op < 0 {
             return self.io(op);
         }
-        self.enter()?;
+        self.enter(op)?;
         match op {
             FS_OPEN => self.open(),
             FS_STAT => self.stat(),
@@ -348,7 +360,7 @@ impl Server {
         if op == IO_LSEEK {
             return self.lseek(h);
         }
-        self.enter()?;
+        self.enter(op)?;
         match op {
             IO_READ => self.read(h),
             IO_WRITE => self.write(h),
@@ -358,10 +370,17 @@ impl Server {
     }
 
     /// Make sure the disk holds a filesystem, mounting it the first time:
-    /// E_NOFS if it does not.
-    fn enter(&mut self) -> Result<()> {
+    /// E_NOFS if it does not. A call that may change it settles first
+    /// (`Fs::settle`): the release a delete's commit left due is written
+    /// before this call changes anything, so a disk that refuses it fails
+    /// this call with nothing done, and the delete's own answer, given
+    /// when its commit landed, stays true.
+    fn enter(&mut self, op: i64) -> Result<()> {
         if !self.fs.mounted {
             self.fs.mount().map_err(|e| if e == E_IO || e == E_NOMEM { e } else { E_NOFS })?;
+        }
+        if !reads_only(op) {
+            self.fs.settle()?;
         }
         Ok(())
     }
@@ -742,10 +761,9 @@ impl Server {
             return Err(E_NOEXEC);
         }
         let end = size + EXEC_HEAD; // the file's trytes that matter
-        // What the call changed (its access time) goes first: the windows
+        // The access time goes first, committed or dropped: the windows
         // are about to hold the program, so none may be dirty.
-        self.accessed(ino)?;
-        self.fs.commit()?;
+        self.accessed(ino);
         let mut child = E_NOPROC;
         let mut fb = 0; // the next block to hand over
         loop {
@@ -1156,7 +1174,7 @@ impl Server {
             let s = self.fs.store.load(b)?;
             self.copy_out(win::first_tryte(s) + off, self.a[1], count)?;
         }
-        self.accessed(f.ino)?;
+        self.accessed(f.ino);
         self.files[h].pos += count;
         Ok(count)
     }
@@ -1212,7 +1230,7 @@ impl Server {
             return Err(E_FAULT);
         }
         self.fs.store.mark_dirty(s);
-        self.files[h].pos = pos + count;
+        self.moved = Some((h, pos + count));
         Ok(count)
     }
 
@@ -1226,7 +1244,7 @@ impl Server {
             SEEK_SET => 0,
             SEEK_CUR => f.pos,
             SEEK_END => {
-                self.enter()?;
+                self.enter(IO_LSEEK)?;
                 self.fs.iget(f.ino)?.size
             }
             _ => return Err(E_INVAL),
@@ -1253,6 +1271,7 @@ impl Server {
             return Err(E_NOTDIR);
         }
         let mut name = [0i32; NAME_LEN + 1];
+        let mut it = Item::new();
         let (ino, n, next) = match f.cursor {
             Cursor::Dot => {
                 name[0] = '.' as i32;
@@ -1264,7 +1283,6 @@ impl Server {
                 (dir.parent, 2, Cursor::First)
             }
             _ => {
-                let mut it = Item::new();
                 let after = if f.cursor == Cursor::After { Some(&f.after) } else { None };
                 if !self.fs.next_entry(dir.ino, after, &mut it)? {
                     return Ok(0);
@@ -1272,13 +1290,17 @@ impl Server {
                 let mut cps = [0; NAME_LEN];
                 let n = it.key.name_with(&mut cps, sys::trytes);
                 name[..n].copy_from_slice(&cps[..n]);
-                self.files[h].after = it.key;
                 (it.value[DE_INO as usize], n, Cursor::After)
             }
         };
         name[n] = 0;
         let buf = self.out_trytes(&name);
+        // The cursor moves only once the name is out: a listing that
+        // reports E_FAULT gives the same entry again.
         self.copy_out(buf, self.a[1], NAME_MAX + 1)?;
+        if next == Cursor::After {
+            self.files[h].after = it.key;
+        }
         self.files[h].cursor = next;
         self.files[h].pos += 1;
         Ok(ino)

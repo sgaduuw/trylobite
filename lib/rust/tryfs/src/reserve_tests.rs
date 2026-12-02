@@ -297,6 +297,7 @@ fn release_at(beyond: i64) -> (i64, i64, i64) {
     let taken = leave_free(&mut fs, free_now);
     let seq0 = fs.seq;
     fs.commit().unwrap();
+    fs.settle().unwrap(); // the next changing call's first step
     let out = (fs.held_count(), fs.seq - seq0, held);
     for &b in &taken {
         fs.used.clear(b);
@@ -463,6 +464,7 @@ fn a_delete_at_the_reserve_gives_its_blocks_back_at_once() {
     let (free, held) = (fs.free_blocks(), fs.held_count());
     fs.unlink(ROOT_INO, &cps("fill")).unwrap();
     fs.commit().unwrap();
+    fs.settle().unwrap(); // the next call's first step
     // One leaf, the root, is copied and the old one freed: no net
     // node. So what comes free is what was held and fill's data.
     assert_eq!(fs.held_count(), 0);
@@ -500,10 +502,15 @@ fn an_access_time_with_no_block_at_all_is_skipped() {
         fs.used.set(b);
     }
     assert_eq!(fs.free_blocks(), 0);
-    fs.now = Time { secs: 1_900_000_000, nanos: 0 };
+    let now = Time { secs: 1_900_000_000, nanos: 0 };
+    fs.now = now;
     assert!(fs.atime_due(a).unwrap());
-    assert_eq!(fs.accessed(a), Ok(()));
+    assert_eq!(fs.accessed(a), Err(E_NOSPC)); // precondition
+    fs.abort();
+    let seq0 = fs.seq;
+    fs.note_read(a, || now);
     assert!(!fs.changed());
+    assert_eq!(fs.seq, seq0);
     assert_eq!(fs.iget(a).unwrap().atime, was);
 }
 
@@ -571,13 +578,15 @@ fn a_skipped_access_time_leaves_nothing_behind() {
         }
         assert_eq!(fs.free_blocks(), room as i64);
         assert!(!fs.changed());
-        assert_eq!(fs.accessed(a), Ok(()), "room {room}");
         if room == 2 {
             // Precondition: the access time copies two nodes, so one
             // block lets the first copy through and refuses the second.
+            assert_eq!(fs.accessed(a), Ok(()), "room {room}");
             assert_eq!((fs.free_blocks(), fs.iget(a).unwrap().atime), (0, fs.now));
             fs.abort();
         } else {
+            let now = fs.now;
+            fs.note_read(a, || now);
             assert_eq!(fs.free_blocks(), 1);
             assert!(!fs.changed());
             assert!(fs.fresh.is_empty() && fs.freed.is_empty());
@@ -736,11 +745,9 @@ fn every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree() {
         ("unlink of the 400-extent file", peak(&image, &|fs| fs.unlink(da, &cps(&fa_name)))),
         ("rmdir", peak(&image, &|fs| fs.rmdir(ROOT_INO, &cps("empty")))),
         ("truncation of the 1,000-extent file", peak(&image, &|fs| fs.truncate(fb))),
-        // A skipped access time is Ok with nothing changed: count it refused.
         ("access time", peak(&image, &|fs| {
             fs.now = later;
-            fs.accessed(fb)?;
-            if fs.changed() { Ok(()) } else { Err(E_NOSPC) }
+            fs.accessed(fb)
         })),
     ];
     for (what, blocks) in results {
