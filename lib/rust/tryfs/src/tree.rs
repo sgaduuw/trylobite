@@ -17,7 +17,8 @@ use crate::node;
 use crate::store::Store;
 use crate::Result;
 
-/// Levels a tree may have: far more than FS_MAX_BLOCKS blocks need.
+/// Levels a tree may have: far more than growth or churn reaches (churn
+/// can make four, since delete never merges leaves).
 pub(crate) const DEPTH: usize = 8;
 
 /// The words of the longest value, an inode's.

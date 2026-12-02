@@ -278,7 +278,8 @@ fn list(blocks: impl Iterator<Item = i64>) -> String {
 /// The superblocks, and the blocks: "free" those the mounted tree and
 /// boot record leave, held ones included, since the next commit frees
 /// them; "held" those the older superblock alone still needs; and
-/// "reserve", how many free blocks ordinary calls leave (`Fs::reserve`).
+/// "reserve", how many free blocks only a change that frees space may
+/// take (`Fs::reserve`).
 fn info(fs: &mut Disk) -> tryfs::Result<String> {
     let supers: Vec<String> = fs.supers.iter().map(|&s| super_json(s)).collect();
     let free = list((FS_SUPERS..fs.blocks).filter(|&b| !fs.in_use(b) || fs.is_held(b)));

@@ -155,7 +155,12 @@ way to it; a root that splits gets a new root above it. A node left
 empty is taken out of its parent, and a root with one child gives way
 to it. There are no links between siblings, which copy-on-write would
 have to keep up: the next leaf is found from the parent's next key. A
-tree has at most 8 levels, far more than `FS_MAX_BLOCKS` blocks need.
+tree has at most 8 levels. Growth alone keeps one to three levels
+on any disk this filesystem can have, but not every node need stay half
+full: `delete` takes out an emptied node and never merges leaves, so
+churn (many records made, most of them removed) can leave sparse inner
+nodes and reach four levels on few live blocks. Eight is far more than
+growth or churn reaches.
 
 Keys compare word by word, a shorter key first when one is the start of
 the other. Every key starts with an inode number and a kind, so each
@@ -200,9 +205,14 @@ is the root directory, `/`.
 Reading moves the access time only while it is no later than the
 modification or change time, as Linux's `relatime` has it: so `ls -lu`
 says whether a file was read since it last changed, and reading does
-not write the disk every time. It moves only to a time later than both:
-with the clock not past the file's changes, reading leaves it as it is,
-since the new time would still be due and every read would write one.
+not write the disk every time. There is no other rule (Linux's 24 hours
+has no counterpart here), so a file read once after each change has
+its access time moved once. It moves only to a time past both changes:
+with the clock not past the file's changes (`now` no later than either),
+reading leaves it as it is, since the new time would still be due and
+every read would write one. The time is best effort: when the update
+finds no block, even in the reserve (Transactions), the read is served
+and the time left as it was.
 
 ## Directories
 
@@ -251,6 +261,38 @@ finds the older tree damaged, the mount still succeeds, the older
 superblock is marked as having a damaged tree, and what was held stays
 held: holding too much is harmless. `statfs` counts held blocks as in
 use, since none can be had before the next commit.
+
+A **reserve** of free blocks is kept back from ordinary allocations, so
+that a full disk can still be read and emptied: it is `min(RESERVE_BLOCKS,
+blocks / RESERVE_SHARE)` blocks, with both constants 27 (`include/layout.s`
+says how 27 was measured and why), so none below 27 blocks, 9 at 243 and
+27 from 729. Once only the reserve is free, a call that needs a block
+fails with `E_NOSPC`. Only the calls that free space may take it:
+`unlink`, `rmdir`, `open` with `O_TRUNC` of a non-empty file, and a
+`rename` that replaces a file, and the update of an access time, which
+is best effort (Inodes). The rule is scoped to the operation that frees,
+not to the whole call, so the write that follows a truncation (the host
+tool's `put` truncates, then writes) takes ordinary blocks and is
+refused at the reserve like any write. The host tool keeps the same rule.
+
+What the reserve keeps costs disk. The smallest disk `make` builds grew
+from 132 to 137 blocks (measured at 1b3e185 against 1c3822d, the commit
+before the reserve). A test that fills a disk close to full has the
+reserve in its arithmetic: the two that did (`tests/test_ssh.py`,
+`tests/test_text_tools.py`) went from 120 to 128 blocks, each saying in
+its docstring what it needs.
+
+A commit that holds more than is free beyond the reserve, which is any
+commit after a delete bigger than that free space, commits nothing once
+more (the *release commit*, in `Fs::commit`, so the host tool does it
+too): the second superblock names the same tree, so the older one
+names it too and nothing is held, and the blocks the delete freed are
+free at once, for the next call. Without it a full disk could not be
+emptied: what `rm` frees would stay held until a commit that has no
+block to be made with. The cost: until the next commit, the older
+superblock names the same tree as the newer, so a damaged newest tree
+has no older one to fall back to. A commit that holds no more than is
+free beyond the reserve does not release, and keeps the fallback.
 
 So the machine may power off at any time and the disk holds a whole
 filesystem: the old one until the superblock is written, the new one
@@ -354,7 +396,7 @@ file's last block) and `E_BUSY`.
 | `FS_RMDIR` (10) | `rmdir(path)` | removes an empty directory (`E_NOTEMPTY` otherwise); the root is `E_BUSY`, a name `.` or `..` `E_INVAL` |
 | `FS_CHDIR` (11) | `chdir(path)` | makes the directory the caller's current one; a file is `E_NOTDIR` |
 | `FS_GETCWD` (12) | `getcwd(buffer, n)` | the current directory's path from the root, ended with 0, to the buffer: its length. `E_NOROOM` (Unix's `ERANGE`) when it and its 0 need more than `n` trytes, `E_NAMETOOLONG` when it is longer than `PATH_MAX` |
-| `FS_STATFS` (13) | `statfs(buffer)` | how full the disk is, four words at the word-aligned buffer: `SF_BLOCKS` (in the filesystem) and `SF_BFREE` (free, held blocks not among them: Transactions), `SF_INODES` and `SF_IFREE`. Inodes take no fixed room, so `SF_IFREE` is as many as the free blocks would hold as leaves of inodes (`INODES_PER_BLOCK`, 344, each), and `SF_INODES` those and the ones in use. `bin/df` says them |
+| `FS_STATFS` (13) | `statfs(buffer)` | how full the disk is, four words at the word-aligned buffer: `SF_BLOCKS` (in the filesystem) and `SF_BFREE` (the free blocks less the reserve, floored at 0, as Unix's `f_bavail`: what an ordinary change can use, held blocks not among them: Transactions), `SF_INODES` and `SF_IFREE`. Inodes take no fixed room, so `SF_IFREE` is as many as `SF_BFREE` blocks would hold as leaves of inodes (`INODES_PER_BLOCK`, 344, each), and `SF_INODES` those and the ones in use. `bin/df` says them, so its Used (`SF_BLOCKS` less `SF_BFREE`) counts the reserve, and its Free is the host tool's `info` `free`, less `held`, less `reserve`, floored at 0 |
 | `FS_RENAME` (14) | `rename(from, to)` | gives what `from` names the name `to`, in the same directory or another; a directory moved to another parent gets that as its `..`. A file already named `to` is replaced, and freed if that was its last name; the same file under both names is left alone. Below, what it refuses |
 | `FS_UTIMES` (15) | `utimes(path, times)` | sets its access and modification times from four words at the word-aligned `times`: seconds and nanoseconds for each. Nanoseconds of `UTIME_NOW` (−1) set that time to now, `UTIME_OMIT` (−2) leave it, and any other outside 0 to 999,999,999 is `E_INVAL`. The change time becomes now |
 | `FS_CHMOD` (16) | `chmod(path, mode)` | sets its permissions; a mode outside 0 to 0o7777 is `E_INVAL` |
@@ -665,6 +707,7 @@ names). That program takes the commands above and more (`mv`, `rmdir`,
 answers in lines of JSON, which is how the tests read a disk:
 `tools.fs.Filesystem` wraps it. `info` gives the filesystem's numbers
 (`blocks`, `disk_blocks`, `inodes`, `next_ino`, `root`, `seq`, `boot`),
+`reserve`, the free blocks only a change that frees space may take,
 `supers`, each superblock's state as mounting found it (`good`,
 `damaged`, `missing` or `tree damaged`) and its commit, `super`, the one
 the filesystem's state is from, `free`, the blocks the mounted tree and
