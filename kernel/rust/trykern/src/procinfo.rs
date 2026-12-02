@@ -45,7 +45,8 @@ fn proc_info(p: Proc) -> Word {
         0 // none once it has ended
     } else {
         // Its tables, and every page of its own they map: its image's,
-        // its windows' and its heap's (a thread's record has none).
+        // its stack's, its windows' and its heap's (a thread's record
+        // has none).
         PAGES_PER_PROCESS - 1 + q.get(PCB_MAPPED).max(1)
     };
     store_at(b, PI_PAGES, pages);

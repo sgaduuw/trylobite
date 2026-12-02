@@ -715,7 +715,8 @@ impl<S: Store> Fs<S> {
     /// in slot `s`, if it is a sound one ([`extent_ok`]). Only its head is
     /// read ([`ExtentHead`]): its sums are the reads' to check, not the mount's.
     /// Not inlined, so that its words are not in the frame of
-    /// [`Fs::walk`], which recurses on the file server's tight stack.
+    /// [`Fs::walk`], which recurses on the file server's stack (tight under
+    /// its old limit of 9,597 trytes; each level still counts).
     #[inline(never)]
     fn leaf_extent(&self, s: Slot, pos: usize) -> Option<(i64, i64)> {
         let n = node::vlen(&self.store, s, pos);

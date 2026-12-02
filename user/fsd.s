@@ -24,8 +24,15 @@
         .gp   USER_GP
 
 # Start: a stack below the image, and the Rust, which never returns.
+# The store into the lowest word of leaf page -FS_STACK_PAGES faults
+# once, and the kernel maps every stack page down to it (rk_fault): the
+# pages tools/server.py fits the deepest call in are all there before
+# the first call, so none is taken while one is served, when the kernel
+# might have none left to give.
 fs_main:
         li    sp, USER_SP
+        li    t0, V_USER - 9840 - FS_STACK_PAGES * PAGE
+        sw    zero, 0(t0)
         call  fs$fsd_main
 
 # fs_exit(code): end, with code, an i32.

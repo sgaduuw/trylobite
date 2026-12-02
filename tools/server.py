@@ -8,7 +8,7 @@ target, and `detrytus ll` translates their LLVM IR into assembly, only
 the server's entry (fsd_main) and what it calls. user/fsd.s includes
 the result in its program's section, after its start code and runtime.
 The build fails if the deepest chain of calls could take more stack
-than the server has (STACK).
+than the server maps at boot (STACK).
 
 A program of the image shares the build's one symbol table with the
 kernel and every other program (AGENTS.md), and the kernel's Rust has
@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tools import toolchain
+from tools import fs, toolchain
 from tools.kernel import RUST_TARGET, BuildError, run
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -41,11 +41,9 @@ PREFIX = "fs$"
 RUNTIME = {"abort", "memcpy", "memmove", "memset", "memcmp", "bcmp"}
 CRATES = ("fsd", "tryfs", "core")
 
-# The stack is below V_USER, in the image's first page: fs_main points
-# sp at V_USER and the page's lower half is all it has (V_ARGV's word
-# is at its bottom). The deepest chain of calls must fit, with room for
-# the system calls' own words.
-STACK = 9840 - 243
+# The assembly user/fsd.s has, which the translation calls (fs_sum.s is
+# included there).
+ASM = (ROOT / "user" / "fsd.s", ROOT / "user" / "fs_sum.s")
 
 # Functions that call themselves, and how deep they may go: tryfs's
 # mount walks the tree, which is at most DEPTH (tree.rs) levels.
@@ -53,6 +51,14 @@ RECURSIVE = {"4walk": 8}
 
 LABEL = re.compile(r"^([A-Za-z_$.][\w$.]*):", re.M)
 NAME = re.compile(r"[A-Za-z_$.][\w$.]*")
+
+
+def asm_leaf(texts: list[str]) -> int:
+    """The largest frame any function of the assembly takes, read as
+    functions() reads the translation's: the frame walk sees only the
+    translation, and these functions are its leaves (they call nothing
+    back; fs_main, which calls the entry, takes no frame)."""
+    return max((n for t in texts for n in functions(t)[0].values()), default=0)
 
 
 def work_dir() -> Path:
@@ -97,6 +103,7 @@ def functions(text: str) -> tuple[dict[str, int], dict[str, set[str]]]:
     first: dict[str, int] = {}
     pushed: dict[str, int] = {}
     calls: dict[str, set[str]] = {}
+    pointers: set[str] = set()
     local = re.compile(r"\$[LS]\d+$")
     current = None
     for line in text.splitlines():
@@ -118,6 +125,20 @@ def functions(text: str) -> tuple[dict[str, int], dict[str, set[str]]]:
         m = re.search(r"\b(?:call|tail|j)\s+([\w$.]+)", line)
         if m and not local.search(m[1]):  # a call, or a jump to a function
             calls[current].add(m[1])
+        if re.search(r"\bjalr\s+ra,", line):  # a call through a pointer
+            pointers.add(current)
+    # A call through a pointer may reach any function whose address the
+    # translation writes as data (a dyn's vtable, every entry of a line):
+    # count each as its callee. Not seen: a function's address taken with
+    # `la`, or a tail call through a register (`jalr zero, 0(reg)`); the
+    # translation has neither today (checked 2026-12-03).
+    taken = {
+        name
+        for line in re.findall(r"^\s*\.tryte\b.*$", text, re.M)
+        for name in re.findall(r"\(([\w$.]+)\)", line)
+    } & set(frames)
+    for f in pointers:
+        calls[f] |= taken
     return frames, calls
 
 
@@ -125,7 +146,9 @@ def stack_depth(text: str, entry: str = ENTRY) -> tuple[int, list[str]]:
     """The most stack the translation can take from entry down: each
     function's frame (its first addi sp, sp, -N, and the largest after it,
     which makes room for a call's arguments), along its deepest chain of
-    calls, a jump to another function counted as a call. A function that
+    calls, a jump to another function counted as a call, and a call through
+    a pointer as a call to every function whose address the translation
+    writes as data. A function that
     calls itself counts RECURSIVE's bound times; any other recursion is a
     BuildError."""
     frames, calls = functions(text)
@@ -152,6 +175,36 @@ def stack_depth(text: str, entry: str = ENTRY) -> tuple[int, list[str]]:
     return deepest(entry, ())
 
 
+# The stack runs down from V_USER, where fs_main points sp, through the
+# lower half of the image's first page and the FS_STACK_PAGES pages below
+# it, which fs_main maps at boot: 9,840 trytes of whole words in the
+# half (a word is centred: the one at sp covers sp - 1 to sp + 1, so
+# the lowest is at
+# V_USER - 9840, where fs_main's store goes for page 0) and PAGE for
+# each page. The deepest chain of calls must fit in those, so that no
+# page is taken while the server serves a call: past them the stack
+# would still grow, but a page the kernel has not got then ends the
+# server mid-call. Less ASM_LEAF, the largest frame of the assembly the
+# translation calls (fs_find's word today), which the frame walk over
+# the translation cannot see. System calls take none of the user stack
+# (kernel/trap.s switches to the process record), and the server
+# catches no signals, so nothing else goes below it.
+ASM_LEAF = asm_leaf([p.read_text() for p in ASM])
+STACK = 9840 + fs.L["FS_STACK_PAGES"] * fs.PAGE - ASM_LEAF
+
+
+def check_stack(text: str) -> int:
+    """The translation's deepest chain of calls, in trytes; a BuildError
+    naming it if it could take more stack than STACK."""
+    depth, chain = stack_depth(text)
+    if depth > STACK:
+        raise BuildError(
+            f"the file server may take {depth} trytes of stack, more than "
+            f"{STACK}: {' -> '.join(chain)}"
+        )
+    return depth
+
+
 def build(out: Path = OUT) -> Path:
     binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
     if binary is None:
@@ -163,12 +216,7 @@ def build(out: Path = OUT) -> Path:
         raw = Path(work) / "fsd.s"
         run([binary, "ll", "--root", ENTRY, *map(str, ir), "-o", str(raw)])
         text = raw.read_text()
-        depth, chain = stack_depth(text)
-        if depth > STACK:
-            raise BuildError(
-                f"the file server may take {depth} trytes of stack, more than "
-                f"{STACK}: {' -> '.join(chain)}"
-            )
+        check_stack(text)
         out.write_text(prefixed(text))
     return out
 

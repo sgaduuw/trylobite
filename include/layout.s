@@ -518,8 +518,9 @@
         .equ  PI_STATE,   0               # one of the ST_ values below
         .equ  PI_PARENT,  3               # its parent, or NO_PARENT
         .equ  PI_PAGES,   6               # pages it holds: its four, its image's
-                                          # above its own, its block windows and
-                                          # its heap; 0 once ended
+                                          # above its own, its stack's below it,
+                                          # its block windows and its heap; 0
+                                          # once ended
         .equ  PI_CPU,     9               # ticks it has run in user mode
         .equ  PI_NAME,   11               # its name: PROC_NAME trytes from here
         .equ  PROC_NAME,  9               # PROC_NAME_MAX code points and a 0
@@ -1272,6 +1273,13 @@
                                           # stack may grow to: all above the device
                                           # pages but one, left unmapped as a guard
         .equ  V_STACK_LOW, V_USER + PAGE * STACK_LEAF - 9841   # its first tryte
+        .equ  FS_STACK_PAGES, 1           # the stack pages below its own the file
+                                          # server maps at boot (user/fsd.s,
+                                          # fs_main), and tools/server.py fits its
+                                          # deepest chain of calls in: a page taken
+                                          # while it serves could be one the kernel
+                                          # has not got, which ends it with the call
+                                          # half done
         .equ  PCB_HEAP,   132             # pages of heap it has (brk), from leaf
                                           # entry PCB_IMAGE on: those entries say
                                           # which

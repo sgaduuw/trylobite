@@ -313,7 +313,8 @@ impl<S: Store> Fs<S> {
 
     /// Put extent `e` of inode `ino`, ending before file block `end`,
     /// through the caller's value buffer `buf`: a buffer of its own would
-    /// be a second one on the file server's stack, which is tight.
+    /// be a second one on the file server's stack, which was tight under
+    /// its old limit of 9,597 trytes; the one buffer is kept.
     fn put_extent(&mut self, ino: i64, end: i64, e: &Extent, buf: &mut [i64; VALUE_MAX]) -> Result<()> {
         let n = e.value(buf);
         self.put(&Key::extent(ino, end), &buf[..n])

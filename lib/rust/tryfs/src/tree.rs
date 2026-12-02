@@ -35,7 +35,9 @@ const SIZED_MAX: usize = node::ROOM / 8;
 const _: () = assert!(IT_KEY as usize + 2 + (INLINE_MAX as usize).div_ceil(3) <= SIZED_MAX);
 
 // An extent of EXT_MAX blocks is as long a value, no more: it sits in an
-// Item on the file server's stack, which is why EXT_MAX is no larger.
+// Item on the file server's stack. That stack's old limit, 9,597 trytes
+// (tools/server.py, before the server mapped its stack at boot), is why
+// EXT_MAX was held to 12; it is left as it is.
 const _: () = assert!(EX_SUMS + EXT_MAX == VALUE_MAX as i64);
 
 /// The way from the root down to a leaf: each node's block, and the
