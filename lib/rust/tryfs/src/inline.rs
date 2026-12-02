@@ -63,7 +63,9 @@ impl<S: Store> Fs<S> {
     /// than the end of `pos`'s block (PAGE - pos % PAGE) or the file's
     /// size, whichever comes first: an inline file's span ends at its
     /// size. E_IO for a node or block that is not what was written, with
-    /// `bad_block` naming it; E_FBIG past the largest file.
+    /// `bad_block` naming it, and for an inline file whose size is past
+    /// its value's trytes, naming none (its leaf's sum is sound); E_FBIG
+    /// past the largest file.
     pub fn read_at(&mut self, ino: i64, pos: i64) -> Result<Span> {
         let (fb, off) = in_block(pos)?;
         // The inode's size tells which lookup to make, at no cost: the
@@ -73,8 +75,16 @@ impl<S: Store> Fs<S> {
         // always inline, so its value is asked for first; an inline file
         // has no blocks, so finding the value settles it, and only a small
         // file in blocks takes a second lookup.
-        if self.iget(ino)?.size <= INLINE_MAX {
+        let size = self.iget(ino)?.size;
+        if size <= INLINE_MAX {
             if let Some((s, at, n)) = self.inline_slot(ino)? {
+                // The caller copies up to the size from the value's first
+                // word, so a size past the value's trytes would hand out
+                // the next item's words as the file's. Only a bug makes
+                // one (check reports it): refused, not read.
+                if size > 3 * n as i64 {
+                    return Err(E_IO);
+                }
                 if pos >= 3 * n as i64 {
                     return Ok(Span::Zeros);
                 }

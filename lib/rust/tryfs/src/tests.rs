@@ -872,6 +872,25 @@ fn check_reports_an_inline_file_that_also_has_an_extent() {
     assert_eq!(says(&std::format!("directory {dir}: has inline data")), 1, "{bad:#?}");
 }
 
+/// An inline file whose size is past its value's trytes is refused, not
+/// read: the file server copies up to the size from the value's first
+/// word, so it would hand out the next item's words as the file's. Only
+/// a bug makes one (check reports it), so no read of it is right.
+#[test]
+fn reading_an_inline_file_sized_past_its_value_is_e_io() {
+    use crate::inline::Span;
+    let mut fs = new(40);
+    let f = fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap().ino;
+    // A later inode, whose record follows f's value in the leaf.
+    fs.create(ROOT_INO, &cps("later"), T_FILE, MODE_FILE).unwrap();
+    set_inline(&mut fs, f, &[1, 2]);
+    set_size(&mut fs, f, 6);
+    assert!(matches!(fs.read_at(f, 0), Ok(Span::At(..))), "the control: two words hold six trytes");
+    set_size(&mut fs, f, 7);
+    assert!(matches!(fs.read_at(f, 0), Err(E_IO)), "seven trytes from two words");
+    assert!(matches!(fs.read_at(f, 6), Err(E_IO)), "at the first tryte past the value too");
+}
+
 #[test]
 fn check_reports_inline_data_past_inline_max_or_of_no_inode() {
     let mut fs = new(40);
