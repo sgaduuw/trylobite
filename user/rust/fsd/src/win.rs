@@ -148,12 +148,16 @@ impl Windows {
         self.w[k].dirty = true;
     }
 
-    /// Make window `k`, which must not be dirty, a scratch window: zeroed,
-    /// clean and no block's, so that nothing takes it for one or writes
-    /// it out. spawn puts an inline program in window 0 so, where a
+    /// Make window `k` a scratch window: zeroed, clean and no block's, so
+    /// that nothing takes it for one or writes it out. E_IO if it is
+    /// dirty. spawn puts an inline program in window 0 so, where a
     /// program's first block goes. Touched, so that the next load takes
     /// another window while a clean one is left.
     pub fn scratch(&mut self, k: usize) -> Result<()> {
+        // E_IO rather than dropping a change the commit has not written.
+        if self.w[k].dirty {
+            return Err(E_IO);
+        }
         self.make(k)?;
         let p = base(k).wrapping_sub(1); // the first tryte
         unsafe { core::ptr::write_bytes(p, 0, 3 * BLOCK_WORDS as usize) };

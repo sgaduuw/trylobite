@@ -106,8 +106,9 @@ def test_a_damaged_program_does_not_run(shell):
 
 
 def test_appending_to_a_block_keeps_what_was_there(shell):
-    first = "x" * 99 + "\n"
+    first = ("x" * 99 + "\n") * 25  # past INLINE_MAX, so in a block
     on = bin_disk(etc_init="", log=first)
+    assert Filesystem.load(on[0]).stat("log").blocks == 1, "precondition"
     out = console(shell, "echo more >> log\ncat log\n", on)
     assert f"$ cat log\n{first}more\n" in out, out
     assert Filesystem.load(on[0]).read("log") == first + "more\n"
@@ -177,31 +178,48 @@ msg:    .string "the whole image\\n"
 
 
 def test_a_write_from_a_buffer_not_the_callers_changes_nothing():
-    # Both ways a write fills a block: a part of one, from a copy of the
-    # old block (a), and a whole one, from nothing (b). Each fails E_FAULT,
-    # its data block fresh and dirty in a window by then, and the call's
-    # abort must drop it: the mkdir after commits, and would write it.
-    a, b = "kept in a\n" * 10, "kept in b\n" * 10
-    on = disk(a=a, b=b)
+    # Every way a write fills its trytes: a part of a block, from a copy
+    # of the old block (a), a whole block, from nothing (b), and a part
+    # of an inline file, in a fresh copy of its leaf (c). Each fails
+    # E_FAULT, its block or leaf fresh and dirty in a window by then, and
+    # the call's abort must drop it: the mkdir after commits, and would
+    # write it. a and b are past INLINE_MAX, so in blocks.
+    a, b, c = "kept in a\n" * 300, "kept in b\n" * 300, "kept in c\n" * 10
+    on = disk(a=a, b=b, c=c)
     before = Filesystem.load(on[0])
+    assert before.stat("a").blocks == before.stat("b").blocks == 1, "precondition"
+    assert before.stat("c").blocks == 0, "precondition: c is inline"
     program = report(
         open_("pa", "O_WRONLY"),
         open_("pb", "O_WRONLY"),
+        open_("pc", "O_WRONLY"),
         lseek(0, 5, "SEEK_SET"),
         write_from(0, 2, "V_USER + 9841"),  # its second tryte is past the page
         lseek(0, 0, "SEEK_CUR"),
         write_from(1, PAGE, "V_USER"),  # a whole block from the centre: half past
         lseek(1, 0, "SEEK_CUR"),
+        lseek(2, 5, "SEEK_SET"),
+        write_from(2, 2, "V_USER + 9841"),
+        lseek(2, 0, "SEEK_CUR"),
         mkdir("d"),
-        data=string("pa", "a") + string("pb", "b") + string("d", "d"),
+        data=string("pa", "a")
+        + string("pb", "b")
+        + string("pc", "c")
+        + string("d", "d"),
     )
-    assert said(run(program, disk=on)) == [0, 1, 5, E_FAULT, 5, E_FAULT, 0, 0]
+    assert said(run(program, disk=on)) == [
+        *(0, 1, 2),
+        *(5, E_FAULT, 5),
+        *(E_FAULT, 0),
+        *(5, E_FAULT, 5),
+        0,
+    ]
     made = Filesystem.load(on[0])
     assert made.is_dir("d"), "precondition: the mkdir committed"
-    for name, text in (("a", a), ("b", b)):
+    for name, text in (("a", a), ("b", b), ("c", c)):
         assert made.read(name) == text
         was, now = before.stat(name), made.stat(name)
-        assert (now.size, now.mtime) == (was.size, was.mtime)
+        assert (now.size, now.mtime, now.blocks) == (was.size, was.mtime, was.blocks)
 
 
 def test_a_program_damaged_past_its_first_lot_does_not_run():

@@ -256,14 +256,17 @@ def test_mkdir_and_rmdir():
 
 
 def test_a_full_disk_says_so_and_stays_whole():
-    # Six blocks: blocks 0 and 1 the superblocks, the tree's one leaf at
-    # 5. Each change writes the leaf afresh (copy on write), and the block
-    # it leaves is held one commit more, for the older superblock's tree.
-    # The open copies the leaf to 4 and holds 5; the first write takes 2
-    # for data and 3 for the leaf, holding 4 and freeing 5; the second
-    # write's block and leaf copy find one free block between them, 5, so
-    # it finds no room. A directory takes no block of its own: mkdir
-    # copies the leaf into 5.
+    # Six blocks: blocks 0 and 1 the superblocks and the tree's one leaf
+    # leave three. Each change writes the leaf afresh (copy on write), and
+    # the block it leaves is held one commit more, for the older
+    # superblock's tree. The open copies the leaf and holds the old one,
+    # leaving two free; the first write, one tryte, is inline, so it only
+    # copies the leaf again, holding the open's copy and freeing the
+    # first: two free. The second, at PAGE, takes the file past
+    # INLINE_MAX, so the same call moves it to block 0: block 0, block 1
+    # and the leaf's copy want three of the two, and it finds no room
+    # (on seven blocks it fits). A directory takes no block of its own:
+    # mkdir copies the leaf into a free one.
     program = report(
         open_("p", W + C),
         write(0, 1),

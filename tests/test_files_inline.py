@@ -104,7 +104,7 @@ def leaves_holding(on, text: str) -> list[int]:
     return found
 
 
-def test_a_damaged_inline_file_reads_as_an_error():
+def test_a_damaged_inline_file_is_never_served():
     # The file is put first and another after it, so that both trees the
     # superblocks name hold its leaf, each a copy: one tryte of the file
     # is changed in each. The leaf's sum covers it, so mounting checks it
