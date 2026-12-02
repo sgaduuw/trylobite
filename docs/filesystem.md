@@ -558,7 +558,7 @@ this change touched, measured between 18,663 and 20,264 across them.
   against 762 (the superblock's `SB_SEQ` before and after,
   on a copy of its disk): its `tee` makes fewer, larger writes, which
   follows the write path's speed rather than measuring it.
-- **The file server's image** is 92,802 trytes against 84,483, six
+- **The file server's image** is 92,859 trytes against 84,483, six
   pages (The file server).
 
 ## Paths
@@ -777,7 +777,7 @@ The server (`user/rust/fsd`, with its system-call stubs and start in
 `user/fsd-rust.s`, which `user/fsd.s` includes; `make kernel` builds it
 with the kernel's Rust. Its image takes `FS_PAGES` (6) pages, the only
 built-in program of more than one (its `IMAGE_PAGES` word, kernel.md,
-Memory): 92,802 trytes measured on 2026-12-02 (84,483 at e227af2, before
+Memory): 92,859 trytes measured on 2026-12-02 (84,483 at e227af2, before
 small files, of the 88,573 five pages hold; 77,199 at 7c230dc), of
 108,256 that six pages hold, `user/fsd.s` working the count out from the
 image's end. `tools/server.py` also checks that its deepest chain of

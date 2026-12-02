@@ -4514,8 +4514,9 @@ earlier formats.
   `write_at`); left, since the build's own movement is larger than what
   it would save.
 - **The file server took a sixth page.** Its image grew from 84,483 to
-  92,802 trytes (2026-12-02, against e227af2, `fs_end - V_USER`; 91,755
-  before the place cache), past
+  92,859 trytes (2026-12-02, against e227af2, `fs_end - V_USER`; 92,802
+  before `read_at`'s size check on an inline value, 91,755 before the
+  place cache), past
   the 88,573 five pages hold, after cuts in the same change (one
   `write_block` body through `&mut dyn`, `up` never inlined) took back
   what they could; `user/fsd.s` works out `FS_PAGES` from the image's
