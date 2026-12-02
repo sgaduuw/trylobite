@@ -952,3 +952,38 @@ impl Line {
         self.len = 0;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec::Vec;
+
+    /// A writer that counts its write calls.
+    struct Counted(Vec<u8>, usize);
+
+    impl Write for Counted {
+        fn write(&mut self, buf: &[u8]) -> Result<usize> {
+            self.1 += 1;
+            self.0.write(buf)
+        }
+    }
+
+    #[test]
+    fn copy_writes_a_block_in_three_calls() {
+        let data: Vec<u8> = (0..19_683u32).map(|i| (i % 251) as u8).collect();
+        let mut out = Counted(Vec::new(), 0);
+        assert_eq!(copy(&mut &data[..], &mut out).unwrap(), 19_683);
+        assert_eq!((out.0 == data, out.1), (true, 3));
+    }
+
+    #[test]
+    fn a_buffered_reader_gives_lines() {
+        let mut r = BufReader::new(&b"one\ntwo"[..]);
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        assert_eq!(line, "one\n");
+        line.clear();
+        r.read_line(&mut line).unwrap();
+        assert_eq!(line, "two");
+    }
+}

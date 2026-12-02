@@ -129,6 +129,8 @@ pub(crate) fn abort() -> ! {
     unsafe { raw_abort() }
 }
 
+// A host test links std, which brings its own.
+#[cfg(not(test))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     // Panics abort before they get here (detrytus docs/rust.md).

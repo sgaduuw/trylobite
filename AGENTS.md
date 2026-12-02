@@ -227,9 +227,11 @@ pipe.
   `rust-src` and the `riscv32imac-unknown-none-elf` target, and paths
   mapped away: `tools/toolchain.py`) and `detrytus ll`, with
   `lib/rust/start.s` as its start code and runtime (the system call
-  entry `sys`, `brk`, `memcpy` and the rest). `bin_disk` in
-  `tests/kernel.py` makes room for every program; a test that writes
-  much asks for more blocks.
+  entry `sys`, `brk`, `memcpy` and the rest). trystd's parts that make
+  no system call (the I/O traits, `copy`, `BufReader`) have host tests,
+  `cargo test` in `lib/rust/trystd`; the rest is tested from inside, by
+  `tests/rstd.rs`. `bin_disk` in `tests/kernel.py` makes room for every
+  program; a test that writes much asks for more blocks.
 - **Servers are found by name** (`kernel/rust/trykern/src/names.rs`): a server calls
   `register` once it is ready, and a client calls `lookup`, with
   `LOOKUP_WAIT` when it may start before its server, and checks the
