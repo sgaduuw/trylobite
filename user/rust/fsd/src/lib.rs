@@ -270,6 +270,16 @@ impl Server {
             }
             Err(_) => self.fs.abort(),
         }
+        // A block that failed its sum is named in the kernel log, where an
+        // operator looks, since the caller hears only E_IO. The crate only
+        // sets bad_block, so it is set back here after every call: a later
+        // E_IO from the disk itself must not name this one.
+        if self.fs.bad_block != NO_BLOCK {
+            if result == Err(E_IO) {
+                sys::bad_sum(self.fs.bad_block);
+            }
+            self.fs.bad_block = NO_BLOCK;
+        }
         let answer = match result {
             Ok(v) => v,
             Err(e) => e,
@@ -750,13 +760,20 @@ impl Server {
         if node.mode & MODE_SETGID != 0 {
             sys::set_word(runas, ((SA_RUNAS + RA_GID) / 3) as usize, node.gid);
         }
-        let first = self.fs.bmap(ino, 0)?;
+        // The first block is checked like any read (damage would pass for
+        // a file that is no program, unlogged), and read straight into
+        // window 0, where the first lot wants it, so that it is read and
+        // summed once, not again by the lot. read_into asks that the
+        // window not be dirty: nothing is yet, as this call has changed
+        // nothing and every call before it committed or was aborted.
+        let (first, sum) = self.fs.bmap_sum(ino, 0)?;
         if first == NO_BLOCK {
             return Err(E_NOEXEC);
         }
-        let s = self.fs.store.load(first)?;
-        let magic = self.fs.store.word(s, 0);
-        let size = self.fs.store.word(s, 1); // EXEC_SIZE
+        self.fs.store.read_into(first, 0)?;
+        self.fs.check_data(0, first, sum)?;
+        let magic = self.fs.store.word(0, 0);
+        let size = self.fs.store.word(0, 1); // EXEC_SIZE
         if magic != EXEC_MAGIC || size < 0 || size + EXEC_HEAD > node.size {
             return Err(E_NOEXEC);
         }
@@ -767,19 +784,23 @@ impl Server {
         let mut child = E_NOPROC;
         let mut fb = 0; // the next block to hand over
         loop {
-            // This lot's blocks first, then read: looking them up may use
-            // any window.
+            // This lot's blocks and sums first, then read: looking them up
+            // may use any window. Each is checked before the kernel takes
+            // it, so a damaged program never runs.
             let n = ((end - fb * PAGE + PAGE - 1) / PAGE).min(NWIN);
             let mut blocks = [NO_BLOCK; NWIN as usize];
+            let mut sums = [0; NWIN as usize];
             for k in 0..n {
-                let b = self.fs.bmap(ino, fb + k)?;
+                let (b, sum) = self.fs.bmap_sum(ino, fb + k)?;
                 if b == NO_BLOCK {
                     return Err(E_NOEXEC); // a hole: not one the tools make
                 }
                 blocks[k as usize] = b;
+                sums[k as usize] = sum;
             }
             for k in 0..n as usize {
                 self.fs.store.read_into(blocks[k], k)?;
+                self.fs.check_data(k, blocks[k], sums[k])?;
             }
             let left = if fb == 0 {
                 // spawnas reads the ids from memory, so they sit in a
@@ -1167,12 +1188,11 @@ impl Server {
         if count <= 0 {
             return Ok(0);
         }
-        let b = self.fs.bmap(f.ino, fb)?;
-        if b == NO_BLOCK {
-            self.zeros_out(self.a[1], count)?;
-        } else {
-            let s = self.fs.store.load(b)?;
-            self.copy_out(win::first_tryte(s) + off, self.a[1], count)?;
+        // Through the block's sum (read_block): E_IO for trytes that are
+        // not the ones written, checked once a load, not once a read.
+        match self.fs.read_block(f.ino, fb)? {
+            None => self.zeros_out(self.a[1], count)?,
+            Some(s) => self.copy_out(win::first_tryte(s) + off, self.a[1], count)?,
         }
         self.accessed(f.ino);
         self.files[h].pos += count;

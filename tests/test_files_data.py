@@ -1,0 +1,234 @@
+"""The file server reads, writes and runs programs through the data sums
+(user/rust/fsd, lib/rust/tryfs data.rs): a block whose trytes are not
+the ones its extent's sum was taken over fails the call E_IO, and the
+server names the block in the kernel log, while the rest of the disk,
+the same file's other blocks too, still reads. Each test damages a disk
+image as tests/test_files_supers.py does, and finds a file's blocks
+through the host tool's stat."""
+
+import re
+from dataclasses import replace
+
+import pytest
+
+from tests.kernel import ROOT, TABLE_PAGES, assemble_file, bin_disk, run_image
+from tests.test_files import (
+    disk,
+    disk_program,
+    fs_more_pages,
+    lseek,
+    open_,
+    read,
+    report,
+    run,
+    said,
+    string,
+)
+from tests.test_files_write import mkdir
+from tools import fs
+from tools.fs import PAGE, Filesystem
+
+L = fs.L
+E_IO, E_FAULT = L["E_IO"], L["E_FAULT"]
+HELLO = "hello from a balanced-ternary machine"
+
+
+@pytest.fixture(scope="module")
+def shell():
+    return assemble_file(ROOT / "shell.s")
+
+
+def console(shell, typed: str, on) -> str:
+    """Everything the run printed, the kernel's log among it. Each test
+    here took 4.0 to 4.8 million steps on one hart (2026-12-02)."""
+    result = run_image(shell, input=typed, disk=on, max_steps=15_000_000)
+    assert result.exit_code == 0, result.console
+    return result.console
+
+
+def damage(on, path: str, k: int, tryte: int = 5) -> int:
+    """Change one tryte of file block k of path, its tryte'th, on the disk
+    itself and not through the filesystem, so that the block no longer
+    has the sum its extent records: that block's number."""
+    data = Filesystem(on[0].read_bytes()).stat(path).data
+    assert len(data) > k and data[k] != L["NO_BLOCK"], "precondition: block k is there"
+    blocks = fs.read_blocks(on[0])
+    at = L["BLOCK_T0"] + tryte
+    old = blocks[data[k]].tryte(at)
+    blocks[data[k]].set_tryte(at, old + 1 if old < fs.HALF else old - 1)
+    fs.write_blocks(on[0], blocks)
+    return data[k]
+
+
+BAD_SUM = re.compile(r"fsd: bad sum in block (-?\d+)\n")
+
+
+def bad_sums(out: str) -> list[int]:
+    """The blocks the file server named in the kernel log."""
+    return [int(n) for n in BAD_SUM.findall(out)]
+
+
+def unlogged(out: str) -> str:
+    """What was printed, without the file server's log lines, which may
+    come between a command and what it said."""
+    return BAD_SUM.sub("", out)
+
+
+def numbers(result) -> list[int]:
+    """The numbers a report program printed, the log's block numbers left
+    out."""
+    return said(replace(result, console=unlogged(result.console)))
+
+
+def test_a_damaged_data_block_reads_as_an_error(shell):
+    on = bin_disk(etc_init="", notes="kept on a ternary disk\n", other="fine\n")
+    b = damage(on, "notes", 0)
+    out = console(shell, "cat notes\ncat notes\ncat other\n", on)
+    # Each time: the block is not taken as good after a failure.
+    assert unlogged(out).count("$ cat notes\nsh: notes: error -14\n") == 2, out
+    assert "kept on" not in out, out
+    assert bad_sums(out) == [b, b], out
+    assert "$ cat other\nfine\n" in out, out  # the disk still serves
+
+
+def test_a_damaged_program_does_not_run(shell):
+    # /bin/ls, not the built-in: a program of two blocks, its second
+    # damaged, so the first, with the magic word, is sound.
+    on = bin_disk(etc_init="")
+    b = damage(on, "bin/ls", 1)
+    out = console(shell, "/bin/ls\nhello\n", on)
+    assert "$ /bin/ls\nsh: cannot start it: -14\n" in unlogged(out), out
+    assert "bin/" not in out.replace("$ /bin/ls", ""), out  # it listed nothing
+    assert bad_sums(out) == [b], out
+    assert f"$ hello\n{HELLO}\n" in out, out  # other programs still run
+
+
+def test_appending_to_a_block_keeps_what_was_there(shell):
+    first = "x" * 99 + "\n"
+    on = bin_disk(etc_init="", log=first)
+    out = console(shell, "echo more >> log\ncat log\n", on)
+    assert f"$ cat log\n{first}more\n" in out, out
+    assert Filesystem.load(on[0]).read("log") == first + "more\n"
+    assert bad_sums(out) == []
+
+
+def test_overwriting_a_file_reads_back(shell):
+    on = bin_disk(etc_init="")
+    out = console(shell, "write f the first text\nwrite f second\ncat f\n", on)
+    assert "$ cat f\nsecond\n" in out, out
+    assert Filesystem.load(on[0]).read("f") == "second\n"  # checked as it loads
+
+
+def test_the_rest_of_a_damaged_file_still_reads():
+    text = "a" * PAGE + "b" * 10
+    on = disk(f=text)
+    b = damage(on, "f", 0)
+    program = report(
+        open_("p"),
+        read(0, 5),  # block 0: damaged
+        lseek(0, PAGE, "SEEK_SET"),
+        read(0, 5),  # block 1: as it was written
+        lseek(0, 0, "SEEK_SET"),
+        read(0, 5),  # block 0 again: still damaged
+        data=string("p", "f"),
+    )
+    result = run(program, disk=on)
+    assert numbers(result) == [0, E_IO, PAGE, 5, 0, E_IO]
+    assert bad_sums(result.console) == [b, b]
+
+
+def write_from(fd: int, n: int, at: str) -> str:
+    """write(fd, at, n), at an address rather than a label."""
+    return f"""
+        li    a0, SYS_WRITE
+        li    a1, {fd}
+        li    a2, {at}
+        li    a3, {n}
+        sys"""
+
+
+SPAWN = """
+        CALL_FS
+        li    a2, FS_SPAWN
+        la    a3, p
+        li    a5, 0
+        sys"""
+
+
+def test_a_write_from_a_buffer_not_the_callers_changes_nothing():
+    # Both ways a write fills a block: a part of one, from a copy of the
+    # old block (a), and a whole one, from nothing (b). Each fails E_FAULT,
+    # its data block fresh and dirty in a window by then, and the call's
+    # abort must drop it: the mkdir after commits, and would write it.
+    a, b = "kept in a\n" * 10, "kept in b\n" * 10
+    on = disk(a=a, b=b)
+    before = Filesystem.load(on[0])
+    program = report(
+        open_("pa", "O_WRONLY"),
+        open_("pb", "O_WRONLY"),
+        lseek(0, 5, "SEEK_SET"),
+        write_from(0, 2, "V_USER + 9841"),  # its second tryte is past the page
+        lseek(0, 0, "SEEK_CUR"),
+        write_from(1, PAGE, "V_USER"),  # a whole block from the centre: half past
+        lseek(1, 0, "SEEK_CUR"),
+        mkdir("d"),
+        data=string("pa", "a") + string("pb", "b") + string("d", "d"),
+    )
+    assert said(run(program, disk=on)) == [0, 1, 5, E_FAULT, 5, E_FAULT, 0, 0]
+    made = Filesystem.load(on[0])
+    assert made.is_dir("d"), "precondition: the mkdir committed"
+    for name, text in (("a", a), ("b", b)):
+        assert made.read(name) == text
+        was, now = before.stat(name), made.stat(name)
+        assert (now.size, now.mtime) == (was.size, was.mtime)
+
+
+def test_a_program_damaged_past_its_first_lot_does_not_run():
+    # The second lot of a program longer than the server's windows: its
+    # blocks are checked before loadw as the first lot's are before
+    # spawnas. The child spawnas made never gets its whole image, and so
+    # never runs.
+    big = disk_program("""
+        la    a1, msg
+        li    a0, SYS_PUTS
+        sys
+        li    a0, SYS_EXIT
+        li    a1, 0
+        sys
+msg:    .string "the whole image\\n"
+        .org  V_USER + 12 * PAGE
+        .word 1
+""")
+    assert (len(big) + PAGE - 1) // PAGE > L["NWIN"] + 1, "precondition: two lots"
+    on = disk(48, dirs=("bin",), bin__big=big)
+    b = damage(on, "bin/big", L["NWIN"] + 1)
+    program = report(
+        SPAWN,
+        data=string("p", "/bin/big"),
+    )
+    result = run(
+        program, disk=on, ram_pages=L["P_PROG0"] + 80 + fs_more_pages() + TABLE_PAGES
+    )
+    assert numbers(result) == [E_IO]
+    assert "the whole image" not in result.console
+    assert bad_sums(result.console) == [b]
+
+
+def test_a_program_with_its_magic_damaged_fails_as_damaged():
+    # Not as a file that is no program (E_NOEXEC): the first block, which
+    # spawn reads the magic word and the size from, is checked before
+    # either is believed.
+    greet = disk_program("""
+        li    a0, SYS_EXIT
+        li    a1, 0
+        sys
+""")
+    on = disk(dirs=("bin",), bin__greet=greet)
+    b = damage(on, "bin/greet", 0, tryte=0)  # the magic word's low tryte
+    program = report(
+        SPAWN,
+        data=string("p", "/bin/greet"),
+    )
+    result = run(program, disk=on)
+    assert numbers(result) == [E_IO]
+    assert bad_sums(result.console) == [b]
