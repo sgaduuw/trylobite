@@ -785,8 +785,10 @@ image's end. Its stack runs down from `V_USER` like any process's, and
 boot, with one store into the lowest of them, so that no page is taken
 while it serves a call: one the kernel had run out of then would end
 the server with the call half done. `tools/server.py` checks that its
-deepest chain of calls fits in what boot mapped, the lower half of its
-page and those pages less `fs_find`'s word, 29,521 trytes, and fails
+deepest chain of calls fits in what boot mapped, down to the lowest
+word of those pages less the largest frame of `user/fsd.s`'s assembly
+(`fs_find`'s word), 29,520 trytes, a call through a pointer counted as
+a call to every function whose address the translation stores, and fails
 the build if it does not; it measured 9,504 on 2026-12-03 (9,225 at
 e227af2, 9,114 at 7c230dc, each then checked against a limit of 9,597
 that dated from before stacks grew, CONTEXT.md).

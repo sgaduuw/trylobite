@@ -257,10 +257,11 @@ pipe.
   image and one for the process; it also maps `FS_STACK_PAGES` of stack
   at boot (`fs_main`), which the tests' RAM formulas count.
   `tools/server.py` refuses a build whose image outgrows that or whose
-  deepest call chain outgrows the stack mapped at boot, so that no page
-  is taken mid-call: keep op methods `#[inline(never)]`, paths on the
-  stack only in the call that uses them, and no recursion but the
-  mount's walk. Every call that changes the disk is a transaction
+  deepest call chain outgrows the stack mapped at boot (a call through
+  a pointer counted against every function whose address the
+  translation stores), so that no page is taken mid-call: keep op
+  methods `#[inline(never)]`, paths on the stack only in the call that
+  uses them, and no recursion but the mount's walk. Every call that changes the disk is a transaction
   (`Fs::commit` or `Fs::abort`): change only through tryfs, and never
   reply before the commit.
 - **Devices are their drivers', not the kernel's.** The disk server,

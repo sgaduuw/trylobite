@@ -4582,16 +4582,25 @@ client then without files. So `fs_main` stores a zero into the lowest
 word of leaf page `-FS_STACK_PAGES` before the Rust starts, which maps
 pages -1 to -N in one fault at boot; they are never given back while it
 lives. A machine too small for them loses the server at boot, loudly.
-`FS_STACK_PAGES` is 1: three times the old room (29,521 trytes), for a
+`FS_STACK_PAGES` is 1: three times the old room (29,520 trytes), for a
 page of RAM out of 59,049 on a default machine. The tests' RAM formulas
 add it for a build with the file server.
 
-The check now means the same frame walk, against what boot mapped: the
-lower half of the page (9,841 trytes) and the `FS_STACK_PAGES` pages,
-less 3 trytes for `fs_find`, the one function in `user/fsd.s` that
-takes stack, which the walk over the translation cannot see. What it
-guarantees is that no page is taken while the server serves a call,
-not that memory is safe: past the budget the stack would still grow.
+The check now means the frame walk against what boot mapped: down to
+the lowest word fs_main's store maps, `V_USER - 9840 - FS_STACK_PAGES *
+PAGE` (frames are whole words, so 9,840 of the half page's 9,841 trytes
+count), less the largest frame of the assembly in `user/fsd.s` and
+`user/fs_sum.s` (`ASM_LEAF`, read from those files the way the
+translation is read: 3 trytes, `fs_find`'s word), which the walk over
+the translation cannot see. A call through a pointer counts as a call
+to every function whose address the translation stores as data: the
+one there is, tryfs's `Fs::fill_block` calling a `&mut dyn FnMut`,
+reaches the write closures of `inline::to_blocks` and `Server::write`,
+which appear only in vtables, and the bound stays 9,504 with them.
+Before this, a call through a pointer was not followed at all. What
+the check guarantees is that no page is taken while the server serves
+a call, not that memory is safe: past the budget the stack would still
+grow.
 System calls use none of the user stack (`kernel/trap.s` switches to
 the process record) and the server catches no signals, so nothing else
 needs room; a signal handler in it would.
@@ -4603,7 +4612,7 @@ so an overflow would write code).
 
 - **Measured, 2026-12-03.** Image 92,859 trytes, the same as before:
   the start code grew by 6 trytes and the translation's alignment took
-  them. Deepest chain 9,504 of 29,521, the rename that replaces a file
+  them. Deepest chain 9,504 of 29,520, the rename that replaces a file
   with extents (`Server::rename`, `rename_into`, `drop_link`,
   `free_data`, then the tree's `put`, `up` and `insert_at`). That figure
   is the walk's bound; the real rename of
