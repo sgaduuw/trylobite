@@ -8,15 +8,17 @@
 //! itself and its IN_PARENT. A directory's size is its entry count, `.`
 //! and `..` included, and its links are 2 and one for each
 //! subdirectory's `..`. A file's data is its extents, [ino, K_EXTENT,
-//! end] = [first block, length]: file blocks end - length to end - 1,
-//! in disk blocks first to first + length - 1. A file block no extent
-//! covers is a hole, and reads as zeros.
+//! end] = [first block, length, birth, sums...] (see [`crate::extent`]):
+//! file blocks end - length to end - 1, in disk blocks first to first +
+//! length - 1. A file block no extent covers is a hole, and reads as
+//! zeros.
 
+use crate::extent::Extent;
 use crate::fs::{Fs, Inode, Time};
 use crate::key::{Key, NAME_LEN};
 use crate::layout::*;
 use crate::store::Store;
-use crate::tree::Item;
+use crate::tree::{Item, VALUE_MAX};
 use crate::Result;
 
 const DOT: i32 = '.' as i32;
@@ -443,13 +445,13 @@ impl<S: Store> Fs<S> {
             return Ok(NO_BLOCK);
         }
         let end = k.w[2];
-        let first = end - it.value[EX_LEN as usize];
+        let e = Extent::from_value(it.value()).ok_or(E_IO)?;
+        let first = e.first(end);
         if fb < first {
             return Ok(NO_BLOCK);
         }
-        let start = it.value[EX_START as usize];
-        self.cache_extent((ino, first, end - first, start));
-        Ok(start + fb - first)
+        self.cache_extent((ino, first, e.len, e.start));
+        Ok(e.start + fb - first)
     }
 
     /// The disk block holding file block `fb` of inode `ino`, allocating a
@@ -467,27 +469,41 @@ impl<S: Store> Fs<S> {
         let mut it = Item::new();
         let before = Key::extent(ino, fb);
         if fb > 0 && self.get(&before, &mut it)? {
-            // An extent ends right here: grow it if the next disk block
-            // is free.
-            let start = it.value[EX_START as usize];
-            let len = it.value[EX_LEN as usize];
-            if self.alloc_at(start + len) {
+            // An extent ends right here: grow it if it has room and the
+            // next disk block is free. It keeps its birth, and the new
+            // block's sum starts at 0 (from_value leaves those past len so).
+            let mut e = Extent::from_value(it.value()).ok_or(E_IO)?;
+            let next = e.start + e.len;
+            if e.len < EXT_MAX && self.alloc_at(next) {
                 self.delete(&before)?;
-                self.put(&Key::extent(ino, fb + 1), &[start, len + 1])?;
-                self.store.zero(start + len)?;
-                return Ok((start + len, true));
+                e.len += 1;
+                self.put_extent(ino, fb + 1, &e, &mut it.value)?;
+                self.store.zero(next)?;
+                return Ok((next, true));
             }
-            let b = self.alloc(start + len)?;
-            return self.new_extent(ino, fb, b);
+            let b = self.alloc(next)?;
+            return self.new_extent(ino, fb, b, &mut it.value);
         }
         let b = self.alloc(0)?;
-        self.new_extent(ino, fb, b)
+        self.new_extent(ino, fb, b, &mut it.value)
     }
 
-    fn new_extent(&mut self, ino: i64, fb: i64, b: i64) -> Result<(i64, bool)> {
-        self.put(&Key::extent(ino, fb + 1), &[b, 1])?;
+    /// A new extent of one block `b` for file block `fb`, born in the
+    /// commit this call goes out in. `buf` is the caller's value buffer.
+    fn new_extent(&mut self, ino: i64, fb: i64, b: i64, buf: &mut [i64; VALUE_MAX]) -> Result<(i64, bool)> {
+        let e = Extent { start: b, len: 1, birth: self.this_commit(), sums: [0; EXT_MAX as usize] };
+        self.put_extent(ino, fb + 1, &e, buf)?;
         self.store.zero(b)?;
         Ok((b, true))
+    }
+
+    /// Put extent `e` of inode `ino`, ending before file block `end`,
+    /// through the caller's value buffer `buf`: a buffer of its own would
+    /// be a second one on the file server's stack, which is tight, in the
+    /// deepest chain of calls (a rename's free_data).
+    fn put_extent(&mut self, ino: i64, end: i64, e: &Extent, buf: &mut [i64; VALUE_MAX]) -> Result<()> {
+        let n = e.value(buf);
+        self.put(&Key::extent(ino, end), &buf[..n])
     }
 
     /// Give back inode `ino`'s data blocks from file block `from` on.
@@ -502,16 +518,20 @@ impl<S: Store> Fs<S> {
                 return Ok(());
             }
             let end = k.w[2];
-            let start = it.value[EX_START as usize];
-            let len = it.value[EX_LEN as usize];
-            let first = end - len;
+            let Some(e) = Extent::from_value(it.value()) else {
+                return Err(E_IO);
+            };
+            let (start, len, first) = (e.start, e.len, e.first(end));
             self.delete(&k)?;
             let keep = (from - first).max(0); // blocks of it below from
             for b in start + keep..start + len {
                 self.release(b);
             }
             if keep > 0 {
-                self.put(&Key::extent(ino, first + keep), &[start, keep])?;
+                // What stays keeps its birth and its sums, in the value
+                // `it` still holds; those of the blocks given back go.
+                let n = Extent::shorten(&mut it.value, keep);
+                self.put(&Key::extent(ino, first + keep), &it.value[..n])?;
             }
         }
     }

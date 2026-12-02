@@ -1016,11 +1016,12 @@ fn a_data_block_the_older_tree_uses_twice_damages_it() {
     let mut fs = new(30);
     let d = 10;
     assert!(!fs.in_use(d));
-    let mut e = [0; EXTENT_WORDS as usize];
-    (e[EX_START as usize], e[EX_LEN as usize]) = (d, 1);
+    let extent = crate::extent::Extent { start: d, len: 1, birth: 1, sums: [0; EXT_MAX as usize] };
+    let mut e = [0; crate::tree::VALUE_MAX];
+    let n = extent.value(&mut e);
     let keys = [Key::extent(ROOT_INO + 1, 1), Key::extent(ROOT_INO + 2, 1)];
     for k in &keys {
-        fs.put(k, &e).unwrap();
+        fs.put(k, &e[..n]).unwrap();
     }
     fs.commit().unwrap(); // commit 3, its leaf in the older tree alone after the next
     for k in &keys {

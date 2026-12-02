@@ -27,9 +27,11 @@
 //! boot record alone names.
 
 use crate::bits::Bits;
+use crate::extent::{Extent, extent_ok};
 use crate::layout::*;
 use crate::node;
 use crate::store::{Slot, Store};
+use crate::tree::VALUE_MAX;
 use crate::Result;
 
 /// A time: seconds since 1970-01-01 UTC and nanoseconds.
@@ -670,11 +672,7 @@ impl<S: Store> Fs<S> {
             } else if node::klen(&self.store, s, pos) == 3
                 && self.store.word(s, pos + IT_KEY as usize + 1) == K_EXTENT
             {
-                let start = node::value(&self.store, s, pos, EX_START as usize);
-                let len = node::value(&self.store, s, pos, EX_LEN as usize);
-                if len < 1 || !self.in_range(start) || !self.in_range(start + len - 1) {
-                    return Err(E_IO);
-                }
+                let (start, len) = self.leaf_extent(s, pos).ok_or(E_IO)?;
                 for d in start..start + len {
                     if self.used.has(d) {
                         if hold && !self.held.has(d) {
@@ -688,6 +686,26 @@ impl<S: Store> Fs<S> {
             pos = next;
         }
         Ok(())
+    }
+
+    /// The blocks, first and how many, of the extent at `pos` of the leaf
+    /// in slot `s`, if it is a sound one ([`extent_ok`]). Not inlined and
+    /// not returning the [`Extent`], so that neither it nor its value
+    /// buffer is in the frame of [`Fs::walk`], which recurses on the file
+    /// server's tight stack.
+    #[inline(never)]
+    fn leaf_extent(&self, s: Slot, pos: usize) -> Option<(i64, i64)> {
+        let n = node::vlen(&self.store, s, pos);
+        if n > VALUE_MAX {
+            return None;
+        }
+        let mut v = [0; VALUE_MAX];
+        for (i, w) in v[..n].iter_mut().enumerate() {
+            *w = node::value(&self.store, s, pos, i);
+        }
+        let leaf_seq = self.store.word(s, N_SEQ as usize);
+        let e = Extent::from_value(&v[..n])?;
+        extent_ok(&e, leaf_seq, |b| self.in_range(b)).then_some((e.start, e.len))
     }
 
     /// Mark block `b` in use, and held with `hold`.
@@ -836,6 +854,13 @@ impl<S: Store> Fs<S> {
             || self.boot != self.committed.boot
     }
 
+    /// The commit a change made now goes out in: the next one, which a
+    /// call's new nodes are sealed with, and an extent born in this call
+    /// records as its birth.
+    pub fn this_commit(&self) -> i64 {
+        self.seq + 1
+    }
+
     /// Put what this call did on the disk: every changed block, then the
     /// superblock naming the new root, in the block the last commit did
     /// not write. Each new node is sealed first, children before parents,
@@ -908,7 +933,7 @@ impl<S: Store> Fs<S> {
 
     /// The commit itself, whether anything changed or not.
     fn write_commit(&mut self) -> Result<()> {
-        let seq = self.seq + 1;
+        let seq = self.this_commit();
         self.store.set_seq(seq);
         // The live entry changes in place (a Root is costly to copy in the
         // file server), and goes back if the disk refuses.

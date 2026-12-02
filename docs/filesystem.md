@@ -44,7 +44,7 @@ newest superblock or tree is damaged still holds the commit before.
 | Word | Name | Contents |
 |------|------|----------|
 | 0 | `FS_HEAD_MAGIC` | `FS_MAGIC`: a blank disk, all zeros, is not a filesystem |
-| 1 | `FS_HEAD_VERSION` | `FS_VERSION`, 4 (1 was a flat directory and a FAT, 2 an inode table, 3 a B-tree with one superblock) |
+| 1 | `FS_HEAD_VERSION` | `FS_VERSION`, 5 (1 was a flat directory and a FAT, 2 an inode table, 3 a B-tree with one superblock, 4 two superblocks and a root table) |
 | 2 | `FS_HEAD_BLOCKS` | how many blocks the filesystem has |
 | 3 | `FS_HEAD_BOOT` | `BOOT_MAGIC` (20,261,128) on a disk the kernel boots from, else 0 |
 | 4 | `BOOT_FIRST` | the kernel's first block |
@@ -170,7 +170,7 @@ inode's records sit together, its own record first:
 |-----|-------|
 | `[ino, K_INODE]` (−1) | the inode, `INODE_WORDS` (15) words, below |
 | `[dir, K_DIRENT, name...]` (0) | an entry of directory `dir`: the inode it names (`DE_INO`) and that inode's type (`DE_TYPE`) |
-| `[ino, K_EXTENT, end]` (1) | a run of the file's data: its first disk block (`EX_START`) and how many (`EX_LEN`), for the file's blocks `end − EX_LEN` to `end − 1` |
+| `[ino, K_EXTENT, end]` (1) | a run of the file's data: its first disk block (`EX_START`) and how many (`EX_LEN`, at most `EXT_MAX`, 12), for the file's blocks `end − EX_LEN` to `end − 1`, the commit its first block was written in (`EX_BIRTH`) and a sum for each block (`EX_SUMS` + i for block i) |
 
 An extent is keyed by its end so that the extent holding file block `b`
 is the first whose key is after `[ino, K_EXTENT, b]`. A block of a file
@@ -178,7 +178,11 @@ no extent covers is a hole, and reads as zeros (`NO_BLOCK`, 0, is never
 data). A file of `n` trytes has `⌈n / 19,683⌉` blocks at most, and the
 rest of its last block is zero. Writing the block after an extent's
 last grows the extent when the next disk block is free, so a file
-written from the start usually has one extent.
+written from the start has one extent per `EXT_MAX` blocks. The most
+is 12 because `EX_SUMS + EXT_MAX` is the 15 words of the longest value,
+which the file server holds on its stack. A block added to an extent
+keeps the extent's birth, which never moves later; mounting refuses an
+extent born after the commit that wrote its leaf, or before commit 1.
 
 ## Inodes
 
