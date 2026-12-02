@@ -738,9 +738,11 @@ program. If the loader ends first, the waiting process is ended too, as
 killed, and so it is when the loader gives it up (`loadw` with
 `LOADW_ABANDON`), as the file server does when a later block cannot be
 read or fails its sum, so a damaged program no longer leaves a child
-waiting for blocks that never come. A spawn whose first block fails its
-sum answers `E_IO`, as one whose damaged extent follows a hole now does
-(that one answered `E_NOEXEC`). Its stack's top is `USER_SP`, `V_USER`,
+waiting for blocks that never come. One given up is nobody's child, so
+its slot goes back as soon as it ends: the spawn's caller hears only
+`E_IO`, never its number, and could not wait for it. A spawn whose
+first block fails its sum answers `E_IO`, as one whose damaged extent
+follows a hole now does (that one answered `E_NOEXEC`). Its stack's top is `USER_SP`, `V_USER`,
 just below the image: its environment and arguments go there (Program
 arguments), and `sp` starts below them, from where the stack grows down
 through the lower half of the page and on into pages the kernel maps as

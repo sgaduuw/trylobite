@@ -4255,8 +4255,18 @@ changes of format.
   `E_NOMEM`; found in review, and the test
   `test_a_damaged_long_program_leaves_no_half_loaded_child` was red
   without the kernel call and again without the server's use of it. The
-  kernel ends it as killed, as when its loader exits, its parent hears
-  `WAIT_KILLED` (docs/kernel.md, System calls). A spawn whose damaged
+  kernel ends it as killed, as when its loader exits, but as nobody's
+  child: the server answers the spawn's caller `E_IO`, never the child's
+  number, so the caller could not wait for it, and while it stayed the
+  caller's child it was a zombie holding one of the `NPROC` slots until
+  the caller ended, one for each failed spawn of a shell or a daemon
+  (found in the whole-branch review;
+  `test_an_abandoned_spawn_leaves_the_caller_no_child_it_cannot_name` was
+  red without it). With no parent, `bury` frees the slot as soon as it
+  ends, and `wait` on it is `E_NOCHILD` (docs/kernel.md, System calls). A
+  loader that ends mid-load still leaves its children their parents, as
+  before; the caller of a file server that ends mid-spawn is in the same
+  position, and that case is left as it was. A spawn whose damaged
   extent follows a hole now answers `E_IO`, not `E_NOEXEC`.
 - **`fs_sum` moved to `user/fs_sum.s`, at 5 steps a word (it was 7).**
   Summing a block is 6,561 words, so the loop is the cost of every

@@ -147,12 +147,31 @@ def write_from(fd: int, n: int, at: str) -> str:
         sys"""
 
 
-SPAWN = """
+def spawn_path(path: str) -> str:
+    """The file server's spawn of the program whose path is at label path."""
+    return f"""
         CALL_FS
         li    a2, FS_SPAWN
-        la    a3, p
+        la    a3, {path}
         li    a5, 0
         sys"""
+
+
+SPAWN = spawn_path("p")
+
+# A program longer than the server's windows, so that it loads in two
+# lots: spawnas takes the first, loadw the second.
+BIG_LONG = """
+        la    a1, msg
+        li    a0, SYS_PUTS
+        sys
+        li    a0, SYS_EXIT
+        li    a1, 0
+        sys
+msg:    .string "the whole image\\n"
+        .org  V_USER + 12 * PAGE
+        .word 1
+"""
 
 
 def test_a_write_from_a_buffer_not_the_callers_changes_nothing():
@@ -188,17 +207,7 @@ def test_a_program_damaged_past_its_first_lot_does_not_run():
     # blocks are checked before loadw as the first lot's are before
     # spawnas. The child spawnas made never gets its whole image, and so
     # never runs.
-    big = disk_program("""
-        la    a1, msg
-        li    a0, SYS_PUTS
-        sys
-        li    a0, SYS_EXIT
-        li    a1, 0
-        sys
-msg:    .string "the whole image\\n"
-        .org  V_USER + 12 * PAGE
-        .word 1
-""")
+    big = disk_program(BIG_LONG)
     assert (len(big) + PAGE - 1) // PAGE > L["NWIN"] + 1, "precondition: two lots"
     on = disk(48, dirs=("bin",), bin__big=big)
     b = damage(on, "bin/big", L["NWIN"] + 1)
@@ -239,17 +248,7 @@ def test_a_damaged_long_program_leaves_no_half_loaded_child():
     # waiting for its image (ST_LOADING) keeps its slot and pages until
     # the file server ends, so repeated attempts run memory out and the
     # answer turns from E_IO into E_NOMEM.
-    big = disk_program("""
-        la    a1, msg
-        li    a0, SYS_PUTS
-        sys
-        li    a0, SYS_EXIT
-        li    a1, 0
-        sys
-msg:    .string "the whole image\\n"
-        .org  V_USER + 12 * PAGE
-        .word 1
-""")
+    big = disk_program(BIG_LONG)
     on = disk(48, dirs=("bin",), bin__big=big)
     damage(on, "bin/big", L["NWIN"] + 1)
     tries = 10  # three leaked children already exhaust this run's pages
@@ -258,3 +257,31 @@ msg:    .string "the whole image\\n"
         program, disk=on, ram_pages=L["P_PROG0"] + 80 + fs_more_pages() + TABLE_PAGES
     )
     assert numbers(result) == [E_IO] * tries
+
+
+def test_an_abandoned_spawn_leaves_the_caller_no_child_it_cannot_name():
+    ok = disk_program("""
+        li    a0, SYS_EXIT
+        li    a1, 0
+        sys
+""")
+    on = disk(48, dirs=("bin",), bin__big=disk_program(BIG_LONG), bin__ok=ok)
+    damage(on, "bin/big", L["NWIN"] + 1)
+    # Slots are handed out round robin (mm.rs free_slot), so the spawn
+    # after a sound one's child takes the next slot: s1 + 1.
+    program = report(
+        spawn_path("pok") + "\n        mv    s1, a0",
+        "        li    a0, SYS_WAIT\n        mv    a1, s1\n        sys",
+        spawn_path("pbig"),
+        "        li    a0, SYS_WAIT\n        addi  a1, s1, 1\n        sys",
+        data=string("pok", "/bin/ok") + string("pbig", "/bin/big"),
+    )
+    result = run(
+        program, disk=on, ram_pages=L["P_PROG0"] + 80 + fs_more_pages() + TABLE_PAGES
+    )
+    got = numbers(result)
+    assert got[1:3] == [0, L["E_IO"]], got
+    # The caller was answered E_IO, never the child's number: it must not
+    # still be the caller's child (a zombie, which wait reports as 2).
+    # E_NOCHILD is wait's name for E_NOPROC's value.
+    assert got[3] == L["E_NOCHILD"], got

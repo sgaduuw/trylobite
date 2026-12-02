@@ -765,7 +765,8 @@
                                           # process waits for the caller), E_INVAL
                                           # (no window a2). a2 = LOADW_ABANDON
                                           # instead gives it up: it ends, killed,
-                                          # as when its loader ends: 0
+                                          # as nobody's child (its slot goes back
+                                          # at once; wait on it is E_NOCHILD): 0
         .equ  LOADW_ABANDON, -1           # loadw: end the child, not load it
 
 # Users (docs/kernel.md, Users). Each process has a real, an effective

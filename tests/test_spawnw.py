@@ -574,9 +574,11 @@ def test_a_program_still_loading_ends_with_its_loader():
 def test_a_loader_may_abandon_a_program_it_is_loading():
     # loadw's LOADW_ABANDON: the loader gives up a child it cannot finish
     # (a block that fails its sum, a disk error) and stays. The child
-    # ends as when its loader ends, killed, and its parent hears so,
-    # while the loader still runs. Only the loader may: init, the
-    # parent, gets E_NOPROC.
+    # ends, killed, and is nobody's child from then on, so its slot goes
+    # back at once: the file server answers its caller E_IO, never the
+    # child's number, so a parent could never wait for it. Init, the
+    # parent, gets E_NOCHILD from wait, at once, while the loader still
+    # runs. Only the loader may abandon: init gets E_NOPROC from loadw.
     disk, _, every = disk_blocks(8, big=program_file(BIG))
     init = f"""
         li    a0, SYS_SPAWN
@@ -602,10 +604,7 @@ def test_a_loader_may_abandon_a_program_it_is_loading():
         li    a1, 0
         bnez  s4, 1f                   # still loading: waiting would hang
         {wait_for("s2")}
-1:      li    t0, 100
-        mul   a1, a1, t0
-        add   a0, a0, a1               # how it ended, and the signal
-        li    t0, 10000
+1:      li    t0, 10000
         mul   s3, s3, t0
         add   a0, a0, s3
         li    t0, 1000000
@@ -644,8 +643,8 @@ def test_a_loader_may_abandon_a_program_it_is_loading():
         {exit_with("zero")}
 """
     result = run(init, prog1=loader, disk=disk)
-    killed, kill, noproc = (fs.L[n] for n in ("WAIT_KILLED", "SIGKILL", "E_NOPROC"))
-    assert result.code_of(0) == killed + 100 * kill + 10000 * noproc
+    nochild, noproc = (fs.L[n] for n in ("E_NOCHILD", "E_NOPROC"))
+    assert result.code_of(0) == nochild + 10000 * noproc
 
 
 def test_an_image_larger_than_an_address_space_is_refused():

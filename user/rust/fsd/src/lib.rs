@@ -788,8 +788,9 @@ impl Server {
             if let Err(e) = self.lot(ino, fb, n) {
                 // A child waiting for the rest would wait for good: the
                 // kernel ends one only when its loader ends, and this
-                // server does not. It is given up, and its slot and pages
-                // go back; its parent hears it was killed.
+                // server does not. It is given up as nobody's child, since
+                // the caller hears only the error and never its number,
+                // and its slot and pages go back once it ends.
                 if child >= 0 {
                     sys::call(SYS_LOADW, child, LOADW_ABANDON, 0, 0, 0);
                 }
