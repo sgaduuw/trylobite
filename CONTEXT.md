@@ -4470,8 +4470,19 @@ earlier formats.
   hide which a file is, so the host tool and the file server share them,
   and a program's header is read from a window whatever holds it
   (`spawn` copies an inline program's value into one).
+- **The size decides which lookup.** A file past `INLINE_MAX` cannot
+  be inline (a size lags its data within a call, never leads it), so
+  `write_at` and `read_at` go to its blocks without asking the tree;
+  a file within it is nearly always inline, so `read_at` asks for its
+  value first. The spec's anti-goal is a slower read path, since httpd
+  reads on every request: the first version looked for an extent before
+  the value and asked on every write whether a file was inline, one
+  load more each, which in fsd ticks was about 12,000 a block file's
+  append and 11,900 an inline file's later read (measured at 52f2b92).
+  The inode the caller has just read is cached, so the size costs no
+  lookup.
 - **The file server took a sixth page.** Its image grew from 84,483 to
-  91,746 trytes (2026-12-02, against e227af2, `fs_end - V_USER`), past
+  91,755 trytes (2026-12-02, against e227af2, `fs_end - V_USER`), past
   the 88,573 five pages hold, after cuts in the same change (one
   `write_block` body through `&mut dyn`, `up` never inlined) took back
   what they could; `user/fsd.s` works out `FS_PAGES` from the image's
@@ -4486,27 +4497,23 @@ against 105: 10 files' blocks, less one boot block for the bigger
 kernel), the smallest disk `make` builds is 134 blocks against 144, and
 100 files of 500 trytes take 5 blocks, not 100 (the host tool). In fsd
 ticks from `ps` ((n = 25 less n = 5) / 20, seed 1958, a 243-block disk),
-the first read of a 243-tryte file after boot is 20,982 cheaper, a
-`cp` onto one 48,143 cheaper and an append to one 31,605 cheaper; an
-append that moves a file to a block costs 136,596 more than an append
-into a committed block that it reads first. Two things cost more:
-
-- A write to a file already in blocks costs about 12,000 ticks more a
-  call (190,696 to 202,772 for an append to a 2,500-tryte file), and a
-  later read of an inline file about 11,900 more than one of a block in
-  a window. `goes` looks the file up in the tree on every write, and
-  `read_at` looks for an extent, finds none and looks up the value, where
-  a cached extent costs no lookup. That cause is read from the code, not
-  profiled, and no cure has been tried.
-- `make benchmark` takes 601,420,192 steps against 586,390,825 with
-  fewer commits (723 against 762), so the growth is not more writes;
-  723 writes at the append's 12,076 extra ticks would be about 9M of the
-  15M (an inference from those figures; the rest is not accounted for).
+the first read of a 243-tryte file after boot is 27,360 cheaper, a
+`cp` onto one 55,257 cheaper and an append to one 31,648 cheaper; an
+append that moves a file to a block costs 136,553 more than an append
+into a committed block that it reads first. A later read of an inline
+file costs 5,089 more than one of a block in a window (the value's
+lookup against a cached extent's none). An append to a file in blocks
+is 6,249 above main and a later read of one 4,224, with no lookup more
+(counted in loads by the crate's tests); what those are was not
+profiled, and the empty file's `cat`, a path no build of this change
+touched, moved by up to 1,235 between three builds, so ticks this close
+are weak evidence. `make benchmark` takes 588,700,257 steps against
+586,390,825, with 738 commits against 762.
 
 The step budgets did not move: the four that write much all fell (one
 hart, `detrytus --stats`, step limit lifted): `cp` 10,434,827 to
-10,226,338, redirected files 19,690,451 to 17,866,016, daemons
-9,543,136 to 9,310,637, two writers 16,613,669 to 9,074,735. The
+10,187,434, redirected files 19,690,451 to 17,858,837, daemons
+9,543,136 to 9,211,945, two writers 16,613,669 to 9,075,575. The
 reserve's peaks with an inline file at `INLINE_MAX` (`reserve_tests`):
 an unlink 5, a truncation 3, a rename replacing it 8, the worst call
 still 9 of 27.
@@ -4514,4 +4521,5 @@ still 9 of 27.
 - **Limits.**
   - A truncation never moves a file back inline, so a file that grew
     past `INLINE_MAX` once keeps a block until it is emptied.
-  - The per-call lookup above, on every write and on an inline read.
+  - A later read of an inline file is one lookup, where a block in a
+    window with its extent cached is none.

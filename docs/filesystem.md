@@ -484,42 +484,51 @@ built in a worktree of its own), one hart:
 
 | Per command | main | inline |
 |---|---|---|
-| `cp` of a 243-tryte file onto a 243-tryte file | 460,291 | 412,148 |
-| `echo` of 10 trytes appended to a 243-tryte file | 190,713 | 159,108 |
-| the same, to a 2,500-tryte file, in blocks on both | 190,696 | 202,772 |
-| the same, to a 2,180-tryte file, which it moves to a block (a new file each command) | 255,877 | 392,473 |
-| `echo` with no file (a program load alone) | 43,014 | 44,077 |
-| `cat` of a 243-tryte file, later reads | 25,292 | 37,655 |
-| `cat` of an empty file, later reads | 18,652 | 19,120 |
-| `cat` of a 2,500-tryte file, in blocks on both, later reads | 94,532 | 91,139 |
+| `cp` of a 243-tryte file onto a 243-tryte file | 460,291 | 405,034 |
+| `echo` of 10 trytes appended to a 243-tryte file | 190,713 | 159,065 |
+| the same, to a 2,500-tryte file, in blocks on both | 190,696 | 196,945 |
+| the same, to a 2,180-tryte file, which it moves to a block (a new file each command) | 255,877 | 392,430 |
+| `echo` with no file (a program load alone) | 43,014 | 44,020 |
+| `cat` of a 243-tryte file, later reads | 25,292 | 30,810 |
+| `cat` of an empty file, later reads | 18,652 | 19,081 |
+| `cat` of a 2,500-tryte file, in blocks on both, later reads | 94,532 | 98,756 |
 
 The first `cat` of the 243-tryte file after boot, less the first `cat`
-of an empty file (two runs), costs 93,735 inline against 114,717 on
+of an empty file (two runs), costs 87,357 inline against 114,717 on
 main, with no data block to read and sum. A later read costs more:
-18,535 against 6,640, each less the empty file's. On main the 2,180-tryte
-row appends into each file's committed block, which it reads and sums
-first, as each command names another file; inline it is the move,
-136,596 more. A write to a file in blocks costs about 12,000 more than
-on main, and a later read of an inline file about 11,900 more than one
-of a block already in a window: `write_at` looks the file up in the tree
-on every call to learn which it is (`Fs::goes`), and `read_at` looks for
-an extent first, finds none, and looks up the value, where a block in a
-window whose extent is cached costs no lookup. That cause is read from
-the code, not profiled.
+11,729 against 6,640, each less the empty file's, since finding the
+value is a lookup in the tree where a block in a window whose extent is
+cached costs none. On main the 2,180-tryte row appends into each file's
+committed block, which it reads and sums first, as each command names
+another file; inline it is the move, 136,553 more.
+
+Neither path asks the tree more than it must. The inode's size, which
+the caller has just read and so is cached, decides: a file past
+`INLINE_MAX` cannot be inline, so `write_at` and `read_at` go to its
+blocks with no lookup to ask, and a file within it is nearly always
+inline, so `read_at` asks for its value first. Counted in loads (the
+crate's tests, a store that counts them), a write to a file in blocks
+costs what writing its block alone does, and a later read of an inline
+file what finding its value does; a first version, which looked for an
+extent before the value and asked whether a file was inline on every
+write, cost one load more each, and in ticks about 12,000 more a block
+file's append and 11,900 more an inline file's later read (measured the
+same way at 52f2b92). The two rows in blocks on both are still 6,249
+and 4,224 above main, and that is not a lookup; what it is was not
+profiled. Ticks move with the build too: the empty file's `cat`, whose
+path none of three builds of this tree changed, measured between 18,663
+and 19,898 across them.
 
 - **Steps** (`detrytus --stats`, step limit lifted, one hart): `cp`'s
-  test 10,434,827 on main and 10,226,338 inline (its budget 11.5M), the
-  redirected-files test 19,690,451 and 17,866,016 (20M), the daemons
-  test 9,543,136 and 9,310,637 (10M) and the two-writers test
-  16,613,669 and 9,074,735 (20M). `make benchmark` takes 601,420,192
-  steps against 586,390,825, with 723 commits against 762 (the
-  superblock's `SB_SEQ` before and after, on a copy of its disk): its
-  `tee` makes fewer, larger writes, so the extra steps are not more
-  writes. Its writes to `sorted` are in blocks after the first 2,187
-  trytes, and each pays the lookup above; 723 of them at the append's
-  12,076 ticks would be about 9M of the 15M, an inference from those
-  figures, the rest not accounted for.
-- **The file server's image** is 91,746 trytes against 84,483, six
+  test 10,434,827 on main and 10,187,434 inline (its budget 11.5M), the
+  redirected-files test 19,690,451 and 17,858,837 (20M), the daemons
+  test 9,543,136 and 9,211,945 (10M) and the two-writers test
+  16,613,669 and 9,075,575 (20M). `make benchmark` takes 588,700,257
+  steps against 586,390,825 (601,420,192 in the first version), with
+  738 commits against 762 (the superblock's `SB_SEQ` before and after,
+  on a copy of its disk): its `tee` makes fewer, larger writes, which
+  follows the write path's speed rather than measuring it.
+- **The file server's image** is 91,755 trytes against 84,483, six
   pages (The file server).
 
 ## Paths
@@ -738,7 +747,7 @@ The server (`user/rust/fsd`, with its system-call stubs and start in
 `user/fsd-rust.s`, which `user/fsd.s` includes; `make kernel` builds it
 with the kernel's Rust. Its image takes `FS_PAGES` (6) pages, the only
 built-in program of more than one (its `IMAGE_PAGES` word, kernel.md,
-Memory): 91,746 trytes measured on 2026-12-02 (84,483 at e227af2, before
+Memory): 91,755 trytes measured on 2026-12-02 (84,483 at e227af2, before
 small files, of the 88,573 five pages hold; 77,199 at 7c230dc), of
 108,256 that six pages hold, `user/fsd.s` working the count out from the
 image's end. `tools/server.py` also checks that its deepest chain of
