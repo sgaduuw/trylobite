@@ -212,11 +212,10 @@ impl<S: Store> Fs<S> {
                 e.start = old + 1;
                 e.len = rest as i64;
                 self.put_extent(ino, end, &e, &mut it.value)?;
-            } else {
-                // The extent ended at fb + 1: its key is the new
-                // extent's, put below, so it goes first.
-                self.delete(&Key::extent(ino, end))?;
             }
+            // Else the extent ended at fb + 1, so its key is the one the
+            // new or grown extent is put under below, which replaces it:
+            // deleting it first would be a second walk for nothing.
             self.release(old);
         }
         match prev {
