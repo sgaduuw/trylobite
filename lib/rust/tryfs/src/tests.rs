@@ -9,6 +9,7 @@ use crate::fs::{Fs, Inode, Time};
 use crate::key::NAME_LEN;
 use crate::layout::*;
 use crate::mem::MemStore;
+use crate::store::Store;
 use crate::tree::Item;
 
 pub(crate) fn cps(s: &str) -> Vec<i32> {
@@ -456,6 +457,69 @@ fn an_access_time_is_compared_to_the_nanosecond() {
     let (mut fs, a) = due_at(T);
     let before = Time { secs: T.secs, nanos: T.nanos - 1 };
     assert_eq!(read_at(&mut fs, a, before, 2), (0, T));
+}
+
+// A read's access time is its own transaction, and best effort
+// (Fs::note_read): whatever stops it, the read was served, so the time
+// is dropped and the read still reports what it delivered.
+
+#[test]
+fn a_read_note_past_the_changes_commits_once() {
+    let (mut fs, a) = due_at(T);
+    let past = Time { secs: T.secs + 1, nanos: T.nanos };
+    let seq0 = fs.seq;
+    fs.note_read(a, || past);
+    assert_eq!((fs.seq - seq0, fs.iget(a).unwrap().atime), (1, past));
+    assert!(!fs.changed());
+    // Not due now: the clock is not even asked.
+    fs.note_read(a, || panic!("asked the clock for a file not due"));
+    assert_eq!(fs.seq - seq0, 1);
+    ok(&mut remount(&fs));
+}
+
+#[test]
+fn a_read_note_the_disk_refuses_is_dropped() {
+    let (mut fs, a) = due_at(T);
+    let before = fs.store.image();
+    fs.store.cut_after(0, 0); // the disk refuses every write from here
+    fs.note_read(a, || Time { secs: T.secs + 1, nanos: T.nanos });
+    assert!(!fs.changed(), "the refused time is still there to commit");
+    assert!(!fs.mounted, "the next call mounts again, and meets the disk");
+    let disk = fs.store.disk_image();
+    assert!(disk == before, "precondition: nothing reached the disk");
+    let mut up = Fs::new(MemStore::from_image(&disk));
+    up.mount().unwrap();
+    assert_eq!(up.iget(a).unwrap().atime, T);
+    ok(&mut up);
+}
+
+#[test]
+fn a_read_note_that_meets_a_damaged_node_is_dropped() {
+    let (mut fs, a) = due_at(T);
+    let dir = fs.iget(ROOT_INO).unwrap();
+    fs.iget(a).unwrap(); // cached, so the due check reads no node
+    let s = fs.store.load(fs.root).unwrap();
+    fs.store.set_word(s, N_SUM as usize, 1); // the root no longer matches RT_SUM
+    assert_eq!(fs.lookup(&dir, &cps("zz")), Err(E_IO)); // precondition
+    let seq0 = fs.seq;
+    fs.note_read(a, || Time { secs: T.secs + 1, nanos: T.nanos });
+    assert!(!fs.changed());
+    assert_eq!(fs.seq, seq0);
+}
+
+#[test]
+fn a_read_note_leaves_another_change_alone() {
+    // It commits on its own, so it must neither carry another change of
+    // the call to the disk nor throw one away.
+    let (mut fs, a) = due_at(T);
+    let mut other = fs.iget(a).unwrap();
+    other.mode = 0o600;
+    fs.iput(&other).unwrap();
+    let seq0 = fs.seq;
+    fs.note_read(a, || Time { secs: T.secs + 1, nanos: T.nanos });
+    assert_eq!(fs.seq, seq0);
+    assert!(fs.changed());
+    assert_eq!(fs.iget(a).unwrap().mode, 0o600);
 }
 
 /// A 243-block disk with the rotor, where `alloc` looks first, past

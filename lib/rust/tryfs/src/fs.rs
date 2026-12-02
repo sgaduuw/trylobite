@@ -18,9 +18,10 @@
 //! still points to them. They stay in use one commit more, *held*: the
 //! older superblock names the tree they are in until the next commit
 //! writes over it, and a fallback to it needs that tree whole. The
-//! exception is a release ([`Fs::commit`]): when a commit holds more than
-//! is free beyond the reserve, a commit of nothing follows at once, both
-//! superblocks name one tree, and the held blocks are free. Mount
+//! exception is a release ([`Fs::settle`]): when a commit has left more
+//! held than is free beyond the reserve, the next call that may change
+//! the filesystem first commits nothing, both superblocks name one tree,
+//! and the held blocks are free. Mount
 //! rebuilds the hold by walking the older superblock's tree past the
 //! blocks the newer one shares, and holds the blocks the older one's
 //! boot record alone names.
@@ -841,27 +842,39 @@ impl<S: Store> Fs<S> {
     /// since a parent records its children's sums and the superblock the
     /// root's. Then the blocks held since the commit before are free, and
     /// those this one freed are held in their place: the older superblock
-    /// now names the tree they are in. When fewer blocks are free beyond
-    /// the reserve than are held, a commit of nothing follows, which
-    /// frees the held ones at once: a delete on a full disk gives its
-    /// blocks back to the next call rather than the one after. E_IO if
-    /// the disk refused either, after which nothing of the call is left
-    /// in memory and the filesystem must be mounted again; a refused
-    /// second one leaves this commit's state on the disk, as a superblock
-    /// torn past its summed words does.
+    /// now names the tree they are in. E_IO if the disk refused it, after
+    /// which nothing of the call is left in memory and the filesystem
+    /// must be mounted again.
+    ///
+    /// One write of a superblock per call, so that the answer can say
+    /// what happened: a call whose commit lands did happen. The release
+    /// commit that frees a hold at once is the next changing call's
+    /// ([`Fs::settle`]), not a second write here, which could be refused
+    /// after this one landed and leave the call to report a failure that
+    /// had happened (CONTEXT.md, "Answers that tell the truth").
     pub fn commit(&mut self) -> Result<()> {
         if !self.changed() {
             return Ok(());
         }
-        self.write_commit()?;
-        // The release fires on any commit that holds more than is free
+        self.write_commit()
+    }
+
+    /// Write the release commit if one is due: a commit of nothing, so
+    /// that both superblocks name the tree and the blocks held for the
+    /// older one are free. Due when fewer blocks are free beyond the
+    /// reserve than are held. Called at the start of a call that may
+    /// change the filesystem, before it changes anything (with changes
+    /// in flight it does nothing, since a commit would carry them). E_IO
+    /// if the disk refuses it, which fails that call with nothing done.
+    pub fn settle(&mut self) -> Result<()> {
+        // The release fires after any commit that holds more than is free
         // beyond the reserve (free < reserve + held), full disk or not:
         // a delete of more blocks than that fires it on a disk with room
         // to spare. The full disk is why it exists. A full disk settles
         // with the reserve plus the last commit's old path free and as
-        // many held, so `free <= reserve` never holds in memory after a
-        // commit (a mount after a cut before a release can come up
-        // there, and its first commit frees the hold: docs/filesystem.md);
+        // many held, so `free <= reserve` never holds in memory once
+        // settled (a mount after a cut before a release can come up
+        // there, and the first changing call settles: docs/filesystem.md);
         // a delete there holds its old path and the file's data, more
         // than is free, and the hold, not the data, fills the disk. A
         // fill (held equal to what is free beyond the reserve) and a
@@ -871,17 +884,17 @@ impl<S: Store> Fs<S> {
         // damaged newest tree has no older one to fall back to; that
         // follows any delete bigger than the free space beyond the
         // reserve (CONTEXT.md, "A full disk stops writes, not reads", its
-        // accepted limits). Both
-        // superblocks keep their parity and the root table's sum: the
-        // second writes the other block, naming the root this one sealed.
+        // accepted limits). Both superblocks keep their parity and the
+        // root table's sum: the release writes the other block, naming
+        // the root the last commit sealed.
         // The counts read here are kept as blocks change (Bits::len); a
         // debug build checks them against a walk of the words.
         debug_assert_eq!(self.used.len(), self.used.count(self.blocks));
         debug_assert_eq!(self.held.len(), self.held.count(self.blocks));
-        if !self.held.is_empty() && self.free_blocks() < self.reserve() + self.held_count() {
-            self.write_commit()?;
+        if self.changed() || self.held.is_empty() || self.free_blocks() >= self.reserve() + self.held_count() {
+            return Ok(());
         }
-        Ok(())
+        self.write_commit()
     }
 
     /// [`Fs::commit`], then a commit of nothing, so that both superblocks

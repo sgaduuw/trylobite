@@ -210,9 +210,14 @@ has no counterpart here), so a file read once after each change has
 its access time moved once. It moves only to a time past both changes:
 with the clock not past the file's changes (`now` no later than either),
 reading leaves it as it is, since the new time would still be due and
-every read would write one. The time is best effort: when the update
-finds no block, even in the reserve (Transactions), the read is served
-and the time left as it was.
+every read would write one. The time is best effort, and its own
+transaction (`Fs::note_read`), committed before the read replies: when
+anything stops it (no block even in the reserve, Transactions; a
+damaged node; a disk that refuses the commit) the time is dropped, left
+as it was, and the read still reports what it delivered. A refused
+commit leaves the server to mount again at the next call, which meets
+the disk's trouble. A program started from the disk (`spawnf`) has its
+access time handled the same way.
 
 ## Directories
 
@@ -252,6 +257,15 @@ Every call that changes the filesystem is one transaction:
    again in the server, before the server mounts again: nothing of the
    call is left for a later commit to write.
 
+So an answer tells the truth: a call that reports an error did not
+happen, and one that happened reports success. A call writes at most
+one commit (a full disk's release is the next call's, below), so
+the disk cannot refuse a second write after the first landed. What the server keeps
+in memory follows the disk, not the call: a write moves its file's
+position only once its commit lands, and a listing (`readdir`) moves on
+only once the entry's name is copied out. A read reports what it
+delivered whatever happens to its access time (Inodes).
+
 Freed blocks stay in use for one more commit, held, because the older
 superblock still names the tree they are in, and a mount that falls
 back to it needs that tree whole. The hold is not on the disk either:
@@ -286,11 +300,16 @@ reserve in its arithmetic: the two that did (`tests/test_ssh.py`,
 its docstring what it needs.
 
 A commit that holds more than is free beyond the reserve, which a delete
-bigger than that free space always does, commits nothing once
-more (the *release commit*, in `Fs::commit`, so the host tool does it
-too): the second superblock names the same tree, so the older one
-names it too and nothing is held, and the blocks the delete freed are
-free at once, for the next call. Without it a full disk could not be
+bigger than that free space always does, is followed by a commit of
+nothing (the *release commit*, `Fs::settle`): the second superblock
+names the same tree, so the older one names it too and nothing is held,
+and the blocks the delete freed are free. The next call that may change
+the filesystem writes it first, before it changes anything, rather than
+the deleting call after its own commit: a call writes one commit, so its
+answer says what happened (Transactions). A delete whose commit landed
+answers success; a disk that refuses the release fails the next call,
+which has done nothing. Calls that only read do not settle. The host
+tool ends each change with two commits anyway (`Fs::commit_both`). Without it a full disk could not be
 emptied: what `rm` frees would stay held until the next commit, and
 the call that makes it needs free blocks to copy its path, which a full
 disk has none of. The cost: until the next commit, the older
@@ -302,14 +321,14 @@ The reserve is policy, not format: a disk made before it mounts and is
 read, and refused writes, by the same rule. One already filled into the
 reserve (free at or below it) is rebuilt, its files read off and put on a
 new disk, since it can free space only while its free blocks cover the
-copies of the deleting call. No commit leaves free at or below the
+copies of the deleting call. No settled state leaves free at or below the
 reserve in memory, but a disk made with the reserve can come up there
 after power is lost between a delete's commit and its release commit:
 the delete is on the disk, and the mount holds what it freed, since the
 older superblock still names the tree that has it. Such a disk recovers
-at its first commit, which frees that hold, so any call that may take
-the reserve recovers it: an `rm` of another file, or a read whose access
-time is due; an ordinary write is refused until then.
+at its first call that may change it, which settles first and so frees
+that hold, an ordinary write included; a read whose access time is due
+recovers it too, since its commit frees the hold.
 `a_cut_before_a_release_comes_up_at_the_reserve_and_recovers`
 (`lib/rust/tryfs/src/power.rs`) cuts there with each of 40 files of a
 full 243-block disk as the one deleted: 18 came up with no more than the
