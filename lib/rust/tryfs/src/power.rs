@@ -482,6 +482,7 @@ fn every_cut_of_a_delete_at_the_reserve_is_before_or_after() {
     assert_eq!(dry.held_count(), 0); // precondition: the release commit ran
     let after = state(&mut mounted(&dry.store.image(), "after"));
     let was = state(&mut mounted(&before, "before"));
+    assert_ne!(was, after, "the delete changes nothing");
     let w = writes_of(&before, &op);
     assert!(w >= 3, "a node and two superblocks: {w}");
     let mut cuts = 0;
@@ -494,4 +495,38 @@ fn every_cut_of_a_delete_at_the_reserve_is_before_or_after() {
         cuts += 1;
     }
     assert_eq!(cuts, w + 1);
+}
+
+#[test]
+fn a_torn_release_superblock_is_after() {
+    let before = full_image();
+    let op = Op::Unlink("/big");
+    let mut dry = mounted(&before, "dry");
+    apply(&mut dry, &op).unwrap();
+    dry.commit().unwrap();
+    let after = state(&mut mounted(&dry.store.image(), "after"));
+    assert_ne!(after, state(&mut mounted(&before, "before")));
+    let w = writes_of(&before, &op);
+    for torn in 1..=SB_WORDS as usize {
+        let (result, disk) = cut_run(&before, &op, w - 1, torn);
+        assert_eq!(result, Err(E_IO), "torn {torn}");
+        let mut fs = mounted(&disk, format_args!("torn {torn}"));
+        assert_eq!(state(&mut fs), after, "torn {torn}");
+        let c = check(&mut fs);
+        assert!(c.is_empty() || c.iter().all(|m| m.contains("damaged (its sum")), "torn {torn}: {c:?}");
+    }
+}
+
+#[test]
+fn the_commit_after_a_release_restores_the_fallback() {
+    let before = full_image();
+    let mut fs = mounted(&before, "before");
+    apply(&mut fs, &Op::Unlink("/big")).unwrap();
+    fs.commit().unwrap();
+    assert_eq!(fs.held_count(), 0);
+    let after = state(&mut mounted(&fs.store.image(), "after"));
+    fs.create(ROOT_INO, &cps("next"), T_DIR, MODE_DIR).unwrap();
+    fs.commit().unwrap();
+    let newest = newest_of(&fs);
+    falls_back(fs.store.image(), newest, &after, "release, then a commit, newest damaged");
 }

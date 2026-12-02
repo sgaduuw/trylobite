@@ -17,7 +17,10 @@
 //! *freed*, but stay in use until the commit, since the tree on the disk
 //! still points to them. They stay in use one commit more, *held*: the
 //! older superblock names the tree they are in until the next commit
-//! writes over it, and a fallback to it needs that tree whole. Mount
+//! writes over it, and a fallback to it needs that tree whole. The
+//! exception is a release ([`Fs::commit`]): when a commit holds more than
+//! is free beyond the reserve, a commit of nothing follows at once, both
+//! superblocks name one tree, and the held blocks are free. Mount
 //! rebuilds the hold by walking the older superblock's tree past the
 //! blocks the newer one shares, and holds the blocks the older one's
 //! boot record alone names.
@@ -848,17 +851,22 @@ impl<S: Store> Fs<S> {
             return Ok(());
         }
         self.write_commit()?;
-        // The release: free < reserve + held. A full disk settles with
-        // the reserve plus the last commit's old path free and as many
-        // held, so `free <= reserve` never holds after a commit; a delete
-        // holds its old path and the file's data, more than is free, and
-        // then the hold, not the data, is what fills the disk. During a
-        // fill (held equal to what is free beyond the reserve) and on a
-        // roomy disk it does not fire, and the fallback is kept. The
-        // cost, accepted: after a release, until the next commit, the
-        // older superblock names this same tree, so a damaged newest
-        // tree has no older one to fall back to (CONTEXT.md, "A full disk
-        // stops writes, not reads", its accepted limits). Both
+        // The release fires on any commit that holds more than is free
+        // beyond the reserve (free < reserve + held), full disk or not:
+        // a delete of more blocks than that fires it on a disk with room
+        // to spare. The full disk is why it exists. A full disk settles
+        // with the reserve plus the last commit's old path free and as
+        // many held, so `free <= reserve` never holds after a commit;
+        // a delete there holds its old path and the file's data, more
+        // than is free, and the hold, not the data, fills the disk. A
+        // fill (held equal to what is free beyond the reserve) and a
+        // commit freeing less than that do not fire it, and keep the
+        // fallback. The cost, accepted: after a release, until the next
+        // commit, the older superblock names this same tree, so a
+        // damaged newest tree has no older one to fall back to; that
+        // follows any delete bigger than the free space beyond the
+        // reserve (CONTEXT.md, "A full disk stops writes, not reads", its
+        // accepted limits). Both
         // superblocks keep their parity and the root table's sum: the
         // second writes the other block, naming the root this one sealed.
         if !self.held.is_empty() {
