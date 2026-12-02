@@ -454,8 +454,9 @@ class Filesystem:
         the block mounted; "free", the blocks from FS_SUPERS that the
         mounted tree and boot record do not use (held ones included);
         "held", those the older superblock's tree or boot record alone
-        still needs, free after the next commit; "boot", the boot
-        record's [first, count] or None; and "blocks", "disk_blocks",
+        still needs, free after the next commit; "reserve", how many free
+        blocks ordinary changes leave, for those that free space; "boot",
+        the boot record's [first, count] or None; and "blocks", "disk_blocks",
         "inodes", "next_ino", "root" and "seq" of the mounted one."""
         return json.loads(self._run("info"))
 

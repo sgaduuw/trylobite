@@ -156,6 +156,30 @@ def test_a_full_disk_refuses_without_losing_the_old_file():
     made.check()
 
 
+def test_the_host_fills_an_image_only_to_its_reserve():
+    made = Filesystem.new(243)
+    reserve = made.info()["reserve"]
+    assert reserve == 243 // fs.L["RESERVE_SHARE"] == 9
+    made.write("keep", "kept")
+    # Big files first, then one block at a time, to keep the process count low.
+    n = 0
+    for size in (20 * PAGE, PAGE):
+        with pytest.raises(FsError, match="no space left"):
+            while True:
+                made.write(f"f{n:03}", "x" * size)
+                n += 1
+    info = made.info()
+    free = len(info["free"]) - len(info["held"])
+    # A one-block put needs its block and a copy of the one leaf, and
+    # commit_both frees the old leaf again: so it stops with the reserve
+    # and at most one more block free.
+    assert reserve <= free <= reserve + 1
+    made.remove("f000")
+    made.write("again", "x" * PAGE)
+    assert made.read("keep") == "kept"
+    made.check()
+
+
 def test_a_directory_holds_many_entries():
     # Entries are the tree's items, so a directory grows past a block,
     # the tree splitting its leaves.
@@ -357,6 +381,23 @@ def test_a_kernel_needs_a_free_run_of_blocks():
         made.set_boot(pages(*range(1, run + 2)))
     made.set_boot(pages(*range(1, run + 1)))
     assert len(made.boot_blocks()) == run
+
+
+def test_a_kernel_leaves_the_reserve_and_says_the_disk_is_full():
+    made = Filesystem.new(243)
+    reserve = 243 // fs.L["RESERVE_SHARE"]
+    free = made.free_blocks()
+    run = longest = 0
+    for i, b in enumerate(free):
+        run = run + 1 if i and b == free[i - 1] + 1 else 1
+        longest = max(longest, run)
+    fits = len(free) - reserve
+    assert longest > fits  # a run is there: only the reserve refuses it
+    with pytest.raises(FsError, match="no space left"):
+        made.set_boot(pages(*range(1, fits + 2)))
+    made.set_boot(pages(*range(1, fits + 1)))
+    assert len(made.boot_blocks()) == fits
+    made.check()
 
 
 def test_a_kernel_image_is_its_ram_pages_from_page_1():

@@ -17,7 +17,7 @@
 //!                                            "data": each file block's disk block
 //!     tryfs istat IMAGE INO                  the same for an inode, by number
 //!     tryfs info IMAGE                       the superblocks, the free and the
-//!                                            held blocks, as JSON
+//!                                            held blocks and the reserve, as JSON
 //!     tryfs check IMAGE                      check it all (fsck): what is wrong, exit 1
 //!     tryfs boot IMAGE FILE PAGE ENTRY       FILE's trytes as the boot record's blocks
 //!     tryfs noboot IMAGE                     no boot record
@@ -249,7 +249,7 @@ fn boot(fs: &mut Disk, image: &[i64], page: i64, entry: i64) -> tryfs::Result<()
     for (k, chunk) in image.chunks(PAGE as usize).enumerate() {
         let b = first + k as i64;
         if !fs.alloc_at(b) {
-            return Err(E_IO);
+            return Err(E_NOSPC); // the run is free, but filling it would take the reserve
         }
         fs.store.zero(b)?;
         fs.store.set_trytes(b, chunk);
@@ -277,7 +277,8 @@ fn list(blocks: impl Iterator<Item = i64>) -> String {
 
 /// The superblocks, and the blocks: "free" those the mounted tree and
 /// boot record leave, held ones included, since the next commit frees
-/// them; "held" those the older superblock alone still needs.
+/// them; "held" those the older superblock alone still needs; and
+/// "reserve", how many free blocks ordinary calls leave (`Fs::reserve`).
 fn info(fs: &mut Disk) -> tryfs::Result<String> {
     let supers: Vec<String> = fs.supers.iter().map(|&s| super_json(s)).collect();
     let free = list((FS_SUPERS..fs.blocks).filter(|&b| !fs.in_use(b) || fs.is_held(b)));
@@ -286,8 +287,9 @@ fn info(fs: &mut Disk) -> tryfs::Result<String> {
         Some((first, n)) => format!("[{first}, {n}]"),
         None => String::from("null"),
     };
+    let reserve = fs.reserve();
     Ok(format!(
-        "{{\"blocks\": {}, \"disk_blocks\": {}, \"supers\": [{}], \"super\": {}, \"free\": [{free}], \"held\": [{held}], \"inodes\": {}, \"next_ino\": {}, \"root\": {}, \"seq\": {}, \"boot\": {boot}}}",
+        "{{\"blocks\": {}, \"disk_blocks\": {}, \"supers\": [{}], \"super\": {}, \"free\": [{free}], \"held\": [{held}], \"reserve\": {reserve}, \"inodes\": {}, \"next_ino\": {}, \"root\": {}, \"seq\": {}, \"boot\": {boot}}}",
         fs.blocks,
         fs.store.len(),
         supers.join(", "),
