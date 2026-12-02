@@ -531,9 +531,10 @@ sum covers its used words, and the leaf holding the file's records also
 holds the inline files' values, 924 words more at five steps each. That
 comes with keeping small files in the tree. Most of the rest is code:
 the one `write_block` body through `&mut dyn`, and the size check's copy
-of the inode. Of the later read's 4,224 more, the size check reads the
-inode (`iget`, a copy of its record on every read) and splits the
-position again. The rest moves with the build, not the source: the
+of the inode. Of the later read's 4,224 more, about 1,760 is the size
+check reading the inode (`iget`, a copy of its record on every read)
+and splitting the position again (+1,254 and +506, by step trace). The
+rest moves with the build, not the source: the
 file server's `memcpy` copies word by word when its two ends fall alike
 against the three-tryte words and tryte by tryte when not, about 270
 against 770 steps for an inode's 128 trytes, and where a copy's ends

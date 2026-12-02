@@ -4499,9 +4499,10 @@ earlier formats.
   than main, 4,620 is a node's sum: a node's sum covers its used words,
   and the leaf holding a file's records also holds the inline files'
   values (924 words more there, five steps each). That is the price of
-  small files in the tree. A later block read's 4,224 more is the size
-  check's `iget` (a copy of the inode's record) and a second position
-  split. Beyond that the figures move with the build: fsd's `memcpy`
+  small files in the tree. Of a later block read's 4,224 more, about
+  1,760 is the size check's `iget` (a copy of the inode's record) and a
+  second position split (+1,254 and +506, by step trace); the rest
+  moves with the build: fsd's `memcpy`
   copies word by word only when its two ends fall alike against the
   three-tryte words, about 270 against 770 steps for an inode, and
   where they fall shifts with the image, so a change that runs on
@@ -4545,7 +4546,8 @@ against 586,390,825, with 738 commits against 762 (588,700,257 at
 The step budgets did not move: the four that write much all fell (one
 hart, `detrytus --stats`, step limit lifted): `cp` 10,434,827 to
 10,187,434, redirected files 19,690,451 to 17,858,837, daemons
-9,543,136 to 9,211,945, two writers 16,613,669 to 9,075,575. The
+9,543,136 to 9,211,945, two writers 16,613,669 to 9,075,575 (at
+7f078eb, before the place cache, not measured again). The
 reserve's peaks with an inline file at `INLINE_MAX` (`reserve_tests`):
 an unlink 5, a truncation 3, a rename replacing it 8, the worst call
 still 9 of 27.
