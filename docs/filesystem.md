@@ -44,7 +44,7 @@ newest superblock or tree is damaged still holds the commit before.
 | Word | Name | Contents |
 |------|------|----------|
 | 0 | `FS_HEAD_MAGIC` | `FS_MAGIC`: a blank disk, all zeros, is not a filesystem |
-| 1 | `FS_HEAD_VERSION` | `FS_VERSION`, 5 (1 was a flat directory and a FAT, 2 an inode table, 3 a B-tree with one superblock, 4 two superblocks and a root table) |
+| 1 | `FS_HEAD_VERSION` | `FS_VERSION`, 6 (1 was a flat directory and a FAT, 2 an inode table, 3 a B-tree with one superblock, 4 two superblocks and a root table, 5 data copied on write with each extent's birth and sums; 6 keeps small files inline) |
 | 2 | `FS_HEAD_BLOCKS` | how many blocks the filesystem has |
 | 3 | `FS_HEAD_BOOT` | `BOOT_MAGIC` (20,261,128) on a disk the kernel boots from, else 0 |
 | 4 | `BOOT_FIRST` | the kernel's first block |
