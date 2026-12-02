@@ -859,7 +859,9 @@ impl<S: Store> Fs<S> {
         // a delete of more blocks than that fires it on a disk with room
         // to spare. The full disk is why it exists. A full disk settles
         // with the reserve plus the last commit's old path free and as
-        // many held, so `free <= reserve` never holds after a commit;
+        // many held, so `free <= reserve` never holds in memory after a
+        // commit (a mount after a cut before a release can come up
+        // there, and its first commit frees the hold: docs/filesystem.md);
         // a delete there holds its old path and the file's data, more
         // than is free, and the hold, not the data, fills the disk. A
         // fill (held equal to what is free beyond the reserve) and a

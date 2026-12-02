@@ -3859,10 +3859,18 @@ should stop writes and nothing else.
   copies of the deleting call (a probe with 2 free blocks and a
   three-level tree could not unlink its big file). Such a disk is
   rebuilt: its files are read off and put on a new disk, as for a format
-  change (nothing carries over, 2026-12-01). A disk made with the
-  reserve cannot reach this state, since no commit leaves free at or
-  below the reserve. An old client reading `SF_BFREE` sees less free
-  space, never a wrong register.
+  change (nothing carries over, 2026-12-01). No commit leaves free at
+  or below the reserve in memory, but a disk made with the reserve can
+  come up there after power is lost between a delete's commit and its
+  release commit, since the mount holds what the delete freed while the
+  older superblock names it. Its first commit frees that hold, so any
+  call that may take the reserve (an `rm` of another file, a read whose
+  access time is due) recovers it; an ordinary write is refused until
+  then. `a_cut_before_a_release_comes_up_at_the_reserve_and_recovers`
+  (`power.rs`) cuts there for each of 40 files of a full 243-block disk:
+  18 came up at the reserve exactly, and all 40 recovered (2026-12-02,
+  found in the final review). An old client reading `SF_BFREE` sees
+  less free space, never a wrong register.
 - **Measured, 2026-12-01 and 2026-12-02.** The file server's image, in trytes: 74,238 at the
   branch's start (Task 0) and 77,055 at 43d861a, of 88,573 for five pages.
   Its stack, in trytes: 8,553 and 9,096, of 9,597, which leaves 501

@@ -596,3 +596,87 @@ fn a_commit_after_a_refused_release_writes_nothing() {
     assert_eq!(fs.commit(), Ok(()));
     assert!(fs.store.image() == disk, "a commit after a refused release wrote the disk");
 }
+
+/// A cut after a delete's own commit and before its release superblock:
+/// the delete is on the disk, and the mount holds what it freed, since
+/// the older superblock still names the tree that has it. So the disk
+/// can come up with no more than the reserve free, which no commit
+/// leaves in memory. It recovers at its first commit, which frees the
+/// hold: here an rm of another file, which may take the reserve, then an
+/// ordinary write. Each of 40 one-block files of a two-level tree, on a
+/// disk filled until a write was refused, is the deleted one in turn.
+#[test]
+fn a_cut_before_a_release_comes_up_at_the_reserve_and_recovers() {
+    let mut fs = crate::tests::new(243); // a reserve of 9: room for 400 names
+    let mut victims = Vec::new();
+    for i in 0..400 {
+        let name = std::format!("{:0>50}", i * 7919 % 400);
+        let mut node = fs.create(ROOT_INO, &cps(&name), T_FILE, MODE_FILE).unwrap();
+        if i % 10 == 0 {
+            fs.bmap_alloc(node.ino, 0).unwrap();
+            node.size = PAGE;
+            fs.iput(&node).unwrap();
+            victims.push(name);
+        }
+        if i % 50 == 0 {
+            fs.commit().unwrap();
+        }
+    }
+    let fill = fs.create(ROOT_INO, &cps("fill"), T_FILE, MODE_FILE).unwrap().ino;
+    fs.commit().unwrap();
+    let s = fs.node(fs.root).unwrap();
+    assert!(crate::node::level(&fs.store, s) >= 1, "precondition: two levels");
+    let mut n = 0;
+    loop {
+        let wrote = fs.bmap_alloc(fill, n).and_then(|_| {
+            let mut node = fs.iget(fill)?;
+            node.size = (n + 1) * PAGE;
+            fs.iput(&node)
+        });
+        if let Err(e) = wrote {
+            assert_eq!(e, E_NOSPC, "the fill ended in {e}");
+            fs.abort();
+            break;
+        }
+        fs.commit().unwrap();
+        n += 1;
+    }
+    let before = fs.store.image();
+    let (mut released, mut at_reserve, mut least) = (0, 0, i64::MAX);
+    for (k, victim) in victims.iter().enumerate() {
+        let other = &victims[(k + 1) % victims.len()];
+        let what = std::format!("rm {victim}");
+        let mut dry = mounted(&before, &what);
+        dry.store.cut_after(usize::MAX, 0);
+        let seq = dry.seq;
+        dry.unlink(ROOT_INO, &cps(victim)).unwrap();
+        dry.commit().unwrap();
+        if dry.seq - seq != 2 {
+            continue; // no release, so no cut before one
+        }
+        released += 1;
+        let mut cut = mounted(&before, &what);
+        cut.store.cut_after(dry.store.writes() - 1, 0);
+        cut.unlink(ROOT_INO, &cps(victim)).unwrap();
+        assert_eq!(cut.commit(), Err(E_IO), "{what}");
+        let mut up = mounted(&cut.store.disk_image(), &what);
+        assert!(up.resolve(ROOT_INO, &cps(victim)).is_err(), "{what}: the delete is on the disk");
+        if up.free_blocks() <= up.reserve() {
+            at_reserve += 1;
+        }
+        least = least.min(up.free_blocks() - up.reserve());
+        up.unlink(ROOT_INO, &cps(other)).unwrap_or_else(|e| panic!("{what}, then rm {other}: {e}"));
+        up.commit().unwrap();
+        assert!(up.free_blocks() > up.reserve(), "{what}: the first commit freed the hold");
+        let mut again = up.create(ROOT_INO, &cps("again"), T_FILE, MODE_FILE).unwrap();
+        up.bmap_alloc(again.ino, 0).unwrap();
+        again.size = PAGE;
+        up.iput(&again).unwrap();
+        up.commit().unwrap();
+        counts_ok(&up);
+        assert!(check(&mut up).is_empty(), "{what}: {:?}", check(&mut up));
+    }
+    assert_eq!(released, victims.len(), "precondition: every delete released");
+    assert!(at_reserve > 0, "precondition: some cut came up at the reserve");
+    std::println!("{at_reserve} of {released} cuts came up with no more than the reserve free, the least {least} beyond it");
+}

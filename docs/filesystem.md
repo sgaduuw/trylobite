@@ -302,8 +302,19 @@ The reserve is policy, not format: a disk made before it mounts and is
 read, and refused writes, by the same rule. One already filled into the
 reserve (free at or below it) is rebuilt, its files read off and put on a
 new disk, since it can free space only while its free blocks cover the
-copies of the deleting call; a disk made with the reserve cannot reach
-that state, since no commit leaves free at or below the reserve.
+copies of the deleting call. No commit leaves free at or below the
+reserve in memory, but a disk made with the reserve can come up there
+after power is lost between a delete's commit and its release commit:
+the delete is on the disk, and the mount holds what it freed, since the
+older superblock still names the tree that has it. Such a disk recovers
+at its first commit, which frees that hold, so any call that may take
+the reserve recovers it: an `rm` of another file, or a read whose access
+time is due; an ordinary write is refused until then.
+`a_cut_before_a_release_comes_up_at_the_reserve_and_recovers`
+(`lib/rust/tryfs/src/power.rs`) cuts there with each of 40 files of a
+full 243-block disk as the one deleted: 18 came up with no more than the
+reserve free (at it exactly, none below), and an `rm` then a write
+worked after every one (2026-12-02).
 
 So the machine may power off at any time and the disk holds a whole
 filesystem: the old one until the superblock is written, the new one
