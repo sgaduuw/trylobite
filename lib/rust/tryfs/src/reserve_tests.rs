@@ -231,6 +231,91 @@ fn one_long_write_stops_at_the_reserve() {
     ok(&mut fs);
 }
 
+/// Take every free block but `free` by hand, in `used` alone: no call
+/// made them, so the commit neither writes nor frees them. The blocks
+/// taken, for the caller to give back before the checker looks.
+fn leave_free(fs: &mut Fs<MemStore>, free: i64) -> Vec<i64> {
+    let taken: Vec<i64> = (0..fs.blocks).filter(|&b| !fs.in_use(b)).skip(free as usize).collect();
+    for &b in &taken {
+        fs.used.set(b);
+    }
+    assert_eq!(fs.free_blocks(), free); // precondition
+    taken
+}
+
+#[test]
+fn statfs_free_is_zero_exactly_when_an_ordinary_allocation_is_refused() {
+    // statfs (user/rust/fsd) reports what an ordinary call can have as
+    // the free blocks less the reserve, floored at 0; a program that
+    // reads 0 there and so does not write must be one the server would
+    // refuse, and one that reads more must be let through. Each of the
+    // three allocators, at the reserve and one block either side.
+    let mut fs = new(243);
+    let r = fs.reserve();
+    assert_eq!(r, 9);
+    let mut runs = 0;
+    for free in [r - 1, r, r + 1] {
+        let taken = leave_free(&mut fs, free);
+        let none = (fs.free_blocks() - fs.reserve()).max(0) == 0;
+        let at = (0..fs.blocks).find(|&b| !fs.in_use(b)).unwrap();
+        let alloc = fs.alloc(0).is_err();
+        fs.abort();
+        let alloc_node = fs.alloc_node().is_err();
+        fs.abort();
+        let alloc_at = !fs.alloc_at(at);
+        fs.abort();
+        assert_eq!([alloc, alloc_node, alloc_at], [none; 3], "free {free}, statfs says none: {none}");
+        assert_eq!(none, free <= r, "free {free}"); // and the boundary is where it should be
+        for &b in &taken {
+            fs.used.clear(b);
+        }
+        runs += 1;
+    }
+    assert_eq!(runs, 3);
+    ok(&mut fs);
+}
+
+/// Unlink a file of 20 data blocks, then commit with the free blocks
+/// set by hand so that, as the release check sees them (the blocks the
+/// last commit held given back, those this one freed held), exactly
+/// `beyond` more than the reserve plus the held ones are free. What is
+/// held after the commit, how many superblocks it wrote, and how many
+/// blocks the unlink's commit holds.
+fn release_at(beyond: i64) -> (i64, i64, i64) {
+    let mut fs = new(243);
+    let mut big = fs.create(ROOT_INO, &cps("big"), T_FILE, MODE_FILE).unwrap();
+    for n in 0..20 {
+        fs.bmap_alloc(big.ino, n).unwrap();
+    }
+    big.size = 20 * PAGE;
+    fs.iput(&big).unwrap();
+    fs.commit().unwrap();
+    fs.unlink(ROOT_INO, &cps("big")).unwrap();
+    let held = fs.freed.count(fs.blocks); // what the commit will hold
+    assert!(held > 20, "{held}"); // the data and the old path
+    let free_now = fs.reserve() + held + beyond - fs.held_count();
+    let taken = leave_free(&mut fs, free_now);
+    let seq0 = fs.seq;
+    fs.commit().unwrap();
+    let out = (fs.held_count(), fs.seq - seq0, held);
+    for &b in &taken {
+        fs.used.clear(b);
+    }
+    ok(&mut fs);
+    ok(&mut remount(&fs));
+    out
+}
+
+#[test]
+fn the_release_fires_only_when_held_exceeds_free_beyond_the_reserve() {
+    // Held equal to what is free beyond the reserve: no release, the
+    // fallback kept. One more held than that: the release commit.
+    let (after, writes, held) = release_at(0);
+    assert_eq!((after, writes), (held, 1), "held == free - reserve released");
+    let (after, writes, _) = release_at(-1);
+    assert_eq!((after, writes), (0, 2), "held == free - reserve + 1 did not release");
+}
+
 /// Every leaf of the tree, left to right: its block and its keys.
 fn leaves(fs: &mut Fs<MemStore>) -> Vec<(i64, Vec<Key>)> {
     let mut out = Vec::new();
