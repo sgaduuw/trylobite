@@ -378,3 +378,26 @@ fn a_position_past_the_largest_file_is_e_fbig() {
     let last = FS_MAX_BLOCKS * PAGE - 1;
     assert!(matches!(fs.read_at(f, last), Ok(Span::Zeros)), "the last position is a hole");
 }
+
+#[test]
+fn a_small_write_to_a_file_in_blocks_stays_in_blocks() {
+    // A file already in a block, though small (as the file server and the
+    // host tool write one before they switch to write_at): a write that
+    // ends under INLINE_MAX keeps it in its block, never inline beside it.
+    let mut fs = new(40);
+    let f = file(&mut fs, "f");
+    crate::data_tests::put(&mut fs, f, 0, &[1; 30]).unwrap();
+    let mut node = fs.iget(f).unwrap();
+    node.size = 30;
+    fs.iput(&node).unwrap();
+    fs.commit().unwrap();
+    assert_eq!(extents(&mut fs, f).len(), 1, "precondition: the file is in a block");
+    write(&mut fs, f, 10, &[2; 5]).unwrap();
+    fs.commit().unwrap();
+    ok(&mut fs);
+    assert_eq!(inline_of(&mut fs, f), None, "no inline item beside the extent");
+    assert_eq!(extents(&mut fs, f).len(), 1);
+    let mut want = std::vec![1; 30];
+    want[10..15].fill(2);
+    assert_eq!(read(&mut remount(&fs), f).unwrap(), want);
+}
