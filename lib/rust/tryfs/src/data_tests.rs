@@ -333,6 +333,37 @@ fn a_partial_write_over_damage_fails_and_a_whole_one_replaces_it() {
 }
 
 #[test]
+fn a_fill_that_fails_changes_no_extent() {
+    // The block is filled and summed before its extent changes, so that
+    // one tree update carries the sum. A fill that fails must then leave
+    // the extents as they were, for a block of this call (written again
+    // in place), a committed one (copied) and a hole (a new extent), and
+    // the abort the call ends with leaves the file as committed.
+    let mut fs = new(40);
+    let f = file(&mut fs, "f", 2);
+    fs.commit().unwrap();
+    put(&mut fs, f, 1, &[5; PAGE as usize]).unwrap(); // block 1 is fresh now
+    let before = extents(&mut fs, f);
+    for (fb, what) in [(1, "a block of this call"), (0, "a committed block"), (4, "a hole")] {
+        let r = fs.write_block(f, fb, false, |st, s| {
+            set_at(st, s, 0, &[9; 3]);
+            Err(E_FAULT)
+        });
+        assert_eq!(r, Err(E_FAULT), "{what}");
+        assert_eq!(extents(&mut fs, f), before, "{what}: a failed fill changed an extent");
+    }
+    fs.abort();
+    for fb in 0..2 {
+        let s = fs.read_block(f, fb).unwrap().expect("a block of the file");
+        let b = fs.bmap(f, fb).unwrap();
+        assert!(fs.store.trytes(b).iter().all(|&t| t == fb + 1), "block {fb} as committed");
+        assert!(fs.store.checked(s));
+    }
+    assert_eq!(fs.read_block(f, 4), Ok(None), "still a hole");
+    ok(&mut fs);
+}
+
+#[test]
 fn a_hole_reads_as_zeros_and_has_no_sum() {
     let mut fs = new(40);
     let f = file(&mut fs, "f", 0);

@@ -114,12 +114,27 @@ impl<S: Store> Fs<S> {
         Ok(Some(s))
     }
 
-    /// Write file block `fb` of inode `ino`: make it a block of this call
-    /// (bmap_write), let `fill` write into its slot, then record
-    /// its sum in its extent. `whole` says `fill` writes every tryte, so
-    /// the old data need not be read. The disk block. E_FBIG outside
-    /// 0..FS_MAX_BLOCKS, E_NOSPC, E_IO for old data that fails its sum, and
-    /// whatever `fill` says; after a failure the call must be aborted.
+    /// Write file block `fb` of inode `ino`: make it a block of this call,
+    /// holding what it held (zeros for a hole, nothing read when `whole`),
+    /// let `fill` write into its slot, and record its sum in its extent.
+    /// `whole` says `fill` writes every tryte, so the old data need not be
+    /// read. A block this call already wrote is written again in place. A
+    /// committed one is checked against its sum, then copied to a fresh
+    /// block, and its extent split around `fb`: the pieces before and
+    /// after keep its birth and their sums, and the old block is freed at
+    /// the commit, so the trees the superblocks name keep their data.
+    ///
+    /// The block is filled and summed before the tree changes, so that
+    /// the one update of its extent carries the sum: a second walk to put
+    /// it in afterwards cost a seek and a put a write. A `fill` that fails
+    /// has changed no item; the call must be aborted all the same, as the
+    /// new block is taken and its slot written.
+    ///
+    /// The disk block. E_FBIG outside 0..FS_MAX_BLOCKS, E_NOSPC, E_IO for
+    /// old data that fails its sum, and whatever `fill` says; after a
+    /// failure the call must be aborted. Not inlined, so that its Item
+    /// is in no caller's frame on the file server's stack.
+    #[inline(never)]
     pub fn write_block(
         &mut self,
         ino: i64,
@@ -127,27 +142,6 @@ impl<S: Store> Fs<S> {
         whole: bool,
         fill: impl FnOnce(&mut S, Slot) -> Result<()>,
     ) -> Result<i64> {
-        let b = self.bmap_write(ino, fb, whole)?;
-        let s = self.store.load(b)?;
-        fill(&mut self.store, s)?;
-        let sum = self.data_sum(s);
-        self.store.set_checked(s);
-        self.set_sum(ino, fb, sum)?;
-        Ok(b)
-    }
-
-    /// File block `fb` of inode `ino` as a block of this call, holding
-    /// what it held (zeros for a hole, nothing read when `whole`), in the
-    /// store: its disk block. A block this call already wrote is written
-    /// again in place. A committed one is checked against its sum, then
-    /// copied to a fresh block, and its extent split around `fb`: the
-    /// pieces before and after keep its birth and their sums, and the old
-    /// block is freed at the commit, so the trees the superblocks name
-    /// keep their data. Not inlined, so that its Item is not in the frame
-    /// of write_block's caller beside set_sum's, on the file server's
-    /// stack.
-    #[inline(never)]
-    fn bmap_write(&mut self, ino: i64, fb: i64, whole: bool) -> Result<i64> {
         if !(0..FS_MAX_BLOCKS).contains(&fb) {
             return Err(E_FBIG);
         }
@@ -165,6 +159,12 @@ impl<S: Store> Fs<S> {
             None => (fb, NO_BLOCK),
         };
         if old != NO_BLOCK && self.is_fresh(old) {
+            // Written by this call: again in place, and the new sum into
+            // the value `it` still holds as the seek found it.
+            let sum = self.fill_block(old, fill)?;
+            it.value[EX_SUMS as usize + (fb - first) as usize] = sum;
+            let k = it.key;
+            self.put(&k, &it.value[..it.len])?;
             return Ok(old);
         }
         // Where fb's new block goes: after the extent ending at fb, which
@@ -195,6 +195,7 @@ impl<S: Store> Fs<S> {
             Some(s) => self.store.copy_to(s, b)?,
             None => self.store.zero(b)?,
         };
+        let sum = self.fill_block(b, fill)?;
         if let Some((end, mut e)) = held {
             let i = fb - first;
             if i > 0 {
@@ -221,37 +222,29 @@ impl<S: Store> Fs<S> {
         match prev {
             Some(mut e) if grow => {
                 // It keeps its birth: older is safe, younger would free a
-                // block a snapshot still has. The new block's sum is 0
-                // until written.
+                // block a snapshot still has.
                 self.delete(&before)?;
+                e.sums[e.len as usize] = sum;
                 e.len += 1;
                 self.put_extent(ino, fb + 1, &e, &mut it.value)?;
             }
             _ => {
-                let e = Extent { start: b, len: 1, birth: self.this_commit(), sums: [0; EXT_MAX as usize] };
+                let mut e = Extent { start: b, len: 1, birth: self.this_commit(), sums: [0; EXT_MAX as usize] };
+                e.sums[0] = sum;
                 self.put_extent(ino, fb + 1, &e, &mut it.value)?;
             }
         }
         Ok(b)
     }
 
-    /// Record `sum` as file block `fb`'s in the extent holding it, which
-    /// bmap_write has just made or kept in this call. Not inlined,
-    /// for its Item, as bmap_write.
-    #[inline(never)]
-    fn set_sum(&mut self, ino: i64, fb: i64, sum: i64) -> Result<()> {
-        let mut it = Item::new();
-        let found = self.seek(&Key::extent(ino, fb), true, &mut it)?;
-        let k = it.key;
-        if !found || k.ino() != ino || k.kind() != K_EXTENT {
-            return Err(E_IO); // bmap_write mapped it: another answer is damage
-        }
-        let first = k.w[2] - it.value[EX_LEN as usize];
-        if fb < first {
-            return Err(E_IO);
-        }
-        it.value[EX_SUMS as usize + (fb - first) as usize] = sum;
-        self.put(&k, &it.value[..it.len])
+    /// Let `fill` write into data block `b`, a block of this call: its
+    /// sum. The slot is checked, as written here.
+    fn fill_block(&mut self, b: i64, fill: impl FnOnce(&mut S, Slot) -> Result<()>) -> Result<i64> {
+        let s = self.store.load(b)?;
+        fill(&mut self.store, s)?;
+        let sum = self.data_sum(s);
+        self.store.set_checked(s);
+        Ok(sum)
     }
 
     /// Put extent `e` of inode `ino`, ending before file block `end`,
