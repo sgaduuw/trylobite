@@ -40,13 +40,28 @@ pub(crate) enum Op {
 
 pub(crate) const OPS: &[Op] = &[
     Op::Put("/a", 1),
+    Op::Put("/s", 100),
+    Op::Put("/t", INLINE_MAX as usize),
     Op::Mkdir("/d"),
+    Op::Put("/d/u", 2000),
+    Op::Put("/w", INLINE_MAX as usize),
+    Op::WriteAt("/s", 50, 3, 2500),
+    Op::Rename("/t", "/d/u"),
+    Op::Put("/d/u", 5),
+    Op::WriteAt("/d/u", 2100, 4, 200),
     Op::Put("/d/b", 2 * PAGE as usize + 5),
     Op::Put("/a", 3 * PAGE as usize),
     Op::Rename("/d/b", "/c"),
     Op::Many(300),
+    Op::Put("/m15x", 10),
+    Op::WriteAt("/m15x", 10, 7, 2177),
+    Op::Put("/m16x", 10),
+    Op::WriteAt("/m16x", 10, 7, 2177),
+    Op::Put("/m17x", 10),
+    Op::WriteAt("/m17x", 10, 7, 2177),
     Op::Rename("/a", "/c"),
     Op::Unlink("/c"),
+    Op::Unlink("/d/u"),
     Op::Rmdir("/d"),
 ];
 
@@ -91,7 +106,10 @@ pub(crate) fn apply(fs: &mut Fs<MemStore>, op: &Op) -> Result<()> {
                 None => fs.create(dir, &name, T_FILE, MODE_FILE)?.ino,
             };
             for (k, chunk) in pattern(path, n).chunks(PAGE as usize).enumerate() {
-                put(fs, ino, k as i64, chunk)?;
+                fs.write_at(ino, k as i64 * PAGE, chunk.len() as i64, |st, s, at| {
+                    st.set_trytes_at(s, at, chunk);
+                    Ok(())
+                })?;
             }
             let mut node = fs.iget(ino)?;
             node.size = n as i64;
@@ -158,16 +176,7 @@ fn walk(fs: &mut Fs<MemStore>, dir: i64, prefix: &str, out: &mut State) {
             out.insert(path.clone(), None);
             walk(fs, ino, &path, out);
         } else {
-            let mut data = Vec::with_capacity(it.size as usize);
-            let mut fb = 0;
-            while (data.len() as i64) < it.size {
-                match fs.bmap(ino, fb).unwrap() {
-                    NO_BLOCK => data.extend(std::iter::repeat_n(0, PAGE as usize)),
-                    b => data.extend(fs.store.trytes(b)),
-                }
-                fb += 1;
-            }
-            data.truncate(it.size as usize);
+            let data = crate::inline_tests::read(fs, ino).unwrap();
             out.insert(path, Some(data));
         }
     }
@@ -859,4 +868,35 @@ fn a_cut_move_to_a_block_is_wholly_old_or_wholly_new() {
         }
     }
     assert_eq!((old, new), (w, 1), "only the whole commit holds the moved file");
+}
+
+/// The script's inline steps do what they are there for: small files
+/// inline, a write past INLINE_MAX moving one, a rename and a put
+/// replacing inline files, and a value grown by size_value in a leaf
+/// with no room, which splits it.
+#[test]
+fn the_script_keeps_inline_files_moves_one_and_splits_a_leaf_growing_one() {
+    let steps = images();
+    let after = |op: &str| {
+        let i = OPS.iter().position(|o| std::format!("{o:?}") == op).expect(op);
+        mounted(&steps[i + 1].0, op)
+    };
+    let inline = |fs: &mut Fs<MemStore>, p: &str| {
+        let ino = fs.resolve(ROOT_INO, &cps(p)).unwrap();
+        (crate::tests::inline_of(fs, ino).map(|v| v.len()), crate::data_tests::extents(fs, ino).len())
+    };
+    let mut fs = after("Put(\"/w\", 2187)");
+    assert_eq!(inline(&mut fs, "/w"), (Some(729), 0));
+    assert_eq!(inline(&mut fs, "/s"), (Some(34), 0));
+    let mut fs = after("WriteAt(\"/s\", 50, 3, 2500)");
+    assert_eq!(inline(&mut fs, "/s"), (None, 1), "the write past INLINE_MAX moved /s");
+    let mut fs = after("Rename(\"/t\", \"/d/u\")");
+    assert_eq!(inline(&mut fs, "/d/u"), (Some(729), 0));
+    let mut fs = after("Put(\"/d/u\", 5)");
+    assert_eq!(inline(&mut fs, "/d/u"), (Some(2), 0));
+    let mut before = after("Put(\"/m17x\", 10)");
+    let mut grown = after("WriteAt(\"/m17x\", 10, 7, 2177)");
+    assert_eq!(inline(&mut grown, "/m17x"), (Some(729), 0));
+    let (was, now) = (crate::reserve_tests::leaves(&mut before).len(), crate::reserve_tests::leaves(&mut grown).len());
+    assert_eq!(now, was + 1, "growing /m17x's value split its leaf");
 }

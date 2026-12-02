@@ -320,7 +320,7 @@ fn the_release_fires_only_when_held_exceeds_free_beyond_the_reserve() {
 }
 
 /// Every leaf of the tree, left to right: its block and its keys.
-fn leaves(fs: &mut Fs<MemStore>) -> Vec<(i64, Vec<Key>)> {
+pub(crate) fn leaves(fs: &mut Fs<MemStore>) -> Vec<(i64, Vec<Key>)> {
     let mut out = Vec::new();
     let root = fs.root;
     walk(fs, root, &mut out);
