@@ -104,7 +104,10 @@ def test_cp_copies_a_file_and_into_a_directory(shell):
     on = bin_disk(126, notes=NOTES, big=big)
     typed = "cp notes copy\nmkdir d\ncp notes big d\ncp notes copy\nls d\n"
     # 28,017,092 steps at 1 hart (27,188,929 at 3), detrytus --stats,
-    # 2026-12-02; 24,024,947 at 7c230dc, before data was copied on write.
+    # 2026-12-02; 24,025,103 at 7c230dc, before data was copied on write,
+    # the figure docs/filesystem.md and CONTEXT.md give (an earlier run
+    # at 7c230dc, the same day, counted 24,024,947: two runs, not two
+    # trees).
     # Each write copies its block on write and sums it whole; cp writes
     # 256-tryte chunks. About a tenth to spare.
     assert said(shell, typed, on, max_steps=31_000_000) == (

@@ -120,9 +120,11 @@ impl<S: Store> Fs<S> {
     /// The slot holding file block `fb` of inode `ino`, its data checked
     /// against the sum its extent records, or None for a hole (which
     /// reads as zeros). E_IO if the block is not what was written.
-    /// A block already in a window and checked costs no tree lookup: the
-    /// sum is looked up only for one not checked yet, and the slot loaded
-    /// again after the lookup, which reads nodes and may have taken it.
+    /// A block already in a window and checked costs no tree lookup while
+    /// its extent is cached (`ecache`, the last few bmap found): the sum
+    /// is looked up only for one not checked yet or not cached, and the
+    /// slot loaded again after the lookup, which reads nodes and may have
+    /// taken it.
     pub fn read_block(&mut self, ino: i64, fb: i64) -> Result<Option<Slot>> {
         if let Some(b) = self.cached_block(ino, fb) {
             let s = self.store.load(b)?;
@@ -185,7 +187,14 @@ impl<S: Store> Fs<S> {
         };
         if old != NO_BLOCK && self.is_fresh(old) {
             // Written by this call: again in place, and the new sum into
-            // the value `it` still holds as the seek found it.
+            // the value `it` still holds as the seek found it. Its slot is
+            // not checked against the sum recorded for it: a window that
+            // was written earlier in the call and evicted since is loaded
+            // again and merged into unchecked. That is safe only because
+            // nothing writes a fresh block twice with loads between: the
+            // file server makes one write_block a call, and a transaction
+            // ends with its call. A caller that writes the same block
+            // twice in one transaction must check it here first.
             let sum = self.fill_block(old, fill)?;
             it.value[EX_SUMS as usize + (fb - first) as usize] = sum;
             let k = it.key;

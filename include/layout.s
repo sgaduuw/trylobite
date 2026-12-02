@@ -1451,7 +1451,9 @@
         # blocks, rounded up to 3^3 = 27; five levels need far more churn
         # than a disk's life gives. Measured 2026-12-02 on format 5 (the
         # format 4 figures of the same day were within one block of these,
-        # and its worst call was the same), re-runnable: the
+        # and its worst call was the same, but they were taken on 2,187
+        # blocks without the full-extent file, so the two are not like for
+        # like), re-runnable: the
         # tryfs test in lib/rust/tryfs/src/reserve_tests.rs
         # every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree
         # asserts each call's peak is at most RESERVE_BLOCKS. A peak is the

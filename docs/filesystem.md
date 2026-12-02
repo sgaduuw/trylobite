@@ -407,8 +407,14 @@ a write that copies costs more than one in place did:
 The last row is what loading `echo` costs the server: it sums the
 program's blocks, once for each load. Taking it off the append leaves
 the data write: 101,330 on main and 146,870 now at 243 blocks, 172,935
-at 6,561 (on main it did not depend on the disk's size, and now it does;
-why is not isolated). The first read of a 243-tryte file after boot
+at 6,561 (on main it did not depend on the disk's size, and now it
+does: each commit walks its fresh, freed and held block sets word by
+word from their lowest block to their highest, and an overwrite now
+takes a data block near the start of the disk while nodes come from the
+end, so those walks span the disk, about 4 steps a disk block, measured
+2026-12-02 at 055e1ed; main pays the same on any call that allocates a
+data block, as the `cp` row shows; a per-word summary in `Bits` would
+remove it, and is left to a follow-up). The first read of a 243-tryte file after boot
 costs 27,731 ticks more than it did (115,490 against 87,759, less a
 program that reads an empty file in the same run), mostly the block's
 sum (not isolated), and a later read, once its window is loaded, 108
@@ -649,11 +655,12 @@ Its state, 65,784 trytes measured on 2026-12-01, most of it the records
 of its `NFILE` open files, then four sets of blocks (in use, fresh,
 freed and held) and each process's current directory and umask, is in
 its heap (`brk`), not its image, where those zeros would take pages.
-Searching a leaf and summing a node are loops in `user/fsd.s` (a
-register wraps as the sum does), and a name's code points are its words'
-trytes, rather than Rust's 64-bit arithmetic, which takes dozens of
-steps for each number; the crate's `Store` trait lets a store do these
-its own way.
+Searching a leaf is a loop in `user/fsd.s`, and summing a block, a
+node or a data block, one in `user/fs_sum.s`, which `user/fsd.s`
+includes (a register wraps as the sum does), and a name's code points
+are its words' trytes, rather than Rust's 64-bit arithmetic, which
+takes dozens of steps for each number; the crate's `Store` trait lets a
+store do these its own way.
 
 It keeps blocks in its `NWIN` (9) block windows, as a cache: a block
 it needs and has not got is read into the window used least recently,

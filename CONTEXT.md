@@ -3829,7 +3829,10 @@ should stop writes and nothing else.
   of 400 one-block extents 6, of the 400 full extents 6; rmdir 5; a
   truncation of the 1,000-extent file 4 and of the full-extent one 4; an
   access time 3. The format 4 figures were the same but for the
-  400-extent unlink, 5 then. A third leaf of extents did not raise the
+  400-extent unlink, 5 then, but they were taken on a smaller disk (2,187
+  blocks) without the full-extent file, so the comparison is not like
+  for like.
+  A third leaf of extents did not raise the
   worst call. The first measurement, 2026-12-01, was in a scratch
   copy that was not kept, so nothing could re-run it; the final review
   found that, and its figures are dropped rather than carried. The
@@ -4243,7 +4246,8 @@ changes of format.
   place, since nothing points to it.
 - **A read sums a block once per window load, not per call.** The window
   remembers it checked the slot (`Store::checked`); a block already in a
-  window and good costs no lookup. A failure is `E_IO`, and the server
+  window and good costs no lookup while its extent is cached (the
+  4-entry `ecache`). A failure is `E_IO`, and the server
   names the disk block on the console (`fsd: bad sum in block N`), reset
   after every call so a stale one is never named later. A program load
   sums each block of the program once a load; `spawn` checks the first
@@ -4293,9 +4297,17 @@ The first `cat f` after boot less the first `cat` of an empty file (two
 runs): 87,759 on main, 115,490 now. Each command includes its program's
 spawn, which is why the `echo` row is there: it is the cost of loading
 `echo` (the load sums its blocks), and what is left of the append
-without it is 101,330 on main and 146,870 and 172,935 now. That the
-append on main did not depend on the disk's size and now does is not
-explained. The "mostly the block's sum" of the first read is an
+without it is 101,330 on main and 146,870 and 172,935 now. The append
+now grows with the disk, about 4 steps a disk block (184,630, 210,480
+and 264,278 fsd steps at 243, 6,561 and 19,683 blocks, against 129,121
+at each on main, measured 2026-12-02 at 055e1ed): each commit walks its
+fresh, freed and held sets word by word from their lowest block to
+their highest, and an overwrite now takes a data block near the start
+while nodes come from the end, so the walks span the disk. Main pays
+the same on any call that allocates a data block. A per-word summary in
+`Bits` would end it; it is a follow-up (Eelco, 2026-12-02), since a
+stale summary bit could let a committed block be written in place. The
+"mostly the block's sum" of the first read is an
 inference, not a measurement of the sum alone. Steps by `detrytus
 --stats`, 1 hart, of each test's run with its step limit lifted by a
 scratch pytest plugin (not in the repository): cp 24,025,103 on main,
@@ -4305,7 +4317,13 @@ test); redirected files 18,049,340 and 19,652,201 (20M, which leaves
 16,569,465 (20M). `make benchmark`: 589,287,301 steps on main,
 585,713,925 now, the sorting pipeline's count; its commits, read as the
 superblock's `SB_SEQ` before and after the run on a copy of the disk,
-1,002 on main and 763 now (why fewer is not investigated). The server's
+1,002 on main and 763 now: `tee` makes fewer, larger writes (75.7
+trytes a write on main, 99.3 now), since the slower write lets more
+lines gather in the pipe between its reads (an inference from the write
+sizes); every write still commits and the sorted output is the same,
+byte for byte, so this count, and the step count's drop with it,
+follows the write path's speed and measures neither commit behaviour
+nor the read path (investigated 2026-12-02 at 055e1ed). The server's
 image: 77,199 trytes on main, 83,745 now, of 88,573; its stack 9,114 and
 9,225 of 9,597. The reserve's worst call is 9 blocks of 27 now
 (`reserve_tests`, rerun 2026-12-02, with 400 full extents over three
