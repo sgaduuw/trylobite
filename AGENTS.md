@@ -39,11 +39,12 @@ make clean-rust  # remove this checkout's Rust build directories (1.9 GB, in $TM
 ```
 
 The scripted run names a budget because it is past detrytus' default 10
-million for a scripted run: 15,160,271 steps (detrytus `--stats`, one
-hart, a `make BLOCKS=243` disk, 2026-12-02), 10,602,043 on the same disk
-with `/sbin/svcd` left out of `/etc/init`. The difference is svcd's boot
-and the services it starts (CONTEXT.md, svcd); 18 million leaves a fifth
-to spare.
+million for a scripted run: 15,837,191 steps (detrytus `--stats`, one
+hart, a `make BLOCKS=243` disk, 2026-12-02, with small files inline),
+10,911,744 on the same disk with the `/sbin/svcd` line taken out of
+`/etc/init`.
+The difference is svcd's boot and the services it starts (CONTEXT.md,
+svcd); 18 million leaves about an eighth to spare.
 
 `demo.s` is the multi-hart demo (init starts ping and pong); `shell.s`
 is the shell build (init starts the servers, then the shell), which CI also runs with a disk made by `tools/fs.py`.
@@ -250,7 +251,7 @@ pipe.
   with the kernel (`tests/conftest.py`), and `make kernel` builds both.
   The server shares its build's symbol table, so its translated labels
   all start with `fs$`, its assembly ones with `fs_`. Its image is
-  `FS_PAGES` (5) pages (the `IMAGE_PAGES` word), so programs after it in
+  `FS_PAGES` (6) pages (the `IMAGE_PAGES` word), so programs after it in
   a build sit `FS_PAGES - 1` pages further on (`shell.s`,
   `tests/kernel.py`), and each extra page costs two of RAM, one for the
   image and one for the process. `tools/server.py` refuses a build whose

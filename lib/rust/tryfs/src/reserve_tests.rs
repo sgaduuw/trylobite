@@ -6,12 +6,13 @@ use std::vec::Vec;
 
 use crate::data_tests::put;
 use crate::fs::{Fs, Time};
+use crate::inline_tests::write;
 use crate::key::{Key, NAME_LEN};
 use crate::layout::*;
 use crate::mem::MemStore;
 use crate::node;
 use crate::store::Store;
-use crate::tests::{cps, new, ok, remount};
+use crate::tests::{cps, inline_of, new, ok, remount};
 
 #[test]
 fn the_reserve_is_a_share_of_the_disk_up_to_reserve_blocks() {
@@ -319,7 +320,7 @@ fn the_release_fires_only_when_held_exceeds_free_beyond_the_reserve() {
 }
 
 /// Every leaf of the tree, left to right: its block and its keys.
-fn leaves(fs: &mut Fs<MemStore>) -> Vec<(i64, Vec<Key>)> {
+pub(crate) fn leaves(fs: &mut Fs<MemStore>) -> Vec<(i64, Vec<Key>)> {
     let mut out = Vec::new();
     let root = fs.root;
     walk(fs, root, &mut out);
@@ -695,8 +696,11 @@ const FULL_EXTENTS: i64 = 400;
 /// the other directory, and one replacing the full-extent file; an
 /// unlink of an empty file, of the 400-extent one and of the
 /// full-extent one; an rmdir; a truncation of the 1,000-extent file and
-/// of the full-extent one; and an access time. Run with --nocapture to
-/// see the figures.
+/// of the full-extent one; and an access time. A fourth file, in da, is
+/// inline at INLINE_MAX trytes, the largest value an item carries, and
+/// is unlinked, truncated and replaced by a rename: its value lives in a
+/// leaf, so freeing it copies that leaf's path and frees no data block.
+/// Run with --nocapture to see the figures.
 #[test]
 fn every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree() {
     let mut fs = new(DISK);
@@ -747,6 +751,13 @@ fn every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree() {
             fs.commit().unwrap();
         }
     }
+    // The fourth file, in da: inline at INLINE_MAX trytes, written as
+    // the file server writes.
+    let fi_name = long('a', 4);
+    let fi = fs.resolve(da, &cps(&fi_name)).unwrap();
+    let most: Vec<i64> = (0..INLINE_MAX).map(|t| t % 13 - 6).collect();
+    write(&mut fs, fi, 0, &most).unwrap();
+    fs.commit().unwrap();
     assert_eq!(depth(&mut fs), 3, "precondition: three levels");
     let extents = |fs: &mut Fs<MemStore>, ino: i64| {
         let ls = leaves(fs);
@@ -762,6 +773,9 @@ fn every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree() {
     assert_eq!(records as i64, FULL_EXTENTS, "precondition: full extents that did not split");
     std::println!("the full-extent file: {records} extents over {spread} leaves");
     assert!(spread >= 3, "precondition: the full extents over at least 3 leaves ({spread})");
+    let words = inline_of(&mut fs, fi).map(|w| w.len());
+    assert_eq!(words, Some(INLINE_MAX as usize / 3), "precondition: the fourth file inline, whole");
+    assert_eq!(extents(&mut fs, fi).0, 0, "precondition: the inline file has no extent");
     let image = fs.store.image();
     let mid_a = long('a', (i / 2) & !1);
     let mid_b = long('b', (i / 2) | 1);
@@ -775,6 +789,9 @@ fn every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree() {
         ("unlink of the full-extent file", peak(&image, &|fs| fs.unlink(da, &cps(&fc_name)))),
         ("truncation of the full-extent file", peak(&image, &|fs| fs.truncate(fc))),
         ("truncation of the 1,000-extent file", peak(&image, &|fs| fs.truncate(fb))),
+        ("unlink of the inline file", peak(&image, &|fs| fs.unlink(da, &cps(&fi_name)))),
+        ("truncation of the inline file", peak(&image, &|fs| fs.truncate(fi))),
+        ("rename replacing the inline file", peak(&image, &|fs| fs.rename(db, &cps(&mid_b), da, &cps(&fi_name)))),
         ("access time", peak(&image, &|fs| {
             fs.now = later;
             fs.accessed(fb)

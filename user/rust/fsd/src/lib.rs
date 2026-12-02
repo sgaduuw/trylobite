@@ -25,6 +25,7 @@ mod win;
 
 use tryfs::key::NAME_LEN;
 use tryfs::layout::*;
+use tryfs::inline::Span;
 use tryfs::ops::is_dots;
 use tryfs::tree::Item;
 use tryfs::{Fs, Inode, Key, Result, Store, Time};
@@ -765,13 +766,18 @@ impl Server {
         // window 0, where the first lot wants it, so that it is read and
         // summed once, not again by the lot. read_into asks that the
         // window not be dirty: nothing is yet, as this call has changed
-        // nothing and every call before it committed or was aborted.
+        // nothing and every call before it committed or was aborted. A
+        // file with no block 0 may be an inline program: its value goes
+        // to window 0 instead, so that the header is read from window 0
+        // whatever holds the file.
         let (first, sum) = self.fs.bmap_sum(ino, 0)?;
-        if first == NO_BLOCK {
-            return Err(E_NOEXEC);
+        let inline = first == NO_BLOCK;
+        if inline {
+            self.inline_lot(ino)?;
+        } else {
+            self.fs.store.read_into(first, 0)?;
+            self.fs.check_data(0, first, sum)?;
         }
-        self.fs.store.read_into(first, 0)?;
-        self.fs.check_data(0, first, sum)?;
         let magic = self.fs.store.word(0, 0);
         let size = self.fs.store.word(0, 1); // EXEC_SIZE
         if magic != EXEC_MAGIC || size < 0 || size + EXEC_HEAD > node.size {
@@ -785,7 +791,11 @@ impl Server {
         let mut fb = 0; // the next block to hand over
         loop {
             let n = ((end - fb * PAGE + PAGE - 1) / PAGE).min(NWIN);
-            if let Err(e) = self.lot(ino, fb, n) {
+            // An inline program is at most INLINE_MAX trytes: one lot of
+            // one window, copied again since the access time's commit may
+            // have taken window 0.
+            let got = if inline { self.inline_lot(ino) } else { self.lot(ino, fb, n) };
+            if let Err(e) = got {
                 // A child waiting for the rest would wait for good: the
                 // kernel ends one only when its loader ends, and this
                 // server does not. It is given up as nobody's child, since
@@ -852,6 +862,28 @@ impl Server {
             self.fs.check_data(k, blocks[k], sums[k])?;
         }
         Ok(())
+    }
+
+    /// Copy inline program `ino`'s value into window 0, a scratch window
+    /// tied to no block, laid out as a first block would be (word k
+    /// holds trytes 3k to 3k + 2): E_NOEXEC if it has none, a file with
+    /// neither block 0 nor a value. No sum to check: the leaf's covers
+    /// the value, and was checked when the leaf was loaded.
+    #[inline(never)]
+    fn inline_lot(&mut self, ino: i64) -> Result<()> {
+        // Window 0 is made scratch before the walk, so that the leaf the
+        // copy reads is the one the walk loaded, checked against its
+        // parent's record of it. Made after, it could drop the leaf if
+        // the leaf was in window 0, and node() would read it again
+        // checking only its own sum, which a sound node in the wrong
+        // place passes. Every window is clean (no call has changed
+        // anything yet) and window 0 is the one used last, so the walk's
+        // loads, at most DEPTH (8) of NWIN (9), take the others first;
+        // copy_to_scratch refuses with E_IO if the leaf took window 0.
+        self.fs.store.scratch(0)?;
+        let (leaf, at, n) = self.fs.find_value(&Key::inline(ino))?.ok_or(E_NOEXEC)?;
+        let l = self.fs.node(leaf)?;
+        self.fs.store.copy_to_scratch(l, at, 0, n)
     }
 
     /// unlink(path): remove a file's name, and the file once it has no
@@ -1198,16 +1230,17 @@ impl Server {
         if node.is_dir() {
             return Err(E_ISDIR);
         }
-        let (fb, off) = in_block(f.pos);
+        let (_, off) = in_block(f.pos);
         let count = n.min(node.size - f.pos).min(PAGE - off);
         if count <= 0 {
             return Ok(0);
         }
-        // Through the block's sum (read_block): E_IO for trytes that are
-        // not the ones written, checked once a load, not once a read.
-        match self.fs.read_block(f.ino, fb)? {
-            None => self.zeros_out(self.a[1], count)?,
-            Some(s) => self.copy_out(win::first_tryte(s) + off, self.a[1], count)?,
+        // Through read_at, inline or in a block: E_IO for trytes that are
+        // not the ones written (the leaf's sum or the block's), checked
+        // once a load, not once a read.
+        match self.fs.read_at(f.ino, f.pos)? {
+            Span::Zeros => self.zeros_out(self.a[1], count)?,
+            Span::At(s, t) => self.copy_out(win::first_tryte(s) + t as i64, self.a[1], count)?,
         }
         self.accessed(f.ino);
         self.files[h].pos += count;
@@ -1244,13 +1277,14 @@ impl Server {
         }
         let mut node = self.fs.iget(f.ino)?;
         let pos = if (f.flags / O_APPEND as i32) % 3 == 1 { node.size } else { f.pos };
-        let (fb, off) = in_block(pos);
+        let (_, off) = in_block(pos);
         let count = n.min(PAGE - off);
         // A buffer that is not all the caller's fails the call, which is
-        // then aborted, so nothing of it stays.
+        // then aborted, so nothing of it stays. Through write_at, which
+        // keeps a small file inline and moves one that outgrows that.
         let (caller, from) = (self.caller, self.a[1]);
-        self.fs.write_block(f.ino, fb, off == 0 && count == PAGE, |st, s| {
-            if sys::call(SYS_COPYIN, caller, from, win::first_tryte(s) + off, count, 0) != 0 {
+        self.fs.write_at(f.ino, pos, count, |st, s, t| {
+            if sys::call(SYS_COPYIN, caller, from, win::first_tryte(s) + t as i64, count, 0) != 0 {
                 return Err(E_FAULT);
             }
             st.mark_dirty(s);

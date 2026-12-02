@@ -166,14 +166,32 @@ impl MemStore {
     /// Write trytes into the block in slot `s` from its first, the rest
     /// left as it was.
     pub fn set_trytes(&mut self, s: Slot, trytes: &[i64]) {
+        self.set_trytes_at(s, 0, trytes);
+    }
+
+    /// Write trytes into the block in slot `s` from its tryte `at`, the
+    /// rest left as it was: where a file's trytes are, in a data block or
+    /// inline in a leaf (Fs::write_at), a word's three at a time.
+    pub fn set_trytes_at(&mut self, s: Slot, at: usize, trytes: &[i64]) {
         self.keep(s);
         let block = &mut self.blocks[s];
-        for (i, t) in trytes.chunks(3).enumerate() {
-            let mut old = split(block[i]);
-            old[..t.len()].copy_from_slice(t);
-            block[i] = join(old);
+        let mut k = 0;
+        while k < trytes.len() {
+            let (w, j) = ((at + k) / 3, (at + k) % 3);
+            let n = (3 - j).min(trytes.len() - k);
+            let mut old = split(block[w]);
+            old[j..j + n].copy_from_slice(&trytes[k..k + n]);
+            block[w] = join(old);
+            k += n;
         }
         self.dirty.insert(s);
+    }
+
+    /// Forget that slot `s` was checked, as for a block read again from
+    /// the disk: what the file server's windows do, and a MemStore never.
+    #[cfg(test)]
+    pub(crate) fn uncheck(&mut self, s: Slot) {
+        self.checked.remove(&s);
     }
 
     /// Save how block `s` was before this flush's first change to it.

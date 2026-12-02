@@ -32,17 +32,36 @@ pub(crate) enum Op {
     /// `with`, the rest of the block kept, at [`LATER`], which its
     /// modification time records: the whole block when `n` is PAGE.
     Overwrite(&'static str, i64, i64, usize),
+    /// Write `n` trytes all `with` at `pos` of the file through write_at,
+    /// at [`LATER`], as the file server writes: the size grows to their
+    /// end if it was short of it.
+    WriteAt(&'static str, i64, i64, usize),
 }
 
 pub(crate) const OPS: &[Op] = &[
     Op::Put("/a", 1),
+    Op::Put("/s", 100),
+    Op::Put("/t", INLINE_MAX as usize),
     Op::Mkdir("/d"),
+    Op::Put("/d/u", 2000),
+    Op::Put("/w", INLINE_MAX as usize),
+    Op::WriteAt("/s", 50, 3, 2500),
+    Op::Rename("/t", "/d/u"),
+    Op::Put("/d/u", 5),
+    Op::WriteAt("/d/u", 2100, 4, 200),
     Op::Put("/d/b", 2 * PAGE as usize + 5),
     Op::Put("/a", 3 * PAGE as usize),
     Op::Rename("/d/b", "/c"),
     Op::Many(300),
+    Op::Put("/m15x", 10),
+    Op::WriteAt("/m15x", 10, 7, 2177),
+    Op::Put("/m16x", 10),
+    Op::WriteAt("/m16x", 10, 7, 2177),
+    Op::Put("/m17x", 10),
+    Op::WriteAt("/m17x", 10, 7, 2177),
     Op::Rename("/a", "/c"),
     Op::Unlink("/c"),
+    Op::Unlink("/d/u"),
     Op::Rmdir("/d"),
 ];
 
@@ -87,7 +106,10 @@ pub(crate) fn apply(fs: &mut Fs<MemStore>, op: &Op) -> Result<()> {
                 None => fs.create(dir, &name, T_FILE, MODE_FILE)?.ino,
             };
             for (k, chunk) in pattern(path, n).chunks(PAGE as usize).enumerate() {
-                put(fs, ino, k as i64, chunk)?;
+                fs.write_at(ino, k as i64 * PAGE, chunk.len() as i64, |st, s, at| {
+                    st.set_trytes_at(s, at, chunk);
+                    Ok(())
+                })?;
             }
             let mut node = fs.iget(ino)?;
             node.size = n as i64;
@@ -126,6 +148,14 @@ pub(crate) fn apply(fs: &mut Fs<MemStore>, op: &Op) -> Result<()> {
             node.mtime = fs.now;
             fs.iput(&node)
         }
+        Op::WriteAt(path, pos, with, n) => {
+            fs.now = LATER;
+            let ino = fs.resolve(ROOT_INO, &cps(path))?;
+            crate::inline_tests::write(fs, ino, pos, &std::vec![with; n])?;
+            let mut node = fs.iget(ino)?;
+            node.mtime = fs.now;
+            fs.iput(&node)
+        }
     }
 }
 
@@ -146,16 +176,7 @@ fn walk(fs: &mut Fs<MemStore>, dir: i64, prefix: &str, out: &mut State) {
             out.insert(path.clone(), None);
             walk(fs, ino, &path, out);
         } else {
-            let mut data = Vec::with_capacity(it.size as usize);
-            let mut fb = 0;
-            while (data.len() as i64) < it.size {
-                match fs.bmap(ino, fb).unwrap() {
-                    NO_BLOCK => data.extend(std::iter::repeat_n(0, PAGE as usize)),
-                    b => data.extend(fs.store.trytes(b)),
-                }
-                fb += 1;
-            }
-            data.truncate(it.size as usize);
+            let data = crate::inline_tests::read(fs, ino).unwrap();
             out.insert(path, Some(data));
         }
     }
@@ -808,4 +829,74 @@ fn cut_overwrite(n: usize) {
         }
     }
     assert_eq!((old, new), (w, 1), "only the whole commit holds the new block");
+}
+
+/// Moving an inline file to a block is one transaction: a cut anywhere
+/// in the commit of the write that takes it past INLINE_MAX leaves the
+/// old inline file under the old tree or the new block under the new,
+/// never both or neither, and the file reads without E_IO either way.
+#[test]
+fn a_cut_move_to_a_block_is_wholly_old_or_wholly_new() {
+    let mut fs = Fs::new(MemStore::new(DISK_BLOCKS));
+    fs.now = NOW;
+    fs.format(DISK_BLOCKS as i64).unwrap();
+    let f = fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap().ino;
+    crate::inline_tests::write(&mut fs, f, 0, &[1; 2000]).unwrap();
+    fs.commit().unwrap();
+    assert!(crate::tests::inline_of(&mut fs, f).is_some(), "precondition: the file is inline");
+    let before = fs.store.image();
+    let op = Op::WriteAt("/f", 1900, 2, 300);
+    let w = writes_of(&before, &op);
+    let mut moved = std::vec![1; 1900];
+    moved.extend([2; 300]);
+    let (mut old, mut new) = (0, 0);
+    for k in 0..=w {
+        let what = std::format!("{op:?} cut after {k} of {w}");
+        let (result, disk) = cut_run(&before, &op, k, 0);
+        assert_eq!(result.is_ok(), k == w, "{what}");
+        let mut fs = mounted(&disk, &what);
+        assert!(check(&mut fs).is_empty(), "{what}: {:?}", check(&mut fs));
+        let inline = crate::tests::inline_of(&mut fs, f).is_some();
+        let blocks = crate::data_tests::extents(&mut fs, f).len();
+        let data = crate::inline_tests::read(&mut fs, f).expect(&what);
+        let mtime = fs.iget(f).unwrap().mtime;
+        if data == [1; 2000] && inline && blocks == 0 && mtime == NOW {
+            old += 1;
+        } else {
+            assert!(data == moved && !inline && blocks == 1 && mtime == LATER, "{what}: neither wholly old nor wholly new");
+            new += 1;
+        }
+    }
+    assert_eq!((old, new), (w, 1), "only the whole commit holds the moved file");
+}
+
+/// The script's inline steps do what they are there for: small files
+/// inline, a write past INLINE_MAX moving one, a rename and a put
+/// replacing inline files, and a value grown by size_value in a leaf
+/// with no room, which splits it.
+#[test]
+fn the_script_keeps_inline_files_moves_one_and_splits_a_leaf_growing_one() {
+    let steps = images();
+    let after = |op: &str| {
+        let i = OPS.iter().position(|o| std::format!("{o:?}") == op).expect(op);
+        mounted(&steps[i + 1].0, op)
+    };
+    let inline = |fs: &mut Fs<MemStore>, p: &str| {
+        let ino = fs.resolve(ROOT_INO, &cps(p)).unwrap();
+        (crate::tests::inline_of(fs, ino).map(|v| v.len()), crate::data_tests::extents(fs, ino).len())
+    };
+    let mut fs = after("Put(\"/w\", 2187)");
+    assert_eq!(inline(&mut fs, "/w"), (Some(729), 0));
+    assert_eq!(inline(&mut fs, "/s"), (Some(34), 0));
+    let mut fs = after("WriteAt(\"/s\", 50, 3, 2500)");
+    assert_eq!(inline(&mut fs, "/s"), (None, 1), "the write past INLINE_MAX moved /s");
+    let mut fs = after("Rename(\"/t\", \"/d/u\")");
+    assert_eq!(inline(&mut fs, "/d/u"), (Some(729), 0));
+    let mut fs = after("Put(\"/d/u\", 5)");
+    assert_eq!(inline(&mut fs, "/d/u"), (Some(2), 0));
+    let mut before = after("Put(\"/m17x\", 10)");
+    let mut grown = after("WriteAt(\"/m17x\", 10, 7, 2177)");
+    assert_eq!(inline(&mut grown, "/m17x"), (Some(729), 0));
+    let (was, now) = (crate::reserve_tests::leaves(&mut before).len(), crate::reserve_tests::leaves(&mut grown).len());
+    assert_eq!(now, was + 1, "growing /m17x's value split its leaf");
 }

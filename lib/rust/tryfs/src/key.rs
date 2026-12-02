@@ -1,7 +1,7 @@
 //! Keys: words compared one by one, a shorter key first when it is the
 //! start of a longer one. Every key starts with an inode number and a
-//! kind (K_INODE, K_DIRENT, K_EXTENT), so an inode's records sit
-//! together, its own first.
+//! kind (K_INODE, K_DIRENT, K_EXTENT, K_INLINE), so an inode's records
+//! sit together, its own first.
 //!
 //! A balanced-ternary word compares as its trits do, most significant
 //! first, negatives included, so a key is in effect one long trit
@@ -46,6 +46,16 @@ impl Key {
         k.w[1] = K_EXTENT;
         k.w[2] = end;
         k.len = 3;
+        k
+    }
+
+    /// The key of inode `ino`'s inline value: after its extents, which a
+    /// file with one has none of.
+    pub fn inline(ino: i64) -> Key {
+        let mut k = Key::empty();
+        k.w[0] = ino;
+        k.w[1] = K_INLINE;
+        k.len = 2;
         k
     }
 

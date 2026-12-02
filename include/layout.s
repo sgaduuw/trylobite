@@ -1429,10 +1429,10 @@
         .equ  BOOT_COUNT, BLOCK_W0 + 15   # word 5: how many blocks it has
         .equ  BOOT_PAGE, BLOCK_W0 + 18    # word 6: the page its first goes to
         .equ  BOOT_ENTRY, BLOCK_W0 + 21   # word 7: where it starts: FW_BOOT
-        .equ  FS_VERSION, 5               # 1: a FAT, 2: an inode table, 3: a B-tree,
+        .equ  FS_VERSION, 6               # 1: a FAT, 2: an inode table, 3: a B-tree,
                                           # 4: two superblocks and a root table,
                                           # 5: data copied on write, each extent's
-                                          # birth and sums
+                                          # birth and sums, 6: small files inline
         .equ  FS_SUPERS, 2                # superblocks, blocks 0 and 1: a commit
                                           # writes the one that is not the newest
         .equ  FS_MAX_BLOCKS, 19683        # blocks a filesystem may have
@@ -1449,7 +1449,8 @@
         # sparse inner nodes and reach four levels on few live blocks. At
         # four levels the worst call takes 8 x 3 + the shared root = 25
         # blocks, rounded up to 3^3 = 27; five levels need far more churn
-        # than a disk's life gives. Measured 2026-12-02 on format 5 (the
+        # than a disk's life gives. Measured 2026-12-02 on format 5 and
+        # again on format 6, with the same figures for the same calls (the
         # format 4 figures of the same day were within one block of these,
         # and its worst call was the same, but they were taken on 2,187
         # blocks without the full-extent file, so the two are not like for
@@ -1466,9 +1467,12 @@
         # blocks each, over 3 leaves) 9, an unlink of an empty file 6, of
         # the 400 full extents 6, of 400 one-block extents 6, rmdir 5, a
         # truncation of the 1,000-extent file 4 and of the full-extent one
-        # 4, an access time 3. A third leaf of extents did not raise the
-        # worst call; that a freeing call walks one leaf's path at a time
-        # is read from free_data, not measured.
+        # 4, an access time 3; and, format 6, of a file inline at
+        # INLINE_MAX trytes, an unlink 5, a truncation 3 and a rename
+        # replacing it 8, since its value lives in a leaf and freeing it
+        # copies that leaf's path, no data block. A third leaf of extents
+        # did not raise the worst call; that a freeing call walks one
+        # leaf's path at a time is read from free_data, not measured.
         # (The 2026-12-01 first measurement was in a scratch copy not
         # kept; its figures are dropped, not carried.)
         .equ  RESERVE_BLOCKS, 27
@@ -1516,6 +1520,9 @@
         .equ  K_INODE, -1                 # [ino, K_INODE]: the inode
         .equ  K_DIRENT, 0                 # [dir, K_DIRENT, name...]: an entry
         .equ  K_EXTENT, 1                 # [ino, K_EXTENT, end]: file blocks up to end
+        .equ  K_INLINE, 2                 # [ino, K_INLINE]: a small file's trytes, three
+                                          # to a word as a block holds them, in place
+                                          # of extents: a file has one or the other
         .equ  KEY_MAX,  22                # words in the longest key, a dirent's
         .equ  NAME_MAX, 60                # code points in a name; one is left for 0
         .equ  NAME_WORDS, 20              # words a name packs into: 3 code points
@@ -1541,9 +1548,19 @@
         .equ  EX_BIRTH, 2                 # the commit its first block was written in,
         .equ  EX_SUMS,  3                 # and a sum per block, block i's at EX_SUMS + i
         .equ  EXT_MAX,  12                # blocks in an extent: EX_SUMS + EXT_MAX is
-                                          # INODE_WORDS, the longest value, which fits
-                                          # tree::Item's words on the file server's
-                                          # stack, where a leaf holds over 300 such items
+                                          # INODE_WORDS, the longest value but an
+                                          # inline one, which fits tree::Item's words
+                                          # on the file server's stack, where a leaf
+                                          # holds over 300 such items
+        .equ  INLINE_MAX, 2187            # trytes a file may keep inline (3^7): its
+                                          # value is 729 words, so an inline item is
+                                          # under an eighth of a leaf's room and a leaf
+                                          # holds at least eight; read and written in
+                                          # place in the leaf, never through an Item.
+                                          # It covers 10 of the 71 files of a make
+                                          # BLOCKS=243 disk, /etc's text and two small
+                                          # programs (measured 2026-12-02 with the host
+                                          # tool), which saves their 10 blocks
 # The root table, in a superblock from SB_TABLE: one entry per tree, as
 # many as ROOT_MAX, and entries never move, so an index names one for
 # good. Entry 0 is the live filesystem; room for more is the table's

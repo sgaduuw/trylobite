@@ -705,3 +705,317 @@ fn a_smaller_disk_after_a_bigger_one_allocates_only_its_own_blocks() {
     }
     assert_eq!(runs, 2);
 }
+
+#[test]
+fn an_inline_key_sorts_after_its_inodes_extents() {
+    use crate::key::cmp;
+    let inline = crate::Key::inline(5);
+    assert_eq!(inline.words(), &[5, K_INLINE]);
+    let last_extent = crate::Key::extent(5, FS_MAX_BLOCKS);
+    assert!(cmp(inline.words(), last_extent.words()).is_gt());
+    assert!(cmp(inline.words(), crate::Key::inode(6).words()).is_lt());
+}
+
+/// Inode `ino`'s inline value as its leaf holds it, every word
+/// (check::records reads each value whole, past an Item's VALUE_MAX).
+pub(crate) fn inline_of(fs: &mut Fs<MemStore>, ino: i64) -> Option<Vec<i64>> {
+    let k = crate::Key::inline(ino);
+    crate::check::records(fs).unwrap().into_iter().find(|r| r.key == k).map(|r| r.value)
+}
+
+/// Give inode `ino` the inline value `words`, written through the leaf
+/// size_value names, as its callers write.
+fn set_inline(fs: &mut Fs<MemStore>, ino: i64, words: &[i64]) {
+    let (b, at) = fs.size_value(&crate::Key::inline(ino), words.len()).unwrap();
+    let s = fs.node(b).unwrap();
+    for (i, &w) in words.iter().enumerate() {
+        fs.store.set_word(s, at + i, w);
+    }
+}
+
+fn set_size(fs: &mut Fs<MemStore>, ino: i64, size: i64) {
+    let mut node = fs.iget(ino).unwrap();
+    node.size = size;
+    fs.iput(&node).unwrap();
+}
+
+#[test]
+fn size_value_inserts_zeros_then_grows_keeping_and_shrinks_cutting() {
+    let mut fs = new(20);
+    let f = fs.create(ROOT_INO, &cps("small"), T_FILE, MODE_FILE).unwrap().ino;
+    // A later inode, whose record sits after f's value and so moves as
+    // the value grows and shrinks.
+    let g = fs.create(ROOT_INO, &cps("later"), T_FILE, MODE_FILE).unwrap().ino;
+    let k = crate::Key::inline(f);
+    let (b, at) = fs.size_value(&k, 10).unwrap();
+    let s = fs.node(b).unwrap();
+    assert!((0..10).all(|i| fs.store.word(s, at + i) == 0), "a new value is zeros");
+    for i in 0..10 {
+        fs.store.set_word(s, at + i, i as i64 + 1);
+    }
+    let ten: Vec<i64> = (1..=10).collect();
+    assert_eq!(inline_of(&mut fs, f).unwrap(), ten, "the words size_value named are the value's");
+
+    fs.size_value(&k, 700).unwrap();
+    let grown = inline_of(&mut fs, f).unwrap();
+    assert_eq!((&grown[..10], grown.len()), (&ten[..], 700), "growing keeps the old words");
+    assert!(grown[10..].iter().all(|&w| w == 0), "and the new ones are zeros");
+
+    let (b, _) = fs.size_value(&k, 4).unwrap();
+    assert_eq!(inline_of(&mut fs, f).unwrap(), [1, 2, 3, 4], "shrinking cuts the tail");
+    let s = fs.node(b).unwrap();
+    let end = crate::node::end(&fs.store, s);
+    assert!((end..BLOCK_WORDS as usize).all(|i| fs.store.word(s, i) == 0), "a node's unused words stay zero");
+
+    set_size(&mut fs, f, 12);
+    assert_eq!(fs.iget(g).unwrap().typ, T_FILE);
+    fs.commit().unwrap();
+    ok(&mut fs);
+    let mut again = remount(&fs);
+    ok(&mut again);
+    assert_eq!(inline_of(&mut again, f).unwrap(), [1, 2, 3, 4]);
+    assert_eq!(again.iget(g).unwrap().typ, T_FILE, "the record after the value moved with it");
+}
+
+/// Grow a 10-word inline value to INLINE_MAX's in a leaf with less room
+/// than the growth, its file made `first` (its records in the left half)
+/// or near the end (in the right): the block size_value named and the
+/// two halves.
+fn grow_in_a_full_leaf(first: bool) {
+    let mut fs = new(40);
+    let ten: Vec<i64> = (1..=10).collect();
+    let make = |fs: &mut Fs<MemStore>| {
+        let f = fs.create(ROOT_INO, &cps("inline"), T_FILE, MODE_FILE).unwrap().ino;
+        set_inline(fs, f, &ten);
+        set_size(fs, f, 30);
+        f
+    };
+    let words = ((INLINE_MAX + 2) / 3) as usize;
+    let growth = words - ten.len();
+    let free = |fs: &mut Fs<MemStore>| {
+        let s = fs.node(fs.root).unwrap();
+        assert_eq!(crate::node::level(&fs.store, s), 0, "precondition: the root is still a leaf");
+        crate::node::ROOM - crate::node::used(&fs.store, s)
+    };
+    let mut f = if first { Some(make(&mut fs)) } else { None };
+    let mut n = 0;
+    loop {
+        let left = free(&mut fs);
+        match f {
+            None if left < 1000 => f = Some(make(&mut fs)),
+            Some(_) if left < growth => break,
+            _ => {
+                fs.create(ROOT_INO, &cps(&std::format!("fill-{n:04}")), T_FILE, MODE_FILE).unwrap();
+                n += 1;
+            }
+        }
+    }
+    let f = f.unwrap();
+    ok(&mut fs);
+    let (b, _) = fs.size_value(&crate::Key::inline(f), words).unwrap();
+    let s = fs.node(fs.root).unwrap();
+    assert_eq!((crate::node::level(&fs.store, s), crate::node::count(&fs.store, s)), (1, 2), "the leaf split in two");
+    let second = crate::node::ITEMS + crate::node::size(&fs.store, s, crate::node::ITEMS);
+    let half = if first { crate::node::ITEMS } else { second };
+    assert_eq!(b, crate::node::value(&fs.store, s, half, CH_BLOCK as usize), "the value is in the half it was in");
+    set_size(&mut fs, f, INLINE_MAX);
+    // The halves' sums are filled in at the commit, and records checks
+    // them.
+    fs.commit().unwrap();
+    let value = inline_of(&mut fs, f).unwrap();
+    assert_eq!((&value[..10], value.len()), (&ten[..], words), "the old words kept");
+    assert!(value[10..].iter().all(|&w| w == 0));
+    ok(&mut fs);
+    let mut again = remount(&fs);
+    ok(&mut again);
+    assert_eq!(inline_of(&mut again, f).unwrap(), value);
+}
+
+#[test]
+fn size_value_splits_a_full_leaf_and_keeps_the_value() {
+    grow_in_a_full_leaf(true);
+    grow_in_a_full_leaf(false);
+}
+
+#[test]
+fn size_value_refuses_a_value_past_an_eighth_of_a_leaf() {
+    // The split leaves room in either half for an item that small, and
+    // for nothing sure much bigger.
+    let mut fs = new(20);
+    let f = fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap().ino;
+    fs.commit().unwrap();
+    let image = fs.store.image();
+    let k = crate::Key::inline(f);
+    let most = crate::node::ROOM / 8 - IT_KEY as usize - k.len;
+    assert_eq!(fs.size_value(&k, most + 1).err(), Some(E_INVAL));
+    assert_eq!(fs.store.image(), image, "and changes nothing");
+    assert!(fs.size_value(&k, most).is_ok(), "the control: one word less is taken");
+}
+
+#[test]
+fn check_reports_an_inline_file_that_also_has_an_extent() {
+    let mut fs = new(40);
+    let both = fs.create(ROOT_INO, &cps("both"), T_FILE, MODE_FILE).unwrap().ino;
+    put(&mut fs, both, 0, &[]).unwrap();
+    set_inline(&mut fs, both, &[1, 2]);
+    set_size(&mut fs, both, 6);
+    let wrong = fs.create(ROOT_INO, &cps("wrong"), T_FILE, MODE_FILE).unwrap().ino;
+    set_inline(&mut fs, wrong, &[1, 2]);
+    set_size(&mut fs, wrong, 9); // three words' worth
+    let dir = fs.create(ROOT_INO, &cps("dir"), T_DIR, MODE_DIR).unwrap().ino;
+    set_inline(&mut fs, dir, &[1]);
+    let bad = check(&mut fs);
+    assert_eq!(bad.len(), 3, "{bad:#?}");
+    let says = |what: &str| bad.iter().filter(|m| m.contains(what)).count();
+    assert_eq!(says(&std::format!("file {both}: both inline data and extents")), 1, "{bad:#?}");
+    assert_eq!(says(&std::format!("file {wrong}: 2 words inline for size 9, should be 3")), 1, "{bad:#?}");
+    assert_eq!(says(&std::format!("directory {dir}: has inline data")), 1, "{bad:#?}");
+}
+
+/// An inline file whose size is past its value's trytes is refused, not
+/// read: the file server copies up to the size from the value's first
+/// word, so it would hand out the next item's words as the file's. Only
+/// a bug makes one (check reports it), so no read of it is right.
+#[test]
+fn reading_an_inline_file_sized_past_its_value_is_e_io() {
+    use crate::inline::Span;
+    let mut fs = new(40);
+    let f = fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap().ino;
+    // A later inode, whose record follows f's value in the leaf.
+    fs.create(ROOT_INO, &cps("later"), T_FILE, MODE_FILE).unwrap();
+    set_inline(&mut fs, f, &[1, 2]);
+    set_size(&mut fs, f, 6);
+    assert!(matches!(fs.read_at(f, 0), Ok(Span::At(..))), "the control: two words hold six trytes");
+    set_size(&mut fs, f, 7);
+    assert!(matches!(fs.read_at(f, 0), Err(E_IO)), "seven trytes from two words");
+    assert!(matches!(fs.read_at(f, 6), Err(E_IO)), "at the first tryte past the value too");
+}
+
+/// put takes no inline key: an inline value is longer than an Item, and
+/// seek cuts what it copies to VALUE_MAX words, so a value put back from
+/// an Item would lose its tail. Inline values are sized in their leaf
+/// (size_value) and written there. A debug build's check, so only there.
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "an inline value is never put")]
+fn put_refuses_an_inline_key() {
+    let mut fs = new(20);
+    let f = fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap().ino;
+    let _ = fs.put(&crate::Key::inline(f), &[1, 2]);
+}
+
+#[test]
+fn check_reports_inline_data_past_inline_max_or_of_no_inode() {
+    let mut fs = new(40);
+    let big = fs.create(ROOT_INO, &cps("big"), T_FILE, MODE_FILE).unwrap().ino;
+    let size = INLINE_MAX + 3;
+    set_inline(&mut fs, big, &std::vec![0; ((size + 2) / 3) as usize]);
+    set_size(&mut fs, big, size);
+    let none = fs.next_ino + 5;
+    set_inline(&mut fs, none, &[1]);
+    let bad = check(&mut fs);
+    assert_eq!(bad.len(), 2, "{bad:#?}");
+    let says = |what: &str| bad.iter().filter(|m| m.contains(what)).count();
+    assert_eq!(says(&std::format!("file {big}: inline, but its size {size} is past {INLINE_MAX}")), 1, "{bad:#?}");
+    assert_eq!(says(&std::format!("inline data of inode {none}, which is not there")), 1, "{bad:#?}");
+}
+
+#[test]
+fn a_version_5_disk_does_not_mount() {
+    let mut fs = new(10);
+    let mut sound = Fs::new(MemStore::from_image(&fs.store.image()));
+    assert_eq!(sound.mount(), Ok(()), "the control: the disk as made mounts");
+    // Both superblocks say version 5, each with its sum made right, so
+    // that the version alone refuses them.
+    for b in 0..FS_SUPERS {
+        let s = fs.store.load(b).unwrap();
+        fs.store.set_word(s, crate::fs::word_of(FS_HEAD_VERSION), 5);
+        let sum = fs.store.sum_words(s, SB_WORDS as usize, SB_SUM as usize);
+        fs.store.set_word(s, SB_SUM as usize, sum);
+    }
+    let mut old = Fs::new(MemStore::from_image(&fs.store.image()));
+    assert_eq!(old.mount(), Err(E_NOFS));
+    assert!(old.supers.iter().all(|s| matches!(s, crate::Super::Missing)), "another version, not damage");
+}
+
+/// Fill a leaf around file f, `before` files ahead of it, until it has
+/// less room than f's inline value needs (grown from 10 words, or new),
+/// then size it to INLINE_MAX's words: whether the leaf split with the
+/// value first in the right half, and whether last in the left. None if
+/// the fill itself split the leaf.
+fn split_around(before: usize, grow: bool) -> Option<(bool, bool)> {
+    use crate::node;
+    let words = ((INLINE_MAX + 2) / 3) as usize;
+    let ten: Vec<i64> = (1..=10).collect();
+    let mut fs = new(40);
+    let room = |fs: &mut Fs<MemStore>| {
+        let s = fs.node(fs.root).unwrap();
+        (node::level(&fs.store, s) == 0).then(|| node::ROOM - node::used(&fs.store, s))
+    };
+    for n in 0..before {
+        fs.create(ROOT_INO, &cps(&std::format!("a-{n:04}")), T_FILE, MODE_FILE).unwrap();
+    }
+    let f = fs.create(ROOT_INO, &cps("inline"), T_FILE, MODE_FILE).unwrap().ino;
+    let need = if grow {
+        set_inline(&mut fs, f, &ten);
+        set_size(&mut fs, f, 30);
+        words - ten.len()
+    } else {
+        IT_KEY as usize + 2 + words
+    };
+    let mut n = 0;
+    while room(&mut fs)? >= need {
+        fs.create(ROOT_INO, &cps(&std::format!("z-{n:04}")), T_FILE, MODE_FILE).unwrap();
+        n += 1;
+    }
+    room(&mut fs)?;
+    let k = crate::Key::inline(f);
+    let (b, at) = fs.size_value(&k, words).unwrap();
+    let s = fs.node(fs.root).unwrap();
+    assert_eq!((node::level(&fs.store, s), node::count(&fs.store, s)), (1, 2), "before={before}: the leaf split");
+    let second = node::ITEMS + node::size(&fs.store, s, node::ITEMS);
+    let lb = node::value(&fs.store, s, node::ITEMS, CH_BLOCK as usize);
+    let rb = node::value(&fs.store, s, second, CH_BLOCK as usize);
+    let r = fs.node(rb).unwrap();
+    let first_right = node::key(&fs.store, r, node::ITEMS) == k;
+    let l = fs.node(lb).unwrap();
+    let (mut p, mut last) = (node::ITEMS, node::ITEMS);
+    while p < node::end(&fs.store, l) {
+        last = p;
+        p += node::size(&fs.store, l, p);
+    }
+    let last_left = node::key(&fs.store, l, last) == k;
+    // The caller's write through the words named, at the value's end.
+    let s = fs.node(b).unwrap();
+    fs.store.set_word(s, at + words - 1, 7);
+    set_size(&mut fs, f, INLINE_MAX);
+    fs.commit().unwrap();
+    let mut want = std::vec![0; words];
+    if grow {
+        want[..10].copy_from_slice(&ten);
+    }
+    want[words - 1] = 7;
+    assert_eq!(inline_of(&mut fs, f).unwrap(), want, "before={before}");
+    ok(&mut fs);
+    let mut again = remount(&fs);
+    ok(&mut again);
+    assert_eq!(inline_of(&mut again, f).unwrap(), want, "before={before}");
+    Some((first_right, last_left))
+}
+
+#[test]
+fn size_value_at_the_cut_puts_a_growing_item_right_and_a_new_one_left() {
+    // A growing item at the cut is the right half's first; a new one
+    // there goes at the left half's end, before the right half's first
+    // key. Sweep f's place until each case comes up.
+    for grow in [true, false] {
+        let (mut runs, mut at_cut) = (0, 0);
+        for before in 0..330 {
+            let Some((first_right, last_left)) = split_around(before, grow) else { continue };
+            runs += 1;
+            at_cut += usize::from(if grow { first_right } else { last_left });
+        }
+        assert!(runs > 100, "grow={grow}: precondition, {runs} splits");
+        assert!(at_cut > 0, "grow={grow}: precondition, the item at the cut");
+    }
+}

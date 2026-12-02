@@ -159,15 +159,35 @@ impl<S: Store> Fs<S> {
     ///
     /// The disk block. E_FBIG outside 0..FS_MAX_BLOCKS, E_NOSPC, E_IO for
     /// old data that fails its sum, and whatever `fill` says; after a
-    /// failure the call must be aborted. Not inlined, so that its Item
-    /// is in no caller's frame on the file server's stack.
-    #[inline(never)]
+    /// failure the call must be aborted.
     pub fn write_block(
         &mut self,
         ino: i64,
         fb: i64,
         whole: bool,
         fill: impl FnOnce(&mut S, Slot) -> Result<()>,
+    ) -> Result<i64> {
+        // One body for every fill, called through a reference: a body
+        // for each would be a copy of all of it, and the file server
+        // writes through two (a write's copy from the caller, and an
+        // inline file's move to its block, Fs::write_at), on an image
+        // that has pages to the tryte.
+        let mut fill = Some(fill);
+        self.write_block_dyn(ino, fb, whole, &mut |st, s| match fill.take() {
+            Some(f) => f(st, s),
+            None => Err(E_IO), // called once, by fill_block
+        })
+    }
+
+    /// [`Fs::write_block`]'s body. Not inlined, so that its Item is in no
+    /// caller's frame on the file server's stack.
+    #[inline(never)]
+    fn write_block_dyn(
+        &mut self,
+        ino: i64,
+        fb: i64,
+        whole: bool,
+        fill: &mut dyn FnMut(&mut S, Slot) -> Result<()>,
     ) -> Result<i64> {
         if !(0..FS_MAX_BLOCKS).contains(&fb) {
             return Err(E_FBIG);
@@ -187,16 +207,17 @@ impl<S: Store> Fs<S> {
         };
         if old != NO_BLOCK && self.is_fresh(old) {
             // Written by this call: again in place, and the new sum into
-            // the value `it` still holds as the seek found it. Its slot is
-            // not checked against the sum recorded for it: a window that
-            // was written earlier in the call and evicted since is loaded
-            // again and merged into unchecked. That is safe only because
-            // nothing writes a fresh block twice with loads between: the
-            // file server makes one write_block a call, and a transaction
-            // ends with its call. A caller that writes the same block
-            // twice in one transaction must check it here first.
-            let sum = self.fill_block(old, fill)?;
-            it.value[EX_SUMS as usize + (fb - first) as usize] = sum;
+            // the value `it` still holds as the seek found it. First
+            // checked against the sum this call recorded for it, as any
+            // block read is: a store may have written it early to make
+            // room and read it back since (the file server's windows do),
+            // and summing what came back would bless trytes the disk
+            // changed. A call that moves an inline file writes block 0
+            // and may then write it again (Fs::write_at). Nothing to do
+            // for a slot still checked from its first write.
+            let i = EX_SUMS as usize + (fb - first) as usize;
+            let sum = self.fill_block(old, Some(it.value[i]), fill)?;
+            it.value[i] = sum;
             let k = it.key;
             self.put(&k, &it.value[..it.len])?;
             return Ok(old);
@@ -229,7 +250,7 @@ impl<S: Store> Fs<S> {
             Some(s) => self.store.copy_to(s, b)?,
             None => self.store.zero(b)?,
         };
-        let sum = self.fill_block(b, fill)?;
+        let sum = self.fill_block(b, None, fill)?;
         if let Some((end, mut e)) = held {
             let i = fb - first;
             if i > 0 {
@@ -271,9 +292,19 @@ impl<S: Store> Fs<S> {
     }
 
     /// Let `fill` write into data block `b`, a block of this call: its
-    /// sum. The slot is checked, as written here.
-    fn fill_block(&mut self, b: i64, fill: impl FnOnce(&mut S, Slot) -> Result<()>) -> Result<i64> {
+    /// sum. The slot is checked, as written here. With `was`, the sum
+    /// this call recorded for it, it is first checked against that, in
+    /// the slot `fill` then writes, so that no other read comes between.
+    fn fill_block(
+        &mut self,
+        b: i64,
+        was: Option<i64>,
+        fill: &mut dyn FnMut(&mut S, Slot) -> Result<()>,
+    ) -> Result<i64> {
         let s = self.store.load(b)?;
+        if let Some(sum) = was {
+            self.check_data(s, b, sum)?;
+        }
         fill(&mut self.store, s)?;
         let sum = self.data_sum(s);
         self.store.set_checked(s);
@@ -288,7 +319,9 @@ impl<S: Store> Fs<S> {
         self.put(&Key::extent(ino, end), &buf[..n])
     }
 
-    /// Give back inode `ino`'s data blocks from file block `from` on.
+    /// Give back inode `ino`'s data blocks from file block `from` on,
+    /// and from 0 its inline value too (crate::inline), which a file has
+    /// in place of blocks.
     pub fn free_data(&mut self, ino: i64, from: i64) -> Result<()> {
         let mut it = Item::new();
         loop {
@@ -296,7 +329,19 @@ impl<S: Store> Fs<S> {
                 return Ok(());
             }
             let k = it.key;
-            if k.ino() != ino || k.kind() != K_EXTENT {
+            if k.ino() != ino {
+                return Ok(());
+            }
+            if k.kind() == K_INLINE {
+                // K_INLINE sorts after K_EXTENT, so this seek finds an
+                // inline file's value where it would find its extents:
+                // deleted by the key found, with no lookup of its own.
+                if from == 0 {
+                    self.delete(&k)?;
+                }
+                return Ok(());
+            }
+            if k.kind() != K_EXTENT {
                 return Ok(());
             }
             let end = k.w[2];

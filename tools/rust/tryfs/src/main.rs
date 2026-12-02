@@ -15,6 +15,7 @@
 //!     tryfs ls IMAGE PATH                    a directory's entries, one JSON object a line
 //!     tryfs stat IMAGE PATH                  what PATH names, as JSON, with
 //!                                            "data": each file block's disk block
+//!                                            (none for a file kept inline)
 //!     tryfs istat IMAGE INO                  the same for an inode, by number
 //!     tryfs info IMAGE                       the superblocks, the free and the
 //!                                            held blocks and the reserve, as JSON
@@ -38,6 +39,7 @@ use std::io::{self, BufRead, Read, Write};
 use std::process::ExitCode;
 
 use tryfs::check;
+use tryfs::inline::Span;
 use tryfs::key::NAME_LEN;
 use tryfs::layout::*;
 use tryfs::mem::MemStore;
@@ -144,9 +146,11 @@ fn put(fs: &mut Disk, path: &str, trytes: &[i64]) -> tryfs::Result<()> {
             fs.create(dir, &name, T_FILE, if program { MODE_PROGRAM } else { MODE_FILE })?.ino
         }
     };
+    // Through write_at, as the file server writes, a block's worth a
+    // call: a file of at most INLINE_MAX trytes is kept inline.
     for (k, chunk) in trytes.chunks(PAGE as usize).enumerate() {
-        fs.write_block(ino, k as i64, chunk.len() == PAGE as usize, |st, s| {
-            st.set_trytes(s, chunk);
+        fs.write_at(ino, k as i64 * PAGE, chunk.len() as i64, |st, s, at| {
+            st.set_trytes_at(s, at, chunk);
             Ok(())
         })?;
     }
@@ -165,18 +169,18 @@ fn get(fs: &mut Disk, path: &str) -> tryfs::Result<Vec<i64>> {
         return Err(E_ISDIR);
     }
     let mut out = Vec::with_capacity(node.size as usize);
-    let mut fb = 0;
     while (out.len() as i64) < node.size {
-        // Through read_block: a block is given only if it is what was
-        // written, and a damaged one is E_IO, not trytes.
-        match fs.read_block(ino, fb)? {
+        // Through read_at, as the file server reads: trytes only if they
+        // are what was written, inline or in a block, and E_IO for damage.
+        // To the end of the block or the file, whichever comes first.
+        let pos = out.len() as i64;
+        let n = (PAGE - pos % PAGE).min(node.size - pos) as usize;
+        match fs.read_at(ino, pos)? {
             // A MemStore's slot is its block.
-            Some(s) => out.extend(fs.store.trytes(s as i64)),
-            None => out.extend(std::iter::repeat_n(0, PAGE as usize)),
+            Span::At(s, at) => out.extend_from_slice(&fs.store.trytes(s as i64)[at..at + n]),
+            Span::Zeros => out.extend(std::iter::repeat_n(0, n)),
         }
-        fb += 1;
     }
-    out.truncate(node.size as usize);
     Ok(out)
 }
 
@@ -390,7 +394,9 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
             let node = fs.iget(ino).map_err(fail)?;
             let json = inode_json(fs, None, &node).map_err(fail)?;
             let mut data = Vec::new();
-            let files = if node.is_dir() { 0 } else { (node.size + PAGE - 1) / PAGE };
+            // An inline file has no data blocks, not one hole.
+            let inline = fs.get(&tryfs::Key::inline(ino), &mut Item::new()).map_err(fail)?;
+            let files = if node.is_dir() || inline { 0 } else { (node.size + PAGE - 1) / PAGE };
             for fb in 0..files {
                 data.push(fs.bmap(ino, fb).map_err(fail)?.to_string());
             }

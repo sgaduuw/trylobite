@@ -313,6 +313,17 @@ pub struct Fs<S: Store> {
     pub(crate) ecache: [Option<(i64, i64, i64, i64)>; CACHED],
     pub(crate) inext: usize,
     pub(crate) enext: usize,
+    /// Where read_at last found inline values: (inode, leaf block, first
+    /// word of the value in it, words, generation), CACHED of them, the
+    /// oldest replaced, so that a repeat read of a small file loads its
+    /// leaf alone, as a cached block's read loads its block (crate::inline).
+    pub(crate) vcache: [Option<(i64, i64, usize, usize, i64)>; CACHED],
+    pub(crate) vnext: usize,
+    /// Moves on at every change to the tree ([`Fs::forget_for`]). A
+    /// place in the tree is good only at the generation it was found at:
+    /// any change may move every value in a leaf, or split it, and asking
+    /// which did is the reasoning this spares.
+    pub(crate) generation: i64,
     /// The last block whose sum did not match, a node's or a file's data:
     /// NO_BLOCK (0, a superblock, never either) when nothing is wrong.
     /// The file server logs it, and sets it back.
@@ -354,6 +365,9 @@ impl<S: Store> Fs<S> {
             ecache: [None; CACHED],
             inext: 0,
             enext: 0,
+            vcache: [None; CACHED],
+            vnext: 0,
+            generation: 0,
             bad_block: NO_BLOCK,
         }
     }
@@ -385,6 +399,8 @@ impl<S: Store> Fs<S> {
         self.forget_cached();
         self.inext = 0;
         self.enext = 0;
+        self.vnext = 0;
+        self.generation = 0;
         self.bad_block = NO_BLOCK;
     }
 
@@ -677,6 +693,8 @@ impl<S: Store> Fs<S> {
             } else if node::klen(&self.store, s, pos) == 3
                 && self.store.word(s, pos + IT_KEY as usize + 1) == K_EXTENT
             {
+                // Only an extent names blocks: an inline value is the
+                // leaf's own words, under the leaf's sum, checked above.
                 let (start, len) = self.leaf_extent(s, pos).ok_or(E_IO)?;
                 for d in start..start + len {
                     if self.used.has(d) {
@@ -1079,8 +1097,12 @@ impl<S: Store> Fs<S> {
     }
 
     /// Forget what the caches hold of the record of key `k`, which is
-    /// changing: an inode's own record, or a file's extents.
+    /// changing: an inode's own record, or a file's extents; and every
+    /// inline value's place, since the change may move any of them
+    /// (`generation`). Every change to the tree (put, size_value,
+    /// delete, and the splits they make) starts here.
     pub(crate) fn forget_for(&mut self, k: &crate::Key) {
+        self.generation = self.generation.wrapping_add(1);
         let ino = k.ino();
         match k.kind() {
             K_INODE => {
@@ -1101,10 +1123,12 @@ impl<S: Store> Fs<S> {
         }
     }
 
-    /// Forget every inode and extent cached: the tree is not what it was.
+    /// Forget every inode, extent and inline value's place cached: the
+    /// tree is not what it was (an abort, a mount, a reset).
     pub(crate) fn forget_cached(&mut self) {
         self.icache = [None; CACHED];
         self.ecache = [None; CACHED];
+        self.vcache = [None; CACHED];
     }
 
     pub(crate) fn cache_inode(&mut self, node: &Inode) {

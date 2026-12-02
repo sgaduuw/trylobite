@@ -33,14 +33,20 @@ def test_the_numbers_fit_their_blocks():
     assert L["BOOT_ENTRY"] < L["BLOCK_W0"] + 3 * L["SB_SEQ"]
     assert L["SB_SUM"] < L["SB_WORDS"]
     assert L["IN_PARENT"] == L["INODE_WORDS"] - 1
-    # An extent of EXT_MAX blocks is the longest value there is, which is
-    # what the file server has room for on its stack.
+    # An extent of EXT_MAX blocks is the longest value but an inline one,
+    # which is what the file server has room for on its stack.
     assert (L["EX_START"], L["EX_LEN"], L["EX_BIRTH"], L["EX_SUMS"]) == (0, 1, 2, 3)
     assert L["EX_SUMS"] + L["EXT_MAX"] == L["INODE_WORDS"]
+    # An inline value is a file's trytes three to a word: at INLINE_MAX
+    # (3^7) it is 729 words, and its item under an eighth of a leaf's room.
+    assert (L["K_INODE"], L["K_DIRENT"], L["K_EXTENT"], L["K_INLINE"]) == (-1, 0, 1, 2)
+    assert L["INLINE_MAX"] == 3**7
+    room = L["BLOCK_WORDS"] - L["N_ITEMS"]
+    assert L["IT_KEY"] + 2 + -(-L["INLINE_MAX"] // 3) <= room // 8
 
 
 def test_the_superblock_holds_a_root_table():
-    assert (L["FS_VERSION"], L["FS_SUPERS"]) == (5, 2)
+    assert (L["FS_VERSION"], L["FS_SUPERS"]) == (6, 2)
     assert L["SB_SUM"] < L["SB_TABLE"]
     assert L["SB_ROOT"] == L["SB_TABLE"] + L["RT_ROOT"]  # the live entry is entry 0
     assert L["RT_WORDS"] == L["RT_NAME"] + L["NAME_WORDS"]
@@ -134,6 +140,21 @@ def test_a_big_file_is_one_extent():
     assert len(made.free_blocks()) == free + 6
 
 
+def test_put_of_a_small_file_makes_it_inline():
+    # A file of at most INLINE_MAX trytes is kept in its leaf, with no
+    # data block, and reads back whole.
+    made = Filesystem.new(7)
+    free = len(made.free_blocks())
+    trytes = [(i * 37) % 200 - 100 for i in range(100)]
+    made.write_trytes("small", trytes)
+    node = made.stat("small")
+    assert (node.size, node.blocks, node.data) == (100, 0, [])
+    assert made.read_trytes("small") == trytes
+    # Only the leaf's copy is in use beyond what was free, held until the
+    # next commit: no block for the data.
+    assert len(made.free_blocks()) == free
+
+
 def test_replacing_and_removing_give_blocks_back():
     # Seven blocks: two superblocks and the leaf leave four. The first
     # write copies the leaf and takes two; the second needs the leaf's
@@ -142,8 +163,11 @@ def test_replacing_and_removing_give_blocks_back():
     free = len(made.free_blocks())
     made.write("a", "x" * (2 * PAGE))
     assert len(made.free_blocks()) == free - 2
-    made.write("a", "short")
+    made.write("a", "y" * PAGE)
     assert len(made.free_blocks()) == free - 1
+    assert made.read("a") == "y" * PAGE
+    made.write("a", "short")  # inline: no block at all
+    assert len(made.free_blocks()) == free
     assert made.read("a") == "short"
     made.remove("a")
     assert len(made.free_blocks()) == free

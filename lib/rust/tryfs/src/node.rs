@@ -147,26 +147,68 @@ pub fn child_for<S: Store>(st: &S, s: Slot, k: &[i64]) -> (usize, Option<usize>)
 
 /// Room for an item of key `k` and `v` words of value?
 pub fn fits<S: Store>(st: &S, s: Slot, k: &Key, vlen: usize) -> bool {
-    used(st, s) + IT_KEY as usize + k.len + vlen <= ROOM
+    has_room(st, s, IT_KEY as usize + k.len + vlen)
+}
+
+/// Room for `words` more words of items?
+#[inline(always)]
+pub fn has_room<S: Store>(st: &S, s: Slot, words: usize) -> bool {
+    used(st, s) + words <= ROOM
 }
 
 /// Put an item at `pos`, moving those after it along; the caller has
 /// made sure it fits.
 pub fn insert<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, v: &[i64]) {
-    let size = IT_KEY as usize + k.len + v.len();
+    place(st, s, pos, k, v.len(), Some(v));
+}
+
+/// The same with a value of `vlen` zeros: an inline value, too long to
+/// build on the stack first, which its caller then writes in place.
+pub fn insert_zeroed<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, vlen: usize) {
+    place(st, s, pos, k, vlen, None);
+}
+
+/// Put an item of `vlen` words of value at `pos`: `v`'s, or zeros.
+fn place<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, vlen: usize, v: Option<&[i64]>) {
+    let size = IT_KEY as usize + k.len + vlen;
     let end = end(st, s);
     st.move_words(s, pos, pos + size, end - pos);
     st.set_word(s, pos + IT_KLEN as usize, k.len as i64);
-    st.set_word(s, pos + IT_VLEN as usize, v.len() as i64);
+    st.set_word(s, pos + IT_VLEN as usize, vlen as i64);
     for i in 0..k.len {
         st.set_word(s, pos + IT_KEY as usize + i, k.w[i]);
     }
     let at = pos + IT_KEY as usize + k.len;
-    for (i, &w) in v.iter().enumerate() {
-        st.set_word(s, at + i, w);
+    for i in 0..vlen {
+        // The words moved along are still there: a zero value is written.
+        st.set_word(s, at + i, v.map_or(0, |v| v[i]));
     }
     st.set_word(s, N_COUNT as usize, (count(st, s) + 1) as i64);
     st.set_word(s, N_USED as usize, (used(st, s) + size) as i64);
+}
+
+/// Make the value of the item at `pos` `vlen` words, moving the items
+/// after it along: the words it keeps stay, new ones are zero. The
+/// caller has made sure a growth fits.
+pub fn resize<S: Store>(st: &mut S, s: Slot, pos: usize, vlen: usize) {
+    let old = self::vlen(st, s, pos);
+    let end = end(st, s);
+    let tail = value_at(st, s, pos) + old; // the next item's first word
+    if vlen >= old {
+        let grow = vlen - old;
+        st.move_words(s, tail, tail + grow, end - tail);
+        for i in tail..tail + grow {
+            st.set_word(s, i, 0);
+        }
+    } else {
+        let cut = old - vlen;
+        st.move_words(s, tail, tail - cut, end - tail);
+        for i in end - cut..end {
+            st.set_word(s, i, 0); // a node's unused words are zero
+        }
+    }
+    st.set_word(s, pos + IT_VLEN as usize, vlen as i64);
+    st.set_word(s, N_USED as usize, (used(st, s) + vlen - old) as i64);
 }
 
 /// Take away the item at `pos`, moving those after it back.

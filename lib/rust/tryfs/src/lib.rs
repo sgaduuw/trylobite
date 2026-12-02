@@ -39,6 +39,7 @@ pub mod bits;
 pub mod data;
 pub mod extent;
 pub mod fs;
+pub mod inline;
 pub mod key;
 pub mod node;
 pub mod ops;
@@ -69,3 +70,7 @@ mod reserve_tests;
 mod supers_tests;
 #[cfg(all(test, feature = "std"))]
 mod data_tests;
+#[cfg(all(test, feature = "std"))]
+mod inline_tests;
+#[cfg(all(test, feature = "std"))]
+mod model_tests;

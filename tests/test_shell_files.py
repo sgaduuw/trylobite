@@ -141,9 +141,10 @@ def test_write_replaces_a_file_and_frees_what_it_held(shell):
     said(shell, "write motd new text\n", on)
     made = Filesystem.load(on[0])
     assert made.read("motd") == "new text\n"
-    # Blocks 0 and 1, the tree's leaf and motd's block: free counts held
-    # blocks, which only the older superblock's tree still needs.
-    assert len(made.free_blocks()) == 8 - 4
+    # Blocks 0 and 1 and the tree's leaf, which holds the new text inline:
+    # free counts held blocks, which only the older superblock's tree
+    # still needs.
+    assert len(made.free_blocks()) == 8 - 3
 
 
 def test_mkdir_rm_and_rmdir(shell):
@@ -170,17 +171,20 @@ def test_mkdir_rm_and_rmdir(shell):
 
 
 def test_a_full_disk_is_said(shell):
-    # Six: two superblocks, the leaf and a's block leave two. Starting
-    # /bin/sh stamps its access time (relatime: its first read since it
-    # was written), a commit that copies the leaf into one and holds the
-    # old leaf, so one is free. b needs it for its data and another for
-    # the leaf's new copy, but a directory takes no block of its own:
-    # mkdir copies the leaf into it, and its commit frees the held one,
-    # which cat's first read of a then copies the leaf into.
-    on = disk(6, a="first\n")
-    out = said(shell, "write b more\nmkdir d\ncat a\n", on)
+    # Five: two superblocks and the leaf, which holds a inline, leave two.
+    # Starting /bin/sh stamps its access time (relatime: its first read
+    # since it was written), a commit that copies the leaf into one and
+    # holds the old leaf, so one is free. b, of 2,561 trytes, is past
+    # INLINE_MAX (a write of the line's length would be kept inline and
+    # fit), so it needs that one for its data and another for the leaf's
+    # new copy, but a directory takes no block of its own: mkdir copies
+    # the leaf into it, and its commit frees the held one, which cat's
+    # first read of a then copies the leaf into.
+    on = disk(5, a="first\n")
+    grow = "x=0123456789\n" + "x=$x$x\n" * 8  # 2,560 characters
+    out = said(shell, grow + "write b $x\nmkdir d\ncat a\n", on)
     assert out.endswith(
-        "$ write b more\nsh: b: no space left\n$ mkdir d\n$ cat a\nfirst\n$ \n"
+        "$ write b $x\nsh: b: no space left\n$ mkdir d\n$ cat a\nfirst\n$ \n"
     )
 
 
