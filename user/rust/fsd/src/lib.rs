@@ -900,7 +900,11 @@ impl Server {
         let to = self.a[0];
         Self::aligned(to)?;
         let out = sys::words();
-        let free = self.fs.free_blocks();
+        // What an ordinary call can use, as Unix's f_bavail: the reserve
+        // is for the calls that free space (unlink, truncate, rename),
+        // so a program that reads "free" to decide whether to write
+        // stops where the server would refuse it.
+        let free = (self.fs.free_blocks() - self.fs.reserve()).max(0);
         let ifree = free * INODES_PER_BLOCK;
         // u32 division: the machine's own, where an i64's is a long loop.
         let put = |at: i64, w: i64| sys::set_word(out, (at as u32 / 3) as usize, w);
