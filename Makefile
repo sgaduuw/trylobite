@@ -36,7 +36,7 @@
 # measured 2026-12-02 by building from a clean kernel at 7c230dc, before
 # format 5, and at format 5, where 143 failed and 144 built in both;
 # 137 to 143 failed at 7c230dc, so the growth from the 137 measured at
-# 1c3822d came with main, and its cause is not bisected,
+# 1b3e185 came with main, and its cause is not bisected,
 # docs/filesystem.md), DISK its file name, and NET the network (user,
 # loop, udp:LOCAL,PEER, or empty for none). RAM_PAGES gives make run
 # that many pages of RAM instead of detrytus' default (59,049). Building

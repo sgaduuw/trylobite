@@ -15,8 +15,8 @@ domain term or changes what one means updates this list.
   in (`EX_BIRTH`). A block added to the extent later keeps it, so it may
   look older than the block, never younger; the freeing rule of the
   snapshot work, which goes by birth, needs that. Mount refuses one
-  after the commit that wrote its leaf (`extent_ok`,
-  `lib/rust/tryfs/src/extent.rs`).
+  after the commit that wrote its leaf, or before commit 1
+  (`extent_ok`, `lib/rust/tryfs/src/extent.rs`).
 - **Block window**: a page of a process's at `V_BLOCK + PAGE * k`, for
   k below `NWIN` (9), made with `SYS_WINDOW`; disk calls copy a block
   into or out of one. The file server keeps its block cache in its
@@ -3012,7 +3012,8 @@ system's programs to start living apart from the user's.
   root reaches is written over until a newer superblock is on the disk,
   so if `SB_SEQ` is the same before and after the check, every node read
   was the committed tree's. If not, fsck checks again, up to three
-  times. File data is written in place, but the checker reads none.
+  times. File data is copied on write too (2026-12-02), and the checker reads
+  none.
 - **No repair yet.** Repairs must go through the file server, which
   holds its own counts and free blocks in memory; that is a larger
   change, listed in docs/filesystem.md's Later.
@@ -4230,7 +4231,7 @@ changes of format.
   file server's stack, which has 372 trytes spare (9,225 of 9,597 at
   83,745 trytes of image, measured 2026-12-02). A longer extent would
   have needed the stack or a second kind of item. A file written from the
-  start has one extent a 12 blocks; a compile-time assert pins the
+  start has one extent every 12 blocks; a compile-time assert pins the
   sizes together.
 - **A write copies a committed block, and nothing else is written over.**
   The copy is the point: the old data stays under the old tree until the
@@ -4283,32 +4284,36 @@ runs): 87,759 on main, 115,490 now. Each command includes its program's
 spawn, which is why the `echo` row is there: it is the cost of loading
 `echo` (the load sums its blocks), and what is left of the append
 without it is 101,330 on main and 146,870 and 172,935 now. That the
-append on main did not depend on the disk's size and now does is
-not explained. The "mostly the block's sum" of the first read is an
+append on main did not depend on the disk's size and now does is not
+explained. The "mostly the block's sum" of the first read is an
 inference, not a measurement of the sum alone. Steps by `detrytus
 --stats`, 1 hart, of each test's run with its step limit lifted by a
-scratch pytest plugin (not in the repository): cp 24,025,103 on main, 28,017,092 now (budget
-25M, raised to 31M with its measurement in the test); redirected files
-18,049,340 and 19,652,201 (20M, which leaves 1.7%); daemons 8,602,347 and
-9,526,607 (10M); two writers 10,515,129 and 16,569,465 (20M). `make
-benchmark`: 589,287,301 steps on main, 585,713,925 now, the sorting
-pipeline's count; its commits, read as the superblock's `SB_SEQ` before
-and after the run on a copy of the disk, 1,002 on main and 763 now (why
-fewer is not investigated). The server's image: 77,199 trytes on main,
-83,745 now, of 88,573; its stack 9,114 and 9,225 of 9,597. The reserve's
-worst call stays 9 blocks of 27 (`reserve_tests`, with 400 full extents
-now over three leaves; rerun 2026-12-02, at most 9). The smallest disk `make` builds is 144 blocks on
-main and 144 now: format 5 did not move it (the 137 of the full-disk
-entry above became 144 on main before this branch; the cause of that is
-not bisected).
+scratch pytest plugin (not in the repository): cp 24,025,103 on main,
+28,017,092 now (budget 25M, raised to 31M with its measurement in the
+test); redirected files 18,049,340 and 19,652,201 (20M, which leaves
+1.7%); daemons 8,602,347 and 9,526,607 (10M); two writers 10,515,129 and
+16,569,465 (20M). `make benchmark`: 589,287,301 steps on main,
+585,713,925 now, the sorting pipeline's count; its commits, read as the
+superblock's `SB_SEQ` before and after the run on a copy of the disk,
+1,002 on main and 763 now (why fewer is not investigated). The server's
+image: 77,199 trytes on main, 83,745 now, of 88,573; its stack 9,114 and
+9,225 of 9,597. The reserve's worst call is 9 blocks of 27 now
+(`reserve_tests`, rerun 2026-12-02, with 400 full extents over three
+leaves); the earlier figure it is compared with, also 9, is Task 5's and
+not rerun on main. The smallest disk `make` builds is 144 blocks on main
+and 144 now: format 5 did not move it (the 137 of the full-disk entry
+above became 144 on main before this branch; the cause of that is not
+bisected).
 
-An investigation of the write path found a write call at about 23.6k
-steps on main and about 98k with sums and copies, before the speed-ups
-(cp's tree, 1 hart; its harness is not in the repository, and the
-per-call figure was not remeasured after the speed-ups). `cp` writes 256-tryte chunks (`trystd` `io::CHUNK`), so a
-block of 19,683 trytes takes about 77 write calls, each copying and
-summing the block. Raising `CHUNK` would cut this for every writer and is a
-follow-up outside this change.
+An investigation on 2026-12-02 found a write call at about 23.6k steps
+on main (7c230dc) and about 98k with sums and copies (d8e636c), taken by
+a step trace of the `cp` test at 1 hart, before the speed-ups of the
+branch's later tasks. Its harness is not in the repository, and the
+per-call figures were not remeasured after the speed-ups. `cp` writes
+256-tryte chunks (`trystd` `io::CHUNK`), so a block of 19,683 trytes
+takes about 77 write calls, each copying and summing the block. Raising
+`CHUNK` would cut this for every writer and is a follow-up outside this
+change.
 
 - **Accepted limits.**
   - A write that copies a block pays the copy and the sum on every call,

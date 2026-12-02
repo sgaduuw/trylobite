@@ -307,8 +307,8 @@ from 132 to 137 blocks (measured at 1b3e185 against 1c3822d, the commit
 before the reserve). It is 144 at main's 7c230dc and 144 at format 5
 (measured 2026-12-02 by building with each of 137 to 144: 143 fails and
 144 builds at both), so copy-on-write data and sums did not move it; the
-7 blocks between 1c3822d and 7c230dc came with other changes on main
-(not bisected). A test that fills a disk close to full has the
+7 blocks between 1b3e185 (137) and 7c230dc came with other changes on
+main (not bisected). A test that fills a disk close to full has the
 reserve in its arithmetic: the two that did (`tests/test_ssh.py`,
 `tests/test_text_tools.py`) went from 120 to 128 blocks, each saying in
 its docstring what it needs.
@@ -407,16 +407,15 @@ a write that copies costs more than one in place did:
 The last row is what loading `echo` costs the server: it sums the
 program's blocks, once for each load. Taking it off the append leaves
 the data write: 101,330 on main and 146,870 now at 243 blocks, 172,935
-at 6,561 (on main it did not depend on the disk's size, and now it does; why is
-not isolated). The
-first read of a 243-tryte file after boot costs 27,731 ticks more than
-it did (115,490 against 87,759, less a program that reads an empty file
-in the same run), mostly the block's sum (not isolated), and a later read, once its
-window is loaded, 108 more (6,774 against 6,666, the same way). Write
-calls of `cp` are the size of the chunk it writes, 256 trytes, so a
-block of 19,683 trytes takes about 77 of them, each copying and summing
-the block; a larger chunk would cut that cost, and is
-not part of this change.
+at 6,561 (on main it did not depend on the disk's size, and now it does;
+why is not isolated). The first read of a 243-tryte file after boot
+costs 27,731 ticks more than it did (115,490 against 87,759, less a
+program that reads an empty file in the same run), mostly the block's
+sum (not isolated), and a later read, once its window is loaded, 108
+more (6,774 against 6,666, the same way). Write calls of `cp` are the
+size of the chunk it writes, 256 trytes, so a block of 19,683 trytes
+takes about 77 of them, each copying and summing the block; a larger
+chunk would cut that cost, and is not part of this change.
 
 The step budgets of tests that write much had to follow. Counted by
 `detrytus --stats` with one hart on 2026-12-02: `cp`'s test took
@@ -645,15 +644,16 @@ Memory): 83,745 trytes measured on 2026-12-02 (77,199 at main's
 7c230dc), of 88,573 that five pages hold, `user/fsd.s` working the count
 out from the image's end. `tools/server.py` also checks that its deepest
 chain of calls fits its stack, which it measured at 9,225 trytes (9,114
-at 7c230dc) of the 9,597 it allows, and fails the build if it does not. Its state, 65,784 trytes measured on 2026-12-01,
-most of it the records of its `NFILE` open files, then four sets of
-blocks (in use, fresh, freed and held) and each process's current
-directory and umask, is in its heap (`brk`), not its image, where those
-zeros would take pages. Searching a leaf and summing a
-node are loops in `user/fsd.s` (a register wraps as the sum does), and
-a name's code points are its words' trytes, rather than Rust's 64-bit
-arithmetic, which takes dozens of steps for each number; the crate's
-`Store` trait lets a store do these its own way.
+at 7c230dc) of the 9,597 it allows, and fails the build if it does not.
+Its state, 65,784 trytes measured on 2026-12-01, most of it the records
+of its `NFILE` open files, then four sets of blocks (in use, fresh,
+freed and held) and each process's current directory and umask, is in
+its heap (`brk`), not its image, where those zeros would take pages.
+Searching a leaf and summing a node are loops in `user/fsd.s` (a
+register wraps as the sum does), and a name's code points are its words'
+trytes, rather than Rust's 64-bit arithmetic, which takes dozens of
+steps for each number; the crate's `Store` trait lets a store do these
+its own way.
 
 It keeps blocks in its `NWIN` (9) block windows, as a cache: a block
 it needs and has not got is read into the window used least recently,
