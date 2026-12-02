@@ -533,13 +533,30 @@ impl<S: Store> Fs<S> {
     /// moves only while it is no later than its last change, as Linux's
     /// relatime has it, so reading a file does not write the disk every
     /// time.
+    ///
+    /// Best effort, so that a full disk still serves reads: the update
+    /// may take the reserve, and with no block at all it is skipped and
+    /// the read is served with the old access time, as Linux does. The
+    /// skip aborts the call, which is safe only because the access time
+    /// was all it had changed; after other changes, or on any other
+    /// error, the error is the caller's, as before.
     pub fn accessed(&mut self, ino: i64) -> Result<()> {
         if !self.atime_due(ino)? {
             return Ok(());
         }
-        let mut node = self.iget(ino)?;
-        node.atime = self.now;
-        self.iput(&node)
+        let alone = !self.changed();
+        let r = self.with_reserve(|fs| {
+            let mut node = fs.iget(ino)?;
+            node.atime = fs.now;
+            fs.iput(&node)
+        });
+        match r {
+            Err(E_NOSPC) if alone => {
+                self.abort();
+                Ok(())
+            }
+            r => r,
+        }
     }
 
     /// Whether a read should bring the access time up: whether it is no

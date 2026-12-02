@@ -280,7 +280,8 @@ impl Server {
     }
 
     /// The file was read: bring its access time up if it is due
-    /// (relatime), taking the time only then.
+    /// (relatime), taking the time only then. On a full disk the crate
+    /// skips an update it has no block for, so the read is still served.
     fn accessed(&mut self, ino: i64) -> Result<()> {
         if self.fs.atime_due(ino)? {
             self.stamp();

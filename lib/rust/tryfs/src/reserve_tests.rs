@@ -4,11 +4,12 @@ use std::format;
 use std::string::String;
 use std::vec::Vec;
 
-use crate::fs::Fs;
+use crate::fs::{Fs, Time};
 use crate::key::{Key, NAME_LEN};
 use crate::layout::*;
 use crate::mem::MemStore;
 use crate::node;
+use crate::store::Store;
 use crate::tests::{cps, new, ok, remount};
 
 #[test]
@@ -387,6 +388,129 @@ fn a_delete_at_the_reserve_gives_its_blocks_back_at_once() {
     g.size = PAGE;
     fs.iput(&g).unwrap();
     fs.commit().unwrap();
+    ok(&mut fs);
+    ok(&mut remount(&fs));
+}
+
+#[test]
+fn an_access_time_takes_the_reserve() {
+    let (mut fs, _, _) = full();
+    let a = fs.resolve(ROOT_INO, &cps("a")).unwrap();
+    fs.now = Time { secs: 1_900_000_000, nanos: 0 };
+    assert!(fs.atime_due(a).unwrap()); // precondition
+    squeeze(&mut fs);
+    assert_eq!(fs.accessed(a), Ok(()));
+    assert!(fs.free_blocks() < fs.reserve()); // it copied from the reserve
+    assert_eq!(fs.iget(a).unwrap().atime, fs.now); // not skipped
+}
+
+#[test]
+fn an_access_time_with_no_block_at_all_is_skipped() {
+    let mut fs = new(20);
+    let a = fs.create(ROOT_INO, &cps("a"), T_FILE, MODE_FILE).unwrap().ino;
+    fs.commit().unwrap();
+    let was = fs.iget(a).unwrap().atime;
+    // Every block in use, the reserve and all: what no call can relieve.
+    for b in 0..fs.blocks {
+        fs.used.set(b);
+    }
+    assert_eq!(fs.free_blocks(), 0);
+    fs.now = Time { secs: 1_900_000_000, nanos: 0 };
+    assert!(fs.atime_due(a).unwrap());
+    assert_eq!(fs.accessed(a), Ok(()));
+    assert!(!fs.changed());
+    assert_eq!(fs.iget(a).unwrap().atime, was);
+}
+
+#[test]
+fn an_access_time_that_meets_a_damaged_node_still_fails() {
+    let mut fs = new(20);
+    let a = fs.create(ROOT_INO, &cps("a"), T_FILE, MODE_FILE).unwrap().ino;
+    fs.commit().unwrap();
+    let dir = fs.iget(ROOT_INO).unwrap(); // cached by the create
+    fs.iget(a).unwrap(); // cached, so the due check reads no node
+    let s = fs.store.load(fs.root).unwrap();
+    fs.store.set_word(s, N_SUM as usize, 1); // the root no longer matches RT_SUM
+    // Precondition: a walk through the root now fails.
+    assert_eq!(fs.lookup(&dir, &cps("zz")), Err(E_IO));
+    fs.now = Time { secs: 1_900_000_000, nanos: 0 };
+    assert!(fs.atime_due(a).unwrap()); // from the cache
+    assert_eq!(fs.accessed(a), Err(E_IO));
+}
+
+/// Two leaves under a root, reserve 0: 400 files as supers_tests'
+/// tall(), on 26 blocks, committed. file-000's inode is in the first
+/// leaf, file-399's in the last.
+fn two_leaves() -> Fs<MemStore> {
+    let mut fs = new(26);
+    for i in 0..400 {
+        fs.create(ROOT_INO, &cps(&format!("file-{i:03}")), T_FILE, MODE_FILE).unwrap();
+    }
+    fs.commit().unwrap();
+    fs
+}
+
+#[test]
+fn an_access_time_after_other_changes_passes_e_nospc_on() {
+    let mut fs = two_leaves();
+    let a = fs.resolve(ROOT_INO, &cps("file-000")).unwrap();
+    let z = fs.resolve(ROOT_INO, &cps("file-399")).unwrap();
+    // The other change copies only the last leaf and the root.
+    let mut other = fs.iget(z).unwrap();
+    other.mode = 0o600;
+    fs.iput(&other).unwrap();
+    for b in 0..fs.blocks {
+        fs.used.set(b);
+    }
+    fs.now = Time { secs: 1_900_000_000, nanos: 0 };
+    assert_eq!(fs.accessed(a), Err(E_NOSPC));
+    assert!(fs.changed()); // the other change was not thrown away
+}
+
+#[test]
+fn a_skipped_access_time_leaves_nothing_behind() {
+    // The skip after a partial copy: the leaf copied, then no block for
+    // the root. Every block but `room` is taken here by hand, and given
+    // back before the checker looks.
+    let mut fs = two_leaves();
+    assert!(leaves(&mut fs).len() >= 2, "precondition: a leaf under a root");
+    let a = fs.resolve(ROOT_INO, &cps("file-000")).unwrap();
+    let was = fs.iget(a).unwrap().atime;
+    let free_before = fs.free_blocks();
+    fs.now = Time { secs: 1_900_000_000, nanos: 0 };
+    let mut runs = 0;
+    for room in [2, 1] {
+        let taken: Vec<i64> = (0..fs.blocks).filter(|&b| !fs.in_use(b)).skip(room).collect();
+        for &b in &taken {
+            fs.used.set(b);
+        }
+        assert_eq!(fs.free_blocks(), room as i64);
+        assert!(!fs.changed());
+        assert_eq!(fs.accessed(a), Ok(()), "room {room}");
+        if room == 2 {
+            // Precondition: the access time copies two nodes, so one
+            // block lets the first copy through and refuses the second.
+            assert_eq!((fs.free_blocks(), fs.iget(a).unwrap().atime), (0, fs.now));
+            fs.abort();
+        } else {
+            assert_eq!(fs.free_blocks(), 1);
+            assert!(!fs.changed());
+            assert!(fs.fresh.is_empty() && fs.freed.is_empty());
+            assert!(fs.icache.iter().all(Option::is_none) && fs.ecache.iter().all(Option::is_none));
+            assert_eq!(fs.iget(a).unwrap().atime, was);
+        }
+        for &b in &taken {
+            fs.used.clear(b);
+        }
+        runs += 1;
+    }
+    assert_eq!(runs, 2);
+    assert_eq!(fs.free_blocks(), free_before);
+    ok(&mut fs);
+    // And the next call finds the tree it had.
+    assert_eq!(fs.accessed(a), Ok(()));
+    fs.commit().unwrap();
+    assert_eq!(fs.iget(a).unwrap().atime, fs.now);
     ok(&mut fs);
     ok(&mut remount(&fs));
 }
