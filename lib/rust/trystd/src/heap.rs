@@ -287,5 +287,7 @@ unsafe fn take_at(at: usize, size: usize) -> bool {
     }
 }
 
+// A host test has no brk to grow into: it keeps std's heap.
+#[cfg(not(test))]
 #[global_allocator]
 static HEAP: Heap = Heap;

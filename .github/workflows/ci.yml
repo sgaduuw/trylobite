@@ -41,6 +41,9 @@ jobs:
       - run: uv sync
       - name: Build the kernel's Rust
         run: make kernel
+      - name: trystd's host tests
+        run: cargo test
+        working-directory: lib/rust/trystd
       - name: Lint
         run: uv run ruff check tests tools
       - name: Format
