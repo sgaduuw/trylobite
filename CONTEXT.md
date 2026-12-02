@@ -3851,7 +3851,19 @@ should stop writes and nothing else.
   to full, `tests/test_ssh.py` and `tests/test_text_tools.py`, needed
   120 and then 128 blocks, and any like them needs the reserve in its
   arithmetic.
-  GUARD-COST: pending measurement
+  What the guards cost a write, in fsd ticks from `ps`, measured
+  2026-12-02: 1 hart, seed 1958, the clock at 2027-01-01, `cp` of a
+  243-tryte file n times, per write (n = 25 less n = 5) / 20. At 243
+  and 6,561 blocks: 414,641 and 445,646 before the branch (1c3822d);
+  423,368 and 470,786 at 43d861a, and the same at 8a8749f, because the
+  release check walked the held set on every commit and a hold spans
+  the disk (nodes at its end, data at its start), so the cost grew with
+  the disk; 415,990 and 442,061 once `Bits` keeps a count of its set
+  bits (70e50b9), +1,349 and -3,585 against 1c3822d. The second is
+  below the base because `remove_all` and `add_all` now skip the words
+  where nothing changes. The guard, `statfs` and the release read that
+  one count, `Fs::free_blocks`, so they cannot disagree on what is free,
+  and none of them walks the bitmap, full disk or not.
 - **Accepted limits.**
   - The release fires on any commit that holds more than is free beyond
     the reserve, so after any delete bigger than the free space beyond
