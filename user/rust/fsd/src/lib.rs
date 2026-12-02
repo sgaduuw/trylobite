@@ -784,23 +784,16 @@ impl Server {
         let mut child = E_NOPROC;
         let mut fb = 0; // the next block to hand over
         loop {
-            // This lot's blocks and sums first, then read: looking them up
-            // may use any window. Each is checked before the kernel takes
-            // it, so a damaged program never runs.
             let n = ((end - fb * PAGE + PAGE - 1) / PAGE).min(NWIN);
-            let mut blocks = [NO_BLOCK; NWIN as usize];
-            let mut sums = [0; NWIN as usize];
-            for k in 0..n {
-                let (b, sum) = self.fs.bmap_sum(ino, fb + k)?;
-                if b == NO_BLOCK {
-                    return Err(E_NOEXEC); // a hole: not one the tools make
+            if let Err(e) = self.lot(ino, fb, n) {
+                // A child waiting for the rest would wait for good: the
+                // kernel ends one only when its loader ends, and this
+                // server does not. It is given up, and its slot and pages
+                // go back; its parent hears it was killed.
+                if child >= 0 {
+                    sys::call(SYS_LOADW, child, LOADW_ABANDON, 0, 0, 0);
                 }
-                blocks[k as usize] = b;
-                sums[k as usize] = sum;
-            }
-            for k in 0..n as usize {
-                self.fs.store.read_into(blocks[k], k)?;
-                self.fs.check_data(k, blocks[k], sums[k])?;
+                return Err(e);
             }
             let left = if fb == 0 {
                 // spawnas reads the ids from memory, so they sit in a
@@ -837,6 +830,29 @@ impl Server {
             }
             fb = (end - left) / PAGE; // the kernel took whole windows
         }
+    }
+
+    /// Read the `n` blocks of program file `ino` from file block `fb` into
+    /// windows 0 to n - 1, each checked against its sum before the kernel
+    /// takes it, so that a damaged program never runs. Every block and
+    /// sum is looked up first: the lookups may use any window.
+    #[inline(never)]
+    fn lot(&mut self, ino: i64, fb: i64, n: i64) -> Result<()> {
+        let mut blocks = [NO_BLOCK; NWIN as usize];
+        let mut sums = [0; NWIN as usize];
+        for k in 0..n {
+            let (b, sum) = self.fs.bmap_sum(ino, fb + k)?;
+            if b == NO_BLOCK {
+                return Err(E_NOEXEC); // a hole: not one the tools make
+            }
+            blocks[k as usize] = b;
+            sums[k as usize] = sum;
+        }
+        for k in 0..n as usize {
+            self.fs.store.read_into(blocks[k], k)?;
+            self.fs.check_data(k, blocks[k], sums[k])?;
+        }
+        Ok(())
     }
 
     /// unlink(path): remove a file's name, and the file once it has no

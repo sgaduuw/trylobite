@@ -232,3 +232,29 @@ def test_a_program_with_its_magic_damaged_fails_as_damaged():
     result = run(program, disk=on)
     assert numbers(result) == [E_IO]
     assert bad_sums(result.console) == [b]
+
+
+def test_a_damaged_long_program_leaves_no_half_loaded_child():
+    # Each failed spawn must give back what spawnas took: a child left
+    # waiting for its image (ST_LOADING) keeps its slot and pages until
+    # the file server ends, so repeated attempts run memory out and the
+    # answer turns from E_IO into E_NOMEM.
+    big = disk_program("""
+        la    a1, msg
+        li    a0, SYS_PUTS
+        sys
+        li    a0, SYS_EXIT
+        li    a1, 0
+        sys
+msg:    .string "the whole image\\n"
+        .org  V_USER + 12 * PAGE
+        .word 1
+""")
+    on = disk(48, dirs=("bin",), bin__big=big)
+    damage(on, "bin/big", L["NWIN"] + 1)
+    tries = 10  # three leaked children already exhaust this run's pages
+    program = report(*([SPAWN] * tries), data=string("p", "/bin/big"))
+    result = run(
+        program, disk=on, ram_pages=L["P_PROG0"] + 80 + fs_more_pages() + TABLE_PAGES
+    )
+    assert numbers(result) == [E_IO] * tries
