@@ -376,3 +376,63 @@ fn a_mixed_workload_against_a_model() {
     let listed = names(&mut fs, ROOT_INO);
     assert_eq!(listed, model.keys().cloned().collect::<Vec<_>>());
 }
+
+// relatime with the clock behind the file: an access time that is not
+// past the file's changes would leave it still due, so every read would
+// commit one and record nothing. Such a time is not written.
+
+const T: Time = Time { secs: 1_800_000_000, nanos: 5 };
+
+/// A file `a` whose times are all at `T` except ctime, which is `ctime`,
+/// committed, so it is due. The filesystem and `a`.
+fn due_at(ctime: Time) -> (Fs<MemStore>, i64) {
+    let mut fs = new(20);
+    let mut node = fs.create(ROOT_INO, &cps("a"), T_FILE, MODE_FILE).unwrap();
+    (node.atime, node.mtime, node.ctime) = (T, T, ctime);
+    fs.iput(&node).unwrap();
+    fs.commit().unwrap();
+    assert!(fs.atime_due(node.ino).unwrap()); // precondition
+    (fs, node.ino)
+}
+
+/// Read `a` `reads` times at `now`, committing after each: how many
+/// superblocks that wrote, and `a`'s access time after.
+fn read_at(fs: &mut Fs<MemStore>, a: i64, now: Time, reads: usize) -> (i64, Time) {
+    fs.now = now;
+    let seq0 = fs.seq;
+    for _ in 0..reads {
+        fs.accessed(a).unwrap();
+        fs.commit().unwrap();
+    }
+    (fs.seq - seq0, fs.iget(a).unwrap().atime)
+}
+
+#[test]
+fn an_access_time_behind_the_files_changes_is_not_written() {
+    let (mut fs, a) = due_at(T);
+    let behind = Time { secs: T.secs - 1, nanos: T.nanos };
+    assert_eq!(read_at(&mut fs, a, behind, 1), (0, T));
+    assert_eq!(read_at(&mut fs, a, behind, 3), (0, T));
+    assert!(fs.atime_due(a).unwrap()); // still due: nothing was recorded
+    ok(&mut fs);
+}
+
+#[test]
+fn an_access_time_equal_to_the_change_is_not_written() {
+    // ctime later than mtime, so equal means equal to the later of them.
+    let changed = Time { secs: T.secs + 5, nanos: T.nanos };
+    let (mut fs, a) = due_at(changed);
+    assert_eq!(read_at(&mut fs, a, changed, 3), (0, T));
+    ok(&mut fs);
+}
+
+#[test]
+fn an_access_time_past_the_changes_is_written_once() {
+    let (mut fs, a) = due_at(T);
+    let past = Time { secs: T.secs + 1, nanos: T.nanos };
+    assert_eq!(read_at(&mut fs, a, past, 1), (1, past));
+    assert!(!fs.atime_due(a).unwrap());
+    assert_eq!(read_at(&mut fs, a, past, 1), (0, past));
+    ok(&mut fs);
+    ok(&mut remount(&fs));
+}

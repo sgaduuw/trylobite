@@ -532,7 +532,10 @@ impl<S: Store> Fs<S> {
     /// Note that inode `ino` was read, if that is news: its access time
     /// moves only while it is no later than its last change, as Linux's
     /// relatime has it, so reading a file does not write the disk every
-    /// time.
+    /// time. It moves only to a time past that change, too: with the
+    /// clock behind the file's times, the new access time would leave
+    /// the file still due, so every read would write one and record
+    /// nothing a reader can use.
     ///
     /// Best effort, so that a full disk still serves reads: the update
     /// may take the reserve, and with no block at all it is skipped and
@@ -541,7 +544,8 @@ impl<S: Store> Fs<S> {
     /// was all it had changed; after other changes, or on any other
     /// error, the error is the caller's, as before.
     pub fn accessed(&mut self, ino: i64) -> Result<()> {
-        if !self.atime_due(ino)? {
+        let node = self.iget(ino)?;
+        if past_changes(&node, node.atime) || !past_changes(&node, self.now) {
             return Ok(());
         }
         let alone = !self.changed();
@@ -563,7 +567,14 @@ impl<S: Store> Fs<S> {
     /// later than the modification or change time.
     pub fn atime_due(&mut self, ino: i64) -> Result<bool> {
         let node = self.iget(ino)?;
-        let later = |a: Time, b: Time| (a.secs, a.nanos) > (b.secs, b.nanos);
-        Ok(!(later(node.atime, node.mtime) && later(node.atime, node.ctime)))
+        Ok(!past_changes(&node, node.atime))
     }
+}
+
+/// Whether time `t` is later than both of `node`'s changes, its
+/// modification and its change time. The one predicate for relatime, so
+/// that whether a file is due and whether an access time ends that agree.
+fn past_changes(node: &Inode, t: Time) -> bool {
+    let later = |a: Time, b: Time| (a.secs, a.nanos) > (b.secs, b.nanos);
+    later(t, node.mtime) && later(t, node.ctime)
 }
