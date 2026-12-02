@@ -532,3 +532,67 @@ fn the_commit_after_a_release_restores_the_fallback() {
     let newest = newest_of(&fs);
     falls_back(fs.store.image(), newest, &after, "release, then a commit, newest damaged");
 }
+
+/// A commit the disk refuses leaves nothing for a later commit to write.
+/// The file server commits after every call that returns Ok, and lseek
+/// (SEEK_SET, SEEK_CUR) returns Ok without mounting again first, so a
+/// refused commit's fresh nodes, re-read from blocks that hold older
+/// sealed nodes, would be sealed and named by a new superblock.
+#[test]
+fn a_commit_after_a_refused_one_writes_nothing() {
+    let mut fs = crate::tests::new(243);
+    // History, so that the blocks a new node lands on hold old sealed
+    // nodes from earlier commits.
+    for i in 0..30 {
+        let name = std::format!("f{i:02}");
+        let mut node = fs.create(ROOT_INO, &cps(&name), T_FILE, MODE_FILE).unwrap();
+        fs.bmap_alloc(node.ino, 0).unwrap();
+        node.size = PAGE;
+        fs.iput(&node).unwrap();
+        fs.commit().unwrap();
+        if i % 3 == 0 {
+            fs.unlink(ROOT_INO, &cps(&name)).unwrap();
+            fs.commit().unwrap();
+        }
+    }
+    let before = fs.store.image();
+    let mut fs = mounted(&before, "before");
+    fs.store.cut_after(0, 0); // the disk refuses every write from here
+    let mut node = fs.create(ROOT_INO, &cps("new"), T_FILE, MODE_FILE).unwrap();
+    fs.bmap_alloc(node.ino, 0).unwrap();
+    node.size = PAGE;
+    fs.iput(&node).unwrap();
+    assert_eq!(fs.commit(), Err(E_IO));
+    let disk = fs.store.disk_image();
+    assert!(disk == before, "precondition: nothing reached the disk");
+    // The disk works again, and a call commits with no mount between.
+    fs.store = MemStore::from_image(&disk);
+    assert!(!fs.changed(), "the refused call's changes are still there to commit");
+    counts_ok(&fs);
+    assert_eq!(fs.commit(), Ok(()));
+    assert!(fs.store.image() == disk, "a commit after a refused one wrote the disk");
+}
+
+/// The same for a refused release: the delete's own commit is on the
+/// disk, its release superblock is not, and the hold of what it freed
+/// stays, since the older superblock still names the tree that has it.
+/// A commit with no mount between writes nothing, and the counts agree.
+#[test]
+fn a_commit_after_a_refused_release_writes_nothing() {
+    let before = full_image();
+    let op = Op::Unlink("/big");
+    let w = writes_of(&before, &op);
+    let mut fs = mounted(&before, "before");
+    let held_before = fs.held_count();
+    fs.store.cut_after(w - 1, 0);
+    apply(&mut fs, &op).unwrap();
+    assert_eq!(fs.commit(), Err(E_IO));
+    assert!(fs.held_count() > held_before, "precondition: the delete's commit held what it freed");
+    let disk = fs.store.disk_image();
+    assert!(disk != before, "precondition: the delete's own commit reached the disk");
+    fs.store = MemStore::from_image(&disk);
+    assert!(!fs.changed());
+    counts_ok(&fs);
+    assert_eq!(fs.commit(), Ok(()));
+    assert!(fs.store.image() == disk, "a commit after a refused release wrote the disk");
+}

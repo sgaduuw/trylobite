@@ -248,6 +248,9 @@ Every call that changes the filesystem is one transaction:
    *held* in their place.
 4. A call that fails part way aborts: it forgets its changed blocks and
    gives back its fresh ones, and the disk still holds the last commit.
+   A commit the disk refuses aborts the same way, in `Fs::commit` and
+   again in the server, before the server mounts again: nothing of the
+   call is left for a later commit to write.
 
 Freed blocks stay in use for one more commit, held, because the older
 superblock still names the tree they are in, and a mount that falls

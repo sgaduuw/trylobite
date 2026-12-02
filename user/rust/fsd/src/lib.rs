@@ -243,6 +243,10 @@ impl Server {
         match result {
             Ok(_) => {
                 if let Err(e) = self.fs.commit() {
+                    // All or nothing here too, not only in the crate: a
+                    // call that returns Ok without mounting again (lseek)
+                    // commits next, and must find nothing of this one.
+                    self.fs.abort();
                     result = Err(e);
                 }
             }

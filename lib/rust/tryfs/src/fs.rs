@@ -845,9 +845,10 @@ impl<S: Store> Fs<S> {
     /// the reserve than are held, a commit of nothing follows, which
     /// frees the held ones at once: a delete on a full disk gives its
     /// blocks back to the next call rather than the one after. E_IO if
-    /// the disk refused either, after which the filesystem must be
-    /// mounted again; a refused second one leaves this commit's state
-    /// on the disk, as a superblock torn past its summed words does.
+    /// the disk refused either, after which nothing of the call is left
+    /// in memory and the filesystem must be mounted again; a refused
+    /// second one leaves this commit's state on the disk, as a superblock
+    /// torn past its summed words does.
     pub fn commit(&mut self) -> Result<()> {
         if !self.changed() {
             return Ok(());
@@ -905,9 +906,16 @@ impl<S: Store> Fs<S> {
             Err(e) => Err(e),
         };
         if let Err(e) = written {
+            // Nothing of the refused call is left for a later commit: its
+            // fresh blocks may hold older sealed nodes on the disk, and a
+            // commit with no mount between (the file server commits after
+            // any call that returns Ok, lseek's among them) would seal
+            // them and name that tree. A refused release has nothing to
+            // forget: its commit had none fresh or freed, and what it
+            // held stays held, since the older superblock still names it.
             self.mounted = false;
-            self.store.discard();
             (self.live.root, self.live.sum) = was;
+            self.abort();
             return Err(e);
         }
         self.seq = seq;

@@ -3830,6 +3830,27 @@ should stop writes and nothing else.
   less `held`, less `reserve`, floored at 0. `info` gains `reserve`, and
   the host tool's `boot` says `E_NOSPC` rather than `E_IO` when the
   reserve refuses a block of the run it found.
+- **A refused commit forgets its call, in the crate and in the
+  server.** Found in the final review (2026-12-02); older than the
+  branch, which brought it to light. `write_commit` on a refused write
+  put back only the live root and marked the filesystem unmounted, and
+  the file server, which commits after every call that returns Ok, did
+  nothing more on a commit error. lseek with `SEEK_SET` or `SEEK_CUR`
+  returns Ok without mounting again, so its commit sealed the refused
+  call's fresh blocks, which held nothing it had written and older
+  sealed nodes on the disk, and named that tree in a new superblock over
+  the fallback: files lost, the inode count wrong. Now `write_commit`'s
+  failure arm calls `Fs::abort` after restoring the live root, and
+  `Server::serve` also aborts on a commit error, so the all-or-nothing
+  does not rest on the crate alone. Abort restores `root`, `next_ino`,
+  `inodes` and `boot` from the committed state and empties `fresh` and
+  `freed`, so `changed()` is false after it by construction, and any
+  later commit before a mount writes nothing. A refused release has
+  nothing to forget (its commit had none fresh or freed) and keeps its
+  hold, which the older superblock still names. Tests:
+  `a_commit_after_a_refused_one_writes_nothing` (red before the fix) and
+  `a_commit_after_a_refused_release_writes_nothing`, in `power.rs`.
+  The server's arm has no runnable check: no test disk refuses writes.
 - **No `FS_VERSION` bump and no `FS_PROTOCOL` bump.** The reserve is
   policy, not format: a disk made before it mounts, and is read and
   refused writes by the same rule. One already filled into the reserve
