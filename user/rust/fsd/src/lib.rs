@@ -871,11 +871,17 @@ impl Server {
     /// the value, and was checked when the leaf was loaded.
     #[inline(never)]
     fn inline_lot(&mut self, ino: i64) -> Result<()> {
-        let (leaf, at, n) = self.fs.find_value(&Key::inline(ino))?.ok_or(E_NOEXEC)?;
+        // Window 0 is made scratch before the walk, so that the leaf the
+        // copy reads is the one the walk loaded, checked against its
+        // parent's record of it. Made after, it could drop the leaf if
+        // the leaf was in window 0, and node() would read it again
+        // checking only its own sum, which a sound node in the wrong
+        // place passes. Every window is clean (no call has changed
+        // anything yet) and window 0 is the one used last, so the walk's
+        // loads, at most DEPTH (8) of NWIN (9), take the others first;
+        // copy_to_scratch refuses with E_IO if the leaf took window 0.
         self.fs.store.scratch(0)?;
-        // Loaded after window 0 is made scratch: every window is clean (no
-        // call has changed anything yet) and window 0 is the one used
-        // last, so the leaf goes in another.
+        let (leaf, at, n) = self.fs.find_value(&Key::inline(ino))?.ok_or(E_NOEXEC)?;
         let l = self.fs.node(leaf)?;
         self.fs.store.copy_to_scratch(l, at, 0, n)
     }
