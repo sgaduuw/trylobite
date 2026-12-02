@@ -16,6 +16,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::extent::{Extent, extent_ok};
 use crate::fs::{Fs, Inode, Super};
 use crate::key::{self, Key, NAME_LEN};
 use crate::layout::*;
@@ -27,6 +28,9 @@ use crate::store::Store;
 pub struct Record {
     pub key: Key,
     pub value: Vec<i64>,
+    /// The commit its leaf was written in (N_SEQ), or this call's for a
+    /// leaf not sealed yet, whose N_SEQ is the one it was copied from.
+    pub seq: i64,
 }
 
 /// Every leaf item in key order, checking the tree's shape on the way:
@@ -84,7 +88,8 @@ fn collect<S: Store>(
             return Err(format!("node {b}: a key past its parent's next"));
         }
         if level == 0 {
-            out.push(Record { key: *k, value: v.clone() });
+            let seq = if fs.is_fresh(b) { fs.this_commit() } else { fs.store.word(s, N_SEQ as usize) };
+            out.push(Record { key: *k, value: v.clone(), seq });
         } else {
             if v.len() != CHILD_WORDS as usize {
                 return Err(format!("node {b}: a child that is not a block and a sum"));
@@ -135,7 +140,7 @@ pub fn why_not_mounted<S: Store>(fs: &mut Fs<S>) -> String {
     match records(fs) {
         Err(e) => e,
         Ok(_) => String::from(
-            "a block is used twice, or a node is at the wrong level, or an extent reaches outside the disk",
+            "a block is used twice, or a node is at the wrong level, or an extent is born after its leaf or reaches outside the disk",
         ),
     }
 }
@@ -155,6 +160,8 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
     let mut inodes: BTreeMap<i64, Inode> = BTreeMap::new();
     let mut entries: Vec<(i64, Vec<i32>, i64, i64)> = Vec::new(); // dir, name, ino, type
     let mut extents: BTreeMap<i64, Vec<(i64, i64, i64)>> = BTreeMap::new(); // ino: end, start, len
+    let disk_blocks = fs.blocks;
+    let in_range = |b: i64| (FS_SUPERS..disk_blocks).contains(&b);
     for r in &all {
         let (ino, kind) = (r.key.ino(), r.key.kind());
         match kind {
@@ -169,9 +176,16 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
                 }
                 entries.push((ino, name[..n].to_vec(), r.value[DE_INO as usize], r.value[DE_TYPE as usize]));
             }
-            K_EXTENT if r.key.len == 3 && r.value.len() == EXTENT_WORDS as usize => {
-                extents.entry(ino).or_default().push((r.key.w[2], r.value[0], r.value[1]));
-            }
+            K_EXTENT if r.key.len == 3 => match Extent::from_value(&r.value) {
+                Some(e) if extent_ok(&e.head(), r.seq, in_range) => {
+                    extents.entry(ino).or_default().push((r.key.w[2], e.start, e.len));
+                }
+                Some(e) => bad.push(format!(
+                    "file {ino}: an extent born at commit {}, not one up to its leaf's {}, or with blocks outside the disk",
+                    e.birth, r.seq
+                )),
+                None => bad.push(format!("file {ino}: an extent whose length and sums do not fit")),
+            },
             _ => bad.push(format!("inode {ino}: a record of kind {kind} that makes no sense")),
         }
     }
@@ -282,15 +296,12 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
         };
         let blocks = (node.size + PAGE - 1) / PAGE;
         let mut prev_end = 0;
-        for &(end, start, len) in list {
+        for &(end, _, len) in list {
             if len < 1 || end - len < prev_end {
                 bad.push(format!("file {ino}: extents overlap"));
             }
             if end > blocks {
                 bad.push(format!("file {ino}: a block past its size"));
-            }
-            if start < FS_SUPERS || start + len > fs.blocks {
-                bad.push(format!("file {ino}: blocks outside the disk"));
             }
             prev_end = end;
         }

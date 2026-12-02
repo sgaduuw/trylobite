@@ -4,6 +4,7 @@ use std::format;
 use std::string::String;
 use std::vec::Vec;
 
+use crate::data_tests::put;
 use crate::fs::{Fs, Time};
 use crate::key::{Key, NAME_LEN};
 use crate::layout::*;
@@ -32,14 +33,14 @@ fn the_reserve_is_a_share_of_the_disk_up_to_reserve_blocks() {
 }
 
 /// Write data blocks into file `ino` from block 0, each a call of its
-/// own (bmap_alloc, then iput of the new size) and committed, until one
-/// fails, which is aborted: its error, the blocks free when it failed
-/// (counted before the abort gives back what the call took) and how many
-/// blocks were written.
+/// own (a write of the block, then iput of the new size) and committed,
+/// until one fails, which is aborted: its error, the blocks free when it
+/// failed (counted before the abort gives back what the call took) and
+/// how many blocks were written.
 fn fill(fs: &mut Fs<MemStore>, ino: i64) -> (i64, i64, i64) {
     let mut n = 0;
     loop {
-        let wrote = fs.bmap_alloc(ino, n).and_then(|_| {
+        let wrote = put(fs, ino, n, &[]).and_then(|_| {
             let mut node = fs.iget(ino)?;
             node.size = (n + 1) * PAGE;
             fs.iput(&node)
@@ -68,7 +69,7 @@ fn full() -> (Fs<MemStore>, i64, i64) {
     ] {
         let mut node = fs.create(ROOT_INO, &cps(name), typ, mode).unwrap();
         if blocks == 1 {
-            fs.bmap_alloc(node.ino, 0).unwrap();
+            put(&mut fs, node.ino, 0, &[]).unwrap();
             node.size = PAGE;
             fs.iput(&node).unwrap();
         }
@@ -166,7 +167,7 @@ fn a_truncation_does_not_lend_the_reserve_to_the_data_after_it() {
     let a = fs.resolve(ROOT_INO, &cps("a")).unwrap();
     squeeze(&mut fs);
     assert_eq!(fs.truncate(a), Ok(()));
-    assert_eq!(fs.bmap_alloc(a, 0).map(|_| ()), Err(E_NOSPC));
+    assert_eq!(put(&mut fs, a, 0, &[]).map(|_| ()), Err(E_NOSPC));
 }
 
 #[test]
@@ -221,7 +222,7 @@ fn one_long_write_stops_at_the_reserve() {
     fs.commit().unwrap();
     let mut n = 0;
     let e = loop {
-        match fs.bmap_alloc(f, n) {
+        match put(&mut fs, f, n, &[]) {
             Ok(_) => n += 1,
             Err(e) => break e,
         }
@@ -285,7 +286,7 @@ fn release_at(beyond: i64) -> (i64, i64, i64) {
     let mut fs = new(243);
     let mut big = fs.create(ROOT_INO, &cps("big"), T_FILE, MODE_FILE).unwrap();
     for n in 0..20 {
-        fs.bmap_alloc(big.ino, n).unwrap();
+        put(&mut fs, big.ino, n, &[]).unwrap();
     }
     big.size = 20 * PAGE;
     fs.iput(&big).unwrap();
@@ -471,7 +472,7 @@ fn a_delete_at_the_reserve_gives_its_blocks_back_at_once() {
     assert_eq!(fs.free_blocks(), free + held + n);
     // And the next ordinary call has room.
     let mut g = fs.create(ROOT_INO, &cps("again"), T_FILE, MODE_FILE).unwrap();
-    fs.bmap_alloc(g.ino, 0).unwrap();
+    put(&mut fs, g.ino, 0, &[]).unwrap();
     g.size = PAGE;
     fs.iput(&g).unwrap();
     fs.commit().unwrap();
@@ -676,22 +677,29 @@ fn depth(fs: &mut Fs<MemStore>) -> i64 {
     node::level(&fs.store, s) + 1
 }
 
+const DISK: usize = 7000;
+const FULL_EXTENTS: i64 = 400;
+
 /// The reserve's sizing, re-runnable: each call that may take the
 /// reserve, on a three-level tree, needs no more than RESERVE_BLOCKS
 /// free blocks. include/layout.s and CONTEXT.md cite what it prints.
-/// 2,187 blocks keep the full reserve of 27 (a 27th of the disk is 81).
-/// Two directories of 59-code-point names grow the tree to three levels.
-/// Then two files get one-block extents that cannot merge, every other
-/// file block written: one in db with 1,000, more than a leaf's 6,552
-/// words hold at 7 words an extent, so over two leaves as the sizing
-/// assumes, and one in da with 400. The calls: the worst, a rename
-/// replacing the 1,000-extent file from the other directory; an unlink
-/// of an empty file and of the 400-extent one; an rmdir; a truncation of
-/// the 1,000-extent file; and an access time. Run with --nocapture to
+/// DISK blocks keep the full reserve of 27 (a 27th of the disk is 259)
+/// and hold the files below. Two directories of 59-code-point names
+/// grow the tree to three levels. Then two files get one-block extents
+/// that cannot merge, every other file block written: one in db with
+/// 1,000, over two leaves, and one in da with 400. A third, in da, is
+/// written block after block so that its extents are full (EXT_MAX
+/// blocks: 20 words a record with its key, the fewest words per block
+/// and the most per record); it has FULL_EXTENTS of them, over at least
+/// 3 leaves. The calls: a rename replacing the 1,000-extent file from
+/// the other directory, and one replacing the full-extent file; an
+/// unlink of an empty file, of the 400-extent one and of the
+/// full-extent one; an rmdir; a truncation of the 1,000-extent file and
+/// of the full-extent one; and an access time. Run with --nocapture to
 /// see the figures.
 #[test]
 fn every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree() {
-    let mut fs = new(2187);
+    let mut fs = new(DISK);
     assert_eq!(fs.reserve(), RESERVE_BLOCKS, "precondition: the full reserve");
     let da = fs.create(ROOT_INO, &cps("da"), T_DIR, MODE_DIR).unwrap().ino;
     let db = fs.create(ROOT_INO, &cps("db"), T_DIR, MODE_DIR).unwrap().ino;
@@ -717,13 +725,27 @@ fn every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree() {
     for k in 0..1000 {
         for (ino, n) in [(fa, 400), (fb, 1000)] {
             if k < n {
-                fs.bmap_alloc(ino, 2 * k).unwrap();
+                put(&mut fs, ino, 2 * k, &[]).unwrap();
                 let mut node = fs.iget(ino).unwrap();
                 node.size = (2 * k + 1) * PAGE;
                 fs.iput(&node).unwrap();
             }
         }
         fs.commit().unwrap();
+    }
+    // The third file, in da: contiguous, so every extent is full (EXT_MAX
+    // blocks): 20 words a record, the fewest words per block and the
+    // most per record, over 3 leaves.
+    let fc_name = long('a', 2);
+    let fc = fs.resolve(da, &cps(&fc_name)).unwrap();
+    for k in 0..FULL_EXTENTS * EXT_MAX {
+        put(&mut fs, fc, k, &[]).unwrap();
+        if k % EXT_MAX == EXT_MAX - 1 {
+            let mut node = fs.iget(fc).unwrap();
+            node.size = (k + 1) * PAGE;
+            fs.iput(&node).unwrap();
+            fs.commit().unwrap();
+        }
     }
     assert_eq!(depth(&mut fs), 3, "precondition: three levels");
     let extents = |fs: &mut Fs<MemStore>, ino: i64| {
@@ -736,14 +758,22 @@ fn every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree() {
     assert_eq!(records, 1000, "precondition: one-block extents that did not merge");
     assert!(spread >= 2, "precondition: the extents over more than one leaf ({spread})");
     assert_eq!(extents(&mut fs, fa).0, 400, "precondition: one-block extents that did not merge");
+    let (records, spread) = extents(&mut fs, fc);
+    assert_eq!(records as i64, FULL_EXTENTS, "precondition: full extents that did not split");
+    std::println!("the full-extent file: {records} extents over {spread} leaves");
+    assert!(spread >= 3, "precondition: the full extents over at least 3 leaves ({spread})");
     let image = fs.store.image();
     let mid_a = long('a', (i / 2) & !1);
+    let mid_b = long('b', (i / 2) | 1);
     let later = Time { secs: fs.now.secs + 1, nanos: 0 };
     let results = [
         ("rename replacing the 1,000-extent file, across directories", peak(&image, &|fs| fs.rename(da, &cps(&mid_a), db, &cps(&fb_name)))),
         ("unlink of an empty file", peak(&image, &|fs| fs.unlink(da, &cps(&mid_a)))),
         ("unlink of the 400-extent file", peak(&image, &|fs| fs.unlink(da, &cps(&fa_name)))),
         ("rmdir", peak(&image, &|fs| fs.rmdir(ROOT_INO, &cps("empty")))),
+        ("rename replacing the full-extent file", peak(&image, &|fs| fs.rename(db, &cps(&mid_b), da, &cps(&fc_name)))),
+        ("unlink of the full-extent file", peak(&image, &|fs| fs.unlink(da, &cps(&fc_name)))),
+        ("truncation of the full-extent file", peak(&image, &|fs| fs.truncate(fc))),
         ("truncation of the 1,000-extent file", peak(&image, &|fs| fs.truncate(fb))),
         ("access time", peak(&image, &|fs| {
             fs.now = later;

@@ -18,8 +18,8 @@
 //! old version used become free only at the commit after the one whose
 //! superblock names the new root, since until then the older superblock
 //! still names their tree ([`Fs::commit`]). A call that fails part way
-//! leaves the disk as it was ([`Fs::abort`]). Only file data is written
-//! in place.
+//! leaves the disk as it was ([`Fs::abort`]). File data is copied on
+//! write in the same way ([`Fs::write_block`]).
 
 #![no_std]
 #![allow(clippy::new_without_default)]
@@ -36,6 +36,8 @@ pub mod layout {
 }
 
 pub mod bits;
+pub mod data;
+pub mod extent;
 pub mod fs;
 pub mod key;
 pub mod node;
@@ -65,3 +67,5 @@ mod power;
 mod reserve_tests;
 #[cfg(all(test, feature = "std"))]
 mod supers_tests;
+#[cfg(all(test, feature = "std"))]
+mod data_tests;

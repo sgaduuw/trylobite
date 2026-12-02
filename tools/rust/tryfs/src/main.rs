@@ -145,8 +145,10 @@ fn put(fs: &mut Disk, path: &str, trytes: &[i64]) -> tryfs::Result<()> {
         }
     };
     for (k, chunk) in trytes.chunks(PAGE as usize).enumerate() {
-        let (b, _) = fs.bmap_alloc(ino, k as i64)?;
-        fs.store.set_trytes(b, chunk);
+        fs.write_block(ino, k as i64, chunk.len() == PAGE as usize, |st, s| {
+            st.set_trytes(s, chunk);
+            Ok(())
+        })?;
     }
     let mut node = fs.iget(ino)?;
     node.size = trytes.len() as i64;
@@ -165,11 +167,12 @@ fn get(fs: &mut Disk, path: &str) -> tryfs::Result<Vec<i64>> {
     let mut out = Vec::with_capacity(node.size as usize);
     let mut fb = 0;
     while (out.len() as i64) < node.size {
-        let b = fs.bmap(ino, fb)?;
-        if b == NO_BLOCK {
-            out.extend(std::iter::repeat_n(0, PAGE as usize));
-        } else {
-            out.extend(fs.store.trytes(b));
+        // Through read_block: a block is given only if it is what was
+        // written, and a damaged one is E_IO, not trytes.
+        match fs.read_block(ino, fb)? {
+            // A MemStore's slot is its block.
+            Some(s) => out.extend(fs.store.trytes(s as i64)),
+            None => out.extend(std::iter::repeat_n(0, PAGE as usize)),
         }
         fb += 1;
     }
@@ -251,8 +254,8 @@ fn boot(fs: &mut Disk, image: &[i64], page: i64, entry: i64) -> tryfs::Result<()
         if !fs.alloc_at(b) {
             return Err(E_NOSPC); // the run is free, but filling it would take the reserve
         }
-        fs.store.zero(b)?;
-        fs.store.set_trytes(b, chunk);
+        let s = fs.store.zero(b)?;
+        fs.store.set_trytes(s, chunk);
     }
     fs.boot = Some(Boot { first, count: n, page, entry });
     Ok(())

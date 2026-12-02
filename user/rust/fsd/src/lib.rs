@@ -270,6 +270,16 @@ impl Server {
             }
             Err(_) => self.fs.abort(),
         }
+        // A block that failed its sum is named in the kernel log, where an
+        // operator looks, since the caller hears only E_IO. The crate only
+        // sets bad_block, so it is set back here after every call: a later
+        // E_IO from the disk itself must not name this one.
+        if self.fs.bad_block != NO_BLOCK {
+            if result == Err(E_IO) {
+                sys::bad_sum(self.fs.bad_block);
+            }
+            self.fs.bad_block = NO_BLOCK;
+        }
         let answer = match result {
             Ok(v) => v,
             Err(e) => e,
@@ -750,13 +760,20 @@ impl Server {
         if node.mode & MODE_SETGID != 0 {
             sys::set_word(runas, ((SA_RUNAS + RA_GID) / 3) as usize, node.gid);
         }
-        let first = self.fs.bmap(ino, 0)?;
+        // The first block is checked like any read (damage would pass for
+        // a file that is no program, unlogged), and read straight into
+        // window 0, where the first lot wants it, so that it is read and
+        // summed once, not again by the lot. read_into asks that the
+        // window not be dirty: nothing is yet, as this call has changed
+        // nothing and every call before it committed or was aborted.
+        let (first, sum) = self.fs.bmap_sum(ino, 0)?;
         if first == NO_BLOCK {
             return Err(E_NOEXEC);
         }
-        let s = self.fs.store.load(first)?;
-        let magic = self.fs.store.word(s, 0);
-        let size = self.fs.store.word(s, 1); // EXEC_SIZE
+        self.fs.store.read_into(first, 0)?;
+        self.fs.check_data(0, first, sum)?;
+        let magic = self.fs.store.word(0, 0);
+        let size = self.fs.store.word(0, 1); // EXEC_SIZE
         if magic != EXEC_MAGIC || size < 0 || size + EXEC_HEAD > node.size {
             return Err(E_NOEXEC);
         }
@@ -767,19 +784,17 @@ impl Server {
         let mut child = E_NOPROC;
         let mut fb = 0; // the next block to hand over
         loop {
-            // This lot's blocks first, then read: looking them up may use
-            // any window.
             let n = ((end - fb * PAGE + PAGE - 1) / PAGE).min(NWIN);
-            let mut blocks = [NO_BLOCK; NWIN as usize];
-            for k in 0..n {
-                let b = self.fs.bmap(ino, fb + k)?;
-                if b == NO_BLOCK {
-                    return Err(E_NOEXEC); // a hole: not one the tools make
+            if let Err(e) = self.lot(ino, fb, n) {
+                // A child waiting for the rest would wait for good: the
+                // kernel ends one only when its loader ends, and this
+                // server does not. It is given up as nobody's child, since
+                // the caller hears only the error and never its number,
+                // and its slot and pages go back once it ends.
+                if child >= 0 {
+                    sys::call(SYS_LOADW, child, LOADW_ABANDON, 0, 0, 0);
                 }
-                blocks[k as usize] = b;
-            }
-            for k in 0..n as usize {
-                self.fs.store.read_into(blocks[k], k)?;
+                return Err(e);
             }
             let left = if fb == 0 {
                 // spawnas reads the ids from memory, so they sit in a
@@ -816,6 +831,27 @@ impl Server {
             }
             fb = (end - left) / PAGE; // the kernel took whole windows
         }
+    }
+
+    /// Read the `n` blocks of program file `ino` from file block `fb` into
+    /// windows 0 to n - 1, each checked against its sum before the kernel
+    /// takes it, so that a damaged program never runs. Every block and
+    /// sum is looked up first, an extent a lookup: the lookups may use
+    /// any window.
+    #[inline(never)]
+    fn lot(&mut self, ino: i64, fb: i64, n: i64) -> Result<()> {
+        let n = n as usize;
+        let mut blocks = [NO_BLOCK; NWIN as usize];
+        let mut sums = [0; NWIN as usize];
+        self.fs.bmap_sums(ino, fb, &mut blocks[..n], &mut sums[..n])?;
+        if blocks[..n].contains(&NO_BLOCK) {
+            return Err(E_NOEXEC); // a hole: not one the tools make
+        }
+        for k in 0..n {
+            self.fs.store.read_into(blocks[k], k)?;
+            self.fs.check_data(k, blocks[k], sums[k])?;
+        }
+        Ok(())
     }
 
     /// unlink(path): remove a file's name, and the file once it has no
@@ -1167,12 +1203,11 @@ impl Server {
         if count <= 0 {
             return Ok(0);
         }
-        let b = self.fs.bmap(f.ino, fb)?;
-        if b == NO_BLOCK {
-            self.zeros_out(self.a[1], count)?;
-        } else {
-            let s = self.fs.store.load(b)?;
-            self.copy_out(win::first_tryte(s) + off, self.a[1], count)?;
+        // Through the block's sum (read_block): E_IO for trytes that are
+        // not the ones written, checked once a load, not once a read.
+        match self.fs.read_block(f.ino, fb)? {
+            None => self.zeros_out(self.a[1], count)?,
+            Some(s) => self.copy_out(win::first_tryte(s) + off, self.a[1], count)?,
         }
         self.accessed(f.ino);
         self.files[h].pos += count;
@@ -1211,7 +1246,16 @@ impl Server {
         let pos = if (f.flags / O_APPEND as i32) % 3 == 1 { node.size } else { f.pos };
         let (fb, off) = in_block(pos);
         let count = n.min(PAGE - off);
-        let (b, _) = self.fs.bmap_alloc(f.ino, fb)?;
+        // A buffer that is not all the caller's fails the call, which is
+        // then aborted, so nothing of it stays.
+        let (caller, from) = (self.caller, self.a[1]);
+        self.fs.write_block(f.ino, fb, off == 0 && count == PAGE, |st, s| {
+            if sys::call(SYS_COPYIN, caller, from, win::first_tryte(s) + off, count, 0) != 0 {
+                return Err(E_FAULT);
+            }
+            st.mark_dirty(s);
+            Ok(())
+        })?;
         node = self.fs.iget(f.ino)?;
         node.size = node.size.max(pos + count);
         node.mtime = self.fs.now;
@@ -1223,13 +1267,6 @@ impl Server {
             node.mode &= !(MODE_SETUID | MODE_SETGID);
         }
         self.fs.iput(&node)?;
-        // Every change is made: the trytes last, so that a buffer that is
-        // not all the caller's fails the call with nothing changed.
-        let s = self.fs.store.load(b)?;
-        if sys::call(SYS_COPYIN, self.caller, self.a[1], win::first_tryte(s) + off, count, 0) != 0 {
-            return Err(E_FAULT);
-        }
-        self.fs.store.mark_dirty(s);
         self.moved = Some((h, pos + count));
         Ok(count)
     }

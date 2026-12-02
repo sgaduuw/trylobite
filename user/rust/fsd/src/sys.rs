@@ -4,6 +4,8 @@
 //! memory, with detrytus' word builtins, in buffers user/fsd.s lays out
 //! word-aligned, which Rust cannot do itself.
 
+use tryfs::layout::SYS_PUTS;
+
 unsafe extern "C" {
     fn fs_sys(n: i32, a1: i32, a2: i32, a3: i32, a4: i32, a5: i32) -> i32;
     fn fs_more(k: i32) -> i32;
@@ -86,6 +88,30 @@ pub fn set_word(p: *mut u8, i: usize, w: i64) {
 /// A word's three trytes, low first.
 pub fn trytes(w: i64) -> [i64; 3] {
     unsafe { [tex(w, 0, 9), tex(w, 9, 9), tex(w, 18, 9)] }
+}
+
+/// Say in the kernel log that block `b` failed its sum: one SYS_PUTS of
+/// "fsd: bad sum in block N", so that no other line comes between its
+/// words. Not inlined: serve calls it once a call is over, off the
+/// stack's deepest chain, and its line buffer stays in its own frame.
+#[inline(never)]
+pub fn bad_sum(b: i64) {
+    const HEAD: &[u8] = b"fsd: bad sum in block ";
+    let mut line = [0u8; HEAD.len() + 12]; // ten digits, a newline, the 0
+    let mut at = line.len() - 2;
+    line[at] = b'\n';
+    let mut n = b as u32; // a block number: u32 division is the machine's
+    loop {
+        at -= 1;
+        line[at] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    at -= HEAD.len();
+    line[at..at + HEAD.len()].copy_from_slice(HEAD);
+    call(SYS_PUTS, addr(line[at..].as_ptr()), 0, 0, 0, 0);
 }
 
 /// The incoming path's buffer: its first tryte.

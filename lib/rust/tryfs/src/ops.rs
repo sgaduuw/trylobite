@@ -7,10 +7,7 @@
 //! order; `.` and `..` are not stored, but answered from the directory
 //! itself and its IN_PARENT. A directory's size is its entry count, `.`
 //! and `..` included, and its links are 2 and one for each
-//! subdirectory's `..`. A file's data is its extents, [ino, K_EXTENT,
-//! end] = [first block, length]: file blocks end - length to end - 1,
-//! in disk blocks first to first + length - 1. A file block no extent
-//! covers is a hole, and reads as zeros.
+//! subdirectory's `..`. A file's data is its extents ([`crate::data`]).
 
 use crate::fs::{Fs, Inode, Time};
 use crate::key::{Key, NAME_LEN};
@@ -424,96 +421,6 @@ impl<S: Store> Fs<S> {
             None => self.seek(&Key::dirent(dir, &[]), false, it)?,
         };
         Ok(found && it.key.ino() == dir && it.key.kind() == K_DIRENT)
-    }
-
-    /// The disk block holding file block `fb` of inode `ino`, or NO_BLOCK
-    /// for a hole.
-    pub fn bmap(&mut self, ino: i64, fb: i64) -> Result<i64> {
-        for &(i, first, len, start) in self.ecache.iter().flatten() {
-            if i == ino && first <= fb && fb < first + len {
-                return Ok(start + fb - first);
-            }
-        }
-        let mut it = Item::new();
-        if !self.seek(&Key::extent(ino, fb), true, &mut it)? {
-            return Ok(NO_BLOCK);
-        }
-        let k = it.key;
-        if k.ino() != ino || k.kind() != K_EXTENT {
-            return Ok(NO_BLOCK);
-        }
-        let end = k.w[2];
-        let first = end - it.value[EX_LEN as usize];
-        if fb < first {
-            return Ok(NO_BLOCK);
-        }
-        let start = it.value[EX_START as usize];
-        self.cache_extent((ino, first, end - first, start));
-        Ok(start + fb - first)
-    }
-
-    /// The disk block holding file block `fb` of inode `ino`, allocating a
-    /// zeroed one for a hole, next to the block before it if that is free
-    /// (which grows its extent), else near it: the block, and whether it
-    /// is new. E_NOSPC, E_FBIG past the largest file.
-    pub fn bmap_alloc(&mut self, ino: i64, fb: i64) -> Result<(i64, bool)> {
-        if !(0..FS_MAX_BLOCKS).contains(&fb) {
-            return Err(E_FBIG);
-        }
-        let b = self.bmap(ino, fb)?;
-        if b != NO_BLOCK {
-            return Ok((b, false));
-        }
-        let mut it = Item::new();
-        let before = Key::extent(ino, fb);
-        if fb > 0 && self.get(&before, &mut it)? {
-            // An extent ends right here: grow it if the next disk block
-            // is free.
-            let start = it.value[EX_START as usize];
-            let len = it.value[EX_LEN as usize];
-            if self.alloc_at(start + len) {
-                self.delete(&before)?;
-                self.put(&Key::extent(ino, fb + 1), &[start, len + 1])?;
-                self.store.zero(start + len)?;
-                return Ok((start + len, true));
-            }
-            let b = self.alloc(start + len)?;
-            return self.new_extent(ino, fb, b);
-        }
-        let b = self.alloc(0)?;
-        self.new_extent(ino, fb, b)
-    }
-
-    fn new_extent(&mut self, ino: i64, fb: i64, b: i64) -> Result<(i64, bool)> {
-        self.put(&Key::extent(ino, fb + 1), &[b, 1])?;
-        self.store.zero(b)?;
-        Ok((b, true))
-    }
-
-    /// Give back inode `ino`'s data blocks from file block `from` on.
-    pub fn free_data(&mut self, ino: i64, from: i64) -> Result<()> {
-        let mut it = Item::new();
-        loop {
-            if !self.seek(&Key::extent(ino, from), true, &mut it)? {
-                return Ok(());
-            }
-            let k = it.key;
-            if k.ino() != ino || k.kind() != K_EXTENT {
-                return Ok(());
-            }
-            let end = k.w[2];
-            let start = it.value[EX_START as usize];
-            let len = it.value[EX_LEN as usize];
-            let first = end - len;
-            self.delete(&k)?;
-            let keep = (from - first).max(0); // blocks of it below from
-            for b in start + keep..start + len {
-                self.release(b);
-            }
-            if keep > 0 {
-                self.put(&Key::extent(ino, first + keep), &[start, keep])?;
-            }
-        }
     }
 
     /// Empty file `ino`: its blocks go, its size is 0. It frees space, so

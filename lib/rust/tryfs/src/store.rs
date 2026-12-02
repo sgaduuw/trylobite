@@ -92,8 +92,9 @@ pub trait Store {
     /// Forget block `b`, dirty or not: it is free again.
     fn forget(&mut self, b: i64);
 
-    /// Whether the node in slot `s` has had its sum checked since it was
-    /// read, and say that it has.
+    /// Whether the node or data block in slot `s` has had its sum checked
+    /// since it was read, and say that it has. A block this call wrote is
+    /// checked by construction.
     fn checked(&self, s: Slot) -> bool;
     fn set_checked(&mut self, s: Slot);
 

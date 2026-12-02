@@ -623,7 +623,11 @@ fn spawn_file(p: Proc, ids: Result<RunAs, Word>) -> Word {
 /// from window a2's first on, through the windows after it the caller
 /// has. How many it still needs: 0 once it has them all, and then it
 /// has started. E_NOPROC if no such process waits for the caller,
-/// E_INVAL for a window the caller does not have.
+/// E_INVAL for a window the caller does not have. With a2
+/// LOADW_ABANDON the loader gives the process up instead (it cannot
+/// finish it: a block that fails its sum, a disk error), and it ends,
+/// killed, as nobody's child: 0. The loader goes on, so nothing else
+/// would ever end it.
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_sys_loadw(p: *mut u8) {
     let p = Proc(p);
@@ -635,6 +639,16 @@ pub extern "C" fn rk_sys_loadw(p: *mut u8) {
         let s = Proc::of(pid);
         if !s.is(ST_LOADING) || s.get(PCB_LOADER) != p.space().pid() {
             E_NOPROC
+        } else if w == LOADW_ABANDON {
+            // The file server answers the spawn's caller with the error
+            // that made it give up, never the child's number, so the
+            // caller could not wait for it: left its child, it would be
+            // a zombie holding a slot until the caller ends, one for
+            // each failed spawn of a long-lived shell or daemon. With no
+            // parent, bury frees the slot as soon as it ends.
+            s.set(PCB_PARENT, NO_PARENT);
+            abandon(s);
+            0
         } else if window_page(p.space(), w) == 0 {
             E_INVAL
         } else {
@@ -651,10 +665,18 @@ pub fn loader_ended(sp: Proc) {
     let me = sp.pid();
     for q in Proc::table() {
         if q.is(ST_LOADING) && q.get(PCB_LOADER) == me {
-            q.set(PCB_LOADER, 0);
-            thread::end(q, WAIT_KILLED, SIGKILL);
+            abandon(q);
         }
     }
+}
+
+/// End process `q`, which waits for an image its loader will never
+/// finish: as killed, so its parent, if it still has one (loadw's
+/// LOADW_ABANDON leaves it none), hears it ended as any child killed
+/// before it ran, and its slot and pages go back when it is buried.
+fn abandon(q: Proc) {
+    q.set(PCB_LOADER, 0);
+    thread::end(q, WAIT_KILLED, SIGKILL);
 }
 
 /// Call `f` with each of the `n` trytes at `a` in process `p`'s memory

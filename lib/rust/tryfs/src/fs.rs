@@ -27,6 +27,7 @@
 //! boot record alone names.
 
 use crate::bits::Bits;
+use crate::extent::{ExtentHead, extent_ok};
 use crate::layout::*;
 use crate::node;
 use crate::store::{Slot, Store};
@@ -312,6 +313,10 @@ pub struct Fs<S: Store> {
     pub(crate) ecache: [Option<(i64, i64, i64, i64)>; CACHED],
     pub(crate) inext: usize,
     pub(crate) enext: usize,
+    /// The last block whose sum did not match, a node's or a file's data:
+    /// NO_BLOCK (0, a superblock, never either) when nothing is wrong.
+    /// The file server logs it, and sets it back.
+    pub bad_block: i64,
 }
 
 pub(crate) const CACHED: usize = 4;
@@ -349,6 +354,7 @@ impl<S: Store> Fs<S> {
             ecache: [None; CACHED],
             inext: 0,
             enext: 0,
+            bad_block: NO_BLOCK,
         }
     }
 
@@ -379,6 +385,7 @@ impl<S: Store> Fs<S> {
         self.forget_cached();
         self.inext = 0;
         self.enext = 0;
+        self.bad_block = NO_BLOCK;
     }
 
     /// Blocks only a call that frees space or moves an access time may
@@ -670,11 +677,7 @@ impl<S: Store> Fs<S> {
             } else if node::klen(&self.store, s, pos) == 3
                 && self.store.word(s, pos + IT_KEY as usize + 1) == K_EXTENT
             {
-                let start = node::value(&self.store, s, pos, EX_START as usize);
-                let len = node::value(&self.store, s, pos, EX_LEN as usize);
-                if len < 1 || !self.in_range(start) || !self.in_range(start + len - 1) {
-                    return Err(E_IO);
-                }
+                let (start, len) = self.leaf_extent(s, pos).ok_or(E_IO)?;
                 for d in start..start + len {
                     if self.used.has(d) {
                         if hold && !self.held.has(d) {
@@ -690,6 +693,26 @@ impl<S: Store> Fs<S> {
         Ok(())
     }
 
+    /// The blocks, first and how many, of the extent at `pos` of the leaf
+    /// in slot `s`, if it is a sound one ([`extent_ok`]). Only its head is
+    /// read ([`ExtentHead`]): its sums are the reads' to check, not the mount's.
+    /// Not inlined, so that its words are not in the frame of
+    /// [`Fs::walk`], which recurses on the file server's tight stack.
+    #[inline(never)]
+    fn leaf_extent(&self, s: Slot, pos: usize) -> Option<(i64, i64)> {
+        let n = node::vlen(&self.store, s, pos);
+        let mut w = [0; EX_SUMS as usize];
+        if n < w.len() {
+            return None; // and no word of another item is read
+        }
+        for (i, x) in w.iter_mut().enumerate() {
+            *x = node::value(&self.store, s, pos, i);
+        }
+        let leaf_seq = self.store.word(s, N_SEQ as usize);
+        let e = ExtentHead::of(&w, n)?;
+        extent_ok(&e, leaf_seq, |b| self.in_range(b)).then_some((e.start, e.len))
+    }
+
     /// Mark block `b` in use, and held with `hold`.
     fn mark(&mut self, b: i64, hold: bool) {
         self.used.set(b);
@@ -702,7 +725,7 @@ impl<S: Store> Fs<S> {
     pub fn node(&mut self, b: i64) -> Result<usize> {
         let s = self.store.load(b)?;
         if !self.store.checked(s) {
-            node::verify(&self.store, s)?;
+            node::verify(&self.store, s).inspect_err(|_| self.bad_block = b)?;
             self.store.set_checked(s);
             self.store.set_node(s);
         }
@@ -722,6 +745,7 @@ impl<S: Store> Fs<S> {
             && !self.fresh.has(b)
             && !(b == self.root && b != self.live.root)
         {
+            self.bad_block = b;
             return Err(E_IO);
         }
         Ok(s)
@@ -836,6 +860,13 @@ impl<S: Store> Fs<S> {
             || self.boot != self.committed.boot
     }
 
+    /// The commit a change made now goes out in: the next one, which a
+    /// call's new nodes are sealed with, and an extent born in this call
+    /// records as its birth.
+    pub fn this_commit(&self) -> i64 {
+        self.seq + 1
+    }
+
     /// Put what this call did on the disk: every changed block, then the
     /// superblock naming the new root, in the block the last commit did
     /// not write. Each new node is sealed first, children before parents,
@@ -908,7 +939,7 @@ impl<S: Store> Fs<S> {
 
     /// The commit itself, whether anything changed or not.
     fn write_commit(&mut self) -> Result<()> {
-        let seq = self.seq + 1;
+        let seq = self.this_commit();
         self.store.set_seq(seq);
         // The live entry changes in place (a Root is costly to copy in the
         // file server), and goes back if the disk refuses.

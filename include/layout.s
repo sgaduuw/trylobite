@@ -763,7 +763,11 @@
                                           # many it still needs after that: 0, and
                                           # it has started; E_NOPROC (no such
                                           # process waits for the caller), E_INVAL
-                                          # (no window a2)
+                                          # (no window a2). a2 = LOADW_ABANDON
+                                          # instead gives it up: it ends, killed,
+                                          # as nobody's child (its slot goes back
+                                          # at once; wait on it is E_NOCHILD): 0
+        .equ  LOADW_ABANDON, -1           # loadw: end the child, not load it
 
 # Users (docs/kernel.md, Users). Each process has a real, an effective
 # and a saved user id, the same three group ids, and up to NGROUPS
@@ -1425,8 +1429,10 @@
         .equ  BOOT_COUNT, BLOCK_W0 + 15   # word 5: how many blocks it has
         .equ  BOOT_PAGE, BLOCK_W0 + 18    # word 6: the page its first goes to
         .equ  BOOT_ENTRY, BLOCK_W0 + 21   # word 7: where it starts: FW_BOOT
-        .equ  FS_VERSION, 4               # 1: a FAT, 2: an inode table, 3: a B-tree,
-                                          # 4: two superblocks and a root table
+        .equ  FS_VERSION, 5               # 1: a FAT, 2: an inode table, 3: a B-tree,
+                                          # 4: two superblocks and a root table,
+                                          # 5: data copied on write, each extent's
+                                          # birth and sums
         .equ  FS_SUPERS, 2                # superblocks, blocks 0 and 1: a commit
                                           # writes the one that is not the newest
         .equ  FS_MAX_BLOCKS, 19683        # blocks a filesystem may have
@@ -1443,19 +1449,28 @@
         # sparse inner nodes and reach four levels on few live blocks. At
         # four levels the worst call takes 8 x 3 + the shared root = 25
         # blocks, rounded up to 3^3 = 27; five levels need far more churn
-        # than a disk's life gives. Measured 2026-12-02, re-runnable: the
+        # than a disk's life gives. Measured 2026-12-02 on format 5 (the
+        # format 4 figures of the same day were within one block of these,
+        # and its worst call was the same, but they were taken on 2,187
+        # blocks without the full-extent file, so the two are not like for
+        # like), re-runnable: the
         # tryfs test in lib/rust/tryfs/src/reserve_tests.rs
         # every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree
         # asserts each call's peak is at most RESERVE_BLOCKS. A peak is the
         # fewest free blocks the call succeeds with, the rest taken: what
         # its copies allocate before the commit gives back what it frees.
-        # On 2,187 blocks, a three-level tree of
+        # On 7,000 blocks, a three-level tree of
         # 59-code-point names in two directories: a rename replacing a file
         # of 1,000 one-block extents (over two leaves) from the other
-        # directory 9, an unlink of an empty file 6, of a file of 400 such
-        # extents 5, rmdir 5, a truncation of the 1,000-extent file 4, an
-        # access time 3. (A first measurement, 2026-12-01, was in a scratch
-        # copy not kept; its figures are dropped, not carried.)
+        # directory 9, the same replacing a file of 400 full extents (12
+        # blocks each, over 3 leaves) 9, an unlink of an empty file 6, of
+        # the 400 full extents 6, of 400 one-block extents 6, rmdir 5, a
+        # truncation of the 1,000-extent file 4 and of the full-extent one
+        # 4, an access time 3. A third leaf of extents did not raise the
+        # worst call; that a freeing call walks one leaf's path at a time
+        # is read from free_data, not measured.
+        # (The 2026-12-01 first measurement was in a scratch copy not
+        # kept; its figures are dropped, not carried.)
         .equ  RESERVE_BLOCKS, 27
         # But at most blocks / RESERVE_SHARE, so a disk below 27 blocks, the
         # 3-block minimum among them, keeps no reserve and fills to its last
@@ -1522,8 +1537,13 @@
         .equ  DE_TYPE,  1                 # and that inode's type
         .equ  DIRENT_WORDS, 2
         .equ  EX_START, 0                 # an extent's words: its first block,
-        .equ  EX_LEN,   1                 # and how many, ending at file block end - 1
-        .equ  EXTENT_WORDS, 2
+        .equ  EX_LEN,   1                 # how many, ending at file block end - 1,
+        .equ  EX_BIRTH, 2                 # the commit its first block was written in,
+        .equ  EX_SUMS,  3                 # and a sum per block, block i's at EX_SUMS + i
+        .equ  EXT_MAX,  12                # blocks in an extent: EX_SUMS + EXT_MAX is
+                                          # INODE_WORDS, the longest value, which fits
+                                          # tree::Item's words on the file server's
+                                          # stack, where a leaf holds over 300 such items
 # The root table, in a superblock from SB_TABLE: one entry per tree, as
 # many as ROOT_MAX, and entries never move, so an index names one for
 # good. Entry 0 is the live filesystem; room for more is the table's

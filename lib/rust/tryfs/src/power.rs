@@ -8,9 +8,11 @@ use std::string::String;
 use std::vec::Vec;
 
 use crate::check::check;
+use crate::data_tests::put;
 use crate::fs::{Fs, Super, Time};
 use crate::layout::*;
 use crate::mem::MemStore;
+use crate::store::Store;
 use crate::tests::{counts_ok, cps, flip, names, remount};
 use crate::Result;
 
@@ -26,6 +28,10 @@ pub(crate) enum Op {
     /// Make that many empty files `/m000`... in one commit: enough to
     /// split leaves and grow an inner node.
     Many(usize),
+    /// Write the first `n` trytes of file block `fb` of the file all
+    /// `with`, the rest of the block kept, at [`LATER`], which its
+    /// modification time records: the whole block when `n` is PAGE.
+    Overwrite(&'static str, i64, i64, usize),
 }
 
 pub(crate) const OPS: &[Op] = &[
@@ -45,6 +51,9 @@ pub(crate) type State = BTreeMap<String, Option<Vec<i64>>>;
 
 const DISK_BLOCKS: usize = 60;
 const NOW: Time = Time { secs: 1_800_000_000, nanos: 5 };
+/// A time after [`NOW`], for a call whose modification time must tell
+/// whether it reached the disk.
+const LATER: Time = Time { secs: 1_800_000_060, nanos: 0 };
 
 /// `n` trytes that differ from path to path and from length to length,
 /// each in the balanced range (a tryte has PAGE values, 3^9). The length
@@ -78,8 +87,7 @@ pub(crate) fn apply(fs: &mut Fs<MemStore>, op: &Op) -> Result<()> {
                 None => fs.create(dir, &name, T_FILE, MODE_FILE)?.ino,
             };
             for (k, chunk) in pattern(path, n).chunks(PAGE as usize).enumerate() {
-                let (b, _) = fs.bmap_alloc(ino, k as i64)?;
-                fs.store.set_trytes(b, chunk);
+                put(fs, ino, k as i64, chunk)?;
             }
             let mut node = fs.iget(ino)?;
             node.size = n as i64;
@@ -109,6 +117,14 @@ pub(crate) fn apply(fs: &mut Fs<MemStore>, op: &Op) -> Result<()> {
                 fs.create(ROOT_INO, &cps(&std::format!("m{i:03}")), T_FILE, MODE_FILE)?;
             }
             Ok(())
+        }
+        Op::Overwrite(path, fb, with, n) => {
+            fs.now = LATER;
+            let ino = fs.resolve(ROOT_INO, &cps(path))?;
+            put(fs, ino, fb, &std::vec![with; n])?;
+            let mut node = fs.iget(ino)?;
+            node.mtime = fs.now;
+            fs.iput(&node)
         }
     }
 }
@@ -212,7 +228,7 @@ fn full_image() -> Vec<u8> {
     fs.commit().unwrap();
     let mut n = 0;
     loop {
-        let wrote = fs.bmap_alloc(big, n).and_then(|_| {
+        let wrote = put(&mut fs, big, n, &[]).and_then(|_| {
             let mut node = fs.iget(big)?;
             node.size = (n + 1) * PAGE;
             fs.iput(&node)
@@ -552,7 +568,7 @@ fn a_commit_after_a_refused_one_writes_nothing() {
     for i in 0..30 {
         let name = std::format!("f{i:02}");
         let mut node = fs.create(ROOT_INO, &cps(&name), T_FILE, MODE_FILE).unwrap();
-        fs.bmap_alloc(node.ino, 0).unwrap();
+        put(&mut fs, node.ino, 0, &[]).unwrap();
         node.size = PAGE;
         fs.iput(&node).unwrap();
         fs.commit().unwrap();
@@ -565,7 +581,7 @@ fn a_commit_after_a_refused_one_writes_nothing() {
     let mut fs = mounted(&before, "before");
     fs.store.cut_after(0, 0); // the disk refuses every write from here
     let mut node = fs.create(ROOT_INO, &cps("new"), T_FILE, MODE_FILE).unwrap();
-    fs.bmap_alloc(node.ino, 0).unwrap();
+    put(&mut fs, node.ino, 0, &[]).unwrap();
     node.size = PAGE;
     fs.iput(&node).unwrap();
     assert_eq!(fs.commit(), Err(E_IO));
@@ -655,7 +671,7 @@ fn a_cut_before_a_release_comes_up_at_the_reserve_and_recovers() {
         let name = std::format!("{:0>50}", i * 7919 % 400);
         let mut node = fs.create(ROOT_INO, &cps(&name), T_FILE, MODE_FILE).unwrap();
         if i % 10 == 0 {
-            fs.bmap_alloc(node.ino, 0).unwrap();
+            put(&mut fs, node.ino, 0, &[]).unwrap();
             node.size = PAGE;
             fs.iput(&node).unwrap();
             victims.push(name);
@@ -670,7 +686,7 @@ fn a_cut_before_a_release_comes_up_at_the_reserve_and_recovers() {
     assert!(crate::node::level(&fs.store, s) >= 1, "precondition: two levels");
     let mut n = 0;
     loop {
-        let wrote = fs.bmap_alloc(fill, n).and_then(|_| {
+        let wrote = put(&mut fs, fill, n, &[]).and_then(|_| {
             let mut node = fs.iget(fill)?;
             node.size = (n + 1) * PAGE;
             fs.iput(&node)
@@ -716,7 +732,7 @@ fn a_cut_before_a_release_comes_up_at_the_reserve_and_recovers() {
         up.settle().unwrap(); // the write's call settles first, as every changing call
         assert!(up.free_blocks() > up.reserve(), "{what}: the rm's hold freed for the write");
         let mut again = up.create(ROOT_INO, &cps("again"), T_FILE, MODE_FILE).unwrap();
-        up.bmap_alloc(again.ino, 0).unwrap();
+        put(&mut up, again.ino, 0, &[]).unwrap();
         again.size = PAGE;
         up.iput(&again).unwrap();
         up.commit().unwrap();
@@ -726,4 +742,70 @@ fn a_cut_before_a_release_comes_up_at_the_reserve_and_recovers() {
     assert_eq!(released, victims.len(), "precondition: every delete released");
     assert!(at_reserve > 0, "precondition: some cut came up at the reserve");
     std::println!("{at_reserve} of {released} cuts came up with no more than the reserve free, the least {least} beyond it");
+}
+
+/// Copy-on-write for file data: an overwrite of a committed block goes
+/// to a fresh one, so a cut anywhere in its commit leaves the old block
+/// under the old tree or the new block under the new, never new data
+/// under the old inode. Written in place, a cut after the data's write
+/// and before the superblock's would leave 2s under the old mtime. Both
+/// ways a write fills a block: a whole one, from nothing, and a part of
+/// one, which checks the old block against its sum and copies it first
+/// (write_block's copy_to), so the kept trytes must come through too.
+#[test]
+fn a_cut_overwrite_is_wholly_old_or_wholly_new() {
+    for n in [PAGE as usize, 100] {
+        cut_overwrite(n);
+    }
+}
+
+/// Overwrite the first `n` trytes of the middle block of a committed
+/// file of 1s with 2s, cut after every write of the commit in turn.
+fn cut_overwrite(n: usize) {
+    let mut fs = Fs::new(MemStore::new(DISK_BLOCKS));
+    fs.now = NOW;
+    fs.format(DISK_BLOCKS as i64).unwrap();
+    let f = fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap().ino;
+    for fb in 0..3 {
+        put(&mut fs, f, fb, &[1; PAGE as usize]).unwrap();
+    }
+    let mut node = fs.iget(f).unwrap();
+    node.size = 3 * PAGE;
+    fs.iput(&node).unwrap();
+    fs.commit().unwrap();
+    let before = fs.store.image();
+    let op = Op::Overwrite("/f", 1, 2, n);
+    let w = writes_of(&before, &op);
+    let (mut old, mut new) = (0, 0);
+    for k in 0..=w {
+        let what = std::format!("{op:?} cut after {k} of {w}");
+        let (result, disk) = cut_run(&before, &op, k, 0);
+        assert_eq!(result.is_ok(), k == w, "{what}");
+        let mut fs = mounted(&disk, &what);
+        assert!(check(&mut fs).is_empty(), "{what}: {:?}", check(&mut fs));
+        let node = fs.iget(f).unwrap();
+        // Through read_block, as a reader gets it: a cut must not leave a
+        // block whose sum is not its data's.
+        let block = |fs: &mut Fs<MemStore>, fb| {
+            let s = fs.read_block(f, fb).expect(&what).expect("a block of the file");
+            let b = fs.bmap(f, fb).unwrap();
+            assert!(fs.store.checked(s));
+            fs.store.trytes(b)
+        };
+        for fb in [0, 2] {
+            assert!(block(&mut fs, fb).iter().all(|&t| t == 1), "{what}: block {fb} changed");
+        }
+        let data = block(&mut fs, 1);
+        if data.iter().all(|&t| t == 1) && node.mtime == NOW {
+            old += 1;
+        } else {
+            let (written, kept) = data.split_at(n);
+            assert!(
+                written.iter().all(|&t| t == 2) && kept.iter().all(|&t| t == 1) && node.mtime == LATER,
+                "{what}: neither wholly old nor wholly new"
+            );
+            new += 1;
+        }
+    }
+    assert_eq!((old, new), (w, 1), "only the whole commit holds the new block");
 }

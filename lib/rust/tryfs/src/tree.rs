@@ -24,6 +24,10 @@ pub(crate) const DEPTH: usize = 8;
 /// The words of the longest value, an inode's.
 pub const VALUE_MAX: usize = INODE_WORDS as usize;
 
+// An extent of EXT_MAX blocks is as long a value, no more: it sits in an
+// Item on the file server's stack, which is why EXT_MAX is no larger.
+const _: () = assert!(EX_SUMS + EXT_MAX == VALUE_MAX as i64);
+
 /// The way from the root down to a leaf: each node's block, and the
 /// position in it of the item leading down.
 struct Path {

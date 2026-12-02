@@ -5,6 +5,7 @@ use std::string::String;
 use std::vec::Vec;
 
 use crate::check::check;
+use crate::data_tests::put;
 use crate::fs::{Fs, Inode, Time};
 use crate::key::NAME_LEN;
 use crate::layout::*;
@@ -193,7 +194,7 @@ fn an_aborted_call_leaves_the_disk_as_it_was() {
     assert!(held > 0, "the commit's old leaf is held");
     fs.create(ROOT_INO, &cps("lost"), T_DIR, MODE_DIR).unwrap();
     let f = fs.resolve(ROOT_INO, &cps("kept")).unwrap();
-    fs.bmap_alloc(f, 0).unwrap();
+    put(&mut fs, f, 0, &[]).unwrap();
     fs.abort();
     assert_eq!(fs.store.image(), image);
     assert_eq!((fs.free_blocks(), fs.held_count()), (free, held), "what the last commit freed stays held");
@@ -228,10 +229,9 @@ fn file_blocks_grow_extents_and_holes_read_as_none() {
     let mut fs = new(40);
     let f = fs.create(ROOT_INO, &cps("data"), T_FILE, MODE_FILE).unwrap();
     for fb in 0..5 {
-        let (_, new) = fs.bmap_alloc(f.ino, fb).unwrap();
-        assert!(new);
+        put(&mut fs, f.ino, fb, &[]).unwrap();
     }
-    let (b9, _) = fs.bmap_alloc(f.ino, 9).unwrap();
+    let b9 = put(&mut fs, f.ino, 9, &[]).unwrap();
     let mut node = fs.iget(f.ino).unwrap();
     node.size = 10 * PAGE;
     fs.iput(&node).unwrap();
@@ -243,7 +243,6 @@ fn file_blocks_grow_extents_and_holes_read_as_none() {
     }
     assert_eq!(fs.bmap(f.ino, 7).unwrap(), NO_BLOCK);
     assert_eq!(fs.bmap(f.ino, 9).unwrap(), b9);
-    assert_eq!(fs.bmap_alloc(f.ino, 2).unwrap(), (b0 + 2, false));
     let extents = crate::check::records(&mut fs).unwrap().iter().filter(|r| r.key.kind() == K_EXTENT).count();
     assert_eq!(extents, 2);
     fs.free_data(f.ino, 3).unwrap();
@@ -265,6 +264,145 @@ fn file_blocks_grow_extents_and_holes_read_as_none() {
     ok(&mut fs);
 }
 
+/// The extent record of inode `ino` ending at file block `end` - 1.
+fn extent_of(fs: &mut Fs<MemStore>, ino: i64, end: i64) -> crate::extent::Extent {
+    let mut it = Item::new();
+    assert!(fs.get(&crate::Key::extent(ino, end), &mut it).unwrap(), "an extent ends at {end}");
+    crate::extent::Extent::from_value(it.value()).expect("a sound extent")
+}
+
+#[test]
+fn an_extent_records_the_commit_that_wrote_it() {
+    let mut fs = new(40);
+    let f = fs.create(ROOT_INO, &cps("data"), T_FILE, MODE_FILE).unwrap();
+    put(&mut fs, f.ino, 0, &[]).unwrap();
+    fs.commit().unwrap();
+    let c = fs.seq; // the commit that wrote block 0
+    put(&mut fs, f.ino, 1, &[]).unwrap(); // grows the extent, in the next commit
+    let mut node = fs.iget(f.ino).unwrap();
+    node.size = 2 * PAGE;
+    fs.iput(&node).unwrap();
+    fs.commit().unwrap();
+    assert_eq!(fs.seq, c + 1, "block 1 went out in a later commit");
+    let e = extent_of(&mut fs, f.ino, 2);
+    assert_eq!((e.len, e.birth), (2, c), "the extent keeps the commit of its first block");
+    assert_eq!(&e.sums[..2], &[0, 0], "a sum per block");
+    ok(&mut fs);
+}
+
+#[test]
+fn an_extent_stops_at_ext_max() {
+    let mut fs = new(40);
+    let f = fs.create(ROOT_INO, &cps("data"), T_FILE, MODE_FILE).unwrap();
+    for fb in 0..=EXT_MAX {
+        put(&mut fs, f.ino, fb, &[]).unwrap();
+    }
+    let mut node = fs.iget(f.ino).unwrap();
+    node.size = (EXT_MAX + 1) * PAGE;
+    fs.iput(&node).unwrap();
+    fs.commit().unwrap();
+    ok(&mut fs);
+    let lens: Vec<i64> = crate::check::records(&mut fs)
+        .unwrap()
+        .iter()
+        .filter(|r| r.key.ino() == f.ino && r.key.kind() == K_EXTENT)
+        .map(|r| r.value[EX_LEN as usize])
+        .collect();
+    assert_eq!(lens, [EXT_MAX, 1]);
+    let last = fs.bmap(f.ino, EXT_MAX - 1).unwrap();
+    assert_eq!(fs.bmap(f.ino, EXT_MAX).unwrap(), last + 1, "the next block is free, so the new extent takes it");
+}
+
+#[test]
+fn a_mount_refuses_an_extent_born_after_its_leaf() {
+    let mut fs = new(30);
+    let birth = fs.this_commit() + 1; // one commit later than the leaf's
+    let e = crate::extent::Extent { start: 10, len: 1, birth, sums: [0; EXT_MAX as usize] };
+    let mut v = [0; crate::tree::VALUE_MAX];
+    let n = e.value(&mut v);
+    fs.put(&crate::Key::extent(ROOT_INO + 1, 1), &v[..n]).unwrap();
+    fs.commit_both().unwrap(); // both superblocks name the leaf
+    let mut again = Fs::new(MemStore::from_image(&fs.store.image()));
+    assert_eq!(again.mount(), Err(E_IO));
+}
+
+#[test]
+fn a_mount_refuses_an_extent_of_the_wrong_length_or_off_the_disk() {
+    // The mount reads an extent's head and its value's length only
+    // (ExtentHead), so the length must still be judged there: a value a
+    // sum short or long, or blocks outside the disk, fails the mount. A
+    // sound one, put the same way, mounts: the control.
+    let mount = |start: i64, len: i64, words: usize| {
+        let mut fs = new(30);
+        let e = crate::extent::Extent { start, len, birth: fs.this_commit(), sums: [0; EXT_MAX as usize] };
+        let mut v = [0; crate::tree::VALUE_MAX];
+        e.value(&mut v);
+        fs.put(&crate::Key::extent(ROOT_INO + 1, len), &v[..words]).unwrap();
+        fs.commit_both().unwrap(); // both superblocks name the leaf
+        Fs::new(MemStore::from_image(&fs.store.image())).mount()
+    };
+    let n = EX_SUMS as usize + 2;
+    assert_eq!(mount(10, 2, n), Ok(()), "the control: a sound extent mounts");
+    assert_eq!(mount(10, 2, n - 1), Err(E_IO), "a sum short");
+    assert_eq!(mount(10, 2, n + 1), Err(E_IO), "a sum too many");
+    assert_eq!(mount(10, 2, EX_SUMS as usize - 1), Err(E_IO), "no room for a head");
+    assert_eq!(mount(29, 2, n), Err(E_IO), "its last block off the disk");
+}
+
+#[test]
+fn giving_back_the_end_of_an_extent_keeps_its_birth_and_the_sums_before_it() {
+    let mut fs = new(40);
+    let f = fs.create(ROOT_INO, &cps("data"), T_FILE, MODE_FILE).unwrap();
+    for fb in 0..5 {
+        put(&mut fs, f.ino, fb, &[]).unwrap();
+    }
+    let mut e = extent_of(&mut fs, f.ino, 5);
+    assert_eq!(e.len, 5, "the precondition: one extent of 5");
+    e.sums[..5].copy_from_slice(&[1, 2, 3, 4, 5]);
+    let mut v = [0; crate::tree::VALUE_MAX];
+    let n = e.value(&mut v);
+    fs.put(&crate::Key::extent(f.ino, 5), &v[..n]).unwrap();
+    fs.free_data(f.ino, 3).unwrap();
+    let kept = extent_of(&mut fs, f.ino, 3);
+    assert_eq!((kept.start, kept.len, kept.birth), (e.start, 3, e.birth));
+    assert_eq!(&kept.sums[..4], &[1, 2, 3, 0], "the sums of the blocks given back go");
+}
+
+#[test]
+fn giving_back_the_end_of_an_older_extent_keeps_the_commit_it_was_born_in() {
+    let mut fs = new(40);
+    let f = fs.create(ROOT_INO, &cps("data"), T_FILE, MODE_FILE).unwrap();
+    for fb in 0..5 {
+        put(&mut fs, f.ino, fb, &[]).unwrap();
+    }
+    let mut node = fs.iget(f.ino).unwrap();
+    node.size = 5 * PAGE;
+    fs.iput(&node).unwrap();
+    fs.commit().unwrap();
+    let born = extent_of(&mut fs, f.ino, 5).birth;
+    assert!(born < fs.this_commit(), "precondition: the extent is older than this call");
+    fs.free_data(f.ino, 3).unwrap();
+    let kept = extent_of(&mut fs, f.ino, 3);
+    assert_eq!((kept.len, kept.birth), (3, born), "what stays keeps its birth, not this call's commit");
+}
+
+#[test]
+fn the_checker_reports_an_extent_born_after_its_leaf() {
+    let mut fs = new(40);
+    let f = fs.create(ROOT_INO, &cps("data"), T_FILE, MODE_FILE).unwrap();
+    let birth = fs.this_commit() + 1;
+    let e = crate::extent::Extent { start: 10, len: 1, birth, sums: [0; EXT_MAX as usize] };
+    let mut v = [0; crate::tree::VALUE_MAX];
+    let n = e.value(&mut v);
+    fs.put(&crate::Key::extent(f.ino, 1), &v[..n]).unwrap();
+    let mut node = fs.iget(f.ino).unwrap();
+    node.size = PAGE;
+    fs.iput(&node).unwrap();
+    let bad = check(&mut fs);
+    assert_eq!(bad.len(), 1, "{bad:#?}");
+    assert!(bad[0].contains("an extent born at commit"), "{bad:#?}");
+}
+
 #[test]
 fn a_full_disk_says_so_and_changes_nothing() {
     let mut fs = new(6);
@@ -272,7 +410,7 @@ fn a_full_disk_says_so_and_changes_nothing() {
     fs.commit().unwrap();
     let mut fb = 0;
     loop {
-        match fs.bmap_alloc(f.ino, fb) {
+        match put(&mut fs, f.ino, fb, &[]) {
             Ok(_) => {
                 let mut node = fs.iget(f.ino).unwrap();
                 node.size = (fb + 1) * PAGE;
@@ -359,7 +497,7 @@ fn a_mixed_workload_against_a_model() {
             _ => {
                 if let Some(&ino) = model.get(&name) {
                     let fb = rand(3) as i64;
-                    fs.bmap_alloc(ino, fb).unwrap();
+                    put(&mut fs, ino, fb, &[]).unwrap();
                     let mut node = fs.iget(ino).unwrap();
                     node.size = node.size.max((fb + 1) * PAGE);
                     fs.iput(&node).unwrap();

@@ -33,10 +33,14 @@ def test_the_numbers_fit_their_blocks():
     assert L["BOOT_ENTRY"] < L["BLOCK_W0"] + 3 * L["SB_SEQ"]
     assert L["SB_SUM"] < L["SB_WORDS"]
     assert L["IN_PARENT"] == L["INODE_WORDS"] - 1
+    # An extent of EXT_MAX blocks is the longest value there is, which is
+    # what the file server has room for on its stack.
+    assert (L["EX_START"], L["EX_LEN"], L["EX_BIRTH"], L["EX_SUMS"]) == (0, 1, 2, 3)
+    assert L["EX_SUMS"] + L["EXT_MAX"] == L["INODE_WORDS"]
 
 
 def test_the_superblock_holds_a_root_table():
-    assert (L["FS_VERSION"], L["FS_SUPERS"]) == (4, 2)
+    assert (L["FS_VERSION"], L["FS_SUPERS"]) == (5, 2)
     assert L["SB_SUM"] < L["SB_TABLE"]
     assert L["SB_ROOT"] == L["SB_TABLE"] + L["RT_ROOT"]  # the live entry is entry 0
     assert L["RT_WORDS"] == L["RT_NAME"] + L["NAME_WORDS"]
@@ -287,6 +291,25 @@ def test_damage_is_noticed(tmp_path):
     made.save(image)
     with pytest.raises(FsError, match="damaged"):
         Filesystem.load(image)
+
+
+def test_get_of_a_damaged_data_block_fails():
+    made = Filesystem.new(7)
+    made.write("a", "x" * (2 * PAGE))
+    first, second = made.stat("a").data
+    assert made.read("a") == "x" * (2 * PAGE), "precondition: the file reads whole"
+    blocks = made.raw()
+    blocks[second].set_tryte(0, blocks[second].tryte(0) + 1)  # data, not a node
+    made.set_raw(blocks)
+    # The mount reads no data: only the read of the block finds it.
+    with pytest.raises(FsError, match="damaged"):
+        made.read_trytes("a")
+    # Damage to the first block is found as well, the second one mended.
+    blocks[second].set_tryte(0, blocks[second].tryte(0) - 1)
+    blocks[first].set_tryte(0, blocks[first].tryte(0) + 1)
+    made.set_raw(blocks)
+    with pytest.raises(FsError, match="damaged"):
+        made.read_trytes("a")
 
 
 def test_the_command_line(tmp_path, capsys):
