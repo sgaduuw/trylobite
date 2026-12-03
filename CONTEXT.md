@@ -5388,7 +5388,8 @@ a caching proxy to put in front of, with a site per host name
 - **Size.** Measured 2026-12-03 with `tools.fs.built(Path("sbin/httpd.rs"))`
   (the program file; the image is six trytes less), one build each: the
   demo on main at b92a52c, 27,778 trytes and 2 image pages; httpd at
-  370ca63, 57,202 and 4 (HEAD, 2922890, builds the same file). By the
+  370ca63, 57,202 and 4 (2922890 builds the same file); at e4f7a11,
+  after the final review's fixes, 57,282 and 4. By the
   kernel's rule (`spawn_file`, `kernel/rust/trykern/src/mm.rs`: 9,843
   trytes of image in the first page, 19,683 in each after it), a third
   page begins past 29,526, a fourth past 49,209 and a fifth past 68,892.
@@ -5397,9 +5398,9 @@ a caching proxy to put in front of, with a site per host name
   date code (Date, Last-Modified, If-Modified-Since) about 10,900. The
   dates are most likely `i64` day arithmetic, which `detrytus ll` expands
   inline; a reviewer measured an `i32` variant at about 51,706, still 4
-  pages, and it was not applied. Back to 3 pages wants about 7,940
-  trytes off. This counts the image, not the stack or heap pages a
-  running process adds.
+  pages, and it was not applied. Back to 3 pages wants about 8,070
+  trytes off (57,282 - 49,209). This counts the image, not the stack or
+  heap pages a running process adds.
 - **Streaming.** A file is read and sent in a 2,187-byte buffer. A
   408,000-byte file was served byte-identical on a machine of 149 RAM
   pages (148 cannot start the session's pipeline: `sh: cannot start it:

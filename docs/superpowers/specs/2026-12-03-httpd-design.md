@@ -64,6 +64,9 @@ Settled with Eelco, 2026-12-03.
 - Directory listings as HTML; reload on SIGHUP; TLS; compression;
   CGI or anything dynamic.
 - Keeping httpd alive past an `accept` error: svcd restarts it.
+  Corrected 2026-12-03: svcd counts any exit as `done` (a panic's 101
+  too) and does not start it again, so httpd stays down after such an
+  exit until `svctl start httpd`.
 
 ## Anti-goals
 
@@ -278,8 +281,9 @@ already pays for `core::fmt`. If it takes another page, say so.
 - How `tools/fs.py` and the Makefile put `/var/www` on the disk.
 - Tests from inside, per AGENTS.md: at least a vhost by `Host`, the
   default for an unknown host, an absolute-form target, a refused
-  config (svcd shows it failed), the content type of an `.html` and a
-  `.png`, `index.html`, the `301`, `403` for a directory without index
+  config (svcd shows it failed; corrected 2026-12-03: httpd exits 1,
+  svcd lists it in `svctl ls stopped`, and `svctl check httpd` exits 1),
+  the content type of an `.html` and a `.png`, `index.html`, the `301`, `403` for a directory without index
   and for an unreadable file, HEAD with no body, `405`, `304` and a
   later-modified file's `200`, a traversal attempt answering `400`, and
   a file bigger than httpd's heap served byte-identical.

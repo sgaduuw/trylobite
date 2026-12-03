@@ -1807,8 +1807,11 @@ one it is `index.html`, and a directory without that is `403`, never a
 listing. A path that goes through a file (`NotADirectory`) is `404`, as
 is one with a name past `NAME_MAX` or longer than `PATH_MAX`, which no
 file can have; an unreadable file `403`, a path that climbs out of its
-root (`..`, `%2e%2e`, `%2f`) `400`. A file streams in a 2,187-byte buffer, so its size is not
-bounded by the heap: a 408,000-byte file was served byte-identical on a
+root (`..`, `%2e%2e`, `%2f`) `400`, as is a request line that is not
+`METHOD TARGET HTTP/x.y` (or a target of neither origin nor absolute
+form), and a head not ended within 4,096 bytes `431`. A file streams in
+a 2,187-byte buffer, so its size is not bounded by the heap: a
+408,000-byte file was served byte-identical on a
 machine of 149 RAM pages, where the earlier httpd, which read it whole,
 exited 101 (tests/test_httpd.py, measured 2026-12-03 at d2acd8f). Every
 reply is `HTTP/1.0` with `Connection: close`, one connection at a time.
@@ -1819,16 +1822,16 @@ ASCII, and `"` and `\`, as `\xHH`, so a client cannot forge a line.
 
 **A refused config.** httpd says why on standard error and exits 1,
 before it listens, when a vhost has a name and no wwwroot or the other
-way round, a name is given twice, a root is not an absolute path, does
-not exist or is not a directory, or a `vhost.` key is neither `name` nor
-`wwwroot`. svcd counts any exit as done (`failed` is for faults, above),
+way round, a name is given by two vhosts, a root is not an absolute
+path, does not exist or is not a directory, or a `vhost.` key is neither
+`name` nor `wwwroot`. svcd counts any exit as done (`failed` is for faults, above),
 so the service shows in `svctl ls stopped`, not `svctl ls failed`, and
 `svctl check httpd` says `httpd(failed)` and exits 1. The reason is on
 the console only: svctl does not show the last exit.
 
-httpd's program is 57,202 trytes (4 image pages), up from 27,778 (2
+httpd's program is 57,282 trytes (4 image pages), up from 27,778 (2
 pages) for the demo it replaced (measured 2026-12-03, `built` at
-370ca63 and b92a52c). CONTEXT.md has the figures and what they cost.
+e4f7a11 and b92a52c). CONTEXT.md has the figures and what they cost.
 
 **A process that leaves the group.** svcd's services are in svcd's
 process group (init's `killpg` ends them with it), and so are their

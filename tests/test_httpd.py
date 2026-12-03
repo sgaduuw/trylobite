@@ -465,7 +465,7 @@ def test_httpd_refuses_a_bad_config(shell, config, why):
     # httpd says why and exits 1. svcd counts any exit as done, not
     # failed (sbin/svcd.rs, unasked: only a fault or a kill starts a
     # service again, and failed is giving up on those), so svctl lists
-    # it stopped and its check says it is not running.
+    # it stopped and its check says it failed (`httpd(failed)`).
     disk = www_disk(
         FILES,
         etc_init=SVCD_INIT,
