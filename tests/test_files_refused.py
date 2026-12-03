@@ -7,7 +7,7 @@ commit fails, E_IO (detrytus docs/platform.md, Failure)."""
 
 import pytest
 
-from tests.test_descriptors import JOIN, TEXIT, stack, thread
+from tests.test_descriptors import JOIN, TEXIT, WAIT_A0, stack, sys, thread
 from tests.test_files import (
     close,
     disk,
@@ -20,7 +20,7 @@ from tests.test_files import (
     said,
     string,
 )
-from tests.test_files_write import C, T, W, after, write
+from tests.test_files_write import C, T, W, after, call, write
 from tools import fs
 from tools.fs import Filesystem
 
@@ -257,3 +257,80 @@ f_loop: {open_("big", W + T)}
     assert out[5] + out[6] == RACE_ROUNDS and out[7] == 0, out
     assert out[8:] == [0, 0]  # the stop, the join
     assert after(on).read("big") == "y" * 50
+
+
+def test_a_caller_gone_before_the_fill_leaves_the_file_unbusy(harts):
+    # A thread of the child opens big with O_TRUNC; the child's main
+    # thread watches for the descriptor fsd reserves (dup2 onto it is
+    # E_BUSY) and ends the process there, before the fill. The fill is
+    # E_NOPROC, and fsd must keep no record of the open: unlink would be
+    # E_BUSY for as long as a record names the file. One hart only: on
+    # three the death can land before fsd copies the path in, and the
+    # open then fails before any fill (the disk check below says which).
+    if harts != 1:
+        pytest.skip("the death must come after the path copy")
+    child = f"""
+        .gp   USER_GP
+        {open_("c_other")}
+        li    a0, SYS_THREAD
+        la    a1, c_side
+        la    a2, c_stack
+        li    a3, 0
+        li    a4, 0
+        sys
+c_poll: li    s2, 1                    # only 1 or 2: the reserve takes
+2:      li    a0, SYS_DUP2             # whichever is free, and at most one
+        li    a1, 0                    # is ever a copy of 0
+        mv    a2, s2
+        sys
+        li    t0, E_BUSY
+        beq   a0, t0, c_gone
+        bne   a0, s2, 3f
+        li    a0, SYS_CLOSE
+        mv    a1, s2
+        sys
+3:      addi  s2, s2, 1
+        li    t0, 3
+        blt   s2, t0, 2b
+        lw    t0, c_done
+        bnez  t0, c_late
+        li    a0, SYS_YIELD
+        sys
+        j     c_poll
+c_gone: li    a1, 7                    # seen while reserved
+        li    a0, SYS_EXIT
+        sys
+c_late: li    a1, 9                    # the open finished first
+        li    a0, SYS_EXIT
+        sys
+c_side: {open_("c_big", W + T)}
+        li    t0, 1
+        sw    t0, c_done
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys
+        .align 1
+c_done: .word 0
+{stack("c_stack")}
+{string("c_big", "big")}
+{string("c_other", "other")}"""
+    init = report(
+        sys("SYS_SPAWN", 1) + "\n        mv s1, a0\n        li a0, 0",
+        "mv a0, s1" + WAIT_A0,
+        """
+        CALL_FS
+        li    a2, FS_STAT
+        la    a3, big
+        la    a4, statbuf
+        sys
+        lw    a0, statbuf + ST_SIZE""",
+        call("FS_UNLINK", "big"),
+        data=string("big", "big"),
+    )
+    on = disk(blocks=40, big="x" * 30000, other="o")
+    out = said(run(init, child, disk=on))
+    # The child saw the reservation and ended before the fill, and fsd
+    # still emptied big: its fill was E_NOPROC.
+    assert out[:2] == [0, 7], out
+    assert out[2] == 0, f"the death came before the work: {out}"
+    assert out[3] == 0, out  # no record left naming big

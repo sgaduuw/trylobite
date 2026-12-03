@@ -891,3 +891,40 @@ t_stop: .word 0
     assert out[3] >= 1 and out[3] == out[4]  # the fill took what reserve gave
     assert out[5:7] == [0, 0]
     assert out[7] > 0  # the copies did come to it
+
+
+# Wait for the child whose number is in a0; leave its exit code in a0.
+WAIT_A0 = """
+        mv    a1, a0
+        li    a0, SYS_WAIT
+        sys
+        mv    a0, a1"""
+
+
+def test_a_descriptor_handed_to_a_thread_is_a_childs_too():
+    # give and fill run through the reserve path, which writes the client
+    # thread into the flags word; the handed descriptor must still carry
+    # no flags, so a child gets it. Init's own thread is 0, so the call
+    # comes from a second thread of init, whose number is not.
+    side = f"""
+t_side: {rcall(R_GIVE, 5)}
+        {rcall(R_SLEEPFILL, 6, 0)}
+        {TEXIT}
+{stack("t_stack")}"""
+    child = f"""
+        {iocall(0)}
+        mv    s1, a0
+        {iocall(1)}
+        li    t0, 100
+        mul   s1, s1, t0
+        add   a1, s1, a0
+        {EXIT}
+"""
+    init = report(
+        sys("SYS_SPAWN", 1),
+        thread("t_side", "t_stack"),
+        JOIN,
+        sys("SYS_SPAWN", 2) + WAIT_A0,
+        data=side,
+    )
+    assert said(kernel.run(init, RESERVER, child)) == [1, 0, 0, 506]
