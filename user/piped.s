@@ -27,7 +27,7 @@
 #
 # A waiting call is held, unanswered, one per process (pp_kinds), as the
 # console server holds a reader. After each held call, and each end
-# closing, the server moves what it can for every held call, in process
+# closing that leaves the other open, the server moves what it can for every held call, in process
 # order, again until nothing moves; it walks only the slots from the
 # lowest held call to the highest (pp_lo, pp_hi), so a few held calls
 # cost a few slots, not all NPROC.

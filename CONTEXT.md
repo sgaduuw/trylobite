@@ -5204,5 +5204,6 @@ machine per request, and `make benchmark`:
 The benchmark's 115.8 million steps (19.9%) fall short of the
 investigation's estimate of 127.7 million; its measurements carried
 about 2 points of scheduling noise. A client in a high slot with
-another held low costs the slots between them, as before this change.
+another held low costs the slots between them (at most the 243 every
+pass cost before this change).
 piped's image: 6,449 trytes past `V_USER` before, 6,500 after, of 9,842.
