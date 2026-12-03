@@ -341,3 +341,13 @@ def test_httpd_logs_control_characters_escaped(shell):
         '"GET /a\\x0dhttpd:\\x1b[2J\\x22x HTTP/1.0" 404 10\n'
         f'httpd: 10.0.0.2:49153 - "GET / HTTP/1.0" 200 {len(INDEX)}\n'
     )
+
+
+def test_httpd_logs_a_long_decoded_name_escaped(shell):
+    # A name past PATH_MAX is an error httpd logs with its path (a 500);
+    # decoded from %0a, that path must not start a log line of its own.
+    forged = 'httpd: 10.0.0.9:1 - "GET /admin HTTP/1.0" 200 1'
+    name = "a%0A" + forged.replace(" ", "%20").replace('"', "%22") + "%0A" + "b" * 250
+    disk = www_disk(FILES, requests=[get(f"/{name}")])
+    _, log, _ = serve(shell, disk, 1)
+    assert not any(line.startswith("httpd: 10.0.0.9") for line in log.splitlines()), log

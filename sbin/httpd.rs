@@ -212,13 +212,17 @@ fn lookup(path: &str) -> Result<Metadata, u16> {
 }
 
 /// The status for an error looking up or opening `path`: not there,
-/// not `_httpd`'s to read, or anything else, which is logged.
+/// not `_httpd`'s to read, or anything else, which is logged, the path
+/// escaped, as its names are the client's.
 fn status_of(e: &io::Error, path: &str) -> u16 {
     match e.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => 404,
         io::ErrorKind::PermissionDenied => 403,
         _ => {
-            eprintln!("httpd: {path}: {e}");
+            let mut log = String::from("httpd: ");
+            escape(&mut log, path.as_bytes());
+            let _ = writeln!(log, ": {e}");
+            eprint!("{log}");
             500
         }
     }
