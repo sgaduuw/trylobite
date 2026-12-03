@@ -451,7 +451,22 @@ def test_input_typed_after_ctrl_z_stops_a_reader_is_not_the_stopped_readers(hart
 # tell it to go; once it stops, take the console for init, read two code
 # points, end the job and exit with the first * 1000 + the second.
 # `between` comes after the first child is started.
-def stopped_job_init(between: str = "") -> str:
+def stopped_job_init(between: str = "", after: str = "") -> str:
+    """`after`, if given, replaces the end: the job killed and init's exit."""
+    end = (
+        after
+        or f"""
+        li    a0, SYS_KILLPG
+        mv    a1, s1
+        li    a2, FOR_SELF
+        li    a3, SIGKILL
+        sys
+        {wait_for("s1")}
+        li    t0, 1000
+        mul   a1, s4, t0
+        add   a1, a1, s5
+        {EXIT}"""
+    )
     return f"""
         .gp   USER_GP
         li    a0, SYS_SETPGRP
@@ -486,16 +501,7 @@ def stopped_job_init(between: str = "") -> str:
         mv    s4, a0
         {GETC}
         mv    s5, a0
-        li    a0, SYS_KILLPG
-        mv    a1, s1
-        li    a2, FOR_SELF
-        li    a3, SIGKILL
-        sys
-        {wait_for("s1")}
-        li    t0, 1000
-        mul   a1, s4, t0
-        add   a1, a1, s5
-        {EXIT}
+        {end}
 """
 
 
@@ -620,3 +626,179 @@ cbuf:   .zero 9"""
     image = build(init, leader, member, console=True)
     session = debug_session(image, typed(CTRL_Z, "qr", "s"), harts=harts)
     assert init_code(session) == ord("q") * 1000 + ord("r"), session
+
+
+# --- a call still queued when its process stops ------------------------------
+#
+# receive never hands a server a queued call (ST_CALL) of a stopped or
+# held process (signal::halted). The job's first thread keeps the console
+# server busy with one long write, and its second calls getc meanwhile,
+# so that call is queued, not yet held, when Ctrl-Z typed during the
+# write stops the job (Granny's reproduction, 2026-12-03 review). With
+# `join`, the first thread then waits for the second and exits with its
+# code; else it yields for ever.
+HEAP = "V_USER + 9842"  # the first tryte past a one-page image (SYS_BRK)
+KEY_AT = 700_000  # mid-write: it runs from about 400,000 to 2,800,000
+READER_SLOT = 3  # init 0, the console server 1, the job 2, its thread 3
+
+
+def queued_reader(join: bool = False) -> str:
+    rest = (
+        "mv    a1, s3\n        li    a0, SYS_JOIN\n        li    a2, JOIN_WAIT\n"
+        f"        sys\n        {EXIT}"
+        if join
+        else "1:      li    a0, SYS_YIELD\n        sys\n        j     1b"
+    )
+    return f"""
+        .gp   USER_GP
+        li    a0, SYS_BRK
+        li    a1, {HEAP} + PAGE * 16
+        sys
+        li    a0, SYS_SEND
+        li    a1, 0
+        li    a2, 1
+        sys
+        li    a0, SYS_RECV
+        sys
+        li    a0, SYS_THREAD
+        la    a1, t_read
+        li    a2, V_USER - 3000
+        li    a3, 0
+        li    a4, 0
+        sys
+        mv    s3, a0                   # s3: the second thread
+        CALL_CONSOLE
+        li    a2, CN_WRITE
+        li    a3, {HEAP}
+        li    a4, PAGE * 16
+        sys
+        {rest}
+t_read:
+        li    t1, 2000
+2:      addi  t1, t1, -1
+        bnez  t1, 2b
+3:      {GETC}
+        li    t0, E_INTR
+        beq   a0, t0, 3b
+        mv    a1, a0
+        li    a0, SYS_TEXIT
+        sys"""
+
+
+def queued_session(image, harts: int, keys: list[str]) -> tuple[str, list[int]]:
+    """The session, typing CTRL_Z + keys[0] at KEY_AT and each later key
+    after waits; and the reader thread's PCB_STATE and PCB_PEER just
+    before the first key. The process table's address comes from a first
+    run to the same step (the debugger cannot follow a pointer); boot
+    puts it in the same place each time."""
+    k, labels = image.symbols, image.labels
+    first = debug_session(
+        image, f"step {KEY_AT}\nxp {labels['procs_at'] + k['KOFF']} 1\n", harts=harts
+    )
+    (at,) = re.findall(r"^ *-?\d+  +(-?\d+)  0t[-0+]{27}$", first, re.M)
+    record = int(at) - k["DMAP"] + READER_SLOT * k["PCB_SIZE"]
+    look = f"xp {record + k['PCB_STATE']} 1\nxp {record + k['PCB_PEER']} 1\n"
+    script = f"step {KEY_AT}\n{look}input {CTRL_Z}{keys[0]}\n" + WAIT * 20
+    script += "".join(f"input {key}\n" + WAIT * 5 for key in keys[1:])
+    session = debug_session(image, script + "eof\ncontinue\n", harts=harts)
+    words = re.findall(r"^ *-?\d+  +(-?\d+)  0t[-0+]{27}$", session, re.M)
+    return session, [int(w) for w in words[:2]]
+
+
+def assert_queued(guard: list[int]) -> None:
+    """The keys came while the reader thread's getc was queued, not held."""
+    assert guard == [L["ST_CALL"], 1], guard
+
+
+@HARTS
+def test_a_read_queued_when_ctrl_z_stops_its_process_takes_none_of_the_shells_input(
+    harts,
+):
+    # The q typed with the key and the r after it are init's, as for a
+    # read that was held (test_a_stopped_foregrounds_read_on_another_thread_
+    # is_answered): the console server is not handed the stopped job's
+    # queued getc while the job still owns the console.
+    image = build(stopped_job_init(), queued_reader(), console=True, ram_pages=120)
+    session, guard = queued_session(image, harts, ["q", "rs"])
+    assert_queued(guard)
+    assert init_code(session) == ord("q") * 1000 + ord("r"), session[-2000:]
+
+
+@HARTS
+def test_a_queued_read_continued_in_the_foreground_gets_what_comes_after(harts):
+    # init takes q and r, then gives the job the console back and
+    # continues it: its getc, queued all along, is taken now and gets the
+    # x typed after, once. init exits with q, r and the reader's code.
+    after = f"""
+        CALL_CONSOLE
+        li    a2, CN_FOREGROUND
+        mv    a3, s1
+        sys
+        li    a0, SYS_KILLPG
+        mv    a1, s1
+        li    a2, FOR_SELF
+        li    a3, SIGCONT
+        sys
+        {wait_for("s1")}
+        li    t0, 1000
+        mul   t1, s4, t0
+        add   t1, t1, s5
+        mul   t1, t1, t0
+        add   a1, t1, a1
+        {EXIT}"""
+    image = build(
+        stopped_job_init(after=after),
+        queued_reader(join=True),
+        console=True,
+        ram_pages=120,
+    )
+    session, guard = queued_session(image, harts, ["q", "r", "x"])
+    assert_queued(guard)
+    code = (ord("q") * 1000 + ord("r")) * 1000 + ord("x")
+    assert init_code(session) == code, session[-2000:]
+
+
+@HARTS
+def test_a_queued_read_continued_in_the_background_gets_sigttin_not_input(harts):
+    # init takes q and r and continues the job without the console: its
+    # getc, taken now, is a background read, so its group is stopped with
+    # SIGTTIN and the read takes nothing; the s typed after is init's.
+    # init exits with q, r, s and the signal that stopped the job again.
+    after = f"""
+        li    a0, SYS_KILLPG
+        mv    a1, s1
+        li    a2, FOR_SELF
+        li    a3, SIGCONT
+        sys
+        li    a0, SYS_WAITPID
+        mv    a1, s1
+        li    a2, WAIT_UNTRACED
+        sys
+        mv    s6, a1                   # s6: the signal that stopped it
+        {GETC}
+        mv    s7, a0
+        li    a0, SYS_KILLPG
+        mv    a1, s1
+        li    a2, FOR_SELF
+        li    a3, SIGKILL
+        sys
+        {wait_for("s1")}
+        li    t0, 1000
+        mul   t1, s4, t0
+        add   t1, t1, s5
+        mul   t1, t1, t0
+        add   t1, t1, s7
+        li    t0, 100
+        mul   t1, t1, t0
+        add   a1, t1, s6
+        {EXIT}"""
+    image = build(
+        stopped_job_init(after=after),
+        queued_reader(join=True),
+        console=True,
+        ram_pages=120,
+    )
+    session, guard = queued_session(image, harts, ["q", "r", "s"])
+    assert_queued(guard)
+    code = ((ord("q") * 1000 + ord("r")) * 1000 + ord("s")) * 100 + L["SIGTTIN"]
+    assert init_code(session) == code, session[-2000:]

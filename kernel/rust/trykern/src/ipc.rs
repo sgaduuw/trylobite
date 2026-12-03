@@ -18,6 +18,14 @@
 //! A server asleep in receive is woken by setting PCB_RETRY (rouse,
 //! `Proc::retry_if`): it runs receive again and finds the call or the
 //! notice itself.
+//!
+//! receive never takes a call queued (ST_CALL) by a process that is
+//! stopped or held (signal::halted): the call stays queued, whole, and
+//! the server is woken when the process goes on (signal::unpark). A
+//! stopped job must not have a call taken that hands it what comes for
+//! whoever runs next, such as console input typed after Ctrl-Z. While
+//! such a caller waits, PCB_CALLERS counts it and receive walks its
+//! slots, and the whole table, before it sleeps.
 
 use crate::layout::*;
 use crate::mem::{page_left, user_at};
@@ -241,12 +249,17 @@ fn next_caller(after: *mut u8, start: *mut u8, end: *mut u8, me: Word) -> *mut u
     first_caller(start, after.min(end), me)
 }
 
-/// The first record from `at` up to `end` calling process `me`, or null.
+/// The first record from `at` up to `end` calling process `me` whose
+/// process is not halted (stopped or held), or null. A halted caller's
+/// call stays queued, whole, until it goes on: taken now, it could be
+/// handed what comes for whoever runs next (console input typed after
+/// Ctrl-Z). unpark wakes the server when it does. The test is here, so
+/// that the bounded walk and receive's fallback lap both make it.
 #[inline(always)]
 fn first_caller(mut at: *mut u8, end: *mut u8, me: Word) -> *mut u8 {
     while at < end {
         let c = Proc(at);
-        if c.is(ST_CALL) && c.get(PCB_PEER) == me {
+        if c.is(ST_CALL) && c.get(PCB_PEER) == me && !signal::halted(c.space()) {
             return at;
         }
         at = at.wrapping_offset(PCB_SIZE as isize);

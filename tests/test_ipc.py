@@ -991,3 +991,322 @@ def test_receive_walks_only_the_slots_calling_now():
     # fails; one that moves a little with the rest of the kernel does not.
     per_call = (receive_steps(60) - receive_steps(20)) / 40
     assert per_call < STEPS_PER_CALL, per_call
+
+
+# --- a stopped caller's queued call --------------------------------------------
+#
+# receive never hands a server a call that is still queued (ST_CALL) from
+# a process that is stopped or held (signal::halted): a stopped job must
+# not have a call taken that hands it what comes for whoever runs next,
+# such as console input typed after Ctrl-Z. The call stays queued, whole,
+# and SIGCONT wakes the server to take it (signal::unpark). The caller is
+# program 1: it waits for init's word, the process to call, calls it with
+# 7, 8, 9 and 10, and exits with what the call returned.
+
+QUEUED_CALLER = f"""
+        .gp   USER_GP
+        li    a0, SYS_RECV
+        sys
+        mv    a1, a0
+        li    a0, SYS_CALL
+        li    a2, 7
+        li    a3, 8
+        li    a4, 9
+        li    a5, 10
+        sys
+        mv    a1, a0
+        {EXIT}
+"""
+
+QPINFO = """
+        .align 1
+pinfo:  .words PROCINFO / 3
+"""
+
+
+def report(*steps: str) -> str:
+    """A program that does each step, printing the a0 it leaves, then
+    exits (tests/test_files.py's, with a process record to read)."""
+    body = "\n".join(f"{step}\n        call  putn" for step in steps)
+    return f"""
+        .gp   USER_GP
+{body}
+        li    a1, 0
+        {EXIT}
+{PUTN}
+{QPINFO}
+"""
+
+
+def tell(pid: str, value: int | str) -> str:
+    load = "mv" if re.fullmatch(r"[ast]\d", str(value)) else "li"
+    return (
+        f"li a0, SYS_SEND\n        mv a1, {pid}\n        {load} a2, {value}\n"
+        "        sys\n        mv a0, zero"
+    )
+
+
+def until_state(pid: str, *states: str) -> str:
+    """Wait until process pid is in one of states; a0 = the state."""
+    tests = "".join(
+        f"\n        li    t1, {s}\n        beq   a0, t1, 2f" for s in states
+    )
+    return f"""
+1:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, {pid}
+        la    a2, pinfo
+        sys
+        lw    a0, pinfo + PI_STATE{tests}
+        j     1b
+2:"""
+
+
+def signal(sig: str, pid: str) -> str:
+    return (
+        f"li a0, SYS_KILL\n        mv a1, {pid}\n        li a2, FOR_SELF\n"
+        f"        li a3, {sig}\n        sys"
+    )
+
+
+# A receive with an alarm set a little ahead, passing over endings: a0 =
+# what it gave, as caller * 1000 + its first word (so -996 for the
+# alarm's notice).
+ALARMED_RECEIVE = """
+        csrr  a1, time
+        li    t0, 3000
+        add   a1, a1, t0
+        li    a0, SYS_ALARM
+        li    a2, ALARM_NOTICE
+        sys
+3:      li    a0, SYS_RECEIVE
+        sys
+        li    t0, FROM_KERNEL
+        bne   a0, t0, 4f
+        li    t0, NOTE_ENDED
+        beq   a1, t0, 3b
+4:      li    t0, 1000
+        mul   a0, a0, t0
+        add   a0, a0, a1"""
+ALARM = -1000 + 4  # FROM_KERNEL * 1000 + NOTE_ALARM
+
+# Receive a call, passing over notices (callers that exited end); a0 =
+# caller * 10,000 + its four words as digits, and s4 keeps the caller.
+TAKE_CALL = """
+5:      li    a0, SYS_RECEIVE
+        sys
+        li    t0, FROM_KERNEL
+        beq   a0, t0, 5b
+        mv    s4, a0
+        li    t0, 10
+        mul   t1, a1, t0
+        add   t1, t1, a2
+        mul   t1, t1, t0
+        add   t1, t1, a3
+        mul   t1, t1, t0
+        add   t1, t1, a4
+        li    t0, 10000
+        mul   a0, a0, t0
+        add   a0, a0, t1"""
+REPLY_42 = "li a0, SYS_REPLY\n        mv a1, s4\n        li a2, 42\n        sys"
+
+
+def taken(pid: int) -> int:
+    """TAKE_CALL's a0 for QUEUED_CALLER's call from pid."""
+    return pid * 10_000 + 7 * 1000 + 8 * 100 + 9 * 10 + 10
+
+
+def queued_and_stopped(pid: str, target: str | int = 0) -> list[str]:
+    """Tell pid whom to call, wait until its call is queued, stop it."""
+    return [tell(pid, target), until_state(pid, "ST_CALL"), signal("SIGSTOP", pid)]
+
+
+def test_a_stopped_callers_queued_call_waits_whole_for_sigcont():
+    # init, the server, has not received when the caller stops: its
+    # receive gives the alarm, not the call. After SIGCONT it takes the
+    # call, its words intact, once.
+    init = report(
+        spawn(1, "s1"),
+        *queued_and_stopped("s1"),
+        ALARMED_RECEIVE,
+        signal("SIGCONT", "s1"),
+        TAKE_CALL,
+        REPLY_42,
+        f"{wait_for('s1')}\n        mv a0, a1",
+    )
+    result = run(init, QUEUED_CALLER)
+    assert said(result) == [
+        *(1, 0, L["ST_CALL"], L["KILL_STOPPED"], ALARM, L["KILL_CAUGHT"]),
+        *(taken(1), 0, 42),
+    ], result.console
+
+
+def test_receive_passes_over_a_stopped_caller_to_the_others():
+    # A (slot 1) is stopped with its call queued; B and C call too. init
+    # takes B's, then C's, then nothing (its alarm), and A's after SIGCONT.
+    init = report(
+        spawn(1, "s1"),
+        spawn(1, "s2"),
+        spawn(1, "s3"),
+        *queued_and_stopped("s1"),
+        tell("s2", 0),
+        until_state("s2", "ST_CALL"),
+        tell("s3", 0),
+        until_state("s3", "ST_CALL"),
+        TAKE_CALL,
+        REPLY_42,
+        TAKE_CALL,
+        REPLY_42,
+        ALARMED_RECEIVE,
+        signal("SIGCONT", "s1"),
+        TAKE_CALL,
+        REPLY_42,
+        f"{wait_for('s1')}\n        mv a0, a1",
+    )
+    result = run(init, QUEUED_CALLER)
+    out = said(result)
+    assert out[:9] == [1, 2, 3, 0, L["ST_CALL"], L["KILL_STOPPED"], 0, L["ST_CALL"], 0]
+    assert out[9:] == [
+        *(L["ST_CALL"], taken(2), 0, taken(3), 0, ALARM, L["KILL_CAUGHT"]),
+        *(taken(1), 0, 42),
+    ], result.console
+
+
+# A server, program 2: it waits for init's word, takes one call, answers
+# it 42 and exits with what receive gave, as TAKE_CALL's a0.
+ONE_CALL_SERVER = f"""
+        .gp   USER_GP
+        li    a0, SYS_RECV
+        sys
+{TAKE_CALL}
+        mv    s5, a0
+{REPLY_42}
+        mv    a1, s5
+        {EXIT}
+"""
+
+
+def test_sigcont_wakes_a_server_asleep_with_only_a_stopped_caller():
+    # The server receives while its one caller is stopped: it sleeps in
+    # receive (not ending, which would mean it took the call). SIGCONT
+    # wakes it, and it takes the call.
+    init = report(
+        spawn(2, "s1"),
+        spawn(1, "s2"),
+        *queued_and_stopped("s2", "s1"),
+        tell("s1", 1),
+        until_state("s1", "ST_RECEIVE", "ST_ZOMBIE"),
+        signal("SIGCONT", "s2"),
+        f"{wait_for('s2')}\n        mv a0, a1",
+        f"{wait_for('s1')}\n        mv a0, a1",
+    )
+    result = run(init, QUEUED_CALLER, ONE_CALL_SERVER)
+    assert said(result) == [
+        *(1, 2, 0, L["ST_CALL"], L["KILL_STOPPED"], 0, L["ST_RECEIVE"]),
+        *(L["KILL_CAUGHT"], 42, taken(2)),
+    ], result.console
+
+
+def test_a_stopped_callers_server_ending_fails_the_call_once():
+    # The server ends while the caller is stopped with its call queued:
+    # the call fails, E_NOPROC, which the caller sees once it goes on.
+    server = f"""
+        .gp   USER_GP
+        li    a0, SYS_RECV
+        sys
+        li    a1, 0
+        {EXIT}
+"""
+    init = report(
+        spawn(2, "s1"),
+        spawn(1, "s2"),
+        *queued_and_stopped("s2", "s1"),
+        tell("s1", 1),
+        f"{wait_for('s1')}\n        mv a0, a1",
+        signal("SIGCONT", "s2"),
+        f"{wait_for('s2')}\n        mv a0, a1",
+    )
+    result = run(init, QUEUED_CALLER, server)
+    assert said(result) == [
+        *(1, 2, 0, L["ST_CALL"], L["KILL_STOPPED"], 0, 0),
+        *(L["KILL_CAUGHT"], E_NOPROC),
+    ], result.console
+
+
+def test_a_stopped_caller_killed_leaves_no_call_behind():
+    # SIGKILL ends the stopped caller: init's receive then gives its
+    # alarm, no call from the dead slot, and the machine powers off.
+    init = report(
+        spawn(1, "s1"),
+        *queued_and_stopped("s1"),
+        signal("SIGKILL", "s1"),
+        f"{wait_for('s1')}\n        mv a0, a1",
+        ALARMED_RECEIVE,
+    )
+    result = run(init, QUEUED_CALLER)
+    assert said(result) == [
+        *(1, 0, L["ST_CALL"], L["KILL_STOPPED"], 0, L["SIGKILL"], ALARM),
+    ], result.console
+    assert "all processes exited" in result.console
+
+
+def test_a_caught_signal_to_a_stopped_queued_caller_cuts_the_call_short():
+    # The caller catches SIGUSR1, stopped with its call queued: the call
+    # never reached init, so it ends E_INTR at once, and the caller parks.
+    # After SIGCONT its handler runs and it calls again; init takes that
+    # call once. The caller exits with the result * 1000 + c_hits * 100 +
+    # the calls it made.
+    caller = f"""
+        .gp   USER_GP
+        li    a0, SYS_SIGACTION
+        li    a1, SIGUSR1
+        li    a2, SIG_CATCH
+        la    a3, c_h
+        sys
+        li    a0, SYS_RECV
+        sys
+        mv    s1, a0
+        li    s2, 0                    # s2: calls made
+1:      addi  s2, s2, 1
+        li    a0, SYS_CALL
+        mv    a1, s1
+        li    a2, 7
+        li    a3, 8
+        li    a4, 9
+        li    a5, 10
+        sys
+        li    t0, E_INTR
+        beq   a0, t0, 1b
+        li    t0, 1000
+        mul   a1, a0, t0
+        lw    t0, c_hits
+        li    t1, 100
+        mul   t0, t0, t1
+        add   a1, a1, t0
+        add   a1, a1, s2
+        {EXIT}
+c_h:    lw    t0, c_hits
+        addi  t0, t0, 1
+        sw    t0, c_hits
+        li    a0, SYS_SIGRETURN
+        sys
+        .align 1
+c_hits: .word 0
+"""
+    init = report(
+        spawn(1, "s1"),
+        *queued_and_stopped("s1"),
+        signal("SIGUSR1", "s1"),
+        ALARMED_RECEIVE,
+        signal("SIGCONT", "s1"),
+        TAKE_CALL,
+        REPLY_42,
+        ALARMED_RECEIVE,
+        f"{wait_for('s1')}\n        mv a0, a1",
+    )
+    result = run(init, caller)
+    assert said(result) == [
+        *(1, 0, L["ST_CALL"], L["KILL_STOPPED"], L["KILL_CAUGHT"], ALARM),
+        *(L["KILL_CAUGHT"], taken(1), 0, ALARM, 42 * 1000 + 100 + 2),
+    ], result.console

@@ -20,10 +20,12 @@
 //! it would go back to user mode, which rk_signal sees to, as the note
 //! is set for each. A thread blocked in a call stays blocked, and parks
 //! when the call ends; for a call a server holds, the server is told
-//! (`mark_held`), as for a caught signal, and ends it as it stands, so a
-//! stopped process keeps no call that takes what comes for whoever runs
-//! next. SIGCONT, whatever its action, sets the process going again: its
-//! parked threads are ready once more.
+//! (`mark_held`), as for a caught signal, and ends it as it stands, and a
+//! call still queued is not taken while the process is stopped or held
+//! (`halted`, ipc.rs first_caller), so a stopped process keeps no call
+//! that takes what comes for whoever runs next. SIGCONT, whatever its
+//! action, sets the process going again: its parked threads are ready
+//! once more, and the server of a call it queued is woken (`unpark`).
 //!
 //! A thread blocked in a system call when a caught signal comes is woken
 //! with E_INTR, so its handler runs now rather than whenever the call
@@ -243,10 +245,21 @@ fn stop(sp: Proc, sig: Word) {
     jobs::stopped(sp, sig);
 }
 
+/// Whether process `sp` may not run now: stopped (PCB_STOP) or held
+/// (PCB_HELD, started stopped). Its threads park on their way to user
+/// mode (rk_signal), and receive takes no call they have queued
+/// (ipc.rs, first_caller) until it goes on (unpark).
+#[inline(always)]
+pub fn halted(sp: Proc) -> bool {
+    // Small words both (a signal, or 0 or 1), read as such: receive asks
+    // this of each caller it finds.
+    load_small_at(sp.0, PCB_STOP) != 0 || load_small_at(sp.0, PCB_HELD) != 0
+}
+
 /// Set stopped process `sp` going again: each thread parked is ready,
 /// and each takes the signals waiting for it as it goes.
 fn cont(sp: Proc) {
-    if sp.get(PCB_STOP) == 0 && sp.get(PCB_HELD) == 0 {
+    if !halted(sp) {
         return;
     }
     sp.set(PCB_STOP, 0);
@@ -257,14 +270,18 @@ fn cont(sp: Proc) {
 
 /// Process `sp` may go on (no longer stopped or held): each thread
 /// parked is ready, and each takes the signals waiting for it as it
-/// goes. One still stopped stays parked.
+/// goes. One still stopped stays parked. A thread with a call queued
+/// wakes its server, which receive passed over while the process was
+/// halted and may be asleep with nothing else to take.
 pub fn unpark(sp: Proc) {
-    if sp.get(PCB_STOP) != 0 || sp.get(PCB_HELD) != 0 {
+    if halted(sp) {
         return;
     }
     each_thread(sp, |t| {
         if t.is(ST_STOPPED) {
             t.ready();
+        } else if t.is(ST_CALL) {
+            Proc::of(t.get(PCB_PEER)).retry_if(ST_RECEIVE);
         }
         renote(t);
     });
@@ -308,7 +325,7 @@ pub extern "C" fn rk_signal(p: *mut u8) -> i32 {
         t.set(PCB_SIGNOTE, 0);
         return 0;
     }
-    if sp.get(PCB_STOP) != 0 || sp.get(PCB_HELD) != 0 {
+    if halted(sp) {
         t.set(PCB_STATE, ST_STOPPED);
         return 1;
     }

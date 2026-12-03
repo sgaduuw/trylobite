@@ -25,7 +25,9 @@ domain term or changes what one means updates this list.
   slots that hold every process waiting in a call to it while
   `PCB_CALLERS` counts any; `call` keeps them and `receive` walks only
   them, the whole table if it finds nobody there
-  (`kernel/rust/trykern/src/ipc.rs`).
+  (`kernel/rust/trykern/src/ipc.rs`). A caller whose process is stopped
+  or held is in them and counted, but `receive` does not take its call
+  until it goes on (`signal::halted`).
 - **Child sum**: the sum (`N_SUM`) of an inner node's child, kept in
   the parent's item value beside the child's block (`CH_SUM`,
   `CH_BLOCK`); a read compares the child with it (docs/filesystem.md,

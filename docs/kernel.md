@@ -456,6 +456,14 @@ written for, and taking one for another (an ending, say) loses a
 caller's call. A server need not answer `NOTE_INTR`; one that ignores
 it holds the call until it would have answered anyway.
 
+`receive` never gives a server a call that is still waiting to be taken
+from a process that is stopped or held (Job control): taken, the call
+could be handed what comes for whoever runs next, such as console input
+typed after Ctrl-Z. The call waits, whole, and when the process goes on
+the kernel wakes the server to take it. Until then the caller is counted
+among the server's callers, so a `receive` with nothing else to take
+looks at the whole table before it sleeps.
+
 ## Names
 
 A server makes itself known with `register(name, version)`
@@ -691,9 +699,10 @@ marks each of its held threads, and the notice names one while the
 server still holds its call and the process is still stopped, so a
 `SIGCONT` before the server looks gives none. A stopped process must
 not keep a call that takes what comes for whoever runs next, such as
-console input typed after Ctrl-Z. An ignored or blocked signal tells no
-server. The
-pipe and console servers answer `NOTE_INTR` (Pipes, The console).
+console input typed after Ctrl-Z. A call the process has made and no
+server has taken yet is not taken while it is stopped (Messages for
+servers). An ignored or blocked signal tells no server. The pipe and
+console servers answer `NOTE_INTR` (Pipes, The console).
 
 Where the signals come from: Ctrl-C is `SIGINT` and Ctrl-Z `SIGTSTP`
 to the console's foreground, and a background read of the console
@@ -735,6 +744,9 @@ it stands, `E_INTR` or what it has done, so a thread waiting on a
 server parks then rather than whenever input or a reply would have
 come, and after `SIGCONT` trystd makes the call again. A server that
 ignores the notice holds the call until it answers anyway, as before.
+A call the process made that no server has taken yet stays untaken
+while the process is stopped, and is taken after `SIGCONT`, with no
+`E_INTR` (Messages for servers).
 Signals sent meanwhile wait: a stopped thread is not cut short with
 `E_INTR`, and takes them after `SIGCONT`, `SIGKILL` excepted, which
 ends it at once. `proc` reports a stopped process as `ST_STOPPED`

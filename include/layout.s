@@ -1304,12 +1304,15 @@
                                           # when there was none, else widens them
                                           # to take it in, and receive walks only
                                           # those slots (ipc.rs), all of them if
-                                          # it finds nobody there
+                                          # it finds nobody there; a caller whose
+                                          # process is stopped or held is in them
+                                          # and counted, but not taken
         .equ  PCB_INTR,   168             # a thread's own: 1 once a caught
-                                          # signal found it in a held call
-                                          # (ST_REPLY) and its PCB_PEER was told
-                                          # (signal.rs, tell_server), until that
-                                          # server's receive looks (NOTE_INTR)
+                                          # signal or a stop found it in a held
+                                          # call (ST_REPLY) and its PCB_PEER was
+                                          # told (signal.rs, mark_held), until
+                                          # that server's receive looks
+                                          # (NOTE_INTR)
         .equ  PCB_INTRS,  171             # 1 when a NOTE_INTR may wait: some
                                           # caller of its has PCB_INTR set
         # 174 to 188 are still free
