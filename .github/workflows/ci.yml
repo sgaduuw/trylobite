@@ -105,10 +105,12 @@ jobs:
         run: |
           # The sleep lets svcd start dhcp and sshd first: on one hart their
           # start fell in the ping's window and both pings went unanswered.
-          # The first is lost whenever dhcp and sshd run (whoever starts
-          # them), so seq 2 is the one checked.
+          # The first, which waits for ARP too, was lost whenever dhcp and
+          # sshd ran while ping waited 0.1 s; it waits a second now (bin/ping.rs),
+          # so both are checked.
           printf 'ifconfig\nsleep 6000000\nping 10.0.0.2 2\necho over udp | nc -u 10.0.0.2 7\necho over tcp | nc 10.0.0.2 7\nexit\n' | detrytus run shell.s --max-steps 100000000 --input - --disk disk.img --net loop | tee ping.txt
           grep -qx 'inet 10.0.0.2/24 gateway 10.0.0.1 nameserver 10.0.0.3' ping.txt
+          grep -qE '^reply from 10\.0\.0\.2: seq 1, [0-9]+\.[0-9]{3} ms$' ping.txt
           grep -qE '^reply from 10\.0\.0\.2: seq 2, [0-9]+\.[0-9]{3} ms$' ping.txt
           grep -qx 'over udp' ping.txt
           grep -qx 'over tcp' ping.txt
