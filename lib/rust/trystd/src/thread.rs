@@ -107,7 +107,11 @@ impl Builder {
         }
     }
 
-    /// Its stack, in trytes.
+    /// Its stack, in trytes, at least 729. There is no guard page below
+    /// it, so a thread that runs past it writes over the heap: one that
+    /// prints with `eprint!`, `eprintln!` or `io::Line` needs some 520
+    /// trytes for the line's buffer, plus core::fmt's frames for the
+    /// macros (not measured against 729).
     pub fn stack_size(mut self, trytes: usize) -> Builder {
         self.stack = trytes.max(MIN_STACK);
         self

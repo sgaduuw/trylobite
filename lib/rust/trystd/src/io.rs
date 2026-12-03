@@ -803,8 +803,50 @@ pub fn _print(args: fmt::Arguments<'_>) {
 pub fn _eprint(args: fmt::Arguments<'_>) {
     OUT.lock(); // standard output first, and no print! between
     let _ = Held.flush();
-    let _ = stderr().write_fmt(args);
+    write_whole(&mut stderr(), args);
     OUT.unlock();
+}
+
+/// Write `args` to `out` in one call, or in pieces of `LINE_MAX` bytes
+/// when it is longer: put together on the stack first, so that no other
+/// process's output lands inside an `eprintln!` line (standard error is
+/// not buffered, and each piece of a format would be a write of its
+/// own), and no heap is needed: it works when the heap has run out. The
+/// buffer is some 520 trytes of the caller's stack, as `Line`'s is
+/// (`thread::Builder::stack_size`). Errors are dropped, as eprint! drops
+/// them.
+fn write_whole<W: Write>(out: &mut W, args: fmt::Arguments<'_>) {
+    struct Pieces<'a, W> {
+        out: &'a mut W,
+        buf: [u8; LINE_MAX],
+        len: usize,
+    }
+    impl<W: Write> Pieces<'_, W> {
+        fn send(&mut self) {
+            if self.len > 0 {
+                let _ = self.out.write_all(&self.buf[..self.len]);
+                self.len = 0;
+            }
+        }
+    }
+    impl<W: Write> fmt::Write for Pieces<'_, W> {
+        fn write_str(&mut self, s: &str) -> fmt::Result {
+            let mut b = s.as_bytes();
+            while !b.is_empty() {
+                if self.len == LINE_MAX {
+                    self.send();
+                }
+                let n = b.len().min(LINE_MAX - self.len);
+                self.buf[self.len..self.len + n].copy_from_slice(&b[..n]);
+                self.len += n;
+                b = &b[n..];
+            }
+            Ok(())
+        }
+    }
+    let mut p = Pieces { out, buf: [0; LINE_MAX], len: 0 };
+    let _ = fmt::write(&mut p, args);
+    p.send();
 }
 
 // --- lines without core::fmt -----------------------------------------------------
@@ -974,6 +1016,27 @@ mod tests {
         let mut out = Counted(Vec::new(), 0);
         assert_eq!(copy(&mut &data[..], &mut out).unwrap(), 19_683);
         assert_eq!((out.0 == data, out.1), (true, 3));
+    }
+
+    #[test]
+    fn eprint_writes_a_line_in_one_call() {
+        // Variables, not literals: rustc folds literal arguments into
+        // the format string, which would leave one piece to write.
+        let (name, why, n) = ("httpd", "vhost a:", 7);
+        let mut out = Counted(Vec::new(), 0);
+        write_whole(&mut out, format_args!("{}: {} {}\n", name, why, n));
+        assert_eq!((&out.0[..], out.1), (&b"httpd: vhost a: 7\n"[..], 1));
+    }
+
+    #[test]
+    fn eprint_writes_what_outgrows_a_line_in_pieces() {
+        let long: Vec<u8> = (0..1200u32).map(|i| b'a' + (i % 26) as u8).collect();
+        let long = core::str::from_utf8(&long).unwrap();
+        let mut out = Counted(Vec::new(), 0);
+        write_whole(&mut out, format_args!("{}{}\n", long, 9));
+        let mut want = long.as_bytes().to_vec();
+        want.extend_from_slice(b"9\n");
+        assert_eq!((out.0 == want, out.1), (true, 3)); // 1,202 bytes: 512, 512, 178
     }
 
     #[test]
