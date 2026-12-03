@@ -420,3 +420,17 @@ def test_a_write_that_cannot_copy_in_adds_nothing():
         io("SYS_READ", 0, "buf", 9),  # nothing went in: the end
     )
     assert said(run(program)) == [0, L["E_FAULT"], L["E_FAULT"], 0, 0]
+
+
+def test_a_write_whose_buffer_fails_part_way_says_how_much_went_in():
+    # 300 trytes ending 49 past the page: the first copy in, 243, is the
+    # caller's, the second is not. The write says it put 243, and those
+    # are what come out.
+    program = report(
+        PIPE,
+        at("SYS_WRITE", 1, "V_USER + 9842 - 251", 300),
+        sys("SYS_CLOSE", 1),
+        io("SYS_READ", 0, "buf", 300),
+        io("SYS_READ", 0, "buf", 300),
+    )
+    assert said(run(program)) == [0, 243, 0, 243, 0]

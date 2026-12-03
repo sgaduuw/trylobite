@@ -15,8 +15,10 @@
 # gives 0, the end. A read whose copy to the caller fails is E_FAULT and
 # takes nothing: what it would have had stays for the next read. A write
 # waits until all n trytes have gone into the buffer, so a writer never
-# sees a partial count, and fails with E_PIPE once every read end has
-# closed: nobody would read it. The writer is sent
+# sees a partial count unless a copy from its buffer fails: then it is
+# E_FAULT if none of it went in, or how much did, a chunk at a time (a
+# reader may have it already). It fails with E_PIPE once every read end
+# has closed: nobody would read it. The writer is sent
 # SIGPIPE then too, as Unix sends it, which ends it unless it ignores or
 # catches the signal. The kernel says
 # when the last descriptor for an end goes (NOTE_CLOSED); a pipe whose
@@ -354,9 +356,15 @@ pp_serve:
         mv    a4, s8
         sys
         li    s5, 1
+        beqz  a0, 9f
+# A copy in that fails changes nothing in the pipe, since it goes to
+# pp_tmp first. If nothing of this write has gone in it failed, E_FAULT;
+# if earlier chunks have, they may be read already, so it says how many.
         li    a2, E_FAULT
-        bnez  a0, 7f
-        call  pp_put                   # from pp_tmp
+        beqz  t2, 7f
+        mv    a2, t2
+        j     7f
+9:      call  pp_put                   # from pp_tmp
         la    t0, pp_dones
         add   t0, t0, s7
         lw    t1, 0(t0)
