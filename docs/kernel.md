@@ -1560,7 +1560,7 @@ error on the console, as init's programs' are. svcd says each start
 that faults or is killed starts again, at most 3 times
 (`svcd: dhcp ended, starting it again`), then svcd gives up on it
 (`svcd: dhcp ended too often, giving up on it`). It keeps each service's
-process, state, starts and last exit, for `svctl`.
+process, state, starts again done and last exit, for `svctl`.
 
 Once the first services are started, svcd registers the name `svc`
 (`SVC_PROTOCOL`, 1), which `sbin/svctl` asks. `SVC_STATUS(buffer, size)`,
@@ -1570,19 +1570,47 @@ the copy was cut and the caller asks again with a bigger buffer:
 
 ```text
 dhcp running 10 0 -
-sshd failed - 4 signal=9
+sshd failed - 3 signal=9
 ```
 
 `NAME STATE PID RESTARTS LAST`: the state is `disabled`, `waiting`,
-`running`, `done` or `failed`, PID is `-` when there is no process, and
-LAST is `-` or how the process last ended, `exit=N`, `signal=N` or
-`fault=N`. Every other operation (`SVC_START` to `SVC_REREAD`) is for a
-caller whose effective user is root, asked of the kernel at each call, and
-is `E_PERM` for the rest. `svctl ls all|on|off|started|stopped|failed|rogue`
+`running`, `stopping`, `stopped`, `done` or `failed`, PID is `-` when
+there is no process, RESTARTS the starts again done (3 at most, the
+last of them the one before svcd gave up), and LAST is `-` or how the
+process last ended, `exit=N`, `signal=N` or `fault=N`. Every other
+operation (`SVC_START` to `SVC_REREAD`) is for a caller whose effective
+user is root, asked of the kernel at each call, and is `E_PERM` for the
+rest.
+
+`SVC_START`, `SVC_STOP`, `SVC_RESTART` and `SVC_RELOAD` take `(name,
+length)`, the name in the caller's memory, which svcd reads with
+`copyin` (at most 240 trytes, 60 code points of 4) and checks as it
+checks a file's name (`E_INVAL` if it is none, `E_FAULT` if it is not
+in the caller's memory), then looks up among its services (`E_NOENT`).
+svcd answers at once, 0, once the signal is sent or the start done: it
+holds no call open. `SVC_STOP` sends SIGTERM and the state is
+`stopping`; svcd sends SIGKILL if the process is still there `GRACE`
+ticks later (3,000,000, about 3 seconds), from its one alarm, which is
+always at the earliest such deadline (`NOTE_ALARM`), and when it ends,
+however it did, the state is `stopped` and it is not started again,
+until the next boot or `SVC_START`. A stop of one already stopping
+changes nothing about that stop, and a stop of one that is not running
+nothing. `SVC_RESTART` is a stop that starts it again once it has ended
+(a start, if it is not running). `SVC_START` starts a service that is
+not running, `disabled` or `failed` ones too, with its starts again at
+none; a running or stopping one is left alone. `SVC_RELOAD` sends
+SIGHUP to a running service and is `E_INVAL` for any other. `svctl ls all|on|off|started|stopped|failed|rogue`
 lists the services one to a line, from the files and svcd's status
 (`all`, `on` and `off` need no svcd; `all` also lists the programs of
 `/etc/init`, marked `(init)`), and `svctl check NAME` exits 0 for a
 running service, else 1, saying `NAME(ok)` or `NAME(failed)`.
+`svctl start|stop|restart|reload NAME` make those calls (root only,
+`svctl: not allowed` for anyone else), and `stop` and `restart` ask the
+status every 500,000 ticks until the service is no longer `stopping`,
+`svctl: NAME did not stop` and exit 1 if it still is after `GRACE` and
+2,000,000 ticks more. A name that cannot be a service's
+(`svctl: bad service name`) or is a program of `/etc/init`
+(`svctl: NAME is init's`) is refused before svcd is asked.
 
 The repository's `usr/share/svc` holds the services that ship: `dhcp`
 (`dhcp -d` as `_dhcp`), `sshd` (the secure shell, as root), `telnetd`

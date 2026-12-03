@@ -64,3 +64,9 @@ pub fn valid_name(name: &[u8]) -> bool {
         && !name.starts_with('.')
         && !name.contains(['/', '\0', '\n', ' '])
 }
+
+/// Ticks svcd gives a service to end after SIGTERM before it sends
+/// SIGKILL: about 3 seconds, the time a daemon needs to close what it
+/// has open. Here, not in svcd, because svctl waits GRACE and a little
+/// more for a stop to show before it says it did not.
+pub const GRACE: i64 = 3_000_000;

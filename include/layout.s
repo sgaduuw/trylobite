@@ -1421,7 +1421,8 @@
                                           # a reply above size is a cut one; E_FAULT
         .equ  SVC_START, 1                # start(name, length): the service
                                           # NAME, name's trytes copied in: 0;
-                                          # E_INVAL (not a name), E_NOENT, E_PERM
+                                          # E_INVAL (not a name), E_FAULT (not in
+                                          # your memory), E_NOENT, E_PERM
         .equ  SVC_STOP, 2                 # stop(name, length): as start
         .equ  SVC_RESTART, 3              # restart(name, length): as start
         .equ  SVC_RELOAD, 4               # reload(name, length): as start; E_INVAL

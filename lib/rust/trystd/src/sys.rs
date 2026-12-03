@@ -134,6 +134,13 @@ pub fn copy_out(to: i32, data: &[u8], at: i32) -> crate::io::Result<()> {
     check(call(SYS_COPYOUT, &[to, data.as_ptr() as i32, at, data.len() as i32])).map(|_| ())
 }
 
+/// Fill `buf` from `at` in the memory of process `from`, whose call this
+/// process holds (SYS_COPYIN): a name or a request's words, as the file
+/// server reads a path.
+pub fn copy_in(from: i32, at: i32, buf: &mut [u8]) -> crate::io::Result<()> {
+    check(call(SYS_COPYIN, &[from, at, buf.as_mut_ptr() as i32, buf.len() as i32])).map(|_| ())
+}
+
 /// main's arguments as the start code laid them out.
 pub(crate) fn argc() -> i32 {
     unsafe { raw_argc() }

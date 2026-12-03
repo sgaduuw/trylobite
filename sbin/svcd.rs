@@ -24,7 +24,10 @@
 //! most. What svcd knows of each service is kept for svctl, which asks
 //! over IPC: svcd registers as `svc` once the first services are
 //! started, answers SVC_STATUS to anyone, and every other call only for
-//! a caller whose effective user is root.
+//! a caller whose effective user is root: to start, stop (SIGTERM, then
+//! SIGKILL after GRACE, from its one alarm), restart and reload a
+//! service by name. It holds no call open: each is answered once the
+//! signal is sent or the start done.
 #![no_std]
 
 use trystd::prelude::*;
@@ -51,6 +54,10 @@ enum State {
     Disabled,
     Waiting,
     Running,
+    /// Told to end by SIGTERM, not yet ended: not started again by `ended`.
+    Stopping,
+    /// Ended because it was told to: svcd does not start it again.
+    Stopped,
     Done,
     Failed,
 }
@@ -62,6 +69,8 @@ impl State {
             State::Disabled => "disabled",
             State::Waiting => "waiting",
             State::Running => "running",
+            State::Stopping => "stopping",
+            State::Stopped => "stopped",
             State::Done => "done",
             State::Failed => "failed",
         }
@@ -80,8 +89,14 @@ struct Service {
     after: Vec<String>,
     state: State,
     child: Option<Child>,
+    /// Starts again done since the first, or since `start` by hand.
     restarts: u32,
     last: Option<ExitStatus>,
+    /// While Stopping, when to send SIGKILL (in `sys::ticks`); None once
+    /// it has been sent, so that one alarm is never set for it twice.
+    deadline: Option<i64>,
+    /// While Stopping, that it is a restart: start it when it has ended.
+    again: bool,
 }
 
 fn run() -> i32 {
@@ -112,17 +127,37 @@ fn run() -> i32 {
                     ended(s, &me);
                 }
             }
+            Received::Notice { note, .. } if note == sys::NOTE_ALARM => kill_overdue(&mut all),
             Received::Call { from, words } => {
-                let r = call(&all, from, words);
+                let r = call(&mut all, &me, from, words);
                 let _ = sys::reply(from, r);
             }
             _ => {}
+        }
+        // Whatever happened may have set or cleared a deadline.
+        rearm(&all);
+    }
+}
+
+/// The one alarm, at the earliest deadline of a service being stopped,
+/// or none: a process with an alarm set keeps the machine on.
+fn rearm(all: &[Service]) {
+    sys::alarm_until(all.iter().filter_map(|s| s.deadline).min().unwrap_or(sys::NO_ALARM as i64));
+}
+
+/// SIGKILL each service that was told to end and has not by its deadline.
+fn kill_overdue(all: &mut [Service]) {
+    let now = sys::ticks();
+    for s in all.iter_mut().filter(|s| s.deadline.is_some_and(|d| d <= now)) {
+        s.deadline = None;
+        if let Some(c) = s.child.as_mut() {
+            let _ = c.kill();
         }
     }
 }
 
 /// Answer one call of svctl's: `words` are its operation and arguments.
-fn call(all: &[Service], from: i32, words: [i32; 3]) -> i32 {
+fn call(all: &mut [Service], me: &users::Cred, from: i32, words: [i32; 3]) -> i32 {
     let [op, at, size] = words;
     if op == sys::SVC_STATUS {
         let text = status(all);
@@ -135,10 +170,67 @@ fn call(all: &[Service], from: i32, words: [i32; 3]) -> i32 {
     // Whoever changes what runs must be root: asked of the kernel at each
     // call, for the caller's process may have changed user since the last.
     // A caller it cannot name is refused too.
-    match users::cred(Some(from as u32)) {
-        Ok(c) if c.euid == users::ROOT => sys::E_INVAL, // the operations come later
-        _ => sys::E_PERM,
+    if !matches!(users::cred(Some(from as u32)), Ok(c) if c.euid == users::ROOT) {
+        return sys::E_PERM;
     }
+    if !(sys::SVC_START..=sys::SVC_RELOAD).contains(&op) {
+        return sys::E_INVAL; // SVC_REREAD comes later
+    }
+    // A name is read and checked here whatever the caller did, since it
+    // becomes nothing but a match against the services svcd knows, and
+    // a caller other than svctl may send anything. A name is at most
+    // NAME_MAX code points, 4 trytes each at the most.
+    let mut name = [0u8; sys::NAME_MAX as usize * 4];
+    let Some(name) = name.get_mut(..size.max(0) as usize) else {
+        return sys::E_INVAL;
+    };
+    if let Err(e) = sys::copy_in(from, at, name) {
+        return e.raw_os_error().unwrap_or(sys::E_FAULT);
+    }
+    if !trysvc::valid_name(name) {
+        return sys::E_INVAL;
+    }
+    let Some(s) = all.iter_mut().find(|s| s.name.as_bytes() == name) else {
+        return sys::E_NOENT;
+    };
+    let running = matches!(s.state, State::Running | State::Stopping);
+    match op {
+        sys::SVC_STOP => stop(s, false),
+        sys::SVC_RESTART if running => stop(s, true),
+        // Not running: a start (one running or stopping is left alone by it).
+        sys::SVC_START | sys::SVC_RESTART if !running => fresh(s, me),
+        sys::SVC_RELOAD if s.state != State::Running => return sys::E_INVAL,
+        sys::SVC_RELOAD => {
+            if let Some(c) = s.child.as_mut() {
+                let _ = c.signal(signal::SIGHUP);
+            }
+        }
+        _ => {}
+    }
+    0
+}
+
+/// Tell a running service to end, and kill it if it has not by GRACE.
+/// One already stopping keeps its deadline: there is one alarm, and a
+/// second call changes nothing about this stop but whether a restart is
+/// to follow it (the last call's). Any other state has nothing to stop.
+fn stop(s: &mut Service, again: bool) {
+    if s.state == State::Running {
+        if let Some(c) = s.child.as_mut() {
+            let _ = c.signal(signal::SIGTERM);
+        }
+        s.state = State::Stopping;
+        s.deadline = Some(sys::ticks() + trysvc::GRACE);
+    }
+    if matches!(s.state, State::Running | State::Stopping) {
+        s.again = again;
+    }
+}
+
+/// Start `s` as a new service: its starts again begin at none.
+fn fresh(s: &mut Service, me: &users::Cred) {
+    s.restarts = 0;
+    start(s, me);
 }
 
 /// SVC_STATUS's text: a line per service, `NAME STATE PID RESTARTS LAST`,
@@ -280,6 +372,8 @@ fn service(name: &str, known: &[users::User], listed: &[users::Group]) -> Option
         child: None,
         restarts: 0,
         last: None,
+        deadline: None,
+        again: false,
     })
 }
 
@@ -382,16 +476,28 @@ fn spawn(args: &[u8], ids: RunAs) -> io::Result<Child> {
 fn ended(s: &mut Service, me: &users::Cred) {
     let status = s.child.take().and_then(|mut c| c.wait().ok());
     s.last = status;
+    if s.state == State::Stopping {
+        // However it ended, it was told to.
+        s.deadline = None;
+        if core::mem::take(&mut s.again) {
+            fresh(s, me);
+        } else {
+            s.state = State::Stopped;
+        }
+        return;
+    }
     if s.last.is_some_and(|st| st.code().is_some()) {
         s.state = State::Done;
         return;
     }
-    s.restarts += 1;
-    if s.restarts > RETRIES {
+    // Counted as the starts are done, so that a service given up on says
+    // RETRIES, not one more.
+    if s.restarts >= RETRIES {
         say(&[&s.name, " ended too often, giving up on it"]);
         s.state = State::Failed;
         return;
     }
+    s.restarts += 1;
     say(&[&s.name, " ended, starting it again"]);
     start(s, me);
 }
