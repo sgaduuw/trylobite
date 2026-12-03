@@ -11,7 +11,8 @@
 //! is on the disk, and one that fails leaves the disk as it was.
 //!
 //! An open file is a record here whose index is a handle: open gives the
-//! caller a kernel descriptor for it (SYS_GIVE), and reading, writing,
+//! caller a kernel descriptor for it (SYS_RESERVE before it changes
+//! anything, SYS_FILL once the change is on the disk), and reading, writing,
 //! seeking and listing come as descriptor calls (IO_ operations) from
 //! whoever holds a copy. The record goes when the kernel says no
 //! descriptor names it any more (NOTE_CLOSED). Each process's current
@@ -572,7 +573,9 @@ impl Server {
     /// empties a file opened for writing, and O_APPEND writes at the end
     /// each time. A file O_CREAT makes has the mode in a5 less the umask
     /// (E_INVAL outside 0..=MODE_MAX, only when it is made). A directory
-    /// opens for reading only.
+    /// opens for reading only. An open that fails has made and emptied
+    /// nothing: the descriptor is reserved before the work and filled
+    /// after its commit, last.
     #[inline(never)]
     fn open(&mut self) -> Result<i64> {
         let h = self.files.iter().position(|f| f.ino == NO_INO).ok_or(E_MFILE)?;
@@ -582,6 +585,13 @@ impl Server {
         let flags = self.a[1] as i32; // i32, whose division is the machine's
         if (flags / 3) % 3 > 1 || (flags / 9) % 3 > 1 {
             return Err(E_INVAL);
+        }
+        // The caller's descriptor, kept for it before anything changes, so
+        // that no free one is E_MFILE with nothing done. Any error from here
+        // on is answered, and the answer frees it.
+        let fd = sys::call(SYS_RESERVE, self.caller, 0, 0, 0, 0);
+        if fd < 0 {
+            return Err(fd);
         }
         let access = flags % 3;
         let creat = (flags / O_CREAT as i32) % 3 == 1;
@@ -634,11 +644,15 @@ impl Server {
         }
         // On the disk before the caller has a descriptor for it.
         self.fs.commit()?;
-        self.files[h] = File { ino, pos: 0, flags, cursor: Cursor::Dot, after: Key::empty() };
-        let fd = sys::call(SYS_GIVE, self.caller, h as i64, 0, 0, 0);
-        if fd < 0 {
-            self.files[h].ino = NO_INO; // E_MFILE: the caller has none free
+        // Last: nothing after the fill can fail before the reply (serve's
+        // commit finds nothing to write), so a caller holding the
+        // descriptor has the whole open. E_NOPROC if the caller's process
+        // ended meanwhile: the open is on the disk, and nobody holds it.
+        let filled = sys::call(SYS_FILL, self.caller, fd, h as i64, 0, 0);
+        if filled < 0 {
+            return Err(filled);
         }
+        self.files[h] = File { ino, pos: 0, flags, cursor: Cursor::Dot, after: Key::empty() };
         Ok(fd)
     }
 
