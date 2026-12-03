@@ -211,14 +211,18 @@ fn lookup(path: &str) -> Result<Metadata, u16> {
     fs::metadata(path).map_err(|e| status_of(&e, path))
 }
 
-/// The status for an error looking up or opening `path`: not there,
-/// not `_httpd`'s to read, or anything else, which is logged, the path
-/// escaped, as its names are the client's.
+/// The status for an error looking up or opening `path`: not there (a
+/// name or path too long for any file to have names nothing either),
+/// not `_httpd`'s to read, or anything else, which is logged.
 fn status_of(e: &io::Error, path: &str) -> u16 {
     match e.kind() {
-        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => 404,
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory | io::ErrorKind::InvalidFilename => {
+            404
+        }
         io::ErrorKind::PermissionDenied => 403,
         _ => {
+            // The path's names are the client's: escaped, so that none
+            // can end the line or start one of its own.
             let mut log = String::from("httpd: ");
             escape(&mut log, path.as_bytes());
             let _ = writeln!(log, ": {e}");

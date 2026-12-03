@@ -358,13 +358,25 @@ def test_httpd_logs_control_characters_escaped(shell):
 
 
 def test_httpd_logs_a_long_decoded_name_escaped(shell):
-    # A name past PATH_MAX is an error httpd logs with its path (a 500);
-    # decoded from %0a, that path must not start a log line of its own.
+    # A path past PATH_MAX, decoded from %0a, is a 404 (it names nothing)
+    # whose log line shows the request as sent, %0A and all: no LF of
+    # the client's starts a line of its own.
     forged = 'httpd: 10.0.0.9:1 - "GET /admin HTTP/1.0" 200 1'
     name = "a%0A" + forged.replace(" ", "%20").replace('"', "%22") + "%0A" + "b" * 250
     disk = www_disk(FILES, requests=[get(f"/{name}")])
     _, log, _ = serve(shell, disk, 1)
     assert not any(line.startswith("httpd: 10.0.0.9") for line in log.splitlines()), log
+    assert log == f'httpd: 10.0.0.2:49152 - "GET /{name} HTTP/1.0" 404 10\n', log
+
+
+def test_httpd_long_names_are_not_found(shell):
+    # No file can have a name past NAME_MAX (60) or a path past PATH_MAX,
+    # so such a request names nothing there: 404, as any missing file,
+    # not a 500 any client can cause at will.
+    requests = [get("/" + "a" * 61), get("/" + "b" * 250), get("/x/" + "c" * 61)]
+    disk = www_disk(FILES, requests=requests)
+    replies, _, _ = serve(shell, disk, len(requests))
+    assert [parse(r)[0] for r in replies] == ["HTTP/1.0 404 Not Found"] * 3, replies
 
 
 # httpd as svcd runs it: the servers its sockets need, then svcd, which

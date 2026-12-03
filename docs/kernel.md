@@ -1804,9 +1804,10 @@ What it serves: GET and HEAD (others `405` with `Allow`); a file with a
 (and `Date` once the clock is set), and `304` for a current
 `If-Modified-Since`; a directory without a trailing `/` is a `301`, with
 one it is `index.html`, and a directory without that is `403`, never a
-listing. A path that goes through a file (`NotADirectory`) is `404`, an
-unreadable file `403`, a path that climbs out of its root (`..`, `%2e%2e`,
-`%2f`) `400`. A file streams in a 2,187-byte buffer, so its size is not
+listing. A path that goes through a file (`NotADirectory`) is `404`, as
+is one with a name past `NAME_MAX` or longer than `PATH_MAX`, which no
+file can have; an unreadable file `403`, a path that climbs out of its
+root (`..`, `%2e%2e`, `%2f`) `400`. A file streams in a 2,187-byte buffer, so its size is not
 bounded by the heap: a 408,000-byte file was served byte-identical on a
 machine of 149 RAM pages, where the earlier httpd, which read it whole,
 exited 101 (tests/test_httpd.py, measured 2026-12-03 at d2acd8f). Every
