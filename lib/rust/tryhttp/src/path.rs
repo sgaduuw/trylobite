@@ -130,7 +130,14 @@ mod tests {
     }
     #[test]
     fn escape_refused() {
-        for p in ["/..", "/a/../..", "/a/../../b", "/%2e%2e", "/%2E%2e/x", "/a/%2e%2e/%2e%2e"] {
+        for p in [
+            "/..",
+            "/a/../..",
+            "/a/../../b",
+            "/%2e%2e",
+            "/%2E%2e/x",
+            "/a/%2e%2e/%2e%2e",
+        ] {
             assert_eq!(clean_path(p), Err(PathError::Escape), "{p}");
         }
     }
@@ -164,7 +171,9 @@ mod tests {
     fn never_escapes() {
         // Every 1- to 3-segment path over these pieces cleans to names with
         // no "", ".", "..", "/", "\\" or NUL in them, or is refused.
-        let pieces = ["", ".", "..", "%2e", "%2e%2e", "%2f", "a", "%00", "%5c", "%2E."];
+        let pieces = [
+            "", ".", "..", "%2e", "%2e%2e", "%2f", "a", "%00", "%5c", "%2E.",
+        ];
         let mut paths: Vec<String> = Vec::new();
         for a in pieces {
             paths.push(alloc::format!("/{a}"));
