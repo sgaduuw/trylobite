@@ -22,6 +22,7 @@ broken copy."""
 import os
 import random
 import re
+import warnings
 import zlib
 from dataclasses import dataclass
 
@@ -31,6 +32,13 @@ from tests.kernel import detrytus
 from tools.fs import PAGE
 
 ROUTINES = os.environ.get("FS_COPY", "user/fs_copy.s")
+if "FS_COPY" in os.environ:
+    # A stray FS_COPY in the environment would make the file that ships go
+    # untested with every test green: say so where a run's warnings show.
+    warnings.warn(
+        f"FS_COPY is set: the tests run {ROUTINES}, not the shipped user/fs_copy.s",
+        stacklevel=1,
+    )
 HALF = PAGE // 2  # a page covers its centre and HALF trytes each side
 TRYTE_MAX = 9841
 G = 9  # guard trytes each side of every span: more than a read may pass
@@ -330,12 +338,13 @@ def check(cases, negative: bool) -> Outcome:
     return run_program(source, ram_pages)
 
 
-@pytest.fixture(autouse=True)
-def one_hart(harts: int) -> None:
-    """Every test runs once a hart count (tests/conftest.py); here the
-    other harts would start stopped and the run be the same."""
-    if harts != 1:
-        pytest.skip("the bare machine runs these on one hart whatever the count")
+@pytest.fixture
+def harts() -> int:
+    """Overrides tests/conftest.py's, which would run every test at 1 and
+    3 harts: the bare machine has one whatever the count (the other harts
+    would start stopped), so a second run would repeat the first, and as a
+    skip it would show in every count of the suite's skips."""
+    return 1
 
 
 BASES = pytest.mark.parametrize("negative", [False, True], ids=["positive", "negative"])
@@ -448,5 +457,7 @@ def test_misaligned_and_backward_copies_cost_about_what_aligned_ones_do() -> Non
         misaligned = steps(memcpy_case(0, s, 128))
         assert misaligned <= 1.5 * aligned, (s, misaligned, aligned)
     forward = steps(memcpy_case(0, 0, 1500))
-    backward = steps(memmove_case(6, 3, 1500))  # dst 3 above: from the end
-    assert backward <= 1.5 * forward, (backward, forward)
+    # dst 3 above (alike), then 4 above (not alike), src at 6: from the end.
+    for case in (memmove_case(6, 3, 1500), memmove_case(6, 4, 1500)):
+        backward = steps(case)
+        assert backward <= 1.5 * forward, (backward, forward)
