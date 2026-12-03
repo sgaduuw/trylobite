@@ -80,6 +80,27 @@ def test_an_image_that_says_it_takes_too_many_pages_is_said_and_powers_off():
     )
 
 
+def _bad_size(word: int):
+    """A run whose program 1 has `word` as its image's size word."""
+    image = f"""
+        .org  V_USER + IMAGE_PAGES
+        .word {word}
+        .org  V_USER
+        li    a1, 0
+        {EXIT}
+"""
+    return run(DONE, image)
+
+
+def test_a_bad_size_word_is_said_whole_even_past_32_bits():
+    pages = 3**20  # 3,486,784,401: past i32::MAX (2,147,483,647)
+    result = _bad_size(pages)
+    assert result.exit_code == run(DONE).image.symbols["HALT_NOINIT"], result.console
+    assert result.console == (
+        f"trylobite: program image 1 has a bad size word: {pages}\n"
+    )
+
+
 def test_no_disk_is_said():
     lines = report(run(DONE).console)
     assert "trylobite: disk0: block device, no disk, at page -14" in lines

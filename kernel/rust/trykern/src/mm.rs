@@ -108,7 +108,7 @@ fn bad_image(n: i32, says: Word) -> ! {
     crate::console::puts(unsafe { &raw const msg_badimage });
     crate::console::putn(n);
     crate::console::puts(unsafe { &raw const msg_badpages });
-    crate::console::putn(says as i32);
+    crate::console::putw(says);
     crate::console::putc(b'\n' as i32);
     unsafe { halt(HALT_NOINIT as i32) }
 }
