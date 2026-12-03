@@ -979,7 +979,10 @@ handshake does not wait for accept: up to eight connections at once,
 in use or waiting to be accepted. `read` on a connection waits for
 data and gives 0 once the other end has closed; `write` waits until all
 of it is queued; either fails with `E_RESET` once the other end reset
-the connection, or `E_TIMEDOUT` once it stopped answering. A read or
+the connection, or `E_TIMEDOUT` once it stopped answering, except that
+a write with some of it queued when that happens answers how much went
+in, since the other end may have had some of it; the next call is the
+error. A read or
 write whose copy fails takes or adds nothing, as with pipes. A read
 whose copy into the caller's buffer fails is `E_FAULT` and leaves the
 octets for the next read, and so does a read whose caller is killed

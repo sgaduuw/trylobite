@@ -7,10 +7,10 @@ import re
 
 import pytest
 
-from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+from tests.kernel import EXIT, ROOT, assemble_file, bin_disk, run_image, wait_for
 from tests.kernel import run as run_kernel
 from tests.test_files import L, report, said
-from tests.test_pipes import NOWHERE, PAGE_END
+from tests.test_pipes import GO, NOWHERE, PAGE_END, PINFO, go, spawn
 
 OURS = (10 << 24) + 2  # 10.0.0.2, the server's address until told otherwise
 WAIT = 100_000  # rounds a ping may take: each frame waits up to 1,000 for the link
@@ -455,6 +455,22 @@ def close(fd: str) -> str:
         sys"""
 
 
+def until(pid: str, state: str) -> str:
+    """Wait until process pid's PI_STATE is state (data=PINFO): ST_RECV
+    for one waiting for init's go, ST_REPLY for one whose call the IP
+    server holds."""
+    return f"""
+7:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, {pid}
+        la    a2, pinfo
+        sys
+        lw    t0, pinfo + PI_STATE
+        li    t1, {state}
+        bne   t0, t1, 7b"""
+
+
 def test_a_connection_to_its_own_port_carries_data_both_ways():
     # One process listens, connects to itself and accepts: s1 is the
     # connecting end, s2 the accepted one.
@@ -715,6 +731,52 @@ def test_a_tcp_write_whose_copy_in_fails_part_way_says_how_much_went_in():
         )
     )
     assert said(result) == [0, 0, 1, L["E_FAULT"], TBUF, TBUF, 0, 0, 0], result.console
+
+
+HELD = 2 * TBUF + 1000  # more than our buffer and the other end's window
+
+
+def test_a_tcp_write_held_when_the_connection_resets_says_how_much_went_in():
+    # Program 1 listens and, at init's go, ends without accepting, which
+    # resets the connection program 2 made to it. Program 2 connects,
+    # then at init's go writes more than its buffer and the other end's
+    # window take, so the write is held with some of it in: one buffer's
+    # worth, or two once the first is acknowledged. Init has program 1
+    # end once the write is held. The write answers how much went in;
+    # the next write, with none in, and the next read are E_RESET. The
+    # write is from the end of the program's one page: a buffer of its
+    # own would make its image two pages.
+    listener = f"""
+        .gp   USER_GP
+        {ip_call("IP_LISTEN", 9000)}
+        {GO}
+        li    a1, 0
+        {EXIT}
+"""
+    writer = report(
+        connect_retrying(9000),
+        GO,
+        io("SYS_WRITE", "s1", f"{PAGE_END} + 1 - {HELD}", HELD),
+        io("SYS_WRITE", "s1", "buf", 5),
+        io("SYS_READ", "s1", "buf", 5),
+    )
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {spawn(2, "s2")}
+        {until("s2", "ST_RECV")}
+        {go("s2")}
+        {until("s2", "ST_REPLY")}
+        {go("s1")}
+        {wait_for("s2")}
+        {wait_for("s1")}
+        li    a1, 0
+        {EXIT}
+{PINFO}
+"""
+    said_ = said(run(init, listener, writer))
+    assert said_[:2] == [0, 1] and said_[3:] == [L["E_RESET"]] * 2, said_
+    assert said_[2] in (TBUF, 2 * TBUF), said_
 
 
 # A file of 3,000 octets: more than a segment, and more than a

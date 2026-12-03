@@ -1873,6 +1873,10 @@ ip_tsvwrite:                           # a write: room for some of the rest
         lw    t0, IT_STATE(s3)
         li    t1, IPD_TDEAD
         bne   t0, t1, 1f
+        lw    t0, ip_hdone             # reset or timed out: say how much
+        add   t0, t0, s7               # went in, as the other end may have
+        lw    a2, 0(t0)                # had some; the next call finds the
+        bnez  a2, ip_tsvreply          # connection dead, with none in
         lw    a2, IT_ERR(s3)
         j     ip_tsvreply
 1:      lw    s5, IT_LEN(s3)           # s5: what the buffer holds

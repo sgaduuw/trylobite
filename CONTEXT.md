@@ -5256,7 +5256,12 @@ did not happen.
   ends, which closes the connection, as a listener that ends resets
   what it had not accepted. A ping, `IP_ADDRESS` and `IP_NAMESERVER`
   answer words only.
-- **Left for the owner**: a write with some of it queued when the
-  connection is reset or times out answers `E_RESET` or `E_TIMEDOUT`,
-  not the count. Its pipe counterpart, a write part in when the last
-  reader goes, was the owner's decision (it answers the count).
+- **A write with some of it in when the connection is reset or times
+  out answers the count** (the owner decided, 2026-12-03, as for a pipe
+  write part in when its last reader goes). It answered `E_RESET` or
+  `E_TIMEDOUT`, though the other end may have had part of it. The
+  connection stays dead while its descriptor is held, so the next read
+  or write is the error at once; a write with none in is the error, as
+  before. The test resets the connection by ending the listener that
+  had not accepted it, with the write held: init waits for the writer's
+  call to be held (`ST_REPLY`) before it tells the listener to end.
