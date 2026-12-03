@@ -1793,9 +1793,11 @@ svc.disabled=1
 A request's `Host` (case folded, a trailing dot and a port dropped, or
 the host of an absolute-form target, which wins) picks the vhost with
 that name, else the default root; with no `Host`, the default. `make`
-puts `var/www` on the disk with `tools/fs.py www IMAGE DIR`: `/var/www`
-root's, mode 755, and its files root's, mode 644 (a placeholder
-`index.html` ships). Changing the keys takes `svctl restart httpd`.
+puts `var/www` on the disk with `tools/fs.py www IMAGE DIR`, the whole
+tree: `/var/www` and its directories root's, mode 755, its files root's,
+mode 644, each file as its bytes (a tryte a byte, as httpd sends them)
+and each name as its UTF-8 (a placeholder `index.html` ships).
+Changing the keys takes `svctl restart httpd`.
 
 What it serves: GET and HEAD (others `405` with `Allow`); a file with a
 `Content-Type` by its extension, `Content-Length` and `Last-Modified`

@@ -88,7 +88,7 @@ SERVICES := $(sort $(wildcard usr/share/svc/*))
 ENABLED := dhcp sshd
 
 # /var/www, which httpd serves when no wwwroot says otherwise.
-WWW := $(wildcard var/www/*)
+WWW := $(shell find var/www -type f)
 
 $(DISK): Makefile $(PROGRAMS) $(SYSTEM) $(MODULES) $(SOURCES) $(BOOT_SOURCES) etc/init etc/passwd etc/group etc/shadow $(SERVICES) $(WWW) tools/fs.py $(shell find tools/rust -type f -not -path '*/target/*')
 	tools/fs.py new $@.tmp $(BLOCKS) $(PROGRAMS) $(SYSTEM) --boot shell.s

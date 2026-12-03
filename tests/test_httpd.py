@@ -13,7 +13,7 @@ import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 from tests.test_svctl import output_of
-from tools.fs import Filesystem, put_shipped
+from tools.fs import Filesystem, main, put_shipped
 
 PORT = 8080
 NO_CLOCK = 1_700_000_000  # 2023: before tryhttp's CLOCK_SET, so no Date
@@ -470,7 +470,7 @@ def test_httpd_refuses_a_bad_config(shell, config, why):
 
 
 def test_httpd_shipped_disk(shell):
-    from tools.fs import L, main
+    from tools.fs import L
 
     # What make does for /var/www (its disk rule runs this command), on
     # a disk with the shipped httpd enabled as it ships: port 80, the
@@ -494,3 +494,65 @@ def test_httpd_shipped_disk(shell):
     assert status == "HTTP/1.0 200 OK", console
     assert dict(headers)["Content-Type"] == "text/html; charset=utf-8"
     assert body == page
+
+
+def test_www_text_reaches_the_client_as_utf8(shell, tmp_path):
+    # A page put the shipped way (tools/fs.py www, as make does) is
+    # served as text/html; charset=utf-8, so its bytes on the wire must
+    # be UTF-8 and Content-Length must count them.
+    site = tmp_path / "www"
+    site.mkdir()
+    page = "café\n"
+    (site / "index.html").write_text(page, encoding="utf-8")
+    disk = bin_disk()
+    assert main(["www", str(disk[0]), str(site)]) == 0
+    made = Filesystem.load(disk[0])
+    made.write("req1", get("/"))
+    made.save(disk[0])
+    _, _, made = serve(shell, disk, 1)
+    trytes = made.read_trytes("rep1")
+    reply = bytes(t for t in trytes if 0 <= t <= 255)
+    assert len(reply) == len(trytes), trytes  # every tryte a byte
+    head, _, body = reply.partition(b"\r\n\r\n")
+    assert b"Content-Type: text/html; charset=utf-8" in head
+    assert body == page.encode("utf-8"), body
+    _, headers, _ = parse(made.read("rep1"))
+    assert dict(headers)["Content-Length"] == str(len(page.encode("utf-8")))
+
+
+def test_www_puts_a_binary_file(tmp_path):
+    # A site has images; www must put one as its bytes.
+    site = tmp_path / "www"
+    site.mkdir()
+    png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+    (site / "logo.png").write_bytes(png)
+    disk = bin_disk()
+    assert main(["www", str(disk[0]), str(site)]) == 0
+    assert Filesystem.load(disk[0]).read_trytes("var/www/logo.png") == list(png)
+
+
+def test_www_puts_a_subdirectory(tmp_path):
+    # A site has directories (the 301 and index.html exist for them).
+    site = tmp_path / "www"
+    (site / "docs").mkdir(parents=True)
+    (site / "index.html").write_text("top\n")
+    (site / "docs" / "index.html").write_text("docs\n")
+    disk = bin_disk()
+    assert main(["www", str(disk[0]), str(site)]) == 0
+    assert Filesystem.load(disk[0]).read("var/www/docs/index.html") == "docs\n"
+
+
+def test_www_puts_a_name_as_its_utf8(shell, tmp_path):
+    # httpd looks a decoded path up as its UTF-8 bytes, a tryte each, so
+    # www must name a file the same way for a client to reach it.
+    site = tmp_path / "www"
+    site.mkdir()
+    (site / "café.txt").write_text("koffie\n")
+    disk = bin_disk()
+    assert main(["www", str(disk[0]), str(site)]) == 0
+    made = Filesystem.load(disk[0])
+    made.write("req1", get("/caf%C3%A9.txt"))
+    made.save(disk[0])
+    replies, _, _ = serve(shell, disk, 1)
+    status, _, body = parse(replies[0])
+    assert (status, body) == ("HTTP/1.0 200 OK", "koffie\n"), replies

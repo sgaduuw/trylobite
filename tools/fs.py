@@ -1013,20 +1013,30 @@ def put_shipped(fs: Filesystem, share: dict[str, str], enabled: list[str]) -> No
     put_services(fs, {n: enable_text(share[n]) for n in enabled})
 
 
-def put_www(fs: Filesystem, files: dict[str, str]) -> None:
-    """Put each file in /var/www, which sbin/httpd serves when no wwwroot
-    says otherwise: the directories root's, mode 755, the files root's,
-    mode 644, so that httpd's user reads them and cannot change them."""
+def put_www(fs: Filesystem, site: Path) -> None:
+    """Put the tree at `site` in /var/www, which sbin/httpd serves when no
+    wwwroot says otherwise: the directories root's, mode 755, the files
+    root's, mode 644, so that httpd's user reads them and cannot change
+    them. httpd sends a file's trytes as bytes and looks a path up as its
+    UTF-8 bytes, so each file is put as its bytes, a tryte each, and each
+    name as its UTF-8, a byte to a tryte."""
     for path in ("var", "var/www"):
         if fs.lookup(path) is None:
             fs.mkdir(path)
         fs.chown(path, L["ROOT_UID"], 0)
         fs.chmod(path, 0o755)
-    for name, text in files.items():
+    # Sorted, a directory comes before what it holds.
+    for file in sorted(site.rglob("*")):
+        name = file.relative_to(site).as_posix().encode().decode("latin-1")
         path = f"var/www/{name}"
-        fs.write(path, text)
+        if file.is_dir():
+            fs.mkdir(path)
+            mode = 0o755
+        else:
+            fs.write_trytes(path, list(file.read_bytes()))
+            mode = 0o644
         fs.chown(path, L["ROOT_UID"], 0)
-        fs.chmod(path, 0o644)
+        fs.chmod(path, mode)
 
 
 def change(args: argparse.Namespace) -> None:
@@ -1045,7 +1055,7 @@ def change(args: argparse.Namespace) -> None:
         share = {f.name: f.read_text() for f in sorted(args.dir.iterdir())}
         put_shipped(fs, share, args.enabled)
     elif args.command == "www":
-        put_www(fs, {f.name: f.read_text() for f in sorted(args.dir.iterdir())})
+        put_www(fs, args.dir)
     else:
         fs.remove(args.path)
     fs.save(args.image)
@@ -1094,7 +1104,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("image", type=Path)
     p.add_argument("dir", type=Path)
     p.add_argument("enabled", nargs="*", help="the services to enable in /etc/svc.d")
-    p = sub.add_parser("www", help="put a directory's files in /var/www")
+    p = sub.add_parser("www", help="put a directory's tree in /var/www")
     p.add_argument("image", type=Path)
     p.add_argument("dir", type=Path)
     p = sub.add_parser("hash", help="a password's hash, for /etc/shadow")
