@@ -982,8 +982,8 @@ data and gives 0 once the other end has closed; `write` waits until all
 of it is queued; either fails with `E_RESET` once the other end reset
 the connection, or `E_TIMEDOUT` once it stopped answering, except that
 a write with some of it queued when that happens answers how much went
-in, since the other end may have had some of it; the next call is the
-error. A read whose copy fails takes nothing, and a write adds only
+in, since the other end may have had some of it; the next write is the
+error (a read gets anything still unread first). A read whose copy fails takes nothing, and a write adds only
 what was copied before the failure. A read whose copy into the
 caller's buffer fails is `E_FAULT` and leaves the
 octets for the next read, and so does a read whose caller is killed

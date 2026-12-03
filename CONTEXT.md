@@ -5261,8 +5261,8 @@ did not happen.
   out answers the count** (the owner decided, 2026-12-03, as for a pipe
   write part in when its last reader goes). It answered `E_RESET` or
   `E_TIMEDOUT`, though the other end may have had part of it. The
-  connection stays dead while its descriptor is held, so the next read
-  or write is the error at once; a write with none in is the error, as
+  connection stays dead while its descriptor is held, so the next write
+  is the error at once (a read gets anything still unread first); a write with none in is the error, as
   before. The test resets the connection by ending the listener that
   had not accepted it, with the write held: init waits for the writer's
   call to be held (`ST_REPLY`) before it tells the listener to end.
