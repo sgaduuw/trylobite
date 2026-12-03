@@ -1409,6 +1409,26 @@
                                           # at most size trytes of it copied to
                                           # buffer: how many; E_FAULT
 
+# Services (docs/kernel.md, Services): sbin/svcd registers as "svc" with
+# protocol SVC_PROTOCOL once its first services are started, and
+# sbin/svctl asks it. Any call but SVC_STATUS is for a caller whose
+# effective user is root: E_PERM for the rest.
+        .equ  SVC_PROTOCOL, 1
+        .equ  SVC_STATUS, 0               # status(buffer, size): a line per
+                                          # service, NAME STATE PID RESTARTS LAST,
+                                          # at most size trytes of the text copied
+                                          # to buffer: the whole text's length, so
+                                          # a reply above size is a cut one; E_FAULT
+        .equ  SVC_START, 1                # start(name, length): the service
+                                          # NAME, name's trytes copied in: 0;
+                                          # E_INVAL (not a name), E_NOENT, E_PERM
+        .equ  SVC_STOP, 2                 # stop(name, length): as start
+        .equ  SVC_RESTART, 3              # restart(name, length): as start
+        .equ  SVC_RELOAD, 4               # reload(name, length): as start; E_INVAL
+                                          # too if it is not running
+        .equ  SVC_REREAD, 5               # reread(): svcd reads /etc/svc.d again: 0;
+                                          # E_PERM
+
 # --- the filesystem (docs/filesystem.md) ----------------------------------------
 # Blocks 0 and 1 are the two superblocks; every other block is free, a
 # node of the B-tree that holds every inode, directory entry and extent,

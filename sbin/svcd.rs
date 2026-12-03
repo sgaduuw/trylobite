@@ -21,8 +21,10 @@
 //! (FS_SPAWNAS), and puts its own back. Its own user and group ids never
 //! change, so no service may signal it at any moment. One that exits is
 //! done; one that faults or is killed starts again, RETRIES times at
-//! most. What svcd knows of each service is kept for svctl, whose
-//! control channel comes later.
+//! most. What svcd knows of each service is kept for svctl, which asks
+//! over IPC: svcd registers as `svc` once the first services are
+//! started, answers SVC_STATUS to anyone, and every other call only for
+//! a caller whose effective user is root.
 #![no_std]
 
 use trystd::prelude::*;
@@ -51,6 +53,19 @@ enum State {
     Running,
     Done,
     Failed,
+}
+
+impl State {
+    /// The word SVC_STATUS says, which svctl reads back.
+    fn word(self) -> &'static str {
+        match self {
+            State::Disabled => "disabled",
+            State::Waiting => "waiting",
+            State::Running => "running",
+            State::Done => "done",
+            State::Failed => "failed",
+        }
+    }
 }
 
 struct Service {
@@ -85,6 +100,11 @@ fn run() -> i32 {
     for i in first {
         start(&mut all[i], &me);
     }
+    // Only now: a caller that finds `svc` finds a svcd that has started
+    // what it was going to, so its first status is not a half-booted one.
+    if let Err(e) = sys::register(b"svc\0", sys::SVC_PROTOCOL) {
+        say(&["cannot register svc: ", e.description()]);
+    }
     loop {
         match sys::receive() {
             Received::Notice { note, about } if note == sys::NOTE_ENDED => {
@@ -92,12 +112,61 @@ fn run() -> i32 {
                     ended(s, &me);
                 }
             }
-            Received::Call { from, .. } => {
-                let _ = sys::reply(from, sys::E_INVAL); // svctl's, later
+            Received::Call { from, words } => {
+                let r = call(&all, from, words);
+                let _ = sys::reply(from, r);
             }
             _ => {}
         }
     }
+}
+
+/// Answer one call of svctl's: `words` are its operation and arguments.
+fn call(all: &[Service], from: i32, words: [i32; 3]) -> i32 {
+    let [op, at, size] = words;
+    if op == sys::SVC_STATUS {
+        let text = status(all);
+        let n = text.len().min(size.max(0) as usize);
+        return match sys::copy_out(from, &text[..n], at) {
+            Ok(()) => text.len() as i32,
+            Err(e) => e.raw_os_error().unwrap_or(sys::E_FAULT),
+        };
+    }
+    // Whoever changes what runs must be root: asked of the kernel at each
+    // call, for the caller's process may have changed user since the last.
+    // A caller it cannot name is refused too.
+    match users::cred(Some(from as u32)) {
+        Ok(c) if c.euid == users::ROOT => sys::E_INVAL, // the operations come later
+        _ => sys::E_PERM,
+    }
+}
+
+/// SVC_STATUS's text: a line per service, `NAME STATE PID RESTARTS LAST`,
+/// where PID is `-` with no process and LAST is `-` or how it last ended
+/// (`exit=N`, `signal=N` or `fault=N`). Words, as NTP_STATUS, so that
+/// svctl splits them, and no name has a space (trysvc::valid_name).
+fn status(all: &[Service]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for s in all {
+        // A name may be longer than a Line holds.
+        out.extend_from_slice(s.name.as_bytes());
+        let mut line = Line::new();
+        line.byte(b' ').str(s.state.word()).byte(b' ');
+        match &s.child {
+            Some(c) => line.num(c.id() as i64),
+            None => line.byte(b'-'),
+        };
+        line.byte(b' ').num(s.restarts as i64).byte(b' ');
+        match s.last.map(|st| (st.code(), st.signal(), st.fault())) {
+            Some((Some(n), ..)) => line.str("exit=").num(n as i64),
+            Some((_, Some(n), _)) => line.str("signal=").num(n as i64),
+            Some((.., Some(n))) => line.str("fault=").num(n as i64),
+            _ => line.byte(b'-'),
+        };
+        line.byte(b'\n');
+        out.extend_from_slice(line.as_bytes());
+    }
+    out
 }
 
 /// `svcd: ` and the rest, on standard error (the console).

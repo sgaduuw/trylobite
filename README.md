@@ -333,7 +333,7 @@ Every program here is written in Rust.
 | Kind | Programs |
 |------|----------|
 | Files | `ls`, `cp`, `mv`, `touch`, `chmod`, `chown`, `stat`, `head`, `grep`, `sort`, `diff`, `find`, `tar`, `less`, `tee`, `xargs`, `wc`, `vi` |
-| System | `ps`, `top`, `kill`, `free`, `uptime`, `uname`, `dmesg`, `sleep`, `df`, `date`, `stty`, `printenv`, `fsck`, `ntpctl` |
+| System | `ps`, `top`, `kill`, `free`, `uptime`, `uname`, `dmesg`, `sleep`, `df`, `date`, `stty`, `printenv`, `fsck`, `ntpctl`, `svctl` |
 | Network | `ping`, `ifconfig`, `host`, `nc`, `fetch` (an HTTP client), `telnet`, `ssh`, `ssh-keygen` |
 | Users | `id`, `whoami`, `login`, `passwd`, `su` |
 | Daemons, in `/sbin` | `dhcp`, `ntpd`, `sshd`, `telnetd`, `httpd` (a web server), and `svcd`, which starts all but `ntpd` |

@@ -1,0 +1,198 @@
+//! svctl: look at the services of /etc/svc.d, as OpenBSD's rcctl does.
+//!
+//!   svctl ls all|on|off|started|stopped|failed|rogue
+//!   svctl check NAME
+//!
+//! `ls` names the services one to a line, in name order: `all` those of
+//! /etc/svc.d and /usr/share/svc, those svcd knows, and the programs of
+//! /etc/init (marked `(init)`, since svcd does not run them); `on` those
+//! enabled, `off` the rest of the services. `started` is running, `stopped`
+//! done, `failed` and `rogue` as svcd says (docs/kernel.md, Services).
+//! `check` exits 0 for a service that is running, else 1, and says which.
+//!
+//! What runs is svcd's to say, asked over IPC (SVC_STATUS, which anyone
+//! may ask), so those lists need svcd: exit 1 without it. What exists is
+//! in the files, so `all`, `on` and `off` work without it. In Rust, over
+//! trystd's sys.
+#![no_std]
+
+use trystd::prelude::*;
+use trystd::sys::{self, Server};
+
+trystd::main!(run);
+
+const USAGE: &str = "usage: svctl ls all|on|off|started|stopped|failed|rogue\n       svctl check NAME";
+const ENABLED: &str = "/etc/svc.d";
+const SHIPPED: &str = "/usr/share/svc";
+const INIT: &str = "/etc/init";
+static SVC: Server = Server::new(b"svc\0", sys::SVC_PROTOCOL);
+
+/// One line of SVC_STATUS.
+struct Row {
+    name: String,
+    state: String,
+}
+
+fn run() -> i32 {
+    let args: Vec<&str> = env::args().skip(1).collect();
+    match args.as_slice() {
+        ["ls", which @ ("all" | "on" | "off" | "started" | "stopped" | "failed" | "rogue")] => ls(which),
+        ["check", name] => check(name),
+        _ => {
+            Line::new().str(USAGE).eprint();
+            2
+        }
+    }
+}
+
+/// `svctl: ` and the rest, on standard error.
+fn complain(what: &str) {
+    Line::new().str("svctl: ").str(what).eprint();
+}
+
+/// What svcd says each service is doing, in its order. The buffer starts
+/// at 1,024 trytes and doubles until the reply, the whole text's length,
+/// fits: a cut list must not pass for a whole one.
+fn status() -> io::Result<Vec<Row>> {
+    let mut buf = vec![0u8; 1024];
+    let n = loop {
+        let n = SVC.call(sys::SVC_STATUS, &[buf.as_mut_ptr() as i32, buf.len() as i32])? as usize;
+        if n <= buf.len() {
+            break n;
+        }
+        buf = vec![0u8; buf.len() * 2];
+    };
+    let text = core::str::from_utf8(&buf[..n]).unwrap_or("");
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        let mut words = line.split(' ');
+        if let (Some(name), Some(state)) = (words.next(), words.next()) {
+            rows.push(Row { name: String::from(name), state: String::from(state) });
+        }
+    }
+    Ok(rows)
+}
+
+/// The status, or None, with a word said, when svcd is not there to ask.
+fn ask() -> Option<Vec<Row>> {
+    match status() {
+        Ok(rows) => Some(rows),
+        Err(e) if e.raw_os_error() == Some(sys::E_NOPROC) => {
+            complain("svcd is not running");
+            None
+        }
+        Err(e) => {
+            complain(e.description());
+            None
+        }
+    }
+}
+
+fn check(name: &str) -> i32 {
+    let Some(rows) = ask() else { return 1 };
+    let up = rows.iter().any(|r| r.name == name && matches!(r.state.as_str(), "running" | "rogue"));
+    let said = Line::new().str(name).str(if up { "(ok)" } else { "(failed)" }).print();
+    (!up || said.is_err()) as i32
+}
+
+fn ls(which: &str) -> i32 {
+    // The files alone say what exists, so these go on without svcd.
+    if matches!(which, "all" | "on" | "off") {
+        let rows = status().ok();
+        let mut names: Vec<(String, bool)> = Vec::new();
+        for dir in [ENABLED, SHIPPED] {
+            for n in file_names(dir) {
+                add(&mut names, n, false);
+            }
+        }
+        for r in rows.iter().flatten() {
+            add(&mut names, r.name.clone(), false);
+        }
+        if which == "all" {
+            for n in init_programs() {
+                add(&mut names, n, true);
+            }
+        }
+        let mut failed = false;
+        for (name, init) in &names {
+            let want = match which {
+                "all" => true,
+                "on" => !init && enabled(name, rows.as_deref()),
+                _ => !init && !enabled(name, rows.as_deref()),
+            };
+            if want {
+                let mut line = Line::new();
+                line.str(name);
+                if *init {
+                    line.str(" (init)");
+                }
+                failed |= line.print().is_err();
+            }
+        }
+        return failed as i32;
+    }
+    let Some(rows) = ask() else { return 1 };
+    let mut names: Vec<(String, bool)> = Vec::new();
+    for r in &rows {
+        let is = match which {
+            "started" => matches!(r.state.as_str(), "running" | "rogue"),
+            "stopped" => matches!(r.state.as_str(), "stopped" | "done"),
+            _ => r.state == which,
+        };
+        if is {
+            add(&mut names, r.name.clone(), false);
+        }
+    }
+    let mut failed = false;
+    for (name, _) in &names {
+        failed |= Line::new().str(name).print().is_err();
+    }
+    failed as i32
+}
+
+/// Put `name` into `names` in order, once: a file in /etc/svc.d and its
+/// shipped copy are one service, but a program of init's is another
+/// entry. Insertion rather than a sort, which would cost the program
+/// some 6,000 trytes of the library's, as it does svcd (CONTEXT.md).
+fn add(names: &mut Vec<(String, bool)>, name: String, init: bool) {
+    let at = names.iter().position(|(n, i)| (n, i) >= (&name, &init)).unwrap_or(names.len());
+    if names.get(at).is_none_or(|(n, i)| (n, i) != (&name, &init)) {
+        names.insert(at, (name, init));
+    }
+}
+
+/// The names of the files of `dir` that can name a service.
+fn file_names(dir: &str) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
+    entries
+        .flatten()
+        .filter(|e| trysvc::valid_name(e.file_name().as_bytes()))
+        .map(|e| String::from(e.file_name()))
+        .collect()
+}
+
+/// Whether service `name` is enabled: as svcd says if it knows it (its
+/// files are for root's eyes alone, and a service it holds back as rogue
+/// is not enabled whatever the file says); else its file in /etc/svc.d
+/// reads and does not say `svc.disabled=1`.
+fn enabled(name: &str, rows: Option<&[Row]>) -> bool {
+    if let Some(r) = rows.into_iter().flatten().find(|r| r.name == name) {
+        return !matches!(r.state.as_str(), "disabled" | "rogue");
+    }
+    let mut path = String::from(ENABLED);
+    path.push('/');
+    path.push_str(name);
+    fs::read_to_string(&path).is_ok_and(|text| trysvc::parse(&text).is_ok_and(|f| !f.disabled))
+}
+
+/// The programs /etc/init starts itself, named by their files: a line
+/// that starts with `/`, its first word, after the last `/`.
+fn init_programs() -> Vec<String> {
+    let Ok(text) = fs::read_to_string(INIT) else { return Vec::new() };
+    text.lines()
+        .filter(|l| l.starts_with('/'))
+        .filter_map(|l| l.split(' ').next())
+        .filter_map(|p| p.rsplit('/').next())
+        .map(String::from)
+        .collect()
+}

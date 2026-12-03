@@ -451,6 +451,11 @@ The kernel keeps the names and drops a server's the moment it ends, so
 a name that is found belongs to a live process; there is no separate
 status.
 
+There are 9 names, and 8 are spent: `console`, `disk`, `fs`, `pipe`,
+`net`, `ip`, `ntp` (`sbin/ntpd`) and `svc` (`sbin/svcd`). One is left,
+so the next server to want one should ask first whether it needs a name
+at all, or can be reached through one of these.
+
 ## Drivers
 
 The kernel keeps no device. A process
@@ -1132,7 +1137,7 @@ mode ask for 0o777 and 0o666, so the default umask makes them 0o755 and 0o644.
 **`/bin` and `/sbin`.** As on Unix, `/bin` holds the tools anyone uses
 and `/sbin` the system's own programs: the daemons (`dhcp`, `ntpd`,
 `sshd`, `telnetd`, `httpd`, and `svcd`, which starts most of them), the
-tools for running the machine (`fsck`, `ifconfig`, `ntpctl`) and
+tools for running the machine (`fsck`, `ifconfig`, `ntpctl`, `svctl`) and
 `nologin`, the shell of an account nobody logs in to. Their sources are in `bin/` and
 `sbin/`, and `make` and the tests put each directory's programs in its
 namesake on the disk. Both are on the default `$PATH`, `/bin:/sbin`:
@@ -1555,8 +1560,29 @@ error on the console, as init's programs' are. svcd says each start
 that faults or is killed starts again, at most 3 times
 (`svcd: dhcp ended, starting it again`), then svcd gives up on it
 (`svcd: dhcp ended too often, giving up on it`). It keeps each service's
-process, state, starts and last exit, for `svctl`, which is to come with
-its control channel; until then a call to svcd is `E_INVAL`.
+process, state, starts and last exit, for `svctl`.
+
+Once the first services are started, svcd registers the name `svc`
+(`SVC_PROTOCOL`, 1), which `sbin/svctl` asks. `SVC_STATUS(buffer, size)`,
+which anyone may call, copies a line per service as text, as `NTP_STATUS`
+does, and replies the whole text's length, so a reply above `size` means
+the copy was cut and the caller asks again with a bigger buffer:
+
+```text
+dhcp running 10 0 -
+sshd failed - 4 signal=9
+```
+
+`NAME STATE PID RESTARTS LAST`: the state is `disabled`, `waiting`,
+`running`, `done` or `failed`, PID is `-` when there is no process, and
+LAST is `-` or how the process last ended, `exit=N`, `signal=N` or
+`fault=N`. Every other operation (`SVC_START` to `SVC_REREAD`) is for a
+caller whose effective user is root, asked of the kernel at each call, and
+is `E_PERM` for the rest. `svctl ls all|on|off|started|stopped|failed|rogue`
+lists the services one to a line, from the files and svcd's status
+(`all`, `on` and `off` need no svcd; `all` also lists the programs of
+`/etc/init`, marked `(init)`), and `svctl check NAME` exits 0 for a
+running service, else 1, saying `NAME(ok)` or `NAME(failed)`.
 
 The repository's `usr/share/svc` holds the services that ship: `dhcp`
 (`dhcp -d` as `_dhcp`), `sshd` (the secure shell, as root), `telnetd`
