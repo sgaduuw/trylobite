@@ -678,3 +678,270 @@ def test_the_disk_server_finishes_a_read_whose_caller_is_signalled(harts):
     assert out[:6] == [2, 3, 4, 1, exited, 20000], (out, result.console)
     assert out[6] == exited and out[8:] == [exited, 20000], out
     assert out[7] // 1000 == 20 and out[7] % 1000 >= 1, out  # handler ran
+
+
+# Every held thread's server is told, not only the first's. Process 3's
+# first thread is held by server A (process 1), which only ever answers
+# when init calls it; its second thread is held by server B (process 2),
+# which answers its held call only on a NOTE_INTR naming it (E_INTR), or
+# 42 once init calls it to clean up. The first thread is the first of the
+# process's held threads, so a kernel that told only the first server
+# would tell A alone, and B's caller, with its handler, would wait.
+
+# One program is both servers, by its process number. A (1): hold the
+# first call, then answer the next call (init's), passing over notices,
+# and the held one 42. B (2): hold the first call; if the next receive is
+# a call (init's), answer it 0 and the held call 42, else the held call
+# E_INTR. Each exits with what its first receive after the hold gave.
+TWO_SERVERS = (
+    TAKE
+    + """
+        li    a0, SYS_GETPID
+        sys
+        mv    s6, a0                   # s6: 1 for A, 2 for B"""
+    + got("s2")
+    + """
+        li    t0, 1
+        bne   s6, t0, 6f"""
+    + SERVE_ONE
+    + reply_and_exit("42")
+    + """
+6:      bltz  a0, 5f
+        mv    a1, a0
+        li    a0, SYS_REPLY
+        li    a2, 0
+        sys"""
+    + reply_and_exit("42")
+    + "\n5:"
+    + reply_and_exit("E_INTR")
+)
+
+# The client: the first thread starts the second, which calls B; tells
+# init the second's number; and calls A. It exits with c_hits *
+# 1,000,000 + its own call's result * 1000 + the second's call's result.
+TWO_SERVER_CLIENT = child(
+    f"""{catch("SIGUSR1")}
+        li    a0, SYS_THREAD
+        la    a1, t_call
+        li    a2, {STACK}
+        li    a3, 0
+        li    a4, 0
+        sys
+        mv    s3, a0                   # s3: the second thread
+        li    a0, SYS_SEND             # init: the thread to watch
+        li    a1, 0
+        mv    a2, s3
+        sys
+        {server_call(0)}
+        mv    s4, a0                   # s4: A's answer
+        li    a0, SYS_JOIN
+        mv    a1, s3
+        li    a2, JOIN_WAIT
+        sys
+        li    t0, 1000
+        mul   t1, s4, t0
+        add   a1, a1, t1
+        lw    t0, c_hits
+        li    t2, 1000000
+        mul   t0, t0, t2
+        add   a1, a1, t0
+        {EXIT_A1}
+t_call: li    a0, SYS_CALL
+        li    a1, 2
+        li    a2, 0
+        li    a3, 0
+        sys
+        mv    a1, a0
+        li    a0, SYS_TEXIT
+        sys"""
+)
+
+
+def left_held(pid: str, tries: int) -> str:
+    """1 once process pid is no longer held, or 0 after tries yields
+    (data=PINFO)."""
+    return f"""
+        li    s5, {tries}
+1:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, {pid}
+        la    a2, pinfo
+        sys
+        lw    t0, pinfo + PI_STATE
+        li    t1, ST_REPLY
+        li    a0, 1
+        bne   t0, t1, 2f
+        addi  s5, s5, -1
+        bnez  s5, 1b
+        li    a0, 0
+2:"""
+
+
+@HARTS
+def test_every_held_threads_server_is_told(harts):
+    # B hears of the signal and answers its caller E_INTR while A, which
+    # never answers on a notice, still holds the first thread: the second
+    # thread leaves its call, and its handler runs, before init lets A
+    # answer. init's clean-up call to B then finds B gone (E_NOPROC).
+    call = """li    a0, SYS_CALL
+        mv    a1, {}
+        li    a2, 88
+        li    a3, 0
+        sys"""
+    init = report(
+        spawn(1, "s1"),
+        spawn(1, "s2"),
+        spawn(2, "s3"),
+        "li a0, SYS_RECV\n        sys\n        mv s4, a0",  # the second thread
+        held("s4") + held("s3"),
+        kill("SIGUSR1", "s3"),
+        left_held("s4", 300),
+        call.format("s2"),
+        call.format("s1"),
+        waited("s3"),
+        waited("s2"),
+        waited("s1"),
+        data=PINFO,
+    )
+    result = run_kernel(init, TWO_SERVERS, TWO_SERVER_CLIENT, harts=harts)
+    out = said(result)
+    tid = out[3]
+    exited = L["WAIT_EXITED"]
+    assert out[:3] == [1, 2, 3] and tid not in (0, 1, 2, 3), out
+    assert out[4:] == [
+        *(0, L["KILL_CAUGHT"], 1),  # the second thread left B's call
+        *(L["E_NOPROC"], 0),  # B was gone; A answered init
+        *(exited, 1_000_000 + 42 * 1000 + L["E_INTR"]),
+        *(exited, notice("NOTE_INTR", tid)),  # B heard of its own caller
+        *(exited, out[-1]),
+    ], out
+    # A was told too, unless the second thread had taken the signal by
+    # the time A looked; either way it went on holding its call.
+    assert out[-1] in (notice("NOTE_INTR", 3), call_from(0, 88)), out
+
+
+# A stop tells the server too: a held call of a stopped process is the
+# server's to end, so that the stopped process does not keep a read that
+# takes what is typed or written for whoever runs next. The server here
+# waits in recv for init's word, then takes one receive: a notice
+# naming its caller (it answers E_INTR) or init's clean-up call (it
+# answers that 0 and its caller 42). It exits with what that receive gave.
+STOP_SERVER = (
+    TAKE
+    + """
+        li    a0, SYS_RECV
+        sys"""
+    + got("s2")
+    + """
+        bltz  a0, 5f
+        mv    a1, a0
+        li    a0, SYS_REPLY
+        li    a2, 0
+        sys"""
+    + reply_and_exit("42")
+    + "\n5:"
+    + reply_and_exit("E_INTR")
+)
+
+# A client that catches nothing: one call, then exit with its result *
+# 100 + c_hits.
+PLAIN_CLIENT = child(
+    f"""{server_call(0)}
+        li    t0, 100
+        mul   a1, a0, t0
+        lw    t0, c_hits
+        add   a1, a1, t0
+        {EXIT_A1}"""
+)
+
+
+def stopped_how(pid: str) -> str:
+    """waitpid(pid, WAIT_UNTRACED); report prints how, then the signal."""
+    return (
+        f"li a0, SYS_WAITPID\n        mv a1, {pid}\n        li a2, WAIT_UNTRACED\n"
+        "        sys\n        mv s7, a1\n        call putn\n        mv a0, s7"
+    )
+
+
+@HARTS
+def test_a_stop_tells_the_server_holding_the_call(harts):
+    # SIGSTOP to the held client: the server's next receive names it, and
+    # it answers E_INTR; init's clean-up call then finds the server gone.
+    # The client parks on its way out of the call, and after SIGCONT the
+    # call returns E_INTR, for trystd to make again.
+    init = report(
+        spawn(1, "s1"),
+        spawn(2, "s2"),
+        held("s2"),
+        kill("SIGSTOP", "s2"),
+        go("s1"),
+        server_call(88),
+        stopped_how("s2"),
+        kill("SIGCONT", "s2"),
+        waited("s2"),
+        waited("s1"),
+        data=PINFO,
+    )
+    result = run_kernel(init, STOP_SERVER, PLAIN_CLIENT, harts=harts)
+    assert said(result) == [
+        *(1, 2, 0, L["KILL_STOPPED"], 0, L["E_NOPROC"]),
+        *(L["WAIT_STOPPED"], L["SIGSTOP"], L["KILL_CAUGHT"]),
+        *(L["WAIT_EXITED"], L["E_INTR"] * 100),
+        *(L["WAIT_EXITED"], notice("NOTE_INTR", 2)),
+    ]
+
+
+@HARTS
+def test_a_sigcont_before_the_server_looks_drops_the_stop_notice(harts):
+    # SIGSTOP and SIGCONT both come before the server receives: its
+    # caller is going again, so the receive is init's call, not a notice,
+    # and the call goes on to its answer, 42.
+    init = report(
+        spawn(1, "s1"),
+        spawn(2, "s2"),
+        held("s2"),
+        kill("SIGSTOP", "s2"),
+        kill("SIGCONT", "s2"),
+        go("s1"),
+        server_call(88),
+        waited("s2"),
+        waited("s1"),
+        data=PINFO,
+    )
+    result = run_kernel(init, STOP_SERVER, PLAIN_CLIENT, harts=harts)
+    assert said(result) == [
+        *(1, 2, 0, L["KILL_STOPPED"], L["KILL_CAUGHT"], 0, 0),
+        *(L["WAIT_EXITED"], 4200),
+        *(L["WAIT_EXITED"], call_from(0, 88)),
+    ]
+
+
+@HARTS
+def test_a_held_callers_notice_comes_before_the_other_notices(harts):
+    # init notifies the server and then signals its held caller while the
+    # server waits in recv: both notices wait, and the first receive gives
+    # NOTE_INTR. A notice about a call the server holds now comes before
+    # any that could have it answer the call otherwise: the console
+    # server, told of a stopped reader, must end its read before its
+    # interrupt has it hand the reader what was typed after Ctrl-Z.
+    notify = "li a0, SYS_NOTIFY\n        mv a1, s1\n        sys"
+    init = report(
+        spawn(1, "s1"),
+        spawn(2, "s2"),
+        held("s2"),
+        notify,
+        kill("SIGUSR1", "s2"),
+        go("s1"),
+        waited("s2"),
+        waited("s1"),
+        data=PINFO,
+    )
+    server = TAKE + "\n        li a0, SYS_RECV\n        sys" + got("s2")
+    server += reply_and_exit("E_INTR")
+    result = run_kernel(init, server, CLIENT, harts=harts)
+    assert said(result) == [
+        *(1, 2, 0, 0, L["KILL_CAUGHT"], 0),
+        *(L["WAIT_EXITED"], L["E_INTR"] * 100 + 1),
+        *(L["WAIT_EXITED"], notice("NOTE_INTR", 2)),
+    ]

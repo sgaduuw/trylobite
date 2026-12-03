@@ -317,7 +317,9 @@ pipe.
   its kind in `a2`: a new caller sets both. A process that catches a
   signal gets `E_INTR` from a call the signal cut short, and must call
   again: trystd's `sys` does, so Rust never sees it; an assembly program
-  that catches must loop itself. A handler (trystd's or not) runs
+  that catches must loop itself. So must one that may be stopped while a
+  server holds its call (job control), which the server then answers
+  `E_INTR` (docs/kernel.md, Signals). A handler (trystd's or not) runs
   between two instructions of the interrupted code: it sets an atomic
   or ends the process, never takes a lock.
 - **Pipes are the pipe server's**, `user/piped.s` (labels `pp_`; tests

@@ -19,8 +19,13 @@
 //! SIGCHLD), and each of its threads parks as ST_STOPPED the next time
 //! it would go back to user mode, which rk_signal sees to, as the note
 //! is set for each. A thread blocked in a call stays blocked, and parks
-//! when the call ends. SIGCONT, whatever its action, sets the process
-//! going again: its parked threads are ready once more.
+//! when the call ends; for a call a server holds, the server is told
+//! (`mark_held`), as for a caught signal, and ends it as it stands, and a
+//! call still queued is not taken while the process is stopped or held
+//! (`halted`, ipc.rs first_caller), so a stopped process keeps no call
+//! that takes what comes for whoever runs next. SIGCONT, whatever its
+//! action, sets the process going again: its parked threads are ready
+//! once more, and the server of a call it queued is woken (`unpark`).
 //!
 //! A thread blocked in a system call when a caught signal comes is woken
 //! with E_INTR, so its handler runs now rather than whenever the call
@@ -30,12 +35,12 @@
 //!
 //! A held call is the server's to end, as part of it may have happened:
 //! when no thread can take a caught signal now, the server holding the
-//! call of the first held thread that lets it in is told (`tell_server`),
-//! and its receive gives NOTE_INTR naming that thread if the call is still
+//! call of each held thread that lets it in is told (`tell_server`), and
+//! its receive gives NOTE_INTR naming that thread if the call is still
 //! held and the signal still waits then (ipc.rs, take_notice). The
 //! server answers E_INTR, or what the call has done, or goes on holding
-//! it. The console server also answers its own held reads with E_INTR
-//! at Ctrl-C and Ctrl-Z, as it sends those signals itself.
+//! it. A stop tells the server too (`stop`, `mark_held`); the console
+//! server ends its foreground's reads only on these notices.
 
 use crate::layout::*;
 use crate::mem::user_at;
@@ -172,23 +177,46 @@ pub fn post(sp: Proc, sig: Word) -> Word {
 }
 
 /// No thread of process `sp` can take caught signal bit `b` now: tell
-/// the server holding the call of the first thread that lets it in and
-/// waits for a reply (ST_REPLY), if one does. The thread is marked
-/// (PCB_INTR) and the server roused (PCB_INTRS), and its receive gives
-/// NOTE_INTR naming the thread if the call is still held then
-/// (ipc.rs, take_notice). The server decides what the call did; the
-/// kernel never cuts it short, since part of it may have happened.
+/// the server holding the call of each thread that lets it in and waits
+/// for a reply (ST_REPLY). Each such thread is marked (PCB_INTR) and its
+/// server roused (PCB_INTRS), and that server's receive gives NOTE_INTR
+/// naming the thread if the call is still held and the signal still
+/// waits then (ipc.rs, take_notice). Every one is told, not the first
+/// alone, since a server that ignores the notice would otherwise keep
+/// the handler waiting behind a call another server would have answered;
+/// once one thread takes the signal, the other notices name nobody. Two
+/// servers that answer before the handler runs may both answer E_INTR,
+/// which is true of each call: nothing of it happened. The server decides
+/// what the call did; the kernel never cuts it short, since part of it
+/// may have happened.
 fn tell_server(sp: Proc, b: i32) {
-    let mut told = false;
     each_thread(sp, |t| {
-        if !told && set_of(t, PCB_SIGMASK) & b == 0 && t.is(ST_REPLY) {
-            t.set(PCB_INTR, 1);
-            let s = Proc::of(t.get(PCB_PEER));
-            s.set(PCB_INTRS, 1);
-            s.rouse();
-            told = true;
+        if set_of(t, PCB_SIGMASK) & b == 0 {
+            mark_held(t);
         }
     });
+}
+
+/// If thread `t` waits for a server's reply (ST_REPLY), mark it
+/// (PCB_INTR) and its server (PCB_INTRS), and rouse the server, whose
+/// receive then names it in a NOTE_INTR if it should still be answered
+/// (`should_answer`). Each mark names the call at most once.
+fn mark_held(t: Proc) {
+    if t.is(ST_REPLY) {
+        t.set(PCB_INTR, 1);
+        let s = Proc::of(t.get(PCB_PEER));
+        s.set(PCB_INTRS, 1);
+        s.rouse();
+    }
+}
+
+/// Whether held thread `t`'s server should answer its call now
+/// (ipc.rs, take_notice): a signal it lets in waits, which its handler
+/// is to take, or its process is stopped, and a stopped process must not
+/// keep a call that takes what comes for whoever runs next. A SIGCONT
+/// before the server looks makes a stop's mark name nobody.
+pub fn should_answer(t: Proc) -> bool {
+    waits_for(t) || t.space().get(PCB_STOP) != 0
 }
 
 /// Whether thread `t` waits in a system call a signal may cut short:
@@ -202,21 +230,36 @@ fn interruptible(t: Proc) -> bool {
 }
 
 /// Stop process `sp` by signal `sig`: each thread parks on its way to
-/// user mode (rk_signal), and its parent hears of it.
+/// user mode (rk_signal), and its parent hears of it. The server holding
+/// each held thread's call is told (`mark_held`), as for a caught signal.
 fn stop(sp: Proc, sig: Word) {
     if sp.get(PCB_STOP) != 0 {
         return; // stopped already
     }
     sp.set(PCB_STOP, sig);
     sp.set(PCB_STOPWAIT, 1);
-    each_thread(sp, |t| t.set(PCB_SIGNOTE, 1));
+    each_thread(sp, |t| {
+        t.set(PCB_SIGNOTE, 1);
+        mark_held(t); // its server ends the call; it parks as it leaves
+    });
     jobs::stopped(sp, sig);
+}
+
+/// Whether process `sp` may not run now: stopped (PCB_STOP) or held
+/// (PCB_HELD, started stopped). Its threads park on their way to user
+/// mode (rk_signal), and receive takes no call they have queued
+/// (ipc.rs, first_caller) until it goes on (unpark).
+#[inline(always)]
+pub fn halted(sp: Proc) -> bool {
+    // Small words both (a signal, or 0 or 1), read as such: receive asks
+    // this of each caller it finds.
+    load_small_at(sp.0, PCB_STOP) != 0 || load_small_at(sp.0, PCB_HELD) != 0
 }
 
 /// Set stopped process `sp` going again: each thread parked is ready,
 /// and each takes the signals waiting for it as it goes.
 fn cont(sp: Proc) {
-    if sp.get(PCB_STOP) == 0 && sp.get(PCB_HELD) == 0 {
+    if !halted(sp) {
         return;
     }
     sp.set(PCB_STOP, 0);
@@ -227,14 +270,18 @@ fn cont(sp: Proc) {
 
 /// Process `sp` may go on (no longer stopped or held): each thread
 /// parked is ready, and each takes the signals waiting for it as it
-/// goes. One still stopped stays parked.
+/// goes. One still stopped stays parked. A thread with a call queued
+/// wakes its server, which receive passed over while the process was
+/// halted and may be asleep with nothing else to take.
 pub fn unpark(sp: Proc) {
-    if sp.get(PCB_STOP) != 0 || sp.get(PCB_HELD) != 0 {
+    if halted(sp) {
         return;
     }
     each_thread(sp, |t| {
         if t.is(ST_STOPPED) {
             t.ready();
+        } else if t.is(ST_CALL) {
+            Proc::of(t.get(PCB_PEER)).retry_if(ST_RECEIVE);
         }
         renote(t);
     });
@@ -259,9 +306,13 @@ pub fn waits_for(t: Proc) -> bool {
     (set_of(t.space(), PCB_SIGPEND) & !set_of(t, PCB_SIGMASK)) != 0
 }
 
-/// Recompute whether thread `t` may have a signal to take.
+/// Recompute whether thread `t` may have a signal to take, or must
+/// park: while its process is stopped or held the note stays set, so
+/// that resume parks it (rk_signal) rather than letting it run on. A
+/// thread in user mode on another hart when the stop came may reach
+/// here first, in sigmask or sigreturn, or start a thread (inherit_thread).
 fn renote(t: Proc) {
-    t.set(PCB_SIGNOTE, waits_for(t) as Word);
+    t.set(PCB_SIGNOTE, (halted(t.space()) || waits_for(t)) as Word);
 }
 
 /// Thread `p` is about to run and its PCB_SIGNOTE is set (resume in
@@ -278,7 +329,7 @@ pub extern "C" fn rk_signal(p: *mut u8) -> i32 {
         t.set(PCB_SIGNOTE, 0);
         return 0;
     }
-    if sp.get(PCB_STOP) != 0 || sp.get(PCB_HELD) != 0 {
+    if halted(sp) {
         t.set(PCB_STATE, ST_STOPPED);
         return 1;
     }

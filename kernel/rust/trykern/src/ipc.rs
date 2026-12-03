@@ -18,6 +18,14 @@
 //! A server asleep in receive is woken by setting PCB_RETRY (rouse,
 //! `Proc::retry_if`): it runs receive again and finds the call or the
 //! notice itself.
+//!
+//! receive never takes a call queued (ST_CALL) by a process that is
+//! stopped or held (signal::halted): the call stays queued, whole, and
+//! the server is woken when the process goes on (signal::unpark). A
+//! stopped job must not have a call taken that hands it what comes for
+//! whoever runs next, such as console input typed after Ctrl-Z. While
+//! such a caller waits, PCB_CALLERS counts it and receive walks its
+//! slots, and the whole table, before it sleeps.
 
 use crate::layout::*;
 use crate::mem::{page_left, user_at};
@@ -105,9 +113,9 @@ pub fn call(p: Proc) -> i32 {
     SCHEDULE
 }
 
-/// receive(): a notice first (an interrupt's, then its alarm's, then a
-/// closed handle's, then a notification's, then an ending's, then a held
-/// caller's caught signal), else the
+/// receive(): a notice first (a held caller's caught signal or stop,
+/// then an interrupt's, then its alarm's, then a closed handle's, then a
+/// notification's, then an ending's), else the
 /// next caller by slot after the last one taken, wrapping (round robin,
 /// which tests/test_ipc.py pins), else sleep until rouse wakes it.
 #[unsafe(no_mangle)]
@@ -166,11 +174,23 @@ pub extern "C" fn rk_sys_receive(p: *mut u8) -> i32 {
     done(p, c.pid())
 }
 
-/// receive's notices, in order: an interrupt's, then its alarm's, then
-/// a closed handle's, then a notification's, then an ending's, then a
-/// held caller's caught signal. The caller's result if there is one,
-/// else NONE.
+/// receive's notices, in order: a held caller's caught signal or stop,
+/// then an interrupt's, then its alarm's, then a closed handle's, then a
+/// notification's, then an ending's. The caller's result if there is
+/// one, else NONE.
 fn take_notice(p: Proc) -> i32 {
+    // A held caller's first: it is about a call the server holds now,
+    // and checked as it is given, so it costs the others nothing, while
+    // any other could have the server answer that call otherwise (the
+    // console's interrupt, a stopped reader handed what was typed after
+    // Ctrl-Z).
+    if load_small_at(p.0, PCB_INTRS) != 0 {
+        let c = interrupted_caller(p);
+        if c != NONE {
+            return notice(p, NOTE_INTR, c as Word);
+        }
+        p.set(PCB_INTRS, 0); // none left
+    }
     let src = first_set(p.at(PCB_IRQS), NSRC as i32);
     if src != NONE {
         return notice(p, NOTE_IRQ, src as Word + 1);
@@ -191,27 +211,22 @@ fn take_notice(p: Proc) -> i32 {
     if pid != NONE {
         return notice(p, NOTE_ENDED, pid as Word);
     }
-    if load_small_at(p.0, PCB_INTRS) != 0 {
-        let c = interrupted_caller(p);
-        if c != NONE {
-            return notice(p, NOTE_INTR, c as Word);
-        }
-        p.set(PCB_INTRS, 0); // none left
-    }
     NONE
 }
 
 /// The first caller marked for server `p` (PCB_INTR, signal.rs,
-/// tell_server) that is still held by `p` with a signal its mask lets
-/// in, or NONE. Each mark for `p` it passes is cleared, so a held call
-/// is named once for each signal that found it held, and a mark whose
-/// call was answered, or whose signal was taken, since names nobody.
+/// mark_held) that is still held by `p` and should be answered now
+/// (signal::should_answer: a signal its mask lets in waits, or its
+/// process is stopped), or NONE. Each mark for `p` it passes is cleared,
+/// so a mark names a call at most once, and a mark whose call was
+/// answered, whose signal was taken, or whose stop was undone, since
+/// names nobody.
 fn interrupted_caller(p: Proc) -> i32 {
     let me = p.pid() as i32;
     for c in Proc::table() {
         if load_small_at(c.0, PCB_INTR) != 0 && load_small_at(c.0, PCB_PEER) == me {
             c.set(PCB_INTR, 0);
-            if c.is(ST_REPLY) && signal::waits_for(c) {
+            if c.is(ST_REPLY) && signal::should_answer(c) {
                 return c.pid() as i32;
             }
         }
@@ -234,12 +249,33 @@ fn next_caller(after: *mut u8, start: *mut u8, end: *mut u8, me: Word) -> *mut u
     first_caller(start, after.min(end), me)
 }
 
-/// The first record from `at` up to `end` calling process `me`, or null.
+/// The first record from `at` up to `end` calling process `me` whose
+/// process is not halted (stopped or held), or null. A halted caller's
+/// call stays queued, whole, until it goes on: taken now, it could be
+/// handed what comes for whoever runs next (console input typed after
+/// Ctrl-Z). unpark wakes the server when it does. The test is here, so
+/// that the bounded walk and receive's fallback lap both make it.
+///
+/// The caller's own PCB_SIGNOTE filters first, one small load, and only a
+/// caller with its note set is asked about its process: while a process
+/// is halted, each of its threads waiting in a call has its note set.
+/// stop() and jobs::join set the note as they halt it; renote keeps it set
+/// while halted, so neither a thread that clears it in sigmask or
+/// sigreturn on another hart before it parks nor a thread started then
+/// (inherit_thread) is without one; rk_signal clears it only for the
+/// thread resuming, after its own halted test, or for an ending process,
+/// whose queued threads thread::end has already taken out of their calls;
+/// and unpark recomputes it only once the process may go on. Checking
+/// halted alone cost the benchmark 0.69% of its steps with no process
+/// stopped (CONTEXT.md, 2026-12-03).
 #[inline(always)]
 fn first_caller(mut at: *mut u8, end: *mut u8, me: Word) -> *mut u8 {
     while at < end {
         let c = Proc(at);
-        if c.is(ST_CALL) && c.get(PCB_PEER) == me {
+        if c.is(ST_CALL)
+            && c.get(PCB_PEER) == me
+            && (load_small_at(c.0, PCB_SIGNOTE) == 0 || !signal::halted(c.space()))
+        {
             return at;
         }
         at = at.wrapping_offset(PCB_SIZE as isize);

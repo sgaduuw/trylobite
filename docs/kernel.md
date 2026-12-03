@@ -456,6 +456,14 @@ written for, and taking one for another (an ending, say) loses a
 caller's call. A server need not answer `NOTE_INTR`; one that ignores
 it holds the call until it would have answered anyway.
 
+`receive` never gives a server a call that is still waiting to be taken
+from a process that is stopped or held (Job control): taken, the call
+could be handed what comes for whoever runs next, such as console input
+typed after Ctrl-Z. The call waits, whole, and when the process goes on
+the kernel wakes the server to take it. Until then the caller is counted
+among the server's callers, so a `receive` with nothing else to take
+looks at the whole table before it sleeps.
+
 ## Names
 
 A server makes itself known with `register(name, version)`
@@ -653,8 +661,11 @@ to run its handler at once, and the call then returns −28 (`E_INTR`):
 any wait but a call a server has received (`ST_REPLY`), whose reply is
 still to come. Such a call had not happened yet, so calling again is
 always right, and trystd's system-call entry does, as Unix's
-`SA_RESTART`; nothing else ever sees `E_INTR`, since only a process that
-catches a signal is interrupted. trystd's entry keeps a call's
+`SA_RESTART`. A call can also end with `E_INTR` without a handler: a
+server's answer to a held call of a stopped process (below, and Job
+control), and the console server's to a background read it stops with
+`SIGTTIN` (The console). Either way nothing of the call happened, and
+`E_INTR` always means: call again. trystd's entry keeps a call's
 arguments to call again with, since a descriptor call (`read`,
 `iocall`) comes back with its registers made a `call`'s.
 
@@ -662,22 +673,36 @@ A call a server holds is not cut short: part of it may have happened
 (some of a write gone into a pipe), and only the server knows. When no
 thread of the process can take a caught signal now (none running,
 ready, or in a wait the kernel may cut short), the kernel tells the
-server holding the call of the first held thread that lets it in:
-that thread is marked (`PCB_INTR`) and the server roused
+server holding the call of each held thread that lets it in: each
+such thread is marked (`PCB_INTR`) and its server roused
 (`PCB_INTRS`), and the server's `receive` gives `NOTE_INTR` naming the
-thread, after every other notice. The notice is checked as `receive`
+thread, before any other notice. The notice is checked as `receive`
 gives it: it names the thread only if the server still holds its call
 and a signal its mask lets in still waits, so a call answered in the
-meantime, or a signal another thread took, gives none, and each mark
-gives at most one. The server answers as the call stands: `E_INTR` for
-a call nothing of has happened, so that calling again is right, or
-what has happened, such as a write's count. The handler runs as the
-reply takes the thread back to user mode. A process that is stopped is
-told of too, as the kernel cuts short its other waits: the thread
-parks on its way out of the call and runs its handler once it goes on.
-An ignored or blocked signal tells no server, nor does a stop. The
-console server also ends held reads with `E_INTR` at Ctrl-C or Ctrl-Z
-(The console), because it sends those signals itself.
+meantime, or a signal another thread took, gives none. Each mark names
+a call at most once, so one signal gives each held thread's server at
+most one notice, and a server that ignores it hears no more of that
+signal. Every held thread's server is told, so that one which ignores
+the notice cannot keep the handler waiting behind a call another would
+answer; the first answer lets a thread take the signal, and the other
+notices then name nobody. Two servers that answer before the handler
+runs may both answer `E_INTR`, which is true of each call. The server
+answers as the call stands: `E_INTR` for a call nothing of has
+happened, so that calling again is right, or what has happened, such
+as a write's count. The handler runs as the reply takes the thread back
+to user mode. A caught signal to a stopped process is told of too, as
+the kernel cuts short its other waits: the thread parks on its way out
+of the call and runs its handler once it goes on.
+
+A stop tells the servers as well (Job control): stopping a process
+marks each of its held threads, and the notice names one while the
+server still holds its call and the process is still stopped, so a
+`SIGCONT` before the server looks gives none. A stopped process must
+not keep a call that takes what comes for whoever runs next, such as
+console input typed after Ctrl-Z. A call the process has made and no
+server has taken yet is not taken while it is stopped (Messages for
+servers). An ignored or blocked signal tells no server. The pipe and
+console servers answer `NOTE_INTR` (Pipes, The console).
 
 Where the signals come from: Ctrl-C is `SIGINT` and Ctrl-Z `SIGTSTP`
 to the console's foreground, and a background read of the console
@@ -712,8 +737,16 @@ A process **stops** at `SIGSTOP`, and at `SIGTSTP`, `SIGTTIN` and
 and a continue each throw away the other waiting. Stopping sets
 `PCB_STOP` to the signal and the note of each thread, and each thread
 parks as `ST_STOPPED` the next time `resume` would take it back to user
-mode, so one running on another hart stops within a timer slice, and
-one blocked in a call stays blocked and parks once the call ends.
+mode, so one running on another hart stops within a timer slice. One
+blocked in a call parks once the call ends; for a call a server holds,
+the server is told of the stop (`NOTE_INTR`, Signals) and answers it as
+it stands, `E_INTR` or what it has done, so a thread waiting on a
+server parks then rather than whenever input or a reply would have
+come, and after `SIGCONT` trystd makes the call again. A server that
+ignores the notice holds the call until it answers anyway, as before.
+A call the process made that no server has taken yet stays untaken
+while the process is stopped, and is taken after `SIGCONT`, with no
+`E_INTR` (Messages for servers).
 Signals sent meanwhile wait: a stopped thread is not cut short with
 `E_INTR`, and takes them after `SIGCONT`, `SIGKILL` excepted, which
 ends it at once. `proc` reports a stopped process as `ST_STOPPED`
@@ -869,13 +902,16 @@ The console belongs to a process, the **console server**
 `CONSOLE_PROTOCOL`. A call to it with `CN_WRITE`, a buffer and a count
 prints that many trytes; with `CN_GETC` it answers with the next code
 point typed, holding the call until there is one, and `GETC_NONE` once
-the console has closed. The reader takes no hart while it waits: input
-reaches the server as an interrupt notice. `detrytus run --input FILE`
-closes the console behind the file; `detrytus run` at a terminal
+the console has closed, or `E_INTR` if a caught signal or a stop ended
+the wait, which means call again: of getc's negative answers, only
+`E_INTR` is not the end of input. The reader takes no hart while it
+waits: input reaches the server as an interrupt notice. `detrytus run
+--input FILE` closes the console behind the file; `detrytus run` at a terminal
 without `--input` passes each key as it is typed and closes at Ctrl-D;
 in `detrytus debug` the console stays open, `input TEXT` types more
-while a program waits, and `eof` closes it. The kernel still writes its own messages, and `putc` and
-`puts`, to the console's output directly: they are its log.
+while a program waits, and `eof` closes it. The kernel still writes
+its own messages, and `putc` and `puts`, to the console's output
+directly: they are its log.
 
 Ctrl-C (code point 3) sends `SIGINT`, and Ctrl-Z (26) `SIGTSTP`, to
 the console's **foreground**, which `CN_FOREGROUND` names: a process,
@@ -887,13 +923,26 @@ leader only when the process that named it ends). The server sends
 it with `kill`, or `killpg` for a group, on behalf
 of the process that named it, which the kernel allows a driver, so it
 can reach only that process's descendants. `SIGINT`'s default ends the
-process, and the console is nobody's after; a foreground that catches or
-ignores it (`KILL_CAUGHT`), or stops (`KILL_STOPPED`), keeps the
-console, and each read of the foreground's that
-the server holds is answered with `E_INTR`, so its handler runs at once
-and trystd reads again, or a stopped reader leaves the input to the
-shell. `CN_KEYS` names a foreground as `CN_FOREGROUND` does, but with
-Ctrl-C and Ctrl-Z read as keys: the shell's, at its prompt.
+process, and the console is nobody's after; a foreground that catches,
+ignores or blocks it (`KILL_CAUGHT`), or stops (`KILL_STOPPED`), keeps
+the console. The server ends none of its reads itself: the kernel
+names each held read whose thread is to run a handler for the signal or
+whose process it stopped (`NOTE_INTR`, Signals), and the server answers
+it `E_INTR`, so a handler runs at once, or a stopped reader leaves what
+is typed after the key to the shell, and trystd reads again after the
+handler or once the reader goes on. A read whose signal is ignored or
+blocked goes on as if no key had come. A key read from the console ends
+the server's pass over its input, and the kernel's notices come before
+the console's next interrupt, so those reads are answered before
+anything typed after the key is given out. A read is answered once,
+with all it gets, so a held read has had nothing and `E_INTR` loses no
+input; what is typed after the key goes to the next read. A member of a
+stopped job that ignores `SIGTSTP` keeps its read while its group has
+the console, as it would on a Unix terminal; once the shell takes the
+console back it reads from the background, and gets `SIGTTIN` (below)
+rather than the shell's input. `CN_KEYS` names a foreground as
+`CN_FOREGROUND` does, but with Ctrl-C and Ctrl-Z read as keys: the
+shell's, at its prompt.
 
 While the console has a foreground, a process of another group that
 reads it (init's group aside) is a background job: the server sends
@@ -1245,6 +1294,17 @@ at a time, each copied from the caller before the pipe changes: one
 whose copy fails before any of it is in is `E_FAULT`, and one that
 fails part way answers how much went in, since a reader may have that
 already.
+
+A caught signal to a caller whose read or write the server holds
+(`NOTE_INTR`, Signals) ends the call as it stands. A held read has
+taken nothing, since a read waits only while its pipe has nothing for
+it: it answers `E_INTR`, and what is written later goes to the next
+read. A held write answers how much of it went in, or `E_INTR` if none
+did, so that trystd writes the rest, or all of it, again, and no tryte
+goes in twice. A stop ends a held call the same way: a stopped reader's
+read answers `E_INTR`, and what is written while it is stopped waits in
+the pipe for its next read, made once it goes on; a stopped writer
+learns how much went in and writes the rest then.
 
 ## The shell
 

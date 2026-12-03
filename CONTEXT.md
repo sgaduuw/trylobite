@@ -25,7 +25,9 @@ domain term or changes what one means updates this list.
   slots that hold every process waiting in a call to it while
   `PCB_CALLERS` counts any; `call` keeps them and `receive` walks only
   them, the whole table if it finds nobody there
-  (`kernel/rust/trykern/src/ipc.rs`).
+  (`kernel/rust/trykern/src/ipc.rs`). A caller whose process is stopped
+  or held is in them and counted, but `receive` does not take its call
+  until it goes on (`signal::halted`).
 - **Child sum**: the sum (`N_SUM`) of an inner node's child, kept in
   the parent's item value beside the child's block (`CH_SUM`,
   `CH_BLOCK`); a read compares the child with it (docs/filesystem.md,
@@ -92,8 +94,8 @@ domain term or changes what one means updates this list.
   and registers a name (`SYS_REGISTER`); a client finds it with
   `SYS_LOOKUP` and checks its protocol version (`names.rs`).
 - **Notice**: what `receive` gives from `FROM_KERNEL` instead of a
-  call, before any call: `NOTE_IRQ`, `NOTE_ALARM`, `NOTE_CLOSED`,
-  `NOTE_SIGNAL`, `NOTE_ENDED` and `NOTE_INTR`, in that order
+  call, before any call: `NOTE_INTR`, `NOTE_IRQ`, `NOTE_ALARM`,
+  `NOTE_CLOSED`, `NOTE_SIGNAL` and `NOTE_ENDED`, in that order
   (`take_notice`, `kernel/rust/trykern/src/ipc.rs`). A server ignores
   any it does not know.
 - **Process record**: a slot's words, at the `PCB_` offsets in
@@ -5425,3 +5427,256 @@ a caching proxy to put in front of, with a site per host name
   (370ca63, found in review).
 - **Not yet:** HTTP/1.1, keep-alive, concurrent connections and read
   timeouts. Every reply is HTTP/1.0 with `Connection: close`.
+
+### 2026-12-03 · piped and consd answer a held caller's signal
+
+The previous entry gave servers `NOTE_INTR`; none answered it, so a
+process that caught a signal while reading an empty pipe or the console
+still waited for input before its handler ran. The pipe and console
+servers now answer it, and the kernel tells every held thread's server,
+not the first alone. The order stays data first, then signals that tell
+the truth, then speed.
+
+- **Every held thread's server is told** (owner's decision).
+  `tell_server` marked the first held thread that lets the signal in;
+  with two threads held in two servers, a first server that ignores the
+  notice kept the handler waiting behind a call the second would have
+  answered. `take_notice`'s pending check already drops the rest once a
+  thread takes the signal. Two servers that answer before the handler
+  runs may both answer `E_INTR`; each is true, as nothing of either call
+  happened. Rejected: telling the servers one at a time, the next only
+  when one ignores; a server cannot say it ignored a notice, and a
+  timeout would be a guess.
+- **piped answers as the call stands.** A held read has taken nothing,
+  since a read is held only while its pipe has nothing for it: `E_INTR`,
+  and the next read gets what is written later. A held write answers the
+  count that went in, or `E_INTR` if none, so trystd's restart writes
+  only the rest (#159's rule, nothing leaves the buffer before its
+  reply, is untouched: an `E_INTR` answer moves nothing). The caller's
+  entry is cleared, so no pass moves anything for it; piped keeps no
+  other queue of held callers (`PP_PIPE` is answered at once).
+- **consd answers `E_INTR` only through `NOTE_INTR`, but at a stop.** At
+  Ctrl-C or Ctrl-Z consd answered every held read of the foreground
+  `E_INTR` whenever the kill came back `KILL_CAUGHT`, which also means
+  ignored or blocked: a reader ignoring `SIGINT` got `E_INTR` for a
+  signal that did nothing. Now the kernel names a reader that catches
+  it, and one that ignores or blocks it keeps its read. A read is
+  answered once, with all it gets, so a held read has had nothing and
+  `E_INTR` never loses part of a line. consd has no Ctrl-\ key.
+- **A stop still ends the foreground's held reads** (`KILL_STOPPED`;
+  superseded the same day, next entry: the kernel tells the server). A
+  stop tells no server, and a stopped reader that kept its read took
+  what was typed after Ctrl-Z, meant for the shell: with that answer
+  removed, the stop test's init got the `z` typed later and the stopped
+  reader the `q` typed with the key. A process of a stopped group that
+  itself ignores `SIGTSTP` still gets `E_INTR`, as before; trystd reads
+  again. Rejected: leaving a stop's reads to `NOTE_INTR` too, which
+  never comes for a stop, for that loss; and asking the kernel which
+  readers stopped, a `SYS_PROC` per reader for a rare case.
+- **A caught signal can lose the race to input, truthfully.** consd
+  goes on reading after a caught Ctrl-C before its next `receive`, so
+  input typed with the key, or the console closing, can answer the
+  held read first; the read then reports what it got, the handler runs
+  after, and the kernel drops the notice. Both are true answers.
+- **Not yet answering**: the network server holds `NT_RECEIVE` until a
+  frame comes, and the IP server holds UDP receives, TCP accepts and
+  reads, and a TCP write while the peer's window is shut, all for as
+  long as nothing arrives; those would gain from `NOTE_INTR` next (ipd's
+  TCP read is fixed to take nothing on a failed reply, 2026-12-03). The
+  disk server holds a read or write only while the disk works; the file
+  server, svcd, ntpd and init answer each call at once.
+
+**Tests**: `tests/test_held_signals.py` gains the two-server case (red on
+the previous kernel on one hart and three); `tests/test_server_intr.py`
+holds the pipe and console cases, the console ones typed in the debugger
+so each key comes while the read is held. Hand mutants killed: piped's
+read answering 0, write always `E_INTR` (the reader got 1,729 trytes)
+or always the count; consd's notice answering 0 and the stop's answer
+removed. Surviving, and equivalent: not clearing the entry in either
+server (a pass that finds a caller no longer held fails its copy or
+reply and takes nothing) and dropping the holds-nothing guard (the
+kernel names only a held caller, and a reply to any other fails).
+
+### 2026-12-03 · A stop tells the held calls' servers
+
+The previous entry kept consd answering its foreground's held reads
+`E_INTR` at Ctrl-Z, because a stop told no server and a stopped reader
+that kept its read took what was typed after the key. The owner chose
+the kernel's notice instead (review, concern 1): consd's only source of
+`E_INTR` for its foreground is now `NOTE_INTR`.
+
+- **A stop marks each held thread** (`stop()`, `mark_held`, shared with
+  `tell_server`), and `take_notice` names a marked caller still held
+  whose process is stopped, or which has a caught signal waiting
+  (`signal::should_answer`). A `SIGCONT` before the server looks makes
+  the mark name nobody. Servers answer as for a signal: piped's stopped
+  reader gets `E_INTR` and what is written meanwhile waits for its next
+  read; a stopped writer gets its count. True of each call, and trystd
+  calls again after `SIGCONT`. Servers that ignore the notice (diskd,
+  netd, ipd, fsd) hold the call as before.
+- **`NOTE_INTR` comes first among the notices.** The notice alone was
+  not enough: consd's next `receive` gave the console's `NOTE_IRQ` first,
+  and the interrupt's drain handed the stopped reader the input typed
+  with Ctrl-Z (init got the later z, 6 of 6 runs). `NOTE_INTR` is the
+  one notice about a call the server holds now, checked as it is given,
+  so putting it first costs the others one `receive` at most; it was
+  last only because it came last. The proposal was to reuse `NOTE_INTR`
+  as it stood; this order is the change it needed.
+- **A key ends consd's pass.** Even with the order, the drain went on
+  reading in the same pass and gave the input before consd received.
+  After a key that signalled, consd arms the console and receives, so
+  the notices come before the rest of what was typed. A key typed ahead
+  and found at `CN_FOREGROUND` keeps going on: `cn_give` answers every
+  held reader while the buffer holds anything, so none can be the
+  foreground's.
+- **No reader outside the foreground gets input.** `cn_give` asks
+  `cn_ttin` before giving to any reader, and with a foreground set a
+  reader of another group (init's aside) gets `SIGTTIN` and `E_INTR` or
+  `E_IO`, never input; `getpgrp` maps a thread's slot to its process. A
+  member of a stopped job that ignores `SIGTSTP` keeps its read while
+  its group still has the console, as on a Unix terminal, and is sent
+  `SIGTTIN` once the shell takes the console back. With no foreground
+  (`NO_FOREGROUND`, as vi names), anyone may read, as before.
+- **The thread bug goes with the stop loop.** `cn_kill` compared each
+  reader's slot with `cn_fg`, a process number, so a non-main thread's
+  read of a stopped foreground was missed. consd now compares no reader
+  with the foreground; the kernel names the thread.
+- **Each mark names a call at most once**, so one signal gives each held
+  thread's server at most one notice (decision B, docs/kernel.md
+  Signals). `E_INTR` always means call again, whoever answers it: a
+  handler's interruption, a stopped process's held call, or `SIGTTIN`
+  (docs/kernel.md Signals, `include/layout.s` getc rows).
+
+**Tests**: `tests/test_held_signals.py`: a stop reaches the server, a
+`SIGCONT` before it looks drops the notice, `NOTE_INTR` comes before a
+notification. `tests/test_server_intr.py`: the Ctrl-Z input test without
+consd's stop loop, a non-main thread's read of a stopped foreground, a
+job member ignoring `SIGTSTP`, Ctrl-Z to a reader catching `SIGTSTP`,
+and a stopped pipe reader. Each was red first, by the change it pins or
+a mutant of it (listed in the commits).
+
+### 2026-12-03 · receive takes no queued call of a stopped process
+
+The previous entry ended a stopped process's held calls, but not one it
+had made and no server had taken yet (ST_CALL). The review reproduced
+it: a job's second thread queued a getc behind its first thread's long
+write, Ctrl-Z stopped the job, and consd then took the getc and handed
+it the q typed with the key, while the stopped job still owned the
+console (init, as the shell, got r and s). A thread running on another
+hart can also enter a call after `stop()` and before it parks.
+
+- **Design B (Dax's ruling, owner-approved): `receive` never takes a
+  queued call of a halted process**, one stopped or held
+  (`signal::halted`, shared with `rk_signal`, `unpark`, `cont` and the
+  process report). The test is in `first_caller`, so the bounded walk
+  and the fallback lap both make it. The call stays queued, whole, and
+  `unpark` wakes the server of each queued call when the process goes
+  on. No new `E_INTR` anywhere, and `stop()`, `mark_held` and
+  `should_answer` are unchanged.
+- **Rejected: ending a stopped process's queued calls with `E_INTR`**
+  (the review's patch). It would give `E_INTR` to calls to every
+  server, and the file server's disk calls and the IP server's start do
+  not call again: `kill -STOP` and `-CONT` of fsd could turn a queued
+  block write into `E_IO`. Its late-entry check also rested on
+  `PCB_SIGNOTE`, which `renote` can clear.
+- **The held half is equivalent.** A held process has never run, so it
+  has no call queued; `halted` covers it so that one predicate serves
+  every use.
+- **Cost, measured** (`make benchmark`, deterministic): 427,066,826
+  steps before, 430,011,500 after, +0.69%, with no process stopped. It
+  is the test on each caller `receive` finds, not the idle lap the
+  ruling foresaw: read with full-word loads it was +0.82%; the stop and
+  held words are now read as the small numbers they are, and taking the
+  test out of the walk's loop saved only 16,000 steps more, so it stays
+  in. While a stopped caller waits, `PCB_CALLERS` counts it, and an idle
+  `receive` walks its calling slots and the whole table before it
+  sleeps.
+- **Two coupled rules keep consd's Ctrl-Z safe** (owner's note): the
+  kernel gives `NOTE_INTR` before every other notice, and consd ends its
+  pass over the input after a key that signalled. Either alone lets the
+  input typed with the key reach the stopped reader (6 of 6 runs each,
+  previous entries). Change neither without the other.
+
+**Tests**: `tests/test_ipc.py` gains six (a stopped caller's call waits
+whole for `SIGCONT`; `receive` passes over it to others; `SIGCONT` wakes
+a server asleep with only that caller; the server ending fails the call
+once; `SIGKILL` leaves no call behind; a caught signal cuts the queued
+call short and it is made once after `SIGCONT`); the first three were
+red before, the last three are guards that cannot be. In
+`tests/test_server_intr.py`, the review's reproduction, with a guard
+that reads the reader thread's record at the key (`ST_CALL` to the
+console server), and the job continued in the foreground and in the
+background; all three red before. Mutants: no `halted` test in
+`first_caller` fails six of them, no wake in `unpark` fails the wake
+test, and the held half alone survives, being equivalent.
+
+### 2026-12-03 · A stopped process's threads keep their note
+
+`renote` recomputed a thread's `PCB_SIGNOTE` from its signals alone, and
+`resume` looks at that note only. A thread in user mode on another hart
+when its process stopped could clear its own note in the kernel before
+it parked, by `sigmask` or `sigreturn`, or start a thread, which began
+with a note of its own computed the same way (`inherit_thread`), and run
+on while the process was stopped. Sherlock reproduced all three on three
+harts at 7477810 and at 2800ffc; on one hart the stop always finds the
+process off the hart, and it parks as it resumes.
+
+- **`renote` keeps the note set while the process is halted**
+  (`signal::halted(t.space()) || waits_for(t)`), so `resume` parks the
+  thread (`rk_signal`) whatever call it made. The other writers of the
+  note were checked (Sherlock): `post`, `stop` and `jobs::join` only set
+  it, `rk_signal` clears it only for an ending process or after its own
+  stopped-or-held test, `deliver` renotes on the running path, and
+  `unpark` returns early while the process is halted.
+- **docs/kernel.md's Job control was already right** in saying a thread
+  on another hart stops within a timer slice; it is now true by every
+  route.
+- **Not in this change**: Sherlock's side finding that on one hart
+  `resume` re-arms the timer on every return to user mode, so a process
+  that makes a call more than once a slice is never preempted
+  (2026-11-21, "A timer slice starts when a process is resumed"). It is
+  Dax's to rule on.
+
+**Tests**: `tests/test_stopped_threads.py` (Sherlock's), one hart and
+three: a program stopped while it calls `sigmask`, `sigreturn` or starts
+a thread runs no user code while stopped, by its user-mode ticks
+(`PI_CPU`), not by calls, which a stopped process may now leave queued.
+The three-hart cases were red at 2800ffc and are green with the fix.
+
+### 2026-12-03 · receive asks a caller's note before its process
+
+`receive`'s test for a halted caller (2026-12-03, receive takes no
+queued call of a stopped process) cost the benchmark 0.69% with no
+process stopped: `c.space()` and two loads for every caller found. The
+owner chose a cheaper filter: the caller's own `PCB_SIGNOTE`, one small
+load, and `halted` only when it is set.
+
+- **The invariant it rests on**: while a process is halted, each of its
+  threads waiting in a call (`ST_CALL`) has its note set. `stop()` sets
+  the note of every live thread as it sets `PCB_STOP`, and `jobs::join`
+  sets it with `PCB_HELD`. Nothing clears it before the process goes on:
+  `renote` keeps it set while halted (previous entry), and its callers
+  either act on the running thread or a new one (`sigmask`,
+  `sigreturn`, `deliver`, `inherit_thread`) or return early while halted
+  (`unpark`); `rk_signal` acts only on the thread resuming, clearing the
+  note after its own halted test or for an ending process, and
+  `thread::end` has already taken an ending process's queued threads
+  out of their calls, while trap entry ends a killed thread before any
+  call it makes; `post` only sets it. A thread that enters a call on
+  another hart after the stop had the note from `stop()` and cannot
+  clear it on the way. This needs the previous entry's `renote` fix: a
+  thread started while stopped began with no note before it.
+- **A note set does not mean halted**: a caught signal sets the note of
+  each thread that lets it in and wakes one, so another may stay queued
+  with its note set and its process running. `receive` asks `halted`
+  then, and takes the call.
+- **Cost**: `make benchmark` 427,916,719 steps, against 427,066,826
+  before the queued-call change (+0.20%) and 430,011,500 with `halted`
+  alone (+0.69%). The `renote` fix alone costs 244 steps.
+
+**Tests**: the queued-call tests already kill a `stop()` that leaves a
+queued thread's note clear (tests 1 to 4 of `tests/test_ipc.py`' stopped
+callers and the three queued-read console tests), and one that clears
+every thread's note fails 25. `test_a_running_callers_queued_call_is_
+taken_with_its_note_set` pins the second point: with the note as the
+whole test, its second call is never taken.

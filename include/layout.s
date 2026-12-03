@@ -650,7 +650,8 @@
 # thread has its own mask of blocked signals. A thread blocked in a
 # system call (not a server's held call) when a caught signal comes
 # gets E_INTR from it, after the handler; trystd calls it again. A held
-# call is not cut short: its server hears NOTE_INTR and answers it.
+# call is not cut short: its server hears NOTE_INTR and answers it, as it
+# does when the process stops (E_INTR then too: call again).
 # SIGKILL cannot be caught, ignored or blocked.
         .equ  SIGHUP,   1
         .equ  SIGINT,   2                 # Ctrl-C, from the console server
@@ -998,7 +999,9 @@
         .equ  CONSOLE_PROTOCOL, 1
         .equ  CN_GETC,    0               # getc(): the next code point typed,
                                           # waiting for one, or GETC_NONE when
-                                          # none will come
+                                          # none will come, or E_INTR when a
+                                          # caught signal or a stop ended the
+                                          # wait: call again
         .equ  CN_WRITE,   1               # write(buffer, n): print n trytes from
                                           # the caller's memory, whole: n, E_INVAL,
                                           # E_FAULT
@@ -1135,7 +1138,7 @@
                                           # window, or no program in it
         .equ  E_NOMEM,   -3               # spawn: not enough free pages
         .equ  GETC_NONE, -1               # console getc: no more input; any negative
-                                          # means none
+                                          # but E_INTR (call again) means none
         .equ  E_NOCHILD, -2               # wait: not a child of the caller
         .equ  E_NOHART,  -2               # hartinfo: no such hart running the kernel
         .equ  E_NOBLOCK, -2               # disk calls: no such block, or no disk
@@ -1301,12 +1304,15 @@
                                           # when there was none, else widens them
                                           # to take it in, and receive walks only
                                           # those slots (ipc.rs), all of them if
-                                          # it finds nobody there
+                                          # it finds nobody there; a caller whose
+                                          # process is stopped or held is in them
+                                          # and counted, but not taken
         .equ  PCB_INTR,   168             # a thread's own: 1 once a caught
-                                          # signal found it in a held call
-                                          # (ST_REPLY) and its PCB_PEER was told
-                                          # (signal.rs, tell_server), until that
-                                          # server's receive looks (NOTE_INTR)
+                                          # signal or a stop found it in a held
+                                          # call (ST_REPLY) and its PCB_PEER was
+                                          # told (signal.rs, mark_held), until
+                                          # that server's receive looks
+                                          # (NOTE_INTR)
         .equ  PCB_INTRS,  171             # 1 when a NOTE_INTR may wait: some
                                           # caller of its has PCB_INTR set
         # 174 to 188 are still free

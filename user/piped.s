@@ -23,7 +23,9 @@
 # sends it, which ends it unless it ignores or catches the signal; its
 # next write is E_PIPE. The kernel says
 # when the last descriptor for an end goes (NOTE_CLOSED); a pipe whose
-# two ends are gone is free again.
+# two ends are gone is free again. A caught signal to a caller whose call
+# is held (NOTE_INTR) ends the call as it stands: a read with E_INTR,
+# having taken nothing, a write with how much went in, or E_INTR if none.
 #
 # A waiting call is held, unanswered, one per process (pp_kinds), as the
 # console server holds a reader. After each held call, and each end
@@ -204,7 +206,8 @@ pp_badf:
         j     pp_answer
 
 # An end of a pipe has no descriptor left: a pipe with neither is free.
-# A process ended: drop the call it had held.
+# A process ended: drop the call it had held. A caller whose call is held
+# has a caught signal waiting: answer it as it stands (pp_intr).
 pp_notice:
         li    t0, NOTE_CLOSED
         bne   a1, t0, 3f
@@ -232,7 +235,9 @@ pp_notice:
         add   t0, t0, s2
         sw    zero, 0(t0)
         j     pp_wait
-3:      li    t0, NOTE_ENDED
+3:      li    t0, NOTE_INTR
+        beq   a1, t0, pp_intr
+        li    t0, NOTE_ENDED
         bne   a1, t0, pp_wait
         li    t0, 3
         mul   t0, a2, t0
@@ -240,6 +245,33 @@ pp_notice:
         add   t1, t1, t0
         sw    zero, 0(t1)
         j     pp_wait
+
+# NOTE_INTR: caller a2, whose call is held, has a caught signal waiting.
+# A held read has taken nothing, since a read is held only while its pipe
+# has nothing for it: E_INTR, and what comes later is the next read's. A
+# held write says how much of it went in, which a reader may have had
+# already, or E_INTR if none did; the rest is the writer's to send again.
+# Either way the call is no longer held, so no pass moves anything for
+# it. A caller holding nothing here any more (answered since) is left
+# alone; the kernel names only a caller still held, so that is a guard.
+pp_intr:
+        mv    s0, a2                   # s0: the caller
+        li    t0, 3
+        mul   t1, a2, t0               # t1: its entries' offset
+        la    t0, pp_kinds
+        add   t0, t0, t1
+        lw    t2, 0(t0)                # t2: its kind of call
+        beqz  t2, pp_wait
+        sw    zero, 0(t0)
+        li    a2, E_INTR
+        li    t0, PP_WRITER
+        bne   t2, t0, pp_answer
+        la    t0, pp_dones
+        add   t0, t0, t1
+        lw    t0, 0(t0)
+        beqz  t0, pp_answer
+        mv    a2, t0
+        j     pp_answer
 
 # pp_serve: for each process with a held call, in process order, move
 # what can be moved, answering each call that is done; then again, while

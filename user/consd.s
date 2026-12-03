@@ -21,7 +21,11 @@
 # console is left alone, so input typed ahead waits in it for whoever
 # comes to read it, and a Ctrl-C typed ahead finds the program it was
 # meant for. A reader's call is held, unanswered, until there is a code
-# point for it (cn_readers), as the kernel held a reader in getc before.
+# point for it (cn_readers), as the kernel held a reader in getc before,
+# or until the kernel says its caller has a caught signal waiting or has
+# stopped (NOTE_INTR), when it answers E_INTR, to be made again: a read
+# is answered once, with all it gets, so a held read has had nothing.
+# That notice is the server's only source of E_INTR but SIGTTIN's.
 #
 # The foreground is the server's: the shell names each job it runs with
 # CN_FOREGROUND, and the server sends it SIGINT at Ctrl-C and SIGTSTP at
@@ -107,6 +111,8 @@ cn_answer:
 cn_notice:
         li    t0, NOTE_IRQ             # input has come, or the console
         beq   a1, t0, cn_serve         # has closed
+        li    t0, NOTE_INTR            # a reader has a caught signal
+        beq   a1, t0, cn_intr
         li    t0, NOTE_ENDED           # NOTE_CLOSED: its one handle needs
         bne   a1, t0, cn_wait          # no tidying
         li    t0, 3                    # a reader no longer
@@ -125,6 +131,27 @@ cn_notice:
         sw    t0, cn_tgrp
         sw    zero, cn_lead
         j     cn_wait
+
+# NOTE_INTR: reader a2 (a thread's slot, if a thread reads), whose call
+# is held, has a caught signal waiting, the foreground's SIGINT at Ctrl-C
+# or any other, or its process has stopped, at Ctrl-Z or any other stop.
+# A held read has had nothing, since a read is answered once, with all
+# it gets: E_INTR, and what comes later is for its next read, made after
+# the handler or once it goes on. A caller not reading any more
+# (answered since) is left alone; the kernel names only a held caller,
+# so that is a guard. Then back to receive, not on to serve: the next
+# notice may name another reader, which must not be given input first.
+cn_intr:
+        li    t0, 3
+        mul   t0, a2, t0
+        la    t1, cn_readers
+        add   t1, t1, t0
+        lw    t0, 0(t1)
+        beqz  t0, cn_wait
+        sw    zero, 0(t1)
+        mv    s0, a2
+        li    a2, E_INTR
+        j     cn_answer
 
 # open(): a descriptor for the console, the caller's lowest free one.
 cn_open:
@@ -260,8 +287,13 @@ cn_keyfg:
         mv    a1, s0
         li    a2, 0
         sys
-        lw    t0, cn_fg                # a Ctrl-C typed ahead, kept since it
-        bltz  t0, cn_serve             # ended nothing then, is for this one:
+# A Ctrl-C typed ahead, kept since it ended nothing then, is for this
+# one. The pass goes on after it (cn_serve), unlike a key read from the
+# console (cn_drain): cn_give answers every held reader while the buffer
+# holds anything, so with input left in it no reader is held, and none
+# can be the foreground's, stopped or about to run a handler.
+        lw    t0, cn_fg
+        bltz  t0, cn_serve
         lw    t0, cn_keys
         bnez  t0, cn_serve
         li    s6, 0                    # s6: how far into the buffer
@@ -316,7 +348,11 @@ cn_serve:
 # the console, where a later Ctrl-C finds the program it was meant for.
 # While the console has a foreground process, though, it reads
 # everything, to find a Ctrl-C: that kills the process and throws away
-# what was typed before it, as a terminal does.
+# what was typed before it, as a terminal does. A key that signalled
+# ends the pass, and the rest waits in the console for the interrupt:
+# the kernel's notices for the foreground's held reads (cn_intr) come
+# before it, so a reader the key stopped, or whose handler is to run, is
+# answered before anything typed after the key is given out.
 cn_drain:
         lw    t0, cn_closed
         bnez  t0, cn_give
@@ -338,7 +374,7 @@ cn_drain:
         call  cn_kill
         bnez  a0, 3f
         sw    zero, cn_count
-        j     cn_serve                 # one reader fewer, maybe
+        j     cn_arm                   # the notices first (cn_intr)
 3:      mv    a0, s4                   # it ended nothing: kept, for the next
 2:      call  cn_push                  # foreground process or a reader
         j     cn_drain
@@ -476,12 +512,14 @@ cn_sigkey:
 # cn_kill: Ctrl-C or Ctrl-Z: send the foreground signal a0, its whole
 # group if it leads one, for the process that named it. One that ends
 # reads nothing more, and the console is nobody's after. One that goes
-# on (it catches or ignores the signal, KILL_CAUGHT) or stops
-# (KILL_STOPPED) keeps the console, and each read the foreground waits
-# in ends with E_INTR, as a terminal's does: its handler runs now, or a
-# stopped reader leaves the console's input to the shell. a0 = 0 if the
-# key did one of those, else KILL_ENDED or why not, and it ended
-# nothing. Clobbers a1..a3, t0..t3.
+# on (it catches, ignores or blocks the signal, KILL_CAUGHT) or stops
+# (KILL_STOPPED) keeps the console. Its reads are the kernel's to end:
+# it names each held read whose thread is to run a handler or has
+# stopped (NOTE_INTR, cn_intr), and the server answers E_INTR; a read
+# whose signal was ignored or blocked goes on as if no key had come.
+# The server compares no reader with the foreground here: a reader's
+# slot may be a thread's. a0 = 0 if the key did one of those, else
+# KILL_ENDED or why not, and it ended nothing. Clobbers a1..a3, t0..t3.
 cn_kill:
         mv    a3, a0
         lw    a1, cn_fg
@@ -508,32 +546,7 @@ cn_kill:
         sw    t0, cn_tgrp
         sw    zero, cn_lead
 2:      ret
-3:      li    t2, 0                    # t2: each process
-4:      li    t0, 3
-        mul   t3, t2, t0
-        la    t0, cn_readers
-        add   t3, t3, t0               # t3: its entry
-        lw    t0, 0(t3)
-        beqz  t0, 6f                   # not reading
-        lw    t0, cn_lead
-        bnez  t0, 5f
-        lw    t0, cn_fg                # the foreground alone
-        bne   t2, t0, 6f
-        j     7f
-5:      li    a0, SYS_GETPGRP          # or its whole group
-        mv    a1, t2
-        sys
-        lw    t0, cn_tgrp
-        bne   a0, t0, 6f
-7:      sw    zero, 0(t3)
-        li    a0, SYS_REPLY
-        mv    a1, t2
-        li    a2, E_INTR
-        sys
-6:      addi  t2, t2, 1
-        li    t0, NPROC
-        blt   t2, t0, 4b
-        li    a0, 0
+3:      li    a0, 0
         ret
 
 # cn_ttin: reader s6, whose entry is s7, reads while the console's
