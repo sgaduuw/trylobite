@@ -4803,3 +4803,106 @@ disables and then checks should not assume it is quick.
 the budget) and the AGENTS.md budget (18,000,000) 18% over its example
 (15.3% of it); neither is raised. The base was already thinner: 12% and
 14% over (11% and 12% of the budgets).
+
+### 2026-12-03 · The file server copies by words at any alignment
+
+The file server's `fs$memcpy` and `fs$memmove` moved whole words only
+when dst and src sat alike on the 3-tryte words, and `memmove` copied
+backward a tryte at a time whatever the alignment. Rust lays data out 8
+trytes to a unit, and 8 is 2 more than a multiple of 3, so whether a
+copy's two ends sit alike is close to a coin toss, and it flips with a
+frame's size, a field's order, the inode cache's slot (136 trytes a
+slot) or the heap's start. An investigation at 71ffdff found 19% of
+fsd's user steps in these copies, 89% of them a tryte at a time, and a
+misaligned inode copy (128 trytes) at about 2.8 times an aligned one,
+so unrelated changes moved the read path's figures by hundreds of steps
+a copy (filesystem.md, Small files, says the same of the place cache).
+
+Now every copy goes by words. Trytes go one at a time until dst is at
+a word's first tryte, then a whole dst word at a time, then the last
+few. Where src sits alike a dst word is a src word; where not, its
+three trytes are in two src words, `lo` below and `hi` above, and the
+word is `(lo >> k) + (hi << (27 - k))`, k 9 or 18 trits: the two parts
+share no trit, so the sum is exact. Two dst words a turn, so that the
+word read as one's `hi` is the next one's `lo` without a move. A
+`memmove` with dst above src does the mirror image from the end down.
+The routines are in `user/fs_copy.s`, which `user/fsd.s` includes, so
+that a test can assemble them alone; `tools/server.py` reads it with
+the others for `ASM_LEAF` (they take no frame, so it stays 3).
+
+Why no tryte is lost or invented: stores are whole dst words inside
+`[dst, dst + n)` and single trytes outside them, so nothing past either
+end is written. Every src word read holds a tryte the dst word being
+built needs, so a read passes the source's ends by at most two trytes
+and never reaches a page the source does not touch (a word never
+straddles a page). The copy runs in the direction that reads each src
+tryte before any store reaches it, and a word held over from one turn
+to the next was read before the stores since, so an overlap either way
+gives what a copy through a temporary gives. The remainders are `remr`'s
+(-1, 0 or +1 for either sign); `rem`'s takes a negative address's sign,
+and the kernel's addresses are negative, although the server's are not.
+
+- **Tested on the bare machine** (`tests/test_fsd_copy.py`), not under
+  the kernel, because a process's addresses are all positive: each
+  program makes its own page tables, maps its data at positive or at
+  negative virtual addresses, and runs the cases in ring 0, translated
+  as the server is. The cases are the prototype's exhaustive set
+  (memcpy at dst and src offsets 0 to 5, memmove at src offsets 6 to 11
+  and overlaps -6 to +7, each at lengths 0 to 31, 40, 59 to 61, 120, 128
+  and 184): 4,680 at each base, every tryte of each region, guards
+  included, compared with a copy through a temporary worked out in
+  Python. A source alone at either edge of a page whose neighbours are
+  not mapped, at each of a word's three trytes, shows the reads keep to
+  its words: a read past them faults. A third test holds the cost of a
+  misaligned copy and of a backward one within 1.5 times an aligned
+  forward copy. The 3-hart run of each is skipped: the other harts
+  start stopped, so it would repeat the 1-hart run. `FS_COPY` names
+  another routines file to run them on.
+- **Seen to fail.** The model test passed on the old routines and the
+  step test failed on them (780 against 282 steps). Of the prototype's
+  broken variants, a `tins` 8 trits wide failed 144 cases and both edge
+  runs, a backward `shi` by -17 failed 72 cases and both edge runs, and
+  a word loop that stops one word early (`bgt` for `bge`) passed, as it
+  should: the tail copies that word a tryte at a time, the same trytes.
+  On the new routines, an end one tryte late, a left shift of 17, a
+  forward copy for an overlap upward and a backward pair loop that runs
+  one word low each fail the model test; an extra read of the word past
+  `hi` fails only the edge test, and `rem` for `remr` fails the model
+  test only at the negative base (at positive addresses it lands on the
+  right word by luck, reading one it should not, which the edge test
+  catches).
+- **Rejected:** the prototype's four misaligned loops (`shi` and `tins`
+  per case and direction, one word a turn), 1.55 times the aligned cost
+  for an inode and twice the code; unrolling the aligned loop as well,
+  which would make aligned copies cheaper but widen the spread this is
+  for; aligning Rust's data to 3 trytes, which `repr(align)` cannot do
+  (powers of 2 only).
+
+**Measured**, 2026-12-03, against f3fd50f in a worktree of its own.
+The routine's steps (the test's `instret` around the call):
+
+| copy | before | now |
+|---|---|---|
+| 128 trytes, alike | 282 | 240 |
+| 128 trytes, not alike | 780 | 314 |
+| 1,500 trytes forward, alike | 3,018 | 2,518 |
+| 1,500 trytes forward, not alike | 9,012 | 3,279 |
+| 1,500 trytes backward, alike | 9,008 | 2,518 |
+| 1,500 trytes backward, not alike | 9,008 | 3,294 |
+
+fsd's user ticks from `ps` per command, (n = 25 less n = 5) / 20, one
+hart, seed 1958, the clock at 2027-01-01, a 243-block disk: a later
+`cat` of a 2,500-tryte file in blocks 96,040 to 82,361 (-14%), of a
+243-tryte inline file 27,278 to 22,979 (-16%), and `echo 123456789 >>`
+the block file 199,908 to 186,340 (-7%). Steps, step limit lifted, one
+hart: `cp`'s test 10,225,332 to 9,907,709 (budget 25M), redirected files
+17,909,230 to 17,634,784 (20M), the daemons 8,596,311 to 8,471,766
+(10M), two writers 9,095,719 to 8,864,417 (20M). `make benchmark`
+588,147,458 to 585,830,035 steps, which also moves with how the pipe's
+processes are scheduled. The server's image 92,859 to 93,075 trytes,
+still 6 pages; its deepest chain 9,504 of 29,520 both.
+
+- **Not here.** `memset` goes by words already; `ll$ld4` and `ll$st4`
+  cost as much as the copies did, from a byte a tryte, not alignment;
+  the kernel's `copyin` and `copyout` (`kernel/rt.s`) still go by words
+  only when both ends start a word, and would take the same change.

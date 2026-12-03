@@ -429,3 +429,24 @@ def test_reads_keep_to_the_words_that_hold_the_source(negative: bool) -> None:
     out = run_program(source, ram_pages)
     assert out.trap is None, f"trapped, cause {out.trap}: a read past the source"
     assert out.failures == 0, f"{out.failures} wrong, first {cases[out.first]}"
+
+
+def steps(case: Case) -> int:
+    source, ram_pages = program([case], 0)
+    out = run_program(source, ram_pages)
+    assert out.trap is None and out.failures == 0, out
+    return out.steps
+
+
+def test_misaligned_and_backward_copies_cost_about_what_aligned_ones_do() -> None:
+    # Rust lays data out 8 trytes to a unit, so whether dst and src line
+    # up alike on 3-tryte words is a coin toss that a frame's size or a
+    # field's order flips: a copy at any alignment, and memmove's
+    # backward copy, keep within half again of the aligned forward cost.
+    aligned = steps(memcpy_case(0, 0, 128))
+    for s in (2, 1):  # dst - src: 1, then 2, past a multiple of 3
+        misaligned = steps(memcpy_case(0, s, 128))
+        assert misaligned <= 1.5 * aligned, (s, misaligned, aligned)
+    forward = steps(memcpy_case(0, 0, 1500))
+    backward = steps(memmove_case(6, 3, 1500))  # dst 3 above: from the end
+    assert backward <= 1.5 * forward, (backward, forward)
