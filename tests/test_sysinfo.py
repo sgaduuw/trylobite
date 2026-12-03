@@ -434,6 +434,55 @@ def test_a_sleeper_wakes_on_time_beside_a_busy_process():
     assert run(init, spin, harts=1).code_of(0) == 0
 
 
+def alarm_lateness(call: str) -> int:
+    """How late SIGALRM's handler runs, in ticks, for init alone on one
+    hart: it catches SIGALRM, yields for a slice of its own, sets an
+    alarm 300 ticks away and makes the call `call` in a loop until the
+    handler has run."""
+    init = f"""
+        .gp   USER_GP
+        li    a0, SYS_SIGACTION
+        li    a1, SIGALRM
+        li    a2, SIG_CATCH
+        la    a3, a_h
+        sys
+        li    a0, SYS_YIELD
+        sys
+        csrr  s0, time
+        addi  s0, s0, 300              # s0: when it rings
+        mv    a1, s0
+        li    a2, ALARM_SIGNAL
+        li    a0, SYS_ALARM
+        sys
+1:      li    a0, {call}
+        sys
+        lw    t0, a_at
+        beqz  t0, 1b
+        sub   a1, t0, s0
+        li    a0, SYS_EXIT
+        sys
+a_h:    csrr  t0, time
+        sw    t0, a_at
+        li    a0, SYS_SIGRETURN
+        sys
+        .align 1
+a_at:   .word 0
+"""
+    return run(init, harts=1, max_steps=600_000).code_of(0)
+
+
+def test_an_alarm_set_by_a_busy_process_rings_on_time():
+    # Each yield is a pick, which rings an alarm whose time has come; a
+    # getpid returns to the caller without one, so only its slice, cut
+    # short at the earliest sleeper's time, ends it then rather than
+    # when the slice would. Starting the handler costs the same either
+    # way (some 13,000 ticks), so the difference is the timer's lateness
+    # alone.
+    calm = alarm_lateness("SYS_YIELD")
+    busy = alarm_lateness("SYS_GETPID")
+    assert busy - calm < L["QUANTUM"] // 4, (calm, busy)
+
+
 def test_sleep_waits_for_the_clock_and_is_not_a_deadlock():
     # The only process sleeps: nothing runs or waits for anything else,
     # which without sleep in the kernel's reckoning would read as stuck.
