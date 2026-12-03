@@ -609,6 +609,7 @@ LIBRARIES = {
     "trycrypto": f'path = "{ROOT / "lib" / "rust" / "trycrypto"}"',
     "tryssh": f'path = "{ROOT / "lib" / "rust" / "tryssh"}"',
     "trysvc": f'path = "{ROOT / "lib" / "rust" / "trysvc"}"',
+    "tryhttp": f'path = "{ROOT / "lib" / "rust" / "tryhttp"}"',
     "tryfs": f'path = "{ROOT / "lib" / "rust" / "tryfs"}", features = ["alloc"]',
 }
 CRYPTO = {"trycrypto", "tryssh"}

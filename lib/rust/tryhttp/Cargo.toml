@@ -1,0 +1,8 @@
+[package]
+name = "tryhttp"
+version = "0.1.0"
+edition = "2024"
+description = "The I/O-free logic of sbin/httpd: request paths, percent coding"
+
+[lib]
+path = "src/lib.rs"
