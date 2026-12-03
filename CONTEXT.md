@@ -4930,7 +4930,8 @@ after the put), an abort drops them all, so what is lent is what an
 `iget` would copy. `f` gets the record alone while `self` is borrowed
 for the call, so it can change nothing, and it cannot keep the
 reference. Tests (`lib/rust/tryfs/src/tests.rs`): the lend equals
-`iget` for a file, a directory, warm and after a mount, and a missing
+the tree's own record, decoded, for a file, a directory and the root,
+warm and after a mount (not `iget`, which lends through it), and a missing
 inode gives E_IO without running `f`; after an `iput` of a new size
 and mode, before and after a commit and a mount, the lend shows them;
 after an abort it shows the committed record, not the put; and the
