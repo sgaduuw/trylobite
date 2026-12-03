@@ -153,7 +153,11 @@ def test_no_notice_once_the_call_is_answered(harts):
     # The server is in recv, not receive, when the signal comes, and
     # answers 42 before it receives again: the call happened, the client
     # sees 42 and then its handler, and the server's next receive is the
-    # client's second call, not a notice.
+    # client's second call, not a notice. The one-hart case is the
+    # decisive one: there the server looks before the client's handler
+    # has run, so only the ST_REPLY test keeps the notice out. On three
+    # harts the handler has usually run first and nothing is pending
+    # anyway; do not drop the one-hart case as redundant.
     init = report(
         spawn(1, "s1"),
         spawn(2, "s2"),
@@ -597,7 +601,10 @@ def test_the_disk_server_finishes_a_read_whose_caller_is_signalled(harts):
     # in flight was safe by luck: its interrupt came first, the reply
     # went, and the kernel then dropped the stale notice.) Each client
     # exits with the reads that came back * 1000 + c_hits; init prints
-    # whether it signalled a held read at all. On one hart the clients
+    # whether it signalled a held read at all. A signal that lands after
+    # a reply, as the client makes its next call, cuts that call short
+    # with E_INTR before the server takes it, which is right: the client
+    # calls again without counting it. On one hart the clients
     # run in step and process 3's read is in flight each time, so only
     # three harts show the old loss; both check that every read comes
     # back.
@@ -613,6 +620,8 @@ def test_the_disk_server_finishes_a_read_whose_caller_is_signalled(harts):
         li    a3, 1
         li    a4, V_BLOCK
         sys
+        li    t0, E_INTR               # cut short before the server took
+        beq   a0, t0, 1b               # it: not a read, so again
         bnez  a0, 2f
         addi  s4, s4, 1
         addi  s3, s3, -1
