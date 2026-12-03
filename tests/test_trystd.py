@@ -19,10 +19,12 @@ def shell():
     return assemble_file(ROOT / "shell.s")
 
 
-def session(shell, typed: str, disk=None, link=None, max_steps=60_000_000):
+def session(shell, typed: str, disk=None, link=None, max_steps=60_000_000, clock=None):
     """What the shell said to typed, the kernel's messages left out."""
     disk = disk or bin_disk(programs=(RSTD,), notes=NOTES)
-    result = run_image(shell, input=typed, disk=disk, link=link, max_steps=max_steps)
+    result = run_image(
+        shell, input=typed, disk=disk, link=link, max_steps=max_steps, clock=clock
+    )
     assert result.exit_code == 0, result.console
     return re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
 
@@ -167,29 +169,39 @@ def test_xargs_runs_a_command_on_the_words_it_reads(shell):
 
 def test_httpd_serves_files_that_fetch_gets(shell):
     # httpd says its URL and closes standard output; fetch - reads it,
-    # by which time httpd listens.
-    disk = bin_disk(notes=NOTES)
+    # by which time httpd listens. It serves /var/www (tests/test_httpd.py
+    # has the rest of what it does).
+    disk = bin_disk()
+    made = Filesystem.load(disk[0])
+    made.mkdir("var")
+    made.mkdir("var/www")
+    made.write("var/www/index.html", NOTES)
+    made.utimes("var/www/index.html", 1_800_000_000, 1_800_000_000)
+    made.save(disk[0])
     out = session(
         shell,
-        "httpd -n 1 notes | fetch -\nhttpd -n 1 / | fetch -i -\n"
-        "httpd -n 1 -p 8080 nope | fetch -\nfetch http://10.0.0.2:9/\n"
-        "fetch ftp://x\nhttpd -p 0\n",
+        "httpd -n 1 | fetch -\nhttpd -n 1 -p 8080 | fetch -i -\n"
+        "httpd -n 1 -p 8080 | { read u; fetch ${u}nope; }\n"
+        "fetch http://10.0.0.2:9/\nfetch ftp://x\nhttpd -p 0\nhttpd notes\n",
         disk,
         link="loop",
+        clock=1_700_000_000,  # before 2026: no Date
     )
     assert out == (
-        "$ httpd -n 1 notes | fetch -\n"
-        "httpd: 10.0.0.2:49152 GET /notes HTTP/1.0 200\n"
+        "$ httpd -n 1 | fetch -\n"
+        'httpd: 10.0.0.2:49152 10.0.0.2:80 "GET / HTTP/1.0" 200 12\n'
         f"{NOTES}"
-        "$ httpd -n 1 / | fetch -i -\n"
-        "httpd: 10.0.0.2:49153 GET / HTTP/1.0 200\n"
-        "HTTP/1.0 200 OK\nContent-Type: text/plain\nContent-Length: 17\n\n"
-        "bin/\nnotes\nsbin/\n"
-        "$ httpd -n 1 -p 8080 nope | fetch -\n"
-        "httpd: 10.0.0.2:49154 GET /nope HTTP/1.0 404\n"
+        "$ httpd -n 1 -p 8080 | fetch -i -\n"
+        'httpd: 10.0.0.2:49153 10.0.0.2:8080 "GET / HTTP/1.0" 200 12\n'
+        "HTTP/1.0 200 OK\nContent-Type: text/html; charset=utf-8\n"
+        "Content-Length: 12\nLast-Modified: Fri, 15 Jan 2027 08:00:00 GMT\n"
+        f"Connection: close\n\n{NOTES}"
+        "$ httpd -n 1 -p 8080 | { read u; fetch ${u}nope; }\n"
+        'httpd: 10.0.0.2:49154 10.0.0.2:8080 "GET /nope HTTP/1.0" 404 10\n'
         "not found\nfetch: http://10.0.0.2:8080/nope: 404 Not Found\nsh: exit 1\n"
         "$ fetch http://10.0.0.2:9/\n"
         "fetch: http://10.0.0.2:9/: connection refused\nsh: exit 1\n"
         "$ fetch ftp://x\nfetch: ftp://x: only http:// URLs\nsh: exit 1\n"
-        "$ httpd -p 0\nusage: httpd [-n COUNT] [-p PORT] [PATH]\nsh: exit 2\n$ \n"
+        "$ httpd -p 0\nusage: httpd [-n COUNT] [-p PORT]\nsh: exit 2\n"
+        "$ httpd notes\nusage: httpd [-n COUNT] [-p PORT]\nsh: exit 2\n$ \n"
     )
