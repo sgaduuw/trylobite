@@ -4690,6 +4690,17 @@ and rebooting.
   is still stopping after `GRACE` and 2,000,000 more. A second stop, or a
   reread, changes nothing about a stop in progress. A stopped service is
   not started again until asked; a restart always starts it, a rogue too.
+- **A start's answer says whether it started.** svcd answered 0 to a
+  start whatever `start()` did, so `svctl start` of a program that is not
+  there exited 0 and said nothing, and a start of a stopping service (which
+  ends stopped) did too. Now a start that leaves the service failed answers
+  `SVC_NOSTART` plus the error, and a stopping one `E_BUSY`; svctl says
+  `did not start: WHY` or `is stopping` and exits 1. The error is offset,
+  not sent bare, because the bare one collides with svcd's own refusals: a
+  missing program is `E_NOENT`, which already means "no such service", and
+  svctl cannot tell the two apart from one number. Only a start a call asked
+  for is answered; a service started again after a fault has no caller, and
+  is said on the console.
 - **A reread adds, never starts or stops.** New services are added
   unstarted, new settings apply at the next start, a running service
   whose file is gone or off keeps running as a rogue. A service started

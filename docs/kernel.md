@@ -1596,7 +1596,15 @@ length)`, the name in the caller's memory, which svcd reads with
 checks a file's name (`E_INVAL` if it is none, `E_FAULT` if it is not
 in the caller's memory), then looks up among its services (`E_NOENT`).
 svcd answers at once, 0, once the signal is sent or the start done: it
-holds no call open. `SVC_STOP` sends SIGTERM and the state is
+holds no call open. A start (`SVC_START`, or `SVC_RESTART` of one not
+running) that leaves the service `failed` answers `SVC_NOSTART` plus
+the error that stopped it (`E_NOENT` for a program it cannot find,
+`E_2BIG` for an environment too big for `ENV_MAX`), a number below
+every `E_`, since the bare error would read as one of svcd's own
+refusals (`E_NOENT` is also "no such service"). `SVC_START` of a service
+that is stopping answers `E_BUSY`: the stop will end it, so 0 would say
+it is running or about to be. A service starting again after a stop or a
+fault has no caller to tell, and is said on the console alone. `SVC_STOP` sends SIGTERM and the state is
 `stopping`; svcd sends SIGKILL if the process is still there `GRACE`
 ticks later (3,000,000, about 3 seconds), from its one alarm, which is
 always at the earliest such deadline (`NOTE_ALARM`), and when it ends,
@@ -1644,7 +1652,9 @@ lists and changes the services:
 - `svctl check NAME` exits 0 for a running service, else 1, saying
   `NAME(ok)` or `NAME(failed)`.
 - `svctl start|stop|restart|reload NAME` make those calls (root only,
-  `svctl: not allowed` for anyone else, as svcd says `E_PERM`), and
+  `svctl: not allowed` for anyone else, as svcd says `E_PERM`); a start
+  that fails is `svctl: NAME did not start: WHY` and a start of a stopping
+  service `svctl: NAME is stopping`, each exit 1 (svcd's answers above);
   `stop` and `restart` ask the status every 500,000 ticks until the
   service is no longer `stopping`, `svctl: NAME did not stop` and exit 1
   if it still is after `GRACE` and 2,000,000 ticks more. A name that

@@ -21,7 +21,9 @@
 //! until the service is no longer stopping, and say so, exit 1, if it
 //! still is by the time svcd's grace and a little more have passed. A
 //! program of /etc/init is init's, not svcd's: refused, as is a name no
-//! service can have, before svcd is asked.
+//! service can have, before svcd is asked. A start svcd answers with
+//! its failure, or because the service is stopping (it will end stopped),
+//! is said and exit 1: the call is not what ran.
 //!
 //! `enable`, `disable`, `set` and `get` are for the files of /etc/svc.d,
 //! and root's, which the file system sees to: a service file is mode 640
@@ -176,6 +178,14 @@ fn change(verb: &str, name: &str) -> i32 {
             Some(sys::E_NOENT) => complain_of(name, "is not a service"),
             // Of the calls with a name valid here, only reload's can be E_INVAL.
             Some(sys::E_INVAL) => complain_of(name, "is not running"),
+            // A stopping service will end stopped: not started, though not refused.
+            Some(sys::E_BUSY) => complain_of(name, "is stopping"),
+            // Why svcd's start did not, as its own answer's offset from SVC_NOSTART.
+            Some(n) if n <= sys::SVC_NOSTART => {
+                let mut line = Line::new();
+                line.str("svctl: ").str(name).str(" did not start: ").str(io::Error::from_raw(n - sys::SVC_NOSTART).description());
+                line.eprint();
+            }
             _ => svcd_failed(&e),
         }
         return 1;

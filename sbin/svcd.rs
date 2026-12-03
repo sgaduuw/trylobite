@@ -229,8 +229,12 @@ fn call(all: &mut Vec<Service>, me: &users::Cred, from: i32, words: [i32; 3]) ->
     match op {
         sys::SVC_STOP => stop(s, false),
         sys::SVC_RESTART if running => stop(s, true),
-        // Not running: a start (one running or stopping is left alone by it).
-        sys::SVC_START | sys::SVC_RESTART if !running => fresh(s, me),
+        // A stop is under way and will end it: not an answer of 0, which
+        // says it is running or about to be.
+        sys::SVC_START if s.state == State::Stopping => return sys::E_BUSY,
+        // Not running: a start, whose failure is the caller's to be told.
+        sys::SVC_START | sys::SVC_RESTART if !running => return fresh(s, me),
+        // (A running one is left alone by a start.)
         sys::SVC_RELOAD if s.state != State::Running => return sys::E_INVAL,
         sys::SVC_RELOAD => {
             if let Some(c) = s.child.as_mut() {
@@ -259,10 +263,10 @@ fn stop(s: &mut Service, again: bool) {
     }
 }
 
-/// Start `s` as a new service: its starts again begin at none.
-fn fresh(s: &mut Service, me: &users::Cred) {
+/// Start `s` as a new service: its starts again begin at none. As `start`.
+fn fresh(s: &mut Service, me: &users::Cred) -> i32 {
     s.restarts = 0;
-    start(s, me);
+    start(s, me)
 }
 
 /// Read /etc/svc.d again (SVC_REREAD). A service of the same name that is
@@ -463,8 +467,14 @@ fn order(all: &[Service]) -> Vec<usize> {
 }
 
 /// Start service `s` wholly as its user, with its environment and
-/// groups, then take back svcd's own environment and groups.
-fn start(s: &mut Service, me: &users::Cred) {
+/// groups, then take back svcd's own environment and groups. 0 if it is
+/// running, else the service is failed and the answer is SVC_NOSTART plus
+/// the error that stopped it: the call's own, so that svctl can say why,
+/// kept apart from the answers svcd gives for a call it refuses, which a
+/// bare error (E_NOENT for a missing program, say) would be taken for.
+/// Only a start asked for by a call is answered; the others are said on
+/// the console.
+fn start(s: &mut Service, me: &users::Cred) -> i32 {
     let mut started = Err(io::Error::from_raw(sys::E_INVAL));
     let mut set = true;
     for (key, value) in &s.env {
@@ -498,16 +508,20 @@ fn start(s: &mut Service, me: &users::Cred) {
         (false, _, _) => {
             say(&[&s.name, ": its environment is too big"]);
             s.state = State::Failed;
+            sys::SVC_NOSTART + sys::E_2BIG
         }
         (_, Err(e), _) | (_, _, Err(e)) => {
             say(&[&s.name, ": cannot start: ", e.description()]);
             s.state = State::Failed;
+            // An error with no number of the kernel's is none svctl can name.
+            sys::SVC_NOSTART + e.raw_os_error().unwrap_or(sys::E_INVAL)
         }
         (_, _, Ok(child)) => {
             let mut line = Line::new();
             line.str("svcd: started ").str(&s.name).str(", process ").num(child.id() as i64).eprint();
             s.child = Some(child);
             s.state = State::Running;
+            0
         }
     }
 }

@@ -798,6 +798,40 @@ def test_a_disabled_service_that_cannot_start_is_failed_and_off(shell):
     assert output_of(console, "svctl ls on") == "", console
 
 
+def test_a_start_that_fails_says_so_and_exits_1(shell):
+    console = session(
+        shell,
+        {"d": "svc.cmd=no-such-program\nsvc.user=_dhcp\nsvc.disabled=1\n"},
+        "svctl start d\necho $?\nsvctl check d\n",
+    )
+    assert "svcd: d: cannot start" in console, console
+    assert output_of(console, "svctl check d").startswith("d(failed)\n"), console
+    assert output_of(console, "echo $?") == "1\n", console
+    # svcd's reply is the spawn's error, so that svctl says why. A missing
+    # program is E_NOENT to the spawn, which svcd also answers for a name
+    # that is no service: the two must not read alike.
+    said = "svctl: d did not start: no such file or directory\n"
+    assert said in output_of(console, "svctl start d"), console
+
+
+def test_start_of_a_stopping_service_says_so_and_exits_1(shell):
+    # `svcask 2` stops it and returns at once, SIGTERM ignored, so the
+    # service is stopping for the grace, which a start must not be taken
+    # for success on: it would end stopped all the same.
+    console = session(
+        shell,
+        {"t": ignoring_term()},
+        "svcask 2 t\nsvctl start t\necho $?\nsleep 4000000\nsvcask 0 text\n",
+        programs=(SVCASK, SVCTERM),
+    )
+    assert output_of(console, "svctl start t") == (
+        "svctl: t is stopping\nsh: exit 1\n"
+    ), console
+    assert output_of(console, "echo $?") == "1\n", console
+    assert "t stopped on - 0 signal=9" in output_of(console, "svcask 0 text"), console
+    assert console.count("svcd: started t, process") == 1, console
+
+
 def test_set_refuses_a_cmd_that_names_no_program(shell):
     # svcd leaves such a file out, so svctl must not write it: one
     # predicate, trysvc's, for what a file says.

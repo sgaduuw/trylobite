@@ -1420,15 +1420,30 @@
                                           # to buffer: the whole text's length, so
                                           # a reply above size is a cut one; E_FAULT
         .equ  SVC_START, 1                # start(name, length): the service
-                                          # NAME, name's trytes copied in: 0;
+                                          # NAME, name's trytes copied in: 0 (it
+                                          # is running, or was already);
                                           # E_INVAL (not a name), E_FAULT (not in
-                                          # your memory), E_NOENT, E_PERM
-        .equ  SVC_STOP, 2                 # stop(name, length): as start
-        .equ  SVC_RESTART, 3              # restart(name, length): as start
-        .equ  SVC_RELOAD, 4               # reload(name, length): as start; E_INVAL
+                                          # your memory), E_NOENT, E_PERM; E_BUSY
+                                          # (it is stopping, and will end
+                                          # stopped: ask again once it has);
+                                          # SVC_NOSTART plus an error number (the
+                                          # start left it failed, as spawn or
+                                          # E_2BIG, the environment, said)
+        .equ  SVC_STOP, 2                 # stop(name, length): as start, but
+                                          # never E_BUSY or SVC_NOSTART
+        .equ  SVC_RESTART, 3              # restart(name, length): as start, but
+                                          # never E_BUSY (a stopping one is started
+                                          # again once it has ended); SVC_NOSTART
+                                          # too only when it was not running
+        .equ  SVC_RELOAD, 4               # reload(name, length): as stop; E_INVAL
                                           # too if it is not running
         .equ  SVC_REREAD, 5               # reread(): svcd reads /etc/svc.d again: 0;
                                           # E_PERM
+        .equ  SVC_NOSTART, -100           # a start that failed answers this plus
+                                          # its error (-101 and below), outside
+                                          # every E_ so that a missing program,
+                                          # which spawn says is E_NOENT, is not
+                                          # taken for a service that does not exist
 
 # --- the filesystem (docs/filesystem.md) ----------------------------------------
 # Blocks 0 and 1 are the two superblocks; every other block is free, a
