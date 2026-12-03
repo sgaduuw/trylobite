@@ -439,3 +439,85 @@ def test_a_write_whose_buffer_fails_part_way_says_how_much_went_in():
         io("SYS_READ", 0, "buf", 300),
     )
     assert said(run(program)) == [0, 243, 0, 243, 0]
+
+
+def sigpipe_writer(*sizes: int) -> str:
+    """Program 1: catch SIGPIPE, counting it, then write each size from
+    the write end it inherits (1), then 1 more; exit with the first
+    write's answer times 1000, the signals caught times 10, and 1 if the
+    last write was E_PIPE. The last write is the next one after the
+    reader goes: by then the pipe has no reader at all."""
+    writes = "".join(
+        f"""
+        {io("SYS_WRITE", 1, "wdata", n)}"""
+        + ("\n        sw    a0, w_first" if i == 0 else "")
+        for i, n in enumerate(sizes)
+    )
+    return f"""
+        .gp   USER_GP
+        li    a0, SYS_SIGACTION
+        li    a1, SIGPIPE
+        li    a2, SIG_CATCH
+        la    a3, w_h
+        sys
+        {writes}
+        {io("SYS_WRITE", 1, "wdata", 1)}
+        li    t2, 0                    # t2: 1 if it was E_PIPE
+        li    t0, E_PIPE
+        bne   a0, t0, 1f
+        li    t2, 1
+1:
+        lw    t0, w_first
+        li    t1, 1000
+        mul   a1, t0, t1
+        lw    t0, w_hits
+        li    t1, 10
+        mul   t0, t0, t1
+        add   a1, a1, t0
+        add   a1, a1, t2
+        {EXIT}
+w_h:    lw    t0, w_hits
+        addi  t0, t0, 1
+        sw    t0, w_hits
+        li    a0, SYS_SIGRETURN
+        sys
+        .align 1
+w_first: .word 0
+w_hits: .word 0
+wdata:  .zero 1000
+"""
+
+
+def test_a_write_with_some_in_when_the_reader_goes_says_how_much():
+    # 1000 trytes: 729 go in and the writer is held for the rest; then
+    # the last reader goes. The write answers 729, and SIGPIPE comes as
+    # well; the next write is E_PIPE, with SIGPIPE again.
+    program = report(
+        PIPE,
+        sys("SYS_FDFLAGS", 0, "FD_NOINHERIT"),  # init is the only reader
+        spawn(1, "s1"),
+        held("s1"),
+        sys("SYS_CLOSE", 0),
+        f"{wait_for('s1')}\n        mv a0, a1",
+        data=PINFO,
+    )
+    result = run(program, sigpipe_writer(1000))
+    assert said(result) == [0, 0, 0, 0, 0, 729 * 1000 + 2 * 10 + 1]
+
+
+def test_a_write_with_none_in_when_the_reader_goes_is_e_pipe():
+    # init fills the pipe first, so the writer's 5 wait with none of it
+    # in; then the last reader goes. That write is E_PIPE, as is the
+    # next, each with SIGPIPE.
+    program = report(
+        PIPE,
+        sys("SYS_FDFLAGS", 0, "FD_NOINHERIT"),
+        io("SYS_WRITE", 1, "full", 729),
+        spawn(1, "s1"),
+        held("s1"),
+        sys("SYS_CLOSE", 0),
+        f"{wait_for('s1')}\n        mv a0, a1",
+        data=PINFO + "full: .zero 729\n",
+    )
+    result = run(program, sigpipe_writer(5))
+    assert said(result) == [0, 0, 729, 0, 0, 0, L["E_PIPE"] * 1000 + 2 * 10 + 1]

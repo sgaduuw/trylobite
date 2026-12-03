@@ -1110,7 +1110,8 @@ Eelco asked for pipes, on the descriptors of #35 and #36.
   short count: the shell's `puts` and `bin/hello` write once and do not
   loop, and POSIX promises whole writes for small ones anyway. (Since
   2026-12-03, "A failed pipe read or write takes or adds nothing", a
-  write whose buffer fails part way answers how much went in.)
+  write whose buffer fails part way, or whose last reader goes after
+  some of it went in, answers how much went in.)
 - **`FD_NOINHERIT` (`fdflags`, 22)**, Unix's close-on-exec: without it
   every child inherits the shell's copies of the pipe ends, and a reader
   holding a write end itself never sees the end. Descriptors grew a
@@ -5034,9 +5035,15 @@ and a call that reports an error did not happen.
   process on init's word and poll `SYS_PROC` until each is held, so
   arrival is the same on one hart and three, and both fail when the
   walk runs from the top down.
-- **Left as it is**: a write that has put chunks in when its last
-  reader goes still answers `E_PIPE` (and `SIGPIPE`), though part of it
-  went in, and the reader may have had some of it before it closed;
-  Linux answers the count there. No data is lost, only the count is
-  wrong, and changing it changes what a writer that ignores `SIGPIPE`
-  sees, so it is the owner's call.
+- **A write with chunks in when its last reader goes answers the
+  count** (the owner decided, 2026-12-03, as Linux does). It answered
+  `E_PIPE` though part of it had gone in, and the reader may have had
+  some of that before it closed. Now it answers how much went in and is
+  still sent `SIGPIPE`, so a writer that does not catch or ignore it
+  ends as before; one that does sees the count, and its next write is
+  `E_PIPE`. A write with none of it in is `E_PIPE`, as before. trystd's
+  `write_all` writes again after a short count, so a Rust writer still
+  ends with `BrokenPipe`. The owner kept the other two answers as they
+  are: a write whose buffer fails part way answers the count, and a
+  read round the ring whose second copy fails is `E_FAULT` and takes
+  nothing.

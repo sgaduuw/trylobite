@@ -15,13 +15,13 @@
 # gives 0, the end. A read whose copy to the caller fails is E_FAULT and
 # takes nothing: what it would have had stays for the next read, as it
 # does for a reader killed before the answer reaches it. A write
-# waits until all n trytes have gone into the buffer, so a writer never
-# sees a partial count unless a copy from its buffer fails: then it is
-# E_FAULT if none of it went in, or how much did (a reader may have that
-# already). It fails with E_PIPE once every read end
-# has closed: nobody would read it. The writer is sent
-# SIGPIPE then too, as Unix sends it, which ends it unless it ignores or
-# catches the signal. The kernel says
+# waits until all n trytes have gone into the buffer, so a writer sees a
+# partial count only when it cannot finish after some went in, which a
+# reader may have had already: a copy from its buffer fails (E_FAULT if
+# none of it went in), or every read end closes (E_PIPE if none went
+# in: nobody would read it). The writer is sent SIGPIPE then, as Unix
+# sends it, which ends it unless it ignores or catches the signal; its
+# next write is E_PIPE. The kernel says
 # when the last descriptor for an end goes (NOTE_CLOSED); a pipe whose
 # two ends are gone is free again.
 #
@@ -340,6 +340,13 @@ pp_serve:
         li    a2, KILL_ANY
         li    a3, SIGPIPE
         sys
+# What of it went in has happened, and a reader may have had it before
+# it went: the write says how much, as Linux's does, and the next write
+# is E_PIPE. Only a write with none of it in is E_PIPE.
+        la    t0, pp_dones
+        add   t0, t0, s7
+        lw    a2, 0(t0)
+        bnez  a2, 7f
         li    a2, E_PIPE
         j     7f
 6:      li    t0, PP_SIZE              # or room for some of the rest
