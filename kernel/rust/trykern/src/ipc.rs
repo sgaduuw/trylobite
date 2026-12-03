@@ -22,7 +22,7 @@
 use crate::layout::*;
 use crate::mem::{page_left, user_at};
 use crate::proc::Proc;
-use crate::trytes;
+use crate::{signal, trytes};
 use crate::word::{Word, load_small_at};
 
 /// What a system call's stub does next: resume the caller, or schedule
@@ -106,7 +106,8 @@ pub fn call(p: Proc) -> i32 {
 }
 
 /// receive(): a notice first (an interrupt's, then its alarm's, then a
-/// closed handle's, then a notification's, then an ending's), else the
+/// closed handle's, then a notification's, then an ending's, then a held
+/// caller's caught signal), else the
 /// next caller by slot after the last one taken, wrapping (round robin,
 /// which tests/test_ipc.py pins), else sleep until rouse wakes it.
 #[unsafe(no_mangle)]
@@ -166,8 +167,9 @@ pub extern "C" fn rk_sys_receive(p: *mut u8) -> i32 {
 }
 
 /// receive's notices, in order: an interrupt's, then its alarm's, then
-/// a closed handle's, then a notification's, then an ending's. The
-/// caller's result if there is one, else NONE.
+/// a closed handle's, then a notification's, then an ending's, then a
+/// held caller's caught signal. The caller's result if there is one,
+/// else NONE.
 fn take_notice(p: Proc) -> i32 {
     let src = first_set(p.at(PCB_IRQS), NSRC as i32);
     if src != NONE {
@@ -188,6 +190,31 @@ fn take_notice(p: Proc) -> i32 {
     let pid = first_flag(p.at(PCB_NOTES), NPROC as i32);
     if pid != NONE {
         return notice(p, NOTE_ENDED, pid as Word);
+    }
+    if load_small_at(p.0, PCB_INTRS) != 0 {
+        let c = interrupted_caller(p);
+        if c != NONE {
+            return notice(p, NOTE_INTR, c as Word);
+        }
+        p.set(PCB_INTRS, 0); // none left
+    }
+    NONE
+}
+
+/// The first caller marked for server `p` (PCB_INTR, signal.rs,
+/// tell_server) that is still held by `p` with a signal its mask lets
+/// in, or NONE. Each mark for `p` it passes is cleared, so a held call
+/// is named once for each signal that found it held, and a mark whose
+/// call was answered, or whose signal was taken, since names nobody.
+fn interrupted_caller(p: Proc) -> i32 {
+    let me = p.pid() as i32;
+    for c in Proc::table() {
+        if load_small_at(c.0, PCB_INTR) != 0 && load_small_at(c.0, PCB_PEER) == me {
+            c.set(PCB_INTR, 0);
+            if c.is(ST_REPLY) && signal::waits_for(c) {
+                return c.pid() as i32;
+            }
+        }
     }
     NONE
 }

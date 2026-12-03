@@ -404,6 +404,11 @@
                                           # the receiver's any more
         .equ  NOTE_SIGNAL, 3              # ... process a2 notified the receiver
         .equ  NOTE_ALARM, 4               # ... the receiver's alarm went off
+        .equ  NOTE_INTR, 5                # ... process a2, whose call the
+                                          # receiver holds, has a caught signal
+                                          # waiting: answer it, E_INTR if none of
+                                          # it happened, or hold it on. A server
+                                          # ignores a notice it does not know
 
 # Server names (docs/kernel.md, Names). A server registers a name and the
 # version of the protocol it speaks once it is ready to take calls; a
@@ -644,7 +649,8 @@
 # threads does not block it; the entry ends with sigreturn(frame). Each
 # thread has its own mask of blocked signals. A thread blocked in a
 # system call (not a server's held call) when a caught signal comes
-# gets E_INTR from it, after the handler; trystd calls it again.
+# gets E_INTR from it, after the handler; trystd calls it again. A held
+# call is not cut short: its server hears NOTE_INTR and answers it.
 # SIGKILL cannot be caught, ignored or blocked.
         .equ  SIGHUP,   1
         .equ  SIGINT,   2                 # Ctrl-C, from the console server
@@ -1248,8 +1254,9 @@
                                           # next runs (ipc.rs wakes a server so)
         .equ  PCB_PENDING, 135            # 1 when a notice may wait for receive
                                           # (PCB_IRQS, PCB_RANG, PCB_CLOSED,
-                                          # PCB_SIGNALS, PCB_NOTES): 0 lets it
-                                          # skip looking (Proc::rouse sets it)
+                                          # PCB_SIGNALS, PCB_NOTES, PCB_INTRS):
+                                          # 0 lets it skip looking (Proc::rouse
+                                          # sets it)
         .equ  PCB_CALLERS, 138            # how many processes wait in ST_CALL
                                           # for it: 0 lets receive skip looking
         # 141 to 156 were its block windows' pages (PCB_WINS, below, now);
@@ -1295,7 +1302,14 @@
                                           # to take it in, and receive walks only
                                           # those slots (ipc.rs), all of them if
                                           # it finds nobody there
-        # 168 to 188 are still free
+        .equ  PCB_INTR,   168             # a thread's own: 1 once a caught
+                                          # signal found it in a held call
+                                          # (ST_REPLY) and its PCB_PEER was told
+                                          # (signal.rs, tell_server), until that
+                                          # server's receive looks (NOTE_INTR)
+        .equ  PCB_INTRS,  171             # 1 when a NOTE_INTR may wait: some
+                                          # caller of its has PCB_INTR set
+        # 174 to 188 are still free
         .equ  PCB_TURN,   189             # receive: the caller it took last
         .equ  PCB_DESCS,  192             # NDESC descriptors, three words each: the
                                           # server plus 1 (0 for none), the handle

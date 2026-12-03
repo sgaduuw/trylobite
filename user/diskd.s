@@ -103,11 +103,16 @@ dk_answer:
         sys
         j     dk_wait
 
+# Any other notice is not for the disk server: back to waiting. Taken
+# for NOTE_ENDED, one naming a live process would drop its call, and
+# the caller would wait for ever (docs/kernel.md, Messages for servers).
 dk_notice:
         li    t0, NOTE_IRQ
         beq   a1, t0, dk_done
-        li    t0, 3                    # NOTE_ENDED: its waiting call
-        mul   t0, a2, t0               # failed with it
+        li    t0, NOTE_ENDED
+        bne   a1, t0, dk_wait
+        li    t0, 3                    # its waiting call failed with it
+        mul   t0, a2, t0
         la    t1, dk_ops
         add   t1, t1, t0
         sw    zero, 0(t1)
