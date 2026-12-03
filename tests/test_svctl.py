@@ -647,7 +647,7 @@ def test_a_user_may_not_get_or_set(shell):
         "su -c 'svctl enable a; echo $?' ada\n"
     )
     console, disk = boot(shell, {"a": spinner()}, typed, shipped={"t": SHIPPED_T})
-    denied = r"svctl: /etc/svc\.d/(a|\.svctl\.new): permission denied\n"
+    denied = r"svctl: /etc/svc\.d/(a|\.svctl\.\d+): permission denied\n"
     for command in ("get a", "set a K V", "disable a", "enable t"):
         out = output_of(console, f'su -c "svctl {command}" ada')
         assert re.fullmatch(denied + r"sh: exit 1\n", out), (command, out)
@@ -830,3 +830,27 @@ def test_the_longest_name_can_be_edited(shell):
     text, uid, gid, mode = files_of(disk)[name]
     assert text == spinner() + "svc.disabled=1\nK=V\n", text
     assert (uid, gid, mode) == (0, DHCP_GID, FILE_MODE)
+
+
+def test_a_leftover_temporary_file_does_not_touch_an_edit(shell):
+    # A temporary name shared by every svctl lets one root's edit clobber
+    # another's, so each run writes to a name of its own (its process
+    # number) and neither takes nor removes one it did not make. 9999 is
+    # past the table's 243 slots, so no run is that process; the old fixed
+    # name stands for a file left by an earlier svctl.
+    other = {
+        ".svctl.9999": "svc.cmd=leftover\nsvc.user=_dhcp\n",
+        ".svctl.new": "svc.cmd=older\nsvc.user=_dhcp\n",
+    }
+    console, disk = boot(
+        shell,
+        {"a": spinner(), **other},
+        "svctl set a K V\necho $?\nsvctl disable a\necho $?\n",
+    )
+    assert console.count("$ echo $?\n0\n") == 2, console
+    files = files_of(disk)
+    # The precondition: both leftovers were on the disk, and are still.
+    for name, text in other.items():
+        assert files[name][0] == text, files
+    assert files["a"][0] == spinner() + "K=V\nsvc.disabled=1\n", files
+    assert set(files) == {"a", *other}, files

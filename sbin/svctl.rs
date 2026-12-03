@@ -55,12 +55,12 @@ const USAGE: &str = "usage: svctl ls all|on|off|started|stopped|failed|rogue\n  
 const ENABLED: &str = "/etc/svc.d";
 const SHIPPED: &str = "/usr/share/svc";
 const INIT: &str = "/etc/init";
-/// Where a file is written before it is renamed over its service's. A dot
-/// name, so `valid_name` keeps it out of svcd's list, and a fixed one, so
-/// that it fits whatever the service's name: one made of the name would be
-/// too long for a name at the limit. One svctl writing at a time is the
-/// admin's to see to.
-const TEMP: &str = "/.svctl.new";
+/// Where a file is written before it is renamed over its service's: a dot
+/// name, so `valid_name` keeps it out of svcd's list, then this process's
+/// number (`temp_name`), so that two svctl at once, editing different
+/// services, never share one. Not the service's own name, which would
+/// make a name at the limit too long.
+const TEMP: &str = "/.svctl.";
 /// Ticks between asks of the status while a service stops.
 const POLL: u32 = 500_000;
 /// Ticks past svcd's grace for a stop to show before giving up.
@@ -263,10 +263,33 @@ fn edit(name: &str, share: bool, key: &str, value: Option<&str>) -> i32 {
     if write_service(name, &path, &text) { reread() } else { 1 }
 }
 
+/// The file this run writes before it renames it: TEMP and this process's
+/// number, in decimal by hand (no core::fmt). A process number is the slot
+/// of the table (`NPROC`), so a name is at most 10 code points.
+fn temp_name() -> String {
+    let mut digits = [0u8; 10];
+    let mut at = digits.len();
+    let mut n = process::id();
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    let mut name = join(&[ENABLED, TEMP]);
+    name.push_str(core::str::from_utf8(&digits[at..]).unwrap_or(""));
+    name
+}
+
 /// Put `text` in `path`, service `name`'s file, as svcd takes a file, or
-/// say why not. Written to TEMP and renamed over, so that svcd never reads half a file; and
-/// made 600 first, so that what may be a secret is never readable by the
-/// others, whatever the umask.
+/// say why not. Written to a name of this run's own and renamed over, so
+/// that svcd never reads half a file; made 600 first, so that what may be a
+/// secret is never readable by the others, whatever the umask. The name is
+/// created new: a file already there is another run's (or one left by an
+/// earlier run that was killed, which the admin removes), so this run
+/// fails on it rather than take it, and removes the file only if it made it.
 fn write_service(name: &str, path: &str, text: &str) -> bool {
     let file = match trysvc::parse(text) {
         Ok(file) => file,
@@ -280,14 +303,17 @@ fn write_service(name: &str, path: &str, text: &str) -> bool {
         complain(&join(&["no such user ", &user]));
         return false;
     };
-    let tmp = join(&[ENABLED, TEMP]);
-    let written = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)
-        .and_then(|mut f| f.write_all(text.as_bytes()))
+    let tmp = temp_name();
+    let mut out = match fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp) {
+        Ok(out) => out,
+        Err(e) => {
+            complain_path(&tmp, &e);
+            return false;
+        }
+    };
+    let written = out
+        .write_all(text.as_bytes())
+        .map(|()| drop(out))
         .and_then(|()| fs::chown(&tmp, Some(sys::ROOT_UID), Some(user_ids.gid as i32)))
         .and_then(|()| fs::set_permissions(&tmp, fs::Permissions::from_mode(0o640)))
         .and_then(|()| fs::rename(&tmp, path));
