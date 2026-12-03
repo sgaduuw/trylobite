@@ -13,6 +13,7 @@ from tests.kernel import (
     REGISTERS,
     ROOT,
     SPAWN_BOTH,
+    _assemble,
     assemble_file,
     build,
     detrytus,
@@ -239,3 +240,35 @@ def test_a_test_program_that_fills_its_page_exactly_assembles_and_runs():
     result = run(_filler(3))
     assert result.exit_code == 0
     assert (0, 7) in result.exits()
+
+
+def _grown(top: str, program: str, label: str) -> str:
+    """top (shell.s or demo.s) with the program file's text in place of its
+    .include, and 9,900 zeros before the label that ends it."""
+    text = (ROOT / program).read_text()
+    marker = f"\n{label}:\n"
+    assert marker in text, f"{program} has no {label}"
+    text = text.replace(marker, f"\n        .zero 9900\n{label}:\n")
+    source = (ROOT / top).read_text()
+    include = f'.include "{program}"'
+    assert include in source, f"{top} does not include {program}"
+    return source.replace(include, text)
+
+
+@pytest.mark.parametrize(
+    "top, program, label, name",
+    [
+        ("shell.s", "user/init.s", "init_end", "init"),
+        ("shell.s", "user/ping.s", "ping_end", "ping"),
+        ("shell.s", "user/pong.s", "pong_end", "pong"),
+        ("shell.s", "user/pingpong.s", "pingpong_end", "pingpong"),
+        ("demo.s", "user/ping.s", "ping_end", "ping"),
+        ("demo.s", "user/pong.s", "pong_end", "pong"),
+        ("demo.s", "user/demo-init.s", "dinit_end", "demo init"),
+    ],
+)
+def test_a_rom_program_that_outgrows_its_page_fails_to_assemble(
+    top, program, label, name
+):
+    with pytest.raises(AssertionError, match=f"{name}'s image outgrew its page"):
+        _assemble(["-"], stdin=_grown(top, program, label))

@@ -32,4 +32,6 @@ pong:   li    a0, SYS_NAME             # for ps: a program of the image
         .equ  PONG_DIGIT, 10
 pong_msg: .string "pong: got ?\n"
 pong_myname: .string "pong"
+pong_end:
+        .assert pong_end <= V_USER + 9842, "pong's image outgrew its page: move a table to its heap"
         .nocompress

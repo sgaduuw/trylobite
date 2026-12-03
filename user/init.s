@@ -828,4 +828,6 @@ init_rend:     .word 0                 # and where what was read of it ends
 init_rbuf:     .zero INIT_RBUF         # /etc/init, a piece at a time
 init_tab:      .zero INIT_TAB          # the words of /etc/init's lines
 init_tab_full: .zero 1                 # (a 0 for a line cut short there)
+init_end:
+        .assert init_end <= V_USER + 9842, "init's image outgrew its page: move a table to its heap"
         .nocompress

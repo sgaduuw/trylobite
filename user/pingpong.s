@@ -37,4 +37,6 @@ pingpong:
 
 pingpong_msg: .string "pingpong: starting pong and ping\n"
 pingpong_myname: .string "pingpong"
+pingpong_end:
+        .assert pingpong_end <= V_USER + 9842, "pingpong's image outgrew its page: move a table to its heap"
         .nocompress
