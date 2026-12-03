@@ -229,6 +229,31 @@ def test_a_user_without_svcd_is_not_told_an_enabled_service_is_off(shell):
     )
 
 
+def test_ls_on_does_not_list_a_file_svcd_left_out(shell):
+    # svcd refuses a service file that is not root's (mode 644 here): it
+    # answered, and it does not know the name, so the file's word is not
+    # taken for "on" (the start of it is refused as not a service).
+    disk = bin_disk(
+        etc_init="/sbin/svcd\n",
+        services={"a": spinner(), "bad": spinner()},
+        passwd=ADA,
+        group=USERS_GROUP,
+    )
+    made = Filesystem.load(disk[0])
+    made.chmod("etc/svc.d/bad", 0o644)
+    made.save(disk[0])
+    result = run_image(
+        shell,
+        input=SETTLE + "svctl ls on\nsvctl start bad\necho $?\nexit\n",
+        disk=disk,
+        max_steps=80_000_000,
+    )
+    console = re.sub(r"trylobite: [^\n]*\n", "", result.console)
+    assert "svcd: /etc/svc.d/bad: not root's" in console, console
+    assert "svctl: bad is not a service" in output_of(console, "svctl start bad")
+    assert output_of(console, "svctl ls on") == "a\n", console
+
+
 def ignoring_term() -> str:
     """A service that ignores SIGTERM, so that only SIGKILL stops it."""
     return "svc.cmd=svcterm -i\nsvc.user=_dhcp\n"

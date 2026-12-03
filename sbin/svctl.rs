@@ -507,16 +507,17 @@ fn file_names(dir: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether service `name` is enabled: as svcd says if it knows it (the
-/// files are for root's eyes alone; its word is what they said when it
-/// last read them, so a rogue whose file is gone is off); else its file in
-/// /etc/svc.d
-/// reads and does not say `svc.disabled=1`. No such file is off; a file
-/// that cannot be read is not known, which is not off (a user without
-/// svcd would be told every enabled service is disabled).
+/// Whether service `name` is enabled: as svcd says if it answered (its
+/// word is what the files said when it last read them, so a rogue whose
+/// file is gone is off, and so is a file it left out as unusable, which
+/// the file alone would call on: it will not start it); else, with no
+/// svcd, its file in /etc/svc.d reads and does not say `svc.disabled=1`.
+/// No such file is off; a file that cannot be read is not known, which is
+/// not off (a user without svcd would be told every enabled service is
+/// disabled).
 fn enabled(name: &str, rows: Option<&[Row]>) -> io::Result<bool> {
-    if let Some(r) = rows.into_iter().flatten().find(|r| r.name == name) {
-        return Ok(r.listed == "on");
+    if let Some(rows) = rows {
+        return Ok(rows.iter().any(|r| r.name == name && r.listed == "on"));
     }
     let mut path = String::from(ENABLED);
     path.push('/');

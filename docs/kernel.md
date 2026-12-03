@@ -1643,9 +1643,10 @@ lists and changes the services:
   one to a line, in name order, from the files and svcd's status: `all`
   those of `/etc/svc.d` and `/usr/share/svc`, those svcd knows, and the
   programs of `/etc/init` (marked `(init)`); `on` and `off` by what
-  svcd says its file said when it read it (LISTED), else by the file
-  (a file svctl cannot read is unknown, said with exit 1, never taken
-  for off); `started` the running, `stopped` the stopped
+  svcd says its file said when it read it (LISTED; a name svcd answered
+  without, a file it left out as unusable, is off), else, with no svcd,
+  by the file (a file svctl cannot read is unknown, said with exit 1,
+  never taken for off); `started` the running, `stopped` the stopped
   and done, `failed` as svcd says, and `rogue` the running or stopping
   that LISTED does not call `on`. `all`, `on` and `off` need no svcd; the
   rest exit 1 without it.
