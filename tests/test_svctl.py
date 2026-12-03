@@ -714,3 +714,67 @@ def test_enable_refuses_a_service_whose_user_does_not_exist(shell):
     out = output_of(console, "svctl enable x")
     assert out == "svctl: x: a line with no =\nsh: exit 1\n", console
     assert sorted(files_of(disk)) == ["a"]
+
+
+def test_restart_of_a_disabled_service_started_by_hand_starts_it_again(shell):
+    console = session(
+        shell,
+        {"b": spinner(disabled=True)},
+        "svctl start b\nsvctl restart b\necho $?\nsvctl check b\n",
+        programs=(SVCASK,),
+    )
+    # svcd says the start it does when the stop has ended, and nothing more.
+    said = output_of(console, "svctl restart b")
+    assert re.fullmatch(r"svcd: started b, process \d+\n", said), console
+    assert output_of(console, "echo $?") == "0\n", console
+    assert output_of(console, "svctl check b") == "b(ok)\n", console
+    assert console.count("svcd: started b, process") == 2, console
+
+
+def test_a_reread_mid_restart_still_starts_it_again(shell):
+    # t ignores SIGTERM, so the restart's stop lasts the grace; a disable
+    # (and its reread) inside that window must not cancel the start again.
+    console = session(
+        shell,
+        {"t": ignoring_term()},
+        "svcask 3 t\nsvctl disable t\nsleep 4000000\nsvcask 0 text\n",
+        programs=(SVCASK, SVCTERM),
+    )
+    assert output_of(console, "svcask 3 t") == "svcask reply=0\n", console
+    status = output_of(console, "svcask 0 text")
+    assert re.search(r"^t (running|rogue) [1-9]\d* 0 signal=9$", status, re.M), console
+    assert console.count("svcd: started t, process") == 2, console
+
+
+def test_a_disabled_service_started_by_hand_that_faults_is_started_again(shell):
+    # Only a stop asked for is the admin's word that it should not come
+    # back: an end nobody asked for follows the usual rules, RETRIES of
+    # them, and it is disabled (its file says so) once svcd gives up.
+    console = session(
+        shell,
+        {"c": "svc.cmd=/bin/crash\nsvc.user=_dhcp\nsvc.disabled=1\n"},
+        "svctl start c\nsleep 8000000\nsvcask 0 text\n",
+        programs=(SVCASK, CRASH),
+    )
+    assert console.count("svcd: started c, process") == 4, console
+    assert console.count("ended too often, giving up on it") == 1, console
+    status = output_of(console, "svcask 0 text")
+    assert re.search(r"^c disabled - 3 fault=\d+$", status, re.M), console
+
+
+def test_set_refuses_a_cmd_that_names_no_program(shell):
+    # svcd leaves such a file out, so svctl must not write it: one
+    # predicate, trysvc's, for what a file says.
+    console, disk = boot(
+        shell,
+        {"a": spinner()},
+        "svctl set a svc.cmd ''\necho $?\nsvctl set a svc.cmd '  '\necho $?\n"
+        "svcask 0 text\n",
+        programs=(SVCASK,),
+    )
+    assert console.count("$ echo $?\n1\n") == 2, console
+    said = "svctl: a: svc.cmd names no program\nsh: exit 1\n"
+    assert output_of(console, "svctl set a svc.cmd ''") == said, console
+    assert files_of(disk) == {"a": (spinner(), 0, DHCP_GID, FILE_MODE)}, console
+    status = output_of(console, "svcask 0 text")
+    assert re.search(r"^a running [1-9]\d* 0 -$", status, re.M), console

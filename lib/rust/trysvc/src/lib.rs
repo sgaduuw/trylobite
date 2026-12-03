@@ -24,7 +24,10 @@ pub struct File<'a> {
 }
 
 /// Read `text`, comments (`#`) and empty lines left out. The last of a
-/// repeated key wins, as in a shell. The error is the caller's to say.
+/// repeated key wins, as in a shell. The error is the caller's to say. A
+/// file this refuses is one svcd leaves out and svctl does not write, so
+/// everything that makes a file bad by what it says (not by who owns it
+/// or what user it names) is decided here: an `svc.cmd` of no words too.
 pub fn parse(text: &str) -> Result<File<'_>, &'static str> {
     let mut file = File { cmd: None, user: None, after: Vec::new(), disabled: false, own: Vec::new(), unknown: Vec::new() };
     for line in text.lines() {
@@ -35,6 +38,7 @@ pub fn parse(text: &str) -> Result<File<'_>, &'static str> {
             return Err("a line with no =");
         };
         match key {
+            "svc.cmd" if value.split(' ').all(str::is_empty) => return Err("svc.cmd names no program"),
             "svc.cmd" => file.cmd = Some(value),
             "svc.user" => file.user = Some(value),
             "svc.after" => file.after = value.split(' ').filter(|w| !w.is_empty()).collect(),

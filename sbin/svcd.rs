@@ -401,9 +401,6 @@ fn service(name: &str, known: &[users::User], listed: &[users::Group]) -> Option
         args.extend_from_slice(word.as_bytes());
         args.push(0);
     }
-    if args.is_empty() {
-        return bad("svc.cmd names no program");
-    }
     // Those that list it as a member, in order, as groups_of gives them.
     let mut groups: Vec<u32> = listed.iter().filter(|g| g.members.contains(&u.name)).map(|g| g.gid).collect();
     if !groups.contains(&u.gid) {
@@ -526,19 +523,16 @@ fn spawn(args: &[u8], ids: RunAs) -> io::Result<Child> {
     Err(last)
 }
 
-/// Service `s`'s process has ended. A rogue is never started again, so
-/// it is disabled (and dropped by the caller if its file is gone); else,
-/// if it was stopping it is stopped, or started again on a restart; else
-/// it is done if it exited, and started again until it has been too often.
+/// Service `s`'s process has ended. If it was stopping it is stopped, or
+/// started again on a restart (whatever its file says since: the admin
+/// asked for the restart); one whose file is gone is otherwise left for
+/// the caller to drop. Else it is done if it exited, and started again
+/// until it has been too often, as any service is: only a stop asked for
+/// says it should stay down. A service whose file says `svc.disabled=1`
+/// is disabled once it is not running, as a reread leaves it.
 fn ended(s: &mut Service, me: &users::Cred) {
     let status = s.child.take().and_then(|mut c| c.wait().ok());
     s.last = status;
-    if s.listed != Listed::On {
-        s.deadline = None;
-        s.again = false;
-        s.state = State::Disabled;
-        return;
-    }
     if s.state == State::Stopping {
         // However it ended, it was told to.
         s.deadline = None;
@@ -547,8 +541,19 @@ fn ended(s: &mut Service, me: &users::Cred) {
         } else {
             s.state = State::Stopped;
         }
-        return;
+    } else if s.listed == Listed::Gone {
+        s.state = State::Done; // dropped by the caller
+    } else {
+        unasked(s, me);
     }
+    if s.state != State::Running && s.listed == Listed::Off {
+        s.state = State::Disabled;
+    }
+}
+
+/// An end nobody asked for: done if it exited, else started again until
+/// it has been too often.
+fn unasked(s: &mut Service, me: &users::Cred) {
     if s.last.is_some_and(|st| st.code().is_some()) {
         s.state = State::Done;
         return;
