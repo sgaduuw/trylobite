@@ -3,8 +3,21 @@ and copyout while a server holds a call, notices of processes that end,
 and the several block windows a server keeps its blocks in."""
 
 import re
+import tempfile
+from pathlib import Path
 
-from tests.kernel import EXIT, TABLE_PAGES, exit_with, new_disk, run, wait_for
+from tests.kernel import (
+    _WORK,
+    EXIT,
+    ROOT,
+    TABLE_PAGES,
+    build,
+    exit_with,
+    new_disk,
+    run,
+    run_image,
+    wait_for,
+)
 from tests.test_files import PUTN, L, said
 from tests.test_spawnw import BIG, disk_blocks, loadw, read_into, spawnw_from_window_0
 from tools.fs import program_file
@@ -700,10 +713,9 @@ def spawns(program: int, *into: str) -> str:
     return "".join(spawn(program, r) for r in into)
 
 
-def test_receive_takes_callers_round_robin_after_the_last_one():
-    # Callers in slots 1 to 5. Slot 3 is taken alone first; then 1, 2, 4
-    # and 5 wait together, and come in the order after 3, wrapping.
-    init = f"""
+# Callers in slots 1 to 5. Slot 3 is taken alone first; then 1, 2, 4 and
+# 5 wait together, and come in the order after 3, wrapping: 3, 4, 5, 1, 2.
+ROUND_ROBIN = f"""
         .gp   USER_GP
         {spawns(1, "s1", "s2", "s3", "s4", "s5")}
         {go("s3")}
@@ -718,7 +730,10 @@ def test_receive_takes_callers_round_robin_after_the_last_one():
         {QUIET}
 {SERVER_DATA}
 """
-    result = run(init, CALLER)
+
+
+def test_receive_takes_callers_round_robin_after_the_last_one():
+    result = run(ROUND_ROBIN, CALLER)
     assert said(result) == [3, 4, 5, 1, 2, -1], result.console
 
 
@@ -879,3 +894,45 @@ def test_a_child_abandoned_while_loading_is_never_received_as_a_caller():
 """
     result = run(init, CALLER, disk=disk, disk_server=True)
     assert said(result) == [0, 2, 4, -1], result.console
+
+
+# Before each system call, the caller's own calling slots are marked
+# empty, PCB_CALL_LO above PCB_CALL_HI: whatever call kept, a server's
+# receive then finds nobody in them.
+FORGET_CALLERS = """syscall_again:
+        li    t0, 1
+        sw    t0, PCB_CALL_LO(s0)
+        sw    zero, PCB_CALL_HI(s0)"""
+
+
+def kernel_forgetting_callers() -> Path:
+    """include/kernel.s with kernel/syscall.s changed by FORGET_CALLERS,
+    in the run's work directory: the kernel include for build. Its
+    includes name the repository's files, the changed one excepted."""
+    work = Path(tempfile.mkdtemp(dir=_WORK))
+    syscall = (ROOT / "kernel" / "syscall.s").read_text()
+    assert syscall.count("syscall_again:") == 1, "kernel/syscall.s has changed"
+    (work / "syscall.s").write_text(syscall.replace("syscall_again:", FORGET_CALLERS))
+
+    def resolved(m: re.Match) -> str:
+        name = m.group(1)
+        path = (
+            work / "syscall.s"
+            if name == "../kernel/syscall.s"
+            else ROOT / "include" / name
+        )
+        return f'.include "{path.resolve()}"'
+
+    text = (ROOT / "include" / "kernel.s").read_text()
+    assert '.include "../kernel/syscall.s"' in text, "include/kernel.s has changed"
+    (work / "kernel.s").write_text(re.sub(r'\.include "([^"]+)"', resolved, text))
+    return work / "kernel.s"
+
+
+def test_receive_finds_callers_its_bounds_leave_out():
+    # ROUND_ROBIN on a kernel whose servers' calling slots are always
+    # wrong: receive's walk of the whole table, its fallback, still serves
+    # each caller, once, in the same order.
+    image = build(ROUND_ROBIN, CALLER, kernel=str(kernel_forgetting_callers()))
+    result = run_image(image)
+    assert said(result) == [3, 4, 5, 1, 2, -1], result.console

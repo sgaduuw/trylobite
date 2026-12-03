@@ -1287,6 +1287,14 @@
                                           # of every process that ends (of its
                                           # children's, it is told from the start)
         # 161 to 188 were PCB_NOTES, which outgrew them (below)
+        .equ  PCB_CALL_LO, 162            # while PCB_CALLERS > 0, every process
+        .equ  PCB_CALL_HI, 165            # waiting in ST_CALL for it is in a
+                                          # slot from PCB_CALL_LO to PCB_CALL_HI:
+                                          # call sets both to the caller's slot
+                                          # when there was none, else widens them
+                                          # to take it in, and receive walks only
+                                          # those slots (ipc.rs), all of them if
+                                          # it finds nobody there
         .equ  PCB_TURN,   189             # receive: the caller it took last
         .equ  PCB_DESCS,  192             # NDESC descriptors, three words each: the
                                           # server plus 1 (0 for none), the handle

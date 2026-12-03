@@ -88,15 +88,27 @@ pub fn call(p: Proc) -> i32 {
     }
     p.set(PCB_PEER, pid);
     p.set(PCB_STATE, ST_CALL);
-    q.set(PCB_CALLERS, q.get(PCB_CALLERS) + 1); // Proc::ready takes it off
+    // The slots receive walks for q's callers: this one alone if nobody
+    // else calls q, else widened to take this one in. Here is the only
+    // place a process starts to call, so every caller is in them while
+    // PCB_CALLERS counts any.
+    let me = p.pid() as i32;
+    let n = load_small_at(q.0, PCB_CALLERS);
+    if n == 0 || me < load_small_at(q.0, PCB_CALL_LO) {
+        q.set(PCB_CALL_LO, me as Word);
+    }
+    if n == 0 || me > load_small_at(q.0, PCB_CALL_HI) {
+        q.set(PCB_CALL_HI, me as Word);
+    }
+    q.set(PCB_CALLERS, (n + 1) as Word); // Proc::ready takes it off
     q.retry_if(ST_RECEIVE);
     SCHEDULE
 }
 
 /// receive(): a notice first (an interrupt's, then its alarm's, then a
 /// closed handle's, then a notification's, then an ending's), else the
-/// next caller after the last one taken, else sleep until rouse wakes
-/// it.
+/// next caller by slot after the last one taken, wrapping (round robin,
+/// which tests/test_ipc.py pins), else sleep until rouse wakes it.
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_sys_receive(p: *mut u8) -> i32 {
     let p = Proc(p);
@@ -114,15 +126,21 @@ pub extern "C" fn rk_sys_receive(p: *mut u8) -> i32 {
         p.set(PCB_STATE, ST_RECEIVE);
         return SCHEDULE;
     }
-    // The next caller after the one it took last, that one's turn last:
-    // two plain walks, as in sched::rk_pick. One is there, as
-    // PCB_CALLERS counts.
+    // The next caller after the one it took last, that one's turn last,
+    // among the slots call keeps every caller in: no slot outside them
+    // calls, so it is the caller a lap of the whole table would find.
+    // One is there, as PCB_CALLERS counts.
     let me = p.pid();
-    let (base, end) = Proc::bounds();
     let after = Proc::of(p.get(PCB_TURN)).at(PCB_SIZE);
-    let mut c = first_caller(after, end, me);
+    let lo = Proc::of(load_small_at(p.0, PCB_CALL_LO) as Word).0;
+    let hi = Proc::of(load_small_at(p.0, PCB_CALL_HI) as Word).at(PCB_SIZE);
+    let mut c = next_caller(after, lo, hi, me);
     if c.is_null() {
-        c = first_caller(base, after, me);
+        // None there: the slots were kept wrong. The lap of the whole
+        // table, which serves the caller anyway, so a mistake in them
+        // costs time, never a call.
+        let (base, end) = Proc::bounds();
+        c = next_caller(after, base, end, me);
     }
     if c.is_null() {
         p.set(PCB_STATE, ST_RECEIVE);
@@ -169,6 +187,18 @@ fn take_notice(p: Proc) -> i32 {
 
 /// No flag set (first_set, first_flag).
 const NONE: i32 = -1;
+
+/// The first record calling process `me` among those from `start` up
+/// to `end`, taken in the order of a lap of the table that starts at
+/// `after` and wraps: from `after` (or `start`, if later) up to `end`,
+/// then from `start` up to `after`. Null for none.
+fn next_caller(after: *mut u8, start: *mut u8, end: *mut u8, me: Word) -> *mut u8 {
+    let c = first_caller(after.max(start), end, me);
+    if !c.is_null() {
+        return c;
+    }
+    first_caller(start, after.min(end), me)
+}
 
 /// The first record from `at` up to `end` calling process `me`, or null.
 #[inline(always)]
