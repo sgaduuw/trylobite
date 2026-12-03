@@ -865,16 +865,13 @@ ip_urecv:
         bltz  a0, 1f
         mv    s4, a0                   # s4: a datagram kept for it
         li    t0, 3
-        mul   t0, s4, t0
-        la    t1, ip_qowner
-        add   t1, t1, t0
-        sw    zero, 0(t1)              # given, or too long: gone either way
+        mul   s6, s4, t0               # s6: its entries' offset
         la    t1, ip_qlen
-        add   t1, t1, t0
+        add   t1, t1, s6
         lw    s5, 0(t1)
         li    a5, E_NOROOM
-        bgt   s5, s2, ip_answer
-        li    a0, SYS_COPYOUT
+        bgt   s5, s2, 2f               # too long: dropped, or it would
+        li    a0, SYS_COPYOUT          # block every later one
         mv    a1, s0
         li    t0, IPD_SLOT
         mul   a2, s4, t0
@@ -883,9 +880,12 @@ ip_urecv:
         mv    a3, s1
         mv    a4, s5
         sys
+        li    a5, E_FAULT              # not given: kept for the next receive
+        bnez  a0, ip_answer
         mv    a5, s5
-        beqz  a0, ip_answer
-        li    a5, E_FAULT
+2:      la    t1, ip_qowner            # given, or too long: gone either way
+        add   t1, t1, s6
+        sw    zero, 0(t1)
         j     ip_answer
 1:      li    t0, 3                    # nothing yet: hold the call
         mul   t0, s0, t0
@@ -983,7 +983,11 @@ ip_udp:
         sys
         mv    a2, s6
         beqz  a0, 2f
+        li    a0, SYS_REPLY            # not given: kept for its next receive
+        mv    a1, s0
         li    a2, E_FAULT
+        sys
+        j     ip_keep
 2:      li    a0, SYS_REPLY
         mv    a1, s0
         sys

@@ -307,6 +307,75 @@ def test_datagrams_wait_for_receives_oldest_first():
     ], result.console
 
 
+# A receive whose copy to the caller fails leaves the datagram for the
+# next, whether it was kept for a receive to come or came while one
+# waited.
+SPIN = """
+        li    s4, 20000                # time for the datagram to come
+1:      addi  s4, s4, -1
+        bnez  s4, 1b"""
+
+
+def test_a_receive_that_cannot_copy_out_keeps_the_datagram_it_had_kept():
+    result = run(
+        report(
+            ip_call("IP_BIND", 4000),
+            send("one") + SPIN,
+            ip_call("IP_RECEIVE", NOWHERE, 1600, WAIT),
+            ip_call("IP_RECEIVE", PAGE_END, 1600, WAIT),  # its first tryte
+            ip_call("IP_RECEIVE", "rbuf", 1600, WAIT),
+            tryte_at("rbuf", 6),
+            ip_call("IP_RECEIVE", "rbuf", 1600, 20_000),  # nothing more
+            data=datagram("one", 4000, "a") + RBUF,
+        )
+    )
+    assert said(result) == [
+        *(4000, 0, L["E_FAULT"], L["E_FAULT"]),
+        *(7, ord("a"), L["E_TIMEDOUT"]),
+    ], result.console
+
+
+def test_a_waiting_receive_that_cannot_copy_out_keeps_the_datagram():
+    # Program 1 binds port 9000 and waits to receive into an address it
+    # does not have; init sends it a datagram. The child exits with its
+    # next receive's answer times 1000 plus the first's.
+    child = (
+        ip_call("IP_BIND", 9000)
+        + ip_call("IP_RECEIVE", NOWHERE, 1600, 0)
+        + "\n        mv    s1, a0"
+        + ip_call("IP_RECEIVE", "rbuf", 1600, WAIT)
+        + f"""
+        li    t0, 1000
+        mul   a1, a0, t0
+        add   a1, a1, s1
+        li    a0, SYS_EXIT
+        sys
+        .gp   USER_GP
+{RBUF}
+"""
+    )
+    init = f"""
+        .gp   USER_GP
+        {ip_call("IP_BIND", 5000)}
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s5, a0
+        {SPIN}
+        {send("dgram")}
+        li    a0, SYS_WAIT
+        mv    a1, s5
+        sys
+        li    a1, 0
+        li    a0, SYS_EXIT
+        sys
+{datagram("dgram", 9000, "ternary")}
+"""
+    result = run(init, "        .gp   USER_GP\n" + child)
+    assert result.code_of(0) == 0, result.console
+    assert result.code_of(3) == (6 + 7) * 1000 + L["E_FAULT"], result.console
+
+
 def test_udp_calls_refuse_what_cannot_be_done():
     result = run(
         report(
