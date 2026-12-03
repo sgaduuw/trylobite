@@ -418,18 +418,19 @@ def test_the_repository_daemons_start_sshd_and_not_telnetd():
 
 # Steps the session below takes on its disk (the repository's /etc/init,
 # its two enabled services in /etc/svc.d, bin_disk's 150 blocks), by
-# detrytus --stats, 2026-12-03 at the svctl branch: 10,105,153 on one hart,
-# 8,473,854 on three, the same to a few dozen steps run to run. The
-# figures of 2026-12-02 (10,926,571 and 7,443,737) were four service files
-# in /etc/svc.d, two of them off; the same four on this svcd, 11,021,016
-# on one hart, so its control channel (and a longer comment in two of the
-# files) cost about 94,000 steps, and the rest of the drop is two files fewer
-# for svcd to list, stat and read (CONTEXT.md, svcd). svcd's boot is most
-# of what is over the old 10 million: a first read of a service file
-# measured about 274,000 steps, its access-time commit most of that, a stat
-# about 90,000.
-# The budget is 29% over the one-hart figure, and far under the 60 million
-# a host key made at boot would add, which is what the test is for.
+# detrytus --stats, 2026-12-03 on the svctl branch rebased onto main's
+# 71ffdff (small files inline): 10,974,487 on one hart, 9,256,094 on
+# three, the same to a few dozen steps run to run. Main alone, with the
+# four service files its /etc/svc.d had (two of them off), takes
+# 11,599,756 on one hart, and this branch on the same four 11,796,329, so
+# its control channel and reread cost about 197,000 steps; the rest of
+# the drop is two files fewer for svcd to list, stat and read (CONTEXT.md,
+# svcd). svcd's boot is most of what is over the old 10 million: a first
+# read of a service file measured about 274,000 steps, its access-time
+# commit most of that, a stat about 90,000.
+# The budget is 18% over the one-hart figure (main's own was 12% over),
+# and far under the 60 million a host key made at boot would add, which
+# is what the test is for.
 SESSION_STEPS = 13_000_000
 
 

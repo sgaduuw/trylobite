@@ -4728,60 +4728,78 @@ and rebooting.
   Names): one is left.
 
 Measured on 2026-12-03, by the method of "svcd's boot, measured" above
-(exact counts from detrytus `--stats`, one hart, the init test's disk: the
-repository's `/etc/init`, the shell asleep until svcd was done, so
-`sleep 6000000` then `exit`), the old tree at ac6ca89 rebuilt in a
-scratch worktree so the method was checked, not assumed (it gave
-8,605,343 where the entry above has 8,605,347, and 10,926,577 for the
-init test's session where its comment had 10,926,571):
+(exact counts from detrytus `--stats`, one hart unless it says three, the
+init test's disk: the repository's `/etc/init`, the shell asleep until
+svcd was done, so `sleep 6000000` then `exit`). Both columns were built
+and measured the same day: origin/main at 71ffdff (small files inline,
+the file server's stack mapped at boot; no svctl), and this branch rebased
+onto it. "4 files" is the old repository's `/etc/svc.d` (dhcp and sshd on,
+telnetd and httpd off) and so like for like; "2 files" is what `make` and
+`repository_services()` build now (the two enabled files; the other two
+sit in `/usr/share/svc`, which svcd never reads).
 
-| | ac6ca89 | the svctl branch |
+| | 71ffdff | the svctl branch |
 |---|---|---|
-| svcd's program file (`built` for `sbin/svcd.rs`) | 35,361 trytes | 41,830 |
-| `sbin/svctl.rs` | none | 37,045 |
-| boot, 4 service files in `/etc/svc.d` (2 off) | 8,605,343 | 8,692,166 |
-| boot, 2 files, as `make` builds the disk now | not built | 7,830,745 |
-| the init test's session, 4 files | 10,926,577 | 11,021,016 |
-| the init test's session, 2 files | not built | 10,105,153 |
-| the AGENTS.md example, `make BLOCKS=243` | 15,160,259 | 14,393,715 |
-| the same with `/sbin/svcd` left out of `/etc/init` | 10,601,072 | 10,627,691 |
+| svcd's program file (`built` for `sbin/svcd.rs`) | 35,361 trytes | 41,914 |
+| svcd's image pages | 3 | 3 |
+| `sbin/svctl.rs` file, pages | none | 37,868, 3 |
+| boot, 4 files | 9,231,211 | 9,422,004 |
+| boot, 2 files | not built | 8,596,313 |
+| boot, 2 files, three harts | 8,438,936 (4 files) | 7,819,482 |
+| the same boot without svcd in `/etc/init` | 4,407,545 | 4,405,187 |
+| the init test's session, 4 files | 11,599,756 | 11,796,329 |
+| the init test's session, 2 files | not built | 10,974,487 |
+| the same, three harts (2 files on the branch) | 7,798,382 (4 files) | 9,256,094 |
+| the session without svcd in `/etc/init` | 6,709,732 | 6,705,191 |
+| the AGENTS.md example, fresh `make BLOCKS=243` disk | 15,855,496 | 15,248,114 |
+| the same with `/sbin/svcd` left out of `/etc/init` | 10,924,284 | 10,964,550 |
 
-(The last two rows are `make BLOCKS=243` disks, built at each commit.
-The first of the ac6ca89 pair was 15,160,271 when the AGENTS.md figure
-was taken, so the run-to-run spread is a dozen steps; the second differs
-by about 1,000 because here `/etc/init` was replaced with `tools/fs.py
-put`.)
+(The example without svcd is the same fresh disk with `/etc/init`
+replaced by `tools/fs.py put`. AGENTS.md before this change said
+15,837,191 for the base, taken at an earlier commit: the spread between
+commits is a few thousand steps, and a rerun of one disk is a dozen. A
+disk run twice is cheaper the second time, no access time left to
+commit, so each figure is of a fresh copy.)
 
-So svcd grew by 6,469 trytes (18%) for the channel and the reread, and
-its boot, like for like (four files, two of them off), by 86,823 steps
-(1.0%). It took no page more: measured 2026-12-03 from the program files
-the build makes (`built`, the header's image size, by the kernel's own rule
-in `spawn_file`, `kernel/rust/trykern/src/mm.rs`: the first page holds
-`EXEC_LOW` = 9,843 trytes of image and each page after it `PAGE` = 19,683),
-svcd's image is 3 pages at ac6ca89 (35,361 trytes of file, 35,355 of
-image) and 3 pages on the branch (41,830 as the table has it; 41,914 after
-the review fixes, a start's answer among them, and svctl 37,868, 3 pages
-too), so a fourth page begins past 49,209 trytes of image, 7,301 more than
-svcd's now. That counts the image alone, not the stack or heap pages a
-running process adds, which `ps` shows with it. (A first run of this table gave 70,137, before the headers of
-`usr/share/svc/dhcp` and `sshd` grew by a few lines: the 16,700 steps
-between are those bytes, read once, so file size counts.) What made the
-shipped boot cheaper is that `/etc/svc.d` now
-holds the two enabled files and svcd never lists, stats or reads
-`/usr/share/svc`: about 860,000 steps fewer in the boot and 916,000 in
-the session, on one hart (a first read of a file is about 274,000 steps,
-a stat about 90,000, as measured above). The 3-hart session went the
-other way, 8,473,854 where it was 7,443,737 (the 3-hart boot with the
-sleep fell, 7,775,133 to 7,024,666, so it is the session's, not the
-boot's). It is in no budget. A guess, not tested: on three harts the
-session ends when the shell does, so how much of svcd's work has been
-done by then moves with how long svcd's own boot takes. `svctl disable
-dhcp` costs about 4,210,000 steps on one hart beyond the same run
-without it, 2,880,000 more than `svctl ls on` (a spawn and a directory
-read, 1,330,000): a file write, a rename, a chown and a chmod through the
-file server, and a reread, not broken down further. The grace is
-3,000,000 ticks, and how steps and ticks compare was not measured, so
-whether this is "about the grace" is open; a script that disables and
-then checks should not assume it is quick. `SESSION_STEPS` (13,000,000)
-is 29% over the 2-file session and the AGENTS.md budget (18,000,000)
-25% over its example; neither is raised.
+Before #155 and #156 the same comparison against ac6ca89 gave svcd
+35,361 trytes there and 41,830 here, 4-file boot 8,605,343 against
+8,692,166 and session 10,926,577 against 11,021,016; the method was
+checked then by rebuilding ac6ca89 (8,605,343 where the entry above has
+8,605,347).
+
+So svcd grew by 6,553 trytes (19%) for the channel, the reread and the
+review fixes, and its boot, like for like, by 190,793 steps (2.1%; it
+was 1.0% before #155 and #156, and why it grew was not looked into). It
+took no page more: measured 2026-12-03 from the program files the build
+makes (`built`, the header's image size, by the kernel's own rule in
+`spawn_file`, `kernel/rust/trykern/src/mm.rs`: the first page holds
+`EXEC_LOW` = 9,843 trytes of image and each page after it `PAGE` =
+19,683), svcd's image is 3 pages on both (35,355 and 41,908 trytes of
+image) and svctl's 3 (37,862), so a fourth page begins past 49,209
+trytes of image, 7,301 more than svcd's now. That counts the image
+alone, not the stack or heap pages a running process adds, which `ps`
+shows with it. What makes the shipped boot cheaper is that `/etc/svc.d`
+now holds the two enabled files and svcd never lists, stats or reads
+`/usr/share/svc`: 825,691 steps fewer in the boot and 821,842 in the
+session, on one hart, than the same branch with four files (a first read
+of a file is about 274,000 steps, a stat about 90,000, as measured
+above). The 3-hart session went the other way, 9,256,094 where the base
+had 7,798,382, while the 3-hart boot with the sleep fell (8,438,936 to
+7,819,482), so it is the session's, not the boot's. It is in no budget.
+A guess, not tested: on three harts the session ends when the shell
+does, so how much of svcd's work has been done by then moves with how
+long svcd's own boot takes.
+
+`svctl disable dhcp` cost about 4,210,000 steps on one hart beyond the
+same run without it, 2,880,000 more than `svctl ls on` (a spawn and a
+directory read, 1,330,000): a file write, a rename, a chown and a chmod
+through the file server, and a reread, not broken down further. That was
+measured at ac6ca89 plus this branch, before #155, and not repeated. The
+grace is 3,000,000 ticks, and how steps and ticks compare was not
+measured, so whether this is "about the grace" is open; a script that
+disables and then checks should not assume it is quick.
+
+`SESSION_STEPS` (13,000,000) is 18% over the 2-file session (15.6% of
+the budget) and the AGENTS.md budget (18,000,000) 18% over its example
+(15.3% of it); neither is raised. The base was already thinner: 12% and
+14% over (11% and 12% of the budgets).
