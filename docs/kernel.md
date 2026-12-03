@@ -555,7 +555,7 @@ draw repeats exactly.
 
 Each process has `NDESC` (81), 0 to 80, in its record, and
 each names a server and a handle that server gave out. Only the server
-puts one there, with `give`, into a process whose call it holds: the
+puts one there, with `give` (or `fill`, below), into a process whose call it holds: the
 console server's `CN_OPEN` gives `CONSOLE_HANDLE`, and the file server's
 `open` hands over a handle for the open file. `read`, `write` and `iocall` on
 a descriptor are calls to its server with an `IO_` operation and the

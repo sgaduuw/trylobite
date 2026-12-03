@@ -300,7 +300,8 @@ pipe.
   the earliest, so a sleeper is never counted as a deadlock.
 - **Descriptors are capabilities** (`kernel/rust/trykern/src/desc.rs`). A descriptor is
   (server, handle) in the process record, put there only by that server
-  (`SYS_GIVE`, to a process whose call it holds); `SYS_READ`,
+  (`SYS_GIVE`, or `SYS_FILL` into one it reserved, to a process whose
+  call it holds); `SYS_READ`,
   `SYS_WRITE` and `SYS_IOCALL` become a `SYS_CALL` with an `IO_`
   operation from the rewritten saved registers, and children copy their
   parent's table at spawn. `IO_` operations are negative, and a user

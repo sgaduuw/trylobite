@@ -5860,6 +5860,10 @@ the work. Eelco approved Dax's design and reversed that edge.
 - **What remains**: a caller whose process ends during the call, after
   the fill or after a commit whose fill then fails `E_NOPROC`, leaves
   the change made with nobody told. Accepted: nobody is left to tell.
+  Its twin on the server's side: a file server that ends after its
+  commit and before its reply leaves the change on the disk, and the
+  caller hears `E_NOPROC` (the kernel fails the calls of a server that
+  ends), which cannot tell whether the commit came.
 - **Kernel code**: the first version ran the kernel's code into the
   firmware (912 trytes were free). One routine for give, reserve and
   fill, descriptor words compared as small `i32`s and the calls entered
