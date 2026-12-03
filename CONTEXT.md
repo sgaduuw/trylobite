@@ -5740,3 +5740,45 @@ the error a `main` returning `Result` prints (`process.rs`).
   before the change. The tearing itself shows only with the slice
   counted from dispatch, at one hart, in the httpd test.
 
+### 2026-12-03 · A slice starts when a thread is dispatched
+
+Refines 2026-11-21, "A timer slice starts when a process is resumed".
+That entry meant a dispatched thread to have a whole `QUANTUM` from the
+scheduling decision, but `resume` armed `stimecmp` at now + `QUANTUM`
+on every return to user mode, and four paths return there without a
+scheduling decision: a system call's return, `on_external`, the stack
+fault fixup and a signal handler's start. A thread that kept making
+system calls restarted its slice with each one and held its hart for
+good: on one hart, an init that spawned a child looping on `getpid` and
+yielded never ran again (Sherlock: 20,000,000 steps, against 301,173
+with a child that spins without calls). The servers that hart 0's
+interrupts wake, and a hart asked to leave, wait for a pick too, so
+console input, network frames and hot-plug waited behind it, and the
+network device's small receive queue drops frames while netd waits.
+
+- **The slice is the thread's.** `pick` (`kernel/sched.s`), the only
+  dispatch, stores now + `QUANTUM` in `PCB_SLICE` (174), a thread's own
+  field that `claim` zeroes with the rest of the record; `resume` arms
+  `stimecmp` from it, still no later than the earliest sleeper's time
+  (`next_wake`). Every path into `resume` follows a pick for that
+  thread: boot and `ksecondary` go to `pick`, a new thread or process
+  is readied and picked, and `retry` runs after the pick that woke it.
+  `on_timer` still writes `stimecmp`, which the pick after it replaces.
+- **Its cost, the owner's choice.** A slice now includes the thread's
+  own system calls, the lock waits in them and the interrupts hart 0
+  serves while it runs; the 2026-11-21 neighbour case is unchanged,
+  since time spent on other threads falls before the pick. Rejected
+  (Dax): comparing the thread with the hart's last one (a stale
+  `stimecmp`, and the alarm clamp to redo), and counting user ticks
+  only (kernel time would be free to a thread that lives in calls).
+- **Tests.** `test_the_timer_preempts_a_process_that_keeps_making_system_calls`
+  (1 hart, and 3 harts with three children),
+  `test_input_wakes_a_reader_while_another_process_keeps_making_system_calls`
+  and `test_a_hart_held_by_a_process_making_system_calls_still_leaves`
+  fail on the old `resume`; `test_an_alarm_set_by_a_busy_process_rings_on_time`
+  guards the `next_wake` clamp, and fails without it. Starting a
+  SIGALRM handler costs some 13,000 ticks wherever the alarm rings, so
+  that test compares a loop of `getpid` with a loop of `yield`, each
+  yield a pick that rings the alarm, rather than a fixed bound: without
+  the clamp the `getpid` loop was 9,416 ticks later, with it the two
+  matched to the tick.

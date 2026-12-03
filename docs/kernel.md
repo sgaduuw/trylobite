@@ -398,9 +398,13 @@ whose time is absolute, so the screens keep step. A sleeper is woken
 by the hart that next schedules, and a hart with nothing to run sets
 its timer for the earliest sleeper, so sleeping is neither a busy wait
 nor, with nothing else running, a deadlock. A busy hart's slice is
-`QUANTUM` (10,000 ticks, 10 ms at a microsecond a tick) but ends at the
-earliest sleeper's time if that comes first, so a sleeper beside a busy
-process still wakes on time.
+`QUANTUM` (10,000 ticks, 10 ms at a microsecond a tick), counted from
+when `pick` dispatches the thread (`PCB_SLICE`), not from each return
+to user mode: a thread that keeps making system calls is preempted as
+one that never makes any, and its slice includes its own calls, the
+lock waits in them and the interrupts hart 0 serves while it runs. A
+slice ends at the earliest sleeper's time if that comes first, so a
+sleeper beside a busy process still wakes on time.
 
 `kill [-SIGNAL] PID...` sends each process `SIGTERM`, or the signal
 named (`-INT`, `-SIGUSR1`, `-s HUP`, `-9`), to any process but init
