@@ -3,13 +3,17 @@
 import re
 import struct
 
+import pytest
+
 from tests.kernel import (
     BREAKPOINT,
     DONE,
+    EXIT,
     LOAD_PAGE_FAULT,
     REGISTERS,
     ROOT,
     SPAWN_BOTH,
+    _assemble,
     assemble_file,
     build,
     detrytus,
@@ -207,3 +211,64 @@ def test_each_process_keeps_its_own_coprocessor_bank():
     result = run(SPAWN_BOTH, program(5), program(9))
     assert result.code_of(1) == 5
     assert result.code_of(2) == 9
+
+
+def _filler(trytes: int) -> str:
+    """A program that exits 7, then has `trytes` zeros at V_USER + 9839, where
+    .org V_USER + 9840 puts the word centred there (a word at a spans
+    a - 1 to a + 1, and .org wants a multiple of 3). 3 trytes end it at
+    V_USER + 9841, the last tryte of the page."""
+    return f"""
+        li    a1, 7
+        {EXIT}
+        .org  V_USER + 9840
+        .zero {trytes}
+"""
+
+
+def test_a_test_program_that_outgrows_its_page_is_refused_at_assembly():
+    # One tryte past the page's last: the build fails, rather than the tail
+    # landing on the next image's IMAGE_PAGES word.
+    for n in range(3):
+        programs = [DONE, DONE, DONE]
+        programs[n] = _filler(4)
+        with pytest.raises(AssertionError, match=f"test program {n} outgrows"):
+            build(*programs)
+
+
+def test_a_test_program_that_fills_its_page_exactly_assembles_and_runs():
+    result = run(_filler(3))
+    assert result.exit_code == 0
+    assert (0, 7) in result.exits()
+
+
+def _grown(top: str, program: str, label: str) -> str:
+    """top (shell.s or demo.s) with the program file's text in place of its
+    .include, and 9,900 zeros before the label that ends it."""
+    text = (ROOT / program).read_text()
+    marker = f"\n{label}:\n"
+    assert marker in text, f"{program} has no {label}"
+    text = text.replace(marker, f"\n        .zero 9900\n{label}:\n")
+    source = (ROOT / top).read_text()
+    include = f'.include "{program}"'
+    assert include in source, f"{top} does not include {program}"
+    return source.replace(include, text)
+
+
+@pytest.mark.parametrize(
+    "top, program, label, name",
+    [
+        ("shell.s", "user/init.s", "init_end", "init"),
+        ("shell.s", "user/ping.s", "ping_end", "ping"),
+        ("shell.s", "user/pong.s", "pong_end", "pong"),
+        ("shell.s", "user/pingpong.s", "pingpong_end", "pingpong"),
+        ("demo.s", "user/ping.s", "ping_end", "ping"),
+        ("demo.s", "user/pong.s", "pong_end", "pong"),
+        ("demo.s", "user/demo-init.s", "dinit_end", "demo init"),
+    ],
+)
+def test_a_rom_program_that_outgrows_its_page_fails_to_assemble(
+    top, program, label, name
+):
+    with pytest.raises(AssertionError, match=f"{name}'s image outgrew its page"):
+        _assemble(["-"], stdin=_grown(top, program, label))

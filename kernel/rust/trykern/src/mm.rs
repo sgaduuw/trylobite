@@ -94,6 +94,25 @@ fn too_small(ram: Word, need: Word) -> ! {
     unsafe { halt(HALT_NOINIT as i32) }
 }
 
+/// Stop: program `n`'s first word says it takes `says` pages, more than
+/// an address space holds (or fewer than none). Walking on from it would
+/// read wherever the garbage points, so say which image and power off
+/// with init's code for not starting.
+fn bad_image(n: i32, says: Word) -> ! {
+    unsafe extern "C" {
+        static msg_badimage: u8;
+        static msg_badpages: u8;
+        /// kernel/sched.s: power off with code a0.
+        fn halt(code: i32) -> !;
+    }
+    crate::console::puts(unsafe { &raw const msg_badimage });
+    crate::console::putn(n);
+    crate::console::puts(unsafe { &raw const msg_badpages });
+    crate::console::putw(says);
+    crate::console::putc(b'\n' as i32);
+    unsafe { halt(HALT_NOINIT as i32) }
+}
+
 /// The pages the process table, the slots' epochs, the harts' seen
 /// epochs, the sleepers' list and the run queue take, together.
 const fn table_pages() -> Word {
@@ -110,6 +129,9 @@ fn image(n: i32) -> (Word, i32) {
     let mut k = 0;
     loop {
         let says = load_at(page_at(page), IMAGE_PAGES);
+        if says < 0 || says > 1 + LEAF_HALF as Word {
+            bad_image(k, says); // as fsd.s asserts of its own size
+        }
         let above = if says > 1 { (says - 1) as i32 } else { 0 };
         if k >= n {
             return (page, above);

@@ -35,4 +35,6 @@ ping:   li    a0, SYS_NAME             # for ps: a program of the image
         .equ  PING_DIGIT, 14                   # the ? below
 ping_msg: .string "ping: sending ?\n"
 ping_myname: .string "ping"
+ping_end:
+        .assert ping_end <= V_USER + 9842, "ping's image outgrew its page: move a table to its heap"
         .nocompress

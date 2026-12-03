@@ -6,6 +6,7 @@ import tomllib
 
 from tests.kernel import (
     DONE,
+    EXIT,
     ROOT,
     TABLE_PAGES,
     assemble_file,
@@ -57,6 +58,54 @@ def test_too_little_memory_for_the_tables_is_said_and_powers_off():
         f"trylobite: too little memory: {need - 1} pages of RAM, "
         f"the kernel needs {need}\n"
     )
+
+
+def test_an_image_that_says_it_takes_too_many_pages_is_said_and_powers_off():
+    # An image's first word is its size in pages. A garbled one would send
+    # the boot walk off through RAM; the kernel stops and says which image
+    # (program 1 here, which claims more pages than an address space holds).
+    symbols = run(DONE).image.symbols
+    pages = symbols["LEAF_HALF"] + 2
+    image = f"""
+        .org  V_USER + IMAGE_PAGES
+        .word {pages}
+        .org  V_USER
+        li    a1, 0
+        {EXIT}
+"""
+    result = run(DONE, image)
+    assert result.exit_code == symbols["HALT_NOINIT"], result.console
+    assert result.console == (
+        f"trylobite: program image 1 has a bad size word: {pages}\n"
+    )
+
+
+def _bad_size(word: int):
+    """A run whose program 1 has `word` as its image's size word."""
+    image = f"""
+        .org  V_USER + IMAGE_PAGES
+        .word {word}
+        .org  V_USER
+        li    a1, 0
+        {EXIT}
+"""
+    return run(DONE, image)
+
+
+def test_a_bad_size_word_is_said_whole_even_past_32_bits():
+    pages = 3**20  # 3,486,784,401: past i32::MAX (2,147,483,647)
+    result = _bad_size(pages)
+    assert result.exit_code == run(DONE).image.symbols["HALT_NOINIT"], result.console
+    assert result.console == (
+        f"trylobite: program image 1 has a bad size word: {pages}\n"
+    )
+
+
+def test_a_negative_size_word_is_refused_and_said_whole():
+    # Not taken for one page, as a word of 0 or 1 is.
+    result = _bad_size(-5)
+    assert result.exit_code == run(DONE).image.symbols["HALT_NOINIT"], result.console
+    assert result.console == "trylobite: program image 1 has a bad size word: -5\n"
 
 
 def test_no_disk_is_said():

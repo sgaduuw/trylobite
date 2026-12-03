@@ -28,4 +28,6 @@ init:   li    a0, SYS_NAME             # for ps: a program of the image
 
 init_msg: .string "init: starting pong and ping\n"
 dinit_myname: .string "init"
+dinit_end:
+        .assert dinit_end <= V_USER + 9842, "demo init's image outgrew its page: move a table to its heap"
         .nocompress
