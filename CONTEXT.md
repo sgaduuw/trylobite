@@ -5702,4 +5702,8 @@ hart (Dax's ruling).
 - **No other limit moved.** `IPD_ARPWAIT` and trystd's `DNS_WAIT`
   (200,000) may have the same exposure beside a busy process on one
   hart; not measured here.
+- **CI checks the first ping again.** The loopback step checked only
+  seq 2, since the first was lost whenever dhcp and sshd ran in its
+  window (2026-12-02, svcd's start); with the longer wait it checks
+  seq 1 as well (the owner's call).
 
