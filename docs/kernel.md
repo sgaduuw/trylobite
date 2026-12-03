@@ -961,10 +961,13 @@ sender's address and port, waiting up to a time limit in ticks, or for
 ever with 0. A datagram that comes while its process is not receiving
 is kept, in one of ten slots in the server's block window, for its
 next receive; when the slots are full it is dropped, as UDP may. A
-datagram to port 7 that nobody has bound is sent straight back: the
-echo service. A port goes with its process. A send to a host whose
-Ethernet address is not known waits for ARP, one at a time, and fails
-with `E_TIMEDOUT` if nobody answers.
+receive whose copy into its buffer fails is `E_FAULT` and leaves the
+datagram for the next receive; one whose buffer is too small for it is
+`E_NOROOM`, and the datagram is dropped, so that it cannot hold up the
+ones behind it. A datagram to port 7 that nobody has bound is sent
+straight back: the echo service. A port goes with its process. A send
+to a host whose Ethernet address is not known waits for ARP, one at a
+time, and fails with `E_TIMEDOUT` if nobody answers.
 
 And it carries TCP. A connection is a descriptor, given with `give`:
 `IP_CONNECT`, an address and a port, answers with one once the
@@ -976,7 +979,16 @@ handshake does not wait for accept: up to eight connections at once,
 in use or waiting to be accepted. `read` on a connection waits for
 data and gives 0 once the other end has closed; `write` waits until all
 of it is queued; either fails with `E_RESET` once the other end reset
-the connection, or `E_TIMEDOUT` once it stopped answering.
+the connection, or `E_TIMEDOUT` once it stopped answering. A read or
+write whose copy fails takes or adds nothing, as with pipes. A read
+whose copy into the caller's buffer fails is `E_FAULT` and leaves the
+octets for the next read, and so does a read whose caller is killed
+before the server's answer reaches it: the read happens when the
+answer arrives, and only then does the window the server offers grow
+by what it took. A write goes in as the connection's buffer has room,
+each part copied from the caller before it is queued: one whose copy
+fails before any of it is in is `E_FAULT`, and one that fails part way
+answers how much is queued, which is sent.
 `iocall(fd, IO_SHUTDOWN)` ends writing, so the other end reads to its
 end while this one still reads, and closing the last descriptor closes
 the connection once what was written has been delivered. A listener
