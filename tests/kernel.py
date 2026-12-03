@@ -264,6 +264,18 @@ def find_servers(program: str, n: int) -> str:
     return program
 
 
+def one_page(program: str, n: int) -> str:
+    """program n, closed with a check that it ends within its page. build gives
+    each of prog0 to prog2 one page and no IMAGE_PAGES word, so a program
+    that ran on would be assembled over the next image's first word, which
+    the kernel reads as that image's size. (Not in find_servers: a program
+    file from disk_program takes several pages.)"""
+    return f"""{program}
+prog{n}_end:
+        .assert prog{n}_end <= V_USER + 9842, "test program {n} outgrows its one page"
+"""
+
+
 def build(
     init: str,
     prog1: str = DONE,
@@ -285,7 +297,7 @@ def build(
     first. kernel is the file to include for the kernel: a test may give
     a changed copy of include/kernel.s (tests/test_ipc.py)."""
     init, prog1, prog2 = (
-        find_servers(p, n) for n, p in enumerate((init, prog1, prog2))
+        one_page(find_servers(p, n), n) for n, p in enumerate((init, prog1, prog2))
     )
     servers = [
         *(["disk"] if files or disk_server else []),

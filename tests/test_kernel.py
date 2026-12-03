@@ -3,9 +3,12 @@
 import re
 import struct
 
+import pytest
+
 from tests.kernel import (
     BREAKPOINT,
     DONE,
+    EXIT,
     LOAD_PAGE_FAULT,
     REGISTERS,
     ROOT,
@@ -207,3 +210,32 @@ def test_each_process_keeps_its_own_coprocessor_bank():
     result = run(SPAWN_BOTH, program(5), program(9))
     assert result.code_of(1) == 5
     assert result.code_of(2) == 9
+
+
+def _filler(trytes: int) -> str:
+    """A program that exits 7, then has `trytes` zeros at V_USER + 9839, where
+    .org V_USER + 9840 puts the word centred there (a word at a spans
+    a - 1 to a + 1, and .org wants a multiple of 3). 3 trytes end it at
+    V_USER + 9841, the last tryte of the page."""
+    return f"""
+        li    a1, 7
+        {EXIT}
+        .org  V_USER + 9840
+        .zero {trytes}
+"""
+
+
+def test_a_test_program_that_outgrows_its_page_is_refused_at_assembly():
+    # One tryte past the page's last: the build fails, rather than the tail
+    # landing on the next image's IMAGE_PAGES word.
+    for n in range(3):
+        programs = [DONE, DONE, DONE]
+        programs[n] = _filler(4)
+        with pytest.raises(AssertionError, match=f"test program {n} outgrows"):
+            build(*programs)
+
+
+def test_a_test_program_that_fills_its_page_exactly_assembles_and_runs():
+    result = run(_filler(3))
+    assert result.exit_code == 0
+    assert (0, 7) in result.exits()
