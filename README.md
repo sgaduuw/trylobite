@@ -270,8 +270,8 @@ ssh -p 2222 root@localhost
 The machine makes its host key the first time someone connects, which
 takes a moment. Root logs in by key only. Other users (`/etc/passwd`)
 can use their own `~/.ssh/authorized_keys`, or a password set with
-`passwd`. `telnetd` is on the disk too, but switched off in
-`/etc/svc.d/telnetd`, since telnet sends passwords unencrypted.
+`passwd`. `telnetd` is on the disk too, but shipped off in
+`/usr/share/svc/telnetd`, since telnet sends passwords unencrypted.
 
 ### Two machines
 
@@ -339,8 +339,9 @@ Every program here is written in Rust.
 | Daemons, in `/sbin` | `dhcp`, `ntpd`, `sshd`, `telnetd`, `httpd` (a web server), and `svcd`, which starts all but `ntpd` |
 | Toys and examples | `hello`, `upper`, `echo`, `fail` (exits with 3), `spin` (loops for ever; try Ctrl-C), `rfact` (factorials up to 34!), `rmandel` (the Mandelbrot set), `rsqrt` (square roots), `rsort`, `rthreads` (counts primes on several cores) |
 
-`/etc/init` lists what starts at boot, and `/etc/svc.d` the daemons,
-a file each (`svc.disabled=1` turns one off). Uncomment `login` in
+`/etc/init` lists what starts at boot, and `/etc/svc.d` the daemons
+that run, a file each, copied from `/usr/share/svc`, where they ship
+with `svc.disabled=1`. Uncomment `login` in
 `/etc/init` to have the console ask who you are instead of handing you
 a root shell. Root has no password on a new disk.
 
@@ -432,7 +433,8 @@ SSH keys.
 | `user/` | programs built into the kernel image: `init` and the services |
 | `bin/`, `sbin/` | the programs for the disk's `/bin` and `/sbin` |
 | `lib/rust/` | `trystd` (the standard library), `tryfs` (the disk format), `tryssh` and `trycrypto` (SSH and audited cryptography) |
-| `etc/` | `/etc/init`, `svc.d/`, `passwd`, `group` and `shadow` for new disks |
+| `etc/` | `/etc/init`, `passwd`, `group` and `shadow` for new disks |
+| `usr/share/svc/` | the services that ship, off; `make` enables `dhcp` and `sshd` |
 | `tools/` | host tools: `fs.py` for disk images, the build scripts, `install-detrytus`, `benchmark.py` |
 | `tests/` | the test suite, and a harness that builds kernels with test programs |
 | `demo.s`, `shell.s` | the two kernel builds: the two-process demo, and the full system |

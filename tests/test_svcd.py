@@ -4,10 +4,17 @@ started again until svcd gives up; and init ending svcd with its process
 group, so that no service outlives it (user/init.s)."""
 
 import re
+import shutil
 
 import pytest
 
-from tests.kernel import ROOT, assemble_file, bin_disk, repository_services, run_image
+from tests.kernel import (
+    ROOT,
+    assemble_file,
+    bin_disk,
+    enabled_services,
+    run_image,
+)
 from tools.fs import Filesystem, service_settings
 
 SVCWHO = ROOT / "tests" / "svcwho.rs"
@@ -182,15 +189,41 @@ def test_init_ends_svcd_with_its_services(shell):
     assert lines[-2] == "trylobite: process 0 exited with code 0"
 
 
-def test_the_repository_services_are_on_the_disk_as_svcd_takes_them():
-    from tools.fs import L
+def test_the_repository_services_are_on_the_disk_as_svcd_takes_them(tmp_path):
+    from tools.fs import L, enable_text, main
 
-    disk = bin_disk(services=repository_services())
-    made = Filesystem.load(disk[0])
-    groups = {n: node.gid for n, node in made.listdir("etc/svc.d")}
-    assert groups == {"dhcp": DHCP, "httpd": HTTPD, "sshd": 0, "telnetd": 0}
-    for name, node in made.listdir("etc/svc.d"):
+    # What make does: the four ship in /usr/share/svc, each off, and the
+    # build enables the Makefile's ENABLED ones in /etc/svc.d.
+    enabled = enabled_services()
+    assert enabled == ["dhcp", "sshd"]
+    image = tmp_path / "disk.img"
+    shutil.copy(bin_disk(users=True)[0], image)
+    share = ROOT / "usr" / "share" / "svc"
+    assert main(["services", str(image), str(share), *enabled]) == 0
+    made = Filesystem.load(image)
+    shipped = dict(made.listdir("usr/share/svc"))
+    assert sorted(shipped) == ["dhcp", "httpd", "sshd", "telnetd"]
+    for name, node in shipped.items():
+        text = made.read(f"usr/share/svc/{name}")
+        assert "svc.disabled=1\n" in text.splitlines(keepends=True), name
+        assert (node.uid, node.gid, node.mode & 0o7777) == (0, 0, 0o644), name
+    on = dict(made.listdir("etc/svc.d"))
+    assert sorted(on) == ["dhcp", "sshd"]
+    assert {n: node.gid for n, node in on.items()} == {"dhcp": DHCP, "sshd": 0}
+    for name, node in on.items():
         assert (node.uid, node.mode & 0o7777) == (L["ROOT_UID"], 0o640), name
+        text = made.read(f"etc/svc.d/{name}")
+        assert "svc.disabled" not in text, name
+        assert text == enable_text(made.read(f"usr/share/svc/{name}")), name
+
+
+def test_enable_text_drops_the_disabled_lines_and_nothing_else():
+    from tools.fs import enable_text
+
+    text = "# off\nsvc.disabled=1\nsvc.cmd=x\n  svc.disabled=1\nsvc.disabled=0\n"
+    assert enable_text(text) == "# off\nsvc.cmd=x\n  svc.disabled=1\n"
+    assert enable_text("a\nsvc.disabled=1") == "a\n"
+    assert enable_text("svc.cmd=x\r\n") == "svc.cmd=x\r\n"
 
 
 def test_the_disk_tool_finds_the_service_user_as_trystd_does():

@@ -5,3 +5,4 @@
 # through --forward 2222:22 (ssh -p 2222 root@localhost). Root, since
 # it becomes the user who signs in.
 svc.user=root
+svc.disabled=1

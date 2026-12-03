@@ -178,8 +178,9 @@ pipe.
   big for a file keeps its modules in a directory of its name, named
   with `#[path]`, as `bin/sh.rs` does with `bin/sh/`);
   `tests/rstd.rs` tests the library from inside. A program for
-  everyone goes in `bin/`; a daemon (a service of `etc/svc.d`, which
-  `sbin/svcd` starts as its own user, or a program line of `/etc/init`), or a tool for
+  everyone goes in `bin/`; a daemon (a service, shipped in `usr/share/svc` and
+  enabled in `etc/svc.d`, which `sbin/svcd` starts as its own user, or a
+  program line of `/etc/init`), or a tool for
   running the machine (`fsck`, `ifconfig`), goes in `sbin/`, which
   becomes `/sbin`. A program whose source names `tryfs::` (`sbin/fsck.rs`)
   is built with `lib/rust/tryfs` too (tools/fs.py, `rust_ir`). **No cryptography of

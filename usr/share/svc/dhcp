@@ -3,3 +3,4 @@
 # svcd): svc. keys are svcd's, any other goes in the service's
 # environment.
 svc.cmd=dhcp -d
+svc.disabled=1

@@ -587,9 +587,22 @@ def _system_image(blocks: int) -> bytes:
     return _SYSTEM[blocks]
 
 
+def enabled_services() -> list[str]:
+    """The services the build enables, the Makefile's ENABLED: one place
+    names them, for make and for the tests."""
+    match = re.search(r"^ENABLED := (.*)$", (ROOT / "Makefile").read_text(), re.M)
+    assert match, "no ENABLED in the Makefile"
+    return match.group(1).split()
+
+
 def repository_services() -> dict[str, str]:
-    """The repository's etc/svc.d, name to text, for bin_disk(services=)."""
-    return {p.name: p.read_text() for p in sorted((ROOT / "etc" / "svc.d").iterdir())}
+    """The repository's /etc/svc.d as make makes it, name to text, for
+    bin_disk(services=): the enabled ones of usr/share/svc, without their
+    svc.disabled line (tools/fs.py enable_text)."""
+    from tools.fs import enable_text
+
+    share = ROOT / "usr" / "share" / "svc"
+    return {n: enable_text((share / n).read_text()) for n in enabled_services()}
 
 
 def bin_disk(

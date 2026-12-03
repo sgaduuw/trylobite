@@ -11,8 +11,10 @@
     tools/fs.py put IMAGE FILE [PATH]         add a file, or replace it
     tools/fs.py mkdir IMAGE PATH              make a directory
     tools/fs.py chmod IMAGE MODE PATH         set a file's mode (octal)
-    tools/fs.py services IMAGE DIR            put DIR's service files in
-                                              /etc/svc.d (sbin/svcd)
+    tools/fs.py services IMAGE DIR [NAME ...] put DIR's service files in
+                                              /usr/share/svc, and each NAME
+                                              of them enabled in /etc/svc.d
+                                              (sbin/svcd)
     tools/fs.py rm IMAGE PATH                 remove a file or empty directory
     tools/fs.py hash PASSWORD                 a password's hash, for
                                               /etc/shadow
@@ -980,6 +982,34 @@ def put_services(fs: Filesystem, services: dict[str, str]) -> None:
         fs.chmod(path, 0o640)
 
 
+def enable_text(text: str) -> str:
+    """A shipped service's text as `svctl enable` leaves it: every line
+    that starts svc.disabled= gone, the rest byte for byte (comments and
+    the trailing newline too). Both do this one thing, and a test checks
+    they agree."""
+    lines = re.findall(r"[^\n]*\n|[^\n]+", text)
+    return "".join(x for x in lines if not x.startswith("svc.disabled="))
+
+
+def put_shipped(fs: Filesystem, share: dict[str, str], enabled: list[str]) -> None:
+    """Put every service of `share` in /usr/share/svc (root's, mode 644),
+    then each name of `enabled` in /etc/svc.d without its svc.disabled
+    line, as put_services does. A shipped file is off, so that a disk
+    runs nothing a person did not enable."""
+    for path in ("usr", "usr/share", "usr/share/svc"):
+        if fs.lookup(path) is None:
+            fs.mkdir(path)
+    for name, text in share.items():
+        path = f"usr/share/svc/{name}"
+        fs.write(path, text)
+        fs.chown(path, L["ROOT_UID"], 0)
+        fs.chmod(path, 0o644)
+    missing = [n for n in enabled if n not in share]
+    if missing:
+        raise FsError(f"no shipped service {missing[0]} to enable")
+    put_services(fs, {n: enable_text(share[n]) for n in enabled})
+
+
 def change(args: argparse.Namespace) -> None:
     """put, boot, mkdir, chmod, services or rm: load the image, change it,
     save it."""
@@ -993,7 +1023,8 @@ def change(args: argparse.Namespace) -> None:
     elif args.command == "chmod":
         fs.chmod(args.path, int(args.mode, 8))
     elif args.command == "services":
-        put_services(fs, {f.name: f.read_text() for f in sorted(args.dir.iterdir())})
+        share = {f.name: f.read_text() for f in sorted(args.dir.iterdir())}
+        put_shipped(fs, share, args.enabled)
     else:
         fs.remove(args.path)
     fs.save(args.image)
@@ -1036,9 +1067,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("image", type=Path)
     p.add_argument("mode")
     p.add_argument("path")
-    p = sub.add_parser("services", help="put service files in /etc/svc.d")
+    p = sub.add_parser(
+        "services", help="put service files in /usr/share/svc, some enabled"
+    )
     p.add_argument("image", type=Path)
     p.add_argument("dir", type=Path)
+    p.add_argument("enabled", nargs="*", help="the services to enable in /etc/svc.d")
     p = sub.add_parser("hash", help="a password's hash, for /etc/shadow")
     p.add_argument("password")
     p = sub.add_parser("rm", help="remove a file or an empty directory")

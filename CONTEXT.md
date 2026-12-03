@@ -100,7 +100,7 @@ domain term or changes what one means updates this list.
   written (`node::seal`); the commit seals new nodes children first, so
   each parent can record its child sums (`Fs::seal_tree`).
 - **Service, service file**: a daemon `svcd` starts, from the file of
-  its name in `/etc/svc.d`: `key=value` lines, the `svc.` keys svcd's
+  its name in `/etc/svc.d` (shipped in `/usr/share/svc`, off): `key=value` lines, the `svc.` keys svcd's
   and the rest the service's environment. The file must be root's, in
   the service user's group, mode 640 or less (docs/kernel.md, Services).
 - **Service user**: the user a service runs as, `svc.user` or `_NAME`

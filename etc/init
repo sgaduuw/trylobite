@@ -24,6 +24,6 @@ ip
 # root, since only init's children may set the clock.
 /sbin/ntpd
 
-# The services of /etc/svc.d (sbin/svcd): dhcp, sshd, and telnetd and
-# httpd, which are off.
+# The services of /etc/svc.d (sbin/svcd): dhcp and sshd, which the build
+# enables out of /usr/share/svc, where telnetd and httpd wait off.
 /sbin/svcd

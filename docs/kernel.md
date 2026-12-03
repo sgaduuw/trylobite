@@ -1011,7 +1011,7 @@ from the mask, the first router and the first name server. It asks from
 the address the machine has, not 0.0.0.0 as RFC 2131 says, so the
 machine works on while it asks; servers answer to everyone. `dhcp -n`
 asks and prints, setting nothing; `dhcp -d`, which svcd starts as `_dhcp`
-(`/etc/svc.d/dhcp`, Services),
+(`/usr/share/svc/dhcp`, Services),
 keeps the lease, asking again (a REQUEST for the address it has) at half
 of it, and starts over after 60 s when nobody answers; with no answer
 at all the machine keeps 10.0.0.2. detrytus's `--net user` leases
@@ -1030,7 +1030,7 @@ the key that drops the line at the prompt. A shell whose standard input
 is not the console leaves the console's foreground alone. Over telnet
 login lets in no one without a password, and root has none on a new
 disk, so a user needs one set with `passwd` first; Telnet sends it
-unencrypted. `/etc/svc.d/telnetd` has it off (`svc.disabled=1`). On `--net user` only the host
+unencrypted. `/usr/share/svc/telnetd` ships it off (`svc.disabled=1`). On `--net user` only the host
 reaches it, through detrytus' `--forward 2323:23` (`telnet localhost
 2323`).
 **`bin/telnet HOST [PORT]`** is the client: in character mode with a
@@ -1078,7 +1078,7 @@ fingerprint, `-y -f FILE` its public line. Keys protected by a
 passphrase are not read. There is no rekeying yet: a second key exchange,
 which OpenSSH starts after about a gigabyte, ends the session. The curve arithmetic wants a deep stack,
 so all three run their work on a thread with 177,147 trytes of it.
-svcd starts `/sbin/sshd`, as root (`/etc/svc.d/sshd`); with `--net user`, detrytus'
+svcd starts `/sbin/sshd`, as root (`/usr/share/svc/sshd`, enabled by the build); with `--net user`, detrytus'
 `--forward 2222:22` lets the host's `ssh -p 2222 root@localhost` in,
 and the machine's `ssh 10.0.0.1` reaches the host's own sshd.
 
@@ -1515,7 +1515,8 @@ a user of its own, so that a fault in one cannot touch another's files
 or processes, and keeps them running. `/etc/init` starts it, as root;
 it never exits on its own, and init starts it again if it faults.
 
-Each file of **`/etc/svc.d`** is a service of that name, `key=value` a
+Each file of **`/etc/svc.d`** is a service of that name (the ones that ship
+are in `/usr/share/svc`, off, below), `key=value` a
 line at a time, empty lines and lines starting with `#` saying nothing.
 The `svc.` keys are svcd's:
 
@@ -1557,10 +1558,14 @@ that faults or is killed starts again, at most 3 times
 process, state, starts and last exit, for `svctl`, which is to come with
 its control channel; until then a call to svcd is `E_INVAL`.
 
-The repository's `etc/svc.d`, which `make` puts on `disk.img` with
-those modes (`tools/fs.py services`), starts `dhcp -d` as `_dhcp` and the
-secure shell `sshd` as root; `telnetd` (root) and `httpd` (`_httpd`) are
-there with `svc.disabled=1`. `_dhcp` and `_httpd` have their own groups,
+The repository's `usr/share/svc` holds the services that ship: `dhcp`
+(`dhcp -d` as `_dhcp`), `sshd` (the secure shell, as root), `telnetd`
+(root) and `httpd` (`_httpd`), each with `svc.disabled=1`. `make` puts
+them on `disk.img` in `/usr/share/svc` (root's, mode 644,
+`tools/fs.py services`) and enables the Makefile's `ENABLED`, `dhcp` and
+`sshd`, by putting each in `/etc/svc.d` without its `svc.disabled` line,
+root's, in its user's group, mode 640, which is what svcd takes; so the
+disk starts `dhcp -d` and `sshd`, and `telnetd` and `httpd` wait off. `_dhcp` and `_httpd` have their own groups,
 a locked password and `/sbin/nologin` as their shell, and a home,
 `/var/empty`, that is not there: a home of `/` would be root's, whose
 `/.ssh/authorized_keys` would then sign in as them.
