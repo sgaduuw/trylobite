@@ -915,3 +915,33 @@ def test_a_sigcont_before_the_server_looks_drops_the_stop_notice(harts):
         *(L["WAIT_EXITED"], 4200),
         *(L["WAIT_EXITED"], call_from(0, 88)),
     ]
+
+
+@HARTS
+def test_a_held_callers_notice_comes_before_the_other_notices(harts):
+    # init notifies the server and then signals its held caller while the
+    # server waits in recv: both notices wait, and the first receive gives
+    # NOTE_INTR. A notice about a call the server holds now comes before
+    # any that could have it answer the call otherwise: the console
+    # server, told of a stopped reader, must end its read before its
+    # interrupt has it hand the reader what was typed after Ctrl-Z.
+    notify = "li a0, SYS_NOTIFY\n        mv a1, s1\n        sys"
+    init = report(
+        spawn(1, "s1"),
+        spawn(2, "s2"),
+        held("s2"),
+        notify,
+        kill("SIGUSR1", "s2"),
+        go("s1"),
+        waited("s2"),
+        waited("s1"),
+        data=PINFO,
+    )
+    server = TAKE + "\n        li a0, SYS_RECV\n        sys" + got("s2")
+    server += reply_and_exit("E_INTR")
+    result = run_kernel(init, server, CLIENT, harts=harts)
+    assert said(result) == [
+        *(1, 2, 0, 0, L["KILL_CAUGHT"], 0),
+        *(L["WAIT_EXITED"], L["E_INTR"] * 100 + 1),
+        *(L["WAIT_EXITED"], notice("NOTE_INTR", 2)),
+    ]

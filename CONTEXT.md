@@ -92,8 +92,8 @@ domain term or changes what one means updates this list.
   and registers a name (`SYS_REGISTER`); a client finds it with
   `SYS_LOOKUP` and checks its protocol version (`names.rs`).
 - **Notice**: what `receive` gives from `FROM_KERNEL` instead of a
-  call, before any call: `NOTE_IRQ`, `NOTE_ALARM`, `NOTE_CLOSED`,
-  `NOTE_SIGNAL`, `NOTE_ENDED` and `NOTE_INTR`, in that order
+  call, before any call: `NOTE_INTR`, `NOTE_IRQ`, `NOTE_ALARM`,
+  `NOTE_CLOSED`, `NOTE_SIGNAL` and `NOTE_ENDED`, in that order
   (`take_notice`, `kernel/rust/trykern/src/ipc.rs`). A server ignores
   any it does not know.
 - **Process record**: a slot's words, at the `PCB_` offsets in

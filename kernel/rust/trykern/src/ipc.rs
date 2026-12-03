@@ -105,9 +105,9 @@ pub fn call(p: Proc) -> i32 {
     SCHEDULE
 }
 
-/// receive(): a notice first (an interrupt's, then its alarm's, then a
-/// closed handle's, then a notification's, then an ending's, then a held
-/// caller's caught signal), else the
+/// receive(): a notice first (a held caller's caught signal or stop,
+/// then an interrupt's, then its alarm's, then a closed handle's, then a
+/// notification's, then an ending's), else the
 /// next caller by slot after the last one taken, wrapping (round robin,
 /// which tests/test_ipc.py pins), else sleep until rouse wakes it.
 #[unsafe(no_mangle)]
@@ -166,11 +166,23 @@ pub extern "C" fn rk_sys_receive(p: *mut u8) -> i32 {
     done(p, c.pid())
 }
 
-/// receive's notices, in order: an interrupt's, then its alarm's, then
-/// a closed handle's, then a notification's, then an ending's, then a
-/// held caller's caught signal. The caller's result if there is one,
-/// else NONE.
+/// receive's notices, in order: a held caller's caught signal or stop,
+/// then an interrupt's, then its alarm's, then a closed handle's, then a
+/// notification's, then an ending's. The caller's result if there is
+/// one, else NONE.
 fn take_notice(p: Proc) -> i32 {
+    // A held caller's first: it is about a call the server holds now,
+    // and checked as it is given, so it costs the others nothing, while
+    // any other could have the server answer that call otherwise (the
+    // console's interrupt, a stopped reader handed what was typed after
+    // Ctrl-Z).
+    if load_small_at(p.0, PCB_INTRS) != 0 {
+        let c = interrupted_caller(p);
+        if c != NONE {
+            return notice(p, NOTE_INTR, c as Word);
+        }
+        p.set(PCB_INTRS, 0); // none left
+    }
     let src = first_set(p.at(PCB_IRQS), NSRC as i32);
     if src != NONE {
         return notice(p, NOTE_IRQ, src as Word + 1);
@@ -190,13 +202,6 @@ fn take_notice(p: Proc) -> i32 {
     let pid = first_flag(p.at(PCB_NOTES), NPROC as i32);
     if pid != NONE {
         return notice(p, NOTE_ENDED, pid as Word);
-    }
-    if load_small_at(p.0, PCB_INTRS) != 0 {
-        let c = interrupted_caller(p);
-        if c != NONE {
-            return notice(p, NOTE_INTR, c as Word);
-        }
-        p.set(PCB_INTRS, 0); // none left
     }
     NONE
 }

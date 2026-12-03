@@ -665,7 +665,7 @@ ready, or in a wait the kernel may cut short), the kernel tells the
 server holding the call of each held thread that lets it in: each
 such thread is marked (`PCB_INTR`) and its server roused
 (`PCB_INTRS`), and the server's `receive` gives `NOTE_INTR` naming the
-thread, after every other notice. The notice is checked as `receive`
+thread, before any other notice. The notice is checked as `receive`
 gives it: it names the thread only if the server still holds its call
 and a signal its mask lets in still waits, so a call answered in the
 meantime, or a signal another thread took, gives none. Each mark names
