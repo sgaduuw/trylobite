@@ -26,8 +26,11 @@
 # two ends are gone is free again.
 #
 # A waiting call is held, unanswered, one per process (pp_kinds), as the
-# console server holds a reader. After each call or notice the server
-# moves what it can for every held call, again until nothing moves.
+# console server holds a reader. After each held call, and each end
+# closing, the server moves what it can for every held call, in process
+# order, again until nothing moves; it walks only the slots from the
+# lowest held call to the highest (pp_lo, pp_hi), so a few held calls
+# cost a few slots, not all NPROC.
 #
 # Not a program on its own: a build includes it in a program's section.
 # Its labels all start with pp_, since it shares the build's symbols.
@@ -189,6 +192,12 @@ pp_write:
         la    t1, pp_kinds
         add   t1, t1, t0
         sw    s4, 0(t1)
+        lw    t0, pp_lo                # the only place a call is held,
+        min   t0, t0, t1               # so the only place pp_serve's
+        sw    t0, pp_lo                # bounds have to take one in
+        lw    t0, pp_hi
+        max   t0, t0, t1
+        sw    t0, pp_hi
         j     pp_serve
 pp_badf:
         li    a2, E_BADF
@@ -237,21 +246,40 @@ pp_notice:
 # anything moved. Then go back to waiting.
 #
 # The walk runs after every held call and most notices, and nearly every
-# slot it passes holds nothing, so it steps a pointer through pp_kinds,
-# four instructions a slot, and works out the process and its offset
-# only for a held call. t5 and t6 last the whole pass: a held call's
-# code uses t0 to t4, as pp_put does, and a system call answers in the
-# a registers.
+# slot holds nothing, so it covers only pp_lo to pp_hi, which hold every
+# held call: a hold widens them, and each pass sets them to the calls it
+# leaves held, since nothing is held during a pass and it visits them
+# all. Bounds too wide cost steps; too narrow, a call nobody answers, so
+# nothing else narrows them (an ended process's call is cleared, and
+# left inside them). In them it steps a pointer through pp_kinds, four
+# instructions a slot, and works out the process and its offset only for
+# a held call. t5 and t6 last the whole pass: a held call's code uses t0
+# to t4, as pp_put does, and a system call answers in the a registers.
 pp_serve:
         li    s5, 0                    # s5: 1 once something moved
-        la    t5, pp_kinds             # t5: the process's pp_kinds entry
-        addi  t6, t5, NPROC * 3        # t6: past the last
+        lw    t5, pp_lo                # t5: the process's pp_kinds entry
+        lw    t6, pp_hi
+        addi  t6, t6, 3                # t6: past the last that may hold one
+        la    t0, pp_kinds + NPROC * 3 # none left held yet (8f)
+        sw    t0, pp_lo
+        la    t0, pp_kinds - 3
+        sw    t0, pp_hi
+        ble   t6, t5, pp_wait          # nothing held
 1:      lw    s4, 0(t5)                # s4: its kind of call
         bnez  s4, 2f
-8:      addi  t5, t5, 3
+3:      addi  t5, t5, 3
         blt   t5, t6, 1b
         bnez  s5, pp_serve
         j     pp_wait
+# A held call's code ends here, answered or not. One still held bounds
+# the next pass: the walk goes up, so it is the highest yet.
+8:      lw    t0, 0(t5)
+        beqz  t0, 3b
+        sw    t5, pp_hi
+        lw    t0, pp_lo
+        min   t0, t0, t5
+        sw    t0, pp_lo
+        j     3b
 2:      la    t0, pp_kinds
         sub   s7, t5, t0               # s7: its entries' offset
         li    t0, 3
@@ -453,6 +481,9 @@ pp_pipes: .words NPROC                 # on which pipe,
 pp_bufs:  .words NPROC                 # its buffer,
 pp_ns:    .words NPROC                 # its n,
 pp_dones: .words NPROC                 # and, writing, how much has gone in
+pp_lo:    .word pp_kinds + NPROC * 3   # pp_kinds entries from pp_lo to pp_hi
+pp_hi:    .word pp_kinds - 3           # hold every held call (pp_serve);
+                                       # past the end and before the start: none
 pp_name:  .string "pipe"
 pp_myname: .string "piped"
 pp_tmp:   .zero PP_CHUNK               # what one copy in moves
