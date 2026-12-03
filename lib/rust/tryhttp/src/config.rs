@@ -33,6 +33,9 @@ pub enum ConfigError {
         second: String,
     },
     UnknownKey(String),
+    /// The key whose root is not absolute (`wwwroot`,
+    /// `vhost.LABEL.wwwroot`): the value may be empty, and the key is
+    /// what to look for in the service file.
     NotAbsolute(String),
 }
 
@@ -47,7 +50,7 @@ impl fmt::Display for ConfigError {
                 second,
             } => write!(f, "{name}: in vhost {first} and vhost {second}"),
             Self::UnknownKey(k) => write!(f, "{k}: unknown key"),
-            Self::NotAbsolute(r) => write!(f, "{r}: not an absolute path"),
+            Self::NotAbsolute(k) => write!(f, "{k}: not an absolute path"),
         }
     }
 }
@@ -59,11 +62,12 @@ struct Partial {
     wwwroot: Option<String>,
 }
 
-fn absolute(root: &str) -> Result<String, ConfigError> {
+/// The root `key` gives, if it is absolute.
+fn absolute(key: &str, root: &str) -> Result<String, ConfigError> {
     if root.starts_with('/') {
         Ok(root.to_string())
     } else {
-        Err(ConfigError::NotAbsolute(root.to_string()))
+        Err(ConfigError::NotAbsolute(key.to_string()))
     }
 }
 
@@ -72,7 +76,7 @@ pub fn config<'a>(vars: impl Iterator<Item = (&'a str, &'a str)>) -> Result<Conf
     let mut partials: Vec<Partial> = Vec::new();
     for (key, value) in vars {
         if key == "wwwroot" {
-            wwwroot = absolute(value)?;
+            wwwroot = absolute(key, value)?;
             continue;
         }
         let Some(rest) = key.strip_prefix("vhost.") else {
@@ -99,7 +103,7 @@ pub fn config<'a>(vars: impl Iterator<Item = (&'a str, &'a str)>) -> Result<Conf
             "name" => {
                 p.names = Some(value.split_whitespace().map(normalise_host).collect());
             }
-            "wwwroot" => p.wwwroot = Some(absolute(value)?),
+            "wwwroot" => p.wwwroot = Some(absolute(key, value)?),
             _ => return Err(unknown()),
         }
     }
@@ -218,9 +222,14 @@ mod tests {
             cfg(&[("vhost..name", "x")]),
             Err(ConfigError::UnknownKey(_))
         ));
+        for root in ["w", ""] {
+            assert!(
+                matches!(cfg(&[("wwwroot", root)]), Err(ConfigError::NotAbsolute(k)) if k == "wwwroot")
+            );
+        }
         assert!(matches!(
-            cfg(&[("wwwroot", "w")]),
-            Err(ConfigError::NotAbsolute(_))
+            cfg(&[("vhost.a.name", "x"), ("vhost.a.wwwroot", "srv/x")]),
+            Err(ConfigError::NotAbsolute(k)) if k == "vhost.a.wwwroot"
         ));
     }
 
@@ -246,9 +255,10 @@ mod tests {
             format!("{}", ConfigError::UnknownKey("vhost.a.port".into())),
             "vhost.a.port: unknown key"
         );
-        assert_eq!(
-            format!("{}", ConfigError::NotAbsolute("srv/x".into())),
-            "srv/x: not an absolute path"
-        );
+        // The key, not the value, which may be empty.
+        let empty = cfg(&[("wwwroot", "")]).unwrap_err();
+        assert_eq!(format!("{empty}"), "wwwroot: not an absolute path");
+        let vhost = cfg(&[("vhost.a.name", "x"), ("vhost.a.wwwroot", "")]).unwrap_err();
+        assert_eq!(format!("{vhost}"), "vhost.a.wwwroot: not an absolute path");
     }
 }
