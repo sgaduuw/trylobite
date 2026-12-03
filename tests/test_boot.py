@@ -6,6 +6,7 @@ import tomllib
 
 from tests.kernel import (
     DONE,
+    EXIT,
     ROOT,
     TABLE_PAGES,
     assemble_file,
@@ -56,6 +57,26 @@ def test_too_little_memory_for_the_tables_is_said_and_powers_off():
     assert result.console == (
         f"trylobite: too little memory: {need - 1} pages of RAM, "
         f"the kernel needs {need}\n"
+    )
+
+
+def test_an_image_that_says_it_takes_too_many_pages_is_said_and_powers_off():
+    # An image's first word is its size in pages. A garbled one would send
+    # the boot walk off through RAM; the kernel stops and says which image
+    # (program 1 here, which claims more pages than an address space holds).
+    symbols = run(DONE).image.symbols
+    pages = symbols["LEAF_HALF"] + 2
+    image = f"""
+        .org  V_USER + IMAGE_PAGES
+        .word {pages}
+        .org  V_USER
+        li    a1, 0
+        {EXIT}
+"""
+    result = run(DONE, image)
+    assert result.exit_code == symbols["HALT_NOINIT"], result.console
+    assert result.console == (
+        f"trylobite: program image 1 has a bad size word: {pages}\n"
     )
 
 
