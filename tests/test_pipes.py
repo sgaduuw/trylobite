@@ -177,3 +177,144 @@ cmsg:   .string "x"
         0,
         100 * L["E_BADF"] + 1,
     ]
+
+
+# The order the pipe server serves held calls in: by process number, not
+# by arrival, since pp_serve walks the slots in order. Nothing promises
+# it; these pin today's order, so a change to it is a decision. Process
+# 2 waits for init's word (SYS_RECV) before it calls, and init waits
+# until each is held, so the higher number is held first on any number
+# of harts.
+PINFO = """
+        .align 1
+pinfo:  .words PROCINFO / 3
+"""
+GO = "\n        li a0, SYS_RECV\n        sys"  # until init says go
+
+
+def spawn(program: int, into: str) -> str:
+    return (
+        f"li a0, SYS_SPAWN\n        li a1, {program}\n        sys"
+        f"\n        mv {into}, a0\n        mv a0, zero"
+    )
+
+
+def held(pid: str) -> str:
+    """Wait until the pipe server holds process pid's call (data=PINFO)."""
+    return f"""
+1:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, {pid}
+        la    a2, pinfo
+        sys
+        lw    t0, pinfo + PI_STATE
+        li    t1, ST_REPLY
+        bne   t0, t1, 1b
+        mv    a0, zero"""
+
+
+def go(pid: str) -> str:
+    return f"li a0, SYS_SEND\n        mv a1, {pid}\n        li a2, 1\n        sys"
+
+
+def test_two_readers_of_one_pipe_the_lower_process_first():
+    # Process 3 is held reading first, process 2 after it; the first 5
+    # trytes still go to 2, the next 5 to 3. Each exits with how many it
+    # read, times 1000, and the first of them.
+    def reader(late: bool) -> str:
+        cbuf = f"cbuf{int(late)}"  # the programs share one symbol table
+        return f"""
+        .gp   USER_GP
+        {GO if late else ""}
+        {io("SYS_READ", 0, cbuf, 9)}
+        li    t0, 1000
+        mul   a1, a0, t0
+        lt    t0, {cbuf}
+        add   a1, a1, t0
+        {EXIT}
+{cbuf}: .zero 9
+"""
+
+    program = report(
+        PIPE,
+        sys("SYS_FDFLAGS", 1, "FD_NOINHERIT"),  # init is the only writer
+        spawn(1, "s1"),  # process 2
+        spawn(2, "s2"),  # process 3
+        held("s2"),
+        go("s1"),
+        held("s1"),
+        io("SYS_WRITE", 1, "msg", 5),
+        io("SYS_WRITE", 1, "msg2", 5),
+        f"{wait_for('s1')}\n        mv a0, a1",
+        f"{wait_for('s2')}\n        mv a0, a1",
+        data='msg: .string "abcde"\nmsg2: .string "vwxyz"\n' + PINFO,
+    )
+    result = run(program, reader(late=True), reader(late=False))
+    assert said(result) == [
+        *(0, 0, 0, 0, 0, 0, 0),
+        *(5, 5, 5000 + ord("a"), 5000 + ord("v")),
+    ]
+
+
+def test_two_writers_past_the_room_the_lower_process_goes_ahead():
+    # Process 3 writes 1000 trytes of 2 first: 729 go in, a chunk of up to
+    # 243 a pass, and it is held for the rest. Process 2 then writes 1000
+    # of 1 and is held too. As init reads, 243 at a time, each pass gives
+    # the room to process 2 first, so its write goes in whole, between
+    # process 3's first 729 and the 271 left, which follow it in what
+    # process 2's last pass left (215) and then the rest. init prints
+    # each run of one writer's trytes as the writer's value times 10000
+    # plus its length.
+    def writer(value: int, late: bool) -> str:
+        return f"""
+        .gp   USER_GP
+        {GO if late else ""}
+        {io("SYS_WRITE", 1, f"cdata{value}", 1000)}
+        mv    a1, a0
+        {EXIT}
+cdata{value}: .tryte {", ".join([str(value)] * 1000)}
+"""
+
+    runs = f"""
+        li    s5, 0                    # s5: the run's value
+        li    s6, 0                    # s6: its length
+1:      {io("SYS_READ", 0, "buf", 243)}
+        blez  a0, 4f
+        la    s7, buf                  # s7: the next tryte
+        add   s8, s7, a0               # s8: past the last
+2:      lt    s4, 0(s7)
+        beq   s4, s5, 3f
+        beqz  s6, 5f                   # a new run: print the last
+        li    t0, 10000
+        mul   a0, s5, t0
+        add   a0, a0, s6
+        call  putn
+5:      mv    s5, s4
+        li    s6, 0
+3:      addi  s6, s6, 1
+        addi  s7, s7, 1
+        blt   s7, s8, 2b
+        j     1b
+4:      li    t0, 10000
+        mul   a0, s5, t0
+        add   a0, a0, s6"""
+    program = report(
+        PIPE,
+        sys("SYS_FDFLAGS", 0, "FD_NOINHERIT"),  # init is the only reader
+        spawn(1, "s1"),  # process 2
+        spawn(2, "s2"),  # process 3
+        held("s2"),
+        go("s1"),
+        held("s1"),
+        sys("SYS_CLOSE", 1),  # the end once both have written
+        runs,
+        f"{wait_for('s1')}\n        mv a0, a1",
+        f"{wait_for('s2')}\n        mv a0, a1",
+        data=PINFO,
+    )
+    result = run(program, writer(1, late=True), writer(2, late=False))
+    assert said(result) == [
+        *(0, 0, 0, 0, 0, 0, 0, 0),
+        *(20729, 11000, 20271, 1000, 1000),
+    ]
