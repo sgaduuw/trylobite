@@ -177,3 +177,347 @@ cmsg:   .string "x"
         0,
         100 * L["E_BADF"] + 1,
     ]
+
+
+# The order the pipe server serves held calls in: by process number, not
+# by arrival, since pp_serve walks the slots in order. Nothing promises
+# it; these pin today's order, so a change to it is a decision. Process
+# 2 waits for init's word (SYS_RECV) before it calls, and init waits
+# until each is held, so the higher number is held first on any number
+# of harts.
+PINFO = """
+        .align 1
+pinfo:  .words PROCINFO / 3
+"""
+GO = "\n        li a0, SYS_RECV\n        sys"  # until init says go
+
+
+def spawn(program: int, into: str) -> str:
+    return (
+        f"li a0, SYS_SPAWN\n        li a1, {program}\n        sys"
+        f"\n        mv {into}, a0\n        mv a0, zero"
+    )
+
+
+def held(pid: str) -> str:
+    """Wait until the pipe server holds process pid's call (data=PINFO)."""
+    return f"""
+1:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, {pid}
+        la    a2, pinfo
+        sys
+        lw    t0, pinfo + PI_STATE
+        li    t1, ST_REPLY
+        bne   t0, t1, 1b
+        mv    a0, zero"""
+
+
+def go(pid: str) -> str:
+    return f"li a0, SYS_SEND\n        mv a1, {pid}\n        li a2, 1\n        sys"
+
+
+def test_two_readers_of_one_pipe_the_lower_process_first():
+    # Process 3 is held reading first, process 2 after it; the first 5
+    # trytes still go to 2, the next 5 to 3. Each exits with how many it
+    # read, times 1000, and the first of them.
+    def reader(late: bool) -> str:
+        cbuf = f"cbuf{int(late)}"  # the programs share one symbol table
+        return f"""
+        .gp   USER_GP
+        {GO if late else ""}
+        {io("SYS_READ", 0, cbuf, 9)}
+        li    t0, 1000
+        mul   a1, a0, t0
+        lt    t0, {cbuf}
+        add   a1, a1, t0
+        {EXIT}
+{cbuf}: .zero 9
+"""
+
+    program = report(
+        PIPE,
+        sys("SYS_FDFLAGS", 1, "FD_NOINHERIT"),  # init is the only writer
+        spawn(1, "s1"),  # process 2
+        spawn(2, "s2"),  # process 3
+        held("s2"),
+        go("s1"),
+        held("s1"),
+        io("SYS_WRITE", 1, "msg", 5),
+        io("SYS_WRITE", 1, "msg2", 5),
+        f"{wait_for('s1')}\n        mv a0, a1",
+        f"{wait_for('s2')}\n        mv a0, a1",
+        data='msg: .string "abcde"\nmsg2: .string "vwxyz"\n' + PINFO,
+    )
+    result = run(program, reader(late=True), reader(late=False))
+    assert said(result) == [
+        *(0, 0, 0, 0, 0, 0, 0),
+        *(5, 5, 5000 + ord("a"), 5000 + ord("v")),
+    ]
+
+
+def test_two_writers_past_the_room_the_lower_process_goes_ahead():
+    # Process 3 writes 1000 trytes of 2 first: 729 go in, a chunk of up to
+    # 243 a pass, and it is held for the rest. Process 2 then writes 1000
+    # of 1 and is held too. As init reads, 243 at a time, each pass gives
+    # the room to process 2 first, so its write goes in whole, between
+    # process 3's first 729 and the 271 left, which follow it in what
+    # process 2's last pass left (215) and then the rest. init prints
+    # each run of one writer's trytes as the writer's value times 10000
+    # plus its length.
+    def writer(value: int, late: bool) -> str:
+        return f"""
+        .gp   USER_GP
+        {GO if late else ""}
+        {io("SYS_WRITE", 1, f"cdata{value}", 1000)}
+        mv    a1, a0
+        {EXIT}
+cdata{value}: .tryte {", ".join([str(value)] * 1000)}
+"""
+
+    runs = f"""
+        li    s5, 0                    # s5: the run's value
+        li    s6, 0                    # s6: its length
+1:      {io("SYS_READ", 0, "buf", 243)}
+        blez  a0, 4f
+        la    s7, buf                  # s7: the next tryte
+        add   s8, s7, a0               # s8: past the last
+2:      lt    s4, 0(s7)
+        beq   s4, s5, 3f
+        beqz  s6, 5f                   # a new run: print the last
+        li    t0, 10000
+        mul   a0, s5, t0
+        add   a0, a0, s6
+        call  putn
+5:      mv    s5, s4
+        li    s6, 0
+3:      addi  s6, s6, 1
+        addi  s7, s7, 1
+        blt   s7, s8, 2b
+        j     1b
+4:      li    t0, 10000
+        mul   a0, s5, t0
+        add   a0, a0, s6"""
+    program = report(
+        PIPE,
+        sys("SYS_FDFLAGS", 0, "FD_NOINHERIT"),  # init is the only reader
+        spawn(1, "s1"),  # process 2
+        spawn(2, "s2"),  # process 3
+        held("s2"),
+        go("s1"),
+        held("s1"),
+        sys("SYS_CLOSE", 1),  # the end once both have written
+        runs,
+        f"{wait_for('s1')}\n        mv a0, a1",
+        f"{wait_for('s2')}\n        mv a0, a1",
+        data=PINFO,
+    )
+    result = run(program, writer(1, late=True), writer(2, late=False))
+    assert said(result) == [
+        *(0, 0, 0, 0, 0, 0, 0, 0),
+        *(20729, 11000, 20271, 1000, 1000),
+    ]
+
+
+# A failed read or write takes or adds nothing: a read whose copy to the
+# caller fails leaves the trytes for the next read, and a write whose
+# copy from the caller fails puts nothing it has not reported.
+NOWHERE = "V_USER + 2 * PAGE"  # no page there: neither image nor stack
+PAGE_END = "V_USER + 9841"  # the last tryte of the image's one page
+
+
+def at(call: str, fd: int, address: str, n: int) -> str:
+    """io, from or into an address rather than a label."""
+    return f"""
+        li    a0, {call}
+        li    a1, {fd}
+        li    a2, {address}
+        li    a3, {n}
+        sys"""
+
+
+def test_a_read_that_cannot_copy_out_leaves_the_trytes():
+    program = report(
+        PIPE,
+        io("SYS_WRITE", 1, "msg", 5),
+        sys("SYS_CLOSE", 1),  # no writer left: what is held is all there is
+        at("SYS_READ", 0, NOWHERE, 5),
+        at("SYS_READ", 0, PAGE_END, 5),  # its first tryte is the caller's
+        io("SYS_READ", 0, "buf", 9),
+        "lt a0, buf + 4",
+        data='msg: .string "abcde"\n',
+    )
+    assert said(run(program)) == [0, 5, 0, L["E_FAULT"], L["E_FAULT"], 5, ord("e")]
+
+
+def test_a_read_round_the_ring_that_fails_in_its_second_part_leaves_it():
+    # 727 in and out leave the pipe's start 2 trytes from the end of its
+    # buffer, so the next 5 are 2 at the end and 3 at the start: two
+    # copies out. The buffer is the caller's for the first 2 only.
+    chunk = 243
+    program = report(
+        PIPE,
+        io("SYS_WRITE", 1, "big", 727),
+        *[io("SYS_READ", 0, "big", chunk)] * 2,
+        io("SYS_READ", 0, "big", chunk),  # 241 of them
+        io("SYS_WRITE", 1, "msg", 5),
+        at("SYS_READ", 0, "V_USER + 9840", 5),
+        io("SYS_READ", 0, "buf", 9),
+        "lt a0, buf",
+        "lt a0, buf + 4",
+        data='msg: .string "abcde"\nbig: .zero 729\n',
+    )
+    assert said(run(program)) == [
+        *(0, 727, chunk, chunk, 241, 5),
+        *(L["E_FAULT"], 5, ord("a"), ord("e")),
+    ]
+
+
+def test_a_held_reader_killed_before_it_is_answered_leaves_the_trytes():
+    # The child is held reading the empty pipe; init kills it and writes
+    # 5. Killed, the child is ready to go but not yet gone, and the run
+    # queue is first come, first served: closing a second pipe's read end
+    # first (NOTE_CLOSED) puts the pipe server ahead of the child, so the
+    # server has no NOTE_ENDED yet and still holds the child's read when
+    # the write comes. The copy to it fails (E_NOPROC), and the 5 stay
+    # for init. That path is exercised only on one hart, and only while
+    # the run queue is first come, first served; on three harts, or with
+    # another order, the server hears NOTE_ENDED first, and the test
+    # passes without exercising it. A kill after the copy but before the
+    # answer has no test: nothing lands one in those few instructions
+    # deterministically (CONTEXT.md, 2026-12-03).
+    child = f"""
+        .gp   USER_GP
+        {io("SYS_READ", 0, "cbuf", 5)}
+        mv    a1, a0
+        {EXIT}
+cbuf:   .zero 5
+"""
+    program = report(
+        PIPE,  # 0 the read end, 1 the write end, the child's 0 too
+        PIPE + "\n        mv a0, zero",  # 2 and 3, init's alone
+        sys("SYS_FDFLAGS", 1, "FD_NOINHERIT"),
+        sys("SYS_FDFLAGS", 2, "FD_NOINHERIT"),
+        sys("SYS_FDFLAGS", 3, "FD_NOINHERIT"),
+        spawn(1, "s1"),
+        held("s1"),
+        sys("SYS_CLOSE", 2),  # the server is roused, and queued
+        "li a0, SYS_KILL\n        mv a1, s1\n        li a2, FOR_SELF"
+        "\n        li a3, SIGKILL\n        sys",  # then the child
+        io("SYS_WRITE", 1, "msg", 5),
+        sys("SYS_CLOSE", 1),
+        io("SYS_READ", 0, "buf", 9),
+        "lt a0, buf",
+        f"{wait_for('s1')}\n        mv a0, zero",
+        data='msg: .string "abcde"\n' + PINFO,
+    )
+    result = run(program, child)
+    assert said(result) == [*(0,) * 9, 5, 0, 5, ord("a"), 0]
+
+
+def test_a_write_that_cannot_copy_in_adds_nothing():
+    program = report(
+        PIPE,
+        at("SYS_WRITE", 1, NOWHERE, 5),
+        at("SYS_WRITE", 1, PAGE_END, 5),  # its first tryte is the caller's
+        sys("SYS_CLOSE", 1),
+        io("SYS_READ", 0, "buf", 9),  # nothing went in: the end
+    )
+    assert said(run(program)) == [0, L["E_FAULT"], L["E_FAULT"], 0, 0]
+
+
+def test_a_write_whose_buffer_fails_part_way_says_how_much_went_in():
+    # 300 trytes ending 49 past the page: the first copy in, 243, is the
+    # caller's, the second is not. The write says it put 243, and those
+    # are what come out.
+    program = report(
+        PIPE,
+        at("SYS_WRITE", 1, "V_USER + 9842 - 251", 300),
+        sys("SYS_CLOSE", 1),
+        io("SYS_READ", 0, "buf", 300),
+        io("SYS_READ", 0, "buf", 300),
+    )
+    assert said(run(program)) == [0, 243, 0, 243, 0]
+
+
+def sigpipe_writer(*sizes: int) -> str:
+    """Program 1: catch SIGPIPE, counting it, then write each size from
+    the write end it inherits (1), then 1 more; exit with the first
+    write's answer times 1000, the signals caught times 10, and 1 if the
+    last write was E_PIPE. The last write is the next one after the
+    reader goes: by then the pipe has no reader at all."""
+    writes = "".join(
+        f"""
+        {io("SYS_WRITE", 1, "wdata", n)}"""
+        + ("\n        sw    a0, w_first" if i == 0 else "")
+        for i, n in enumerate(sizes)
+    )
+    return f"""
+        .gp   USER_GP
+        li    a0, SYS_SIGACTION
+        li    a1, SIGPIPE
+        li    a2, SIG_CATCH
+        la    a3, w_h
+        sys
+        {writes}
+        {io("SYS_WRITE", 1, "wdata", 1)}
+        li    t2, 0                    # t2: 1 if it was E_PIPE
+        li    t0, E_PIPE
+        bne   a0, t0, 1f
+        li    t2, 1
+1:
+        lw    t0, w_first
+        li    t1, 1000
+        mul   a1, t0, t1
+        lw    t0, w_hits
+        li    t1, 10
+        mul   t0, t0, t1
+        add   a1, a1, t0
+        add   a1, a1, t2
+        {EXIT}
+w_h:    lw    t0, w_hits
+        addi  t0, t0, 1
+        sw    t0, w_hits
+        li    a0, SYS_SIGRETURN
+        sys
+        .align 1
+w_first: .word 0
+w_hits: .word 0
+wdata:  .zero 1000
+"""
+
+
+def test_a_write_with_some_in_when_the_reader_goes_says_how_much():
+    # 1000 trytes: 729 go in and the writer is held for the rest; then
+    # the last reader goes. The write answers 729, and SIGPIPE comes as
+    # well; the next write is E_PIPE, with SIGPIPE again.
+    program = report(
+        PIPE,
+        sys("SYS_FDFLAGS", 0, "FD_NOINHERIT"),  # init is the only reader
+        spawn(1, "s1"),
+        held("s1"),
+        sys("SYS_CLOSE", 0),
+        f"{wait_for('s1')}\n        mv a0, a1",
+        data=PINFO,
+    )
+    result = run(program, sigpipe_writer(1000))
+    assert said(result) == [0, 0, 0, 0, 0, 729 * 1000 + 2 * 10 + 1]
+
+
+def test_a_write_with_none_in_when_the_reader_goes_is_e_pipe():
+    # init fills the pipe first, so the writer's 5 wait with none of it
+    # in; then the last reader goes. That write is E_PIPE, as is the
+    # next, each with SIGPIPE.
+    program = report(
+        PIPE,
+        sys("SYS_FDFLAGS", 0, "FD_NOINHERIT"),
+        io("SYS_WRITE", 1, "full", 729),
+        spawn(1, "s1"),
+        held("s1"),
+        sys("SYS_CLOSE", 0),
+        f"{wait_for('s1')}\n        mv a0, a1",
+        data=PINFO + "full: .zero 729\n",
+    )
+    result = run(program, sigpipe_writer(5))
+    assert said(result) == [0, 0, 729, 0, 0, 0, L["E_PIPE"] * 1000 + 2 * 10 + 1]
