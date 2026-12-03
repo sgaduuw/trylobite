@@ -255,6 +255,9 @@ def test_trysvc_and_the_disk_tool_read_a_service_file_alike(shell):
         "t3": "novalue\n",
         "t4": "KEY=a=b\n",
         "t5": "=x\n",
+        # The last of a repeated key wins, on both readers.
+        "t6": "svc.user=root\nsvc.user=_dhcp\n",
+        "t7": "svc.disabled=1\nsvc.disabled=0\n",
     }
     disk = bin_disk(etc_init="\n", programs=(SVCPARSE,), **files)
     typed = "".join(f"svcparse /{n}\n" for n in files) + "exit\n"
@@ -278,6 +281,8 @@ def test_trysvc_and_the_disk_tool_read_a_service_file_alike(shell):
         assert line == f"user={user or '-'} disabled={int(disabled)}{own}", (
             result.console
         )
+    assert said[6] == "user=_dhcp disabled=0", result.console
+    assert said[7] == "user=- disabled=0", result.console
 
 
 def test_a_file_that_is_no_service_name_is_said_and_left_out(shell):

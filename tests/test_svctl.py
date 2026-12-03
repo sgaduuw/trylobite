@@ -2,10 +2,12 @@
 services are doing, from svcd, and which exist, from the files."""
 
 import re
+from pathlib import Path
 
 import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+from tools.fs import Filesystem, enable_text, put_shipped
 
 SVCASK = ROOT / "tests" / "svcask.rs"
 SVCWHO = ROOT / "tests" / "svcwho.rs"
@@ -30,11 +32,19 @@ def spinner(disabled: bool = False) -> str:
     return "svc.cmd=spin\nsvc.user=_dhcp\n" + ("svc.disabled=1\n" if disabled else "")
 
 
-def session(
-    shell, services, typed, settle=SETTLE, etc_init="/sbin/svcd\n", **kwargs
-) -> str:
+def boot(
+    shell,
+    services,
+    typed,
+    settle=SETTLE,
+    etc_init="/sbin/svcd\n",
+    shipped=None,
+    **kwargs,
+) -> tuple[str, Path]:
     """The console of shell.s on a disk whose /etc/init is etc_init, with
-    these services and the user ada, after SETTLE and typed."""
+    these services (/etc/svc.d) and shipped ones (/usr/share/svc, off) and
+    the user ada, after SETTLE and typed; and the disk file as the run left
+    it, for Filesystem.load in a test of what the file verbs wrote."""
     disk = bin_disk(
         etc_init=etc_init,
         services=services,
@@ -42,12 +52,22 @@ def session(
         group=USERS_GROUP,
         **kwargs,
     )
+    if shipped:
+        made = Filesystem.load(disk[0])
+        put_shipped(made, shipped, [])
+        made.save(disk[0])
     result = run_image(
         shell, input=settle + typed + "exit\n", disk=disk, max_steps=80_000_000
     )
     assert result.exit_code == 0, result.console
     # The kernel's own lines come between a program's and the prompt.
-    return re.sub(r"trylobite: [^\n]*\n", "", result.console)
+    console = re.sub(r"trylobite: [^\n]*\n", "", result.console)
+    return console, disk[0]
+
+
+def session(shell, services, typed, **kwargs) -> str:
+    """boot's console alone."""
+    return boot(shell, services, typed, **kwargs)[0]
 
 
 def output_of(console: str, command: str) -> str:
@@ -55,6 +75,13 @@ def output_of(console: str, command: str) -> str:
     and the next prompt."""
     start = console.index(f"$ {command}\n") + len(f"$ {command}\n")
     return console[start : console.index("$ ", start)]
+
+
+def outputs_of(console: str, command: str) -> list[str]:
+    """What each run of the typed command printed, in order."""
+    echoed = f"$ {command}\n"
+    starts = [m.end() for m in re.finditer(re.escape(echoed), console)]
+    return [console[at : console.index("$ ", at)] for at in starts]
 
 
 def test_ls_started_and_check_as_root(shell):
@@ -211,7 +238,7 @@ def test_stop_is_not_restarted_and_start_brings_it_back(shell):
     console = session(
         shell,
         {"a": spinner()},
-        "svctl stop a\necho $?\nsvctl check a\nsvcask 0 text\n"
+        "svcask 0 text\nsvctl stop a\necho $?\nsvctl check a\nsvcask 0 text\n"
         "svctl start a\nsvctl check a\nsvcask 0 text\n",
         programs=(SVCASK,),
     )
@@ -227,8 +254,13 @@ def test_stop_is_not_restarted_and_start_brings_it_back(shell):
     assert console.count("svcd: started a, process") == 2, console
     after = console[console.index("$ svctl start a\n") :]
     assert output_of(after, "svctl check a") == "a(ok)\n", console
-    # Running again: no starts again counted, its last end the one before.
-    assert re.search(r"a running (?!7 )\d+ 0 signal=15", after), console
+    # Running again as a new process: no starts again counted, its last end
+    # the one before.
+    first, _, last = outputs_of(console, "svcask 0 text")
+    before = re.search(r"a running (\d+) 0 -", first)
+    again = re.search(r"a running (\d+) 0 signal=15", last)
+    assert before and again, console
+    assert before[1] != again[1], console
 
 
 def test_a_service_ignoring_term_is_killed_after_the_grace(shell):
@@ -252,17 +284,21 @@ def test_two_stops_end_it_once(shell):
     # that stop. A second timer, or a deadline pushed out by the second
     # call, would put the kill of a service ignoring SIGTERM past the first
     # deadline, and a status asked between the two would still say stopping.
-    # The sleeps are in ticks, about the steps of the machine, commands
-    # included: the status comes some 3,200,000 after the first stop, past
-    # its deadline (3,000,000) and before the second stop's (1,600,000 and
-    # a command later, plus 3,000,000).
+    # The sleeps are in ticks, and a command costs about 1,300,000 more
+    # (measured 2026-12-03, printing sys::ticks in svcask: starting a
+    # program from the disk), so with D the first deadline, 3,000,000 after
+    # the first stop: the second stop comes some 2,030,000 after the first,
+    # a million before D, and the status the same after that, a million
+    # past D (so the service is stopped) and a million short of the second
+    # stop's deadline, which a re-armed one would have made it (so a
+    # service still stopping would show).
     console = session(
         shell,
         {"t": ignoring_term()},
-        "svcask 2 t\nsleep 1600000\nsvcask 2 t\nsleep 1600000\nsvcask 0 text\n",
+        "svcask 2 t\nsleep 700000\nsvcask 2 t\nsleep 700000\nsvcask 0 text\n",
         programs=(SVCASK, SVCTERM),
     )
-    assert output_of(console, "svcask 2 t") == "svcask reply=0\n", console
+    assert outputs_of(console, "svcask 2 t") == ["svcask reply=0\n"] * 2, console
     assert "t stopped - 0 signal=9" in output_of(console, "svcask 0 text"), console
     assert "starting it again" not in console, console
     assert console.count("svcd: started t, process") == 1, console
@@ -392,3 +428,289 @@ def test_restart_stops_a_service_and_starts_it_again(shell):
     assert re.search(r"a running [1-9]\d* 0 signal=15\n", status), console
     assert re.search(r"t running [1-9]\d* 0 signal=9\n", status), console
     assert "starting it again" not in console, console
+
+
+def test_a_name_in_unmapped_memory_is_a_fault_and_svcd_goes_on(shell):
+    # The name's trytes are copied in from the caller's memory, so a name
+    # buffer outside it must fail that copy, not reach a match: of the
+    # operations that take one, each is E_FAULT. The size (10) is a legal
+    # one, or the call would be refused for its length instead.
+    ops = (1, 2, 3, 4)
+    typed = "".join(f"svcask {op} unmapped-name\n" for op in ops) + "svcask 0 text\n"
+    console = session(shell, {"a": spinner()}, typed, programs=(SVCASK,))
+    for op in ops:
+        out = output_of(console, f"svcask {op} unmapped-name")
+        assert out == f"svcask reply={E_FAULT}\n", (op, console)
+    assert re.search(r"a running [1-9]\d* 0 -", output_of(console, "svcask 0 text"))
+
+
+# The shipped copy of a service svctl enables: off, with a CRLF line and no
+# final newline, which `enable` must keep as the disk tool's enable_text does.
+SHIPPED_T = "# shipped\nsvc.cmd=svcterm\r\nsvc.user=_dhcp\nsvc.disabled=1"
+FILE_MODE = 0o640
+DHCP_GID = 80  # etc/passwd
+HTTPD_GID = 81
+
+
+def files_of(path: Path) -> dict[str, tuple[str, int, int, int]]:
+    """/etc/svc.d of the disk as a run left it, as name to (text, owner,
+    group, mode): Filesystem.load checks the disk whole as it reads it."""
+    made = Filesystem.load(path)
+    return {
+        name: (made.read(f"etc/svc.d/{name}"), n.uid, n.gid, n.mode & 0o7777)
+        for name, n in made.listdir("etc/svc.d")
+    }
+
+
+def test_enable_copies_from_share_and_start_starts_it(shell):
+    console, disk = boot(
+        shell,
+        {"a": spinner()},
+        "svctl ls off\nsvctl enable t\necho $?\nsvctl ls on\nsvctl check t\n"
+        "svctl start t\nsvctl check t\n",
+        programs=(SVCTERM,),
+        shipped={"t": SHIPPED_T},
+    )
+    assert output_of(console, "svctl ls off") == "t\n", console
+    # Silent, and it does not start it.
+    assert output_of(console, "svctl enable t") == "", console
+    assert output_of(console, "echo $?") == "0\n", console
+    assert output_of(console, "svctl ls on") == "a\nt\n", console
+    assert outputs_of(console, "svctl check t")[0] == "t(failed)\nsh: exit 1\n"
+    assert "svcd: started t" not in console.split("$ svctl start t\n")[0], console
+    assert outputs_of(console, "svctl check t")[1] == "t(ok)\n", console
+    # Root's, in the group of the user it names, mode 640, and the text the
+    # disk tool leaves when it enables a shipped service.
+    text, uid, gid, mode = files_of(disk)["t"]
+    assert text == enable_text(SHIPPED_T), text
+    assert (uid, gid, mode) == (0, DHCP_GID, FILE_MODE)
+
+
+def test_disable_leaves_it_running_as_rogue(shell):
+    console, disk = boot(
+        shell,
+        {"a": spinner()},
+        "svctl disable a\necho $?\nsvctl ls rogue\nsvctl ls on\nsvctl ls off\n"
+        "svctl check a\nsvctl stop a\nsvctl ls rogue\nsvctl ls started\n"
+        "svcask 0 text\n",
+        programs=(SVCASK,),
+    )
+    assert output_of(console, "svctl disable a") == "", console
+    assert output_of(console, "echo $?") == "0\n", console
+    # Running, not enabled: rogue, and so off, but still running.
+    assert outputs_of(console, "svctl ls rogue")[0] == "a\n", console
+    assert output_of(console, "svctl ls on") == "", console
+    assert output_of(console, "svctl ls off") == "a\n", console
+    assert output_of(console, "svctl check a") == "a(ok)\n", console
+    # Once it has ended it is no one's problem, and not started again.
+    assert outputs_of(console, "svctl ls rogue")[1] == "", console
+    assert output_of(console, "svctl ls started") == "", console
+    assert "a disabled - 0 signal=15" in output_of(console, "svcask 0 text"), console
+    assert "starting it again" not in console, console
+    text, uid, gid, mode = files_of(disk)["a"]
+    assert text == spinner() + "svc.disabled=1\n", text
+    assert (uid, gid, mode) == (0, DHCP_GID, FILE_MODE)
+
+
+def test_reread_adds_and_drops(shell):
+    # n comes with `enable`'s reread: listed, not started. b's file moved
+    # away while it runs, then a reread of its own (svcask 5): b is kept
+    # while it runs, rogue, and gone once it ends, from svcd's list and so
+    # from `ls all`, since no file names it.
+    console = session(
+        shell,
+        {"a": spinner(), "b": spinner()},
+        "svctl enable n\nsvctl ls on\nsvctl check n\nmv /etc/svc.d/b /b.old\n"
+        "svcask 5\nsvctl ls rogue\nsvctl check b\nsvcask 0 text\n"
+        "svctl stop b\nsvctl ls rogue\nsvctl ls all\nsvcask 0 text\n",
+        programs=(SVCASK,),
+        shipped={"n": "svc.cmd=spin\nsvc.user=_dhcp\nsvc.disabled=1\n"},
+    )
+    assert output_of(console, "svctl ls on") == "a\nb\nn\n", console
+    assert output_of(console, "svctl check n") == "n(failed)\nsh: exit 1\n", console
+    assert output_of(console, "svcask 5") == "svcask reply=0\n", console
+    assert output_of(console, "svctl ls rogue") == "b\n", console
+    assert output_of(console, "svctl check b") == "b(ok)\n", console
+    before, after = outputs_of(console, "svcask 0 text")
+    assert re.search(r"^b rogue [1-9]\d* 0 -$", before, re.M), console
+    assert re.search(r"^n waiting - 0 -$", before, re.M), console
+    assert "svcd: started n" not in console, console
+    # Ended, b is not listed at all.
+    assert outputs_of(console, "svctl ls rogue")[1] == "", console
+    assert output_of(console, "svctl ls all") == "a\nn\nsvcd (init)\n", console
+    assert not re.search(r"^b ", after, re.M), console
+    assert re.search(r"^a running [1-9]\d* 0 -$", after, re.M), console
+    assert "starting it again" not in console, console
+
+
+def test_reread_mid_stop_changes_nothing_about_the_stop(shell):
+    # The service ignores SIGTERM, so it stays stopping until svcd's
+    # SIGKILL: a reread in that window must keep its process, state and
+    # deadline, not replace it with a fresh entry that reads as waiting.
+    console = session(
+        shell,
+        {"t": ignoring_term()},
+        "svcask 2 t\nsvcask 5\nsvcask 0 text\nsleep 4000000\nsvcask 0 text\n",
+        programs=(SVCASK, SVCTERM),
+    )
+    assert output_of(console, "svcask 5") == "svcask reply=0\n", console
+    during, after = outputs_of(console, "svcask 0 text")
+    assert re.search(r"^t stopping [1-9]\d* 0 -$", during, re.M), console
+    assert re.search(r"^t stopped - 0 signal=9$", after, re.M), console
+    assert console.count("svcd: started t, process") == 1, console
+    assert "starting it again" not in console, console
+
+
+def test_set_and_get(shell):
+    # A file with a repeated key, comments, and no final newline.
+    text = (
+        "# a comment\nsvc.cmd=svcwho a\nsvc.user=_dhcp\nURL=old\n# mid\n"
+        "URL=older\n# tail"
+    )
+    console, disk = boot(
+        shell,
+        {"a": text},
+        "svctl set a URL http://x/?a=b\nsvctl set a URL http://x/?a=b\n"
+        "svctl get a URL\nsvctl get a\nsvctl get a NOPE\necho $?\n"
+        "svctl set a LAST 1\nsvctl start a\n",
+        programs=(SVCWHO,),
+    )
+    assert outputs_of(console, "svctl set a URL http://x/?a=b") == ["", ""], console
+    assert output_of(console, "svctl get a URL") == "http://x/?a=b\n", console
+    # One line of that key, where the first was, comments kept.
+    shown = output_of(console, "svctl get a")
+    assert shown.rstrip("\n") == (
+        "# a comment\nsvc.cmd=svcwho a\nsvc.user=_dhcp\nURL=http://x/?a=b\n"
+        "# mid\n# tail"
+    ), console
+    assert (
+        output_of(console, "svctl get a NOPE") == "svctl: a has no NOPE\nsh: exit 1\n"
+    )
+    # A line with no newline before it gets one.
+    assert files_of(disk)["a"][0] == (
+        "# a comment\nsvc.cmd=svcwho a\nsvc.user=_dhcp\nURL=http://x/?a=b\n"
+        "# mid\n# tail\nLAST=1\n"
+    )
+    # Started again, it has the new value (the last of the old, before).
+    first, second = re.findall(r"svcwho a [^\n]*", console)
+    assert re.search(r"URL=older(;|$)", first), console
+    assert re.search(r"URL=http://x/\?a=b;LAST=1$", second), console
+
+
+def test_set_user_regroups_the_file_and_a_missing_user_is_refused(shell):
+    console, disk = boot(
+        shell,
+        {"a": "svc.cmd=svcterm\nsvc.user=_dhcp\nsvc.disabled=1\n"},
+        "svctl set a svc.user nosuch\necho $?\nsvctl set a svc.user _httpd\n"
+        "svctl start a\nsvctl check a\n",
+        programs=(SVCTERM,),
+    )
+    refused = output_of(console, "svctl set a svc.user nosuch")
+    assert refused == "svctl: no such user nosuch\nsh: exit 1\n", console
+    # Its file, regrouped, is one svcd takes: it can start the service.
+    assert output_of(console, "svctl check a") == "a(ok)\n", console
+    text, uid, gid, mode = files_of(disk)["a"]
+    assert "svc.user=_httpd\n" in text and "nosuch" not in text, text
+    assert (uid, gid, mode) == (0, HTTPD_GID, FILE_MODE)
+
+
+def test_the_file_verbs_work_without_svcd(shell):
+    console, disk = boot(
+        shell,
+        {"a": spinner(disabled=True)},
+        "svctl enable t\necho $?\nsvctl set t K V\nsvctl disable a\nsvctl get t K\n",
+        etc_init="/bin/echo hi\n",
+        shipped={"t": SHIPPED_T},
+    )
+    skipped = "svctl: svcd is not running, so nothing was read again\n"
+    assert output_of(console, "svctl enable t") == skipped, console
+    assert output_of(console, "echo $?") == "0\n", console
+    assert output_of(console, "svctl set t K V") == skipped, console
+    assert output_of(console, "svctl get t K") == "V\n", console
+    files = files_of(disk)
+    assert files["t"][0] == enable_text(SHIPPED_T) + "K=V\n", files
+    assert "svc.disabled=1\n" in files["a"][0], files
+
+
+def test_a_user_may_not_get_or_set(shell):
+    typed = (
+        'su -c "svctl get a" ada\nsu -c "svctl set a K V" ada\n'
+        'su -c "svctl disable a" ada\nsu -c "svctl enable t" ada\n'
+        "su -c 'svctl enable a; echo $?' ada\n"
+    )
+    console, disk = boot(shell, {"a": spinner()}, typed, shipped={"t": SHIPPED_T})
+    denied = r"svctl: /etc/svc\.d/\.?[at](\.new)?: permission denied\n"
+    for command in ("get a", "set a K V", "disable a", "enable t"):
+        out = output_of(console, f'su -c "svctl {command}" ada')
+        assert re.fullmatch(denied + r"sh: exit 1\n", out), (command, out)
+    out = output_of(console, "su -c 'svctl enable a; echo $?' ada")
+    assert re.fullmatch(denied + r"1\n", out), out
+    # Nothing was written, and no half-made file is left.
+    files = files_of(disk)
+    assert files == {"a": (spinner(), 0, DHCP_GID, FILE_MODE)}, files
+
+
+BAD_VERBS = [
+    "enable ../../etc/passwd",
+    "enable ''",
+    "disable .x",
+    "set .x K V",
+    "set 'a b' K V",
+    "get ../x",
+    "get '' K",
+]
+
+
+def test_bad_names_for_file_verbs(shell):
+    # Refused before anything is read or written: no file appears and
+    # /etc/passwd stays as it was, which a name taken as a path would not.
+    typed = "".join(f"svctl {c}\n" for c in BAD_VERBS)
+    # Init's own programs are refused as `stop` refuses them; a name no
+    # service has, or a key, or a value, svctl cannot write, is too.
+    typed += (
+        "svctl enable echo\nsvctl set echo K V\nsvctl enable nosuch\n"
+        "svctl set a K=V x\nsvctl set a '' x\nsvctl set a '#' x\n"
+        "svctl set a svc.disabled 2\nsvctl disable nosuch\nsvctl get nosuch\n"
+        "svctl set a K\nsvctl enable\n"
+    )
+    console, disk = boot(
+        shell, {"a": spinner()}, typed, etc_init="/sbin/svcd\n/bin/echo hi\n"
+    )
+    for command in BAD_VERBS:
+        out = output_of(console, f"svctl {command}")
+        assert out == BAD_NAME, (command, console)
+    init = "svctl: echo is init's\nsh: exit 1\n"
+    assert output_of(console, "svctl enable echo") == init, console
+    assert output_of(console, "svctl set echo K V") == init, console
+    for command in ("enable nosuch", "disable nosuch", "get nosuch"):
+        out = output_of(console, f"svctl {command}")
+        assert out == "svctl: no service nosuch\nsh: exit 1\n", (command, console)
+    for command in ("set a K=V x", "set a '' x", "set a '#' x"):
+        out = output_of(console, f"svctl {command}")
+        assert out == "svctl: bad key\nsh: exit 1\n", (command, console)
+    refused = output_of(console, "svctl set a svc.disabled 2")
+    assert refused == "svctl: a: svc.disabled is neither 0 nor 1\nsh: exit 1\n"
+    assert output_of(console, "svctl set a K").startswith("usage: svctl"), console
+    assert output_of(console, "svctl enable").startswith("usage: svctl"), console
+    assert files_of(disk) == {"a": (spinner(), 0, DHCP_GID, FILE_MODE)}
+    made = Filesystem.load(disk)
+    passwd = (ROOT / "etc" / "passwd").read_text() + ADA
+    assert made.read("etc/passwd") == passwd
+
+
+def test_enable_refuses_a_service_whose_user_does_not_exist(shell):
+    # A file svcd would leave out is never written.
+    console, disk = boot(
+        shell,
+        {"a": spinner()},
+        "svctl enable w\necho $?\nsvctl enable x\n",
+        shipped={
+            "w": "svc.user=_nobody_here\nsvc.disabled=1\n",
+            "x": "this line has no equals\n",
+        },
+    )
+    out = output_of(console, "svctl enable w")
+    assert out == "svctl: no such user _nobody_here\nsh: exit 1\n", console
+    out = output_of(console, "svctl enable x")
+    assert out == "svctl: x: a line with no =\nsh: exit 1\n", console
+    assert sorted(files_of(disk)) == ["a"]

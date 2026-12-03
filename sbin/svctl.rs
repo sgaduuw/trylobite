@@ -3,12 +3,16 @@
 //!   svctl ls all|on|off|started|stopped|failed|rogue
 //!   svctl check NAME
 //!   svctl start|stop|restart|reload NAME
+//!   svctl enable|disable NAME
+//!   svctl set NAME KEY VALUE
+//!   svctl get NAME [KEY]
 //!
 //! `ls` names the services one to a line, in name order: `all` those of
 //! /etc/svc.d and /usr/share/svc, those svcd knows, and the programs of
 //! /etc/init (marked `(init)`, since svcd does not run them); `on` those
 //! enabled, `off` the rest of the services. `started` is running, `stopped`
-//! done, `failed` and `rogue` as svcd says (docs/kernel.md, Services).
+//! is stopped or done, `failed` and `rogue` as svcd says (docs/kernel.md,
+//! Services).
 //! `check` exits 0 for a service that is running, else 1, and says which.
 //! `start`, `stop`, `restart` and `reload` are for root: svcd answers
 //! once the signal is sent, so `stop` and `restart` then ask its status
@@ -16,6 +20,21 @@
 //! still is by the time svcd's grace and a little more have passed. A
 //! program of /etc/init is init's, not svcd's: refused, as is a name no
 //! service can have, before svcd is asked.
+//!
+//! `enable`, `disable`, `set` and `get` are for the files of /etc/svc.d,
+//! and root's, which the file system sees to: a service file is mode 640
+//! and may hold a secret. svcd never writes one. `enable` takes the
+//! service's file from /etc/svc.d, or its shipped copy from
+//! /usr/share/svc, without its `svc.disabled` lines; `disable` and `set`
+//! put `svc.disabled=1` or KEY=VALUE in the first line of that key, or
+//! at the end, and drop later lines of it. A file is written as svcd takes
+//! one (root's, in the group of the user it names, mode 640) to a name of
+//! its own and renamed into place, so svcd never reads half a file, and
+//! one svcd would leave out (no such user, a line it cannot read) is not
+//! written. Each then asks svcd to read the files again, which starts and
+//! stops nothing: `disable` leaves a running service running, as a rogue.
+//! Without svcd the files change all the same and the reread is said and
+//! skipped.
 //!
 //! What runs is svcd's to say, asked over IPC (SVC_STATUS, which anyone
 //! may ask), so those lists need svcd: exit 1 without it. What exists is
@@ -26,10 +45,11 @@
 use trystd::prelude::*;
 use trystd::sys::{self, Server};
 use trystd::thread;
+use trystd::users;
 
 trystd::main!(run);
 
-const USAGE: &str = "usage: svctl ls all|on|off|started|stopped|failed|rogue\n       svctl check NAME\n       svctl start|stop|restart|reload NAME";
+const USAGE: &str = "usage: svctl ls all|on|off|started|stopped|failed|rogue\n       svctl check NAME\n       svctl start|stop|restart|reload NAME\n       svctl enable|disable NAME\n       svctl set NAME KEY VALUE\n       svctl get NAME [KEY]";
 const ENABLED: &str = "/etc/svc.d";
 const SHIPPED: &str = "/usr/share/svc";
 const INIT: &str = "/etc/init";
@@ -51,6 +71,11 @@ fn run() -> i32 {
         ["ls", which @ ("all" | "on" | "off" | "started" | "stopped" | "failed" | "rogue")] => ls(which),
         ["check", name] => check(name),
         [verb @ ("start" | "stop" | "restart" | "reload"), name] => change(verb, name),
+        ["enable", name] => edit(name, true, "svc.disabled", None),
+        ["disable", name] => edit(name, false, "svc.disabled", Some("1")),
+        ["set", name, key, value] => set(name, key, value),
+        ["get", name] => get(name, None),
+        ["get", name, key] => get(name, Some(key)),
         _ => {
             Line::new().str(USAGE).eprint();
             2
@@ -103,15 +128,24 @@ fn check(name: &str) -> i32 {
     (!up || said.is_err()) as i32
 }
 
-/// start, stop, restart or reload `name`, once it is a name for svcd.
-fn change(verb: &str, name: &str) -> i32 {
+/// Whether `name` can be acted on, else said: a name a service can have
+/// (so that none reaches a path outside /etc/svc.d) and, for a verb that
+/// changes it, not one of init's programs, which svcd does not run.
+fn usable(name: &str, changing: bool) -> bool {
     if !trysvc::valid_name(name.as_bytes()) {
         complain("bad service name");
-        return 1;
+        return false;
     }
-    // svcd does not run these and would say no such service.
-    if init_programs().iter().any(|p| p == name) {
+    if changing && init_programs().iter().any(|p| p == name) {
         complain_of(name, "is init's");
+        return false;
+    }
+    true
+}
+
+/// start, stop, restart or reload `name`, once it is a name for svcd.
+fn change(verb: &str, name: &str) -> i32 {
+    if !usable(name, true) {
         return 1;
     }
     let op = match verb {
@@ -156,6 +190,164 @@ fn settle(name: &str, running: bool) -> i32 {
         }
         thread::sleep_ticks(POLL);
     }
+}
+
+/// The words joined, for a path or a message: no core::fmt.
+fn join(parts: &[&str]) -> String {
+    let mut s = String::new();
+    for p in parts {
+        s.push_str(p);
+    }
+    s
+}
+
+/// `svctl: PATH: why`.
+fn complain_path(path: &str, e: &io::Error) {
+    complain(&join(&[path, ": ", e.description()]));
+}
+
+/// A key `set` and `get` take: one a line reads back as that key. Not empty,
+/// no `=` (the key would end early) or newline, and no leading `#`, which
+/// would make the line a comment.
+fn key_ok(key: &str) -> bool {
+    !key.is_empty() && !key.starts_with('#') && !key.contains(['=', '\n'])
+}
+
+/// Change the file of service `name` in /etc/svc.d: `key` set to `value`,
+/// or dropped if there is none, where `share` lets the shipped copy stand
+/// in for a missing file; then read it again (the verbs `enable`,
+/// `disable` and `set`). One function for the three, not a closure each,
+/// which would be built three times over.
+fn edit(name: &str, share: bool, key: &str, value: Option<&str>) -> i32 {
+    if !usable(name, true) {
+        return 1;
+    }
+    let path = join(&[ENABLED, "/", name]);
+    let mut at = path.clone();
+    let mut read = fs::read_to_string(&path);
+    if share && read.as_ref().is_err_and(|e| e.raw_os_error() == Some(sys::E_NOENT)) {
+        at = join(&[SHIPPED, "/", name]);
+        read = fs::read_to_string(&at);
+    }
+    let text = match read {
+        Ok(text) => match value {
+            Some(v) => trysvc::set(&text, key, v),
+            None => trysvc::unset(&text, key),
+        },
+        Err(e) if e.raw_os_error() == Some(sys::E_NOENT) => {
+            complain(&join(&["no service ", name]));
+            return 1;
+        }
+        Err(e) => {
+            complain_path(&at, &e);
+            return 1;
+        }
+    };
+    if write_service(name, &path, &text) { reread() } else { 1 }
+}
+
+/// Put `text` in `path`, service `name`'s file, as svcd takes a file, or
+/// say why not. Written under a dot name, which `valid_name` keeps out of
+/// svcd's list, and renamed over, so that svcd never reads half a file; and
+/// made 600 first, so that what may be a secret is never readable by the
+/// others, whatever the umask.
+fn write_service(name: &str, path: &str, text: &str) -> bool {
+    let file = match trysvc::parse(text) {
+        Ok(file) => file,
+        Err(why) => {
+            complain(&join(&[name, ": ", why]));
+            return false;
+        }
+    };
+    let user = file.user.map(String::from).unwrap_or_else(|| join(&["_", name]));
+    let Some(user_ids) = users::user_by_name(&user) else {
+        complain(&join(&["no such user ", &user]));
+        return false;
+    };
+    let tmp = join(&[ENABLED, "/.", name, ".new"]);
+    let written = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .and_then(|()| fs::chown(&tmp, Some(sys::ROOT_UID), Some(user_ids.gid as i32)))
+        .and_then(|()| fs::set_permissions(&tmp, fs::Permissions::from_mode(0o640)))
+        .and_then(|()| fs::rename(&tmp, path));
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp);
+        complain_path(&tmp, &e);
+        return false;
+    }
+    true
+}
+
+/// Ask svcd to read /etc/svc.d again. If it is not there to ask, the
+/// files are written all the same, and that is said.
+fn reread() -> i32 {
+    match SVC.call(sys::SVC_REREAD, &[0, 0]) {
+        Ok(_) => 0,
+        Err(e) if e.raw_os_error() == Some(sys::E_NOPROC) => {
+            complain("svcd is not running, so nothing was read again");
+            0
+        }
+        Err(e) => {
+            svcd_failed(&e);
+            1
+        }
+    }
+}
+
+fn set(name: &str, key: &str, value: &str) -> i32 {
+    if !key_ok(key) {
+        complain("bad key");
+        return 1;
+    }
+    if value.contains('\n') {
+        complain("bad value");
+        return 1;
+    }
+    edit(name, false, key, Some(value))
+}
+
+/// Print the file of service `name`, or the value of `key` in it.
+fn get(name: &str, key: Option<&str>) -> i32 {
+    if !usable(name, false) {
+        return 1;
+    }
+    if key.is_some_and(|k| !key_ok(k)) {
+        complain("bad key");
+        return 1;
+    }
+    let path = join(&[ENABLED, "/", name]);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.raw_os_error() == Some(sys::E_NOENT) => {
+            complain(&join(&["no service ", name]));
+            return 1;
+        }
+        Err(e) => {
+            complain_path(&path, &e);
+            return 1;
+        }
+    };
+    let out = match key {
+        None => text.as_str(),
+        Some(k) => match trysvc::value(&text, k) {
+            Some(v) => v,
+            None => {
+                complain(&join(&[name, " has no ", k]));
+                return 1;
+            }
+        },
+    };
+    let mut stdout = io::stdout();
+    let said = stdout.write_all(out.as_bytes()).and_then(|()| match key {
+        Some(_) => stdout.write_all(b"\n"),
+        None => Ok(()),
+    });
+    said.and_then(|()| stdout.flush()).is_err() as i32
 }
 
 /// `svctl: NAME did not stop`, and so on.

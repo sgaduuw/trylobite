@@ -9,8 +9,9 @@
 //! for every other operation WORD itself, its trytes, as a service's
 //! name. `unmapped` is the exception, a status buffer at USER_TOP, the
 //! first tryte past this process's memory, where svcd's copy must fail,
-//! and `long` a name of 300 `a`s, more than a shell line of 240 can type
-//! and more than svcd reads.
+//! `unmapped-name` a name of 10 trytes there (a length svcd reads, so that
+//! the copy fails and not the length check), and `long` a name of 300 `a`s,
+//! more than a shell line of 240 can type and more than svcd reads.
 #![no_std]
 
 use trystd::prelude::*;
@@ -31,6 +32,7 @@ fn run() -> i32 {
     let (at, size) = match word {
         None => (0, 0),
         Some("unmapped") => (sys::USER_TOP as i32, buf.len() as i32),
+        Some("unmapped-name") => (sys::USER_TOP as i32, 10),
         Some("long") => {
             buf[..300].fill(b'a');
             (buf.as_mut_ptr() as i32, 300)

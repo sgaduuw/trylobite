@@ -26,8 +26,9 @@
 //! started, answers SVC_STATUS to anyone, and every other call only for
 //! a caller whose effective user is root: to start, stop (SIGTERM, then
 //! SIGKILL after GRACE, from its one alarm), restart and reload a
-//! service by name. It holds no call open: each is answered once the
-//! signal is sent or the start done.
+//! service by name, and to read /etc/svc.d again (reread). It holds no
+//! call open: each is answered once the signal is sent or the start done.
+//! Files are `svctl`'s to write, never svcd's.
 #![no_std]
 
 use trystd::prelude::*;
@@ -77,6 +78,17 @@ impl State {
     }
 }
 
+/// What /etc/svc.d says of a service now. It only matters to one that is
+/// running: that and not `On` is a rogue, kept until it ends.
+#[derive(Clone, Copy, PartialEq)]
+enum Listed {
+    On,
+    /// Its file says `svc.disabled=1`.
+    Off,
+    /// No file names it (any more): dropped when it ends.
+    Gone,
+}
+
 struct Service {
     name: String,
     /// The command's words, each ended by 0, the program first.
@@ -88,6 +100,7 @@ struct Service {
     env: Vec<(String, String)>,
     after: Vec<String>,
     state: State,
+    listed: Listed,
     child: Option<Child>,
     /// Starts again done since the first, or since `start` by hand.
     restarts: u32,
@@ -126,6 +139,8 @@ fn run() -> i32 {
                 if let Some(s) = all.iter_mut().find(|s| s.child.as_ref().is_some_and(|c| c.id() == about as u32)) {
                     ended(s, &me);
                 }
+                // A service with no file that has ended is no one's now.
+                all.retain(|s| s.listed != Listed::Gone || s.child.is_some());
             }
             Received::Notice { note, .. } if note == sys::NOTE_ALARM => kill_overdue(&mut all),
             Received::Call { from, words } => {
@@ -157,7 +172,7 @@ fn kill_overdue(all: &mut [Service]) {
 }
 
 /// Answer one call of svctl's: `words` are its operation and arguments.
-fn call(all: &mut [Service], me: &users::Cred, from: i32, words: [i32; 3]) -> i32 {
+fn call(all: &mut Vec<Service>, me: &users::Cred, from: i32, words: [i32; 3]) -> i32 {
     let [op, at, size] = words;
     if op == sys::SVC_STATUS {
         let text = status(all);
@@ -173,8 +188,12 @@ fn call(all: &mut [Service], me: &users::Cred, from: i32, words: [i32; 3]) -> i3
     if !matches!(users::cred(Some(from as u32)), Ok(c) if c.euid == users::ROOT) {
         return sys::E_PERM;
     }
+    if op == sys::SVC_REREAD {
+        reread(all);
+        return 0;
+    }
     if !(sys::SVC_START..=sys::SVC_RELOAD).contains(&op) {
-        return sys::E_INVAL; // SVC_REREAD comes later
+        return sys::E_INVAL;
     }
     // A name is read and checked here whatever the caller did, since it
     // becomes nothing but a match against the services svcd knows, and
@@ -233,9 +252,43 @@ fn fresh(s: &mut Service, me: &users::Cred) {
     start(s, me);
 }
 
+/// Read /etc/svc.d again (SVC_REREAD). A service of the same name that is
+/// running or stopping keeps its process, state, starts again, last end
+/// and deadline, so a reread changes nothing about a stop in progress; it
+/// takes the new settings for its next start. Any other keeps what it was
+/// (done, failed, stopped) unless its file now says `svc.disabled=1`, and
+/// a disabled one whose file now says otherwise is waiting: never started
+/// here, only by `start` or at the next boot. A service with no file now
+/// is dropped, unless it is running: kept, as a rogue, until it ends.
+fn reread(all: &mut Vec<Service>) {
+    let mut old = core::mem::take(all);
+    for mut n in load() {
+        if let Some(k) = old.iter().position(|o| o.name == n.name) {
+            let o = old.remove(k);
+            n.state = if matches!(o.state, State::Running | State::Stopping) {
+                o.state
+            } else if n.state == State::Disabled {
+                State::Disabled
+            } else if o.state == State::Disabled {
+                State::Waiting
+            } else {
+                o.state
+            };
+            (n.child, n.restarts, n.last, n.deadline, n.again) = (o.child, o.restarts, o.last, o.deadline, o.again);
+        }
+        all.push(n);
+    }
+    // In order, as load puts them.
+    for o in old.into_iter().filter(|o| o.child.is_some()) {
+        let at = all.iter().position(|s| s.name > o.name).unwrap_or(all.len());
+        all.insert(at, Service { listed: Listed::Gone, ..o });
+    }
+}
+
 /// SVC_STATUS's text: a line per service, `NAME STATE PID RESTARTS LAST`,
 /// where PID is `-` with no process and LAST is `-` or how it last ended
-/// (`exit=N`, `signal=N` or `fault=N`). Words, as NTP_STATUS, so that
+/// (`exit=N`, `signal=N` or `fault=N`). A running service that is not
+/// enabled says `rogue` for its state. Words, as NTP_STATUS, so that
 /// svctl splits them, and no name has a space (trysvc::valid_name).
 fn status(all: &[Service]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -243,7 +296,8 @@ fn status(all: &[Service]) -> Vec<u8> {
         // A name may be longer than a Line holds.
         out.extend_from_slice(s.name.as_bytes());
         let mut line = Line::new();
-        line.byte(b' ').str(s.state.word()).byte(b' ');
+        let rogue = s.state == State::Running && s.listed != Listed::On;
+        line.byte(b' ').str(if rogue { "rogue" } else { s.state.word() }).byte(b' ');
         match &s.child {
             Some(c) => line.num(c.id() as i64),
             None => line.byte(b'-'),
@@ -369,6 +423,7 @@ fn service(name: &str, known: &[users::User], listed: &[users::Group]) -> Option
         env,
         after: file.after.iter().map(|&w| String::from(w)).collect(),
         state: if file.disabled { State::Disabled } else { State::Waiting },
+        listed: if file.disabled { Listed::Off } else { Listed::On },
         child: None,
         restarts: 0,
         last: None,
@@ -471,11 +526,19 @@ fn spawn(args: &[u8], ids: RunAs) -> io::Result<Child> {
     Err(last)
 }
 
-/// Service `s`'s process has ended: done if it exited, else started
-/// again until it has been too often.
+/// Service `s`'s process has ended. A rogue is never started again, so
+/// it is disabled (and dropped by the caller if its file is gone); else,
+/// if it was stopping it is stopped, or started again on a restart; else
+/// it is done if it exited, and started again until it has been too often.
 fn ended(s: &mut Service, me: &users::Cred) {
     let status = s.child.take().and_then(|mut c| c.wait().ok());
     s.last = status;
+    if s.listed != Listed::On {
+        s.deadline = None;
+        s.again = false;
+        s.state = State::Disabled;
+        return;
+    }
     if s.state == State::Stopping {
         // However it ended, it was told to.
         s.deadline = None;

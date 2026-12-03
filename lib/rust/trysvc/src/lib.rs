@@ -6,6 +6,7 @@
 
 extern crate alloc;
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 /// What a service file says, borrowed from its text. The defaults (the
@@ -48,6 +49,57 @@ pub fn parse(text: &str) -> Result<File<'_>, &'static str> {
         }
     }
     Ok(file)
+}
+
+/// Whether `line` (with its newline, if it has one) is a `key=` line of
+/// that key. Not trimmed, as `parse` reads it: an indented key is another.
+fn has_key(line: &str, key: &str) -> bool {
+    line.strip_prefix(key).is_some_and(|rest| rest.starts_with('='))
+}
+
+/// `text` with `key=value` in place of the first `key=` line and no
+/// later one, or at its end if there is none; every other line is kept
+/// byte for byte (a CRLF, a comment, a missing final newline). The line
+/// that is put in ends in a newline, and one that had none is given one
+/// so that what is appended does not join it. The caller checks `key`
+/// and `value` (no `=` in the key, no newline in either).
+pub fn set(text: &str, key: &str, value: &str) -> String {
+    let mut out = String::with_capacity(text.len() + key.len() + value.len() + 2);
+    let mut done = false;
+    for line in text.split_inclusive('\n') {
+        if !has_key(line, key) {
+            out.push_str(line);
+        } else if !done {
+            done = true;
+            push_pair(&mut out, key, value);
+        }
+    }
+    if !done {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        push_pair(&mut out, key, value);
+    }
+    out
+}
+
+fn push_pair(out: &mut String, key: &str, value: &str) {
+    out.push_str(key);
+    out.push('=');
+    out.push_str(value);
+    out.push('\n');
+}
+
+/// `text` without any `key=` line, every other byte kept: what
+/// tools/fs.py's `enable_text` does for `svc.disabled`.
+pub fn unset(text: &str, key: &str) -> String {
+    text.split_inclusive('\n').filter(|line| !has_key(line, key)).collect()
+}
+
+/// The value of the last `key=` line of `text`, as `parse` takes a
+/// repeated key, or None. The value of a CRLF line ends before the CR.
+pub fn value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines().rev().find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
 }
 
 /// Whether `name` can be a service's file name: 1 to `NAME_MAX` code
