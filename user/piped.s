@@ -16,8 +16,8 @@
 # takes nothing: what it would have had stays for the next read. A write
 # waits until all n trytes have gone into the buffer, so a writer never
 # sees a partial count unless a copy from its buffer fails: then it is
-# E_FAULT if none of it went in, or how much did, a chunk at a time (a
-# reader may have it already). It fails with E_PIPE once every read end
+# E_FAULT if none of it went in, or how much did (a reader may have that
+# already). It fails with E_PIPE once every read end
 # has closed: nobody would read it. The writer is sent
 # SIGPIPE then too, as Unix sends it, which ends it unless it ignores or
 # catches the signal. The kernel says

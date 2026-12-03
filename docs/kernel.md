@@ -1176,6 +1176,15 @@ end as descriptors. A read waits for something to read and gives 0 once
 no write end is left; a write waits until all of it is in (a pipe holds
 729 trytes) and is `E_PIPE` once no read end is left.
 
+A read or write whose copy fails takes or adds nothing. A read into a
+buffer that is not wholly the caller's is `E_FAULT` and leaves the
+trytes in the pipe for the next read, as does a read whose caller is
+killed before the server answers it. A write goes in up to 243 trytes
+at a time, each copied from the caller before the pipe changes: one
+whose copy fails before any of it is in is `E_FAULT`, and one that
+fails part way answers how much went in, since a reader may have that
+already.
+
 ## The shell
 
 Program 0 of the `shell.s` build is `user/init.s`. It starts the

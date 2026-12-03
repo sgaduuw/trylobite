@@ -4974,3 +4974,54 @@ harness) and f3fd50f:
 93,730 trytes (each use of `with_inode` is an instance of the generic
 function; 6 pages, room 118,098); its deepest chain 9,504 of 29,520,
 unchanged.
+
+### 2026-12-03 · A failed pipe read or write takes or adds nothing
+
+The pipe server took a read's trytes out of the ring (`pp_take`, which
+moved the head and count) before `SYS_COPYOUT`, so a read whose copy
+failed answered `E_FAULT` with the trytes gone for every reader. Found
+while measuring piped's slot scans: write 5, close the write end, read
+into an address nobody has, then read 9, and the last read gave 0, not
+5. The owner's order is data safety, then correct signals, then speed,
+and a call that reports an error did not happen.
+
+- **A read copies straight from the ring, then takes.** One copy out,
+  or two when what the pipe holds runs past its buffer's end; the head
+  and count move only once both have succeeded, so a failure in the
+  second leaves everything in place (the caller's buffer may hold the
+  first part, as a failed Unix read may leave its buffer). Staging
+  through `pp_tmp`, copying the trytes there without taking them, was
+  the smaller change but kept a loop of 11 instructions a tryte
+  (counted from the source) on every read; copying from the ring drops
+  it. `pp_take` is gone; writes keep
+  `pp_put` and `pp_tmp`.
+- **A held reader killed before it is answered** took the same path,
+  with the copy failing `E_NOPROC`: a kill readies the reader at once,
+  but the server hears `NOTE_ENDED` only once it has gone, and the run
+  queue is first come, first served. The test closes a second pipe's
+  read end before the kill, so `NOTE_CLOSED` queues the server ahead of
+  the dying child; red on one hart, where that order holds.
+- **The write side had no half-written chunk**: each chunk is copied in
+  to `pp_tmp` before the ring changes. It had the same fault across
+  chunks: a write whose later chunk failed answered `E_FAULT` with the
+  earlier ones in the pipe, where a reader may have them. It now answers
+  how much went in, as a Unix write does, and `E_FAULT` only when none
+  did; the 2026-11-22 rule that a writer never sees a short count holds
+  for every write whose buffer is the caller's. Checking the whole
+  buffer before the first chunk was rejected: a thread of the writer
+  can change its memory while the call is held, so the check proves
+  nothing by the last chunk.
+- **Pinned, not promised**: two readers of one pipe, the lower process
+  gets data first; two writers past the room, the lower process goes
+  ahead even when the higher was held first, its whole write landing
+  between the other's first 729 trytes and the rest. Both follow from
+  `pp_serve` walking the slots in order. The tests gate the later
+  process on init's word and poll `SYS_PROC` until each is held, so
+  arrival is the same on one hart and three, and both fail when the
+  walk runs from the top down.
+- **Left as it is**: a write that has put chunks in when its last
+  reader goes still answers `E_PIPE` (and `SIGPIPE`), though part of it
+  went in, and the reader may have had some of it before it closed;
+  Linux answers the count there. No data is lost, only the count is
+  wrong, and changing it changes what a writer that ignores `SIGPIPE`
+  sees, so it is the owner's call.
