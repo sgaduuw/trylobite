@@ -7,13 +7,25 @@
 //! kernel tells the server when the last descriptor naming a handle goes,
 //! so the server never has to know who holds its handles.
 //!
+//! A server may also reserve a descriptor before the work it names, and
+//! fill it last (reserve, fill): a call whose work can fail, or cannot be
+//! undone, learns that the caller has no descriptor free before it
+//! starts, and hands it over only once it is done. A reserved descriptor
+//! names nothing, so nothing else can take, copy or overwrite it, and it
+//! is free again when the held call ends unfilled (release).
+//!
 //! A descriptor is DESC trytes of the record from PCB_DESCS, three words:
-//! the server plus 1 (0: free), the handle, and its flags.
+//! the server plus 1, the handle, and its flags. Open, the server word is
+//! not 0. Free, the server and handle words are both 0. Reserved, the
+//! server word is 0, the handle word the reserving server plus 1 and the
+//! flags word the client thread whose call it holds: the server word stays
+//! 0, so every test for an open descriptor passes over it. Only the Desc
+//! methods below know this.
 
 use crate::ipc;
 use crate::layout::*;
 use crate::proc::Proc;
-use crate::word::{Word, load, load_at, store_at};
+use crate::word::{Word, load, load_at, load_small_at, store_at};
 
 /// A descriptor, by address.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,11 +63,58 @@ impl Desc {
     fn set_flags(self, flags: Word) {
         store_at(self.0, 6, flags);
     }
+
+    // Every word of a descriptor is small (a process number plus 1, a
+    // handle below NHANDLE, a flag or a thread number), so the tests
+    // below read each as an i32 (word.rs, load_small_at).
+
+    /// It names a server's handle.
+    fn is_open(self) -> bool {
+        load_small_at(self.0, 0) != 0
+    }
+
+    /// It names nothing and nobody has reserved it.
+    fn is_free(self) -> bool {
+        load_small_at(self.0, 0) == 0 && load_small_at(self.0, 3) == 0
+    }
+
+    /// Reserve it for the held call `k`.
+    fn reserve(self, k: Held) {
+        self.set(0, k.server as Word);
+        self.set_flags(k.client as Word);
+    }
+
+    /// Whether it is reserved for the held call `k`.
+    fn reserved_for(self, k: Held) -> bool {
+        load_small_at(self.0, 0) == 0
+            && load_small_at(self.0, 3) == k.server
+            && load_small_at(self.0, 6) == k.client
+    }
+
+    /// Make it free.
+    fn clear(self) {
+        self.set(0, 0);
+        self.set_flags(0);
+    }
+}
+
+/// A call a server holds, as a reservation names it: the server plus 1
+/// and the client thread. Worked out once per call, as Proc::pid divides.
+#[derive(Clone, Copy)]
+struct Held {
+    server: i32,
+    client: i32,
+}
+
+impl Held {
+    fn of(s: Proc, c: Proc) -> Held {
+        Held { server: s.pid() as i32 + 1, client: c.pid() as i32 }
+    }
 }
 
 /// Process `p`'s descriptor `fd` if it names something; else E_BADF.
 fn desc_of(p: Proc, fd: Word) -> Result<Desc, Word> {
-    desc_of_any(p, fd).and_then(|d| if d.server() != 0 { Ok(d) } else { Err(E_BADF) })
+    desc_of_any(p, fd).and_then(|d| if d.is_open() { Ok(d) } else { Err(E_BADF) })
 }
 
 /// The same for any descriptor in range, naming something or not.
@@ -119,8 +178,7 @@ pub extern "C" fn rk_sys_close(p: *mut u8) {
     let r = match desc_of(p, p.get(PCB_A1)) {
         Ok(d) => {
             let (server, handle) = (d.server(), d.handle());
-            d.set(0, 0);
-            d.set_flags(0);
+            d.clear();
             unref(p, server, handle);
             0
         }
@@ -130,7 +188,8 @@ pub extern "C" fn rk_sys_close(p: *mut u8) {
 }
 
 /// dup2(fd, to): to becomes a copy of fd, which a child inherits whatever
-/// fd's flags; what to held is closed.
+/// fd's flags; what to held is closed. A reserved `to` is E_BUSY, and
+/// stays as it is: it is the server's to fill.
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_sys_dup2(p: *mut u8) {
     let p = Proc(p);
@@ -148,6 +207,9 @@ fn dup2(p: Proc) -> Word {
         Ok(d) => d,
         Err(e) => return e,
     };
+    if !to.is_open() && !to.is_free() {
+        return E_BUSY;
+    }
     if to != from {
         let (server, handle) = (to.server(), to.handle()); // what it held
         to.set(from.server(), from.handle());
@@ -163,31 +225,95 @@ fn dup2(p: Proc) -> Word {
 /// give(pid, handle): put the caller's handle in process pid's lowest free
 /// descriptor. Pid must be waiting for the caller's reply, so a server
 /// gives only to a process that asked it for something.
-#[unsafe(no_mangle)]
-pub extern "C" fn rk_sys_give(p: *mut u8) {
-    let p = Proc(p);
-    let r = give(p);
-    p.set(PCB_A0, r);
+pub fn sys_give(p: Proc) -> i32 {
+    hand(p, GIVE)
 }
 
-fn give(p: Proc) -> Word {
-    let handle = p.get(PCB_A2);
-    if !(0..NHANDLE).contains(&handle) {
+/// reserve(pid): reserve process pid's lowest free descriptor for the
+/// caller, which holds pid's call, to fill before it answers.
+pub fn sys_reserve(p: Proc) -> i32 {
+    hand(p, RESERVE)
+}
+
+/// fill(pid, fd, handle): put the caller's handle in descriptor fd, which
+/// it reserved for pid's call and still holds. The reservation goes when
+/// the call ends (release), so once pid's process has ended this is
+/// E_NOPROC, and the server knows nobody has the handle.
+pub fn sys_fill(p: Proc) -> i32 {
+    hand(p, FILL)
+}
+
+/// What `hand` does: give is reserve, then fill, on the one path.
+const GIVE: i32 = 0;
+const RESERVE: i32 = 1;
+const FILL: i32 = 2;
+
+/// give, reserve or fill, as `what` says, from the caller's saved
+/// registers: its result is the descriptor, or why not.
+#[inline(never)]
+fn hand(p: Proc, what: i32) -> i32 {
+    let r = handed(p, what);
+    p.set(PCB_A0, r);
+    ipc::RESUME
+}
+
+#[inline(always)]
+fn handed(p: Proc, what: i32) -> Word {
+    let handle = p.get(if what == FILL { PCB_A3 } else { PCB_A2 });
+    if what != RESERVE && !(0..NHANDLE).contains(&handle) {
         return E_INVAL;
     }
-    let Some(client) = ipc::client_of(p, p.get(PCB_A1)) else {
+    let Some(c) = ipc::client_of(p, p.get(PCB_A1)) else {
         return E_NOPROC;
     };
-    let Some(fd) = (0..NDESC).find(|&fd| Desc::of(client, fd).server() == 0) else {
-        return E_MFILE;
+    let k = Held::of(p, c);
+    let resv = load_small_at(c.0, PCB_RESV);
+    let fd = if what == FILL {
+        let fd = p.get(PCB_A2);
+        if !(0..NDESC).contains(&fd) || !Desc::of(c, fd).reserved_for(k) {
+            return E_BADF;
+        }
+        c.set(PCB_RESV, (resv - 1) as Word);
+        fd
+    } else {
+        let Some(fd) = (0..NDESC).find(|&fd| Desc::of(c, fd).is_free()) else {
+            return E_MFILE;
+        };
+        Desc::of(c, fd).reserve(k);
+        if what == RESERVE {
+            c.set(PCB_RESV, (resv + 1) as Word);
+            return fd;
+        }
+        fd
     };
-    let d = Desc::of(client, fd);
-    d.set(p.pid() + 1, handle);
+    let d = Desc::of(c, fd);
+    d.set(k.server as Word, handle);
     d.set_flags(0);
-    named(p.pid() + 1, handle);
+    named(k.server as Word, handle);
     // A descriptor names it again: a notice not yet taken is stale.
     p.set_tryte(PCB_CLOSED + handle, 0);
     fd
+}
+
+/// The call server `s` held for thread `c` has ended (the reply, `s`
+/// ending): what `s` reserved for it and did not fill is free again. Most
+/// calls reserve nothing, and PCB_RESV says so without a walk.
+#[inline(always)]
+pub fn release(s: Proc, c: Proc) {
+    if load_small_at(c.0, PCB_RESV) != 0 {
+        release_all(s, c);
+    }
+}
+
+#[inline(never)]
+fn release_all(s: Proc, c: Proc) {
+    c.set(PCB_RESV, 0);
+    let k = Held::of(s, c);
+    for d in Desc::all(c) {
+        if d.reserved_for(k) {
+            d.clear();
+        }
+    }
 }
 
 /// fdflags(fd, flags): FD_NOINHERIT, or 0 for none.
@@ -240,16 +366,17 @@ fn unref(p: Proc, server: Word, handle: Word) {
 }
 
 /// Process `pid`, record `p`, has ended (bury, through desc_ended). Its
-/// descriptors close, and those naming it, which no call can reach now,
-/// go: a later process with its number never sees calls for handles it
-/// did not give.
+/// descriptors close, and those reserved in it are free (its calls ended
+/// with it); and those naming it, which no call can reach now, go: a
+/// later process with its number never sees calls for handles it did not
+/// give.
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_desc_ended(p: *mut u8, pid: i32) {
     let p = Proc(p);
     for d in Desc::all(p) {
         let (server, handle) = (d.server(), d.handle());
+        d.clear(); // reserved ones too: its calls ended with it
         if server != 0 {
-            d.set(0, 0);
             unref(p, server, handle);
         }
     }

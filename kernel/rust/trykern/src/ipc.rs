@@ -30,7 +30,7 @@
 use crate::layout::*;
 use crate::mem::{page_left, user_at};
 use crate::proc::Proc;
-use crate::{signal, trytes};
+use crate::{desc, signal, trytes};
 use crate::word::{Word, load_small_at};
 
 /// What a system call's stub does next: resume the caller, or schedule
@@ -323,13 +323,15 @@ fn notice(p: Proc, what: Word, of: Word) -> i32 {
     done(p, FROM_KERNEL)
 }
 
-/// reply(pid, w1, w2, w3, w4): the caller's call returns them.
+/// reply(pid, w1, w2, w3, w4): the caller's call returns them. What the
+/// server reserved for the call and did not fill is free again.
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_sys_reply(p: *mut u8) -> i32 {
     let p = Proc(p);
     let Some(c) = client_of(p, p.get(PCB_A1)) else {
         return done(p, E_NOPROC);
     };
+    desc::release(p, c);
     c.set(PCB_A0, p.get(PCB_A2));
     c.set(PCB_A1, p.get(PCB_A3));
     c.set(PCB_A2, p.get(PCB_A4));
@@ -398,7 +400,7 @@ pub fn client_of(p: Proc, pid: Word) -> Option<Proc> {
 /// Process `pid`, in `p`, has ended (bury). Tell every process that
 /// receives, and its parent, whether it has received yet or not (so init
 /// hears of a server that ends before init first receives), and fail the
-/// calls made to it.
+/// calls made to it, freeing what it reserved for those it held.
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_ipc_ended(p: *mut u8, pid: i32) {
     let p = Proc(p);
@@ -416,6 +418,7 @@ pub extern "C" fn rk_ipc_ended(p: *mut u8, pid: i32) {
             q.rouse();
         }
         if (q.is(ST_CALL) || q.is(ST_REPLY)) && q.get(PCB_PEER) == pid {
+            desc::release(p, q);
             q.set(PCB_A0, E_NOPROC); // its call fails
             q.ready();
         }
