@@ -15,6 +15,8 @@
                                               /usr/share/svc, and each NAME
                                               of them enabled in /etc/svc.d
                                               (sbin/svcd)
+    tools/fs.py www IMAGE DIR                 put DIR's files in /var/www,
+                                              for sbin/httpd to serve
     tools/fs.py rm IMAGE PATH                 remove a file or empty directory
     tools/fs.py hash PASSWORD                 a password's hash, for
                                               /etc/shadow
@@ -609,6 +611,7 @@ LIBRARIES = {
     "trycrypto": f'path = "{ROOT / "lib" / "rust" / "trycrypto"}"',
     "tryssh": f'path = "{ROOT / "lib" / "rust" / "tryssh"}"',
     "trysvc": f'path = "{ROOT / "lib" / "rust" / "trysvc"}"',
+    "tryhttp": f'path = "{ROOT / "lib" / "rust" / "tryhttp"}"',
     "tryfs": f'path = "{ROOT / "lib" / "rust" / "tryfs"}", features = ["alloc"]',
 }
 CRYPTO = {"trycrypto", "tryssh"}
@@ -1010,9 +1013,35 @@ def put_shipped(fs: Filesystem, share: dict[str, str], enabled: list[str]) -> No
     put_services(fs, {n: enable_text(share[n]) for n in enabled})
 
 
+def put_www(fs: Filesystem, site: Path) -> None:
+    """Put the tree at `site` in /var/www, which sbin/httpd serves when no
+    wwwroot says otherwise: the directories root's, mode 755, the files
+    root's, mode 644, so that httpd's user reads them and cannot change
+    them. httpd sends a file's trytes as bytes and looks a path up as its
+    UTF-8 bytes, so each file is put as its bytes, a tryte each, and each
+    name as its UTF-8, a byte to a tryte."""
+    for path in ("var", "var/www"):
+        if fs.lookup(path) is None:
+            fs.mkdir(path)
+        fs.chown(path, L["ROOT_UID"], 0)
+        fs.chmod(path, 0o755)
+    # Sorted, a directory comes before what it holds.
+    for file in sorted(site.rglob("*")):
+        name = file.relative_to(site).as_posix().encode().decode("latin-1")
+        path = f"var/www/{name}"
+        if file.is_dir():
+            fs.mkdir(path)
+            mode = 0o755
+        else:
+            fs.write_trytes(path, list(file.read_bytes()))
+            mode = 0o644
+        fs.chown(path, L["ROOT_UID"], 0)
+        fs.chmod(path, mode)
+
+
 def change(args: argparse.Namespace) -> None:
-    """put, boot, mkdir, chmod, services or rm: load the image, change it,
-    save it."""
+    """put, boot, mkdir, chmod, services, www or rm: load the image, change
+    it, save it."""
     fs = Filesystem.load(args.image)
     if args.command == "put":
         put(fs, args.file, args.path)
@@ -1025,6 +1054,8 @@ def change(args: argparse.Namespace) -> None:
     elif args.command == "services":
         share = {f.name: f.read_text() for f in sorted(args.dir.iterdir())}
         put_shipped(fs, share, args.enabled)
+    elif args.command == "www":
+        put_www(fs, args.dir)
     else:
         fs.remove(args.path)
     fs.save(args.image)
@@ -1073,6 +1104,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("image", type=Path)
     p.add_argument("dir", type=Path)
     p.add_argument("enabled", nargs="*", help="the services to enable in /etc/svc.d")
+    p = sub.add_parser("www", help="put a directory's tree in /var/www")
+    p.add_argument("image", type=Path)
+    p.add_argument("dir", type=Path)
     p = sub.add_parser("hash", help="a password's hash, for /etc/shadow")
     p.add_argument("password")
     p = sub.add_parser("rm", help="remove a file or an empty directory")

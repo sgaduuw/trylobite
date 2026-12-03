@@ -8,7 +8,8 @@
 #                  the services that ship (off, mode 644), in /usr/share/svc,
 #                  with ENABLED of them in /etc/svc.d for sbin/svcd to start
 #                  (root's, each in its user's group, mode 640, without
-#                  svc.disabled); and kernel/trykern.s
+#                  svc.disabled); var/www, httpd's default site (root's,
+#                  755 and 644), in /var/www; and kernel/trykern.s
 #                  and user/fsd-rust.s, the Rust parts of the kernel and of
 #                  the file server
 #   make kernel    kernel/trykern.s and user/fsd-rust.s alone (tools/kernel.py,
@@ -86,7 +87,10 @@ $(FSD_RUST): $(FSD_SOURCES) tools/server.py
 SERVICES := $(sort $(wildcard usr/share/svc/*))
 ENABLED := dhcp sshd
 
-$(DISK): Makefile $(PROGRAMS) $(SYSTEM) $(MODULES) $(SOURCES) $(BOOT_SOURCES) etc/init etc/passwd etc/group etc/shadow $(SERVICES) tools/fs.py $(shell find tools/rust -type f -not -path '*/target/*')
+# /var/www, which httpd serves when no wwwroot says otherwise.
+WWW := $(shell find var/www -type f)
+
+$(DISK): Makefile $(PROGRAMS) $(SYSTEM) $(MODULES) $(SOURCES) $(BOOT_SOURCES) etc/init etc/passwd etc/group etc/shadow $(SERVICES) $(WWW) tools/fs.py $(shell find tools/rust -type f -not -path '*/target/*')
 	tools/fs.py new $@.tmp $(BLOCKS) $(PROGRAMS) $(SYSTEM) --boot shell.s
 	tools/fs.py mkdir $@.tmp etc
 	tools/fs.py put $@.tmp etc/init etc/init
@@ -95,6 +99,7 @@ $(DISK): Makefile $(PROGRAMS) $(SYSTEM) $(MODULES) $(SOURCES) $(BOOT_SOURCES) et
 	tools/fs.py put $@.tmp etc/shadow etc/shadow
 	tools/fs.py chmod $@.tmp 600 etc/shadow
 	tools/fs.py services $@.tmp usr/share/svc $(ENABLED)
+	tools/fs.py www $@.tmp var/www
 	mv $@.tmp $@
 
 run: $(DISK)

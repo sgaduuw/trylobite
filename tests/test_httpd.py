@@ -1,0 +1,570 @@
+"""httpd (sbin/httpd.rs): static files from a document root over HTTP/1.0,
+with content types, index files, redirects for directories, HEAD, 304s
+and files streamed in pieces, as nc sees its replies on a looped link;
+and as svcd runs it from its service file: vhosts, a refused config,
+the shipped page. Each test's requests are text files of the disk; nc's
+replies, and httpd's log when the shell runs it, go to files that the
+test reads back from the disk (under svcd the log is on the console)."""
+
+import re
+from email.utils import formatdate
+
+import pytest
+
+from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+from tests.test_svctl import output_of
+from tools.fs import Filesystem, main, put_shipped
+
+PORT = 8080
+NO_CLOCK = 1_700_000_000  # 2023: before tryhttp's CLOCK_SET, so no Date
+MTIME = 1_800_000_000  # every file's modification time
+LAST_MODIFIED = formatdate(MTIME, usegmt=True)  # Fri, 15 Jan 2027 08:00:00 GMT
+INDEX = "<h1>trylobite</h1>\n"
+FILES = {"index.html": INDEX, "logo.png": "not really a png\n", "README": "read me\n"}
+IMF_FIXDATE = re.compile(
+    r"(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d\d "
+    r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d\d:\d\d:\d\d GMT"
+)
+
+
+@pytest.fixture(scope="module")
+def shell():
+    return assemble_file(ROOT / "shell.s")
+
+
+def get(path: str, method: str = "GET", headers: str = "") -> str:
+    """A request's text, CRLF line ends."""
+    return f"{method} {path} HTTP/1.0\r\n{headers}\r\n"
+
+
+def www_disk(
+    files: dict[str, str], dirs=(), modes=None, requests=(), roots=None, **kwargs
+):
+    """bin_disk with /var/www (and its dirs) holding files, each modified
+    at MTIME, modes changing some, other roots (path to files) made the
+    same way, and each request at /reqN, N from 1."""
+    disk = bin_disk(**kwargs)
+    made = Filesystem.load(disk[0])
+    for root, held in {"/var/www": files, **(roots or {})}.items():
+        parts = root.strip("/").split("/")
+        for i in range(1, len(parts) + 1):
+            if made.lookup("/".join(parts[:i])) is None:
+                made.mkdir("/".join(parts[:i]))
+        for d in dirs if root == "/var/www" else ():
+            made.mkdir(f"{root}/{d}")
+        for path, text in held.items():
+            made.write(f"{root}/{path}", text)
+            made.utimes(f"{root}/{path}", MTIME, MTIME)
+    for path, mode in (modes or {}).items():
+        made.chmod(f"var/www/{path}", mode)
+    for n, text in enumerate(requests, 1):
+        made.write(f"req{n}", text)
+    made.save(disk[0])
+    return disk
+
+
+def sends(n: int) -> str:
+    """The shell loop that sends /req1 to /reqN to httpd, one after
+    another, each reply to /repN."""
+    numbers = " ".join(str(i) for i in range(1, n + 1))
+    return f"for i in {numbers}; do nc 10.0.0.2 {PORT} < req$i > rep$i; done"
+
+
+def serve(
+    shell,
+    disk,
+    n: int,
+    typed: str = "",
+    httpd: str = "httpd {}",
+    clock: int = NO_CLOCK,
+    **kwargs,
+) -> tuple[list[str], str, Filesystem]:
+    """Run httpd for n requests, /req1 to /reqN sent one after another by
+    nc, each reply to /repN; then what was typed after. httpd is the
+    command, {} where its options go. The replies, httpd's standard
+    error and the disk as the run left it."""
+    command = httpd.format(f"-n {n} -p {PORT}")
+    line = f"{command} 2> log | {{ read url; {sends(n)}; }}\n"
+    kwargs.setdefault("max_steps", 120_000_000)
+    result = run_image(
+        shell, input=line + typed, disk=disk, link="loop", clock=clock, **kwargs
+    )
+    assert result.exit_code == 0, result.console
+    made = Filesystem.load(disk[0])
+    replies = [made.read(f"rep{i}") for i in range(1, n + 1)]
+    return replies, made.read("log"), made
+
+
+def parse(reply: str) -> tuple[str, list[tuple[str, str]], str]:
+    """A reply's status line, its headers in order, and its body."""
+    head, sep, body = reply.partition("\r\n\r\n")
+    assert sep, reply
+    status, *lines = head.split("\r\n")
+    return status, [tuple(x.split(": ", 1)) for x in lines], body
+
+
+def test_httpd_serves_index_and_types(shell):
+    disk = www_disk(FILES, requests=[get("/"), get("/logo.png"), get("/README")])
+    replies, log, _ = serve(shell, disk, 3)
+    assert replies[0] == (
+        "HTTP/1.0 200 OK\r\n"
+        "Content-Type: text/html; charset=utf-8\r\n"
+        f"Content-Length: {len(INDEX)}\r\n"
+        f"Last-Modified: {LAST_MODIFIED}\r\n"
+        "Connection: close\r\n"
+        "\r\n"
+        f"{INDEX}"
+    )
+    types = [dict(parse(r)[1])["Content-Type"] for r in replies]
+    assert types == [
+        "text/html; charset=utf-8",
+        "image/png",
+        "application/octet-stream",
+    ]
+    for r in replies:
+        status, headers, _ = parse(r)
+        assert status == "HTTP/1.0 200 OK"
+        assert dict(headers)["Connection"] == "close"
+        assert IMF_FIXDATE.fullmatch(dict(headers)["Last-Modified"])
+    assert parse(replies[2])[2] == "read me\n"
+    assert log == (
+        f'httpd: 10.0.0.2:49152 - "GET / HTTP/1.0" 200 {len(INDEX)}\n'
+        'httpd: 10.0.0.2:49153 - "GET /logo.png HTTP/1.0" 200 17\n'
+        'httpd: 10.0.0.2:49154 - "GET /README HTTP/1.0" 200 8\n'
+    )
+
+
+def test_httpd_redirects_a_directory(shell):
+    disk = www_disk(
+        {**FILES, "docs/index.html": "docs\n"},
+        dirs=("docs",),
+        requests=[get("/docs?x=1"), get("//docs"), get("/docs/")],
+    )
+    replies, _, _ = serve(shell, disk, 3)
+    for r, location in zip(replies[:2], ["/docs/?x=1", "/docs/"], strict=True):
+        status, headers, body = parse(r)
+        assert status == "HTTP/1.0 301 Moved Permanently"
+        assert headers == [
+            ("Content-Type", "text/plain; charset=utf-8"),
+            ("Content-Length", "18"),
+            ("Location", location),
+            ("Connection", "close"),
+        ]
+        assert body == "moved permanently\n"
+    assert parse(replies[2])[2] == "docs\n"
+
+
+def test_httpd_refuses_traversal(shell):
+    disk = www_disk(
+        FILES,
+        users=True,
+        requests=[
+            get("/../etc/passwd"),
+            get("/%2e%2e/etc/passwd"),
+            get("/a%2f..%2f..%2fetc/passwd"),
+        ],
+    )
+    replies, _, made = serve(shell, disk, 3)
+    assert "root:" in made.read("etc/passwd")  # precondition: there to steal
+    for r in replies:
+        status, _, body = parse(r)
+        assert status == "HTTP/1.0 400 Bad Request"
+        assert body == "bad request\n"
+        assert "root:" not in r
+
+
+def _as_httpd(fs: Filesystem) -> None:
+    """Give _httpd a shell, so that su can run httpd as it."""
+    passwd = fs.read("etc/passwd")
+    given = re.sub(r"^(_httpd:.*):/sbin/nologin$", r"\1:/bin/sh", passwd, flags=re.M)
+    assert given != passwd
+    fs.write("etc/passwd", given)
+
+
+def test_httpd_statuses(shell):
+    big_head = "GET / HTTP/1.0\r\nX: " + "a" * 5_000 + "\r\n\r\n"
+    disk = www_disk(
+        {**FILES, "secret": "root's alone\n"},
+        dirs=("empty",),
+        modes={"secret": 0o600},
+        users=True,
+        requests=[
+            get("/nope"),
+            get("/empty/"),
+            get("/secret"),
+            get("/", method="POST"),
+            get("/", method="HEAD"),
+            "GET\r\n\r\n",
+            big_head,
+            get("/index.html/x"),
+            get("/"),
+        ],
+    )
+    made = Filesystem.load(disk[0])
+    _as_httpd(made)
+    made.save(disk[0])
+    replies, log, _ = serve(shell, disk, 9, httpd="su -c 'httpd {}' _httpd")
+    statuses = [parse(r)[0] for r in replies]
+    assert statuses == [
+        "HTTP/1.0 404 Not Found",
+        "HTTP/1.0 403 Forbidden",
+        "HTTP/1.0 403 Forbidden",
+        "HTTP/1.0 405 Method Not Allowed",
+        "HTTP/1.0 200 OK",
+        "HTTP/1.0 400 Bad Request",
+        "HTTP/1.0 431 Request Header Fields Too Large",
+        "HTTP/1.0 404 Not Found",
+        "HTTP/1.0 200 OK",
+    ]
+    assert parse(replies[0])[2] == "not found\n"
+    assert parse(replies[2])[2] == "forbidden\n"
+    assert parse(replies[6])[2] == "request header fields too large\n"
+    _, headers, body = parse(replies[3])
+    assert ("Allow", "GET, HEAD") in headers and body == "method not allowed\n"
+    _, head_headers, head_body = parse(replies[4])
+    _, get_headers, _ = parse(replies[8])
+    assert head_headers == get_headers and head_body == ""
+    assert '"HEAD / HTTP/1.0" 200 0\n' in log
+    assert '"GET" 400 12\n' in log
+
+
+def test_httpd_not_modified(shell):
+    day_before = formatdate(MTIME - 86_400, usegmt=True)
+    disk = www_disk(
+        FILES,
+        requests=[
+            get("/README", headers=f"If-Modified-Since: {LAST_MODIFIED}\r\n"),
+            get("/README", headers=f"If-Modified-Since: {day_before}\r\n"),
+            get("/README", headers="If-Modified-Since: garbage\r\n"),
+        ],
+    )
+    replies, _, _ = serve(shell, disk, 3)
+    assert replies[0] == (
+        "HTTP/1.0 304 Not Modified\r\n"
+        f"Last-Modified: {LAST_MODIFIED}\r\n"
+        "Connection: close\r\n"
+        "\r\n"
+    )
+    for r in replies[1:]:
+        assert parse(r)[0] == "HTTP/1.0 200 OK" and parse(r)[2] == "read me\n"
+
+
+# The smallest machine the streaming session runs on (measured
+# 2026-12-03: at 148 pages a program of its pipeline cannot start), and
+# a file of 408,000 bytes, more than all the memory free on it before
+# httpd starts.
+SMALL_RAM_PAGES = 149
+BIG = "".join(f"line {i:06d}\n" for i in range(34_000))
+
+
+def test_httpd_streams_a_file_bigger_than_its_heap(shell):
+    disk = www_disk({**FILES, "big": BIG}, requests=[get("/big")], blocks=200)
+    replies, _, made = serve(
+        shell,
+        disk,
+        1,
+        typed="free > mem\n",
+        ram_pages=SMALL_RAM_PAGES,
+        max_steps=300_000_000,
+    )
+    free = int(re.search(r"trytes: +\d+ +\d+ +(\d+)", made.read("mem")).group(1))
+    assert len(BIG) > free  # precondition: no heap could hold it
+    status, headers, body = parse(replies[0])
+    assert status == "HTTP/1.0 200 OK"
+    assert dict(headers)["Content-Length"] == str(len(BIG))
+    assert len(body) == len(BIG) and body == BIG
+
+
+def test_httpd_serves_after_a_short_file(shell):
+    big = "".join(f"line {i:06d}\n" for i in range(20_000))  # 240,000 bytes
+    disk = www_disk({**FILES, "big": big}, requests=[get("/big"), get("/")], blocks=200)
+    # The first client reads one line, then head ends and nc with it,
+    # closing the connection while httpd is still sending.
+    sends = (
+        f"nc 10.0.0.2 {PORT} < req1 | head -n 1 > rep1; "
+        f"nc 10.0.0.2 {PORT} < req2 > rep2"
+    )
+    result = run_image(
+        shell,
+        input=f"httpd -n 2 -p {PORT} 2> log | {{ read url; {sends}; }}\n",
+        disk=disk,
+        link="loop",
+        clock=NO_CLOCK,
+        max_steps=200_000_000,
+    )
+    assert result.exit_code == 0, result.console
+    made = Filesystem.load(disk[0])
+    assert made.read("rep1") == "HTTP/1.0 200 OK\r\n"
+    assert parse(made.read("rep2"))[2] == INDEX
+    # The first send failed part way, which httpd logged and went on.
+    assert made.read("log") == (
+        "httpd: 10.0.0.2:49152: connection reset\n"
+        f'httpd: 10.0.0.2:49153 - "GET / HTTP/1.0" 200 {len(INDEX)}\n'
+    )
+
+
+def test_httpd_no_date_without_a_clock(shell):
+    requests = [get("/"), get("/nope")]
+    replies, _, _ = serve(shell, www_disk(FILES, requests=requests), 2)
+    for r in replies:
+        assert "Date:" not in r
+    # With the clock set (2027), every reply has one, first after the
+    # status line.
+    replies, _, _ = serve(shell, www_disk(FILES, requests=requests), 2, clock=MTIME)
+    for r in replies:
+        name, value = parse(r)[1][0]
+        assert name == "Date" and IMF_FIXDATE.fullmatch(value), r
+        assert " 2027 " in value, r
+
+
+def test_httpd_refuses_a_missing_root(shell):
+    disk = bin_disk()
+    result = run_image(
+        shell,
+        input="httpd -n 1\nmkdir /var\nwrite /var/www x\nhttpd -n 1\n",
+        disk=disk,
+        clock=NO_CLOCK,
+        max_steps=60_000_000,
+    )
+    assert result.exit_code == 0, result.console
+    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
+    assert out == (
+        "$ httpd -n 1\n"
+        "httpd: /var/www: no such file or directory\nsh: exit 1\n"
+        "$ mkdir /var\n"
+        "$ write /var/www x\n"
+        "$ httpd -n 1\n"
+        "httpd: /var/www: not a directory\nsh: exit 1\n"
+        "$ \n"
+    )
+
+
+def test_httpd_logs_control_characters_escaped(shell):
+    # A request line or host holding a CR or other control byte cannot
+    # make a log line of its own, nor end its quotes.
+    disk = www_disk(
+        FILES,
+        requests=[
+            'GET /a\rhttpd:\x1b[2J"x HTTP/1.0\r\nHost: x\x01"y\r\n\r\n',
+            get("/", headers="Host:\r\n"),
+        ],
+    )
+    _, log, _ = serve(shell, disk, 2)
+    assert log == (
+        "httpd: 10.0.0.2:49152 x\\x01\\x22y "
+        '"GET /a\\x0dhttpd:\\x1b[2J\\x22x HTTP/1.0" 404 10\n'
+        f'httpd: 10.0.0.2:49153 - "GET / HTTP/1.0" 200 {len(INDEX)}\n'
+    )
+
+
+def test_httpd_logs_a_long_decoded_name_escaped(shell):
+    # A path past PATH_MAX, decoded from %0a, is a 404 (it names nothing)
+    # whose log line shows the request as sent, %0A and all: no LF of
+    # the client's starts a line of its own.
+    forged = 'httpd: 10.0.0.9:1 - "GET /admin HTTP/1.0" 200 1'
+    name = "a%0A" + forged.replace(" ", "%20").replace('"', "%22") + "%0A" + "b" * 250
+    disk = www_disk(FILES, requests=[get(f"/{name}")])
+    _, log, _ = serve(shell, disk, 1)
+    assert not any(line.startswith("httpd: 10.0.0.9") for line in log.splitlines()), log
+    assert log == f'httpd: 10.0.0.2:49152 - "GET /{name} HTTP/1.0" 404 10\n', log
+
+
+def test_httpd_long_names_are_not_found(shell):
+    # No file can have a name past NAME_MAX (60) or a path past PATH_MAX,
+    # so such a request names nothing there: 404, as any missing file,
+    # not a 500 any client can cause at will.
+    requests = [get("/" + "a" * 61), get("/" + "b" * 250), get("/x/" + "c" * 61)]
+    disk = www_disk(FILES, requests=requests)
+    replies, _, _ = serve(shell, disk, len(requests))
+    assert [parse(r)[0] for r in replies] == ["HTTP/1.0 404 Not Found"] * 3, replies
+
+
+# httpd as svcd runs it: the servers its sockets need, then svcd, which
+# starts the services of /etc/svc.d. SETTLE waits until httpd listens.
+SVCD_INIT = "pipe\nnet\nip\n/sbin/svcd\n"
+SETTLE = "sleep 6000000\n"
+
+
+def boot(shell, disk, typed: str, clock: int = NO_CLOCK) -> tuple[str, Filesystem]:
+    """shell.s on disk, with typed after SETTLE: the console, the kernel's
+    own lines taken out, and the disk as the run left it."""
+    result = run_image(
+        shell,
+        input=SETTLE + typed + "exit\n",
+        disk=disk,
+        link="loop",
+        clock=clock,
+        max_steps=120_000_000,
+    )
+    assert result.exit_code == 0, result.console
+    console = re.sub(r"trylobite: [^\n]*\n", "", result.console)
+    return console, Filesystem.load(disk[0])
+
+
+def logged(console: str) -> list[tuple[str, str]]:
+    """The host and request line of each request httpd logged."""
+    return re.findall(r'^httpd: 10\.0\.0\.2:\d+ (\S+) "([^"]*)" ', console, re.M)
+
+
+VHOSTS = (
+    "svc.cmd=httpd -p 8080\n"
+    "vhost.a.name=www.a.test a.test\n"
+    "vhost.a.wwwroot=/srv/a\n"
+    "vhost.b.name=b.test\n"
+    "vhost.b.wwwroot=/srv/b\n"
+)
+
+
+def test_httpd_vhosts_by_host(shell):
+    requests = [
+        get("/", headers="Host: www.a.test\r\n"),
+        get("/", headers="Host: A.TEST.:8080\r\n"),
+        get("/", headers="Host: b.test\r\n"),
+        get("/", headers="Host: other.test\r\n"),
+        get("/"),
+        get("http://b.test/", headers="Host: a.test\r\n"),
+    ]
+    disk = www_disk(
+        {"index.html": "default\n"},
+        roots={"/srv/a": {"index.html": "a\n"}, "/srv/b": {"index.html": "b\n"}},
+        requests=requests,
+        etc_init=SVCD_INIT,
+        services={"httpd": VHOSTS},
+    )
+    console, made = boot(shell, disk, sends(len(requests)) + "\n")
+    replies = [made.read(f"rep{i}") for i in range(1, len(requests) + 1)]
+    assert [parse(r)[2] for r in replies] == [
+        "a\n",
+        "a\n",
+        "b\n",
+        "default\n",
+        "default\n",
+        "b\n",
+    ], console
+    assert logged(console) == [
+        ("www.a.test", "GET / HTTP/1.0"),
+        ("A.TEST.:8080", "GET / HTTP/1.0"),
+        ("b.test", "GET / HTTP/1.0"),
+        ("other.test", "GET / HTTP/1.0"),
+        ("-", "GET / HTTP/1.0"),
+        ("b.test", "GET http://b.test/ HTTP/1.0"),
+    ], console
+
+
+@pytest.mark.parametrize(
+    ("config", "why"),
+    [
+        ("vhost.a.name=x\n", "vhost a: no wwwroot"),
+        (
+            "vhost.a.name=x\nvhost.a.wwwroot=/srv/none\n",
+            "/srv/none: no such file or directory",
+        ),
+    ],
+)
+def test_httpd_refuses_a_bad_config(shell, config, why):
+    # httpd says why and exits 1. svcd counts any exit as done, not
+    # failed (sbin/svcd.rs, unasked: only a fault or a kill starts a
+    # service again, and failed is giving up on those), so svctl lists
+    # it stopped and its check says it failed (`httpd(failed)`).
+    disk = www_disk(
+        FILES,
+        etc_init=SVCD_INIT,
+        services={"httpd": f"svc.cmd=httpd -p 8080\n{config}"},
+    )
+    typed = "svctl ls stopped\nsvctl ls failed\nsvctl check httpd\n"
+    console, _ = boot(shell, disk, typed)
+    assert f"httpd: {why}\n" in console, console
+    assert "http://" not in console, console  # it never listened
+    assert output_of(console, "svctl ls stopped") == "httpd\n", console
+    assert output_of(console, "svctl ls failed") == "", console
+    check = output_of(console, "svctl check httpd")
+    assert check == "httpd(failed)\nsh: exit 1\n", console
+
+
+def test_httpd_shipped_disk(shell):
+    from tools.fs import L
+
+    # What make does for /var/www (its disk rule runs this command), on
+    # a disk with the shipped httpd enabled as it ships: port 80, the
+    # default root.
+    makefile = (ROOT / "Makefile").read_text()
+    assert "\ttools/fs.py www $@.tmp var/www\n" in makefile
+    disk = bin_disk(etc_init=SVCD_INIT, users=True)
+    assert main(["www", str(disk[0]), str(ROOT / "var" / "www")]) == 0
+    made = Filesystem.load(disk[0])
+    share = ROOT / "usr" / "share" / "svc"
+    put_shipped(made, {"httpd": (share / "httpd").read_text()}, ["httpd"])
+    made.save(disk[0])
+    page = (ROOT / "var" / "www" / "index.html").read_text()
+    www, index = made.stat("var/www"), made.stat("var/www/index.html")
+    assert (www.uid, www.gid, www.mode & 0o7777) == (L["ROOT_UID"], 0, 0o755)
+    assert (index.uid, index.gid, index.mode & 0o7777) == (L["ROOT_UID"], 0, 0o644)
+    assert made.read("var/www/index.html") == page
+
+    console, made = boot(shell, disk, "fetch -i http://10.0.0.2/ > got\n")
+    status, headers, body = parse(made.read("got"))
+    assert status == "HTTP/1.0 200 OK", console
+    assert dict(headers)["Content-Type"] == "text/html; charset=utf-8"
+    assert body == page
+
+
+def test_www_text_reaches_the_client_as_utf8(shell, tmp_path):
+    # A page put the shipped way (tools/fs.py www, as make does) is
+    # served as text/html; charset=utf-8, so its bytes on the wire must
+    # be UTF-8 and Content-Length must count them.
+    site = tmp_path / "www"
+    site.mkdir()
+    page = "café\n"
+    (site / "index.html").write_text(page, encoding="utf-8")
+    disk = bin_disk()
+    assert main(["www", str(disk[0]), str(site)]) == 0
+    made = Filesystem.load(disk[0])
+    made.write("req1", get("/"))
+    made.save(disk[0])
+    _, _, made = serve(shell, disk, 1)
+    trytes = made.read_trytes("rep1")
+    reply = bytes(t for t in trytes if 0 <= t <= 255)
+    assert len(reply) == len(trytes), trytes  # every tryte a byte
+    head, _, body = reply.partition(b"\r\n\r\n")
+    assert b"Content-Type: text/html; charset=utf-8" in head
+    assert body == page.encode("utf-8"), body
+    _, headers, _ = parse(made.read("rep1"))
+    assert dict(headers)["Content-Length"] == str(len(page.encode("utf-8")))
+
+
+def test_www_puts_a_binary_file(tmp_path):
+    # A site has images; www must put one as its bytes.
+    site = tmp_path / "www"
+    site.mkdir()
+    png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+    (site / "logo.png").write_bytes(png)
+    disk = bin_disk()
+    assert main(["www", str(disk[0]), str(site)]) == 0
+    assert Filesystem.load(disk[0]).read_trytes("var/www/logo.png") == list(png)
+
+
+def test_www_puts_a_subdirectory(tmp_path):
+    # A site has directories (the 301 and index.html exist for them).
+    site = tmp_path / "www"
+    (site / "docs").mkdir(parents=True)
+    (site / "index.html").write_text("top\n")
+    (site / "docs" / "index.html").write_text("docs\n")
+    disk = bin_disk()
+    assert main(["www", str(disk[0]), str(site)]) == 0
+    assert Filesystem.load(disk[0]).read("var/www/docs/index.html") == "docs\n"
+
+
+def test_www_puts_a_name_as_its_utf8(shell, tmp_path):
+    # httpd looks a decoded path up as its UTF-8 bytes, a tryte each, so
+    # www must name a file the same way for a client to reach it.
+    site = tmp_path / "www"
+    site.mkdir()
+    (site / "café.txt").write_text("koffie\n")
+    disk = bin_disk()
+    assert main(["www", str(disk[0]), str(site)]) == 0
+    made = Filesystem.load(disk[0])
+    made.write("req1", get("/caf%C3%A9.txt"))
+    made.save(disk[0])
+    replies, _, _ = serve(shell, disk, 1)
+    status, _, body = parse(replies[0])
+    assert (status, body) == ("HTTP/1.0 200 OK", "koffie\n"), replies

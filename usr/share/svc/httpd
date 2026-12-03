@@ -1,3 +1,8 @@
-# A web server for the whole disk, on port 80 (sbin/httpd), as user
-# _httpd: it serves what that user may read. Off until wanted.
+# A web server on port 80 (sbin/httpd), as user _httpd. Off until wanted.
+# wwwroot is the default site's root, /var/www if not given. A vhost
+# serves its names (split at spaces) from its own root:
+#   wwwroot=/var/www
+#   vhost.site1.name=www.example.nl example.nl
+#   vhost.site1.wwwroot=/srv/example
+svc.cmd=httpd
 svc.disabled=1

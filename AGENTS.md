@@ -185,7 +185,9 @@ pipe.
   becomes `/sbin`. A program whose source names `tryfs::` (`sbin/fsck.rs`)
   is built with `lib/rust/tryfs` too (tools/fs.py, `rust_ir`), and one that
   names `trysvc::` (`sbin/svcd.rs`, `sbin/svctl.rs`) with `lib/rust/trysvc`,
-  the service-file reader they share (`LIBRARIES`). **No cryptography of
+  the service-file reader they share (`LIBRARIES`), and one that names
+  `tryhttp::` (`sbin/httpd.rs`) with `lib/rust/tryhttp`, httpd's I/O-free
+  logic, host-tested with `cargo test` there. **No cryptography of
   our own:** hashing, ciphers, MACs, key exchange and signatures come
   from `lib/rust/trycrypto`, which re-exports audited `no_std` crates
   (RustCrypto, dalek) pinned by its `Cargo.lock`; add a crate there,
