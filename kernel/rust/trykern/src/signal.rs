@@ -19,8 +19,11 @@
 //! SIGCHLD), and each of its threads parks as ST_STOPPED the next time
 //! it would go back to user mode, which rk_signal sees to, as the note
 //! is set for each. A thread blocked in a call stays blocked, and parks
-//! when the call ends. SIGCONT, whatever its action, sets the process
-//! going again: its parked threads are ready once more.
+//! when the call ends; for a call a server holds, the server is told
+//! (`mark_held`), as for a caught signal, and ends it as it stands, so a
+//! stopped process keeps no call that takes what comes for whoever runs
+//! next. SIGCONT, whatever its action, sets the process going again: its
+//! parked threads are ready once more.
 //!
 //! A thread blocked in a system call when a caught signal comes is woken
 //! with E_INTR, so its handler runs now rather than whenever the call
@@ -186,13 +189,32 @@ pub fn post(sp: Proc, sig: Word) -> Word {
 /// may have happened.
 fn tell_server(sp: Proc, b: i32) {
     each_thread(sp, |t| {
-        if set_of(t, PCB_SIGMASK) & b == 0 && t.is(ST_REPLY) {
-            t.set(PCB_INTR, 1);
-            let s = Proc::of(t.get(PCB_PEER));
-            s.set(PCB_INTRS, 1);
-            s.rouse();
+        if set_of(t, PCB_SIGMASK) & b == 0 {
+            mark_held(t);
         }
     });
+}
+
+/// If thread `t` waits for a server's reply (ST_REPLY), mark it
+/// (PCB_INTR) and its server (PCB_INTRS), and rouse the server, whose
+/// receive then names it in a NOTE_INTR if it should still be answered
+/// (`should_answer`). Each mark names the call at most once.
+fn mark_held(t: Proc) {
+    if t.is(ST_REPLY) {
+        t.set(PCB_INTR, 1);
+        let s = Proc::of(t.get(PCB_PEER));
+        s.set(PCB_INTRS, 1);
+        s.rouse();
+    }
+}
+
+/// Whether held thread `t`'s server should answer its call now
+/// (ipc.rs, take_notice): a signal it lets in waits, which its handler
+/// is to take, or its process is stopped, and a stopped process must not
+/// keep a call that takes what comes for whoever runs next. A SIGCONT
+/// before the server looks makes a stop's mark name nobody.
+pub fn should_answer(t: Proc) -> bool {
+    waits_for(t) || t.space().get(PCB_STOP) != 0
 }
 
 /// Whether thread `t` waits in a system call a signal may cut short:
@@ -206,14 +228,18 @@ fn interruptible(t: Proc) -> bool {
 }
 
 /// Stop process `sp` by signal `sig`: each thread parks on its way to
-/// user mode (rk_signal), and its parent hears of it.
+/// user mode (rk_signal), and its parent hears of it. The server holding
+/// each held thread's call is told (`mark_held`), as for a caught signal.
 fn stop(sp: Proc, sig: Word) {
     if sp.get(PCB_STOP) != 0 {
         return; // stopped already
     }
     sp.set(PCB_STOP, sig);
     sp.set(PCB_STOPWAIT, 1);
-    each_thread(sp, |t| t.set(PCB_SIGNOTE, 1));
+    each_thread(sp, |t| {
+        t.set(PCB_SIGNOTE, 1);
+        mark_held(t); // its server ends the call; it parks as it leaves
+    });
     jobs::stopped(sp, sig);
 }
 

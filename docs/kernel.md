@@ -668,18 +668,28 @@ such thread is marked (`PCB_INTR`) and its server roused
 thread, after every other notice. The notice is checked as `receive`
 gives it: it names the thread only if the server still holds its call
 and a signal its mask lets in still waits, so a call answered in the
-meantime, or a signal another thread took, gives none, and each mark
-gives at most one. Every held thread's server is told, so that one
-which ignores the notice cannot keep the handler waiting behind a call
-another would answer; the first answer lets a thread take the signal,
-and the other notices then name nobody. Two servers that answer before
-the handler runs may both answer `E_INTR`, which is true of each call. The server answers as the call stands: `E_INTR` for
-a call nothing of has happened, so that calling again is right, or
-what has happened, such as a write's count. The handler runs as the
-reply takes the thread back to user mode. A process that is stopped is
-told of too, as the kernel cuts short its other waits: the thread
-parks on its way out of the call and runs its handler once it goes on.
-An ignored or blocked signal tells no server, nor does a stop. The
+meantime, or a signal another thread took, gives none. Each mark names
+a call at most once, so one signal gives each held thread's server at
+most one notice, and a server that ignores it hears no more of that
+signal. Every held thread's server is told, so that one which ignores
+the notice cannot keep the handler waiting behind a call another would
+answer; the first answer lets a thread take the signal, and the other
+notices then name nobody. Two servers that answer before the handler
+runs may both answer `E_INTR`, which is true of each call. The server
+answers as the call stands: `E_INTR` for a call nothing of has
+happened, so that calling again is right, or what has happened, such
+as a write's count. The handler runs as the reply takes the thread back
+to user mode. A caught signal to a stopped process is told of too, as
+the kernel cuts short its other waits: the thread parks on its way out
+of the call and runs its handler once it goes on.
+
+A stop tells the servers as well (Job control): stopping a process
+marks each of its held threads, and the notice names one while the
+server still holds its call and the process is still stopped, so a
+`SIGCONT` before the server looks gives none. A stopped process must
+not keep a call that takes what comes for whoever runs next, such as
+console input typed after Ctrl-Z. An ignored or blocked signal tells no
+server. The
 pipe and console servers answer `NOTE_INTR` (Pipes, The console); the
 console server also ends the held reads of a foreground that Ctrl-Z
 stops with `E_INTR`, since a stop tells it nothing and a stopped reader
@@ -718,8 +728,13 @@ A process **stops** at `SIGSTOP`, and at `SIGTSTP`, `SIGTTIN` and
 and a continue each throw away the other waiting. Stopping sets
 `PCB_STOP` to the signal and the note of each thread, and each thread
 parks as `ST_STOPPED` the next time `resume` would take it back to user
-mode, so one running on another hart stops within a timer slice, and
-one blocked in a call stays blocked and parks once the call ends.
+mode, so one running on another hart stops within a timer slice. One
+blocked in a call parks once the call ends; for a call a server holds,
+the server is told of the stop (`NOTE_INTR`, Signals) and answers it as
+it stands, `E_INTR` or what it has done, so a thread waiting on a
+server parks then rather than whenever input or a reply would have
+come, and after `SIGCONT` trystd makes the call again. A server that
+ignores the notice holds the call until it answers anyway, as before.
 Signals sent meanwhile wait: a stopped thread is not cut short with
 `E_INTR`, and takes them after `SIGCONT`, `SIGKILL` excepted, which
 ends it at once. `proc` reports a stopped process as `ST_STOPPED`

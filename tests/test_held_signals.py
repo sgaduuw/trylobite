@@ -819,3 +819,99 @@ def test_every_held_threads_server_is_told(harts):
     # A was told too, unless the second thread had taken the signal by
     # the time A looked; either way it went on holding its call.
     assert out[-1] in (notice("NOTE_INTR", 3), call_from(0, 88)), out
+
+
+# A stop tells the server too: a held call of a stopped process is the
+# server's to end, so that the stopped process does not keep a read that
+# takes what is typed or written for whoever runs next. The server here
+# waits in recv for init's word, then takes one receive: a notice
+# naming its caller (it answers E_INTR) or init's clean-up call (it
+# answers that 0 and its caller 42). It exits with what that receive gave.
+STOP_SERVER = (
+    TAKE
+    + """
+        li    a0, SYS_RECV
+        sys"""
+    + got("s2")
+    + """
+        bltz  a0, 5f
+        mv    a1, a0
+        li    a0, SYS_REPLY
+        li    a2, 0
+        sys"""
+    + reply_and_exit("42")
+    + "\n5:"
+    + reply_and_exit("E_INTR")
+)
+
+# A client that catches nothing: one call, then exit with its result *
+# 100 + c_hits.
+PLAIN_CLIENT = child(
+    f"""{server_call(0)}
+        li    t0, 100
+        mul   a1, a0, t0
+        lw    t0, c_hits
+        add   a1, a1, t0
+        {EXIT_A1}"""
+)
+
+
+def stopped_how(pid: str) -> str:
+    """waitpid(pid, WAIT_UNTRACED); report prints how, then the signal."""
+    return (
+        f"li a0, SYS_WAITPID\n        mv a1, {pid}\n        li a2, WAIT_UNTRACED\n"
+        "        sys\n        mv s7, a1\n        call putn\n        mv a0, s7"
+    )
+
+
+@HARTS
+def test_a_stop_tells_the_server_holding_the_call(harts):
+    # SIGSTOP to the held client: the server's next receive names it, and
+    # it answers E_INTR; init's clean-up call then finds the server gone.
+    # The client parks on its way out of the call, and after SIGCONT the
+    # call returns E_INTR, for trystd to make again.
+    init = report(
+        spawn(1, "s1"),
+        spawn(2, "s2"),
+        held("s2"),
+        kill("SIGSTOP", "s2"),
+        go("s1"),
+        server_call(88),
+        stopped_how("s2"),
+        kill("SIGCONT", "s2"),
+        waited("s2"),
+        waited("s1"),
+        data=PINFO,
+    )
+    result = run_kernel(init, STOP_SERVER, PLAIN_CLIENT, harts=harts)
+    assert said(result) == [
+        *(1, 2, 0, L["KILL_STOPPED"], 0, L["E_NOPROC"]),
+        *(L["WAIT_STOPPED"], L["SIGSTOP"], L["KILL_CAUGHT"]),
+        *(L["WAIT_EXITED"], L["E_INTR"] * 100),
+        *(L["WAIT_EXITED"], notice("NOTE_INTR", 2)),
+    ]
+
+
+@HARTS
+def test_a_sigcont_before_the_server_looks_drops_the_stop_notice(harts):
+    # SIGSTOP and SIGCONT both come before the server receives: its
+    # caller is going again, so the receive is init's call, not a notice,
+    # and the call goes on to its answer, 42.
+    init = report(
+        spawn(1, "s1"),
+        spawn(2, "s2"),
+        held("s2"),
+        kill("SIGSTOP", "s2"),
+        kill("SIGCONT", "s2"),
+        go("s1"),
+        server_call(88),
+        waited("s2"),
+        waited("s1"),
+        data=PINFO,
+    )
+    result = run_kernel(init, STOP_SERVER, PLAIN_CLIENT, harts=harts)
+    assert said(result) == [
+        *(1, 2, 0, L["KILL_STOPPED"], L["KILL_CAUGHT"], 0, 0),
+        *(L["WAIT_EXITED"], 4200),
+        *(L["WAIT_EXITED"], call_from(0, 88)),
+    ]

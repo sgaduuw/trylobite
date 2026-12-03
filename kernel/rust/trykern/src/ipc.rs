@@ -202,16 +202,18 @@ fn take_notice(p: Proc) -> i32 {
 }
 
 /// The first caller marked for server `p` (PCB_INTR, signal.rs,
-/// tell_server) that is still held by `p` with a signal its mask lets
-/// in, or NONE. Each mark for `p` it passes is cleared, so a held call
-/// is named once for each signal that found it held, and a mark whose
-/// call was answered, or whose signal was taken, since names nobody.
+/// mark_held) that is still held by `p` and should be answered now
+/// (signal::should_answer: a signal its mask lets in waits, or its
+/// process is stopped), or NONE. Each mark for `p` it passes is cleared,
+/// so a mark names a call at most once, and a mark whose call was
+/// answered, whose signal was taken, or whose stop was undone, since
+/// names nobody.
 fn interrupted_caller(p: Proc) -> i32 {
     let me = p.pid() as i32;
     for c in Proc::table() {
         if load_small_at(c.0, PCB_INTR) != 0 && load_small_at(c.0, PCB_PEER) == me {
             c.set(PCB_INTR, 0);
-            if c.is(ST_REPLY) && signal::waits_for(c) {
+            if c.is(ST_REPLY) && signal::should_answer(c) {
                 return c.pid() as i32;
             }
         }
