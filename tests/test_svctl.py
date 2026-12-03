@@ -175,3 +175,25 @@ def test_status_says_each_services_state_process_starts_and_last_end(shell):
     assert len(lines) == 1 + len(expected), console
     for line, pattern in zip(lines[1:], expected, strict=True):
         assert re.fullmatch(pattern, line), (line, console)
+
+
+def test_a_user_without_svcd_is_not_told_an_enabled_service_is_off(shell):
+    # The files are root's and their user's alone to read: without svcd to
+    # say, ada cannot tell, and must be told so rather than that a (enabled)
+    # is off. Nothing is listed as on or off, the failure is said, exit 1.
+    console = session(
+        shell,
+        {"a": spinner(), "b": spinner(disabled=True)},
+        'su -c "svctl ls on" ada\nsu -c "svctl ls off" ada\n'
+        "su -c 'svctl ls on; echo $?' ada\n",
+        etc_init="/bin/echo hi\n",
+    )
+    said = "svctl: cannot read /etc/svc.d/{}: permission denied\n"
+    for which in ("on", "off"):
+        out = output_of(console, f'su -c "svctl ls {which}" ada')
+        assert "a" not in out.splitlines(), console
+        assert said.format("a") in out and said.format("b") in out, console
+        assert out.endswith("sh: exit 1\n"), console
+    assert output_of(console, "su -c 'svctl ls on; echo $?' ada").endswith("\n1\n"), (
+        console
+    )

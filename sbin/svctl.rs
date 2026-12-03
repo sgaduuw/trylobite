@@ -98,7 +98,16 @@ fn check(name: &str) -> i32 {
 fn ls(which: &str) -> i32 {
     // The files alone say what exists, so these go on without svcd.
     if matches!(which, "all" | "on" | "off") {
-        let rows = status().ok();
+        // Without svcd, the files alone; any other failure is no reason to
+        // fall back to files a caller may not read.
+        let rows = match status() {
+            Ok(rows) => Some(rows),
+            Err(e) if e.raw_os_error() == Some(sys::E_NOPROC) => None,
+            Err(e) => {
+                complain(e.description());
+                return 1;
+            }
+        };
         let mut names: Vec<(String, bool)> = Vec::new();
         for dir in [ENABLED, SHIPPED] {
             for n in file_names(dir) {
@@ -115,10 +124,22 @@ fn ls(which: &str) -> i32 {
         }
         let mut failed = false;
         for (name, init) in &names {
-            let want = match which {
-                "all" => true,
-                "on" => !init && enabled(name, rows.as_deref()),
-                _ => !init && !enabled(name, rows.as_deref()),
+            let want = if which == "all" {
+                true
+            } else if *init {
+                false
+            } else {
+                match enabled(name, rows.as_deref()) {
+                    Ok(on) => on == (which == "on"),
+                    Err(e) => {
+                        // Neither on nor off: not known, and said.
+                        let mut line = Line::new();
+                        line.str("svctl: cannot read ").str(ENABLED).byte(b'/').str(name).str(": ").str(e.description());
+                        line.eprint();
+                        failed = true;
+                        false
+                    }
+                }
             };
             if want {
                 let mut line = Line::new();
@@ -174,15 +195,21 @@ fn file_names(dir: &str) -> Vec<String> {
 /// Whether service `name` is enabled: as svcd says if it knows it (its
 /// files are for root's eyes alone, and a service it holds back as rogue
 /// is not enabled whatever the file says); else its file in /etc/svc.d
-/// reads and does not say `svc.disabled=1`.
-fn enabled(name: &str, rows: Option<&[Row]>) -> bool {
+/// reads and does not say `svc.disabled=1`. No such file is off; a file
+/// that cannot be read is not known, which is not off (a user without
+/// svcd would be told every enabled service is disabled).
+fn enabled(name: &str, rows: Option<&[Row]>) -> io::Result<bool> {
     if let Some(r) = rows.into_iter().flatten().find(|r| r.name == name) {
-        return !matches!(r.state.as_str(), "disabled" | "rogue");
+        return Ok(!matches!(r.state.as_str(), "disabled" | "rogue"));
     }
     let mut path = String::from(ENABLED);
     path.push('/');
     path.push_str(name);
-    fs::read_to_string(&path).is_ok_and(|text| trysvc::parse(&text).is_ok_and(|f| !f.disabled))
+    match fs::read_to_string(&path) {
+        Ok(text) => Ok(trysvc::parse(&text).is_ok_and(|f| !f.disabled)),
+        Err(e) if e.raw_os_error() == Some(sys::E_NOENT) => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 /// The programs /etc/init starts itself, named by their files: a line
