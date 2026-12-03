@@ -381,7 +381,12 @@ def test_a_held_reader_killed_before_it_is_answered_leaves_the_trytes():
     # first (NOTE_CLOSED) puts the pipe server ahead of the child, so the
     # server has no NOTE_ENDED yet and still holds the child's read when
     # the write comes. The copy to it fails (E_NOPROC), and the 5 stay
-    # for init.
+    # for init. That path is exercised only on one hart, and only while
+    # the run queue is first come, first served; on three harts, or with
+    # another order, the server hears NOTE_ENDED first, and the test
+    # passes without exercising it. A kill after the copy but before the
+    # answer has no test: nothing lands one in those few instructions
+    # deterministically (CONTEXT.md, 2026-12-03).
     child = f"""
         .gp   USER_GP
         {io("SYS_READ", 0, "cbuf", 5)}

@@ -1108,7 +1108,9 @@ Eelco asked for pipes, on the descriptors of #35 and #36.
   no bookkeeping of holders. 13 pipes of 729 trytes.
 - **A write waits until all of it is in**, rather than answering with a
   short count: the shell's `puts` and `bin/hello` write once and do not
-  loop, and POSIX promises whole writes for small ones anyway.
+  loop, and POSIX promises whole writes for small ones anyway. (Since
+  2026-12-03, "A failed pipe read or write takes or adds nothing", a
+  write whose buffer fails part way answers how much went in.)
 - **`FD_NOINHERIT` (`fdflags`, 22)**, Unix's close-on-exec: without it
   every child inherits the shell's copies of the pipe ends, and a reader
   holding a write end itself never sees the end. Descriptors grew a
@@ -5000,7 +5002,20 @@ and a call that reports an error did not happen.
   but the server hears `NOTE_ENDED` only once it has gone, and the run
   queue is first come, first served. The test closes a second pipe's
   read end before the kill, so `NOTE_CLOSED` queues the server ahead of
-  the dying child; red on one hart, where that order holds.
+  the dying child; red on one hart, where that order holds. Elsewhere
+  it passes without reaching the failing copy.
+- **The answer is the commit point.** A reader killed after its copy
+  succeeded but before the reply (another hart, or a timer preemption,
+  in the dozen instructions between) made the reply fail `E_NOPROC`
+  with the ring already moved. Now the server answers once the copies
+  succeed and moves the head and count only if the reply returned 0;
+  the server is one thread, so nothing touches the ring between the
+  copy and the reply, and a kill after a successful reply is a kill
+  after the read. No test lands a kill in that window deterministically.
+  Checked once by hand instead: a throwaway piped that killed a reader
+  (not init) itself just before answering lost the 5 trytes with the
+  old order (init then read 0) and kept them with this one (init read
+  5).
 - **The write side had no half-written chunk**: each chunk is copied in
   to `pp_tmp` before the ring changes. It had the same fault across
   chunks: a write whose later chunk failed answered `E_FAULT` with the

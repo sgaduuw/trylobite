@@ -13,7 +13,8 @@
 # A read waits while the pipe is empty and a write end is still open,
 # then gives what there is, up to n; once every write end has closed it
 # gives 0, the end. A read whose copy to the caller fails is E_FAULT and
-# takes nothing: what it would have had stays for the next read. A write
+# takes nothing: what it would have had stays for the next read, as it
+# does for a reader killed before the answer reaches it. A write
 # waits until all n trytes have gone into the buffer, so a writer never
 # sees a partial count unless a copy from its buffer fails: then it is
 # E_FAULT if none of it went in, or how much did (a reader may have that
@@ -269,11 +270,14 @@ pp_serve:
 3:      li    t0, PP_CHUNK
         ble   s8, t0, 4f
         mv    s8, t0                   # or a chunk
-# Straight from the ring to the caller, and only then out of the pipe:
-# a copy that fails (a buffer the caller does not have, or a caller
-# killed since it was held) takes nothing, and the next read gets it.
-# What it holds may run past the buffer's end and on from its start:
-# two copies then, and the head and count move once both are done.
+# Straight from the ring to the caller, then the answer, and only then
+# out of the pipe: the answer reaching the caller is the point the read
+# happens. A copy that fails (a buffer the caller does not have, or a
+# caller killed since it was held) takes nothing, nor does an answer
+# that finds the caller killed after its copy: the next read gets it.
+# Nothing else touches the ring meanwhile, since the server is one
+# thread. What it holds may run past the buffer's end and on from its
+# start: two copies then.
 4:      li    t0, PP_SIZE
         mul   t1, s1, t0
         lw    t0, pp_ring
@@ -306,7 +310,15 @@ pp_serve:
         sys
         li    a2, E_FAULT
         bnez  a0, 7f
-9:      la    t0, pp_counts            # copied: now it is taken
+9:      la    t0, pp_kinds             # copied: answer it with s8
+        add   t0, t0, s7
+        sw    zero, 0(t0)
+        li    a0, SYS_REPLY
+        mv    a1, s6
+        mv    a2, s8
+        sys
+        bnez  a0, 8f                   # killed since: it stays in the pipe
+        la    t0, pp_counts            # answered: now it is taken
         add   t0, t0, s2
         sub   t3, s3, s8
         sw    t3, 0(t0)
@@ -317,8 +329,7 @@ pp_serve:
 9:      la    t0, pp_heads
         add   t0, t0, s2
         sw    t2, 0(t0)
-        mv    a2, s8
-        j     7f
+        j     8f
 
 5:      la    t0, pp_rgone             # a write: nobody to read it,
         add   t0, t0, s2
