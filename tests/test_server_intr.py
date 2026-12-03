@@ -348,22 +348,28 @@ def test_a_key_whose_signal_is_ignored_leaves_the_console_read_held(harts, sig, 
 
 
 @HARTS
-def test_ctrl_c_to_a_reader_catching_sigint_answers_its_read_e_intr_once(harts):
-    # The reader catches SIGINT: its held read answers E_INTR, the handler
-    # runs once, and its second read gets the line typed after.
-    image = build(CONSOLE_INIT, console_reader(catch("SIGINT")), console=True)
-    session = debug_session(image, typed(CTRL_C, "line\\n"), harts=harts)
+@pytest.mark.parametrize(
+    ("sig", "key"), [("SIGINT", CTRL_C), ("SIGTSTP", CTRL_Z)], ids=["ctrl-c", "ctrl-z"]
+)
+def test_a_key_to_a_reader_catching_its_signal_answers_its_read_e_intr_once(
+    harts, sig, key
+):
+    # The reader catches the key's signal: its held read answers E_INTR,
+    # the handler runs once, and its second read gets the line typed after.
+    image = build(CONSOLE_INIT, console_reader(catch(sig)), console=True)
+    session = debug_session(image, typed(key, "line\\n"), harts=harts)
     code = L["E_INTR"] * 1_000_000 + 100_000 + 5 * 1000 + ord("l")
     assert reader_code(session) == code, session
 
 
 @HARTS
 def test_input_typed_after_ctrl_z_stops_a_reader_is_not_the_stopped_readers(harts):
-    # A stop tells no server, so the console server itself ends the held
-    # read of a foreground that Ctrl-Z stops, with E_INTR (it reads again
-    # once it goes on). Otherwise the stopped reader keeps its read, and
-    # the q typed after the key goes to it rather than to init, which
-    # takes the console back and reads; init would get the later z.
+    # The kernel tells the console server that Ctrl-Z stopped its held
+    # reader, and the server answers the read E_INTR (it reads again once
+    # it goes on) before it gives out the q typed with the key. Otherwise
+    # the stopped reader keeps its read, and the q goes to it rather than
+    # to init, which takes the console back and reads: init would get the
+    # later z.
     reader = child(
         f"""li    a0, SYS_SEND
         li    a1, 0
@@ -415,3 +421,179 @@ def test_input_typed_after_ctrl_z_stops_a_reader_is_not_the_stopped_readers(hart
     session = debug_session(image, typed(CTRL_Z + "q", "z"), harts=harts)
     m = re.search(r"process 0 exited with code (-?\d+)", session)
     assert m and int(m.group(1)) == ord("q"), session
+
+
+# init's side of a stopped foreground, as a shell's: start program 1 in a
+# group of its own, wait for its word, give the group the console and
+# tell it to go; once it stops, take the console for init, read two code
+# points, end the job and exit with the first * 1000 + the second.
+# `between` comes after the first child is started.
+def stopped_job_init(between: str = "") -> str:
+    return f"""
+        .gp   USER_GP
+        li    a0, SYS_SETPGRP
+        li    a1, PGRP_CHILDREN
+        li    a2, PGRP_NEW
+        li    a3, 0
+        sys
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        li    a0, SYS_RECV
+        sys
+        {between}
+        CALL_CONSOLE
+        li    a2, CN_FOREGROUND
+        mv    a3, s1
+        sys
+        li    a0, SYS_SEND
+        mv    a1, s1
+        li    a2, 1
+        sys
+        li    a0, SYS_WAITPID
+        mv    a1, s1
+        li    a2, WAIT_UNTRACED
+        sys
+        CALL_CONSOLE
+        li    a2, CN_FOREGROUND
+        li    a3, 0
+        sys
+        {GETC}
+        mv    s4, a0
+        {GETC}
+        mv    s5, a0
+        li    a0, SYS_KILLPG
+        mv    a1, s1
+        li    a2, FOR_SELF
+        li    a3, SIGKILL
+        sys
+        {wait_for("s1")}
+        li    t0, 1000
+        mul   a1, s4, t0
+        add   a1, a1, s5
+        {EXIT}
+"""
+
+
+def init_code(session: str) -> int:
+    m = re.search(r"process 0 exited with code (-?\d+)", session)
+    assert m, session
+    return int(m.group(1))
+
+
+@HARTS
+def test_a_stopped_foregrounds_read_on_another_thread_is_answered(harts):
+    # The reader's second thread reads the console while its first waits
+    # to join it. Ctrl-Z stops the process; the kernel names the held
+    # thread, and the server answers its read, so the q typed with the key
+    # stays for init, and the r after it too.
+    reader = child(
+        f"""li    a0, SYS_SEND
+        li    a1, 0
+        li    a2, 1
+        sys
+        li    a0, SYS_RECV
+        sys
+        li    a0, SYS_THREAD
+        la    a1, t_read
+        li    a2, V_USER - 3000
+        li    a3, 0
+        li    a4, 0
+        sys
+        mv    a1, a0
+        li    a0, SYS_JOIN
+        li    a2, JOIN_WAIT
+        sys
+        {EXIT}
+t_read:
+1:      {GETC}
+        li    t0, E_INTR
+        beq   a0, t0, 1b
+        mv    a1, a0
+        li    a0, SYS_TEXIT
+        sys"""
+    )
+    image = build(stopped_job_init(), reader, console=True)
+    session = debug_session(image, typed(CTRL_Z + "q", "r"), harts=harts)
+    assert init_code(session) == ord("q") * 1000 + ord("r"), session
+
+
+@HARTS
+def test_a_job_member_ignoring_sigtstp_takes_none_of_the_shells_input(harts):
+    # A job of two: its leader stops at Ctrl-Z, its other member ignores
+    # SIGTSTP and goes on, its read held. No stop names that read; once
+    # init takes the console back, the member reads from the background,
+    # so the server sends its group SIGTTIN and ends its read, and the q
+    # and r typed then are init's, not the member's.
+    leader = """
+        .gp   USER_GP
+        li    a0, SYS_SEND
+        li    a1, 0
+        li    a2, 1
+        sys
+1:      li    a0, SYS_RECV
+        sys
+        j     1b"""
+    member = f"""
+        .gp   USER_GP
+        li    a0, SYS_SIGACTION
+        li    a1, SIGTSTP
+        li    a2, SIG_IGN
+        sys
+        li    a0, SYS_SEND
+        li    a1, 0
+        li    a2, 1
+        sys
+        li    a0, SYS_RECV
+        sys
+        CALL_CONSOLE
+        li    a2, CN_OPEN
+        sys
+        mv    a1, a0
+        li    a0, SYS_READ
+        la    a2, cbuf
+        li    a3, 9
+        sys
+        li    t0, 1000
+        mul   a1, a0, t0
+        lt    t0, cbuf
+        add   a1, a1, t0
+        {EXIT}
+cbuf:   .zero 9"""
+    # The member joins the leader's group, and init tells it to read once
+    # the group has the console: before the leader is told to go, which
+    # the shared helper does.
+    join = """
+        li    a0, SYS_SETPGRP
+        li    a1, PGRP_CHILDREN
+        mv    a2, s1
+        li    a3, 0
+        sys
+        li    a0, SYS_SPAWN
+        li    a1, 2
+        sys
+        mv    s2, a0
+        li    a0, SYS_RECV
+        sys
+        CALL_CONSOLE
+        li    a2, CN_FOREGROUND
+        mv    a3, s1
+        sys
+        li    a0, SYS_SEND
+        mv    a1, s2
+        li    a2, 1
+        sys
+1:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, s2
+        la    a2, pinfo
+        sys
+        lw    t0, pinfo + PI_STATE
+        li    t1, ST_REPLY
+        bne   t0, t1, 1b"""
+    init = stopped_job_init(join) + PINFO
+    image = build(init, leader, member, console=True)
+    session = debug_session(image, typed(CTRL_Z, "qr", "s"), harts=harts)
+    assert init_code(session) == ord("q") * 1000 + ord("r"), session

@@ -690,10 +690,7 @@ server still holds its call and the process is still stopped, so a
 not keep a call that takes what comes for whoever runs next, such as
 console input typed after Ctrl-Z. An ignored or blocked signal tells no
 server. The
-pipe and console servers answer `NOTE_INTR` (Pipes, The console); the
-console server also ends the held reads of a foreground that Ctrl-Z
-stops with `E_INTR`, since a stop tells it nothing and a stopped reader
-must not take what is typed after the key.
+pipe and console servers answer `NOTE_INTR` (Pipes, The console).
 
 Where the signals come from: Ctrl-C is `SIGINT` and Ctrl-Z `SIGTSTP`
 to the console's foreground, and a background read of the console
@@ -910,17 +907,24 @@ of the process that named it, which the kernel allows a driver, so it
 can reach only that process's descendants. `SIGINT`'s default ends the
 process, and the console is nobody's after; a foreground that catches,
 ignores or blocks it (`KILL_CAUGHT`), or stops (`KILL_STOPPED`), keeps
-the console. A reader that catches the signal has its held read
-answered `E_INTR` when the kernel tells the server (`NOTE_INTR`,
-Signals), so its handler runs at once and trystd reads again; one that
-ignores or blocks it keeps its read, which goes on as if no key had
-come. A foreground that stops has each held read answered `E_INTR`, to
-be made again once it goes on, so that a stopped reader leaves what is
-typed after the key to the shell. A read is answered once, with all it
-gets, so a held read has had nothing and `E_INTR` loses no input; what
-is typed after the key goes to the next read. `CN_KEYS` names a
-foreground as `CN_FOREGROUND` does, but with Ctrl-C and Ctrl-Z read as
-keys: the shell's, at its prompt.
+the console. The server ends none of its reads itself: the kernel
+names each held read whose thread is to run a handler for the signal or
+whose process it stopped (`NOTE_INTR`, Signals), and the server answers
+it `E_INTR`, so a handler runs at once, or a stopped reader leaves what
+is typed after the key to the shell, and trystd reads again after the
+handler or once the reader goes on. A read whose signal is ignored or
+blocked goes on as if no key had come. A key read from the console ends
+the server's pass over its input, and the kernel's notices come before
+the console's next interrupt, so those reads are answered before
+anything typed after the key is given out. A read is answered once,
+with all it gets, so a held read has had nothing and `E_INTR` loses no
+input; what is typed after the key goes to the next read. A member of a
+stopped job that ignores `SIGTSTP` keeps its read while its group has
+the console, as it would on a Unix terminal; once the shell takes the
+console back it reads from the background, and gets `SIGTTIN` (below)
+rather than the shell's input. `CN_KEYS` names a foreground as
+`CN_FOREGROUND` does, but with Ctrl-C and Ctrl-Z read as keys: the
+shell's, at its prompt.
 
 While the console has a foreground, a process of another group that
 reads it (init's group aside) is a background job: the server sends
