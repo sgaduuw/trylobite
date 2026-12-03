@@ -50,12 +50,14 @@ pub fn http_date(secs: i64) -> String {
     )
 }
 
-/// A number of exactly `digits` ASCII digits.
+/// A number of exactly `digits` ASCII digits. Added up by hand, as
+/// `str::parse::<i64>` needs `llvm.smul.with.overflow.i64`, which
+/// detrytus ll cannot translate yet.
 fn num(s: &str, digits: usize) -> Option<i64> {
     if s.len() != digits || !s.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    s.parse().ok()
+    Some(s.bytes().fold(0, |n, b| n * 10 + i64::from(b - b'0')))
 }
 
 fn month(s: &str) -> Option<i64> {
@@ -124,7 +126,7 @@ pub fn parse_http_date(s: &str) -> Option<i64> {
         // asctime: `Sun Nov  6 08:49:37 1994`
         m = month(w.next()?)?;
         let day = w.next()?;
-        d = day.parse().ok().filter(|_| day.len() <= 2)?;
+        d = num(day, day.len()).filter(|_| day.len() <= 2)?;
         time = w.next()?;
         y = num(w.next()?, 4)?;
     }
@@ -157,6 +159,8 @@ mod tests {
             "yesterday",
             "Sun, 32 Nov 1994 08:49:37 GMT",
             "Sun, 06 Nov 1994 25:00:00 GMT",
+            "Sun Nov +6 08:49:37 1994",
+            "Sun Nov 006 08:49:37 1994",
         ] {
             assert_eq!(parse_http_date(s), None);
         }
