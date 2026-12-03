@@ -119,14 +119,19 @@ def test_threads_and_locks_from_rust(shell):
 
 def test_threads_on_two_harts_count_primes(shell):
     # bin/rthreads: two threads share a tally behind a Mutex; with more
-    # than one hart they run on two at once.
+    # than one hart they run on two at once. Each counts the harts it ran
+    # on, and a thread's slice ends however often it makes calls, so on
+    # three harts a preempted thread may come back on the third.
     disk = bin_disk()
     result = run_image(shell, input="rthreads 3000\n", disk=disk, max_steps=60_000_000)
     assert result.exit_code == 0, result.console
     out = result.after_boot
     assert "primes below 3000: 430\n" in out
-    harts = 1 if result.harts == 1 else 2
-    assert f"harts used: {harts}\n" in out
+    if result.harts == 1:
+        assert "harts used: 1\n" in out
+    else:
+        used = int(re.search(r"^harts used: (\d+)$", out, re.M).group(1))
+        assert 2 <= used <= result.harts, out
 
 
 def test_tee_copies_to_files_too(shell):

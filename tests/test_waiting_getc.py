@@ -50,21 +50,31 @@ def program_output(session: str) -> str:
 
 
 def test_getc_waits_for_input_and_only_eof_ends_it():
+    image = build(ECHO, console=True)
+    ticks = f"xp {image.labels['ticks'] + image.symbols['KOFF']} 1\n"
+    # Each wait is read across: the timer interrupts so far, then 200,000
+    # steps of nothing but waiting, then the count again. Before each
+    # input's wait, 100,000 steps let the reader echo it and wait again.
+    wait = f"{ticks}step 200000\n{ticks}"
     out = debug_session(
-        build(ECHO, console=True),
-        f"{WAIT}input ab\\n\n{WAIT}input c\n{WAIT}eof\ncontinue\n",
+        image,
+        f"step 300000\n{wait}input ab\\n\n"
+        f"step 100000\n{wait}input c\n"
+        f"step 100000\n{wait}eof\ncontinue\n",
     )
     # Each piece of input came after a wait, and the reader was still there
     # to echo it: it never saw GETC_NONE until eof.
     steps = [m.start() for m in re.finditer(r"=> -?\d+ <", out)]
-    assert len(steps) == 3, out
+    assert len(steps) == 6, out
     # The echoed c starts a line; the debugger's own lines may hold a c too.
-    echo_c = out.index("\nc", steps[1])
-    assert steps[0] < out.index("ab\n") < steps[1] < echo_c < steps[2]
-    assert out.index("exited with code -1") > steps[2]
-    # Waiting is sleeping, not polling: no timer slices went by meanwhile.
-    ticks = int(re.search(r"after (\d+) timer interrupts", out).group(1))
-    assert ticks <= 3, out
+    echo_c = out.index("\nc", steps[3])
+    assert steps[1] < out.index("ab\n") < steps[2] < echo_c < steps[4]
+    assert out.index("exited with code -1") > steps[5]
+    # Waiting is sleeping, not polling: no timer interrupt came during
+    # any of the waits.
+    reads = [int(v) for v in re.findall(r"^ *-?\d+  +(-?\d+)  0t[-0+]{27}$", out, re.M)]
+    assert len(reads) == 6, out
+    assert reads[0::2] == reads[1::2], (reads, out)
 
 
 def test_eof_wakes_a_waiting_reader_with_none():
