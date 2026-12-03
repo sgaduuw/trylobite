@@ -811,8 +811,10 @@ pub fn _eprint(args: fmt::Arguments<'_>) {
 /// when it is longer: put together on the stack first, so that no other
 /// process's output lands inside an `eprintln!` line (standard error is
 /// not buffered, and each piece of a format would be a write of its
-/// own), and no heap is needed: it runs while panicking, and when the
-/// heap has run out. Errors are dropped, as eprint! drops them.
+/// own), and no heap is needed: it works when the heap has run out. The
+/// buffer is some 520 trytes of the caller's stack, as `Line`'s is
+/// (`thread::Builder::stack_size`). Errors are dropped, as eprint! drops
+/// them.
 fn write_whole<W: Write>(out: &mut W, args: fmt::Arguments<'_>) {
     struct Pieces<'a, W> {
         out: &'a mut W,
