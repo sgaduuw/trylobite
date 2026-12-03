@@ -904,8 +904,8 @@ prints that many trytes; with `CN_GETC` it answers with the next code
 point typed, holding the call until there is one, and `GETC_NONE` once
 the console has closed, or `E_INTR` if a caught signal or a stop ended
 the wait, which means call again: of getc's negative answers, only
-`E_INTR` is not the end of input. The reader takes no hart while it waits: input
-reaches the server as an interrupt notice. `detrytus run --input FILE`
+`E_INTR` is not the end of input. The reader takes no hart while it
+waits: input reaches the server as an interrupt notice. `detrytus run --input FILE`
 closes the console behind the file; `detrytus run` at a terminal
 without `--input` passes each key as it is typed and closes at Ctrl-D;
 in `detrytus debug` the console stays open, `input TEXT` types more

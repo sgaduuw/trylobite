@@ -39,8 +39,8 @@
 //! its receive gives NOTE_INTR naming that thread if the call is still
 //! held and the signal still waits then (ipc.rs, take_notice). The
 //! server answers E_INTR, or what the call has done, or goes on holding
-//! it. The console server also answers the held reads of a foreground
-//! that Ctrl-Z stops with E_INTR, as a stop tells no server.
+//! it. A stop tells the server too (`stop`, `mark_held`); the console
+//! server ends its foreground's reads only on these notices.
 
 use crate::layout::*;
 use crate::mem::user_at;
