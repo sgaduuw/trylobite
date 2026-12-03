@@ -8,9 +8,10 @@ import re
 import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, repository_services, run_image
-from tools.fs import Filesystem
+from tools.fs import Filesystem, service_settings
 
 SVCWHO = ROOT / "tests" / "svcwho.rs"
+SVCPARSE = ROOT / "tests" / "svcparse.rs"
 CRASH = ROOT / "tests" / "crash.s"
 DHCP, HTTPD = 80, 81  # the repository's service users (etc/passwd)
 
@@ -208,3 +209,57 @@ def test_the_disk_tool_finds_the_service_user_as_trystd_does():
     put_services(made, {"web": "svc.user=_web\r\n", "zed": "svc.user=zed\n"})
     groups = {n: node.gid for n, node in made.listdir("etc/svc.d")}
     assert groups == {"web": 34, "zed": 1}
+
+
+def test_trysvc_and_the_disk_tool_read_a_service_file_alike(shell):
+    # svcd and svctl read a file with lib/rust/trysvc, the disk tool with
+    # tools/fs.py: they must agree on the user and on svc.disabled, and
+    # trysvc refuses what svcd said it refused.
+    files = {
+        "t0": "svc.cmd=dhcp -d\n",
+        "t1": "# c\n\nsvc.user=root\nsvc.disabled=1\n",
+        "t2": "svc.disabled=2\n",
+        "t3": "novalue\n",
+        "t4": "KEY=a=b\n",
+        "t5": "=x\n",
+    }
+    disk = bin_disk(etc_init="\n", programs=(SVCPARSE,), **files)
+    typed = "".join(f"svcparse /{n}\n" for n in files) + "exit\n"
+    result = run_image(shell, input=typed, disk=disk, max_steps=60_000_000)
+    assert result.exit_code == 0, result.console
+    said = re.findall(r"^svcparse ((?:user|error)=[^\n]*)", result.console, re.M)
+    errors = {
+        "t2": "svc.disabled is neither 0 nor 1",
+        "t3": "a line with no =",
+        "t5": "a line with no key",
+    }
+    # Every file was read: a missing line would let the loop below pass
+    # on fewer than it should.
+    assert len(said) == len(files), result.console
+    for (name, text), line in zip(files.items(), said, strict=True):
+        if name in errors:
+            assert line == f"error={errors[name]}", result.console
+            continue
+        user, disabled = service_settings(text)
+        own = " own=KEY:a=b" if name == "t4" else ""
+        assert line == f"user={user or '-'} disabled={int(disabled)}{own}", (
+            result.console
+        )
+
+
+def test_a_file_that_is_no_service_name_is_said_and_left_out(shell):
+    # A leading dot is how a writer's half-made .NAME.new stays out of
+    # the list; trysvc.valid_name decides, so svcd and svctl agree.
+    def hidden(fs: Filesystem) -> None:
+        fs.write("etc/svc.d/.half", "svc.cmd=/bin/svcwho half\nsvc.user=_dhcp\n")
+        fs.chmod("etc/svc.d/.half", 0o640)
+        fs.chown("etc/svc.d/.half", 0, DHCP)
+
+    console = boot(
+        shell,
+        {"good": "svc.cmd=/bin/svcwho good\nsvc.user=_dhcp\n"},
+        change=hidden,
+    )
+    assert len(who(console, "good")) == 1, console  # precondition: svcd ran
+    assert who(console, "half") == [], console
+    assert "svcd: /etc/svc.d/.half: not a name for a service, left out" in console

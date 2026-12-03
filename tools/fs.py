@@ -606,6 +606,7 @@ TRYSTD = ROOT / "lib" / "rust" / "trystd"  # the system library, a crate
 LIBRARIES = {
     "trycrypto": f'path = "{ROOT / "lib" / "rust" / "trycrypto"}"',
     "tryssh": f'path = "{ROOT / "lib" / "rust" / "tryssh"}"',
+    "trysvc": f'path = "{ROOT / "lib" / "rust" / "trysvc"}"',
     "tryfs": f'path = "{ROOT / "lib" / "rust" / "tryfs"}", features = ["alloc"]',
 }
 CRYPTO = {"trycrypto", "tryssh"}
@@ -929,18 +930,31 @@ def _id(field: str) -> int | None:
     return int(field)
 
 
-def service_group(fs: Filesystem, name: str, text: str) -> int:
-    """The group of service `name`'s user, as sbin/svcd finds it: the last
-    svc.user of its text, or _NAME, then the first line of the image's own
-    /etc/passwd with that name and ids that read, by trystd::users' rules
-    (comments and empty lines left out, fields split at :, at least four)."""
-    user = f"_{name}"
+def service_settings(text: str) -> tuple[str | None, bool]:
+    """What a service file's text says of its svc.user (None when it
+    gives none) and svc.disabled, the last of each, as lib/rust/trysvc
+    reads them. A line trysvc refuses is not judged here: svcd leaves
+    that service out, so no disk is made to hold one."""
+    user, disabled = None, False
     for line in text_lines(text):
         if not line or line.startswith("#"):
             continue
         key, eq, value = line.partition("=")
         if eq and key == "svc.user":
             user = value
+        elif eq and key == "svc.disabled":
+            disabled = value == "1"
+    return user, disabled
+
+
+def service_group(fs: Filesystem, name: str, text: str) -> int:
+    """The group of service `name`'s user, as sbin/svcd finds it: the last
+    svc.user of its text, or _NAME, then the first line of the image's own
+    /etc/passwd with that name and ids that read, by trystd::users' rules
+    (comments and empty lines left out, fields split at :, at least four)."""
+    user = service_settings(text)[0]
+    if user is None:
+        user = f"_{name}"
     for line in text_lines(fs.read("etc/passwd")):
         if not line or line.startswith("#"):
             continue

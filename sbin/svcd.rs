@@ -117,6 +117,10 @@ fn load() -> Vec<Service> {
         // In order as they come: a sort would cost the program more
         // than the few names it puts in order.
         for e in dir.flatten() {
+            if !trysvc::valid_name(e.file_name().as_bytes()) {
+                say(&[DIR, "/", e.file_name(), ": not a name for a service, left out"]);
+                continue;
+            }
             let at = names.iter().position(|n| n.as_str() > e.file_name()).unwrap_or(names.len());
             names.insert(at, String::from(e.file_name()));
         }
@@ -154,34 +158,19 @@ fn service(name: &str, known: &[users::User], listed: &[users::Group]) -> Option
         Ok(t) => t,
         Err(e) => return bad(e.description()),
     };
-    let mut cmd = String::from(name);
-    let mut user = String::from("_");
-    user.push_str(name);
-    let mut after = Vec::new();
-    let mut disabled = false;
-    let mut own = Vec::new();
-    let mut unknown = Vec::new();
-    for line in text.lines() {
-        if line.is_empty() || line.starts_with('#') {
-            continue;
+    let file = match trysvc::parse(&text) {
+        Ok(f) => f,
+        Err(why) => return bad(why),
+    };
+    let cmd = file.cmd.map(String::from).unwrap_or_else(|| String::from(name));
+    let user = match file.user {
+        Some(u) => String::from(u),
+        None => {
+            let mut u = String::from("_");
+            u.push_str(name);
+            u
         }
-        let Some((key, value)) = line.split_once('=') else {
-            return bad("a line with no =");
-        };
-        match key {
-            "svc.cmd" => cmd = String::from(value),
-            "svc.user" => user = String::from(value),
-            "svc.after" => after = value.split(' ').filter(|w| !w.is_empty()).map(String::from).collect(),
-            "svc.disabled" => match value {
-                "0" => disabled = false,
-                "1" => disabled = true,
-                _ => return bad("svc.disabled is neither 0 nor 1"),
-            },
-            "" => return bad("a line with no key"),
-            _ if key.starts_with("svc.") => unknown.push(key),
-            _ => own.push((String::from(key), String::from(value))),
-        }
-    }
+    };
     // The first of that name, as user_by_name finds it.
     let Some(u) = known.iter().find(|k| k.name == user) else {
         return bad("no such user");
@@ -189,7 +178,7 @@ fn service(name: &str, known: &[users::User], listed: &[users::Group]) -> Option
     if meta.gid() != u.gid as i32 {
         return bad(UNSAFE);
     }
-    for key in unknown {
+    for key in file.unknown {
         say(&[&path, ": ", key, ": not svcd's, left out"]);
     }
     let mut args = Vec::new();
@@ -209,7 +198,7 @@ fn service(name: &str, known: &[users::User], listed: &[users::Group]) -> Option
     let mut env = Vec::new();
     env.push((String::from("PATH"), String::from(PATH)));
     env.push((String::from("HOME"), u.home.clone()));
-    env.extend(own);
+    env.extend(file.own.iter().map(|&(k, v)| (String::from(k), String::from(v))));
     Some(Service {
         name: String::from(name),
         args,
@@ -217,8 +206,8 @@ fn service(name: &str, known: &[users::User], listed: &[users::Group]) -> Option
         gid: u.gid,
         groups,
         env,
-        after,
-        state: if disabled { State::Disabled } else { State::Waiting },
+        after: file.after.iter().map(|&w| String::from(w)).collect(),
+        state: if file.disabled { State::Disabled } else { State::Waiting },
         child: None,
         restarts: 0,
         last: None,
