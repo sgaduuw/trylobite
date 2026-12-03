@@ -318,3 +318,105 @@ cdata{value}: .tryte {", ".join([str(value)] * 1000)}
         *(0, 0, 0, 0, 0, 0, 0, 0),
         *(20729, 11000, 20271, 1000, 1000),
     ]
+
+
+# A failed read or write takes or adds nothing: a read whose copy to the
+# caller fails leaves the trytes for the next read, and a write whose
+# copy from the caller fails puts nothing it has not reported.
+NOWHERE = "V_USER + 2 * PAGE"  # no page there: neither image nor stack
+PAGE_END = "V_USER + 9841"  # the last tryte of the image's one page
+
+
+def at(call: str, fd: int, address: str, n: int) -> str:
+    """io, from or into an address rather than a label."""
+    return f"""
+        li    a0, {call}
+        li    a1, {fd}
+        li    a2, {address}
+        li    a3, {n}
+        sys"""
+
+
+def test_a_read_that_cannot_copy_out_leaves_the_trytes():
+    program = report(
+        PIPE,
+        io("SYS_WRITE", 1, "msg", 5),
+        sys("SYS_CLOSE", 1),  # no writer left: what is held is all there is
+        at("SYS_READ", 0, NOWHERE, 5),
+        at("SYS_READ", 0, PAGE_END, 5),  # its first tryte is the caller's
+        io("SYS_READ", 0, "buf", 9),
+        "lt a0, buf + 4",
+        data='msg: .string "abcde"\n',
+    )
+    assert said(run(program)) == [0, 5, 0, L["E_FAULT"], L["E_FAULT"], 5, ord("e")]
+
+
+def test_a_read_round_the_ring_that_fails_in_its_second_part_leaves_it():
+    # 727 in and out leave the pipe's start 2 trytes from the end of its
+    # buffer, so the next 5 are 2 at the end and 3 at the start: two
+    # copies out. The buffer is the caller's for the first 2 only.
+    chunk = 243
+    program = report(
+        PIPE,
+        io("SYS_WRITE", 1, "big", 727),
+        *[io("SYS_READ", 0, "big", chunk)] * 2,
+        io("SYS_READ", 0, "big", chunk),  # 241 of them
+        io("SYS_WRITE", 1, "msg", 5),
+        at("SYS_READ", 0, "V_USER + 9840", 5),
+        io("SYS_READ", 0, "buf", 9),
+        "lt a0, buf",
+        "lt a0, buf + 4",
+        data='msg: .string "abcde"\nbig: .zero 729\n',
+    )
+    assert said(run(program)) == [
+        *(0, 727, chunk, chunk, 241, 5),
+        *(L["E_FAULT"], 5, ord("a"), ord("e")),
+    ]
+
+
+def test_a_held_reader_killed_before_it_is_answered_leaves_the_trytes():
+    # The child is held reading the empty pipe; init kills it and writes
+    # 5. Killed, the child is ready to go but not yet gone, and the run
+    # queue is first come, first served: closing a second pipe's read end
+    # first (NOTE_CLOSED) puts the pipe server ahead of the child, so the
+    # server has no NOTE_ENDED yet and still holds the child's read when
+    # the write comes. The copy to it fails (E_NOPROC), and the 5 stay
+    # for init.
+    child = f"""
+        .gp   USER_GP
+        {io("SYS_READ", 0, "cbuf", 5)}
+        mv    a1, a0
+        {EXIT}
+cbuf:   .zero 5
+"""
+    program = report(
+        PIPE,  # 0 the read end, 1 the write end, the child's 0 too
+        PIPE + "\n        mv a0, zero",  # 2 and 3, init's alone
+        sys("SYS_FDFLAGS", 1, "FD_NOINHERIT"),
+        sys("SYS_FDFLAGS", 2, "FD_NOINHERIT"),
+        sys("SYS_FDFLAGS", 3, "FD_NOINHERIT"),
+        spawn(1, "s1"),
+        held("s1"),
+        sys("SYS_CLOSE", 2),  # the server is roused, and queued
+        "li a0, SYS_KILL\n        mv a1, s1\n        li a2, FOR_SELF"
+        "\n        li a3, SIGKILL\n        sys",  # then the child
+        io("SYS_WRITE", 1, "msg", 5),
+        sys("SYS_CLOSE", 1),
+        io("SYS_READ", 0, "buf", 9),
+        "lt a0, buf",
+        f"{wait_for('s1')}\n        mv a0, zero",
+        data='msg: .string "abcde"\n' + PINFO,
+    )
+    result = run(program, child)
+    assert said(result) == [*(0,) * 9, 5, 0, 5, ord("a"), 0]
+
+
+def test_a_write_that_cannot_copy_in_adds_nothing():
+    program = report(
+        PIPE,
+        at("SYS_WRITE", 1, NOWHERE, 5),
+        at("SYS_WRITE", 1, PAGE_END, 5),  # its first tryte is the caller's
+        sys("SYS_CLOSE", 1),
+        io("SYS_READ", 0, "buf", 9),  # nothing went in: the end
+    )
+    assert said(run(program)) == [0, L["E_FAULT"], L["E_FAULT"], 0, 0]

@@ -12,9 +12,11 @@
 #
 # A read waits while the pipe is empty and a write end is still open,
 # then gives what there is, up to n; once every write end has closed it
-# gives 0, the end. A write waits until all n trytes have gone into the
-# buffer, so a writer never sees a partial count, and fails with E_PIPE
-# once every read end has closed: nobody would read it. The writer is sent
+# gives 0, the end. A read whose copy to the caller fails is E_FAULT and
+# takes nothing: what it would have had stays for the next read. A write
+# waits until all n trytes have gone into the buffer, so a writer never
+# sees a partial count, and fails with E_PIPE once every read end has
+# closed: nobody would read it. The writer is sent
 # SIGPIPE then too, as Unix sends it, which ends it unless it ignores or
 # catches the signal. The kernel says
 # when the last descriptor for an end goes (NOTE_CLOSED); a pipe whose
@@ -265,19 +267,55 @@ pp_serve:
 3:      li    t0, PP_CHUNK
         ble   s8, t0, 4f
         mv    s8, t0                   # or a chunk
-4:      call  pp_take                  # into pp_tmp
+# Straight from the ring to the caller, and only then out of the pipe:
+# a copy that fails (a buffer the caller does not have, or a caller
+# killed since it was held) takes nothing, and the next read gets it.
+# What it holds may run past the buffer's end and on from its start:
+# two copies then, and the head and count move once both are done.
+4:      li    t0, PP_SIZE
+        mul   t1, s1, t0
+        lw    t0, pp_ring
+        add   t1, t1, t0               # t1: the pipe's buffer
+        la    t0, pp_heads
+        add   t0, t0, s2
+        lw    t2, 0(t0)                # t2: where what it holds starts
+        li    t3, PP_SIZE
+        sub   t3, t3, t2               # t3: the first copy: to the
+        ble   t3, s8, 9f               # buffer's end,
+        mv    t3, s8                   # or all of it
+9:      la    t0, pp_bufs
+        add   t0, t0, s7
+        lw    t4, 0(t0)                # t4: the caller's buffer
         li    a0, SYS_COPYOUT
         mv    a1, s6
-        la    a2, pp_tmp
-        la    t0, pp_bufs
-        add   t0, t0, s7
-        lw    a3, 0(t0)
-        mv    a4, s8
+        add   a2, t1, t2
+        mv    a3, t4
+        mv    a4, t3
         sys
         li    s5, 1
+        li    a2, E_FAULT
+        bnez  a0, 7f
+        sub   a4, s8, t3               # the rest, from the buffer's start
+        beqz  a4, 9f
+        li    a0, SYS_COPYOUT
+        mv    a1, s6
+        mv    a2, t1
+        add   a3, t4, t3
+        sys
+        li    a2, E_FAULT
+        bnez  a0, 7f
+9:      la    t0, pp_counts            # copied: now it is taken
+        add   t0, t0, s2
+        sub   t3, s3, s8
+        sw    t3, 0(t0)
+        add   t2, t2, s8
+        li    t0, PP_SIZE
+        blt   t2, t0, 9f
+        sub   t2, t2, t0               # round the buffer
+9:      la    t0, pp_heads
+        add   t0, t0, s2
+        sw    t2, 0(t0)
         mv    a2, s8
-        beqz  a0, 7f
-        li    a2, E_FAULT              # a buffer it does not have
         j     7f
 
 5:      la    t0, pp_rgone             # a write: nobody to read it,
@@ -341,15 +379,11 @@ pp_serve:
         bnez  s5, pp_serve
         j     pp_wait
 
-# pp_take: move s8 trytes, which pipe s1 holds, from it to pp_tmp.
-# pp_put: move s8 trytes from pp_tmp into pipe s1, which has room. s2 is
-# the pipe's entries' offset. Clobber t0..t5.
-pp_take:
-        li    t5, 0                    # t5: 0 taking
-        j     1f
+# pp_put: move s8 trytes from pp_tmp into pipe s1, which has room, at
+# the end of what it holds. s2 is the pipe's entries' offset. Clobber
+# t0..t4, a0 and a5.
 pp_put:
-        li    t5, 1                    # t5: 1 putting
-1:      li    t0, PP_SIZE
+        li    t0, PP_SIZE
         mul   t1, s1, t0
         lw    t0, pp_ring
         add   t1, t1, t0               # t1: the pipe's buffer
@@ -359,38 +393,23 @@ pp_put:
         la    t0, pp_counts
         add   t0, t0, s2
         lw    t3, 0(t0)                # t3: what it holds
-        beqz  t5, 2f
-        add   t2, t2, t3               # putting: at its end
-2:      li    t4, 0                    # t4: trytes moved
+        add   t2, t2, t3               # t2: where it ends
+        li    t4, 0                    # t4: trytes moved
 3:      li    t0, PP_SIZE
         blt   t2, t0, 4f
         sub   t2, t2, t0               # round the buffer
 4:      add   t0, t1, t2               # t0: there in the buffer
         la    a5, pp_tmp
         add   a5, a5, t4               # a5: there in pp_tmp
-        beqz  t5, 5f
         lt    a0, 0(a5)
         st    a0, 0(t0)
-        j     6f
-5:      lt    a0, 0(t0)
-        st    a0, 0(a5)
-6:      addi  t2, t2, 1
+        addi  t2, t2, 1
         addi  t4, t4, 1
         blt   t4, s8, 3b
-        la    t0, pp_counts
+        la    t0, pp_counts            # it holds more
         add   t0, t0, s2
-        beqz  t5, 7f
-        add   t3, t3, s8               # put: it holds more
+        add   t3, t3, s8
         sw    t3, 0(t0)
-        ret
-7:      sub   t3, t3, s8               # taken: less, starting further on
-        sw    t3, 0(t0)
-        li    t0, PP_SIZE
-        blt   t2, t0, 8f
-        sub   t2, t2, t0
-8:      la    t0, pp_heads
-        add   t0, t0, s2
-        sw    t2, 0(t0)
         ret
 
 pp_used:  .words PP_NPIPE              # each pipe: 1 while in use,
@@ -406,7 +425,7 @@ pp_ns:    .words NPROC                 # its n,
 pp_dones: .words NPROC                 # and, writing, how much has gone in
 pp_name:  .string "pipe"
 pp_myname: .string "piped"
-pp_tmp:   .zero PP_CHUNK               # what one copy moves
+pp_tmp:   .zero PP_CHUNK               # what one copy in moves
 pp_ring:  .word 0                     # where the pipes' buffers start,
                                        # PP_SIZE trytes each, in its heap
 pp_end:
