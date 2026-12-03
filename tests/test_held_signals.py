@@ -454,6 +454,97 @@ def test_no_notice_once_another_thread_took_the_signal(harts):
     ]
 
 
+# A mark names its own server only. Two servers, processes 1 (A) and 2
+# (B), each hold the call of a client that catches SIGUSR1: process 3
+# calls A, process 4 calls B. Both are signalled while A and B wait in
+# recv, so both marks are set before either server receives. B then
+# receives first: its notice must name its own caller, 4, and leave A's
+# mark alone, so that A's receive still names 3. Without the PCB_PEER
+# test in take_notice's walk, B is given A's caller (the lower slot) and
+# clears A's mark, and A never hears.
+
+# Either server: hold the first call (s1), wait for init's word in recv,
+# then keep what the next receive gives that is not an ending (B ends
+# before A looks, and every server hears it), as got(), answer the held
+# call E_INTR and exit with what that receive gave.
+EITHER_SERVER = """
+        .gp   USER_GP
+1:      li    a0, SYS_RECEIVE
+        sys
+        li    t0, FROM_KERNEL
+        beq   a0, t0, 1b
+        mv    s1, a0
+        li    a0, SYS_RECV
+        sys
+2:      li    a0, SYS_RECEIVE          # passing over the other's ending
+        sys
+        li    t0, FROM_KERNEL
+        bne   a0, t0, 3f
+        li    t0, NOTE_ENDED
+        beq   a1, t0, 2b
+3:      li    t0, 1000
+        mul   s2, a0, t0
+        add   s2, s2, a1
+        mul   s2, s2, t0
+        add   s2, s2, a2""" + reply_and_exit("E_INTR")
+
+# Process 3 calls process 1, process 4 calls process 2; each exits with
+# its call's result * 100 + its handler's runs.
+EITHER_CLIENT = child(
+    f"""{catch("SIGUSR1")}
+        li    a0, SYS_GETPID
+        sys
+        addi  a1, a0, -2
+        li    a0, SYS_CALL
+        li    a2, 0
+        li    a3, 0
+        sys
+        li    t0, 100
+        mul   a1, a0, t0
+        lw    t0, c_hits
+        add   a1, a1, t0
+        {EXIT_A1}"""
+)
+
+
+@HARTS
+def test_a_notice_names_only_the_servers_own_caller(harts):
+    call_a = """li    a0, SYS_CALL
+        mv    a1, s1
+        li    a2, 88
+        li    a3, 0
+        sys"""
+    init = report(
+        spawn(1, "s1"),
+        spawn(1, "s2"),
+        spawn(2, "s3"),
+        spawn(2, "s4"),
+        held("s3"),
+        held("s4"),
+        kill("SIGUSR1", "s3"),
+        kill("SIGUSR1", "s4"),
+        go("s2"),
+        waited("s2"),
+        go("s1"),
+        call_a,  # A has answered its notice and gone: E_NOPROC either way
+        waited("s1"),
+        waited("s3"),
+        waited("s4"),
+        data=PINFO,
+    )
+    result = run_kernel(init, EITHER_SERVER, EITHER_CLIENT, harts=harts)
+    out = said(result)
+    exited, caught = L["WAIT_EXITED"], L["KILL_CAUGHT"]
+    assert out == [
+        *(1, 2, 3, 4, 0, 0, caught, caught, 0),
+        *(exited, notice("NOTE_INTR", 4)),  # B: its own caller
+        *(0, L["E_NOPROC"]),
+        *(exited, notice("NOTE_INTR", 3)),  # A: still told of its own
+        *(exited, L["E_INTR"] * 100 + 1),
+        *(exited, L["E_INTR"] * 100 + 1),
+    ], out
+
+
 @HARTS
 def test_a_stopped_held_caller_is_reported_and_stays_stopped(harts):
     # SIGSTOP, then SIGUSR1: the notice still comes, and the server
