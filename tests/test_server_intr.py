@@ -9,9 +9,11 @@ Each client catches SIGUSR1 (or SIGINT) with test_signals' handler c_h,
 which counts its runs in c_hits. The server is process 1, so the first
 child is process 2."""
 
+import re
+
 import pytest
 
-from tests.kernel import EXIT, wait_for
+from tests.kernel import EXIT, GETC, build, debug_session, wait_for
 from tests.kernel import run as run_kernel
 from tests.test_files import L, report, said
 from tests.test_pipes import PINFO, PIPE, held, io, spawn
@@ -236,3 +238,180 @@ def test_a_pipe_write_held_with_nothing_in_answers_e_intr(harts):
         *(0, 0, 0, 0, L["KILL_CAUGHT"], drained(734)),
         *(L["WAIT_EXITED"], 729 * 10_000_000 + 1_000_000 + L["E_INTR"] * 1000 + 3),
     ]
+
+
+# --- the console server -----------------------------------------------------
+
+# run closes the console behind its input, and the server reads all of it
+# at once while the console has a foreground, so a key typed ahead lands
+# before the read. These tests type into the debugger instead, which
+# keeps the console open, a wait at a time (tests/test_waiting_getc.py):
+# each key comes while the reader's call is held.
+WAIT = "step 300000\n"
+CTRL_C = "\x03"
+CTRL_Z = "\x1a"
+
+# init: start the reader, which says when it has set its signals, give
+# it the console, tell it to read, and wait for it.
+CONSOLE_INIT = f"""
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        li    a0, SYS_RECV
+        sys
+        CALL_CONSOLE
+        li    a2, CN_FOREGROUND
+        mv    a3, s1
+        sys
+        li    a0, SYS_SEND
+        mv    a1, s1
+        li    a2, 1
+        sys
+        {wait_for("s1")}
+        li    a1, 0
+        {EXIT}
+"""
+
+
+def console_reader(signals: str) -> str:
+    """Program 1: set its signals, tell init, wait for its word, then
+    two descriptor reads of the console of up to 9 code points each. It
+    exits with the first read's result * 1,000,000 + c_hits * 100,000 +
+    the second's * 1000 + the first code point it read."""
+    return child(
+        f"""{signals}
+        li    a0, SYS_SEND
+        li    a1, 0
+        li    a2, 1
+        sys
+        li    a0, SYS_RECV
+        sys
+        CALL_CONSOLE
+        li    a2, CN_OPEN
+        sys
+        mv    s3, a0                   # s3: the console's descriptor
+        li    a0, SYS_READ
+        mv    a1, s3
+        la    a2, cbuf
+        li    a3, 9
+        sys
+        mv    s4, a0
+        li    t0, 0
+        bltz  a0, 1f
+        lt    t0, cbuf                 # what it read, if it read
+1:      mv    s5, t0
+        li    a0, SYS_READ
+        mv    a1, s3
+        la    a2, cbuf
+        li    a3, 9
+        sys
+        li    t0, 1000
+        mul   a1, a0, t0
+        bnez  s5, 2f
+        lt    s5, cbuf
+2:      add   a1, a1, s5
+        li    t0, 1000000
+        mul   t0, s4, t0
+        add   a1, a1, t0
+        lw    t0, c_hits
+        li    t1, 100000
+        mul   t0, t0, t1
+        add   a1, a1, t0
+        {EXIT}
+cbuf:   .zero 9"""
+    )
+
+
+def reader_code(session: str) -> int:
+    m = re.search(r"process 2 exited with code (-?\d+)", session)
+    assert m, session
+    return int(m.group(1))
+
+
+def typed(*keys: str) -> str:
+    """The debugger's script: a wait, then each key and a wait, then
+    eof."""
+    return WAIT + "".join(f"input {k}\n{WAIT}" for k in keys) + "eof\ncontinue\n"
+
+
+@HARTS
+@pytest.mark.parametrize(
+    ("sig", "key"), [("SIGINT", CTRL_C), ("SIGTSTP", CTRL_Z)], ids=["ctrl-c", "ctrl-z"]
+)
+def test_a_key_whose_signal_is_ignored_leaves_the_console_read_held(harts, sig, key):
+    # The reader ignores the key's signal: its read stays held, and gets
+    # the line typed after the key; its second read gets the end.
+    image = build(CONSOLE_INIT, console_reader(action(sig, "SIG_IGN")), console=True)
+    session = debug_session(image, typed(key, "line\\n"), harts=harts)
+    assert reader_code(session) == 5 * 1_000_000 + ord("l"), session
+
+
+@HARTS
+def test_ctrl_c_to_a_reader_catching_sigint_answers_its_read_e_intr_once(harts):
+    # The reader catches SIGINT: its held read answers E_INTR, the handler
+    # runs once, and its second read gets the line typed after.
+    image = build(CONSOLE_INIT, console_reader(catch("SIGINT")), console=True)
+    session = debug_session(image, typed(CTRL_C, "line\\n"), harts=harts)
+    code = L["E_INTR"] * 1_000_000 + 100_000 + 5 * 1000 + ord("l")
+    assert reader_code(session) == code, session
+
+
+@HARTS
+def test_input_typed_after_ctrl_z_stops_a_reader_is_not_the_stopped_readers(harts):
+    # A stop tells no server, so the console server itself ends the held
+    # read of a foreground that Ctrl-Z stops, with E_INTR (it reads again
+    # once it goes on). Otherwise the stopped reader keeps its read, and
+    # the q typed after the key goes to it rather than to init, which
+    # takes the console back and reads; init would get the later z.
+    reader = child(
+        f"""li    a0, SYS_SEND
+        li    a1, 0
+        li    a2, 1
+        sys
+        li    a0, SYS_RECV
+        sys
+1:      {GETC}
+        li    t0, E_INTR
+        beq   a0, t0, 1b
+        mv    a1, a0
+        {EXIT}"""
+    )
+    init = f"""
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        li    a0, SYS_RECV
+        sys
+        CALL_CONSOLE
+        li    a2, CN_FOREGROUND
+        mv    a3, s1
+        sys
+        li    a0, SYS_SEND
+        mv    a1, s1
+        li    a2, 1
+        sys
+        li    a0, SYS_WAITPID
+        mv    a1, s1
+        li    a2, WAIT_UNTRACED
+        sys
+        CALL_CONSOLE
+        li    a2, CN_FOREGROUND
+        li    a3, NO_FOREGROUND
+        sys
+        {GETC}
+        mv    s4, a0
+        li    a0, SYS_KILL
+        mv    a1, s1
+        li    a2, FOR_SELF
+        li    a3, SIGKILL
+        sys
+        {wait_for("s1")}
+        mv    a1, s4
+        {EXIT}
+"""
+    image = build(init, reader, console=True)
+    session = debug_session(image, typed(CTRL_Z + "q", "z"), harts=harts)
+    m = re.search(r"process 0 exited with code (-?\d+)", session)
+    assert m and int(m.group(1)) == ord("q"), session
