@@ -1,0 +1,580 @@
+"""A caught signal to a process whose call a server holds (ST_REPLY):
+the kernel does not cut the call short, it tells the server, whose next
+receive gives NOTE_INTR naming the caller (kernel/rust/trykern/src/signal.rs,
+post, and ipc.rs, take_notice). The server alone decides what the call
+did. The notice is checked as receive gives it: only a caller still held
+by that server, with a signal its mask lets in, is named, and a signal
+that found it held names it once.
+
+Process 1 is a hand-written server, process 2 its client, which catches
+SIGUSR1 with test_signals' handler c_h (c_hits counts its runs). The
+server's exit code is what one receive gave, as got(): a0 * 1,000,000 +
+a1 * 1,000 + a2; the client's is its call's result * 100 + c_hits. The
+last test uses the disk server (user/diskd.s) instead."""
+
+import pytest
+
+from tests.kernel import new_disk, wait_for
+from tests.kernel import run as run_kernel
+from tests.test_files import L, report, said
+from tests.test_pipes import PINFO, held
+from tests.test_signals import EXIT_A1, catch, child, kill, sigmask
+
+HARTS = pytest.mark.parametrize("harts", [1, 3])
+
+
+def notice(what: str, of: int) -> int:
+    """got() for a notice from the kernel."""
+    return -1_000_000 + L[what] * 1000 + of
+
+
+def call_from(pid: int, w1: int) -> int:
+    """got() for a call of pid's with words w1 and 0."""
+    return pid * 1_000_000 + w1 * 1000
+
+
+def spawn(program: int, into: str) -> str:
+    return (
+        f"li a0, SYS_SPAWN\n        li a1, {program}\n        sys"
+        f"\n        mv {into}, a0"
+    )
+
+
+def waited(pid: str) -> str:
+    """Wait for child pid; report then prints how it ended, and its code."""
+    return f"{wait_for(pid)}\n        mv s7, a1\n        call putn\n        mv a0, s7"
+
+
+def server_call(w1: int) -> str:
+    """Call the server, process 1, with words w1 and 0."""
+    return f"""li    a0, SYS_CALL
+        li    a1, 1
+        li    a2, {w1}
+        li    a3, 0
+        sys"""
+
+
+def go(pid: str) -> str:
+    return f"li a0, SYS_SEND\n        mv a1, {pid}\n        li a2, 1\n        sys"
+
+
+# The server: s1 the call it holds, the first one it receives.
+TAKE = """
+        .gp   USER_GP
+1:      li    a0, SYS_RECEIVE
+        sys
+        li    t0, FROM_KERNEL
+        beq   a0, t0, 1b
+        mv    s1, a0"""
+
+
+def got(into: str) -> str:
+    """Receive, and keep what it gave in into, as got()."""
+    return f"""
+        li    a0, SYS_RECEIVE
+        sys
+        li    t0, 1000
+        mul   {into}, a0, t0
+        add   {into}, {into}, a1
+        mul   {into}, {into}, t0
+        add   {into}, {into}, a2"""
+
+
+# Answer the next call with 0, passing over notices, at most nine: the
+# server must not wait for ever when a test fails.
+SERVE_ONE = """
+        li    s3, 9
+2:      bgez  a0, 3f
+        addi  s3, s3, -1
+        beqz  s3, 4f
+        li    a0, SYS_RECEIVE
+        sys
+        j     2b
+3:      mv    a1, a0
+        li    a0, SYS_REPLY
+        li    a2, 0
+        sys
+4:"""
+
+
+def reply_and_exit(value: str) -> str:
+    """Answer the held call with value, then exit with s2."""
+    return f"""
+        li    a0, SYS_REPLY
+        mv    a1, s1
+        li    a2, {value}
+        sys
+        mv    a1, s2
+        li    a0, SYS_EXIT
+        sys"""
+
+
+# Hold the call, take what the next receive gives, and answer E_INTR.
+ANSWERS_E_INTR = TAKE + got("s2") + reply_and_exit("E_INTR")
+
+# Hold the call, then answer the next call (init's) and the held one 42.
+ANSWERS_THE_NEXT_CALL = TAKE + got("s2") + SERVE_ONE + reply_and_exit("42")
+
+# The client: one call, then exit with its result * 100 + c_hits.
+CLIENT = child(
+    f"""{catch("SIGUSR1")}
+        {server_call(0)}
+        li    t0, 100
+        mul   a1, a0, t0
+        lw    t0, c_hits
+        add   a1, a1, t0
+        {EXIT_A1}"""
+)
+
+
+@HARTS
+def test_a_held_callers_signal_reaches_its_server(harts):
+    # The server's next receive names the client; it answers E_INTR, and
+    # the client's call returns that, after its handler ran once.
+    init = report(
+        spawn(1, "s1"),
+        spawn(2, "s2"),
+        held("s2"),
+        kill("SIGUSR1", "s2"),
+        waited("s2"),
+        waited("s1"),
+        data=PINFO,
+    )
+    result = run_kernel(init, ANSWERS_E_INTR, CLIENT, harts=harts)
+    assert said(result) == [
+        *(1, 2, 0, L["KILL_CAUGHT"]),
+        *(L["WAIT_EXITED"], L["E_INTR"] * 100 + 1),
+        *(L["WAIT_EXITED"], notice("NOTE_INTR", 2)),
+    ]
+
+
+@HARTS
+def test_no_notice_once_the_call_is_answered(harts):
+    # The server is in recv, not receive, when the signal comes, and
+    # answers 42 before it receives again: the call happened, the client
+    # sees 42 and then its handler, and the server's next receive is the
+    # client's second call, not a notice.
+    init = report(
+        spawn(1, "s1"),
+        spawn(2, "s2"),
+        held("s2"),
+        kill("SIGUSR1", "s2"),
+        go("s1"),
+        waited("s2"),
+        waited("s1"),
+        data=PINFO,
+    )
+    server = (
+        TAKE
+        + """
+        li    a0, SYS_RECV
+        sys
+        li    a0, SYS_REPLY
+        mv    a1, s1
+        li    a2, 42
+        sys"""
+        + got("s2")
+        + SERVE_ONE
+        + "\n        mv a1, s2\n        li a0, SYS_EXIT\n        sys"
+    )
+    client = child(
+        f"""{catch("SIGUSR1")}
+        {server_call(0)}
+        li    t0, 100
+        mul   s4, a0, t0
+        lw    t0, c_hits
+        add   s4, s4, t0
+        {server_call(77)}
+        mv    a1, s4
+        {EXIT_A1}"""
+    )
+    result = run_kernel(init, server, client, harts=harts)
+    assert said(result) == [
+        *(1, 2, 0, L["KILL_CAUGHT"], 0),
+        *(L["WAIT_EXITED"], 4201),
+        *(L["WAIT_EXITED"], call_from(2, 77)),
+    ]
+
+
+@HARTS
+def test_a_held_call_is_reported_once(harts):
+    # The server takes the notice and does nothing with it; its next
+    # receive is init's call (88), not the notice again, and the client
+    # stays held until the server answers it 42.
+    init = report(
+        spawn(1, "s1"),
+        spawn(2, "s2"),
+        held("s2"),
+        kill("SIGUSR1", "s2"),
+        server_call(88),
+        waited("s2"),
+        waited("s1"),
+        data=PINFO,
+    )
+    # The first receive must be the notice naming the client, or the
+    # server exits with 9,000,000 + what it was.
+    first_is_the_notice = (
+        got("s2")
+        + f"""
+        li    t0, {notice("NOTE_INTR", 0)}
+        add   t0, t0, s1
+        beq   s2, t0, 5f
+        li    t0, 9000000
+        add   s2, s2, t0
+        j     6f
+5:"""
+    )
+    server = (
+        TAKE
+        + first_is_the_notice
+        + got("s2")
+        + SERVE_ONE
+        + "\n6:"
+        + reply_and_exit("42")
+    )
+    result = run_kernel(init, server, CLIENT, harts=harts)
+    assert said(result) == [
+        *(1, 2, 0, L["KILL_CAUGHT"], 0),
+        *(L["WAIT_EXITED"], 4201),
+        *(L["WAIT_EXITED"], call_from(0, 88)),
+    ]
+
+
+def init_calls_after_kill() -> str:
+    return report(
+        spawn(1, "s1"),
+        spawn(2, "s2"),
+        held("s2"),
+        kill("SIGUSR1", "s2"),
+        server_call(88),
+        waited("s2"),
+        waited("s1"),
+        data=PINFO,
+    )
+
+
+@HARTS
+def test_an_ignored_signal_tells_no_server(harts):
+    client = child(
+        f"""li a0, SYS_SIGACTION
+        li a1, SIGUSR1
+        li a2, SIG_IGN
+        sys
+        {server_call(0)}
+        li    t0, 100
+        mul   a1, a0, t0
+        lw    t0, c_hits
+        add   a1, a1, t0
+        {EXIT_A1}"""
+    )
+    result = run_kernel(
+        init_calls_after_kill(), ANSWERS_THE_NEXT_CALL, client, harts=harts
+    )
+    assert said(result) == [
+        *(1, 2, 0, L["KILL_CAUGHT"], 0),
+        *(L["WAIT_EXITED"], 4200),
+        *(L["WAIT_EXITED"], call_from(0, 88)),
+    ]
+
+
+@HARTS
+def test_a_signal_the_caller_blocks_tells_no_server(harts):
+    # The handler runs only once the client unblocks it, after the reply:
+    # its code is 42 * 100 + 10 * the runs before + the runs after.
+    client = child(
+        f"""{catch("SIGUSR1")}
+        {sigmask("SIG_BLOCK", "1024")}
+        {server_call(0)}
+        li    t0, 100
+        mul   s4, a0, t0
+        lw    t0, c_hits
+        li    t1, 10
+        mul   t0, t0, t1
+        add   s4, s4, t0
+        {sigmask("SIG_UNBLOCK", "1024")}
+        lw    t0, c_hits
+        add   a1, s4, t0
+        {EXIT_A1}"""
+    )
+    result = run_kernel(
+        init_calls_after_kill(), ANSWERS_THE_NEXT_CALL, client, harts=harts
+    )
+    assert said(result) == [
+        *(1, 2, 0, L["KILL_CAUGHT"], 0),
+        *(L["WAIT_EXITED"], 4201),
+        *(L["WAIT_EXITED"], call_from(0, 88)),
+    ]
+
+
+# A client of two threads: the first starts the second, which calls the
+# server, tells init the second's number, and then does `first`; the
+# second's code is its call's result. The client exits with c_hits *
+# 1000 + the second's code.
+STACK = "V_USER - 3000"
+
+
+def threaded_client(first: str, wait: str) -> str:
+    return child(
+        f"""{catch("SIGUSR1")}
+        li    a0, SYS_THREAD
+        la    a1, t_call
+        li    a2, {STACK}
+        li    a3, 0
+        li    a4, 0
+        sys
+        mv    s3, a0                   # s3: the second thread
+        {first}
+        li    a0, SYS_SEND             # init: the thread to watch
+        li    a1, 0
+        mv    a2, s3
+        sys
+        {wait}
+        li    a0, SYS_JOIN
+        mv    a1, s3
+        li    a2, JOIN_WAIT
+        sys
+        lw    t0, c_hits
+        li    t2, 1000
+        mul   t0, t0, t2
+        add   a1, t0, a1
+        {EXIT_A1}
+t_call: {server_call(0)}
+        mv    a1, a0
+        li    a0, SYS_TEXIT
+        sys"""
+    )
+
+
+def in_state(pid: str, state: str) -> str:
+    """Wait until process pid is in state (data=PINFO)."""
+    return f"""
+1:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, {pid}
+        la    a2, pinfo
+        sys
+        lw    t0, pinfo + PI_STATE
+        li    t1, {state}
+        bne   t0, t1, 1b
+        mv    a0, zero"""
+
+
+def threaded_init(after_kill: str, first_in: str = "") -> str:
+    return report(
+        spawn(1, "s1"),
+        spawn(2, "s2"),
+        "li a0, SYS_RECV\n        sys\n        mv s3, a0",  # the held thread
+        held("s3") + (in_state("s2", first_in) if first_in else ""),
+        kill("SIGUSR1", "s2"),
+        after_kill,
+        waited("s2"),
+        waited("s1"),
+        data=PINFO,
+    )
+
+
+RECV = "li a0, SYS_RECV\n        sys"
+SPIN_UNTIL_CAUGHT = """
+7:      lw    t0, c_hits
+        beqz  t0, 7b"""
+RECV_INTERRUPTED = """
+        li    a0, SYS_RECV
+        sys
+        li    t0, E_INTR               # anything else is the code
+        beq   a0, t0, 7f
+        mv    a1, a0
+        li    a0, SYS_EXIT
+        sys
+7:"""
+
+
+@HARTS
+@pytest.mark.parametrize("first", ["spins", "waits in recv"])
+def test_a_thread_that_can_take_the_signal_takes_it(harts, first):
+    # The first thread, running or in recv (a wait a signal cuts short),
+    # takes the signal itself: no notice for the second's held call,
+    # which the server answers 42 after init's.
+    spins = first == "spins"
+    wait = SPIN_UNTIL_CAUGHT if spins else RECV_INTERRUPTED
+    client = threaded_client("", wait)
+    init = threaded_init(server_call(88), "" if spins else "ST_RECV")
+    result = run_kernel(init, ANSWERS_THE_NEXT_CALL, client, harts=harts)
+    out = said(result)
+    assert out[:2] == [1, 2] and out[3:] == [
+        *(0, L["KILL_CAUGHT"], 0),
+        *(L["WAIT_EXITED"], 1042),
+        *(L["WAIT_EXITED"], call_from(0, 88)),
+    ], out
+
+
+@HARTS
+def test_the_notice_names_the_held_thread(harts):
+    # The first thread blocks the signal and waits for init's word: only
+    # the held thread lets it in, so the notice names that thread's slot.
+    # Its call returns E_INTR and its handler runs; init's word then lets
+    # the first thread join it.
+    client = threaded_client(sigmask("SIG_BLOCK", "1024"), RECV)
+    result = run_kernel(threaded_init(go("s2")), ANSWERS_E_INTR, client, harts=harts)
+    out = said(result)
+    tid = out[2]
+    assert out == [
+        *(1, 2, tid, 0, L["KILL_CAUGHT"], 0),
+        *(L["WAIT_EXITED"], 1000 + L["E_INTR"]),
+        *(L["WAIT_EXITED"], notice("NOTE_INTR", tid)),
+    ]
+    assert tid not in (0, 1, 2)
+
+
+@HARTS
+def test_no_notice_once_another_thread_took_the_signal(harts):
+    # The first thread blocks the signal, so the kill marks the held
+    # thread for the server, which waits in recv, not receive. The first
+    # thread then unblocks the signal, takes it, and tells init; only
+    # then does the server receive. The held thread has no signal
+    # waiting any more, so that receive is init's call, not a notice.
+    took = f"""{RECV}
+        {sigmask("SIG_UNBLOCK", "1024")}
+        li    a0, SYS_SEND
+        li    a1, 0
+        li    a2, 1
+        sys"""
+    client = threaded_client(sigmask("SIG_BLOCK", "1024"), took)
+    server = f"{TAKE}\n        {RECV}{got('s2')}{SERVE_ONE}{reply_and_exit('42')}"
+    after_kill = f"""{go("s2")}
+        {RECV}
+        {go("s1")}
+        {server_call(88)}"""
+    result = run_kernel(threaded_init(after_kill), server, client, harts=harts)
+    out = said(result)
+    assert out == [
+        *(1, 2, out[2], 0, L["KILL_CAUGHT"], 0),
+        *(L["WAIT_EXITED"], 1042),
+        *(L["WAIT_EXITED"], call_from(0, 88)),
+    ]
+
+
+@HARTS
+def test_a_stopped_held_caller_is_reported_and_stays_stopped(harts):
+    # SIGSTOP, then SIGUSR1: the notice still comes, and the server
+    # answers E_INTR. The client then parks, stopped, on its way out of
+    # the call; after SIGCONT its handler runs once and the call returns
+    # E_INTR.
+    stays = """
+1:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, s2
+        la    a2, pinfo
+        sys
+        lw    a0, pinfo + PI_STATE
+        li    t1, ST_READY
+        beq   a0, t1, 1b
+        li    t1, ST_RUNNING
+        beq   a0, t1, 1b"""
+    init = report(
+        spawn(1, "s1"),
+        spawn(2, "s2"),
+        held("s2"),
+        kill("SIGSTOP", "s2"),
+        kill("SIGUSR1", "s2"),
+        waited("s1"),
+        stays,
+        kill("SIGCONT", "s2"),
+        waited("s2"),
+        data=PINFO,
+    )
+    result = run_kernel(init, ANSWERS_E_INTR, CLIENT, harts=harts)
+    assert said(result) == [
+        *(1, 2, 0, L["KILL_STOPPED"], L["KILL_CAUGHT"]),
+        *(L["WAIT_EXITED"], notice("NOTE_INTR", 2)),
+        L["ST_STOPPED"],
+        L["KILL_CAUGHT"],
+        *(L["WAIT_EXITED"], L["E_INTR"] * 100 + 1),
+    ]
+
+
+@HARTS
+def test_the_disk_server_finishes_a_read_whose_caller_is_signalled(harts):
+    # Three clients (processes 2 to 4; the disk server is 1) each read a
+    # block 20 times, catching SIGUSR1, so a read often waits behind
+    # another's. init sends SIGUSR1 to process 3 each time it sees its
+    # read held. The disk server hears NOTE_INTR and must go on with the
+    # read: before it acted on NOTE_ENDED only, it took any other notice
+    # for the end of the process it names and dropped a read still
+    # waiting for the disk, which then never came back. (A read already
+    # in flight was safe by luck: its interrupt came first, the reply
+    # went, and the kernel then dropped the stale notice.) Each client
+    # exits with the reads that came back * 1000 + c_hits; init prints
+    # whether it signalled a held read at all. On one hart the clients
+    # run in step and process 3's read is in flight each time, so only
+    # three harts show the old loss; both check that every read comes
+    # back.
+    client = child(
+        f"""{catch("SIGUSR1")}
+        li    a0, SYS_WINDOW
+        li    a1, 0
+        sys
+        li    s3, 20
+        li    s4, 0
+1:      CALL_DISK
+        li    a2, DK_READ
+        li    a3, 1
+        li    a4, V_BLOCK
+        sys
+        bnez  a0, 2f
+        addi  s4, s4, 1
+        addi  s3, s3, -1
+        bnez  s3, 1b
+        li    t0, 1000
+        mul   a1, s4, t0
+        lw    t0, c_hits
+        add   a1, a1, t0
+2:      {EXIT_A1}"""
+    )
+    signal_while_held = (
+        """li    s2, 0
+1:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, s3
+        la    a2, pinfo
+        sys
+        lw    t0, pinfo + PI_STATE
+        li    t1, ST_ZOMBIE
+        beq   t0, t1, 2f
+        li    t1, ST_REPLY
+        bne   t0, t1, 1b
+        """
+        + kill("SIGUSR1", "s3")
+        + """
+        addi  s2, s2, 1
+        j     1b
+2:      li    a0, 0
+        blez  s2, 3f
+        li    a0, 1
+3:"""
+    )
+    init = report(
+        spawn(1, "s1"),
+        spawn(1, "s3"),
+        spawn(1, "s4"),
+        signal_while_held,
+        waited("s1"),
+        waited("s3"),
+        waited("s4"),
+        data=PINFO,
+    )
+    result = run_kernel(
+        init,
+        client,
+        disk=(new_disk(), 4),
+        disk_server=True,
+        harts=harts,
+        max_steps=60_000_000,
+    )
+    out = said(result)
+    exited = L["WAIT_EXITED"]
+    assert out[:6] == [2, 3, 4, 1, exited, 20000], (out, result.console)
+    assert out[6] == exited and out[8:] == [exited, 20000], out
+    assert out[7] // 1000 == 20 and out[7] % 1000 >= 1, out  # handler ran
