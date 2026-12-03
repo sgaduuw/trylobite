@@ -1677,6 +1677,11 @@ lists and changes the services:
   names, mode 640) to a temporary name of the run's own, `.svctl.` and
   its process number, made new and mode 600, and renamed over, so svcd
   never reads half a file and two edits at once never share a name. A
+  run killed halfway leaves its file, which svcd leaves out as it does any
+  name with a leading dot; running svctl again gets another number
+  (process numbers are handed out round robin, `free_slot` in
+  `kernel/rust/trykern/src/mm.rs`), so it blocks nothing until the table
+  has wrapped round to that one, and the admin removes it. A
   file svcd would leave out is not written: one whose `svc.user` names
   no user, a line with no `=`, or an `svc.cmd` of no words **on any line**
   (`svctl set a svc.cmd ''` is refused). One reader decides what a file

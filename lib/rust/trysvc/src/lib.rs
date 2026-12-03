@@ -109,7 +109,7 @@ pub fn value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 /// Whether `name` can be a service's file name: 1 to `NAME_MAX` code
 /// points, none of `/`, NUL, newline or space (svcd's status lines are
 /// space-separated words), and not a leading `.`, which keeps out `.`,
-/// `..` and a half-written `.NAME.new` that a writer renames into place.
+/// `..` and a half-written `.svctl.<pid>` that a writer renames into place.
 pub fn valid_name(name: &[u8]) -> bool {
     let Ok(name) = core::str::from_utf8(name) else {
         return false;

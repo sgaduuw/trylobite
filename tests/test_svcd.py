@@ -286,7 +286,7 @@ def test_trysvc_and_the_disk_tool_read_a_service_file_alike(shell):
 
 
 def test_a_file_that_is_no_service_name_is_said_and_left_out(shell):
-    # A leading dot is how a writer's half-made .NAME.new stays out of
+    # A leading dot is how a writer's half-made .svctl.<pid> stays out of
     # the list; trysvc.valid_name decides, so svcd and svctl agree.
     def hidden(fs: Filesystem) -> None:
         fs.write("etc/svc.d/.half", "svc.cmd=/bin/svcwho half\nsvc.user=_dhcp\n")

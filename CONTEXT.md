@@ -4719,9 +4719,11 @@ and rebooting.
   other's file or put one service's text under another's group. It now
   writes `.svctl.` and its process number, made new at mode 600 (a name
   that svcd's `valid_name` keeps out of its list, and short enough for a
-  service name at the limit). A file left by a killed run is not taken: the
-  next run with that number fails on it, naming it, and the admin removes
-  it.
+  service name at the limit). A file left by a killed run is not taken: a
+  run with that number fails on it, naming it, and the admin removes it.
+  Running svctl again gets another number (process numbers are handed out
+  round robin, `free_slot` in `kernel/rust/trykern/src/mm.rs`), so the
+  leftover blocks nothing until the table has wrapped round to its number.
 - **Names.** `svc` takes the 8th of the kernel's 9 names (docs/kernel.md,
   Names): one is left.
 
@@ -4752,7 +4754,16 @@ put`.)
 
 So svcd grew by 6,469 trytes (18%) for the channel and the reread, and
 its boot, like for like (four files, two of them off), by 86,823 steps
-(1.0%). (A first run of this table gave 70,137, before the headers of
+(1.0%). It took no page more: measured 2026-12-03 from the program files
+the build makes (`built`, the header's image size, by the kernel's own rule
+in `spawn_file`, `kernel/rust/trykern/src/mm.rs`: the first page holds
+`EXEC_LOW` = 9,843 trytes of image and each page after it `PAGE` = 19,683),
+svcd's image is 3 pages at ac6ca89 (35,361 trytes of file, 35,355 of
+image) and 3 pages on the branch (41,830 as the table has it; 41,914 after
+the review fixes, a start's answer among them, and svctl 37,868, 3 pages
+too), so a fourth page begins past 49,209 trytes of image, 7,301 more than
+svcd's now. That counts the image alone, not the stack or heap pages a
+running process adds, which `ps` shows with it. (A first run of this table gave 70,137, before the headers of
 `usr/share/svc/dhcp` and `sshd` grew by a few lines: the 16,700 steps
 between are those bytes, read once, so file size counts.) What made the
 shipped boot cheaper is that `/etc/svc.d` now
