@@ -125,8 +125,8 @@ pub fn parse_http_date(s: &str) -> Option<i64> {
     } else {
         // asctime: `Sun Nov  6 08:49:37 1994`
         m = month(w.next()?)?;
-        let day = w.next()?;
-        d = num(day, day.len()).filter(|_| day.len() <= 2)?;
+        let day = w.next().filter(|d| d.len() <= 2)?;
+        d = num(day, day.len())?;
         time = w.next()?;
         y = num(w.next()?, 4)?;
     }
@@ -161,6 +161,8 @@ mod tests {
             "Sun, 06 Nov 1994 25:00:00 GMT",
             "Sun Nov +6 08:49:37 1994",
             "Sun Nov 006 08:49:37 1994",
+            // Refused by its length, before its digits make a number.
+            "Sun Nov 99999999999999999999 08:49:37 1994",
         ] {
             assert_eq!(parse_http_date(s), None);
         }
