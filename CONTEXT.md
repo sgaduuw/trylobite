@@ -5689,9 +5689,10 @@ reply, all through ipd and netd, takes some 76,175 of them on one hart
 by itself. Anything else that ran meanwhile pushed it past the limit:
 the CI loopback step already checks the second ping for that reason
 (2026-12-02, svcd's start). With the timer slice counted from dispatch
-(the slice branch), the shell's `close_strays` after a spawn (78
-`close` calls, some 48,000 steps, `bin/sh/run.rs`) is preempted into
-the window, and `test_ping_in_the_shell_says_each_reply` and
+("A slice starts when a thread is dispatched"), the shell's
+`close_strays` after a spawn (78 `close` calls, some 48,000 steps,
+`bin/sh/run.rs`) is preempted into the window, and
+`test_ping_in_the_shell_says_each_reply` and
 `test_ifconfig_says_and_sets_the_address` lost their first ping on one
 hart (Dax's ruling).
 
