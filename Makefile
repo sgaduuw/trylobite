@@ -86,7 +86,7 @@ $(FSD_RUST): $(FSD_SOURCES) tools/server.py
 SERVICES := $(sort $(wildcard usr/share/svc/*))
 ENABLED := dhcp sshd
 
-$(DISK): $(PROGRAMS) $(SYSTEM) $(MODULES) $(SOURCES) $(BOOT_SOURCES) etc/init etc/passwd etc/group etc/shadow $(SERVICES) tools/fs.py $(shell find tools/rust -type f -not -path '*/target/*')
+$(DISK): Makefile $(PROGRAMS) $(SYSTEM) $(MODULES) $(SOURCES) $(BOOT_SOURCES) etc/init etc/passwd etc/group etc/shadow $(SERVICES) tools/fs.py $(shell find tools/rust -type f -not -path '*/target/*')
 	tools/fs.py new $@.tmp $(BLOCKS) $(PROGRAMS) $(SYSTEM) --boot shell.s
 	tools/fs.py mkdir $@.tmp etc
 	tools/fs.py put $@.tmp etc/init etc/init

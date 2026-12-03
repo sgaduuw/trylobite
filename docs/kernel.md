@@ -452,9 +452,10 @@ a name that is found belongs to a live process; there is no separate
 status.
 
 There are 9 names, and 8 are spent: `console`, `disk`, `fs`, `pipe`,
-`net`, `ip`, `ntp` (`sbin/ntpd`) and `svc` (`sbin/svcd`). One is left,
-so the next server to want one should ask first whether it needs a name
-at all, or can be reached through one of these.
+`net`, `ip`, `ntp` (`sbin/ntpd`) and `svc` (`sbin/svcd`, protocol
+`SVC_PROTOCOL`, which `sbin/svctl` asks; Services). One is left, so the
+next server to want one should ask first whether it needs a name at all,
+or can be reached through one of these.
 
 ## Drivers
 
@@ -1527,7 +1528,7 @@ The `svc.` keys are svcd's:
 
 | Key | Says | If not given |
 |-----|------|--------------|
-| `svc.cmd` | the program and its words, split at spaces, no shell; a bare name is looked for in `/sbin`, then `/bin` (not the service's `PATH`) | the file's name |
+| `svc.cmd` | the program and its words, split at spaces, no shell; a bare name is looked for in `/sbin`, then `/bin` (not the service's `PATH`); one with no words, on any line, makes the file bad | the file's name |
 | `svc.user` | the user it runs as, from `/etc/passwd`; its group from there, its supplementary groups from `/etc/group`. `root` for a daemon that becomes the user who signs in (`sshd`, `telnetd`) | `_NAME` |
 | `svc.after` | services to start first, names split at spaces; a cycle is said, and its services not started | name order |
 | `svc.disabled` | `1`: keep the entry, start nothing; `0`: start it. Any other value makes the entry bad | started |
@@ -1542,7 +1543,7 @@ or less), since it says what root starts: its owner and mode are
 checked before it is read, its group once its user is known, and
 nothing it says is repeated on the console (an unknown `svc.` key, say)
 before both have passed. One that is not so, that names no user there
-is, or has a line with no `=`, is said
+is, has a line with no `=` or an empty `svc.cmd`, is said
 (`svcd: /etc/svc.d/web: no such user`) and left out, and the others
 start all the same.
 
@@ -1602,22 +1603,74 @@ always at the earliest such deadline (`NOTE_ALARM`), and when it ends,
 however it did, the state is `stopped` and it is not started again,
 until the next boot or `SVC_START`. A stop of one already stopping
 changes nothing about that stop, and a stop of one that is not running
-nothing. `SVC_RESTART` is a stop that starts it again once it has ended
-(a start, if it is not running). `SVC_START` starts a service that is
+nothing. `SVC_START` starts a service that is
 not running, `disabled` or `failed` ones too, with its starts again at
-none; a running or stopping one is left alone. `SVC_RELOAD` sends
-SIGHUP to a running service and is `E_INVAL` for any other. `svctl ls all|on|off|started|stopped|failed|rogue`
-lists the services one to a line, from the files and svcd's status
-(`all`, `on` and `off` need no svcd; `all` also lists the programs of
-`/etc/init`, marked `(init)`), and `svctl check NAME` exits 0 for a
-running service, else 1, saying `NAME(ok)` or `NAME(failed)`.
-`svctl start|stop|restart|reload NAME` make those calls (root only,
-`svctl: not allowed` for anyone else), and `stop` and `restart` ask the
-status every 500,000 ticks until the service is no longer `stopping`,
-`svctl: NAME did not stop` and exit 1 if it still is after `GRACE` and
-2,000,000 ticks more. A name that cannot be a service's
-(`svctl: bad service name`) or is a program of `/etc/init`
-(`svctl: NAME is init's`) is refused before svcd is asked.
+none; a running or stopping one is left alone. `SVC_RESTART` is a stop
+that starts it again once it has ended (a start, if it is not running),
+and always does: a **rogue** (running with its file off or gone) too,
+with the settings of the last reread. `SVC_RELOAD` sends
+SIGHUP to a running service and is `E_INVAL` for any other. A service
+started by hand that its file says is off is run like any other: it
+starts again if it faults, at most 3 times, and is failed after that,
+`off` all the while, since what its file says and how its process fares
+are two words of its status. One whose file is gone is dropped when its
+process ends without being asked to, as svcd has no file to say it exists,
+and is not started again.
+
+`SVC_REREAD` (no arguments) has svcd read `/etc/svc.d` again, and starts
+and stops nothing. A service new in the files is added, not started (it
+starts at the next boot or by `SVC_START`); one already there takes its
+file's new settings for its next start and its new `LISTED` at once, and
+keeps its process, state and starts again done, so that a stop in
+progress is not changed by it; one whose file is gone or now says off and that is
+running stays running as a rogue until it ends or is stopped, and a
+service with no file that is not running is dropped. `svctl disable`
+leaves a running service running, as rcctl's does, and `svctl enable`
+does not start one.
+
+**`svctl`** (`sbin/svctl`, root's for everything but the reading verbs)
+lists and changes the services:
+
+- `svctl ls all|on|off|started|stopped|failed|rogue` lists the services,
+  one to a line, in name order, from the files and svcd's status: `all`
+  those of `/etc/svc.d` and `/usr/share/svc`, those svcd knows, and the
+  programs of `/etc/init` (marked `(init)`); `on` and `off` by what
+  svcd says its file said when it read it (LISTED), else by the file
+  (a file svctl cannot read is unknown, said with exit 1, never taken
+  for off); `started` the running, `stopped` the stopped
+  and done, `failed` as svcd says, and `rogue` the running or stopping
+  that LISTED does not call `on`. `all`, `on` and `off` need no svcd; the
+  rest exit 1 without it.
+- `svctl check NAME` exits 0 for a running service, else 1, saying
+  `NAME(ok)` or `NAME(failed)`.
+- `svctl start|stop|restart|reload NAME` make those calls (root only,
+  `svctl: not allowed` for anyone else, as svcd says `E_PERM`), and
+  `stop` and `restart` ask the status every 500,000 ticks until the
+  service is no longer `stopping`, `svctl: NAME did not stop` and exit 1
+  if it still is after `GRACE` and 2,000,000 ticks more. A name that
+  cannot be a service's (`svctl: bad service name`) or is a program of
+  `/etc/init` (`svctl: NAME is init's`) is refused before svcd is asked.
+- `svctl enable NAME` puts the service's file in `/etc/svc.d`, taken from
+  there if it is there, else from its shipped copy in `/usr/share/svc`,
+  without its `svc.disabled` lines (byte for byte what the build's
+  `enable_text` makes), and `svctl disable NAME` sets `svc.disabled=1`.
+  `svctl set NAME KEY VALUE` puts `KEY=VALUE` in the first line of that
+  key, or at the end, and drops later lines of it; `svctl get NAME [KEY]`
+  prints the file, or a value. Each of the three that write then asks
+  svcd to read the files again. **The files are root's to edit**, and
+  svcd never writes one: a service file is mode 640 and may hold a secret,
+  so `get` is root's too, by the file's mode and nothing svctl adds. A file
+  is written as svcd takes one (root's, in the group of the user it
+  names, mode 640) to a temporary name of the run's own, `.svctl.` and
+  its process number, made new and mode 600, and renamed over, so svcd
+  never reads half a file and two edits at once never share a name. A
+  file svcd would leave out is not written: one whose `svc.user` names
+  no user, a line with no `=`, or an `svc.cmd` of no words **on any line**
+  (`svctl set a svc.cmd ''` is refused). One reader decides what a file
+  says, `lib/rust/trysvc`, which svcd and svctl share; the disk tool's
+  (`tools/fs.py`) is Python, and a test pins it to agree. If svcd is not
+  running the files change all the same, and svctl says the reread was
+  skipped.
 
 The repository's `usr/share/svc` holds the services that ship: `dhcp`
 (`dhcp -d` as `_dhcp`), `sshd` (the secure shell, as root), `telnetd`
@@ -1626,10 +1679,12 @@ them on `disk.img` in `/usr/share/svc` (root's, mode 644,
 `tools/fs.py services`) and enables the Makefile's `ENABLED`, `dhcp` and
 `sshd`, by putting each in `/etc/svc.d` without its `svc.disabled` line,
 root's, in its user's group, mode 640, which is what svcd takes; so the
-disk starts `dhcp -d` and `sshd`, and `telnetd` and `httpd` wait off. `_dhcp` and `_httpd` have their own groups,
-a locked password and `/sbin/nologin` as their shell, and a home,
-`/var/empty`, that is not there: a home of `/` would be root's, whose
-`/.ssh/authorized_keys` would then sign in as them.
+disk starts `dhcp -d` and `sshd`, and `telnetd` and `httpd` wait off
+(`svctl enable` does the same on a running machine, from the shipped
+copy). `_dhcp` and `_httpd` have their own groups, a locked password and
+`/sbin/nologin` as their shell, and a home, `/var/empty`, that is not
+there: a home of `/` would be root's, whose `/.ssh/authorized_keys` would
+then sign in as them.
 
 **A process that leaves the group.** svcd's services are in svcd's
 process group (init's `killpg` ends them with it), and so are their

@@ -3,6 +3,7 @@
 # password (root by key only). It makes its host key when its first
 # client connects. With detrytus run --net user, the host reaches it
 # through --forward 2222:22 (ssh -p 2222 root@localhost). Root, since
-# it becomes the user who signs in.
+# it becomes the user who signs in. This file ships off: `svctl enable
+# sshd` copies it to /etc/svc.d, where svcd starts it.
 svc.user=root
 svc.disabled=1

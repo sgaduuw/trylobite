@@ -341,7 +341,8 @@ Every program here is written in Rust.
 
 `/etc/init` lists what starts at boot, and `/etc/svc.d` the daemons
 that run, a file each, copied from `/usr/share/svc`, where they ship
-with `svc.disabled=1`. Uncomment `login` in
+with `svc.disabled=1`. `svctl` lists, starts, stops, enables and
+disables them (`svctl ls all`, `svctl enable telnetd`). Uncomment `login` in
 `/etc/init` to have the console ask who you are instead of handing you
 a root shell. Root has no password on a new disk.
 

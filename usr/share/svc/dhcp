@@ -1,6 +1,6 @@
 # The address from the network's DHCP server, kept (sbin/dhcp), as
-# user _dhcp. A file of /etc/svc.d is a service svcd starts (docs/kernel.md,
-# svcd): svc. keys are svcd's, any other goes in the service's
-# environment.
+# user _dhcp. This file ships off: `svctl enable dhcp` copies it to
+# /etc/svc.d, where svcd starts it (docs/kernel.md, Services). svc. keys
+# are svcd's, any other goes in the service's environment.
 svc.cmd=dhcp -d
 svc.disabled=1

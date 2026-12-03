@@ -39,12 +39,11 @@ make clean-rust  # remove this checkout's Rust build directories (1.9 GB, in $TM
 ```
 
 The scripted run names a budget because it is past detrytus' default 10
-million for a scripted run: 15,837,191 steps (detrytus `--stats`, one
-hart, a `make BLOCKS=243` disk, 2026-12-02, with small files inline),
-10,911,744 on the same disk with the `/sbin/svcd` line taken out of
-`/etc/init`.
-The difference is svcd's boot and the services it starts (CONTEXT.md,
-svcd); 18 million leaves about an eighth to spare.
+million for a scripted run: 14,393,715 steps (detrytus `--stats`, one
+hart, a `make BLOCKS=243` disk, 2026-12-03), 10,627,691 on the same disk
+with `/sbin/svcd` left out of `/etc/init`. The difference is svcd's boot
+and the services it starts (CONTEXT.md, svcd); 18 million leaves a fifth
+to spare.
 
 `demo.s` is the multi-hart demo (init starts ping and pong); `shell.s`
 is the shell build (init starts the servers, then the shell), which CI also runs with a disk made by `tools/fs.py`.
@@ -178,12 +177,15 @@ pipe.
   big for a file keeps its modules in a directory of its name, named
   with `#[path]`, as `bin/sh.rs` does with `bin/sh/`);
   `tests/rstd.rs` tests the library from inside. A program for
-  everyone goes in `bin/`; a daemon (a service, shipped in `usr/share/svc` and
-  enabled in `etc/svc.d`, which `sbin/svcd` starts as its own user, or a
+  everyone goes in `bin/`; a daemon (a service, shipped off in `usr/share/svc`
+  and enabled on the disk by the Makefile's `ENABLED` or `svctl enable`
+  into `/etc/svc.d`, which `sbin/svcd` starts as its own user, or a
   program line of `/etc/init`), or a tool for
   running the machine (`fsck`, `ifconfig`), goes in `sbin/`, which
   becomes `/sbin`. A program whose source names `tryfs::` (`sbin/fsck.rs`)
-  is built with `lib/rust/tryfs` too (tools/fs.py, `rust_ir`). **No cryptography of
+  is built with `lib/rust/tryfs` too (tools/fs.py, `rust_ir`), and one that
+  names `trysvc::` (`sbin/svcd.rs`, `sbin/svctl.rs`) with `lib/rust/trysvc`,
+  the service-file reader they share (`LIBRARIES`). **No cryptography of
   our own:** hashing, ciphers, MACs, key exchange and signatures come
   from `lib/rust/trycrypto`, which re-exports audited `no_std` crates
   (RustCrypto, dalek) pinned by its `Cargo.lock`; add a crate there,
