@@ -1774,6 +1774,59 @@ copy). `_dhcp` and `_httpd` have their own groups, a locked password and
 there: a home of `/` would be root's, whose `/.ssh/authorized_keys` would
 then sign in as them.
 
+**`httpd`** (`sbin/httpd.rs`, with `lib/rust/tryhttp`) is a static web
+server. Its shipped file is `svc.cmd=httpd`, so port 80 (`_httpd` may
+bind it), off like the others. It reads its sites from the service's
+environment, which is the file's keys:
+
+```
+# usr/share/svc/httpd
+# wwwroot is the default site's root, /var/www if not given. A vhost
+# serves its names (split at spaces) from its own root:
+#   wwwroot=/var/www
+#   vhost.site1.name=www.example.nl example.nl
+#   vhost.site1.wwwroot=/srv/example
+svc.cmd=httpd
+svc.disabled=1
+```
+
+A request's `Host` (case folded, a trailing dot and a port dropped, or
+the host of an absolute-form target, which wins) picks the vhost with
+that name, else the default root; with no `Host`, the default. `make`
+puts `var/www` on the disk with `tools/fs.py www IMAGE DIR`: `/var/www`
+root's, mode 755, and its files root's, mode 644 (a placeholder
+`index.html` ships). Changing the keys takes `svctl restart httpd`.
+
+What it serves: GET and HEAD (others `405` with `Allow`); a file with a
+`Content-Type` by its extension, `Content-Length` and `Last-Modified`
+(and `Date` once the clock is set), and `304` for a current
+`If-Modified-Since`; a directory without a trailing `/` is a `301`, with
+one it is `index.html`, and a directory without that is `403`, never a
+listing. A path that goes through a file (`NotADirectory`) is `404`, an
+unreadable file `403`, a path that climbs out of its root (`..`, `%2e%2e`,
+`%2f`) `400`. A file streams in a 2,187-byte buffer, so its size is not
+bounded by the heap: a 408,000-byte file was served byte-identical on a
+machine of 149 RAM pages, where the earlier httpd, which read it whole,
+exited 101 (tests/test_httpd.py, measured 2026-12-03 at d2acd8f). Every
+reply is `HTTP/1.0` with `Connection: close`, one connection at a time.
+HTTP/1.1, keep-alive, concurrent connections and read timeouts are a
+later batch. Each request is logged on standard error as `httpd: FROM
+HOST "REQUEST LINE" STATUS BYTES`, with every byte outside printable
+ASCII, and `"` and `\`, as `\xHH`, so a client cannot forge a line.
+
+**A refused config.** httpd says why on standard error and exits 1,
+before it listens, when a vhost has a name and no wwwroot or the other
+way round, a name is given twice, a root is not an absolute path, does
+not exist or is not a directory, or a `vhost.` key is neither `name` nor
+`wwwroot`. svcd counts any exit as done (`failed` is for faults, above),
+so the service shows in `svctl ls stopped`, not `svctl ls failed`, and
+`svctl check httpd` says `httpd(failed)` and exits 1. The reason is on
+the console only: svctl does not show the last exit.
+
+httpd's program is 57,202 trytes (4 image pages), up from 27,778 (2
+pages) for the demo it replaced (measured 2026-12-03, `built` at
+370ca63 and b92a52c). CONTEXT.md has the figures and what they cost.
+
 **A process that leaves the group.** svcd's services are in svcd's
 process group (init's `killpg` ends them with it), and so are their
 children, unless one makes a group of its own, as an interactive shell

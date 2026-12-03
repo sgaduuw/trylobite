@@ -126,7 +126,9 @@ vhost.othersite.wwwroot=/srv/nu
     or is not a directory;
   - a `vhost.` key is neither `name` nor `wwwroot`.
   svcd then shows it failed in `svctl ls failed`. (My call: the
-  half-working config anti-goal.)
+  half-working config anti-goal.) Corrected 2026-12-03: svcd counts any
+  exit as `done`; `failed` is for faults. A refused config shows in
+  `svctl ls stopped`, not `ls failed`, and `svctl check httpd` exits 1.
 - Other keys (`PATH`, `HOME`, anything else) are ignored.
 - Changing the file takes `svctl restart httpd`. httpd has no reload.
 - Run by hand from the shell, httpd has no such keys and serves
