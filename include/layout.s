@@ -1415,7 +1415,7 @@
 # effective user is root: E_PERM for the rest.
         .equ  SVC_PROTOCOL, 1
         .equ  SVC_STATUS, 0               # status(buffer, size): a line per
-                                          # service, NAME STATE PID RESTARTS LAST,
+                                          # service, NAME STATE LISTED PID RESTARTS LAST,
                                           # at most size trytes of the text copied
                                           # to buffer: the whole text's length, so
                                           # a reply above size is a cut one; E_FAULT

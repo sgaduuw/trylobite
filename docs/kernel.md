@@ -1569,15 +1569,22 @@ does, and replies the whole text's length, so a reply above `size` means
 the copy was cut and the caller asks again with a bigger buffer:
 
 ```text
-dhcp running 10 0 -
-sshd failed - 3 signal=9
+dhcp running on 10 0 -
+sshd failed on - 3 signal=9
 ```
 
-`NAME STATE PID RESTARTS LAST`: the state is `disabled`, `waiting`,
-`running`, `stopping`, `stopped`, `done` or `failed`, PID is `-` when
+`NAME STATE LISTED PID RESTARTS LAST`: the state is how its process is,
+`waiting`, `running`, `stopping`, `stopped`, `done` or `failed`, or
+`disabled` for a service whose file says `svc.disabled=1` that has not
+been started since the files were read; LISTED is what `/etc/svc.d` says
+of it, `on`, `off` (disabled) or `gone` (no file names it, but its
+process is still there), and the two are kept apart so that neither
+hides the other: `svctl` calls a service **rogue** when its process is
+running or stopping and LISTED is not `on`. PID is `-` when
 there is no process, RESTARTS the starts again done (3 at most, the
 last of them the one before svcd gave up), and LAST is `-` or how the
-process last ended, `exit=N`, `signal=N` or `fault=N`. Every other
+process last ended, `exit=N`, `signal=N` or `fault=N`.
+Every other
 operation (`SVC_START` to `SVC_REREAD`) is for a caller whose effective
 user is root, asked of the kernel at each call, and is `E_PERM` for the
 rest.

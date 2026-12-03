@@ -11,8 +11,10 @@
 //! /etc/svc.d and /usr/share/svc, those svcd knows, and the programs of
 //! /etc/init (marked `(init)`, since svcd does not run them); `on` those
 //! enabled, `off` the rest of the services. `started` is running, `stopped`
-//! is stopped or done, `failed` and `rogue` as svcd says (docs/kernel.md,
-//! Services).
+//! is stopped or done, `failed` as svcd says (docs/kernel.md, Services),
+//! and `rogue` is running or stopping while its file says it is not
+//! enabled (or has none). What the process is doing and what the file says
+//! are two words of svcd's status, so neither hides the other.
 //! `check` exits 0 for a service that is running, else 1, and says which.
 //! `start`, `stop`, `restart` and `reload` are for root: svcd answers
 //! once the signal is sent, so `stop` and `restart` then ask its status
@@ -53,16 +55,31 @@ const USAGE: &str = "usage: svctl ls all|on|off|started|stopped|failed|rogue\n  
 const ENABLED: &str = "/etc/svc.d";
 const SHIPPED: &str = "/usr/share/svc";
 const INIT: &str = "/etc/init";
+/// Where a file is written before it is renamed over its service's. A dot
+/// name, so `valid_name` keeps it out of svcd's list, and a fixed one, so
+/// that it fits whatever the service's name: one made of the name would be
+/// too long for a name at the limit. One svctl writing at a time is the
+/// admin's to see to.
+const TEMP: &str = "/.svctl.new";
 /// Ticks between asks of the status while a service stops.
 const POLL: u32 = 500_000;
 /// Ticks past svcd's grace for a stop to show before giving up.
 const SLACK: i64 = 2_000_000;
 static SVC: Server = Server::new(b"svc\0", sys::SVC_PROTOCOL);
 
-/// One line of SVC_STATUS.
+/// One line of SVC_STATUS: how the service's process is (`state`), and
+/// what its file says (`listed`: on, off or gone).
 struct Row {
     name: String,
     state: String,
+    listed: String,
+}
+
+impl Row {
+    /// Running or stopping, and not enabled (rcctl's sense).
+    fn rogue(&self) -> bool {
+        matches!(self.state.as_str(), "running" | "stopping") && self.listed != "on"
+    }
 }
 
 fn run() -> i32 {
@@ -104,8 +121,8 @@ fn status() -> io::Result<Vec<Row>> {
     let mut rows = Vec::new();
     for line in text.lines() {
         let mut words = line.split(' ');
-        if let (Some(name), Some(state)) = (words.next(), words.next()) {
-            rows.push(Row { name: String::from(name), state: String::from(state) });
+        if let (Some(name), Some(state), Some(listed)) = (words.next(), words.next(), words.next()) {
+            rows.push(Row { name: String::from(name), state: String::from(state), listed: String::from(listed) });
         }
     }
     Ok(rows)
@@ -123,7 +140,7 @@ fn ask() -> Option<Vec<Row>> {
 
 fn check(name: &str) -> i32 {
     let Some(rows) = ask() else { return 1 };
-    let up = rows.iter().any(|r| r.name == name && matches!(r.state.as_str(), "running" | "rogue"));
+    let up = rows.iter().any(|r| r.name == name && r.state == "running");
     let said = Line::new().str(name).str(if up { "(ok)" } else { "(failed)" }).print();
     (!up || said.is_err()) as i32
 }
@@ -178,7 +195,7 @@ fn settle(name: &str, running: bool) -> i32 {
         let Some(rows) = ask() else { return 1 };
         let state = rows.iter().find(|r| r.name == name).map(|r| r.state.as_str());
         if state != Some("stopping") {
-            if running && !matches!(state, Some("running" | "rogue")) {
+            if running && state != Some("running") {
                 complain_of(name, "did not start again");
                 return 1;
             }
@@ -247,8 +264,7 @@ fn edit(name: &str, share: bool, key: &str, value: Option<&str>) -> i32 {
 }
 
 /// Put `text` in `path`, service `name`'s file, as svcd takes a file, or
-/// say why not. Written under a dot name, which `valid_name` keeps out of
-/// svcd's list, and renamed over, so that svcd never reads half a file; and
+/// say why not. Written to TEMP and renamed over, so that svcd never reads half a file; and
 /// made 600 first, so that what may be a secret is never readable by the
 /// others, whatever the umask.
 fn write_service(name: &str, path: &str, text: &str) -> bool {
@@ -264,7 +280,7 @@ fn write_service(name: &str, path: &str, text: &str) -> bool {
         complain(&join(&["no such user ", &user]));
         return false;
     };
-    let tmp = join(&[ENABLED, "/.", name, ".new"]);
+    let tmp = join(&[ENABLED, TEMP]);
     let written = fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -418,8 +434,9 @@ fn ls(which: &str) -> i32 {
     let mut names: Vec<(String, bool)> = Vec::new();
     for r in &rows {
         let is = match which {
-            "started" => matches!(r.state.as_str(), "running" | "rogue"),
+            "started" => r.state == "running",
             "stopped" => matches!(r.state.as_str(), "stopped" | "done"),
+            "rogue" => r.rogue(),
             _ => r.state == which,
         };
         if is {
@@ -454,15 +471,16 @@ fn file_names(dir: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether service `name` is enabled: as svcd says if it knows it (its
-/// files are for root's eyes alone, and a service it holds back as rogue
-/// is not enabled whatever the file says); else its file in /etc/svc.d
+/// Whether service `name` is enabled: as svcd says if it knows it (the
+/// files are for root's eyes alone; its word is what they said when it
+/// last read them, so a rogue whose file is gone is off); else its file in
+/// /etc/svc.d
 /// reads and does not say `svc.disabled=1`. No such file is off; a file
 /// that cannot be read is not known, which is not off (a user without
 /// svcd would be told every enabled service is disabled).
 fn enabled(name: &str, rows: Option<&[Row]>) -> io::Result<bool> {
     if let Some(r) = rows.into_iter().flatten().find(|r| r.name == name) {
-        return Ok(!matches!(r.state.as_str(), "disabled" | "rogue"));
+        return Ok(r.listed == "on");
     }
     let mut path = String::from(ENABLED);
     path.push('/');

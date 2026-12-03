@@ -55,7 +55,8 @@ enum State {
     Disabled,
     Waiting,
     Running,
-    /// Told to end by SIGTERM, not yet ended: not started again by `ended`.
+    /// Told to end by SIGTERM, not yet ended: `ended` stops it, or, for a
+    /// restart's stop, starts it again.
     Stopping,
     /// Ended because it was told to: svcd does not start it again.
     Stopped,
@@ -78,15 +79,27 @@ impl State {
     }
 }
 
-/// What /etc/svc.d says of a service now. It only matters to one that is
-/// running: that and not `On` is a rogue, kept until it ends.
+/// What /etc/svc.d says of a service now, apart from how its process is
+/// (`State`): the second word of its status that svctl reads. A service
+/// that is running or stopping and not `On` is a rogue.
 #[derive(Clone, Copy, PartialEq)]
 enum Listed {
     On,
     /// Its file says `svc.disabled=1`.
     Off,
-    /// No file names it (any more): dropped when it ends.
+    /// No file names it (any more): dropped when it ends, unless a
+    /// restart is pending.
     Gone,
+}
+
+impl Listed {
+    fn word(self) -> &'static str {
+        match self {
+            Listed::On => "on",
+            Listed::Off => "off",
+            Listed::Gone => "gone",
+        }
+    }
 }
 
 struct Service {
@@ -255,25 +268,20 @@ fn fresh(s: &mut Service, me: &users::Cred) {
 /// Read /etc/svc.d again (SVC_REREAD). A service of the same name that is
 /// running or stopping keeps its process, state, starts again, last end
 /// and deadline, so a reread changes nothing about a stop in progress; it
-/// takes the new settings for its next start. Any other keeps what it was
-/// (done, failed, stopped) unless its file now says `svc.disabled=1`, and
-/// a disabled one whose file now says otherwise is waiting: never started
-/// here, only by `start` or at the next boot. A service with no file now
-/// is dropped, unless it is running: kept, as a rogue, until it ends.
+/// takes the new settings and what its file says (`listed`) for its next
+/// start. Any other keeps its state (done, failed, stopped) but for one
+/// never started since the files were read, which is waiting or disabled
+/// as its file now says: never started here, only by `start` or at the
+/// next boot. A service with no file now is dropped, unless it is running:
+/// kept, as a rogue, until it ends.
 fn reread(all: &mut Vec<Service>) {
     let mut old = core::mem::take(all);
     for mut n in load() {
         if let Some(k) = old.iter().position(|o| o.name == n.name) {
             let o = old.remove(k);
-            n.state = if matches!(o.state, State::Running | State::Stopping) {
-                o.state
-            } else if n.state == State::Disabled {
-                State::Disabled
-            } else if o.state == State::Disabled {
-                State::Waiting
-            } else {
-                o.state
-            };
+            if !matches!(o.state, State::Waiting | State::Disabled) {
+                n.state = o.state;
+            }
             (n.child, n.restarts, n.last, n.deadline, n.again) = (o.child, o.restarts, o.last, o.deadline, o.again);
         }
         all.push(n);
@@ -285,19 +293,19 @@ fn reread(all: &mut Vec<Service>) {
     }
 }
 
-/// SVC_STATUS's text: a line per service, `NAME STATE PID RESTARTS LAST`,
+/// SVC_STATUS's text: a line per service, `NAME STATE LISTED PID RESTARTS LAST`,
 /// where PID is `-` with no process and LAST is `-` or how it last ended
-/// (`exit=N`, `signal=N` or `fault=N`). A running service that is not
-/// enabled says `rogue` for its state. Words, as NTP_STATUS, so that
-/// svctl splits them, and no name has a space (trysvc::valid_name).
+/// (`exit=N`, `signal=N` or `fault=N`). STATE is how its process is,
+/// LISTED what /etc/svc.d says of it (`on`, `off` or `gone`), so svctl
+/// can say rogue for a running one that is not on. Words, as NTP_STATUS,
+/// so that svctl splits them, and no name has a space (trysvc::valid_name).
 fn status(all: &[Service]) -> Vec<u8> {
     let mut out = Vec::new();
     for s in all {
         // A name may be longer than a Line holds.
         out.extend_from_slice(s.name.as_bytes());
         let mut line = Line::new();
-        let rogue = s.state == State::Running && s.listed != Listed::On;
-        line.byte(b' ').str(if rogue { "rogue" } else { s.state.word() }).byte(b' ');
+        line.byte(b' ').str(s.state.word()).byte(b' ').str(s.listed.word()).byte(b' ');
         match &s.child {
             Some(c) => line.num(c.id() as i64),
             None => line.byte(b'-'),
@@ -528,8 +536,7 @@ fn spawn(args: &[u8], ids: RunAs) -> io::Result<Child> {
 /// asked for the restart); one whose file is gone is otherwise left for
 /// the caller to drop. Else it is done if it exited, and started again
 /// until it has been too often, as any service is: only a stop asked for
-/// says it should stay down. A service whose file says `svc.disabled=1`
-/// is disabled once it is not running, as a reread leaves it.
+/// says it should stay down.
 fn ended(s: &mut Service, me: &users::Cred) {
     let status = s.child.take().and_then(|mut c| c.wait().ok());
     s.last = status;
@@ -545,9 +552,6 @@ fn ended(s: &mut Service, me: &users::Cred) {
         s.state = State::Done; // dropped by the caller
     } else {
         unasked(s, me);
-    }
-    if s.state != State::Running && s.listed == Listed::Off {
-        s.state = State::Disabled;
     }
 }
 
