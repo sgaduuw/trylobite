@@ -1664,7 +1664,9 @@ lists and changes the services:
 - `svctl enable NAME` puts the service's file in `/etc/svc.d`, taken from
   there if it is there, else from its shipped copy in `/usr/share/svc`,
   without its `svc.disabled` lines (byte for byte what the build's
-  `enable_text` makes), and `svctl disable NAME` sets `svc.disabled=1`.
+  `enable_text` makes), and `svctl disable NAME` sets `svc.disabled=1`
+  (a service that has only its shipped copy is off already: `NAME is
+  already off`, exit 0, and nothing is written).
   `svctl set NAME KEY VALUE` puts `KEY=VALUE` in the first line of that
   key, or at the end, and drops later lines of it; `svctl get NAME [KEY]`
   prints the file, or a value. Each of the three that write then asks

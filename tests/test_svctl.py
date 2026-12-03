@@ -541,6 +541,23 @@ def test_disable_leaves_it_running_as_rogue(shell):
     assert (uid, gid, mode) == (0, DHCP_GID, FILE_MODE)
 
 
+def test_disable_of_a_shipped_only_service_is_already_off(shell):
+    # It has no file in /etc/svc.d, so it is off already: said, exit 0,
+    # nothing written. A name nothing has is still an error.
+    console, disk = boot(
+        shell,
+        {"a": spinner()},
+        "svctl disable t\necho $?\nsvctl disable nosuch\nsvctl ls off\n",
+        shipped={"t": SHIPPED_T},
+    )
+    assert output_of(console, "svctl disable t") == "t is already off\n", console
+    assert output_of(console, "echo $?") == "0\n", console
+    out = output_of(console, "svctl disable nosuch")
+    assert out == "svctl: no service nosuch\nsh: exit 1\n", console
+    assert output_of(console, "svctl ls off") == "t\n", console
+    assert sorted(files_of(disk)) == ["a"]
+
+
 def test_reread_adds_and_drops(shell):
     # n comes with `enable`'s reread: listed, not started. b's file moved
     # away while it runs, then a reread of its own (svcask 5): b is kept

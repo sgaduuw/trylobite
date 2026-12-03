@@ -35,8 +35,10 @@
 //! one (root's, in the group of the user it names, mode 640) to a name of
 //! its own and renamed into place, so svcd never reads half a file, and
 //! one svcd would leave out (no such user, a line it cannot read) is not
-//! written. Each then asks svcd to read the files again, which starts and
-//! stops nothing: `disable` leaves a running service running, as a rogue.
+//! written. `disable` of a service with only its shipped copy says it is
+//! off already and writes nothing. Each then asks svcd to read the files
+//! again, which starts and stops nothing: `disable` leaves a running
+//! service running, as a rogue.
 //! Without svcd the files change all the same and the reread is said and
 //! skipped.
 //!
@@ -261,6 +263,19 @@ fn edit(name: &str, share: bool, key: &str, value: Option<&str>) -> i32 {
             Some(v) => trysvc::set(&text, key, v),
             None => trysvc::unset(&text, key),
         },
+        // A service that is only shipped has no file to say it is disabled:
+        // it is off already (what `disable` and `set svc.disabled 1` ask),
+        // and a file made just to say so would be one for svcd to read,
+        // which `enable` is for. Checked here, where the file is missing, so
+        // the usual path pays for no more calls than it did.
+        Err(e)
+            if e.raw_os_error() == Some(sys::E_NOENT)
+                && value == Some("1")
+                && key == "svc.disabled"
+                && matches!(fs::exists(join(&[SHIPPED, "/", name])), Ok(true)) =>
+        {
+            return Line::new().str(name).str(" is already off").print().is_err() as i32;
+        }
         Err(e) if e.raw_os_error() == Some(sys::E_NOENT) => {
             complain(&join(&["no service ", name]));
             return 1;
