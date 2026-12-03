@@ -30,8 +30,8 @@
 //!
 //! A held call is the server's to end, as part of it may have happened:
 //! when no thread can take a caught signal now, the server holding the
-//! call of the first held thread that lets it in is told (`tell_server`),
-//! and its receive gives NOTE_INTR naming that thread if the call is still
+//! call of each held thread that lets it in is told (`tell_server`), and
+//! its receive gives NOTE_INTR naming that thread if the call is still
 //! held and the signal still waits then (ipc.rs, take_notice). The
 //! server answers E_INTR, or what the call has done, or goes on holding
 //! it. The console server also answers its own held reads with E_INTR
@@ -172,21 +172,25 @@ pub fn post(sp: Proc, sig: Word) -> Word {
 }
 
 /// No thread of process `sp` can take caught signal bit `b` now: tell
-/// the server holding the call of the first thread that lets it in and
-/// waits for a reply (ST_REPLY), if one does. The thread is marked
-/// (PCB_INTR) and the server roused (PCB_INTRS), and its receive gives
-/// NOTE_INTR naming the thread if the call is still held then
-/// (ipc.rs, take_notice). The server decides what the call did; the
-/// kernel never cuts it short, since part of it may have happened.
+/// the server holding the call of each thread that lets it in and waits
+/// for a reply (ST_REPLY). Each such thread is marked (PCB_INTR) and its
+/// server roused (PCB_INTRS), and that server's receive gives NOTE_INTR
+/// naming the thread if the call is still held and the signal still
+/// waits then (ipc.rs, take_notice). Every one is told, not the first
+/// alone, since a server that ignores the notice would otherwise keep
+/// the handler waiting behind a call another server would have answered;
+/// once one thread takes the signal, the other notices name nobody. Two
+/// servers that answer before the handler runs may both answer E_INTR,
+/// which is true of each call: nothing of it happened. The server decides
+/// what the call did; the kernel never cuts it short, since part of it
+/// may have happened.
 fn tell_server(sp: Proc, b: i32) {
-    let mut told = false;
     each_thread(sp, |t| {
-        if !told && set_of(t, PCB_SIGMASK) & b == 0 && t.is(ST_REPLY) {
+        if set_of(t, PCB_SIGMASK) & b == 0 && t.is(ST_REPLY) {
             t.set(PCB_INTR, 1);
             let s = Proc::of(t.get(PCB_PEER));
             s.set(PCB_INTRS, 1);
             s.rouse();
-            told = true;
         }
     });
 }

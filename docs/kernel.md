@@ -662,14 +662,18 @@ A call a server holds is not cut short: part of it may have happened
 (some of a write gone into a pipe), and only the server knows. When no
 thread of the process can take a caught signal now (none running,
 ready, or in a wait the kernel may cut short), the kernel tells the
-server holding the call of the first held thread that lets it in:
-that thread is marked (`PCB_INTR`) and the server roused
+server holding the call of each held thread that lets it in: each
+such thread is marked (`PCB_INTR`) and its server roused
 (`PCB_INTRS`), and the server's `receive` gives `NOTE_INTR` naming the
 thread, after every other notice. The notice is checked as `receive`
 gives it: it names the thread only if the server still holds its call
 and a signal its mask lets in still waits, so a call answered in the
 meantime, or a signal another thread took, gives none, and each mark
-gives at most one. The server answers as the call stands: `E_INTR` for
+gives at most one. Every held thread's server is told, so that one
+which ignores the notice cannot keep the handler waiting behind a call
+another would answer; the first answer lets a thread take the signal,
+and the other notices then name nobody. Two servers that answer before
+the handler runs may both answer `E_INTR`, which is true of each call. The server answers as the call stands: `E_INTR` for
 a call nothing of has happened, so that calling again is right, or
 what has happened, such as a write's count. The handler runs as the
 reply takes the thread back to user mode. A process that is stopped is
