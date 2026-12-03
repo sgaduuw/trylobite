@@ -1250,6 +1250,14 @@ whose copy fails before any of it is in is `E_FAULT`, and one that
 fails part way answers how much went in, since a reader may have that
 already.
 
+A caught signal to a caller whose read or write the server holds
+(`NOTE_INTR`, Signals) ends the call as it stands. A held read has
+taken nothing, since a read waits only while its pipe has nothing for
+it: it answers `E_INTR`, and what is written later goes to the next
+read. A held write answers how much of it went in, or `E_INTR` if none
+did, so that trystd writes the rest, or all of it, again, and no tryte
+goes in twice.
+
 ## The shell
 
 Program 0 of the `shell.s` build is `user/init.s`. It starts the
