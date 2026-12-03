@@ -255,11 +255,27 @@ fn next_caller(after: *mut u8, start: *mut u8, end: *mut u8, me: Word) -> *mut u
 /// handed what comes for whoever runs next (console input typed after
 /// Ctrl-Z). unpark wakes the server when it does. The test is here, so
 /// that the bounded walk and receive's fallback lap both make it.
+///
+/// The caller's own PCB_SIGNOTE filters first, one small load, and only a
+/// caller with its note set is asked about its process: while a process
+/// is halted, each of its threads waiting in a call has its note set.
+/// stop() and jobs::join set the note as they halt it; renote keeps it set
+/// while halted, so neither a thread that clears it in sigmask or
+/// sigreturn on another hart before it parks nor a thread started then
+/// (inherit_thread) is without one; rk_signal clears it only for the
+/// thread resuming, after its own halted test, or for an ending process,
+/// whose queued threads thread::end has already taken out of their calls;
+/// and unpark recomputes it only once the process may go on. Checking
+/// halted alone cost the benchmark 0.69% of its steps with no process
+/// stopped (CONTEXT.md, 2026-12-03).
 #[inline(always)]
 fn first_caller(mut at: *mut u8, end: *mut u8, me: Word) -> *mut u8 {
     while at < end {
         let c = Proc(at);
-        if c.is(ST_CALL) && c.get(PCB_PEER) == me && !signal::halted(c.space()) {
+        if c.is(ST_CALL)
+            && c.get(PCB_PEER) == me
+            && (load_small_at(c.0, PCB_SIGNOTE) == 0 || !signal::halted(c.space()))
+        {
             return at;
         }
         at = at.wrapping_offset(PCB_SIZE as isize);

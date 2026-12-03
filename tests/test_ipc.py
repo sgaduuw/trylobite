@@ -1310,3 +1310,88 @@ c_hits: .word 0
         *(1, 0, L["ST_CALL"], L["KILL_STOPPED"], L["KILL_CAUGHT"], ALARM),
         *(L["KILL_CAUGHT"], taken(1), 0, ALARM, 42 * 1000 + 100 + 2),
     ], result.console
+
+
+def test_a_running_callers_queued_call_is_taken_with_its_note_set():
+    # Two threads of one process each call init, which has not received;
+    # a caught SIGUSR1 then cuts one call short (post wakes one thread),
+    # and leaves the other queued with its signal note set, its process
+    # running. receive asks a caller with its note set whether its process
+    # is halted, rather than passing over it: init takes both calls, the
+    # interrupted one made again. The client exits with c_hits * 100 + the
+    # calls its threads made.
+    client = f"""
+        .gp   USER_GP
+        li    a0, SYS_SIGACTION
+        li    a1, SIGUSR1
+        li    a2, SIG_CATCH
+        la    a3, c_h
+        sys
+        li    a0, SYS_THREAD
+        la    a1, c_call
+        li    a2, V_USER - 3000
+        li    a3, 0
+        li    a4, 0
+        sys
+        mv    s3, a0                   # s3: the second thread
+        li    a0, SYS_SEND             # init: the thread to watch
+        li    a1, 0
+        mv    a2, s3
+        sys
+        call  c_one
+        li    a0, SYS_JOIN
+        mv    a1, s3
+        li    a2, JOIN_WAIT
+        sys
+        lw    t0, c_hits
+        li    t1, 100
+        mul   t0, t0, t1
+        lw    a1, c_calls
+        add   a1, a1, t0
+        {EXIT}
+c_call: call  c_one
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys
+# c_one: call init until the call is not cut short, counting each.
+c_one:  mv    s4, ra
+1:      lw    t0, c_calls              # two threads: a slip costs one count
+        addi  t0, t0, 1
+        sw    t0, c_calls
+        li    a0, SYS_CALL
+        li    a1, 0
+        li    a2, 7
+        li    a3, 8
+        li    a4, 9
+        li    a5, 10
+        sys
+        li    t0, E_INTR
+        beq   a0, t0, 1b
+        mv    ra, s4
+        ret
+c_h:    lw    t0, c_hits
+        addi  t0, t0, 1
+        sw    t0, c_hits
+        li    a0, SYS_SIGRETURN
+        sys
+        .align 1
+c_hits: .word 0
+c_calls: .word 0
+"""
+    init = report(
+        spawn(1, "s1"),
+        "li a0, SYS_RECV\n        sys\n        mv s2, a0\n        mv a0, zero",
+        until_state("s2", "ST_CALL"),
+        until_state("s1", "ST_CALL"),
+        signal("SIGUSR1", "s1"),
+        TAKE_CALL + "\n        li a0, 0",
+        REPLY_42,
+        TAKE_CALL + "\n        li a0, 0",
+        REPLY_42,
+        f"{wait_for('s1')}\n        mv a0, a1",
+    )
+    result = run(init, client)
+    assert said(result) == [
+        *(1, 0, L["ST_CALL"], L["ST_CALL"], L["KILL_CAUGHT"]),
+        *(0, 0, 0, 0, 100 + 3),
+    ], result.console
