@@ -1288,7 +1288,10 @@ taken nothing, since a read waits only while its pipe has nothing for
 it: it answers `E_INTR`, and what is written later goes to the next
 read. A held write answers how much of it went in, or `E_INTR` if none
 did, so that trystd writes the rest, or all of it, again, and no tryte
-goes in twice.
+goes in twice. A stop ends a held call the same way: a stopped reader's
+read answers `E_INTR`, and what is written while it is stopped waits in
+the pipe for its next read, made once it goes on; a stopped writer
+learns how much went in and writes the rest then.
 
 ## The shell
 

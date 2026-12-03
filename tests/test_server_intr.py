@@ -110,6 +110,29 @@ cbuf:   .zero 5"""
     ]
 
 
+@HARTS
+def test_a_stopped_pipe_reader_is_answered_and_the_tryte_waits_for_it(harts):
+    # The reader catches nothing and is stopped while its read waits: the
+    # kernel tells the pipe server, which answers E_INTR, so the tryte
+    # written while it is stopped stays in the pipe. After SIGCONT the
+    # reader's first read returns E_INTR and its second gets the tryte.
+    init = report(
+        PIPE,
+        spawn(1, "s1"),
+        held("s1"),
+        kill("SIGSTOP", "s1"),
+        io("SYS_WRITE", 1, "msg", 1),
+        kill("SIGCONT", "s1"),
+        waited("s1"),
+        data=PINFO + 'msg: .string "x"\n',
+    )
+    result = run_kernel(init, child(TWO_READS), pipes=True, harts=harts)
+    assert said(result) == [
+        *(0, 0, 0, L["KILL_STOPPED"], 1, L["KILL_CAUGHT"]),
+        *(L["WAIT_EXITED"], two_reads(0, L["E_INTR"])),
+    ]
+
+
 # The writer: n trytes, the k-th k % 7 + 1, written to the pipe's write
 # end, descriptor 1, after closing its read end: first `first` of them,
 # then the rest, a write at a time, a write E_INTR ends made again whole,
