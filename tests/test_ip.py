@@ -7,9 +7,10 @@ import re
 
 import pytest
 
-from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+from tests.kernel import EXIT, ROOT, assemble_file, bin_disk, run_image, wait_for
 from tests.kernel import run as run_kernel
 from tests.test_files import L, report, said
+from tests.test_pipes import GO, NOWHERE, PAGE_END, PINFO, go, spawn
 
 OURS = (10 << 24) + 2  # 10.0.0.2, the server's address until told otherwise
 WAIT = 100_000  # rounds a ping may take: each frame waits up to 1,000 for the link
@@ -41,6 +42,22 @@ def ping(address: int, seq: int = 1, wait: int = WAIT) -> str:
         li    a0, 1
 1:"""
     )
+
+
+def until(pid: str, state: str) -> str:
+    """Wait until process pid's PI_STATE is state (data=PINFO): ST_RECV
+    for one waiting for init's go, ST_REPLY for one whose call the IP
+    server holds."""
+    return f"""
+7:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, {pid}
+        la    a2, pinfo
+        sys
+        lw    t0, pinfo + PI_STATE
+        li    t1, {state}
+        bne   t0, t1, 7b"""
 
 
 def test_a_ping_to_its_own_address_comes_back():
@@ -306,6 +323,79 @@ def test_datagrams_wait_for_receives_oldest_first():
     ], result.console
 
 
+# A receive whose copy to the caller fails leaves the datagram for the
+# next, whether it was kept for a receive to come or came while one
+# waited.
+
+
+def test_a_receive_that_cannot_copy_out_keeps_the_datagram_it_had_kept():
+    # The loopback link gives frames back in the order they went, and
+    # the server takes them in that order, so once a ping to our own
+    # address has come back the datagram sent before it has been kept.
+    result = run(
+        report(
+            ip_call("IP_BIND", 4000),
+            send("one"),
+            ping(OURS),
+            ip_call("IP_RECEIVE", NOWHERE, 1600, WAIT),
+            ip_call("IP_RECEIVE", PAGE_END, 1600, WAIT),  # its first tryte
+            ip_call("IP_RECEIVE", "rbuf", 1600, WAIT),
+            tryte_at("rbuf", 6),
+            ip_call("IP_RECEIVE", "rbuf", 1600, 20_000),  # nothing more
+            data=datagram("one", 4000, "a") + RBUF,
+        )
+    )
+    assert said(result) == [
+        *(4000, 0, 1, L["E_FAULT"], L["E_FAULT"]),
+        *(7, ord("a"), L["E_TIMEDOUT"]),
+    ], result.console
+
+
+def test_a_waiting_receive_that_cannot_copy_out_keeps_the_datagram():
+    # Program 1 binds port 9000 and, at init's go, waits to receive into
+    # an address it does not have; init sends it a datagram. The test
+    # depends on init sending only once that receive is held (ST_REPLY),
+    # so the datagram comes to a waiting receive rather than being kept;
+    # waiting for the child in ST_RECV first rules out its bind as the
+    # held call seen. The child exits with its next receive's answer
+    # times 1000 plus the first's. PINFO comes before the datagram:
+    # proc fills from the tryte before pinfo, and after the datagram
+    # that tryte, past its alignment, would be part of it.
+    child = (
+        ip_call("IP_BIND", 9000)
+        + GO
+        + ip_call("IP_RECEIVE", NOWHERE, 1600, 0)
+        + "\n        mv    s1, a0"
+        + ip_call("IP_RECEIVE", "rbuf", 1600, WAIT)
+        + f"""
+        li    t0, 1000
+        mul   a1, a0, t0
+        add   a1, a1, s1
+        li    a0, SYS_EXIT
+        sys
+        .gp   USER_GP
+{RBUF}
+"""
+    )
+    init = f"""
+        .gp   USER_GP
+        {ip_call("IP_BIND", 5000)}
+        {spawn(1, "s5")}
+        {until("s5", "ST_RECV")}
+        {go("s5")}
+        {until("s5", "ST_REPLY")}
+        {send("dgram")}
+        {wait_for("s5")}
+        li    a1, 0
+        {EXIT}
+{PINFO}
+{datagram("dgram", 9000, "ternary")}
+"""
+    result = run(init, "        .gp   USER_GP\n" + child)
+    assert result.code_of(0) == 0, result.console
+    assert result.code_of(3) == (6 + 7) * 1000 + L["E_FAULT"], result.console
+
+
 def test_udp_calls_refuse_what_cannot_be_done():
     result = run(
         report(
@@ -366,12 +456,14 @@ def test_nc_sends_to_the_echo_service_and_prints_what_comes_back():
 
 
 def io(call: str, fd: str, buffer: str = "rbuf", n: int | str = 1600) -> str:
-    """read or write on the descriptor in the register or word fd."""
+    """read or write on the descriptor in the register or word fd, with
+    the buffer a label or an address (NOWHERE, PAGE_END)."""
     load = f"mv    a1, {fd}" if fd.startswith("s") else f"lw    a1, {fd}"
+    address = "la" if buffer.isidentifier() else "li"
     return f"""
         li    a0, {call}
         {load}
-        la    a2, {buffer}
+        {address}    a2, {buffer}
         li    a3, {n}
         sys"""
 
@@ -589,6 +681,106 @@ def test_shutdown_ends_one_direction_and_leaves_the_other():
     assert said(result) == [0, 0, 1, 5, 0, L["E_PIPE"], 5, 0, 3, 3, 0, 0, 0], (
         result.console
     )
+
+
+# A failed read or write takes or adds nothing, as with pipes: a read
+# whose copy to the caller fails leaves the octets for the next read,
+# and a write whose copy from the caller fails part way says how much
+# went in before.
+TBUF = 3 * 1460  # octets a connection holds each way (IPD_TBUF in user/ipd.s)
+
+
+def test_a_tcp_read_that_cannot_copy_out_leaves_the_octets():
+    # s1 closes after writing, so each read finds the octets or the end
+    # and none waits for ever.
+    result = run(
+        report(
+            ip_call("IP_LISTEN", 9000),
+            ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
+            ip_call("IP_ACCEPT") + "\n        mv    s2, a0",
+            io("SYS_WRITE", "s1", "hello", 5),
+            close("s1"),
+            io("SYS_READ", "s2", NOWHERE, 5),
+            io("SYS_READ", "s2", PAGE_END, 5),  # its first tryte is the caller's
+            io("SYS_READ", "s2"),
+            tryte_at("rbuf", 4),
+            io("SYS_READ", "s2"),  # then the end
+            close("s2"),
+            data='hello: .ascii "hello"\n' + RBUF,
+        )
+    )
+    assert said(result) == [
+        *(0, 0, 1, 5, 0),
+        *(L["E_FAULT"], L["E_FAULT"], 5, ord("o"), 0, 0),
+    ], result.console
+
+
+def test_a_tcp_write_whose_copy_in_fails_part_way_says_how_much_went_in():
+    # From TBUF octets before the end of the image's page, a write of
+    # more than TBUF: the first TBUF go in at once, and once they are
+    # acknowledged the copy of the rest fails at the page's end. A write
+    # whose first copy fails put nothing in, and is E_FAULT.
+    result = run(
+        report(
+            ip_call("IP_LISTEN", 9000),
+            ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
+            ip_call("IP_ACCEPT") + "\n        mv    s2, a0",
+            io("SYS_WRITE", "s1", NOWHERE, 5),
+            io("SYS_WRITE", "s1", f"{PAGE_END} + 1 - {TBUF}", TBUF + 100),
+            io("SYS_READ", "s2", "big", TBUF),  # what went in,
+            close("s1"),
+            io("SYS_READ", "s2", "big", TBUF),  # and nothing more
+            close("s2"),
+            data=f"big: .zero {TBUF}\n",
+        )
+    )
+    assert said(result) == [0, 0, 1, L["E_FAULT"], TBUF, TBUF, 0, 0, 0], result.console
+
+
+HELD = 2 * TBUF + 1000  # more than our buffer and the other end's window
+
+
+def test_a_tcp_write_held_when_the_connection_resets_says_how_much_went_in():
+    # Program 1 listens and, at init's go, ends without accepting, which
+    # resets the connection program 2 made to it. Program 2 connects,
+    # then at init's go writes more than its buffer and the other end's
+    # window take, so the write is held with some of it in: one buffer's
+    # worth, or two once the first is acknowledged. Init has program 1
+    # end once the write is held. The write answers how much went in;
+    # the next write, with none in, and the next read are E_RESET. The
+    # write is from the end of the program's one page: a buffer of its
+    # own would make its image two pages.
+    listener = f"""
+        .gp   USER_GP
+        {ip_call("IP_LISTEN", 9000)}
+        {GO}
+        li    a1, 0
+        {EXIT}
+"""
+    writer = report(
+        connect_retrying(9000),
+        GO,
+        io("SYS_WRITE", "s1", f"{PAGE_END} + 1 - {HELD}", HELD),
+        io("SYS_WRITE", "s1", "buf", 5),
+        io("SYS_READ", "s1", "buf", 5),
+    )
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {spawn(2, "s2")}
+        {until("s2", "ST_RECV")}
+        {go("s2")}
+        {until("s2", "ST_REPLY")}
+        {go("s1")}
+        {wait_for("s2")}
+        {wait_for("s1")}
+        li    a1, 0
+        {EXIT}
+{PINFO}
+"""
+    said_ = said(run(init, listener, writer))
+    assert said_[:2] == [0, 1] and said_[3:] == [L["E_RESET"]] * 2, said_
+    assert said_[2] in (TBUF, 2 * TBUF), said_
 
 
 # A file of 3,000 octets: more than a segment, and more than a
