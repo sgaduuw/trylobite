@@ -53,8 +53,11 @@ def test_a_hart_outside_the_middle_nine_is_not_started():
 
 
 def test_a_removed_hart_can_come_back():
-    # Hart 1 is gone by about time 210000 (it leaves at its next pick,
-    # up to a slice after the event); the work lasts past its return.
+    # Hart 1 is gone by about time 250000 (it leaves at its next pick;
+    # 2026-12-03 it had stopped by 250000 at one build and only by 255000
+    # at the next, which moved code alone). It must have stopped when the
+    # plug comes, or start_hart passes over the event, so the plug comes
+    # at 300000; the work lasts past its return.
     longer = spin_then_hart(200_000)
     result = run(
         SPAWN_BOTH,
@@ -62,7 +65,7 @@ def test_a_removed_hart_can_come_back():
         longer,
         harts=3,
         unplug=[(150_000, 1)],
-        plug=[(250_000, 1)],
+        plug=[(300_000, 1)],
     )
     assert result.exit_code == 0
     lines = result.console.splitlines()
