@@ -155,9 +155,9 @@ resume:
         lw    t2, PCB_FPU + 21(s0)
         sw    t2, 15(t1)
 2:
-        csrr  t0, time                 # a whole slice from now: time the
-        sw    t0, PCB_RAN(s0)          # (and it runs from now: ktrap counts)
-        addi  t0, t0, QUANTUM          # kernel spent on others is not its;
+        csrr  t0, time                 # it runs from now (ktrap counts);
+        sw    t0, PCB_RAN(s0)          # its slice ends when pick said, not
+        lw    t0, PCB_SLICE(s0)        # a slice after each call it makes,
         lw    t1, sleepers             # but no later than the earliest
         beqz  t1, 3f                   # sleeper's time, which only a pick
         lw    t1, next_wake            # wakes: a long slice must not make

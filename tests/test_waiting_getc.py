@@ -11,6 +11,7 @@ import re
 from tests.kernel import (
     EXIT,
     GETC,
+    GETPID_LOOP,
     ROOT,
     SPAWN_BOTH,
     after_boot,
@@ -131,3 +132,17 @@ def test_input_wakes_a_reader_while_another_process_keeps_the_hart_busy():
     )
     assert f"process 2 exited with code {ord('q')}" in out, out
     assert "process 3 exited" not in out, out  # it was still spinning
+
+
+def test_input_wakes_a_reader_while_another_process_keeps_making_system_calls():
+    # On one hart the looper is running when the input comes. The
+    # interrupt hands it back to the looper, which still makes the call
+    # after call it was making; the console server and the reader it
+    # wakes get the hart when the looper's slice ends.
+    out = debug_session(
+        build(SPAWN_BOTH, ONE, GETPID_LOOP, console=True),
+        f"{WAIT}input q\n{WAIT}",
+        harts=1,
+    )
+    assert f"process 2 exited with code {ord('q')}" in out, out
+    assert "process 3 exited" not in out, out  # it was still asking

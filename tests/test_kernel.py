@@ -9,6 +9,7 @@ from tests.kernel import (
     BREAKPOINT,
     DONE,
     EXIT,
+    GETPID_LOOP,
     LOAD_PAGE_FAULT,
     REGISTERS,
     ROOT,
@@ -21,6 +22,7 @@ from tests.kernel import (
     run,
     run_image,
     send_to_2,
+    start,
 )
 
 
@@ -44,6 +46,21 @@ def test_the_timer_preempts_a_process_that_never_yields():
     result = run(SPAWN_BOTH, "1: j 1b", DONE, max_steps=400_000)
     assert result.exit_code is None  # the spinner keeps the machine alive
     assert result.code_of(2) == 0
+
+
+@pytest.mark.parametrize("harts", [1, 3])
+def test_the_timer_preempts_a_process_that_keeps_making_system_calls(harts):
+    # One child per hart, each asking for its pid forever. Init yields
+    # to them and can only run again, and exit, if a child's slice ends
+    # though it keeps entering the kernel: a slice starts when a thread
+    # is dispatched, not each time a call returns.
+    init = f"""{"".join(start(1) for _ in range(harts))}
+        li    a0, SYS_YIELD
+        sys
+        {DONE}"""
+    result = run(init, GETPID_LOOP, harts=harts, max_steps=600_000)
+    assert result.exit_code is None  # the children keep the machine alive
+    assert result.code_of(0) == 0
 
 
 def test_processes_share_virtual_addresses_but_not_memory():
