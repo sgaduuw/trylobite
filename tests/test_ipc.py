@@ -3,9 +3,26 @@ and copyout while a server holds a call, notices of processes that end,
 and the several block windows a server keeps its blocks in."""
 
 import re
+import tempfile
+from pathlib import Path
 
-from tests.kernel import EXIT, TABLE_PAGES, exit_with, new_disk, run, wait_for
-from tests.test_files import PUTN, said
+import pytest
+
+from tests.kernel import (
+    _WORK,
+    EXIT,
+    ROOT,
+    TABLE_PAGES,
+    build,
+    exit_with,
+    new_disk,
+    run,
+    run_image,
+    wait_for,
+)
+from tests.test_files import PUTN, L, said
+from tests.test_spawnw import BIG, disk_blocks, loadw, read_into, spawnw_from_window_0
+from tools.fs import program_file
 
 E_NOPROC, E_SELF, E_FAULT, E_INVAL = -2, -3, -12, -10  # include/layout.s
 
@@ -568,3 +585,409 @@ def test_an_alarm_wakes_receive_once_its_time_has_come():
     result = run(program)
     assert result.code_of(0) == 4, result.console
     assert "all processes exited" in result.console
+
+
+# --- receive's order -------------------------------------------------------------
+#
+# receive takes the callers waiting for it round robin by slot: the first
+# calling one after the one it took last (PCB_TURN), wrapping past the
+# table's end. These tests pin that order, with init as the server, so a
+# change to how receive finds its callers cannot change it unnoticed.
+
+# A caller: it waits for init's word, then calls init, process 0, and exits
+# with what the call returned.
+CALLER = f"""
+        li    a0, SYS_RECV
+        sys
+        li    a0, SYS_CALL
+        li    a1, 0
+        li    a2, 0
+        li    a3, 0
+        sys
+        {exit_with("a0")}
+"""
+
+# CALLER, but it catches SIGUSR1, and calls again when that cuts its call
+# short: its first call's w1 is 1; the second's w1 is 2 and its w2 what the
+# first returned.
+CATCHER = f"""
+        .gp   USER_GP
+        li    a0, SYS_SIGACTION
+        li    a1, SIGUSR1
+        li    a2, SIG_CATCH
+        la    a3, ct_handler
+        sys
+        li    a0, SYS_RECV
+        sys
+        li    a0, SYS_CALL
+        li    a1, 0
+        li    a2, 1
+        li    a3, 0
+        sys
+        mv    a3, a0
+        li    a0, SYS_CALL
+        li    a1, 0
+        li    a2, 2
+        sys
+        {exit_with("a0")}
+ct_handler:
+        li    a0, SYS_SIGRETURN
+        sys
+"""
+
+
+def go(pid: str) -> str:
+    """Give the caller in register pid init's word: it calls."""
+    return f"li a0, SYS_SEND\n        mv a1, {pid}\n        li a2, 1\n        sys"
+
+
+def calling(*pids: str) -> str:
+    """Wait until each process named, by register, is calling (ST_CALL),
+    as proc reports it."""
+    return "".join(
+        f"""
+6:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, {pid}
+        la    a2, pinfo
+        sys
+        la    t0, pinfo
+        lw    t0, PI_STATE(t0)
+        li    t1, ST_CALL
+        bne   t0, t1, 6b"""
+        for pid in pids
+    )
+
+
+def serve(n: int, *words: str) -> str:
+    """Receive n calls, leaving notices aside, and print each caller and
+    the call's words named (a1, a2), then reply 0."""
+    prints = "".join(
+        f"\n        mv    a0, s{7 + k}\n        call  putn" for k in range(len(words))
+    )
+    saves = "".join(f"\n        mv    s{7 + k}, {w}" for k, w in enumerate(words))
+    return f"""
+        li    s0, {n}
+7:      li    a0, SYS_RECEIVE
+        sys
+        li    t0, FROM_KERNEL
+        beq   a0, t0, 7b
+        mv    s6, a0{saves}
+        call  putn{prints}
+        li    a0, SYS_REPLY
+        mv    a1, s6
+        li    a2, 0
+        sys
+        addi  s0, s0, -1
+        bnez  s0, 7b"""
+
+
+# Then nobody else calls: with an alarm set, receive gives the alarm, not
+# a call (endings of the callers it served are passed over). Prints -1,
+# FROM_KERNEL, or the caller that did call.
+QUIET = """
+        csrr  a1, time
+        li    t0, 20000
+        add   a1, a1, t0
+        li    a0, SYS_ALARM
+        li    a2, ALARM_NOTICE
+        sys
+8:      li    a0, SYS_RECEIVE
+        sys
+        li    t0, FROM_KERNEL
+        bne   a0, t0, 9f
+        li    t0, NOTE_ALARM
+        bne   a1, t0, 8b
+9:      call  putn"""
+
+# init's data for calling() and putn: one per build.
+SERVER_DATA = f"""
+        li    a1, 0
+        {EXIT}
+        .align 1
+pinfo:  .words 7
+{PUTN}
+"""
+
+
+def spawns(program: int, *into: str) -> str:
+    return "".join(spawn(program, r) for r in into)
+
+
+# Callers in slots 1 to 5. Slot 3 is taken alone first; then 1, 2, 4 and
+# 5 wait together, and come in the order after 3, wrapping: 3, 4, 5, 1, 2.
+ROUND_ROBIN = f"""
+        .gp   USER_GP
+        {spawns(1, "s1", "s2", "s3", "s4", "s5")}
+        {go("s3")}
+        {calling("s3")}
+        {serve(1)}
+        {go("s1")}
+        {go("s2")}
+        {go("s4")}
+        {go("s5")}
+        {calling("s1", "s2", "s4", "s5")}
+        {serve(4)}
+        {QUIET}
+{SERVER_DATA}
+"""
+
+
+def test_receive_takes_callers_round_robin_after_the_last_one():
+    result = run(ROUND_ROBIN, CALLER)
+    assert said(result) == [3, 4, 5, 1, 2, -1], result.console
+
+
+def test_receive_wraps_from_the_last_slots_to_the_first():
+    # Spawn and wait until slot 239 is handed out; the callers then get
+    # 240, 241 and 242, and wrap to 1 and 2 (init has 0). 241 is taken
+    # alone first: the others come in the order after it.
+    init = f"""
+        .gp   USER_GP
+1:      {spawn(2, "s1")}
+        {wait_for("s1")}
+        li    t0, NPROC - 4
+        bne   s1, t0, 1b
+        {spawns(1, "s1", "s2", "s3", "s4", "s5")}
+        {go("s2")}
+        {calling("s2")}
+        {serve(1)}
+        {go("s1")}
+        {go("s3")}
+        {go("s4")}
+        {go("s5")}
+        {calling("s1", "s3", "s4", "s5")}
+        {serve(4)}
+        {QUIET}
+{SERVER_DATA}
+"""
+    result = run(init, CALLER, max_steps=40_000_000)
+    assert said(result) == [241, 242, 1, 2, 240, -1], result.console
+
+
+def test_a_waiting_caller_killed_is_never_received():
+    init = f"""
+        .gp   USER_GP
+        {spawns(1, "s1", "s2", "s3")}
+        {go("s1")}
+        {go("s2")}
+        {go("s3")}
+        {calling("s1", "s2", "s3")}
+        li    a0, SYS_KILL
+        mv    a1, s2
+        li    a2, FOR_SELF
+        li    a3, SIGKILL
+        sys
+        {wait_for("s2")}
+        {serve(2)}
+        {QUIET}
+{SERVER_DATA}
+"""
+    result = run(init, CALLER)
+    assert said(result) == [1, 3, -1], result.console
+
+
+def test_a_call_cut_short_by_a_signal_is_received_once_when_made_again():
+    # Slot 2 catches SIGUSR1: its waiting call gets E_INTR, and it calls
+    # again. Init receives that second call once, in slot order, and
+    # never the first.
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {spawn(2, "s2")}
+        {spawn(1, "s3")}
+        {go("s1")}
+        {go("s2")}
+        {go("s3")}
+        {calling("s1", "s2", "s3")}
+        li    a0, SYS_KILL
+        mv    a1, s2
+        li    a2, FOR_SELF
+        li    a3, SIGUSR1
+        sys
+        {calling("s2")}
+        {serve(3, "a1", "a2")}
+        {QUIET}
+{SERVER_DATA}
+"""
+    result = run(init, CALLER, CATCHER)
+    assert said(result) == [1, 0, 0, 2, 2, L["E_INTR"], 3, 0, 0, -1], result.console
+
+
+def test_a_server_that_ends_fails_each_waiting_call_once():
+    # The server, process 1, takes one call and holds it; the other two
+    # wait. When it exits, each of the three calls fails with E_NOPROC.
+    server = f"""
+        li    a0, SYS_RECEIVE
+        sys
+        li    a0, SYS_SEND             # tell init it holds a call
+        li    a1, 0
+        li    a2, 1
+        sys
+        li    a0, SYS_RECV             # until init has seen the others wait
+        sys
+        li    a1, 7
+        {EXIT}
+"""
+    client = f"""
+        li    s1, 1
+        {call("s1", 0)}
+        {exit_with("a0")}
+"""
+    blocked = "".join(
+        f"""
+6:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, {pid}
+        la    a2, pinfo
+        sys
+        la    t0, pinfo
+        lw    t0, PI_STATE(t0)
+        li    t1, ST_CALL
+        beq   t0, t1, 5f
+        li    t1, ST_REPLY
+        bne   t0, t1, 6b
+5:"""
+        for pid in ("s2", "s3", "s4")
+    )
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {spawns(2, "s2", "s3", "s4")}
+        li    a0, SYS_RECV
+        sys
+        {blocked}
+        {go("s1")}
+        {wait_for("s1")}
+        {wait_for("s2")}
+        {wait_for("s3")}
+        {wait_for("s4")}
+{SERVER_DATA}
+"""
+    result = run(init, server, client)
+    assert result.code_of(1) == 7, result.console
+    for pid in (2, 3, 4):
+        assert result.code_of(pid) == E_NOPROC, result.console
+
+
+def test_a_child_abandoned_while_loading_is_never_received_as_a_caller():
+    # Init is the server, process 0: a record zeroed for a new process
+    # names it as PCB_PEER. The abandoned child sits between two callers,
+    # in slot 3; init receives the two, and nothing else.
+    disk, _, every = disk_blocks(8, big=program_file(BIG))
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+{read_into(0, every["big"][0])}
+        li    s2, FOR_SELF
+{spawnw_from_window_0("s2")}
+        mv    s2, a0
+        {spawn(1, "s3")}
+{loadw("s2", "LOADW_ABANDON")}
+        call  putn
+        {go("s1")}
+        {go("s3")}
+        {calling("s1", "s3")}
+        {serve(2)}
+        {QUIET}
+{SERVER_DATA}
+"""
+    result = run(init, CALLER, disk=disk, disk_server=True)
+    assert said(result) == [0, 2, 4, -1], result.console
+
+
+def kernel_with_bounds(lo: int, hi: int) -> Path:
+    """include/kernel.s, but each system call starts by setting the
+    caller's own calling slots to lo and hi, whatever call kept: a copy
+    in the run's work directory, the kernel include for build. Its
+    includes name the repository's files, the changed one excepted."""
+    work = Path(tempfile.mkdtemp(dir=_WORK))
+    syscall = (ROOT / "kernel" / "syscall.s").read_text()
+    assert syscall.count("syscall_again:") == 1, "kernel/syscall.s has changed"
+    entry = f"""syscall_again:
+        li    t0, {lo}
+        sw    t0, PCB_CALL_LO(s0)
+        li    t0, {hi}
+        sw    t0, PCB_CALL_HI(s0)"""
+    (work / "syscall.s").write_text(syscall.replace("syscall_again:", entry))
+
+    def resolved(m: re.Match) -> str:
+        name = m.group(1)
+        path = (
+            work / "syscall.s"
+            if name == "../kernel/syscall.s"
+            else ROOT / "include" / name
+        )
+        return f'.include "{path.resolve()}"'
+
+    text = (ROOT / "include" / "kernel.s").read_text()
+    assert '.include "../kernel/syscall.s"' in text, "include/kernel.s has changed"
+    (work / "kernel.s").write_text(re.sub(r'\.include "([^"]+)"', resolved, text))
+    return work / "kernel.s"
+
+
+@pytest.mark.parametrize(
+    "lo, hi",
+    [
+        (1, 0),  # empty: receive finds nobody in them
+        (-5, 1000),  # outside the table: clamped, never walked past it
+    ],
+    ids=["empty", "out-of-range"],
+)
+def test_receive_finds_callers_its_bounds_leave_out(lo, hi):
+    # ROUND_ROBIN on a kernel whose servers' calling slots are always
+    # wrong: receive still serves each caller, once, in the same order,
+    # by its walk of the whole table when they hold nobody, and within
+    # the table's slots whatever numbers they hold.
+    image = build(ROUND_ROBIN, CALLER, kernel=str(kernel_with_bounds(lo, hi)))
+    result = run_image(image)
+    assert said(result) == [3, 4, 5, 1, 2, -1], result.console
+
+
+def receive_steps(calls: int) -> int:
+    """Steps of a run, at one hart, in which the server, process 1, first
+    takes one call each from processes 2 to 240 in turn, the last of
+    which leaves the table's last slots, and then `calls` calls from
+    init, in slot 0."""
+    client = f"""
+        li    s1, 1
+        {call("s1", 0)}
+        {exit_with("zero")}
+"""
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s2")}
+1:      {spawn(2, "s1")}
+        {wait_for("s1")}
+        li    t0, NPROC - 3
+        bne   s1, t0, 1b
+        li    s3, {calls}
+2:      {call("s2", 1, 2, 3, 4)}
+        addi  s3, s3, -1
+        bnez  s3, 2b
+        li    a1, 0
+        {EXIT}
+"""
+    result = run(init, ADDER, client, harts=1, max_steps=60_000_000)
+    assert result.code_of(0) == 0, result.console
+    return result.steps
+
+
+# Steps a call of receive_steps' second part may take. Measured
+# 2026-12-03: 2,753 with receive walking slot 0 alone, 4,675 with call
+# keeping slot 240 in (no reset when nobody calls), 4,493 with the walk
+# of the whole table it had before. The bound sits about halfway.
+STEPS_PER_CALL = 3_600
+
+
+# It runs at one hart whatever the suite's count: a second copy would
+# repeat the first.
+@pytest.mark.parametrize("harts", [1], indirect=True)
+def test_receive_walks_only_the_slots_calling_now():
+    # Init's calls come after one from slot 240: receive walks slot 0
+    # alone for each, not 1 to 240 as well. A walk that narrows no more
+    # fails; one that moves a little with the rest of the kernel does not.
+    per_call = (receive_steps(60) - receive_steps(20)) / 40
+    assert per_call < STEPS_PER_CALL, per_call

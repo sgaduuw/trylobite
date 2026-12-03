@@ -275,13 +275,15 @@ def build(
     pipes: bool = False,
     net: bool = False,
     ip: bool = False,
+    kernel: str = "include/kernel.s",
 ) -> Image:
     """The kernel with init as program 0 and prog1, prog2 to spawn; with
     disk_server, also the disk server (user/diskd.s), with files the
     file server (user/fsd.s) after it, and with console the console server
     (user/consd.s), with pipes the pipe server (user/piped.s), and with
     net the network server (user/netd.s), all of which init starts
-    first."""
+    first. kernel is the file to include for the kernel: a test may give
+    a changed copy of include/kernel.s (tests/test_ipc.py)."""
     init, prog1, prog2 = (
         find_servers(p, n) for n, p in enumerate((init, prog1, prog2))
     )
@@ -305,7 +307,7 @@ def build(
     init = "".join(start(k) for k in range(3, 3 + len(servers))) + init
     source = f"""
         .equ  NPROG, {3 + len(servers)}
-        .include "include/kernel.s"
+        .include "{kernel}"
         .section prog0, P_PROG0 * PAGE, V_USER
 {init}
         .section prog1, (P_PROG0 + 1) * PAGE, V_USER

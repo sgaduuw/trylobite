@@ -416,7 +416,15 @@ calls, as the file, disk, console and pipe servers do: `call` sends it four word
 until it replies with four of its own. The server takes calls one at a
 time with `receive`, which says who called; while it holds a call, it
 may copy to and from the caller's memory with `copyin` and `copyout`,
-which is how a path or a buffer named in the call travels. A process
+which is how a path or a buffer named in the call travels. Calls that
+wait together are taken round robin by slot: the first process calling
+after the one taken last, wrapping from the table's last slot to its
+first, so none waits longer than a lap of the others (tests/test_ipc.py
+pins the order). To find it, the kernel keeps for each server the
+lowest and highest slots that may be calling it (`PCB_CALL_LO`,
+`PCB_CALL_HI`) and walks those alone, the same lap; should it find
+nobody there while one calls, it walks the whole table, so a mistake in
+them costs time, never a call. A process
 that has called `receive` is told of every process that ends, before
 any later call, so it can forget what it kept for one; a parent is told
 of its own children ending even before it first calls `receive`, which
