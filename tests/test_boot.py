@@ -101,6 +101,13 @@ def test_a_bad_size_word_is_said_whole_even_past_32_bits():
     )
 
 
+def test_a_negative_size_word_is_refused_and_said_whole():
+    # Not taken for one page, as a word of 0 or 1 is.
+    result = _bad_size(-5)
+    assert result.exit_code == run(DONE).image.symbols["HALT_NOINIT"], result.console
+    assert result.console == "trylobite: program image 1 has a bad size word: -5\n"
+
+
 def test_no_disk_is_said():
     lines = report(run(DONE).console)
     assert "trylobite: disk0: block device, no disk, at page -14" in lines
