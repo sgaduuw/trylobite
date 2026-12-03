@@ -15,6 +15,8 @@
                                               /usr/share/svc, and each NAME
                                               of them enabled in /etc/svc.d
                                               (sbin/svcd)
+    tools/fs.py www IMAGE DIR                 put DIR's files in /var/www,
+                                              for sbin/httpd to serve
     tools/fs.py rm IMAGE PATH                 remove a file or empty directory
     tools/fs.py hash PASSWORD                 a password's hash, for
                                               /etc/shadow
@@ -1011,9 +1013,25 @@ def put_shipped(fs: Filesystem, share: dict[str, str], enabled: list[str]) -> No
     put_services(fs, {n: enable_text(share[n]) for n in enabled})
 
 
+def put_www(fs: Filesystem, files: dict[str, str]) -> None:
+    """Put each file in /var/www, which sbin/httpd serves when no wwwroot
+    says otherwise: the directories root's, mode 755, the files root's,
+    mode 644, so that httpd's user reads them and cannot change them."""
+    for path in ("var", "var/www"):
+        if fs.lookup(path) is None:
+            fs.mkdir(path)
+        fs.chown(path, L["ROOT_UID"], 0)
+        fs.chmod(path, 0o755)
+    for name, text in files.items():
+        path = f"var/www/{name}"
+        fs.write(path, text)
+        fs.chown(path, L["ROOT_UID"], 0)
+        fs.chmod(path, 0o644)
+
+
 def change(args: argparse.Namespace) -> None:
-    """put, boot, mkdir, chmod, services or rm: load the image, change it,
-    save it."""
+    """put, boot, mkdir, chmod, services, www or rm: load the image, change
+    it, save it."""
     fs = Filesystem.load(args.image)
     if args.command == "put":
         put(fs, args.file, args.path)
@@ -1026,6 +1044,8 @@ def change(args: argparse.Namespace) -> None:
     elif args.command == "services":
         share = {f.name: f.read_text() for f in sorted(args.dir.iterdir())}
         put_shipped(fs, share, args.enabled)
+    elif args.command == "www":
+        put_www(fs, {f.name: f.read_text() for f in sorted(args.dir.iterdir())})
     else:
         fs.remove(args.path)
     fs.save(args.image)
@@ -1074,6 +1094,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("image", type=Path)
     p.add_argument("dir", type=Path)
     p.add_argument("enabled", nargs="*", help="the services to enable in /etc/svc.d")
+    p = sub.add_parser("www", help="put a directory's files in /var/www")
+    p.add_argument("image", type=Path)
+    p.add_argument("dir", type=Path)
     p = sub.add_parser("hash", help="a password's hash, for /etc/shadow")
     p.add_argument("password")
     p = sub.add_parser("rm", help="remove a file or an empty directory")
