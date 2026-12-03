@@ -650,7 +650,8 @@
 # thread has its own mask of blocked signals. A thread blocked in a
 # system call (not a server's held call) when a caught signal comes
 # gets E_INTR from it, after the handler; trystd calls it again. A held
-# call is not cut short: its server hears NOTE_INTR and answers it.
+# call is not cut short: its server hears NOTE_INTR and answers it, as it
+# does when the process stops (E_INTR then too: call again).
 # SIGKILL cannot be caught, ignored or blocked.
         .equ  SIGHUP,   1
         .equ  SIGINT,   2                 # Ctrl-C, from the console server
@@ -998,7 +999,9 @@
         .equ  CONSOLE_PROTOCOL, 1
         .equ  CN_GETC,    0               # getc(): the next code point typed,
                                           # waiting for one, or GETC_NONE when
-                                          # none will come
+                                          # none will come, or E_INTR when a
+                                          # caught signal or a stop ended the
+                                          # wait: call again
         .equ  CN_WRITE,   1               # write(buffer, n): print n trytes from
                                           # the caller's memory, whole: n, E_INVAL,
                                           # E_FAULT
@@ -1135,7 +1138,7 @@
                                           # window, or no program in it
         .equ  E_NOMEM,   -3               # spawn: not enough free pages
         .equ  GETC_NONE, -1               # console getc: no more input; any negative
-                                          # means none
+                                          # but E_INTR (call again) means none
         .equ  E_NOCHILD, -2               # wait: not a child of the caller
         .equ  E_NOHART,  -2               # hartinfo: no such hart running the kernel
         .equ  E_NOBLOCK, -2               # disk calls: no such block, or no disk

@@ -653,8 +653,11 @@ to run its handler at once, and the call then returns −28 (`E_INTR`):
 any wait but a call a server has received (`ST_REPLY`), whose reply is
 still to come. Such a call had not happened yet, so calling again is
 always right, and trystd's system-call entry does, as Unix's
-`SA_RESTART`; nothing else ever sees `E_INTR`, since only a process that
-catches a signal is interrupted. trystd's entry keeps a call's
+`SA_RESTART`. A call can also end with `E_INTR` without a handler: a
+server's answer to a held call of a stopped process (below, and Job
+control), and the console server's to a background read it stops with
+`SIGTTIN` (The console). Either way nothing of the call happened, and
+`E_INTR` always means: call again. trystd's entry keeps a call's
 arguments to call again with, since a descriptor call (`read`,
 `iocall`) comes back with its registers made a `call`'s.
 
@@ -887,7 +890,9 @@ The console belongs to a process, the **console server**
 `CONSOLE_PROTOCOL`. A call to it with `CN_WRITE`, a buffer and a count
 prints that many trytes; with `CN_GETC` it answers with the next code
 point typed, holding the call until there is one, and `GETC_NONE` once
-the console has closed. The reader takes no hart while it waits: input
+the console has closed, or `E_INTR` if a caught signal or a stop ended
+the wait, which means call again: of getc's negative answers, only
+`E_INTR` is not the end of input. The reader takes no hart while it waits: input
 reaches the server as an interrupt notice. `detrytus run --input FILE`
 closes the console behind the file; `detrytus run` at a terminal
 without `--input` passes each key as it is typed and closes at Ctrl-D;
