@@ -534,11 +534,13 @@ the one `write_block` body through `&mut dyn`, and the size check's copy
 of the inode. Of the later read's 4,224 more, about 1,760 is the size
 check reading the inode (`iget`, a copy of its record on every read)
 and splitting the position again (+1,254 and +506, by step trace). The
-rest moves with the build, not the source: the
-file server's `memcpy` copies word by word when its two ends fall alike
+rest moved with the build, not the source: the
+file server's `memcpy` then copied word by word when its two ends fell alike
 against the three-tryte words and tryte by tryte when not, about 270
 against 770 steps for an inode's 128 trytes, and where a copy's ends
-fall shifts with every build. The place cache, which runs on neither
+fall shifts with every build. (It copies by words at any alignment
+since 2026-12-03, 240 to 314 steps for the inode: CONTEXT.md, "The file
+server copies by words at any alignment".) The place cache, which runs on neither
 row, moved the 2,500-tryte read 6,040 steps higher (6,149 ticks) by
 that alone: the same 55 copies a command, 5,478 steps more in them. Reading the size from the
 inode cache without a copy took out the copy and cost more, since the

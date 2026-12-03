@@ -1226,12 +1226,14 @@ impl Server {
         if n < 0 {
             return Err(E_INVAL);
         }
-        let node = self.fs.iget(f.ino)?;
-        if node.is_dir() {
+        // Lent, not copied: a read wants the type and the size, and this is
+        // the call a cached file is read by, over and over.
+        let (dir, size) = self.fs.with_inode(f.ino, |node| (node.is_dir(), node.size))?;
+        if dir {
             return Err(E_ISDIR);
         }
         let (_, off) = in_block(f.pos);
-        let count = n.min(node.size - f.pos).min(PAGE - off);
+        let count = n.min(size - f.pos).min(PAGE - off);
         if count <= 0 {
             return Ok(0);
         }
@@ -1275,8 +1277,11 @@ impl Server {
         if n == 0 {
             return Ok(0);
         }
-        let mut node = self.fs.iget(f.ino)?;
-        let pos = if (f.flags / O_APPEND as i32) % 3 == 1 { node.size } else { f.pos };
+        // Only the size is wanted here: the inode that is changed is the
+        // one read again after the data is in, as write_at may have moved
+        // it.
+        let size = self.fs.with_inode(f.ino, |node| node.size)?;
+        let pos = if (f.flags / O_APPEND as i32) % 3 == 1 { size } else { f.pos };
         let (_, off) = in_block(pos);
         let count = n.min(PAGE - off);
         // A buffer that is not all the caller's fails the call, which is
@@ -1290,7 +1295,7 @@ impl Server {
             st.mark_dirty(s);
             Ok(())
         })?;
-        node = self.fs.iget(f.ino)?;
+        let mut node = self.fs.iget(f.ino)?;
         node.size = node.size.max(pos + count);
         node.mtime = self.fs.now;
         node.ctime = self.fs.now;
@@ -1316,7 +1321,7 @@ impl Server {
             SEEK_CUR => f.pos,
             SEEK_END => {
                 self.enter(IO_LSEEK)?;
-                self.fs.iget(f.ino)?.size
+                self.fs.with_inode(f.ino, |node| node.size)?
             }
             _ => return Err(E_INVAL),
         };

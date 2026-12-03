@@ -47,20 +47,47 @@ pub struct Last {
 }
 
 impl<S: Store> Fs<S> {
-    /// Inode `ino`'s record: E_IO if there is none.
+    /// Inode `ino`'s record: E_IO if there is none. A copy, for a caller
+    /// that changes it and puts it back; one that only reads it uses
+    /// [`Fs::with_inode`].
     pub fn iget(&mut self, ino: i64) -> Result<Inode> {
-        for node in self.icache.iter().flatten() {
-            if node.ino == ino {
-                return Ok(*node);
-            }
+        self.with_inode(ino, |node| *node)
+    }
+
+    /// `f` on inode `ino`'s record, lent from the cache, not copied out
+    /// of it: what a reader of a few fields wants, as a copy of the
+    /// record (128 trytes) was most of what a cached read cost. A record
+    /// not cached is read in first, as `iget` has it; the same errors.
+    ///
+    /// The loan is what the cache holds, which every change to the tree
+    /// drops or replaces first (`forget_for`, `iput`; an abort forgets
+    /// all), so it is never an old record, and `f` cannot change the tree
+    /// while it holds the loan: it is given the record alone, with `self`
+    /// borrowed for the call. It cannot keep the reference either.
+    pub fn with_inode<T>(&mut self, ino: i64, f: impl FnOnce(&Inode) -> T) -> Result<T> {
+        let k = match self.icache.iter().position(|c| c.is_some_and(|n| n.ino == ino)) {
+            Some(k) => k,
+            None => self.read_inode(ino)?,
+        };
+        // E_IO rather than a panic for a slot that cannot be empty here.
+        match self.icache[k].as_ref() {
+            Some(node) => Ok(f(node)),
+            None => Err(E_IO),
         }
+    }
+
+    /// Read inode `ino`'s record into the cache: its slot there. Apart
+    /// from `with_inode`, which every caller of the lend instantiates
+    /// once more, so that the read's code and its Item are not copied
+    /// to each, nor in the frame of the reads that hit.
+    #[inline(never)]
+    fn read_inode(&mut self, ino: i64) -> Result<usize> {
         let mut it = Item::new();
         if !self.get(&Key::inode(ino), &mut it)? || it.len != INODE_WORDS as usize {
             return Err(E_IO);
         }
-        let node = Inode::from_words(ino, it.value());
-        self.cache_inode(&node);
-        Ok(node)
+        self.cache_inode(&Inode::from_words(ino, it.value()));
+        self.icache.iter().position(|c| c.is_some_and(|n| n.ino == ino)).ok_or(E_IO)
     }
 
     /// Store an inode's record.
@@ -448,8 +475,9 @@ impl<S: Store> Fs<S> {
     /// whether a read is served whatever happens here is
     /// [`Fs::note_read`]'s to decide.
     pub fn accessed(&mut self, ino: i64) -> Result<()> {
-        let node = self.iget(ino)?;
-        if past_changes(&node, node.atime) || !past_changes(&node, self.now) {
+        let now = self.now;
+        let due = self.with_inode(ino, |node| !past_changes(node, node.atime) && past_changes(node, now))?;
+        if !due {
             return Ok(());
         }
         self.with_reserve(|fs| {
@@ -490,8 +518,7 @@ impl<S: Store> Fs<S> {
     /// Whether a read should bring the access time up: whether it is no
     /// later than the modification or change time.
     pub fn atime_due(&mut self, ino: i64) -> Result<bool> {
-        let node = self.iget(ino)?;
-        Ok(!past_changes(&node, node.atime))
+        self.with_inode(ino, |node| !past_changes(node, node.atime))
     }
 }
 
