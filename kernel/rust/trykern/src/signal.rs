@@ -306,9 +306,13 @@ pub fn waits_for(t: Proc) -> bool {
     (set_of(t.space(), PCB_SIGPEND) & !set_of(t, PCB_SIGMASK)) != 0
 }
 
-/// Recompute whether thread `t` may have a signal to take.
+/// Recompute whether thread `t` may have a signal to take, or must
+/// park: while its process is stopped or held the note stays set, so
+/// that resume parks it (rk_signal) rather than letting it run on. A
+/// thread in user mode on another hart when the stop came may reach
+/// here first, in sigmask or sigreturn, or start a thread (inherit_thread).
 fn renote(t: Proc) {
-    t.set(PCB_SIGNOTE, waits_for(t) as Word);
+    t.set(PCB_SIGNOTE, (halted(t.space()) || waits_for(t)) as Word);
 }
 
 /// Thread `p` is about to run and its PCB_SIGNOTE is set (resume in
