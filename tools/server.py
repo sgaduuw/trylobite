@@ -41,9 +41,9 @@ PREFIX = "fs$"
 RUNTIME = {"abort", "memcpy", "memmove", "memset", "memcmp", "bcmp"}
 CRATES = ("fsd", "tryfs", "core")
 
-# The assembly user/fsd.s has, which the translation calls (fs_sum.s is
-# included there).
-ASM = (ROOT / "user" / "fsd.s", ROOT / "user" / "fs_sum.s")
+# The assembly user/fsd.s has, which the translation calls (fs_sum.s and
+# fs_copy.s are included there).
+ASM = tuple(ROOT / "user" / f for f in ("fsd.s", "fs_sum.s", "fs_copy.s"))
 
 # Functions that call themselves, and how deep they may go: tryfs's
 # mount walks the tree, which is at most DEPTH (tree.rs) levels.
