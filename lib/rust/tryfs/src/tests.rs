@@ -1021,26 +1021,32 @@ fn size_value_at_the_cut_puts_a_growing_item_right_and_a_new_one_left() {
 }
 
 #[test]
-fn with_inode_lends_what_iget_returns() {
+fn with_inode_lends_the_record_the_tree_holds() {
+    // The oracle is the tree's own record, decoded, not iget (which is
+    // with_inode now): warm, cold, and for each of a dir and a file.
     let mut fs = new(20);
     let d = fs.create(ROOT_INO, &cps("d"), T_DIR, MODE_DIR).unwrap();
     let f = fs.create(d.ino, &cps("f"), T_FILE, MODE_FILE).unwrap();
     fs.commit().unwrap();
+    let stored = |fs: &mut Fs<MemStore>, ino: i64| {
+        let mut it = Item::new();
+        assert!(fs.get(&crate::key::Key::inode(ino), &mut it).unwrap());
+        Inode::from_words(ino, it.value())
+    };
     for ino in [ROOT_INO, d.ino, f.ino] {
-        let got = fs.iget(ino).unwrap();
-        assert_eq!(fs.with_inode(ino, |n| *n), Ok(got));
-        // Cold too: a fresh mount has nothing cached.
-        let mut again = remount(&fs);
-        assert_eq!(again.with_inode(ino, |n| *n), Ok(got));
+        let want = stored(&mut fs, ino);
+        assert_eq!(fs.with_inode(ino, |n| *n), Ok(want), "warm {ino}");
+        let mut cold = remount(&fs);
+        assert_eq!(cold.with_inode(ino, |n| *n), Ok(want), "cold {ino}");
     }
+    assert_eq!(fs.with_inode(f.ino, |n| *n), Ok(f), "the file as created");
     // What the closure returns comes back as it is.
     assert_eq!(fs.with_inode(f.ino, |n| (n.is_dir(), n.size)), Ok((false, 0)));
+    // A missing inode is E_IO, as iget says, and the closure never runs.
     let missing = fs.next_ino + 5;
-    assert_eq!(fs.with_inode(missing, |n| n.ino), Err(E_IO));
     assert_eq!(fs.iget(missing).map(|n| n.ino), Err(E_IO));
-    // A refused lend never runs the closure.
     let mut ran = false;
-    let _ = fs.with_inode(missing, |_| ran = true);
+    assert_eq!(fs.with_inode(missing, |_| ran = true), Err(E_IO));
     assert!(!ran);
 }
 

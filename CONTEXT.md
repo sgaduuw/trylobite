@@ -4945,8 +4945,9 @@ module overrides the `harts` fixture with one that is not parametrised,
 so the 3-hart duplicates are not collected (159 tests, where the
 suite's skip count had 159 more); `FS_COPY` set in the environment now
 warns, naming the file the tests run; the step test bounds the backward
-copy at alignment 6 against 4 (not alike, 3,294 steps, 1.31 times the
-aligned forward copy's 2,518) as well as at 6 against 3.
+copy with src 6 trytes into a word and dst 4 above it (not alike, 3,294
+steps, 1.31 times the aligned forward copy's 2,518) as well as dst 3
+above (alike).
 
 **Measured again**, 2026-12-03, the same five figures and the same
 method, against 1c78037 (the first step; one figure, the block read at
