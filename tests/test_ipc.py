@@ -6,6 +6,8 @@ import re
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from tests.kernel import (
     _WORK,
     EXIT,
@@ -896,23 +898,20 @@ def test_a_child_abandoned_while_loading_is_never_received_as_a_caller():
     assert said(result) == [0, 2, 4, -1], result.console
 
 
-# Before each system call, the caller's own calling slots are marked
-# empty, PCB_CALL_LO above PCB_CALL_HI: whatever call kept, a server's
-# receive then finds nobody in them.
-FORGET_CALLERS = """syscall_again:
-        li    t0, 1
-        sw    t0, PCB_CALL_LO(s0)
-        sw    zero, PCB_CALL_HI(s0)"""
-
-
-def kernel_forgetting_callers() -> Path:
-    """include/kernel.s with kernel/syscall.s changed by FORGET_CALLERS,
-    in the run's work directory: the kernel include for build. Its
+def kernel_with_bounds(lo: int, hi: int) -> Path:
+    """include/kernel.s, but each system call starts by setting the
+    caller's own calling slots to lo and hi, whatever call kept: a copy
+    in the run's work directory, the kernel include for build. Its
     includes name the repository's files, the changed one excepted."""
     work = Path(tempfile.mkdtemp(dir=_WORK))
     syscall = (ROOT / "kernel" / "syscall.s").read_text()
     assert syscall.count("syscall_again:") == 1, "kernel/syscall.s has changed"
-    (work / "syscall.s").write_text(syscall.replace("syscall_again:", FORGET_CALLERS))
+    entry = f"""syscall_again:
+        li    t0, {lo}
+        sw    t0, PCB_CALL_LO(s0)
+        li    t0, {hi}
+        sw    t0, PCB_CALL_HI(s0)"""
+    (work / "syscall.s").write_text(syscall.replace("syscall_again:", entry))
 
     def resolved(m: re.Match) -> str:
         name = m.group(1)
@@ -929,11 +928,20 @@ def kernel_forgetting_callers() -> Path:
     return work / "kernel.s"
 
 
-def test_receive_finds_callers_its_bounds_leave_out():
+@pytest.mark.parametrize(
+    "lo, hi",
+    [
+        (1, 0),  # empty: receive finds nobody in them
+        (-5, 1000),  # outside the table: clamped, never walked past it
+    ],
+    ids=["empty", "out-of-range"],
+)
+def test_receive_finds_callers_its_bounds_leave_out(lo, hi):
     # ROUND_ROBIN on a kernel whose servers' calling slots are always
-    # wrong: receive's walk of the whole table, its fallback, still serves
-    # each caller, once, in the same order.
-    image = build(ROUND_ROBIN, CALLER, kernel=str(kernel_forgetting_callers()))
+    # wrong: receive still serves each caller, once, in the same order,
+    # by its walk of the whole table when they hold nobody, and within
+    # the table's slots whatever numbers they hold.
+    image = build(ROUND_ROBIN, CALLER, kernel=str(kernel_with_bounds(lo, hi)))
     result = run_image(image)
     assert said(result) == [3, 4, 5, 1, 2, -1], result.console
 
@@ -974,6 +982,9 @@ def receive_steps(calls: int) -> int:
 STEPS_PER_CALL = 3_600
 
 
+# It runs at one hart whatever the suite's count: a second copy would
+# repeat the first.
+@pytest.mark.parametrize("harts", [1], indirect=True)
 def test_receive_walks_only_the_slots_calling_now():
     # Init's calls come after one from slot 240: receive walks slot 0
     # alone for each, not 1 to 240 as well. A walk that narrows no more

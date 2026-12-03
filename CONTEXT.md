@@ -5106,11 +5106,13 @@ loading, whose zeroed record names process 0 as its peer, is never a
 caller of process 0. Walking from the table's first slot instead of
 after `PCB_TURN` fails the first two, and so does starting the bounded
 walk at `PCB_CALL_LO`. The fallback has its own: the first test on a
-copy of the kernel whose system-call entry marks the caller's own
-calling slots empty (`kernel_forgetting_callers`, with `build`'s new
-`kernel=`), so every `receive` finds nobody in them; it serves each
-caller once, in the same order, and without the fallback the machine
-stops with "deadlock, every process is waiting". Every test above
+copy of the kernel whose system-call entry sets the caller's own
+calling slots (`kernel_with_bounds`, with `build`'s new `kernel=`).
+Set empty, so that every `receive` finds nobody in them, it serves
+each caller once, in the same order, and without the fallback the
+machine stops with "deadlock, every process is waiting". Set outside
+the table (-5 and 1,000), it does the same, and without the clamp
+receive serves 3, 4 and 5 and loses the calls of 1 and 2. Every test above
 still passes when `call` never resets the bounds (they only widen), so
 one more holds the narrowing to a step budget:
 `test_receive_walks_only_the_slots_calling_now`, at one hart, where the
