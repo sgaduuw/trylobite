@@ -5782,6 +5782,10 @@ network device's small receive queue drops frames while netd waits.
   yield a pick that rings the alarm, rather than a fixed bound: without
   the clamp the `getpid` loop was 9,416 ticks later, with it the two
   matched to the tick.
+- **One path no test tells apart.** A slice renewed when `on_external`
+  returns to the interrupted thread survives every test (Granny's
+  review: a console test tried did not discriminate); only reading
+  `resume` rules it out.
 - **Five tests that leaned on the old slice** (Dax's ruling). On one
   hart `test_ping_in_the_shell_says_each_reply` and
   `test_ifconfig_says_and_sets_the_address` lost their first ping: the
@@ -5800,8 +5804,9 @@ network device's small receive queue drops frames while netd waits.
   steps): it now reads `ticks` in the debugger before and after each
   wait of 200,000 steps and asks for the two to be equal, and fails
   against a program that spins.
-- **The benchmark.** `make benchmark` counted 404,590,049 steps against
-  426,113,699 on main, 5% fewer, but that is how tee and fsd now chunk
-  the pipeline's writes (fsd's user ticks 109.8M against 96.7M), not
-  a faster kernel: without tee the two are within 0.1%, the fix slightly
-  slower (Dax's measurements). Its real cost is about +0.1%.
+- **The benchmark.** On main 895f975 alone `make benchmark` counts
+  427,072,660 steps, and with this branch 405,526,706, 5% fewer; but
+  that is how tee and fsd now chunk the pipeline's writes (fsd's user
+  ticks 109.8M against 96.7M), not a faster kernel. Without tee the two
+  are 278,454,396 and 278,588,893 steps: the fix costs 0.05% (Dax's and
+  Granny's measurements).

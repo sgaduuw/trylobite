@@ -130,8 +130,9 @@ def test_threads_on_two_harts_count_primes(shell):
     if result.harts == 1:
         assert "harts used: 1\n" in out
     else:
-        used = int(re.search(r"^harts used: (\d+)$", out, re.M).group(1))
-        assert 2 <= used <= result.harts, out
+        m = re.search(r"^harts used: (\d+)$", out, re.M)
+        assert m, out
+        assert 2 <= int(m.group(1)) <= result.harts, out
 
 
 def test_tee_copies_to_files_too(shell):
