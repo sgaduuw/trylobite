@@ -75,7 +75,7 @@ impl<S: Store> Fs<S> {
         // always inline, so its value is asked for first; an inline file
         // has no blocks, so finding the value settles it, and only a small
         // file in blocks takes a second lookup.
-        let size = self.iget(ino)?.size;
+        let size = self.with_inode(ino, |node| node.size)?;
         if size <= INLINE_MAX {
             if let Some((s, at, n)) = self.inline_slot(ino)? {
                 // The caller copies up to the size from the value's first
@@ -172,8 +172,8 @@ impl<S: Store> Fs<S> {
     /// runs.
     #[inline(never)]
     fn goes(&mut self, ino: i64, end: i64) -> Result<Goes> {
-        let node = self.iget(ino)?;
-        if node.size > INLINE_MAX {
+        let (size, typ) = self.with_inode(ino, |node| (node.size, node.typ))?;
+        if size > INLINE_MAX {
             return Ok(Goes::Blocks);
         }
         let mut it = Item::new();
@@ -182,10 +182,10 @@ impl<S: Store> Fs<S> {
         } else {
             K_INODE // neither
         };
-        let last = node.size.max(end);
+        let last = size.max(end);
         Ok(if kind == K_EXTENT {
             Goes::Blocks
-        } else if node.typ == T_FILE && last <= INLINE_MAX {
+        } else if typ == T_FILE && last <= INLINE_MAX {
             Goes::Inline((last as usize).div_ceil(3))
         } else if kind == K_INLINE {
             Goes::Moved

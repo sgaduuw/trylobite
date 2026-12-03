@@ -4855,9 +4855,9 @@ and the kernel's addresses are negative, although the server's are not.
   not mapped, at each of a word's three trytes, shows the reads keep to
   its words: a read past them faults. A third test holds the cost of a
   misaligned copy and of a backward one within 1.5 times an aligned
-  forward copy. The 3-hart run of each is skipped: the other harts
-  start stopped, so it would repeat the 1-hart run. `FS_COPY` names
-  another routines file to run them on.
+  forward copy. They run at one hart count only: the other harts
+  start stopped, so a second run would repeat the first. `FS_COPY`
+  names another routines file to run them on (and warns that it does).
 - **Seen to fail.** The model test passed on the old routines and the
   step test failed on them (780 against 282 steps). Of the prototype's
   broken variants, a `tins` 8 trits wide failed 144 cases and both edge
@@ -4906,3 +4906,69 @@ still 6 pages; its deepest chain 9,504 of 29,520 both.
   cost as much as the copies did, from a byte a tryte, not alignment;
   the kernel's `copyin` and `copyout` (`kernel/rt.s`) still go by words
   only when both ends start a word, and would take the same change.
+
+**Second step: the cached inode is lent, not copied out.** Three of the
+four copies of a cached read were `iget` handing out the inode (128
+trytes) to code that read a field or two of it, and the fourth was
+`atime_due` doing the same inside `Server::accessed`. `Fs::with_inode(ino,
+f)` (`ops.rs`) gives `f` a `&Inode` into the cache's slot: on a hit no
+copy, on a miss the record is read in as `iget` does (`read_inode`, kept
+out of line so that the generic part is small and the reads that hit
+carry no Item), same errors. `iget` is now `with_inode(ino, |n| *n)`,
+for what changes an inode and puts it back. Used by `read_at` and
+`goes` (the size and type), `atime_due` and `accessed` (the times),
+and the file server's `read` (type, size), `write` (the size, for the
+append position; the inode it changes is read again after `write_at`,
+as before) and `lseek` to the end. The paths that pass an inode on
+(`lookup`, `walk_path_with`, `writable`, `stat`) still copy, as the
+callee takes `&Inode` and `&mut self` together.
+
+Why it never lends a stale or half-written inode: the slot is what
+the cache holds, and every change to the tree drops it (`forget_for`,
+at the start of each put, delete and split) or replaces it (`iput`,
+after the put), an abort drops them all, so what is lent is what an
+`iget` would copy. `f` gets the record alone while `self` is borrowed
+for the call, so it can change nothing, and it cannot keep the
+reference. Tests (`lib/rust/tryfs/src/tests.rs`): the lend equals
+`iget` for a file, a directory, warm and after a mount, and a missing
+inode gives E_IO without running `f`; after an `iput` of a new size
+and mode, before and after a commit and a mount, the lend shows them;
+after an abort it shows the committed record, not the put; and the
+reference lent is the cache's own slot, on a hit and after a miss over
+a cache of 4 with 6 files (seen to fail on a `with_inode` that copies
+`iget`'s result). Counting copies is not possible in the crate's tests,
+so that last test is the pointer check, and the step counts below are
+the measure of the read path.
+
+Test hygiene from Task 1's review, in `tests/test_fsd_copy.py`: the
+module overrides the `harts` fixture with one that is not parametrised,
+so the 3-hart duplicates are not collected (159 tests, where the
+suite's skip count had 159 more); `FS_COPY` set in the environment now
+warns, naming the file the tests run; the step test bounds the backward
+copy at alignment 6 against 4 (not alike, 3,294 steps, 1.31 times the
+aligned forward copy's 2,518) as well as at 6 against 3.
+
+**Measured again**, 2026-12-03, the same five figures and the same
+method, against 1c78037 (the first step; one figure, the block read at
+n = 5, 1,455,336, reproduced in a worktree of its own to check the
+harness) and f3fd50f:
+
+| fsd ticks per command | f3fd50f | 1c78037 | now |
+|---|---|---|---|
+| `cat` of 2,500 trytes in blocks, cached | 96,040 | 82,361 | 68,262 |
+| `cat` of 243 trytes inline, repeat | 27,278 | 22,979 | 21,629 |
+| `echo 123456789 >>` the block file | 199,908 | 186,340 | 185,445 |
+
+| steps, limit lifted, one hart | budget | f3fd50f | 1c78037 | now |
+|---|---|---|---|---|
+| `cp`'s test | 25M | 10,225,332 | 9,907,709 | 9,903,163 |
+| `cp` over a longer file | 25M | 4,152,457 | 4,104,618 | 4,101,867 |
+| redirected files | 20M | 17,909,230 | 17,634,784 | 17,593,771 |
+| the daemons | 10M | 8,596,311 | 8,471,766 | 8,459,061 |
+| two writers | 20M | 9,095,719 | 8,864,417 | 8,808,073 |
+
+`make benchmark`: 588,147,458, then 585,830,035, now 584,097,024 steps
+(it moves with pipe scheduling as well). The server's image 93,075 to
+93,730 trytes (each use of `with_inode` is an instance of the generic
+function; 6 pages, room 118,098); its deepest chain 9,504 of 29,520,
+unchanged.

@@ -6,7 +6,7 @@ use std::vec::Vec;
 
 use crate::check::check;
 use crate::data_tests::put;
-use crate::fs::{Fs, Inode, Time};
+use crate::fs::{Fs, Inode, Time, CACHED};
 use crate::key::NAME_LEN;
 use crate::layout::*;
 use crate::mem::MemStore;
@@ -1017,5 +1017,81 @@ fn size_value_at_the_cut_puts_a_growing_item_right_and_a_new_one_left() {
         }
         assert!(runs > 100, "grow={grow}: precondition, {runs} splits");
         assert!(at_cut > 0, "grow={grow}: precondition, the item at the cut");
+    }
+}
+
+#[test]
+fn with_inode_lends_what_iget_returns() {
+    let mut fs = new(20);
+    let d = fs.create(ROOT_INO, &cps("d"), T_DIR, MODE_DIR).unwrap();
+    let f = fs.create(d.ino, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap();
+    for ino in [ROOT_INO, d.ino, f.ino] {
+        let got = fs.iget(ino).unwrap();
+        assert_eq!(fs.with_inode(ino, |n| *n), Ok(got));
+        // Cold too: a fresh mount has nothing cached.
+        let mut again = remount(&fs);
+        assert_eq!(again.with_inode(ino, |n| *n), Ok(got));
+    }
+    // What the closure returns comes back as it is.
+    assert_eq!(fs.with_inode(f.ino, |n| (n.is_dir(), n.size)), Ok((false, 0)));
+    let missing = fs.next_ino + 5;
+    assert_eq!(fs.with_inode(missing, |n| n.ino), Err(E_IO));
+    assert_eq!(fs.iget(missing).map(|n| n.ino), Err(E_IO));
+    // A refused lend never runs the closure.
+    let mut ran = false;
+    let _ = fs.with_inode(missing, |_| ran = true);
+    assert!(!ran);
+}
+
+#[test]
+fn with_inode_after_an_iput_sees_the_new_fields() {
+    let mut fs = new(20);
+    let f = fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap();
+    let lent = |fs: &mut Fs<MemStore>| fs.with_inode(f.ino, |n| (n.size, n.mode)).unwrap();
+    assert_eq!(lent(&mut fs), (0, MODE_FILE));
+    let mut node = fs.iget(f.ino).unwrap();
+    node.size = 12_345;
+    node.mode = 0o600;
+    fs.iput(&node).unwrap();
+    assert_eq!(lent(&mut fs), (12_345, 0o600), "before the commit");
+    fs.commit().unwrap();
+    assert_eq!(lent(&mut fs), (12_345, 0o600), "after it");
+    assert_eq!(lent(&mut remount(&fs)), (12_345, 0o600), "after a mount");
+}
+
+#[test]
+fn with_inode_never_lends_what_an_abort_took_back() {
+    let mut fs = new(20);
+    let f = fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap();
+    fs.commit().unwrap();
+    let mut node = fs.iget(f.ino).unwrap();
+    node.size = 99;
+    fs.iput(&node).unwrap();
+    assert_eq!(fs.with_inode(f.ino, |n| n.size), Ok(99));
+    fs.abort();
+    assert_eq!(fs.with_inode(f.ino, |n| n.size), Ok(0));
+}
+
+#[test]
+fn with_inode_lends_the_cached_inode_itself_not_a_copy() {
+    // A copy is what the read path pays for: the lent reference is the
+    // cache's slot, on a hit and after a miss read the record in.
+    let mut fs = new(20);
+    let files: Vec<i64> = (0..CACHED + 2)
+        .map(|i| fs.create(ROOT_INO, &cps(&std::format!("f{i}")), T_FILE, MODE_FILE).unwrap().ino)
+        .collect();
+    fs.commit().unwrap();
+    let mut fs = remount(&fs); // nothing cached
+    let slot = |fs: &Fs<MemStore>, ino: i64| {
+        let k = fs.icache.iter().position(|c| c.is_some_and(|c| c.ino == ino));
+        k.map(|k| fs.icache[k].as_ref().unwrap() as *const Inode)
+    };
+    for &ino in files.iter().chain(&files[..1]) {
+        let lent = fs.with_inode(ino, |n| n as *const Inode).unwrap();
+        assert_eq!(Some(lent), slot(&fs, ino), "inode {ino}");
+        let again = fs.with_inode(ino, |n| n as *const Inode).unwrap();
+        assert_eq!(again, lent, "a hit lends the same slot");
     }
 }
