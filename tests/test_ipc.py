@@ -936,3 +936,47 @@ def test_receive_finds_callers_its_bounds_leave_out():
     image = build(ROUND_ROBIN, CALLER, kernel=str(kernel_forgetting_callers()))
     result = run_image(image)
     assert said(result) == [3, 4, 5, 1, 2, -1], result.console
+
+
+def receive_steps(calls: int) -> int:
+    """Steps of a run, at one hart, in which the server, process 1, first
+    takes one call each from processes 2 to 240 in turn, the last of
+    which leaves the table's last slots, and then `calls` calls from
+    init, in slot 0."""
+    client = f"""
+        li    s1, 1
+        {call("s1", 0)}
+        {exit_with("zero")}
+"""
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s2")}
+1:      {spawn(2, "s1")}
+        {wait_for("s1")}
+        li    t0, NPROC - 3
+        bne   s1, t0, 1b
+        li    s3, {calls}
+2:      {call("s2", 1, 2, 3, 4)}
+        addi  s3, s3, -1
+        bnez  s3, 2b
+        li    a1, 0
+        {EXIT}
+"""
+    result = run(init, ADDER, client, harts=1, max_steps=60_000_000)
+    assert result.code_of(0) == 0, result.console
+    return result.steps
+
+
+# Steps a call of receive_steps' second part may take. Measured
+# 2026-12-03: 2,753 with receive walking slot 0 alone, 4,675 with call
+# keeping slot 240 in (no reset when nobody calls), 4,493 with the walk
+# of the whole table it had before. The bound sits about halfway.
+STEPS_PER_CALL = 3_600
+
+
+def test_receive_walks_only_the_slots_calling_now():
+    # Init's calls come after one from slot 240: receive walks slot 0
+    # alone for each, not 1 to 240 as well. A walk that narrows no more
+    # fails; one that moves a little with the rest of the kernel does not.
+    per_call = (receive_steps(60) - receive_steps(20)) / 40
+    assert per_call < STEPS_PER_CALL, per_call

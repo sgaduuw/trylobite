@@ -132,8 +132,15 @@ pub extern "C" fn rk_sys_receive(p: *mut u8) -> i32 {
     // One is there, as PCB_CALLERS counts.
     let me = p.pid();
     let after = Proc::of(p.get(PCB_TURN)).at(PCB_SIZE);
-    let lo = Proc::of(load_small_at(p.0, PCB_CALL_LO) as Word).0;
-    let hi = Proc::of(load_small_at(p.0, PCB_CALL_HI) as Word).at(PCB_SIZE);
+    // Clamped to the table's slots, as numbers, before they become
+    // addresses: call only ever stores a slot's number, but a wrong one
+    // must cost time, never send the walk past the table, or (a number
+    // whose product with PCB_SIZE wraps) between two records' starts.
+    let last = NPROC as i32 - 1;
+    let lo = load_small_at(p.0, PCB_CALL_LO).max(0).min(last);
+    let hi = load_small_at(p.0, PCB_CALL_HI).max(0).min(last);
+    let lo = Proc::of(lo as Word).0;
+    let hi = Proc::of(hi as Word).at(PCB_SIZE);
     let mut c = next_caller(after, lo, hi, me);
     if c.is_null() {
         // None there: the slots were kept wrong. The lap of the whole

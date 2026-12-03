@@ -1295,6 +1295,7 @@
                                           # to take it in, and receive walks only
                                           # those slots (ipc.rs), all of them if
                                           # it finds nobody there
+        # 168 to 188 are still free
         .equ  PCB_TURN,   189             # receive: the caller it took last
         .equ  PCB_DESCS,  192             # NDESC descriptors, three words each: the
                                           # server plus 1 (0 for none), the handle

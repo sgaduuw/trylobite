@@ -5080,7 +5080,10 @@ taken round robin by slot, from the one after the last taken.
 - **The whole table if they find nobody.** If the calling slots hold
   no caller while `PCB_CALLERS` says one waits, they were kept wrong,
   and `receive` walks the whole table (`next_caller` over all of it),
-  as before: a mistake in them costs time, never a call.
+  as before: a mistake in them costs time, never a call. For the same
+  promise `receive` clamps them to the table's slot numbers before they
+  become addresses: `call` stores only slot numbers, but a wrong value
+  must never walk past the table, or between two records' starts.
 - **Set at call, not reset at receive.** The plan had `receive` reset
   them when `PCB_CALLERS` is 0, and `call` widen from there. Setting
   them in `call`, in the statement that counts the caller, keeps the
@@ -5107,7 +5110,14 @@ copy of the kernel whose system-call entry marks the caller's own
 calling slots empty (`kernel_forgetting_callers`, with `build`'s new
 `kernel=`), so every `receive` finds nobody in them; it serves each
 caller once, in the same order, and without the fallback the machine
-stops with "deadlock, every process is waiting".
+stops with "deadlock, every process is waiting". Every test above
+still passes when `call` never resets the bounds (they only widen), so
+one more holds the narrowing to a step budget:
+`test_receive_walks_only_the_slots_calling_now`, at one hart, where the
+step count does not move between runs, has init call a server after
+a caller in slot 240 has come and gone. Per call (60 calls less 20):
+2,753 steps, 4,675 with no reset, 4,493 with the whole table's walk;
+the bound is 3,600.
 
 **Measured**, 2026-12-03, one hart, detrytus `--stats` for the steps
 and a `--trace` of the same runs for the steps whose pc lies in
@@ -5131,8 +5141,11 @@ not committed), the bounds do what they should: piped took 32,147
 callers in 32,879 visits, 1.02 a call against 150.6 before; diskd
 2,217 in 2,217, the file server 1,074 in 1,081; no whole-table walk at
 all. So the walks save about the 45M expected; the rest of the
-gap is the benchmark moving with how the pipeline is scheduled
-(piped's passes over its 243 slots, 21.65% of it before), which a
-change in receive's time changes too. That is inferred, not counted:
-the fixed workloads above, where scheduling cannot move, show the
-saving in receive whole.
+gap is piped itself. With `ps` after the benchmark's pipeline (the
+review, 2026-12-03), piped's user-mode time went from 137,555,531
+ticks before to 158,879,545 after, about 21.3M more, while the file
+server's and diskd's stayed within a few hundred ticks: once receive
+is faster, piped does more of its own work each time it wakes, and
+its slot loop (its passes over all 243 slots) is the next target, on
+a branch of its own. The fixed workloads above, where scheduling
+cannot move, show the saving in receive whole.
