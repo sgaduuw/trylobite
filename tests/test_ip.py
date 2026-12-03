@@ -667,6 +667,7 @@ def test_shutdown_ends_one_direction_and_leaves_the_other():
 # whose copy to the caller fails leaves the octets for the next read,
 # and a write whose copy from the caller fails part way says how much
 # went in before.
+TBUF = 3 * 1460  # octets a connection holds each way (IPD_TBUF in user/ipd.s)
 
 
 def test_a_tcp_read_that_cannot_copy_out_leaves_the_octets():
@@ -692,6 +693,28 @@ def test_a_tcp_read_that_cannot_copy_out_leaves_the_octets():
         *(0, 0, 1, 5, 0),
         *(L["E_FAULT"], L["E_FAULT"], 5, ord("o"), 0, 0),
     ], result.console
+
+
+def test_a_tcp_write_whose_copy_in_fails_part_way_says_how_much_went_in():
+    # From TBUF octets before the end of the image's page, a write of
+    # more than TBUF: the first TBUF go in at once, and once they are
+    # acknowledged the copy of the rest fails at the page's end. A write
+    # whose first copy fails put nothing in, and is E_FAULT.
+    result = run(
+        report(
+            ip_call("IP_LISTEN", 9000),
+            ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
+            ip_call("IP_ACCEPT") + "\n        mv    s2, a0",
+            io("SYS_WRITE", "s1", NOWHERE, 5),
+            io("SYS_WRITE", "s1", f"{PAGE_END} + 1 - {TBUF}", TBUF + 100),
+            io("SYS_READ", "s2", "big", TBUF),  # what went in,
+            close("s1"),
+            io("SYS_READ", "s2", "big", TBUF),  # and nothing more
+            close("s2"),
+            data=f"big: .zero {TBUF}\n",
+        )
+    )
+    assert said(result) == [0, 0, 1, L["E_FAULT"], TBUF, TBUF, 0, 0, 0], result.console
 
 
 # A file of 3,000 octets: more than a segment, and more than a

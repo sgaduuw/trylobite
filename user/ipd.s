@@ -1898,8 +1898,8 @@ ip_tsvwrite:                           # a write: room for some of the rest
         add   a2, a2, s8
         mv    a4, s6
         sys
-        li    a2, E_FAULT
-        bnez  a0, ip_tsvreply
+        mv    a2, s8                   # the copy failed: what went in before
+        bnez  a0, 3f                   # is queued and goes, so say how much,
         add   t0, s5, s6
         sw    t0, IT_LEN(s3)
         add   s8, s8, s6
@@ -1911,6 +1911,9 @@ ip_tsvwrite:                           # a write: room for some of the rest
         lw    a2, 0(t0)
         beq   s8, a2, ip_tsvreply      # all of it
         j     ip_tsvnext
+3:      bnez  s8, ip_tsvreply
+        li    a2, E_FAULT              # or E_FAULT when none did
+        j     ip_tsvreply
 
 ip_tsvaccept:                          # an accept: a connection established
         addi  t2, s0, 1                # for it, not yet accepted
