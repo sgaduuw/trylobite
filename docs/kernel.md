@@ -164,7 +164,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 21 | `write(fd, buffer, n)` | `iocall` with `IO_WRITE`: how many were written |
 | 22 | `fdflags(fd, flags)` | sets descriptor `fd`'s flags: `FD_NOINHERIT` (1), a child does not get a copy, or 0: 0; −8 if `fd` names nothing, −10 another flag |
 | 23 | `call(pid, w1, w2, w3, w4)` | sends four words to process `pid` and waits for its reply: the reply's four words in `a0` to `a3`; `a0` −2 if there is no such process or it ends first, −3 if `pid` is the caller, −10 if `w1` is negative (an `IO_` operation, which only a descriptor sends) |
-| 24 | `receive()` | waits for a call: `a0` the caller, `a1` to `a4` its words, `a5` its process (the caller's own number, unless it is a thread); or `a0` `FROM_KERNEL` (−1) and `a1` `NOTE_ENDED` (0), `a2` a process that ended, or `a1` `NOTE_IRQ` (1), `a2` a device source the caller drives that interrupted, or `a1` `NOTE_CLOSED` (2), `a2` a handle of the caller's that no descriptor names any more, or `a1` `NOTE_SIGNAL` (3), `a2` a process that notified the caller, or `a1` `NOTE_ALARM` (4), the caller's alarm went off, or `a1` `NOTE_INTR` (5), `a2` a process whose call the caller holds, which has a caught signal waiting (Signals) |
+| 24 | `receive()` | waits for a call: `a0` the caller, `a1` to `a4` its words, `a5` its process (the caller's own number, unless it is a thread); or `a0` `FROM_KERNEL` (−1) and `a1` `NOTE_ENDED` (0), `a2` a process that ended, or `a1` `NOTE_IRQ` (1), `a2` a device source the caller drives that interrupted, or `a1` `NOTE_CLOSED` (2), `a2` a handle of the caller's that no descriptor names any more, or `a1` `NOTE_SIGNAL` (3), `a2` a process that notified the caller, or `a1` `NOTE_ALARM` (4), the caller's alarm went off, or `a1` `NOTE_INTR` (5), `a2` the caller whose call it holds, as `a0` named it, which has a caught signal waiting (Signals) |
 | 25 | `reply(pid, w1, w2, w3, w4)` | ends the call of process `pid`, which this process received: 0; −2 if `pid` is not waiting for its reply |
 | 26 | `copyin(pid, from, to, n)` | copies `n` trytes from `from` in process `pid`, whose call this process holds, to its own `to`: 0; −2 as `reply`, −12 if either range is not all mapped, when nothing is copied |
 | 27 | `copyout(pid, from, to, n)` | copies `n` trytes from its own `from` to `to` in process `pid`: as `copyin` |
@@ -662,7 +662,7 @@ A call a server holds is not cut short: part of it may have happened
 (some of a write gone into a pipe), and only the server knows. When no
 thread of the process can take a caught signal now (none running,
 ready, or in a wait the kernel may cut short), the kernel tells the
-server holding the call of the first thread that lets the signal in:
+server holding the call of the first held thread that lets it in:
 that thread is marked (`PCB_INTR`) and the server roused
 (`PCB_INTRS`), and the server's `receive` gives `NOTE_INTR` naming the
 thread, after every other notice. The notice is checked as `receive`

@@ -30,8 +30,8 @@
 //!
 //! A held call is the server's to end, as part of it may have happened:
 //! when no thread can take a caught signal now, the server holding the
-//! call of the first thread that lets it in is told (`tell_server`), and
-//! its receive gives NOTE_INTR naming that thread if the call is still
+//! call of the first held thread that lets it in is told (`tell_server`),
+//! and its receive gives NOTE_INTR naming that thread if the call is still
 //! held and the signal still waits then (ipc.rs, take_notice). The
 //! server answers E_INTR, or what the call has done, or goes on holding
 //! it. The console server also answers its own held reads with E_INTR
