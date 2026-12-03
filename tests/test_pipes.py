@@ -320,6 +320,206 @@ cdata{value}: .tryte {", ".join([str(value)] * 1000)}
     ]
 
 
+NPROC = L["NPROC"]
+
+
+def tell(pid: str, value: int) -> str:
+    return f"li a0, SYS_SEND\n        mv a1, {pid}\n        li a2, {value}\n        sys"
+
+
+def started(program: int, into: str, word: int) -> str:
+    """Spawn program, tell it word, wait until the pipe server holds its
+    call (data=PINFO), and leave its process number in a0."""
+    return (
+        spawn(program, into)
+        + f"\n        {tell(into, word)}"
+        + held(into)
+        + f"\n        mv    a0, {into}"
+    )
+
+
+def test_held_calls_from_both_ends_of_the_table_in_process_order():
+    # The order pins again, on two pipes at once, with the calls in slots
+    # far apart: a reader of pipe A and a writer of pipe B in slots 241
+    # and 242, held first, then another of each in 2 and 3. Short-lived
+    # children (program 2) take slots 2 to 240 first, so that the table
+    # wraps. The low reader gets A's first 5 trytes; the low writer takes
+    # B's room as init drains it, between the high writer's first 729
+    # and the rest. Program 1 is told 0 to read 9 from A (its 0), else to
+    # write 1000 of that value to B (its 3).
+    worker = f"""
+        .gp   USER_GP
+        li    a0, SYS_RECV
+        sys
+        bnez  a0, 2f
+        {io("SYS_READ", 0, "wbuf", 9)}
+        li    t0, 1000
+        mul   a1, a0, t0
+        lt    t0, wbuf
+        add   a1, a1, t0
+        {EXIT}
+2:      la    t0, wbuf
+        li    t1, 1000
+3:      st    a0, 0(t0)
+        addi  t0, t0, 1
+        addi  t1, t1, -1
+        bnez  t1, 3b
+        {io("SYS_WRITE", 3, "wbuf", 1000)}
+        mv    a1, a0
+        {EXIT}
+wbuf:   .zero 1000
+"""
+    fill = f"""
+1:      li    a0, SYS_SPAWN
+        li    a1, 2
+        sys
+        mv    s1, a0
+        {wait_for("s1")}
+        li    t0, NPROC - 3
+        blt   s1, t0, 1b
+        mv    a0, s1"""
+    runs = f"""
+        li    s5, 0
+        li    s6, 0
+1:      {io("SYS_READ", 2, "buf", 243)}
+        blez  a0, 4f
+        la    s7, buf
+        add   s8, s7, a0
+2:      lt    s0, 0(s7)                # s0: putn takes a1
+        beq   s0, s5, 3f
+        beqz  s6, 5f
+        li    t0, 10000
+        mul   a0, s5, t0
+        add   a0, a0, s6
+        call  putn
+5:      mv    s5, s0
+        li    s6, 0
+3:      addi  s6, s6, 1
+        addi  s7, s7, 1
+        blt   s7, s8, 2b
+        j     1b
+4:      li    t0, 10000
+        mul   a0, s5, t0
+        add   a0, a0, s6"""
+    program = report(
+        fill,  # the last of them: 240
+        PIPE,  # A: 0 and 1
+        PIPE,  # B: 2 and 3
+        sys("SYS_FDFLAGS", 1, "FD_NOINHERIT"),  # init alone writes A
+        sys("SYS_FDFLAGS", 2, "FD_NOINHERIT"),  # and reads B
+        started(1, "s1", 0),  # 241 reads A
+        started(1, "s2", 2),  # 242 writes 2s to B: 729 go in
+        started(1, "s3", 0),  # 2 reads A
+        started(1, "s4", 1),  # 3 writes 1s to B: none go in yet
+        io("SYS_WRITE", 1, "msg", 5),
+        io("SYS_WRITE", 1, "msg2", 5),
+        sys("SYS_CLOSE", 3),  # B ends once both writers have gone
+        runs,
+        *(f"{wait_for(s)}\n        mv a0, a1" for s in ("s1", "s2", "s3", "s4")),
+        data='msg: .string "abcde"\nmsg2: .string "vwxyz"\n' + PINFO,
+    )
+    result = run(program, worker, max_steps=100_000_000)
+    assert said(result) == [
+        *(NPROC - 3, 0, 2, 0, 0),
+        *(NPROC - 2, NPROC - 1, 2, 3),
+        *(5, 5, 0),
+        *(20729, 11000, 20271),
+        *(5000 + ord("v"), 1000, 5000 + ord("a"), 1000),
+    ]
+
+
+def test_a_process_that_held_nothing_ending_leaves_held_calls_served():
+    # The pipe server hears every process end, most of them processes
+    # that never called it. Process 3 is held reading; 2, below it, and
+    # 4, above it, end having held nothing, and 3's read is still served.
+    reader = f"""
+        .gp   USER_GP
+        {io("SYS_READ", 0, "rbuf", 9)}
+        li    t0, 1000
+        mul   a1, a0, t0
+        lt    t0, rbuf
+        add   a1, a1, t0
+        {EXIT}
+rbuf:   .zero 9
+"""
+    program = report(
+        PIPE,
+        sys("SYS_FDFLAGS", 1, "FD_NOINHERIT"),
+        spawn(2, "s2"),  # 2: ends at once
+        spawn(1, "s1"),  # 3: reads
+        held("s1"),
+        f"{wait_for('s2')}\n        mv a0, s2",
+        spawn(2, "s2"),  # 4: ends at once
+        f"{wait_for('s2')}\n        mv a0, s2",
+        io("SYS_WRITE", 1, "msg", 5),
+        f"{wait_for('s1')}\n        mv a0, a1",
+        data='msg: .string "abcde"\n' + PINFO,
+    )
+    result = run(program, reader)
+    assert said(result) == [0, 0, 0, 0, 0, 2, 0, 4, 5, 5000 + ord("a")]
+
+
+def test_a_call_held_outside_the_slots_last_served_is_served():
+    # Processes 2, 3 and 4 each read 1 tryte from the descriptor init
+    # names (its number plus 1; 0 to stop), and exit with what they read
+    # as digits. 3 holds a read of A and 4 one of B; 4's is answered,
+    # leaving 3 alone held, and then 4 holds another, above 3, and 2
+    # one below it; both are served in process order. With 3 alone held
+    # again, 2 holds one more below it, and is served too.
+    driver = f"""
+        .gp   USER_GP
+        li    s1, 0
+1:      li    a0, SYS_RECV
+        sys
+        beqz  a0, 2f
+        addi  a1, a0, -1
+        li    a0, SYS_READ
+        la    a2, dbuf
+        li    a3, 1
+        sys
+        li    t0, 10
+        mul   s1, s1, t0
+        lt    t0, dbuf
+        add   s1, s1, t0
+        j     1b
+2:      mv    a1, s1
+        {EXIT}
+dbuf:   .zero 1
+"""
+    read_a, read_b = 1, 3
+
+    def reads(pid: str, end: int) -> str:
+        return f"{tell(pid, end)}{held(pid)}"
+
+    program = report(
+        PIPE,  # A: 0 and 1
+        PIPE,  # B: 2 and 3
+        spawn(1, "s2"),
+        spawn(1, "s3"),
+        spawn(1, "s4"),
+        reads("s3", read_a),
+        reads("s4", read_b),
+        io("SYS_WRITE", 3, "t4", 1),  # 4 is answered: 3 alone is held
+        reads("s4", read_b),  # above 3
+        reads("s2", read_b),  # below 3
+        io("SYS_WRITE", 3, "t56", 2),  # 5 to 2, then 6 to 4
+        reads("s2", read_b),  # below 3, alone again
+        io("SYS_WRITE", 3, "t8", 1),
+        io("SYS_WRITE", 1, "t7", 1),
+        *(
+            f"{tell(s, 0)}\n        {wait_for(s)}\n        mv a0, a1"
+            for s in ("s2", "s3", "s4")
+        ),
+        data="t4: .tryte 4\nt56: .tryte 5, 6\nt7: .tryte 7\nt8: .tryte 8\n" + PINFO,
+    )
+    result = run(program, driver)
+    assert said(result) == [
+        *(0, 2, 0, 0, 0, 0, 0),
+        *(1, 0, 0, 2, 0, 1, 1),
+        *(58, 7, 46),
+    ]
+
+
 # A failed read or write takes or adds nothing: a read whose copy to the
 # caller fails leaves the trytes for the next read, and a write whose
 # copy from the caller fails puts nothing it has not reported.
