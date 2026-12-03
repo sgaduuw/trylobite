@@ -215,8 +215,7 @@ pub fn unpark(sp: Proc) {
 /// rather than sleeping on with it. What its call does next: SCHEDULE
 /// still, as it is no longer running either way.
 pub fn interrupt_sleeper(t: Proc) -> i32 {
-    let open = set_of(t.space(), PCB_SIGPEND) & !set_of(t, PCB_SIGMASK);
-    if open != 0 && interruptible(t) {
+    if waits_for(t) && interruptible(t) {
         t.set(PCB_A0, E_INTR);
         t.set(PCB_RETRY, 0);
         t.ready();
@@ -224,10 +223,14 @@ pub fn interrupt_sleeper(t: Proc) -> i32 {
     SCHEDULE
 }
 
+/// Whether a signal thread `t` lets in is pending for its process.
+pub fn waits_for(t: Proc) -> bool {
+    (set_of(t.space(), PCB_SIGPEND) & !set_of(t, PCB_SIGMASK)) != 0
+}
+
 /// Recompute whether thread `t` may have a signal to take.
 fn renote(t: Proc) {
-    let open = set_of(t.space(), PCB_SIGPEND) & !set_of(t, PCB_SIGMASK);
-    t.set(PCB_SIGNOTE, (open != 0) as Word);
+    t.set(PCB_SIGNOTE, waits_for(t) as Word);
 }
 
 /// Thread `p` is about to run and its PCB_SIGNOTE is set (resume in
