@@ -1819,7 +1819,7 @@ ip_tsv1:
         lw    t1, 0(t0)
         ble   s5, t1, 3f
         mv    s5, t1                   # s5: how much: what it holds, or n
-3:      call  ip_tbuf
+3:      call  ip_tbuf                  # the buffer does not wrap: one copy
         mv    s6, a1                   # s6: the receive buffer
         li    a0, SYS_COPYOUT
         mv    a1, s0
@@ -1829,22 +1829,29 @@ ip_tsv1:
         lw    a3, 0(t0)
         mv    a4, s5
         sys
-        mv    s8, a0                   # s8: how the copy went
-        lw    a1, IT_RLEN(s3)
-        sub   t0, a1, s5
-        sw    t0, IT_RLEN(s3)
+        li    a2, E_FAULT              # a failed read takes nothing: the
+        bnez  a0, ip_tsvreply          # octets stay for the next one
+        lw    t0, ip_hkind             # the answer is the commit point:
+        add   t0, t0, s7               # nothing else runs in this server
+        sw    zero, 0(t0)              # between the copy and it, and a
+        li    a0, SYS_REPLY            # reader killed before it arrives
+        mv    a1, s0                   # did not read
+        mv    a2, s5
+        sys
+        bnez  a0, ip_tsvnext
+        lw    a1, IT_RLEN(s3)          # taken only now, so the window the
+        sub   t0, a1, s5               # ACK offers counts only what was
+        sw    t0, IT_RLEN(s3)          # read
         mv    a0, s6
         mv    a2, s5
         call  ip_tshift
         lw    t0, IT_STATE(s3)
         li    t1, IPD_TEST
-        bne   t0, t1, 4f
+        bne   t0, t1, ip_tsvnext
         lw    t0, IT_FINRCVD(s3)
-        bnez  t0, 4f
+        bnez  t0, ip_tsvnext
         call  ip_tack                  # tell the other end there is room
-4:      mv    a2, s5
-        beqz  s8, ip_tsvreply
-        li    a2, E_FAULT
+        j     ip_tsvnext
 ip_tsvreply:                           # answer process s0's held call: a2
         lw    t0, ip_hkind
         add   t0, t0, s7

@@ -10,6 +10,7 @@ import pytest
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 from tests.kernel import run as run_kernel
 from tests.test_files import L, report, said
+from tests.test_pipes import NOWHERE, PAGE_END
 
 OURS = (10 << 24) + 2  # 10.0.0.2, the server's address until told otherwise
 WAIT = 100_000  # rounds a ping may take: each frame waits up to 1,000 for the link
@@ -366,12 +367,14 @@ def test_nc_sends_to_the_echo_service_and_prints_what_comes_back():
 
 
 def io(call: str, fd: str, buffer: str = "rbuf", n: int | str = 1600) -> str:
-    """read or write on the descriptor in the register or word fd."""
+    """read or write on the descriptor in the register or word fd, with
+    the buffer a label or an address (NOWHERE, PAGE_END)."""
     load = f"mv    a1, {fd}" if fd.startswith("s") else f"lw    a1, {fd}"
+    address = "la" if buffer.isidentifier() else "li"
     return f"""
         li    a0, {call}
         {load}
-        la    a2, {buffer}
+        {address}    a2, {buffer}
         li    a3, {n}
         sys"""
 
@@ -589,6 +592,37 @@ def test_shutdown_ends_one_direction_and_leaves_the_other():
     assert said(result) == [0, 0, 1, 5, 0, L["E_PIPE"], 5, 0, 3, 3, 0, 0, 0], (
         result.console
     )
+
+
+# A failed read or write takes or adds nothing, as with pipes: a read
+# whose copy to the caller fails leaves the octets for the next read,
+# and a write whose copy from the caller fails part way says how much
+# went in before.
+
+
+def test_a_tcp_read_that_cannot_copy_out_leaves_the_octets():
+    # s1 closes after writing, so each read finds the octets or the end
+    # and none waits for ever.
+    result = run(
+        report(
+            ip_call("IP_LISTEN", 9000),
+            ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
+            ip_call("IP_ACCEPT") + "\n        mv    s2, a0",
+            io("SYS_WRITE", "s1", "hello", 5),
+            close("s1"),
+            io("SYS_READ", "s2", NOWHERE, 5),
+            io("SYS_READ", "s2", PAGE_END, 5),  # its first tryte is the caller's
+            io("SYS_READ", "s2"),
+            tryte_at("rbuf", 4),
+            io("SYS_READ", "s2"),  # then the end
+            close("s2"),
+            data='hello: .ascii "hello"\n' + RBUF,
+        )
+    )
+    assert said(result) == [
+        *(0, 0, 1, 5, 0),
+        *(L["E_FAULT"], L["E_FAULT"], 5, ord("o"), 0, 0),
+    ], result.console
 
 
 # A file of 3,000 octets: more than a segment, and more than a
