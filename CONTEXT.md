@@ -5239,7 +5239,8 @@ did not happen.
   datagram's slot was freed before the copy, and one that came while a
   receive waited was dropped when the copy failed. Now the slot is
   freed only once the copy succeeds, and the waiting receive's datagram
-  is kept, as if no receive had waited, after the `E_FAULT`. UDP may
+  is kept, as if no receive had waited, after the `E_FAULT` (and so
+  dropped, as any datagram, when the slots are full). UDP may
   drop datagrams, and Linux drops one whose copy faults, but keeping it
   costs a few instructions and keeps the rule. A datagram too long for
   the buffer is still `E_NOROOM` and dropped: kept, it would be the
