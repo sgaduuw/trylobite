@@ -1,0 +1,28 @@
+//! svcparse FILE: read a service file with trysvc, for tests/test_svcd.py,
+//! and say `user=<name or ->`, `disabled=<0|1>` and `own=KEY:VALUE`
+//! for each of its own keys, or `error=<message>`, on one line.
+#![no_std]
+
+use trystd::prelude::*;
+
+trystd::main!(run);
+
+fn run() -> i32 {
+    let Some(path) = env::args().nth(1) else { return 1 };
+    let Ok(text) = fs::read_to_string(path) else { return 1 };
+    let mut line = Line::new();
+    line.str("svcparse");
+    match trysvc::parse(&text) {
+        Ok(f) => {
+            line.str(" user=").str(f.user.unwrap_or("-"));
+            line.str(" disabled=").str(if f.disabled { "1" } else { "0" });
+            for (k, v) in f.own {
+                line.str(" own=").str(k).byte(b':').str(v);
+            }
+        }
+        Err(why) => {
+            line.str(" error=").str(why);
+        }
+    }
+    line.print().is_err() as i32
+}

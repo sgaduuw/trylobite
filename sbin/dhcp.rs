@@ -8,7 +8,8 @@
 //! It broadcasts a DISCOVER from UDP port 68, takes the first OFFER,
 //! REQUESTs it and sets what the ACK says. -n asks the same and prints
 //! it, setting nothing. -d is the daemon svcd starts, as _dhcp
-//! (/etc/svc.d/dhcp): it keeps the lease, asking again at half of it
+//! (/usr/share/svc/dhcp, enabled in /etc/svc.d): it keeps the lease,
+//! asking again at half of it
 //! (a REQUEST for the address it has, to everyone), and starts over
 //! after RETRY if nobody answers; with no answer to its first DISCOVER
 //! it keeps the address it had (10.0.0.2 until set), and says so only

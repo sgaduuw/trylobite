@@ -21,8 +21,14 @@
 //! (FS_SPAWNAS), and puts its own back. Its own user and group ids never
 //! change, so no service may signal it at any moment. One that exits is
 //! done; one that faults or is killed starts again, RETRIES times at
-//! most. What svcd knows of each service is kept for svctl, whose
-//! control channel comes later.
+//! most. What svcd knows of each service is kept for svctl, which asks
+//! over IPC: svcd registers as `svc` once the first services are
+//! started, answers SVC_STATUS to anyone, and every other call only for
+//! a caller whose effective user is root: to start, stop (SIGTERM, then
+//! SIGKILL after GRACE, from its one alarm), restart and reload a
+//! service by name, and to read /etc/svc.d again (reread). It holds no
+//! call open: each is answered once the signal is sent or the start done.
+//! Files are `svctl`'s to write, never svcd's.
 #![no_std]
 
 use trystd::prelude::*;
@@ -49,8 +55,51 @@ enum State {
     Disabled,
     Waiting,
     Running,
+    /// Told to end by SIGTERM, not yet ended: `ended` stops it, or, for a
+    /// restart's stop, starts it again.
+    Stopping,
+    /// Ended because it was told to: svcd does not start it again.
+    Stopped,
     Done,
     Failed,
+}
+
+impl State {
+    /// The word SVC_STATUS says, which svctl reads back.
+    fn word(self) -> &'static str {
+        match self {
+            State::Disabled => "disabled",
+            State::Waiting => "waiting",
+            State::Running => "running",
+            State::Stopping => "stopping",
+            State::Stopped => "stopped",
+            State::Done => "done",
+            State::Failed => "failed",
+        }
+    }
+}
+
+/// What /etc/svc.d says of a service now, apart from how its process is
+/// (`State`): the second word of its status that svctl reads. A service
+/// that is running or stopping and not `On` is a rogue.
+#[derive(Clone, Copy, PartialEq)]
+enum Listed {
+    On,
+    /// Its file says `svc.disabled=1`.
+    Off,
+    /// No file names it (any more): dropped when it ends, unless a
+    /// restart is pending.
+    Gone,
+}
+
+impl Listed {
+    fn word(self) -> &'static str {
+        match self {
+            Listed::On => "on",
+            Listed::Off => "off",
+            Listed::Gone => "gone",
+        }
+    }
 }
 
 struct Service {
@@ -64,9 +113,16 @@ struct Service {
     env: Vec<(String, String)>,
     after: Vec<String>,
     state: State,
+    listed: Listed,
     child: Option<Child>,
+    /// Starts again done since the first, or since `start` by hand.
     restarts: u32,
     last: Option<ExitStatus>,
+    /// While Stopping, when to send SIGKILL (in `sys::ticks`); None once
+    /// it has been sent, so that one alarm is never set for it twice.
+    deadline: Option<i64>,
+    /// While Stopping, that it is a restart: start it when it has ended.
+    again: bool,
 }
 
 fn run() -> i32 {
@@ -85,19 +141,190 @@ fn run() -> i32 {
     for i in first {
         start(&mut all[i], &me);
     }
+    // Only now: a caller that finds `svc` finds a svcd that has started
+    // what it was going to, so its first status is not a half-booted one.
+    if let Err(e) = sys::register(b"svc\0", sys::SVC_PROTOCOL) {
+        say(&["cannot register svc: ", e.description()]);
+    }
     loop {
         match sys::receive() {
             Received::Notice { note, about } if note == sys::NOTE_ENDED => {
                 if let Some(s) = all.iter_mut().find(|s| s.child.as_ref().is_some_and(|c| c.id() == about as u32)) {
                     ended(s, &me);
                 }
+                // A service with no file that has ended is no one's now.
+                all.retain(|s| s.listed != Listed::Gone || s.child.is_some());
             }
-            Received::Call { from, .. } => {
-                let _ = sys::reply(from, sys::E_INVAL); // svctl's, later
+            Received::Notice { note, .. } if note == sys::NOTE_ALARM => kill_overdue(&mut all),
+            Received::Call { from, words } => {
+                let r = call(&mut all, &me, from, words);
+                let _ = sys::reply(from, r);
             }
             _ => {}
         }
+        // Whatever happened may have set or cleared a deadline.
+        rearm(&all);
     }
+}
+
+/// The one alarm, at the earliest deadline of a service being stopped,
+/// or none: a process with an alarm set keeps the machine on.
+fn rearm(all: &[Service]) {
+    sys::alarm_until(all.iter().filter_map(|s| s.deadline).min().unwrap_or(sys::NO_ALARM as i64));
+}
+
+/// SIGKILL each service that was told to end and has not by its deadline.
+fn kill_overdue(all: &mut [Service]) {
+    let now = sys::ticks();
+    for s in all.iter_mut().filter(|s| s.deadline.is_some_and(|d| d <= now)) {
+        s.deadline = None;
+        if let Some(c) = s.child.as_mut() {
+            let _ = c.kill();
+        }
+    }
+}
+
+/// Answer one call of svctl's: `words` are its operation and arguments.
+fn call(all: &mut Vec<Service>, me: &users::Cred, from: i32, words: [i32; 3]) -> i32 {
+    let [op, at, size] = words;
+    if op == sys::SVC_STATUS {
+        let text = status(all);
+        let n = text.len().min(size.max(0) as usize);
+        return match sys::copy_out(from, &text[..n], at) {
+            Ok(()) => text.len() as i32,
+            Err(e) => e.raw_os_error().unwrap_or(sys::E_FAULT),
+        };
+    }
+    // Whoever changes what runs must be root: asked of the kernel at each
+    // call, for the caller's process may have changed user since the last.
+    // A caller it cannot name is refused too.
+    if !matches!(users::cred(Some(from as u32)), Ok(c) if c.euid == users::ROOT) {
+        return sys::E_PERM;
+    }
+    if op == sys::SVC_REREAD {
+        reread(all);
+        return 0;
+    }
+    if !(sys::SVC_START..=sys::SVC_RELOAD).contains(&op) {
+        return sys::E_INVAL;
+    }
+    // A name is read and checked here whatever the caller did, since it
+    // becomes nothing but a match against the services svcd knows, and
+    // a caller other than svctl may send anything. A name is at most
+    // NAME_MAX code points, 4 trytes each at the most.
+    let mut name = [0u8; sys::NAME_MAX as usize * 4];
+    let Some(name) = name.get_mut(..size.max(0) as usize) else {
+        return sys::E_INVAL;
+    };
+    if let Err(e) = sys::copy_in(from, at, name) {
+        return e.raw_os_error().unwrap_or(sys::E_FAULT);
+    }
+    if !trysvc::valid_name(name) {
+        return sys::E_INVAL;
+    }
+    let Some(s) = all.iter_mut().find(|s| s.name.as_bytes() == name) else {
+        return sys::E_NOENT;
+    };
+    let running = matches!(s.state, State::Running | State::Stopping);
+    match op {
+        sys::SVC_STOP => stop(s, false),
+        sys::SVC_RESTART if running => stop(s, true),
+        // A stop is under way and will end it: not an answer of 0, which
+        // says it is running or about to be.
+        sys::SVC_START if s.state == State::Stopping => return sys::E_BUSY,
+        // Not running: a start, whose failure is the caller's to be told.
+        sys::SVC_START | sys::SVC_RESTART if !running => return fresh(s, me),
+        // (A running one is left alone by a start.)
+        sys::SVC_RELOAD if s.state != State::Running => return sys::E_INVAL,
+        sys::SVC_RELOAD => {
+            if let Some(c) = s.child.as_mut() {
+                let _ = c.signal(signal::SIGHUP);
+            }
+        }
+        _ => {}
+    }
+    0
+}
+
+/// Tell a running service to end, and kill it if it has not by GRACE.
+/// One already stopping keeps its deadline: there is one alarm, and a
+/// second call changes nothing about this stop but whether a restart is
+/// to follow it (the last call's). Any other state has nothing to stop.
+fn stop(s: &mut Service, again: bool) {
+    if s.state == State::Running {
+        if let Some(c) = s.child.as_mut() {
+            let _ = c.signal(signal::SIGTERM);
+        }
+        s.state = State::Stopping;
+        s.deadline = Some(sys::ticks() + trysvc::GRACE);
+    }
+    if matches!(s.state, State::Running | State::Stopping) {
+        s.again = again;
+    }
+}
+
+/// Start `s` as a new service: its starts again begin at none. As `start`.
+fn fresh(s: &mut Service, me: &users::Cred) -> i32 {
+    s.restarts = 0;
+    start(s, me)
+}
+
+/// Read /etc/svc.d again (SVC_REREAD). A service of the same name that is
+/// running or stopping keeps its process, state, starts again, last end
+/// and deadline, so a reread changes nothing about a stop in progress; it
+/// takes the new settings and what its file says (`listed`) for its next
+/// start. Any other keeps its state (done, failed, stopped) but for one
+/// never started since the files were read, which is waiting or disabled
+/// as its file now says: never started here, only by `start` or at the
+/// next boot. A service with no file now is dropped, unless it is running:
+/// kept, as a rogue, until it ends.
+fn reread(all: &mut Vec<Service>) {
+    let mut old = core::mem::take(all);
+    for mut n in load() {
+        if let Some(k) = old.iter().position(|o| o.name == n.name) {
+            let o = old.remove(k);
+            if !matches!(o.state, State::Waiting | State::Disabled) {
+                n.state = o.state;
+            }
+            (n.child, n.restarts, n.last, n.deadline, n.again) = (o.child, o.restarts, o.last, o.deadline, o.again);
+        }
+        all.push(n);
+    }
+    // In order, as load puts them.
+    for o in old.into_iter().filter(|o| o.child.is_some()) {
+        let at = all.iter().position(|s| s.name > o.name).unwrap_or(all.len());
+        all.insert(at, Service { listed: Listed::Gone, ..o });
+    }
+}
+
+/// SVC_STATUS's text: a line per service, `NAME STATE LISTED PID RESTARTS LAST`,
+/// where PID is `-` with no process and LAST is `-` or how it last ended
+/// (`exit=N`, `signal=N` or `fault=N`). STATE is how its process is,
+/// LISTED what /etc/svc.d says of it (`on`, `off` or `gone`), so svctl
+/// can say rogue for a running one that is not on. Words, as NTP_STATUS,
+/// so that svctl splits them, and no name has a space (trysvc::valid_name).
+fn status(all: &[Service]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for s in all {
+        // A name may be longer than a Line holds.
+        out.extend_from_slice(s.name.as_bytes());
+        let mut line = Line::new();
+        line.byte(b' ').str(s.state.word()).byte(b' ').str(s.listed.word()).byte(b' ');
+        match &s.child {
+            Some(c) => line.num(c.id() as i64),
+            None => line.byte(b'-'),
+        };
+        line.byte(b' ').num(s.restarts as i64).byte(b' ');
+        match s.last.map(|st| (st.code(), st.signal(), st.fault())) {
+            Some((Some(n), ..)) => line.str("exit=").num(n as i64),
+            Some((_, Some(n), _)) => line.str("signal=").num(n as i64),
+            Some((.., Some(n))) => line.str("fault=").num(n as i64),
+            _ => line.byte(b'-'),
+        };
+        line.byte(b'\n');
+        out.extend_from_slice(line.as_bytes());
+    }
+    out
 }
 
 /// `svcd: ` and the rest, on standard error (the console).
@@ -117,6 +344,10 @@ fn load() -> Vec<Service> {
         // In order as they come: a sort would cost the program more
         // than the few names it puts in order.
         for e in dir.flatten() {
+            if !trysvc::valid_name(e.file_name().as_bytes()) {
+                say(&[DIR, "/", e.file_name(), ": not a name for a service, left out"]);
+                continue;
+            }
             let at = names.iter().position(|n| n.as_str() > e.file_name()).unwrap_or(names.len());
             names.insert(at, String::from(e.file_name()));
         }
@@ -154,34 +385,19 @@ fn service(name: &str, known: &[users::User], listed: &[users::Group]) -> Option
         Ok(t) => t,
         Err(e) => return bad(e.description()),
     };
-    let mut cmd = String::from(name);
-    let mut user = String::from("_");
-    user.push_str(name);
-    let mut after = Vec::new();
-    let mut disabled = false;
-    let mut own = Vec::new();
-    let mut unknown = Vec::new();
-    for line in text.lines() {
-        if line.is_empty() || line.starts_with('#') {
-            continue;
+    let file = match trysvc::parse(&text) {
+        Ok(f) => f,
+        Err(why) => return bad(why),
+    };
+    let cmd = file.cmd.map(String::from).unwrap_or_else(|| String::from(name));
+    let user = match file.user {
+        Some(u) => String::from(u),
+        None => {
+            let mut u = String::from("_");
+            u.push_str(name);
+            u
         }
-        let Some((key, value)) = line.split_once('=') else {
-            return bad("a line with no =");
-        };
-        match key {
-            "svc.cmd" => cmd = String::from(value),
-            "svc.user" => user = String::from(value),
-            "svc.after" => after = value.split(' ').filter(|w| !w.is_empty()).map(String::from).collect(),
-            "svc.disabled" => match value {
-                "0" => disabled = false,
-                "1" => disabled = true,
-                _ => return bad("svc.disabled is neither 0 nor 1"),
-            },
-            "" => return bad("a line with no key"),
-            _ if key.starts_with("svc.") => unknown.push(key),
-            _ => own.push((String::from(key), String::from(value))),
-        }
-    }
+    };
     // The first of that name, as user_by_name finds it.
     let Some(u) = known.iter().find(|k| k.name == user) else {
         return bad("no such user");
@@ -189,16 +405,13 @@ fn service(name: &str, known: &[users::User], listed: &[users::Group]) -> Option
     if meta.gid() != u.gid as i32 {
         return bad(UNSAFE);
     }
-    for key in unknown {
+    for key in file.unknown {
         say(&[&path, ": ", key, ": not svcd's, left out"]);
     }
     let mut args = Vec::new();
     for word in cmd.split(' ').filter(|w| !w.is_empty()) {
         args.extend_from_slice(word.as_bytes());
         args.push(0);
-    }
-    if args.is_empty() {
-        return bad("svc.cmd names no program");
     }
     // Those that list it as a member, in order, as groups_of gives them.
     let mut groups: Vec<u32> = listed.iter().filter(|g| g.members.contains(&u.name)).map(|g| g.gid).collect();
@@ -209,7 +422,7 @@ fn service(name: &str, known: &[users::User], listed: &[users::Group]) -> Option
     let mut env = Vec::new();
     env.push((String::from("PATH"), String::from(PATH)));
     env.push((String::from("HOME"), u.home.clone()));
-    env.extend(own);
+    env.extend(file.own.iter().map(|&(k, v)| (String::from(k), String::from(v))));
     Some(Service {
         name: String::from(name),
         args,
@@ -217,11 +430,14 @@ fn service(name: &str, known: &[users::User], listed: &[users::Group]) -> Option
         gid: u.gid,
         groups,
         env,
-        after,
-        state: if disabled { State::Disabled } else { State::Waiting },
+        after: file.after.iter().map(|&w| String::from(w)).collect(),
+        state: if file.disabled { State::Disabled } else { State::Waiting },
+        listed: if file.disabled { Listed::Off } else { Listed::On },
         child: None,
         restarts: 0,
         last: None,
+        deadline: None,
+        again: false,
     })
 }
 
@@ -251,8 +467,14 @@ fn order(all: &[Service]) -> Vec<usize> {
 }
 
 /// Start service `s` wholly as its user, with its environment and
-/// groups, then take back svcd's own environment and groups.
-fn start(s: &mut Service, me: &users::Cred) {
+/// groups, then take back svcd's own environment and groups. 0 if it is
+/// running, else the service is failed and the answer is SVC_NOSTART plus
+/// the error that stopped it: the call's own, so that svctl can say why,
+/// kept apart from the answers svcd gives for a call it refuses, which a
+/// bare error (E_NOENT for a missing program, say) would be taken for.
+/// Only a start asked for by a call is answered; the others are said on
+/// the console.
+fn start(s: &mut Service, me: &users::Cred) -> i32 {
     let mut started = Err(io::Error::from_raw(sys::E_INVAL));
     let mut set = true;
     for (key, value) in &s.env {
@@ -286,16 +508,20 @@ fn start(s: &mut Service, me: &users::Cred) {
         (false, _, _) => {
             say(&[&s.name, ": its environment is too big"]);
             s.state = State::Failed;
+            sys::SVC_NOSTART + sys::E_2BIG
         }
         (_, Err(e), _) | (_, _, Err(e)) => {
             say(&[&s.name, ": cannot start: ", e.description()]);
             s.state = State::Failed;
+            // An error with no number of the kernel's is none svctl can name.
+            sys::SVC_NOSTART + e.raw_os_error().unwrap_or(sys::E_INVAL)
         }
         (_, _, Ok(child)) => {
             let mut line = Line::new();
             line.str("svcd: started ").str(&s.name).str(", process ").num(child.id() as i64).eprint();
             s.child = Some(child);
             s.state = State::Running;
+            0
         }
     }
 }
@@ -319,21 +545,45 @@ fn spawn(args: &[u8], ids: RunAs) -> io::Result<Child> {
     Err(last)
 }
 
-/// Service `s`'s process has ended: done if it exited, else started
-/// again until it has been too often.
+/// Service `s`'s process has ended. If it was stopping it is stopped, or
+/// started again on a restart (whatever its file says since: the admin
+/// asked for the restart); one whose file is gone is otherwise left for
+/// the caller to drop. Else it is done if it exited, and started again
+/// until it has been too often, as any service is: only a stop asked for
+/// says it should stay down.
 fn ended(s: &mut Service, me: &users::Cred) {
     let status = s.child.take().and_then(|mut c| c.wait().ok());
     s.last = status;
+    if s.state == State::Stopping {
+        // However it ended, it was told to.
+        s.deadline = None;
+        if core::mem::take(&mut s.again) {
+            fresh(s, me);
+        } else {
+            s.state = State::Stopped;
+        }
+    } else if s.listed == Listed::Gone {
+        s.state = State::Done; // dropped by the caller
+    } else {
+        unasked(s, me);
+    }
+}
+
+/// An end nobody asked for: done if it exited, else started again until
+/// it has been too often.
+fn unasked(s: &mut Service, me: &users::Cred) {
     if s.last.is_some_and(|st| st.code().is_some()) {
         s.state = State::Done;
         return;
     }
-    s.restarts += 1;
-    if s.restarts > RETRIES {
+    // Counted as the starts are done, so that a service given up on says
+    // RETRIES, not one more.
+    if s.restarts >= RETRIES {
         say(&[&s.name, " ended too often, giving up on it"]);
         s.state = State::Failed;
         return;
     }
+    s.restarts += 1;
     say(&[&s.name, " ended, starting it again"]);
     start(s, me);
 }

@@ -11,8 +11,10 @@
     tools/fs.py put IMAGE FILE [PATH]         add a file, or replace it
     tools/fs.py mkdir IMAGE PATH              make a directory
     tools/fs.py chmod IMAGE MODE PATH         set a file's mode (octal)
-    tools/fs.py services IMAGE DIR            put DIR's service files in
-                                              /etc/svc.d (sbin/svcd)
+    tools/fs.py services IMAGE DIR [NAME ...] put DIR's service files in
+                                              /usr/share/svc, and each NAME
+                                              of them enabled in /etc/svc.d
+                                              (sbin/svcd)
     tools/fs.py rm IMAGE PATH                 remove a file or empty directory
     tools/fs.py hash PASSWORD                 a password's hash, for
                                               /etc/shadow
@@ -606,6 +608,7 @@ TRYSTD = ROOT / "lib" / "rust" / "trystd"  # the system library, a crate
 LIBRARIES = {
     "trycrypto": f'path = "{ROOT / "lib" / "rust" / "trycrypto"}"',
     "tryssh": f'path = "{ROOT / "lib" / "rust" / "tryssh"}"',
+    "trysvc": f'path = "{ROOT / "lib" / "rust" / "trysvc"}"',
     "tryfs": f'path = "{ROOT / "lib" / "rust" / "tryfs"}", features = ["alloc"]',
 }
 CRYPTO = {"trycrypto", "tryssh"}
@@ -929,18 +932,31 @@ def _id(field: str) -> int | None:
     return int(field)
 
 
-def service_group(fs: Filesystem, name: str, text: str) -> int:
-    """The group of service `name`'s user, as sbin/svcd finds it: the last
-    svc.user of its text, or _NAME, then the first line of the image's own
-    /etc/passwd with that name and ids that read, by trystd::users' rules
-    (comments and empty lines left out, fields split at :, at least four)."""
-    user = f"_{name}"
+def service_settings(text: str) -> tuple[str | None, bool]:
+    """What a service file's text says of its svc.user (None when it
+    gives none) and svc.disabled, the last of each, as lib/rust/trysvc
+    reads them. A line trysvc refuses is not judged here: svcd leaves
+    that service out, so no disk is made to hold one."""
+    user, disabled = None, False
     for line in text_lines(text):
         if not line or line.startswith("#"):
             continue
         key, eq, value = line.partition("=")
         if eq and key == "svc.user":
             user = value
+        elif eq and key == "svc.disabled":
+            disabled = value == "1"
+    return user, disabled
+
+
+def service_group(fs: Filesystem, name: str, text: str) -> int:
+    """The group of service `name`'s user, as sbin/svcd finds it: the last
+    svc.user of its text, or _NAME, then the first line of the image's own
+    /etc/passwd with that name and ids that read, by trystd::users' rules
+    (comments and empty lines left out, fields split at :, at least four)."""
+    user = service_settings(text)[0]
+    if user is None:
+        user = f"_{name}"
     for line in text_lines(fs.read("etc/passwd")):
         if not line or line.startswith("#"):
             continue
@@ -966,6 +982,34 @@ def put_services(fs: Filesystem, services: dict[str, str]) -> None:
         fs.chmod(path, 0o640)
 
 
+def enable_text(text: str) -> str:
+    """A shipped service's text as `svctl enable` leaves it: every line
+    that starts svc.disabled= gone, the rest byte for byte (comments and
+    the trailing newline too). Both do this one thing, and a test checks
+    they agree."""
+    lines = re.findall(r"[^\n]*\n|[^\n]+", text)
+    return "".join(x for x in lines if not x.startswith("svc.disabled="))
+
+
+def put_shipped(fs: Filesystem, share: dict[str, str], enabled: list[str]) -> None:
+    """Put every service of `share` in /usr/share/svc (root's, mode 644),
+    then each name of `enabled` in /etc/svc.d without its svc.disabled
+    line, as put_services does. A shipped file is off, so that a disk
+    runs nothing a person did not enable."""
+    for path in ("usr", "usr/share", "usr/share/svc"):
+        if fs.lookup(path) is None:
+            fs.mkdir(path)
+    for name, text in share.items():
+        path = f"usr/share/svc/{name}"
+        fs.write(path, text)
+        fs.chown(path, L["ROOT_UID"], 0)
+        fs.chmod(path, 0o644)
+    missing = [n for n in enabled if n not in share]
+    if missing:
+        raise FsError(f"no shipped service {missing[0]} to enable")
+    put_services(fs, {n: enable_text(share[n]) for n in enabled})
+
+
 def change(args: argparse.Namespace) -> None:
     """put, boot, mkdir, chmod, services or rm: load the image, change it,
     save it."""
@@ -979,7 +1023,8 @@ def change(args: argparse.Namespace) -> None:
     elif args.command == "chmod":
         fs.chmod(args.path, int(args.mode, 8))
     elif args.command == "services":
-        put_services(fs, {f.name: f.read_text() for f in sorted(args.dir.iterdir())})
+        share = {f.name: f.read_text() for f in sorted(args.dir.iterdir())}
+        put_shipped(fs, share, args.enabled)
     else:
         fs.remove(args.path)
     fs.save(args.image)
@@ -1022,9 +1067,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("image", type=Path)
     p.add_argument("mode")
     p.add_argument("path")
-    p = sub.add_parser("services", help="put service files in /etc/svc.d")
+    p = sub.add_parser(
+        "services", help="put service files in /usr/share/svc, some enabled"
+    )
     p.add_argument("image", type=Path)
     p.add_argument("dir", type=Path)
+    p.add_argument("enabled", nargs="*", help="the services to enable in /etc/svc.d")
     p = sub.add_parser("hash", help="a password's hash, for /etc/shadow")
     p.add_argument("password")
     p = sub.add_parser("rm", help="remove a file or an empty directory")

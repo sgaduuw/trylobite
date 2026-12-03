@@ -1,0 +1,11 @@
+[package]
+name = "trysvc"
+version = "0.1.0"
+edition = "2024"
+description = "A service file of /etc/svc.d, read the one way svcd and svctl share"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+trystd = { path = "../trystd" }

@@ -200,4 +200,5 @@ but refused. Talks to `svcd` over a control channel added in that PR.
 1. `FS_SPAWN` with a user id, in fsd, trystd and docs, with tests.
 2. `svcd`, the `/etc/svc.d` format, service users, and moving the
    repository's daemons, with tests.
-3. The control channel and `svctl`.
+3. The control channel and `svctl`, designed in
+   `2026-12-02-svctl-design.md`.
