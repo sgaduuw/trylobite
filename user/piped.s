@@ -235,15 +235,27 @@ pp_notice:
 # pp_serve: for each process with a held call, in process order, move
 # what can be moved, answering each call that is done; then again, while
 # anything moved. Then go back to waiting.
+#
+# The walk runs after every held call and most notices, and nearly every
+# slot it passes holds nothing, so it steps a pointer through pp_kinds,
+# four instructions a slot, and works out the process and its offset
+# only for a held call. t5 and t6 last the whole pass: a held call's
+# code uses t0 to t4, as pp_put does, and a system call answers in the
+# a registers.
 pp_serve:
         li    s5, 0                    # s5: 1 once something moved
-        li    s6, 0                    # s6: the process
-1:      li    t0, 3
-        mul   s7, s6, t0               # s7: its entries' offset
-        la    t0, pp_kinds
-        add   t0, t0, s7
-        lw    s4, 0(t0)                # s4: its kind of call
-        beqz  s4, 8f
+        la    t5, pp_kinds             # t5: the process's pp_kinds entry
+        addi  t6, t5, NPROC * 3        # t6: past the last
+1:      lw    s4, 0(t5)                # s4: its kind of call
+        bnez  s4, 2f
+8:      addi  t5, t5, 3
+        blt   t5, t6, 1b
+        bnez  s5, pp_serve
+        j     pp_wait
+2:      la    t0, pp_kinds
+        sub   s7, t5, t0               # s7: its entries' offset
+        li    t0, 3
+        div   s6, s7, t0               # s6: the process
         la    t0, pp_pipes
         add   t0, t0, s7
         lw    s1, 0(t0)                # s1: the pipe
@@ -259,7 +271,7 @@ pp_serve:
         la    t0, pp_wgone             # or the end, or nothing yet
         add   t0, t0, s2
         lw    t0, 0(t0)
-        beqz  t0, 8f
+        beqz  t0, 8b
         li    a2, 0
         j     7f
 2:      la    t0, pp_ns
@@ -310,14 +322,12 @@ pp_serve:
         sys
         li    a2, E_FAULT
         bnez  a0, 7f
-9:      la    t0, pp_kinds             # copied: answer it with s8
-        add   t0, t0, s7
-        sw    zero, 0(t0)
+9:      sw    zero, 0(t5)              # copied: answer it with s8
         li    a0, SYS_REPLY
         mv    a1, s6
         mv    a2, s8
         sys
-        bnez  a0, 8f                   # killed since: it stays in the pipe
+        bnez  a0, 8b                   # killed since: it stays in the pipe
         la    t0, pp_counts            # answered: now it is taken
         add   t0, t0, s2
         sub   t3, s3, s8
@@ -329,7 +339,7 @@ pp_serve:
 9:      la    t0, pp_heads
         add   t0, t0, s2
         sw    t2, 0(t0)
-        j     8f
+        j     8b
 
 5:      la    t0, pp_rgone             # a write: nobody to read it,
         add   t0, t0, s2
@@ -351,7 +361,7 @@ pp_serve:
         j     7f
 6:      li    t0, PP_SIZE              # or room for some of the rest
         sub   t1, t0, s3               # t1: the room
-        beqz  t1, 8f
+        beqz  t1, 8b
         la    t0, pp_ns
         add   t0, t0, s7
         lw    s8, 0(t0)
@@ -391,19 +401,13 @@ pp_serve:
         la    t0, pp_ns
         add   t0, t0, s7
         lw    a2, 0(t0)
-        bne   t1, a2, 8f               # not all of it yet
+        bne   t1, a2, 8b               # not all of it yet
 
-7:      la    t0, pp_kinds             # answer it with a2
-        add   t0, t0, s7
-        sw    zero, 0(t0)
+7:      sw    zero, 0(t5)              # answer it with a2
         li    a0, SYS_REPLY
         mv    a1, s6
         sys
-8:      addi  s6, s6, 1
-        li    t0, NPROC
-        blt   s6, t0, 1b
-        bnez  s5, pp_serve
-        j     pp_wait
+        j     8b
 
 # pp_put: move s8 trytes from pp_tmp into pipe s1, which has room, at
 # the end of what it holds. s2 is the pipe's entries' offset. Clobber
