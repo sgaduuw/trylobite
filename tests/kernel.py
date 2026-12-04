@@ -242,13 +242,17 @@ def start(program: int) -> str:
 """
 
 
-# A line of its own, CALL_FS, CALL_DISK or CALL_CONSOLE, starts a call to that server
-# in a test program: build expands it to a lookup of the server's name,
-# waiting for it to register, then a0 = SYS_CALL and a1 = the server, so
-# that a2 onwards follow as for any call. Each program gets its own copy
-# of the name, since all programs share one symbol table.
+# A line of its own, CALL_FS, CALL_DISK or CALL_CONSOLE (a label may lead, a
+# # comment may trail), starts a call to that server in a test program:
+# build expands it to a lookup of the server's name, waiting for it to
+# register (_call_lookup), then a0 = SYS_CALL and a1 = the server, so
+# that a2 onwards follow as for any call. A lookup a caught signal cut
+# short (E_INTR) is made again; any other failure exits with LOOKUP_FAILED
+# instead of calling an error code. Each program gets its own copy of the
+# name, since all programs share one symbol table, and each expansion its
+# own labels, so a program may have several CALL_ lines.
 CALLS = {
-    name: re.compile(rf"^( *(?:\w+: *)?)CALL_{name.upper()}$", re.M)  # a label may lead
+    name: re.compile(rf"^( *(?:\w+: *)?)CALL_{name.upper()} *(?:#.*)?$", re.M)
     for name in SERVERS
 }
 
@@ -274,8 +278,10 @@ def _call_lookup(lead: str, name: str, retry: str) -> str:
 
 
 def find_servers(program: str, n: int) -> str:
-    """program with each CALL_ line expanded, and the name strings,
-    labelled find_fs_n, find_disk_n and find_console_n, added at its end."""
+    """program with each CALL_ line expanded (_call_lookup: the lookup, its
+    retry on E_INTR, the LOOKUP_FAILED exit, labels find_fs_n_i and the
+    like), and the name strings, labelled find_fs_n, find_disk_n and
+    find_console_n, added at its end."""
     for name, pattern in CALLS.items():
         if not pattern.search(program):
             continue

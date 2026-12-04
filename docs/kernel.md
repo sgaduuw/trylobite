@@ -772,13 +772,15 @@ ignores the notice holds the call until it answers anyway, as before.
 A call the process made that no server has taken yet stays untaken
 while the process is stopped, and is taken after `SIGCONT`, with no
 `E_INTR` of the stop itself (Messages for servers).
-Signals sent meanwhile wait, but a caught one still cuts short what
-Signals says it cuts short: a thread queued for a server or in a wait
-the kernel may cut short parks on its way out of the call with
-`E_INTR`, and runs its handler after `SIGCONT`; one held by a server is
-told of it as for any caught signal. Only a thread that is already
-parked as `ST_STOPPED` takes nothing until `SIGCONT`. `SIGKILL` ends
-the process at once. `proc` reports a stopped process as `ST_STOPPED`
+Signals sent meanwhile are posted as to a running process: one whose
+action ends the process ends it at once, stopped or not (`SIGKILL`,
+`SIGTERM` by default). Caught and blocked ones wait, but a caught one
+still cuts short what Signals says it cuts short: a thread queued for a
+server or in a wait the kernel may cut short parks on its way out of
+the call with `E_INTR`, and runs its handler after `SIGCONT`; one held
+by a server is told of it as for any caught signal. Only a thread
+already parked as `ST_STOPPED` takes nothing until `SIGCONT`.
+`proc` reports a stopped process as `ST_STOPPED`
 (`ps` says `stopped`), whatever its threads were doing.
 
 Its parent hears of each stop once: `waitpid(pid, WAIT_UNTRACED)`
@@ -1112,11 +1114,11 @@ the connection, or `E_TIMEDOUT` once it stopped answering, except that
 a write with some of it queued when that happens answers how much went
 in, since the other end may have had some of it; the next write is the
 error (a read gets anything still unread first). A read after the
-other end's `FIN` gives the end of the data, 0, even if a reset came
-later: the `FIN` is answered before the reset is looked at, and nothing
-on the read side is lost. Only a connection reset before any `FIN`
-fails a read with `E_RESET`. A read whose copy fails takes nothing, and a write adds only
-what was copied before the failure. A read whose copy into the
+other end's `FIN` gives the end of the data, 0, even if a reset or a
+timeout came later: the `FIN` is answered before the error is looked
+at, and nothing on the read side is lost. Only an error before any
+`FIN` fails a read. A read whose copy fails takes nothing, and a write
+adds only what was copied before the failure. A read whose copy into the
 caller's buffer fails is `E_FAULT` and leaves the
 octets for the next read, and so does a read whose caller is killed
 before the server's answer reaches it: the read happens when the

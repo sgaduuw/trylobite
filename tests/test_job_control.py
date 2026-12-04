@@ -8,9 +8,18 @@ import re
 
 import pytest
 
-from tests.kernel import GETC, ROOT, assemble_file, bin_disk, run_image, wait_for
+from tests.kernel import (
+    EXIT,
+    GETC,
+    ROOT,
+    assemble_file,
+    bin_disk,
+    run_image,
+    wait_for,
+)
 from tests.kernel import run as run_kernel
 from tests.test_files import L, report, said
+from tests.test_ipc import QPINFO, signal, spawn, until_state
 from tests.test_signals import EXIT_A1, FOREVER, SPAWN, action, kill
 
 CTRL_Z = "\x1a"
@@ -364,3 +373,19 @@ def test_job_specs_name_jobs(shell):
     assert "[1] exit 143  upper\n" in out
     assert "sh: fg: no such job: %9\n" in out
     assert "sh: bg: no such job: %nothing\n" in out
+
+
+def test_sigterm_to_a_stopped_process_ends_it_without_sigcont():
+    # A signal whose action ends the process does so at once, stopped or not.
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {signal("SIGSTOP", "s1")}
+        {until_state("s1", "ST_STOPPED")}
+        {signal("SIGTERM", "s1")}
+        {wait_for("s1")}
+        mv    a1, a0                   # how it ended
+        {EXIT}
+{QPINFO}
+"""
+    assert run_kernel(init, "1:      j     1b").code_of(0) == L["WAIT_KILLED"]

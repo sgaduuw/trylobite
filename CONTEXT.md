@@ -2968,7 +2968,9 @@ continue signals under them.
   stop them, as Linux does, would hand assembly programs an `E_INTR`
   they never asked for; a blocked thread stays blocked and parks once
   its call ends. A stopped thread is not cut short by a caught signal
-  either: its handler runs after `SIGCONT`.
+  either: its handler runs after `SIGCONT`. (Superseded 2026-12-04, see
+  "Docs and harness fixes from the signalling audit": a caught signal does
+  cut short a stopped process's queued call or wait.)
 - **Process groups were needed after all.** Without them Ctrl-Z stops
   only the program the shell names, while the rest of a pipeline, or a
   script's children, run on; Ctrl-C had the same gap (it ended a
