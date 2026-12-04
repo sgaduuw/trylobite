@@ -2,13 +2,13 @@
 # PIPE_PROTOCOL, before it takes its first call; clients find it by that
 # name (SYS_LOOKUP).
 #
-# PP_PIPE gives the caller two descriptors (SYS_GIVE): a pipe's read end
-# and its write end. What is written on one is read from the other, in
-# order, through a buffer of PP_SIZE trytes here. Both ends are handles of
-# this server, pipe k's read end 2k and its write end 2k + 1, and reach it
-# as descriptor calls, IO_READ and IO_WRITE, from whoever holds a copy:
-# the shell starts each program of a pipeline with one end as its
-# standard input or output.
+# PP_PIPE gives the caller two descriptors (SYS_RESERVE, then SYS_FILL
+# once both are reserved): a pipe's read end and its write end. What is
+# written on one is read from the other, in order, through a buffer of
+# PP_SIZE trytes here. Both ends are handles of this server, pipe k's
+# read end 2k and its write end 2k + 1, and reach it as descriptor calls,
+# IO_READ and IO_WRITE, from whoever holds a copy: the shell starts each
+# program of a pipeline with one end as its standard input or output.
 #
 # A read waits while the pipe is empty and a write end is still open,
 # then gives what there is, up to n; once every write end has closed it
@@ -93,9 +93,9 @@ pp_answer:
         j     pp_wait
 
 # pipe(): a free pipe, its read end and then its write end given to the
-# caller: a0 = the read end's descriptor, a1 the write end's. If only the
-# read end could be given, E_MFILE comes with that descriptor in a1, for
-# the caller to close.
+# caller: a0 = the read end's descriptor, a1 the write end's. Both are
+# reserved before the pipe is taken and filled last (SYS_RESERVE,
+# SYS_FILL), so E_MFILE gives nothing and takes no pipe.
 pp_pipe:
         li    s1, 0                    # s1: the pipe
 1:      li    t0, 3
@@ -109,7 +109,21 @@ pp_pipe:
         blt   s1, t0, 1b
         li    a2, E_NOSPC
         j     pp_answer
-2:      li    t1, 1
+2:      li    a0, SYS_RESERVE      # both descriptors before anything
+        mv    a1, s0                   # changes: E_MFILE leaves the caller's
+        sys                            # table and the pipe as they were,
+        mv    a2, a0                   # the reply freeing what was reserved
+        bltz  a0, pp_answer
+        mv    s3, a0                   # s3: the read end's descriptor
+        li    a0, SYS_RESERVE
+        mv    a1, s0
+        sys
+        mv    a2, a0
+        bltz  a0, pp_answer
+        mv    s4, a0                   # s4: the write end's
+        la    t0, pp_used
+        add   t0, t0, s2
+        li    t1, 1
         sw    t1, 0(t0)
         la    t0, pp_heads
         add   t0, t0, s2
@@ -123,35 +137,32 @@ pp_pipe:
         la    t0, pp_wgone
         add   t0, t0, s2
         sw    zero, 0(t0)
-        li    a0, SYS_GIVE
-        mv    a1, s0
-        add   a2, s1, s1               # the read end
+        li    a0, SYS_FILL             # a fill fails only once the caller's
+        mv    a1, s0                   # process has ended (E_NOPROC)
+        mv    a2, s3
+        add   a3, s1, s1               # the read end
         sys
         bgez  a0, 3f
-        la    t0, pp_used              # none: the pipe was never seen
-        add   t0, t0, s2
+        la    t0, pp_used              # nobody has either end: the pipe
+        add   t0, t0, s2               # was never seen
         sw    zero, 0(t0)
         mv    a2, a0
         j     pp_answer
-3:      mv    s3, a0                   # s3: the read end's descriptor
-        li    a0, SYS_GIVE
+3:      li    a0, SYS_FILL
         mv    a1, s0
-        add   a2, s1, s1
-        addi  a2, a2, 1                # the write end
+        mv    a2, s4
+        add   a3, s1, s1
+        addi  a3, a3, 1                # the write end
         sys
         bgez  a0, 4f
-        la    t0, pp_wgone             # nobody will write: it goes once
-        add   t0, t0, s2               # the read end closes
-        li    t1, 1
+        la    t0, pp_wgone             # nobody will write: the pipe goes
+        add   t0, t0, s2               # once the read end closes with the
+        li    t1, 1                    # caller's process
         sw    t1, 0(t0)
         mv    a2, a0
-        mv    a3, s3
-        li    a0, SYS_REPLY
-        mv    a1, s0
-        sys
-        j     pp_wait
-4:      mv    a3, a0
-        mv    a2, s3
+        j     pp_answer
+4:      mv    a2, s3
+        mv    a3, s4
         li    a0, SYS_REPLY
         mv    a1, s0
         sys

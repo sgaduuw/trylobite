@@ -1143,9 +1143,9 @@
         .equ  PIPE_PROTOCOL, 1
         .equ  PP_PIPE,    0               # pipe(): a0 = a read end's descriptor,
                                           # a1 = its write end's; E_NOSPC (every
-                                          # pipe in use), E_MFILE (no descriptor
-                                          # free; with a1 the read end's, if that
-                                          # one was given, to close)
+                                          # pipe in use), E_MFILE (fewer than two
+                                          # descriptors free: neither given, no
+                                          # pipe taken)
 
         .equ  E_NOCALL,  -1               # no system call with that number
         .equ  E_FULL,    -1               # send: the receiver's mailbox is full
