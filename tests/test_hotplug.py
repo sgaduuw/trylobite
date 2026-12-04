@@ -2,7 +2,7 @@
 hand their work back and leave. Events come at fixed times; user code
 first runs at about time 93000, after the kernel has booted."""
 
-from tests.kernel import SPAWN_BOTH, run
+from tests.kernel import GETPID_LOOP, SPAWN_BOTH, run, start
 from tests.test_harts import spin_then_hart
 
 LONG = spin_then_hart(100_000)  # about 200000 steps of work each
@@ -137,3 +137,16 @@ def test_a_hart_gone_before_it_was_started_can_join_later():
     assert "trylobite: hart 1 joined" in result.console
     assert "left" not in result.console
     assert finished_on(result) == {0, 1}
+
+
+def test_a_hart_held_by_a_process_making_system_calls_still_leaves():
+    # Three children ask for their pids forever, one on each hart. A hart
+    # leaves only at a pick, so hart 1 goes only if its child's slice
+    # ends though the child keeps entering the kernel.
+    init = f"""{"".join(start(1) for _ in range(3))}
+        li    a0, SYS_EXIT
+        li    a1, 0
+        sys
+    """
+    result = run(init, GETPID_LOOP, harts=3, unplug=[(150_000, 1)], max_steps=600_000)
+    assert "trylobite: hart 1 left" in result.console

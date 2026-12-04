@@ -1315,7 +1315,10 @@
                                           # (NOTE_INTR)
         .equ  PCB_INTRS,  171             # 1 when a NOTE_INTR may wait: some
                                           # caller of its has PCB_INTR set
-        # 174 to 188 are still free
+        .equ  PCB_SLICE,  174             # a thread's own: when its slice ends,
+                                          # set when pick dispatches it (sched.s)
+                                          # and armed by each resume until the next
+        # 177 to 188 are still free
         .equ  PCB_TURN,   189             # receive: the caller it took last
         .equ  PCB_DESCS,  192             # NDESC descriptors, three words each: the
                                           # server plus 1 (0 for none), the handle

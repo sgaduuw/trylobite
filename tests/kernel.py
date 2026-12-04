@@ -179,6 +179,15 @@ SPAWN_BOTH = f"""
 """
 
 
+# A process that asks for its number forever: it never yields, but it is
+# in the kernel all the time, and each call returns to it.
+GETPID_LOOP = """
+1:      li    a0, SYS_GETPID
+        sys
+        j     1b
+"""
+
+
 def send_to_2(value: int) -> str:
     """Send value to process 2, waiting for it to exist: init may be
     preempted between its two spawns, so process 1 can run first."""

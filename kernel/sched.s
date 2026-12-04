@@ -25,6 +25,9 @@ pick:
         call  rk_pick
         beqz  a0, 1f
         mv    s0, a0                   # it is ST_RUNNING now
+        csrr  t0, time                 # a whole slice from now: its own,
+        addi  t0, t0, QUANTUM          # which each resume arms until the
+        sw    t0, PCB_SLICE(s0)        # next pick, its calls included
         j     resume
 1:      call  rk_stuck                 # nobody is ready: why?
         beqz  a0, idle                 # someone may yet wake
