@@ -15,6 +15,8 @@ import re
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run, run_image
 from tests.test_files import L, report, said
+from tests.test_ip import OURS, RBUF, ip_call, ping
+from tests.test_ip import run as ip_run
 
 H27 = (3**27 - 1) // 2
 QUANTUM = L["QUANTUM"]
@@ -197,3 +199,31 @@ def test_trystd_keeps_time_past_h27():
         "alarm true\n"
         "cancelled true\n"
     ), out
+
+
+def test_the_ip_servers_time_limits_hold_past_h27():
+    # Past +H27, a receive nobody sends to and a ping nobody answers
+    # (10.0.0.9 is on the network, but nobody answers ARP for it) each
+    # run out of time when their limits say, millions of ticks on, which
+    # the machine waits out by skipping its idle time. A limit kept in
+    # one word sets the IP server's alarm in the past, so it rings at
+    # once and is set in the past again: the server spins through every
+    # tick of the wait, and the step limit runs out.
+    wait = 4_000_000
+    result = ip_run(
+        report(
+            cross(100_000)
+            + """
+4:      csrr  a0, timeh                # past +H27
+        beqz  a0, 4b""",
+            ip_call("IP_BIND", 4000),
+            ip_call("IP_RECEIVE", "rbuf", 1600, wait),
+            ping(OURS + 7, wait=wait),
+            ping(OURS),
+            data=RBUF,
+        ),
+        max_steps=6_000_000,
+    )
+    assert said(result) == [1, 4000, L["E_TIMEDOUT"], L["E_TIMEDOUT"], 1], (
+        result.console
+    )

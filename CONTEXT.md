@@ -6367,3 +6367,16 @@ of its own (Dax designed the change list).
   way: they split counts and Unix seconds, which are not that negative.
   Found by `tests/rtime.rs`, whose sleep across +H27 seemed to last 44
   days.
+- **The IP server's deadlines.** `user/ipd.s` keeps four: the ping's
+  (`ip_pdead`), a send's ARP wait (`ip_sdead`), each receive's time
+  limit (the `ip_udead` table) and each connection's time to send again
+  (`IT_DEAD`), each with a high word now (`ip_pdeadh`, `ip_sdeadh`,
+  `ip_udeadh`, `IT_DEADH`, which makes a connection record 102 trytes).
+  "None" stays both words 0, so every clear of `IT_DEAD` clears both.
+  `ip_later` makes now plus n, `ip_min` keeps the earliest pair for
+  `ip_rearm`, which starts from a high word no deadline has
+  (`IPD_NEVER`) and cancels the alarm if that is what is left. Its
+  lengths stay low words: a ping's round trip (`ip_start`), a segment's
+  (`IT_RTSENT`, whose 0 for "none" a time whose low word is 0 meets once
+  every 3^27 ticks, losing one sample), and the clock that seeds a
+  connection's first sequence number.

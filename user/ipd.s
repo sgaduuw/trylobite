@@ -131,7 +131,8 @@
         .equ  IT_WND, 30               # the other end's window
         .equ  IT_MSS, 33               # and its largest segment
         .equ  IT_LEN, 36               # octets in the transmit buffer, from IT_UNA
-        .equ  IT_DEAD, 39              # when to send again (0 for nothing)
+        .equ  IT_DEAD, 39              # when to send again, the low word
+                                       # (IT_DEADH the high; both 0 for nothing)
         .equ  IT_TRIES, 42             # times sent so far
         .equ  IT_RLEN, 45              # octets received, not yet read
         .equ  IT_FINSENT, 48           # 1 once our FIN is sent,
@@ -154,7 +155,11 @@
         .equ  IT_PROBE, 90             # 1 while an octet probes a closed window
         .equ  IT_PERSIST, 93           # 1 when the time has come to probe one
         .equ  IT_CFD, 96               # the descriptor reserved for IT_CPID
-        .equ  IT_SIZE, 99
+        .equ  IT_DEADH, 99             # IT_DEAD's high word: both 0 for nothing
+        .equ  IT_SIZE, 102
+        # A high word no deadline has, the largest word: ip_rearm's
+        # earliest time while it has found none.
+        .equ  IPD_NEVER, 3812798742493
         # A TCP header, from its start.
         .equ  IPD_TSPORT, 0
         .equ  IPD_TDPORT, 2
@@ -221,6 +226,8 @@ ip_main:
         sw    t0, ip_usize
         add   t0, t0, t1
         sw    t0, ip_udead
+        add   t0, t0, t1
+        sw    t0, ip_udeadh
         add   t0, t0, t1
         sw    t0, ip_tlport
         add   t0, t0, t1
@@ -392,9 +399,10 @@ ip_ping:
         bltz  a0, ip_answer
         sw    a0, ip_hop
         sw    s0, ip_pinger
-        csrr  t0, time
-        add   t0, t0, s1
+        mv    a0, s1
+        call  ip_later
         sw    t0, ip_pdead
+        sw    t1, ip_pdeadh
         call  ip_rearm
         lw    a0, ip_hop
         call  ip_lookup
@@ -498,7 +506,10 @@ ip_notice:
 # ping whose time is up, and send again what a connection has waited
 # too long to see acknowledged.
 ip_alarm:
-        csrr  s1, time                 # s1: now
+1:      csrr  s3, timeh                # s1, s3: now, its low and high
+        csrr  s1, time                 # words, read so that they agree
+        csrr  t0, timeh
+        bne   s3, t0, 1b
         lw    t0, ip_rany
         beqz  t0, ip_alarmt            # no receive waits: no need to look
         li    s0, 0                    # s0: a process
@@ -511,9 +522,15 @@ ip_alarm:
         lw    t1, ip_udead
         add   t1, t1, s2
         lw    t1, 0(t1)
+        lw    t2, ip_udeadh
+        add   t2, t2, s2
+        lw    t2, 0(t2)
+        bnez  t2, 71f
         beqz  t1, 2f                   # it waits for ever
-        bgt   t1, s1, 2f
-        sw    zero, 0(t0)
+71:     bgt   t2, s3, 2f               # not yet: the high words decide,
+        blt   t2, s3, 72f
+        bgt   t1, s1, 2f               # the low ones when they are equal
+72:     sw    zero, 0(t0)
         li    a0, SYS_REPLY
         mv    a1, s0
         li    a2, E_TIMEDOUT
@@ -523,12 +540,18 @@ ip_alarm:
         blt   s0, t0, 1b
 ip_alarmt:
         call  ip_ttimers               # and each connection's
+1:      csrr  s3, timeh
         csrr  s1, time
+        csrr  t0, timeh
+        bne   s3, t0, 1b
         lw    a1, ip_spid
         bltz  a1, 3f
         lw    t0, ip_sdead
+        lw    t1, ip_sdeadh
+        bgt   t1, s3, 3f
+        blt   t1, s3, 73f
         bgt   t0, s1, 3f
-        li    t0, IPD_NONE             # ARP never answered
+73:     li    t0, IPD_NONE             # ARP never answered
         sw    t0, ip_spid
         li    a0, SYS_REPLY
         li    a2, E_TIMEDOUT
@@ -536,8 +559,11 @@ ip_alarmt:
 3:      lw    t0, ip_pinger
         bltz  t0, 4f
         lw    t0, ip_pdead
+        lw    t1, ip_pdeadh
+        bgt   t1, s3, 4f
+        blt   t1, s3, 74f
         bgt   t0, s1, 4f
-        li    a5, E_TIMEDOUT           # the ping has run out of time
+74:     li    a5, E_TIMEDOUT           # the ping has run out of time
         j     ip_done
 4:      call  ip_rearm
         j     ip_wait
@@ -825,10 +851,10 @@ ip_usend:
         sw    s1, ip_sbuf
         sw    s2, ip_slen
         sw    s4, ip_shop
-        csrr  t0, time
-        li    t1, IPD_ARPWAIT
-        add   t0, t0, t1
+        li    a0, IPD_ARPWAIT
+        call  ip_later
         sw    t0, ip_sdead
+        sw    t1, ip_sdeadh
         call  ip_rearm
         j     ip_wait
 
@@ -899,13 +925,21 @@ ip_urecv:
         sw    t2, 0(t1)
         li    t2, 1                    # some receive may wait now
         sw    t2, ip_rany
-        li    t2, 0                    # for ever,
+        li    a1, 0                    # a1, a2: for ever,
+        li    a2, 0
         beqz  s3, 2f
-        csrr  t2, time                 # or until then
-        add   t2, t2, s3
-2:      lw    t1, ip_udead
+        mv    a0, s3                   # or until then
+        call  ip_later
+        mv    a1, t0
+        mv    a2, t1
+2:      li    t0, 3
+        mul   t0, s0, t0
+        lw    t1, ip_udead
         add   t1, t1, t0
-        sw    t2, 0(t1)
+        sw    a1, 0(t1)
+        lw    t1, ip_udeadh
+        add   t1, t1, t0
+        sw    a2, 0(t1)
         call  ip_rearm
         j     ip_wait
 
@@ -1208,16 +1242,18 @@ ip_oldest:
 # time to send again; cancel it if none
 # waits for a time. Clobbers a0..a5, t0..t3.
 ip_rearm:
-        li    a1, NO_ALARM             # a1: the earliest so far, or none
+        li    a1, 0                    # a1, a2: the earliest time so far,
+        li    a2, IPD_NEVER            # later than any while there is none
         lw    t0, ip_pinger
         bltz  t0, 1f
-        lw    a1, ip_pdead
+        lw    a4, ip_pdead
+        lw    a5, ip_pdeadh
+        jal   a0, ip_min
 1:      lw    t0, ip_spid
         bltz  t0, 2f
-        lw    t0, ip_sdead
-        bltz  a1, 3f
-        bge   t0, a1, 2f
-3:      mv    a1, t0
+        lw    a4, ip_sdead
+        lw    a5, ip_sdeadh
+        jal   a0, ip_min
 2:      lw    t2, ip_rany
         beqz  t2, ip_rearmt            # no receive waits: no need to look
         li    a3, 0                    # a3: 1 once one is seen to wait
@@ -1231,11 +1267,13 @@ ip_rearm:
         li    a3, 1
         lw    t3, ip_udead
         add   t3, t3, t2
-        lw    t0, 0(t3)
-        beqz  t0, 6f                   # it waits for ever
-        bltz  a1, 5f
-        bge   t0, a1, 6f
-5:      mv    a1, t0
+        lw    a4, 0(t3)
+        lw    t3, ip_udeadh
+        add   t3, t3, t2
+        lw    a5, 0(t3)
+        bnez  a5, 5f
+        beqz  a4, 6f                   # it waits for ever
+5:      jal   a0, ip_min
 6:      addi  t1, t1, 1
         li    t2, NPROC
         blt   t1, t2, 4b
@@ -1245,18 +1283,47 @@ ip_rearmt:
         li    t1, IPD_NTCP
 7:      lw    t0, IT_STATE(t3)
         beqz  t0, 9f
-        lw    t0, IT_DEAD(t3)
-        beqz  t0, 9f
-        bltz  a1, 8f
-        bge   t0, a1, 9f
-8:      mv    a1, t0
+        lw    a4, IT_DEAD(t3)
+        lw    a5, IT_DEADH(t3)
+        bnez  a5, 8f
+        beqz  a4, 9f                   # nothing to send again
+8:      jal   a0, ip_min
 9:      addi  t3, t3, IT_SIZE
         addi  t1, t1, -1
         bnez  t1, 7b
-        li    a0, SYS_ALARM
-        li    a2, 0                    # the high word
+        li    t0, IPD_NEVER
+        bne   a2, t0, 1f
+        li    a1, NO_ALARM             # none waits for a time: cancel it
+        li    a2, 0
+1:      li    a0, SYS_ALARM
         li    a3, ALARM_NOTICE
         sys
+        ret
+
+# ip_min: a1, a2 = the earlier of the times a1, a2 and a4, a5, each low
+# word then high: the high words decide, the low ones when they are
+# equal. Called with jal a0.
+ip_min:
+        bgt   a5, a2, 1f
+        blt   a5, a2, 2f
+        bge   a4, a1, 1f
+2:      mv    a1, a4
+        mv    a2, a5
+1:      jalr  zero, 0(a0)
+
+# ip_later: t0, t1 = the time a0 ticks from now (0 <= a0, a word), its
+# low and high words: the clock read high, low, high until the high
+# word held, and a low word that wraps carried into the high. Clobbers
+# t2.
+ip_later:
+1:      csrr  t1, timeh
+        csrr  t0, time
+        csrr  t2, timeh
+        bne   t1, t2, 1b
+        add   t2, t0, a0
+        bge   t2, t0, 2f
+        addi  t1, t1, 1
+2:      mv    t0, t2
         ret
 
 # ip_pseudo: a2 = the sum of the pseudo-header for a UDP datagram or
@@ -2038,10 +2105,12 @@ ip_tsv3:
         j     ip_tsv4
 5:      lw    t0, IT_DEAD(s3)          # ours is closed: wait a while for
         bnez  t0, ip_tsv4              # the other end's FIN
-        csrr  t0, time
-        li    t1, IPD_LINGER
-        add   t0, t0, t1
+        lw    t0, IT_DEADH(s3)
+        bnez  t0, ip_tsv4
+        li    a0, IPD_LINGER
+        call  ip_later
         sw    t0, IT_DEAD(s3)
+        sw    t1, IT_DEADH(s3)
 ip_tsv4:
         addi  s3, s3, IT_SIZE
         addi  s6, s6, 1
@@ -2106,10 +2175,18 @@ ip_tt1:
         lw    s4, IT_STATE(s3)
         beqz  s4, ip_tt2
         lw    t0, IT_DEAD(s3)
-        beqz  t0, ip_tt2
+        lw    t2, IT_DEADH(s3)
+        bnez  t2, 75f
+        beqz  t0, ip_tt2               # nothing to send again
+75:     csrr  t3, timeh                # t1, t3: now, its two words
         csrr  t1, time
-        bgt   t0, t1, ip_tt2
-        sw    zero, IT_DEAD(s3)
+        csrr  t4, timeh
+        bne   t3, t4, 75b
+        bgt   t2, t3, ip_tt2           # not yet: the high words decide,
+        blt   t2, t3, 76f
+        bgt   t0, t1, ip_tt2           # the low ones when they are equal
+76:     sw    zero, IT_DEAD(s3)
+        sw    zero, IT_DEADH(s3)
         li    t0, IPD_TEST
         bne   s4, t0, 1f
         lw    t0, IT_UNA(s3)
@@ -2390,6 +2467,7 @@ ip_tseg:
         li    t0, IPD_TEST
         sw    t0, IT_STATE(s3)
         sw    zero, IT_DEAD(s3)
+        sw    zero, IT_DEADH(s3)
         sw    zero, IT_TRIES(s3)
         lw    t0, ip_gwnd
         sw    t0, IT_WND(s3)
@@ -2456,6 +2534,7 @@ ip_tseg:
         call  ip_tshift
         sw    zero, IT_TRIES(s3)
         sw    zero, IT_DEAD(s3)
+        sw    zero, IT_DEADH(s3)
         lw    t0, IT_UNA(s3)
         lw    t1, IT_NXT(s3)
         beq   t0, t1, 4f
@@ -2540,6 +2619,7 @@ ip_tsynsent:
         li    t0, IPD_TEST
         sw    t0, IT_STATE(s3)
         sw    zero, IT_DEAD(s3)
+        sw    zero, IT_DEADH(s3)
         sw    zero, IT_TRIES(s3)
         call  ip_tack
         j     ip_wait
@@ -2550,6 +2630,7 @@ ip_tdie:
         li    t0, IPD_TDEAD
         sw    t0, IT_STATE(s3)
         sw    zero, IT_DEAD(s3)
+        sw    zero, IT_DEADH(s3)
         j     ip_wait
 
 # ip_tpush: connection s3, established: send what waits in its transmit
@@ -2583,6 +2664,8 @@ ip_tpush:
         bnez  t1, 21f
         lw    t1, IT_DEAD(s3)          # wait for it to open, and probe it
         bnez  t1, 9f                   # if it has not after a while
+        lw    t1, IT_DEADH(s3)
+        bnez  t1, 9f
         call  ip_ttime
         j     9f
 21:     li    t0, 1                    # (the probe)
@@ -2836,14 +2919,21 @@ ip_tisn:
         sw    a0, IT_NXT(s3)
         jalr  zero, 0(t5)
 
-# ip_ttime: connection s3 sends again IT_RTO from now. Clobbers t0, t1.
+# ip_ttime: connection s3 sends again IT_RTO from now, a time in two
+# words, as ip_later makes one. Clobbers t0..t2.
 ip_ttime:
-        lw    t1, IT_RTO(s3)
-        bnez  t1, 1f
-        li    t1, IPD_RTO
-1:      csrr  t0, time
-        add   t0, t0, t1
-        sw    t0, IT_DEAD(s3)
+1:      csrr  t1, timeh
+        csrr  t0, time
+        csrr  t2, timeh
+        bne   t1, t2, 1b
+        lw    t2, IT_RTO(s3)
+        bnez  t2, 2f
+        li    t2, IPD_RTO
+2:      add   t2, t0, t2
+        bge   t2, t0, 3f
+        addi  t1, t1, 1
+3:      sw    t2, IT_DEAD(s3)
+        sw    t1, IT_DEADH(s3)
         ret
 
 # ip_tmod: a0 = a0 modulo 2^32, from 0 up: sequence numbers. Clobbers t0.
@@ -3011,12 +3101,14 @@ ip_hop:     .word 0                    # through this hop
 ip_start:   .word 0                    # when its request was sent
 ip_tpa:     .word 0                    # ip_arpsend's address
 ip_arpnext: .word 0                    # the ARP entry to replace next
-ip_pdead:   .word 0                    # when the ping runs out of time
+ip_pdead:   .word 0                    # when the ping runs out of time,
+ip_pdeadh:  .word 0                    # low word and high
 ip_spid:    .word IPD_NONE             # whose send waits for ARP,
 ip_sbuf:    .word 0                    # its buffer,
 ip_slen:    .word 0                    # how long,
 ip_shop:    .word 0                    # the hop ARP is asked about,
-ip_sdead:   .word 0                    # and until when
+ip_sdead:   .word 0                    # and until when, low word
+ip_sdeadh:  .word 0                    # and high
 ip_usport:  .word 0                    # ip_uout's source port
 ip_idst:    .word 0                    # the packet looked at: to whom
 ip_ephem:   .word IPD_EPHEMERAL        # the port bind(0) tries next
@@ -3024,7 +3116,8 @@ ip_qnext:   .word 0                    # the next kept datagram's number
 ip_uport:   .word 0                   # each process's port, 0 for none,
 ip_ubuf:    .word 0                   # its waiting receive's buffer,
 ip_usize:   .word 0                   # size plus 1 (0 for none),
-ip_udead:   .word 0                   # and time limit (0 for none)
+ip_udead:   .word 0                   # and time limit, the low word
+ip_udeadh:  .word 0                   # and the high (both 0 for none)
 ip_qowner:  .words IPD_SLOTS           # each slot's process plus 1 (0 free),
 ip_qlen:    .words IPD_SLOTS           # its datagram's length,
 ip_qseq:    .words IPD_SLOTS           # and number, the oldest least
