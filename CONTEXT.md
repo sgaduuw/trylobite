@@ -6280,6 +6280,8 @@ so there is no result to misuse.
 
 **Measured**: consd's image 3,961 trytes before, 4,030 after (+69: the
 30-tryte buffer and the probe), of the 9,842 its assert allows. The
-kernel's code 58,703 trytes before, 58,856 after (+153, 58,998 spare).
-`make benchmark` took 405,759,446 steps both times: consd is not on
-its path.
+kernel's code 59,057 trytes on main before, 59,207 after (+150, 58,647
+spare). `make benchmark` took 405,759,633 steps on both, measured on
+the same machine: consd is not on its path. (The figure differs from
+the 405,997,052 recorded above on another run; the +187 since batch C
+matches.)
