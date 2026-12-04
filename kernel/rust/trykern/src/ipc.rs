@@ -24,8 +24,9 @@
 //! the server is woken when the process goes on (signal::unpark). A
 //! stopped job must not have a call taken that hands it what comes for
 //! whoever runs next, such as console input typed after Ctrl-Z. While
-//! such a caller waits, PCB_CALLERS counts it and receive walks its
-//! slots, and the whole table, before it sleeps.
+//! such a caller waits, PCB_CALLERS counts it, and a receive with nothing
+//! else to take walks its calling slots, finds every caller counted
+//! halted there, and sleeps without the lap of the whole table.
 
 use crate::layout::*;
 use crate::mem::{page_left, user_at};
@@ -151,10 +152,12 @@ pub extern "C" fn rk_sys_receive(p: *mut u8) -> i32 {
     let lo = Proc::of(lo as Word).0;
     let hi = Proc::of(hi as Word).at(PCB_SIZE);
     let mut c = next_caller(after, lo, hi, me);
-    if c.is_null() {
-        // None there: the slots were kept wrong. The lap of the whole
-        // table, which serves the caller anyway, so a mistake in them
-        // costs time, never a call.
+    if c.is_null() && callers_in(lo, hi, me) < load_small_at(p.0, PCB_CALLERS) {
+        // None to take there, and not every caller counted is one passed
+        // over there (halted): the slots were kept wrong. The lap of the whole table, which
+        // serves the caller anyway, so a mistake in them costs time,
+        // never a call. When every caller counted is halted in them,
+        // there is nothing to take anywhere, and no lap.
         let (base, end) = Proc::bounds();
         c = next_caller(after, base, end, me);
     }
@@ -281,6 +284,28 @@ fn first_caller(mut at: *mut u8, end: *mut u8, me: Word) -> *mut u8 {
         at = at.wrapping_offset(PCB_SIZE as isize);
     }
     core::ptr::null_mut()
+}
+
+/// How many records from `at` up to `end` call process `me`. receive
+/// asks once its walk of the calling slots found no caller to take
+/// there, so each one counted is halted (first_caller passed it over);
+/// when they are every caller PCB_CALLERS counts, it sleeps without the
+/// lap of the table. Counted then, under the kernel lock, rather than
+/// kept as a second count through every stop, continue, kill and end,
+/// so it cannot drift: a count too high would put a server to sleep with
+/// a call to take. Never inlined: inlined, receive's frame grew, and a
+/// receive with no caller at all cost 170 steps more.
+#[inline(never)]
+fn callers_in(mut at: *mut u8, end: *mut u8, me: Word) -> i32 {
+    let mut n = 0;
+    while at < end {
+        let c = Proc(at);
+        if c.is(ST_CALL) && c.get(PCB_PEER) == me {
+            n += 1;
+        }
+        at = at.wrapping_offset(PCB_SIZE as isize);
+    }
+    n
 }
 
 /// Which of the `n` flag trytes at `at` is the first set, cleared; NONE.
