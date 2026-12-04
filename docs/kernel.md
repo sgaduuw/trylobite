@@ -1034,7 +1034,13 @@ above them: ARP, IP and TCP are for a network stack to build on it. A
 call with `NT_SEND`, a frame and its length puts the frame on the wire
 and answers once it has left; with `NT_RECEIVE`, a buffer and its size,
 it answers with the length of the next frame to arrive, holding the call
-until there is one; `NT_ADDRESS` gives the interface's address, 24 bits
+until there is one. A receive's buffer must hold the longest frame,
+`FRAME_MAX` (1,514) octets, or the call is `E_INVAL` as it arrives, so
+that no frame is ever too long to give. A frame leaves the server only
+when its reader has it: one whose copy to the buffer fails is answered
+`E_FAULT` and stays for the next reader, and so does one whose reader
+ended before its answer; either way it is news to the listener again
+(below). `NT_ADDRESS` gives the interface's address, 24 bits
 in each of the reply's next two words. Frames pass through two block
 windows of the server's, by DMA, and are copied to and from the caller,
 as the disk server's blocks are. Sends wait their turn one per process,

@@ -1055,9 +1055,10 @@
                                           # an octet that is not one)
         .equ  NT_RECEIVE, 1               # receive(buffer, size): the next frame
                                           # to arrive, waiting for one: its length;
-                                          # E_INVAL (size below 1), E_FAULT,
-                                          # E_NOROOM (it was longer than size, and
-                                          # is gone), E_IO (no link)
+                                          # E_INVAL (size below FRAME_MAX, so that
+                                          # every frame fits), E_FAULT (the frame
+                                          # stays for the next receive), E_IO (no
+                                          # link)
         .equ  NT_ADDRESS, 2               # address(): 0, then the interface's
                                           # address in the reply's next two words,
                                           # 24 bits each, high half first

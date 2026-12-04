@@ -5,6 +5,7 @@ the device a loopback link, which hands every frame sent straight back."""
 
 from tests.kernel import EXIT, exit_with, start, wait_for
 from tests.kernel import run as run_kernel
+from tools import fs
 
 PAYLOAD = "hello, wire"
 FRAME_LEN = 14 + len(PAYLOAD)
@@ -110,17 +111,125 @@ def test_a_reader_waits_for_the_next_frame():
     assert PAYLOAD in result.console
 
 
-def test_a_frame_too_long_for_the_buffer_is_refused_and_gone():
-    result = run(f"""
-        {SEND}
+# A second frame, told from the first by its payload's first octet.
+FRAME_B = """
+frameb: .tryte 255, 255, 255, 255, 255, 255, 2, 0, 0, 0, 0, 1, 0x88, 0xB5
+        .ascii "bravo"
+"""
+SEND_B = f"""
+        la    s1, frameb
+        li    s2, 19
+        {net_call("NT_SEND", "s1", "s2")}"""
+
+# Send both frames, then make the call s3 is set by, then a whole
+# receive: exit with s3 * 1000 plus the received payload's first octet.
+TWO_FRAMES_THEN = """
+        {send}
+        {send_b}
+        {first}
+        mv    s3, a0
+        {receive}
+        la    t0, buf + 14
+        lt    t1, 0(t0)
+        li    t0, 1000
+        mul   a1, s3, t0
+        add   a1, a1, t1
+        {exit}
+{frame}
+{frame_b}
+{buffer}
+"""
+
+
+def two_frames_then(first: str) -> str:
+    return TWO_FRAMES_THEN.format(
+        send=SEND,
+        send_b=SEND_B,
+        first=first,
+        receive=RECEIVE,
+        exit=EXIT,
+        frame=FRAME,
+        frame_b=FRAME_B,
+        buffer=BUFFER,
+    )
+
+
+def test_a_receive_too_small_for_any_frame_is_refused_and_takes_none():
+    # A receive smaller than FRAME_MAX is refused as it arrives, so the
+    # first frame is still there for the next.
+    result = run(
+        two_frames_then(
+            f"""
         la    s1, buf
         li    s2, 10
+        {net_call("NT_RECEIVE", "s1", "s2")}"""
+        )
+    )
+    assert result.code_of(0) == 1000 * fs.L["E_INVAL"] + ord("h"), result.console
+
+
+def test_a_receive_that_cannot_copy_out_keeps_the_frame():
+    result = run(
+        two_frames_then(
+            f"""
+        li    s1, V_USER + 9842 - 10   # runs past the caller's page
+        li    s2, 1800
+        {net_call("NT_RECEIVE", "s1", "s2")}"""
+        )
+    )
+    assert result.code_of(0) == 1000 * fs.L["E_FAULT"] + ord("h"), result.console
+
+
+def test_a_listener_whose_receive_faults_is_told_again():
+    # The listener is told of the frame, and its receive cannot copy it
+    # out: the frame stays, and is news to it again, so it is told once
+    # more and its next receive takes it.
+    listener = f"""
+        {net_call("NT_LISTEN")}
+        bnez  a0, 9f
+        li    s4, 0                    # s4: the receives tried
+1:      li    a0, SYS_RECEIVE
+        sys
+        li    t0, FROM_KERNEL
+        bne   a0, t0, 1b
+        li    t0, NOTE_SIGNAL
+        bne   a1, t0, 1b
+        la    s1, buf
+        bnez  s4, 2f
+        li    s1, V_USER + 9842 - 10   # the first runs past the page
+2:      addi  s4, s4, 1
+        li    s2, 1800
         {net_call("NT_RECEIVE", "s1", "s2")}
-        {exit_with("a0")}
-{FRAME}
+        li    t0, E_FAULT
+        beq   a0, t0, 1b
+        mv    s3, a0
+        li    a0, SYS_PUTS
+        la    a1, buf + 14
+        sys
+        li    t0, 100
+        mul   a0, s3, t0
+        add   a0, a0, s4
+9:      {exit_with("a0")}
 {BUFFER}
-""")
-    assert result.code_of(0) == result.image.symbols["E_NOROOM"], result.console
+"""
+    result = run(
+        f"""
+        {start(1)}
+        mv    s5, a0
+        li    s4, 3000                 # time for the listener to listen
+1:      addi  s4, s4, -1
+        bnez  s4, 1b
+        {SEND}
+        mv    s4, a0
+        {wait_for("s5")}
+        {exit_with("s4")}
+{FRAME}
+""",
+        listener,
+    )
+    assert result.code_of(0) == 0, result.console
+    assert result.code_of(2) == FRAME_LEN * 100 + 2, result.console
+    assert PAYLOAD in result.console
 
 
 def test_bad_lengths_are_refused():
@@ -134,14 +243,27 @@ def test_bad_lengths_are_refused():
         mv    s4, a0
         {net_call("NT_RECEIVE", "s1", "zero")}
         mv    s5, a0
+        la    s1, buf
+        li    s2, FRAME_MAX - 1        # too small for the longest frame
+        {net_call("NT_RECEIVE", "s1", "s2")}
+        mv    s6, a0
+        {SEND}
+        la    s1, buf
+        li    s2, FRAME_MAX            # big enough
+        {net_call("NT_RECEIVE", "s1", "s2")}
+        mv    s7, a0
         li    t0, E_INVAL
         li    a0, 0
         bne   s3, t0, 8f
         bne   s4, t0, 8f
-        beq   s5, t0, 9f
+        bne   s5, t0, 8f
+        bne   s6, t0, 8f
+        li    t0, {FRAME_LEN}
+        beq   s7, t0, 9f
 8:      li    a0, 1
 9:      {exit_with("a0")}
 {FRAME}
+{BUFFER}
 """)
     assert result.code_of(0) == 0, result.console
 
