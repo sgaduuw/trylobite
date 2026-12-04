@@ -6032,12 +6032,15 @@ means nothing happened, a success means it did.
   child, and lets the disk go on: the parent read "d" before, "a" now.
   The bet that the commit, not a load before the copy, is where the
   read blocks held, so no throwaway server was needed there. netd's
-  failed reply has no test, as a kill cannot be landed between its copy
-  and reply; checked once by hand with a throwaway netd that killed
-  each reader (`KILL_ANY`, so never init) just before replying: init
-  then got the first frame, and the second with main's netd or with
-  the window given back after a failed reply. readdir's test also
-  checks the position a listing leaves now, which nothing observed.
+  failed reply cannot be reached by an ordinary kill, which never lands
+  between its copy and reply, so its test
+  (`test_a_frame_whose_reader_ends_before_its_answer_stays`, Granny's)
+  runs a copy of netd that kills its first reader (`KILL_ANY`, so never
+  init) right there: init then gets the first frame, and the second
+  with the window given back whatever the reply returned. The same
+  check was first made by hand, with main's netd giving the second
+  frame too. readdir's test also checks the position a listing leaves
+  now, which nothing observed.
 - **Measured** (the same way as on 2026-12-02: `stack_depth` over
   `user/fsd-rust.s`, the image as `fs_end - V_USER` in `shell.s`): fsd's
   image 93,873 trytes before, 94,059 after (+186, of 108,256 in its six

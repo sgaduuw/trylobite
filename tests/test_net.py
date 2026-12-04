@@ -3,7 +3,11 @@
 them from its clients. A frame is octets, one per tryte. The tests give
 the device a loopback link, which hands every frame sent straight back."""
 
-from tests.kernel import EXIT, exit_with, start, wait_for
+import tempfile
+from pathlib import Path
+
+from tests import kernel
+from tests.kernel import EXIT, ROOT, exit_with, start, wait_for
 from tests.kernel import run as run_kernel
 from tools import fs
 
@@ -379,3 +383,91 @@ def test_a_listener_alone_does_not_keep_the_machine_on():
         listener,
     )
     assert "all processes exited" in result.console, result.console
+
+
+# netd's failed reply (nt_rx): a reader that ends after its frame is
+# copied out but before its answer never had it, so the frame stays for
+# the next reader. Nothing lands a kill between the copy and the reply,
+# so this runs a copy of netd that kills its first reader there: the
+# reply then fails as it does for a reader that ended on its own.
+ANSWER = """        bnez  a0, 2f
+        li    a0, SYS_REPLY
+        mv    a1, s0
+        mv    a2, s3
+        sys
+"""
+KILL_FIRST_READER = """        bnez  a0, 2f
+        lw    t0, nt_killed
+        bnez  t0, 7f
+        li    t0, 1
+        sw    t0, nt_killed
+        li    a0, SYS_KILL             # the reader ends between copy and reply
+        mv    a1, s0
+        li    a2, KILL_ANY             # any process it may signal
+        li    a3, SIGKILL
+        sys
+7:      li    a0, SYS_REPLY
+        mv    a1, s0
+        mv    a2, s3
+        sys
+"""
+
+
+def netd_killing_its_first_reader() -> Path:
+    text = (ROOT / "user" / "netd.s").read_text()
+    assert text.count(ANSWER) == 1, "user/netd.s has changed"
+    assert text.count('nt_name: .string "net"') == 1, "user/netd.s has changed"
+    text = text.replace(ANSWER, KILL_FIRST_READER).replace(
+        'nt_name: .string "net"', 'nt_killed: .word 0\nnt_name: .string "net"'
+    )
+    path = Path(tempfile.mkdtemp(dir=kernel._WORK)) / "netd.s"
+    path.write_text(text)
+    return path
+
+
+def test_a_frame_whose_reader_ends_before_its_answer_stays(monkeypatch):
+    monkeypatch.setitem(kernel.SERVERS, "net", str(netd_killing_its_first_reader()))
+    reader = f"""
+        la    s1, rbuf
+        li    s2, 1800
+        {net_call("NT_RECEIVE", "s1", "s2")}
+        {exit_with("a0")}
+rbuf:   .zero 1800
+"""
+    result = run(
+        f"""
+        {start(1)}
+        mv    s5, a0                   # s5: the reader
+1:      li    a0, SYS_YIELD            # until the network server holds
+        sys                            # its receive
+        li    a0, SYS_PROC
+        mv    a1, s5
+        la    a2, pinfo
+        sys
+        la    t0, pinfo
+        lw    t0, PI_STATE(t0)
+        li    t1, ST_REPLY
+        bne   t0, t1, 1b
+        {SEND}
+        {SEND_B}
+        {wait_for("s5")}
+        mv    s3, a0                   # s3: how the reader ended
+        {RECEIVE}
+        la    t0, buf + 14
+        lt    t1, 0(t0)
+        li    t0, 1000
+        mul   a1, s3, t0
+        add   a1, a1, t1
+        li    a0, SYS_EXIT
+        sys
+        .align 1
+pinfo:  .words PROCINFO / 3
+{FRAME}
+{FRAME_B}
+{BUFFER}
+""",
+        reader,
+    )
+    # The first frame, A ("hello, wire"), not B ("bravo"): the reader
+    # killed before its answer did not take it.
+    assert result.code_of(0) == 1000 * fs.L["WAIT_KILLED"] + ord("h"), result.console
