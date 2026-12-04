@@ -5951,18 +5951,25 @@ reserves when its call arrives.
 - **Rejected**: reserving for connect once it is established, the
   other choice Dax put to Eelco: `E_MFILE` would still come after the
   SYN, and the other end would see a connection open and reset.
-- **What remains**: a fill fails only once the caller's process has
-  ended. piped then frees the pipe (or marks its write end gone, if the
+- **What remains**: a fill fails only once the caller has been killed
+  (its descriptors stay until it is buried). piped then frees the pipe (or marks its write end gone, if the
   read end was filled); ipd leaves an accept's connection queued for its
   `NOTE_ENDED` sweep, and resets a connect's. No test drives these: they
   need a kill between two system calls of one server turn.
 - **try_clone**: piped's reservations last one server turn, too short
   to see; a connect to a host that never answers holds one for the
   whole wait, which made trystd's `OwnedFd::try_clone` test
-  deterministic (`tests/rcclone.rs`).
+  deterministic (`tests/rcclone.rs`). It knows the reserve is done by
+  order, not by probing descriptor 3: the thread is `ST_REPLY` to the IP
+  server, and a later call of its own to that server has been answered.
+- **Tests** for "takes no pipe": more failed `pipe()` calls than there
+  are pipes, with none and with one descriptor free (Granny's review:
+  with the pipe taken before the reserves, every other test passed).
 - **`consd`'s `CN_OPEN`** has nothing to undo and keeps `give`.
 - **Cost**: `make benchmark` 405,996,865 steps against 405,720,163
   (+0.07%). All of it comes with `piped.s` (the old `piped.s` with the
-  new ipd gives 405,720,070), two more system calls per pipe: likely
-  the pipeline's interleaving rather than work, as the previous entry
-  found for the kernel change.
+  new ipd gives 405,720,070). Granny measured the direct cost: `pipe()`
+  and its two closes went from 10,464 steps to 11,948, +1,484 a pipe,
+  about 4,500 for the benchmark's three; reads and writes are as they
+  were (8,124 and 12,132 steps a cycle). The rest is the pipeline's
+  interleaving, as the previous entry found for the kernel change.
