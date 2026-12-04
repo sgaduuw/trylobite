@@ -5,7 +5,10 @@
 use crate::harts::wake_one;
 use crate::kdata;
 use crate::layout::*;
-use crate::word::{Word, load_at, load_small_at, store_at};
+use crate::word::{Time, Word, load_at, load_small_at, store_at};
+
+/// The record's words for no alarm (`Proc::alarm`).
+const NO_TIME: Time = Time { high: 0, low: 0 };
 
 /// A process's record, by address.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -83,6 +86,35 @@ impl Proc {
     /// Set the record's PCB_ word at `field`.
     pub fn set(self, field: Word, w: Word) {
         store_at(self.0, field, w)
+    }
+
+    /// The time in the record's words `low` and `high`, such as a
+    /// sleeper's saved a1 and a2.
+    #[inline(always)]
+    pub fn time(self, low: Word, high: Word) -> Time {
+        Time { high: self.get(high), low: self.get(low) }
+    }
+
+    /// When its alarm goes off, if it has one (PCB_ALARM, PCB_ALARMH).
+    /// No alarm is both words 0, never a time it waits for, since every
+    /// time at or below 1 has come once the kernel runs.
+    #[inline(always)]
+    pub fn alarm(self) -> Option<Time> {
+        let t = self.time(PCB_ALARM, PCB_ALARMH);
+        (t != NO_TIME).then_some(t)
+    }
+
+    /// Set its alarm, or clear it with None; a time of 0, which has come
+    /// as surely as 1, is kept as 1.
+    #[inline(always)]
+    pub fn set_alarm(self, at: Option<Time>) {
+        let t = match at {
+            None => NO_TIME,
+            Some(NO_TIME) => Time { high: 0, low: 1 },
+            Some(t) => t,
+        };
+        self.set(PCB_ALARMH, t.high);
+        self.set(PCB_ALARM, t.low);
     }
 
     /// The address `off` trytes into the record.

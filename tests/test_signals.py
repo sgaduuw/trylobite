@@ -201,7 +201,8 @@ def test_an_alarm_can_send_sigalrm():
     prog = """
         csrr  a1, time
         addi  a1, a1, 2000
-        li    a2, ALARM_SIGNAL
+        li    a2, 0                    # the time's high word
+        li    a3, ALARM_SIGNAL
         li    a0, SYS_ALARM
         sys
 1:      j     1b"""
@@ -211,7 +212,8 @@ def test_an_alarm_can_send_sigalrm():
 
 def test_alarm_refuses_an_unknown_how():
     init = report(
-        "li a0, SYS_ALARM\n        li a1, NO_ALARM\n        li a2, 7\n        sys"
+        "li a0, SYS_ALARM\n        li a1, NO_ALARM\n        li a2, 0\n"
+        "        li a3, 7\n        sys"
     )
     assert said(run_kernel(init)) == [L["E_INVAL"]]
 

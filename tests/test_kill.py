@@ -187,6 +187,7 @@ def test_killing_the_last_sleeper_lets_the_machine_power_off_at_once():
         csrr  a1, time
         li    t0, 1000000000
         add   a1, a1, t0
+        li    a2, 0                    # the time's high word
         li    a0, SYS_SLEEP
         sys
         {exit_with("a0")}"""

@@ -173,11 +173,10 @@ clock:  li    a0, SYS_CLOCK
         ret
 
 # sleep_ticks(n): wait n ticks of the time CSR. SYS_SLEEP takes the
-# time to wake at, a word, which outgrows an i32 after 35 minutes, so
-# the sum is made here.
+# time to wake at in two words, which outgrow an i32 after 35 minutes,
+# so the sum is made here (rt$later).
 sleep_ticks:
-        csrr  a1, time
-        add   a1, a1, a0
+        jal   t6, rt$later
 1:      li    a0, SYS_SLEEP            # until then, a signal or not
         sys
         li    t0, E_INTR
@@ -185,11 +184,10 @@ sleep_ticks:
         ret
 
 # alarm_ticks(n, how): SYS_ALARM n ticks from now, n a u32: the time
-# to ring at is a word, made here as sleep_ticks makes its own.
+# to ring at is two words, made here as sleep_ticks makes its own.
 alarm_ticks:
-        mv    a2, a1
-        csrr  a1, time
-        add   a1, a1, a0
+        mv    a3, a1
+        jal   t6, rt$later
         li    a0, SYS_ALARM
         sys
         ret
@@ -214,19 +212,11 @@ word_at:
         ret
 
 # word_split(address): the word at an aligned address whole, which may
-# not fit an i32 (a count of ticks): a0 = its low 32 bits, and
-# sys_more(0) the rest, as clock splits its seconds.
+# not fit an i32 (a count of ticks, a low word of the clock): a0 = its
+# low 32 bits, and sys_more(0) the rest (rt$split).
 word_split:
         lw    a0, 0(a0)
-        li    t0, I32_MASK
-        band  t1, a0, t0
-        sub   a0, a0, t1
-        li    t2, 4294967296           # 2^32: exact, the low bits are gone
-        div   a0, a0, t2
-        la    t0, rt$more
-        sw    a0, 0(t0)
-        mv    a0, t1
-        ret
+        j     rt$split
 
 # word_put(address, low, high): store the word high * 2^32 + low at an
 # aligned address, low a u32 and high an i32: word_split the other way,
@@ -241,27 +231,35 @@ word_put:
         sw    a2, 0(a0)
         ret
 
-# ticks(): the time CSR, split as word_split splits a word.
-ticks:  csrr  a0, time
-        li    t0, I32_MASK
-        band  t1, a0, t0
-        sub   a0, a0, t1
-        li    t2, 4294967296
-        div   a0, a0, t2
-        la    t0, rt$more
-        sw    a0, 0(t0)
-        mv    a0, t1
+# ticks(): the clock, its two words read so that they agree (detrytus
+# isa.md 8.2): a0 = the low word's low 32 bits, and in this thread's
+# words (sys_more) the rest of the low word, then the high word, which
+# trystd's sys::ticks puts together.
+ticks:
+1:      csrr  t1, timeh
+        csrr  a0, time
+        csrr  t2, timeh
+        bne   t1, t2, 1b
+        sw    t1, 3(tp)
+# rt$split: a0 = the word a0's low 32 bits, 0 .. 2^32 - 1, and the rest,
+# floor(a0 / 2^32), in this thread's first word (sys_more(0)). Past +H27
+# a low word of the clock is negative, down to -H27, where the word
+# less its low bits is below the smallest word and would wrap: the
+# quotient and remainder of the word itself, floored, cannot.
+rt$split:
+        li    t2, 4294967296           # 2^32
+        div   t1, a0, t2               # toward 0,
+        rem   a0, a0, t2               # with the low word's sign
+        bgez  a0, 2f
+        addi  t1, t1, -1               # floored, so the low bits are
+        add   a0, a0, t2               # 0 .. 2^32 - 1
+2:      sw    t1, 0(tp)
         ret
 
 # sleep_until(low, high): SYS_SLEEP until the time high * 2^32 + low,
-# low a u32 and high an i32: a time of ticks past what an i32 holds.
+# low a u32 and high an i32: a Rust i64 of ticks (rt$wide).
 sleep_until:
-        li    t0, I32_SIGN
-        bxor  a1, a1, t0
-        sub   a1, a1, t0
-        li    t0, 4294967296
-        mul   a1, a1, t0
-        add   a1, a1, a0
+        jal   t6, rt$wide
 1:      li    a0, SYS_SLEEP            # until then, a signal or not
         sys
         li    t0, E_INTR
@@ -271,16 +269,44 @@ sleep_until:
 # alarm_until(low, high): SYS_ALARM at that time, given as sleep_until's,
 # for a NOTE_ALARM notice from receive (ALARM_NOTICE, not a signal).
 alarm_until:
+        jal   t6, rt$wide
+        li    a3, ALARM_NOTICE
+        li    a0, SYS_ALARM
+        sys
+        ret
+
+# rt$later: a1, a2 = the time a0 ticks from now (0 <= a0 < 3^27), its
+# low and high words, as SYS_SLEEP and SYS_ALARM take a time: the clock
+# read high, low, high, again until the high word held, and a low word
+# that wraps carried into the high. Called with jal t6; clobbers t0.
+rt$later:
+1:      csrr  a2, timeh
+        csrr  a1, time
+        csrr  t0, timeh
+        bne   a2, t0, 1b
+        add   t0, a1, a0
+        bge   t0, a1, 2f
+        addi  a2, a2, 1
+2:      mv    a1, t0
+        jalr  zero, 0(t6)
+
+# rt$wide: a1, a2 = the time a Rust i64 gives as its halves, a0 the low
+# 32 bits and a1 the high (each as Rust passes a u32), in the two words
+# SYS_SLEEP and SYS_ALARM take. The high half, an i32, is worth 2^32
+# each: mul and mulh give that product as its two words (detrytus isa.md
+# 7.1), and the low half, under a word, carries into the high word when
+# the low one wraps. Called with jal t6; clobbers t0, t1.
+rt$wide:
         li    t0, I32_SIGN
         bxor  a1, a1, t0
         sub   a1, a1, t0
         li    t0, 4294967296
-        mul   a1, a1, t0
-        add   a1, a1, a0
-        li    a2, ALARM_NOTICE
-        li    a0, SYS_ALARM
-        sys
-        ret
+        mulh  a2, a1, t0
+        mul   t1, a1, t0
+        add   a1, t1, a0
+        bge   a1, t1, 1f
+        addi  a2, a2, 1
+1:      jalr  zero, 0(t6)
 
 # argc() and argv(): main's arguments, as start passed them.
 argc:   la    t0, rt$argc

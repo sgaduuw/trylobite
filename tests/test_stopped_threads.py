@@ -213,7 +213,8 @@ slices: li    t0, QUANTUM
         csrr  a1, time
         add   a1, a1, t0
         li    a0, SYS_ALARM
-        li    a2, ALARM_NOTICE
+        li    a2, 0                    # the time's high word
+        li    a3, ALARM_NOTICE
         sys
 1:      li    a0, SYS_RECEIVE
         sys

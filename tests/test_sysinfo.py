@@ -159,6 +159,39 @@ def test_load_averages_follow_the_processes_ready_or_running():
     assert 0.3 < load1 / one < 0.4 and load15 < load5 < load1
 
 
+def test_a_long_idle_costs_the_load_averages_few_steps():
+    # Init sleeps 20,000 periods from boot. The averages, which boot's
+    # first sample left above 0, decay to 0 within a few hundred periods
+    # of no load, and so the pick that wakes init folds its one process
+    # into averages of 0. Taken one period at a time, the catch-up cost
+    # some 1,400 steps a period under the kernel lock, 28 million here,
+    # and a billion for a machine idle for 44 days.
+    one = L["LOAD_ONE"]
+    program = report(
+        info(),
+        word("info", "SI_LOAD15"),
+        f"""
+        li    a1, {20_000 * L["LOAD_PERIOD"]}
+        li    a2, 0
+        li    a0, SYS_SLEEP
+        sys""",
+        info(),
+        word("info", "SI_LOAD1"),
+        word("info", "SI_LOAD5"),
+        word("info", "SI_LOAD15"),
+        data=WORDS,
+    )
+    result = run(program, max_steps=3_000_000)
+    assert result.exit_code == 0, result.console[-300:]
+    _, before, _, _, *loads = said(result)
+    assert before > 0  # something to decay
+    first = [
+        (one * (one - L[e]) + one - 1) // one
+        for e in ("LOAD_EXP1", "LOAD_EXP5", "LOAD_EXP15")
+    ]
+    assert loads == first
+
+
 HART = """
 .align 1
 hinfo:  .words HARTINFO / 3
@@ -184,6 +217,7 @@ def test_hartinfo_counts_each_harts_user_and_idle_ticks():
         csrr  a1, time
         li    t0, 1000000
         add   a1, a1, t0
+        li    a2, 0                    # the time's high word
         li    a0, SYS_SLEEP
         sys""",
         hartinfo("0"),
@@ -231,6 +265,7 @@ def test_hartinfo_tells_harts_apart():
         csrr  a1, time
         li    t0, 2000000
         add   a1, a1, t0
+        li    a2, 0                    # the time's high word
         li    a0, SYS_SLEEP
         sys""",
         hartinfo("1"),
@@ -425,6 +460,7 @@ def test_proc_counts_the_ticks_each_process_runs():
         csrr  a1, time
         li    t0, 300000
         add   a1, a1, t0
+        li    a2, 0                    # the time's high word
         li    a0, SYS_SLEEP
         sys
 {proc("1")}
@@ -465,6 +501,7 @@ def test_a_sleeper_wakes_on_time_beside_a_busy_process():
         li    t0, {L["QUANTUM"] // 5}
         add   s0, s0, t0
         mv    a1, s0
+        li    a2, 0                    # the time's high word
         li    a0, SYS_SLEEP
         sys
         csrr  s1, time
@@ -502,7 +539,8 @@ def alarm_lateness(call: str) -> int:
         csrr  s0, time
         addi  s0, s0, 300              # s0: when it rings
         mv    a1, s0
-        li    a2, ALARM_SIGNAL
+        li    a2, 0                    # the time's high word
+        li    a3, ALARM_SIGNAL
         li    a0, SYS_ALARM
         sys
 1:      li    a0, {call}
@@ -543,18 +581,20 @@ def test_sleep_waits_for_the_clock_and_is_not_a_deadlock():
         li    t0, 200000
         add   s0, s0, t0
         mv    a1, s0
+        li    a2, 0                    # the time's high word
         li    a0, SYS_SLEEP
         sys
         mv    s1, a0
         csrr  t0, time
-        li    a1, 1
-        blt   t0, s0, 1f               # woken early
-        li    a1, 0
-1:      add   a1, a1, s1
+        li    s2, 1                    # s2: 1 if woken early, plus what
+        blt   t0, s0, 1f               # the sleep returned
+        li    s2, 0
+1:      add   s2, s2, s1
+        li    a2, 0                    # the time's high word
         li    a0, SYS_SLEEP            # a time gone by: at once
         li    a1, 0
         sys
-        add   a1, a1, a0
+        add   a1, s2, a0
         li    a0, SYS_EXIT
         sys
 """
@@ -586,6 +626,7 @@ def test_a_sleeper_can_be_killed():
 """
     sleeper = """
         li    a1, 1000000000
+        li    a2, 0                    # the time's high word
         li    a0, SYS_SLEEP
         sys
         li    a1, 5

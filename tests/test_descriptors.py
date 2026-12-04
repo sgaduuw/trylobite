@@ -472,6 +472,7 @@ r_sleep: mv   t3, a2                   # the handle
         mv    t5, a0
         csrr  a1, time
         add   a1, a1, t4
+        li    a2, 0                    # the time's high word
         li    a0, SYS_SLEEP
         sys
         li    a0, SYS_FILL

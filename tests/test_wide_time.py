@@ -1,0 +1,296 @@
+"""The clock past +H27 (detrytus#94, #95). `time` counts in 54 trits,
+read as two words, timeh x 3^27 + time, and every time the kernel keeps
+is two words too: the timer's slices, sleep's and alarm's times
+(CONTEXT.md, Times are two words). Once the low word has passed the
+largest word, +H27 (3,812,798,742,493 ticks, some 44 days of idle time
+at a microsecond a tick), a one-word compare value is in the past for
+good and a one-word deadline reads as long gone.
+
+Each test sleeps the machine to just short of +H27 first, which the
+emulator's idle skip makes cheap: in two sleeps, so that the second
+wakes close to its time (the first pick after a long idle catches up
+the load averages)."""
+
+import re
+
+from tests.kernel import ROOT, assemble_file, bin_disk, run, run_image
+from tests.test_files import L, report, said
+from tests.test_ip import OURS, RBUF, ip_call, ping
+from tests.test_ip import run as ip_run
+
+H27 = (3**27 - 1) // 2
+QUANTUM = L["QUANTUM"]
+RTIME = ROOT / "tests" / "rtime.rs"
+
+
+def sleep_until(time: int) -> str:
+    """sleep(time) for a time within a word: a high word of 0."""
+    return f"""
+        li    a1, {time}
+        li    a2, 0
+        li    a0, SYS_SLEEP
+        sys"""
+
+
+def cross(lead: int) -> str:
+    """Sleep until lead ticks short of +H27."""
+    return sleep_until(H27 - 1_000_000) + sleep_until(H27 - lead)
+
+
+def now(low: str, high: str) -> str:
+    """The clock in low and high, its two words read so that they agree
+    (detrytus isa.md 8.2). Clobbers t6."""
+    return f"""
+1:      csrr  {high}, timeh
+        csrr  {low}, time
+        csrr  t6, timeh
+        bne   {high}, t6, 1b"""
+
+
+def later(low: str, high: str, ticks: int) -> str:
+    """The time in low and high moved ticks on (less than a word), the
+    low word's wrap carried into the high. Clobbers t6."""
+    return f"""
+        li    t6, {ticks}
+        add   t6, {low}, t6
+        bge   t6, {low}, 1f
+        addi  {high}, {high}, 1
+1:      mv    {low}, t6"""
+
+
+def before(low: str, high: str, dlow: str, dhigh: str, label: str) -> str:
+    """Go to label if the time low, high is before dlow, dhigh: the high
+    words decide, and only when they are equal the low."""
+    return f"""
+        blt   {high}, {dhigh}, {label}
+        bgt   {high}, {dhigh}, 1f
+        blt   {low}, {dlow}, {label}
+1:"""
+
+
+def test_the_timer_keeps_its_slices_past_h27():
+    # Init spins from three slices short of +H27 to three past it: some
+    # six slices, each ended by one timer interrupt (5 were counted, on
+    # one hart and on three). A slice armed as one word is in the past
+    # once the clock passes +H27, so the timer is pending for good and
+    # every return to user mode traps again. A slice armed in the last
+    # QUANTUM before +H27 must carry into the high word (slice_end), or
+    # it too is in the past and the hart traps until the clock crosses
+    # (16 interrupts with the carry taken out). (Granny's probe.)
+    init = f"""
+        .gp   USER_GP
+{sleep_until(H27 - 1_000_000)}
+{sleep_until(H27 - 3 * QUANTUM)}
+{now("s0", "s1")}
+{later("s0", "s1", 6 * QUANTUM)}
+2:
+{now("t0", "t1")}
+{before("t0", "t1", "s0", "s1", "2b")}
+        li    a1, 0
+        li    a0, SYS_EXIT
+        sys
+"""
+    result = run(init, max_steps=3_000_000)
+    assert result.exit_code == 0, result.console[-300:]
+    assert result.ticks() <= 9, result.ticks()
+
+
+def test_a_sleeper_beside_a_busy_process_wakes_before_a_slice_past_h27():
+    # One hart. Init starts a spinner (spawn takes some 75,000 ticks),
+    # sleeps beside it until 6,000 ticks short of +H27, then until 2,000
+    # short. The spinner's next slice then ends past +H27, a high word of
+    # 1 against the sleeper's 0, so only the high words say the sleeper
+    # comes first (resume, kernel/trap.s); picking the slice wakes init
+    # some 6,000 ticks late. Each wake must come within QUANTUM / 4.
+    def sleep(until: int) -> str:
+        return f"""
+        li    s0, {until}
+        mv    a1, s0
+        li    a2, 0                    # the time's high word
+        li    a0, SYS_SLEEP
+        sys
+        csrr  s1, time
+        sub   s1, s1, s0               # how late it woke (a length)
+        li    t0, {QUANTUM // 4}
+        bge   s1, t0, 9f"""
+
+    init = f"""
+        .gp   USER_GP
+{cross(200_000)}
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+{sleep(H27 - 6_000)}
+{sleep(H27 - 2_000)}
+        li    a1, 0
+        j     8f
+9:      li    a1, 99                   # woke late
+8:      mv    s2, a1
+        li    a0, SYS_KILL
+        li    a3, SIGKILL
+        li    a1, 1
+        li    a2, FOR_SELF
+        sys
+        mv    a1, s2
+        li    a0, SYS_EXIT
+        sys
+"""
+    spin = "1:      j     1b"
+    result = run(init, spin, harts=1, max_steps=3_000_000)
+    assert result.code_of(0) == 0, result.console[-300:]
+
+
+def test_a_sleep_across_and_past_h27_lasts_its_length():
+    # One sleep starts short of +H27 and ends past it, so its time has a
+    # high word of 1; another starts past +H27 and is long enough that
+    # the step limit holds only if the hart waits for it by skipping the
+    # idle time. Each must wake no earlier than its time, and within a
+    # slice: the pick that wakes it may first take a sample of the load,
+    # a walk of the table some 6,000 ticks long. (The sleeps stay under
+    # a LOAD_PERIOD: one that long is late by a sample for each period.)
+    def sleep(ticks: int) -> str:
+        return f"""
+{now("s0", "s1")}
+{later("s0", "s1", ticks)}
+        mv    a1, s0
+        mv    a2, s1
+        li    a0, SYS_SLEEP
+        sys
+{now("s2", "s3")}
+        li    a0, 1                    # 1: woke early
+{before("s2", "s3", "s0", "s1", "8f")}
+{later("s0", "s1", QUANTUM)}
+        li    a0, 2                    # 2: woke late
+{before("s0", "s1", "s2", "s3", "8f")}
+        li    a0, 0
+8:"""
+
+    program = report(
+        cross(100_000) + "\n        csrr  a0, timeh",
+        sleep(1_000_000),
+        "        csrr  a0, timeh",
+        sleep(4_000_000),
+    )
+    # Short of +H27 at first, so the first sleep is across it.
+    assert said(run(program, max_steps=3_000_000)) == [0, 0, 1, 0]
+
+
+def test_an_alarm_set_past_h27_rings_on_time():
+    # Init catches SIGALRM and sets an alarm 300 ticks away, once at boot
+    # and once past +H27, yielding until its handler has run; starting
+    # the handler costs the same both times. An alarm whose time has a
+    # high word is no alarm at all to a kernel that reads one word.
+    # One hart, so that nothing else delays the handler: its run under
+    # the 3harts parameter repeats the 1hart one, as test_sysinfo.py's
+    # alarm_lateness tests do, rather than show up as a skip.
+    def lateness() -> str:
+        return f"""
+        sw    zero, a_low
+        sw    zero, a_high
+{now("s0", "s1")}
+{later("s0", "s1", 300)}
+        mv    a1, s0
+        mv    a2, s1
+        li    a3, ALARM_SIGNAL
+        li    a0, SYS_ALARM
+        sys
+3:      li    a0, SYS_YIELD
+        sys
+        lw    t0, a_high
+        beqz  t0, 3b
+        lw    a0, a_low
+        sub   a0, a0, s0               # how late it rang, in ticks: the
+                                       # low words' difference, wrapped"""
+
+    program = report(
+        """
+        li    a0, SYS_SIGACTION
+        li    a1, SIGALRM
+        li    a2, SIG_CATCH
+        la    a3, a_h
+        sys""",
+        lateness(),
+        cross(100_000)
+        + """
+4:      csrr  a0, timeh                # past +H27
+        beqz  a0, 4b""",
+        lateness(),
+        data=f"""
+a_h:
+{now("t0", "t1")}
+        sw    t0, a_low
+        addi  t1, t1, 1                # 0 until it rings
+        sw    t1, a_high
+        li    a0, SYS_SIGRETURN
+        sys
+        .align 1
+a_low:  .word 0
+a_high: .word 0
+""",
+    )
+    _, calm, crossed, late = said(run(program, harts=1, max_steps=3_000_000))
+    assert crossed == 1
+    assert calm >= 0 and 0 <= late - calm < QUANTUM // 4, (calm, late)
+
+
+def test_trystd_keeps_time_past_h27():
+    # The shell runs tests/rtime.rs, which crosses +H27 through trystd:
+    # its i64 times reach the kernel as two words, and come back as one.
+    result = run_image(
+        assemble_file(ROOT / "shell.s"),
+        input="rtime\nexit\n",
+        disk=bin_disk(programs=(RTIME,), etc_init=""),
+        max_steps=10_000_000,
+    )
+    assert result.exit_code == 0, result.console[-500:]
+    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
+    assert out.startswith(
+        "$ rtime\n"
+        "short true\n"
+        "slept true true past true\n"
+        "alarm across true true\n"
+        "nap true\n"
+        "alarm true\n"
+        "cancelled true\n"
+        "info true hart true\n"
+    ), out
+
+
+def test_the_ip_servers_time_limits_hold_past_h27():
+    # Past +H27, a receive nobody sends to and a ping nobody answers
+    # (10.0.0.9 is on the network, but nobody answers ARP for it) each
+    # run out of time when their limits say, millions of ticks on, which
+    # the machine waits out by skipping its idle time. A limit kept in
+    # one word sets the IP server's alarm in the past, so it rings at
+    # once and is set in the past again: the server spins through every
+    # tick of the wait, and the step limit runs out. First, a receive set
+    # short of +H27 whose limit falls past it must last its 200,000
+    # ticks: the limit's low word wraps, and ip_later carries.
+    wait = 4_000_000
+    result = ip_run(
+        report(
+            cross(100_000),
+            ip_call("IP_BIND", 4000),
+            "        csrr  s5, time\n        csrr  s6, timeh"
+            + ip_call("IP_RECEIVE", "rbuf", 1600, 200_000),
+            "        mv    a0, s6                   # 0: it started short of +H27",
+            """
+        csrr  t0, time
+        sub   t0, t0, s5               # how long it waited (a length)
+        li    t1, 200000
+        li    a0, 0                    # 0: it ended early
+        blt   t0, t1, 1f
+        li    a0, 1
+1:""",
+            "        csrr  a0, timeh",
+            ip_call("IP_RECEIVE", "rbuf", 1600, wait),
+            ping(OURS + 7, wait=wait),
+            ping(OURS),
+            data=RBUF,
+        ),
+        max_steps=6_000_000,
+    )
+    timedout = L["E_TIMEDOUT"]
+    assert said(result) == [0, 4000, timedout, 0, 1, 1, timedout, timedout, 1], (
+        result.console
+    )

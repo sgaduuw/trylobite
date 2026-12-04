@@ -38,11 +38,15 @@ ksecondary:
         j     pick
 
 # timer_on: this hart's first slice, and its timer interrupt enabled;
-# on hart 0, hot-plug events too. Clobbers t0.
+# on hart 0, hot-plug events too. Clobbers a0, a1, t0.
 timer_on:
-        csrr  t0, time
-        addi  t0, t0, QUANTUM
-        csrw  stimecmp, t0
+        addi  sp, sp, -3
+        sw    ra, 0(sp)
+        call  slice_end
+        csrw  stimecmp, a0             # interrupts are off: the two words
+        csrw  stimecmph, a1            # go in either order (isa.md 8.4)
+        lw    ra, 0(sp)
+        addi  sp, sp, 3
         li    t0, IE_TIMER
         bnez  tp, 1f
         li    t0, IE_TIMER + IE_EXT

@@ -158,12 +158,18 @@ resume:
         csrr  t0, time                 # it runs from now (ktrap counts);
         sw    t0, PCB_RAN(s0)          # its slice ends when pick said, not
         lw    t0, PCB_SLICE(s0)        # a slice after each call it makes,
-        lw    t1, sleepers             # but no later than the earliest
-        beqz  t1, 3f                   # sleeper's time, which only a pick
-        lw    t1, next_wake            # wakes: a long slice must not make
-        bge   t1, t0, 3f               # sleepers and alarms late
-        mv    t0, t1
-3:      csrw  stimecmp, t0
+        lw    t2, PCB_SLICEH(s0)       # but no later than the earliest
+        lw    t1, sleepers             # sleeper's time, which only a pick
+        beqz  t1, 3f                   # wakes: a long slice must not make
+        lw    t1, next_wakeh           # sleepers and alarms late. Times
+        blt   t2, t1, 3f               # are two words (t0, t2 and t3, t1):
+        lw    t3, next_wake            # the high words decide, the low
+        bgt   t2, t1, 4f               # ones only when they are equal
+        bge   t3, t0, 3f
+4:      mv    t0, t3
+        mv    t2, t1
+3:      csrw  stimecmp, t0             # interrupts are off: the two words
+        csrw  stimecmph, t2            # go in either order (isa.md 8.4)
         lw    t0, PCB_PTBR(s0)
         csrw  ptbr, t0
         lw    t0, PCB_RETRY(s0)        # its call runs again: a server woken
@@ -218,9 +224,9 @@ retry:
         j     syscall_again
 
 on_timer:
-        csrr  t0, time
-        addi  t0, t0, QUANTUM
-        csrw  stimecmp, t0
+        call  slice_end                # the process's state is saved: a0
+        csrw  stimecmp, a0             # and a1 are free, and interrupts
+        csrw  stimecmph, a1            # are off (isa.md 8.4)
         lw    t1, ticks
         addi  t1, t1, 1
         sw    t1, ticks

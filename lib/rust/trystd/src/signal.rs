@@ -240,7 +240,7 @@ pub fn blocked() -> SigSet {
 pub fn alarm(ticks: u32) {
     unsafe extern "C" {
         /// lib/rust/start.s: SYS_ALARM at the time CSR plus n, a sum
-        /// that outgrows an i32.
+        /// in two words.
         fn alarm_ticks(n: u32, how: i32);
     }
     unsafe { alarm_ticks(ticks, sys::ALARM_SIGNAL) }
@@ -248,5 +248,5 @@ pub fn alarm(ticks: u32) {
 
 /// Cancel the alarm, if one is set.
 pub fn cancel_alarm() {
-    sys::call(sys::SYS_ALARM, &[sys::NO_ALARM, sys::ALARM_SIGNAL]);
+    sys::call(sys::SYS_ALARM, &[sys::NO_ALARM, 0, sys::ALARM_SIGNAL]);
 }

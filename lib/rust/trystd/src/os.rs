@@ -4,9 +4,9 @@
 //!
 //! The kernel only reports (`SYS_INFO`, `SYS_PROC`, `SYS_HARTINFO`,
 //! `SYS_LOG`); these types read its words and leave the formatting to
-//! the program. Times are ticks of the time CSR, one per step of the
-//! machine (detrytus platform.md, Time), except `booted`, which is Unix
-//! seconds.
+//! the program. Times are ticks of the clock, its two words (`time` and
+//! `timeh`) as one i64, one per step of the machine (detrytus
+//! platform.md, Time), except `booted`, which is Unix seconds.
 
 use alloc::vec::Vec;
 
@@ -27,9 +27,10 @@ pub fn info() -> SysInfo {
 }
 
 impl SysInfo {
-    /// The time CSR when the kernel read the rest: ticks since boot.
+    /// The clock, both its words, when the kernel read the rest: ticks
+    /// since boot.
     pub fn time(&self) -> i64 {
-        self.words.word_i64(sys::SI_TIME)
+        self.words.time_i64(sys::SI_TIME, sys::SI_TIMEH)
     }
 
     /// Timer interrupts taken since boot.
@@ -215,9 +216,9 @@ pub fn processes() -> impl Iterator<Item = (u32, ProcInfo)> {
 /// What a hart has done with its time (SYS_HARTINFO).
 #[derive(Clone, Copy, Debug)]
 pub struct HartInfo {
-    /// The time CSR as the kernel read the rest.
+    /// The clock, both its words, as the kernel read the rest.
     pub time: i64,
-    /// The time CSR when the kernel started it.
+    /// The clock, both its words, when the kernel started it.
     pub started: i64,
     /// Ticks it has run processes in user mode.
     pub user: i64,
@@ -233,8 +234,8 @@ pub fn hart(hart: i32) -> Option<HartInfo> {
         return None;
     }
     Some(HartInfo {
-        time: w.word_i64(sys::HI_TIME),
-        started: w.word_i64(sys::HI_STARTED),
+        time: w.time_i64(sys::HI_TIME, sys::HI_TIMEH),
+        started: w.time_i64(sys::HI_STARTED, sys::HI_STARTEDH),
         user: w.word_i64(sys::HI_USER),
         idle: w.word_i64(sys::HI_IDLE),
     })

@@ -6,7 +6,7 @@
 use crate::kdata::{self, read, write};
 use crate::layout::*;
 use crate::proc::Proc;
-use crate::word::{Word, load, store, time};
+use crate::word::{Time, Word, load, store};
 
 /// pick: the next ready process after `cur`, any record: `cur`'s turn
 /// last, made ST_RUNNING; or null when none is ready (rk_stuck says
@@ -40,13 +40,26 @@ pub extern "C" fn rk_pick(cur: *mut u8) -> *mut u8 {
 /// Wake the sleepers, and sample the load, once their times have come.
 #[inline(always)]
 fn due() {
-    let now = time();
-    if read::sleepers() != 0 && now >= read::next_wake() {
+    let now = Time::now();
+    if read::sleepers() != 0 && now >= next_wake() {
         wake_sleepers();
     }
-    if now >= read::next_load() {
+    if now >= next_load() {
         sample_load(now);
     }
+}
+
+/// The earliest time a sleeper or an alarm waits for, while sleepers
+/// says one may.
+#[inline(always)]
+fn next_wake() -> Time {
+    Time { high: read::next_wakeh(), low: read::next_wake() }
+}
+
+/// When the next sample of the load is due.
+#[inline(always)]
+fn next_load() -> Time {
+    Time { high: read::next_loadh(), low: read::next_load() }
 }
 
 /// Process `p` is ready: put it at the back of the run queue, unless it
@@ -85,16 +98,28 @@ pub extern "C" fn rk_requeue(p: *mut u8) {
 /// times 1,574): a 64-bit division is a helper of thousands of steps,
 /// taken with the kernel lock held.
 #[cold]
-fn sample_load(now: Word) {
+fn sample_load(now: Time) {
     let one = LOAD_ONE as i32;
     let runnable = Proc::table()
         .filter(|q| q.is(ST_READY) || q.is(ST_RUNNING))
         .count() as i32
         * one;
-    let mut due = read::next_load();
+    let mut due = next_load();
     let loads = kdata::load_avg_base();
     while due <= now {
-        due += LOAD_PERIOD;
+        if (0..3).all(|k| load(loads.wrapping_offset(3 * k)) == 0) {
+            // Averages of 0 stay 0 through a period with no load, and
+            // every period before the last has none: pass those by in
+            // strides of 3^12, 3^9, 3^6 and 3^3 periods. One at a time
+            // they cost some 1,400 steps each, under the kernel lock,
+            // and a machine idle for days has hundreds of thousands.
+            for k in [531_441, 19_683, 729, 27] {
+                while due.plus(k * LOAD_PERIOD) <= now {
+                    due = due.plus(k * LOAD_PERIOD);
+                }
+            }
+        }
+        due = due.plus(LOAD_PERIOD);
         let n = if due > now { runnable } else { 0 };
         for (k, e) in [LOAD_EXP1, LOAD_EXP5, LOAD_EXP15].into_iter().enumerate() {
             let at = loads.wrapping_offset(3 * k as isize);
@@ -106,7 +131,8 @@ fn sample_load(now: Word) {
             store(at, (old + step) as Word);
         }
     }
-    write::next_load(due);
+    write::next_loadh(due.high);
+    write::next_load(due.low);
 }
 
 /// Make ready each sleeper whose time has come, and ring each alarm
@@ -117,7 +143,7 @@ fn sample_load(now: Word) {
 /// Only the sleepers' list is walked, not the table: those that no
 /// longer sleep or wait for an alarm leave it.
 fn wake_sleepers() {
-    let mut now = time();
+    let mut now = Time::now();
     let mut any = false;
     let list = kdata::sleep_base();
     let mut n = read::nsleep() as i32;
@@ -125,30 +151,29 @@ fn wake_sleepers() {
     while i < n {
         let at = words(list, i);
         let q = Proc::of(load(at));
-        let alarm = q.get(PCB_ALARM);
-        if alarm != 0 {
+        if let Some(alarm) = q.alarm() {
             if alarm <= now {
-                q.set(PCB_ALARM, 0); // it rings
+                q.set_alarm(None); // it rings
                 if q.get(PCB_SIGALRM) == ALARM_SIGNAL {
                     crate::signal::post(q.space(), SIGALRM);
                 } else {
                     q.set(PCB_RANG, 1);
                     q.rouse();
                 }
-                now = time();
+                now = Time::now();
             } else {
                 later(alarm, &mut any);
             }
         }
         if q.is(ST_SLEEP) {
-            let until = q.get(PCB_A1);
+            let until = q.time(PCB_A1, PCB_A2);
             if until <= now {
                 q.ready(); // an idle hart can run it
             } else {
                 later(until, &mut any);
             }
         }
-        if q.is(ST_SLEEP) || q.get(PCB_ALARM) != 0 {
+        if q.is(ST_SLEEP) || q.alarm().is_some() {
             i += 1;
         } else {
             n -= 1; // it leaves: the last takes its place
@@ -169,7 +194,7 @@ fn words(at: *mut u8, k: i32) -> *mut u8 {
 /// Process `p` now sleeps or has an alarm, until `at`: it joins the
 /// sleepers' list if not on it, sleepers says one may wait, and
 /// next_wake keeps the earliest time any waits for.
-pub fn sleeps_until(p: Proc, at: Word) {
+pub fn sleeps_until(p: Proc, at: Time) {
     if p.get(PCB_LISTED) == 0 {
         let n = read::nsleep();
         store(words(kdata::sleep_base(), n as i32), p.pid());
@@ -212,9 +237,10 @@ pub fn unlist(s: Proc) {
 }
 
 /// One still waits, until `at`: keep the earliest in next_wake.
-fn later(at: Word, any: &mut bool) {
-    if !*any || at < read::next_wake() {
-        write::next_wake(at);
+fn later(at: Time, any: &mut bool) {
+    if !*any || at < next_wake() {
+        write::next_wakeh(at.high);
+        write::next_wake(at.low);
     }
     *any = true;
 }
@@ -247,7 +273,7 @@ pub extern "C" fn rk_stuck() -> i32 {
         let n = read::nsleep() as i32;
         if (0..n).any(|i| {
             let q = Proc::of(load(words(list, i)));
-            q.is(ST_SLEEP) || q.get(PCB_ALARM) != 0
+            q.is(ST_SLEEP) || q.alarm().is_some()
         }) {
             return 0; // the clock will wake a sleeper
         }
