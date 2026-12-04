@@ -39,7 +39,7 @@ def exit_cred(at: str) -> str:
 CRED = "cred:   .words CRED / 3"
 
 # A child that waits for a message, so that it is there until sent one.
-WAITER = f"li a0, SYS_RECV\n        sys\n        {exit_with('a0')}"
+WAITER = f"li a0, SYS_RECV\n        sys\n        {exit_with('a1')}"
 
 
 def test_init_and_so_everything_runs_as_root():

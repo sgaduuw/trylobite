@@ -15,7 +15,12 @@ mode until GO ticks have passed, then makes the call under test. Init
 waits until A runs and sends SIGUSR1 at once, at least GO_LEAD before
 A's moment (it reads the moment back to check, and says LATE if not):
 A is in user mode, with no trap, from before the signal to the call,
-which waits for the kernel lock until post is done. The order rests on
+which waits for the kernel lock until post is done. The guard times
+when the kill starts, not when it takes the lock: a lock that let a
+later taker win could in principle put A's call first, and the test
+would then pass on a broken kernel. The kernel's lr/sc lock and the
+1,000-tick guard against a lead of about 2,500 make that remote, not
+impossible. The order rests on
 the clock because post walks the table for a process with threads, and
 took about 18,000 ticks here, longer than a time slice: no message sent
 after it could reach A before a timer trap let A take the signal
@@ -210,11 +215,14 @@ k_info: .words PROCINFO / 3
 """
 
 
-# A traps GO ticks after it is back in user mode, well within its slice
-# (QUANTUM); init's kill must start at least GO_LEAD before that, so that
-# it holds the kernel lock when A traps, and post (thousands of ticks
-# here) is still going.
-GO = 7000
+# A traps GO ticks after it is back in user mode, well within its slice:
+# 3,000 short of QUANTUM, named so in the program, so that a shorter slice
+# shortens GO too rather than eating the slack (Granny measured passes up
+# to 9,500 at QUANTUM 10,000). Init's kill must start at least GO_LEAD
+# before that, so that it holds the kernel lock when A traps, and post
+# (thousands of ticks here) is still going; the lead measured 2,400 to
+# 2,600.
+GO = "QUANTUM - 3000"
 GO_LEAD = 1000
 LATE = 99
 

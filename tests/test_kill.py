@@ -99,9 +99,8 @@ def test_only_a_driver_kills_on_another_process_behalf():
         {exit_with("a0")}
 """
     prog1 = f"""
-        li    a0, SYS_RECV
+        li    a0, SYS_RECV             # a1: program 2
         sys
-        mv    a1, a0
         li    a0, SYS_KILL
         li    a3, SIGKILL
         li    a2, 0                    # for init
