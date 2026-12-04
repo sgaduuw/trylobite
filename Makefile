@@ -13,7 +13,9 @@
 #                  and user/fsd-rust.s, the Rust parts of the kernel and of
 #                  the file server
 #   make kernel    kernel/trykern.s and user/fsd-rust.s alone (tools/kernel.py,
-#                  tools/server.py)
+#                  tools/server.py), then assemble demo.s and say how much
+#                  room the kernel's code and data have left (tools/room.py):
+#                  a kernel that has outgrown its pages fails here
 #   make run       boot disk.img: detrytus' boot ROM loads the kernel from
 #                  it (NET=user by default)
 #   make benchmark time the emulator sorting 10,000 lines on disk.img
@@ -75,6 +77,7 @@ all: disk kernel
 disk: $(DISK)
 
 kernel: $(KERNEL_RUST) $(FSD_RUST)
+	tools/room.py
 
 $(KERNEL_RUST): $(KERNEL_SOURCES) tools/kernel.py
 	tools/kernel.py -o $@

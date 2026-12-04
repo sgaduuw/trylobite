@@ -27,6 +27,7 @@ from tests.kernel import (
     send_to_2,
     start,
 )
+from tools import room
 
 
 def test_demo_boots_spawns_passes_messages_and_powers_off():
@@ -340,3 +341,19 @@ def test_kernel_data_that_outgrows_its_page_says_so():
     for pad in (free + 1, k["PAGE"]):
         with pytest.raises(AssertionError, match="shrink the process table"):
             build(DONE, kernel=str(kernel_padded(pad, "kdata_end")))
+
+
+def test_make_kernel_reports_the_room_the_asserts_allow():
+    # tools/room.py, which make kernel runs: the code it calls spare is
+    # what a pad can take before include/kernel.s's assert, so a pad of
+    # all of it leaves none, and the data's likewise.
+    image = build(DONE)
+    k = image.symbols
+    free = k["FW_BOOT"] - 1 - k["KOFF"] - image.labels["kcode_end"]
+    data = k["kstack_top"] - k["KSTACK_ROOM"] - image.labels["kdata_end"]
+    report = room.room(image.path.read_bytes())
+    assert report.endswith(f" {free:,} spare; data: {data:,} spare")
+    full = build(DONE, kernel=str(kernel_padded(free)))
+    assert " 0 spare; data: " in room.room(full.path.read_bytes())
+    full = build(DONE, kernel=str(kernel_padded(data, "kdata_end")))
+    assert room.room(full.path.read_bytes()).endswith("; data: 0 spare")
