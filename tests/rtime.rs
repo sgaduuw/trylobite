@@ -30,15 +30,24 @@ fn run() -> io::Result<()> {
     let start = sys::ticks();
     println!("short {}", start < H27);
 
-    let until = start + 200_000; // across +H27
+    // An alarm set short of +H27 to ring past it: its time's low word
+    // wraps, and the start code carries into the high (rt$later). It
+    // must not ring during a nap that ends short of +H27 still.
+    signal::signal(signal::SIGALRM, Handler::Catch(rang))?;
+    signal::alarm(150_000);
+    thread::sleep_ticks(20_000);
+    let early = RANG.load(Ordering::SeqCst);
+
+    let until = start + 200_000; // across +H27; the alarm rings meanwhile
     sys::sleep_until(until);
     let woke = sys::ticks();
     println!("slept {} {} past {}", woke >= until, woke < until + 1_000_000, woke > H27);
+    println!("alarm across {} {}", !early, RANG.load(Ordering::SeqCst));
     let before = sys::ticks();
     thread::sleep_ticks(50_000);
     println!("nap {}", sys::ticks() - before >= 50_000);
 
-    signal::signal(signal::SIGALRM, Handler::Catch(rang))?;
+    RANG.store(false, Ordering::SeqCst);
     let set = sys::ticks();
     signal::alarm(3_000);
     while !RANG.load(Ordering::SeqCst) {

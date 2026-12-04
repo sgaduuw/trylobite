@@ -6406,3 +6406,16 @@ and the IP server's receive and ping time limits end on time past
 +H27. `tests/test_sysinfo.py`: a long idle costs the load averages few
 steps. Every assembly caller of sleep and alarm in the tests sets the
 new words.
+
+After Granny's review, mutants guide the tests where a carry or a
+compare across +H27 could be lost: the timer test spins from three
+slices short to three past and allows 9 interrupts (5 counted; 16 with
+`slice_end`'s carry taken out); a sleeper beside a spinner whose slice
+ends past +H27 wakes first (`resume` keeping the slice when its high
+word is the greater wakes it late); an alarm set short of +H27 to ring
+past it rings then, not before (`rt$later`); and an IP receive set short
+of +H27 lasts its limit (`ip_later`). Each mutant fails its test, on 1
+and 3 harts. `ip_ttime`'s carry (a TCP resend time across +H27) is the
+one no test crosses. `test_sleep_waits_for_the_clock_and_is_not_a_deadlock`
+lost its early-wake flag to the second sleep's argument; it keeps it in
+`s2` now, and fails when every sleep returns at once.

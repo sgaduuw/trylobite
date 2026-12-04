@@ -95,6 +95,51 @@ def test_the_timer_keeps_its_slices_past_h27():
     assert result.ticks() <= 9, result.ticks()
 
 
+def test_a_sleeper_beside_a_busy_process_wakes_before_a_slice_past_h27():
+    # One hart. Init starts a spinner (spawn takes some 75,000 ticks),
+    # sleeps beside it until 6,000 ticks short of +H27, then until 2,000
+    # short. The spinner's next slice then ends past +H27, a high word of
+    # 1 against the sleeper's 0, so only the high words say the sleeper
+    # comes first (resume, kernel/trap.s); picking the slice wakes init
+    # some 6,000 ticks late. Each wake must come within QUANTUM / 4.
+    def sleep(until: int) -> str:
+        return f"""
+        li    s0, {until}
+        mv    a1, s0
+        li    a2, 0                    # the time's high word
+        li    a0, SYS_SLEEP
+        sys
+        csrr  s1, time
+        sub   s1, s1, s0               # how late it woke (a length)
+        li    t0, {QUANTUM // 4}
+        bge   s1, t0, 9f"""
+
+    init = f"""
+        .gp   USER_GP
+{cross(200_000)}
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+{sleep(H27 - 6_000)}
+{sleep(H27 - 2_000)}
+        li    a1, 0
+        j     8f
+9:      li    a1, 99                   # woke late
+8:      mv    s2, a1
+        li    a0, SYS_KILL
+        li    a3, SIGKILL
+        li    a1, 1
+        li    a2, FOR_SELF
+        sys
+        mv    a1, s2
+        li    a0, SYS_EXIT
+        sys
+"""
+    spin = "1:      j     1b"
+    result = run(init, spin, harts=1, max_steps=3_000_000)
+    assert result.code_of(0) == 0, result.console[-300:]
+
+
 def test_a_sleep_across_and_past_h27_lasts_its_length():
     # One sleep starts short of +H27 and ends past it, so its time has a
     # high word of 1; another starts past +H27 and is long enough that
@@ -135,6 +180,9 @@ def test_an_alarm_set_past_h27_rings_on_time():
     # and once past +H27, yielding until its handler has run; starting
     # the handler costs the same both times. An alarm whose time has a
     # high word is no alarm at all to a kernel that reads one word.
+    # One hart, so that nothing else delays the handler: its run under
+    # the 3harts parameter repeats the 1hart one, as test_sysinfo.py's
+    # alarm_lateness tests do, rather than show up as a skip.
     def lateness() -> str:
         return f"""
         sw    zero, a_low
@@ -200,6 +248,7 @@ def test_trystd_keeps_time_past_h27():
         "$ rtime\n"
         "short true\n"
         "slept true true past true\n"
+        "alarm across true true\n"
         "nap true\n"
         "alarm true\n"
         "cancelled true\n"
@@ -214,15 +263,26 @@ def test_the_ip_servers_time_limits_hold_past_h27():
     # the machine waits out by skipping its idle time. A limit kept in
     # one word sets the IP server's alarm in the past, so it rings at
     # once and is set in the past again: the server spins through every
-    # tick of the wait, and the step limit runs out.
+    # tick of the wait, and the step limit runs out. First, a receive set
+    # short of +H27 whose limit falls past it must last its 200,000
+    # ticks: the limit's low word wraps, and ip_later carries.
     wait = 4_000_000
     result = ip_run(
         report(
-            cross(100_000)
-            + """
-4:      csrr  a0, timeh                # past +H27
-        beqz  a0, 4b""",
+            cross(100_000),
             ip_call("IP_BIND", 4000),
+            "        csrr  s5, time\n        csrr  s6, timeh"
+            + ip_call("IP_RECEIVE", "rbuf", 1600, 200_000),
+            "        mv    a0, s6                   # 0: it started short of +H27",
+            """
+        csrr  t0, time
+        sub   t0, t0, s5               # how long it waited (a length)
+        li    t1, 200000
+        li    a0, 0                    # 0: it ended early
+        blt   t0, t1, 1f
+        li    a0, 1
+1:""",
+            "        csrr  a0, timeh",
             ip_call("IP_RECEIVE", "rbuf", 1600, wait),
             ping(OURS + 7, wait=wait),
             ping(OURS),
@@ -230,6 +290,7 @@ def test_the_ip_servers_time_limits_hold_past_h27():
         ),
         max_steps=6_000_000,
     )
-    assert said(result) == [1, 4000, L["E_TIMEDOUT"], L["E_TIMEDOUT"], 1], (
+    timedout = L["E_TIMEDOUT"]
+    assert said(result) == [0, 4000, timedout, 0, 1, 1, timedout, timedout, 1], (
         result.console
     )

@@ -586,15 +586,15 @@ def test_sleep_waits_for_the_clock_and_is_not_a_deadlock():
         sys
         mv    s1, a0
         csrr  t0, time
-        li    a1, 1
-        blt   t0, s0, 1f               # woken early
-        li    a1, 0
-1:      add   a1, a1, s1
+        li    s2, 1                    # s2: 1 if woken early, plus what
+        blt   t0, s0, 1f               # the sleep returned
+        li    s2, 0
+1:      add   s2, s2, s1
         li    a2, 0                    # the time's high word
         li    a0, SYS_SLEEP            # a time gone by: at once
         li    a1, 0
         sys
-        add   a1, a1, a0
+        add   a1, s2, a0
         li    a0, SYS_EXIT
         sys
 """
