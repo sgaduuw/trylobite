@@ -1081,6 +1081,11 @@
 # reply's first word is the result. An address is a word: a.b.c.d is
 # a * 2^24 + b * 2^16 + c * 2^8 + d.
         .equ  IP_PROTOCOL, 4
+        .equ  DATAGRAM_MAX, 1472          # the most data a datagram carries: the
+                                          # longest frame less the Ethernet header
+                                          # (FRAME_MIN), the shortest IPv4 header
+                                          # and the UDP header
+        .assert DATAGRAM_MAX == FRAME_MAX - FRAME_MIN - 20 - 8, "DATAGRAM_MAX is not what the longest frame carries"
         .equ  IP_PING,    0               # ping(address, seq, wait): send an ICMP
                                           # echo request numbered seq (0 to
                                           # 65535) and wait up to wait rounds
@@ -1099,7 +1104,7 @@
         .equ  IP_SEND,    4               # send(buffer, n): send the datagram at
                                           # buffer, n octets: the address and port
                                           # it goes to (4 and 2 octets), then up to
-                                          # 1,472 of data, from the caller's port:
+                                          # DATAGRAM_MAX of data, from its port:
                                           # 0; E_INVAL (no port, n out of range),
                                           # E_FAULT, E_NOROUTE, E_TIMEDOUT (ARP had
                                           # no answer), E_BUSY, E_IO
@@ -1108,8 +1113,10 @@
                                           # takes one but with the sender's address
                                           # and port, waiting up to wait ticks (0
                                           # for ever): its length; E_TIMEDOUT,
-                                          # E_NOROOM (longer than size, and gone),
-                                          # E_INVAL (no port, size below 6), E_FAULT
+                                          # E_INVAL (no port, or size below
+                                          # DATAGRAM_MAX + 6, so that every
+                                          # datagram fits), E_FAULT (the datagram
+                                          # stays for the next receive)
         .equ  IP_CONNECT, 6               # connect(address, port): open a TCP
                                           # connection, waiting for the handshake:
                                           # its descriptor; E_REFUSED, E_TIMEDOUT,
@@ -1191,7 +1198,7 @@
                                           # or it is one's current directory;
                                           # drive: the source has a driver;
                                           # ping: another is under way
-        .equ  E_NOROOM, -20               # getcwd, receive: the buffer is too small
+        .equ  E_NOROOM, -20               # getcwd: the buffer is too small
                                           # (Unix's ERANGE; E_RANGE is puts')
         .equ  E_PERM,   -21               # drive, arm, phys: not allowed
         .equ  E_PIPE,   -22               # pipe write: no read end is open

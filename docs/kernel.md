@@ -1071,16 +1071,17 @@ a × 2²⁴ + b × 2¹⁶ + c × 2⁸ + d.
 It carries UDP too. A process binds one port with `IP_BIND` (0 picks a
 free one from 49152 up). `IP_SEND` takes a buffer that starts with the
 address and port it goes to, four octets and two, then the data, up to
-1,472 octets. `IP_RECEIVE` fills a buffer the same way with the
-sender's address and port, waiting up to a time limit in ticks, or for
-ever with 0. A datagram that comes while its process is not receiving
+`DATAGRAM_MAX` (1,472) octets, what the longest frame carries.
+`IP_RECEIVE` fills a buffer the same way with the sender's address and
+port, waiting up to a time limit in ticks, or for ever with 0. Its
+buffer must hold the longest datagram, `DATAGRAM_MAX` + 6 (1,478)
+octets, or the call is `E_INVAL` and takes nothing, so that no datagram
+is ever too long to give. A datagram that comes while its process is not receiving
 is kept, in one of ten slots in the server's block window, for its
 next receive; when the slots are full it is dropped, as UDP may. A
 receive whose copy into its buffer fails is `E_FAULT` and leaves the
 datagram for the next receive, kept as any other, so dropped if it
-came to a waiting receive when the slots are full; one whose buffer is
-too small for it is `E_NOROOM`, and the datagram is dropped, so that it
-cannot hold up the ones behind it. A datagram to port 7 that nobody has
+came to a waiting receive when the slots are full. A datagram to port 7 that nobody has
 bound is sent straight back: the echo service. A port goes with its
 process. A send to a host whose Ethernet address is not known waits
 for ARP, one at a time, and fails with `E_TIMEDOUT` if nobody answers.

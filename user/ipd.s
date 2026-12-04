@@ -69,12 +69,11 @@
         .equ  IPD_ECHOPORT, 7          # the echo service's port
         .equ  IPD_EPHEMERAL, 49152     # bind(0) chooses from here up
         .equ  IPD_ARPWAIT, 100000      # ticks a send waits for ARP
-        .equ  IPD_UMAX, 1472           # octets of data a datagram carries
         .equ  IPD_SLOTS, 10            # datagrams kept for later receives,
         .equ  IPD_SLOT, 1600           # each in this many trytes of window 0
         .equ  IPD_QBASE, V_BLOCK + BLOCK_T0   # where slot 0 starts
         .assert IPD_SLOTS * IPD_SLOT <= PAGE, "the UDP slots overflow window 0"
-        .assert IPD_UMAX + 6 <= IPD_SLOT, "a UDP slot holds a whole datagram"
+        .assert DATAGRAM_MAX + 6 <= IPD_SLOT, "a UDP slot holds a whole datagram"
         .equ  IPD_TX, IPD_QBASE + IPD_SLOTS * IPD_SLOT   # after them: the frame
         .equ  IPD_RX, IPD_TX + FRAME_MAX   # being sent, and the one looked at
         .assert IPD_RX + FRAME_MAX <= IPD_QBASE + PAGE, "window 0 overflows"
@@ -781,7 +780,7 @@ ip_usend:
         blez  a0, ip_answer            # no port to send from
         li    t0, 6
         blt   a3, t0, ip_answer
-        li    t0, IPD_UMAX + 6
+        li    t0, DATAGRAM_MAX + 6
         bgt   a3, t0, ip_answer
         mv    s1, a2                   # s1: the buffer
         mv    s2, a3                   # s2: its length
@@ -857,8 +856,8 @@ ip_usendnow:
 ip_urecv:
         call  ip_myport
         blez  a0, ip_answer
-        li    t0, 6
-        blt   a3, t0, ip_answer
+        li    t0, DATAGRAM_MAX + 6     # room for any datagram, so that none
+        blt   a3, t0, ip_answer        # is too long to give
         bltz  a4, ip_answer
         mv    s1, a2                   # s1: the buffer
         mv    s2, a3                   # s2: its size
@@ -870,10 +869,8 @@ ip_urecv:
         mul   s6, s4, t0               # s6: its entries' offset
         la    t1, ip_qlen
         add   t1, t1, s6
-        lw    s5, 0(t1)
-        li    a5, E_NOROOM
-        bgt   s5, s2, 2f               # too long: dropped, or it would
-        li    a0, SYS_COPYOUT          # block every later one
+        lw    s5, 0(t1)                # s5: its length, which fits
+        li    a0, SYS_COPYOUT
         mv    a1, s0
         li    t0, IPD_SLOT
         mul   a2, s4, t0
@@ -885,7 +882,7 @@ ip_urecv:
         li    a5, E_FAULT              # not given: kept for the next receive
         bnez  a0, ip_answer
         mv    a5, s5
-2:      la    t1, ip_qowner            # given, or too long: gone either way
+        la    t1, ip_qowner            # given: its slot is free
         add   t1, t1, s6
         sw    zero, 0(t1)
         j     ip_answer
@@ -972,12 +969,9 @@ ip_udp:
         lw    s2, 0(t1)
         beqz  s2, ip_keep              # no receive waits: keep it
         sw    zero, 0(t1)
-        addi  s2, s2, -1               # s2: the receive's size
-        lw    t1, ip_ubuf
+        lw    t1, ip_ubuf              # its buffer, which the datagram fits
         add   t1, t1, t0
         lw    a3, 0(t1)
-        li    a2, E_NOROOM
-        bgt   s6, s2, 2f
         li    a0, SYS_COPYOUT
         mv    a1, s0
         mv    a2, s5

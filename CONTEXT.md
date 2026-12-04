@@ -5271,8 +5271,11 @@ did not happen.
   dropped, as any datagram, when the slots are full). UDP may
   drop datagrams, and Linux drops one whose copy faults, but keeping it
   costs a few instructions and keeps the rule. A datagram too long for
-  the buffer is still `E_NOROOM` and dropped: kept, it would be the
-  oldest, and so the first, for every later receive. A receiver killed
+  the buffer was still `E_NOROOM` and dropped: kept, it would be the
+  oldest, and so the first, for every later receive. Since 2026-12-04
+  ("A failed call leaves what it would have taken") no datagram is too
+  long: a receive smaller than `DATAGRAM_MAX` + 6 is `E_INVAL` when it
+  arrives, and `E_NOROOM` is gone from UDP. A receiver killed
   before its answer needs nothing kept: its port and what was kept for
   it go when it ends.
 - **A TCP write whose copy fails part way answers how much went in.**

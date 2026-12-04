@@ -252,7 +252,6 @@ impl Client {
                     }
                     Ok(_) => {}
                     Err(e) if e.kind() == io::ErrorKind::TimedOut => break,
-                    Err(e) if e.raw_os_error() == Some(sys::E_NOROOM) => {}
                     Err(_) => return None,
                 }
             }
