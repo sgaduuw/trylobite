@@ -74,6 +74,7 @@ pub fn sys_texit(p: Proc) -> i32 {
     if !p.is_thread() {
         return done(p, E_PERM);
     }
+    crate::signal::thread_ends(p);
     p.set(PCB_TEXIT, 1);
     RELEASE
 }
