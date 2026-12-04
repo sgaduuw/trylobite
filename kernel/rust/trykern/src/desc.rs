@@ -291,7 +291,7 @@ fn handed(p: Proc, what: i32) -> Word {
     d.set_flags(0);
     named(k.server as Word, handle);
     // A descriptor names it again: a notice not yet taken is stale.
-    p.set_tryte(PCB_CLOSED + handle, 0);
+    p.flag_off(PCB_CLOSED + handle);
     fd
 }
 
@@ -361,7 +361,7 @@ fn unref(p: Proc, server: Word, handle: Word) {
     let Some(s) = Proc::alive(server - 1).filter(|&s| s != p) else {
         return;
     };
-    s.set_tryte(PCB_CLOSED + handle, 1);
+    s.flag_on(PCB_CLOSED + handle);
     s.rouse();
 }
 

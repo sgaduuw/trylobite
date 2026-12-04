@@ -128,6 +128,22 @@ nt_hold:
         lw    t1, -3(s1)               # one more held: the count before
         addi  t1, t1, 1                # the table
         sw    t1, -3(s1)
+        # The slots nt_find walks: from the lowest held (the word before
+        # the count) to the highest (the word before that). The only one
+        # held has them to itself; another widens them to take it in.
+        # They never narrow while any is held: a slot in them that holds
+        # nothing costs a look, never a call.
+        li    t2, 1
+        beq   t1, t2, 2f
+        lw    t2, -6(s1)
+        bge   s0, t2, 1f
+        sw    s0, -6(s1)
+1:      lw    t2, -9(s1)
+        ble   s0, t2, nt_poll
+        sw    s0, -9(s1)
+        j     nt_poll
+2:      sw    s0, -6(s1)
+        sw    s0, -9(s1)
         j     nt_poll
 
 nt_address:
@@ -335,26 +351,36 @@ nt_txreply:
         ret
 
 # nt_find: s0 = the first process after a1, in turn, with a call in the
-# table at a0, and t0 its entry; s0 = NT_IDLE if none has.
+# table at a0, and t0 its entry; s0 = NT_IDLE if none has. Only the
+# slots nt_hold keeps every held call in are looked at, in the order a
+# lap of the whole table from a1 would take them (none outside them
+# holds anything), so it finds what the lap would. Clobbers t1..t3.
 nt_find:
         li    s0, NT_IDLE
         lw    t2, -3(a0)               # none held: no need to look
         beqz  t2, 3f
+        lw    t3, -9(a0)               # t3: the highest slot that may hold
+        lw    t1, -6(a0)               # t1: the lowest
+        sub   t2, t3, t1
+        addi  t2, t2, 1                # t2: how many are left to look at
         mv    s0, a1
-        li    t2, NPROC                # t2: how many are left to look at
 1:      addi  s0, s0, 1
-        li    t0, NPROC
-        blt   s0, t0, 2f
-        li    s0, 0
+        bgt   s0, t3, 4f               # past the highest, or below the
+        bge   s0, t1, 2f               # lowest: on from the lowest
+4:      mv    s0, t1
 2:      li    t0, 3
         mul   t0, s0, t0
         add   t0, t0, a0
-        lw    t1, 0(t0)
-        bnez  t1, 3f
+        lw    t0, 0(t0)
+        bnez  t0, 5f
         addi  t2, t2, -1
         bnez  t2, 1b
         li    s0, NT_IDLE
 3:      ret
+5:      li    t0, 3                    # t0: its entry
+        mul   t0, s0, t0
+        add   t0, t0, a0
+        ret
 
 # nt_drop: process t0 / 3 no longer has a call held in the table at a0,
 # if it had one. Clobbers t1, t2.
@@ -375,12 +401,22 @@ nt_rxlast: .word NPROC - 1             # who was given a frame last
 nt_held: .word 0                       # 1 while window 1 holds a frame
 nt_listener: .word NT_IDLE             # who listens, NT_IDLE for nobody
 nt_told: .word 0                       # 1 once the listener knows of it
+nt_shi: .word 0                        # the highest and lowest slot a held
+nt_slo: .word 0                        # send may be in (nt_hold, nt_find),
 nt_nsends: .word 0                     # how many sends are held, and
 nt_sends: .words NPROC                 # each process's waiting send: its
 nt_sbufs: .words NPROC                 # length plus 1 (0 for none), and frame
-nt_nrecvs: .word 0                     # how many receives
+nt_rhi: .word 0                        # the same for receives: their slots,
+nt_rlo: .word 0
+nt_nrecvs: .word 0                     # how many,
 nt_recvs: .words NPROC                 # each process's waiting receive: its
 nt_rbufs: .words NPROC                 # size plus 1 (0 for none), and buffer
+        .assert nt_sends - nt_nsends == 3, "nt_find finds the count before the table"
+        .assert nt_nsends - nt_slo == 3, "and the lowest slot before that"
+        .assert nt_slo - nt_shi == 3, "and the highest before that"
+        .assert nt_recvs - nt_nrecvs == 3, "the same for receives"
+        .assert nt_nrecvs - nt_rlo == 3, "the same for receives"
+        .assert nt_rlo - nt_rhi == 3, "the same for receives"
 nt_name: .string "net"
 nt_myname: .string "netd"
 nt_end:

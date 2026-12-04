@@ -1385,7 +1385,11 @@
                                           # its table only when this is not 0
         .equ  PCB_SLICEH, 180             # PCB_SLICE's high word
         .equ  PCB_ALARMH, 183             # PCB_ALARM's high word
-        # 186 to 188 are still free
+        .equ  PCB_NFLAGS, 186             # how many of its PCB_CLOSED,
+                                          # PCB_SIGNALS and PCB_NOTES flags are
+                                          # set (Proc::flag_on and flag_off, and
+                                          # receive as it takes one): 0 lets
+                                          # receive skip walking them
         .equ  PCB_TURN,   189             # receive: the caller it took last
         .equ  PCB_DESCS,  192             # NDESC descriptors, three words each: the
                                           # server plus 1 (0 for none), the handle
