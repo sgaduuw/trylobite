@@ -308,20 +308,36 @@ def test_datagrams_wait_for_receives_oldest_first():
             send("two"),
             ip_call("IP_RECEIVE", "rbuf", 1600, WAIT),
             tryte_at("rbuf", 6),
-            ip_call("IP_RECEIVE", "rbuf", 7, WAIT),  # too small: and gone
+            # Smaller than the longest datagram: refused, taking nothing.
+            ip_call("IP_RECEIVE", "rbuf", 7, WAIT),
+            ip_call("IP_RECEIVE", "rbuf", "DATAGRAM_MAX + 5", WAIT),
+            ip_call("IP_RECEIVE", "rbuf", 1600, WAIT),
+            tryte_at("rbuf", 6),
             ip_call("IP_RECEIVE", "rbuf", 1600, 20_000),  # nothing more
             data=datagram("one", 4000, "a") + datagram("two", 4000, "bb") + RBUF,
         )
     )
     assert said(result) == [
-        4000,
-        0,
-        0,
-        7,
-        ord("a"),
-        L["E_NOROOM"],
+        *(4000, 0, 0, 7, ord("a")),
+        *(L["E_INVAL"], L["E_INVAL"], 8, ord("b")),
         L["E_TIMEDOUT"],
     ], result.console
+
+
+def test_a_receive_of_the_least_size_takes_the_longest_datagram():
+    # DATAGRAM_MAX octets of data, in the longest frame, and a buffer of
+    # just room for them after the address and port.
+    data = "x" * L["DATAGRAM_MAX"]
+    result = run(
+        report(
+            ip_call("IP_BIND", 4000),
+            send("big"),
+            ip_call("IP_RECEIVE", "rbuf", "DATAGRAM_MAX + 6", WAIT),
+            tryte_at("rbuf", 6 + L["DATAGRAM_MAX"] - 1),
+            data=datagram("big", 4000, data) + RBUF,
+        )
+    )
+    assert said(result) == [4000, 0, 6 + L["DATAGRAM_MAX"], ord("x")], result.console
 
 
 # A receive whose copy to the caller fails leaves the datagram for the

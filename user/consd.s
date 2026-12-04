@@ -219,7 +219,9 @@ cn_badf:
         j     cn_answer
 
 # write(buffer, n): copy the caller's trytes in, a chunk at a time, and
-# print them. A fault partway leaves what came before it printed.
+# print them. A chunk that cannot be copied in ends it: the answer is
+# how many were printed before it, so a caller that writes the rest
+# again prints nothing twice, and E_FAULT only when none were.
 cn_write:
         bltz  a3, cn_inval
         mv    s1, a2                   # s1: where the rest starts
@@ -249,7 +251,9 @@ cn_write:
         j     1b
 4:      mv    a2, s3
         j     cn_answer
-5:      li    a2, E_FAULT
+5:      sub   a2, s3, s2               # printed so far
+        bnez  a2, cn_answer
+        li    a2, E_FAULT
         j     cn_answer
 
 # foreground(pid): give the console to pid, the caller's child (with

@@ -13,7 +13,7 @@ import "../lib/io.tc";
 import "../lib/ip.tc";
 
 const int IDLE = 700000;         // ticks without a query before it ends
-const int SIZE = 600;
+const int SIZE = DATAGRAM_MAX + 6;   // the least a receive may ask
 
 tryte m[SIZE];
 int at;                          // where the answer is written to

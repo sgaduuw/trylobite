@@ -318,8 +318,8 @@ impl Iterator for Incoming<'_> {
     }
 }
 
-/// The most data a datagram carries.
-pub const DATAGRAM_MAX: usize = 1472;
+/// The most data a datagram carries (include/layout.s).
+pub const DATAGRAM_MAX: usize = sys::DATAGRAM_MAX as usize;
 /// A datagram as the IP server takes it: the address and port first.
 const HEADER: usize = 6;
 
@@ -527,7 +527,6 @@ pub fn lookup_host_at(name: &str, server: Ipv4Addr) -> io::Result<Vec<Ipv4Addr>>
                 }
                 Ok(_) => {}
                 Err(e) if e.kind() == ErrorKind::TimedOut => break,
-                Err(e) if e.raw_os_error() == Some(sys::E_NOROOM) => {}
                 Err(e) => return Err(e),
             }
         }

@@ -925,7 +925,12 @@ not set.
 The console belongs to a process, the **console server**
 (`user/consd.s`), which drives it and registers as `console`, protocol
 `CONSOLE_PROTOCOL`. A call to it with `CN_WRITE`, a buffer and a count
-prints that many trytes; with `CN_GETC` it answers with the next code
+prints that many trytes and answers the count. The server copies the
+buffer in and prints it 243 trytes at a time (`CN_CHUNK`), so when part
+of it is not the caller's, what came before that part is already
+printed: the answer is then how many trytes were, as a pipe write's is,
+and `E_FAULT` only when none were, so a caller that writes the rest
+again prints nothing twice. With `CN_GETC` it answers with the next code
 point typed, holding the call until there is one, and `GETC_NONE` once
 the console has closed, or `E_INTR` if a caught signal or a stop ended
 the wait, which means call again: of getc's negative answers, only
@@ -1029,7 +1034,13 @@ above them: ARP, IP and TCP are for a network stack to build on it. A
 call with `NT_SEND`, a frame and its length puts the frame on the wire
 and answers once it has left; with `NT_RECEIVE`, a buffer and its size,
 it answers with the length of the next frame to arrive, holding the call
-until there is one; `NT_ADDRESS` gives the interface's address, 24 bits
+until there is one. A receive's buffer must hold the longest frame,
+`FRAME_MAX` (1,514) octets, or the call is `E_INVAL` as it arrives, so
+that no frame is ever too long to give. A frame leaves the server only
+when its reader has it: one whose copy to the buffer fails is answered
+`E_FAULT` and stays for the next reader, and so does one whose reader
+ended before its answer; either way it is news to the listener again
+(below). `NT_ADDRESS` gives the interface's address, 24 bits
 in each of the reply's next two words. Frames pass through two block
 windows of the server's, by DMA, and are copied to and from the caller,
 as the disk server's blocks are. Sends wait their turn one per process,
@@ -1060,19 +1071,21 @@ a × 2²⁴ + b × 2¹⁶ + c × 2⁸ + d.
 It carries UDP too. A process binds one port with `IP_BIND` (0 picks a
 free one from 49152 up). `IP_SEND` takes a buffer that starts with the
 address and port it goes to, four octets and two, then the data, up to
-1,472 octets. `IP_RECEIVE` fills a buffer the same way with the
-sender's address and port, waiting up to a time limit in ticks, or for
-ever with 0. A datagram that comes while its process is not receiving
-is kept, in one of ten slots in the server's block window, for its
-next receive; when the slots are full it is dropped, as UDP may. A
+`DATAGRAM_MAX` (1,472) octets, what the longest frame carries.
+`IP_RECEIVE` fills a buffer the same way with the sender's address and
+port, waiting up to a time limit in ticks, or for ever with 0. Its
+buffer must hold the longest datagram, `DATAGRAM_MAX` + 6 (1,478)
+octets, or the call is `E_INVAL` and takes nothing, so that no datagram
+is ever too long to give. A datagram that comes while its process is not
+receiving is kept, in one of ten slots in the server's block window, for
+its next receive; when the slots are full it is dropped, as UDP may. A
 receive whose copy into its buffer fails is `E_FAULT` and leaves the
-datagram for the next receive, kept as any other, so dropped if it
-came to a waiting receive when the slots are full; one whose buffer is
-too small for it is `E_NOROOM`, and the datagram is dropped, so that it
-cannot hold up the ones behind it. A datagram to port 7 that nobody has
-bound is sent straight back: the echo service. A port goes with its
-process. A send to a host whose Ethernet address is not known waits
-for ARP, one at a time, and fails with `E_TIMEDOUT` if nobody answers.
+datagram for the next receive, kept as any other, so dropped if it came
+to a waiting receive when the slots are full. A datagram to port 7 that
+nobody has bound is sent straight back: the echo service. A port goes
+with its process. A send to a host whose Ethernet address is not known
+waits for ARP, one at a time, and fails with `E_TIMEDOUT` if nobody
+answers.
 
 And it carries TCP. A connection is a descriptor, reserved before the
 work and filled last (Descriptors): `IP_CONNECT`, an address and a

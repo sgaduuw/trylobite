@@ -101,7 +101,8 @@ nt_wait:
         beq   a1, t0, nt_send
         li    t0, NT_RECEIVE
         bne   a1, t0, nt_answer
-        blez  a3, nt_answer            # receive: a buffer of some size
+        li    t0, FRAME_MAX            # receive: room for any frame, so
+        blt   a3, t0, nt_answer        # that none is too long to give
         la    s1, nt_recvs
         j     nt_hold
 nt_send:
@@ -236,7 +237,11 @@ nt_next:
         j     nt_next
 
 # nt_rx: take a frame the device has put in window 1, and give a held
-# one to the next waiting reader.
+# one to the next waiting reader. Window 1 goes back to the device only
+# once the reader has the frame: copied out and answered. A copy that
+# fails answers E_FAULT, and a reply that fails (the reader has ended)
+# finds nobody; either way the frame stays for the next reader, and is
+# news to the listener again.
 nt_rx:
         lw    t0, nt_held
         bnez  t0, 1f
@@ -254,28 +259,31 @@ nt_rx:
         call  nt_find
         bltz  s0, nt_tell              # nobody reads: it waits
         sw    s0, nt_rxlast
-        lw    s2, 0(t0)
-        addi  s2, s2, -1               # s2: the reader's size
-        lw    a3, 3 * NPROC(t0)
+        lw    a3, 3 * NPROC(t0)        # its buffer
         sw    zero, 0(t0)
         lw    t1, nt_nrecvs
         addi  t1, t1, -1
         sw    t1, nt_nrecvs
         li    t0, NT_REGS
-        lw    s3, NET_RX_LEN(t0)       # s3: the frame's length
-        li    a2, E_NOROOM
-        bgt   s3, s2, 2f
-        li    a0, SYS_COPYOUT
+        lw    s3, NET_RX_LEN(t0)       # s3: the frame's length, which
+        li    a0, SYS_COPYOUT          # fits: receive asks FRAME_MAX
         mv    a1, s0
         li    a2, NT_RXBUF
         mv    a4, s3
         sys
+        bnez  a0, 2f
+        li    a0, SYS_REPLY
+        mv    a1, s0
         mv    a2, s3
-        beqz  a0, 2f
-        li    a2, E_FAULT
+        sys
+        beqz  a0, 3f                   # given
+        j     4f
 2:      li    a0, SYS_REPLY
         mv    a1, s0
+        li    a2, E_FAULT
         sys
+4:      sw    zero, nt_told            # kept: tell the listener again
+        j     nt_rx
 3:      sw    zero, nt_held            # window 1 to the device again
         sw    zero, nt_told
         li    t0, NT_REGS
