@@ -1074,14 +1074,21 @@ bound is sent straight back: the echo service. A port goes with its
 process. A send to a host whose Ethernet address is not known waits
 for ARP, one at a time, and fails with `E_TIMEDOUT` if nobody answers.
 
-And it carries TCP. A connection is a descriptor, given with `give`:
-`IP_CONNECT`, an address and a port, answers with one once the
-handshake is done, or with `E_REFUSED` (the other end reset it: nothing
-listens there), `E_TIMEDOUT` or `E_NOROUTE`. A process listens on one
-port with `IP_LISTEN` (0 stops), and `IP_ACCEPT` waits for a connection
-to it: the descriptor, then the other end's address and port. The
-handshake does not wait for accept: up to eight connections at once,
-in use or waiting to be accepted. `read` on a connection waits for
+And it carries TCP. A connection is a descriptor, reserved before the
+work and filled last (Descriptors): `IP_CONNECT`, an address and a
+port, answers with one once the handshake is done, or with `E_REFUSED`
+(the other end reset it: nothing listens there), `E_TIMEDOUT` or
+`E_NOROUTE`. Its descriptor is reserved when the call arrives, so a
+caller with none free hears `E_MFILE` before anything is sent, and
+keeps it reserved through the handshake; another thread of the process
+can connect meanwhile, with a descriptor of its own. A process listens
+on one port with `IP_LISTEN` (0 stops), and `IP_ACCEPT` waits for a
+connection to it: the descriptor, then the other end's address and
+port. An accept with no descriptor free is `E_MFILE` and leaves the
+connection queued as it was, with what came on it, for a later accept;
+the other end hears nothing of it. The handshake does not wait for
+accept: up to eight connections at once, in use or waiting to be
+accepted. `read` on a connection waits for
 data and gives 0 once the other end has closed; `write` waits until all
 of it is queued; either fails with `E_RESET` once the other end reset
 the connection, or `E_TIMEDOUT` once it stopped answering, except that
@@ -1301,13 +1308,15 @@ unusable`. `-v` adds the inodes and blocks in use. It repairs nothing.
 
 Pipes come from a process, the **pipe server** (`user/piped.s`,
 registered as `pipe`): `PP_PIPE` gives the caller a read end and a write
-end as descriptors. A read waits for something to read and gives 0 once
-no write end is left; a write waits until all of it is in (a pipe holds
-729 trytes) and is `E_PIPE` once no read end is left, with `SIGPIPE`
-(Signals). A write that has put some of itself in when the last read
-end goes answers how much went in, with `SIGPIPE` all the same, as
-Linux's does: a reader may have had that part before it went. The next
-write is `E_PIPE`.
+end as descriptors. It reserves both before it takes a pipe and fills
+them last (Descriptors), so a caller with fewer than two free hears
+`E_MFILE` with neither given and no pipe taken. A read waits for
+something to read and gives 0 once no write end is left; a write waits
+until all of it is in (a pipe holds 729 trytes) and is `E_PIPE` once no
+read end is left, with `SIGPIPE` (Signals). A write that has put some
+of itself in when the last read end goes answers how much went in, with
+`SIGPIPE` all the same, as Linux's does: a reader may have had that part
+before it went. The next write is `E_PIPE`.
 
 A read or write whose copy fails takes or adds nothing. A read whose
 copy into the caller's buffer fails is `E_FAULT` and leaves the trytes

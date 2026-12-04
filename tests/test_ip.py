@@ -9,6 +9,7 @@ import pytest
 
 from tests.kernel import EXIT, ROOT, assemble_file, bin_disk, run_image, wait_for
 from tests.kernel import run as run_kernel
+from tests.test_descriptors import JOIN, stack, sys, thread
 from tests.test_files import L, report, said
 from tests.test_pipes import GO, NOWHERE, PAGE_END, PINFO, go, spawn
 
@@ -687,6 +688,110 @@ def test_shutdown_ends_one_direction_and_leaves_the_other():
 # whose copy to the caller fails leaves the octets for the next read,
 # and a write whose copy from the caller fails part way says how much
 # went in before.
+def fill_from(fd: str, first: int) -> str:
+    """Copy descriptor fd (a register) into first to NDESC - 1: a0 = NDESC."""
+    return f"""
+        li    s5, {first}
+1:      li    a0, SYS_DUP2
+        mv    a1, {fd}
+        mv    a2, s5
+        sys
+        addi  s5, s5, 1
+        li    t0, NDESC
+        blt   s5, t0, 1b
+        mv    a0, s5"""
+
+
+def close_fd(fd: int) -> str:
+    return f"""
+        li    a0, SYS_CLOSE
+        li    a1, {fd}
+        sys"""
+
+
+LAST = L["NDESC"] - 1
+
+
+def test_an_accept_with_no_descriptor_free_leaves_the_connection_queued():
+    # The connection waits, established, for an accept the caller can
+    # take: what came on it is still there, and the other end was never
+    # reset, as it reads the answer.
+    result = run(
+        report(
+            ip_call("IP_LISTEN", 9000),
+            ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
+            io("SYS_WRITE", "s1", "hello", 5),
+            fill_from("s1", 1),
+            ip_call("IP_ACCEPT"),
+            close_fd(LAST),
+            ip_call("IP_ACCEPT") + "\n        mv    s2, a0\n        mv    s3, a1",
+            "        mv    a0, s3",
+            io("SYS_READ", "s2"),
+            tryte_at("rbuf", 4),
+            io("SYS_WRITE", "s2", "hello", 2),
+            io("SYS_READ", "s1"),
+            data='hello: .ascii "hello"\n' + RBUF,
+        ),
+        max_steps=6_000_000,
+    )
+    assert said(result) == [
+        *(0, 0, 5, L["NDESC"], L["E_MFILE"], 0),
+        *(LAST, OURS, 5, ord("o"), 2, 2),
+    ], result.console
+
+
+def test_a_connect_with_no_descriptor_free_sends_nothing():
+    # Nothing goes on the wire: a connect to a port nobody listens on
+    # would be refused only after its SYN, and a connect to the listener
+    # would leave it a connection to accept. Nor is a port spent: the
+    # next connection takes the one after the first's.
+    result = run(
+        report(
+            ip_call("IP_LISTEN", 9000),
+            ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
+            ip_call("IP_ACCEPT"),
+            fill_from("s1", 2),
+            ip_call("IP_CONNECT", OURS, 9001),
+            ip_call("IP_CONNECT", OURS, 9000),
+            close_fd(LAST),
+            close_fd(LAST - 1),
+            ip_call("IP_CONNECT", OURS, 9000),
+            ip_call("IP_ACCEPT") + "\n        mv    s3, a2",
+            "        mv    a0, s3",
+        ),
+        max_steps=6_000_000,
+    )
+    assert said(result) == [
+        *(0, 0, 1, L["NDESC"], L["E_MFILE"], L["E_MFILE"], 0, 0),
+        *(LAST - 1, LAST, 49153),
+    ], result.console
+
+
+def test_two_threads_connect_at_once_each_with_its_own_descriptor():
+    # The thread's connect waits for ARP that never answers, its
+    # descriptor 0 reserved meanwhile; the first thread's connect takes
+    # the next, and works. The thread's fails, and 0 is free again.
+    result = run(
+        report(
+            ip_call("IP_LISTEN", 9000),
+            thread("t_side", "t_stack"),
+            until("s8", "ST_REPLY") + "\n        li    a0, 0",
+            ip_call("IP_CONNECT", OURS, 9000),
+            ip_call("IP_ACCEPT"),
+            JOIN + "\n        mv    a0, a1",
+            sys("SYS_DUP2", 1, 0),
+            data=PINFO
+            + f"""
+t_side: {ip_call("IP_CONNECT", OURS + 7, 9000)}
+        mv    a1, a0                   # thread_exit with what it answered
+        li    a0, SYS_TEXIT
+        sys
+{stack("t_stack")}""",
+        )
+    )
+    assert said(result) == [0, 0, 0, 1, 2, L["E_TIMEDOUT"], 0], result.console
+
+
 TBUF = 3 * 1460  # octets a connection holds each way (IPD_TBUF in user/ipd.s)
 
 

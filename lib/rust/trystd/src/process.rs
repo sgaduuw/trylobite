@@ -364,18 +364,9 @@ pub fn spawn_image(number: i32) -> io::Result<Child> {
 
 /// A new pipe from the pipe server: its read end, then its write end.
 pub fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
-    let read = PIPE.call(sys::PP_PIPE, &[]);
-    let write = sys::more(0);
-    match read {
-        Ok(read) => Ok((OwnedFd::from_raw(read), OwnedFd::from_raw(write))),
-        Err(e) => {
-            if write >= 0 && e.raw_os_error() == Some(sys::E_MFILE) {
-                // The read end was given and has to go back.
-                sys::call(sys::SYS_CLOSE, &[write]);
-            }
-            Err(e)
-        }
-    }
+    // An error gives neither end: the server reserves both first.
+    let read = PIPE.call(sys::PP_PIPE, &[])?;
+    Ok((OwnedFd::from_raw(read), OwnedFd::from_raw(sys::more(0))))
 }
 
 /// A child process. Dropping it neither waits for it nor ends it.

@@ -21,8 +21,9 @@
 # every host on the wire, with no ARP, and one to 255.255.255.255 comes
 # to its port as if to our own address, as DHCP needs (sbin/dhcp).
 #
-# TCP: a connection is a descriptor this server gives (SYS_GIVE), its
-# handle the connection's number: IP_CONNECT makes one, IP_LISTEN and
+# TCP: a connection is a descriptor this server gives, reserved before
+# the work and filled last (SYS_RESERVE, SYS_FILL), its handle the
+# connection's number: IP_CONNECT makes one, IP_LISTEN and
 # IP_ACCEPT take them, and IO_READ, IO_WRITE and IO_SHUTDOWN reach it
 # through the descriptor; its last descriptor closing (NOTE_CLOSED)
 # closes it. A connection to port 7 that nobody listens on is the echo
@@ -153,7 +154,8 @@
         .equ  IT_RTSEQ, 87             # and the sequence number past its end
         .equ  IT_PROBE, 90             # 1 while an octet probes a closed window
         .equ  IT_PERSIST, 93           # 1 when the time has come to probe one
-        .equ  IT_SIZE, 96
+        .equ  IT_CFD, 96               # the descriptor reserved for IT_CPID
+        .equ  IT_SIZE, 99
         # A TCP header, from its start.
         .equ  IPD_TSPORT, 0
         .equ  IPD_TDPORT, 2
@@ -1604,7 +1606,13 @@ ip_connect:
         bgt   a3, t0, ip_answer
         mv    s1, a2                   # s1: the address
         mv    s2, a3                   # s2: the port
-        mv    a0, a2
+        li    a0, SYS_RESERVE          # its descriptor before anything is
+        mv    a1, s0                   # sent: E_MFILE sends nothing, and
+        sys                            # any answer but the descriptor frees
+        mv    a5, a0                   # it
+        bltz  a0, ip_answer
+        mv    s5, a0                   # s5: the descriptor
+        mv    a0, s1
         call  ip_route
         li    a5, E_NOROUTE
         bltz  a0, ip_answer
@@ -1618,6 +1626,7 @@ ip_connect:
         sw    s1, IT_RADDR(s3)
         sw    s2, IT_RPORT(s3)
         sw    s4, IT_HOP(s3)
+        sw    s5, IT_CFD(s3)
         addi  t0, s0, 1
         sw    t0, IT_CPID(s3)
         li    t0, IPD_MSS
@@ -1933,18 +1942,19 @@ ip_tsvaccept:                          # an accept: a connection established
         li    t0, IPD_NTCP
         blt   s6, t0, 1b
         j     ip_tsvnext
-3:      sw    zero, IT_PARENT(s3)
-        li    a0, SYS_GIVE
+3:      li    a0, SYS_RESERVE          # a descriptor first: with none free
+        mv    a1, s0                   # (E_MFILE) it stays queued, unreset,
+        sys                            # for an accept that can take it
+        mv    a2, a0
+        bltz  a0, ip_tsvreply
+        li    a0, SYS_FILL
         mv    a1, s0
-        mv    a2, s6
+        mv    a3, s6
         sys
-        bgez  a0, 4f
-        mv    s5, a0                   # no descriptor for it: reset it
-        call  ip_trst
-        sw    zero, IT_STATE(s3)
-        mv    a2, s5
-        j     ip_tsvreply
-4:      lw    t0, ip_hkind
+        mv    a2, a0                   # the caller's process has ended: it
+        bltz  a0, ip_tsvreply          # stays queued for ip_tended
+        sw    zero, IT_PARENT(s3)
+        lw    t0, ip_hkind
         add   t0, t0, s7
         sw    zero, 0(t0)
         mv    a2, a0
@@ -1987,10 +1997,11 @@ ip_tsv3:
         sys
         sw    zero, IT_STATE(s3)
         j     ip_tsv4
-2:      sw    zero, IT_CPID(s3)        # it is open: give it the descriptor
-        li    a0, SYS_GIVE
+2:      sw    zero, IT_CPID(s3)        # it is open: fill the descriptor
+        li    a0, SYS_FILL             # reserved at the call
         mv    a1, s0
-        mv    a2, s6
+        lw    a2, IT_CFD(s3)
+        mv    a3, s6
         sys
         mv    s5, a0
         bgez  a0, 21f

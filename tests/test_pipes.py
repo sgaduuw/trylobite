@@ -4,8 +4,10 @@ write end is left, a write waits until all of it is in and fails with
 E_PIPE once no read end is left. FD_NOINHERIT (kernel/desc.s) keeps a
 descriptor out of children, as a shell keeps a pipe's other end."""
 
+import re
+
 from tests import kernel
-from tests.kernel import EXIT, wait_for
+from tests.kernel import EXIT, ROOT, assemble_file, bin_disk, run_image, wait_for
 from tests.test_files import report, said
 from tools import fs
 
@@ -721,3 +723,151 @@ def test_a_write_with_none_in_when_the_reader_goes_is_e_pipe():
     )
     result = run(program, sigpipe_writer(5))
     assert said(result) == [0, 0, 729, 0, 0, 0, L["E_PIPE"] * 1000 + 2 * 10 + 1]
+
+
+# --- a pipe for a caller with no descriptor to spare ------------------------
+
+
+def fill_to(last: int) -> str:
+    """Copy descriptor 0 into 2 to last: a0 = last + 1."""
+    return f"""
+        li    s1, 2
+1:      li    a0, SYS_DUP2
+        li    a1, 0
+        mv    a2, s1
+        sys
+        addi  s1, s1, 1
+        li    t0, {last}
+        ble   s1, t0, 1b
+        mv    a0, s1"""
+
+
+def through(w: int, r: int) -> list[str]:
+    """Write 3 trytes on descriptor w and read them back from r."""
+    return [io("SYS_WRITE", w, "msg", 3), io("SYS_READ", r, "buf", 9)]
+
+
+# A pipe() as trystd's makes it, with w3 0: the reply's a1 was once the
+# caller's own, and trystd closed it.
+PIPE0 = "CALL_PIPE\n        li    a2, PP_PIPE\n        li    a3, 0\n        sys"
+
+
+def test_a_pipe_with_no_descriptor_free_gives_nothing_and_takes_no_pipe():
+    last = L["NDESC"] - 1
+    program = report(
+        PIPE,  # 0 and 1
+        fill_to(last),
+        PIPE0,
+        *through(1, 0),  # 0 is still the read end
+        sys("SYS_CLOSE", last - 1),
+        sys("SYS_CLOSE", last),
+        PIPE + "\n        mv    s2, a1",
+        "        mv    a0, s2",
+        *through(last, last - 1),
+        data='msg: .string "abc"\n',
+    )
+    assert said(run(program)) == [
+        0,
+        L["NDESC"],
+        L["E_MFILE"],
+        3,
+        3,
+        0,
+        0,
+        last - 1,
+        last,
+        3,
+        3,
+    ]
+
+
+def test_a_pipe_with_one_descriptor_free_gives_neither_end():
+    # The read end has a descriptor and the write end none: neither is
+    # given, and the one free stays free.
+    last = L["NDESC"] - 1
+    program = report(
+        PIPE,
+        fill_to(last - 1),
+        PIPE0,
+        sys("SYS_FDFLAGS", last, 0),  # not given
+        sys("SYS_FDFLAGS", 0, 0),  # 0 untouched
+        *through(1, 0),
+        sys("SYS_CLOSE", last - 1),
+        PIPE + "\n        mv    s2, a1",
+        "        mv    a0, s2",
+        *through(last, last - 1),
+        data='msg: .string "abc"\n',
+    )
+    assert said(run(program)) == [
+        0,
+        last,
+        L["E_MFILE"],
+        L["E_BADF"],
+        0,
+        3,
+        3,
+        0,
+        last - 1,
+        last,
+        3,
+        3,
+    ]
+
+
+# PP_NPIPE + 1 pipe() calls as trystd makes them: a0 = how many were E_MFILE.
+MANY_PIPE0 = """
+        li    s6, NHANDLE / 2 + 1
+        li    s7, 0
+7:      CALL_PIPE
+        li    a2, PP_PIPE
+        li    a3, 0
+        sys
+        li    t0, E_MFILE
+        bne   a0, t0, 9f
+        addi  s7, s7, 1
+9:      addi  s6, s6, -1
+        bnez  s6, 7b
+        mv    a0, s7"""
+
+
+def test_failed_pipes_take_no_pipe_however_many_with_none_free():
+    # More failed calls than there are pipes: had each taken one, the
+    # last calls and the pipe after them would be E_NOSPC.
+    last = L["NDESC"] - 1
+    program = report(
+        PIPE,
+        fill_to(last),
+        MANY_PIPE0,
+        sys("SYS_CLOSE", last - 1),
+        sys("SYS_CLOSE", last),
+        PIPE + "\n        mv    s2, a1",
+        "        mv    a0, s2",
+    )
+    assert said(run(program)) == [
+        *(0, L["NDESC"], L["NHANDLE"] // 2 + 1, 0, 0),
+        *(last - 1, last),
+    ]
+
+
+def test_failed_pipes_take_no_pipe_however_many_with_one_free():
+    last = L["NDESC"] - 1
+    program = report(
+        PIPE,
+        fill_to(last - 1),
+        MANY_PIPE0,
+        sys("SYS_CLOSE", last - 1),
+        PIPE + "\n        mv    s2, a1",
+        "        mv    a0, s2",
+    )
+    assert said(run(program)) == [0, last, L["NHANDLE"] // 2 + 1, 0, last - 1, last]
+
+
+def test_trystd_pipe_with_every_descriptor_in_use_fails_and_keeps_stdin():
+    # rpipe fills its table, asks for a pipe, then closes two and asks again.
+    shell = assemble_file(ROOT / "shell.s")
+    disk = bin_disk(programs=(ROOT / "tests" / "rpipe.rs",))
+    result = run_image(shell, input="rpipe\n", disk=disk, max_steps=100_000_000)
+    assert result.exit_code == 0, result.console
+    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
+    last = L["NDESC"] - 1
+    assert f"full true stdin true then {last - 1} {last}\n" in out, out

@@ -1111,7 +1111,8 @@
                                           # connection, waiting for the handshake:
                                           # its descriptor; E_REFUSED, E_TIMEDOUT,
                                           # E_NOROUTE, E_NOSPC (every connection in
-                                          # use), E_MFILE, E_INVAL, E_IO
+                                          # use), E_MFILE (no descriptor free:
+                                          # nothing sent), E_INVAL, E_IO
         .equ  IP_LISTEN,  7               # listen(port): take connections to TCP
                                           # port port (1 to 65535) for the caller,
                                           # in place of any it listened on; 0 stops:
@@ -1121,7 +1122,8 @@
                                           # port the caller listens on: a0 = its
                                           # descriptor, a1 = the other end's address,
                                           # a2 its port; E_INVAL (not listening),
-                                          # E_MFILE
+                                          # E_MFILE (no descriptor free: the
+                                          # connection waits for a later accept)
         .equ  IP_NAMESERVER, 9            # nameserver(address): the address of
                                           # the name server that resolvers ask,
                                           # 10.0.0.3 until set (0 for none), as
@@ -1143,9 +1145,9 @@
         .equ  PIPE_PROTOCOL, 1
         .equ  PP_PIPE,    0               # pipe(): a0 = a read end's descriptor,
                                           # a1 = its write end's; E_NOSPC (every
-                                          # pipe in use), E_MFILE (no descriptor
-                                          # free; with a1 the read end's, if that
-                                          # one was given, to close)
+                                          # pipe in use), E_MFILE (fewer than two
+                                          # descriptors free: neither given, no
+                                          # pipe taken)
 
         .equ  E_NOCALL,  -1               # no system call with that number
         .equ  E_FULL,    -1               # send: the receiver's mailbox is full
