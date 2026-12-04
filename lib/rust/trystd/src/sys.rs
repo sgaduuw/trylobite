@@ -286,6 +286,12 @@ impl<const T: usize> Words<T> {
         word_at_i64(self.ptr() + at as usize)
     }
 
+    /// The time in the words at offsets `low` and `high`, its low and
+    /// high words (a time is two: TIMEH_TICKS), as an i64.
+    pub fn time_i64(&self, low: i32, high: i32) -> i64 {
+        self.word_i64(high) * TIMEH_TICKS + self.word_i64(low)
+    }
+
     /// Store `w` at offset `at`: words a call takes (utimes).
     pub fn set_word_i64(&mut self, at: i32, w: i64) {
         put_word_i64(self.ptr() + at as usize, w)

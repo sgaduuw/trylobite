@@ -66,6 +66,20 @@ pub fn time() -> Word {
     csr(CSR_TIME)
 }
 
+/// `now - then` for two low words of the clock, wrapped into a word
+/// as the machine's `sub` wraps it: the length of time between them,
+/// right across +H27 as long as it fits a word.
+pub fn elapsed(now: Word, then: Word) -> Word {
+    let d = now - then;
+    if d > TIMEH_TICKS / 2 {
+        d - TIMEH_TICKS
+    } else if d < -(TIMEH_TICKS / 2) {
+        d + TIMEH_TICKS
+    } else {
+        d
+    }
+}
+
 /// A time on the clock, which counts in 54 trits (detrytus isa.md 8.2):
 /// `high` x 3^27 + `low`, each a word. The fields are in that order so
 /// that the derived comparison, the high words first and the low only

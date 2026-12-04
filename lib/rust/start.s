@@ -212,19 +212,11 @@ word_at:
         ret
 
 # word_split(address): the word at an aligned address whole, which may
-# not fit an i32 (a count of ticks): a0 = its low 32 bits, and
-# sys_more(0) the rest, as clock splits its seconds.
+# not fit an i32 (a count of ticks, a low word of the clock): a0 = its
+# low 32 bits, and sys_more(0) the rest (rt$split).
 word_split:
         lw    a0, 0(a0)
-        li    t0, I32_MASK
-        band  t1, a0, t0
-        sub   a0, a0, t1
-        li    t2, 4294967296           # 2^32: exact, the low bits are gone
-        div   a0, a0, t2
-        la    t0, rt$more
-        sw    a0, 0(t0)
-        mv    a0, t1
-        ret
+        j     rt$split
 
 # word_put(address, low, high): store the word high * 2^32 + low at an
 # aligned address, low a u32 and high an i32: word_split the other way,
@@ -242,16 +234,19 @@ word_put:
 # ticks(): the clock, its two words read so that they agree (detrytus
 # isa.md 8.2): a0 = the low word's low 32 bits, and in this thread's
 # words (sys_more) the rest of the low word, then the high word, which
-# trystd's sys::ticks puts together. Past +H27 the low word is negative,
-# down to -H27, where word_split's low word less its low bits is below
-# the smallest word and wraps; the quotient and remainder of the word
-# itself, the remainder made positive, cannot.
+# trystd's sys::ticks puts together.
 ticks:
 1:      csrr  t1, timeh
         csrr  a0, time
         csrr  t2, timeh
         bne   t1, t2, 1b
         sw    t1, 3(tp)
+# rt$split: a0 = the word a0's low 32 bits, 0 .. 2^32 - 1, and the rest,
+# floor(a0 / 2^32), in this thread's first word (sys_more(0)). Past +H27
+# a low word of the clock is negative, down to -H27, where the word
+# less its low bits is below the smallest word and would wrap: the
+# quotient and remainder of the word itself, floored, cannot.
+rt$split:
         li    t2, 4294967296           # 2^32
         div   t1, a0, t2               # toward 0,
         rem   a0, a0, t2               # with the low word's sign

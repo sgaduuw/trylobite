@@ -29,7 +29,7 @@ pub fn info() -> SysInfo {
 impl SysInfo {
     /// The time CSR when the kernel read the rest: ticks since boot.
     pub fn time(&self) -> i64 {
-        self.words.word_i64(sys::SI_TIME)
+        self.words.time_i64(sys::SI_TIME, sys::SI_TIMEH)
     }
 
     /// Timer interrupts taken since boot.
@@ -233,8 +233,8 @@ pub fn hart(hart: i32) -> Option<HartInfo> {
         return None;
     }
     Some(HartInfo {
-        time: w.word_i64(sys::HI_TIME),
-        started: w.word_i64(sys::HI_STARTED),
+        time: w.time_i64(sys::HI_TIME, sys::HI_TIMEH),
+        started: w.time_i64(sys::HI_STARTED, sys::HI_STARTEDH),
         user: w.word_i64(sys::HI_USER),
         idle: w.word_i64(sys::HI_IDLE),
     })

@@ -247,7 +247,8 @@ it back by position, so a reader that loops until it gets 0 has all of
 it. `dmesg` prints it: the boot report, init's lines, and how each
 process ended.
 
-**The machine.** `info` fills `SI_TIME` (the clock), `SI_TICKS` (timer
+**The machine.** `info` fills `SI_TIME` and `SI_TIMEH` (the clock, its
+low and high words), `SI_TICKS` (timer
 interrupts taken), `SI_PAGES` and `SI_FREE` (memory, in pages),
 `SI_NPROC` and `SI_PROCS` (the process table and the slots in use,
 zombies included), `SI_HARTS` (harts present) and the kernel's version
@@ -285,7 +286,8 @@ trystd's `sys::ticks`, `sleep_until` and `alarm_until` take and give an
 
 **Harts.** `hartinfo(hart, buffer)` fills, for one of the middle nine
 harts, `HI_TIME` (the clock as it read the rest), `HI_STARTED` (when
-the kernel started the hart, 0 for hart 0), `HI_USER` (ticks it has run
+the kernel started the hart, 0 for hart 0), each with its high word in
+`HI_TIMEH` and `HI_STARTEDH`, `HI_USER` (ticks it has run
 processes in user mode: `ktrap` adds each stretch from `resume`, as it
 does to the process's `PI_CPU`) and `HI_IDLE` (ticks it has waited for
 work in `idle`); the rest of `HI_TIME - HI_STARTED` it spent in the

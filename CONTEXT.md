@@ -6380,3 +6380,28 @@ of its own (Dax designed the change list).
   (`IT_RTSENT`, whose 0 for "none" a time whose low word is 0 meets once
   every 3^27 ticks, losing one sample), and the clock that seeds a
   connection's first sequence number.
+- **What the kernel reports.** `info` gives `SI_TIMEH` (42, `SYSINFO`
+  45) and `hartinfo` `HI_TIMEH` and `HI_STARTEDH` (12 and 15,
+  `HARTINFO` 18), which trystd's `Words::time_i64` joins for
+  `os::info().time()`, `os::hart` and bin/top. A hart's stretch under
+  way is a length from a low word, taken with `word::elapsed`, which
+  wraps as `sub` does. trystd's `word_split` splits a negative low word
+  near -H27 too now, so it shares `ticks`'s split (`rt$split`), which
+  also leaves the rest in the calling thread's words, where `sys_more`
+  reads it, rather than the first thread's (`clock` still writes the
+  first thread's: a latent fault for another thread, left as found).
+  Not done: the accumulators (`PCB_CPU`, `hart_user`, `hart_idle`). A
+  hart idle nearly all the time adds about as many ticks to `hart_idle`
+  as the clock counts, so it should pass the largest word about when an
+  idle machine passes +H27 (reasoned, not measured), and top's idle
+  share would be wrong after that. A sibling, not a hang.
+
+**Tests** (`tests/test_wide_time.py`, each on 1 and 3 harts, each seen
+red first): the timer keeps its slices past +H27; a sleep across +H27
+and one past it wake on time; an alarm set past +H27 rings as late as
+one at boot; trystd (`tests/rtime.rs`) keeps ticks, sleep_until,
+sleep_ticks, alarm, cancel_alarm and what info and hartinfo report;
+and the IP server's receive and ping time limits end on time past
++H27. `tests/test_sysinfo.py`: a long idle costs the load averages few
+steps. Every assembly caller of sleep and alarm in the tests sets the
+new words.

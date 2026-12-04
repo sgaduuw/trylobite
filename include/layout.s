@@ -515,7 +515,7 @@
                                           # page's worth, in a page of its own
         .equ  SYS_INFO,  35               # info(buffer): the SI_ words at a1:
                                           # 0, E_FAULT
-        .equ  SI_TIME,    0               # the time CSR: the clock, in ticks
+        .equ  SI_TIME,    0               # the clock, in ticks: its low word,
         .equ  SI_TICKS,   3               # timer interrupts taken since boot
         .equ  SI_PAGES,   6               # pages of memory the kernel uses
         .equ  SI_FREE,    9               # ... of them free
@@ -533,7 +533,8 @@
         .equ  SI_LOAD5,  36               # running, averaged over 1, 5 and 15
         .equ  SI_LOAD15, 39               # minutes' worth of ticks, in LOAD_ONE
                                           # parts of one (Unix's load averages)
-        .equ  SYSINFO,   42               # trytes info fills, from SI_TIME - 1
+        .equ  SI_TIMEH,  42               # ... and SI_TIME's high word
+        .equ  SYSINFO,   45               # trytes info fills, from SI_TIME - 1
         .equ  LOAD_ONE,  19683            # a load of one process, in SI_LOAD_ units
         .equ  LOAD_PERIOD, 5000000        # ticks between samples of the load: 5 s
                                           # at a microsecond a tick, as Unix's 5 s
@@ -630,13 +631,16 @@
                                           # of hart a1 at a2, one of the middle
                                           # nine (bin/top): 0, E_NOHART (absent,
                                           # or outside them), E_FAULT
-        .equ  HI_TIME,    0               # the time CSR as the call read the rest
-        .equ  HI_STARTED, 3               # the time CSR when the kernel started it
+        .equ  HI_TIME,    0               # the clock as the call read the rest,
+        .equ  HI_STARTED, 3               # and when the kernel started it: low
+                                          # words, HI_TIMEH and HI_STARTEDH the high
         .equ  HI_USER,    6               # ticks it has run processes in user mode
         .equ  HI_IDLE,    9               # ticks it has waited for work (idle);
                                           # the rest since HI_STARTED it was in
                                           # the kernel, or waiting for its lock
-        .equ  HARTINFO,  12               # trytes hartinfo fills, from HI_TIME - 1
+        .equ  HI_TIMEH,  12
+        .equ  HI_STARTEDH, 15
+        .equ  HARTINFO,  18               # trytes hartinfo fills, from HI_TIME - 1
 
 # Threads (docs/kernel.md, Threads). A thread is a process-table slot of
 # its own, with its own registers, state and messages, running in the

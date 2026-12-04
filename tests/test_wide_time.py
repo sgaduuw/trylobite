@@ -198,6 +198,7 @@ def test_trystd_keeps_time_past_h27():
         "nap true\n"
         "alarm true\n"
         "cancelled true\n"
+        "info true hart true\n"
     ), out
 
 

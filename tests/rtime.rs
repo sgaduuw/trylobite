@@ -7,6 +7,7 @@
 
 use core::sync::atomic::{AtomicBool, Ordering};
 use trystd::prelude::*;
+use trystd::os;
 use trystd::signal::{self, Handler};
 use trystd::sys;
 
@@ -50,5 +51,11 @@ fn run() -> io::Result<()> {
     signal::cancel_alarm();
     thread::sleep_ticks(10_000);
     println!("cancelled {}", !RANG.load(Ordering::SeqCst));
+
+    // What the kernel reports (info, hartinfo) is two words too.
+    let info = os::info().time();
+    let hart = os::hart(0).map_or(0, |h| h.time);
+    let now = sys::ticks();
+    println!("info {} hart {}", info > H27 && info <= now, hart > H27 && hart <= now);
     Ok(())
 }

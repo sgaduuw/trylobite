@@ -11,7 +11,7 @@
 use crate::console::{putn, puts};
 use crate::kdata;
 use crate::layout::*;
-use crate::word::{Word, addr, load, load_at, load_small_at, store, store_at, time};
+use crate::word::{Time, Word, addr, load, load_at, load_small_at, store, store_at};
 
 unsafe extern "C" {
     /// firmware/boot.s: where every hart starts, untranslated.
@@ -78,7 +78,9 @@ fn start_hart(h: i32) -> bool {
     // was asked.
     store(entry(kdata::leaving_base(), h), 0);
     // ... and its use of time counts from now (hartinfo).
-    store(entry(kdata::hart_started_base(), h), time());
+    let now = Time::now();
+    store(entry(kdata::hart_started_base(), h), now.low);
+    store(entry(kdata::hart_startedh_base(), h), now.high);
     store(entry(kdata::hart_user_base(), h), 0);
     store(entry(kdata::hart_idle_base(), h), 0);
     store(entry(kdata::hart_ran_base(), h), 0);

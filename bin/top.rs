@@ -145,7 +145,7 @@ impl Top {
     fn sample(&mut self) {
         sys::call(sys::SYS_INFO, &[self.info.ptr() as i32]);
         self.was_time = self.time;
-        self.time = self.info.word_i64(sys::SI_TIME);
+        self.time = self.info.time_i64(sys::SI_TIME, sys::SI_TIMEH);
         self.clock = SystemTime::now().unix_seconds();
         self.up = small(time::uptime().as_secs() as i64);
         let hi: Words<{ sys::HARTINFO as usize + 4 }> = Words::new();
@@ -155,8 +155,8 @@ impl Top {
                 NO_HART
             } else {
                 Hart {
-                    time: hi.word_i64(sys::HI_TIME),
-                    started: hi.word_i64(sys::HI_STARTED),
+                    time: hi.time_i64(sys::HI_TIME, sys::HI_TIMEH),
+                    started: hi.time_i64(sys::HI_STARTED, sys::HI_STARTEDH),
                     user: hi.word_i64(sys::HI_USER),
                     idle: hi.word_i64(sys::HI_IDLE),
                 }

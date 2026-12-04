@@ -9,7 +9,7 @@ use crate::kdata::{self, read};
 use crate::layout::*;
 use crate::mem::uva;
 use crate::proc::Proc;
-use crate::word::{Word, addr, load, load_at, store_at, time};
+use crate::word::{Time, Word, addr, elapsed, load, load_at, store_at};
 
 /// log(buffer, n, from): copy at most n code points of the log, from the
 /// from-th the kernel ever printed, to buffer: a0 = how many, a1 = where
@@ -78,7 +78,9 @@ fn info(p: Proc) -> Word {
     }
     // The buffer, as its words see it.
     let b = first.wrapping_offset((1 - SI_TIME) as isize);
-    store_at(b, SI_TIME, time());
+    let now = Time::now();
+    store_at(b, SI_TIME, now.low);
+    store_at(b, SI_TIMEH, now.high);
     store_at(b, SI_TICKS, read::ticks());
     store_at(b, SI_PAGES, read::ram_pages());
     store_at(b, SI_FREE, read::free_count());
@@ -136,14 +138,18 @@ fn hartinfo(p: Proc) -> Word {
     let b = first.wrapping_offset((1 - HI_TIME) as isize);
     let h = h as i32;
     store_at(b, HI_STARTED, load(hart_entry(kdata::hart_started_base(), h)));
+    store_at(b, HI_STARTEDH, load(hart_entry(kdata::hart_startedh_base(), h)));
     // Counted so far, and the stretch it is in now, if any: a hart adds
-    // a stretch of user mode or of waiting only once it ends.
-    let now = time();
+    // a stretch of user mode or of waiting only once it ends. A stretch
+    // starts at a low word of the clock (kernel/trap.s, sched.s), a
+    // length that may straddle +H27, so it is taken wrapped.
+    let now = Time::now();
     let since = |table: *mut u8| match load(hart_entry(table, h)) {
         0 => 0,
-        t => (now - t).max(0),
+        t => elapsed(now.low, t).max(0),
     };
-    store_at(b, HI_TIME, now);
+    store_at(b, HI_TIME, now.low);
+    store_at(b, HI_TIMEH, now.high);
     let user = load(hart_entry(kdata::hart_user_base(), h)) + since(kdata::hart_ran_base());
     let idle = load(hart_entry(kdata::hart_idle_base(), h)) + since(kdata::hart_waits_base());
     store_at(b, HI_USER, user);

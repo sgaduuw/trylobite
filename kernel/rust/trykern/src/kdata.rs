@@ -37,6 +37,7 @@ unsafe extern "C" {
     static idle_harts: u8;
     static leaving: u8;
     static hart_started: u8;
+    static hart_startedh: u8;
     static hart_user: u8;
     static hart_idle: u8;
     static hart_ran: u8;
@@ -135,6 +136,11 @@ pub fn idle_harts_base() -> *mut u8 {
 /// The time CSR when the kernel started each hart, by hart + HART_MAX.
 pub fn hart_started_base() -> *mut u8 {
     (&raw const hart_started).cast_mut()
+}
+
+/// ... and its high word, by index: NHART words.
+pub fn hart_startedh_base() -> *mut u8 {
+    (&raw const hart_startedh).cast_mut()
 }
 
 /// Ticks each hart ran processes in user mode (ktrap adds them).
