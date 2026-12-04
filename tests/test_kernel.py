@@ -121,9 +121,66 @@ def test_a_message_reaches_a_process_already_waiting():
         {send_to_2(77)}
         {exit_with("a0")}
     """
-    receiver = f"li a0, SYS_RECV\n        sys\n        {exit_with('a0')}"
+    receiver = f"li a0, SYS_RECV\n        sys\n        {exit_with('a1')}"
     result = run(SPAWN_BOTH, sender, receiver)
     assert (result.code_of(1), result.code_of(2)) == (0, 77)
+
+
+# recv's status is in a0 and the word in a1, as wait's: a word can be any
+# value, E_INTR's too. The receiver exits with a0 * 100,000 + a1.
+RECV_AND_EXIT = """
+        li    a0, SYS_RECV
+        sys
+        li    t0, 100000
+        mul   a0, a0, t0
+        add   a1, a0, a1
+        li    a0, SYS_EXIT
+        sys"""
+
+
+def until_state(pid: int, info: str, test: str) -> str:
+    """Yield until process pid's state passes `test` (a branch on t0 that
+    leaves the loop), or it is gone; info is a PROCINFO buffer's label."""
+    return f"""
+1:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        li    a1, {pid}
+        la    a2, {info}
+        sys
+        bnez  a0, 2f                   # gone
+        lw    t0, {info} + PI_STATE
+        {test}
+        j     1b
+2:"""
+
+
+@pytest.mark.parametrize("path", ["waiting", "mailbox"])
+def test_recv_gives_any_word_in_a1_and_its_status_in_a0(path):
+    # A sent -28, E_INTR's value, is a word like any other: recv returns
+    # 0 in a0 and -28 in a1, whether the receiver waits in recv when it
+    # comes (send hands it over) or takes it from its mailbox later.
+    if path == "waiting":
+        sender = f"""
+        .gp   USER_GP
+        {until_state(2, "s_info", "li t1, ST_RECV\n        beq t0, t1, 2f")}
+        {send_to_2("E_INTR")}
+        {exit_with("a0")}
+        .align 1
+s_info: .words PROCINFO / 3"""
+        receiver = RECV_AND_EXIT
+    else:
+        sender = f"""
+        {send_to_2("E_INTR")}
+        {exit_with("a0")}"""
+        receiver = f"""
+        .gp   USER_GP
+        {until_state(1, "r_info", "li t1, ST_ZOMBIE\n        beq t0, t1, 2f")}
+        {RECV_AND_EXIT}
+        .align 1
+r_info: .words PROCINFO / 3"""
+    result = run(SPAWN_BOTH, sender, receiver)
+    assert (result.code_of(1), result.code_of(2)) == (0, -28), result.console
 
 
 def test_a_full_mailbox_is_reported():

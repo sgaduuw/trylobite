@@ -1008,9 +1008,8 @@ def test_receive_walks_only_the_slots_calling_now():
 
 QUEUED_CALLER = f"""
         .gp   USER_GP
-        li    a0, SYS_RECV
+        li    a0, SYS_RECV                 # a1: whom to call
         sys
-        mv    a1, a0
         li    a0, SYS_CALL
         li    a2, 7
         li    a3, 8
@@ -1211,7 +1210,7 @@ ROUSER = f"""
         .gp   USER_GP
         li    a0, SYS_RECV
         sys
-        mv    s1, a0
+        mv    s1, a1
 1:      li    a0, SYS_NOTIFY
         li    a1, 0
         sys
@@ -1365,7 +1364,7 @@ def test_a_caught_signal_to_a_stopped_queued_caller_cuts_the_call_short():
         sys
         li    a0, SYS_RECV
         sys
-        mv    s1, a0
+        mv    s1, a1
         li    s2, 0                    # s2: calls made
 1:      addi  s2, s2, 1
         li    a0, SYS_CALL
@@ -1479,7 +1478,7 @@ c_calls: .word 0
 """
     init = report(
         spawn(1, "s1"),
-        "li a0, SYS_RECV\n        sys\n        mv s2, a0\n        mv a0, zero",
+        "li a0, SYS_RECV\n        sys\n        mv s2, a1\n        mv a0, zero",
         until_state("s2", "ST_CALL"),
         until_state("s1", "ST_CALL"),
         signal("SIGUSR1", "s1"),

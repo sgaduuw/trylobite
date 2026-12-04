@@ -41,6 +41,8 @@ pub const SCHEDULE: i32 = 1;
 
 /// send(pid, value): deliver straight to a receiver waiting in recv, else
 /// leave the value in its one-word mailbox, else report the mailbox full.
+/// recv gives the value in a1 and 0 in a0, so that a value may be any
+/// word, E_INTR's too: a0 is E_INTR only when a signal cut the wait short.
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_sys_send(p: *mut u8) -> i32 {
     let p = Proc(p);
@@ -48,7 +50,8 @@ pub extern "C" fn rk_sys_send(p: *mut u8) -> i32 {
     let r = match Proc::alive(p.get(PCB_A1)) {
         None => E_NOPROC,
         Some(q) if q.is(ST_RECV) => {
-            q.set(PCB_A0, value); // its recv returns the value
+            q.set(PCB_A0, 0); // its recv returns the value
+            q.set(PCB_A1, value);
             q.ready();
             0
         }
@@ -62,7 +65,9 @@ pub extern "C" fn rk_sys_send(p: *mut u8) -> i32 {
     done(p, r)
 }
 
-/// recv(): take the waiting message, or sleep until send delivers one.
+/// recv(): take the waiting message, or sleep until send delivers one:
+/// a0 = 0 and a1 = the value, or a0 = E_INTR if a caught signal cut the
+/// wait short (signal.rs), as wait gives its status and the exit code.
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_sys_recv(p: *mut u8) -> i32 {
     let p = Proc(p);
@@ -71,7 +76,8 @@ pub extern "C" fn rk_sys_recv(p: *mut u8) -> i32 {
         return SCHEDULE;
     }
     p.set(PCB_FULL, 0);
-    done(p, p.get(PCB_MAIL))
+    p.set(PCB_A1, p.get(PCB_MAIL));
+    done(p, 0)
 }
 
 /// call(pid, w1, w2, w3, w4). A negative w1 is an IO_ operation, which

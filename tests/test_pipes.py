@@ -353,7 +353,7 @@ def test_held_calls_from_both_ends_of_the_table_in_process_order():
         .gp   USER_GP
         li    a0, SYS_RECV
         sys
-        bnez  a0, 2f
+        bnez  a1, 2f
         {io("SYS_READ", 0, "wbuf", 9)}
         li    t0, 1000
         mul   a1, a0, t0
@@ -362,7 +362,7 @@ def test_held_calls_from_both_ends_of_the_table_in_process_order():
         {EXIT}
 2:      la    t0, wbuf
         li    t1, 1000
-3:      st    a0, 0(t0)
+3:      st    a1, 0(t0)
         addi  t0, t0, 1
         addi  t1, t1, -1
         bnez  t1, 3b
@@ -473,8 +473,8 @@ def test_a_call_held_outside_the_slots_last_served_is_served():
         li    s1, 0
 1:      li    a0, SYS_RECV
         sys
-        beqz  a0, 2f
-        addi  a1, a0, -1
+        beqz  a1, 2f
+        addi  a1, a1, -1
         li    a0, SYS_READ
         la    a2, dbuf
         li    a3, 1

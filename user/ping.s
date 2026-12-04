@@ -10,7 +10,7 @@ ping:   li    a0, SYS_NAME             # for ps: a program of the image
         sys
         li    a0, SYS_RECV
         sys
-        mv    s1, a0                   # s1: pong
+        mv    s1, a1                   # s1: pong
         li    s0, 1
 1:      la    a1, ping_msg
         addi  t0, s0, '0'
