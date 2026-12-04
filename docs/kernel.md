@@ -1076,15 +1076,16 @@ address and port it goes to, four octets and two, then the data, up to
 port, waiting up to a time limit in ticks, or for ever with 0. Its
 buffer must hold the longest datagram, `DATAGRAM_MAX` + 6 (1,478)
 octets, or the call is `E_INVAL` and takes nothing, so that no datagram
-is ever too long to give. A datagram that comes while its process is not receiving
-is kept, in one of ten slots in the server's block window, for its
-next receive; when the slots are full it is dropped, as UDP may. A
+is ever too long to give. A datagram that comes while its process is not
+receiving is kept, in one of ten slots in the server's block window, for
+its next receive; when the slots are full it is dropped, as UDP may. A
 receive whose copy into its buffer fails is `E_FAULT` and leaves the
-datagram for the next receive, kept as any other, so dropped if it
-came to a waiting receive when the slots are full. A datagram to port 7 that nobody has
-bound is sent straight back: the echo service. A port goes with its
-process. A send to a host whose Ethernet address is not known waits
-for ARP, one at a time, and fails with `E_TIMEDOUT` if nobody answers.
+datagram for the next receive, kept as any other, so dropped if it came
+to a waiting receive when the slots are full. A datagram to port 7 that
+nobody has bound is sent straight back: the echo service. A port goes
+with its process. A send to a host whose Ethernet address is not known
+waits for ARP, one at a time, and fails with `E_TIMEDOUT` if nobody
+answers.
 
 And it carries TCP. A connection is a descriptor, reserved before the
 work and filled last (Descriptors): `IP_CONNECT`, an address and a
