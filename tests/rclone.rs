@@ -33,8 +33,8 @@ fn run() -> io::Result<()> {
             Err(e) if e.raw_os_error() == Some(trystd::sys::E_BUSY) => busy += 1,
             Err(_) => other += 1,
         }
-        // A thread that only makes calls is not preempted on one hart:
-        // give the opener its turn, which ends in its open's call.
+        // On one hart, give the opener its turn now rather than at the
+        // slice's end: it ends in its open's call.
         thread::yield_now();
     }
     let opened = opener.join()?;

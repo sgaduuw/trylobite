@@ -846,8 +846,8 @@ def test_a_reserved_descriptor_stays_reserved_while_a_thread_copies_over_all(
     # copy, round and round, while the server reserves one for init's
     # call, sleeps, and fills it. The copies never take the reserved one
     # (E_BUSY), so the fill lands on what reserve gave. The thread yields
-    # after each lap: a thread that only makes system calls can keep one
-    # hart to itself.
+    # after each lap, so that on one hart the others have their turns
+    # sooner than at its slice's end.
     side = """
 t_side: li    s1, 0                    # s1: E_BUSY answers
 1:      li    s2, 1                    # s2: the descriptor
@@ -865,7 +865,7 @@ t_side: li    s1, 0                    # s1: E_BUSY answers
 4:      addi  s2, s2, 1
         li    t0, NDESC
         blt   s2, t0, 2b
-        li    a0, SYS_YIELD            # a lap: let the others run on one hart
+        li    a0, SYS_YIELD            # a lap: the others' turn
         sys
         lw    t0, t_stop
         beqz  t0, 1b
