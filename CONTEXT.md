@@ -5867,9 +5867,16 @@ the work. Eelco approved Dax's design and reversed that edge.
 - **Kernel code**: the first version ran the kernel's code into the
   firmware (912 trytes were free). One routine for give, reserve and
   fill, descriptor words compared as small `i32`s and the calls entered
-  straight from `CALLS` left 114 trytes free.
-- **Cost**: `make benchmark` 427,073,782 steps, against 427,072,660
-  before (+1,122, +0.0003%): the reply's one load of `PCB_RESV`.
+  straight from `CALLS` left 114 trytes free, 102 once rebased on the
+  slice fix (above).
+- **Cost**: on 895f975, `make benchmark` 427,073,782 steps against
+  427,072,660 (+1,122, +0.0003%). On 84df2cd, after the slice fix,
+  405,990,010 against 405,526,706 (+0.11%), and without tee (the
+  previous entry's measure) 279,111,969 against 278,588,893 (+0.19%).
+  Most of that is the pipeline's interleaving, not work: the kernel
+  change alone is +0.05% (+0.16% without tee), and taking the reply's
+  `PCB_RESV` check out of it saves 0.016% without tee but costs 0.04%
+  more with tee.
 
 The pipe server's `PP_PIPE` and the IP server's accept and connect give
 the same way and are next, on these calls (batch B of the audit); the
