@@ -276,6 +276,8 @@ ip_main:
         li    a2, IP_PROTOCOL
         sys
         bgez  a0, ip_wait
+        # Startup treats E_INTR like any other failure: ipd catches no signal and netd
+        # never answers NOTE_INTR, so none arrives. Retry E_INTR here if either changes.
 ip_quit:                               # a0: why it cannot serve
         mv    a1, a0
         li    a0, SYS_EXIT
