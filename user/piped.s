@@ -109,7 +109,7 @@ pp_pipe:
         blt   s1, t0, 1b
         li    a2, E_NOSPC
         j     pp_answer
-2:      li    a0, SYS_RESERVE      # both descriptors before anything
+2:      li    a0, SYS_RESERVE          # both descriptors before anything
         mv    a1, s0                   # changes: E_MFILE leaves the caller's
         sys                            # table and the pipe as they were,
         mv    a2, a0                   # the reply freeing what was reserved

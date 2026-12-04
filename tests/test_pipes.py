@@ -814,6 +814,54 @@ def test_a_pipe_with_one_descriptor_free_gives_neither_end():
     ]
 
 
+# PP_NPIPE + 1 pipe() calls as trystd makes them: a0 = how many were E_MFILE.
+MANY_PIPE0 = """
+        li    s6, NHANDLE / 2 + 1
+        li    s7, 0
+7:      CALL_PIPE
+        li    a2, PP_PIPE
+        li    a3, 0
+        sys
+        li    t0, E_MFILE
+        bne   a0, t0, 9f
+        addi  s7, s7, 1
+9:      addi  s6, s6, -1
+        bnez  s6, 7b
+        mv    a0, s7"""
+
+
+def test_failed_pipes_take_no_pipe_however_many_with_none_free():
+    # More failed calls than there are pipes: had each taken one, the
+    # last calls and the pipe after them would be E_NOSPC.
+    last = L["NDESC"] - 1
+    program = report(
+        PIPE,
+        fill_to(last),
+        MANY_PIPE0,
+        sys("SYS_CLOSE", last - 1),
+        sys("SYS_CLOSE", last),
+        PIPE + "\n        mv    s2, a1",
+        "        mv    a0, s2",
+    )
+    assert said(run(program)) == [
+        *(0, L["NDESC"], L["NHANDLE"] // 2 + 1, 0, 0),
+        *(last - 1, last),
+    ]
+
+
+def test_failed_pipes_take_no_pipe_however_many_with_one_free():
+    last = L["NDESC"] - 1
+    program = report(
+        PIPE,
+        fill_to(last - 1),
+        MANY_PIPE0,
+        sys("SYS_CLOSE", last - 1),
+        PIPE + "\n        mv    s2, a1",
+        "        mv    a0, s2",
+    )
+    assert said(run(program)) == [0, last, L["NHANDLE"] // 2 + 1, 0, last - 1, last]
+
+
 def test_trystd_pipe_with_every_descriptor_in_use_fails_and_keeps_stdin():
     # rpipe fills its table, asks for a pipe, then closes two and asks again.
     shell = assemble_file(ROOT / "shell.s")
