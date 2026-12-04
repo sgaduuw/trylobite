@@ -207,3 +207,27 @@ def test_init_s_children_step_the_clock_and_the_rest_may_not():
     ticks = (secs - NOW - 3599) * 1_000_000 + micros
     assert 0 < ticks < 2_000_000, (secs, micros)
     assert 0 <= secs2 - secs <= 2
+
+
+def test_the_time_of_day_is_right_on_a_thread_of_its_own(shell):
+    # tests/rclock.rs reads the time on the first thread and on a second
+    # one whose own words hold junk, and watches the first thread's words
+    # while the second asks again and again. clock once left its results
+    # in the first thread's words whichever thread called (#186), so the
+    # second read junk and the first lost what its last call had left.
+    result = run_image(
+        shell,
+        input="rclock\nexit\n",
+        disk=bin_disk(programs=(ROOT / "tests" / "rclock.rs",), etc_init=""),
+        clock=NOW,
+        max_steps=60_000_000,
+    )
+    assert result.exit_code == 0, result.console[-500:]
+    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
+    # The fixed clock moves a microsecond a tick, so the seconds may
+    # differ by one between the two threads.
+    m = re.match(
+        r"\$ rclock\nagree true (\d+) (\d+)\nprecondition true\nkept true\n", out
+    )
+    assert m, out
+    assert NOW <= int(m[1]) <= int(m[2]) <= NOW + 2, out

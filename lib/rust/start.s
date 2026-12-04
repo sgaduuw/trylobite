@@ -158,7 +158,10 @@ sysu:   mv    t1, a0
 # clock(): the time of day (SYS_CLOCK), split for Rust, whose i64 is
 # two limbs: the seconds' low 32 bits as a u32; after it, sys_more(0)
 # is their high part (the seconds >> 32, an i32) and sys_more(1) the
-# microseconds.
+# microseconds. Both go in the calling thread's own words at tp, as
+# sys leaves its results, not in the first thread's (rt$more): another
+# thread's clock would otherwise be read from junk, and would overwrite
+# what the first thread's last call left.
 clock:  li    a0, SYS_CLOCK
         sys
         li    t0, I32_MASK
@@ -166,9 +169,8 @@ clock:  li    a0, SYS_CLOCK
         sub   a0, a0, t1
         li    t2, 4294967296           # 2^32: exact, the low bits are gone
         div   a0, a0, t2
-        la    t0, rt$more
-        sw    a0, 0(t0)
-        sw    a1, 3(t0)
+        sw    a0, 0(tp)
+        sw    a1, 3(tp)
         mv    a0, t1
         ret
 
