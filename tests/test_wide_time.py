@@ -69,15 +69,20 @@ def before(low: str, high: str, dlow: str, dhigh: str, label: str) -> str:
 
 
 def test_the_timer_keeps_its_slices_past_h27():
-    # Init spins from short of +H27 to six slices past it, some sixteen
-    # slices, each ended by one timer interrupt (14 were counted). A slice
-    # armed as one word is in the past once the clock is there, so the
-    # timer is pending for good and every return to user mode traps again.
+    # Init spins from three slices short of +H27 to three past it: some
+    # six slices, each ended by one timer interrupt (5 were counted, on
+    # one hart and on three). A slice armed as one word is in the past
+    # once the clock passes +H27, so the timer is pending for good and
+    # every return to user mode traps again. A slice armed in the last
+    # QUANTUM before +H27 must carry into the high word (slice_end), or
+    # it too is in the past and the hart traps until the clock crosses
+    # (16 interrupts with the carry taken out). (Granny's probe.)
     init = f"""
         .gp   USER_GP
-{cross(100_000)}
+{sleep_until(H27 - 1_000_000)}
+{sleep_until(H27 - 3 * QUANTUM)}
 {now("s0", "s1")}
-{later("s0", "s1", 100_000 + 6 * QUANTUM)}
+{later("s0", "s1", 6 * QUANTUM)}
 2:
 {now("t0", "t1")}
 {before("t0", "t1", "s0", "s1", "2b")}
@@ -87,7 +92,7 @@ def test_the_timer_keeps_its_slices_past_h27():
 """
     result = run(init, max_steps=3_000_000)
     assert result.exit_code == 0, result.console[-300:]
-    assert result.ticks() < 30
+    assert result.ticks() <= 9, result.ticks()
 
 
 def test_a_sleep_across_and_past_h27_lasts_its_length():
