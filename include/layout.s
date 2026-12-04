@@ -1022,8 +1022,10 @@
                                           # caught signal or a stop ended the
                                           # wait: call again
         .equ  CN_WRITE,   1               # write(buffer, n): print n trytes from
-                                          # the caller's memory, whole: n, E_INVAL,
-                                          # E_FAULT
+                                          # the caller's memory: n; E_INVAL; or
+                                          # if part of the buffer is not the
+                                          # caller's, how many were printed
+                                          # before it, E_FAULT if none were
         .equ  CN_FOREGROUND, 2            # foreground(pid): give the console to
                                           # child pid of the caller, so that Ctrl-C
                                           # sends it SIGINT and Ctrl-Z SIGTSTP, or

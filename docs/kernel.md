@@ -925,7 +925,12 @@ not set.
 The console belongs to a process, the **console server**
 (`user/consd.s`), which drives it and registers as `console`, protocol
 `CONSOLE_PROTOCOL`. A call to it with `CN_WRITE`, a buffer and a count
-prints that many trytes; with `CN_GETC` it answers with the next code
+prints that many trytes and answers the count. The server copies the
+buffer in and prints it 243 trytes at a time (`CN_CHUNK`), so when part
+of it is not the caller's, what came before that part is already
+printed: the answer is then how many trytes were, as a pipe write's is,
+and `E_FAULT` only when none were, so a caller that writes the rest
+again prints nothing twice. With `CN_GETC` it answers with the next code
 point typed, holding the call until there is one, and `GETC_NONE` once
 the console has closed, or `E_INTR` if a caught signal or a stop ended
 the wait, which means call again: of getc's negative answers, only

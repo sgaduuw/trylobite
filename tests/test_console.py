@@ -4,6 +4,8 @@ themselves are in test_getc.py, test_waiting_getc.py and test_kill.py.
 In these builds the console server is process 1, so init's children are
 2 and up."""
 
+import re
+
 from tests import kernel
 from tests.kernel import GETC, exit_with, wait_for
 from tests.test_files import report, said
@@ -27,6 +29,37 @@ def write(label: str, n: int | str) -> str:
         la    a3, {label}
         li    a4, {n}
         sys"""
+
+
+def test_a_write_that_faults_part_way_says_how_much_it_printed():
+    # The last CN_CHUNK (243) trytes of the page are Qs; a write of 248
+    # from there prints that chunk, then cannot copy in the 5 past the
+    # page: it answers 243, so a caller that writes the rest again
+    # prints nothing twice. One wholly past the page prints nothing and
+    # is E_FAULT.
+    program = report(
+        """
+        li    t0, V_USER + 9842 - 243
+        li    t1, V_USER + 9842
+        li    t2, 'Q'
+1:      st    t2, 0(t0)
+        addi  t0, t0, 1
+        blt   t0, t1, 1b
+        li    a0, 0""",
+        "CALL_CONSOLE\n        li a2, CN_WRITE\n        li a3, V_USER + 9842 - 243\n"
+        "        li a4, 248\n        sys",
+        "CALL_CONSOLE\n        li a2, CN_WRITE\n        li a3, V_USER + 9842\n"
+        "        li a4, 5\n        sys",
+    )
+    result = run(program)
+    assert result.console.count("Q") == 243, result.console
+    printed = re.search(r"0 (Q+)(-?\d+) (-?\d+) ", result.console)
+    assert printed, result.console
+    assert [len(printed[1]), int(printed[2]), int(printed[3])] == [
+        243,
+        243,
+        L["E_FAULT"],
+    ], result.console
 
 
 def foreground(register: str) -> str:
