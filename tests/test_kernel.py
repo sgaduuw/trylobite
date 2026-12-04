@@ -357,3 +357,45 @@ def test_make_kernel_reports_the_room_the_asserts_allow():
     assert " 0 spare; data: " in room.room(full.path.read_bytes())
     full = build(DONE, kernel=str(kernel_padded(data, "kdata_end")))
     assert room.room(full.path.read_bytes()).endswith("; data: 0 spare")
+
+
+RUST = '.include "../kernel/trykern.s"'
+
+
+def kernel_rust_at_the_top(pad: int) -> Path:
+    """include/kernel.s with `pad` trytes of nothing before the Rust part,
+    so that its code ends where the kernel's last code page does."""
+    work = Path(tempfile.mkdtemp(dir=_WORK))
+    text = (ROOT / "include" / "kernel.s").read_text()
+    assert text.count(RUST) == 1, "include/kernel.s has changed"
+    text = text.replace(
+        RUST,
+        f"        .section kernel\n        .zero {pad}\n"
+        f"        .section kdata\n        {RUST}",
+    )
+    text = re.sub(
+        r'\.include "([^"]+)"',
+        lambda m: f'.include "{(ROOT / "include" / m.group(1)).resolve()}"',
+        text,
+    )
+    padded = work / "kernel.s"
+    padded.write_text(text)
+    return padded
+
+
+def test_the_kernel_runs_with_its_code_at_the_top_of_its_pages():
+    # Today's code fills about half of the NKCODE pages, so the leaf
+    # table's last code entries map nothing that runs. Pushed up against
+    # the firmware, the Rust part runs from those pages: a wrong physical
+    # page or a missing X bit there faults or runs garbage.
+    image = build(DONE)
+    k = image.symbols
+    free = k["FW_BOOT"] - 1 - k["KOFF"] - image.labels["kcode_end"]
+    # Less a margin: across the pad, calls between the assembly and the
+    # Rust part take their longer forms, so the code grows as it moves.
+    top = build(SPAWN_BOTH, kernel=str(kernel_rust_at_the_top(free - 2187)))
+    last_page = (k["FW_BOOT"] - k["KOFF"] + 9841) // k["PAGE"]
+    assert (top.labels["kcode_end"] + 9841) // k["PAGE"] == last_page
+    result = run_image(top)
+    assert result.exit_code == 0, result.console
+    assert sorted(p for p, _ in result.exits()) == [0, 1, 2]
