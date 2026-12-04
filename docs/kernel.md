@@ -222,8 +222,9 @@ use those names, never a bare −1, which is an ordinary value on a
 balanced machine. `hart` can return negative values that are not
 failures. A word that can be any value comes apart from its status:
 `recv` returns the message in `a1` and 0 or `E_INTR` in `a0`, and
-`wait` an exit code in `a1` and its status in `a0`. A process that ends keeps its slot until its
-parent waits for it, or until the parent ends too.
+`wait` an exit code in `a1` and its status in `a0`. A process that
+ends keeps its slot until its parent waits for it, or until the parent
+ends too.
 
 Process numbers are handed out round-robin, so a number is not reused
 until the table of `NPROC` (243) wraps around. The table lives in

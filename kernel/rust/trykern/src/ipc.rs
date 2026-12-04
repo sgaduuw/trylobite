@@ -159,11 +159,12 @@ pub extern "C" fn rk_sys_receive(p: *mut u8) -> i32 {
     let hi = Proc::of(hi as Word).at(PCB_SIZE);
     let mut c = next_caller(after, lo, hi, me);
     if c.is_null() && callers_in(lo, hi, me) < load_small_at(p.0, PCB_CALLERS) {
-        // None to take there, and not every caller counted is one passed
-        // over there (halted): the slots were kept wrong. The lap of the whole table, which
-        // serves the caller anyway, so a mistake in them costs time,
-        // never a call. When every caller counted is halted in them,
-        // there is nothing to take anywhere, and no lap.
+        // None to take there, and not every caller counted is one
+        // passed over there (halted): the slots were kept wrong. The lap
+        // of the whole table, which serves the caller anyway, so a
+        // mistake in them costs time, never a call. When every caller
+        // counted is halted in them, there is nothing to take anywhere,
+        // and no lap.
         let (base, end) = Proc::bounds();
         c = next_caller(after, base, end, me);
     }
@@ -297,10 +298,13 @@ fn first_caller(mut at: *mut u8, end: *mut u8, me: Word) -> *mut u8 {
 /// there, so each one counted is halted (first_caller passed it over);
 /// when they are every caller PCB_CALLERS counts, it sleeps without the
 /// lap of the table. Counted then, under the kernel lock, rather than
-/// kept as a second count through every stop, continue, kill and end,
-/// so it cannot drift: a count too high would put a server to sleep with
-/// a call to take. Never inlined: inlined, receive's frame grew, and a
-/// receive with no caller at all cost 170 steps more.
+/// kept as a second count through every stop, continue, kill and end.
+/// It trusts that PCB_CALLERS never counts fewer callers than wait,
+/// which holds because call is the only way into ST_CALL and every way
+/// out goes through receive or Proc::ready. Never inlined: inlined,
+/// receive's frame grew, and a rouse with no caller at all cost 342
+/// steps more (4,793 against 4,451, tests/test_ipc.py's
+/// idle_receive_steps).
 #[inline(never)]
 fn callers_in(mut at: *mut u8, end: *mut u8, me: Word) -> i32 {
     let mut n = 0;

@@ -6156,10 +6156,12 @@ interrupt or each process's end, for as long as the job stayed stopped.
   callers in those slots: each was passed over, so halted, and when they
   are every caller `PCB_CALLERS` counts, there is nothing to take
   anywhere and `receive` sleeps. Otherwise the lap runs as before. It is
-  counted under the kernel lock at that moment, so nothing can drift,
-  and it trusts only what the sleep with `PCB_CALLERS` at 0 already
-  trusts. The note pre-filter in `first_caller` and its invariant are
-  untouched: the count asks nothing of the note.
+  counted under the kernel lock at that moment. It trusts that
+  `PCB_CALLERS` never counts fewer callers than wait, which holds
+  because `call` is the only way into `ST_CALL` and every way out goes
+  through `receive` or `Proc::ready`. Dax signed this off in review and
+  withdrew the counter. The note pre-filter in `first_caller` and its
+  invariant are untouched: the count asks nothing of the note.
 - **Never inlined.** Inlined into `rk_sys_receive`, the count grew its
   frame and a rouse with no caller at all cost 342 steps more (4,793).
 - **Where it degrades**: calling slots kept wide by callers that have
@@ -6194,7 +6196,10 @@ take it for a signal and call again, losing the message.
 - **Callers**: `user/ping.s` takes pong's number from `a1`, and
   `user/pong.s` its digit from `a1`, read before `a1` becomes the
   message's address. trystd has no `recv`. The tests that read the word
-  read `a1`; those that only wait are unchanged.
+  read `a1`; those that only wait are unchanged. The first sweep missed
+  `tests/test_kill.py`'s driver test, which then killed process 0, init,
+  and was refused `E_PERM` for the wrong reason (Granny's review); a
+  mutant checking for a driver only after `child()` fails showed it.
 - **The rule's example moves**: AGENTS.md and `include/layout.s` named
   `recv` as a call whose result can be any word and so has no failure;
   it is now, with `wait`, the example of a word given apart from its

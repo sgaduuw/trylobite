@@ -1338,9 +1338,11 @@
                                           # when there was none, else widens them
                                           # to take it in, and receive walks only
                                           # those slots (ipc.rs), all of them if
-                                          # it finds nobody there; a caller whose
-                                          # process is stopped or held is in them
-                                          # and counted, but not taken
+                                          # it finds nobody to take there and not
+                                          # every caller counted is among them; a
+                                          # caller whose process is stopped or
+                                          # held is in them and counted, but not
+                                          # taken
         .equ  PCB_INTR,   168             # a thread's own: 1 once a caught
                                           # signal or a stop found it in a held
                                           # call (ST_REPLY) and its PCB_PEER was
