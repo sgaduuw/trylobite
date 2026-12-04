@@ -146,7 +146,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 |--------|------|--------|
 | 0 | `putc(c)` | 0 |
 | 1 | `send(pid, value)` | 0 sent; −1 mailbox full; −2 no such process |
-| 2 | `recv()` | the value; waits until one arrives |
+| 2 | `recv()` | 0, the value in `a1`; waits until one arrives (`E_INTR` if a caught signal cuts the wait short) |
 | 3 | `yield()` | 0 |
 | 4 | `exit(code)` | does not return |
 | 5 | `getpid()` | this process's number; in a thread, its process's (`gettid`) |
@@ -219,9 +219,10 @@ A call whose result is a status, or a value that is never negative,
 reports failure with a negative number; `include/layout.s` names each
 one (`E_FULL`, `E_NOPROC`, `GETC_NONE`, ...). Programs test the sign or
 use those names, never a bare −1, which is an ordinary value on a
-balanced machine. `recv` and `hart` can return negative values that are
-not failures, and so can an exit code: `wait` returns it in `a1`, apart
-from its status in `a0`. A process that ends keeps its slot until its
+balanced machine. `hart` can return negative values that are not
+failures. A word that can be any value comes apart from its status:
+`recv` returns the message in `a1` and 0 or `E_INTR` in `a0`, and
+`wait` an exit code in `a1` and its status in `a0`. A process that ends keeps its slot until its
 parent waits for it, or until the parent ends too.
 
 Process numbers are handed out round-robin, so a number is not reused

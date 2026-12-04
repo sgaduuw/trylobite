@@ -82,9 +82,9 @@ pipe.
   with a negative number named in `include/layout.s` (`E_...`,
   `GETC_NONE`). Return those names, and compare with them or test the
   sign; never write a bare −1, which on a balanced machine is an
-  ordinary value. A call whose result can be any word (`recv`, an exit
-  code) cannot also carry a failure in it: give it a separate status, or
-  no failure at all.
+  ordinary value. A call whose result can be any word cannot also carry
+  a failure in it: give it a separate status, as `wait` gives an exit
+  code in `a1` and `recv` a message, or no failure at all.
 - **Labels are run addresses.** Each kernel and user section is loaded
   at a physical address and runs at a virtual one
   (`.section NAME, LOAD, RUN`), so every label is the address the code
