@@ -94,6 +94,18 @@ fn sample_load(now: Word) {
     let mut due = read::next_load();
     let loads = kdata::load_avg_base();
     while due <= now {
+        if (0..3).all(|k| load(loads.wrapping_offset(3 * k)) == 0) {
+            // Averages of 0 stay 0 through a period with no load, and
+            // every period before the last has none: pass those by in
+            // strides of 3^12, 3^9, 3^6 and 3^3 periods. One at a time
+            // they cost some 1,400 steps each, under the kernel lock,
+            // and a machine idle for days has hundreds of thousands.
+            for k in [531_441, 19_683, 729, 27] {
+                while due + k * LOAD_PERIOD <= now {
+                    due += k * LOAD_PERIOD;
+                }
+            }
+        }
         due += LOAD_PERIOD;
         let n = if due > now { runnable } else { 0 };
         for (k, e) in [LOAD_EXP1, LOAD_EXP5, LOAD_EXP15].into_iter().enumerate() {

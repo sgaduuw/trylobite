@@ -159,6 +159,39 @@ def test_load_averages_follow_the_processes_ready_or_running():
     assert 0.3 < load1 / one < 0.4 and load15 < load5 < load1
 
 
+def test_a_long_idle_costs_the_load_averages_few_steps():
+    # Init sleeps 20,000 periods from boot. The averages, which boot's
+    # first sample left above 0, decay to 0 within a few hundred periods
+    # of no load, and so the pick that wakes init folds its one process
+    # into averages of 0. Taken one period at a time, the catch-up cost
+    # some 1,400 steps a period under the kernel lock, 28 million here,
+    # and a billion for a machine idle for 44 days.
+    one = L["LOAD_ONE"]
+    program = report(
+        info(),
+        word("info", "SI_LOAD15"),
+        f"""
+        li    a1, {20_000 * L["LOAD_PERIOD"]}
+        li    a2, 0
+        li    a0, SYS_SLEEP
+        sys""",
+        info(),
+        word("info", "SI_LOAD1"),
+        word("info", "SI_LOAD5"),
+        word("info", "SI_LOAD15"),
+        data=WORDS,
+    )
+    result = run(program, max_steps=3_000_000)
+    assert result.exit_code == 0, result.console[-300:]
+    _, before, _, _, *loads = said(result)
+    assert before > 0  # something to decay
+    first = [
+        (one * (one - L[e]) + one - 1) // one
+        for e in ("LOAD_EXP1", "LOAD_EXP5", "LOAD_EXP15")
+    ]
+    assert loads == first
+
+
 HART = """
 .align 1
 hinfo:  .words HARTINFO / 3
