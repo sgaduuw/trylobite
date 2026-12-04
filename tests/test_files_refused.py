@@ -262,7 +262,9 @@ f_loop: {open_("big", W + T)}
 def test_a_caller_gone_before_the_fill_leaves_the_file_unbusy(harts):
     # A thread of the child opens big with O_TRUNC; the child's main
     # thread watches for the descriptor fsd reserves (dup2 onto it is
-    # E_BUSY) and ends the process there, before the fill. The fill is
+    # E_BUSY) and, after yielding a few times so that fsd is into the
+    # work (with the slice counted from dispatch, at once would be before
+    # the path is copied in), ends the process, before the fill. The fill is
     # E_NOPROC, and fsd must keep no record of the open: unlink would be
     # E_BUSY for as long as a record names the file. One hart only: on
     # three the death can land before fsd copies the path in, and the
@@ -297,7 +299,12 @@ c_poll: li    s2, 1                    # only 1 or 2: the reserve takes
         li    a0, SYS_YIELD
         sys
         j     c_poll
-c_gone: li    a1, 7                    # seen while reserved
+c_gone: li    s3, 3                    # seen while reserved: let fsd
+4:      li    a0, SYS_YIELD            # past copying the path in, into
+        sys                            # the work, before the end
+        addi  s3, s3, -1
+        bnez  s3, 4b
+        li    a1, 7
         li    a0, SYS_EXIT
         sys
 c_late: li    a1, 9                    # the open finished first
