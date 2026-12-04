@@ -199,8 +199,14 @@ def dti_metadata(data: bytes) -> dict:
     the assembler wrote them."""
     if data[:4] != DTI_MAGIC:
         raise FsError("not a detrytus image")
-    (meta_len,) = struct.unpack_from("<I", data, 4)
-    return json.loads(data[8 : 8 + meta_len])
+    try:
+        (meta_len,) = struct.unpack_from("<I", data, 4)
+        meta = json.loads(data[8 : 8 + meta_len])
+    except (struct.error, ValueError) as e:  # JSON and Unicode errors are ValueErrors
+        raise FsError(f"not a detrytus image: its metadata: {e}") from e
+    if not isinstance(meta, dict):
+        raise FsError("not a detrytus image: its metadata is not an object")
+    return meta
 
 
 def read_dti(data: bytes) -> list[tuple[int, list[int]]]:
@@ -209,6 +215,13 @@ def read_dti(data: bytes) -> list[tuple[int, list[int]]]:
     byte sum((trit + 1) * 3^i); nine trits to a tryte."""
     if data[:4] != DTI_MAGIC:
         raise FsError("not a detrytus image")
+    try:
+        return _read_segments(data)
+    except struct.error as e:
+        raise FsError(f"not a detrytus image: it is cut short: {e}") from e
+
+
+def _read_segments(data: bytes) -> list[tuple[int, list[int]]]:
     (meta_len,) = struct.unpack_from("<I", data, 4)
     pos = 8 + meta_len
     (count,) = struct.unpack_from("<I", data, pos)
@@ -275,12 +288,15 @@ def boot_entry(data: bytes) -> int:
     """Where an assembled kernel starts: its own FW_BOOT, which moves with
     its layout (NKCODE), so an image built with another layout boots
     where it was built to, not where these tools' layout says."""
-    entry = dti_metadata(data).get("symbols", {}).get("FW_BOOT")
+    symbols = dti_metadata(data).get("symbols")
+    entry = symbols.get("FW_BOOT") if isinstance(symbols, dict) else None
     if entry is None:
         raise FsError(
             "a kernel to boot names no FW_BOOT, its entry: assemble it "
             "from a build that includes include/layout.s, such as shell.s"
         )
+    if not isinstance(entry, int) or isinstance(entry, bool):
+        raise FsError(f"a kernel to boot names FW_BOOT {entry!r}, not an address")
     return entry
 
 
@@ -505,7 +521,15 @@ class Filesystem:
     def set_boot(self, image: list[Block], entry: int) -> None:
         """Put a kernel's pages (boot_image) in the first run of free
         blocks that holds them, freeing the one there was, and point the
-        boot record at them and at its entry (boot_entry)."""
+        boot record at them and at its entry (boot_entry), which must be
+        in them: the boot ROM loads block i into page 1 + i (BOOT_PAGE),
+        and page p spans p * PAGE - HALF to p * PAGE + HALF."""
+        low, high = PAGE - HALF, len(image) * PAGE + HALF
+        if not low <= entry <= high:
+            raise FsError(
+                f"a kernel to boot starts at {entry}, outside the pages it "
+                f"loads ({low} to {high})"
+            )
         trytes = [t for block in image for t in block.trytes]
         self._run("boot", self._file("boot", trytes), "1", str(entry))
 

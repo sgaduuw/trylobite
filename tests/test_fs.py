@@ -6,11 +6,14 @@ tests/test_files.py has the kernel read the tool's images. The format's
 own tests (the tree, transactions, fsck) are the crate's: cargo test
 --features std in lib/rust/tryfs."""
 
+import hashlib
+import struct
+
 import pytest
 
 from tests.kernel import build
 from tools import fs
-from tools.fs import PAGE, Filesystem, FsError
+from tools.fs import HALF, PAGE, Filesystem, FsError
 
 L = fs.L
 
@@ -363,19 +366,20 @@ def test_the_command_line(tmp_path, capsys):
 
 
 def pages(*numbers: int) -> list[fs.Block]:
-    """Blocks standing for kernel pages, each filled with its number."""
+    """Blocks standing for kernel pages, each filled with its number. The
+    tests give them the entry PAGE, page 1's centre, which they load."""
     return [fs.Block([n] * PAGE) for n in numbers]
 
 
 def test_a_kernel_goes_in_free_blocks_that_the_boot_record_names(tmp_path):
     made = Filesystem.new(12)
     made.write("a", "x")
-    made.set_boot(pages(1, 2, 3), L["FW_BOOT"])
+    made.set_boot(pages(1, 2, 3), PAGE)
     boot = made.boot_blocks()
     assert len(boot) == 3
     head = made.raw()[0]
     assert head.word(L["FS_HEAD_BOOT"]) == L["BOOT_MAGIC"]
-    assert [head.word(L[k]) for k in ("BOOT_PAGE", "BOOT_ENTRY")] == [1, L["FW_BOOT"]]
+    assert [head.word(L[k]) for k in ("BOOT_PAGE", "BOOT_ENTRY")] == [1, PAGE]
     assert [made.raw()[b].trytes[0] for b in boot] == [1, 2, 3]
     made.write("b", "y" * (3 * PAGE))  # files go around it
     assert not set(made.stat("b").data) & set(boot)
@@ -386,7 +390,7 @@ def test_a_kernel_goes_in_free_blocks_that_the_boot_record_names(tmp_path):
 
 def test_a_kernel_never_goes_in_block_1():
     made = Filesystem.new(12)
-    made.set_boot(pages(1), L["FW_BOOT"])
+    made.set_boot(pages(1), PAGE)
     assert made.boot_blocks() == range(2, 3)
     heads = [made.raw()[b].word(L["FS_HEAD_BOOT"]) for b in (0, 1)]
     assert heads == [L["BOOT_MAGIC"]] * 2
@@ -403,12 +407,12 @@ def test_the_record_sits_between_the_header_and_the_superblock():
 def test_a_new_kernel_replaces_the_old_one():
     made = Filesystem.new(12)
     free = len(made.free_blocks())
-    made.set_boot(pages(1, 2), L["FW_BOOT"])
+    made.set_boot(pages(1, 2), PAGE)
     assert len(made.free_blocks()) == free - 2
-    made.set_boot(pages(1, 2, 3, 4), L["FW_BOOT"])
+    made.set_boot(pages(1, 2, 3, 4), PAGE)
     assert len(made.boot_blocks()) == 4
     assert len(made.free_blocks()) == free - 4  # the old blocks were free again
-    made.set_boot(pages(1), L["FW_BOOT"])
+    made.set_boot(pages(1), PAGE)
     assert len(made.free_blocks()) == free - 1
 
 
@@ -425,8 +429,8 @@ def test_a_kernel_needs_a_free_run_of_blocks():
         if all(b in free for b in range(i, j))
     )
     with pytest.raises(FsError, match="no space left"):
-        made.set_boot(pages(*range(1, run + 2)), L["FW_BOOT"])
-    made.set_boot(pages(*range(1, run + 1)), L["FW_BOOT"])
+        made.set_boot(pages(*range(1, run + 2)), PAGE)
+    made.set_boot(pages(*range(1, run + 1)), PAGE)
     assert len(made.boot_blocks()) == run
 
 
@@ -441,8 +445,8 @@ def test_a_kernel_leaves_the_reserve_and_says_the_disk_is_full():
     fits = len(free) - reserve
     assert longest > fits  # a run is there: only the reserve refuses it
     with pytest.raises(FsError, match="no space left"):
-        made.set_boot(pages(*range(1, fits + 2)), L["FW_BOOT"])
-    made.set_boot(pages(*range(1, fits + 1)), L["FW_BOOT"])
+        made.set_boot(pages(*range(1, fits + 2)), PAGE)
+    made.set_boot(pages(*range(1, fits + 1)), PAGE)
     assert len(made.boot_blocks()) == fits
     made.check()
 
@@ -473,7 +477,7 @@ def test_a_kernel_boots_at_its_own_entry_not_the_tools(tmp_path, capsys):
     Filesystem.new(12).save(disk)
     entry = L["FW_BOOT"] - 3 * PAGE
     old = tmp_path / "old.dti"
-    old.write_bytes(fake_dti(PAGE, [7], {"FW_BOOT": entry}))
+    old.write_bytes(fake_dti(entry, [7], {"FW_BOOT": entry}))
     assert fs.main(["boot", str(disk), str(old)]) == 0
     head = Filesystem.load(disk).raw()[0]
     assert head.word(L["BOOT_ENTRY"]) == entry
@@ -482,6 +486,69 @@ def test_a_kernel_boots_at_its_own_entry_not_the_tools(tmp_path, capsys):
     assert fs.main(["boot", str(disk), str(bare)]) == 1
     assert "names no FW_BOOT" in capsys.readouterr().err
     assert Filesystem.load(disk).raw()[0].word(L["BOOT_ENTRY"]) == entry  # kept
+
+
+def test_an_entry_outside_the_kernels_own_pages_is_refused_and_the_disk_kept(tmp_path):
+    # One page is loaded (page 1); FW_BOOT names page 7, which the boot ROM
+    # never loads, so the disk would trap on its first instruction.
+    disk = tmp_path / "disk.img"
+    Filesystem.new(12).save(disk)
+    before = hashlib.sha256(disk.read_bytes()).hexdigest()
+    image = tmp_path / "elsewhere.dti"
+    image.write_bytes(fake_dti(PAGE, [7], {"FW_BOOT": L["FW_BOOT"]}))
+    assert fs.main(["boot", str(disk), str(image)]) == 1
+    assert hashlib.sha256(disk.read_bytes()).hexdigest() == before
+
+
+def test_an_entry_beyond_a_word_does_not_damage_the_disk(tmp_path):
+    disk = tmp_path / "disk.img"
+    Filesystem.new(12).save(disk)
+    image = tmp_path / "huge.dti"
+    image.write_bytes(fake_dti(PAGE, [7], {"FW_BOOT": 10**15}))
+    fs.main(["boot", str(disk), str(image)])  # refused or not,
+    Filesystem.load(disk)  # the disk still mounts
+
+
+def test_new_boot_takes_the_images_own_entry_and_refuses_one_without(tmp_path):
+    entry = L["FW_BOOT"] - 3 * PAGE
+    old = tmp_path / "old.dti"
+    old.write_bytes(fake_dti(entry, [7], {"FW_BOOT": entry}))
+    disk = tmp_path / "disk.img"
+    assert fs.main(["new", str(disk), "12", "--boot", str(old)]) == 0
+    assert Filesystem.load(disk).raw()[0].word(L["BOOT_ENTRY"]) == entry
+    bare = tmp_path / "bare.dti"
+    bare.write_bytes(fake_dti(PAGE, [7]))
+    other = tmp_path / "other.img"
+    assert fs.main(["new", str(other), "12", "--boot", str(bare)]) == 1
+    assert not other.exists()
+
+
+def test_an_entry_at_the_edges_of_the_loaded_pages_is_taken(tmp_path):
+    # The boot ROM loads one page here, page 1: PAGE - HALF to PAGE + HALF.
+    disk = tmp_path / "disk.img"
+    Filesystem.new(12).save(disk)
+    image = tmp_path / "edge.dti"
+    for entry, ok in ((PAGE - HALF, 0), (PAGE + HALF, 0), (PAGE - HALF - 1, 1)):
+        image.write_bytes(fake_dti(PAGE, [7], {"FW_BOOT": entry}))
+        assert fs.main(["boot", str(disk), str(image)]) == ok, entry
+    image.write_bytes(fake_dti(PAGE, [7], {"FW_BOOT": PAGE + HALF + 1}))
+    assert fs.main(["boot", str(disk), str(image)]) == 1
+    image.write_bytes(fake_dti(PAGE, [7], {"FW_BOOT": "9842"}))
+    assert fs.main(["boot", str(disk), str(image)]) == 1
+
+
+def test_a_damaged_image_is_not_a_detrytus_image(tmp_path, capsys):
+    disk = tmp_path / "disk.img"
+    Filesystem.new(12).save(disk)
+    good = fake_dti(PAGE, [7], {"FW_BOOT": PAGE})
+    (meta_len,) = struct.unpack_from("<I", good, 4)
+    image = tmp_path / "bad.dti"
+    corrupt = good[:8] + b"{" * meta_len + good[8 + meta_len :]
+    truncated = good[: 8 + meta_len + 2]
+    for data in (corrupt, truncated):
+        image.write_bytes(data)
+        assert fs.main(["boot", str(disk), str(image)]) == 1
+        assert capsys.readouterr().err.startswith("fs: not a detrytus image: ")
 
 
 def fake_dti(start: int, trytes: list[int], symbols: dict | None = None) -> bytes:
