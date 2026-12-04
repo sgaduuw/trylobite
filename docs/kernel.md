@@ -719,6 +719,15 @@ to user mode. A caught signal to a stopped process is told of too, as
 the kernel cuts short its other waits: the thread parks on its way out
 of the call and runs its handler once it goes on.
 
+A thread running or ready when a signal comes, which lets it in, takes
+it on its way back to user mode, so the kernel wakes nobody and tells
+no server then. If that thread blocks the signal first (`sigmask`, or
+`sigreturn` putting back a mask that blocks it) or ends (`thread_exit`),
+the kernel does then what it would have done without that thread: wakes
+a thread in a wait it may cut short, or tells the server of each held
+thread that lets it in, once for that signal. Blocking a signal already
+blocked gives nothing up, and tells nobody again.
+
 A stop tells the servers as well (Job control): stopping a process
 marks each of its held threads, and the notice names one while the
 server still holds its call and the process is still stopped, so a
