@@ -300,7 +300,8 @@ pipe.
   the earliest, so a sleeper is never counted as a deadlock.
 - **Descriptors are capabilities** (`kernel/rust/trykern/src/desc.rs`). A descriptor is
   (server, handle) in the process record, put there only by that server
-  (`SYS_GIVE`, to a process whose call it holds); `SYS_READ`,
+  (`SYS_GIVE`, or `SYS_FILL` into one it reserved, to a process whose
+  call it holds); `SYS_READ`,
   `SYS_WRITE` and `SYS_IOCALL` become a `SYS_CALL` with an `IO_`
   operation from the rewritten saved registers, and children copy their
   parent's table at spawn. `IO_` operations are negative, and a user
@@ -310,7 +311,12 @@ pipe.
   descriptor naming a handle goes, and clears every descriptor naming a
   server that ends. A descriptor marked `FD_NOINHERIT` (`SYS_FDFLAGS`)
   is not copied to children: the shell marks the pipe ends it keeps, or
-  a pipe's reader would never see the end.
+  a pipe's reader would never see the end. A server whose work can fail
+  or cannot be undone hands a descriptor over last: `SYS_RESERVE`
+  before the work, `SYS_FILL` after its commit, with nothing that can
+  fail between the fill and the reply (the file server's `open`); the
+  reply frees a reservation left unfilled. Never probe the table to
+  guess whether a caller has one free.
 - **Signals go to a process, masks belong to threads**
   (`kernel/rust/trykern/src/signal.rs`, docs/kernel.md, Signals).
   `kill(pid, for, sig)` takes the signal in `a3` and `alarm(until, how)`

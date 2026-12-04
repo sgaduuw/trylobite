@@ -10,6 +10,11 @@
         .assert (NPROG >= 1) * (NPROG <= NPROG_MAX), "NPROG says how many programs the build adds, from 1 to NPROG_MAX (27)"
 
         .include "layout.s"
+        # Before the firmware: an .assert is checked where it stands, kcode_end
+        # being known from the first pass, so code that has outgrown its pages
+        # says so here, ahead of the "assembled twice" its first tryte on the
+        # firmware would give.
+        .assert kcode_end <= FW_BOOT - 1 - KOFF, "the kernel's code runs into the firmware at the end of its NKCODE pages: raise NKCODE (AGENTS.md)"
         .include "../firmware/boot.s"            # the boot page, from address 0
 
         # Code from the bottom of its first page (NKCODE of them): loaded at a physical address, run
@@ -29,8 +34,7 @@
         # The Rust part (tools/kernel.py builds it): its code goes on in the
         # kernel section, its data at the end of the data section.
         .include "../kernel/trykern.s"
-kcode_end:
-        .assert kcode_end <= FW_BOOT - 1 - KOFF, "the kernel's code runs into the firmware at the end of its NKCODE pages"
+kcode_end:                                      # checked above, before the firmware
         .section kdata
 kdata_end:
         .assert kdata_end + KSTACK_ROOM <= kstack_top, "kernel data runs into the kernel stack: shrink the process table (NPROC)"

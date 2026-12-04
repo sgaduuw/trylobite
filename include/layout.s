@@ -330,16 +330,23 @@
 # the kernel brought it from a descriptor it gave out: a handle is a
 # capability. When the last descriptor naming a handle goes (close, dup2
 # over it, or its process ending), its server gets a NOTE_CLOSED notice.
+# A server whose work can fail or cannot be undone reserves the
+# descriptor first and fills it last (SYS_RESERVE, SYS_FILL), so that a
+# caller with none free fails before anything is done, and has one only
+# once all of it is. A reserved descriptor names nothing: no call, close,
+# copy or child reaches it, and dup2 onto it is E_BUSY. When the held
+# call ends unfilled (the reply, either process ending), it is free again.
         .equ  SYS_CLOSE, 16               # close(fd): 0, E_BADF
         .equ  SYS_GIVE,  17               # give(pid, handle): put handle 0 to
                                           # NHANDLE - 1 of the caller's in process
                                           # pid's lowest free descriptor; pid must
                                           # wait for the caller's reply: the
                                           # descriptor, E_MFILE (none free),
-                                          # E_NOPROC, E_INVAL (no such handle)
+                                          # E_NOPROC, E_INVAL (no such handle).
+                                          # SYS_RESERVE then SYS_FILL, at once
         .equ  SYS_DUP2,  18               # dup2(fd, to): make descriptor to a copy
                                           # of fd, closing what it held: to,
-                                          # E_BADF
+                                          # E_BADF; E_BUSY (to is reserved)
         .equ  SYS_IOCALL, 19              # iocall(fd, op, x, y): the descriptor
                                           # call op (an IO_ operation) with x and
                                           # y: the server's answer; E_BADF, E_INVAL
@@ -354,6 +361,18 @@
         .equ  FD_NOINHERIT, 1             # a child does not get a copy: for a
                                           # descriptor a parent keeps for later,
                                           # such as a pipe's other end
+        .equ  SYS_RESERVE, 66             # reserve(pid): reserve process pid's
+                                          # lowest free descriptor for the caller,
+                                          # which must hold pid's call, to fill
+                                          # before its reply: the descriptor,
+                                          # E_MFILE (none free), E_NOPROC
+        .equ  SYS_FILL,  67               # fill(pid, fd, handle): put handle 0 to
+                                          # NHANDLE - 1 of the caller's in
+                                          # descriptor fd, which it reserved for
+                                          # pid's call it still holds: fd; E_INVAL
+                                          # (no such handle), E_NOPROC (it holds
+                                          # no call of pid's: pid's process ended,
+                                          # say), E_BADF (fd not so reserved)
         .equ  NDESC,     81               # descriptors per process
         .equ  NHANDLE,  243               # handles a server may give, 0 to 242
         .equ  STDIN,      0
@@ -1318,7 +1337,11 @@
         .equ  PCB_SLICE,  174             # a thread's own: when its slice ends,
                                           # set when pick dispatches it (sched.s)
                                           # and armed by each resume until the next
-        # 177 to 188 are still free
+        .equ  PCB_RESV,   177             # a thread's own: how many descriptors
+                                          # are reserved for its held call and not
+                                          # yet filled (desc.rs): the reply walks
+                                          # its table only when this is not 0
+        # 180 to 188 are still free
         .equ  PCB_TURN,   189             # receive: the caller it took last
         .equ  PCB_DESCS,  192             # NDESC descriptors, three words each: the
                                           # server plus 1 (0 for none), the handle

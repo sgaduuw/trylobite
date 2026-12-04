@@ -157,8 +157,8 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 13 | `kill(pid, for, sig)` | sends signal `sig` (Signals; 0 only checks) to `pid`'s process, a child of the caller when `for` is `FOR_SELF` (−1), or, for a driver, a child of process `for`: 0, and it ends before it runs again; 2 (`KILL_CAUGHT`) it goes on, catching, ignoring or blocking the signal; 3 (`KILL_STOPPED`) it stopped (Job control); 1 (`KILL_ENDED`) if it had ended already; −2 if `pid` is not that process's child, −10 no such signal, −21 `for` from a process that drives nothing. With `for` `KILL_ANY` (−2), any process but init that the caller may signal (Users): as before, or −2 none, or it has ended; −21 for init or another user's |
 | 15 | `spawnw(window, for, args, n)` | starts the program file whose first block is in block window `window`, and each next block in the next window (docs/filesystem.md), as the caller's child when `for` is `FOR_SELF` (−1), or as the child of process `for`, whose call the caller holds, with the `n` trytes of arguments at `args` in that parent's memory (docs/filesystem.md, Program arguments): as `spawn`, with −2 when there is no window or no program in it, or `for` is not waiting for the caller, −46 (`E_2BIG`) when its image takes more pages than an address space has, −10 (`E_INVAL`) for `n` below 0 or above `ARG_MAX`, −12 (`E_FAULT`) for arguments not all in the parent's memory. When the windows from `window` on do not hold the whole file, the child waits (`ST_LOADING`) for the caller to hand it the rest with `loadw`; `a1` says how many trytes are still to come, 0 when it has started. `a5` is `KEEP_ID` (−1), or a user id the child runs as, effective and saved: a setuid program, which only a root caller may start (−21), as the file server does (Users) |
 | 16 | `close(fd)` | empties descriptor `fd`: 0; −8 if it names nothing |
-| 17 | `give(pid, handle)` | puts the caller's `handle`, 0 to 26, in the lowest free descriptor of process `pid`, whose call the caller holds: the descriptor; −9 none free, −2 `pid` is not waiting for the caller, −10 no such handle |
-| 18 | `dup2(fd, to)` | makes descriptor `to` a copy of `fd`, closing what `to` held: `to`; −8 if `fd` names nothing or `to` is not 0 to 8 |
+| 17 | `give(pid, handle)` | puts the caller's `handle`, 0 to 242, in the lowest free descriptor of process `pid`, whose call the caller holds: the descriptor; −9 none free, −2 `pid` is not waiting for the caller, −10 no such handle. It is `reserve` and `fill` at once |
+| 18 | `dup2(fd, to)` | makes descriptor `to` a copy of `fd`, closing what `to` held: `to`; −8 if `fd` names nothing or `to` is not 0 to 80, −19 (`E_BUSY`) if a server has reserved `to` (Descriptors), which stays as it was |
 | 19 | `iocall(fd, op, x, y)` | a call to the server descriptor `fd` names, with `op`, an `IO_` operation (negative), its handle, `x` and `y`: the server's answer; −8 if `fd` names nothing, −10 if `op` is not an `IO_` operation. Leaves `a1` to `a5` as `call` does |
 | 20 | `read(fd, buffer, n)` | `iocall` with `IO_READ`: at least one and at most `n` trytes, 0 at the end |
 | 21 | `write(fd, buffer, n)` | `iocall` with `IO_WRITE`: how many were written |
@@ -205,6 +205,8 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 63 | `random()` | 32 random bits, 0 to 2<sup>32</sup> − 1, from the machine's `entropy` CSR (detrytus platform.md, The entropy source), for keys: the CSR's words are all equally likely, and the kernel keeps the low 32 bits of those below 2<sup>42</sup> counted from the smallest, passing over the rest; it cannot fail. Unpredictable unless the machine runs with `detrytus run --seed` (trystd `random::fill`) |
 | 64 | `loadw(pid, window)` | hands process `pid`, which the caller's `spawnw` or `spawnas` left waiting for the rest of its image (`ST_LOADING`), the program file's next trytes, from block window `window`'s first through the windows after it the caller has: how many it still needs, 0 once it has them all and has started; −2 if no such process waits for the caller, −10 (`E_INVAL`) for a window the caller does not have. With `window` `LOADW_ABANDON` (−1) the caller gives it up instead, when it cannot finish it (the file server, for a block that fails its sum or a disk error): it ends, killed, as nobody's child, so its slot and pages go back once it ends and `wait` on it is −2 (`E_NOCHILD`), since the file server answers the spawn's caller with the error and never the child's number (a child left its parent's would be a zombie the parent could not name, holding a slot until the parent ends); 0 |
 | 65 | `spawnas(window, for, args, n, ids)` | as `spawnw` for `window`, `for`, `args` and `n`, its results and its failures, but the child runs as the ids in the record at `ids`, a word-aligned `RA_` record of four words (`RUNAS`, 12 trytes) in the caller's memory: `RA_UID` and `RA_GID`, effective and saved, and `RA_RUID` and `RA_RGID`, real, each `KEEP_ID` (−1) to leave the parent's (the supplementary groups stay the parent's, and the caller's own ids never change). After `spawnw`'s failures, and before anything starts, all four checked together: −12 (`E_FAULT`) for a record not aligned or not all in one page of the caller's, −10 (`E_INVAL`) for an id below `KEEP_ID`, −21 (`E_PERM`) for an id named by a caller that is not root. `spawnw` has no register left for a group, and packing one into its `a5` would cap ids at half a word (Users) |
+| 66 | `reserve(pid)` | reserves the lowest free descriptor of process `pid`, whose call the caller holds, for the caller to `fill` before it replies (Descriptors): the descriptor; −9 none free, −2 `pid` is not waiting for the caller |
+| 67 | `fill(pid, fd, handle)` | puts the caller's `handle`, 0 to 242, in descriptor `fd`, which it reserved for the call of `pid` it still holds: `fd`; −10 no such handle, −2 `pid` is not waiting for the caller (its process ended, say: then nobody has the handle), −8 `fd` is not reserved for that call |
 
 Numbers 9, 11, 12 and 14 are free: console input, blocks and
 files are not system calls but calls to the console server, the disk
@@ -551,11 +553,11 @@ draw repeats exactly.
 
 ## Descriptors
 
-Each process has nine, 0 to 8, in its record, and
+Each process has `NDESC` (81), 0 to 80, in its record, and
 each names a server and a handle that server gave out. Only the server
-puts one there, with `give`, into a process whose call it holds: the
+puts one there, with `give` (or `fill`, below), into a process whose call it holds: the
 console server's `CN_OPEN` gives `CONSOLE_HANDLE`, and the file server's
-`open` gives a handle for the open file. `read`, `write` and `iocall` on
+`open` hands over a handle for the open file. `read`, `write` and `iocall` on
 a descriptor are calls to its server with an `IO_` operation and the
 handle. `call` refuses those operations, so a server that gets one
 knows the kernel brought it from a descriptor it gave out: a handle
@@ -572,6 +574,25 @@ program it runs reads and prints through them: `bin/hello` is a single
 `write(STDOUT, ...)`. A console `read` gives what has been typed, at
 least one code point and at most `n`, one to a tryte; `getc` is still
 there for a code point too large for a tryte.
+
+A server whose work can fail, or cannot be undone, reserves the
+descriptor first and fills it last: `reserve(pid)` keeps the caller's
+lowest free descriptor for it, and `fill(pid, fd, handle)` puts the
+handle there once the work is done, just before the reply. A caller
+with no descriptor free hears `E_MFILE` before anything is done, and
+one that has the descriptor has all of what it asked for: the file
+server's `open` empties (`O_TRUNC`) or makes (`O_CREAT`) nothing unless
+it hands the descriptor over. A reserved descriptor names nothing:
+`read`, `write`, `iocall`, `close` and `fdflags` on it are −8, `dup2`
+onto it is −19 (`E_BUSY`), a child does not get it, and `give` and
+`reserve` pass over it, so another thread of the process cannot take
+it in the meantime. It is reserved for the server and the one thread
+whose call it holds, and goes back to free when that call ends
+unfilled: the reply, the server ending, or the caller's process ending.
+In that last case `fill` is −2 (`E_NOPROC`) and the server knows nobody
+has the handle; but a caller that ends after the fill, before the
+reply, ends with its work done and unheard of. `give` is `reserve` and
+`fill` at once, for a call with nothing to undo.
 
 ## Threads
 

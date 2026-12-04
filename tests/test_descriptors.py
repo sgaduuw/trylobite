@@ -4,6 +4,8 @@ in a table (give), for a process whose call it holds, and it hears when
 the last descriptor naming a handle of its goes. The console server
 gives CONSOLE_HANDLE at CN_OPEN; in these builds it is process 1."""
 
+import pytest
+
 from tests import kernel
 from tests.kernel import EXIT, exit_with, wait_for
 from tests.test_files import report, said
@@ -332,3 +334,597 @@ imsg:   .string "init\\n"
     assert "child\n" in result.console and "init\n" in result.console
     assert result.code_of(2) == 600 + L["E_BADF"]
     assert result.code_of(0) == (600 + L["E_BADF"]) * 100 + 5
+
+
+# --- reserve and fill ----------------------------------------------------------
+
+# A server, program 1, whose calls each do one thing with reserve and
+# fill. It holds up to two calls without answering them (R_HOLD), the
+# first in s2 (caller) and s3 (the slot reserved for it), the second in
+# s4 and s5, a slot of E_BADF meaning none; s6 counts the NOTE_CLOSED
+# notices it got and s7 is the last one's handle. A descriptor call is
+# answered with its handle, so a caller can tell which handle a
+# descriptor names.
+R_GIVE = 1  # give(caller, w2): answers what give gave
+R_HOLD = 2  # reserve for the caller and hold its call; answers only a failure
+R_PEEK = 3  # the slot of held call w2 (0 or 1), E_BADF while there is none
+R_FILL = 4  # fill held call w2's slot with handle w3 and answer it, then us
+R_DROP = 5  # answer held call w2 with 77, its slot not filled; then us, 0
+R_CROSS = 6  # fill held call w2's slot for held call w3's thread, handle w4
+R_CLOSED = 7  # the NOTE_CLOSED count and the last one's handle
+R_SLEEPFILL = 8  # reserve for the caller, sleep w3 ticks, fill with handle w2:
+#                  answers the fill's result and the slot reserved
+R_FILLFOR = 9  # fill(w2, w3, w4) as it stands: answers its result
+R_RES2 = 10  # reserve twice, give handle 7: answers all three, fills nothing
+
+RESERVER = f"""
+        li    s3, E_BADF
+        li    s5, E_BADF
+        li    s6, 0
+r_loop: li    a0, SYS_RECEIVE
+        sys
+        li    t0, FROM_KERNEL
+        bne   a0, t0, 1f
+        li    t0, NOTE_CLOSED
+        bne   a1, t0, r_loop
+        addi  s6, s6, 1
+        mv    s7, a2
+        j     r_loop
+1:      mv    s0, a0
+        bltz  a1, r_io
+        li    t0, {R_GIVE}
+        beq   a1, t0, r_give
+        li    t0, {R_HOLD}
+        beq   a1, t0, r_hold
+        li    t0, {R_PEEK}
+        beq   a1, t0, r_peek
+        li    t0, {R_FILL}
+        beq   a1, t0, r_fill
+        li    t0, {R_DROP}
+        beq   a1, t0, r_fill
+        li    t0, {R_CROSS}
+        beq   a1, t0, r_cross
+        li    t0, {R_CLOSED}
+        beq   a1, t0, r_closed
+        li    t0, {R_SLEEPFILL}
+        beq   a1, t0, r_sleep
+        li    t0, {R_FILLFOR}
+        beq   a1, t0, r_for
+        li    t0, {R_RES2}
+        beq   a1, t0, r_res2
+        li    a0, E_INVAL
+        j     r_ans
+r_io:   mv    a0, a2                   # its handle
+r_ans:  mv    a2, a0                   # answer the caller with a0
+        li    a0, SYS_REPLY
+        mv    a1, s0
+        sys
+        j     r_loop
+r_give: li    a0, SYS_GIVE
+        mv    a1, s0
+        sys
+        j     r_ans
+r_hold: li    a0, SYS_RESERVE
+        mv    a1, s0
+        sys
+        bltz  a0, r_ans
+        bgez  s3, 2f
+        mv    s2, s0
+        mv    s3, a0
+        j     r_loop
+2:      mv    s4, s0
+        mv    s5, a0
+        j     r_loop
+r_peek: mv    a0, s3
+        beqz  a2, r_ans
+        mv    a0, s5
+        j     r_ans
+r_fill: mv    t6, a1                   # t6: R_FILL or R_DROP
+        beqz  a2, 3f                   # t1, t2: held call w2 and its slot,
+        mv    t1, s4                   # which it holds no more
+        mv    t2, s5
+        li    s5, E_BADF
+        j     4f
+3:      mv    t1, s2
+        mv    t2, s3
+        li    s3, E_BADF
+4:      li    t3, 77
+        li    t0, {R_DROP}
+        beq   t6, t0, 5f
+        li    a0, SYS_FILL
+        mv    a1, t1
+        mv    a2, t2
+        sys                            # a3: the handle
+        mv    t3, a0
+5:      li    a0, SYS_REPLY
+        mv    a1, t1
+        mv    a2, t3
+        sys
+        mv    a0, t3
+        li    t0, {R_DROP}
+        bne   t6, t0, r_ans
+        li    a0, 0
+        j     r_ans
+r_cross: mv   t2, s3                   # held call w2's slot
+        beqz  a2, 6f
+        mv    t2, s5
+6:      mv    t1, s2                   # held call w3's thread
+        beqz  a3, 7f
+        mv    t1, s4
+7:      li    a0, SYS_FILL
+        mv    a1, t1
+        mv    a2, t2
+        mv    a3, a4
+        sys
+        j     r_ans
+r_closed: mv  a2, s6
+        mv    a3, s7
+        li    a0, SYS_REPLY
+        mv    a1, s0
+        sys
+        j     r_loop
+r_sleep: mv   t3, a2                   # the handle
+        mv    t4, a3                   # the ticks
+        li    a0, SYS_RESERVE
+        mv    a1, s0
+        sys
+        bltz  a0, r_ans
+        mv    t5, a0
+        csrr  a1, time
+        add   a1, a1, t4
+        li    a0, SYS_SLEEP
+        sys
+        li    a0, SYS_FILL
+        mv    a1, s0
+        mv    a2, t5
+        mv    a3, t3
+        sys
+        mv    a2, a0
+        mv    a3, t5
+        li    a0, SYS_REPLY
+        mv    a1, s0
+        sys
+        j     r_loop
+r_for:  li    a0, SYS_FILL
+        mv    a1, a2
+        mv    a2, a3
+        mv    a3, a4
+        sys
+        j     r_ans
+r_res2: li    a0, SYS_RESERVE
+        mv    a1, s0
+        sys
+        mv    t3, a0
+        li    a0, SYS_RESERVE
+        mv    a1, s0
+        sys
+        mv    t4, a0
+        li    a0, SYS_GIVE
+        mv    a1, s0
+        li    a2, 7
+        sys
+        mv    a4, a0
+        mv    a2, t3
+        mv    a3, t4
+        li    a0, SYS_REPLY
+        mv    a1, s0
+        sys
+        j     r_loop
+"""
+
+
+def rcall(op: int, *words: int | str, to: int | str = 1) -> str:
+    """A call to the reserving server, process `to` (a number, or a
+    label holding one), with op and up to three words."""
+    load = f"li    a1, {to}" if isinstance(to, int) else f"lw    a1, {to}"
+    regs = "".join(f"\n        li    a{i}, {w}" for i, w in enumerate(words, 3))
+    return f"""
+        li    a0, SYS_CALL
+        {load}
+        li    a2, {op}{regs}
+        sys"""
+
+
+def keep(*regs: str) -> str:
+    """Save the reply's next words, a1 on, in regs: putn clobbers them."""
+    return "".join(f"\n        mv    {r}, a{i}" for i, r in enumerate(regs, 1))
+
+
+def until_held(k: int, to: int | str = 1) -> str:
+    """Ask the server for held call k's slot until it holds one: a0."""
+    return f"""
+1:      {rcall(R_PEEK, k, to=to)}
+        bgez  a0, 2f
+        li    a0, SYS_YIELD
+        sys
+        j     1b
+2:"""
+
+
+def thread(entry: str, stack: str) -> str:
+    """Start a thread of this process at entry: s8 its number, a0 0."""
+    return f"""
+        li    a0, SYS_THREAD
+        la    a1, {entry}
+        la    a2, {stack}
+        li    a3, 0
+        li    a4, 0
+        sys
+        mv    s8, a0
+        li    a0, 0"""
+
+
+JOIN = """
+        li    a0, SYS_JOIN
+        mv    a1, s8
+        li    a2, JOIN_WAIT
+        sys"""
+
+TEXIT = """
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys"""
+
+
+def stack(label: str) -> str:
+    return f"        .align 1\n        .zero 60\n{label}:\n"
+
+
+def iocall(fd: int | str) -> str:
+    """A descriptor call the server answers with the handle fd names."""
+    return sys("SYS_IOCALL", fd, "IO_LSEEK", 0, 0)
+
+
+def test_reserve_takes_the_lowest_free_and_fill_names_the_handle():
+    init = report(
+        sys("SYS_SPAWN", 1),
+        rcall(R_GIVE, 5),
+        rcall(R_SLEEPFILL, 7, 0) + keep("s1"),  # fills what it reserved
+        "mv a0, s1",
+        iocall(1),
+        iocall(0),
+        rcall(R_RES2) + keep("s1", "s2"),  # two reserved, then a give
+        "mv a0, s1",
+        "mv a0, s2",  # give passes over both
+        rcall(R_RES2) + keep("s1", "s2"),  # the reply freed them
+        "mv a0, s1",
+        "mv a0, s2",
+        sys("SYS_DUP2", 0, 2),
+        iocall(4),
+    )
+    assert said(kernel.run(init, RESERVER)) == [
+        1,
+        0,
+        1,
+        1,
+        7,
+        5,
+        2,
+        3,
+        4,
+        2,
+        3,
+        5,
+        2,
+        7,
+    ]
+
+
+def test_a_reserved_descriptor_is_nobodys_until_it_is_filled():
+    # While the server holds init's call with descriptor 1 reserved for
+    # it, a thread of init finds it names nothing, cannot be overwritten,
+    # and is not a child's; then has the server fill it.
+    side = f"""
+t_side: {until_held(0)}
+        sw    a0, t_res
+        li    a0, SYS_CLOSE
+        lw    a1, t_res
+        sys
+        sw    a0, t_res + 3
+        li    a0, SYS_WRITE
+        lw    a1, t_res
+        la    a2, buf
+        li    a3, 1
+        sys
+        sw    a0, t_res + 6
+        li    a0, SYS_IOCALL
+        lw    a1, t_res
+        li    a2, IO_LSEEK
+        sys
+        sw    a0, t_res + 9
+        li    a0, SYS_FDFLAGS
+        lw    a1, t_res
+        li    a2, 0
+        sys
+        sw    a0, t_res + 12
+        li    a0, SYS_DUP2
+        lw    a1, t_res
+        li    a2, 5
+        sys
+        sw    a0, t_res + 15
+        li    a0, SYS_DUP2
+        li    a1, 0
+        lw    a2, t_res
+        sys
+        sw    a0, t_res + 18
+        li    a0, SYS_SPAWN
+        li    a1, 2
+        sys
+        mv    a1, a0
+        li    a0, SYS_WAIT
+        sys
+        sw    a1, t_res + 21
+        {rcall(R_FILL, 0, 7)}
+        sw    a0, t_res + 24
+        {TEXIT}
+        .align 1
+t_res:  .words 9
+{stack("t_stack")}"""
+    child = f"""
+        li    a0, SYS_DUP2
+        li    a1, 0
+        li    a2, 1
+        sys
+        mv    a1, a0
+        {EXIT}
+"""
+    init = report(
+        sys("SYS_SPAWN", 1),
+        rcall(R_GIVE, 5),
+        thread("t_side", "t_stack"),
+        rcall(R_HOLD),  # answered by the fill
+        JOIN,
+        *(f"lw a0, t_res + {3 * k}" for k in range(9)),
+        iocall(1),
+        data=side,
+    )
+    assert said(kernel.run(init, RESERVER, child)) == [
+        1,
+        0,
+        0,
+        1,
+        0,
+        1,  # the slot reserved
+        L["E_BADF"],  # close
+        L["E_BADF"],  # write
+        L["E_BADF"],  # iocall
+        L["E_BADF"],  # fdflags
+        L["E_BADF"],  # dup2 from it
+        L["E_BUSY"],  # dup2 onto it
+        1,  # the child's dup2 onto 1: free there
+        1,  # the fill
+        7,
+    ]
+
+
+def test_a_server_that_ends_frees_what_it_reserved():
+    # A thread of init kills the server while it holds init's call with
+    # descriptor 0 reserved: the call fails, and a new server finds 0
+    # free.
+    side = f"""
+t_side: {until_held(0, to="srv")}
+        sw    a0, t_res
+        li    a0, SYS_KILL
+        lw    a1, srv
+        li    a2, KILL_ANY
+        li    a3, SIGKILL
+        sys
+        {TEXIT}
+        .align 1
+srv:    .word 0
+t_res:  .word 0
+{stack("t_stack")}"""
+    init = report(
+        sys("SYS_SPAWN", 1) + "\n        sw    a0, srv",
+        thread("t_side", "t_stack"),
+        rcall(R_HOLD, to="srv"),
+        JOIN,
+        "lw a0, t_res",
+        "lw a1, srv\n        li a0, SYS_WAIT\n        sys",
+        sys("SYS_SPAWN", 1) + "\n        sw    a0, srv\n        li    a0, 0",
+        rcall(R_RES2, to="srv") + keep("s1"),
+        "mv a0, s1",
+        data=side,
+    )
+    assert said(kernel.run(init, RESERVER)) == [
+        1,
+        0,
+        L["E_NOPROC"],
+        0,
+        0,
+        L["WAIT_KILLED"],
+        0,
+        0,
+        1,
+    ]
+
+
+def test_a_caller_killed_while_held_leaves_nothing_behind():
+    # Program 2's call is held with descriptor 0 reserved when init kills
+    # it: the fill fails, no descriptor of it is left to close, and the
+    # handle's count is as it was, so init's own copy closing tells the
+    # server once.
+    caller = f"""
+        {rcall(R_HOLD)}
+        {EXIT}
+"""
+    init = report(
+        sys("SYS_SPAWN", 1),
+        sys("SYS_SPAWN", 2),
+        until_held(0),
+        sys("SYS_KILL", 2, "FOR_SELF", "SIGKILL"),
+        "li s1, 2\n        " + wait_for("s1"),
+        rcall(R_FILL, 0, 7),
+        rcall(R_SLEEPFILL, 7, 0),
+        sys("SYS_CLOSE", 0),
+        rcall(R_CLOSED) + keep("s1"),
+        "mv a0, s1",
+    )
+    assert said(kernel.run(init, RESERVER, caller)) == [
+        1,
+        2,
+        0,
+        0,
+        L["WAIT_KILLED"],
+        L["E_NOPROC"],
+        0,
+        0,
+        1,
+        7,
+    ]
+
+
+def test_fill_takes_only_what_the_server_reserved_for_that_thread():
+    # Both threads of program 2 call the server, which holds both with a
+    # descriptor reserved for each. Neither's can be filled for the
+    # other, and answering one frees its own alone.
+    callers = f"""
+        .gp   USER_GP
+        {thread("c_side", "c_stack")}
+        {rcall(R_HOLD)}
+        {JOIN}
+        li    a1, 0
+        {EXIT}
+c_side: {rcall(R_HOLD)}
+        {TEXIT}
+{stack("c_stack")}"""
+    init = report(
+        sys("SYS_SPAWN", 1),
+        sys("SYS_SPAWN", 2),
+        until_held(1),
+        rcall(R_PEEK, 0),
+        rcall(R_CROSS, 0, 1, 7),
+        rcall(R_CROSS, 1, 0, 7),
+        rcall(R_DROP, 1),
+        rcall(R_FILL, 0, 7),
+        "li s1, 2\n        " + wait_for("s1"),
+    )
+    out = said(kernel.run(init, RESERVER, callers))
+    assert out[:2] == [1, 2]
+    assert sorted(out[2:4]) == [0, 1]
+    assert out[4:7] == [L["E_BADF"], L["E_BADF"], 0]
+    assert out[7] == out[3]  # held call 0's own
+    assert out[8] == L["WAIT_EXITED"]
+
+
+def test_what_reserve_and_fill_refuse():
+    init = report(
+        sys("SYS_SPAWN", 1),
+        rcall(R_FILLFOR, 0, 0, -1),
+        rcall(R_FILLFOR, 0, 0, "NHANDLE"),
+        rcall(R_FILLFOR, 2, 0, 5),  # no process 2
+        rcall(R_FILLFOR, 0, -1, 5),
+        rcall(R_FILLFOR, 0, "NDESC", 5),
+        rcall(R_FILLFOR, 0, 0, 5),  # free, reserved for nobody
+        rcall(R_GIVE, 5),
+        rcall(R_FILLFOR, 0, 0, 5),  # open
+        sys("SYS_RESERVE", 1),  # init holds no call of process 1's
+        sys("SYS_FILL", 1, 1, 0),
+        sys("SYS_RESERVE", 0),
+    )
+    assert said(kernel.run(init, RESERVER)) == [
+        1,
+        L["E_INVAL"],
+        L["E_INVAL"],
+        L["E_NOPROC"],
+        L["E_BADF"],
+        L["E_BADF"],
+        L["E_BADF"],
+        0,
+        L["E_BADF"],
+        L["E_NOPROC"],
+        L["E_NOPROC"],
+        L["E_NOPROC"],
+    ]
+
+
+@pytest.mark.parametrize("harts", [1, 3])
+def test_a_reserved_descriptor_stays_reserved_while_a_thread_copies_over_all(
+    harts,
+):
+    # A thread of init copies descriptor 0 onto every other, closing each
+    # copy, round and round, while the server reserves one for init's
+    # call, sleeps, and fills it. The copies never take the reserved one
+    # (E_BUSY), so the fill lands on what reserve gave. The thread yields
+    # after each lap, so that on one hart the others have their turns
+    # sooner than at its slice's end.
+    side = """
+t_side: li    s1, 0                    # s1: E_BUSY answers
+1:      li    s2, 1                    # s2: the descriptor
+2:      li    a0, SYS_DUP2
+        li    a1, 0
+        mv    a2, s2
+        sys
+        li    t0, E_BUSY
+        bne   a0, t0, 3f
+        addi  s1, s1, 1
+3:      bne   a0, s2, 4f
+        li    a0, SYS_CLOSE
+        mv    a1, s2
+        sys
+4:      addi  s2, s2, 1
+        li    t0, NDESC
+        blt   s2, t0, 2b
+        li    a0, SYS_YIELD            # a lap: the others' turn
+        sys
+        lw    t0, t_stop
+        beqz  t0, 1b
+        li    a0, SYS_TEXIT
+        mv    a1, s1
+        sys
+        .align 1
+t_stop: .word 0
+""" + stack("t_stack")
+    init = report(
+        sys("SYS_SPAWN", 1),
+        rcall(R_GIVE, 5),
+        thread("t_side", "t_stack"),
+        rcall(R_SLEEPFILL, 7, 300_000) + keep("s1"),
+        "mv a0, s1",
+        "li t0, 1\n        sw t0, t_stop\n        li a0, 0",
+        JOIN + keep("s2"),
+        "mv a0, s2",
+        data=side,
+    )
+    out = said(kernel.run(init, RESERVER, harts=harts))
+    assert out[:3] == [1, 0, 0]
+    assert out[3] >= 1 and out[3] == out[4]  # the fill took what reserve gave
+    assert out[5:7] == [0, 0]
+    assert out[7] > 0  # the copies did come to it
+
+
+# Wait for the child whose number is in a0; leave its exit code in a0.
+WAIT_A0 = """
+        mv    a1, a0
+        li    a0, SYS_WAIT
+        sys
+        mv    a0, a1"""
+
+
+def test_a_descriptor_handed_to_a_thread_is_a_childs_too():
+    # give and fill run through the reserve path, which writes the client
+    # thread into the flags word; the handed descriptor must still carry
+    # no flags, so a child gets it. Init's own thread is 0, so the call
+    # comes from a second thread of init, whose number is not.
+    side = f"""
+t_side: {rcall(R_GIVE, 5)}
+        {rcall(R_SLEEPFILL, 6, 0)}
+        {TEXIT}
+{stack("t_stack")}"""
+    child = f"""
+        {iocall(0)}
+        mv    s1, a0
+        {iocall(1)}
+        li    t0, 100
+        mul   s1, s1, t0
+        add   a1, s1, a0
+        {EXIT}
+"""
+    init = report(
+        sys("SYS_SPAWN", 1),
+        thread("t_side", "t_stack"),
+        JOIN,
+        sys("SYS_SPAWN", 2) + WAIT_A0,
+        data=side,
+    )
+    assert said(kernel.run(init, RESERVER, child)) == [1, 0, 0, 506]

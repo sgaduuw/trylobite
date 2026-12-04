@@ -46,7 +46,7 @@ pub extern "C" fn rk_syscall(p: *mut u8) -> i32 {
 
 /// Each call's routine, by its number (SYS_ in include/layout.s): one
 /// indirect call, where a chain of tests took 40 for the last.
-static CALLS: [fn(Proc) -> i32; SYS_SPAWNAS as usize + 1] = [
+static CALLS: [fn(Proc) -> i32; SYS_FILL as usize + 1] = [
     sys_putc,           // 0
     sys_send,           // 1
     sys_recv,           // 2
@@ -64,7 +64,7 @@ static CALLS: [fn(Proc) -> i32; SYS_SPAWNAS as usize + 1] = [
     nocall,             // 14, not a call
     sys_spawnw,         // 15
     sys_close,          // 16
-    sys_give,           // 17
+    desc::sys_give,     // 17
     sys_dup2,           // 18
     sys_iocall,         // 19
     sys_read,           // 20
@@ -113,6 +113,8 @@ static CALLS: [fn(Proc) -> i32; SYS_SPAWNAS as usize + 1] = [
     sys_random,         // 63
     sys_loadw,          // 64
     sys_spawnas,        // 65
+    desc::sys_reserve,  // 66
+    desc::sys_fill,     // 67
 ];
 
 const _: () = assert!(
@@ -141,6 +143,8 @@ const _: () = assert!(
         && SYS_RANDOM == 63
         && SYS_LOADW == 64
         && SYS_SPAWNAS == 65
+        && SYS_RESERVE == 66
+        && SYS_FILL == 67
 );
 
 /// A number that names no call.
@@ -229,13 +233,6 @@ fn sys_spawnas(p: Proc) -> i32 {
 fn sys_close(p: Proc) -> i32 {
     {
         desc::rk_sys_close(p.0);
-        RESUME
-    }
-}
-
-fn sys_give(p: Proc) -> i32 {
-    {
-        desc::rk_sys_give(p.0);
         RESUME
     }
 }

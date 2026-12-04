@@ -54,7 +54,12 @@ impl OwnedFd {
     pub fn try_clone(&self) -> io::Result<OwnedFd> {
         for spare in (sys::STDERR + 1)..sys::NDESC {
             if !is_open(spare) {
-                dup2(self.0, spare)?;
+                match dup2(self.0, spare) {
+                    // A server has reserved it for a call another thread
+                    // made (docs/kernel.md, Descriptors): not free.
+                    Err(e) if e.raw_os_error() == Some(sys::E_BUSY) => continue,
+                    r => r?,
+                }
                 let copy = OwnedFd(spare);
                 copy.set_inherit(false)?;
                 return Ok(copy);
