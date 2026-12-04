@@ -115,7 +115,7 @@ Lines starting `trylobite:` come from the kernel, and lines starting
 
 ```text
 trylobite: version 0.1.0, a microkernel for detrytus, the balanced-ternary machine
-trylobite: memory: 59049 pages (1162261467 trytes), 58996 free
+trylobite: memory: 59049 pages (1162261467 trytes), 58993 free
 trylobite: harts: 1
 trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
@@ -209,7 +209,7 @@ detrytus run demo.s --ram-pages 81 --harts 3
 
 ```text
 trylobite: version 0.1.0, a microkernel for detrytus, the balanced-ternary machine
-trylobite: memory: 81 pages (1594323 trytes), 38 free
+trylobite: memory: 81 pages (1594323 trytes), 35 free
 trylobite: harts: 3
 trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
