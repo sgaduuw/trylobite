@@ -253,19 +253,37 @@ CALLS = {
 }
 
 
+LOOKUP_FAILED = 7777  # the exit code of a CALL_ whose lookup failed
+
+
+def _call_lookup(lead: str, name: str, retry: str) -> str:
+    """The lookup a CALL_ line expands to: E_INTR looks again (a caught
+    signal or a stop cut the wait short, and nothing happened), any other
+    negative result exits with LOOKUP_FAILED rather than call a pid that
+    is an error code. lead is the line's indent and label, if any."""
+    pad = " " * 8
+    return (
+        f"{lead.rstrip()}\n{retry}:\n"
+        f"{pad}li    a0, SYS_LOOKUP\n{pad}la    a1, {name}\n"
+        f"{pad}li    a2, LOOKUP_WAIT\n{pad}sys\n"
+        f"{pad}li    a2, E_INTR\n{pad}beq   a0, a2, {retry}\n"
+        f"{pad}bgez  a0, {retry}_ok\n"
+        f"{pad}li    a1, {LOOKUP_FAILED}\n{pad}{EXIT}\n"
+        f"{retry}_ok:\n{pad}mv    a1, a0\n{pad}li    a0, SYS_CALL"
+    )
+
+
 def find_servers(program: str, n: int) -> str:
     """program with each CALL_ line expanded, and the name strings,
     labelled find_fs_n, find_disk_n and find_console_n, added at its end."""
-    pad = " " * 8
     for name, pattern in CALLS.items():
         if not pattern.search(program):
             continue
         label = f"find_{name}_{n}"
+        count = itertools.count()
         program = pattern.sub(
-            lambda m, label=label: (
-                f"{m.group(1)}li    a0, SYS_LOOKUP\n{pad}la    a1, {label}\n"
-                f"{pad}li    a2, LOOKUP_WAIT\n{pad}sys\n{pad}mv    a1, a0\n"
-                f"{pad}li    a0, SYS_CALL"
+            lambda m, label=label, count=count: _call_lookup(
+                m.group(1), label, f"{label}_{next(count)}"
             ),
             program,
         )
