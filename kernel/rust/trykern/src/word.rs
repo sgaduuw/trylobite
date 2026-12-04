@@ -59,13 +59,6 @@ pub fn store_at(p: *mut u8, off: Word, w: Word) {
     store(p.wrapping_offset(off as isize), w)
 }
 
-/// The wall clock's low word in ticks, for intervals: a difference of
-/// two low words is the difference of the times when it fits a word,
-/// once wrapped as the machine's `sub` wraps it. A deadline is a `Time`.
-pub fn time() -> Word {
-    csr(CSR_TIME)
-}
-
 /// `now - then` for two low words of the clock, wrapped into a word
 /// as the machine's `sub` wraps it: the length of time between them,
 /// right across +H27 as long as it fits a word.

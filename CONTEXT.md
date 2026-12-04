@@ -6360,11 +6360,12 @@ of its own (Dax designed the change list).
   code is 1,044 trytes smaller.
 - **A negative low word splits differently.** Before 0.13 the low word
   was never negative; past +H27 it starts at -H27. `ticks` split it as
-  `word_split` does, the word less its low 32 bits, divided by 2^32,
+  `word_split` did, the word less its low 32 bits, divided by 2^32,
   and near -H27 that difference is below the smallest word and wraps
   (-888 x 2^32 came back as 887). It takes the quotient and remainder
-  of the word itself now, floored. `word_split` and `clock` keep the old
-  way: they split counts and Unix seconds, which are not that negative.
+  of the word itself now, floored (`rt$split`, which `word_split` shares
+  since the reporting change, below). `clock` keeps the old way: it
+  splits Unix seconds, which are not that negative.
   Found by `tests/rtime.rs`, whose sleep across +H27 seemed to last 44
   days.
 - **The IP server's deadlines.** `user/ipd.s` keeps four: the ping's
