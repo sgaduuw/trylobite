@@ -41,6 +41,11 @@
 //! server answers E_INTR, or what the call has done, or goes on holding
 //! it. A stop tells the server too (`stop`, `mark_held`); the console
 //! server ends its foreground's reads only on these notices.
+//!
+//! A thread running or ready when the signal came takes it on its way
+//! back to user mode, so post wakes and tells nobody for it; if that
+//! thread blocks the signal or ends first, the others are woken or told
+//! then (`given_up`), once, as post would have.
 
 use crate::layout::*;
 use crate::mem::user_at;
@@ -132,6 +137,15 @@ pub fn post(sp: Proc, sig: Word) -> Word {
     } else if STOPS & b != 0 {
         sp.set(PCB_SIGPEND, (set_of(sp, PCB_SIGPEND) & !bit(SIGCONT)) as Word);
     }
+    act_on(sp, sig)
+}
+
+/// post's work once a stop and a continue have undone each other: end or
+/// stop process `sp` if a thread lets signal `sig` in and that is what it
+/// does, else leave it waiting, and see that a thread that lets it in
+/// takes it soon. post's result.
+fn act_on(sp: Proc, sig: Word) -> Word {
+    let b = bit(sig);
     let act = action(sp, sig);
     if act == Action::Ignore {
         return KILL_CAUGHT;
@@ -174,6 +188,37 @@ pub fn post(sp: Proc, sig: Word) -> Word {
         }
     }
     KILL_CAUGHT
+}
+
+/// Thread `t` has given up the signals in `gone`: it blocks them now
+/// (sigmask, sigreturn), or it is ending alone (thread_exit). One of them
+/// still waiting was sent while `t` ran in user mode, since `t` takes
+/// every signal it lets in each time it goes back there; so post found
+/// `t` busy, and woke no sleeper and told no server for it. Each is acted
+/// on again (`act_on`), now that `t` does not let it in: a sleeper is
+/// woken, or each held thread's server told, once, as post would have.
+/// Without this, a sibling held in a server keeps its call and its
+/// handler waits for that call to end by itself, which for a read of the
+/// console or an empty pipe may be never.
+fn given_up(t: Proc, gone: i32) {
+    let sp = t.space();
+    let mut left = set_of(sp, PCB_SIGPEND) & gone;
+    let mut sig = 1;
+    while left != 0 && sp.get(PCB_ENDING) == 0 {
+        if left & bit(sig) != 0 {
+            left &= !bit(sig);
+            act_on(sp, sig); // it waits still, or ends or stops the process
+        }
+        sig += 1;
+    }
+}
+
+/// Thread `t` ends alone (thread_exit): it takes no signal from now on,
+/// so those it let in are given up (`given_up`).
+pub fn thread_ends(t: Proc) {
+    let gone = !set_of(t, PCB_SIGMASK) & MASKABLE;
+    t.set(PCB_SIGMASK, MASKABLE as Word);
+    given_up(t, gone);
 }
 
 /// No thread of process `sp` can take caught signal bit `b` now: tell
@@ -437,7 +482,9 @@ pub fn sys_sigreturn(t: Proc) -> i32 {
     }
     let mask = w(SF_MASK);
     let mask = if (0..1 << NSIG).contains(&mask) { mask as i32 & MASKABLE } else { 0 };
+    let old = set_of(t, PCB_SIGMASK);
     t.set(PCB_SIGMASK, mask as Word);
+    given_up(t, mask & !old);
     renote(t);
     RESUME
 }
@@ -492,6 +539,7 @@ pub fn sys_sigmask(p: Proc) -> i32 {
         _ => return done(p, E_INVAL),
     };
     p.set(PCB_SIGMASK, new as Word);
+    given_up(p, new & !old);
     renote(p); // one it now lets in is taken before it runs on
     done(p, old as Word)
 }

@@ -880,7 +880,7 @@ def test_a_tcp_write_held_when_the_connection_resets_says_how_much_went_in():
 """
     writer = report(
         connect_retrying(9000),
-        GO,
+        GO + "\n        mv    a0, a1",  # init's word, 1
         io("SYS_WRITE", "s1", f"{PAGE_END} + 1 - {HELD}", HELD),
         io("SYS_WRITE", "s1", "buf", 5),
         io("SYS_READ", "s1", "buf", 5),

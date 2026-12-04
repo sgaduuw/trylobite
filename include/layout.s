@@ -253,13 +253,16 @@
 # process number, a code point), reports failure with a negative number.
 # Test the sign, or compare with the names below; never with a bare -1,
 # which on this machine is as ordinary a value as any. A call whose result
-# can be any word (recv, hart) has no failure to report: a negative result
-# there is a value.
+# can be any word either has no failure to report (hart: a negative result
+# there is a value) or gives the word apart from its status (recv, wait:
+# the word in a1).
 
         .equ  SYS_PUTC,   0               # print code point a1
         .equ  SYS_SEND,   1               # give a2 to process a1: 0 sent,
                                           # E_FULL, E_NOPROC
-        .equ  SYS_RECV,   2               # wait for a message; a0 = the value
+        .equ  SYS_RECV,   2               # wait for a message: a0 = 0, a1 = the
+                                          # value; E_INTR if a caught signal
+                                          # cut the wait short
         .equ  SYS_YIELD,  3               # let another process run
         .equ  SYS_EXIT,   4               # stop with exit code a1
         .equ  SYS_GETPID, 5               # a0 = this process's number (for a
@@ -1335,9 +1338,11 @@
                                           # when there was none, else widens them
                                           # to take it in, and receive walks only
                                           # those slots (ipc.rs), all of them if
-                                          # it finds nobody there; a caller whose
-                                          # process is stopped or held is in them
-                                          # and counted, but not taken
+                                          # it finds nobody to take there and not
+                                          # every caller counted is among them; a
+                                          # caller whose process is stopped or
+                                          # held is in them and counted, but not
+                                          # taken
         .equ  PCB_INTR,   168             # a thread's own: 1 once a caught
                                           # signal or a stop found it in a held
                                           # call (ST_REPLY) and its PCB_PEER was

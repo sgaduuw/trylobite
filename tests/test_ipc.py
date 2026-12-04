@@ -1008,9 +1008,8 @@ def test_receive_walks_only_the_slots_calling_now():
 
 QUEUED_CALLER = f"""
         .gp   USER_GP
-        li    a0, SYS_RECV
+        li    a0, SYS_RECV                 # a1: whom to call
         sys
-        mv    a1, a0
         li    a0, SYS_CALL
         li    a2, 7
         li    a3, 8
@@ -1176,6 +1175,102 @@ def test_receive_passes_over_a_stopped_caller_to_the_others():
     ], result.console
 
 
+def test_receive_laps_for_a_caller_beside_a_stopped_one_its_bounds_leave_out():
+    # receive skips the lap of the table only when every caller counted
+    # is halted in its calling slots. Here they are wrong, slots 1 and 2
+    # alone (kernel_with_bounds): the stopped caller is in slot 1, and
+    # slot 2 calls another process, which never receives. The caller in
+    # slot 3, outside them, is still found by the lap and taken.
+    init = report(
+        *(spawn(1, s) for s in ("s1", "s2", "s3", "s4")),
+        *queued_and_stopped("s1"),
+        tell("s2", "s4"),
+        until_state("s2", "ST_CALL"),
+        tell("s3", 0),
+        until_state("s3", "ST_CALL"),
+        ALARMED_RECEIVE + "\n        li t0, 1000\n        div s4, a0, t0",
+        REPLY_42,
+        signal("SIGKILL", "s1"),
+        signal("SIGKILL", "s2"),
+        f"{wait_for('s3')}\n        mv a0, a1",
+    )
+    image = build(init, QUEUED_CALLER, kernel=str(kernel_with_bounds(1, 2)))
+    out = said(run_image(image))
+    assert out == [
+        *(1, 2, 3, 4, 0, L["ST_CALL"], L["KILL_STOPPED"]),
+        *(0, L["ST_CALL"], 0, L["ST_CALL"]),
+        *(3 * 1000 + 7, 0, 0, 0, 42),
+    ], out
+
+
+# Program 2 for idle_receive_steps: told n, it notifies init n times,
+# yielding after each, so that init, at one hart, takes each notice and
+# then receives again with nothing to take.
+ROUSER = f"""
+        .gp   USER_GP
+        li    a0, SYS_RECV
+        sys
+        mv    s1, a1
+1:      li    a0, SYS_NOTIFY
+        li    a1, 0
+        sys
+        li    a0, SYS_YIELD
+        sys
+        addi  s1, s1, -1
+        bnez  s1, 1b
+        li    a1, 0
+        {EXIT}
+"""
+
+
+def idle_receive_steps(rouses: int, stopped: bool) -> int:
+    """Steps of a run, at one hart, in which init, the server, is roused
+    `rouses` times and receives with nothing to take after each; with
+    stopped, while a stopped caller's call waits for it."""
+    queue = "\n        ".join(queued_and_stopped("s1")) if stopped else ""
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {queue}
+        {spawn(2, "s2")}
+        {tell("s2", rouses)}
+        li    s3, {rouses}
+1:      li    a0, SYS_RECEIVE
+        sys
+        li    t0, FROM_KERNEL
+        bne   a0, t0, 1b
+        li    t0, NOTE_SIGNAL
+        bne   a1, t0, 1b
+        addi  s3, s3, -1
+        bnez  s3, 1b
+        {signal("SIGKILL", "s1")}
+        {wait_for("s1")}
+        {wait_for("s2")}
+        li    a1, 0
+        {EXIT}
+{QPINFO}
+"""
+    result = run(init, QUEUED_CALLER, ROUSER, harts=1)
+    assert result.exit_code == 0, result.console
+    return result.steps
+
+
+# Steps a rouse of idle_receive_steps may take with a stopped caller
+# waiting. Measured 2026-12-04: 4,451 with no caller; with a stopped one,
+# 6,856 when an idle receive walked the calling slots and then the whole
+# table, 4,820 with it skipping the lap. The bound sits between.
+STEPS_PER_IDLE_ROUSE = 5_800
+
+
+@pytest.mark.parametrize("harts", [1], indirect=True)
+def test_a_stopped_caller_costs_an_idle_receive_no_lap_of_the_table():
+    # A server roused while only a stopped caller waits (the console
+    # server's interrupts, every process's end) walks its calling slots,
+    # finds every caller counted halted there, and sleeps: no lap.
+    per_rouse = (idle_receive_steps(120, True) - idle_receive_steps(40, True)) / 80
+    assert per_rouse < STEPS_PER_IDLE_ROUSE, per_rouse
+
+
 # A server, program 2: it waits for init's word, takes one call, answers
 # it 42 and exits with what receive gave, as TAKE_CALL's a0.
 ONE_CALL_SERVER = f"""
@@ -1269,7 +1364,7 @@ def test_a_caught_signal_to_a_stopped_queued_caller_cuts_the_call_short():
         sys
         li    a0, SYS_RECV
         sys
-        mv    s1, a0
+        mv    s1, a1
         li    s2, 0                    # s2: calls made
 1:      addi  s2, s2, 1
         li    a0, SYS_CALL
@@ -1383,7 +1478,7 @@ c_calls: .word 0
 """
     init = report(
         spawn(1, "s1"),
-        "li a0, SYS_RECV\n        sys\n        mv s2, a0\n        mv a0, zero",
+        "li a0, SYS_RECV\n        sys\n        mv s2, a1\n        mv a0, zero",
         until_state("s2", "ST_CALL"),
         until_state("s1", "ST_CALL"),
         signal("SIGUSR1", "s1"),

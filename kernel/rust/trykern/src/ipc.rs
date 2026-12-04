@@ -24,8 +24,9 @@
 //! the server is woken when the process goes on (signal::unpark). A
 //! stopped job must not have a call taken that hands it what comes for
 //! whoever runs next, such as console input typed after Ctrl-Z. While
-//! such a caller waits, PCB_CALLERS counts it and receive walks its
-//! slots, and the whole table, before it sleeps.
+//! such a caller waits, PCB_CALLERS counts it, and a receive with nothing
+//! else to take walks its calling slots, finds every caller counted
+//! halted there, and sleeps without the lap of the whole table.
 
 use crate::layout::*;
 use crate::mem::{page_left, user_at};
@@ -40,6 +41,8 @@ pub const SCHEDULE: i32 = 1;
 
 /// send(pid, value): deliver straight to a receiver waiting in recv, else
 /// leave the value in its one-word mailbox, else report the mailbox full.
+/// recv gives the value in a1 and 0 in a0, so that a value may be any
+/// word, E_INTR's too: a0 is E_INTR only when a signal cut the wait short.
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_sys_send(p: *mut u8) -> i32 {
     let p = Proc(p);
@@ -47,7 +50,8 @@ pub extern "C" fn rk_sys_send(p: *mut u8) -> i32 {
     let r = match Proc::alive(p.get(PCB_A1)) {
         None => E_NOPROC,
         Some(q) if q.is(ST_RECV) => {
-            q.set(PCB_A0, value); // its recv returns the value
+            q.set(PCB_A0, 0); // its recv returns the value
+            q.set(PCB_A1, value);
             q.ready();
             0
         }
@@ -61,7 +65,9 @@ pub extern "C" fn rk_sys_send(p: *mut u8) -> i32 {
     done(p, r)
 }
 
-/// recv(): take the waiting message, or sleep until send delivers one.
+/// recv(): take the waiting message, or sleep until send delivers one:
+/// a0 = 0 and a1 = the value, or a0 = E_INTR if a caught signal cut the
+/// wait short (signal.rs), as wait gives its status and the exit code.
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_sys_recv(p: *mut u8) -> i32 {
     let p = Proc(p);
@@ -70,7 +76,8 @@ pub extern "C" fn rk_sys_recv(p: *mut u8) -> i32 {
         return SCHEDULE;
     }
     p.set(PCB_FULL, 0);
-    done(p, p.get(PCB_MAIL))
+    p.set(PCB_A1, p.get(PCB_MAIL));
+    done(p, 0)
 }
 
 /// call(pid, w1, w2, w3, w4). A negative w1 is an IO_ operation, which
@@ -151,10 +158,13 @@ pub extern "C" fn rk_sys_receive(p: *mut u8) -> i32 {
     let lo = Proc::of(lo as Word).0;
     let hi = Proc::of(hi as Word).at(PCB_SIZE);
     let mut c = next_caller(after, lo, hi, me);
-    if c.is_null() {
-        // None there: the slots were kept wrong. The lap of the whole
-        // table, which serves the caller anyway, so a mistake in them
-        // costs time, never a call.
+    if c.is_null() && callers_in(lo, hi, me) < load_small_at(p.0, PCB_CALLERS) {
+        // None to take there, and not every caller counted is one
+        // passed over there (halted): the slots were kept wrong. The lap
+        // of the whole table, which serves the caller anyway, so a
+        // mistake in them costs time, never a call. When every caller
+        // counted is halted in them, there is nothing to take anywhere,
+        // and no lap.
         let (base, end) = Proc::bounds();
         c = next_caller(after, base, end, me);
     }
@@ -281,6 +291,31 @@ fn first_caller(mut at: *mut u8, end: *mut u8, me: Word) -> *mut u8 {
         at = at.wrapping_offset(PCB_SIZE as isize);
     }
     core::ptr::null_mut()
+}
+
+/// How many records from `at` up to `end` call process `me`. receive
+/// asks once its walk of the calling slots found no caller to take
+/// there, so each one counted is halted (first_caller passed it over);
+/// when they are every caller PCB_CALLERS counts, it sleeps without the
+/// lap of the table. Counted then, under the kernel lock, rather than
+/// kept as a second count through every stop, continue, kill and end.
+/// It trusts that PCB_CALLERS never counts fewer callers than wait,
+/// which holds because call is the only way into ST_CALL and every way
+/// out goes through receive or Proc::ready. Never inlined: inlined,
+/// receive's frame grew, and a rouse with no caller at all cost 342
+/// steps more (4,793 against 4,451, tests/test_ipc.py's
+/// idle_receive_steps).
+#[inline(never)]
+fn callers_in(mut at: *mut u8, end: *mut u8, me: Word) -> i32 {
+    let mut n = 0;
+    while at < end {
+        let c = Proc(at);
+        if c.is(ST_CALL) && c.get(PCB_PEER) == me {
+            n += 1;
+        }
+        at = at.wrapping_offset(PCB_SIZE as isize);
+    }
+    n
 }
 
 /// Which of the `n` flag trytes at `at` is the first set, cleared; NONE.

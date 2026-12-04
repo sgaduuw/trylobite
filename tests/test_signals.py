@@ -62,6 +62,8 @@ def sigmask(how: str, mask: str) -> str:
 
 SPAWN = "li a0, SYS_SPAWN\n        li a1, 1\n        sys\n        mv s1, a0"
 RECV = "li a0, SYS_RECV\n        sys"
+# ... and a0 = the word it got (recv gives 0 in a0, the word in a1).
+RECV_WORD = RECV + "\n        mv a0, a1"
 # The child tells init it is ready, with a message to process 0.
 READY = "li a0, SYS_SEND\n        li a1, 0\n        li a2, 1\n        sys"
 WAIT = wait_for("s1") + "\n        mv s2, a1\n        call putn\n        mv a0, s2"
@@ -82,9 +84,9 @@ def test_sigterm_ends_a_process_by_default_and_wait_names_it():
 def test_an_ignored_signal_does_nothing():
     prog = child(
         f"{action('SIGTERM', 'SIG_IGN')}\n        {READY}\n        {RECV}\n"
-        f"        mv a1, a0\n        {EXIT_A1}"
+        f"        {EXIT_A1}"
     )
-    result = run_kernel(report(SPAWN, RECV, kill("SIGTERM"), send(42), WAIT), prog)
+    result = run_kernel(report(SPAWN, RECV_WORD, kill("SIGTERM"), send(42), WAIT), prog)
     assert said(result) == [1, 1, L["KILL_CAUGHT"], 0, L["WAIT_EXITED"], 42]
 
 
@@ -119,7 +121,7 @@ def test_a_caught_signal_runs_the_handler_and_cuts_a_wait_short():
         f"{catch('SIGUSR1')}\n        li s5, 777\n        {READY}\n        {RECV}\n"
         f"        mv s2, a0\n{TALLY}"
     )
-    result = run_kernel(report(SPAWN, RECV, kill("SIGUSR1"), WAIT), prog)
+    result = run_kernel(report(SPAWN, RECV_WORD, kill("SIGUSR1"), WAIT), prog)
     assert said(result) == [1, 1, L["KILL_CAUGHT"], L["WAIT_EXITED"], 1001]
 
 
@@ -131,7 +133,7 @@ def test_a_blocked_signal_waits_until_the_thread_unblocks_it():
         {sigmask("SIG_BLOCK", "1024")}
         {READY}
         {RECV}
-        mv    s2, a0                   # 5
+        mv    s2, a1                   # 5
         lw    s3, c_hits               # 0: not yet
         {sigmask("SIG_UNBLOCK", "1024")}
         mv    s4, a0                   # the mask it had: 1024
@@ -147,7 +149,7 @@ def test_a_blocked_signal_waits_until_the_thread_unblocks_it():
         add   a1, t0, t1
         {EXIT_A1}"""
     )
-    result = run_kernel(report(SPAWN, RECV, kill("SIGUSR1"), send(5), WAIT), prog)
+    result = run_kernel(report(SPAWN, RECV_WORD, kill("SIGUSR1"), send(5), WAIT), prog)
     assert said(result) == [1, 1, L["KILL_CAUGHT"], 0, L["WAIT_EXITED"], 1024015]
 
 
@@ -215,9 +217,9 @@ def test_alarm_refuses_an_unknown_how():
 
 
 def test_a_child_keeps_the_signals_its_parent_ignores():
-    prog = f"{READY}\n        {RECV}\n        mv a1, a0\n        {EXIT_A1}"
+    prog = f"{READY}\n        {RECV}\n        {EXIT_A1}"
     init = report(
-        action("SIGTERM", "SIG_IGN"), SPAWN, RECV, kill("SIGTERM"), send(7), WAIT
+        action("SIGTERM", "SIG_IGN"), SPAWN, RECV_WORD, kill("SIGTERM"), send(7), WAIT
     )
     result = run_kernel(init, prog)
     assert said(result) == [

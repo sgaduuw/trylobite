@@ -17,8 +17,8 @@ pong:   li    a0, SYS_NAME             # for ps: a program of the image
         li    s0, 0
 2:      li    a0, SYS_RECV
         sys
+        addi  t0, a1, '0'              # the message: a1 (a0 is 0)
         la    a1, pong_msg
-        addi  t0, a0, '0'
         st    t0, PONG_DIGIT(a1)
         li    a0, SYS_PUTS
         sys

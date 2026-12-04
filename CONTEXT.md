@@ -6071,3 +6071,142 @@ Batch F of the audit: no behaviour of the kernel or the servers changed.
 - **`E_INTR` is fatal, by design,** in `fsd`'s `disk_call` and in `ipd`'s
   startup: neither catches a signal and `diskd` and `netd` never answer
   `NOTE_INTR`. A comment at each says it must change if that does.
+
+### 2026-12-04 · A signal a busy thread gives up is told then
+
+Batch D of the signalling audit, item 8. `post` leaves a caught signal
+to a thread that lets it in and is running or ready, since that thread
+takes it on its way back to user mode, and then wakes no sleeper and
+tells no server. If that thread blocked the signal first (`sigmask`, or
+`sigreturn` putting back a mask) or ended (`thread_exit`), nobody was
+ever told: a sibling held in a server kept its call, one in a wait a
+signal cuts short kept waiting, and the handler waited for that call to
+end by itself, which for a console, pipe, netd or ipd read may be never.
+It needs more than one hart: on one, the thread is never in user mode
+while another sends.
+
+- **Sherlock's fix: act on it again** (`given_up`). `post`'s body after
+  the stop and continue rules is `act_on`, and each of the three routes
+  calls `given_up` with the signals it gives up: `sigmask` and
+  `sigreturn` the ones blocked now that were not before, `thread_exit`
+  every one the thread let in, after blocking all of them in its record
+  so that it no longer counts as busy. Each such signal still waiting is
+  acted on as `post` would: a sleeper woken with `E_INTR`, or each held
+  thread's server told, and nothing if another thread that lets it in is
+  running or ready, which will do the same when it gives it up.
+- **Once a signal.** A signal the thread lets in and that waits when it
+  enters the kernel was sent while it ran in user mode, since it takes
+  every such signal each time it goes back there; so every `post` of it
+  found the thread busy and told nobody. `given_up` is the first to wake
+  or tell for it. Blocking a signal already blocked gives nothing up
+  (`new & !old`), so a server that ignored the notice hears no more of it.
+- **Stopped processes** go through `act_on` as through `post`: a stop
+  marked each held thread already, and a caught signal to a stopped
+  process is told of, as before. `NOTE_INTR` stays first among notices;
+  nothing in its order changes.
+- **The ending test** in `given_up` is `post`'s: once one signal ends the
+  process, the rest are not acted on. Reaching it needs a waiting signal
+  whose action `sigaction` changed from caught to the default meanwhile;
+  no test drives it.
+
+**Tests** (`tests/test_busy_signals.py`, three harts): a client thread
+in user mode on another hart blocks the signal by `sigmask`, by
+`sigreturn`, or ends, just after the kill, while a sibling is held by
+init: init must get `NOTE_INTR` naming the sibling, which then runs the
+handler. All three red on the previous kernel (init's alarm, not the
+notice). The order rests on the clock, not a message: `post` walks the
+table for a process with threads and took about 18,000 ticks there,
+more than a time slice, so a message sent after it reaches the thread
+only after a timer trap has let it take the signal itself. The thread
+spins until 7,000 ticks after it is back in user mode, and init checks,
+by reading that moment back through the held sibling, that its kill
+began at least 1,000 ticks before (else the run says `LATE`). A fourth
+case puts a third thread asleep in `recv`: it is woken with `E_INTR` and
+runs the handler, and no server is told (red: it slept on, and the run
+ended in a deadlock). A fifth, on one hart and three, pins once a
+signal: a thread blocking a signal it already blocks does not tell the
+server again after it ignored the notice. Hand mutants killed: no call
+in `sigmask`, in `sigreturn` or in `thread_exit`; the ending thread not
+blocking its signals; `sigmask` giving up every blocked signal, or old
+and new; `given_up` acting on signals not waiting. Surviving: dropping
+the ending test (above).
+
+**Cost**: `make benchmark` 405,996,865 steps before, 405,997,052 after.
+
+### 2026-12-04 · An idle receive with a stopped caller skips the lap
+
+Batch D of the signalling audit, item 15. While a stopped or held
+caller's call waits (receive takes none, 2026-12-03), `PCB_CALLERS`
+counts it, so every `receive` with nothing else to take walked the
+calling slots, found nobody to take, and then walked the whole table,
+243 slots, before it slept: on every rouse, such as each console
+interrupt or each process's end, for as long as the job stayed stopped.
+
+- **Measured first** (`tests/test_ipc.py`, `idle_receive_steps`): one
+  hart, init roused by a notification and then receiving with nothing to
+  take, (120 rouses less 40) / 80. 4,451 steps a rouse with no caller,
+  6,856 with a stopped caller waiting: 2,405 more, 54%, nearly all the
+  lap. Now 4,820, and 4,451 with no caller, as before.
+- **Counted when needed, not kept.** Dax's option was a count of halted
+  callers apart from the others, kept exact at stop, continue, kill,
+  spawn held, release, the end of either process and the reuse of a
+  slot. A count too high there would put a server to sleep with a call
+  to take, a hang, for a speed gain in a rare state. Instead, when the
+  walk of the calling slots finds nobody to take, `callers_in` counts the
+  callers in those slots: each was passed over, so halted, and when they
+  are every caller `PCB_CALLERS` counts, there is nothing to take
+  anywhere and `receive` sleeps. Otherwise the lap runs as before. It is
+  counted under the kernel lock at that moment. It trusts that
+  `PCB_CALLERS` never counts fewer callers than wait, which holds
+  because `call` is the only way into `ST_CALL` and every way out goes
+  through `receive` or `Proc::ready`. Dax signed this off in review and
+  withdrew the counter. The note pre-filter in `first_caller` and its
+  invariant are untouched: the count asks nothing of the note.
+- **Never inlined.** Inlined into `rk_sys_receive`, the count grew its
+  frame and a rouse with no caller at all cost 342 steps more (4,793).
+- **Where it degrades**: calling slots kept wide by callers that have
+  gone cost a walk of them twice, still far short of the table.
+
+**Tests**: `test_a_stopped_caller_costs_an_idle_receive_no_lap_of_the_table`
+holds a rouse with a stopped caller under 5,800 steps (red before:
+6,856). `test_receive_laps_for_a_caller_beside_a_stopped_one_its_bounds_leave_out`,
+on a kernel whose calling slots are always wrong (`kernel_with_bounds`),
+puts a stopped caller and a caller of another process in them and init's
+other caller outside: the lap still finds it. A guard; it passes before
+too. Hand mutants killed: skipping the lap when any caller is counted,
+never lapping, always lapping, `<=` for `<`, counting callers of any
+process, counting every record. The existing stopped-caller tests all
+pass.
+
+**Cost**: `make benchmark` 405,997,052 steps before and after; nothing
+in it is stopped.
+
+### 2026-12-04 · recv gives its word in a1
+
+Batch D of the signalling audit, item 10, Dax's ruling, approved by
+Eelco. `recv` returned the value in `a0`, and `E_INTR` in `a0` when a
+caught signal cut the wait short, so a sent −28 could not be told from
+an interruption: a program that sends any word, as `recv` allows, would
+take it for a signal and call again, losing the message.
+
+- **The status in `a0`, the word in `a1`**, as `wait` gives its status
+  and an exit code. `send`'s direct delivery to a receiver waiting in
+  `recv` and `recv`'s mailbox path set `a0` to 0 and `a1` to the value;
+  the `E_INTR` path is unchanged.
+- **Callers**: `user/ping.s` takes pong's number from `a1`, and
+  `user/pong.s` its digit from `a1`, read before `a1` becomes the
+  message's address. trystd has no `recv`. The tests that read the word
+  read `a1`; those that only wait are unchanged. The first sweep missed
+  `tests/test_kill.py`'s driver test, which then killed process 0, init,
+  and was refused `E_PERM` for the wrong reason (Granny's review); a
+  mutant checking for a driver only after `child()` fails showed it.
+- **The rule's example moves**: AGENTS.md and `include/layout.s` named
+  `recv` as a call whose result can be any word and so has no failure;
+  it is now, with `wait`, the example of a word given apart from its
+  status. `hart` stays the case with no failure at all.
+
+**Tests** (`tests/test_kernel.py`): a sent `E_INTR` arrives as `a0` 0,
+`a1` −28, both to a receiver already waiting (send hands it over) and
+from the mailbox (the sender has ended before the receiver calls); both
+red before (−28 in `a0`). `tests/test_signals.py`'s caught-signal test
+still sees `E_INTR` in `a0`.

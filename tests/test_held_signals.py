@@ -368,7 +368,8 @@ def threaded_init(after_kill: str, first_in: str = "") -> str:
     return report(
         spawn(1, "s1"),
         spawn(2, "s2"),
-        "li a0, SYS_RECV\n        sys\n        mv s3, a0",  # the held thread
+        # the held thread, from the word recv gives in a1
+        "li a0, SYS_RECV\n        sys\n        mv s3, a1\n        mv a0, a1",
         held("s3") + (in_state("s2", first_in) if first_in else ""),
         kill("SIGUSR1", "s2"),
         after_kill,
@@ -385,9 +386,8 @@ SPIN_UNTIL_CAUGHT = """
 RECV_INTERRUPTED = """
         li    a0, SYS_RECV
         sys
-        li    t0, E_INTR               # anything else is the code
+        li    t0, E_INTR               # else a1 is the code
         beq   a0, t0, 7f
-        mv    a1, a0
         li    a0, SYS_EXIT
         sys
 7:"""
@@ -793,7 +793,8 @@ def test_every_held_threads_server_is_told(harts):
         spawn(1, "s1"),
         spawn(1, "s2"),
         spawn(2, "s3"),
-        "li a0, SYS_RECV\n        sys\n        mv s4, a0",  # the second thread
+        # the second thread, from the word recv gives in a1
+        "li a0, SYS_RECV\n        sys\n        mv s4, a1\n        mv a0, a1",
         held("s4") + held("s3"),
         kill("SIGUSR1", "s3"),
         left_held("s4", 300),
