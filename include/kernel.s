@@ -36,6 +36,5 @@
         .include "../kernel/trykern.s"
 kcode_end:                                      # checked above, before the firmware
         .section kdata
-kdata_end:
-        .assert kdata_end + KSTACK_ROOM <= kstack_top, "kernel data runs into the kernel stack: shrink the process table (NPROC)"
+kdata_end:                                      # checked in kernel/data.s
         .include "../kernel/pagetables.s"

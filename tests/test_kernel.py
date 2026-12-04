@@ -294,19 +294,20 @@ def test_a_rom_program_that_outgrows_its_page_fails_to_assemble(
         _assemble(["-"], stdin=_grown(top, program, label))
 
 
-def kernel_padded(pad: int) -> Path:
-    """include/kernel.s with `pad` trytes of nothing at the end of the
-    kernel's code: a copy in the run's work directory, its includes
+def kernel_padded(pad: int, end: str = "kcode_end") -> Path:
+    """include/kernel.s with `pad` trytes of nothing before the label
+    `end`: at the end of the kernel's code (kcode_end) or of its data
+    (kdata_end). A copy in the run's work directory, its includes
     naming the repository's files."""
     work = Path(tempfile.mkdtemp(dir=_WORK))
     text = (ROOT / "include" / "kernel.s").read_text()
-    assert text.count("kcode_end:") == 1, "include/kernel.s has changed"
+    assert text.count(f"{end}:") == 1, "include/kernel.s has changed"
     text = re.sub(
         r'\.include "([^"]+)"',
         lambda m: f'.include "{(ROOT / "include" / m.group(1)).resolve()}"',
         text,
     )
-    text = text.replace("kcode_end:", f"        .zero {pad}\nkcode_end:")
+    text = text.replace(f"{end}:", f"        .zero {pad}\n{end}:")
     padded = work / "kernel.s"
     padded.write_text(text)
     return padded
@@ -324,3 +325,18 @@ def test_kernel_code_that_outgrows_its_pages_says_so():
     build(DONE, kernel=str(kernel_padded(free)))
     with pytest.raises(AssertionError, match="raise NKCODE"):
         build(DONE, kernel=str(kernel_padded(free + 1)))
+
+
+def test_kernel_data_that_outgrows_its_page_says_so():
+    # The kernel's data may grow to KSTACK_ROOM below the stack's top: a
+    # pad of exactly what is left builds, one tryte more fails naming the
+    # process table, and so does a pad of a page, which would otherwise
+    # land on the kernel's code and say only "assembled twice".
+    image = build(DONE)
+    k = image.symbols
+    free = k["kstack_top"] - k["KSTACK_ROOM"] - image.labels["kdata_end"]
+    assert free >= 0
+    build(DONE, kernel=str(kernel_padded(free, "kdata_end")))
+    for pad in (free + 1, k["PAGE"]):
+        with pytest.raises(AssertionError, match="shrink the process table"):
+            build(DONE, kernel=str(kernel_padded(pad, "kdata_end")))
