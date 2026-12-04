@@ -94,13 +94,14 @@ def test_a_damaged_data_block_reads_as_an_error(shell):
 
 
 def test_a_damaged_program_does_not_run(shell):
-    # /bin/ls, not the built-in: a program of two blocks, its second
-    # damaged, so the first, with the magic word, is sound.
+    # ssh-keygen, a program of several blocks, its second damaged, so the
+    # first, with the magic word, is sound. (It was /bin/ls until ls
+    # shrank to one block.) A bad option would print its usage at once.
     on = bin_disk(etc_init="")
-    b = damage(on, "bin/ls", 1)
-    out = console(shell, "/bin/ls\nhello\n", on)
-    assert "$ /bin/ls\nsh: cannot start it: -14\n" in unlogged(out), out
-    assert "bin/" not in out.replace("$ /bin/ls", ""), out  # it listed nothing
+    b = damage(on, "bin/ssh-keygen", 1)
+    out = console(shell, "ssh-keygen -x\nhello\n", on)
+    assert "$ ssh-keygen -x\nsh: cannot start it: -14\n" in unlogged(out), out
+    assert "usage:" not in out, out  # it ran nothing
     assert bad_sums(out) == [b], out
     assert f"$ hello\n{HELLO}\n" in out, out  # other programs still run
 
