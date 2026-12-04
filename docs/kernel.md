@@ -467,8 +467,9 @@ from a process that is stopped or held (Job control): taken, the call
 could be handed what comes for whoever runs next, such as console input
 typed after Ctrl-Z. The call waits, whole, and when the process goes on
 the kernel wakes the server to take it. Until then the caller is counted
-among the server's callers, so a `receive` with nothing else to take
-looks at the whole table before it sleeps.
+among the server's callers; a `receive` with nothing else to take walks
+the calling slots, and sleeps without the walk of the whole table when
+every caller counted is one it found there stopped or held.
 
 ## Names
 
