@@ -1,13 +1,16 @@
 //! rcclone: a thread connects to a host that never answers, its
-//! descriptor 3 reserved by the IP server for the whole wait. Once main
-//! sees 3 reserved (dup2 onto it is E_BUSY), try_clone must pass over it
-//! and take 4; once the connect has failed, 3 is free again
+//! descriptor 3 reserved by the IP server for the whole wait. Once the
+//! thread waits in the IP server (ST_REPLY), and a later call of main's
+//! to the same server has been answered, the connect's reserve is done:
+//! the server takes calls one at a time, in order. try_clone must then
+//! pass over 3 and take 4; once the connect has failed, 3 is free again
 //! (docs/kernel.md, Descriptors).
 #![no_std]
 
 use core::mem::ManuallyDrop;
-use trystd::fs::{close, dup2, OwnedFd};
-use trystd::net::{Ipv4Addr, TcpStream};
+use trystd::fs::OwnedFd;
+use trystd::net::{self, Ipv4Addr, TcpStream};
+use trystd::os::{self, State};
 use trystd::prelude::*;
 use trystd::sys;
 
@@ -21,14 +24,11 @@ fn run() -> io::Result<()> {
             Err(e) => e.raw_os_error().unwrap_or(0),
         }
     });
-    loop {
-        match dup2(sys::STDOUT, 3) {
-            Ok(()) => close(3), // not yet reserved
-            Err(e) if e.raw_os_error() == Some(sys::E_BUSY) => break,
-            Err(e) => return Err(e),
-        }
+    let tid = connector.id() as u32;
+    while !matches!(os::process(tid).map(|p| p.state), Some(State::Reply)) {
         thread::yield_now();
     }
+    net::nameserver()?; // answered after the connect's turn, reserve and all
     let out = ManuallyDrop::new(OwnedFd::from_raw(sys::STDOUT));
     let during = out.try_clone()?;
     let failed = connector.join()? == sys::E_TIMEDOUT;

@@ -22,7 +22,8 @@ RCCLONE = ROOT / "tests" / "rcclone.rs"
 
 def test_try_clone_passes_over_the_descriptor_a_waiting_connect_reserved():
     # Deterministic: the IP server holds the reservation for the whole
-    # connect, and rcclone clones only once it has seen it.
+    # connect, and rcclone clones only after the server has answered a
+    # later call of its own, so after the connect's turn reserved.
     shell = assemble_file(ROOT / "shell.s")
     disk = bin_disk(programs=(RCCLONE,))
     result = run_image(
