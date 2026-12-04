@@ -294,10 +294,10 @@ def test_a_rom_program_that_outgrows_its_page_fails_to_assemble(
         _assemble(["-"], stdin=_grown(top, program, label))
 
 
-def test_kernel_code_that_outgrows_its_pages_says_so():
-    # include/kernel.s with two pages of nothing at the end of the
-    # kernel's code: the build fails naming NKCODE, not with the
-    # "assembled twice" its code would give landing on the firmware.
+def kernel_padded(pad: int) -> Path:
+    """include/kernel.s with `pad` trytes of nothing at the end of the
+    kernel's code: a copy in the run's work directory, its includes
+    naming the repository's files."""
     work = Path(tempfile.mkdtemp(dir=_WORK))
     text = (ROOT / "include" / "kernel.s").read_text()
     assert text.count("kcode_end:") == 1, "include/kernel.s has changed"
@@ -306,8 +306,21 @@ def test_kernel_code_that_outgrows_its_pages_says_so():
         lambda m: f'.include "{(ROOT / "include" / m.group(1)).resolve()}"',
         text,
     )
-    text = text.replace("kcode_end:", "        .zero 2 * PAGE\nkcode_end:")
+    text = text.replace("kcode_end:", f"        .zero {pad}\nkcode_end:")
     padded = work / "kernel.s"
     padded.write_text(text)
+    return padded
+
+
+def test_kernel_code_that_outgrows_its_pages_says_so():
+    # The kernel's code may grow to the tryte before the firmware: a pad
+    # of exactly what is left builds, one tryte more fails naming
+    # NKCODE, not with the "assembled twice" its code would give landing
+    # on the firmware.
+    image = build(DONE)
+    k = image.symbols
+    free = k["FW_BOOT"] - 1 - k["KOFF"] - image.labels["kcode_end"]
+    assert free >= 0
+    build(DONE, kernel=str(kernel_padded(free)))
     with pytest.raises(AssertionError, match="raise NKCODE"):
-        build(DONE, kernel=str(padded))
+        build(DONE, kernel=str(kernel_padded(free + 1)))
