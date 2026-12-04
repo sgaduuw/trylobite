@@ -50,7 +50,7 @@ newest superblock or tree is damaged still holds the commit before.
 | 4 | `BOOT_FIRST` | the kernel's first block |
 | 5 | `BOOT_COUNT` | how many blocks it has |
 | 6 | `BOOT_PAGE` | the RAM page its first block loads into: 1 |
-| 7 | `BOOT_ENTRY` | where it starts: `FW_BOOT`, the firmware |
+| 7 | `BOOT_ENTRY` | where it starts: `FW_BOOT`, the firmware, as the kernel's image names it |
 | 9 | `SB_SEQ` | the commit that wrote this superblock, counting up: its parity is the block it is in |
 | 10 | `SB_NEXT_INO` | the next inode number to hand out; numbers are not used again |
 | 11 | `SB_INODES` | inodes in use |
@@ -115,7 +115,9 @@ docs/platform.md, Booting from a disk): with no program, `detrytus run
 RAM pages from `BOOT_PAGE` and jumps to `BOOT_ENTRY`. `tools/fs.py new
 --boot shell.s` and `tools/fs.py boot` put a build's pages 1 and up
 (the kernel, the firmware and the built-in programs) in the first run
-of free blocks long enough, never a superblock, and fill the record in.
+of free blocks long enough, never a superblock, and fill the record in,
+its entry the image's own `FW_BOOT` (an image built with another
+`NKCODE` boots where it was built to; one that names none is refused).
 The boot ROM reads block 0's record alone, but both superblocks carry
 it: the filesystem keeps the record it mounted with and writes it into
 every superblock it writes, and never allocates the kernel's blocks. So
