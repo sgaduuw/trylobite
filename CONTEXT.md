@@ -6267,15 +6267,16 @@ leader stopped, gets `E_IO` and the third member is not stopped (was
 is not stopped at its unblock (was stopped); a reader catching it gets
 `E_INTR` after one handler run, and its next read, in the foreground,
 the key (was `E_IO`); a thread blocking it while its first thread does
-not gets `E_IO` and nothing is sent (was: the process stopped); the default stop, as before. `tests/test_sysinfo.py`: proc's
-three sets for a process and its thread (all 0 with the names but no
-kernel fill). Hand mutants, each failing at least one: in the kernel,
-IGN and CATCH swapped, and the process's mask for the slot's; in
-consd, `killpg`'s result used again, no ignore check, no mask check,
-the group leader's slot probed for the reader's, sending before
-deciding, `E_IO` for a caught signal, and skipping `killpg` for one.
-`killpg`'s result shows only in the caught test: where consd decides
-`E_IO` it sends nothing, so there is no result to misuse.
+not gets `E_IO` and nothing is sent (was: the process stopped); the
+default stop, as before. `tests/test_sysinfo.py`: proc's three sets for
+a process and its thread (all 0 with the names but no kernel fill).
+Hand mutants, each failing at least one: in the kernel, IGN and CATCH
+swapped, and the process's mask for the slot's; in consd, `killpg`'s
+result used again, no ignore check, no mask check, the group leader's
+slot probed for the reader's, sending before deciding, `E_IO` for a
+caught signal, and skipping `killpg` for one. `killpg`'s result shows
+only in the caught test: where consd decides `E_IO` it sends nothing,
+so there is no result to misuse.
 
 **Measured**: consd's image 3,961 trytes before, 4,030 after (+69: the
 30-tryte buffer and the probe), of the 9,842 its assert allows. The

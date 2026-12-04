@@ -1030,7 +1030,9 @@
                                           # waiting for one, or GETC_NONE when
                                           # none will come, or E_INTR when a
                                           # caught signal or a stop ended the
-                                          # wait: call again
+                                          # wait: call again; E_IO from the
+                                          # background with SIGTTIN ignored or
+                                          # blocked (consd.s, cn_ttin)
         .equ  CN_WRITE,   1               # write(buffer, n): print n trytes from
                                           # the caller's memory: n; E_INVAL; or
                                           # if part of the buffer is not the
@@ -1197,7 +1199,9 @@
         .equ  E_FAULT,  -12               # a path or buffer outside the caller;
                                           # copyin, copyout: outside either process
         .equ  E_NOEXEC, -13               # spawnf: not a program file
-        .equ  E_IO,     -14               # the disk refused (disk calls, files)
+        .equ  E_IO,     -14               # the disk refused (disk calls, files);
+                                          # the console, to a background reader
+                                          # that ignores or blocks SIGTTIN
         .equ  E_EXIST,  -15               # mkdir, register: the name is taken
         .equ  E_NOSPC,  -16               # no free block (beyond the reserve for a call
                                           # that does not free space) or inode, or a

@@ -358,7 +358,8 @@ user mode: the kernel adds the time from `resume` to the next trap) and
 its name, 8 code points and a 0 from `PI_NAME`, then three signal sets
 (bit 2^sig for each): `PI_SIGMASK`, those the slot's own thread blocks,
 and `PI_SIGIGN` and `PI_SIGCATCH`, those its process ignores and
-catches, the same for each of its threads. A process's name is the
+catches. `PI_SIGIGN` and `PI_SIGCATCH` are the same for each of its
+threads. A process's name is the
 last part of the first argument `spawnw` gave it (`/bin/ps` is `ps`), or
 for a program of the kernel image what it gave `name` as it started:
 `init`, `consd`, `piped`, `diskd`, `fsd`. Init starts the shell from
