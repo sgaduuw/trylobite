@@ -6364,8 +6364,9 @@ of its own (Dax designed the change list).
   and near -H27 that difference is below the smallest word and wraps
   (-888 x 2^32 came back as 887). It takes the quotient and remainder
   of the word itself now, floored (`rt$split`, which `word_split` shares
-  since the reporting change, below). `clock` keeps the old way: it
-  splits Unix seconds, which are not that negative.
+  since the reporting change, below). `clock` still splits its own way,
+  for Unix seconds are not that negative, but it leaves its results in
+  the calling thread's words at `tp`, as `sys` does (#186).
   Found by `tests/rtime.rs`, whose sleep across +H27 seemed to last 44
   days.
 - **The IP server's deadlines.** `user/ipd.s` keeps four: the ping's
@@ -6389,8 +6390,8 @@ of its own (Dax designed the change list).
   wraps as `sub` does. trystd's `word_split` splits a negative low word
   near -H27 too now, so it shares `ticks`'s split (`rt$split`), which
   also leaves the rest in the calling thread's words, where `sys_more`
-  reads it, rather than the first thread's (`clock` still writes the
-  first thread's: a latent fault for another thread, left as found).
+  reads it, rather than the first thread's (`clock` did write the
+  first thread's until #186, which `tests/rclock.rs` pins).
   Not done: the accumulators (`PCB_CPU`, `hart_user`, `hart_idle`). A
   hart idle nearly all the time adds about as many ticks to `hart_idle`
   as the clock counts, so it should pass the largest word about when an

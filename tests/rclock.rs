@@ -1,0 +1,52 @@
+//! rclock: the time of day on a thread of its own (tests/test_clock.py).
+//! `SystemTime::now()` hands its high seconds and microseconds back in
+//! the calling thread's own words, as every system call does, so a
+//! thread other than the first must read the same time as the first,
+//! and must not disturb what the first thread's last call left.
+#![no_std]
+
+use core::sync::atomic::{AtomicBool, Ordering};
+use trystd::prelude::*;
+use trystd::sys;
+use trystd::time::{Instant, SystemTime};
+
+trystd::main!(run);
+
+static GO: AtomicBool = AtomicBool::new(false);
+static DONE: AtomicBool = AtomicBool::new(false);
+
+fn run() -> i32 {
+    let first = SystemTime::now().unix_seconds();
+    // A thread's words start empty. Instant::now leaves its nanoseconds
+    // in a thread's own word 0, so the clock has junk to get right.
+    let other = thread::spawn(|| {
+        let _ = Instant::now();
+        SystemTime::now().unix_seconds()
+    })
+    .join()
+    .expect("join");
+    println!("agree {} {first} {other}", (other - first).abs() <= 1);
+
+    // The first thread's last call leaves a value in its word 0; the
+    // other thread asks the time over and over once told to, while this
+    // one spins with no call of its own to overwrite that word (spawn
+    // is a call too, so the thread is made first).
+    let h = thread::spawn(|| {
+        while !GO.load(Ordering::SeqCst) {}
+        for _ in 0..50 {
+            let _ = SystemTime::now();
+        }
+        DONE.store(true, Ordering::SeqCst);
+    });
+    let _ = Instant::now();
+    let kept = sys::more(0);
+    GO.store(true, Ordering::SeqCst);
+    let mut kept_through = true;
+    while !DONE.load(Ordering::SeqCst) {
+        kept_through &= sys::more(0) == kept;
+    }
+    h.join().expect("join");
+    println!("precondition {}", kept != 0);
+    println!("kept {kept_through}");
+    0
+}
