@@ -17,7 +17,7 @@
 
         .equ  P_KDATA,    1               # kernel data and stack
         .equ  P_KCODE,    2               # kernel code, NKCODE pages from here
-        .equ  NKCODE,     3               # (include/kernel.s checks it fits)
+        .equ  NKCODE,     6               # (include/kernel.s checks it fits)
         .equ  FW_ROOM,    243             # the firmware (firmware/boot.s): the
                                           # last trytes of the last code page,
         .equ  FW_BOOT, (P_KCODE + NKCODE - 1) * PAGE + 9840 - FW_ROOM + 3
@@ -74,8 +74,8 @@
         .assert MEM_MAX == (DMAP_SUPERS - 1) * SUPER_PAGES + (SUPER_PAGES - 1) / 2, "MEM_MAX is not the direct map's last page"
         .assert DMAP - SUPER / 2 > -2147483648, "the direct map reaches below -2^31"
         .equ  KOFF, (P_KCODE + NKCODE + 15) * PAGE   # kernel data and code: virtual =
-                                          # physical - KOFF, so pages -19 (data) and
-                                          # -18 to -16 (code), just below the
+                                          # physical - KOFF, so pages -22 (data) and
+                                          # -21 to -16 (code), just below the
                                           # coprocessor's -15
         .equ  V_DISK,    -9 * PAGE        # block device
         .equ  V_IRQ,     -8 * PAGE        # interrupt controller
