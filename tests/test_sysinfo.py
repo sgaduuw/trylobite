@@ -360,6 +360,9 @@ def test_proc_says_each_slots_blocked_signals_and_its_processs_actions(harts):
     # and says so, then init blocks SIGHUP. Proc gives each slot its own
     # mask (PI_SIGMASK) and both their process's actions (PI_SIGIGN,
     # PI_SIGCATCH), as sets with bit 2^sig for each.
+    hup, alrm = 2 ** L["SIGHUP"], 2 ** L["SIGALRM"]
+    usr1, usr2 = 2 ** L["SIGUSR1"], 2 ** L["SIGUSR2"]
+
     def slot(reg: str) -> list[str]:
         return [
             f"li a0, SYS_PROC\n        mv a1, {reg}\n        la a2, pinfo\n        sys",
@@ -377,15 +380,16 @@ def test_proc_says_each_slots_blocked_signals_and_its_processs_actions(harts):
         "        li a3, 0\n        li a4, 0\n        sys\n        mv s1, a0",
         "1:      li a0, SYS_YIELD\n        sys\n        lw a0, t_set\n"
         "        beqz a0, 1b",
-        "li a0, SYS_SIGMASK\n        li a1, SIG_BLOCK\n        li a2, 2\n        sys",
+        "li a0, SYS_SIGMASK\n        li a1, SIG_BLOCK\n"
+        f"        li a2, {hup}\n        sys",
         "li s0, 0",
         *slot("s0"),
         *slot("s1"),
         data=WORDS
-        + """
+        + f"""
 t_main: li    a0, SYS_SIGMASK
         li    a1, SIG_BLOCK
-        li    a2, 16384
+        li    a2, {alrm}
         sys
         li    t0, 1
         sw    t0, t_set
@@ -396,7 +400,7 @@ t_set:  .word 0
 """,
     )
     got = said(run(program, harts=harts))
-    assert got[-8:] == [0, 1024, 4096, 2, 0, 1024, 4096, 16384], got
+    assert got[-8:] == [0, usr1, usr2, hup, 0, usr1, usr2, alrm], got
 
 
 def test_proc_refuses_free_slots_and_bad_buffers():

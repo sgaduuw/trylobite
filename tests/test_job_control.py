@@ -334,7 +334,7 @@ JOIN_S1 = (
     "li a0, SYS_SETPGRP\n        li a1, PGRP_CHILDREN\n        mv a2, s1\n"
     "        li a3, 0\n        sys"
 )
-SIGTTIN_BIT = 2**21  # SIGTTIN's bit in a signal set (include/layout.s, NSIG)
+SIGTTIN_BIT = 2 ** L["SIGTTIN"]  # its bit in a signal set (include/layout.s, NSIG)
 
 
 def one_read(signals: str) -> str:
