@@ -38,10 +38,13 @@
 # Ctrl-Z are keys, as the shell's prompt wants them.
 #
 # While the console has a foreground, a process of another group that
-# reads it is a background job wanting input meant for the foreground:
-# its group is sent SIGTTIN, which stops it, and its read ends with
-# E_INTR, to be made again once it goes on (or E_IO, if it did not
-# stop). Init's group, which holds the servers, is left alone.
+# reads it is a background job wanting input meant for the foreground,
+# answered as Unix answers one (cn_ttin): if its process ignores SIGTTIN
+# or its reading thread blocks it, its read ends with E_IO and nothing
+# is sent; otherwise its group is sent SIGTTIN, which stops it unless it
+# catches it, and its read ends with E_INTR, to be made again once it
+# goes on or after its handler. Init's group, which holds the servers,
+# is left alone.
 #
 # Not a program on its own: a build includes it in a program's section.
 # Its labels all start with cn_, since it shares the build's symbols.
@@ -57,6 +60,8 @@
                                        # gives, at a time
         .equ  CN_GETTER, 1             # cn_readers: waiting in getc,
         .equ  CN_READER, 2             # or in a descriptor's read
+        .equ  CN_TTIN_BIT, 2097152     # SIGTTIN's bit in a signal set, 2^21
+        .assert SIGTTIN == 21, "CN_TTIN_BIT is 2^SIGTTIN"
 
 cn_main:
         li    a0, SYS_NAME             # for ps: a program of the image
@@ -554,9 +559,15 @@ cn_kill:
         ret
 
 # cn_ttin: reader s6, whose entry is s7, reads while the console's
-# foreground is another group's: send its group SIGTTIN and end its
-# read, with E_INTR if that stopped it (it reads again once it goes on)
-# or E_IO if not. a0 = 1 if so, 0 if it may read. Clobbers a1..a3, t0.
+# foreground is another group's, and is answered as Unix answers a
+# background read. If its process ignores SIGTTIN or the reading thread
+# blocks it, E_IO, and nothing is sent: the signal would stop nothing,
+# and E_INTR would have the reader call again for ever. Otherwise its
+# group is sent SIGTTIN and the read ends with E_INTR, whatever killpg
+# said: it reads again once it goes on, or after its handler. It decides
+# from proc before sending, as kill's result comes after the signal; a
+# reader gone by then gets E_IO. a0 = 1 if so, 0 if it may read.
+# Clobbers a1..a3, t0, t1.
 cn_ttin:
         lw    t0, cn_tgrp
         bltz  t0, 1f                   # no foreground: anyone reads
@@ -566,15 +577,29 @@ cn_ttin:
         blez  a0, 1f                   # gone, or init's group
         lw    t0, cn_tgrp
         beq   a0, t0, 1f               # the foreground's
-        mv    a1, a0
+        mv    t1, a0                   # t1: its group
+        li    a0, SYS_PROC             # the reading slot's mask, and its
+        mv    a1, s6                   # process's actions
+        la    a2, cn_pinfo
+        sys
+        li    a2, E_IO
+        bnez  a0, 2f                   # gone meanwhile
+        li    a1, CN_TTIN_BIT          # the bit, by div and rem: the
+        li    a3, 2                    # machine has no binary and
+        lw    t0, cn_pinfo + PI_SIGIGN
+        div   t0, t0, a1
+        rem   t0, t0, a3
+        bnez  t0, 2f                   # ignored
+        lw    t0, cn_pinfo + PI_SIGMASK
+        div   t0, t0, a1
+        rem   t0, t0, a3
+        bnez  t0, 2f                   # blocked
         li    a0, SYS_KILLPG
+        mv    a1, t1
         li    a2, KILL_ANY
         li    a3, SIGTTIN
         sys
         li    a2, E_INTR
-        li    t0, KILL_STOPPED
-        beq   a0, t0, 2f
-        li    a2, E_IO
 2:      sw    zero, 0(s7)
         li    a0, SYS_REPLY
         mv    a1, s6
@@ -646,6 +671,7 @@ cn_readers: .words NPROC               # each process's waiting call: CN_GETTER,
                                        # CN_READER, or 0 for none;
 cn_rbufs: .words NPROC                 # a read's buffer
 cn_rns: .words NPROC                   # and how much it wants
+cn_pinfo: .words PROCINFO / 3          # a background reader's, from proc
 cn_buf: .words CN_MAX                  # console input, a ring
 cn_out: .zero CN_CHUNK                 # what a write prints
 cn_in:  .zero CN_CHUNK                 # what a read gives
