@@ -540,8 +540,9 @@
 # the directories, or for a program of the kernel image what it says
 # with SYS_NAME, as each does as it starts.
         .equ  SYS_PROC,  36               # proc(pid, buffer): the PI_ words of
-                                          # process a1 at a2: 0, E_NOPROC (no such
-                                          # process: a free slot), E_FAULT
+                                          # process or thread a1 at a2: 0,
+                                          # E_NOPROC (no such process: a free
+                                          # slot), E_FAULT
         .equ  PI_STATE,   0               # one of the ST_ values below
         .equ  PI_PARENT,  3               # its parent, or NO_PARENT
         .equ  PI_PAGES,   6               # pages it holds: its four, its image's
@@ -552,7 +553,13 @@
         .equ  PI_NAME,   11               # its name: PROC_NAME trytes from here
         .equ  PROC_NAME,  9               # PROC_NAME_MAX code points and a 0
         .equ  PROC_NAME_MAX, 8
-        .equ  PROCINFO,  21               # trytes proc fills, from PI_STATE - 1
+        .equ  PI_SIGMASK, 21              # the signals its own thread blocks
+        .equ  PI_SIGIGN, 24               # and those its process ignores and
+        .equ  PI_SIGCATCH, 27             # catches: sets, as NSIG says (consd's
+                                          # SIGTTIN reads them)
+        .equ  PROCINFO,  30               # trytes proc fills, from PI_STATE - 1
+        .assert PI_NAME + PROC_NAME <= PI_SIGMASK - 1, "the name runs into PI_SIGMASK"
+        .assert PROCINFO == PI_SIGCATCH + 2 - (PI_STATE - 1), "PROCINFO ends at PI_SIGCATCH"
         .equ  SYS_NAME,  37               # name(string): name the caller after the
                                           # string at a1 (its last part after a /,
                                           # PROC_NAME_MAX code points of it): 0,
@@ -1023,7 +1030,9 @@
                                           # waiting for one, or GETC_NONE when
                                           # none will come, or E_INTR when a
                                           # caught signal or a stop ended the
-                                          # wait: call again
+                                          # wait: call again; E_IO from the
+                                          # background with SIGTTIN ignored or
+                                          # blocked (consd.s, cn_ttin)
         .equ  CN_WRITE,   1               # write(buffer, n): print n trytes from
                                           # the caller's memory: n; E_INVAL; or
                                           # if part of the buffer is not the
@@ -1190,7 +1199,9 @@
         .equ  E_FAULT,  -12               # a path or buffer outside the caller;
                                           # copyin, copyout: outside either process
         .equ  E_NOEXEC, -13               # spawnf: not a program file
-        .equ  E_IO,     -14               # the disk refused (disk calls, files)
+        .equ  E_IO,     -14               # the disk refused (disk calls, files);
+                                          # the console, to a background reader
+                                          # that ignores or blocks SIGTTIN
         .equ  E_EXIST,  -15               # mkdir, register: the name is taken
         .equ  E_NOSPC,  -16               # no free block (beyond the reserve for a call
                                           # that does not free space) or inode, or a

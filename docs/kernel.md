@@ -176,7 +176,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 33 | `phys(address)` | the physical address of the caller's `address`, for a device to use: −12 nothing there, −21 the caller drives no device |
 | 34 | `log(buffer, n, from)` | copies the kernel's log from the `from`-th code point it ever printed (the oldest it keeps, if that one is gone) to `buffer`, at most `n`, and as many as fit in its page: `a0` how many, 0 once there are no more, `a1` where the next read starts; −10 `n` below 0, −12 not in the caller's memory |
 | 35 | `info(buffer)` | the `SI_` words at the word-aligned `buffer` (System tools): 0; −12 not all in one page of the caller's |
-| 36 | `proc(pid, buffer)` | the `PI_` words of process `pid` at the word-aligned `buffer`: 0; −2 no such process (a free slot), −12 as `info` |
+| 36 | `proc(pid, buffer)` | the `PI_` words of process or thread `pid` at the word-aligned `buffer`: 0; −2 no such process (a free slot), −12 as `info` |
 | 37 | `name(string)` | names the caller after the string: its part after the last `/`, at most 8 code points: 0; −12 not in the caller's memory |
 | 38 | `sleep(until)` | waits until the `time` CSR reaches `until`: 0 |
 | 39 | `notify(pid)` | tells process `pid`, without waiting, that the caller wants its attention: its `receive` gives a `NOTE_SIGNAL` notice naming the caller, once however often it was notified since: 0; −2 no such process, −3 `pid` is the caller |
@@ -355,7 +355,11 @@ value), `PI_PARENT` (`NO_PARENT`, −1, for none), `PI_PAGES` (its four,
 its image's pages above its own, its block windows and its heap; 0
 once ended), `PI_CPU` (the ticks it has run in
 user mode: the kernel adds the time from `resume` to the next trap) and
-its name, 8 code points and a 0 from `PI_NAME`. A process's name is the
+its name, 8 code points and a 0 from `PI_NAME`, then three signal sets
+(bit 2^sig for each): `PI_SIGMASK`, those the slot's own thread blocks,
+and `PI_SIGIGN` and `PI_SIGCATCH`, those its process ignores and
+catches. `PI_SIGIGN` and `PI_SIGCATCH` are the same for each of its
+threads. A process's name is the
 last part of the first argument `spawnw` gave it (`/bin/ps` is `ps`), or
 for a program of the kernel image what it gave `name` as it started:
 `init`, `consd`, `piped`, `diskd`, `fsd`. Init starts the shell from
@@ -691,7 +695,7 @@ still to come. Such a call had not happened yet, so calling again is
 always right, and trystd's system-call entry does, as Unix's
 `SA_RESTART`. A call can also end with `E_INTR` without a handler: a
 server's answer to a held call of a stopped process (below, and Job
-control), and the console server's to a background read it stops with
+control), and the console server's to a background read it sends
 `SIGTTIN` (The console). Either way nothing of the call happened, and
 `E_INTR` always means: call again. trystd's entry keeps a call's
 arguments to call again with, since a descriptor call (`read`,
@@ -993,10 +997,20 @@ rather than the shell's input. `CN_KEYS` names a foreground as
 shell's, at its prompt.
 
 While the console has a foreground, a process of another group that
-reads it (init's group aside) is a background job: the server sends
-its group `SIGTTIN`, which stops it, and answers its read with
-`E_INTR`, so that it reads again once it goes on, in the foreground or
-to be stopped again; if it did not stop, the read fails with `E_IO`.
+reads it (init's group aside) is a background job, and is answered as
+a Unix terminal answers one. If its process ignores `SIGTTIN`, or the
+reading thread blocks it, the read fails with `E_IO` and no signal is
+sent: it would stop nothing, and `E_INTR` would have the reader call
+again for ever. Otherwise the server sends its group `SIGTTIN` and
+answers the read `E_INTR`, whatever `killpg` said: by default that
+stops it, and it reads again once it goes on, in the foreground or to
+be stopped again; a reader that catches it reads again after its
+handler. The server decides before it sends, from `proc` on the
+reader's slot (`PI_SIGIGN`, `PI_SIGMASK`), since what a kill returns
+comes after the signal; a reader gone by then gets `E_IO`. A reader in
+a process group with no parent outside it to set it going (orphaned,
+in POSIX's words) is still sent `SIGTTIN`, where Unix answers `E_IO`:
+a known gap (CONTEXT.md, 2026-12-04, "SIGTTIN the Unix way").
 To see a Ctrl-C while nobody reads, the server reads
 console input into a buffer of its own, but only while a reader waits
 (as much as the readers need) or a foreground process runs (all of it).

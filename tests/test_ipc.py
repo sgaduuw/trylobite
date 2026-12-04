@@ -709,7 +709,7 @@ SERVER_DATA = f"""
         li    a1, 0
         {EXIT}
         .align 1
-pinfo:  .words 7
+pinfo:  .words PROCINFO / 3
 {PUTN}
 """
 

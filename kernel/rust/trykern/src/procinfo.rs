@@ -8,7 +8,7 @@ use crate::proc::Proc;
 use crate::trytes;
 use crate::word::{Word, store_at, time};
 
-/// proc(pid, buffer): the PI_ words of process pid at buffer.
+/// proc(pid, buffer): the PI_ words of process or thread pid at buffer.
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_sys_proc(p: *mut u8) {
     let p = Proc(p);
@@ -56,6 +56,11 @@ fn proc_info(p: Proc) -> Word {
         b.wrapping_offset(PI_NAME as isize),
         PROC_NAME as usize,
     );
+    // Signals: the slot's own mask, as a thread's is its own, and its
+    // process's actions (consd's SIGTTIN decides by them).
+    store_at(b, PI_SIGMASK, q.get(PCB_SIGMASK));
+    store_at(b, PI_SIGIGN, q.space().get(PCB_SIGIGN));
+    store_at(b, PI_SIGCATCH, q.space().get(PCB_SIGCATCH));
     0
 }
 

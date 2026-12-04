@@ -20,7 +20,18 @@ from tests.kernel import (
 from tests.kernel import run as run_kernel
 from tests.test_files import L, report, said
 from tests.test_ipc import QPINFO, signal, spawn, until_state
-from tests.test_signals import EXIT_A1, FOREVER, SPAWN, action, kill
+from tests.test_signals import (
+    EXIT_A1,
+    FOREVER,
+    SPAWN,
+    action,
+    catch,
+    child,
+    kill,
+    sigmask,
+)
+
+HARTS = pytest.mark.parametrize("harts", [1, 3])
 
 CTRL_Z = "\x1a"
 CTRL_C = "\x03"
@@ -284,7 +295,8 @@ def test_ctrl_z_stops_the_foreground_group_and_the_read_goes_on_after():
     ], result.console
 
 
-def test_a_background_read_of_the_console_stops_the_reader_with_sigttin():
+@HARTS
+def test_a_background_read_of_the_console_stops_the_reader_with_sigttin(harts):
     # Init names itself the foreground; the reader, in a group of its own,
     # is stopped when it reads, and reads once given the console.
     init = report(
@@ -297,7 +309,7 @@ def test_a_background_read_of_the_console_stops_the_reader_with_sigttin():
         kill("SIGCONT"),
         both(wait_for("s1")),
     )
-    result = run_kernel(init, reader_child(), input="x", console=True)
+    result = run_kernel(init, reader_child(), input="x", console=True, harts=harts)
     assert said(result)[3:] == [
         L["WAIT_STOPPED"],
         L["SIGTTIN"],
@@ -306,6 +318,154 @@ def test_a_background_read_of_the_console_stops_the_reader_with_sigttin():
         L["WAIT_EXITED"],
         ord("x"),
     ], result.console
+
+
+# A background read whose SIGTTIN would do nothing is answered E_IO, and
+# the server sends no signal: E_INTR would have it read again, for ever
+# (consd.s, cn_ttin). Init's first steps: name itself the foreground,
+# then start its children in a group of their own.
+BACKGROUND = (
+    "li s0, 0\n        CALL_CONSOLE\n        li a2, CN_FOREGROUND\n"
+    "        mv a3, s0\n        sys",
+    setpgrp("PGRP_CHILDREN", "PGRP_NEW"),
+)
+# Children from now join s1's group, not held.
+JOIN_S1 = (
+    "li a0, SYS_SETPGRP\n        li a1, PGRP_CHILDREN\n        mv a2, s1\n"
+    "        li a3, 0\n        sys"
+)
+SIGTTIN_BIT = 2 ** L["SIGTTIN"]  # its bit in a signal set (include/layout.s, NSIG)
+
+
+def one_read(signals: str) -> str:
+    """A program: set its signals, getc once, exit with what it got."""
+    return f"""
+        .gp   USER_GP
+        {signals}
+        {GETC}
+        mv    a1, a0
+        {EXIT_A1}"""
+
+
+@HARTS
+def test_a_job_member_ignoring_sigttin_gets_e_io_and_stops_nobody(harts):
+    # A job of three: its leader is stopped, a member that ignores
+    # SIGTTIN reads from the background, and the third spins. The read
+    # is answered E_IO, once, and the third is not stopped. (Before, the
+    # stopped leader made killpg say KILL_STOPPED, the read was answered
+    # E_INTR, and a reader that called again would never stop.)
+    init = report(
+        *BACKGROUND,
+        SPAWN,
+        kill("SIGSTOP"),
+        both(waitpid()),
+        JOIN_S1,
+        spawn_to("s3"),  # the third
+        spawn_to("s2", 2),  # the member that reads
+        both(wait_for("s2")),
+        state("s3"),
+        killpg("s1", "SIGKILL"),
+        wait_for("s1"),
+        wait_for("s3"),
+        data=PINFO,
+    )
+    result = run_kernel(
+        init, FOREVER, one_read(action("SIGTTIN", "SIG_IGN")), console=True, harts=harts
+    )
+    got = said(result)
+    assert got[-6:-4] == [L["WAIT_EXITED"], L["E_IO"]], result.console
+    assert got[-4] in (L["ST_READY"], L["ST_RUNNING"]), result.console
+
+
+@HARTS
+def test_a_reader_blocking_sigttin_gets_e_io_and_is_sent_nothing(harts):
+    # Blocked, SIGTTIN would only wait: the read is answered E_IO and no
+    # signal is sent, so unblocking it afterwards does not stop the
+    # reader, which exits with the read's answer.
+    reader = f"""
+        .gp   USER_GP
+        {sigmask("SIG_BLOCK", SIGTTIN_BIT)}
+        {GETC}
+        mv    s1, a0
+        {sigmask("SIG_UNBLOCK", SIGTTIN_BIT)}
+        mv    a1, s1
+        {EXIT_A1}"""
+    init = report(*BACKGROUND, SPAWN, both(waitpid()), kill("SIGKILL"))
+    result = run_kernel(init, reader, console=True, harts=harts)
+    assert said(result)[-3:-1] == [L["WAIT_EXITED"], L["E_IO"]], result.console
+
+
+@HARTS
+def test_a_reader_catching_sigttin_gets_e_intr_after_its_handler_and_reads_later(
+    harts,
+):
+    # The reader catches SIGTTIN: its background read is answered E_INTR,
+    # after the handler ran once. It tells init, which gives its group the
+    # console, and its next read gets the x. It exits with the first
+    # answer * 100,000 + c_hits * 1000 + the code point.
+    reader = child(
+        f"""{catch("SIGTTIN")}
+        {GETC}
+        mv    s4, a0
+        lw    s5, c_hits
+        li    a0, SYS_SEND
+        li    a1, 0
+        li    a2, 1
+        sys
+        li    a0, SYS_RECV
+        sys
+        {GETC}
+        li    t0, 1000
+        mul   t0, s5, t0
+        add   a1, a0, t0
+        li    t0, 100000
+        mul   t0, s4, t0
+        add   a1, a1, t0
+        {EXIT_A1}"""
+    )
+    init = report(
+        *BACKGROUND,
+        SPAWN,
+        "li a0, SYS_RECV\n        sys",
+        "CALL_CONSOLE\n        li a2, CN_FOREGROUND\n        mv a3, s1\n        sys",
+        "li a0, SYS_SEND\n        mv a1, s1\n        li a2, 1\n        sys",
+        both(waitpid()),
+    )
+    result = run_kernel(init, reader, input="x", console=True, harts=harts)
+    code = L["E_INTR"] * 100_000 + 1000 + ord("x")
+    assert said(result)[-2:] == [L["WAIT_EXITED"], code], result.console
+
+
+@HARTS
+def test_a_reading_thread_blocking_sigttin_gets_e_io_though_its_sibling_does_not(
+    harts,
+):
+    # The reader's second thread blocks SIGTTIN and reads; its first,
+    # which does not block it, waits to join it. Proc names the reading
+    # thread's own mask, so the read is answered E_IO and nothing is sent:
+    # sent, SIGTTIN would stop the process through the first thread.
+    reader = f"""
+        .gp   USER_GP
+        li    a0, SYS_THREAD
+        la    a1, t_read
+        li    a2, V_USER - 3000
+        li    a3, 0
+        li    a4, 0
+        sys
+        mv    a1, a0
+        li    a0, SYS_JOIN
+        li    a2, JOIN_WAIT
+        sys
+        {EXIT_A1}
+t_read:
+        {sigmask("SIG_BLOCK", SIGTTIN_BIT)}
+        {GETC}
+        mv    a1, a0
+        li    a0, SYS_TEXIT
+        sys"""
+    init = report(*BACKGROUND, SPAWN, both(waitpid()), kill("SIGKILL"))
+    result = run_kernel(init, reader, console=True, harts=harts)
+    assert said(result)[-3:-1] == [L["WAIT_EXITED"], L["E_IO"]], result.console
 
 
 # --- the shell -------------------------------------------------------------
