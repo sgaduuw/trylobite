@@ -28,13 +28,13 @@ a disk of 243 blocks:
 
 ```text
 trylobite: version 0.1.0, a microkernel for detrytus, the balanced-ternary machine
-trylobite: memory: 59049 pages (1162261467 trytes), 59027 free
+trylobite: memory: 59049 pages (1162261467 trytes), 58991 free
 trylobite: harts: 1
 trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
 trylobite: disk0: block device, 243 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
-trylobite: process table: 243 slots, 9 programs in the image
+trylobite: process table: 243 slots, 10 programs in the image
 trylobite: starting init
 ```
 

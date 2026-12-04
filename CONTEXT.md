@@ -5918,6 +5918,5 @@ Dax's ruling over 6, 5 and 4).
   table's pages).
 - **Cost**: `make benchmark` took 405,720,163 steps against
   405,990,010 (−0.07%), and the shell's scripted run 14,407,107 against
-  14,406,528. Without svcd it took 9,514,429 against 10,224,503, the
-  same every run. Probably the layout moved where its waits fall
-  against the timer rather than the work done; not traced.
+  14,406,528; without svcd, 10,225,842 against 10,224,503 (each on a
+  fresh disk). The console output is the same but for the free count.
