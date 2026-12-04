@@ -12,8 +12,6 @@ assemble, with the assert's message, and so does this.
 
 from __future__ import annotations
 
-import json
-import struct
 import sys
 from pathlib import Path
 
@@ -25,17 +23,9 @@ except ImportError:  # run as a script: tools/ is on the path, not the repositor
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def metadata(image: bytes) -> dict:
-    """A detrytus image's (.dti) metadata: its symbols and labels."""
-    if image[:4] != fs.DTI_MAGIC:
-        raise fs.FsError("not a detrytus image")
-    (length,) = struct.unpack_from("<I", image, 4)
-    return json.loads(image[8 : 8 + length])
-
-
 def room(image: bytes) -> str:
     """The kernel's room in an assembled image, as make kernel reports it."""
-    meta = metadata(image)
+    meta = fs.dti_metadata(image)
     k, labels = meta["symbols"], meta["labels"]
     code_start = k["P_KCODE"] * k["PAGE"] - 9840 - k["KOFF"]  # include/kernel.s
     code_limit = k["FW_BOOT"] - 1 - k["KOFF"]  # ... and its assert
