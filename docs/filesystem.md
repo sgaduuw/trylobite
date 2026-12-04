@@ -276,9 +276,16 @@ happen, and one that happened reports success. A call writes at most
 one commit (a full disk's release is the next call's, below), so
 the disk cannot refuse a second write after the first landed. What the server keeps
 in memory follows the disk, not the call: a write moves its file's
-position only once its commit lands, and a listing (`readdir`) moves on
-only once the entry's name is copied out. A read reports what it
-delivered whatever happens to its access time (Inodes).
+position once its commit lands, whether or not its caller is still
+there to hear the answer, since its trytes are on the disk and the
+next write must not land on them. A read, a seek and a listing
+(`readdir`) change nothing on the disk, so what they did is their
+answer: each moves the position (and a listing its place) only once
+the reply has reached the caller. One that fails, such as a listing
+whose name cannot be copied out, or whose caller ended before the
+answer, leaves the open file where it was for the descriptor's other
+holders. A read reports what it delivered whatever happens to its
+access time (Inodes).
 
 Freed blocks stay in use for one more commit, held, because the older
 superblock still names the tree they are in, and a mount that falls

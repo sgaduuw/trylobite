@@ -146,6 +146,16 @@ struct Server {
     /// applied by serve once the write's commit lands, since a write the
     /// disk refused did not happen and must not move it.
     moved: Option<(usize, i64)>,
+    /// Where a read, a seek or a listing leaves its file: (handle,
+    /// position, the listing's cursor if it moves), applied by serve only
+    /// once the reply has reached the caller. Such a call changes nothing
+    /// on the disk, so what it did happen is its answer: a caller ended
+    /// before it, and the descriptor's other holders must find the file
+    /// where it was. Not `moved`: a write has happened once its commit
+    /// lands, answered or not.
+    taken: Option<(usize, i64, Option<Cursor>)>,
+    /// The key a listing's cursor moves after, with `taken`.
+    listed: Key,
 }
 
 /// The server's state, a few pages (the bit sets of which blocks are in
@@ -257,6 +267,7 @@ impl Server {
             self.stamp();
         }
         self.moved = None;
+        self.taken = None;
         let mut result = self.call(op);
         match result {
             Ok(_) => {
@@ -286,7 +297,24 @@ impl Server {
             Ok(v) => v,
             Err(e) => e,
         };
-        sys::call(SYS_REPLY, self.caller, answer, 0, 0, 0);
+        if sys::call(SYS_REPLY, self.caller, answer, 0, 0, 0) == 0 && result.is_ok() {
+            self.take();
+        }
+    }
+
+    /// Move the file a read, a seek or a listing staged in `taken`, now
+    /// that its caller has the answer.
+    fn take(&mut self) {
+        if let Some((h, pos, cursor)) = self.taken {
+            let f = &mut self.files[h];
+            f.pos = pos;
+            if let Some(next) = cursor {
+                if next == Cursor::After {
+                    f.after = self.listed;
+                }
+                f.cursor = next;
+            }
+        }
     }
 
     /// Learn whom the call is for: its process's ids, which also own
@@ -1259,7 +1287,7 @@ impl Server {
             Span::At(s, t) => self.copy_out(win::first_tryte(s) + t as i64, self.a[1], count)?,
         }
         self.accessed(f.ino);
-        self.files[h].pos += count;
+        self.taken = Some((h, f.pos + count, None));
         Ok(count)
     }
 
@@ -1343,10 +1371,8 @@ impl Server {
         if pos < 0 {
             return Err(E_INVAL);
         }
-        if pos == 0 {
-            self.files[h].cursor = Cursor::Dot;
-        }
-        self.files[h].pos = pos;
+        // Back at the start, a listing starts again.
+        self.taken = Some((h, pos, if pos == 0 { Some(Cursor::Dot) } else { None }));
         Ok(pos)
     }
 
@@ -1385,14 +1411,14 @@ impl Server {
         };
         name[n] = 0;
         let buf = self.out_trytes(&name);
-        // The cursor moves only once the name is out: a listing that
-        // reports E_FAULT gives the same entry again.
+        // The cursor moves only once the name is out and answered: a
+        // listing that reports E_FAULT, or whose caller has gone, gives
+        // the same entry again.
         self.copy_out(buf, self.a[1], NAME_MAX + 1)?;
         if next == Cursor::After {
-            self.files[h].after = it.key;
+            self.listed = it.key;
         }
-        self.files[h].cursor = next;
-        self.files[h].pos += 1;
+        self.taken = Some((h, f.pos + 1, Some(next)));
         Ok(ino)
     }
 }

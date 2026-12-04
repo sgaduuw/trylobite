@@ -366,6 +366,7 @@ def test_readdir_gives_each_entry_in_use_and_then_0():
     program = report(
         open_("d"),
         *[step] * 6,
+        lseek(0, 0, "SEEK_CUR"),  # one an entry given, none for the end
         lseek(0, 0, "SEEK_SET"),
         step,
         open_("f"),
@@ -390,6 +391,7 @@ def test_readdir_gives_each_entry_in_use_and_then_0():
         str(three),
         "0",
         "0",  # the end, and still the end
+        "4",
         "0",
         ".",
         str(d),
