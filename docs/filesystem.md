@@ -117,7 +117,8 @@ RAM pages from `BOOT_PAGE` and jumps to `BOOT_ENTRY`. `tools/fs.py new
 (the kernel, the firmware and the built-in programs) in the first run
 of free blocks long enough, never a superblock, and fill the record in,
 its entry the image's own `FW_BOOT` (an image built with another
-`NKCODE` boots where it was built to; one that names none is refused).
+`NKCODE` boots where it was built to; one that names none, or an
+entry outside the pages it loads, is refused).
 The boot ROM reads block 0's record alone, but both superblocks carry
 it: the filesystem keeps the record it mounted with and writes it into
 every superblock it writes, and never allocates the kernel's blocks. So
