@@ -6,7 +6,7 @@ use crate::layout::*;
 use crate::mem::uva;
 use crate::proc::Proc;
 use crate::trytes;
-use crate::word::{Word, store_at, time};
+use crate::word::{Time, Word, store_at};
 
 /// proc(pid, buffer): the PI_ words of process or thread pid at buffer.
 #[unsafe(no_mangle)]
@@ -105,7 +105,8 @@ pub fn name(p: Proc, at: *mut u8, left: Word) {
     }
 }
 
-/// sleep(until): wait until the clock reaches until. wake_sleepers
+/// sleep(low, high): wait until the clock reaches the time in a1 and a2,
+/// its low and high words (word.rs, Time). wake_sleepers
 /// (sched.rs), which pick runs while anyone sleeps, makes it ready
 /// again; a hart with nothing to run sets its timer for the earliest
 /// (idle, kernel/sched.s). 1: it sleeps, and the stub schedules.
@@ -113,32 +114,32 @@ pub fn name(p: Proc, at: *mut u8, left: Word) {
 pub extern "C" fn rk_sys_sleep(p: *mut u8) -> i32 {
     let p = Proc(p);
     p.set(PCB_A0, 0); // what it returns, now or once woken
-    if time() >= p.get(PCB_A1) {
+    let until = p.time(PCB_A1, PCB_A2);
+    if Time::now() >= until {
         return 0; // that time has come
     }
-    p.set(PCB_STATE, ST_SLEEP); // its saved a1 keeps the time
-    crate::sched::sleeps_until(p, p.get(PCB_A1));
+    p.set(PCB_STATE, ST_SLEEP); // its saved a1 and a2 keep the time
+    crate::sched::sleeps_until(p, until);
     1
 }
 
-/// alarm(until, how): set the caller's alarm, or cancel it with NO_ALARM;
-/// it gives a notice, or with ALARM_SIGNAL sends its process SIGALRM. It
-/// waits with the sleepers: wake_sleepers rings it.
+/// alarm(low, high, how): set the caller's alarm for the time in a1 and
+/// a2, as sleep's, or cancel it with a time below 0 (NO_ALARM); it gives
+/// a notice, or with ALARM_SIGNAL sends its process SIGALRM. It waits
+/// with the sleepers: wake_sleepers rings it.
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_sys_alarm(p: *mut u8) {
     let p = Proc(p);
-    let how = p.get(PCB_A2);
+    let how = p.get(PCB_A3);
     if how != ALARM_NOTICE && how != ALARM_SIGNAL {
         p.set(PCB_A0, E_INVAL);
         return;
     }
     p.set(PCB_SIGALRM, how);
-    p.set(PCB_ALARM, 0);
-    let until = p.get(PCB_A1);
-    if until >= 0 {
-        // 0 means none: time 1 has come as surely.
-        p.set(PCB_ALARM, until.max(1));
-        crate::sched::sleeps_until(p, until.max(1));
+    let until = p.time(PCB_A1, PCB_A2);
+    p.set_alarm((until >= Time { high: 0, low: 0 }).then_some(until));
+    if let Some(at) = p.alarm() {
+        crate::sched::sleeps_until(p, at);
     }
     p.set(PCB_A0, 0);
 }

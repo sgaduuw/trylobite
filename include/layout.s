@@ -165,6 +165,12 @@
         .equ  IE_EXT, 9                   # sie trit 2
         .equ  IE_SOFT, 27                 # sie trit 3
         .equ  QUANTUM, 10000              # timer slice, in emulator ticks: 10 ms
+        .equ  TIMEH_TICKS, 7625597484987  # what one of timeh is worth: 3^27 ticks.
+                                          # The clock counts in 54 trits, read
+                                          # as two words, timeh x 3^27 + time
+                                          # (detrytus isa.md 8.2), and every time
+                                          # the kernel keeps or takes is two
+                                          # words too, low then high
 
 # --- harts (detrytus isa.md 5.6, platform.md Harts) ---------------------------
 # The kernel runs on harts -HART_MAX .. HART_MAX, the middle nine; others
@@ -564,8 +570,9 @@
                                           # string at a1 (its last part after a /,
                                           # PROC_NAME_MAX code points of it): 0,
                                           # E_FAULT
-        .equ  SYS_SLEEP, 38               # sleep(until): wait until the time CSR
-                                          # reaches a1: 0. Absolute, so a loop
+        .equ  SYS_SLEEP, 38               # sleep(low, high): wait until the clock
+                                          # reaches the time a1 (low word), a2
+                                          # (high word): 0. Absolute, so a loop
                                           # that adds its period each time keeps
                                           # step (bin/top, bin/sleep)
         .equ  SYS_NOTIFY, 39              # notify(pid): tell process a1, without
@@ -574,15 +581,17 @@
                                           # NOTE_SIGNAL notice naming the caller,
                                           # once however often it was notified
                                           # since: 0, E_NOPROC, E_SELF
-        .equ  SYS_ALARM, 40               # alarm(until, how): when the time CSR
-                                          # reaches a1, the caller's receive gives
-                                          # a NOTE_ALARM notice (a2 =
+        .equ  SYS_ALARM, 40               # alarm(low, high, how): when the clock
+                                          # reaches the time a1, a2 (as sleep's),
+                                          # the caller's receive gives a
+                                          # NOTE_ALARM notice (a3 =
                                           # ALARM_NOTICE), or its process gets
                                           # SIGALRM (ALARM_SIGNAL); a later alarm
-                                          # replaces an earlier one, and
-                                          # NO_ALARM cancels it: 0
+                                          # replaces an earlier one, and a time
+                                          # below 0 (NO_ALARM, high 0) cancels
+                                          # it: 0, E_INVAL
         .equ  NO_ALARM, -1
-        .equ  ALARM_NOTICE, 0             # alarm's a2: a NOTE_ALARM notice,
+        .equ  ALARM_NOTICE, 0             # alarm's a3: a NOTE_ALARM notice,
         .equ  ALARM_SIGNAL, 1             # or SIGALRM for the caller's process
         .equ  SYS_BRK,   41               # brk(end): make the caller's heap reach
                                           # end, in whole pages from its start,
@@ -1364,12 +1373,15 @@
                                           # caller of its has PCB_INTR set
         .equ  PCB_SLICE,  174             # a thread's own: when its slice ends,
                                           # set when pick dispatches it (sched.s)
-                                          # and armed by each resume until the next
+                                          # and armed by each resume until the
+                                          # next: the low word, PCB_SLICEH the high
         .equ  PCB_RESV,   177             # a thread's own: how many descriptors
                                           # are reserved for its held call and not
                                           # yet filled (desc.rs): the reply walks
                                           # its table only when this is not 0
-        # 180 to 188 are still free
+        .equ  PCB_SLICEH, 180             # PCB_SLICE's high word
+        .equ  PCB_ALARMH, 183             # PCB_ALARM's high word
+        # 186 to 188 are still free
         .equ  PCB_TURN,   189             # receive: the caller it took last
         .equ  PCB_DESCS,  192             # NDESC descriptors, three words each: the
                                           # server plus 1 (0 for none), the handle
@@ -1388,7 +1400,8 @@
         .equ  PCB_FPU,    PCB_NAME + PROC_NAME + 1   # its coprocessor bank, FPU_REGS
                                           # words in FPU_SAVED's order (trap.s)
         .equ  PCB_ALARM,  PCB_FPU + 3 * FPU_REGS   # when its alarm goes off,
-                                          # or 0 for none (alarm stores 1 for 0)
+                                          # the low word (PCB_ALARMH the high), or
+                                          # both 0 for none (alarm stores 1 for 0)
         .equ  PCB_RANG,   PCB_ALARM + 3   # 1 once it has gone off, until receive
                                           # tells it
         .equ  PCB_SIGNALS, PCB_RANG + 2   # NPROC trytes (in the words from
@@ -1474,7 +1487,8 @@
                                           # for the reply
         .equ  ST_RECEIVE, -9              # blocked in SYS_RECEIVE
         .equ  ST_LOOKUP, -10              # blocked in SYS_LOOKUP, waiting
-        .equ  ST_SLEEP,  -11              # blocked in SYS_SLEEP, until its saved a1
+        .equ  ST_SLEEP,  -11              # blocked in SYS_SLEEP, until the time in
+                                          # its saved a1 (low) and a2 (high)
         .equ  ST_STOPPED, -12             # its process is stopped (PCB_STOP): it
                                           # runs again at SIGCONT
         .equ  ST_LOADING, -13             # spawnw has made it, and its image is

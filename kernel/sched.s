@@ -25,9 +25,9 @@ pick:
         call  rk_pick
         beqz  a0, 1f
         mv    s0, a0                   # it is ST_RUNNING now
-        csrr  t0, time                 # a whole slice from now: its own,
-        addi  t0, t0, QUANTUM          # which each resume arms until the
-        sw    t0, PCB_SLICE(s0)        # next pick, its calls included
+        call  slice_end                # a whole slice from now: its own,
+        sw    a0, PCB_SLICE(s0)        # which each resume arms until the
+        sw    a1, PCB_SLICEH(s0)       # next pick, its calls included
         j     resume
 1:      call  rk_stuck                 # nobody is ready: why?
         beqz  a0, idle                 # someone may yet wake
@@ -68,8 +68,10 @@ idle:
         li    t0, IE_SOFT + IE_EXT     # hart 0 also wakes for hot-plug events
 2:      lw    t1, sleepers             # and for the earliest sleeper's time
         beqz  t1, 2f
-        lw    t1, next_wake
-        csrw  stimecmp, t1
+        lw    t1, next_wake            # (interrupts are off in the kernel,
+        csrw  stimecmp, t1             # so the two words go in either
+        lw    t1, next_wakeh           # order: detrytus isa.md 8.4)
+        csrw  stimecmph, t1
         addi  t0, t0, IE_TIMER
 2:      csrw  sie, t0
         addi  t1, tp, HART_MAX         # s2: its entry in the tables of
@@ -119,6 +121,21 @@ current_pid:
         sub   t0, s0, t0
         li    t1, PCB_SIZE
         div   a0, t0, t1
+        ret
+
+# slice_end: a0, a1 = the time QUANTUM ticks from now, its low and high
+# words. The clock is read high, low, high, again until the high word
+# held, so the two agree (detrytus isa.md 8.2), and a low word that
+# wraps carries into the high. Clobbers t0.
+slice_end:
+1:      csrr  a1, timeh
+        csrr  a0, time
+        csrr  t0, timeh
+        bne   a1, t0, 1b
+        addi  t0, a0, QUANTUM
+        bge   t0, a0, 2f
+        addi  a1, a1, 1
+2:      mv    a0, t0
         ret
 
 # Power off with exit code a0.

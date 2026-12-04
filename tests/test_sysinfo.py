@@ -217,6 +217,7 @@ def test_hartinfo_counts_each_harts_user_and_idle_ticks():
         csrr  a1, time
         li    t0, 1000000
         add   a1, a1, t0
+        li    a2, 0                    # the time's high word
         li    a0, SYS_SLEEP
         sys""",
         hartinfo("0"),
@@ -264,6 +265,7 @@ def test_hartinfo_tells_harts_apart():
         csrr  a1, time
         li    t0, 2000000
         add   a1, a1, t0
+        li    a2, 0                    # the time's high word
         li    a0, SYS_SLEEP
         sys""",
         hartinfo("1"),
@@ -458,6 +460,7 @@ def test_proc_counts_the_ticks_each_process_runs():
         csrr  a1, time
         li    t0, 300000
         add   a1, a1, t0
+        li    a2, 0                    # the time's high word
         li    a0, SYS_SLEEP
         sys
 {proc("1")}
@@ -498,6 +501,7 @@ def test_a_sleeper_wakes_on_time_beside_a_busy_process():
         li    t0, {L["QUANTUM"] // 5}
         add   s0, s0, t0
         mv    a1, s0
+        li    a2, 0                    # the time's high word
         li    a0, SYS_SLEEP
         sys
         csrr  s1, time
@@ -535,7 +539,8 @@ def alarm_lateness(call: str) -> int:
         csrr  s0, time
         addi  s0, s0, 300              # s0: when it rings
         mv    a1, s0
-        li    a2, ALARM_SIGNAL
+        li    a2, 0                    # the time's high word
+        li    a3, ALARM_SIGNAL
         li    a0, SYS_ALARM
         sys
 1:      li    a0, {call}
@@ -576,6 +581,7 @@ def test_sleep_waits_for_the_clock_and_is_not_a_deadlock():
         li    t0, 200000
         add   s0, s0, t0
         mv    a1, s0
+        li    a2, 0                    # the time's high word
         li    a0, SYS_SLEEP
         sys
         mv    s1, a0
@@ -584,6 +590,7 @@ def test_sleep_waits_for_the_clock_and_is_not_a_deadlock():
         blt   t0, s0, 1f               # woken early
         li    a1, 0
 1:      add   a1, a1, s1
+        li    a2, 0                    # the time's high word
         li    a0, SYS_SLEEP            # a time gone by: at once
         li    a1, 0
         sys
@@ -619,6 +626,7 @@ def test_a_sleeper_can_be_killed():
 """
     sleeper = """
         li    a1, 1000000000
+        li    a2, 0                    # the time's high word
         li    a0, SYS_SLEEP
         sys
         li    a1, 5

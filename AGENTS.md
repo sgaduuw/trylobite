@@ -295,9 +295,19 @@ pipe.
   program of the kernel image calls `SYS_NAME` first thing, so ps can
   name it (a disk program is named after its argv[0]); a new one should
   too. `PCB_CPU` counts user-mode ticks, from `resume` to the next trap.
-  A process in `SYS_SLEEP` is `ST_SLEEP` until its saved a1; `pick`
-  wakes sleepers while `sleepers` is set, and `idle` sets the timer for
-  the earliest, so a sleeper is never counted as a deadlock.
+  A process in `SYS_SLEEP` is `ST_SLEEP` until the time in its saved a1
+  and a2; `pick` wakes sleepers while `sleepers` is set, and `idle` sets
+  the timer for the earliest, so a sleeper is never counted as a deadlock.
+- **A time is two words, a length one.** The clock counts in 54 trits
+  (detrytus isa.md 8.2), so every deadline the kernel keeps or a call
+  takes is a pair, low then high (`word::Time` in the Rust, compared high
+  first; `slice_end` and the pair compares in `resume` in the assembly),
+  and the timer's compare value is written as `stimecmp` and
+  `stimecmph`. Read the clock high, low, high until the high word held.
+  A length of time (ticks run, ticks waited) may stay a difference of
+  low words where the machine's `sub` takes it, which wraps; Rust's
+  arithmetic on a `Word` does not wrap at a word, and a value outside one
+  does not survive a store (CONTEXT.md, Times are two words).
 - **Descriptors are capabilities** (`kernel/rust/trykern/src/desc.rs`). A descriptor is
   (server, handle) in the process record, put there only by that server
   (`SYS_GIVE`, or `SYS_FILL` into one it reserved, to a process whose
@@ -319,8 +329,9 @@ pipe.
   guess whether a caller has one free.
 - **Signals go to a process, masks belong to threads**
   (`kernel/rust/trykern/src/signal.rs`, docs/kernel.md, Signals).
-  `kill(pid, for, sig)` takes the signal in `a3` and `alarm(until, how)`
-  its kind in `a2`: a new caller sets both. A process that catches a
+  `kill(pid, for, sig)` takes the signal in `a3` and `alarm(low, high,
+  how)` its kind in `a3`, after its time's two words: a caller sets all
+  of them. A process that catches a
   signal gets `E_INTR` from a call the signal cut short, and must call
   again: trystd's `sys` does, so Rust never sees it; an assembly program
   that catches must loop itself. So must one that may be stopped while a

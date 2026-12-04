@@ -22,7 +22,8 @@ log_base:   .word 0                    # the log page's first tryte, through the
                                        # direct map; 0 until boot gives it one
 log_pos:    .word 0                    # code points ever printed (console.s)
 sleepers:   .word 0                    # 1 while a process may sleep or have an alarm set
-next_wake:  .word 0                    # ... and the earliest time one waits for
+next_wake:  .word 0                    # ... and the earliest time one waits for,
+next_wakeh: .word 0                    # low word and high (TIMEH_TICKS)
 clock_secs: .word 0                    # the time of day's offset from the real-time
 clock_us:   .word 0                    # clock: seconds, then 0..999,999 µs (SYS_STEPCLOCK)
 nready:     .word 0                    # how many processes are ST_READY (rk_pick)
@@ -65,7 +66,8 @@ hart_waits: .words NHART               # the time it began to wait for work, 0
                                        # while not idle (kernel/sched.s)
 booted:     .word 0                    # the real-time clock at boot, Unix seconds
 load_avg:   .words 3                   # load averages, LOAD_ONE a process (sched.rs)
-next_load:  .word 0                    # the time CSR when the next sample is due
+next_load:  .word 0                    # when the next sample is due, low word
+next_loadh: .word 0                    # and high
 
 names:  .words NSRV * SRV / 3          # server names (rust/trykern/src/names.rs)
 

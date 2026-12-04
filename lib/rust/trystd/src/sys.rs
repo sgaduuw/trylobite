@@ -77,10 +77,14 @@ pub fn put_word_i64(address: usize, w: i64) {
     unsafe { raw_word_put(address, w as u32, (w >> 32) as i32) }
 }
 
-/// The time CSR: ticks since boot, the clock for intervals.
+/// The time CSR: ticks since boot, the clock for intervals. The clock
+/// counts in 54 trits, two words (lib/rust/start.s, ticks), and an i64
+/// holds every time the emulator counts to: it stops at 3^39 - 1
+/// (detrytus platform.md, Time).
 pub fn ticks() -> i64 {
     let low = unsafe { raw_ticks() };
-    ((more(0) as i64) << 32) | low as i64
+    let word = ((more(0) as i64) << 32) | low as i64;
+    more(1) as i64 * TIMEH_TICKS + word
 }
 
 /// Wait until the time CSR reaches `until` (SYS_SLEEP, absolute).

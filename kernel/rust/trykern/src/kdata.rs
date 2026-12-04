@@ -15,6 +15,7 @@ unsafe extern "C" {
     static names: u8;
     static sleepers: u8;
     static next_wake: u8;
+    static next_wakeh: u8;
     static clock_secs: u8;
     static clock_us: u8;
     static nready: u8;
@@ -43,6 +44,7 @@ unsafe extern "C" {
     static booted: u8;
     static load_avg: u8;
     static next_load: u8;
+    static next_loadh: u8;
 }
 
 macro_rules! word_of {
@@ -58,9 +60,9 @@ macro_rules! word_of {
 pub mod read {
     use crate::word::{Word, load};
     word_of!(
-        ticks, ram_pages, free_count, log_base, log_pos, sleepers, next_wake, irq_armed, free_head,
-        fresh_page, next_slot, nprog, nready, nidle, booted, next_load, clock_secs, clock_us,
-        nsleep, run_head, nrun
+        ticks, ram_pages, free_count, log_base, log_pos, sleepers, next_wake, next_wakeh,
+        irq_armed, free_head, fresh_page, next_slot, nprog, nready, nidle, booted, next_load,
+        next_loadh, clock_secs, clock_us, nsleep, run_head, nrun
     );
 }
 
@@ -77,8 +79,9 @@ macro_rules! set_word_of {
 pub mod write {
     use crate::word::{Word, store};
     set_word_of!(
-        sleepers, next_wake, ram_pages, free_count, free_head, fresh_page, next_slot, irq_armed,
-        nready, nidle, booted, next_load, clock_secs, clock_us, nsleep, run_head, nrun
+        sleepers, next_wake, next_wakeh, ram_pages, free_count, free_head, fresh_page, next_slot,
+        irq_armed, nready, nidle, booted, next_load, next_loadh, clock_secs, clock_us, nsleep,
+        run_head, nrun
     );
 }
 

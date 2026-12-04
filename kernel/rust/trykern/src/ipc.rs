@@ -440,7 +440,7 @@ pub fn client_of(p: Proc, pid: Word) -> Option<Proc> {
 pub extern "C" fn rk_ipc_ended(p: *mut u8, pid: i32) {
     let p = Proc(p);
     let pid = pid as Word;
-    p.set(PCB_ALARM, 0); // nobody to ring for now
+    p.set_alarm(None); // nobody to ring for now
     let parent = p.get(PCB_PARENT);
     let parent = (parent >= 0).then(|| Proc::of(parent));
     for q in Proc::table() {

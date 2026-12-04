@@ -1,0 +1,54 @@
+//! rtime: trystd's clock past +H27, tried from inside a program
+//! (tests/test_wide_time.py). The kernel takes and gives times as two
+//! words, and lib/rust/start.s turns them into the i64 trystd's callers
+//! see and back, so ticks, sleep_until, sleep_ticks and alarm count on
+//! once the clock's low word has passed the largest word.
+#![no_std]
+
+use core::sync::atomic::{AtomicBool, Ordering};
+use trystd::prelude::*;
+use trystd::signal::{self, Handler};
+use trystd::sys;
+
+trystd::main!(run);
+
+/// The largest word, (3^27 - 1) / 2 ticks, some 44 days of idle time.
+const H27: i64 = 3_812_798_742_493;
+
+static RANG: AtomicBool = AtomicBool::new(false);
+
+fn rang(_: i32) {
+    RANG.store(true, Ordering::SeqCst);
+}
+
+fn run() -> io::Result<()> {
+    // In two sleeps, as test_wide_time.py's cross: the first pick after
+    // a long idle catches up the load averages.
+    sys::sleep_until(H27 - 1_000_000);
+    sys::sleep_until(H27 - 100_000);
+    let start = sys::ticks();
+    println!("short {}", start < H27);
+
+    let until = start + 200_000; // across +H27
+    sys::sleep_until(until);
+    let woke = sys::ticks();
+    println!("slept {} {} past {}", woke >= until, woke < until + 1_000_000, woke > H27);
+    let before = sys::ticks();
+    thread::sleep_ticks(50_000);
+    println!("nap {}", sys::ticks() - before >= 50_000);
+
+    signal::signal(signal::SIGALRM, Handler::Catch(rang))?;
+    let set = sys::ticks();
+    signal::alarm(3_000);
+    while !RANG.load(Ordering::SeqCst) {
+        thread::sleep_ticks(1_000);
+    }
+    println!("alarm {}", sys::ticks() - set >= 3_000);
+
+    RANG.store(false, Ordering::SeqCst);
+    signal::alarm(3_000);
+    signal::cancel_alarm();
+    thread::sleep_ticks(10_000);
+    println!("cancelled {}", !RANG.load(Ordering::SeqCst));
+    Ok(())
+}

@@ -326,7 +326,8 @@ INIT = report(
         li    t0, 40 * QUANTUM
         add   a1, a1, t0
         li    a0, SYS_ALARM
-        li    a2, ALARM_NOTICE
+        li    a2, 0                    # the time's high word
+        li    a3, ALARM_NOTICE
         sys"""
     + NOTICE,
     "li a0, SYS_REPLY\n        mv a1, s3\n        li a2, E_INTR\n        sys",

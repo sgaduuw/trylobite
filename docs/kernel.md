@@ -178,9 +178,9 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 35 | `info(buffer)` | the `SI_` words at the word-aligned `buffer` (System tools): 0; −12 not all in one page of the caller's |
 | 36 | `proc(pid, buffer)` | the `PI_` words of process or thread `pid` at the word-aligned `buffer`: 0; −2 no such process (a free slot), −12 as `info` |
 | 37 | `name(string)` | names the caller after the string: its part after the last `/`, at most 8 code points: 0; −12 not in the caller's memory |
-| 38 | `sleep(until)` | waits until the `time` CSR reaches `until`: 0 |
+| 38 | `sleep(low, high)` | waits until the clock reaches the time `high` × 3^27 + `low` (two words, as the clock counts: System tools): 0 |
 | 39 | `notify(pid)` | tells process `pid`, without waiting, that the caller wants its attention: its `receive` gives a `NOTE_SIGNAL` notice naming the caller, once however often it was notified since: 0; −2 no such process, −3 `pid` is the caller |
-| 40 | `alarm(until, how)` | when the `time` CSR reaches `until`, the caller's `receive` gives a `NOTE_ALARM` notice (`how` `ALARM_NOTICE`, 0), or its process gets `SIGALRM` (`ALARM_SIGNAL`, 1); a later alarm replaces an earlier one, and `NO_ALARM` (−1) cancels it: 0; −10 another `how` |
+| 40 | `alarm(low, high, how)` | when the clock reaches the time `low`, `high` (as `sleep`'s), the caller's `receive` gives a `NOTE_ALARM` notice (`how` `ALARM_NOTICE`, 0), or its process gets `SIGALRM` (`ALARM_SIGNAL`, 1); a later alarm replaces an earlier one, and a time below 0, such as `NO_ALARM` (−1) with `high` 0, cancels it: 0; −10 another `how` |
 | 41 | `brk(end)` | makes the caller's heap reach `end`, in whole zeroed pages from its start, the first tryte of the page after its image: the break, the first address past the heap (at first, its start); an `end` inside the heap, or `BRK_QUERY` (0), only asks, since the heap never shrinks; −10 (`E_INVAL`) for an `end` below its start or past `USER_TOP`, −3 (`E_NOMEM`) when the pages are not there, and then it maps none |
 | 42 | `clock()` | the time of day, from the machine's real-time clock: `a0` whole seconds since 1970-01-01 00:00:00 UTC (Unix time, negative before 1970), `a1` the microseconds past that second, 0 to 999,999; it cannot fail (System tools, The time of day) |
 | 43 | `stepclock(seconds, micros)` | moves the time of day `clock` gives by `seconds` and `micros` (−999,999 to 999,999, of the seconds' sign when they are not 0): 0; −10 (`E_INVAL`) for micros out of range or of the other sign, −21 (`E_PERM`) for a caller that is not init's child: only the servers and the programs `/etc/init` names may (The time of day) |
@@ -262,11 +262,26 @@ in `LOAD_ONE` (19,683) parts of one process. `pick` samples them every
 `LOAD_PERIOD` (5,000,000) ticks, which is Unix's 5 seconds at a
 microsecond a tick. A busy hart picks every quantum, so periods that
 passed with no pick were ones every hart idled through: they count as
-no load, and only the last as what is runnable at the late pick. The `time` CSR counts one tick per step
+no load, and only the last as what is runnable at the late pick. Once
+every average is 0, the periods before the last change nothing, and the
+pick passes them in strides rather than one at a time (a machine idle
+for days has hundreds of thousands). The `time` CSR counts one tick per step
 (detrytus platform.md, Time), so the times `ps` and `top` give a
 process are in ticks, as is `sleep TICKS`; `sleep 2s`, `uptime`, top's
 uptime and `ping` measure real time with the monotonic clock (The
 time of day).
+
+The clock counts in 54 trits, read as two words: `timeh` × 3^27 +
+`time` (detrytus isa.md 8.2). Every time the kernel keeps or takes is
+two words too, low then high: the timer's compare value, each slice's
+end, sleep's and alarm's times, the earliest sleeper's and when the
+next load sample is due. A time in one word would be in the past for
+good once the low word passed the largest word, +H27, some 44 days of
+idle time at a microsecond a tick (CONTEXT.md, Times are two words).
+Lengths of time, such as the ticks a process ran, are still differences
+of low words, which the machine's `sub` gets right across that wrap.
+trystd's `sys::ticks`, `sleep_until` and `alarm_until` take and give an
+`i64`, which `lib/rust/start.s` turns into the two words and back.
 
 **Harts.** `hartinfo(hart, buffer)` fills, for one of the middle nine
 harts, `HI_TIME` (the clock as it read the rest), `HI_STARTED` (when
@@ -451,8 +466,8 @@ in process `pid`'s notices and returns at once; the next `receive`
 there gives `NOTE_SIGNAL` naming the caller, once, however often it was
 notified since. A server may notify a client that is calling it, and a
 client a server it calls, without either waiting on the other: this is
-how the network server tells the IP server a frame has come. `alarm(until)`
-gives a `NOTE_ALARM` from `receive` once the clock reaches `until`, for
+how the network server tells the IP server a frame has come. `alarm`
+gives a `NOTE_ALARM` from `receive` once the clock reaches its time, for
 timeouts; a process has one alarm, and setting it again replaces it.
 A process waiting for an alarm keeps the machine on, as a sleeper
 does.
@@ -750,7 +765,7 @@ to the console's foreground, and a background read of the console
 `SIGTTIN`; the pipe server sends `SIGPIPE` to a process
 writing to a pipe nobody can read, as well as failing the write with
 `E_PIPE` (or answering how much went in, if some did before the
-reader went); `alarm(until, ALARM_SIGNAL)` sends `SIGALRM`; a child's end
+reader went); `alarm` with `ALARM_SIGNAL` sends `SIGALRM`; a child's end
 or stop sends its parent `SIGCHLD`; `bin/kill` and the shell's `kill`
 send any. A fault is not a
 signal: it ends the process as `WAIT_FAULTED`. No signal reaches one

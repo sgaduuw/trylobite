@@ -1254,7 +1254,8 @@ ip_rearmt:
         addi  t1, t1, -1
         bnez  t1, 7b
         li    a0, SYS_ALARM
-        li    a2, ALARM_NOTICE
+        li    a2, 0                    # the high word
+        li    a3, ALARM_NOTICE
         sys
         ret
 
