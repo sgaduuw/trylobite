@@ -370,7 +370,7 @@ def pages(*numbers: int) -> list[fs.Block]:
 def test_a_kernel_goes_in_free_blocks_that_the_boot_record_names(tmp_path):
     made = Filesystem.new(12)
     made.write("a", "x")
-    made.set_boot(pages(1, 2, 3))
+    made.set_boot(pages(1, 2, 3), L["FW_BOOT"])
     boot = made.boot_blocks()
     assert len(boot) == 3
     head = made.raw()[0]
@@ -386,7 +386,7 @@ def test_a_kernel_goes_in_free_blocks_that_the_boot_record_names(tmp_path):
 
 def test_a_kernel_never_goes_in_block_1():
     made = Filesystem.new(12)
-    made.set_boot(pages(1))
+    made.set_boot(pages(1), L["FW_BOOT"])
     assert made.boot_blocks() == range(2, 3)
     heads = [made.raw()[b].word(L["FS_HEAD_BOOT"]) for b in (0, 1)]
     assert heads == [L["BOOT_MAGIC"]] * 2
@@ -403,12 +403,12 @@ def test_the_record_sits_between_the_header_and_the_superblock():
 def test_a_new_kernel_replaces_the_old_one():
     made = Filesystem.new(12)
     free = len(made.free_blocks())
-    made.set_boot(pages(1, 2))
+    made.set_boot(pages(1, 2), L["FW_BOOT"])
     assert len(made.free_blocks()) == free - 2
-    made.set_boot(pages(1, 2, 3, 4))
+    made.set_boot(pages(1, 2, 3, 4), L["FW_BOOT"])
     assert len(made.boot_blocks()) == 4
     assert len(made.free_blocks()) == free - 4  # the old blocks were free again
-    made.set_boot(pages(1))
+    made.set_boot(pages(1), L["FW_BOOT"])
     assert len(made.free_blocks()) == free - 1
 
 
@@ -425,8 +425,8 @@ def test_a_kernel_needs_a_free_run_of_blocks():
         if all(b in free for b in range(i, j))
     )
     with pytest.raises(FsError, match="no space left"):
-        made.set_boot(pages(*range(1, run + 2)))
-    made.set_boot(pages(*range(1, run + 1)))
+        made.set_boot(pages(*range(1, run + 2)), L["FW_BOOT"])
+    made.set_boot(pages(*range(1, run + 1)), L["FW_BOOT"])
     assert len(made.boot_blocks()) == run
 
 
@@ -441,8 +441,8 @@ def test_a_kernel_leaves_the_reserve_and_says_the_disk_is_full():
     fits = len(free) - reserve
     assert longest > fits  # a run is there: only the reserve refuses it
     with pytest.raises(FsError, match="no space left"):
-        made.set_boot(pages(*range(1, fits + 2)))
-    made.set_boot(pages(*range(1, fits + 1)))
+        made.set_boot(pages(*range(1, fits + 2)), L["FW_BOOT"])
+    made.set_boot(pages(*range(1, fits + 1)), L["FW_BOOT"])
     assert len(made.boot_blocks()) == fits
     made.check()
 
@@ -465,8 +465,28 @@ def test_a_kernel_image_is_its_ram_pages_from_page_1():
         fs.boot_image(fake_dti(-PAGE, [5]))
 
 
-def fake_dti(start: int, trytes: list[int]) -> bytes:
-    """A .dti image of one segment, with empty metadata."""
+def test_a_kernel_boots_at_its_own_entry_not_the_tools(tmp_path, capsys):
+    # An image built with another layout (an older NKCODE) has its own
+    # FW_BOOT: the boot record takes that, and an image that names none
+    # is refused rather than given the tools' FW_BOOT, where it would trap.
+    disk = tmp_path / "disk.img"
+    Filesystem.new(12).save(disk)
+    entry = L["FW_BOOT"] - 3 * PAGE
+    old = tmp_path / "old.dti"
+    old.write_bytes(fake_dti(PAGE, [7], {"FW_BOOT": entry}))
+    assert fs.main(["boot", str(disk), str(old)]) == 0
+    head = Filesystem.load(disk).raw()[0]
+    assert head.word(L["BOOT_ENTRY"]) == entry
+    bare = tmp_path / "bare.dti"
+    bare.write_bytes(fake_dti(PAGE, [7]))
+    assert fs.main(["boot", str(disk), str(bare)]) == 1
+    assert "names no FW_BOOT" in capsys.readouterr().err
+    assert Filesystem.load(disk).raw()[0].word(L["BOOT_ENTRY"]) == entry  # kept
+
+
+def fake_dti(start: int, trytes: list[int], symbols: dict | None = None) -> bytes:
+    """A .dti image of one segment, its metadata empty or naming symbols."""
+    import json
     import struct
 
     trits = []
@@ -480,10 +500,11 @@ def fake_dti(start: int, trytes: list[int]) -> bytes:
         sum((trits[i + k] + 1) * 3**k for k in range(5))
         for i in range(0, len(trits), 5)
     )
+    meta = json.dumps({"symbols": symbols} if symbols else {}).encode()
     return (
         fs.DTI_MAGIC
-        + struct.pack("<I", 2)
-        + b"{}"
+        + struct.pack("<I", len(meta))
+        + meta
         + struct.pack("<I", 1)
         + struct.pack("<qI", start, len(trytes))
         + data

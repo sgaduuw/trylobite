@@ -174,11 +174,12 @@ def bootable_disk(**texts: str) -> tuple:
     grew a block, and that size's system image is already built for every
     other test. HEADROOM free blocks are asserted, so growth fails here
     saying how many are left."""
-    from tools.fs import Filesystem, boot_image
+    from tools.fs import Filesystem, boot_entry, boot_image
 
     path, blocks = bin_disk(**texts)
     made = Filesystem.load(path)
-    made.set_boot(boot_image(assemble_file(ROOT / "shell.s").path.read_bytes()))
+    image = assemble_file(ROOT / "shell.s").path.read_bytes()
+    made.set_boot(boot_image(image), boot_entry(image))
     made.save(path)
     info = made.info()
     assert len(info["free"]) >= HEADROOM, (

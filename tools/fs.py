@@ -194,6 +194,15 @@ def superblock_sum(block: Block) -> int:
 # --- programs ---------------------------------------------------------------------
 
 
+def dti_metadata(data: bytes) -> dict:
+    """A detrytus image's (.dti) metadata: its symbols and labels, when
+    the assembler wrote them."""
+    if data[:4] != DTI_MAGIC:
+        raise FsError("not a detrytus image")
+    (meta_len,) = struct.unpack_from("<I", data, 4)
+    return json.loads(data[8 : 8 + meta_len])
+
+
 def read_dti(data: bytes) -> list[tuple[int, list[int]]]:
     """The segments of a detrytus image (.dti): each one's first address
     and its trytes. Five trits to a byte, least significant first, each
@@ -260,6 +269,19 @@ def boot_image(data: bytes) -> list[Block]:
     if not pages:
         raise FsError("a kernel to boot has nothing in RAM pages")
     return [pages.get(p, Block.blank()) for p in range(1, max(pages) + 1)]
+
+
+def boot_entry(data: bytes) -> int:
+    """Where an assembled kernel starts: its own FW_BOOT, which moves with
+    its layout (NKCODE), so an image built with another layout boots
+    where it was built to, not where these tools' layout says."""
+    entry = dti_metadata(data).get("symbols", {}).get("FW_BOOT")
+    if entry is None:
+        raise FsError(
+            "a kernel to boot names no FW_BOOT, its entry: assemble it "
+            "from a build that includes include/layout.s, such as shell.s"
+        )
+    return entry
 
 
 def is_program(trytes: list[int]) -> bool:
@@ -480,12 +502,12 @@ class Filesystem:
         boot = self.info()["boot"]
         return range(boot[0], boot[0] + boot[1]) if boot else range(0)
 
-    def set_boot(self, image: list[Block]) -> None:
+    def set_boot(self, image: list[Block], entry: int) -> None:
         """Put a kernel's pages (boot_image) in the first run of free
         blocks that holds them, freeing the one there was, and point the
-        boot record at them."""
+        boot record at them and at its entry (boot_entry)."""
         trytes = [t for block in image for t in block.trytes]
-        self._run("boot", self._file("boot", trytes), "1", str(L["FW_BOOT"]))
+        self._run("boot", self._file("boot", trytes), "1", str(entry))
 
     # --- what is there
 
@@ -1046,7 +1068,8 @@ def change(args: argparse.Namespace) -> None:
     if args.command == "put":
         put(fs, args.file, args.path)
     elif args.command == "boot":
-        fs.set_boot(boot_image(kernel(args.kernel)))
+        image = kernel(args.kernel)
+        fs.set_boot(boot_image(image), boot_entry(image))
     elif args.command == "mkdir":
         fs.mkdir(args.path)
     elif args.command == "chmod":
@@ -1123,7 +1146,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "new":
             fs = Filesystem.new(args.blocks)
             if args.boot:
-                fs.set_boot(boot_image(kernel(args.boot)))
+                image = kernel(args.boot)
+                fs.set_boot(boot_image(image), boot_entry(image))
             for file in args.files:
                 put(fs, file)
             fs.save(args.image)
