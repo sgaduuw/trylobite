@@ -3,6 +3,8 @@ kernel/proc.s): its log, a summary of the machine, each process, a
 process's name and the user-mode ticks it ran; and waiting for the clock
 (sleep), and kill from any process."""
 
+import pytest
+
 from tests.kernel import RAM_PAGES, run
 from tests.test_files import L, report, said
 
@@ -350,6 +352,51 @@ def test_proc_says_a_process_and_name_names_it():
     result = run(program)
     assert said(result)[:5] == [0, 0, L["ST_RUNNING"], L["NO_PARENT"], 4]
     assert "abcdefgh0 " in result.console  # its last part, cut to 8; then 0
+
+
+@pytest.mark.parametrize("harts", [1, 3])
+def test_proc_says_each_slots_blocked_signals_and_its_processs_actions(harts):
+    # Init ignores SIGUSR1 and catches SIGUSR2; its thread blocks SIGALRM
+    # and says so, then init blocks SIGHUP. Proc gives each slot its own
+    # mask (PI_SIGMASK) and both their process's actions (PI_SIGIGN,
+    # PI_SIGCATCH), as sets with bit 2^sig for each.
+    def slot(reg: str) -> list[str]:
+        return [
+            f"li a0, SYS_PROC\n        mv a1, {reg}\n        la a2, pinfo\n        sys",
+            word("pinfo", "PI_SIGIGN"),
+            word("pinfo", "PI_SIGCATCH"),
+            word("pinfo", "PI_SIGMASK"),
+        ]
+
+    program = report(
+        "li a0, SYS_SIGACTION\n        li a1, SIGUSR1\n        li a2, SIG_IGN\n"
+        "        sys",
+        "li a0, SYS_SIGACTION\n        li a1, SIGUSR2\n        li a2, SIG_CATCH\n"
+        "        la a3, t_spin\n        sys",
+        "li a0, SYS_THREAD\n        la a1, t_main\n        li a2, V_USER - 3000\n"
+        "        li a3, 0\n        li a4, 0\n        sys\n        mv s1, a0",
+        "1:      li a0, SYS_YIELD\n        sys\n        lw a0, t_set\n"
+        "        beqz a0, 1b",
+        "li a0, SYS_SIGMASK\n        li a1, SIG_BLOCK\n        li a2, 2\n        sys",
+        "li s0, 0",
+        *slot("s0"),
+        *slot("s1"),
+        data=WORDS
+        + """
+t_main: li    a0, SYS_SIGMASK
+        li    a1, SIG_BLOCK
+        li    a2, 16384
+        sys
+        li    t0, 1
+        sw    t0, t_set
+t_spin: li    a0, SYS_YIELD
+        sys
+        j     t_spin
+t_set:  .word 0
+""",
+    )
+    got = said(run(program, harts=harts))
+    assert got[-8:] == [0, 1024, 4096, 2, 0, 1024, 4096, 16384], got
 
 
 def test_proc_refuses_free_slots_and_bad_buffers():
