@@ -27,6 +27,7 @@ from tests.kernel import (
     send_to_2,
     start,
 )
+from tools import room
 
 
 def test_demo_boots_spawns_passes_messages_and_powers_off():
@@ -294,19 +295,20 @@ def test_a_rom_program_that_outgrows_its_page_fails_to_assemble(
         _assemble(["-"], stdin=_grown(top, program, label))
 
 
-def kernel_padded(pad: int) -> Path:
-    """include/kernel.s with `pad` trytes of nothing at the end of the
-    kernel's code: a copy in the run's work directory, its includes
+def kernel_padded(pad: int, end: str = "kcode_end") -> Path:
+    """include/kernel.s with `pad` trytes of nothing before the label
+    `end`: at the end of the kernel's code (kcode_end) or of its data
+    (kdata_end). A copy in the run's work directory, its includes
     naming the repository's files."""
     work = Path(tempfile.mkdtemp(dir=_WORK))
     text = (ROOT / "include" / "kernel.s").read_text()
-    assert text.count("kcode_end:") == 1, "include/kernel.s has changed"
+    assert text.count(f"{end}:") == 1, "include/kernel.s has changed"
     text = re.sub(
         r'\.include "([^"]+)"',
         lambda m: f'.include "{(ROOT / "include" / m.group(1)).resolve()}"',
         text,
     )
-    text = text.replace("kcode_end:", f"        .zero {pad}\nkcode_end:")
+    text = text.replace(f"{end}:", f"        .zero {pad}\n{end}:")
     padded = work / "kernel.s"
     padded.write_text(text)
     return padded
@@ -324,3 +326,76 @@ def test_kernel_code_that_outgrows_its_pages_says_so():
     build(DONE, kernel=str(kernel_padded(free)))
     with pytest.raises(AssertionError, match="raise NKCODE"):
         build(DONE, kernel=str(kernel_padded(free + 1)))
+
+
+def test_kernel_data_that_outgrows_its_page_says_so():
+    # The kernel's data may grow to KSTACK_ROOM below the stack's top: a
+    # pad of exactly what is left builds, one tryte more fails naming the
+    # process table, and so does a pad of a page, which would otherwise
+    # land on the kernel's code and say only "assembled twice".
+    image = build(DONE)
+    k = image.symbols
+    free = k["kstack_top"] - k["KSTACK_ROOM"] - image.labels["kdata_end"]
+    assert free >= 0
+    build(DONE, kernel=str(kernel_padded(free, "kdata_end")))
+    for pad in (free + 1, k["PAGE"]):
+        with pytest.raises(AssertionError, match="shrink the process table"):
+            build(DONE, kernel=str(kernel_padded(pad, "kdata_end")))
+
+
+def test_make_kernel_reports_the_room_the_asserts_allow():
+    # tools/room.py, which make kernel runs: the code it calls spare is
+    # what a pad can take before include/kernel.s's assert, so a pad of
+    # all of it leaves none, and the data's likewise.
+    image = build(DONE)
+    k = image.symbols
+    free = k["FW_BOOT"] - 1 - k["KOFF"] - image.labels["kcode_end"]
+    data = k["kstack_top"] - k["KSTACK_ROOM"] - image.labels["kdata_end"]
+    report = room.room(image.path.read_bytes())
+    assert report.endswith(f" {free:,} spare; data: {data:,} spare")
+    full = build(DONE, kernel=str(kernel_padded(free)))
+    assert " 0 spare; data: " in room.room(full.path.read_bytes())
+    full = build(DONE, kernel=str(kernel_padded(data, "kdata_end")))
+    assert room.room(full.path.read_bytes()).endswith("; data: 0 spare")
+
+
+RUST = '.include "../kernel/trykern.s"'
+
+
+def kernel_rust_at_the_top(pad: int) -> Path:
+    """include/kernel.s with `pad` trytes of nothing before the Rust part,
+    so that its code ends where the kernel's last code page does."""
+    work = Path(tempfile.mkdtemp(dir=_WORK))
+    text = (ROOT / "include" / "kernel.s").read_text()
+    assert text.count(RUST) == 1, "include/kernel.s has changed"
+    text = text.replace(
+        RUST,
+        f"        .section kernel\n        .zero {pad}\n"
+        f"        .section kdata\n        {RUST}",
+    )
+    text = re.sub(
+        r'\.include "([^"]+)"',
+        lambda m: f'.include "{(ROOT / "include" / m.group(1)).resolve()}"',
+        text,
+    )
+    padded = work / "kernel.s"
+    padded.write_text(text)
+    return padded
+
+
+def test_the_kernel_runs_with_its_code_at_the_top_of_its_pages():
+    # Today's code fills about half of the NKCODE pages, so the leaf
+    # table's last code entries map nothing that runs. Pushed up against
+    # the firmware, the Rust part runs from those pages: a wrong physical
+    # page or a missing X bit there faults or runs garbage.
+    image = build(DONE)
+    k = image.symbols
+    free = k["FW_BOOT"] - 1 - k["KOFF"] - image.labels["kcode_end"]
+    # Less a margin: across the pad, calls between the assembly and the
+    # Rust part take their longer forms, so the code grows as it moves.
+    top = build(SPAWN_BOTH, kernel=str(kernel_rust_at_the_top(free - 2187)))
+    last_page = (k["FW_BOOT"] - k["KOFF"] + 9841) // k["PAGE"]
+    assert (top.labels["kcode_end"] + 9841) // k["PAGE"] == last_page
+    result = run_image(top)
+    assert result.exit_code == 0, result.console
+    assert sorted(p for p, _ in result.exits()) == [0, 1, 2]

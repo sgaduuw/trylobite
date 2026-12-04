@@ -442,8 +442,9 @@ def test_block_windows_hold_a_block_each():
 
 
 def test_block_windows_are_freed_with_their_process():
-    # Each child takes every window, 13 pages with its own four; with 35
-    # pages (30 after the disk server's 5) only one fits at a time, so the
+    # Each child takes every window, 13 pages with its own four; with 27
+    # pages past the images' start (22 after the disk server's 5), 35 on
+    # the layout of 3 kernel code pages, only one fits at a time, so the
     # second needs the first's back.
     child = """
         li    s1, NWIN
@@ -468,7 +469,9 @@ def test_block_windows_are_freed_with_their_process():
         li    s1, 0
 9:      {exit_with("s1")}
 """
-    result = run(init, child, ram_pages=35 + TABLE_PAGES, disk_server=True)
+    result = run(
+        init, child, ram_pages=L["P_PROG0"] + 27 + TABLE_PAGES, disk_server=True
+    )
     assert result.code_of(0) == 0
     assert [c for p, c in result.exits() if p != 0] == [0, 0, 0]
 

@@ -1,6 +1,11 @@
 # Kernel data, from the bottom of its page; the stack grows down from the top.
 
         .section kdata, P_KDATA * PAGE - 9840, P_KDATA * PAGE - 9840 - KOFF
+        # First: an .assert is checked where it stands, kdata_end (after
+        # the Rust part's data, include/kernel.s) being known from the first
+        # pass, so data that has outgrown its page says so here, ahead of
+        # the "assembled twice" its last trytes would give on the code's.
+        .assert kdata_end + KSTACK_ROOM <= kstack_top, "kernel data runs into the kernel stack: shrink the process table (NPROC)"
 
 # The small globals come first and the process table after them, so that
 # gp, 363 trytes above the first, reaches all of them and the table's start
@@ -114,5 +119,4 @@ msg_left:     .string " left\n"
 
 # The stack grows down from kstack_top towards the data: keep it room.
         .equ  KSTACK_ROOM, 2187        # trytes, far more than the deepest call
-                                       # (include/kernel.s checks it, after the
-                                       # Rust part's data)
+                                       # (checked at the top of this file)

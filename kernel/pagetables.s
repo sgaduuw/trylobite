@@ -15,13 +15,16 @@
 
 # The kernel's leaf table, shared by every address space: kernel pages are
 # global, so one copy serves them all.
-        .assert KOFF == 20 * PAGE, "the kernel's leaf table maps data at -19 and code at -18 to -16"
-        .assert (P_KDATA == 1) * (P_KCODE == 2) * (NKCODE == 3), "the kernel's leaf table maps one data page and three code pages"
-        .org  P_KLEAF * PAGE - 57
-        .word PTE_LEAF + PTE_R + PTE_W + PTE_G + PTE_A + PTE_D + P_KDATA * PAGE  # -19 data
-        .word PTE_LEAF + PTE_R + PTE_X + PTE_G + PTE_A + P_KCODE * PAGE          # -18 code
-        .word PTE_LEAF + PTE_R + PTE_X + PTE_G + PTE_A + (P_KCODE + 1) * PAGE    # -17 code
-        .word PTE_LEAF + PTE_R + PTE_X + PTE_G + PTE_A + (P_KCODE + 2) * PAGE    # -16 code
+        .assert KOFF == 23 * PAGE, "the kernel's leaf table maps data at -22 and code at -21 to -16"
+        .assert (P_KDATA == 1) * (P_KCODE == 2) * (NKCODE == 6), "the kernel's leaf table maps one data page and six code pages"
+        .org  P_KLEAF * PAGE - 66
+        .word PTE_LEAF + PTE_R + PTE_W + PTE_G + PTE_A + PTE_D + P_KDATA * PAGE  # -22 data
+        .word PTE_LEAF + PTE_R + PTE_X + PTE_G + PTE_A + P_KCODE * PAGE          # -21 code
+        .word PTE_LEAF + PTE_R + PTE_X + PTE_G + PTE_A + (P_KCODE + 1) * PAGE    # -20 code
+        .word PTE_LEAF + PTE_R + PTE_X + PTE_G + PTE_A + (P_KCODE + 2) * PAGE    # -19 code
+        .word PTE_LEAF + PTE_R + PTE_X + PTE_G + PTE_A + (P_KCODE + 3) * PAGE    # -18 code
+        .word PTE_LEAF + PTE_R + PTE_X + PTE_G + PTE_A + (P_KCODE + 4) * PAGE    # -17 code
+        .word PTE_LEAF + PTE_R + PTE_X + PTE_G + PTE_A + (P_KCODE + 5) * PAGE    # -16 code
         .word PTE_LEAF + PTE_R + PTE_W + PTE_U + PTE_G + PTE_A + PTE_D - 15 * PAGE # -15 coprocessor
         .org  P_KLEAF * PAGE - 27
         .word PTE_LEAF + PTE_R + PTE_W + PTE_G + PTE_A + PTE_D - 14 * PAGE # -9 block device

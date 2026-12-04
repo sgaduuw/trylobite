@@ -28,13 +28,13 @@ a disk of 243 blocks:
 
 ```text
 trylobite: version 0.1.0, a microkernel for detrytus, the balanced-ternary machine
-trylobite: memory: 59049 pages (1162261467 trytes), 59030 free
+trylobite: memory: 59049 pages (1162261467 trytes), 58991 free
 trylobite: harts: 1
 trylobite: irq0: interrupt controller, 3 sources, at page -13
 trylobite: cons0: console, at page -1
 trylobite: disk0: block device, 243 blocks, at page -14
 trylobite: net0: network device, no link, at page -16
-trylobite: process table: 243 slots, 9 programs in the image
+trylobite: process table: 243 slots, 10 programs in the image
 trylobite: starting init
 ```
 
@@ -62,7 +62,7 @@ pointer (detrytus docs/rust.md, Pointers):
 | Region | Virtual pages | Contents |
 |--------|---------------|----------|
 | direct map | mid entries −16 to −1, pages −108,256 to −3,281 | physical memory up to `MEM_MAX`, kernel only: kernel virtual = physical + `DMAP` (−16·3¹⁷) |
-| kernel | −19 to −15, −9 to −4 | kernel data and stack (−19), kernel code (−18 to −16, `NKCODE` pages), the binary floating point coprocessor, which every process may use; the block device, the interrupt controller, the hart controller (its slots, and this hart's own), power off, console; page 0 unmapped |
+| kernel | −22 to −15, −9 to −4 | kernel data and stack (−22), kernel code (−21 to −16, `NKCODE` pages), the binary floating point coprocessor, which every process may use; the block device, the interrupt controller, the hart controller (its slots, and this hart's own), power off, console; page 0 unmapped |
 | process | mid entry +1: pages 3,281 to 9,841, `V_USER` (page 6,561) in the middle | its block windows and device registers at the bottom (from `V_BLOCK`); its code, data and stack from `V_USER`, then the pages above its own that a large program's image takes, then its heap |
 
 The first two regions are shared by every address space. A new process
@@ -112,9 +112,9 @@ the hart's bank is still that process's (`fpu_owner`).
 |---------------|----------|
 | 0 | the boot page: a jump to the firmware, or detrytus' boot ROM when the kernel boots from a disk |
 | 1 | kernel data and stack |
-| 2, 3, 4 | kernel code (`NKCODE` pages from `P_KCODE`); the firmware in the last `FW_ROOM` trytes of page 4, from `FW_BOOT` |
-| 5, 6, 7 | the boot address space; the kernel's shared leaf table |
-| 8 and on | program images 0 to `NPROG` − 1, at most 27 (`NPROG_MAX`; the demo has 3, the shell build 10), one after another, a page each unless an image's `IMAGE_PAGES` word says more |
+| 2 to 7 | kernel code (`NKCODE` pages from `P_KCODE`); the firmware in the last `FW_ROOM` trytes of page 7, from `FW_BOOT` |
+| 8, 9, 10 | the boot address space; the kernel's shared leaf table |
+| 11 and on | program images 0 to `NPROG` − 1, at most 27 (`NPROG_MAX`; the demo has 3, the shell build 10), one after another, a page each unless an image's `IMAGE_PAGES` word says more |
 | after the last image .. the machine's last | free pages, handed out by the allocator |
 
 No kernel structure grows with memory. Free pages are those never yet
@@ -1963,7 +1963,7 @@ the repository; the tests build it before they start.
 
 Three things make kernel Rust different from a program's:
 
-- **Its addresses are below 0.** The kernel runs near −364,000, its
+- **Its addresses are below 0.** The kernel runs near −423,000, its
   devices from page −9 to −1 and the direct map from `DMAP`, all within
   ±2³¹; `ll --signed-pointers` makes Rust's pointers signed addresses
   that reach them.
@@ -1988,6 +1988,7 @@ Rust costs room: `info.s`'s two calls were about 180 trytes of
 assembly and are about 3,100 of Rust, mostly 64-bit arithmetic on words
 done 32 bits at a time (the 64-bit division and multiplication helpers
 among them, which later modules share). The kernel's code grew from
-about 5,900 trytes to 9,000; it has `NKCODE` (3) pages, 59,049 trytes,
-and `include/kernel.s` checks that it fits. Speed and size are
+about 5,900 trytes to 9,000; it has `NKCODE` (6) pages, 118,098 trytes,
+and `include/kernel.s` checks that it fits (`make kernel` says how
+much is left). Speed and size are
 left for a pass after the port.

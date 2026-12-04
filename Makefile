@@ -13,7 +13,9 @@
 #                  and user/fsd-rust.s, the Rust parts of the kernel and of
 #                  the file server
 #   make kernel    kernel/trykern.s and user/fsd-rust.s alone (tools/kernel.py,
-#                  tools/server.py)
+#                  tools/server.py), then assemble demo.s and say how much
+#                  room the kernel's code and data have left (tools/room.py):
+#                  a kernel that has outgrown its pages fails here
 #   make run       boot disk.img: detrytus' boot ROM loads the kernel from
 #                  it (NET=user by default)
 #   make benchmark time the emulator sorting 10,000 lines on disk.img
@@ -35,10 +37,12 @@
 # to it; copy it first to keep that.
 #
 # BENCH passes options to the benchmark's detrytus run (BENCH=--no-jit).
-# BLOCKS sets the disk's size in blocks (the build needs at least 134:
-# measured 2026-12-02 at format 6, where 133 failed and 134 built, against
-# 144 on main before it, e227af2, where 143 failed; small files kept
-# inline need no block of their own, docs/filesystem.md), DISK its file
+# BLOCKS sets the disk's size in blocks (the build needs at least 142:
+# measured 2026-12-04 with 6 kernel code pages, where 141 failed, against
+# 139 on main before it, 6714400, where 138 failed: the kernel's boot
+# blocks grew by 3. 134 at format 6 on 2026-12-02, where 133 failed;
+# small files kept inline need no block of their own,
+# docs/filesystem.md), DISK its file
 # name, and NET the network (user, loop, udp:LOCAL,PEER, or empty for
 # none). RAM_PAGES gives make run that many pages of RAM instead of
 # detrytus' default (59,049). Building the Rust programs needs rustup,
@@ -75,6 +79,7 @@ all: disk kernel
 disk: $(DISK)
 
 kernel: $(KERNEL_RUST) $(FSD_RUST)
+	tools/room.py
 
 $(KERNEL_RUST): $(KERNEL_SOURCES) tools/kernel.py
 	tools/kernel.py -o $@
