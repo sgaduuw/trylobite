@@ -954,8 +954,11 @@ def test_a_stream_longer_than_the_buffers_arrives_whole_and_in_order(pause):
     # sender's timeout, so the sender probes it: its first read then
     # takes a whole buffer (it exits with what that read took if not),
     # whose last octet only the probe brings. The SYN's window is
-    # 65,535, unscaled, and the windows after it count in 4 octets, so
-    # they leave 1 octet of room that no window offers.
+    # 65,535, unscaled, and the windows after it count in 4 octets: with
+    # this MSS and that SYN window, they leave 1 octet of room that no
+    # window offers. The pause must outlast the persist timeout (3,000,000
+    # is already enough on 1 and 3 harts); a shorter one fails loudly,
+    # its first read one octet short.
     grow, buf, _ = heap_end(TBUF + 1)
     full = f"""
         li    t0, {TBUF}
