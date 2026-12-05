@@ -32,8 +32,12 @@ trystd::main!(run);
 const USAGE: &str = "usage: httpd [-n COUNT] [-p PORT]";
 /// The most a request head may take, its empty line too.
 const HEAD_MAX: usize = 4096;
-/// Bytes of a file sent at a time.
-const CHUNK: usize = 2187;
+/// Bytes of a file sent at a time: one TCP segment of a page-sized
+/// frame (19,683 less 54 octets of headers). ipd sends each write as it
+/// comes, so this is the size of the segments httpd's replies go out in,
+/// and every write costs system calls and scheduling whatever its size.
+/// The buffer is on main's stack, which grows as it is reached.
+const CHUNK: usize = 19_629;
 const TEXT: &str = "text/plain; charset=utf-8";
 
 fn run() -> Result<i32, Message> {
