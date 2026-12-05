@@ -6,18 +6,43 @@
 //! and answers those that are done.
 //! A failed read takes nothing, and a failed write says how much went in
 //! before, or E_FAULT when none did.
+//!
+//! A read or write on a connection with a time limit (IO_TIMEOUT,
+//! `Tcb::rlimit` and `wlimit`) carries its deadline: set when it is held,
+//! and for a write again each time some of it goes in. The deadlines join
+//! the connections' times for ipd's one alarm (`Calls::earliest`, through
+//! `Tcp::earliest`), and `expire`, when it goes off, answers those whose
+//! time has come. A call without a limit has no deadline, and sets no
+//! alarm.
 
 use crate::layout::*;
 use crate::tcp::{self, NTCP, State, TBUF};
-use crate::{NP, Server, sys};
+use crate::{NP, Server, Time, earliest, sys};
 
 /// A held call: on which connection, the caller's buffer and its n; and,
-/// writing, how much has gone in so far.
+/// writing, how much has gone in so far; and when it times out, if it
+/// can.
 #[derive(Clone, Copy)]
 pub enum Held {
-    Read { tcb: usize, buf: i64, n: i64 },
-    Write { tcb: usize, buf: i64, n: i64, done: i64 },
+    Read { tcb: usize, buf: i64, n: i64, dead: Option<Time> },
+    Write { tcb: usize, buf: i64, n: i64, done: i64, dead: Option<Time> },
     Accept,
+}
+
+impl Held {
+    /// When it times out, if it can.
+    fn dead(&self) -> Option<Time> {
+        match *self {
+            Held::Read { dead, .. } | Held::Write { dead, .. } => dead,
+            Held::Accept => None,
+        }
+    }
+}
+
+/// The deadline of a call held now on a connection whose limit is
+/// `limit` ticks: None for 0, no limit.
+pub fn deadline(limit: i64) -> Option<Time> {
+    if limit > 0 { Some(Time::later(limit)) } else { None }
 }
 
 /// Each thread's held call, by its number, and how many are held.
@@ -45,6 +70,21 @@ impl Calls {
             self.held -= 1;
         }
     }
+
+    /// The earliest time a held call times out. The look stops at the
+    /// last held, as `serve`'s does.
+    pub fn earliest(&self) -> Option<Time> {
+        let (mut first, mut left) = (None, self.held);
+        for call in self.table.iter() {
+            if left == 0 {
+                break;
+            }
+            let Some(call) = call else { continue };
+            left -= 1;
+            first = earliest(first, call.dead());
+        }
+        first
+    }
 }
 
 /// Move what can be moved for each held call, in the order of the
@@ -59,10 +99,33 @@ pub fn serve(srv: &mut Server) {
         let Some(call) = srv.tcp.calls.table[p] else { continue };
         left -= 1;
         match call {
-            Held::Read { tcb, buf, n } => read(srv, p, tcb, buf, n),
-            Held::Write { tcb, buf, n, done } => write(srv, p, tcb, buf, n, done),
+            Held::Read { tcb, buf, n, .. } => read(srv, p, tcb, buf, n),
+            Held::Write { tcb, buf, n, done, .. } => write(srv, p, tcb, buf, n, done),
             Held::Accept => accept(srv, p),
         }
+    }
+}
+
+/// The alarm has gone off: answer each held read or write whose deadline
+/// is `now` or before: a read with E_TIMEDOUT, taking nothing; a write
+/// with how much went in, or E_TIMEDOUT when none did. The connection
+/// stays as it is.
+pub fn expire(srv: &mut Server, now: Time) {
+    let mut left = srv.tcp.calls.held;
+    for p in 0..NP {
+        if left == 0 {
+            break;
+        }
+        let Some(call) = srv.tcp.calls.table[p] else { continue };
+        left -= 1;
+        if !call.dead().is_some_and(|dead| dead <= now) {
+            continue;
+        }
+        let r = match call {
+            Held::Write { done, .. } if done != 0 => done,
+            _ => E_TIMEDOUT,
+        };
+        answer(srv, p, r);
     }
 }
 
@@ -122,7 +185,7 @@ fn write(srv: &mut Server, p: usize, k: usize, buf: i64, n: i64, done: i64) {
     }
     let room = TBUF - t.len;
     if room == 0 {
-        return;
+        return; // held as it was, its deadline too
     }
     let m = (n - done).min(room as i64) as usize; // the room, or the rest
     // A copy for each piece of the ring; the part is queued once both are
@@ -141,7 +204,10 @@ fn write(srv: &mut Server, p: usize, k: usize, buf: i64, n: i64, done: i64) {
     if done == n {
         return answer(srv, p, n); // all of it
     }
-    srv.tcp.calls.hold(p, Held::Write { tcb: k, buf, n, done });
+    // Some went in: the wait starts again, at the connection's limit as
+    // it is now.
+    let dead = deadline(t.wlimit);
+    srv.tcp.calls.hold(p, Held::Write { tcb: k, buf, n, done, dead });
 }
 
 /// Process `p`'s accept: a connection established for it, not yet

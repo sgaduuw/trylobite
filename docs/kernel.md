@@ -226,6 +226,12 @@ failures. A word that can be any value comes apart from its status:
 ends keeps its slot until its parent waits for it, or until the parent
 ends too.
 
+The `IO_` operations `iocall` takes run from `IO_READ` (−1) down to
+`IO_FIRST` (−7): `IO_READ` and `IO_WRITE` (what `read` and `write`
+send), `IO_LSEEK` and `IO_READDIR` (files), `IO_SHUTDOWN` and
+`IO_TIMEOUT` (TCP connections, The network) and `IO_WINSIZE` (the
+console). A server answers one it does not take with −10.
+
 Process numbers are handed out round-robin, so a number is not reused
 until the table of `NPROC` (243) wraps around. The table lives in
 pages of its own, which the kernel takes at boot right after the
@@ -1186,6 +1192,29 @@ one still reads, and closing the last descriptor closes the connection
 once what was written has been delivered. A listener that ends resets
 what it had not accepted. A connection to port 7 that nobody listens on
 is the echo service.
+
+**Time limits.** `iocall(fd, IO_TIMEOUT, read, write)` gives the
+connection a limit for each, in ticks: from then on a read that waits
+`read` ticks with no data answers `E_TIMEDOUT`, takes nothing and leaves
+the connection as it was, so a later read can still have what comes;
+a write that waits `write` ticks with none of it going in answers how
+much went in, or `E_TIMEDOUT` if none did, and the connection stays
+open. A write's wait starts again each time part of it goes in, so a
+peer that keeps reading is never cut off, however long the whole write
+takes. 0 waits for ever, as a new connection does; below 0 is −10. The
+limits are the connection's, not the descriptor's or the caller's:
+every descriptor naming it and every thread sees the same ones, and a
+call already waiting keeps the deadline it was given (a write until
+part of it goes in). The server's one
+alarm covers held calls with a limit along with the connections' own
+times; one without a limit sets none, so an idle machine stays idle.
+`E_TIMEDOUT` is also what a connection that stopped answering gives, and
+a caller cannot tell the two apart. The ticks are the time CSR's, a
+microsecond each by convention (trystd's `TcpStream::set_read_timeout`
+and `set_write_timeout` take a `Duration` that way) but steps of the
+machine, which the server's own work spends too: sending one window
+takes about a million on a looped link, so a limit near that can pass
+before the server sees an acknowledgement already on its way.
 
 Each connection holds 78,732 octets each way, four pages, in rings on
 the server's heap: the room left in its receive ring is the window it

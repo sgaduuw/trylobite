@@ -6,9 +6,9 @@
 //! and TCP (arp.rs, ip.rs, udp.rs, tcp.rs and held.rs), over the frames
 //! of frame.rs. It answers IP_PING, IP_ADDRESS, IP_CONFIG, IP_NAMESERVER,
 //! IP_BIND, IP_SEND, IP_RECEIVE, IP_CONNECT, IP_LISTEN and IP_ACCEPT, and
-//! IO_READ, IO_WRITE and IO_SHUTDOWN on a connection's descriptor, and
-//! any other call with E_INVAL. Its address is 10.0.0.2/24 with gateway
-//! 10.0.0.1 until IP_CONFIG says otherwise. It keeps the name server's
+//! IO_READ, IO_WRITE, IO_SHUTDOWN and IO_TIMEOUT on a connection's
+//! descriptor, and any other call with E_INVAL. Its address is
+//! 10.0.0.2/24 with gateway 10.0.0.1 until IP_CONFIG says otherwise. It keeps the name server's
 //! address for resolvers (IP_NAMESERVER, 10.0.0.3 until set) but asks it
 //! nothing.
 //!
@@ -17,8 +17,9 @@
 //! the frame at once; a ping's time limit is its alarm (SYS_ALARM), which
 //! comes as NOTE_ALARM, set for the earliest of everything that waits for
 //! a time (`Server::rearm`), as are a UDP receive's, a send's waiting
-//! for ARP and each connection's. What waits for ARP is looked at again
-//! before each receive, and what connections can move.
+//! for ARP, each connection's and each time-limited call held on one.
+//! What waits for ARP is looked at again before each receive, and what
+//! connections can move.
 //!
 //! Its state is one `Server`, in its heap rather than its image, as the
 //! file server's is (user/rust/fsd), and after it the tables of NPROC
@@ -271,10 +272,12 @@ impl Server {
                 Some(r) => r,
                 None => return, // held
             },
-            IO_READ | IO_WRITE | IO_SHUTDOWN => match tcp::io(self, m.from, m.op, m.a) {
-                Some(r) => r,
-                None => return, // held
-            },
+            IO_READ | IO_WRITE | IO_SHUTDOWN | IO_TIMEOUT => {
+                match tcp::io(self, m.from, m.op, m.a) {
+                    Some(r) => r,
+                    None => return, // held
+                }
+            }
             _ => E_INVAL,
         };
         sys::reply(m.from, [r, 0, 0, 0]);
@@ -330,9 +333,9 @@ impl Server {
         }
     }
 
-    /// The time has come for something: fail each receive, send or ping
-    /// whose time is up, and send again what a connection has waited too
-    /// long to see acknowledged.
+    /// The time has come for something: fail each receive, send, ping or
+    /// time-limited connection call whose time is up, and send again what
+    /// a connection has waited too long to see acknowledged.
     fn alarm(&mut self) {
         udp::expire(self, Time::now());
         tcp::timers(self);
@@ -360,7 +363,8 @@ impl Server {
 
     /// Set the alarm for the earliest time anything waits for: the ping's
     /// time limit, a send's ARP wait, each receive's time limit, each
-    /// connection's; cancel it if nothing waits for a time.
+    /// connection's, each held call's on one; cancel it if nothing waits
+    /// for a time.
     pub fn rearm(&mut self) {
         let first = earliest(self.ping.map(|p| p.dead), self.udp.earliest());
         let first = earliest(first, self.tcp.earliest());
