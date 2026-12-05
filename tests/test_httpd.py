@@ -255,9 +255,11 @@ def test_httpd_not_modified(shell):
 # the assembly IP server (measured 2026-12-03, P_PROG0 8), and the Rust
 # one takes 17 more, its image's second page twice, a stack page, and its
 # heap with the buffers of two connections, nc's end and httpd's
-# (tests/kernel.py's ipd_pages); and a file of 408,000 bytes, more than
-# all the memory free on it before httpd starts.
-SMALL_RAM_PAGES = L["P_PROG0"] + 158
+# (tests/kernel.py's ipd_pages); httpd's threads 2 more, one worker's
+# stack and the logger's, 16,384 trytes each from its heap (the default
+# 8 workers wanted 176, measured 2026-12-05); and a file of 408,000
+# bytes, more than all the memory free on it before httpd starts.
+SMALL_RAM_PAGES = L["P_PROG0"] + 160
 BIG = "".join(f"line {i:06d}\n" for i in range(34_000))
 
 
@@ -268,6 +270,7 @@ def test_httpd_streams_a_file_bigger_than_its_heap(shell):
         disk,
         1,
         typed="free > mem\n",
+        httpd="workers=1 httpd {}",
         ram_pages=SMALL_RAM_PAGES,
         max_steps=300_000_000,
     )
@@ -306,6 +309,69 @@ def test_httpd_serves_after_a_short_file(shell):
         f'httpd: 10.0.0.2:49153 - - - "GET / HTTP/1.0" 200 {len(INDEX)} '
         '"-" "-" host=-\n'
     )
+
+
+def run_line(shell, disk, line: str, max_steps: int) -> Filesystem:
+    """Run one shell line against httpd on the looped link; the disk as
+    the run left it. max_steps fails a run that hangs early."""
+    result = run_image(
+        shell,
+        input=line,
+        disk=disk,
+        link="loop",
+        clock=NO_CLOCK,
+        max_steps=max_steps,
+    )
+    assert result.exit_code == 0, result.console
+    return Filesystem.load(disk[0])
+
+
+def test_httpd_serves_while_another_client_is_silent(shell):
+    # Two workers. The first client connects and sends nothing for five
+    # seconds (sleep's, after which nc's input ends and it closes its
+    # side); the second, a second later, is answered at once. Its port
+    # (one past the first's) shows that it came second, so it was served
+    # while the first waited. With -n 1 the first, once it ends, is past
+    # the count: closed unanswered and unlogged.
+    disk = www_disk(FILES, requests=[get("/")])
+    sends = (
+        f"sleep 5s | nc 10.0.0.2 {PORT} > rep0 & sleep 1s; "
+        f"nc 10.0.0.2 {PORT} < req1 > rep1; wait"
+    )
+    line = f"workers=2 httpd -n 1 -p {PORT} 2> log | {{ read url; {sends}; }}\n"
+    made = run_line(shell, disk, line, max_steps=20_000_000)  # passes in 9.1M
+    status, _, body = parse(made.read("rep1"))
+    assert (status, body) == ("HTTP/1.0 200 OK", INDEX)
+    assert made.read("rep0") == ""
+    assert made.read("log") == (
+        f'httpd: 10.0.0.2:49153 - - - "GET / HTTP/1.0" 200 {len(INDEX)} '
+        '"-" "-" host=-\n'
+    )
+
+
+def test_httpd_count_over_two_connections(shell):
+    # -n 3 counts requests over every worker: two clients at once, then
+    # a third; three replies, three log lines, and httpd ends with 0 once
+    # its logger has written them. (sh -c keeps httpd's exit code: a pipeline
+    # takes one built-in at most, here the brace group of nc's.)
+    disk = www_disk(FILES, requests=[get("/"), get("/logo.png"), get("/README")])
+    sends = (
+        f"nc 10.0.0.2 {PORT} < req1 > rep1 & nc 10.0.0.2 {PORT} < req2 > rep2; "
+        f"nc 10.0.0.2 {PORT} < req3 > rep3; wait"
+    )
+    httpd = f"sh -c 'httpd -n 3 -p {PORT} 2> log; echo $? > code'"
+    line = f"{httpd} | {{ read url; {sends}; }}\n"
+    made = run_line(shell, disk, line, max_steps=30_000_000)  # passes in 13.4M
+    bodies = [parse(made.read(f"rep{i}"))[2] for i in (1, 2, 3)]
+    assert bodies == [INDEX, FILES["logo.png"], FILES["README"]]
+    log = made.read("log").splitlines()
+    assert len(log) == 3, log
+    assert sorted(re.search(r'"GET (\S+) ', x).group(1) for x in log) == [
+        "/",
+        "/README",
+        "/logo.png",
+    ], log
+    assert made.read("code") == "0\n"
 
 
 def test_httpd_no_date_without_a_clock(shell):
@@ -561,6 +627,7 @@ def test_httpd_vhosts_by_host(shell):
             "vhost.a.name=x\nvhost.a.wwwroot=/srv/none\n",
             "/srv/none: no such file or directory",
         ),
+        ("workers=25\n", "workers: not a whole number from 1 to 24"),
     ],
 )
 def test_httpd_refuses_a_bad_config(shell, config, why):
