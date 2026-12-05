@@ -16,6 +16,10 @@ pub enum Version {
 pub enum Refusal {
     /// Not `METHOD TARGET HTTP/1.x`, or a target httpd does not take.
     Malformed,
+    /// Whitespace in a header's name, before its colon or as a folded
+    /// line (RFC 9112 5.1 and 5.2): another reader may see a different
+    /// header there, a Content-Length this one would skip.
+    SpaceInName,
     /// HTTP/1.1 without a `Host` header.
     NoHost,
     TwoHosts,
@@ -39,6 +43,7 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Malformed => "malformed request",
+            Self::SpaceInName => "whitespace in a header name",
             Self::NoHost => "HTTP/1.1 request without Host",
             Self::TwoHosts => "two Host headers",
             Self::BadLength => "bad Content-Length",
@@ -165,6 +170,9 @@ pub fn parse_request(head: &[u8]) -> Result<Request<'_>, Refusal> {
         let Some((name, value)) = l.split_once(':') else {
             continue;
         };
+        if name.contains([' ', '\t']) {
+            return Err(Refusal::SpaceInName);
+        }
         let value = value.trim_matches([' ', '\t']);
         if name.eq_ignore_ascii_case("host") {
             hosts += 1;
@@ -362,6 +370,22 @@ mod tests {
         );
         assert_eq!((e, e.status()), (Refusal::LengthAndEncoding, 400));
         assert_eq!(Refusal::NoHost.status(), 400);
+    }
+    #[test]
+    fn space_in_a_header_name() {
+        // RFC 9112 5.1: whitespace between a field name and its colon is
+        // refused, so that no Content-Length or Transfer-Encoding goes
+        // unseen here that another reader takes; a folded line too.
+        for h in [
+            &b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length : 5\r\n\r\n"[..],
+            b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding : chunked\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost\t: a\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: a\r\n Content-Length: 5\r\n\r\n",
+        ] {
+            let e = no(h);
+            assert_eq!((e, e.status()), (Refusal::SpaceInName, 400), "{h:?}");
+        }
+        assert_eq!(ok(b"GET / HTTP/1.1\r\nHost:a\r\nX-Y:\t z\r\n\r\n").host, Some("a"));
     }
     #[test]
     fn refusal_message() {
