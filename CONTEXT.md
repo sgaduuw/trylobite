@@ -6746,7 +6746,7 @@ After ISA 0.15 the top of the httpd profile was the disk server's
   32-bit product is split into 16-bit halves, about 25 instructions with
   the wrap. `pid as i32 * PCB_SIZE` (2541) was such a product. It is now
   `(pid as u32).unchecked_mul(PCB_SIZE)` added with `ptr::add`, so `mul
-  nuw` and `getelementptr nuw` (whose offset the translator adds as it
+  nuw` and `getelementptr inbounds nuw` (whose offset the translator adds as it
   is, with no sign fix): 11 instructions, from about 38 with the call to
   `procs_base`. Sound because a pid is in 0..NPROC, so the product is
   below 2^20 and the record is in the table. `procs_base` and `of` are

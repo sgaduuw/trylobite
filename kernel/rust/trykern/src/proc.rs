@@ -15,12 +15,15 @@ const NO_TIME: Time = Time { high: 0, low: 0 };
 pub struct Proc(pub *mut u8);
 
 impl Proc {
-    /// Process `pid`'s record, which must be in the table's range.
+    /// Process `pid`'s record. `pid` must be in 0..NPROC: outside it the
+    /// offset arithmetic is undefined behaviour, not merely a wild
+    /// pointer, so a pid from a register or user memory is range-checked
+    /// first (`Proc::alive` does).
     #[inline(always)]
     pub fn of(pid: Word) -> Proc {
         // In 32 bits, unsigned and unwrapped, so that the product is one
         // `mul` and the offset is added as it is (`mul nuw` and
-        // `getelementptr nuw`), where a product that may wrap is about
+        // `getelementptr inbounds nuw`), where a product that may wrap is about
         // 25 instructions (detrytus docs/rust.md).
         // SAFETY: pid is in 0..NPROC (243), so the offset is below
         // NPROC * PCB_SIZE < 2^20: the product cannot wrap, and the
