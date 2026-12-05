@@ -1,7 +1,8 @@
 """fs_find (user/fs_find.s), the file server's search of a leaf: the
 answer lib/rust/tryfs/src/node.rs's find gives, worked out here in
 Python, for every key around each item's and from every place a walk
-may start (find_from: the file server's leaf cursor). One program on the
+may start (find_from: the file server's leaf cursor), and from the
+end and past it, which start from the first item. One program on the
 bare machine asks every question and exits with the number of the first
 it got wrong, or 0."""
 
@@ -90,7 +91,7 @@ def test_fs_find_answers_as_find_from_every_start() -> None:
     for k in keys_around([key for key, _ in items]):
         for strict in (0, 1):
             want = find(items, starts, end, k, strict)
-            for start in [N_ITEMS, *starts]:
+            for start in [N_ITEMS, *starts, end, end + 4]:
                 questions.append((start, strict, k, want))
     data = []
     for start, strict, k, (pos, exact) in questions:

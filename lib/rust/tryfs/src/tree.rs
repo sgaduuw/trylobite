@@ -75,17 +75,26 @@ impl<S: Store> Fs<S> {
     /// and remember where this one ends. A file read through looks up its
     /// extents in turn, each after the last in the same leaf: from the
     /// first item, each walk passed every earlier inode's items again.
-    /// Only a leaf not fresh is remembered: one this call wrote may be
-    /// written early and read back, checked then by its own sum alone,
-    /// where a committed one is checked against its parent's, so is the
-    /// same node, its items where they were.
+    ///
+    /// The generation is what makes a block's reuse safe: a committed
+    /// leaf that changes is copied and its block freed, and two commits
+    /// on the block may hold another leaf, its items elsewhere, while
+    /// the cursor still names it (nothing but a search of a committed
+    /// leaf replaces it). Every change moves the generation on, so a
+    /// position is used only in the tree it was found in. Only a leaf
+    /// checked against its parent's sum is remembered, so that a leaf
+    /// read again from the disk within that tree is the same node, its
+    /// items where they were: not a fresh one, which may be written early
+    /// and read back checked by its own sum alone, nor the root a delete
+    /// gave way to before the commit, checked the same way (Fs::child).
     fn find_in(&mut self, b: i64, s: Slot, k: &[i64], strict: bool) -> (usize, bool) {
         let from = match self.cursor {
             Some((cb, pos, g)) if cb == b && g == self.generation => pos,
             _ => node::ITEMS,
         };
         let (pos, exact) = node::find_from(&self.store, s, from, k, strict);
-        if pos < node::end(&self.store, s) && !self.fresh.has(b) {
+        let own_sum_only = self.fresh.has(b) || (b == self.root && b != self.live.root);
+        if pos < node::end(&self.store, s) && !own_sum_only {
             self.cursor = Some((b, pos, self.generation));
         }
         (pos, exact)

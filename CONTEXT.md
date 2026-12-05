@@ -93,8 +93,11 @@ domain term or changes what one means updates this list.
   (`Fs::find_in`): the leaf's block, the item's position and the tree's
   generation. A search of the same leaf at the same generation starts
   there (`node::find_from`, `fs_find`), and from the first item again if
-  the item there is past the key, so the answer is a full walk's. Only
-  a leaf not fresh is remembered.
+  the item there is past the key, so the answer is a full walk's. The
+  generation is what makes a reused block safe: a changed leaf's block
+  is freed and may hold another leaf two commits on. Only a leaf checked
+  against its parent's sum is remembered (not a fresh one, nor the root
+  a delete gave way to before the commit).
 - **LISTED**: the third word of a service's line in `SVC_STATUS`: what
   `/etc/svc.d` says of it as svcd last read the files, `on`, `off`
   (`svc.disabled=1`) or `gone` (no file, but its process is still
@@ -6848,14 +6851,22 @@ key: in a leaf of a few hundred, every earlier inode's.
   walk makes anyway (`node::find_from`, and `fs_find`, which takes the
   start in `fs_found`'s first word and goes back to `N_ITEMS` on a
   "more" at it). Rejected: keeping the key sought and comparing it
-  first, a copy and a comparison more every search. Only a leaf not
-  fresh is remembered: one this call wrote may be written early and
-  read back, checked by its own sum alone, where a committed leaf is
-  checked against its parent's and so has its items where they were.
-  With that rule a committed leaf changes only by being copied to a new
-  block, so the generation is a second guard, not the first; no test
-  can fail for it alone. `fs_find` moved to `user/fs_find.s` for a test
-  of its own on the bare machine (`tests/test_fs_find.py`).
+  first, a copy and a comparison more every search. The generation is
+  what makes a reused block safe: a committed leaf that changes is
+  copied and its block freed, and two commits on the block may hold
+  another leaf, its items elsewhere, while the cursor still names it,
+  since only a search of a committed leaf replaces the cursor (a put or
+  a search of a fresh leaf leaves it). Only a leaf checked against its
+  parent's sum is remembered, so that one read again from the disk
+  within that generation is the same node with its items where they
+  were: not a fresh one, which may be written early and read back
+  checked by its own sum alone, nor the root a delete gave way to,
+  checked the same way until the commit (`Fs::child`). A start at or
+  past a leaf's end is taken as the first item, by `find_from` and
+  `fs_find` alike (unreachable from `find_in`, which keeps only a
+  position before the end of a leaf that cannot change at its
+  generation). `fs_find` moved to `user/fs_find.s` for a test of its own
+  on the bare machine (`tests/test_fs_find.py`).
 
 Measured as for diskd's count (one download of 1,476,822 bytes over
 `--net user --forward --live`, the profiling detrytus e94591b without
@@ -6865,8 +6876,8 @@ as well. Seeks went from 93 to 24 (`bmap_sums` from 76 to 7, an extent
 of 12 blocks a seek), counted as the entries of `seek` in the profile.
 `fs_find` went from 393,652 steps to 91,651, then 10,410; the file
 server's share from 860,036 to 434,092. Its stack is unchanged (9,498 of
-29,520) and its image grew from 70,491 trytes to 71,163, within its six
-pages.
+29,520) and its image grew from 70,491 trytes to 71,163, within its five
+pages (`FS_PAGES`, 88,573 trytes).
 
 **Tests.** In tryfs: a block of a cached extent read for the first time
 costs one load and no node; such a block is still checked against its
@@ -6879,8 +6890,13 @@ For the cursor, `node::find_from` from every item of a leaf agrees with
 `find` for keys around each; seeks in rising, falling, back-and-forth
 and shuffled orders agree with every key the checker walks, on a tree of
 several leaves, after a change, after its commit and after an abort; and
-a seek after one in the same leaf reads under a quarter of the words.
-Turning the cursor off fails the last, letting it serve any leaf fails
-the agreement tests, and taking out the restart fails them and much of
-the suite. `tests/test_fs_find.py` asks the machine's `fs_find` every
-question from every start; jumping past the restart fails it.
+a seek after one in the same leaf reads under a quarter of the words;
+a cursor whose block now holds another leaf, after rounds of puts and
+commits with no search between, is not used (the review's test: without
+the generation check it is the one that fails); the root a delete gave
+way to is not remembered until the commit. Turning the cursor off fails
+the words test, letting it serve any leaf fails the agreement tests, and
+taking out the restart fails them and much of the suite.
+`tests/test_fs_find.py` asks the machine's `fs_find` every question from
+every start, the end and past it included; jumping past the restart, or
+starting past the end where it is, fails it.

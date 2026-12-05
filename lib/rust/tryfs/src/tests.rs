@@ -1224,7 +1224,8 @@ fn a_seek_from_the_leaf_cursor_finds_what_a_walk_from_the_start_does() {
 #[test]
 fn a_leaf_search_from_any_item_finds_what_one_from_the_first_does() {
     // node::find_from may be told to start at any item: when the item
-    // there is past the key, the walk goes back to the first.
+    // there is past the key, the walk goes back to the first. A start at
+    // the end or past it is from the first, as fs_find takes it.
     let mut fs = new(60);
     files_with_extents(&mut fs, 0, 30);
     let root = fs.root;
@@ -1238,6 +1239,7 @@ fn a_leaf_search_from_any_item_finds_what_one_from_the_first_does() {
         starts.push(pos);
         pos += crate::node::size(st, s, pos);
     }
+    starts.extend([pos, pos + 4]); // the end and past it
     for p in around(&keys) {
         for strict in [false, true] {
             let want = crate::node::find(st, s, &p, strict);
@@ -1325,4 +1327,120 @@ fn a_seek_after_one_in_the_same_leaf_starts_where_that_one_ended() {
     };
     let (warm, cold) = (cost(Some(&before)), cost(None));
     assert!(warm * 4 < cold, "{warm} words read from the cursor, {cold} from the first item");
+}
+
+/// The blocks of the tree's leaves, by a walk of its nodes that searches
+/// none of them, so that it leaves the leaf cursor as it was.
+fn leaf_blocks(fs: &mut Fs<MemStore>) -> Vec<i64> {
+    let mut out = Vec::new();
+    let mut todo = std::vec![fs.root];
+    while let Some(b) = todo.pop() {
+        let s = fs.node(b).unwrap();
+        if crate::node::level(&fs.store, s) == 0 {
+            out.push(b);
+            continue;
+        }
+        let mut pos = crate::node::ITEMS;
+        while pos < crate::node::end(&fs.store, s) {
+            todo.push(crate::node::value(&fs.store, s, pos, CH_BLOCK as usize));
+            pos += crate::node::size(&fs.store, s, pos);
+        }
+    }
+    out
+}
+
+/// Where each item of the node in block `b` starts.
+fn item_starts(fs: &mut Fs<MemStore>, b: i64) -> Vec<usize> {
+    let s = fs.node(b).unwrap();
+    let mut out = Vec::new();
+    let mut pos = crate::node::ITEMS;
+    while pos < crate::node::end(&fs.store, s) {
+        out.push(pos);
+        pos += crate::node::size(&fs.store, s, pos);
+    }
+    out
+}
+
+#[test]
+fn a_leaf_cursor_is_not_used_once_its_block_holds_another_leaf() {
+    // The cursor names a leaf by its block. A committed leaf that changes
+    // is copied, its block freed at the commit and free at the next, and
+    // then it may hold another leaf, its items elsewhere: the generation,
+    // which every change moves on, is what tells the remembered position
+    // from one in the leaf there now.
+    let mut fs = new(600);
+    let k = |i: i64| crate::key::Key::inode(1_000_000 + i);
+    for i in 0..300 {
+        fs.put(&k(2 * i), &[i; 40]).unwrap();
+    }
+    fs.commit().unwrap();
+    let mut it = Item::new();
+    // A key a few items into its leaf, sought: the cursor is there.
+    let mut i = 150;
+    let (l, at) = loop {
+        assert!(fs.seek(&k(2 * i), false, &mut it).unwrap());
+        let (l, at, _) = fs.cursor.expect("precondition: a committed leaf is remembered");
+        if at > crate::node::ITEMS + 200 {
+            break (l, at);
+        }
+        i += 1;
+    };
+    // Changes and commits with no search between them: each round puts
+    // keys of another size among the old ones, in every leaf.
+    let mut reused = false;
+    for round in 0..40 {
+        for i in (round % 7..300).step_by(7) {
+            fs.put(&k(2 * i + 1), &std::vec![round; 41 + (i % 3) as usize]).unwrap();
+        }
+        fs.commit().unwrap();
+        if leaf_blocks(&mut fs).contains(&l) && !item_starts(&mut fs, l).contains(&at) {
+            reused = true;
+            break;
+        }
+    }
+    assert!(reused, "precondition: the block holds another leaf, with no item where the cursor was");
+    // Each key of the leaf there now, sought first thing: found.
+    let s = fs.node(l).unwrap();
+    let keys: Vec<crate::key::Key> =
+        item_starts(&mut fs, l).iter().map(|&p| crate::node::key(&fs.store, s, p)).collect();
+    for want in &keys {
+        assert!(fs.seek(want, false, &mut it).unwrap(), "{:?}", want.words());
+        assert_eq!(it.key.words(), want.words(), "a seek of a key of the leaf now in block {l}");
+    }
+}
+
+#[test]
+fn the_root_a_delete_gave_way_to_is_not_remembered() {
+    // A root with one child gives way to it (Fs::delete): a committed
+    // leaf, not fresh, that is checked by its own sum alone until the
+    // commit, as a fresh one is, so no position in it is remembered.
+    let mut fs = new(200);
+    let k = |i: i64| crate::key::Key::inode(1_000_000 + i);
+    for i in 0..200 {
+        fs.put(&k(i), &[i; 40]).unwrap();
+    }
+    fs.commit().unwrap();
+    let leaves = leaf_blocks(&mut fs);
+    assert_eq!(leaves.len(), 2, "precondition: two leaves under the root");
+    let first = fs.node(fs.root).unwrap();
+    let left = crate::node::value(&fs.store, first, crate::node::ITEMS, CH_BLOCK as usize);
+    let right = *leaves.iter().find(|&&b| b != left).unwrap();
+    let s = fs.node(left).unwrap();
+    let doomed: Vec<crate::key::Key> =
+        item_starts(&mut fs, left).iter().map(|&p| crate::node::key(&fs.store, s, p)).collect();
+    for key in &doomed {
+        assert!(fs.delete(key).unwrap());
+    }
+    assert_eq!(fs.root, right, "precondition: the right leaf is the root");
+    assert!(fs.root != fs.live.root && !fs.fresh.has(fs.root), "precondition: neither the live root nor fresh");
+    let mut it = Item::new();
+    let at = *item_starts(&mut fs, right).last().unwrap();
+    let s = fs.node(right).unwrap();
+    let last = crate::node::key(&fs.store, s, at);
+    assert!(fs.seek(&last, false, &mut it).unwrap());
+    assert_eq!(it.key.words(), last.words());
+    assert_eq!(fs.cursor, None, "a search of the root a delete gave way to is not remembered");
+    fs.commit().unwrap();
+    assert!(fs.seek(&last, false, &mut it).unwrap());
+    assert!(fs.cursor.is_some(), "once committed it is the live root, and remembered");
 }

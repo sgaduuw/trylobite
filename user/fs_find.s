@@ -6,8 +6,9 @@
 # node, the first item whose key is the n words at key or more (more
 # with strict), as lib/rust/tryfs/src/node.rs's find_from: its position,
 # or where the items end, at out, and 1 at out + 3 if its key is key.
-# The walk starts at the position at out on entry, N_ITEMS or an item's,
-# and from N_ITEMS again if the item there is past the key. The Rust
+# The walk starts at the position at out on entry, N_ITEMS or an item's
+# (N_ITEMS for one at or past the end), and from N_ITEMS again if the
+# item there is past the key. The Rust
 # takes dozens of steps an item, masking and splitting every number;
 # this takes a few.
 fs_find:
@@ -16,6 +17,9 @@ fs_find:
         lw    t0, 3 * N_USED(a0)
         addi  t0, t0, N_ITEMS          # t0: where the items end
         lw    t1, 0(a4)                # t1: the item's position
+        blt   t1, t0, 1f
+        li    t1, N_ITEMS              # at or past the end: from the first
+        sw    t1, 0(a4)
 1:      bge   t1, t0, 8f
         li    t2, 3
         mul   t2, t2, t1

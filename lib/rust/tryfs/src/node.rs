@@ -101,7 +101,8 @@ pub fn find<S: Store>(st: &S, s: Slot, k: &[i64], strict: bool) -> (usize, bool)
 }
 
 /// [`find`]'s answer, the walk starting at `from`: ITEMS or the position
-/// of an item, as where an earlier search in the leaf ended. Items are in
+/// of an item, as where an earlier search in the leaf ended (one at or
+/// past the end is taken as ITEMS). Items are in
 /// key order, so those before `from` are less than the item at `from`;
 /// when that item is no more than `k`, they are less than `k` too, and
 /// skipped. When it is more, the walk starts again from the first item:
@@ -111,8 +112,8 @@ pub fn find_from<S: Store>(st: &S, s: Slot, from: usize, k: &[i64], strict: bool
         return found;
     }
     let end = end(st, s);
-    debug_assert!(from == ITEMS || from < end, "a search starts at an item");
-    let mut from = from;
+    // A start at or past the end is from the first item, as fs_find has it.
+    let mut from = if from < end { from } else { ITEMS };
     let mut pos = from;
     let k0 = k.first().copied();
     while pos < end {
