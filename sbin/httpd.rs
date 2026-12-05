@@ -1,5 +1,5 @@
-//! httpd [-n COUNT] [-p PORT]: serve static files over HTTP/1.0 on PORT
-//! (80 if not given), one request a connection, from a document root:
+//! httpd [-n COUNT] [-p PORT]: serve static files over HTTP/1.1 on PORT
+//! (80 if not given), from a document root:
 //! `wwwroot` (/var/www if not set), or the root of the vhost whose name
 //! the request's host gives, keys of the environment svcd makes of its
 //! service file (tryhttp::config). GET and HEAD of a file answer with
@@ -22,15 +22,49 @@
 //! hold, or a root that is not a directory, says why and exits 1. In
 //! Rust, over trystd's net (a TcpListener) and fs, with tryhttp for
 //! everything that does no I/O.
+//!
+//! Several clients at once, in threads: main accepts, gives each
+//! connection `timeout` seconds for a write to make progress, and queues
+//! it for a pool of `workers` threads (the keys `workers`, 8 if not
+//! given, 1 to 24, `timeout`, 10, and `keepalive`, 5, below); one logger
+//! thread writes the log lines they queue, so that no worker waits on
+//! standard error. A line that finds the log queue full (LOG_LINES) is
+//! dropped, not waited for, and counted: the logger says
+//! `httpd: N log lines dropped` on standard error, ahead of the next
+//! lines it writes, for the N dropped since its last line. With -n, the
+//! worker that answers the COUNTth request ends the connection queue;
+//! the last worker to stop waits for the logger to write every queued
+//! line, then ends the process. Each thread's stack is 16,384 trytes of
+//! the heap, so a worker costs about 40,000 with its buffers.
+//!
+//! A connection carries requests one after another, pipelined or not,
+//! each answered in turn, until the client closes it or a reply says
+//! `Connection: close`: after an HTTP/1.0 request, one that asks for it,
+//! a refusal (a 400, or a 501 for a Transfer-Encoding), a 408 or a 431,
+//! a body too long to pass over (BODY_MAX), or when httpd is ending or a
+//! connection is waiting for a worker. A request head has
+//! `timeout` seconds in all; a part of one when they run out is logged
+//! as a 408 and closed unanswered, silence closed unlogged. A connection
+//! that idles `keepalive` seconds after a reply closes, and gives way
+//! sooner, within a second, to one that is waiting. A worker waits on
+//! an idle connection in slices of one second (IDLE_CHECK), looking for
+//! a waiting connection between them: a timeout of a slice is "look
+//! again", never a failure.
 #![no_std]
 
+extern crate alloc;
+
+use alloc::collections::VecDeque;
 use core::fmt::Write as _;
 use tryhttp::{Config, Request};
 use trystd::fs::{self, File, Metadata};
-use trystd::net::{self, TcpListener, TcpStream};
+use trystd::net::{self, SocketAddrV4, TcpListener, TcpStream};
 use trystd::prelude::*;
 use trystd::process::Message;
-use trystd::time::SystemTime;
+use trystd::sync::atomic::{AtomicU32, Ordering};
+use trystd::sync::{Arc, Condvar, Mutex};
+use trystd::thread::{self, JoinHandle};
+use trystd::time::{Duration, Instant, SystemTime};
 
 trystd::main!(run);
 
@@ -41,9 +75,143 @@ const HEAD_MAX: usize = 4096;
 /// frame (19,683 less 54 octets of headers). ipd sends each write as it
 /// comes, so this is the size of the segments httpd's replies go out in,
 /// and every write costs system calls and scheduling whatever its size.
-/// The buffer is on main's stack, which grows as it is reached.
+/// Each worker has one, on the heap, allocated once: a thread's stack is
+/// a fixed thread::DEFAULT_STACK (16,384) trytes, smaller than this.
 const CHUNK: usize = 19_629;
 const TEXT: &str = "text/plain; charset=utf-8";
+/// Log lines waiting for the logger at most; one more is dropped.
+const LOG_LINES: usize = 256;
+/// The logger writes once its lines come to this many bytes, so that a
+/// full queue of long lines is not copied whole into one more string.
+const LOG_BATCH: usize = 4096;
+/// The longest request body passed over to keep a connection; a longer
+/// one closes it instead.
+const BODY_MAX: u64 = 65_536;
+/// How often a worker holding an idle connection looks for a waiting
+/// one, which it then gives way to.
+const IDLE_CHECK: Duration = Duration::from_secs(1);
+
+/// A queue of at most `bound` items between threads, which can be
+/// closed: then no more go in, and takers get what is left, then None.
+struct Queue<T> {
+    state: Mutex<(VecDeque<T>, bool /* closed */)>,
+    bound: usize,
+    /// Notified when an item goes in or the queue closes.
+    items: Condvar,
+    /// Notified when an item comes out or the queue closes.
+    room: Condvar,
+}
+
+impl<T> Queue<T> {
+    fn new(bound: usize) -> Queue<T> {
+        Queue {
+            state: Mutex::new((VecDeque::with_capacity(bound), false)),
+            bound,
+            items: Condvar::new(),
+            room: Condvar::new(),
+        }
+    }
+
+    /// Put `item` in, waiting for room: false (and `item` dropped) once
+    /// the queue is closed.
+    fn push(&self, item: T) -> bool {
+        let state = self.state.lock().unwrap();
+        let mut state =
+            self.room.wait_while(state, |(q, closed)| !*closed && q.len() >= self.bound).unwrap();
+        if state.1 {
+            return false;
+        }
+        state.0.push_back(item);
+        drop(state);
+        self.items.notify_one();
+        true
+    }
+
+    /// Put `item` in if there is room: given back when the queue is full
+    /// or closed.
+    fn try_push(&self, item: T) -> Result<(), T> {
+        let mut state = self.state.lock().unwrap();
+        if state.1 || state.0.len() >= self.bound {
+            return Err(item);
+        }
+        state.0.push_back(item);
+        drop(state);
+        self.items.notify_one();
+        Ok(())
+    }
+
+    /// Take the oldest item, waiting for one: None once the queue is
+    /// closed and empty.
+    fn pop(&self) -> Option<T> {
+        let state = self.state.lock().unwrap();
+        let mut state =
+            self.items.wait_while(state, |(q, closed)| q.is_empty() && !*closed).unwrap();
+        let item = state.0.pop_front();
+        drop(state);
+        if item.is_some() {
+            self.room.notify_one();
+        }
+        item
+    }
+
+    /// Let no more in, and wake every thread waiting on the queue.
+    fn close(&self) {
+        self.state.lock().unwrap().1 = true;
+        self.items.notify_all();
+        self.room.notify_all();
+    }
+
+    fn is_empty(&self) -> bool {
+        self.state.lock().unwrap().0.is_empty()
+    }
+}
+
+/// The lines for the logger to write, and how many found no room.
+struct Log {
+    lines: Queue<String>,
+    dropped: AtomicU32,
+}
+
+impl Log {
+    /// Queue a line, `\n` and all, for the logger; never waits, so a
+    /// slow standard error stalls no request: a full queue drops it.
+    fn line(&self, s: String) {
+        if self.lines.try_push(s).is_err() {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// What main, the workers and the logger share.
+struct Shared {
+    config: Config,
+    /// Accepted connections, for the workers; closed when httpd ends.
+    conns: Queue<(TcpStream, SocketAddrV4)>,
+    log: Log,
+    /// Requests to answer before ending (-n), or None for no end.
+    count: Option<u32>,
+    /// Requests claimed so far, answered or about to be (-n only).
+    claimed: AtomicU32,
+    /// Workers not yet stopped.
+    running: AtomicU32,
+    /// The logger, for the last worker to wait for. Set by main before
+    /// any worker starts.
+    logger: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Shared {
+    /// Take a number for a request about to be answered: false once
+    /// COUNT have been taken, so that exactly COUNT are answered however
+    /// the workers race.
+    fn claim(&self) -> bool {
+        self.count.is_none_or(|n| self.claimed.fetch_add(1, Ordering::Relaxed) < n)
+    }
+
+    /// Whether every request httpd is to answer has been claimed.
+    fn ended(&self) -> bool {
+        self.count.is_some_and(|n| self.claimed.load(Ordering::Relaxed) >= n)
+    }
+}
 
 fn run() -> Result<i32, Message> {
     let Some((count, port)) = options() else {
@@ -65,16 +233,97 @@ fn run() -> Result<i32, Message> {
     io::stdout().flush()?;
     // Standard output is done with, so that whoever reads it sees its end.
     drop(fs::OwnedFd::from_raw(trystd::sys::STDOUT));
-
-    let mut served = 0;
-    while count.is_none_or(|n| served < n) {
-        let (stream, from) = listener.accept()?;
-        if let Err(e) = serve(stream, from, &config) {
-            eprintln!("httpd: {from}: {e}");
-        }
-        served += 1;
+    if count == Some(0) {
+        return Ok(0);
     }
-    Ok(0)
+
+    let timeout = Some(Duration::from_secs(config.timeout.into()));
+    let workers = config.workers;
+    let shared = Arc::new(Shared {
+        conns: Queue::new(workers),
+        log: Log { lines: Queue::new(LOG_LINES), dropped: AtomicU32::new(0) },
+        count,
+        claimed: AtomicU32::new(0),
+        running: AtomicU32::new(workers as u32),
+        logger: Mutex::new(None),
+        config,
+    });
+    let theirs = shared.clone();
+    let logger = thread::Builder::new().spawn(move || log_lines(&theirs.log))?;
+    *shared.logger.lock().unwrap() = Some(logger);
+    for _ in 0..workers {
+        let theirs = shared.clone();
+        // Never joined: the last worker ends the process.
+        drop(thread::Builder::new().spawn(move || work(&theirs))?);
+    }
+
+    loop {
+        let (stream, from) = listener.accept()?;
+        let limited =
+            stream.set_read_timeout(timeout).and_then(|()| stream.set_write_timeout(timeout));
+        if let Err(e) = limited {
+            shared.log.line(format!("httpd: {from}: {e}\n"));
+        } else if !shared.conns.push((stream, from)) {
+            break;
+        }
+    }
+    // Ending (-n). Nothing wakes an accept, so the workers end the
+    // process, this thread with it; until then, a connection that comes
+    // is closed at once rather than left waiting in ipd.
+    loop {
+        if listener.accept().is_err() {
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
+}
+
+/// A worker: serve connections from the queue until it closes. The last
+/// worker to stop waits for the logger to write every line, then ends
+/// the process.
+fn work(shared: &Shared) {
+    let mut chunk = vec![0u8; CHUNK];
+    let mut head = vec![0u8; HEAD_MAX];
+    while let Some((stream, from)) = shared.conns.pop() {
+        // Ending: what is still queued is closed unread.
+        if shared.ended() {
+            continue;
+        }
+        if let Err(e) = serve(stream, from, shared, &mut head, &mut chunk) {
+            shared.log.line(format!("httpd: {from}: {e}\n"));
+        }
+        if shared.ended() {
+            shared.conns.close();
+        }
+    }
+    if shared.running.fetch_sub(1, Ordering::AcqRel) == 1 {
+        shared.log.lines.close();
+        let logger = shared.logger.lock().unwrap().take();
+        if let Some(logger) = logger {
+            let _ = logger.join();
+        }
+        process::exit(0);
+    }
+}
+
+/// The logger: write queued lines to standard error until the queue
+/// closes, as many as are queued in one write up to LOG_BATCH bytes,
+/// after a count of those dropped since the last.
+fn log_lines(log: &Log) {
+    let mut err = io::stderr();
+    loop {
+        let next = log.lines.pop();
+        let dropped = log.dropped.swap(0, Ordering::Relaxed);
+        if dropped > 0 {
+            let _ = err.write_all(format!("httpd: {dropped} log lines dropped\n").as_bytes());
+        }
+        let Some(mut out) = next else { return };
+        // The logger is the only taker, so pop finds the line that
+        // is_empty saw, without waiting.
+        while out.len() < LOG_BATCH && !log.lines.is_empty() {
+            out.push_str(&log.lines.pop().unwrap_or_default());
+        }
+        let _ = err.write_all(out.as_bytes());
+    }
 }
 
 /// The arguments: how many requests to serve (None for no end) and the
@@ -92,59 +341,230 @@ fn options() -> Option<(Option<u32>, u16)> {
     Some((count, port))
 }
 
-/// Answer one request on `stream`, and log it.
-fn serve(mut stream: TcpStream, from: net::SocketAddrV4, config: &Config) -> io::Result<()> {
-    let arrived = SystemTime::now().unix_seconds();
-    // The request head, up to its empty line or the client's end.
-    let mut head = vec![0u8; HEAD_MAX];
-    let mut len = 0;
-    let end = loop {
-        if let Some(end) = head_end(&head[..len]) {
-            break Some(end);
-        }
-        if len == HEAD_MAX {
-            break None;
-        }
-        match stream.read(&mut head[len..])? {
-            0 => break Some(len),
-            n => len += n,
-        }
-    };
-    let request = end.and_then(|end| tryhttp::parse_request(&head[..end]));
-    let host = request.as_ref().and_then(|r| r.host).filter(|h| !h.is_empty());
-    let (status, sent) = match (end, &request) {
-        (None, _) => error(&mut stream, 431, true, Head::default())?,
-        (_, None) => error(&mut stream, 400, true, Head::default())?,
-        (_, Some(r)) => answer(&mut stream, r, config.root_for(host))?,
-    };
+/// How the wait for a request head ended.
+enum Arrival {
+    /// A whole head, this long.
+    Head(usize),
+    /// Part of one, and then the client's end: all of it, taken as the
+    /// head, as nothing more can come.
+    End,
+    /// HEAD_MAX bytes and no empty line.
+    TooLarge,
+    /// Part of one when its time ran out.
+    Partial,
+    /// Nothing: the client closed or went quiet, or the connection gave
+    /// way to a waiting one or to httpd's end.
+    Nothing,
+}
 
-    let first = head[..len].split(|&c| c == b'\n').next().unwrap_or(&[]);
-    let mut log = format!("httpd: {from} - - ");
+/// Serve requests on `stream` one after another, each logged, until it
+/// closes (the spec's "httpd: a connection"). `head` holds a head as it
+/// is read, and any bytes read past it, the start of the next.
+fn serve(
+    mut stream: TcpStream,
+    from: SocketAddrV4,
+    shared: &Shared,
+    head: &mut [u8],
+    chunk: &mut [u8],
+) -> io::Result<()> {
+    let config = &shared.config;
+    let timeout = Duration::from_secs(config.timeout.into());
+    let mut len = 0;
+    let mut kept = false;
+    loop {
+        let arrival = read_head(&mut stream, head, &mut len, kept, shared)?;
+        let end = match arrival {
+            Arrival::Nothing => return Ok(()),
+            Arrival::Head(end) => Some(end),
+            Arrival::End => Some(len),
+            Arrival::TooLarge | Arrival::Partial => None,
+        };
+        // A claim past COUNT closes the connection unanswered, unlogged.
+        if !shared.claim() {
+            return Ok(());
+        }
+        let arrived = SystemTime::now().unix_seconds();
+        let parsed = end.map(|end| tryhttp::parse_request(&head[..end]));
+        let request = parsed.as_ref().and_then(|p| p.as_ref().ok());
+        let first = head[..len].split(|&c| c == b'\n').next().unwrap_or(&[]);
+        let first = first.strip_suffix(b"\r").unwrap_or(first);
+        let length = request.and_then(|r| r.content_length).unwrap_or(0);
+        let mut reply = Reply {
+            stream: &mut stream,
+            // The close rules: the request's own, a body too big to
+            // skip, the client's end, keepalive=0, httpd ending, and a
+            // connection waiting for a worker; and the status's
+            // (write_head).
+            keep: request.is_some_and(|r| r.keep_alive())
+                && length <= BODY_MAX
+                && !matches!(arrival, Arrival::End)
+                && config.keepalive > 0
+                && !shared.ended()
+                && shared.conns.is_empty(),
+            body: first.split(|&c| c == b' ').next() != Some(b"HEAD"),
+            status: 0,
+            sent: 0,
+        };
+        let done = match (&arrival, &parsed) {
+            // Never answered: the log says why the connection went.
+            (Arrival::Partial, _) => {
+                reply.status(408);
+                Ok(())
+            }
+            (_, None) => error(&mut reply, 431, Head::default()),
+            (_, Some(Err(refusal))) => error(&mut reply, refusal.status(), Head::default()),
+            (_, Some(Ok(r))) => {
+                answer(&mut reply, r, config.root_for(host_of(request)), &shared.log, chunk)
+            }
+        };
+        let (status, sent, keep) = (reply.status, reply.sent, reply.keep);
+        log_request(&shared.log, from, arrived, first, request, status, sent);
+        // A failed write ends the connection, logged with what it sent.
+        done?;
+        if !keep {
+            return Ok(());
+        }
+        let end = end.unwrap_or(len);
+        if !skip_body(&mut stream, head, &mut len, end, length, chunk, timeout)? {
+            return Ok(());
+        }
+        kept = true;
+    }
+}
+
+/// Wait for a request head in `head`, whose first `len` bytes are already
+/// read (past the previous request), reading more into it. The first
+/// head on a connection has `timeout` in all, a later one `keepalive` for
+/// its first byte, read a second at a time to see whether a connection
+/// is waiting or httpd ending, either of which ends the wait, and then
+/// `timeout` from that byte for the rest.
+fn read_head(
+    stream: &mut TcpStream,
+    head: &mut [u8],
+    len: &mut usize,
+    kept: bool,
+    shared: &Shared,
+) -> io::Result<Arrival> {
+    let timeout = Duration::from_secs(shared.config.timeout.into());
+    let idle_until = Instant::now() + Duration::from_secs(shared.config.keepalive.into());
+    let mut deadline = (!kept).then(|| Instant::now() + timeout);
+    loop {
+        if let Some(end) = head_end(&head[..*len]) {
+            return Ok(Arrival::Head(end));
+        }
+        if *len == head.len() {
+            return Ok(Arrival::TooLarge);
+        }
+        if *len > 0 && deadline.is_none() {
+            deadline = Some(Instant::now() + timeout);
+        }
+        let until = match deadline {
+            Some(d) => d,
+            None if !shared.conns.is_empty() || shared.ended() => return Ok(Arrival::Nothing),
+            None => idle_until.min(Instant::now() + IDLE_CHECK),
+        };
+        match read_by(stream, &mut head[*len..], until)? {
+            Some(0) if *len == 0 => return Ok(Arrival::Nothing),
+            Some(0) => return Ok(Arrival::End),
+            Some(n) => *len += n,
+            None if deadline.is_some() && *len > 0 => return Ok(Arrival::Partial),
+            None if deadline.is_some() || Instant::now() >= idle_until => {
+                return Ok(Arrival::Nothing);
+            }
+            // A second of idling gone: look at the queue, read again.
+            None => {}
+        }
+    }
+}
+
+/// Read into `buf` before `deadline`: Some(bytes read), 0 at the
+/// client's end, or None once the deadline has passed. A read that times
+/// out (its limit is in ticks, the deadline by the clock, and a busy
+/// machine may spend ticks faster) reads again with what is left.
+fn read_by(stream: &mut TcpStream, buf: &mut [u8], deadline: Instant) -> io::Result<Option<usize>> {
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(None);
+        }
+        stream.set_read_timeout(Some(left))?;
+        match stream.read(buf) {
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => {}
+            read => return read.map(Some),
+        }
+    }
+}
+
+/// Pass over a request's body of `length` bytes (at most BODY_MAX), the
+/// head ending at `end`: those already in `head[..len]`, then the rest
+/// from the stream through `chunk`, within `timeout`. What is past it
+/// moves to the start of `head`, for the next request. False when the
+/// client ends or stalls first.
+fn skip_body(
+    stream: &mut TcpStream,
+    head: &mut [u8],
+    len: &mut usize,
+    end: usize,
+    length: u64,
+    chunk: &mut [u8],
+    timeout: Duration,
+) -> io::Result<bool> {
+    let held = (*len - end).min(length as usize);
+    head.copy_within(end + held..*len, 0);
+    *len -= end + held;
+    let mut left = length as usize - held;
+    let deadline = Instant::now() + timeout;
+    while left > 0 {
+        let want = left.min(chunk.len());
+        match read_by(stream, &mut chunk[..want], deadline)? {
+            None | Some(0) => return Ok(false),
+            Some(n) => left -= n,
+        }
+    }
+    Ok(true)
+}
+
+/// The host a request names, if it parsed and names one.
+fn host_of<'a>(request: Option<&Request<'a>>) -> Option<&'a str> {
+    request.and_then(|r| r.host).filter(|h| !h.is_empty())
+}
+
+/// Queue a request's line for the log: `first`, the request line as it
+/// came, `request` if it parsed, and the status and bytes of body sent.
+fn log_request(
+    log: &Log,
+    from: SocketAddrV4,
+    arrived: i64,
+    first: &[u8],
+    request: Option<&Request>,
+    status: u16,
+    sent: u64,
+) {
+    let mut line = format!("httpd: {from} - - ");
     // `-` for a clock ntpd has not set, as write_head sends no Date.
     if arrived >= tryhttp::CLOCK_SET {
-        let _ = write!(log, "[{}]", tryhttp::clf_date(arrived));
+        let _ = write!(line, "[{}]", tryhttp::clf_date(arrived));
     } else {
-        log.push('-');
+        line.push('-');
     }
-    log.push_str(" \"");
-    escape_or_dash(&mut log, first.strip_suffix(b"\r").unwrap_or(first));
-    let _ = write!(log, "\" {status} ");
+    line.push_str(" \"");
+    escape_or_dash(&mut line, first);
+    let _ = write!(line, "\" {status} ");
     // CLF's %b: `-` when no byte of body was sent.
     if sent == 0 {
-        log.push('-');
+        line.push('-');
     } else {
-        let _ = write!(log, "{sent}");
+        let _ = write!(line, "{sent}");
     }
-    log.push_str(" \"");
-    let (referer, agent) = request.as_ref().map_or((None, None), |r| (r.referer, r.user_agent));
-    escape_or_dash(&mut log, referer.unwrap_or("").as_bytes());
-    log.push_str("\" \"");
-    escape_or_dash(&mut log, agent.unwrap_or("").as_bytes());
-    log.push_str("\" host=");
-    escape_host(&mut log, host.unwrap_or(""));
-    log.push('\n');
-    eprint!("{log}");
-    Ok(())
+    line.push_str(" \"");
+    let (referer, agent) = request.map_or((None, None), |r| (r.referer, r.user_agent));
+    escape_or_dash(&mut line, referer.unwrap_or("").as_bytes());
+    line.push_str("\" \"");
+    escape_or_dash(&mut line, agent.unwrap_or("").as_bytes());
+    line.push_str("\" host=");
+    escape_host(&mut line, host_of(request).unwrap_or(""));
+    line.push('\n');
+    log.line(line);
 }
 
 /// Where the head in `buf` ends, past its empty line, if it has one.
@@ -190,22 +610,27 @@ fn escape_host(log: &mut String, host: &str) {
     }
 }
 
-/// Answer a request that parsed, from `root`: its status and the bytes
-/// of body sent.
-fn answer(stream: &mut TcpStream, r: &Request, root: &str) -> io::Result<(u16, u64)> {
-    let get = r.method == "GET";
-    if !get && r.method != "HEAD" {
+/// Answer a request that parsed, from `root`, a file going out through
+/// `chunk`.
+fn answer(
+    reply: &mut Reply,
+    r: &Request,
+    root: &str,
+    log: &Log,
+    chunk: &mut [u8],
+) -> io::Result<()> {
+    if r.method != "GET" && r.method != "HEAD" {
         let allow = Head { allow: true, ..Head::default() };
-        return error(stream, 405, true, allow);
+        return error(reply, 405, allow);
     }
     let Ok(names) = tryhttp::clean_path(r.path) else {
-        return error(stream, 400, get, Head::default());
+        return error(reply, 400, Head::default());
     };
     let mut path = String::from(root);
     for name in &names {
         join(&mut path, name);
     }
-    let meta = match lookup(&path) {
+    let meta = match lookup(&path, log) {
         Ok(m) if m.is_dir() && !r.path.ends_with('/') => {
             let mut location = tryhttp::encode_path(&names, true);
             if let Some(q) = r.query {
@@ -213,29 +638,28 @@ fn answer(stream: &mut TcpStream, r: &Request, root: &str) -> io::Result<(u16, u
                 location.push_str(&tryhttp::encode_query(q));
             }
             let moved = Head { location: Some(location), ..Head::default() };
-            return error(stream, 301, get, moved);
+            return error(reply, 301, moved);
         }
         Ok(m) if m.is_dir() => {
             join(&mut path, "index.html");
-            match lookup(&path) {
+            match lookup(&path, log) {
                 Ok(m) if !m.is_dir() => m,
-                Ok(_) | Err(404) => return error(stream, 403, get, Head::default()),
-                Err(code) => return error(stream, code, get, Head::default()),
+                Ok(_) | Err(404) => return error(reply, 403, Head::default()),
+                Err(code) => return error(reply, code, Head::default()),
             }
         }
         Ok(m) => m,
-        Err(code) => return error(stream, code, get, Head::default()),
+        Err(code) => return error(reply, code, Head::default()),
     };
     let mut file = match File::open(&path) {
         Ok(file) => file,
-        Err(e) => return error(stream, status_of(&e, &path), get, Head::default()),
+        Err(e) => return error(reply, status_of(&e, &path, log), Head::default()),
     };
     let modified = meta.modified()?.unix_seconds();
     let since = r.if_modified_since.and_then(tryhttp::parse_http_date);
     if since.is_some_and(|t| t >= modified) {
         let head = Head { modified: Some(modified), ..Head::default() };
-        write_head(stream, 304, &head)?;
-        return Ok((304, 0));
+        return write_head(reply, 304, &head);
     }
     let head = Head {
         content_type: Some(tryhttp::content_type(path.rsplit('/').next().unwrap_or(""))),
@@ -243,9 +667,11 @@ fn answer(stream: &mut TcpStream, r: &Request, root: &str) -> io::Result<(u16, u
         modified: Some(modified),
         ..Head::default()
     };
-    write_head(stream, 200, &head)?;
-    let sent = if get { send_file(stream, &mut file, meta.len())? } else { 0 };
-    Ok((200, sent))
+    write_head(reply, 200, &head)?;
+    if reply.body {
+        send_file(reply, &mut file, meta.len(), chunk)?;
+    }
+    Ok(())
 }
 
 /// `name` added to `path`, after a slash.
@@ -257,14 +683,14 @@ fn join(path: &mut String, name: &str) {
 }
 
 /// What `path` is, or the status to answer when it cannot be looked up.
-fn lookup(path: &str) -> Result<Metadata, u16> {
-    fs::metadata(path).map_err(|e| status_of(&e, path))
+fn lookup(path: &str, log: &Log) -> Result<Metadata, u16> {
+    fs::metadata(path).map_err(|e| status_of(&e, path, log))
 }
 
 /// The status for an error looking up or opening `path`: not there (a
 /// name or path too long for any file to have names nothing either),
 /// not `_httpd`'s to read, or anything else, which is logged.
-fn status_of(e: &io::Error, path: &str) -> u16 {
+fn status_of(e: &io::Error, path: &str, log: &Log) -> u16 {
     match e.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory | io::ErrorKind::InvalidFilename => {
             404
@@ -273,10 +699,10 @@ fn status_of(e: &io::Error, path: &str) -> u16 {
         _ => {
             // The path's names are the client's: escaped, so that none
             // can end the line or start one of its own.
-            let mut log = String::from("httpd: ");
-            escape(&mut log, path.as_bytes());
-            let _ = writeln!(log, ": {e}");
-            eprint!("{log}");
+            let mut line = String::from("httpd: ");
+            escape(&mut line, path.as_bytes());
+            let _ = writeln!(line, ": {e}");
+            log.line(line);
             500
         }
     }
@@ -302,28 +728,56 @@ fn reason(code: u16) -> &'static str {
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        408 => "Request Timeout",
         431 => "Request Header Fields Too Large",
+        501 => "Not Implemented",
         _ => "Internal Server Error",
     }
 }
 
-/// Send a reply whose body is its reason, lowercased (`not found\n`),
-/// as text, if `body` (not for HEAD): its status and the bytes of body
-/// sent.
-fn error(stream: &mut TcpStream, code: u16, body: bool, head: Head) -> io::Result<(u16, u64)> {
-    let text = reason(code).to_ascii_lowercase() + "\n";
-    let head = Head { content_type: Some(TEXT), length: Some(text.len() as u64), ..head };
-    write_head(stream, code, &head)?;
-    if !body {
-        return Ok((code, 0));
-    }
-    stream.write_all(text.as_bytes())?;
-    Ok((code, text.len() as u64))
+/// A reply going out on a connection, and what the log and the
+/// connection's loop learn of it.
+struct Reply<'a> {
+    stream: &'a mut TcpStream,
+    /// Whether the connection carries on after it; when not, the reply
+    /// says `Connection: close`.
+    keep: bool,
+    /// Whether it carries a body: not for HEAD (a refusal's neither).
+    body: bool,
+    /// Its status, once chosen.
+    status: u16,
+    /// Bytes of its body sent.
+    sent: u64,
 }
 
-/// Send the status line and headers, in their order, and the empty line.
-fn write_head(stream: &mut TcpStream, code: u16, head: &Head) -> io::Result<()> {
-    let mut s = format!("HTTP/1.0 {code} {}\r\n", reason(code));
+impl Reply<'_> {
+    /// Choose the status; one that leaves the stream out of step with
+    /// the client (a refusal, a head too long or too slow) ends the
+    /// connection.
+    fn status(&mut self, code: u16) {
+        self.status = code;
+        self.keep &= !matches!(code, 400 | 408 | 431);
+    }
+}
+
+/// Send a reply whose body is its reason, lowercased (`not found\n`),
+/// as text; for HEAD, only its head.
+fn error(reply: &mut Reply, code: u16, head: Head) -> io::Result<()> {
+    let text = reason(code).to_ascii_lowercase() + "\n";
+    let head = Head { content_type: Some(TEXT), length: Some(text.len() as u64), ..head };
+    write_head(reply, code, &head)?;
+    if reply.body {
+        reply.stream.write_all(text.as_bytes())?;
+        reply.sent = text.len() as u64;
+    }
+    Ok(())
+}
+
+/// Send the status line and headers, in their order, and the empty line;
+/// `Connection: close` when the connection ends after the reply.
+fn write_head(reply: &mut Reply, code: u16, head: &Head) -> io::Result<()> {
+    reply.status(code);
+    let mut s = format!("HTTP/1.1 {code} {}\r\n", reason(code));
     let now = SystemTime::now().unix_seconds();
     // No Date from a clock ntpd has not set (RFC 9110 6.6.1).
     if now >= tryhttp::CLOCK_SET {
@@ -344,24 +798,27 @@ fn write_head(stream: &mut TcpStream, code: u16, head: &Head) -> io::Result<()> 
     if head.allow {
         s.push_str("Allow: GET, HEAD\r\n");
     }
-    s.push_str("Connection: close\r\n\r\n");
-    stream.write_all(s.as_bytes())
+    if !reply.keep {
+        s.push_str("Connection: close\r\n");
+    }
+    s.push_str("\r\n");
+    reply.stream.write_all(s.as_bytes())
 }
 
-/// Send `file` until its end or `length` bytes, whichever comes first, a
-/// buffer at a time: the bytes sent. A file shorter than its length ends
-/// the reply early, and the closed connection tells the client.
-fn send_file(stream: &mut TcpStream, file: &mut File, length: u64) -> io::Result<u64> {
-    let mut buf = [0u8; CHUNK];
-    let mut sent = 0;
-    while sent < length {
-        let want = (length - sent).min(CHUNK as u64) as usize;
+/// Send `file` until its end or `length` bytes, whichever comes first,
+/// `buf` at a time, counting them in `reply.sent`. A file shorter than
+/// its length ends the reply early, and the connection with it, which
+/// tells the client.
+fn send_file(reply: &mut Reply, file: &mut File, length: u64, buf: &mut [u8]) -> io::Result<()> {
+    while reply.sent < length {
+        let want = (length - reply.sent).min(buf.len() as u64) as usize;
         let n = file.read(&mut buf[..want])?;
         if n == 0 {
+            reply.keep = false;
             break;
         }
-        stream.write_all(&buf[..n])?;
-        sent += n as u64;
+        reply.stream.write_all(&buf[..n])?;
+        reply.sent += n as u64;
     }
-    Ok(sent)
+    Ok(())
 }

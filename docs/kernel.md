@@ -226,6 +226,12 @@ failures. A word that can be any value comes apart from its status:
 ends keeps its slot until its parent waits for it, or until the parent
 ends too.
 
+The `IO_` operations `iocall` takes run from `IO_READ` (−1) down to
+`IO_FIRST` (−7): `IO_READ` and `IO_WRITE` (what `read` and `write`
+send), `IO_LSEEK` and `IO_READDIR` (files), `IO_SHUTDOWN` and
+`IO_TIMEOUT` (TCP connections, The network) and `IO_WINSIZE` (the
+console). A server answers one it does not take with −10.
+
 Process numbers are handed out round-robin, so a number is not reused
 until the table of `NPROC` (243) wraps around. The table lives in
 pages of its own, which the kernel takes at boot right after the
@@ -1157,7 +1163,7 @@ for a connection to it: the descriptor, then the other end's address and
 port. An accept with no descriptor free is `E_MFILE` and leaves the
 connection queued as it was, with what came on it, for a later accept;
 the other end hears nothing of it. The handshake does not wait for
-accept: up to eight connections at once, in use or waiting to be
+accept: up to 32 connections at once, in use or waiting to be
 accepted. `read` on a connection waits for data and gives 0 once the
 other end has closed; `write` waits until all of it is queued; either
 fails with `E_RESET` once the other end reset the connection, or
@@ -1187,15 +1193,39 @@ once what was written has been delivered. A listener that ends resets
 what it had not accepted. A connection to port 7 that nobody listens on
 is the echo service.
 
+**Time limits.** `iocall(fd, IO_TIMEOUT, read, write)` gives the
+connection a limit for each, in ticks: from then on a read that waits
+`read` ticks with no data answers `E_TIMEDOUT`, takes nothing and leaves
+the connection as it was, so a later read can still have what comes;
+a write that waits `write` ticks with none of it going in answers how
+much went in, or `E_TIMEDOUT` if none did, and the connection stays
+open. A write's wait starts again each time part of it goes in, so a
+peer that keeps reading is never cut off, however long the whole write
+takes. 0 waits for ever, as a new connection does; below 0 is −10. The
+limits are the connection's, not the descriptor's or the caller's:
+every descriptor naming it and every thread sees the same ones, and a
+call already waiting keeps the deadline it was given (a write until
+part of it goes in). The server's one
+alarm covers held calls with a limit along with the connections' own
+times; one without a limit sets none, so an idle machine stays idle.
+`E_TIMEDOUT` is also what a connection that stopped answering gives, and
+a caller cannot tell the two apart. The ticks are the time CSR's, a
+microsecond each by convention (trystd's `TcpStream::set_read_timeout`
+and `set_write_timeout` take a `Duration` that way) but steps of the
+machine, which the server's own work spends too: sending one window
+takes about a million on a looped link, so a limit near that can pass
+before the server sees an acknowledgement already on its way.
+
 Each connection holds 78,732 octets each way, four pages, in rings on
 the server's heap: the room left in its receive ring is the window it
 offers. A connection's two rings are taken from the heap the first time
 its entry is used and kept for the next connection in that entry, so the
-heap grows only to the most connections open at once; when it cannot
-grow, a connect is `E_NOSPC` and a SYN to a listener is dropped (the
-other end sends it again). A segment carries up to 19,629 octets, what a
-page-sized frame holds (the MSS the server asks for), or less if the
-other end's MSS says so (536 if it says nothing). Windows are scaled
+heap grows only to the most connections open at once, up to 256 pages
+with all 32 open (8 each); when it cannot grow, a connect is `E_NOSPC`
+and a SYN to a listener is dropped (the other end sends it again). A
+segment carries up to 19,629 octets, what a page-sized frame holds (the
+MSS the server asks for), or less if the other end's MSS says so (536 if
+it says nothing). Windows are scaled
 (RFC 7323) when both SYNs offer it: ours by 2, so the window field
 counts four octets and offers a whole ring, the other end's by what its
 SYN says (at most 14); a SYN's own window is never scaled. A scaled
@@ -1961,11 +1991,19 @@ environment, which is the file's keys:
 
 ```
 # usr/share/svc/httpd
+# A web server on port 80 (sbin/httpd), as user _httpd. Off until wanted.
 # wwwroot is the default site's root, /var/www if not given. A vhost
 # serves its names (split at spaces) from its own root:
 #   wwwroot=/var/www
 #   vhost.site1.name=www.example.nl example.nl
 #   vhost.site1.wwwroot=/srv/example
+# workers is how many connections are served at once (1 to 24); timeout
+# the seconds a request head may take, and a write may wait (1 to 600);
+# keepalive the seconds an idle connection is kept for another request
+# (0 to 600, 0 closes after every reply). Their defaults:
+#   workers=8
+#   timeout=10
+#   keepalive=5
 svc.cmd=httpd
 svc.disabled=1
 ```
@@ -1990,17 +2028,21 @@ file can have; an unreadable file `403`, a path that climbs out of its
 root (`..`, `%2e%2e`, `%2f`) `400`, as is a request line that is not
 `METHOD TARGET HTTP/x.y` (or a target of neither origin nor absolute
 form), and a head not ended within 4,096 bytes `431`. A file streams in
-a 2,187-byte buffer, so its size is not bounded by the heap: a
-408,000-byte file was served byte-identical on a
-machine of 149 RAM pages, where the earlier httpd, which read it whole,
-exited 101 (tests/test_httpd.py, measured 2026-12-03 at d2acd8f). Every
-reply is `HTTP/1.0` with `Connection: close`, one connection at a time.
-HTTP/1.1, keep-alive, concurrent connections and read timeouts are a
-later batch. Each request is logged on standard error in the Combined Log
+a 19,629-byte buffer (`CHUNK`), so its size is not bounded by the heap: a
+408,000-byte file was served byte-identical on the test's smallest machine
+(160 RAM pages past `P_PROG0`) with `workers=1`, where the earlier httpd, which read it whole, exited 101
+(tests/test_httpd.py, first measured 2026-12-03 at d2acd8f). The floors
+move with the worker pool, each thread costing a stack page: measured
+156-159 pages for `workers=1`, 171-175 for the default 8 and 201-205 for
+24, all past `P_PROG0` (CONTEXT.md has the runs). Every
+reply's status line says `HTTP/1.1`, and the connection stays open for
+the next request unless the reply says `Connection: close` (below), as
+it does to an `HTTP/1.0` request. Each request is logged on standard error in the Combined Log
 Format, `httpd: FROM - - [TIME] "REQUEST LINE" STATUS BYTES "REFERER"
 "USER-AGENT" host=HOST`. TIME is UTC, as `15/Jan/2027:08:00:00 +0000`,
-taken when the connection is accepted, before the head is read (a bare
-`-` for a clock that is unset). BYTES is `-` when none were sent. Each
+taken when the request's head has arrived, so a keep-alive connection's
+later requests each carry their own (a bare `-` for a clock that is
+unset). BYTES is `-` when none were sent. Each
 of REQUEST LINE, REFERER, USER-AGENT and HOST is `-` when the request
 lacks it or it is empty, and every byte outside printable ASCII, and `"`
 and `\`, is `\xHH`, so a client cannot forge a line; HOST, the one
@@ -2018,9 +2060,44 @@ so the service shows in `svctl ls stopped`, not `svctl ls failed`, and
 `svctl check httpd` says `httpd(failed)` and exits 1. The reason is on
 the console only: svctl does not show the last exit.
 
-httpd's program is 57,282 trytes (4 image pages), up from 27,778 (2
-pages) for the demo it replaced (measured 2026-12-03, `built` at
-e4f7a11 and b92a52c). CONTEXT.md has the figures and what they cost.
+**Several clients at once.** `main` accepts and queues each connection
+for a pool of `workers` threads (1 to 24, 8 if not given); one logger
+thread writes the log lines, so that no worker waits on standard error.
+A worker serves a connection's requests one after another, pipelined or
+not, until the client closes it or a reply says `Connection: close`: an
+`HTTP/1.0` request, one that asks for it, a refusal (a `400` or `501`), a
+`408` or a `431`, a body longer than 65,536 bytes (a shorter one is read and
+passed over), httpd ending, or a connection waiting for a
+worker. A request with `Transfer-Encoding` is answered `501` (no chunked
+bodies) and closed; a bad or doubled `Content-Length`, `Content-Length`
+with `Transfer-Encoding`, a doubled `Host`, a missing `Host` on
+`HTTP/1.1`, or whitespace before a header's colon is `400`; any refusal
+closes the connection. `timeout` (seconds, 1 to 600, 10 if not given) is the time a
+write may go without any of it going in, and the time a request head has
+in all (from its first byte, on a connection kept open): a head part-sent
+when it runs out is logged as a `408` and closed unanswered, silence
+closes unlogged. `keepalive` (seconds, 0 to 600, 5 if not given) is how
+long a connection may idle after a reply, 0 closing at once. A worker
+waits on an idle connection in slices of one second, each a read with a
+one-second limit (`IO_TIMEOUT`, above), and looks for a connection
+waiting between them, which it gives way to by closing the idle one. A
+slice that times out is "look again", never a failure. Ticks are machine
+steps, so on a busy machine a one-second slice may be short. A line for
+the log that finds its queue (256 lines) full is dropped, not waited for,
+and counted: the logger says `httpd: N log lines dropped` on standard
+error before the next lines it writes. With `-n COUNT`, the worker that
+answers the COUNTth request closes the queue and the last worker to end
+waits for the logger and ends the process, so every line is written first.
+Each thread's stack is a 16,384-tryte block of the heap and each worker
+holds a 19,629-byte buffer and a 4,096-byte head buffer: a worker is
+about 40,000 trytes (two pages), so the default 8 take about 16 pages
+and 24 about 49; a machine of RAM too small for them cannot start httpd
+(`workers=1` is the key for a small one).
+
+httpd's program is 61,879 trytes (4 image pages), up from 48,698 (3) on
+main before HTTP/1.1 and the pool (measured 2026-12-05, `built`), and from
+27,778 (2 pages) for the demo it replaced (2026-12-03, b92a52c).
+CONTEXT.md has the figures and what they cost.
 
 **A process that leaves the group.** svcd's services are in svcd's
 process group (init's `killpg` ends them with it), and so are their

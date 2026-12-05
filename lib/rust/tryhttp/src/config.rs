@@ -21,6 +21,12 @@ pub struct Vhost {
 pub struct Config {
     pub wwwroot: String,
     pub vhosts: Vec<Vhost>,
+    /// Threads serving connections.
+    pub workers: usize,
+    /// Seconds a read or write on a connection may take.
+    pub timeout: u32,
+    /// Seconds an idle connection is kept for another request.
+    pub keepalive: u32,
 }
 
 #[derive(Debug, PartialEq)]
@@ -37,6 +43,12 @@ pub enum ConfigError {
     /// `vhost.LABEL.wwwroot`): the value may be empty, and the key is
     /// what to look for in the service file.
     NotAbsolute(String),
+    /// The key whose value is not a whole number from `min` to `max`.
+    BadNumber {
+        key: String,
+        min: u32,
+        max: u32,
+    },
 }
 
 impl fmt::Display for ConfigError {
@@ -51,6 +63,9 @@ impl fmt::Display for ConfigError {
             } => write!(f, "{name}: in vhost {first} and vhost {second}"),
             Self::UnknownKey(k) => write!(f, "{k}: unknown key"),
             Self::NotAbsolute(k) => write!(f, "{k}: not an absolute path"),
+            Self::BadNumber { key, min, max } => {
+                write!(f, "{key}: not a whole number from {min} to {max}")
+            }
         }
     }
 }
@@ -71,10 +86,34 @@ fn absolute(key: &str, root: &str) -> Result<String, ConfigError> {
     }
 }
 
+/// The number `key` gives, if it is digits only and from `min` to `max`.
+fn number(key: &str, value: &str, min: u32, max: u32) -> Result<u32, ConfigError> {
+    let bad = || ConfigError::BadNumber {
+        key: key.to_string(),
+        min,
+        max,
+    };
+    if value.is_empty() || !value.bytes().all(|c| c.is_ascii_digit()) {
+        return Err(bad());
+    }
+    value
+        .parse()
+        .ok()
+        .filter(|n| (min..=max).contains(n))
+        .ok_or_else(bad)
+}
+
 pub fn config<'a>(vars: impl Iterator<Item = (&'a str, &'a str)>) -> Result<Config, ConfigError> {
     let mut wwwroot = DEFAULT_ROOT.to_string();
+    let (mut workers, mut timeout, mut keepalive) = (8, 10, 5);
     let mut partials: Vec<Partial> = Vec::new();
     for (key, value) in vars {
+        match key {
+            "workers" => workers = number(key, value, 1, 24)?,
+            "timeout" => timeout = number(key, value, 1, 600)?,
+            "keepalive" => keepalive = number(key, value, 0, 600)?,
+            _ => {}
+        }
         if key == "wwwroot" {
             wwwroot = absolute(key, value)?;
             continue;
@@ -131,7 +170,13 @@ pub fn config<'a>(vars: impl Iterator<Item = (&'a str, &'a str)>) -> Result<Conf
             wwwroot: root,
         });
     }
-    Ok(Config { wwwroot, vhosts })
+    Ok(Config {
+        wwwroot,
+        vhosts,
+        workers: workers as usize,
+        timeout,
+        keepalive,
+    })
 }
 
 impl Config {
@@ -169,6 +214,46 @@ mod tests {
         let c = cfg(&[("PATH", "/bin")]).unwrap();
         assert_eq!(c.wwwroot, "/var/www");
         assert!(c.vhosts.is_empty());
+        assert_eq!((c.workers, c.timeout, c.keepalive), (8, 10, 5));
+    }
+
+    #[test]
+    fn numbers() {
+        let c = cfg(&[("workers", "24"), ("timeout", "600"), ("keepalive", "0")]).unwrap();
+        assert_eq!((c.workers, c.timeout, c.keepalive), (24, 600, 0));
+        let c = cfg(&[("workers", "1"), ("timeout", "1"), ("keepalive", "600")]).unwrap();
+        assert_eq!((c.workers, c.timeout, c.keepalive), (1, 1, 600));
+        for v in ["25", "0", "x", "", " 3"] {
+            assert_eq!(
+                cfg(&[("workers", v)]),
+                Err(ConfigError::BadNumber {
+                    key: "workers".into(),
+                    min: 1,
+                    max: 24
+                }),
+                "{v:?}"
+            );
+        }
+        for v in ["0", "601"] {
+            assert!(matches!(
+                cfg(&[("timeout", v)]),
+                Err(ConfigError::BadNumber {
+                    min: 1,
+                    max: 600,
+                    ..
+                })
+            ));
+        }
+        assert!(matches!(
+            cfg(&[("keepalive", "601")]),
+            Err(ConfigError::BadNumber {
+                min: 0,
+                max: 600,
+                ..
+            })
+        ));
+        let e = cfg(&[("workers", "0")]).unwrap_err();
+        assert_eq!(format!("{e}"), "workers: not a whole number from 1 to 24");
     }
 
     #[test]

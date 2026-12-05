@@ -13,6 +13,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 use core::str::FromStr;
+use core::sync::atomic::{AtomicU32, Ordering};
+use core::time::Duration;
 
 use crate::fs::OwnedFd;
 use crate::io::{self, ErrorKind, Read, Write};
@@ -191,6 +193,12 @@ pub enum Shutdown {
 pub struct TcpStream {
     fd: OwnedFd,
     peer: SocketAddrV4,
+    // The time limits last set, in ticks, 0 for none: IO_TIMEOUT sets
+    // both at once, so each set sends the other as it stands. Atomics,
+    // not Cells, as threads share a stream (Arc<TcpStream>); two threads
+    // setting at once may leave the connection with either's other limit.
+    read_limit: AtomicU32,
+    write_limit: AtomicU32,
 }
 
 impl TcpStream {
@@ -198,10 +206,16 @@ impl TcpStream {
     pub fn connect<A: ToSocketAddrs>(addr: A) -> io::Result<TcpStream> {
         let peer = addr.to_socket_addr()?;
         let fd = IP.callu(sys::IP_CONNECT, &[peer.ip.0, peer.port as u32])?;
-        Ok(TcpStream {
-            fd: OwnedFd::from_raw(fd),
+        Ok(TcpStream::new(OwnedFd::from_raw(fd), peer))
+    }
+
+    fn new(fd: OwnedFd, peer: SocketAddrV4) -> TcpStream {
+        TcpStream {
+            fd,
             peer,
-        })
+            read_limit: AtomicU32::new(0),
+            write_limit: AtomicU32::new(0),
+        }
     }
 
     pub fn peer_addr(&self) -> io::Result<SocketAddrV4> {
@@ -227,11 +241,72 @@ impl TcpStream {
     /// standard input (an inetd-style server, sbin/sshd -i). Its peer is
     /// not known: peer_addr says 0.0.0.0:0.
     pub fn from_fd(fd: OwnedFd) -> TcpStream {
-        TcpStream {
-            fd,
-            peer: SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0),
-        }
+        TcpStream::new(fd, SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))
     }
+
+    /// A read that waits this long with no data fails with TimedOut,
+    /// and leaves the connection as it was; None waits for ever, and
+    /// `Some(Duration::ZERO)` is InvalidInput, as std's. The limit is the
+    /// connection's (IO_TIMEOUT), so every descriptor and thread on it
+    /// shares it; a stream from `from_fd` starts out knowing none.
+    pub fn set_read_timeout(&self, d: Option<Duration>) -> io::Result<()> {
+        let ticks = ticks_of(d)?;
+        self.limits(ticks, self.write_limit.load(Ordering::Relaxed))?;
+        self.read_limit.store(ticks, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// A write that waits this long with none of it going in stops: Ok
+    /// with how much went in, or TimedOut if none did. The wait starts
+    /// again each time some goes in. Otherwise as `set_read_timeout`.
+    pub fn set_write_timeout(&self, d: Option<Duration>) -> io::Result<()> {
+        let ticks = ticks_of(d)?;
+        self.limits(self.read_limit.load(Ordering::Relaxed), ticks)?;
+        self.write_limit.store(ticks, Ordering::Relaxed);
+        Ok(())
+    }
+
+    pub fn read_timeout(&self) -> io::Result<Option<Duration>> {
+        Ok(duration_of(self.read_limit.load(Ordering::Relaxed)))
+    }
+
+    pub fn write_timeout(&self) -> io::Result<Option<Duration>> {
+        Ok(duration_of(self.write_limit.load(Ordering::Relaxed)))
+    }
+
+    /// IO_TIMEOUT: both limits, in ticks.
+    fn limits(&self, read: u32, write: u32) -> io::Result<()> {
+        // Each is at most i32::MAX (ticks_of).
+        self.fd.iocall(sys::IO_TIMEOUT, read as i32, write as i32).map(|_| ())
+    }
+}
+
+/// A time limit in ticks (microseconds), rounded up, for IO_TIMEOUT: 0
+/// for None. Zero is InvalidInput, as std's, and so is one past
+/// i32::MAX ticks (about 35 minutes), the most a call's word takes here.
+pub(crate) fn ticks_of(d: Option<Duration>) -> io::Result<u32> {
+    let Some(d) = d else { return Ok(0) };
+    let invalid = io::Error::from_raw(sys::E_INVAL);
+    if d.is_zero() {
+        return Err(invalid);
+    }
+    // In u64, not as_micros' u128, whose division is a helper to carry,
+    // and bounded first rather than checked_mul, whose overflow
+    // intrinsic detrytus ll does not take.
+    let secs = d.as_secs();
+    if secs > i32::MAX as u64 / 1_000_000 {
+        return Err(invalid);
+    }
+    let micros = secs * 1_000_000 + d.subsec_nanos().div_ceil(1_000) as u64;
+    if micros > i32::MAX as u64 {
+        return Err(invalid);
+    }
+    Ok(micros as u32)
+}
+
+/// The limit `ticks` stands for: None for 0.
+fn duration_of(ticks: u32) -> Option<Duration> {
+    (ticks != 0).then(|| Duration::from_micros(ticks as u64))
 }
 
 impl Read for TcpStream {
@@ -281,13 +356,7 @@ impl TcpListener {
     pub fn accept(&self) -> io::Result<(TcpStream, SocketAddrV4)> {
         let fd = IP.call(sys::IP_ACCEPT, &[])?;
         let peer = SocketAddrV4::new(Ipv4Addr(sys::more(0) as u32), sys::more(1) as u16);
-        Ok((
-            TcpStream {
-                fd: OwnedFd::from_raw(fd),
-                peer,
-            },
-            peer,
-        ))
+        Ok((TcpStream::new(OwnedFd::from_raw(fd), peer), peer))
     }
 
     /// The connections as they come.
@@ -611,4 +680,38 @@ fn dns_answer(query: &[u8], m: &[u8]) -> Option<io::Result<Vec<Ipv4Addr>>> {
             Ok(found)
         }
     })())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::time::Duration;
+
+    fn kind(d: Duration) -> ErrorKind {
+        ticks_of(Some(d)).unwrap_err().kind()
+    }
+
+    #[test]
+    fn none_is_no_limit() {
+        assert_eq!(ticks_of(None).unwrap(), 0);
+    }
+
+    #[test]
+    fn rounds_up_to_whole_ticks() {
+        assert_eq!(ticks_of(Some(Duration::from_nanos(1))).unwrap(), 1);
+        assert_eq!(ticks_of(Some(Duration::from_micros(1500))).unwrap(), 1500);
+        assert_eq!(ticks_of(Some(Duration::from_secs(10))).unwrap(), 10_000_000);
+    }
+
+    #[test]
+    fn zero_and_too_long_are_invalid() {
+        assert_eq!(kind(Duration::ZERO), ErrorKind::InvalidInput);
+        let over = Duration::from_micros(i32::MAX as u64 + 1);
+        assert_eq!(kind(over), ErrorKind::InvalidInput);
+        let most = Duration::from_micros(i32::MAX as u64);
+        assert_eq!(ticks_of(Some(most)).unwrap(), i32::MAX as u32);
+        // Rounded up past the most.
+        assert_eq!(kind(most + Duration::from_nanos(1)), ErrorKind::InvalidInput);
+        assert_eq!(kind(Duration::MAX), ErrorKind::InvalidInput);
+    }
 }

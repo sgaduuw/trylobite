@@ -324,8 +324,10 @@ fn session(o: &Options, link: &Arc<Link>, rx: &mut Receiver) -> io::Result<i32> 
         }
         None => link.request(b"shell", true, &[])?,
     }
-    if expect_channel(link, rx)?[0] != CHANNEL_SUCCESS {
-        return Err(transport::error("server refused to start the program"));
+    match expect_channel(link, rx)?[0] {
+        CHANNEL_SUCCESS => {}
+        CHANNEL_FAILURE => return Err(transport::error("server refused to start the program")),
+        _ => return Err(transport::error("server sent something before saying the program started")),
     }
     if o.terminal {
         // Ctrl-C is a key for the other end now.

@@ -406,7 +406,16 @@
                                           # the reply's next two words, 0 and 0
                                           # if not known (the console); E_INVAL
                                           # from servers of anything else
-        .equ  IO_FIRST,  -6               # the lowest IO_ operation
+        .equ  IO_TIMEOUT, -7              # timeout(handle, read, write): from now
+                                          # on a read that waits read ticks with
+                                          # no data, or a write that waits write
+                                          # ticks with none of it going in,
+                                          # answers E_TIMEDOUT (a write with some
+                                          # in, how much); 0 waits for ever. The
+                                          # connection's, not the descriptor's
+                                          # (TCP connections): 0; E_INVAL (below
+                                          # 0) and from servers of anything else
+        .equ  IO_FIRST,  -7               # the lowest IO_ operation
 
 # Messages for servers (docs/kernel.md, Messages for servers). A message is four words, a2 to
 # a5 as sent; a server answers each call with a reply of four words.

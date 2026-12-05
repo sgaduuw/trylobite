@@ -54,7 +54,7 @@ use trycrypto::password;
 use trystd::fs::File;
 use trystd::net::{Ipv4Addr, TcpListener, TcpStream};
 use trystd::prelude::*;
-use trystd::process::{ChildStdin, Command, Stdio};
+use trystd::process::{Child, ChildStdin, Command, Stdio};
 use trystd::users::{self, User};
 use trystd::{os, sys};
 use tryssh::channel::{self, Link, MAX_DATA, WINDOW};
@@ -444,6 +444,9 @@ fn session(link: &Arc<Link>, rx: &mut Receiver, login: &Login) -> io::Result<()>
                 let _ours = r.u32()?;
                 let kind = r.string()?;
                 let want_reply = r.bool()?;
+                // The shell's output waits for the reply: the client takes
+                // anything else before CHANNEL_SUCCESS as a refusal.
+                let mut started = None;
                 let ok = match kind {
                     b"pty-req" if program.is_none() => {
                         pty = true;
@@ -451,10 +454,10 @@ fn session(link: &Arc<Link>, rx: &mut Receiver, login: &Login) -> io::Result<()>
                     }
                     b"shell" | b"exec" if program.is_none() => {
                         let command = if kind == b"exec" { Some(r.string()?.to_vec()) } else { None };
-                        match start(link, login, command.as_deref(), pty) {
-                            Ok((p, out)) => {
+                        match start(login, command.as_deref(), pty) {
+                            Ok((p, child, out)) => {
                                 program = Some(p);
-                                output = Some(out);
+                                started = Some((child, out));
                                 true
                             }
                             Err(e) => {
@@ -471,6 +474,9 @@ fn session(link: &Arc<Link>, rx: &mut Receiver, login: &Login) -> io::Result<()>
                     let mut w = Writer::msg(if ok { CHANNEL_SUCCESS } else { CHANNEL_FAILURE });
                     w.u32(link.remote());
                     link.send(&w.0)?;
+                }
+                if let Some((child, out)) = started {
+                    output = Some(carry_output(link, child, out, pty)?);
                 }
             }
             CHANNEL_DATA | CHANNEL_EXTENDED_DATA => {
@@ -510,9 +516,10 @@ fn session(link: &Arc<Link>, rx: &mut Receiver, login: &Login) -> io::Result<()>
     }
 }
 
-/// Start the user's shell, or `SHELL -c command`, and a thread carrying
-/// its output to the channel until it ends.
-fn start(link: &Arc<Link>, login: &Login, command: Option<&[u8]>, pty: bool) -> io::Result<(Program, thread::JoinHandle<()>)> {
+/// Start the user's shell, or `SHELL -c command`: the program, the child
+/// to wait for and the end of the pipe its output comes out of. Nothing
+/// reads the pipe yet, see `carry_output`.
+fn start(login: &Login, command: Option<&[u8]>, pty: bool) -> io::Result<(Program, Child, File)> {
     // Standard output and error are one pipe, as a terminal would be.
     let (out_read, out_write) = process::pipe()?;
     let _ = out_read.set_inherit(false);
@@ -524,24 +531,25 @@ fn start(link: &Arc<Link>, login: &Login, command: Option<&[u8]>, pty: bool) -> 
     }
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::from(out_write)).stderr(Stdio::from(err_write)).spawn()?;
     let program = Program { pid: child.id(), input: child.stdin.take(), pty };
+    Ok((program, child, File::from_fd(out_read)))
+}
+
+/// A thread carrying the child's output to the channel until it ends,
+/// then its exit status and the close.
+fn carry_output(link: &Arc<Link>, mut child: Child, out: File, pty: bool) -> io::Result<thread::JoinHandle<()>> {
     let link = link.clone();
-    let out = File::from_fd(out_read);
-    let handle = thread::Builder::new()
-        .stack_size(thread::DEFAULT_STACK)
-        .spawn(move || {
-            carry(&link, &out, pty);
-            let code = match child.wait() {
-                Ok(s) => s.code().unwrap_or(255),
-                Err(_) => 255,
-            };
-            let mut status = Writer::new();
-            status.u32(code as u32);
-            let _ = link.request(b"exit-status", false, &status.0);
-            let _ = link.simple(CHANNEL_EOF);
-            let _ = link.simple(CHANNEL_CLOSE);
-        })
-        ?;
-    Ok((program, handle))
+    thread::Builder::new().stack_size(thread::DEFAULT_STACK).spawn(move || {
+        carry(&link, &out, pty);
+        let code = match child.wait() {
+            Ok(s) => s.code().unwrap_or(255),
+            Err(_) => 255,
+        };
+        let mut status = Writer::new();
+        status.u32(code as u32);
+        let _ = link.request(b"exit-status", false, &status.0);
+        let _ = link.simple(CHANNEL_EOF);
+        let _ = link.simple(CHANNEL_CLOSE);
+    })
 }
 
 /// Carry what the program writes on `from` to the channel, newlines as

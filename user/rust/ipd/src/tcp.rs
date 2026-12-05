@@ -4,9 +4,9 @@
 //! A connection is an entry in a table of `NTCP`; its number is the
 //! handle its descriptor names (reserved before the work and filled last,
 //! SYS_RESERVE and SYS_FILL). IP_CONNECT makes one, IP_LISTEN and
-//! IP_ACCEPT take them, and IO_READ, IO_WRITE and IO_SHUTDOWN reach it
-//! through the descriptor; its last descriptor closing (NOTE_CLOSED)
-//! closes it. A connection to port 7 that nobody listens on is the echo
+//! IP_ACCEPT take them, and IO_READ, IO_WRITE, IO_SHUTDOWN and IO_TIMEOUT
+//! reach it through the descriptor; its last descriptor closing
+//! (NOTE_CLOSED) closes it. A connection to port 7 that nobody listens on is the echo
 //! service.
 //!
 //! Each connection holds `TBUF` octets to send, from the oldest not yet
@@ -33,8 +33,12 @@
 //! modulo 2^32. There is no TIME-WAIT: a connection is forgotten once
 //! both FINs are acknowledged and its descriptor has closed.
 //!
-//! Calls wait as held calls, one per process (held.rs): a read, a write
-//! or an accept; a connect waits in its connection (`Tcb::cpid`).
+//! Calls wait as held calls, one per calling thread (held.rs, by the
+//! thread's number): a read, a write or an accept; a listener and its
+//! accepts belong to the thread that listened. A read or write on a
+//! connection with a time limit (IO_TIMEOUT) answers E_TIMEDOUT when it
+//! waits that long, a write with how much went in if some did. A
+//! connect waits in its connection (`Tcb::cpid`).
 //! `serve`, before each receive, moves what it can for each and answers
 //! those that are done.
 //!
@@ -52,8 +56,8 @@ use crate::{Heap, NP, Server, Time, arp, earliest, index, sys};
 
 /// The IP protocol.
 pub const TCP: u32 = 6;
-/// Connections, their handles 0 to 7.
-pub const NTCP: usize = 8;
+/// Connections, their handles 0 to 31.
+pub const NTCP: usize = 32;
 /// The most a segment carries: what a frame of FRAME_MAX holds past its
 /// Ethernet, IP and TCP headers. Our MSS, and the most we send whatever
 /// theirs says.
@@ -142,6 +146,8 @@ pub struct Tcb {
     cpid: Option<usize>, // the connecting process, until answered
     cfd: i64,        // the descriptor reserved for `cpid`
     pub err: i64,    // `Dead`: E_RESET, E_TIMEDOUT, E_REFUSED
+    pub rlimit: i64, // ticks a read waits for data (IO_TIMEOUT), 0 for ever,
+    pub wlimit: i64, // and a write for room
     wdone: bool,     // nothing more will be written: our FIN follows
     echo: bool,      // the echo service's connection
     rto: i64,        // ticks before sending again (0: `RTO`)
@@ -184,6 +190,8 @@ impl Tcb {
         cpid: None,
         cfd: 0,
         err: 0,
+        rlimit: 0,
+        wlimit: 0,
         wdone: false,
         echo: false,
         rto: 0,
@@ -318,9 +326,10 @@ impl Tcp {
         Tcp { tcbs, ports, calls: held::Calls::new(calls) }
     }
 
-    /// The earliest time a connection sends again.
+    /// The earliest time a connection sends again, or a held call on one
+    /// times out.
     pub fn earliest(&self) -> Option<Time> {
-        let mut first = None;
+        let mut first = self.calls.earliest();
         for t in self.tcbs.iter().filter(|t| t.state != State::Free) {
             first = earliest(first, t.dead);
         }
@@ -430,9 +439,12 @@ pub fn accept(srv: &mut Server, pid: i64) -> Option<i64> {
     None
 }
 
-/// IO_READ, IO_WRITE, IO_SHUTDOWN: a descriptor's read or write (handle
-/// `a[0]`, buffer `a[1]`, n `a[2]`) for process `pid`, held for `serve`;
-/// or its shutdown(handle): our FIN goes after what was written.
+/// IO_READ, IO_WRITE, IO_SHUTDOWN, IO_TIMEOUT: a descriptor's read or
+/// write (handle `a[0]`, buffer `a[1]`, n `a[2]`) for process `pid`, held
+/// for `serve`, with a deadline if the connection has a limit; or its
+/// shutdown(handle): our FIN goes after what was written; or
+/// timeout(handle, read ticks `a[1]`, write ticks `a[2]`): the
+/// connection's limits for the calls held from now on.
 pub fn io(srv: &mut Server, pid: i64, op: i64, a: [i64; 3]) -> Option<i64> {
     let [h, buf, n] = a;
     let open = |k: &usize| *k < NTCP && srv.tcp.tcbs[*k].state != State::Free;
@@ -441,6 +453,14 @@ pub fn io(srv: &mut Server, pid: i64, op: i64, a: [i64; 3]) -> Option<i64> {
     let write = match op {
         IO_SHUTDOWN => {
             t.wdone = true;
+            return Some(0);
+        }
+        IO_TIMEOUT => {
+            let (read, write) = (buf, n);
+            if read < 0 || write < 0 {
+                return Some(E_INVAL);
+            }
+            (t.rlimit, t.wlimit) = (read, write);
             return Some(0);
         }
         IO_WRITE if t.wdone => return Some(E_PIPE), // shut down for writing
@@ -454,7 +474,11 @@ pub fn io(srv: &mut Server, pid: i64, op: i64, a: [i64; 3]) -> Option<i64> {
         return Some(0); // nothing asked: nothing to wait for
     }
     let Some(me) = index(pid) else { return Some(E_INVAL) };
-    let call = if write { Held::Write { tcb: k, buf, n, done: 0 } } else { Held::Read { tcb: k, buf, n } };
+    let call = if write {
+        Held::Write { tcb: k, buf, n, done: 0, dead: held::deadline(t.wlimit) }
+    } else {
+        Held::Read { tcb: k, buf, n, dead: held::deadline(t.rlimit) }
+    };
     srv.tcp.calls.hold(me, call);
     None
 }
@@ -622,11 +646,13 @@ fn echo(t: &mut Tcb) {
     }
 }
 
-/// The alarm has gone off: for each connection whose time has come, send
+/// The alarm has gone off: answer each held call whose time limit has
+/// passed (held.rs); for each connection whose time has come, send
 /// again what is in flight, or give up on it after `TRIES`; probe a
 /// closed window that stayed closed; forget a closed one that has
 /// lingered.
 pub fn timers(srv: &mut Server) {
+    held::expire(srv, Time::now());
     for k in 0..NTCP {
         let t = &mut srv.tcp.tcbs[k];
         if t.state == State::Free {
