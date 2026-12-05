@@ -33,8 +33,10 @@
 //! modulo 2^32. There is no TIME-WAIT: a connection is forgotten once
 //! both FINs are acknowledged and its descriptor has closed.
 //!
-//! Calls wait as held calls, one per process (held.rs): a read, a write
-//! or an accept; a connect waits in its connection (`Tcb::cpid`).
+//! Calls wait as held calls, one per calling thread (held.rs, by the
+//! thread's number): a read, a write or an accept; a listener and its
+//! accepts belong to the thread that listened. A connect waits in its
+//! connection (`Tcb::cpid`).
 //! `serve`, before each receive, moves what it can for each and answers
 //! those that are done.
 //!
