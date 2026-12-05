@@ -1,4 +1,4 @@
-"""httpd (sbin/httpd.rs): static files from a document root over HTTP/1.0,
+"""httpd (sbin/httpd.rs): static files from a document root over HTTP/1.1,
 with content types, index files, redirects for directories, HEAD, 304s
 and files streamed in pieces, as nc sees its replies on a looped link;
 and as svcd runs it from its service file: vhosts, a refused config,
@@ -107,7 +107,7 @@ def test_httpd_serves_index_and_types(shell):
     disk = www_disk(FILES, requests=[get("/"), get("/logo.png"), get("/README")])
     replies, log, _ = serve(shell, disk, 3)
     assert replies[0] == (
-        "HTTP/1.0 200 OK\r\n"
+        "HTTP/1.1 200 OK\r\n"
         "Content-Type: text/html; charset=utf-8\r\n"
         f"Content-Length: {len(INDEX)}\r\n"
         f"Last-Modified: {LAST_MODIFIED}\r\n"
@@ -123,7 +123,7 @@ def test_httpd_serves_index_and_types(shell):
     ]
     for r in replies:
         status, headers, _ = parse(r)
-        assert status == "HTTP/1.0 200 OK"
+        assert status == "HTTP/1.1 200 OK"
         assert dict(headers)["Connection"] == "close"
         assert IMF_FIXDATE.fullmatch(dict(headers)["Last-Modified"])
     assert parse(replies[2])[2] == "read me\n"
@@ -144,7 +144,7 @@ def test_httpd_redirects_a_directory(shell):
     replies, _, _ = serve(shell, disk, 3)
     for r, location in zip(replies[:2], ["/docs/?x=1", "/docs/"], strict=True):
         status, headers, body = parse(r)
-        assert status == "HTTP/1.0 301 Moved Permanently"
+        assert status == "HTTP/1.1 301 Moved Permanently"
         assert headers == [
             ("Content-Type", "text/plain; charset=utf-8"),
             ("Content-Length", "18"),
@@ -169,7 +169,7 @@ def test_httpd_refuses_traversal(shell):
     assert "root:" in made.read("etc/passwd")  # precondition: there to steal
     for r in replies:
         status, _, body = parse(r)
-        assert status == "HTTP/1.0 400 Bad Request"
+        assert status == "HTTP/1.1 400 Bad Request"
         assert body == "bad request\n"
         assert "root:" not in r
 
@@ -207,15 +207,15 @@ def test_httpd_statuses(shell):
     replies, log, _ = serve(shell, disk, 9, httpd="su -c 'httpd {}' _httpd")
     statuses = [parse(r)[0] for r in replies]
     assert statuses == [
-        "HTTP/1.0 404 Not Found",
-        "HTTP/1.0 403 Forbidden",
-        "HTTP/1.0 403 Forbidden",
-        "HTTP/1.0 405 Method Not Allowed",
-        "HTTP/1.0 200 OK",
-        "HTTP/1.0 400 Bad Request",
-        "HTTP/1.0 431 Request Header Fields Too Large",
-        "HTTP/1.0 404 Not Found",
-        "HTTP/1.0 200 OK",
+        "HTTP/1.1 404 Not Found",
+        "HTTP/1.1 403 Forbidden",
+        "HTTP/1.1 403 Forbidden",
+        "HTTP/1.1 405 Method Not Allowed",
+        "HTTP/1.1 200 OK",
+        "HTTP/1.1 400 Bad Request",
+        "HTTP/1.1 431 Request Header Fields Too Large",
+        "HTTP/1.1 404 Not Found",
+        "HTTP/1.1 200 OK",
     ]
     assert parse(replies[0])[2] == "not found\n"
     assert parse(replies[2])[2] == "forbidden\n"
@@ -241,13 +241,13 @@ def test_httpd_not_modified(shell):
     )
     replies, _, _ = serve(shell, disk, 3)
     assert replies[0] == (
-        "HTTP/1.0 304 Not Modified\r\n"
+        "HTTP/1.1 304 Not Modified\r\n"
         f"Last-Modified: {LAST_MODIFIED}\r\n"
         "Connection: close\r\n"
         "\r\n"
     )
     for r in replies[1:]:
-        assert parse(r)[0] == "HTTP/1.0 200 OK" and parse(r)[2] == "read me\n"
+        assert parse(r)[0] == "HTTP/1.1 200 OK" and parse(r)[2] == "read me\n"
 
 
 # A machine the streaming session runs on with little to spare, counted
@@ -277,7 +277,7 @@ def test_httpd_streams_a_file_bigger_than_its_heap(shell):
     free = int(re.search(r"trytes: +\d+ +\d+ +(\d+)", made.read("mem")).group(1))
     assert len(BIG) > free  # precondition: no heap could hold it
     status, headers, body = parse(replies[0])
-    assert status == "HTTP/1.0 200 OK"
+    assert status == "HTTP/1.1 200 OK"
     assert dict(headers)["Content-Length"] == str(len(BIG))
     assert len(body) == len(BIG) and body == BIG
 
@@ -301,14 +301,21 @@ def test_httpd_serves_after_a_short_file(shell):
     )
     assert result.exit_code == 0, result.console
     made = Filesystem.load(disk[0])
-    assert made.read("rep1") == "HTTP/1.0 200 OK\r\n"
+    assert made.read("rep1") == "HTTP/1.1 200 OK\r\n"
     assert parse(made.read("rep2"))[2] == INDEX
-    # The first send failed part way, which httpd logged and went on.
-    assert made.read("log") == (
-        "httpd: 10.0.0.2:49152: connection reset\n"
-        f'httpd: 10.0.0.2:49153 - - - "GET / HTTP/1.0" 200 {len(INDEX)} '
-        '"-" "-" host=-\n'
-    )
+    # The first send failed part way, which httpd logged, with the bytes
+    # it sent and why, and went on. Two workers log in either order.
+    log = made.read("log").splitlines()
+    first = 'httpd: 10.0.0.2:49152 - - - "GET /big HTTP/1.0" 200 '
+    cut = [x for x in log if x.startswith(first)]
+    assert len(cut) == 1, log
+    sent = cut[0].removeprefix(first).split(" ")[0]
+    assert sent == "-" or int(sent) < len(big), log
+    assert sorted(set(log) - set(cut)) == [
+        "httpd: 10.0.0.2:49152: connection reset",
+        f'httpd: 10.0.0.2:49153 - - - "GET / HTTP/1.0" 200 {len(INDEX)} "-" "-" host=-',
+    ], log
+    assert len(log) == 3, log
 
 
 def run_line(shell, disk, line: str, max_steps: int) -> Filesystem:
@@ -341,7 +348,7 @@ def test_httpd_serves_while_another_client_is_silent(shell):
     line = f"workers=2 httpd -n 1 -p {PORT} 2> log | {{ read url; {sends}; }}\n"
     made = run_line(shell, disk, line, max_steps=20_000_000)  # passes in 9.1M
     status, _, body = parse(made.read("rep1"))
-    assert (status, body) == ("HTTP/1.0 200 OK", INDEX)
+    assert (status, body) == ("HTTP/1.1 200 OK", INDEX)
     assert made.read("rep0") == ""
     assert made.read("log") == (
         f'httpd: 10.0.0.2:49153 - - - "GET / HTTP/1.0" 200 {len(INDEX)} '
@@ -372,6 +379,191 @@ def test_httpd_count_over_two_connections(shell):
         "/logo.png",
     ], log
     assert made.read("code") == "0\n"
+
+
+# The step budget of the tests of persistent connections, so that one
+# that hangs fails fast: each passes in 8 to 14 million (2026-12-05).
+FAST = 30_000_000
+
+
+def get11(path: str, method: str = "GET", headers: str = "") -> str:
+    """An HTTP/1.1 request's text, with Host: x, CRLF line ends."""
+    return f"{method} {path} HTTP/1.1\r\nHost: x\r\n{headers}\r\n"
+
+
+def split_replies(text: str) -> list[str]:
+    """The replies to GETs one after another on a connection, each cut
+    at the end of its body as its Content-Length says."""
+    replies = []
+    while text:
+        head, sep, rest = text.partition("\r\n\r\n")
+        assert sep, text
+        length = int(re.search(r"\r\nContent-Length: (\d+)", head).group(1))
+        replies.append(head + sep + rest[:length])
+        text = rest[length:]
+    return replies
+
+
+def port_lines(log: str, port: int) -> list[str]:
+    """The request lines httpd logged for the client at port, in order."""
+    return re.findall(rf'^httpd: 10\.0\.0\.2:{port} - - - "([^"]*)"', log, re.M)
+
+
+def test_httpd_pipelined_requests_in_order(shell):
+    # Three requests in one write, the third saying Connection: close;
+    # a fourth client ends httpd, so the third's close is its own.
+    close = "Connection: close\r\n"
+    first = get11("/") + get11("/README") + get11("/logo.png", headers=close)
+    disk = www_disk(FILES, requests=[first, get("/")])
+    replies, log, _ = serve(shell, disk, 2, httpd="httpd -n 4 -p 8080", max_steps=FAST)
+    got = split_replies(replies[0])
+    assert [parse(r)[0] for r in got] == ["HTTP/1.1 200 OK"] * 3, replies
+    assert [parse(r)[2] for r in got] == [INDEX, FILES["README"], FILES["logo.png"]]
+    assert [dict(parse(r)[1]).get("Connection") for r in got] == [None, None, "close"]
+    assert port_lines(log, 49152) == [
+        "GET / HTTP/1.1",
+        "GET /README HTTP/1.1",
+        "GET /logo.png HTTP/1.1",
+    ], log
+    assert parse(replies[1])[2] == INDEX
+
+
+def closes_after_one(shell, firsts: list[str]) -> tuple[list[str], str]:
+    """Each of firsts, followed on its connection by a GET /README that
+    must go unanswered, then a GET of the index on a connection of its
+    own (which ends httpd): the replies and the log. Each of the first
+    connections holds one reply, which says Connection: close."""
+    requests = [f + get11("/README") for f in firsts] + [get("/")]
+    disk = www_disk(FILES, requests=requests)
+    n = len(requests)
+    replies, log, _ = serve(shell, disk, n, max_steps=FAST)
+    for r in replies[:-1]:
+        assert len(split_replies(r)) == 1, replies
+        assert dict(parse(r)[1])["Connection"] == "close", r
+    assert parse(replies[-1])[2] == INDEX
+    assert "README" not in log, log
+    return replies, log
+
+
+def test_httpd_closes_for_http10_and_close(shell):
+    # And after a 400 for a request that parsed: a path out of the root.
+    replies, _ = closes_after_one(
+        shell,
+        [
+            get("/", headers="Connection: keep-alive\r\n"),
+            get11("/", headers="Connection: close\r\n"),
+            get11("/../etc/passwd"),
+        ],
+    )
+    assert [parse(r)[:3:2] for r in replies[:2]] == [("HTTP/1.1 200 OK", INDEX)] * 2
+    assert parse(replies[2])[0] == "HTTP/1.1 400 Bad Request"
+
+
+def test_httpd_needs_host_on_11(shell):
+    # A refusal of a HEAD has no body, but the length a GET's would have.
+    replies, _ = closes_after_one(
+        shell, ["GET / HTTP/1.1\r\n\r\n", "HEAD / HTTP/1.1\r\n\r\n"]
+    )
+    assert parse(replies[0])[0::2] == ("HTTP/1.1 400 Bad Request", "bad request\n")
+    status, headers, body = parse(replies[1])
+    assert (status, dict(headers)["Content-Length"], body) == (
+        "HTTP/1.1 400 Bad Request",
+        "12",
+        "",
+    )
+
+
+def test_httpd_refuses_transfer_encoding(shell):
+    chunked = get11("/", headers="Transfer-Encoding: chunked\r\n") + "0\r\n\r\n"
+    replies, _ = closes_after_one(shell, [chunked])
+    status, _, body = parse(replies[0])
+    assert (status, body) == ("HTTP/1.1 501 Not Implemented", "not implemented\n")
+
+
+def test_httpd_skips_a_small_body(shell):
+    # A GET with a body of five bytes: skipped, not read as the start of
+    # the next request.
+    first = get11("/", headers="Content-Length: 5\r\n") + "hello"
+    first += get11("/README", headers="Connection: close\r\n")
+    disk = www_disk(FILES, requests=[first, get("/")])
+    replies, log, _ = serve(shell, disk, 2, httpd="httpd -n 3 -p 8080", max_steps=FAST)
+    got = split_replies(replies[0])
+    assert [parse(r)[0::2] for r in got] == [
+        ("HTTP/1.1 200 OK", INDEX),
+        ("HTTP/1.1 200 OK", FILES["README"]),
+    ], replies
+    assert port_lines(log, 49152) == ["GET / HTTP/1.1", "GET /README HTTP/1.1"], log
+
+
+def test_httpd_cuts_off_a_partial_head(shell):
+    # timeout=2: a client that sends a request line and then nothing for
+    # 30 seconds, and one that trickles a header a second, which would
+    # finish its head after 4 had the limit been for each read, not for
+    # the whole head. Each is closed unanswered and logged as a 408. (The
+    # clients are scripts: a shell line holds LINE_MAX bytes.)
+    nc = f"nc 10.0.0.2 {PORT}"
+    silent = f"{{ echo 'GET / HTTP/1.1'; sleep 30s; }} | {nc} > rep1\n"
+    trickle = (
+        "{ echo 'GET / HTTP/1.1'; echo 'Host: x'\n"
+        "for i in 1 2 3 4; do sleep 1s; echo 'X: y'; done\n"
+        f"echo; sleep 1s; }} | {nc} > rep2\n"
+    )
+    disk = www_disk(FILES, silent=silent, trickle=trickle)
+    clients = "{ read url; sh silent; sh trickle; }"
+    line = f"timeout=2 httpd -n 2 -p {PORT} 2> log | {clients}\n"
+    made = run_line(shell, disk, line, max_steps=FAST)
+    assert (made.read("rep1"), made.read("rep2")) == ("", "")
+    assert made.read("log") == (
+        'httpd: 10.0.0.2:49152 - - - "GET / HTTP/1.1" 408 - "-" "-" host=-\n'
+        'httpd: 10.0.0.2:49153 - - - "GET / HTTP/1.1" 408 - "-" "-" host=-\n'
+    )
+
+
+def test_httpd_idle_connection_gives_way(shell):
+    # One worker, keepalive=60. Client A sends a request and keeps its
+    # connection open for 60 seconds; client B, a second later, is
+    # answered within a few: A's idle connection gave way. A got its one
+    # reply, which kept the connection (no Connection: close).
+    nc = f"nc 10.0.0.2 {PORT}"
+    clients = (
+        "date +%s > t0\n"
+        f"sh -c '{{ cat req1; sleep 60s; }} | {nc} > repA' &\n"
+        f"sleep 1s; {nc} < req2 > rep2; date +%s > t1; wait\n"
+    )
+    disk = www_disk(FILES, requests=[get11("/"), get11("/README")], clients=clients)
+    httpd = f"workers=1 keepalive=60 httpd -n 2 -p {PORT}"
+    line = f"{httpd} 2> log | {{ read url; sh clients; }}\n"
+    made = run_line(shell, disk, line, max_steps=FAST)
+    assert parse(made.read("rep2"))[0::2] == ("HTTP/1.1 200 OK", FILES["README"])
+    waited = int(made.read("t1")) - int(made.read("t0"))
+    assert waited < 30, waited
+    got = split_replies(made.read("repA"))
+    assert len(got) == 1 and parse(got[0])[2] == INDEX, got
+    assert "Connection" not in dict(parse(got[0])[1]), got
+    log = made.read("log")
+    assert port_lines(log, 49152) == ["GET / HTTP/1.1"], log
+    assert port_lines(log, 49153) == ["GET /README HTTP/1.1"], log
+
+
+def test_httpd_survives_a_client_that_leaves(shell):
+    # One worker. A client asks for a big file on a connection it means
+    # to keep, reads a line and goes; the worker ends that connection,
+    # logging what it sent, and answers the next client.
+    big = "".join(f"line {i:06d}\n" for i in range(20_000))  # 240,000 bytes
+    requests = [get11("/big"), get11("/", headers="Connection: close\r\n")]
+    disk = www_disk({**FILES, "big": big}, requests=requests, blocks=200)
+    sends = (
+        f"nc 10.0.0.2 {PORT} < req1 | head -n 1 > rep1; "
+        f"nc 10.0.0.2 {PORT} < req2 > rep2"
+    )
+    line = f"workers=1 httpd -n 2 -p {PORT} 2> log | {{ read url; {sends}; }}\n"
+    made = run_line(shell, disk, line, max_steps=FAST)
+    assert made.read("rep1") == "HTTP/1.1 200 OK\r\n"
+    assert parse(made.read("rep2"))[0::2] == ("HTTP/1.1 200 OK", INDEX)
+    log = made.read("log")
+    sent = re.search(r'"GET /big HTTP/1.1" 200 (\S+) ', log).group(1)
+    assert sent == "-" or int(sent) < len(big), log
+    assert port_lines(log, 49153) == ["GET / HTTP/1.1"], log
 
 
 def test_httpd_no_date_without_a_clock(shell):
@@ -466,14 +658,17 @@ def test_httpd_logs_the_combined_log_format(shell):
 
 
 def test_httpd_logs_a_dash_for_an_empty_request_line(shell):
-    # A client that connects and sends nothing, or only an empty line,
-    # has no request line.
-    disk = www_disk(FILES, requests=["", "\r\n\r\n"])
-    _, log, _ = serve(shell, disk, 2)
-    assert log == (
-        'httpd: 10.0.0.2:49152 - - - "-" 400 12 "-" "-" host=-\n'
+    # A head of empty lines has no request line. A client that connects
+    # and sends nothing is not answered, logged or counted: -n 2 ends
+    # with the third client.
+    disk = www_disk(FILES, requests=["", "\r\n\r\n", "\n\n"])
+    line = f"httpd -n 2 -p {PORT} 2> log | {{ read url; {sends(3)}; }}\n"
+    made = run_line(shell, disk, line, max_steps=FAST)
+    assert made.read("rep1") == ""
+    assert made.read("log") == (
         'httpd: 10.0.0.2:49153 - - - "-" 400 12 "-" "-" host=-\n'
-    ), log
+        'httpd: 10.0.0.2:49154 - - - "-" 400 12 "-" "-" host=-\n'
+    )
 
 
 def test_httpd_logs_a_host_with_spaces_escaped(shell):
@@ -538,7 +733,7 @@ def test_httpd_long_names_are_not_found(shell):
     requests = [get("/" + "a" * 61), get("/" + "b" * 250), get("/x/" + "c" * 61)]
     disk = www_disk(FILES, requests=requests)
     replies, _, _ = serve(shell, disk, len(requests))
-    assert [parse(r)[0] for r in replies] == ["HTTP/1.0 404 Not Found"] * 3, replies
+    assert [parse(r)[0] for r in replies] == ["HTTP/1.1 404 Not Found"] * 3, replies
 
 
 # httpd as svcd runs it: the servers its sockets need, then svcd, which
@@ -672,7 +867,7 @@ def test_httpd_shipped_disk(shell):
 
     console, made = boot(shell, disk, "fetch -i http://10.0.0.2/ > got\n")
     status, headers, body = parse(made.read("got"))
-    assert status == "HTTP/1.0 200 OK", console
+    assert status == "HTTP/1.1 200 OK", console
     assert dict(headers)["Content-Type"] == "text/html; charset=utf-8"
     assert body == page
 
@@ -736,4 +931,4 @@ def test_www_puts_a_name_as_its_utf8(shell, tmp_path):
     made.save(disk[0])
     replies, _, _ = serve(shell, disk, 1)
     status, _, body = parse(replies[0])
-    assert (status, body) == ("HTTP/1.0 200 OK", "koffie\n"), replies
+    assert (status, body) == ("HTTP/1.1 200 OK", "koffie\n"), replies
