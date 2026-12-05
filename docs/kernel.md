@@ -1991,15 +1991,19 @@ environment, which is the file's keys:
 
 ```
 # usr/share/svc/httpd
+# A web server on port 80 (sbin/httpd), as user _httpd. Off until wanted.
 # wwwroot is the default site's root, /var/www if not given. A vhost
 # serves its names (split at spaces) from its own root:
 #   wwwroot=/var/www
-# workers, timeout and keepalive are given below, with these defaults:
+#   vhost.site1.name=www.example.nl example.nl
+#   vhost.site1.wwwroot=/srv/example
+# workers is how many connections are served at once (1 to 24); timeout
+# the seconds a request head may take, and a write may wait (1 to 600);
+# keepalive the seconds an idle connection is kept for another request
+# (0 to 600, 0 closes after every reply). Their defaults:
 #   workers=8
 #   timeout=10
 #   keepalive=5
-#   vhost.site1.name=www.example.nl example.nl
-#   vhost.site1.wwwroot=/srv/example
 svc.cmd=httpd
 svc.disabled=1
 ```
@@ -2024,17 +2028,21 @@ file can have; an unreadable file `403`, a path that climbs out of its
 root (`..`, `%2e%2e`, `%2f`) `400`, as is a request line that is not
 `METHOD TARGET HTTP/x.y` (or a target of neither origin nor absolute
 form), and a head not ended within 4,096 bytes `431`. A file streams in
-a 2,187-byte buffer, so its size is not bounded by the heap: a
-408,000-byte file was served byte-identical on a
-machine of 149 RAM pages, where the earlier httpd, which read it whole,
-exited 101 (tests/test_httpd.py, measured 2026-12-03 at d2acd8f). Every
+a 19,629-byte buffer (`CHUNK`), so its size is not bounded by the heap: a
+408,000-byte file was served byte-identical on the test's smallest machine
+(160 RAM pages past `P_PROG0`) with `workers=1`, where the earlier httpd, which read it whole, exited 101
+(tests/test_httpd.py, first measured 2026-12-03 at d2acd8f). The floors
+move with the worker pool, each thread costing a stack page: measured
+156-159 pages for `workers=1`, 171-175 for the default 8 and 201-205 for
+24, all past `P_PROG0` (CONTEXT.md has the runs). Every
 reply's status line says `HTTP/1.1`, and the connection stays open for
 the next request unless the reply says `Connection: close` (below), as
 it does to an `HTTP/1.0` request. Each request is logged on standard error in the Combined Log
 Format, `httpd: FROM - - [TIME] "REQUEST LINE" STATUS BYTES "REFERER"
 "USER-AGENT" host=HOST`. TIME is UTC, as `15/Jan/2027:08:00:00 +0000`,
-taken when the connection is accepted, before the head is read (a bare
-`-` for a clock that is unset). BYTES is `-` when none were sent. Each
+taken when the request's head has arrived, so a keep-alive connection's
+later requests each carry their own (a bare `-` for a clock that is
+unset). BYTES is `-` when none were sent. Each
 of REQUEST LINE, REFERER, USER-AGENT and HOST is `-` when the request
 lacks it or it is empty, and every byte outside printable ASCII, and `"`
 and `\`, is `\xHH`, so a client cannot forge a line; HOST, the one

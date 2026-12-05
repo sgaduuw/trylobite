@@ -428,15 +428,18 @@ def test_httpd_pipelined_requests_in_order(shell):
     assert parse(replies[1])[2] == INDEX
 
 
-def closes_after_one(shell, firsts: list[str]) -> tuple[list[str], str]:
+def closes_after_one(
+    shell, firsts: list[str], httpd: str = "httpd {}"
+) -> tuple[list[str], str]:
     """Each of firsts, followed on its connection by a GET /README that
     must go unanswered, then a GET of the index on a connection of its
-    own (which ends httpd): the replies and the log. Each of the first
-    connections holds one reply, which says Connection: close."""
+    own (which ends httpd, the command given): the replies and the log.
+    Each of the first connections holds one reply, which says
+    Connection: close."""
     requests = [f + get11("/README") for f in firsts] + [get("/")]
     disk = www_disk(FILES, requests=requests)
     n = len(requests)
-    replies, log, _ = serve(shell, disk, n, max_steps=FAST)
+    replies, log, _ = serve(shell, disk, n, httpd=httpd, max_steps=FAST)
     for r in replies[:-1]:
         assert len(split_replies(r)) == 1, replies
         assert dict(parse(r)[1])["Connection"] == "close", r
@@ -457,6 +460,45 @@ def test_httpd_closes_for_http10_and_close(shell):
     )
     assert [parse(r)[:3:2] for r in replies[:2]] == [("HTTP/1.1 200 OK", INDEX)] * 2
     assert parse(replies[2])[0] == "HTTP/1.1 400 Bad Request"
+
+
+def test_httpd_keepalive_zero_closes_after_every_reply(shell):
+    # keepalive=0: a 1.1 request that does not ask for it is still
+    # answered with Connection: close, and the request that follows it
+    # in the same write gets no reply.
+    replies, _ = closes_after_one(shell, [get11("/")], httpd="keepalive=0 httpd {}")
+    assert parse(replies[0])[0::2] == ("HTTP/1.1 200 OK", INDEX)
+
+
+def test_httpd_closes_for_a_body_too_big_to_skip(shell):
+    # A GET claiming 70,000 body bytes (over 65,536, which httpd would
+    # rather not read through): answered, with Connection: close, and
+    # the connection closes, so the request after it is not answered.
+    replies, _ = closes_after_one(
+        shell, [get11("/", headers="Content-Length: 70000\r\n")]
+    )
+    assert parse(replies[0])[0::2] == ("HTTP/1.1 200 OK", INDEX)
+
+
+def test_httpd_keeps_a_connection_over_a_pause(shell):
+    # keepalive=5: a second request on the same connection after two
+    # seconds of nothing, which is past IDLE_CHECK's one-second slices
+    # but within keepalive. Two replies, two log lines, one client port.
+    nc = f"nc 10.0.0.2 {PORT}"
+    clients = f"{{ cat req1; sleep 2s; cat req2; }} | {nc} > rep1\n"
+    close = "Connection: close\r\n"
+    requests = [get11("/"), get11("/README", headers=close)]
+    disk = www_disk(FILES, requests=requests, clients=clients)
+    line = f"keepalive=5 httpd -n 2 -p {PORT} 2> log | {{ read url; sh clients; }}\n"
+    made = run_line(shell, disk, line, max_steps=FAST)
+    got = split_replies(made.read("rep1"))
+    assert [parse(r)[0::2] for r in got] == [
+        ("HTTP/1.1 200 OK", INDEX),
+        ("HTTP/1.1 200 OK", FILES["README"]),
+    ], got
+    log = made.read("log")
+    assert port_lines(log, 49152) == ["GET / HTTP/1.1", "GET /README HTTP/1.1"], log
+    assert len(log.splitlines()) == 2, log
 
 
 def test_httpd_needs_host_on_11(shell):

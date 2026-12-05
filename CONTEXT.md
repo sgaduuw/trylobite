@@ -6653,6 +6653,9 @@ for example `httpd: 10.0.0.2:49152 - - [15/Jan/2027:08:00:00 +0000] "GET
   from `tryhttp::clf_date` (the same `civil_from_days` as `http_date`).
   A clock earlier than `CLOCK_SET` gives a bare `-`, no brackets: the
   rule `write_head` uses to send no `Date`, and no wrong year in a log.
+  (Batch 2, 2026-12-05: taken when the request's head has arrived, per
+  request, `arrived` in `serve`; a kept connection's later requests each
+  have their own.)
 - **BYTES is `-` for 0,** CLF's `%b`: a HEAD, a 304 or an empty body.
 - **Every free-text field goes through `escape`,** the request line as
   before and now the referer, user agent and host: printable ASCII as
@@ -6940,14 +6943,19 @@ reference is docs/kernel.md (Services: httpd, and `IO_TIMEOUT`).
   (256 lines) is dropped and counted, and the logger says
   `httpd: N log lines dropped` before the next lines it writes, so no
   worker stalls on a slow standard error and the loss is not silent. The
-  count is told with the next line, so a last drop with nothing after it
-  is not told. **That path has no test:** it needs a console slower than
-  httpd, and the queue lives in httpd, out of reach of host tests
+  count is told with the next line, and by `-n` endings too (`log_lines`
+  writes the pending count when `pop` returns None); it goes untold only
+  if httpd is killed, or runs on with nothing more to write. **That path
+  has no test:** it needs a console slower than httpd, and the queue lives in httpd, out of reach of host tests
   (tryhttp's). Reasoned from the code (`Log::line`, `log_lines`) only.
 - **One thread per worker, a pool of 1 to 24, 8 by default.** The keys
   are `workers`, `timeout` (1 to 600 seconds, 10) and `keepalive` (0 to
-  600, 5); tryhttp checks them. The most is 24, under ipd's 32
-  connections, with room for the ones waiting in the queue.
+  600, 5); tryhttp checks them. The most is 24, but that does not leave
+  ipd's 32 connections room for others: served (24), queued (the queue
+  holds `workers`, 24) and the one main holds can want 49 entries, and
+  ipd has no per-listener backlog cap (a SYN takes any free entry), so
+  under a burst httpd can hold all 32 at any worker count. A
+  per-listener backlog cap in ipd is later work.
 
 **Measured 2026-12-05,** the program file by `tools.fs.built` as before
 (a build without the cache gives the same).
@@ -6966,8 +6974,13 @@ reference is docs/kernel.md (Services: httpd, and `IO_TIMEOUT`).
   the head buffer 4,096 (`HEAD_MAX`): 40,109 trytes, a little over two
   pages (19,683) with the allocator's units and the thread's own record.
   Eight workers are about 321,000 trytes (16.3 pages), 24 about 962,600
-  (48.9). The logger's stack, 16,384, is one more block; the queues are small
-  beside these. Measured with the streaming
+  (48.9). The logger's stack, 16,384, is one more block. The connection
+  queue is small (a stream and an address per entry); the log queue is
+  not bounded in bytes: a line escapes up to `HEAD_MAX` (4,096) client bytes
+  at up to 4 characters each (`\xHH`), about 16.5 KB, so 256 lines are
+  about 4.2 MB (about 214 pages), reachable by garbage heads while the
+  console is slow. Harmless on the default 59,049 pages; the heap is not
+  returned afterwards. Measured with the streaming
   test's machine, a page at a time: the smallest of `P_PROG0` + n RAM
   pages that serves one request was 156 to 159 pages for 1 worker, 171
   to 175 for 8 and 201 to 205 for 24 (a request for a small file; the
@@ -6994,3 +7007,13 @@ expectation in a test of an earlier batch: `tests/test_trystd.py`'s
 `fetch -i` check read `HTTP/1.0 200 OK`; httpd's status line is now
 always `HTTP/1.1` (a reply to an `HTTP/1.0` request still says
 `Connection: close`). Changed there.
+
+**Final review fixes (2026-12-05).** tryhttp took `Content-Length: 5` with
+a following colon-less folded line (` 6`) as 5: a line that starts with
+a space or tab is now `SpaceInName` before it is split at a colon. The
+corrections above (the 24-worker claim, the log queue's worst case, the
+dropped count at `-n` endings) and in docs/kernel.md (the log TIME, the
+service file's text, the streaming buffer and floors) came from the same
+review. New boot tests: a pause past one second on a kept connection,
+`keepalive=0`, and a `Content-Length` over `BODY_MAX`; each was seen to
+fail with the rule it covers removed from httpd.

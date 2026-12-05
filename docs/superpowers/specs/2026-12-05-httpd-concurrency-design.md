@@ -296,6 +296,13 @@ most leaves 8 of ipd's 32 connections for sshd, telnetd and outgoing
 connections. The shipped `usr/share/svc/httpd` lists the three,
 commented, with their defaults.
 
+Corrected 2026-12-05: the claim that 24 workers leave 8 of ipd's 32
+connections for others is false. Served, queued (the queue holds
+`workers`) and the one main holds can want 49 entries, and ipd has no
+per-listener backlog cap (a SYN takes any free entry), so under a burst
+httpd can hold all 32 at any worker count. A per-listener backlog cap in
+ipd is later work.
+
 ### Logging
 
 - One line per request, the batch 1 Combined Log Format, unchanged. A

@@ -167,6 +167,10 @@ pub fn parse_request(head: &[u8]) -> Result<Request<'_>, Refusal> {
     // differed from another.
     let (mut length, mut bad_length) = (None, false);
     for l in lines.take_while(|l| !l.is_empty()) {
+        // A folded line, whether or not it has a colon.
+        if l.starts_with([' ', '\t']) {
+            return Err(Refusal::SpaceInName);
+        }
         let Some((name, value)) = l.split_once(':') else {
             continue;
         };
@@ -386,6 +390,21 @@ mod tests {
             assert_eq!((e, e.status()), (Refusal::SpaceInName, 400), "{h:?}");
         }
         assert_eq!(ok(b"GET / HTTP/1.1\r\nHost:a\r\nX-Y:\t z\r\n\r\n").host, Some("a"));
+    }
+    #[test]
+    fn a_folded_line_without_a_colon_is_refused() {
+        let h = b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n 6\r\n\r\n";
+        assert_eq!(
+            parse_request(h).map(|r| r.content_length),
+            Err(Refusal::SpaceInName)
+        );
+    }
+    #[test]
+    fn encoding_with_an_unusable_length_is_both() {
+        let e = no(
+            b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nContent-Length: abc\r\n\r\n",
+        );
+        assert_eq!((e, e.status()), (Refusal::LengthAndEncoding, 400));
     }
     #[test]
     fn refusal_message() {
