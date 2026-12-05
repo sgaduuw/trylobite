@@ -6,7 +6,7 @@
 
 use crate::frame::{self, DST, Frame, HDR, Mac, SRC, T_IP, TYPE};
 use crate::layout::*;
-use crate::{Server, Time, arp, sys};
+use crate::{Server, Time, arp, sys, udp};
 
 /// An IPv4 header after the Ethernet header: version and length,
 const VHL: usize = HDR;
@@ -17,14 +17,14 @@ const FRAG: usize = 20;
 const TTLAT: usize = 22;
 const PROTO: usize = 23;
 const CSUM: usize = 24;
-const ISRC: usize = 26;
+pub const ISRC: usize = 26;
 const IDST: usize = 30;
 /// past a header without options, where what one carries starts.
 pub const IHDR: usize = 34;
 
 /// The protocols: ICMP, and UDP, the one a packet to everyone may carry.
 const ICMP: u32 = 1;
-const UDP: u32 = 17;
+pub const UDP: u32 = 17;
 const TTL: u32 = 64;
 
 /// 2^32: addresses are below it.
@@ -132,10 +132,19 @@ pub fn input(srv: &mut Server, len: usize) {
     if f.sum(HDR, ihl, 0) != 0 {
         return; // damaged
     }
-    // UDP and TCP are taken here once their modules come.
-    if proto == ICMP {
-        icmp(srv, HDR + ihl, total - ihl);
+    // TCP is taken here once its module comes.
+    match proto {
+        UDP => udp::input(srv, HDR + ihl, total - ihl, dst),
+        ICMP => icmp(srv, HDR + ihl, total - ihl),
+        _ => {}
     }
+}
+
+/// The sum of the pseudo-header of a UDP datagram or TCP segment of
+/// protocol `proto`, `len` octets long, between addresses `a` and `b`,
+/// for `Frame::sum` to start from (user/ipd.s's ip_pseudo).
+pub fn pseudo(a: u32, b: u32, proto: u32, len: usize) -> u32 {
+    (a >> 16) + (a & 0xffff) + (b >> 16) + (b & 0xffff) + proto + len as u32
 }
 
 /// The ICMP message at `at` in `Frame::RECV`, `n` octets long: answer an

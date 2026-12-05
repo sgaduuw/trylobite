@@ -10,7 +10,6 @@ use crate::frame::{self, DST, Frame, HDR, Mac, SRC, T_ARP, TYPE};
 const ARPS: usize = 8;
 
 /// Ticks a send waits for ARP before it fails.
-#[expect(dead_code, reason = "a UDP send's wait, which udp.rs will use")]
 pub const WAIT: i64 = 100_000;
 
 /// A message after the Ethernet header: the hardware, Ethernet (1),

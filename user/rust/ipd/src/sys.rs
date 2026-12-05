@@ -82,13 +82,20 @@ pub fn reply(to: i64, answer: [i64; 4]) -> i64 {
 }
 
 /// Copy `n` trytes from `from` in process `pid`, whose call is held, to
-/// `to`: 0, E_NOPROC, E_FAULT.
+/// `to`: 0, E_NOPROC, E_FAULT. An address past an i32, which `call`
+/// cannot pass whole, is nowhere the process has: E_FAULT.
 pub fn copyin(pid: i64, from: i64, to: *mut u8, n: usize) -> i64 {
+    if from != from as i32 as i64 {
+        return E_FAULT;
+    }
     call(SYS_COPYIN, pid, from, addr(to), n as i64, 0)
 }
 
 /// Copy `n` trytes from `from` to `to` in process `pid`: as copyin.
 pub fn copyout(pid: i64, from: *const u8, to: i64, n: usize) -> i64 {
+    if to != to as i32 as i64 {
+        return E_FAULT;
+    }
     call(SYS_COPYOUT, pid, addr(from), to, n as i64, 0)
 }
 

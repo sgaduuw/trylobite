@@ -45,9 +45,15 @@ pub struct Frame(*mut u8);
 
 impl Frame {
     /// The frame being sent, in window 0.
-    pub const SEND: Frame = Frame((V_BLOCK + BLOCK_T0) as usize as *mut u8);
+    pub const SEND: Frame = Frame::window(0);
     /// The frame received, in window 1.
-    pub const RECV: Frame = Frame((V_BLOCK + PAGE + BLOCK_T0) as usize as *mut u8);
+    pub const RECV: Frame = Frame::window(1);
+
+    /// Block window `k`, from its first tryte (udp.rs keeps its slots in
+    /// window 2).
+    pub const fn window(k: i64) -> Frame {
+        Frame((V_BLOCK + k * PAGE + BLOCK_T0) as usize as *mut u8)
+    }
 
     /// Octet `at`.
     #[inline(always)]
@@ -102,6 +108,11 @@ impl Frame {
     /// The frame's address, as a call's argument.
     pub fn addr(self) -> i64 {
         sys::addr(self.0)
+    }
+
+    /// Octet `at`'s address.
+    pub fn at(self, at: usize) -> *mut u8 {
+        self.0.wrapping_add(at)
     }
 }
 

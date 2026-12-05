@@ -1,22 +1,24 @@
 //! The IP server: the layer of the network stack above the network
 //! server, speaking ARP, ICMP, UDP and TCP over IPv4 for the calls of
 //! IP_PROTOCOL (include/layout.s). It is ported from user/ipd.s, which
-//! serves meanwhile, behaviour for behaviour; so far it has ARP, IPv4 and
-//! ICMP echo (arp.rs, ip.rs), over the frames of frame.rs, and answers
-//! IP_PING, IP_ADDRESS, IP_CONFIG and IP_NAMESERVER, and any other call
-//! with E_INVAL. Its address is 10.0.0.2/24 with gateway 10.0.0.1 until
-//! IP_CONFIG says otherwise. It keeps the name server's address for
-//! resolvers (IP_NAMESERVER, 10.0.0.3 until set) but asks it nothing.
+//! serves meanwhile, behaviour for behaviour; so far it has ARP, IPv4,
+//! ICMP echo and UDP (arp.rs, ip.rs, udp.rs), over the frames of
+//! frame.rs, and answers IP_PING, IP_ADDRESS, IP_CONFIG, IP_NAMESERVER,
+//! IP_BIND, IP_SEND and IP_RECEIVE, and any other call with E_INVAL. Its
+//! address is 10.0.0.2/24 with gateway 10.0.0.1 until IP_CONFIG says
+//! otherwise. It keeps the name server's address for resolvers
+//! (IP_NAMESERVER, 10.0.0.3 until set) but asks it nothing.
 //!
 //! Like every server it waits only in its own receive. The network server
 //! notifies it (NOTE_SIGNAL) when a frame waits, and NT_RECEIVE then takes
 //! the frame at once; a ping's time limit is its alarm (SYS_ALARM), which
 //! comes as NOTE_ALARM, set for the earliest of everything that waits for
-//! a time (`Server::rearm`). What waits for ARP is looked at again before
-//! each receive.
+//! a time (`Server::rearm`), as are a UDP receive's and a send's waiting
+//! for ARP. What waits for ARP is looked at again before each receive.
 //!
 //! Its state is one `Server`, in its heap rather than its image, as the
-//! file server's is (user/rust/fsd).
+//! file server's is (user/rust/fsd), and after it UDP's table of NPROC
+//! entries.
 
 #![no_std]
 
@@ -26,6 +28,7 @@ mod sys;
 mod arp;
 mod frame;
 mod ip;
+mod udp;
 
 pub mod layout {
     //! include/layout.s's numbers, every one an i64.
@@ -52,6 +55,8 @@ pub struct Server {
     pub ident: u32,             // the next packet's identification
     pub arp: arp::Cache,        // what ARP has said
     pub ping: Option<ip::Ping>, // the ping under way
+    pub udp: udp::Udp,          // the ports, and what waits on them
+    pub ephem: u32,             // the port bind(0) tries next
 }
 
 /// A time on the clock, which counts in 54 trits: `high` x 3^27 + `low`,
@@ -77,15 +82,34 @@ impl Time {
     }
 }
 
-/// The server's state, in its heap, made new.
-fn server() -> &'static mut Server {
-    let start = sys::brk(BRK_QUERY); // the heap's start
-    let at = (start + 7) & !7; // as Rust aligns an i64
-    let end = at + core::mem::size_of::<Server>() as i64;
+/// The earlier of two times, either of which may be none.
+pub fn earliest(a: Option<Time>, b: Option<Time>) -> Option<Time> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        _ => a.or(b),
+    }
+}
+
+/// Room for `n` of `T` at the heap's end, which grows to hold them.
+fn grow<T>(n: usize) -> *mut T {
+    let align = core::mem::align_of::<T>() as i64;
+    let at = (sys::brk(BRK_QUERY) + align - 1) & -align;
+    let end = at + (n * core::mem::size_of::<T>()) as i64;
     if sys::brk(end) < 0 {
         sys::exit(E_NOMEM);
     }
-    let srv = at as usize as *mut Server;
+    at as usize as *mut T
+}
+
+/// The server's state, in its heap, made new: the `Server`, then UDP's
+/// table, each entry written in its place.
+fn server() -> &'static mut Server {
+    let srv = grow::<Server>(1);
+    let procs = grow::<udp::Proc>(udp::NP);
+    for p in 0..udp::NP {
+        unsafe { procs.add(p).write(udp::Proc::NONE) };
+    }
+    let procs = unsafe { &mut *procs.cast::<[udp::Proc; udp::NP]>() };
     let new = Server {
         net: E_NOPROC,
         mac: Mac::NONE,
@@ -96,6 +120,8 @@ fn server() -> &'static mut Server {
         ident: 0,
         arp: arp::Cache::new(),
         ping: None,
+        udp: udp::Udp::new(procs),
+        ephem: udp::EPHEMERAL,
     };
     unsafe {
         srv.write(new);
@@ -137,7 +163,8 @@ pub extern "C" fn ipd_main() -> ! {
     srv.mac = Mac { hi: sys::more(0) as u32, lo: sys::more(1) as u32 };
     must(sys::call(SYS_CALL, net, NT_LISTEN, 0, 0, 0));
     must(sys::window(0)); // the frame sent,
-    must(sys::window(1)); // and the one received
+    must(sys::window(1)); // the one received,
+    must(sys::window(2)); // and the datagrams kept
     must(sys::call(SYS_REGISTER, sys::addr(b"ip\0".as_ptr()), IP_PROTOCOL, 0, 0, 0));
     loop {
         srv.serve();
@@ -147,7 +174,8 @@ pub extern "C" fn ipd_main() -> ! {
 impl Server {
     /// Take one call or notice and answer it, or hold it.
     fn serve(&mut self) {
-        ip::ready(self); // a ping that ARP has answered for
+        udp::ready(self); // a send that ARP has answered for
+        ip::ready(self); // and a ping
         let m = sys::receive();
         if m.from == FROM_KERNEL {
             self.notice(m.op, m.a[0]);
@@ -165,6 +193,15 @@ impl Server {
             }
             IP_CONFIG => self.config(m.a),
             IP_NAMESERVER => self.nameserver(m.a[0]),
+            IP_BIND => udp::bind(self, m.from, m.a[0]),
+            IP_SEND => match udp::send(self, m.from, m.a) {
+                Some(r) => r,
+                None => return, // waiting for ARP
+            },
+            IP_RECEIVE => match udp::receive(self, m.from, m.a) {
+                Some(r) => r,
+                None => return, // waiting for a datagram
+            },
             _ => E_INVAL,
         };
         sys::reply(m.from, [r, 0, 0, 0]);
@@ -207,17 +244,24 @@ impl Server {
             NOTE_SIGNAL if pid == self.net => self.frame(),
             NOTE_ALARM => self.alarm(),
             NOTE_ENDED if pid == self.net => sys::exit(E_IO),
-            NOTE_ENDED => match self.ping {
-                Some(p) if p.pid == pid => ip::forget(self), // nobody to answer
-                _ => self.rearm(),
-            },
+            NOTE_ENDED => {
+                udp::ended(self, pid);
+                match self.ping {
+                    Some(p) if p.pid == pid => ip::forget(self), // nobody to answer
+                    _ => self.rearm(),
+                }
+            }
             _ => {}
         }
     }
 
-    /// The time has come for something: fail the ping if its time is up.
+    /// The time has come for something: fail each receive, send or ping
+    /// whose time is up.
     fn alarm(&mut self) {
+        udp::expire(self, Time::now());
+        // TCP's timers come here, so the clock is read again after them.
         let now = Time::now();
+        udp::expire_send(self, now);
         match self.ping {
             Some(p) if p.dead <= now => ip::done(self, E_TIMEDOUT),
             _ => self.rearm(),
@@ -238,10 +282,11 @@ impl Server {
         }
     }
 
-    /// Set the alarm for the earliest time anything waits for, the ping's
-    /// time limit; cancel it if nothing waits for a time.
+    /// Set the alarm for the earliest time anything waits for: the ping's
+    /// time limit, a send's ARP wait, each receive's time limit; cancel it
+    /// if nothing waits for a time.
     pub fn rearm(&mut self) {
-        let first = self.ping.map(|p| p.dead);
+        let first = earliest(self.ping.map(|p| p.dead), self.udp.earliest());
         match first {
             Some(t) => sys::alarm(t.low, t.high),
             None => sys::alarm(NO_ALARM, 0),

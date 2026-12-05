@@ -177,6 +177,11 @@ def be(value: int, n: int) -> list[int]:
     return [value >> 8 * (n - 1 - i) & 255 for i in range(n)]
 
 
+def be_at(octets: list[int], at: int) -> int:
+    """The big-endian number in the two octets at at."""
+    return octets[at] << 8 | octets[at + 1]
+
+
 def ipv4(total: int, proto: int, words: int = 5, dst: int = OURS) -> list[int]:
     """An IPv4 header from 10.0.0.9, words long, with its checksum."""
     header = [0x40 | words, 0, *be(total, 2), 0, 0, 0, 0, 64, proto, 0, 0]
@@ -365,6 +370,7 @@ def word_at(label: str, offset: int, n: int) -> str:
 RBUF = "rbuf:   .zero 1600"
 
 
+@pytest.mark.usefixtures("ipd")
 def test_the_echo_service_sends_a_datagram_back():
     result = run(
         report(
@@ -381,6 +387,7 @@ def test_the_echo_service_sends_a_datagram_back():
     assert said(result) == [49152, 0, 11, OURS, 7, ord("h"), ord("o")], result.console
 
 
+@pytest.mark.usefixtures("ipd")
 def test_a_datagram_reaches_the_process_on_its_port():
     # Program 1 binds port 9000 and waits for a datagram; init, on port
     # 5000, sends it one, and exits with the sender port the child saw.
@@ -429,6 +436,7 @@ def test_a_datagram_reaches_the_process_on_its_port():
     assert "ternary" in result.console
 
 
+@pytest.mark.usefixtures("ipd")
 def test_datagrams_wait_for_receives_oldest_first():
     result = run(
         report(
@@ -453,6 +461,7 @@ def test_datagrams_wait_for_receives_oldest_first():
     ], result.console
 
 
+@pytest.mark.usefixtures("ipd")
 def test_a_receive_of_the_least_size_takes_the_longest_datagram():
     # DATAGRAM_MAX octets of data, in the longest frame, and a buffer of
     # just room for them after the address and port.
@@ -474,6 +483,7 @@ def test_a_receive_of_the_least_size_takes_the_longest_datagram():
 # waited.
 
 
+@pytest.mark.usefixtures("ipd")
 def test_a_receive_that_cannot_copy_out_keeps_the_datagram_it_had_kept():
     # The loopback link gives frames back in the order they went, and
     # the server takes them in that order, so once a ping to our own
@@ -497,6 +507,7 @@ def test_a_receive_that_cannot_copy_out_keeps_the_datagram_it_had_kept():
     ], result.console
 
 
+@pytest.mark.usefixtures("ipd")
 def test_a_waiting_receive_that_cannot_copy_out_keeps_the_datagram():
     # Program 1 binds port 9000 and, at init's go, waits to receive into
     # an address it does not have; init sends it a datagram. The test
@@ -542,6 +553,7 @@ def test_a_waiting_receive_that_cannot_copy_out_keeps_the_datagram():
     assert result.code_of(3) == (6 + 7) * 1000 + L["E_FAULT"], result.console
 
 
+@pytest.mark.usefixtures("ipd")
 def test_udp_calls_refuse_what_cannot_be_done():
     result = run(
         report(
@@ -577,6 +589,93 @@ def test_udp_calls_refuse_what_cannot_be_done():
     ], result.console
 
 
+def udp(port: int, data: bytes, length: int | None = None, csum: int | None = None):
+    """An IPv4 packet to us carrying a UDP datagram from 10.0.0.9 port
+    1000 to port, with data; its UDP length and checksum right unless
+    length or csum say otherwise (a checksum of 0 says there is none)."""
+    n = 8 + len(data)
+    segment = [*be(1000, 2), *be(port, 2), *be(n if length is None else length, 2)]
+    segment += [0, 0, *data]
+    if csum is None:
+        pseudo = be(OURS + 7, 4) + be(OURS, 4) + [0, 17, *be(n, 2)]
+        csum = checksum(pseudo + segment) or 0xFFFF
+    segment[6:8] = be(csum, 2)
+    return ipv4(20 + n, 17) + segment
+
+
+def wrong(csum: int) -> int:
+    """A checksum that is not csum, and not 0, which says there is none."""
+    return csum ^ 0x100 or 0xFFFF
+
+
+# What a receive on port 4000 says of the datagram "good" puts there:
+# the length (address, port, "ok"), the sender's address and port, and
+# the data's first octet; then a receive that finds nothing more.
+GOOD = (8, OURS + 7, 1000, ord("o"), L["E_TIMEDOUT"])
+
+
+def receive_good() -> list[str]:
+    return [
+        ip_call("IP_RECEIVE", "rbuf", 1600, WAIT),
+        word_at("rbuf", 0, 4),
+        word_at("rbuf", 4, 2),
+        tryte_at("rbuf", 6),
+        ip_call("IP_RECEIVE", "rbuf", 1600, 20_000),
+    ]
+
+
+@pytest.mark.usefixtures("ipd")
+def test_malformed_datagrams_never_reach_the_port():
+    # Each frame goes to the network server, and on the loopback link
+    # comes back to the IP server in the order sent: three datagrams for
+    # port 4000 that are dropped, then a well-formed one, which is what
+    # the receive gets. One of the three taken would come first, 10 long.
+    evil = udp(4000, b"evil")
+    result = run(
+        report(
+            ip_call("IP_BIND", 4000),
+            put_frame("past"),
+            put_frame("short"),
+            put_frame("damaged"),
+            put_frame("good"),
+            *receive_good(),
+            # A UDP length one past the packet, with no checksum to fail.
+            data=frame("past", udp(4000, b"evil", length=13, csum=0))
+            # Shorter than a UDP header.
+            + frame("short", udp(4000, b"evil", length=7, csum=0))
+            + frame("damaged", udp(4000, b"evil", csum=wrong(be_at(evil, 26))))
+            + frame("good", udp(4000, b"ok"))
+            + "\n"
+            + RBUF,
+        )
+    )
+    assert said(result) == [4000, 0, 0, 0, 0, *GOOD], result.console
+
+
+@pytest.mark.skip(
+    reason="Task 7 (#189): until frames grow to a page, netd refuses a frame"
+    " long enough to carry more than DATAGRAM_MAX"
+)
+def test_a_datagram_longer_than_datagram_max_is_dropped(monkeypatch):
+    # The Rust server only: DATAGRAM_MAX + 1 octets of data in a frame
+    # longer than FRAME_MAX is today. It is dropped, never truncated.
+    monkeypatch.setenv("TRYLOBITE_IPD", "rust")
+    result = run(
+        report(
+            ip_call("IP_BIND", 4000),
+            put_frame("big"),
+            put_frame("good"),
+            *receive_good(),
+            data=frame("big", udp(4000, b"x" * (L["DATAGRAM_MAX"] + 1)))
+            + frame("good", udp(4000, b"ok"))
+            + "\n"
+            + RBUF,
+        )
+    )
+    assert said(result) == [4000, 0, 0, *GOOD], result.console
+
+
+@pytest.mark.usefixtures("ipd")
 def test_nc_sends_to_the_echo_service_and_prints_what_comes_back():
     result = run_image(
         assemble_file(ROOT / "shell.s"),
