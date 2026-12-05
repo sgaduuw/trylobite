@@ -4,7 +4,9 @@ it sends comes back to it, so pinging its own address runs the whole
 exchange: an ARP request and its reply, an echo request and its reply,
 each sent and taken in."""
 
+import contextlib
 import re
+import time
 
 import pytest
 
@@ -234,10 +236,10 @@ def echo_request(n: int) -> list[int]:
     return message
 
 
-def tcp_syn(offset: int) -> list[int]:
-    """A TCP SYN from 10.0.0.9 port 1000 to our port 7, the echo
+def tcp_syn(offset: int, sport: int = 1000) -> list[int]:
+    """A TCP SYN from 10.0.0.9 port sport to our port 7, the echo
     service, with a data offset of offset words and its checksum."""
-    segment = [*be(1000, 2), *be(7, 2), *be(1, 4), *be(0, 4)]
+    segment = [*be(sport, 2), *be(7, 2), *be(1, 4), *be(0, 4)]
     segment += [offset << 4, 2, *be(4096, 2), 0, 0, 0, 0]
     pseudo = be(OURS + 7, 4) + be(OURS, 4) + [0, 6, *be(len(segment), 2)]
     segment[16:18] = be(checksum(pseudo + segment), 2)
@@ -265,6 +267,93 @@ def test_malformed_frames_are_dropped():
         )
     )
     assert said(result) == [0, 0, 0, 0, 1], result.console
+
+
+def from_peer(packet: list[int]) -> bytes:
+    """An IPv4 packet from tests/tcp_peer.py's peer, in a frame to the
+    machine's interface."""
+    return tcp_peer.MAC + tcp_peer.PEER_MAC + b"\x08\x00" + bytes(packet)
+
+
+def to_peer(frame: bytes) -> tuple[int, int, int, bytes] | None:
+    """A frame the machine sent: its IP protocol, destination port, TCP
+    flags (0 otherwise) and UDP data (b"" for TCP); None if it is not
+    IPv4."""
+    if len(frame) < 42 or frame[12:14] != b"\x08\x00":
+        return None
+    at = 14 + (frame[14] & 15) * 4
+    end = 14 + be_at(list(frame), 16)
+    if frame[23] == 6:
+        return 6, be_at(list(frame), at + 2), frame[at + 13], b""
+    return frame[23], be_at(list(frame), at + 2), 0, frame[at + 8 : end]
+
+
+def until_answer(wire, answer, seconds: float = 30) -> list[tuple] | None:
+    """What the machine sends (to_peer), up to the first that answer
+    picks: what came before it; None if none came within seconds."""
+    before = []
+    end = time.monotonic() + seconds
+    while (left := end - time.monotonic()) > 0:
+        wire.settimeout(left)
+        try:
+            got = to_peer(wire.recv(tcp_peer.DATAGRAM))
+        except ConnectionRefusedError:
+            continue  # a send that found nobody there yet
+        except TimeoutError:
+            break
+        if got is not None and answer(got):
+            return before
+        before.append(got)
+    return None
+
+
+def peer_send(wire, packet: list[int]) -> None:
+    with contextlib.suppress(ConnectionRefusedError):  # not up yet
+        wire.send(from_peer(packet))
+
+
+def test_a_peer_gets_no_answer_to_a_malformed_packet():
+    # Each malformed packet is followed by its well-formed twin, which is
+    # answered; the machine answers in the order packets come, so an
+    # answer to the malformed one would come first. An echo datagram
+    # whose IP total length runs past its frame: with no checksum to
+    # fail, only the length check drops it. A SYN to the echo service
+    # with a data offset of 3 words: only the offset check drops it. The
+    # program then takes a connection on port 9000 and ends.
+    image = build(
+        f"""
+        .gp   USER_GP
+        {ip_call("IP_LISTEN", 9000)}
+        {ip_call("IP_ACCEPT")}
+        mv    s1, a0
+        {exit_with("s1")}
+""",
+        ip=True,
+    )
+    hello = udp(7, b"hello", csum=0)
+    good = udp(7, b"good", csum=0)
+    past = ipv4(20 + 8 + 4 + 100, 17) + udp(7, b"evil", csum=0)[20:]
+    seen = {}
+
+    def talk(wire):
+        # The echo service answers once the IP server is up.
+        for _ in range(100):
+            peer_send(wire, hello)
+            if until_answer(wire, lambda g: g[3] == b"hello", 0.3) is not None:
+                break
+        peer_send(wire, past)
+        peer_send(wire, good)
+        seen["udp"] = until_answer(wire, lambda g: g[3] == b"good")
+        peer_send(wire, ipv4(40, 6) + tcp_syn(3, sport=1001))
+        peer_send(wire, ipv4(40, 6) + tcp_syn(5, sport=1002))
+        seen["tcp"] = until_answer(wire, lambda g: g[:3] == (6, 1002, 0x12))
+        tcp_peer.Peer(wire, 9000).open()
+
+    result = tcp_peer.run_with_peer(image, build_ram_pages(image, False), talk)
+    assert result.code_of(0) == 0, result.console
+    assert seen["udp"] is not None and seen["tcp"] is not None, seen
+    assert [g for g in seen["udp"] if g and g[3] == b"evil"] == [], seen
+    assert [g for g in seen["tcp"] if g and g[:2] == (6, 1001)] == [], seen
 
 
 def test_with_no_link_a_ping_fails():
@@ -733,6 +822,25 @@ def test_nc_sends_to_the_echo_service_and_prints_what_comes_back():
 # --- TCP ---------------------------------------------------------------------
 
 
+# Octets a connection holds each way: TBUF in user/rust/ipd's tcp.rs,
+# four pages.
+TBUF = 4 * L["PAGE"]
+HEAP = "V_USER + 9842"  # the first tryte past a one-page image (SYS_BRK)
+
+
+def heap_end(n: int) -> tuple[str, str, str]:
+    """Code that gives the program a heap of whole pages, at least n
+    trytes; the address n trytes before its end; and its end, from which
+    nothing is mapped."""
+    pages = -(-n // L["PAGE"])
+    end = f"{HEAP} + {pages} * PAGE"
+    code = f"""
+        li    a0, SYS_BRK
+        li    a1, {end}
+        sys"""
+    return code, f"{end} - {n}", end
+
+
 def io(call: str, fd: str, buffer: str = "rbuf", n: int | str = 1600) -> str:
     """read or write on the descriptor in the register or word fd, with
     the buffer a label or an address (NOWHERE, PAGE_END)."""
@@ -831,19 +939,31 @@ def connect_retrying(port: int) -> str:
         mv    s1, a0"""
 
 
-SENT = 7000  # octets: more than a buffer of three segments, so the window slides
+SENT = 2 * TBUF + 10_000  # octets: more than both ends' buffers hold
 
 
-@pytest.mark.parametrize("pause", [0, 700_000], ids=["reading", "pausing"])
+@pytest.mark.parametrize("pause", [0, 6_000_000], ids=["reading", "pausing"])
 def test_a_stream_longer_than_the_buffers_arrives_whole_and_in_order(pause):
-    # Init connects to program 1 and sends SENT octets, octet i being
-    # i mod 251, then closes; the child reads to the end and exits with
-    # the sum of each octet times its position, or minus the count if
-    # not all came: a lost, repeated, reordered or damaged segment
-    # changes it. A child that pauses before reading lets its window
-    # close for longer than the sender's timeout, so the sender probes it.
+    # Init connects to program 1 and sends SENT octets in one write,
+    # octet i being i mod 251, then closes; the child reads to the end,
+    # up to TBUF + 1 at a time, and exits with the sum of each octet
+    # times its position, or minus the count if not all came: a lost,
+    # repeated, reordered or damaged segment changes it. A child that
+    # pauses before reading lets its buffer fill and its window close,
+    # with the sender's buffer full behind it, for longer than the
+    # sender's timeout, so the sender probes it: its first read then
+    # takes a whole buffer (it exits with what that read took if not),
+    # whose last octet only the probe brings. The SYN's window is
+    # 65,535, unscaled, and the windows after it count in 4 octets, so
+    # they leave 1 octet of room that no window offers.
+    grow, buf, _ = heap_end(TBUF + 1)
+    full = f"""
+        li    t0, {TBUF}
+        beq   s6, t0, 7f
+        mv    a1, s6                   # its first read was not a whole buffer"""
     child = f"""
         .gp   USER_GP
+        {grow}
         {ip_call("IP_LISTEN", 9000)}
         {ip_call("IP_ACCEPT")}
         mv    s1, a0
@@ -852,9 +972,12 @@ def test_a_stream_longer_than_the_buffers_arrives_whole_and_in_order(pause):
         bnez  s4, 5b
         li    s2, 0                    # s2: octets
         li    s3, 0                    # s3: their sum, weighted by position
-1:      {io("SYS_READ", "s1", "rbuf", 700)}
+        li    s6, -1                   # s6: what the first read took
+1:      {io("SYS_READ", "s1", buf, TBUF + 1)}
         blez  a0, 3f
-        la    t0, rbuf
+        bgez  s6, 6f
+        mv    s6, a0
+6:      li    t0, {buf}
         add   t1, t0, a0
 2:      lt    t2, 0(t0)
         addi  s2, s2, 1
@@ -867,13 +990,16 @@ def test_a_stream_longer_than_the_buffers_arrives_whole_and_in_order(pause):
         li    t0, {SENT}
         beq   s2, t0, 4f
         sub   a1, zero, s2             # not all of it: minus what came
-4:      li    a0, SYS_EXIT
+        j     7f
+4:      {full if pause else ""}
+7:      li    a0, SYS_EXIT
         sys
-{RBUF}
 """
+    grow, out, _ = heap_end(SENT)
     init = f"""
         .gp   USER_GP
-        la    t0, out                  # octet i is i mod 251
+        {grow}
+        li    t0, {out}                # octet i is i mod 251
         li    t1, 0
 1:      li    t2, 251
         rem   t2, t1, t2
@@ -887,7 +1013,7 @@ def test_a_stream_longer_than_the_buffers_arrives_whole_and_in_order(pause):
         sys
         mv    s5, a0
         {connect_retrying(9000)}
-        {io("SYS_WRITE", "s1", "out", SENT)}
+        {io("SYS_WRITE", "s1", out, SENT)}
         mv    s4, a0
         {close("s1")}
         li    a0, SYS_WAIT
@@ -896,9 +1022,8 @@ def test_a_stream_longer_than_the_buffers_arrives_whole_and_in_order(pause):
         mv    a1, s4
         li    a0, SYS_EXIT
         sys
-out:    .zero {SENT}
 """
-    result = run(init, child, max_steps=8_000_000)
+    result = run(init, child, max_steps=100_000_000)
     assert result.code_of(0) == SENT, result.console
     weighted = sum((i % 251) * (i + 1) for i in range(SENT))
     assert result.code_of(3) == weighted, result.console
@@ -1067,25 +1192,6 @@ t_side: {ip_call("IP_CONNECT", OURS + 7, 9000)}
         )
     )
     assert said(result) == [0, 0, 0, 1, 2, L["E_TIMEDOUT"], 0], result.console
-
-
-# Octets a connection holds each way: TBUF in user/rust/ipd's tcp.rs,
-# four pages.
-TBUF = 4 * L["PAGE"]
-HEAP = "V_USER + 9842"  # the first tryte past a one-page image (SYS_BRK)
-
-
-def heap_end(n: int) -> tuple[str, str, str]:
-    """Code that gives the program a heap of whole pages, at least n
-    trytes; the address n trytes before its end; and its end, from which
-    nothing is mapped."""
-    pages = -(-n // L["PAGE"])
-    end = f"{HEAP} + {pages} * PAGE"
-    code = f"""
-        li    a0, SYS_BRK
-        li    a1, {end}
-        sys"""
-    return code, f"{end} - {n}", end
 
 
 def test_a_tcp_read_that_cannot_copy_out_leaves_the_octets():
@@ -1391,8 +1497,8 @@ def test_a_transfer_across_the_rings_ends_arrives_whole():
     ], result.console
 
 
-# A file of 3,000 octets: more than a segment, and more than a
-# connection's buffer.
+# A file of 75 lines, 3,000 octets, which comes back whole through the
+# echo service (streams past a buffer are the tests above).
 LONG = "".join(f"line {i:02} {'x' * 31}\n" for i in range(75))
 
 
