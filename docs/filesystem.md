@@ -828,7 +828,10 @@ to make room only if it is fresh, since nothing on the disk points to
 it yet. Each window is a page the kernel makes (`window`) the first
 time the server reads into it; with no free page for one, the call
 fails with `E_NOMEM`. The server also remembers the last few inodes and
-extents it read, until the tree changes. It finds the disk server by
+extents it read, each extent with its blocks' sums, until the tree
+changes: a file read through looks up each extent once, not each block,
+and a block of a remembered extent is checked against the sum
+remembered for it. It finds the disk server by
 its name, `disk`, when it starts, waiting for it; with none, or one of
 another protocol, every call finds no filesystem.
 

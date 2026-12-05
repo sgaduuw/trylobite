@@ -3,12 +3,15 @@
 //! as long as the file server's do, each call then committed, aborted
 //! or cut by a power loss and mounted again. After every call each
 //! file's size and trytes, and a read from a random position, must be
-//! the model's, and every 200 calls check must find nothing wrong.
+//! the model's, and every 200 calls check must find nothing wrong. The
+//! random read finds its blocks unchecked, so it checks each against
+//! the sum it is given.
 
 use std::collections::BTreeMap;
 use std::string::String;
 use std::vec::Vec;
 
+use crate::data_tests::extents;
 use crate::fs::{Fs, Time};
 use crate::inline::Span;
 use crate::inline_tests::{read, write};
@@ -70,6 +73,14 @@ fn read_some(fs: &mut Fs<MemStore>, rng: &mut Rng, model: &Model, what: &str) {
     let n = (PAGE - pos % PAGE).min(data.len() as i64 - pos) as usize;
     let ino = ino_of(fs, name);
     let want = &data[pos as usize..pos as usize + n];
+    // As if the file's windows had been taken and read again, which a
+    // MemStore never does: the read checks the block against the sum the
+    // tree or the extent cache gives, so a stale one fails it.
+    for (_, e) in extents(fs, ino) {
+        for b in e.start..e.start + e.len {
+            fs.store.uncheck(b as usize);
+        }
+    }
     match fs.read_at(ino, pos).unwrap_or_else(|e| panic!("{what}: read {name} at {pos}: {e}")) {
         Span::Zeros => assert!(want.iter().all(|&t| t == 0), "{what}: {name} at {pos} read as zeros"),
         // A MemStore's slot is its block.

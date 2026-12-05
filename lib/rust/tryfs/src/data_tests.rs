@@ -590,3 +590,127 @@ fn a_node_not_the_one_its_parent_names_is_named() {
     assert_eq!(fs.bmap_sum(f, 0), Err(E_IO));
     assert_eq!(fs.bad_block, root, "the node that is not its parent's is named");
 }
+
+/// File block `fb` of inode `ino` as a read finds it once the windows
+/// holding the file's blocks were taken and read again: each of them
+/// unchecked first (the extents as the tree has them say which), so that
+/// the read checks what it loads against the sum it is given, from the
+/// tree or from the extent cache. Its trytes, or None for a hole.
+pub(crate) fn read_afresh(fs: &mut Fs<MemStore>, ino: i64, fb: i64) -> Result<Option<Vec<i64>>> {
+    for (_, e) in extents(fs, ino) {
+        for b in e.start..e.start + e.len {
+            fs.store.uncheck(b as usize);
+        }
+    }
+    // A MemStore's slot is its block.
+    Ok(fs.read_block(ino, fb)?.map(|s| fs.store.trytes(s as i64)))
+}
+
+#[test]
+fn a_block_not_read_yet_in_a_cached_extent_takes_no_tree_lookup() {
+    // The extent a read found keeps its blocks' sums, so the next block
+    // of it, loaded for the first time, is checked with no walk down the
+    // tree for its sum.
+    let mut fs = new(40);
+    let f = file(&mut fs, "f", 3);
+    fs.commit().unwrap();
+    assert_eq!(extents(&mut fs, f).len(), 1, "precondition: one extent");
+    let image = fs.store.image();
+    let mut fs = Fs::new(Loads { disk: MemStore::from_image(&image), n: 0 });
+    fs.mount().unwrap();
+    assert!(fs.read_block(f, 0).unwrap().is_some());
+    let b1 = fs.bmap(f, 1).unwrap() as Slot;
+    assert!(!fs.store.disk.checked(b1), "precondition: block 1 not read yet");
+    let before = fs.store.n;
+    assert!(fs.read_block(f, 1).unwrap().is_some());
+    assert_eq!(fs.store.n - before, 1, "the block is loaded, and no node with it");
+}
+
+#[test]
+fn a_block_found_through_the_extent_cache_is_still_checked() {
+    let mut fs = new(40);
+    let f = file(&mut fs, "f", 3);
+    fs.commit().unwrap();
+    let b = fs.bmap(f, 1).unwrap();
+    let mut fs = damaged(&fs, b, 5);
+    assert!(fs.read_block(f, 0).unwrap().is_some(), "block 0 is sound, and its extent cached");
+    assert_eq!(fs.read_block(f, 1), Err(E_IO), "the cached sum is the extent's");
+    assert_eq!(fs.bad_block, b);
+}
+
+#[test]
+fn a_cached_extent_is_forgotten_when_its_blocks_or_sums_change() {
+    // Each change leaves a block's number or its sum other than a read
+    // before it cached. The read after it, the block unchecked, must find
+    // the new trytes and check them against the new sum: a sum kept from
+    // before would fail them, a block kept from before would be the old.
+    let page = PAGE as usize;
+    let mut fs = new(40);
+    let f = file(&mut fs, "f", 3); // uncommitted: its blocks are this call's
+    assert_eq!(read_afresh(&mut fs, f, 1), Ok(Some(std::vec![2; page])));
+    let b = fs.bmap(f, 1).unwrap();
+    assert_eq!(put(&mut fs, f, 1, &[7; PAGE as usize]), Ok(b), "precondition: written again in place");
+    assert_eq!(read_afresh(&mut fs, f, 1), Ok(Some(std::vec![7; page])), "a block of this call written again");
+
+    fs.commit().unwrap();
+    assert_eq!(read_afresh(&mut fs, f, 0), Ok(Some(std::vec![1; page])));
+    assert_ne!(put(&mut fs, f, 1, &[8; PAGE as usize]), Ok(b), "precondition: copied to a fresh block");
+    for (fb, t) in [(0, 1), (1, 8), (2, 3)] {
+        assert_eq!(read_afresh(&mut fs, f, fb), Ok(Some(std::vec![t; page])), "an overwrite's split: block {fb}");
+    }
+
+    fs.commit().unwrap();
+    assert!(read_afresh(&mut fs, f, 2).unwrap().is_some());
+    fs.write_block(f, 2, false, |st, s| {
+        set_at(st, s, 0, &[5; 3]);
+        Ok(())
+    })
+    .unwrap();
+    let mut want = std::vec![3; page];
+    want[..3].fill(5);
+    assert_eq!(read_afresh(&mut fs, f, 2), Ok(Some(want)), "a partial write");
+
+    fs.commit().unwrap();
+    put(&mut fs, f, 0, &[9; PAGE as usize]).unwrap();
+    assert_eq!(read_afresh(&mut fs, f, 0), Ok(Some(std::vec![9; page])));
+    fs.abort();
+    assert_eq!(read_afresh(&mut fs, f, 0), Ok(Some(std::vec![1; page])), "an abort");
+
+    assert!(read_afresh(&mut fs, f, 1).unwrap().is_some());
+    fs.truncate(f).unwrap();
+    for fb in 0..3 {
+        assert_eq!(read_afresh(&mut fs, f, fb), Ok(None), "a truncation: block {fb}");
+    }
+    fs.commit().unwrap();
+    ok(&mut fs);
+}
+
+#[test]
+fn bmap_sums_answers_the_same_from_the_extent_cache() {
+    // One file of three extents, asked for every run of blocks twice: the
+    // first time on a fresh mount, so from the tree, the second with each
+    // extent cached by the first.
+    let mut fs = new(60);
+    let f = file(&mut fs, "f", 4);
+    fs.commit().unwrap();
+    put(&mut fs, f, 1, &[7; PAGE as usize]).unwrap();
+    fs.commit().unwrap();
+    assert_eq!(extents(&mut fs, f).len(), 3, "precondition: three extents");
+    let mut fs = remount(&fs);
+    let runs = |fs: &mut Fs<MemStore>| {
+        let mut all = Vec::new();
+        for fb in 0..6 {
+            for n in 1..6 - fb as usize {
+                let (mut blocks, mut sums) = (std::vec![-77; n], std::vec![-77; n]);
+                fs.bmap_sums(f, fb, &mut blocks, &mut sums).unwrap();
+                all.push((blocks, sums));
+            }
+        }
+        all
+    };
+    let cold = runs(&mut remount(&fs));
+    fs.read_block(f, 0).unwrap();
+    fs.read_block(f, 1).unwrap();
+    fs.read_block(f, 3).unwrap();
+    assert_eq!(runs(&mut fs), cold);
+}
