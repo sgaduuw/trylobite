@@ -77,14 +77,17 @@ SERVERS = {
         recursive={"4walk": 8},
         stack_pages_symbol="FS_STACK_PAGES",
     ),
-    # user/ipd.s includes ip_sum.s, ip_copy.s and ip_rt.s.
+    # user/ipd.s includes ip_sum.s, ip_copy.s, ip_order.s and ip_rt.s.
     "ipd": Server(
         crate=USER / "rust" / "ipd",
         out=USER / "ipd-rust.s",
         entry="ipd_main",
         prefix="ip$",
         crates=("ipd", "core"),
-        asm=tuple(USER / f for f in ("ipd.s", "ip_sum.s", "ip_copy.s", "ip_rt.s")),
+        asm=tuple(
+            USER / f
+            for f in ("ipd.s", "ip_sum.s", "ip_copy.s", "ip_order.s", "ip_rt.s")
+        ),
         recursive={},
         stack_pages_symbol="IP_STACK_PAGES",
     ),
