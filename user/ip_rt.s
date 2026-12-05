@@ -2,15 +2,17 @@
 # memmove, memset, memcmp and bcmp that LLVM calls without the program
 # asking, which tools/server.py prefixes with ip$. They are the file
 # server's (user/fs_copy.s, and user/fsd.s's memset, memcmp and bcmp),
-# relabelled: sharing one copy between the two is left for later.
-# user/ipd-rs.s includes them.
+# relabelled: sharing one copy between the two is left for later, and
+# tests/test_ip_rt.py fails if their instructions part. user/ipd-rs.s
+# includes them.
 
-# memcpy(dst, src, n) and memmove(dst, src, n): dst. Every read and
-# write of a file comes through them, and the Rust copies its keys,
-# items and inodes with them at whatever alignment its layout of 8
-# trytes to a unit gives, so they go a word (3 trytes) at a time however
-# dst and src sit on words. A word at A is A - 1 to A + 1, A a multiple
-# of 3, its first tryte the lowest (detrytus docs/isa.md 5.2).
+# memcpy(dst, src, n) and memmove(dst, src, n): dst. The Rust copies its
+# own structs with them (the server's records, a header or reply it
+# builds), and any frame or buffer it moves other than through
+# ip_tcopy, at whatever alignment its layout of 8 trytes to a unit
+# gives, so they go a word (3 trytes) at a time however dst and src sit
+# on words. A word at A is A - 1 to A + 1, A a multiple of 3, its first
+# tryte the lowest (detrytus docs/isa.md 5.2).
 #
 # Trytes go one at a time until dst is at a word's first tryte, then a
 # dst word at a time while one fits, then the last few one at a time.
