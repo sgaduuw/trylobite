@@ -6588,7 +6588,7 @@ branch (1,476,822 bytes to the host's curl over `--net user --forward
 --live`): steps a byte served 28.7 to 21.3. The assembly server under
 the same detrytus still costs 28.7, so the gain is the port's page-sized
 segments and scaled windows, not the frames alone. ipd's own code fell
-from 6.8 to 4.6 a byte (`ip_sum` 1.05, `ip_tcopy` 0.83, `Frame::put_n`
+from 6.8 to 4.7 a byte (`ip_sum` 1.05, `ip_tcopy` 0.83, `Frame::put_n`
 0.69), and the kernel's work for netd from 7.6 to 4.3, as fewer frames
 pass. What is left at the top: the kernel's `memcpy` (3.0 a byte),
 `fs_sum` (1.7) and the kernel's `resume` (1.3). httpd writes 2,187
