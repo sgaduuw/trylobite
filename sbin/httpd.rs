@@ -10,9 +10,14 @@
 //!
 //! It says its URL on standard output, which it then closes, so that a
 //! pipe can hand it on (`httpd -n 1 | fetch -`), and each request on
-//! standard error as `httpd: FROM HOST "REQUEST LINE" STATUS BYTES`
-//! (`-` for no host, bytes outside printable ASCII, `"` and `\` as
-//! \xHH). It serves COUNT requests and ends, or for ever. A wrong
+//! standard error in the Combined Log Format, `httpd: FROM - - [TIME]
+//! "REQUEST LINE" STATUS BYTES "REFERER" "USER-AGENT" host=HOST`: FROM
+//! the client's address and port, TIME as `15/Jan/2027:08:00:00 +0000`
+//! (UTC, when the request came; a bare `-` and no brackets while the
+//! clock is unset), BYTES `-` when none were sent, `-` for a REFERER,
+//! USER-AGENT or HOST the request lacks, and every byte of the request
+//! line and those three outside printable ASCII, `"` and `\` as \xHH.
+//! It serves COUNT requests and ends, or for ever. A wrong
 //! argument gives the usage and exit code 2; a config that does not
 //! hold, or a root that is not a directory, says why and exits 1. In
 //! Rust, over trystd's net (a TcpListener) and fs, with tryhttp for
@@ -85,6 +90,7 @@ fn options() -> Option<(Option<u32>, u16)> {
 
 /// Answer one request on `stream`, and log it.
 fn serve(mut stream: TcpStream, from: net::SocketAddrV4, config: &Config) -> io::Result<()> {
+    let arrived = SystemTime::now().unix_seconds();
     // The request head, up to its empty line or the client's end.
     let mut head = vec![0u8; HEAD_MAX];
     let mut len = 0;
@@ -109,11 +115,29 @@ fn serve(mut stream: TcpStream, from: net::SocketAddrV4, config: &Config) -> io:
     };
 
     let first = head[..len].split(|&c| c == b'\n').next().unwrap_or(&[]);
-    let mut log = format!("httpd: {from} ");
-    escape(&mut log, host.map_or(b"-", str::as_bytes));
+    let mut log = format!("httpd: {from} - - ");
+    // `-` for a clock ntpd has not set, as write_head sends no Date.
+    if arrived >= tryhttp::CLOCK_SET {
+        let _ = write!(log, "[{}]", tryhttp::clf_date(arrived));
+    } else {
+        log.push('-');
+    }
     log.push_str(" \"");
     escape(&mut log, first.strip_suffix(b"\r").unwrap_or(first));
-    let _ = writeln!(log, "\" {status} {sent}");
+    let _ = write!(log, "\" {status} ");
+    // CLF's %b: `-` when no byte of body was sent.
+    if sent == 0 {
+        log.push('-');
+    } else {
+        let _ = write!(log, "{sent}");
+    }
+    log.push_str(" \"");
+    escape_or_dash(&mut log, request.as_ref().and_then(|r| r.referer));
+    log.push_str("\" \"");
+    escape_or_dash(&mut log, request.as_ref().and_then(|r| r.user_agent));
+    log.push_str("\" host=");
+    escape_or_dash(&mut log, host);
+    log.push('\n');
     eprint!("{log}");
     Ok(())
 }
@@ -138,6 +162,11 @@ fn escape(log: &mut String, bytes: &[u8]) {
             let _ = write!(log, "\\x{b:02x}");
         }
     }
+}
+
+/// A header's `value` escaped, or `-` for one that is absent or empty.
+fn escape_or_dash(log: &mut String, value: Option<&str>) {
+    escape(log, value.filter(|v| !v.is_empty()).map_or(b"-", str::as_bytes));
 }
 
 /// Answer a request that parsed, from `root`: its status and the bytes

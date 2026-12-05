@@ -1987,9 +1987,13 @@ machine of 149 RAM pages, where the earlier httpd, which read it whole,
 exited 101 (tests/test_httpd.py, measured 2026-12-03 at d2acd8f). Every
 reply is `HTTP/1.0` with `Connection: close`, one connection at a time.
 HTTP/1.1, keep-alive, concurrent connections and read timeouts are a
-later batch. Each request is logged on standard error as `httpd: FROM
-HOST "REQUEST LINE" STATUS BYTES`, with every byte outside printable
-ASCII, and `"` and `\`, as `\xHH`, so a client cannot forge a line.
+later batch. Each request is logged on standard error in the Combined Log
+Format, `httpd: FROM - - [TIME] "REQUEST LINE" STATUS BYTES "REFERER"
+"USER-AGENT" host=HOST`: TIME is UTC, as `15/Jan/2027:08:00:00 +0000`
+(a bare `-` for a clock that is unset), BYTES is `-` when none were
+sent, and each of REQUEST LINE, REFERER, USER-AGENT and HOST is `-` when
+the request lacks it, with every byte outside printable ASCII, and `"`
+and `\`, as `\xHH`, so a client cannot forge a line.
 
 **A refused config.** httpd says why on standard error and exits 1,
 before it listens, when a vhost has a name and no wwwroot or the other
