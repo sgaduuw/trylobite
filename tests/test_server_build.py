@@ -15,7 +15,8 @@ def test_the_file_server_is_described_as_it_always_was():
     assert (fsd.entry, fsd.prefix) == ("fsd_main", "fs$")
     assert fsd.crates == ("fsd", "tryfs", "core")
     assert fsd.asm == tuple(
-        server.ROOT / "user" / f for f in ("fsd.s", "fs_sum.s", "fs_copy.s")
+        server.ROOT / "user" / f
+        for f in ("fsd.s", "fs_sum.s", "fs_find.s", "fs_copy.s")
     )
     assert fsd.recursive == {"4walk": 8}
     assert fsd.stack_pages_symbol == "FS_STACK_PAGES"

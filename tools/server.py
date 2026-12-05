@@ -66,14 +66,14 @@ USER = ROOT / "user"
 
 SERVERS = {
     # tryfs's mount walks the tree, which is at most DEPTH (tree.rs) levels.
-    # user/fsd.s includes fs_sum.s and fs_copy.s.
+    # user/fsd.s includes fs_sum.s, fs_find.s and fs_copy.s.
     "fsd": Server(
         crate=USER / "rust" / "fsd",
         out=USER / "fsd-rust.s",
         entry="fsd_main",
         prefix="fs$",
         crates=("fsd", "tryfs", "core"),
-        asm=tuple(USER / f for f in ("fsd.s", "fs_sum.s", "fs_copy.s")),
+        asm=tuple(USER / f for f in ("fsd.s", "fs_sum.s", "fs_find.s", "fs_copy.s")),
         recursive={"4walk": 8},
         stack_pages_symbol="FS_STACK_PAGES",
     ),

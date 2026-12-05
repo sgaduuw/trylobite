@@ -800,7 +800,7 @@ boot, with one store into the lowest of them, so that no page is taken
 while it serves a call: one the kernel had run out of then would end
 the server with the call half done. `tools/server.py` checks that its
 deepest chain of calls fits in what boot mapped, down to the lowest
-word of those pages less the largest frame of `user/fsd.s`'s assembly
+word of those pages less the largest frame of its assembly
 (`fs_find`'s word), 29,520 trytes, a call through a pointer counted as
 a call to every function whose address the translation stores, and fails
 the build if it does not; it measured 9,504 on 2026-12-03 (9,225 at
@@ -810,9 +810,9 @@ Its state, 65,784 trytes measured on 2026-12-01, most of it the records
 of its `NFILE` open files, then four sets of blocks (in use, fresh,
 freed and held) and each process's current directory and umask, is in
 its heap (`brk`), not its image, where those zeros would take pages.
-Searching a leaf is a loop in `user/fsd.s` (a name's code points are
-its words' trytes), and summing a block, a node or a data block, is
-`user/fs_sum.s`, which `user/fsd.s` includes: ISA 0.15's `wsum`, this
+Searching a leaf is a loop in `user/fs_find.s` (a name's code points
+are its words' trytes), and summing a block, a node or a data block, is
+`user/fs_sum.s`, which `user/fsd.s` includes with it: ISA 0.15's `wsum`, this
 very sum as one instruction, over the words before the one counted as
 0 and over those after it. Both avoid Rust's 64-bit arithmetic, which
 takes dozens of steps for each number; the crate's `Store` trait lets a
