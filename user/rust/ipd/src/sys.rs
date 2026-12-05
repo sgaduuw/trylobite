@@ -25,6 +25,11 @@ unsafe extern "C" {
     /// The Internet checksum of `n` octets at `p`, starting from the sum
     /// `start` (user/ip_sum.s).
     fn ip_sum(p: *const u8, n: i32, start: i32) -> i32;
+    /// The `n` trytes at `p`, each with its sign, as base 256: a word at
+    /// `out` (user/ipd-rs.s).
+    fn ip_tgetn(p: *const u8, n: i32, out: *mut u8);
+    /// `v` as `n` trytes at `p`, by rem and div by 256 (user/ipd-rs.s).
+    fn ip_tputn(p: *mut u8, v: i32, n: i32);
     #[link_name = "detrytus.csrr"]
     fn csrr(csr: i32) -> i64;
     #[link_name = "detrytus.lw"]
@@ -152,6 +157,22 @@ pub fn later(ticks: i64) -> (i64, i64) {
 /// The Internet checksum of the `n` octets at `p`, starting from `start`.
 pub fn sum(p: *const u8, n: usize, start: u32) -> i64 {
     unsafe { ip_sum(p, n as i32, start as i32) as i64 }
+}
+
+/// The number in the `n` trytes at `p` (1 to 4), big-endian, each read
+/// with its sign, as user/ipd.s reads what a client gives: trytes that
+/// are not octets give what they give there, which may be below 0 or
+/// past 2^32. A Rust u8 load is only for trytes known to be octets.
+pub fn tgetn(p: *const u8, n: usize) -> i64 {
+    let w = words();
+    unsafe { ip_tgetn(p, n as i32, w) };
+    word(w, 0)
+}
+
+/// Write `v` as `n` big-endian trytes at `p`, as user/ipd.s's ip_putn
+/// does: octets when `v` fits them, and that server's trytes when not.
+pub fn tputn(p: *mut u8, v: i32, n: usize) {
+    unsafe { ip_tputn(p, v, n as i32) }
 }
 
 /// The time of day: seconds since 1970 and microseconds.

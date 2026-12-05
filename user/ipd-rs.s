@@ -141,6 +141,39 @@ ip_alarm:
         band  a0, a0, t0
         ret
 
+# ip_tgetn(p, n, out): the number in the n trytes at p, big-endian, each
+# read with its sign, as user/ipd.s's ip_getn reads a client's datagram:
+# a whole word at out, since four trytes that are not octets may give
+# one past an i32. A Rust u8 load is only for trytes known to be octets.
+ip_tgetn:
+        li    t0, 0
+1:      li    t1, 256
+        mul   t0, t0, t1
+        lt    t1, 0(a0)
+        add   t0, t0, t1
+        addi  a0, a0, 1
+        addi  a1, a1, -1
+        bnez  a1, 1b
+        sw    t0, 0(a2)
+        ret
+
+# ip_tputn(p, v, n): write v, an i32, as n big-endian trytes at p with
+# ipd.s's ip_putn: rem and div by 256 from the last, so that a v that
+# is not n octets comes out as that server's would.
+ip_tputn:
+        li    t0, IP_I32_SIGN          # v, made signed
+        bxor  a1, a1, t0
+        sub   a1, a1, t0
+        add   a0, a0, a2
+1:      addi  a0, a0, -1
+        li    t0, 256
+        rem   t1, a1, t0
+        st    t1, 0(a0)
+        div   a1, a1, t0
+        addi  a2, a2, -1
+        bnez  a2, 1b
+        ret
+
         .include "ip_sum.s"
         .include "ip_copy.s"
         .include "ip_rt.s"

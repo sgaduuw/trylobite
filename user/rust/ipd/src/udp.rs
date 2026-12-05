@@ -212,10 +212,11 @@ pub fn send(srv: &mut Server, pid: i64, a: [i64; 3]) -> Option<i64> {
     if copyin(me, buf, n) != 0 {
         return Some(E_FAULT);
     }
-    let dst = Frame::SEND.get_n(CLIENT, 4);
-    if dst == 0 {
+    let dst = address();
+    if dst <= 0 || dst >= ip::LIMIT {
         return Some(E_INVAL);
     }
+    let dst = dst as u32;
     if dst == EVERYONE {
         return Some(out(srv, Mac::BROADCAST, port, n)); // no hop to ask ARP for
     }
@@ -257,16 +258,25 @@ fn copyin(p: usize, buf: i64, n: usize) -> i64 {
     sys::copyin(p as i64, buf, Frame::SEND.at(CLIENT), n)
 }
 
+/// The address of the client's datagram at `Frame::SEND`'s `CLIENT`, as
+/// the client gave it: trytes, read as user/ipd.s reads them
+/// (`sys::tgetn`), not octets.
+fn address() -> i64 {
+    sys::tgetn(Frame::SEND.at(CLIENT), 4)
+}
+
 /// Send the client's datagram at `Frame::SEND`'s `CLIENT`, `n` octets,
 /// from port `sport` to Ethernet address `to`: 0, or what the send said
-/// when it failed.
+/// when it failed. The address is the one `send` checked, read again;
+/// the port is not checked, and goes out as user/ipd.s's ip_uout writes
+/// it (`sys::tputn`).
 fn out(srv: &mut Server, to: Mac, sport: u32, n: usize) -> i64 {
     let f = Frame::SEND;
-    let dst = f.get_n(CLIENT, 4); // read before the header covers them
-    let dport = f.get_n(CLIENT + 4, 2);
+    let dst = address() as u32; // read before the header covers them
+    let dport = sys::tgetn(f.at(CLIENT + 4), 2) as i32; // |dport| < 2^17
     let len = n - PEER + UDATA; // the UDP length
     f.put_n(IHDR + SPORT, sport, 2);
-    f.put_n(IHDR + DPORT, dport, 2);
+    sys::tputn(f.at(IHDR + DPORT), dport, 2);
     f.put_n(IHDR + ULEN, len as u32, 2);
     f.put_n(IHDR + UCSUM, 0, 2);
     let sum = f.sum(IHDR, len, ip::pseudo(srv.addr, dst, UDP, len));

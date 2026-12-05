@@ -624,6 +624,43 @@ def receive_good() -> list[str]:
     ]
 
 
+def raw_datagram(label: str, address: list[int], port: int = 9) -> str:
+    """A client datagram whose address trytes are as given, octets or not."""
+    trytes = [*address, port >> 8, port & 255]
+    return f"""
+{label}: .tryte {", ".join(map(str, trytes))}
+        .ascii "x"
+{label}_end:"""
+
+
+@pytest.mark.usefixtures("ipd")
+def test_a_send_to_an_address_outside_32_bits_is_refused():
+    # The address is its four trytes, each with its sign, as base 256:
+    # outside 1 .. 2^32 - 1 it is refused, and inside it is that address
+    # even when a tryte is not an octet: 10, 0, 1, -254 is 10.0.0.2.
+    result = run(
+        report(
+            ip_call("IP_BIND", 4000),
+            send("high"),  # 257.0.0.0: past 2^32
+            send("low"),  # -1.0.0.2: below 0
+            send("all"),  # 255.255.255.255: the control, sent
+            send("ours"),  # to us, port 4000
+            ip_call("IP_RECEIVE", "rbuf", 1600, WAIT),
+            tryte_at("rbuf", 6),
+            data=raw_datagram("high", [257, 0, 0, 0])
+            + raw_datagram("low", [-1, 0, 0, 2])
+            + raw_datagram("all", [255, 255, 255, 255])
+            + raw_datagram("ours", [10, 0, 1, -254], 4000)
+            + "\n"
+            + RBUF,
+        )
+    )
+    assert said(result) == [
+        *(4000, L["E_INVAL"], L["E_INVAL"], 0),
+        *(0, 7, ord("x")),
+    ], result.console
+
+
 @pytest.mark.usefixtures("ipd")
 def test_malformed_datagrams_never_reach_the_port():
     # Each frame goes to the network server, and on the loopback link
