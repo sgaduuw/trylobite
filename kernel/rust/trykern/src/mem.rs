@@ -33,10 +33,16 @@ pub fn user_at(p: Proc, a: Word) -> *mut u8 {
     if from < 0 || from >= USER_TOP - USER_LOW {
         return none;
     }
-    // In 32 bits from here (below 3^17): a 64-bit division is a helper call.
-    let from = from as i32;
-    let k = from / PAGE as i32; // the k-th page from its lowest
-    let off = from - pages(k as Word);
+    // In 32 bits from here (below 3^17): a 64-bit division is a helper
+    // call. Unsigned, the quotient and remainder are a `div` and a `rem`.
+    // The remainder is of `from + PAGE`, the same number, so that LLVM
+    // does not pair it with the division and make it `from - k * PAGE`,
+    // a product that may wrap: about 16 instructions (detrytus
+    // docs/rust.md), where the `add` is one.
+    let from = from as u32;
+    let k = (from / PAGE as u32) as i32; // the k-th page from its lowest
+    // SAFETY: from < 3^17, far from u32's end.
+    let off = (unsafe { from.unchecked_add(PAGE as u32) } % PAGE as u32) as i32;
     let leaf = page_at(p.get(PCB_LEAFPG));
     let mut entry = load_at(leaf, 3 * (k - LEAF_HALF as i32) as Word);
     if entry == 0 && k < LEAF_HALF as i32 && crate::mm::grow_stack(p, k - LEAF_HALF as i32) {
