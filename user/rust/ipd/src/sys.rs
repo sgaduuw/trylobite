@@ -23,8 +23,8 @@ unsafe extern "C" {
     /// The Internet checksum of `n` octets at `p`, starting from the sum
     /// `start` (user/ip_sum.s).
     fn ip_sum(p: *const u8, n: i32, start: i32) -> i32;
-    /// Copy `n` trytes from `from` to `to`, first to last, so `to` may be
-    /// below `from` where they overlap (user/ip_copy.s).
+    /// Copy `n` trytes from `from` to `to` as through a temporary, so the
+    /// two may overlap either way (user/ip_copy.s).
     fn ip_tcopy(from: *const u8, to: *mut u8, n: i32);
     /// The `n` trytes at `p`, each with its sign, as base 256: a word at
     /// `out` (user/ipd.s).

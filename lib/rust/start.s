@@ -338,35 +338,18 @@ strlen: mv    t0, a0
 2:      sub   a0, t0, a0
         ret
 
-# memcpy(dst, src, n) and memmove(dst, src, n): dst.
+# memcpy(dst, src, n) and memmove(dst, src, n): dst. tmove (detrytus
+# isa.md 7.14) copies as through a temporary, whatever the overlap; it
+# moves its registers, so it works on a copy of dst.
 memmove:
-        blt   a1, a0, 3f               # dst above src: copy from the end
 memcpy: mv    t0, a0
-        add   t2, a1, a2
-1:      bge   a1, t2, 2f
-        lt    t1, 0(a1)
-        st    t1, 0(t0)
-        addi  a1, a1, 1
-        addi  t0, t0, 1
-        j     1b
-2:      ret
-3:      add   t0, a0, a2
-        add   a1, a1, a2
-4:      beq   t0, a0, 2b
-        addi  t0, t0, -1
-        addi  a1, a1, -1
-        lt    t1, 0(a1)
-        st    t1, 0(t0)
-        j     4b
+        tmove t0, a1, a2
+        ret
 
 # memset(dst, byte, n): dst.
 memset: mv    t0, a0
-        add   t2, a0, a2
-1:      bge   t0, t2, 2f
-        st    a1, 0(t0)
-        addi  t0, t0, 1
-        j     1b
-2:      ret
+        tfill t0, a1, a2
+        ret
 
 # memcmp(a, b, n) and bcmp(a, b, n): below, at or above 0 as the first
 # byte that differs is lower, the same or higher in a, an i32 held as

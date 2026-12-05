@@ -309,18 +309,20 @@ def test_two_stops_end_it_once(shell):
     # that stop. A second timer, or a deadline pushed out by the second
     # call, would put the kill of a service ignoring SIGTERM past the first
     # deadline, and a status asked between the two would still say stopping.
-    # The sleeps are in ticks, and a command costs about 1,300,000 more
-    # (measured 2026-12-03, printing sys::ticks in svcask: starting a
-    # program from the disk), so with D the first deadline, 3,000,000 after
-    # the first stop: the second stop comes some 2,030,000 after the first,
-    # a million before D, and the status the same after that, a million
-    # past D (so the service is stopped) and a million short of the second
-    # stop's deadline, which a re-armed one would have made it (so a
-    # service still stopping would show).
+    # The sleeps are in ticks, and a command costs c more, starting a
+    # program from the disk: about 1,300,000 on 2026-12-03 (printing
+    # sys::ticks in svcask), 650,000 to 800,000 once copies were tmove
+    # (2026-12-05: sleeps of 700,000 put the status before D, 1,000,000
+    # after it). With D the first deadline, 3,000,000 after the first
+    # stop, the second stop comes 1,300,000 + c after the first, before D,
+    # and the status 1,300,000 + c after that: past D (so the service is
+    # stopped) and short of the second stop's deadline, which a re-armed
+    # one would have made it (so a service still stopping would show).
+    # That holds for any c from about 250,000 to 1,600,000.
     console = session(
         shell,
         {"t": ignoring_term()},
-        "svcask 2 t\nsleep 700000\nsvcask 2 t\nsleep 700000\nsvcask 0 text\n",
+        "svcask 2 t\nsleep 1300000\nsvcask 2 t\nsleep 1300000\nsvcask 0 text\n",
         programs=(SVCASK, SVCTERM),
     )
     assert outputs_of(console, "svcask 2 t") == ["svcask reply=0\n"] * 2, console

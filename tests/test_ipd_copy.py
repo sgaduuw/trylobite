@@ -1,7 +1,6 @@
 """ipd's ip_tcopy (user/ip_copy.s), taken from its source and run on its
-own: four octets at a time with bld and bst, then one at a time, from
-and to any tryte, and down over itself, with nothing outside the copy
-touched."""
+own: a copy as through a temporary, from and to any tryte, down and up
+over itself, with nothing outside the copy touched."""
 
 import random
 import re
@@ -21,8 +20,9 @@ def routines() -> str:
 def cases() -> tuple[list[tuple[int, int, int]], int]:
     """(a0, a1, a2) in order, over one buffer at BASE: copies between
     separate spans at every residue mod 3, then copies of n octets less
-    the first 1 to 5 down to where the n start, over themselves.
-    Addresses are offsets from BASE."""
+    the first 1 to 5 down to where the n start, over themselves, and the
+    same up from where they start to 1 to 5 further on. Addresses are
+    offsets from BASE."""
     out, at = [], GUARD
     for n in LENGTHS:
         for s in range(3):
@@ -37,14 +37,19 @@ def cases() -> tuple[list[tuple[int, int, int]], int]:
                 continue
             out.append((at + drop, at, n - drop))
             at += n + GUARD + 3 - (n + GUARD) % 3
+    for n in LENGTHS:
+        for drop in range(1, 6):
+            if drop > n:
+                continue
+            out.append((at, at + drop, n - drop))
+            at += n + GUARD + 3 - (n + GUARD) % 3
     return out, at + GUARD
 
 
 def expected(octets: list[int], todo) -> list[int]:
     m = list(octets)
     for a0, a1, a2 in todo:
-        for i in range(a2):  # first to last, as the routine promises
-            m[a1 + i] = m[a0 + i]
+        m[a1 : a1 + a2] = m[a0 : a0 + a2]  # through a temporary
     return m
 
 
@@ -82,7 +87,7 @@ want:   .tryte {good}
 """
 
 
-def test_ip_tcopy_moves_octets_at_any_alignment_and_down_over_itself() -> None:
+def test_ip_tcopy_moves_octets_at_any_alignment_and_over_itself() -> None:
     todo, size = cases()
     rng = random.Random(97)
     octets = [rng.randrange(256) for _ in range(size)]

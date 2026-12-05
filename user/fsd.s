@@ -147,35 +147,12 @@ fs_find:
 
         .include "fs_copy.s"
 
-# memset(dst, byte, n): dst. A word of three such trytes at a time.
+# memset(dst, byte, n): dst, by tfill, which stores the tryte n times
+# (detrytus isa.md 7.14). Clobbers t0 and a2.
 fs$memset:
         mv    t0, a0
-        add   t2, a0, a2
-        li    a3, 3
-1:      bge   t0, t2, 4f               # trytes until t0 + 1 is a word
-        addi  t1, t0, 1
-        rem   t1, t1, a3
-        beqz  t1, 2f
-        st    a1, 0(t0)
-        addi  t0, t0, 1
-        j     1b
-2:      li    t1, 19683                # the word: byte in each tryte
-        mul   a4, a1, t1
-        add   a4, a4, a1
-        mul   a4, a4, t1
-        add   a4, a4, a1
-        addi  a5, t2, -9
-3:      blt   a5, t0, 5f               # nine trytes a turn
-        sw    a4, 1(t0)
-        sw    a4, 4(t0)
-        sw    a4, 7(t0)
-        addi  t0, t0, 9
-        j     3b
-5:      bge   t0, t2, 4f
-        st    a1, 0(t0)
-        addi  t0, t0, 1
-        j     5b
-4:      ret
+        tfill t0, a1, a2
+        ret
 
 # memcmp(a, b, n) and bcmp(a, b, n): below, at or above 0 as the first
 # tryte that differs is lower, the same or higher in a, as an i32.

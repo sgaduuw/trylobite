@@ -2,9 +2,9 @@
 //! Ethernet header on. Fields of more than one octet are big-endian.
 //!
 //! The server keeps two, each in a block window of its own, from the
-//! window's first tryte, which starts a word, so that the kernel copies a
-//! frame between it and the network server's a word at a time (its
-//! memcpy takes words only when both ends start one): window 0 holds the
+//! window's first tryte, which starts a word (the kernel's memcpy once
+//! took words only when both ends started one; its tmove does not
+//! care, and the layout stayed): window 0 holds the
 //! frame being sent (`Frame::SEND`) and window 1 the one received
 //! (`Frame::RECV`). A window is a page, and a frame at most FRAME_MAX
 //! octets, so every offset below FRAME_MAX stays in the window; what
