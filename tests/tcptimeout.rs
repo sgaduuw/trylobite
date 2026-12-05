@@ -29,8 +29,17 @@ const BIG: usize = 400_000;
 /// Partial writes after the first before one must time out.
 const TRIES: u32 = 4;
 /// The write limit while the peer reads: well over the ticks ipd spends
-/// sending a window, well under those BIG takes to go (about 7,400,000).
+/// sending a window (about 1,000,000 before ISA 0.15's block copies,
+/// less since).
 const DRAIN_LIMIT: Duration = Duration::from_secs(2);
+/// What the reader takes at a time, and the ticks it waits after each:
+/// a quarter of DRAIN_LIMIT, so each part of the write goes in well
+/// within the limit. The write ends only once all but what the two
+/// rings hold has been read, at least 12 pieces and their pauses, some
+/// 6,000,000 ticks (6,350,000 measured), three limits, however fast ipd
+/// moves them. Ticks, as the limit counts.
+const PIECE: usize = 19_683;
+const PACE: u32 = 500_000;
 
 /// A check that did not come out as it should: the program fails.
 fn wrong(what: &str) -> io::Error {
@@ -101,19 +110,22 @@ fn run() -> io::Result<()> {
     }
     println!("write timed out");
 
-    // drain: the peer reads all it gets, so the write goes on past its
-    // limit, every part that goes in starting the wait again. One that
-    // ended within a single limit would show nothing.
+    // drain: the peer reads all it gets, a piece at a time with a pause
+    // after each, so the write goes on for several limits, every part
+    // that goes in starting the wait again. The pauses, not ipd's speed,
+    // make it last; one that ended within a single limit would show
+    // nothing.
     let (mut writer, reader) = pair(&listener)?;
     writer.set_write_timeout(Some(DRAIN_LIMIT))?;
     let drain = thread::spawn(move || -> io::Result<usize> {
         let (mut reader, mut got) = (reader, 0);
-        let mut buf = vec![0u8; 19_683];
+        let mut buf = vec![0u8; PIECE];
         loop {
             match reader.read(&mut buf)? {
                 0 => return Ok(got),
                 n => got += n,
             }
+            thread::sleep_ticks(PACE);
         }
     });
     let start = sys::ticks();
