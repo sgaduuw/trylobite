@@ -1157,7 +1157,7 @@ for a connection to it: the descriptor, then the other end's address and
 port. An accept with no descriptor free is `E_MFILE` and leaves the
 connection queued as it was, with what came on it, for a later accept;
 the other end hears nothing of it. The handshake does not wait for
-accept: up to eight connections at once, in use or waiting to be
+accept: up to 32 connections at once, in use or waiting to be
 accepted. `read` on a connection waits for data and gives 0 once the
 other end has closed; `write` waits until all of it is queued; either
 fails with `E_RESET` once the other end reset the connection, or
@@ -1191,9 +1191,9 @@ Each connection holds 78,732 octets each way, four pages, in rings on
 the server's heap: the room left in its receive ring is the window it
 offers. A connection's two rings are taken from the heap the first time
 its entry is used and kept for the next connection in that entry, so the
-heap grows only to the most connections open at once; when it cannot
-grow, a connect is `E_NOSPC` and a SYN to a listener is dropped (the
-other end sends it again). A segment carries up to 19,629 octets, what a
+heap grows only to the most connections open at once, up to 256 pages
+with all 32 open (8 each); when it cannot grow, a connect is `E_NOSPC`
+and a SYN to a listener is dropped (the other end sends it again). A segment carries up to 19,629 octets, what a
 page-sized frame holds (the MSS the server asks for), or less if the
 other end's MSS says so (536 if it says nothing). Windows are scaled
 (RFC 7323) when both SYNs offer it: ours by 2, so the window field

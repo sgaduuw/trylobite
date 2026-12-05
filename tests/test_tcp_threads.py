@@ -15,3 +15,20 @@ def test_threads_wait_in_reads_at_once():
     assert result.exit_code == 0, result.console
     out = result.after_boot
     assert out.count("to 1\nto 2\nto 3\nok\n") == 2, out
+
+
+def test_more_than_eight_connections_at_once():
+    """Six loopback connections, all accepted before any closes, are twelve
+    of ipd's entries, each taking 8 pages of its heap (tests/tcpmany.rs)."""
+    shell = assemble_file(ROOT / "shell.s")
+    disk = bin_disk(programs=(ROOT / "tests/tcpmany.rs",))
+    result = run_image(
+        shell,
+        input="tcpmany\n",
+        disk=disk,
+        link="loop",
+        ram_pages=729,
+        max_steps=400_000_000,
+    )
+    assert result.exit_code == 0, result.console
+    assert "ok 6\n" in result.after_boot, result.after_boot
