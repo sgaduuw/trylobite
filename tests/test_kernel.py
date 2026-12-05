@@ -291,6 +291,60 @@ def test_each_process_keeps_its_own_coprocessor_bank():
     assert result.code_of(2) == 9
 
 
+# Every register but r0, in the order the record keeps them (register r at
+# 3 * (r + 13)): ktrap saves them all and resume restores them all.
+SAVED = [
+    *("sp", "ra", "tp", "gp", "s8", "s7", "s6", "s5", "s4", "s3", "s2", "s1", "s0"),
+    *("a0", "a1", "a2", "a3", "a4", "a5", "t0", "t1", "t2", "t3", "t4", "t5", "t6"),
+]
+
+
+def keeper(seed: int) -> str:
+    """A program that fills every register with a value of its own, makes
+    a system call and checks them all but a0 (the call's result, so the
+    scratch register here), fills them again, counts t6 down to 0 over a
+    few slices and checks them all, t6 first (0 exactly: lost, it would
+    come back as another value), then the rest with t6 as scratch. It
+    exits 0, or k + 1 for the first check k that found a register changed."""
+    values = {r: seed * 10_000 + 37 * i + 1 for i, r in enumerate(SAVED)}
+    fill = "\n".join(f"        li    {r}, {v}" for r, v in values.items())
+    fails: list[str] = []
+
+    def check(r: str, v: int, scratch: str) -> str:
+        k = len(fails)
+        fails.append(f"8{k}:     li    a1, {k + 1}\n        {EXIT}")
+        return f"        li    {scratch}, {v}\n        bne   {r}, {scratch}, 8{k}f"
+
+    first = [check(r, v, "a0") for r, v in values.items() if r != "a0"]
+    fails.append(f"8{len(fails)}:     li    a1, {len(fails) + 1}\n        {EXIT}")
+    t6_done = f"        bnez  t6, 8{len(fails) - 1}f"
+    second = [check(r, v, "t6") for r, v in values.items() if r != "t6"]
+    return f"""
+{fill}
+        li    a0, SYS_YIELD
+        sys
+{chr(10).join(first)}
+{fill}
+        li    t6, 60000                # three steps a lap: some slices
+1:      addi  t6, t6, -1
+        blt   zero, t6, 1b
+{t6_done}
+{chr(10).join(second)}
+        li    a1, 0
+        {EXIT}
+{chr(10).join(fails)}
+"""
+
+
+def test_every_register_survives_a_system_call_and_a_preemption():
+    # Two such programs on one hart: each one's slices end in the other's,
+    # whose values would show if any register were not saved and restored.
+    result = run(SPAWN_BOTH, keeper(1), keeper(2), max_steps=2_000_000)
+    assert result.ticks() > 2  # they were preempted, not just yielding
+    assert result.code_of(1) == 0
+    assert result.code_of(2) == 0
+
+
 def _filler(trytes: int) -> str:
     """A program that exits 7, then has `trytes` zeros at V_USER + 9839, where
     .org V_USER + 9840 puts the word centred there (a word at a spans

@@ -9,32 +9,10 @@
 ktrap:
         csrrw sp, sscratch, sp         # sp = process record, sscratch = user sp
         beqz  sp, kpanic
-        sw    ra, 3(sp)
-        sw    tp, 6(sp)
-        sw    gp, 9(sp)
+        swm   sp, t6, (sp)             # register r at 3 * (r + 13) (layout.s):
+                                       # r0's slot gets 0, sp's the record's
+                                       # address until the user's sp below
         la    gp, kgp                  # the kernel's gp, before any global
-        sw    s8, 12(sp)
-        sw    s7, 15(sp)
-        sw    s6, 18(sp)
-        sw    s5, 21(sp)
-        sw    s4, 24(sp)
-        sw    s3, 27(sp)
-        sw    s2, 30(sp)
-        sw    s1, 33(sp)
-        sw    s0, 36(sp)
-        sw    a0, 42(sp)
-        sw    a1, 45(sp)
-        sw    a2, 48(sp)
-        sw    a3, 51(sp)
-        sw    a4, 54(sp)
-        sw    a5, 57(sp)
-        sw    t0, 60(sp)
-        sw    t1, 63(sp)
-        sw    t2, 66(sp)
-        sw    t3, 69(sp)
-        sw    t4, 72(sp)
-        sw    t5, 75(sp)
-        sw    t6, 78(sp)
         csrr  t0, sscratch
         sw    t0, 0(sp)                # the user's sp
         csrr  t0, stpc
@@ -187,34 +165,8 @@ resume:
         csrw  ststatus, t0
         csrw  sscratch, s0
         call  klock_give               # the record is ours: restoring needs no lock
-        mv    sp, s0
-        lw    ra, 3(sp)
-        lw    tp, 6(sp)
-        lw    gp, 9(sp)
-        lw    s8, 12(sp)
-        lw    s7, 15(sp)
-        lw    s6, 18(sp)
-        lw    s5, 21(sp)
-        lw    s4, 24(sp)
-        lw    s3, 27(sp)
-        lw    s2, 30(sp)
-        lw    s1, 33(sp)
-        lw    s0, 36(sp)
-        lw    a0, 42(sp)
-        lw    a1, 45(sp)
-        lw    a2, 48(sp)
-        lw    a3, 51(sp)
-        lw    a4, 54(sp)
-        lw    a5, 57(sp)
-        lw    t0, 60(sp)
-        lw    t1, 63(sp)
-        lw    t2, 66(sp)
-        lw    t3, 69(sp)
-        lw    t4, 72(sp)
-        lw    t5, 75(sp)
-        lw    t6, 78(sp)
-        lw    sp, 0(sp)
-        tret
+        lwm   sp, t6, (s0)             # every register, sp from its slot at 0
+        tret                           # (lwm reads s0 before it loads any)
 
 # retry: run the system call of the process in s0 again, in its own
 # address space, as it reads its arguments from user memory.
