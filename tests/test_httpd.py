@@ -399,6 +399,40 @@ def test_httpd_logs_the_combined_log_format(shell):
     ), log
 
 
+def test_httpd_logs_a_dash_for_an_empty_request_line(shell):
+    # A client that connects and sends nothing, or only an empty line,
+    # has no request line.
+    disk = www_disk(FILES, requests=["", "\r\n\r\n"])
+    _, log, _ = serve(shell, disk, 2)
+    assert log == (
+        'httpd: 10.0.0.2:49152 - - - "-" 400 12 "-" "-" host=-\n'
+        'httpd: 10.0.0.2:49153 - - - "-" 400 12 "-" "-" host=-\n'
+    ), log
+
+
+def test_httpd_logs_a_host_with_spaces_escaped(shell):
+    # host= is the one field outside quotes, so its spaces are escaped
+    # as well: a parser that reads up to the next space reads it whole.
+    disk = www_disk(FILES, requests=[get("/", headers="Host: a  b\r\n")])
+    _, log, _ = serve(shell, disk, 1)
+    assert log == (
+        f'httpd: 10.0.0.2:49152 - - - "GET / HTTP/1.0" 200 {len(INDEX)} '
+        '"-" "-" host=a\\x20\\x20b\n'
+    ), log
+
+
+def test_httpd_logs_the_headers_of_a_refused_path(shell):
+    # A 400 for a path that climbs out of the root is for a request that
+    # parsed: it logs its own referer, user agent and host.
+    headers = "Referer: r\r\nUser-Agent: u\r\nHost: h\r\n"
+    disk = www_disk(FILES, requests=[get("/../etc/passwd", headers=headers)])
+    _, log, _ = serve(shell, disk, 1)
+    assert log == (
+        'httpd: 10.0.0.2:49152 - - - "GET /../etc/passwd HTTP/1.0" 400 12 '
+        '"r" "u" host=h\n'
+    ), log
+
+
 def test_httpd_logs_the_time_the_request_came(shell):
     # With the clock set, TIME is [dd/Mon/yyyy:HH:MM:SS +0000] in UTC;
     # unset, `-` (as no Date goes out, RFC 9110 6.6.1). The clock runs

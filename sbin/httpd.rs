@@ -123,7 +123,7 @@ fn serve(mut stream: TcpStream, from: net::SocketAddrV4, config: &Config) -> io:
         log.push('-');
     }
     log.push_str(" \"");
-    escape(&mut log, first.strip_suffix(b"\r").unwrap_or(first));
+    escape_or_dash(&mut log, first.strip_suffix(b"\r").unwrap_or(first));
     let _ = write!(log, "\" {status} ");
     // CLF's %b: `-` when no byte of body was sent.
     if sent == 0 {
@@ -132,11 +132,12 @@ fn serve(mut stream: TcpStream, from: net::SocketAddrV4, config: &Config) -> io:
         let _ = write!(log, "{sent}");
     }
     log.push_str(" \"");
-    escape_or_dash(&mut log, request.as_ref().and_then(|r| r.referer));
+    let (referer, agent) = request.as_ref().map_or((None, None), |r| (r.referer, r.user_agent));
+    escape_or_dash(&mut log, referer.unwrap_or("").as_bytes());
     log.push_str("\" \"");
-    escape_or_dash(&mut log, request.as_ref().and_then(|r| r.user_agent));
+    escape_or_dash(&mut log, agent.unwrap_or("").as_bytes());
     log.push_str("\" host=");
-    escape_or_dash(&mut log, host);
+    escape_host(&mut log, host.unwrap_or(""));
     log.push('\n');
     eprint!("{log}");
     Ok(())
@@ -164,9 +165,25 @@ fn escape(log: &mut String, bytes: &[u8]) {
     }
 }
 
-/// A header's `value` escaped, or `-` for one that is absent or empty.
-fn escape_or_dash(log: &mut String, value: Option<&str>) {
-    escape(log, value.filter(|v| !v.is_empty()).map_or(b"-", str::as_bytes));
+/// `bytes` escaped, or `-` for none: a field that is absent or empty.
+fn escape_or_dash(log: &mut String, bytes: &[u8]) {
+    escape(log, if bytes.is_empty() { b"-" } else { bytes });
+}
+
+/// The host, the one field outside quotes: escaped as the others and
+/// its spaces too, so that a parser reading up to the next space reads
+/// all of it; `-` for none.
+fn escape_host(log: &mut String, host: &str) {
+    if host.is_empty() {
+        log.push('-');
+        return;
+    }
+    for (i, part) in host.as_bytes().split(|&b| b == b' ').enumerate() {
+        if i > 0 {
+            log.push_str("\\x20");
+        }
+        escape(log, part);
+    }
 }
 
 /// Answer a request that parsed, from `root`: its status and the bytes

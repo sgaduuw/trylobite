@@ -6634,7 +6634,8 @@ for example `httpd: 10.0.0.2:49152 - - [15/Jan/2027:08:00:00 +0000] "GET
 - **FROM keeps `address:port`,** not a bare address, as before. The two
   `-` after it are CLF's identd and user fields, which httpd never has.
 - **TIME is taken when `serve` starts,** when the connection is accepted,
-  not after the reply, so a slow file does not move it. UTC, `+0000`,
+  before the head is read and not after the reply, so a slow client or
+  file does not move it. UTC, `+0000`,
   from `tryhttp::clf_date` (the same `civil_from_days` as `http_date`).
   A clock earlier than `CLOCK_SET` gives a bare `-`, no brackets: the
   rule `write_head` uses to send no `Date`, and no wrong year in a log.
@@ -6642,8 +6643,13 @@ for example `httpd: 10.0.0.2:49152 - - [15/Jan/2027:08:00:00 +0000] "GET
 - **Every free-text field goes through `escape`,** the request line as
   before and now the referer, user agent and host: printable ASCII as
   itself, `"`, `\` and anything else as `\xHH`, so a client cannot end a
-  quote or start a line of its own. A field absent, or empty, is `-`;
-  a request that did not parse (400, 431) has none of them.
+  quote or start a line of its own. A field absent, or empty, is `-`,
+  the request line too (a client that sent nothing logs `"-"`). A
+  request that did not parse (a 400 for its request line, a 431) has no
+  referer, user agent or host, so `-`; a 400 for a path that climbs out
+  of the root did parse, and logs its real ones.
+- **`host=` has its spaces escaped as `\x20`,** the one field outside
+  quotes, so that `host=(\S+)` reads it whole.
 - **`Request` reads `Referer` and `User-Agent`,** as it does
   `If-Modified-Since`: first occurrence, any case, value trimmed. The
   misspelt `Referrer` is not read.
@@ -6653,8 +6659,9 @@ for example `httpd: 10.0.0.2:49152 - - [15/Jan/2027:08:00:00 +0000] "GET
 **Tests.** `tests/test_httpd.py`, every expected line changed, and new:
 a request with a `"` and a `\` in its referer and a UTF-8 character in
 its user agent (escaped), first header wins, empty and absent headers,
-400 and 431 lines, a HEAD with `-` bytes; and the time, with the clock
+400 and 431 lines, a HEAD with `-` bytes, an empty request line (`-`),
+spaces in a host, the real headers on a refused path; and the time, with the clock
 fixed at 2027-01-15 08:00:00 UTC (the second is the run's, about five
 in, so the test fixes the rest) and unset (`-`). tryhttp's unit tests
-cover both headers and `clf_date` (the epoch, 2000 and 2024 leap days,
-the end of a year).
+cover both headers and `clf_date` (the epoch, a second before it, 2000
+and 2024 leap days, 2100 which has none, the end of a year).

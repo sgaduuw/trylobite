@@ -169,6 +169,10 @@ mod tests {
         assert_eq!(clf_date(1_709_251_199), "29/Feb/2024:23:59:59 +0000");
         assert_eq!(clf_date(1_709_251_200), "01/Mar/2024:00:00:00 +0000");
         assert_eq!(clf_date(1_798_761_599), "31/Dec/2026:23:59:59 +0000");
+        assert_eq!(clf_date(-1), "31/Dec/1969:23:59:59 +0000");
+        // 2100 is not a leap year: February ends on the 28th.
+        assert_eq!(clf_date(4_107_456_000), "28/Feb/2100:00:00:00 +0000");
+        assert_eq!(clf_date(4_107_542_400), "01/Mar/2100:00:00:00 +0000");
     }
     #[test]
     fn parses() {
