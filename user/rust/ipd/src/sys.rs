@@ -22,6 +22,11 @@ unsafe extern "C" {
     /// SYS_ALARM for the time whose low and high words are at `at`, as a
     /// NOTE_ALARM notice: a0, as an i32.
     fn ip_alarm(at: *const u8) -> i32;
+    /// The Internet checksum of `n` octets at `p`, starting from the sum
+    /// `start` (user/ip_sum.s).
+    fn ip_sum(p: *const u8, n: i32, start: i32) -> i32;
+    #[link_name = "detrytus.csrr"]
+    fn csrr(csr: i32) -> i64;
     #[link_name = "detrytus.lw"]
     fn lw(p: *const u8) -> i64;
     #[link_name = "detrytus.sw"]
@@ -109,6 +114,37 @@ pub fn alarm(low: i64, high: i64) -> i64 {
     set_word(w, 0, low);
     set_word(w, 1, high);
     unsafe { ip_alarm(w) as i64 }
+}
+
+/// The wall clock, the `time` CSR (detrytus isa.md 8.2): its low word,
+const CSR_TIME: i32 = -8747;
+/// ... and its high word, `timeh`.
+const CSR_TIMEH: i32 = -8744;
+
+/// The clock in ticks, its low and high words (TIMEH_TICKS), read high,
+/// low, high until the high word held, so that the two agree.
+pub fn now() -> (i64, i64) {
+    loop {
+        let high = unsafe { csrr(CSR_TIMEH) };
+        let low = unsafe { csrr(CSR_TIME) };
+        if unsafe { csrr(CSR_TIMEH) } == high {
+            return (low, high);
+        }
+    }
+}
+
+/// The time `ticks` from now (0 <= ticks, a word), its low and high
+/// words: a low word that passes the largest word wraps, as the machine's
+/// add does, and carries into the high (user/ipd.s's ip_later).
+pub fn later(ticks: i64) -> (i64, i64) {
+    let (low, high) = now();
+    let at = low + ticks;
+    if at > TIMEH_TICKS / 2 { (at - TIMEH_TICKS, high + 1) } else { (at, high) }
+}
+
+/// The Internet checksum of the `n` octets at `p`, starting from `start`.
+pub fn sum(p: *const u8, n: usize, start: u32) -> i64 {
+    unsafe { ip_sum(p, n as i32, start as i32) as i64 }
 }
 
 /// The time of day: seconds since 1970 and microseconds.

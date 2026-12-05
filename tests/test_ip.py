@@ -1,7 +1,11 @@
 """The IP server (user/ipd.s): ARP and ICMP echo over IPv4, above the
 network server. On a loopback link every frame it sends comes back to
 it, so pinging its own address runs the whole exchange: an ARP request
-and its reply, an echo request and its reply, each sent and taken in."""
+and its reply, an echo request and its reply, each sent and taken in.
+
+While the server is ported to Rust (user/rust/ipd), the tests of what
+it has so far run twice, through the `ipd` fixture: with the assembly
+server and with the Rust one (TRYLOBITE_IPD=rust, tests/kernel.py)."""
 
 import re
 
@@ -20,6 +24,17 @@ WAIT = 100_000  # rounds a ping may take: each frame waits up to 1,000 for the l
 def run(*args, link="loop", **kwargs):
     """A run with the network and IP servers, processes 1 and 2."""
     return run_kernel(*args, ip=True, link=link, **kwargs)
+
+
+@pytest.fixture(params=["asm", "rust"])
+def ipd(request, monkeypatch):
+    """The IP server a test's builds take: the assembly one, user/ipd.s,
+    or the Rust one (TRYLOBITE_IPD=rust), whatever the environment says."""
+    if request.param == "rust":
+        monkeypatch.setenv("TRYLOBITE_IPD", "rust")
+    else:
+        monkeypatch.delenv("TRYLOBITE_IPD", raising=False)
+    return request.param
 
 
 def ip_call(op: str, *words: int | str) -> str:
@@ -61,6 +76,7 @@ def until(pid: str, state: str) -> str:
         bne   t0, t1, 7b"""
 
 
+@pytest.mark.usefixtures("ipd")
 def test_a_ping_to_its_own_address_comes_back():
     result = run(report(ping(OURS), ping(OURS, 2)))
     assert said(result) == [1, 1], result.console
@@ -68,6 +84,7 @@ def test_a_ping_to_its_own_address_comes_back():
     assert result.exit_code == 0
 
 
+@pytest.mark.usefixtures("ipd")
 def test_address_says_the_defaults_and_config_changes_them():
     other = (192 << 24) + (168 << 16) + 7
     result = run(
@@ -96,12 +113,14 @@ def test_address_says_the_defaults_and_config_changes_them():
     ], result.console
 
 
+@pytest.mark.usefixtures("ipd")
 def test_a_ping_nobody_answers_runs_out_of_time():
     # 10.0.0.9 is on the network, but nobody answers ARP for it.
     result = run(report(ping(OURS + 7, wait=20_000), ping(OURS)))
     assert said(result) == [L["E_TIMEDOUT"], 1], result.console
 
 
+@pytest.mark.usefixtures("ipd")
 def test_a_ping_through_the_gateway_waits_for_the_gateway():
     # 8.8.8.8 is off the network: the request goes to 10.0.0.1, which
     # nobody answers for.
@@ -109,6 +128,7 @@ def test_a_ping_through_the_gateway_waits_for_the_gateway():
     assert said(result) == [L["E_TIMEDOUT"]], result.console
 
 
+@pytest.mark.usefixtures("ipd")
 def test_a_bad_ping_is_refused():
     result = run(
         report(
@@ -122,11 +142,119 @@ def test_a_bad_ping_is_refused():
     assert said(result) == [L["E_INVAL"]] * 5, result.console
 
 
+@pytest.mark.usefixtures("ipd")
+def test_addresses_past_2_to_the_31_come_and_go_whole():
+    # A message's words reach the server, and its reply's words the
+    # caller, whole: 192.168.1.2 is past an i32, and 2^32 + 5 would be 5
+    # if it were cut to 32 bits.
+    mine = (192 << 24) + (168 << 16) + (1 << 8) + 2
+    result = run(
+        report(
+            ip_call("IP_CONFIG", mine, 24, mine - 1),
+            ip_call("IP_ADDRESS") + "\n        mv a0, a1",
+            ip_call("IP_ADDRESS") + "\n        mv a0, a3",
+            ip_call("IP_CONFIG", (1 << 32) + 5, 24, 0),
+            ip_call("IP_CONFIG", mine, 24, 1 << 32),
+            ip_call("IP_ADDRESS") + "\n        mv a0, a1",
+        )
+    )
+    assert said(result) == [0, mine, mine - 1, L["E_INVAL"], L["E_INVAL"], mine], (
+        result.console
+    )
+
+
+def checksum(octets: list[int]) -> int:
+    """The Internet checksum of the octets, an odd last one padded with 0."""
+    padded = octets + [0] * (len(octets) % 2)
+    total = sum(padded[i] << 8 | padded[i + 1] for i in range(0, len(padded), 2))
+    while total > 0xFFFF:
+        total = (total & 0xFFFF) + (total >> 16)
+    return ~total & 0xFFFF
+
+
+def be(value: int, n: int) -> list[int]:
+    """value as n big-endian octets."""
+    return [value >> 8 * (n - 1 - i) & 255 for i in range(n)]
+
+
+def ipv4(total: int, proto: int, words: int = 5, dst: int = OURS) -> list[int]:
+    """An IPv4 header from 10.0.0.9, words long, with its checksum."""
+    header = [0x40 | words, 0, *be(total, 2), 0, 0, 0, 0, 64, proto, 0, 0]
+    header += be(OURS + 7, 4) + be(dst, 4) + [0] * (4 * (words - 5))
+    header[10:12] = be(checksum(header), 2)
+    return header
+
+
+def frame(label: str, octets: list[int]) -> str:
+    """A frame to everyone, of IPv4, from 02:00:00:00:00:09, then octets:
+    one per tryte, at label, with label_n its length."""
+    octets = [255] * 6 + [2, 0, 0, 0, 0, 9, 8, 0] + octets
+    lines = "".join(
+        f"\n        .tryte {', '.join(map(str, octets[i : i + 16]))}"
+        for i in range(0, len(octets), 16)
+    )
+    return f"\n        .equ  {label}_n, {len(octets)}\n{label}:{lines}"
+
+
+def put_frame(label: str) -> str:
+    """Send the frame at label to the network server, as the IP server
+    sends one: on the loopback link it comes back to the IP server."""
+    return f"""
+        CALL_NET
+        li    a2, NT_SEND
+        la    a3, {label}
+        li    a4, {label}_n
+        sys"""
+
+
+def echo_request(n: int) -> list[int]:
+    """An ICMP echo request of n octets, with its checksum."""
+    message = [8, 0, 0, 0, 0, 1, 0, 1, *range(n - 8)]
+    message[2:4] = be(checksum(message), 2)
+    return message
+
+
+def tcp_syn(offset: int) -> list[int]:
+    """A TCP SYN from 10.0.0.9 port 1000 to our port 7, the echo
+    service, with a data offset of offset words and its checksum."""
+    segment = [*be(1000, 2), *be(7, 2), *be(1, 4), *be(0, 4)]
+    segment += [offset << 4, 2, *be(4096, 2), 0, 0, 0, 0]
+    pseudo = be(OURS + 7, 4) + be(OURS, 4) + [0, 6, *be(len(segment), 2)]
+    segment[16:18] = be(checksum(pseudo + segment), 2)
+    return segment
+
+
+@pytest.mark.usefixtures("ipd")
+def test_malformed_frames_are_dropped():
+    # Each frame is dropped as it is taken in, and the server goes on:
+    # the ping after them is answered. The loopback link gives frames
+    # back in the order they went, so the ping's own come after them.
+    result = run(
+        report(
+            put_frame("short"),
+            put_frame("long"),
+            put_frame("deep"),
+            put_frame("tcp"),
+            ping(OURS),
+            data=frame("short", [0x45, 0, 0, 20, 0, 0])  # 20 octets in all
+            # IP total length 2,000 in a frame of 60 octets.
+            + frame("long", ipv4(2000, 1) + echo_request(26))
+            # A header of 15 words, longer than the frame and its total.
+            + frame("deep", ipv4(26, 1, words=15)[:26])
+            # A TCP data offset of 3 words, less than a header.
+            + frame("tcp", ipv4(40, 6) + tcp_syn(3)),
+        )
+    )
+    assert said(result) == [0, 0, 0, 0, 1], result.console
+
+
+@pytest.mark.usefixtures("ipd")
 def test_with_no_link_a_ping_fails():
     result = run(report(ping(OURS)), link=None)
     assert said(result) == [L["E_IO"]], result.console
 
 
+@pytest.mark.usefixtures("ipd")
 def test_ping_in_the_shell_says_each_reply():
     result = run_image(
         assemble_file(ROOT / "shell.s"),
@@ -161,6 +289,7 @@ IFCONFIG_USAGE = (
 )
 
 
+@pytest.mark.usefixtures("ipd")
 def test_ifconfig_says_and_sets_the_address():
     result = run_image(
         assemble_file(ROOT / "shell.s"),
@@ -984,6 +1113,7 @@ def test_names_resolve_through_the_name_server():
     ), out
 
 
+@pytest.mark.usefixtures("ipd")
 def test_the_name_server_setting_is_kept_and_checked():
     result = run(
         report(
