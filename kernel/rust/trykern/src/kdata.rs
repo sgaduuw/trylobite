@@ -86,7 +86,9 @@ pub mod write {
     );
 }
 
-/// The process table's first record.
+/// The process table's first record. Inlined: Proc::of and Proc::pid
+/// need it on every message.
+#[inline(always)]
 pub fn procs_base() -> *mut u8 {
     addr(load(unsafe { &raw const procs_at }))
 }

@@ -16,9 +16,19 @@ pub struct Proc(pub *mut u8);
 
 impl Proc {
     /// Process `pid`'s record, which must be in the table's range.
+    #[inline(always)]
     pub fn of(pid: Word) -> Proc {
-        // In 32 bits: a 64-bit multiplication is a helper call.
-        Proc(kdata::procs_base().wrapping_offset((pid as i32 * PCB_SIZE as i32) as isize))
+        // In 32 bits, unsigned and unwrapped, so that the product is one
+        // `mul` and the offset is added as it is (`mul nuw` and
+        // `getelementptr nuw`), where a product that may wrap is about
+        // 25 instructions (detrytus docs/rust.md).
+        // SAFETY: pid is in 0..NPROC (243), so the offset is below
+        // NPROC * PCB_SIZE < 2^20: the product cannot wrap, and the
+        // record it reaches is in the table, NPROC records in memory.
+        unsafe {
+            let off = (pid as u32).unchecked_mul(PCB_SIZE as u32);
+            Proc(kdata::procs_base().add(off as usize))
+        }
     }
 
     /// Process `pid`'s record if it is alive: neither a free slot nor
@@ -45,7 +55,13 @@ impl Proc {
 
     /// The process's number.
     pub fn pid(self) -> Word {
-        ((self.0 as isize - kdata::procs_base() as isize) as i32 / PCB_SIZE as i32) as Word
+        // Unsigned, as `of` is: the difference is not wrapped and the
+        // quotient is one `div`, where a signed one is wrapped and
+        // sign-extended on both sides of it.
+        // SAFETY: a Proc is a record of the table (`of`, `table`), at
+        // or after its first, both addresses in the one table.
+        let off = unsafe { self.0.byte_offset_from_unsigned(kdata::procs_base()) };
+        (off / PCB_SIZE as usize) as Word
     }
 
     /// The process whose address space, descriptors and children it
