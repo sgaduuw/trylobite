@@ -5,10 +5,11 @@ of its own and exits with the sum, which is checked against sum.rs's
 rule worked out in Python."""
 
 import random
+import re
 
 import pytest
 
-from tests.kernel import EXIT, run
+from tests.kernel import EXIT, detrytus, run
 
 WORD_MAX = (3**27 - 1) // 2  # sum.rs's WORD_MAX
 WRAP = 3**27
@@ -91,3 +92,44 @@ def test_the_skipped_word_counts_as_zero_wherever_it_is() -> None:
     # the sum, so a routine that ignored skip would be caught.
     assert expected(WORDS, 0) != expected(WORDS, N)
     assert expected(WORDS, N - 1) != expected(WORDS, N)
+
+
+def bare_fs_sum(words: list[int], skip: int) -> int:
+    """fs_sum on the bare machine, for more words than a test program
+    under the kernel may hold (one page): the sum is the exit code."""
+    data = "".join(
+        "        .word " + ", ".join(map(str, words[i : i + 8])) + "\n"
+        for i in range(0, len(words), 8)
+    )
+    program = f"""
+        .include "include/layout.s"
+        li    a0, sum_words
+        li    a1, {len(words)}
+        li    a2, {skip}
+        li    a3, sum_out
+        call  fs_sum
+        li    t0, sum_out
+        lw    a0, 0(t0)
+        li    t0, POWER_PA
+        sw    a0, 0(t0)
+        .include "user/fs_sum.s"
+        .org  {2 * 19_683}             # RAM: the boot page is read-only
+sum_out: .word 777
+sum_words:
+{data}        .word 1234567
+"""
+    done = detrytus("run", "--stats", "--ram-pages", "16", "-", stdin=program)
+    m = re.search(r"detrytus: \d+ steps, exit (-?\d+)", done.stderr)
+    assert m, done.stderr
+    return int(m.group(1))
+
+
+# More than a page of words (6,561): the file server sums a data block of
+# a page, and wsum stops within a page a step and starts again where it
+# was, so here the stops fall inside the words.
+LONG = random.Random(3**10).choices(range(-WORD_MAX, WORD_MAX + 1), k=7_000)
+
+
+@pytest.mark.parametrize("skip", [6_800, 100, 6_561, len(LONG)])
+def test_fs_sum_over_more_than_a_page(skip: int) -> None:
+    assert bare_fs_sum(LONG, skip) == expected(LONG, skip), skip

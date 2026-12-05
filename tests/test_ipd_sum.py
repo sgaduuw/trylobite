@@ -1,7 +1,7 @@
 """ipd's ip_sum (user/ip_sum.s), taken from its source and run on its own:
-the Internet checksum, four octets at a time with bld, at every length
-up to a page-sized frame, every alignment and starting sum, against
-RFC 1071's sum a pair of octets at a time."""
+the Internet checksum, by bsum, at every length up to a page-sized frame
+and past two pages, every alignment and starting sum, against RFC 1071's
+sum a pair of octets at a time."""
 
 import random
 import re
@@ -79,3 +79,14 @@ def test_ip_sum_of_all_ones_and_all_zeros() -> None:
             for s in (0, 65_535)
         ]
         assert run(octets, todo) == 0, fill
+
+
+def test_ip_sum_over_more_than_a_page() -> None:
+    # bsum stops at most a page of trytes into a step and starts again
+    # where it was (detrytus isa.md 7.14): longer than two pages, even and
+    # odd, the stops fall inside the octets and must keep the pairs whole.
+    n = 2 * 19_683 + 1
+    rng = random.Random(1071)
+    octets = [rng.randrange(256) for _ in range(n + 8)]
+    todo = [(off, k, s) for k in (n, n - 1) for off in (0, 1) for s in STARTS]
+    assert run(octets, todo) == 0
