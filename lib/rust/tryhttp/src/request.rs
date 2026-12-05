@@ -13,6 +13,10 @@ pub struct Request<'a> {
     /// header. Raw: see [`normalise_host`].
     pub host: Option<&'a str>,
     pub if_modified_since: Option<&'a str>,
+    /// The `Referer` header, for the log.
+    pub referer: Option<&'a str>,
+    /// The `User-Agent` header, for the log.
+    pub user_agent: Option<&'a str>,
     /// The request line as received, for the log.
     pub line: &'a str,
 }
@@ -69,6 +73,7 @@ pub fn parse_request(head: &[u8]) -> Option<Request<'_>> {
     }
     let (path, query, absolute_host) = parse_target(target)?;
     let (mut host, mut if_modified_since) = (None, None);
+    let (mut referer, mut user_agent) = (None, None);
     for l in lines.take_while(|l| !l.is_empty()) {
         let Some((name, value)) = l.split_once(':') else {
             continue;
@@ -78,6 +83,10 @@ pub fn parse_request(head: &[u8]) -> Option<Request<'_>> {
             host = Some(value);
         } else if name.eq_ignore_ascii_case("if-modified-since") && if_modified_since.is_none() {
             if_modified_since = Some(value);
+        } else if name.eq_ignore_ascii_case("referer") && referer.is_none() {
+            referer = Some(value);
+        } else if name.eq_ignore_ascii_case("user-agent") && user_agent.is_none() {
+            user_agent = Some(value);
         }
     }
     Some(Request {
@@ -86,6 +95,8 @@ pub fn parse_request(head: &[u8]) -> Option<Request<'_>> {
         query,
         host: absolute_host.or(host),
         if_modified_since,
+        referer,
+        user_agent,
         line,
     })
 }
@@ -109,6 +120,21 @@ mod tests {
         );
         assert_eq!(r.if_modified_since, Some("Sun, 06 Nov 1994 08:49:37 GMT"));
         assert_eq!(r.line, "GET /a/b?x=1#f HTTP/1.1");
+    }
+    #[test]
+    fn referer_and_user_agent() {
+        let r = parse_request(
+            b"GET / HTTP/1.0\r\nreferer:  http://a.test/x \r\nUSER-AGENT:\tcurl/8.7.1\r\n\r\n",
+        )
+        .unwrap();
+        assert_eq!(r.referer, Some("http://a.test/x"));
+        assert_eq!(r.user_agent, Some("curl/8.7.1"));
+        let r = parse_request(b"GET / HTTP/1.0\r\nReferer: one\r\nreferer: two\r\nUser-Agent: a\r\nuser-agent: b\r\n\r\n").unwrap();
+        assert_eq!((r.referer, r.user_agent), (Some("one"), Some("a")));
+        let r = parse_request(b"GET / HTTP/1.0\r\nReferrer: x\r\n\r\n").unwrap();
+        assert_eq!((r.referer, r.user_agent), (None, None));
+        let r = parse_request(b"GET / HTTP/1.0\r\nUser-Agent:\r\n\r\n").unwrap();
+        assert_eq!(r.user_agent, Some(""));
     }
     #[test]
     fn absolute_overrides_host() {
