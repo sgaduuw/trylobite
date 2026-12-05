@@ -40,8 +40,9 @@
 //! A connection carries requests one after another, pipelined or not,
 //! each answered in turn, until the client closes it or a reply says
 //! `Connection: close`: after an HTTP/1.0 request, one that asks for it,
-//! a refusal, a body too long to pass over (BODY_MAX), or when httpd is
-//! ending or a connection is waiting for a worker. A request head has
+//! a refusal (a 400, or a 501 for a Transfer-Encoding), a 408 or a 431,
+//! a body too long to pass over (BODY_MAX), or when httpd is ending or a
+//! connection is waiting for a worker. A request head has
 //! `timeout` seconds in all; a part of one when they run out is logged
 //! as a 408 and closed unanswered, silence closed unlogged. A connection
 //! that idles `keepalive` seconds after a reply closes, and gives way

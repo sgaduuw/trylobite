@@ -2057,10 +2057,14 @@ for a pool of `workers` threads (1 to 24, 8 if not given); one logger
 thread writes the log lines, so that no worker waits on standard error.
 A worker serves a connection's requests one after another, pipelined or
 not, until the client closes it or a reply says `Connection: close`: an
-`HTTP/1.0` request, one that asks for it, a refusal (a `400`, `408` or
-`431`), a body longer than 65,536 bytes (a shorter one is read and
+`HTTP/1.0` request, one that asks for it, a refusal (a `400` or `501`), a
+`408` or a `431`, a body longer than 65,536 bytes (a shorter one is read and
 passed over), httpd ending, or a connection waiting for a
-worker. `timeout` (seconds, 1 to 600, 10 if not given) is the time a
+worker. A request with `Transfer-Encoding` is answered `501` (no chunked
+bodies) and closed; a bad or doubled `Content-Length`, `Content-Length`
+with `Transfer-Encoding`, a doubled `Host`, a missing `Host` on
+`HTTP/1.1`, or whitespace before a header's colon is `400`; any refusal
+closes the connection. `timeout` (seconds, 1 to 600, 10 if not given) is the time a
 write may go without any of it going in, and the time a request head has
 in all (from its first byte, on a connection kept open): a head part-sent
 when it runs out is logged as a `408` and closed unanswered, silence
