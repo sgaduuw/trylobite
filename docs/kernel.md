@@ -1084,7 +1084,7 @@ call with `NT_SEND`, a frame and its length puts the frame on the wire
 and answers once it has left; with `NT_RECEIVE`, a buffer and its size,
 it answers with the length of the next frame to arrive, holding the call
 until there is one. A receive's buffer must hold the longest frame,
-`FRAME_MAX` (1,514) octets, or the call is `E_INVAL` as it arrives, so
+`FRAME_MAX` (19,683, a page) octets, or the call is `E_INVAL` as it arrives, so
 that no frame is ever too long to give. A frame leaves the server only
 when its reader has it: one whose copy to the buffer fails is answered
 `E_FAULT` and stays for the next reader, and so does one whose reader
@@ -1104,8 +1104,10 @@ some process waits on something, so a machine whose processes have all
 finished still stops. Without a link, sends and receives fail with
 `E_IO`.
 
-Above it, the **IP server** (`user/ipd.s`) registers as `ip`, protocol
-`IP_PROTOCOL`: the TCP/IP stack. It speaks ARP and ICMP
+Above it, the **IP server** registers as `ip`, protocol `IP_PROTOCOL`:
+the TCP/IP stack. It is Rust, `user/rust/ipd`, built as the file
+server is (`tools/server.py`), with its stubs, buffers and the per-octet
+loops (`ip_sum`, `ip_tcopy`) in `user/ipd.s`. It speaks ARP and ICMP
 echo over IPv4. It answers ARP requests for its address and keeps what
 ARP tells it in an eight-entry cache, and answers pings. `IP_PING`, an
 address, a sequence number and a time limit in ticks sends an echo
@@ -1120,80 +1122,89 @@ a × 2²⁴ + b × 2¹⁶ + c × 2⁸ + d.
 It carries UDP too. A process binds one port with `IP_BIND` (0 picks a
 free one from 49152 up). `IP_SEND` takes a buffer that starts with the
 address and port it goes to, four octets and two, then the data, up to
-`DATAGRAM_MAX` (1,472) octets, what the longest frame carries.
-`IP_RECEIVE` fills a buffer the same way with the sender's address and
-port, waiting up to a time limit in ticks, or for ever with 0. Its
-buffer must hold the longest datagram, `DATAGRAM_MAX` + 6 (1,478)
-octets, or the call is `E_INVAL` and takes nothing, so that no datagram
-is ever too long to give. A datagram that comes while its process is not
-receiving is kept, in one of ten slots in the server's block window, for
-its next receive; when the slots are full it is dropped, as UDP may. A
-receive whose copy into its buffer fails is `E_FAULT` and leaves the
-datagram for the next receive, kept as any other, so dropped if it came
-to a waiting receive when the slots are full. A datagram to port 7 that
-nobody has bound is sent straight back: the echo service. A port goes
-with its process. A send to a host whose Ethernet address is not known
-waits for ARP, one at a time, and fails with `E_TIMEDOUT` if nobody
-answers.
+`DATAGRAM_MAX` (1,472) octets, what an Ethernet frame of 1,514 carries
+(a longer datagram that arrives is dropped). `IP_RECEIVE` fills a buffer
+the same way with the sender's address and port, waiting up to a time
+limit in ticks, or for ever with 0. Its buffer must hold the longest
+datagram, `DATAGRAM_MAX` + 6 (1,478) octets, or the call is `E_INVAL`
+and takes nothing, so that no datagram is ever too long to give. A
+datagram that comes while its process is not receiving is kept, in one
+of ten slots in one of the server's block windows, for its next receive;
+when the slots are full it is dropped, as UDP may. A receive whose copy
+into its buffer fails is `E_FAULT` and leaves the datagram for the next
+receive, kept as any other, so dropped if it came to a waiting receive
+when the slots are full. A datagram to port 7 that nobody has bound is
+sent straight back: the echo service. A port goes with its process. A
+send to a host whose Ethernet address is not known waits for ARP, one at
+a time, and fails with `E_TIMEDOUT` if nobody answers.
 
 And it carries TCP. A connection is a descriptor, reserved before the
-work and filled last (Descriptors): `IP_CONNECT`, an address and a
-port, answers with one once the handshake is done, or with `E_REFUSED`
-(the other end reset it: nothing listens there), `E_TIMEDOUT` or
-`E_NOROUTE`. Its descriptor is reserved when the call arrives, so a
-caller with none free hears `E_MFILE` before anything is sent, and
-keeps it reserved through the handshake; another thread of the process
-can connect meanwhile, with a descriptor of its own. A process listens
-on one port with `IP_LISTEN` (0 stops), and `IP_ACCEPT` waits for a
-connection to it: the descriptor, then the other end's address and
+work and filled last (Descriptors): `IP_CONNECT`, an address and a port,
+answers with one once the handshake is done, or with `E_REFUSED` (the
+other end reset it: nothing listens there), `E_TIMEDOUT` or `E_NOROUTE`,
+or `E_NOSPC` (every connection in use, or the server's heap cannot grow
+for a new one's buffers). Its descriptor is reserved when the call
+arrives, so a caller with none free hears `E_MFILE` before anything is
+sent, and keeps it reserved through the handshake; another thread of the
+process can connect meanwhile, with a descriptor of its own. A process
+listens on one port with `IP_LISTEN` (0 stops), and `IP_ACCEPT` waits
+for a connection to it: the descriptor, then the other end's address and
 port. An accept with no descriptor free is `E_MFILE` and leaves the
 connection queued as it was, with what came on it, for a later accept;
 the other end hears nothing of it. The handshake does not wait for
 accept: up to eight connections at once, in use or waiting to be
-accepted. `read` on a connection waits for
-data and gives 0 once the other end has closed; `write` waits until all
-of it is queued; either fails with `E_RESET` once the other end reset
-the connection, or `E_TIMEDOUT` once it stopped answering, except that
-a write with some of it queued when that happens answers how much went
-in, since the other end may have had some of it; the next write is the
-error (a read gets anything still unread first). A read after the
-other end's `FIN` gives the end of the data, 0, even if a reset or a
-timeout came later: the `FIN` is answered before the error is looked
-at, and nothing on the read side is lost. Only an error before any
-`FIN` fails a read. A read whose copy fails takes nothing, and a write
-adds only what was copied before the failure. A read whose copy into the
-caller's buffer fails is `E_FAULT` and leaves the
-octets for the next read, and so does a read whose caller is killed
-before the server's answer reaches it: the read happens when the
-answer arrives, and only then does the window the server offers grow
-by what it took. A write goes in as the connection's buffer has room,
-each part copied from the caller before it is queued: one whose copy
-fails before any of it is in is `E_FAULT`, and one that fails part way
-answers how much is queued, which is sent.
-`iocall(fd, IO_SHUTDOWN)` ends writing, so the other end reads to its
-end while this one still reads, and closing the last descriptor closes
-the connection once what was written has been delivered. A listener
-that ends resets what it had not accepted. A connection to port 7 that
-nobody listens on is the echo service.
+accepted. `read` on a connection waits for data and gives 0 once the
+other end has closed; `write` waits until all of it is queued; either
+fails with `E_RESET` once the other end reset the connection, or
+`E_TIMEDOUT` once it stopped answering, except that a write with some of
+it queued when that happens answers how much went in, since the other
+end may have had some of it; the next write is the error (a read gets
+anything still unread first). A read after the other end's `FIN` gives
+the end of the data, 0, even if a reset or a timeout came later: the
+`FIN` is answered before the error is looked at, and nothing on the read
+side is lost. Only an error before any `FIN` fails a read. A read whose
+copy fails takes nothing, and a write adds only what was copied before
+the failure. A read whose copy into the caller's buffer fails is
+`E_FAULT` and leaves the octets for the next read, and so does a read
+whose caller is killed before the server's answer reaches it: the read
+happens when the answer arrives, and only then does the window the
+server offers grow by what it took. A write goes in as the connection's
+buffer has room, each part copied from the caller before it is queued:
+one whose copy fails before any of it is in is `E_FAULT`, and one that
+fails part way answers how much is queued, which is sent. `iocall(fd,
+IO_SHUTDOWN)` ends writing, so the other end reads to its end while this
+one still reads, and closing the last descriptor closes the connection
+once what was written has been delivered. A listener that ends resets
+what it had not accepted. A connection to port 7 that nobody listens on
+is the echo service.
 
-Each connection holds 4,380 octets each way, three segments of 1,460
-(the MSS the server asks for), in four more block windows of the
-server's, and that is the window it offers. The window slides: as many
-segments go as the other end's window takes, and each acknowledgement
-makes room for more. If the oldest octet out is not acknowledged in
-time, everything from it is sent again (go-back-N: segments that come
-out of order are dropped, and a segment partly received before keeps
-only its new part), the timeout doubles, and after six tries the
-connection gives up. The timeout comes from measured round trips, as
-RFC 6298 has it: 1,000,000 ticks until one is measured, then the
-smoothed round trip plus four times its variation, from 100,000 to
+Each connection holds 78,732 octets each way, four pages, in rings on
+the server's heap: the room left in its receive ring is the window it
+offers. A connection's two rings are taken from the heap the first time
+its entry is used and kept for the next connection in that entry, so the
+heap grows only to the most connections open at once; when it cannot
+grow, a connect is `E_NOSPC` and a SYN to a listener is dropped (the
+other end sends it again). A segment carries up to 19,629 octets, what a
+page-sized frame holds (the MSS the server asks for), or less if the
+other end's MSS says so (536 if it says nothing). Windows are scaled
+(RFC 7323) when both SYNs offer it: ours by 2, so the window field
+counts four octets and offers a whole ring, the other end's by what its
+SYN says (at most 14); a SYN's own window is never scaled. A scaled
+window offers up to 3 octets less than the room. The window slides: as
+many segments go as the other end's window takes, and each
+acknowledgement makes room for more. If the oldest octet out is not
+acknowledged in time, everything from it is sent again (go-back-N:
+segments that come out of order are dropped, and a segment partly
+received before keeps only its new part), the timeout doubles, and after
+six tries the connection gives up. The timeout comes from measured round
+trips, as RFC 6298 has it: 1,000,000 ticks until one is measured, then
+the smoothed round trip plus four times its variation, from 100,000 to
 2,400,000 ticks; one segment at a time is timed, and never one sent
 again. A closed window is waited for, since the other end says when it
 opens; if it stays closed past the timeout, one octet probes it, and
-probing does not count as a try. Sequence numbers start from the
-clock. There is no TIME-WAIT: a connection is forgotten
-once both ends have closed, so a late copy of the other end's FIN
-gets a reset.
+probing does not count as a try. Sequence numbers start from the clock.
+There is no TIME-WAIT: a connection is forgotten once both ends have
+closed, so a late copy of the other end's FIN gets a reset.
 
 Names come from a name server, whose address the IP server keeps for
 programs but never asks itself: `IP_NAMESERVER` with an address sets

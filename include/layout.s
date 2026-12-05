@@ -251,7 +251,9 @@
         .equ  NET_BUSY, 1
         .equ  NET_FAILED, -1
         .equ  FRAME_MIN, 14               # an Ethernet header
-        .equ  FRAME_MAX, 1514             # and 1,500 octets of payload
+        .equ  FRAME_MAX, 19683            # a page: the header and 19,669
+                                          # octets of payload, more than
+                                          # Ethernet's 1,500
 
 # --- system calls: number in a0, arguments in a1, a2 and a3, result in a0 ---
 #
@@ -1106,11 +1108,12 @@
 # reply's first word is the result. An address is a word: a.b.c.d is
 # a * 2^24 + b * 2^16 + c * 2^8 + d.
         .equ  IP_PROTOCOL, 4
-        .equ  DATAGRAM_MAX, 1472          # the most data a datagram carries: the
-                                          # longest frame less the Ethernet header
-                                          # (FRAME_MIN), the shortest IPv4 header
-                                          # and the UDP header
-        .assert DATAGRAM_MAX == FRAME_MAX - FRAME_MIN - 20 - 8, "DATAGRAM_MAX is not what the longest frame carries"
+        .equ  DATAGRAM_MAX, 1472          # the most data a datagram carries:
+                                          # Ethernet's longest frame, 1,514, less
+                                          # its header (FRAME_MIN), the shortest
+                                          # IPv4 header and the UDP header; a
+                                          # longer one that comes is dropped
+        .assert DATAGRAM_MAX <= FRAME_MAX - FRAME_MIN - 20 - 8, "DATAGRAM_MAX is more than the longest frame carries"
         .equ  IP_PING,    0               # ping(address, seq, wait): send an ICMP
                                           # echo request numbered seq (0 to
                                           # 65535) and wait up to wait rounds
@@ -1146,8 +1149,10 @@
                                           # connection, waiting for the handshake:
                                           # its descriptor; E_REFUSED, E_TIMEDOUT,
                                           # E_NOROUTE, E_NOSPC (every connection in
-                                          # use), E_MFILE (no descriptor free:
-                                          # nothing sent), E_INVAL, E_IO
+                                          # use, or the server's heap cannot grow
+                                          # for a new one's buffers), E_MFILE (no
+                                          # descriptor free: nothing sent), E_INVAL,
+                                          # E_IO
         .equ  IP_LISTEN,  7               # listen(port): take connections to TCP
                                           # port port (1 to 65535) for the caller,
                                           # in place of any it listened on; 0 stops:
@@ -1348,6 +1353,8 @@
                                           # while it serves could be one the kernel
                                           # has not got, which ends it with the call
                                           # half done
+        .equ  IP_STACK_PAGES, 1           # and the IP server's, as the file
+                                          # server's (user/ipd.s, ip_main)
         .equ  PCB_HEAP,   132             # pages of heap it has (brk), from leaf
                                           # entry PCB_IMAGE on: those entries say
                                           # which

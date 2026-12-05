@@ -249,11 +249,14 @@ def test_httpd_not_modified(shell):
         assert parse(r)[0] == "HTTP/1.0 200 OK" and parse(r)[2] == "read me\n"
 
 
-# The smallest machine the streaming session runs on, counted from where
-# the program images start (measured 2026-12-03 at 149 pages, P_PROG0 8:
-# at 148 a program of its pipeline cannot start), and a file of 408,000
-# bytes, more than all the memory free on it before httpd starts.
-SMALL_RAM_PAGES = L["P_PROG0"] + 141
+# A machine the streaming session runs on with little to spare, counted
+# from where the program images start: 141 pages was the smallest with
+# the assembly IP server (measured 2026-12-03, P_PROG0 8), and the Rust
+# one takes 17 more, its image's second page twice, a stack page, and its
+# heap with the buffers of two connections, nc's end and httpd's
+# (tests/kernel.py's ipd_pages); and a file of 408,000 bytes, more than
+# all the memory free on it before httpd starts.
+SMALL_RAM_PAGES = L["P_PROG0"] + 158
 BIG = "".join(f"line {i:06d}\n" for i in range(34_000))
 
 

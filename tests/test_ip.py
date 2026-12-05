@@ -1,13 +1,27 @@
-"""The IP server (user/ipd.s): ARP and ICMP echo over IPv4, above the
-network server. On a loopback link every frame it sends comes back to
-it, so pinging its own address runs the whole exchange: an ARP request
-and its reply, an echo request and its reply, each sent and taken in."""
+"""The IP server (user/ipd.s, user/rust/ipd): ARP, ICMP echo, UDP and
+TCP over IPv4, above the network server. On a loopback link every frame
+it sends comes back to it, so pinging its own address runs the whole
+exchange: an ARP request and its reply, an echo request and its reply,
+each sent and taken in."""
 
+import contextlib
 import re
+import time
 
 import pytest
 
-from tests.kernel import EXIT, ROOT, assemble_file, bin_disk, run_image, wait_for
+from tests import tcp_peer
+from tests.kernel import (
+    EXIT,
+    ROOT,
+    assemble_file,
+    bin_disk,
+    build,
+    build_ram_pages,
+    exit_with,
+    run_image,
+    wait_for,
+)
 from tests.kernel import run as run_kernel
 from tests.test_descriptors import JOIN, stack, sys, thread
 from tests.test_files import L, report, said
@@ -59,6 +73,30 @@ def until(pid: str, state: str) -> str:
         lw    t0, pinfo + PI_STATE
         li    t1, {state}
         bne   t0, t1, 7b"""
+
+
+# A lookup of "ip", waiting for it to register: its protocol, or the error.
+LOOKUP_IP = """
+        li    a0, SYS_LOOKUP
+        la    a1, ipname
+        li    a2, LOOKUP_WAIT
+        sys
+        bltz  a0, 1f
+        mv    a0, a1
+1:"""
+
+
+def test_it_registers_and_refuses_a_call_it_does_not_know():
+    result = run(
+        report(
+            LOOKUP_IP,
+            ip_call("IP_ADDRESS"),
+            ip_call("99"),  # no such operation
+            data='ipname: .string "ip"',
+        )
+    )
+    assert said(result) == [L["IP_PROTOCOL"], 0, L["E_INVAL"]], result.console
+    assert result.exit_code == 0
 
 
 def test_a_ping_to_its_own_address_comes_back():
@@ -120,6 +158,202 @@ def test_a_bad_ping_is_refused():
         )
     )
     assert said(result) == [L["E_INVAL"]] * 5, result.console
+
+
+def test_addresses_past_2_to_the_31_come_and_go_whole():
+    # A message's words reach the server, and its reply's words the
+    # caller, whole: 192.168.1.2 is past an i32, and 2^32 + 5 would be 5
+    # if it were cut to 32 bits.
+    mine = (192 << 24) + (168 << 16) + (1 << 8) + 2
+    result = run(
+        report(
+            ip_call("IP_CONFIG", mine, 24, mine - 1),
+            ip_call("IP_ADDRESS") + "\n        mv a0, a1",
+            ip_call("IP_ADDRESS") + "\n        mv a0, a3",
+            ip_call("IP_CONFIG", (1 << 32) + 5, 24, 0),
+            ip_call("IP_CONFIG", mine, 24, 1 << 32),
+            ip_call("IP_ADDRESS") + "\n        mv a0, a1",
+        )
+    )
+    assert said(result) == [0, mine, mine - 1, L["E_INVAL"], L["E_INVAL"], mine], (
+        result.console
+    )
+
+
+def checksum(octets: list[int]) -> int:
+    """The Internet checksum of the octets, an odd last one padded with 0."""
+    padded = octets + [0] * (len(octets) % 2)
+    total = sum(padded[i] << 8 | padded[i + 1] for i in range(0, len(padded), 2))
+    while total > 0xFFFF:
+        total = (total & 0xFFFF) + (total >> 16)
+    return ~total & 0xFFFF
+
+
+def be(value: int, n: int) -> list[int]:
+    """value as n big-endian octets."""
+    return [value >> 8 * (n - 1 - i) & 255 for i in range(n)]
+
+
+def be_at(octets: list[int], at: int) -> int:
+    """The big-endian number in the two octets at at."""
+    return octets[at] << 8 | octets[at + 1]
+
+
+def ipv4(total: int, proto: int, words: int = 5, dst: int = OURS) -> list[int]:
+    """An IPv4 header from 10.0.0.9, words long, with its checksum."""
+    header = [0x40 | words, 0, *be(total, 2), 0, 0, 0, 0, 64, proto, 0, 0]
+    header += be(OURS + 7, 4) + be(dst, 4) + [0] * (4 * (words - 5))
+    header[10:12] = be(checksum(header), 2)
+    return header
+
+
+def frame(label: str, octets: list[int]) -> str:
+    """A frame to everyone, of IPv4, from 02:00:00:00:00:09, then octets:
+    one per tryte, at label, with label_n its length."""
+    octets = [255] * 6 + [2, 0, 0, 0, 0, 9, 8, 0] + octets
+    lines = "".join(
+        f"\n        .tryte {', '.join(map(str, octets[i : i + 16]))}"
+        for i in range(0, len(octets), 16)
+    )
+    return f"\n        .equ  {label}_n, {len(octets)}\n{label}:{lines}"
+
+
+def put_frame(label: str) -> str:
+    """Send the frame at label to the network server, as the IP server
+    sends one: on the loopback link it comes back to the IP server."""
+    return f"""
+        CALL_NET
+        li    a2, NT_SEND
+        la    a3, {label}
+        li    a4, {label}_n
+        sys"""
+
+
+def echo_request(n: int) -> list[int]:
+    """An ICMP echo request of n octets, with its checksum."""
+    message = [8, 0, 0, 0, 0, 1, 0, 1, *range(n - 8)]
+    message[2:4] = be(checksum(message), 2)
+    return message
+
+
+def tcp_syn(offset: int, sport: int = 1000) -> list[int]:
+    """A TCP SYN from 10.0.0.9 port sport to our port 7, the echo
+    service, with a data offset of offset words and its checksum."""
+    segment = [*be(sport, 2), *be(7, 2), *be(1, 4), *be(0, 4)]
+    segment += [offset << 4, 2, *be(4096, 2), 0, 0, 0, 0]
+    pseudo = be(OURS + 7, 4) + be(OURS, 4) + [0, 6, *be(len(segment), 2)]
+    segment[16:18] = be(checksum(pseudo + segment), 2)
+    return segment
+
+
+def test_malformed_frames_are_dropped():
+    # Each frame is dropped as it is taken in, and the server goes on:
+    # the ping after them is answered. The loopback link gives frames
+    # back in the order they went, so the ping's own come after them.
+    result = run(
+        report(
+            put_frame("short"),
+            put_frame("long"),
+            put_frame("deep"),
+            put_frame("tcp"),
+            ping(OURS),
+            data=frame("short", [0x45, 0, 0, 20, 0, 0])  # 20 octets in all
+            # IP total length 2,000 in a frame of 60 octets.
+            + frame("long", ipv4(2000, 1) + echo_request(26))
+            # A header of 15 words, longer than the frame and its total.
+            + frame("deep", ipv4(26, 1, words=15)[:26])
+            # A TCP data offset of 3 words, less than a header.
+            + frame("tcp", ipv4(40, 6) + tcp_syn(3)),
+        )
+    )
+    assert said(result) == [0, 0, 0, 0, 1], result.console
+
+
+def from_peer(packet: list[int]) -> bytes:
+    """An IPv4 packet from tests/tcp_peer.py's peer, in a frame to the
+    machine's interface."""
+    return tcp_peer.MAC + tcp_peer.PEER_MAC + b"\x08\x00" + bytes(packet)
+
+
+def to_peer(frame: bytes) -> tuple[int, int, int, bytes] | None:
+    """A frame the machine sent: its IP protocol, destination port, TCP
+    flags (0 otherwise) and UDP data (b"" for TCP); None if it is not
+    IPv4."""
+    if len(frame) < 42 or frame[12:14] != b"\x08\x00":
+        return None
+    at = 14 + (frame[14] & 15) * 4
+    end = 14 + be_at(list(frame), 16)
+    if frame[23] == 6:
+        return 6, be_at(list(frame), at + 2), frame[at + 13], b""
+    return frame[23], be_at(list(frame), at + 2), 0, frame[at + 8 : end]
+
+
+def until_answer(wire, answer, seconds: float = 30) -> list[tuple] | None:
+    """What the machine sends (to_peer), up to the first that answer
+    picks: what came before it; None if none came within seconds."""
+    before = []
+    end = time.monotonic() + seconds
+    while (left := end - time.monotonic()) > 0:
+        wire.settimeout(left)
+        try:
+            got = to_peer(wire.recv(tcp_peer.DATAGRAM))
+        except ConnectionRefusedError:
+            continue  # a send that found nobody there yet
+        except TimeoutError:
+            break
+        if got is not None and answer(got):
+            return before
+        before.append(got)
+    return None
+
+
+def peer_send(wire, packet: list[int]) -> None:
+    with contextlib.suppress(ConnectionRefusedError):  # not up yet
+        wire.send(from_peer(packet))
+
+
+def test_a_peer_gets_no_answer_to_a_malformed_packet():
+    # Each malformed packet is followed by its well-formed twin, which is
+    # answered; the machine answers in the order packets come, so an
+    # answer to the malformed one would come first. An echo datagram
+    # whose IP total length runs past its frame: with no checksum to
+    # fail, only the length check drops it. A SYN to the echo service
+    # with a data offset of 3 words: only the offset check drops it. The
+    # program then takes a connection on port 9000 and ends.
+    image = build(
+        f"""
+        .gp   USER_GP
+        {ip_call("IP_LISTEN", 9000)}
+        {ip_call("IP_ACCEPT")}
+        mv    s1, a0
+        {exit_with("s1")}
+""",
+        ip=True,
+    )
+    hello = udp(7, b"hello", csum=0)
+    good = udp(7, b"good", csum=0)
+    past = ipv4(20 + 8 + 4 + 100, 17) + udp(7, b"evil", csum=0)[20:]
+    seen = {}
+
+    def talk(wire):
+        # The echo service answers once the IP server is up.
+        for _ in range(100):
+            peer_send(wire, hello)
+            if until_answer(wire, lambda g: g[3] == b"hello", 0.3) is not None:
+                break
+        peer_send(wire, past)
+        peer_send(wire, good)
+        seen["udp"] = until_answer(wire, lambda g: g[3] == b"good")
+        peer_send(wire, ipv4(40, 6) + tcp_syn(3, sport=1001))
+        peer_send(wire, ipv4(40, 6) + tcp_syn(5, sport=1002))
+        seen["tcp"] = until_answer(wire, lambda g: g[:3] == (6, 1002, 0x12))
+        tcp_peer.Peer(wire, 9000).open()
+
+    result = tcp_peer.run_with_peer(image, build_ram_pages(image, False), talk)
+    assert result.code_of(0) == 0, result.console
+    assert seen["udp"] is not None and seen["tcp"] is not None, seen
+    assert [g for g in seen["udp"] if g and g[3] == b"evil"] == [], seen
+    assert [g for g in seen["tcp"] if g and g[:2] == (6, 1001)] == [], seen
 
 
 def test_with_no_link_a_ping_fails():
@@ -448,6 +682,122 @@ def test_udp_calls_refuse_what_cannot_be_done():
     ], result.console
 
 
+def udp(port: int, data: bytes, length: int | None = None, csum: int | None = None):
+    """An IPv4 packet to us carrying a UDP datagram from 10.0.0.9 port
+    1000 to port, with data; its UDP length and checksum right unless
+    length or csum say otherwise (a checksum of 0 says there is none)."""
+    n = 8 + len(data)
+    segment = [*be(1000, 2), *be(port, 2), *be(n if length is None else length, 2)]
+    segment += [0, 0, *data]
+    if csum is None:
+        pseudo = be(OURS + 7, 4) + be(OURS, 4) + [0, 17, *be(n, 2)]
+        csum = checksum(pseudo + segment) or 0xFFFF
+    segment[6:8] = be(csum, 2)
+    return ipv4(20 + n, 17) + segment
+
+
+def wrong(csum: int) -> int:
+    """A checksum that is not csum, and not 0, which says there is none."""
+    return csum ^ 0x100 or 0xFFFF
+
+
+# What a receive on port 4000 says of the datagram "good" puts there:
+# the length (address, port, "ok"), the sender's address and port, and
+# the data's first octet; then a receive that finds nothing more.
+GOOD = (8, OURS + 7, 1000, ord("o"), L["E_TIMEDOUT"])
+
+
+def receive_good() -> list[str]:
+    return [
+        ip_call("IP_RECEIVE", "rbuf", 1600, WAIT),
+        word_at("rbuf", 0, 4),
+        word_at("rbuf", 4, 2),
+        tryte_at("rbuf", 6),
+        ip_call("IP_RECEIVE", "rbuf", 1600, 20_000),
+    ]
+
+
+def raw_datagram(label: str, address: list[int], port: int = 9) -> str:
+    """A client datagram whose address trytes are as given, octets or not."""
+    trytes = [*address, port >> 8, port & 255]
+    return f"""
+{label}: .tryte {", ".join(map(str, trytes))}
+        .ascii "x"
+{label}_end:"""
+
+
+def test_a_send_to_an_address_outside_32_bits_is_refused():
+    # The address is its four trytes, each with its sign, as base 256:
+    # outside 1 .. 2^32 - 1 it is refused, and inside it is that address
+    # even when a tryte is not an octet: 10, 0, 1, -254 is 10.0.0.2.
+    result = run(
+        report(
+            ip_call("IP_BIND", 4000),
+            send("high"),  # 257.0.0.0: past 2^32
+            send("low"),  # -1.0.0.2: below 0
+            send("all"),  # 255.255.255.255: the control, sent
+            send("ours"),  # to us, port 4000
+            ip_call("IP_RECEIVE", "rbuf", 1600, WAIT),
+            tryte_at("rbuf", 6),
+            data=raw_datagram("high", [257, 0, 0, 0])
+            + raw_datagram("low", [-1, 0, 0, 2])
+            + raw_datagram("all", [255, 255, 255, 255])
+            + raw_datagram("ours", [10, 0, 1, -254], 4000)
+            + "\n"
+            + RBUF,
+        )
+    )
+    assert said(result) == [
+        *(4000, L["E_INVAL"], L["E_INVAL"], 0),
+        *(0, 7, ord("x")),
+    ], result.console
+
+
+def test_malformed_datagrams_never_reach_the_port():
+    # Each frame goes to the network server, and on the loopback link
+    # comes back to the IP server in the order sent: three datagrams for
+    # port 4000 that are dropped, then a well-formed one, which is what
+    # the receive gets. One of the three taken would come first, 10 long.
+    evil = udp(4000, b"evil")
+    result = run(
+        report(
+            ip_call("IP_BIND", 4000),
+            put_frame("past"),
+            put_frame("short"),
+            put_frame("damaged"),
+            put_frame("good"),
+            *receive_good(),
+            # A UDP length one past the packet, with no checksum to fail.
+            data=frame("past", udp(4000, b"evil", length=13, csum=0))
+            # Shorter than a UDP header.
+            + frame("short", udp(4000, b"evil", length=7, csum=0))
+            + frame("damaged", udp(4000, b"evil", csum=wrong(be_at(evil, 26))))
+            + frame("good", udp(4000, b"ok"))
+            + "\n"
+            + RBUF,
+        )
+    )
+    assert said(result) == [4000, 0, 0, 0, 0, *GOOD], result.console
+
+
+def test_a_datagram_longer_than_datagram_max_is_dropped():
+    # DATAGRAM_MAX + 1 octets of data, in a frame longer than Ethernet's
+    # that a page-sized frame carries: dropped, never truncated.
+    result = run(
+        report(
+            ip_call("IP_BIND", 4000),
+            put_frame("big"),
+            put_frame("good"),
+            *receive_good(),
+            data=frame("big", udp(4000, b"x" * (L["DATAGRAM_MAX"] + 1)))
+            + frame("good", udp(4000, b"ok"))
+            + "\n"
+            + RBUF,
+        )
+    )
+    assert said(result) == [4000, 0, 0, *GOOD], result.console
+
+
 def test_nc_sends_to_the_echo_service_and_prints_what_comes_back():
     result = run_image(
         assemble_file(ROOT / "shell.s"),
@@ -470,6 +820,25 @@ def test_nc_sends_to_the_echo_service_and_prints_what_comes_back():
 
 
 # --- TCP ---------------------------------------------------------------------
+
+
+# Octets a connection holds each way: TBUF in user/rust/ipd's tcp.rs,
+# four pages.
+TBUF = 4 * L["PAGE"]
+HEAP = "V_USER + 9842"  # the first tryte past a one-page image (SYS_BRK)
+
+
+def heap_end(n: int) -> tuple[str, str, str]:
+    """Code that gives the program a heap of whole pages, at least n
+    trytes; the address n trytes before its end; and its end, from which
+    nothing is mapped."""
+    pages = -(-n // L["PAGE"])
+    end = f"{HEAP} + {pages} * PAGE"
+    code = f"""
+        li    a0, SYS_BRK
+        li    a1, {end}
+        sys"""
+    return code, f"{end} - {n}", end
 
 
 def io(call: str, fd: str, buffer: str = "rbuf", n: int | str = 1600) -> str:
@@ -570,19 +939,34 @@ def connect_retrying(port: int) -> str:
         mv    s1, a0"""
 
 
-SENT = 7000  # octets: more than a buffer of three segments, so the window slides
+SENT = 2 * TBUF + 10_000  # octets: more than both ends' buffers hold
 
 
-@pytest.mark.parametrize("pause", [0, 700_000], ids=["reading", "pausing"])
+@pytest.mark.parametrize("pause", [0, 6_000_000], ids=["reading", "pausing"])
 def test_a_stream_longer_than_the_buffers_arrives_whole_and_in_order(pause):
-    # Init connects to program 1 and sends SENT octets, octet i being
-    # i mod 251, then closes; the child reads to the end and exits with
-    # the sum of each octet times its position, or minus the count if
-    # not all came: a lost, repeated, reordered or damaged segment
-    # changes it. A child that pauses before reading lets its window
-    # close for longer than the sender's timeout, so the sender probes it.
+    # Init connects to program 1 and sends SENT octets in one write,
+    # octet i being i mod 251, then closes; the child reads to the end,
+    # up to TBUF + 1 at a time, and exits with the sum of each octet
+    # times its position, or minus the count if not all came: a lost,
+    # repeated, reordered or damaged segment changes it. A child that
+    # pauses before reading lets its buffer fill and its window close,
+    # with the sender's buffer full behind it, for longer than the
+    # sender's timeout, so the sender probes it: its first read then
+    # takes a whole buffer (it exits with what that read took if not),
+    # whose last octet only the probe brings. The SYN's window is
+    # 65,535, unscaled, and the windows after it count in 4 octets: with
+    # this MSS and that SYN window, they leave 1 octet of room that no
+    # window offers. The pause must outlast the persist timeout (3,000,000
+    # is already enough on 1 and 3 harts); a shorter one fails loudly,
+    # its first read one octet short.
+    grow, buf, _ = heap_end(TBUF + 1)
+    full = f"""
+        li    t0, {TBUF}
+        beq   s6, t0, 7f
+        mv    a1, s6                   # its first read was not a whole buffer"""
     child = f"""
         .gp   USER_GP
+        {grow}
         {ip_call("IP_LISTEN", 9000)}
         {ip_call("IP_ACCEPT")}
         mv    s1, a0
@@ -591,9 +975,12 @@ def test_a_stream_longer_than_the_buffers_arrives_whole_and_in_order(pause):
         bnez  s4, 5b
         li    s2, 0                    # s2: octets
         li    s3, 0                    # s3: their sum, weighted by position
-1:      {io("SYS_READ", "s1", "rbuf", 700)}
+        li    s6, -1                   # s6: what the first read took
+1:      {io("SYS_READ", "s1", buf, TBUF + 1)}
         blez  a0, 3f
-        la    t0, rbuf
+        bgez  s6, 6f
+        mv    s6, a0
+6:      li    t0, {buf}
         add   t1, t0, a0
 2:      lt    t2, 0(t0)
         addi  s2, s2, 1
@@ -606,13 +993,16 @@ def test_a_stream_longer_than_the_buffers_arrives_whole_and_in_order(pause):
         li    t0, {SENT}
         beq   s2, t0, 4f
         sub   a1, zero, s2             # not all of it: minus what came
-4:      li    a0, SYS_EXIT
+        j     7f
+4:      {full if pause else ""}
+7:      li    a0, SYS_EXIT
         sys
-{RBUF}
 """
+    grow, out, _ = heap_end(SENT)
     init = f"""
         .gp   USER_GP
-        la    t0, out                  # octet i is i mod 251
+        {grow}
+        li    t0, {out}                # octet i is i mod 251
         li    t1, 0
 1:      li    t2, 251
         rem   t2, t1, t2
@@ -626,7 +1016,7 @@ def test_a_stream_longer_than_the_buffers_arrives_whole_and_in_order(pause):
         sys
         mv    s5, a0
         {connect_retrying(9000)}
-        {io("SYS_WRITE", "s1", "out", SENT)}
+        {io("SYS_WRITE", "s1", out, SENT)}
         mv    s4, a0
         {close("s1")}
         li    a0, SYS_WAIT
@@ -635,9 +1025,8 @@ def test_a_stream_longer_than_the_buffers_arrives_whole_and_in_order(pause):
         mv    a1, s4
         li    a0, SYS_EXIT
         sys
-out:    .zero {SENT}
 """
-    result = run(init, child, max_steps=8_000_000)
+    result = run(init, child, max_steps=100_000_000)
     assert result.code_of(0) == SENT, result.console
     weighted = sum((i % 251) * (i + 1) for i in range(SENT))
     assert result.code_of(3) == weighted, result.console
@@ -808,9 +1197,6 @@ t_side: {ip_call("IP_CONNECT", OURS + 7, 9000)}
     assert said(result) == [0, 0, 0, 1, 2, L["E_TIMEDOUT"], 0], result.console
 
 
-TBUF = 3 * 1460  # octets a connection holds each way (IPD_TBUF in user/ipd.s)
-
-
 def test_a_tcp_read_that_cannot_copy_out_leaves_the_octets():
     # s1 closes after writing, so each read finds the octets or the end
     # and none waits for ever.
@@ -836,29 +1222,82 @@ def test_a_tcp_read_that_cannot_copy_out_leaves_the_octets():
     ], result.console
 
 
-def test_a_tcp_write_whose_copy_in_fails_part_way_says_how_much_went_in():
-    # From TBUF octets before the end of the image's page, a write of
-    # more than TBUF: the first TBUF go in at once, and once they are
-    # acknowledged the copy of the rest fails at the page's end. A write
-    # whose first copy fails put nothing in, and is E_FAULT.
+FAR = 1 << 40  # an address past what an i32 holds: no process has it
+
+
+def test_read_into_a_faulting_buffer():
+    # A read into a buffer outside the caller, far past its address space
+    # either way, is E_FAULT and takes nothing: the next read, into a good
+    # buffer, gets the octets (asking for FAR, a word past an i32: what
+    # there is), and the connection lives on, carrying data the other way
+    # and then its end.
     result = run(
         report(
             ip_call("IP_LISTEN", 9000),
             ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
             ip_call("IP_ACCEPT") + "\n        mv    s2, a0",
-            io("SYS_WRITE", "s1", NOWHERE, 5),
-            io("SYS_WRITE", "s1", f"{PAGE_END} + 1 - {TBUF}", TBUF + 100),
-            io("SYS_READ", "s2", "big", TBUF),  # what went in,
+            io("SYS_WRITE", "s1", "hello", 5),
+            io("SYS_READ", "s2", str(FAR), 5),
+            io("SYS_READ", "s2", str(-FAR), 5),
+            io("SYS_READ", "s2", "rbuf", FAR),
+            tryte_at("rbuf", 4),
+            io("SYS_WRITE", "s2", "hello", 2),
+            io("SYS_READ", "s1"),
             close("s1"),
-            io("SYS_READ", "s2", "big", TBUF),  # and nothing more
+            io("SYS_READ", "s2"),  # the end
             close("s2"),
-            data=f"big: .zero {TBUF}\n",
+            data='hello: .ascii "hello"\n' + RBUF,
         )
     )
-    assert said(result) == [0, 0, 1, L["E_FAULT"], TBUF, TBUF, 0, 0, 0], result.console
+    assert said(result) == [
+        *(0, 0, 1, 5),
+        *(L["E_FAULT"], L["E_FAULT"], 5, ord("o"), 2, 2, 0, 0, 0),
+    ], result.console
 
 
-HELD = 2 * TBUF + 1000  # more than our buffer and the other end's window
+def read_all(fd: str, buffer: str, n: int) -> str:
+    """Read from descriptor fd (a register) into buffer until n octets
+    have come, or the end: a0 = how many came. The other end's window may
+    hold back its last few octets until a read makes room: scaled, it
+    counts 4 octets, so it offers up to 3 fewer than the room."""
+    return f"""
+        li    s6, 0                    # s6: octets read
+4:      li    a0, SYS_READ
+        mv    a1, {fd}
+        li    a2, {buffer}
+        add   a2, a2, s6
+        li    a3, {n}
+        sub   a3, a3, s6
+        sys
+        blez  a0, 5f
+        add   s6, s6, a0
+        li    t0, {n}
+        blt   s6, t0, 4b
+5:      mv    a0, s6"""
+
+
+def test_a_tcp_write_whose_copy_in_fails_part_way_says_how_much_went_in():
+    # From TBUF octets before the end of the heap, a write of more than
+    # TBUF: the first TBUF go in at once, and once they are acknowledged
+    # the copy of the rest fails at the heap's end. A write whose first
+    # copy fails put nothing in, and is E_FAULT. What went in is read
+    # back into where it came from.
+    tbuf = TBUF
+    grow, big, end = heap_end(tbuf)
+    result = run(
+        report(
+            grow + ip_call("IP_LISTEN", 9000),
+            ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
+            ip_call("IP_ACCEPT") + "\n        mv    s2, a0",
+            io("SYS_WRITE", "s1", end, 5),
+            io("SYS_WRITE", "s1", big, tbuf + 100),
+            read_all("s2", big, tbuf),  # what went in,
+            close("s1"),
+            io("SYS_READ", "s2", big, tbuf),  # and nothing more
+            close("s2"),
+        )
+    )
+    assert said(result) == [0, 0, 1, L["E_FAULT"], tbuf, tbuf, 0, 0, 0], result.console
 
 
 def test_a_tcp_write_held_when_the_connection_resets_says_how_much_went_in():
@@ -866,11 +1305,15 @@ def test_a_tcp_write_held_when_the_connection_resets_says_how_much_went_in():
     # resets the connection program 2 made to it. Program 2 connects,
     # then at init's go writes more than its buffer and the other end's
     # window take, so the write is held with some of it in: one buffer's
-    # worth, or two once the first is acknowledged. Init has program 1
+    # worth, or up to two once the first is acknowledged (a scaled window
+    # offers up to 3 octets fewer than its room). Init has program 1
     # end once the write is held. The write answers how much went in;
     # the next write, with none in, and the next read are E_RESET. The
-    # write is from the end of the program's one page: a buffer of its
-    # own would make its image two pages.
+    # write is from the end of the program's heap: a buffer of its own
+    # would make its image more than a page.
+    tbuf = TBUF
+    held = 2 * tbuf + 1000  # more than our buffer and the other end's window
+    grow, source, _ = heap_end(held)
     listener = f"""
         .gp   USER_GP
         {ip_call("IP_LISTEN", 9000)}
@@ -879,9 +1322,9 @@ def test_a_tcp_write_held_when_the_connection_resets_says_how_much_went_in():
         {EXIT}
 """
     writer = report(
-        connect_retrying(9000),
+        grow + connect_retrying(9000),
         GO + "\n        mv    a0, a1",  # init's word, 1
-        io("SYS_WRITE", "s1", f"{PAGE_END} + 1 - {HELD}", HELD),
+        io("SYS_WRITE", "s1", source, held),
         io("SYS_WRITE", "s1", "buf", 5),
         io("SYS_READ", "s1", "buf", 5),
     )
@@ -901,11 +1344,164 @@ def test_a_tcp_write_held_when_the_connection_resets_says_how_much_went_in():
 """
     said_ = said(run(init, listener, writer))
     assert said_[:2] == [0, 1] and said_[3:] == [L["E_RESET"]] * 2, said_
-    assert said_[2] in (TBUF, 2 * TBUF), said_
+    assert said_[2] == tbuf or 2 * tbuf - 3 <= said_[2] <= 2 * tbuf, said_
 
 
-# A file of 3,000 octets: more than a segment, and more than a
-# connection's buffer.
+ECHOED = 100_000  # octets: more than a buffer, so each ring wraps
+
+
+def test_the_echo_service_returns_more_than_its_buffers():
+    # Init sends the echo service ECHOED octets, octet i being i mod 251,
+    # 4,000 at a time, and reads each 4,000 back before sending more,
+    # comparing them with what it sent: it exits with how many came back,
+    # or minus one less the position of the first that is wrong (or what a
+    # write or read answered, which is not 4,000).
+    grow, _, _ = heap_end(8000)
+    out, back = HEAP, f"{HEAP} + 4000"
+    result = run(
+        f"""
+        .gp   USER_GP
+        {grow}
+        {ip_call("IP_CONNECT", OURS, 7)}
+        mv    s1, a0
+        bltz  a0, 9f
+        li    s5, 0                    # s5: octets sent so far
+1:      li    t0, {out}                # the next 4,000
+        li    t1, 0
+2:      add   t2, s5, t1
+        li    t3, 251
+        rem   t2, t2, t3
+        add   t3, t0, t1
+        st    t2, 0(t3)
+        addi  t1, t1, 1
+        li    t3, 4000
+        blt   t1, t3, 2b
+        {io("SYS_WRITE", "s1", out, 4000)}
+        li    t0, 4000
+        bne   a0, t0, 9f
+        li    s6, 0                    # s6: octets back of these
+3:      li    a0, SYS_READ
+        mv    a1, s1
+        li    a2, {back}
+        add   a2, a2, s6
+        li    a3, 4000
+        sub   a3, a3, s6
+        sys
+        blez  a0, 9f
+        add   s6, s6, a0
+        li    t0, 4000
+        blt   s6, t0, 3b
+        li    t1, 0                    # the same?
+4:      li    t0, {out}
+        add   t0, t0, t1
+        lt    t2, 0(t0)
+        li    t0, {back}
+        add   t0, t0, t1
+        lt    t3, 0(t0)
+        beq   t2, t3, 5f
+        add   a0, s5, t1
+        addi  a0, a0, 1
+        sub   a0, zero, a0
+        j     9f
+5:      addi  t1, t1, 1
+        li    t0, 4000
+        blt   t1, t0, 4b
+        add   s5, s5, t1
+        li    t0, {ECHOED}
+        blt   s5, t0, 1b
+        mv    a0, s5
+9:      {exit_with("a0")}
+""",
+        max_steps=200_000_000,
+    )
+    assert result.code_of(0) == ECHOED, result.console
+
+
+PAT = HEAP  # 2 * TBUF - 1,000 octets, octet i being i mod 251,
+RECV = f"{HEAP} + {2 * TBUF - 1000}"  # and room for TBUF read back
+
+
+def fill_pattern(n: int) -> str:
+    """Octet i of the n at PAT is i mod 251: a0 = 0."""
+    return f"""
+        li    t1, 0
+1:      li    t2, 251
+        rem   t2, t1, t2
+        li    t0, {PAT}
+        add   t0, t0, t1
+        st    t2, 0(t0)
+        addi  t1, t1, 1
+        li    t0, {n}
+        blt   t1, t0, 1b
+        li    a0, 0"""
+
+
+def same(a: str, b: str, n: int) -> str:
+    """Compare the n octets at a and b: a0 = -1 if they are the same, else
+    the offset of the first that differs."""
+    return f"""
+        li    t1, 0
+1:      li    t0, {a}
+        add   t0, t0, t1
+        lt    t2, 0(t0)
+        li    t0, {b}
+        add   t0, t0, t1
+        lt    t3, 0(t0)
+        bne   t2, t3, 2f
+        addi  t1, t1, 1
+        li    t0, {n}
+        blt   t1, t0, 1b
+        li    t1, -1
+2:      mv    a0, t1"""
+
+
+def test_a_transfer_across_the_rings_ends_arrives_whole():
+    # s2 sends s1 4,000 octets, which wait unread at the start of s1's
+    # receive ring. s1 then sends TBUF - 1,000, which s2 reads, so both
+    # s1's send ring and s2's receive ring start 1,000 octets before
+    # their ends. A ping, whose reply comes after s2's last ACK on the
+    # loop, makes sure s1's send ring is empty, so the next write, a
+    # whole ring of TBUF, goes in at once and fills it: 1,000 octets to
+    # the end, the rest from the start up to them. s2 reads those (its
+    # receive ring wraps the same way), and s1 its 4,000, each checked
+    # octet for octet. A ring that ran on past its end would put s1's
+    # octets over the 4,000 waiting in its receive ring, which comes
+    # next in memory; one whose second piece started anywhere but its
+    # first octet would put the last of them over the first piece.
+    tbuf = TBUF
+    first = tbuf - 1000
+    grow, _, _ = heap_end(3 * tbuf - 1000)
+    result = run(
+        report(
+            grow + fill_pattern(first + tbuf),
+            ip_call("IP_LISTEN", 9000),
+            ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
+            ip_call("IP_ACCEPT") + "\n        mv    s2, a0",
+            io("SYS_WRITE", "s2", PAT, 4000),
+            io("SYS_WRITE", "s1", PAT, first),
+            read_all("s2", RECV, first),
+            same(RECV, PAT, first),
+            ping(OURS),
+            io("SYS_WRITE", "s1", f"{PAT} + {first}", tbuf),
+            read_all("s2", RECV, tbuf),
+            same(RECV, f"{PAT} + {first}", tbuf),
+            read_all("s1", RECV, 4000),
+            same(RECV, PAT, 4000),
+            close("s1"),
+            close("s2"),
+        ),
+        max_steps=100_000_000,
+    )
+    assert said(result) == [
+        *(0, 0, 0, 1),
+        *(4000, first, first, -1, 1),
+        *(tbuf, tbuf, -1),
+        *(4000, -1, 0, 0),
+    ], result.console
+
+
+# A file of 75 lines, 3,000 octets, which comes back whole through the
+# echo service (streams past a buffer are the tests above).
 LONG = "".join(f"line {i:02} {'x' * 31}\n" for i in range(75))
 
 
@@ -931,6 +1527,175 @@ def test_nc_talks_tcp_to_the_echo_service():
         "$ nc 10.0.0.2\nusage: nc [-u] HOST PORT, or nc [-u] -l PORT\n"
         "sh: exit 2\n$ \n"
     ), out
+
+
+# --- page-sized frames, window scaling, buffers from the heap ----------------
+# A peer of the test's own (tests/tcp_peer.py)
+# opens a connection with the options each test chooses, to a program
+# that sends it TO_PEER octets and closes.
+
+TO_PEER = 200_000
+MSS = L["FRAME_MAX"] - 54  # what a page-sized frame carries past the headers
+PATTERN = bytes(i % 251 for i in range(TO_PEER))
+
+
+def send_to_peer() -> str:
+    """Init: fill a heap of TO_PEER octets, octet i being i mod 251, take a
+    connection to port 9000, write them all in one write, close, and
+    exit with what the write answered."""
+    grow, start, _ = heap_end(TO_PEER)
+    return f"""
+        .gp   USER_GP
+        {grow}
+        li    t0, {start}
+        li    t1, 0                    # t1: octets written,
+        li    t2, 0                    # t2: the next, mod 251
+1:      st    t2, 0(t0)
+        addi  t0, t0, 1
+        addi  t2, t2, 1
+        li    t3, 251
+        blt   t2, t3, 2f
+        li    t2, 0
+2:      addi  t1, t1, 1
+        li    t3, {TO_PEER}
+        blt   t1, t3, 1b
+        {ip_call("IP_LISTEN", 9000)}
+        {ip_call("IP_ACCEPT")}
+        mv    s1, a0
+        {io("SYS_WRITE", "s1", start, TO_PEER)}
+        mv    s4, a0
+        {close("s1")}
+        {exit_with("s4")}
+"""
+
+
+def transfer(**options) -> tcp_peer.Peer:
+    """TO_PEER octets from the machine to a peer whose SYN and windows say
+    what options give (tcp_peer.Peer's fields), checked to have come
+    whole: the peer, with what it saw."""
+    image = build(send_to_peer(), ip=True)
+    peer = None
+
+    def talk(wire):
+        nonlocal peer
+        peer = tcp_peer.Peer(wire, 9000, **options)
+        peer.open()
+        peer.take()
+
+    result = tcp_peer.run_with_peer(image, build_ram_pages(image, False), talk)
+    assert result.code_of(0) == TO_PEER, result.console
+    assert peer.data == PATTERN, len(peer.data)
+    return peer
+
+
+def sizes(peer: tcp_peer.Peer) -> list[int]:
+    return [len(s.data) for s in peer.segments if s.data]
+
+
+def test_page_sized_segments_with_a_scaled_window():
+    # The peer says MSS 19,629 and window scale 3, and offers 9,000 << 3
+    # = 72,000 octets, less than the 78,732 a connection holds: so
+    # exactly that many are out at once, which no other shift gives.
+    peer = transfer(mss=MSS, ws=3, window=9000)
+    syn = peer.synack
+    # Our MSS and shift; a SYN's window is never scaled: as much as the
+    # field holds.
+    assert (syn.mss, syn.ws, syn.window) == (MSS, 2, 65_535), syn
+    got = sizes(peer)
+    assert max(got) == MSS, got
+    # Most of it in whole segments: only the last before each full window
+    # is cut short.
+    assert sum(n for n in got if n == MSS) >= 0.75 * TO_PEER, got
+    assert peer.flight == 9000 << 3, peer.flight
+    # Every window after the SYN counts 4 octets: the room, 4 pages.
+    assert set(peer.windows) == {TBUF >> 2}, set(peer.windows)
+
+
+def test_a_peer_without_window_scaling_gets_plain_windows():
+    peer = transfer(mss=MSS, ws=None, window=30_000)
+    syn = peer.synack
+    assert (syn.mss, syn.ws, syn.window) == (MSS, None, 65_535), syn
+    # Its window is octets: 30,000 out at once, no more.
+    assert peer.flight == 30_000, peer.flight
+    # Ours is octets too: the room, as much as the field holds.
+    assert set(peer.windows) == {65_535}, set(peer.windows)
+    assert max(sizes(peer)) == MSS
+
+
+@pytest.mark.parametrize("mss", [None, 1460], ids=["no-mss", "mss-1460"])
+def test_a_peer_with_a_1460_mss_gets_1460_octet_segments(mss):
+    # Without the option, a segment is 536 octets (RFC 9293).
+    peer = transfer(mss=mss, ws=3, window=9000)
+    assert max(sizes(peer)) == (mss or 536), sizes(peer)
+    assert peer.flight == 9000 << 3, peer.flight
+
+
+@pytest.mark.parametrize("shift", [15, 255])
+def test_a_shift_above_14_is_clamped(shift):
+    # A window of 4 shifted by 14 is 65,536, less than a connection
+    # holds; shifted by 15, or by 255 masked to the word, it would not be.
+    peer = transfer(mss=MSS, ws=shift, window=4)
+    assert peer.synack.ws == 2
+    assert peer.flight == 4 << 14, peer.flight
+
+
+def test_zero_window_with_scaling_probes_and_resumes():
+    # Once the first window's worth has come the peer closes its window,
+    # and opens it again once two probes have come: one octet each, which
+    # it does not take. Everything then comes, whole and in order.
+    peer = transfer(mss=MSS, ws=3, window=9000, close_at=9000 << 3, probes_wanted=2)
+    assert len(peer.probes) >= 2
+    assert {len(p.data) for p in peer.probes} == {1}
+    # The first probe is the octet after the window (sequence number 0 is
+    # the SYN's).
+    assert peer.probes[0].seq == 1 + (9000 << 3)
+
+
+def ipd_pages() -> str:
+    """a0 = the pages the IP server, process 2, holds (heap included)."""
+    return """
+        li    a0, SYS_PROC
+        li    a1, 2
+        la    a2, pinfo
+        sys
+        lw    a0, pinfo + PI_PAGES"""
+
+
+def connect_and_close() -> str:
+    """A connection to our own port 9000, accepted, then closed both
+    ways; the ping after it comes back only once both ends are gone, as
+    the loopback link gives frames back in the order they went."""
+    return f"""
+        {ip_call("IP_CONNECT", OURS, 9000)}
+        mv    s1, a0
+        {ip_call("IP_ACCEPT")}
+        mv    s2, a0
+        {close("s1")}
+        {io("SYS_READ", "s2")}
+        {close("s2")}
+        {ping(OURS)}"""
+
+
+def test_buffers_are_reused():
+    # A connection's buffers come from the heap when it first needs them:
+    # the first connection's pair at startup, and the second end of a
+    # connection to our own port takes another. Twenty connections
+    # opened and closed one at a time take nothing more: each reuses the
+    # buffers the one before gave back.
+    result = run(
+        report(
+            ip_call("IP_LISTEN", 9000) + ipd_pages(),  # once it serves
+            connect_and_close() + ipd_pages(),
+            "        li    s5, 19\n3:"
+            + connect_and_close()
+            + "\n        addi  s5, s5, -1\n        bnez  s5, 3b"
+            + ipd_pages(),
+            data=PINFO + RBUF,
+        ),
+        max_steps=60_000_000,
+    )
+    pages = said(result)  # before, after the first and after the twentieth
+    assert len(pages) == 3 and pages[0] < pages[1] == pages[2], result.console
 
 
 # --- names -------------------------------------------------------------------

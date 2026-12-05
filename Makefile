@@ -10,16 +10,18 @@
 #                  (root's, each in its user's group, mode 640, without
 #                  svc.disabled); var/www, httpd's default site (root's,
 #                  755 and 644), in /var/www; and kernel/trykern.s
-#                  and user/fsd-rust.s, the Rust parts of the kernel and of
-#                  the file server
-#   make kernel    kernel/trykern.s and user/fsd-rust.s alone (tools/kernel.py,
-#                  tools/server.py), then assemble demo.s and say how much
-#                  room the kernel's code and data have left (tools/room.py):
-#                  a kernel that has outgrown its pages fails here
+#                  and user/fsd-rust.s and user/ipd-rust.s, the Rust parts
+#                  of the kernel, the file server and the IP server
+#   make kernel    kernel/trykern.s and the servers' Rust, user/fsd-rust.s
+#                  and user/ipd-rust.s (tools/kernel.py, tools/server.py),
+#                  then assemble
+#                  demo.s and say how much room the kernel's code and data
+#                  have left (tools/room.py): a kernel that has outgrown its
+#                  pages fails here
 #   make run       boot disk.img: detrytus' boot ROM loads the kernel from
 #                  it (NET=user by default)
 #   make benchmark time the emulator sorting 10,000 lines on disk.img
-#   make clean     remove disk.img, kernel/trykern.s and user/fsd-rust.s
+#   make clean     remove disk.img, kernel/trykern.s and user/*-rust.s
 #   make clean-rust remove this checkout's Rust build directories in the
 #                  temporary directory (1.9 GB: run it before removing a
 #                  worktree; tools/clean-rust)
@@ -48,8 +50,8 @@
 # detrytus' default (59,049). Building the Rust programs needs rustup,
 # which installs the Rust that rust-toolchain.toml pins
 # (tools/toolchain.py), and so does the kernel: build kernel/trykern.s
-# and user/fsd-rust.s before assembling shell.s or demo.s. tools/fs.py
-# builds tools/rust/tryfs, the host's disk tool, with cargo.
+# and the servers' user/*-rust.s before assembling shell.s or demo.s.
+# tools/fs.py builds tools/rust/tryfs, the host's disk tool, with cargo.
 
 BLOCKS ?= 243
 DISK ?= disk.img
@@ -59,7 +61,10 @@ RAM_PAGES ?=
 KERNEL_RUST := kernel/trykern.s
 KERNEL_SOURCES := $(shell find kernel/rust -type f -not -path '*/target/*') lib/rust/trystd/build.rs include/layout.s
 FSD_RUST := user/fsd-rust.s
-FSD_SOURCES := $(shell find user/rust lib/rust/tryfs -type f -not -path '*/target/*') lib/rust/trystd/build.rs include/layout.s
+FSD_SOURCES := $(shell find user/rust/fsd lib/rust/tryfs -type f -not -path '*/target/*') lib/rust/trystd/build.rs include/layout.s
+IPD_RUST := user/ipd-rust.s
+IPD_SOURCES := $(shell find user/rust/ipd -type f -not -path '*/target/*') lib/rust/trystd/build.rs include/layout.s
+SERVERS_RUST := $(FSD_RUST) $(IPD_RUST)
 
 PROGRAMS := $(sort $(wildcard bin/*.s bin/*.tc bin/*.rs))
 # The system's programs: daemons that /etc/init starts, and tools for
@@ -70,7 +75,7 @@ MODULES := $(shell find bin -mindepth 2 -type f -name "*.rs")
 # What a program can include, import or link against.
 SOURCES := $(shell find lib include -type f -not -path '*/target/*')
 # What the kernel on the disk is built from.
-BOOT_SOURCES := shell.s $(wildcard firmware/*.s kernel/*.s user/*.s) $(KERNEL_RUST) $(FSD_RUST)
+BOOT_SOURCES := shell.s $(wildcard firmware/*.s kernel/*.s user/*.s) $(KERNEL_RUST) $(SERVERS_RUST)
 
 .PHONY: all disk kernel run benchmark clean clean-rust
 
@@ -78,14 +83,17 @@ all: disk kernel
 
 disk: $(DISK)
 
-kernel: $(KERNEL_RUST) $(FSD_RUST)
+kernel: $(KERNEL_RUST) $(SERVERS_RUST)
 	tools/room.py
 
 $(KERNEL_RUST): $(KERNEL_SOURCES) tools/kernel.py
 	tools/kernel.py -o $@
 
 $(FSD_RUST): $(FSD_SOURCES) tools/server.py
-	tools/server.py -o $@
+	tools/server.py --server fsd -o $@
+
+$(IPD_RUST): $(IPD_SOURCES) tools/server.py
+	tools/server.py --server ipd -o $@
 
 # The services ship off, in /usr/share/svc; the build enables these in
 # /etc/svc.d (svctl enable does the same on a running machine).
@@ -114,7 +122,7 @@ benchmark: $(DISK) $(KERNEL_RUST)
 	tools/benchmark.py $(DISK) $(BENCH)
 
 clean:
-	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) $(FSD_RUST)
+	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) $(FSD_RUST) $(IPD_RUST)
 
 clean-rust:
 	tools/clean-rust

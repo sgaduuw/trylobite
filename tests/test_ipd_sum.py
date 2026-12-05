@@ -1,4 +1,4 @@
-"""ipd's ip_sum (user/ipd.s), taken from its source and run on its own:
+"""ipd's ip_sum (user/ip_sum.s), taken from its source and run on its own:
 the Internet checksum, four octets at a time with bld, at every length
 up to a page-sized frame, every alignment and starting sum, against
 RFC 1071's sum a pair of octets at a time."""
@@ -14,11 +14,8 @@ STARTS = [0, 1, 65_535, 3 * 65_535 + 7]
 
 
 def routine() -> str:
-    """ip_sum, as user/ipd.s has it."""
-    text = (ROOT / "user" / "ipd.s").read_text()
-    m = re.search(r"^ip_sum:.*?^\s+ret\n", text, re.S | re.M)
-    assert m, "ip_sum not found in user/ipd.s"
-    return m.group(0)
+    """ip_sum, as user/ip_sum.s has it."""
+    return (ROOT / "user" / "ip_sum.s").read_text()
 
 
 def checksum(octets: list[int], start: int) -> int:

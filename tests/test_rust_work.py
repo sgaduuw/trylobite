@@ -14,6 +14,8 @@ from tools import fs, toolchain
 from tools import kernel as kernel_rust
 from tools import server as server_rust
 
+FSD = server_rust.SERVERS["fsd"]
+
 
 def test_two_checkouts_build_in_different_directories(tmp_path, monkeypatch):
     monkeypatch.delenv("TRYLOBITE_RUST_DIR", raising=False)
@@ -81,15 +83,15 @@ def test_the_kernels_and_file_servers_builds_have_directories_for_each_checkout(
     monkeypatch.setattr(kernel_rust, "ROOT", tmp_path / "one")
     monkeypatch.setattr(server_rust, "ROOT", tmp_path / "one")
     monkeypatch.setattr(fs, "ROOT", tmp_path / "one")
-    one = (kernel_rust.work_dir(), server_rust.work_dir(), fs.rust_work_dir())
+    one = (kernel_rust.work_dir(), server_rust.work_dir(FSD), fs.rust_work_dir())
     assert len(set(one)) == 3
     monkeypatch.setattr(kernel_rust, "ROOT", tmp_path / "two")
     monkeypatch.setattr(server_rust, "ROOT", tmp_path / "two")
     monkeypatch.setattr(fs, "ROOT", tmp_path / "two")
-    two = (kernel_rust.work_dir(), server_rust.work_dir(), fs.rust_work_dir())
+    two = (kernel_rust.work_dir(), server_rust.work_dir(FSD), fs.rust_work_dir())
     assert not set(one) & set(two)
     assert kernel_rust.work_dir().name.startswith("trylobite-kernel-")
-    assert server_rust.work_dir().name.startswith("trylobite-fsd-")
+    assert server_rust.work_dir(FSD).name.startswith("trylobite-fsd-")
 
 
 def test_a_kernel_build_holds_its_directory_against_another(tmp_path, monkeypatch):
@@ -148,10 +150,10 @@ def test_a_kernel_build_waits_for_its_directory(tmp_path, monkeypatch):
 
 
 def test_a_file_server_build_waits_for_its_directory(tmp_path, monkeypatch):
-    monkeypatch.setattr(server_rust, "work_dir", lambda: tmp_path)
+    monkeypatch.setattr(server_rust, "work_dir", lambda _server: tmp_path)
     build_waits_for_the_lock(
         tmp_path,
-        lambda: server_rust.build(tmp_path / "out.s"),
+        lambda: server_rust.build("fsd", tmp_path / "out.s"),
         monkeypatch,
         server_rust,
     )
