@@ -37,11 +37,11 @@ const CLIENT: usize = IHDR + UDATA - PEER;
 /// The most a client's datagram holds.
 const MOST: usize = DATAGRAM_MAX as usize + PEER;
 
-/// The echo service's port; bind(0) chooses from `EPHEMERAL` up, below
-/// `PORTS`.
-const ECHO: u32 = 7;
+/// The echo service's port, UDP's and TCP's; bind(0) and a connect choose
+/// a port from `EPHEMERAL` up, below `PORTS`.
+pub const ECHO: u32 = 7;
 pub const EPHEMERAL: u32 = 49_152;
-const PORTS: u32 = 65_536;
+pub const PORTS: u32 = 65_536;
 
 /// Datagrams kept for later receives, each in `SLOT` trytes of window 2,
 /// from its first tryte, so that each starts a word.

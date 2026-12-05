@@ -257,9 +257,8 @@ def check_stack(text: str, server: Server) -> int:
     return depth
 
 
-def build(name: str = "fsd", out: Path | None = None) -> Path:
+def build(name: str, out: Path) -> Path:
     server = SERVERS[name]
-    out = out or server.out
     binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
     if binary is None:
         raise BuildError(

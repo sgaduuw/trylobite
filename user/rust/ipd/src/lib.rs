@@ -28,13 +28,11 @@
 
 #![no_std]
 
-#[expect(dead_code, reason = "the calls the protocols will make as they move here")]
-mod sys;
-
 mod arp;
 mod frame;
 mod held;
 mod ip;
+mod sys;
 mod tcp;
 mod udp;
 

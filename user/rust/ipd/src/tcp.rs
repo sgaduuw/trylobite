@@ -47,6 +47,7 @@ use crate::frame::{Frame, Mac, SRC};
 use crate::held::{self, Held};
 use crate::ip::{self, IHDR, ISRC};
 use crate::layout::*;
+use crate::udp::{ECHO, EPHEMERAL, PORTS};
 use crate::{Heap, NP, Server, Time, arp, earliest, index, sys};
 
 /// The IP protocol.
@@ -77,10 +78,6 @@ const RTOMAX: i64 = 2_400_000;
 const TRIES: u32 = 6;
 /// Ticks a closed connection waits for the other end's FIN.
 const LINGER: i64 = 600_000;
-/// The echo service's port; a connect's port comes from
-/// `udp::EPHEMERAL` up, below `PORTS`.
-const ECHO: u32 = 7;
-const PORTS: u32 = 65_536;
 const _: () = assert!(TBUF % 3 == 0, "each buffer starts a word");
 const _: () = assert!(TBUF >> WSCALE <= WMAX, "the window field holds a scaled buffer");
 const _: () = assert!(IHDR + TCPHDR + MSS as usize <= FRAME_MAX as usize, "a segment fits a frame");
@@ -511,13 +508,13 @@ pub fn take_buffers(heap: &mut Heap) -> Option<*mut u8> {
     heap.words(2 * TBUF)
 }
 
-/// A port from `udp::EPHEMERAL` up that no connection or listener has,
+/// A port from `EPHEMERAL` up that no connection or listener has,
 /// the search going on from where the last left off (bind(0)'s too);
 /// None if every one is taken.
 fn port_free(srv: &mut Server) -> Option<u32> {
-    for _ in crate::udp::EPHEMERAL..PORTS {
+    for _ in EPHEMERAL..PORTS {
         let p = srv.ephem;
-        srv.ephem = if p + 1 < PORTS { p + 1 } else { crate::udp::EPHEMERAL };
+        srv.ephem = if p + 1 < PORTS { p + 1 } else { EPHEMERAL };
         let used = srv.tcp.tcbs.iter().any(|t| t.state != State::Free && t.lport == p);
         if !used && !srv.tcp.ports.contains(&p) {
             return Some(p);
@@ -921,7 +918,7 @@ fn take(srv: &mut Server, k: usize, s: &Seg) {
     if s.seq != t.rcv {
         // Partly again (a probe's octet taken, say): drop what we have.
         let again = t.rcv.wrapping_sub(s.seq) as usize;
-        if again == 0 || again >= len {
+        if again >= len {
             return ack(srv, k); // all of it again, or out of order
         }
         len -= again;

@@ -13,8 +13,6 @@ unsafe extern "C" {
     fn ip_sys(n: i32, a1: i32, a2: i32, a3: i32, a4: i32, a5: i32) -> i32;
     fn ip_more(k: i32) -> i32;
     fn ip_exit(code: i32) -> !;
-    /// SYS_CLOCK's seconds and microseconds, as two words at `out`.
-    fn ip_clock(out: *mut u8);
     /// SYS_RECEIVE: a0 to a5 as six words at `out`.
     fn ip_receive(out: *mut u8);
     /// SYS_REPLY to `to` with the four words at `w`: a0, as an i32.
@@ -58,14 +56,12 @@ pub fn exit(code: i64) -> ! {
 }
 
 /// A message receive gave: who sent it (FROM_KERNEL for a notice), its
-/// operation (or the notice's NOTE_), its words after that, and the
-/// process it is for (the sender, unless that is a thread).
+/// operation (or the notice's NOTE_) and its words after that.
 #[derive(Clone, Copy)]
 pub struct Message {
     pub from: i64,
     pub op: i64,
     pub a: [i64; 3],
-    pub whose: i64,
 }
 
 /// Wait for a call or a notice.
@@ -76,7 +72,6 @@ pub fn receive() -> Message {
         from: word(w, 0),
         op: word(w, 1),
         a: [word(w, 2), word(w, 3), word(w, 4)],
-        whose: word(w, 5),
     }
 }
 
@@ -127,11 +122,6 @@ pub fn window(k: i64) -> i64 {
 /// Make the heap reach `end` (BRK_QUERY only asks): the break, E_NOMEM.
 pub fn brk(end: i64) -> i64 {
     call(SYS_BRK, end, 0, 0, 0, 0)
-}
-
-/// A NOTE_SIGNAL notice for process `pid`: 0, E_NOPROC.
-pub fn notify(pid: i64) -> i64 {
-    call(SYS_NOTIFY, pid, 0, 0, 0, 0)
 }
 
 /// A NOTE_ALARM notice when the clock reaches the time whose low and
@@ -201,13 +191,6 @@ pub fn tputn(p: *mut u8, v: i32, n: usize) {
 /// connection's octets within the server goes through it.
 pub fn copy(from: *const u8, to: *mut u8, n: usize) {
     unsafe { ip_tcopy(from, to, n as i32) }
-}
-
-/// The time of day: seconds since 1970 and microseconds.
-pub fn clock() -> (i64, i64) {
-    let w = words();
-    unsafe { ip_clock(w) };
-    (word(w, 0), word(w, 1))
 }
 
 /// Word `i` from the word-aligned address `p`.

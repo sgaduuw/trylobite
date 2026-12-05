@@ -89,16 +89,6 @@ ip_more:
         band  a0, a0, t0
         ret
 
-# ip_clock(out): the time of day, whole words: the seconds at out and
-# the microseconds at out + 3.
-ip_clock:
-        mv    t1, a0
-        li    a0, SYS_CLOCK
-        sys
-        sw    a0, 0(t1)
-        sw    a1, 3(t1)
-        ret
-
 # ip_receive(out): wait for a call or a notice, and leave a0 to a5,
 # whole words, at out to out + 15: an address a call carries may not fit
 # an i32.

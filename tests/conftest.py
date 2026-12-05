@@ -50,7 +50,7 @@ def pytest_configure(config):
         kernel_rust.build()
         for name, server in server_rust.SERVERS.items():
             if server.crate.exists():  # ipd's has to be written first
-                server_rust.build(name)
+                server_rust.build(name, server.out)
     except kernel_rust.BuildError as e:
         pytest.exit(f"cannot build the kernel's or a server's Rust: {e}", returncode=1)
     if config.getoption("numprocesses", None):
