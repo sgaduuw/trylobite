@@ -1,4 +1,4 @@
-"""ipd's ip_tcopy and ip_tshift (user/ipd.s), taken from its source and
+"""ipd's ip_tcopy and ip_tshift (user/ip_copy.s), taken from its source and
 run on their own: four octets at a time with bld and bst, then one at a
 time, from and to any tryte, and down over themselves, with nothing
 outside the copy touched."""
@@ -14,11 +14,8 @@ LENGTHS = [*range(0, 21), 31, 32, 33, 47, 1460]
 
 
 def routines() -> str:
-    """ip_tshift and ip_tcopy, as user/ipd.s has them."""
-    text = (ROOT / "user" / "ipd.s").read_text()
-    m = re.search(r"^ip_tshift:.*?^5:      ret\n", text, re.S | re.M)
-    assert m, "ip_tcopy not found in user/ipd.s"
-    return m.group(0)
+    """ip_tshift and ip_tcopy, as user/ip_copy.s has them."""
+    return (ROOT / "user" / "ip_copy.s").read_text()
 
 
 def cases() -> tuple[list[tuple[str, int, int, int]], int]:
