@@ -128,9 +128,10 @@ def test_httpd_serves_index_and_types(shell):
         assert IMF_FIXDATE.fullmatch(dict(headers)["Last-Modified"])
     assert parse(replies[2])[2] == "read me\n"
     assert log == (
-        f'httpd: 10.0.0.2:49152 - "GET / HTTP/1.0" 200 {len(INDEX)}\n'
-        'httpd: 10.0.0.2:49153 - "GET /logo.png HTTP/1.0" 200 17\n'
-        'httpd: 10.0.0.2:49154 - "GET /README HTTP/1.0" 200 8\n'
+        f'httpd: 10.0.0.2:49152 - - - "GET / HTTP/1.0" 200 {len(INDEX)} '
+        '"-" "-" host=-\n'
+        'httpd: 10.0.0.2:49153 - - - "GET /logo.png HTTP/1.0" 200 17 "-" "-" host=-\n'
+        'httpd: 10.0.0.2:49154 - - - "GET /README HTTP/1.0" 200 8 "-" "-" host=-\n'
     )
 
 
@@ -224,8 +225,8 @@ def test_httpd_statuses(shell):
     _, head_headers, head_body = parse(replies[4])
     _, get_headers, _ = parse(replies[8])
     assert head_headers == get_headers and head_body == ""
-    assert '"HEAD / HTTP/1.0" 200 0\n' in log
-    assert '"GET" 400 12\n' in log
+    assert '"HEAD / HTTP/1.0" 200 - "-" "-" host=-\n' in log  # CLF's %b: no bytes
+    assert '"GET" 400 12 "-" "-" host=-\n' in log
 
 
 def test_httpd_not_modified(shell):
@@ -302,7 +303,8 @@ def test_httpd_serves_after_a_short_file(shell):
     # The first send failed part way, which httpd logged and went on.
     assert made.read("log") == (
         "httpd: 10.0.0.2:49152: connection reset\n"
-        f'httpd: 10.0.0.2:49153 - "GET / HTTP/1.0" 200 {len(INDEX)}\n'
+        f'httpd: 10.0.0.2:49153 - - - "GET / HTTP/1.0" 200 {len(INDEX)} '
+        '"-" "-" host=-\n'
     )
 
 
@@ -354,22 +356,113 @@ def test_httpd_logs_control_characters_escaped(shell):
     )
     _, log, _ = serve(shell, disk, 2)
     assert log == (
-        "httpd: 10.0.0.2:49152 x\\x01\\x22y "
-        '"GET /a\\x0dhttpd:\\x1b[2J\\x22x HTTP/1.0" 404 10\n'
-        f'httpd: 10.0.0.2:49153 - "GET / HTTP/1.0" 200 {len(INDEX)}\n'
+        'httpd: 10.0.0.2:49152 - - - "GET /a\\x0dhttpd:\\x1b[2J\\x22x HTTP/1.0" 404 10 '
+        '"-" "-" host=x\\x01\\x22y\n'
+        f'httpd: 10.0.0.2:49153 - - - "GET / HTTP/1.0" 200 {len(INDEX)} '
+        '"-" "-" host=-\n'
     )
+
+
+def test_httpd_logs_the_combined_log_format(shell):
+    # FROM - - TIME "REQUEST LINE" STATUS BYTES "REFERER" "USER-AGENT"
+    # host=HOST. The clock is unset, so TIME is a bare `-`; the referer,
+    # user agent and host are escaped as the request line is (a `"` and
+    # a `\\` as \xHH, as is each byte of a UTF-8 character), and `-` when
+    # a request has none, or none that parsed (400, 431).
+    big_head = "GET / HTTP/1.0\r\nX: " + "a" * 5_000 + "\r\n\r\n"
+    headers = (
+        'Referer: http://a.test/"x\\\r\n'
+        "user-agent: curl/8.7.1 (caf\xc3\xa9)\r\n"
+        "Host: example.org\r\n"
+    )
+    disk = www_disk(
+        FILES,
+        requests=[
+            get("/", headers=headers),
+            get("/", headers="Referer: one\r\nReferer: two\r\n"),
+            get("/nope", headers="User-Agent: ua\r\nUser-Agent: other\r\n"),
+            get("/", method="HEAD", headers="User-Agent:\r\n"),
+            "GET\r\nReferer: r\r\nUser-Agent: u\r\nHost: h\r\n\r\n",
+            big_head,
+        ],
+    )
+    _, log, _ = serve(shell, disk, 6)
+    assert log == (
+        f'httpd: 10.0.0.2:49152 - - - "GET / HTTP/1.0" 200 {len(INDEX)} '
+        '"http://a.test/\\x22x\\x5c" "curl/8.7.1 (caf\\xc3\\xa9)" host=example.org\n'
+        f'httpd: 10.0.0.2:49153 - - - "GET / HTTP/1.0" 200 {len(INDEX)} '
+        '"one" "-" host=-\n'
+        'httpd: 10.0.0.2:49154 - - - "GET /nope HTTP/1.0" 404 10 "-" "ua" host=-\n'
+        'httpd: 10.0.0.2:49155 - - - "HEAD / HTTP/1.0" 200 - "-" "-" host=-\n'
+        'httpd: 10.0.0.2:49156 - - - "GET" 400 12 "-" "-" host=-\n'
+        'httpd: 10.0.0.2:49157 - - - "GET / HTTP/1.0" 431 32 "-" "-" host=-\n'
+    ), log
+
+
+def test_httpd_logs_a_dash_for_an_empty_request_line(shell):
+    # A client that connects and sends nothing, or only an empty line,
+    # has no request line.
+    disk = www_disk(FILES, requests=["", "\r\n\r\n"])
+    _, log, _ = serve(shell, disk, 2)
+    assert log == (
+        'httpd: 10.0.0.2:49152 - - - "-" 400 12 "-" "-" host=-\n'
+        'httpd: 10.0.0.2:49153 - - - "-" 400 12 "-" "-" host=-\n'
+    ), log
+
+
+def test_httpd_logs_a_host_with_spaces_escaped(shell):
+    # host= is the one field outside quotes, so its spaces are escaped
+    # as well: a parser that reads up to the next space reads it whole.
+    disk = www_disk(FILES, requests=[get("/", headers="Host: a  b\r\n")])
+    _, log, _ = serve(shell, disk, 1)
+    assert log == (
+        f'httpd: 10.0.0.2:49152 - - - "GET / HTTP/1.0" 200 {len(INDEX)} '
+        '"-" "-" host=a\\x20\\x20b\n'
+    ), log
+
+
+def test_httpd_logs_the_headers_of_a_refused_path(shell):
+    # A 400 for a path that climbs out of the root is for a request that
+    # parsed: it logs its own referer, user agent and host.
+    headers = "Referer: r\r\nUser-Agent: u\r\nHost: h\r\n"
+    disk = www_disk(FILES, requests=[get("/../etc/passwd", headers=headers)])
+    _, log, _ = serve(shell, disk, 1)
+    assert log == (
+        'httpd: 10.0.0.2:49152 - - - "GET /../etc/passwd HTTP/1.0" 400 12 '
+        '"r" "u" host=h\n'
+    ), log
+
+
+def test_httpd_logs_the_time_the_request_came(shell):
+    # With the clock set, TIME is [dd/Mon/yyyy:HH:MM:SS +0000] in UTC;
+    # unset, `-` (as no Date goes out, RFC 9110 6.6.1). The clock runs
+    # on from where the run fixed it (MTIME, 08:00:00), by about five
+    # seconds at the first request, a second more or less from run to
+    # run: so the date, the minute and the zone are exact, the second not.
+    disk = www_disk(FILES, requests=[get("/"), get("/nope")])
+    _, log, _ = serve(shell, disk, 2, clock=MTIME)
+    times = re.findall(r' - - \[(\S+ \+0000)\] "', log)
+    assert len(times) == 2, log
+    for t in times:
+        assert re.fullmatch(r"15/Jan/2027:08:00:[0-5]\d \+0000", t), log
+    assert times == sorted(times)
+    disk = www_disk(FILES, requests=[get("/"), get("/nope")])
+    _, log, _ = serve(shell, disk, 2)
+    assert ' - - - "GET / HTTP/1.0"' in log and "[" not in log, log
 
 
 def test_httpd_logs_a_long_decoded_name_escaped(shell):
     # A path past PATH_MAX, decoded from %0a, is a 404 (it names nothing)
     # whose log line shows the request as sent, %0A and all: no LF of
     # the client's starts a line of its own.
-    forged = 'httpd: 10.0.0.9:1 - "GET /admin HTTP/1.0" 200 1'
+    forged = 'httpd: 10.0.0.9:1 - - - "GET /admin HTTP/1.0" 200 1'
     name = "a%0A" + forged.replace(" ", "%20").replace('"', "%22") + "%0A" + "b" * 250
     disk = www_disk(FILES, requests=[get(f"/{name}")])
     _, log, _ = serve(shell, disk, 1)
     assert not any(line.startswith("httpd: 10.0.0.9") for line in log.splitlines()), log
-    assert log == f'httpd: 10.0.0.2:49152 - "GET /{name} HTTP/1.0" 404 10\n', log
+    assert log == (
+        f'httpd: 10.0.0.2:49152 - - - "GET /{name} HTTP/1.0" 404 10 "-" "-" host=-\n'
+    ), log
 
 
 def test_httpd_long_names_are_not_found(shell):
@@ -406,7 +499,13 @@ def boot(shell, disk, typed: str, clock: int = NO_CLOCK) -> tuple[str, Filesyste
 
 def logged(console: str) -> list[tuple[str, str]]:
     """The host and request line of each request httpd logged."""
-    return re.findall(r'^httpd: 10\.0\.0\.2:\d+ (\S+) "([^"]*)" ', console, re.M)
+    found = re.findall(
+        r'^httpd: 10\.0\.0\.2:\d+ - - (?:-|\[[^\]]*\]) "([^"]*)" \d+ \S+ '
+        r'"[^"]*" "[^"]*" host=(\S+)$',
+        console,
+        re.M,
+    )
+    return [(host, line) for line, host in found]
 
 
 VHOSTS = (

@@ -50,6 +50,22 @@ pub fn http_date(secs: i64) -> String {
     )
 }
 
+/// The Common Log Format's time without its brackets, UTC:
+/// `06/Nov/1994:08:49:37 +0000`.
+pub fn clf_date(secs: i64) -> String {
+    let rem = secs.rem_euclid(86_400);
+    let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
+    format!(
+        "{:02}/{}/{:04}:{:02}:{:02}:{:02} +0000",
+        d,
+        MONTHS[(m - 1) as usize],
+        y,
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
 /// A number of exactly `digits` ASCII digits. Added up by hand, as
 /// `str::parse::<i64>` needs `llvm.smul.with.overflow.i64`, which
 /// detrytus ll cannot translate yet.
@@ -144,6 +160,19 @@ mod tests {
         assert_eq!(http_date(784111777), "Sun, 06 Nov 1994 08:49:37 GMT");
         assert_eq!(http_date(951782400), "Tue, 29 Feb 2000 00:00:00 GMT");
         assert_eq!(http_date(0), "Thu, 01 Jan 1970 00:00:00 GMT");
+    }
+    #[test]
+    fn clf() {
+        assert_eq!(clf_date(1_800_000_000), "15/Jan/2027:08:00:00 +0000");
+        assert_eq!(clf_date(0), "01/Jan/1970:00:00:00 +0000");
+        assert_eq!(clf_date(951_782_400), "29/Feb/2000:00:00:00 +0000");
+        assert_eq!(clf_date(1_709_251_199), "29/Feb/2024:23:59:59 +0000");
+        assert_eq!(clf_date(1_709_251_200), "01/Mar/2024:00:00:00 +0000");
+        assert_eq!(clf_date(1_798_761_599), "31/Dec/2026:23:59:59 +0000");
+        assert_eq!(clf_date(-1), "31/Dec/1969:23:59:59 +0000");
+        // 2100 is not a leap year: February ends on the 28th.
+        assert_eq!(clf_date(4_107_456_000), "28/Feb/2100:00:00:00 +0000");
+        assert_eq!(clf_date(4_107_542_400), "01/Mar/2100:00:00:00 +0000");
     }
     #[test]
     fn parses() {
