@@ -211,8 +211,8 @@ impl Store for Windows {
         sys::word(base(s), i)
     }
 
-    fn find(&self, s: Slot, k: &[i64], strict: bool) -> Option<(usize, bool)> {
-        Some(sys::find(base(s), k, strict))
+    fn find(&self, s: Slot, from: usize, k: &[i64], strict: bool) -> Option<(usize, bool)> {
+        Some(sys::find(base(s), from, k, strict))
     }
 
     fn trytes(&self, w: i64) -> [i64; 3] {

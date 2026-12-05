@@ -1101,3 +1101,228 @@ fn with_inode_lends_the_cached_inode_itself_not_a_copy() {
         assert_eq!(again, lent, "a hit lends the same slot");
     }
 }
+
+/// Every key in the tree, in order, from a walk that searches nothing.
+fn all_keys(fs: &mut Fs<MemStore>) -> Vec<Vec<i64>> {
+    let mut keys: Vec<Vec<i64>> = crate::check::records(fs).unwrap().iter().map(|r| r.key.words().to_vec()).collect();
+    keys.sort_by(|a, b| crate::key::cmp(a, b));
+    keys
+}
+
+/// What a search for `k` must find among `keys` (every key, in order):
+/// the first that is `k` or more, more than `k` when `strict`.
+fn first_from(keys: &[Vec<i64>], k: &[i64], strict: bool) -> Option<Vec<i64>> {
+    keys.iter()
+        .find(|w| match crate::key::cmp(w, k) {
+            core::cmp::Ordering::Less => false,
+            core::cmp::Ordering::Equal => !strict,
+            core::cmp::Ordering::Greater => true,
+        })
+        .cloned()
+}
+
+/// Keys before, at and after each of `keys`: itself, its last word one
+/// less and one more, it with a word more, its first word alone, and
+/// keys before and after them all.
+fn around(keys: &[Vec<i64>]) -> Vec<Vec<i64>> {
+    let mut out = std::vec![std::vec![], std::vec![-1], std::vec![i64::MAX]];
+    for k in keys {
+        let last = k.len() - 1;
+        for d in [-1, 0, 1] {
+            let mut w = k.clone();
+            w[last] += d;
+            out.push(w);
+        }
+        let mut longer = k.clone();
+        longer.push(0);
+        out.push(longer);
+        out.push(std::vec![k[0]]);
+    }
+    out
+}
+
+/// Seek each of `probes` in the order given, at both strictnesses, and
+/// compare with what `keys` says.
+fn seeks_agree(fs: &mut Fs<MemStore>, keys: &[Vec<i64>], probes: &[Vec<i64>], what: &str) {
+    let mut it = Item::new();
+    for p in probes {
+        let mut k = crate::key::Key::empty();
+        k.w[..p.len()].copy_from_slice(p);
+        k.len = p.len();
+        for strict in [false, true] {
+            let got = fs.seek(&k, strict, &mut it).unwrap().then(|| it.key.words().to_vec());
+            assert_eq!(got, first_from(keys, p, strict), "{what}: {p:?}, strict {strict}");
+        }
+    }
+}
+
+/// Probe orders that start searches before, at and after where the last
+/// one ended: rising, falling, each key then the one before it, it again
+/// and the one after, and a shuffle.
+fn orders(probes: &[Vec<i64>]) -> Vec<Vec<i64>> {
+    let mut out: Vec<Vec<i64>> = probes.to_vec();
+    out.extend(probes.iter().rev().cloned());
+    for i in 1..probes.len() - 1 {
+        out.extend([probes[i].clone(), probes[i - 1].clone(), probes[i].clone(), probes[i + 1].clone()]);
+    }
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut shuffled = probes.to_vec();
+    for i in (1..shuffled.len()).rev() {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        shuffled.swap(i, (x % (i as u64 + 1)) as usize);
+    }
+    out.extend(shuffled);
+    out
+}
+
+/// Files `file{from}` on in the root, every seventh with blocks 0 and 3
+/// and a hole between: inode, entry and extent keys side by side.
+fn files_with_extents(fs: &mut Fs<MemStore>, from: usize, n: usize) {
+    for i in from..from + n {
+        let ino = fs.create(ROOT_INO, &cps(&std::format!("file{i:03}")), T_FILE, MODE_FILE).unwrap().ino;
+        if i % 7 == 0 {
+            put(fs, ino, 0, &[1; PAGE as usize]).unwrap();
+            put(fs, ino, 3, &[2; PAGE as usize]).unwrap();
+            let mut node = fs.iget(ino).unwrap();
+            node.size = 4 * PAGE;
+            fs.iput(&node).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_seek_from_the_leaf_cursor_finds_what_a_walk_from_the_start_does() {
+    let mut fs = new(600);
+    files_with_extents(&mut fs, 0, 450);
+    fs.commit().unwrap();
+    let root = fs.node(fs.root).unwrap();
+    assert!(crate::node::level(&fs.store, root) > 0, "precondition: more than one leaf");
+    let mut keys = all_keys(&mut fs);
+    let probes = around(&keys);
+    let order = orders(&probes);
+    seeks_agree(&mut fs, &keys, &order, "committed");
+
+    // A change in between: fresh leaves, then committed ones.
+    files_with_extents(&mut fs, 450, 20);
+    let changed = all_keys(&mut fs);
+    seeks_agree(&mut fs, &changed, &order, "changed");
+    fs.commit().unwrap();
+    seeks_agree(&mut fs, &changed, &order, "changed and committed");
+    keys = changed;
+
+    // And one aborted, its searches between.
+    files_with_extents(&mut fs, 470, 10);
+    let aborted = all_keys(&mut fs);
+    seeks_agree(&mut fs, &aborted, &order[..order.len() / 4], "to be aborted");
+    fs.abort();
+    seeks_agree(&mut fs, &keys, &order, "aborted");
+    ok(&mut fs);
+}
+
+#[test]
+fn a_leaf_search_from_any_item_finds_what_one_from_the_first_does() {
+    // node::find_from may be told to start at any item: when the item
+    // there is past the key, the walk goes back to the first.
+    let mut fs = new(60);
+    files_with_extents(&mut fs, 0, 30);
+    let root = fs.root;
+    let s = fs.node(root).unwrap();
+    assert_eq!(crate::node::level(&fs.store, s), 0, "precondition: the root is a leaf");
+    let keys = all_keys(&mut fs);
+    let st = &fs.store;
+    let mut starts = std::vec![];
+    let mut pos = crate::node::ITEMS;
+    while pos < crate::node::end(st, s) {
+        starts.push(pos);
+        pos += crate::node::size(st, s, pos);
+    }
+    for p in around(&keys) {
+        for strict in [false, true] {
+            let want = crate::node::find(st, s, &p, strict);
+            for &from in &starts {
+                assert_eq!(crate::node::find_from(st, s, from, &p, strict), want, "{p:?} from {from}, strict {strict}");
+            }
+        }
+    }
+}
+
+/// A store that counts the words read, to see what a search costs.
+struct Words {
+    disk: MemStore,
+    n: std::cell::Cell<usize>,
+}
+
+impl Store for Words {
+    fn load(&mut self, b: i64) -> crate::Result<crate::Slot> {
+        self.disk.load(b)
+    }
+    fn zero(&mut self, b: i64) -> crate::Result<crate::Slot> {
+        self.disk.zero(b)
+    }
+    fn word(&self, s: crate::Slot, i: usize) -> i64 {
+        self.n.set(self.n.get() + 1);
+        self.disk.word(s, i)
+    }
+    fn set_word(&mut self, s: crate::Slot, i: usize, w: i64) {
+        self.disk.set_word(s, i, w)
+    }
+    fn copy_to(&mut self, s: crate::Slot, to: i64) -> crate::Result<crate::Slot> {
+        self.disk.copy_to(s, to)
+    }
+    fn forget(&mut self, b: i64) {
+        self.disk.forget(b)
+    }
+    fn checked(&self, s: crate::Slot) -> bool {
+        self.disk.checked(s)
+    }
+    fn set_checked(&mut self, s: crate::Slot) {
+        self.disk.set_checked(s)
+    }
+    fn set_node(&mut self, s: crate::Slot) {
+        self.disk.set_node(s)
+    }
+    fn set_seq(&mut self, seq: i64) {
+        self.disk.set_seq(seq)
+    }
+    fn flush(&mut self) -> crate::Result<()> {
+        self.disk.flush()
+    }
+    fn discard(&mut self) {
+        self.disk.discard()
+    }
+}
+
+#[test]
+fn a_seek_after_one_in_the_same_leaf_starts_where_that_one_ended() {
+    let mut fs = new(60);
+    files_with_extents(&mut fs, 0, 30);
+    fs.commit().unwrap();
+    let s = fs.node(fs.root).unwrap();
+    assert_eq!(crate::node::level(&fs.store, s), 0, "precondition: the root is a leaf");
+    let keys = all_keys(&mut fs);
+    let key = |w: &[i64]| {
+        let mut k = crate::key::Key::empty();
+        k.w[..w.len()].copy_from_slice(w);
+        k.len = w.len();
+        k
+    };
+    let (before, last) = (key(&keys[keys.len() - 2]), key(&keys[keys.len() - 1]));
+    let image = fs.store.image();
+    // The words the seek of the last key reads, after a seek of the key
+    // before it or with none.
+    let cost = |after: Option<&crate::key::Key>| {
+        let mut fs = Fs::new(Words { disk: MemStore::from_image(&image), n: std::cell::Cell::new(0) });
+        fs.mount().unwrap();
+        let mut it = Item::new();
+        if let Some(k) = after {
+            assert!(fs.seek(k, false, &mut it).unwrap());
+        }
+        let n = fs.store.n.get();
+        assert!(fs.seek(&last, false, &mut it).unwrap());
+        fs.store.n.get() - n
+    };
+    let (warm, cold) = (cost(Some(&before)), cost(None));
+    assert!(warm * 4 < cold, "{warm} words read from the cursor, {cold} from the first item");
+}

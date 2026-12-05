@@ -14,7 +14,7 @@ use crate::fs::Fs;
 use crate::key::{self, Key};
 use crate::layout::*;
 use crate::node;
-use crate::store::Store;
+use crate::store::{Slot, Store};
 use crate::Result;
 
 /// Levels a tree may have: far more than growth or churn reaches (churn
@@ -70,6 +70,27 @@ impl Item {
 }
 
 impl<S: Store> Fs<S> {
+    /// node::find in leaf `b`, in slot `s`, starting where the last
+    /// search in it ended (`cursor`) if the tree has not changed since,
+    /// and remember where this one ends. A file read through looks up its
+    /// extents in turn, each after the last in the same leaf: from the
+    /// first item, each walk passed every earlier inode's items again.
+    /// Only a leaf not fresh is remembered: one this call wrote may be
+    /// written early and read back, checked then by its own sum alone,
+    /// where a committed one is checked against its parent's, so is the
+    /// same node, its items where they were.
+    fn find_in(&mut self, b: i64, s: Slot, k: &[i64], strict: bool) -> (usize, bool) {
+        let from = match self.cursor {
+            Some((cb, pos, g)) if cb == b && g == self.generation => pos,
+            _ => node::ITEMS,
+        };
+        let (pos, exact) = node::find_from(&self.store, s, from, k, strict);
+        if pos < node::end(&self.store, s) && !self.fresh.has(b) {
+            self.cursor = Some((b, pos, self.generation));
+        }
+        (pos, exact)
+    }
+
     /// Go down from the root to the leaf that holds `k`, or would.
     fn descend(&mut self, k: &[i64], path: &mut Path) -> Result<()> {
         let mut b = self.root;
@@ -135,7 +156,7 @@ impl<S: Store> Fs<S> {
                 b = node::value(&self.store, s, pos, CH_BLOCK as usize);
                 sum = node::value(&self.store, s, pos, CH_SUM as usize);
             };
-            let (pos, _) = node::find(&self.store, s, kw, strict);
+            let (pos, _) = self.find_in(b, s, kw, strict);
             if pos < node::end(&self.store, s) {
                 node::key_into(&self.store, s, pos, &mut out.key);
                 out.len = node::vlen(&self.store, s, pos).min(VALUE_MAX);
@@ -238,7 +259,7 @@ impl<S: Store> Fs<S> {
         self.descend(k.words(), &mut path)?;
         let b = path.block[path.depth - 1];
         let s = self.node(b)?;
-        let (pos, exact) = node::find(&self.store, s, k.words(), false);
+        let (pos, exact) = self.find_in(b, s, k.words(), false);
         if !exact {
             return Ok(None);
         }

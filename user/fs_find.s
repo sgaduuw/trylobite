@@ -4,16 +4,18 @@
 
 # fs_find(node, key, n, strict, out): in the leaf whose first word is at
 # node, the first item whose key is the n words at key or more (more
-# with strict), as lib/rust/tryfs/src/node.rs's find: its position, or
-# where the items end, at out, and 1 at out + 3 if its key is key. The
-# Rust takes dozens of steps an item, masking and splitting every
-# number; this takes a few.
+# with strict), as lib/rust/tryfs/src/node.rs's find_from: its position,
+# or where the items end, at out, and 1 at out + 3 if its key is key.
+# The walk starts at the position at out on entry, N_ITEMS or an item's,
+# and from N_ITEMS again if the item there is past the key. The Rust
+# takes dozens of steps an item, masking and splitting every number;
+# this takes a few.
 fs_find:
         addi  sp, sp, -3
         sw    a4, 0(sp)                # out, while a4 compares
         lw    t0, 3 * N_USED(a0)
         addi  t0, t0, N_ITEMS          # t0: where the items end
-        li    t1, N_ITEMS              # t1: the item's position
+        lw    t1, 0(a4)                # t1: the item's position
 1:      bge   t1, t0, 8f
         li    t2, 3
         mul   t2, t2, t1
@@ -42,7 +44,15 @@ fs_find:
         addi  t1, t1, IT_KEY
         j     1b
 8:      mv    t1, t0                   # none: where the items end
-7:      li    t2, 0
+7:      lw    a4, 0(sp)
+        lw    a5, 0(a4)                # where the walk started
+        bne   t1, a5, 10f              # past it: here
+        li    a5, N_ITEMS
+        beq   t1, a5, 10f              # at the first item: here
+        sw    a5, 0(a4)                # past the key at the start: again
+        mv    t1, a5                   # from the first
+        j     1b
+10:     li    t2, 0
 9:      lw    a4, 0(sp)
         addi  sp, sp, 3
         sw    t1, 0(a4)

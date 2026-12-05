@@ -320,6 +320,11 @@ pub struct Fs<S: Store> {
     /// leaf alone, as a cached block's read loads its block (crate::inline).
     pub(crate) vcache: [Option<(i64, i64, usize, usize, i64)>; CACHED],
     pub(crate) vnext: usize,
+    /// Where the last search in a leaf ended (`Fs::find_in`): (leaf
+    /// block, the item's position, generation). The next search in that
+    /// leaf starts there when its key is no less than the item's, as long
+    /// as the tree has not changed; only a leaf not fresh is remembered.
+    pub(crate) cursor: Option<(i64, usize, i64)>,
     /// Moves on at every change to the tree ([`Fs::forget_for`]). A
     /// place in the tree is good only at the generation it was found at:
     /// any change may move every value in a leaf, or split it, and asking
@@ -378,6 +383,7 @@ impl<S: Store> Fs<S> {
             enext: 0,
             vcache: [None; CACHED],
             vnext: 0,
+            cursor: None,
             generation: 0,
             bad_block: NO_BLOCK,
         }
@@ -1135,12 +1141,14 @@ impl<S: Store> Fs<S> {
         }
     }
 
-    /// Forget every inode, extent and inline value's place cached: the
-    /// tree is not what it was (an abort, a mount, a reset).
+    /// Forget every inode, extent and inline value's place cached, and
+    /// the leaf cursor: the tree is not what it was (an abort, a mount, a
+    /// reset).
     pub(crate) fn forget_cached(&mut self) {
         self.icache = [None; CACHED];
         self.ecache = [None; CACHED];
         self.vcache = [None; CACHED];
+        self.cursor = None;
     }
 
     pub(crate) fn cache_inode(&mut self, node: &Inode) {

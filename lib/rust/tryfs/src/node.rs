@@ -97,32 +97,48 @@ pub fn cmp_key<S: Store>(st: &S, s: Slot, pos: usize, k: &[i64]) -> Ordering {
 /// (more than `k` when `strict`), or where the items end, and whether
 /// that item's key is `k`.
 pub fn find<S: Store>(st: &S, s: Slot, k: &[i64], strict: bool) -> (usize, bool) {
-    if let Some(found) = st.find(s, k, strict) {
+    find_from(st, s, ITEMS, k, strict)
+}
+
+/// [`find`]'s answer, the walk starting at `from`: ITEMS or the position
+/// of an item, as where an earlier search in the leaf ended. Items are in
+/// key order, so those before `from` are less than the item at `from`;
+/// when that item is no more than `k`, they are less than `k` too, and
+/// skipped. When it is more, the walk starts again from the first item:
+/// the answer is find's whatever `from` is.
+pub fn find_from<S: Store>(st: &S, s: Slot, from: usize, k: &[i64], strict: bool) -> (usize, bool) {
+    if let Some(found) = st.find(s, from, k, strict) {
         return found;
     }
     let end = end(st, s);
-    let mut pos = ITEMS;
+    debug_assert!(from == ITEMS || from < end, "a search starts at an item");
+    let mut from = from;
+    let mut pos = from;
     let k0 = k.first().copied();
     while pos < end {
         // Most items differ from k in their first word, their inode: a
         // leaf is searched a word an item until the inode is k's.
         let kl = klen(st, s, pos);
-        if let (Some(k0), true) = (k0, kl > 0) {
-            let w0 = st.word(s, pos + IT_KEY as usize);
-            if w0 < k0 {
-                pos += IT_KEY as usize + kl + vlen(st, s, pos);
-                continue;
-            }
-            if w0 > k0 {
-                return (pos, false);
-            }
-        }
-        match cmp_key(st, s, pos, k) {
+        let o = match k0 {
+            Some(k0) if kl > 0 => match st.word(s, pos + IT_KEY as usize).cmp(&k0) {
+                Ordering::Equal => cmp_key(st, s, pos, k),
+                o => o,
+            },
+            _ => cmp_key(st, s, pos, k),
+        };
+        match o {
             Ordering::Less => {}
             Ordering::Equal if strict => {}
+            Ordering::Greater if pos == from && from != ITEMS => {
+                // The first item looked at is past k already: so may be
+                // some before it.
+                from = ITEMS;
+                pos = ITEMS;
+                continue;
+            }
             o => return (pos, o == Ordering::Equal),
         }
-        pos += size(st, s, pos);
+        pos += IT_KEY as usize + kl + vlen(st, s, pos);
     }
     (end, false)
 }

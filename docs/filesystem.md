@@ -811,7 +811,11 @@ of its `NFILE` open files, then four sets of blocks (in use, fresh,
 freed and held) and each process's current directory and umask, is in
 its heap (`brk`), not its image, where those zeros would take pages.
 Searching a leaf is a loop in `user/fs_find.s` (a name's code points
-are its words' trytes), and summing a block, a node or a data block, is
+are its words' trytes), which starts where the last search in the same
+leaf ended (the leaf cursor, CONTEXT.md) when the tree has not changed
+since and the item there is no more than the key, so a file read
+through finds each extent past the last without walking every earlier
+inode's items again; and summing a block, a node or a data block, is
 `user/fs_sum.s`, which `user/fsd.s` includes with it: ISA 0.15's `wsum`, this
 very sum as one instruction, over the words before the one counted as
 0 and over those after it. Both avoid Rust's 64-bit arithmetic, which
