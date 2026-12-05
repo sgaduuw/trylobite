@@ -495,18 +495,17 @@ pp_put:
         add   t0, t0, s2
         lw    t3, 0(t0)                # t3: what it holds
         add   t2, t2, t3               # t2: where it ends
-        li    t4, 0                    # t4: trytes moved
-3:      li    t0, PP_SIZE
-        blt   t2, t0, 4f
+        li    t0, PP_SIZE
+        blt   t2, t0, 1f
         sub   t2, t2, t0               # round the buffer
-4:      add   t0, t1, t2               # t0: there in the buffer
+1:      sub   t4, t0, t2               # room up to the buffer's end:
+        min   t4, t4, s8               # t4, what goes there
+        sub   a0, s8, t4               # a0, the rest, from its start
+        add   t0, t1, t2               # t0: there in the buffer
         la    a5, pp_tmp
-        add   a5, a5, t4               # a5: there in pp_tmp
-        lt    a0, 0(a5)
-        st    a0, 0(t0)
-        addi  t2, t2, 1
-        addi  t4, t4, 1
-        blt   t4, s8, 3b
+        add   t2, a5, t4               # t2: the rest in pp_tmp (tmove
+        tmove t0, a5, t4               # moves its registers: work it out
+        tmove t1, t2, a0               # first); a count of 0 moves none
         la    t0, pp_counts            # it holds more
         add   t0, t0, s2
         add   t3, t3, s8

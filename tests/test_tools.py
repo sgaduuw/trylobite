@@ -160,16 +160,22 @@ def test_top_shows_a_screen_each_period(shell):
     out = said(shell, "top -n 2\ntop -n 0\n", max_steps=40_000_000)
     screens = out.split("\x1b[H\x1b[2J")
     assert len(screens) == 3
-    for screen in screens[1:]:
+    for n, screen in enumerate(screens[1:]):
         lines = screen.splitlines()
         assert re.fullmatch(
             r"top - \d\d:\d\d:\d\d up \d+:\d\d:\d\d, trylobite 0\.1\.0, "
             r"load average: \d+\.\d\d, \d+\.\d\d, \d+\.\d\d",
             lines[0],
         ), lines[0]
-        assert re.fullmatch(
-            r"Tasks: +9 total, +1 running, +0 ready, +8 waiting, +0 zombie", lines[1]
-        ), lines[1]
+        # The first screen may come before the shell has gone on to wait
+        # for top: it may still be ready, or running on another hart.
+        tasks = r"Tasks: +9 total, +1 running, +0 ready, +8 waiting, +0 zombie"
+        if n == 0:
+            tasks = (
+                r"Tasks: +9 total, +(1 running, +0 ready, +8|1 running, +1 ready, +7"
+                r"|2 running, +0 ready, +7) waiting, +0 zombie"
+            )
+        assert re.fullmatch(tasks, lines[1]), lines[1]
         cpus = lines[2 : 2 + kernel.HARTS]
         for cpu in cpus:
             m = re.fullmatch(

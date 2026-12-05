@@ -550,7 +550,9 @@ against the three-tryte words and tryte by tryte when not, about 270
 against 770 steps for an inode's 128 trytes, and where a copy's ends
 fall shifts with every build. (It copies by words at any alignment
 since 2026-12-03, 240 to 314 steps for the inode: CONTEXT.md, "The file
-server copies by words at any alignment".) The place cache, which runs on neither
+server copies by words at any alignment"; and since 2026-12-05 with one
+`tmove`, a few steps whatever the length: CONTEXT.md, "trylobite uses
+ISA 0.15".) The place cache, which runs on neither
 row, moved the 2,500-tryte read 6,040 steps higher (6,149 ticks) by
 that alone: the same 55 copies a command, 5,478 steps more in them. Reading the size from the
 inode cache without a copy took out the copy and cost more, since the
@@ -808,10 +810,11 @@ Its state, 65,784 trytes measured on 2026-12-01, most of it the records
 of its `NFILE` open files, then four sets of blocks (in use, fresh,
 freed and held) and each process's current directory and umask, is in
 its heap (`brk`), not its image, where those zeros would take pages.
-Searching a leaf is a loop in `user/fsd.s`, and summing a block, a
-node or a data block, one in `user/fs_sum.s`, which `user/fsd.s`
-includes (a register wraps as the sum does), and a name's code points
-are its words' trytes, rather than Rust's 64-bit arithmetic, which
+Searching a leaf is a loop in `user/fsd.s` (a name's code points are
+its words' trytes), and summing a block, a node or a data block, is
+`user/fs_sum.s`, which `user/fsd.s` includes: ISA 0.15's `wsum`, this
+very sum as one instruction, over the words before the one counted as
+0 and over those after it. Both avoid Rust's 64-bit arithmetic, which
 takes dozens of steps for each number; the crate's `Store` trait lets a
 store do these its own way.
 

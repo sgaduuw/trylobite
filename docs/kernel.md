@@ -1106,8 +1106,11 @@ finished still stops. Without a link, sends and receives fail with
 
 Above it, the **IP server** registers as `ip`, protocol `IP_PROTOCOL`:
 the TCP/IP stack. It is Rust, `user/rust/ipd`, built as the file
-server is (`tools/server.py`), with its stubs, buffers and the per-octet
-loops (`ip_sum`, `ip_tcopy`) in `user/ipd.s`. It speaks ARP and ICMP
+server is (`tools/server.py`), with its stubs and buffers in
+`user/ipd.s` and the leaves that file includes: the checksum
+(`ip_sum.s`, one `bsum`), the copy (`ip_copy.s`, one `tmove`) and a
+header field's load and store in network order (`ip_order.s`, `bldn`
+and `bstn`), ISA 0.15 instructions Rust cannot emit. It speaks ARP and ICMP
 echo over IPv4. It answers ARP requests for its address and keeps what
 ARP tells it in an eight-entry cache, and answers pings. `IP_PING`, an
 address, a sequence number and a time limit in ticks sends an echo
@@ -1123,7 +1126,9 @@ It carries UDP too. A process binds one port with `IP_BIND` (0 picks a
 free one from 49152 up). `IP_SEND` takes a buffer that starts with the
 address and port it goes to, four octets and two, then the data, up to
 `DATAGRAM_MAX` (1,472) octets, what an Ethernet frame of 1,514 carries
-(a longer datagram that arrives is dropped). `IP_RECEIVE` fills a buffer
+(a longer datagram that arrives is dropped). The data must be octets:
+it goes into the frame as it is, and the network device refuses a frame
+holding a tryte that is not one, so such a send is `E_IO`. `IP_RECEIVE` fills a buffer
 the same way with the sender's address and port, waiting up to a time
 limit in ticks, or for ever with 0. Its buffer must hold the longest
 datagram, `DATAGRAM_MAX` + 6 (1,478) octets, or the call is `E_INVAL`
@@ -1171,7 +1176,11 @@ happens when the answer arrives, and only then does the window the
 server offers grow by what it took. A write goes in as the connection's
 buffer has room, each part copied from the caller before it is queued:
 one whose copy fails before any of it is in is `E_FAULT`, and one that
-fails part way answers how much is queued, which is sent. `iocall(fd,
+fails part way answers how much is queued, which is sent. What is
+written must be octets: the server queues and copies trytes as they
+are, the network device refuses a frame holding one that is not an
+octet, and so every segment carrying it fails and is sent again until
+the connection times out and the writer gets `E_TIMEDOUT`. `iocall(fd,
 IO_SHUTDOWN)` ends writing, so the other end reads to its end while this
 one still reads, and closing the last descriptor closes the connection
 once what was written has been delivered. A listener that ends resets

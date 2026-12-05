@@ -4,35 +4,20 @@
 # fs_sum(p, n, skip, out): the sum (lib/rust/tryfs/src/sum.rs) of any
 # block over the n words from p, word skip counted as 0 (where the
 # block keeps the sum: N_SUM in a node, SB_SUM in the superblock), as a
-# word at out. s = 2s + w wraps in a register just as sum.rs keeps it
-# within a word, so this is the same sum in a few steps a word instead
-# of 64-bit arithmetic's hundreds. Two loops, one each side of word skip,
-# so that a word costs 5 steps, not 7 with an index to compare: a data
-# block is 6,561 words, summed at every write. skip is never negative
-# (the Rust passes a usize); n or more means no word is skipped.
+# word at out. wsum (detrytus isa.md 7.14) is that sum, s = 2s + w
+# through wrap as sum.rs keeps it within a word, a page of words a step:
+# over the words before skip, then a doubling for skip, then over the
+# rest. skip is never negative (the Rust passes a usize); n or more
+# means no word is skipped. Clobbers a0, t0 and t1.
 fs_sum:
         li    t0, 0                    # t0: the sum
-        li    t1, 3
-        mul   t2, a1, t1
-        add   t4, a0, t2               # t4: just past the last word
-        mul   t2, a2, t1
-        add   t3, a0, t2               # t3: the word counted as 0
-        blt   t3, t4, 1f
-        mv    t3, t4                   # past the end: every word counts
-1:      bge   a0, t3, 3f
-2:      lw    t2, 0(a0)
-        add   t0, t0, t0
-        add   t0, t0, t2
+        min   t1, a2, a1               # t1: the words before skip
+        wsum  t0, a0, t1               # a0 moves past them
+        bge   a2, a1, 1f               # skip at or past the end: done
+        add   t0, t0, t0               # word skip, counted as 0
         addi  a0, a0, 3
-        blt   a0, t3, 2b
-3:      bge   a0, t4, 5f               # the word counted as 0
-        add   t0, t0, t0
-        addi  a0, a0, 3
-        bge   a0, t4, 5f
-4:      lw    t2, 0(a0)
-        add   t0, t0, t0
-        add   t0, t0, t2
-        addi  a0, a0, 3
-        blt   a0, t4, 4b
-5:      sw    t0, 0(a3)
+        sub   t1, a1, a2
+        addi  t1, t1, -1               # t1: the words after it
+        wsum  t0, a0, t1
+1:      sw    t0, 0(a3)
         ret

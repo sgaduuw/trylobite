@@ -28,7 +28,8 @@ def test_the_ip_server_is_described():
     assert (ipd.entry, ipd.prefix) == ("ipd_main", "ip$")
     assert ipd.crates == ("ipd", "core")
     assert ipd.asm == tuple(
-        server.ROOT / "user" / f for f in ("ipd.s", "ip_sum.s", "ip_copy.s", "ip_rt.s")
+        server.ROOT / "user" / f
+        for f in ("ipd.s", "ip_sum.s", "ip_copy.s", "ip_order.s", "ip_rt.s")
     )
     assert ipd.recursive == {}
     assert ipd.stack_pages_symbol == "IP_STACK_PAGES"

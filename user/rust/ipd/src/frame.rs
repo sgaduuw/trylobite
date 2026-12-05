@@ -2,9 +2,9 @@
 //! Ethernet header on. Fields of more than one octet are big-endian.
 //!
 //! The server keeps two, each in a block window of its own, from the
-//! window's first tryte, which starts a word, so that the kernel copies a
-//! frame between it and the network server's a word at a time (its
-//! memcpy takes words only when both ends start one): window 0 holds the
+//! window's first tryte, which starts a word (the kernel's memcpy once
+//! took words only when both ends started one; its tmove does not
+//! care, and the layout stayed): window 0 holds the
 //! frame being sent (`Frame::SEND`) and window 1 the one received
 //! (`Frame::RECV`). A window is a page, and a frame at most FRAME_MAX
 //! octets, so every offset below FRAME_MAX stays in the window; what
@@ -67,20 +67,16 @@ impl Frame {
         unsafe { *self.0.add(at) = v as u8 }
     }
 
-    /// The big-endian number in the `n` octets at `at`, 1 to 4.
+    /// The big-endian number in the `n` octets at `at`, 2 to 4.
+    #[inline(always)]
     pub fn get_n(self, at: usize, n: usize) -> u32 {
-        let mut v = 0;
-        for i in 0..n {
-            v = v << 8 | self.get(at + i);
-        }
-        v
+        sys::getn(self.0.wrapping_add(at), n)
     }
 
-    /// Write `v` as `n` big-endian octets at `at`, 1 to 4.
+    /// Write `v` as `n` big-endian octets at `at`, 2 to 4.
+    #[inline(always)]
     pub fn put_n(self, at: usize, v: u32, n: usize) {
-        for i in 0..n {
-            self.put(at + n - 1 - i, v >> (8 * i));
-        }
+        sys::putn(self.0.wrapping_add(at), v, n)
     }
 
     /// The Ethernet address at `at`.

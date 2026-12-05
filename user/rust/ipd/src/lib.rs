@@ -130,11 +130,10 @@ impl Heap {
         at as usize as *mut T
     }
 
-    /// Room for `n` trytes from the start of a word, so that the kernel
-    /// copies to and from them a word at a time (its memcpy takes words
-    /// only when both ends start one), as from the assembly server's
-    /// windows; None, taking nothing, if the heap cannot grow to hold
-    /// them.
+    /// Room for `n` trytes from the start of a word, as the assembly
+    /// server's windows were (the kernel's memcpy once took words only
+    /// when both ends started one; its tmove does not care); None,
+    /// taking nothing, if the heap cannot grow to hold them.
     pub fn words(&mut self, n: usize) -> Option<*mut u8> {
         let at = self.0 + (-(self.0 + 1)).rem_euclid(3); // a word starts at 3k - 1
         let end = at + n as i64;
