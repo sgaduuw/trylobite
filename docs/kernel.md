@@ -1193,9 +1193,10 @@ offers. A connection's two rings are taken from the heap the first time
 its entry is used and kept for the next connection in that entry, so the
 heap grows only to the most connections open at once, up to 256 pages
 with all 32 open (8 each); when it cannot grow, a connect is `E_NOSPC`
-and a SYN to a listener is dropped (the other end sends it again). A segment carries up to 19,629 octets, what a
-page-sized frame holds (the MSS the server asks for), or less if the
-other end's MSS says so (536 if it says nothing). Windows are scaled
+and a SYN to a listener is dropped (the other end sends it again). A
+segment carries up to 19,629 octets, what a page-sized frame holds (the
+MSS the server asks for), or less if the other end's MSS says so (536 if
+it says nothing). Windows are scaled
 (RFC 7323) when both SYNs offer it: ours by 2, so the window field
 counts four octets and offers a whole ring, the other end's by what its
 SYN says (at most 14); a SYN's own window is never scaled. A scaled

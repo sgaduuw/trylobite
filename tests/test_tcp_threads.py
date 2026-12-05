@@ -27,6 +27,8 @@ def test_more_than_eight_connections_at_once():
         input="tcpmany\n",
         disk=disk,
         link="loop",
+        # 3^6 pages: shell.s's 243, 12 entries of ipd's heap at 8 pages
+        # each (96) and its own 6, rounded up to a power of 3.
         ram_pages=729,
         max_steps=400_000_000,
     )

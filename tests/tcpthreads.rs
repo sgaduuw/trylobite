@@ -1,11 +1,10 @@
 //! tcpthreads: threads of one process each waiting in a TCP read at
 //! once, on a looped link. ipd keeps one held call per calling thread
 //! (held.rs), so three reads wait together and each gets its own text
-//! while the others wait. First three client
-//! threads read what main, accepting, writes to their connections; then
-//! three server threads read accepted connections that main, the client
-//! side, writes to. Three connections at a time: each takes two of ipd's
-//! TCP entries.
+//! while the others wait. First three client threads read what main,
+//! accepting, writes to their connections; then three server threads
+//! read accepted connections that main, the client side, writes to. Three connections at a time: each takes two of
+//! ipd's TCP entries.
 #![no_std]
 
 use trystd::net::{TcpListener, TcpStream};

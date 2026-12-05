@@ -169,18 +169,21 @@ def assemble_file(path: Path) -> Image:
 # 19 pages serving, less its image's second page and its stack page,
 # against the 11 of the assembly server RAM_PAGES was set for); and the
 # buffers of each connection open at once past the first, two of four
-# pages (tcp.rs, TBUF), of NTCP in all.
+# pages (tcp.rs, TBUF). A machine is provisioned for IPD_DEFAULT_CONNECTIONS
+# of ipd's NTCP (32), to keep test machines small; a test that needs more
+# passes connections= to ipd_pages, or its own ram_pages to run_image.
 IPD_HEAP_PAGES = 6
 IPD_CONNECTION_PAGES = 8
-IPD_NTCP = 8
+IPD_DEFAULT_CONNECTIONS = 8
 
 
-def ipd_pages(image: Image, connections: int = IPD_NTCP) -> int:
+def ipd_pages(image: Image, connections: int = IPD_DEFAULT_CONNECTIONS) -> int:
     """The pages of RAM run() gives the IP server in image past
     RAM_PAGES: its image's pages past one, each twice (in the image and
     in its process), the stack pages it maps at boot and its heap with
-    the buffers of as many connections open at once, every one it can
-    have unless a test says fewer. 0 for an image without it."""
+    the buffers of as many connections open at once as `connections`, by
+    default IPD_DEFAULT_CONNECTIONS, fewer than ipd's NTCP. 0 for an image without
+    it."""
     if "ip$ipd_main" not in image.labels:
         return 0
     pages = 2 * (image.symbols["IP_PAGES"] - 1) + image.symbols["IP_STACK_PAGES"]
