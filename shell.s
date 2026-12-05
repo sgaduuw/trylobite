@@ -42,3 +42,6 @@
         .include "user/netd.s"
         .section prog9, (P_PROG0 + 9 + FS_PAGES - 1) * PAGE, V_USER
         .include "user/ipd.s"
+# A program after the IP server would start IP_PAGES - 1 pages further on
+# too, at (P_PROG0 + n + FS_PAGES - 1 + IP_PAGES - 1) * PAGE, as
+# tests/test_init.py's do: the Rust server's image may take more than one.

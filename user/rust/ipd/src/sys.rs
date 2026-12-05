@@ -1,0 +1,140 @@
+//! The kernel's calls, through user/ipd-rs.s's stubs, as the file
+//! server has them (user/rust/fsd/src/sys.rs): `ip_sys` takes each
+//! argument as a signed i32, and leaves a1 to a5 for `ip_more`. Words
+//! that may not fit an i32 go through memory, with detrytus' word
+//! builtins, in a buffer user/ipd-rs.s lays out word-aligned, which Rust
+//! cannot do itself: a message's words, both ways, since an address is
+//! up to 2^32 - 1 and a word past that must reach the server whole to be
+//! refused; and a time.
+
+use crate::layout::*;
+
+unsafe extern "C" {
+    fn ip_sys(n: i32, a1: i32, a2: i32, a3: i32, a4: i32, a5: i32) -> i32;
+    fn ip_more(k: i32) -> i32;
+    fn ip_exit(code: i32) -> !;
+    /// SYS_CLOCK's seconds and microseconds, as two words at `out`.
+    fn ip_clock(out: *mut u8);
+    /// SYS_RECEIVE: a0 to a5 as six words at `out`.
+    fn ip_receive(out: *mut u8);
+    /// SYS_REPLY to `to` with the four words at `w`: a0, as an i32.
+    fn ip_reply(to: i32, w: *const u8) -> i32;
+    /// SYS_ALARM for the time whose low and high words are at `at`, as a
+    /// NOTE_ALARM notice: a0, as an i32.
+    fn ip_alarm(at: *const u8) -> i32;
+    #[link_name = "detrytus.lw"]
+    fn lw(p: *const u8) -> i64;
+    #[link_name = "detrytus.sw"]
+    fn sw(p: *mut u8, w: i64);
+    /// The word-aligned buffer (user/ipd-rs.s).
+    static ip_words: u8;
+}
+
+/// System call `n`: its a0.
+pub fn call(n: i64, a1: i64, a2: i64, a3: i64, a4: i64, a5: i64) -> i64 {
+    unsafe { ip_sys(n as i32, a1 as i32, a2 as i32, a3 as i32, a4 as i32, a5 as i32) as i64 }
+}
+
+/// What the last call left in a1 (k = 0) to a5 (k = 4).
+pub fn more(k: i32) -> i64 {
+    unsafe { ip_more(k) as i64 }
+}
+
+pub fn exit(code: i64) -> ! {
+    unsafe { ip_exit(code as i32) }
+}
+
+/// A message receive gave: who sent it (FROM_KERNEL for a notice), its
+/// operation (or the notice's NOTE_), its words after that, and the
+/// process it is for (the sender, unless that is a thread).
+#[derive(Clone, Copy)]
+pub struct Message {
+    pub from: i64,
+    pub op: i64,
+    pub a: [i64; 3],
+    pub whose: i64,
+}
+
+/// Wait for a call or a notice.
+pub fn receive() -> Message {
+    let w = words();
+    unsafe { ip_receive(w) };
+    Message {
+        from: word(w, 0),
+        op: word(w, 1),
+        a: [word(w, 2), word(w, 3), word(w, 4)],
+        whose: word(w, 5),
+    }
+}
+
+/// Answer the call of `to` with four words: 0, E_NOPROC.
+pub fn reply(to: i64, answer: [i64; 4]) -> i64 {
+    let w = words();
+    for (i, &x) in answer.iter().enumerate() {
+        set_word(w, i, x);
+    }
+    unsafe { ip_reply(to as i32, w) as i64 }
+}
+
+/// Copy `n` trytes from `from` in process `pid`, whose call is held, to
+/// `to`: 0, E_NOPROC, E_FAULT.
+pub fn copyin(pid: i64, from: i64, to: *mut u8, n: usize) -> i64 {
+    call(SYS_COPYIN, pid, from, addr(to), n as i64, 0)
+}
+
+/// Copy `n` trytes from `from` to `to` in process `pid`: as copyin.
+pub fn copyout(pid: i64, from: *const u8, to: i64, n: usize) -> i64 {
+    call(SYS_COPYOUT, pid, addr(from), to, n as i64, 0)
+}
+
+/// Make block window `k`: 0, E_INVAL, E_NOMEM.
+pub fn window(k: i64) -> i64 {
+    call(SYS_WINDOW, k, 0, 0, 0, 0)
+}
+
+/// Make the heap reach `end` (BRK_QUERY only asks): the break, E_NOMEM.
+pub fn brk(end: i64) -> i64 {
+    call(SYS_BRK, end, 0, 0, 0, 0)
+}
+
+/// A NOTE_SIGNAL notice for process `pid`: 0, E_NOPROC.
+pub fn notify(pid: i64) -> i64 {
+    call(SYS_NOTIFY, pid, 0, 0, 0, 0)
+}
+
+/// A NOTE_ALARM notice when the clock reaches the time whose low and
+/// high words are `low` and `high` (NO_ALARM, 0 cancels it): 0, E_INVAL.
+pub fn alarm(low: i64, high: i64) -> i64 {
+    let w = words();
+    set_word(w, 0, low);
+    set_word(w, 1, high);
+    unsafe { ip_alarm(w) as i64 }
+}
+
+/// The time of day: seconds since 1970 and microseconds.
+pub fn clock() -> (i64, i64) {
+    let w = words();
+    unsafe { ip_clock(w) };
+    (word(w, 0), word(w, 1))
+}
+
+/// Word `i` from the word-aligned address `p`.
+#[inline(always)]
+pub fn word(p: *const u8, i: usize) -> i64 {
+    unsafe { lw(p.wrapping_add(3 * i)) }
+}
+
+#[inline(always)]
+pub fn set_word(p: *mut u8, i: usize, w: i64) {
+    unsafe { sw(p.wrapping_add(3 * i), w) }
+}
+
+/// The words buffer: its first word's address (a word's centre).
+fn words() -> *mut u8 {
+    (&raw const ip_words).cast_mut()
+}
+
+/// An address as a call's argument.
+pub fn addr(p: *const u8) -> i64 {
+    p as usize as i64
+}

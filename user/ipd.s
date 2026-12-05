@@ -43,7 +43,8 @@
 #
 # Not a program on its own: a build includes it in a program's section.
 # Its labels all start with ip_, and its constants with IPD_, since it
-# shares the build's symbols.
+# shares the build's symbols. Its image takes one page, IP_PAGES, as the
+# Rust server's wrapper (user/ipd-rs.s) says how many its own takes.
 
         .compress
         .gp   USER_GP
@@ -3114,4 +3115,5 @@ ip_netname: .string "net"
 ip_myname:  .string "ipd"
 ip_end:
         .assert ip_end <= V_USER + 9842, "ipd's image outgrew its page: move a table to its heap"
+        .equ  IP_PAGES, 1
         .nocompress

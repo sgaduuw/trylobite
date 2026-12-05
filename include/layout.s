@@ -1348,6 +1348,8 @@
                                           # while it serves could be one the kernel
                                           # has not got, which ends it with the call
                                           # half done
+        .equ  IP_STACK_PAGES, 1           # and the IP server's, as the file
+                                          # server's (user/ipd-rs.s, ip_main)
         .equ  PCB_HEAP,   132             # pages of heap it has (brk), from leaf
                                           # entry PCB_IMAGE on: those entries say
                                           # which

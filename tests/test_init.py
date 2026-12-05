@@ -10,6 +10,7 @@ from tests.kernel import (
     bin_disk,
     repository_services,
     run_image,
+    with_ipd,
 )
 from tools.fs import Filesystem
 
@@ -31,7 +32,7 @@ def shell_build(**numbers: int):
     for name, number in numbers.items():
         line = next(s for s in source.splitlines() if f".equ  {name}," in s)
         source = source.replace(line, f"        .equ  {name}, {number}")
-    return _assemble(["-"], stdin=source)
+    return _assemble(["-"], stdin=with_ipd(source))
 
 
 def test_init_starts_the_servers_before_the_shell_and_ends_after_it():
@@ -90,13 +91,14 @@ def build_with(numbers: dict[str, int], *programs: str):
         line = next(s for s in source.splitlines() if f".equ  {name}," in s)
         source = source.replace(line, f"        .equ  {name}, {number}")
     source = source.replace(".equ  NPROG, 10", f".equ  NPROG, {10 + len(programs)}")
+    shift = "FS_PAGES - 1 + IP_PAGES - 1"  # the servers' pages past one
     for number, body in enumerate(programs, 10):
         source += f"""
-        .section prog{number}, (P_PROG0 + {number} + FS_PAGES - 1) * PAGE, V_USER
+        .section prog{number}, (P_PROG0 + {number} + {shift}) * PAGE, V_USER
         .gp   USER_GP
 {body}
 """
-    return _assemble(["-"], stdin=source)
+    return _assemble(["-"], stdin=with_ipd(source))
 
 
 def failing_server(name: str, protocol: str) -> str:

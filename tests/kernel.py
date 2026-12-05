@@ -160,6 +160,14 @@ def _assemble(args: list[str], stdin: str | None = None) -> Image:
 
 
 def assemble_file(path: Path) -> Image:
+    """The file assembled, with the Rust IP server in the assembly one's
+    place when rust_ipd() says so (a top such as shell.s includes it)."""
+    if rust_ipd():
+        source = path.read_text()
+        if _IPD_INCLUDE in source:
+            # On stdin, .include paths start from the working directory:
+            # the root, where the tops are.
+            return _assemble(["-"], stdin=with_ipd(source))
     return _assemble([str(path)])
 
 
@@ -232,6 +240,32 @@ SERVERS = {
     "net": "user/netd.s",
     "ip": "user/ipd.s",
 }
+# The servers whose image may take more than a page, and the symbol that
+# says how many: the build starts the next program's section that many
+# pages, less one, further on.
+PAGES_SYMBOLS = {"fs": "FS_PAGES", "ip": "IP_PAGES"}
+
+# While the IP server is ported to Rust, its wrapper user/ipd-rs.s stands
+# next to the assembly server, and TRYLOBITE_IPD=rust builds it in that
+# one's place: in build(), and in a top assemble_file reads (shell.s).
+_IPD_INCLUDE = f'.include "{SERVERS["ip"]}"'
+IPD_RUST = "user/ipd-rs.s"
+
+
+def rust_ipd() -> bool:
+    """Whether builds take the Rust IP server, asked at each build so that
+    a test can set it."""
+    return os.environ.get("TRYLOBITE_IPD") == "rust"
+
+
+def server_source(name: str) -> str:
+    """The file a build includes for server `name`."""
+    return IPD_RUST if name == "ip" and rust_ipd() else SERVERS[name]
+
+
+def with_ipd(source: str) -> str:
+    """source with the IP server's include the one rust_ipd() chooses."""
+    return source.replace(_IPD_INCLUDE, f'.include "{server_source("ip")}"')
 
 
 def start(program: int) -> str:
@@ -326,9 +360,10 @@ def build(
     disk_server, also the disk server (user/diskd.s), with files the
     file server (user/fsd.s) after it, and with console the console server
     (user/consd.s), with pipes the pipe server (user/piped.s), and with
-    net the network server (user/netd.s), all of which init starts
-    first. kernel is the file to include for the kernel: a test may give
-    a changed copy of include/kernel.s (tests/test_ipc.py)."""
+    net the network server (user/netd.s), and with ip the IP server
+    (server_source) after it, all of which init starts first. kernel is
+    the file to include for the kernel: a test may give a changed copy of
+    include/kernel.s (tests/test_ipc.py)."""
     init, prog1, prog2 = (
         one_page(find_servers(p, n), n) for n, p in enumerate((init, prog1, prog2))
     )
@@ -341,14 +376,14 @@ def build(
         *(["ip"] if ip else []),
     ]
     server = ""
-    shift = ""  # the file server's image takes FS_PAGES pages
+    shift = ""  # the pages past one of the images before (PAGES_SYMBOLS)
     for k, name in enumerate(servers, 3):
         server += f"""
         .section prog{k}, (P_PROG0 + {k}{shift}) * PAGE, V_USER
-        .include "{SERVERS[name]}"
+        .include "{server_source(name)}"
 """
-        if name == "fs":
-            shift = " + FS_PAGES - 1"
+        if name in PAGES_SYMBOLS:
+            shift += f" + {PAGES_SYMBOLS[name]} - 1"
     init = "".join(start(k) for k in range(3, 3 + len(servers))) + init
     source = f"""
         .equ  NPROG, {3 + len(servers)}
@@ -793,12 +828,16 @@ def run(
         init, prog1, prog2, RAM_PAGES, files, disk_server, console, pipes, net, ip
     )
     if ram_pages is None:
-        # RAM_PAGES, and the pages the file server's image takes past one,
-        # each twice: in the image and in its process; and the stack
-        # pages it maps at boot.
-        ram_pages = RAM_PAGES + 2 * (image.symbols.get("FS_PAGES", 1) - 1)
+        # RAM_PAGES, and the pages the file and IP servers' images take
+        # past one, each twice: in the image and in its process; and the
+        # stack pages each Rust server maps at boot.
+        ram_pages = RAM_PAGES + sum(
+            2 * (image.symbols.get(pages, 1) - 1) for pages in PAGES_SYMBOLS.values()
+        )
         if files:
             ram_pages += image.symbols["FS_STACK_PAGES"]
+        if ip and rust_ipd():
+            ram_pages += image.symbols["IP_STACK_PAGES"]
     return run_image(
         image, ram_pages, max_steps, harts, plug, unplug, input, disk, link, clock
     )
