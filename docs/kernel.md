@@ -1084,7 +1084,7 @@ call with `NT_SEND`, a frame and its length puts the frame on the wire
 and answers once it has left; with `NT_RECEIVE`, a buffer and its size,
 it answers with the length of the next frame to arrive, holding the call
 until there is one. A receive's buffer must hold the longest frame,
-`FRAME_MAX` (1,514) octets, or the call is `E_INVAL` as it arrives, so
+`FRAME_MAX` (19,683, a page) octets, or the call is `E_INVAL` as it arrives, so
 that no frame is ever too long to give. A frame leaves the server only
 when its reader has it: one whose copy to the buffer fails is answered
 `E_FAULT` and stays for the next reader, and so does one whose reader

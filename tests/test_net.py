@@ -19,7 +19,11 @@ FRAME = f"""
 frame:  .tryte 255, 255, 255, 255, 255, 255, 2, 0, 0, 0, 0, 1, 0x88, 0xB5
         .ascii "{PAYLOAD}"
 """
-BUFFER = "buf:    .zero 1800                     # a frame read in ends in a 0"
+# A receive says it has room for the longest frame, FRAME_MAX, a page,
+# as it must; the frames these tests send are short, and netd copies
+# only a frame's own octets, so a buffer in the program's one page holds
+# them. A frame read in ends in a 0.
+BUFFER = "buf:    .zero 1800"
 
 
 def run(*args, link="loop", **kwargs):
@@ -44,7 +48,7 @@ SEND = f"""
 
 RECEIVE = f"""
         la    s1, buf
-        li    s2, 1800
+        li    s2, FRAME_MAX
         {net_call("NT_RECEIVE", "s1", "s2")}"""
 
 
@@ -227,7 +231,7 @@ def test_a_receive_that_cannot_copy_out_keeps_the_frame():
         two_frames_then(
             f"""
         li    s1, V_USER + 9842 - 10   # runs past the caller's page
-        li    s2, 1800
+        li    s2, FRAME_MAX
         {net_call("NT_RECEIVE", "s1", "s2")}"""
         )
     )
@@ -252,7 +256,7 @@ def test_a_listener_whose_receive_faults_is_told_again():
         bnez  s4, 2f
         li    s1, V_USER + 9842 - 10   # the first runs past the page
 2:      addi  s4, s4, 1
-        li    s2, 1800
+        li    s2, FRAME_MAX
         {net_call("NT_RECEIVE", "s1", "s2")}
         li    t0, E_FAULT
         beq   a0, t0, 1b
@@ -320,6 +324,53 @@ def test_bad_lengths_are_refused():
 {BUFFER}
 """)
     assert result.code_of(0) == 0, result.console
+
+
+def test_a_page_sized_frame_passes_netd():
+    # A frame of a page, FRAME_MAX octets, octet i being i mod 251 (from
+    # the header on: the loopback link reads no address), goes out from
+    # the heap and comes back into it, cleared meanwhile: exit with the
+    # length received, or minus one plus the first octet that is wrong.
+    result = run(f"""
+        li    a0, SYS_BRK
+        li    a1, V_USER + 9842 + PAGE
+        sys
+        li    t0, V_USER + 9842
+        li    t1, 0
+1:      li    t2, 251
+        rem   t2, t1, t2
+        add   t3, t0, t1
+        st    t2, 0(t3)
+        addi  t1, t1, 1
+        li    t2, PAGE
+        blt   t1, t2, 1b
+        li    s1, V_USER + 9842
+        li    s2, PAGE
+        {net_call("NT_SEND", "s1", "s2")}
+        bnez  a0, 9f
+        li    t1, 0                    # cleared, so what comes back is new
+2:      add   t3, t0, t1
+        st    zero, 0(t3)
+        addi  t1, t1, 1
+        li    t2, PAGE
+        blt   t1, t2, 2b
+        {net_call("NT_RECEIVE", "s1", "s2")}
+        mv    s3, a0
+        li    t1, 0
+3:      li    t2, 251
+        rem   t2, t1, t2
+        add   t3, t0, t1
+        lt    t4, 0(t3)
+        bne   t2, t4, 8f
+        addi  t1, t1, 1
+        blt   t1, s3, 3b
+        mv    a0, s3
+        j     9f
+8:      li    a0, -1
+        sub   a0, a0, t1
+9:      {exit_with("a0")}
+""")
+    assert result.code_of(0) == fs.L["PAGE"], result.console
 
 
 def test_without_a_link_sends_and_receives_fail():
@@ -479,7 +530,7 @@ def test_a_frame_whose_reader_ends_before_its_answer_stays(monkeypatch):
     monkeypatch.setitem(kernel.SERVERS, "net", str(netd_killing_its_first_reader()))
     reader = f"""
         la    s1, rbuf
-        li    s2, 1800
+        li    s2, FRAME_MAX
         {net_call("NT_RECEIVE", "s1", "s2")}
         {exit_with("a0")}
 rbuf:   .zero 1800

@@ -70,16 +70,21 @@
         .equ  IPD_ECHOPORT, 7          # the echo service's port
         .equ  IPD_EPHEMERAL, 49152     # bind(0) chooses from here up
         .equ  IPD_ARPWAIT, 100000      # ticks a send waits for ARP
-        # Window 0: the frame being sent and the one looked at first, at
-        # the window's first tryte as netd's buffers are, each starting a
-        # word, so that the kernel copies a frame between them a word at a
-        # time (its memcpy takes words only when both ends start one);
-        # then the UDP slots, each starting a word too.
+        # This server takes frames no longer than Ethernet's, IPD_FRAME,
+        # and drops a longer one: the network server's frames reach a
+        # page (FRAME_MAX), which the Rust server takes (user/ipd-rs.s).
+        # Window 0: the frame being sent, at the window's first tryte as
+        # netd's buffers are, starting a word, so that the kernel copies a
+        # frame between them a word at a time (its memcpy takes words only
+        # when both ends start one); then the UDP slots, each starting a
+        # word too. Window 5 holds the frame looked at, from its first
+        # tryte: a receive asks room for the longest frame.
+        .equ  IPD_FRAME, 1514          # the longest frame this server takes
         .equ  IPD_TX, V_BLOCK + BLOCK_T0   # the frame being sent,
-        .equ  IPD_RX, IPD_TX + (FRAME_MAX + 2) / 3 * 3   # the one looked at
+        .equ  IPD_RX, V_BLOCK + 5 * PAGE + BLOCK_T0   # the one looked at
         .equ  IPD_SLOTS, 10            # datagrams kept for later receives,
         .equ  IPD_SLOT, 1602           # each in this many trytes of window 0
-        .equ  IPD_QBASE, IPD_RX + (FRAME_MAX + 2) / 3 * 3   # where slot 0 starts
+        .equ  IPD_QBASE, IPD_TX + (IPD_FRAME + 2) / 3 * 3   # where slot 0 starts
         .assert (IPD_TX + 1) % 3 == 0, "the frame sent starts a word"
         .assert (IPD_RX + 1) % 3 == 0, "the frame looked at starts a word"
         .assert (IPD_QBASE + 1) % 3 == 0, "the UDP slots start words"
@@ -89,7 +94,7 @@
         .equ  IPD_TBUFS, V_BLOCK + PAGE + BLOCK_T0   # windows 1 and 2: what
                                        # connections send, IPD_PERWIN to a window;
         .equ  IPD_RBUFS, IPD_TBUFS + 2 * PAGE   # windows 3 and 4: what they received
-        .equ  IPD_NWIN, 5              # block windows in all
+        .equ  IPD_NWIN, 6              # block windows in all
         .equ  IPD_TCP, 6               # the IP protocol
         .equ  IPD_NTCP, 8              # connections, their handles 0 to 7
         .equ  IPD_SEG, 1460            # the most a segment carries: our MSS, and
@@ -279,9 +284,10 @@ ip_main:
         li    a2, NT_LISTEN
         sys
         bltz  a0, ip_quit
-        li    s1, 0                    # windows: 0 for the UDP slots and
-1:      li    a0, SYS_WINDOW           # frames, 1 and 2 for what connections
-        mv    a1, s1                   # send, 3 and 4 for what they receive
+        li    s1, 0                    # windows: 0 for the UDP slots and the
+1:      li    a0, SYS_WINDOW           # frame sent, 1 and 2 for what
+        mv    a1, s1                   # connections send, 3 and 4 for what
+                                       # they receive, 5 for the frame received
         sys
         bltz  a0, ip_quit
         addi  s1, s1, 1
@@ -591,6 +597,8 @@ ip_frame:
         mv    s2, a0                   # s2: its length
         li    t0, IPD_HDR
         blt   s2, t0, ip_wait          # a failure is negative
+        li    t0, IPD_FRAME
+        bgt   s2, t0, ip_wait          # longer than this server takes
         li    s1, IPD_RX               # s1: the frame
         addi  a0, s1, IPD_TYPE
         li    a1, 2
