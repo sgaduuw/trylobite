@@ -1,0 +1,67 @@
+"""The servers tools/server.py builds Rust for: each one's crate, output,
+entry, prefix and stack, and which one a bare run builds."""
+
+from pathlib import Path
+
+import pytest
+
+from tools import server
+
+
+def test_the_file_server_is_described_as_it_always_was():
+    fsd = server.SERVERS["fsd"]
+    assert fsd.crate == server.ROOT / "user" / "rust" / "fsd"
+    assert fsd.out == server.ROOT / "user" / "fsd-rust.s"
+    assert (fsd.entry, fsd.prefix) == ("fsd_main", "fs$")
+    assert fsd.crates == ("fsd", "tryfs", "core")
+    assert fsd.asm == tuple(
+        server.ROOT / "user" / f for f in ("fsd.s", "fs_sum.s", "fs_copy.s")
+    )
+    assert fsd.recursive == {"4walk": 8}
+    assert fsd.stack_pages_symbol == "FS_STACK_PAGES"
+
+
+def test_the_ip_server_is_described():
+    ipd = server.SERVERS["ipd"]
+    assert ipd.crate == server.ROOT / "user" / "rust" / "ipd"
+    assert ipd.out == server.ROOT / "user" / "ipd-rust.s"
+    assert (ipd.entry, ipd.prefix) == ("ipd_main", "ip$")
+    assert ipd.crates == ("ipd", "core")
+    # The Rust server's wrapper is ipd-rs.s while the assembly ipd.s stays.
+    assert ipd.asm == tuple(
+        server.ROOT / "user" / f
+        for f in ("ipd-rs.s", "ip_sum.s", "ip_copy.s", "ip_rt.s")
+    )
+    assert ipd.recursive == {}
+    assert ipd.stack_pages_symbol == "IP_STACK_PAGES"
+
+
+def test_each_server_has_its_own_work_directory():
+    names = {server.work_dir(s).name.split("-")[1] for s in server.SERVERS.values()}
+    assert names == {"fsd", "ipd"}
+
+
+@pytest.fixture
+def built(monkeypatch):
+    """What a run of server.main asked build for: (server name, out)."""
+    asked = []
+    monkeypatch.setattr(server, "build", lambda *args: asked.append(args))
+    return asked
+
+
+def test_a_bare_run_builds_the_file_server(built):
+    assert server.main([]) == 0
+    assert built == [("fsd", server.SERVERS["fsd"].out)]
+
+
+def test_a_run_names_its_server_and_where_to_write(built):
+    assert server.main(["--server", "ipd", "-o", "x.s"]) == 0
+    assert built == [("ipd", Path("x.s"))]
+    assert server.main(["--server", "ipd"]) == 0
+    assert built[-1] == ("ipd", server.SERVERS["ipd"].out)
+
+
+def test_an_unknown_server_is_refused(built):
+    with pytest.raises(SystemExit):
+        server.main(["--server", "nope"])
+    assert built == []

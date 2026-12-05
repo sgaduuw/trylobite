@@ -12,6 +12,8 @@ from tools import fs, server
 from tools.fs import PAGE, Filesystem
 from tools.kernel import BuildError
 
+FSD = server.SERVERS["fsd"]
+
 L = fs.L
 
 # The file server's process number and its page count from procinfo,
@@ -69,12 +71,14 @@ def test_the_build_fits_the_deepest_call_in_the_stack_mapped_at_boot():
     # Down to the lowest word fs_main's store maps, V_USER - 9840 -
     # FS_STACK_PAGES * PAGE, less the assembly's largest frame, which the
     # translation's frames leave out.
-    budget = 9840 + L["FS_STACK_PAGES"] * L["PAGE"] - server.ASM_LEAF
-    assert server.ASM_LEAF >= 3  # fs_find's word at least (user/fsd.s)
-    assert server.check_stack(chain(budget - 3)) == budget - 3
-    assert server.check_stack(chain(budget)) == budget
+    leaf = server.asm_leaf([p.read_text() for p in FSD.asm])
+    budget = 9840 + L["FS_STACK_PAGES"] * L["PAGE"] - leaf
+    assert server.stack_budget(FSD) == budget
+    assert leaf >= 3  # fs_find's word at least (user/fsd.s)
+    assert server.check_stack(chain(budget - 3), FSD) == budget - 3
+    assert server.check_stack(chain(budget), FSD) == budget
     with pytest.raises(BuildError, match=rf"may take {budget + 1} trytes.*fsd_main"):
-        server.check_stack(chain(budget + 1))
+        server.check_stack(chain(budget + 1), FSD)
 
 
 def test_the_largest_assembly_frame_is_kept_off_the_stack():
@@ -191,15 +195,16 @@ vtable:
 
 
 def test_a_call_through_a_pointer_counts_against_the_stack():
+    stack = server.stack_budget(FSD)
     with pytest.raises(BuildError):
-        server.check_stack(through_a_pointer(server.STACK + 3))
-    assert server.check_stack(through_a_pointer(server.STACK)) == server.STACK
+        server.check_stack(through_a_pointer(stack + 3), FSD)
+    assert server.check_stack(through_a_pointer(stack), FSD) == stack
     # Any entry of a vtable's line, not only its first.
     shallow = (
-        through_a_pointer(server.STACK + 3).replace(
+        through_a_pointer(stack + 3).replace(
             ".tryte (g) % 256,", ".tryte (h) % 256, (h) / 256 % 256, (g) % 256,"
         )
         + "h:\n        ret\n"
     )
     with pytest.raises(BuildError):
-        server.check_stack(shallow)
+        server.check_stack(shallow, FSD)

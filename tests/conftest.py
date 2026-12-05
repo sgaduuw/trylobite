@@ -1,5 +1,5 @@
 """Run every test on a machine with one hart and on one with three, with
-the Rust parts of the kernel and file server built afresh first (in
+the Rust parts of the kernel and servers built afresh first (in
 parallel with pytest -n auto, as pytest-xdist runs them); and when
 a test finds a disk damaged, keep it, and how to replay the run that
 wrote it, in test-failures/ (or $TRYLOBITE_FAILURES)."""
@@ -34,25 +34,25 @@ FAILURES = Path(os.environ.get("TRYLOBITE_FAILURES") or kernel.ROOT / "test-fail
 
 def pytest_configure(config):
     """Build kernel/trykern.s, which include/kernel.s includes
-    (tools/kernel.py), and user/fsd-rust.s, which user/fsd.s does
-    (tools/server.py), once, before any test. In a parallel run
-    (pytest -n, pytest-xdist) the first process builds them, and every
-    program the tests use (those of bin/, sbin/ and tests/, which
-    tests/kernel.py keeps built; `prebuild` makes them in parallel),
-    before its workers start, and the host tool tools/rust/tryfs, which
-    the workers run as $TRYFS; a worker builds other Rust in a directory
-    of its own."""
+    (tools/kernel.py), and the servers' Rust, user/fsd-rust.s, which
+    user/fsd.s includes (tools/server.py), once, before any test. In a
+    parallel run (pytest -n, pytest-xdist) the first process builds them,
+    and every program the tests use (those of bin/, sbin/ and tests/,
+    which tests/kernel.py keeps built; `prebuild` makes them in
+    parallel), before its workers start, and the host tool
+    tools/rust/tryfs, which the workers run as $TRYFS; a worker builds
+    other Rust in a directory of its own."""
     worker = os.environ.get("PYTEST_XDIST_WORKER")
     if worker:
         os.environ["TRYLOBITE_RUST_DIR"] = str(fs.rust_work_dir(worker))
         return
     try:
         kernel_rust.build()
-        server_rust.build()
+        for name, server in server_rust.SERVERS.items():
+            if server.crate.exists():  # ipd's has to be written first
+                server_rust.build(name)
     except kernel_rust.BuildError as e:
-        pytest.exit(
-            f"cannot build the kernel's or file server's Rust: {e}", returncode=1
-        )
+        pytest.exit(f"cannot build the kernel's or a server's Rust: {e}", returncode=1)
     if config.getoption("numprocesses", None):
         # Workers inherit $TRYFS and never run cargo for the host tool:
         # even with nothing to rebuild, cargo removes target/release/tryfs
