@@ -1994,6 +1994,10 @@ environment, which is the file's keys:
 # wwwroot is the default site's root, /var/www if not given. A vhost
 # serves its names (split at spaces) from its own root:
 #   wwwroot=/var/www
+# workers, timeout and keepalive are given below, with these defaults:
+#   workers=8
+#   timeout=10
+#   keepalive=5
 #   vhost.site1.name=www.example.nl example.nl
 #   vhost.site1.wwwroot=/srv/example
 svc.cmd=httpd
@@ -2024,9 +2028,9 @@ a 2,187-byte buffer, so its size is not bounded by the heap: a
 408,000-byte file was served byte-identical on a
 machine of 149 RAM pages, where the earlier httpd, which read it whole,
 exited 101 (tests/test_httpd.py, measured 2026-12-03 at d2acd8f). Every
-reply is `HTTP/1.0` with `Connection: close`, one connection at a time.
-HTTP/1.1, keep-alive, concurrent connections and read timeouts are a
-later batch. Each request is logged on standard error in the Combined Log
+reply's status line says `HTTP/1.1`, and the connection stays open for
+the next request unless the reply says `Connection: close` (below), as
+it does to an `HTTP/1.0` request. Each request is logged on standard error in the Combined Log
 Format, `httpd: FROM - - [TIME] "REQUEST LINE" STATUS BYTES "REFERER"
 "USER-AGENT" host=HOST`. TIME is UTC, as `15/Jan/2027:08:00:00 +0000`,
 taken when the connection is accepted, before the head is read (a bare
@@ -2048,9 +2052,40 @@ so the service shows in `svctl ls stopped`, not `svctl ls failed`, and
 `svctl check httpd` says `httpd(failed)` and exits 1. The reason is on
 the console only: svctl does not show the last exit.
 
-httpd's program is 57,282 trytes (4 image pages), up from 27,778 (2
-pages) for the demo it replaced (measured 2026-12-03, `built` at
-e4f7a11 and b92a52c). CONTEXT.md has the figures and what they cost.
+**Several clients at once.** `main` accepts and queues each connection
+for a pool of `workers` threads (1 to 24, 8 if not given); one logger
+thread writes the log lines, so that no worker waits on standard error.
+A worker serves a connection's requests one after another, pipelined or
+not, until the client closes it or a reply says `Connection: close`: an
+`HTTP/1.0` request, one that asks for it, a refusal (a `400`, `408` or
+`431`), a body longer than 65,536 bytes (a shorter one is read and
+passed over), httpd ending, or a connection waiting for a
+worker. `timeout` (seconds, 1 to 600, 10 if not given) is the time a
+write may go without any of it going in, and the time a request head has
+in all (from its first byte, on a connection kept open): a head part-sent
+when it runs out is logged as a `408` and closed unanswered, silence
+closes unlogged. `keepalive` (seconds, 0 to 600, 5 if not given) is how
+long a connection may idle after a reply, 0 closing at once. A worker
+waits on an idle connection in slices of one second, each a read with a
+one-second limit (`IO_TIMEOUT`, above), and looks for a connection
+waiting between them, which it gives way to by closing the idle one. A
+slice that times out is "look again", never a failure. Ticks are machine
+steps, so on a busy machine a one-second slice may be short. A line for
+the log that finds its queue (256 lines) full is dropped, not waited for,
+and counted: the logger says `httpd: N log lines dropped` on standard
+error before the next lines it writes. With `-n COUNT`, the worker that
+answers the COUNTth request closes the queue and the last worker to end
+waits for the logger and ends the process, so every line is written first.
+Each thread's stack is a 16,384-tryte block of the heap and each worker
+holds a 19,629-byte buffer and a 4,096-byte head buffer: a worker is
+about 40,000 trytes (two pages), so the default 8 take about 16 pages
+and 24 about 49; a machine of RAM too small for them cannot start httpd
+(`workers=1` is the key for a small one).
+
+httpd's program is 61,879 trytes (4 image pages), up from 48,698 (3) on
+main before HTTP/1.1 and the pool (measured 2026-12-05, `built`), and from
+27,778 (2 pages) for the demo it replaced (2026-12-03, b92a52c).
+CONTEXT.md has the figures and what they cost.
 
 **A process that leaves the group.** svcd's services are in svcd's
 process group (init's `killpg` ends them with it), and so are their

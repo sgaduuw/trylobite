@@ -23,14 +23,19 @@
 //! Rust, over trystd's net (a TcpListener) and fs, with tryhttp for
 //! everything that does no I/O.
 //!
-//! Several clients at once: main accepts, gives each connection
-//! `timeout` seconds for a read or a write to make progress, and queues
-//! it for a pool of `workers` threads; one logger thread writes the log
-//! lines they queue, so that no worker waits on standard error, and a
-//! line that finds the log queue full is dropped and counted instead.
-//! With -n, the worker that answers the COUNTth request ends the
-//! connection queue; the last worker to stop waits for the logger to
-//! write every queued line, then ends the process.
+//! Several clients at once, in threads: main accepts, gives each
+//! connection `timeout` seconds for a write to make progress, and queues
+//! it for a pool of `workers` threads (the keys `workers`, 8 if not
+//! given, 1 to 24, `timeout`, 10, and `keepalive`, 5, below); one logger
+//! thread writes the log lines they queue, so that no worker waits on
+//! standard error. A line that finds the log queue full (LOG_LINES) is
+//! dropped, not waited for, and counted: the logger says
+//! `httpd: N log lines dropped` on standard error, ahead of the next
+//! lines it writes, for the N dropped since its last line. With -n, the
+//! worker that answers the COUNTth request ends the connection queue;
+//! the last worker to stop waits for the logger to write every queued
+//! line, then ends the process. Each thread's stack is 16,384 trytes of
+//! the heap, so a worker costs about 40,000 with its buffers.
 //!
 //! A connection carries requests one after another, pipelined or not,
 //! each answered in turn, until the client closes it or a reply says
@@ -40,7 +45,10 @@
 //! `timeout` seconds in all; a part of one when they run out is logged
 //! as a 408 and closed unanswered, silence closed unlogged. A connection
 //! that idles `keepalive` seconds after a reply closes, and gives way
-//! sooner, within a second, to one that is waiting.
+//! sooner, within a second, to one that is waiting. A worker waits on
+//! an idle connection in slices of one second (IDLE_CHECK), looking for
+//! a waiting connection between them: a timeout of a slice is "look
+//! again", never a failure.
 #![no_std]
 
 extern crate alloc;

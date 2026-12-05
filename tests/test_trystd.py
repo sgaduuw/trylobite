@@ -201,7 +201,7 @@ def test_httpd_serves_files_that_fetch_gets(shell):
         "$ httpd -n 1 -p 8080 | fetch -i -\n"
         'httpd: 10.0.0.2:49153 - - - "GET / HTTP/1.0" 200 12 "-" "trylobite-fetch" '
         "host=10.0.0.2:8080\n"
-        "HTTP/1.0 200 OK\nContent-Type: text/html; charset=utf-8\n"
+        "HTTP/1.1 200 OK\nContent-Type: text/html; charset=utf-8\n"
         "Content-Length: 12\nLast-Modified: Fri, 15 Jan 2027 08:00:00 GMT\n"
         f"Connection: close\n\n{NOTES}"
         "$ httpd -n 1 -p 8080 | { read u; fetch ${u}nope; }\n"
