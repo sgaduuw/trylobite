@@ -14,7 +14,7 @@ use crate::fs::Fs;
 use crate::key::{self, Key};
 use crate::layout::*;
 use crate::node;
-use crate::store::Store;
+use crate::store::{Slot, Store};
 use crate::Result;
 
 /// Levels a tree may have: far more than growth or churn reaches (churn
@@ -70,6 +70,36 @@ impl Item {
 }
 
 impl<S: Store> Fs<S> {
+    /// node::find in leaf `b`, in slot `s`, starting where the last
+    /// search in it ended (`cursor`) if the tree has not changed since,
+    /// and remember where this one ends. A file read through looks up its
+    /// extents in turn, each after the last in the same leaf: from the
+    /// first item, each walk passed every earlier inode's items again.
+    ///
+    /// The generation is what makes a block's reuse safe: a committed
+    /// leaf that changes is copied and its block freed, and two commits
+    /// on the block may hold another leaf, its items elsewhere, while
+    /// the cursor still names it (nothing but a search of a committed
+    /// leaf replaces it). Every change moves the generation on, so a
+    /// position is used only in the tree it was found in. Only a leaf
+    /// checked against its parent's sum is remembered, so that a leaf
+    /// read again from the disk within that tree is the same node, its
+    /// items where they were: not a fresh one, which may be written early
+    /// and read back checked by its own sum alone, nor the root a delete
+    /// gave way to before the commit, checked the same way (Fs::child).
+    fn find_in(&mut self, b: i64, s: Slot, k: &[i64], strict: bool) -> (usize, bool) {
+        let from = match self.cursor {
+            Some((cb, pos, g)) if cb == b && g == self.generation => pos,
+            _ => node::ITEMS,
+        };
+        let (pos, exact) = node::find_from(&self.store, s, from, k, strict);
+        let own_sum_only = self.fresh.has(b) || (b == self.root && b != self.live.root);
+        if pos < node::end(&self.store, s) && !own_sum_only {
+            self.cursor = Some((b, pos, self.generation));
+        }
+        (pos, exact)
+    }
+
     /// Go down from the root to the leaf that holds `k`, or would.
     fn descend(&mut self, k: &[i64], path: &mut Path) -> Result<()> {
         let mut b = self.root;
@@ -135,7 +165,7 @@ impl<S: Store> Fs<S> {
                 b = node::value(&self.store, s, pos, CH_BLOCK as usize);
                 sum = node::value(&self.store, s, pos, CH_SUM as usize);
             };
-            let (pos, _) = node::find(&self.store, s, kw, strict);
+            let (pos, _) = self.find_in(b, s, kw, strict);
             if pos < node::end(&self.store, s) {
                 node::key_into(&self.store, s, pos, &mut out.key);
                 out.len = node::vlen(&self.store, s, pos).min(VALUE_MAX);
@@ -238,7 +268,7 @@ impl<S: Store> Fs<S> {
         self.descend(k.words(), &mut path)?;
         let b = path.block[path.depth - 1];
         let s = self.node(b)?;
-        let (pos, exact) = node::find(&self.store, s, k.words(), false);
+        let (pos, exact) = self.find_in(b, s, k.words(), false);
         if !exact {
             return Ok(None);
         }

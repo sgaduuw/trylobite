@@ -61,15 +61,16 @@ pub fn sum(p: *const u8, n: usize, skip: usize) -> i64 {
     word(out, 0)
 }
 
-/// node::find in the leaf whose first word is at `node` (user/fsd.s's
-/// fs_find): the position of the first item whose key is `k` or more
-/// (more when `strict`), and whether it is `k`.
-pub fn find(node: *const u8, k: &[i64], strict: bool) -> (usize, bool) {
+/// node::find_from in the leaf whose first word is at `node` (user/fsd.s's
+/// fs_find), the walk starting at `from`: the position of the first item
+/// whose key is `k` or more (more when `strict`), and whether it is `k`.
+pub fn find(node: *const u8, from: usize, k: &[i64], strict: bool) -> (usize, bool) {
     let key = (&raw const fs_key).cast_mut();
     let out = (&raw const fs_found).cast_mut();
     for (i, &w) in k.iter().enumerate() {
         set_word(key, i, w);
     }
+    set_word(out, 0, from as i64); // where fs_find starts
     unsafe { fs_find(node, key, k.len() as i32, strict as i32, out) };
     (word(out, 0) as usize, word(out, 1) != 0)
 }

@@ -800,7 +800,7 @@ boot, with one store into the lowest of them, so that no page is taken
 while it serves a call: one the kernel had run out of then would end
 the server with the call half done. `tools/server.py` checks that its
 deepest chain of calls fits in what boot mapped, down to the lowest
-word of those pages less the largest frame of `user/fsd.s`'s assembly
+word of those pages less the largest frame of its assembly
 (`fs_find`'s word), 29,520 trytes, a call through a pointer counted as
 a call to every function whose address the translation stores, and fails
 the build if it does not; it measured 9,504 on 2026-12-03 (9,225 at
@@ -810,9 +810,13 @@ Its state, 65,784 trytes measured on 2026-12-01, most of it the records
 of its `NFILE` open files, then four sets of blocks (in use, fresh,
 freed and held) and each process's current directory and umask, is in
 its heap (`brk`), not its image, where those zeros would take pages.
-Searching a leaf is a loop in `user/fsd.s` (a name's code points are
-its words' trytes), and summing a block, a node or a data block, is
-`user/fs_sum.s`, which `user/fsd.s` includes: ISA 0.15's `wsum`, this
+Searching a leaf is a loop in `user/fs_find.s` (a name's code points
+are its words' trytes), which starts where the last search in the same
+leaf ended (the leaf cursor, CONTEXT.md) when the tree has not changed
+since and the item there is no more than the key, so a file read
+through finds each extent past the last without walking every earlier
+inode's items again; and summing a block, a node or a data block, is
+`user/fs_sum.s`, which `user/fsd.s` includes with it: ISA 0.15's `wsum`, this
 very sum as one instruction, over the words before the one counted as
 0 and over those after it. Both avoid Rust's 64-bit arithmetic, which
 takes dozens of steps for each number; the crate's `Store` trait lets a
@@ -828,7 +832,10 @@ to make room only if it is fresh, since nothing on the disk points to
 it yet. Each window is a page the kernel makes (`window`) the first
 time the server reads into it; with no free page for one, the call
 fails with `E_NOMEM`. The server also remembers the last few inodes and
-extents it read, until the tree changes. It finds the disk server by
+extents it read, each extent with its blocks' sums, until the tree
+changes: a file read through looks up each extent once, not each block,
+and a block of a remembered extent is checked against the sum
+remembered for it. It finds the disk server by
 its name, `disk`, when it starts, waiting for it; with none, or one of
 another protocol, every call finds no filesystem.
 

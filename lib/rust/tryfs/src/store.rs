@@ -75,9 +75,10 @@ pub trait Store {
         sum
     }
 
-    /// In the leaf in slot `s`, node::find's answer, if the store can
-    /// work it out faster than node::find's own loop.
-    fn find(&self, _s: Slot, _k: &[i64], _strict: bool) -> Option<(usize, bool)> {
+    /// In the leaf in slot `s`, node::find_from's answer for a walk that
+    /// may start at `from` (ITEMS or an item's position), if the store
+    /// can work it out faster than node::find_from's own loop.
+    fn find(&self, _s: Slot, _from: usize, _k: &[i64], _strict: bool) -> Option<(usize, bool)> {
         None
     }
 

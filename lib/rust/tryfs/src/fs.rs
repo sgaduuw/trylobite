@@ -27,7 +27,7 @@
 //! boot record alone names.
 
 use crate::bits::Bits;
-use crate::extent::{ExtentHead, extent_ok};
+use crate::extent::{Extent, ExtentHead, extent_ok};
 use crate::layout::*;
 use crate::node;
 use crate::store::{Slot, Store};
@@ -305,12 +305,13 @@ pub struct Fs<S: Store> {
     /// time opens it.
     pub(crate) reserve_open: bool,
     /// The inodes iget last read or iput last wrote, and the extents
-    /// bmap last found: (inode, first file block, blocks, first disk
-    /// block), CACHED of each, the oldest replaced. A file read a few
-    /// trytes at a time asks for both again and again, and so do two
-    /// read at once; a change to a record forgets what they hold of it.
+    /// bmap last found, their sums with them, CACHED of each, the oldest
+    /// replaced. A file read a few trytes at a time asks for both again
+    /// and again, and so do two read at once, and a file read through
+    /// asks for each block's sum once; a change to a record forgets what
+    /// they hold of it.
     pub(crate) icache: [Option<Inode>; CACHED],
-    pub(crate) ecache: [Option<(i64, i64, i64, i64)>; CACHED],
+    pub(crate) ecache: [Option<CachedExtent>; CACHED],
     pub(crate) inext: usize,
     pub(crate) enext: usize,
     /// Where read_at last found inline values: (inode, leaf block, first
@@ -319,6 +320,11 @@ pub struct Fs<S: Store> {
     /// leaf alone, as a cached block's read loads its block (crate::inline).
     pub(crate) vcache: [Option<(i64, i64, usize, usize, i64)>; CACHED],
     pub(crate) vnext: usize,
+    /// Where the last search in a leaf ended (`Fs::find_in`): (leaf
+    /// block, the item's position, generation). The next search in that
+    /// leaf starts there when its key is no less than the item's, as long
+    /// as the tree has not changed; only a leaf not fresh is remembered.
+    pub(crate) cursor: Option<(i64, usize, i64)>,
     /// Moves on at every change to the tree ([`Fs::forget_for`]). A
     /// place in the tree is good only at the generation it was found at:
     /// any change may move every value in a leaf, or split it, and asking
@@ -331,6 +337,16 @@ pub struct Fs<S: Store> {
 }
 
 pub(crate) const CACHED: usize = 4;
+
+/// An extent bmap found, as [`Fs::ecache`] keeps it: its inode, its first
+/// file block, and itself, every block's sum with it, so that a block of
+/// it read for the first time is checked with no lookup of its sum.
+#[derive(Clone, Copy)]
+pub(crate) struct CachedExtent {
+    pub ino: i64,
+    pub first: i64,
+    pub e: Extent,
+}
 
 /// A superblock word's index from its offset from the block's centre.
 pub(crate) const fn word_of(offset: i64) -> usize {
@@ -367,6 +383,7 @@ impl<S: Store> Fs<S> {
             enext: 0,
             vcache: [None; CACHED],
             vnext: 0,
+            cursor: None,
             generation: 0,
             bad_block: NO_BLOCK,
         }
@@ -1115,7 +1132,7 @@ impl<S: Store> Fs<S> {
             }
             K_EXTENT => {
                 for c in self.ecache.iter_mut() {
-                    if matches!(c, Some(e) if e.0 == ino) {
+                    if matches!(c, Some(e) if e.ino == ino) {
                         *c = None;
                     }
                 }
@@ -1124,12 +1141,14 @@ impl<S: Store> Fs<S> {
         }
     }
 
-    /// Forget every inode, extent and inline value's place cached: the
-    /// tree is not what it was (an abort, a mount, a reset).
+    /// Forget every inode, extent and inline value's place cached, and
+    /// the leaf cursor: the tree is not what it was (an abort, a mount, a
+    /// reset).
     pub(crate) fn forget_cached(&mut self) {
         self.icache = [None; CACHED];
         self.ecache = [None; CACHED];
         self.vcache = [None; CACHED];
+        self.cursor = None;
     }
 
     pub(crate) fn cache_inode(&mut self, node: &Inode) {
@@ -1143,9 +1162,10 @@ impl<S: Store> Fs<S> {
         self.icache[k] = Some(*node);
     }
 
-    pub(crate) fn cache_extent(&mut self, e: (i64, i64, i64, i64)) {
+    /// Keep extent `e` of inode `ino`, whose first file block is `first`.
+    pub(crate) fn cache_extent(&mut self, ino: i64, first: i64, e: &Extent) {
         self.enext = (self.enext + 1) % CACHED;
-        self.ecache[self.enext] = Some(e);
+        self.ecache[self.enext] = Some(CachedExtent { ino, first, e: *e });
     }
 
     /// How many blocks are free, counting those this call freed and those

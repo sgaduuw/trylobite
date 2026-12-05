@@ -74,7 +74,7 @@ def test_the_build_fits_the_deepest_call_in_the_stack_mapped_at_boot():
     leaf = server.asm_leaf([p.read_text() for p in FSD.asm])
     budget = 9840 + L["FS_STACK_PAGES"] * L["PAGE"] - leaf
     assert server.stack_budget(FSD) == budget
-    assert leaf >= 3  # fs_find's word at least (user/fsd.s)
+    assert leaf >= 3  # fs_find's word at least (user/fs_find.s)
     assert server.check_stack(chain(budget - 3), FSD) == budget - 3
     assert server.check_stack(chain(budget), FSD) == budget
     with pytest.raises(BuildError, match=rf"may take {budget + 1} trytes.*fsd_main"):

@@ -13,7 +13,7 @@
 //! block is read into a window ([`Fs::read_block`]).
 
 use crate::extent::Extent;
-use crate::fs::Fs;
+use crate::fs::{CachedExtent, Fs};
 use crate::key::Key;
 use crate::layout::*;
 use crate::store::{Slot, Store};
@@ -21,29 +21,26 @@ use crate::tree::{Item, VALUE_MAX};
 use crate::Result;
 
 impl<S: Store> Fs<S> {
-    /// The disk block of file block `fb` of inode `ino`, if an extent
-    /// bmap found lately covers it.
-    fn cached_block(&self, ino: i64, fb: i64) -> Option<i64> {
-        for &(i, first, len, start) in self.ecache.iter().flatten() {
-            if i == ino && first <= fb && fb < first + len {
-                return Some(start + fb - first);
-            }
-        }
-        None
+    /// The extent bmap found lately (`ecache`) that covers file block
+    /// `fb` of inode `ino`, if one does.
+    fn cached(&self, ino: i64, fb: i64) -> Option<&CachedExtent> {
+        self.ecache.iter().flatten().find(|c| c.ino == ino && c.first <= fb && fb < c.first + c.e.len)
     }
 
     /// The disk block holding file block `fb` of inode `ino`, or NO_BLOCK
     /// for a hole.
     pub fn bmap(&mut self, ino: i64, fb: i64) -> Result<i64> {
-        if let Some(b) = self.cached_block(ino, fb) {
-            return Ok(b);
-        }
         Ok(self.bmap_sum(ino, fb)?.0)
     }
 
     /// The disk block holding file block `fb` of inode `ino` and the sum
-    /// its extent records for it, or (NO_BLOCK, 0) for a hole.
+    /// its extent records for it, or (NO_BLOCK, 0) for a hole: from the
+    /// extent cache when an extent there covers it, with no lookup.
     pub fn bmap_sum(&mut self, ino: i64, fb: i64) -> Result<(i64, i64)> {
+        if let Some(c) = self.cached(ino, fb) {
+            let i = (fb - c.first) as usize;
+            return Ok((c.e.start + i as i64, c.e.sums[i]));
+        }
         let (mut b, mut sum) = ([NO_BLOCK], [0]);
         self.bmap_sums(ino, fb, &mut b, &mut sum)?;
         Ok((b[0], sum[0]))
@@ -53,8 +50,9 @@ impl<S: Store> Fs<S> {
     /// as `blocks` has room for (and `sums`, which must be as long), and
     /// the sum each one's extent records: NO_BLOCK and 0 for a hole. One
     /// tree lookup an extent, not a block, for a program load, which wants
-    /// a window's worth at once. Not inlined, so that its Item and extent
-    /// are not in the frame of its callers, on the file server's stack.
+    /// a window's worth at once, and none for an extent cached. Not
+    /// inlined, so that its Item and extent are not in the frame of its
+    /// callers, on the file server's stack.
     #[inline(never)]
     pub fn bmap_sums(&mut self, ino: i64, fb: i64, blocks: &mut [i64], sums: &mut [i64]) -> Result<()> {
         let mut it = Item::new();
@@ -65,28 +63,40 @@ impl<S: Store> Fs<S> {
             // Holes from at: up to the next extent, or all that are left
             // when there is none.
             let mut run = left;
-            if self.seek(&Key::extent(ino, at), true, &mut it)? && it.key.ino() == ino && it.key.kind() == K_EXTENT {
-                let end = it.key.w[2];
+            let mut found = self.cached(ino, at).map(|c| (c.first, c.e));
+            if found.is_none()
+                && self.seek(&Key::extent(ino, at), true, &mut it)?
+                && it.key.ino() == ino
+                && it.key.kind() == K_EXTENT
+            {
                 let e = Extent::from_value(it.value()).ok_or(E_IO)?;
-                let first = e.first(end);
+                let first = e.first(it.key.w[2]);
                 if first <= at {
-                    self.cache_extent((ino, first, e.len, e.start));
-                    // at < end, which seek found it by: from block at -
-                    // first of it to its end, or as many as are left.
-                    let n = (end - at).min(left) as usize;
+                    self.cache_extent(ino, first, &e);
+                    found = Some((first, e));
+                } else {
+                    run = (first - at).min(left);
+                }
+            }
+            match found {
+                Some((first, e)) => {
+                    // at is in it (seek found it as the first extent
+                    // ending after at): from block at - first of it to its
+                    // end, or as many as are left.
+                    let n = (first + e.len - at).min(left) as usize;
                     let i = (at - first) as usize;
                     for j in 0..n {
                         blocks[k + j] = e.start + (i + j) as i64;
                         sums[k + j] = e.sums[i + j];
                     }
                     k += n;
-                    continue;
                 }
-                run = (first - at).min(left);
+                None => {
+                    blocks[k..k + run as usize].fill(NO_BLOCK);
+                    sums[k..k + run as usize].fill(0);
+                    k += run as usize;
+                }
             }
-            blocks[k..k + run as usize].fill(NO_BLOCK);
-            sums[k..k + run as usize].fill(0);
-            k += run as usize;
         }
         Ok(())
     }
@@ -120,18 +130,12 @@ impl<S: Store> Fs<S> {
     /// The slot holding file block `fb` of inode `ino`, its data checked
     /// against the sum its extent records, or None for a hole (which
     /// reads as zeros). E_IO if the block is not what was written.
-    /// A block already in a window and checked costs no tree lookup while
-    /// its extent is cached (`ecache`, the last few bmap found): the sum
-    /// is looked up only for one not checked yet or not cached, and the
-    /// slot loaded again after the lookup, which reads nodes and may have
-    /// taken it.
+    /// A block costs no tree lookup while its extent is cached (`ecache`,
+    /// the last few bmap found, with their sums), checked or not: a file
+    /// read through looks up each extent once, not each block. The
+    /// lookup, when there is one, comes before the block is loaded, since
+    /// it reads nodes, which may take the block's slot.
     pub fn read_block(&mut self, ino: i64, fb: i64) -> Result<Option<Slot>> {
-        if let Some(b) = self.cached_block(ino, fb) {
-            let s = self.store.load(b)?;
-            if self.store.checked(s) {
-                return Ok(Some(s));
-            }
-        }
         let (b, sum) = self.bmap_sum(ino, fb)?;
         if b == NO_BLOCK {
             return Ok(None);
