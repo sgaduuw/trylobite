@@ -1,24 +1,27 @@
 //! The IP server: the layer of the network stack above the network
 //! server, speaking ARP, ICMP, UDP and TCP over IPv4 for the calls of
 //! IP_PROTOCOL (include/layout.s). It is ported from user/ipd.s, which
-//! serves meanwhile, behaviour for behaviour; so far it has ARP, IPv4,
-//! ICMP echo and UDP (arp.rs, ip.rs, udp.rs), over the frames of
-//! frame.rs, and answers IP_PING, IP_ADDRESS, IP_CONFIG, IP_NAMESERVER,
-//! IP_BIND, IP_SEND and IP_RECEIVE, and any other call with E_INVAL. Its
-//! address is 10.0.0.2/24 with gateway 10.0.0.1 until IP_CONFIG says
-//! otherwise. It keeps the name server's address for resolvers
-//! (IP_NAMESERVER, 10.0.0.3 until set) but asks it nothing.
+//! serves meanwhile, behaviour for behaviour: ARP, IPv4, ICMP echo, UDP
+//! and TCP (arp.rs, ip.rs, udp.rs, tcp.rs and held.rs), over the frames
+//! of frame.rs. It answers IP_PING, IP_ADDRESS, IP_CONFIG, IP_NAMESERVER,
+//! IP_BIND, IP_SEND, IP_RECEIVE, IP_CONNECT, IP_LISTEN and IP_ACCEPT, and
+//! IO_READ, IO_WRITE and IO_SHUTDOWN on a connection's descriptor, and
+//! any other call with E_INVAL. Its address is 10.0.0.2/24 with gateway
+//! 10.0.0.1 until IP_CONFIG says otherwise. It keeps the name server's
+//! address for resolvers (IP_NAMESERVER, 10.0.0.3 until set) but asks it
+//! nothing.
 //!
 //! Like every server it waits only in its own receive. The network server
 //! notifies it (NOTE_SIGNAL) when a frame waits, and NT_RECEIVE then takes
 //! the frame at once; a ping's time limit is its alarm (SYS_ALARM), which
 //! comes as NOTE_ALARM, set for the earliest of everything that waits for
-//! a time (`Server::rearm`), as are a UDP receive's and a send's waiting
-//! for ARP. What waits for ARP is looked at again before each receive.
+//! a time (`Server::rearm`), as are a UDP receive's, a send's waiting
+//! for ARP and each connection's. What waits for ARP is looked at again
+//! before each receive, and what connections can move.
 //!
 //! Its state is one `Server`, in its heap rather than its image, as the
-//! file server's is (user/rust/fsd), and after it UDP's table of NPROC
-//! entries.
+//! file server's is (user/rust/fsd), and after it the tables of NPROC
+//! entries, UDP's and TCP's, the connections and their buffers.
 
 #![no_std]
 
@@ -27,7 +30,9 @@ mod sys;
 
 mod arp;
 mod frame;
+mod held;
 mod ip;
+mod tcp;
 mod udp;
 
 pub mod layout {
@@ -56,7 +61,8 @@ pub struct Server {
     pub arp: arp::Cache,        // what ARP has said
     pub ping: Option<ip::Ping>, // the ping under way
     pub udp: udp::Udp,          // the ports, and what waits on them
-    pub ephem: u32,             // the port bind(0) tries next
+    pub tcp: tcp::Tcp,          // the connections, listeners and held calls
+    pub ephem: u32,             // the port bind(0) or a connect tries next
 }
 
 /// A time on the clock, which counts in 54 trits: `high` x 3^27 + `low`,
@@ -82,7 +88,9 @@ impl Time {
     }
 }
 
-/// The earlier of two times, either of which may be none.
+/// The earlier of two times, either of which may be none. Inlined, as a
+/// call would copy each time through memory.
+#[inline(always)]
 pub fn earliest(a: Option<Time>, b: Option<Time>) -> Option<Time> {
     match (a, b) {
         (Some(a), Some(b)) => Some(a.min(b)),
@@ -90,26 +98,63 @@ pub fn earliest(a: Option<Time>, b: Option<Time>) -> Option<Time> {
     }
 }
 
-/// Room for `n` of `T` at the heap's end, which grows to hold them.
-fn grow<T>(n: usize) -> *mut T {
-    let align = core::mem::align_of::<T>() as i64;
-    let at = (sys::brk(BRK_QUERY) + align - 1) & -align;
-    let end = at + (n * core::mem::size_of::<T>()) as i64;
-    if sys::brk(end) < 0 {
-        sys::exit(E_NOMEM);
+/// Processes, each with an entry in the per-process tables.
+pub const NP: usize = NPROC as usize;
+
+/// A process number from the kernel, as a table index.
+pub fn index(pid: i64) -> Option<usize> {
+    usize::try_from(pid).ok().filter(|&p| p < NP)
+}
+
+/// The heap as startup fills it: the first tryte past what it has taken.
+/// The kernel's break is in whole pages, so each thing taken goes on from
+/// the last, not from the break.
+struct Heap(i64);
+
+impl Heap {
+    fn new() -> Heap {
+        Heap(sys::brk(BRK_QUERY))
     }
-    at as usize as *mut T
+
+    /// Room for `n` of `T` at the heap's end, which grows to hold them.
+    fn grow<T>(&mut self, n: usize) -> *mut T {
+        let align = core::mem::align_of::<T>() as i64;
+        let at = (self.0 + align - 1) & -align;
+        self.0 = at + (n * core::mem::size_of::<T>()) as i64;
+        if sys::brk(self.0) < 0 {
+            sys::exit(E_NOMEM);
+        }
+        at as usize as *mut T
+    }
+
+    /// Room for `n` trytes from the start of a word, so that the kernel
+    /// copies to and from them a word at a time (its memcpy takes words
+    /// only when both ends start one), as from user/ipd.s's windows.
+    fn words(&mut self, n: usize) -> *mut u8 {
+        self.0 += (-(self.0 + 1)).rem_euclid(3); // a word starts at 3k - 1
+        self.grow::<u8>(n)
+    }
+
+    /// A table of `N` entries, each `x`, written in its place.
+    fn table<T: Copy, const N: usize>(&mut self, x: T) -> &'static mut [T; N] {
+        let at = self.grow::<T>(N);
+        for i in 0..N {
+            unsafe { at.add(i).write(x) };
+        }
+        unsafe { &mut *at.cast::<[T; N]>() }
+    }
 }
 
 /// The server's state, in its heap, made new: the `Server`, then UDP's
-/// table, each entry written in its place.
+/// table, TCP's, the connections and their buffers, each entry written
+/// in its place.
 fn server() -> &'static mut Server {
-    let srv = grow::<Server>(1);
-    let procs = grow::<udp::Proc>(udp::NP);
-    for p in 0..udp::NP {
-        unsafe { procs.add(p).write(udp::Proc::NONE) };
-    }
-    let procs = unsafe { &mut *procs.cast::<[udp::Proc; udp::NP]>() };
+    let mut heap = Heap::new();
+    let srv = heap.grow::<Server>(1);
+    let procs = heap.table(udp::Proc::NONE);
+    let tcbs = heap.table(tcp::Tcb::FREE);
+    let (ports, calls) = (heap.table(0), heap.table(None));
+    let tcp = tcp::Tcp::new(ports, calls, tcbs, heap.words(tcp::BUFS));
     let new = Server {
         net: E_NOPROC,
         mac: Mac::NONE,
@@ -121,6 +166,7 @@ fn server() -> &'static mut Server {
         arp: arp::Cache::new(),
         ping: None,
         udp: udp::Udp::new(procs),
+        tcp,
         ephem: udp::EPHEMERAL,
     };
     unsafe {
@@ -174,6 +220,7 @@ pub extern "C" fn ipd_main() -> ! {
 impl Server {
     /// Take one call or notice and answer it, or hold it.
     fn serve(&mut self) {
+        tcp::serve(self); // what connections can move
         udp::ready(self); // a send that ARP has answered for
         ip::ready(self); // and a ping
         let m = sys::receive();
@@ -201,6 +248,19 @@ impl Server {
             IP_RECEIVE => match udp::receive(self, m.from, m.a) {
                 Some(r) => r,
                 None => return, // waiting for a datagram
+            },
+            IP_CONNECT => match tcp::connect(self, m.from, m.a) {
+                Some(r) => r,
+                None => return, // until it is open, or fails
+            },
+            IP_LISTEN => tcp::listen(self, m.from, m.a[0]),
+            IP_ACCEPT => match tcp::accept(self, m.from) {
+                Some(r) => r,
+                None => return, // held
+            },
+            IO_READ | IO_WRITE | IO_SHUTDOWN => match tcp::io(self, m.from, m.op, m.a) {
+                Some(r) => r,
+                None => return, // held
             },
             _ => E_INVAL,
         };
@@ -236,16 +296,18 @@ impl Server {
         was
     }
 
-    /// A notice from the kernel, about process `pid`. Without the network
-    /// server it can do nothing more; what another process held goes with
-    /// it.
+    /// A notice from the kernel, about process `pid` (for NOTE_CLOSED, the
+    /// handle no descriptor names now). Without the network server it can
+    /// do nothing more; what another process held goes with it.
     fn notice(&mut self, what: i64, pid: i64) {
         match what {
             NOTE_SIGNAL if pid == self.net => self.frame(),
             NOTE_ALARM => self.alarm(),
+            NOTE_CLOSED => tcp::closed(self, pid),
             NOTE_ENDED if pid == self.net => sys::exit(E_IO),
             NOTE_ENDED => {
                 udp::ended(self, pid);
+                tcp::ended(self, pid);
                 match self.ping {
                     Some(p) if p.pid == pid => ip::forget(self), // nobody to answer
                     _ => self.rearm(),
@@ -256,11 +318,12 @@ impl Server {
     }
 
     /// The time has come for something: fail each receive, send or ping
-    /// whose time is up.
+    /// whose time is up, and send again what a connection has waited too
+    /// long to see acknowledged.
     fn alarm(&mut self) {
         udp::expire(self, Time::now());
-        // TCP's timers come here, so the clock is read again after them.
-        let now = Time::now();
+        tcp::timers(self);
+        let now = Time::now(); // read again, after the connections' work
         udp::expire_send(self, now);
         match self.ping {
             Some(p) if p.dead <= now => ip::done(self, E_TIMEDOUT),
@@ -283,10 +346,11 @@ impl Server {
     }
 
     /// Set the alarm for the earliest time anything waits for: the ping's
-    /// time limit, a send's ARP wait, each receive's time limit; cancel it
-    /// if nothing waits for a time.
+    /// time limit, a send's ARP wait, each receive's time limit, each
+    /// connection's; cancel it if nothing waits for a time.
     pub fn rearm(&mut self) {
         let first = earliest(self.ping.map(|p| p.dead), self.udp.earliest());
+        let first = earliest(first, self.tcp.earliest());
         match first {
             Some(t) => sys::alarm(t.low, t.high),
             None => sys::alarm(NO_ALARM, 0),

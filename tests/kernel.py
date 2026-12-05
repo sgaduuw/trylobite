@@ -171,6 +171,32 @@ def assemble_file(path: Path) -> Image:
     return _assemble([str(path)])
 
 
+def ipd_pages(image: Image) -> int:
+    """The pages of RAM run() gives the IP server in image past those of
+    the assembly one: its image's pages past one, each twice (in the
+    image and in its process), and the stack pages the Rust server maps
+    at boot. 0 for the assembly one."""
+    pages = 2 * (image.symbols.get("IP_PAGES", 1) - 1)
+    if "ip$ipd_main" in image.labels:
+        pages += image.symbols["IP_STACK_PAGES"]
+    return pages
+
+
+def assemble_with_ipd(path: Path, ipd: str) -> Image:
+    """The file assembled with the assembly IP server ("asm") or, while
+    it is ported, the Rust one ("rust"), whatever the environment says:
+    for a module's image, built once for each server."""
+    was = os.environ.pop("TRYLOBITE_IPD", None)
+    try:
+        if ipd == "rust":
+            os.environ["TRYLOBITE_IPD"] = "rust"
+        return assemble_file(path)
+    finally:
+        os.environ.pop("TRYLOBITE_IPD", None)
+        if was is not None:
+            os.environ["TRYLOBITE_IPD"] = was
+
+
 EXIT = "li a0, SYS_EXIT\n        sys"
 DONE = f"li a1, 0\n        {EXIT}"
 

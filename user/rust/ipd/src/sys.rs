@@ -25,6 +25,12 @@ unsafe extern "C" {
     /// The Internet checksum of `n` octets at `p`, starting from the sum
     /// `start` (user/ip_sum.s).
     fn ip_sum(p: *const u8, n: i32, start: i32) -> i32;
+    /// Copy `n` trytes from `from` to `to`, first to last, so `to` may be
+    /// below `from` where they overlap (user/ip_copy.s).
+    fn ip_tcopy(from: *const u8, to: *mut u8, n: i32);
+    /// Drop the first `n` of the `len` trytes at `buf`, moving the rest to
+    /// its start (user/ip_copy.s).
+    fn ip_tshift(buf: *mut u8, len: i32, n: i32);
     /// The `n` trytes at `p`, each with its sign, as base 256: a word at
     /// `out` (user/ipd-rs.s).
     fn ip_tgetn(p: *const u8, n: i32, out: *mut u8);
@@ -104,6 +110,18 @@ pub fn copyout(pid: i64, from: *const u8, to: i64, n: usize) -> i64 {
     call(SYS_COPYOUT, pid, addr(from), to, n as i64, 0)
 }
 
+/// Reserve a descriptor of process `pid`'s for a handle to come: the
+/// descriptor, E_MFILE, E_NOPROC.
+pub fn reserve(pid: i64) -> i64 {
+    call(SYS_RESERVE, pid, 0, 0, 0, 0)
+}
+
+/// Put handle `handle` in process `pid`'s descriptor `fd`, reserved
+/// before: the descriptor, or why not.
+pub fn fill(pid: i64, fd: i64, handle: usize) -> i64 {
+    call(SYS_FILL, pid, fd, handle as i64, 0, 0)
+}
+
 /// Make block window `k`: 0, E_INVAL, E_NOMEM.
 pub fn window(k: i64) -> i64 {
     call(SYS_WINDOW, k, 0, 0, 0, 0)
@@ -145,6 +163,12 @@ pub fn now() -> (i64, i64) {
     }
 }
 
+/// The clock's low word alone, as user/ipd.s reads it for a round trip
+/// or a first sequence number.
+pub fn time() -> i64 {
+    unsafe { csrr(CSR_TIME) }
+}
+
 /// The time `ticks` from now (0 <= ticks, a word), its low and high
 /// words: a low word that passes the largest word wraps, as the machine's
 /// add does, and carries into the high (user/ipd.s's ip_later).
@@ -173,6 +197,18 @@ pub fn tgetn(p: *const u8, n: usize) -> i64 {
 /// does: octets when `v` fits them, and that server's trytes when not.
 pub fn tputn(p: *mut u8, v: i32, n: usize) {
     unsafe { ip_tputn(p, v, n as i32) }
+}
+
+/// Copy `n` trytes from `from` to `to` (`ip_tcopy`): every move of a
+/// connection's octets goes through it or `shift`.
+pub fn copy(from: *const u8, to: *mut u8, n: usize) {
+    unsafe { ip_tcopy(from, to, n as i32) }
+}
+
+/// Drop the first `n` of the `len` trytes at `buf`, moving the rest to its
+/// start (`ip_tshift`).
+pub fn shift(buf: *mut u8, len: usize, n: usize) {
+    unsafe { ip_tshift(buf, len as i32, n as i32) }
 }
 
 /// The time of day: seconds since 1970 and microseconds.

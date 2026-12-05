@@ -89,6 +89,18 @@ def harts(request, monkeypatch):
     return request.param
 
 
+@pytest.fixture(params=["asm", "rust"])
+def ipd(request, monkeypatch):
+    """The IP server a test's builds take: the assembly one, user/ipd.s,
+    or, while it is ported, the Rust one (TRYLOBITE_IPD=rust,
+    tests/kernel.py), whatever the environment says."""
+    if request.param == "rust":
+        monkeypatch.setenv("TRYLOBITE_IPD", "rust")
+    else:
+        monkeypatch.delenv("TRYLOBITE_IPD", raising=False)
+    return request.param
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     outcome = yield

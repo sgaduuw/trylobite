@@ -6,7 +6,7 @@
 
 use crate::frame::{self, DST, Frame, HDR, Mac, SRC, T_IP, TYPE};
 use crate::layout::*;
-use crate::{Server, Time, arp, sys, udp};
+use crate::{Server, Time, arp, sys, tcp, udp};
 
 /// An IPv4 header after the Ethernet header: version and length,
 const VHL: usize = HDR;
@@ -132,8 +132,8 @@ pub fn input(srv: &mut Server, len: usize) {
     if f.sum(HDR, ihl, 0) != 0 {
         return; // damaged
     }
-    // TCP is taken here once its module comes.
     match proto {
+        tcp::TCP => tcp::input(srv, HDR + ihl, total - ihl),
         UDP => udp::input(srv, HDR + ihl, total - ihl, dst),
         ICMP => icmp(srv, HDR + ihl, total - ihl),
         _ => {}

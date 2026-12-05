@@ -3,8 +3,8 @@ network server. On a loopback link every frame it sends comes back to
 it, so pinging its own address runs the whole exchange: an ARP request
 and its reply, an echo request and its reply, each sent and taken in.
 
-While the server is ported to Rust (user/rust/ipd), the tests of what
-it has so far run twice, through the `ipd` fixture: with the assembly
+While the server is ported to Rust (user/rust/ipd), its tests run
+twice, through the `ipd` fixture (tests/conftest.py): with the assembly
 server and with the Rust one (TRYLOBITE_IPD=rust, tests/kernel.py)."""
 
 import re
@@ -24,17 +24,6 @@ WAIT = 100_000  # rounds a ping may take: each frame waits up to 1,000 for the l
 def run(*args, link="loop", **kwargs):
     """A run with the network and IP servers, processes 1 and 2."""
     return run_kernel(*args, ip=True, link=link, **kwargs)
-
-
-@pytest.fixture(params=["asm", "rust"])
-def ipd(request, monkeypatch):
-    """The IP server a test's builds take: the assembly one, user/ipd.s,
-    or the Rust one (TRYLOBITE_IPD=rust), whatever the environment says."""
-    if request.param == "rust":
-        monkeypatch.setenv("TRYLOBITE_IPD", "rust")
-    else:
-        monkeypatch.delenv("TRYLOBITE_IPD", raising=False)
-    return request.param
 
 
 def ip_call(op: str, *words: int | str) -> str:
@@ -757,6 +746,7 @@ def close(fd: str) -> str:
         sys"""
 
 
+@pytest.mark.usefixtures("ipd")
 def test_a_connection_to_its_own_port_carries_data_both_ways():
     # One process listens, connects to itself and accepts: s1 is the
     # connecting end, s2 the accepted one.
@@ -798,6 +788,7 @@ def test_a_connection_to_its_own_port_carries_data_both_ways():
     assert result.exit_code == 0
 
 
+@pytest.mark.usefixtures("ipd")
 def test_tcp_calls_refuse_what_cannot_be_done():
     result = run(
         report(
@@ -838,6 +829,7 @@ def connect_retrying(port: int) -> str:
 SENT = 7000  # octets: more than a buffer of three segments, so the window slides
 
 
+@pytest.mark.usefixtures("ipd")
 @pytest.mark.parametrize("pause", [0, 700_000], ids=["reading", "pausing"])
 def test_a_stream_longer_than_the_buffers_arrives_whole_and_in_order(pause):
     # Init connects to program 1 and sends SENT octets, octet i being
@@ -908,6 +900,7 @@ out:    .zero {SENT}
     assert result.code_of(3) == weighted, result.console
 
 
+@pytest.mark.usefixtures("ipd")
 def test_a_listener_that_ends_resets_what_it_did_not_accept():
     # Program 1 listens and exits without accepting: the connection init
     # made to it is reset, and init's read says so.
@@ -937,6 +930,7 @@ def test_a_listener_that_ends_resets_what_it_did_not_accept():
     assert result.code_of(0) == L["E_RESET"], result.console
 
 
+@pytest.mark.usefixtures("ipd")
 def test_shutdown_ends_one_direction_and_leaves_the_other():
     result = run(
         report(
@@ -993,6 +987,7 @@ def close_fd(fd: int) -> str:
 LAST = L["NDESC"] - 1
 
 
+@pytest.mark.usefixtures("ipd")
 def test_an_accept_with_no_descriptor_free_leaves_the_connection_queued():
     # The connection waits, established, for an accept the caller can
     # take: what came on it is still there, and the other end was never
@@ -1021,6 +1016,7 @@ def test_an_accept_with_no_descriptor_free_leaves_the_connection_queued():
     ], result.console
 
 
+@pytest.mark.usefixtures("ipd")
 def test_a_connect_with_no_descriptor_free_sends_nothing():
     # Nothing goes on the wire: a connect to a port nobody listens on
     # would be refused only after its SYN, and a connect to the listener
@@ -1048,6 +1044,7 @@ def test_a_connect_with_no_descriptor_free_sends_nothing():
     ], result.console
 
 
+@pytest.mark.usefixtures("ipd")
 def test_two_threads_connect_at_once_each_with_its_own_descriptor():
     # The thread's connect waits for ARP that never answers, its
     # descriptor 0 reserved meanwhile; the first thread's connect takes
@@ -1076,6 +1073,7 @@ t_side: {ip_call("IP_CONNECT", OURS + 7, 9000)}
 TBUF = 3 * 1460  # octets a connection holds each way (IPD_TBUF in user/ipd.s)
 
 
+@pytest.mark.usefixtures("ipd")
 def test_a_tcp_read_that_cannot_copy_out_leaves_the_octets():
     # s1 closes after writing, so each read finds the octets or the end
     # and none waits for ever.
@@ -1101,6 +1099,41 @@ def test_a_tcp_read_that_cannot_copy_out_leaves_the_octets():
     ], result.console
 
 
+FAR = 1 << 40  # an address past what an i32 holds: no process has it
+
+
+@pytest.mark.usefixtures("ipd")
+def test_read_into_a_faulting_buffer():
+    # A read into a buffer outside the caller, far past its address space
+    # either way, is E_FAULT and takes nothing: the next read, into a good
+    # buffer, gets the octets (asking for FAR, a word past an i32: what
+    # there is), and the connection lives on, carrying data the other way
+    # and then its end.
+    result = run(
+        report(
+            ip_call("IP_LISTEN", 9000),
+            ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
+            ip_call("IP_ACCEPT") + "\n        mv    s2, a0",
+            io("SYS_WRITE", "s1", "hello", 5),
+            io("SYS_READ", "s2", str(FAR), 5),
+            io("SYS_READ", "s2", str(-FAR), 5),
+            io("SYS_READ", "s2", "rbuf", FAR),
+            tryte_at("rbuf", 4),
+            io("SYS_WRITE", "s2", "hello", 2),
+            io("SYS_READ", "s1"),
+            close("s1"),
+            io("SYS_READ", "s2"),  # the end
+            close("s2"),
+            data='hello: .ascii "hello"\n' + RBUF,
+        )
+    )
+    assert said(result) == [
+        *(0, 0, 1, 5),
+        *(L["E_FAULT"], L["E_FAULT"], 5, ord("o"), 2, 2, 0, 0, 0),
+    ], result.console
+
+
+@pytest.mark.usefixtures("ipd")
 def test_a_tcp_write_whose_copy_in_fails_part_way_says_how_much_went_in():
     # From TBUF octets before the end of the image's page, a write of
     # more than TBUF: the first TBUF go in at once, and once they are
@@ -1126,6 +1159,7 @@ def test_a_tcp_write_whose_copy_in_fails_part_way_says_how_much_went_in():
 HELD = 2 * TBUF + 1000  # more than our buffer and the other end's window
 
 
+@pytest.mark.usefixtures("ipd")
 def test_a_tcp_write_held_when_the_connection_resets_says_how_much_went_in():
     # Program 1 listens and, at init's go, ends without accepting, which
     # resets the connection program 2 made to it. Program 2 connects,
@@ -1174,6 +1208,7 @@ def test_a_tcp_write_held_when_the_connection_resets_says_how_much_went_in():
 LONG = "".join(f"line {i:02} {'x' * 31}\n" for i in range(75))
 
 
+@pytest.mark.usefixtures("ipd")
 def test_nc_talks_tcp_to_the_echo_service():
     result = run_image(
         assemble_file(ROOT / "shell.s"),
@@ -1203,6 +1238,7 @@ def test_nc_talks_tcp_to_the_echo_service():
 DNSD = ROOT / "tests" / "dnsd.tc"  # a name server with a fixed table
 
 
+@pytest.mark.usefixtures("ipd")
 def test_names_resolve_through_the_name_server():
     # dnsd serves on the machine's own address while the program after it
     # in the pipe resolves; dnsd ARGS feeds that program ARGS.

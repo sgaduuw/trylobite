@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+from tests.kernel import ROOT, assemble_with_ipd, bin_disk, run_image
 
 DHCPSD = ROOT / "tests" / "dhcpsd.rs"
 
@@ -15,14 +15,8 @@ DHCPSD = ROOT / "tests" / "dhcpsd.rs"
 @pytest.fixture(scope="module", params=["asm", "rust"])
 def shell(request):
     """The shell's image, with the assembly IP server or, while it is
-    ported, the Rust one (TRYLOBITE_IPD=rust, tests/kernel.py): the
-    image is all the choice touches."""
-    with pytest.MonkeyPatch.context() as mp:
-        if request.param == "rust":
-            mp.setenv("TRYLOBITE_IPD", "rust")
-        else:
-            mp.delenv("TRYLOBITE_IPD", raising=False)
-        return assemble_file(ROOT / "shell.s")
+    ported, the Rust one: the image is all the choice touches."""
+    return assemble_with_ipd(ROOT / "shell.s", request.param)
 
 
 def session(shell, typed: str, etc_init: str | None = None) -> str:

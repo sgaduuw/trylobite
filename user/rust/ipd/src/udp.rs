@@ -20,7 +20,7 @@
 use crate::frame::{Frame, Mac, SRC};
 use crate::ip::{self, EVERYONE, IHDR, ISRC, UDP};
 use crate::layout::*;
-use crate::{Server, Time, arp, earliest, sys};
+use crate::{NP, Server, Time, arp, earliest, index, sys};
 
 /// A UDP header, from its start, and the data after it.
 const SPORT: usize = 0;
@@ -41,9 +41,6 @@ const MOST: usize = DATAGRAM_MAX as usize + PEER;
 const ECHO: u32 = 7;
 pub const EPHEMERAL: u32 = 49_152;
 const PORTS: u32 = 65_536;
-
-/// Processes, each with an entry in the table.
-pub const NP: usize = NPROC as usize;
 
 /// Datagrams kept for later receives, each in `SLOT` trytes of window 2,
 /// from its first tryte, so that each starts a word.
@@ -157,11 +154,6 @@ impl Udp {
     }
 }
 
-/// A process number from the kernel, as a table index.
-fn index(pid: i64) -> Option<usize> {
-    usize::try_from(pid).ok().filter(|&p| p < NP)
-}
-
 /// IP_BIND: bind(port) for process `pid`: give it `port`, or with 0 a free
 /// one, in place of any it had.
 pub fn bind(srv: &mut Server, pid: i64, port: i64) -> i64 {
@@ -273,7 +265,7 @@ fn address() -> i64 {
 fn out(srv: &mut Server, to: Mac, sport: u32, n: usize) -> i64 {
     let f = Frame::SEND;
     let dst = address() as u32; // read before the header covers them
-    let dport = sys::tgetn(f.at(CLIENT + 4), 2) as i32; // |dport| < 2^17
+    let dport = sys::tgetn(f.at(CLIENT + 4), 2) as i32; // |dport| < 2^22
     let len = n - PEER + UDATA; // the UDP length
     f.put_n(IHDR + SPORT, sport, 2);
     sys::tputn(f.at(IHDR + DPORT), dport, 2);
