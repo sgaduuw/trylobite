@@ -31,6 +31,12 @@ unsafe extern "C" {
     fn ip_tgetn(p: *const u8, n: i32, out: *mut u8);
     /// `v` as `n` trytes at `p`, by rem and div by 256 (user/ipd.s).
     fn ip_tputn(p: *mut u8, v: i32, n: i32);
+    /// The number in the `n` octets at `p`, 2 to 4, most significant
+    /// first (user/ip_order.s).
+    fn ip_ngetn(p: *const u8, n: i32) -> u32;
+    /// `v` as `n` octets at `p`, 2 to 4, most significant first
+    /// (user/ip_order.s).
+    fn ip_nputn(p: *mut u8, v: u32, n: i32);
     #[link_name = "detrytus.csrr"]
     fn csrr(csr: i32) -> i64;
     #[link_name = "detrytus.lw"]
@@ -185,6 +191,20 @@ pub fn tgetn(p: *const u8, n: usize) -> i64 {
 /// not.
 pub fn tputn(p: *mut u8, v: i32, n: usize) {
     unsafe { ip_tputn(p, v, n as i32) }
+}
+
+/// The number in the `n` octets at `p`, 2 to 4, most significant first:
+/// `bldn` or `bldnh` (`ip_ngetn`).
+#[inline(always)]
+pub fn getn(p: *const u8, n: usize) -> u32 {
+    unsafe { ip_ngetn(p, n as i32) }
+}
+
+/// Write `v` as `n` octets at `p`, 2 to 4, most significant first: `bstn`
+/// or `bstnh` (`ip_nputn`).
+#[inline(always)]
+pub fn putn(p: *mut u8, v: u32, n: usize) {
+    unsafe { ip_nputn(p, v, n as i32) }
 }
 
 /// Copy `n` trytes from `from` to `to` (`ip_tcopy`): every move of a

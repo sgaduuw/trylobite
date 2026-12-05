@@ -169,6 +169,7 @@ ip_tputn:
 
         .include "ip_sum.s"
         .include "ip_copy.s"
+        .include "ip_order.s"
         .include "ip_rt.s"
         .nocompress
 

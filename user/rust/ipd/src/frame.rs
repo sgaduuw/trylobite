@@ -67,20 +67,16 @@ impl Frame {
         unsafe { *self.0.add(at) = v as u8 }
     }
 
-    /// The big-endian number in the `n` octets at `at`, 1 to 4.
+    /// The big-endian number in the `n` octets at `at`, 2 to 4.
+    #[inline(always)]
     pub fn get_n(self, at: usize, n: usize) -> u32 {
-        let mut v = 0;
-        for i in 0..n {
-            v = v << 8 | self.get(at + i);
-        }
-        v
+        sys::getn(self.0.wrapping_add(at), n)
     }
 
-    /// Write `v` as `n` big-endian octets at `at`, 1 to 4.
+    /// Write `v` as `n` big-endian octets at `at`, 2 to 4.
+    #[inline(always)]
     pub fn put_n(self, at: usize, v: u32, n: usize) {
-        for i in 0..n {
-            self.put(at + n - 1 - i, v >> (8 * i));
-        }
+        sys::putn(self.0.wrapping_add(at), v, n)
     }
 
     /// The Ethernet address at `at`.
