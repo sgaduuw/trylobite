@@ -85,7 +85,10 @@ def test_an_event_wakes_hart_0_when_it_has_nothing_to_do():
         li    a1, 0
         sys
     """
-    result = run(init, LONG, harts=3, plug=[(400_000, 2)])  # once init is gone
+    # The plug must come once init is gone and before the child ends:
+    # 2026-12-05 that was from about 60000 to 400000 at one build and to
+    # 385000 at the next, a faster kernel, so it comes at 200000.
+    result = run(init, LONG, harts=3, plug=[(200_000, 2)])
     lines = result.console.splitlines()
     assert lines.index("trylobite: process 0 exited with code 0") < lines.index(
         "trylobite: hart 2 joined"
