@@ -12,7 +12,9 @@
 # the disk's interrupt after each command and goes back to receive, so it
 # takes calls while the disk works; each waits in dk_ops, one per process
 # (a process has one call at a time), and the next is started, in process
-# order after the last, when the one in flight is done.
+# order after the last, when the one in flight is done. dk_queued counts
+# the calls waiting there, so that with none the server does not look
+# through all NPROC entries for one.
 #
 # The disk is told once where its list is: one word, dk_list, the
 # physical page of window 0. Every command moves one block (COUNT, 1 at
@@ -84,7 +86,12 @@ dk_wait:
         addi  a1, a1, 1                # 0 there means no call
         la    t0, dk_ops
         add   t0, t0, t1
-        sw    a1, 0(t0)
+        lw    t2, 0(t0)                # a call where there was none:
+        bnez  t2, 2f                   # one more waits
+        lw    t2, dk_queued
+        addi  t2, t2, 1
+        sw    t2, dk_queued
+2:      sw    a1, 0(t0)
         la    t0, dk_blocks
         add   t0, t0, t1
         sw    a2, 0(t0)
@@ -92,8 +99,15 @@ dk_wait:
         add   t0, t0, t1
         sw    a3, 0(t0)
         lw    t0, dk_cur
-        bltz  t0, dk_next              # idle: start it now
-        j     dk_wait
+        bgez  t0, dk_wait              # busy: it waits its turn
+        lw    t0, dk_queued            # idle, and it is the only call
+        li    t2, 1                    # waiting (the usual one, from
+        bne   t0, t2, dk_next          # a lone client): start it now,
+        mv    s2, t1                   # with no lap of dk_ops from
+        la    t0, dk_ops               # dk_last to find it
+        add   t0, t0, s2
+        mv    t1, a1
+        j     dk_start
 
 # dk_answer: reply a5 to process s0, and go back to waiting.
 dk_answer:
@@ -115,8 +129,13 @@ dk_notice:
         mul   t0, a2, t0
         la    t1, dk_ops
         add   t1, t1, t0
-        sw    zero, 0(t1)
-        lw    t0, dk_cur
+        lw    t0, 0(t1)
+        beqz  t0, 1f                   # none waited (the one in flight
+        sw    zero, 0(t1)              # is not in dk_ops): count stays
+        lw    t0, dk_queued
+        addi  t0, t0, -1
+        sw    t0, dk_queued
+1:      lw    t0, dk_cur
         bne   t0, a2, dk_wait
         li    t0, 1                    # the command in flight is nobody's
         sw    t0, dk_gone              # now, and the number may come back
@@ -158,6 +177,8 @@ dk_done:
 # dk_next: start the next waiting call, after the last one started, if
 # any is waiting.
 dk_next:
+        lw    t0, dk_queued
+        beqz  t0, dk_wait              # none: nothing to look for
         lw    s0, dk_last
         li    s1, NPROC                # s1: how many are left to look at
 1:      addi  s0, s0, 1
@@ -174,10 +195,14 @@ dk_next:
         bnez  s1, 1b
         j     dk_wait
 
-# dk_start: give the disk process s0's call, its entry in dk_ops at t0
-# and its op plus 1 in t1. A write first copies the caller's buffer in.
+# dk_start: give the disk process s0's call, its entry in dk_ops at t0,
+# its op plus 1 in t1 and its entries' offset in s2. A write first
+# copies the caller's buffer in.
 dk_start:
         sw    zero, 0(t0)
+        lw    t0, dk_queued            # one fewer waits
+        addi  t0, t0, -1
+        sw    t0, dk_queued
         sw    s0, dk_last
         addi  t1, t1, -1
         sw    t1, dk_op
@@ -219,6 +244,7 @@ dk_gone: .word 0                       # 1 if that process has ended since
 dk_op:  .word 0                        # ... its operation,
 dk_buf: .word 0                        # and its buffer
 dk_last: .word NPROC - 1               # whose call was started last
+dk_queued: .word 0                     # how many calls wait in dk_ops
 dk_list: .word 0                       # the disk's list: window 0's page
 dk_ops: .words NPROC                   # each process's waiting call: its
 dk_blocks: .words NPROC                # operation plus 1 (0 for none), the
