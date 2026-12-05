@@ -4,6 +4,8 @@ page-sized buffer of the caller's, usually a block window, which
 SYS_WINDOW makes. The server drives the block device: its registers are
 mapped into it, and its interrupts come to it as notices."""
 
+import pytest
+
 from tests.kernel import EXIT, exit_with, new_disk, wait_for
 from tests.kernel import run as run_kernel
 from tests.test_files import L, report, said
@@ -165,6 +167,95 @@ def test_two_processes_using_the_disk_at_once_each_get_their_block():
     result = run(init, writer(1, 11), writer(2, 22), disk=(new_disk(), 4))
     assert (result.code_of(2), result.code_of(3)) == (0, 0)
     assert result.code_of(0) == 1122
+
+
+def test_several_processes_waiting_for_the_disk_are_all_served():
+    # Four copies of one program each write their own number to the
+    # block of that number. Calls that come while one is in flight wait
+    # in the server together, which counts them (dk_queued) and starts
+    # each in turn; then init reads every block back and counts the
+    # ones that hold their writer's number, 10 more for each writer that
+    # did not end with 0.
+    child = f"""
+        li    a0, SYS_GETPID
+        sys
+        mv    s0, a0
+        {WINDOW}
+        li    t0, V_BLOCK
+        sw    s0, 0(t0)
+        CALL_DISK
+        li    a2, DK_WRITE
+        mv    a3, s0
+        li    a4, V_BLOCK
+        sys
+        {exit_with("a0")}
+"""
+    spawns = "".join(
+        f"""
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s{k}, a0"""
+        for k in range(1, 5)
+    )
+    checks = "".join(
+        f"""
+        {wait_for(f"s{k}")}
+        li    t0, 10
+        mul   a1, a1, t0
+        add   s5, s5, a1
+        CALL_DISK
+        li    a2, DK_READ
+        mv    a3, s{k}
+        li    a4, V_BLOCK
+        sys
+        li    t0, V_BLOCK
+        lw    t0, 0(t0)
+        bne   t0, s{k}, 1f
+        addi  s5, s5, 1
+1:"""
+        for k in range(1, 5)
+    )
+    init = f"""
+        {spawns}
+        li    s5, 0
+        {WINDOW}
+        {checks}
+        {exit_with("s5")}
+"""
+    result = run(init, child, disk=(new_disk(), 9))
+    assert result.code_of(0) == 4, result.console
+
+
+def disk_steps(rounds: int) -> int:
+    """Steps of a run, at one hart, in which init reads block 1 `rounds`
+    times: a lone client, whose every call finds the disk idle."""
+    init = f"""
+        {WINDOW}
+        li    s3, {rounds}
+2:      {disk_call("DK_READ", 1)}
+        bnez  a0, 9f
+        addi  s3, s3, -1
+        bnez  s3, 2b
+9:      {exit_with("a0")}
+"""
+    result = run(init, harts=1, disk=(new_disk(), 4))
+    assert result.code_of(0) == 0, result.console
+    return result.steps
+
+
+# Steps a lone client's disk call may take. Measured 2026-12-05: 10,313
+# with the server looking through all NPROC entries of dk_ops after each
+# call and again to start it, 7,648 with dk_queued sparing the first
+# look, 4,980 with a call that finds the disk idle and no other waiting
+# started at once. The bound sits about halfway between the last two.
+STEPS_PER_DISK_CALL = 6_300
+
+
+@pytest.mark.parametrize("harts", [1], indirect=True)
+def test_a_lone_clients_disk_call_looks_through_no_waiting_calls():
+    per_call = (disk_steps(60) - disk_steps(20)) / 40
+    assert per_call < STEPS_PER_DISK_CALL, per_call
 
 
 def test_a_client_killed_with_its_block_in_flight_leaves_the_server_usable():
