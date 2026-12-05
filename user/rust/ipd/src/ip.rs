@@ -1,8 +1,8 @@
 //! IPv4 and ICMP: the checks a packet passes before it is looked at, the
 //! header of one sent, routing, and ICMP echo both ways: the server
 //! answers pings, and IP_PING sends one for a client, one at a time, as
-//! user/ipd.s's ip_ipv4, ip_pong, ip_ping, ip_echo, ip_iphead and
-//! ip_route do.
+//! the assembly server's ip_ipv4, ip_pong, ip_ping, ip_echo, ip_iphead
+//! and ip_route did.
 
 use crate::frame::{self, DST, Frame, HDR, Mac, SRC, T_IP, TYPE};
 use crate::layout::*;
@@ -142,7 +142,7 @@ pub fn input(srv: &mut Server, len: usize) {
 
 /// The sum of the pseudo-header of a UDP datagram or TCP segment of
 /// protocol `proto`, `len` octets long, between addresses `a` and `b`,
-/// for `Frame::sum` to start from (user/ipd.s's ip_pseudo).
+/// for `Frame::sum` to start from (the assembly server's ip_pseudo).
 pub fn pseudo(a: u32, b: u32, proto: u32, len: usize) -> u32 {
     (a >> 16) + (a & 0xffff) + (b >> 16) + (b & 0xffff) + proto + len as u32
 }

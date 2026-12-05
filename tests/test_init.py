@@ -10,7 +10,6 @@ from tests.kernel import (
     bin_disk,
     repository_services,
     run_image,
-    with_ipd,
 )
 from tools.fs import Filesystem
 
@@ -32,7 +31,7 @@ def shell_build(**numbers: int):
     for name, number in numbers.items():
         line = next(s for s in source.splitlines() if f".equ  {name}," in s)
         source = source.replace(line, f"        .equ  {name}, {number}")
-    return _assemble(["-"], stdin=with_ipd(source))
+    return _assemble(["-"], stdin=source)
 
 
 def test_init_starts_the_servers_before_the_shell_and_ends_after_it():
@@ -98,7 +97,7 @@ def build_with(numbers: dict[str, int], *programs: str):
         .gp   USER_GP
 {body}
 """
-    return _assemble(["-"], stdin=with_ipd(source))
+    return _assemble(["-"], stdin=source)
 
 
 def failing_server(name: str, protocol: str) -> str:

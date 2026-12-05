@@ -1,7 +1,8 @@
 //! Held calls on connections, one per process at most, as a process waits
-//! in one call at a time: a read, a write or an accept, as user/ipd.s's
-//! ip_thold and ip_tserve keep and serve them. `serve`, before each
-//! receive, moves what it can for each and answers those that are done.
+//! in one call at a time: a read, a write or an accept, as the assembly
+//! server's ip_thold and ip_tserve kept and served them. `serve`, before
+//! each receive, moves what it can for each and answers those that are
+//! done.
 //! A failed read takes nothing, and a failed write says how much went in
 //! before, or E_FAULT when none did.
 

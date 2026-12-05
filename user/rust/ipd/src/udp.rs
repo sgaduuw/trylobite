@@ -1,6 +1,7 @@
 //! UDP: a process binds one port (IP_BIND), sends from it (IP_SEND) and
-//! receives what comes to it (IP_RECEIVE), as user/ipd.s's ip_bind,
-//! ip_usend, ip_urecv, ip_udp, ip_keep, ip_uecho and ip_uout do.
+//! receives what comes to it (IP_RECEIVE), as the assembly server's
+//! ip_bind, ip_usend, ip_urecv, ip_udp, ip_keep, ip_uecho and ip_uout
+//! did.
 //!
 //! A datagram for a process with no receive waiting is kept in one of
 //! `SLOTS` slots in window 2 and given to its next receive, oldest first;
@@ -251,7 +252,7 @@ fn copyin(p: usize, buf: i64, n: usize) -> i64 {
 }
 
 /// The address of the client's datagram at `Frame::SEND`'s `CLIENT`, as
-/// the client gave it: trytes, read as user/ipd.s reads them
+/// the client gave it: trytes, read as the assembly server read them
 /// (`sys::tgetn`), not octets.
 fn address() -> i64 {
     sys::tgetn(Frame::SEND.at(CLIENT), 4)
@@ -260,8 +261,8 @@ fn address() -> i64 {
 /// Send the client's datagram at `Frame::SEND`'s `CLIENT`, `n` octets,
 /// from port `sport` to Ethernet address `to`: 0, or what the send said
 /// when it failed. The address is the one `send` checked, read again;
-/// the port is not checked, and goes out as user/ipd.s's ip_uout writes
-/// it (`sys::tputn`).
+/// the port is not checked, and goes out as the assembly server's ip_uout
+/// wrote it (`sys::tputn`).
 fn out(srv: &mut Server, to: Mac, sport: u32, n: usize) -> i64 {
     let f = Frame::SEND;
     let dst = address() as u32; // read before the header covers them

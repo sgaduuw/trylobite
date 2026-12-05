@@ -1,16 +1,9 @@
-# The network server's trytes copies, alone in a file so that a test can
-# assemble them without the server (tests/test_ipd_copy.py): user/ipd.s
-# includes them.
+# The IP server's octet copy, alone in a file so that a test can
+# assemble it without the server (tests/test_ipd_copy.py): user/ipd.s
+# includes it.
 
-# ip_tshift: drop the first a2 of the a1 trytes buffer a0 holds, moving
-# the rest to its start. ip_tcopy: copy a2 trytes from a0 to a1, first
-# to last, so a1 may be below a0 where they overlap. Clobber a0..a2,
-# t0..t2.
-ip_tshift:
-        sub   t0, a1, a2
-        mv    a1, a0
-        add   a0, a0, a2
-        mv    a2, t0
+# ip_tcopy: copy a2 trytes from a0 to a1, first to last, so a1 may be
+# below a0 where they overlap. Clobber a0..a2, t0..t2.
 ip_tcopy:
         # Octets, so bld and bst move four at a time from any address (a
         # tryte that is not an octet would not survive bst's mod 2^32):

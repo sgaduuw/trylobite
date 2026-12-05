@@ -7,16 +7,14 @@ import re
 
 import pytest
 
-from tests.kernel import ROOT, assemble_with_ipd, bin_disk, run_image
+from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 
 DHCPSD = ROOT / "tests" / "dhcpsd.rs"
 
 
-@pytest.fixture(scope="module", params=["asm", "rust"])
-def shell(request):
-    """The shell's image, with the assembly IP server or, while it is
-    ported, the Rust one: the image is all the choice touches."""
-    return assemble_with_ipd(ROOT / "shell.s", request.param)
+@pytest.fixture(scope="module")
+def shell():
+    return assemble_file(ROOT / "shell.s")
 
 
 def session(shell, typed: str, etc_init: str | None = None) -> str:

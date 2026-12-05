@@ -44,4 +44,4 @@
         .include "user/ipd.s"
 # A program after the IP server would start IP_PAGES - 1 pages further on
 # too, at (P_PROG0 + n + FS_PAGES - 1 + IP_PAGES - 1) * PAGE, as
-# tests/test_init.py's do: the Rust server's image may take more than one.
+# tests/test_init.py's do: its image takes more than one.

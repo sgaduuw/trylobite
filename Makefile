@@ -10,11 +10,11 @@
 #                  (root's, each in its user's group, mode 640, without
 #                  svc.disabled); var/www, httpd's default site (root's,
 #                  755 and 644), in /var/www; and kernel/trykern.s
-#                  and user/fsd-rust.s, the Rust parts of the kernel and of
-#                  the file server (and user/ipd-rust.s, the IP server's,
-#                  once user/rust/ipd exists)
+#                  and user/fsd-rust.s and user/ipd-rust.s, the Rust parts
+#                  of the kernel, the file server and the IP server
 #   make kernel    kernel/trykern.s and the servers' Rust, user/fsd-rust.s
-#                  alone (tools/kernel.py, tools/server.py), then assemble
+#                  and user/ipd-rust.s (tools/kernel.py, tools/server.py),
+#                  then assemble
 #                  demo.s and say how much room the kernel's code and data
 #                  have left (tools/room.py): a kernel that has outgrown its
 #                  pages fails here
@@ -62,10 +62,9 @@ KERNEL_RUST := kernel/trykern.s
 KERNEL_SOURCES := $(shell find kernel/rust -type f -not -path '*/target/*') lib/rust/trystd/build.rs include/layout.s
 FSD_RUST := user/fsd-rust.s
 FSD_SOURCES := $(shell find user/rust/fsd lib/rust/tryfs -type f -not -path '*/target/*') lib/rust/trystd/build.rs include/layout.s
-# The IP server's Rust is built once its crate exists.
 IPD_RUST := user/ipd-rust.s
-IPD_SOURCES := $(if $(wildcard user/rust/ipd),$(shell find user/rust/ipd -type f -not -path '*/target/*')) lib/rust/trystd/build.rs include/layout.s
-SERVERS_RUST := $(FSD_RUST) $(if $(wildcard user/rust/ipd),$(IPD_RUST))
+IPD_SOURCES := $(shell find user/rust/ipd -type f -not -path '*/target/*') lib/rust/trystd/build.rs include/layout.s
+SERVERS_RUST := $(FSD_RUST) $(IPD_RUST)
 
 PROGRAMS := $(sort $(wildcard bin/*.s bin/*.tc bin/*.rs))
 # The system's programs: daemons that /etc/init starts, and tools for

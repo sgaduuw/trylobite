@@ -1,7 +1,8 @@
 //! The IP server: the layer of the network stack above the network
 //! server, speaking ARP, ICMP, UDP and TCP over IPv4 for the calls of
-//! IP_PROTOCOL (include/layout.s). It is ported from user/ipd.s, which
-//! serves meanwhile, behaviour for behaviour: ARP, IPv4, ICMP echo, UDP
+//! IP_PROTOCOL (include/layout.s). It was ported from a server in
+//! assembly, behaviour for behaviour (#189; "the assembly server" in
+//! these comments is that one, in the history): ARP, IPv4, ICMP echo, UDP
 //! and TCP (arp.rs, ip.rs, udp.rs, tcp.rs and held.rs), over the frames
 //! of frame.rs. It answers IP_PING, IP_ADDRESS, IP_CONFIG, IP_NAMESERVER,
 //! IP_BIND, IP_SEND, IP_RECEIVE, IP_CONNECT, IP_LISTEN and IP_ACCEPT, and
@@ -133,8 +134,9 @@ impl Heap {
 
     /// Room for `n` trytes from the start of a word, so that the kernel
     /// copies to and from them a word at a time (its memcpy takes words
-    /// only when both ends start one), as from user/ipd.s's windows; None,
-    /// taking nothing, if the heap cannot grow to hold them.
+    /// only when both ends start one), as from the assembly server's
+    /// windows; None, taking nothing, if the heap cannot grow to hold
+    /// them.
     pub fn words(&mut self, n: usize) -> Option<*mut u8> {
         let at = self.0 + (-(self.0 + 1)).rem_euclid(3); // a word starts at 3k - 1
         let end = at + n as i64;
@@ -205,7 +207,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
     sys::exit(E_IO)
 }
 
-/// Start here (user/ipd-rs.s): find the network server, waiting for it
+/// Start here (user/ipd.s): find the network server, waiting for it
 /// to start, learn its address and listen to it, make the windows the
 /// frames pass through (frame.rs), then register, then answer calls for
 /// ever. A second IP server finds the name taken, and leaves with why.

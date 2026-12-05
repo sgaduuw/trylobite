@@ -26,7 +26,7 @@ unclear, that is a detrytus change, made there, not worked around here.
 ```sh
 tools/install-detrytus
 uv sync
-make kernel      # kernel/trykern.s and user/fsd-rust.s, the Rust of the kernel and file server
+make kernel      # kernel/trykern.s, user/fsd-rust.s and user/ipd-rust.s, the Rust of the kernel and servers
 uv run pytest    # builds both itself first
 uv run ruff check tests tools
 uv run ruff format --check tests tools

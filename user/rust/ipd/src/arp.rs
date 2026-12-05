@@ -1,7 +1,7 @@
 //! ARP for IPv4 on Ethernet: the server answers requests for its own
 //! address, asks for the hops it sends through, and keeps what it hears in
 //! a cache of `ARPS` entries, replacing the oldest when it is full, as
-//! user/ipd.s's ip_arp, ip_arpsend, ip_lookup and ip_learn do.
+//! the assembly server's ip_arp, ip_arpsend, ip_lookup and ip_learn did.
 
 use crate::Server;
 use crate::frame::{self, DST, Frame, HDR, Mac, SRC, T_ARP, TYPE};

@@ -8,7 +8,7 @@
 cargo builds the crate, the crates it uses and core for detrytus's Rust
 target, and `detrytus ll` translates their LLVM IR into assembly, only
 the server's entry (fsd_main, ipd_main) and what it calls. The server's
-assembly (user/fsd.s) includes the result in its program's section,
+assembly (user/fsd.s, user/ipd.s) includes the result in its program's section,
 after its start code and runtime. The build fails if the deepest chain
 of calls could take more stack than the server maps at boot
 (stack_budget).
@@ -77,15 +77,14 @@ SERVERS = {
         recursive={"4walk": 8},
         stack_pages_symbol="FS_STACK_PAGES",
     ),
-    # While the Rust server is ported, its wrapper is ipd-rs.s, next to the
-    # assembly server's ipd.s.
+    # user/ipd.s includes ip_sum.s, ip_copy.s and ip_rt.s.
     "ipd": Server(
         crate=USER / "rust" / "ipd",
         out=USER / "ipd-rust.s",
         entry="ipd_main",
         prefix="ip$",
         crates=("ipd", "core"),
-        asm=tuple(USER / f for f in ("ipd-rs.s", "ip_sum.s", "ip_copy.s", "ip_rt.s")),
+        asm=tuple(USER / f for f in ("ipd.s", "ip_sum.s", "ip_copy.s", "ip_rt.s")),
         recursive={},
         stack_pages_symbol="IP_STACK_PAGES",
     ),

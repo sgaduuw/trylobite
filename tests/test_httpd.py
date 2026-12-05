@@ -11,7 +11,7 @@ from email.utils import formatdate
 
 import pytest
 
-from tests.kernel import ROOT, assemble_with_ipd, bin_disk, ipd_pages, run_image
+from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 from tests.test_svctl import output_of
 from tools.fs import Filesystem, L, main, put_shipped
 
@@ -27,11 +27,9 @@ IMF_FIXDATE = re.compile(
 )
 
 
-@pytest.fixture(scope="module", params=["asm", "rust"])
-def shell(request):
-    """The shell's image, with the assembly IP server or, while it is
-    ported, the Rust one: the image is all the choice touches."""
-    return assemble_with_ipd(ROOT / "shell.s", request.param)
+@pytest.fixture(scope="module")
+def shell():
+    return assemble_file(ROOT / "shell.s")
 
 
 def get(path: str, method: str = "GET", headers: str = "") -> str:
@@ -251,14 +249,14 @@ def test_httpd_not_modified(shell):
         assert parse(r)[0] == "HTTP/1.0 200 OK" and parse(r)[2] == "read me\n"
 
 
-# The smallest machine the streaming session runs on, counted from where
-# the program images start (measured 2026-12-03 at 149 pages, P_PROG0 8:
-# at 148 a program of its pipeline cannot start), with the assembly IP
-# server, and the pages run() gives the Rust one past those (ipd_pages)
-# with the buffers of two connections, nc's end and httpd's; and a file
-# of 408,000 bytes, more than all the memory free on it before httpd
-# starts.
-SMALL_RAM_PAGES = L["P_PROG0"] + 141
+# A machine the streaming session runs on with little to spare, counted
+# from where the program images start: 141 pages was the smallest with
+# the assembly IP server (measured 2026-12-03, P_PROG0 8), and the Rust
+# one takes 17 more, its image's second page twice, a stack page, and its
+# heap with the buffers of two connections, nc's end and httpd's
+# (tests/kernel.py's ipd_pages); and a file of 408,000 bytes, more than
+# all the memory free on it before httpd starts.
+SMALL_RAM_PAGES = L["P_PROG0"] + 158
 BIG = "".join(f"line {i:06d}\n" for i in range(34_000))
 
 
@@ -269,7 +267,7 @@ def test_httpd_streams_a_file_bigger_than_its_heap(shell):
         disk,
         1,
         typed="free > mem\n",
-        ram_pages=SMALL_RAM_PAGES + ipd_pages(shell, connections=2),
+        ram_pages=SMALL_RAM_PAGES,
         max_steps=300_000_000,
     )
     free = int(re.search(r"trytes: +\d+ +\d+ +(\d+)", made.read("mem")).group(1))

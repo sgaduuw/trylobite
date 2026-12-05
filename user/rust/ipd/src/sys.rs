@@ -1,8 +1,8 @@
-//! The kernel's calls, through user/ipd-rs.s's stubs, as the file
+//! The kernel's calls, through user/ipd.s's stubs, as the file
 //! server has them (user/rust/fsd/src/sys.rs): `ip_sys` takes each
 //! argument as a signed i32, and leaves a1 to a5 for `ip_more`. Words
 //! that may not fit an i32 go through memory, with detrytus' word
-//! builtins, in a buffer user/ipd-rs.s lays out word-aligned, which Rust
+//! builtins, in a buffer user/ipd.s lays out word-aligned, which Rust
 //! cannot do itself: a message's words, both ways, since an address is
 //! up to 2^32 - 1 and a word past that must reach the server whole to be
 //! refused; and a time.
@@ -29,9 +29,9 @@ unsafe extern "C" {
     /// below `from` where they overlap (user/ip_copy.s).
     fn ip_tcopy(from: *const u8, to: *mut u8, n: i32);
     /// The `n` trytes at `p`, each with its sign, as base 256: a word at
-    /// `out` (user/ipd-rs.s).
+    /// `out` (user/ipd.s).
     fn ip_tgetn(p: *const u8, n: i32, out: *mut u8);
-    /// `v` as `n` trytes at `p`, by rem and div by 256 (user/ipd-rs.s).
+    /// `v` as `n` trytes at `p`, by rem and div by 256 (user/ipd.s).
     fn ip_tputn(p: *mut u8, v: i32, n: i32);
     #[link_name = "detrytus.csrr"]
     fn csrr(csr: i32) -> i64;
@@ -39,7 +39,7 @@ unsafe extern "C" {
     fn lw(p: *const u8) -> i64;
     #[link_name = "detrytus.sw"]
     fn sw(p: *mut u8, w: i64);
-    /// The word-aligned buffer (user/ipd-rs.s).
+    /// The word-aligned buffer (user/ipd.s).
     static ip_words: u8;
 }
 
@@ -160,15 +160,15 @@ pub fn now() -> (i64, i64) {
     }
 }
 
-/// The clock's low word alone, as user/ipd.s reads it for a round trip
-/// or a first sequence number.
+/// The clock's low word alone, as the assembly server read it for a
+/// round trip or a first sequence number.
 pub fn time() -> i64 {
     unsafe { csrr(CSR_TIME) }
 }
 
 /// The time `ticks` from now (0 <= ticks, a word), its low and high
 /// words: a low word that passes the largest word wraps, as the machine's
-/// add does, and carries into the high (user/ipd.s's ip_later).
+/// add does, and carries into the high (the assembly server's ip_later).
 pub fn later(ticks: i64) -> (i64, i64) {
     let (low, high) = now();
     let at = low + ticks;
@@ -181,17 +181,18 @@ pub fn sum(p: *const u8, n: usize, start: u32) -> i64 {
 }
 
 /// The number in the `n` trytes at `p` (1 to 4), big-endian, each read
-/// with its sign, as user/ipd.s reads what a client gives: trytes that
-/// are not octets give what they give there, which may be below 0 or
-/// past 2^32. A Rust u8 load is only for trytes known to be octets.
+/// with its sign, as the assembly server read what a client gave: trytes
+/// that are not octets give what they gave there, which may be below 0
+/// or past 2^32. A Rust u8 load is only for trytes known to be octets.
 pub fn tgetn(p: *const u8, n: usize) -> i64 {
     let w = words();
     unsafe { ip_tgetn(p, n as i32, w) };
     word(w, 0)
 }
 
-/// Write `v` as `n` big-endian trytes at `p`, as user/ipd.s's ip_putn
-/// does: octets when `v` fits them, and that server's trytes when not.
+/// Write `v` as `n` big-endian trytes at `p`, as the assembly server's
+/// ip_putn did: octets when `v` fits them, and that server's trytes when
+/// not.
 pub fn tputn(p: *mut u8, v: i32, n: usize) {
     unsafe { ip_tputn(p, v, n as i32) }
 }

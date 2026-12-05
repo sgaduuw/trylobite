@@ -160,21 +160,14 @@ def _assemble(args: list[str], stdin: str | None = None) -> Image:
 
 
 def assemble_file(path: Path) -> Image:
-    """The file assembled, with the Rust IP server in the assembly one's
-    place when rust_ipd() says so (a top such as shell.s includes it)."""
-    if rust_ipd():
-        source = path.read_text()
-        if _IPD_INCLUDE in source:
-            # On stdin, .include paths start from the working directory:
-            # the root, where the tops are.
-            return _assemble(["-"], stdin=with_ipd(source))
     return _assemble([str(path)])
 
 
-# The Rust IP server's heap (user/rust/ipd): at startup its tables and
-# the first connection's buffers, which hold IPD_HEAP_PAGES more than the
-# assembly server's windows and data (measured with PI_PAGES: 19 pages
-# against 11, less its image's second page and its stack page); and the
+# The IP server's heap (user/rust/ipd): at startup its tables and the
+# first connection's buffers, which hold IPD_HEAP_PAGES more than
+# RAM_PAGES allows a server's windows and data (measured with PI_PAGES:
+# 19 pages serving, less its image's second page and its stack page,
+# against the 11 of the assembly server RAM_PAGES was set for); and the
 # buffers of each connection open at once past the first, two of four
 # pages (tcp.rs, TBUF), of NTCP in all.
 IPD_HEAP_PAGES = 6
@@ -183,44 +176,26 @@ IPD_NTCP = 8
 
 
 def ipd_pages(image: Image, connections: int = IPD_NTCP) -> int:
-    """The pages of RAM run() gives the IP server in image past those of
-    the assembly one: its image's pages past one, each twice (in the
-    image and in its process), and for the Rust server the stack pages it
-    maps at boot and its heap with the buffers of as many connections
-    open at once, every one it can have unless a test says fewer. 0 for
-    the assembly one."""
-    pages = 2 * (image.symbols.get("IP_PAGES", 1) - 1)
-    if "ip$ipd_main" in image.labels:
-        pages += image.symbols["IP_STACK_PAGES"] + IPD_HEAP_PAGES
-        pages += (connections - 1) * IPD_CONNECTION_PAGES
-    return pages
+    """The pages of RAM run() gives the IP server in image past
+    RAM_PAGES: its image's pages past one, each twice (in the image and
+    in its process), the stack pages it maps at boot and its heap with
+    the buffers of as many connections open at once, every one it can
+    have unless a test says fewer. 0 for an image without it."""
+    if "ip$ipd_main" not in image.labels:
+        return 0
+    pages = 2 * (image.symbols["IP_PAGES"] - 1) + image.symbols["IP_STACK_PAGES"]
+    return pages + IPD_HEAP_PAGES + (connections - 1) * IPD_CONNECTION_PAGES
 
 
 def build_ram_pages(image: Image, files: bool) -> int:
     """The RAM run() gives a machine build() made: RAM_PAGES, and the
     pages the file server's image takes past one, each twice (in the
     image and in its process), and the stack pages it maps at boot when
-    it runs; and what the IP server needs past the assembly one's
-    (ipd_pages)."""
+    it runs; and what the IP server needs (ipd_pages)."""
     pages = RAM_PAGES + 2 * (image.symbols.get("FS_PAGES", 1) - 1)
     if files:
         pages += image.symbols["FS_STACK_PAGES"]
     return pages + ipd_pages(image)
-
-
-def assemble_with_ipd(path: Path, ipd: str) -> Image:
-    """The file assembled with the assembly IP server ("asm") or, while
-    it is ported, the Rust one ("rust"), whatever the environment says:
-    for a module's image, built once for each server."""
-    was = os.environ.pop("TRYLOBITE_IPD", None)
-    try:
-        if ipd == "rust":
-            os.environ["TRYLOBITE_IPD"] = "rust"
-        return assemble_file(path)
-    finally:
-        os.environ.pop("TRYLOBITE_IPD", None)
-        if was is not None:
-            os.environ["TRYLOBITE_IPD"] = was
 
 
 EXIT = "li a0, SYS_EXIT\n        sys"
@@ -296,28 +271,6 @@ SERVERS = {
 # says how many: the build starts the next program's section that many
 # pages, less one, further on.
 PAGES_SYMBOLS = {"fs": "FS_PAGES", "ip": "IP_PAGES"}
-
-# While the IP server is ported to Rust, its wrapper user/ipd-rs.s stands
-# next to the assembly server, and TRYLOBITE_IPD=rust builds it in that
-# one's place: in build(), and in a top assemble_file reads (shell.s).
-_IPD_INCLUDE = f'.include "{SERVERS["ip"]}"'
-IPD_RUST = "user/ipd-rs.s"
-
-
-def rust_ipd() -> bool:
-    """Whether builds take the Rust IP server, asked at each build so that
-    a test can set it."""
-    return os.environ.get("TRYLOBITE_IPD") == "rust"
-
-
-def server_source(name: str) -> str:
-    """The file a build includes for server `name`."""
-    return IPD_RUST if name == "ip" and rust_ipd() else SERVERS[name]
-
-
-def with_ipd(source: str) -> str:
-    """source with the IP server's include the one rust_ipd() chooses."""
-    return source.replace(_IPD_INCLUDE, f'.include "{server_source("ip")}"')
 
 
 def start(program: int) -> str:
@@ -413,7 +366,7 @@ def build(
     file server (user/fsd.s) after it, and with console the console server
     (user/consd.s), with pipes the pipe server (user/piped.s), and with
     net the network server (user/netd.s), and with ip the IP server
-    (server_source) after it, all of which init starts first. kernel is
+    (user/ipd.s) after it, all of which init starts first. kernel is
     the file to include for the kernel: a test may give a changed copy of
     include/kernel.s (tests/test_ipc.py)."""
     init, prog1, prog2 = (
@@ -432,7 +385,7 @@ def build(
     for k, name in enumerate(servers, 3):
         server += f"""
         .section prog{k}, (P_PROG0 + {k}{shift}) * PAGE, V_USER
-        .include "{server_source(name)}"
+        .include "{SERVERS[name]}"
 """
         if name in PAGES_SYMBOLS:
             shift += f" + {PAGES_SYMBOLS[name]} - 1"

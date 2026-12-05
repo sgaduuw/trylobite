@@ -9,12 +9,9 @@ good and a one-word deadline reads as long gone.
 Each test sleeps the machine to just short of +H27 first, which the
 emulator's idle skip makes cheap: in two sleeps, so that the second
 wakes close to its time (the first pick after a long idle catches up
-the load averages). The tests that boot the IP server run with the
-assembly one and the Rust one while it is ported (the `ipd` fixture)."""
+the load averages)."""
 
 import re
-
-import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run, run_image
 from tests.test_files import L, report, said
@@ -236,7 +233,6 @@ a_high: .word 0
     assert calm >= 0 and 0 <= late - calm < QUANTUM // 4, (calm, late)
 
 
-@pytest.mark.usefixtures("ipd")
 def test_trystd_keeps_time_past_h27():
     # The shell runs tests/rtime.rs, which crosses +H27 through trystd:
     # its i64 times reach the kernel as two words, and come back as one.
@@ -260,7 +256,6 @@ def test_trystd_keeps_time_past_h27():
     ), out
 
 
-@pytest.mark.usefixtures("ipd")
 def test_the_ip_servers_time_limits_hold_past_h27():
     # Past +H27, a receive nobody sends to and a ping nobody answers
     # (10.0.0.9 is on the network, but nobody answers ARP for it) each

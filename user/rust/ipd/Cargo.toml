@@ -2,7 +2,7 @@
 name = "ipd"
 version = "0.1.0"
 edition = "2024"
-description = "The IP server: ARP, ICMP, UDP and TCP over IPv4 behind the calls of IP_PROTOCOL, above the network server (tools/server.py builds it into user/ipd-rs.s's section)"
+description = "The IP server: ARP, ICMP, UDP and TCP over IPv4 behind the calls of IP_PROTOCOL, above the network server (tools/server.py builds it into user/ipd.s's section)"
 # include/layout.s's numbers, each an i64, as the file server has them.
 build = "../../../lib/rust/trystd/build.rs"
 

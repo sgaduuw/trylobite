@@ -1,5 +1,5 @@
-//! TCP, as user/ipd.s's ip_connect, ip_listen, ip_tserve, ip_ttimers,
-//! ip_tcp, ip_tseg, ip_tpush and ip_tsend do it.
+//! TCP, as the assembly server's ip_connect, ip_listen, ip_tserve,
+//! ip_ttimers, ip_tcp, ip_tseg, ip_tpush and ip_tsend did it.
 //!
 //! A connection is an entry in a table of `NTCP`; its number is the
 //! handle its descriptor names (reserved before the work and filled last,
@@ -751,8 +751,9 @@ pub fn input(srv: &mut Server, at: usize, n: usize) {
 /// The MSS and window scale a SYN's options at `at`, its header `hl`
 /// long, say: `MSS_DEFAULT` and None if they do not, and an MSS never more
 /// than `MSS`, what a frame carries. An option's length and value may lie
-/// past the header, as user/ipd.s reads them, but never past octet 137 of
-/// the frame (a header of 60 after one of 60), inside its window.
+/// past the header, as the assembly server read them, but never past
+/// octet 137 of the frame (a header of 60 after one of 60), inside its
+/// window.
 fn options(at: usize, hl: usize) -> (u32, Option<u8>) {
     let f = Frame::RECV;
     let (mut mss, mut ws) = (MSS_DEFAULT, None);
@@ -1074,8 +1075,9 @@ fn rtt(t: &mut Tcb, r: i64) {
 }
 
 /// `x / d`, rounded toward 0 as the machine's div rounds: in an i32 when
-/// `x` fits one, which the machine divides at once, as user/ipd.s does,
-/// since an i64 here is two halves that a long routine divides.
+/// `x` fits one, which the machine divides at once, as the assembly
+/// server did, since an i64 here is two halves that a long routine
+/// divides.
 fn div(x: i64, d: i32) -> i64 {
     match i32::try_from(x) {
         Ok(x) => (x / d) as i64,

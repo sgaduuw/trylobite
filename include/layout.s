@@ -1149,8 +1149,10 @@
                                           # connection, waiting for the handshake:
                                           # its descriptor; E_REFUSED, E_TIMEDOUT,
                                           # E_NOROUTE, E_NOSPC (every connection in
-                                          # use), E_MFILE (no descriptor free:
-                                          # nothing sent), E_INVAL, E_IO
+                                          # use, or the server's heap cannot grow
+                                          # for a new one's buffers), E_MFILE (no
+                                          # descriptor free: nothing sent), E_INVAL,
+                                          # E_IO
         .equ  IP_LISTEN,  7               # listen(port): take connections to TCP
                                           # port port (1 to 65535) for the caller,
                                           # in place of any it listened on; 0 stops:
@@ -1352,7 +1354,7 @@
                                           # has not got, which ends it with the call
                                           # half done
         .equ  IP_STACK_PAGES, 1           # and the IP server's, as the file
-                                          # server's (user/ipd-rs.s, ip_main)
+                                          # server's (user/ipd.s, ip_main)
         .equ  PCB_HEAP,   132             # pages of heap it has (brk), from leaf
                                           # entry PCB_IMAGE on: those entries say
                                           # which
