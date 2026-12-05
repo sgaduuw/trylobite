@@ -209,19 +209,33 @@ fn take_notice(p: Proc) -> i32 {
         p.set(PCB_RANG, 0);
         return notice(p, NOTE_ALARM, 0);
     }
+    // The flags below are counted (PCB_NFLAGS): with none set there is
+    // nothing to walk, which is what most receives after a notice find.
+    if p.get(PCB_NFLAGS) == 0 {
+        return NONE;
+    }
     let h = first_flag(p.at(PCB_CLOSED), NHANDLE as i32);
     if h != NONE {
-        return notice(p, NOTE_CLOSED, h as Word);
+        return flagged(p, NOTE_CLOSED, h);
     }
     let pid = first_flag(p.at(PCB_SIGNALS), NPROC as i32);
     if pid != NONE {
-        return notice(p, NOTE_SIGNAL, pid as Word);
+        return flagged(p, NOTE_SIGNAL, pid);
     }
     let pid = first_flag(p.at(PCB_NOTES), NPROC as i32);
     if pid != NONE {
-        return notice(p, NOTE_ENDED, pid as Word);
+        return flagged(p, NOTE_ENDED, pid);
     }
+    // Counted but none set: the count was kept wrong. Mend it, so that a
+    // mistake costs walks, never a notice.
+    p.set(PCB_NFLAGS, 0);
     NONE
+}
+
+/// receive's result for a counted flag first_flag took (and cleared).
+fn flagged(p: Proc, what: Word, of: i32) -> i32 {
+    p.set(PCB_NFLAGS, p.get(PCB_NFLAGS) - 1);
+    notice(p, what, of as Word)
 }
 
 /// The first caller marked for server `p` (PCB_INTR, signal.rs,
@@ -406,7 +420,7 @@ pub extern "C" fn rk_sys_notify(p: *mut u8) -> i32 {
         None => E_NOPROC,
         Some(q) if q == p => E_SELF,
         Some(q) => {
-            q.set_tryte(PCB_SIGNALS + p.pid(), 1);
+            q.flag_on(PCB_SIGNALS + p.pid());
             q.rouse();
             0
         }
@@ -448,8 +462,8 @@ pub extern "C" fn rk_ipc_ended(p: *mut u8, pid: i32) {
             continue;
         }
         if q.get(PCB_SERVES) != 0 || Some(q) == parent {
-            q.set_tryte(PCB_NOTES + pid, 1);
-            q.set_tryte(PCB_SIGNALS + pid, 0); // a notification from it is stale now
+            q.flag_on(PCB_NOTES + pid);
+            q.flag_off(PCB_SIGNALS + pid); // a notification from it is stale now
             q.rouse();
         }
         if (q.is(ST_CALL) || q.is(ST_REPLY)) && q.get(PCB_PEER) == pid {

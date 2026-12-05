@@ -144,6 +144,23 @@ impl Proc {
         wake_one();
     }
 
+    /// Set the PCB_CLOSED, PCB_SIGNALS or PCB_NOTES flag at `off`,
+    /// counting it in PCB_NFLAGS if it was not set.
+    pub fn flag_on(self, off: Word) {
+        if crate::trytes::get(self.at(off)) == 0 {
+            self.set_tryte(off, 1);
+            self.set(PCB_NFLAGS, self.get(PCB_NFLAGS) + 1);
+        }
+    }
+
+    /// Clear such a flag, counting it off if it was set.
+    pub fn flag_off(self, off: Word) {
+        if crate::trytes::get(self.at(off)) != 0 {
+            self.set_tryte(off, 0);
+            self.set(PCB_NFLAGS, self.get(PCB_NFLAGS) - 1);
+        }
+    }
+
     /// A notice waits for it (an interrupt, its alarm, a closed handle,
     /// a notification, an ending): note that receive should look, and
     /// wake it if it sleeps in receive.

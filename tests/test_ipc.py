@@ -1003,6 +1003,43 @@ def test_receive_walks_only_the_slots_calling_now():
     assert per_call < STEPS_PER_CALL, per_call
 
 
+def notice_steps(rounds: int) -> int:
+    """Steps of a run, at one hart, in which init notifies ADDER (process
+    1) and then calls it, `rounds` times: ADDER takes the notice, then the
+    call, replies, and receives again with nothing left."""
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s2")}
+        li    s3, {rounds}
+2:      li    a0, SYS_NOTIFY
+        mv    a1, s2
+        sys
+        {call("s2", 1, 2, 3, 4)}
+        addi  s3, s3, -1
+        bnez  s3, 2b
+        li    a1, 0
+        {EXIT}
+"""
+    result = run(init, ADDER, harts=1, max_steps=60_000_000)
+    assert result.code_of(0) == 0, result.console
+    return result.steps
+
+
+# Steps a round of notice_steps may take. Measured 2026-12-05: 5,879
+# with receive walking PCB_CLOSED, PCB_SIGNALS and PCB_NOTES (81 words
+# each of the last two) once more after the notice to find none left,
+# 4,250 with PCB_NFLAGS saying none is. The bound sits about halfway.
+STEPS_PER_NOTICE = 5_050
+
+
+@pytest.mark.parametrize("harts", [1], indirect=True)
+def test_receive_after_the_last_notice_walks_no_flags():
+    # A notice taken, receive does not walk the notice flags again to
+    # learn that none is left: PCB_NFLAGS counts them.
+    per_round = (notice_steps(60) - notice_steps(20)) / 40
+    assert per_round < STEPS_PER_NOTICE, per_round
+
+
 # --- a stopped caller's queued call --------------------------------------------
 #
 # receive never hands a server a call that is still queued (ST_CALL) from

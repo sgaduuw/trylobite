@@ -158,6 +158,56 @@ def two_frames_then(first: str) -> str:
     )
 
 
+FRAME_C = """
+framec: .tryte 255, 255, 255, 255, 255, 255, 2, 0, 0, 0, 0, 1, 0x88, 0xB5
+        .ascii "charlie"
+"""
+
+
+def test_readers_waiting_together_take_frames_in_turn():
+    # Three readers wait at once, their calls held in netd's slots for
+    # them; three frames go to them in turn, each to its own: netd looks
+    # only at the slots its held calls are in, widened as each came.
+    reader = f"""
+        {RECEIVE}
+        la    t0, buf + 14
+        lt    a1, 0(t0)
+        {EXIT}
+{BUFFER}
+"""
+    sends = []
+    for label, n in (("frame", FRAME_LEN), ("frameb", 19), ("framec", 21)):
+        sends.append(f"""
+        la    s1, {label}
+        li    s2, {n}
+        {net_call("NT_SEND", "s1", "s2")}""")
+    result = run(
+        f"""
+        {start(1)}
+        mv    s5, a0
+        {start(1)}
+        mv    s6, a0
+        {start(1)}
+        mv    s7, a0
+        li    s4, 9000                 # time for the readers to wait first
+1:      addi  s4, s4, -1
+        bnez  s4, 1b
+{"".join(sends)}
+        {wait_for("s5")}
+        {wait_for("s6")}
+        {wait_for("s7")}
+        {exit_with("zero")}
+{FRAME}
+{FRAME_B}
+{FRAME_C}
+""",
+        reader,
+    )
+    assert result.code_of(0) == 0, result.console
+    firsts = [c for p, c in sorted(result.exits()) if p >= 2]
+    assert firsts == [ord("h"), ord("b"), ord("c")], result.console
+
+
 def test_a_receive_too_small_for_any_frame_is_refused_and_takes_none():
     # A receive smaller than FRAME_MAX is refused as it arrives, so the
     # first frame is still there for the next.
