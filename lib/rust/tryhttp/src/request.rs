@@ -1,5 +1,52 @@
 //! A request head: the request line and the few headers httpd reads.
 use alloc::string::String;
+use core::fmt;
+
+/// The protocol version a request speaks. Any `HTTP/1.x` other than
+/// `HTTP/1.0` is taken as 1.1 (RFC 9110 2.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Version {
+    Http10,
+    Http11,
+}
+
+/// Why a request head is not served; each is answered with
+/// [`Refusal::status`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// Not `METHOD TARGET HTTP/1.x`, or a target httpd does not take.
+    Malformed,
+    /// HTTP/1.1 without a `Host` header.
+    NoHost,
+    TwoHosts,
+    /// A `Content-Length` that is not digits, or two that differ.
+    BadLength,
+    LengthAndEncoding,
+    /// A `Transfer-Encoding`: httpd takes no chunked bodies.
+    Encoding,
+}
+
+impl Refusal {
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Encoding => 501,
+            _ => 400,
+        }
+    }
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Malformed => "malformed request",
+            Self::NoHost => "HTTP/1.1 request without Host",
+            Self::TwoHosts => "two Host headers",
+            Self::BadLength => "bad Content-Length",
+            Self::LengthAndEncoding => "Content-Length with Transfer-Encoding",
+            Self::Encoding => "Transfer-Encoding not implemented",
+        })
+    }
+}
 
 /// A parsed request head, borrowing from the bytes it was parsed from.
 #[derive(Debug, PartialEq, Eq)]
@@ -19,11 +66,43 @@ pub struct Request<'a> {
     pub user_agent: Option<&'a str>,
     /// The request line as received, for the log.
     pub line: &'a str,
+    pub version: Version,
+    /// A `Connection` header lists the `close` token.
+    pub close: bool,
+    pub content_length: Option<u64>,
 }
 
-fn is_version(v: &str) -> bool {
-    matches!(v.strip_prefix("HTTP/").map(str::as_bytes),
-        Some([a, b'.', b]) if a.is_ascii_digit() && b.is_ascii_digit())
+impl Request<'_> {
+    /// Whether the connection may carry another request after this one.
+    pub fn keep_alive(&self) -> bool {
+        self.version == Version::Http11 && !self.close
+    }
+}
+
+fn parse_version(v: &str) -> Option<Version> {
+    match v.strip_prefix("HTTP/")?.as_bytes() {
+        b"1.0" => Some(Version::Http10),
+        [b'1', b'.', d] if d.is_ascii_digit() => Some(Version::Http11),
+        _ => None,
+    }
+}
+
+/// A `Content-Length` value: digits only, and fits a `u64`. Summed by
+/// hand: `str::parse` needs `llvm.umul.with.overflow`, which detrytus
+/// does not compile.
+fn parse_length(v: &str) -> Option<u64> {
+    if v.is_empty() {
+        return None;
+    }
+    let mut n: u64 = 0;
+    for c in v.bytes() {
+        let d = u64::from(c.checked_sub(b'0').filter(|d| *d <= 9)?);
+        if n > (u64::MAX - d) / 10 {
+            return None;
+        }
+        n = n * 10 + d;
+    }
+    Some(n)
 }
 
 /// Splits a target after its authority (or at its start) into path and
@@ -59,37 +138,75 @@ fn parse_target(target: &str) -> Option<Target<'_>> {
     Some((path, query, Some(authority)))
 }
 
-/// Parses everything up to and including the empty line. `None` for a
-/// request line that is not `METHOD TARGET HTTP/x.y` or a target that is
-/// neither origin form nor `http://host[:port][/path]`.
-pub fn parse_request(head: &[u8]) -> Option<Request<'_>> {
-    let text = core::str::from_utf8(head).ok()?;
+/// Parses everything up to and including the empty line, or says why
+/// not: see [`Refusal`] for the checks, in the order they are made.
+pub fn parse_request(head: &[u8]) -> Result<Request<'_>, Refusal> {
+    let text = core::str::from_utf8(head).map_err(|_| Refusal::Malformed)?;
     let mut lines = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l));
-    let line = lines.next()?;
+    let line = lines.next().unwrap_or("");
     let mut words = line.split(' ');
-    let (method, target, version) = (words.next()?, words.next()?, words.next()?);
-    if words.next().is_some() || method.is_empty() || !is_version(version) {
-        return None;
+    let (Some(method), Some(target), Some(version), None) =
+        (words.next(), words.next(), words.next(), words.next())
+    else {
+        return Err(Refusal::Malformed);
+    };
+    let version = parse_version(version).ok_or(Refusal::Malformed)?;
+    if method.is_empty() {
+        return Err(Refusal::Malformed);
     }
-    let (path, query, absolute_host) = parse_target(target)?;
-    let (mut host, mut if_modified_since) = (None, None);
+    let (path, query, absolute_host) = parse_target(target).ok_or(Refusal::Malformed)?;
+    let (mut host, mut hosts, mut if_modified_since) = (None, 0, None);
     let (mut referer, mut user_agent) = (None, None);
+    let (mut close, mut encoding) = (false, false);
+    // The one Content-Length so far, and whether any was unusable or
+    // differed from another.
+    let (mut length, mut bad_length) = (None, false);
     for l in lines.take_while(|l| !l.is_empty()) {
         let Some((name, value)) = l.split_once(':') else {
             continue;
         };
         let value = value.trim_matches([' ', '\t']);
-        if name.eq_ignore_ascii_case("host") && host.is_none() {
-            host = Some(value);
+        if name.eq_ignore_ascii_case("host") {
+            hosts += 1;
+            host = host.or(Some(value));
         } else if name.eq_ignore_ascii_case("if-modified-since") && if_modified_since.is_none() {
             if_modified_since = Some(value);
         } else if name.eq_ignore_ascii_case("referer") && referer.is_none() {
             referer = Some(value);
         } else if name.eq_ignore_ascii_case("user-agent") && user_agent.is_none() {
             user_agent = Some(value);
+        } else if name.eq_ignore_ascii_case("connection") {
+            close |= value
+                .split(',')
+                .any(|t| t.trim_matches([' ', '\t']).eq_ignore_ascii_case("close"));
+        } else if name.eq_ignore_ascii_case("transfer-encoding") {
+            encoding = true;
+        } else if name.eq_ignore_ascii_case("content-length") {
+            match (parse_length(value), length) {
+                (None, _) => bad_length = true,
+                (Some(n), Some(m)) if n != m => bad_length = true,
+                (Some(n), _) => length = Some(n),
+            }
         }
     }
-    Some(Request {
+    if encoding {
+        let both = length.is_some() || bad_length;
+        return Err(if both {
+            Refusal::LengthAndEncoding
+        } else {
+            Refusal::Encoding
+        });
+    }
+    if bad_length {
+        return Err(Refusal::BadLength);
+    }
+    if hosts > 1 {
+        return Err(Refusal::TwoHosts);
+    }
+    if hosts == 0 && version == Version::Http11 {
+        return Err(Refusal::NoHost);
+    }
+    Ok(Request {
         method,
         path,
         query,
@@ -98,6 +215,9 @@ pub fn parse_request(head: &[u8]) -> Option<Request<'_>> {
         referer,
         user_agent,
         line,
+        version,
+        close,
+        content_length: length,
     })
 }
 
@@ -152,8 +272,100 @@ mod tests {
             b"GET / FTP/1.0\r\n\r\n",
             b"\xff / HTTP/1.0\r\n\r\n",
         ] {
-            assert!(parse_request(h).is_none(), "{h:?}");
+            assert_eq!(parse_request(h).unwrap_err(), Refusal::Malformed, "{h:?}");
         }
+    }
+    fn ok(h: &[u8]) -> Request<'_> {
+        parse_request(h).unwrap()
+    }
+    fn no(h: &[u8]) -> Refusal {
+        parse_request(h).unwrap_err()
+    }
+    #[test]
+    fn versions() {
+        let r = ok(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n");
+        assert_eq!(r.version, Version::Http11);
+        assert!(r.keep_alive());
+        let r = ok(b"GET / HTTP/1.0\r\n\r\n");
+        assert_eq!(r.version, Version::Http10);
+        assert!(!r.keep_alive());
+        assert_eq!(
+            ok(b"GET / HTTP/1.7\r\nHost: a\r\n\r\n").version,
+            Version::Http11
+        );
+        assert_eq!(no(b"GET / HTTP/2.0\r\nHost: a\r\n\r\n"), Refusal::Malformed);
+        assert_eq!(
+            no(b"GET / HTTP/1.1x\r\nHost: a\r\n\r\n"),
+            Refusal::Malformed
+        );
+    }
+    #[test]
+    fn host_required_on_http11() {
+        assert_eq!(no(b"GET / HTTP/1.1\r\n\r\n"), Refusal::NoHost);
+        assert_eq!(no(b"GET http://a.test/ HTTP/1.1\r\n\r\n"), Refusal::NoHost);
+        assert_eq!(
+            no(b"GET / HTTP/1.1\r\nHost: a\r\nhost: b\r\n\r\n"),
+            Refusal::TwoHosts
+        );
+        let r = ok(b"GET http://a.test/ HTTP/1.1\r\nHost: b.test\r\n\r\n");
+        assert_eq!(r.host, Some("a.test"));
+    }
+    #[test]
+    fn connection_close() {
+        for (v, close) in [
+            ("connection: Close", true),
+            ("Connection: keep-alive, close", true),
+            ("Connection: keep-alive", false),
+            ("Connection: closed", false),
+        ] {
+            let h = alloc::format!("GET / HTTP/1.1\r\nHost: a\r\n{v}\r\n\r\n");
+            let r = ok(h.as_bytes());
+            assert_eq!(r.close, close, "{v}");
+            assert_eq!(r.keep_alive(), !close, "{v}");
+        }
+    }
+    #[test]
+    fn content_length() {
+        let with = |v: &str| alloc::format!("POST / HTTP/1.1\r\nHost: a\r\n{v}\r\n\r\n");
+        let len = |v: &str| parse_request(with(v).as_bytes()).map(|r| r.content_length);
+        assert_eq!(len("Content-Length: 12"), Ok(Some(12)));
+        assert_eq!(
+            len("Content-Length: 12\r\nContent-Length: 12"),
+            Ok(Some(12))
+        );
+        assert_eq!(len("X: y"), Ok(None));
+        assert_eq!(
+            len("Content-Length: 18446744073709551615"),
+            Ok(Some(u64::MAX))
+        );
+        assert_eq!(
+            len("Content-Length: 18446744073709551616"),
+            Err(Refusal::BadLength)
+        );
+        for bad in [
+            "Content-Length: 12\r\nContent-Length: 13",
+            "Content-Length: abc",
+            "Content-Length: -1",
+            "Content-Length: +5",
+            "Content-Length:",
+            "Content-Length: 99999999999999999999",
+        ] {
+            assert_eq!(len(bad), Err(Refusal::BadLength), "{bad}");
+        }
+    }
+    #[test]
+    fn transfer_encoding() {
+        let e = no(b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n");
+        assert_eq!((e, e.status()), (Refusal::Encoding, 501));
+        let e = no(
+            b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n",
+        );
+        assert_eq!((e, e.status()), (Refusal::LengthAndEncoding, 400));
+        assert_eq!(Refusal::NoHost.status(), 400);
+    }
+    #[test]
+    fn refusal_message() {
+        assert_eq!(alloc::format!("{}", Refusal::TwoHosts), "two Host headers");
     }
     #[test]
     fn hosts() {

@@ -110,12 +110,13 @@ fn serve(mut stream: TcpStream, from: net::SocketAddrV4, config: &Config) -> io:
             n => len += n,
         }
     };
-    let request = end.and_then(|end| tryhttp::parse_request(&head[..end]));
-    let host = request.as_ref().and_then(|r| r.host).filter(|h| !h.is_empty());
-    let (status, sent) = match (end, &request) {
-        (None, _) => error(&mut stream, 431, true, Head::default())?,
-        (_, None) => error(&mut stream, 400, true, Head::default())?,
-        (_, Some(r)) => answer(&mut stream, r, config.root_for(host))?,
+    let parsed = end.map(|end| tryhttp::parse_request(&head[..end]));
+    let request = parsed.as_ref().and_then(|p| p.as_ref().ok());
+    let host = request.and_then(|r| r.host).filter(|h| !h.is_empty());
+    let (status, sent) = match &parsed {
+        None => error(&mut stream, 431, true, Head::default())?,
+        Some(Err(refusal)) => error(&mut stream, refusal.status(), true, Head::default())?,
+        Some(Ok(r)) => answer(&mut stream, r, config.root_for(host))?,
     };
 
     let first = head[..len].split(|&c| c == b'\n').next().unwrap_or(&[]);
@@ -136,7 +137,7 @@ fn serve(mut stream: TcpStream, from: net::SocketAddrV4, config: &Config) -> io:
         let _ = write!(log, "{sent}");
     }
     log.push_str(" \"");
-    let (referer, agent) = request.as_ref().map_or((None, None), |r| (r.referer, r.user_agent));
+    let (referer, agent) = request.map_or((None, None), |r| (r.referer, r.user_agent));
     escape_or_dash(&mut log, referer.unwrap_or("").as_bytes());
     log.push_str("\" \"");
     escape_or_dash(&mut log, agent.unwrap_or("").as_bytes());
@@ -303,6 +304,7 @@ fn reason(code: u16) -> &'static str {
         404 => "Not Found",
         405 => "Method Not Allowed",
         431 => "Request Header Fields Too Large",
+        501 => "Not Implemented",
         _ => "Internal Server Error",
     }
 }
