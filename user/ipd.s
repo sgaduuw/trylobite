@@ -69,14 +69,22 @@
         .equ  IPD_ECHOPORT, 7          # the echo service's port
         .equ  IPD_EPHEMERAL, 49152     # bind(0) chooses from here up
         .equ  IPD_ARPWAIT, 100000      # ticks a send waits for ARP
+        # Window 0: the frame being sent and the one looked at first, at
+        # the window's first tryte as netd's buffers are, each starting a
+        # word, so that the kernel copies a frame between them a word at a
+        # time (its memcpy takes words only when both ends start one);
+        # then the UDP slots, each starting a word too.
+        .equ  IPD_TX, V_BLOCK + BLOCK_T0   # the frame being sent,
+        .equ  IPD_RX, IPD_TX + (FRAME_MAX + 2) / 3 * 3   # the one looked at
         .equ  IPD_SLOTS, 10            # datagrams kept for later receives,
-        .equ  IPD_SLOT, 1600           # each in this many trytes of window 0
-        .equ  IPD_QBASE, V_BLOCK + BLOCK_T0   # where slot 0 starts
-        .assert IPD_SLOTS * IPD_SLOT <= PAGE, "the UDP slots overflow window 0"
+        .equ  IPD_SLOT, 1602           # each in this many trytes of window 0
+        .equ  IPD_QBASE, IPD_RX + (FRAME_MAX + 2) / 3 * 3   # where slot 0 starts
+        .assert (IPD_TX + 1) % 3 == 0, "the frame sent starts a word"
+        .assert (IPD_RX + 1) % 3 == 0, "the frame looked at starts a word"
+        .assert (IPD_QBASE + 1) % 3 == 0, "the UDP slots start words"
+        .assert IPD_SLOT % 3 == 0, "each UDP slot starts a word"
         .assert DATAGRAM_MAX + 6 <= IPD_SLOT, "a UDP slot holds a whole datagram"
-        .equ  IPD_TX, IPD_QBASE + IPD_SLOTS * IPD_SLOT   # after them: the frame
-        .equ  IPD_RX, IPD_TX + FRAME_MAX   # being sent, and the one looked at
-        .assert IPD_RX + FRAME_MAX <= IPD_QBASE + PAGE, "window 0 overflows"
+        .assert IPD_QBASE + IPD_SLOTS * IPD_SLOT <= IPD_TX + PAGE, "window 0 overflows"
         .equ  IPD_TBUFS, V_BLOCK + PAGE + BLOCK_T0   # windows 1 and 2: what
                                        # connections send, IPD_PERWIN to a window;
         .equ  IPD_RBUFS, IPD_TBUFS + 2 * PAGE   # windows 3 and 4: what they received
@@ -2984,15 +2992,40 @@ ip_tshift:
         add   a0, a0, a2
         mv    a2, t0
 ip_tcopy:
-        li    t0, 0
-1:      bge   t0, a2, 2f
-        add   t1, a0, t0
-        lt    t1, 0(t1)
-        add   t2, a1, t0
-        st    t1, 0(t2)
-        addi  t0, t0, 1
+        # Octets, so bld and bst move four at a time from any address (a
+        # tryte that is not an octet would not survive bst's mod 2^32):
+        # sixteen a lap, then four, then one. Each pair of loads comes
+        # before its stores, which is right for a1 below a0.
+        li    t2, 16
+1:      blt   a2, t2, 2f
+        bld   t0, 0(a0)
+        bld   t1, 4(a0)
+        bst   t0, 0(a1)
+        bst   t1, 4(a1)
+        bld   t0, 8(a0)
+        bld   t1, 12(a0)
+        bst   t0, 8(a1)
+        bst   t1, 12(a1)
+        addi  a0, a0, 16
+        addi  a1, a1, 16
+        addi  a2, a2, -16
         j     1b
-2:      ret
+2:      li    t2, 4
+3:      blt   a2, t2, 4f
+        bld   t0, 0(a0)
+        bst   t0, 0(a1)
+        addi  a0, a0, 4
+        addi  a1, a1, 4
+        addi  a2, a2, -4
+        j     3b
+4:      blez  a2, 5f
+        lt    t0, 0(a0)
+        st    t0, 0(a1)
+        addi  a0, a0, 1
+        addi  a1, a1, 1
+        addi  a2, a2, -1
+        j     4b
+5:      ret
 
 # ip_talloc: s3 = a free connection's record, all 0, or 0 if none is
 # free. Clobbers t0..t2.
