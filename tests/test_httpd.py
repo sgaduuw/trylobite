@@ -254,9 +254,10 @@ def test_httpd_not_modified(shell):
 # The smallest machine the streaming session runs on, counted from where
 # the program images start (measured 2026-12-03 at 149 pages, P_PROG0 8:
 # at 148 a program of its pipeline cannot start), with the assembly IP
-# server, and the pages run() gives the Rust one past those (ipd_pages);
-# and a file of 408,000 bytes, more than all the memory free on it before
-# httpd starts.
+# server, and the pages run() gives the Rust one past those (ipd_pages)
+# with the buffers of two connections, nc's end and httpd's; and a file
+# of 408,000 bytes, more than all the memory free on it before httpd
+# starts.
 SMALL_RAM_PAGES = L["P_PROG0"] + 141
 BIG = "".join(f"line {i:06d}\n" for i in range(34_000))
 
@@ -268,7 +269,7 @@ def test_httpd_streams_a_file_bigger_than_its_heap(shell):
         disk,
         1,
         typed="free > mem\n",
-        ram_pages=SMALL_RAM_PAGES + ipd_pages(shell),
+        ram_pages=SMALL_RAM_PAGES + ipd_pages(shell, connections=2),
         max_steps=300_000_000,
     )
     free = int(re.search(r"trytes: +\d+ +\d+ +(\d+)", made.read("mem")).group(1))

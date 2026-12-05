@@ -11,12 +11,22 @@
 //!
 //! Each connection holds `TBUF` octets to send, from the oldest not yet
 //! acknowledged, and as many received and not yet read, in two buffers
-//! from the heap, every entry's taken at startup, as user/ipd.s has its
-//! block windows: a connection opened once memory runs short still has
-//! them. The window slides: as many segments go as the
-//! other end's window takes, and what is acknowledged makes room for
-//! more. Without an acknowledgement for the oldest octet out for its RTO,
-//! everything from it is sent again (go-back-N, as received segments out
+//! from the heap, each a ring: what is taken from its front moves its
+//! start on, and nothing is moved. An entry takes its pair the first time
+//! it opens a connection and keeps it for the next it opens (entries are
+//! taken lowest first, so the free entries are the free list): the heap
+//! grows to the most connections open at once, and no further. Entry 0's pair
+//! is taken at startup, so that one connection opens however short memory
+//! has run since; another that finds the heap cannot grow is refused as
+//! one that finds no entry free.
+//!
+//! Segments carry up to `MSS` octets, a page-sized frame's, or what the
+//! other end's MSS says. Windows scale (RFC 7323) when both SYNs say so:
+//! ours counts `1 << WSCALE` octets, the other end's what its SYN said,
+//! and neither a SYN's own window. The window slides: as many segments go
+//! as the other end's window takes, and what is acknowledged makes room
+//! for more. Without an acknowledgement for the oldest octet out for its
+//! RTO, everything from it is sent again (go-back-N, as received segments out
 //! of order are dropped), and the RTO doubles. The RTO comes from
 //! measured round trips, as RFC 6298 has it: one segment at a time is
 //! timed, never one sent again (Karn's rule). Sequence numbers are
@@ -28,26 +38,36 @@
 //! `serve`, before each receive, moves what it can for each and answers
 //! those that are done.
 //!
-//! Every move of a connection's octets goes through `sys::copy` and
-//! `sys::shift`, the assembly leaves.
+//! Every move of a connection's octets goes through `sys::copy`, the
+//! assembly leaf, or the kernel's copies to and from a client, a piece at
+//! a time: a ring's octets are at most two pieces, up to its end and on
+//! from its start.
 
 use crate::frame::{Frame, Mac, SRC};
 use crate::held::{self, Held};
 use crate::ip::{self, IHDR, ISRC};
 use crate::layout::*;
-use crate::{NP, Server, Time, arp, earliest, index, sys};
+use crate::{Heap, NP, Server, Time, arp, earliest, index, sys};
 
 /// The IP protocol.
 pub const TCP: u32 = 6;
 /// Connections, their handles 0 to 7.
 pub const NTCP: usize = 8;
-/// The most a segment carries: our MSS, and the most we send whatever
+/// The most a segment carries: what a frame of FRAME_MAX holds past its
+/// Ethernet, IP and TCP headers. Our MSS, and the most we send whatever
 /// theirs says.
-pub const SEG: u32 = 1460;
-/// Octets a connection holds each way: the window, three segments.
-pub const TBUF: usize = 3 * SEG as usize;
+pub const MSS: u32 = (FRAME_MAX - 54) as u32;
 /// A segment, when the other end does not say.
-const MSS: u32 = 536;
+const MSS_DEFAULT: u32 = 536;
+/// Octets a connection holds each way: four pages, four whole segments.
+pub const TBUF: usize = 4 * PAGE as usize;
+/// Our window scale: the window we offer counts 4 octets, once both ends
+/// scale.
+pub const WSCALE: u8 = 2;
+/// The most a shift can be (RFC 7323): a larger one is taken as this.
+const WSMAX: u8 = 14;
+/// The most a window field holds.
+const WMAX: usize = 65_535;
 /// Ticks before a segment is sent again, until a round trip has been
 /// measured, and the least and most it can be.
 const RTO: i64 = 1_000_000;
@@ -61,10 +81,9 @@ const LINGER: i64 = 600_000;
 /// `udp::EPHEMERAL` up, below `PORTS`.
 const ECHO: u32 = 7;
 const PORTS: u32 = 65_536;
-/// The heap every connection's buffers take, two `TBUF` each, each
-/// starting a word when the first does.
-pub const BUFS: usize = 2 * TBUF * NTCP;
 const _: () = assert!(TBUF % 3 == 0, "each buffer starts a word");
+const _: () = assert!(TBUF >> WSCALE <= WMAX, "the window field holds a scaled buffer");
+const _: () = assert!(IHDR + TCPHDR + MSS as usize <= FRAME_MAX as usize, "a segment fits a frame");
 const _: () = assert!(NTCP as i64 <= NHANDLE, "a connection's handle is its number");
 
 /// A TCP header, from its start.
@@ -108,12 +127,16 @@ pub struct Tcb {
     una: u32,        // the oldest octet not acknowledged
     nxt: u32,        // the next octet to send
     rcv: u32,        // the next octet expected
-    wnd: u32,        // the other end's window
+    wnd: u32,        // the other end's window, in octets
     mss: u32,        // and its largest segment
-    pub len: usize,  // octets in the transmit buffer, from `una`
+    snd_shift: u8,   // what the other end's window field is shifted by,
+    rcv_shift: u8,   // and ours (WSCALE once both SYNs say so; ours offers it)
+    pub len: usize,  // octets in the transmit buffer, from `una`,
+    tstart: usize,   // from here in its ring
     dead: Option<Time>, // when to send again
     tries: u32,      // times sent so far
-    pub rlen: usize, // octets received, not yet read
+    pub rlen: usize, // octets received, not yet read,
+    rstart: usize,   // from here in its ring
     fin_sent: bool,  // our FIN is sent,
     fin_acked: bool, // acknowledged,
     pub fin_rcvd: bool, // and the other end's has come
@@ -135,7 +158,7 @@ pub struct Tcb {
 }
 
 impl Tcb {
-    /// A free entry, its buffers not yet given (`Tcp::new`).
+    /// A free entry, its buffers not yet taken (`alloc`).
     pub const FREE: Tcb = Tcb {
         state: State::Free,
         lport: 0,
@@ -148,10 +171,14 @@ impl Tcb {
         rcv: 0,
         wnd: 0,
         mss: 0,
+        snd_shift: 0,
+        rcv_shift: 0,
         len: 0,
+        tstart: 0,
         dead: None,
         tries: 0,
         rlen: 0,
+        rstart: 0,
         fin_sent: false,
         fin_acked: false,
         fin_rcvd: false,
@@ -172,26 +199,105 @@ impl Tcb {
         buf: core::ptr::null_mut(),
     };
 
-    /// The transmit buffer: `len` octets from `una`.
-    pub fn tx(&self) -> *mut u8 {
-        self.buf
+    /// Where `n` octets of the transmit buffer are, `at` past `una`'s.
+    pub fn tx(&self, at: usize, n: usize) -> [Piece; 2] {
+        ring(self.buf, self.tstart, at, n)
     }
 
-    /// The receive buffer: `rlen` octets not yet read.
-    pub fn rx(&self) -> *mut u8 {
-        self.buf.wrapping_add(TBUF)
+    /// Where `n` octets of the receive buffer are, `at` past the first
+    /// not yet read.
+    pub fn rx(&self, at: usize, n: usize) -> [Piece; 2] {
+        ring(self.buf.wrapping_add(TBUF), self.rstart, at, n)
     }
 
-    /// What its segments say of it: the two ends, and what it expects and
-    /// has room for.
-    fn head(&self) -> Head {
+    /// The first `n` octets of the transmit buffer need not be kept.
+    fn tx_drop(&mut self, n: usize) {
+        self.tstart = wrap(self.tstart + n);
+        self.len -= n;
+    }
+
+    /// The first `n` octets of the receive buffer have been read.
+    pub fn rx_drop(&mut self, n: usize) {
+        self.rstart = wrap(self.rstart + n);
+        self.rlen -= n;
+    }
+
+    /// What its segments say of it: the two ends, what it expects, and its
+    /// window, the room it has: in octets on a SYN, shifted by `rcv_shift`
+    /// after, never more than the field holds; and with `syn`, the window
+    /// scale it offers, if it does.
+    fn head(&self, syn: bool) -> Head {
+        let room = TBUF - self.rlen;
+        let wnd = if syn { room } else { room >> self.rcv_shift };
+        let offer = syn && self.rcv_shift != 0;
         Head {
             lport: self.lport,
             raddr: self.raddr,
             rport: self.rport,
             mac: self.mac,
             rcv: self.rcv,
-            wnd: (TBUF - self.rlen) as u32,
+            wnd: wnd.min(WMAX) as u32,
+            ws: if offer { Some(self.rcv_shift) } else { None },
+        }
+    }
+
+    /// The other end's window is `field`: in octets on a SYN, shifted by
+    /// `snd_shift` after.
+    fn peer_window(&mut self, field: u32, syn: bool) {
+        self.wnd = if syn { field } else { field << self.snd_shift };
+    }
+
+    /// Scale windows, or not, as a SYN's window-scale option `ws` says
+    /// (None: it had none): both ways if it had one, ours by `WSCALE`.
+    fn scale(&mut self, ws: Option<u8>) {
+        match ws {
+            Some(shift) => (self.snd_shift, self.rcv_shift) = (shift.min(WSMAX), WSCALE),
+            None => (self.snd_shift, self.rcv_shift) = (0, 0),
+        }
+    }
+}
+
+/// Octets in a buffer: where they start, and how many.
+pub type Piece = (*mut u8, usize);
+
+/// Where `n` octets are, `at` past the first, in the ring of `TBUF` at
+/// `base` whose first is at `start`: up to its end, and the rest from its
+/// start (0 octets there if none wrap). `start` is below `TBUF`, and
+/// `at + n` at most `TBUF`.
+fn ring(base: *mut u8, start: usize, at: usize, n: usize) -> [Piece; 2] {
+    let from = wrap(start + at);
+    let first = n.min(TBUF - from);
+    [(base.wrapping_add(from), first), (base, n - first)]
+}
+
+/// An offset into a ring, below `2 * TBUF`, brought below `TBUF`.
+fn wrap(at: usize) -> usize {
+    if at >= TBUF { at - TBUF } else { at }
+}
+
+/// Copy the octets of `from`'s pieces, in order, to `to`'s, which hold as
+/// many in all: a piece of one may span the end of one of the other's.
+fn copy(from: [Piece; 2], to: [Piece; 2]) {
+    let (mut i, mut j) = (0, 0);
+    let (mut a, mut b) = (from[0], to[0]);
+    loop {
+        if a.1 == 0 {
+            i += 1;
+            if i == 2 {
+                return;
+            }
+            a = from[i];
+        } else if b.1 == 0 {
+            j += 1;
+            if j == 2 {
+                return;
+            }
+            b = to[j];
+        } else {
+            let n = a.1.min(b.1);
+            sys::copy(a.0, b.0, n);
+            a = (a.0.wrapping_add(n), a.1 - n);
+            b = (b.0.wrapping_add(n), b.1 - n);
         }
     }
 }
@@ -204,16 +310,14 @@ pub struct Tcp {
 
 impl Tcp {
     /// With `ports` all 0, `calls` all None and `tcbs` all `Tcb::FREE`,
-    /// which share the `BUFS` octets at `bufs` out.
+    /// entry 0 with the buffers at `first` (`take_buffers`).
     pub fn new(
         ports: &'static mut [u32; NP],
         calls: &'static mut [Option<Held>; NP],
         tcbs: &'static mut [Tcb; NTCP],
-        bufs: *mut u8,
+        first: *mut u8,
     ) -> Tcp {
-        for (k, t) in tcbs.iter_mut().enumerate() {
-            t.buf = bufs.wrapping_add(2 * TBUF * k);
-        }
+        tcbs[0].buf = first;
         Tcp { tcbs, ports, calls: held::Calls::new(calls) }
     }
 
@@ -235,12 +339,14 @@ struct Head {
     rport: u32,
     mac: Mac,
     rcv: u32,
-    wnd: u32,
+    wnd: u32,          // the field
+    ws: Option<u8>,    // a SYN's window-scale option
 }
 
 /// A segment received: from whom, its ports, sequence number,
-/// acknowledgment, window and MSS, where its data is in `Frame::RECV` and
-/// how long, the Ethernet address it came from, and its flags.
+/// acknowledgment, window field, MSS and window scale, where its data is
+/// in `Frame::RECV` and how long, the Ethernet address it came from, and
+/// its flags.
 struct Seg {
     src: u32,
     sport: u32,
@@ -249,6 +355,7 @@ struct Seg {
     ack: u32,
     wnd: u32,
     mss: u32,
+    ws: Option<u8>,
     data: usize,
     len: usize,
     mac: Mac,
@@ -284,7 +391,8 @@ pub fn connect(srv: &mut Server, pid: i64, a: [i64; 3]) -> Option<i64> {
     t.hop = hop;
     t.cfd = fd;
     t.cpid = Some(me);
-    t.mss = MSS;
+    t.mss = MSS_DEFAULT;
+    t.rcv_shift = WSCALE; // offered in our SYN; kept only if theirs says so too
     isn(t);
     t.state = State::ArpWait; // `serve` sends the SYN once the hop's address is known
     ttime(t);
@@ -383,12 +491,24 @@ pub fn ended(srv: &mut Server, pid: i64) {
     }
 }
 
-/// A free entry, cleared but for its buffers; None if none is free.
+/// A free entry, cleared but for its buffers, which it takes the first
+/// time; None if none is free, or the heap cannot grow to give them.
+/// Entries are taken lowest first, so those with buffers are always the
+/// first few: a free one among them is taken before one without.
 fn alloc(srv: &mut Server) -> Option<usize> {
     let k = srv.tcp.tcbs.iter().position(|t| t.state == State::Free)?;
-    let t = &mut srv.tcp.tcbs[k];
-    *t = Tcb { buf: t.buf, ..Tcb::FREE };
+    let mut buf = srv.tcp.tcbs[k].buf;
+    if buf.is_null() {
+        buf = take_buffers(&mut srv.heap)?;
+    }
+    srv.tcp.tcbs[k] = Tcb { buf, ..Tcb::FREE };
     Some(k)
+}
+
+/// A connection's two buffers, `TBUF` each, from the heap, each starting
+/// a word: None if it cannot grow to hold them.
+pub fn take_buffers(heap: &mut Heap) -> Option<*mut u8> {
+    heap.words(2 * TBUF)
 }
 
 /// A port from `udp::EPHEMERAL` up that no connection or listener has,
@@ -495,10 +615,9 @@ fn step(srv: &mut Server, k: usize) {
 fn echo(t: &mut Tcb) {
     let n = t.rlen.min(TBUF - t.len); // what came, or the room to send it
     if n > 0 {
-        sys::copy(t.rx(), t.tx().wrapping_add(t.len), n);
+        copy(t.rx(0, n), t.tx(t.len, n));
         t.len += n;
-        sys::shift(t.rx(), t.rlen, n);
-        t.rlen -= n;
+        t.rx_drop(n);
     }
     if t.fin_rcvd && t.rlen == 0 {
         t.wdone = true; // all of it is on its way back
@@ -579,7 +698,8 @@ pub fn input(srv: &mut Server, at: usize, n: usize) {
         return;
     }
     let flags = f.get(at + FLAGS);
-    let opens = flags & F_SYN != 0; // a SYN may say its MSS
+    let opens = flags & F_SYN != 0; // a SYN may say its MSS and window scale
+    let (mss, ws) = if opens { options(at, hl) } else { (MSS_DEFAULT, None) };
     let s = Seg {
         src,
         sport: f.get_n(at + SPORT, 2),
@@ -587,7 +707,8 @@ pub fn input(srv: &mut Server, at: usize, n: usize) {
         seq: f.get_n(at + SEQ, 4),
         ack: f.get_n(at + ACK, 4),
         wnd: f.get_n(at + WND, 2),
-        mss: if opens { mss(at, hl) } else { MSS },
+        mss,
+        ws,
         data: at + hl,
         len: n - hl,
         mac: f.get_mac(SRC),
@@ -617,7 +738,8 @@ pub fn input(srv: &mut Server, at: usize, n: usize) {
     t.raddr = s.src;
     t.rport = s.sport;
     t.mac = s.mac; // answer where it came from
-    t.wnd = s.wnd;
+    t.scale(s.ws);
+    t.peer_window(s.wnd, true);
     t.mss = s.mss;
     t.rcv = s.seq.wrapping_add(1);
     isn(t);
@@ -626,14 +748,14 @@ pub fn input(srv: &mut Server, at: usize, n: usize) {
     syn(srv, k);
 }
 
-/// The MSS a SYN's options at `at`, its header `hl` long, say: `MSS` if
-/// none, and never more than `SEG`, what a frame carries. An option's
-/// length and value may lie past the header, as user/ipd.s reads them,
-/// but never past octet 137 of the frame (a header of 60 after one of
-/// 60), inside its window.
-fn mss(at: usize, hl: usize) -> u32 {
+/// The MSS and window scale a SYN's options at `at`, its header `hl`
+/// long, say: `MSS_DEFAULT` and None if they do not, and an MSS never more
+/// than `MSS`, what a frame carries. An option's length and value may lie
+/// past the header, as user/ipd.s reads them, but never past octet 137 of
+/// the frame (a header of 60 after one of 60), inside its window.
+fn options(at: usize, hl: usize) -> (u32, Option<u8>) {
     let f = Frame::RECV;
-    let mut mss = MSS;
+    let (mut mss, mut ws) = (MSS_DEFAULT, None);
     let mut o = at + TCPHDR;
     while o < at + hl {
         match f.get(o) {
@@ -647,14 +769,17 @@ fn mss(at: usize, hl: usize) -> u32 {
                 if kind == 2 && len == 4 {
                     let v = f.get_n(o + 2, 2);
                     if v > 0 {
-                        mss = v.min(SEG);
+                        mss = v.min(MSS);
                     }
+                }
+                if kind == 3 && len == 3 {
+                    ws = Some(f.get(o + 2) as u8); // an octet: scale() clamps it
                 }
                 o += len;
             }
         }
     }
-    mss
+    (mss, ws)
 }
 
 /// The connection segment `s` belongs to: one whose SYN is out or in.
@@ -670,13 +795,14 @@ fn find(srv: &Server, s: &Seg) -> Option<usize> {
 /// Answer segment `s`, which has no connection, with a reset: from where
 /// it says we are, or acknowledging all of it.
 fn refuse(srv: &mut Server, s: &Seg) {
-    let mut h = Head { lport: s.dport, raddr: s.src, rport: s.sport, mac: s.mac, rcv: 0, wnd: 0 };
+    let (lport, raddr, rport, mac) = (s.dport, s.src, s.sport, s.mac);
+    let mut h = Head { lport, raddr, rport, mac, rcv: 0, wnd: 0, ws: None };
     if s.ackf {
-        send(srv, h, F_RST, s.ack, core::ptr::null(), 0);
+        send(srv, h, F_RST, s.ack, NO_DATA);
     } else {
         let n = s.len as u32 + s.syn as u32 + s.fin as u32;
         h.rcv = s.seq.wrapping_add(n);
-        send(srv, h, F_RST + F_ACK, 0, core::ptr::null(), 0);
+        send(srv, h, F_RST + F_ACK, 0, NO_DATA);
     }
 }
 
@@ -721,7 +847,7 @@ fn arrive(srv: &mut Server, k: usize, s: &Seg) {
         t.state = State::Est;
         t.dead = None;
         t.tries = 0;
-        t.wnd = s.wnd;
+        t.peer_window(s.wnd, false);
     } else {
         acked(t, s);
     }
@@ -735,7 +861,7 @@ fn acked(t: &mut Tcb, s: &Seg) {
     if n > flight {
         return; // more than was sent: ignore that
     }
-    t.wnd = s.wnd;
+    t.peer_window(s.wnd, false);
     if t.wnd == 0 {
         t.tries = 0; // a closed window: probing it is no sign the other end has gone
     } else if t.probe {
@@ -774,8 +900,7 @@ fn acked(t: &mut Tcb, s: &Seg) {
         t.fin_acked = true; // and our FIN
         n = data;
     }
-    sys::shift(t.tx(), t.len, n); // those octets need not be kept
-    t.len -= n;
+    t.tx_drop(n); // those octets need not be kept
     t.tries = 0;
     t.dead = None;
     if t.una != t.nxt {
@@ -806,7 +931,8 @@ fn take(srv: &mut Server, k: usize, s: &Seg) {
         if !t.shut {
             // As much as fits; nobody will read it once shut: drop it all.
             n = n.min(TBUF - t.rlen);
-            sys::copy(Frame::RECV.at(data), t.rx().wrapping_add(t.rlen), n);
+            let frame = (Frame::RECV.at(data), n);
+            copy([frame, (frame.0, 0)], t.rx(t.rlen, n));
             t.rlen += n;
         }
         let mut rcv = t.rcv.wrapping_add(n as u32);
@@ -840,7 +966,8 @@ fn synsent(srv: &mut Server, k: usize, s: &Seg) {
     }
     t.rcv = s.seq.wrapping_add(1);
     t.una = s.ack;
-    t.wnd = s.wnd;
+    t.scale(s.ws); // ours was offered: kept if theirs says so too
+    t.peer_window(s.wnd, true);
     t.mss = s.mss;
     t.state = State::Est;
     t.dead = None;
@@ -926,7 +1053,7 @@ fn data(srv: &mut Server, k: usize, n: usize, out: usize, fin: bool) {
     let t = &srv.tcp.tcbs[k];
     let flags = F_ACK + fin as u32 + if n > 0 { F_PSH } else { 0 };
     let seq = t.una.wrapping_add(out as u32);
-    send(srv, t.head(), flags, seq, t.tx().wrapping_add(out), n);
+    send(srv, t.head(false), flags, seq, t.tx(out, n));
 }
 
 /// The segment of connection `t` timed took `r` ticks there and back:
@@ -960,29 +1087,35 @@ fn div(x: i64, d: i32) -> i64 {
 fn syn(srv: &mut Server, k: usize) {
     let t = &srv.tcp.tcbs[k];
     let flags = if t.state == State::SynRcvd { F_SYN + F_ACK } else { F_SYN };
-    send(srv, t.head(), flags, t.una, core::ptr::null(), 0);
+    send(srv, t.head(true), flags, t.una, NO_DATA);
 }
 
 /// Send connection `k` a bare ACK.
 pub fn ack(srv: &mut Server, k: usize) {
     let t = &srv.tcp.tcbs[k];
-    send(srv, t.head(), F_ACK, t.nxt, core::ptr::null(), 0);
+    send(srv, t.head(false), F_ACK, t.nxt, NO_DATA);
 }
 
 /// Reset connection `k`.
 fn rst(srv: &mut Server, k: usize) {
     let t = &srv.tcp.tcbs[k];
-    send(srv, t.head(), F_RST + F_ACK, t.nxt, core::ptr::null(), 0);
+    send(srv, t.head(false), F_RST + F_ACK, t.nxt, NO_DATA);
 }
 
-/// Send a segment as `h` says: `flags`, sequence number `seq`, `n` octets
-/// of data from `data`, acknowledging `h.rcv` if the flags have ACK, and
-/// with the MSS option if they have SYN. How the send went is not looked
-/// at: what is lost is sent again.
-fn send(srv: &mut Server, h: Head, flags: u32, seq: u32, data: *const u8, n: usize) {
+/// No data: a segment of flags alone.
+const NO_DATA: [Piece; 2] = [(core::ptr::null_mut(), 0); 2];
+
+/// Send a segment as `h` says: `flags`, sequence number `seq`, the data in
+/// `data`'s pieces, acknowledging `h.rcv` if the flags have ACK, and
+/// with the MSS option if they have SYN, and the window scale `h.ws` if it
+/// has one. How the send went is not looked at: what is lost is sent
+/// again.
+fn send(srv: &mut Server, h: Head, flags: u32, seq: u32, data: [Piece; 2]) {
     let f = Frame::SEND;
     let t = IHDR; // the TCP header
-    let hl = if flags & F_SYN != 0 { TCPHDR + 4 } else { TCPHDR }; // the MSS option
+    let syn = flags & F_SYN != 0;
+    let ws = if syn { h.ws } else { None };
+    let hl = TCPHDR + if syn { 4 } else { 0 } + if ws.is_some() { 4 } else { 0 };
     f.put_n(t + SPORT, h.lport, 2);
     f.put_n(t + DPORT, h.rport, 2);
     f.put_n(t + SEQ, seq, 4);
@@ -992,14 +1125,19 @@ fn send(srv: &mut Server, h: Head, flags: u32, seq: u32, data: *const u8, n: usi
     f.put_n(t + WND, h.wnd, 2); // the window: the room to receive
     f.put_n(t + CSUM, 0, 2);
     f.put_n(t + URG, 0, 2);
-    if hl > TCPHDR {
+    if syn {
         f.put(t + TCPHDR, 2); // kind 2, 4 long: our MSS
         f.put(t + TCPHDR + 1, 4);
-        f.put_n(t + TCPHDR + 2, SEG, 2);
+        f.put_n(t + TCPHDR + 2, MSS, 2);
     }
-    if n > 0 {
-        sys::copy(data, f.at(t + hl), n);
+    if let Some(shift) = ws {
+        f.put(t + TCPHDR + 4, 1); // no operation, then kind 3, 3 long
+        f.put(t + TCPHDR + 5, 3);
+        f.put(t + TCPHDR + 6, 3);
+        f.put(t + TCPHDR + 7, shift as u32);
     }
+    let n = data[0].1 + data[1].1;
+    copy(data, [(f.at(t + hl), n), (f.at(t + hl), 0)]);
     let len = hl + n;
     let sum = f.sum(t, len, ip::pseudo(srv.addr, h.raddr, TCP, len));
     f.put_n(t + CSUM, sum as u32, 2);

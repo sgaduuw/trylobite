@@ -171,15 +171,41 @@ def assemble_file(path: Path) -> Image:
     return _assemble([str(path)])
 
 
-def ipd_pages(image: Image) -> int:
+# The Rust IP server's heap (user/rust/ipd): at startup its tables and
+# the first connection's buffers, which hold IPD_HEAP_PAGES more than the
+# assembly server's windows and data (measured with PI_PAGES: 19 pages
+# against 11, less its image's second page and its stack page); and the
+# buffers of each connection open at once past the first, two of four
+# pages (tcp.rs, TBUF), of NTCP in all.
+IPD_HEAP_PAGES = 6
+IPD_CONNECTION_PAGES = 8
+IPD_NTCP = 8
+
+
+def ipd_pages(image: Image, connections: int = IPD_NTCP) -> int:
     """The pages of RAM run() gives the IP server in image past those of
     the assembly one: its image's pages past one, each twice (in the
-    image and in its process), and the stack pages the Rust server maps
-    at boot. 0 for the assembly one."""
+    image and in its process), and for the Rust server the stack pages it
+    maps at boot and its heap with the buffers of as many connections
+    open at once, every one it can have unless a test says fewer. 0 for
+    the assembly one."""
     pages = 2 * (image.symbols.get("IP_PAGES", 1) - 1)
     if "ip$ipd_main" in image.labels:
-        pages += image.symbols["IP_STACK_PAGES"]
+        pages += image.symbols["IP_STACK_PAGES"] + IPD_HEAP_PAGES
+        pages += (connections - 1) * IPD_CONNECTION_PAGES
     return pages
+
+
+def build_ram_pages(image: Image, files: bool) -> int:
+    """The RAM run() gives a machine build() made: RAM_PAGES, and the
+    pages the file server's image takes past one, each twice (in the
+    image and in its process), and the stack pages it maps at boot when
+    it runs; and what the IP server needs past the assembly one's
+    (ipd_pages)."""
+    pages = RAM_PAGES + 2 * (image.symbols.get("FS_PAGES", 1) - 1)
+    if files:
+        pages += image.symbols["FS_STACK_PAGES"]
+    return pages + ipd_pages(image)
 
 
 def assemble_with_ipd(path: Path, ipd: str) -> Image:
@@ -854,16 +880,7 @@ def run(
         init, prog1, prog2, RAM_PAGES, files, disk_server, console, pipes, net, ip
     )
     if ram_pages is None:
-        # RAM_PAGES, and the pages the file and IP servers' images take
-        # past one, each twice: in the image and in its process; and the
-        # stack pages each Rust server maps at boot.
-        ram_pages = RAM_PAGES + sum(
-            2 * (image.symbols.get(pages, 1) - 1) for pages in PAGES_SYMBOLS.values()
-        )
-        if files:
-            ram_pages += image.symbols["FS_STACK_PAGES"]
-        if ip and rust_ipd():
-            ram_pages += image.symbols["IP_STACK_PAGES"]
+        ram_pages = build_ram_pages(image, files)
     return run_image(
         image, ram_pages, max_steps, harts, plug, unplug, input, disk, link, clock
     )

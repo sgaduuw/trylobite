@@ -11,7 +11,18 @@ import re
 
 import pytest
 
-from tests.kernel import EXIT, ROOT, assemble_file, bin_disk, run_image, wait_for
+from tests import tcp_peer
+from tests.kernel import (
+    EXIT,
+    ROOT,
+    assemble_file,
+    bin_disk,
+    build,
+    build_ram_pages,
+    exit_with,
+    run_image,
+    wait_for,
+)
 from tests.kernel import run as run_kernel
 from tests.test_descriptors import JOIN, stack, sys, thread
 from tests.test_files import L, report, said
@@ -24,6 +35,13 @@ WAIT = 100_000  # rounds a ping may take: each frame waits up to 1,000 for the l
 def run(*args, link="loop", **kwargs):
     """A run with the network and IP servers, processes 1 and 2."""
     return run_kernel(*args, ip=True, link=link, **kwargs)
+
+
+@pytest.fixture
+def rust(monkeypatch):
+    """Builds take the Rust IP server: for what only it does (page-sized
+    frames, window scaling, buffers from the heap)."""
+    monkeypatch.setenv("TRYLOBITE_IPD", "rust")
 
 
 def ip_call(op: str, *words: int | str) -> str:
@@ -678,14 +696,11 @@ def test_malformed_datagrams_never_reach_the_port():
     assert said(result) == [4000, 0, 0, 0, 0, *GOOD], result.console
 
 
-@pytest.mark.skip(
-    reason="Task 7 (#189): until frames grow to a page, netd refuses a frame"
-    " long enough to carry more than DATAGRAM_MAX"
-)
-def test_a_datagram_longer_than_datagram_max_is_dropped(monkeypatch):
-    # The Rust server only: DATAGRAM_MAX + 1 octets of data in a frame
-    # longer than FRAME_MAX is today. It is dropped, never truncated.
-    monkeypatch.setenv("TRYLOBITE_IPD", "rust")
+@pytest.mark.usefixtures("rust")
+def test_a_datagram_longer_than_datagram_max_is_dropped():
+    # DATAGRAM_MAX + 1 octets of data, in a frame longer than Ethernet's
+    # that a page-sized frame carries: dropped, never truncated. The Rust
+    # server only: the assembly one takes no frame past Ethernet's.
     result = run(
         report(
             ip_call("IP_BIND", 4000),
@@ -1070,7 +1085,23 @@ t_side: {ip_call("IP_CONNECT", OURS + 7, 9000)}
     assert said(result) == [0, 0, 0, 1, 2, L["E_TIMEDOUT"], 0], result.console
 
 
-TBUF = 3 * 1460  # octets a connection holds each way (IPD_TBUF in user/ipd.s)
+# Octets a connection holds each way: IPD_TBUF in user/ipd.s, three
+# segments of 1,460, and TBUF in user/rust/ipd's tcp.rs, four pages.
+TBUF = {"asm": 3 * 1460, "rust": 4 * L["PAGE"]}
+HEAP = "V_USER + 9842"  # the first tryte past a one-page image (SYS_BRK)
+
+
+def heap_end(n: int) -> tuple[str, str, str]:
+    """Code that gives the program a heap of whole pages, at least n
+    trytes; the address n trytes before its end; and its end, from which
+    nothing is mapped."""
+    pages = -(-n // L["PAGE"])
+    end = f"{HEAP} + {pages} * PAGE"
+    code = f"""
+        li    a0, SYS_BRK
+        li    a1, {end}
+        sys"""
+    return code, f"{end} - {n}", end
 
 
 @pytest.mark.usefixtures("ipd")
@@ -1133,43 +1164,65 @@ def test_read_into_a_faulting_buffer():
     ], result.console
 
 
-@pytest.mark.usefixtures("ipd")
-def test_a_tcp_write_whose_copy_in_fails_part_way_says_how_much_went_in():
-    # From TBUF octets before the end of the image's page, a write of
-    # more than TBUF: the first TBUF go in at once, and once they are
-    # acknowledged the copy of the rest fails at the page's end. A write
-    # whose first copy fails put nothing in, and is E_FAULT.
+def read_all(fd: str, buffer: str, n: int) -> str:
+    """Read from descriptor fd (a register) into buffer until n octets
+    have come, or the end: a0 = how many came. The other end's window may
+    hold back its last few octets until a read makes room: scaled, it
+    counts 4 octets, so it offers up to 3 fewer than the room."""
+    return f"""
+        li    s6, 0                    # s6: octets read
+4:      li    a0, SYS_READ
+        mv    a1, {fd}
+        li    a2, {buffer}
+        add   a2, a2, s6
+        li    a3, {n}
+        sub   a3, a3, s6
+        sys
+        blez  a0, 5f
+        add   s6, s6, a0
+        li    t0, {n}
+        blt   s6, t0, 4b
+5:      mv    a0, s6"""
+
+
+def test_a_tcp_write_whose_copy_in_fails_part_way_says_how_much_went_in(ipd):
+    # From TBUF octets before the end of the heap, a write of more than
+    # TBUF: the first TBUF go in at once, and once they are acknowledged
+    # the copy of the rest fails at the heap's end. A write whose first
+    # copy fails put nothing in, and is E_FAULT. What went in is read
+    # back into where it came from.
+    tbuf = TBUF[ipd]
+    grow, big, end = heap_end(tbuf)
     result = run(
         report(
-            ip_call("IP_LISTEN", 9000),
+            grow + ip_call("IP_LISTEN", 9000),
             ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
             ip_call("IP_ACCEPT") + "\n        mv    s2, a0",
-            io("SYS_WRITE", "s1", NOWHERE, 5),
-            io("SYS_WRITE", "s1", f"{PAGE_END} + 1 - {TBUF}", TBUF + 100),
-            io("SYS_READ", "s2", "big", TBUF),  # what went in,
+            io("SYS_WRITE", "s1", end, 5),
+            io("SYS_WRITE", "s1", big, tbuf + 100),
+            read_all("s2", big, tbuf),  # what went in,
             close("s1"),
-            io("SYS_READ", "s2", "big", TBUF),  # and nothing more
+            io("SYS_READ", "s2", big, tbuf),  # and nothing more
             close("s2"),
-            data=f"big: .zero {TBUF}\n",
         )
     )
-    assert said(result) == [0, 0, 1, L["E_FAULT"], TBUF, TBUF, 0, 0, 0], result.console
+    assert said(result) == [0, 0, 1, L["E_FAULT"], tbuf, tbuf, 0, 0, 0], result.console
 
 
-HELD = 2 * TBUF + 1000  # more than our buffer and the other end's window
-
-
-@pytest.mark.usefixtures("ipd")
-def test_a_tcp_write_held_when_the_connection_resets_says_how_much_went_in():
+def test_a_tcp_write_held_when_the_connection_resets_says_how_much_went_in(ipd):
     # Program 1 listens and, at init's go, ends without accepting, which
     # resets the connection program 2 made to it. Program 2 connects,
     # then at init's go writes more than its buffer and the other end's
     # window take, so the write is held with some of it in: one buffer's
-    # worth, or two once the first is acknowledged. Init has program 1
+    # worth, or up to two once the first is acknowledged (a scaled window
+    # offers up to 3 octets fewer than its room). Init has program 1
     # end once the write is held. The write answers how much went in;
     # the next write, with none in, and the next read are E_RESET. The
-    # write is from the end of the program's one page: a buffer of its
-    # own would make its image two pages.
+    # write is from the end of the program's heap: a buffer of its own
+    # would make its image more than a page.
+    tbuf = TBUF[ipd]
+    held = 2 * tbuf + 1000  # more than our buffer and the other end's window
+    grow, source, _ = heap_end(held)
     listener = f"""
         .gp   USER_GP
         {ip_call("IP_LISTEN", 9000)}
@@ -1178,9 +1231,9 @@ def test_a_tcp_write_held_when_the_connection_resets_says_how_much_went_in():
         {EXIT}
 """
     writer = report(
-        connect_retrying(9000),
+        grow + connect_retrying(9000),
         GO + "\n        mv    a0, a1",  # init's word, 1
-        io("SYS_WRITE", "s1", f"{PAGE_END} + 1 - {HELD}", HELD),
+        io("SYS_WRITE", "s1", source, held),
         io("SYS_WRITE", "s1", "buf", 5),
         io("SYS_READ", "s1", "buf", 5),
     )
@@ -1200,7 +1253,78 @@ def test_a_tcp_write_held_when_the_connection_resets_says_how_much_went_in():
 """
     said_ = said(run(init, listener, writer))
     assert said_[:2] == [0, 1] and said_[3:] == [L["E_RESET"]] * 2, said_
-    assert said_[2] in (TBUF, 2 * TBUF), said_
+    assert said_[2] == tbuf or 2 * tbuf - 3 <= said_[2] <= 2 * tbuf, said_
+
+
+ECHOED = 100_000  # octets: more than a buffer, so each ring wraps
+
+
+@pytest.mark.usefixtures("ipd")
+def test_the_echo_service_returns_more_than_its_buffers():
+    # Init sends the echo service ECHOED octets, octet i being i mod 251,
+    # 4,000 at a time, and reads each 4,000 back before sending more,
+    # comparing them with what it sent: it exits with how many came back,
+    # or minus one less the position of the first that is wrong (or what a
+    # write or read answered, which is not 4,000).
+    grow, _, _ = heap_end(8000)
+    out, back = HEAP, f"{HEAP} + 4000"
+    result = run(
+        f"""
+        .gp   USER_GP
+        {grow}
+        {ip_call("IP_CONNECT", OURS, 7)}
+        mv    s1, a0
+        bltz  a0, 9f
+        li    s5, 0                    # s5: octets sent so far
+1:      li    t0, {out}                # the next 4,000
+        li    t1, 0
+2:      add   t2, s5, t1
+        li    t3, 251
+        rem   t2, t2, t3
+        add   t3, t0, t1
+        st    t2, 0(t3)
+        addi  t1, t1, 1
+        li    t3, 4000
+        blt   t1, t3, 2b
+        {io("SYS_WRITE", "s1", out, 4000)}
+        li    t0, 4000
+        bne   a0, t0, 9f
+        li    s6, 0                    # s6: octets back of these
+3:      li    a0, SYS_READ
+        mv    a1, s1
+        li    a2, {back}
+        add   a2, a2, s6
+        li    a3, 4000
+        sub   a3, a3, s6
+        sys
+        blez  a0, 9f
+        add   s6, s6, a0
+        li    t0, 4000
+        blt   s6, t0, 3b
+        li    t1, 0                    # the same?
+4:      li    t0, {out}
+        add   t0, t0, t1
+        lt    t2, 0(t0)
+        li    t0, {back}
+        add   t0, t0, t1
+        lt    t3, 0(t0)
+        beq   t2, t3, 5f
+        add   a0, s5, t1
+        addi  a0, a0, 1
+        sub   a0, zero, a0
+        j     9f
+5:      addi  t1, t1, 1
+        li    t0, 4000
+        blt   t1, t0, 4b
+        add   s5, s5, t1
+        li    t0, {ECHOED}
+        blt   s5, t0, 1b
+        mv    a0, s5
+9:      {exit_with("a0")}
+""",
+        max_steps=200_000_000,
+    )
+    assert result.code_of(0) == ECHOED, result.console
 
 
 # A file of 3,000 octets: more than a segment, and more than a
@@ -1231,6 +1355,181 @@ def test_nc_talks_tcp_to_the_echo_service():
         "$ nc 10.0.0.2\nusage: nc [-u] HOST PORT, or nc [-u] -l PORT\n"
         "sh: exit 2\n$ \n"
     ), out
+
+
+# --- page-sized frames, window scaling, buffers from the heap ----------------
+# The Rust server only. A peer of the test's own (tests/tcp_peer.py)
+# opens a connection with the options each test chooses, to a program
+# that sends it TO_PEER octets and closes.
+
+TO_PEER = 200_000
+MSS = L["FRAME_MAX"] - 54  # what a page-sized frame carries past the headers
+PATTERN = bytes(i % 251 for i in range(TO_PEER))
+
+
+def send_to_peer() -> str:
+    """Init: fill a heap of TO_PEER octets, octet i being i mod 251, take a
+    connection to port 9000, write them all in one write, close, and
+    exit with what the write answered."""
+    grow, start, _ = heap_end(TO_PEER)
+    return f"""
+        .gp   USER_GP
+        {grow}
+        li    t0, {start}
+        li    t1, 0                    # t1: octets written,
+        li    t2, 0                    # t2: the next, mod 251
+1:      st    t2, 0(t0)
+        addi  t0, t0, 1
+        addi  t2, t2, 1
+        li    t3, 251
+        blt   t2, t3, 2f
+        li    t2, 0
+2:      addi  t1, t1, 1
+        li    t3, {TO_PEER}
+        blt   t1, t3, 1b
+        {ip_call("IP_LISTEN", 9000)}
+        {ip_call("IP_ACCEPT")}
+        mv    s1, a0
+        {io("SYS_WRITE", "s1", start, TO_PEER)}
+        mv    s4, a0
+        {close("s1")}
+        {exit_with("s4")}
+"""
+
+
+def transfer(**options) -> tcp_peer.Peer:
+    """TO_PEER octets from the machine to a peer whose SYN and windows say
+    what options give (tcp_peer.Peer's fields), checked to have come
+    whole: the peer, with what it saw."""
+    image = build(send_to_peer(), ip=True)
+    peer = None
+
+    def talk(wire):
+        nonlocal peer
+        peer = tcp_peer.Peer(wire, 9000, **options)
+        peer.open()
+        peer.take()
+
+    result = tcp_peer.run_with_peer(image, build_ram_pages(image, False), talk)
+    assert result.code_of(0) == TO_PEER, result.console
+    assert peer.data == PATTERN, len(peer.data)
+    return peer
+
+
+def sizes(peer: tcp_peer.Peer) -> list[int]:
+    return [len(s.data) for s in peer.segments if s.data]
+
+
+@pytest.mark.usefixtures("rust")
+def test_page_sized_segments_with_a_scaled_window():
+    # The peer says MSS 19,629 and window scale 3, and offers 9,000 << 3
+    # = 72,000 octets, less than the 78,732 a connection holds: so
+    # exactly that many are out at once, which no other shift gives.
+    peer = transfer(mss=MSS, ws=3, window=9000)
+    syn = peer.synack
+    # Our MSS and shift; a SYN's window is never scaled: as much as the
+    # field holds.
+    assert (syn.mss, syn.ws, syn.window) == (MSS, 2, 65_535), syn
+    got = sizes(peer)
+    assert max(got) == MSS, got
+    # Most of it in whole segments: only the last before each full window
+    # is cut short.
+    assert sum(n for n in got if n == MSS) >= 0.75 * TO_PEER, got
+    assert peer.flight == 9000 << 3, peer.flight
+    # Every window after the SYN counts 4 octets: the room, 4 pages.
+    assert set(peer.windows) == {TBUF["rust"] >> 2}, set(peer.windows)
+
+
+@pytest.mark.usefixtures("rust")
+def test_a_peer_without_window_scaling_gets_plain_windows():
+    peer = transfer(mss=MSS, ws=None, window=30_000)
+    syn = peer.synack
+    assert (syn.mss, syn.ws, syn.window) == (MSS, None, 65_535), syn
+    # Its window is octets: 30,000 out at once, no more.
+    assert peer.flight == 30_000, peer.flight
+    # Ours is octets too: the room, as much as the field holds.
+    assert set(peer.windows) == {65_535}, set(peer.windows)
+    assert max(sizes(peer)) == MSS
+
+
+@pytest.mark.usefixtures("rust")
+@pytest.mark.parametrize("mss", [None, 1460], ids=["no-mss", "mss-1460"])
+def test_a_peer_with_a_1460_mss_gets_1460_octet_segments(mss):
+    # Without the option, a segment is 536 octets (RFC 9293).
+    peer = transfer(mss=mss, ws=3, window=9000)
+    assert max(sizes(peer)) == (mss or 536), sizes(peer)
+    assert peer.flight == 9000 << 3, peer.flight
+
+
+@pytest.mark.usefixtures("rust")
+@pytest.mark.parametrize("shift", [15, 255])
+def test_a_shift_above_14_is_clamped(shift):
+    # A window of 4 shifted by 14 is 65,536, less than a connection
+    # holds; shifted by 15, or by 255 masked to the word, it would not be.
+    peer = transfer(mss=MSS, ws=shift, window=4)
+    assert peer.synack.ws == 2
+    assert peer.flight == 4 << 14, peer.flight
+
+
+@pytest.mark.usefixtures("rust")
+def test_zero_window_with_scaling_probes_and_resumes():
+    # Once the first window's worth has come the peer closes its window,
+    # and opens it again once two probes have come: one octet each, which
+    # it does not take. Everything then comes, whole and in order.
+    peer = transfer(mss=MSS, ws=3, window=9000, close_at=9000 << 3, probes_wanted=2)
+    assert len(peer.probes) >= 2
+    assert {len(p.data) for p in peer.probes} == {1}
+    # The first probe is the octet after the window (sequence number 0 is
+    # the SYN's).
+    assert peer.probes[0].seq == 1 + (9000 << 3)
+
+
+def ipd_pages() -> str:
+    """a0 = the pages the IP server, process 2, holds (heap included)."""
+    return """
+        li    a0, SYS_PROC
+        li    a1, 2
+        la    a2, pinfo
+        sys
+        lw    a0, pinfo + PI_PAGES"""
+
+
+def connect_and_close() -> str:
+    """A connection to our own port 9000, accepted, then closed both
+    ways; the ping after it comes back only once both ends are gone, as
+    the loopback link gives frames back in the order they went."""
+    return f"""
+        {ip_call("IP_CONNECT", OURS, 9000)}
+        mv    s1, a0
+        {ip_call("IP_ACCEPT")}
+        mv    s2, a0
+        {close("s1")}
+        {io("SYS_READ", "s2")}
+        {close("s2")}
+        {ping(OURS)}"""
+
+
+@pytest.mark.usefixtures("rust")
+def test_buffers_are_reused():
+    # A connection's buffers come from the heap when it first needs them:
+    # the first connection's pair at startup, and the second end of a
+    # connection to our own port takes another. Twenty connections
+    # opened and closed one at a time take nothing more: each reuses the
+    # buffers the one before gave back.
+    result = run(
+        report(
+            ip_call("IP_LISTEN", 9000) + ipd_pages(),  # once it serves
+            connect_and_close() + ipd_pages(),
+            "        li    s5, 19\n3:"
+            + connect_and_close()
+            + "\n        addi  s5, s5, -1\n        bnez  s5, 3b"
+            + ipd_pages(),
+            data=PINFO + RBUF,
+        ),
+        max_steps=60_000_000,
+    )
+    pages = said(result)  # before, after the first and after the twentieth
+    assert len(pages) == 3 and pages[0] < pages[1] == pages[2], result.console
 
 
 # --- names -------------------------------------------------------------------

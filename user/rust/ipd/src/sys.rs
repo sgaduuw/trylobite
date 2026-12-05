@@ -28,9 +28,6 @@ unsafe extern "C" {
     /// Copy `n` trytes from `from` to `to`, first to last, so `to` may be
     /// below `from` where they overlap (user/ip_copy.s).
     fn ip_tcopy(from: *const u8, to: *mut u8, n: i32);
-    /// Drop the first `n` of the `len` trytes at `buf`, moving the rest to
-    /// its start (user/ip_copy.s).
-    fn ip_tshift(buf: *mut u8, len: i32, n: i32);
     /// The `n` trytes at `p`, each with its sign, as base 256: a word at
     /// `out` (user/ipd-rs.s).
     fn ip_tgetn(p: *const u8, n: i32, out: *mut u8);
@@ -200,15 +197,9 @@ pub fn tputn(p: *mut u8, v: i32, n: usize) {
 }
 
 /// Copy `n` trytes from `from` to `to` (`ip_tcopy`): every move of a
-/// connection's octets goes through it or `shift`.
+/// connection's octets within the server goes through it.
 pub fn copy(from: *const u8, to: *mut u8, n: usize) {
     unsafe { ip_tcopy(from, to, n as i32) }
-}
-
-/// Drop the first `n` of the `len` trytes at `buf`, moving the rest to its
-/// start (`ip_tshift`).
-pub fn shift(buf: *mut u8, len: usize, n: usize) {
-    unsafe { ip_tshift(buf, len as i32, n as i32) }
 }
 
 /// The time of day: seconds since 1970 and microseconds.

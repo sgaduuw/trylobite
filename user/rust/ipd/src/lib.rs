@@ -21,7 +21,9 @@
 //!
 //! Its state is one `Server`, in its heap rather than its image, as the
 //! file server's is (user/rust/fsd), and after it the tables of NPROC
-//! entries, UDP's and TCP's, the connections and their buffers.
+//! entries, UDP's and TCP's, the connections and the first one's
+//! buffers. The heap grows after startup only for another connection's
+//! buffers (tcp.rs).
 
 #![no_std]
 
@@ -63,6 +65,7 @@ pub struct Server {
     pub udp: udp::Udp,          // the ports, and what waits on them
     pub tcp: tcp::Tcp,          // the connections, listeners and held calls
     pub ephem: u32,             // the port bind(0) or a connect tries next
+    pub heap: Heap,             // where it ends
 }
 
 /// A time on the clock, which counts in 54 trits: `high` x 3^27 + `low`,
@@ -106,17 +109,18 @@ pub fn index(pid: i64) -> Option<usize> {
     usize::try_from(pid).ok().filter(|&p| p < NP)
 }
 
-/// The heap as startup fills it: the first tryte past what it has taken.
-/// The kernel's break is in whole pages, so each thing taken goes on from
-/// the last, not from the break.
-struct Heap(i64);
+/// The heap: the first tryte past what it has taken. The kernel's break
+/// is in whole pages, so each thing taken goes on from the last, not from
+/// the break.
+pub struct Heap(i64);
 
 impl Heap {
     fn new() -> Heap {
         Heap(sys::brk(BRK_QUERY))
     }
 
-    /// Room for `n` of `T` at the heap's end, which grows to hold them.
+    /// Room for `n` of `T` at the heap's end, which grows to hold them;
+    /// at startup, which ends the server if it cannot.
     fn grow<T>(&mut self, n: usize) -> *mut T {
         let align = core::mem::align_of::<T>() as i64;
         let at = (self.0 + align - 1) & -align;
@@ -129,10 +133,16 @@ impl Heap {
 
     /// Room for `n` trytes from the start of a word, so that the kernel
     /// copies to and from them a word at a time (its memcpy takes words
-    /// only when both ends start one), as from user/ipd.s's windows.
-    fn words(&mut self, n: usize) -> *mut u8 {
-        self.0 += (-(self.0 + 1)).rem_euclid(3); // a word starts at 3k - 1
-        self.grow::<u8>(n)
+    /// only when both ends start one), as from user/ipd.s's windows; None,
+    /// taking nothing, if the heap cannot grow to hold them.
+    pub fn words(&mut self, n: usize) -> Option<*mut u8> {
+        let at = self.0 + (-(self.0 + 1)).rem_euclid(3); // a word starts at 3k - 1
+        let end = at + n as i64;
+        if sys::brk(end) < 0 {
+            return None;
+        }
+        self.0 = end;
+        Some(at as usize as *mut u8)
     }
 
     /// A table of `N` entries, each `x`, written in its place.
@@ -154,7 +164,10 @@ fn server() -> &'static mut Server {
     let procs = heap.table(udp::Proc::NONE);
     let tcbs = heap.table(tcp::Tcb::FREE);
     let (ports, calls) = (heap.table(0), heap.table(None));
-    let tcp = tcp::Tcp::new(ports, calls, tcbs, heap.words(tcp::BUFS));
+    // The first connection's buffers now, so that one connection always
+    // opens, though others may take the memory later (tcp::alloc).
+    let Some(first) = tcp::take_buffers(&mut heap) else { sys::exit(E_NOMEM) };
+    let tcp = tcp::Tcp::new(ports, calls, tcbs, first);
     let new = Server {
         net: E_NOPROC,
         mac: Mac::NONE,
@@ -168,6 +181,7 @@ fn server() -> &'static mut Server {
         udp: udp::Udp::new(procs),
         tcp,
         ephem: udp::EPHEMERAL,
+        heap,
     };
     unsafe {
         srv.write(new);

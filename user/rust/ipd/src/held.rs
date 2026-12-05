@@ -83,9 +83,12 @@ fn read(srv: &mut Server, p: usize, k: usize, buf: i64, n: i64) {
         return;
     }
     let n = (t.rlen as i64).min(n) as usize; // what it holds, or n (a word)
-    // The buffer does not wrap: one copy. A failed read takes nothing:
-    // the octets stay for the next one.
-    if sys::copyout(p as i64, t.rx(), buf, n) != 0 {
+    // A copy for each piece of the ring. A failed read takes nothing: the
+    // octets stay for the next one.
+    let [a, b] = t.rx(0, n);
+    let failed =
+        |at: i64, (from, n): tcp::Piece| n > 0 && sys::copyout(p as i64, from, at, n) != 0;
+    if failed(buf, a) || failed(buf.wrapping_add(a.1 as i64), b) {
         return answer(srv, p, E_FAULT);
     }
     // The answer is the commit point: nothing else runs in this server
@@ -98,8 +101,7 @@ fn read(srv: &mut Server, p: usize, k: usize, buf: i64, n: i64) {
     // Taken only now, so the window the ACK offers counts only what was
     // read.
     let t = &mut srv.tcp.tcbs[k];
-    sys::shift(t.rx(), t.rlen, n);
-    t.rlen -= n;
+    t.rx_drop(n);
     if t.state == State::Est && !t.fin_rcvd {
         tcp::ack(srv, k); // tell the other end there is room
     }
@@ -121,7 +123,13 @@ fn write(srv: &mut Server, p: usize, k: usize, buf: i64, n: i64, done: i64) {
         return;
     }
     let m = (n - done).min(room as i64) as usize; // the room, or the rest
-    if sys::copyin(p as i64, buf.wrapping_add(done), t.tx().wrapping_add(t.len), m) != 0 {
+    // A copy for each piece of the ring; the part is queued once both are
+    // in.
+    let [a, b] = t.tx(t.len, m);
+    let from = buf.wrapping_add(done);
+    let failed =
+        |from: i64, (to, n): tcp::Piece| n > 0 && sys::copyin(p as i64, from, to, n) != 0;
+    if failed(from, a) || failed(from.wrapping_add(a.1 as i64), b) {
         // What went in before is queued and goes, so say how much, or
         // E_FAULT when none did.
         return answer(srv, p, if done != 0 { done } else { E_FAULT });
