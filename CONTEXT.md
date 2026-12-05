@@ -50,6 +50,11 @@ domain term or changes what one means updates this list.
 - **Direct map**: every physical page up to `MEM_MAX` mapped at
   physical + `DMAP` in every address space, for the kernel, which
   reaches physical memory through it (`include/layout.s`).
+- **Extent cache**: `Fs::ecache`, the last `CACHED` (4) extents
+  `bmap_sum` found, each whole, its blocks' sums with it: a block of one
+  costs no lookup, read for the first time or again. Forgotten for an
+  inode by any change to its extents (`forget_for`), and all of it by an
+  abort, a mount or a reset (`forget_cached`).
 - **Fallback**: a mount taking the older sound superblock because the
   newest one's tree is damaged (`Fs::mount`).
 - **Fresh block**: one the current call allocated; nothing on the disk
@@ -84,6 +89,12 @@ domain term or changes what one means updates this list.
   its leaf's sum. A write past that moves it to block 0 in the same
   transaction, and nothing moves it back (`Fs::write_at`, `Fs::read_at`,
   `lib/rust/tryfs/src/inline.rs`; docs/filesystem.md, Small files).
+- **Leaf cursor**: `Fs::cursor`, where the last search in a leaf ended
+  (`Fs::find_in`): the leaf's block, the item's position and the tree's
+  generation. A search of the same leaf at the same generation starts
+  there (`node::find_from`, `fs_find`), and from the first item again if
+  the item there is past the key, so the answer is a full walk's. Only
+  a leaf not fresh is remembered.
 - **LISTED**: the third word of a service's line in `SVC_STATUS`: what
   `/etc/svc.d` says of it as svcd last read the files, `on`, `off`
   (`svc.disabled=1`) or `gone` (no file, but its process is still
@@ -6803,3 +6814,73 @@ new test and the killed-in-flight one. `Proc::of` and `Proc::pid`
 agreeing over the whole table is what
 `test_a_reused_slot_does_not_see_its_old_tenants_translations` walks
 (slots 2 to NPROC - 1); a wrong divisor in `pid` fails it.
+
+### 2026-12-05 · The extent cache keeps the sums, and a leaf search starts where the last ended (#189)
+
+After diskd's count, the top of the httpd profile was the file server's
+`fs_find` (0.27 steps a byte): one download made 93 seeks, 76 of them
+for data blocks, each a walk of the leaf from its first item, about 4,200
+steps. `read_block` skipped the tree only for a block already in a window
+and checked; one loaded for the first time took a seek for the sum its
+extent records, since the extent cache kept where an extent was but not
+its sums. The leaf walk passed, a word an item, every item before the
+key: in a leaf of a few hundred, every earlier inode's.
+
+- **The extent cache keeps each extent whole.** An entry is the inode,
+  the first file block and the `Extent`, sums and all (4 entries of 17
+  words, where they were 4). `bmap_sum`, and through it `read_block`
+  and `bmap`, answer from it before any lookup, and `bmap_sums` (a
+  program load) takes a cached extent per run. Its invalidation is the
+  one it had: every change to an extent item is a `put` or a `delete`,
+  whose `forget_for` drops the inode's entries, and an abort, a mount or
+  a reset forgets all. A block found through the cache is checked
+  against the cached sum, the extent's own as the leaf held it, so
+  nothing the lookup checked is lost: the lookup's walk checks nodes,
+  not the data block.
+- **A leaf search starts where the last one in that leaf ended.**
+  `Fs::find_in`, used by `seek` and `find_value`, remembers the leaf's
+  block, the position found and the generation, and starts the next
+  search of that leaf, at that generation, there. Items are in key
+  order, so those before the position are less than the item at it:
+  when that item is no more than the key, they are less than the key
+  and skipped. When it is more, the walk starts again from the first
+  item. The check costs nothing extra, being the first comparison the
+  walk makes anyway (`node::find_from`, and `fs_find`, which takes the
+  start in `fs_found`'s first word and goes back to `N_ITEMS` on a
+  "more" at it). Rejected: keeping the key sought and comparing it
+  first, a copy and a comparison more every search. Only a leaf not
+  fresh is remembered: one this call wrote may be written early and
+  read back, checked by its own sum alone, where a committed leaf is
+  checked against its parent's and so has its items where they were.
+  With that rule a committed leaf changes only by being copied to a new
+  block, so the generation is a second guard, not the first; no test
+  can fail for it alone. `fs_find` moved to `user/fs_find.s` for a test
+  of its own on the bare machine (`tests/test_fs_find.py`).
+
+Measured as for diskd's count (one download of 1,476,822 bytes over
+`--net user --forward --live`, the profiling detrytus e94591b without
+the JIT, matched builds): 4,653,764 steps, 3.15 a byte, on main 02dce20;
+4,312,233 (2.92) with the sums cached; 4,233,015 (2.87) with the cursor
+as well. Seeks went from 93 to 24 (`bmap_sums` from 76 to 7, an extent
+of 12 blocks a seek), counted as the entries of `seek` in the profile.
+`fs_find` went from 393,652 steps to 91,651, then 10,410; the file
+server's share from 860,036 to 434,092. Its stack is unchanged (9,498 of
+29,520) and its image grew from 70,491 trytes to 71,163, within its six
+pages.
+
+**Tests.** In tryfs: a block of a cached extent read for the first time
+costs one load and no node; such a block is still checked against its
+sum; the cache is forgotten on a rewrite in place (same block, a new
+sum), an overwrite's split, a partial write, an abort and a truncation;
+`bmap_sums` answers the same cold and warm. The model test's random read
+unchecks the file's blocks first, so a stale sum fails it: dropping the
+extent forget from `forget_for` fails the forget test and the model test.
+For the cursor, `node::find_from` from every item of a leaf agrees with
+`find` for keys around each; seeks in rising, falling, back-and-forth
+and shuffled orders agree with every key the checker walks, on a tree of
+several leaves, after a change, after its commit and after an abort; and
+a seek after one in the same leaf reads under a quarter of the words.
+Turning the cursor off fails the last, letting it serve any leaf fails
+the agreement tests, and taking out the restart fails them and much of
+the suite. `tests/test_fs_find.py` asks the machine's `fs_find` every
+question from every start; jumping past the restart fails it.
