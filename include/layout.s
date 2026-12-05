@@ -1135,7 +1135,9 @@
                                           # DATAGRAM_MAX of data, from its port:
                                           # 0; E_INVAL (no port, n out of range),
                                           # E_FAULT, E_NOROUTE, E_TIMEDOUT (ARP had
-                                          # no answer), E_BUSY, E_IO
+                                          # no answer), E_BUSY, E_IO (no link, or
+                                          # data that is not octets, which the
+                                          # network device refuses)
         .equ  IP_RECEIVE, 5               # receive(buffer, size, wait): the next
                                           # datagram to the caller's port, as send
                                           # takes one but with the sender's address
@@ -1176,6 +1178,10 @@
 # to send. Either is E_RESET once the other end reset the connection, or
 # E_TIMEDOUT once it stopped answering. Closing the last descriptor
 # closes the connection, after what was written has been delivered.
+# What is written must be octets: ipd queues and copies trytes as they
+# are, the network device refuses a frame holding one that is not an
+# octet, and so every segment carrying it fails and is sent again until
+# the writer gets E_TIMEDOUT.
 
 # Pipes come from the pipe server, which registers as "pipe" with
 # protocol PIPE_PROTOCOL. Its ends are descriptors: IO_READ waits for

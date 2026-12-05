@@ -6687,8 +6687,19 @@ e94591b and trylobite now uses all of them where a loop did the work.
   `bsum`, then the fold it still needs when there are no octets (a
   starting sum past 16 bits comes back as it went), then 65,535 less.
   `fs_sum` is `wsum` over the words before `skip`, one doubling for it
-  and `wsum` over the rest, so no sum on disk changes. Only a tryte that
-  is not an octet now counts mod 256 in `ip_sum`.
+  and `wsum` over the rest, so no sum on disk changes.
+- **TCP data must be octets, and now fails whole when it is not.** A
+  client's write goes into the send ring and on into frames as it is.
+  Before, `ip_tcopy`'s `bld`/`bst` turned most trytes that are not
+  octets into wrong octets and the segment went; now `tmove` carries
+  them whole, the network device refuses a frame holding one (detrytus
+  platform.md), and every segment carrying it is sent again until the
+  writer gets `E_TIMEDOUT`. Neither was a contract; Eelco ruled to
+  document it rather than add an error (include/layout.s, docs/kernel.md:
+  a connection carries octets). UDP already sent a client's trytes as
+  they are, so a datagram holding one is `E_IO`, as it was. `ip_sum`
+  counting such a tryte mod 256 shows nowhere: a frame holding one never
+  leaves, and received frames are octets.
 - **A trap saves and restores with `swm` and `lwm`.** The record already
   kept register r at 3 * (r + 13), so ktrap stores `sp` to `t6` in one
   (sp's slot holds the record's address until the user's sp replaces
@@ -6715,8 +6726,10 @@ left at the top: the disk server's `dk_next` (0.28), fsd's `fs_find`
 where the block operations stop and start again inside the buffer,
 every register through a system call and a preemption (it fails with
 t6 left out of the save or the restore), and the header leaves at every
-residue mod 3. Two tests were tuned to what things cost, not changed in
-what they check: a command costs 650,000 to 800,000 ticks now, not
-1,300,000, so `test_svctl`'s two stops sleep 1,300,000, which holds for
-any cost from about 250,000 to 1,600,000; and top's first screen may
-come before the shell waits for it.
+residue mod 3. Two tests were tuned to what things cost: a command
+costs 650,000 to 800,000 ticks now, not 1,300,000, so `test_svctl`'s two
+stops sleep 1,300,000, which holds for any cost from about 250,000 to
+1,600,000 and checks what it did; and top's first screen may come
+before the shell waits for it, so that screen's task line now also
+takes the shell ready, or running on another hart (the second screen
+is checked as before).
