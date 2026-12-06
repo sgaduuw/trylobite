@@ -1160,9 +1160,10 @@
         .equ  IP_CONNECT, 6               # connect(address, port): open a TCP
                                           # connection, waiting for the handshake:
                                           # its descriptor; E_REFUSED, E_TIMEDOUT,
-                                          # E_NOROUTE, E_NOSPC (every connection in
-                                          # use, or the server's heap cannot grow
-                                          # for a new one's buffers), E_MFILE (no
+                                          # E_NOROUTE, E_NOSPC (no entry free that
+                                          # a listener has not reserved, or the
+                                          # server's heap cannot grow for a new
+                                          # one's buffers), E_MFILE (no
                                           # descriptor free: nothing sent), E_INVAL,
                                           # E_IO
         .equ  IP_LISTEN,  7               # listen(port, limit): take connections

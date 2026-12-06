@@ -1209,8 +1209,12 @@ An `IP_LISTEN` that would pass it is `E_NOSPC`, and changes nothing: a
 caller that listened before keeps its port and limit. A listen again
 replaces the port and limit, checked as if the old reservation were gone.
 `IP_LISTEN` with port 0, and the end of the process or thread that
-listened, free the reservation at once; its connections still hold
-their entries until each is free. An outgoing connection (`IP_CONNECT`)
+listened, free the reservation at once, but not the entries. After a
+stop, the connections not yet accepted stay queued to that process or
+thread, each holding its entry, until it ends (or accepts them, having
+listened again); its end resets those at once and frees their entries.
+Accepted connections hold theirs, after a stop or an end, until each is
+free. An outgoing connection (`IP_CONNECT`)
 or a SYN to the echo service is taken only while more entries are free
 than the listeners hold back, so a connect with none is `E_NOSPC` and
 such a SYN is dropped; with 28 reserved, that is the 4 unreserved
