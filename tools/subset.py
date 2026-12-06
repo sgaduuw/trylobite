@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Hold the tree to the Rust subset (docs/rust-subset.md) with a ratchet.
+
+    tools/subset.py            compare the tree with its baseline; exit 1 on
+                               any file that is over it, or under it (lower
+                               the baseline, so the gain stays)
+    tools/subset.py --update   lower the baseline: counts that fell, entries
+                               that reached 0; it never raises or adds
+    tools/subset.py --init     write the baseline once, from the tree as it
+                               is; refused when the file exists
+
+The checker is tools/rust/subset, which parses each file and prints one
+line per violation. This driver picks the files, applies EXEMPT, and
+compares the counts per (file, rule) with tools/rust-subset-baseline.txt.
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BASELINE = ROOT / "tools" / "rust-subset-baseline.txt"
+SCOPE_DIRS = ("kernel/rust", "lib/rust", "user/rust", "bin", "sbin")
+
+_CRYPTO = (
+    "converts at a crates.io cryptography crate's interface "
+    "(spec: The cryptography boundary)"
+)
+
+# Files the subset's rules do not apply to, with the rules and the reason.
+# Each entry is a file that calls a crates.io cryptography crate itself (a
+# `use` or a path call, not a name in a string or comment); callers of
+# trycrypto, such as tryssh, follow the subset.
+EXEMPT: dict[str, tuple[frozenset[str], str]] = {
+    "kernel/rust/trykern/src/random.rs": (frozenset({"int-binary"}), _CRYPTO),
+    "lib/rust/trycrypto/src/lib.rs": (frozenset({"int-binary"}), _CRYPTO),
+    "lib/rust/trycrypto/src/password.rs": (frozenset({"int-binary"}), _CRYPTO),
+}
+
+CRATE = Path(__file__).resolve().parent / "rust" / "subset"
+_binary: list[str] = []
+
+OVER = "outside the Rust subset (docs/rust-subset.md)"
+UNDER = "lower the baseline (uv run python tools/subset.py --update)"
+
+HEADER = """\
+# The Rust subset's baseline (docs/rust-subset.md): how many violations of
+# each rule each file has today. tests/test_rust_subset.py fails when a count
+# rises or a file or rule appears that is not here; the ratchet only turns
+# one way.
+#
+# To lower it after a fix, run: uv run python tools/subset.py --update
+# That lowers counts and drops entries that reached 0. Never edit a count
+# up by hand: fix the code, or exempt the file in tools/subset.py with a
+# reason.
+#
+# PATH<TAB>RULE<TAB>COUNT
+"""
+
+Counts = dict[tuple[str, str], int]
+
+
+class SubsetError(Exception):
+    pass
+
+
+def scope_files(root: Path = ROOT) -> list[str]:
+    """The tracked .rs files the subset covers: SCOPE_DIRS, without test
+    files (`*_tests.rs`, `tests.rs`, a `tests/` directory)."""
+    done = subprocess.run(
+        ["git", "ls-files", "*.rs"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    found = []
+    for path in done.stdout.splitlines():
+        parts = path.split("/")
+        if not any(path.startswith(d + "/") for d in SCOPE_DIRS):
+            continue
+        if (
+            "tests" in parts[:-1]
+            or parts[-1] == "tests.rs"
+            or parts[-1].endswith("_tests.rs")
+        ):
+            continue
+        found.append(path)
+    return sorted(found)
+
+
+def checker_binary() -> str:
+    """The checker: $RUST_SUBSET, or built with cargo (once a run; cargo
+    rebuilds it only when its crate changed)."""
+    if not _binary:
+        given = os.environ.get("RUST_SUBSET")
+        if given:
+            _binary.append(given)
+        else:
+            cargo = shutil.which("cargo")
+            if cargo is None:
+                raise SubsetError(
+                    "no cargo to build tools/rust/subset with (or set RUST_SUBSET)"
+                )
+            done = subprocess.run(
+                [cargo, "build", "--release", "--quiet"],
+                cwd=CRATE,
+                capture_output=True,
+                text=True,
+            )
+            if done.returncode:
+                raise SubsetError(f"building tools/rust/subset: {done.stderr.strip()}")
+            _binary.append(str(CRATE / "target" / "release" / "rust-subset"))
+    return _binary[0]
+
+
+def violations(files: list[str], root: Path = ROOT) -> Counts:
+    """Violations per (path, rule), after EXEMPT."""
+    if not files:
+        return {}
+    done = subprocess.run(
+        [checker_binary(), *files],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    if done.returncode:
+        raise SubsetError(
+            done.stderr.strip() or f"rust-subset exited {done.returncode}"
+        )
+    counts: Counter[tuple[str, str]] = Counter()
+    for line in done.stdout.splitlines():
+        path, _, rule = line.split("\t")
+        if rule not in EXEMPT.get(path, (frozenset(), ""))[0]:
+            counts[(path, rule)] += 1
+    return dict(counts)
+
+
+def read_baseline(path: Path = BASELINE) -> Counts:
+    counts: Counts = {}
+    for line in path.read_text().splitlines():
+        if line and not line.startswith("#"):
+            file, rule, count = line.split("\t")
+            counts[(file, rule)] = int(count)
+    return counts
+
+
+def write_baseline(counts: Counts, path: Path = BASELINE) -> None:
+    lines = [f"{file}\t{rule}\t{n}\n" for (file, rule), n in sorted(counts.items())]
+    path.write_text(HEADER + "".join(lines))
+
+
+def compare(found: Counts, baseline: Counts) -> list[str]:
+    msgs = []
+    for file, rule in sorted(found.keys() | baseline.keys()):
+        n = found.get((file, rule), 0)
+        m = baseline.get((file, rule), 0)
+        if n > m:
+            msgs.append(f"{file}: {rule}: {n}, baseline {m}: {OVER}")
+        elif n < m:
+            msgs.append(f"{file}: {rule}: {n}, baseline {m}: {UNDER}")
+    return msgs
+
+
+def update(found: Counts, baseline: Counts) -> Counts:
+    """The lowered baseline. Raises if any count would rise or appear."""
+    worse = [
+        f"{file}: {rule}: {n}, baseline {baseline.get((file, rule), 0)}"
+        for (file, rule), n in sorted(found.items())
+        if n > baseline.get((file, rule), 0)
+    ]
+    if worse:
+        raise SubsetError(
+            "the baseline only shrinks, but these are over it:\n" + "\n".join(worse)
+        )
+    return {key: n for key, n in found.items() if n > 0}
+
+
+def main(argv: list[str]) -> int:
+    if argv not in ([], ["--update"], ["--init"]):
+        print(__doc__, file=sys.stderr)
+        return 2
+    try:
+        if argv == ["--init"] and BASELINE.exists():
+            raise SubsetError(f"{BASELINE} exists; use --update to lower it")
+        found = violations(scope_files())
+        if argv == ["--init"]:
+            write_baseline(found)
+            print(f"wrote {len(found)} entries")
+            return 0
+        baseline = read_baseline()
+        if argv == ["--update"]:
+            lowered = update(found, baseline)
+            changes = compare(lowered, baseline)
+            write_baseline(lowered)
+            for msg in changes:
+                print(msg)
+            print(f"{len(changes)} entries lowered")
+            return 0
+        msgs = compare(found, baseline)
+    except SubsetError as e:
+        print(f"subset: {e}", file=sys.stderr)
+        return 2
+    for msg in msgs:
+        print(msg)
+    return 1 if msgs else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
