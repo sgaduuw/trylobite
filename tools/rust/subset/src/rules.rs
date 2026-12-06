@@ -55,7 +55,10 @@ const ALLOC_OTHER: &[&str] = &[
 const SAFETY_REACH: usize = 3;
 
 pub fn check(source: &str) -> Result<Vec<Violation>, String> {
-    let file = syn::parse_file(source).map_err(|e| e.to_string())?;
+    let file = syn::parse_file(source).map_err(|e| {
+        let at = e.span().start();
+        format!("line {}, column {}: {e}", at.line, at.column + 1)
+    })?;
     let mut fmt = FmtNames::default();
     fmt.visit_file(&file);
     let mut v = Checker {
@@ -638,6 +641,11 @@ mod tests {
         assert_eq!(rules("fn f() { m!([3u64]); }"), ["int-binary"]);
     }
     #[test] fn parse_error_is_an_error() { assert!(check("fn (").is_err()); }
+    #[test] fn parse_error_names_its_line() {
+        let why = check("fn f() {}\n\nfn (").err().unwrap();
+        assert!(why.starts_with("line 3, column 4:"), "{why}");
+    }
+
     // Granny's reproductions from the final review.
     #[test] fn fmt_paths_after_a_use_are_core_fmt() {
         assert_eq!(rules("use core::fmt; struct S; impl fmt::Display for S { fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { Ok(()) } }"),
