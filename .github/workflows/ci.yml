@@ -44,6 +44,9 @@ jobs:
       - name: trystd's host tests
         run: cargo test
         working-directory: lib/rust/trystd
+      - name: trynum's host tests
+        run: cargo test
+        working-directory: lib/rust/trynum
       - name: tryhttp's host tests
         run: cargo test
         working-directory: lib/rust/tryhttp

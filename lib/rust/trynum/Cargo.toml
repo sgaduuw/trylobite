@@ -1,0 +1,8 @@
+[package]
+name = "trynum"
+version = "0.1.0"
+edition = "2024"
+description = "The ternary integer types for trylobite's Rust: Trit, Tryte, Word and DWord, and B32 and B64 for binary algorithms"
+
+[lib]
+path = "src/lib.rs"

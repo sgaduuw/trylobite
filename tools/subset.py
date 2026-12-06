@@ -35,6 +35,10 @@ _CRYPTO = (
     "(spec: The cryptography boundary)"
 )
 
+_TRYNUM = (
+    "the ternary types' own implementation (docs/rust-subset.md, the integer rule)"
+)
+
 # Files the subset's rules do not apply to, with the rules and the reason.
 # The cryptography entries are files that call a crates.io cryptography
 # crate themselves (a `use` or a path call, not a name in a string or
@@ -53,6 +57,10 @@ EXEMPT: dict[str, tuple[frozenset[str], str]] = {
         frozenset({"int-binary"}),
         'host-only module, lib.rs declares it under #[cfg(feature = "std")]',
     ),
+    **{
+        f"lib/rust/trynum/src/{name}.rs": (frozenset({"int-binary"}), _TRYNUM)
+        for name in ("lib", "sys", "trit", "tryte", "word", "dword", "binary")
+    },
 }
 
 CRATE = Path(__file__).resolve().parent / "rust" / "subset"

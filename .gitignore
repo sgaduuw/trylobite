@@ -11,3 +11,4 @@ user/ipd-rust.s
 target/
 test-failures/
 lib/rust/tryhttp/Cargo.lock
+lib/rust/trynum/Cargo.lock
