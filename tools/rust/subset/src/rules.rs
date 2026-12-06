@@ -31,7 +31,11 @@ const BINARY_INTS: &[&str] = &[
     "i8", "i16", "i32", "i64", "i128", "isize", "u16", "u32", "u64", "u128",
 ];
 const FLOATS: &[&str] = &["f32", "f64"];
-const FMT_MACROS: &[&str] = &["format", "format_args", "write", "writeln"];
+// trystd's print! family is here too: it reaches core::fmt through
+// format_args! in trystd's macro_rules! bodies, which are never parsed.
+const FMT_MACROS: &[&str] = &[
+    "format", "format_args", "write", "writeln", "print", "println", "eprint", "eprintln",
+];
 const ASM_MACROS: &[&str] = &["asm", "global_asm", "naked_asm"];
 const FMT_ROOTS: &[&str] = &["core", "alloc", "std"];
 const ALLOWED_DERIVES: &[&str] = &[
@@ -446,6 +450,12 @@ mod tests {
     #[test] fn fmt() {
         assert_eq!(rules("use core::fmt::Write; fn f(s: &mut S) { let _ = write!(s, \"x\"); let _ = format!(\"y\"); }"),
                    ["core-fmt", "fmt-macro", "fmt-macro"]);
+    }
+    #[test] fn print_macros_are_fmt_macros() {
+        // trystd's print! family expands to format_args! inside trystd's
+        // macro_rules! bodies, which are never parsed for macro names.
+        assert_eq!(rules("fn f() { print!(\"a\"); println!(\"{}\", 1); eprint!(\"b\"); trystd::eprintln!(); }"),
+                   ["fmt-macro"; 4]);
     }
     #[test] fn derives() {
         assert_eq!(rules("#[derive(Clone, Debug, Serialize)] struct S;"), ["derive-debug", "derive-nonstd"]);
