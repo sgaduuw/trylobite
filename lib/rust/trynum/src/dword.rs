@@ -1,0 +1,285 @@
+//! `DWord`: two words, 54 trits.
+
+use core::ops::{Add, Div, Mul, Neg, Rem, Sub};
+
+use crate::sys::{WORD_MAX, WORD_MOD};
+use crate::{Trit, Tryte, Word};
+
+/// ±(3^54 − 1)/2, the largest double word.
+const DWORD_MAX: i128 = 29_074_868_501_520_029_845_195_084;
+/// 3^54, the number of double words.
+const DWORD_MOD: i128 = 58_149_737_003_040_059_690_390_169;
+
+/// A double word: a value in ±(3^54 − 1)/2, for values known to run past
+/// a word but not binary by nature (the 54-trit clock, byte and step
+/// counters).
+///
+/// Its arithmetic follows `Word`'s rules: an overflow wraps in a release
+/// build and aborts under `debug_assertions`, and division by zero aborts
+/// in every build. An `i128` inside (ruling 2): simple and exact, though
+/// slow on detrytus, where the translator carries it as four limbs.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[cfg_attr(any(test, feature = "debug"), derive(Debug))]
+pub struct DWord(i128);
+
+#[inline]
+const fn in_range(v: i128) -> bool {
+    -DWORD_MAX <= v && v <= DWORD_MAX
+}
+
+/// `v` reduced into a double word's balanced range.
+const fn wrap(v: i128) -> i128 {
+    let r = v.rem_euclid(DWORD_MOD);
+    if r > DWORD_MAX { r - DWORD_MOD } else { r }
+}
+
+/// `v` split as `hi × 3^27 + lo`, `lo` a balanced word.
+fn split(v: i128) -> (i128, i128) {
+    let m = i128::from(WORD_MOD);
+    let r = v.rem_euclid(m);
+    let lo = if r > i128::from(WORD_MAX) { r - m } else { r };
+    ((v - lo) / m, lo)
+}
+
+/// Abort on an overflow that a debug build checks for.
+#[inline]
+const fn overflowed(d: Option<DWord>) -> DWord {
+    match d {
+        Some(d) => d,
+        None => panic!("DWord overflow"),
+    }
+}
+
+#[inline]
+fn exact(v: Option<i128>) -> Option<DWord> {
+    match v {
+        Some(v) if in_range(v) => Some(DWord(v)),
+        _ => None,
+    }
+}
+
+impl DWord {
+    pub const MIN: DWord = DWord(-DWORD_MAX);
+    pub const MAX: DWord = DWord(DWORD_MAX);
+    pub const ZERO: DWord = DWord(0);
+    pub const ONE: DWord = DWord(1);
+
+    /// The double word `v`, which must be in range: out of range, it is
+    /// a compile error in a const and aborts at run time.
+    #[inline]
+    pub const fn new(v: i128) -> DWord {
+        if !in_range(v) {
+            panic!("DWord out of range");
+        }
+        DWord(v)
+    }
+
+    /// `v` wrapped into a double word's range.
+    #[inline]
+    pub const fn wrapping_new(v: i128) -> DWord {
+        DWord(wrap(v))
+    }
+
+    /// The word this holds, if it is in a word's range.
+    #[inline]
+    pub fn to_word(self) -> Option<Word> {
+        i64::try_from(self.0).ok().and_then(Word::from_i64)
+    }
+
+    // A sum or difference of two double words is within ±6 × 10^25,
+    // well inside an i128, so it is exact before it is wrapped.
+    #[inline]
+    pub fn wrapping_add(self, o: DWord) -> DWord {
+        DWord(wrap(self.0 + o.0))
+    }
+
+    #[inline]
+    pub fn wrapping_sub(self, o: DWord) -> DWord {
+        DWord(wrap(self.0 - o.0))
+    }
+
+    /// A product of two double words reaches 8 × 10^50, past an i128, so
+    /// it is reduced by halves: with `a = ah × 3^27 + al` and `b` alike,
+    /// `a × b ≡ al × bl + (ah × bl + al × bh) × 3^27` modulo 3^54, and
+    /// each piece fits an i128 once the middle sum is reduced to a word.
+    pub fn wrapping_mul(self, o: DWord) -> DWord {
+        let (ah, al) = split(self.0);
+        let (bh, bl) = split(o.0);
+        let (_, mid) = split(ah * bl + al * bh);
+        DWord(wrap(al * bl + mid * i128::from(WORD_MOD)))
+    }
+
+    #[inline]
+    pub fn checked_add(self, o: DWord) -> Option<DWord> {
+        exact(Some(self.0 + o.0))
+    }
+
+    #[inline]
+    pub fn checked_sub(self, o: DWord) -> Option<DWord> {
+        exact(Some(self.0 - o.0))
+    }
+
+    /// A product past an i128 is far past the range, so `None` there.
+    #[inline]
+    pub fn checked_mul(self, o: DWord) -> Option<DWord> {
+        exact(self.0.checked_mul(o.0))
+    }
+}
+
+impl Add for DWord {
+    type Output = DWord;
+    #[inline]
+    fn add(self, o: DWord) -> DWord {
+        if cfg!(debug_assertions) {
+            overflowed(self.checked_add(o))
+        } else {
+            self.wrapping_add(o)
+        }
+    }
+}
+
+impl Sub for DWord {
+    type Output = DWord;
+    #[inline]
+    fn sub(self, o: DWord) -> DWord {
+        if cfg!(debug_assertions) {
+            overflowed(self.checked_sub(o))
+        } else {
+            self.wrapping_sub(o)
+        }
+    }
+}
+
+impl Mul for DWord {
+    type Output = DWord;
+    #[inline]
+    fn mul(self, o: DWord) -> DWord {
+        if cfg!(debug_assertions) {
+            overflowed(self.checked_mul(o))
+        } else {
+            self.wrapping_mul(o)
+        }
+    }
+}
+
+/// Truncating, as `Word`'s; a zero divisor aborts in every build. The
+/// range is symmetric, so a quotient never overflows.
+impl Div for DWord {
+    type Output = DWord;
+    #[inline]
+    fn div(self, o: DWord) -> DWord {
+        if o.0 == 0 {
+            panic!("DWord division by zero");
+        }
+        DWord(self.0 / o.0)
+    }
+}
+
+/// The dividend's sign, as `Word`'s; a zero divisor aborts.
+impl Rem for DWord {
+    type Output = DWord;
+    #[inline]
+    fn rem(self, o: DWord) -> DWord {
+        if o.0 == 0 {
+            panic!("DWord division by zero");
+        }
+        DWord(self.0 % o.0)
+    }
+}
+
+impl Neg for DWord {
+    type Output = DWord;
+    #[inline]
+    fn neg(self) -> DWord {
+        DWord(-self.0)
+    }
+}
+
+impl From<Word> for DWord {
+    #[inline]
+    fn from(w: Word) -> DWord {
+        DWord(i128::from(w.to_i64()))
+    }
+}
+
+impl From<Tryte> for DWord {
+    #[inline]
+    fn from(t: Tryte) -> DWord {
+        DWord(i128::from(t.to_i32()))
+    }
+}
+
+impl From<Trit> for DWord {
+    #[inline]
+    fn from(t: Trit) -> DWord {
+        DWord(i128::from(t.to_i8()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Word;
+
+    #[test]
+    fn dword_holds_every_u64() {
+        let v = DWord::from(Word::MAX) * DWord::from(Word::MAX);
+        assert!(v.to_word().is_none());
+    }
+
+    // Expected values from an independent trit-digit model in Python.
+
+    #[test]
+    fn dword_wraps_at_its_edges() {
+        assert_eq!(DWord::MAX.wrapping_add(DWord::ONE), DWord::MIN);
+        assert_eq!(DWord::MIN.wrapping_sub(DWord::ONE), DWord::MAX);
+        assert_eq!(
+            DWord::wrapping_new(29_074_868_501_520_029_845_195_085),
+            DWord::MIN
+        );
+        assert_eq!(
+            DWord::MAX.wrapping_mul(DWord::MAX),
+            DWord::new(-14_537_434_250_760_014_922_597_542)
+        );
+        assert_eq!(
+            DWord::new(12_345_678_901_234_567_890_123)
+                .wrapping_mul(DWord::new(-9_876_543_210_987_654_321)),
+            DWord::new(26_153_252_821_929_571_339_533_129)
+        );
+    }
+
+    #[test]
+    fn dword_checked_and_exact() {
+        assert_eq!(DWord::MAX.checked_add(DWord::ONE), None);
+        assert_eq!(DWord::MAX.checked_mul(DWord::MAX), None);
+        assert_eq!(DWord::MIN.checked_sub(DWord::ONE), None);
+        let w = DWord::from(Word::MAX);
+        assert_eq!((w + DWord::ONE).to_word(), None);
+        assert_eq!((w * w) / w, w);
+        assert_eq!(DWord::new(-7) % DWord::new(2), DWord::new(-1));
+        assert_eq!(DWord::from(Word::MIN).to_word(), Some(Word::MIN));
+        assert_eq!(-DWord::MIN, DWord::MAX);
+    }
+
+    #[test]
+    fn smaller_ternary_types_widen_freely() {
+        assert_eq!(DWord::from(crate::Tryte::MIN), DWord::new(-9_841));
+        assert_eq!(DWord::from(crate::Tryte::MAX), DWord::new(9_841));
+        assert_eq!(DWord::from(crate::Trit::NEG), DWord::new(-1));
+        assert_eq!(DWord::from(crate::Trit::POS), DWord::ONE);
+        assert_eq!(DWord::from(crate::Trit::ZERO), DWord::ZERO);
+    }
+
+    #[test]
+    #[should_panic(expected = "DWord overflow")]
+    #[cfg(debug_assertions)]
+    fn dword_overflow_aborts_in_tests() {
+        let _ = DWord::MAX * DWord::new(2);
+    }
+
+    #[test]
+    #[should_panic(expected = "DWord division by zero")]
+    fn dword_division_by_zero_aborts() {
+        let _ = DWord::ONE / DWord::ZERO;
+    }
+}

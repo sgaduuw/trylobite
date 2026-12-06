@@ -44,6 +44,14 @@ jobs:
       - name: trystd's host tests
         run: cargo test
         working-directory: lib/rust/trystd
+      - name: trynum's host tests
+        run: cargo test
+        working-directory: lib/rust/trynum
+      # The release build wraps where the debug build aborts: its tests
+      # and model.rs's release branches run only here.
+      - name: trynum's host tests, release
+        run: cargo test --release
+        working-directory: lib/rust/trynum
       - name: tryhttp's host tests
         run: cargo test
         working-directory: lib/rust/tryhttp
