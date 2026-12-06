@@ -7085,6 +7085,29 @@ httpd).
   default; `bind_with_limit(addr, limit)` sends both. `tests/test_ip.py`
   passes 0 explicitly at every `IP_LISTEN` site, so the default never
   depends on a register's leftover.
+- **A listener's SYN takes no entry another holds back.** It was taken
+  whenever the port was under its limit and an entry was free. Entries
+  counted to no listener (a thread's accepted ones once it listens on
+  another port, a stopped listener's unaccepted ones, a stopped
+  service's closing ones) can leave fewer free than are held back, and
+  then one listener ate another's reservation. Now it needs free >
+  reserved less its own held-back (final review; tcplimit `orphan`).
+- **httpd: an idle connection also gives way when httpd is full.** From
+  20 workers on httpd's limit, 20, is no more than its workers: every
+  connection it holds is served, the queue stays empty, and ipd drops
+  the next SYN before it can reach the queue, so no idle connection gave
+  way and a new client waited out a whole keepalive (final review).
+  Eelco's decision: an idle kept connection gives way after an
+  IDLE_CHECK slice when httpd holds as many connections as its limit
+  (`Shared::held`, from main's accept to the close). The case needs
+  twenty connections, forty entries on a looped link, so it has no test;
+  `test_httpd_counts_closed_connections_out` shows closed connections
+  are not counted as held.
+- **`NTCP` is in include/layout.s.** It was a literal in tcp.rs while 28
+  and 20 were repeated in httpd and the tests. tcp.rs takes it from
+  `crate::layout`, httpd's `LISTEN_MAX` is `NTCP - UNRESERVED -
+  2 * LISTEN_DEFAULT`, the Python tests use `L`, and `tests/tcplimit.rs`,
+  whose counts are worked out for 32/4/4, asserts those at build time.
 
 **Measured 2026-12-06,** ipd's image from `ip_main` to `ip_end` (the
 `ip` labels; a build of `tests.kernel.build` with the net and ip
@@ -7106,9 +7129,12 @@ thread that ended without stopping, gives its reservation back at once;
 an accepted end that stays open counts after the other end has closed; an
 outgoing connection from a port does not count against a listener that
 later takes it; a SYN to the echo service is dropped when listeners hold
-back all the free entries. `tests/test_ip.py` has the one-word default, an
+back all the free entries; a listener under its limit does not take entries
+another holds back while a thread's accepted connections, from before it
+listened elsewhere, use some. `tests/test_ip.py` has the one-word default, an
 `E_INVAL` limit, port 0 stopping with a bad limit, `E_NOSPC` past 28, and the SYN to port 0;
-`tests/test_httpd.py` the limit following `workers`, the cap of 20, and
+`tests/test_httpd.py` the limit following `workers`, the cap of 20, the
+cap being exactly 20 (workers=24 listens beside 8 held, not beside 9), and
 a refused listen ending httpd with exit 1.
 
 **The full gate** (2026-12-06, `uv run pytest -n 8`): 2,232 passed, 1
