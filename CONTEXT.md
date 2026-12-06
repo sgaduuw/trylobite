@@ -103,6 +103,11 @@ domain term or changes what one means updates this list.
   `FS_SLOT_CAP` (1,092) items; none on the disk (`user/fs_find.s`,
   "Slot arrays for fsd's leaves" below). `fs_find` binary-searches it,
   and walks a leaf of more items.
+- **Window residency number**: `Win::id` in fsd's `win.rs`, a number from one
+  counter, given to each block put in a block window and kept when `copy_to`
+  moves the same leaf to another block; the slot array's record stores the one
+  it was built for. Not the tree's generation (the **Leaf cursor** entry), which
+  counts changes to the tree and lives in tryfs.
 - **LISTED**: the third word of a service's line in `SVC_STATUS`: what
   `/etc/svc.d` says of it as svcd last read the files, `on`, `off`
   (`svc.disabled=1`) or `gone` (no file, but its process is still
@@ -7031,8 +7036,8 @@ same lookup with no format change: fsd keeps, for the leaf in each of its 9
 block windows, an array of where each item starts, in memory only.
 
 - **What it is** (`user/fs_find.s`, `user/rust/fsd/src/win.rs`; the **Slot
-  array** entry above). A window's record is two words (how many items the
-  array has, and N_USED as it saw it) and then 1,092 trytes (`FS_SLOT_CAP`,
+  array** entry above). A window's record is three words (how many items the
+  array has, N_USED as it saw it, and the window's residency number) and then 1,092 trytes (`FS_SLOT_CAP`,
   a leaf of 6 words an item, the least a real key and value make). `fs_find`
   binary-searches it; a leaf of more items is walked, as before, and so is
   any leaf the array could not be made for.
@@ -7040,8 +7045,10 @@ block windows, an array of where each item starts, in memory only.
   reads from the disk, in Rust, about 25 steps an item. It now asks the store
   (`Store::verify_items`, `None` by default, so the host's store and the
   crate's tests keep the Rust walk), and fsd's answer is `fs_slot_verify`,
-  the same checks in assembly (`KEY_MAX` words at most in a key, `ROOM` in a
-  value, none below 0, N_COUNT items ending at N_USED), which notes where
+  the same checks in assembly (0 <= N_COUNT <= N_USED <= `ROOM` on whole words,
+  which it makes itself: the Rust's `as usize` sees 32 bits; `KEY_MAX` words at
+  most in a key, `ROOM` in a value, none below 0, N_COUNT items ending at
+  N_USED), which notes where
   each item starts as it goes: no walk of its own. The first version walked
   a second time, on the leaf's first search, and with 9 windows thrashing
   (773 loads for 1,000 random lookups) that walk, 6.95M of 120M steps, ate
@@ -7055,41 +7062,43 @@ block windows, an array of where each item starts, in memory only.
   A split (`room_at`, tree.rs) moves words with `copy_words` and sets N_COUNT
   and N_USED, so it has no call. Every other change of a node is of words
   inside an item's key or value, or of the header's sequence number and sum.
-  The array is dropped (`fs_slot_drop`) when a window gets another block
-  (`read_into`, `zero`, `scratch`, `forget`, `discard`, and the other window
-  `copy_to` takes a block from); a `copy_to` of the same leaf to a new block
-  (copy on write) and a copyin into it (`mark_dirty`) keep it, which matters:
-  dropping on `mark_dirty` rebuilt the leaf's array for every write to an
-  inline file, 13.8M steps (3.6%) in creating 2,000 files.
-- **Identity**: every block `Windows` puts in a window gets a generation from one
-  counter (`Win::id`; kept by `copy_to`, which moves the same leaf), the record
-  stores the one it was built for (`SL_ID`), and a search with another builds it
-  again before anything else. So a missed `fs_slot_drop` cannot give a wrong
-  lookup; the drops are only the cheaper way to say it (cost: 0.06 to 0.33% of the
-  steps in the workloads below).
+  A `copy_to` of the same leaf to a new block (copy on write) and a copyin
+  into it (`mark_dirty`) keep the array, which matters: dropping on
+  `mark_dirty` rebuilt the leaf's array for every write to an inline file,
+  13.8M steps (3.6%) in creating 2,000 files.
+- **Identity** (the **Window residency number** entry above): every block
+  `Windows` puts in a window (`read_into`, `zero`, `scratch`) gets a number from
+  one counter (`Win::id`; kept by `copy_to`, which moves the same leaf), the
+  record stores the one it was built for (`SL_ID`), and a search with another
+  builds it again before anything else. It is the only way an array is tied to
+  its leaf: there are no drop calls, so none can be forgotten (an earlier version
+  had them, and the net below to catch a missed one). It is passed to `fs_find`
+  and to `fs_slot_verify` as a whole word in memory; if the asked-again `fs_find`
+  still says no array, `sys::find` walks (k = `NWIN`) rather than use a result
+  that is not an answer.
 - **The net**: a search compares the array's count and used with the leaf's
   N_COUNT and N_USED and has the array made again if they differ. That is how
   a split's cut leaf is seen, and a call the Rust forgot to make; it cannot
   see two changes that leave both numbers as they were (an item out and
   another of its size in, with no call). A prototype's fall-back-on-doubt,
   not a proof: the calls above are what keep the array right.
+- **Out of order**: `node::verify` never checked key order, and still does
+  not. On a leaf whose items are out of order but whose sum is right, the walk
+  and the binary search can answer differently (neither is right: both name
+  an item boundary). Left as it is for Eelco to decide.
 - **Inner nodes** have arrays too (`verify` makes one for every node), kept
   the same way, but `node::child_for` does not use them: it walked 19 items
   an inner node in these tests, 1.7 to 3.9% of the steps, and a binary search
   would save perhaps a third of that.
-- **Space**: the image 71,346 trytes before, 82,137 after (9,909 the arrays),
+- **Space**: the image 71,346 trytes before, 82,227 after (9,936 the arrays: nine records of 1,104 trytes),
   of the 88,573 five pages hold (`FS_PAGES` stays 5). The deepest chain of
-  calls 9,498 before and 9,573 after, of 29,520 and 29,508 (the largest frame
+  calls 9,498 before and 9,570 after, of 29,520 and 29,508 (the largest frame
   of the assembly, which the stack check counts, is now `fs_slot_verify`'s 15
   trytes, from 3).
 - **Steps** (detrytus e94591b, no JIT, shell.s of each tree; workloads as
-  in #201's profile): creating 2,000 entries 467.7M to 365.2M (-21.9%);
-  `ls` of the 2,000 entries 151.9M to 97.9M (-35.5%); 1,000 lookups -11.0%; 300 random reads
-  -11.0%; boot to the prompt -2.6%; the AGENTS.md session -4.5%; reading a
-  file in sequence -0.2%; the whole test suite (2,057 runs, the new tests
-  and `test_fs_find.py` left out of both) 9,926.9M to 9,837.9M (-0.9%), where
+  in #201's profile): creating 2,000 entries 467.7M to 365.8M (-21.8%);
+  `ls` of the 2,000 entries 151.9M to 98.4M (-35.2%); 1,000 lookups 121.0M to
+  102.5M (-15.3%); the whole test suite (2,057 runs, the new tests and
+  `test_fs_find.py` left out of both) 9,926.9M to 9,817.1M (-1.1%), where
   `fs_find` was 106.3M (1.07%) and the search, its upkeep and `fs_slot_verify`
-  (which takes over the Rust `node::verify`'s 19.6M) are 70.2M (0.71%): small
-  disks, whose leaves are made again more often (7,309 builds in 123,130
-  searches) and are short to walk. 1,000 random lookups: `fs_find` 12.0% of
-  the steps, now 1.2%, and `fs_slot_verify` 9.2% against Rust's 7.8%.
+  (which takes over the Rust `node::verify`'s 19.6M) are 41.0M (0.42%).
