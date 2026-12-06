@@ -18,7 +18,9 @@ unsafe extern "C" {
     /// node::find in the leaf whose first word is at `node`, in window
     /// `k`, for the `n` words at `key`: the position and 1 if found
     /// exactly, at `out`. By window k's slots (user/fs_find.s).
-    fn fs_find(node: *const u8, key: *const u8, n: i32, strict: i32, out: *mut u8, k: i32);
+    /// Not 0 if window k has no slot array yet: nothing was found, `fs_slot_verify`
+    /// makes it, and the call is made again.
+    fn fs_find(node: *const u8, key: *const u8, n: i32, strict: i32, out: *mut u8, k: i32) -> i32;
     /// Window k's slots, the leaf in it having another block, or an item
     /// of `size` words about to go in at `pos`, to go from there, or the
     /// item at `pos` about to go from `old` words to `new`.
@@ -110,7 +112,12 @@ pub fn find(node: *const u8, w: usize, from: usize, k: &[i64], strict: bool) -> 
         set_word(key, i, w);
     }
     set_word(out, 0, from as i64); // where fs_find starts
-    unsafe { fs_find(node, key, k.len() as i32, strict as i32, out, w as i32) };
+    unsafe {
+        if fs_find(node, key, k.len() as i32, strict as i32, out, w as i32) != 0 {
+            fs_slot_verify(node, w as i32); // a leaf nothing verified
+            fs_find(node, key, k.len() as i32, strict as i32, out, w as i32);
+        }
+    }
     (word(out, 0) as usize, word(out, 1) != 0)
 }
 

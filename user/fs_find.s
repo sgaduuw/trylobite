@@ -33,8 +33,10 @@
         .equ  SL_OFF, -2               # too many items, or not a leaf: walk
 
 # fs_find(node, key, n, strict, out, k): fs_walk's answer for the leaf in
-# window k, by its slots; a k below 0 walks. The walk's start, at out on
-# entry, is not used. Clobbers the temporaries and arguments.
+# window k, by its slots, and 0 in a0; a k below 0 walks. The walk's start,
+# at out on entry, is not used. If the window has no array that is the
+# leaf's, 1, and no answer: the caller calls fs_slot_verify and asks again.
+# Clobbers the temporaries and arguments.
 fs_find:
         bltz  a5, fs_walk
         li    t0, 3 * FS_SLOT_STRIDE
@@ -50,27 +52,11 @@ fs_find:
         lw    t4, 3 * SL_USED(t6)
         beq   t4, t3, 6f
 # Build: a leaf nothing has verified (made here, or changed by a split),
-# or whose array the calls missed.
+# or whose array the calls missed: nothing is searched, a0 is 1, and the
+# caller makes the array (fs_slot_verify) and asks again.
 fs_slot_build:
-5:      addi  sp, sp, -21
-        sw    ra, 0(sp)
-        sw    a0, 3(sp)
-        sw    a1, 6(sp)
-        sw    a2, 9(sp)
-        sw    a3, 12(sp)
-        sw    a4, 15(sp)
-        sw    a5, 18(sp)
-        mv    a1, a5
-        call  fs_slot_verify
-        lw    ra, 0(sp)
-        lw    a0, 3(sp)
-        lw    a1, 6(sp)
-        lw    a2, 9(sp)
-        lw    a3, 12(sp)
-        lw    a4, 15(sp)
-        lw    a5, 18(sp)
-        addi  sp, sp, 21
-        j     fs_find                  # it is the leaf's now, or SL_OFF
+5:      li    a0, 1
+        ret
 # Search: lo, hi and whether the last hi's item is the key, in s1 to s3.
 fs_slot_search:
 6:      addi  sp, sp, -12
@@ -131,6 +117,7 @@ fs_slot_search:
         lw    s2, 3(sp)
         lw    s3, 6(sp)
         addi  sp, sp, 12
+        li    a0, 0
         ret
 
 # fs_slot_verify(node, k): 1 if the items of the leaf at node, in window k,
@@ -301,7 +288,7 @@ fs_slot_resize:
         sw    t1, 3 * SL_N(t0)
         ret
 
-# fs_walk(node, key, n, strict, out): in the leaf whose first word is at
+# fs_walk(node, key, n, strict, out): 0 in a0, and in the leaf whose first word is at
 # node, the first item whose key is the n words at key or more (more
 # with strict), as lib/rust/tryfs/src/node.rs's find_from: its position,
 # or where the items end, at out, and 1 at out + 3 if its key is key.
@@ -360,4 +347,5 @@ fs_walk:
         addi  sp, sp, 3
         sw    t1, 0(a4)
         sw    t2, 3(a4)
+        li    a0, 0
         ret

@@ -139,7 +139,12 @@ def test_fs_find_answers_as_find_from_every_start() -> None:
         lw    a3, 3(s0)
         mv    a5, s3
         call  fs_find
-        li    t0, found
+        beqz  a0, 6f
+        li    a0, leaf                 # no array: made, and asked again
+        mv    a1, s3
+        call  fs_slot_verify
+        j     1b
+6:      li    t0, found
         lw    t1, 0(t0)
         lw    t2, 9(s0)
         bne   t1, t2, 2f
@@ -260,7 +265,12 @@ ask:    addi  sp, sp, -18
         lw    a3, 0(s0)
         mv    a5, s3
         call  fs_find
-        li    t0, found
+        beqz  a0, 5f
+        mv    a0, s4                   # no array: made, and asked again
+        mv    a1, s3
+        call  fs_slot_verify
+        j     1b
+5:      li    t0, found
         lw    t1, 0(t0)
         lw    t2, 6(s0)
         bne   t1, t2, 2f
