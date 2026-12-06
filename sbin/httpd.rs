@@ -19,7 +19,8 @@
 //! line and those three outside printable ASCII, `"` and `\` as \xHH.
 //! It serves COUNT requests and ends, or for ever. A wrong
 //! argument gives the usage and exit code 2; a config that does not
-//! hold, or a root that is not a directory, says why and exits 1. In
+//! hold, a root that is not a directory, or a listen ipd cannot fit
+//! (below) says why and exits 1. In
 //! Rust, over trystd's net (a TcpListener) and fs, with tryhttp for
 //! everything that does no I/O.
 //!
@@ -36,6 +37,16 @@
 //! the last worker to stop waits for the logger to write every queued
 //! line, then ends the process. Each thread's stack is 16,384 trytes of
 //! the heap, so a worker costs about 40,000 with its buffers.
+//!
+//! The port may hold `min(2 * workers + 1, 20)` connections at once, the
+//! served, the queued and one in main's hand: ipd keeps that many
+//! entries for it and drops a SYN past them, so a burst of clients cannot
+//! fill ipd and lock sshd and telnetd out. 20 is so that with sshd's 4
+//! and telnetd's 4 it adds up to the 28 entries ipd will reserve. A
+//! listen ipd cannot fit, with others' limits reserved, is refused and
+//! httpd says `httpd: no space left` and exits 1. From `workers` 10 on
+//! the limit is 20 and the queue holds fewer than the workers would
+//! like: a connection then waits in its client's retries.
 //!
 //! A connection carries requests one after another, pipelined or not,
 //! each answered in turn, until the client closes it or a reply says

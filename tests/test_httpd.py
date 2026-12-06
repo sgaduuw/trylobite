@@ -649,8 +649,8 @@ def test_httpd_refuses_a_missing_root(shell):
 # ipd's own and its heap for the most entries held at once (nine, at 8
 # pages each), rounded up to a power of 3.
 FILL_RAM_PAGES = 729
-# Ticks tcpfill waits for its connections to be made, and tcplimit's
-# hold for httpd to start. Ticks are steps while the machine is busy, and
+# Ticks tcpfill waits for its connections to be made, and its hold
+# for httpd to start. Ticks are steps while the machine is busy, and
 # loading httpd and its first connections take a few million; the wait is
 # well inside the 15,000,000 or so ticks a connect goes on sending its SYN
 # for, and inside httpd's own timeout and keepalive (60 seconds, a
