@@ -13,7 +13,7 @@ unsafe extern "C" {
     /// SYS_CLOCK's seconds and microseconds, as two words at `out`.
     fn fs_clock(out: *mut u8);
     /// A block's sum over `n` words from `p`, word `skip` counted as 0,
-    /// as a word at `out` (lib/rust/tryfs/src/sum.rs).
+    /// as a word at `out` (crates/tryfs/src/sum.rs).
     fn fs_sum(p: *const u8, n: i32, skip: i32, out: *mut u8);
     /// node::find in the leaf whose first word is at `node`, in window
     /// `k`, for the `n` words at `key`: the position and 1 if found

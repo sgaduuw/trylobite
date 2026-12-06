@@ -21,7 +21,7 @@
 //!
 //! It exits with the remote program's exit code, or 255 when the
 //! connection or the signing in fails. The protocol is tryssh's
-//! (lib/rust/tryssh), on the RustCrypto and dalek crates (trycrypto).
+//! (crates/tryssh), on the RustCrypto and dalek crates (trycrypto).
 #![no_std]
 
 extern crate alloc;

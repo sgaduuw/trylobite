@@ -1,7 +1,7 @@
 //! The file server (docs/filesystem.md): a process that owns the
 //! filesystem on the disk and answers other processes' calls to open,
 //! read, write, make and remove its files and directories. The
-//! filesystem itself is lib/rust/tryfs, shared with the host's disk
+//! filesystem itself is crates/tryfs, shared with the host's disk
 //! tool; this is the protocol around it (FS_PROTOCOL, include/layout.s)
 //! and the store under it, the block windows (win.rs).
 //!

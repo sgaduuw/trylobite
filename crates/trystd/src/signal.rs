@@ -239,7 +239,7 @@ pub fn blocked() -> SigSet {
 /// (`time::Duration`'s clock); a later alarm replaces this one.
 pub fn alarm(ticks: u32) {
     unsafe extern "C" {
-        /// lib/rust/start.s: SYS_ALARM at the time CSR plus n, a sum
+        /// lib/rust-start.s: SYS_ALARM at the time CSR plus n, a sum
         /// in two words.
         fn alarm_ticks(n: u32, how: i32);
     }

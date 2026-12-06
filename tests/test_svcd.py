@@ -245,7 +245,7 @@ def test_the_disk_tool_finds_the_service_user_as_trystd_does():
 
 
 def test_trysvc_and_the_disk_tool_read_a_service_file_alike(shell):
-    # svcd and svctl read a file with lib/rust/trysvc, the disk tool with
+    # svcd and svctl read a file with crates/trysvc, the disk tool with
     # tools/fs.py: they must agree on the user and on svc.disabled, and
     # trysvc refuses what svcd said it refused.
     files = {

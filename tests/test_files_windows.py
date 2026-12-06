@@ -61,7 +61,7 @@ def big() -> Filesystem:
 
 def dirent(directory: int, text: str) -> list[int]:
     """A directory entry's key: three code points a word, the first the
-    most significant (lib/rust/tryfs key.rs, pack)."""
+    most significant (crates/tryfs key.rs, pack)."""
     cps = [ord(c) for c in text]
     cps += [0] * (-len(cps) % 3)
     words = [

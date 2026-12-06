@@ -1,7 +1,7 @@
 //! rsort [-r] [-u]: standard input's lines, sorted (in reverse with -r,
 //! each once with -u), to standard output, as Unix's sort. The lines
 //! are read into a growing Vec<u8> and sorted as a Vec<String> with
-//! Rust's stable sort: memory from the heap (trystd's, lib/rust/trystd).
+//! Rust's stable sort: memory from the heap (trystd's, crates/trystd).
 #![no_std]
 
 use trystd::prelude::*;

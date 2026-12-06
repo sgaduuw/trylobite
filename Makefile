@@ -59,11 +59,11 @@ NET ?= user
 RAM_PAGES ?=
 
 KERNEL_RUST := kernel/trykern.s
-KERNEL_SOURCES := $(shell find kernel/rust -type f -not -path '*/target/*') lib/rust/trystd/build.rs include/layout.s
+KERNEL_SOURCES := $(shell find kernel/rust -type f -not -path '*/target/*') crates/trystd/build.rs include/layout.s
 FSD_RUST := user/fsd-rust.s
-FSD_SOURCES := $(shell find user/rust/fsd lib/rust/tryfs -type f -not -path '*/target/*') lib/rust/trystd/build.rs include/layout.s
+FSD_SOURCES := $(shell find user/rust/fsd crates/tryfs -type f -not -path '*/target/*') crates/trystd/build.rs include/layout.s
 IPD_RUST := user/ipd-rust.s
-IPD_SOURCES := $(shell find user/rust/ipd -type f -not -path '*/target/*') lib/rust/trystd/build.rs include/layout.s
+IPD_SOURCES := $(shell find user/rust/ipd -type f -not -path '*/target/*') crates/trystd/build.rs include/layout.s
 SERVERS_RUST := $(FSD_RUST) $(IPD_RUST)
 
 PROGRAMS := $(sort $(wildcard bin/*.s bin/*.tc bin/*.rs))
@@ -73,7 +73,7 @@ SYSTEM := $(sort $(wildcard sbin/*.s sbin/*.tc sbin/*.rs))
 # The modules of a program too big for one file, such as bin/sh/.
 MODULES := $(shell find bin -mindepth 2 -type f -name "*.rs")
 # What a program can include, import or link against.
-SOURCES := $(shell find lib include -type f -not -path '*/target/*')
+SOURCES := $(shell find lib crates include -type f -not -path '*/target/*')
 # What the kernel on the disk is built from.
 BOOT_SOURCES := shell.s $(wildcard firmware/*.s kernel/*.s user/*.s) $(KERNEL_RUST) $(SERVERS_RUST)
 

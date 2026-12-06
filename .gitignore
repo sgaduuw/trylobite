@@ -10,5 +10,5 @@ user/fsd-rust.s
 user/ipd-rust.s
 target/
 test-failures/
-lib/rust/tryhttp/Cargo.lock
-lib/rust/trynum/Cargo.lock
+crates/tryhttp/Cargo.lock
+crates/trynum/Cargo.lock

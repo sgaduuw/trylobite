@@ -117,7 +117,7 @@ on_stack:
 # i32 taken signed (so -1 is FOR_SELF, not 2^32 - 1), and an address
 # below 2^31 as it is: a0 as an i32. sysu(n, a, b, c, d, e) is the same
 # with a to e taken unsigned, for an IPv4 address of 2^31 or more. What
-# the call leaves in a1 to a3 is kept for sys_more(k) (lib/rust/trystd),
+# the call leaves in a1 to a3 is kept for sys_more(k) (crates/trystd),
 # in three words at tp: each thread's own, so that threads calling at
 # once do not take each other's (rt$more for the first, which _start
 # points tp at; trystd's thread::spawn gives each other its own).

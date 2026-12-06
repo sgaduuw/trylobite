@@ -1,7 +1,7 @@
 //! The heap, trystd's global allocator, so that a program may use
 //! `alloc` (`Vec`, `String`, `Box`, `format!`).
 //!
-//! The memory comes from the kernel's `brk` (lib/rust/start.s), which
+//! The memory comes from the kernel's `brk` (lib/rust-start.s), which
 //! maps whole pages from the page after the program's image (where
 //! `brk(BRK_QUERY)` says the heap starts) and never takes them back. Free
 //! blocks are a list in address order, each starting with its size and

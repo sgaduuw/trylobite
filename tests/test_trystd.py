@@ -1,4 +1,4 @@
-"""trystd, the system library for Rust programs (lib/rust/trystd): its
+"""trystd, the system library for Rust programs (crates/trystd): its
 files, processes and sockets as tests/rstd.rs finds them from inside a
 program, and the tools written over it (bin/tee, xargs, fetch, httpd)
 in the shell."""

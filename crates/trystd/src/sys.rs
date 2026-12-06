@@ -2,7 +2,7 @@
 //!
 //! Every number is include/layout.s's, written out as Rust by build.rs,
 //! so `sys::SYS_WRITE` and `sys::E_NOENT` are the kernel's own. The
-//! calls are assembly, in lib/rust/start.s: `sys` takes each argument as
+//! calls are assembly, in lib/rust-start.s: `sys` takes each argument as
 //! a signed i32, so -1 arrives as -1, and `sysu` takes them unsigned,
 //! for an IPv4 address of 2^31 or more. Results that are negative are
 //! failures, as in the kernel; the rest of the library turns them into
@@ -78,7 +78,7 @@ pub fn put_word_i64(address: usize, w: i64) {
 }
 
 /// The time CSR: ticks since boot, the clock for intervals. The clock
-/// counts in 54 trits, two words (lib/rust/start.s, ticks), and an i64
+/// counts in 54 trits, two words (lib/rust-start.s, ticks), and an i64
 /// holds every time the emulator counts to: it stops at 3^39 - 1
 /// (detrytus platform.md, Time).
 pub fn ticks() -> i64 {

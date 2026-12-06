@@ -30,7 +30,7 @@
 //! }
 //! ```
 //!
-//! `main!` makes the `main` that lib/rust/start.s calls. The function
+//! `main!` makes the `main` that lib/rust-start.s calls. The function
 //! it names may return nothing, an exit code, or a `Result`, whose
 //! error ends the program with exit code 1 after "PROGRAM: ERROR" on
 //! standard error. Standard output goes out before the program ends.

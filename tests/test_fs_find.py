@@ -1,5 +1,5 @@
 """fs_find (user/fs_find.s), the file server's search of a leaf: the
-answer lib/rust/tryfs/src/node.rs's find gives, worked out here in
+answer crates/tryfs/src/node.rs's find gives, worked out here in
 Python, for every key around each item's and from every place a walk
 may start (find_from: the file server's leaf cursor), and from the
 end and past it, which start from the first item. One program on the

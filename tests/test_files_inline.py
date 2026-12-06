@@ -1,5 +1,5 @@
 """The file server keeps a small file inline, in its leaf, and reads,
-writes and runs it there (user/rust/fsd, lib/rust/tryfs inline.rs): a
+writes and runs it there (user/rust/fsd, crates/tryfs inline.rs): a
 file of at most INLINE_MAX trytes takes no data block, one written past
 that moves to a block in the same call, and a small program runs from
 its leaf as one in blocks does. The leaf's own sum covers the file's

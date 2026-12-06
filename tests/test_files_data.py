@@ -1,5 +1,5 @@
 """The file server reads, writes and runs programs through the data sums
-(user/rust/fsd, lib/rust/tryfs data.rs): a block whose trytes are not
+(user/rust/fsd, crates/tryfs data.rs): a block whose trytes are not
 the ones its extent's sum was taken over fails the call E_IO, and the
 server names the block in the kernel log, while the rest of the disk,
 the same file's other blocks too, still reads. Each test damages a disk

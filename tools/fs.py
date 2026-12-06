@@ -38,7 +38,7 @@ blocks, and block 0's boot record names them, so that detrytus' boot
 ROM loads them and starts the firmware at FW_BOOT (`detrytus run --disk
 IMAGE` with no program). The image is a detrytus disk
 file, two bytes per tryte, so `detrytus run --disk IMAGE` attaches it.
-The filesystem is lib/rust/tryfs's, which tools/rust/tryfs, a host
+The filesystem is crates/tryfs's, which tools/rust/tryfs, a host
 tool built here with cargo (or $TRYFS), reads and writes.
 The format's numbers are read from
 include/layout.s, which the kernel and programs share.
@@ -175,7 +175,7 @@ class Block:
 
 
 def superblock_sum(block: Block) -> int:
-    """The sum a superblock's SB_SUM word holds, as lib/rust/tryfs's
+    """The sum a superblock's SB_SUM word holds, as crates/tryfs's
     sum.rs works it out: over words 0 to SB_WORDS - 1, SB_SUM taken as 0,
     s = s * FS_SUM_RADIX + w, wrapped into a word's range as a 27-trit
     register would. For a test that changes a superblock and keeps it
@@ -325,7 +325,7 @@ def write_blocks(path: Path, blocks: list[Block]) -> None:
 
 # --- the filesystem --------------------------------------------------------------
 #
-# The format is lib/rust/tryfs's, the code the file server runs; its host
+# The format is crates/tryfs's, the code the file server runs; its host
 # tool, tools/rust/tryfs, does the work here, so the two cannot disagree.
 
 TRYFS_CRATE = Path(__file__).resolve().parent / "rust" / "tryfs"
@@ -646,7 +646,7 @@ def libraries(source: Path) -> list[Path]:
 
 ROOT = Path(__file__).resolve().parent.parent
 RUST_TARGET = "riscv32imac-unknown-none-elf"
-TRYSTD = ROOT / "lib" / "rust" / "trystd"  # the system library, a crate
+TRYSTD = ROOT / "crates" / "trystd"  # the system library, a crate
 # Libraries a program may use besides trystd, each added to its project
 # only when its source names it (`tryssh::`), so a tool that does not
 # pays nothing to build them: the dependency line for each. tryfs is the
@@ -654,15 +654,15 @@ TRYSTD = ROOT / "lib" / "rust" / "trystd"  # the system library, a crate
 # The crates.io dependencies, all trycrypto's, are locked in CRATES_LOCK,
 # which every program project that uses one of CRYPTO starts from.
 LIBRARIES = {
-    "trycrypto": f'path = "{ROOT / "lib" / "rust" / "trycrypto"}"',
-    "tryssh": f'path = "{ROOT / "lib" / "rust" / "tryssh"}"',
-    "trysvc": f'path = "{ROOT / "lib" / "rust" / "trysvc"}"',
-    "tryhttp": f'path = "{ROOT / "lib" / "rust" / "tryhttp"}"',
-    "tryfs": f'path = "{ROOT / "lib" / "rust" / "tryfs"}", features = ["alloc"]',
-    "trynum": f'path = "{ROOT / "lib" / "rust" / "trynum"}"',
+    "trycrypto": f'path = "{ROOT / "crates" / "trycrypto"}"',
+    "tryssh": f'path = "{ROOT / "crates" / "tryssh"}"',
+    "trysvc": f'path = "{ROOT / "crates" / "trysvc"}"',
+    "tryhttp": f'path = "{ROOT / "crates" / "tryhttp"}"',
+    "tryfs": f'path = "{ROOT / "crates" / "tryfs"}", features = ["alloc"]',
+    "trynum": f'path = "{ROOT / "crates" / "trynum"}"',
 }
 CRYPTO = {"trycrypto", "tryssh"}
-CRATES_LOCK = ROOT / "lib" / "rust" / "trycrypto" / "Cargo.lock"
+CRATES_LOCK = ROOT / "crates" / "trycrypto" / "Cargo.lock"
 _CARGO_TOML = """\
 [package]
 name = "{name}"
@@ -808,7 +808,7 @@ def rust_ir(source: Path) -> list[Path]:
     # using a library, every crate it brought in that left IR for the
     # target (proc macros and build scripts run on the host and leave
     # none). Not compiler_builtins, which build-std makes: the runtime in
-    # lib/rust/start.s and detrytus' own helpers stand in for it.
+    # lib/rust-start.s and detrytus' own helpers stand in for it.
     skip = {name, "core", "alloc", "trystd", "compiler_builtins"}
     rest = ["alloc", "trystd", *sorted(set(hashes) - skip)]
     return [program, core, *filter(None, (ir(c) for c in rest))]
@@ -838,7 +838,7 @@ def assemble(source: Path) -> bytes:
             command = ["link", str(source), *map(str, libraries(source))]
         elif source.suffix == ".rs":
             locks.enter_context(rust_lock())
-            includes = [LAYOUT, ROOT / "lib" / "rust" / "start.s"]
+            includes = [LAYOUT, ROOT / "lib" / "rust-start.s"]
             command = ["ll", *map(str, rust_ir(source))]
             for include in includes:
                 command += ["--include", str(include)]
@@ -860,7 +860,7 @@ CACHE = Path(os.environ.get("TRYLOBITE_CACHE") or Path.home() / ".cache" / "tryl
 # What a program of bin/ is built from besides its own source (and its
 # directory of parts, as bin/sh/): change any of these and every program
 # is built again.
-_BUILD_INPUTS = ("lib", "include", "tools/fs.py", "tools/toolchain.py")
+_BUILD_INPUTS = ("lib", "crates", "include", "tools/fs.py", "tools/toolchain.py")
 _BUILD_FILES = ("rust-toolchain.toml", "detrytus.rev")
 
 
@@ -984,7 +984,7 @@ def _id(field: str) -> int | None:
 
 def service_settings(text: str) -> tuple[str | None, bool]:
     """What a service file's text says of its svc.user (None when it
-    gives none) and svc.disabled, the last of each, as lib/rust/trysvc
+    gives none) and svc.disabled, the last of each, as crates/trysvc
     reads them. A line trysvc refuses is not judged here: svcd leaves
     that service out, so no disk is made to hold one."""
     user, disabled = None, False

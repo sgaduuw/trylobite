@@ -1595,7 +1595,7 @@
 # so a block's words sit at -9840, -9837, ..., 9840, and its trytes run
 # from -9841 to 9841. The superblocks' and nodes' fields after the boot
 # record are numbered in words instead, from the block's first (word 0
-# at BLOCK_W0, word k at BLOCK_W0 + 3 * k), as lib/rust/tryfs reads them.
+# at BLOCK_W0, word k at BLOCK_W0 + 3 * k), as crates/tryfs reads them.
 
         .equ  BLOCK_W0, -9840             # a block's first word
         .equ  BLOCK_T0, -9841             # ... and its first tryte, where
@@ -1641,7 +1641,7 @@
         # and its worst call was the same, but they were taken on 2,187
         # blocks without the full-extent file, so the two are not like for
         # like), re-runnable: the
-        # tryfs test in lib/rust/tryfs/src/reserve_tests.rs
+        # tryfs test in crates/tryfs/src/reserve_tests.rs
         # every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree
         # asserts each call's peak is at most RESERVE_BLOCKS. A peak is the
         # fewest free blocks the call succeeds with, the rest taken: what

@@ -39,9 +39,9 @@
 //!   output and error are the channel's data and its standard error, as
 //!   they are. The program's exit code goes back as its exit-status.
 //!
-//! The protocol is tryssh's (lib/rust/tryssh): curve25519-sha256,
+//! The protocol is tryssh's (crates/tryssh): curve25519-sha256,
 //! ssh-ed25519 and chacha20-poly1305@openssh.com, on the RustCrypto and
-//! dalek crates (lib/rust/trycrypto). One session channel a connection;
+//! dalek crates (crates/trycrypto). One session channel a connection;
 //! no port forwarding, agent, X11 or subsystems (sftp).
 #![no_std]
 

@@ -1,4 +1,4 @@
-"""trynum, the ternary integer types (lib/rust/trynum), on detrytus: the
+"""trynum, the ternary integer types (crates/trynum), on detrytus: the
 guest program tests/rtrynum.rs computes a fixed list of operations, each
 edge of the plan's Review Focus 1 among them, and its answers are held to
 values worked out here, in Python, by the rules themselves (balanced wrap,
@@ -290,7 +290,7 @@ def translated(source: Path) -> str:
     with fs.rust_lock(), tempfile.TemporaryDirectory() as work:
         out = Path(work) / "program.s"
         command = [binary, "ll", *map(str, fs.rust_ir(source))]
-        for include in (fs.LAYOUT, ROOT / "lib" / "rust" / "start.s"):
+        for include in (fs.LAYOUT, ROOT / "lib" / "rust-start.s"):
             command += ["--include", str(include)]
         subprocess.run([*command, "-o", str(out)], check=True)
         return out.read_text()

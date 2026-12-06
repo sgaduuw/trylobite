@@ -12,7 +12,7 @@
 # for a leaf made here (a split's right half), by the first search of
 # it. It is kept up to date by the three calls below, which the Rust
 # makes as it puts an item in, takes one out or resizes one
-# (lib/rust/tryfs/src/node.rs, through the Store trait, user/rust/fsd/
+# (crates/tryfs/src/node.rs, through the Store trait, user/rust/fsd/
 # src/win.rs). Each window has a record of three words and the array:
 # n (the items the array has, SL_NONE for none yet, SL_OFF for a leaf not
 # to be slotted), used (N_USED as the array saw it) and id (the window's
@@ -133,7 +133,7 @@ fs_slot_search:
         ret
 
 # fs_slot_verify(node, k, out): 1 if the items of the leaf at node, in window
-# k, are as lib/rust/tryfs/src/node.rs's verify wants them (0 to N_USED items
+# k, are as crates/tryfs/src/node.rs's verify wants them (0 to N_USED items
 # in N_COUNT, N_USED at most ROOM, both full words; each item with a key of
 # KEY_MAX words or fewer and a value of ROOM or fewer, one after another, from
 # N_ITEMS to where N_USED says they end), and then window k's array is the
@@ -299,7 +299,7 @@ fs_slot_resize:
 
 # fs_walk(node, key, n, strict, out): 0 in a0, and in the leaf whose first word is at
 # node, the first item whose key is the n words at key or more (more
-# with strict), as lib/rust/tryfs/src/node.rs's find_from: its position,
+# with strict), as crates/tryfs/src/node.rs's find_from: its position,
 # or where the items end, at out, and 1 at out + 3 if its key is key.
 # The walk starts at the position at out on entry, N_ITEMS or an item's
 # (N_ITEMS for one at or past the end), and from N_ITEMS again if the

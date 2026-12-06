@@ -33,7 +33,7 @@ pub const DEFAULT_STACK: usize = 16_384;
 const MIN_STACK: usize = 729;
 
 /// Trytes at the bottom of each stack block for the thread's own words
-/// (lib/rust/start.s, sys: what a call leaves in a1 to a3), three words
+/// (lib/rust-start.s, sys: what a call leaves in a1 to a3), three words
 /// and room to align them.
 const OWN: usize = 12;
 

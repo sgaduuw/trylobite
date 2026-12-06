@@ -1,6 +1,6 @@
 //! fsck [-v]: check the filesystem on the disk, the one the file server
 //! has mounted at /, as Unix's fsck does, and say what is wrong with it.
-//! The checks are lib/rust/tryfs's checker, the same code as the host's
+//! The checks are crates/tryfs's checker, the same code as the host's
 //! `tools/fs.py check IMAGE`: every node's sum and level, no block used
 //! twice, keys in order, entries naming inodes that are there, links and
 //! sizes that add up, extents within their files and the disk, every

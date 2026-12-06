@@ -1,5 +1,5 @@
 """fs_sum (user/fs_sum.s), the file server's sum of a node, the superblock
-and every data block: the same sum as lib/rust/tryfs/src/sum.rs, or no
+and every data block: the same sum as crates/tryfs/src/sum.rs, or no
 mount succeeds and no read is believed. A program here calls it on words
 of its own and exits with the sum, which is checked against sum.rs's
 rule worked out in Python."""

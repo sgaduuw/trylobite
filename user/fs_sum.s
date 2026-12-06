@@ -1,7 +1,7 @@
 # The file server's sum, alone in a file so that a test can assemble it
 # without the server (tests/test_fs_sum.py): user/fsd.s includes it.
 
-# fs_sum(p, n, skip, out): the sum (lib/rust/tryfs/src/sum.rs) of any
+# fs_sum(p, n, skip, out): the sum (crates/tryfs/src/sum.rs) of any
 # block over the n words from p, word skip counted as 0 (where the
 # block keeps the sum: N_SUM in a node, SB_SUM in the superblock), as a
 # word at out. wsum (detrytus isa.md 7.14) is that sum, s = 2s + w

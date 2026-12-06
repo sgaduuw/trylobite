@@ -4,7 +4,7 @@
 //! the kernel's numbers (AGENTS.md). One that fits an i32 is an i32, any
 //! other an i64; one that needs a name from a build (such as NPROG) is
 //! left out. The kernel's crate (kernel/rust/trykern), the filesystem's
-//! (lib/rust/tryfs), the file server (user/rust/fsd), the IP server
+//! (crates/tryfs), the file server (user/rust/fsd), the IP server
 //! (user/rust/ipd) and the host disk tool (tools/rust/tryfs) share this
 //! script and get every one as an i64, since they work in words.
 
@@ -13,7 +13,14 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 fn main() {
-    let layout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../include/layout.s");
+    // The crates sharing this script sit at different depths (crates/tryfs,
+    // kernel/rust/trykern, tools/rust/tryfs), so look up from the crate for
+    // the repository's include/layout.s.
+    let layout = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .map(|dir| dir.join("include/layout.s"))
+        .find(|path| path.exists())
+        .expect("include/layout.s above the crate");
     println!("cargo::rerun-if-changed={}", layout.display());
     let text = std::fs::read_to_string(&layout).expect("include/layout.s");
     let words = std::env::var("CARGO_PKG_NAME").is_ok_and(|name| {

@@ -1,4 +1,4 @@
-"""trycrypto (lib/rust/trycrypto): the RustCrypto and dalek primitives,
+"""trycrypto (crates/trycrypto): the RustCrypto and dalek primitives,
 as detrytus ll translates them, give the answers the host's do
 (tests/rcrypto.rs; the expected values are Python's hashlib and the
 cryptography package's for the same inputs), and the kernel's random()

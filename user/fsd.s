@@ -1,7 +1,7 @@
 # The file server (docs/filesystem.md): a process that owns the
 # filesystem on the disk and answers other processes' calls to open,
 # read, write, make and remove its files and directories. It is Rust,
-# user/rust/fsd over lib/rust/tryfs, which the host's disk tool shares;
+# user/rust/fsd over crates/tryfs, which the host's disk tool shares;
 # tools/server.py translates it into user/fsd-rust.s, which this file
 # includes after the start code and runtime the Rust calls. It registers
 # as "fs", protocol FS_PROTOCOL, before it takes its first call.
