@@ -17,8 +17,13 @@
 //! reservation: what a listener does not use of it is held back
 //! (`reserved`), so an outgoing connection, or a SYN to the echo
 //! service, takes an entry only while more are free than are held back;
-//! otherwise the connect is E_NOSPC and the SYN is dropped. The limits
-//! together leave `UNRESERVED` entries that no reservation covers.
+//! otherwise the connect is E_NOSPC and the SYN is dropped. A listener's
+//! own SYN may take what it holds back and what nobody does, never what
+//! another listener holds back: entries counted to no listener (a
+//! thread's accepted ones once it listens on another port, the
+//! unaccepted ones of one that stopped, a stopped service's closing
+//! ones) can leave fewer free than are held back. The limits together
+//! leave `UNRESERVED` entries that no reservation covers.
 //! Counting walks the table on each SYN and connect: no running counts
 //! to keep in step.
 //!
@@ -816,14 +821,21 @@ pub fn input(srv: &mut Server, at: usize, n: usize) {
     if !s.syn || s.ackf {
         return refuse(srv, &s);
     }
-    // Past its listener's limit, or with no entry for the echo service
-    // that no listener holds back, the SYN is dropped, never reset: it
-    // will come again, as when no entry is free. A port of 0 is nobody's:
-    // `ports` holds 0 for a process that does not listen.
+    // Past its listener's limit, or with no entry free that another
+    // listener does not hold back (entries counted to nobody, as a
+    // thread's accepted ones once it listens elsewhere, may have taken
+    // some), or for the echo service none that any listener does not, the
+    // SYN is dropped, never reset: it will come again, as when no entry is
+    // free. A port of 0 is nobody's: `ports` holds 0 for a process that
+    // does not listen.
     let who = srv.tcp.ports.iter().position(|&p| p != 0 && p == s.dport);
     match who {
-        Some(w) if count(srv, s.dport) >= srv.tcp.limits[w] as usize => return,
-        Some(_) => {}
+        Some(w) => {
+            let (n, limit) = (count(srv, s.dport), srv.tcp.limits[w] as usize);
+            if n >= limit || free(srv) <= reserved(srv) - (limit - n) {
+                return;
+            }
+        }
         None if s.dport != ECHO => return refuse(srv, &s), // nobody: the echo service takes port 7
         None if free(srv) <= reserved(srv) => return,
         None => {}

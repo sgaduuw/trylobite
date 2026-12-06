@@ -25,6 +25,9 @@
 //!   a listener that later takes P.
 //! - echo: a SYN to the echo service is taken only when more entries are
 //!   free than listeners hold back.
+//! - orphan: a thread that listens again elsewhere leaves its accepted
+//!   connections counted to nobody; a listener may then take only what
+//!   the others do not hold back, not entries another listener needs.
 #![no_std]
 
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -38,6 +41,7 @@ const ADDR: &str = "10.0.0.2";
 const A: u16 = 7081;
 const B: u16 = 7082;
 const C: u16 = 7083;
+const D: u16 = 7084;
 const ECHO: u16 = 7;
 const _: () = assert!(
     sys::NTCP == 32 && sys::UNRESERVED == 4 && sys::LISTEN_DEFAULT == 4,
@@ -66,6 +70,9 @@ static GO: AtomicU32 = AtomicU32::new(0);
 static STOPPED: AtomicU32 = AtomicU32::new(0);
 static BACK: AtomicU32 = AtomicU32::new(0);
 static DONE: AtomicU32 = AtomicU32::new(0);
+/// orphan: a thread has accepted its connections; it listens elsewhere.
+static ACCEPTED: AtomicU32 = AtomicU32::new(0);
+static MOVED: AtomicU32 = AtomicU32::new(0);
 
 /// A check that did not come out as it should: the program fails.
 fn wrong(what: &str) -> io::Error {
@@ -292,6 +299,52 @@ fn echo() -> io::Result<()> {
     a.join()?
 }
 
+fn orphan() -> io::Result<()> {
+    let t = thread::spawn(|| -> io::Result<()> {
+        let a = TcpListener::bind_with_limit((ADDR, A), 6)?;
+        set(&READY);
+        let mut accepted = Vec::new();
+        for _ in 0..6 {
+            accepted.push(a.accept()?);
+        }
+        set(&ACCEPTED);
+        wait_for(&GO, PARK, "no go")?;
+        // In place of A, so A's six accepted ends count to no listener.
+        let d = TcpListener::bind_with_limit((ADDR, D), 20)?;
+        core::mem::forget(a); // dropped, it would stop D
+        set(&MOVED);
+        wait_for(&BACK, PARK, "no word back")?;
+        drop(accepted);
+        drop(d);
+        Ok(())
+    });
+    wait_for(&READY, TRIES, "A was not listened on")?;
+    let b = TcpListener::bind_with_limit((ADDR, B), 1)?;
+    let mut clients = Vec::new();
+    for _ in 0..6 {
+        clients.push(TcpStream::connect((ADDR, A))?);
+    }
+    wait_for(&ACCEPTED, TRIES, "A's connections were not accepted")?;
+    let _b = TcpStream::connect((ADDR, B))?; // B's one, not accepted
+    let aside = connect_aside(B);
+    still_waiting("a second connection got past B's limit of 1")?;
+    set(&GO);
+    wait_for(&MOVED, TRIES, "D was not listened on")?;
+    let more = TcpListener::bind_with_limit((ADDR, B), 4)?;
+    core::mem::forget(b); // dropped, it would stop B
+    // 15 entries in use (six pairs, B's pair, the connect aside's end),
+    // 17 free; D holds 20 back and B 3, so B may take none: every free
+    // entry is D's.
+    still_waiting("B took an entry held back for D")?;
+    set(&BACK);
+    drop(clients);
+    t.join()??;
+    // With the six pairs gone, 29 free: B takes the connect aside.
+    aside.join()??;
+    drop(more);
+    Ok(())
+}
+
 fn run() -> io::Result<()> {
     let case = env::args().nth(1).unwrap_or("");
     match case {
@@ -303,6 +356,7 @@ fn run() -> io::Result<()> {
         "closing" => closing()?,
         "outgoing" => outgoing()?,
         "echo" => echo()?,
+        "orphan" => orphan()?,
         _ => return Err(wrong("usage: tcplimit CASE")),
     }
     println!("ok {case}");

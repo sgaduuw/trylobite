@@ -1,7 +1,8 @@
 """Per-listener TCP limits and reservations (ipd,
 user/rust/ipd/src/tcp.rs: `count`, `reserved`, admission). A SYN past
-its listener's limit is dropped; an outgoing connect, or a SYN to the
-echo service, takes only an entry no listener holds back. Each case of
+its listener's limit, or with no entry free that another listener does
+not hold back, is dropped; an outgoing connect, or a SYN to the echo
+service, takes only an entry no listener holds back. Each case of
 tests/tcplimit.rs runs on its own machine, on a looped link."""
 
 import pytest
@@ -17,6 +18,7 @@ CASES = (
     "closing",
     "outgoing",
     "echo",
+    "orphan",
 )
 
 
@@ -30,14 +32,13 @@ def test_tcp_limit(case):
         disk=disk,
         link="loop",
         # 3^6 pages: shell.s's 243, ipd's own 6 and its heap for the most
-        # entries a case holds at once (9: default's four pairs and a
-        # fifth connecting end; reserve's new pair beside an old end not
-        # yet free) at 8 pages each (72), rounded up to a power of 3, as
-        # tests/test_tcp_threads.py's tcpmany.
+        # entries a case holds at once (15: orphan's six pairs, B's pair
+        # and a connecting end) at 8 pages each (120), rounded up to a
+        # power of 3, as tests/test_tcp_threads.py's tcpmany.
         ram_pages=729,
-        # The longest case (reserve, echo) takes about 1,900,000 steps on
-        # 1 or 3 harts (measured 2026-12-06): its waits are idle ticks,
-        # which cost no steps. Ten times that.
+        # The longest case (orphan) takes about 2,500,000 steps on 1 or 3
+        # harts (measured 2026-12-06): its waits are idle ticks, which
+        # cost no steps. Eight times that.
         max_steps=20_000_000,
     )
     assert result.exit_code == 0, result.console

@@ -1218,8 +1218,14 @@ free. An outgoing connection (`IP_CONNECT`)
 or a SYN to the echo service is taken only while more entries are free
 than the listeners hold back, so a connect with none is `E_NOSPC` and
 such a SYN is dropped; with 28 reserved, that is the 4 unreserved
-entries and no more. Counting walks the 32 entries on each SYN and
-connect. A SYN to port 0 is refused, as one to any port nobody listens
+entries and no more. A SYN to a listener under its limit takes an entry
+only while more are free than the other listeners hold back: it may use
+what its own port holds back and what nobody does, never another
+port's. Entries counted to no listener (a thread's accepted connections
+once it listens on another port, the unaccepted ones of a stopped
+listener, a stopped service's closing ones) can leave fewer free than
+are held back, and the SYN is then dropped until some are free.
+Counting walks the 32 entries on each SYN and connect. A SYN to port 0 is refused, as one to any port nobody listens
 on. A reservation is of entries only: an entry's rings are taken from
 ipd's heap when it is first used, so a machine too small for the heap to
 grow still drops SYNs.
