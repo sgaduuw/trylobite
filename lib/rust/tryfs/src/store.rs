@@ -82,6 +82,10 @@ pub trait Store {
         None
     }
 
+    /// (Of the hooks that follow and `find`: a store may note state in them
+    /// though they take `&self` or `&mut self` as they do; the file server's
+    /// slot arrays live in its own memory, which these calls write.)
+    ///
     /// A store that keeps an index of the leaf in slot `s` is told, just
     /// before node::insert puts an item of `size` words in at `pos`
     /// (`item_added`), node::remove takes the one of `size` words at `pos`

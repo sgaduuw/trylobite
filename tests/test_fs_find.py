@@ -133,7 +133,7 @@ def test_fs_find_answers_as_find_from_every_start() -> None:
         lw    t0, 0(s0)                # where the walk starts
         li    a4, found
         sw    t0, 0(a4)
-        li    t0, 1                    # the window's generation
+        li    t0, 1                    # the window's residency number
         sw    t0, 6(a4)
         li    a0, leaf
         addi  a1, s0, {3 * Q_KEY}
@@ -144,7 +144,7 @@ def test_fs_find_answers_as_find_from_every_start() -> None:
         beqz  a0, 6f
         li    a0, leaf                 # no array: made, and asked again
         mv    a1, s3
-        li    a2, 1
+        li    a2, found
         call  fs_slot_verify
         j     1b
 6:      li    t0, found
@@ -274,7 +274,7 @@ ask:    addi  sp, sp, -21
         beqz  a0, 5f
         mv    a0, s4                   # no array: made, and asked again
         mv    a1, s3
-        mv    a2, s5
+        li    a2, found
         call  fs_slot_verify
         j     1b
 5:      li    t0, found
@@ -339,7 +339,7 @@ class Window:
 
     def __init__(self) -> None:
         self.kind = "none"
-        self.id = 1  # the window's generation: a new one when a leaf is loaded
+        self.id = 1  # the window's residency number: a new one when a leaf is put in
 
     def table(self, items: list[ITEM]) -> list[int]:
         words, starts = leaf_words(items)
@@ -391,7 +391,6 @@ def run_steps(steps: list[dict]) -> None:
                 "add": "fs_slot_add",
                 "del": "fs_slot_del",
                 "resize": "fs_slot_resize",
-                "drop": "fs_slot_drop",
             }[hook[0]]
             code.append(f"        li    a0, {k}")
             code += [f"        li    a{j + 1}, {v}" for j, v in enumerate(args)]
@@ -404,6 +403,8 @@ def run_steps(steps: list[dict]) -> None:
             ]
             code += [f"        li    t0, {10 * i + 1}", "        bnez  a0, fail"]
             data.append(f"before{i}:\n{block(st['before'])}")
+        if not st.get("search", True):
+            continue
         rows = question_rows(items, st["keys"])
         data.append(f"asks{i}:\n{block(words_of(rows))}")
         for how, kk in ((2, k), (3, -1)):
@@ -487,21 +488,27 @@ def make_step(
     what: str,
     limit=None,
     new_id: bool = False,
+    stale: bool = False,
+    search: bool = True,
 ) -> dict:
     """A step: window k's leaf goes from `items` to `new`, the hook told
     first, and what w, the window's model, says its record holds then and
     after the questions."""
     before = None
+    if hook == ("drop",):
+        # A leaf put in the window: nothing is told, the residency number
+        # is another, and the array is made again at the next search.
+        hook, new_id = None, True
+        w.kind = "none"
     if hook is not None:
-        if hook[0] == "drop":
-            w.kind = "none"
-            w.id += 1
-        elif hook[0] == "add" and w.kind == "valid" and len(items) >= FS_SLOT_CAP:
+        if hook[0] == "add" and w.kind == "valid" and len(items) >= FS_SLOT_CAP:
             w.kind = "off"
-        before = w.table(new)
+        before = None if stale else w.table(new)
     w.id += new_id  # another leaf in the window with no call to drop its array
     step = {"win": k, "items": new, "hook": hook, "before": before, "what": what}
     step["id"] = w.id
+    if not search:  # nothing searches the leaf yet: its record is as it was
+        return step | {"search": False}
     w.searched(new)
     return step | {"after": w.table(new), "keys": all_keys(new, limit)}
 
@@ -515,7 +522,7 @@ def changing_leaves() -> list[dict]:
     """Random changes to two leaves in two windows, one item at a time,
     as the file server makes them: each item put in, taken out or resized
     announced by its call; now and then a window loaded with another leaf
-    (fs_slot_drop); and a leaf cut, or with an item more, with no call,
+    (a new residency number); and a leaf cut, or with an item more, with no call,
     as a split changes one."""
     rng = random.Random(201)
     wins = {k: (some_leaf(rng, 6), Window()) for k in WINS}
@@ -613,9 +620,12 @@ ROOM = L["BLOCK_WORDS"] - N_ITEMS
 
 def verified(words: list[int]) -> bool:
     """The item walk of node.rs's verify (its header checks are made before
-    it): N_COUNT items, each with room for its two lengths, a key of at
-    most KEY_MAX words and a value of at most ROOM, ending at N_USED."""
+    it, and node.rs makes them on whole words): N_COUNT items, 0 to N_USED
+    and N_USED at most ROOM; each with room for its two lengths, a key of
+    at most KEY_MAX words and a value of at most ROOM, ending at N_USED."""
     padded = words + [0] * (L["BLOCK_WORDS"] + 4 - len(words))
+    if not 0 <= padded[N_COUNT] <= padded[N_USED] <= ROOM:
+        return False
     end, pos = N_ITEMS + padded[N_USED], N_ITEMS
     for _ in range(padded[N_COUNT]):
         if pos + IT_KEY > end:
@@ -653,6 +663,17 @@ def leaves_to_verify() -> list[list[int]]:
         else:
             w[N_USED] = starts[j] + rng.randint(0, 3) - N_ITEMS
         leaves.append(w)
+    # A header word that fsd's 32-bit usize would read as a sound one:
+    # 2^32 + c, or -2^32 + c.
+    for what, d in (
+        ("count", -(2**32)),
+        ("count", 2**32),
+        ("used", 2**32),
+        ("used", -(2**32)),
+    ):
+        w = list(words)
+        w[N_COUNT if what == "count" else N_USED] += d
+        leaves.append(w)
     # A key of KEY_MAX words, and of one more, laid out as the items
     # should be: only the length is wrong.
     for klen in (KEY_MAX, KEY_MAX + 1):
@@ -685,7 +706,7 @@ def test_slot_verify_accepts_the_leaves_verify_accepts() -> None:
             "        call  copy",
             "        li    a0, leaf",
             "        li    a1, 0",
-            "        li    a2, 1",
+            "        li    a2, found",
             "        call  fs_slot_verify",
             f"        li    t0, {10 * i + 1}",
             f"        li    t1, {int(ok)}",
@@ -734,7 +755,7 @@ def start_of_words(words: list[int]) -> list[int]:
 def test_an_array_of_another_leaf_is_not_used_though_no_call_dropped_it() -> None:
     """A missed drop: the window's leaf is another, with the same N_COUNT
     and N_USED and items of other sizes (a pair of values swapped), so
-    that the count and used checks see nothing; its generation, which the
+    that the count and used checks see nothing; its residency number, which the
     Rust gives each leaf put in a window, is another, and that is all
     there is to see."""
     vlens = [0, 2, 1, 0, 3, 1, 0, 2]
@@ -753,3 +774,214 @@ def test_an_array_of_another_leaf_is_not_used_though_no_call_dropped_it() -> Non
             make_step(w, WINS[0], b, a, None, "and the first again", new_id=True),
         ]
     )
+
+
+def test_slot_verify_writes_no_other_record_for_a_leaf_with_a_count_below_0() -> None:
+    """A count of -2^32 + n reads as n to fsd's 32-bit usize, so the Rust
+    check of the header passes it; the assembly must refuse it itself, or
+    its walk keeps an entry for each of n items in the next window's record
+    (or past the last, for the last window). From Granny's review."""
+    for count in (-(2**32) + 1500, -(2**32) + 300, 1500):  # the last: a control
+        n = 1500
+        words, _ = leaf_words([((1, i), 0) for i in range(n)])
+        words[N_COUNT] = count
+        stride = FS_SLOT_STRIDE
+        pattern = [-1, 0, 4242, *range(1, stride - 2)]
+        guard = list(range(500, 500 + stride))
+        program = f"""
+        .include "include/layout.s"
+        li    sp, 3 * 19683
+        li    t0, 1
+        li    t1, found
+        sw    t0, 6(t1)
+        li    a0, leaf
+        li    a1, image
+        li    a2, {len(words)}
+        call  copy
+        li    a0, fs_slots + {3 * stride}
+        li    a1, pattern
+        li    a2, {stride}
+        call  copy
+        li    a0, leaf                 # window 0: the next record must stay
+        li    a1, 0
+        li    a2, found
+        call  fs_slot_verify
+        li    a0, fs_slots + {3 * stride}
+        li    a1, pattern
+        li    a2, {stride}
+        call  same
+        li    t0, 1
+        bnez  a0, fail
+        li    a0, leaf                 # the last window: what follows must stay
+        li    a1, {NWIN - 1}
+        li    a2, found
+        call  fs_slot_verify
+        li    a0, after
+        li    a1, guard
+        li    a2, {stride}
+        call  same
+        li    t0, 2
+        bnez  a0, fail
+        li    t0, 0
+fail:   li    a1, POWER_PA
+        sw    t0, 0(a1)
+
+# same(a, b, n): 0 if the n words at a are those at b.
+same:   beqz  a2, 2f
+1:      lw    t0, 0(a0)
+        lw    t1, 0(a1)
+        bne   t0, t1, 3f
+        addi  a0, a0, 3
+        addi  a1, a1, 3
+        addi  a2, a2, -1
+        bnez  a2, 1b
+2:      li    a0, 0
+        ret
+3:      li    a0, 1
+        ret
+{SUBS}
+        .include "user/fs_find.s"
+        .org  {4 * 19_683}
+found:  .word 0, 0, 0
+fs_slots: .words {NWIN * stride}
+after:
+{block(guard)}leaf: .words 6561
+image:
+{block(words)}pattern:
+{block(pattern)}guard:
+{block(guard)}"""
+        done = detrytus(
+            "run",
+            "--stats",
+            "--ram-pages",
+            "243",
+            "--max-steps",
+            "300000000",
+            "-",
+            stdin=program,
+        )
+        m = re.search(r"detrytus: \d+ steps, exit (-?\d+)", done.stderr)
+        assert m, done.stderr
+        wrong = int(m.group(1))
+        assert wrong != 1, f"count {count}: window 0 wrote into window 1's record"
+        assert wrong != 2, f"count {count}: the last window wrote past fs_slots"
+        assert wrong == 0, done.stderr
+
+
+def run_program(body: str, data: str) -> int:
+    program = (
+        '        .include "include/layout.s"\n        li    sp, 3 * 19683\n'
+        + body
+        + "        li    t0, 0\nfail:   li    a1, POWER_PA\n        sw    t0, 0(a1)\n"
+        + SUBS
+        + '        .include "user/fs_find.s"\n'
+        + f"        .org  {4 * 19_683}\nfound:  .word 0, 0, 0\n"
+        + f"fs_slots: .words {NWIN * FS_SLOT_STRIDE}\nleaf: .words 6561\n"
+        + data
+    )
+    done = detrytus(
+        "run",
+        "--stats",
+        "--ram-pages",
+        "243",
+        "--max-steps",
+        "300000000",
+        "-",
+        stdin=program,
+    )
+    m = re.search(r"detrytus: \d+ steps, exit (-?\d+)", done.stderr)
+    assert m, done.stderr
+    return int(m.group(1))
+
+
+def test_a_residency_that_will_not_match_is_walked_not_answered() -> None:
+    """What sys::find (win.rs's caller) relies on: when fs_slot_verify's
+    array is for another residency than fs_find's (a number cut to 32 bits
+    on one side, say), fs_find keeps saying 1, and a k of NWIN walks, to the
+    right answer. The Rust that makes the third call is not run here (the
+    bare machine cannot run it): see sys.rs find."""
+    items = some_items()
+    words, _ = leaf_words(items)
+    rows = question_rows(items, all_keys(items, 10))
+    body = f"""
+        li    a0, leaf
+        li    a1, image
+        li    a2, {len(words)}
+        call  copy
+        li    t1, found
+        li    t0, 5
+        sw    t0, 6(t1)                # the array is made for residency 5
+        li    a0, leaf
+        li    a1, 0
+        li    a2, found
+        call  fs_slot_verify
+        li    t1, found
+        li    t0, 7                    # and asked for 7: never the same
+        sw    t0, 6(t1)
+        li    s6, 0
+2:      li    t0, 20
+        bge   s6, t0, 4f               # twice is enough: ask a few times
+        li    a0, leaf
+        li    a1, found + 6
+        li    a2, 1
+        li    a3, 0
+        li    a4, found
+        li    a5, 0
+        call  fs_find
+        li    t0, 1
+        beqz  a0, fail                 # it answered: by a stale array
+        li    t1, found
+        li    t0, 5
+        sw    t0, 6(t1)
+        li    a0, leaf
+        li    a1, 0
+        li    a2, found
+        call  fs_slot_verify
+        li    t1, found
+        li    t0, 7
+        sw    t0, 6(t1)
+        addi  s6, s6, 1
+        j     2b
+4:      li    a0, asks
+        li    a1, {len(rows)}
+        li    a2, leaf
+        li    a3, {NWIN}               # no window: the walk
+        li    a4, 7
+        call  ask
+        li    t0, 2
+        bnez  a0, fail
+"""
+    data = f"image:\n{block(words)}asks:\n{block(words_of(rows))}"
+    assert run_program(body, data) == 0
+
+
+def test_an_item_put_in_a_cut_leaf_before_any_search_is_searched_right() -> None:
+    """A split cuts a leaf (no call) and node::insert tells the store of
+    the item it puts in the cut half, with nothing searched in between: the
+    call finds the record still the whole leaf's, and the search that
+    follows must see N_COUNT and N_USED differ from it. Both halves of a
+    cut, and an item at the front, in the middle and at the end."""
+    rng = random.Random(7)
+    for where in ("front", "any", "end"):
+        whole = some_leaf(rng, 12)
+        for keep in (whole[:6], whole[6:]):
+            key = new_key(keep, rng, where)
+            more = sorted([*keep, (key, 2)])
+            at = start_of(more)[more.index((key, 2))]
+            w = Window()
+            k = WINS[0]
+            run_steps(
+                [
+                    make_step(w, k, [], whole, ("drop",), "the leaf"),
+                    make_step(w, k, whole, keep, None, "cut", search=False),
+                    make_step(
+                        w,
+                        k,
+                        keep,
+                        more,
+                        ("add", at, IT_KEY + len(key) + 2),
+                        "an item",
+                        stale=True,
+                    ),
+                ]
+            )

@@ -4,7 +4,7 @@
 //! memory, with detrytus' word builtins, in buffers user/fsd.s lays out
 //! word-aligned, which Rust cannot do itself.
 
-use tryfs::layout::SYS_PUTS;
+use tryfs::layout::{NWIN, SYS_PUTS};
 
 unsafe extern "C" {
     fn fs_sys(n: i32, a1: i32, a2: i32, a3: i32, a4: i32, a5: i32) -> i32;
@@ -21,13 +21,12 @@ unsafe extern "C" {
     /// Not 0 if window k has no slot array yet: nothing was found, `fs_slot_verify`
     /// makes it, and the call is made again.
     fn fs_find(node: *const u8, key: *const u8, n: i32, strict: i32, out: *mut u8, k: i32) -> i32;
-    /// Window k's slots, the leaf in it having another block, or an item
-    /// of `size` words about to go in at `pos`, to go from there, or the
-    /// item at `pos` about to go from `old` words to `new`.
-    fn fs_slot_drop(k: i32);
     /// node::verify's walk of the items of the leaf at `node`, in window
-    /// `k`, which makes its slot array too: 1 if they are sound.
-    fn fs_slot_verify(node: *const u8, k: i32, id: i32) -> i32;
+    /// `k`, which makes its slot array too, for the residency number at
+    /// `out + 6`: 1 if they are sound.
+    fn fs_slot_verify(node: *const u8, k: i32, out: *mut u8) -> i32;
+    /// An item of `size` words about to go in at `pos` in window k's leaf,
+    /// to go from there, or the item at `pos` about to go from `old` to `new`.
     fn fs_slot_add(k: i32, pos: i32, size: i32);
     fn fs_slot_del(k: i32, pos: i32, size: i32);
     fn fs_slot_resize(k: i32, pos: i32, old: i32, new: i32);
@@ -74,15 +73,12 @@ pub fn sum(p: *const u8, n: usize, skip: usize) -> i64 {
     word(out, 0)
 }
 
-/// Window `k`'s slot array is no more: it holds another block.
-pub fn slot_drop(k: usize) {
-    unsafe { fs_slot_drop(k as i32) }
-}
-
 /// The items of the node at `node`, in window `k`, are as node::verify
 /// wants them; and window `k`'s slot array is theirs.
 pub fn slot_verify(node: *const u8, k: usize, id: i64) -> bool {
-    unsafe { fs_slot_verify(node, k as i32, id as i32) != 0 }
+    let out = (&raw const fs_found).cast_mut();
+    set_word(out, 2, id);
+    unsafe { fs_slot_verify(node, k as i32, out) != 0 }
 }
 
 /// An item of `size` words is about to go in at `pos` in window `k`'s leaf.
@@ -112,11 +108,18 @@ pub fn find(node: *const u8, w: usize, id: i64, from: usize, k: &[i64], strict: 
         set_word(key, i, w);
     }
     set_word(out, 0, from as i64); // where fs_find starts
-    set_word(out, 2, id); // whose leaf the window holds
+    set_word(out, 2, id); // the window's residency number
+    let (n, strict) = (k.len() as i32, strict as i32);
     unsafe {
-        if fs_find(node, key, k.len() as i32, strict as i32, out, w as i32) != 0 {
-            fs_slot_verify(node, w as i32, id as i32); // a leaf nothing verified
-            fs_find(node, key, k.len() as i32, strict as i32, out, w as i32);
+        let mut again = fs_find(node, key, n, strict, out, w as i32);
+        if again != 0 {
+            fs_slot_verify(node, w as i32, out); // a leaf nothing verified
+            again = fs_find(node, key, n, strict, out, w as i32);
+        }
+        if again != 0 {
+            // Still no array that is this leaf's: walk, never use what is
+            // not an answer. NWIN is no window.
+            fs_find(node, key, n, strict, out, NWIN as i32);
         }
     }
     (word(out, 0) as usize, word(out, 1) != 0)

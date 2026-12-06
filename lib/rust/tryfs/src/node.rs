@@ -268,10 +268,13 @@ pub fn seal<S: Store>(st: &mut S, s: Slot, seq: i64) {
 /// Check what a node read from the disk says about itself: E_IO if its
 /// magic word, sizes or sum are wrong.
 pub fn verify<S: Store>(st: &S, s: Slot) -> Result<()> {
+    // The counts as whole words: `as usize` keeps 32 bits on the file
+    // server's machine, and a word of 2^32 + 5 would pass for 5.
+    let (n, u) = (st.word(s, N_COUNT as usize), st.word(s, N_USED as usize));
     let bad = st.word(s, 0) != NODE_MAGIC
         || !(0..8).contains(&level(st, s))
-        || used(st, s) > ROOM
-        || count(st, s) > used(st, s)
+        || !(0..=ROOM as i64).contains(&u)
+        || !(0..=u).contains(&n)
         || st.word(s, N_SUM as usize) != sum_of(st, s);
     if bad {
         return Err(E_IO);

@@ -13,18 +13,19 @@
 # it. It is kept up to date by the three calls below, which the Rust
 # makes as it puts an item in, takes one out or resizes one
 # (lib/rust/tryfs/src/node.rs, through the Store trait, user/rust/fsd/
-# src/win.rs); fs_slot_drop forgets it, when the window gets another
-# block. Each window has a record: two words, n (the items the array
-# has, SL_NONE for no array yet, SL_OFF for a leaf not to be slotted) and
-# used (N_USED as the array saw it), then the array. A search first
-# checks the record's id against the window's generation (a number the
-# Rust gives each leaf it puts in a window, win.rs, passed at out + 6, and
-# kept when a leaf is copied to another block), then n and used against
-# the leaf's N_COUNT and N_USED, and makes the array again if any differs:
-# a leaf that came into the window with no call to drop its array, or a
-# change the calls missed, shows as that and not as a wrong answer,
-# unless it kept the generation and both numbers. A leaf of more
-# than FS_SLOT_CAP items has no array, and is walked.
+# src/win.rs). Each window has a record of three words and the array:
+# n (the items the array has, SL_NONE for none yet, SL_OFF for a leaf not
+# to be slotted), used (N_USED as the array saw it) and id (the window's
+# residency number, below), then FS_SLOT_CAP trytes: 1,104 trytes in all.
+# The residency number is what ties an array to its leaf: the Rust gives
+# every block it puts in a window a number no other has had (win.rs, not
+# the tree's generation of CONTEXT.md, the leaf cursor), passes it at out
+# + 6 to fs_find and fs_slot_verify, and keeps it when a leaf is copied to
+# another block. A search first compares the record's id with it, so an
+# array can never be used for another leaf, whatever the Rust forgot; then
+# n and used against the leaf's N_COUNT and N_USED, which show a split's
+# cut leaf, and makes the array again if any differs. A leaf of more than
+# FS_SLOT_CAP items has no array, and is walked.
         .equ  FS_SLOT_CAP, 1092        # items an array holds: a leaf of 6
                                        # words an item, the least a real key
                                        # and value make
@@ -32,24 +33,27 @@
         .equ  FS_ROOM, BLOCK_WORDS - N_ITEMS  # words a leaf's items may take (node::ROOM)
         .equ  SL_N, 0                  # the record's words
         .equ  SL_USED, 1
-        .equ  SL_ID, 2                 # whose leaf it is: the window's generation
+        .equ  SL_ID, 2                 # whose leaf it is: the window's residency number
         .equ  SL_ARR, 9                # and the array's first tryte
         .equ  SL_NONE, -1              # no array yet: build it at the next search
         .equ  SL_OFF, -2               # too many items, or not a leaf: walk
 
 # fs_find(node, key, n, strict, out, k): fs_walk's answer for the leaf in
 # window k, by its slots, and 0 in a0; a k below 0 walks. The walk's start,
-# at out on entry, is not used; the window's generation is at out + 6. If the window has no array that is the
-# leaf's, 1, and no answer: the caller calls fs_slot_verify and asks again.
+# at out on entry, is not used; the window's residency number is at out + 6.
+# If the window has no array that is the leaf's, 1, and no answer: the caller
+# calls fs_slot_verify and asks again. A k of NWIN or more walks too.
 # Clobbers the temporaries and arguments.
 fs_find:
         bltz  a5, fs_walk
+        li    t0, NWIN
+        bge   a5, t0, fs_walk
         li    t0, 3 * FS_SLOT_STRIDE
         mul   t6, a5, t0
         la    t0, fs_slots
         add   t6, t6, t0               # t6: the window's record
         lw    t4, 3 * SL_ID(t6)
-        lw    t5, 6(a4)                # t5: the window's generation
+        lw    t5, 6(a4)                # t5: the window's residency number
         bne   t4, t5, 5f               # another leaf's array: make it again
         lw    t1, 3 * SL_N(t6)
         lw    t2, 3 * N_COUNT(a0)      # t2: the items the leaf says it has
@@ -128,14 +132,15 @@ fs_slot_search:
         li    a0, 0
         ret
 
-# fs_slot_verify(node, k, id): 1 if the items of the leaf at node, in window k,
-# are as lib/rust/tryfs/src/node.rs's verify wants them (N_COUNT items, each
-# with a key of KEY_MAX words or fewer and a value of ROOM or fewer, one
-# after another, from N_ITEMS to where N_USED says they end), and then
-# window k's array is the leaf's, for window generation id; 0 if not, and SL_OFF either way for a leaf
-# of more than FS_SLOT_CAP items. The header is as verify has checked it
-# (N_COUNT at most N_USED, N_USED at most ROOM). Clobbers the temporaries and
-# a1 to a4.
+# fs_slot_verify(node, k, out): 1 if the items of the leaf at node, in window
+# k, are as lib/rust/tryfs/src/node.rs's verify wants them (0 to N_USED items
+# in N_COUNT, N_USED at most ROOM, both full words; each item with a key of
+# KEY_MAX words or fewer and a value of ROOM or fewer, one after another, from
+# N_ITEMS to where N_USED says they end), and then window k's array is the
+# leaf's, for the residency number at out + 6; 0 if not, and SL_OFF either way
+# for a leaf of more than FS_SLOT_CAP items. It does not rely on the Rust's
+# check of the header, which sees a word as 32 bits. Clobbers the temporaries
+# and a1 to a4.
 fs_slot_verify:
         addi  sp, sp, -15
         sw    s1, 0(sp)
@@ -147,9 +152,14 @@ fs_slot_verify:
         mul   s1, a1, t0
         la    t0, fs_slots
         add   s1, s1, t0               # s1: the window's record
-        sw    a2, 3 * SL_ID(s1)
+        lw    t4, 6(a2)
+        sw    t4, 3 * SL_ID(s1)
         lw    s2, 3 * N_COUNT(a0)      # s2: items
         lw    t3, 3 * N_USED(a0)       # t3: words they take
+        li    t4, FS_ROOM
+        bltz  s2, 7f                   # a count below 0, or past the used words,
+        bgt   s2, t3, 7f               # or used past what a leaf may take:
+        bgt   t3, t4, 7f               # nothing to walk safely
         addi  s3, t3, N_ITEMS          # s3: where they end
         li    t0, N_ITEMS              # t0: the item's position
         addi  t1, s1, SL_ARR           # t1: where its entry goes
@@ -193,16 +203,6 @@ fs_slot_verify:
         lw    s4, 9(sp)
         lw    s5, 12(sp)
         addi  sp, sp, 15
-        ret
-
-# fs_slot_drop(k): window k holds another block: no array yet.
-fs_slot_drop:
-        li    t0, 3 * FS_SLOT_STRIDE
-        mul   t0, t0, a0
-        la    t1, fs_slots
-        add   t0, t0, t1
-        li    t1, SL_NONE
-        sw    t1, 3 * SL_N(t0)
         ret
 
 # fs_slot_add(k, pos, size): an item of size words is to go in at pos in
