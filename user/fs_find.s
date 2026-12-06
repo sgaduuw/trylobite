@@ -17,24 +17,29 @@
 # block. Each window has a record: two words, n (the items the array
 # has, SL_NONE for no array yet, SL_OFF for a leaf not to be slotted) and
 # used (N_USED as the array saw it), then the array. A search first
-# checks n and used against the leaf's N_COUNT and N_USED, and makes the
-# array again if they differ: a change the calls missed shows as that,
-# not as a wrong answer, unless it kept both numbers. A leaf of more
+# checks the record's id against the window's generation (a number the
+# Rust gives each leaf it puts in a window, win.rs, passed at out + 6, and
+# kept when a leaf is copied to another block), then n and used against
+# the leaf's N_COUNT and N_USED, and makes the array again if any differs:
+# a leaf that came into the window with no call to drop its array, or a
+# change the calls missed, shows as that and not as a wrong answer,
+# unless it kept the generation and both numbers. A leaf of more
 # than FS_SLOT_CAP items has no array, and is walked.
         .equ  FS_SLOT_CAP, 1092        # items an array holds: a leaf of 6
                                        # words an item, the least a real key
                                        # and value make
-        .equ  FS_SLOT_STRIDE, 2 + (FS_SLOT_CAP + 3) / 3  # words a record takes
+        .equ  FS_SLOT_STRIDE, 3 + (FS_SLOT_CAP + 3) / 3  # words a record takes
         .equ  FS_ROOM, BLOCK_WORDS - N_ITEMS  # words a leaf's items may take (node::ROOM)
         .equ  SL_N, 0                  # the record's words
         .equ  SL_USED, 1
-        .equ  SL_ARR, 6                # and the array's first tryte
+        .equ  SL_ID, 2                 # whose leaf it is: the window's generation
+        .equ  SL_ARR, 9                # and the array's first tryte
         .equ  SL_NONE, -1              # no array yet: build it at the next search
         .equ  SL_OFF, -2               # too many items, or not a leaf: walk
 
 # fs_find(node, key, n, strict, out, k): fs_walk's answer for the leaf in
 # window k, by its slots, and 0 in a0; a k below 0 walks. The walk's start,
-# at out on entry, is not used. If the window has no array that is the
+# at out on entry, is not used; the window's generation is at out + 6. If the window has no array that is the
 # leaf's, 1, and no answer: the caller calls fs_slot_verify and asks again.
 # Clobbers the temporaries and arguments.
 fs_find:
@@ -43,6 +48,9 @@ fs_find:
         mul   t6, a5, t0
         la    t0, fs_slots
         add   t6, t6, t0               # t6: the window's record
+        lw    t4, 3 * SL_ID(t6)
+        lw    t5, 6(a4)                # t5: the window's generation
+        bne   t4, t5, 5f               # another leaf's array: make it again
         lw    t1, 3 * SL_N(t6)
         lw    t2, 3 * N_COUNT(a0)      # t2: the items the leaf says it has
         lw    t3, 3 * N_USED(a0)       # t3: the words they take
@@ -120,11 +128,11 @@ fs_slot_search:
         li    a0, 0
         ret
 
-# fs_slot_verify(node, k): 1 if the items of the leaf at node, in window k,
+# fs_slot_verify(node, k, id): 1 if the items of the leaf at node, in window k,
 # are as lib/rust/tryfs/src/node.rs's verify wants them (N_COUNT items, each
 # with a key of KEY_MAX words or fewer and a value of ROOM or fewer, one
 # after another, from N_ITEMS to where N_USED says they end), and then
-# window k's array is the leaf's; 0 if not, and SL_OFF either way for a leaf
+# window k's array is the leaf's, for window generation id; 0 if not, and SL_OFF either way for a leaf
 # of more than FS_SLOT_CAP items. The header is as verify has checked it
 # (N_COUNT at most N_USED, N_USED at most ROOM). Clobbers the temporaries and
 # a1 to a4.
@@ -139,6 +147,7 @@ fs_slot_verify:
         mul   s1, a1, t0
         la    t0, fs_slots
         add   s1, s1, t0               # s1: the window's record
+        sw    a2, 3 * SL_ID(s1)
         lw    s2, 3 * N_COUNT(a0)      # s2: items
         lw    t3, 3 * N_USED(a0)       # t3: words they take
         addi  s3, t3, N_ITEMS          # s3: where they end

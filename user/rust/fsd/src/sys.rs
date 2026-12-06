@@ -27,7 +27,7 @@ unsafe extern "C" {
     fn fs_slot_drop(k: i32);
     /// node::verify's walk of the items of the leaf at `node`, in window
     /// `k`, which makes its slot array too: 1 if they are sound.
-    fn fs_slot_verify(node: *const u8, k: i32) -> i32;
+    fn fs_slot_verify(node: *const u8, k: i32, id: i32) -> i32;
     fn fs_slot_add(k: i32, pos: i32, size: i32);
     fn fs_slot_del(k: i32, pos: i32, size: i32);
     fn fs_slot_resize(k: i32, pos: i32, old: i32, new: i32);
@@ -81,8 +81,8 @@ pub fn slot_drop(k: usize) {
 
 /// The items of the node at `node`, in window `k`, are as node::verify
 /// wants them; and window `k`'s slot array is theirs.
-pub fn slot_verify(node: *const u8, k: usize) -> bool {
-    unsafe { fs_slot_verify(node, k as i32) != 0 }
+pub fn slot_verify(node: *const u8, k: usize, id: i64) -> bool {
+    unsafe { fs_slot_verify(node, k as i32, id as i32) != 0 }
 }
 
 /// An item of `size` words is about to go in at `pos` in window `k`'s leaf.
@@ -105,16 +105,17 @@ pub fn slot_resize(k: usize, pos: usize, old: usize, new: usize) {
 /// `w` (user/fsd.s's fs_find), the walk starting at `from`: the position
 /// of the first item whose key is `k` or more (more when `strict`), and
 /// whether it is `k`.
-pub fn find(node: *const u8, w: usize, from: usize, k: &[i64], strict: bool) -> (usize, bool) {
+pub fn find(node: *const u8, w: usize, id: i64, from: usize, k: &[i64], strict: bool) -> (usize, bool) {
     let key = (&raw const fs_key).cast_mut();
     let out = (&raw const fs_found).cast_mut();
     for (i, &w) in k.iter().enumerate() {
         set_word(key, i, w);
     }
     set_word(out, 0, from as i64); // where fs_find starts
+    set_word(out, 2, id); // whose leaf the window holds
     unsafe {
         if fs_find(node, key, k.len() as i32, strict as i32, out, w as i32) != 0 {
-            fs_slot_verify(node, w as i32); // a leaf nothing verified
+            fs_slot_verify(node, w as i32, id as i32); // a leaf nothing verified
             fs_find(node, key, k.len() as i32, strict as i32, out, w as i32);
         }
     }

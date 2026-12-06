@@ -23,6 +23,10 @@ struct Win {
     dirty: bool,
     checked: bool,
     node: bool,
+    /// Which leaf the window holds, for its slot array (user/fs_find.s): a
+    /// number no other residency of any window has had, given when a block
+    /// is put in (`put`), kept when it is copied to another block.
+    id: i64,
 }
 
 pub struct Windows {
@@ -31,6 +35,7 @@ pub struct Windows {
     w: [Win; NW],
     clock: u32,
     seq: i64,
+    gens: i64, // the last generation given
     made: u32, // a bit for each window SYS_WINDOW has made
 }
 
@@ -53,8 +58,15 @@ pub fn first_tryte(k: usize) -> i64 {
 
 impl Windows {
     pub const fn new() -> Windows {
-        let none = Win { block: NONE, used: 0, dirty: false, checked: false, node: false };
-        Windows { disk: E_NOPROC, w: [none; NW], clock: 0, seq: 0, made: 0 }
+        let none = Win { block: NONE, used: 0, dirty: false, checked: false, node: false, id: 0 };
+        Windows { disk: E_NOPROC, w: [none; NW], clock: 0, seq: 0, gens: 0, made: 0 }
+    }
+
+    /// Window `k` holds block `b` afresh: nothing of what it held, its slot
+    /// array included, is its now, which a new generation says.
+    fn put(&mut self, k: usize, b: i64, dirty: bool, checked: bool) {
+        self.gens += 1;
+        self.w[k] = Win { block: b, used: 0, dirty, checked, node: false, id: self.gens };
     }
 
     fn touch(&mut self, k: usize) {
@@ -142,7 +154,7 @@ impl Windows {
         self.w[k].dirty = false;
         sys::slot_drop(k);
         self.disk_call(DK_READ, b, k)?;
-        self.w[k] = Win { block: b, used: 0, dirty: false, checked: false, node: false };
+        self.put(k, b, false, false);
         self.touch(k);
         Ok(())
     }
@@ -168,7 +180,7 @@ impl Windows {
         let p = base(k).wrapping_sub(1); // the first tryte
         unsafe { core::ptr::write_bytes(p, 0, 3 * BLOCK_WORDS as usize) };
         sys::slot_drop(k);
-        self.w[k] = Win { block: NONE, used: 0, dirty: false, checked: false, node: false };
+        self.put(k, NONE, false, false);
         self.touch(k);
         Ok(())
     }
@@ -207,7 +219,7 @@ impl Store for Windows {
         let p = base(k).wrapping_sub(1); // the first tryte
         unsafe { core::ptr::write_bytes(p, 0, 3 * BLOCK_WORDS as usize) };
         sys::slot_drop(k);
-        self.w[k] = Win { block: b, used: 0, dirty: true, checked: true, node: false };
+        self.put(k, b, true, true);
         self.touch(k);
         Ok(k)
     }
@@ -218,11 +230,11 @@ impl Store for Windows {
     }
 
     fn find(&self, s: Slot, from: usize, k: &[i64], strict: bool) -> Option<(usize, bool)> {
-        Some(sys::find(base(s), s, from, k, strict))
+        Some(sys::find(base(s), s, self.w[s].id, from, k, strict))
     }
 
     fn verify_items(&self, s: Slot) -> Option<bool> {
-        Some(sys::slot_verify(base(s), s))
+        Some(sys::slot_verify(base(s), s, self.w[s].id))
     }
 
     fn item_added(&mut self, s: Slot, pos: usize, size: usize) {

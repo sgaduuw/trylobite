@@ -28,8 +28,8 @@ _ASM = (fs.ROOT / "user" / "fs_find.s").read_text()
 FS_SLOT_CAP = int(
     re.search(r"\.equ\s+FS_SLOT_CAP,\s*(\d+)", _ASM)[1]
 )  # items an array holds
-FS_SLOT_STRIDE = 2 + (FS_SLOT_CAP + 3) // 3  # words a window's slot record takes
-SL_ARR, SL_NONE, SL_OFF = 6, -1, -2
+FS_SLOT_STRIDE = 3 + (FS_SLOT_CAP + 3) // 3  # words a window's slot record takes
+SL_ARR, SL_NONE, SL_OFF = 9, -1, -2
 NWIN = L["NWIN"]
 KSLOT = 8  # words a question keeps for its key: longer than any here
 Q_KEY = 5  # a question's words: start, strict, key length, the
@@ -133,6 +133,8 @@ def test_fs_find_answers_as_find_from_every_start() -> None:
         lw    t0, 0(s0)                # where the walk starts
         li    a4, found
         sw    t0, 0(a4)
+        li    t0, 1                    # the window's generation
+        sw    t0, 6(a4)
         li    a0, leaf
         addi  a1, s0, {3 * Q_KEY}
         lw    a2, 6(s0)
@@ -142,6 +144,7 @@ def test_fs_find_answers_as_find_from_every_start() -> None:
         beqz  a0, 6f
         li    a0, leaf                 # no array: made, and asked again
         mv    a1, s3
+        li    a2, 1
         call  fs_slot_verify
         j     1b
 6:      li    t0, found
@@ -172,7 +175,7 @@ def test_fs_find_answers_as_find_from_every_start() -> None:
         sw    a0, 0(t0)
         .include "user/fs_find.s"
         .org  {4 * 19_683}             # RAM: the boot page is read-only
-found:  .word 0, 0
+found:  .word 0, 0, 0
 fs_slots: .words {9 * FS_SLOT_STRIDE}
 leaf:
 {block(words)}questions:
@@ -243,13 +246,15 @@ check:  li    t0, {3 * FS_SLOT_STRIDE}
 # ask(table, count, leaf, k): 0, or the number, from 1, of the first
 # question fs_find answered wrongly. A question: strict, the key's length,
 # the position and exactness wanted, then the key.
-ask:    addi  sp, sp, -18
+ask:    addi  sp, sp, -21
         sw    ra, 0(sp)
         sw    s0, 3(sp)
         sw    s1, 6(sp)
         sw    s2, 9(sp)
         sw    s3, 12(sp)
         sw    s4, 15(sp)
+        sw    s5, 18(sp)
+        mv    s5, a4
         mv    s0, a0
         li    s1, 0
         mv    s2, a1
@@ -259,6 +264,7 @@ ask:    addi  sp, sp, -18
         li    a4, found
         li    t0, {N_ITEMS}
         sw    t0, 0(a4)
+        sw    s5, 6(a4)
         mv    a0, s4
         addi  a1, s0, {3 * 4}
         lw    a2, 3(s0)
@@ -268,6 +274,7 @@ ask:    addi  sp, sp, -18
         beqz  a0, 5f
         mv    a0, s4                   # no array: made, and asked again
         mv    a1, s3
+        mv    a2, s5
         call  fs_slot_verify
         j     1b
 5:      li    t0, found
@@ -289,7 +296,8 @@ ask:    addi  sp, sp, -18
         lw    s2, 9(sp)
         lw    s3, 12(sp)
         lw    s4, 15(sp)
-        addi  sp, sp, 18
+        lw    s5, 18(sp)
+        addi  sp, sp, 21
         ret
 """
 
@@ -331,6 +339,7 @@ class Window:
 
     def __init__(self) -> None:
         self.kind = "none"
+        self.id = 1  # the window's generation: a new one when a leaf is loaded
 
     def table(self, items: list[ITEM]) -> list[int]:
         words, starts = leaf_words(items)
@@ -403,6 +412,7 @@ def run_steps(steps: list[dict]) -> None:
                 f"        li    a1, {len(rows)}",
                 f"        li    a2, leaf{k}",
                 f"        li    a3, {kk}",
+                f"        li    a4, {st['id']}",
                 "        call  ask",
                 f"        li    t0, {10 * i + how}",
                 "        bnez  a0, fail",
@@ -421,7 +431,7 @@ def run_steps(steps: list[dict]) -> None:
     ]
     program = "\n".join(code) + "\n" + SUBS + '        .include "user/fs_find.s"\n'
     program += f"        .org  {4 * 19_683}\n"
-    program += "found:  .word 0, 0\n"
+    program += "found:  .word 0, 0, 0\n"
     program += f"fs_slots: .words {NWIN * FS_SLOT_STRIDE}\n"
     for k in WINS:
         program += f"leaf{k}: .words 6561\n"
@@ -469,7 +479,14 @@ def new_key(items: list[ITEM], rng: random.Random, where: str) -> tuple[int, ...
 
 
 def make_step(
-    w: Window, k: int, items: list[ITEM], new: list[ITEM], hook, what: str, limit=None
+    w: Window,
+    k: int,
+    items: list[ITEM],
+    new: list[ITEM],
+    hook,
+    what: str,
+    limit=None,
+    new_id: bool = False,
 ) -> dict:
     """A step: window k's leaf goes from `items` to `new`, the hook told
     first, and what w, the window's model, says its record holds then and
@@ -478,10 +495,13 @@ def make_step(
     if hook is not None:
         if hook[0] == "drop":
             w.kind = "none"
+            w.id += 1
         elif hook[0] == "add" and w.kind == "valid" and len(items) >= FS_SLOT_CAP:
             w.kind = "off"
         before = w.table(new)
+    w.id += new_id  # another leaf in the window with no call to drop its array
     step = {"win": k, "items": new, "hook": hook, "before": before, "what": what}
+    step["id"] = w.id
     w.searched(new)
     return step | {"after": w.table(new), "keys": all_keys(new, limit)}
 
@@ -665,6 +685,7 @@ def test_slot_verify_accepts_the_leaves_verify_accepts() -> None:
             "        call  copy",
             "        li    a0, leaf",
             "        li    a1, 0",
+            "        li    a2, 1",
             "        call  fs_slot_verify",
             f"        li    t0, {10 * i + 1}",
             f"        li    t1, {int(ok)}",
@@ -682,7 +703,7 @@ def test_slot_verify_accepts_the_leaves_verify_accepts() -> None:
         "        sw    t0, 0(a1)",
     ]
     program = "\n".join(code) + "\n" + SUBS + '        .include "user/fs_find.s"\n'
-    program += f"        .org  {4 * 19_683}\nfound:  .word 0, 0\n"
+    program += f"        .org  {4 * 19_683}\nfound:  .word 0, 0, 0\n"
     program += f"fs_slots: .words {NWIN * FS_SLOT_STRIDE}\nleaf: .words 6561\n"
     program += "\n".join(data) + "\n"
     done = detrytus(
@@ -708,3 +729,27 @@ def start_of_words(words: list[int]) -> list[int]:
         starts.append(pos)
         pos += IT_KEY + words[pos + IT_KLEN] + words[pos + IT_VLEN]
     return starts
+
+
+def test_an_array_of_another_leaf_is_not_used_though_no_call_dropped_it() -> None:
+    """A missed drop: the window's leaf is another, with the same N_COUNT
+    and N_USED and items of other sizes (a pair of values swapped), so
+    that the count and used checks see nothing; its generation, which the
+    Rust gives each leaf put in a window, is another, and that is all
+    there is to see."""
+    vlens = [0, 2, 1, 0, 3, 1, 0, 2]
+    a = [((1, 1, i), v) for i, v in enumerate(vlens)]
+    b = list(a)
+    b[1], b[2] = (a[1][0], a[2][1]), (a[2][0], a[1][1])
+    wa, wb = leaf_words(a)[0], leaf_words(b)[0]
+    assert wa[N_COUNT] == wb[N_COUNT] and wa[N_USED] == wb[N_USED] and wa != wb
+    w = Window()
+    run_steps(
+        [
+            make_step(w, WINS[0], [], a, ("drop",), "a leaf loaded"),
+            make_step(
+                w, WINS[0], a, b, None, "another, its array not dropped", new_id=True
+            ),
+            make_step(w, WINS[0], b, a, None, "and the first again", new_id=True),
+        ]
+    )
