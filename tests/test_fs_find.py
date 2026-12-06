@@ -575,3 +575,120 @@ def test_slots_in_a_leaf_of_as_many_items_as_an_array_holds_and_one_more() -> No
         make_step(b, k1, [], extra, ("drop",), "loaded with one more: none", 60),
     ]
     run_steps(steps)
+
+
+KEY_MAX = L["KEY_MAX"]
+ROOM = L["BLOCK_WORDS"] - N_ITEMS
+
+
+def verified(words: list[int]) -> bool:
+    """The item walk of node.rs's verify (its header checks are made before
+    it): N_COUNT items, each with room for its two lengths, a key of at
+    most KEY_MAX words and a value of at most ROOM, ending at N_USED."""
+    padded = words + [0] * (L["BLOCK_WORDS"] + 4 - len(words))
+    end, pos = N_ITEMS + padded[N_USED], N_ITEMS
+    for _ in range(padded[N_COUNT]):
+        if pos + IT_KEY > end:
+            return False
+        klen, vlen = padded[pos + IT_KLEN], padded[pos + IT_VLEN]
+        if not 0 <= klen <= KEY_MAX or not 0 <= vlen <= ROOM:
+            return False
+        pos += IT_KEY + klen + vlen
+    return pos == end
+
+
+def leaves_to_verify() -> list[list[int]]:
+    """A sound leaf, and leaves like it with one word changed: a length
+    past its limit or below 0, a count or a used that is not the items',
+    and a leaf of more items than an array holds."""
+    rng = random.Random(201)
+    words, starts = leaf_words(some_items())
+    leaves = [words]
+    for _ in range(80):
+        w = list(words)
+        j = rng.randrange(len(starts))
+        what = rng.choice(["klen", "vlen", "count", "used", "cut"])
+        if what == "klen":
+            w[starts[j] + IT_KLEN] = rng.choice(
+                [-1, 0, 1, KEY_MAX, KEY_MAX + 1, 1000, -(10**9)]
+            )
+        elif what == "vlen":
+            w[starts[j] + IT_VLEN] = rng.choice(
+                [-1, 0, ROOM, ROOM + 1, 10**6, -(10**9)]
+            )
+        elif what == "count":
+            w[N_COUNT] += rng.choice([-2, -1, 1, 2])
+        elif what == "used":
+            w[N_USED] += rng.choice([-3, -1, 1, 3])
+        else:
+            w[N_USED] = starts[j] + rng.randint(0, 3) - N_ITEMS
+        leaves.append(w)
+    # The most items an array holds, and one more: 4 words an item.
+    for n in (FS_SLOT_CAP, FS_SLOT_CAP + 1):
+        items = [((1 + i // 5, 1 + i % 5), 0) for i in range(n)]
+        leaves.append(leaf_words(items)[0])
+    return leaves
+
+
+def test_slot_verify_accepts_the_leaves_verify_accepts() -> None:
+    cases = leaves_to_verify()
+    assert any(verified(w) for w in cases) and not all(verified(w) for w in cases)
+    code = ['        .include "include/layout.s"', "        li    sp, 3 * 19683"]
+    data = []
+    for i, words in enumerate(cases):
+        ok = verified(words)
+        # An array if the leaf is sound and no more than an array holds.
+        if ok and words[N_COUNT] <= FS_SLOT_CAP:
+            table = [words[N_COUNT], words[N_USED], *start_of_words(words)]
+        else:
+            table = [SL_OFF]
+        code += [
+            "        li    a0, leaf",
+            f"        li    a1, image{i}",
+            f"        li    a2, {len(words)}",
+            "        call  copy",
+            "        li    a0, leaf",
+            "        li    a1, 0",
+            "        call  fs_slot_verify",
+            f"        li    t0, {10 * i + 1}",
+            f"        li    t1, {int(ok)}",
+            "        bne   a0, t1, fail",
+            f"        li    a0, table{i}",
+            "        li    a1, 0",
+            "        call  check",
+            f"        li    t0, {10 * i + 2}",
+            "        bnez  a0, fail",
+        ]
+        data += [f"image{i}:\n{block(words)}", f"table{i}:\n{block(table)}"]
+    code += [
+        "        li    t0, 0",
+        "fail:   li    a1, POWER_PA",
+        "        sw    t0, 0(a1)",
+    ]
+    program = "\n".join(code) + "\n" + SUBS + '        .include "user/fs_find.s"\n'
+    program += f"        .org  {4 * 19_683}\nfound:  .word 0, 0\n"
+    program += f"fs_slots: .words {NWIN * FS_SLOT_STRIDE}\nleaf: .words 6561\n"
+    program += "\n".join(data) + "\n"
+    done = detrytus(
+        "run",
+        "--stats",
+        "--ram-pages",
+        "243",
+        "--max-steps",
+        "3000000000",
+        "-",
+        stdin=program,
+    )
+    m = re.search(r"detrytus: \d+ steps, exit (-?\d+)", done.stderr)
+    assert m, done.stderr
+    i, how = divmod(int(m.group(1)), 10)
+    assert not how, f"case {i}: " + ("answer" if how == 1 else "array") + " wrong"
+
+
+def start_of_words(words: list[int]) -> list[int]:
+    """Where each of a sound leaf's items starts."""
+    starts, pos = [], N_ITEMS
+    for _ in range(words[N_COUNT]):
+        starts.append(pos)
+        pos += IT_KEY + words[pos + IT_KLEN] + words[pos + IT_VLEN]
+    return starts
