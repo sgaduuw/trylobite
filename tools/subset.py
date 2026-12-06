@@ -140,10 +140,18 @@ def scope_files(root: Path = ROOT) -> list[str]:
         text=True,
         check=True,
     )
+    tracked = done.stdout.splitlines()
+    # tools/fs.py builds a program from its file and the directory of
+    # modules beside it, so tests/NAME/ belongs to tests/NAME.rs.
+    guests = {
+        p[: -len(".rs")] + "/" for p in tracked if GUEST_TEST_PROGRAM.fullmatch(p)
+    }
     found = []
-    for path in done.stdout.splitlines():
+    for path in tracked:
         parts = path.split("/")
-        if GUEST_TEST_PROGRAM.fullmatch(path):
+        if GUEST_TEST_PROGRAM.fullmatch(path) or any(
+            path.startswith(g) for g in guests
+        ):
             found.append(path)
             continue
         if not any(path.startswith(d + "/") for d in SCOPE_DIRS):

@@ -152,6 +152,20 @@ def test_host_only_test_files_stay_out(tmp_path):
     assert subset.scope_files(tmp_path) == ["tests/guest.rs"]
 
 
+def test_guest_program_module_directory_is_in_scope(tmp_path):
+    # tools/fs.py builds a program from its file and the directory of
+    # modules beside it (bin/sh.rs and bin/sh/), and the guest test
+    # programs are built the same way, so a guest program's modules run
+    # inside the system and follow the subset like the program itself.
+    for name in ("tests/prog.rs", "tests/prog/part.rs"):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("mod part;\n" if name == "tests/prog.rs" else "")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    assert subset.scope_files(tmp_path) == ["tests/prog.rs", "tests/prog/part.rs"]
+
+
 def test_scope_drops_module_files_gated_on_test(tmp_path):
     src = tmp_path / "lib" / "rust" / "x" / "src"
     (src / "deep").mkdir(parents=True)

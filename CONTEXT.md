@@ -7220,10 +7220,11 @@ made while building it:
 
 The owner ruled on the two open points of the Rust subset (#210).
 
-- **`derive(Debug)`** is allowed only in test code that runs on the host
-  under `cargo test` (`#[cfg(test)]` modules, `*_tests.rs`, `tests.rs`),
-  written `#[cfg_attr(test, derive(Debug))]`. It is forbidden in anything
-  trylobite builds and runs, its own in-system tests included. The 56
+- **`derive(Debug)`**: `Debug` may exist only in the host test build.
+  Write it as `#[cfg_attr(test, derive(Debug))]` on the type where it is
+  defined, so `cargo test` gets it and nothing trylobite builds does; a
+  plain derive is outside the subset, and so is any `Debug` in code
+  trylobite builds and runs, its own test programs included. The 56
   test-only derives move to `cfg_attr` in each crate's migration PR; the
   three in normal code (`io::ErrorKind`, and the hand-written `io::Error`
   and `PoisonError` impls) go when the `unwrap()` calls that need them are
