@@ -1,10 +1,11 @@
 # The Rust subset
 
 Which Rust trylobite's code may use, and why each line is drawn where it
-is. Status: agreed 2026-12-06, except `derive-debug`, which awaits the
-owner's decision (issue #210, design in
+is. Status: agreed 2026-12-06, `derive-debug` included (the owner's rule is
+under that rule's section; issue #210, design in
 `docs/superpowers/specs/2026-12-06-rust-subset-design.md`). CONTEXT.md
-(2026-12-06, "The Rust subset, PR 1") records the rulings.
+(2026-12-06, "The Rust subset, PR 1" and "The guest test programs and
+`derive-debug`") records the rulings.
 
 ## Purpose
 
@@ -75,14 +76,14 @@ writing (entries in `tools/rust-subset-baseline.txt`, summed per rule).
 |---|---|---|---|---|---|
 | `dyn-trait` | each `dyn Trait` type, in a `Box`, a reference or anywhere | forbidden | vtables, trait objects and their coercions are a large piece of a compiler, and static dispatch says the same without them | a generic, or an enum of the cases | 4 in 2 files |
 | `float` | each `f32`/`f64` type and each float literal | forbidden | Rust's `f32` and `f64` are binary IEEE floats, which detrytus runs on a coprocessor device rather than its own ternary floats (detrytus `docs/rust.md`, Floating point); printing them takes a seventh of the `core` items trylobite reaches (The measurement) | ternary fixed point, or a `Word` count of small units | 19 in 2 files |
-| `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32`/`B64` where binary | 2,557 in 139 files |
-| `fmt-macro` | each `format!`, `format_args!`, `write!` and `writeln!`, and each of `trystd`'s `print!`, `println!`, `eprint!` and `eprintln!` | forbidden | the `core::fmt` machinery behind them is the largest module of `core` that trylobite reaches | trylobite's own writers of decimal, hex and padded fields in `trystd`, added during the migration | 174 in 24 files |
+| `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32`/`B64` where binary | 2,660 in 168 files |
+| `fmt-macro` | each `format!`, `format_args!`, `write!` and `writeln!`, and each of `trystd`'s `print!`, `println!`, `eprint!` and `eprintln!` | forbidden | the `core::fmt` machinery behind them is the largest module of `core` that trylobite reaches | trylobite's own writers of decimal, hex and padded fields in `trystd`, added during the migration | 283 in 36 files |
 | `core-fmt` | each path through `core::fmt`, `alloc::fmt` or `std::fmt`, `use` items included, and each path that starts with a name a `use` binds to that module or to an item in it (`fmt::Result` after `use core::fmt;`) | forbidden | as `fmt-macro`: a `Display` impl or a `fmt::Write` bound pulls in the same machinery | as `fmt-macro` | 57 in 12 files |
-| `derive-debug` | each `Debug` in a `#[derive(...)]` | under review | `Debug` is `core::fmt`; see `derive-debug`, below | see below | 57 in 17 files |
+| `derive-debug` | each `Debug` in a `#[derive(...)]` | forbidden in anything trylobite builds and runs; allowed only as `#[cfg_attr(test, derive(Debug))]` in host test code | `Debug` is `core::fmt`; see `derive-debug`, below | `#[cfg_attr(test, derive(Debug))]` in host-run tests, nothing elsewhere | 57 in 17 files |
 | `derive-nonstd` | each derive other than `Clone Copy PartialEq Eq PartialOrd Ord Debug Default Hash` | limited: none allowed today | a procedural derive is a host program the compiler would have to run | write the impl by hand; a derive that earns its place is added here and to the checker | 0; a derive inside `cfg_attr` is not seen (Exemptions) |
 | `asm` | each `asm!`, `global_asm!`, `naked_asm!` | forbidden | none is in use, and assembly already has a home | an assembly file and a call, as now | 0 |
 | `const-generic` | each const generic parameter whose type is not `usize` | limited: `usize` parameters only | simple integer parameters (`trystd::sys::Words<const T: usize>`) are cheap to compile; anything wider brings const evaluation of arbitrary types | a `usize` parameter, or an ordinary argument | 0 |
-| `alloc-other` | each use of `BTreeMap BTreeSet VecDeque BinaryHeap LinkedList Rc Arc Cow HashMap HashSet` as a type or path segment | forbidden | the subset keeps `alloc`'s `Vec`, `String` and `Box` of a concrete type; each further collection is a library the compiler must build and trylobite must keep | a `Vec` (sorted, with a binary search, for a map), a `Box`, or a structure of the crate's own | 71 in 15 files |
+| `alloc-other` | each use of `BTreeMap BTreeSet VecDeque BinaryHeap LinkedList Rc Arc Cow HashMap HashSet` as a type or path segment | forbidden | the subset keeps `alloc`'s `Vec`, `String` and `Box` of a concrete type; each further collection is a library the compiler must build and trylobite must keep | a `Vec` (sorted, with a binary search, for a map), a `Box`, or a structure of the crate's own | 76 in 17 files |
 | `async` | each `async` fn, block or closure, and each `.await` | forbidden | generators and their state machines are compiler work nothing in trylobite needs | blocking calls and explicit state, as the servers do now | 0 |
 | `union` | each `union` item | forbidden | none is in use, and reading one is `unsafe` | an enum, or an explicit conversion of bytes or words | 0 |
 | `unsafe-no-safety` | each `unsafe` block, fn or impl without a line containing `SAFETY` on its own line or in the 3 lines above | limited: `unsafe` with a `SAFETY` comment | the comment says why the operation is sound, which is what a reviewer checks | the same `unsafe`, with `// SAFETY:` and the reason | 158 in 30 files |
@@ -139,7 +140,7 @@ Nothing counts these; they are the subset:
 - `Option`, `Result` and `?`;
 - modules, `const` and `static`, `macro_rules!`;
 - `#[derive]` for `Clone`, `Copy`, `PartialEq`, `Eq`, `PartialOrd`,
-  `Ord`, `Default` and `Hash` (`Debug` is under review, below);
+  `Ord`, `Default` and `Hash` (`Debug` only for host tests, below);
 - `#[repr(C)]` where a layout matters, and `#[repr(<int>)]` on an enum
   whose layout is defined in binary;
 - `unsafe`, with a `SAFETY` comment;
@@ -186,33 +187,38 @@ The hand-written impls are the same problem under another rule
 needs, and `sync.rs`'s `impl fmt::Debug for PoisonError<T>`, which
 `LOCK.lock().unwrap()` (`thread.rs`, lines 87 and 94) needs.
 
-**Proposal, awaiting the owner's decision:** `Debug` for tests only.
+**The rule (the owner, 2026-12-06).** `derive(Debug)` is allowed only
+in test code that runs on the host under `cargo test`: `#[cfg(test)]`
+modules, `*_tests.rs` and `tests.rs`, and there only as
+`#[cfg_attr(test, derive(Debug))]`. It is forbidden in anything
+trylobite builds and runs, its own in-system tests included: the guest
+test programs (`tests/*.rs`) are in scope and follow the subset like any
+other program.
 
 1. The 56 derives that only tests need become
-   `#[cfg_attr(test, derive(Debug))]`, or go where no test compares the
-   type with `assert_eq!`. Test code is exempt from the subset already,
-   so `assert_eq!` keeps its printed values where they help.
-2. `io::ErrorKind`, `io::Error` and `PoisonError` keep `Debug` until
-   their non-test callers stop calling `.unwrap()` and `.expect()` on
-   `io::Result` and `LockResult`. Under `immediate-abort` those calls
-   never print anything, so a `trystd` helper that aborts on `Err`
-   without the bound (or a `match`) replaces them with no change in
-   behaviour. That is migration work, crate by crate, like the rest.
+   `#[cfg_attr(test, derive(Debug))]`, each in its crate's migration PR,
+   or go where no test compares the type with `assert_eq!`. Host test
+   code is exempt from the subset, so `assert_eq!` keeps its printed
+   values where they help.
+2. The three outside test code go when the `unwrap()` and `expect()`
+   calls that need them are replaced: `io::ErrorKind`'s derive, and the
+   hand-written `Debug` impls of `io::Error` and `PoisonError`. Under
+   `immediate-abort` those calls never print anything, so a `trystd`
+   helper that aborts on `Err` without the bound (or a `match`) replaces
+   them with no change in behaviour. `core-fmt` reaching zero needs the
+   same replacement, so this is not extra work.
 
-The alternative, forbidding `Debug` outright, means rewriting the tests'
-assertions as `assert!(a == b)` and losing the printed values when one
-fails, which saves the compiler nothing more.
-
-If the proposal is taken, the checker needs one change: it counts a plain
+The checker needs one change for this: it counts a plain
 `#[derive(Debug)]` but does not look inside `cfg_attr` at all, so it
-would need to count a `Debug` under any `cfg_attr` condition other than
-exactly `test`. Until the decision, `derive-debug` is held at its
-baseline like the others.
+should count a `Debug` under any `cfg_attr` condition other than exactly
+`test`. Until then review catches a `cfg_attr` with another condition,
+and `derive-debug` is held at its baseline like the others.
 
 ## Exemptions
 
-- **Test code.** Files named `tests.rs` or `*_tests.rs`, and files under
-  a `tests/` directory, are not checked. Nor is a module file whose
+- **Host test code.** Files named `tests.rs` or `*_tests.rs`, and files
+  under a `tests/` directory inside a crate, run under `cargo test` on the
+  host and are not checked. Nor is a module file whose
   `mod NAME;` declaration is gated on a condition that holds only in
   tests, `test` or an `all(...)` with `test` among its terms (`tryfs`'s
   `power.rs`, under `#[cfg(all(test, feature = "std"))]`), or the modules
@@ -223,13 +229,20 @@ baseline like the others.
   statement is not seen, and that code is counted. Inside a file the
   condition must be exactly `test`: `all(test, ...)`, `any(...)` and
   `not(...)` are not understood there.
+- **Guest test programs are in scope.** The suite's own programs,
+  `tests/*.rs` at the top of the repository (30 today: each has a `main`,
+  none is gated on `cfg(test)`, and `tools/fs.py` builds them for
+  detrytus), run inside the system, so they follow the subset like `bin/`
+  and `sbin/`. `tools/subset.py` picks them by path, `tests/NAME.rs`; a
+  `tests/` directory inside a crate stays host test code, above.
 - **Derives inside `cfg_attr`.** The checker reads `#[derive(...)]` only;
   a derive written as `#[cfg_attr(..., derive(...))]` is not seen by
   `derive-debug` or `derive-nonstd`, whatever the condition. Use it only
   as `#[cfg_attr(test, derive(...))]`, for tests; review catches the
   rest until the checker learns it.
 - **Host-only code.** `tools/rust/*` is outside the checker's scope (it
-  covers `kernel/rust`, `lib/rust`, `user/rust`, `bin` and `sbin`).
+  covers `kernel/rust`, `lib/rust`, `user/rust`, `bin`, `sbin` and the
+  guest programs `tests/*.rs`).
   Inside the scope, items under exactly `#[cfg(feature = "std")]`, the
   host build of `tryfs`, are exempt from `int-binary` only, since host
   file sizes and the like are binary; floats, `dyn` and the rest still

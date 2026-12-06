@@ -7215,3 +7215,25 @@ made while building it:
   `core`'s items, all from `fmt-macro`, `core-fmt` and `float` uses
   (panics abort without formatting). Method and figures are in the
   document; no tool is kept.
+
+## The guest test programs and `derive-debug` (2026-12-06)
+
+The owner ruled on the two open points of the Rust subset (#210).
+
+- **`derive(Debug)`** is allowed only in test code that runs on the host
+  under `cargo test` (`#[cfg(test)]` modules, `*_tests.rs`, `tests.rs`),
+  written `#[cfg_attr(test, derive(Debug))]`. It is forbidden in anything
+  trylobite builds and runs, its own in-system tests included. The 56
+  test-only derives move to `cfg_attr` in each crate's migration PR; the
+  three in normal code (`io::ErrorKind`, and the hand-written `io::Error`
+  and `PoisonError` impls) go when the `unwrap()` calls that need them are
+  replaced, which `core-fmt` reaching zero requires anyway.
+- **The guest test programs are in scope.** The `tests/*.rs` programs are
+  built for detrytus and run inside trylobite, so they follow the subset.
+  All 30 are guest programs (each has a `main`, none is `cfg(test)`), so
+  the rule is the path: top-level `tests/NAME.rs`; a `tests/` directory
+  inside a crate is still host test code. The baseline rose by the new
+  scope, not by new code: `int-binary` 103 in 29 files, `fmt-macro` 109 in
+  12, `alloc-other` 5 in 2, all in `tests/*.rs`. Undo this only by moving
+  the programs out of the system's tests, which would also take away what
+  they test.
