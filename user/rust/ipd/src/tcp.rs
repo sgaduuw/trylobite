@@ -6,8 +6,21 @@
 //! SYS_RESERVE and SYS_FILL). IP_CONNECT makes one, IP_LISTEN and
 //! IP_ACCEPT take them, and IO_READ, IO_WRITE, IO_SHUTDOWN and IO_TIMEOUT
 //! reach it through the descriptor; its last descriptor closing
-//! (NOTE_CLOSED) closes it. A connection to port 7 that nobody listens on is the echo
-//! service.
+//! (NOTE_CLOSED) closes it. A connection to port 7 that nobody listens
+//! on is the echo service.
+//!
+//! Each listener has a limit (IP_LISTEN): the most entries its port may
+//! hold at once, waiting to be accepted, accepted or closing (`count`;
+//! not the echo service's, nor outgoing ones, which may share a port
+//! with a listener). A SYN past it is dropped, never reset, and the
+//! client sends it again, as when no entry is free. The limit is also a
+//! reservation: what a listener does not use of it is held back
+//! (`reserved`), so an outgoing connection, or a SYN to the echo
+//! service, takes an entry only while more are free than are held back;
+//! otherwise the connect is E_NOSPC and the SYN is dropped. The limits
+//! together leave `UNRESERVED` entries that no reservation covers.
+//! Counting walks the table on each SYN and connect: no running counts
+//! to keep in step.
 //!
 //! Each connection holds `TBUF` octets to send, from the oldest not yet
 //! acknowledged, and as many received and not yet read, in two buffers
@@ -392,6 +405,9 @@ pub fn connect(srv: &mut Server, pid: i64, a: [i64; 3]) -> Option<i64> {
         return Some(fd);
     }
     let Some(hop) = ip::route(srv, addr as u32) else { return Some(E_NOROUTE) };
+    if free(srv) <= reserved(srv) {
+        return Some(E_NOSPC); // every free entry is held back for a listener
+    }
     let Some(k) = alloc(srv) else { return Some(E_NOSPC) };
     let Some(lport) = port_free(srv) else { return Some(E_NOSPC) };
     let t = &mut srv.tcp.tcbs[k];
@@ -420,9 +436,13 @@ pub fn connect(srv: &mut Server, pid: i64, a: [i64; 3]) -> Option<i64> {
 }
 
 /// IP_LISTEN: listen(port, limit) for process `pid`, port 0 for none. The
-/// limit (0 is `LISTEN_DEFAULT`) is held back for the port, so that the
-/// limits of every listener together may not pass what `UNRESERVED`
-/// leaves of the `NTCP` entries: then E_NOSPC, and nothing changes.
+/// limit (0 is `LISTEN_DEFAULT`) is the most connections the port may
+/// hold (`count`, `input`), and a reservation: ipd holds back what the
+/// port does not use of it (`reserved`). The reservation is the whole
+/// limit, however many the port holds, so the limits of every listener
+/// together may not pass what `UNRESERVED` leaves of the `NTCP` entries:
+/// then E_NOSPC, and nothing changes. A listen again is checked without
+/// the caller's old limit, which it replaces.
 pub fn listen(srv: &mut Server, pid: i64, port: i64, limit: i64) -> i64 {
     let Some(me) = index(pid) else { return E_INVAL };
     if !(0..=65_535).contains(&port) || (port != 0 && limit < 0) {
@@ -514,9 +534,10 @@ pub fn closed(srv: &mut Server, h: i64) {
     t.rlen = 0;
 }
 
-/// NOTE_ENDED: process `pid` has ended: forget its listening port, its
-/// limit and held call, and the connections it was making or had not yet accepted,
-/// resetting those the other end knows of.
+/// NOTE_ENDED: process or thread `pid` has ended: forget its listening
+/// port and limit, so its reservation is free at once, its held call,
+/// and the connections it was making or had not yet accepted, resetting
+/// those the other end knows of.
 pub fn ended(srv: &mut Server, pid: i64) {
     let Some(me) = index(pid) else { return };
     srv.tcp.calls.forget(me);
@@ -546,6 +567,29 @@ fn alloc(srv: &mut Server) -> Option<usize> {
     }
     srv.tcp.tcbs[k] = Tcb { buf, ..Tcb::FREE };
     Some(k)
+}
+
+/// A listener's count on `port`: the entries not `Free` there that are
+/// neither the echo service's nor outgoing, so waiting to be accepted,
+/// accepted, or closing, until each is free.
+fn count(srv: &Server, port: u32) -> usize {
+    let on = |t: &&Tcb| t.state != State::Free && t.lport == port && !t.echo && !t.out;
+    srv.tcp.tcbs.iter().filter(on).count()
+}
+
+/// The entries listeners hold back: each one's limit less its count, at
+/// least 0.
+fn reserved(srv: &Server) -> usize {
+    let mut n = 0;
+    for p in (0..NP).filter(|&p| srv.tcp.ports[p] != 0) {
+        n += (srv.tcp.limits[p] as usize).saturating_sub(count(srv, srv.tcp.ports[p]));
+    }
+    n
+}
+
+/// The entries that are free.
+fn free(srv: &Server) -> usize {
+    srv.tcp.tcbs.iter().filter(|t| t.state == State::Free).count()
 }
 
 /// A connection's two buffers, `TBUF` each, from the heap, each starting
@@ -771,9 +815,16 @@ pub fn input(srv: &mut Server, at: usize, n: usize) {
     if !s.syn || s.ackf {
         return refuse(srv, &s);
     }
+    // Past its listener's limit, or with no entry for the echo service
+    // that no listener holds back, the SYN is dropped, never reset: it
+    // will come again, as when no entry is free.
     let who = srv.tcp.ports.iter().position(|&p| p == s.dport);
-    if who.is_none() && s.dport != ECHO {
-        return refuse(srv, &s); // nobody: the echo service takes port 7
+    match who {
+        Some(w) if count(srv, s.dport) >= srv.tcp.limits[w] as usize => return,
+        Some(_) => {}
+        None if s.dport != ECHO => return refuse(srv, &s), // nobody: the echo service takes port 7
+        None if free(srv) <= reserved(srv) => return,
+        None => {}
     }
     let Some(k) = alloc(srv) else { return }; // no room now; the SYN will come again
     let t = &mut srv.tcp.tcbs[k];
