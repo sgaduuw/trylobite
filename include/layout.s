@@ -1179,6 +1179,8 @@
                                           # limits of all listeners would pass the
                                           # NTCP - UNRESERVED entries that may be
                                           # reserved: nothing changes)
+        .equ  NTCP, 32                    # TCP connections ipd holds at once, in
+                                          # use, waiting to be accepted or closing
         .equ  LISTEN_DEFAULT, 4           # listen: the limit when it is 0
         .equ  UNRESERVED, 4               # listen: entries no limit may cover, for
                                           # outgoing connections and the echo service

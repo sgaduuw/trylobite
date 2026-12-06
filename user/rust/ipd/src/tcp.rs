@@ -69,8 +69,9 @@ use crate::{Heap, NP, Server, Time, arp, earliest, index, sys};
 
 /// The IP protocol.
 pub const TCP: u32 = 6;
-/// Connections, their handles 0 to 31.
-pub const NTCP: usize = 32;
+/// Connections, their handles 0 to NTCP - 1 (include/layout.s), as an
+/// index.
+pub const NTCP: usize = crate::layout::NTCP as usize;
 /// The most a segment carries: what a frame of FRAME_MAX holds past its
 /// Ethernet, IP and TCP headers. Our MSS, and the most we send whatever
 /// theirs says.

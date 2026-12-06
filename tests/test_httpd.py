@@ -698,7 +698,9 @@ def test_httpd_limit_is_at_most_20(shell):
     assert out == f"$ {line}http://10.0.0.2:{PORT}/\n$ \n", out
 
 
-# What sshd and telnetd hold back beside httpd: ipd's default limit each.
+# The entries ipd will reserve (28), and what sshd and telnetd hold back
+# of them beside httpd: ipd's default limit each.
+ROOM = L["NTCP"] - L["UNRESERVED"]
 BESIDE = 2 * L["LISTEN_DEFAULT"]
 
 
@@ -732,8 +734,11 @@ def test_httpd_is_refused_when_ipd_has_no_room(shell):
     # Another listener holds 24 of ipd's 28 reservable entries, so 4 are
     # left: the default limit would fit, httpd's 17 (workers=8, 2*8+1)
     # does not. The refusal is fatal, as any startup error is.
+    held = ROOM - L["LISTEN_DEFAULT"]
     disk = www_disk(FILES, programs=(ROOT / "tests/tcpfill.rs",))
-    line = f"tcpfill hold 7091 24 {HOLD_TICKS} | {{ read held; httpd -p {PORT}; }}\n"
+    line = (
+        f"tcpfill hold 7091 {held} {HOLD_TICKS} | {{ read held; httpd -p {PORT}; }}\n"
+    )
     result = run_image(
         shell,
         input=line,

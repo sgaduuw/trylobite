@@ -964,14 +964,15 @@ def test_tcp_calls_refuse_what_cannot_be_done():
 
 
 def test_listen_limits():
-    # NTCP is 32 and UNRESERVED 4: a listener's limit may be 28 at most.
+    # A listener's limit may be NTCP - UNRESERVED (28) at most.
+    room = L["NTCP"] - L["UNRESERVED"]
     result = run(
         report(
             ip_call("IP_LISTEN", 9000, -1),  # negative limit
             ip_call("IP_LISTEN", 0, -1),  # a stop ignores the limit
-            ip_call("IP_LISTEN", 9000, 29),  # more than NTCP - UNRESERVED
-            ip_call("IP_LISTEN", 9000, 28),  # all of it
-            ip_call("IP_LISTEN", 9001, 28),  # replaces its own: fits
+            ip_call("IP_LISTEN", 9000, room + 1),  # more than may be reserved
+            ip_call("IP_LISTEN", 9000, room),  # all of it
+            ip_call("IP_LISTEN", 9001, room),  # replaces its own: fits
             ip_call("IP_LISTEN", 9001, 0),  # the default
             ip_call("IP_LISTEN", 0, 0),
         )

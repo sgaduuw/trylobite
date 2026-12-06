@@ -1163,7 +1163,7 @@ ignores the limit), and `IP_ACCEPT` waits for a connection to it: the
 descriptor, then the other end's address and port. An accept with no descriptor free is `E_MFILE` and leaves the
 connection queued as it was, with what came on it, for a later accept;
 the other end hears nothing of it. The handshake does not wait for
-accept: up to 32 connections at once, in use or waiting to be accepted,
+accept: up to `NTCP` (32) connections at once, in use or waiting to be accepted,
 shared out by the listeners' limits (below). `read` on a connection waits for data and gives 0 once the
 other end has closed; `write` waits until all of it is queued; either
 fails with `E_RESET` once the other end reset the connection, or

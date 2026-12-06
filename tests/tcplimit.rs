@@ -6,7 +6,8 @@
 //! A loopback connection is two of ipd's entries: the connecting end,
 //! which is outgoing and counts against no listener, and the accepted
 //! end, which counts against its port's listener. ipd keeps
-//! `NTCP - UNRESERVED` (28) of its 32 entries for listeners at most.
+//! `NTCP - UNRESERVED` (28) of its `NTCP` (32) entries for listeners at
+//! most; the cases' limits and counts are worked out for those.
 //!
 //! - limit: a listener of limit 2 holds one accepted connection and one
 //!   not yet accepted; a third connect waits until a pair closes.
@@ -38,6 +39,10 @@ const A: u16 = 7081;
 const B: u16 = 7082;
 const C: u16 = 7083;
 const ECHO: u16 = 7;
+const _: () = assert!(
+    sys::NTCP == 32 && sys::UNRESERVED == 4 && sys::LISTEN_DEFAULT == 4,
+    "the cases' limits and counts are worked out for these (include/layout.s)"
+);
 
 /// Ticks a connect past a limit is given to come back, as it would if its
 /// SYN were taken: well over what a loopback handshake takes (a window
@@ -140,7 +145,7 @@ fn limit() -> io::Result<()> {
 fn default() -> io::Result<()> {
     let _listener = TcpListener::bind((ADDR, A))?;
     let mut held = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..sys::LISTEN_DEFAULT {
         held.push(TcpStream::connect((ADDR, A))?);
     }
     let _fifth = connect_aside(A);

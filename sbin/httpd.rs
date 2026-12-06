@@ -74,6 +74,7 @@ use trystd::prelude::*;
 use trystd::process::Message;
 use trystd::sync::atomic::{AtomicU32, Ordering};
 use trystd::sync::{Arc, Condvar, Mutex};
+use trystd::sys;
 use trystd::thread::{self, JoinHandle};
 use trystd::time::{Duration, Instant, SystemTime};
 
@@ -81,8 +82,8 @@ trystd::main!(run);
 
 /// The most connections httpd's port may hold: 20, so that with sshd's 4
 /// and telnetd's 4 (ipd's default for a listener) it adds up to the 28
-/// entries ipd will reserve (its 32 less UNRESERVED, include/layout.s).
-const LISTEN_MAX: u32 = 20;
+/// entries ipd will reserve (its NTCP less UNRESERVED, include/layout.s).
+const LISTEN_MAX: u32 = (sys::NTCP - sys::UNRESERVED - 2 * sys::LISTEN_DEFAULT) as u32;
 const USAGE: &str = "usage: httpd [-n COUNT] [-p PORT]";
 /// The most a request head may take, its empty line too.
 const HEAD_MAX: usize = 4096;
@@ -258,7 +259,7 @@ fn run() -> Result<i32, Message> {
     println!("http://{}/", listener.local_addr()?);
     io::stdout().flush()?;
     // Standard output is done with, so that whoever reads it sees its end.
-    drop(fs::OwnedFd::from_raw(trystd::sys::STDOUT));
+    drop(fs::OwnedFd::from_raw(sys::STDOUT));
     if count == Some(0) {
         return Ok(0);
     }
