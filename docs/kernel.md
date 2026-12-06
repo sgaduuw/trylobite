@@ -2039,7 +2039,9 @@ environment, which is the file's keys:
 # that many entries for it; if it has no room, httpd does not start);
 # timeout the seconds a request head may take, and a write may wait (1 to 600);
 # keepalive the seconds an idle connection is kept for another request
-# (0 to 600, 0 closes after every reply). Their defaults:
+# (0 to 600, 0 closes after every reply); it gives way within a second
+# to a client that waits, or when the port holds all it may. Their
+# defaults:
 #   workers=8
 #   timeout=10
 #   keepalive=5
@@ -2119,8 +2121,13 @@ closes unlogged. `keepalive` (seconds, 0 to 600, 5 if not given) is how
 long a connection may idle after a reply, 0 closing at once. A worker
 waits on an idle connection in slices of one second, each a read with a
 one-second limit (`IO_TIMEOUT`, above), and looks for a connection
-waiting between them, which it gives way to by closing the idle one. A
-slice that times out is "look again", never a failure. Ticks are machine
+waiting between them, which it gives way to by closing the idle one. It
+also gives way after a slice when httpd holds as many connections as its
+listen limit (below), accepted and not yet closed: served, queued and
+the one `main` holds. ipd drops a SYN past the limit, so then nobody can
+wait in the queue to be seen, and from 20 workers on, where the limit is
+no more than the workers, a new client would otherwise wait out a whole
+keepalive. A slice that times out is "look again", never a failure. Ticks are machine
 steps, so on a busy machine a one-second slice may be short. A line for
 the log that finds its queue (256 lines) full is dropped, not waited for,
 and counted: the logger says `httpd: N log lines dropped` on standard

@@ -57,10 +57,15 @@
 //! `timeout` seconds in all; a part of one when they run out is logged
 //! as a 408 and closed unanswered, silence closed unlogged. A connection
 //! that idles `keepalive` seconds after a reply closes, and gives way
-//! sooner, within a second, to one that is waiting. A worker waits on
+//! sooner, within a second, to one that is waiting, or after a second
+//! when httpd holds as many connections as its listen limit (accepted
+//! and not yet closed: served, queued and in main's hand). Past the
+//! limit ipd drops a SYN, so none waits in the queue to be seen: from
+//! `workers` 20 on, where the limit is no more than the workers, a new
+//! client would otherwise wait out a whole keepalive. A worker waits on
 //! an idle connection in slices of one second (IDLE_CHECK), looking for
-//! a waiting connection between them: a timeout of a slice is "look
-//! again", never a failure.
+//! a waiting connection, or httpd full, between them: a timeout of a
+//! slice is "look again", never a failure.
 #![no_std]
 
 extern crate alloc;
@@ -104,7 +109,7 @@ const LOG_BATCH: usize = 4096;
 /// one closes it instead.
 const BODY_MAX: u64 = 65_536;
 /// How often a worker holding an idle connection looks for a waiting
-/// one, which it then gives way to.
+/// one, or httpd full, either of which it then gives way to.
 const IDLE_CHECK: Duration = Duration::from_secs(1);
 
 /// A queue of at most `bound` items between threads, which can be
@@ -210,6 +215,11 @@ struct Shared {
     claimed: AtomicU32,
     /// Workers not yet stopped.
     running: AtomicU32,
+    /// Connections main has accepted and not yet closed: served, queued
+    /// or in main's hand.
+    held: AtomicU32,
+    /// The port's listen limit (listen_limit).
+    limit: u32,
     /// The logger, for the last worker to wait for. Set by main before
     /// any worker starts.
     logger: Mutex<Option<JoinHandle<()>>>,
@@ -226,6 +236,17 @@ impl Shared {
     /// Whether every request httpd is to answer has been claimed.
     fn ended(&self) -> bool {
         self.count.is_some_and(|n| self.claimed.load(Ordering::Relaxed) >= n)
+    }
+
+    /// Whether httpd holds as many connections as its port may: ipd then
+    /// drops the next SYN, so nobody can be seen waiting in the queue.
+    fn full(&self) -> bool {
+        self.held.load(Ordering::Relaxed) >= self.limit
+    }
+
+    /// A connection main accepted has been closed.
+    fn closed(&self) {
+        self.held.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -254,8 +275,8 @@ fn run() -> Result<i32, Message> {
         }
     }
     let workers = config.workers;
-    let listener =
-        TcpListener::bind_with_limit((net::Ipv4Addr::UNSPECIFIED, port), listen_limit(workers))?;
+    let limit = listen_limit(workers);
+    let listener = TcpListener::bind_with_limit((net::Ipv4Addr::UNSPECIFIED, port), limit)?;
     println!("http://{}/", listener.local_addr()?);
     io::stdout().flush()?;
     // Standard output is done with, so that whoever reads it sees its end.
@@ -271,6 +292,8 @@ fn run() -> Result<i32, Message> {
         count,
         claimed: AtomicU32::new(0),
         running: AtomicU32::new(workers as u32),
+        held: AtomicU32::new(0),
+        limit,
         logger: Mutex::new(None),
         config,
     });
@@ -285,11 +308,15 @@ fn run() -> Result<i32, Message> {
 
     loop {
         let (stream, from) = listener.accept()?;
+        shared.held.fetch_add(1, Ordering::Relaxed);
         let limited =
             stream.set_read_timeout(timeout).and_then(|()| stream.set_write_timeout(timeout));
         if let Err(e) = limited {
+            drop(stream);
+            shared.closed();
             shared.log.line(format!("httpd: {from}: {e}\n"));
         } else if !shared.conns.push((stream, from)) {
+            shared.closed(); // dropped by push
             break;
         }
     }
@@ -311,10 +338,14 @@ fn work(shared: &Shared) {
     let mut head = vec![0u8; HEAD_MAX];
     while let Some((stream, from)) = shared.conns.pop() {
         // Ending: what is still queued is closed unread.
-        if shared.ended() {
-            continue;
-        }
-        if let Err(e) = serve(stream, from, shared, &mut head, &mut chunk) {
+        let served = if shared.ended() {
+            drop(stream);
+            Ok(())
+        } else {
+            serve(stream, from, shared, &mut head, &mut chunk)
+        };
+        shared.closed();
+        if let Err(e) = served {
             shared.log.line(format!("httpd: {from}: {e}\n"));
         }
         if shared.ended() {
@@ -462,8 +493,9 @@ fn serve(
 /// read (past the previous request), reading more into it. The first
 /// head on a connection has `timeout` in all, a later one `keepalive` for
 /// its first byte, read a second at a time to see whether a connection
-/// is waiting or httpd ending, either of which ends the wait, and then
-/// `timeout` from that byte for the rest.
+/// is waiting or httpd ending, either of which ends the wait, as httpd
+/// being full does after a second, and then `timeout` from that byte for
+/// the rest.
 fn read_head(
     stream: &mut TcpStream,
     head: &mut [u8],
@@ -497,6 +529,9 @@ fn read_head(
             None if deadline.is_some() || Instant::now() >= idle_until => {
                 return Ok(Arrival::Nothing);
             }
+            // A second of idling gone with httpd full: whoever comes next
+            // waits in ipd, not the queue, so give way unseen.
+            None if shared.full() => return Ok(Arrival::Nothing),
             // A second of idling gone: look at the queue, read again.
             None => {}
         }

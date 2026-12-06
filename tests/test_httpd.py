@@ -587,6 +587,32 @@ def test_httpd_idle_connection_gives_way(shell):
     assert port_lines(log, 49153) == ["GET /README HTTP/1.1"], log
 
 
+def test_httpd_counts_closed_connections_out(shell):
+    # An idle connection also gives way when httpd holds as many as its
+    # listen limit, 3 for one worker, which cannot be shown on a looped
+    # link with an empty queue (that needs workers >= 20). What can be:
+    # three connections come and close, and a fourth still keeps over a
+    # pause past IDLE_CHECK, so closed ones are not counted as held.
+    nc = f"nc 10.0.0.2 {PORT}"
+    clients = (
+        f"{nc} < req1 > rep1\n{nc} < req2 > rep2\n{nc} < req3 > rep3\n"
+        f"{{ cat req4; sleep 2s; cat req5; }} | {nc} > rep4\n"
+    )
+    close = "Connection: close\r\n"
+    requests = [get("/")] * 3 + [get11("/"), get11("/README", headers=close)]
+    disk = www_disk(FILES, requests=requests, clients=clients)
+    httpd = f"workers=1 keepalive=5 httpd -n 5 -p {PORT}"
+    line = f"{httpd} 2> log | {{ read url; sh clients; }}\n"
+    made = run_line(shell, disk, line, max_steps=FAST)
+    for i in (1, 2, 3):
+        assert parse(made.read(f"rep{i}"))[0::2] == ("HTTP/1.1 200 OK", INDEX)
+    got = split_replies(made.read("rep4"))
+    assert [parse(r)[0::2] for r in got] == [
+        ("HTTP/1.1 200 OK", INDEX),
+        ("HTTP/1.1 200 OK", FILES["README"]),
+    ], got
+
+
 def test_httpd_survives_a_client_that_leaves(shell):
     # One worker. A client asks for a big file on a connection it means
     # to keep, reads a line and goes; the worker ends that connection,
