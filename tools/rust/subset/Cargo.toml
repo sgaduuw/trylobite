@@ -1,0 +1,14 @@
+[package]
+name = "rust-subset"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Counts the Rust features that trylobite's Rust subset leaves out (docs/rust-subset.md)"
+
+[[bin]]
+name = "rust-subset"
+path = "src/main.rs"
+
+[dependencies]
+proc-macro2 = { version = "1", features = ["span-locations"] }
+syn = { version = "2", features = ["full", "visit"] }

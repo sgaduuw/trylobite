@@ -47,6 +47,9 @@ jobs:
       - name: tryhttp's host tests
         run: cargo test
         working-directory: lib/rust/tryhttp
+      - name: rust-subset's tests
+        run: cargo test
+        working-directory: tools/rust/subset
       - name: Lint
         run: uv run ruff check tests tools
       - name: Format
