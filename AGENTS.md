@@ -15,6 +15,12 @@ README is the front page and only needs a change when what it shows
 [`docs/roadmap.md`](docs/roadmap.md) says where trylobite is going
 (self-hosting, packages, static programs) and the decisions that shape
 it; check a change of direction against it.
+[`docs/rust-subset.md`](docs/rust-subset.md) is the Rust trylobite code
+may use: new code stays within it. The suite enforces it with a ratchet
+(`tools/subset.py`, `tests/test_rust_subset.py`): a count over the
+baseline fails, and so does one under it until
+`uv run python tools/subset.py --update` lowers the baseline in the
+same change.
 
 ## What this is
 

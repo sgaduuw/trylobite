@@ -1,0 +1,196 @@
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from tools import subset
+
+
+def test_the_tree_is_within_its_baseline():
+    found = subset.violations(subset.scope_files())
+    assert subset.compare(found, subset.read_baseline()) == []
+
+
+def test_compare_reports_over_new_and_under():
+    base = {("a.rs", "float"): 2, ("b.rs", "dyn-trait"): 1}
+    found = {("a.rs", "float"): 3, ("c.rs", "async"): 1}
+    msgs = subset.compare(found, base)
+    assert msgs == [
+        "a.rs: float: 3, baseline 2: outside the Rust subset (docs/rust-subset.md)",
+        "b.rs: dyn-trait: 0, baseline 1: "
+        "lower the baseline (uv run python tools/subset.py --update)",
+        "c.rs: async: 1, baseline 0: outside the Rust subset (docs/rust-subset.md)",
+    ]
+
+
+def test_update_lowers_and_drops_but_never_raises():
+    base = {("a.rs", "float"): 2, ("gone.rs", "dyn-trait"): 1}
+    assert subset.update({("a.rs", "float"): 1}, base) == {("a.rs", "float"): 1}
+    with pytest.raises(subset.SubsetError, match=r"a\.rs: float"):
+        subset.update({("a.rs", "float"): 3}, base)
+    with pytest.raises(subset.SubsetError, match=r"new\.rs: union"):
+        subset.update({("new.rs", "union"): 1}, base)
+
+
+def test_baseline_round_trips(tmp_path):
+    counts = {("x.rs", "float"): 4, ("a/b.rs", "int-binary"): 12}
+    subset.write_baseline(counts, tmp_path / "b.txt")
+    assert subset.read_baseline(tmp_path / "b.txt") == counts
+
+
+def test_scope():
+    files = subset.scope_files()
+    assert "kernel/rust/trykern/src/word.rs" in files and "bin/sh/glob.rs" in files
+    assert not [
+        f
+        for f in files
+        if f.startswith("tools/")
+        or f.endswith("_tests.rs")
+        or f.endswith("/tests.rs")
+        or "/tests/" in f
+    ]
+
+
+def test_every_exemption_names_a_file_in_scope_and_a_reason():
+    files = set(subset.scope_files())
+    for path, (rules, reason) in subset.EXEMPT.items():
+        assert path in files and rules and reason
+
+
+def test_an_unparsable_file_fails_loudly(tmp_path):
+    bad = tmp_path / "bad.rs"
+    bad.write_text("fn (")
+    with pytest.raises(subset.SubsetError, match=r"bad\.rs"):
+        subset.violations([str(bad)], root=tmp_path)
+
+
+def test_end_to_end_counts(tmp_path):
+    f = tmp_path / "x.rs"
+    f.write_text("fn f(a: &dyn T, b: u32) {}\n")
+    assert subset.violations(["x.rs"], root=tmp_path) == {
+        ("x.rs", "dyn-trait"): 1,
+        ("x.rs", "int-binary"): 1,
+    }
+
+
+# Granny's reproductions from the final review: module files a `mod`
+# declaration gates under a cfg.
+_GATED_MOD = re.compile(
+    r"#\[cfg\((?P<cond>[^\]]*)\)\]\s*(?:pub(?:\([a-z]+\))?\s+)?mod\s+(?P<name>\w+)\s*;"
+)
+
+
+def _gated_module_files():
+    """(file, condition) for each module file declared under a cfg."""
+    for path in subset.scope_files():
+        src = (subset.ROOT / path).read_text()
+        here = Path(path)
+        base = (
+            here.parent
+            if here.name in ("lib.rs", "main.rs", "mod.rs")
+            else here.with_suffix("")
+        )
+        for m in _GATED_MOD.finditer(src):
+            for cand in (base / f"{m['name']}.rs", base / m["name"] / "mod.rs"):
+                if (subset.ROOT / cand).exists():
+                    yield cand.as_posix(), m["cond"]
+
+
+def test_test_only_module_files_are_not_counted():
+    found = subset.violations(subset.scope_files())
+    counted = sorted(
+        {
+            f
+            for f, cond in _gated_module_files()
+            if re.search(r"\btest\b", cond) and "not(test" not in cond
+        }
+        & {f for f, _ in found}
+    )
+    assert counted == []
+
+
+def test_std_only_module_files_skip_int_binary():
+    found = subset.violations(subset.scope_files())
+    counted = sorted(
+        f
+        for f, cond in _gated_module_files()
+        if cond == 'feature = "std"' and (f, "int-binary") in found
+    )
+    assert counted == []
+
+
+def test_scope_drops_module_files_gated_on_test(tmp_path):
+    src = tmp_path / "lib" / "rust" / "x" / "src"
+    (src / "deep").mkdir(parents=True)
+    (src / "lib.rs").write_text(
+        '#[cfg(all(test, feature = "std"))]\nmod helper;\n'
+        "#[cfg(test)]\n#[allow(dead_code)]\npub(crate) mod deep;\n"
+        '#[cfg(any(test, feature = "std"))]\nmod both;\n'
+        "#[cfg(not(test))]\nmod real;\n"
+        '#[cfg(feature = "std")]\npub mod host;\n'
+    )
+    for name in ("helper", "both", "real", "host"):
+        (src / f"{name}.rs").write_text("")
+    (src / "deep" / "mod.rs").write_text("mod inner;\n")
+    (src / "deep" / "inner.rs").write_text("")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    assert subset.scope_files(tmp_path) == [
+        "lib/rust/x/src/both.rs",
+        "lib/rust/x/src/host.rs",
+        "lib/rust/x/src/lib.rs",
+        "lib/rust/x/src/real.rs",
+    ]
+
+
+@pytest.fixture
+def driver(tmp_path, monkeypatch):
+    """main() on a temporary baseline, with a fixed set of violations."""
+    monkeypatch.setattr(subset, "BASELINE", tmp_path / "baseline.txt")
+    monkeypatch.setattr(subset, "scope_files", lambda: ["a.rs"])
+    monkeypatch.setattr(subset, "violations", lambda _files: {("a.rs", "float"): 2})
+    return subset.BASELINE
+
+
+def test_main_init_check_and_refusal(driver, capsys):
+    baseline = driver
+    assert subset.main(["--init"]) == 0
+    assert subset.read_baseline(baseline) == {("a.rs", "float"): 2}
+    assert subset.main([]) == 0
+    assert subset.main(["--init"]) == 2
+    assert "exists" in capsys.readouterr().err
+    assert subset.read_baseline(baseline) == {("a.rs", "float"): 2}
+    assert subset.main(["--bogus"]) == 2
+
+
+def test_main_fails_over_and_under(driver):
+    baseline = driver
+    subset.write_baseline({("a.rs", "float"): 1}, baseline)
+    assert subset.main([]) == 1
+    subset.write_baseline({("a.rs", "float"): 3}, baseline)
+    assert subset.main([]) == 1
+
+
+def test_main_update_writes_and_reports_old_and_new(driver, capsys):
+    baseline = driver
+    subset.write_baseline({("a.rs", "float"): 3, ("b.rs", "union"): 1}, baseline)
+    assert subset.main(["--update"]) == 0
+    assert subset.read_baseline(baseline) == {("a.rs", "float"): 2}
+    out = capsys.readouterr().out
+    assert out == "a.rs: float: 3 -> 2\nb.rs: union: 1 -> 0\n2 entries lowered\n"
+    subset.write_baseline({("a.rs", "float"): 1}, baseline)
+    assert subset.main(["--update"]) == 2
+    assert subset.read_baseline(baseline) == {("a.rs", "float"): 1}
+
+
+def test_main_malformed_or_missing_baseline_exits_2(driver, capsys):
+    baseline = driver
+    assert subset.main([]) == 2
+    assert "baseline.txt" in capsys.readouterr().err
+    baseline.write_text("a.rs\tfloat\t2\n<<<<<<< HEAD\n")
+    assert subset.main([]) == 2
+    assert "line 2" in capsys.readouterr().err
+    baseline.write_text("a.rs\tfloat\ttwo\n")
+    assert subset.main(["--update"]) == 2
+    assert "line 1" in capsys.readouterr().err
