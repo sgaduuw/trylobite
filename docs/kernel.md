@@ -1824,7 +1824,7 @@ the prompt drops the line typed so far. **Ctrl-Z** stops the job (Job
 control, above).
 
 ```bash
-tools/fs.py new disk.img 243 notes.txt bin/*.rs
+tools/fs.py new disk.img 243 notes.txt bin/*/main.rs
 tools/fs.py mkdir disk.img docs
 tools/fs.py put disk.img README.md docs
 printf 'ls\nls bin\ncat docs/README.md\nwrite docs/motd hello\nhello > docs/hi\n' > session.txt

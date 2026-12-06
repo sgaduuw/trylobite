@@ -124,7 +124,7 @@ benchmark: $(DISK) $(KERNEL_RUST)
 	tools/benchmark.py $(DISK) $(BENCH)
 
 clean:
-	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) $(FSD_RUST) $(IPD_RUST)
+	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) servers/*/*-rust.s
 
 clean-rust:
 	tools/clean-rust

@@ -31,8 +31,8 @@ def test_a_program_is_named_after_its_directory(tmp_path):
 
 
 def test_every_program_directory_is_a_program_under_its_name():
-    # A program left as a file beside the directories, or a directory
-    # without a main file, would go missing or in under another name.
+    # A directory without a main file would go missing from the disk; a
+    # program file left beside the directories is test_no_stray_programs'.
     dirs = sorted(
         f"{home}/{d.name}"
         for home in ("bin", "sbin")

@@ -444,8 +444,8 @@ prune("kernel", ir, kernel.roots(ir[0]))
 for name, srv in server.SERVERS.items():
     prune(name, server.rust_ir(srv), [srv.entry])
 with fs.rust_lock():
-    for src in sorted([*Path("bin").glob("*.rs"), *Path("sbin").glob("*.rs")]):
-        prune(f"{src.parent}_{src.stem}", fs.rust_ir(src), ["main"])
+    for src in sorted([*Path("bin").glob("*/main.rs"), *Path("sbin").glob("*/main.rs")]):
+        prune(f"{src.parent.parent}_{src.parent.name}", fs.rust_ir(src), ["main"])
 EOF
 ```
 

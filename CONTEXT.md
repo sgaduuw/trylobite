@@ -7494,10 +7494,14 @@ beyond paths (the plan is
 | `bin/<tool>.rs`, `bin/sh.rs` with `bin/sh/` | `bin/<tool>/main.rs`, `bin/sh/main.rs` with its modules beside it |
 | `sbin/<daemon>.rs` | `sbin/<daemon>/main.rs` |
 
-`servers/` holds the microkernel servers that hold calls; programs that
-run in the background (httpd, sshd, ntpd, svcd, dhcp, telnetd) stay in
+`servers/` holds the programs built into the kernel image that run the
+system: the servers that hold calls, and init; programs that run in the
+background (httpd, sshd, ntpd, svcd, dhcp, telnetd) stay in
 `sbin/` (AGENTS.md). The dated entries above, and the plans and specs
-before this one, keep the old paths.
+before this one, keep the old paths. A checkout from before the move
+keeps untracked leftovers after pulling it (the generated
+`user/fsd-rust.s` and `user/ipd-rust.s`, Cargo.lock files): `rm -rf
+user lib/rust`.
 
 **Not byte-identical, and why that still proves a move.** rustc writes
 each crate's remapped source path (`/trylobite/lib/rust/trystd/...`)

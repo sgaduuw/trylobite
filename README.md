@@ -432,7 +432,7 @@ SSH keys.
 | `kernel/` | the kernel: assembly for traps, scheduling, locks and the process table, and `kernel/rust/trykern`, its Rust part |
 | `firmware/` | the first code to run, which hands over to the kernel |
 | `include/` | shared constants: memory map, system calls, error numbers, service protocols |
-| `servers/` | the microkernel servers built into the kernel image, one directory each: `init`, the file, disk, console, pipe, network and IP servers |
+| `servers/` | the programs built into the kernel image that run the system, one directory each: the file, disk, console, pipe, network and IP servers, and `init` |
 | `examples/` | demonstration programs of the kernel image: `ping`, `pong` and the demo's `init` |
 | `bin/`, `sbin/` | the programs for the disk's `/bin` and `/sbin`, one directory each (`bin/ls/main.rs` is `/bin/ls`) |
 | `crates/` | `trystd` (the standard library), `tryfs` (the disk format), `tryssh` and `trycrypto` (SSH and audited cryptography), and the other shared Rust crates |

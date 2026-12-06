@@ -3,7 +3,7 @@
 # every program but pingpong live on the disk: put bin/ on one and give
 # the shell something to read with --input:
 #
-#   tools/fs.py new disk.img 84 bin/*.rs
+#   tools/fs.py new disk.img 84 bin/*/main.rs
 #   printf 'hello\nfail\npingpong\n' > session.txt
 #   detrytus run shell.s --input session.txt --disk disk.img
 #

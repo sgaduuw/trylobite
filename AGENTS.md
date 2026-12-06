@@ -193,10 +193,11 @@ pipe.
   into `/etc/svc.d`, which `sbin/svcd` starts as its own user, or a
   program line of `/etc/init`), or a tool for
   running the machine (`fsck`, `ifconfig`), goes in `sbin/`, which
-  becomes `/sbin`. **`servers/` holds the microkernel servers that hold
-  calls** (fsd, ipd, netd, diskd, consd, piped, init), built into the
-  kernel image, one directory each; ordinary programs that run in the
-  background (httpd, sshd, ntpd, svcd, dhcp, telnetd) stay in `sbin/`.
+  becomes `/sbin`. **`servers/` holds the programs built into the
+  kernel image that run the system**, one directory each: the servers
+  that hold calls (fsd, ipd, netd, diskd, consd, piped), and init;
+  background programs on the disk (httpd, sshd, ntpd, svcd, dhcp,
+  telnetd) stay in `sbin/`.
   The Rust crates programs and servers share are in `crates/`, and
   `examples/` holds the demonstration programs of the image (ping,
   pong). A program whose source names `tryfs::` (`sbin/fsck/main.rs`)

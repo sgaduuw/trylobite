@@ -6,8 +6,7 @@ __pycache__/
 disk.img
 disk.img.tmp
 kernel/trykern.s
-servers/fsd/fsd-rust.s
-servers/ipd/ipd-rust.s
+servers/*/*-rust.s
 target/
 test-failures/
 crates/tryhttp/Cargo.lock

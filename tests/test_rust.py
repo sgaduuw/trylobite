@@ -1,4 +1,4 @@
-"""Programs in Rust (bin/*.rs), built by tools/fs.py with cargo and
+"""Programs in Rust (bin/*/main.rs), built by tools/fs.py with cargo and
 `detrytus ll` (docs/rust.md), running in the shell."""
 
 import re

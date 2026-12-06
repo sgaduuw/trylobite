@@ -15,12 +15,15 @@ use std::path::Path;
 fn main() {
     // The crates sharing this script sit at different depths (crates/tryfs,
     // kernel/rust/trykern, tools/rust/tryfs), so look up from the crate for
-    // the repository's include/layout.s.
-    let layout = Path::new(env!("CARGO_MANIFEST_DIR"))
+    // the repository's root, the first directory with rust-toolchain.toml:
+    // not for include/layout.s itself, which a worktree nested in a
+    // checkout (.worktrees/) would find in the outer checkout if its own
+    // were missing.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
-        .map(|dir| dir.join("include/layout.s"))
-        .find(|path| path.exists())
-        .expect("include/layout.s above the crate");
+        .find(|dir| dir.join("rust-toolchain.toml").exists())
+        .expect("rust-toolchain.toml above the crate");
+    let layout = root.join("include/layout.s");
     println!("cargo::rerun-if-changed={}", layout.display());
     let text = std::fs::read_to_string(&layout).expect("include/layout.s");
     let words = std::env::var("CARGO_PKG_NAME").is_ok_and(|name| {
