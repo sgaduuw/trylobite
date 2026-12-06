@@ -75,14 +75,14 @@ writing (entries in `tools/rust-subset-baseline.txt`, summed per rule).
 |---|---|---|---|---|---|
 | `dyn-trait` | each `dyn Trait` type, in a `Box`, a reference or anywhere | forbidden | vtables, trait objects and their coercions are a large piece of a compiler, and static dispatch says the same without them | a generic, or an enum of the cases | 4 in 2 files |
 | `float` | each `f32`/`f64` type and each float literal | forbidden | Rust's `f32` and `f64` are binary IEEE floats, which detrytus runs on a coprocessor device rather than its own ternary floats (detrytus `docs/rust.md`, Floating point); printing them takes a seventh of the `core` items trylobite reaches (The measurement) | ternary fixed point, or a `Word` count of small units | 19 in 2 files |
-| `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32`/`B64` where binary | 2,607 in 141 files |
-| `fmt-macro` | each `format!`, `format_args!`, `write!` and `writeln!`, and each of `trystd`'s `print!`, `println!`, `eprint!` and `eprintln!` | forbidden | the `core::fmt` machinery behind them is the largest module of `core` that trylobite reaches | trylobite's own writers of decimal, hex and padded fields in `trystd`, added during the migration | 181 in 25 files |
-| `core-fmt` | each path through `core::fmt`, `alloc::fmt` or `std::fmt`, `use` items included | forbidden | as `fmt-macro`: a `Display` impl or a `fmt::Write` bound pulls in the same machinery | as `fmt-macro` | 13 in 13 files |
-| `derive-debug` | each `Debug` in a `#[derive(...)]` | under review | `Debug` is `core::fmt`; see `derive-debug`, below | see below | 58 in 18 files |
+| `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32`/`B64` where binary | 2,557 in 139 files |
+| `fmt-macro` | each `format!`, `format_args!`, `write!` and `writeln!`, and each of `trystd`'s `print!`, `println!`, `eprint!` and `eprintln!` | forbidden | the `core::fmt` machinery behind them is the largest module of `core` that trylobite reaches | trylobite's own writers of decimal, hex and padded fields in `trystd`, added during the migration | 174 in 24 files |
+| `core-fmt` | each path through `core::fmt`, `alloc::fmt` or `std::fmt`, `use` items included, and each path that starts with a name a `use` binds to that module or to an item in it (`fmt::Result` after `use core::fmt;`) | forbidden | as `fmt-macro`: a `Display` impl or a `fmt::Write` bound pulls in the same machinery | as `fmt-macro` | 57 in 12 files |
+| `derive-debug` | each `Debug` in a `#[derive(...)]` | under review | `Debug` is `core::fmt`; see `derive-debug`, below | see below | 57 in 17 files |
 | `derive-nonstd` | each derive other than `Clone Copy PartialEq Eq PartialOrd Ord Debug Default Hash` | limited: none allowed today | a procedural derive is a host program the compiler would have to run | write the impl by hand; a derive that earns its place is added here and to the checker | 0; a derive inside `cfg_attr` is not seen (Exemptions) |
 | `asm` | each `asm!`, `global_asm!`, `naked_asm!` | forbidden | none is in use, and assembly already has a home | an assembly file and a call, as now | 0 |
 | `const-generic` | each const generic parameter whose type is not `usize` | limited: `usize` parameters only | simple integer parameters (`trystd::sys::Words<const T: usize>`) are cheap to compile; anything wider brings const evaluation of arbitrary types | a `usize` parameter, or an ordinary argument | 0 |
-| `alloc-other` | each use of `BTreeMap BTreeSet VecDeque BinaryHeap LinkedList Rc Arc Cow HashMap HashSet` as a type or path segment | forbidden | the subset keeps `alloc`'s `Vec`, `String` and `Box` of a concrete type; each further collection is a library the compiler must build and trylobite must keep | a `Vec` (sorted, with a binary search, for a map), a `Box`, or a structure of the crate's own | 73 in 16 files |
+| `alloc-other` | each use of `BTreeMap BTreeSet VecDeque BinaryHeap LinkedList Rc Arc Cow HashMap HashSet` as a type or path segment | forbidden | the subset keeps `alloc`'s `Vec`, `String` and `Box` of a concrete type; each further collection is a library the compiler must build and trylobite must keep | a `Vec` (sorted, with a binary search, for a map), a `Box`, or a structure of the crate's own | 71 in 15 files |
 | `async` | each `async` fn, block or closure, and each `.await` | forbidden | generators and their state machines are compiler work nothing in trylobite needs | blocking calls and explicit state, as the servers do now | 0 |
 | `union` | each `union` item | forbidden | none is in use, and reading one is `unsafe` | an enum, or an explicit conversion of bytes or words | 0 |
 | `unsafe-no-safety` | each `unsafe` block, fn or impl without a line containing `SAFETY` on its own line or in the 3 lines above | limited: `unsafe` with a `SAFETY` comment | the comment says why the operation is sound, which is what a reviewer checks | the same `unsafe`, with `// SAFETY:` and the reason | 158 in 30 files |
@@ -94,7 +94,19 @@ Notes on what the rules count:
   for the binary integer and float names and literals only, because
   `vec![0u32; 4]` is as much a `u32` as a `let`. A literal after a lone
   `.` is a tuple index (`x.0.1`), not a float; one after a range's `..`
-  is a literal again (`0.0..1.5`).
+  is a literal again (`0.0..1.5`). The ABI-forced positions (Exemptions)
+  hold in a macro body too: the scan follows `extern ... fn` up to the
+  body, takes an `extern { ... }` block as declarations, and skips
+  `#[...]`, so `trystd`'s `main!` and its `extern "C" fn main() -> i32`
+  do not count.
+- **The panic family's messages are not counted,** a known gap.
+  `panic!`, `assert!`, `assert_eq!`, `assert_ne!`, `debug_assert!` and
+  `unreachable!` with a format string build `format_args!` as `format!`
+  does, but `fmt-macro` does not name them. At run time the message is
+  never formatted (panics abort first); the compile-time dependency on
+  `core::fmt` remains. Outside test code there is one today, in `tryfs`'s
+  host-only `mem.rs` (line 134), and none in target code. Review catches
+  new ones until the checker counts them.
 - **The `print!` family is counted by name.** `trystd`'s `print!`,
   `println!`, `eprint!` and `eprintln!` expand to `format_args!` inside
   `trystd`'s own `macro_rules!` bodies, which the checker does not parse
@@ -142,7 +154,7 @@ it.
 
 What it costs today:
 
-- **58 derives in 18 files** (the baseline), most in `trystd` (`fs.rs` 10,
+- **57 derives in 17 files** (the baseline), most in `trystd` (`fs.rs` 10,
   `net.rs` 8), the rest in `tryfs`, `tryhttp` and `bin/sh`.
 - **No code at run time.** Not one `Debug` impl of a trylobite type
   survives pruning in any of the 67 translations measured (The
@@ -157,15 +169,16 @@ What it costs today:
   builders.
 
 **The audit.** To see which derives non-test code needs, every one of
-the 58 was removed and every non-test target built (2026-12-06, after
-the print-family change): the kernel, fsd, ipd, the host disk tool
+the 58 the baseline then counted was removed and every non-test target
+built (2026-12-06, after the print-family change; one of the 58 was in
+`tryfs`'s `power.rs`, test code the scope has since left out): the kernel, fsd, ipd, the host disk tool
 (`tools/rust/tryfs`, `cargo check`) and all 64 programs through
 `tools/fs.py`'s `rust_ir`. The kernel, the servers and the host tool
 built at once. The programs failed in one place only: `trystd`'s
 hand-written `impl fmt::Debug for io::Error` (`io.rs`, line 175) formats
 `io::ErrorKind` with `{:?}`. With that one derive put back, all 64
-programs built. So 57 of the 58 derives serve only tests; the one that
-does not is `io::ErrorKind`'s, held up by `io::Error`'s `Debug`.
+programs built. So 56 of today's 57 derives serve only tests; the one
+that does not is `io::ErrorKind`'s, held up by `io::Error`'s `Debug`.
 
 The hand-written impls are the same problem under another rule
 (`core-fmt` counts their `fmt::` paths). There are two outside tests:
@@ -175,7 +188,7 @@ needs, and `sync.rs`'s `impl fmt::Debug for PoisonError<T>`, which
 
 **Proposal, awaiting the owner's decision:** `Debug` for tests only.
 
-1. The 57 derives that only tests need become
+1. The 56 derives that only tests need become
    `#[cfg_attr(test, derive(Debug))]`, or go where no test compares the
    type with `assert_eq!`. Test code is exempt from the subset already,
    so `assert_eq!` keeps its printed values where they help.
@@ -199,12 +212,17 @@ baseline like the others.
 ## Exemptions
 
 - **Test code.** Files named `tests.rs` or `*_tests.rs`, and files under
-  a `tests/` directory, are not checked. Inside a file, items and blocks
-  under `#[cfg(test)]` or `#[test]` are skipped. The skip covers items
-  and blocks only: `#[cfg(test)]` on a struct field, an enum variant, a
-  match arm or a statement is not seen, and that code is counted. The
+  a `tests/` directory, are not checked. Nor is a module file whose
+  `mod NAME;` declaration is gated on a condition that holds only in
+  tests, `test` or an `all(...)` with `test` among its terms (`tryfs`'s
+  `power.rs`, under `#[cfg(all(test, feature = "std"))]`), or the modules
+  under it; `any(test, ...)` and `not(test)` hold outside tests and are
+  checked. Inside a file, items and blocks under `#[cfg(test)]` or
+  `#[test]` are skipped. That skip covers items and blocks only:
+  `#[cfg(test)]` on a struct field, an enum variant, a match arm or a
+  statement is not seen, and that code is counted. Inside a file the
   condition must be exactly `test`: `all(test, ...)`, `any(...)` and
-  `not(...)` are not understood.
+  `not(...)` are not understood there.
 - **Derives inside `cfg_attr`.** The checker reads `#[derive(...)]` only;
   a derive written as `#[cfg_attr(..., derive(...))]` is not seen by
   `derive-debug` or `derive-nonstd`, whatever the condition. Use it only
@@ -215,15 +233,43 @@ baseline like the others.
   Inside the scope, items under exactly `#[cfg(feature = "std")]`, the
   host build of `tryfs`, are exempt from `int-binary` only, since host
   file sizes and the like are binary; floats, `dyn` and the rest still
-  count there. `lib/rust/trystd/build.rs`, a cargo build script, runs
-  only on the host, so `EXEMPT` in `tools/subset.py` exempts it from
-  `int-binary`; the other rules count there.
+  count there. Two files are host-only as a whole, so `EXEMPT` in
+  `tools/subset.py` exempts them from `int-binary` and the other rules
+  count there: `lib/rust/trystd/build.rs`, a cargo build script, and
+  `lib/rust/tryfs/src/mem.rs`, which `tryfs`'s `lib.rs` declares under
+  `#[cfg(feature = "std")]` (the checker sees the gate on items inside a
+  file, not on a `mod` declaration in another).
 - **ABI-forced positions.** Where an interface the subset does not
   control fixes the integer type, `int-binary` is not counted: items in
   `extern` blocks (`#[link_name]` declarations, the `lw32` builtin),
   `extern "C" fn` signatures (not their bodies), `extern` function
   pointer types, and the arguments of `#[repr(...)]`. Convert to a
   subset type at once.
+
+  The `extern "C" fn` exemption is wider than the design's ABI call: it
+  covers any `extern "C" fn` definition, including the ones trylobite
+  defines for its own assembly to call, whose integer types trylobite
+  chose. These 26 definitions have an `i32` in their signatures that no
+  rule counts; they are review items for the kernel
+  and `trystd` migration PRs:
+
+  - `kernel/rust/trykern/src/desc.rs`: `rk_sys_read` (line 140),
+    `rk_sys_write` (146), `rk_sys_iocall` (152), `rk_desc_ended` (374),
+    `rk_desc_inherit` (400);
+  - `ipc.rs`: `rk_sys_send` (47), `rk_sys_recv` (72), `rk_sys_call` (86),
+    `rk_sys_receive` (129), `rk_sys_reply` (378), `rk_sys_copyin` (394),
+    `rk_sys_copyout` (404), `rk_sys_notify` (417), `rk_ipc_ended` (454);
+  - `mm.rs`: `rk_take_page` (163), `rk_spawn_init` (483), `rk_fault`
+    (764);
+  - `names.rs`: `rk_sys_lookup` (80), `rk_srv_ended` (163);
+  - `procinfo.rs`: `rk_sys_sleep` (114); `sched.rs`: `rk_stuck` (251);
+    `signal.rs`: `rk_signal` (370); `syscall.rs`: `rk_syscall` (32);
+    `wait.rs`: `rk_sys_wait` (32);
+  - `lib/rust/trystd/src/lib.rs`: `main` in the `main!` macro (110);
+    `lib/rust/trystd/src/signal.rs`: `entry` (128).
+
+  So an empty `int-binary` baseline for a crate will not prove it has no
+  binary integers: these signatures have to be read.
 - **The cryptography files.** Three files call crates.io cryptography
   crates directly and convert at their interface, so they are exempt
   from `int-binary` (`EXEMPT` in `tools/subset.py`):
@@ -238,8 +284,10 @@ baseline like the others.
   rewritten in the subset on `B32`/`B64`, or the subset compiler must
   grow to build them. That choice is open for the owner.
 
-An exemption is added in `tools/subset.py` with a reason and listed here,
-never by raising a count in the baseline.
+An exemption is added in `tools/subset.py` with a reason and listed here.
+A count in the baseline is raised by hand only with the reason stated in
+the pull request, where review sees it; otherwise fix the code, or add
+an exemption.
 
 ## The ratchet
 
@@ -251,7 +299,9 @@ uv run python tools/subset.py --init     # write a baseline; refused when one ex
 
 The baseline has one line per file and rule, `PATH<TAB>RULE<TAB>COUNT`.
 The check exits 0 when every count matches, 1 when any differs, and 2
-when the checker cannot run or a file does not parse. The suite runs it
+when the checker cannot run, a file does not parse (the message names
+its line and column), or the baseline is missing or has a line that is
+not `PATH<TAB>RULE<TAB>COUNT` (the message names the line). The suite runs it
 as `tests/test_rust_subset.py::test_the_tree_is_within_its_baseline`.
 
 **Reading a failure.** Each line names a file, a rule, the count found
@@ -279,13 +329,22 @@ bin/date.rs: fmt-macro: 21, baseline 22: lower the baseline (uv run python tools
 means the change removed one: good, and the baseline has to say so, or
 the next change could add one back unnoticed. Run `--update` and commit
 the lowered baseline with the change. `--update` only lowers counts and
-drops entries that reach zero; it refuses when anything is over the
-baseline.
+drops entries that reach zero, printing each as
+`bin/date.rs: fmt-macro: 22 -> 21`; it refuses when anything is over
+the baseline.
 
-Never raise a count by hand. If a violation is right, the rule is wrong
-for that place: say why in an exemption and here. When this branch and
-another both touch the baseline, merge main into the branch and run
-`--update` (or the check) again; never force-push.
+A count in the baseline is raised by hand only with the reason stated in
+the pull request, where review sees it. Otherwise, if a violation is
+right, the rule is wrong for that place: say why in an exemption and
+here.
+
+**A merge conflict in the baseline.** When this branch and another both
+touch the baseline, merge main into the branch (never force-push) and
+resolve the conflict by taking either side whole, then run `--update`.
+Both sides only lowered counts, so the merged tree is at or under each,
+and `--update` brings the file down to it. If the check still reports a
+count over the baseline, one side raised it by hand, and that raise
+needs its reason in this pull request too.
 
 ## The `core` and `alloc` measurement
 
