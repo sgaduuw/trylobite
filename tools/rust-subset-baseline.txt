@@ -142,14 +142,8 @@ lib/rust/tryfs/src/key.rs	derive-debug	1
 lib/rust/tryfs/src/key.rs	int-binary	30
 lib/rust/tryfs/src/lib.rs	int-binary	1
 lib/rust/tryfs/src/mem.rs	alloc-other	8
-lib/rust/tryfs/src/mem.rs	int-binary	29
 lib/rust/tryfs/src/node.rs	int-binary	24
 lib/rust/tryfs/src/ops.rs	int-binary	51
-lib/rust/tryfs/src/power.rs	alloc-other	2
-lib/rust/tryfs/src/power.rs	core-fmt	1
-lib/rust/tryfs/src/power.rs	derive-debug	1
-lib/rust/tryfs/src/power.rs	fmt-macro	7
-lib/rust/tryfs/src/power.rs	int-binary	20
 lib/rust/tryfs/src/store.rs	int-binary	11
 lib/rust/tryfs/src/sum.rs	int-binary	5
 lib/rust/tryfs/src/tree.rs	int-binary	23

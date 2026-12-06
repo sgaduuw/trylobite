@@ -15,6 +15,7 @@ compares the counts per (file, rule) with tools/rust-subset-baseline.txt.
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -43,6 +44,10 @@ EXEMPT: dict[str, tuple[frozenset[str], str]] = {
     "lib/rust/trystd/build.rs": (
         frozenset({"int-binary"}),
         "host-only build script (spec: Checker scope)",
+    ),
+    "lib/rust/tryfs/src/mem.rs": (
+        frozenset({"int-binary"}),
+        'host-only module, lib.rs declares it under #[cfg(feature = "std")]',
     ),
 }
 
@@ -73,9 +78,55 @@ class SubsetError(Exception):
     pass
 
 
+# `#[cfg(COND)]`, any further attributes, then `[pub[(..)]] mod NAME;`.
+_GATED_MOD = re.compile(
+    r"#\[cfg\((?P<cond>[^\]]*)\)\]\s*(?:#\[[^\]]*\]\s*)*"
+    r"(?:pub(?:\([a-z]+\))?\s+)?mod\s+(?P<name>\w+)\s*;"
+)
+
+
+def _test_only(cond: str) -> bool:
+    """Whether a cfg condition holds only in a test build: `test`, or an
+    `all(...)` with `test` among its terms. `any(test, ...)` also holds
+    outside tests, and `not(test)` never in them."""
+    cond = cond.strip()
+    if cond == "test":
+        return True
+    if not (cond.startswith("all(") and cond.endswith(")")):
+        return False
+    terms, depth, term = [], 0, ""
+    for c in cond[4:-1]:
+        depth += (c == "(") - (c == ")")
+        if c == "," and depth == 0:
+            terms.append(term.strip())
+            term = ""
+        else:
+            term += c
+    terms.append(term.strip())
+    return "test" in terms
+
+
+def _test_modules(path: str, source: str) -> list[str]:
+    """Module paths (file stem, no `.rs`) that `path` declares under a
+    test-only cfg: test code by its declaration, not by its name."""
+    here = Path(path)
+    base = (
+        here.parent
+        if here.name in ("lib.rs", "main.rs", "mod.rs")
+        else here.with_suffix("")
+    )
+    return [
+        (base / m["name"]).as_posix()
+        for m in _GATED_MOD.finditer(source)
+        if _test_only(m["cond"])
+    ]
+
+
 def scope_files(root: Path = ROOT) -> list[str]:
     """The tracked .rs files the subset covers: SCOPE_DIRS, without test
-    files (`*_tests.rs`, `tests.rs`, a `tests/` directory)."""
+    files (`*_tests.rs`, `tests.rs`, a `tests/` directory) or module files
+    a `mod` declaration gates on a test-only cfg (`lib/rust/tryfs`'s
+    `power.rs`), with the modules under them."""
     done = subprocess.run(
         ["git", "ls-files", "*.rs"],
         cwd=root,
@@ -95,7 +146,14 @@ def scope_files(root: Path = ROOT) -> list[str]:
         ):
             continue
         found.append(path)
-    return sorted(found)
+    gated = [
+        m for path in found for m in _test_modules(path, (root / path).read_text())
+    ]
+    return sorted(
+        path
+        for path in found
+        if not any(path == f"{m}.rs" or path.startswith(f"{m}/") for m in gated)
+    )
 
 
 def checker_binary() -> str:
