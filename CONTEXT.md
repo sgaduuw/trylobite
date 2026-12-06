@@ -7071,9 +7071,9 @@ block windows, an array of where each item starts, in memory only.
   the same way, but `node::child_for` does not use them: it walked 19 items
   an inner node in these tests, 1.7 to 3.9% of the steps, and a binary search
   would save perhaps a third of that.
-- **Space**: the image 71,346 trytes before, 81,849 after (9,909 the arrays),
+- **Space**: the image 71,346 trytes before, 81,858 after (9,909 the arrays),
   of the 88,573 five pages hold (`FS_PAGES` stays 5). The deepest chain of
-  calls 9,498 before and 9,501 after, of 29,520 and 29,502 (the largest frame
+  calls 9,498 before and 9,501 after, of 29,520 and 29,508 (the largest frame
   of the assembly, which the stack check counts, is now `fs_slot_verify`'s 15
   trytes, from 3).
 - **Steps** (detrytus e94591b, no JIT, shell.s of each tree; workloads as
