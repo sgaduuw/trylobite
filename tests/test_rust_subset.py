@@ -120,6 +120,52 @@ def test_std_only_module_files_skip_int_binary():
     assert counted == []
 
 
+def test_guest_test_programs_are_in_scope():
+    # The tests' own programs are built for detrytus and run inside the
+    # system, so under the owner's rule they follow the subset.
+    files = subset.scope_files()
+    assert "tests/asuser.rs" in files and "tests/rpipe.rs" in files
+    assert not [
+        f
+        for f in files
+        if f.startswith("tools/") or f.endswith("_tests.rs") or f.endswith("/tests.rs")
+    ]
+
+
+def test_host_only_test_files_stay_out(tmp_path):
+    # Every tests/*.rs of the repository is a guest program today, so the
+    # host-only cases are built on a synthetic tree: a crate's own tests/
+    # directory runs under cargo test, and so do tests.rs and *_tests.rs.
+    for name in (
+        "tests/guest.rs",
+        "tests/sub/deep.rs",
+        "lib/rust/x/tests/it.rs",
+        "lib/rust/x/src/tests.rs",
+        "lib/rust/x/src/io_tests.rs",
+        "tools/rust/h/src/main.rs",
+    ):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    assert subset.scope_files(tmp_path) == ["tests/guest.rs"]
+
+
+def test_guest_program_module_directory_is_in_scope(tmp_path):
+    # tools/fs.py builds a program from its file and the directory of
+    # modules beside it (bin/sh.rs and bin/sh/), and the guest test
+    # programs are built the same way, so a guest program's modules run
+    # inside the system and follow the subset like the program itself.
+    for name in ("tests/prog.rs", "tests/prog/part.rs"):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("mod part;\n" if name == "tests/prog.rs" else "")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    assert subset.scope_files(tmp_path) == ["tests/prog.rs", "tests/prog/part.rs"]
+
+
 def test_scope_drops_module_files_gated_on_test(tmp_path):
     src = tmp_path / "lib" / "rust" / "x" / "src"
     (src / "deep").mkdir(parents=True)
