@@ -7151,7 +7151,7 @@ made while building it:
 - **One mechanism: a checker and a ratchet.** `tools/rust/subset` parses
   each `.rs` file in scope with `syn` and prints one line per violation;
   `tools/subset.py` compares the counts per file and rule with
-  `tools/rust-subset-baseline.txt` (239 entries at the start), and
+  `tools/rust-subset-baseline.txt` (247 entries at the start), and
   `tests/test_rust_subset.py` runs it in the suite. A count over the
   baseline fails, and so does one under it, so the baseline always tells
   the truth; `--update` only lowers.
@@ -7162,6 +7162,13 @@ made while building it:
   `ffi-int` and `repr-int` became positions where `int-binary` is not
   counted; its `int-usize` (`as usize` on a word) needs types, so it is
   left to review until `Word` exists.
+- **`fmt-macro` counts `trystd`'s `print!` family** by name: those
+  macros reach `format_args!` inside `trystd`'s `macro_rules!` bodies,
+  which the checker never parses, so their calls went unseen at first.
+  Counting them raised `fmt-macro` from 127 to 181 with no code changed.
+- **`lib/rust/trystd/build.rs` is exempt from `int-binary`,** as
+  host-only code, through an `EXEMPT` entry rather than a second
+  mechanism for one file.
 - **Clippy deferred.** The pinned toolchain is `profile = "minimal"`,
   without Clippy; it would have to run per crate for the riscv target
   with `-Zbuild-std`, slow inside the suite; it cannot see the generated
@@ -7171,9 +7178,14 @@ made while building it:
   monomorphised sugar for a generic; no rule counts it.
 - **`#[derive(Debug)]`** is counted under its own rule, `derive-debug`
   (58 today). No `Debug` impl survives pruning in any program, so it
-  costs nothing at run time, but the compiler would still need
-  `core::fmt` for it. The document proposes test-only
-  (`#[cfg_attr(test, derive(Debug))]`), awaiting the owner.
+  costs nothing at run time, but `unwrap`, `expect`, `{:?}` and
+  `assert_eq!` bound it at compile time. Removing all 58 and building
+  every non-test target showed 57 serve only tests; `io::ErrorKind`'s is
+  needed by `io::Error`'s hand-written `Debug`, which `.unwrap()` on an
+  `io::Result` needs (`PoisonError`'s is the other hand-written one).
+  The document proposes test-only (`#[cfg_attr(test, derive(Debug))]`),
+  with those three kept until their callers stop unwrapping, awaiting
+  the owner.
 - **The cryptography boundary.** Three files that call crates.io
   cryptography crates are exempt from `int-binary`; `tryssh` and the
   other callers of `trycrypto` are not. The crates.io crates themselves
