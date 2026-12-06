@@ -623,6 +623,12 @@ def leaves_to_verify() -> list[list[int]]:
         else:
             w[N_USED] = starts[j] + rng.randint(0, 3) - N_ITEMS
         leaves.append(w)
+    # A key of KEY_MAX words, and of one more, laid out as the items
+    # should be: only the length is wrong.
+    for klen in (KEY_MAX, KEY_MAX + 1):
+        items = [((1, 1, *range(klen - 2)), 1), ((2, 1), 0)]
+        w, _ = leaf_words(items)
+        leaves.append(w)
     # The most items an array holds, and one more: 4 words an item.
     for n in (FS_SLOT_CAP, FS_SLOT_CAP + 1):
         items = [((1 + i // 5, 1 + i % 5), 0) for i in range(n)]
