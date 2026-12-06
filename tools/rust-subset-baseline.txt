@@ -183,7 +183,7 @@ lib/rust/trystd/src/io.rs	derive-debug	2
 lib/rust/trystd/src/io.rs	fmt-macro	3
 lib/rust/trystd/src/io.rs	int-binary	29
 lib/rust/trystd/src/io.rs	unsafe-no-safety	1
-lib/rust/trystd/src/lib.rs	int-binary	3
+lib/rust/trystd/src/lib.rs	int-binary	2
 lib/rust/trystd/src/lib.rs	unsafe-no-safety	1
 lib/rust/trystd/src/net.rs	core-fmt	10
 lib/rust/trystd/src/net.rs	derive-debug	8

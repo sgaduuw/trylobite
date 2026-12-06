@@ -9,7 +9,9 @@
 //!   literals, because `vec![0u32; 4]` is as much a `u32` as a `let`.
 //! - Binary integers are not counted where the ABI forces them: foreign
 //!   items, `extern "C" fn` signatures and `#[repr(...)]` (attribute
-//!   arguments are never scanned).
+//!   arguments are never scanned). A `macro_rules!` body gets the same:
+//!   its token scan follows `extern ... fn` up to the body, and an
+//!   `extern` block, and skips `#[...]`.
 //! - An `unsafe extern` block is a declaration, not an unsafe operation, so
 //!   `unsafe-no-safety` does not count it. Its callers still are counted.
 //! - `#[cfg(feature = "std")]` items are exempt from `int-binary` only; the
@@ -19,7 +21,7 @@
 //!   and each path that starts with a name a `use` bound to it or to an
 //!   item in it (`fmt::Result` after `use core::fmt;`), one set per file.
 
-use proc_macro2::{Spacing, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
 use syn::visit::{self, Visit};
 use syn::{
     Attribute, Expr, ExprAsync, ExprAwait, ExprClosure, ExprUnsafe, ForeignItem, ImplItem, Item,
@@ -162,6 +164,46 @@ impl<'ast> Visit<'ast> for FmtNames {
     }
 }
 
+fn is_group(tree: &TokenTree, delimiter: Delimiter) -> bool {
+    matches!(tree, TokenTree::Group(g) if g.delimiter() == delimiter)
+}
+
+/// Where a macro body's tokens stand relative to an `extern` item, so the
+/// ABI-forced positions parsed code exempts (`extern "C" fn` signatures,
+/// `extern` blocks) are exempt in a `macro_rules!` body too.
+#[derive(Clone, Copy)]
+enum MacroAbi {
+    Code,
+    /// After `extern`, and its ABI string if any.
+    Extern,
+    /// After `extern ... fn`, up to the body or the `;`.
+    Signature,
+}
+
+impl MacroAbi {
+    /// Whether binary integers in `tree` are the ABI's.
+    fn forces(self, tree: &TokenTree) -> bool {
+        match self {
+            MacroAbi::Code => false,
+            // `extern "C" { ... }`: a foreign block, all of it declarations.
+            MacroAbi::Extern => is_group(tree, Delimiter::Brace),
+            // The body that follows a signature is the code's own.
+            MacroAbi::Signature => !is_group(tree, Delimiter::Brace),
+        }
+    }
+
+    fn next(self, tree: &TokenTree) -> MacroAbi {
+        match (self, tree) {
+            (_, TokenTree::Ident(i)) if i == "extern" => MacroAbi::Extern,
+            (MacroAbi::Extern, TokenTree::Literal(_)) => MacroAbi::Extern,
+            (MacroAbi::Extern, TokenTree::Ident(i)) if i == "fn" => MacroAbi::Signature,
+            (MacroAbi::Signature, TokenTree::Punct(p)) if p.as_char() == ';' => MacroAbi::Code,
+            (MacroAbi::Signature, t) if !is_group(t, Delimiter::Brace) => MacroAbi::Signature,
+            _ => MacroAbi::Code,
+        }
+    }
+}
+
 fn is_cfg(attr: &Attribute, arg: &str) -> bool {
     attr.path().is_ident("cfg")
         && matches!(&attr.meta, Meta::List(l) if l.tokens.to_string() == arg)
@@ -291,10 +333,21 @@ impl Checker<'_> {
     fn tokens(&mut self, stream: TokenStream) {
         let mut after_dot = false;
         let mut joint_dot = false; // the previous tree was the first `.` of `..`
+        let mut after_hash = false; // the previous tree was the `#` (or `#!`) of an attribute
+        let mut abi = MacroAbi::Code;
         for tree in stream {
             let dot = matches!(&tree, TokenTree::Punct(p) if p.as_char() == '.');
             let next_joint = matches!(&tree, TokenTree::Punct(p) if dot && p.spacing() == Spacing::Joint);
+            // An attribute's arguments are not scanned in parsed code
+            // (visit_attribute), so not in a macro either: `#[repr(u32)]`.
+            let attribute = after_hash && is_group(&tree, Delimiter::Bracket);
+            let hash = matches!(&tree, TokenTree::Punct(p)
+                if p.as_char() == '#' || (after_hash && p.as_char() == '!'));
+            let forced = abi.forces(&tree);
+            abi = abi.next(&tree);
+            self.abi += usize::from(forced);
             match tree {
+                _ if attribute => {}
                 TokenTree::Ident(i) => self.ident(&i),
                 // `x.0.1` lexes its tail as the float `0.1`; after a dot a
                 // literal is a tuple index, not a float.
@@ -303,9 +356,11 @@ impl Checker<'_> {
                 TokenTree::Group(g) => self.tokens(g.stream()),
                 TokenTree::Punct(_) => {}
             }
+            self.abi -= usize::from(forced);
             // The second `.` of a range is not a field access.
             after_dot = dot && !joint_dot;
             joint_dot = next_joint;
+            after_hash = hash;
         }
     }
 
@@ -597,5 +652,15 @@ mod tests {
     }
     #[test] fn fmt_bindings_in_test_code_do_not_leak() {
         assert!(rules("#[cfg(test)] mod tests { use core::fmt::Display; } fn g<T: Display>() {}").is_empty());
+    }
+    #[test] fn abi_forced_ints_inside_macro_rules_are_allowed() {
+        assert!(rules("macro_rules! main { ($run:path) => { #[unsafe(no_mangle)] pub extern \"C\" fn main() -> i32 { 0 } } }").is_empty());
+    }
+
+    #[test] fn macro_abi_ints_stop_at_the_body() {
+        // The signature's ints are the ABI's; the body's are the code's.
+        assert_eq!(rules("macro_rules! m { () => { pub extern \"C\" fn f(a: i32) -> i64 { let b: u32 = 0; 0 } } }"),
+                   ["int-binary"]);
+        assert_eq!(rules("macro_rules! m { () => { #[repr(u32)] enum E { A } } }"), Vec::<&str>::new());
     }
 }
