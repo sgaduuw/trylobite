@@ -644,6 +644,80 @@ def test_httpd_refuses_a_missing_root(shell):
     )
 
 
+# tests/tcpfill.rs: connections to a port from threads, and a listener that
+# holds ipd's entries. 3^6 pages, as tests/test_tcp_limit.py: shell.s's 243,
+# ipd's own and its heap for the most entries held at once (nine, at 8
+# pages each), rounded up to a power of 3.
+FILL_RAM_PAGES = 729
+# Ticks tcpfill waits for its connections to be made, and tcplimit's
+# hold for httpd to start. Ticks are steps while the machine is busy, and
+# loading httpd and its first connections take a few million; the wait is
+# well inside the 15,000,000 or so ticks a connect goes on sending its SYN
+# for, and inside httpd's own timeout and keepalive (60 seconds, a
+# microsecond a tick under --clock: 60,000,000 ticks), which these tests
+# set so that no idle connection is closed meanwhile.
+FILL_TICKS = 10_000_000
+HOLD_TICKS = 30_000_000
+
+
+def test_httpd_limit_follows_workers(shell):
+    # workers=1: limit 2*1+1 = 3. Four idle clients: three get in, the
+    # fourth's SYN is dropped. A listener of another port still has room.
+    disk = www_disk(FILES, programs=(ROOT / "tests/tcpfill.rs",))
+    line = (
+        f"workers=1 keepalive=60 timeout=60 httpd -p {PORT} 2> log &\n"
+        f"tcpfill {PORT} 4 {FILL_TICKS}\n"
+        "kill %1\n"
+    )
+    result = run_image(
+        shell,
+        input=line,
+        disk=disk,
+        link="loop",
+        clock=NO_CLOCK,
+        ram_pages=FILL_RAM_PAGES,
+        max_steps=60_000_000,
+    )
+    assert result.exit_code == 0, result.console
+    assert "in 3 of 4\n" in result.after_boot, result.after_boot
+    assert "other ok\n" in result.after_boot, result.after_boot
+
+
+def test_httpd_limit_is_at_most_20(shell):
+    # workers=24 would be 49: more than ipd's 28 reservable entries, so
+    # refused. It is held to 20, and httpd listens. (-n 0 ends it at once.
+    # Twenty connections cannot be shown on a looped link: each is two of
+    # ipd's 32 entries, and a connect needs one that no listener holds.)
+    disk = www_disk(FILES)
+    line = f"workers=24 httpd -n 0 -p {PORT}\n"
+    result = run_image(
+        shell, input=line, disk=disk, link="loop", clock=NO_CLOCK, max_steps=20_000_000
+    )
+    assert result.exit_code == 0, result.console
+    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
+    assert out == f"$ {line}http://10.0.0.2:{PORT}/\n$ \n", out
+
+
+def test_httpd_is_refused_when_ipd_has_no_room(shell):
+    # Another listener holds 24 of ipd's 28 reservable entries, so 4 are
+    # left: the default limit would fit, httpd's 17 (workers=8, 2*8+1)
+    # does not. The refusal is fatal, as any startup error is.
+    disk = www_disk(FILES, programs=(ROOT / "tests/tcpfill.rs",))
+    line = f"tcpfill hold 7091 24 {HOLD_TICKS} | {{ read held; httpd -p {PORT}; }}\n"
+    result = run_image(
+        shell,
+        input=line,
+        disk=disk,
+        link="loop",
+        clock=NO_CLOCK,
+        ram_pages=FILL_RAM_PAGES,
+        max_steps=60_000_000,
+    )
+    assert result.exit_code == 0, result.console
+    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
+    assert "httpd: no space left\nsh: exit 1\n" in out, out
+
+
 def test_httpd_logs_control_characters_escaped(shell):
     # A request line or host holding a CR or other control byte cannot
     # make a log line of its own, nor end its quotes.

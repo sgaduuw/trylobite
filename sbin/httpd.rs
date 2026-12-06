@@ -68,6 +68,10 @@ use trystd::time::{Duration, Instant, SystemTime};
 
 trystd::main!(run);
 
+/// The most connections httpd's port may hold: 20, so that with sshd's 4
+/// and telnetd's 4 (ipd's default for a listener) it adds up to the 28
+/// entries ipd will reserve (its 32 less UNRESERVED, include/layout.s).
+const LISTEN_MAX: u32 = 20;
 const USAGE: &str = "usage: httpd [-n COUNT] [-p PORT]";
 /// The most a request head may take, its empty line too.
 const HEAD_MAX: usize = 4096;
@@ -213,6 +217,15 @@ impl Shared {
     }
 }
 
+/// The most connections the listening port may hold at once, accepted
+/// or not (ipd keeps that many entries back for it, so a burst here
+/// cannot take every one): `workers` being served, `workers` in the
+/// queue, one in main's hand, at most LISTEN_MAX. A listen that would
+/// over-commit ipd is refused, and httpd ends, as for any startup error.
+fn listen_limit(workers: usize) -> u32 {
+    (2 * workers as u32 + 1).min(LISTEN_MAX)
+}
+
 fn run() -> Result<i32, Message> {
     let Some((count, port)) = options() else {
         eprintln!("{USAGE}");
@@ -228,7 +241,9 @@ fn run() -> Result<i32, Message> {
             Err(e) => return Err(Message::new(format!("{root}: {e}"))),
         }
     }
-    let listener = TcpListener::bind((net::Ipv4Addr::UNSPECIFIED, port))?;
+    let workers = config.workers;
+    let listener =
+        TcpListener::bind_with_limit((net::Ipv4Addr::UNSPECIFIED, port), listen_limit(workers))?;
     println!("http://{}/", listener.local_addr()?);
     io::stdout().flush()?;
     // Standard output is done with, so that whoever reads it sees its end.
@@ -238,7 +253,6 @@ fn run() -> Result<i32, Message> {
     }
 
     let timeout = Some(Duration::from_secs(config.timeout.into()));
-    let workers = config.workers;
     let shared = Arc::new(Shared {
         conns: Queue::new(workers),
         log: Log { lines: Queue::new(LOG_LINES), dropped: AtomicU32::new(0) },

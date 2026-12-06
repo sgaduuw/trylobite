@@ -4,8 +4,10 @@
 #   wwwroot=/var/www
 #   vhost.site1.name=www.example.nl example.nl
 #   vhost.site1.wwwroot=/srv/example
-# workers is how many connections are served at once (1 to 24); timeout
-# the seconds a request head may take, and a write may wait (1 to 600);
+# workers is how many connections are served at once (1 to 24), and sets
+# how many the port may hold, 2 * workers + 1 but at most 20 (ipd keeps
+# that many entries for it; if it has no room, httpd does not start);
+# timeout the seconds a request head may take, and a write may wait (1 to 600);
 # keepalive the seconds an idle connection is kept for another request
 # (0 to 600, 0 closes after every reply). Their defaults:
 #   workers=8
