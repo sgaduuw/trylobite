@@ -164,7 +164,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 21 | `write(fd, buffer, n)` | `iocall` with `IO_WRITE`: how many were written |
 | 22 | `fdflags(fd, flags)` | sets descriptor `fd`'s flags: `FD_NOINHERIT` (1), a child does not get a copy, or 0: 0; −8 if `fd` names nothing, −10 another flag |
 | 23 | `call(pid, w1, w2, w3, w4)` | sends four words to process `pid` and waits for its reply: the reply's four words in `a0` to `a3`; `a0` −2 if there is no such process or it ends first, −3 if `pid` is the caller, −10 if `w1` is negative (an `IO_` operation, which only a descriptor sends) |
-| 24 | `receive()` | waits for a call: `a0` the caller, `a1` to `a4` its words, `a5` its process (the caller's own number, unless it is a thread); or `a0` `FROM_KERNEL` (−1) and `a1` `NOTE_ENDED` (0), `a2` a process that ended, or `a1` `NOTE_IRQ` (1), `a2` a device source the caller drives that interrupted, or `a1` `NOTE_CLOSED` (2), `a2` a handle of the caller's that no descriptor names any more, or `a1` `NOTE_SIGNAL` (3), `a2` a process that notified the caller, or `a1` `NOTE_ALARM` (4), the caller's alarm went off, or `a1` `NOTE_INTR` (5), `a2` the caller whose call it holds, as `a0` named it, which has a caught signal waiting (Signals) |
+| 24 | `receive()` | waits for a call: `a0` the caller, `a1` to `a4` its words, `a5` its process (the caller's own number, unless it is a thread); or `a0` `FROM_KERNEL` (−1) and `a1` `NOTE_ENDED` (0), `a2` a process or thread that ended, or `a1` `NOTE_IRQ` (1), `a2` a device source the caller drives that interrupted, or `a1` `NOTE_CLOSED` (2), `a2` a handle of the caller's that no descriptor names any more, or `a1` `NOTE_SIGNAL` (3), `a2` a process that notified the caller, or `a1` `NOTE_ALARM` (4), the caller's alarm went off, or `a1` `NOTE_INTR` (5), `a2` the caller whose call it holds, as `a0` named it, which has a caught signal waiting (Signals) |
 | 25 | `reply(pid, w1, w2, w3, w4)` | ends the call of process `pid`, which this process received: 0; −2 if `pid` is not waiting for its reply |
 | 26 | `copyin(pid, from, to, n)` | copies `n` trytes from `from` in process `pid`, whose call this process holds, to its own `to`: 0; −2 as `reply`, −12 if either range is not all mapped, when nothing is copied |
 | 27 | `copyout(pid, from, to, n)` | copies `n` trytes from its own `from` to `to` in process `pid`: as `copyin` |
@@ -1153,18 +1153,18 @@ And it carries TCP. A connection is a descriptor, reserved before the
 work and filled last (Descriptors): `IP_CONNECT`, an address and a port,
 answers with one once the handshake is done, or with `E_REFUSED` (the
 other end reset it: nothing listens there), `E_TIMEDOUT` or `E_NOROUTE`,
-or `E_NOSPC` (every connection in use, or the server's heap cannot grow
-for a new one's buffers). Its descriptor is reserved when the call
+or `E_NOSPC` (no connection free that a listener has not reserved, or the
+server's heap cannot grow for a new one's buffers). Its descriptor is reserved when the call
 arrives, so a caller with none free hears `E_MFILE` before anything is
 sent, and keeps it reserved through the handshake; another thread of the
 process can connect meanwhile, with a descriptor of its own. A process
-listens on one port with `IP_LISTEN` (0 stops), and `IP_ACCEPT` waits
-for a connection to it: the descriptor, then the other end's address and
-port. An accept with no descriptor free is `E_MFILE` and leaves the
+listens on one port with `IP_LISTEN(port, limit)` (port 0 stops, and
+ignores the limit), and `IP_ACCEPT` waits for a connection to it: the
+descriptor, then the other end's address and port. An accept with no descriptor free is `E_MFILE` and leaves the
 connection queued as it was, with what came on it, for a later accept;
 the other end hears nothing of it. The handshake does not wait for
-accept: up to 32 connections at once, in use or waiting to be
-accepted. `read` on a connection waits for data and gives 0 once the
+accept: up to `NTCP` (32) connections at once, in use or waiting to be accepted,
+shared out by the listeners' limits (below). `read` on a connection waits for data and gives 0 once the
 other end has closed; `write` waits until all of it is queued; either
 fails with `E_RESET` once the other end reset the connection, or
 `E_TIMEDOUT` once it stopped answering, except that a write with some of
@@ -1192,6 +1192,43 @@ one still reads, and closing the last descriptor closes the connection
 once what was written has been delivered. A listener that ends resets
 what it had not accepted. A connection to port 7 that nobody listens on
 is the echo service.
+
+**Listener limits.** Every listener has a limit, `limit` in `IP_LISTEN`:
+the most connections its port may hold at once, waiting to be accepted,
+accepted or closing, each counting until its entry is free again (the
+echo service's and outgoing connections do not count to a listener, even
+on its port). 0 is `LISTEN_DEFAULT` (4), below 0 is `E_INVAL`. A SYN
+past the limit is dropped, never answered with a reset, so the client
+sends it again as it does when ipd has no entry free; it is taken once
+one of the port's connections is gone. A limit is also a reservation:
+ipd keeps the port's limit in entries for it, and what the port does not
+hold is held back from everyone else, so one busy port cannot take the
+entries another needs. The limits of all listeners together may be at
+most 28, the 32 less `UNRESERVED` (4), which no reservation may cover.
+An `IP_LISTEN` that would pass it is `E_NOSPC`, and changes nothing: a
+caller that listened before keeps its port and limit. A listen again
+replaces the port and limit, checked as if the old reservation were gone.
+`IP_LISTEN` with port 0, and the end of the process or thread that
+listened, free the reservation at once, but not the entries. After a
+stop, the connections not yet accepted stay queued to that process or
+thread, each holding its entry, until it ends (or accepts them, having
+listened again); its end resets those at once and frees their entries.
+Accepted connections hold theirs, after a stop or an end, until each is
+free. An outgoing connection (`IP_CONNECT`)
+or a SYN to the echo service is taken only while more entries are free
+than the listeners hold back, so a connect with none is `E_NOSPC` and
+such a SYN is dropped; with 28 reserved, that is the 4 unreserved
+entries and no more. A SYN to a listener under its limit takes an entry
+only while more are free than the other listeners hold back: it may use
+what its own port holds back and what nobody does, never another
+port's. Entries counted to no listener (a thread's accepted connections
+once it listens on another port, the unaccepted ones of a stopped
+listener, a stopped service's closing ones) can leave fewer free than
+are held back, and the SYN is then dropped until some are free.
+Counting walks the 32 entries on each SYN and connect. A SYN to port 0 is refused, as one to any port nobody listens
+on. A reservation is of entries only: an entry's rings are taken from
+ipd's heap when it is first used, so a machine too small for the heap to
+grow still drops SYNs.
 
 **Time limits.** `iocall(fd, IO_TIMEOUT, read, write)` gives the
 connection a limit for each, in ticks: from then on a read that waits
@@ -1997,10 +2034,14 @@ environment, which is the file's keys:
 #   wwwroot=/var/www
 #   vhost.site1.name=www.example.nl example.nl
 #   vhost.site1.wwwroot=/srv/example
-# workers is how many connections are served at once (1 to 24); timeout
-# the seconds a request head may take, and a write may wait (1 to 600);
+# workers is how many connections are served at once (1 to 24), and sets
+# how many the port may hold, 2 * workers + 1 but at most 20 (ipd keeps
+# that many entries for it; if it has no room, httpd does not start);
+# timeout the seconds a request head may take, and a write may wait (1 to 600);
 # keepalive the seconds an idle connection is kept for another request
-# (0 to 600, 0 closes after every reply). Their defaults:
+# (0 to 600, 0 closes after every reply); it gives way within a second
+# to a client that waits, or when the port holds all it may. Their
+# defaults:
 #   workers=8
 #   timeout=10
 #   keepalive=5
@@ -2080,8 +2121,13 @@ closes unlogged. `keepalive` (seconds, 0 to 600, 5 if not given) is how
 long a connection may idle after a reply, 0 closing at once. A worker
 waits on an idle connection in slices of one second, each a read with a
 one-second limit (`IO_TIMEOUT`, above), and looks for a connection
-waiting between them, which it gives way to by closing the idle one. A
-slice that times out is "look again", never a failure. Ticks are machine
+waiting between them, which it gives way to by closing the idle one. It
+also gives way after a slice when httpd holds as many connections as its
+listen limit (below), accepted and not yet closed: served, queued and
+the one `main` holds. ipd drops a SYN past the limit, so then nobody can
+wait in the queue to be seen, and from 20 workers on, where the limit is
+no more than the workers, a new client would otherwise wait out a whole
+keepalive. A slice that times out is "look again", never a failure. Ticks are machine
 steps, so on a busy machine a one-second slice may be short. A line for
 the log that finds its queue (256 lines) full is dropped, not waited for,
 and counted: the logger says `httpd: N log lines dropped` on standard
@@ -2093,6 +2139,20 @@ holds a 19,629-byte buffer and a 4,096-byte head buffer: a worker is
 about 40,000 trytes (two pages), so the default 8 take about 16 pages
 and 24 about 49; a machine of RAM too small for them cannot start httpd
 (`workers=1` is the key for a small one).
+
+**The listen limit.** httpd's port may hold `min(2 * workers + 1, 20)`
+connections at once (Listener limits, above): the ones served, the
+ones queued, and the one `main` holds. ipd keeps that many entries for
+it, 17 at the default 8 workers and 20 from 10 on, and drops a SYN past
+them, so a burst of clients cannot fill ipd and lock `sshd` and
+`telnetd` out. 20 and the 4 each of `sshd` and `telnetd` (they bind with
+the default, `LISTEN_DEFAULT`) make the 28 ipd will reserve; from 10
+workers on, the queue holds fewer connections than the workers would
+like and a client waits in its own retries. With all three running,
+28 entries are reserved, so `nc -l` is refused (its `bind` fails with
+`E_NOSPC`, "no space left") until one of them stops; that is the
+reservation working. A listen ipd cannot fit makes httpd say `httpd: no space left`
+and exit 1, so it shows in `svctl ls stopped`, as a refused config does.
 
 httpd's program is 61,879 trytes (4 image pages), up from 48,698 (3) on
 main before HTTP/1.1 and the pool (measured 2026-12-05, `built`), and from

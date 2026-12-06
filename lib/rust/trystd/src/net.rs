@@ -341,14 +341,24 @@ pub struct TcpListener {
 
 impl TcpListener {
     /// Listen on the port of `addr` (IP_LISTEN), in place of any port
-    /// this process listened on. Its address part is ignored: the
+    /// this process listened on, with the default limit
+    /// (`bind_with_limit` with 0). Its address part is ignored: the
     /// machine has one.
     pub fn bind<A: ToSocketAddrs>(addr: A) -> io::Result<TcpListener> {
+        TcpListener::bind_with_limit(addr, 0)
+    }
+
+    /// `bind`, with `limit` as the most connections the port may hold at
+    /// once, accepted or not. ipd reserves that many entries for the
+    /// port, so no other port can take them: 0 is the default, and
+    /// `StorageFull` means the limits of all listeners would pass what
+    /// ipd may reserve.
+    pub fn bind_with_limit<A: ToSocketAddrs>(addr: A, limit: u32) -> io::Result<TcpListener> {
         let port = addr.to_socket_addr()?.port;
         if port == 0 {
             return Err(io::Error::from_raw(sys::E_INVAL));
         }
-        IP.call(sys::IP_LISTEN, &[port as i32])?;
+        IP.call(sys::IP_LISTEN, &[port as i32, limit as i32])?;
         Ok(TcpListener { port })
     }
 
@@ -371,7 +381,7 @@ impl TcpListener {
 
 impl Drop for TcpListener {
     fn drop(&mut self) {
-        let _ = IP.call(sys::IP_LISTEN, &[0]);
+        let _ = IP.call(sys::IP_LISTEN, &[0, 0]);
     }
 }
 

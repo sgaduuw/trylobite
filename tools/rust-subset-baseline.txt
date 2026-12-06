@@ -183,7 +183,7 @@ lib/rust/trystd/src/lib.rs	unsafe-no-safety	1
 lib/rust/trystd/src/net.rs	core-fmt	10
 lib/rust/trystd/src/net.rs	derive-debug	8
 lib/rust/trystd/src/net.rs	fmt-macro	2
-lib/rust/trystd/src/net.rs	int-binary	59
+lib/rust/trystd/src/net.rs	int-binary	61
 lib/rust/trystd/src/os.rs	derive-debug	3
 lib/rust/trystd/src/os.rs	int-binary	32
 lib/rust/trystd/src/process.rs	core-fmt	8
@@ -220,7 +220,7 @@ sbin/fsck.rs	unsafe-no-safety	3
 sbin/httpd.rs	alloc-other	5
 sbin/httpd.rs	core-fmt	1
 sbin/httpd.rs	fmt-macro	19
-sbin/httpd.rs	int-binary	25
+sbin/httpd.rs	int-binary	26
 sbin/ifconfig.rs	int-binary	5
 sbin/nologin.rs	int-binary	1
 sbin/ntpctl.rs	fmt-macro	15
@@ -271,8 +271,12 @@ tests/svcparent.rs	int-binary	9
 tests/svcparse.rs	int-binary	2
 tests/svcterm.rs	int-binary	2
 tests/svcwho.rs	int-binary	9
+tests/tcpfill.rs	fmt-macro	4
+tests/tcpfill.rs	int-binary	9
+tests/tcplimit.rs	fmt-macro	2
+tests/tcplimit.rs	int-binary	14
 tests/tcpmany.rs	fmt-macro	1
-tests/tcpmany.rs	int-binary	1
+tests/tcpmany.rs	int-binary	2
 tests/tcpthreads.rs	fmt-macro	4
 tests/tcpthreads.rs	int-binary	1
 tests/tcptimeout.rs	fmt-macro	10
@@ -292,5 +296,5 @@ user/rust/ipd/src/lib.rs	int-binary	38
 user/rust/ipd/src/lib.rs	unsafe-no-safety	3
 user/rust/ipd/src/sys.rs	int-binary	79
 user/rust/ipd/src/sys.rs	unsafe-no-safety	18
-user/rust/ipd/src/tcp.rs	int-binary	94
+user/rust/ipd/src/tcp.rs	int-binary	96
 user/rust/ipd/src/udp.rs	int-binary	49

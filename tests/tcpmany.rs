@@ -18,7 +18,7 @@ fn bad() -> io::Error {
 }
 
 fn run() -> io::Result<()> {
-    let listener = TcpListener::bind((ADDR, PORT))?;
+    let listener = TcpListener::bind_with_limit((ADDR, PORT), N as u32)?;
     let mut mine = Vec::new();
     let mut theirs = Vec::new();
     // Connects and accepts go one at a time, so the Nth of each are a pair.

@@ -76,8 +76,8 @@ writing (entries in `tools/rust-subset-baseline.txt`, summed per rule).
 |---|---|---|---|---|---|
 | `dyn-trait` | each `dyn Trait` type, in a `Box`, a reference or anywhere | forbidden | vtables, trait objects and their coercions are a large piece of a compiler, and static dispatch says the same without them | a generic, or an enum of the cases | 4 in 2 files |
 | `float` | each `f32`/`f64` type and each float literal | forbidden | Rust's `f32` and `f64` are binary IEEE floats, which detrytus runs on a coprocessor device rather than its own ternary floats (detrytus `docs/rust.md`, Floating point); printing them takes a seventh of the `core` items trylobite reaches (The measurement) | ternary fixed point, or a `Word` count of small units | 19 in 2 files |
-| `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32`/`B64` where binary | 2,660 in 168 files |
-| `fmt-macro` | each `format!`, `format_args!`, `write!` and `writeln!`, and each of `trystd`'s `print!`, `println!`, `eprint!` and `eprintln!` | forbidden | the `core::fmt` machinery behind them is the largest module of `core` that trylobite reaches | trylobite's own writers of decimal, hex and padded fields in `trystd`, added during the migration | 283 in 36 files |
+| `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32`/`B64` where binary | 2,689 in 170 files |
+| `fmt-macro` | each `format!`, `format_args!`, `write!` and `writeln!`, and each of `trystd`'s `print!`, `println!`, `eprint!` and `eprintln!` | forbidden | the `core::fmt` machinery behind them is the largest module of `core` that trylobite reaches | trylobite's own writers of decimal, hex and padded fields in `trystd`, added during the migration | 289 in 38 files |
 | `core-fmt` | each path through `core::fmt`, `alloc::fmt` or `std::fmt`, `use` items included, and each path that starts with a name a `use` binds to that module or to an item in it (`fmt::Result` after `use core::fmt;`) | forbidden | as `fmt-macro`: a `Display` impl or a `fmt::Write` bound pulls in the same machinery | as `fmt-macro` | 57 in 12 files |
 | `derive-debug` | each `Debug` in a `#[derive(...)]` | `Debug` only in the host test build, as `#[cfg_attr(test, derive(Debug))]`; a plain derive is outside the subset | `Debug` is `core::fmt`; see `derive-debug`, below | `#[cfg_attr(test, derive(Debug))]` on the type; never a plain derive | 57 in 17 files |
 | `derive-nonstd` | each derive other than `Clone Copy PartialEq Eq PartialOrd Ord Debug Default Hash` | limited: none allowed today | a procedural derive is a host program the compiler would have to run | write the impl by hand; a derive that earns its place is added here and to the checker | 0; a derive inside `cfg_attr` is not seen (Exemptions) |
@@ -230,7 +230,7 @@ and `derive-debug` is held at its baseline like the others.
   condition must be exactly `test`: `all(test, ...)`, `any(...)` and
   `not(...)` are not understood there.
 - **Guest test programs are in scope.** The suite's own programs,
-  `tests/*.rs` at the top of the repository (30 today: each has a `main`,
+  `tests/*.rs` at the top of the repository (32 today: each has a `main`,
   none is gated on `cfg(test)`, and `tools/fs.py` builds them for
   detrytus), run inside the system, so they follow the subset like `bin/`
   and `sbin/`. `tools/subset.py` picks them by path, `tests/NAME.rs`; a

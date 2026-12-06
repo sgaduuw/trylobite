@@ -236,10 +236,11 @@ def echo_request(n: int) -> list[int]:
     return message
 
 
-def tcp_syn(offset: int, sport: int = 1000) -> list[int]:
-    """A TCP SYN from 10.0.0.9 port sport to our port 7, the echo
-    service, with a data offset of offset words and its checksum."""
-    segment = [*be(sport, 2), *be(7, 2), *be(1, 4), *be(0, 4)]
+def tcp_syn(offset: int, sport: int = 1000, dport: int = 7) -> list[int]:
+    """A TCP SYN from 10.0.0.9 port sport to our port dport, by default 7,
+    the echo service, with a data offset of offset words and its
+    checksum."""
+    segment = [*be(sport, 2), *be(dport, 2), *be(1, 4), *be(0, 4)]
     segment += [offset << 4, 2, *be(4096, 2), 0, 0, 0, 0]
     pseudo = be(OURS + 7, 4) + be(OURS, 4) + [0, 6, *be(len(segment), 2)]
     segment[16:18] = be(checksum(pseudo + segment), 2)
@@ -323,7 +324,7 @@ def test_a_peer_gets_no_answer_to_a_malformed_packet():
     image = build(
         f"""
         .gp   USER_GP
-        {ip_call("IP_LISTEN", 9000)}
+        {ip_call("IP_LISTEN", 9000, 0)}
         {ip_call("IP_ACCEPT")}
         mv    s1, a0
         {exit_with("s1")}
@@ -354,6 +355,39 @@ def test_a_peer_gets_no_answer_to_a_malformed_packet():
     assert seen["udp"] is not None and seen["tcp"] is not None, seen
     assert [g for g in seen["udp"] if g and g[3] == b"evil"] == [], seen
     assert [g for g in seen["tcp"] if g and g[:2] == (6, 1001)] == [], seen
+
+
+def test_a_syn_to_port_0_is_refused():
+    # Nobody can listen on port 0, so a SYN to it is reset, as to any
+    # port nobody listens on: it must not be taken for a process that
+    # listens on no port (ipd's ports table holds 0 for those). The
+    # program then takes a connection on port 9000 and ends.
+    image = build(
+        f"""
+        .gp   USER_GP
+        {ip_call("IP_LISTEN", 9000, 0)}
+        {ip_call("IP_ACCEPT")}
+        mv    s1, a0
+        {exit_with("s1")}
+""",
+        ip=True,
+    )
+    hello = udp(7, b"hello", csum=0)
+    seen = {}
+
+    def talk(wire):
+        # The echo service answers once the IP server is up.
+        for _ in range(100):
+            peer_send(wire, hello)
+            if until_answer(wire, lambda g: g[3] == b"hello", 0.3) is not None:
+                break
+        peer_send(wire, ipv4(40, 6) + tcp_syn(5, sport=1003, dport=0))
+        seen["rst"] = until_answer(wire, lambda g: g[:3] == (6, 1003, 0x14))
+        tcp_peer.Peer(wire, 9000).open()
+
+    result = tcp_peer.run_with_peer(image, build_ram_pages(image, False), talk)
+    assert result.code_of(0) == 0, result.console
+    assert seen["rst"] is not None, seen
 
 
 def test_with_no_link_a_ping_fails():
@@ -866,7 +900,7 @@ def test_a_connection_to_its_own_port_carries_data_both_ways():
     # connecting end, s2 the accepted one.
     result = run(
         report(
-            ip_call("IP_LISTEN", 9000),
+            ip_call("IP_LISTEN", 9000, 0),
             ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
             ip_call("IP_ACCEPT")
             + "\n        mv    s2, a0\n        mv    s3, a1\n        mv    s4, a2",
@@ -906,8 +940,8 @@ def test_tcp_calls_refuse_what_cannot_be_done():
     result = run(
         report(
             ip_call("IP_ACCEPT"),  # not listening
-            ip_call("IP_LISTEN", 65536),
-            ip_call("IP_LISTEN", -1),
+            ip_call("IP_LISTEN", 65536, 0),
+            ip_call("IP_LISTEN", -1, 0),
             ip_call("IP_CONNECT", 0, 80),
             ip_call("IP_CONNECT", OURS, 0),
             ip_call("IP_CONNECT", OURS, 9000),  # nobody listens
@@ -927,6 +961,23 @@ def test_tcp_calls_refuse_what_cannot_be_done():
         0,
         L["E_NOROUTE"],
     ], result.console
+
+
+def test_listen_limits():
+    # A listener's limit may be NTCP - UNRESERVED (28) at most.
+    room = L["NTCP"] - L["UNRESERVED"]
+    result = run(
+        report(
+            ip_call("IP_LISTEN", 9000, -1),  # negative limit
+            ip_call("IP_LISTEN", 0, -1),  # a stop ignores the limit
+            ip_call("IP_LISTEN", 9000, room + 1),  # more than may be reserved
+            ip_call("IP_LISTEN", 9000, room),  # all of it
+            ip_call("IP_LISTEN", 9001, room),  # replaces its own: fits
+            ip_call("IP_LISTEN", 9001, 0),  # the default
+            ip_call("IP_LISTEN", 0, 0),
+        )
+    )
+    assert said(result) == [L["E_INVAL"], 0, L["E_NOSPC"], 0, 0, 0, 0], result.console
 
 
 def connect_retrying(port: int) -> str:
@@ -967,7 +1018,7 @@ def test_a_stream_longer_than_the_buffers_arrives_whole_and_in_order(pause):
     child = f"""
         .gp   USER_GP
         {grow}
-        {ip_call("IP_LISTEN", 9000)}
+        {ip_call("IP_LISTEN", 9000, 0)}
         {ip_call("IP_ACCEPT")}
         mv    s1, a0
         li    s4, {pause + 1}
@@ -1037,7 +1088,7 @@ def test_a_listener_that_ends_resets_what_it_did_not_accept():
     # made to it is reset, and init's read says so.
     child = f"""
         .gp   USER_GP
-        {ip_call("IP_LISTEN", 9000)}
+        {ip_call("IP_LISTEN", 9000, 0)}
         li    s1, 30000                # time for init to connect
 1:      addi  s1, s1, -1
         bnez  s1, 1b
@@ -1064,7 +1115,7 @@ def test_a_listener_that_ends_resets_what_it_did_not_accept():
 def test_shutdown_ends_one_direction_and_leaves_the_other():
     result = run(
         report(
-            ip_call("IP_LISTEN", 9000),
+            ip_call("IP_LISTEN", 9000, 0),
             ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
             ip_call("IP_ACCEPT") + "\n        mv    s2, a0",
             io("SYS_WRITE", "s1", "hello", 5),
@@ -1123,7 +1174,7 @@ def test_an_accept_with_no_descriptor_free_leaves_the_connection_queued():
     # reset, as it reads the answer.
     result = run(
         report(
-            ip_call("IP_LISTEN", 9000),
+            ip_call("IP_LISTEN", 9000, 0),
             ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
             io("SYS_WRITE", "s1", "hello", 5),
             fill_from("s1", 1),
@@ -1152,7 +1203,7 @@ def test_a_connect_with_no_descriptor_free_sends_nothing():
     # next connection takes the one after the first's.
     result = run(
         report(
-            ip_call("IP_LISTEN", 9000),
+            ip_call("IP_LISTEN", 9000, 0),
             ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
             ip_call("IP_ACCEPT"),
             fill_from("s1", 2),
@@ -1178,7 +1229,7 @@ def test_two_threads_connect_at_once_each_with_its_own_descriptor():
     # the next, and works. The thread's fails, and 0 is free again.
     result = run(
         report(
-            ip_call("IP_LISTEN", 9000),
+            ip_call("IP_LISTEN", 9000, 0),
             thread("t_side", "t_stack"),
             until("s8", "ST_REPLY") + "\n        li    a0, 0",
             ip_call("IP_CONNECT", OURS, 9000),
@@ -1202,7 +1253,7 @@ def test_a_tcp_read_that_cannot_copy_out_leaves_the_octets():
     # and none waits for ever.
     result = run(
         report(
-            ip_call("IP_LISTEN", 9000),
+            ip_call("IP_LISTEN", 9000, 0),
             ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
             ip_call("IP_ACCEPT") + "\n        mv    s2, a0",
             io("SYS_WRITE", "s1", "hello", 5),
@@ -1233,7 +1284,7 @@ def test_read_into_a_faulting_buffer():
     # and then its end.
     result = run(
         report(
-            ip_call("IP_LISTEN", 9000),
+            ip_call("IP_LISTEN", 9000, 0),
             ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
             ip_call("IP_ACCEPT") + "\n        mv    s2, a0",
             io("SYS_WRITE", "s1", "hello", 5),
@@ -1286,7 +1337,7 @@ def test_a_tcp_write_whose_copy_in_fails_part_way_says_how_much_went_in():
     grow, big, end = heap_end(tbuf)
     result = run(
         report(
-            grow + ip_call("IP_LISTEN", 9000),
+            grow + ip_call("IP_LISTEN", 9000, 0),
             ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
             ip_call("IP_ACCEPT") + "\n        mv    s2, a0",
             io("SYS_WRITE", "s1", end, 5),
@@ -1316,7 +1367,7 @@ def test_a_tcp_write_held_when_the_connection_resets_says_how_much_went_in():
     grow, source, _ = heap_end(held)
     listener = f"""
         .gp   USER_GP
-        {ip_call("IP_LISTEN", 9000)}
+        {ip_call("IP_LISTEN", 9000, 0)}
         {GO}
         li    a1, 0
         {EXIT}
@@ -1474,7 +1525,7 @@ def test_a_transfer_across_the_rings_ends_arrives_whole():
     result = run(
         report(
             grow + fill_pattern(first + tbuf),
-            ip_call("IP_LISTEN", 9000),
+            ip_call("IP_LISTEN", 9000, 0),
             ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
             ip_call("IP_ACCEPT") + "\n        mv    s2, a0",
             io("SYS_WRITE", "s2", PAT, 4000),
@@ -1559,7 +1610,7 @@ def send_to_peer() -> str:
 2:      addi  t1, t1, 1
         li    t3, {TO_PEER}
         blt   t1, t3, 1b
-        {ip_call("IP_LISTEN", 9000)}
+        {ip_call("IP_LISTEN", 9000, 0)}
         {ip_call("IP_ACCEPT")}
         mv    s1, a0
         {io("SYS_WRITE", "s1", start, TO_PEER)}
@@ -1684,7 +1735,7 @@ def test_buffers_are_reused():
     # buffers the one before gave back.
     result = run(
         report(
-            ip_call("IP_LISTEN", 9000) + ipd_pages(),  # once it serves
+            ip_call("IP_LISTEN", 9000, 0) + ipd_pages(),  # once it serves
             connect_and_close() + ipd_pages(),
             "        li    s5, 19\n3:"
             + connect_and_close()
