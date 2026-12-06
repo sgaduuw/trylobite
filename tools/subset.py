@@ -64,9 +64,10 @@ HEADER = """\
 # one way.
 #
 # To lower it after a fix, run: uv run python tools/subset.py --update
-# That lowers counts and drops entries that reached 0. Never edit a count
-# up by hand: fix the code, or exempt the file in tools/subset.py with a
-# reason.
+# That lowers counts and drops entries that reached 0. Raise a count by
+# hand only with the reason stated in the pull request, where review sees
+# it; otherwise fix the code, or exempt the file in tools/subset.py with
+# a reason.
 #
 # PATH<TAB>RULE<TAB>COUNT
 """
@@ -203,18 +204,38 @@ def violations(files: list[str], root: Path = ROOT) -> Counts:
     return dict(counts)
 
 
-def read_baseline(path: Path = BASELINE) -> Counts:
+# The path defaults are looked up at call time, not bound at definition,
+# so a caller (or a test) that points BASELINE elsewhere is obeyed.
+
+
+def read_baseline(path: Path | None = None) -> Counts:
+    """The baseline's counts. A missing file, or a line that is not
+    PATH<TAB>RULE<TAB>COUNT (a merge conflict's markers, say), is a
+    SubsetError naming the line."""
+    path = path or BASELINE
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        raise SubsetError(f"{path}: no baseline (write one with --init)") from None
     counts: Counts = {}
-    for line in path.read_text().splitlines():
-        if line and not line.startswith("#"):
-            file, rule, count = line.split("\t")
-            counts[(file, rule)] = int(count)
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line or line.startswith("#"):
+            continue
+        fields = line.split("\t")
+        if len(fields) != 3 or not fields[2].isdigit():
+            raise SubsetError(
+                f"{path}: line {n}: not PATH<TAB>RULE<TAB>COUNT: {line!r}"
+            )
+        file, rule, count = fields
+        if (file, rule) in counts:
+            raise SubsetError(f"{path}: line {n}: {file} {rule} is listed twice")
+        counts[(file, rule)] = int(count)
     return counts
 
 
-def write_baseline(counts: Counts, path: Path = BASELINE) -> None:
+def write_baseline(counts: Counts, path: Path | None = None) -> None:
     lines = [f"{file}\t{rule}\t{n}\n" for (file, rule), n in sorted(counts.items())]
-    path.write_text(HEADER + "".join(lines))
+    (path or BASELINE).write_text(HEADER + "".join(lines))
 
 
 def compare(found: Counts, baseline: Counts) -> list[str]:
@@ -258,8 +279,12 @@ def main(argv: list[str]) -> int:
         baseline = read_baseline()
         if argv == ["--update"]:
             lowered = update(found, baseline)
-            changes = compare(lowered, baseline)
             write_baseline(lowered)
+            changes = [
+                f"{file}: {rule}: {m} -> {lowered.get((file, rule), 0)}"
+                for (file, rule), m in sorted(baseline.items())
+                if lowered.get((file, rule), 0) < m
+            ]
             for msg in changes:
                 print(msg)
             print(f"{len(changes)} entries lowered")

@@ -142,3 +142,55 @@ def test_scope_drops_module_files_gated_on_test(tmp_path):
         "lib/rust/x/src/lib.rs",
         "lib/rust/x/src/real.rs",
     ]
+
+
+@pytest.fixture
+def driver(tmp_path, monkeypatch):
+    """main() on a temporary baseline, with a fixed set of violations."""
+    monkeypatch.setattr(subset, "BASELINE", tmp_path / "baseline.txt")
+    monkeypatch.setattr(subset, "scope_files", lambda: ["a.rs"])
+    monkeypatch.setattr(subset, "violations", lambda _files: {("a.rs", "float"): 2})
+    return subset.BASELINE
+
+
+def test_main_init_check_and_refusal(driver, capsys):
+    baseline = driver
+    assert subset.main(["--init"]) == 0
+    assert subset.read_baseline(baseline) == {("a.rs", "float"): 2}
+    assert subset.main([]) == 0
+    assert subset.main(["--init"]) == 2
+    assert "exists" in capsys.readouterr().err
+    assert subset.read_baseline(baseline) == {("a.rs", "float"): 2}
+    assert subset.main(["--bogus"]) == 2
+
+
+def test_main_fails_over_and_under(driver):
+    baseline = driver
+    subset.write_baseline({("a.rs", "float"): 1}, baseline)
+    assert subset.main([]) == 1
+    subset.write_baseline({("a.rs", "float"): 3}, baseline)
+    assert subset.main([]) == 1
+
+
+def test_main_update_writes_and_reports_old_and_new(driver, capsys):
+    baseline = driver
+    subset.write_baseline({("a.rs", "float"): 3, ("b.rs", "union"): 1}, baseline)
+    assert subset.main(["--update"]) == 0
+    assert subset.read_baseline(baseline) == {("a.rs", "float"): 2}
+    out = capsys.readouterr().out
+    assert out == "a.rs: float: 3 -> 2\nb.rs: union: 1 -> 0\n2 entries lowered\n"
+    subset.write_baseline({("a.rs", "float"): 1}, baseline)
+    assert subset.main(["--update"]) == 2
+    assert subset.read_baseline(baseline) == {("a.rs", "float"): 1}
+
+
+def test_main_malformed_or_missing_baseline_exits_2(driver, capsys):
+    baseline = driver
+    assert subset.main([]) == 2
+    assert "baseline.txt" in capsys.readouterr().err
+    baseline.write_text("a.rs\tfloat\t2\n<<<<<<< HEAD\n")
+    assert subset.main([]) == 2
+    assert "line 2" in capsys.readouterr().err
+    baseline.write_text("a.rs\tfloat\ttwo\n")
+    assert subset.main(["--update"]) == 2
+    assert "line 1" in capsys.readouterr().err

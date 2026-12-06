@@ -4,9 +4,10 @@
 # one way.
 #
 # To lower it after a fix, run: uv run python tools/subset.py --update
-# That lowers counts and drops entries that reached 0. Never edit a count
-# up by hand: fix the code, or exempt the file in tools/subset.py with a
-# reason.
+# That lowers counts and drops entries that reached 0. Raise a count by
+# hand only with the reason stated in the pull request, where review sees
+# it; otherwise fix the code, or exempt the file in tools/subset.py with
+# a reason.
 #
 # PATH<TAB>RULE<TAB>COUNT
 bin/chmod.rs	int-binary	3
