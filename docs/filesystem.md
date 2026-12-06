@@ -10,8 +10,8 @@ copy-on-write B-tree, after bcachefs: a change never writes over what
 the disk's tree points to, so the disk always holds the tree as the last
 call left it.
 
-One Rust crate, `lib/rust/tryfs`, is the format: the file server
-(`user/rust/fsd`, a process answering other processes' calls) and the
+One Rust crate, `crates/tryfs`, is the format: the file server
+(`servers/fsd`, a process answering other processes' calls) and the
 host's disk tool (`tools/rust/tryfs`, which `tools/fs.py` runs) are both
 built on it. Every number below is named in `include/layout.s`, which
 the crate reads too.
@@ -357,7 +357,7 @@ at its first call that may change it, which settles first and so frees
 that hold, an ordinary write included; a read whose access time is due
 recovers it too, since its commit frees the hold.
 `a_cut_before_a_release_comes_up_at_the_reserve_and_recovers`
-(`lib/rust/tryfs/src/power.rs`) cuts there with each of 40 files of a
+(`crates/tryfs/src/power.rs`) cuts there with each of 40 files of a
 full 243-block disk as the one deleted: 18 came up with no more than the
 reserve free (at it exactly, none below), and an `rm` then a write
 worked after every one (2026-12-02). That was measured for deletes. A
@@ -438,7 +438,7 @@ more (6,774 against 6,666, the same way). Write calls of `cp` are the
 size of the chunk `io::copy` writes, then 256 trytes, so a block of
 19,683 trytes took about 77 of them, each copying and summing the
 block. The chunk is now 6,561 trytes, three calls a block (`COPY_CHUNK`
-in `lib/rust/trystd/src/io.rs`, which says why not a whole block): `cp`'s
+in `crates/trystd/src/io.rs`, which says why not a whole block): `cp`'s
 test took 10,403,075 steps with it on 2026-12-02, one hart, and its
 budget is 11.5M.
 
@@ -786,14 +786,14 @@ every current directory is the root.
 
 ## The file server
 
-The server (`user/rust/fsd`, with its system-call stubs and start in
-`user/fsd.s`) is Rust built with `tools/server.py` into
-`user/fsd-rust.s`, which `user/fsd.s` includes; `make kernel` builds it
+The server (`servers/fsd`, with its system-call stubs and start in
+`servers/fsd/fsd.s`) is Rust built with `tools/server.py` into
+`servers/fsd/fsd-rust.s`, which `servers/fsd/fsd.s` includes; `make kernel` builds it
 with the kernel's Rust. Its image takes `FS_PAGES` (6) pages, the only
 built-in program of more than one (its `IMAGE_PAGES` word, kernel.md,
 Memory): 92,859 trytes measured on 2026-12-02 (84,483 at e227af2, before
 small files, of the 88,573 five pages hold; 77,199 at 7c230dc), of
-108,256 that six pages hold, `user/fsd.s` working the count out from the
+108,256 that six pages hold, `servers/fsd/fsd.s` working the count out from the
 image's end (2026-12-06: five pages, 71,346 trytes on main, 82,227 with
 the slot arrays below, 9,936 of them the arrays). Its stack runs down from `V_USER` like any process's, and
 `fs_main` maps the `FS_STACK_PAGES` (1) pages below its own page at
@@ -812,7 +812,7 @@ of its `NFILE` open files, then four sets of blocks (in use, fresh,
 freed and held) and each process's current directory and umask, is in
 its heap (`brk`), not its image, where those zeros would take pages.
 Searching a leaf (a name's code points are its words' trytes) is a
-binary search of the window's slot array in `user/fs_find.s`: the word
+binary search of the window's slot array in `servers/fsd/fs_find.s`: the word
 offset of each item of the leaf in the window, in key order, a tryte each,
 kept in memory only, so that the format on the disk has none (CONTEXT.md,
 Slot arrays). It is made by the walk that verifies the leaf as it is read,
@@ -822,7 +822,7 @@ items is walked instead, as the server did before, from where the last
 search in the same leaf ended (the leaf cursor, CONTEXT.md) when the tree
 has not changed since and the item there is no more than the key; and
 summing a block, a node or a data block, is
-`user/fs_sum.s`, which `user/fsd.s` includes with it: ISA 0.15's `wsum`, this
+`servers/fsd/fs_sum.s`, which `servers/fsd/fsd.s` includes with it: ISA 0.15's `wsum`, this
 very sum as one instruction, over the words before the one counted as
 0 and over those after it. Both avoid Rust's 64-bit arithmetic, which
 takes dozens of steps for each number; the crate's `Store` trait lets a
@@ -830,7 +830,7 @@ store do these its own way.
 
 It keeps blocks in its `NWIN` (9) block windows, as a cache: a block
 it needs and has not got is read into the window used least recently,
-by a `DK_READ` call to the disk server (`user/diskd.s`), while the
+by a `DK_READ` call to the disk server (`servers/diskd/diskd.s`), while the
 server, and so every call waiting for it, sleeps. The tree never needs
 more than four blocks at once, so none it is using goes. A window that
 changed is dirty until the commit writes it; one may be written early
@@ -856,7 +856,7 @@ windows.
 
 ## The shell
 
-`sh` (`bin/sh.rs`), which init starts from `/bin/sh` once the disk
+`sh` (`bin/sh/main.rs`), which init starts from `/bin/sh` once the disk
 and file servers are up, has eight file
 built-ins. `ls [DIR]` lists a directory,
 the current one when none is given, leaving out names that start with a dot: a
@@ -997,7 +997,7 @@ tools/fs.py put disk.img README.md docs          # into a directory
 tools/fs.py put disk.img notes.txt docs/old      # or at a path
 tools/fs.py cat disk.img docs/old
 tools/fs.py rm disk.img docs/old
-tools/fs.py put disk.img bin/hello.rs            # built first: /bin/hello
+tools/fs.py put disk.img bin/hello/main.rs            # built first: /bin/hello
 tools/fs.py mkdir disk.img etc
 tools/fs.py put disk.img etc/init etc/init       # what init starts (kernel.md)
 tools/fs.py check disk.img                       # fsck: says what is wrong
@@ -1005,7 +1005,7 @@ detrytus run shell.s --disk disk.img
 ```
 
 `tools/fs.py` is a Python front end over `tools/rust/tryfs`, a host
-program built on the same `lib/rust/tryfs` crate as the file server,
+program built on the same `crates/tryfs` crate as the file server,
 which it builds with `cargo` the first time (or runs the one `$TRYFS`
 names). That program takes the commands above and more (`mv`, `rmdir`,
 `chmod`, `chown`, `utimes`, `stat`, `info`, `get`) on an image, and
@@ -1035,7 +1035,7 @@ there, every inode must be reached from the root with as many links as
 names, extents must stay within their file's size, an inline value must
 be a regular file's, with no extent beside it, `⌈size / 3⌉` words for a
 size of at most `INLINE_MAX`, and the superblock's
-counts must be right (`lib/rust/tryfs/src/check.rs`). `check` says
+counts must be right (`crates/tryfs/src/check.rs`). `check` says
 first what mounting found wrong with either superblock: `superblock 1:
 damaged (its sum or its fields are wrong)`, `none of this version` or
 `commit N's tree is damaged`, and, when block 0 is damaged or missing
