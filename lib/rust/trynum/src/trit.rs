@@ -17,6 +17,7 @@ impl Trit {
     pub const POS: Trit = Trit(1);
 
     /// The trit `w`, if `w` is −1, 0 or +1.
+    #[inline]
     pub fn try_from_word(w: Word) -> Option<Trit> {
         match w.to_i64() {
             -1 => Some(Trit::NEG),
@@ -27,16 +28,19 @@ impl Trit {
     }
 
     /// The lesser of the two (Kleene AND).
+    #[inline]
     pub fn tmin(self, o: Trit) -> Trit {
         if self < o { self } else { o }
     }
 
     /// The greater of the two (Kleene OR).
+    #[inline]
     pub fn tmax(self, o: Trit) -> Trit {
         if self > o { self } else { o }
     }
 
     /// For the wider types' `From`.
+    #[inline]
     pub(crate) const fn to_i8(self) -> i8 {
         self.0
     }
@@ -44,6 +48,7 @@ impl Trit {
 
 impl Neg for Trit {
     type Output = Trit;
+    #[inline]
     fn neg(self) -> Trit {
         Trit(-self.0)
     }

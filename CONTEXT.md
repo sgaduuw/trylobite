@@ -7437,10 +7437,20 @@ cfg forced to the host path (tried, then put back) it is 271, calling
 `ll$srem64`, `ll$mul64`, `ll$udiv64` and `ll$urem64`, with branches; the
 test fails on that, as it should.
 
-**Found on the way, not fixed here:** rustc inlines none of trynum's
-methods into a dependent: in rtrynum, `Word::new` alone is called 77
-times, and every `Word` operation is a call that joins its arguments'
-limbs and splits the result around the one instruction. The answers
-are right; the cost is a call and about 15 instructions per operation,
-and chains of builtins never fuse. `#[inline]` on the small methods is
-the likely fix, worth measuring before the first migration PR.
+**Inlined into the caller** (found writing the guest test, fixed in
+review). Without `#[inline]`, rustc inlined only the thinnest wrappers
+(`Add::add` into its caller) and called the rest across the crate
+boundary: in rtrynum `Word::new` was called 77 times, and each `Word`
+operation was a call that joined its arguments' limbs and split the
+result around the one instruction, so chains of builtins never fused.
+A Word `a + b` was a call plus 23 instructions against 9 inline for an
+`i64` add, so a migrated kernel would have got slower. Now every small
+method of the six types and every wrapper in `sys.rs` is `#[inline]`
+(not the extern declarations, and not `DWord`'s `i128` `wrap`, `split`
+and `wrapping_mul`, which are long). rtrynum went from 10,061
+instructions with 271 calls into trynum to 7,964 with 5 (`DWord`'s, and
+core's sort instance); `add_words` from 23 instructions to 17, and
+`(a + b) * c - a` from 77 with three calls to 27, straight through with
+one split. `test_word_chain_fuses_on_detrytus` holds that: no call, one
+`bsh`. `make benchmark` was unchanged, 195,232,197 steps before and
+after: nothing in it uses trynum yet.

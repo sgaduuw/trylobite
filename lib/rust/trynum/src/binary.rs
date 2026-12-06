@@ -19,29 +19,35 @@ macro_rules! binary {
 
         impl $name {
             /// The value of a binary integer, at the cryptography boundary.
+            #[inline]
             pub const fn $from(v: $int) -> $name {
                 $name(v)
             }
 
             /// The binary integer, at the cryptography boundary.
+            #[inline]
             pub const fn $to(self) -> $int {
                 self.0
             }
 
+            #[inline]
             pub const fn wrapping_add(self, o: $name) -> $name {
                 $name(self.0.wrapping_add(o.0))
             }
 
+            #[inline]
             pub const fn wrapping_sub(self, o: $name) -> $name {
                 $name(self.0.wrapping_sub(o.0))
             }
 
+            #[inline]
             pub const fn wrapping_mul(self, o: $name) -> $name {
                 $name(self.0.wrapping_mul(o.0))
             }
 
             /// Shifted left by `n` bits; the full width or more gives 0,
             /// rather than the count taken modulo the width.
+            #[inline]
             pub const fn shl(self, n: u32) -> $name {
                 match self.0.checked_shl(n) {
                     Some(v) => $name(v),
@@ -51,6 +57,7 @@ macro_rules! binary {
 
             /// Shifted right by `n` bits, zeros coming in; the full width
             /// or more gives 0.
+            #[inline]
             pub const fn shr(self, n: u32) -> $name {
                 match self.0.checked_shr(n) {
                     Some(v) => $name(v),
@@ -58,26 +65,32 @@ macro_rules! binary {
                 }
             }
 
+            #[inline]
             pub const fn rotate_left(self, n: u32) -> $name {
                 $name(self.0.rotate_left(n))
             }
 
+            #[inline]
             pub const fn rotate_right(self, n: u32) -> $name {
                 $name(self.0.rotate_right(n))
             }
 
+            #[inline]
             pub const fn from_be_bytes(b: [u8; $bytes]) -> $name {
                 $name(<$int>::from_be_bytes(b))
             }
 
+            #[inline]
             pub const fn to_be_bytes(self) -> [u8; $bytes] {
                 self.0.to_be_bytes()
             }
 
+            #[inline]
             pub const fn from_le_bytes(b: [u8; $bytes]) -> $name {
                 $name(<$int>::from_le_bytes(b))
             }
 
+            #[inline]
             pub const fn to_le_bytes(self) -> [u8; $bytes] {
                 self.0.to_le_bytes()
             }
@@ -85,6 +98,7 @@ macro_rules! binary {
 
         impl BitAnd for $name {
             type Output = $name;
+            #[inline]
             fn bitand(self, o: $name) -> $name {
                 $name(self.0 & o.0)
             }
@@ -92,6 +106,7 @@ macro_rules! binary {
 
         impl BitOr for $name {
             type Output = $name;
+            #[inline]
             fn bitor(self, o: $name) -> $name {
                 $name(self.0 | o.0)
             }
@@ -99,6 +114,7 @@ macro_rules! binary {
 
         impl BitXor for $name {
             type Output = $name;
+            #[inline]
             fn bitxor(self, o: $name) -> $name {
                 $name(self.0 ^ o.0)
             }
@@ -106,6 +122,7 @@ macro_rules! binary {
 
         impl Not for $name {
             type Output = $name;
+            #[inline]
             fn not(self) -> $name {
                 $name(!self.0)
             }

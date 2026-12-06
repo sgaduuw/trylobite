@@ -22,6 +22,7 @@ use crate::{Trit, Tryte};
 pub struct Word(i64);
 
 /// Abort on an overflow that a debug build checks for.
+#[inline]
 const fn overflowed(w: Option<Word>) -> Word {
     match w {
         Some(w) => w,
@@ -29,6 +30,7 @@ const fn overflowed(w: Option<Word>) -> Word {
     }
 }
 
+#[inline]
 const fn in_range(v: i64) -> bool {
     -WORD_MAX <= v && v <= WORD_MAX
 }
@@ -53,6 +55,7 @@ impl Word {
     /// const N: trynum::Word = trynum::Word::new(3_812_798_742_494);
     /// assert!(N == trynum::Word::MAX);
     /// ```
+    #[inline]
     pub const fn new(v: i64) -> Word {
         if !in_range(v) {
             panic!("Word out of range");
@@ -61,6 +64,7 @@ impl Word {
     }
 
     /// `v` wrapped into a word's range, as the machine wraps it.
+    #[inline]
     pub const fn wrapping_new(v: i64) -> Word {
         Word(sys::wrap(v))
     }
@@ -68,35 +72,42 @@ impl Word {
     /// The word `v`, if it is in range. The boundary to ABI code only
     /// (a word loaded with `lw`, a system call's result): elsewhere a
     /// value is a `Word` from the start.
+    #[inline]
     pub const fn from_i64(v: i64) -> Option<Word> {
         if in_range(v) { Some(Word(v)) } else { None }
     }
 
     /// The word's value as an `i64`. The boundary to ABI code only (a
     /// word stored with `sw`, a system call's argument).
+    #[inline]
     pub const fn to_i64(self) -> i64 {
         self.0
     }
 
+    #[inline]
     pub fn wrapping_add(self, o: Word) -> Word {
         Word(sys::wadd(self.0, o.0))
     }
 
+    #[inline]
     pub fn wrapping_sub(self, o: Word) -> Word {
         Word(sys::wsub(self.0, o.0))
     }
 
+    #[inline]
     pub fn wrapping_mul(self, o: Word) -> Word {
         Word(sys::wmul(self.0, o.0))
     }
 
     /// The machine's `div`: truncating, and 0 for a zero divisor.
+    #[inline]
     pub fn wrapping_div(self, o: Word) -> Word {
         Word(sys::wdiv(self.0, o.0))
     }
 
     /// The machine's `rem`: the dividend's sign, and the dividend itself
     /// for a zero divisor.
+    #[inline]
     pub fn wrapping_rem(self, o: Word) -> Word {
         Word(sys::wrem(self.0, o.0))
     }
@@ -105,6 +116,7 @@ impl Word {
     // sum, so that on detrytus they stay single instructions: adding a
     // positive word that wraps lands below where it started, and the
     // reverse for a negative one.
+    #[inline]
     pub fn checked_add(self, o: Word) -> Option<Word> {
         let r = self.wrapping_add(o);
         if (o > Word::ZERO && r < self) || (o < Word::ZERO && r > self) {
@@ -114,6 +126,7 @@ impl Word {
         }
     }
 
+    #[inline]
     pub fn checked_sub(self, o: Word) -> Option<Word> {
         let r = self.wrapping_sub(o);
         if (o > Word::ZERO && r > self) || (o < Word::ZERO && r < self) {
@@ -125,6 +138,7 @@ impl Word {
 
     /// The low word of the product is the product exactly when the high
     /// word is zero.
+    #[inline]
     pub fn checked_mul(self, o: Word) -> Option<Word> {
         let (lo, hi) = self.mul_wide(o);
         if hi == Word::ZERO { Some(lo) } else { None }
@@ -132,6 +146,7 @@ impl Word {
 
     /// `None` for a zero divisor. The range is symmetric, so a quotient
     /// never overflows: `MIN / −1` is `MAX`.
+    #[inline]
     pub fn checked_div(self, o: Word) -> Option<Word> {
         if o == Word::ZERO {
             None
@@ -142,28 +157,33 @@ impl Word {
 
     /// The 54-trit product as its low and high words (`mul`, `mulh`):
     /// `hi × 3^27 + lo` is exact.
+    #[inline]
     pub fn mul_wide(self, o: Word) -> (Word, Word) {
         (Word(sys::wmul(self.0, o.0)), Word(sys::wmulh(self.0, o.0)))
     }
 
     /// Trit by trit, the lesser of each pair (Kleene AND).
+    #[inline]
     pub fn tmin(self, o: Word) -> Word {
         Word(sys::tmin(self.0, o.0))
     }
 
     /// Trit by trit, the greater of each pair (Kleene OR).
+    #[inline]
     pub fn tmax(self, o: Word) -> Word {
         Word(sys::tmax(self.0, o.0))
     }
 
     /// Shifted left by `n` trits, wrapping: `self × 3^n`, wrapped.
     /// 27 or more gives 0.
+    #[inline]
     pub fn shl_trits(self, n: u32) -> Word {
         Word(sys::wsh(self.0, shift_count(n)))
     }
 
     /// Shifted right by `n` trits: the low `n` trits dropped, which is
     /// `self / 3^n` rounded to nearest. 27 or more gives 0.
+    #[inline]
     pub fn shr_trits(self, n: u32) -> Word {
         Word(sys::wsh(self.0, -shift_count(n)))
     }
@@ -171,25 +191,30 @@ impl Word {
     /// The word as a `usize`, if it is 0 or more and fits detrytus's
     /// 32-bit `usize`. The host's `usize` is wider, but a host test
     /// answers as detrytus would, so both stop at `u32::MAX`.
+    #[inline]
     pub fn to_usize(self) -> Option<usize> {
         self.to_u32().and_then(|v| usize::try_from(v).ok())
     }
 
     /// The word as an octet, if it is 0 to 255.
+    #[inline]
     pub fn to_u8(self) -> Option<u8> {
         u8::try_from(self.0).ok()
     }
 
+    #[inline]
     pub fn to_u32(self) -> Option<u32> {
         u32::try_from(self.0).ok()
     }
 
+    #[inline]
     pub fn to_i32(self) -> Option<i32> {
         i32::try_from(self.0).ok()
     }
 
     /// The word for an index or a length, if it fits a word (any
     /// `usize` does on detrytus).
+    #[inline]
     pub fn from_usize(v: usize) -> Option<Word> {
         i64::try_from(v).ok().and_then(Word::from_i64)
     }
@@ -197,6 +222,7 @@ impl Word {
 
 /// A count past 27 shifts everything out, as 27 does, and keeps the
 /// count inside the builtin's `i32`.
+#[inline]
 fn shift_count(n: u32) -> i32 {
     match i32::try_from(n) {
         Ok(n) if n < 27 => n,
@@ -206,6 +232,7 @@ fn shift_count(n: u32) -> i32 {
 
 impl Add for Word {
     type Output = Word;
+    #[inline]
     fn add(self, o: Word) -> Word {
         if cfg!(debug_assertions) {
             overflowed(self.checked_add(o))
@@ -217,6 +244,7 @@ impl Add for Word {
 
 impl Sub for Word {
     type Output = Word;
+    #[inline]
     fn sub(self, o: Word) -> Word {
         if cfg!(debug_assertions) {
             overflowed(self.checked_sub(o))
@@ -228,6 +256,7 @@ impl Sub for Word {
 
 impl Mul for Word {
     type Output = Word;
+    #[inline]
     fn mul(self, o: Word) -> Word {
         if cfg!(debug_assertions) {
             overflowed(self.checked_mul(o))
@@ -241,6 +270,7 @@ impl Mul for Word {
 /// machine's silent 0.
 impl Div for Word {
     type Output = Word;
+    #[inline]
     fn div(self, o: Word) -> Word {
         match self.checked_div(o) {
             Some(q) => q,
@@ -251,6 +281,7 @@ impl Div for Word {
 
 impl Rem for Word {
     type Output = Word;
+    #[inline]
     fn rem(self, o: Word) -> Word {
         if o == Word::ZERO {
             panic!("Word division by zero");
@@ -262,6 +293,7 @@ impl Rem for Word {
 /// Negation flips every trit, so it never overflows.
 impl Neg for Word {
     type Output = Word;
+    #[inline]
     fn neg(self) -> Word {
         Word(sys::wsub(0, self.0))
     }
@@ -269,36 +301,43 @@ impl Neg for Word {
 
 /// Ruling 5: the order is `wcmp`'s on detrytus.
 impl Ord for Word {
+    #[inline]
     fn cmp(&self, o: &Word) -> Ordering {
         sys::wcmp(self.0, o.0).cmp(&0)
     }
+    #[inline]
     fn max(self, o: Word) -> Word {
         Word(sys::wmax(self.0, o.0))
     }
+    #[inline]
     fn min(self, o: Word) -> Word {
         Word(sys::wmin(self.0, o.0))
     }
 }
 
 impl PartialOrd for Word {
+    #[inline]
     fn partial_cmp(&self, o: &Word) -> Option<Ordering> {
         Some(self.cmp(o))
     }
 }
 
 impl From<u8> for Word {
+    #[inline]
     fn from(v: u8) -> Word {
         Word(i64::from(v))
     }
 }
 
 impl From<Tryte> for Word {
+    #[inline]
     fn from(t: Tryte) -> Word {
         Word(i64::from(t.to_i32()))
     }
 }
 
 impl From<Trit> for Word {
+    #[inline]
     fn from(t: Trit) -> Word {
         Word(i64::from(t.to_i8()))
     }

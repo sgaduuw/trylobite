@@ -20,18 +20,21 @@ const TRYTE_MOD: i32 = 19_683;
 #[cfg_attr(any(test, feature = "debug"), derive(Debug))]
 pub struct Tryte(i32);
 
+#[inline]
 const fn in_range(v: i32) -> bool {
     -TRYTE_MAX <= v && v <= TRYTE_MAX
 }
 
 /// `v` reduced into a tryte's balanced range; `rem_euclid` first keeps
 /// every step inside an `i32`.
+#[inline]
 const fn wrap(v: i32) -> i32 {
     let r = v.rem_euclid(TRYTE_MOD);
     if r > TRYTE_MAX { r - TRYTE_MOD } else { r }
 }
 
 /// Abort on an overflow that a debug build checks for.
+#[inline]
 const fn overflowed(t: Option<Tryte>) -> Tryte {
     match t {
         Some(t) => t,
@@ -47,6 +50,7 @@ impl Tryte {
 
     /// The tryte `v`, which must be in range: out of range, it is a
     /// compile error in a const and aborts at run time.
+    #[inline]
     pub const fn new(v: i32) -> Tryte {
         if !in_range(v) {
             panic!("Tryte out of range");
@@ -55,11 +59,13 @@ impl Tryte {
     }
 
     /// `v` wrapped into a tryte's range.
+    #[inline]
     pub const fn wrapping_new(v: i32) -> Tryte {
         Tryte(wrap(v))
     }
 
     /// The tryte `w`, if `w` is in ±9,841.
+    #[inline]
     pub fn try_from_word(w: Word) -> Option<Tryte> {
         match w.to_i32() {
             Some(v) if in_range(v) => Some(Tryte(v)),
@@ -68,26 +74,31 @@ impl Tryte {
     }
 
     /// The tryte as an octet, if it is 0 to 255.
+    #[inline]
     pub fn to_u8(self) -> Option<u8> {
         u8::try_from(self.0).ok()
     }
 
     // Two trytes' sum, difference or product (at most 9,841², about
     // 9.7 × 10^7) fits an i32, so each is exact before it is wrapped.
+    #[inline]
     pub fn wrapping_add(self, o: Tryte) -> Tryte {
         Tryte(wrap(self.0 + o.0))
     }
 
+    #[inline]
     pub fn wrapping_sub(self, o: Tryte) -> Tryte {
         Tryte(wrap(self.0 - o.0))
     }
 
+    #[inline]
     pub fn wrapping_mul(self, o: Tryte) -> Tryte {
         Tryte(wrap(self.0 * o.0))
     }
 
     /// As the machine divides words: truncating, and 0 for a zero
     /// divisor. The range is symmetric, so nothing overflows.
+    #[inline]
     pub fn wrapping_div(self, o: Tryte) -> Tryte {
         if o.0 == 0 {
             Tryte(0)
@@ -97,22 +108,27 @@ impl Tryte {
     }
 
     /// The dividend's sign, and the dividend itself for a zero divisor.
+    #[inline]
     pub fn wrapping_rem(self, o: Tryte) -> Tryte {
         if o.0 == 0 { self } else { Tryte(self.0 % o.0) }
     }
 
+    #[inline]
     pub fn checked_add(self, o: Tryte) -> Option<Tryte> {
         exact(self.0 + o.0)
     }
 
+    #[inline]
     pub fn checked_sub(self, o: Tryte) -> Option<Tryte> {
         exact(self.0 - o.0)
     }
 
+    #[inline]
     pub fn checked_mul(self, o: Tryte) -> Option<Tryte> {
         exact(self.0 * o.0)
     }
 
+    #[inline]
     pub fn checked_div(self, o: Tryte) -> Option<Tryte> {
         if o.0 == 0 {
             None
@@ -122,17 +138,20 @@ impl Tryte {
     }
 
     /// For `Word`'s `From`.
+    #[inline]
     pub(crate) const fn to_i32(self) -> i32 {
         self.0
     }
 }
 
+#[inline]
 fn exact(v: i32) -> Option<Tryte> {
     if in_range(v) { Some(Tryte(v)) } else { None }
 }
 
 impl Add for Tryte {
     type Output = Tryte;
+    #[inline]
     fn add(self, o: Tryte) -> Tryte {
         if cfg!(debug_assertions) {
             overflowed(self.checked_add(o))
@@ -144,6 +163,7 @@ impl Add for Tryte {
 
 impl Sub for Tryte {
     type Output = Tryte;
+    #[inline]
     fn sub(self, o: Tryte) -> Tryte {
         if cfg!(debug_assertions) {
             overflowed(self.checked_sub(o))
@@ -155,6 +175,7 @@ impl Sub for Tryte {
 
 impl Mul for Tryte {
     type Output = Tryte;
+    #[inline]
     fn mul(self, o: Tryte) -> Tryte {
         if cfg!(debug_assertions) {
             overflowed(self.checked_mul(o))
@@ -167,6 +188,7 @@ impl Mul for Tryte {
 /// As `Word`'s: a zero divisor aborts in every build.
 impl Div for Tryte {
     type Output = Tryte;
+    #[inline]
     fn div(self, o: Tryte) -> Tryte {
         match self.checked_div(o) {
             Some(q) => q,
@@ -177,6 +199,7 @@ impl Div for Tryte {
 
 impl Rem for Tryte {
     type Output = Tryte;
+    #[inline]
     fn rem(self, o: Tryte) -> Tryte {
         if o.0 == 0 {
             panic!("Tryte division by zero");
@@ -187,18 +210,21 @@ impl Rem for Tryte {
 
 impl Neg for Tryte {
     type Output = Tryte;
+    #[inline]
     fn neg(self) -> Tryte {
         Tryte(-self.0)
     }
 }
 
 impl From<Trit> for Tryte {
+    #[inline]
     fn from(t: Trit) -> Tryte {
         Tryte(i32::from(t.to_i8()))
     }
 }
 
 impl From<u8> for Tryte {
+    #[inline]
     fn from(v: u8) -> Tryte {
         Tryte(i32::from(v))
     }

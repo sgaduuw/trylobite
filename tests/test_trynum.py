@@ -137,6 +137,8 @@ EXPECTED: list[tuple[str, object]] = [
     ("wrapping_new max+1", wrap(W + 1)),
     ("from_i64 max+1", "none"),
     ("from_i64 min", -W),
+    ("chain big other 3", wrap((BIG + OTHER) * 3 - BIG)),
+    ("chain max one max", wrap((W + 1) * W - W)),
     # Division truncates; a remainder takes the dividend's sign.
     ("div -7 2", tdiv(-7, 2)),
     ("rem -7 2", trem(-7, 2)),
@@ -215,6 +217,9 @@ EXPECTED: list[tuple[str, object]] = [
     ("to_i32 2^40", fits_i32(2**40)),
     ("to_i32 -2^31", fits_i32(-(2**31))),
     ("to_i32 -2^31-1", fits_i32(-(2**31) - 1)),
+    ("to_i32 2^31-1", fits_i32(2**31 - 1)),
+    ("to_i32 2^31", fits_i32(2**31)),
+    ("to_i32 -2^31 value", "same"),
     ("from_usize max", U32_MAX),
     ("from u8 200", 200),
     # Tryte at its edges, ±9,841.
@@ -235,6 +240,7 @@ EXPECTED: list[tuple[str, object]] = [
     ("trit tmin", -1),
     ("trit tmax", 1),
     ("trit neg", 1),
+    ("trit cmp neg pos", cmp(-1, 1)),
     ("trit from word 2", "none"),
     ("trit from word -1", -1),
     # DWord, an i128 inside (ruling 2).
@@ -328,22 +334,45 @@ def reached(assembly: str, name: str) -> tuple[list[str], set[str]]:
     return [ins for f in sorted(seen) for ins in found.get(f, [])], called
 
 
-BRANCHES = {"beq", "bne", "blt", "bge", "bltu", "bgeu", "beqz", "bnez", "j"}
+# detrytus's branches and jumps (isa.md), not RISC-V's.
+BRANCHES = {
+    "beq",
+    "bne",
+    "blt",
+    "bge",
+    "bgt",
+    "ble",
+    "beqz",
+    "bnez",
+    "j",
+    "jal",
+    "jalr",
+}
 
 
 def test_word_add_is_one_instruction_on_detrytus():
     """Review Focus 5, by the translated assembly. rtrynum's add_words is
-    `a + b` on two Words, which in a release build calls
-    Word::wrapping_add. Through the builtin, that is the two arguments
-    joined from their limbs, the machine's one `add`, and the sum split
-    again: 23 instructions in all with add_words' own, straight through.
+    `a + b` on two Words, which in a release build is
+    Word::wrapping_add, inlined. Through the builtin, that is the two
+    arguments joined from their limbs, the machine's one `add`, and the
+    sum split again: 17 instructions, straight through, calling nothing.
     Had sys.rs's cfg missed, it would be the host's i64 sum and its
-    `wrap`: a call to the translator's 64-bit remainder (ll$srem64), the
-    range tested with cmp and tlut, two branches, and 271 instructions
-    with the helpers it calls. That it is not is what this checks."""
+    `wrap`: calls to the translator's 64-bit helpers (ll$srem64 among
+    them), the range tested with cmp and tlut, and branches. That it is
+    not is what this checks."""
     code, called = reached(translated(RTRYNUM), "add_words")
     ops = [ins.split()[0] for ins in code]
-    assert not any(c.startswith("ll$") for c in called), called
+    assert not called, called
     assert not BRANCHES.intersection(ops), code
     assert "cmp" not in ops and "tlut" not in ops, code
-    assert "add" in ops and len(code) <= 24, code
+    assert "add" in ops, code
+
+
+def test_word_chain_fuses_on_detrytus():
+    """With trynum's methods inlined into a dependent, a chain of Word
+    operations is the builtins back to back: no call, and one split
+    (`bsh`) at the end (detrytus docs/rust.md, "Words and the machine")."""
+    code, called = reached(translated(RTRYNUM), "chain_words")
+    ops = [ins.split()[0] for ins in code]
+    assert not called, called
+    assert ops.count("bsh") == 1, code

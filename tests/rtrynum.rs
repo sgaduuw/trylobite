@@ -152,6 +152,14 @@ fn add_words(a: Word, b: Word) -> Word {
     a + b
 }
 
+/// A chain of Word operations, kept out of line for the assembly test:
+/// with trynum's methods inlined, the builtins fuse (detrytus
+/// docs/rust.md, "Words and the machine"), one split at the end.
+#[inline(never)]
+fn chain_words(a: Word, b: Word, c: Word) -> Word {
+    (a + b) * c - a
+}
+
 fn run() -> io::Result<()> {
     let mut o = Out(Vec::new());
     words(&mut o);
@@ -183,6 +191,11 @@ fn words(o: &mut Out) {
     o.word("wrapping_new max+1", Word::wrapping_new(3_812_798_742_494));
     o.opt("from_i64 max+1", Word::from_i64(3_812_798_742_494));
     o.opt("from_i64 min", Word::from_i64(-3_812_798_742_493));
+    o.word("chain big other 3", chain_words(BIG, OTHER, Word::new(3)));
+    o.word(
+        "chain max one max",
+        chain_words(Word::MAX, Word::ONE, Word::MAX),
+    );
 }
 
 fn division(o: &mut Out) {
@@ -297,12 +310,16 @@ fn narrowing(o: &mut Out) {
         "to_i32 -2^31-1",
         Word::new(-(1 << 31) - 1).to_i32().is_some(),
     );
+    o.some("to_i32 2^31-1", Word::new((1 << 31) - 1).to_i32().is_some());
+    o.some("to_i32 2^31", Word::new(1 << 31).to_i32().is_some());
+    // The value too, the literal's type inferred, not named.
+    let same = Word::new(-(1 << 31)).to_i32() == Some(-2_147_483_648);
+    o.text("to_i32 -2^31 value", if same { "same" } else { "differs" });
     o.opt("from_usize max", Word::from_usize(usize::MAX));
     o.word("from u8 200", Word::from(200u8));
 }
 
 fn trytes(o: &mut Out) {
-    let t = |v| Word::from(Tryte::new(v));
     let topt = |t: Option<Tryte>| t.map(Word::from);
     o.word("tryte add max one", Word::from(Tryte::MAX + Tryte::ONE));
     o.word("tryte sub min one", Word::from(Tryte::MIN - Tryte::ONE));
@@ -332,12 +349,13 @@ fn trytes(o: &mut Out) {
         "tryte from word -9841",
         topt(Tryte::try_from_word(Word::new(-9841))),
     );
-    o.order("tryte cmp -5 3", t(-5).cmp(&t(3)));
+    o.order("tryte cmp -5 3", Tryte::new(-5).cmp(&Tryte::new(3)));
     o.opt("tryte to_u8 -1", Tryte::new(-1).to_u8().map(Word::from));
     o.opt("tryte to_u8 200", Tryte::new(200).to_u8().map(Word::from));
     o.word("trit tmin", Word::from(Trit::NEG.tmin(Trit::POS)));
     o.word("trit tmax", Word::from(Trit::NEG.tmax(Trit::POS)));
     o.word("trit neg", Word::from(-Trit::NEG));
+    o.order("trit cmp neg pos", Trit::NEG.cmp(&Trit::POS));
     o.opt(
         "trit from word 2",
         Trit::try_from_word(Word::new(2)).map(Word::from),

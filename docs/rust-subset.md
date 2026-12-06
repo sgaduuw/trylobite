@@ -57,9 +57,16 @@ No `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`, `i128` or
 
 The types exist: they are the `trynum` crate, `lib/rust/trynum` (PR 3
 of #210). On detrytus `Word`'s arithmetic, comparisons, trit-wise
-`tmin`/`tmax` and trit shifts are the machine's builtins, one
-instruction each (detrytus docs/rust.md, "Words and the machine"); on
-the host they are plain Rust giving the same answers, edges included.
+`tmin`/`tmax` and trit shifts are the machine's builtins, each one
+instruction on the word (detrytus docs/rust.md, "Words and the
+machine"). A word crosses a function boundary as two binary limbs, so
+the translator joins each argument and splits the result; trynum's
+methods are `#[inline]`, so a chain of operations in one function
+fuses: `(a + b) * c - a` is the three instructions back to back, the
+joins of its arguments and one split at the end (27 instructions in
+all, `tests/test_trynum.py`). Checked operations add comparisons. On
+the host the methods are plain Rust giving the same answers, edges
+included.
 `tests/test_trynum.py` holds the two to the same values. Nothing uses
 the types yet, so `int-binary` is held at its baseline: new code may not
 add to it, and the migration PRs move each crate to the types and lower

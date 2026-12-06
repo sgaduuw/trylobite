@@ -22,6 +22,7 @@ const DWORD_MOD: i128 = 58_149_737_003_040_059_690_390_169;
 #[cfg_attr(any(test, feature = "debug"), derive(Debug))]
 pub struct DWord(i128);
 
+#[inline]
 const fn in_range(v: i128) -> bool {
     -DWORD_MAX <= v && v <= DWORD_MAX
 }
@@ -41,6 +42,7 @@ fn split(v: i128) -> (i128, i128) {
 }
 
 /// Abort on an overflow that a debug build checks for.
+#[inline]
 const fn overflowed(d: Option<DWord>) -> DWord {
     match d {
         Some(d) => d,
@@ -48,6 +50,7 @@ const fn overflowed(d: Option<DWord>) -> DWord {
     }
 }
 
+#[inline]
 fn exact(v: Option<i128>) -> Option<DWord> {
     match v {
         Some(v) if in_range(v) => Some(DWord(v)),
@@ -63,6 +66,7 @@ impl DWord {
 
     /// The double word `v`, which must be in range: out of range, it is
     /// a compile error in a const and aborts at run time.
+    #[inline]
     pub const fn new(v: i128) -> DWord {
         if !in_range(v) {
             panic!("DWord out of range");
@@ -71,21 +75,25 @@ impl DWord {
     }
 
     /// `v` wrapped into a double word's range.
+    #[inline]
     pub const fn wrapping_new(v: i128) -> DWord {
         DWord(wrap(v))
     }
 
     /// The word this holds, if it is in a word's range.
+    #[inline]
     pub fn to_word(self) -> Option<Word> {
         i64::try_from(self.0).ok().and_then(Word::from_i64)
     }
 
     // A sum or difference of two double words is within ±6 × 10^25,
     // well inside an i128, so it is exact before it is wrapped.
+    #[inline]
     pub fn wrapping_add(self, o: DWord) -> DWord {
         DWord(wrap(self.0 + o.0))
     }
 
+    #[inline]
     pub fn wrapping_sub(self, o: DWord) -> DWord {
         DWord(wrap(self.0 - o.0))
     }
@@ -101,15 +109,18 @@ impl DWord {
         DWord(wrap(al * bl + mid * i128::from(WORD_MOD)))
     }
 
+    #[inline]
     pub fn checked_add(self, o: DWord) -> Option<DWord> {
         exact(Some(self.0 + o.0))
     }
 
+    #[inline]
     pub fn checked_sub(self, o: DWord) -> Option<DWord> {
         exact(Some(self.0 - o.0))
     }
 
     /// A product past an i128 is far past the range, so `None` there.
+    #[inline]
     pub fn checked_mul(self, o: DWord) -> Option<DWord> {
         exact(self.0.checked_mul(o.0))
     }
@@ -117,6 +128,7 @@ impl DWord {
 
 impl Add for DWord {
     type Output = DWord;
+    #[inline]
     fn add(self, o: DWord) -> DWord {
         if cfg!(debug_assertions) {
             overflowed(self.checked_add(o))
@@ -128,6 +140,7 @@ impl Add for DWord {
 
 impl Sub for DWord {
     type Output = DWord;
+    #[inline]
     fn sub(self, o: DWord) -> DWord {
         if cfg!(debug_assertions) {
             overflowed(self.checked_sub(o))
@@ -139,6 +152,7 @@ impl Sub for DWord {
 
 impl Mul for DWord {
     type Output = DWord;
+    #[inline]
     fn mul(self, o: DWord) -> DWord {
         if cfg!(debug_assertions) {
             overflowed(self.checked_mul(o))
@@ -152,6 +166,7 @@ impl Mul for DWord {
 /// range is symmetric, so a quotient never overflows.
 impl Div for DWord {
     type Output = DWord;
+    #[inline]
     fn div(self, o: DWord) -> DWord {
         if o.0 == 0 {
             panic!("DWord division by zero");
@@ -163,6 +178,7 @@ impl Div for DWord {
 /// The dividend's sign, as `Word`'s; a zero divisor aborts.
 impl Rem for DWord {
     type Output = DWord;
+    #[inline]
     fn rem(self, o: DWord) -> DWord {
         if o.0 == 0 {
             panic!("DWord division by zero");
@@ -173,24 +189,28 @@ impl Rem for DWord {
 
 impl Neg for DWord {
     type Output = DWord;
+    #[inline]
     fn neg(self) -> DWord {
         DWord(-self.0)
     }
 }
 
 impl From<Word> for DWord {
+    #[inline]
     fn from(w: Word) -> DWord {
         DWord(i128::from(w.to_i64()))
     }
 }
 
 impl From<Tryte> for DWord {
+    #[inline]
     fn from(t: Tryte) -> DWord {
         DWord(i128::from(t.to_i32()))
     }
 }
 
 impl From<Trit> for DWord {
+    #[inline]
     fn from(t: Trit) -> DWord {
         DWord(i128::from(t.to_i8()))
     }
