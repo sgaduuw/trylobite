@@ -31,13 +31,19 @@ _CRYPTO = (
 )
 
 # Files the subset's rules do not apply to, with the rules and the reason.
-# Each entry is a file that calls a crates.io cryptography crate itself (a
-# `use` or a path call, not a name in a string or comment); callers of
-# trycrypto, such as tryssh, follow the subset.
+# The cryptography entries are files that call a crates.io cryptography
+# crate themselves (a `use` or a path call, not a name in a string or
+# comment); callers of trycrypto, such as tryssh, follow the subset.
 EXEMPT: dict[str, tuple[frozenset[str], str]] = {
     "kernel/rust/trykern/src/random.rs": (frozenset({"int-binary"}), _CRYPTO),
     "lib/rust/trycrypto/src/lib.rs": (frozenset({"int-binary"}), _CRYPTO),
     "lib/rust/trycrypto/src/password.rs": (frozenset({"int-binary"}), _CRYPTO),
+    # A cargo build script runs on the host, never on detrytus: host-only
+    # code is exempt from the integer rules and follows the rest.
+    "lib/rust/trystd/build.rs": (
+        frozenset({"int-binary"}),
+        "host-only build script (spec: Checker scope)",
+    ),
 }
 
 CRATE = Path(__file__).resolve().parent / "rust" / "subset"

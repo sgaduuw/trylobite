@@ -171,7 +171,6 @@ lib/rust/tryssh/src/wire.rs	int-binary	5
 lib/rust/trystd/build.rs	alloc-other	4
 lib/rust/trystd/build.rs	core-fmt	1
 lib/rust/trystd/build.rs	fmt-macro	2
-lib/rust/trystd/build.rs	int-binary	7
 lib/rust/trystd/src/console.rs	int-binary	4
 lib/rust/trystd/src/env.rs	derive-debug	1
 lib/rust/trystd/src/env.rs	int-binary	3
