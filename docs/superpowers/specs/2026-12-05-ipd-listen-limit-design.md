@@ -219,3 +219,11 @@ count (a walk of 32 entries).
   connection takes two (only the listener's side counts); size tests
   or `ram_pages` to match.
 
+## Note, 2026-12-06: `out` marks outgoing entries
+
+Counting above says outgoing entries are those "made by `IP_CONNECT`
+(`cpid` set)". `connect` clears `cpid` once the connection's descriptor
+is open, so an open outgoing connection would have counted against a
+listener on its port. The builder marks them with `Tcb.out`, set in
+`connect` and never cleared until the entry is free, and counting reads
+that, not `cpid`.

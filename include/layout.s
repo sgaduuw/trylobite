@@ -426,7 +426,8 @@
                                           # a1..a4 = its words, a5 = its process
                                           # (the caller, unless it is a thread:
                                           # SYS_THREAD); or a0 = FROM_KERNEL,
-                                          # a1 = NOTE_ENDED, a2 = a process that ended
+                                          # a1 = NOTE_ENDED, a2 = a process or
+                                          # thread that ended
         .equ  SYS_REPLY, 25               # answer the call of process a1 with a2..a5:
                                           # 0, E_NOPROC (it is not waiting for you)
         .equ  SYS_COPYIN, 26              # copy a4 trytes from a2 in process a1,
@@ -436,7 +437,7 @@
         .equ  SYS_COPYOUT, 27             # copy a4 trytes from your a2 to a3 in
                                           # process a1: as copyin
         .equ  FROM_KERNEL, -1             # receive: no process sent this
-        .equ  NOTE_ENDED, 0               # ... a process ended, its number in a2
+        .equ  NOTE_ENDED, 0               # ... a process or thread ended, its number in a2
         .equ  NOTE_IRQ, 1                 # ... device source a2, which the
                                           # receiver drives, interrupted
         .equ  NOTE_CLOSED, 2              # ... no descriptor names handle a2 of
@@ -1171,6 +1172,7 @@
                                           # the most connections the port may hold
                                           # at once, accepted or not, and the number
                                           # ipd keeps for it; 0 is LISTEN_DEFAULT.
+                                          # Stopping, or the caller's end, frees it.
                                           # E_BUSY (another process listens there),
                                           # E_INVAL (a negative limit), E_NOSPC (the
                                           # limits of all listeners would pass the
