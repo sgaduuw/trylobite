@@ -145,6 +145,16 @@ impl Out {
     }
 }
 
+/// A value rustc cannot see through, so the operation on it runs on
+/// detrytus rather than being worked out at build time: with trynum's
+/// methods inlined, every operation that is not a builtin would
+/// otherwise fold on these constant inputs, and the line would report
+/// rustc's answer.
+fn opaque<T: Copy>(v: T) -> T {
+    // SAFETY: a volatile read of a live local through a valid reference.
+    unsafe { core::ptr::read_volatile(&v) }
+}
+
 /// A Word addition with nothing around it: `+` in a release build is the
 /// builtin `add` on detrytus. Kept out of line for the assembly test.
 #[inline(never)]
@@ -179,8 +189,14 @@ const BIG: Word = Word::new(123_456_789);
 const OTHER: Word = Word::new(-987_654_321);
 
 fn words(o: &mut Out) {
-    o.word("add max one", add_words(Word::MAX, Word::ONE));
-    o.word("add min neg", add_words(Word::MIN, -Word::ONE));
+    o.word(
+        "add max one",
+        add_words(opaque(Word::MAX), opaque(Word::ONE)),
+    );
+    o.word(
+        "add min neg",
+        add_words(opaque(Word::MIN), opaque(-Word::ONE)),
+    );
     o.word("wadd max one", Word::MAX.wrapping_add(Word::ONE));
     o.word("wsub min one", Word::MIN.wrapping_sub(Word::ONE));
     o.word("sub min one", Word::MIN - Word::ONE);
@@ -188,13 +204,19 @@ fn words(o: &mut Out) {
     o.word("wmul max max", Word::MAX.wrapping_mul(Word::MAX));
     o.word("mul big other", BIG * OTHER);
     o.word("neg min", -Word::MIN);
-    o.word("wrapping_new max+1", Word::wrapping_new(3_812_798_742_494));
-    o.opt("from_i64 max+1", Word::from_i64(3_812_798_742_494));
-    o.opt("from_i64 min", Word::from_i64(-3_812_798_742_493));
-    o.word("chain big other 3", chain_words(BIG, OTHER, Word::new(3)));
+    o.word(
+        "wrapping_new max+1",
+        Word::wrapping_new(opaque(3_812_798_742_494)),
+    );
+    o.opt("from_i64 max+1", Word::from_i64(opaque(3_812_798_742_494)));
+    o.opt("from_i64 min", Word::from_i64(opaque(-3_812_798_742_493)));
+    o.word(
+        "chain big other 3",
+        chain_words(opaque(BIG), opaque(OTHER), opaque(Word::new(3))),
+    );
     o.word(
         "chain max one max",
-        chain_words(Word::MAX, Word::ONE, Word::MAX),
+        chain_words(opaque(Word::MAX), opaque(Word::ONE), opaque(Word::MAX)),
     );
 }
 
@@ -294,93 +316,108 @@ fn narrowing(o: &mut Out) {
             .and_then(|v| usize::try_from(v).ok())
             .and_then(Word::from_usize)
     };
+    let w = |v| opaque(Word::new(v));
     let usize_word = |w: Word| w.to_usize().and_then(Word::from_usize);
-    o.opt("to_u32 2^40", u32_word(Word::new(1 << 40)));
-    o.opt("to_u32 4e9", u32_word(Word::new(4_000_000_000)));
-    o.opt("to_u32 -1", u32_word(Word::new(-1)));
-    o.opt("to_usize -1", usize_word(Word::new(-1)));
-    o.opt("to_usize 2^32", usize_word(Word::new(1 << 32)));
-    o.opt("to_usize 2^32-1", usize_word(Word::new((1 << 32) - 1)));
-    o.opt("to_u8 256", Word::new(256).to_u8().map(Word::from));
-    o.opt("to_u8 -1", Word::new(-1).to_u8().map(Word::from));
-    o.opt("to_u8 255", Word::new(255).to_u8().map(Word::from));
-    o.some("to_i32 2^40", Word::new(1 << 40).to_i32().is_some());
-    o.some("to_i32 -2^31", Word::new(-(1 << 31)).to_i32().is_some());
-    o.some(
-        "to_i32 -2^31-1",
-        Word::new(-(1 << 31) - 1).to_i32().is_some(),
-    );
-    o.some("to_i32 2^31-1", Word::new((1 << 31) - 1).to_i32().is_some());
-    o.some("to_i32 2^31", Word::new(1 << 31).to_i32().is_some());
+    o.opt("to_u32 2^40", u32_word(w(1 << 40)));
+    o.opt("to_u32 4e9", u32_word(w(4_000_000_000)));
+    o.opt("to_u32 -1", u32_word(w(-1)));
+    o.opt("to_usize -1", usize_word(w(-1)));
+    o.opt("to_usize 2^32", usize_word(w(1 << 32)));
+    o.opt("to_usize 2^32-1", usize_word(w((1 << 32) - 1)));
+    o.opt("to_u8 256", w(256).to_u8().map(Word::from));
+    o.opt("to_u8 -1", w(-1).to_u8().map(Word::from));
+    o.opt("to_u8 255", w(255).to_u8().map(Word::from));
+    o.some("to_i32 2^40", w(1 << 40).to_i32().is_some());
+    o.some("to_i32 -2^31", w(-(1 << 31)).to_i32().is_some());
+    o.some("to_i32 -2^31-1", w(-(1 << 31) - 1).to_i32().is_some());
+    o.some("to_i32 2^31-1", w((1 << 31) - 1).to_i32().is_some());
+    o.some("to_i32 2^31", w(1 << 31).to_i32().is_some());
     // The value too, the literal's type inferred, not named.
-    let same = Word::new(-(1 << 31)).to_i32() == Some(-2_147_483_648);
+    let same = w(-(1 << 31)).to_i32() == Some(-2_147_483_648);
     o.text("to_i32 -2^31 value", if same { "same" } else { "differs" });
-    o.opt("from_usize max", Word::from_usize(usize::MAX));
-    o.word("from u8 200", Word::from(200u8));
+    o.opt("from_usize max", Word::from_usize(opaque(usize::MAX)));
+    o.word("from u8 200", Word::from(opaque(200u8)));
 }
 
 fn trytes(o: &mut Out) {
+    let t = |v| opaque(Tryte::new(v));
+    let w = |v| opaque(Word::new(v));
     let topt = |t: Option<Tryte>| t.map(Word::from);
-    o.word("tryte add max one", Word::from(Tryte::MAX + Tryte::ONE));
-    o.word("tryte sub min one", Word::from(Tryte::MIN - Tryte::ONE));
+    o.word(
+        "tryte add max one",
+        Word::from(opaque(Tryte::MAX) + Tryte::ONE),
+    );
+    o.word(
+        "tryte sub min one",
+        Word::from(opaque(Tryte::MIN) - Tryte::ONE),
+    );
     o.word(
         "tryte wadd max max",
-        Word::from(Tryte::MAX.wrapping_add(Tryte::MAX)),
+        Word::from(opaque(Tryte::MAX).wrapping_add(Tryte::MAX)),
     );
     o.word(
         "tryte wmul max max",
-        Word::from(Tryte::MAX.wrapping_mul(Tryte::MAX)),
+        Word::from(opaque(Tryte::MAX).wrapping_mul(Tryte::MAX)),
     );
-    o.word("tryte div -7 2", Word::from(Tryte::new(-7) / Tryte::new(2)));
-    o.word("tryte rem -7 2", Word::from(Tryte::new(-7) % Tryte::new(2)));
+    o.word("tryte div -7 2", Word::from(t(-7) / t(2)));
+    o.word("tryte rem -7 2", Word::from(t(-7) % t(2)));
     o.opt(
         "tryte cadd max one",
-        topt(Tryte::MAX.checked_add(Tryte::ONE)),
+        topt(opaque(Tryte::MAX).checked_add(Tryte::ONE)),
     );
     o.opt(
         "tryte cadd min one",
-        topt(Tryte::MIN.checked_add(Tryte::ONE)),
+        topt(opaque(Tryte::MIN).checked_add(Tryte::ONE)),
     );
-    o.opt(
-        "tryte from word 9842",
-        topt(Tryte::try_from_word(Word::new(9842))),
-    );
+    o.opt("tryte from word 9842", topt(Tryte::try_from_word(w(9842))));
     o.opt(
         "tryte from word -9841",
-        topt(Tryte::try_from_word(Word::new(-9841))),
+        topt(Tryte::try_from_word(w(-9841))),
     );
-    o.order("tryte cmp -5 3", Tryte::new(-5).cmp(&Tryte::new(3)));
-    o.opt("tryte to_u8 -1", Tryte::new(-1).to_u8().map(Word::from));
-    o.opt("tryte to_u8 200", Tryte::new(200).to_u8().map(Word::from));
-    o.word("trit tmin", Word::from(Trit::NEG.tmin(Trit::POS)));
-    o.word("trit tmax", Word::from(Trit::NEG.tmax(Trit::POS)));
-    o.word("trit neg", Word::from(-Trit::NEG));
-    o.order("trit cmp neg pos", Trit::NEG.cmp(&Trit::POS));
+    o.order("tryte cmp -5 3", t(-5).cmp(&t(3)));
+    o.opt("tryte to_u8 -1", t(-1).to_u8().map(Word::from));
+    o.opt("tryte to_u8 200", t(200).to_u8().map(Word::from));
+    o.word("trit tmin", Word::from(opaque(Trit::NEG).tmin(Trit::POS)));
+    o.word("trit tmax", Word::from(opaque(Trit::NEG).tmax(Trit::POS)));
+    o.word("trit neg", Word::from(-opaque(Trit::NEG)));
+    o.order("trit cmp neg pos", opaque(Trit::NEG).cmp(&Trit::POS));
     o.opt(
         "trit from word 2",
-        Trit::try_from_word(Word::new(2)).map(Word::from),
+        Trit::try_from_word(w(2)).map(Word::from),
     );
     o.opt(
         "trit from word -1",
-        Trit::try_from_word(Word::new(-1)).map(Word::from),
+        Trit::try_from_word(w(-1)).map(Word::from),
     );
 }
 
 fn dwords(o: &mut Out) {
-    let wmax = DWord::from(Word::MAX);
-    o.dword("dword add max one", DWord::MAX + DWord::ONE);
-    o.dword("dword wmul max max", DWord::MAX.wrapping_mul(DWord::MAX));
-    o.dopt("dword cadd max one", DWord::MAX.checked_add(DWord::ONE));
+    let wmax = opaque(DWord::from(Word::MAX));
+    o.dword("dword add max one", opaque(DWord::MAX) + DWord::ONE);
+    o.dword(
+        "dword wmul max max",
+        opaque(DWord::MAX).wrapping_mul(DWord::MAX),
+    );
+    o.dopt(
+        "dword cadd max one",
+        opaque(DWord::MAX).checked_add(DWord::ONE),
+    );
     o.dword("dword max word squared", wmax * wmax);
     o.opt("dword to_word w^2", (wmax * wmax).to_word());
-    o.opt("dword to_word min", DWord::from(Word::MIN).to_word());
-    let (a, b) = (DWord::from(Word::new(-7)), DWord::from(Word::new(2)));
+    o.opt(
+        "dword to_word min",
+        opaque(DWord::from(Word::MIN)).to_word(),
+    );
+    let (a, b) = (
+        opaque(DWord::from(Word::new(-7))),
+        opaque(DWord::from(Word::new(2))),
+    );
     o.dword("dword div -7 2", a / b);
     o.dword("dword rem -7 2", a % b);
 }
 
 fn binary(o: &mut Out) {
-    let b = B32::from_u32;
+    let b = |v| opaque(B32::from_u32(v));
     o.hex("b32 wadd", &b(0xFFFF_FFFF).wrapping_add(b(1)).to_be_bytes());
     o.hex(
         "b32 wmul",
@@ -393,7 +430,7 @@ fn binary(o: &mut Out) {
     let bits = (b(0xF0F0_F0F0) & b(0xFF00_FF00)) ^ !b(0x0F0F_0F0F);
     o.hex("b32 bits", &bits.to_be_bytes());
     o.hex("b32 le", &b(0x0102_0304).to_le_bytes());
-    let d = B64::from_u64;
+    let d = |v| opaque(B64::from_u64(v));
     let product = d(0xDEAD_BEEF_CAFE_BABE).wrapping_mul(d(0x0123_4567_89AB_CDEF));
     o.hex("b64 wmul", &product.to_be_bytes());
     o.hex(

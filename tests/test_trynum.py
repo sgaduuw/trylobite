@@ -376,3 +376,16 @@ def test_word_chain_fuses_on_detrytus():
     ops = [ins.split()[0] for ins in code]
     assert not called, called
     assert ops.count("bsh") == 1, code
+
+
+def test_tryte_arithmetic_runs_on_detrytus():
+    """rtrynum's Tryte lines are computed by the machine, not folded by
+    rustc: the tryte wrap's modulus, 3^9, is in the translation."""
+    assert re.search(r"\b19683\b", translated(RTRYNUM))
+
+
+def test_binary_arithmetic_runs_on_detrytus():
+    """The same for B32 and B64: had rustc worked the binary lines out at
+    build time, their operands would be gone from the translation and only
+    the answers' bytes left. 0xDEADBEEF is B32 wmul's operand."""
+    assert re.search(rf"\b{0xDEADBEEF}\b", translated(RTRYNUM))

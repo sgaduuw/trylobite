@@ -9,10 +9,13 @@
 //! - [`B32`] and [`B64`] for algorithms defined in binary (SHA-256, the
 //!   curve arithmetic, checksums), with wrapping arithmetic only.
 //!
-//! On detrytus, `Word`'s operations are the machine's single-instruction
-//! builtins (detrytus docs/rust.md, "Words and the machine"); on the host
-//! they are plain Rust giving the same results, so host tests check what
-//! the machine does. Only `sys` knows which it is.
+//! On detrytus, `Word`'s operations are the machine's builtins, each one
+//! instruction on the word (detrytus docs/rust.md, "Words and the
+//! machine"). A word crosses a function boundary as two binary limbs,
+//! joined and split by the translator, so the methods are `#[inline]`
+//! and a chain of them fuses in the caller. On the host they are plain
+//! Rust giving the same results, so host tests check what the machine
+//! does. Only `sys` knows which it is.
 //!
 //! The rules every ternary type follows: an overflow wraps into the range
 //! in a release build, as the ISA does, and aborts under

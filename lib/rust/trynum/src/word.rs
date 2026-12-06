@@ -9,10 +9,14 @@ use crate::{Trit, Tryte};
 /// A machine word: a value in ±(3^27 − 1)/2 = ±3,812,798,742,493.
 ///
 /// Its arithmetic is the machine's: on detrytus each operation is one
-/// instruction. An overflow wraps into the range, as the ISA's `wrap`
-/// does, in a release build, and aborts under `debug_assertions`; the
-/// `wrapping_*` and `checked_*` methods are for code that means one or
-/// the other. Division by zero aborts in every build.
+/// builtin instruction on the word. A word crosses a function boundary
+/// as two binary limbs, joined on the way in and split on the way out,
+/// so the methods are `#[inline]` and a chain of them in one function
+/// fuses, one split at its end. An overflow wraps into the range, as
+/// the ISA's `wrap` does, in a release build, and aborts under
+/// `debug_assertions`; the `wrapping_*` and `checked_*` methods are for
+/// code that means one or the other. Division by zero aborts in every
+/// build.
 ///
 /// The `i64` inside is the word's value and nothing else. It is reached
 /// only through [`Word::to_i64`] and [`Word::from_i64`], at the ABI.
@@ -64,6 +68,12 @@ impl Word {
     }
 
     /// `v` wrapped into a word's range, as the machine wraps it.
+    ///
+    /// There is no wrap builtin, so this is the plain `i64` path on
+    /// detrytus too: a 64-bit remainder done in limbs, with the
+    /// translator's helper calls (about 256 instructions). An ABI value
+    /// known to be in range should use [`Word::new`] or
+    /// [`Word::from_i64`] instead.
     #[inline]
     pub const fn wrapping_new(v: i64) -> Word {
         Word(sys::wrap(v))

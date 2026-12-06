@@ -7376,8 +7376,10 @@ suite ran on the same machine. Run alone, the file passes (6 passed).
 ### 2026-12-06 · trynum, the ternary integer types (PR 3)
 
 PR 3 of #210 adds `lib/rust/trynum` and moves the detrytus pin to
-`0b24c70`, whose `detrytus.*` word builtins make `Word`'s arithmetic one
-instruction each (sgaduuw/detrytus#110). The owner chose to ship the
+`0b24c70`, whose `detrytus.*` word builtins make each of `Word`'s
+operations one instruction on the word (sgaduuw/detrytus#110); the
+limbs a word crosses a function boundary in are joined and split
+around it (docs/rust-subset.md, the integer rule). The owner chose to ship the
 crate and the pin alone: nothing uses the types yet; the kernel's
 `type Word = i64` and #208 go with the migration PRs. The plan is
 `docs/superpowers/plans/2026-12-06-trynum.md`; its rulings, which the
@@ -7401,7 +7403,8 @@ spec left to the builder:
    `checked_div`, are for code that means otherwise. If wrong, a branch
    per division.
 5. **`Ord` comes from `wcmp` on detrytus** and from `i64::cmp` on the
-   host, so a comparison is one instruction there too.
+   host, so an ordering is the machine's `cmp` (plus a `band` on its
+   result). `==` is the derived `i64` comparison, about the same cost.
 
 And one from review of the crate:
 
@@ -7454,3 +7457,15 @@ core's sort instance); `add_words` from 23 instructions to 17, and
 one split. `test_word_chain_fuses_on_detrytus` holds that: no call, one
 `bsh`. `make benchmark` was unchanged, 195,232,197 steps before and
 after: nothing in it uses trynum yet.
+
+**Inlining let rustc answer for the machine** (found in the final
+review). With trynum inlined, LLVM folded every non-builtin operation on
+rtrynum's constant inputs at build time: the Tryte, Trit, `DWord`,
+binary and narrowing lines, `wrapping_new` and `from_i64` reported
+rustc's answers, not detrytus's (Tryte's modulus, 19683, appeared 6
+times in the translation before the inlining and 0 after). The builtins
+are opaque calls, so the Word lines still ran. rtrynum now reads those
+operands through `opaque`, a volatile read, so they run on the machine
+(19683 appears 8 times again); `test_tryte_arithmetic_runs_on_detrytus`
+and `test_binary_arithmetic_runs_on_detrytus` guard it. A guest test
+that checks a library on constants has to hide them from the compiler.
