@@ -55,16 +55,49 @@ code uses ternary types instead:
 No `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`, `i128` or
 `isize` in trylobite code outside those types' own implementation.
 
-The types arrive in a later PR (the `trynum` crate, PR 3 of #210), after
-detrytus gains the builtins that make them one instruction each. Until
-then nothing can move to them, so `int-binary` is held at its baseline:
-new code may not add to it, and the migration PRs lower it crate by
-crate.
+The types exist: they are the `trynum` crate, `lib/rust/trynum` (PR 3
+of #210). On detrytus `Word`'s arithmetic, comparisons, trit-wise
+`tmin`/`tmax` and trit shifts are the machine's builtins, one
+instruction each (detrytus docs/rust.md, "Words and the machine"); on
+the host they are plain Rust giving the same answers, edges included.
+`tests/test_trynum.py` holds the two to the same values. Nothing uses
+the types yet, so `int-binary` is held at its baseline: new code may not
+add to it, and the migration PRs move each crate to the types and lower
+it crate by crate.
+
+To use them:
+
+- **A crate** depends on `trynum` by path. A program of `bin/`, `sbin/`
+  or `tests/` gets it as it gets `trystd`'s companions, when its source
+  names `trynum::` (`LIBRARIES` in `tools/fs.py`).
+- **Overflow** wraps into the type's range in a release build, as the
+  machine's `wrap` does, and aborts under `debug_assertions`; say which
+  is meant with `wrapping_*` or `checked_*`. Division by zero aborts in
+  every build; `wrapping_div` and `wrapping_rem` give the machine's 0
+  and dividend instead.
+- **Conversions:** widening is `From`; narrowing, and `Word` to `usize`,
+  `u32`, `i32` or `u8`, is a method returning an `Option`, never a
+  truncation.
+- **`Debug`** for a dependent's host tests (`assert_eq!` on trynum
+  values) comes from trynum's `debug` feature, enabled only under
+  `[dev-dependencies]`, never `[dependencies]`, so that nothing built
+  for detrytus carries a `Debug` impl (`derive-debug`, below):
+
+  ```toml
+  [dependencies]
+  trynum = { path = "../trynum" }
+
+  [dev-dependencies]
+  trynum = { path = "../trynum", features = ["debug"] }
+  ```
+
+- **Printing** a value needs no `print!`: `tests/rtrynum.rs` writes its
+  numbers digit by digit through `Word` and has no counts.
 
 The checker counts binary integer names, not misuse of `usize`: whether
 an `as usize` came from a word is a question of types, which a parse
-cannot answer. That part of the rule is checked by review until `Word`
-exists and its checked conversion is the only way across.
+cannot answer. That part of the rule is checked by review until code is
+on `Word`, whose checked conversion (`to_usize`) is the only way across.
 
 ## The rules
 

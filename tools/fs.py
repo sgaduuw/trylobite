@@ -659,6 +659,7 @@ LIBRARIES = {
     "trysvc": f'path = "{ROOT / "lib" / "rust" / "trysvc"}"',
     "tryhttp": f'path = "{ROOT / "lib" / "rust" / "tryhttp"}"',
     "tryfs": f'path = "{ROOT / "lib" / "rust" / "tryfs"}", features = ["alloc"]',
+    "trynum": f'path = "{ROOT / "lib" / "rust" / "trynum"}"',
 }
 CRYPTO = {"trycrypto", "tryssh"}
 CRATES_LOCK = ROOT / "lib" / "rust" / "trycrypto" / "Cargo.lock"

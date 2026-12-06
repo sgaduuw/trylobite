@@ -228,6 +228,11 @@ domain term or changes what one means updates this list.
   `lib/rust/trysvc`, shared by svcd and svctl so that what one starts and
   the other reports cannot disagree about a file (`parse`, `valid_name`,
   `GRACE`, and `set` and `unset` for svctl's edits).
+- **trynum**: the ternary integer types as one `no_std` crate,
+  `lib/rust/trynum`: `Trit`, `Tryte`, `Word` and `DWord` for ordinary
+  values, `B32` and `B64` for binary algorithms (docs/rust-subset.md,
+  the integer rule). On detrytus `Word`'s operations are the machine's
+  builtins; only its `sys.rs` knows the target.
 - **Umask**: a process's file creation mask, kept by the file server per
   process (`FS_UMASK`), `UMASK_DEFAULT` (0o022) when it has none.
 - **`/usr/share/svc`**: the service files that ship, root's, mode 644,
@@ -7367,3 +7372,75 @@ skipped, 2 failed: `tests/test_work_dir.py`'s interrupted-run test
 suite ran on the same machine. Run alone, the file passes (6 passed).
 `ruff check` and `ruff format --check` clean; `cargo test` in
 `lib/rust/trystd` and `lib/rust/tryhttp` pass.
+
+### 2026-12-06 · trynum, the ternary integer types (PR 3)
+
+PR 3 of #210 adds `lib/rust/trynum` and moves the detrytus pin to
+`0b24c70`, whose `detrytus.*` word builtins make `Word`'s arithmetic one
+instruction each (sgaduuw/detrytus#110). The owner chose to ship the
+crate and the pin alone: nothing uses the types yet; the kernel's
+`type Word = i64` and #208 go with the migration PRs. The plan is
+`docs/superpowers/plans/2026-12-06-trynum.md`; its rulings, which the
+spec left to the builder:
+
+1. **The crate is named `trynum`.** It sits beside `trystd`, laid out
+   the same way, and a program gets it the same way (below).
+2. **`DWord` is backed by `i128`.** The translator carries an `i128` as
+   four limbs with helpers: correct and simple, but slow. Nothing uses
+   `DWord` yet; a version built from two `Word`s is worth measuring only
+   once a real user is hot. If wrong, the cost is a rewrite inside the
+   crate; the API stays.
+3. **`Tryte` is backed by `i32`, `Trit` by `i8`.** An `i16` would go
+   through the translator's 2-byte load helper (`ll$ld2`), a call; an
+   `i32` is one `bld`. Rust lays a `Tryte` out in 4 trytes instead of 2,
+   which does not matter under rustc, and the subset compiler will lay it
+   out as one. If wrong, the cost is memory in structs of many trytes.
+4. **Division by zero aborts,** in every build, on host and detrytus:
+   `/` and `%` check the divisor first rather than return the machine's
+   silent 0. `wrapping_div` (0) and `wrapping_rem` (the dividend), and
+   `checked_div`, are for code that means otherwise. If wrong, a branch
+   per division.
+5. **`Ord` comes from `wcmp` on detrytus** and from `i64::cmp` on the
+   host, so a comparison is one instruction there too.
+
+And one from review of the crate:
+
+- **`Debug` through a `debug` feature,** enabled only under
+  `[dev-dependencies]`. trynum's own `cfg(test)` does not reach a
+  dependent's tests, which need `Debug` to `assert_eq!` trynum values;
+  a feature named only in dev-dependencies is on in host test builds and
+  off in everything built for detrytus, so the subset's `derive-debug`
+  ruling (above) holds. docs/rust-subset.md shows the two lines.
+
+**On detrytus, the host's answers** (`tests/rtrynum.rs`,
+`tests/test_trynum.py`, the first run of trynum's riscv32 path). The
+guest program prints 122 results: every edge of the plan's Review
+Focus 1 (`Word::MAX + 1` wrapping to `MIN` in a release build, the same
+at a tryte's ±9,841), division and remainder signs, ÷0 through the
+wrapping and checked forms, `checked_*` at the edges, `mul_wide` at
+±`WORD_MAX`, trit-wise `tmin`/`tmax`, trit shifts, `Ord` on negatives
+(and core's sort over it, which reads `wcmp`'s −1 through an `i32`),
+the checked narrowings' `None` cases, and some `DWord`, `B32` and
+`B64`. The test works each value out in Python from the rules, never
+from the guest, and they agree. The program has no subset counts: it
+prints digit by digit through `Word` and one `write_all`, since the
+`print!` family counts as `fmt-macro`. `tools/fs.py` gives it the crate
+as it gives `trystd`'s companions: `trynum` is in `LIBRARIES`, added to a
+program's project when its source names `trynum::`.
+
+**The builtins are used** (Review Focus 5), checked in the translated
+assembly: `test_word_add_is_one_instruction_on_detrytus` takes
+rtrynum's `add_words` (`a + b`) and everything it calls. Through the
+builtin that is 23 instructions, straight through: the two arguments
+joined from their limbs, the one `add`, and the split. With `sys.rs`'s
+cfg forced to the host path (tried, then put back) it is 271, calling
+`ll$srem64`, `ll$mul64`, `ll$udiv64` and `ll$urem64`, with branches; the
+test fails on that, as it should.
+
+**Found on the way, not fixed here:** rustc inlines none of trynum's
+methods into a dependent: in rtrynum, `Word::new` alone is called 77
+times, and every `Word` operation is a call that joins its arguments'
+limbs and splits the result around the one instruction. The answers
+are right; the cost is a call and about 15 instructions per operation,
+and chains of builtins never fuse. `#[inline]` on the small methods is
+the likely fix, worth measuring before the first migration PR.
