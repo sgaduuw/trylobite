@@ -51,6 +51,7 @@ pub fn check(source: &str) -> Result<Vec<Violation>, String> {
         out: Vec::new(),
         lines: source.lines().collect(),
         abi: 0,
+        foreign: 0,
         std: 0,
     };
     v.visit_file(&file);
@@ -63,6 +64,8 @@ struct Checker<'s> {
     lines: Vec<&'s str>,
     /// Depth of ABI-forced positions, where binary integers are allowed.
     abi: usize,
+    /// Depth of foreign blocks, whose `unsafe fn` are declarations.
+    foreign: usize,
     /// Depth of `#[cfg(feature = "std")]` items.
     std: usize,
 }
@@ -194,13 +197,19 @@ impl Checker<'_> {
     }
 
     fn tokens(&mut self, stream: TokenStream) {
+        let mut after_dot = false;
         for tree in stream {
+            let dot = matches!(&tree, TokenTree::Punct(p) if p.as_char() == '.');
             match tree {
                 TokenTree::Ident(i) => self.ident(&i),
+                // `x.0.1` lexes its tail as the float `0.1`; after a dot a
+                // literal is a tuple index, not a float.
+                TokenTree::Literal(_) if after_dot => {}
                 TokenTree::Literal(l) => self.literal(&Lit::new(l)),
                 TokenTree::Group(g) => self.tokens(g.stream()),
                 TokenTree::Punct(_) => {}
             }
+            after_dot = dot;
         }
     }
 
@@ -263,7 +272,9 @@ impl<'ast> Visit<'ast> for Checker<'_> {
     }
 
     fn visit_item_foreign_mod(&mut self, i: &'ast ItemForeignMod) {
+        self.foreign += 1;
         self.abi_forced(i, |s, i| visit::visit_item_foreign_mod(s, i));
+        self.foreign -= 1;
     }
     fn visit_type_bare_fn(&mut self, i: &'ast TypeBareFn) {
         if i.abi.is_some() {
@@ -277,7 +288,9 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         if let Some(a) = &i.asyncness {
             self.push(a.span, "async");
         }
-        if let Some(u) = &i.unsafety {
+        if let Some(u) = &i.unsafety
+            && self.foreign == 0
+        {
             self.needs_safety(u.span);
         }
         // Only the signature is ABI-forced, not the body that follows it.
@@ -451,6 +464,18 @@ mod tests {
         assert_eq!(rules("fn f<const N: u8>() {} async fn g() { h().await } union U { a: u8 } \
                           fn k(m: BTreeMap<u8, u8>) {} fn a() { core::arch::asm!(\"nop\") }"),
                    ["alloc-other", "asm", "async", "async", "const-generic", "union"]); // one line: sorted by rule
+    }
+    #[test] fn tuple_indexing_in_macros_is_not_a_float() {
+        assert!(rules("fn f() { m!(x.0.1); let v = vec![t.1.0, 5]; }").is_empty());
+    }
+    #[test] fn foreign_unsafe_fn_is_a_declaration() {
+        assert!(rules("unsafe extern \"C\" { pub unsafe fn b(x: u32) -> u32; }").is_empty());
+        assert_eq!(rules("unsafe extern \"C\" fn f() {}"), ["unsafe-no-safety"]);
+    }
+    #[test] fn macro_token_cases() {
+        assert!(rules(r#"fn f() { m!(u32_count, "u64", f64s); }"#).is_empty());
+        assert_eq!(rules("fn f() { m!(1.5); }"), ["float"]);
+        assert_eq!(rules("fn f() { m!([3u64]); }"), ["int-binary"]);
     }
     #[test] fn parse_error_is_an_error() { assert!(check("fn (").is_err()); }
 }
