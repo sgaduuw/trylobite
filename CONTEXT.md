@@ -7061,6 +7061,12 @@ block windows, an array of where each item starts, in memory only.
   (copy on write) and a copyin into it (`mark_dirty`) keep it, which matters:
   dropping on `mark_dirty` rebuilt the leaf's array for every write to an
   inline file, 13.8M steps (3.6%) in creating 2,000 files.
+- **Identity**: every block `Windows` puts in a window gets a generation from one
+  counter (`Win::id`; kept by `copy_to`, which moves the same leaf), the record
+  stores the one it was built for (`SL_ID`), and a search with another builds it
+  again before anything else. So a missed `fs_slot_drop` cannot give a wrong
+  lookup; the drops are only the cheaper way to say it (cost: 0.06 to 0.33% of the
+  steps in the workloads below).
 - **The net**: a search compares the array's count and used with the leaf's
   N_COUNT and N_USED and has the array made again if they differ. That is how
   a split's cut leaf is seen, and a call the Rust forgot to make; it cannot
@@ -7071,9 +7077,9 @@ block windows, an array of where each item starts, in memory only.
   the same way, but `node::child_for` does not use them: it walked 19 items
   an inner node in these tests, 1.7 to 3.9% of the steps, and a binary search
   would save perhaps a third of that.
-- **Space**: the image 71,346 trytes before, 81,858 after (9,909 the arrays),
+- **Space**: the image 71,346 trytes before, 82,137 after (9,909 the arrays),
   of the 88,573 five pages hold (`FS_PAGES` stays 5). The deepest chain of
-  calls 9,498 before and 9,501 after, of 29,520 and 29,508 (the largest frame
+  calls 9,498 before and 9,573 after, of 29,520 and 29,508 (the largest frame
   of the assembly, which the stack check counts, is now `fs_slot_verify`'s 15
   trytes, from 3).
 - **Steps** (detrytus e94591b, no JIT, shell.s of each tree; workloads as
