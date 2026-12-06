@@ -794,28 +794,34 @@ built-in program of more than one (its `IMAGE_PAGES` word, kernel.md,
 Memory): 92,859 trytes measured on 2026-12-02 (84,483 at e227af2, before
 small files, of the 88,573 five pages hold; 77,199 at 7c230dc), of
 108,256 that six pages hold, `user/fsd.s` working the count out from the
-image's end. Its stack runs down from `V_USER` like any process's, and
+image's end (2026-12-06: five pages, 71,346 trytes on main, 82,227 with
+the slot arrays below, 9,936 of them the arrays). Its stack runs down from `V_USER` like any process's, and
 `fs_main` maps the `FS_STACK_PAGES` (1) pages below its own page at
 boot, with one store into the lowest of them, so that no page is taken
 while it serves a call: one the kernel had run out of then would end
 the server with the call half done. `tools/server.py` checks that its
 deepest chain of calls fits in what boot mapped, down to the lowest
 word of those pages less the largest frame of its assembly
-(`fs_find`'s word), 29,520 trytes, a call through a pointer counted as
+(`fs_slot_verify`'s 5 words), 29,508 trytes, a call through a pointer counted as
 a call to every function whose address the translation stores, and fails
-the build if it does not; it measured 9,504 on 2026-12-03 (9,225 at
+the build if it does not; it measured 9,570 on 2026-12-06, 9,504 on 2026-12-03 (9,225 at
 e227af2, 9,114 at 7c230dc, each then checked against a limit of 9,597
 that dated from before stacks grew, CONTEXT.md).
 Its state, 65,784 trytes measured on 2026-12-01, most of it the records
 of its `NFILE` open files, then four sets of blocks (in use, fresh,
 freed and held) and each process's current directory and umask, is in
 its heap (`brk`), not its image, where those zeros would take pages.
-Searching a leaf is a loop in `user/fs_find.s` (a name's code points
-are its words' trytes), which starts where the last search in the same
-leaf ended (the leaf cursor, CONTEXT.md) when the tree has not changed
-since and the item there is no more than the key, so a file read
-through finds each extent past the last without walking every earlier
-inode's items again; and summing a block, a node or a data block, is
+Searching a leaf (a name's code points are its words' trytes) is a
+binary search of the window's slot array in `user/fs_find.s`: the word
+offset of each item of the leaf in the window, in key order, a tryte each,
+kept in memory only, so that the format on the disk has none (CONTEXT.md,
+Slot arrays). It is made by the walk that verifies the leaf as it is read,
+and kept by the three calls the crate's `node::insert`, `remove` and
+`resize` make first through the `Store` trait; a leaf of more than 1,092
+items is walked instead, as the server did before, from where the last
+search in the same leaf ended (the leaf cursor, CONTEXT.md) when the tree
+has not changed since and the item there is no more than the key; and
+summing a block, a node or a data block, is
 `user/fs_sum.s`, which `user/fsd.s` includes with it: ISA 0.15's `wsum`, this
 very sum as one instruction, over the words before the one counted as
 0 and over those after it. Both avoid Rust's 64-bit arithmetic, which

@@ -189,6 +189,7 @@ pub fn insert_zeroed<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, vlen: u
 fn place<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, vlen: usize, v: Option<&[i64]>) {
     let size = IT_KEY as usize + k.len + vlen;
     let end = end(st, s);
+    st.item_added(s, pos, size);
     st.move_words(s, pos, pos + size, end - pos);
     st.set_word(s, pos + IT_KLEN as usize, k.len as i64);
     st.set_word(s, pos + IT_VLEN as usize, vlen as i64);
@@ -210,6 +211,8 @@ fn place<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, vlen: usize, v: Opt
 pub fn resize<S: Store>(st: &mut S, s: Slot, pos: usize, vlen: usize) {
     let old = self::vlen(st, s, pos);
     let end = end(st, s);
+    let size = size(st, s, pos);
+    st.item_resized(s, pos, size, size + vlen - old);
     let tail = value_at(st, s, pos) + old; // the next item's first word
     if vlen >= old {
         let grow = vlen - old;
@@ -232,6 +235,7 @@ pub fn resize<S: Store>(st: &mut S, s: Slot, pos: usize, vlen: usize) {
 pub fn remove<S: Store>(st: &mut S, s: Slot, pos: usize) {
     let size = size(st, s, pos);
     let end = end(st, s);
+    st.item_removed(s, pos, size);
     st.move_words(s, pos + size, pos, end - pos - size);
     for i in end - size..end {
         st.set_word(s, i, 0); // a node's unused words are zero
@@ -261,31 +265,76 @@ pub fn seal<S: Store>(st: &mut S, s: Slot, seq: i64) {
     st.set_word(s, N_SUM as usize, sum);
 }
 
+/// Whether an item's key and value lengths, whole words, are what an item
+/// may have: a key of at most KEY_WORDS words, a value of at most ROOM.
+pub(crate) fn lengths_sound(klen: i64, vlen: i64) -> bool {
+    (0..=KEY_WORDS as i64).contains(&klen) && (0..=ROOM as i64).contains(&vlen)
+}
+
 /// Check what a node read from the disk says about itself: E_IO if its
 /// magic word, sizes or sum are wrong.
 pub fn verify<S: Store>(st: &S, s: Slot) -> Result<()> {
+    // The counts as whole words: `as usize` keeps 32 bits on the file
+    // server's machine, and a word of 2^32 + 5 would pass for 5.
+    let (n, u) = (st.word(s, N_COUNT as usize), st.word(s, N_USED as usize));
     let bad = st.word(s, 0) != NODE_MAGIC
         || !(0..8).contains(&level(st, s))
-        || used(st, s) > ROOM
-        || count(st, s) > used(st, s)
+        || !(0..=ROOM as i64).contains(&u)
+        || !(0..=u).contains(&n)
         || st.word(s, N_SUM as usize) != sum_of(st, s);
     if bad {
         return Err(E_IO);
     }
     // The items must add up to N_USED.
+    if let Some(sound) = st.verify_items(s) {
+        return if sound { Ok(()) } else { Err(E_IO) };
+    }
     let end = end(st, s);
     let mut pos = ITEMS;
     for _ in 0..count(st, s) {
-        if pos + IT_KEY as usize > end
-            || klen(st, s, pos) > KEY_WORDS
-            || vlen(st, s, pos) > ROOM
-        {
+        if pos + IT_KEY as usize > end {
             return Err(E_IO);
         }
-        pos += size(st, s, pos);
+        // The lengths as whole words, as the counts above: `as usize` on
+        // the file server's machine (and the on-machine fsck's) keeps 32 bits.
+        let (kl, vl) = (st.word(s, pos + IT_KLEN as usize), st.word(s, pos + IT_VLEN as usize));
+        if !lengths_sound(kl, vl) {
+            return Err(E_IO);
+        }
+        pos += IT_KEY as usize + kl as usize + vl as usize;
     }
     if pos != end {
         return Err(E_IO);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod length_tests {
+    use super::*;
+
+    /// A length as a 32-bit usize reads it, which is what the file server's
+    /// and the on-machine fsck's `as usize` of a word did.
+    fn low32(w: i64) -> i64 {
+        w as u32 as i64
+    }
+
+    #[test]
+    fn a_length_is_judged_as_a_whole_word() {
+        for (klen, vlen) in [(0, 0), (1, 3), (KEY_WORDS as i64, ROOM as i64)] {
+            assert!(lengths_sound(klen, vlen));
+        }
+        for bad in [-1, KEY_WORDS as i64 + 1, 1 << 32, (1 << 32) + 3, -(1 << 32) + 3] {
+            assert!(!lengths_sound(bad, 3), "key length {bad}");
+        }
+        for bad in [-1, ROOM as i64 + 1, 1 << 32, (1 << 32) + 3, -(1 << 32) + 3] {
+            assert!(!lengths_sound(2, bad), "value length {bad}");
+        }
+        // The words a 32-bit reading takes for sound ones.
+        for wide in [(1i64 << 32) + 3, -(1i64 << 32) + 3] {
+            assert!(lengths_sound(low32(wide), 3), "the low 32 bits of {wide}");
+            assert!(!lengths_sound(wide, 3));
+            assert!(!lengths_sound(2, wide));
+        }
+    }
 }
