@@ -1,4 +1,4 @@
-"""ipd's ip_sum (user/ip_sum.s), taken from its source and run on its own:
+"""ipd's ip_sum (servers/ipd/ip_sum.s), taken from its source and run on its own:
 the Internet checksum, by bsum, at every length up to a page-sized frame
 and past two pages, every alignment and starting sum, against RFC 1071's
 sum a pair of octets at a time."""
@@ -14,8 +14,8 @@ STARTS = [0, 1, 65_535, 3 * 65_535 + 7]
 
 
 def routine() -> str:
-    """ip_sum, as user/ip_sum.s has it."""
-    return (ROOT / "user" / "ip_sum.s").read_text()
+    """ip_sum, as servers/ipd/ip_sum.s has it."""
+    return (ROOT / "servers" / "ipd" / "ip_sum.s").read_text()
 
 
 def checksum(octets: list[int], start: int) -> int:

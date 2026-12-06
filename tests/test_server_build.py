@@ -10,12 +10,12 @@ from tools import server
 
 def test_the_file_server_is_described_as_it_always_was():
     fsd = server.SERVERS["fsd"]
-    assert fsd.crate == server.ROOT / "user" / "rust" / "fsd"
-    assert fsd.out == server.ROOT / "user" / "fsd-rust.s"
+    assert fsd.crate == server.ROOT / "servers" / "fsd"
+    assert fsd.out == server.ROOT / "servers" / "fsd" / "fsd-rust.s"
     assert (fsd.entry, fsd.prefix) == ("fsd_main", "fs$")
     assert fsd.crates == ("fsd", "tryfs", "core")
     assert fsd.asm == tuple(
-        server.ROOT / "user" / f
+        server.ROOT / "servers" / "fsd" / f
         for f in ("fsd.s", "fs_sum.s", "fs_find.s", "fs_copy.s")
     )
     assert fsd.recursive == {"4walk": 8}
@@ -24,12 +24,12 @@ def test_the_file_server_is_described_as_it_always_was():
 
 def test_the_ip_server_is_described():
     ipd = server.SERVERS["ipd"]
-    assert ipd.crate == server.ROOT / "user" / "rust" / "ipd"
-    assert ipd.out == server.ROOT / "user" / "ipd-rust.s"
+    assert ipd.crate == server.ROOT / "servers" / "ipd"
+    assert ipd.out == server.ROOT / "servers" / "ipd" / "ipd-rust.s"
     assert (ipd.entry, ipd.prefix) == ("ipd_main", "ip$")
     assert ipd.crates == ("ipd", "core")
     assert ipd.asm == tuple(
-        server.ROOT / "user" / f
+        server.ROOT / "servers" / "ipd" / f
         for f in ("ipd.s", "ip_sum.s", "ip_copy.s", "ip_order.s", "ip_rt.s")
     )
     assert ipd.recursive == {}

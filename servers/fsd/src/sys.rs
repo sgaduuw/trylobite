@@ -1,7 +1,7 @@
-//! The kernel's calls, through user/fsd.s's stubs: `fs_sys` takes each
+//! The kernel's calls, through servers/fsd/fsd.s's stubs: `fs_sys` takes each
 //! argument as a signed i32, and leaves a1 to a5 for `fs_more`. Words
 //! that may not fit an i32 (a time, a stat buffer's words) go through
-//! memory, with detrytus' word builtins, in buffers user/fsd.s lays out
+//! memory, with detrytus' word builtins, in buffers servers/fsd/fsd.s lays out
 //! word-aligned, which Rust cannot do itself.
 
 use tryfs::layout::{NWIN, SYS_PUTS};
@@ -17,7 +17,7 @@ unsafe extern "C" {
     fn fs_sum(p: *const u8, n: i32, skip: i32, out: *mut u8);
     /// node::find in the leaf whose first word is at `node`, in window
     /// `k`, for the `n` words at `key`: the position and 1 if found
-    /// exactly, at `out`. By window k's slots (user/fs_find.s).
+    /// exactly, at `out`. By window k's slots (servers/fsd/fs_find.s).
     /// Not 0 if window k has no slot array yet: nothing was found, `fs_slot_verify`
     /// makes it, and the call is made again.
     fn fs_find(node: *const u8, key: *const u8, n: i32, strict: i32, out: *mut u8, k: i32) -> i32;
@@ -36,7 +36,7 @@ unsafe extern "C" {
     fn sw(p: *mut u8, w: i64);
     #[link_name = "detrytus.tex"]
     fn tex(w: i64, pos: i32, len: i32) -> i64;
-    /// Word-aligned buffers (user/fsd.s): a path coming in, PATH_MAX + 1
+    /// Word-aligned buffers (servers/fsd/fsd.s): a path coming in, PATH_MAX + 1
     /// trytes, and the words of what goes out or in.
     static fs_pathbuf: u8;
     static fs_words: u8;
@@ -98,7 +98,7 @@ pub fn slot_resize(k: usize, pos: usize, old: usize, new: usize) {
 }
 
 /// node::find_from in the leaf whose first word is at `node`, in window
-/// `w` (user/fsd.s's fs_find), the walk starting at `from`: the position
+/// `w` (servers/fsd/fsd.s's fs_find), the walk starting at `from`: the position
 /// of the first item whose key is `k` or more (more when `strict`), and
 /// whether it is `k`.
 pub fn find(node: *const u8, w: usize, id: i64, from: usize, k: &[i64], strict: bool) -> (usize, bool) {

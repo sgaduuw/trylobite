@@ -1,5 +1,5 @@
 # The IP server's checksum, alone in a file so that a test can assemble
-# it without the server (tests/test_ipd_sum.py): user/ipd.s includes it.
+# it without the server (tests/test_ipd_sum.py): servers/ipd/ipd.s includes it.
 
 # ip_sum: a0 = the Internet checksum of the a1 octets at a0, starting
 # from the sum a2 (0, or ip_pseudo's): the ones' complement of their

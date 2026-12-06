@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = ROOT / "tools" / "rust-subset-baseline.txt"
-SCOPE_DIRS = ("kernel/rust", "crates", "user/rust", "bin", "sbin")
+SCOPE_DIRS = ("kernel/rust", "crates", "servers", "bin", "sbin")
 # The suite's own programs: tests/NAME.rs, built for detrytus and run inside
 # the system. The owner's rule (2026-12-06) is that in-system tests follow
 # the subset, so these are checked although they sit under a tests/ path.

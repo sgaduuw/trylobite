@@ -1,4 +1,4 @@
-"""The file server's calls (docs/filesystem.md, user/fsd.s): open, close,
+"""The file server's calls (docs/filesystem.md, servers/fsd/fsd.s): open, close,
 read, lseek, readdir, stat and spawnf, reading disks tools/fs.py made.
 Each is a call to the server, found by its name (CALL_FS, tests/kernel.py);
 the harness builds the server in and init starts it first."""

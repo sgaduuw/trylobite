@@ -5,6 +5,6 @@
         .equ  NPROG, 3                 # init, ping and pong
 
         .include "include/kernel.s"
-        .include "user/demo-init.s"
-        .include "user/ping.s"
-        .include "user/pong.s"
+        .include "examples/demo-init.s"
+        .include "examples/ping.s"
+        .include "examples/pong.s"

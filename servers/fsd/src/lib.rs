@@ -219,7 +219,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
     sys::exit(E_IO)
 }
 
-/// Start here (user/fsd.s): find the disk server, waiting for it to
+/// Start here (servers/fsd/fsd.s): find the disk server, waiting for it to
 /// start, then register, then answer calls for ever. A second file
 /// server finds the name taken, and leaves with why.
 #[unsafe(no_mangle)]

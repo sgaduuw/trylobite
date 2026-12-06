@@ -2,16 +2,16 @@
 """Build the Rust part of a server of the kernel image (docs/kernel.md).
 
     tools/server.py [--server {fsd,ipd}] [-o FILE]
-                    user/fsd-rust.s from user/rust/fsd (the default), or
-                    user/ipd-rust.s from user/rust/ipd
+                    servers/fsd/fsd-rust.s from servers/fsd (the default), or
+                    servers/ipd/ipd-rust.s from servers/ipd
 
 cargo builds the crate, the crates it uses and core for detrytus's Rust
 target, and `detrytus ll` translates their LLVM IR into assembly, only
 the server's entry (fsd_main, ipd_main) and what it calls. The server's
-assembly (user/fsd.s, user/ipd.s) includes the result in its program's section,
-after its start code and runtime. The build fails if the deepest chain
-of calls could take more stack than the server maps at boot
-(stack_budget).
+assembly (servers/fsd/fsd.s, servers/ipd/ipd.s) includes the result in its
+program's section, after its start code and runtime. The build fails if
+the deepest chain of calls could take more stack than the server maps at
+boot (stack_budget).
 
 A program of the image shares the build's one symbol table with the
 kernel and every other program (AGENTS.md), and the kernel's Rust has
@@ -62,30 +62,35 @@ class Server:
         return self.crate.name
 
 
-USER = ROOT / "user"
+# Each server keeps its crate, its assembly and the translation in its
+# directory of servers/.
+SERVERS_DIR = ROOT / "servers"
 
 SERVERS = {
     # tryfs's mount walks the tree, which is at most DEPTH (tree.rs) levels.
-    # user/fsd.s includes fs_sum.s, fs_find.s and fs_copy.s.
+    # servers/fsd/fsd.s includes fs_sum.s, fs_find.s and fs_copy.s.
     "fsd": Server(
-        crate=USER / "rust" / "fsd",
-        out=USER / "fsd-rust.s",
+        crate=SERVERS_DIR / "fsd",
+        out=SERVERS_DIR / "fsd" / "fsd-rust.s",
         entry="fsd_main",
         prefix="fs$",
         crates=("fsd", "tryfs", "core"),
-        asm=tuple(USER / f for f in ("fsd.s", "fs_sum.s", "fs_find.s", "fs_copy.s")),
+        asm=tuple(
+            SERVERS_DIR / "fsd" / f
+            for f in ("fsd.s", "fs_sum.s", "fs_find.s", "fs_copy.s")
+        ),
         recursive={"4walk": 8},
         stack_pages_symbol="FS_STACK_PAGES",
     ),
-    # user/ipd.s includes ip_sum.s, ip_copy.s, ip_order.s and ip_rt.s.
+    # servers/ipd/ipd.s includes ip_sum.s, ip_copy.s, ip_order.s and ip_rt.s.
     "ipd": Server(
-        crate=USER / "rust" / "ipd",
-        out=USER / "ipd-rust.s",
+        crate=SERVERS_DIR / "ipd",
+        out=SERVERS_DIR / "ipd" / "ipd-rust.s",
         entry="ipd_main",
         prefix="ip$",
         crates=("ipd", "core"),
         asm=tuple(
-            USER / f
+            SERVERS_DIR / "ipd" / f
             for f in ("ipd.s", "ip_sum.s", "ip_copy.s", "ip_order.s", "ip_rt.s")
         ),
         recursive={},
@@ -283,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
         "--server", choices=SERVERS, default="fsd", help="which one (default fsd)"
     )
     parser.add_argument(
-        "-o", type=Path, help="where (default: the server's out, under user/)"
+        "-o", type=Path, help="where (default: the server's out, in its directory)"
     )
     args = parser.parse_args(argv)
     try:

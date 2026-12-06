@@ -1,4 +1,4 @@
-"""The file server's block windows (user/rust/fsd/src/win.rs): a call
+"""The file server's block windows (servers/fsd/src/win.rs): a call
 that changes more nodes than there are windows (NWIN) writes some of them
 early, before the commit, each sealed so that it reads back sound when
 the commit seals the tree. Unsealed, the commit's read of one fails: the

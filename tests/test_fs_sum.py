@@ -1,4 +1,4 @@
-"""fs_sum (user/fs_sum.s), the file server's sum of a node, the superblock
+"""fs_sum (servers/fsd/fs_sum.s), the file server's sum of a node, the superblock
 and every data block: the same sum as crates/tryfs/src/sum.rs, or no
 mount succeeds and no read is believed. A program here calls it on words
 of its own and exits with the sum, which is checked against sum.rs's
@@ -44,7 +44,7 @@ def fs_sum(words: list[int], skip: int) -> int:
         la    t0, sum_out
         lw    a1, 0(t0)
         {EXIT}
-        .include "user/fs_sum.s"
+        .include "servers/fsd/fs_sum.s"
 sum_out: .word 777                     # not a sum of any case: fs_sum must write it
 sum_words:
 {data}        .word 1234567                # past the end: never summed
@@ -112,7 +112,7 @@ def bare_fs_sum(words: list[int], skip: int) -> int:
         lw    a0, 0(t0)
         li    t0, POWER_PA
         sw    a0, 0(t0)
-        .include "user/fs_sum.s"
+        .include "servers/fsd/fs_sum.s"
         .org  {2 * 19_683}             # RAM: the boot page is read-only
 sum_out: .word 777
 sum_words:

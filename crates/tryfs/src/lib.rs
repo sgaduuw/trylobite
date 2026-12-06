@@ -2,7 +2,7 @@
 //! B-tree holding every inode, directory entry and extent, after
 //! bcachefs, on a disk of ternary blocks.
 //!
-//! The file server (user/rust/fsd) and the host's disk tool
+//! The file server (servers/fsd) and the host's disk tool
 //! (tools/rust/tryfs) both build on this crate, so there is one
 //! implementation of the format. Each brings a [`Store`]: the file
 //! server's is its block windows, read and written through the disk

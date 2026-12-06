@@ -1,6 +1,6 @@
 # The file server's memcpy and memmove, alone in a file so that a test
 # can assemble them without the server (tests/test_fsd_copy.py):
-# user/fsd.s includes them.
+# servers/fsd/fsd.s includes them.
 
 # memcpy(dst, src, n) and memmove(dst, src, n): dst. Every read and
 # write of a file comes through them, and the Rust copies its keys,

@@ -1,4 +1,4 @@
-"""The file server's slot arrays (user/fs_find.s, win.rs, #201), through
+"""The file server's slot arrays (servers/fsd/fs_find.s, win.rs, #201), through
 the shell: a directory made, changed and read back by name and in order,
 so that a search by a stale array, in a window the server kept between
 calls or changed within one, answers wrongly. The names are put in a

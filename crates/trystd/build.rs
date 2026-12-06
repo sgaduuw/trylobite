@@ -4,8 +4,8 @@
 //! the kernel's numbers (AGENTS.md). One that fits an i32 is an i32, any
 //! other an i64; one that needs a name from a build (such as NPROG) is
 //! left out. The kernel's crate (kernel/rust/trykern), the filesystem's
-//! (crates/tryfs), the file server (user/rust/fsd), the IP server
-//! (user/rust/ipd) and the host disk tool (tools/rust/tryfs) share this
+//! (crates/tryfs), the file server (servers/fsd), the IP server
+//! (servers/ipd) and the host disk tool (tools/rust/tryfs) share this
 //! script and get every one as an i64, since they work in words.
 
 use std::collections::HashMap;

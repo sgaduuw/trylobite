@@ -1,4 +1,4 @@
-"""init (user/init.s): program 0 of shell.s, which starts the servers in
+"""init (servers/init/init.s): program 0 of shell.s, which starts the servers in
 order and then the shell."""
 
 import re

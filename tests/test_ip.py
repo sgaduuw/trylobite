@@ -1,4 +1,4 @@
-"""The IP server (user/ipd.s, user/rust/ipd): ARP, ICMP echo, UDP and
+"""The IP server (servers/ipd/ipd.s, servers/ipd): ARP, ICMP echo, UDP and
 TCP over IPv4, above the network server. On a loopback link every frame
 it sends comes back to it, so pinging its own address runs the whole
 exchange: an ARP request and its reply, an echo request and its reply,
@@ -856,7 +856,7 @@ def test_nc_sends_to_the_echo_service_and_prints_what_comes_back():
 # --- TCP ---------------------------------------------------------------------
 
 
-# Octets a connection holds each way: TBUF in user/rust/ipd's tcp.rs,
+# Octets a connection holds each way: TBUF in servers/ipd's tcp.rs,
 # four pages.
 TBUF = 4 * L["PAGE"]
 HEAP = "V_USER + 9842"  # the first tryte past a one-page image (SYS_BRK)

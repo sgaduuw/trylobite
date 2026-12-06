@@ -1,4 +1,4 @@
-"""The file server's rename (user/fsd.s, FS_RENAME): what one name names
+"""The file server's rename (servers/fsd/fsd.s, FS_RENAME): what one name names
 takes another, in the same directory or another, replacing a file of
 that name. Like the other calls that change the filesystem it checks
 everything before it changes a block; tools/fs.py then reads the disk,

@@ -1,4 +1,4 @@
-"""The console server (user/consd.s): it drives the console, prints what
+"""The console server (servers/consd/consd.s): it drives the console, prints what
 it is given, and keeps the foreground that Ctrl-C ends. Getc and Ctrl-C
 themselves are in test_getc.py, test_waiting_getc.py and test_kill.py.
 In these builds the console server is process 1, so init's children are

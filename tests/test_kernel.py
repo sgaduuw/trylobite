@@ -390,13 +390,13 @@ def _grown(top: str, program: str, label: str) -> str:
 @pytest.mark.parametrize(
     "top, program, label, name",
     [
-        ("shell.s", "user/init.s", "init_end", "init"),
-        ("shell.s", "user/ping.s", "ping_end", "ping"),
-        ("shell.s", "user/pong.s", "pong_end", "pong"),
-        ("shell.s", "user/pingpong.s", "pingpong_end", "pingpong"),
-        ("demo.s", "user/ping.s", "ping_end", "ping"),
-        ("demo.s", "user/pong.s", "pong_end", "pong"),
-        ("demo.s", "user/demo-init.s", "dinit_end", "demo init"),
+        ("shell.s", "servers/init/init.s", "init_end", "init"),
+        ("shell.s", "examples/ping.s", "ping_end", "ping"),
+        ("shell.s", "examples/pong.s", "pong_end", "pong"),
+        ("shell.s", "examples/pingpong.s", "pingpong_end", "pingpong"),
+        ("demo.s", "examples/ping.s", "ping_end", "ping"),
+        ("demo.s", "examples/pong.s", "pong_end", "pong"),
+        ("demo.s", "examples/demo-init.s", "dinit_end", "demo init"),
     ],
 )
 def test_a_rom_program_that_outgrows_its_page_fails_to_assemble(

@@ -1,4 +1,4 @@
-"""fs_find (user/fs_find.s), the file server's search of a leaf: the
+"""fs_find (servers/fsd/fs_find.s), the file server's search of a leaf: the
 answer crates/tryfs/src/node.rs's find gives, worked out here in
 Python, for every key around each item's and from every place a walk
 may start (find_from: the file server's leaf cursor), and from the
@@ -24,7 +24,7 @@ from tools import fs
 L = fs.L
 N_ITEMS, N_USED, N_COUNT = L["N_ITEMS"], L["N_USED"], L["N_COUNT"]
 IT_KLEN, IT_VLEN, IT_KEY = L["IT_KLEN"], L["IT_VLEN"], L["IT_KEY"]
-_ASM = (fs.ROOT / "user" / "fs_find.s").read_text()
+_ASM = (fs.ROOT / "servers" / "fsd" / "fs_find.s").read_text()
 FS_SLOT_CAP = int(
     re.search(r"\.equ\s+FS_SLOT_CAP,\s*(\d+)", _ASM)[1]
 )  # items an array holds
@@ -173,7 +173,7 @@ def test_fs_find_answers_as_find_from_every_start() -> None:
         li    a0, 0
 4:      li    t0, POWER_PA
         sw    a0, 0(t0)
-        .include "user/fs_find.s"
+        .include "servers/fsd/fs_find.s"
         .org  {4 * 19_683}             # RAM: the boot page is read-only
 found:  .word 0, 0, 0
 fs_slots: .words {9 * FS_SLOT_STRIDE}
@@ -430,7 +430,9 @@ def run_steps(steps: list[dict]) -> None:
         "fail:   li    a1, POWER_PA",
         "        sw    t0, 0(a1)",
     ]
-    program = "\n".join(code) + "\n" + SUBS + '        .include "user/fs_find.s"\n'
+    program = (
+        "\n".join(code) + "\n" + SUBS + '        .include "servers/fsd/fs_find.s"\n'
+    )
     program += f"        .org  {4 * 19_683}\n"
     program += "found:  .word 0, 0, 0\n"
     program += f"fs_slots: .words {NWIN * FS_SLOT_STRIDE}\n"
@@ -723,7 +725,9 @@ def test_slot_verify_accepts_the_leaves_verify_accepts() -> None:
         "fail:   li    a1, POWER_PA",
         "        sw    t0, 0(a1)",
     ]
-    program = "\n".join(code) + "\n" + SUBS + '        .include "user/fs_find.s"\n'
+    program = (
+        "\n".join(code) + "\n" + SUBS + '        .include "servers/fsd/fs_find.s"\n'
+    )
     program += f"        .org  {4 * 19_683}\nfound:  .word 0, 0, 0\n"
     program += f"fs_slots: .words {NWIN * FS_SLOT_STRIDE}\nleaf: .words 6561\n"
     program += "\n".join(data) + "\n"
@@ -840,7 +844,7 @@ same:   beqz  a2, 2f
 3:      li    a0, 1
         ret
 {SUBS}
-        .include "user/fs_find.s"
+        .include "servers/fsd/fs_find.s"
         .org  {4 * 19_683}
 found:  .word 0, 0, 0
 fs_slots: .words {NWIN * stride}
@@ -874,7 +878,7 @@ def run_program(body: str, data: str) -> int:
         + body
         + "        li    t0, 0\nfail:   li    a1, POWER_PA\n        sw    t0, 0(a1)\n"
         + SUBS
-        + '        .include "user/fs_find.s"\n'
+        + '        .include "servers/fsd/fs_find.s"\n'
         + f"        .org  {4 * 19_683}\nfound:  .word 0, 0, 0\n"
         + f"fs_slots: .words {NWIN * FS_SLOT_STRIDE}\nleaf: .words 6561\n"
         + data

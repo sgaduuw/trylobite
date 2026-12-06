@@ -1,4 +1,4 @@
-"""fs$memcpy and fs$memmove (user/fs_copy.s), the file server's copies:
+"""fs$memcpy and fs$memmove (servers/fsd/fs_copy.s), the file server's copies:
 every read and write goes through them, so a tryte they get wrong is a
 tryte of a file lost. Each case fills a region with distinct trytes of
 the whole range, runs the routine on part of it and compares every tryte
@@ -31,12 +31,13 @@ import pytest
 from tests.kernel import detrytus
 from tools.fs import PAGE
 
-ROUTINES = os.environ.get("FS_COPY", "user/fs_copy.s")
+ROUTINES = os.environ.get("FS_COPY", "servers/fsd/fs_copy.s")
 if "FS_COPY" in os.environ:
     # A stray FS_COPY in the environment would make the file that ships go
     # untested with every test green: say so where a run's warnings show.
     warnings.warn(
-        f"FS_COPY is set: the tests run {ROUTINES}, not the shipped user/fs_copy.s",
+        f"FS_COPY is set: the tests run {ROUTINES},"
+        " not the shipped servers/fsd/fs_copy.s",
         stacklevel=1,
     )
 HALF = PAGE // 2  # a page covers its centre and HALF trytes each side

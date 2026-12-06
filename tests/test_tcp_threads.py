@@ -1,5 +1,5 @@
 """Threads of one process, each waiting in a TCP read at once: ipd's held
-calls are one per calling thread (user/rust/ipd/src/held.rs), so they
+calls are one per calling thread (servers/ipd/src/held.rs), so they
 wait together and are answered in any order. tests/tcpthreads.rs runs
 both directions on a looped link."""
 

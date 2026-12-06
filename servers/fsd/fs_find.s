@@ -1,5 +1,5 @@
 # The file server's search of a leaf, alone in a file so that a test can
-# assemble it without the server (tests/test_fs_find.py): user/fsd.s
+# assemble it without the server (tests/test_fs_find.py): servers/fsd/fsd.s
 # includes it.
 #
 # Slots (#201). A leaf's items sit end to end, so finding one by walking
@@ -12,7 +12,7 @@
 # for a leaf made here (a split's right half), by the first search of
 # it. It is kept up to date by the three calls below, which the Rust
 # makes as it puts an item in, takes one out or resizes one
-# (crates/tryfs/src/node.rs, through the Store trait, user/rust/fsd/
+# (crates/tryfs/src/node.rs, through the Store trait, servers/fsd/
 # src/win.rs). Each window has a record of three words and the array:
 # n (the items the array has, SL_NONE for none yet, SL_OFF for a leaf not
 # to be slotted), used (N_USED as the array saw it) and id (the window's

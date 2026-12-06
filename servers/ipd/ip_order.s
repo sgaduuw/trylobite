@@ -1,5 +1,5 @@
 # The IP server's header fields, alone in a file so that a test can
-# assemble them without the server (tests/test_ipd_order.py): user/ipd.s
+# assemble them without the server (tests/test_ipd_order.py): servers/ipd/ipd.s
 # includes them.
 
 # ip_ngetn(p, n): the number in the n octets at p, 2 to 4, most

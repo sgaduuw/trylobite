@@ -1,4 +1,4 @@
-//! sh: the shell, which init (user/init.s) starts from the disk once the
+//! sh: the shell, which init (servers/init/init.s) starts from the disk once the
 //! servers are up. With no arguments it reads lines at a prompt and runs
 //! them; `sh FILE [ARG...]` runs a script, and `sh -c COMMANDS [NAME
 //! [ARG...]]` a string. A line typed that does not finish its command

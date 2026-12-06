@@ -247,7 +247,7 @@ fn leave_free(fs: &mut Fs<MemStore>, free: i64) -> Vec<i64> {
 
 #[test]
 fn statfs_free_is_zero_exactly_when_an_ordinary_allocation_is_refused() {
-    // statfs (user/rust/fsd) reports what an ordinary call can have as
+    // statfs (servers/fsd) reports what an ordinary call can have as
     // the free blocks less the reserve, floored at 0; a program that
     // reads 0 there and so does not write must be one the server would
     // refuse, and one that reads more must be let through. Each of the

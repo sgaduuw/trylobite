@@ -1,4 +1,4 @@
-"""Each process's current directory in the file server (user/fsd.s):
+"""Each process's current directory in the file server (servers/fsd/fsd.s):
 chdir and getcwd, paths that start there because they do not start with
 a slash, and programs that start in their parent's."""
 

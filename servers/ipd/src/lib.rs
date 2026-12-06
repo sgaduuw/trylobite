@@ -22,7 +22,7 @@
 //! connections can move.
 //!
 //! Its state is one `Server`, in its heap rather than its image, as the
-//! file server's is (user/rust/fsd), and after it the tables of NPROC
+//! file server's is (servers/fsd), and after it the tables of NPROC
 //! entries, UDP's and TCP's, the connections and the first one's
 //! buffers. The heap grows after startup only for another connection's
 //! buffers (tcp.rs).
@@ -205,7 +205,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
     sys::exit(E_IO)
 }
 
-/// Start here (user/ipd.s): find the network server, waiting for it
+/// Start here (servers/ipd/ipd.s): find the network server, waiting for it
 /// to start, learn its address and listen to it, make the windows the
 /// frames pass through (frame.rs), then register, then answer calls for
 /// ever. A second IP server finds the name taken, and leaves with why.

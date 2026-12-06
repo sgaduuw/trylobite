@@ -1,9 +1,9 @@
 # The IP server: the first layer of the network stack above the network
 # server, speaking ARP, ICMP echo, UDP and TCP over IPv4 for the calls
-# of IP_PROTOCOL (docs/kernel.md). It is Rust, user/rust/ipd, which
-# tools/server.py translates into user/ipd-rust.s, which this file
+# of IP_PROTOCOL (docs/kernel.md). It is Rust, servers/ipd, which
+# tools/server.py translates into servers/ipd/ipd-rust.s, which this file
 # includes after the start code and runtime the Rust calls, as
-# user/fsd.s does the file server's. It registers as "ip", protocol
+# servers/fsd/fsd.s does the file server's. It registers as "ip", protocol
 # IP_PROTOCOL, once it has found "net", learned the interface's address
 # and become its listener. It replaced a server in assembly, behaviour
 # for behaviour (#189): "the assembly server" in its comments is that

@@ -91,7 +91,7 @@ impl Frame {
 
     /// The Internet checksum of the `n` octets at `at`, starting from the
     /// sum `start` (0, or a pseudo-header's): 0 over a header or message
-    /// holding its own checksum when that is right (user/ip_sum.s).
+    /// holding its own checksum when that is right (servers/ipd/ip_sum.s).
     pub fn sum(self, at: usize, n: usize, start: u32) -> u16 {
         sys::sum(self.0.wrapping_add(at), n, start) as u16
     }

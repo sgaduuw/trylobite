@@ -1,8 +1,8 @@
-//! The kernel's calls, through user/ipd.s's stubs, as the file
-//! server has them (user/rust/fsd/src/sys.rs): `ip_sys` takes each
+//! The kernel's calls, through servers/ipd/ipd.s's stubs, as the file
+//! server has them (servers/fsd/src/sys.rs): `ip_sys` takes each
 //! argument as a signed i32, and leaves a1 to a5 for `ip_more`. Words
 //! that may not fit an i32 go through memory, with detrytus' word
-//! builtins, in a buffer user/ipd.s lays out word-aligned, which Rust
+//! builtins, in a buffer servers/ipd/ipd.s lays out word-aligned, which Rust
 //! cannot do itself: a message's words, both ways, since an address is
 //! up to 2^32 - 1 and a word past that must reach the server whole to be
 //! refused; and a time.
@@ -21,21 +21,21 @@ unsafe extern "C" {
     /// NOTE_ALARM notice: a0, as an i32.
     fn ip_alarm(at: *const u8) -> i32;
     /// The Internet checksum of `n` octets at `p`, starting from the sum
-    /// `start` (user/ip_sum.s).
+    /// `start` (servers/ipd/ip_sum.s).
     fn ip_sum(p: *const u8, n: i32, start: i32) -> i32;
     /// Copy `n` trytes from `from` to `to` as through a temporary, so the
-    /// two may overlap either way (user/ip_copy.s).
+    /// two may overlap either way (servers/ipd/ip_copy.s).
     fn ip_tcopy(from: *const u8, to: *mut u8, n: i32);
     /// The `n` trytes at `p`, each with its sign, as base 256: a word at
-    /// `out` (user/ipd.s).
+    /// `out` (servers/ipd/ipd.s).
     fn ip_tgetn(p: *const u8, n: i32, out: *mut u8);
-    /// `v` as `n` trytes at `p`, by rem and div by 256 (user/ipd.s).
+    /// `v` as `n` trytes at `p`, by rem and div by 256 (servers/ipd/ipd.s).
     fn ip_tputn(p: *mut u8, v: i32, n: i32);
     /// The number in the `n` octets at `p`, 2 to 4, most significant
-    /// first (user/ip_order.s).
+    /// first (servers/ipd/ip_order.s).
     fn ip_ngetn(p: *const u8, n: i32) -> u32;
     /// `v` as `n` octets at `p`, 2 to 4, most significant first
-    /// (user/ip_order.s).
+    /// (servers/ipd/ip_order.s).
     fn ip_nputn(p: *mut u8, v: u32, n: i32);
     #[link_name = "detrytus.csrr"]
     fn csrr(csr: i32) -> i64;
@@ -43,7 +43,7 @@ unsafe extern "C" {
     fn lw(p: *const u8) -> i64;
     #[link_name = "detrytus.sw"]
     fn sw(p: *mut u8, w: i64);
-    /// The word-aligned buffer (user/ipd.s).
+    /// The word-aligned buffer (servers/ipd/ipd.s).
     static ip_words: u8;
 }
 

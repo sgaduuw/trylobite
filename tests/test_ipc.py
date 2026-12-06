@@ -302,7 +302,7 @@ def test_a_receiver_hears_of_each_process_that_ends():
 
 def test_a_parent_hears_of_a_child_that_ended_before_it_received():
     # The child ends while init has never called receive; init's first
-    # receive still tells it, as init (user/init.s) relies on for a server
+    # receive still tells it, as init (servers/init/init.s) relies on for a server
     # that ends while init waits for another's name.
     init = f"""
         {spawn(1, "s1")}

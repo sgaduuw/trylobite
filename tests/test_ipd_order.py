@@ -1,4 +1,4 @@
-"""ipd's header fields (user/ip_order.s), taken from their source and run
+"""ipd's header fields (servers/ipd/ip_order.s), taken from their source and run
 on their own: ip_ngetn reads and ip_nputn writes a number of 2, 3 or 4
 octets, most significant first, at any tryte, as Frame::get_n and
 Frame::put_n did a tryte at a time, with nothing outside the field
@@ -15,7 +15,7 @@ N = (2, 3, 4)
 
 
 def routines() -> str:
-    return (ROOT / "user" / "ip_order.s").read_text()
+    return (ROOT / "servers" / "ipd" / "ip_order.s").read_text()
 
 
 def field(octets: list[int]) -> int:

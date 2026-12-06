@@ -1,7 +1,7 @@
 """svcd (sbin/svcd.rs): the services of /etc/svc.d, each started as its
 own user with its own environment, a bad entry left out, a faulting one
 started again until svcd gives up; and init ending svcd with its process
-group, so that no service outlives it (user/init.s)."""
+group, so that no service outlives it (servers/init/init.s)."""
 
 import re
 import shutil

@@ -24,7 +24,7 @@ struct Win {
     checked: bool,
     node: bool,
     /// The window's residency number, which ties its slot array to the leaf
-    /// it was made for (user/fs_find.s; not the tree's generation): a number
+    /// it was made for (servers/fsd/fs_find.s; not the tree's generation): a number
     /// no other residency of any window has had, given when a block is put
     /// in (`put`), kept when it is copied to another block.
     id: i64,
@@ -159,7 +159,7 @@ impl Windows {
     }
 
     /// Say that the block in window `k` changed by other means (a copyin).
-    /// Not its slots' (user/fs_find.s): the copyin writes trytes of a file's
+    /// Not its slots' (servers/fsd/fs_find.s): the copyin writes trytes of a file's
     /// data, or of an inline value in its leaf, which move no item.
     pub fn mark_dirty(&mut self, k: usize) {
         self.w[k].dirty = true;

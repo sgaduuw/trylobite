@@ -1,4 +1,4 @@
-//! The console server (user/consd.s, docs/kernel.md, The console): a
+//! The console server (servers/consd/consd.s, docs/kernel.md, The console): a
 //! descriptor for it, and its foreground, the process (or the group it
 //! leads) that Ctrl-C ends and Ctrl-Z stops. A
 //! program normally has the console already as its standard input,

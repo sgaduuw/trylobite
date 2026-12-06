@@ -1,4 +1,4 @@
-"""Each process's umask in the file server (user/rust/fsd/src/lib.rs):
+"""Each process's umask in the file server (servers/fsd/src/lib.rs):
 FS_UMASK reads and sets it, a program started by spawnf inherits it, and
 a process started any other way, or in a slot a process left, has the
 default. open and mkdir make with their mode less the mask."""

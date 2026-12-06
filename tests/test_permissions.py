@@ -1,5 +1,5 @@
 """Permissions: the file server checks each call against the mode, owner
-and group of what it touches (user/rust/fsd, docs/filesystem.md), for
+and group of what it touches (servers/fsd, docs/filesystem.md), for
 the user the calling process runs as (tests/asuser.rs makes one that is
 not root)."""
 

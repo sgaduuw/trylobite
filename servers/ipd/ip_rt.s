@@ -1,9 +1,9 @@
-# The IP server's runtime for its Rust (user/rust/ipd): the memcpy,
+# The IP server's runtime for its Rust (servers/ipd): the memcpy,
 # memmove, memset, memcmp and bcmp that LLVM calls without the program
 # asking, which tools/server.py prefixes with ip$. They are the file
-# server's (user/fs_copy.s, and user/fsd.s's memset, memcmp and bcmp),
+# server's (servers/fsd/fs_copy.s, and servers/fsd/fsd.s's memset, memcmp and bcmp),
 # relabelled: sharing one copy between the two is left for later, and
-# tests/test_ip_rt.py fails if their instructions part. user/ipd.s
+# tests/test_ip_rt.py fails if their instructions part. servers/ipd/ipd.s
 # includes them.
 
 # memcpy(dst, src, n) and memmove(dst, src, n): dst. The Rust copies its
