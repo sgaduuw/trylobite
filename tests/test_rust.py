@@ -78,7 +78,7 @@ def shortest(x: float, single: bool = False) -> str:
 
 
 def newton_sqrt(x: float) -> float:
-    """bin/rsqrt.rs's square root, step for step: IEEE f64 is the same
+    """bin/rsqrt/main.rs's square root, step for step: IEEE f64 is the same
     here and in the coprocessor."""
     r = x
     while (step := (r + x / r) / 2) < r:

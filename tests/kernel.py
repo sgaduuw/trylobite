@@ -575,13 +575,14 @@ _SH: list[list[int]] = []
 
 
 def bin_sources() -> list[Path]:
-    """The programs of bin/ and of sbin/ (the system's), assembly, Trice
-    (.tc) and Rust (.rs) alike, each directory's in name order, as ls
-    lists them."""
+    """The programs of bin/ and of sbin/ (the system's), each a directory
+    with its main file, assembly, Trice (.tc) and Rust (.rs) alike, in the
+    order make lists them: by path, as text."""
     found = []
     for name in ("bin", "sbin"):
         d = ROOT / name
-        found += sorted([*d.glob("*.s"), *d.glob("*.tc"), *d.glob("*.rs")])
+        mains = [*d.glob("*/main.s"), *d.glob("*/main.tc"), *d.glob("*/main.rs")]
+        found += sorted(mains, key=str)
     return found
 
 
@@ -635,19 +636,20 @@ def prebuild(sources: list[Path], jobs: int) -> None:
 
 
 def disk_path(source: Path) -> str:
-    """Where a program's source goes on the disk: bin/NAME, or sbin/NAME
-    for one of sbin/'s."""
-    return f"{'sbin' if source.parent.name == 'sbin' else 'bin'}/{source.stem}"
+    """Where a program's source goes on the disk, as tools/fs.py put has
+    it: bin/NAME, or sbin/NAME for one of sbin/'s."""
+    home = "sbin" if fs.program_dir(source).name == "sbin" else "bin"
+    return f"{home}/{fs.program_name(source)}"
 
 
 def shell_filesystem(blocks: int):
     """A new filesystem of `blocks` blocks holding only /bin/sh, the shell
-    init starts (bin/sh.rs), for a shell test that wants its disk bare;
+    init starts (bin/sh/main.rs), for a shell test that wants its disk bare;
     and how many blocks /bin and the shell take past an empty one's."""
     from tools.fs import Filesystem
 
     if not _SH:
-        _SH.append(_BIN.get("bin/sh") or built(ROOT / "bin" / "sh.rs"))
+        _SH.append(_BIN.get("bin/sh") or built(ROOT / "bin" / "sh" / "main.rs"))
     made = Filesystem.new(blocks)
     free = len(made.free_blocks())
     made.mkdir("bin")

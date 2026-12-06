@@ -7,7 +7,7 @@
 //! ever.
 //!
 //! login asks for a password, and over telnet lets no one in who has
-//! none (bin/login.rs), so a user needs one set with passwd first; root
+//! none (bin/login/main.rs), so a user needs one set with passwd first; root
 //! has none on a new disk. /usr/share/svc/telnetd ships it off (svcd
 //! starts sshd instead); turned on, on
 //! `detrytus run --net user` only the host itself can reach it, through

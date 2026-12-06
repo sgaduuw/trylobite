@@ -66,12 +66,14 @@ IPD_RUST := servers/ipd/ipd-rust.s
 IPD_SOURCES := $(shell find servers/ipd -type f -not -path '*/target/*' -not -name '*.s') crates/trystd/build.rs include/layout.s
 SERVERS_RUST := $(FSD_RUST) $(IPD_RUST)
 
-PROGRAMS := $(sort $(wildcard bin/*.s bin/*.tc bin/*.rs))
+# One directory a program, named as the program is on the disk, with its
+# main file in it (bin/ls/main.rs is /bin/ls).
+PROGRAMS := $(sort $(wildcard bin/*/main.s bin/*/main.tc bin/*/main.rs))
 # The system's programs: daemons that /etc/init starts, and tools for
 # running the machine (fsck, ifconfig). They go in /sbin.
-SYSTEM := $(sort $(wildcard sbin/*.s sbin/*.tc sbin/*.rs))
-# The modules of a program too big for one file, such as bin/sh/.
-MODULES := $(shell find bin -mindepth 2 -type f -name "*.rs")
+SYSTEM := $(sort $(wildcard sbin/*/main.s sbin/*/main.tc sbin/*/main.rs))
+# The modules beside a program's main file, such as bin/sh/'s.
+MODULES := $(shell find bin sbin -mindepth 2 -type f -name "*.rs")
 # What a program can include, import or link against.
 SOURCES := $(shell find lib crates include -type f -not -path '*/target/*')
 # What the kernel on the disk is built from.

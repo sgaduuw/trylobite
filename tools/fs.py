@@ -24,8 +24,8 @@
 
 A file is text, each code point one tryte between 1 and 9,841, or a
 program: `put` given an image assembled by `detrytus asm` (a .dti file)
-stores it as a program file in /bin (in /sbin if the file is in a
-directory named sbin), where the shell finds it, and
+stores it as a program file in /bin (in /sbin if its program's
+directory is in one named sbin), where the shell finds it, and
 given a .s file assembles it first, or a Trice .tc file builds it
 first, linked with the .tc files it imports, or a Rust .rs file builds
 it with cargo and `detrytus ll` (docs/rust.md) (with $DETRYTUS, or
@@ -750,7 +750,7 @@ def rust_ir(source: Path) -> list[Path]:
     if cargo is None:
         raise FsError("no cargo to build Rust with")
     work = rust_dir()
-    name = re.sub(r"\W", "_", source.stem).lower()
+    name = re.sub(r"\W", "_", program_name(source)).lower()
     project = work / name
     project.mkdir(parents=True, exist_ok=True)
     used = libraries_used(source)
@@ -814,10 +814,30 @@ def rust_ir(source: Path) -> list[Path]:
     return [program, core, *filter(None, (ir(c) for c in rest))]
 
 
+def program_name(source: Path) -> str:
+    """A program's name on the disk: its directory's for a main file
+    (bin/ls/main.rs is ls), else its file's without the suffix (a test's
+    own program, tests/NAME.rs)."""
+    return source.parent.name if source.stem == "main" else source.stem
+
+
+def program_dir(source: Path) -> Path:
+    """The directory a program is one of: bin/ for bin/ls/main.rs, whose
+    own directory holds it and its modules, tests/ for tests/NAME.rs."""
+    return source.parent.parent if source.stem == "main" else source.parent
+
+
+def program_parts(source: Path) -> Path:
+    """Where a program's modules are: its own directory for a main file
+    (bin/sh/), the directory named like the file beside it for any other
+    (tests/NAME/ for tests/NAME.rs)."""
+    return source.parent if source.stem == "main" else source.with_suffix("")
+
+
 def libraries_used(source: Path) -> list[str]:
-    """The LIBRARIES a program names, in the file itself or in the
-    directory of modules beside it (bin/sh.rs keeps its in bin/sh/)."""
-    files = [source, *sorted(source.with_suffix("").glob("**/*.rs"))]
+    """The LIBRARIES a program names, in the file itself or in its
+    modules (program_parts)."""
+    files = [source, *sorted(program_parts(source).glob("**/*.rs"))]
     text = "".join(f.read_text() for f in files if f.is_file())
     return [n for n in LIBRARIES if re.search(rf"\b{n}::", text)]
 
@@ -877,8 +897,9 @@ def build_key(source: Path) -> str:
     detrytus that builds it."""
     source = source.resolve()
     digest = hashlib.sha256()
-    parts = source.parent / source.stem
-    files = [source, *(sorted(parts.rglob("*")) if parts.is_dir() else [])]
+    parts = program_parts(source)
+    found = sorted(parts.rglob("*")) if parts.is_dir() else []
+    files = [source, *(f for f in found if f != source)]
     for name in _BUILD_INPUTS:
         path = ROOT / name
         files += sorted(path.rglob("*")) if path.is_dir() else [path]
@@ -897,7 +918,7 @@ def built(source: Path) -> list[int]:
     for a source under the repository, whose inputs the key covers: bin/,
     sbin/, and the tests' own programs."""
     key = build_key(source)
-    kept = CACHE / "programs" / f"{source.stem}-{key}.json"
+    kept = CACHE / "programs" / f"{program_name(source)}-{key}.json"
     try:
         return json.loads(kept.read_text())
     except (OSError, ValueError):
@@ -935,22 +956,23 @@ def kernel(file: Path) -> bytes:
 def put(fs: Filesystem, file: Path, path: str | None = None) -> str:
     """Add a host file: an assembled image, or a .s, .tc or .rs file built
     here, as a program, anything else as text. A program is named after its
-    file without .dti, .s, .tc or .rs and goes in /bin, made if missing, or
-    in /sbin if its file is in a directory named sbin (the system's
-    programs: sbin/ in the repository); text keeps its file's name and goes
+    file without .dti, .s, .tc or .rs (its directory's for a main file,
+    program_name) and goes in /bin, made if missing, or in /sbin if its
+    program_dir is named sbin (the system's programs: sbin/ in the
+    repository); text keeps its file's name and goes
     in /. A path puts it there instead, or in that directory if one is
     there. Returns where it went."""
     source = file.suffix in (".s", ".tc", ".rs")
     trytes: list[int] | None = None
-    if source and file.resolve().parent in (ROOT / "bin", ROOT / "sbin"):
+    if source and program_dir(file.resolve()) in (ROOT / "bin", ROOT / "sbin"):
         trytes = built(file)  # the repository's own: kept, as the tests keep them
         data = b""
     else:
         data = assemble(file) if source else file.read_bytes()
     program = trytes is not None or data[:4] == DTI_MAGIC
-    name = file.stem if program else file.name
+    name = program_name(file) if program else file.name
     if path is None:
-        home = "sbin" if file.resolve().parent.name == "sbin" else "bin"
+        home = "sbin" if program_dir(file.resolve()).name == "sbin" else "bin"
         if program and fs.lookup(home) is None:
             fs.mkdir(home)
         path = f"/{home}/{name}" if program else f"/{name}"

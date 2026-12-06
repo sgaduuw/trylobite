@@ -54,25 +54,15 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use trystd::prelude::*;
 use trystd::{console, fs, process, signal, sys, thread};
 
-#[path = "sh/arith.rs"]
 mod arith;
-#[path = "sh/builtin.rs"]
 mod builtin;
-#[path = "sh/edit.rs"]
 mod edit;
-#[path = "sh/expand.rs"]
 mod expand;
-#[path = "sh/glob.rs"]
 mod glob;
-#[path = "sh/lex.rs"]
 mod lex;
-#[path = "sh/out.rs"]
 mod out;
-#[path = "sh/parse.rs"]
 mod parse;
-#[path = "sh/run.rs"]
 mod run;
-#[path = "sh/vars.rs"]
 mod vars;
 
 use alloc::rc::Rc;

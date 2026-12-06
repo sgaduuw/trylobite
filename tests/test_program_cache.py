@@ -22,12 +22,12 @@ def source_text(code: int) -> str:
 
 @pytest.fixture
 def tree(tmp_path, monkeypatch):
-    """A repository in miniature, with a cache of its own: bin/tiny.s, a
-    lib/ and a rust-toolchain.toml to change."""
+    """A repository in miniature, with a cache of its own: bin/tiny/main.s,
+    a lib/ and a rust-toolchain.toml to change."""
     root = tmp_path / "repo"
-    (root / "bin").mkdir(parents=True)
+    (root / "bin" / "tiny").mkdir(parents=True)
     (root / "lib").mkdir()
-    (root / "bin" / "tiny.s").write_text(source_text(1))
+    (root / "bin" / "tiny" / "main.s").write_text(source_text(1))
     (root / "lib" / "part.s").write_text("; a part\n")
     (root / "rust-toolchain.toml").write_text("one\n")
     monkeypatch.setattr(fs, "ROOT", root)
@@ -43,23 +43,30 @@ def forbid_assembling(monkeypatch):
 
 
 def test_a_program_built_before_is_not_built_again(tree, monkeypatch):
-    first = fs.built(tree / "bin" / "tiny.s")
+    first = fs.built(tree / "bin" / "tiny" / "main.s")
     forbid_assembling(monkeypatch)
-    assert fs.built(tree / "bin" / "tiny.s") == first
+    assert fs.built(tree / "bin" / "tiny" / "main.s") == first
 
 
 @pytest.mark.parametrize(
     "change",
     [
-        lambda root: (root / "bin" / "tiny.s").write_text(source_text(2)),
+        lambda root: (root / "bin" / "tiny" / "main.s").write_text(source_text(2)),
+        lambda root: (root / "bin" / "tiny" / "part.s").write_text("; a part\n"),
         lambda root: (root / "lib" / "part.s").write_text("; another part\n"),
         lambda root: (root / "lib" / "new.s").write_text("; a new part\n"),
         lambda root: (root / "rust-toolchain.toml").write_text("two\n"),
     ],
-    ids=["its source", "a library", "a new library file", "the toolchain"],
+    ids=[
+        "its source",
+        "a file of its directory",
+        "a library",
+        "a new library file",
+        "the toolchain",
+    ],
 )
 def test_a_changed_input_builds_the_program_again(tree, monkeypatch, change):
-    source = tree / "bin" / "tiny.s"
+    source = tree / "bin" / "tiny" / "main.s"
     stale = fs.built(source)
     change(tree)
     built = []
@@ -72,7 +79,7 @@ def test_a_changed_input_builds_the_program_again(tree, monkeypatch, change):
 
 
 def test_a_different_detrytus_builds_the_program_again(tree, monkeypatch):
-    source = tree / "bin" / "tiny.s"
+    source = tree / "bin" / "tiny" / "main.s"
     fs.built(source)
     monkeypatch.setattr(fs, "_detrytus_digest", lambda: b"another detrytus")
     built = []
@@ -84,7 +91,7 @@ def test_a_different_detrytus_builds_the_program_again(tree, monkeypatch):
 
 def test_put_of_a_program_of_bin_uses_the_cache(tree, monkeypatch):
     """The disk `make` builds holds the same program, from the cache."""
-    source = tree / "bin" / "tiny.s"
+    source = tree / "bin" / "tiny" / "main.s"
     uncached = fs.Filesystem.new(20)
     fs.put(uncached, source)
     forbid_assembling(monkeypatch)  # the cache has it now, if put kept it
@@ -111,7 +118,7 @@ def test_a_source_changed_while_it_builds_is_not_kept_under_its_old_key(
 ):
     """An edit that lands during a build is the program of neither
     source: it must not come back when the edit is undone."""
-    source = tree / "bin" / "tiny.s"
+    source = tree / "bin" / "tiny" / "main.s"
     real = fs.assemble
 
     def edited_meanwhile(path):

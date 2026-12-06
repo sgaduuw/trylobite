@@ -137,7 +137,7 @@ def test_ls_lists_the_programs_on_the_disk(shell):
     # Every program of bin/, some of two blocks, takes a while to list.
     result = session(shell, "ls bin\nfail\n", max_steps=25_000_000)
     assert "sh: exit 3\n" in result.console
-    names = sorted(p.stem for p in (ROOT / "bin").glob("*.rs"))
+    names = sorted(p.parent.name for p in (ROOT / "bin").glob("*/main.rs"))
     assert {"less", "find", "diff", "sort", "tar"} <= set(names)
     listed = result.after_boot.splitlines()[1 : 1 + len(names)]
     assert [line.split()[1] for line in listed] == names

@@ -153,10 +153,10 @@ def test_host_only_test_files_stay_out(tmp_path):
 
 
 def test_guest_program_module_directory_is_in_scope(tmp_path):
-    # tools/fs.py builds a program from its file and the directory of
-    # modules beside it (bin/sh.rs and bin/sh/), and the guest test
-    # programs are built the same way, so a guest program's modules run
-    # inside the system and follow the subset like the program itself.
+    # tools/fs.py builds a guest test program, tests/NAME.rs, with the
+    # modules in tests/NAME/ beside it (program_parts), so a guest
+    # program's modules run inside the system and follow the subset like
+    # the program itself.
     for name in ("tests/prog.rs", "tests/prog/part.rs"):
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)

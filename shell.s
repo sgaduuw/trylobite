@@ -21,7 +21,7 @@
         .equ  INIT_NETD, 8
         .equ  INIT_IPD, 9
         .equ  INIT_SH, 0               # the shell: 0 for /bin/sh on the disk
-                                       # (bin/sh.rs); tests give a program
+                                       # (bin/sh/main.rs); tests give a program
                                        # of the image instead
 
         .include "include/kernel.s"
