@@ -1,0 +1,19 @@
+[package]
+name = "ipd"
+version = "0.1.0"
+edition = "2024"
+description = "The IP server: ARP, ICMP, UDP and TCP over IPv4 behind the calls of IP_PROTOCOL, above the network server (tools/server.py builds it into servers/ipd/ipd.s's section)"
+# include/layout.s's numbers, each an i64, as the file server has them.
+build = "../../crates/trystd/build.rs"
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+
+[profile.release]
+panic = "abort"
+# Small over fast: every page of its image is a page of RAM.
+opt-level = "z"
+codegen-units = 1

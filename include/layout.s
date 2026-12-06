@@ -1377,14 +1377,14 @@
                                           # pages but one, left unmapped as a guard
         .equ  V_STACK_LOW, V_USER + PAGE * STACK_LEAF - 9841   # its first tryte
         .equ  FS_STACK_PAGES, 1           # the stack pages below its own the file
-                                          # server maps at boot (user/fsd.s,
+                                          # server maps at boot (servers/fsd/fsd.s,
                                           # fs_main), and tools/server.py fits its
                                           # deepest chain of calls in: a page taken
                                           # while it serves could be one the kernel
                                           # has not got, which ends it with the call
                                           # half done
         .equ  IP_STACK_PAGES, 1           # and the IP server's, as the file
-                                          # server's (user/ipd.s, ip_main)
+                                          # server's (servers/ipd/ipd.s, ip_main)
         .equ  PCB_HEAP,   132             # pages of heap it has (brk), from leaf
                                           # entry PCB_IMAGE on: those entries say
                                           # which
@@ -1595,7 +1595,7 @@
 # so a block's words sit at -9840, -9837, ..., 9840, and its trytes run
 # from -9841 to 9841. The superblocks' and nodes' fields after the boot
 # record are numbered in words instead, from the block's first (word 0
-# at BLOCK_W0, word k at BLOCK_W0 + 3 * k), as lib/rust/tryfs reads them.
+# at BLOCK_W0, word k at BLOCK_W0 + 3 * k), as crates/tryfs reads them.
 
         .equ  BLOCK_W0, -9840             # a block's first word
         .equ  BLOCK_T0, -9841             # ... and its first tryte, where
@@ -1641,7 +1641,7 @@
         # and its worst call was the same, but they were taken on 2,187
         # blocks without the full-extent file, so the two are not like for
         # like), re-runnable: the
-        # tryfs test in lib/rust/tryfs/src/reserve_tests.rs
+        # tryfs test in crates/tryfs/src/reserve_tests.rs
         # every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree
         # asserts each call's peak is at most RESERVE_BLOCKS. A peak is the
         # fewest free blocks the call succeeds with, the rest taken: what

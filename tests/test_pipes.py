@@ -1,4 +1,4 @@
-"""Pipes (user/piped.s): PP_PIPE gives a read end and a write end, as
+"""Pipes (servers/piped/piped.s): PP_PIPE gives a read end and a write end, as
 descriptors; a read waits for something to read and gives 0 once no
 write end is left, a write waits until all of it is in and fails with
 E_PIPE once no read end is left. FD_NOINHERIT (kernel/desc.s) keeps a

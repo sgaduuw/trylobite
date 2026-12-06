@@ -367,13 +367,13 @@ other processes send messages to:
 
 | Service | Name | Job |
 |---------|------|-----|
-| `user/init.s` | | starts the services, then what `/etc/init` names, then the shell |
-| `user/rust/fsd` | `fs` | the filesystem: paths, directories, open files, starting programs |
-| `user/diskd.s` | `disk` | drives the disk |
-| `user/consd.s` | `console` | drives the console, and turns Ctrl-C and Ctrl-Z into signals |
-| `user/piped.s` | `pipe` | pipes |
-| `user/netd.s` | `net` | drives the network device |
-| `user/rust/ipd` | `ip` | IPv4: ARP, ping, UDP and TCP |
+| `servers/init/init.s` | | starts the services, then what `/etc/init` names, then the shell |
+| `servers/fsd` | `fs` | the filesystem: paths, directories, open files, starting programs |
+| `servers/diskd/diskd.s` | `disk` | drives the disk |
+| `servers/consd/consd.s` | `console` | drives the console, and turns Ctrl-C and Ctrl-Z into signals |
+| `servers/piped/piped.s` | `pipe` | pipes |
+| `servers/netd/netd.s` | `net` | drives the network device |
+| `servers/ipd` | `ip` | IPv4: ARP, ping, UDP and TCP |
 
 A program finds a service by name and sends it messages, or uses a
 file descriptor the service handed it. The kernel never touches file
@@ -432,9 +432,11 @@ SSH keys.
 | `kernel/` | the kernel: assembly for traps, scheduling, locks and the process table, and `kernel/rust/trykern`, its Rust part |
 | `firmware/` | the first code to run, which hands over to the kernel |
 | `include/` | shared constants: memory map, system calls, error numbers, service protocols |
-| `user/` | programs built into the kernel image: `init` and the services |
-| `bin/`, `sbin/` | the programs for the disk's `/bin` and `/sbin` |
-| `lib/rust/` | `trystd` (the standard library), `tryfs` (the disk format), `tryssh` and `trycrypto` (SSH and audited cryptography) |
+| `servers/` | the programs built into the kernel image that run the system, one directory each: the file, disk, console, pipe, network and IP servers, and `init` |
+| `examples/` | demonstration programs of the kernel image: `ping`, `pong` and the demo's `init` |
+| `bin/`, `sbin/` | the programs for the disk's `/bin` and `/sbin`, one directory each (`bin/ls/main.rs` is `/bin/ls`) |
+| `crates/` | `trystd` (the standard library), `tryfs` (the disk format), `tryssh` and `trycrypto` (SSH and audited cryptography), and the other shared Rust crates |
+| `lib/` | Trice and assembly libraries, and `rust-start.s`, the Rust programs' start code |
 | `etc/` | `/etc/init`, `passwd`, `group` and `shadow` for new disks |
 | `usr/share/svc/` | the services that ship, off; `make` enables `dhcp` and `sshd` |
 | `tools/` | host tools: `fs.py` for disk images, the build scripts, `install-detrytus`, `benchmark.py` |

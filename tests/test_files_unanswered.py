@@ -1,5 +1,5 @@
 """A descriptor call whose caller is killed before its answer
-(user/rust/fsd, Server::serve): a read, a seek or a listing that was
+(servers/fsd, Server::serve): a read, a seek or a listing that was
 never answered did not happen, so the position its descriptor's other
 holders share stays where it was; a write is on the disk once its commit
 lands, answered or not, so its position moves with it.

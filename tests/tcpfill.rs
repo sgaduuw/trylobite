@@ -1,6 +1,6 @@
 //! tcpfill PORT N TICKS, tcpfill hold PORT LIMIT TICKS: what a listener
 //! with a limit lets in, and what that leaves for others (ipd's
-//! per-listener limits, user/rust/ipd/src/tcp.rs), on a looped link.
+//! per-listener limits, servers/ipd/src/tcp.rs), on a looped link.
 //!
 //! Fill opens N connections to PORT, each from a thread of its own, and
 //! sends nothing on them. After TICKS ticks it prints `in K of N`, K the

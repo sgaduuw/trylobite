@@ -1,4 +1,4 @@
-"""The file server's calls that change the filesystem (user/rust/fsd):
+"""The file server's calls that change the filesystem (servers/fsd):
 open with O_CREAT, O_TRUNC and O_APPEND, write, unlink, mkdir and rmdir.
 Each is a transaction: the server writes every block it changed, then
 the superblock, before it replies, or forgets them all when the call

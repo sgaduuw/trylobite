@@ -1,4 +1,4 @@
-//! rheap N: a test of trystd's heap (lib/rust/trystd/src/heap.rs). It
+//! rheap N: a test of trystd's heap (crates/trystd/src/heap.rs). It
 //! allocates N small blocks, frees them in a scrambled order (as a
 //! sorted Vec<String> is dropped), with some allocations among the
 //! frees, and then asks for one block as big as all of them: that it

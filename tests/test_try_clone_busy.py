@@ -1,5 +1,5 @@
 """trystd's OwnedFd::try_clone passes over a descriptor a server has
-reserved for another thread's call (lib/rust/trystd/src/fs.rs)."""
+reserved for another thread's call (crates/trystd/src/fs.rs)."""
 
 import re
 

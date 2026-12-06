@@ -1,4 +1,4 @@
-"""ipd's ip_tcopy (user/ip_copy.s), taken from its source and run on its
+"""ipd's ip_tcopy (servers/ipd/ip_copy.s), taken from its source and run on its
 own: a copy as through a temporary, from and to any tryte, down and up
 over itself, with nothing outside the copy touched."""
 
@@ -13,8 +13,8 @@ LENGTHS = [*range(0, 21), 31, 32, 33, 47, 1460]
 
 
 def routines() -> str:
-    """ip_tcopy, as user/ip_copy.s has it."""
-    return (ROOT / "user" / "ip_copy.s").read_text()
+    """ip_tcopy, as servers/ipd/ip_copy.s has it."""
+    return (ROOT / "servers" / "ipd" / "ip_copy.s").read_text()
 
 
 def cases() -> tuple[list[tuple[int, int, int]], int]:

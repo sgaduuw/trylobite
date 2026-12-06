@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = ROOT / "tools" / "rust-subset-baseline.txt"
-SCOPE_DIRS = ("kernel/rust", "lib/rust", "user/rust", "bin", "sbin")
+SCOPE_DIRS = ("kernel/rust", "crates", "servers", "bin", "sbin")
 # The suite's own programs: tests/NAME.rs, built for detrytus and run inside
 # the system. The owner's rule (2026-12-06) is that in-system tests follow
 # the subset, so these are checked although they sit under a tests/ path.
@@ -45,20 +45,20 @@ _TRYNUM = (
 # comment); callers of trycrypto, such as tryssh, follow the subset.
 EXEMPT: dict[str, tuple[frozenset[str], str]] = {
     "kernel/rust/trykern/src/random.rs": (frozenset({"int-binary"}), _CRYPTO),
-    "lib/rust/trycrypto/src/lib.rs": (frozenset({"int-binary"}), _CRYPTO),
-    "lib/rust/trycrypto/src/password.rs": (frozenset({"int-binary"}), _CRYPTO),
+    "crates/trycrypto/src/lib.rs": (frozenset({"int-binary"}), _CRYPTO),
+    "crates/trycrypto/src/password.rs": (frozenset({"int-binary"}), _CRYPTO),
     # A cargo build script runs on the host, never on detrytus: host-only
     # code is exempt from the integer rules and follows the rest.
-    "lib/rust/trystd/build.rs": (
+    "crates/trystd/build.rs": (
         frozenset({"int-binary"}),
         "host-only build script (spec: Checker scope)",
     ),
-    "lib/rust/tryfs/src/mem.rs": (
+    "crates/tryfs/src/mem.rs": (
         frozenset({"int-binary"}),
         'host-only module, lib.rs declares it under #[cfg(feature = "std")]',
     ),
     **{
-        f"lib/rust/trynum/src/{name}.rs": (frozenset({"int-binary"}), _TRYNUM)
+        f"crates/trynum/src/{name}.rs": (frozenset({"int-binary"}), _TRYNUM)
         for name in ("lib", "sys", "trit", "tryte", "word", "dword", "binary")
     },
 }
@@ -139,7 +139,7 @@ def scope_files(root: Path = ROOT) -> list[str]:
     """The tracked .rs files the subset covers: SCOPE_DIRS, without host
     test files (`*_tests.rs`, `tests.rs`, a `tests/` directory inside them)
     or module files a `mod` declaration gates on a test-only cfg
-    (`lib/rust/tryfs`'s `power.rs`), with the modules under them; and the
+    (`crates/tryfs`'s `power.rs`), with the modules under them; and the
     guest test programs, the top-level `tests/*.rs`."""
     done = subprocess.run(
         ["git", "ls-files", "*.rs"],

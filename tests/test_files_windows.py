@@ -1,4 +1,4 @@
-"""The file server's block windows (user/rust/fsd/src/win.rs): a call
+"""The file server's block windows (servers/fsd/src/win.rs): a call
 that changes more nodes than there are windows (NWIN) writes some of them
 early, before the commit, each sealed so that it reads back sound when
 the commit seals the tree. Unsealed, the commit's read of one fails: the
@@ -61,7 +61,7 @@ def big() -> Filesystem:
 
 def dirent(directory: int, text: str) -> list[int]:
     """A directory entry's key: three code points a word, the first the
-    most significant (lib/rust/tryfs key.rs, pack)."""
+    most significant (crates/tryfs key.rs, pack)."""
     cps = [ord(c) for c in text]
     cps += [0] * (-len(cps) % 3)
     words = [

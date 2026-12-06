@@ -1,4 +1,4 @@
-"""httpd (sbin/httpd.rs): static files from a document root over HTTP/1.1,
+"""httpd (sbin/httpd/main.rs): static files from a document root over HTTP/1.1,
 with content types, index files, redirects for directories, HEAD, 304s
 and files streamed in pieces, as nc sees its replies on a looped link;
 and as svcd runs it from its service file: vhosts, a refused config,
@@ -1004,7 +1004,7 @@ def test_httpd_vhosts_by_host(shell):
 )
 def test_httpd_refuses_a_bad_config(shell, config, why):
     # httpd says why and exits 1. svcd counts any exit as done, not
-    # failed (sbin/svcd.rs, unasked: only a fault or a kill starts a
+    # failed (sbin/svcd/main.rs, unasked: only a fault or a kill starts a
     # service again, and failed is giving up on those), so svctl lists
     # it stopped and its check says it failed (`httpd(failed)`).
     disk = www_disk(

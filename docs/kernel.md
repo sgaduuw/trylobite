@@ -97,7 +97,7 @@ last entry (`USER_TOP`), as the process asks, never takes one back
 before the process ends, and records only how many it has
 (`PCB_HEAP`); the leaf table says which they are, and is the record of
 every page the process owns (`uva` and `release` read it). trystd's heap
-(`lib/rust/trystd/src/heap.rs`) is Rust's allocator over it.
+(`crates/trystd/src/heap.rs`) is Rust's allocator over it.
 
 The binary floating point coprocessor (detrytus platform.md, page −15)
 is mapped for every process at its physical address, `V_FPU`, where
@@ -288,7 +288,7 @@ idle time at a microsecond a tick (CONTEXT.md, Times are two words).
 Lengths of time, such as the ticks a process ran, are still differences
 of low words, which the machine's `sub` gets right across that wrap.
 trystd's `sys::ticks`, `sleep_until` and `alarm_until` take and give an
-`i64`, which `lib/rust/start.s` turns into the two words and back.
+`i64`, which `lib/rust-start.s` turns into the two words and back.
 
 **Harts.** `hartinfo(hart, buffer)` fills, for one of the middle nine
 harts, `HI_TIME` (the clock as it read the rest), `HI_STARTED` (when
@@ -968,7 +968,7 @@ not set.
 ## The console
 
 The console belongs to a process, the **console server**
-(`user/consd.s`), which drives it and registers as `console`, protocol
+(`servers/consd/consd.s`), which drives it and registers as `console`, protocol
 `CONSOLE_PROTOCOL`. A call to it with `CN_WRITE`, a buffer and a count
 prints that many trytes and answers the count. The server copies the
 buffer in and prints it 243 trytes at a time (`CN_CHUNK`), so when part
@@ -1069,7 +1069,7 @@ travel through **block windows**: up to nine pages, window `k` at
 `V_BLOCK + PAGE × k`, at the bottom of the process's leaf table, clear
 of its image and heap, each made by
 `window` and freed when the process ends. The disk belongs to a
-process, the **disk server** (`user/diskd.s`), which registers as
+process, the **disk server** (`servers/diskd/diskd.s`), which registers as
 `disk`, protocol `DISK_PROTOCOL`: a call to it with `DK_READ` or
 `DK_WRITE`, a block and a buffer (a window's address) fills the buffer
 from the block or writes it to the block. The server has the disk move
@@ -1082,7 +1082,7 @@ next run.
 ## The network
 
 The network device (detrytus `docs/platform.md`, page −16) belongs to a
-process, the **network server** (`user/netd.s`), which drives source
+process, the **network server** (`servers/netd/netd.s`), which drives source
 `SRC_NET` and registers as `net`, protocol `NET_PROTOCOL`. It moves
 Ethernet frames, octets one to a tryte from the header on, and nothing
 above them: ARP, IP and TCP are for a network stack to build on it. A
@@ -1111,9 +1111,9 @@ finished still stops. Without a link, sends and receives fail with
 `E_IO`.
 
 Above it, the **IP server** registers as `ip`, protocol `IP_PROTOCOL`:
-the TCP/IP stack. It is Rust, `user/rust/ipd`, built as the file
+the TCP/IP stack. It is Rust, `servers/ipd`, built as the file
 server is (`tools/server.py`), with its stubs and buffers in
-`user/ipd.s` and the leaves that file includes: the checksum
+`servers/ipd/ipd.s` and the leaves that file includes: the checksum
 (`ip_sum.s`, one `bsum`), the copy (`ip_copy.s`, one `tmove`) and a
 header field's load and store in network order (`ip_order.s`, `bldn`
 and `bstn`), ISA 0.15 instructions Rust cannot emit. It speaks ARP and ICMP
@@ -1339,8 +1339,8 @@ is a secure shell server (SSH 2, RFCs 4251-4254) on port 22, and
 [COMMAND...]`** its client; both speak to OpenSSH. They speak one modern
 suite and nothing else: curve25519-sha256 key exchange with OpenSSH's
 strict key exchange, ssh-ed25519 keys and chacha20-poly1305@openssh.com.
-The protocol is ours (`lib/rust/tryssh`), the cryptography is not:
-`lib/rust/trycrypto` holds audited crates (RustCrypto's sha2, chacha20
+The protocol is ours (`crates/tryssh`), the cryptography is not:
+`crates/trycrypto` holds audited crates (RustCrypto's sha2, chacha20
 and poly1305, dalek's curve25519, x25519 and ed25519), with random
 numbers from `random()` (call 63). sshd makes its host key,
 `/etc/ssh/ssh_host_ed25519_key`, when its first client connects
@@ -1408,8 +1408,8 @@ permissions, owners and times, nested directories with `.` and `..`,
 and files reached by path through file descriptors, all kept in one
 copy-on-write B-tree ([`docs/filesystem.md`](filesystem.md)). The
 kernel knows nothing of it: a process, the **file server**
-(`user/rust/fsd`, in Rust on the `lib/rust/tryfs` crate that the host's
-disk tool shares, with `user/fsd.s` its start), reads it into its block
+(`servers/fsd`, in Rust on the `crates/tryfs` crate that the host's
+disk tool shares, with `servers/fsd/fsd.s` its start), reads it into its block
 windows and answers `call`s to open files and to make and
 remove files and directories, and descriptor calls to read, write and
 list what was opened, keeping each open file and each process's current
@@ -1434,7 +1434,7 @@ namesake on the disk. Both are on the default `$PATH`, `/bin:/sbin`:
 there are no users yet, so everyone is the administrator.
 
 **fsck.** `sbin/fsck [-v]` checks the filesystem the file server has
-mounted, with `lib/rust/tryfs`'s checker, the code behind the host's
+mounted, with `crates/tryfs`'s checker, the code behind the host's
 `tools/fs.py check IMAGE` (docs/filesystem.md, The host tool): what
 mounting found wrong with either superblock, each node's sum and the
 one its parent records, levels, no block used twice, keys in order,
@@ -1459,7 +1459,7 @@ unusable`. `-v` adds the inodes and blocks in use. It repairs nothing.
 
 ## Pipes
 
-Pipes come from a process, the **pipe server** (`user/piped.s`,
+Pipes come from a process, the **pipe server** (`servers/piped/piped.s`,
 registered as `pipe`): `PP_PIPE` gives the caller a read end and a write
 end as descriptors. It reserves both before it takes a pipe and fills
 them last (Descriptors), so a caller with fewer than two free hears
@@ -1495,11 +1495,11 @@ learns how much went in and writes the rest then.
 
 ## The shell
 
-Program 0 of the `shell.s` build is `user/init.s`. It starts the
+Program 0 of the `shell.s` build is `servers/init/init.s`. It starts the
 console, disk and file servers in that order, waiting for each to
 register its name before the next, then reads **`/etc/init`**, which
 says what else to start, then starts that, then the shell, `/bin/sh`
-(`bin/sh.rs`), through the file server as it starts the programs of
+(`bin/sh/main.rs`), through the file server as it starts the programs of
 `/etc/init`, and then waits in `receive` for its children to end.
 
 `/etc/init` is text, a line at a time; an empty line, or one that
@@ -1582,7 +1582,7 @@ wait: it counts as a start, as if it had ended later, and init starts
 it again until it gives up on it.
 
 The shell is a Rust program of `bin/` like the tools, over trystd
-(`bin/sh.rs`, with its parts in `bin/sh/`: the line editor, the lexer,
+(`bin/sh/main.rs`, with its parts beside it in `bin/sh/`: the line editor, the lexer,
 expansion, variables, running a line, the built-ins). Its words,
 arguments and variables are on the heap. Started with no standard
 input, as init starts it, it opens the console as descriptor 0 and
@@ -1824,7 +1824,7 @@ the prompt drops the line typed so far. **Ctrl-Z** stops the job (Job
 control, above).
 
 ```bash
-tools/fs.py new disk.img 243 notes.txt bin/*.rs
+tools/fs.py new disk.img 243 notes.txt bin/*/main.rs
 tools/fs.py mkdir disk.img docs
 tools/fs.py put disk.img README.md docs
 printf 'ls\nls bin\ncat docs/README.md\nwrite docs/motd hello\nhello > docs/hi\n' > session.txt
@@ -2002,7 +2002,7 @@ lists and changes the services:
   file svcd would leave out is not written: one whose `svc.user` names
   no user, a line with no `=`, or an `svc.cmd` of no words **on any line**
   (`svctl set a svc.cmd ''` is refused). One reader decides what a file
-  says, `lib/rust/trysvc`, which svcd and svctl share; the disk tool's
+  says, `crates/trysvc`, which svcd and svctl share; the disk tool's
   (`tools/fs.py`) is Python, and a test pins it to agree. If svcd is not
   running the files change all the same, and svctl says the reread was
   skipped.
@@ -2021,7 +2021,7 @@ copy). `_dhcp` and `_httpd` have their own groups, a locked password and
 there: a home of `/` would be root's, whose `/.ssh/authorized_keys` would
 then sign in as them.
 
-**`httpd`** (`sbin/httpd.rs`, with `lib/rust/tryhttp`) is a static web
+**`httpd`** (`sbin/httpd/main.rs`, with `crates/tryhttp`) is a static web
 server. Its shipped file is `svc.cmd=httpd`, so port 80 (`_httpd` may
 bind it), off like the others. It reads its sites from the service's
 environment, which is the file's keys:

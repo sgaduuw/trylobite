@@ -1,4 +1,4 @@
-"""bin/ssh, sbin/sshd and bin/ssh-keygen (lib/rust/tryssh): a key made,
+"""bin/ssh, sbin/sshd and bin/ssh-keygen (crates/tryssh): a key made,
 authorized, and used to reach a shell and run commands, both ends on one
 machine over a loop link, sshd started by /etc/init; users of
 /etc/passwd signing in by key or password and running as themselves."""

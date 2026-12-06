@@ -1,5 +1,5 @@
 """Per-listener TCP limits and reservations (ipd,
-user/rust/ipd/src/tcp.rs: `count`, `reserved`, admission). A SYN past
+servers/ipd/src/tcp.rs: `count`, `reserved`, admission). A SYN past
 its listener's limit, or with no entry free that another listener does
 not hold back, is dropped; an outgoing connect, or a SYN to the echo
 service, takes only an entry no listener holds back. Each case of

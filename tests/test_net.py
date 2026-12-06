@@ -1,4 +1,4 @@
-"""The network server (user/netd.s): it drives the network device
+"""The network server (servers/netd/netd.s): it drives the network device
 (detrytus platform.md, The network device) and gives frames to and takes
 them from its clients. A frame is octets, one per tryte. The tests give
 the device a loopback link, which hands every frame sent straight back."""
@@ -515,9 +515,9 @@ KILL_FIRST_READER = """        bnez  a0, 2f
 
 
 def netd_killing_its_first_reader() -> Path:
-    text = (ROOT / "user" / "netd.s").read_text()
-    assert text.count(ANSWER) == 1, "user/netd.s has changed"
-    assert text.count('nt_name: .string "net"') == 1, "user/netd.s has changed"
+    text = (ROOT / "servers" / "netd" / "netd.s").read_text()
+    assert text.count(ANSWER) == 1, "servers/netd/netd.s has changed"
+    assert text.count('nt_name: .string "net"') == 1, "servers/netd/netd.s has changed"
     text = text.replace(ANSWER, KILL_FIRST_READER).replace(
         'nt_name: .string "net"', 'nt_killed: .word 0\nnt_name: .string "net"'
     )

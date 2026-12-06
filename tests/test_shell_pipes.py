@@ -1,5 +1,5 @@
 """The shell's pipelines: a | b runs a and b side by side, a's standard
-output a pipe (user/piped.s) that is b's standard input. bin/upper and
+output a pipe (servers/piped/piped.s) that is b's standard input. bin/upper and
 bin/wc are filters to pipe into; a built-in may take one place in a
 pipeline."""
 

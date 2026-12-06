@@ -16,11 +16,11 @@ domain term or changes what one means updates this list.
   look older than the block, never younger; the freeing rule of the
   snapshot work, which goes by birth, needs that. Mount refuses one
   after the commit that wrote its leaf, or before commit 1
-  (`extent_ok`, `lib/rust/tryfs/src/extent.rs`).
+  (`extent_ok`, `crates/tryfs/src/extent.rs`).
 - **Block window**: a page of a process's at `V_BLOCK + PAGE * k`, for
   k below `NWIN` (9), made with `SYS_WINDOW`; disk calls copy a block
   into or out of one. The file server keeps its block cache in its
-  windows (`user/rust/fsd/src/win.rs`).
+  windows (`servers/fsd/src/win.rs`).
 - **Calling slots**: a server's `PCB_CALL_LO` to `PCB_CALL_HI`, the
   slots that hold every process waiting in a call to it while
   `PCB_CALLERS` counts any; `call` keeps them and `receive` walks only
@@ -34,14 +34,14 @@ domain term or changes what one means updates this list.
   The tree).
 - **Commit**: putting one call's changes on the disk, `Fs::commit`:
   seal the new nodes, flush them, write the superblock in the other
-  block, flush again (`lib/rust/tryfs/src/fs.rs`). `SB_SEQ` counts them.
+  block, flush again (`crates/tryfs/src/fs.rs`). `SB_SEQ` counts them.
 - **Data sum**: the sum of a data block's 6,561 words, every one (a
   node's skips its own `N_SUM`), kept in its extent (`EX_SUMS`), not in
   the block. Checked once each time the block is loaded into a window
   (`Fs::check_data`), and `E_IO` with `fsd: bad sum in block N` when it
   fails. Mounting and `check` do not read data blocks, so do not check
-  it (`lib/rust/tryfs/src/data.rs`; the sum itself is `fs_sum` in
-  `user/fs_sum.s`).
+  it (`crates/tryfs/src/data.rs`; the sum itself is `fs_sum` in
+  `servers/fsd/fs_sum.s`).
 - **Descriptor, handle**: a descriptor is a (server, handle) pair in a
   process's record, `NDESC` (81) of them, put there only by that server
   (`SYS_GIVE`, or `SYS_RESERVE` then `SYS_FILL`); the handle is the
@@ -64,7 +64,7 @@ domain term or changes what one means updates this list.
   the child's ids: its record is the arguments, their length and a
   run-as record at `SA_RUNAS`, which the server hands the kernel's
   `spawnas` from inside its own buffer; naming any id is root's
-  (`Server::spawnfas`, `user/rust/fsd/src/lib.rs`; trystd's
+  (`Server::spawnfas`, `servers/fsd/src/lib.rs`; trystd's
   `process::spawn_file_as`). Prose calls it `spawnfas`, so that
   `spawnas` means the kernel's call.
 - **Held block, the hold**: a block freed by the last commit, or used
@@ -82,13 +82,13 @@ domain term or changes what one means updates this list.
   that makes and reads disk images, run through `tools/fs.py`.
 - **Image**: a program as loaded, in pages from `P_PROG0`; its first
   word (`IMAGE_PAGES`) says how many pages it takes if more than one.
-  The file server's is `FS_PAGES`, which `user/fsd.s` works out.
+  The file server's is `FS_PAGES`, which `servers/fsd/fsd.s` works out.
 - **Inline data, inline file**: a regular file's trytes kept as the
   value of its `[ino, K_INLINE]` item, `⌈size / 3⌉` words, in place of
   extents, while its size is at most `INLINE_MAX` (2,187); covered by
   its leaf's sum. A write past that moves it to block 0 in the same
   transaction, and nothing moves it back (`Fs::write_at`, `Fs::read_at`,
-  `lib/rust/tryfs/src/inline.rs`; docs/filesystem.md, Small files).
+  `crates/tryfs/src/inline.rs`; docs/filesystem.md, Small files).
 - **Leaf cursor**: `Fs::cursor`, where the last search in a leaf ended
   (`Fs::find_in`): the leaf's block, the item's position and the tree's
   generation. A search of the same leaf at the same generation starts
@@ -100,7 +100,7 @@ domain term or changes what one means updates this list.
   a delete gave way to before the commit).
 - **Slot array**: fsd's in-memory index of the leaf in one block window,
   the word offset of each item in key order, a tryte each, up to
-  `FS_SLOT_CAP` (1,092) items; none on the disk (`user/fs_find.s`,
+  `FS_SLOT_CAP` (1,092) items; none on the disk (`servers/fsd/fs_find.s`,
   "Slot arrays for fsd's leaves" below). `fs_find` binary-searches it,
   and walks a leaf of more items.
 - **Window residency number**: `Win::id` in fsd's `win.rs`, a number from one
@@ -118,7 +118,7 @@ domain term or changes what one means updates this list.
   `lport`, neither the echo service's nor outgoing), and the number ipd
   keeps for it, *reserved* while the port holds fewer. The limits of all
   listeners together are at most `NTCP - UNRESERVED` (28). A SYN past it
-  is dropped (`user/rust/ipd/src/tcp.rs`, `count`, `reserved`).
+  is dropped (`servers/ipd/src/tcp.rs`, `count`, `reserved`).
 - **Live entry**: entry 0 of the root table, kind `RT_LIVE`: the
   filesystem's tree.
 - **Lookup, server**: a server is a process that answers others' calls
@@ -131,6 +131,10 @@ domain term or changes what one means updates this list.
   any it does not know.
 - **Process record**: a slot's words, at the `PCB_` offsets in
   `include/layout.s` (`kernel/rust/trykern/src/proc.rs`).
+- **Program directory**: a program's directory in `bin/` or `sbin/`,
+  named as the program is on the disk, with its main file (`main.rs`)
+  and its modules in it: `bin/ls/main.rs` is `/bin/ls`
+  (`tools/fs.py`, `program_name`).
 - **Reserve**: the blocks ordinary allocations leave free,
   `min(RESERVE_BLOCKS, blocks / RESERVE_SHARE)`, which only calls that
   free space and access-time updates may take (`Fs::reserve`,
@@ -145,7 +149,7 @@ domain term or changes what one means updates this list.
   `TBUF` (four pages, 78,732 octets) on its heap, whose octets start at
   `tstart` or `rstart` and run on past the end to its start; `Tcb::tx`
   and `Tcb::rx` give where some are as at most two pieces
-  (`user/rust/ipd/src/tcp.rs`, `ring`). An entry's pair is taken the
+  (`servers/ipd/src/tcp.rs`, `ring`). An entry's pair is taken the
   first time it is used and kept for its next connection.
 - **Rogue**: a service whose process is running or stopping while its
   LISTED is not `on`, as in rcctl. `svctl` derives it from the two words
@@ -199,12 +203,12 @@ domain term or changes what one means updates this list.
   `SVC_PROTOCOL`), the 8th of the kernel's 9: `SVC_STATUS` for anyone,
   `SVC_START`, `SVC_STOP`, `SVC_RESTART`, `SVC_RELOAD` and `SVC_REREAD`
   for root (docs/kernel.md, Services).
-- **svcd**: `sbin/svcd.rs`, the supervisor `/etc/init` starts as root.
+- **svcd**: `sbin/svcd/main.rs`, the supervisor `/etc/init` starts as root.
   It starts each service with all its user's ids through `FS_SPAWNAS`,
   changing only its own environment and supplementary groups around the
   call, so that no service may signal it, and starts again one that
   faults, `RETRIES` (3) times at most (docs/kernel.md, Services).
-- **svctl**: `sbin/svctl.rs`, which lists the services and asks svcd to
+- **svctl**: `sbin/svctl/main.rs`, which lists the services and asks svcd to
   start, stop, restart and reload them, and edits the files of
   `/etc/svc.d` as root (`enable`, `disable`, `set`, `get`), rcctl's verbs
   over this machine's files.
@@ -216,20 +220,20 @@ domain term or changes what one means updates this list.
   (2026-12-04, Times are two words).
 - **Torn write**: a block write cut part way by a power failure, its
   first words new and the rest as before (`MemStore`'s power cut,
-  `lib/rust/tryfs/src/power.rs`).
+  `crates/tryfs/src/power.rs`).
 - **Transaction**: every file-server call that changes the disk, ended
   by a commit or an abort (`Fs::abort`), so the disk holds the tree as
   the last commit left it.
 - **trystd**: the system library every Rust program depends on, with
-  std's names over the kernel's calls (`lib/rust/trystd`).
+  std's names over the kernel's calls (`crates/trystd`).
 - **tryfs**: the filesystem format as one `no_std` crate, shared by the
-  file server and the host tool (`lib/rust/tryfs`).
+  file server and the host tool (`crates/tryfs`).
 - **trysvc**: the service-file reader as one `no_std` crate,
-  `lib/rust/trysvc`, shared by svcd and svctl so that what one starts and
+  `crates/trysvc`, shared by svcd and svctl so that what one starts and
   the other reports cannot disagree about a file (`parse`, `valid_name`,
   `GRACE`, and `set` and `unset` for svctl's edits).
 - **trynum**: the ternary integer types as one `no_std` crate,
-  `lib/rust/trynum`: `Trit`, `Tryte`, `Word` and `DWord` for ordinary
+  `crates/trynum`: `Trit`, `Tryte`, `Word` and `DWord` for ordinary
   values, `B32` and `B64` for binary algorithms (docs/rust-subset.md,
   the integer rule). On detrytus `Word`'s operations are the machine's
   builtins; only its `sys.rs` knows the target.
@@ -246,7 +250,7 @@ domain term or changes what one means updates this list.
 - **Window scale**: RFC 7323's shift of a TCP window field, set by an
   option in both SYNs or not at all: the IP server's own is `WSCALE` (2),
   the other end's what its SYN said, at most 14 (`snd_shift`,
-  `rcv_shift` in `user/rust/ipd/src/tcp.rs`). A SYN's own window is never
+  `rcv_shift` in `servers/ipd/src/tcp.rs`). A SYN's own window is never
   scaled.
 - **wwwroot**: a directory `httpd` serves a site from: the default
   site's (`wwwroot=`, `/var/www` if not given) or a vhost's. `tools/fs.py
@@ -7469,3 +7473,76 @@ operands through `opaque`, a volatile read, so they run on the machine
 (19683 appears 8 times again); `test_tryte_arithmetic_runs_on_detrytus`
 and `test_binary_arithmetic_runs_on_detrytus` guard it. A guest test
 that checks a library on constants has to hide them from the compiler.
+
+### 2026-12-06 · The repository laid out by role (#227, under #212)
+
+The repository moves to a layout by role in one mechanical change, now,
+before the #210 migration and the #226 server ports start in parallel
+sessions that would each conflict with a later move. No code changed
+beyond paths (the plan is
+`docs/superpowers/plans/2026-12-06-layout-by-role.md`):
+
+| Before | After |
+|---|---|
+| `lib/rust/<crate>/` | `crates/<crate>/` |
+| `lib/rust/start.s` | `lib/rust-start.s` |
+| `user/rust/fsd/`, `user/fsd.s`, `user/fs_*.s` | `servers/fsd/` |
+| `user/rust/ipd/`, `user/ipd.s`, `user/ip_*.s` | `servers/ipd/` |
+| `user/<server>.s` (init, consd, piped, netd, diskd) | `servers/<server>/<server>.s` |
+| `user/fsd-rust.s`, `user/ipd-rust.s` (generated) | `servers/fsd/fsd-rust.s`, `servers/ipd/ipd-rust.s` |
+| `user/ping.s`, `pong.s`, `pingpong.s`, `demo-init.s` | `examples/<name>.s` |
+| `bin/<tool>.rs`, `bin/sh.rs` with `bin/sh/` | `bin/<tool>/main.rs`, `bin/sh/main.rs` with its modules beside it |
+| `sbin/<daemon>.rs` | `sbin/<daemon>/main.rs` |
+
+`servers/` holds the programs built into the kernel image that run the
+system: the servers that hold calls, and init; programs that run in the
+background (httpd, sshd, ntpd, svcd, dhcp, telnetd) stay in
+`sbin/` (AGENTS.md). The dated entries above, and the plans and specs
+before this one, keep the old paths. A checkout from before the move
+keeps untracked leftovers after pulling it (the generated
+`user/fsd-rust.s` and `user/ipd-rust.s`, Cargo.lock files): `rm -rf
+user lib/rust`.
+
+**Not byte-identical, and why that still proves a move.** rustc writes
+each crate's remapped source path (`/trylobite/lib/rust/trystd/...`)
+into the programs where a panic location would be, and cargo derives
+each crate's hash from its path, which decides which upstream crate
+instantiates a shared generic. So a plain build after the move differs:
+the programs by their shorter or longer path strings, `make benchmark`
+by one step (195,232,196). A verification build that remapped every
+moved path back to its old name (`--remap-path-prefix`, not committed)
+gave 195,232,197 steps and an image whose programs were byte-identical
+to before the move but `/sbin/httpd`, 40 trytes smaller: rustc put two
+`Vec<String>` instances in tryhttp instead of trystd, one duplicate
+drop body fewer. `kernel/trykern.s` and `ipd-rust.s` came out
+byte-identical, `fsd-rust.s` identical but for crate hashes in symbol
+names; the image's paths, modes and owners matched. The step count after
+this change is 195,232,196.
+
+**trystd's build script looks up for `include/layout.s`.** It joined a
+fixed `../../../` to each crate's directory, which held only while
+every crate sharing the script sat three levels deep; `crates/` is two
+deep, `kernel/rust/trykern` and `tools/rust/tryfs` stay three.
+
+### 2026-12-06 · Which language where: Rust, then Trice, then assembly
+
+The owner had kept Rust for its safety and set Trice aside, then asked
+whether Trice could serve where Rust is not possible. About 3,900 lines
+of hand-written assembly remain, and the #210 migration touches none of
+it. The rule, in `docs/roadmap.md`:
+
+- **Rust wherever it works,** including the five servers still in
+  assembly (`init`, `consd`, `piped`, `netd`, `diskd`), which move to
+  Rust as ipd did (#194). Trice would port them faster but give up the
+  safety Rust was kept for.
+- **Trice where Rust is a poor fit but a compiler still beats hand
+  assembly:** the speed leaves Rust calls into (`servers/fsd/fs_find.s` first, as a
+  pilot), which are assembly only because Rust was slow on the binary
+  path. Trice works in words and trits natively and goes to detrytus
+  without LLVM.
+- **Assembly only where nothing else can work:** trap entry and exit,
+  context switches, boot entry, locks, the boot ROM (about 650 kernel
+  lines plus `firmware/boot.s`).
+- Open before the first Trice leaf: the calling convention for words
+  between Rust (an `i64`, two registers) and Trice (one word, one
+  register).

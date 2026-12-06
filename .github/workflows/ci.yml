@@ -43,18 +43,18 @@ jobs:
         run: make kernel
       - name: trystd's host tests
         run: cargo test
-        working-directory: lib/rust/trystd
+        working-directory: crates/trystd
       - name: trynum's host tests
         run: cargo test
-        working-directory: lib/rust/trynum
+        working-directory: crates/trynum
       # The release build wraps where the debug build aborts: its tests
       # and model.rs's release branches run only here.
       - name: trynum's host tests, release
         run: cargo test --release
-        working-directory: lib/rust/trynum
+        working-directory: crates/trynum
       - name: tryhttp's host tests
         run: cargo test
-        working-directory: lib/rust/tryhttp
+        working-directory: crates/tryhttp
       - name: rust-subset's tests
         run: cargo test
         working-directory: tools/rust/subset
@@ -69,7 +69,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/trylobite
-          key: programs-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'include/**', 'tests/*.rs', 'tests/*.s', 'tests/*.tc', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
+          key: programs-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'crates/**', 'include/**', 'tests/*.rs', 'tests/*.s', 'tests/*.tc', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
           restore-keys: programs-
       - name: Test
         run: uv run pytest -n auto --dist worksteal
@@ -117,8 +117,8 @@ jobs:
           # The sleep lets svcd start dhcp and sshd first: on one hart their
           # start fell in the ping's window and both pings went unanswered.
           # The first, which waits for ARP too, was lost whenever dhcp and
-          # sshd ran while ping waited 0.1 s; it waits a second now (bin/ping.rs),
-          # so both are checked.
+          # sshd ran while ping waited 0.1 s; it waits a second now
+          # (bin/ping/main.rs), so both are checked.
           printf 'ifconfig\nsleep 6000000\nping 10.0.0.2 2\necho over udp | nc -u 10.0.0.2 7\necho over tcp | nc 10.0.0.2 7\nexit\n' | detrytus run shell.s --max-steps 100000000 --input - --disk disk.img --net loop | tee ping.txt
           grep -qx 'inet 10.0.0.2/24 gateway 10.0.0.1 nameserver 10.0.0.3' ping.txt
           grep -qE '^reply from 10\.0\.0\.2: seq 1, [0-9]+\.[0-9]{3} ms$' ping.txt

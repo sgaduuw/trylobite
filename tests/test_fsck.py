@@ -1,5 +1,5 @@
 """sbin/fsck checks the mounted filesystem from inside the machine, with
-lib/rust/tryfs's checker, reading the disk itself through the disk
+crates/tryfs's checker, reading the disk itself through the disk
 server while the file server keeps it."""
 
 import re

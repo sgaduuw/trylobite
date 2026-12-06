@@ -35,7 +35,7 @@ unclear, that is a detrytus change, made there, not worked around here.
 ```sh
 tools/install-detrytus
 uv sync
-make kernel      # kernel/trykern.s, user/fsd-rust.s and user/ipd-rust.s, the Rust of the kernel and servers
+make kernel      # kernel/trykern.s, servers/fsd/fsd-rust.s and servers/ipd/ipd-rust.s, the Rust of the kernel and servers
 uv run pytest    # builds both itself first
 uv run ruff check tests tools
 uv run ruff format --check tests tools
@@ -126,7 +126,7 @@ pipe.
   record, whose page fields are empty. A process's pages go back only
   after its last thread (`PCB_THREADS`), which `rk_release` and
   `thread::end` see to (docs/kernel.md, Threads). In trystd, `tp`
-  points at each thread's own words (`lib/rust/start.s`, `sys`), and
+  points at each thread's own words (`lib/rust-start.s`, `sys`), and
   library state threads share sits behind a `sync::RawLock` (the heap,
   standard I/O).
 - **One kernel lock.** Every path from trap entry to `resume` runs
@@ -149,13 +149,13 @@ pipe.
   `ram_pages=` (`build()`'s default, 40, or `SHELL_RAM_PAGES`, 243, for an
   assembled file such as `shell.s`).
 - **Program 0 is init.** The kernel starts it and nothing else. In
-  `demo.s` it is `user/demo-init.s`; in `shell.s` it is `user/init.s`,
+  `demo.s` it is `examples/demo-init.s`; in `shell.s` it is `servers/init/init.s`,
   which starts the servers from its table `init_rows`, waiting for each
   to register: the console, disk and file servers always, then those
   `/etc/init` names (pipe, network, IP in the repository's `etc/init`,
   which `make` puts on the disk, and all of them when there is no such
   file), then the programs it names, then the shell, `/bin/sh` from
-  the disk (`bin/sh.rs`, through the file server, as the programs), as
+  the disk (`bin/sh/main.rs`, through the file server, as the programs), as
   process 7 with the default list; it exits when the shell does, and starts again a
   server that ends (with what needs it), a program or a shell that
   faults, at most `INIT_RETRIES` (3) times each (docs/kernel.md, The
@@ -171,37 +171,46 @@ pipe.
   with it, so `sbin/svcd`'s services go with svcd.
 - **A new program goes in `bin/`, on the disk**, unless another program
   spawns it by number (ping, pong and the servers) or the kernel
-  starts it (init); the shell is one too (`bin/sh.rs`). Every program
+  starts it (init); the shell is one too (`bin/sh/main.rs`). Every program
   of `bin/` is Rust (`.rs`, `no_std`,
   detrytus `docs/rust.md`), over **trystd**, the system library in
-  `lib/rust/trystd`: a crate every Rust program depends on, with std's
+  `crates/trystd`: a crate every Rust program depends on, with std's
   names for files (`fs`), standard I/O (`io`), arguments (`env`), child
   processes (`process`), sockets and the IP server's setup (`net`), the
   kernel's reports on the machine and its processes (`os`), the
   console's foreground (`console`), threads
   (`thread`, `sync`) and the time of day (`time`), the heap for `Vec`,
   `String` and `Box`, and `println!`. A program says `use
-  trystd::prelude::*;` and `trystd::main!(run);` (`bin/echo.rs` is the
-  smallest, `bin/cp.rs` a full one, `sbin/httpd.rs` a larger; one too
-  big for a file keeps its modules in a directory of its name, named
-  with `#[path]`, as `bin/sh.rs` does with `bin/sh/`);
+  trystd::prelude::*;` and `trystd::main!(run);` (`bin/echo/main.rs` is the
+  smallest, `bin/cp/main.rs` a full one, `sbin/httpd/main.rs` a larger).
+  Each program is a directory of its own, named as the program is on
+  the disk, with its main file in it and its modules beside that
+  (`bin/sh/`); a guest test program is `tests/NAME.rs`, with its modules
+  in `tests/NAME/`;
   `tests/rstd.rs` tests the library from inside. A program for
   everyone goes in `bin/`; a daemon (a service, shipped off in `usr/share/svc`
   and enabled on the disk by the Makefile's `ENABLED` or `svctl enable`
   into `/etc/svc.d`, which `sbin/svcd` starts as its own user, or a
   program line of `/etc/init`), or a tool for
   running the machine (`fsck`, `ifconfig`), goes in `sbin/`, which
-  becomes `/sbin`. A program whose source names `tryfs::` (`sbin/fsck.rs`)
-  is built with `lib/rust/tryfs` too (tools/fs.py, `rust_ir`), and one that
-  names `trysvc::` (`sbin/svcd.rs`, `sbin/svctl.rs`) with `lib/rust/trysvc`,
+  becomes `/sbin`. **`servers/` holds the programs built into the
+  kernel image that run the system**, one directory each: the servers
+  that hold calls (fsd, ipd, netd, diskd, consd, piped), and init;
+  background programs on the disk (httpd, sshd, ntpd, svcd, dhcp,
+  telnetd) stay in `sbin/`.
+  The Rust crates programs and servers share are in `crates/`, and
+  `examples/` holds the demonstration programs of the image (ping,
+  pong). A program whose source names `tryfs::` (`sbin/fsck/main.rs`)
+  is built with `crates/tryfs` too (tools/fs.py, `rust_ir`), and one that
+  names `trysvc::` (`sbin/svcd/main.rs`, `sbin/svctl/main.rs`) with `crates/trysvc`,
   the service-file reader they share (`LIBRARIES`), and one that names
-  `tryhttp::` (`sbin/httpd.rs`) with `lib/rust/tryhttp`, httpd's I/O-free
+  `tryhttp::` (`sbin/httpd/main.rs`) with `crates/tryhttp`, httpd's I/O-free
   logic, host-tested with `cargo test` there. **No cryptography of
   our own:** hashing, ciphers, MACs, key exchange and signatures come
-  from `lib/rust/trycrypto`, which re-exports audited `no_std` crates
+  from `crates/trycrypto`, which re-exports audited `no_std` crates
   (RustCrypto, dalek) pinned by its `Cargo.lock`; add a crate there,
   with `default-features = false`, rather than writing one.
-  `tools/fs.py` links trycrypto and `lib/rust/tryssh` into a program
+  `tools/fs.py` links trycrypto and `crates/tryssh` into a program
   whose source names them (`LIBRARIES`), builds those crates at
   opt-level z, and they are big: curve25519 alone is about 70,000
   trytes, and its arithmetic needs a thread with a deep stack
@@ -241,10 +250,10 @@ pipe.
   (`-Zbuild-std`, with the Rust `rust-toolchain.toml` pins, its
   `rust-src` and the `riscv32imac-unknown-none-elf` target, and paths
   mapped away: `tools/toolchain.py`) and `detrytus ll`, with
-  `lib/rust/start.s` as its start code and runtime (the system call
+  `lib/rust-start.s` as its start code and runtime (the system call
   entry `sys`, `brk`, `memcpy` and the rest). trystd's parts that make
   no system call (the I/O traits, `copy`, `BufReader`) have host tests,
-  `cargo test` in `lib/rust/trystd`; the rest is tested from inside, by
+  `cargo test` in `crates/trystd`; the rest is tested from inside, by
   `tests/rstd.rs`. `bin_disk` in `tests/kernel.py` makes room for every
   program; a test that writes much asks for more blocks.
 - **Servers are found by name** (`kernel/rust/trykern/src/names.rs`): a server calls
@@ -252,16 +261,16 @@ pipe.
   `LOOKUP_WAIT` when it may start before its server, and checks the
   version. Never give a server a fixed process number.
 - **Files are the file server's, not the kernel's.** The server is
-  Rust, `user/rust/fsd`, a program that registers as `fs`; a file call is
+  Rust, `servers/fsd`, a program that registers as `fs`; a file call is
   a `SYS_CALL` to the process `lookup` gives (trystd keeps it in
   `sys::FS`; tests write `CALL_FS`, which `tests/kernel.py` expands, and
   pass `files=True` to `run`). The format itself is the
-  `lib/rust/tryfs` crate, which the host's disk tool
+  `crates/tryfs` crate, which the host's disk tool
   (`tools/rust/tryfs`, run by `tools/fs.py`) shares, so a format change
   is made once, there, with its cargo tests (`cargo test --release
-  --features std` in `lib/rust/tryfs`). `tools/server.py` builds the
-  server with `detrytus ll` into `user/fsd-rust.s` (not committed), which
-  `user/fsd.s` includes after its stubs; the tests build it once per run
+  --features std` in `crates/tryfs`). `tools/server.py` builds the
+  server with `detrytus ll` into `servers/fsd/fsd-rust.s` (not committed), which
+  `servers/fsd/fsd.s` includes after its stubs; the tests build it once per run
   with the kernel (`tests/conftest.py`), and `make kernel` builds both.
   The server shares its build's symbol table, so its translated labels
   all start with `fs$`, its assembly ones with `fs_`. Its image is
@@ -279,7 +288,7 @@ pipe.
   (`Fs::commit` or `Fs::abort`): change only through tryfs, and never
   reply before the commit.
 - **Devices are their drivers', not the kernel's.** The disk server,
-  `user/diskd.s` (labels `dk_`), drives the block device: `SYS_DRIVE` maps its registers at `V_DEVICE`, `SYS_ARM` lets
+  `servers/diskd/diskd.s` (labels `dk_`), drives the block device: `SYS_DRIVE` maps its registers at `V_DEVICE`, `SYS_ARM` lets
   it interrupt once, and the interrupt reaches the server as a
   `NOTE_IRQ` notice (`kernel/rust/trykern/src/devices.rs`). Arm only when an interrupt is
   due: an armed source keeps `pick` waiting instead of reporting a
@@ -287,7 +296,7 @@ pipe.
   `DK_WRITE`, tests write `CALL_DISK` and pass `disk_server=True`),
   copied between windows; only a program in the kernel image may drive
   a device, since DMA can write any page.
-- **The console is the console server's**, `user/consd.s` (labels
+- **The console is the console server's**, `servers/consd/consd.s` (labels
   `cn_`): programs read and print through it (`CN_GETC`, `CN_WRITE`;
   tests write `CALL_CONSOLE` or `GETC` and pass `console=True`), and it
   keeps the foreground that Ctrl-C ends, killing on behalf of the
@@ -348,7 +357,7 @@ pipe.
   `E_INTR` (docs/kernel.md, Signals). A handler (trystd's or not) runs
   between two instructions of the interrupted code: it sets an atomic
   or ends the process, never takes a lock.
-- **Pipes are the pipe server's**, `user/piped.s` (labels `pp_`; tests
+- **Pipes are the pipe server's**, `servers/piped/piped.s` (labels `pp_`; tests
   pass `pipes=True` and write `CALL_PIPE`).
 - **A server asleep in `receive` runs it again when woken**
   (`PCB_RETRY`, `kernel/rust/trykern/src/ipc.rs`), so `receive` must change nothing

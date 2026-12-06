@@ -1,10 +1,10 @@
 """The filesystem format (docs/filesystem.md) and tools/fs.py, which builds
 and reads its images through tools/rust/tryfs, the host's disk tool, on
-lib/rust/tryfs, the code the file server runs. The tool must agree with
+crates/tryfs, the code the file server runs. The tool must agree with
 the assembler about every number in include/layout.s;
 tests/test_files.py has the kernel read the tool's images. The format's
 own tests (the tree, transactions, fsck) are the crate's: cargo test
---features std in lib/rust/tryfs."""
+--features std in crates/tryfs."""
 
 import hashlib
 import struct

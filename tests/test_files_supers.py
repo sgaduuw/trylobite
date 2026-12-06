@@ -1,5 +1,5 @@
 """The file server writes the superblocks in turn and mounts from either
-(docs/filesystem.md, lib/rust/tryfs fs.rs): each commit writes the block
+(docs/filesystem.md, crates/tryfs fs.rs): each commit writes the block
 the last one did not, so the one before stays whole, and a damaged newer
 block 0 mounts from block 1 and is written again by the next commit."""
 

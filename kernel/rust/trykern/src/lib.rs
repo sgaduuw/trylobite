@@ -32,7 +32,7 @@ mod wait;
 mod word;
 
 /// Every `.equ` of include/layout.s that needs no build's names, each
-/// an i64 (lib/rust/trystd/build.rs).
+/// an i64 (crates/trystd/build.rs).
 #[allow(dead_code)]
 mod layout {
     include!(concat!(env!("OUT_DIR"), "/layout.rs"));

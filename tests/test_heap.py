@@ -1,4 +1,4 @@
-"""trystd's heap (lib/rust/trystd/src/heap.rs), from a program's side:
+"""trystd's heap (crates/trystd/src/heap.rs), from a program's side:
 blocks freed in any order merge back into one, and freeing many costs
 about as much per block for 2N blocks as for N."""
 

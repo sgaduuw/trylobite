@@ -1,6 +1,6 @@
 //! rtime: trystd's clock past +H27, tried from inside a program
 //! (tests/test_wide_time.py). The kernel takes and gives times as two
-//! words, and lib/rust/start.s turns them into the i64 trystd's callers
+//! words, and lib/rust-start.s turns them into the i64 trystd's callers
 //! see and back, so ticks, sleep_until, sleep_ticks and alarm count on
 //! once the clock's low word has passed the largest word.
 #![no_std]

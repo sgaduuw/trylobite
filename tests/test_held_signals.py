@@ -10,7 +10,7 @@ Process 1 is a hand-written server, process 2 its client, which catches
 SIGUSR1 with test_signals' handler c_h (c_hits counts its runs). The
 server's exit code is what one receive gave, as got(): a0 * 1,000,000 +
 a1 * 1,000 + a2; the client's is its call's result * 100 + c_hits. The
-last test uses the disk server (user/diskd.s) instead."""
+last test uses the disk server (servers/diskd/diskd.s) instead."""
 
 import pytest
 

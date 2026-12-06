@@ -79,7 +79,7 @@ def test_a_program_that_does_not_build_stops_the_run_on_any_pool(
     with pytest.raises(fs.FsError):
         # A file that exists, but is a server's source, not a program's: it
         # does not assemble on its own.
-        kernel.prebuild([kernel.ROOT / "user" / "diskd.s"], jobs)
+        kernel.prebuild([kernel.ROOT / "servers" / "diskd" / "diskd.s"], jobs)
 
 
 def test_a_program_that_does_not_build_stops_the_run(monkeypatch, tmp_path):

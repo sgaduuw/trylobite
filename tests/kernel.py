@@ -163,7 +163,7 @@ def assemble_file(path: Path) -> Image:
     return _assemble([str(path)])
 
 
-# The IP server's heap (user/rust/ipd): at startup its tables and the
+# The IP server's heap (servers/ipd): at startup its tables and the
 # first connection's buffers, which hold IPD_HEAP_PAGES more than
 # RAM_PAGES allows a server's windows and data (measured with PI_PAGES:
 # 19 pages serving, less its image's second page and its stack page,
@@ -263,12 +263,12 @@ def exit_with(register: str) -> str:
 # init's first lines start them in that order, so with files the disk
 # server is process 1 and the file server process 2.
 SERVERS = {
-    "disk": "user/diskd.s",
-    "fs": "user/fsd.s",
-    "console": "user/consd.s",
-    "pipe": "user/piped.s",
-    "net": "user/netd.s",
-    "ip": "user/ipd.s",
+    "disk": "servers/diskd/diskd.s",
+    "fs": "servers/fsd/fsd.s",
+    "console": "servers/consd/consd.s",
+    "pipe": "servers/piped/piped.s",
+    "net": "servers/netd/netd.s",
+    "ip": "servers/ipd/ipd.s",
 }
 # The servers whose image may take more than a page, and the symbol that
 # says how many: the build starts the next program's section that many
@@ -365,11 +365,12 @@ def build(
     kernel: str = "include/kernel.s",
 ) -> Image:
     """The kernel with init as program 0 and prog1, prog2 to spawn; with
-    disk_server, also the disk server (user/diskd.s), with files the
-    file server (user/fsd.s) after it, and with console the console server
-    (user/consd.s), with pipes the pipe server (user/piped.s), and with
-    net the network server (user/netd.s), and with ip the IP server
-    (user/ipd.s) after it, all of which init starts first. kernel is
+    disk_server, also the disk server (servers/diskd/diskd.s), with files
+    the file server (servers/fsd/fsd.s) after it, and with console the
+    console server (servers/consd/consd.s), with pipes the pipe server
+    (servers/piped/piped.s), and with net the network server
+    (servers/netd/netd.s), and with ip the IP server (servers/ipd/ipd.s)
+    after it, all of which init starts first. kernel is
     the file to include for the kernel: a test may give a changed copy of
     include/kernel.s (tests/test_ipc.py)."""
     init, prog1, prog2 = (
@@ -574,13 +575,14 @@ _SH: list[list[int]] = []
 
 
 def bin_sources() -> list[Path]:
-    """The programs of bin/ and of sbin/ (the system's), assembly, Trice
-    (.tc) and Rust (.rs) alike, each directory's in name order, as ls
-    lists them."""
+    """The programs of bin/ and of sbin/ (the system's), each a directory
+    with its main file, assembly, Trice (.tc) and Rust (.rs) alike, in the
+    order make lists them: by path, as text."""
     found = []
     for name in ("bin", "sbin"):
         d = ROOT / name
-        found += sorted([*d.glob("*.s"), *d.glob("*.tc"), *d.glob("*.rs")])
+        mains = [*d.glob("*/main.s"), *d.glob("*/main.tc"), *d.glob("*/main.rs")]
+        found += sorted(mains, key=str)
     return found
 
 
@@ -634,19 +636,20 @@ def prebuild(sources: list[Path], jobs: int) -> None:
 
 
 def disk_path(source: Path) -> str:
-    """Where a program's source goes on the disk: bin/NAME, or sbin/NAME
-    for one of sbin/'s."""
-    return f"{'sbin' if source.parent.name == 'sbin' else 'bin'}/{source.stem}"
+    """Where a program's source goes on the disk, as tools/fs.py put has
+    it: bin/NAME, or sbin/NAME for one of sbin/'s."""
+    home = "sbin" if fs.program_dir(source).name == "sbin" else "bin"
+    return f"{home}/{fs.program_name(source)}"
 
 
 def shell_filesystem(blocks: int):
     """A new filesystem of `blocks` blocks holding only /bin/sh, the shell
-    init starts (bin/sh.rs), for a shell test that wants its disk bare;
+    init starts (bin/sh/main.rs), for a shell test that wants its disk bare;
     and how many blocks /bin and the shell take past an empty one's."""
     from tools.fs import Filesystem
 
     if not _SH:
-        _SH.append(_BIN.get("bin/sh") or built(ROOT / "bin" / "sh.rs"))
+        _SH.append(_BIN.get("bin/sh") or built(ROOT / "bin" / "sh" / "main.rs"))
     made = Filesystem.new(blocks)
     free = len(made.free_blocks())
     made.mkdir("bin")
@@ -711,7 +714,7 @@ def bin_disk(
     and of sbin/ in /sbin, as the shell expects, and these text files in
     /: (path, blocks). Each
     source in programs is built and goes in /bin too. etc_init, if given,
-    is /etc/init, what init starts (user/init.s); without it init starts
+    is /etc/init, what init starts (servers/init/init.s); without it init starts
     every server. users puts the repository's etc/passwd, etc/group and
     etc/shadow (mode 600) in /etc too, with the lines of passwd and group
     added to the first two and a hash of each user's password of

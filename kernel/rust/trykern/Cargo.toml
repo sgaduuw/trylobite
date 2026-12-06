@@ -5,7 +5,7 @@ edition = "2024"
 description = "The Rust part of the trylobite kernel, one module per subsystem (tools/kernel.py builds it into the kernel section)"
 # The same constants from include/layout.s as trystd's, each an i64:
 # the kernel works in words (src/word.rs).
-build = "../../../lib/rust/trystd/build.rs"
+build = "../../../crates/trystd/build.rs"
 
 [lib]
 path = "src/lib.rs"
@@ -17,7 +17,7 @@ panic = "abort"
 opt-level = "z"
 
 # The entropy pool (src/random.rs): vetted RustCrypto primitives, the
-# same releases lib/rust/trycrypto locks, without their default features.
+# same releases crates/trycrypto locks, without their default features.
 [dependencies]
 chacha20 = "0.10"
 sha2 = { version = "0.11", default-features = false }

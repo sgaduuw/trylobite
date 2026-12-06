@@ -33,6 +33,12 @@ What enforces it:
 Anything this document does not list is outside the subset until the
 document says otherwise.
 
+The subset governs trylobite's Rust. Code that is not Rust follows
+`docs/roadmap.md`, "Which language where": Trice where Rust is a poor
+fit but a compiler still beats hand assembly, and assembly only where
+nothing else can work. Neither is a way around a rule here: what can be
+Rust stays Rust.
+
 ## The integer rule
 
 The 32/64/128-bit integers come from compiling for a 32-bit binary
@@ -55,7 +61,7 @@ code uses ternary types instead:
 No `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`, `i128` or
 `isize` in trylobite code outside those types' own implementation.
 
-The types exist: they are the `trynum` crate, `lib/rust/trynum` (PR 3
+The types exist: they are the `trynum` crate, `crates/trynum` (PR 3
 of #210). On detrytus `Word`'s arithmetic, comparisons, trit-wise
 `tmin`/`tmax` and trit shifts are the machine's builtins, each one
 instruction on the word (detrytus docs/rust.md, "Words and the
@@ -288,15 +294,15 @@ and `derive-debug` is held at its baseline like the others.
   as `#[cfg_attr(test, derive(...))]`, for tests; review catches the
   rest until the checker learns it.
 - **Host-only code.** `tools/rust/*` is outside the checker's scope (it
-  covers `kernel/rust`, `lib/rust`, `user/rust`, `bin`, `sbin` and the
+  covers `kernel/rust`, `crates`, `servers`, `bin`, `sbin` and the
   guest programs `tests/*.rs`).
   Inside the scope, items under exactly `#[cfg(feature = "std")]`, the
   host build of `tryfs`, are exempt from `int-binary` only, since host
   file sizes and the like are binary; floats, `dyn` and the rest still
   count there. Two files are host-only as a whole, so `EXEMPT` in
   `tools/subset.py` exempts them from `int-binary` and the other rules
-  count there: `lib/rust/trystd/build.rs`, a cargo build script, and
-  `lib/rust/tryfs/src/mem.rs`, which `tryfs`'s `lib.rs` declares under
+  count there: `crates/trystd/build.rs`, a cargo build script, and
+  `crates/tryfs/src/mem.rs`, which `tryfs`'s `lib.rs` declares under
   `#[cfg(feature = "std")]` (the checker sees the gate on items inside a
   file, not on a `mod` declaration in another).
 - **ABI-forced positions.** Where an interface the subset does not
@@ -325,16 +331,16 @@ and `derive-debug` is held at its baseline like the others.
   - `procinfo.rs`: `rk_sys_sleep` (114); `sched.rs`: `rk_stuck` (251);
     `signal.rs`: `rk_signal` (370); `syscall.rs`: `rk_syscall` (32);
     `wait.rs`: `rk_sys_wait` (32);
-  - `lib/rust/trystd/src/lib.rs`: `main` in the `main!` macro (110);
-    `lib/rust/trystd/src/signal.rs`: `entry` (128).
+  - `crates/trystd/src/lib.rs`: `main` in the `main!` macro (110);
+    `crates/trystd/src/signal.rs`: `entry` (128).
 
   So an empty `int-binary` baseline for a crate will not prove it has no
   binary integers: these signatures have to be read.
 - **The cryptography files.** Three files call crates.io cryptography
   crates directly and convert at their interface, so they are exempt
   from `int-binary` (`EXEMPT` in `tools/subset.py`):
-  `kernel/rust/trykern/src/random.rs`, `lib/rust/trycrypto/src/lib.rs`
-  and `lib/rust/trycrypto/src/password.rs`. The rest of `trycrypto`, and
+  `kernel/rust/trykern/src/random.rs`, `crates/trycrypto/src/lib.rs`
+  and `crates/trycrypto/src/password.rs`. The rest of `trycrypto`, and
   every caller of it (`tryssh` included), follows the subset.
 - **The crates.io crates,** a known gap. `sha2`, `chacha20`, `poly1305`,
   `curve25519-dalek`, `ed25519-dalek`, `x25519-dalek`, `subtle`,
@@ -368,14 +374,14 @@ as `tests/test_rust_subset.py::test_the_tree_is_within_its_baseline`.
 and the baseline's:
 
 ```
-bin/date.rs: fmt-macro: 23, baseline 22: outside the Rust subset (docs/rust-subset.md)
+bin/date/main.rs: fmt-macro: 23, baseline 22: outside the Rust subset (docs/rust-subset.md)
 ```
 
 means the change added a `format!`, `write!` or `eprintln!` to
-`bin/date.rs`. Run the checker on the file to find the line:
+`bin/date/main.rs`. Run the checker on the file to find the line:
 
 ```sh
-cargo run --release --quiet --manifest-path tools/rust/subset/Cargo.toml -- bin/date.rs
+cargo run --release --quiet --manifest-path tools/rust/subset/Cargo.toml -- bin/date/main.rs
 ```
 
 It prints `FILE<TAB>LINE<TAB>RULE` for every violation. Write the code
@@ -383,14 +389,14 @@ the "Instead" column gives. A new file or rule that is not in the
 baseline at all reads the same way, with `baseline 0`.
 
 ```
-bin/date.rs: fmt-macro: 21, baseline 22: lower the baseline (uv run python tools/subset.py --update)
+bin/date/main.rs: fmt-macro: 21, baseline 22: lower the baseline (uv run python tools/subset.py --update)
 ```
 
 means the change removed one: good, and the baseline has to say so, or
 the next change could add one back unnoticed. Run `--update` and commit
 the lowered baseline with the change. `--update` only lowers counts and
 drops entries that reach zero, printing each as
-`bin/date.rs: fmt-macro: 22 -> 21`; it refuses when anything is over
+`bin/date/main.rs: fmt-macro: 22 -> 21`; it refuses when anything is over
 the baseline.
 
 A count in the baseline is raised by hand only with the reason stated in
@@ -438,8 +444,8 @@ prune("kernel", ir, kernel.roots(ir[0]))
 for name, srv in server.SERVERS.items():
     prune(name, server.rust_ir(srv), [srv.entry])
 with fs.rust_lock():
-    for src in sorted([*Path("bin").glob("*.rs"), *Path("sbin").glob("*.rs")]):
-        prune(f"{src.parent}_{src.stem}", fs.rust_ir(src), ["main"])
+    for src in sorted([*Path("bin").glob("*/main.rs"), *Path("sbin").glob("*/main.rs")]):
+        prune(f"{src.parent.parent}_{src.parent.name}", fs.rust_ir(src), ["main"])
 EOF
 ```
 

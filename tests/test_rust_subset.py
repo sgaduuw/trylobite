@@ -139,9 +139,9 @@ def test_host_only_test_files_stay_out(tmp_path):
     for name in (
         "tests/guest.rs",
         "tests/sub/deep.rs",
-        "lib/rust/x/tests/it.rs",
-        "lib/rust/x/src/tests.rs",
-        "lib/rust/x/src/io_tests.rs",
+        "crates/x/tests/it.rs",
+        "crates/x/src/tests.rs",
+        "crates/x/src/io_tests.rs",
         "tools/rust/h/src/main.rs",
     ):
         path = tmp_path / name
@@ -153,10 +153,10 @@ def test_host_only_test_files_stay_out(tmp_path):
 
 
 def test_guest_program_module_directory_is_in_scope(tmp_path):
-    # tools/fs.py builds a program from its file and the directory of
-    # modules beside it (bin/sh.rs and bin/sh/), and the guest test
-    # programs are built the same way, so a guest program's modules run
-    # inside the system and follow the subset like the program itself.
+    # tools/fs.py builds a guest test program, tests/NAME.rs, with the
+    # modules in tests/NAME/ beside it (program_parts), so a guest
+    # program's modules run inside the system and follow the subset like
+    # the program itself.
     for name in ("tests/prog.rs", "tests/prog/part.rs"):
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -167,7 +167,7 @@ def test_guest_program_module_directory_is_in_scope(tmp_path):
 
 
 def test_scope_drops_module_files_gated_on_test(tmp_path):
-    src = tmp_path / "lib" / "rust" / "x" / "src"
+    src = tmp_path / "crates" / "x" / "src"
     (src / "deep").mkdir(parents=True)
     (src / "lib.rs").write_text(
         '#[cfg(all(test, feature = "std"))]\nmod helper;\n'
@@ -183,10 +183,10 @@ def test_scope_drops_module_files_gated_on_test(tmp_path):
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
     assert subset.scope_files(tmp_path) == [
-        "lib/rust/x/src/both.rs",
-        "lib/rust/x/src/host.rs",
-        "lib/rust/x/src/lib.rs",
-        "lib/rust/x/src/real.rs",
+        "crates/x/src/both.rs",
+        "crates/x/src/host.rs",
+        "crates/x/src/lib.rs",
+        "crates/x/src/real.rs",
     ]
 
 

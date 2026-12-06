@@ -34,8 +34,8 @@ FAILURES = Path(os.environ.get("TRYLOBITE_FAILURES") or kernel.ROOT / "test-fail
 
 def pytest_configure(config):
     """Build kernel/trykern.s, which include/kernel.s includes
-    (tools/kernel.py), and the servers' Rust, user/fsd-rust.s, which
-    user/fsd.s includes (tools/server.py), once, before any test. In a
+    (tools/kernel.py), and the servers' Rust, servers/fsd/fsd-rust.s, which
+    servers/fsd/fsd.s includes (tools/server.py), once, before any test. In a
     parallel run (pytest -n, pytest-xdist) the first process builds them,
     and every program the tests use (those of bin/, sbin/ and tests/,
     which tests/kernel.py keeps built; `prebuild` makes them in

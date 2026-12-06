@@ -1,4 +1,4 @@
-"""svctl (sbin/svctl.rs) and the `svc` name sbin/svcd.rs serves: what the
+"""svctl (sbin/svctl/main.rs) and the `svc` name sbin/svcd/main.rs serves: what the
 services are doing, from svcd, and which exist, from the files."""
 
 import re

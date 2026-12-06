@@ -24,8 +24,8 @@
 
 A file is text, each code point one tryte between 1 and 9,841, or a
 program: `put` given an image assembled by `detrytus asm` (a .dti file)
-stores it as a program file in /bin (in /sbin if the file is in a
-directory named sbin), where the shell finds it, and
+stores it as a program file in /bin (in /sbin if its program's
+directory is in one named sbin), where the shell finds it, and
 given a .s file assembles it first, or a Trice .tc file builds it
 first, linked with the .tc files it imports, or a Rust .rs file builds
 it with cargo and `detrytus ll` (docs/rust.md) (with $DETRYTUS, or
@@ -38,7 +38,7 @@ blocks, and block 0's boot record names them, so that detrytus' boot
 ROM loads them and starts the firmware at FW_BOOT (`detrytus run --disk
 IMAGE` with no program). The image is a detrytus disk
 file, two bytes per tryte, so `detrytus run --disk IMAGE` attaches it.
-The filesystem is lib/rust/tryfs's, which tools/rust/tryfs, a host
+The filesystem is crates/tryfs's, which tools/rust/tryfs, a host
 tool built here with cargo (or $TRYFS), reads and writes.
 The format's numbers are read from
 include/layout.s, which the kernel and programs share.
@@ -175,7 +175,7 @@ class Block:
 
 
 def superblock_sum(block: Block) -> int:
-    """The sum a superblock's SB_SUM word holds, as lib/rust/tryfs's
+    """The sum a superblock's SB_SUM word holds, as crates/tryfs's
     sum.rs works it out: over words 0 to SB_WORDS - 1, SB_SUM taken as 0,
     s = s * FS_SUM_RADIX + w, wrapped into a word's range as a 27-trit
     register would. For a test that changes a superblock and keeps it
@@ -325,7 +325,7 @@ def write_blocks(path: Path, blocks: list[Block]) -> None:
 
 # --- the filesystem --------------------------------------------------------------
 #
-# The format is lib/rust/tryfs's, the code the file server runs; its host
+# The format is crates/tryfs's, the code the file server runs; its host
 # tool, tools/rust/tryfs, does the work here, so the two cannot disagree.
 
 TRYFS_CRATE = Path(__file__).resolve().parent / "rust" / "tryfs"
@@ -646,7 +646,7 @@ def libraries(source: Path) -> list[Path]:
 
 ROOT = Path(__file__).resolve().parent.parent
 RUST_TARGET = "riscv32imac-unknown-none-elf"
-TRYSTD = ROOT / "lib" / "rust" / "trystd"  # the system library, a crate
+TRYSTD = ROOT / "crates" / "trystd"  # the system library, a crate
 # Libraries a program may use besides trystd, each added to its project
 # only when its source names it (`tryssh::`), so a tool that does not
 # pays nothing to build them: the dependency line for each. tryfs is the
@@ -654,15 +654,15 @@ TRYSTD = ROOT / "lib" / "rust" / "trystd"  # the system library, a crate
 # The crates.io dependencies, all trycrypto's, are locked in CRATES_LOCK,
 # which every program project that uses one of CRYPTO starts from.
 LIBRARIES = {
-    "trycrypto": f'path = "{ROOT / "lib" / "rust" / "trycrypto"}"',
-    "tryssh": f'path = "{ROOT / "lib" / "rust" / "tryssh"}"',
-    "trysvc": f'path = "{ROOT / "lib" / "rust" / "trysvc"}"',
-    "tryhttp": f'path = "{ROOT / "lib" / "rust" / "tryhttp"}"',
-    "tryfs": f'path = "{ROOT / "lib" / "rust" / "tryfs"}", features = ["alloc"]',
-    "trynum": f'path = "{ROOT / "lib" / "rust" / "trynum"}"',
+    "trycrypto": f'path = "{ROOT / "crates" / "trycrypto"}"',
+    "tryssh": f'path = "{ROOT / "crates" / "tryssh"}"',
+    "trysvc": f'path = "{ROOT / "crates" / "trysvc"}"',
+    "tryhttp": f'path = "{ROOT / "crates" / "tryhttp"}"',
+    "tryfs": f'path = "{ROOT / "crates" / "tryfs"}", features = ["alloc"]',
+    "trynum": f'path = "{ROOT / "crates" / "trynum"}"',
 }
 CRYPTO = {"trycrypto", "tryssh"}
-CRATES_LOCK = ROOT / "lib" / "rust" / "trycrypto" / "Cargo.lock"
+CRATES_LOCK = ROOT / "crates" / "trycrypto" / "Cargo.lock"
 _CARGO_TOML = """\
 [package]
 name = "{name}"
@@ -750,7 +750,7 @@ def rust_ir(source: Path) -> list[Path]:
     if cargo is None:
         raise FsError("no cargo to build Rust with")
     work = rust_dir()
-    name = re.sub(r"\W", "_", source.stem).lower()
+    name = re.sub(r"\W", "_", program_name(source)).lower()
     project = work / name
     project.mkdir(parents=True, exist_ok=True)
     used = libraries_used(source)
@@ -808,16 +808,36 @@ def rust_ir(source: Path) -> list[Path]:
     # using a library, every crate it brought in that left IR for the
     # target (proc macros and build scripts run on the host and leave
     # none). Not compiler_builtins, which build-std makes: the runtime in
-    # lib/rust/start.s and detrytus' own helpers stand in for it.
+    # lib/rust-start.s and detrytus' own helpers stand in for it.
     skip = {name, "core", "alloc", "trystd", "compiler_builtins"}
     rest = ["alloc", "trystd", *sorted(set(hashes) - skip)]
     return [program, core, *filter(None, (ir(c) for c in rest))]
 
 
+def program_name(source: Path) -> str:
+    """A program's name on the disk: its directory's for a main file
+    (bin/ls/main.rs is ls), else its file's without the suffix (a test's
+    own program, tests/NAME.rs)."""
+    return source.parent.name if source.stem == "main" else source.stem
+
+
+def program_dir(source: Path) -> Path:
+    """The directory a program is one of: bin/ for bin/ls/main.rs, whose
+    own directory holds it and its modules, tests/ for tests/NAME.rs."""
+    return source.parent.parent if source.stem == "main" else source.parent
+
+
+def program_parts(source: Path) -> Path:
+    """Where a program's modules are: its own directory for a main file
+    (bin/sh/), the directory named like the file beside it for any other
+    (tests/NAME/ for tests/NAME.rs)."""
+    return source.parent if source.stem == "main" else source.with_suffix("")
+
+
 def libraries_used(source: Path) -> list[str]:
-    """The LIBRARIES a program names, in the file itself or in the
-    directory of modules beside it (bin/sh.rs keeps its in bin/sh/)."""
-    files = [source, *sorted(source.with_suffix("").glob("**/*.rs"))]
+    """The LIBRARIES a program names, in the file itself or in its
+    modules (program_parts)."""
+    files = [source, *sorted(program_parts(source).glob("**/*.rs"))]
     text = "".join(f.read_text() for f in files if f.is_file())
     return [n for n in LIBRARIES if re.search(rf"\b{n}::", text)]
 
@@ -838,7 +858,7 @@ def assemble(source: Path) -> bytes:
             command = ["link", str(source), *map(str, libraries(source))]
         elif source.suffix == ".rs":
             locks.enter_context(rust_lock())
-            includes = [LAYOUT, ROOT / "lib" / "rust" / "start.s"]
+            includes = [LAYOUT, ROOT / "lib" / "rust-start.s"]
             command = ["ll", *map(str, rust_ir(source))]
             for include in includes:
                 command += ["--include", str(include)]
@@ -860,7 +880,7 @@ CACHE = Path(os.environ.get("TRYLOBITE_CACHE") or Path.home() / ".cache" / "tryl
 # What a program of bin/ is built from besides its own source (and its
 # directory of parts, as bin/sh/): change any of these and every program
 # is built again.
-_BUILD_INPUTS = ("lib", "include", "tools/fs.py", "tools/toolchain.py")
+_BUILD_INPUTS = ("lib", "crates", "include", "tools/fs.py", "tools/toolchain.py")
 _BUILD_FILES = ("rust-toolchain.toml", "detrytus.rev")
 
 
@@ -877,8 +897,9 @@ def build_key(source: Path) -> str:
     detrytus that builds it."""
     source = source.resolve()
     digest = hashlib.sha256()
-    parts = source.parent / source.stem
-    files = [source, *(sorted(parts.rglob("*")) if parts.is_dir() else [])]
+    parts = program_parts(source)
+    found = sorted(parts.rglob("*")) if parts.is_dir() else []
+    files = [source, *(f for f in found if f != source)]
     for name in _BUILD_INPUTS:
         path = ROOT / name
         files += sorted(path.rglob("*")) if path.is_dir() else [path]
@@ -897,7 +918,7 @@ def built(source: Path) -> list[int]:
     for a source under the repository, whose inputs the key covers: bin/,
     sbin/, and the tests' own programs."""
     key = build_key(source)
-    kept = CACHE / "programs" / f"{source.stem}-{key}.json"
+    kept = CACHE / "programs" / f"{program_name(source)}-{key}.json"
     try:
         return json.loads(kept.read_text())
     except (OSError, ValueError):
@@ -935,22 +956,23 @@ def kernel(file: Path) -> bytes:
 def put(fs: Filesystem, file: Path, path: str | None = None) -> str:
     """Add a host file: an assembled image, or a .s, .tc or .rs file built
     here, as a program, anything else as text. A program is named after its
-    file without .dti, .s, .tc or .rs and goes in /bin, made if missing, or
-    in /sbin if its file is in a directory named sbin (the system's
-    programs: sbin/ in the repository); text keeps its file's name and goes
+    file without .dti, .s, .tc or .rs (its directory's for a main file,
+    program_name) and goes in /bin, made if missing, or in /sbin if its
+    program_dir is named sbin (the system's programs: sbin/ in the
+    repository); text keeps its file's name and goes
     in /. A path puts it there instead, or in that directory if one is
     there. Returns where it went."""
     source = file.suffix in (".s", ".tc", ".rs")
     trytes: list[int] | None = None
-    if source and file.resolve().parent in (ROOT / "bin", ROOT / "sbin"):
+    if source and program_dir(file.resolve()) in (ROOT / "bin", ROOT / "sbin"):
         trytes = built(file)  # the repository's own: kept, as the tests keep them
         data = b""
     else:
         data = assemble(file) if source else file.read_bytes()
     program = trytes is not None or data[:4] == DTI_MAGIC
-    name = file.stem if program else file.name
+    name = program_name(file) if program else file.name
     if path is None:
-        home = "sbin" if file.resolve().parent.name == "sbin" else "bin"
+        home = "sbin" if program_dir(file.resolve()).name == "sbin" else "bin"
         if program and fs.lookup(home) is None:
             fs.mkdir(home)
         path = f"/{home}/{name}" if program else f"/{name}"
@@ -984,7 +1006,7 @@ def _id(field: str) -> int | None:
 
 def service_settings(text: str) -> tuple[str | None, bool]:
     """What a service file's text says of its svc.user (None when it
-    gives none) and svc.disabled, the last of each, as lib/rust/trysvc
+    gives none) and svc.disabled, the last of each, as crates/trysvc
     reads them. A line trysvc refuses is not judged here: svcd leaves
     that service out, so no disk is made to hold one."""
     user, disabled = None, False

@@ -34,7 +34,7 @@ RUSTFLAGS = [
     "--emit=llvm-ir,link",
     "-Zunstable-options",
     "-Cpanic=immediate-abort",
-    # sha2's loop of rounds rather than its unrolled one (lib/rust/trycrypto):
+    # sha2's loop of rounds rather than its unrolled one (crates/trycrypto):
     # SHA-512 unrolled is 84,000 trytes, half of what a program may hold.
     '--cfg=sha2_backend_soft="compact"',
 ]
@@ -135,7 +135,7 @@ def cargo_env(cwd: Path, target_dir: Path) -> tuple[dict[str, str], Path]:
         *RUSTFLAGS,
         f"--remap-path-prefix={src}=/rustc/{commit}",
         f"--remap-path-prefix={ROOT}=/trylobite",
-        # The crates.io sources (lib/rust/trycrypto's), wherever cargo keeps them.
+        # The crates.io sources (crates/trycrypto's), wherever cargo keeps them.
         f"--remap-path-prefix={cargo_home()}=/cargo",
     ]
     target = target_dir / f"{info.get('release', 'unknown')}-{commit[:9]}"
