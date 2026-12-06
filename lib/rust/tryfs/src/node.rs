@@ -189,6 +189,7 @@ pub fn insert_zeroed<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, vlen: u
 fn place<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, vlen: usize, v: Option<&[i64]>) {
     let size = IT_KEY as usize + k.len + vlen;
     let end = end(st, s);
+    st.item_added(s, pos, size);
     st.move_words(s, pos, pos + size, end - pos);
     st.set_word(s, pos + IT_KLEN as usize, k.len as i64);
     st.set_word(s, pos + IT_VLEN as usize, vlen as i64);
@@ -210,6 +211,8 @@ fn place<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, vlen: usize, v: Opt
 pub fn resize<S: Store>(st: &mut S, s: Slot, pos: usize, vlen: usize) {
     let old = self::vlen(st, s, pos);
     let end = end(st, s);
+    let size = size(st, s, pos);
+    st.item_resized(s, pos, size, size + vlen - old);
     let tail = value_at(st, s, pos) + old; // the next item's first word
     if vlen >= old {
         let grow = vlen - old;
@@ -232,6 +235,7 @@ pub fn resize<S: Store>(st: &mut S, s: Slot, pos: usize, vlen: usize) {
 pub fn remove<S: Store>(st: &mut S, s: Slot, pos: usize) {
     let size = size(st, s, pos);
     let end = end(st, s);
+    st.item_removed(s, pos, size);
     st.move_words(s, pos + size, pos, end - pos - size);
     for i in end - size..end {
         st.set_word(s, i, 0); // a node's unused words are zero

@@ -82,6 +82,18 @@ pub trait Store {
         None
     }
 
+    /// A store that keeps an index of the leaf in slot `s` is told, just
+    /// before node::insert puts an item of `size` words in at `pos`
+    /// (`item_added`), node::remove takes the one of `size` words at `pos`
+    /// out (`item_removed`), or node::resize makes the one at `pos` `new`
+    /// words from `old` (`item_resized`), so that it can keep it. Nothing
+    /// else moves an item: node.rs's three functions are the only ones
+    /// that change where items start, bar a split, which changes
+    /// N_COUNT and N_USED too (tree.rs, room_at).
+    fn item_added(&mut self, _s: Slot, _pos: usize, _size: usize) {}
+    fn item_removed(&mut self, _s: Slot, _pos: usize, _size: usize) {}
+    fn item_resized(&mut self, _s: Slot, _pos: usize, _old: usize, _new: usize) {}
+
     /// A word's trytes, low first (key::trytes). A store on a machine
     /// that can read them directly says so.
     fn trytes(&self, w: i64) -> [i64; 3] {

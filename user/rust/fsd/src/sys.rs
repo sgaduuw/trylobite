@@ -15,9 +15,17 @@ unsafe extern "C" {
     /// A block's sum over `n` words from `p`, word `skip` counted as 0,
     /// as a word at `out` (lib/rust/tryfs/src/sum.rs).
     fn fs_sum(p: *const u8, n: i32, skip: i32, out: *mut u8);
-    /// node::find in the leaf whose first word is at `node`, for the `n`
-    /// words at `key`: the position and 1 if found exactly, at `out`.
-    fn fs_find(node: *const u8, key: *const u8, n: i32, strict: i32, out: *mut u8);
+    /// node::find in the leaf whose first word is at `node`, in window
+    /// `k`, for the `n` words at `key`: the position and 1 if found
+    /// exactly, at `out`. By window k's slots (user/fs_find.s).
+    fn fs_find(node: *const u8, key: *const u8, n: i32, strict: i32, out: *mut u8, k: i32);
+    /// Window k's slots, the leaf in it having another block, or an item
+    /// of `size` words about to go in at `pos`, to go from there, or the
+    /// item at `pos` about to go from `old` words to `new`.
+    fn fs_slot_drop(k: i32);
+    fn fs_slot_add(k: i32, pos: i32, size: i32);
+    fn fs_slot_del(k: i32, pos: i32, size: i32);
+    fn fs_slot_resize(k: i32, pos: i32, old: i32, new: i32);
     #[link_name = "detrytus.lw"]
     fn lw(p: *const u8) -> i64;
     #[link_name = "detrytus.sw"]
@@ -61,17 +69,39 @@ pub fn sum(p: *const u8, n: usize, skip: usize) -> i64 {
     word(out, 0)
 }
 
-/// node::find_from in the leaf whose first word is at `node` (user/fsd.s's
-/// fs_find), the walk starting at `from`: the position of the first item
-/// whose key is `k` or more (more when `strict`), and whether it is `k`.
-pub fn find(node: *const u8, from: usize, k: &[i64], strict: bool) -> (usize, bool) {
+/// Window `k`'s slot array is no more: it holds another block.
+pub fn slot_drop(k: usize) {
+    unsafe { fs_slot_drop(k as i32) }
+}
+
+/// An item of `size` words is about to go in at `pos` in window `k`'s leaf.
+pub fn slot_add(k: usize, pos: usize, size: usize) {
+    unsafe { fs_slot_add(k as i32, pos as i32, size as i32) }
+}
+
+/// The item of `size` words at `pos` is about to go from window `k`'s leaf.
+pub fn slot_del(k: usize, pos: usize, size: usize) {
+    unsafe { fs_slot_del(k as i32, pos as i32, size as i32) }
+}
+
+/// The item at `pos` in window `k`'s leaf is about to go from `old` to
+/// `new` words.
+pub fn slot_resize(k: usize, pos: usize, old: usize, new: usize) {
+    unsafe { fs_slot_resize(k as i32, pos as i32, old as i32, new as i32) }
+}
+
+/// node::find_from in the leaf whose first word is at `node`, in window
+/// `w` (user/fsd.s's fs_find), the walk starting at `from`: the position
+/// of the first item whose key is `k` or more (more when `strict`), and
+/// whether it is `k`.
+pub fn find(node: *const u8, w: usize, from: usize, k: &[i64], strict: bool) -> (usize, bool) {
     let key = (&raw const fs_key).cast_mut();
     let out = (&raw const fs_found).cast_mut();
     for (i, &w) in k.iter().enumerate() {
         set_word(key, i, w);
     }
     set_word(out, 0, from as i64); // where fs_find starts
-    unsafe { fs_find(node, key, k.len() as i32, strict as i32, out) };
+    unsafe { fs_find(node, key, k.len() as i32, strict as i32, out, w as i32) };
     (word(out, 0) as usize, word(out, 1) != 0)
 }
 

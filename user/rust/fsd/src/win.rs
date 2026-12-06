@@ -135,10 +135,12 @@ impl Windows {
                 self.write(other, true)?; // early, as victim's
             }
             self.w[other].block = NONE;
+            sys::slot_drop(other);
         }
         self.make(k)?;
         self.w[k].block = NONE; // nothing, unless the read works
         self.w[k].dirty = false;
+        sys::slot_drop(k);
         self.disk_call(DK_READ, b, k)?;
         self.w[k] = Win { block: b, used: 0, dirty: false, checked: false, node: false };
         self.touch(k);
@@ -147,6 +149,7 @@ impl Windows {
 
     /// Say that the block in window `k` changed by other means (a copyin).
     pub fn mark_dirty(&mut self, k: usize) {
+        sys::slot_drop(k);
         self.w[k].dirty = true;
     }
 
@@ -163,6 +166,7 @@ impl Windows {
         self.make(k)?;
         let p = base(k).wrapping_sub(1); // the first tryte
         unsafe { core::ptr::write_bytes(p, 0, 3 * BLOCK_WORDS as usize) };
+        sys::slot_drop(k);
         self.w[k] = Win { block: NONE, used: 0, dirty: false, checked: false, node: false };
         self.touch(k);
         Ok(())
@@ -201,6 +205,7 @@ impl Store for Windows {
         };
         let p = base(k).wrapping_sub(1); // the first tryte
         unsafe { core::ptr::write_bytes(p, 0, 3 * BLOCK_WORDS as usize) };
+        sys::slot_drop(k);
         self.w[k] = Win { block: b, used: 0, dirty: true, checked: true, node: false };
         self.touch(k);
         Ok(k)
@@ -212,7 +217,19 @@ impl Store for Windows {
     }
 
     fn find(&self, s: Slot, from: usize, k: &[i64], strict: bool) -> Option<(usize, bool)> {
-        Some(sys::find(base(s), from, k, strict))
+        Some(sys::find(base(s), s, from, k, strict))
+    }
+
+    fn item_added(&mut self, s: Slot, pos: usize, size: usize) {
+        sys::slot_add(s, pos, size);
+    }
+
+    fn item_removed(&mut self, s: Slot, pos: usize, size: usize) {
+        sys::slot_del(s, pos, size);
+    }
+
+    fn item_resized(&mut self, s: Slot, pos: usize, old: usize, new: usize) {
+        sys::slot_resize(s, pos, old, new);
     }
 
     fn trytes(&self, w: i64) -> [i64; 3] {
@@ -246,6 +263,7 @@ impl Store for Windows {
             if other != s {
                 self.w[other].block = NONE;
                 self.w[other].dirty = false;
+                sys::slot_drop(other);
             }
         }
         self.w[s].block = to;
@@ -259,6 +277,7 @@ impl Store for Windows {
         if let Some(k) = self.find(b) {
             self.w[k].block = NONE;
             self.w[k].dirty = false;
+            sys::slot_drop(k);
         }
     }
 
@@ -296,6 +315,9 @@ impl Store for Windows {
                 w.block = NONE;
                 w.dirty = false;
             }
+        }
+        for k in 0..NW {
+            sys::slot_drop(k); // what a window held may be what was dropped
         }
     }
 }

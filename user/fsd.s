@@ -144,6 +144,7 @@ fs_runas:   .words SPAWNAS / 3         # an FS_SPAWNAS record: at SA_RUNAS, the
         .assert FS_RA_AT / PAGE == (FS_RA_AT + RUNAS - 1) / PAGE, "the file server's spawnas record crosses a page"
 fs_key:     .words KEY_MAX             # a key fs_find looks for
 fs_found:   .words 2                   # and what it found
+fs_slots:   .words NWIN * FS_SLOT_STRIDE  # each window's slot array (fs_find.s)
 
         .include "fsd-rust.s"
 fs_end: .word 0                        # where the image ends
