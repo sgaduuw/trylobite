@@ -77,7 +77,7 @@ use trystd::fs::{self, File, Metadata};
 use trystd::net::{self, SocketAddrV4, TcpListener, TcpStream};
 use trystd::prelude::*;
 use trystd::process::Message;
-use trystd::sync::atomic::{AtomicU32, Ordering};
+use trystd::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use trystd::sync::{Arc, Condvar, Mutex};
 use trystd::sys;
 use trystd::thread::{self, JoinHandle};
@@ -88,7 +88,7 @@ trystd::main!(run);
 /// The most connections httpd's port may hold: 20, so that with sshd's 4
 /// and telnetd's 4 (ipd's default for a listener) it adds up to the 28
 /// entries ipd will reserve (its NTCP less UNRESERVED, include/layout.s).
-const LISTEN_MAX: u32 = (sys::NTCP - sys::UNRESERVED - 2 * sys::LISTEN_DEFAULT) as u32;
+const LISTEN_MAX: usize = (sys::NTCP - sys::UNRESERVED - 2 * sys::LISTEN_DEFAULT) as usize;
 const USAGE: &str = "usage: httpd [-n COUNT] [-p PORT]";
 /// The most a request head may take, its empty line too.
 const HEAD_MAX: usize = 4096;
@@ -217,9 +217,9 @@ struct Shared {
     running: AtomicU32,
     /// Connections main has accepted and not yet closed: served, queued
     /// or in main's hand.
-    held: AtomicU32,
+    held: AtomicUsize,
     /// The port's listen limit (listen_limit).
-    limit: u32,
+    limit: usize,
     /// The logger, for the last worker to wait for. Set by main before
     /// any worker starts.
     logger: Mutex<Option<JoinHandle<()>>>,
@@ -255,8 +255,8 @@ impl Shared {
 /// cannot take every one): `workers` being served, `workers` in the
 /// queue, one in main's hand, at most LISTEN_MAX. A listen that would
 /// over-commit ipd is refused, and httpd ends, as for any startup error.
-fn listen_limit(workers: usize) -> u32 {
-    (2 * workers as u32 + 1).min(LISTEN_MAX)
+fn listen_limit(workers: usize) -> usize {
+    (2 * workers + 1).min(LISTEN_MAX)
 }
 
 fn run() -> Result<i32, Message> {
@@ -276,7 +276,7 @@ fn run() -> Result<i32, Message> {
     }
     let workers = config.workers;
     let limit = listen_limit(workers);
-    let listener = TcpListener::bind_with_limit((net::Ipv4Addr::UNSPECIFIED, port), limit)?;
+    let listener = TcpListener::bind_with_limit((net::Ipv4Addr::UNSPECIFIED, port), limit as u32)?;
     println!("http://{}/", listener.local_addr()?);
     io::stdout().flush()?;
     // Standard output is done with, so that whoever reads it sees its end.
@@ -292,7 +292,7 @@ fn run() -> Result<i32, Message> {
         count,
         claimed: AtomicU32::new(0),
         running: AtomicU32::new(workers as u32),
-        held: AtomicU32::new(0),
+        held: AtomicUsize::new(0),
         limit,
         logger: Mutex::new(None),
         config,

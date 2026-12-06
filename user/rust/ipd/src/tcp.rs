@@ -331,7 +331,7 @@ fn copy(from: [Piece; 2], to: [Piece; 2]) {
 pub struct Tcp {
     pub tcbs: &'static mut [Tcb; NTCP],
     ports: &'static mut [u32; NP], // each process's listening port, 0 for none,
-    limits: &'static mut [u32; NP], // and the most connections it may hold, 0 for none
+    limits: &'static mut [usize; NP], // and the most connections it may hold, 0 for none
     pub calls: held::Calls,
 }
 
@@ -340,7 +340,7 @@ impl Tcp {
     /// `Tcb::FREE`, entry 0 with the buffers at `first` (`take_buffers`).
     pub fn new(
         ports: &'static mut [u32; NP],
-        limits: &'static mut [u32; NP],
+        limits: &'static mut [usize; NP],
         calls: &'static mut [Option<Held>; NP],
         tcbs: &'static mut [Tcb; NTCP],
         first: *mut u8,
@@ -459,19 +459,20 @@ pub fn listen(srv: &mut Server, pid: i64, port: i64, limit: i64) -> i64 {
         srv.tcp.limits[me] = 0;
         return 0;
     }
-    let limit = if limit == 0 { LISTEN_DEFAULT } else { limit };
+    let port = port as u32;
+    let limit = if limit == 0 { LISTEN_DEFAULT } else { limit } as usize;
     let mut reserved = limit; // with everyone else's
     for p in (0..NP).filter(|&p| p != me) {
-        if srv.tcp.ports[p] == port as u32 {
+        if srv.tcp.ports[p] == port {
             return E_BUSY; // another listens there
         }
-        reserved += i64::from(srv.tcp.limits[p]);
+        reserved += srv.tcp.limits[p];
     }
-    if reserved > NTCP as i64 - UNRESERVED {
+    if reserved > NTCP - UNRESERVED as usize {
         return E_NOSPC;
     }
-    srv.tcp.ports[me] = port as u32;
-    srv.tcp.limits[me] = limit as u32;
+    srv.tcp.ports[me] = port;
+    srv.tcp.limits[me] = limit;
     0
 }
 
@@ -588,7 +589,7 @@ fn count(srv: &Server, port: u32) -> usize {
 fn reserved(srv: &Server) -> usize {
     let mut n = 0;
     for p in (0..NP).filter(|&p| srv.tcp.ports[p] != 0) {
-        n += (srv.tcp.limits[p] as usize).saturating_sub(count(srv, srv.tcp.ports[p]));
+        n += srv.tcp.limits[p].saturating_sub(count(srv, srv.tcp.ports[p]));
     }
     n
 }
@@ -831,7 +832,7 @@ pub fn input(srv: &mut Server, at: usize, n: usize) {
     let who = srv.tcp.ports.iter().position(|&p| p != 0 && p == s.dport);
     match who {
         Some(w) => {
-            let (n, limit) = (count(srv, s.dport), srv.tcp.limits[w] as usize);
+            let (n, limit) = (count(srv, s.dport), srv.tcp.limits[w]);
             if n >= limit || free(srv) <= reserved(srv) - (limit - n) {
                 return;
             }
