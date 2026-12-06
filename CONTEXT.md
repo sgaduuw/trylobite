@@ -7082,6 +7082,15 @@ block windows, an array of where each item starts, in memory only.
   see two changes that leave both numbers as they were (an item out and
   another of its size in, with no call). A prototype's fall-back-on-doubt,
   not a proof: the calls above are what keep the array right.
+- **fsck and fsd agree on lengths**: `node::verify`'s own item loop (what the
+  on-machine fsck runs, with no `verify_items`) now reads each item's key and
+  value length as a whole word too (`node::lengths_sound`), as the header's
+  counts and `fs_slot_verify` do; before, `as usize` on riscv32 took a length
+  of 2^32 + 3 for 3, which fsck accepted and fsd's assembly rejected. Not run
+  in the guest: a disk fsd refuses to mount (it walks the whole tree, so it
+  rejects the crafted leaf) cannot boot a shell to run fsck, and the host's
+  usize is 64 bits, so a host test cannot see the difference; the crate's unit
+  test checks the predicate on those words.
 - **Out of order**: `node::verify` never checked key order, and still does
   not. On a leaf whose items are out of order but whose sum is right, the walk
   and the binary search can answer differently (neither is right: both name
