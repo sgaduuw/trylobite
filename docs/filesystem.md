@@ -795,7 +795,7 @@ Memory): 92,859 trytes measured on 2026-12-02 (84,483 at e227af2, before
 small files, of the 88,573 five pages hold; 77,199 at 7c230dc), of
 108,256 that six pages hold, `user/fsd.s` working the count out from the
 image's end (2026-12-06: five pages, 71,346 trytes on main, 82,227 with
-the slot arrays below, 9,909 of them the arrays). Its stack runs down from `V_USER` like any process's, and
+the slot arrays below, 9,936 of them the arrays). Its stack runs down from `V_USER` like any process's, and
 `fs_main` maps the `FS_STACK_PAGES` (1) pages below its own page at
 boot, with one store into the lowest of them, so that no page is taken
 while it serves a call: one the kernel had run out of then would end
