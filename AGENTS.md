@@ -12,6 +12,9 @@ every system call, each server and its protocol, and the shell.
 to any of those updates the document in the same pull request; the
 README is the front page and only needs a change when what it shows
 (its sessions, the list of servers) stops being true.
+[`docs/roadmap.md`](docs/roadmap.md) says where trylobite is going
+(self-hosting, packages, static programs) and the decisions that shape
+it; check a change of direction against it.
 
 ## What this is
 
