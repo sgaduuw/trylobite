@@ -30,9 +30,10 @@ def test_tcp_limit(case):
         disk=disk,
         link="loop",
         # 3^6 pages: shell.s's 243, ipd's own 6 and its heap for the most
-        # entries a case holds at once (default: 9, four pairs and a
-        # fifth connecting end) at 8 pages each (72), rounded up to a
-        # power of 3, as tests/test_tcp_threads.py's tcpmany.
+        # entries a case holds at once (9: default's four pairs and a
+        # fifth connecting end; reserve's new pair beside an old end not
+        # yet free) at 8 pages each (72), rounded up to a power of 3, as
+        # tests/test_tcp_threads.py's tcpmany.
         ram_pages=729,
         # The longest case (reserve, echo) takes about 1,900,000 steps on
         # 1 or 3 harts (measured 2026-12-06): its waits are idle ticks,

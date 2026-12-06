@@ -236,10 +236,11 @@ def echo_request(n: int) -> list[int]:
     return message
 
 
-def tcp_syn(offset: int, sport: int = 1000) -> list[int]:
-    """A TCP SYN from 10.0.0.9 port sport to our port 7, the echo
-    service, with a data offset of offset words and its checksum."""
-    segment = [*be(sport, 2), *be(7, 2), *be(1, 4), *be(0, 4)]
+def tcp_syn(offset: int, sport: int = 1000, dport: int = 7) -> list[int]:
+    """A TCP SYN from 10.0.0.9 port sport to our port dport, by default 7,
+    the echo service, with a data offset of offset words and its
+    checksum."""
+    segment = [*be(sport, 2), *be(dport, 2), *be(1, 4), *be(0, 4)]
     segment += [offset << 4, 2, *be(4096, 2), 0, 0, 0, 0]
     pseudo = be(OURS + 7, 4) + be(OURS, 4) + [0, 6, *be(len(segment), 2)]
     segment[16:18] = be(checksum(pseudo + segment), 2)
@@ -354,6 +355,39 @@ def test_a_peer_gets_no_answer_to_a_malformed_packet():
     assert seen["udp"] is not None and seen["tcp"] is not None, seen
     assert [g for g in seen["udp"] if g and g[3] == b"evil"] == [], seen
     assert [g for g in seen["tcp"] if g and g[:2] == (6, 1001)] == [], seen
+
+
+def test_a_syn_to_port_0_is_refused():
+    # Nobody can listen on port 0, so a SYN to it is reset, as to any
+    # port nobody listens on: it must not be taken for a process that
+    # listens on no port (ipd's ports table holds 0 for those). The
+    # program then takes a connection on port 9000 and ends.
+    image = build(
+        f"""
+        .gp   USER_GP
+        {ip_call("IP_LISTEN", 9000, 0)}
+        {ip_call("IP_ACCEPT")}
+        mv    s1, a0
+        {exit_with("s1")}
+""",
+        ip=True,
+    )
+    hello = udp(7, b"hello", csum=0)
+    seen = {}
+
+    def talk(wire):
+        # The echo service answers once the IP server is up.
+        for _ in range(100):
+            peer_send(wire, hello)
+            if until_answer(wire, lambda g: g[3] == b"hello", 0.3) is not None:
+                break
+        peer_send(wire, ipv4(40, 6) + tcp_syn(5, sport=1003, dport=0))
+        seen["rst"] = until_answer(wire, lambda g: g[:3] == (6, 1003, 0x14))
+        tcp_peer.Peer(wire, 9000).open()
+
+    result = tcp_peer.run_with_peer(image, build_ram_pages(image, False), talk)
+    assert result.code_of(0) == 0, result.console
+    assert seen["rst"] is not None, seen
 
 
 def test_with_no_link_a_ping_fails():

@@ -817,8 +817,9 @@ pub fn input(srv: &mut Server, at: usize, n: usize) {
     }
     // Past its listener's limit, or with no entry for the echo service
     // that no listener holds back, the SYN is dropped, never reset: it
-    // will come again, as when no entry is free.
-    let who = srv.tcp.ports.iter().position(|&p| p == s.dport);
+    // will come again, as when no entry is free. A port of 0 is nobody's:
+    // `ports` holds 0 for a process that does not listen.
+    let who = srv.tcp.ports.iter().position(|&p| p != 0 && p == s.dport);
     match who {
         Some(w) if count(srv, s.dport) >= srv.tcp.limits[w] as usize => return,
         Some(_) => {}

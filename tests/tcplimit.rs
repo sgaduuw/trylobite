@@ -169,7 +169,10 @@ fn reserve() -> io::Result<()> {
         return Err(wrong("a connect to B took a reserved entry"));
     }
     drop(pairs.pop());
-    // Once both of its entries are free: 26 free, 25 reserved.
+    // Once enough of its entries are free: its outgoing end alone gives
+    // 25 free against 24 reserved (B still counts 4), both give 26
+    // against 25. The new pair may come while the old accepted end
+    // lingers: 9 entries at most.
     let mut tries = 0;
     let _to_a = loop {
         match TcpStream::connect((ADDR, A)) {
