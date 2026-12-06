@@ -148,8 +148,9 @@ impl Windows {
     }
 
     /// Say that the block in window `k` changed by other means (a copyin).
+    /// Not its slots' (user/fs_find.s): the copyin writes trytes of a file's
+    /// data, or of an inline value in its leaf, which move no item.
     pub fn mark_dirty(&mut self, k: usize) {
-        sys::slot_drop(k);
         self.w[k].dirty = true;
     }
 
