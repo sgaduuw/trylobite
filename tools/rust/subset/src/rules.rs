@@ -16,7 +16,7 @@
 //!   host build may use wider integers, but not floats or `dyn`.
 //! - Items and blocks under `#[cfg(test)]` or `#[test]` are skipped.
 
-use proc_macro2::{TokenStream, TokenTree};
+use proc_macro2::{Spacing, TokenStream, TokenTree};
 use syn::visit::{self, Visit};
 use syn::{
     Attribute, Expr, ExprAsync, ExprAwait, ExprClosure, ExprUnsafe, ForeignItem, ImplItem, Item,
@@ -198,8 +198,10 @@ impl Checker<'_> {
 
     fn tokens(&mut self, stream: TokenStream) {
         let mut after_dot = false;
+        let mut joint_dot = false; // the previous tree was the first `.` of `..`
         for tree in stream {
             let dot = matches!(&tree, TokenTree::Punct(p) if p.as_char() == '.');
+            let next_joint = matches!(&tree, TokenTree::Punct(p) if dot && p.spacing() == Spacing::Joint);
             match tree {
                 TokenTree::Ident(i) => self.ident(&i),
                 // `x.0.1` lexes its tail as the float `0.1`; after a dot a
@@ -209,7 +211,9 @@ impl Checker<'_> {
                 TokenTree::Group(g) => self.tokens(g.stream()),
                 TokenTree::Punct(_) => {}
             }
-            after_dot = dot;
+            // The second `.` of a range is not a field access.
+            after_dot = dot && !joint_dot;
+            joint_dot = next_joint;
         }
     }
 
@@ -468,6 +472,7 @@ mod tests {
     #[test] fn tuple_indexing_in_macros_is_not_a_float() {
         assert!(rules("fn f() { m!(x.0.1); let v = vec![t.1.0, 5]; }").is_empty());
     }
+    #[test] fn float_after_range_in_macros_still_counts() { assert_eq!(rules("fn f() { m!(0.0..1.0); let v = vec![0..1.5]; m!(0..=2.5); }"), ["float"; 4]); }
     #[test] fn foreign_unsafe_fn_is_a_declaration() {
         assert!(rules("unsafe extern \"C\" { pub unsafe fn b(x: u32) -> u32; }").is_empty());
         assert_eq!(rules("unsafe extern \"C\" fn f() {}"), ["unsafe-no-safety"]);
