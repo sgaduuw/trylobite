@@ -27,8 +27,8 @@ as packages, one per program, so an update can target a single tool.
 ### Rust stays, for its safety
 
 trylobite's programs stay in Rust. Trice (detrytus `docs/trice.md`) is
-not a replacement. At most it takes over leaves now written in assembly,
-which have no safety either way.
+not a replacement for it, but it has a place below it: see "Which
+language where" below.
 
 rustc cannot move into trylobite. It is millions of lines, LLVM is C++
 we have no way to build here, and it needs gigabytes. So the compiler
@@ -57,6 +57,38 @@ What follows now:
   native word.
 - **New tools are written in Rust**, not Python, so they can run in the
   guest. Today's Python build tools are ported as the build moves in.
+
+### Which language where
+
+Three tiers, decided 2026-12-06. Code goes in the highest tier that can
+do its job.
+
+1. **Rust, wherever it works.** Its safety is why it stays. This
+   includes the servers still written in assembly (`init`, `consd`,
+   `piped`, `netd`, `diskd`): ipd's port (#194) showed a server can move
+   to Rust, so they move to Rust, not to Trice.
+2. **Trice, where Rust is a poor fit but a compiler still beats hand
+   assembly.** Trice computes in words, trytes and trits natively, with
+   trit-wise operations, `tex`/`tins`, binary operations and `sys` as
+   builtins, and `asm { ... }` for an instruction it lacks. Its compiler
+   goes straight to detrytus, with no LLVM and no 32/64 friction. That
+   suits the speed leaves Rust calls into (`servers/fsd/fs_find.s`, the sums and
+   copies, `servers/ipd/ip_order.s`) and parts of program start-up: code that is
+   assembly today only because Rust was slow on the binary path.
+3. **Assembly, only where nothing else can work:** trap entry and exit,
+   context switches, boot entry, locks, and the boot ROM.
+
+Trice code has none of Rust's checks, so it is held to assembly's
+standard: small, listed, and covered by tests. Before the first Trice
+leaf that passes words to or from Rust, the calling convention needs
+settling: Rust passes a `Word` as an `i64`, two words in two registers,
+while a Trice `int` is one word in one register. Today's assembly
+leaves avoid that by taking pointers and 32-bit values.
+
+Trice also helps self-hosting. Its compiler is Rust (detrytus
+`rust/tc`), so it can be among the first tools moved into trylobite in
+milestone 3, giving trylobite a compiler of its own long before the
+subset compiler exists.
 
 ### Every program is static
 

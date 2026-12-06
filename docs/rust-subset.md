@@ -33,6 +33,12 @@ What enforces it:
 Anything this document does not list is outside the subset until the
 document says otherwise.
 
+The subset governs trylobite's Rust. Code that is not Rust follows
+`docs/roadmap.md`, "Which language where": Trice where Rust is a poor
+fit but a compiler still beats hand assembly, and assembly only where
+nothing else can work. Neither is a way around a rule here: what can be
+Rust stays Rust.
+
 ## The integer rule
 
 The 32/64/128-bit integers come from compiling for a 32-bit binary
