@@ -150,6 +150,7 @@ pub struct Tcb {
     pub wlimit: i64, // and a write for room
     wdone: bool,     // nothing more will be written: our FIN follows
     echo: bool,      // the echo service's connection
+    pub out: bool,   // made by IP_CONNECT, not accepted from a SYN
     rto: i64,        // ticks before sending again (0: `RTO`)
     srtt: i64,       // the round trip, smoothed (0: not measured),
     rttvar: i64,     // and how much it varies
@@ -194,6 +195,7 @@ impl Tcb {
         wlimit: 0,
         wdone: false,
         echo: false,
+        out: false,
         rto: 0,
         srtt: 0,
         rttvar: 0,
@@ -309,21 +311,23 @@ fn copy(from: [Piece; 2], to: [Piece; 2]) {
 
 pub struct Tcp {
     pub tcbs: &'static mut [Tcb; NTCP],
-    ports: &'static mut [u32; NP], // each process's listening port, 0 for none
+    ports: &'static mut [u32; NP], // each process's listening port, 0 for none,
+    limits: &'static mut [u32; NP], // and the most connections it may hold, 0 for none
     pub calls: held::Calls,
 }
 
 impl Tcp {
-    /// With `ports` all 0, `calls` all None and `tcbs` all `Tcb::FREE`,
-    /// entry 0 with the buffers at `first` (`take_buffers`).
+    /// With `ports` and `limits` all 0, `calls` all None and `tcbs` all
+    /// `Tcb::FREE`, entry 0 with the buffers at `first` (`take_buffers`).
     pub fn new(
         ports: &'static mut [u32; NP],
+        limits: &'static mut [u32; NP],
         calls: &'static mut [Option<Held>; NP],
         tcbs: &'static mut [Tcb; NTCP],
         first: *mut u8,
     ) -> Tcp {
         tcbs[0].buf = first;
-        Tcp { tcbs, ports, calls: held::Calls::new(calls) }
+        Tcp { tcbs, ports, limits, calls: held::Calls::new(calls) }
     }
 
     /// The earliest time a connection sends again, or a held call on one
@@ -397,6 +401,7 @@ pub fn connect(srv: &mut Server, pid: i64, a: [i64; 3]) -> Option<i64> {
     t.hop = hop;
     t.cfd = fd;
     t.cpid = Some(me);
+    t.out = true;
     t.mss = MSS_DEFAULT;
     t.rcv_shift = WSCALE; // offered in our SYN; kept only if theirs says so too
     isn(t);
@@ -414,17 +419,33 @@ pub fn connect(srv: &mut Server, pid: i64, a: [i64; 3]) -> Option<i64> {
     }
 }
 
-/// IP_LISTEN: listen(port) for process `pid`, 0 for none.
-pub fn listen(srv: &mut Server, pid: i64, port: i64) -> i64 {
+/// IP_LISTEN: listen(port, limit) for process `pid`, port 0 for none. The
+/// limit (0 is `LISTEN_DEFAULT`) is held back for the port, so that the
+/// limits of every listener together may not pass what `UNRESERVED`
+/// leaves of the `NTCP` entries: then E_NOSPC, and nothing changes.
+pub fn listen(srv: &mut Server, pid: i64, port: i64, limit: i64) -> i64 {
     let Some(me) = index(pid) else { return E_INVAL };
-    if !(0..=65_535).contains(&port) {
+    if !(0..=65_535).contains(&port) || (port != 0 && limit < 0) {
         return E_INVAL;
     }
-    let port = port as u32;
-    if port != 0 && (0..NP).any(|p| p != me && srv.tcp.ports[p] == port) {
-        return E_BUSY; // another listens there
+    if port == 0 {
+        srv.tcp.ports[me] = 0;
+        srv.tcp.limits[me] = 0;
+        return 0;
     }
-    srv.tcp.ports[me] = port;
+    let limit = if limit == 0 { LISTEN_DEFAULT } else { limit };
+    let mut reserved = limit; // with everyone else's
+    for p in (0..NP).filter(|&p| p != me) {
+        if srv.tcp.ports[p] == port as u32 {
+            return E_BUSY; // another listens there
+        }
+        reserved += i64::from(srv.tcp.limits[p]);
+    }
+    if reserved > NTCP as i64 - UNRESERVED {
+        return E_NOSPC;
+    }
+    srv.tcp.ports[me] = port as u32;
+    srv.tcp.limits[me] = limit as u32;
     0
 }
 
@@ -493,13 +514,14 @@ pub fn closed(srv: &mut Server, h: i64) {
     t.rlen = 0;
 }
 
-/// NOTE_ENDED: process `pid` has ended: forget its listening port and
-/// held call, and the connections it was making or had not yet accepted,
+/// NOTE_ENDED: process `pid` has ended: forget its listening port, its
+/// limit and held call, and the connections it was making or had not yet accepted,
 /// resetting those the other end knows of.
 pub fn ended(srv: &mut Server, pid: i64) {
     let Some(me) = index(pid) else { return };
     srv.tcp.calls.forget(me);
     srv.tcp.ports[me] = 0;
+    srv.tcp.limits[me] = 0;
     for k in 0..NTCP {
         let t = &srv.tcp.tcbs[k];
         if t.state == State::Free || (t.cpid != Some(me) && t.parent != Some(me)) {

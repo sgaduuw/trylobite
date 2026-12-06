@@ -1164,11 +1164,21 @@
                                           # for a new one's buffers), E_MFILE (no
                                           # descriptor free: nothing sent), E_INVAL,
                                           # E_IO
-        .equ  IP_LISTEN,  7               # listen(port): take connections to TCP
-                                          # port port (1 to 65535) for the caller,
-                                          # in place of any it listened on; 0 stops:
-                                          # 0; E_BUSY (another process listens
-                                          # there), E_INVAL
+        .equ  IP_LISTEN,  7               # listen(port, limit): take connections
+                                          # to TCP port port (1 to 65535) for the
+                                          # caller, in place of any it listened on;
+                                          # 0 stops (and ignores limit): 0. limit is
+                                          # the most connections the port may hold
+                                          # at once, accepted or not, and the number
+                                          # ipd keeps for it; 0 is LISTEN_DEFAULT.
+                                          # E_BUSY (another process listens there),
+                                          # E_INVAL (a negative limit), E_NOSPC (the
+                                          # limits of all listeners would pass the
+                                          # NTCP - UNRESERVED entries that may be
+                                          # reserved: nothing changes)
+        .equ  LISTEN_DEFAULT, 4           # listen: the limit when it is 0
+        .equ  UNRESERVED, 4               # listen: entries no limit may cover, for
+                                          # outgoing connections and the echo service
         .equ  IP_ACCEPT,  8               # accept(): wait for a connection to the
                                           # port the caller listens on: a0 = its
                                           # descriptor, a1 = the other end's address,

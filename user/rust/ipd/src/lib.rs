@@ -163,11 +163,11 @@ fn server() -> &'static mut Server {
     let srv = heap.grow::<Server>(1);
     let procs = heap.table(udp::Proc::NONE);
     let tcbs = heap.table(tcp::Tcb::FREE);
-    let (ports, calls) = (heap.table(0), heap.table(None));
+    let (ports, limits, calls) = (heap.table(0), heap.table(0), heap.table(None));
     // The first connection's buffers now, so that one connection always
     // opens, though others may take the memory later (tcp::alloc).
     let Some(first) = tcp::take_buffers(&mut heap) else { sys::exit(E_NOMEM) };
-    let tcp = tcp::Tcp::new(ports, calls, tcbs, first);
+    let tcp = tcp::Tcp::new(ports, limits, calls, tcbs, first);
     let new = Server {
         net: E_NOPROC,
         mac: Mac::NONE,
@@ -267,7 +267,7 @@ impl Server {
                 Some(r) => r,
                 None => return, // until it is open, or fails
             },
-            IP_LISTEN => tcp::listen(self, m.from, m.a[0]),
+            IP_LISTEN => tcp::listen(self, m.from, m.a[0], m.a[1]),
             IP_ACCEPT => match tcp::accept(self, m.from) {
                 Some(r) => r,
                 None => return, // held
