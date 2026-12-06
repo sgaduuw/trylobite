@@ -4,7 +4,16 @@ Python, for every key around each item's and from every place a walk
 may start (find_from: the file server's leaf cursor), and from the
 end and past it, which start from the first item. One program on the
 bare machine asks every question and exits with the number of the first
-it got wrong, or 0."""
+it got wrong, or 0.
+
+And its slots (the array of each window's leaf, #201): the same
+questions asked by them, then leaves that change one item at a time as
+the file server changes them, the three calls (fs_slot_add, fs_slot_del,
+fs_slot_resize) told first as node.rs tells the store, and the arrays
+compared with the leaf's real item positions after each, and again after
+the questions; a leaf changed without a call, as a split changes one
+(room_at, tree.rs), which the search must see; a leaf of as many items as
+a window's array holds and one of one more."""
 
 import random
 import re
@@ -13,8 +22,15 @@ from tests.kernel import detrytus
 from tools import fs
 
 L = fs.L
-N_ITEMS, N_USED = L["N_ITEMS"], L["N_USED"]
+N_ITEMS, N_USED, N_COUNT = L["N_ITEMS"], L["N_USED"], L["N_COUNT"]
 IT_KLEN, IT_VLEN, IT_KEY = L["IT_KLEN"], L["IT_VLEN"], L["IT_KEY"]
+_ASM = (fs.ROOT / "user" / "fs_find.s").read_text()
+FS_SLOT_CAP = int(
+    re.search(r"\.equ\s+FS_SLOT_CAP,\s*(\d+)", _ASM)[1]
+)  # items an array holds
+FS_SLOT_STRIDE = 2 + (FS_SLOT_CAP + 3) // 3  # words a window's slot record takes
+SL_ARR, SL_NONE, SL_OFF = 6, -1, -2
+NWIN = L["NWIN"]
 KSLOT = 8  # words a question keeps for its key: longer than any here
 Q_KEY = 5  # a question's words: start, strict, key length, the
 Q_WORDS = Q_KEY + KSLOT  # position and exactness wanted, then the key
@@ -41,6 +57,7 @@ def leaf_words(items: list[tuple[list[int], int]]) -> tuple[list[int], list[int]
         item[IT_KEY + len(key) :] = [7] * vlen
         words += item
     words[N_USED] = len(words) - N_ITEMS
+    words[N_COUNT] = len(items)
     return words, starts
 
 
@@ -52,6 +69,14 @@ def find(items, starts, end, k, strict):
         if c > 0 or (c == 0 and not strict):
             return pos, int(c == 0)
     return end, 0
+
+
+def block(ws: list[int]) -> str:
+    """Words as .word lines."""
+    return "".join(
+        "        .word " + ", ".join(map(str, ws[i : i + 8])) + "\n"
+        for i in range(0, len(ws), 8)
+    )
 
 
 def keys_around(keys: list[list[int]]) -> list[list[int]]:
@@ -97,16 +122,11 @@ def test_fs_find_answers_as_find_from_every_start() -> None:
     for start, strict, k, (pos, exact) in questions:
         data += [start, strict, len(k), pos, exact, *k, *[0] * (KSLOT - len(k))]
 
-    def block(ws: list[int]) -> str:
-        return "".join(
-            "        .word " + ", ".join(map(str, ws[i : i + 8])) + "\n"
-            for i in range(0, len(ws), 8)
-        )
-
     program = f"""
         .include "include/layout.s"
         li    sp, {3 * 19_683}
-        li    s0, questions
+        li    s3, -1                   # s3: the window asked for: -1, walking, then 0
+0:      li    s0, questions
         li    s1, 0                    # s1: the question's number
         li    s2, {len(questions)}
 1:      bge   s1, s2, 3f
@@ -117,6 +137,7 @@ def test_fs_find_answers_as_find_from_every_start() -> None:
         addi  a1, s0, {3 * Q_KEY}
         lw    a2, 6(s0)
         lw    a3, 3(s0)
+        mv    a5, s3
         call  fs_find
         li    t0, found
         lw    t1, 0(t0)
@@ -129,13 +150,25 @@ def test_fs_find_answers_as_find_from_every_start() -> None:
         addi  s1, s1, 1
         j     1b
 2:      addi  a0, s1, 1                # wrong: its number, from 1
+        bltz  s3, 4f
+        li    t0, {len(questions)}     # by slots: after the walk's numbers
+        add   a0, a0, t0
         j     4f
-3:      li    a0, 0
+3:      bgez  s3, 5f
+        li    s3, 0
+        j     0b
+5:      li    t0, fs_slots             # the slots must have been built
+        lw    t1, 0(t0)
+        li    t2, {len(items)}
+        li    a0, {2 * len(questions) + 1}
+        bne   t1, t2, 4f
+        li    a0, 0
 4:      li    t0, POWER_PA
         sw    a0, 0(t0)
         .include "user/fs_find.s"
         .org  {4 * 19_683}             # RAM: the boot page is read-only
 found:  .word 0, 0
+fs_slots: .words {9 * FS_SLOT_STRIDE}
 leaf:
 {block(words)}questions:
 {block(data)}"""
@@ -152,4 +185,393 @@ leaf:
     m = re.search(r"detrytus: \d+ steps, exit (-?\d+)", done.stderr)
     assert m, done.stderr
     wrong = int(m.group(1))
-    assert wrong == 0, f"question {wrong - 1}: {questions[wrong - 1]}"
+    how = "walking"
+    assert wrong != 2 * len(questions) + 1, (
+        "no slots were built: a search by slots walked"
+    )
+    if wrong > len(questions):
+        wrong, how = wrong - len(questions), "by slots"
+    assert wrong == 0, f"{how}: question {wrong - 1}: {questions[wrong - 1]}"
+
+
+# The program's subroutines, for the tests below: copy words, compare a
+# window's record with a table, and ask a table of questions.
+SUBS = f"""
+# copy(dst, src, n): n words.
+copy:   beqz  a2, 2f
+1:      lw    t0, 0(a1)
+        sw    t0, 0(a0)
+        addi  a0, a0, 3
+        addi  a1, a1, 3
+        addi  a2, a2, -1
+        bnez  a2, 1b
+2:      ret
+
+# check(table, k): 0 if window k's record is the table's: its n, and if n
+# is not below 0, its used and its n entries.
+check:  li    t0, {3 * FS_SLOT_STRIDE}
+        mul   t0, t0, a1
+        li    t1, fs_slots
+        add   t0, t0, t1               # t0: the record
+        lw    t1, 0(a0)
+        lw    t2, 0(t0)
+        bne   t1, t2, 9f
+        bltz  t1, 8f
+        lw    t2, 3(a0)
+        lw    t3, 3(t0)
+        bne   t2, t3, 9f
+        addi  a0, a0, 6
+        addi  t0, t0, {SL_ARR}
+2:      beqz  t1, 8f
+        lw    t2, 0(a0)
+        lt    t3, 0(t0)
+        bne   t2, t3, 9f
+        addi  a0, a0, 3
+        addi  t0, t0, 1
+        addi  t1, t1, -1
+        j     2b
+8:      li    a0, 0
+        ret
+9:      li    a0, 1
+        ret
+
+# ask(table, count, leaf, k): 0, or the number, from 1, of the first
+# question fs_find answered wrongly. A question: strict, the key's length,
+# the position and exactness wanted, then the key.
+ask:    addi  sp, sp, -18
+        sw    ra, 0(sp)
+        sw    s0, 3(sp)
+        sw    s1, 6(sp)
+        sw    s2, 9(sp)
+        sw    s3, 12(sp)
+        sw    s4, 15(sp)
+        mv    s0, a0
+        li    s1, 0
+        mv    s2, a1
+        mv    s4, a2
+        mv    s3, a3
+1:      bge   s1, s2, 3f
+        li    a4, found
+        li    t0, {N_ITEMS}
+        sw    t0, 0(a4)
+        mv    a0, s4
+        addi  a1, s0, {3 * 4}
+        lw    a2, 3(s0)
+        lw    a3, 0(s0)
+        mv    a5, s3
+        call  fs_find
+        li    t0, found
+        lw    t1, 0(t0)
+        lw    t2, 6(s0)
+        bne   t1, t2, 2f
+        lw    t1, 3(t0)
+        lw    t2, 9(s0)
+        bne   t1, t2, 2f
+        addi  s0, s0, {3 * (4 + KSLOT)}
+        addi  s1, s1, 1
+        j     1b
+2:      addi  a0, s1, 1
+        j     4f
+3:      li    a0, 0
+4:      lw    ra, 0(sp)
+        lw    s0, 3(sp)
+        lw    s1, 6(sp)
+        lw    s2, 9(sp)
+        lw    s3, 12(sp)
+        lw    s4, 15(sp)
+        addi  sp, sp, 18
+        ret
+"""
+
+ITEM = tuple[tuple[int, ...], int]  # key, words of value
+
+
+def start_of(items: list[ITEM]) -> list[int]:
+    return leaf_words(items)[1]
+
+
+def question_rows(items: list[ITEM], keys: list[list[int]]) -> list[list[int]]:
+    """Each key asked plain and strict: [strict, klen, pos, exact, key...]."""
+    words, starts = leaf_words(items)
+    rows = []
+    for k in keys:
+        for strict in (0, 1):
+            pos, exact = find(items, starts, len(words), k, strict)
+            rows.append([strict, len(k), pos, exact, *k, *[0] * (KSLOT - len(k))])
+    return rows
+
+
+def all_keys(items: list[ITEM], limit: int | None = None) -> list[list[int]]:
+    """Every item's key and the keys around it, or `limit` of them: the
+    first and last items' always."""
+    keys = [list(k) for k, _ in items]
+    if limit is not None and len(keys) > limit:
+        keys = [keys[0], keys[-1], *RANDOM.sample(keys[1:-1], limit - 2)]
+    return keys_around(keys)
+
+
+def words_of(rows: list[list[int]]) -> list[int]:
+    return [w for row in rows for w in row]
+
+
+class Window:
+    """What the slot record of a window must hold, as a leaf changes:
+    `kind` is "valid" (the array is the leaf's item positions), "none" (no
+    array yet) or "off" (too many items to slot)."""
+
+    def __init__(self) -> None:
+        self.kind = "none"
+
+    def table(self, items: list[ITEM]) -> list[int]:
+        words, starts = leaf_words(items)
+        if self.kind == "none":
+            return [SL_NONE]
+        if self.kind == "off":
+            return [SL_OFF]
+        return [len(starts), words[N_USED], *starts]
+
+    def searched(self, items: list[ITEM]) -> None:
+        """A search made by slots: builds the array, if there is none, or
+        it is not the leaf's (a split changed the leaf)."""
+        if self.kind != "off":
+            self.kind = "valid" if len(items) <= FS_SLOT_CAP else "off"
+
+
+WINS = (0, NWIN - 1)  # the windows the steps use: the first and the last
+
+
+def run_steps(steps: list[dict]) -> None:
+    """Run steps on the bare machine, each one: window `win`'s leaf
+    becomes `items`; the hook, if any, is called first (("add", pos,
+    size), ("del", pos, size), ("resize", pos, old, new) or ("drop",)),
+    then the window's record is compared with `before`, the table of
+    the Window model, if not None; then the questions are asked by the
+    slots and by walking; then the record is compared with `after`. The
+    program exits with the number of the step, times 10, plus 1 for the
+    first comparison, 2 the slots' questions, 3 the walk's, 4 the second
+    comparison; or 0."""
+    code = [
+        '        .include "include/layout.s"',
+        "        li    sp, 3 * 19683",
+    ]
+    data = []
+    for i, st in enumerate(steps):
+        k, items = st["win"], st["items"]
+        words, _ = leaf_words(items)
+        code += [
+            f"        li    a0, leaf{k}",
+            f"        li    a1, image{i}",
+            f"        li    a2, {len(words)}",
+            "        call  copy",
+        ]
+        data.append(f"image{i}:\n{block(words)}")
+        hook = st.get("hook")
+        if hook:
+            args = list(hook[1:])
+            routine = {
+                "add": "fs_slot_add",
+                "del": "fs_slot_del",
+                "resize": "fs_slot_resize",
+                "drop": "fs_slot_drop",
+            }[hook[0]]
+            code.append(f"        li    a0, {k}")
+            code += [f"        li    a{j + 1}, {v}" for j, v in enumerate(args)]
+            code.append(f"        call  {routine}")
+        if st.get("before") is not None:
+            code += [
+                f"        li    a0, before{i}",
+                f"        li    a1, {k}",
+                "        call  check",
+            ]
+            code += [f"        li    t0, {10 * i + 1}", "        bnez  a0, fail"]
+            data.append(f"before{i}:\n{block(st['before'])}")
+        rows = question_rows(items, st["keys"])
+        data.append(f"asks{i}:\n{block(words_of(rows))}")
+        for how, kk in ((2, k), (3, -1)):
+            code += [
+                f"        li    a0, asks{i}",
+                f"        li    a1, {len(rows)}",
+                f"        li    a2, leaf{k}",
+                f"        li    a3, {kk}",
+                "        call  ask",
+                f"        li    t0, {10 * i + how}",
+                "        bnez  a0, fail",
+            ]
+        code += [
+            f"        li    a0, after{i}",
+            f"        li    a1, {k}",
+            "        call  check",
+        ]
+        code += [f"        li    t0, {10 * i + 4}", "        bnez  a0, fail"]
+        data.append(f"after{i}:\n{block(st['after'])}")
+    code += [
+        "        li    t0, 0",
+        "fail:   li    a1, POWER_PA",
+        "        sw    t0, 0(a1)",
+    ]
+    program = "\n".join(code) + "\n" + SUBS + '        .include "user/fs_find.s"\n'
+    program += f"        .org  {4 * 19_683}\n"
+    program += "found:  .word 0, 0\n"
+    program += f"fs_slots: .words {NWIN * FS_SLOT_STRIDE}\n"
+    for k in WINS:
+        program += f"leaf{k}: .words 6561\n"
+    program += "\n".join(data) + "\n"
+    done = detrytus(
+        "run",
+        "--stats",
+        "--ram-pages",
+        "243",
+        "--max-steps",
+        "3000000000",
+        "-",
+        stdin=program,
+    )
+    m = re.search(r"detrytus: \d+ steps, exit (-?\d+)", done.stderr)
+    assert m, done.stderr
+    wrong = int(m.group(1))
+    if wrong:
+        i, how = divmod(wrong, 10)
+        what = {
+            1: "the array after the call is not the leaf's",
+            2: "a search by the slots answered wrongly",
+            3: "a search by walking answered wrongly (the test's own model)",
+            4: "the array after the searches is not the leaf's",
+        }[how]
+        raise AssertionError(f"step {i} ({steps[i].get('what')}): {what}")
+
+
+def new_key(items: list[ITEM], rng: random.Random, where: str) -> tuple[int, ...]:
+    """A key that no item has, at the front, the end or anywhere."""
+    have = {k for k, _ in items}
+    while True:
+        if where == "front":
+            key = (0, rng.randint(0, 3), rng.randint(0, 9))
+        elif where == "end":
+            key = (99, rng.randint(0, 3), rng.randint(0, 9))
+        else:
+            key = (
+                rng.randint(1, 30),
+                rng.randint(1, 3),
+                *[rng.randint(-50, 50) for _ in range(rng.randint(0, 3))],
+            )
+        if key not in have:
+            return key
+
+
+def make_step(
+    w: Window, k: int, items: list[ITEM], new: list[ITEM], hook, what: str, limit=None
+) -> dict:
+    """A step: window k's leaf goes from `items` to `new`, the hook told
+    first, and what w, the window's model, says its record holds then and
+    after the questions."""
+    before = None
+    if hook is not None:
+        if hook[0] == "drop":
+            w.kind = "none"
+        elif hook[0] == "add" and w.kind == "valid" and len(items) >= FS_SLOT_CAP:
+            w.kind = "off"
+        before = w.table(new)
+    step = {"win": k, "items": new, "hook": hook, "before": before, "what": what}
+    w.searched(new)
+    return step | {"after": w.table(new), "keys": all_keys(new, limit)}
+
+
+def some_leaf(rng: random.Random, n: int) -> list[ITEM]:
+    items = {new_key([], rng, "any"): rng.randint(0, 4) for _ in range(n)}
+    return sorted(items.items())
+
+
+def changing_leaves() -> list[dict]:
+    """Random changes to two leaves in two windows, one item at a time,
+    as the file server makes them: each item put in, taken out or resized
+    announced by its call; now and then a window loaded with another leaf
+    (fs_slot_drop); and a leaf cut, or with an item more, with no call,
+    as a split changes one."""
+    rng = random.Random(201)
+    wins = {k: (some_leaf(rng, 6), Window()) for k in WINS}
+    steps = []
+    for n in range(120):
+        # Each window starts as the file server's do: loaded, so no array.
+        k = WINS[n] if n < len(WINS) else rng.choice(WINS)
+        items, w = wins[k]
+        op = (
+            "load"
+            if n < len(WINS)
+            else rng.choice(
+                ["add"] * 3
+                + ["del"] * 2
+                + ["resize"] * 3
+                + ["front", "end", "first", "last", "drop", "load", "cut", "extra"]
+            )
+        )
+        new, hook = list(items), None
+        if op in ("add", "front", "end", "extra"):
+            key = new_key(items, rng, "any" if op in ("add", "extra") else op)
+            vlen = rng.randint(0, 5)
+            new = sorted([*items, (key, vlen)])
+            if op != "extra":  # an item more with no call: a split's other half
+                hook = (
+                    "add",
+                    start_of(new)[new.index((key, vlen))],
+                    IT_KEY + len(key) + vlen,
+                )
+        elif op in ("del", "first", "last") and len(items) > 1:
+            at = {"first": 0, "last": len(items) - 1}.get(op) or rng.randrange(
+                len(items)
+            )
+            key, vlen = items[at]
+            new = items[:at] + items[at + 1 :]
+            hook = ("del", start_of(items)[at], IT_KEY + len(key) + vlen)
+        elif op == "cut" and len(items) > 3:
+            new = (
+                items[: len(items) // 2]
+                if rng.random() < 0.5
+                else items[len(items) // 2 :]
+            )
+        elif op == "resize":
+            at = rng.choice([0, len(items) - 1, rng.randrange(len(items))])
+            key, vlen = items[at]
+            nv = rng.choice([v for v in range(0, 7) if v != vlen])
+            new = [*items[:at], (key, nv), *items[at + 1 :]]
+            hook = (
+                "resize",
+                start_of(items)[at],
+                IT_KEY + len(key) + vlen,
+                IT_KEY + len(key) + nv,
+            )
+        elif op == "load":
+            new, hook = some_leaf(rng, rng.randint(4, 12)), ("drop",)
+        elif op == "drop":
+            hook = ("drop",)
+        else:
+            continue
+        steps.append(make_step(w, k, items, new, hook, f"{op} in window {k}"))
+        wins[k] = (new, w)
+    return steps
+
+
+def test_slots_follow_leaves_that_change() -> None:
+    run_steps(changing_leaves())
+
+
+def test_slots_in_a_leaf_of_as_many_items_as_an_array_holds_and_one_more() -> None:
+    def leaf(n: int) -> list[ITEM]:
+        # 5 words an item: the most a leaf holds is 1 more than the array's.
+        return [((i // 7 + 1, i % 7 + 1, 0), 0) for i in range(n)]
+
+    full = leaf(FS_SLOT_CAP)
+    extra = sorted([*full, ((1, 1, 1), 1)])
+    pos = start_of(extra)[extra.index(((1, 1, 1), 1))]
+    k0, k1 = WINS
+    a, b = Window(), Window()
+    steps = [
+        make_step(a, k0, [], [], ("drop",), "an empty leaf"),
+        make_step(a, k0, [], leaf(1), ("add", N_ITEMS, 5), "the first item", 8),
+        make_step(a, k0, leaf(1), [], ("del", N_ITEMS, 5), "and none again", 8),
+        make_step(a, k0, [], full, ("drop",), "as many items as an array holds", 60),
+        make_step(a, k0, full, extra, ("add", pos, 6), "one more: no array", 60),
+        make_step(a, k0, extra, full, ("del", pos, 6), "and back: still none", 60),
+        make_step(a, k0, full, full, ("drop",), "loaded again: an array", 60),
+        make_step(b, k1, [], extra, ("drop",), "loaded with one more: none", 60),
+    ]
+    run_steps(steps)
