@@ -7140,3 +7140,48 @@ plan; the decisions:
   Packages built on the host come before self-hosting.
 - **First steps:** the Rust subset with a lint, the `Word` type (#208),
   new tools in Rust.
+
+### 2026-12-06 · The Rust subset, PR 1
+
+PR 1 of #210 draws the line `docs/rust-subset.md` states and holds the
+tree to it; no code moves yet. The design is
+`docs/superpowers/specs/2026-12-06-rust-subset-design.md`; the rulings
+made while building it:
+
+- **One mechanism: a checker and a ratchet.** `tools/rust/subset` parses
+  each `.rs` file in scope with `syn` and prints one line per violation;
+  `tools/subset.py` compares the counts per file and rule with
+  `tools/rust-subset-baseline.txt` (239 entries at the start), and
+  `tests/test_rust_subset.py` runs it in the suite. A count over the
+  baseline fails, and so does one under it, so the baseline always tells
+  the truth; `--update` only lowers.
+- **The rule names** are the contract the subset compiler's front end
+  will take over: `dyn-trait`, `float`, `int-binary`, `fmt-macro`,
+  `core-fmt`, `derive-debug`, `derive-nonstd`, `asm`, `const-generic`,
+  `alloc-other`, `async`, `union`, `unsafe-no-safety`. The design's
+  `ffi-int` and `repr-int` became positions where `int-binary` is not
+  counted; its `int-usize` (`as usize` on a word) needs types, so it is
+  left to review until `Word` exists.
+- **Clippy deferred.** The pinned toolchain is `profile = "minimal"`,
+  without Clippy; it would have to run per crate for the riscv target
+  with `-Zbuild-std`, slow inside the suite; it cannot see the generated
+  program projects without extra plumbing; and one mechanism is one
+  source of truth. A later PR may add a `clippy.toml` for editors.
+- **`impl Trait`** in argument and return position is allowed, as
+  monomorphised sugar for a generic; no rule counts it.
+- **`#[derive(Debug)]`** is counted under its own rule, `derive-debug`
+  (58 today). No `Debug` impl survives pruning in any program, so it
+  costs nothing at run time, but the compiler would still need
+  `core::fmt` for it. The document proposes test-only
+  (`#[cfg_attr(test, derive(Debug))]`), awaiting the owner.
+- **The cryptography boundary.** Three files that call crates.io
+  cryptography crates are exempt from `int-binary`; `tryssh` and the
+  other callers of `trycrypto` are not. The crates.io crates themselves
+  are a known gap before milestone 4.
+- **What `core` and `alloc` trylobite reaches** was measured once, from
+  the pruned translations of all 64 programs, the kernel, fsd and ipd:
+  179 items of `core` (411 instances) and 86 of `alloc` (219), a floor
+  since inlined code is not counted. Formatting and floats are 62 of
+  `core`'s items, all from `fmt-macro`, `core-fmt` and `float` uses
+  (panics abort without formatting). Method and figures are in the
+  document; no tool is kept.

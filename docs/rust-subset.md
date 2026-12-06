@@ -1,0 +1,416 @@
+# The Rust subset
+
+Which Rust trylobite's code may use, and why each line is drawn where it
+is. Status: agreed 2026-12-06 (issue #210, design in
+`docs/superpowers/specs/2026-12-06-rust-subset-design.md`). CONTEXT.md
+(2026-12-06, "The Rust subset, PR 1") records the rulings.
+
+## Purpose
+
+trylobite will build itself with its own compiler: a compiler for a
+subset of Rust, written in that subset, emitting detrytus code directly
+(`docs/roadmap.md`, "Rust stays, for its safety", and milestone 4). That
+compiler can only be built if trylobite's Rust stays small enough for a
+home-grown compiler to handle. This document is that line.
+
+Host rustc stays the safety checker throughout. Everything in the subset
+is valid Rust that rustc accepts, so the subset narrows what a compiler
+must support and never removes a check. No rule here may push code
+towards more `unsafe`.
+
+What enforces it:
+
+- **The checker,** `tools/rust/subset`: a host program that parses each
+  `.rs` file with `syn` and prints one line per feature outside the
+  subset, named by its rule.
+- **The ratchet,** `tools/subset.py` with its baseline
+  `tools/rust-subset-baseline.txt`: today's violations per file and rule,
+  which may only shrink. `tests/test_rust_subset.py` runs it in the suite,
+  so CI and the local suite both fail on a new violation.
+
+Anything this document does not list is outside the subset until the
+document says otherwise.
+
+## The integer rule
+
+The 32/64/128-bit integers come from compiling for a 32-bit binary
+target. They truncate words to 32 bits by accident (three bugs in #204)
+and make 64-bit arithmetic run as two 32-bit halves (#207). trylobite
+code uses ternary types instead:
+
+- **`Trit`, `Tryte`, `Word` and `DWord`** for ordinary values. `Word` is
+  the machine word, ±(3^27 − 1)/2; `DWord` is two words, for values known
+  to run past a word but not binary by nature (the 54-trit clock, byte and
+  step counters).
+- **`u8`** for octets only: file contents, network data, devices.
+- **`B32` and `B64`** for binary algorithms, where a binary definition
+  makes a binary width unavoidable: SHA-256, the curve arithmetic, IP
+  checksums, binary protocol fields.
+- **`usize`** only as Rust's index type: `len()`, indexing and index
+  arithmetic. A `Word` reaches `usize` through a checked conversion, never
+  `as usize`.
+
+No `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`, `i128` or
+`isize` in trylobite code outside those types' own implementation.
+
+The types arrive in a later PR (the `trynum` crate, PR 3 of #210), after
+detrytus gains the builtins that make them one instruction each. Until
+then nothing can move to them, so `int-binary` is held at its baseline:
+new code may not add to it, and the migration PRs lower it crate by
+crate.
+
+The checker counts binary integer names, not misuse of `usize`: whether
+an `as usize` came from a word is a question of types, which a parse
+cannot answer. That part of the rule is checked by review until `Word`
+exists and its checked conversion is the only way across.
+
+## The rules
+
+Every rule the checker knows, with what it counts, its standing, why,
+and what to write instead. "Today" is the baseline's total at the time of
+writing (entries in `tools/rust-subset-baseline.txt`, summed per rule).
+
+| Rule | Counts | Standing | Why | Instead | Today |
+|---|---|---|---|---|---|
+| `dyn-trait` | each `dyn Trait` type, in a `Box`, a reference or anywhere | forbidden | vtables, trait objects and their coercions are a large piece of a compiler, and static dispatch says the same without them | a generic, or an enum of the cases | 4 in 2 files |
+| `float` | each `f32`/`f64` type and each float literal | forbidden | Rust's `f32` and `f64` are binary IEEE floats, which detrytus runs on a coprocessor device rather than its own ternary floats (detrytus `docs/rust.md`, Floating point); printing them takes a seventh of the `core` items trylobite reaches (The measurement) | ternary fixed point, or a `Word` count of small units | 19 in 2 files |
+| `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32`/`B64` where binary | 2,614 in 142 files |
+| `fmt-macro` | each `format!`, `format_args!`, `write!` and `writeln!` | forbidden | the `core::fmt` machinery behind them is the largest module of `core` that trylobite reaches | trylobite's own writers of decimal, hex and padded fields in `trystd`, added during the migration | 127 in 16 files |
+| `core-fmt` | each path through `core::fmt`, `alloc::fmt` or `std::fmt`, `use` items included | forbidden | as `fmt-macro`: a `Display` impl or a `fmt::Write` bound pulls in the same machinery | as `fmt-macro` | 13 in 13 files |
+| `derive-debug` | each `Debug` in a `#[derive(...)]` | under review | `Debug` is `core::fmt`; see `derive-debug`, below | see below | 58 in 18 files |
+| `derive-nonstd` | each derive other than `Clone Copy PartialEq Eq PartialOrd Ord Debug Default Hash` | limited: none allowed today | a procedural derive is a host program the compiler would have to run | write the impl by hand; a derive that earns its place is added here and to the checker | 0 |
+| `asm` | each `asm!`, `global_asm!`, `naked_asm!` | forbidden | none is in use, and assembly already has a home | an assembly file and a call, as now | 0 |
+| `const-generic` | each const generic parameter whose type is not `usize` | limited: `usize` parameters only | simple integer parameters (`trystd::sys::Words<const T: usize>`) are cheap to compile; anything wider brings const evaluation of arbitrary types | a `usize` parameter, or an ordinary argument | 0 |
+| `alloc-other` | each use of `BTreeMap BTreeSet VecDeque BinaryHeap LinkedList Rc Arc Cow HashMap HashSet` as a type or path segment | forbidden | the subset keeps `alloc`'s `Vec`, `String` and `Box` of a concrete type; each further collection is a library the compiler must build and trylobite must keep | a `Vec` (sorted, with a binary search, for a map), a `Box`, or a structure of the crate's own | 73 in 16 files |
+| `async` | each `async` fn, block or closure, and each `.await` | forbidden | generators and their state machines are compiler work nothing in trylobite needs | blocking calls and explicit state, as the servers do now | 0 |
+| `union` | each `union` item | forbidden | none is in use, and reading one is `unsafe` | an enum, or an explicit conversion of bytes or words | 0 |
+| `unsafe-no-safety` | each `unsafe` block, fn or impl without a line containing `SAFETY` on its own line or in the 3 lines above | limited: `unsafe` with a `SAFETY` comment | the comment says why the operation is sound, which is what a reviewer checks | the same `unsafe`, with `// SAFETY:` and the reason | 158 in 30 files |
+
+Notes on what the rules count:
+
+- **Macros.** Macro invocations and `macro_rules!` bodies are not
+  parsed, since their tokens need not be Rust. Their tokens are scanned
+  for the binary integer and float names and literals only, because
+  `vec![0u32; 4]` is as much a `u32` as a `let`. A literal after a lone
+  `.` is a tuple index (`x.0.1`), not a float; one after a range's `..`
+  is a literal again (`0.0..1.5`).
+- **`print!` and its kin are not counted.** `trystd`'s `print!`,
+  `println!`, `eprint!` and `eprintln!` expand to `format_args!` inside
+  `trystd`'s own `macro_rules!` bodies, which the checker does not parse
+  for macro names. A program's `eprintln!("{}", x)` reaches `core::fmt`
+  as surely as a `write!` does, but `fmt-macro` does not see it. There
+  are about 55 such calls in the checked files today. They count as outside the subset
+  all the same: do not add more, and replace them with `trystd`'s own
+  writers when those exist.
+- **`unsafe extern` blocks** are declarations, not unsafe operations, so
+  `unsafe-no-safety` does not count them or the `unsafe fn` inside them.
+  Their callers are counted.
+- **Rules the design named but the checker folds in.** The design spoke
+  of `ffi-int`, `repr-int` and `int-usize`. The first two are positions
+  where `int-binary` is not counted (Exemptions); the third is the part
+  of the integer rule left to review, above.
+
+## Allowed without a rule
+
+Nothing counts these; they are the subset:
+
+- functions, structs, enums, `match` and patterns;
+- slices and arrays, references and lifetimes;
+- `impl` blocks, and generics, monomorphised;
+- traits with static dispatch, including associated types and default
+  methods, and the operator traits;
+- `impl Trait` in argument and return position: it is sugar for a
+  generic parameter (argument) or a single concrete type (return), both
+  monomorphised, so it costs the compiler no more than the generics it
+  already handles;
+- closures and iterator adaptors;
+- `Option`, `Result` and `?`;
+- modules, `const` and `static`, `macro_rules!`;
+- `#[derive]` for `Clone`, `Copy`, `PartialEq`, `Eq`, `PartialOrd`,
+  `Ord`, `Default` and `Hash` (`Debug` is under review, below);
+- `#[repr(C)]` where a layout matters, and `#[repr(<int>)]` on an enum
+  whose layout is defined in binary;
+- `unsafe`, with a `SAFETY` comment;
+- `alloc`'s `Vec`, `String` and `Box` of a concrete type.
+
+## `derive-debug`
+
+`#[derive(Debug)]` writes a `core::fmt::Debug` impl, so every use is a
+dependency on the formatting machinery the subset otherwise forbids. The
+design left the call to the builder: keep it for tests only, or forbid
+it.
+
+What it costs today:
+
+- **58 derives in 18 files** (the baseline), most in `trystd` (`fs.rs` 10,
+  `net.rs` 8), the rest in `tryfs`, `tryhttp` and `bin/sh`.
+- **No code at run time.** Not one `Debug` impl of a trylobite type
+  survives pruning in any of the 67 translations measured (The
+  measurement), and none of the 57 `fmt` functions those translations
+  keep is reached from one. Panics abort before they format
+  (`-Cpanic=immediate-abort`), so `.unwrap()` on a `Result` does not
+  reach its error's `Debug` either. The derives are there for tests:
+  `assert_eq!` needs `Debug` to print the two sides.
+- **Compiler work all the same.** The subset compiler builds crates, not
+  pruned programs, so a derive in the source needs `core::fmt::Debug`,
+  `Formatter` and its builders, whatever the translator later throws
+  away.
+
+**Proposal, awaiting the owner's decision:** `Debug` for tests only. Each
+`#[derive(..., Debug)]` becomes `#[derive(...)]` plus
+`#[cfg_attr(test, derive(Debug))]`, and a type no test compares with
+`assert_eq!` loses it. Test code is exempt from the subset already, so
+this keeps `assert_eq!` and its messages where they help and leaves no
+`Debug` in what the compiler builds. The alternative, forbidding it
+outright, means rewriting those assertions as `assert!(a == b)` and
+losing the printed values when one fails, which saves the compiler
+nothing more.
+
+If the proposal is taken, the checker needs one change: it counts a plain
+`#[derive(Debug)]` but does not look inside `cfg_attr` at all, so it
+would need to count a `Debug` under any `cfg_attr` condition other than
+exactly `test`. Until the decision, `derive-debug` is held at its
+baseline like the others.
+
+## Exemptions
+
+- **Test code.** Files named `tests.rs` or `*_tests.rs`, and files under
+  a `tests/` directory, are not checked. Inside a file, items and blocks
+  under `#[cfg(test)]` or `#[test]` are skipped. The skip covers items
+  and blocks only: `#[cfg(test)]` on a struct field, an enum variant, a
+  match arm or a statement is not seen, and that code is counted. The
+  condition must be exactly `test`: `all(test, ...)`, `any(...)` and
+  `not(...)` are not understood.
+- **Host-only code.** `tools/rust/*` is outside the checker's scope (it
+  covers `kernel/rust`, `lib/rust`, `user/rust`, `bin` and `sbin`).
+  Inside the scope, items under exactly `#[cfg(feature = "std")]`, the
+  host build of `tryfs`, are exempt from `int-binary` only, since host
+  file sizes and the like are binary; floats, `dyn` and the rest still
+  count there. `lib/rust/trystd/build.rs` runs on the host but is
+  checked as target code, `int-binary` included (7 today); it is held at
+  its baseline until someone decides whether build scripts deserve the
+  host exemption.
+- **ABI-forced positions.** Where an interface the subset does not
+  control fixes the integer type, `int-binary` is not counted: items in
+  `extern` blocks (`#[link_name]` declarations, the `lw32` builtin),
+  `extern "C" fn` signatures (not their bodies), `extern` function
+  pointer types, and the arguments of `#[repr(...)]`. Convert to a
+  subset type at once.
+- **The cryptography files.** Three files call crates.io cryptography
+  crates directly and convert at their interface, so they are exempt
+  from `int-binary` (`EXEMPT` in `tools/subset.py`):
+  `kernel/rust/trykern/src/random.rs`, `lib/rust/trycrypto/src/lib.rs`
+  and `lib/rust/trycrypto/src/password.rs`. The rest of `trycrypto`, and
+  every caller of it (`tryssh` included), follows the subset.
+- **The crates.io crates,** a known gap. `sha2`, `chacha20`, `poly1305`,
+  `curve25519-dalek`, `ed25519-dalek`, `x25519-dalek`, `subtle`,
+  `base64ct`, `hmac` and `pbkdf2` are not in the tree and not checked.
+  They use binary integers, heavy generics and traits, far outside the
+  subset. They block self-hosting: before milestone 4 they must be
+  rewritten in the subset on `B32`/`B64`, or the subset compiler must
+  grow to build them. That choice is open for the owner.
+
+An exemption is added in `tools/subset.py` with a reason and listed here,
+never by raising a count in the baseline.
+
+## The ratchet
+
+```sh
+uv run python tools/subset.py            # compare the tree with the baseline
+uv run python tools/subset.py --update   # lower the baseline after a fix
+uv run python tools/subset.py --init     # write a baseline; refused when one exists
+```
+
+The baseline has one line per file and rule, `PATH<TAB>RULE<TAB>COUNT`.
+The check exits 0 when every count matches, 1 when any differs, and 2
+when the checker cannot run or a file does not parse. The suite runs it
+as `tests/test_rust_subset.py::test_the_tree_is_within_its_baseline`.
+
+**Reading a failure.** Each line names a file, a rule, the count found
+and the baseline's:
+
+```
+bin/date.rs: fmt-macro: 21, baseline 20: outside the Rust subset (docs/rust-subset.md)
+```
+
+means the change added a `format!` or `write!` to `bin/date.rs`. Run the
+checker on the file to find the line:
+
+```sh
+cargo run --release --quiet --manifest-path tools/rust/subset/Cargo.toml -- bin/date.rs
+```
+
+It prints `FILE<TAB>LINE<TAB>RULE` for every violation. Write the code
+the "Instead" column gives. A new file or rule that is not in the
+baseline at all reads the same way, with `baseline 0`.
+
+```
+bin/date.rs: fmt-macro: 19, baseline 20: lower the baseline (uv run python tools/subset.py --update)
+```
+
+means the change removed one: good, and the baseline has to say so, or
+the next change could add one back unnoticed. Run `--update` and commit
+the lowered baseline with the change. `--update` only lowers counts and
+drops entries that reach zero; it refuses when anything is over the
+baseline.
+
+Never raise a count by hand. If a violation is right, the rule is wrong
+for that place: say why in an exemption and here. When this branch and
+another both touch the baseline, merge main into the branch and run
+`--update` (or the check) again; never force-push.
+
+## The `core` and `alloc` measurement
+
+What of Rust's `core` and `alloc` trylobite's code reaches today, as a
+measure of how small a core of its own the subset compiler would need.
+A one-off, 2026-12-06, on this branch; no tool is committed for it.
+
+**Method.** The pinned toolchain (rustc 1.100.1, `rust-toolchain.toml`)
+and detrytus at `detrytus.rev` (e94591b). The LLVM IR of every Rust
+program of `bin/` and `sbin/` (64), the kernel and both servers (fsd,
+ipd) came from the functions the build itself uses (`rust_ir` in
+`tools/fs.py`, `tools/kernel.py` and `tools/server.py`), and each set
+was pruned to what its entry reaches:
+
+```sh
+uv run python - OUT <<'EOF'
+import subprocess, sys
+from pathlib import Path
+sys.path.insert(0, "tools")
+import fs, kernel, server
+out = Path(sys.argv[1]); out.mkdir(exist_ok=True)
+def prune(name, ir, roots):
+    cmd = ["detrytus", "ll", "--prune"]
+    for r in roots:
+        cmd += ["--root", r]
+    subprocess.run([*cmd, *map(str, ir), "-o", str(out / f"{name}.ll")], check=True)
+ir = kernel.rust_ir()
+prune("kernel", ir, kernel.roots(ir[0]))
+for name, srv in server.SERVERS.items():
+    prune(name, server.rust_ir(srv), [srv.entry])
+with fs.rust_lock():
+    for src in sorted([*Path("bin").glob("*.rs"), *Path("sbin").glob("*.rs")]):
+        prune(f"{src.parent}_{src.stem}", fs.rust_ir(src), ["main"])
+EOF
+```
+
+The symbols are Rust v0 mangling (`_R...`). Each function defined in a
+pruned module was put in the crate its code comes from: the root of the
+item's path, of the impl's path for an impl's method (`M`, `X`), or of
+the trait's path for a default method (`Y`). `rustc-demangle`'s output
+drops impl paths, so a small v0 parser did this. The module is the
+path's second segment (`core::slice::...` is `slice`). An *instance* is
+one monomorphised function; instances in different builds are one when
+their symbols match with the crate hashes taken out. An *item* is one
+source function: its path, with impl blocks told apart, generic
+arguments and closures folded in.
+
+**What it misses.** Only functions that survive as functions are
+counted. What rustc inlined into trylobite's own functions (most of
+`Option`, `Iterator`'s adaptors, slice indexing) is in their bodies and
+not counted, yet the subset compiler needs its source just the same. So
+these are a floor. The counts for `ssh`, `sshd`, `ssh-keygen`, `passwd`,
+`login`, `su` and the kernel include what the crates.io cryptography
+crates reach.
+
+**Per translation** (functions from `core`, from `alloc`, and all
+defined):
+
+| | core | alloc | all |
+|---|---:|---:|---:|
+| kernel | 19 | 0 | 254 |
+| fsd | 13 | 0 | 161 |
+| ipd | 1 | 0 | 61 |
+| sbin/sshd | 147 | 85 | 614 |
+| bin/ssh | 129 | 69 | 534 |
+| bin/passwd | 72 | 34 | 211 |
+| bin/ssh-keygen | 63 | 46 | 292 |
+| sbin/httpd | 63 | 50 | 236 |
+| bin/login | 59 | 45 | 228 |
+| bin/su | 58 | 45 | 220 |
+| bin/rsqrt | 49 | 0 | 69 |
+| bin/sh | 49 | 46 | 308 |
+| sbin/fsck | 37 | 48 | 151 |
+| sbin/ntpd | 37 | 21 | 129 |
+| bin/fetch | 36 | 20 | 113 |
+| sbin/svctl | 35 | 35 | 149 |
+| sbin/ntpctl | 32 | 17 | 89 |
+| bin/vi | 28 | 31 | 125 |
+| sbin/svcd | 27 | 44 | 150 |
+| sbin/telnetd | 26 | 31 | 130 |
+| bin/rsort | 26 | 18 | 76 |
+| bin/date | 25 | 10 | 68 |
+
+The other 45 programs reach between 0 (`fail`, `spin`) and 22 functions
+of `core` and between 0 and 22 of `alloc`; 25 of them reach no `alloc`
+function at all.
+
+**The union** across all 67 translations:
+
+- **`core`: 411 instances, 179 items.**
+- **`alloc`: 219 instances, 86 items.**
+
+The largest modules, by items: `core::fmt` 39, `core::str` 35,
+`core::slice` 34, `core::num` 23, `core::iter` 19; `alloc::vec` 30,
+`alloc::raw_vec` 18, `alloc::collections` 10, `alloc::string` 9. By
+instances, `core::ptr` leads with 114, every one of them drop glue
+(`drop_in_place` for a type), then `core::iter` 57, `core::slice` 55,
+`core::fmt` 55 and `core::str` 46; `alloc::raw_vec` has 82, 56 of them
+`grow_one` for one element type each.
+
+Nearly every translation reaches `copy_from_slice` (64 of 67) and `memchr` (61);
+`str::from_utf8` 53; `Vec`'s growth and freeing about 35.
+
+**`fmt`.** 21 of the 67 translations reach `core::fmt` or `alloc::fmt`;
+the kernel, fsd and ipd do not. The union holds 57 `fmt` instances (41
+items). All 57 exist only because of `fmt-macro` and `core-fmt` uses
+(with `trystd`'s `print!` family, which goes the same way): panics abort
+without formatting, and no `fmt` function is reached from a `Debug`
+impl, so `derive-debug` accounts for none of them. The entry points are
+`trystd::io::_eprint` and `Write::write_fmt` (behind `eprintln!` and
+`write!`), `trystd`'s `Display` impls, and `format!` in `httpd`, `ntpd`,
+`ntpctl`, `tryfs::check` (fsck) and `trycrypto::password`.
+
+**Floats.** All 23 items of `core::num` are float formatting (Grisu and
+Dragon, with their big-number arithmetic), and 2 more in `core::fmt`
+print floats. One program reaches them: `bin/rsqrt`.
+
+**What this means for a core of trylobite's own.** It is small. The
+whole of what trylobite reaches, today and with the subset still
+unenforced, is under 270 items of `core` and `alloc` together. Of `core`'s
+179, the 62 behind formatting and floats (35%) go as `fmt-macro`,
+`core-fmt` and `float` reach zero, which leaves about 117: string and
+slice searching, UTF-8 checking, the stable sort, the iterator adaptors
+that were not inlined, and drop glue, which the compiler generates
+rather than takes from a library. `alloc`'s 86 are mostly `Vec`'s growth;
+its B-tree (10 items) goes with `alloc-other`. Add the inlined code the
+count cannot see, and the core the subset compiler needs is still a
+library of a few hundred functions, well within reach of writing in the
+subset itself rather than compiling Rust's.
+
+## Clippy
+
+The design planned Clippy's `disallowed-types` and `disallowed-macros`
+alongside the checker. PR 1 leaves Clippy out:
+
+- the pinned toolchain is `profile = "minimal"`, which has no Clippy;
+- Clippy would have to run per crate for the riscv target with
+  `-Zbuild-std`, which is slow inside the suite;
+- it cannot see the programs of `bin/` and `sbin/`, which the build
+  compiles through generated cargo projects (`tools/fs.py`), without
+  extra plumbing;
+- one mechanism is one source of truth: the checker already counts
+  everything the lints would.
+
+A later PR may add a `clippy.toml` for editors, as a convenience; the
+checker stays the authority.
+
+## Towards the compiler's front end
+
+The rule names are a contract. The checker prints them, the baseline is
+keyed on them, and this document is organised by them. When the subset
+compiler's front end exists (roadmap milestone 4), its diagnostics name
+the same rules, and whatever it accepts is in the subset. The checker is
+then retired rule by rule, as the front end takes each over, and the
+baseline with it. A rule is renamed or split only with a change to the
+checker, the baseline and this document together.

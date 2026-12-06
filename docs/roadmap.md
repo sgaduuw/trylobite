@@ -48,7 +48,9 @@ What follows now:
 - **The subset is written down and enforced early.** A document says
   which Rust features trylobite code may use, and a lint or test fails on
   the rest. Without it, the code grows past what a home-grown compiler
-  can handle, and the gap costs more every month.
+  can handle, and the gap costs more every month. That document is
+  [`docs/rust-subset.md`](rust-subset.md), and the suite holds the tree
+  to it with a ratchet (`tools/subset.py`).
 - **Words get their own type** (#208): an `i64` newtype with checked
   conversions only, so a word cannot be cut to 32 bits by accident. A
   rustc build keeps it a checked `i64`; the subset compiler can make it a
