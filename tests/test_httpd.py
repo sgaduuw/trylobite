@@ -698,6 +698,36 @@ def test_httpd_limit_is_at_most_20(shell):
     assert out == f"$ {line}http://10.0.0.2:{PORT}/\n$ \n", out
 
 
+# What sshd and telnetd hold back beside httpd: ipd's default limit each.
+BESIDE = 2 * L["LISTEN_DEFAULT"]
+
+
+@pytest.mark.parametrize(
+    ("held", "said"), [(BESIDE, "http://"), (BESIDE + 1, "httpd: no space left\n")]
+)
+def test_httpd_limit_is_20(shell, held, said):
+    # httpd's most, 20, is what ipd's 28 reservable entries leave beside
+    # sshd's and telnetd's default 4 each: workers=24 listens beside 8
+    # held, and does not fit beside 9.
+    disk = www_disk(FILES, programs=(ROOT / "tests/tcpfill.rs",))
+    line = (
+        f"tcpfill hold 7091 {held} {HOLD_TICKS}"
+        f" | {{ read held; workers=24 httpd -n 0 -p {PORT}; }}\n"
+    )
+    result = run_image(
+        shell,
+        input=line,
+        disk=disk,
+        link="loop",
+        clock=NO_CLOCK,
+        ram_pages=FILL_RAM_PAGES,
+        max_steps=60_000_000,
+    )
+    assert result.exit_code == 0, result.console
+    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
+    assert said in out, out
+
+
 def test_httpd_is_refused_when_ipd_has_no_room(shell):
     # Another listener holds 24 of ipd's 28 reservable entries, so 4 are
     # left: the default limit would fit, httpd's 17 (workers=8, 2*8+1)
