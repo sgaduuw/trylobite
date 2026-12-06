@@ -15,6 +15,9 @@
 //! - `#[cfg(feature = "std")]` items are exempt from `int-binary` only; the
 //!   host build may use wider integers, but not floats or `dyn`.
 //! - Items and blocks under `#[cfg(test)]` or `#[test]` are skipped.
+//! - `core-fmt` counts a path through `core::fmt` (or `alloc::`, `std::`)
+//!   and each path that starts with a name a `use` bound to it or to an
+//!   item in it (`fmt::Result` after `use core::fmt;`), one set per file.
 
 use proc_macro2::{Spacing, TokenStream, TokenTree};
 use syn::visit::{self, Visit};
@@ -51,9 +54,12 @@ const SAFETY_REACH: usize = 3;
 
 pub fn check(source: &str) -> Result<Vec<Violation>, String> {
     let file = syn::parse_file(source).map_err(|e| e.to_string())?;
+    let mut fmt = FmtNames::default();
+    fmt.visit_file(&file);
     let mut v = Checker {
         out: Vec::new(),
         lines: source.lines().collect(),
+        fmt,
         abi: 0,
         foreign: 0,
         std: 0,
@@ -66,12 +72,94 @@ pub fn check(source: &str) -> Result<Vec<Violation>, String> {
 struct Checker<'s> {
     out: Vec<Violation>,
     lines: Vec<&'s str>,
+    fmt: FmtNames,
     /// Depth of ABI-forced positions, where binary integers are allowed.
     abi: usize,
     /// Depth of foreign blocks, whose `unsafe fn` are declarations.
     foreign: usize,
     /// Depth of `#[cfg(feature = "std")]` items.
     std: usize,
+}
+
+/// The names a file's `use` items bind to `core::fmt` (or `alloc::fmt`,
+/// `std::fmt`) and to items inside it. After `use core::fmt;` every
+/// `fmt::Result` reaches the formatting machinery as surely as the `use`
+/// does, so `core-fmt` counts paths that start with these names too.
+/// One set per file rather than per module: the tree binds them only at
+/// file level, and a name bound twice would not compile in one module.
+#[derive(Default)]
+struct FmtNames {
+    /// Names for the module itself: `fmt`, or a rename of it.
+    modules: Vec<String>,
+    /// Names for items in it: `Formatter`, `Display`, or their renames.
+    items: Vec<String>,
+}
+
+impl FmtNames {
+    fn bind(&mut self, tree: &UseTree, prefix: &mut Vec<String>) {
+        match tree {
+            UseTree::Path(p) => {
+                prefix.push(p.ident.to_string());
+                self.bind(&p.tree, prefix);
+                prefix.pop();
+            }
+            UseTree::Name(n) => self.add(prefix, &n.ident, &n.ident),
+            UseTree::Rename(r) => self.add(prefix, &r.ident, &r.rename),
+            UseTree::Glob(_) => {}
+            UseTree::Group(g) => {
+                for t in &g.items {
+                    self.bind(t, prefix);
+                }
+            }
+        }
+    }
+
+    /// Records `name`, the binding of `prefix::ident` (`self` meaning the
+    /// prefix itself), if that path is `fmt` or inside it.
+    fn add(&mut self, prefix: &[String], ident: &proc_macro2::Ident, name: &proc_macro2::Ident) {
+        if name == "_" {
+            return;
+        }
+        let mut target = prefix.to_vec();
+        if ident != "self" {
+            target.push(ident.to_string());
+        }
+        let in_fmt = target.len() >= 2
+            && FMT_ROOTS.contains(&target[0].as_str())
+            && target[1] == "fmt";
+        if !in_fmt {
+            return;
+        }
+        let list = if target.len() == 2 { &mut self.modules } else { &mut self.items };
+        list.push(name.to_string());
+    }
+
+    /// Whether `path` reaches `fmt` through a bound name. A module name
+    /// counts only with a segment after it: on its own, `fmt` is a value
+    /// (a local or a parameter), never the module.
+    fn reaches(&self, path: &Path) -> bool {
+        let Some(first) = path.segments.first() else { return false };
+        let first = first.ident.to_string();
+        self.items.contains(&first) || (path.segments.len() > 1 && self.modules.contains(&first))
+    }
+}
+
+impl<'ast> Visit<'ast> for FmtNames {
+    // Test code is skipped here as in the checker, so a binding made in a
+    // test module does not count paths outside it.
+    fn visit_item(&mut self, i: &'ast Item) {
+        if !is_test_only(item_attrs(i)) {
+            visit::visit_item(self, i);
+        }
+    }
+    fn visit_impl_item(&mut self, i: &'ast ImplItem) {
+        if !is_test_only(impl_item_attrs(i)) {
+            visit::visit_impl_item(self, i);
+        }
+    }
+    fn visit_item_use(&mut self, i: &'ast ItemUse) {
+        self.bind(&i.tree, &mut Vec::new());
+    }
 }
 
 fn is_cfg(attr: &Attribute, arg: &str) -> bool {
@@ -361,6 +449,8 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                 && second.ident == "fmt"
             {
                 self.push(first.ident.span(), "core-fmt");
+            } else if self.fmt.reaches(i) {
+                self.push(first.ident.span(), "core-fmt");
             }
         }
         visit::visit_path(self, i);
@@ -493,4 +583,19 @@ mod tests {
         assert_eq!(rules("fn f() { m!([3u64]); }"), ["int-binary"]);
     }
     #[test] fn parse_error_is_an_error() { assert!(check("fn (").is_err()); }
+    // Granny's reproductions from the final review.
+    #[test] fn fmt_paths_after_a_use_are_core_fmt() {
+        assert_eq!(rules("use core::fmt; struct S; impl fmt::Display for S { fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { Ok(()) } }"),
+                   ["core-fmt"; 4]);
+    }
+    #[test] fn fmt_bindings_by_group_rename_and_leaf() {
+        assert_eq!(rules("use std::{fmt::{self as f, Formatter}}; fn g(x: &mut Formatter) -> f::Result { Ok(()) }"),
+                   ["core-fmt"; 3]); // the use's `fmt`, then Formatter and f::Result
+        // `as _` binds nothing; a local named `fmt` is a value, not the module.
+        assert_eq!(rules("use core::fmt::Write as _; use core::fmt; fn g(fmt: u8) -> u8 { fmt }"),
+                   ["core-fmt", "core-fmt"]);
+    }
+    #[test] fn fmt_bindings_in_test_code_do_not_leak() {
+        assert!(rules("#[cfg(test)] mod tests { use core::fmt::Display; } fn g<T: Display>() {}").is_empty());
+    }
 }
