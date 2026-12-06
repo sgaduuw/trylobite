@@ -2,8 +2,8 @@
 
 use core::ops::{Add, Div, Mul, Neg, Rem, Sub};
 
-use crate::Word;
 use crate::sys::{WORD_MAX, WORD_MOD};
+use crate::{Trit, Tryte, Word};
 
 /// ±(3^54 − 1)/2, the largest double word.
 const DWORD_MAX: i128 = 29_074_868_501_520_029_845_195_084;
@@ -19,7 +19,7 @@ const DWORD_MOD: i128 = 58_149_737_003_040_059_690_390_169;
 /// in every build. An `i128` inside (ruling 2): simple and exact, though
 /// slow on detrytus, where the translator carries it as four limbs.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-#[cfg_attr(test, derive(Debug))]
+#[cfg_attr(any(test, feature = "debug"), derive(Debug))]
 pub struct DWord(i128);
 
 const fn in_range(v: i128) -> bool {
@@ -184,6 +184,18 @@ impl From<Word> for DWord {
     }
 }
 
+impl From<Tryte> for DWord {
+    fn from(t: Tryte) -> DWord {
+        DWord(i128::from(t.to_i32()))
+    }
+}
+
+impl From<Trit> for DWord {
+    fn from(t: Trit) -> DWord {
+        DWord(i128::from(t.to_i8()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,14 +242,23 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
+    fn smaller_ternary_types_widen_freely() {
+        assert_eq!(DWord::from(crate::Tryte::MIN), DWord::new(-9_841));
+        assert_eq!(DWord::from(crate::Tryte::MAX), DWord::new(9_841));
+        assert_eq!(DWord::from(crate::Trit::NEG), DWord::new(-1));
+        assert_eq!(DWord::from(crate::Trit::POS), DWord::ONE);
+        assert_eq!(DWord::from(crate::Trit::ZERO), DWord::ZERO);
+    }
+
+    #[test]
+    #[should_panic(expected = "DWord overflow")]
     #[cfg(debug_assertions)]
     fn dword_overflow_aborts_in_tests() {
         let _ = DWord::MAX * DWord::new(2);
     }
 
     #[test]
-    #[should_panic]
+    #[should_panic(expected = "DWord division by zero")]
     fn dword_division_by_zero_aborts() {
         let _ = DWord::ONE / DWord::ZERO;
     }

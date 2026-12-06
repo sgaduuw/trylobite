@@ -6,3 +6,8 @@ description = "The ternary integer types for trylobite's Rust: Trit, Tryte, Word
 
 [lib]
 path = "src/lib.rs"
+
+[features]
+# Debug on every type, for a dependent's host tests to `assert_eq!` trynum
+# values. Enable it only under [dev-dependencies] (lib.rs says why).
+debug = []

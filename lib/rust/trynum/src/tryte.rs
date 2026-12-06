@@ -17,7 +17,7 @@ const TRYTE_MOD: i32 = 19_683;
 /// are plain integer arithmetic, the same on the host as on detrytus.
 /// An `i32` inside (ruling 3): one binary load on detrytus.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-#[cfg_attr(test, derive(Debug))]
+#[cfg_attr(any(test, feature = "debug"), derive(Debug))]
 pub struct Tryte(i32);
 
 const fn in_range(v: i32) -> bool {
@@ -217,7 +217,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
+    #[should_panic(expected = "Tryte overflow")]
     #[cfg(debug_assertions)]
     fn tryte_overflow_aborts_in_tests() {
         let _ = Tryte::MAX + Tryte::ONE;
@@ -249,13 +249,13 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
+    #[should_panic(expected = "Tryte division by zero")]
     fn tryte_division_by_zero_aborts() {
         let _ = Tryte::new(7) / Tryte::ZERO;
     }
 
     #[test]
-    #[should_panic]
+    #[should_panic(expected = "Tryte out of range")]
     fn tryte_new_out_of_range_aborts() {
         let _ = Tryte::new(9_842);
     }

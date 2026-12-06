@@ -8,7 +8,7 @@ use crate::Word;
 ///
 /// An `i8` inside (ruling 3): one tryte in memory on detrytus.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-#[cfg_attr(test, derive(Debug))]
+#[cfg_attr(any(test, feature = "debug"), derive(Debug))]
 pub struct Trit(i8);
 
 impl Trit {

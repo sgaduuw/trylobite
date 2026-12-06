@@ -194,6 +194,10 @@ builds does; a plain `derive(Debug)` is outside the subset, and so is any
 `Debug` in code trylobite builds and runs, including its own test
 programs: the guest test programs (`tests/*.rs`) are in scope and follow
 the subset like any other program.
+A crate whose types other crates' host tests compare (`trynum`) may write
+`#[cfg_attr(any(test, feature = "debug"), derive(Debug))]`, with
+dependents enabling `debug` only in `[dev-dependencies]`, so that `Debug`
+still exists in host test builds only.
 
 1. The 56 derives that only tests need become
    `#[cfg_attr(test, derive(Debug))]`, each in its crate's migration PR,

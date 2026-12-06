@@ -14,7 +14,7 @@ macro_rules! binary {
         #[doc = $doc]
         #[repr(transparent)]
         #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-        #[cfg_attr(test, derive(Debug))]
+        #[cfg_attr(any(test, feature = "debug"), derive(Debug))]
         pub struct $name($int);
 
         impl $name {

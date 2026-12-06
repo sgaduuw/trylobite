@@ -18,7 +18,7 @@ use crate::{Trit, Tryte};
 /// only through [`Word::to_i64`] and [`Word::from_i64`], at the ABI.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(test, derive(Debug))]
+#[cfg_attr(any(test, feature = "debug"), derive(Debug))]
 pub struct Word(i64);
 
 /// Abort on an overflow that a debug build checks for.
@@ -175,6 +175,11 @@ impl Word {
         self.to_u32().and_then(|v| usize::try_from(v).ok())
     }
 
+    /// The word as an octet, if it is 0 to 255.
+    pub fn to_u8(self) -> Option<u8> {
+        u8::try_from(self.0).ok()
+    }
+
     pub fn to_u32(self) -> Option<u32> {
         u32::try_from(self.0).ok()
     }
@@ -313,7 +318,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
+    #[should_panic(expected = "Word overflow")]
     #[cfg(debug_assertions)]
     fn word_overflow_aborts_in_tests() {
         let _ = Word::MAX + Word::ONE;
@@ -326,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
+    #[should_panic(expected = "Word division by zero")]
     fn division_by_zero_aborts() {
         let _ = Word::new(7) / Word::ZERO;
     }
@@ -354,7 +359,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
+    #[should_panic(expected = "Word out of range")]
     fn new_out_of_range_aborts() {
         let _ = Word::new(WORD_MAX + 1);
     }
@@ -395,14 +400,14 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
+    #[should_panic(expected = "Word overflow")]
     #[cfg(debug_assertions)]
     fn word_product_overflow_aborts_in_tests() {
         let _ = Word::MAX * Word::new(2);
     }
 
     #[test]
-    #[should_panic]
+    #[should_panic(expected = "Word division by zero")]
     fn remainder_by_zero_aborts() {
         let _ = Word::new(7) % Word::ZERO;
     }
@@ -488,6 +493,14 @@ mod tests {
         assert_eq!(Word::new(-1).to_u32(), None);
         assert_eq!(Word::from_usize(1 << 40), Some(Word::new(1 << 40)));
         assert_eq!(Word::from_usize(usize::MAX), None);
+    }
+
+    #[test]
+    fn octets_narrow_checked() {
+        assert_eq!(Word::new(255).to_u8(), Some(255));
+        assert_eq!(Word::new(256).to_u8(), None);
+        assert_eq!(Word::new(-1).to_u8(), None);
+        assert_eq!(Word::from(Word::new(200).to_u8().unwrap()), Word::new(200));
     }
 
     #[test]
