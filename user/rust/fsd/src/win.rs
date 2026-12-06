@@ -220,6 +220,10 @@ impl Store for Windows {
         Some(sys::find(base(s), s, from, k, strict))
     }
 
+    fn verify_items(&self, s: Slot) -> Option<bool> {
+        Some(sys::slot_verify(base(s), s))
+    }
+
     fn item_added(&mut self, s: Slot, pos: usize, size: usize) {
         sys::slot_add(s, pos, size);
     }

@@ -277,6 +277,9 @@ pub fn verify<S: Store>(st: &S, s: Slot) -> Result<()> {
         return Err(E_IO);
     }
     // The items must add up to N_USED.
+    if let Some(sound) = st.verify_items(s) {
+        return if sound { Ok(()) } else { Err(E_IO) };
+    }
     let end = end(st, s);
     let mut pos = ITEMS;
     for _ in 0..count(st, s) {

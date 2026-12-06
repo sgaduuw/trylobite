@@ -23,6 +23,9 @@ unsafe extern "C" {
     /// of `size` words about to go in at `pos`, to go from there, or the
     /// item at `pos` about to go from `old` words to `new`.
     fn fs_slot_drop(k: i32);
+    /// node::verify's walk of the items of the leaf at `node`, in window
+    /// `k`, which makes its slot array too: 1 if they are sound.
+    fn fs_slot_verify(node: *const u8, k: i32) -> i32;
     fn fs_slot_add(k: i32, pos: i32, size: i32);
     fn fs_slot_del(k: i32, pos: i32, size: i32);
     fn fs_slot_resize(k: i32, pos: i32, old: i32, new: i32);
@@ -72,6 +75,12 @@ pub fn sum(p: *const u8, n: usize, skip: usize) -> i64 {
 /// Window `k`'s slot array is no more: it holds another block.
 pub fn slot_drop(k: usize) {
     unsafe { fs_slot_drop(k as i32) }
+}
+
+/// The items of the node at `node`, in window `k`, are as node::verify
+/// wants them; and window `k`'s slot array is theirs.
+pub fn slot_verify(node: *const u8, k: usize) -> bool {
+    unsafe { fs_slot_verify(node, k as i32) != 0 }
 }
 
 /// An item of `size` words is about to go in at `pos` in window `k`'s leaf.
