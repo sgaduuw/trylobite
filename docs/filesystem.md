@@ -789,11 +789,11 @@ every current directory is the root.
 The server (`servers/fsd`, with its system-call stubs and start in
 `servers/fsd/fsd.s`) is Rust built with `tools/server.py` into
 `servers/fsd/fsd-rust.s`, which `servers/fsd/fsd.s` includes; `make kernel` builds it
-with the kernel's Rust. Its image takes `FS_PAGES` (6) pages, the only
+with the kernel's Rust. Its image takes `FS_PAGES` (5) pages, the only
 built-in program of more than one (its `IMAGE_PAGES` word, kernel.md,
-Memory): 92,859 trytes measured on 2026-12-02 (84,483 at e227af2, before
-small files, of the 88,573 five pages hold; 77,199 at 7c230dc), of
-108,256 that six pages hold, `servers/fsd/fsd.s` working the count out from the
+Memory): 82,482 trytes measured at 3b2e3f4, of the 88,573 five pages hold
+(92,859 on 2026-12-02, six pages of 108,256; 84,483 at e227af2, before
+small files; 77,199 at 7c230dc), `servers/fsd/fsd.s` working the count out from the
 image's end (2026-12-06: five pages, 71,346 trytes on main, 82,227 with
 the slot arrays below, 9,936 of them the arrays). Its stack runs down from `V_USER` like any process's, and
 `fs_main` maps the `FS_STACK_PAGES` (1) pages below its own page at

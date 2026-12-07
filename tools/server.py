@@ -74,7 +74,7 @@ SERVERS = {
         out=SERVERS_DIR / "fsd" / "fsd-rust.s",
         entry="fsd_main",
         prefix="fs$",
-        crates=("fsd", "tryfs", "core"),
+        crates=("fsd", "tryfs", "trynum", "core"),
         asm=tuple(
             SERVERS_DIR / "fsd" / f
             for f in ("fsd.s", "fs_sum.s", "fs_find.s", "fs_copy.s")

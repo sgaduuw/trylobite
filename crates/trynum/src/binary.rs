@@ -65,6 +65,19 @@ macro_rules! binary {
                 }
             }
 
+            /// Only bit `i` set; 0 for `i` at the full width or past it,
+            /// as `shl` gives.
+            #[inline]
+            pub const fn bit(i: usize) -> $name {
+                if i < <$int>::BITS as usize { $name(1 << i) } else { $name(0) }
+            }
+
+            /// How many bits are set.
+            #[inline]
+            pub const fn count_ones(self) -> usize {
+                self.0.count_ones() as usize
+            }
+
             #[inline]
             pub const fn rotate_left(self, n: u32) -> $name {
                 $name(self.0.rotate_left(n))
@@ -180,5 +193,19 @@ mod tests {
         );
         assert_eq!(!B32::from_u32(0), B32::from_u32(u32::MAX));
         assert!(B32::from_u32(1) < B32::from_u32(u32::MAX));
+    }
+
+    #[test]
+    fn single_bits_and_counts() {
+        assert_eq!(B32::bit(0), B32::from_u32(1));
+        assert_eq!(B32::bit(31), B32::from_u32(0x8000_0000));
+        assert_eq!(B32::bit(32), B32::from_u32(0));
+        assert_eq!(B32::bit(usize::MAX), B32::from_u32(0));
+        assert_eq!(B64::bit(63), B64::from_u64(1 << 63));
+        assert_eq!(B64::bit(64), B64::from_u64(0));
+        assert_eq!(B32::from_u32(0).count_ones(), 0);
+        assert_eq!(B32::from_u32(0xF0F0_0001).count_ones(), 9);
+        assert_eq!(B32::from_u32(u32::MAX).count_ones(), 32);
+        assert_eq!(B64::from_u64(u64::MAX).count_ones(), 64);
     }
 }

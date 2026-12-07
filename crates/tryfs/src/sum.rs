@@ -34,6 +34,24 @@ mod tests {
         }
     }
 
+    /// Sums of fixed sequences, wrapping included, as constants. They come
+    /// from the Python model in tools/fs.py (`superblock_sum`'s loop), not
+    /// from `step`, so a change to the sum's result fails here however it
+    /// is written: every node and superblock on every disk carries one.
+    #[test]
+    fn sums_are_what_they_always_were() {
+        let sum = |ws: &[i64]| ws.iter().fold(0, |s, &w| step(s, w));
+        let w = WORD_MAX;
+        assert_eq!(sum(&[w, w, -w, 7, w, w, w]), -3_812_798_742_481);
+        let b: std::vec::Vec<i64> = (0..6561).map(|i| i * 7919 % 1000 - 500).collect();
+        assert_eq!(sum(&b), -3_450_761_376_034);
+        let c: std::vec::Vec<i64> = (0..100).map(|i| if i % 2 == 0 { w } else { -w }).collect();
+        assert_eq!(sum(&c), -2_624_131_546_294);
+        assert_eq!(sum(&[-w; 30]), -3_812_261_871_582);
+        let e: std::vec::Vec<i64> = (0..6561).map(|i| i * 123_456_789_012 % WRAP - w).collect();
+        assert_eq!(sum(&e), 1_998_873_675_254);
+    }
+
     #[test]
     fn notices_one_changed_word_anywhere() {
         let words: std::vec::Vec<i64> = (0..6561).map(|i| i * 7919 % 1000 - 500).collect();

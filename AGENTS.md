@@ -274,7 +274,7 @@ pipe.
   with the kernel (`tests/conftest.py`), and `make kernel` builds both.
   The server shares its build's symbol table, so its translated labels
   all start with `fs$`, its assembly ones with `fs_`. Its image is
-  `FS_PAGES` (6) pages (the `IMAGE_PAGES` word), so programs after it in
+  `FS_PAGES` (5) pages (the `IMAGE_PAGES` word), so programs after it in
   a build sit `FS_PAGES - 1` pages further on (`shell.s`,
   `tests/kernel.py`), and each extra page costs two of RAM, one for the
   image and one for the process; it also maps `FS_STACK_PAGES` of stack

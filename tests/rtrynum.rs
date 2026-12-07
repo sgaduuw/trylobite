@@ -3,9 +3,10 @@
 //! holds every line to a value it works out in Python by the same rules,
 //! so a builtin that disagrees with the host shows up here.
 //!
-//! The numbers are printed digit by digit through trynum itself rather
-//! than with print!: the subset counts the print! family (it reaches
-//! core::fmt), and this program has no counts. `add_words` stays a
+//! The numbers are printed through trynum itself (Word::write_decimal)
+//! rather than with print!: the subset counts the print! family (it
+//! reaches core::fmt), and this program has no counts. So every word
+//! line also holds write_decimal to Python's str on detrytus. `add_words` stays a
 //! function of its own so that the test can find a Word addition in the
 //! translated assembly (Review Focus 5).
 #![no_std]
@@ -91,30 +92,13 @@ impl Out {
         self.end();
     }
 
-    /// A word in decimal. The remainder has the dividend's sign, so each
-    /// digit is its magnitude, and a negative word's digits come out as
-    /// they are, never through `-MIN` (which is MAX: the range is
-    /// symmetric, but this way nothing depends on it).
     fn decimal(&mut self, w: Word) {
-        let ten = Word::new(10);
-        if w < Word::ZERO {
-            self.0.push(b'-');
-        }
-        let mut digits = Vec::new();
-        let mut v = w;
-        loop {
-            let r = v % ten;
-            let d = if r < Word::ZERO { -r } else { r };
-            digits.push(d.to_u8().map_or(b'?', |d| b'0' + d));
-            v = v / ten;
-            if v == Word::ZERO {
-                break;
-            }
-        }
-        self.0.extend(digits.iter().rev());
+        w.write_decimal(&mut |b: &[u8]| self.0.extend_from_slice(b));
     }
 
-    /// A double word in decimal, the same way.
+    /// A double word in decimal, digit by digit: the remainder has the
+    /// dividend's sign, so each digit is its magnitude, and a negative's
+    /// digits come out as they are.
     fn dword(&mut self, label: &str, d: DWord) {
         let ten = DWord::from(Word::new(10));
         self.label(label);
@@ -337,6 +321,8 @@ fn narrowing(o: &mut Out) {
     o.text("to_i32 -2^31 value", if same { "same" } else { "differs" });
     o.opt("from_usize max", Word::from_usize(opaque(usize::MAX)));
     o.word("from u8 200", Word::from(opaque(200u8)));
+    let small = [0, 1, -1, 9, -9, 10, -10].map(|v| opaque(Word::new(v)));
+    o.words("decimal", &small);
 }
 
 fn trytes(o: &mut Out) {
@@ -430,6 +416,10 @@ fn binary(o: &mut Out) {
     let bits = (b(0xF0F0_F0F0) & b(0xFF00_FF00)) ^ !b(0x0F0F_0F0F);
     o.hex("b32 bits", &bits.to_be_bytes());
     o.hex("b32 le", &b(0x0102_0304).to_le_bytes());
+    o.hex("b32 bit 31", &B32::bit(opaque(31)).to_be_bytes());
+    o.hex("b32 bit 32", &B32::bit(opaque(32)).to_be_bytes());
+    let ones = Word::from_usize(b(0xF0F0_0001).count_ones());
+    o.opt("b32 count", ones);
     let d = |v| opaque(B64::from_u64(v));
     let product = d(0xDEAD_BEEF_CAFE_BABE).wrapping_mul(d(0x0123_4567_89AB_CDEF));
     o.hex("b64 wmul", &product.to_be_bytes());

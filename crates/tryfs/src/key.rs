@@ -199,4 +199,47 @@ mod tests {
         assert_eq!(k.name(&mut out), NAME_LEN);
         assert_eq!(&out[..], &long[..]);
     }
+
+    /// Order at a word's edges, as numbers, and a prefix first.
+    #[test]
+    fn keys_compare_at_a_words_edges() {
+        let w = crate::sum::WORD_MAX;
+        let ws = [-w, -1, 0, 1, w];
+        for (i, a) in ws.iter().enumerate() {
+            for (j, b) in ws.iter().enumerate() {
+                assert_eq!(cmp(&[*a], &[*b]), i.cmp(&j), "{a} against {b}");
+            }
+        }
+        assert_eq!(cmp(&[1], &[1, -w]), Ordering::Less);
+        assert_eq!(cmp(&[1, -w], &[1]), Ordering::Greater);
+        assert_eq!(cmp(&[], &[-w]), Ordering::Less);
+        assert_eq!(cmp(&[w, -w], &[w, -w]), Ordering::Equal);
+    }
+
+    /// The largest and smallest trytes pack to the words they always
+    /// did, and come back out, negatives included.
+    #[test]
+    fn trytes_pack_and_unpack_at_the_edges() {
+        let t = (DIGIT / 2) as i32; // 9841, the largest tryte
+        let mut out = [0; KEY_WORDS];
+        assert_eq!(pack(&[t, -t, 1], &mut out), 1);
+        assert_eq!(out[0], 3_812_411_331_847);
+        assert_eq!(pack(&[-t, t, -1], &mut out), 1);
+        assert_eq!(out[0], -3_812_411_331_847);
+        assert_eq!(pack(&[1], &mut out), 1);
+        assert_eq!(out[0], 387_420_489);
+        let w = crate::sum::WORD_MAX;
+        assert_eq!(trytes(w), [9841, 9841, 9841]);
+        assert_eq!(trytes(-w), [-9841, -9841, -9841]);
+        assert_eq!(trytes(-1), [-1, 0, 0]);
+        assert_eq!(trytes(0), [0, 0, 0]);
+        let long = std::vec![-t; NAME_LEN];
+        let names: [&[i32]; 5] = [&[t, -t, 1], &[-t, t, -1], &[1], &[-1, -1, -1, 5], &long];
+        for n in names {
+            let words = pack(n, &mut out);
+            let mut back = [0; NAME_LEN];
+            let len = unpack(&out[..words], &mut back, trytes);
+            assert_eq!(&back[..len], n);
+        }
+    }
 }

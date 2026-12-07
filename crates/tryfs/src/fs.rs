@@ -1192,3 +1192,18 @@ impl<S: Store> Fs<S> {
         self.held.len()
     }
 }
+
+#[cfg(test)]
+mod parity_tests {
+    /// The superblock a commit goes to, pinned before the parity moves
+    /// off `&` (#220): negatives and a word's edges as `seq & 1` gave.
+    #[test]
+    fn super_block_is_the_parity_it_always_was() {
+        let w = crate::sum::WORD_MAX;
+        let seqs = [-w, -3, -2, -1, 0, 1, 2, 3, w];
+        let want = [1, 1, 0, 1, 0, 1, 0, 1, 1];
+        for (seq, want) in seqs.into_iter().zip(want) {
+            assert_eq!(super::super_block(seq), want, "seq {seq}");
+        }
+    }
+}
