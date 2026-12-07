@@ -228,6 +228,30 @@ impl Word {
     pub fn from_usize(v: usize) -> Option<Word> {
         i64::try_from(v).ok().and_then(Word::from_i64)
     }
+
+    /// The word in decimal, as `{}` writes an `i64`: a `-` first when it
+    /// is negative, then its digits, given to `out` in one call. For
+    /// messages that would otherwise carry `core::fmt` for one number.
+    pub fn write_decimal<W: FnMut(&[u8])>(self, out: &mut W) {
+        let ten = Word::new(10);
+        let mut buf = [0u8; 14]; // a sign and WORD_MAX's 13 digits
+        let mut at = buf.len();
+        // The range is symmetric: the magnitude is a word too.
+        let mut v = if self < Word::ZERO { -self } else { self };
+        loop {
+            at -= 1;
+            buf[at] = b'0' + (v % ten).to_u8().unwrap_or(0); // always 0 to 9
+            v = v / ten;
+            if v == Word::ZERO {
+                break;
+            }
+        }
+        if self < Word::ZERO {
+            at -= 1;
+            buf[at] = b'-';
+        }
+        out(&buf[at..]);
+    }
 }
 
 /// A count past 27 shifts everything out, as 27 does, and keeps the
@@ -559,5 +583,26 @@ mod tests {
         assert_eq!(Word::from(crate::Tryte::MIN), Word::new(-9_841));
         assert_eq!(Word::from_i64(-WORD_MAX), Some(Word::MIN));
         assert_eq!(Word::wrapping_new(i64::MIN), Word::new(1_637_966_580_328));
+    }
+
+    /// What `{}` writes for the same `i64`, at the edges and over a
+    /// seeded spread of the range.
+    #[test]
+    fn decimal_is_what_format_writes() {
+        extern crate std;
+        let check = |v: i64| {
+            let mut got = std::vec::Vec::new();
+            Word::new(v).write_decimal(&mut |b: &[u8]| got.extend_from_slice(b));
+            assert_eq!(std::str::from_utf8(&got), Ok(std::format!("{v}").as_str()));
+        };
+        for v in [0, 1, -1, 9, -9, 10, -10, WORD_MAX, -WORD_MAX] {
+            check(v);
+        }
+        let mut seed: u64 = 220;
+        for _ in 0..10_000 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let v = i64::try_from(seed >> 21).unwrap() % (2 * WORD_MAX + 1) - WORD_MAX;
+            check(v);
+        }
     }
 }

@@ -170,16 +170,18 @@ As landed: both tests are in `tests.rs` (they need `MemStore`). A leaf with `N_U
 
 As landed: `keys_compare_at_a_words_edges` and `trytes_pack_and_unpack_at_the_edges` in key.rs (the longest name was already pinned by `the_longest_name_fits_a_key`; the round trip adds a longest name of negative trytes), and `parity_tests` in fs.rs. Swapping `cmp` failed three key tests; `seq % 2` failed the parity test on the negatives.
 
-### Stage 5: feat(trynum): Word's decimal writer, and B32's count and bit (M)
+### Stage 5: feat(trynum): Word's decimal writer, and B32's count and bit (M) [done]
 
 **Files:** `crates/trynum/src/word.rs`, `binary.rs`, `tests/rtrynum.rs`, `tests/test_trynum.py`.
-- [ ] `Word::write_decimal<W: FnMut(&[u8])>(self, out: &mut W)`: the digits into a 14-byte stack buffer with `Word`'s `/` and `%`, a leading `-` for a negative, then one call to `out`. `Word`'s range is symmetric, so negating never overflows.
-- [ ] `B32::count_ones(self) -> usize` and `B32::bit(i: usize) -> B32`, and the same on `B64` from the macro.
-- [ ] Host tests: `write_decimal` against `std::format!("{v}")` at 0, ±1, ±9, ±10, `Word::MIN`, `Word::MAX` and a seeded spread of values, in debug and release.
-- [ ] Guest: `tests/rtrynum.rs` prints values through `write_decimal`; `tests/test_trynum.py` compares with Python's `str`.
-- [ ] Seen to fail: drop the sign; break the zero case; restore.
+- [x] `Word::write_decimal<W: FnMut(&[u8])>(self, out: &mut W)`: the digits into a 14-byte stack buffer with `Word`'s `/` and `%`, a leading `-` for a negative, then one call to `out`. `Word`'s range is symmetric, so negating never overflows.
+- [x] `B32::count_ones(self) -> usize` and `B32::bit(i: usize) -> B32`, and the same on `B64` from the macro.
+- [x] Host tests: `write_decimal` against `std::format!("{v}")` at 0, ±1, ±9, ±10, `Word::MIN`, `Word::MAX` and a seeded spread of values, in debug and release.
+- [x] Guest: `tests/rtrynum.rs` prints values through `write_decimal`; `tests/test_trynum.py` compares with Python's `str`.
+- [x] Seen to fail: drop the sign; break the zero case; restore.
 
 **Check:** `cargo test` and `cargo test --release` in `crates/trynum`; `uv run pytest tests/test_trynum.py`; H5; H7. **Done when:** green, and nothing outside trynum changed.
+
+As landed: rtrynum's own `Out::decimal` now calls `write_decimal`, so every word line of the guest test (about a hundred, edges included) holds it to Python's `str` on detrytus; a `decimal` line adds 0, ±1, ±9 and ±10, and `b32 bit 31`, `b32 bit 32` and `b32 count` cover the binary pair. The host test runs 10,000 seeded values. Seen red: the sign dropped (host and guest), the zero case broken (host), `count_zeros` for `count_ones` and an off-by-one width bound in `bit` (host). `bit` is `const fn`; `count_ones` returns `u32::count_ones() as usize`.
 
 ### Stage 6: dropped
 

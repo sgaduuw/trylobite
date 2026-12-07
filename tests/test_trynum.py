@@ -222,6 +222,7 @@ EXPECTED: list[tuple[str, object]] = [
     ("to_i32 -2^31 value", "same"),
     ("from_usize max", U32_MAX),
     ("from u8 200", 200),
+    ("decimal", " ".join(map(str, [0, 1, -1, 9, -9, 10, -10]))),
     # Tryte at its edges, ±9,841.
     ("tryte add max one", wrap(T + 1, 9)),
     ("tryte sub min one", wrap(-T - 1, 9)),
@@ -261,6 +262,9 @@ EXPECTED: list[tuple[str, object]] = [
     ("b32 shl 31", hex_bytes(1 << 31, 4)),
     ("b32 bits", hex_bytes((0xF0F0F0F0 & 0xFF00FF00) ^ (~0x0F0F0F0F), 4)),
     ("b32 le", (0x01020304).to_bytes(4, "little").hex()),
+    ("b32 bit 31", hex_bytes(1 << 31, 4)),
+    ("b32 bit 32", hex_bytes(0, 4)),
+    ("b32 count", bin(0xF0F00001).count("1")),
     ("b64 wmul", hex_bytes(0xDEADBEEFCAFEBABE * 0x0123456789ABCDEF, 8)),
     ("b64 rotl", hex_bytes(rotl(0x8000000000000001, 4, 64), 8)),
     ("b64 wadd", hex_bytes(0xFFFFFFFFFFFFFFFF + 2, 8)),
