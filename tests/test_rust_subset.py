@@ -240,3 +240,61 @@ def test_main_malformed_or_missing_baseline_exits_2(driver, capsys):
     baseline.write_text("a.rs\tfloat\ttwo\n")
     assert subset.main(["--update"]) == 2
     assert "line 1" in capsys.readouterr().err
+
+
+def _manifest_tree(tmp_path, files):
+    """A tracked synthetic tree: {path: Cargo.toml text}."""
+    for name, text in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    return tmp_path
+
+
+DEBUG_UNDER = {
+    "inline": '[dependencies]\ntrynum = { path = "../trynum", features = ["debug"] }\n',
+    "table": '[dependencies.trynum]\npath = "../trynum"\nfeatures = ["debug"]\n',
+    "target": (
+        "[target.'cfg(unix)'.dependencies]\n"
+        'trynum = { path = "../trynum", features = ["debug"] }\n'
+    ),
+    "renamed": (
+        "[dependencies]\n"
+        'num = { package = "trynum", path = "../trynum", features = ["debug"] }\n'
+    ),
+}
+
+
+@pytest.mark.parametrize("name", DEBUG_UNDER)
+def test_trynum_debug_under_dependencies_is_refused(tmp_path, name):
+    root = _manifest_tree(tmp_path, {"crates/x/Cargo.toml": DEBUG_UNDER[name]})
+    msgs = subset.trynum_debug(root)
+    assert len(msgs) == 1 and msgs[0].startswith("crates/x/Cargo.toml: ")
+
+
+def test_trynum_debug_allowed_under_dev_dependencies_or_absent(tmp_path):
+    root = _manifest_tree(
+        tmp_path,
+        {
+            "crates/dev/Cargo.toml": (
+                '[dependencies]\ntrynum = { path = "../trynum" }\n'
+                "[dev-dependencies]\n"
+                'trynum = { path = "../trynum", features = ["debug"] }\n'
+            ),
+            "crates/plain/Cargo.toml": '[dependencies]\ntrynum = "1"\n',
+            "crates/other/Cargo.toml": (
+                '[dependencies]\nserde = { version = "1", features = ["debug"] }\n'
+            ),
+            # trynum's own manifest defines the feature; it depends on nothing.
+            "crates/trynum/Cargo.toml": "[features]\ndebug = []\n",
+            # host tools are outside the scope directories
+            "tools/rust/h/Cargo.toml": DEBUG_UNDER["inline"],
+        },
+    )
+    assert subset.trynum_debug(root) == []
+
+
+def test_trynum_debug_on_the_real_tree():
+    assert subset.trynum_debug() == []

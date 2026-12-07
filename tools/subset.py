@@ -12,6 +12,7 @@
 The checker is tools/rust/subset, which parses each file and prints one
 line per violation. This driver picks the files, applies EXEMPT, and
 compares the counts per (file, rule) with tools/rust-subset-baseline.txt.
+It also refuses trynum's `debug` feature under `[dependencies]`.
 """
 
 import os
@@ -19,6 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from collections import Counter
 from pathlib import Path
 
@@ -67,6 +69,10 @@ CRATE = Path(__file__).resolve().parent / "rust" / "subset"
 _binary: list[str] = []
 
 OVER = "outside the Rust subset (docs/rust-subset.md)"
+TRYNUM_DEBUG = (
+    "trynum's `debug` feature belongs under [dev-dependencies] only "
+    "(docs/rust-subset.md, Debug)"
+)
 UNDER = "lower the baseline (uv run python tools/subset.py --update)"
 
 HEADER = """\
@@ -179,6 +185,43 @@ def scope_files(root: Path = ROOT) -> list[str]:
         for path in found
         if not any(path == f"{m}.rs" or path.startswith(f"{m}/") for m in gated)
     )
+
+
+def trynum_debug(root: Path = ROOT) -> list[str]:
+    """One message per in-scope Cargo.toml that enables trynum's `debug`
+    feature under `[dependencies]` (also `[target.*.dependencies]`, and
+    trynum renamed with `package`). The `cfg_attr` that gates Debug is
+    invisible to the checker, and this feature would put Debug into code
+    built for detrytus; only `[dev-dependencies]` may enable it. A
+    crate that sets `debug` through its own [features] is not seen."""
+    done = subprocess.run(
+        ["git", "ls-files", "Cargo.toml", "*/Cargo.toml"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    msgs = []
+    for path in done.stdout.splitlines():
+        if not any(path.startswith(d + "/") for d in SCOPE_DIRS):
+            continue
+        try:
+            manifest = tomllib.loads((root / path).read_text())
+        except tomllib.TOMLDecodeError as e:
+            raise SubsetError(f"{path}: {e}") from None
+        tables = [manifest.get("dependencies", {})]
+        tables += [
+            t.get("dependencies", {}) for t in manifest.get("target", {}).values()
+        ]
+        for deps in tables:
+            for name, spec in deps.items():
+                if not isinstance(spec, dict):
+                    continue
+                if spec.get("package", name) == "trynum" and "debug" in spec.get(
+                    "features", []
+                ):
+                    msgs.append(f"{path}: {TRYNUM_DEBUG}")
+    return msgs
 
 
 def checker_binary() -> str:
@@ -313,7 +356,7 @@ def main(argv: list[str]) -> int:
                 print(msg)
             print(f"{len(changes)} entries lowered")
             return 0
-        msgs = compare(found, baseline)
+        msgs = compare(found, baseline) + trynum_debug()
     except SubsetError as e:
         print(f"subset: {e}", file=sys.stderr)
         return 2
