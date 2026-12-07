@@ -12,23 +12,22 @@ use crate::layout;
 
 /// A word that is a position or a length in a block, or a count of items,
 /// as an index. Every node is verified before one is read from it, so a
-/// word that is negative or past a `usize` here is a bug, and aborts.
+/// word that is negative or past a `usize` here is a bug: a debug build
+/// aborts on it, and a release build takes it as the base did (`as
+/// usize`), since a check on every length read cost fsd 6% of its steps.
 #[inline(always)]
 pub fn index(w: Word) -> usize {
-    match w.to_usize() {
-        Some(i) => i,
-        None => panic!("tryfs: a word is not an index"),
-    }
+    debug_assert!(w.to_usize().is_some(), "tryfs: a word is not an index");
+    w.to_i64() as usize
 }
 
 /// The word of a position, a length or a count. Any `usize` on detrytus
-/// fits a word; one that does not is a bug, and aborts.
+/// fits a word, so the 0 is never taken there (the build drops the
+/// branch); a host `usize` past a word is a bug, and a debug build aborts.
 #[inline(always)]
 pub fn word(i: usize) -> Word {
-    match Word::from_usize(i) {
-        Some(w) => w,
-        None => panic!("tryfs: an index past a word"),
-    }
+    debug_assert!(Word::from_usize(i).is_some(), "tryfs: an index past a word");
+    Word::from_usize(i).unwrap_or(Word::ZERO)
 }
 
 pub const PAGE: Word = Word::new(layout::PAGE);
@@ -169,6 +168,20 @@ pub const SB_WORDS: usize = layout::SB_WORDS as usize;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[should_panic(expected = "tryfs: a word is not an index")]
+    #[cfg(debug_assertions)]
+    fn a_negative_word_is_no_index_in_tests() {
+        index(-Word::ONE);
+    }
+
+    #[test]
+    #[should_panic(expected = "tryfs: an index past a word")]
+    #[cfg(debug_assertions)]
+    fn an_index_past_a_word_aborts_in_tests() {
+        word(usize::MAX);
+    }
 
     /// Every offset is `layout`'s number, none a negative one cut into a
     /// huge `usize`; every value is `layout`'s word.

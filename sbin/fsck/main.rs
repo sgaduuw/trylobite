@@ -140,11 +140,9 @@ impl Store for Disk {
     #[inline(always)]
     fn word(&self, s: Slot, i: usize) -> Word {
         let p = (centre(s) + BLOCK_W0) as usize as *const u8;
-        // A register holds a word: the abort is never taken.
-        match Word::from_i64(unsafe { lw(p.wrapping_add(3 * i)) }) {
-            Some(w) => w,
-            None => trystd::process::exit(CANNOT),
-        }
+        // SAFETY: lw loads a word, so the value is in a word's range;
+        // p is window s's block, which the disk server filled.
+        unsafe { Word::from_i64_unchecked(lw(p.wrapping_add(3 * i))) }
     }
 
     fn forget(&mut self, b: Word) {

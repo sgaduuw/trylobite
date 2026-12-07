@@ -1458,7 +1458,7 @@ type Damage = fn(&mut MemStore, usize);
 /// Seal a damaged leaf as node::seal sealed it before #220: the sum over
 /// its words up to N_USED as it reads, the block's end at most. A leaf of
 /// a negative or huge N_USED is no index; node::seal, which only ever
-/// sees the nodes tryfs wrote, aborts on one.
+/// sees the nodes tryfs wrote, aborts on one in a debug build.
 fn reseal(st: &mut MemStore, s: usize) {
     st.set_word(s, N_SEQ as usize, Word::ONE);
     let used = st.word(s, N_USED as usize).to_i64();

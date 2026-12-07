@@ -211,7 +211,7 @@ kernel/rust/trykern/src/word.rs	unsafe-no-safety	8
 sbin/dhcp/main.rs	int-binary	19
 sbin/fsck/main.rs	fmt-macro	10
 sbin/fsck/main.rs	int-binary	19
-sbin/fsck/main.rs	unsafe-no-safety	3
+sbin/fsck/main.rs	unsafe-no-safety	2
 sbin/httpd/main.rs	alloc-other	5
 sbin/httpd/main.rs	core-fmt	1
 sbin/httpd/main.rs	fmt-macro	19
