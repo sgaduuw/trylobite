@@ -353,9 +353,9 @@ fn walk(fs: &mut Fs<MemStore>, b: i64, out: &mut Vec<(i64, Vec<Key>)>) {
 }
 
 fn name_of(k: &Key) -> String {
-    let mut n = [0; NAME_LEN];
+    let mut n = [trynum::Tryte::ZERO; NAME_LEN];
     let len = k.name(&mut n);
-    n[..len].iter().map(|&c| char::from_u32(c as u32).unwrap()).collect()
+    n[..len].iter().map(|&c| trynum::Word::from(c).to_u32().and_then(char::from_u32).unwrap()).collect()
 }
 
 /// A 51-code-point name that sorts as its number does.
@@ -365,14 +365,14 @@ fn nm(i: u64) -> String {
 
 /// The number in a root entry's key that `nm` made, or None.
 fn root_numeric(k: &Key) -> Option<u64> {
-    if k.ino() != ROOT_INO || k.kind() != K_DIRENT {
+    if k.ino().to_i64() != ROOT_INO || k.kind().to_i64() != K_DIRENT {
         return None;
     }
     name_of(k).strip_prefix('n').and_then(|d| d.parse().ok())
 }
 
 fn dirent_leaves(ls: &[(i64, Vec<Key>)]) -> usize {
-    ls.iter().filter(|(_, ks)| ks.iter().any(|k| k.ino() == ROOT_INO && k.kind() == K_DIRENT)).count()
+    ls.iter().filter(|(_, ks)| ks.iter().any(|k| k.ino().to_i64() == ROOT_INO && k.kind().to_i64() == K_DIRENT)).count()
 }
 
 /// The `nm` number each leaf starts with, for the leaves that start with one.
@@ -397,7 +397,7 @@ fn shaped(fill: bool) -> (Fs<MemStore>, String) {
     let l_first = root_numeric(&ls[2].1[0]).unwrap();
     let l_rest: Vec<u64> = ls[2].1[1..].iter().map(|k| root_numeric(k).unwrap()).collect();
     let to = nm(l_first);
-    let to_key = Key::dirent(ROOT_INO, &cps(&to));
+    let to_key = Key::dirent(trynum::Word::new(ROOT_INO), &cps(&to));
     if fill {
         let mut f = lp_last + 1;
         loop {
@@ -764,8 +764,8 @@ fn every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree() {
     assert_eq!(depth(&mut fs), 3, "precondition: three levels");
     let extents = |fs: &mut Fs<MemStore>, ino: i64| {
         let ls = leaves(fs);
-        let records = ls.iter().flat_map(|(_, ks)| ks).filter(|k| k.ino() == ino && k.kind() == K_EXTENT).count();
-        let spread = ls.iter().filter(|(_, ks)| ks.iter().any(|k| k.ino() == ino && k.kind() == K_EXTENT)).count();
+        let records = ls.iter().flat_map(|(_, ks)| ks).filter(|k| k.ino().to_i64() == ino && k.kind().to_i64() == K_EXTENT).count();
+        let spread = ls.iter().filter(|(_, ks)| ks.iter().any(|k| k.ino().to_i64() == ino && k.kind().to_i64() == K_EXTENT)).count();
         (records, spread)
     };
     let (records, spread) = extents(&mut fs, fb);

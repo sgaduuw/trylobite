@@ -15,7 +15,7 @@ use trynum::Word;
 use crate::fs::Fs;
 use crate::key::{self, Key};
 use crate::layout::*;
-use crate::consts::{E_INVAL, E_IO, word};
+use crate::consts::{E_INVAL, E_IO, K_INLINE, word};
 use crate::node;
 use crate::shim;
 use crate::store::{Slot, Store};
@@ -91,7 +91,7 @@ impl<S: Store> Fs<S> {
     /// items where they were: not a fresh one, which may be written early
     /// and read back checked by its own sum alone, nor the root a delete
     /// gave way to before the commit, checked the same way (Fs::child).
-    fn find_in(&mut self, b: i64, s: Slot, k: &[i64], strict: bool) -> (usize, bool) {
+    fn find_in(&mut self, b: i64, s: Slot, k: &[Word], strict: bool) -> (usize, bool) {
         let from = match self.cursor {
             Some((cb, pos, g)) if cb == b && g == self.generation => pos,
             _ => node::ITEMS,
@@ -105,7 +105,7 @@ impl<S: Store> Fs<S> {
     }
 
     /// Go down from the root to the leaf that holds `k`, or would.
-    fn descend(&mut self, k: &[i64], path: &mut Path) -> Result<()> {
+    fn descend(&mut self, k: &[Word], path: &mut Path) -> Result<()> {
         let mut b = self.root;
         let mut sum = self.live.sum; // the root's, as the root table records it
         path.depth = 0;

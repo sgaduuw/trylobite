@@ -709,7 +709,7 @@ fn zzz() -> (Vec<u8>, [usize; 2], [usize; 2], i64) {
         pos += node::size(&fs.store, s, pos);
     }
     let k = node::key(&fs.store, s, pos);
-    assert_eq!((k.ino(), k.kind()), (zzz, K_INODE), "the new last leaf ends with zzz's inode");
+    assert_eq!((k.ino().to_i64(), k.kind().to_i64()), (zzz, K_INODE), "the new last leaf ends with zzz's inode");
     (image, old.map(|b| b as usize), new.map(|b| b as usize), zzz)
 }
 
@@ -759,7 +759,7 @@ fn a_read_through_a_stale_child_fails() {
     // iget says E_IO for a record that is not there too: get tells a
     // stale leaf (E_IO) from one without the record (Ok(false)).
     let mut it = Item::new();
-    assert_eq!(fs.get(&Key::inode(zzz), &mut it), Err(E_IO));
+    assert_eq!(fs.get(&Key::inode(trynum::Word::new(zzz)), &mut it), Err(E_IO));
     assert_eq!(fs.iget(zzz).map(|n| n.ino), Err(E_IO));
     // A write goes down the same way, and must not copy the stale leaf
     // into the next commit's tree.
@@ -787,7 +787,7 @@ fn a_root_that_gives_way_to_a_stale_child_fails() {
     // records that child's sum as the root's: it must be the node its
     // parent recorded, or the commit would make a lost write the tree.
     let mut fs = new(50);
-    let keys: Vec<Key> = (1000..1500).map(Key::inode).collect();
+    let keys: Vec<Key> = (1000..1500).map(|i| Key::inode(trynum::Word::new(i))).collect();
     for k in &keys {
         fs.put(k, &[7; INODE_WORDS as usize]).unwrap();
     }
@@ -835,7 +835,7 @@ fn a_read_through_a_stale_root_fails() {
     fs.forget_cached();
     fs.store = MemStore::from_image(&copied(&image, old[0], new[0])).unwrap(); // the root's write lost
     let mut it = Item::new();
-    assert_eq!(fs.get(&Key::inode(zzz), &mut it), Err(E_IO), "a read through a stale root");
+    assert_eq!(fs.get(&Key::inode(trynum::Word::new(zzz)), &mut it), Err(E_IO), "a read through a stale root");
 }
 
 /// A commit that leaves the root as it is must not take a stale root's sum
@@ -876,7 +876,7 @@ fn a_commit_that_keeps_the_root_keeps_its_recorded_sum() {
 #[test]
 fn a_root_given_way_to_reads_before_the_commit() {
     let mut fs = new(50);
-    let keys: Vec<Key> = (1000..1500).map(Key::inode).collect();
+    let keys: Vec<Key> = (1000..1500).map(|i| Key::inode(trynum::Word::new(i))).collect();
     for k in &keys {
         fs.put(k, &[7; INODE_WORDS as usize]).unwrap();
     }
@@ -1023,7 +1023,7 @@ fn a_data_block_the_older_tree_uses_twice_damages_it() {
     let extent = crate::extent::Extent { start: d, len: 1, birth: 1, sums: [0; EXT_MAX as usize] };
     let mut e = [0; crate::tree::VALUE_MAX];
     let n = extent.value(&mut e);
-    let keys = [Key::extent(ROOT_INO + 1, 1), Key::extent(ROOT_INO + 2, 1)];
+    let keys = [Key::extent(trynum::Word::new(ROOT_INO + 1), trynum::Word::new(1)), Key::extent(trynum::Word::new(ROOT_INO + 2), trynum::Word::new(1))];
     for k in &keys {
         fs.put(k, &e[..n]).unwrap();
     }

@@ -32,7 +32,12 @@ use tryfs::ops::is_dots;
 use tryfs::tree::Item;
 use tryfs::{Fs, Inode, Key, Result, Store, Time};
 
+use trynum::{Tryte, Word};
 use win::Windows;
+
+// Code points: '.' and '/'.
+const DOT: Tryte = Tryte::new(46);
+const SLASH: Tryte = Tryte::new(47);
 
 const NF: usize = NFILE as usize;
 const NP: usize = NPROC as usize;
@@ -187,15 +192,15 @@ fn server() -> &'static mut Server {
 /// A path, as code points.
 struct Path {
     len: usize,
-    c: [i32; PATH],
+    c: [Tryte; PATH],
 }
 
 impl Path {
     const fn new() -> Path {
-        Path { len: 0, c: [0; PATH] }
+        Path { len: 0, c: [Tryte::ZERO; PATH] }
     }
 
-    fn cps(&self) -> &[i32] {
+    fn cps(&self) -> &[Tryte] {
         &self.c[..self.len]
     }
 }
@@ -465,7 +470,7 @@ impl Server {
     /// (Who::keeps_setgid). The group goes through Fs's `owner`, put back
     /// after, so tryfs and the host tool stay as they are.
     #[inline(never)]
-    fn make(&mut self, dir: &Inode, name: &[i32], typ: i64, asked: i64) -> Result<Inode> {
+    fn make(&mut self, dir: &Inode, name: &[Tryte], typ: i64, asked: i64) -> Result<Inode> {
         let mut mode = self.new_mode(asked)?;
         let inherit = dir.mode & MODE_SETGID != 0;
         let gid = if inherit { dir.gid } else { self.who.gid };
@@ -496,7 +501,7 @@ impl Server {
                 if r != 0 {
                     return Err(E_FAULT);
                 }
-                if self.tryte_at(n) == 0 {
+                if self.tryte_at(n) == Tryte::ZERO {
                     break;
                 }
                 n += 1;
@@ -507,17 +512,17 @@ impl Server {
         }
         for i in 0..n {
             let c = self.tryte_at(i);
-            if c == 0 {
+            if c == Tryte::ZERO {
                 out.len = i;
                 return Ok(());
             }
-            out.c[i] = c as i32;
+            out.c[i] = c;
         }
         Err(E_NAMETOOLONG)
     }
 
     /// Tryte `i` of the path buffer.
-    fn tryte_at(&self, i: usize) -> i64 {
+    fn tryte_at(&self, i: usize) -> Tryte {
         // The buffer's first word is centred one tryte past its start.
         let w = sys::word(sys::pathbuf().wrapping_add(1), i / 3);
         sys::trytes(w)[i % 3]
@@ -719,8 +724,8 @@ impl Server {
     fn blocks_of(&mut self, ino: i64) -> Result<i64> {
         let mut it = Item::new();
         let mut n = 0;
-        let mut k = Key::extent(ino, -1);
-        while self.fs.seek(&k, true, &mut it)? && it.key.ino() == ino && it.key.kind() == K_EXTENT {
+        let mut k = Key::extent(Word::new(ino), -Word::ONE);
+        while self.fs.seek(&k, true, &mut it)? && it.key.ino().to_i64() == ino && it.key.kind().to_i64() == K_EXTENT {
             n += it.value[EX_LEN as usize];
             k = it.key;
         }
@@ -924,7 +929,7 @@ impl Server {
         // loads, at most DEPTH (8) of NWIN (9), take the others first;
         // copy_to_scratch refuses with E_IO if the leaf took window 0.
         self.fs.store.scratch(0)?;
-        let (leaf, at, n) = self.fs.find_value(&Key::inline(ino))?.ok_or(E_NOEXEC)?;
+        let (leaf, at, n) = self.fs.find_value(&Key::inline(Word::new(ino)))?.ok_or(E_NOEXEC)?;
         let l = self.fs.node(leaf)?;
         self.fs.store.copy_to_scratch(l, at, 0, n)
     }
@@ -1046,7 +1051,7 @@ impl Server {
         let path = &mut path;
         let mut start = PATH - 1; // path.c[start..PATH - 1] so far
         let mut dir = self.cwd();
-        let mut name = [0; NAME_LEN];
+        let mut name = [Tryte::ZERO; NAME_LEN];
         while dir != ROOT_INO {
             let n = self.fs.name_in_parent(dir, &mut name)?;
             if start < n + 1 {
@@ -1055,27 +1060,27 @@ impl Server {
             start -= n;
             path.c[start..start + n].copy_from_slice(&name[..n]);
             start -= 1;
-            path.c[start] = '/' as i32;
+            path.c[start] = SLASH;
             dir = self.fs.iget(dir)?.parent;
         }
         if start == PATH - 1 {
             start -= 1;
-            path.c[start] = '/' as i32; // the root alone is /
+            path.c[start] = SLASH; // the root alone is /
         }
         let len = (PATH - 1 - start) as i64;
         if len + 1 > self.a[1] {
             return Err(E_NOROOM);
         }
-        path.c[PATH - 1] = 0;
+        path.c[PATH - 1] = Tryte::ZERO;
         let buf = self.out_trytes(&path.c[start..]);
         self.copy_out(buf, self.a[0], len + 1)?;
         Ok(len)
     }
 
     /// Lay code points out as trytes in the words buffer: its first tryte.
-    fn out_trytes(&self, cps: &[i32]) -> i64 {
+    fn out_trytes(&self, cps: &[Tryte]) -> i64 {
         let out = sys::words();
-        let c = |i: usize| cps.get(i).copied().unwrap_or(0) as i64;
+        let c = |i: usize| cps.get(i).map_or(0, |&t| Word::from(t).to_i64());
         for j in 0..cps.len().div_ceil(3) {
             let w = c(3 * j) + 19683 * (c(3 * j + 1) + 19683 * c(3 * j + 2));
             sys::set_word(out, j, w);
@@ -1387,16 +1392,16 @@ impl Server {
         if !dir.is_dir() {
             return Err(E_NOTDIR);
         }
-        let mut name = [0i32; NAME_LEN + 1];
+        let mut name = [Tryte::ZERO; NAME_LEN + 1];
         let mut it = Item::new();
         let (ino, n, next) = match f.cursor {
             Cursor::Dot => {
-                name[0] = '.' as i32;
+                name[0] = DOT;
                 (dir.ino, 1, Cursor::DotDot)
             }
             Cursor::DotDot => {
-                name[0] = '.' as i32;
-                name[1] = '.' as i32;
+                name[0] = DOT;
+                name[1] = DOT;
                 (dir.parent, 2, Cursor::First)
             }
             _ => {
@@ -1404,13 +1409,13 @@ impl Server {
                 if !self.fs.next_entry(dir.ino, after, &mut it)? {
                     return Ok(0);
                 }
-                let mut cps = [0; NAME_LEN];
-                let n = it.key.name_with(&mut cps, sys::trytes);
+                let mut cps = [Tryte::ZERO; NAME_LEN];
+                let n = it.key.name_with(&mut cps, |w| sys::trytes(w.to_i64()));
                 name[..n].copy_from_slice(&cps[..n]);
                 (it.value[DE_INO as usize], n, Cursor::After)
             }
         };
-        name[n] = 0;
+        name[n] = Tryte::ZERO;
         let buf = self.out_trytes(&name);
         // The cursor moves only once the name is out and answered: a
         // listing that reports E_FAULT, or whose caller has gone, gives

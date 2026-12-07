@@ -43,10 +43,10 @@ pub(crate) fn put(fs: &mut Fs<MemStore>, ino: i64, fb: i64, trytes: &[i64]) -> R
 pub(crate) fn extents(fs: &mut Fs<MemStore>, ino: i64) -> Vec<(i64, Extent)> {
     let mut out = Vec::new();
     let mut it = Item::new();
-    let mut k = Key::extent(ino, -1);
-    while fs.seek(&k, true, &mut it).unwrap() && it.key.ino() == ino && it.key.kind() == K_EXTENT {
+    let mut k = Key::extent(trynum::Word::new(ino), trynum::Word::new(-1));
+    while fs.seek(&k, true, &mut it).unwrap() && it.key.ino().to_i64() == ino && it.key.kind().to_i64() == K_EXTENT {
         let e = Extent::from_value(it.value()).expect("a sound extent");
-        out.push((e.first(it.key.w[2]), e));
+        out.push((e.first(it.key.w[2].to_i64()), e));
         k = it.key;
     }
     out

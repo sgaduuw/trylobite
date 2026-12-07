@@ -235,11 +235,14 @@ As landed (boot 3,347,572 steps, +9.8%; create +10.9%, ls +10.0%, lookups +7.7%,
 ### Stage 11: refactor(tryfs): keys and names (M/L, pattern 5)
 
 **Files:** `key.rs`, `store.rs` (`trytes`), `ops.rs` (name parameters only), shims where keys are built; fsd (`lib.rs` path buffer, `sys.rs` `trytes`); host tool name conversion; host tests.
-- [ ] `Key.w: [Word; KEY_WORDS]`, `Key::inode`, `extent`, `inline`, `dirent` take `Word`s, `dirent` a `&[Tryte]`. `cmp` on `Word`'s order. `pack`, `unpack`, `trytes` on `Word` and `Tryte`; `Store::trytes` returns `[Tryte; 3]`.
-- [ ] Every `&[i32]` name in `ops.rs` becomes `&[Tryte]`; `SLASH` and `DOT` are `Tryte` constants.
-- [ ] fsd's `[i32; PATH]` becomes `[Tryte; PATH]`, filled with `Tryte::new` from each tryte it extracts (one check per character).
+- [x] `Key.w: [Word; KEY_WORDS]`, `Key::inode`, `extent`, `inline`, `dirent` take `Word`s, `dirent` a `&[Tryte]`. `cmp` on `Word`'s order. `pack`, `unpack`, `trytes` on `Word` and `Tryte`; `Store::trytes` returns `[Tryte; 3]`.
+- [x] Every `&[i32]` name in `ops.rs` becomes `&[Tryte]`; `SLASH` and `DOT` are `Tryte` constants.
+- [x] fsd's `[i32; PATH]` becomes `[Tryte; PATH]`, filled with `Tryte::new` from each tryte it extracts (one check per character).
 
 **Check:** H1 to H6; stage 4's pins still pass unedited in meaning. **Done when:** green; `key.rs` at 0.
+
+As landed: `key.rs` at 0, `store.rs` at 0, `node.rs` 6 to 2 (`insert`'s value, until stage 13), `ops.rs` 51 to 30. Callers that still hold an `i64` inode or block build keys through the shims (`ops`, `data`, `inline`, `check`, `fs`). `key::trytes` splits with `Word`'s trit shifts instead of an `i64` division loop. `Key` derives `Debug` under `cfg(test)` only, since `Word` has no `Debug` outside tests (moved forward from stage 18). The host tool's `cps` refuses a code point past a tryte with `E_INVAL`, where it used to pack a word wrongly (`tools/fs.py` already refused it; new test in `tests/test_fs.py`, seen red with a version that took the name). fsd's `sys::trytes` returns `[Tryte; 3]` with `Tryte::new` on each `tex` result (unrolled: `tex` takes its position as a constant), so `servers/fsd/src/sys.rs` rises 53 to 54 by hand for its three `as i32`; fsd's `lib.rs` falls 130 to 117. fsd: 88,491 trytes, `FS_PAGES` 5, stack 9,573: 82 trytes short of a sixth page. H1 202 / 203; H2 and H3 hold; H4 2,328 passed, 1 skipped.
+
 
 ### Stage 12: refactor(tryfs): the block bit sets on B32 (S/M, pattern 7)
 

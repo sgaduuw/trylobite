@@ -299,6 +299,15 @@ def test_the_tool_refuses_a_file_that_is_not_trytes(tmp_path):
     assert "not a file of trytes" in done.stderr
 
 
+def test_the_tool_refuses_a_name_past_a_tryte(tmp_path):
+    image = tmp_path / "disk.img"
+    Filesystem.new(8).save(image)
+    tool = [fs.tryfs_binary(), "mkdir", str(image), chr(HALF + 1)]
+    done = subprocess.run(tool, capture_output=True, text=True)
+    assert done.returncode == 1
+    assert "invalid" in done.stderr
+
+
 def test_damage_is_noticed(tmp_path):
     made = Filesystem.new(6)
     made.write("a", "x" * (2 * PAGE))

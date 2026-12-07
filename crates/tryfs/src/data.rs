@@ -67,12 +67,12 @@ impl<S: Store> Fs<S> {
             let mut run = left;
             let mut found = self.cached(ino, at).map(|c| (c.first, c.e));
             if found.is_none()
-                && self.seek(&Key::extent(ino, at), true, &mut it)?
-                && it.key.ino() == ino
-                && it.key.kind() == K_EXTENT
+                && self.seek(&Key::extent(shim::w(ino), shim::w(at)), true, &mut it)?
+                && shim::i(it.key.ino()) == ino
+                && shim::i(it.key.kind()) == K_EXTENT
             {
                 let e = Extent::from_value(it.value()).ok_or(E_IO)?;
-                let first = e.first(it.key.w[2]);
+                let first = e.first(shim::i(it.key.w[2]));
                 if first <= at {
                     self.cache_extent(ino, first, &e);
                     found = Some((first, e));
@@ -201,10 +201,10 @@ impl<S: Store> Fs<S> {
         let mut it = Item::new();
         // The extent holding fb, if one does: its end and itself.
         let mut held = None;
-        if self.seek(&Key::extent(ino, fb), true, &mut it)? && it.key.ino() == ino && it.key.kind() == K_EXTENT {
+        if self.seek(&Key::extent(shim::w(ino), shim::w(fb)), true, &mut it)? && shim::i(it.key.ino()) == ino && shim::i(it.key.kind()) == K_EXTENT {
             let e = Extent::from_value(it.value()).ok_or(E_IO)?;
-            if e.first(it.key.w[2]) <= fb {
-                held = Some((it.key.w[2], e));
+            if e.first(shim::i(it.key.w[2])) <= fb {
+                held = Some((shim::i(it.key.w[2]), e));
             }
         }
         let (first, old) = match &held {
@@ -233,7 +233,7 @@ impl<S: Store> Fs<S> {
         // else near it, or near the old block. Only another extent can end
         // at fb, and only when fb begins the one holding it.
         let mut near = if old == NO_BLOCK { 0 } else { old + 1 };
-        let before = Key::extent(ino, fb);
+        let before = Key::extent(shim::w(ino), shim::w(fb));
         let mut prev = None;
         if fb > 0 && first == fb && self.get(&before, &mut it)? {
             let e = Extent::from_value(it.value()).ok_or(E_IO)?;
@@ -323,7 +323,7 @@ impl<S: Store> Fs<S> {
     /// its old limit of 9,597 trytes; the one buffer is kept.
     fn put_extent(&mut self, ino: i64, end: i64, e: &Extent, buf: &mut [i64; VALUE_MAX]) -> Result<()> {
         let n = e.value(buf);
-        self.put(&Key::extent(ino, end), &buf[..n])
+        self.put(&Key::extent(shim::w(ino), shim::w(end)), &buf[..n])
     }
 
     /// Give back inode `ino`'s data blocks from file block `from` on,
@@ -332,14 +332,14 @@ impl<S: Store> Fs<S> {
     pub fn free_data(&mut self, ino: i64, from: i64) -> Result<()> {
         let mut it = Item::new();
         loop {
-            if !self.seek(&Key::extent(ino, from), true, &mut it)? {
+            if !self.seek(&Key::extent(shim::w(ino), shim::w(from)), true, &mut it)? {
                 return Ok(());
             }
             let k = it.key;
-            if k.ino() != ino {
+            if shim::i(k.ino()) != ino {
                 return Ok(());
             }
-            if k.kind() == K_INLINE {
+            if shim::i(k.kind()) == K_INLINE {
                 // K_INLINE sorts after K_EXTENT, so this seek finds an
                 // inline file's value where it would find its extents:
                 // deleted by the key found, with no lookup of its own.
@@ -348,10 +348,10 @@ impl<S: Store> Fs<S> {
                 }
                 return Ok(());
             }
-            if k.kind() != K_EXTENT {
+            if shim::i(k.kind()) != K_EXTENT {
                 return Ok(());
             }
-            let end = k.w[2];
+            let end = shim::i(k.w[2]);
             let Some(e) = Extent::from_value(it.value()) else {
                 return Err(E_IO);
             };
@@ -365,7 +365,7 @@ impl<S: Store> Fs<S> {
                 // What stays keeps its birth and its sums, in the value
                 // `it` still holds; those of the blocks given back go.
                 let n = Extent::shorten(&mut it.value, keep);
-                self.put(&Key::extent(ino, first + keep), &it.value[..n])?;
+                self.put(&Key::extent(shim::w(ino), shim::w(first + keep)), &it.value[..n])?;
             }
         }
     }

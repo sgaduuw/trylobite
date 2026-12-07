@@ -222,7 +222,7 @@ fn a_damaged_leaf_with_inline_data_reads_as_e_io() {
     let f = file(&mut fs, "f");
     write(&mut fs, f, 0, &pattern(100)).unwrap();
     fs.commit().unwrap();
-    let (leaf, at, n) = fs.find_value(&Key::inline(f)).unwrap().expect("an inline item");
+    let (leaf, at, n) = fs.find_value(&Key::inline(trynum::Word::new(f))).unwrap().expect("an inline item");
     assert_eq!(n, 34);
 
     // On the disk: the leaf's own sum covers its inline data, so a mount
@@ -356,7 +356,7 @@ fn a_move_checks_the_leaf_it_copies_from() {
     let f = file(&mut fs, "f");
     write(&mut fs, f, 0, &[1; 2000]).unwrap();
     fs.commit().unwrap();
-    let (leaf, at, _) = fs.find_value(&Key::inline(f)).unwrap().unwrap();
+    let (leaf, at, _) = fs.find_value(&Key::inline(trynum::Word::new(f))).unwrap().unwrap();
     let image = fs.store.image();
     let mut fs = Fs::new(Drops { disk: MemStore::from_image(&image).unwrap(), leaf: None, fault: None });
     fs.mount().unwrap();
@@ -458,7 +458,7 @@ fn a_first_read_of_an_inline_file_takes_one_lookup() {
     let image = fs.store.image();
     let mut twin = counted(&image, a);
     let value = loads(&mut twin, |fs| {
-        let (b, _, n) = fs.find_value(&Key::inline(a)).unwrap().unwrap();
+        let (b, _, n) = fs.find_value(&Key::inline(trynum::Word::new(a))).unwrap().unwrap();
         assert_eq!(n, 81, "precondition: inline, 243 trytes");
         fs.node(b).unwrap();
     });
@@ -501,7 +501,7 @@ fn a_read_after_the_leaf_changes_finds_the_value_where_it_is_now() {
     write(&mut fs, a, 0, &data).unwrap();
     fs.commit().unwrap();
     file(&mut fs, "b");
-    let place = |fs: &mut Fs<MemStore>| fs.find_value(&Key::inline(a)).unwrap().unwrap();
+    let place = |fs: &mut Fs<MemStore>| fs.find_value(&Key::inline(trynum::Word::new(a))).unwrap().unwrap();
     let (leaf, _, _) = place(&mut fs);
     assert!(fs.is_fresh(leaf), "precondition: the leaf is this call's");
     let (mut moved, mut split) = (0, false);
@@ -531,7 +531,7 @@ fn a_read_after_an_abort_finds_the_value_as_committed() {
     fs.commit().unwrap();
     file(&mut fs, "b");
     assert_eq!(read(&mut fs, a).unwrap(), data);
-    let (leaf, _, _) = fs.find_value(&Key::inline(a)).unwrap().unwrap();
+    let (leaf, _, _) = fs.find_value(&Key::inline(trynum::Word::new(a))).unwrap().unwrap();
     assert!(fs.is_fresh(leaf), "precondition: the read found the value in this call's leaf");
     fs.abort();
     assert!(!fs.is_fresh(leaf), "precondition: the abort let that leaf go");

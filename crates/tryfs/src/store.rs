@@ -18,7 +18,7 @@
 //! caller's to say, by flushing in turn ([`crate::Fs::commit`] flushes
 //! the tree, then the superblock naming it).
 
-use trynum::Word;
+use trynum::{Tryte, Word};
 
 use crate::Result;
 
@@ -80,7 +80,7 @@ pub trait Store {
     /// In the leaf in slot `s`, node::find_from's answer for a walk that
     /// may start at `from` (ITEMS or an item's position), if the store
     /// can work it out faster than node::find_from's own loop.
-    fn find(&self, _s: Slot, _from: usize, _k: &[i64], _strict: bool) -> Option<(usize, bool)> {
+    fn find(&self, _s: Slot, _from: usize, _k: &[Word], _strict: bool) -> Option<(usize, bool)> {
         None
     }
 
@@ -111,7 +111,7 @@ pub trait Store {
 
     /// A word's trytes, low first (key::trytes). A store on a machine
     /// that can read them directly says so.
-    fn trytes(&self, w: i64) -> [i64; 3] {
+    fn trytes(&self, w: Word) -> [Tryte; 3] {
         crate::key::trytes(w)
     }
 

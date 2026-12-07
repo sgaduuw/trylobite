@@ -17,8 +17,8 @@ use crate::node;
 use crate::store::Store;
 use crate::tree::Item;
 
-pub(crate) fn cps(s: &str) -> Vec<i32> {
-    s.chars().map(|c| c as i32).collect()
+pub(crate) fn cps(s: &str) -> Vec<trynum::Tryte> {
+    s.chars().map(|c| trynum::Tryte::new(c as i32)).collect()
 }
 
 pub(crate) fn new(blocks: usize) -> Fs<MemStore> {
@@ -59,9 +59,9 @@ pub(crate) fn names(fs: &mut Fs<MemStore>, dir: i64) -> Vec<String> {
     let mut it = Item::new();
     let mut after = None;
     while fs.next_entry(dir, after.as_ref(), &mut it).unwrap() {
-        let mut name = [0; NAME_LEN];
+        let mut name = [trynum::Tryte::ZERO; NAME_LEN];
         let n = it.key.name(&mut name);
-        out.push(name[..n].iter().map(|&c| char::from_u32(c as u32).unwrap()).collect());
+        out.push(name[..n].iter().map(|&c| Word::from(c).to_u32().and_then(char::from_u32).unwrap()).collect());
         after = Some(it.key);
     }
     out
@@ -247,7 +247,7 @@ fn file_blocks_grow_extents_and_holes_read_as_none() {
     }
     assert_eq!(fs.bmap(f.ino, 7).unwrap(), NO_BLOCK);
     assert_eq!(fs.bmap(f.ino, 9).unwrap(), b9);
-    let extents = crate::check::records(&mut fs).unwrap().iter().filter(|r| r.key.kind() == K_EXTENT).count();
+    let extents = crate::check::records(&mut fs).unwrap().iter().filter(|r| r.key.kind().to_i64() == K_EXTENT).count();
     assert_eq!(extents, 2);
     fs.free_data(f.ino, 3).unwrap();
     let mut node = fs.iget(f.ino).unwrap();
@@ -271,7 +271,7 @@ fn file_blocks_grow_extents_and_holes_read_as_none() {
 /// The extent record of inode `ino` ending at file block `end` - 1.
 fn extent_of(fs: &mut Fs<MemStore>, ino: i64, end: i64) -> crate::extent::Extent {
     let mut it = Item::new();
-    assert!(fs.get(&crate::Key::extent(ino, end), &mut it).unwrap(), "an extent ends at {end}");
+    assert!(fs.get(&crate::Key::extent(trynum::Word::new(ino), trynum::Word::new(end)), &mut it).unwrap(), "an extent ends at {end}");
     crate::extent::Extent::from_value(it.value()).expect("a sound extent")
 }
 
@@ -309,7 +309,7 @@ fn an_extent_stops_at_ext_max() {
     let lens: Vec<i64> = crate::check::records(&mut fs)
         .unwrap()
         .iter()
-        .filter(|r| r.key.ino() == f.ino && r.key.kind() == K_EXTENT)
+        .filter(|r| r.key.ino().to_i64() == f.ino && r.key.kind().to_i64() == K_EXTENT)
         .map(|r| r.value[EX_LEN as usize])
         .collect();
     assert_eq!(lens, [EXT_MAX, 1]);
@@ -324,7 +324,7 @@ fn a_mount_refuses_an_extent_born_after_its_leaf() {
     let e = crate::extent::Extent { start: 10, len: 1, birth, sums: [0; EXT_MAX as usize] };
     let mut v = [0; crate::tree::VALUE_MAX];
     let n = e.value(&mut v);
-    fs.put(&crate::Key::extent(ROOT_INO + 1, 1), &v[..n]).unwrap();
+    fs.put(&crate::Key::extent(trynum::Word::new(ROOT_INO + 1), trynum::Word::new(1)), &v[..n]).unwrap();
     fs.commit_both().unwrap(); // both superblocks name the leaf
     let mut again = Fs::new(MemStore::from_image(&fs.store.image()).unwrap());
     assert_eq!(again.mount(), Err(E_IO));
@@ -341,7 +341,7 @@ fn a_mount_refuses_an_extent_of_the_wrong_length_or_off_the_disk() {
         let e = crate::extent::Extent { start, len, birth: fs.this_commit(), sums: [0; EXT_MAX as usize] };
         let mut v = [0; crate::tree::VALUE_MAX];
         e.value(&mut v);
-        fs.put(&crate::Key::extent(ROOT_INO + 1, len), &v[..words]).unwrap();
+        fs.put(&crate::Key::extent(trynum::Word::new(ROOT_INO + 1), trynum::Word::new(len)), &v[..words]).unwrap();
         fs.commit_both().unwrap(); // both superblocks name the leaf
         Fs::new(MemStore::from_image(&fs.store.image()).unwrap()).mount()
     };
@@ -365,7 +365,7 @@ fn giving_back_the_end_of_an_extent_keeps_its_birth_and_the_sums_before_it() {
     e.sums[..5].copy_from_slice(&[1, 2, 3, 4, 5]);
     let mut v = [0; crate::tree::VALUE_MAX];
     let n = e.value(&mut v);
-    fs.put(&crate::Key::extent(f.ino, 5), &v[..n]).unwrap();
+    fs.put(&crate::Key::extent(trynum::Word::new(f.ino), trynum::Word::new(5)), &v[..n]).unwrap();
     fs.free_data(f.ino, 3).unwrap();
     let kept = extent_of(&mut fs, f.ino, 3);
     assert_eq!((kept.start, kept.len, kept.birth), (e.start, 3, e.birth));
@@ -398,7 +398,7 @@ fn the_checker_reports_an_extent_born_after_its_leaf() {
     let e = crate::extent::Extent { start: 10, len: 1, birth, sums: [0; EXT_MAX as usize] };
     let mut v = [0; crate::tree::VALUE_MAX];
     let n = e.value(&mut v);
-    fs.put(&crate::Key::extent(f.ino, 1), &v[..n]).unwrap();
+    fs.put(&crate::Key::extent(trynum::Word::new(f.ino), trynum::Word::new(1)), &v[..n]).unwrap();
     let mut node = fs.iget(f.ino).unwrap();
     node.size = PAGE;
     fs.iput(&node).unwrap();
@@ -467,7 +467,7 @@ fn rename_moves_and_replaces() {
     assert_eq!(fs.resolve(ROOT_INO, &cps("g")).unwrap(), f.ino);
     fs.commit().unwrap();
     ok(&mut fs);
-    let mut name = [0; NAME_LEN];
+    let mut name = [trynum::Tryte::ZERO; NAME_LEN];
     let n = fs.name_in_parent(a.ino, &mut name).unwrap();
     assert_eq!(&name[..n], &cps("a2")[..]);
 }
@@ -713,24 +713,24 @@ fn a_smaller_disk_after_a_bigger_one_allocates_only_its_own_blocks() {
 #[test]
 fn an_inline_key_sorts_after_its_inodes_extents() {
     use crate::key::cmp;
-    let inline = crate::Key::inline(5);
-    assert_eq!(inline.words(), &[5, K_INLINE]);
-    let last_extent = crate::Key::extent(5, FS_MAX_BLOCKS);
+    let inline = crate::Key::inline(trynum::Word::new(5));
+    assert_eq!(inline.words(), &[Word::new(5), Word::new(K_INLINE)]);
+    let last_extent = crate::Key::extent(trynum::Word::new(5), trynum::Word::new(FS_MAX_BLOCKS));
     assert!(cmp(inline.words(), last_extent.words()).is_gt());
-    assert!(cmp(inline.words(), crate::Key::inode(6).words()).is_lt());
+    assert!(cmp(inline.words(), crate::Key::inode(trynum::Word::new(6)).words()).is_lt());
 }
 
 /// Inode `ino`'s inline value as its leaf holds it, every word
 /// (check::records reads each value whole, past an Item's VALUE_MAX).
 pub(crate) fn inline_of(fs: &mut Fs<MemStore>, ino: i64) -> Option<Vec<i64>> {
-    let k = crate::Key::inline(ino);
+    let k = crate::Key::inline(trynum::Word::new(ino));
     crate::check::records(fs).unwrap().into_iter().find(|r| r.key == k).map(|r| r.value)
 }
 
 /// Give inode `ino` the inline value `words`, written through the leaf
 /// size_value names, as its callers write.
 fn set_inline(fs: &mut Fs<MemStore>, ino: i64, words: &[i64]) {
-    let (b, at) = fs.size_value(&crate::Key::inline(ino), words.len()).unwrap();
+    let (b, at) = fs.size_value(&crate::Key::inline(trynum::Word::new(ino)), words.len()).unwrap();
     let s = fs.node(b).unwrap();
     for (i, &w) in words.iter().enumerate() {
         fs.store.set_word(s, at + i, Word::new(w));
@@ -750,7 +750,7 @@ fn size_value_inserts_zeros_then_grows_keeping_and_shrinks_cutting() {
     // A later inode, whose record sits after f's value and so moves as
     // the value grows and shrinks.
     let g = fs.create(ROOT_INO, &cps("later"), T_FILE, MODE_FILE).unwrap().ino;
-    let k = crate::Key::inline(f);
+    let k = crate::Key::inline(trynum::Word::new(f));
     let (b, at) = fs.size_value(&k, 10).unwrap();
     let s = fs.node(b).unwrap();
     assert!((0..10).all(|i| fs.store.word(s, at + i).to_i64() == 0), "a new value is zeros");
@@ -816,7 +816,7 @@ fn grow_in_a_full_leaf(first: bool) {
     }
     let f = f.unwrap();
     ok(&mut fs);
-    let (b, _) = fs.size_value(&crate::Key::inline(f), words).unwrap();
+    let (b, _) = fs.size_value(&crate::Key::inline(trynum::Word::new(f)), words).unwrap();
     let s = fs.node(fs.root).unwrap();
     assert_eq!((crate::node::level(&fs.store, s).to_i64(), crate::node::count(&fs.store, s)), (1, 2), "the leaf split in two");
     let second = crate::node::ITEMS + crate::node::size(&fs.store, s, crate::node::ITEMS);
@@ -849,7 +849,7 @@ fn size_value_refuses_a_value_past_an_eighth_of_a_leaf() {
     let f = fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap().ino;
     fs.commit().unwrap();
     let image = fs.store.image();
-    let k = crate::Key::inline(f);
+    let k = crate::Key::inline(trynum::Word::new(f));
     let most = crate::node::ROOM / 8 - IT_KEY as usize - k.len;
     assert_eq!(fs.size_value(&k, most + 1).err(), Some(E_INVAL));
     assert_eq!(fs.store.image(), image, "and changes nothing");
@@ -905,7 +905,7 @@ fn reading_an_inline_file_sized_past_its_value_is_e_io() {
 fn put_refuses_an_inline_key() {
     let mut fs = new(20);
     let f = fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap().ino;
-    let _ = fs.put(&crate::Key::inline(f), &[1, 2]);
+    let _ = fs.put(&crate::Key::inline(trynum::Word::new(f)), &[1, 2]);
 }
 
 #[test]
@@ -973,7 +973,7 @@ fn split_around(before: usize, grow: bool) -> Option<(bool, bool)> {
         n += 1;
     }
     room(&mut fs)?;
-    let k = crate::Key::inline(f);
+    let k = crate::Key::inline(trynum::Word::new(f));
     let (b, at) = fs.size_value(&k, words).unwrap();
     let s = fs.node(fs.root).unwrap();
     assert_eq!((node::level(&fs.store, s).to_i64(), node::count(&fs.store, s)), (1, 2), "before={before}: the leaf split");
@@ -1034,7 +1034,7 @@ fn with_inode_lends_the_record_the_tree_holds() {
     fs.commit().unwrap();
     let stored = |fs: &mut Fs<MemStore>, ino: i64| {
         let mut it = Item::new();
-        assert!(fs.get(&crate::key::Key::inode(ino), &mut it).unwrap());
+        assert!(fs.get(&crate::key::Key::inode(trynum::Word::new(ino)), &mut it).unwrap());
         Inode::from_words(ino, it.value())
     };
     for ino in [ROOT_INO, d.ino, f.ino] {
@@ -1107,15 +1107,15 @@ fn with_inode_lends_the_cached_inode_itself_not_a_copy() {
 }
 
 /// Every key in the tree, in order, from a walk that searches nothing.
-fn all_keys(fs: &mut Fs<MemStore>) -> Vec<Vec<i64>> {
-    let mut keys: Vec<Vec<i64>> = crate::check::records(fs).unwrap().iter().map(|r| r.key.words().to_vec()).collect();
+fn all_keys(fs: &mut Fs<MemStore>) -> Vec<Vec<Word>> {
+    let mut keys: Vec<Vec<Word>> = crate::check::records(fs).unwrap().iter().map(|r| r.key.words().to_vec()).collect();
     keys.sort_by(|a, b| crate::key::cmp(a, b));
     keys
 }
 
 /// What a search for `k` must find among `keys` (every key, in order):
 /// the first that is `k` or more, more than `k` when `strict`.
-fn first_from(keys: &[Vec<i64>], k: &[i64], strict: bool) -> Option<Vec<i64>> {
+fn first_from(keys: &[Vec<Word>], k: &[Word], strict: bool) -> Option<Vec<Word>> {
     keys.iter()
         .find(|w| match crate::key::cmp(w, k) {
             core::cmp::Ordering::Less => false,
@@ -1128,17 +1128,17 @@ fn first_from(keys: &[Vec<i64>], k: &[i64], strict: bool) -> Option<Vec<i64>> {
 /// Keys before, at and after each of `keys`: itself, its last word one
 /// less and one more, it with a word more, its first word alone, and
 /// keys before and after them all.
-fn around(keys: &[Vec<i64>]) -> Vec<Vec<i64>> {
-    let mut out = std::vec![std::vec![], std::vec![-1], std::vec![i64::MAX]];
+fn around(keys: &[Vec<Word>]) -> Vec<Vec<Word>> {
+    let mut out = std::vec![std::vec![], std::vec![-Word::ONE], std::vec![Word::MAX]];
     for k in keys {
         let last = k.len() - 1;
-        for d in [-1, 0, 1] {
+        for d in [-Word::ONE, Word::ZERO, Word::ONE] {
             let mut w = k.clone();
-            w[last] += d;
+            w[last] = w[last].wrapping_add(d);
             out.push(w);
         }
         let mut longer = k.clone();
-        longer.push(0);
+        longer.push(Word::ZERO);
         out.push(longer);
         out.push(std::vec![k[0]]);
     }
@@ -1147,7 +1147,7 @@ fn around(keys: &[Vec<i64>]) -> Vec<Vec<i64>> {
 
 /// Seek each of `probes` in the order given, at both strictnesses, and
 /// compare with what `keys` says.
-fn seeks_agree(fs: &mut Fs<MemStore>, keys: &[Vec<i64>], probes: &[Vec<i64>], what: &str) {
+fn seeks_agree(fs: &mut Fs<MemStore>, keys: &[Vec<Word>], probes: &[Vec<Word>], what: &str) {
     let mut it = Item::new();
     for p in probes {
         let mut k = crate::key::Key::empty();
@@ -1163,8 +1163,8 @@ fn seeks_agree(fs: &mut Fs<MemStore>, keys: &[Vec<i64>], probes: &[Vec<i64>], wh
 /// Probe orders that start searches before, at and after where the last
 /// one ended: rising, falling, each key then the one before it, it again
 /// and the one after, and a shuffle.
-fn orders(probes: &[Vec<i64>]) -> Vec<Vec<i64>> {
-    let mut out: Vec<Vec<i64>> = probes.to_vec();
+fn orders(probes: &[Vec<Word>]) -> Vec<Vec<Word>> {
+    let mut out: Vec<Vec<Word>> = probes.to_vec();
     out.extend(probes.iter().rev().cloned());
     for i in 1..probes.len() - 1 {
         out.extend([probes[i].clone(), probes[i - 1].clone(), probes[i].clone(), probes[i + 1].clone()]);
@@ -1308,7 +1308,7 @@ fn a_seek_after_one_in_the_same_leaf_starts_where_that_one_ended() {
     let s = fs.node(fs.root).unwrap();
     assert_eq!(crate::node::level(&fs.store, s).to_i64(), 0, "precondition: the root is a leaf");
     let keys = all_keys(&mut fs);
-    let key = |w: &[i64]| {
+    let key = |w: &[Word]| {
         let mut k = crate::key::Key::empty();
         k.w[..w.len()].copy_from_slice(w);
         k.len = w.len();
@@ -1373,7 +1373,7 @@ fn a_leaf_cursor_is_not_used_once_its_block_holds_another_leaf() {
     // which every change moves on, is what tells the remembered position
     // from one in the leaf there now.
     let mut fs = new(600);
-    let k = |i: i64| crate::key::Key::inode(1_000_000 + i);
+    let k = |i: i64| crate::key::Key::inode(trynum::Word::new(1_000_000 + i));
     for i in 0..300 {
         fs.put(&k(2 * i), &[i; 40]).unwrap();
     }
@@ -1419,7 +1419,7 @@ fn the_root_a_delete_gave_way_to_is_not_remembered() {
     // leaf, not fresh, that is checked by its own sum alone until the
     // commit, as a fresh one is, so no position in it is remembered.
     let mut fs = new(200);
-    let k = |i: i64| crate::key::Key::inode(1_000_000 + i);
+    let k = |i: i64| crate::key::Key::inode(trynum::Word::new(1_000_000 + i));
     for i in 0..200 {
         fs.put(&k(i), &[i; 40]).unwrap();
     }
@@ -1512,7 +1512,7 @@ fn verify_judges_each_damaged_leaf_as_it_always_has() {
         let s = st.zero(Word::new(2)).unwrap();
         node::init(&mut st, s, Word::new(0));
         for ino in [5, 6, 7] {
-            let k = crate::key::Key::inode(ino);
+            let k = crate::key::Key::inode(trynum::Word::new(ino));
             let end = node::end(&st, s);
             node::insert(&mut st, s, end, &k, &[ino, 2 * ino]);
         }

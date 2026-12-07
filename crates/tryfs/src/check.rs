@@ -23,6 +23,7 @@ use crate::key::{self, Key, NAME_LEN};
 use crate::layout::*;
 use crate::node;
 use crate::shim;
+use trynum::{Tryte, Word};
 use crate::ops::name_ok;
 use crate::store::Store;
 
@@ -160,28 +161,28 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
         }
     };
     let mut inodes: BTreeMap<i64, Inode> = BTreeMap::new();
-    let mut entries: Vec<(i64, Vec<i32>, i64, i64)> = Vec::new(); // dir, name, ino, type
+    let mut entries: Vec<(i64, Vec<Tryte>, i64, i64)> = Vec::new(); // dir, name, ino, type
     let mut extents: BTreeMap<i64, Vec<(i64, i64, i64)>> = BTreeMap::new(); // ino: end, start, len
     let mut inline: BTreeMap<i64, usize> = BTreeMap::new(); // ino: words
     let disk_blocks = fs.blocks;
     let in_range = |b: i64| (FS_SUPERS..disk_blocks).contains(&b);
     for r in &all {
-        let (ino, kind) = (r.key.ino(), r.key.kind());
+        let (ino, kind) = (shim::i(r.key.ino()), shim::i(r.key.kind()));
         match kind {
             K_INODE if r.key.len == 2 && r.value.len() == INODE_WORDS as usize => {
                 inodes.insert(ino, Inode::from_words(ino, &r.value));
             }
             K_DIRENT if r.value.len() == DIRENT_WORDS as usize => {
-                let mut name = [0; NAME_LEN];
+                let mut name = [Tryte::ZERO; NAME_LEN];
                 let n = r.key.name(&mut name);
-                if Key::dirent(ino, &name[..n]) != r.key {
+                if Key::dirent(shim::w(ino), &name[..n]) != r.key {
                     bad.push(format!("directory {ino}: an entry's name is not packed as names are"));
                 }
                 entries.push((ino, name[..n].to_vec(), r.value[DE_INO as usize], r.value[DE_TYPE as usize]));
             }
             K_EXTENT if r.key.len == 3 => match Extent::from_value(&r.value) {
                 Some(e) if extent_ok(&e.head(), r.seq, in_range) => {
-                    extents.entry(ino).or_default().push((r.key.w[2], e.start, e.len));
+                    extents.entry(ino).or_default().push((shim::i(r.key.w[2]), e.start, e.len));
                 }
                 Some(e) => bad.push(format!(
                     "file {ino}: an extent born at commit {}, not one up to its leaf's {}, or with blocks outside the disk",
@@ -230,7 +231,7 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
     let mut counts: BTreeMap<i64, i64> = BTreeMap::new(); // dir: entries
     let mut subdirs: BTreeMap<i64, i64> = BTreeMap::new();
     for (dir, name, ino, typ) in &entries {
-        let shown = String::from_iter(name.iter().filter_map(|&c| char::from_u32(c as u32)));
+        let shown = String::from_iter(name.iter().filter_map(|&c| Word::from(c).to_u32().and_then(char::from_u32)));
         match inodes.get(dir) {
             Some(d) if d.is_dir() => {}
             _ => bad.push(format!("an entry {shown:?} in {dir}, which is no directory")),

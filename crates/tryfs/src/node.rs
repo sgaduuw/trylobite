@@ -9,7 +9,7 @@ use trynum::Word;
 
 use crate::consts::*;
 use crate::key::{KEY_WORDS, Key};
-use crate::shim::{i, w};
+use crate::shim::w;
 use crate::store::{Slot, Store};
 use crate::Result;
 
@@ -77,20 +77,20 @@ pub fn key<S: Store>(st: &S, s: Slot, pos: usize) -> Key {
 pub fn key_into<S: Store>(st: &S, s: Slot, pos: usize, k: &mut Key) {
     let n = klen(st, s, pos).min(KEY_WORDS);
     for i in 0..n {
-        k.w[i] = self::i(st.word(s, pos + IT_KEY + i));
+        k.w[i] = st.word(s, pos + IT_KEY + i);
     }
     k.len = n;
 }
 
 /// Compare the key of the item at `pos` with `k`.
 #[inline(always)]
-pub fn cmp_key<S: Store>(st: &S, s: Slot, pos: usize, k: &[i64]) -> Ordering {
+pub fn cmp_key<S: Store>(st: &S, s: Slot, pos: usize, k: &[Word]) -> Ordering {
     let n = klen(st, s, pos);
     let at = pos + IT_KEY;
     for i in 0..n.min(k.len()) {
-        let w = self::i(st.word(s, at + i));
+        let w = st.word(s, at + i);
         if w != k[i] {
-            return if w < k[i] { Ordering::Less } else { Ordering::Greater };
+            return w.cmp(&k[i]);
         }
     }
     n.cmp(&k.len())
@@ -99,7 +99,7 @@ pub fn cmp_key<S: Store>(st: &S, s: Slot, pos: usize, k: &[i64]) -> Ordering {
 /// In a leaf: the position of the first item whose key is `k` or more
 /// (more than `k` when `strict`), or where the items end, and whether
 /// that item's key is `k`.
-pub fn find<S: Store>(st: &S, s: Slot, k: &[i64], strict: bool) -> (usize, bool) {
+pub fn find<S: Store>(st: &S, s: Slot, k: &[Word], strict: bool) -> (usize, bool) {
     find_from(st, s, ITEMS, k, strict)
 }
 
@@ -110,7 +110,7 @@ pub fn find<S: Store>(st: &S, s: Slot, k: &[i64], strict: bool) -> (usize, bool)
 /// when that item is no more than `k`, they are less than `k` too, and
 /// skipped. When it is more, the walk starts again from the first item:
 /// the answer is find's whatever `from` is.
-pub fn find_from<S: Store>(st: &S, s: Slot, from: usize, k: &[i64], strict: bool) -> (usize, bool) {
+pub fn find_from<S: Store>(st: &S, s: Slot, from: usize, k: &[Word], strict: bool) -> (usize, bool) {
     if let Some(found) = st.find(s, from, k, strict) {
         return found;
     }
@@ -124,7 +124,7 @@ pub fn find_from<S: Store>(st: &S, s: Slot, from: usize, k: &[i64], strict: bool
         // leaf is searched a word an item until the inode is k's.
         let kl = klen(st, s, pos);
         let o = match k0 {
-            Some(k0) if kl > 0 => match i(st.word(s, pos + IT_KEY)).cmp(&k0) {
+            Some(k0) if kl > 0 => match st.word(s, pos + IT_KEY).cmp(&k0) {
                 Ordering::Equal => cmp_key(st, s, pos, k),
                 o => o,
             },
@@ -150,7 +150,7 @@ pub fn find_from<S: Store>(st: &S, s: Slot, from: usize, k: &[i64], strict: bool
 /// In an inner node: the position of the item whose child holds `k`
 /// (the last whose key is `k` or less, or the first), and of the item
 /// after it, if there is one.
-pub fn child_for<S: Store>(st: &S, s: Slot, k: &[i64]) -> (usize, Option<usize>) {
+pub fn child_for<S: Store>(st: &S, s: Slot, k: &[Word]) -> (usize, Option<usize>) {
     let end = end(st, s);
     let mut pos = ITEMS;
     loop {
@@ -197,7 +197,7 @@ fn place<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, vlen: usize, v: Opt
     st.set_word(s, pos + IT_KLEN, word(k.len));
     st.set_word(s, pos + IT_VLEN, word(vlen));
     for i in 0..k.len {
-        st.set_word(s, pos + IT_KEY + i, w(k.w[i]));
+        st.set_word(s, pos + IT_KEY + i, k.w[i]);
     }
     let at = pos + IT_KEY + k.len;
     for i in 0..vlen {

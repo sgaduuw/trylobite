@@ -116,7 +116,7 @@ impl<S: Store> Fs<S> {
                 return Ok(Some((s, at, n)));
             }
         }
-        let Some((b, at, n)) = self.find_value(&Key::inline(ino))? else {
+        let Some((b, at, n)) = self.find_value(&Key::inline(shim::w(ino)))? else {
             return Ok(None);
         };
         let s = self.node(b)?;
@@ -151,7 +151,7 @@ impl<S: Store> Fs<S> {
         let (fb, off) = in_block(pos)?;
         match self.goes(ino, pos + count)? {
             Goes::Inline(words) => {
-                let (b, at) = self.size_value(&Key::inline(ino), words)?;
+                let (b, at) = self.size_value(&Key::inline(shim::w(ino)), words)?;
                 let s = self.node(b)?;
                 return fill(&mut self.store, s, 3 * at + off);
             }
@@ -179,8 +179,8 @@ impl<S: Store> Fs<S> {
             return Ok(Goes::Blocks);
         }
         let mut it = Item::new();
-        let kind = if self.seek(&Key::extent(ino, 0), false, &mut it)? && it.key.ino() == ino {
-            it.key.kind()
+        let kind = if self.seek(&Key::extent(shim::w(ino), trynum::Word::ZERO), false, &mut it)? && shim::i(it.key.ino()) == ino {
+            shim::i(it.key.kind())
         } else {
             K_INODE // neither
         };
@@ -206,7 +206,7 @@ impl<S: Store> Fs<S> {
     /// give its trytes a good sum, and the walks later in the call read
     /// the leaf again, which may come back right.
     fn to_blocks(&mut self, ino: i64) -> Result<()> {
-        let k = Key::inline(ino);
+        let k = Key::inline(shim::w(ino));
         let (leaf, at, n) = self.find_value(&k)?.ok_or(E_IO)?;
         let mut bad = false;
         let wrote = self.write_block(ino, 0, true, |st, s| {

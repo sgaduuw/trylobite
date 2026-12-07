@@ -86,7 +86,7 @@ fn pattern(path: &str, n: usize) -> Vec<i64> {
 }
 
 /// The directory a path's last name is in, and that name.
-fn parent(fs: &mut Fs<MemStore>, path: &str) -> Result<(i64, Vec<i32>)> {
+fn parent(fs: &mut Fs<MemStore>, path: &str) -> Result<(i64, Vec<trynum::Tryte>)> {
     let p = cps(path);
     let last = fs.walk_path(ROOT_INO, &p)?;
     Ok((last.dir, p[last.start..last.end].to_vec()))

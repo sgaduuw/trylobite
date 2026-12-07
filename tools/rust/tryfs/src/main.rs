@@ -45,6 +45,7 @@ use tryfs::layout::*;
 use tryfs::mem::MemStore;
 use tryfs::tree::Item;
 use tryfs::{Boot, Fs, Inode, Store, Super, Time};
+use trynum::{Tryte, Word};
 
 type Disk = Fs<MemStore>;
 
@@ -71,12 +72,13 @@ fn error_name(e: tryfs::Error) -> String {
     }
 }
 
-fn cps(s: &str) -> Vec<i32> {
-    s.chars().map(|c| c as i32).collect()
+/// A path's code points as trytes: one past a tryte is no name's.
+fn cps(s: &str) -> tryfs::Result<Vec<Tryte>> {
+    s.chars().map(|c| Word::from_i64(c as i64).and_then(Tryte::try_from_word).ok_or(tryfs::consts::E_INVAL)).collect()
 }
 
-fn text(cps: &[i32]) -> String {
-    cps.iter().map(|&c| char::from_u32(c as u32).unwrap_or('\u{fffd}')).collect()
+fn text(cps: &[Tryte]) -> String {
+    cps.iter().map(|&c| Word::from(c).to_u32().and_then(char::from_u32).unwrap_or('\u{fffd}')).collect()
 }
 
 fn now() -> Time {
@@ -127,8 +129,8 @@ fn save(fs: &Disk, image: &str) -> Result<(), String> {
 }
 
 /// The directory a path's last name is in, and that name.
-fn parent(fs: &mut Disk, path: &str) -> tryfs::Result<(i64, Vec<i32>)> {
-    let p = cps(path);
+fn parent(fs: &mut Disk, path: &str) -> tryfs::Result<(i64, Vec<Tryte>)> {
+    let p = cps(path)?;
     if p.len() > PATH_MAX as usize {
         return Err(tryfs::consts::E_NAMETOOLONG); // as the file server has it
     }
@@ -171,7 +173,7 @@ fn put(fs: &mut Disk, path: &str, trytes: &[i64]) -> tryfs::Result<()> {
 
 /// The trytes of the file `path` names.
 fn get(fs: &mut Disk, path: &str) -> tryfs::Result<Vec<i64>> {
-    let ino = fs.resolve(ROOT_INO, &cps(path))?;
+    let ino = fs.resolve(ROOT_INO, &cps(path)?)?;
     let node = fs.iget(ino)?;
     if node.is_dir() {
         return Err(tryfs::consts::E_ISDIR);
@@ -199,8 +201,8 @@ fn time_json(t: Time) -> String {
 fn inode_json(fs: &mut Disk, name: Option<&str>, node: &Inode) -> tryfs::Result<String> {
     let mut blocks = 0;
     let mut it = Item::new();
-    let mut k = tryfs::Key::extent(node.ino, -1);
-    while fs.seek(&k, true, &mut it)? && it.key.ino() == node.ino && it.key.kind() == K_EXTENT {
+    let mut k = tryfs::Key::extent(Word::new(node.ino), -Word::ONE);
+    while fs.seek(&k, true, &mut it)? && it.key.ino().to_i64() == node.ino && it.key.kind().to_i64() == K_EXTENT {
         blocks += it.value[EX_LEN as usize];
         k = it.key;
     }
@@ -358,7 +360,7 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
             String::new()
         }
         "chmod" | "chown" | "utimes" => {
-            let ino = fs.resolve(ROOT_INO, &cps(arg(1)?)).map_err(fail)?;
+            let ino = fs.resolve(ROOT_INO, &cps(arg(1)?).map_err(fail)?).map_err(fail)?;
             let mut node = fs.iget(ino).map_err(fail)?;
             match args[0] {
                 "chmod" => node.mode = number(arg(2)?)?,
@@ -376,7 +378,7 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
             String::new()
         }
         "ls" => {
-            let dir = fs.resolve(ROOT_INO, &cps(arg(1)?)).map_err(fail)?;
+            let dir = fs.resolve(ROOT_INO, &cps(arg(1)?).map_err(fail)?).map_err(fail)?;
             if !fs.iget(dir).map_err(fail)?.is_dir() {
                 return Err(fail(tryfs::consts::E_NOTDIR));
             }
@@ -384,7 +386,7 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
             let mut it = Item::new();
             let mut after = None;
             while fs.next_entry(dir, after.as_ref(), &mut it).map_err(fail)? {
-                let mut name = [0; NAME_LEN];
+                let mut name = [Tryte::ZERO; NAME_LEN];
                 let n = it.key.name(&mut name);
                 let key = it.key;
                 let node = fs.iget(it.value[DE_INO as usize]).map_err(fail)?;
@@ -396,14 +398,14 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
         }
         "stat" | "istat" => {
             let ino = match args[0] {
-                "stat" => fs.resolve(ROOT_INO, &cps(arg(1)?)).map_err(fail)?,
+                "stat" => fs.resolve(ROOT_INO, &cps(arg(1)?).map_err(fail)?).map_err(fail)?,
                 _ => number(arg(1)?)?,
             };
             let node = fs.iget(ino).map_err(fail)?;
             let json = inode_json(fs, None, &node).map_err(fail)?;
             let mut data = Vec::new();
             // An inline file has no data blocks, not one hole.
-            let inline = fs.get(&tryfs::Key::inline(ino), &mut Item::new()).map_err(fail)?;
+            let inline = fs.get(&tryfs::Key::inline(Word::new(ino)), &mut Item::new()).map_err(fail)?;
             let files = if node.is_dir() || inline { 0 } else { (node.size + PAGE - 1) / PAGE };
             for fb in 0..files {
                 data.push(fs.bmap(ino, fb).map_err(fail)?.to_string());

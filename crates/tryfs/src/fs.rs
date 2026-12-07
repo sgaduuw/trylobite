@@ -1125,8 +1125,8 @@ impl<S: Store> Fs<S> {
     /// delete, and the splits they make) starts here.
     pub(crate) fn forget_for(&mut self, k: &crate::Key) {
         self.generation = self.generation.wrapping_add(1);
-        let ino = k.ino();
-        match k.kind() {
+        let ino = shim::i(k.ino());
+        match shim::i(k.kind()) {
             K_INODE => {
                 for c in self.icache.iter_mut() {
                     if matches!(c, Some(n) if n.ino == ino) {

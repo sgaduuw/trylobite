@@ -11,7 +11,7 @@
 use tryfs::layout::*;
 use tryfs::consts::E_IO;
 use tryfs::{Result, Slot, Store};
-use trynum::Word;
+use trynum::{Tryte, Word};
 
 use crate::sys;
 
@@ -232,7 +232,7 @@ impl Store for Windows {
         unsafe { Word::from_i64_unchecked(sys::word(base(s), i)) }
     }
 
-    fn find(&self, s: Slot, from: usize, k: &[i64], strict: bool) -> Option<(usize, bool)> {
+    fn find(&self, s: Slot, from: usize, k: &[Word], strict: bool) -> Option<(usize, bool)> {
         Some(sys::find(base(s), s, self.w[s].id, from, k, strict))
     }
 
@@ -252,8 +252,8 @@ impl Store for Windows {
         sys::slot_resize(s, pos, old, new);
     }
 
-    fn trytes(&self, w: i64) -> [i64; 3] {
-        sys::trytes(w)
+    fn trytes(&self, w: Word) -> [Tryte; 3] {
+        sys::trytes(w.to_i64())
     }
 
     fn sum_words(&self, s: Slot, n: usize, skip: usize) -> Word {
