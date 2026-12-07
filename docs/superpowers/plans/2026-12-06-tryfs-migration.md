@@ -158,15 +158,17 @@ Each stage is one commit, and the suite passes after each. Sizes: S under 100 ch
 
 As landed: both tests are in `tests.rs` (they need `MemStore`). A leaf with `N_USED` of −1 is left unsealed: `seal` sums up to `N_USED`, and `ITEMS + (−1 as usize)` overflows under debug assertions (release wraps). Neither fsd nor the host tool seals a damaged node, so that is a test matter only. Widening verify's level check to `0..9` failed the table ("level 8"). Widening its `N_COUNT <= N_USED` check did not: the item walk refuses the same leaves, so verify's answer does not change.
 
-### Stage 4: test: pin key order and word edges (S)
+### Stage 4: test: pin key order and word edges (S) [done]
 
 **Files:** `crates/tryfs/src/key.rs`, `crates/tryfs/src/fs.rs` (tests).
-- [ ] `key::cmp` over keys whose words are `-WORD_MAX`, −1, 0, 1, `WORD_MAX`, and prefixes of each other; the longest name.
-- [ ] `trytes`, `pack` and `unpack` round trips at those edges, negative words included.
-- [ ] `super_block(seq)` for seq −3 to 3 and `±WORD_MAX`: today's `seq & 1`.
-- [ ] Seen to fail: swap the comparison in `cmp`; make `super_block` return `seq % 2`; restore.
+- [x] `key::cmp` over keys whose words are `-WORD_MAX`, −1, 0, 1, `WORD_MAX`, and prefixes of each other; the longest name.
+- [x] `trytes`, `pack` and `unpack` round trips at those edges, negative words included.
+- [x] `super_block(seq)` for seq −3 to 3 and `±WORD_MAX`: today's `seq & 1`.
+- [x] Seen to fail: swap the comparison in `cmp`; make `super_block` return `seq % 2`; restore.
 
 **Check:** H1. **Done when:** pinned and seen red.
+
+As landed: `keys_compare_at_a_words_edges` and `trytes_pack_and_unpack_at_the_edges` in key.rs (the longest name was already pinned by `the_longest_name_fits_a_key`; the round trip adds a longest name of negative trytes), and `parity_tests` in fs.rs. Swapping `cmp` failed three key tests; `seq % 2` failed the parity test on the negatives.
 
 ### Stage 5: feat(trynum): Word's decimal writer, and B32's count and bit (M)
 
