@@ -106,7 +106,7 @@ Each stage is one commit, and the suite passes after each. Sizes: S under 100 ch
 
 **Why first:** the performance gate compares matched builds, and the base must exist before code moves.
 
-- [x] Make a base worktree at the branch point: `git worktree add --detach /Users/ewesemann/Projects/trylobite-220-base $(git merge-base HEAD origin/main)`. Run `make clean-rust` in it before removing it at the end.
+- [x] Make a base worktree at the branch point: `git worktree add --detach ../trylobite-220-base $(git merge-base HEAD origin/main)`. Run `make clean-rust` in it before removing it at the end.
 - [x] In the base worktree, build and record:
   - `make BLOCKS=243` then `make benchmark`: the step count.
   - #201's three fsd workloads (harness below): steps for each.
