@@ -33,6 +33,7 @@ use alloc::string::String;
 use trystd::prelude::*;
 use trystd::sys::{self, Server};
 use tryfs::layout::*;
+use tryfs::consts::{E_INVAL, E_IO, E_NOBLOCK, E_NOFS};
 use tryfs::{Fs, Result, Slot, Store, check};
 
 trystd::main!(run);
@@ -91,7 +92,9 @@ impl Disk {
     /// Note a failed read: `e` is its error, returned as it is. Only
     /// E_NOBLOCK says something of the disk (it is smaller); every other
     /// error is a read that did not happen.
-    fn refuse(&mut self, e: i64) -> i64 {
+    fn refuse(&mut self, e: i64) -> tryfs::Error {
+        // A register holds a word: the E_IO is never taken.
+        let e = tryfs::Error::from_i64(e).unwrap_or(E_IO);
         if e != E_NOBLOCK {
             self.refused = true;
         }
@@ -178,9 +181,9 @@ impl Store for Disk {
 }
 
 /// What a failed mount means, as well as fsck can say.
-fn why_not(fs: &mut Fs<Disk>, e: i64) -> String {
+fn why_not(fs: &mut Fs<Disk>, e: tryfs::Error) -> String {
     if e != E_IO {
-        return String::from(io::Error::from_raw(e as i32).description());
+        return String::from(io::Error::from_raw(e.to_i32().unwrap_or(sys::E_IO)).description());
     }
     check::why_not_mounted(fs)
 }

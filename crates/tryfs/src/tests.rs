@@ -9,6 +9,7 @@ use crate::data_tests::put;
 use crate::fs::{Fs, Inode, Time, CACHED};
 use crate::key::NAME_LEN;
 use crate::layout::*;
+use crate::consts::{E_ACCES, E_EXIST, E_INVAL, E_IO, E_ISDIR, E_NAMETOOLONG, E_NOENT, E_NOFS, E_NOSPC, E_NOTDIR, E_NOTEMPTY};
 use crate::mem::MemStore;
 use crate::node;
 use crate::store::Store;
@@ -425,7 +426,7 @@ fn a_full_disk_says_so_and_changes_nothing() {
                 }
                 match fs.commit() {
                     Ok(()) => fb += 1,
-                    Err(e) => panic!("{e}"),
+                    Err(e) => panic!("{e:?}"),
                 }
             }
             Err(e) => {
@@ -489,7 +490,7 @@ fn a_mixed_workload_against_a_model() {
                     assert!(!model.contains_key(&name));
                     model.insert(name, node.ino);
                 }
-                Err(e) => assert!(e == E_EXIST && model.contains_key(&name), "{e}"),
+                Err(e) => assert!(e == E_EXIST && model.contains_key(&name), "{e:?}"),
             },
             2 => match fs.unlink(ROOT_INO, &cps(&name)) {
                 Ok(()) => assert!(model.remove(&name).is_some()),
@@ -1452,7 +1453,7 @@ fn the_root_a_delete_gave_way_to_is_not_remembered() {
 /// 32-bit `as usize` would take them for small ones.
 type Damage = fn(&mut MemStore, usize);
 
-fn damages() -> Vec<(&'static str, Damage, Result<(), i64>, bool)> {
+fn damages() -> Vec<(&'static str, Damage, crate::Result<()>, bool)> {
     fn add(st: &mut MemStore, s: usize, i: usize, d: i64) {
         let w = st.word(s, i);
         st.set_word(s, i, w + d);

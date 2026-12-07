@@ -16,6 +16,7 @@ use crate::fs::{Fs, Time};
 use crate::inline::Span;
 use crate::inline_tests::{read, write};
 use crate::layout::*;
+use crate::consts::E_NOSPC;
 use crate::mem::MemStore;
 use crate::tests::{cps, names, new, ok};
 
@@ -47,7 +48,7 @@ impl Rng {
 }
 
 fn ino_of(fs: &mut Fs<MemStore>, name: &str) -> i64 {
-    fs.resolve(ROOT_INO, &cps(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+    fs.resolve(ROOT_INO, &cps(name)).unwrap_or_else(|e| panic!("{name}: {e:?}"))
 }
 
 /// Every file on `fs` and its trytes, read through read_at.
@@ -81,7 +82,7 @@ fn read_some(fs: &mut Fs<MemStore>, rng: &mut Rng, model: &Model, what: &str) {
             fs.store.uncheck(b as usize);
         }
     }
-    match fs.read_at(ino, pos).unwrap_or_else(|e| panic!("{what}: read {name} at {pos}: {e}")) {
+    match fs.read_at(ino, pos).unwrap_or_else(|e| panic!("{what}: read {name} at {pos}: {e:?}")) {
         Span::Zeros => assert!(want.iter().all(|&t| t == 0), "{what}: {name} at {pos} read as zeros"),
         // A MemStore's slot is its block.
         Span::At(s, i) => assert_eq!(&fs.store.trytes(s as i64)[i..i + n], want, "{what}: {name} at {pos}"),
@@ -157,7 +158,7 @@ fn run(seed: u64, blocks: usize, steps: usize) -> Ends {
     let mut ends = Ends::default();
     for step in 0..steps {
         let what = std::format!("seed {seed}, {blocks} blocks, call {step}");
-        fs.settle().unwrap_or_else(|e| panic!("{what}: settle: {e}"));
+        fs.settle().unwrap_or_else(|e| panic!("{what}: settle: {e:?}"));
         // How the call ends, chosen first: a power cut is armed before
         // it changes anything, as the store asks.
         let end = rng.range(0, 9);
@@ -190,7 +191,7 @@ fn run(seed: u64, blocks: usize, steps: usize) -> Ends {
             }
             ends.cuts += 1;
         } else {
-            fs.commit().unwrap_or_else(|e| panic!("{what}: commit: {e}"));
+            fs.commit().unwrap_or_else(|e| panic!("{what}: commit: {e:?}"));
             model = working;
             ends.commits += 1;
         }
@@ -205,7 +206,7 @@ fn run(seed: u64, blocks: usize, steps: usize) -> Ends {
             } else {
                 fs.store = MemStore::from_image(&disk);
             }
-            fs.mount().unwrap_or_else(|e| panic!("{what}: mount after a cut: {e}"));
+            fs.mount().unwrap_or_else(|e| panic!("{what}: mount after a cut: {e:?}"));
         }
         assert_eq!(state(&mut fs), model, "{what}");
         read_some(&mut fs, &mut rng, &model, &what);

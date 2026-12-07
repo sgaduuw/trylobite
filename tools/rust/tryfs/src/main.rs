@@ -49,7 +49,8 @@ use tryfs::{Boot, Fs, Inode, Store, Super, Time};
 type Disk = Fs<MemStore>;
 
 /// What an E_ number is called.
-fn error_name(e: i64) -> String {
+fn error_name(e: tryfs::Error) -> String {
+    let e = e.to_i64();
     let names = [
         (E_NOFS, "no filesystem"),
         (E_NOENT, "no such file or directory"),
@@ -122,7 +123,7 @@ fn save(fs: &Disk, image: &str) -> Result<(), String> {
 fn parent(fs: &mut Disk, path: &str) -> tryfs::Result<(i64, Vec<i32>)> {
     let p = cps(path);
     if p.len() > PATH_MAX as usize {
-        return Err(E_NAMETOOLONG); // as the file server has it
+        return Err(tryfs::consts::E_NAMETOOLONG); // as the file server has it
     }
     let last = fs.walk_path(ROOT_INO, &p)?;
     Ok((last.dir, p[last.start..last.end].to_vec()))
@@ -136,7 +137,7 @@ fn put(fs: &mut Disk, path: &str, trytes: &[i64]) -> tryfs::Result<()> {
     let ino = match fs.lookup(&node, &name)? {
         Some(ino) => {
             if fs.iget(ino)?.is_dir() {
-                return Err(E_ISDIR);
+                return Err(tryfs::consts::E_ISDIR);
             }
             fs.truncate(ino)?;
             ino
@@ -166,7 +167,7 @@ fn get(fs: &mut Disk, path: &str) -> tryfs::Result<Vec<i64>> {
     let ino = fs.resolve(ROOT_INO, &cps(path))?;
     let node = fs.iget(ino)?;
     if node.is_dir() {
-        return Err(E_ISDIR);
+        return Err(tryfs::consts::E_ISDIR);
     }
     let mut out = Vec::with_capacity(node.size as usize);
     while (out.len() as i64) < node.size {
@@ -251,12 +252,12 @@ fn boot(fs: &mut Disk, image: &[i64], page: i64, entry: i64) -> tryfs::Result<()
         b += 1;
     }
     if run < n {
-        return Err(E_NOSPC);
+        return Err(tryfs::consts::E_NOSPC);
     }
     for (k, chunk) in image.chunks(PAGE as usize).enumerate() {
         let b = first + k as i64;
         if !fs.alloc_at(b) {
-            return Err(E_NOSPC); // the run is free, but filling it would take the reserve
+            return Err(tryfs::consts::E_NOSPC); // the run is free, but filling it would take the reserve
         }
         let s = fs.store.zero(b)?;
         fs.store.set_trytes(s, chunk);
@@ -315,7 +316,7 @@ fn number(s: &str) -> Result<i64, String> {
 
 /// Run one command on a mounted filesystem: what to print.
 fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
-    let fail = |e: i64| error_name(e);
+    let fail = |e: tryfs::Error| error_name(e);
     let arg = |i: usize| args.get(i).copied().ok_or_else(|| format!("{}: too few arguments", args[0]));
     let out = match args[0] {
         "mkdir" => {
@@ -370,7 +371,7 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
         "ls" => {
             let dir = fs.resolve(ROOT_INO, &cps(arg(1)?)).map_err(fail)?;
             if !fs.iget(dir).map_err(fail)?.is_dir() {
-                return Err(fail(E_NOTDIR));
+                return Err(fail(tryfs::consts::E_NOTDIR));
             }
             let mut lines = String::new();
             let mut it = Item::new();

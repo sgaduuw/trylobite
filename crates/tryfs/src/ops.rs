@@ -12,6 +12,7 @@
 use crate::fs::{Fs, Inode, Time};
 use crate::key::{Key, NAME_LEN};
 use crate::layout::*;
+use crate::consts::{E_ACCES, E_EXIST, E_INVAL, E_IO, E_ISDIR, E_NAMETOOLONG, E_NOENT, E_NOTDIR, E_NOTEMPTY};
 use crate::store::Store;
 use crate::tree::Item;
 use crate::Result;

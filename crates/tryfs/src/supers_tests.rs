@@ -8,6 +8,7 @@ use crate::check::check;
 use crate::data_tests::put;
 use crate::fs::{Boot, Fs, Root, Super, Time, read_root, word_of, write_root};
 use crate::layout::*;
+use crate::consts::{E_INVAL, E_IO, E_NOFS};
 use crate::mem::MemStore;
 use crate::node;
 use crate::store::Store;

@@ -13,6 +13,7 @@ use core::cmp::Ordering;
 use crate::fs::Fs;
 use crate::key::{self, Key};
 use crate::layout::*;
+use crate::consts::{E_INVAL, E_IO};
 use crate::node;
 use crate::store::{Slot, Store};
 use crate::Result;

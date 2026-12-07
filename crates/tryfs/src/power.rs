@@ -11,6 +11,7 @@ use crate::check::check;
 use crate::data_tests::put;
 use crate::fs::{Fs, Super, Time};
 use crate::layout::*;
+use crate::consts::{E_IO, E_NOSPC};
 use crate::mem::MemStore;
 use crate::store::Store;
 use crate::tests::{counts_ok, cps, flip, names, remount};
@@ -188,7 +189,7 @@ pub(crate) fn mounted(image: &[u8], what: impl core::fmt::Display) -> Fs<MemStor
     let mut fs = Fs::new(MemStore::from_image(image));
     fs.now = NOW;
     if let Err(e) = fs.mount() {
-        panic!("{what}: mount: {e}");
+        panic!("{what}: mount: {e:?}");
     }
     counts_ok(&fs);
     fs
@@ -229,7 +230,7 @@ pub(crate) fn cut_run(before: &[u8], op: &Op, k: usize, torn: usize) -> (Result<
     let mut fs = mounted(before, format_args!("before {op:?}"));
     fs.store.cut_after(k, torn);
     if let Err(e) = apply(&mut fs, op) {
-        panic!("{op:?}: {e}"); // no write happens before the commit
+        panic!("{op:?}: {e:?}"); // no write happens before the commit
     }
     let result = fs.commit();
     counts_ok(&fs);
@@ -255,7 +256,7 @@ fn full_image() -> Vec<u8> {
             fs.iput(&node)
         });
         if let Err(e) = wrote {
-            assert_eq!(e, E_NOSPC, "the fill ended in {e}");
+            assert_eq!(e, E_NOSPC, "the fill ended in {e:?}");
             fs.abort();
             return fs.store.image();
         }
@@ -713,7 +714,7 @@ fn a_cut_before_a_release_comes_up_at_the_reserve_and_recovers() {
             fs.iput(&node)
         });
         if let Err(e) = wrote {
-            assert_eq!(e, E_NOSPC, "the fill ended in {e}");
+            assert_eq!(e, E_NOSPC, "the fill ended in {e:?}");
             fs.abort();
             break;
         }
@@ -748,7 +749,7 @@ fn a_cut_before_a_release_comes_up_at_the_reserve_and_recovers() {
         least = least.min(up.free_blocks() - up.reserve());
         up.settle().unwrap(); // the first changing call's first step
         assert!(up.free_blocks() > up.reserve(), "{what}: settling freed the hold");
-        up.unlink(ROOT_INO, &cps(other)).unwrap_or_else(|e| panic!("{what}, then rm {other}: {e}"));
+        up.unlink(ROOT_INO, &cps(other)).unwrap_or_else(|e| panic!("{what}, then rm {other}: {e:?}"));
         up.commit().unwrap();
         up.settle().unwrap(); // the write's call settles first, as every changing call
         assert!(up.free_blocks() > up.reserve(), "{what}: the rm's hold freed for the write");

@@ -22,6 +22,7 @@
 use crate::fs::{Fs, CACHED};
 use crate::key::Key;
 use crate::layout::*;
+use crate::consts::{E_FBIG, E_IO};
 use crate::node;
 use crate::store::{Slot, Store};
 use crate::tree::Item;

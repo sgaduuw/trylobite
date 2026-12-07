@@ -9,6 +9,7 @@
 //! naming it, on its own.
 
 use tryfs::layout::*;
+use tryfs::consts::E_IO;
 use tryfs::{Result, Slot, Store};
 
 use crate::sys;
@@ -60,7 +61,7 @@ pub fn first_tryte(k: usize) -> i64 {
 impl Windows {
     pub const fn new() -> Windows {
         let none = Win { block: NONE, used: 0, dirty: false, checked: false, node: false, id: 0 };
-        Windows { disk: E_NOPROC, w: [none; NW], clock: 0, seq: 0, gens: 0, made: 0 }
+        Windows { disk: tryfs::layout::E_NOPROC, w: [none; NW], clock: 0, seq: 0, gens: 0, made: 0 }
     }
 
     /// Window `k` holds block `b` afresh: nothing of what it held, its slot
@@ -84,7 +85,8 @@ impl Windows {
         if self.made & (1 << k) == 0 {
             let r = sys::call(SYS_WINDOW, k as i64, 0, 0, 0, 0);
             if r < 0 {
-                return Err(r);
+                // A register holds a word: the E_IO is never taken.
+                return Err(tryfs::Error::from_i64(r).unwrap_or(E_IO));
             }
             self.made |= 1 << k;
         }

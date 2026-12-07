@@ -26,6 +26,7 @@ mod win;
 
 use tryfs::key::NAME_LEN;
 use tryfs::layout::*;
+use tryfs::consts::{E_ACCES, E_BADF, E_BUSY, E_EXIST, E_FAULT, E_INVAL, E_IO, E_ISDIR, E_MFILE, E_NAMETOOLONG, E_NOENT, E_NOEXEC, E_NOFS, E_NOMEM, E_NOPROC, E_NOROOM, E_NOTDIR, E_PERM};
 use tryfs::inline::Span;
 use tryfs::ops::is_dots;
 use tryfs::tree::Item;
@@ -168,7 +169,7 @@ fn server() -> &'static mut Server {
     let at = (start + 7) & !7; // as Rust aligns an i64
     let end = at + core::mem::size_of::<Server>() as i64;
     if sys::call(SYS_BRK, end, 0, 0, 0, 0) < 0 {
-        sys::exit(E_NOMEM);
+        sys::exit(E_NOMEM.to_i64());
     }
     let p = at as usize as *mut Server;
     unsafe {
@@ -216,7 +217,7 @@ fn reads_only(op: i64) -> bool {
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
-    sys::exit(E_IO)
+    sys::exit(E_IO.to_i64())
 }
 
 /// Start here (servers/fsd/fsd.s): find the disk server, waiting for it to
@@ -258,7 +259,7 @@ impl Server {
             // not whoever opened the descriptor or called last. Other
             // descriptor calls were checked when the file was opened.
             if let Err(e) = self.whom() {
-                sys::call(SYS_REPLY, self.caller, e, 0, 0, 0);
+                sys::call(SYS_REPLY, self.caller, e.to_i64(), 0, 0, 0);
                 return;
             }
         }
@@ -295,7 +296,7 @@ impl Server {
         }
         let answer = match result {
             Ok(v) => v,
-            Err(e) => e,
+            Err(e) => e.to_i64(),
         };
         if sys::call(SYS_REPLY, self.caller, answer, 0, 0, 0) == 0 && result.is_ok() {
             self.take();
@@ -619,7 +620,7 @@ impl Server {
         // on is answered, and the answer frees it.
         let fd = sys::call(SYS_RESERVE, self.caller, 0, 0, 0, 0);
         if fd < 0 {
-            return Err(fd);
+            return Err(tryfs::Error::from_i64(fd).unwrap_or(E_IO));
         }
         let access = flags % 3;
         let creat = (flags / O_CREAT as i32) % 3 == 1;
@@ -678,7 +679,7 @@ impl Server {
         // ended meanwhile: the open is on the disk, and nobody holds it.
         let filled = sys::call(SYS_FILL, self.caller, fd, h as i64, 0, 0);
         if filled < 0 {
-            return Err(filled);
+            return Err(tryfs::Error::from_i64(filled).unwrap_or(E_IO));
         }
         self.files[h] = File { ino, pos: 0, flags, cursor: Cursor::Dot, after: Key::empty() };
         Ok(fd)
@@ -829,7 +830,7 @@ impl Server {
         // The access time goes first, committed or dropped: the windows
         // are about to hold the program, so none may be dirty.
         self.accessed(ino);
-        let mut child = E_NOPROC;
+        let mut child = tryfs::layout::E_NOPROC;
         let mut fb = 0; // the next block to hand over
         loop {
             let n = ((end - fb * PAGE + PAGE - 1) / PAGE).min(NWIN);
@@ -862,7 +863,7 @@ impl Server {
                     sys::addr(runas) + SA_RUNAS,
                 );
                 if child < 0 {
-                    return Err(child);
+                    return Err(tryfs::Error::from_i64(child).unwrap_or(E_IO));
                 }
                 let here = self.cwd.get(self.whose as usize).copied().unwrap_or(NO_INO);
                 if let Some(c) = self.cwd.get_mut(child as usize) {

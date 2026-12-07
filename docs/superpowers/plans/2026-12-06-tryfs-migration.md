@@ -209,15 +209,16 @@ As landed: before the Makefile change, `touch crates/trynum/src/word.rs` left `m
 
 As landed: `undo` is a `Vec<Option<Vec<i64>>>`, `dirty` and `checked` `Vec<bool>`s, and one list, `kept`, holds the blocks `undo` holds: every change keeps its block before marking it dirty, so flush (the dirty ones among them, sorted) and discard (all of them) walk that list and never the disk. H1 release 10.9 s and debug 13.3 s against 12.1 s and 14.7 s at stage 0: faster, no exception needed. Seen red: discard not restoring (1 test), flush not clearing the undo (4). H2 and H3 hold; `mem.rs` `alloc-other` 8 to 0.
 
-### Stage 9: refactor(tryfs): consts, Word errors and the shims (M)
+### Stage 9: refactor(tryfs): consts, Word errors and the shims (M) [done]
 
 **Files:** new `crates/tryfs/src/consts.rs` and `crates/tryfs/src/shim.rs`; `lib.rs`; every tryfs module that names an `E_*`; the host tests; `servers/fsd/src/{lib,win}.rs`, `sbin/fsck/main.rs`, `tools/rust/tryfs/src/main.rs` where they read a tryfs error.
-- [ ] `consts.rs` as pattern 3, with a test that each `Word` constant equals `layout`'s value and each offset its `usize`.
-- [ ] `shim.rs` as pattern 11, `pub(crate)`.
-- [ ] `pub type Error = Word;`. Each module adds an explicit `use crate::consts::{E_IO, ...}`, which shadows the `layout` glob. Callers: `Err(tryfs::consts::E_IO)` in their `Store`, `e.to_i64()` where they reply or compare.
+- [x] `consts.rs` as pattern 3, with a test that each `Word` constant equals `layout`'s value and each offset its `usize`.
+- [ ] `shim.rs` as pattern 11, `pub(crate)`. Moved to stage 10, its first user.
+- [x] `pub type Error = Word;`. Each module adds an explicit `use crate::consts::{E_IO, ...}`, which shadows the `layout` glob. Callers: `Err(tryfs::consts::E_IO)` in their `Store`, `e.to_i64()` where they reply or compare.
 
 **Check:** H1, H2, H3, H4, H5 (`lib.rs` 1 → 0). **Done when:** green.
 
+As landed: `consts.rs` has the 109 names tryfs uses (55 `Word` values, 54 `usize` offsets) and every other `E_` in layout as well, because fsd's own functions return `tryfs::Result`, so its errors became `Word`s with tryfs's: fsd and fsck import their `E_` names from `tryfs::consts` as tryfs's modules do. Where a kernel call's `i64` result becomes an error, `tryfs::Error::from_i64(r).unwrap_or(E_IO)` (a register holds a word, so the `E_IO` is never taken); where an `E_` is a process-number sentinel (`E_NOPROC` in fsd), it stays `layout`'s `i64`. The host tool names `tryfs::consts::E_*` at its five `Err` sites and `error_name` takes the error. `shim.rs` waits for stage 10, its first user. Seen red: the consts test with `N_COUNT` set from `N_USED`; `tests/test_files.py` with fsd's reply off by one. H1 201 / 202, H2 and H3 hold, H4 2,324 passed, H5: `lib.rs` 1 to 0 and fsck 29 to 26.
 ### Stage 10: refactor(tryfs): Store, node and sum speak Word (L, decision 1)
 
 **Files:** `store.rs`, `node.rs`, `sum.rs`, `mem.rs`; shims in `fs.rs`, `tree.rs`, `check.rs`, `data.rs`, `inline.rs`; `servers/fsd/src/win.rs` and `sys.rs`; `sbin/fsck/main.rs`; host tests.

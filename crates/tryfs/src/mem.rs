@@ -10,6 +10,7 @@
 use std::vec::Vec;
 
 use crate::layout::*;
+use crate::consts::E_IO;
 use crate::store::{Slot, Store};
 use crate::Result;
 

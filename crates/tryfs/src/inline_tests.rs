@@ -9,6 +9,7 @@ use crate::fs::Fs;
 use crate::inline::Span;
 use crate::key::Key;
 use crate::layout::*;
+use crate::consts::{E_FBIG, E_IO, E_NOSPC};
 use crate::mem::{join, MemStore};
 use crate::store::{Slot, Store};
 use crate::tests::{cps, inline_of, new, ok, remount};

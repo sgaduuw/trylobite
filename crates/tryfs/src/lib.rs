@@ -36,6 +36,7 @@ pub mod layout {
 }
 
 pub mod bits;
+pub mod consts;
 pub mod data;
 pub mod extent;
 pub mod fs;
@@ -56,8 +57,8 @@ pub use fs::{Boot, Fs, Inode, Root, Super, Time};
 pub use key::Key;
 pub use store::{Slot, Store};
 
-/// A failure: one of include/layout.s's E_ numbers.
-pub type Error = i64;
+/// A failure: one of include/layout.s's E_ numbers ([`consts`]).
+pub type Error = trynum::Word;
 pub type Result<T> = core::result::Result<T, Error>;
 
 #[cfg(all(test, feature = "std"))]

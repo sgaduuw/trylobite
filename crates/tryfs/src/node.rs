@@ -7,6 +7,7 @@ use core::cmp::Ordering;
 
 use crate::key::{KEY_WORDS, Key};
 use crate::layout::*;
+use crate::consts::E_IO;
 use crate::store::{Slot, Store};
 use crate::Result;
 

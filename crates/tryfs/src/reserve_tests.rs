@@ -9,6 +9,7 @@ use crate::fs::{Fs, Time};
 use crate::inline_tests::write;
 use crate::key::{Key, NAME_LEN};
 use crate::layout::*;
+use crate::consts::{E_IO, E_NOENT, E_NOSPC};
 use crate::mem::MemStore;
 use crate::node;
 use crate::store::Store;
@@ -38,7 +39,7 @@ fn the_reserve_is_a_share_of_the_disk_up_to_reserve_blocks() {
 /// until one fails, which is aborted: its error, the blocks free when it
 /// failed (counted before the abort gives back what the call took) and
 /// how many blocks were written.
-fn fill(fs: &mut Fs<MemStore>, ino: i64) -> (i64, i64, i64) {
+fn fill(fs: &mut Fs<MemStore>, ino: i64) -> (crate::Error, i64, i64) {
     let mut n = 0;
     loop {
         let wrote = put(fs, ino, n, &[]).and_then(|_| {
@@ -665,7 +666,7 @@ fn peak(image: &[u8], call: &dyn Fn(&mut Fs<MemStore>) -> crate::Result<()>) -> 
         match call(&mut fs) {
             Ok(()) => return k,
             Err(E_NOSPC) => {}
-            Err(e) => panic!("the call failed with {e} at {k} free"),
+            Err(e) => panic!("the call failed with {e:?} at {k} free"),
         }
     }
     panic!("the call needs more than 60 blocks");

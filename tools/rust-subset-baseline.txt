@@ -108,7 +108,6 @@ crates/tryfs/src/fs.rs	int-binary	99
 crates/tryfs/src/inline.rs	int-binary	17
 crates/tryfs/src/key.rs	derive-debug	1
 crates/tryfs/src/key.rs	int-binary	30
-crates/tryfs/src/lib.rs	int-binary	1
 crates/tryfs/src/node.rs	int-binary	24
 crates/tryfs/src/ops.rs	int-binary	51
 crates/tryfs/src/store.rs	int-binary	11
@@ -214,7 +213,7 @@ kernel/rust/trykern/src/word.rs	int-binary	11
 kernel/rust/trykern/src/word.rs	unsafe-no-safety	8
 sbin/dhcp/main.rs	int-binary	19
 sbin/fsck/main.rs	fmt-macro	10
-sbin/fsck/main.rs	int-binary	29
+sbin/fsck/main.rs	int-binary	26
 sbin/fsck/main.rs	unsafe-no-safety	3
 sbin/httpd/main.rs	alloc-other	5
 sbin/httpd/main.rs	core-fmt	1

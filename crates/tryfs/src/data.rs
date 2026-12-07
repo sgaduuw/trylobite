@@ -16,6 +16,7 @@ use crate::extent::Extent;
 use crate::fs::{CachedExtent, Fs};
 use crate::key::Key;
 use crate::layout::*;
+use crate::consts::{E_FBIG, E_IO};
 use crate::store::{Slot, Store};
 use crate::tree::{Item, VALUE_MAX};
 use crate::Result;

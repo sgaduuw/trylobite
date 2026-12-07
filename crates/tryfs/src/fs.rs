@@ -29,6 +29,7 @@
 use crate::bits::Bits;
 use crate::extent::{Extent, ExtentHead, extent_ok};
 use crate::layout::*;
+use crate::consts::{E_INVAL, E_IO, E_NOFS, E_NOMEM, E_NOSPC};
 use crate::node;
 use crate::store::{Slot, Store};
 use crate::Result;
