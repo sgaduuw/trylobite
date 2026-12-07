@@ -17,6 +17,15 @@ from tests import kernel
 
 ROOT = kernel.ROOT
 
+# A guard against a hang, not a measure of speed: each test waits for a
+# child pytest to finish, or to make `waiting`, and gives up only if it
+# does not. Starting pytest and its workers takes under 2 s on an idle
+# machine, but 43 to 94 s with 4 to 6 times as many busy processes as
+# cores (measured with busy loops, harsher than a suite plus one more
+# checkout). 300 s is 3 times the worst of those; a bigger load would
+# need a bigger number.
+HANG_LIMIT = 300
+
 # A run's tests: each makes a disk in the work directory, one fails, one
 # has a process of its own import tests/kernel.py and do the same, and one
 # builds on the prebuild pool, whose processes import it too.
@@ -94,25 +103,28 @@ def left(tmp_path) -> list[str]:
 
 def test_a_run_with_a_failure_leaves_no_work_directory(tmp_path):
     run = pytest_run(tmp_path, TESTS)
-    out, _ = run.communicate(timeout=120)
+    out, _ = run.communicate(timeout=HANG_LIMIT)
     assert "1 failed, 3 passed" in out, out
     assert left(tmp_path) == []
 
 
 def test_a_parallel_run_leaves_no_work_directory(tmp_path):
     run = pytest_run(tmp_path, TESTS, "-n", "2")
-    out, _ = run.communicate(timeout=120)
+    out, _ = run.communicate(timeout=HANG_LIMIT)
     assert "3 passed" in out and "1 failed" in out, out
     assert left(tmp_path) == []
 
 
 def test_an_interrupted_run_leaves_no_work_directory(tmp_path):
     run = pytest_run(tmp_path, WAITS, "-n", "2")
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + HANG_LIMIT
     while not (tmp_path / "waiting").exists():
-        assert run.poll() is None and time.monotonic() < deadline, run.stdout.read()
+        assert run.poll() is None, run.stdout.read()
+        assert time.monotonic() < deadline, (
+            f"hang guard: the child never reached its waiting test in {HANG_LIMIT} s"
+        )
         time.sleep(0.1)
     os.killpg(run.pid, signal.SIGINT)  # as a terminal's Ctrl-C does
-    out, _ = run.communicate(timeout=60)
+    out, _ = run.communicate(timeout=HANG_LIMIT)
     assert "KeyboardInterrupt" in out, out
     assert left(tmp_path) == []
