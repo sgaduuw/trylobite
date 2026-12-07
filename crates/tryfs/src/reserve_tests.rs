@@ -1,5 +1,7 @@
 //! The blocks a full disk keeps back for the calls that free space.
 
+use trynum::Word;
+
 use std::format;
 use std::string::String;
 use std::vec::Vec;
@@ -330,14 +332,14 @@ pub(crate) fn leaves(fs: &mut Fs<MemStore>) -> Vec<(i64, Vec<Key>)> {
 
 fn walk(fs: &mut Fs<MemStore>, b: i64, out: &mut Vec<(i64, Vec<Key>)>) {
     let s = fs.node(b).unwrap();
-    let level = node::level(&fs.store, s);
+    let level = node::level(&fs.store, s).to_i64();
     let end = node::end(&fs.store, s);
     let (mut pos, mut keys, mut kids) = (node::ITEMS, Vec::new(), Vec::new());
     while pos < end {
         if level == 0 {
             keys.push(node::key(&fs.store, s, pos));
         } else {
-            kids.push(node::value(&fs.store, s, pos, CH_BLOCK as usize));
+            kids.push(node::value(&fs.store, s, pos, CH_BLOCK as usize).to_i64());
         }
         pos += node::size(&fs.store, s, pos);
     }
@@ -524,8 +526,8 @@ fn an_access_time_that_meets_a_damaged_node_still_fails() {
     fs.commit().unwrap();
     let dir = fs.iget(ROOT_INO).unwrap(); // cached by the create
     fs.iget(a).unwrap(); // cached, so the due check reads no node
-    let s = fs.store.load(fs.root).unwrap();
-    fs.store.set_word(s, N_SUM as usize, 1); // the root no longer matches RT_SUM
+    let s = fs.store.load(Word::new(fs.root)).unwrap();
+    fs.store.set_word(s, N_SUM as usize, Word::new(1)); // the root no longer matches RT_SUM
     // Precondition: a walk through the root now fails.
     assert_eq!(fs.lookup(&dir, &cps("zz")), Err(E_IO));
     fs.now = Time { secs: 1_900_000_000, nanos: 0 };
@@ -656,7 +658,7 @@ fn an_access_time_from_the_reserve_commits_and_settles() {
 /// mount; a refusal at k free is E_NOSPC, and the search stops at 60.
 fn peak(image: &[u8], call: &dyn Fn(&mut Fs<MemStore>) -> crate::Result<()>) -> i64 {
     for k in 0..=60 {
-        let mut fs = Fs::new(MemStore::from_image(image));
+        let mut fs = Fs::new(MemStore::from_image(image).unwrap());
         fs.mount().unwrap();
         let taken: Vec<i64> = (0..fs.blocks).filter(|&b| !fs.in_use(b)).skip(k as usize).collect();
         for &b in &taken {
@@ -676,7 +678,7 @@ fn peak(image: &[u8], call: &dyn Fn(&mut Fs<MemStore>) -> crate::Result<()>) -> 
 fn depth(fs: &mut Fs<MemStore>) -> i64 {
     let root = fs.root;
     let s = fs.node(root).unwrap();
-    node::level(&fs.store, s) + 1
+    node::level(&fs.store, s).to_i64() + 1
 }
 
 const DISK: usize = 7000;

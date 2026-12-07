@@ -201,10 +201,10 @@ fn run(seed: u64, blocks: usize, steps: usize) -> Ends {
             // after a refused write.
             let disk = fs.store.disk_image();
             if rng.range(0, 1) == 0 {
-                fs = Fs::new(MemStore::from_image(&disk));
+                fs = Fs::new(MemStore::from_image(&disk).unwrap());
                 fs.now = NOW;
             } else {
-                fs.store = MemStore::from_image(&disk);
+                fs.store = MemStore::from_image(&disk).unwrap();
             }
             fs.mount().unwrap_or_else(|e| panic!("{what}: mount after a cut: {e:?}"));
         }

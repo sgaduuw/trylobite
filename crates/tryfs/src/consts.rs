@@ -10,6 +10,27 @@ use trynum::Word;
 
 use crate::layout;
 
+/// A word that is a position or a length in a block, or a count of items,
+/// as an index. Every node is verified before one is read from it, so a
+/// word that is negative or past a `usize` here is a bug, and aborts.
+#[inline(always)]
+pub fn index(w: Word) -> usize {
+    match w.to_usize() {
+        Some(i) => i,
+        None => panic!("tryfs: a word is not an index"),
+    }
+}
+
+/// The word of a position, a length or a count. Any `usize` on detrytus
+/// fits a word; one that does not is a bug, and aborts.
+#[inline(always)]
+pub fn word(i: usize) -> Word {
+    match Word::from_usize(i) {
+        Some(w) => w,
+        None => panic!("tryfs: an index past a word"),
+    }
+}
+
 pub const PAGE: Word = Word::new(layout::PAGE);
 pub const FW_BOOT: Word = Word::new(layout::FW_BOOT);
 pub const DISK_BLOCKS: Word = Word::new(layout::DISK_BLOCKS);

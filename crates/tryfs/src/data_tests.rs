@@ -1,6 +1,8 @@
 //! File data: every write of a committed block goes to a fresh one, and
 //! each block's sum is recorded in its extent.
 
+use trynum::Word;
+
 use std::cell::Cell;
 use std::vec::Vec;
 
@@ -20,9 +22,9 @@ use crate::Result;
 fn set_at(st: &mut MemStore, s: Slot, at: usize, trytes: &[i64]) {
     for (k, &t) in trytes.iter().enumerate() {
         let (w, j) = ((at + k) / 3, (at + k) % 3);
-        let mut ts = split(st.word(s, w));
+        let mut ts = split(st.word(s, w).to_i64());
         ts[j] = t;
-        st.set_word(s, w, join(ts));
+        st.set_word(s, w, Word::new(join(ts)));
     }
 }
 
@@ -65,8 +67,8 @@ fn file(fs: &mut Fs<MemStore>, name: &str, blocks: i64) -> i64 {
 
 /// The sum of disk block `b`, worked out here over every word.
 fn sum_of(fs: &mut Fs<MemStore>, b: i64) -> i64 {
-    let s = fs.store.load(b).unwrap();
-    (0..BLOCK_WORDS as usize).fold(0, |sum, i| crate::sum::step(sum, fs.store.word(s, i)))
+    let s = fs.store.load(Word::new(b)).unwrap();
+    (0..BLOCK_WORDS as usize).fold(Word::ZERO, |sum, i| crate::sum::step(sum, fs.store.word(s, i))).to_i64()
 }
 
 #[test]
@@ -75,7 +77,7 @@ fn a_written_block_carries_its_sum() {
     let f = file(&mut fs, "f", 1);
     fs.commit().unwrap();
     let b = fs.bmap(f, 0).unwrap();
-    let s = fs.store.load(b).unwrap();
+    let s = fs.store.load(Word::new(b)).unwrap();
     let sum = fs.data_sum(s);
     assert_eq!(sum, sum_of(&mut fs, b), "data_sum counts every word");
     assert_ne!(sum, 0, "precondition: a block of 1s does not sum to 0");
@@ -190,7 +192,7 @@ fn a_partial_write_over_damaged_data_fails_and_changes_nothing() {
     let b = fs.bmap(f, 0).unwrap();
     let mut image = fs.store.image();
     crate::tests::flip(&mut image, b as usize, 5);
-    let mut fs = Fs::new(MemStore::from_image(&image));
+    let mut fs = Fs::new(MemStore::from_image(&image).unwrap());
     fs.mount().unwrap(); // a mount reads no data
     let written = fs.write_block(f, 0, false, |st, s| {
         set_at(st, s, 0, &[2; 10]);
@@ -212,31 +214,31 @@ struct Flaky {
 }
 
 impl Store for Flaky {
-    fn load(&mut self, b: i64) -> Result<Slot> {
-        if b == self.block {
+    fn load(&mut self, b: Word) -> Result<Slot> {
+        if b.to_i64() == self.block {
             self.loads += 1;
             if self.loads == 2 {
                 let s = self.disk.load(b)?;
                 let w = self.disk.word(s, 7);
-                self.disk.set_word(s, 7, w + 1);
+                self.disk.set_word(s, 7, w + Word::ONE);
                 self.disk.flush()?; // as the disk had it, not a change of this call
             }
         }
         self.disk.load(b)
     }
-    fn zero(&mut self, b: i64) -> Result<Slot> {
+    fn zero(&mut self, b: Word) -> Result<Slot> {
         self.disk.zero(b)
     }
-    fn word(&self, s: Slot, i: usize) -> i64 {
+    fn word(&self, s: Slot, i: usize) -> Word {
         self.disk.word(s, i)
     }
-    fn set_word(&mut self, s: Slot, i: usize, w: i64) {
+    fn set_word(&mut self, s: Slot, i: usize, w: Word) {
         self.disk.set_word(s, i, w)
     }
-    fn copy_to(&mut self, s: Slot, to: i64) -> Result<Slot> {
+    fn copy_to(&mut self, s: Slot, to: Word) -> Result<Slot> {
         self.disk.copy_to(s, to)
     }
-    fn forget(&mut self, b: i64) {
+    fn forget(&mut self, b: Word) {
         self.disk.forget(b)
     }
     fn checked(&self, s: Slot) -> bool {
@@ -248,7 +250,7 @@ impl Store for Flaky {
     fn set_node(&mut self, s: Slot) {
         self.disk.set_node(s)
     }
-    fn set_seq(&mut self, seq: i64) {
+    fn set_seq(&mut self, seq: Word) {
         self.disk.set_seq(seq)
     }
     fn flush(&mut self) -> Result<()> {
@@ -266,7 +268,7 @@ fn a_partial_write_copies_the_data_it_checked() {
     fs.commit().unwrap();
     let old = fs.bmap(f, 1).unwrap();
     let image = fs.store.image();
-    let mut fs = Fs::new(Flaky { disk: MemStore::from_image(&image), block: old, loads: 0 });
+    let mut fs = Fs::new(Flaky { disk: MemStore::from_image(&image).unwrap(), block: old, loads: 0 });
     fs.mount().unwrap();
     let b = fs
         .write_block(f, 1, false, |st, s| {
@@ -284,7 +286,7 @@ fn a_partial_write_copies_the_data_it_checked() {
 fn damaged(fs: &Fs<MemStore>, b: i64, word: usize) -> Fs<MemStore> {
     let mut image = fs.store.image();
     crate::tests::flip(&mut image, b as usize, word);
-    let mut again = Fs::new(MemStore::from_image(&image));
+    let mut again = Fs::new(MemStore::from_image(&image).unwrap());
     again.mount().unwrap();
     again
 }
@@ -423,28 +425,28 @@ struct Counting {
 }
 
 impl Store for Counting {
-    fn load(&mut self, b: i64) -> Result<Slot> {
+    fn load(&mut self, b: Word) -> Result<Slot> {
         self.disk.load(b)
     }
-    fn zero(&mut self, b: i64) -> Result<Slot> {
+    fn zero(&mut self, b: Word) -> Result<Slot> {
         self.disk.zero(b)
     }
-    fn word(&self, s: Slot, i: usize) -> i64 {
+    fn word(&self, s: Slot, i: usize) -> Word {
         self.disk.word(s, i)
     }
-    fn set_word(&mut self, s: Slot, i: usize, w: i64) {
+    fn set_word(&mut self, s: Slot, i: usize, w: Word) {
         self.disk.set_word(s, i, w)
     }
-    fn sum_words(&self, s: Slot, n: usize, skip: usize) -> i64 {
+    fn sum_words(&self, s: Slot, n: usize, skip: usize) -> Word {
         if n == BLOCK_WORDS as usize && skip == BLOCK_WORDS as usize {
             self.sums.set(self.sums.get() + 1);
         }
         self.disk.sum_words(s, n, skip)
     }
-    fn copy_to(&mut self, s: Slot, to: i64) -> Result<Slot> {
+    fn copy_to(&mut self, s: Slot, to: Word) -> Result<Slot> {
         self.disk.copy_to(s, to)
     }
-    fn forget(&mut self, b: i64) {
+    fn forget(&mut self, b: Word) {
         self.disk.forget(b)
     }
     fn checked(&self, s: Slot) -> bool {
@@ -456,7 +458,7 @@ impl Store for Counting {
     fn set_node(&mut self, s: Slot) {
         self.disk.set_node(s)
     }
-    fn set_seq(&mut self, seq: i64) {
+    fn set_seq(&mut self, seq: Word) {
         self.disk.set_seq(seq)
     }
     fn flush(&mut self) -> Result<()> {
@@ -473,7 +475,7 @@ fn a_data_block_is_summed_once_per_load() {
     let f = file(&mut fs, "f", 2);
     fs.commit().unwrap();
     let image = fs.store.image();
-    let mut fs = Fs::new(Counting { disk: MemStore::from_image(&image), sums: Cell::new(0) });
+    let mut fs = Fs::new(Counting { disk: MemStore::from_image(&image).unwrap(), sums: Cell::new(0) });
     fs.mount().unwrap();
     for _ in 0..3 {
         assert!(fs.read_block(f, 1).unwrap().is_some());
@@ -500,7 +502,7 @@ fn a_node_that_fails_its_sum_names_its_block() {
     // A word of the root's first item's key, as tests/test_fs.py damages it.
     let mut image = fs.store.image();
     crate::tests::flip(&mut image, root as usize, N_ITEMS as usize + 2);
-    let mut again = Fs::new(MemStore::from_image(&image));
+    let mut again = Fs::new(MemStore::from_image(&image).unwrap());
     assert_eq!(again.bad_block, NO_BLOCK, "precondition: nothing is wrong yet");
     // The mount may fall back to the older superblock's tree and succeed;
     // it has found the root damaged on the way.
@@ -515,26 +517,26 @@ pub(crate) struct Loads {
 }
 
 impl Store for Loads {
-    fn load(&mut self, b: i64) -> Result<Slot> {
+    fn load(&mut self, b: Word) -> Result<Slot> {
         self.n += 1;
         self.disk.load(b)
     }
-    fn zero(&mut self, b: i64) -> Result<Slot> {
+    fn zero(&mut self, b: Word) -> Result<Slot> {
         self.disk.zero(b)
     }
-    fn word(&self, s: Slot, i: usize) -> i64 {
+    fn word(&self, s: Slot, i: usize) -> Word {
         self.disk.word(s, i)
     }
-    fn set_word(&mut self, s: Slot, i: usize, w: i64) {
+    fn set_word(&mut self, s: Slot, i: usize, w: Word) {
         self.disk.set_word(s, i, w)
     }
-    fn sum_words(&self, s: Slot, n: usize, skip: usize) -> i64 {
+    fn sum_words(&self, s: Slot, n: usize, skip: usize) -> Word {
         self.disk.sum_words(s, n, skip)
     }
-    fn copy_to(&mut self, s: Slot, to: i64) -> Result<Slot> {
+    fn copy_to(&mut self, s: Slot, to: Word) -> Result<Slot> {
         self.disk.copy_to(s, to)
     }
-    fn forget(&mut self, b: i64) {
+    fn forget(&mut self, b: Word) {
         self.disk.forget(b)
     }
     fn checked(&self, s: Slot) -> bool {
@@ -546,7 +548,7 @@ impl Store for Loads {
     fn set_node(&mut self, s: Slot) {
         self.disk.set_node(s)
     }
-    fn set_seq(&mut self, seq: i64) {
+    fn set_seq(&mut self, seq: Word) {
         self.disk.set_seq(seq)
     }
     fn flush(&mut self) -> Result<()> {
@@ -563,7 +565,7 @@ fn a_checked_block_read_again_takes_no_tree_lookup() {
     let f = file(&mut fs, "f", 2);
     fs.commit().unwrap();
     let image = fs.store.image();
-    let mut fs = Fs::new(Loads { disk: MemStore::from_image(&image), n: 0 });
+    let mut fs = Fs::new(Loads { disk: MemStore::from_image(&image).unwrap(), n: 0 });
     fs.mount().unwrap();
     let before = fs.store.n;
     assert!(fs.read_block(f, 1).unwrap().is_some());
@@ -585,8 +587,8 @@ fn a_node_not_the_one_its_parent_names_is_named() {
     // what is left to find is a sound node that is not the one the root
     // table names, as a misplaced write leaves it.
     let s = fs.node(root).unwrap();
-    let sum = fs.store.word(s, N_SUM as usize);
-    fs.store.set_word(s, N_SUM as usize, if sum > 0 { sum - 1 } else { sum + 1 });
+    let sum = fs.store.word(s, N_SUM as usize).to_i64();
+    fs.store.set_word(s, N_SUM as usize, Word::new(if sum > 0 { sum - 1 } else { sum + 1 }));
     assert_eq!(fs.bad_block, NO_BLOCK, "precondition: nothing is wrong yet");
     assert_eq!(fs.bmap_sum(f, 0), Err(E_IO));
     assert_eq!(fs.bad_block, root, "the node that is not its parent's is named");
@@ -617,7 +619,7 @@ fn a_block_not_read_yet_in_a_cached_extent_takes_no_tree_lookup() {
     fs.commit().unwrap();
     assert_eq!(extents(&mut fs, f).len(), 1, "precondition: one extent");
     let image = fs.store.image();
-    let mut fs = Fs::new(Loads { disk: MemStore::from_image(&image), n: 0 });
+    let mut fs = Fs::new(Loads { disk: MemStore::from_image(&image).unwrap(), n: 0 });
     fs.mount().unwrap();
     assert!(fs.read_block(f, 0).unwrap().is_some());
     let b1 = fs.bmap(f, 1).unwrap() as Slot;

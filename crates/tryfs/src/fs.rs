@@ -26,11 +26,14 @@
 //! blocks the newer one shares, and holds the blocks the older one's
 //! boot record alone names.
 
+use trynum::Word;
+
 use crate::bits::Bits;
 use crate::extent::{Extent, ExtentHead, extent_ok};
 use crate::layout::*;
 use crate::consts::{E_INVAL, E_IO, E_NOFS, E_NOMEM, E_NOSPC};
 use crate::node;
+use crate::shim;
 use crate::store::{Slot, Store};
 use crate::Result;
 
@@ -180,7 +183,7 @@ impl Root {
 pub(crate) fn read_root<S: Store>(st: &S, s: Slot, at: usize) -> Root {
     let mut r = Root::EMPTY;
     for k in 0..RT_WORDS {
-        r.set_word(k, st.word(s, at + k as usize));
+        r.set_word(k, shim::i(st.word(s, at + k as usize)));
     }
     r
 }
@@ -189,7 +192,7 @@ pub(crate) fn read_root<S: Store>(st: &S, s: Slot, at: usize) -> Root {
 /// slot `s`.
 pub(crate) fn write_root<S: Store>(st: &mut S, s: Slot, at: usize, r: &Root) {
     for k in 0..RT_WORDS {
-        st.set_word(s, at + k as usize, r.word(k));
+        st.set_word(s, at + k as usize, shim::w(r.word(k)));
     }
 }
 
@@ -211,14 +214,14 @@ pub struct Boot {
 /// The boot record in words 3 to 7 of superblock slot `s`, if word 3 is
 /// BOOT_MAGIC.
 fn read_boot<S: Store>(st: &S, s: Slot) -> Option<Boot> {
-    if st.word(s, word_of(FS_HEAD_BOOT)) != BOOT_MAGIC {
+    if shim::i(st.word(s, word_of(FS_HEAD_BOOT))) != BOOT_MAGIC {
         return None;
     }
     Some(Boot {
-        first: st.word(s, word_of(BOOT_FIRST)),
-        count: st.word(s, word_of(BOOT_COUNT)),
-        page: st.word(s, word_of(BOOT_PAGE)),
-        entry: st.word(s, word_of(BOOT_ENTRY)),
+        first: shim::i(st.word(s, word_of(BOOT_FIRST))),
+        count: shim::i(st.word(s, word_of(BOOT_COUNT))),
+        page: shim::i(st.word(s, word_of(BOOT_PAGE))),
+        entry: shim::i(st.word(s, word_of(BOOT_ENTRY))),
     })
 }
 
@@ -447,15 +450,15 @@ impl<S: Store> Fs<S> {
         self.mark_supers();
         // Block 0's record, as the boot ROM reads it. Whatever else the
         // superblocks held goes: each commit writes its superblock whole.
-        let s = self.store.load(0)?;
+        let s = self.store.load(Word::ZERO)?;
         self.boot = read_boot(&self.store, s);
         if !boot_fits(&self.boot, blocks) {
             return Err(E_IO);
         }
         self.mark_boot();
         let leaf = self.alloc_node()?;
-        let s = self.store.zero(leaf)?;
-        node::init(&mut self.store, s, 0);
+        let s = self.store.zero(shim::w(leaf))?;
+        node::init(&mut self.store, s, Word::ZERO);
         self.root = leaf;
         // No tree is committed yet: the commit below fills in the root.
         self.live = Root {
@@ -562,9 +565,9 @@ impl<S: Store> Fs<S> {
             }
             // Its root and sum alone: read_super found them sound, and a
             // whole Root is costly to copy in the file server.
-            let s = self.store.load(b as i64)?;
-            let root = self.store.word(s, (SB_TABLE + RT_ROOT) as usize);
-            let sum = self.store.word(s, (SB_TABLE + RT_SUM) as usize);
+            let s = self.store.load(crate::consts::word(b))?;
+            let root = shim::i(self.store.word(s, (SB_TABLE + RT_ROOT) as usize));
+            let sum = shim::i(self.store.word(s, (SB_TABLE + RT_SUM) as usize));
             match self.walk(root, -1, sum, true) {
                 Ok(()) => {}
                 Err(E_IO) => self.supers[b] = Super::TreeDamaged(seq),
@@ -577,7 +580,7 @@ impl<S: Store> Fs<S> {
             // not counted. A block already in use is the mounted state's
             // (its own kernel, or a block it reused) or the older tree's,
             // held just now.
-            let s = self.store.load(b as i64)?;
+            let s = self.store.load(crate::consts::word(b))?;
             if let Some(Boot { first, count, .. }) = read_boot(&self.store, s) {
                 for k in first..first + count {
                     if self.in_range(k) && !self.used.has(k) {
@@ -592,13 +595,13 @@ impl<S: Store> Fs<S> {
     /// What superblock `b` holds, as [`Super`] says, reading only it. A
     /// block the disk cannot give is Missing, as a disk too small for it.
     fn read_super(&mut self, b: i64) -> Result<Super> {
-        let s = match self.store.load(b) {
+        let s = match self.store.load(shim::w(b)) {
             Ok(s) => s,
             Err(E_NOMEM) => return Err(E_NOMEM),
             Err(_) => return Ok(Super::Missing),
         };
         let st = &self.store;
-        if st.word(s, word_of(FS_HEAD_MAGIC)) != FS_MAGIC || st.word(s, word_of(FS_HEAD_VERSION)) != FS_VERSION {
+        if shim::i(st.word(s, word_of(FS_HEAD_MAGIC))) != FS_MAGIC || shim::i(st.word(s, word_of(FS_HEAD_VERSION))) != FS_VERSION {
             return Ok(Super::Missing);
         }
         if st.word(s, SB_SUM as usize) != st.sum_words(s, SB_WORDS as usize, SB_SUM as usize) {
@@ -606,16 +609,16 @@ impl<S: Store> Fs<S> {
         }
         // Only the live entry is in use in this version.
         for i in 1..ROOT_MAX {
-            if st.word(s, (SB_TABLE + i * RT_WORDS + RT_KIND) as usize) != RT_NONE {
+            if shim::i(st.word(s, (SB_TABLE + i * RT_WORDS + RT_KIND) as usize)) != RT_NONE {
                 return Ok(Super::Newer);
             }
         }
-        let seq = st.word(s, SB_SEQ as usize);
-        let blocks = st.word(s, word_of(FS_HEAD_BLOCKS));
-        let root = st.word(s, SB_ROOT as usize);
+        let seq = shim::i(st.word(s, SB_SEQ as usize));
+        let blocks = shim::i(st.word(s, word_of(FS_HEAD_BLOCKS)));
+        let root = shim::i(st.word(s, SB_ROOT as usize));
         if super_block(seq) != b
             || !(FS_SUPERS + 1..=FS_MAX_BLOCKS).contains(&blocks)
-            || st.word(s, (SB_TABLE + RT_KIND) as usize) != RT_LIVE
+            || shim::i(st.word(s, (SB_TABLE + RT_KIND) as usize)) != RT_LIVE
             || !(FS_SUPERS..blocks).contains(&root)
             || !boot_fits(&read_boot(st, s), blocks)
         {
@@ -627,14 +630,14 @@ impl<S: Store> Fs<S> {
     /// Take the fields of superblock `b`, which [`Fs::read_super`] found
     /// sound.
     fn take_super(&mut self, b: i64) -> Result<()> {
-        let s = self.store.load(b)?;
+        let s = self.store.load(shim::w(b))?;
         let st = &self.store;
         self.live = read_root(st, s, SB_TABLE as usize);
-        self.blocks = st.word(s, word_of(FS_HEAD_BLOCKS));
+        self.blocks = shim::i(st.word(s, word_of(FS_HEAD_BLOCKS)));
         self.root = self.live.root;
-        self.seq = st.word(s, SB_SEQ as usize);
-        self.next_ino = st.word(s, SB_NEXT_INO as usize);
-        self.inodes = st.word(s, SB_INODES as usize);
+        self.seq = shim::i(st.word(s, SB_SEQ as usize));
+        self.next_ino = shim::i(st.word(s, SB_NEXT_INO as usize));
+        self.inodes = shim::i(st.word(s, SB_INODES as usize));
         self.boot = read_boot(st, s);
         Ok(())
     }
@@ -645,7 +648,7 @@ impl<S: Store> Fs<S> {
     pub fn newest_seq(&mut self) -> Result<i64> {
         let mut newest = None;
         for b in 0..FS_SUPERS {
-            self.store.forget(b);
+            self.store.forget(shim::w(b));
             if let Super::Good(seq) = self.read_super(b)? {
                 newest = newest.max(Some(seq));
             }
@@ -692,10 +695,10 @@ impl<S: Store> Fs<S> {
         }
         self.mark(b, hold);
         let s = self.node(b)?;
-        let here = node::level(&self.store, s);
+        let here = shim::i(node::level(&self.store, s));
         if (level >= 0 && here != level)
             || !(0..crate::tree::DEPTH as i64).contains(&here)
-            || self.store.word(s, N_SUM as usize) != sum
+            || shim::i(self.store.word(s, N_SUM as usize)) != sum
         {
             return Err(E_IO); // and so the walk goes at most DEPTH deep
         }
@@ -705,11 +708,11 @@ impl<S: Store> Fs<S> {
             let s = self.node(b)?; // the walk below may have moved it
             let next = pos + node::size(&self.store, s, pos);
             if here > 0 {
-                let child = node::value(&self.store, s, pos, CH_BLOCK as usize);
-                let sum = node::value(&self.store, s, pos, CH_SUM as usize);
+                let child = shim::i(node::value(&self.store, s, pos, CH_BLOCK as usize));
+                let sum = shim::i(node::value(&self.store, s, pos, CH_SUM as usize));
                 self.walk(child, here - 1, sum, hold)?;
             } else if node::klen(&self.store, s, pos) == 3
-                && self.store.word(s, pos + IT_KEY as usize + 1) == K_EXTENT
+                && shim::i(self.store.word(s, pos + IT_KEY as usize + 1)) == K_EXTENT
             {
                 // Only an extent names blocks: an inline value is the
                 // leaf's own words, under the leaf's sum, checked above.
@@ -743,9 +746,9 @@ impl<S: Store> Fs<S> {
             return None; // and no word of another item is read
         }
         for (i, x) in w.iter_mut().enumerate() {
-            *x = node::value(&self.store, s, pos, i);
+            *x = shim::i(node::value(&self.store, s, pos, i));
         }
-        let leaf_seq = self.store.word(s, N_SEQ as usize);
+        let leaf_seq = shim::i(self.store.word(s, N_SEQ as usize));
         let e = ExtentHead::of(&w, n)?;
         extent_ok(&e, leaf_seq, |b| self.in_range(b)).then_some((e.start, e.len))
     }
@@ -760,7 +763,7 @@ impl<S: Store> Fs<S> {
 
     /// Node `b`'s slot, its sum checked if it was just read.
     pub fn node(&mut self, b: i64) -> Result<usize> {
-        let s = self.store.load(b)?;
+        let s = self.store.load(shim::w(b))?;
         if !self.store.checked(s) {
             node::verify(&self.store, s).inspect_err(|_| self.bad_block = b)?;
             self.store.set_checked(s);
@@ -778,7 +781,7 @@ impl<S: Store> Fs<S> {
     /// set is asked only when the sums differ: a read asks for every level.
     pub fn child(&mut self, b: i64, sum: i64) -> Result<Slot> {
         let s = self.node(b)?;
-        if self.store.word(s, N_SUM as usize) != sum
+        if shim::i(self.store.word(s, N_SUM as usize)) != sum
             && !self.fresh.has(b)
             && !(b == self.root && b != self.live.root)
         {
@@ -862,7 +865,7 @@ impl<S: Store> Fs<S> {
         if self.fresh.has(b) {
             self.fresh.clear(b);
             self.used.clear(b);
-            self.store.forget(b);
+            self.store.forget(shim::w(b));
         } else {
             self.freed.set(b);
         }
@@ -881,7 +884,7 @@ impl<S: Store> Fs<S> {
         }
         let s = self.node(b)?;
         let nb = self.alloc_node()?;
-        let s = self.store.copy_to(s, nb)?;
+        let s = self.store.copy_to(s, shim::w(nb))?;
         self.store.set_node(s);
         self.freed.set(b);
         Ok(nb)
@@ -977,7 +980,7 @@ impl<S: Store> Fs<S> {
     /// The commit itself, whether anything changed or not.
     fn write_commit(&mut self) -> Result<()> {
         let seq = self.this_commit();
-        self.store.set_seq(seq);
+        self.store.set_seq(shim::w(seq));
         // The live entry changes in place (a Root is costly to copy in the
         // file server), and goes back if the disk refuses.
         let was = (self.live.root, self.live.sum);
@@ -1041,13 +1044,13 @@ impl<S: Store> Fs<S> {
             let s = self.node(b)?;
             if let Some(sum) = sealed.take() {
                 let at = node::value_at(&self.store, s, p) + CH_SUM as usize;
-                self.store.set_word(s, at, sum);
+                self.store.set_word(s, at, shim::w(sum));
                 pos[top] = p + node::size(&self.store, s, p);
                 continue;
             }
             let fresh = self.fresh.has(b); // only the root may not be
-            if fresh && node::level(&self.store, s) > 0 && p < node::end(&self.store, s) {
-                let c = node::value(&self.store, s, p, CH_BLOCK as usize);
+            if fresh && node::level(&self.store, s) > Word::ZERO && p < node::end(&self.store, s) {
+                let c = shim::i(node::value(&self.store, s, p, CH_BLOCK as usize));
                 if self.fresh.has(c) {
                     if top + 1 == DEPTH {
                         return Err(E_IO);
@@ -1061,9 +1064,9 @@ impl<S: Store> Fs<S> {
                 continue;
             }
             if fresh {
-                node::seal(&mut self.store, s, seq);
+                node::seal(&mut self.store, s, shim::w(seq));
             }
-            let sum = self.store.word(s, N_SUM as usize);
+            let sum = shim::i(self.store.word(s, N_SUM as usize));
             if top == 0 {
                 return Ok(sum);
             }
@@ -1080,22 +1083,22 @@ impl<S: Store> Fs<S> {
     fn write_super(&mut self, seq: i64) -> Result<()> {
         self.store.flush()?;
         let st = &mut self.store;
-        let s = st.zero(super_block(seq))?;
-        st.set_word(s, word_of(FS_HEAD_MAGIC), FS_MAGIC);
-        st.set_word(s, word_of(FS_HEAD_VERSION), FS_VERSION);
-        st.set_word(s, word_of(FS_HEAD_BLOCKS), self.blocks);
+        let s = st.zero(shim::w(super_block(seq)))?;
+        st.set_word(s, word_of(FS_HEAD_MAGIC), shim::w(FS_MAGIC));
+        st.set_word(s, word_of(FS_HEAD_VERSION), shim::w(FS_VERSION));
+        st.set_word(s, word_of(FS_HEAD_BLOCKS), shim::w(self.blocks));
         // The boot record's words; word 8 after them stays 0.
         if let Some(b) = &self.boot {
-            st.set_word(s, word_of(FS_HEAD_BOOT), BOOT_MAGIC);
-            st.set_word(s, word_of(BOOT_FIRST), b.first);
-            st.set_word(s, word_of(BOOT_COUNT), b.count);
-            st.set_word(s, word_of(BOOT_PAGE), b.page);
-            st.set_word(s, word_of(BOOT_ENTRY), b.entry);
+            st.set_word(s, word_of(FS_HEAD_BOOT), shim::w(BOOT_MAGIC));
+            st.set_word(s, word_of(BOOT_FIRST), shim::w(b.first));
+            st.set_word(s, word_of(BOOT_COUNT), shim::w(b.count));
+            st.set_word(s, word_of(BOOT_PAGE), shim::w(b.page));
+            st.set_word(s, word_of(BOOT_ENTRY), shim::w(b.entry));
         }
         write_root(st, s, SB_TABLE as usize, &self.live);
-        st.set_word(s, SB_SEQ as usize, seq);
-        st.set_word(s, SB_NEXT_INO as usize, self.next_ino);
-        st.set_word(s, SB_INODES as usize, self.inodes);
+        st.set_word(s, SB_SEQ as usize, shim::w(seq));
+        st.set_word(s, SB_NEXT_INO as usize, shim::w(self.next_ino));
+        st.set_word(s, SB_INODES as usize, shim::w(self.inodes));
         let sum = st.sum_words(s, SB_WORDS as usize, SB_SUM as usize);
         st.set_word(s, SB_SUM as usize, sum);
         self.store.flush()
@@ -1200,7 +1203,7 @@ mod parity_tests {
     /// off `&` (#220): negatives and a word's edges as `seq & 1` gave.
     #[test]
     fn super_block_is_the_parity_it_always_was() {
-        let w = crate::sum::WORD_MAX;
+        let w = trynum::Word::MAX.to_i64();
         let seqs = [-w, -3, -2, -1, 0, 1, 2, 3, w];
         let want = [1, 1, 0, 1, 0, 1, 0, 1, 1];
         for (seq, want) in seqs.into_iter().zip(want) {

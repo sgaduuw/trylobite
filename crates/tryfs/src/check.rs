@@ -22,6 +22,7 @@ use crate::fs::{Fs, Inode, Super};
 use crate::key::{self, Key, NAME_LEN};
 use crate::layout::*;
 use crate::node;
+use crate::shim;
 use crate::ops::name_ok;
 use crate::store::Store;
 
@@ -44,7 +45,7 @@ pub fn records<S: Store>(fs: &mut Fs<S>) -> Result<Vec<Record>, String> {
     let root = fs.root;
     if root == fs.live.root {
         let s = fs.node(root).map_err(|e| format!("node {root}: unreadable ({})", e.to_i64()))?;
-        if fs.store.word(s, N_SUM as usize) != fs.live.sum {
+        if shim::i(fs.store.word(s, N_SUM as usize)) != fs.live.sum {
             return Err(format!("the root, node {root}: its sum is not the one the root table records"));
         }
     }
@@ -60,7 +61,7 @@ fn collect<S: Store>(
     out: &mut Vec<Record>,
 ) -> Result<(), String> {
     let s = fs.node(b).map_err(|e| format!("node {b}: unreadable ({})", e.to_i64()))?;
-    let level = node::level(&fs.store, s);
+    let level = shim::i(node::level(&fs.store, s));
     let n = node::count(&fs.store, s);
     if level > 0 && n == 0 {
         return Err(format!("node {b}: an inner node with no children"));
@@ -69,7 +70,7 @@ fn collect<S: Store>(
     let mut pos = node::ITEMS;
     for _ in 0..n {
         let k = node::key(&fs.store, s, pos);
-        let v: Vec<i64> = (0..node::vlen(&fs.store, s, pos)).map(|i| node::value(&fs.store, s, pos, i)).collect();
+        let v: Vec<i64> = (0..node::vlen(&fs.store, s, pos)).map(|i| shim::i(node::value(&fs.store, s, pos, i))).collect();
         items.push((k, v));
         pos += node::size(&fs.store, s, pos);
     }
@@ -89,7 +90,7 @@ fn collect<S: Store>(
             return Err(format!("node {b}: a key past its parent's next"));
         }
         if level == 0 {
-            let seq = if fs.is_fresh(b) { fs.this_commit() } else { fs.store.word(s, N_SEQ as usize) };
+            let seq = if fs.is_fresh(b) { fs.this_commit() } else { shim::i(fs.store.word(s, N_SEQ as usize)) };
             out.push(Record { key: *k, value: v.clone(), seq });
         } else {
             if v.len() != CHILD_WORDS as usize {
@@ -97,7 +98,7 @@ fn collect<S: Store>(
             }
             let (c, sum) = (v[CH_BLOCK as usize], v[CH_SUM as usize]);
             let cs = fs.node(c).map_err(|e| format!("node {c}: unreadable ({})", e.to_i64()))?;
-            if fs.store.word(cs, N_SUM as usize) != sum {
+            if shim::i(fs.store.word(cs, N_SUM as usize)) != sum {
                 return Err(format!("node {b}: child {c}'s sum is not the one it records"));
             }
             let lo = if i > 0 { Some(k) } else { lo };

@@ -17,6 +17,7 @@ use crate::fs::{CachedExtent, Fs};
 use crate::key::Key;
 use crate::layout::*;
 use crate::consts::{E_FBIG, E_IO};
+use crate::shim;
 use crate::store::{Slot, Store};
 use crate::tree::{Item, VALUE_MAX};
 use crate::Result;
@@ -106,7 +107,7 @@ impl<S: Store> Fs<S> {
     /// words, none skipped, since a data block keeps its sum in its extent
     /// and not in itself. A block of zeros sums to 0.
     pub fn data_sum(&self, s: Slot) -> i64 {
-        self.store.sum_words(s, BLOCK_WORDS as usize, BLOCK_WORDS as usize)
+        shim::i(self.store.sum_words(s, BLOCK_WORDS as usize, BLOCK_WORDS as usize))
     }
 
     /// Check the data block `b`, in slot `s`, against `sum`, its extent's:
@@ -141,7 +142,7 @@ impl<S: Store> Fs<S> {
         if b == NO_BLOCK {
             return Ok(None);
         }
-        let s = self.store.load(b)?;
+        let s = self.store.load(shim::w(b))?;
         self.check_data(s, b, sum)?;
         Ok(Some(s))
     }
@@ -245,15 +246,15 @@ impl<S: Store> Fs<S> {
         // second read bring back other data.
         let mut src = None;
         if let (Some((_, e)), false) = (&held, whole) {
-            let s = self.store.load(old)?;
+            let s = self.store.load(shim::w(old))?;
             self.check_data(s, old, e.sums[(fb - first) as usize])?;
             src = Some(s);
         }
         let grow = prev.is_some_and(|e| e.len < EXT_MAX) && self.alloc_at(near);
         let b = if grow { near } else { self.alloc(near)? };
         match src {
-            Some(s) => self.store.copy_to(s, b)?,
-            None => self.store.zero(b)?,
+            Some(s) => self.store.copy_to(s, shim::w(b))?,
+            None => self.store.zero(shim::w(b))?,
         };
         let sum = self.fill_block(b, None, fill)?;
         if let Some((end, mut e)) = held {
@@ -306,7 +307,7 @@ impl<S: Store> Fs<S> {
         was: Option<i64>,
         fill: &mut dyn FnMut(&mut S, Slot) -> Result<()>,
     ) -> Result<i64> {
-        let s = self.store.load(b)?;
+        let s = self.store.load(shim::w(b))?;
         if let Some(sum) = was {
             self.check_data(s, b, sum)?;
         }

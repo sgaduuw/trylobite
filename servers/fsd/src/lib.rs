@@ -821,8 +821,8 @@ impl Server {
             self.fs.store.read_into(first, 0)?;
             self.fs.check_data(0, first, sum)?;
         }
-        let magic = self.fs.store.word(0, 0);
-        let size = self.fs.store.word(0, 1); // EXEC_SIZE
+        let magic = self.fs.store.word(0, 0).to_i64();
+        let size = self.fs.store.word(0, 1).to_i64(); // EXEC_SIZE
         if magic != EXEC_MAGIC || size < 0 || size + EXEC_HEAD > node.size {
             return Err(E_NOEXEC);
         }

@@ -18,6 +18,8 @@
 //! caller's to say, by flushing in turn ([`crate::Fs::commit`] flushes
 //! the tree, then the superblock naming it).
 
+use trynum::Word;
+
 use crate::Result;
 
 /// A block's place in the store.
@@ -26,17 +28,17 @@ pub type Slot = usize;
 pub trait Store {
     /// Make block `b` available, reading it if need be, and return its
     /// slot.
-    fn load(&mut self, b: i64) -> Result<Slot>;
+    fn load(&mut self, b: Word) -> Result<Slot>;
 
     /// Make block `b` a block of zeros, dirty, without reading it: a
     /// block just allocated.
-    fn zero(&mut self, b: i64) -> Result<Slot>;
+    fn zero(&mut self, b: Word) -> Result<Slot>;
 
     /// Word `i` (0 to BLOCK_WORDS - 1) of the block in slot `s`.
-    fn word(&self, s: Slot, i: usize) -> i64;
+    fn word(&self, s: Slot, i: usize) -> Word;
 
     /// Change word `i` of the block in slot `s`, which makes it dirty.
-    fn set_word(&mut self, s: Slot, i: usize, w: i64);
+    fn set_word(&mut self, s: Slot, i: usize, w: Word);
 
     /// Move `n` words within slot `s` from word `from` to word `to`, as
     /// memmove does.
@@ -66,10 +68,10 @@ pub trait Store {
     /// change. The block it was keeps what the disk has. The new slot.
     /// The sum (sum.rs) of the slot's first `n` words, word `skip`
     /// counted as 0. A store that can do it faster says so.
-    fn sum_words(&self, s: Slot, n: usize, skip: usize) -> i64 {
-        let mut sum = 0;
+    fn sum_words(&self, s: Slot, n: usize, skip: usize) -> Word {
+        let mut sum = Word::ZERO;
         for i in 0..n {
-            let w = if i == skip { 0 } else { self.word(s, i) };
+            let w = if i == skip { Word::ZERO } else { self.word(s, i) };
             sum = crate::sum::step(sum, w);
         }
         sum
@@ -113,10 +115,10 @@ pub trait Store {
         crate::key::trytes(w)
     }
 
-    fn copy_to(&mut self, s: Slot, to: i64) -> Result<Slot>;
+    fn copy_to(&mut self, s: Slot, to: Word) -> Result<Slot>;
 
     /// Forget block `b`, dirty or not: it is free again.
-    fn forget(&mut self, b: i64);
+    fn forget(&mut self, b: Word);
 
     /// Whether the node or data block in slot `s` has had its sum checked
     /// since it was read, and say that it has. A block this call wrote is
@@ -130,7 +132,7 @@ pub trait Store {
     fn set_node(&mut self, s: Slot);
 
     /// The commit the nodes written early from now on belong to.
-    fn set_seq(&mut self, seq: i64);
+    fn set_seq(&mut self, seq: Word);
 
     /// Write every dirty block, in any order, as it is.
     fn flush(&mut self) -> Result<()>;

@@ -213,7 +213,7 @@ As landed: `undo` is a `Vec<Option<Vec<i64>>>`, `dirty` and `checked` `Vec<bool>
 
 **Files:** new `crates/tryfs/src/consts.rs` and `crates/tryfs/src/shim.rs`; `lib.rs`; every tryfs module that names an `E_*`; the host tests; `servers/fsd/src/{lib,win}.rs`, `sbin/fsck/main.rs`, `tools/rust/tryfs/src/main.rs` where they read a tryfs error.
 - [x] `consts.rs` as pattern 3, with a test that each `Word` constant equals `layout`'s value and each offset its `usize`.
-- [ ] `shim.rs` as pattern 11, `pub(crate)`. Moved to stage 10, its first user.
+- [x] `shim.rs` as pattern 11, `pub(crate)`. Moved to stage 10, its first user, and landed there.
 - [x] `pub type Error = Word;`. Each module adds an explicit `use crate::consts::{E_IO, ...}`, which shadows the `layout` glob. Callers: `Err(tryfs::consts::E_IO)` in their `Store`, `e.to_i64()` where they reply or compare.
 
 **Check:** H1, H2, H3, H4, H5 (`lib.rs` 1 → 0). **Done when:** green.
@@ -222,13 +222,15 @@ As landed: `consts.rs` has the 109 names tryfs uses (55 `Word` values, 54 `usize
 ### Stage 10: refactor(tryfs): Store, node and sum speak Word (L, decision 1)
 
 **Files:** `store.rs`, `node.rs`, `sum.rs`, `mem.rs`; shims in `fs.rs`, `tree.rs`, `check.rs`, `data.rs`, `inline.rs`; `servers/fsd/src/win.rs` and `sys.rs`; `sbin/fsck/main.rs`; host tests.
-- [ ] `Store`: `load`, `zero`, `copy_to`, `forget` take a `Word` block; `word` returns and `set_word` takes a `Word`; `sum_words` returns one; `find` takes `&[Word]`; `set_seq` takes a `Word`. `trytes` stays for stage 11.
-- [ ] `node.rs` on consts, its accessors through `index` and `word` (pattern 1), `lengths_sound` on `Word`. `sum::step` as pattern 4.
-- [ ] `MemStore` holds `Word`s. `from_image` returns `Result<MemStore>` and refuses a tryte outside ±9,841 with `E_IO` (Q1). New test: an image file holding such a tryte gives `E_IO`, never a wrapped word. Seen to fail with a version that wraps.
-- [ ] fsd's `Windows` and fsck's `Disk`: `Word::from_i64(lw(..))`, aborting on `None` (Q1), and `to_i64()` going out. fsd's `sys::find` and `sys::sum` convert at their buffers.
-- [ ] Measure: H6, and the three workloads. Note the change in the table. If above 1%, run the attribution in stage 18 now, before stacking more on it.
+- [x] `Store`: `load`, `zero`, `copy_to`, `forget` take a `Word` block; `word` returns and `set_word` takes a `Word`; `sum_words` returns one; `find` takes `&[Word]`; `set_seq` takes a `Word`. `trytes` stays for stage 11.
+- [x] `node.rs` on consts, its accessors through `index` and `word` (pattern 1), `lengths_sound` on `Word`. `sum::step` as pattern 4.
+- [x] `MemStore` holds `Word`s. `from_image` returns `Result<MemStore>` and refuses a tryte outside ±9,841 with `E_IO` (Q1). New test: an image file holding such a tryte gives `E_IO`, never a wrapped word. Seen to fail with a version that wraps.
+- [x] fsd's `Windows` and fsck's `Disk`: `Word::from_i64(lw(..))`, aborting on `None` (Q1; fsd's became `from_i64_unchecked`, Q1's decision), and `to_i64()` going out. fsd's `sys::find` and `sys::sum` convert at their buffers.
+- [x] Measure: H6, and the three workloads. Note the change in the table. If above 1%, run the attribution in stage 18 now, before stacking more on it.
 
 **Check:** H1 to H6. **Done when:** green; `store.rs`, `node.rs`, `sum.rs` at 0 `int-binary`.
+
+As landed (boot 3,347,572 steps, +9.8%; create +10.9%, ls +10.0%, lookups +7.7%, `make benchmark` +1.2%, in the table). The planned checked load cost about 19.5 more points and a sixth fsd page; Q1 records the decision. Attribution of what remains, by throwaway variants each removing one more check (create / ls / lookups, points of base): `index`'s range check 6.3 / 6.7 / 5.7 and 2,442 trytes; `word`'s 0 (on a 32-bit `usize` the compiler drops it); the shims' `w` 3.5 / 2.6 / 0.6 and 1,758 trytes, which stage 18 deletes; the rest 1.1 / 0.8 / 1.4, mostly trynum's `Word::partial_cmp`, not inlined at opt-level z. The hot spots are `tree::seek` and `node::child_for` (a per-function trace of the lookups against main rebuilt). Stage 18 measures what remains for Eelco to decide on. Departures: `Store::find` and `trytes` stay `i64` until stage 11, and `node.rs` keeps 6 `int-binary` (keys and `insert`'s value) until stages 11 and 13; the host tool's `read_trytes` refuses a file with a tryte past ±9,841, since `MemStore` now asserts each tryte (new test in `tests/test_fs.py`, seen red as that panic); a test helper `reseal` in `tests.rs` seals stage 3's damaged leaves as the old `sum_of` did, since `index` aborts on their `N_USED` of 2^32+6 (nothing outside tests seals a node read from disk); fsd and fsck return `Word` errors through `tryfs::Error`; `shim.rs` is in the subset baseline at 2 by hand until stage 18 deletes it. H1 202 / 203; H4 2,326 passed, 1 skipped.
 
 ### Stage 11: refactor(tryfs): keys and names (M/L, pattern 5)
 
@@ -326,13 +328,13 @@ Filled in by stage 0, then by stages 10, 15 and 18.
 
 | | base | stage 10 | stage 15 | stage 18 |
 |---|---:|---:|---:|---:|
-| `make benchmark`, steps | 190,462,168 | | | |
-| Create 2,000 entries, steps (net of a 3,049,481-step boot) | 183,664,404 | | | |
-| `ls` of them, steps | 175,386,006 | | | |
-| 1,000 random lookups, steps | 35,283,620 | | | |
-| fsd image, trytes (`FS_PAGES`) | 82,482 (5) | | | |
-| fsd deepest stack chain, trytes (budget 29,508) | 9,570 | | | |
-| H1 tests, release / debug, seconds (cargo's own time, build excluded) | 12.1 / 14.7 | | | |
+| `make benchmark`, steps | 190,462,168 | 192,791,893 | | |
+| Create 2,000 entries, steps (net of a 3,049,481-step boot) | 183,664,404 | 203,592,077 | | |
+| `ls` of them, steps | 175,386,006 | 192,991,544 | | |
+| 1,000 random lookups, steps | 35,283,620 | 38,013,815 | | |
+| fsd image, trytes (`FS_PAGES`) | 82,482 (5) | 86,955 (5) | | |
+| fsd deepest stack chain, trytes (budget 29,508) | 9,570 | 9,570 | | |
+| H1 tests, release / debug, seconds (cargo's own time, build excluded) | 12.1 / 14.7 | 15.3 / 20.8 | | |
 
 Base: 3b2e3f4, detrytus 9772609, `--no-jit` for the workloads. The base H1 debug run passes (195 tests; 194 in release). fsd's image has 6,091 trytes to spare before a sixth page (`FS_PAGES` is 1 + the pages past the first 9,841 trytes). AGENTS.md's and docs/filesystem.md's "`FS_PAGES` (6)" were stale; it is 5 at the base, and PR 1 corrects both.
 
@@ -340,7 +342,7 @@ Base: 3b2e3f4, detrytus 9772609, `--no-jit` for the workloads. The base H1 debug
 
 The plan follows these answers; the Q numbers are the ones the stages refer to.
 
-- **Q1, the `E_IO` edge:** the default. `MemStore::from_image` refuses a tryte outside ±9,841 with `E_IO`; fsd and fsck use `Word::from_i64` and abort on the impossible `None`. A trynum load from memory is for later, if stage 10 shows the check costs.
+- **Q1, the `E_IO` edge:** the default. `MemStore::from_image` refuses a tryte outside ±9,841 with `E_IO`; fsd and fsck use `Word::from_i64` and abort on the impossible `None`. A trynum load from memory is for later, if stage 10 shows the check costs. **Decided at stage 10 (Eelco, 2026-12-07):** it did (about 19.5% of base steps, 9,120 trytes and a sixth fsd page, which failed `test_httpd_streams_a_file_bigger_than_its_heap`). trynum gains `unsafe fn Word::from_i64_unchecked`, range checked by a `debug_assert`; fsd's `Store::word` and `sum_words` use it, each with a `SAFETY` line, and nothing else does. fsck keeps `from_i64`, and `MemStore::from_image` keeps its `E_IO` check.
 - **Q2, layout constants:** `Word` for values, `usize` for offsets (pattern 3).
 - **Q3, `dyn` to generics:** go generic even if it costs one more fsd page. Record the measured pages and stack depth in the pull request.
 - **Q4, tryfs's `debug` feature:** none. `#[cfg_attr(test, derive(Debug))]`, no feature, no new guard; stage 6 dropped. PR #229's trynum guard stays.

@@ -203,7 +203,7 @@ mod tests {
     /// Order at a word's edges, as numbers, and a prefix first.
     #[test]
     fn keys_compare_at_a_words_edges() {
-        let w = crate::sum::WORD_MAX;
+        let w = trynum::Word::MAX.to_i64();
         let ws = [-w, -1, 0, 1, w];
         for (i, a) in ws.iter().enumerate() {
             for (j, b) in ws.iter().enumerate() {
@@ -228,7 +228,7 @@ mod tests {
         assert_eq!(out[0], -3_812_411_331_847);
         assert_eq!(pack(&[1], &mut out), 1);
         assert_eq!(out[0], 387_420_489);
-        let w = crate::sum::WORD_MAX;
+        let w = trynum::Word::MAX.to_i64();
         assert_eq!(trytes(w), [9841, 9841, 9841]);
         assert_eq!(trytes(-w), [-9841, -9841, -9841]);
         assert_eq!(trytes(-1), [-1, 0, 0]);

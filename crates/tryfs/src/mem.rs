@@ -9,6 +9,8 @@
 
 use std::vec::Vec;
 
+use trynum::Word;
+
 use crate::layout::*;
 use crate::consts::E_IO;
 use crate::store::{Slot, Store};
@@ -18,9 +20,9 @@ const W: usize = BLOCK_WORDS as usize;
 const DIGIT: i64 = 19683; // 3^9
 
 pub struct MemStore {
-    blocks: Vec<Vec<i64>>,
+    blocks: Vec<Vec<Word>>,
     /// Each block changed since the last flush, as it was before.
-    undo: Vec<Option<Vec<i64>>>,
+    undo: Vec<Option<Vec<Word>>>,
     /// The blocks `undo` holds, so that a flush or a discard need not
     /// walk the disk. Every change keeps its block first, so the dirty
     /// blocks are among them.
@@ -33,7 +35,7 @@ pub struct MemStore {
 /// A power cut to come: the disk as the block writes since
 /// [`MemStore::cut_after`] have left it, and how many of them it takes.
 struct Cut {
-    disk: Vec<Vec<i64>>,
+    disk: Vec<Vec<Word>>,
     /// Block writes the disk takes in all; the next one is torn.
     budget: usize,
     /// Words of that torn write that reach the disk.
@@ -47,7 +49,7 @@ struct Cut {
 impl Cut {
     /// Write `block` over disk block `s`, if the power holds: whether it
     /// did.
-    fn write(&mut self, s: usize, block: &[i64]) -> bool {
+    fn write(&mut self, s: usize, block: &[Word]) -> bool {
         if self.off {
             return false;
         }
@@ -63,11 +65,11 @@ impl Cut {
 }
 
 /// The disk image file of `blocks`.
-fn image_of(blocks: &[Vec<i64>]) -> Vec<u8> {
+fn image_of(blocks: &[Vec<Word>]) -> Vec<u8> {
     let mut out = Vec::with_capacity(blocks.len() * W * 6);
     for block in blocks {
         for &w in block {
-            for t in split(w) {
+            for t in split(w.to_i64()) {
                 out.extend_from_slice(&(t as i16).to_le_bytes());
             }
         }
@@ -99,10 +101,10 @@ pub fn join(t: [i64; 3]) -> i64 {
 impl MemStore {
     /// A disk of `n` blocks of zeros.
     pub fn new(n: usize) -> MemStore {
-        MemStore::from_blocks(std::vec![std::vec![0; W]; n])
+        MemStore::from_blocks(std::vec![std::vec![Word::ZERO; W]; n])
     }
 
-    fn from_blocks(blocks: Vec<Vec<i64>>) -> MemStore {
+    fn from_blocks(blocks: Vec<Vec<Word>>) -> MemStore {
         let n = blocks.len();
         MemStore {
             blocks,
@@ -115,15 +117,20 @@ impl MemStore {
     }
 
     /// A disk image file's blocks; a last part block is padded with zeros.
-    pub fn from_image(data: &[u8]) -> MemStore {
+    /// E_IO if the file holds a tryte outside ±9,841, which no disk holds:
+    /// joined, it could make a number outside a word.
+    pub fn from_image(data: &[u8]) -> crate::Result<MemStore> {
         let trytes: Vec<i64> = data.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as i64).collect();
+        if trytes.iter().any(|t| t.abs() > DIGIT / 2) {
+            return Err(E_IO);
+        }
         let n = trytes.len().div_ceil(3 * W);
-        let mut blocks = std::vec![std::vec![0; W]; n];
+        let mut blocks = std::vec![std::vec![Word::ZERO; W]; n];
         for (i, t) in trytes.chunks(3).enumerate() {
             let get = |k: usize| t.get(k).copied().unwrap_or(0);
-            blocks[i / W][i % W] = join([get(0), get(1), get(2)]);
+            blocks[i / W][i % W] = Word::new(join([get(0), get(1), get(2)]));
         }
-        MemStore::from_blocks(blocks)
+        Ok(MemStore::from_blocks(blocks))
     }
 
     /// The disk image file of these blocks.
@@ -166,7 +173,7 @@ impl MemStore {
 
     /// Block `b`'s trytes, PAGE of them.
     pub fn trytes(&self, b: i64) -> Vec<i64> {
-        self.blocks[b as usize].iter().flat_map(|&w| split(w)).collect()
+        self.blocks[b as usize].iter().flat_map(|&w| split(w.to_i64())).collect()
     }
 
     /// Write trytes into the block in slot `s` from its first, the rest
@@ -177,7 +184,9 @@ impl MemStore {
 
     /// Write trytes into the block in slot `s` from its tryte `at`, the
     /// rest left as it was: where a file's trytes are, in a data block or
-    /// inline in a leaf (Fs::write_at), a word's three at a time.
+    /// inline in a leaf (Fs::write_at), a word's three at a time. Each
+    /// tryte is within ±9,841, or this aborts: the caller checks what it
+    /// reads from a file.
     pub fn set_trytes_at(&mut self, s: Slot, at: usize, trytes: &[i64]) {
         self.keep(s);
         let block = &mut self.blocks[s];
@@ -185,9 +194,10 @@ impl MemStore {
         while k < trytes.len() {
             let (w, j) = ((at + k) / 3, (at + k) % 3);
             let n = (3 - j).min(trytes.len() - k);
-            let mut old = split(block[w]);
+            let mut old = split(block[w].to_i64());
             old[j..j + n].copy_from_slice(&trytes[k..k + n]);
-            block[w] = join(old);
+            assert!(old.iter().all(|t| t.abs() <= DIGIT / 2), "a tryte outside ±9,841");
+            block[w] = Word::new(join(old));
             k += n;
         }
         self.dirty[s] = true;
@@ -210,33 +220,33 @@ impl MemStore {
 }
 
 impl Store for MemStore {
-    fn load(&mut self, b: i64) -> Result<Slot> {
-        if b < 0 || b as usize >= self.blocks.len() {
-            return Err(E_IO);
+    fn load(&mut self, b: Word) -> Result<Slot> {
+        match b.to_usize() {
+            Some(s) if s < self.blocks.len() => Ok(s),
+            _ => Err(E_IO),
         }
-        Ok(b as usize)
     }
 
-    fn zero(&mut self, b: i64) -> Result<Slot> {
+    fn zero(&mut self, b: Word) -> Result<Slot> {
         let s = self.load(b)?;
         self.keep(s);
-        self.blocks[s].iter_mut().for_each(|w| *w = 0);
+        self.blocks[s].iter_mut().for_each(|w| *w = Word::ZERO);
         self.dirty[s] = true;
         self.checked[s] = true;
         Ok(s)
     }
 
-    fn word(&self, s: Slot, i: usize) -> i64 {
+    fn word(&self, s: Slot, i: usize) -> Word {
         self.blocks[s][i]
     }
 
-    fn set_word(&mut self, s: Slot, i: usize, w: i64) {
+    fn set_word(&mut self, s: Slot, i: usize, w: Word) {
         self.keep(s);
         self.blocks[s][i] = w;
         self.dirty[s] = true;
     }
 
-    fn copy_to(&mut self, s: Slot, to: i64) -> Result<Slot> {
+    fn copy_to(&mut self, s: Slot, to: Word) -> Result<Slot> {
         let t = self.load(to)?;
         self.keep(t);
         self.blocks[t] = self.blocks[s].clone();
@@ -245,8 +255,8 @@ impl Store for MemStore {
         Ok(t)
     }
 
-    fn forget(&mut self, b: i64) {
-        if let Some(d) = self.dirty.get_mut(b as usize) {
+    fn forget(&mut self, b: Word) {
+        if let Some(d) = b.to_usize().and_then(|b| self.dirty.get_mut(b)) {
             *d = false;
         }
     }
@@ -262,7 +272,7 @@ impl Store for MemStore {
     // Nothing is written before a flush, so no node is sealed here.
     fn set_node(&mut self, _s: Slot) {}
 
-    fn set_seq(&mut self, _seq: i64) {}
+    fn set_seq(&mut self, _seq: Word) {}
 
     fn flush(&mut self) -> Result<()> {
         if self.cut.as_ref().is_some_and(|c| c.off) {

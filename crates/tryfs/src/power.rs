@@ -186,7 +186,7 @@ fn walk(fs: &mut Fs<MemStore>, dir: i64, prefix: &str, out: &mut State) {
 /// The filesystem on this image, mounted as another program would; a
 /// failure is a panic naming `what` the image is.
 pub(crate) fn mounted(image: &[u8], what: impl core::fmt::Display) -> Fs<MemStore> {
-    let mut fs = Fs::new(MemStore::from_image(image));
+    let mut fs = Fs::new(MemStore::from_image(image).unwrap());
     fs.now = NOW;
     if let Err(e) = fs.mount() {
         panic!("{what}: mount: {e:?}");
@@ -342,8 +342,8 @@ fn every_torn_superblock_length_is_before_or_after() {
         let w = writes_of(&steps[i].0, op);
         let before = mounted(&steps[i].0, format_args!("before {op:?}"));
         let b = 1 - before.super_used; // the block this commit writes
-        let (old, new) = (MemStore::from_image(&steps[i].0), MemStore::from_image(&steps[i + 1].0));
-        assert!((last..SB_WORDS as usize).all(|k| old.word(b, k) == new.word(b, k)), "{op:?}");
+        let (old, new) = (MemStore::from_image(&steps[i].0).unwrap(), MemStore::from_image(&steps[i + 1].0).unwrap());
+        assert!((last..SB_WORDS as usize).all(|k| old.word(b, k).to_i64() == new.word(b, k).to_i64()), "{op:?}");
         for torn in 1..=last {
             let what = std::format!("{op:?} torn after {torn} words");
             let (result, disk) = cut_run(&steps[i].0, op, w - 1, torn);
@@ -610,7 +610,7 @@ fn a_commit_after_a_refused_one_writes_nothing() {
     let disk = fs.store.disk_image();
     assert!(disk == before, "precondition: nothing reached the disk");
     // The disk works again, and a call commits with no mount between.
-    fs.store = MemStore::from_image(&disk);
+    fs.store = MemStore::from_image(&disk).unwrap();
     assert!(!fs.changed(), "the refused call's changes are still there to commit");
     counts_ok(&fs);
     assert_eq!(fs.commit(), Ok(()));
@@ -635,7 +635,7 @@ fn a_commit_after_a_refused_release_writes_nothing() {
     assert!(fs.held_count() > held_before, "precondition: the delete's commit held what it freed");
     let disk = fs.store.disk_image();
     assert!(disk != before, "precondition: the delete's own commit reached the disk");
-    fs.store = MemStore::from_image(&disk);
+    fs.store = MemStore::from_image(&disk).unwrap();
     assert!(!fs.changed());
     counts_ok(&fs);
     assert_eq!(fs.commit(), Ok(()));
@@ -705,7 +705,7 @@ fn a_cut_before_a_release_comes_up_at_the_reserve_and_recovers() {
     let fill = fs.create(ROOT_INO, &cps("fill"), T_FILE, MODE_FILE).unwrap().ino;
     fs.commit().unwrap();
     let s = fs.node(fs.root).unwrap();
-    assert!(crate::node::level(&fs.store, s) >= 1, "precondition: two levels");
+    assert!(crate::node::level(&fs.store, s).to_i64() >= 1, "precondition: two levels");
     let mut n = 0;
     loop {
         let wrote = put(&mut fs, fill, n, &[]).and_then(|_| {

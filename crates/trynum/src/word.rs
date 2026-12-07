@@ -87,6 +87,19 @@ impl Word {
         if in_range(v) { Some(Word(v)) } else { None }
     }
 
+    /// The word `v`, unchecked. A file server's hot path only, where a
+    /// check on every load costs more than the page it fits in.
+    ///
+    /// # Safety
+    ///
+    /// SAFETY: the caller guarantees `v` is in a word's range, as a
+    /// value just loaded with `lw` is. Debug builds assert it.
+    #[inline(always)]
+    pub const unsafe fn from_i64_unchecked(v: i64) -> Word {
+        debug_assert!(in_range(v), "Word out of range");
+        Word(v)
+    }
+
     /// The word's value as an `i64`. The boundary to ABI code only (a
     /// word stored with `sw`, a system call's argument).
     #[inline]
@@ -395,6 +408,14 @@ mod tests {
     #[cfg(debug_assertions)]
     fn word_overflow_aborts_in_tests() {
         let _ = Word::MAX + Word::ONE;
+    }
+
+    #[test]
+    #[should_panic(expected = "Word out of range")]
+    #[cfg(debug_assertions)]
+    fn an_unchecked_word_out_of_range_aborts_in_tests() {
+        // SAFETY: none; the value is out of range on purpose.
+        let _ = unsafe { Word::from_i64_unchecked(WORD_MAX + 1) };
     }
 
     #[test]

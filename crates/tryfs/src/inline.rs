@@ -24,6 +24,7 @@ use crate::key::Key;
 use crate::layout::*;
 use crate::consts::{E_FBIG, E_IO};
 use crate::node;
+use crate::shim;
 use crate::store::{Slot, Store};
 use crate::tree::Item;
 use crate::Result;
@@ -110,7 +111,7 @@ impl<S: Store> Fs<S> {
     fn inline_slot(&mut self, ino: i64) -> Result<Option<(Slot, usize, usize)>> {
         let g = self.generation;
         if let Some(&(_, b, at, n, _)) = self.vcache.iter().flatten().find(|c| c.0 == ino && c.4 == g) {
-            let s = self.store.load(b)?;
+            let s = self.store.load(shim::w(b))?;
             if self.store.checked(s) {
                 return Ok(Some((s, at, n)));
             }
@@ -209,7 +210,7 @@ impl<S: Store> Fs<S> {
         let (leaf, at, n) = self.find_value(&k)?.ok_or(E_IO)?;
         let mut bad = false;
         let wrote = self.write_block(ino, 0, true, |st, s| {
-            let l = st.load(leaf)?;
+            let l = st.load(shim::w(leaf))?;
             if !st.checked(l) {
                 if node::verify(&*st, l).is_err() {
                     bad = true;

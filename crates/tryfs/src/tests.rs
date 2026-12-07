@@ -1,5 +1,7 @@
 //! The filesystem on a disk in memory, checked after every change.
 
+use trynum::Word;
+
 use std::collections::BTreeMap;
 use std::string::String;
 use std::vec::Vec;
@@ -47,7 +49,7 @@ pub(crate) fn flip(image: &mut [u8], block: usize, word: usize) {
 
 /// Mount the disk afresh from its image, as another program would.
 pub(crate) fn remount(fs: &Fs<MemStore>) -> Fs<MemStore> {
-    let mut again = Fs::new(MemStore::from_image(&fs.store.image()));
+    let mut again = Fs::new(MemStore::from_image(&fs.store.image()).unwrap());
     again.mount().unwrap();
     again
 }
@@ -92,7 +94,7 @@ fn a_damaged_node_is_noticed() {
     let root = fs.root as usize;
     let at = (root * PAGE as usize + 3 * N_ITEMS as usize + 5) * 2; // inside the root's item
     image[at] ^= 1;
-    let mut bad = Fs::new(MemStore::from_image(&image));
+    let mut bad = Fs::new(MemStore::from_image(&image).unwrap());
     assert_eq!(bad.mount(), Err(E_IO));
 }
 
@@ -166,7 +168,7 @@ fn many_files_split_the_tree_and_go_again() {
     ok(&mut fs);
     let root = fs.root;
     let s = fs.node(root).unwrap();
-    assert!(crate::node::level(&fs.store, s) >= 1, "2000 files fit one leaf?");
+    assert!(crate::node::level(&fs.store, s).to_i64() >= 1, "2000 files fit one leaf?");
     let mut again = remount(&fs);
     ok(&mut again);
     assert_eq!(names(&mut again, ROOT_INO).len(), n);
@@ -220,7 +222,7 @@ fn the_old_tree_stays_on_the_disk_until_the_commit() {
     // as either may be the one a commit writes.
     let sb = 2 * PAGE as usize * FS_SUPERS as usize;
     mid[..sb].copy_from_slice(&before[..sb]);
-    let mut old = Fs::new(MemStore::from_image(&mid));
+    let mut old = Fs::new(MemStore::from_image(&mid).unwrap());
     old.mount().unwrap();
     assert_eq!(names(&mut old, ROOT_INO), ["one"]);
     ok(&mut old);
@@ -324,7 +326,7 @@ fn a_mount_refuses_an_extent_born_after_its_leaf() {
     let n = e.value(&mut v);
     fs.put(&crate::Key::extent(ROOT_INO + 1, 1), &v[..n]).unwrap();
     fs.commit_both().unwrap(); // both superblocks name the leaf
-    let mut again = Fs::new(MemStore::from_image(&fs.store.image()));
+    let mut again = Fs::new(MemStore::from_image(&fs.store.image()).unwrap());
     assert_eq!(again.mount(), Err(E_IO));
 }
 
@@ -341,7 +343,7 @@ fn a_mount_refuses_an_extent_of_the_wrong_length_or_off_the_disk() {
         e.value(&mut v);
         fs.put(&crate::Key::extent(ROOT_INO + 1, len), &v[..words]).unwrap();
         fs.commit_both().unwrap(); // both superblocks name the leaf
-        Fs::new(MemStore::from_image(&fs.store.image())).mount()
+        Fs::new(MemStore::from_image(&fs.store.image()).unwrap()).mount()
     };
     let n = EX_SUMS as usize + 2;
     assert_eq!(mount(10, 2, n), Ok(()), "the control: a sound extent mounts");
@@ -627,7 +629,7 @@ fn a_read_note_the_disk_refuses_is_dropped() {
     assert!(!fs.mounted, "the next call mounts again, and meets the disk");
     let disk = fs.store.disk_image();
     assert!(disk == before, "precondition: nothing reached the disk");
-    let mut up = Fs::new(MemStore::from_image(&disk));
+    let mut up = Fs::new(MemStore::from_image(&disk).unwrap());
     up.mount().unwrap();
     assert_eq!(up.iget(a).unwrap().atime, T);
     ok(&mut up);
@@ -638,8 +640,8 @@ fn a_read_note_that_meets_a_damaged_node_is_dropped() {
     let (mut fs, a) = due_at(T);
     let dir = fs.iget(ROOT_INO).unwrap();
     fs.iget(a).unwrap(); // cached, so the due check reads no node
-    let s = fs.store.load(fs.root).unwrap();
-    fs.store.set_word(s, N_SUM as usize, 1); // the root no longer matches RT_SUM
+    let s = fs.store.load(Word::new(fs.root)).unwrap();
+    fs.store.set_word(s, N_SUM as usize, Word::new(1)); // the root no longer matches RT_SUM
     assert_eq!(fs.lookup(&dir, &cps("zz")), Err(E_IO)); // precondition
     let seq0 = fs.seq;
     fs.note_read(a, || Time { secs: T.secs + 1, nanos: T.nanos });
@@ -689,7 +691,7 @@ fn a_smaller_disk_after_a_bigger_one_allocates_only_its_own_blocks() {
         if how == "format" {
             fs.format(40).unwrap();
         } else {
-            fs.store = MemStore::from_image(&small);
+            fs.store = MemStore::from_image(&small).unwrap();
             fs.mount().unwrap();
         }
         assert_eq!(fs.blocks, 40, "{how}");
@@ -731,7 +733,7 @@ fn set_inline(fs: &mut Fs<MemStore>, ino: i64, words: &[i64]) {
     let (b, at) = fs.size_value(&crate::Key::inline(ino), words.len()).unwrap();
     let s = fs.node(b).unwrap();
     for (i, &w) in words.iter().enumerate() {
-        fs.store.set_word(s, at + i, w);
+        fs.store.set_word(s, at + i, Word::new(w));
     }
 }
 
@@ -751,9 +753,9 @@ fn size_value_inserts_zeros_then_grows_keeping_and_shrinks_cutting() {
     let k = crate::Key::inline(f);
     let (b, at) = fs.size_value(&k, 10).unwrap();
     let s = fs.node(b).unwrap();
-    assert!((0..10).all(|i| fs.store.word(s, at + i) == 0), "a new value is zeros");
+    assert!((0..10).all(|i| fs.store.word(s, at + i).to_i64() == 0), "a new value is zeros");
     for i in 0..10 {
-        fs.store.set_word(s, at + i, i as i64 + 1);
+        fs.store.set_word(s, at + i, Word::new(i as i64 + 1));
     }
     let ten: Vec<i64> = (1..=10).collect();
     assert_eq!(inline_of(&mut fs, f).unwrap(), ten, "the words size_value named are the value's");
@@ -767,7 +769,7 @@ fn size_value_inserts_zeros_then_grows_keeping_and_shrinks_cutting() {
     assert_eq!(inline_of(&mut fs, f).unwrap(), [1, 2, 3, 4], "shrinking cuts the tail");
     let s = fs.node(b).unwrap();
     let end = crate::node::end(&fs.store, s);
-    assert!((end..BLOCK_WORDS as usize).all(|i| fs.store.word(s, i) == 0), "a node's unused words stay zero");
+    assert!((end..BLOCK_WORDS as usize).all(|i| fs.store.word(s, i).to_i64() == 0), "a node's unused words stay zero");
 
     set_size(&mut fs, f, 12);
     assert_eq!(fs.iget(g).unwrap().typ, T_FILE);
@@ -796,7 +798,7 @@ fn grow_in_a_full_leaf(first: bool) {
     let growth = words - ten.len();
     let free = |fs: &mut Fs<MemStore>| {
         let s = fs.node(fs.root).unwrap();
-        assert_eq!(crate::node::level(&fs.store, s), 0, "precondition: the root is still a leaf");
+        assert_eq!(crate::node::level(&fs.store, s).to_i64(), 0, "precondition: the root is still a leaf");
         crate::node::ROOM - crate::node::used(&fs.store, s)
     };
     let mut f = if first { Some(make(&mut fs)) } else { None };
@@ -816,10 +818,10 @@ fn grow_in_a_full_leaf(first: bool) {
     ok(&mut fs);
     let (b, _) = fs.size_value(&crate::Key::inline(f), words).unwrap();
     let s = fs.node(fs.root).unwrap();
-    assert_eq!((crate::node::level(&fs.store, s), crate::node::count(&fs.store, s)), (1, 2), "the leaf split in two");
+    assert_eq!((crate::node::level(&fs.store, s).to_i64(), crate::node::count(&fs.store, s)), (1, 2), "the leaf split in two");
     let second = crate::node::ITEMS + crate::node::size(&fs.store, s, crate::node::ITEMS);
     let half = if first { crate::node::ITEMS } else { second };
-    assert_eq!(b, crate::node::value(&fs.store, s, half, CH_BLOCK as usize), "the value is in the half it was in");
+    assert_eq!(b, crate::node::value(&fs.store, s, half, CH_BLOCK as usize).to_i64(), "the value is in the half it was in");
     set_size(&mut fs, f, INLINE_MAX);
     // The halves' sums are filled in at the commit, and records checks
     // them.
@@ -925,17 +927,17 @@ fn check_reports_inline_data_past_inline_max_or_of_no_inode() {
 #[test]
 fn a_version_5_disk_does_not_mount() {
     let mut fs = new(10);
-    let mut sound = Fs::new(MemStore::from_image(&fs.store.image()));
+    let mut sound = Fs::new(MemStore::from_image(&fs.store.image()).unwrap());
     assert_eq!(sound.mount(), Ok(()), "the control: the disk as made mounts");
     // Both superblocks say version 5, each with its sum made right, so
     // that the version alone refuses them.
     for b in 0..FS_SUPERS {
-        let s = fs.store.load(b).unwrap();
-        fs.store.set_word(s, crate::fs::word_of(FS_HEAD_VERSION), 5);
-        let sum = fs.store.sum_words(s, SB_WORDS as usize, SB_SUM as usize);
-        fs.store.set_word(s, SB_SUM as usize, sum);
+        let s = fs.store.load(Word::new(b)).unwrap();
+        fs.store.set_word(s, crate::fs::word_of(FS_HEAD_VERSION), Word::new(5));
+        let sum = fs.store.sum_words(s, SB_WORDS as usize, SB_SUM as usize).to_i64();
+        fs.store.set_word(s, SB_SUM as usize, Word::new(sum));
     }
-    let mut old = Fs::new(MemStore::from_image(&fs.store.image()));
+    let mut old = Fs::new(MemStore::from_image(&fs.store.image()).unwrap());
     assert_eq!(old.mount(), Err(E_NOFS));
     assert!(old.supers.iter().all(|s| matches!(s, crate::Super::Missing)), "another version, not damage");
 }
@@ -952,7 +954,7 @@ fn split_around(before: usize, grow: bool) -> Option<(bool, bool)> {
     let mut fs = new(40);
     let room = |fs: &mut Fs<MemStore>| {
         let s = fs.node(fs.root).unwrap();
-        (node::level(&fs.store, s) == 0).then(|| node::ROOM - node::used(&fs.store, s))
+        (node::level(&fs.store, s).to_i64() == 0).then(|| node::ROOM - node::used(&fs.store, s))
     };
     for n in 0..before {
         fs.create(ROOT_INO, &cps(&std::format!("a-{n:04}")), T_FILE, MODE_FILE).unwrap();
@@ -974,10 +976,10 @@ fn split_around(before: usize, grow: bool) -> Option<(bool, bool)> {
     let k = crate::Key::inline(f);
     let (b, at) = fs.size_value(&k, words).unwrap();
     let s = fs.node(fs.root).unwrap();
-    assert_eq!((node::level(&fs.store, s), node::count(&fs.store, s)), (1, 2), "before={before}: the leaf split");
+    assert_eq!((node::level(&fs.store, s).to_i64(), node::count(&fs.store, s)), (1, 2), "before={before}: the leaf split");
     let second = node::ITEMS + node::size(&fs.store, s, node::ITEMS);
-    let lb = node::value(&fs.store, s, node::ITEMS, CH_BLOCK as usize);
-    let rb = node::value(&fs.store, s, second, CH_BLOCK as usize);
+    let lb = node::value(&fs.store, s, node::ITEMS, CH_BLOCK as usize).to_i64();
+    let rb = node::value(&fs.store, s, second, CH_BLOCK as usize).to_i64();
     let r = fs.node(rb).unwrap();
     let first_right = node::key(&fs.store, r, node::ITEMS) == k;
     let l = fs.node(lb).unwrap();
@@ -989,7 +991,7 @@ fn split_around(before: usize, grow: bool) -> Option<(bool, bool)> {
     let last_left = node::key(&fs.store, l, last) == k;
     // The caller's write through the words named, at the value's end.
     let s = fs.node(b).unwrap();
-    fs.store.set_word(s, at + words - 1, 7);
+    fs.store.set_word(s, at + words - 1, Word::new(7));
     set_size(&mut fs, f, INLINE_MAX);
     fs.commit().unwrap();
     let mut want = std::vec![0; words];
@@ -1200,7 +1202,7 @@ fn a_seek_from_the_leaf_cursor_finds_what_a_walk_from_the_start_does() {
     files_with_extents(&mut fs, 0, 450);
     fs.commit().unwrap();
     let root = fs.node(fs.root).unwrap();
-    assert!(crate::node::level(&fs.store, root) > 0, "precondition: more than one leaf");
+    assert!(crate::node::level(&fs.store, root).to_i64() > 0, "precondition: more than one leaf");
     let mut keys = all_keys(&mut fs);
     let probes = around(&keys);
     let order = orders(&probes);
@@ -1232,7 +1234,7 @@ fn a_leaf_search_from_any_item_finds_what_one_from_the_first_does() {
     files_with_extents(&mut fs, 0, 30);
     let root = fs.root;
     let s = fs.node(root).unwrap();
-    assert_eq!(crate::node::level(&fs.store, s), 0, "precondition: the root is a leaf");
+    assert_eq!(crate::node::level(&fs.store, s).to_i64(), 0, "precondition: the root is a leaf");
     let keys = all_keys(&mut fs);
     let st = &fs.store;
     let mut starts = std::vec![];
@@ -1259,23 +1261,23 @@ struct Words {
 }
 
 impl Store for Words {
-    fn load(&mut self, b: i64) -> crate::Result<crate::Slot> {
+    fn load(&mut self, b: Word) -> crate::Result<crate::Slot> {
         self.disk.load(b)
     }
-    fn zero(&mut self, b: i64) -> crate::Result<crate::Slot> {
+    fn zero(&mut self, b: Word) -> crate::Result<crate::Slot> {
         self.disk.zero(b)
     }
-    fn word(&self, s: crate::Slot, i: usize) -> i64 {
+    fn word(&self, s: crate::Slot, i: usize) -> Word {
         self.n.set(self.n.get() + 1);
         self.disk.word(s, i)
     }
-    fn set_word(&mut self, s: crate::Slot, i: usize, w: i64) {
+    fn set_word(&mut self, s: crate::Slot, i: usize, w: Word) {
         self.disk.set_word(s, i, w)
     }
-    fn copy_to(&mut self, s: crate::Slot, to: i64) -> crate::Result<crate::Slot> {
+    fn copy_to(&mut self, s: crate::Slot, to: Word) -> crate::Result<crate::Slot> {
         self.disk.copy_to(s, to)
     }
-    fn forget(&mut self, b: i64) {
+    fn forget(&mut self, b: Word) {
         self.disk.forget(b)
     }
     fn checked(&self, s: crate::Slot) -> bool {
@@ -1287,7 +1289,7 @@ impl Store for Words {
     fn set_node(&mut self, s: crate::Slot) {
         self.disk.set_node(s)
     }
-    fn set_seq(&mut self, seq: i64) {
+    fn set_seq(&mut self, seq: Word) {
         self.disk.set_seq(seq)
     }
     fn flush(&mut self) -> crate::Result<()> {
@@ -1304,7 +1306,7 @@ fn a_seek_after_one_in_the_same_leaf_starts_where_that_one_ended() {
     files_with_extents(&mut fs, 0, 30);
     fs.commit().unwrap();
     let s = fs.node(fs.root).unwrap();
-    assert_eq!(crate::node::level(&fs.store, s), 0, "precondition: the root is a leaf");
+    assert_eq!(crate::node::level(&fs.store, s).to_i64(), 0, "precondition: the root is a leaf");
     let keys = all_keys(&mut fs);
     let key = |w: &[i64]| {
         let mut k = crate::key::Key::empty();
@@ -1317,7 +1319,7 @@ fn a_seek_after_one_in_the_same_leaf_starts_where_that_one_ended() {
     // The words the seek of the last key reads, after a seek of the key
     // before it or with none.
     let cost = |after: Option<&crate::key::Key>| {
-        let mut fs = Fs::new(Words { disk: MemStore::from_image(&image), n: std::cell::Cell::new(0) });
+        let mut fs = Fs::new(Words { disk: MemStore::from_image(&image).unwrap(), n: std::cell::Cell::new(0) });
         fs.mount().unwrap();
         let mut it = Item::new();
         if let Some(k) = after {
@@ -1338,13 +1340,13 @@ fn leaf_blocks(fs: &mut Fs<MemStore>) -> Vec<i64> {
     let mut todo = std::vec![fs.root];
     while let Some(b) = todo.pop() {
         let s = fs.node(b).unwrap();
-        if crate::node::level(&fs.store, s) == 0 {
+        if crate::node::level(&fs.store, s).to_i64() == 0 {
             out.push(b);
             continue;
         }
         let mut pos = crate::node::ITEMS;
         while pos < crate::node::end(&fs.store, s) {
-            todo.push(crate::node::value(&fs.store, s, pos, CH_BLOCK as usize));
+            todo.push(crate::node::value(&fs.store, s, pos, CH_BLOCK as usize).to_i64());
             pos += crate::node::size(&fs.store, s, pos);
         }
     }
@@ -1425,7 +1427,7 @@ fn the_root_a_delete_gave_way_to_is_not_remembered() {
     let leaves = leaf_blocks(&mut fs);
     assert_eq!(leaves.len(), 2, "precondition: two leaves under the root");
     let first = fs.node(fs.root).unwrap();
-    let left = crate::node::value(&fs.store, first, crate::node::ITEMS, CH_BLOCK as usize);
+    let left = crate::node::value(&fs.store, first, crate::node::ITEMS, CH_BLOCK as usize).to_i64();
     let right = *leaves.iter().find(|&&b| b != left).unwrap();
     let s = fs.node(left).unwrap();
     let doomed: Vec<crate::key::Key> =
@@ -1453,37 +1455,49 @@ fn the_root_a_delete_gave_way_to_is_not_remembered() {
 /// 32-bit `as usize` would take them for small ones.
 type Damage = fn(&mut MemStore, usize);
 
+/// Seal a damaged leaf as node::seal sealed it before #220: the sum over
+/// its words up to N_USED as it reads, the block's end at most. A leaf of
+/// a negative or huge N_USED is no index; node::seal, which only ever
+/// sees the nodes tryfs wrote, aborts on one.
+fn reseal(st: &mut MemStore, s: usize) {
+    st.set_word(s, N_SEQ as usize, Word::ONE);
+    let used = st.word(s, N_USED as usize).to_i64();
+    let end = (node::ITEMS as i64 + used).min(BLOCK_WORDS) as usize;
+    let sum = st.sum_words(s, end, N_SUM as usize);
+    st.set_word(s, N_SUM as usize, sum);
+}
+
 fn damages() -> Vec<(&'static str, Damage, crate::Result<()>, bool)> {
     fn add(st: &mut MemStore, s: usize, i: usize, d: i64) {
-        let w = st.word(s, i);
-        st.set_word(s, i, w + d);
+        let w = st.word(s, i).to_i64();
+        st.set_word(s, i, Word::new(w + d));
     }
     // (what, damage, verify's answer today, sealed again afterwards)
     std::vec![
         ("sound", |_, _| {}, Ok(()), true),
         ("magic", |st, s| add(st, s, 0, 1), Err(E_IO), true),
-        ("level -1", |st, s| st.set_word(s, N_LEVEL as usize, -1), Err(E_IO), true),
-        ("level 7", |st, s| st.set_word(s, N_LEVEL as usize, 7), Ok(()), true),
-        ("level 8", |st, s| st.set_word(s, N_LEVEL as usize, 8), Err(E_IO), true),
+        ("level -1", |st, s| st.set_word(s, N_LEVEL as usize, Word::new(-1)), Err(E_IO), true),
+        ("level 7", |st, s| st.set_word(s, N_LEVEL as usize, Word::new(7)), Ok(()), true),
+        ("level 8", |st, s| st.set_word(s, N_LEVEL as usize, Word::new(8)), Err(E_IO), true),
         // Not sealed: sealing sums up to N_USED, and -1 words is past any end.
-        ("used -1", |st, s| st.set_word(s, N_USED as usize, -1), Err(E_IO), false),
-        ("used ROOM + 1", |st, s| st.set_word(s, N_USED as usize, node::ROOM as i64 + 1), Err(E_IO), true),
+        ("used -1", |st, s| st.set_word(s, N_USED as usize, Word::new(-1)), Err(E_IO), false),
+        ("used ROOM + 1", |st, s| st.set_word(s, N_USED as usize, Word::new(node::ROOM as i64 + 1)), Err(E_IO), true),
         ("used + 2^32", |st, s| add(st, s, N_USED as usize, 1 << 32), Err(E_IO), true),
         ("used past the items", |st, s| add(st, s, N_USED as usize, 6), Err(E_IO), true),
         ("used short of the items", |st, s| add(st, s, N_USED as usize, -1), Err(E_IO), true),
-        ("count -1", |st, s| st.set_word(s, N_COUNT as usize, -1), Err(E_IO), true),
+        ("count -1", |st, s| st.set_word(s, N_COUNT as usize, Word::new(-1)), Err(E_IO), true),
         ("count above used", |st, s| {
-            let u = st.word(s, N_USED as usize);
-            st.set_word(s, N_COUNT as usize, u + 1)
+            let u = st.word(s, N_USED as usize).to_i64();
+            st.set_word(s, N_COUNT as usize, Word::new(u + 1))
         }, Err(E_IO), true),
         ("count + 2^32", |st, s| add(st, s, N_COUNT as usize, 1 << 32), Err(E_IO), true),
         ("count one short", |st, s| add(st, s, N_COUNT as usize, -1), Err(E_IO), true),
         ("count one more", |st, s| add(st, s, N_COUNT as usize, 1), Err(E_IO), true),
-        ("key length -1", |st, s| st.set_word(s, N_ITEMS as usize + IT_KLEN as usize, -1), Err(E_IO), true),
-        ("key length KEY_MAX + 1", |st, s| st.set_word(s, N_ITEMS as usize + IT_KLEN as usize, KEY_MAX + 1), Err(E_IO), true),
+        ("key length -1", |st, s| st.set_word(s, N_ITEMS as usize + IT_KLEN as usize, Word::new(-1)), Err(E_IO), true),
+        ("key length KEY_MAX + 1", |st, s| st.set_word(s, N_ITEMS as usize + IT_KLEN as usize, Word::new(KEY_MAX + 1)), Err(E_IO), true),
         ("key length + 2^32", |st, s| add(st, s, N_ITEMS as usize + IT_KLEN as usize, 1 << 32), Err(E_IO), true),
-        ("value length -1", |st, s| st.set_word(s, N_ITEMS as usize + IT_VLEN as usize, -1), Err(E_IO), true),
-        ("value length ROOM + 1", |st, s| st.set_word(s, N_ITEMS as usize + IT_VLEN as usize, node::ROOM as i64 + 1), Err(E_IO), true),
+        ("value length -1", |st, s| st.set_word(s, N_ITEMS as usize + IT_VLEN as usize, Word::new(-1)), Err(E_IO), true),
+        ("value length ROOM + 1", |st, s| st.set_word(s, N_ITEMS as usize + IT_VLEN as usize, Word::new(node::ROOM as i64 + 1)), Err(E_IO), true),
         ("value length + 2^32", |st, s| add(st, s, N_ITEMS as usize + IT_VLEN as usize, 1 << 32), Err(E_IO), true),
         ("sum off by one", |st, s| add(st, s, N_SUM as usize, 1), Err(E_IO), false),
     ]
@@ -1495,18 +1509,18 @@ fn damages() -> Vec<(&'static str, Damage, crate::Result<()>, bool)> {
 fn verify_judges_each_damaged_leaf_as_it_always_has() {
     for (what, damage, want, reseal) in damages() {
         let mut st = MemStore::new(4);
-        let s = st.zero(2).unwrap();
-        node::init(&mut st, s, 0);
+        let s = st.zero(Word::new(2)).unwrap();
+        node::init(&mut st, s, Word::new(0));
         for ino in [5, 6, 7] {
             let k = crate::key::Key::inode(ino);
             let end = node::end(&st, s);
             node::insert(&mut st, s, end, &k, &[ino, 2 * ino]);
         }
-        node::seal(&mut st, s, 1);
+        node::seal(&mut st, s, Word::new(1));
         assert_eq!(node::verify(&st, s), Ok(()), "precondition: the leaf is sound");
         damage(&mut st, s);
         if reseal {
-            node::seal(&mut st, s, 1);
+            self::reseal(&mut st, s);
         }
         assert_eq!(node::verify(&st, s), want, "{what}");
     }
@@ -1526,16 +1540,28 @@ fn a_damaged_root_leaf_is_refused_and_explained_never_a_panic() {
         if want.is_ok() {
             continue;
         }
-        let mut st = MemStore::from_image(&fs.store.image());
-        let s = st.load(root).unwrap();
-        assert_eq!(node::level(&st, s), 0, "precondition: the root is a leaf");
+        let mut st = MemStore::from_image(&fs.store.image()).unwrap();
+        let s = st.load(Word::new(root)).unwrap();
+        assert_eq!(node::level(&st, s).to_i64(), 0, "precondition: the root is a leaf");
         damage(&mut st, s);
         if reseal {
-            node::seal(&mut st, s, 1);
+            self::reseal(&mut st, s);
         }
-        let mut again = Fs::new(MemStore::from_image(&st.image()));
+        let mut again = Fs::new(MemStore::from_image(&st.image()).unwrap());
         assert_eq!(again.mount(), Err(E_IO), "{what}");
         let why = crate::check::why_not_mounted(&mut again);
         assert!(!why.is_empty(), "{what}");
+    }
+}
+
+/// A disk image file holding a tryte outside ±9,841 is refused with E_IO,
+/// never joined into a number outside a word (Q1 of #220's plan).
+#[test]
+fn an_image_with_a_tryte_past_its_range_is_refused() {
+    let mut image = new(20).store.image();
+    assert!(MemStore::from_image(&image).is_ok(), "precondition: a sound image loads");
+    for bad in [9842i16, -9842, i16::MAX, i16::MIN] {
+        image[6..8].copy_from_slice(&bad.to_le_bytes());
+        assert!(matches!(MemStore::from_image(&image), Err(e) if e == E_IO), "a tryte of {bad}");
     }
 }

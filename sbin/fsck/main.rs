@@ -35,6 +35,7 @@ use trystd::sys::{self, Server};
 use tryfs::layout::*;
 use tryfs::consts::{E_INVAL, E_IO, E_NOBLOCK, E_NOFS};
 use tryfs::{Fs, Result, Slot, Store, check};
+use trynum::Word;
 
 trystd::main!(run);
 
@@ -111,7 +112,8 @@ impl Disk {
 }
 
 impl Store for Disk {
-    fn load(&mut self, b: i64) -> Result<Slot> {
+    fn load(&mut self, b: Word) -> Result<Slot> {
+        let b = b.to_i64();
         self.clock += 1;
         if let Some(k) = (0..NS).find(|&k| self.w[k].block == b) {
             self.w[k].used = self.clock;
@@ -136,14 +138,18 @@ impl Store for Disk {
     }
 
     #[inline(always)]
-    fn word(&self, s: Slot, i: usize) -> i64 {
+    fn word(&self, s: Slot, i: usize) -> Word {
         let p = (centre(s) + BLOCK_W0) as usize as *const u8;
-        unsafe { lw(p.wrapping_add(3 * i)) }
+        // A register holds a word: the abort is never taken.
+        match Word::from_i64(unsafe { lw(p.wrapping_add(3 * i)) }) {
+            Some(w) => w,
+            None => trystd::process::exit(CANNOT),
+        }
     }
 
-    fn forget(&mut self, b: i64) {
+    fn forget(&mut self, b: Word) {
         for w in self.w.iter_mut() {
-            if w.block == b {
+            if w.block == b.to_i64() {
                 w.block = NONE;
             }
         }
@@ -159,19 +165,19 @@ impl Store for Disk {
 
     // Mounting and checking read: nothing below is ever asked of a
     // store that only they use.
-    fn zero(&mut self, _b: i64) -> Result<Slot> {
+    fn zero(&mut self, _b: Word) -> Result<Slot> {
         Err(E_INVAL)
     }
 
-    fn set_word(&mut self, _s: Slot, _i: usize, _w: i64) {}
+    fn set_word(&mut self, _s: Slot, _i: usize, _w: Word) {}
 
-    fn copy_to(&mut self, _s: Slot, _to: i64) -> Result<Slot> {
+    fn copy_to(&mut self, _s: Slot, _to: Word) -> Result<Slot> {
         Err(E_INVAL)
     }
 
     fn set_node(&mut self, _s: Slot) {}
 
-    fn set_seq(&mut self, _seq: i64) {}
+    fn set_seq(&mut self, _seq: Word) {}
 
     fn flush(&mut self) -> Result<()> {
         Ok(())

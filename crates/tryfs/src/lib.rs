@@ -44,6 +44,7 @@ pub mod inline;
 pub mod key;
 pub mod node;
 pub mod ops;
+mod shim;
 pub mod store;
 pub mod sum;
 pub mod tree;

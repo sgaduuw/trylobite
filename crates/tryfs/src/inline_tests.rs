@@ -2,6 +2,8 @@
 //! read_at, which hide whether a file is inline or in blocks, and moved
 //! to a block when a write takes them past INLINE_MAX.
 
+use trynum::Word;
+
 use std::vec::Vec;
 
 use crate::data_tests::{extents, Loads};
@@ -131,7 +133,7 @@ fn a_write_past_inline_max_moves_the_file_to_a_block_and_keeps_it() {
     assert_eq!(inline_of(&mut fs, f), None, "the inline item is gone");
     assert_eq!(extents(&mut fs, f).len(), 1);
     let (b, sum) = fs.bmap_sum(f, 0).unwrap();
-    let s = fs.store.load(b).unwrap();
+    let s = fs.store.load(Word::new(b)).unwrap();
     assert_eq!(fs.data_sum(s), sum, "the block's recorded sum is its data's");
     let mut want = std::vec![1; 1900];
     want.extend([2; 300]);
@@ -227,7 +229,7 @@ fn a_damaged_leaf_with_inline_data_reads_as_e_io() {
     // finds the leaf damaged.
     let mut image = fs.store.image();
     crate::tests::flip(&mut image, leaf as usize, at + 5);
-    let mut again = Fs::new(MemStore::from_image(&image));
+    let mut again = Fs::new(MemStore::from_image(&image).unwrap());
     let _ = again.mount(); // it may fall back to the older tree
     assert_eq!(again.bad_block, leaf, "the mount names the leaf");
 
@@ -236,8 +238,8 @@ fn a_damaged_leaf_with_inline_data_reads_as_e_io() {
     let mut fs = remount(&fs);
     assert_eq!(read(&mut fs, f).unwrap(), pattern(100), "precondition: it reads whole");
     let s = fs.node(leaf).unwrap();
-    let w = fs.store.word(s, at + 5);
-    fs.store.set_word(s, at + 5, w + 1);
+    let w = fs.store.word(s, at + 5).to_i64();
+    fs.store.set_word(s, at + 5, Word::new(w + 1));
     fs.store.uncheck(s);
     assert_eq!(fs.bad_block, NO_BLOCK, "precondition: nothing is wrong yet");
     assert!(matches!(fs.read_at(f, 0), Err(E_IO)));
@@ -254,9 +256,9 @@ fn a_fresh_block_written_again_is_checked_first() {
     let mut fs = new(40);
     let f = file(&mut fs, "f");
     let b = crate::data_tests::put(&mut fs, f, 0, &[1; 30]).unwrap();
-    let s = fs.store.load(b).unwrap();
-    let w = fs.store.word(s, 3);
-    fs.store.set_word(s, 3, w + 1);
+    let s = fs.store.load(Word::new(b)).unwrap();
+    let w = fs.store.word(s, 3).to_i64();
+    fs.store.set_word(s, 3, Word::new(w + 1));
     fs.store.uncheck(s);
     assert_eq!(fs.bad_block, NO_BLOCK, "precondition: nothing is wrong yet");
     assert_eq!(crate::data_tests::put(&mut fs, f, 0, &[2; 5]), Err(E_IO));
@@ -271,16 +273,16 @@ fn a_fresh_block_written_again_is_checked_first() {
 struct Drops {
     disk: MemStore,
     /// The leaf and the word of it that reads wrong, until it does.
-    leaf: Option<(i64, usize)>,
+    leaf: Option<(Word, usize)>,
     /// Then the leaf, the word, its right value, and whether the wrong
     /// read was loaded yet, until the leaf reads right again.
-    fault: Option<(i64, usize, i64, bool)>,
+    fault: Option<(Word, usize, Word, bool)>,
 }
 
 impl Drops {
     /// The leaf's slot as read from the disk afresh, its word `word` now
     /// `w`: unchecked, as a block just read is.
-    fn reread(&mut self, leaf: i64, word: usize, w: i64) -> Result<Slot> {
+    fn reread(&mut self, leaf: Word, word: usize, w: Word) -> Result<Slot> {
         let l = self.disk.load(leaf)?;
         self.disk.set_word(l, word, w);
         self.disk.uncheck(l);
@@ -289,7 +291,7 @@ impl Drops {
 }
 
 impl Store for Drops {
-    fn load(&mut self, b: i64) -> Result<Slot> {
+    fn load(&mut self, b: Word) -> Result<Slot> {
         match &mut self.fault {
             Some((leaf, word, good, seen)) if *leaf == b => {
                 if !*seen {
@@ -303,26 +305,26 @@ impl Store for Drops {
             _ => self.disk.load(b),
         }
     }
-    fn zero(&mut self, b: i64) -> Result<Slot> {
+    fn zero(&mut self, b: Word) -> Result<Slot> {
         let s = self.disk.zero(b)?;
         if let Some((leaf, word)) = self.leaf.take() {
             let l = self.disk.load(leaf)?;
             let good = self.disk.word(l, word);
-            self.reread(leaf, word, good + 1)?;
+            self.reread(leaf, word, good + Word::ONE)?;
             self.fault = Some((leaf, word, good, false));
         }
         Ok(s)
     }
-    fn word(&self, s: Slot, i: usize) -> i64 {
+    fn word(&self, s: Slot, i: usize) -> Word {
         self.disk.word(s, i)
     }
-    fn set_word(&mut self, s: Slot, i: usize, w: i64) {
+    fn set_word(&mut self, s: Slot, i: usize, w: Word) {
         self.disk.set_word(s, i, w)
     }
-    fn copy_to(&mut self, s: Slot, to: i64) -> Result<Slot> {
+    fn copy_to(&mut self, s: Slot, to: Word) -> Result<Slot> {
         self.disk.copy_to(s, to)
     }
-    fn forget(&mut self, b: i64) {
+    fn forget(&mut self, b: Word) {
         self.disk.forget(b)
     }
     fn checked(&self, s: Slot) -> bool {
@@ -334,7 +336,7 @@ impl Store for Drops {
     fn set_node(&mut self, s: Slot) {
         self.disk.set_node(s)
     }
-    fn set_seq(&mut self, seq: i64) {
+    fn set_seq(&mut self, seq: Word) {
         self.disk.set_seq(seq)
     }
     fn flush(&mut self) -> Result<()> {
@@ -356,9 +358,9 @@ fn a_move_checks_the_leaf_it_copies_from() {
     fs.commit().unwrap();
     let (leaf, at, _) = fs.find_value(&Key::inline(f)).unwrap().unwrap();
     let image = fs.store.image();
-    let mut fs = Fs::new(Drops { disk: MemStore::from_image(&image), leaf: None, fault: None });
+    let mut fs = Fs::new(Drops { disk: MemStore::from_image(&image).unwrap(), leaf: None, fault: None });
     fs.mount().unwrap();
-    fs.store.leaf = Some((leaf, at + 5));
+    fs.store.leaf = Some((Word::new(leaf), at + 5));
     assert_eq!(fs.bad_block, NO_BLOCK, "precondition: nothing is wrong yet");
     let wrote = fs.write_at(f, 1900, 300, |_, _, _| Ok(()));
     assert!(fs.store.leaf.is_none(), "precondition: the leaf was dropped during the move");
@@ -408,7 +410,7 @@ fn a_small_write_to_a_file_in_blocks_stays_in_blocks() {
 /// `image` mounted on a store that counts loads, with file `ino`'s inode
 /// cached, as the file server has it when it reads or writes.
 fn counted(image: &[u8], ino: i64) -> Fs<Loads> {
-    let mut fs = Fs::new(Loads { disk: MemStore::from_image(image), n: 0 });
+    let mut fs = Fs::new(Loads { disk: MemStore::from_image(image).unwrap(), n: 0 });
     fs.mount().unwrap();
     fs.iget(ino).unwrap();
     fs

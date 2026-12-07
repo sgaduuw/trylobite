@@ -95,7 +95,13 @@ fn read_trytes(file: &str) -> Result<Vec<i64>, String> {
     } else {
         std::fs::read(file).map_err(|e| format!("{file}: {e}"))?
     };
-    Ok(data.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as i64).collect())
+    let trytes: Vec<i64> = data.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as i64).collect();
+    // A tryte is within ±9,841: a file that holds anything else is not
+    // trytes, and its words would not be words.
+    if trytes.iter().any(|t| t.abs() > (PAGE - 1) / 2) {
+        return Err(format!("{file}: not a file of trytes (one is past ±9,841)"));
+    }
+    Ok(trytes)
 }
 
 fn write_trytes(file: &str, trytes: &[i64]) -> Result<(), String> {
@@ -109,7 +115,8 @@ fn write_trytes(file: &str, trytes: &[i64]) -> Result<(), String> {
 
 fn load(image: &str) -> Result<Disk, String> {
     let data = std::fs::read(image).map_err(|e| format!("{image}: {e}"))?;
-    let mut fs = Fs::new(MemStore::from_image(&data));
+    let store = MemStore::from_image(&data).map_err(|e| format!("{image}: {}", error_name(e)))?;
+    let mut fs = Fs::new(store);
     fs.mount().map_err(|e| format!("{image}: {}", error_name(e)))?;
     fs.now = now();
     Ok(fs)
@@ -259,7 +266,7 @@ fn boot(fs: &mut Disk, image: &[i64], page: i64, entry: i64) -> tryfs::Result<()
         if !fs.alloc_at(b) {
             return Err(tryfs::consts::E_NOSPC); // the run is free, but filling it would take the reserve
         }
-        let s = fs.store.zero(b)?;
+        let s = fs.store.zero(trynum::Word::new(b))?;
         fs.store.set_trytes(s, chunk);
     }
     fs.boot = Some(Boot { first, count: n, page, entry });
