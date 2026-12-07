@@ -52,6 +52,15 @@ jobs:
       - name: trynum's host tests, release
         run: cargo test --release
         working-directory: crates/trynum
+      # The format's own tests (the tree, transactions, fsck). Both builds:
+      # a sum that wraps is the algorithm, and must not abort where debug
+      # assertions check for overflow.
+      - name: tryfs's host tests, release
+        run: cargo test --release --features std
+        working-directory: crates/tryfs
+      - name: tryfs's host tests, debug
+        run: cargo test --features std
+        working-directory: crates/tryfs
       - name: tryhttp's host tests
         run: cargo test
         working-directory: crates/tryhttp

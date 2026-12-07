@@ -102,18 +102,24 @@ Run the checks a stage names, each on its own, and judge each by its exit status
 
 Each stage is one commit, and the suite passes after each. Sizes: S under 100 changed lines, M up to about 500, L more. Most of an L is host tests retyped.
 
-### Stage 0: measure the base (no commit)
+### Stage 0: measure the base (no commit) [done 2026-12-07]
 
 **Why first:** the performance gate compares matched builds, and the base must exist before code moves.
 
-- [ ] Make a base worktree at the branch point: `git worktree add --detach /Users/ewesemann/Projects/trylobite-220-base $(git merge-base HEAD origin/main)`. Run `make clean-rust` in it before removing it at the end.
-- [ ] In the base worktree, build and record:
+- [x] Make a base worktree at the branch point: `git worktree add --detach /Users/ewesemann/Projects/trylobite-220-base $(git merge-base HEAD origin/main)`. Run `make clean-rust` in it before removing it at the end.
+- [x] In the base worktree, build and record:
   - `make BLOCKS=243` then `make benchmark`: the step count.
   - #201's three fsd workloads (harness below): steps for each.
   - fsd's image trytes and deepest stack chain (H6).
   - Wall time of H1's two runs.
   - The host tool binary, copied out, and `base.img` from H2's script. Keep the script beside it.
-- [ ] Write the numbers into "Measurements" below.
+- [x] Write the numbers into "Measurements" below.
+
+**Where stage 0 left things.** The base worktree (3b2e3f4) is removed again. What later stages compare against is in `~/.cache/trylobite-220-base/`, outside the repository:
+- `tryfs-base`: the base host tool binary.
+- `h2.py TOOL OUT.img`: H2's script (2,331 commands on a 729-block image, `TRYFS_TIME=1767225600`); `base.img` is its output. Two runs give the same bytes.
+- `h3.py TOOL IMAGE`: H3's report (check, info, and ls, stat and get of every path); `base-h3.txt` is the base tool on `base.img`.
+- `fsbench.py TREE OUTDIR` with `fsbench/fsbench.rs`: the workload harness. It builds a 729-block disk in TREE, adds `/many` (2,000 empty files) with TREE's host tool, and reports each workload's steps net of a boot on the same disk. Two runs gave the same counts. `bench-base/create.img` is the create run's disk; `base-create-ls.txt` its `/c` listing.
 
 **The workload harness** (scratch, outside the tree, quoted in the pull request, as `docs/rust-subset.md`'s core measurement was; Q9). It must:
 - run `detrytus run --no-jit --stats --seed 1958 --clock 1767225600` on one hart, as `tools/benchmark.py` does;
@@ -125,11 +131,11 @@ Each stage is one commit, and the suite passes after each. Sizes: S under 100 ch
 
 **Done when:** the table below is filled and the base artefacts are in the base worktree.
 
-### Stage 1: ci: run tryfs's host tests (S, Q8)
+### Stage 1: ci: run tryfs's host tests (S, Q8) [done]
 
 **Files:** `.github/workflows/ci.yml`.
-- [ ] Add two steps in the existing job, after trynum's: `cargo test --release --features std` and `cargo test --features std`, `working-directory: crates/tryfs`. Same job, so the required status does not change.
-- [ ] Run both locally first. If the debug run fails at the base, stop and report: it is an existing bug, not this migration's.
+- [x] Add two steps in the existing job, after trynum's: `cargo test --release --features std` and `cargo test --features std`, `working-directory: crates/tryfs`. Same job, so the required status does not change.
+- [x] Run both locally first. If the debug run fails at the base, stop and report: it is an existing bug, not this migration's.
 
 **Check:** H1. CI on the pull request runs the new steps. **Done when:** both pass at the base, locally and in CI.
 
@@ -309,13 +315,15 @@ Filled in by stage 0, then by stages 10, 15 and 18.
 
 | | base | stage 10 | stage 15 | stage 18 |
 |---|---:|---:|---:|---:|
-| `make benchmark`, steps | | | | |
-| Create 2,000 entries, steps | | | | |
-| `ls` of them, steps | | | | |
-| 1,000 random lookups, steps | | | | |
-| fsd image, trytes (`FS_PAGES`) | | | | |
-| fsd deepest stack chain, trytes | | | | |
-| H1 wall time, release / debug | | | | |
+| `make benchmark`, steps | 190,462,168 | | | |
+| Create 2,000 entries, steps (net of a 3,049,481-step boot) | 183,664,404 | | | |
+| `ls` of them, steps | 175,386,006 | | | |
+| 1,000 random lookups, steps | 35,283,620 | | | |
+| fsd image, trytes (`FS_PAGES`) | 82,482 (5) | | | |
+| fsd deepest stack chain, trytes (budget 29,508) | 9,570 | | | |
+| H1 tests, release / debug, seconds (cargo's own time, build excluded) | 12.1 / 14.7 | | | |
+
+Base: 3b2e3f4, detrytus 9772609, `--no-jit` for the workloads. The base H1 debug run passes (195 tests; 194 in release). fsd's image has 6,091 trytes to spare before a sixth page (`FS_PAGES` is 1 + the pages past the first 9,841 trytes). AGENTS.md's "`FS_PAGES` (6)" is stale; it is 5 at the base.
 
 ## Owner's answers (2026-12-07)
 
