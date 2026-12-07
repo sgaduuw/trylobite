@@ -4,7 +4,7 @@
 
 **Goal:** `crates/tryfs` reads, computes and writes every word as a `trynum::Word`. Its subset baseline entries fall to zero, apart from recorded exceptions. Nothing it puts on a disk, in a message or across the ABI changes.
 
-**Status:** approved by the owner, 2026-12-07, with the answers under "Owner's answers" at the end. Two pull requests: PR 1 is stages 1 to 7 (stage 6 dropped), PR 2 is stages 8 to 18. Stage 0 measures before either.
+**Status:** approved by the owner, 2026-12-07, with the answers under "Owner's answers" at the end. Two pull requests: PR 1 is stages 1 to 7 (stage 6 dropped), PR 2 is stages 8 to 18. Stage 0 measures before either. Stages 0 to 7 are done (PR 1, awaiting review); PR 2 starts at stage 8.
 
 **Closes:** #220. #208 only for its tryfs part (Q12). #218 stays as PR #229 closed it: tryfs gets no `debug` feature, so there is nothing more to guard (Q4).
 
@@ -187,15 +187,17 @@ As landed: rtrynum's own `Out::decimal` now calls `write_decimal`, so every word
 
 The owner took the smaller option for Q4: tryfs gets no `debug` feature, so `tools/subset.py` has nothing new to guard. PR #229's trynum guard stays as it is.
 
-### Stage 7: build: tryfs depends on trynum (S)
+### Stage 7: build: tryfs depends on trynum (S) [done]
 
 **Files:** `crates/tryfs/Cargo.toml`, `crates/tryfs/Cargo.lock`, `servers/fsd/Cargo.lock`, `tools/rust/tryfs/Cargo.lock`, `tools/server.py`, `tests/test_server_build.py`, `Makefile`.
-- [ ] `[dependencies] trynum = { path = "../trynum" }`; `[dev-dependencies] trynum = { path = "../trynum", features = ["debug"] }`, so tryfs's own tests can `assert_eq!` on `Word`s, as `docs/rust-subset.md` shows. No `[features] debug` in tryfs (Q4).
-- [ ] `tools/server.py`: fsd's `crates=("fsd", "tryfs", "trynum", "core")`, so trynum's IR is cleaned, rebuilt and translated. Update the test's tuple.
-- [ ] Makefile: add `crates/trynum` to `FSD_SOURCES`.
-- [ ] Seen to fail: before the Makefile change, touching a file in `crates/trynum` leaves `make kernel` with nothing to do; after, it rebuilds `fsd-rust.s`.
+- [x] `[dependencies] trynum = { path = "../trynum" }`; `[dev-dependencies] trynum = { path = "../trynum", features = ["debug"] }`, so tryfs's own tests can `assert_eq!` on `Word`s, as `docs/rust-subset.md` shows. No `[features] debug` in tryfs (Q4).
+- [x] `tools/server.py`: fsd's `crates=("fsd", "tryfs", "trynum", "core")`, so trynum's IR is cleaned, rebuilt and translated. Update the test's tuple.
+- [x] Makefile: add `crates/trynum` to `FSD_SOURCES`.
+- [x] Seen to fail: before the Makefile change, touching a file in `crates/trynum` leaves `make kernel` with nothing to do; after, it rebuilds `fsd-rust.s`.
 
 **Check:** H1, H4, H5 (no count moves), H6 (no change expected), H7. **Done when:** green, and fsd's image and stack are as in stage 0.
+
+As landed: before the Makefile change, `touch crates/trynum/src/word.rs` left `make -n kernel` with only `tools/room.py`; after it, `tools/server.py --server fsd` runs. fsd's image and stack are as in stage 0 (82,482 trytes, `FS_PAGES` 5; 9,570 of 29,508). H1 200 / 201 tests green; H4 2,324 passed, 1 skipped (a conditional skip that was already there); H2 and H3 byte-identical to stage 0. The existing `trynum_debug` guard catches `debug` under tryfs's `[dependencies]` (seen: exit 1, then restored), so Q4 needs no change to it.
 
 ### Stage 8: refactor(tryfs): the host store on per-block Vecs (S/M, pattern 10)
 

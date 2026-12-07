@@ -13,7 +13,7 @@ def test_the_file_server_is_described_as_it_always_was():
     assert fsd.crate == server.ROOT / "servers" / "fsd"
     assert fsd.out == server.ROOT / "servers" / "fsd" / "fsd-rust.s"
     assert (fsd.entry, fsd.prefix) == ("fsd_main", "fs$")
-    assert fsd.crates == ("fsd", "tryfs", "core")
+    assert fsd.crates == ("fsd", "tryfs", "trynum", "core")
     assert fsd.asm == tuple(
         server.ROOT / "servers" / "fsd" / f
         for f in ("fsd.s", "fs_sum.s", "fs_find.s", "fs_copy.s")
