@@ -331,7 +331,7 @@ Filled in by stage 0, then by stages 10, 15 and 18.
 | fsd deepest stack chain, trytes (budget 29,508) | 9,570 | | | |
 | H1 tests, release / debug, seconds (cargo's own time, build excluded) | 12.1 / 14.7 | | | |
 
-Base: 3b2e3f4, detrytus 9772609, `--no-jit` for the workloads. The base H1 debug run passes (195 tests; 194 in release). fsd's image has 6,091 trytes to spare before a sixth page (`FS_PAGES` is 1 + the pages past the first 9,841 trytes). AGENTS.md's "`FS_PAGES` (6)" is stale; it is 5 at the base.
+Base: 3b2e3f4, detrytus 9772609, `--no-jit` for the workloads. The base H1 debug run passes (195 tests; 194 in release). fsd's image has 6,091 trytes to spare before a sixth page (`FS_PAGES` is 1 + the pages past the first 9,841 trytes). AGENTS.md's and docs/filesystem.md's "`FS_PAGES` (6)" were stale; it is 5 at the base, and PR 1 corrects both.
 
 ## Owner's answers (2026-12-07)
 
