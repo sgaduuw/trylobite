@@ -10,6 +10,7 @@ use crate::fs::{Fs, Inode, Time, CACHED};
 use crate::key::NAME_LEN;
 use crate::layout::*;
 use crate::mem::MemStore;
+use crate::node;
 use crate::store::Store;
 use crate::tree::Item;
 
@@ -1443,4 +1444,97 @@ fn the_root_a_delete_gave_way_to_is_not_remembered() {
     fs.commit().unwrap();
     assert!(fs.seek(&last, false, &mut it).unwrap());
     assert!(fs.cursor.is_some(), "once committed it is the live root, and remembered");
+}
+
+/// The damage each case below does to a sound leaf in slot `s`, before it
+/// is sealed again (all but the sum's own case), so that verify judges the
+/// damage and not a stale sum. Words past 2^32 are the #204 bug class: a
+/// 32-bit `as usize` would take them for small ones.
+type Damage = fn(&mut MemStore, usize);
+
+fn damages() -> Vec<(&'static str, Damage, Result<(), i64>, bool)> {
+    fn add(st: &mut MemStore, s: usize, i: usize, d: i64) {
+        let w = st.word(s, i);
+        st.set_word(s, i, w + d);
+    }
+    // (what, damage, verify's answer today, sealed again afterwards)
+    std::vec![
+        ("sound", |_, _| {}, Ok(()), true),
+        ("magic", |st, s| add(st, s, 0, 1), Err(E_IO), true),
+        ("level -1", |st, s| st.set_word(s, N_LEVEL as usize, -1), Err(E_IO), true),
+        ("level 7", |st, s| st.set_word(s, N_LEVEL as usize, 7), Ok(()), true),
+        ("level 8", |st, s| st.set_word(s, N_LEVEL as usize, 8), Err(E_IO), true),
+        // Not sealed: sealing sums up to N_USED, and -1 words is past any end.
+        ("used -1", |st, s| st.set_word(s, N_USED as usize, -1), Err(E_IO), false),
+        ("used ROOM + 1", |st, s| st.set_word(s, N_USED as usize, node::ROOM as i64 + 1), Err(E_IO), true),
+        ("used + 2^32", |st, s| add(st, s, N_USED as usize, 1 << 32), Err(E_IO), true),
+        ("used past the items", |st, s| add(st, s, N_USED as usize, 6), Err(E_IO), true),
+        ("used short of the items", |st, s| add(st, s, N_USED as usize, -1), Err(E_IO), true),
+        ("count -1", |st, s| st.set_word(s, N_COUNT as usize, -1), Err(E_IO), true),
+        ("count above used", |st, s| {
+            let u = st.word(s, N_USED as usize);
+            st.set_word(s, N_COUNT as usize, u + 1)
+        }, Err(E_IO), true),
+        ("count + 2^32", |st, s| add(st, s, N_COUNT as usize, 1 << 32), Err(E_IO), true),
+        ("count one short", |st, s| add(st, s, N_COUNT as usize, -1), Err(E_IO), true),
+        ("count one more", |st, s| add(st, s, N_COUNT as usize, 1), Err(E_IO), true),
+        ("key length -1", |st, s| st.set_word(s, N_ITEMS as usize + IT_KLEN as usize, -1), Err(E_IO), true),
+        ("key length KEY_MAX + 1", |st, s| st.set_word(s, N_ITEMS as usize + IT_KLEN as usize, KEY_MAX + 1), Err(E_IO), true),
+        ("key length + 2^32", |st, s| add(st, s, N_ITEMS as usize + IT_KLEN as usize, 1 << 32), Err(E_IO), true),
+        ("value length -1", |st, s| st.set_word(s, N_ITEMS as usize + IT_VLEN as usize, -1), Err(E_IO), true),
+        ("value length ROOM + 1", |st, s| st.set_word(s, N_ITEMS as usize + IT_VLEN as usize, node::ROOM as i64 + 1), Err(E_IO), true),
+        ("value length + 2^32", |st, s| add(st, s, N_ITEMS as usize + IT_VLEN as usize, 1 << 32), Err(E_IO), true),
+        ("sum off by one", |st, s| add(st, s, N_SUM as usize, 1), Err(E_IO), false),
+    ]
+}
+
+/// verify's answer on each damaged leaf, as it is today: the migration
+/// moves these reads to `Word` and must not move one answer.
+#[test]
+fn verify_judges_each_damaged_leaf_as_it_always_has() {
+    for (what, damage, want, reseal) in damages() {
+        let mut st = MemStore::new(4);
+        let s = st.zero(2).unwrap();
+        node::init(&mut st, s, 0);
+        for ino in [5, 6, 7] {
+            let k = crate::key::Key::inode(ino);
+            let end = node::end(&st, s);
+            node::insert(&mut st, s, end, &k, &[ino, 2 * ino]);
+        }
+        node::seal(&mut st, s, 1);
+        assert_eq!(node::verify(&st, s), Ok(()), "precondition: the leaf is sound");
+        damage(&mut st, s);
+        if reseal {
+            node::seal(&mut st, s, 1);
+        }
+        assert_eq!(node::verify(&st, s), want, "{what}");
+    }
+}
+
+/// The same damage to a mounted filesystem's root leaf: the mount refuses
+/// it, and the checker says why without reading past what verify allowed.
+#[test]
+fn a_damaged_root_leaf_is_refused_and_explained_never_a_panic() {
+    let mut fs = new(20);
+    for n in ["a", "b", "c"] {
+        fs.create(ROOT_INO, &cps(n), T_FILE, MODE_FILE).unwrap();
+    }
+    fs.commit_both().unwrap();
+    let root = fs.root;
+    for (what, damage, want, reseal) in damages() {
+        if want.is_ok() {
+            continue;
+        }
+        let mut st = MemStore::from_image(&fs.store.image());
+        let s = st.load(root).unwrap();
+        assert_eq!(node::level(&st, s), 0, "precondition: the root is a leaf");
+        damage(&mut st, s);
+        if reseal {
+            node::seal(&mut st, s, 1);
+        }
+        let mut again = Fs::new(MemStore::from_image(&st.image()));
+        assert_eq!(again.mount(), Err(E_IO), "{what}");
+        let why = crate::check::why_not_mounted(&mut again);
+        assert!(!why.is_empty(), "{what}");
+    }
 }

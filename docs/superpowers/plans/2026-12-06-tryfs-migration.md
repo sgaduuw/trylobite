@@ -147,14 +147,16 @@ Each stage is one commit, and the suite passes after each. Sizes: S under 100 ch
 
 **Check:** H1. **Done when:** the pins pass and were seen to fail.
 
-### Stage 3: test: pin verify's decisions on damaged leaves (S)
+### Stage 3: test: pin verify's decisions on damaged leaves (S) [done]
 
 **Files:** `crates/tryfs/src/node.rs` (`length_tests`), `crates/tryfs/src/tests.rs`.
-- [ ] A table of damaged nodes, each with today's answer from `node::verify`: magic wrong; level −1 and 8; `N_USED` −1, `ROOM + 1`, 2^32 + 5; `N_COUNT` above `N_USED`, and 2^32 + 1; an item's key length `KEY_WORDS + 1`, 2^32 + 3, −1; value length `ROOM + 1`, 2^32 + 3; items ending short of and past `N_USED`; the sum off by one.
-- [ ] The same leaves through a mounted `MemStore` filesystem and `check::check`: an error comes back, never a panic.
-- [ ] Seen to fail: drop one condition from verify; restore.
+- [x] A table of damaged nodes, each with today's answer from `node::verify`: magic wrong; level −1 and 8; `N_USED` −1, `ROOM + 1`, 2^32 + 5; `N_COUNT` above `N_USED`, and 2^32 + 1; an item's key length `KEY_WORDS + 1`, 2^32 + 3, −1; value length `ROOM + 1`, 2^32 + 3; items ending short of and past `N_USED`; the sum off by one.
+- [x] The same leaves through a mounted `MemStore` filesystem and `check::check`: an error comes back, never a panic.
+- [x] Seen to fail: drop one condition from verify; restore.
 
 **Check:** H1. **Done when:** every case is pinned and the mutation was seen red.
+
+As landed: both tests are in `tests.rs` (they need `MemStore`). A leaf with `N_USED` of −1 is left unsealed: `seal` sums up to `N_USED`, and `ITEMS + (−1 as usize)` overflows under debug assertions (release wraps). Neither fsd nor the host tool seals a damaged node, so that is a test matter only. Widening verify's level check to `0..9` failed the table ("level 8"). Widening its `N_COUNT <= N_USED` check did not: the item walk refuses the same leaves, so verify's answer does not change.
 
 ### Stage 4: test: pin key order and word edges (S)
 
