@@ -104,6 +104,9 @@ To use them:
   trynum = { path = "../trynum", features = ["debug"] }
   ```
 
+  `tools/subset.py` fails a `Cargo.toml` that enables `debug` under
+  `[dependencies]`.
+
 - **Printing** a value needs no `print!`: `tests/rtrynum.rs` writes its
   numbers digit by digit through `Word` and has no counts.
 
