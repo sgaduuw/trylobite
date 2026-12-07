@@ -109,7 +109,6 @@ crates/tryfs/src/inline.rs	int-binary	17
 crates/tryfs/src/key.rs	derive-debug	1
 crates/tryfs/src/key.rs	int-binary	30
 crates/tryfs/src/lib.rs	int-binary	1
-crates/tryfs/src/mem.rs	alloc-other	8
 crates/tryfs/src/node.rs	int-binary	24
 crates/tryfs/src/ops.rs	int-binary	51
 crates/tryfs/src/store.rs	int-binary	11

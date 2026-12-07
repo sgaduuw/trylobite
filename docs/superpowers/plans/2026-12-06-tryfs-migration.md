@@ -199,13 +199,15 @@ The owner took the smaller option for Q4: tryfs gets no `debug` feature, so `too
 
 As landed: before the Makefile change, `touch crates/trynum/src/word.rs` left `make -n kernel` with only `tools/room.py`; after it, `tools/server.py --server fsd` runs. fsd's image and stack are as in stage 0 (82,482 trytes, `FS_PAGES` 5; 9,570 of 29,508). H1 200 / 201 tests green; H4 2,324 passed, 1 skipped (a conditional skip that was already there); H2 and H3 byte-identical to stage 0. The existing `trynum_debug` guard catches `debug` under tryfs's `[dependencies]` (seen: exit 1, then restored), so Q4 needs no change to it.
 
-### Stage 8: refactor(tryfs): the host store on per-block Vecs (S/M, pattern 10)
+### Stage 8: refactor(tryfs): the host store on per-block Vecs (S/M, pattern 10) [done]
 
 **Files:** `crates/tryfs/src/mem.rs`.
-- [ ] Replace `HashMap`/`HashSet` as pattern 10. Words stay `i64` in this stage.
-- [ ] Measure H1's wall time against stage 0. If it is slower by more than 10%, stop and record an exception for `mem.rs` instead (decision 4 allows it).
+- [x] Replace `HashMap`/`HashSet` as pattern 10. Words stay `i64` in this stage.
+- [x] Measure H1's wall time against stage 0. If it is slower by more than 10%, stop and record an exception for `mem.rs` instead (decision 4 allows it).
 
 **Check:** H1, H2, H3, H5 (`mem.rs` `alloc-other` 8 → 0). **Done when:** green and the time noted.
+
+As landed: `undo` is a `Vec<Option<Vec<i64>>>`, `dirty` and `checked` `Vec<bool>`s, and one list, `kept`, holds the blocks `undo` holds: every change keeps its block before marking it dirty, so flush (the dirty ones among them, sorted) and discard (all of them) walk that list and never the disk. H1 release 10.9 s and debug 13.3 s against 12.1 s and 14.7 s at stage 0: faster, no exception needed. Seen red: discard not restoring (1 test), flush not clearing the undo (4). H2 and H3 hold; `mem.rs` `alloc-other` 8 to 0.
 
 ### Stage 9: refactor(tryfs): consts, Word errors and the shims (M)
 

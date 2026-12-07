@@ -7,7 +7,6 @@
 //! ([`MemStore::cut_after`]) it also keeps a disk of its own, which gets
 //! each flushed block in the order a disk would, until the power goes.
 
-use std::collections::{HashMap, HashSet};
 use std::vec::Vec;
 
 use crate::layout::*;
@@ -19,10 +18,14 @@ const DIGIT: i64 = 19683; // 3^9
 
 pub struct MemStore {
     blocks: Vec<Vec<i64>>,
-    /// Blocks changed since the last flush, as they were before.
-    undo: HashMap<usize, Vec<i64>>,
-    dirty: HashSet<usize>,
-    checked: HashSet<usize>,
+    /// Each block changed since the last flush, as it was before.
+    undo: Vec<Option<Vec<i64>>>,
+    /// The blocks `undo` holds, so that a flush or a discard need not
+    /// walk the disk. Every change keeps its block first, so the dirty
+    /// blocks are among them.
+    kept: Vec<usize>,
+    dirty: Vec<bool>,
+    checked: Vec<bool>,
     cut: Option<Cut>,
 }
 
@@ -99,11 +102,13 @@ impl MemStore {
     }
 
     fn from_blocks(blocks: Vec<Vec<i64>>) -> MemStore {
+        let n = blocks.len();
         MemStore {
             blocks,
-            undo: HashMap::new(),
-            dirty: HashSet::new(),
-            checked: HashSet::new(),
+            undo: std::vec![None; n],
+            kept: Vec::new(),
+            dirty: std::vec![false; n],
+            checked: std::vec![false; n],
             cut: None,
         }
     }
@@ -130,7 +135,7 @@ impl MemStore {
     /// then on fails, E_IO. `usize::MAX` writes is no cut, only a count.
     /// Called with nothing dirty, as right after a mount.
     pub fn cut_after(&mut self, writes: usize, torn: usize) {
-        assert!(self.dirty.is_empty(), "a cut starts with nothing dirty");
+        assert!(!self.dirty.contains(&true), "a cut starts with nothing dirty");
         assert!(torn <= W, "a torn write of {torn} words, in a block of {W}");
         self.cut = Some(Cut { disk: self.blocks.clone(), budget: writes, torn, writes: 0, off: false });
     }
@@ -184,20 +189,21 @@ impl MemStore {
             block[w] = join(old);
             k += n;
         }
-        self.dirty.insert(s);
+        self.dirty[s] = true;
     }
 
     /// Forget that slot `s` was checked, as for a block read again from
     /// the disk: what the file server's windows do, and a MemStore never.
     #[cfg(test)]
     pub(crate) fn uncheck(&mut self, s: Slot) {
-        self.checked.remove(&s);
+        self.checked[s] = false;
     }
 
     /// Save how block `s` was before this flush's first change to it.
     fn keep(&mut self, s: usize) {
-        if !self.undo.contains_key(&s) {
-            self.undo.insert(s, self.blocks[s].clone());
+        if self.undo[s].is_none() {
+            self.undo[s] = Some(self.blocks[s].clone());
+            self.kept.push(s);
         }
     }
 }
@@ -214,8 +220,8 @@ impl Store for MemStore {
         let s = self.load(b)?;
         self.keep(s);
         self.blocks[s].iter_mut().for_each(|w| *w = 0);
-        self.dirty.insert(s);
-        self.checked.insert(s);
+        self.dirty[s] = true;
+        self.checked[s] = true;
         Ok(s)
     }
 
@@ -226,28 +232,30 @@ impl Store for MemStore {
     fn set_word(&mut self, s: Slot, i: usize, w: i64) {
         self.keep(s);
         self.blocks[s][i] = w;
-        self.dirty.insert(s);
+        self.dirty[s] = true;
     }
 
     fn copy_to(&mut self, s: Slot, to: i64) -> Result<Slot> {
         let t = self.load(to)?;
         self.keep(t);
         self.blocks[t] = self.blocks[s].clone();
-        self.dirty.insert(t);
-        self.checked.insert(t);
+        self.dirty[t] = true;
+        self.checked[t] = true;
         Ok(t)
     }
 
     fn forget(&mut self, b: i64) {
-        self.dirty.remove(&(b as usize));
+        if let Some(d) = self.dirty.get_mut(b as usize) {
+            *d = false;
+        }
     }
 
     fn checked(&self, s: Slot) -> bool {
-        self.checked.contains(&s)
+        self.checked[s]
     }
 
     fn set_checked(&mut self, s: Slot) {
-        self.checked.insert(s);
+        self.checked[s] = true;
     }
 
     // Nothing is written before a flush, so no node is sealed here.
@@ -259,7 +267,8 @@ impl Store for MemStore {
         if self.cut.as_ref().is_some_and(|c| c.off) {
             return Err(E_IO);
         }
-        let mut dirty: Vec<usize> = self.dirty.drain().collect();
+        let mut dirty: Vec<usize> = self.kept.iter().copied().filter(|&s| self.dirty[s]).collect();
+        dirty.iter().for_each(|&s| self.dirty[s] = false);
         // In ascending order, so that a power cut after k writes is one
         // disk, the same each run. Which order is the caller's to choose:
         // Fs::commit flushes the tree, then the superblock on its own.
@@ -271,15 +280,19 @@ impl Store for MemStore {
                 }
             }
         }
-        self.undo.clear();
+        for s in self.kept.drain(..) {
+            self.undo[s] = None;
+        }
         Ok(())
     }
 
     fn discard(&mut self) {
-        for (s, old) in self.undo.drain() {
-            self.blocks[s] = old;
-            self.checked.remove(&s);
+        for s in self.kept.drain(..) {
+            if let Some(old) = self.undo[s].take() {
+                self.blocks[s] = old;
+            }
+            self.checked[s] = false;
+            self.dirty[s] = false;
         }
-        self.dirty.clear();
     }
 }
