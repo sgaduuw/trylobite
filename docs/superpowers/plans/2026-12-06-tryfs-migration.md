@@ -139,11 +139,11 @@ Each stage is one commit, and the suite passes after each. Sizes: S under 100 ch
 
 **Check:** H1. CI on the pull request runs the new steps. **Done when:** both pass at the base, locally and in CI.
 
-### Stage 2: test: pin today's sums (S)
+### Stage 2: test: pin today's sums (S) [done]
 
 **Files:** `crates/tryfs/src/sum.rs` (its tests).
-- [ ] Fixed sequences, including `WORD_MAX`, `-WORD_MAX` and long runs that wrap, with their exact sums as constants. Compute the constants with `tools/fs.py`'s `superblock_sum` loop (the Python model), not with `step` itself.
-- [ ] Seen to fail: change `step` to wrap once less, or to `3s + w`; the test goes red; restore.
+- [x] Fixed sequences, including `WORD_MAX`, `-WORD_MAX` and long runs that wrap, with their exact sums as constants. Compute the constants with `tools/fs.py`'s `superblock_sum` loop (the Python model), not with `step` itself.
+- [x] Seen to fail: change `step` to wrap once less, or to `3s + w`; the test goes red; restore.
 
 **Check:** H1. **Done when:** the pins pass and were seen to fail.
 
