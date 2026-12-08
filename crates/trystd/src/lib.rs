@@ -67,6 +67,7 @@ pub mod prelude {
     pub use crate::io::{self, BufRead, Line, Read, Seek, Write};
     pub use crate::{env, fs, net, process, signal, sync, thread, time};
     pub use crate::{eprint, eprintln, print, println};
+    pub use crate::{esay, esayln, say, sayln};
     pub use alloc::borrow::ToOwned;
     pub use alloc::boxed::Box;
     pub use alloc::format;
@@ -99,6 +100,47 @@ macro_rules! eprint {
 macro_rules! eprintln {
     () => { $crate::io::_eprint(format_args!("\n")) };
     ($($arg:tt)*) => { $crate::io::_eprint(format_args!("{}\n", format_args!($($arg)*))) };
+}
+
+/// Write pieces (`io::Piece`) without core::fmt (#221). The macros only
+/// sequence `emit` calls, so every use reads as the plain chain:
+///
+/// - `say!(line; a, b)` is `line.emit(a).emit(b)`, the line again;
+/// - `say!(a, b)` writes a fresh `io::Line` of them to standard output,
+///   with no newline (`Line::put`).
+#[macro_export]
+macro_rules! say {
+    ($line:expr; $($piece:expr),+ $(,)?) => { $line$(.emit($piece))+ };
+    ($($piece:expr),* $(,)?) => {{
+        let _ = $crate::io::Line::new()$(.emit($piece))*.put();
+    }};
+}
+
+/// `say!` with a newline: the pieces to standard output as one line
+/// (`Line::print`).
+#[macro_export]
+macro_rules! sayln {
+    ($($piece:expr),* $(,)?) => {{
+        let _ = $crate::io::Line::new()$(.emit($piece))*.print();
+    }};
+}
+
+/// `say!` to standard error, after what standard output holds
+/// (`Line::eput`).
+#[macro_export]
+macro_rules! esay {
+    ($($piece:expr),* $(,)?) => {
+        $crate::io::Line::new()$(.emit($piece))*.eput()
+    };
+}
+
+/// `sayln!` to standard error, after what standard output holds
+/// (`Line::eprint`).
+#[macro_export]
+macro_rules! esayln {
+    ($($piece:expr),* $(,)?) => {
+        $crate::io::Line::new()$(.emit($piece))*.eprint()
+    };
 }
 
 /// Make the program's `main` from a function that takes nothing and
