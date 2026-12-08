@@ -77,7 +77,7 @@ So this plan **grows `Line` into the sink** rather than adding a second API. The
    - Byte counts returned by `read`/`write` stay `usize` (indices into a buffer).
 
    Where a function returns a binary integer today, add the `Word` form beside it under a clear name, or change it if it has no callers outside the libraries. The old form goes in #223. Times that need more than a word (the 54-trit clock) are `DWord`. `Duration` keeps std's shape (`as_secs`, `subsec_nanos`) with `Word` and `DWord` inside.
-7. **`Arc` is a recorded exception** (`alloc-other`) in `trystd::sync` and `thread`, and in `tryssh::transport`. Replacing it would mean hand-written reference counting with `unsafe`, and the subset's anti-goal forbids rules that push code towards more `unsafe`. `docs/rust-subset.md` lists `Arc` as allowed, under limits. **This needs the owner's agreement in review.**
+7. **`Arc` is a recorded exception** (`alloc-other`) in `trystd::sync` and `thread`, and in `tryssh::transport`. Replacing it would mean hand-written reference counting with `unsafe`, and the subset's anti-goal forbids rules that push code towards more `unsafe`. `docs/rust-subset.md` lists `Arc` as allowed, under limits. **Agreed by the owner (2026-12-08).**
 8. **The thread start trampoline loses its `dyn`.** `thread::spawn` boxes `Box<dyn FnOnce()>` to cross the raw start pointer. A generic trampoline (`extern "C" fn start<F: FnOnce()>(arg: *mut u8)`, monomorphised per closure, given the boxed `F` as the argument) does the same with no trait object.
 9. **`build.rs` is host-only.** Its `int-binary` is already exempt. Its 4 `alloc-other` (a `HashMap`) become a `Vec` of pairs: the script reads one file once, so speed doesn't matter.
 10. **`io::Error`'s and `PoisonError`'s `Debug` go,** with the `unwrap()` calls that need them:
@@ -164,8 +164,8 @@ So this plan **grows `Line` into the sink** rather than adding a second API. The
   - PR 1: Tasks 1 and 2, the printing API and the constants. Programs can start using `say!` right away.
   - PR 2: Tasks 3 to 5.
 
-## Open questions for the owner (raised in review, not blocking the start)
+## Owner's answers on the plan (2026-12-08)
 
-- **Ruling 7, the `Arc` exception:** agree, or prefer another route?
-- **`Hept`'s digit alphabet:** the implementer proposes one in Task 1.
-- **Ruling 4, timing:** do the old `print!` family and `Write::write_fmt` stay until #223 ends? This plan assumes yes.
+- **Ruling 7, the `Arc` exception:** agreed.
+- **Ruling 4:** the old `print!` family and `Write::write_fmt` stay until #223 has moved every caller. #223 carries a reminder to check and remove them.
+- **`Hept`'s digit alphabet:** open. The owner is reading; the implementer proposes one in Task 1 for confirmation.
