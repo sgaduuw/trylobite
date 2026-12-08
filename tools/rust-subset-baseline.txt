@@ -98,7 +98,6 @@ crates/trycrypto/src/password.rs	fmt-macro	1
 crates/tryfs/src/check.rs	alloc-other	15
 crates/tryfs/src/check.rs	fmt-macro	42
 crates/tryfs/src/check.rs	int-binary	21
-crates/tryfs/src/data.rs	dyn-trait	2
 crates/tryfs/src/shim.rs	int-binary	2
 crates/tryhttp/src/config.rs	core-fmt	4
 crates/tryhttp/src/config.rs	derive-debug	3

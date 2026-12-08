@@ -41,7 +41,7 @@ Facts the issue does not state, which shape the stages:
 - **Behaviour is preserved.** The disk format, the sums, fsd's message layouts and the system call ABI do not change. A behaviour change is a bug. The only accepted differences are listed under "Accepted differences".
 - **The host tool and fsd give the same answers on the same image.** Every stage proves it with the checks in "How each stage proves nothing changed".
 - **The baseline only falls.** Run `uv run python tools/subset.py --update` in the stage that lowers a count. A caller's count may rise only where tryfs's new interface forces it, raised by hand with the reason in the pull request. None is expected: conversions (`Word::from_i64`, `to_i64`) name no binary type.
-- **Callers convert at their edge and are not migrated.** fsd, `sbin/fsck` and the host tool keep their own integers. They convert where they call tryfs or implement `Store` (decision 1).
+- **Callers convert at their edge and are not migrated.** fsd, `sbin/fsck` and the host tool keep their own integers. They convert where they call tryfs or implement `Store` (decision 1). One exception: fsd holds inode numbers as `Word` (stage 14).
 - **No hidden slow paths.** `Word::wrapping_new` is about 256 instructions on detrytus. It must not appear in tryfs outside tests.
 - **Repository rules.** AGENTS.md and the `standards:coding` skill. No em-dashes or double hyphens in prose; comments explain why. Judge each check by its own exit status, never through a pipe. Commits use Conventional Commits and end with the `Co-Authored-By` trailer the session gives. Never force-push. Never switch branches in the shared checkout; work in a worktree of your own.
 
@@ -273,16 +273,18 @@ As landed: `extent.rs` 16 to 0, `tree.rs` 17 to 0, `node.rs` 2 to 0, `check.rs` 
 
 As landed, with stage 16 and stage 15's types folded in. `fs.rs`, `ops.rs`, `data.rs` and `inline.rs` all moved to `Word` in this commit, because `fs.rs`'s types (`Inode`, `Time`, block numbers) are what the other three pass around: moving `fs.rs` alone would have put shims, each a range check, at about 90 calls inside fsd's image, then taken them out again in stages 15 and 16, and retyped the host tests twice. Stage 15 keeps only the `dyn` change; stage 16 has nothing left. `int-binary`: `fs.rs` 96 to 0, `ops.rs` 30 to 0, `data.rs` 36 to 0, `inline.rs` 17 to 0, fsd's `lib.rs` 117 to 105. `fs.rs` also derives `Debug` under `cfg(test)` only (`derive-debug` 5 to 0). `check.rs` keeps its shims until stage 17.
 
-fsd holds an inode number as a `Word` (`File.ino`, `cwd`, `resolve`, `busy`): every one comes from tryfs and goes back to it, so an `i64` there would cost a range check (`Word::new`) at each call. Its protocol words stay `i64`, converted with `to_i64()` where it replies, and the mode bit operations go through one helper, `without`, as `Word` has none. The host tool's `number` gives a `Word` and refuses one out of range as "not a number". sbin/fsck converts in its verbose line only.
+A narrow exception to "callers convert at their edge", agreed 2026-12-08: fsd holds an inode number as a `Word` (`File.ino`, `cwd`, `resolve`, `busy`): every one comes from tryfs and goes back to it, so an `i64` there would cost a range check (`Word::new`) at each call. Its protocol words stay `i64`, converted with `to_i64()` where it replies, and the mode bit operations go through one helper, `without`, as `Word` has none. The host tool's `number` gives a `Word` and refuses one out of range as "not a number". sbin/fsck converts in its verbose line only.
 
 The parity pin was seen red with `super_block` mapping a negative remainder to 0 (`-r` is an equivalent mutant: the remainder is -1, 0 or 1). fsd: 85,002 trytes, `FS_PAGES` 5, stack 10,077: 3,240 trytes down on stage 13, which confirms stage 13's guess that the shims caused its rise; 3,571 trytes short of a sixth page. Against stage 0: create +6.2%, ls +8.6%, lookups +6.4%, boot +10.1%, `make benchmark` 193,338,882 (+1.5%). The boot rise (5.0% at stage 13) is left for stage 18's attribution. The httpd test passes. H1 206 / 203; H2 and H3 hold; H4 2,328 passed, 1 skipped; H5 after `--update`.
 
-### Stage 15: refactor(tryfs): file data and inline data, without dyn (M/L, decision 5)
+### Stage 15: refactor(tryfs): file data and inline data, without dyn (M/L, decision 5) [done]
 
 **Files:** `data.rs`, `inline.rs` (`in_block` as pattern 6); fsd's `write_at` and `read_at` callers; host tool; host tests.
 
 Stage 14 moved these files' types to `Word`; this stage is the `dyn` change alone.
-- [ ] Measure fsd's image and stack (H6) before and after the `dyn` change, and record both in the table and the pull request. One more page is accepted (Q3); stop and ask if the stack passes its budget or a second page is needed.
+
+As landed: `write_block` is the body itself, `#[inline(never)]` and generic over its `fill`, and `fill_block` takes the fill by value. The bound is `FnOnce`, not pattern 13's `FnMut`: each path calls the fill once, so the `Option` wrapper and its "called once" `E_IO` branch went. `dyn-trait` 2 to 0. fsd, before (stage 14, rebuilt to confirm) and after: 85,002 to 87,714 trytes (+2,712, the body twice, one copy per fill), `FS_PAGES` 5 to 5, 859 trytes short of a sixth page; stack 10,077 to 10,077. Against stage 0: create +6.2%, ls +8.5%, lookups +6.4%, boot +10.1%, `make benchmark` +1.5%, all within 0.1% of stage 14. The httpd test passes. H1 206 / 203; H2 and H3 hold; H4 2,328 passed, 1 skipped; H5 after `--update`.
+- [x] Measure fsd's image and stack (H6) before and after the `dyn` change, and record both in the table and the pull request. One more page is accepted (Q3); stop and ask if the stack passes its budget or a second page is needed.
 
 **Check:** H1 to H6. **Done when:** green; `data.rs`, `inline.rs` at 0 `int-binary` and 0 `dyn-trait`.
 
@@ -348,13 +350,13 @@ Filled in by stage 0, then by stages 10, 15 and 18.
 
 | | base | stage 10 | stage 15 | stage 18 |
 |---|---:|---:|---:|---:|
-| `make benchmark`, steps | 190,462,168 | 192,791,893 | | |
-| Create 2,000 entries, steps (net of a 3,049,481-step boot) | 183,664,404 | 203,592,077 | | |
-| `ls` of them, steps | 175,386,006 | 192,991,544 | | |
-| 1,000 random lookups, steps | 35,283,620 | 38,013,815 | | |
-| fsd image, trytes (`FS_PAGES`) | 82,482 (5) | 86,955 (5) | | |
-| fsd deepest stack chain, trytes (budget 29,508) | 9,570 | 9,570 | | |
-| H1 tests, release / debug, seconds (cargo's own time, build excluded) | 12.1 / 14.7 | 15.3 / 20.8 | | |
+| `make benchmark`, steps | 190,462,168 | 192,791,893 | 193,314,625 | |
+| Create 2,000 entries, steps (net of a 3,049,481-step boot) | 183,664,404 | 203,592,077 | 195,070,004 | |
+| `ls` of them, steps | 175,386,006 | 192,991,544 | 190,314,616 | |
+| 1,000 random lookups, steps | 35,283,620 | 38,013,815 | 37,533,984 | |
+| fsd image, trytes (`FS_PAGES`) | 82,482 (5) | 86,955 (5) | 87,714 (5) | |
+| fsd deepest stack chain, trytes (budget 29,508) | 9,570 | 9,570 | 10,077 | |
+| H1 tests, release / debug, seconds (cargo's own time, build excluded) | 12.1 / 14.7 | 15.3 / 20.8 | 15.4 / 21.1 | |
 
 Base: 3b2e3f4, detrytus 9772609, `--no-jit` for the workloads. The base H1 debug run passes (195 tests; 194 in release). fsd's image has 6,091 trytes to spare before a sixth page (`FS_PAGES` is 1 + the pages past the first 9,841 trytes). AGENTS.md's and docs/filesystem.md's "`FS_PAGES` (6)" were stale; it is 5 at the base, and PR 1 corrects both.
 
