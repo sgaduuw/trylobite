@@ -154,3 +154,43 @@ fn say_writes_what_the_emit_chain_writes() {
     crate::say!(l; "a", "b",);
     assert_eq!(l.as_bytes(), b"ab");
 }
+
+/// A width past the end of the line, even one a caller's subtraction
+/// wrapped, is padding dropped past `LINE_MAX` (ruling 1), not a panic.
+#[test]
+fn a_width_past_the_line_is_dropped_not_a_panic() {
+    for width in [LINE_MAX + 1, usize::MAX - 1, usize::MAX] {
+        let mut l = Line::new();
+        l.emit("abc").emit(Right("b", width)).emit("c");
+        assert_eq!(l.as_bytes().len(), LINE_MAX);
+        assert_eq!(&l.as_bytes()[..4], b"abc ");
+        let mut l = Line::new();
+        l.emit("abc").emit(Left("b", width)).emit(Pad0(Word::new(-1), width));
+        assert_eq!(&l.as_bytes()[..5], b"abcb ");
+    }
+}
+
+/// A usize is a number in decimal. (A bare literal, `emit(5)`, no
+/// longer compiles: with two integer pieces it falls back to `i32`, which
+/// is none, where before it became the octet 5.)
+#[test]
+fn a_usize_is_decimal_and_a_u8_an_octet() {
+    assert_eq!(emitted(0usize), "0");
+    assert_eq!(emitted(u32::MAX as usize), "4294967295");
+    let mut l = Line::new();
+    crate::say!(l; "count ", 65usize);
+    assert_eq!(text(&l), "count 65");
+    assert_eq!(emitted(65u8), "A");
+}
+
+#[test]
+fn an_error_writes_what_line_error_writes() {
+    for e in [Error::from_raw(sys::E_NOENT), Error::new(ErrorKind::Other, "custom why")] {
+        assert_eq!(emitted(&e), text(Line::new().error(&e)));
+        let mut said = Line::new();
+        crate::say!(said; "wc: ", "a.txt", ": ", &e);
+        let mut chained = Line::new();
+        chained.str("wc: a.txt: ").error(&e);
+        assert_eq!(said.as_bytes(), chained.as_bytes());
+    }
+}

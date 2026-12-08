@@ -55,9 +55,8 @@ fn words() {
         sayln!("dec ", w, " tern ", Tern(w), " hept ", Hept(w));
         for width in WIDTHS {
             let width = opaque(width);
-            let n = Word::from_usize(width).unwrap_or(Word::ZERO);
-            sayln!("pad0 ", n, " ", Pad0(w, width));
-            sayln!("right ", n, " [", Right(w, width), "] [", Left(w, width), "]");
+            sayln!("pad0 ", width, " ", Pad0(w, width));
+            sayln!("right ", width, " [", Right(w, width), "] [", Left(w, width), "]");
         }
         sayln!("nest [", Right(Pad0(w, 3), 8), "]");
     }
@@ -87,8 +86,10 @@ fn others() {
     sayln!("edge [", &edge.as_bytes()[509..], "]");
 }
 
-/// The old `Line` methods, now wrappers over `emit`: the i64s past a
-/// word take num's other path.
+/// The old `Line` methods: `str`, `byte`, `error` and `millis` now write
+/// through `emit`, while `num`, `num_right`, `str_left` and `ip` keep
+/// their own bodies until #223. The i64s past a u32 take num's 64-bit
+/// path.
 fn wrappers() {
     let nums = [
         0,
@@ -115,6 +116,7 @@ fn wrappers() {
     let mut l = Line::new();
     l.str("error ").error(&opaque(e)).str(" ").ip(opaque(Ipv4Addr::new(10, 0, 2, 255)));
     let _ = l.print();
+    sayln!("piece ", &opaque(e), " ", opaque(4_294_967_295usize), " ", opaque(0usize));
 }
 
 fn macros() {

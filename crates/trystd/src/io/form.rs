@@ -10,8 +10,9 @@
 //! line.emit(Hept(word));              // balanced base 27
 //! ```
 //!
-//! Widths count bytes, as `Line::str_left` always has: trylobite's names
-//! are ASCII. A field cut off at the end of the line keeps the bytes it
+//! Widths count bytes, as `Line::str_left` always has, so they differ
+//! from a format string's, which counts characters, only for text that
+//! is not ASCII. A field cut off at the end of the line keeps the bytes it
 //! would have kept written whole. The binary radices take binary values
 //! only (`Hex` and `Oct` of a `B32`), and the ternary ones words, so a
 //! value is never spelled in a radix foreign to it.

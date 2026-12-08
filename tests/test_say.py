@@ -88,6 +88,7 @@ def expected() -> list[str]:
     lines.append(f"left [{'ps':<6}]")
     lines.append(f"millis {millis(12_345)}")
     lines.append("error custom why 10.0.2.255")
+    lines.append("piece custom why 4294967295 0")
     lines.append(f"line -42 {hept(-42)}")
     lines.append("say -42 more")
     lines.append("esay -42 err")

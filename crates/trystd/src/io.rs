@@ -885,9 +885,11 @@ pub struct Line {
 /// Something a `Line` can write: `line.emit(piece)`. A type writes
 /// itself, so the line needs no format strings (#221).
 ///
-/// Text is written as it is, an octet (`u8`) as that one byte, and the
-/// numbers (`Word`, `Tryte`, `Trit`, `B32`) in decimal; `form` has the
-/// other ways to write them.
+/// Text is written as it is, and the numbers (`Word`, `Tryte`, `Trit`,
+/// `B32`, and `usize` for lengths and counts) in decimal; `form` has the
+/// other ways to write them. A `u8` is not a number here: it is one raw
+/// octet, so `emit(b'\n')` writes a newline and `emit(65u8)` an `A`. An
+/// `io::Error` writes what it says went wrong, as `Line::error` does.
 pub trait Piece {
     fn emit_to(&self, line: &mut Line);
 }
@@ -918,6 +920,25 @@ impl Piece for u8 {
     #[inline]
     fn emit_to(&self, line: &mut Line) {
         line.bytes(&[*self]);
+    }
+}
+
+/// A length or a count, in decimal. It also keeps a bare integer literal
+/// from becoming an octet: with `u8` the only integer piece, `emit(5)`
+/// inferred `u8` and wrote the byte 5; with two, the literal falls back
+/// to `i32`, which is no piece, and does not compile.
+impl Piece for usize {
+    #[inline]
+    fn emit_to(&self, line: &mut Line) {
+        // Every usize fits a word on detrytus, where it is 32 bits.
+        Word::from_usize(*self).unwrap_or(Word::ZERO).emit_to(line)
+    }
+}
+
+impl Piece for &Error {
+    #[inline]
+    fn emit_to(&self, line: &mut Line) {
+        line.bytes(self.description().as_bytes());
     }
 }
 
@@ -980,7 +1001,7 @@ impl Line {
         let at = asked.min(LINE_MAX);
         let n = s.len().min(LINE_MAX - at);
         self.buf[at..at + n].copy_from_slice(&s[..n]);
-        self.asked = asked + s.len();
+        self.asked = asked.saturating_add(s.len());
         self
     }
 
@@ -991,12 +1012,14 @@ impl Line {
         let asked = self.asked;
         if at < LINE_MAX {
             let end = asked.min(LINE_MAX);
-            let to = (at + n).min(LINE_MAX);
+            // Saturating: a width can be anything, a wrapped subtraction
+            // included, and all of it past the line is dropped.
+            let to = at.saturating_add(n).min(LINE_MAX);
             let keep = (LINE_MAX - to).min(end - at);
             self.buf.copy_within(at..at + keep, to);
             self.buf[at..to].fill(fill);
         }
-        self.asked = asked + n;
+        self.asked = asked.saturating_add(n);
     }
 
     pub fn str(&mut self, s: &str) -> &mut Line {
@@ -1078,7 +1101,7 @@ impl Line {
 
     /// What `e` says went wrong.
     pub fn error(&mut self, e: &Error) -> &mut Line {
-        self.emit(e.description())
+        self.emit(e)
     }
 
     /// An IPv4 address as a.b.c.d.
