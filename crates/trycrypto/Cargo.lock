@@ -288,8 +288,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "trynum"
+version = "0.1.0"
+
+[[package]]
 name = "trystd"
 version = "0.1.0"
+dependencies = [
+ "trynum",
+]
 
 [[package]]
 name = "typenum"

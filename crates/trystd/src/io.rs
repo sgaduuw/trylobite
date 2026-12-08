@@ -11,8 +11,14 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
+use trynum::{B32, Trit, Tryte, Word};
+
 use crate::sync::LibLock;
 use crate::sys;
+
+pub mod form;
+
+use form::{Left, Millis, Pad0, Right};
 
 /// What went wrong: the kernel's error (a negative E_ number), or one
 /// the library found itself.
@@ -855,7 +861,11 @@ fn write_whole<W: Write>(out: &mut W, args: fmt::Arguments<'_>) {
 pub const LINE_MAX: usize = 512;
 
 /// A line of output put together on the stack and written at once,
-/// without core::fmt: `Line::new().str("wc: ").str(name).error(&e).eprint()`.
+/// without core::fmt: `Line::new().emit("wc: ").emit(name).emit(why).eprint()`,
+/// or with the macros, `esayln!("wc: ", name, why)`.
+///
+/// What it writes are pieces (`Piece`): text, octets, numbers and the
+/// format values of `form`, each writing itself.
 ///
 /// core::fmt is some 6,000 trytes of a program and about 1,000 steps a
 /// number. A program that stays under half a page (some 9,800 trytes)
@@ -865,7 +875,99 @@ pub const LINE_MAX: usize = 512;
 /// dropped.
 pub struct Line {
     buf: [u8; LINE_MAX],
-    len: usize,
+    /// How many bytes have been written, counting those dropped past
+    /// `LINE_MAX`: a field (`form::Right`) pads by what its piece wrote,
+    /// and a piece cut off at the end of the line must still count whole
+    /// for its field to keep the bytes it would have kept written whole.
+    asked: usize,
+}
+
+/// Something a `Line` can write: `line.emit(piece)`. A type writes
+/// itself, so the line needs no format strings (#221).
+///
+/// Text is written as it is, an octet (`u8`) as that one byte, and the
+/// numbers (`Word`, `Tryte`, `Trit`, `B32`) in decimal; `form` has the
+/// other ways to write them.
+pub trait Piece {
+    fn emit_to(&self, line: &mut Line);
+}
+
+impl Piece for &str {
+    #[inline]
+    fn emit_to(&self, line: &mut Line) {
+        line.bytes(self.as_bytes());
+    }
+}
+
+impl Piece for &[u8] {
+    #[inline]
+    fn emit_to(&self, line: &mut Line) {
+        line.bytes(self);
+    }
+}
+
+/// A byte string literal, `b"ok"`, as it is written.
+impl<const N: usize> Piece for &[u8; N] {
+    #[inline]
+    fn emit_to(&self, line: &mut Line) {
+        line.bytes(&self[..]);
+    }
+}
+
+impl Piece for u8 {
+    #[inline]
+    fn emit_to(&self, line: &mut Line) {
+        line.bytes(&[*self]);
+    }
+}
+
+impl Piece for Word {
+    #[inline]
+    fn emit_to(&self, line: &mut Line) {
+        self.write_decimal(&mut |digits: &[u8]| {
+            line.bytes(digits);
+        });
+    }
+}
+
+impl Piece for Tryte {
+    #[inline]
+    fn emit_to(&self, line: &mut Line) {
+        Word::from(*self).emit_to(line)
+    }
+}
+
+impl Piece for Trit {
+    #[inline]
+    fn emit_to(&self, line: &mut Line) {
+        Word::from(*self).emit_to(line)
+    }
+}
+
+impl Piece for B32 {
+    #[inline]
+    fn emit_to(&self, line: &mut Line) {
+        form::word_of(*self).emit_to(line)
+    }
+}
+
+/// An `i64` past a word's range, which only `Line::num` is given: the
+/// digits above the low twelve, then those twelve with their zeros, each
+/// part a word. It goes with `num` (#223).
+struct Wide(i64);
+
+impl Piece for Wide {
+    fn emit_to(&self, line: &mut Line) {
+        const LOW: u64 = 1_000_000_000_000;
+        let m = self.0.unsigned_abs();
+        if self.0 < 0 {
+            line.bytes(b"-");
+        }
+        // Both fit a word: m / LOW is under 2 × 10^7.
+        let high = Word::new((m / LOW) as i64);
+        let low = Word::new((m % LOW) as i64);
+        line.emit(high).emit(Pad0(low, 12));
+    }
 }
 
 impl Default for Line {
@@ -876,38 +978,58 @@ impl Default for Line {
 
 impl Line {
     pub const fn new() -> Line {
-        Line { buf: [0; LINE_MAX], len: 0 }
+        Line { buf: [0; LINE_MAX], asked: 0 }
     }
 
     pub fn as_bytes(&self) -> &[u8] {
-        &self.buf[..self.len]
+        &self.buf[..self.asked.min(LINE_MAX)]
     }
 
-    /// Add bytes. The length is read and written once: a usize in
+    /// Add `piece`, which writes itself (`Piece`).
+    #[inline]
+    pub fn emit<P: Piece>(&mut self, piece: P) -> &mut Line {
+        piece.emit_to(self);
+        self
+    }
+
+    /// Add bytes. The count is read and written once: a usize in
     /// memory is four trytes, loaded and stored by helper calls.
     pub fn bytes(&mut self, s: &[u8]) -> &mut Line {
-        let len = self.len;
-        let n = s.len().min(LINE_MAX - len);
-        self.buf[len..len + n].copy_from_slice(&s[..n]);
-        self.len = len + n;
+        let asked = self.asked;
+        let at = asked.min(LINE_MAX);
+        let n = s.len().min(LINE_MAX - at);
+        self.buf[at..at + n].copy_from_slice(&s[..n]);
+        self.asked = asked + s.len();
         self
+    }
+
+    /// Put `n` bytes of `fill` in at `at`, moving what follows along, for
+    /// a field's padding: what is moved past `LINE_MAX` is dropped, as
+    /// `bytes` drops it.
+    fn insert(&mut self, at: usize, fill: u8, n: usize) {
+        let asked = self.asked;
+        if at < LINE_MAX {
+            let end = asked.min(LINE_MAX);
+            let to = (at + n).min(LINE_MAX);
+            let keep = (LINE_MAX - to).min(end - at);
+            self.buf.copy_within(at..at + keep, to);
+            self.buf[at..to].fill(fill);
+        }
+        self.asked = asked + n;
     }
 
     pub fn str(&mut self, s: &str) -> &mut Line {
-        self.bytes(s.as_bytes())
+        self.emit(s)
     }
 
     pub fn byte(&mut self, b: u8) -> &mut Line {
-        self.bytes(&[b])
+        self.emit(b)
     }
 
-    /// `s`, then spaces to fill `width` columns (`{s:<width}`).
+    /// `s`, then spaces to fill `width` columns (`{s:<width}`), counting
+    /// bytes.
     pub fn str_left(&mut self, s: &str, width: usize) -> &mut Line {
-        self.str(s);
-        for _ in s.len()..width {
-            self.byte(b' ');
-        }
-        self
+        self.emit(Left(s, width))
     }
 
     /// `n` in decimal.
@@ -915,38 +1037,26 @@ impl Line {
         self.num_right(n, 0)
     }
 
-    /// `n` in decimal, right-aligned in `width` columns (`{n:>width}`).
-    /// A number that fits a u32 is divided as one: a 64-bit division is
-    /// a helper of some 3,000 steps.
+    /// `n` in decimal, right-aligned in `width` columns (`{n:>width}`),
+    /// but never wider than 24, as when it was put together in a 24-byte
+    /// buffer. Goes with `num` once callers emit words (#223).
     pub fn num_right(&mut self, n: i64, width: usize) -> &mut Line {
-        let mut digits = [b' '; 24];
-        let mut k = digits.len();
-        let mut m = n.unsigned_abs();
-        while m > u32::MAX as u64 {
-            k -= 1;
-            digits[k] = b'0' + (m % 10) as u8;
-            m /= 10;
+        let width = width.min(24);
+        match Word::from_i64(n) {
+            Some(w) => self.emit(Right(w, width)),
+            None => self.emit(Right(Wide(n), width)),
         }
-        let mut m = m as u32;
-        loop {
-            k -= 1;
-            digits[k] = b'0' + (m % 10) as u8;
-            m /= 10;
-            if m == 0 {
-                break;
-            }
-        }
-        if n < 0 {
-            k -= 1;
-            digits[k] = b'-';
-        }
-        let k = k.min(digits.len().saturating_sub(width));
-        self.bytes(&digits[k..])
     }
 
-    /// `d` in milliseconds, to the microsecond: 12.345. Done in u32s
-    /// below about 71 minutes, as `num_right` divides.
+    /// `d` in milliseconds, to the microsecond: 12.345 (`form::Millis`).
     pub fn millis(&mut self, d: crate::time::Duration) -> &mut Line {
+        self.emit(Millis(d))
+    }
+
+    /// `Millis`'s writing: done in u32s below about 71 minutes, as
+    /// `num_right` divided, and whole milliseconds from there on. Retyped
+    /// with `Duration` (#221, Task 3).
+    fn write_millis(&mut self, d: crate::time::Duration) -> &mut Line {
         let secs = d.as_secs();
         let micros = d.subsec_nanos() / 1000;
         if secs < 4000 {
@@ -962,7 +1072,7 @@ impl Line {
 
     /// What `e` says went wrong.
     pub fn error(&mut self, e: &Error) -> &mut Line {
-        self.str(e.description())
+        self.emit(e.description())
     }
 
     /// An IPv4 address as a.b.c.d.
@@ -971,7 +1081,7 @@ impl Line {
             if i > 0 {
                 self.byte(b'.');
             }
-            self.num(o as i64);
+            self.emit(Word::from(o));
         }
         self
     }
@@ -981,7 +1091,7 @@ impl Line {
     pub fn print(&mut self) -> Result<()> {
         self.byte(b'\n');
         let r = stdout().write_all(self.as_bytes()).and_then(|()| stdout().flush());
-        self.len = 0;
+        self.asked = 0;
         r
     }
 
@@ -991,10 +1101,29 @@ impl Line {
         self.byte(b'\n');
         let _ = stdout().flush();
         let _ = stderr().write_all(self.as_bytes());
-        self.len = 0;
+        self.asked = 0;
+    }
+
+    /// Write the line to standard output as it is, with no newline, and
+    /// start again (`say!`). Standard output is line buffered: it goes
+    /// out with the next newline, or when the program ends.
+    pub fn put(&mut self) -> Result<()> {
+        let r = stdout().write_all(self.as_bytes());
+        self.asked = 0;
+        r
+    }
+
+    /// Write the line to standard error as it is, with no newline, after
+    /// what standard output holds, and start again (`esay!`).
+    pub fn eput(&mut self) {
+        let _ = stdout().flush();
+        let _ = stderr().write_all(self.as_bytes());
+        self.asked = 0;
     }
 }
 
+#[cfg(test)]
+mod form_tests;
 #[cfg(test)]
 mod line_tests;
 

@@ -265,6 +265,56 @@ impl Word {
         }
         out(&buf[at..]);
     }
+
+    /// Hept's 27 digits, indexed by the digit's value + 13: `0` for 0,
+    /// `1`..`9` and `A B C D` for +1..+13, and counting back from `Z`
+    /// for −1..−13, so negating a word mirrors every digit (`1` and
+    /// `Z`, `D` and `M`). `I`, `L` and `O` are left out, as too like `1`
+    /// and `0`. The one definition of the alphabet (the owner's, #221).
+    pub const HEPT_DIGITS: [u8; 27] = *b"MNPQRSTUVWXYZ0123456789ABCD";
+
+    /// The word in balanced ternary, a trit a digit: `+`, `0` and `-`,
+    /// no sign and no leading zeros, `0` for zero. Given to `out` in one
+    /// call.
+    pub fn write_tern<W: FnMut(&[u8])>(self, out: &mut W) {
+        self.write_balanced(1, b"-0+", Word::ONE, out)
+    }
+
+    /// The word in balanced base 27, three trits a digit, in
+    /// [`Word::HEPT_DIGITS`]: no sign and no leading zeros, `0` for
+    /// zero; 14 is `1M`, `Word::MAX` is `DDDDDDDDD`. Given to `out` in
+    /// one call.
+    pub fn write_hept<W: FnMut(&[u8])>(self, out: &mut W) {
+        self.write_balanced(3, &Word::HEPT_DIGITS, Word::new(13), out)
+    }
+
+    /// The digits of `trits` trits each, most significant first, each
+    /// written `digits[value + half]`.
+    #[inline]
+    fn write_balanced<W: FnMut(&[u8])>(
+        self,
+        trits: u32,
+        digits: &[u8],
+        half: Word,
+        out: &mut W,
+    ) {
+        let mut buf = [0u8; 27]; // a word's 27 trits, at one a digit
+        let mut at = buf.len();
+        let mut v = self;
+        loop {
+            // A right shift drops the low trits and rounds to nearest,
+            // so what it leaves behind is the balanced digit.
+            let high = v.shr_trits(trits);
+            let digit = v - high.shl_trits(trits);
+            at -= 1;
+            buf[at] = digits[(digit + half).to_usize().unwrap_or(0)]; // always in the table
+            v = high;
+            if v == Word::ZERO {
+                break;
+            }
+        }
+        out(&buf[at..]);
+    }
 }
 
 /// A count past 27 shifts everything out, as 27 does, and keeps the
@@ -641,5 +691,98 @@ mod tests {
             let v = i64::try_from(seed >> 21).unwrap() % (2 * WORD_MAX + 1) - WORD_MAX;
             check(v);
         }
+    }
+
+    extern crate std;
+
+    // Expected spellings below come from an independent model (balanced
+    // digit lists in Python) and the owner's examples (plan, ruling 2).
+    const SPELLINGS: [(i64, &str, &str); 15] = [
+        (0, "0", "0"),
+        (1, "+", "1"),
+        (-1, "-", "Z"),
+        (13, "+++", "D"),
+        (-13, "---", "M"),
+        (14, "+---", "1M"),
+        (-14, "-+++", "ZD"),
+        (9_841, "+++++++++", "DDD"),
+        (-9_841, "---------", "MMM"),
+        (WORD_MAX, "+++++++++++++++++++++++++++", "DDDDDDDDD"),
+        (-WORD_MAX, "---------------------------", "MMMMMMMMM"),
+        (123_456_789_012, "++0-++-000-+-+--0+--00+0", "CVRYTSN3"),
+        (-987_654_321, "-0++0+----000-00-+00", "XC5NZZ9"),
+        (2_026, "+0-+000+", "3U1"),
+        (-200, "-+---+", "TP"),
+    ];
+
+    fn spelt(v: Word, hept: bool) -> std::string::String {
+        let mut got = std::vec::Vec::new();
+        let mut out = |b: &[u8]| got.extend_from_slice(b);
+        if hept { v.write_hept(&mut out) } else { v.write_tern(&mut out) }
+        std::string::String::from_utf8(got).unwrap()
+    }
+
+    /// Read a spelling back, most significant digit first: the parser
+    /// the round trip needs, written from the alphabets alone.
+    fn parse(s: &str, hept: bool) -> i64 {
+        let (base, digits): (i64, &[u8]) =
+            if hept { (27, &Word::HEPT_DIGITS) } else { (3, b"-0+") };
+        let half = base / 2;
+        s.bytes().fold(0, |v, c| {
+            let d = digits.iter().position(|&x| x == c).unwrap() as i64 - half;
+            v * base + d
+        })
+    }
+
+    /// A seeded spread of the word's range, edges first.
+    fn spread() -> impl Iterator<Item = i64> {
+        let mut seed: u64 = 221;
+        SPELLINGS.map(|c| c.0).into_iter().chain((0..10_000).map(move |_| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            i64::try_from(seed >> 21).unwrap() % (2 * WORD_MAX + 1) - WORD_MAX
+        }))
+    }
+
+    #[test]
+    fn tern_and_hept_spell_the_edges() {
+        for (v, tern, hept) in SPELLINGS {
+            assert_eq!(spelt(Word::new(v), false), tern, "{v}");
+            assert_eq!(spelt(Word::new(v), true), hept, "{v}");
+        }
+    }
+
+    #[test]
+    fn tern_and_hept_read_back_to_the_same_word() {
+        for v in spread() {
+            for hept in [false, true] {
+                let s = spelt(Word::new(v), hept);
+                assert_eq!(parse(&s, hept), v, "{s}");
+                // No leading zero, so every word has one spelling.
+                assert!(s == "0" || !s.starts_with('0'), "{s}");
+            }
+        }
+    }
+
+    #[test]
+    fn negation_mirrors_every_digit() {
+        let mirror = |c: u8, digits: &[u8]| {
+            let i = digits.iter().position(|&x| x == c).unwrap();
+            digits[digits.len() - 1 - i]
+        };
+        for v in spread() {
+            let (w, n) = (Word::new(v), -Word::new(v));
+            let t: std::vec::Vec<u8> =
+                spelt(w, false).bytes().map(|c| mirror(c, b"-0+")).collect();
+            assert_eq!(t, spelt(n, false).as_bytes());
+            let h: std::vec::Vec<u8> =
+                spelt(w, true).bytes().map(|c| mirror(c, &Word::HEPT_DIGITS)).collect();
+            assert_eq!(h, spelt(n, true).as_bytes());
+        }
+    }
+
+    #[test]
+    fn the_hept_alphabet_skips_i_l_and_o() {
+        assert_eq!(&Word::HEPT_DIGITS, b"MNPQRSTUVWXYZ0123456789ABCD");
+        assert_eq!(Word::HEPT_DIGITS[13], b'0');
     }
 }
