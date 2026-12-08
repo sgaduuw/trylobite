@@ -583,7 +583,7 @@ impl<S: Store> Fs<S> {
             let s = self.store.load(crate::consts::word(b))?;
             if let Some(Boot { first, count, .. }) = read_boot(&self.store, s) {
                 for k in first..first + count {
-                    if self.in_range(k) && !self.used.has(k) {
+                    if self.in_range(k) && !self.used.has(shim::w(k)) {
                         self.mark(k, true);
                     }
                 }
@@ -659,7 +659,7 @@ impl<S: Store> Fs<S> {
     /// Mark the superblocks in use, so that nothing else is put there.
     fn mark_supers(&mut self) {
         for b in 0..FS_SUPERS {
-            self.used.set(b);
+            self.used.set(shim::w(b));
         }
     }
 
@@ -668,7 +668,7 @@ impl<S: Store> Fs<S> {
     fn mark_boot(&mut self) {
         if let Some(Boot { first, count, .. }) = self.boot {
             for b in first..first + count {
-                self.used.set(b);
+                self.used.set(shim::w(b));
             }
         }
     }
@@ -690,8 +690,8 @@ impl<S: Store> Fs<S> {
         if !self.in_range(b) {
             return Err(E_IO);
         }
-        if self.used.has(b) {
-            return if hold && !self.held.has(b) { Ok(()) } else { Err(E_IO) };
+        if self.used.has(shim::w(b)) {
+            return if hold && !self.held.has(shim::w(b)) { Ok(()) } else { Err(E_IO) };
         }
         self.mark(b, hold);
         let s = self.node(b)?;
@@ -718,8 +718,8 @@ impl<S: Store> Fs<S> {
                 // leaf's own words, under the leaf's sum, checked above.
                 let (start, len) = self.leaf_extent(s, pos).ok_or(E_IO)?;
                 for d in start..start + len {
-                    if self.used.has(d) {
-                        if hold && !self.held.has(d) {
+                    if self.used.has(shim::w(d)) {
+                        if hold && !self.held.has(shim::w(d)) {
                             continue; // a block of the file the mounted tree has too
                         }
                         return Err(E_IO);
@@ -755,9 +755,9 @@ impl<S: Store> Fs<S> {
 
     /// Mark block `b` in use, and held with `hold`.
     fn mark(&mut self, b: i64, hold: bool) {
-        self.used.set(b);
+        self.used.set(shim::w(b));
         if hold {
-            self.held.set(b);
+            self.held.set(shim::w(b));
         }
     }
 
@@ -782,7 +782,7 @@ impl<S: Store> Fs<S> {
     pub fn child(&mut self, b: i64, sum: i64) -> Result<Slot> {
         let s = self.node(b)?;
         if shim::i(self.store.word(s, N_SUM as usize)) != sum
-            && !self.fresh.has(b)
+            && !self.fresh.has(shim::w(b))
             && !(b == self.root && b != self.live.root)
         {
             self.bad_block = b;
@@ -823,12 +823,12 @@ impl<S: Store> Fs<S> {
             return Err(E_NOSPC);
         }
         let from = if self.in_range(near) { near } else { self.rotor };
-        let b = match self.used.first_clear(from, self.blocks) {
-            Some(b) => b,
-            None => self.used.first_clear(FS_SUPERS, from).ok_or(E_NOSPC)?,
+        let b = match self.used.first_clear(shim::w(from), shim::w(self.blocks)) {
+            Some(b) => shim::i(b),
+            None => shim::i(self.used.first_clear(shim::w(FS_SUPERS), shim::w(from)).ok_or(E_NOSPC)?),
         };
-        self.used.set(b);
-        self.fresh.set(b);
+        self.used.set(shim::w(b));
+        self.fresh.set(shim::w(b));
         self.rotor = b + 1;
         Ok(b)
     }
@@ -842,9 +842,9 @@ impl<S: Store> Fs<S> {
         if !self.reserve_open && self.short() {
             return Err(E_NOSPC);
         }
-        let b = self.used.last_clear(FS_SUPERS, self.blocks).ok_or(E_NOSPC)?;
-        self.used.set(b);
-        self.fresh.set(b);
+        let b = shim::i(self.used.last_clear(shim::w(FS_SUPERS), shim::w(self.blocks)).ok_or(E_NOSPC)?);
+        self.used.set(shim::w(b));
+        self.fresh.set(shim::w(b));
         Ok(b)
     }
 
@@ -852,41 +852,41 @@ impl<S: Store> Fs<S> {
     /// False, as for a block in use, when [`Fs::alloc`] would say
     /// E_NOSPC; the caller then asks it, and it does.
     pub fn alloc_at(&mut self, b: i64) -> bool {
-        if !self.in_range(b) || self.used.has(b) || !self.reserve_open && self.short() {
+        if !self.in_range(b) || self.used.has(shim::w(b)) || !self.reserve_open && self.short() {
             return false;
         }
-        self.used.set(b);
-        self.fresh.set(b);
+        self.used.set(shim::w(b));
+        self.fresh.set(shim::w(b));
         true
     }
 
     /// Stop using block `b`: at once if it is fresh, else at the commit.
     pub fn release(&mut self, b: i64) {
-        if self.fresh.has(b) {
-            self.fresh.clear(b);
-            self.used.clear(b);
+        if self.fresh.has(shim::w(b)) {
+            self.fresh.clear(shim::w(b));
+            self.used.clear(shim::w(b));
             self.store.forget(shim::w(b));
         } else {
-            self.freed.set(b);
+            self.freed.set(shim::w(b));
         }
     }
 
     pub fn is_fresh(&self, b: i64) -> bool {
-        self.fresh.has(b)
+        self.fresh.has(shim::w(b))
     }
 
     /// Node `b`, ready to change: itself if it is fresh, else a copy in a
     /// fresh block, `b` to be freed at the commit. The block it is in
     /// now.
     pub fn cow(&mut self, b: i64) -> Result<i64> {
-        if self.fresh.has(b) {
+        if self.fresh.has(shim::w(b)) {
             return Ok(b);
         }
         let s = self.node(b)?;
         let nb = self.alloc_node()?;
         let s = self.store.copy_to(s, shim::w(nb))?;
         self.store.set_node(s);
-        self.freed.set(b);
+        self.freed.set(shim::w(b));
         Ok(nb)
     }
 
@@ -960,8 +960,8 @@ impl<S: Store> Fs<S> {
         // the root the last commit sealed.
         // The counts read here are kept as blocks change (Bits::len); a
         // debug build checks them against a walk of the words.
-        debug_assert_eq!(self.used.len(), self.used.count(self.blocks));
-        debug_assert_eq!(self.held.len(), self.held.count(self.blocks));
+        debug_assert!(self.used.len() == self.used.count(shim::w(self.blocks)));
+        debug_assert!(self.held.len() == self.held.count(shim::w(self.blocks)));
         if self.changed() || self.held.is_empty() || self.free_blocks() >= self.reserve() + self.held_count() {
             return Ok(());
         }
@@ -1048,10 +1048,10 @@ impl<S: Store> Fs<S> {
                 pos[top] = p + node::size(&self.store, s, p);
                 continue;
             }
-            let fresh = self.fresh.has(b); // only the root may not be
+            let fresh = self.fresh.has(shim::w(b)); // only the root may not be
             if fresh && node::level(&self.store, s) > Word::ZERO && p < node::end(&self.store, s) {
                 let c = shim::i(node::value(&self.store, s, p, CH_BLOCK as usize));
-                if self.fresh.has(c) {
+                if self.fresh.has(shim::w(c)) {
                     if top + 1 == DEPTH {
                         return Err(E_IO);
                     }
@@ -1177,23 +1177,23 @@ impl<S: Store> Fs<S> {
     /// ([`Bits::len`]), so reading it costs the same on any disk: no bit
     /// is ever set at or past `blocks`, so the count is of this disk.
     pub fn free_blocks(&self) -> i64 {
-        self.blocks - self.used.len()
+        self.blocks - shim::i(self.used.len())
     }
 
     /// Whether block `b` is in use.
     pub fn in_use(&self, b: i64) -> bool {
-        self.used.has(b)
+        self.used.has(shim::w(b))
     }
 
     /// Whether block `b` is held: freed by the last commit, or used by
     /// the older superblock's tree alone, and so in use until the next.
     pub fn is_held(&self, b: i64) -> bool {
-        self.held.has(b)
+        self.held.has(shim::w(b))
     }
 
     /// How many blocks are held, kept as they change ([`Bits::len`]).
     pub fn held_count(&self) -> i64 {
-        self.held.len()
+        shim::i(self.held.len())
     }
 }
 

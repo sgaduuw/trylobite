@@ -255,6 +255,8 @@ As landed: `index` and `word` as pattern 1's departure records; fsck's `Store::w
 
 **Check:** H1, H2, H3, H5, H6. **Done when:** green; `bits.rs` at 0.
 
+As landed: `bits.rs` at 0 (22 before). Block numbers convert once per public method with `index`; `last_clear` walks with `b` one past the block it looks at, so that it stays a `usize` down to 0 (seen guarded: breaking its whole-word skip fails three reserve tests). `fs.rs`'s and `tree.rs`'s callers go through the shims until their stage. Before pattern 1's departure the shims' checks took fsd to 89,457 trytes and a sixth page; on top of it, 86,745 trytes, `FS_PAGES` 5, stack 9,573, and the httpd test passes. H1 202 / 205; H2 and H3 hold; H4 2,328 passed, 1 skipped.
+
 ### Stage 13: refactor(tryfs): extents and the tree (M)
 
 **Files:** `extent.rs`, `tree.rs` (`Item.value: [Word; VALUE_MAX]`, every `i64`), shims in `data.rs`, `inline.rs`, `fs.rs`, `ops.rs`, `check.rs`; callers that read `Item` or `Extent` (fsd, host tool); host tests.

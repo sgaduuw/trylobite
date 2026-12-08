@@ -37,8 +37,8 @@ pub(crate) fn ok(fs: &mut Fs<MemStore>) {
 /// The counts the free blocks and the release read, kept as blocks
 /// change ([`crate::bits::Bits::len`]), agree with a walk of the words.
 pub(crate) fn counts_ok(fs: &Fs<MemStore>) {
-    assert_eq!(fs.used.len(), fs.used.count(fs.blocks), "used: kept against walked");
-    assert_eq!(fs.held.len(), fs.held.count(fs.blocks), "held: kept against walked");
+    assert_eq!(fs.used.len().to_i64(), fs.used.count(trynum::Word::new(fs.blocks)).to_i64(), "used: kept against walked");
+    assert_eq!(fs.held.len().to_i64(), fs.held.count(trynum::Word::new(fs.blocks)).to_i64(), "held: kept against walked");
 }
 
 /// Damage word `word` of block `block` in a disk image: its low tryte's
@@ -697,12 +697,12 @@ fn a_smaller_disk_after_a_bigger_one_allocates_only_its_own_blocks() {
         assert_eq!(fs.blocks, 40, "{how}");
         let taken: Vec<i64> = (0..fs.blocks).filter(|&b| !fs.in_use(b)).collect();
         for &b in &taken {
-            fs.used.set(b);
+            fs.used.set(trynum::Word::new(b));
         }
         assert_eq!(fs.free_blocks(), 0, "{how}: precondition");
         assert_eq!(fs.with_reserve(|fs| fs.alloc(0)), Err(E_NOSPC), "{how}");
         for &b in &taken {
-            fs.used.clear(b);
+            fs.used.clear(trynum::Word::new(b));
         }
         counts_ok(&fs);
         runs += 1;
@@ -1436,7 +1436,7 @@ fn the_root_a_delete_gave_way_to_is_not_remembered() {
         assert!(fs.delete(key).unwrap());
     }
     assert_eq!(fs.root, right, "precondition: the right leaf is the root");
-    assert!(fs.root != fs.live.root && !fs.fresh.has(fs.root), "precondition: neither the live root nor fresh");
+    assert!(fs.root != fs.live.root && !fs.fresh.has(trynum::Word::new(fs.root)), "precondition: neither the live root nor fresh");
     let mut it = Item::new();
     let at = *item_starts(&mut fs, right).last().unwrap();
     let s = fs.node(right).unwrap();

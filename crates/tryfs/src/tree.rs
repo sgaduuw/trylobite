@@ -97,7 +97,7 @@ impl<S: Store> Fs<S> {
             _ => node::ITEMS,
         };
         let (pos, exact) = node::find_from(&self.store, s, from, k, strict);
-        let own_sum_only = self.fresh.has(b) || (b == self.root && b != self.live.root);
+        let own_sum_only = self.fresh.has(shim::w(b)) || (b == self.root && b != self.live.root);
         if pos < node::end(&self.store, s) && !own_sum_only {
             self.cursor = Some((b, pos, self.generation));
         }

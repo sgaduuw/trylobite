@@ -242,7 +242,7 @@ fn one_long_write_stops_at_the_reserve() {
 fn leave_free(fs: &mut Fs<MemStore>, free: i64) -> Vec<i64> {
     let taken: Vec<i64> = (0..fs.blocks).filter(|&b| !fs.in_use(b)).skip(free as usize).collect();
     for &b in &taken {
-        fs.used.set(b);
+        fs.used.set(trynum::Word::new(b));
     }
     assert_eq!(fs.free_blocks(), free); // precondition
     taken
@@ -272,7 +272,7 @@ fn statfs_free_is_zero_exactly_when_an_ordinary_allocation_is_refused() {
         assert_eq!([alloc, alloc_node, alloc_at], [none; 3], "free {free}, statfs says none: {none}");
         assert_eq!(none, free <= r, "free {free}"); // and the boundary is where it should be
         for &b in &taken {
-            fs.used.clear(b);
+            fs.used.clear(trynum::Word::new(b));
         }
         runs += 1;
     }
@@ -296,7 +296,7 @@ fn release_at(beyond: i64) -> (i64, i64, i64) {
     fs.iput(&big).unwrap();
     fs.commit().unwrap();
     fs.unlink(ROOT_INO, &cps("big")).unwrap();
-    let held = fs.freed.count(fs.blocks); // what the commit will hold
+    let held = fs.freed.count(trynum::Word::new(fs.blocks)).to_i64(); // what the commit will hold
     assert!(held > 20, "{held}"); // the data and the old path
     let free_now = fs.reserve() + held + beyond - fs.held_count();
     let taken = leave_free(&mut fs, free_now);
@@ -305,7 +305,7 @@ fn release_at(beyond: i64) -> (i64, i64, i64) {
     fs.settle().unwrap(); // the next changing call's first step
     let out = (fs.held_count(), fs.seq - seq0, held);
     for &b in &taken {
-        fs.used.clear(b);
+        fs.used.clear(trynum::Word::new(b));
     }
     ok(&mut fs);
     ok(&mut remount(&fs));
@@ -504,7 +504,7 @@ fn an_access_time_with_no_block_at_all_is_skipped() {
     let was = fs.iget(a).unwrap().atime;
     // Every block in use, the reserve and all: what no call can relieve.
     for b in 0..fs.blocks {
-        fs.used.set(b);
+        fs.used.set(trynum::Word::new(b));
     }
     assert_eq!(fs.free_blocks(), 0);
     let now = Time { secs: 1_900_000_000, nanos: 0 };
@@ -557,7 +557,7 @@ fn an_access_time_after_other_changes_passes_e_nospc_on() {
     other.mode = 0o600;
     fs.iput(&other).unwrap();
     for b in 0..fs.blocks {
-        fs.used.set(b);
+        fs.used.set(trynum::Word::new(b));
     }
     fs.now = Time { secs: 1_900_000_000, nanos: 0 };
     assert_eq!(fs.accessed(a), Err(E_NOSPC));
@@ -579,7 +579,7 @@ fn a_skipped_access_time_leaves_nothing_behind() {
     for room in [2, 1] {
         let taken: Vec<i64> = (0..fs.blocks).filter(|&b| !fs.in_use(b)).skip(room).collect();
         for &b in &taken {
-            fs.used.set(b);
+            fs.used.set(trynum::Word::new(b));
         }
         assert_eq!(fs.free_blocks(), room as i64);
         assert!(!fs.changed());
@@ -599,7 +599,7 @@ fn a_skipped_access_time_leaves_nothing_behind() {
             assert_eq!(fs.iget(a).unwrap().atime, was);
         }
         for &b in &taken {
-            fs.used.clear(b);
+            fs.used.clear(trynum::Word::new(b));
         }
         runs += 1;
     }
@@ -626,7 +626,7 @@ fn an_access_time_from_the_reserve_commits_and_settles() {
     let r = fs.reserve();
     let taken: Vec<i64> = (0..fs.blocks).filter(|&b| !fs.in_use(b)).skip(r as usize).collect();
     for &b in &taken {
-        fs.used.set(b);
+        fs.used.set(trynum::Word::new(b));
     }
     assert_eq!(fs.free_blocks(), r);
     assert!(fs.create(ROOT_INO, &cps("new"), T_FILE, MODE_FILE).is_err()); // precondition
@@ -645,7 +645,7 @@ fn an_access_time_from_the_reserve_commits_and_settles() {
     fs.commit().unwrap();
     assert_eq!(fs.seq, seq1);
     for &b in &taken {
-        fs.used.clear(b);
+        fs.used.clear(trynum::Word::new(b));
     }
     ok(&mut fs);
     ok(&mut remount(&fs));
@@ -662,7 +662,7 @@ fn peak(image: &[u8], call: &dyn Fn(&mut Fs<MemStore>) -> crate::Result<()>) -> 
         fs.mount().unwrap();
         let taken: Vec<i64> = (0..fs.blocks).filter(|&b| !fs.in_use(b)).skip(k as usize).collect();
         for &b in &taken {
-            fs.used.set(b);
+            fs.used.set(trynum::Word::new(b));
         }
         assert_eq!(fs.free_blocks(), k, "precondition: {k} blocks free");
         match call(&mut fs) {

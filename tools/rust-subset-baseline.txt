@@ -95,7 +95,6 @@ bin/whoami/main.rs	int-binary	3
 bin/xargs/main.rs	fmt-macro	2
 bin/xargs/main.rs	int-binary	1
 crates/trycrypto/src/password.rs	fmt-macro	1
-crates/tryfs/src/bits.rs	int-binary	22
 crates/tryfs/src/check.rs	alloc-other	15
 crates/tryfs/src/check.rs	fmt-macro	42
 crates/tryfs/src/check.rs	int-binary	23

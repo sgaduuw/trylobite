@@ -567,7 +567,7 @@ fn a_move_to_a_block_on_a_full_disk_is_e_nospc_and_changes_nothing() {
     let before = fs.iget(s).unwrap();
     let value = inline_of(&mut fs, s);
     assert!(value.is_some(), "precondition: inline");
-    let counts = (fs.free_blocks(), fs.used.len(), fs.held_count());
+    let counts = (fs.free_blocks(), fs.used.len().to_i64(), fs.held_count());
     fs.now = Time { secs: 1_900_000_000, nanos: 0 };
     let more: Vec<i64> = (0..3000).map(|i| i % 5 - 2).collect();
     assert_eq!(write(&mut fs, s, 100, &more), Err(E_NOSPC), "the move found no block");
@@ -577,7 +577,7 @@ fn a_move_to_a_block_on_a_full_disk_is_e_nospc_and_changes_nothing() {
     assert_eq!(read(&mut fs, s).unwrap(), data);
     assert_eq!(inline_of(&mut fs, s), value);
     assert!(extents(&mut fs, s).is_empty(), "no extent");
-    assert_eq!((fs.free_blocks(), fs.used.len(), fs.held_count()), counts, "no orphan block");
+    assert_eq!((fs.free_blocks(), fs.used.len().to_i64(), fs.held_count()), counts, "no orphan block");
     ok(&mut fs);
     let mut again = remount(&fs);
     assert_eq!(read(&mut again, s).unwrap(), data);
