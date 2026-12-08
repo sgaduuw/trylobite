@@ -719,11 +719,14 @@ impl<S: Store> Fs<S> {
             return Err(E_IO); // and so the walk goes at most DEPTH deep
         }
         let n = node::count(&self.store, s);
+        // Compared once, out of the loop: a Word comparison is an opaque
+        // builtin call, which LLVM cannot hoist for us.
+        let inner = here > Word::ZERO;
         let mut pos = node::ITEMS;
         for _ in 0..n {
             let s = self.node(b)?; // the walk below may have moved it
             let next = pos + node::size(&self.store, s, pos);
-            if here > Word::ZERO {
+            if inner {
                 let child = node::value(&self.store, s, pos, CH_BLOCK);
                 let sum = node::value(&self.store, s, pos, CH_SUM);
                 self.walk(child, here - Word::ONE, sum, hold)?;
