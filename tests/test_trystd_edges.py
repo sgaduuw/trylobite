@@ -1,0 +1,108 @@
+"""trystd's integers at their edges (tests/redges.rs), pinned before #221
+moves the library onto trynum's types: a word stored and read back, a
+time of two words, the calendar, file times, sizes and seeks, process
+and thread numbers, and the time of day. Each expected line comes from
+a Python model of what the library does today, so a migration that
+changes one value fails here."""
+
+import datetime
+import re
+
+import pytest
+
+from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+
+REDGES = ROOT / "tests" / "redges.rs"
+WORD_MAX = (3**27 - 1) // 2
+TIMEH_TICKS = 3**27
+
+EDGES = [0, 1, -1, 2**31 - 1, 2**31, -(2**31), -(2**31) - 1, 2**32, -(2**32), 2**32 + 5]
+EDGES += [WORD_MAX, -WORD_MAX]
+PAIRS = [(0, 0), (-1, 1), (WORD_MAX, 0), (-WORD_MAX, 1), (5, -1)]
+SECONDS = [
+    -1,
+    0,
+    2**31 - 1,
+    2**31,
+    2**32,
+    -(2**31) - 1,
+    253_402_300_799,
+    -62_135_596_800,
+]
+EPOCH = datetime.datetime(1970, 1, 1)
+
+
+@pytest.fixture(scope="module")
+def shell():
+    return assemble_file(ROOT / "shell.s")
+
+
+def session(shell, typed: str, clock=None) -> str:
+    result = run_image(
+        shell,
+        input=typed,
+        disk=bin_disk(programs=(REDGES,)),
+        max_steps=60_000_000,
+        clock=clock,
+    )
+    assert result.exit_code == 0, result.console
+    return re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
+
+
+def as_i32(v: int) -> int:
+    """v cut to 32 bits, two's complement: what `Words::word` gives."""
+    return (v + 2**31) % 2**32 - 2**31
+
+
+def calendar(s: int) -> str:
+    """Utc's fields for s seconds after the epoch, as redges prints them:
+    year month day hour minute second weekday (0 Sunday) yday."""
+    t = EPOCH + datetime.timedelta(seconds=s)
+    fields = [t.year, t.month, t.day, t.hour, t.minute, t.second]
+    fields += [t.isoweekday() % 7, t.timetuple().tm_yday]
+    return " ".join(map(str, fields))
+
+
+def seek_model() -> list[str]:
+    """Seeks on a 20,001-byte file. The library refuses an offset past an
+    i32 itself (E_INVAL), and the file server a position before the start
+    (E_INVAL). The server keeps 2^31 as a position, but the library reads
+    its reply as an i32, so the answer is negative: an error no E_ names
+    ("system error"). That cut is today's, pinned so a change shows."""
+    return [
+        "seek end -1 20000",
+        "seek current -5 19995",
+        "seek start 2147483647 2147483647",
+        "seek start 2147483648 invalid argument",
+        "seek current 1 system error",
+        "seek end -20002 invalid argument",
+        "seek end -2147483649 invalid argument",
+        "seek start 0 0",
+    ]
+
+
+def test_integers_at_their_edges(shell):
+    out = session(shell, "redges\n")
+    want = ["$ redges"]
+    want += [f"word {v} {v} {as_i32(v)}" for v in EDGES]
+    want += [f"time {lo} {hi} {hi * TIMEH_TICKS + lo}" for lo, hi in PAIRS]
+    want += [f"utc {s} {calendar(s)} back {s}" for s in SECONDS]
+    want += [f"mtime {v} {v} 999999999" for v in EDGES]
+    # Written at 20,000, past the end: the gap takes no block.
+    want += ["len 20001 blocks 1"]
+    want += seek_model()
+    # The shell runs its programs from process 8; the child and the
+    # thread take the next free slots.
+    want += ["pid 8 thread 8 group 8", "in child 9 parent 8", "child 9", "tid 10 10"]
+    want += ["$ "]
+    assert out == "\n".join(want) + "\n", out
+
+
+@pytest.mark.parametrize("clock", [1_767_225_600, 2**31 + 7, 2**32 + 11])
+def test_the_time_of_day_past_32_bits(shell, clock):
+    out = session(shell, "redges clock\n", clock=clock)
+    m = re.fullmatch(r"\$ redges clock\nclock (-?\d+) (.*)\n\$ \n", out)
+    assert m, out
+    seen = int(m.group(1))
+    assert clock <= seen < clock + 60, out
+    assert m.group(2) == calendar(seen), out

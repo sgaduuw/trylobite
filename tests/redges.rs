@@ -1,0 +1,263 @@
+//! redges [clock | child]: trystd's integers at their edges, as the
+//! library gives them before #221 moves it onto trynum's types
+//! (tests/test_trystd.py). Each line is one value through one path:
+//! a word stored and read back whole and as an i32, a time made of two
+//! words, file times and sizes through the file server, seeks, process
+//! and thread numbers, and, with `clock`, the time of day and its
+//! calendar. The migration must leave every line as it is.
+#![no_std]
+
+use trynum::Word;
+use trystd::fs::{self, File, FileTimes, OpenOptions};
+use trystd::io::SeekFrom;
+use trystd::os;
+use trystd::prelude::*;
+use trystd::sys::{self, Words};
+use trystd::time::{SystemTime, Utc};
+
+trystd::main!(run);
+
+/// `v`, read back through a volatile load, which rustc cannot see past.
+fn opaque<T: Copy>(v: T) -> T {
+    // SAFETY: a volatile read of a live local through a valid reference.
+    unsafe { core::ptr::read_volatile(&v) }
+}
+
+/// Values either side of each binary width a path might cut at, and a
+/// word's ends.
+const EDGES: [Word; 12] = [
+    Word::ZERO,
+    Word::ONE,
+    Word::new(-1),
+    Word::new(2_147_483_647),
+    Word::new(2_147_483_648),
+    Word::new(-2_147_483_648),
+    Word::new(-2_147_483_649),
+    Word::new(4_294_967_296),
+    Word::new(-4_294_967_296),
+    Word::new(4_294_967_301),
+    Word::MAX,
+    Word::MIN,
+];
+
+/// Seconds for the calendar: the epoch's sides, 2038, 2106, and the
+/// first and last second of the years 1 and 9999.
+const SECONDS: [Word; 8] = [
+    Word::new(-1),
+    Word::ZERO,
+    Word::new(2_147_483_647),
+    Word::new(2_147_483_648),
+    Word::new(4_294_967_296),
+    Word::new(-2_147_483_649),
+    Word::new(253_402_300_799),
+    Word::new(-62_135_596_800),
+];
+
+fn run() -> io::Result<()> {
+    match env::args().nth(1) {
+        Some("clock") => clock(),
+        Some("child") => child(),
+        _ => {
+            words();
+            calendar();
+            file_times()?;
+            sizes()?;
+            ids()
+        }
+    }
+}
+
+/// A word stored whole and read back whole (the `(high << 32) | low`
+/// join) and as an i32, and a time from a low and a high word.
+fn words() {
+    let mut w: Words<9> = Words::new();
+    for v in EDGES {
+        let v = opaque(v).to_i64();
+        w.set_word_i64(0, v);
+        let i = w.word(0);
+        Line::new()
+            .str("word ")
+            .num(v)
+            .str(" ")
+            .num(w.word_i64(0))
+            .str(" ")
+            .num(i.into())
+            .print()
+            .ok();
+    }
+    let pairs = [
+        (0, 0),
+        (-1, 1),
+        (3_812_798_742_493, 0),
+        (-3_812_798_742_493, 1),
+        (5, -1),
+    ];
+    for (low, high) in pairs {
+        w.set_word_i64(0, opaque(low));
+        w.set_word_i64(3, opaque(high));
+        Line::new()
+            .str("time ")
+            .num(low)
+            .str(" ")
+            .num(high)
+            .str(" ")
+            .num(w.time_i64(0, 3))
+            .print()
+            .ok();
+    }
+}
+
+fn utc(line: &mut Line, u: &Utc) {
+    line.num(u.year)
+        .str(" ")
+        .num(u.month.into())
+        .str(" ")
+        .num(u.day.into());
+    line.str(" ")
+        .num(u.hour.into())
+        .str(" ")
+        .num(u.minute.into())
+        .str(" ")
+        .num(u.second.into());
+    line.str(" ")
+        .num(u.weekday.into())
+        .str(" ")
+        .num(u.yday.into());
+}
+
+/// Utc of each second, and back.
+fn calendar() {
+    for s in SECONDS {
+        let s = opaque(s).to_i64();
+        let u = Utc::from_unix(s);
+        let mut line = Line::new();
+        line.str("utc ").num(s).str(" ");
+        utc(&mut line, &u);
+        line.str(" back ").num(u.to_unix()).print().ok();
+    }
+}
+
+/// A file's modified time set at each edge, nanoseconds too, and read
+/// back through the file server.
+fn file_times() -> io::Result<()> {
+    File::create("/e1")?;
+    for v in EDGES {
+        let v = opaque(v).to_i64();
+        let t = SystemTime::from_unix_parts(v, 999_999_999);
+        let mut line = Line::new();
+        line.str("mtime ").num(v).str(" ");
+        match fs::set_times("/e1", FileTimes::new().set_modified(t)) {
+            Ok(()) => {
+                let m = fs::metadata("/e1")?.modified()?;
+                line.num(m.unix_seconds())
+                    .str(" ")
+                    .num(m.subsec_nanos().into());
+            }
+            Err(e) => {
+                line.error(&e);
+            }
+        }
+        line.print().ok();
+    }
+    Ok(())
+}
+
+/// A file's length after a write past its end, and seeks at the edges
+/// of the i32 the file server takes.
+fn sizes() -> io::Result<()> {
+    let mut f = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .open("/e2")?;
+    f.seek(SeekFrom::Start(opaque(20_000)))?;
+    f.write_all(b"x")?;
+    let m = fs::metadata("/e2")?;
+    Line::new()
+        .str("len ")
+        .num(m.len().try_into().unwrap_or(-1))
+        .str(" blocks ")
+        .num(m.blocks().into())
+        .print()
+        .ok();
+    let seeks = [
+        ("end -1", SeekFrom::End(-1)),
+        ("current -5", SeekFrom::Current(-5)),
+        ("start 2147483647", SeekFrom::Start(2_147_483_647)),
+        ("start 2147483648", SeekFrom::Start(2_147_483_648)),
+        ("current 1", SeekFrom::Current(1)),
+        ("end -20002", SeekFrom::End(-20_002)),
+        ("end -2147483649", SeekFrom::End(-2_147_483_649)),
+        ("start 0", SeekFrom::Start(0)),
+    ];
+    for (name, at) in seeks {
+        let mut line = Line::new();
+        line.str("seek ").str(name).str(" ");
+        match f.seek(opaque(at)) {
+            Ok(p) => line.num(p.try_into().unwrap_or(-1)),
+            Err(e) => line.error(&e),
+        };
+        line.print().ok();
+    }
+    Ok(())
+}
+
+/// This process's number, a child's as it and its parent see it, a
+/// thread's as it and its spawner see it, and the process group.
+fn ids() -> io::Result<()> {
+    let me = trystd::process::id();
+    let group = trystd::process::group(None)?;
+    Line::new()
+        .str("pid ")
+        .num(me.into())
+        .str(" thread ")
+        .num(thread::current_id().into())
+        .str(" group ")
+        .num(group.into())
+        .print()
+        .ok();
+    let mut child = trystd::process::Command::new("redges")
+        .arg("child")
+        .spawn()?;
+    let id = child.id();
+    child.wait()?;
+    Line::new().str("child ").num(id.into()).print().ok();
+    let h = thread::spawn(thread::current_id);
+    let spawned = h.id();
+    let inside = h.join()?;
+    Line::new()
+        .str("tid ")
+        .num(spawned.into())
+        .str(" ")
+        .num(inside.into())
+        .print()
+        .ok();
+    Ok(())
+}
+
+/// The child: its own number and its parent's, as the kernel reports.
+fn child() -> io::Result<()> {
+    let me = trystd::process::id();
+    let parent = os::process(me)
+        .and_then(|p| p.parent)
+        .map_or(-1, |p| p.into());
+    Line::new()
+        .str("in child ")
+        .num(me.into())
+        .str(" parent ")
+        .num(parent)
+        .print()
+        .ok();
+    Ok(())
+}
+
+/// The time of day the machine started with (`--clock`), whole and in
+/// the calendar.
+fn clock() -> io::Result<()> {
+    let now = SystemTime::now();
+    let mut line = Line::new();
+    line.str("clock ").num(now.unix_seconds()).str(" ");
+    utc(&mut line, &Utc::from_system_time(now));
+    line.print().ok();
+    Ok(())
+}
