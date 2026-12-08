@@ -7,7 +7,7 @@
 #![no_std]
 
 use trynum::{B32, Trit, Tryte, Word};
-use trystd::io::form::{Hept, Hex, Left, Millis, Oct, Pad0, Right, Tern};
+use trystd::io::form::{Hept, Hex, Left, Millis, Oct, Octet, Pad0, Right, Tern};
 use trystd::io::{Error, ErrorKind};
 use trystd::net::Ipv4Addr;
 use trystd::prelude::*;
@@ -70,7 +70,7 @@ fn binary() {
 }
 
 fn others() {
-    sayln!("str ", opaque("abc"), " ", &b"de"[..], " ", b"fg", " ", opaque(b'h'));
+    sayln!("str ", opaque("abc"), " ", &b"de"[..], " ", b"fg", " ", Octet(opaque(b'h')));
     sayln!("tryte ", opaque(Tryte::MIN), " ", opaque(Tryte::MAX));
     sayln!("trit ", opaque(Trit::NEG), " ", opaque(Trit::ZERO), " ", opaque(Trit::POS));
     sayln!("rs [", Right(opaque("ab"), 5), "] [", Left(opaque("sshd"), 16), "]");
@@ -123,7 +123,7 @@ fn wrappers() {
 fn macros() {
     let w = opaque(Word::new(-42));
     let mut l = Line::new();
-    say!(l; "line ", w, b' ', Hept(w));
+    say!(l; "line ", w, Octet(b' '), Hept(w));
     let _ = l.print();
     say!("say ", w);
     say!(" more");

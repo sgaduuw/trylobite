@@ -4,7 +4,7 @@
 
 extern crate std;
 
-use super::form::{Hept, Hex, Left, Millis, Oct, Pad0, Right, Tern};
+use super::form::{Hept, Hex, Left, Millis, Oct, Octet, Pad0, Right, Tern};
 use super::line_tests::{NUMS, WIDTHS, padded_zeros};
 use super::*;
 use crate::time::Duration;
@@ -33,7 +33,8 @@ fn plain_pieces() {
     assert_eq!(emitted("abc"), "abc");
     assert_eq!(emitted(&b"de"[..]), "de");
     assert_eq!(emitted(b"fg"), "fg");
-    assert_eq!(emitted(b'h'), "h");
+    assert_eq!(emitted(Octet(b'h')), "h");
+    assert_eq!(emitted(Octet(0)), "\0");
     assert_eq!(emitted(Tryte::MIN), "-9841");
     assert_eq!(emitted(Tryte::MAX), "9841");
     assert_eq!(emitted(Trit::NEG), "-1");
@@ -148,9 +149,9 @@ fn a_field_at_the_end_of_the_line_pads_by_what_was_kept() {
 fn say_writes_what_the_emit_chain_writes() {
     let (w, b) = (Word::new(-42), B32::from_u32(0o755));
     let mut said = Line::new();
-    crate::say!(said; "pid ", w, b' ', Pad0(Oct(b), 4), Right("x", 3));
+    crate::say!(said; "pid ", w, Octet(b' '), Pad0(Oct(b), 4), Right("x", 3));
     let mut chained = Line::new();
-    chained.emit("pid ").emit(w).emit(b' ').emit(Pad0(Oct(b), 4)).emit(Right("x", 3));
+    chained.emit("pid ").emit(w).emit(Octet(b' ')).emit(Pad0(Oct(b), 4)).emit(Right("x", 3));
     assert_eq!(said.as_bytes(), chained.as_bytes());
     assert_eq!(text(&said), "pid -42 0755  x");
     // A trailing comma is allowed.
@@ -174,17 +175,17 @@ fn a_width_past_the_line_is_dropped_not_a_panic() {
     }
 }
 
-/// A usize is a number in decimal. (A bare literal, `emit(5)`, no
-/// longer compiles: with two integer pieces it falls back to `i32`, which
-/// is none, where before it became the octet 5.)
+/// A usize is a number in decimal, and a raw byte is an `Octet`: a `u8`
+/// itself is no piece (the owner's rule, #221).
 #[test]
-fn a_usize_is_decimal_and_a_u8_an_octet() {
+fn a_usize_is_decimal_and_a_byte_an_octet() {
     assert_eq!(emitted(0usize), "0");
     assert_eq!(emitted(u32::MAX as usize), "4294967295");
     let mut l = Line::new();
     crate::say!(l; "count ", 65usize);
     assert_eq!(text(&l), "count 65");
-    assert_eq!(emitted(65u8), "A");
+    assert_eq!(emitted(Octet(65)), "A");
+    assert_eq!(emitted(usize::from(65u8)), "65");
     // A length takes zeros as any number does.
     assert_eq!(emitted(Pad0(7usize, 3)), "007");
     assert_eq!(emitted(Right(Pad0(42usize, 4), 6)), "  0042");

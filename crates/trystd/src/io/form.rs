@@ -50,6 +50,11 @@ pub struct Right<P>(pub P, pub usize);
 #[derive(Clone, Copy)]
 pub struct Left<P>(pub P, pub usize);
 
+/// One raw byte, written as it is: `Octet(b'\n')`. The owner's rule
+/// (#221): a `u8` is no piece, so a raw octet is always spelled out.
+#[derive(Clone, Copy)]
+pub struct Octet(pub u8);
+
 /// A word in balanced ternary, `+0-` (`Word::write_tern`).
 #[derive(Clone, Copy)]
 pub struct Tern(pub Word);
@@ -110,6 +115,13 @@ impl<P: Piece> Piece for Left<P> {
         if n < self.1 {
             line.insert(line.len, b' ', self.1 - n);
         }
+    }
+}
+
+impl Piece for Octet {
+    #[inline]
+    fn emit_to(&self, line: &mut Line) {
+        line.bytes(&[self.0]);
     }
 }
 

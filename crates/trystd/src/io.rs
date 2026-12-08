@@ -18,7 +18,7 @@ use crate::sys;
 
 pub mod form;
 
-use form::Millis;
+use form::{Millis, Octet};
 
 /// What went wrong: the kernel's error (a negative E_ number), or one
 /// the library found itself.
@@ -883,9 +883,11 @@ pub struct Line {
 ///
 /// Text is written as it is, and the numbers (`Word`, `Tryte`, `Trit`,
 /// `B32`, and `usize` for lengths and counts) in decimal; `form` has the
-/// other ways to write them. A `u8` is not a number here: it is one raw
-/// octet, so `emit(b'\n')` writes a newline and `emit(65u8)` an `A`. An
-/// `io::Error` writes what it says went wrong, as `Line::error` does.
+/// other ways to write them. A `u8` is not a piece, so a byte is never
+/// written by accident as a number or as a character: write
+/// `form::Octet(b)` for the raw byte (`Octet(b'\n')` is a newline), or
+/// widen it to a `usize` or a `Word` for its number. An `io::Error`
+/// writes what it says went wrong, as `Line::error` does.
 pub trait Piece {
     fn emit_to(&self, line: &mut Line);
 }
@@ -912,17 +914,8 @@ impl<const N: usize> Piece for &[u8; N] {
     }
 }
 
-impl Piece for u8 {
-    #[inline]
-    fn emit_to(&self, line: &mut Line) {
-        line.bytes(&[*self]);
-    }
-}
-
-/// A length or a count, in decimal. It also keeps a bare integer literal
-/// from becoming an octet: with `u8` the only integer piece, `emit(5)`
-/// inferred `u8` and wrote the byte 5; with two, the literal falls back
-/// to `i32`, which is no piece, and does not compile.
+/// A length or a count, in decimal. It is the only integer piece, so a
+/// bare integer literal, `emit(5)`, infers `usize` and writes `5`.
 impl Piece for usize {
     #[inline]
     fn emit_to(&self, line: &mut Line) {
@@ -1021,8 +1014,9 @@ impl Line {
         self.emit(s)
     }
 
+    /// The raw byte `b` (`form::Octet`).
     pub fn byte(&mut self, b: u8) -> &mut Line {
-        self.emit(b)
+        self.emit(Octet(b))
     }
 
     /// `s`, then spaces to fill `width` columns (`{s:<width}`), counting
