@@ -7,8 +7,14 @@
 //! for an IPv4 address of 2^31 or more. Results that are negative are
 //! failures, as in the kernel; the rest of the library turns them into
 //! `io::Error`s.
+//!
+//! `call_w` takes and gives words (#221): the i32s the start code takes
+//! are made here, at this edge, and a word argument that does not fit
+//! one gives E_INVAL without the call.
 
 #![allow(dead_code, clippy::all)]
+
+use trynum::Word;
 
 include!(concat!(env!("OUT_DIR"), "/layout.rs"));
 
@@ -44,7 +50,30 @@ unsafe extern "C" {
 /// call's a0.
 pub fn call(n: i32, args: &[i32]) -> i32 {
     let a = |k: usize| args.get(k).copied().unwrap_or(0);
+    // SAFETY: `sys` is the start code's system call entry, which takes
+    // any five values; a bad address is the kernel's to refuse.
     unsafe { raw_sys(n, a(0), a(1), a(2), a(3), a(4)) }
+}
+
+/// System call `n` with up to five word arguments, each taken signed:
+/// the call's a0. The entry takes an i32 for each, so an argument (or
+/// the call number) that does not fit one gives E_INVAL, and the call
+/// is not made. Not inlined: a program carries this check once.
+#[inline(never)]
+pub fn call_w(n: Word, args: &[Word]) -> Word {
+    let mut a = [0; 5];
+    for (slot, w) in a.iter_mut().zip(args) {
+        match w.to_i32() {
+            Some(v) => *slot = v,
+            None => return word::E_INVAL,
+        }
+    }
+    let Some(n) = n.to_i32() else {
+        return word::E_INVAL;
+    };
+    // SAFETY: as `call`'s.
+    let r = unsafe { raw_sys(n, a[0], a[1], a[2], a[3], a[4]) };
+    Word::new(r.into())
 }
 
 /// The same with the arguments taken unsigned, so that an address of

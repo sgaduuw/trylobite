@@ -62,7 +62,9 @@ fn run() -> io::Result<()> {
             calendar();
             file_times()?;
             sizes()?;
-            ids()
+            ids()?;
+            call_edge();
+            Ok(())
         }
     }
 }
@@ -260,4 +262,24 @@ fn clock() -> io::Result<()> {
     utc(&mut line, &Utc::from_system_time(now));
     line.print().ok();
     Ok(())
+}
+
+/// `sys::call_w` refuses a call number or an argument past the i32 the
+/// start code takes, with E_INVAL, rather than cut it to one: cut, each
+/// of these would be getpid, which takes no argument and cannot fail.
+fn call_edge() {
+    let getpid = sys::word::SYS_GETPID;
+    let cut = opaque(Word::new(4_294_967_296));
+    let cases = [
+        ("arg 2147483647", getpid, Word::new(2_147_483_647)),
+        ("arg -2147483648", getpid, Word::new(-2_147_483_648)),
+        ("arg 2147483648", getpid, Word::new(2_147_483_648)),
+        ("arg -2147483649", getpid, Word::new(-2_147_483_649)),
+        ("arg max", getpid, Word::MAX),
+        ("number 2^32 + getpid", cut + getpid, Word::ZERO),
+    ];
+    for (name, n, arg) in cases {
+        let r = sys::call_w(opaque(n), &[opaque(arg)]);
+        sayln!("call_w ", name, " ", r);
+    }
 }

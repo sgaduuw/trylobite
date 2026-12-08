@@ -11,6 +11,7 @@ import re
 import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+from tools.fs import L
 
 REDGES = ROOT / "tests" / "redges.rs"
 WORD_MAX = (3**27 - 1) // 2
@@ -94,6 +95,12 @@ def test_integers_at_their_edges(shell):
     # The shell runs its programs from process 8; the child and the
     # thread take the next free slots.
     want += ["pid 8 thread 8 group 8", "in child 9 parent 8", "child 9", "tid 10 10"]
+    # A word past an i32 as a call's number or argument is E_INVAL,
+    # without the call (#221); within one, getpid answers.
+    e_inval = L["E_INVAL"]
+    want += ["call_w arg 2147483647 8", "call_w arg -2147483648 8"]
+    want += [f"call_w arg 2147483648 {e_inval}", f"call_w arg -2147483649 {e_inval}"]
+    want += [f"call_w arg max {e_inval}", f"call_w number 2^32 + getpid {e_inval}"]
     want += ["$ "]
     assert out == "\n".join(want) + "\n", out
 
