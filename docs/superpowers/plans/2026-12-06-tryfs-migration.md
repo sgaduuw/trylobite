@@ -220,7 +220,7 @@ As landed: `undo` is a `Vec<Option<Vec<i64>>>`, `dirty` and `checked` `Vec<bool>
 **Check:** H1, H2, H3, H4, H5 (`lib.rs` 1 → 0). **Done when:** green.
 
 As landed: `consts.rs` has the 109 names tryfs uses (55 `Word` values, 54 `usize` offsets) and every other `E_` in layout as well, because fsd's own functions return `tryfs::Result`, so its errors became `Word`s with tryfs's: fsd and fsck import their `E_` names from `tryfs::consts` as tryfs's modules do. Where a kernel call's `i64` result becomes an error, `tryfs::Error::from_i64(r).unwrap_or(E_IO)` (a register holds a word, so the `E_IO` is never taken); where an `E_` is a process-number sentinel (`E_NOPROC` in fsd), it stays `layout`'s `i64`. The host tool names `tryfs::consts::E_*` at its five `Err` sites and `error_name` takes the error. `shim.rs` waits for stage 10, its first user. Seen red: the consts test with `N_COUNT` set from `N_USED`; `tests/test_files.py` with fsd's reply off by one. H1 201 / 202, H2 and H3 hold, H4 2,324 passed, H5: `lib.rs` 1 to 0 and fsck 29 to 26.
-### Stage 10: refactor(tryfs): Store, node and sum speak Word (L, decision 1)
+### Stage 10: refactor(tryfs): Store, node and sum speak Word (L, decision 1) [done]
 
 **Files:** `store.rs`, `node.rs`, `sum.rs`, `mem.rs`; shims in `fs.rs`, `tree.rs`, `check.rs`, `data.rs`, `inline.rs`; `servers/fsd/src/win.rs` and `sys.rs`; `sbin/fsck/main.rs`; host tests.
 - [x] `Store`: `load`, `zero`, `copy_to`, `forget` take a `Word` block; `word` returns and `set_word` takes a `Word`; `sum_words` returns one; `find` takes `&[Word]`; `set_seq` takes a `Word`. `trytes` stays for stage 11.
@@ -233,7 +233,7 @@ As landed: `consts.rs` has the 109 names tryfs uses (55 `Word` values, 54 `usize
 
 As landed (boot 3,347,572 steps, +9.8%; create +10.9%, ls +10.0%, lookups +7.7%, `make benchmark` +1.2%, in the table). The planned checked load cost about 19.5 more points and a sixth fsd page; Q1 records the decision. Attribution of what remains, by throwaway variants each removing one more check (create / ls / lookups, points of base): `index`'s range check 6.3 / 6.7 / 5.7 and 2,442 trytes; `word`'s 0 (on a 32-bit `usize` the compiler drops it); the shims' `w` 3.5 / 2.6 / 0.6 and 1,758 trytes, which stage 18 deletes; the rest 1.1 / 0.8 / 1.4, mostly trynum's `Word::partial_cmp`, not inlined at opt-level z. The hot spots are `tree::seek` and `node::child_for` (a per-function trace of the lookups against main rebuilt). Stage 18 measures what remains for Eelco to decide on. Departures: `Store::find` and `trytes` stay `i64` until stage 11, and `node.rs` keeps 6 `int-binary` (keys and `insert`'s value) until stages 11 and 13; the host tool's `read_trytes` refuses a file with a tryte past ±9,841, since `MemStore` now asserts each tryte (new test in `tests/test_fs.py`, seen red as that panic); a test helper `reseal` in `tests.rs` seals stage 3's damaged leaves as the old `sum_of` did, since `index` aborts on their `N_USED` of 2^32+6 (nothing outside tests seals a node read from disk); fsd and fsck return `Word` errors through `tryfs::Error`; `shim.rs` is in the subset baseline at 2 by hand until stage 18 deletes it. H1 202 / 203; H4 2,326 passed, 1 skipped.
 
-### Stage 11: refactor(tryfs): keys and names (M/L, pattern 5)
+### Stage 11: refactor(tryfs): keys and names (M/L, pattern 5) [done]
 
 **Files:** `key.rs`, `store.rs` (`trytes`), `ops.rs` (name parameters only), shims where keys are built; fsd (`lib.rs` path buffer, `sys.rs` `trytes`); host tool name conversion; host tests.
 - [x] `Key.w: [Word; KEY_WORDS]`, `Key::inode`, `extent`, `inline`, `dirent` take `Word`s, `dirent` a `&[Tryte]`. `cmp` on `Word`'s order. `pack`, `unpack`, `trytes` on `Word` and `Tryte`; `Store::trytes` returns `[Tryte; 3]`.
@@ -249,7 +249,7 @@ As landed: `key.rs` at 0, `store.rs` at 0, `node.rs` 6 to 2 (`insert`'s value, u
 
 As landed: `index` and `word` as pattern 1's departure records; fsck's `Store::word` loads with `from_i64_unchecked` (Q1). The `reseal` test helper stays: in a debug build `index` still aborts on stage 3's leaf with `N_USED` 2^32+6. Against stage 0 (stage 11, measured from 561e498, in brackets): create +10.3% (+17.1%), ls +9.5% (+15.7%), lookups +7.0% (+13.0%), boot +4.3% (+10.1%), `make benchmark` +1.0%; fsd 86,097 trytes (88,491), `FS_PAGES` 5, stack 9,573. Stage 11's own cost, about 6 points over stage 10, is its shims at the key constructors and a `Tryte` check per name character. H1 202 / 205; H2 and H3 hold; H4 2,328 passed, 1 skipped. A page short, httpd sends its headers and no body: #233.
 
-### Stage 12: refactor(tryfs): the block bit sets on B32 (S/M, pattern 7)
+### Stage 12: refactor(tryfs): the block bit sets on B32 (S/M, pattern 7) [done]
 
 **Files:** `bits.rs`, its call sites in `fs.rs` (shims), its tests.
 
@@ -257,11 +257,13 @@ As landed: `index` and `word` as pattern 1's departure records; fsck's `Store::w
 
 As landed: `bits.rs` at 0 (22 before). Block numbers convert once per public method with `index`; `last_clear` walks with `b` one past the block it looks at, so that it stays a `usize` down to 0 (seen guarded: breaking its whole-word skip fails three reserve tests). `fs.rs`'s and `tree.rs`'s callers go through the shims until their stage. Before pattern 1's departure the shims' checks took fsd to 89,457 trytes and a sixth page; on top of it, 86,745 trytes, `FS_PAGES` 5, stack 9,573, and the httpd test passes. H1 202 / 205; H2 and H3 hold; H4 2,328 passed, 1 skipped.
 
-### Stage 13: refactor(tryfs): extents and the tree (M)
+### Stage 13: refactor(tryfs): extents and the tree (M) [done]
 
 **Files:** `extent.rs`, `tree.rs` (`Item.value: [Word; VALUE_MAX]`, every `i64`), shims in `data.rs`, `inline.rs`, `fs.rs`, `ops.rs`, `check.rs`; callers that read `Item` or `Extent` (fsd, host tool); host tests.
 
 **Check:** H1 to H5. **Done when:** green; `extent.rs`, `tree.rs` at 0.
+
+As landed: `extent.rs` 16 to 0, `tree.rs` 17 to 0, `node.rs` 2 to 0, `check.rs` 23 to 21. `extent_ok` adds the last block with `checked_add`, so a start at a word's edge is refused rather than wrapped (new test, seen red: the plain sum overflows in a debug build and wraps into range in a release one). `check::Record.value` is a `Vec<Word>` and `Inode::from_words` takes `&[Word]`, so the checker and `read_inode` pass a leaf's words straight through. `Extent` derives `Debug` under `cfg(test)` only. fsd: 88,242 trytes, `FS_PAGES` 5, stack 9,693: 331 trytes short of a sixth page, about 1,500 up on stage 12; the likely cause, not yet measured, is the shims at the tree's calls into `fs.rs`, which stage 14 removes. Against stage 0: create +10.1%, ls +11.0%, lookups +8.4%, boot +5.0%, `make benchmark` +1.7%. The httpd test passes. H1 203 / 206; H2 and H3 hold; H4 2,328 passed, 1 skipped.
 
 ### Stage 14: refactor(tryfs): the filesystem core (L)
 

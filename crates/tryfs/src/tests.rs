@@ -269,6 +269,11 @@ fn file_blocks_grow_extents_and_holes_read_as_none() {
 }
 
 /// The extent record of inode `ino` ending at file block `end` - 1.
+/// The words of `v`, for a value written out in a test.
+pub(crate) fn ws(v: &[i64]) -> Vec<Word> {
+    v.iter().map(|&x| Word::new(x)).collect()
+}
+
 fn extent_of(fs: &mut Fs<MemStore>, ino: i64, end: i64) -> crate::extent::Extent {
     let mut it = Item::new();
     assert!(fs.get(&crate::Key::extent(trynum::Word::new(ino), trynum::Word::new(end)), &mut it).unwrap(), "an extent ends at {end}");
@@ -289,8 +294,8 @@ fn an_extent_records_the_commit_that_wrote_it() {
     fs.commit().unwrap();
     assert_eq!(fs.seq, c + 1, "block 1 went out in a later commit");
     let e = extent_of(&mut fs, f.ino, 2);
-    assert_eq!((e.len, e.birth), (2, c), "the extent keeps the commit of its first block");
-    assert_eq!(&e.sums[..2], &[0, 0], "a sum per block");
+    assert_eq!((e.len, e.birth), (Word::new(2), Word::new(c)), "the extent keeps the commit of its first block");
+    assert_eq!(&e.sums[..2], &[Word::ZERO; 2], "a sum per block");
     ok(&mut fs);
 }
 
@@ -310,7 +315,7 @@ fn an_extent_stops_at_ext_max() {
         .unwrap()
         .iter()
         .filter(|r| r.key.ino().to_i64() == f.ino && r.key.kind().to_i64() == K_EXTENT)
-        .map(|r| r.value[EX_LEN as usize])
+        .map(|r| r.value[EX_LEN as usize].to_i64())
         .collect();
     assert_eq!(lens, [EXT_MAX, 1]);
     let last = fs.bmap(f.ino, EXT_MAX - 1).unwrap();
@@ -321,8 +326,8 @@ fn an_extent_stops_at_ext_max() {
 fn a_mount_refuses_an_extent_born_after_its_leaf() {
     let mut fs = new(30);
     let birth = fs.this_commit() + 1; // one commit later than the leaf's
-    let e = crate::extent::Extent { start: 10, len: 1, birth, sums: [0; EXT_MAX as usize] };
-    let mut v = [0; crate::tree::VALUE_MAX];
+    let e = crate::extent::Extent { start: Word::new(10), len: Word::ONE, birth: Word::new(birth), sums: [Word::ZERO; EXT_MAX as usize] };
+    let mut v = [Word::ZERO; crate::tree::VALUE_MAX];
     let n = e.value(&mut v);
     fs.put(&crate::Key::extent(trynum::Word::new(ROOT_INO + 1), trynum::Word::new(1)), &v[..n]).unwrap();
     fs.commit_both().unwrap(); // both superblocks name the leaf
@@ -338,8 +343,8 @@ fn a_mount_refuses_an_extent_of_the_wrong_length_or_off_the_disk() {
     // sound one, put the same way, mounts: the control.
     let mount = |start: i64, len: i64, words: usize| {
         let mut fs = new(30);
-        let e = crate::extent::Extent { start, len, birth: fs.this_commit(), sums: [0; EXT_MAX as usize] };
-        let mut v = [0; crate::tree::VALUE_MAX];
+        let e = crate::extent::Extent { start: Word::new(start), len: Word::new(len), birth: Word::new(fs.this_commit()), sums: [Word::ZERO; EXT_MAX as usize] };
+        let mut v = [Word::ZERO; crate::tree::VALUE_MAX];
         e.value(&mut v);
         fs.put(&crate::Key::extent(trynum::Word::new(ROOT_INO + 1), trynum::Word::new(len)), &v[..words]).unwrap();
         fs.commit_both().unwrap(); // both superblocks name the leaf
@@ -361,15 +366,15 @@ fn giving_back_the_end_of_an_extent_keeps_its_birth_and_the_sums_before_it() {
         put(&mut fs, f.ino, fb, &[]).unwrap();
     }
     let mut e = extent_of(&mut fs, f.ino, 5);
-    assert_eq!(e.len, 5, "the precondition: one extent of 5");
-    e.sums[..5].copy_from_slice(&[1, 2, 3, 4, 5]);
-    let mut v = [0; crate::tree::VALUE_MAX];
+    assert_eq!(e.len.to_i64(), 5, "the precondition: one extent of 5");
+    e.sums[..5].copy_from_slice(&ws(&[1, 2, 3, 4, 5]));
+    let mut v = [Word::ZERO; crate::tree::VALUE_MAX];
     let n = e.value(&mut v);
     fs.put(&crate::Key::extent(trynum::Word::new(f.ino), trynum::Word::new(5)), &v[..n]).unwrap();
     fs.free_data(f.ino, 3).unwrap();
     let kept = extent_of(&mut fs, f.ino, 3);
-    assert_eq!((kept.start, kept.len, kept.birth), (e.start, 3, e.birth));
-    assert_eq!(&kept.sums[..4], &[1, 2, 3, 0], "the sums of the blocks given back go");
+    assert_eq!((kept.start, kept.len, kept.birth), (e.start, Word::new(3), e.birth));
+    assert_eq!(&kept.sums[..4], &ws(&[1, 2, 3, 0])[..], "the sums of the blocks given back go");
 }
 
 #[test]
@@ -384,10 +389,10 @@ fn giving_back_the_end_of_an_older_extent_keeps_the_commit_it_was_born_in() {
     fs.iput(&node).unwrap();
     fs.commit().unwrap();
     let born = extent_of(&mut fs, f.ino, 5).birth;
-    assert!(born < fs.this_commit(), "precondition: the extent is older than this call");
+    assert!(born.to_i64() < fs.this_commit(), "precondition: the extent is older than this call");
     fs.free_data(f.ino, 3).unwrap();
     let kept = extent_of(&mut fs, f.ino, 3);
-    assert_eq!((kept.len, kept.birth), (3, born), "what stays keeps its birth, not this call's commit");
+    assert_eq!((kept.len, kept.birth), (Word::new(3), born), "what stays keeps its birth, not this call's commit");
 }
 
 #[test]
@@ -395,8 +400,8 @@ fn the_checker_reports_an_extent_born_after_its_leaf() {
     let mut fs = new(40);
     let f = fs.create(ROOT_INO, &cps("data"), T_FILE, MODE_FILE).unwrap();
     let birth = fs.this_commit() + 1;
-    let e = crate::extent::Extent { start: 10, len: 1, birth, sums: [0; EXT_MAX as usize] };
-    let mut v = [0; crate::tree::VALUE_MAX];
+    let e = crate::extent::Extent { start: Word::new(10), len: Word::ONE, birth: Word::new(birth), sums: [Word::ZERO; EXT_MAX as usize] };
+    let mut v = [Word::ZERO; crate::tree::VALUE_MAX];
     let n = e.value(&mut v);
     fs.put(&crate::Key::extent(trynum::Word::new(f.ino), trynum::Word::new(1)), &v[..n]).unwrap();
     let mut node = fs.iget(f.ino).unwrap();
@@ -724,14 +729,14 @@ fn an_inline_key_sorts_after_its_inodes_extents() {
 /// (check::records reads each value whole, past an Item's VALUE_MAX).
 pub(crate) fn inline_of(fs: &mut Fs<MemStore>, ino: i64) -> Option<Vec<i64>> {
     let k = crate::Key::inline(trynum::Word::new(ino));
-    crate::check::records(fs).unwrap().into_iter().find(|r| r.key == k).map(|r| r.value)
+    crate::check::records(fs).unwrap().into_iter().find(|r| r.key == k).map(|r| r.value.iter().map(|w| w.to_i64()).collect())
 }
 
 /// Give inode `ino` the inline value `words`, written through the leaf
 /// size_value names, as its callers write.
 fn set_inline(fs: &mut Fs<MemStore>, ino: i64, words: &[i64]) {
     let (b, at) = fs.size_value(&crate::Key::inline(trynum::Word::new(ino)), words.len()).unwrap();
-    let s = fs.node(b).unwrap();
+    let s = fs.node(b.to_i64()).unwrap();
     for (i, &w) in words.iter().enumerate() {
         fs.store.set_word(s, at + i, Word::new(w));
     }
@@ -752,7 +757,7 @@ fn size_value_inserts_zeros_then_grows_keeping_and_shrinks_cutting() {
     let g = fs.create(ROOT_INO, &cps("later"), T_FILE, MODE_FILE).unwrap().ino;
     let k = crate::Key::inline(trynum::Word::new(f));
     let (b, at) = fs.size_value(&k, 10).unwrap();
-    let s = fs.node(b).unwrap();
+    let s = fs.node(b.to_i64()).unwrap();
     assert!((0..10).all(|i| fs.store.word(s, at + i).to_i64() == 0), "a new value is zeros");
     for i in 0..10 {
         fs.store.set_word(s, at + i, Word::new(i as i64 + 1));
@@ -767,7 +772,7 @@ fn size_value_inserts_zeros_then_grows_keeping_and_shrinks_cutting() {
 
     let (b, _) = fs.size_value(&k, 4).unwrap();
     assert_eq!(inline_of(&mut fs, f).unwrap(), [1, 2, 3, 4], "shrinking cuts the tail");
-    let s = fs.node(b).unwrap();
+    let s = fs.node(b.to_i64()).unwrap();
     let end = crate::node::end(&fs.store, s);
     assert!((end..BLOCK_WORDS as usize).all(|i| fs.store.word(s, i).to_i64() == 0), "a node's unused words stay zero");
 
@@ -821,7 +826,7 @@ fn grow_in_a_full_leaf(first: bool) {
     assert_eq!((crate::node::level(&fs.store, s).to_i64(), crate::node::count(&fs.store, s)), (1, 2), "the leaf split in two");
     let second = crate::node::ITEMS + crate::node::size(&fs.store, s, crate::node::ITEMS);
     let half = if first { crate::node::ITEMS } else { second };
-    assert_eq!(b, crate::node::value(&fs.store, s, half, CH_BLOCK as usize).to_i64(), "the value is in the half it was in");
+    assert_eq!(b.to_i64(), crate::node::value(&fs.store, s, half, CH_BLOCK as usize).to_i64(), "the value is in the half it was in");
     set_size(&mut fs, f, INLINE_MAX);
     // The halves' sums are filled in at the commit, and records checks
     // them.
@@ -905,7 +910,7 @@ fn reading_an_inline_file_sized_past_its_value_is_e_io() {
 fn put_refuses_an_inline_key() {
     let mut fs = new(20);
     let f = fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap().ino;
-    let _ = fs.put(&crate::Key::inline(trynum::Word::new(f)), &[1, 2]);
+    let _ = fs.put(&crate::Key::inline(trynum::Word::new(f)), &ws(&[1, 2]));
 }
 
 #[test]
@@ -990,7 +995,7 @@ fn split_around(before: usize, grow: bool) -> Option<(bool, bool)> {
     }
     let last_left = node::key(&fs.store, l, last) == k;
     // The caller's write through the words named, at the value's end.
-    let s = fs.node(b).unwrap();
+    let s = fs.node(b.to_i64()).unwrap();
     fs.store.set_word(s, at + words - 1, Word::new(7));
     set_size(&mut fs, f, INLINE_MAX);
     fs.commit().unwrap();
@@ -1375,7 +1380,7 @@ fn a_leaf_cursor_is_not_used_once_its_block_holds_another_leaf() {
     let mut fs = new(600);
     let k = |i: i64| crate::key::Key::inode(trynum::Word::new(1_000_000 + i));
     for i in 0..300 {
-        fs.put(&k(2 * i), &[i; 40]).unwrap();
+        fs.put(&k(2 * i), &[Word::new(i); 40]).unwrap();
     }
     fs.commit().unwrap();
     let mut it = Item::new();
@@ -1394,7 +1399,7 @@ fn a_leaf_cursor_is_not_used_once_its_block_holds_another_leaf() {
     let mut reused = false;
     for round in 0..40 {
         for i in (round % 7..300).step_by(7) {
-            fs.put(&k(2 * i + 1), &std::vec![round; 41 + (i % 3) as usize]).unwrap();
+            fs.put(&k(2 * i + 1), &std::vec![Word::new(round); 41 + (i % 3) as usize]).unwrap();
         }
         fs.commit().unwrap();
         if leaf_blocks(&mut fs).contains(&l) && !item_starts(&mut fs, l).contains(&at) {
@@ -1421,7 +1426,7 @@ fn the_root_a_delete_gave_way_to_is_not_remembered() {
     let mut fs = new(200);
     let k = |i: i64| crate::key::Key::inode(trynum::Word::new(1_000_000 + i));
     for i in 0..200 {
-        fs.put(&k(i), &[i; 40]).unwrap();
+        fs.put(&k(i), &[Word::new(i); 40]).unwrap();
     }
     fs.commit().unwrap();
     let leaves = leaf_blocks(&mut fs);
@@ -1514,7 +1519,7 @@ fn verify_judges_each_damaged_leaf_as_it_always_has() {
         for ino in [5, 6, 7] {
             let k = crate::key::Key::inode(trynum::Word::new(ino));
             let end = node::end(&st, s);
-            node::insert(&mut st, s, end, &k, &[ino, 2 * ino]);
+            node::insert(&mut st, s, end, &k, &[Word::new(ino), Word::new(2 * ino)]);
         }
         node::seal(&mut st, s, Word::new(1));
         assert_eq!(node::verify(&st, s), Ok(()), "precondition: the leaf is sound");

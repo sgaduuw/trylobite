@@ -16,7 +16,7 @@ use crate::consts::{K_DIRENT, E_ACCES, E_EXIST, E_INVAL, E_IO, E_ISDIR, E_NAMETO
 use crate::store::Store;
 use crate::tree::Item;
 use crate::Result;
-use crate::shim::w;
+use crate::shim::{self, w};
 use trynum::Tryte;
 
 // Code points: '.', '/', ' ' and DEL.
@@ -98,7 +98,7 @@ impl<S: Store> Fs<S> {
 
     /// Store an inode's record.
     pub fn iput(&mut self, node: &Inode) -> Result<()> {
-        self.put(&Key::inode(w(node.ino)), &node.to_words())?;
+        self.put(&Key::inode(w(node.ino)), &node.to_words().map(w))?;
         self.cache_inode(node);
         Ok(())
     }
@@ -143,7 +143,7 @@ impl<S: Store> Fs<S> {
         }
         let mut it = Item::new();
         if self.get(&Key::dirent(w(dir.ino), name), &mut it)? {
-            Ok(Some(it.value[DE_INO as usize]))
+            Ok(Some(shim::i(it.value[DE_INO as usize])))
         } else {
             Ok(None)
         }
@@ -234,7 +234,7 @@ impl<S: Store> Fs<S> {
     /// Enter `node` in directory `parent` as `name`; the caller stores
     /// the directory's record.
     fn link(&mut self, parent: &mut Inode, name: &[Tryte], node: &Inode) -> Result<()> {
-        self.put(&Key::dirent(w(parent.ino), name), &[node.ino, node.typ])?;
+        self.put(&Key::dirent(w(parent.ino), name), &[w(node.ino), w(node.typ)])?;
         parent.size += 1;
         parent.mtime = self.now;
         parent.ctime = self.now;
@@ -404,7 +404,7 @@ impl<S: Store> Fs<S> {
             // cannot empty and send it to a full neighbour that would
             // split. The directory keeps its size, as link and
             // unlink_entry together would leave it.
-            self.put(&Key::dirent(w(tdir), to), &[node.ino, node.typ])?;
+            self.put(&Key::dirent(w(tdir), to), &[w(node.ino), w(node.typ)])?;
             dst.mtime = self.now;
             dst.ctime = self.now;
             let gone = self.iget(old)?;
@@ -436,7 +436,7 @@ impl<S: Store> Fs<S> {
             if it.key.ino() != w(node.parent) || it.key.kind() != K_DIRENT {
                 break;
             }
-            if it.value[DE_INO as usize] == dir {
+            if shim::i(it.value[DE_INO as usize]) == dir {
                 return Ok(it.key.name_with(out, |w| self.store.trytes(w)));
             }
             k = it.key;

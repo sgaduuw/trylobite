@@ -119,6 +119,7 @@ impl<S: Store> Fs<S> {
         let Some((b, at, n)) = self.find_value(&Key::inline(shim::w(ino)))? else {
             return Ok(None);
         };
+        let b = shim::i(b);
         let s = self.node(b)?;
         // In place of this inode's entry if it has one, else the oldest.
         let k = match self.vcache.iter().position(|c| c.is_some_and(|c| c.0 == ino)) {
@@ -152,7 +153,7 @@ impl<S: Store> Fs<S> {
         match self.goes(ino, pos + count)? {
             Goes::Inline(words) => {
                 let (b, at) = self.size_value(&Key::inline(shim::w(ino)), words)?;
-                let s = self.node(b)?;
+                let s = self.node(shim::i(b))?;
                 return fill(&mut self.store, s, 3 * at + off);
             }
             Goes::Moved => self.to_blocks(ino)?,
@@ -210,7 +211,7 @@ impl<S: Store> Fs<S> {
         let (leaf, at, n) = self.find_value(&k)?.ok_or(E_IO)?;
         let mut bad = false;
         let wrote = self.write_block(ino, 0, true, |st, s| {
-            let l = st.load(shim::w(leaf))?;
+            let l = st.load(leaf)?;
             if !st.checked(l) {
                 if node::verify(&*st, l).is_err() {
                     bad = true;
@@ -223,7 +224,7 @@ impl<S: Store> Fs<S> {
             Ok(())
         });
         if bad {
-            self.bad_block = leaf;
+            self.bad_block = shim::i(leaf);
         }
         wrote?;
         self.delete(&k)?;

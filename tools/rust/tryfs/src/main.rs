@@ -203,7 +203,7 @@ fn inode_json(fs: &mut Disk, name: Option<&str>, node: &Inode) -> tryfs::Result<
     let mut it = Item::new();
     let mut k = tryfs::Key::extent(Word::new(node.ino), -Word::ONE);
     while fs.seek(&k, true, &mut it)? && it.key.ino().to_i64() == node.ino && it.key.kind().to_i64() == K_EXTENT {
-        blocks += it.value[EX_LEN as usize];
+        blocks += it.value[EX_LEN as usize].to_i64();
         k = it.key;
     }
     let name = match name {
@@ -389,7 +389,7 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
                 let mut name = [Tryte::ZERO; NAME_LEN];
                 let n = it.key.name(&mut name);
                 let key = it.key;
-                let node = fs.iget(it.value[DE_INO as usize]).map_err(fail)?;
+                let node = fs.iget(it.value[DE_INO as usize].to_i64()).map_err(fail)?;
                 lines += &inode_json(fs, Some(&text(&name[..n])), &node).map_err(fail)?;
                 lines.push('\n');
                 after = Some(key);

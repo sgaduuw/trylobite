@@ -78,7 +78,7 @@ fn read_some(fs: &mut Fs<MemStore>, rng: &mut Rng, model: &Model, what: &str) {
     // MemStore never does: the read checks the block against the sum the
     // tree or the extent cache gives, so a stale one fails it.
     for (_, e) in extents(fs, ino) {
-        for b in e.start..e.start + e.len {
+        for b in e.start.to_i64()..(e.start + e.len).to_i64() {
             fs.store.uncheck(b as usize);
         }
     }

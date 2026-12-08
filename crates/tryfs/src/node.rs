@@ -9,7 +9,6 @@ use trynum::Word;
 
 use crate::consts::*;
 use crate::key::{KEY_WORDS, Key};
-use crate::shim::w;
 use crate::store::{Slot, Store};
 use crate::Result;
 
@@ -178,7 +177,7 @@ pub fn has_room<S: Store>(st: &S, s: Slot, words: usize) -> bool {
 
 /// Put an item at `pos`, moving those after it along; the caller has
 /// made sure it fits.
-pub fn insert<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, v: &[i64]) {
+pub fn insert<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, v: &[Word]) {
     place(st, s, pos, k, v.len(), Some(v));
 }
 
@@ -189,7 +188,7 @@ pub fn insert_zeroed<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, vlen: u
 }
 
 /// Put an item of `vlen` words of value at `pos`: `v`'s, or zeros.
-fn place<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, vlen: usize, v: Option<&[i64]>) {
+fn place<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, vlen: usize, v: Option<&[Word]>) {
     let size = IT_KEY + k.len + vlen;
     let end = end(st, s);
     st.item_added(s, pos, size);
@@ -202,7 +201,7 @@ fn place<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, vlen: usize, v: Opt
     let at = pos + IT_KEY + k.len;
     for i in 0..vlen {
         // The words moved along are still there: a zero value is written.
-        st.set_word(s, at + i, v.map_or(Word::ZERO, |v| w(v[i])));
+        st.set_word(s, at + i, v.map_or(Word::ZERO, |v| v[i]));
     }
     st.set_word(s, N_COUNT, word(count(st, s) + 1));
     st.set_word(s, N_USED, word(used(st, s) + size));

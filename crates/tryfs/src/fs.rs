@@ -87,21 +87,22 @@ impl Inode {
         w
     }
 
-    pub fn from_words(ino: i64, w: &[i64]) -> Inode {
-        let t = |at: i64| Time { secs: w[at as usize], nanos: w[at as usize + 1] };
+    pub fn from_words(ino: i64, v: &[Word]) -> Inode {
+        let w = |at: usize| shim::i(v[at]);
+        let t = |at: i64| Time { secs: w(at as usize), nanos: w(at as usize + 1) };
         Inode {
             ino,
-            typ: w[IN_TYPE as usize],
-            mode: w[IN_MODE as usize],
-            uid: w[IN_UID as usize],
-            gid: w[IN_GID as usize],
-            links: w[IN_LINKS as usize],
-            size: w[IN_SIZE as usize],
+            typ: w(IN_TYPE as usize),
+            mode: w(IN_MODE as usize),
+            uid: w(IN_UID as usize),
+            gid: w(IN_GID as usize),
+            links: w(IN_LINKS as usize),
+            size: w(IN_SIZE as usize),
             atime: t(IN_ATIME),
             mtime: t(IN_MTIME),
             ctime: t(IN_CTIME),
             btime: t(IN_BTIME),
-            parent: w[IN_PARENT as usize],
+            parent: w(IN_PARENT as usize),
         }
     }
 }
@@ -741,16 +742,16 @@ impl<S: Store> Fs<S> {
     #[inline(never)]
     fn leaf_extent(&self, s: Slot, pos: usize) -> Option<(i64, i64)> {
         let n = node::vlen(&self.store, s, pos);
-        let mut w = [0; EX_SUMS as usize];
+        let mut w = [Word::ZERO; EX_SUMS as usize];
         if n < w.len() {
             return None; // and no word of another item is read
         }
         for (i, x) in w.iter_mut().enumerate() {
-            *x = shim::i(node::value(&self.store, s, pos, i));
+            *x = node::value(&self.store, s, pos, i);
         }
-        let leaf_seq = shim::i(self.store.word(s, N_SEQ as usize));
+        let leaf_seq = self.store.word(s, N_SEQ as usize);
         let e = ExtentHead::of(&w, n)?;
-        extent_ok(&e, leaf_seq, |b| self.in_range(b)).then_some((e.start, e.len))
+        extent_ok(&e, leaf_seq, |b| self.in_range(shim::i(b))).then_some((shim::i(e.start), shim::i(e.len)))
     }
 
     /// Mark block `b` in use, and held with `hold`.

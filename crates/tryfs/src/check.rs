@@ -30,7 +30,7 @@ use crate::store::Store;
 /// One leaf item: its key and value.
 pub struct Record {
     pub key: Key,
-    pub value: Vec<i64>,
+    pub value: Vec<Word>,
     /// The commit its leaf was written in (N_SEQ), or this call's for a
     /// leaf not sealed yet, whose N_SEQ is the one it was copied from.
     pub seq: i64,
@@ -71,7 +71,7 @@ fn collect<S: Store>(
     let mut pos = node::ITEMS;
     for _ in 0..n {
         let k = node::key(&fs.store, s, pos);
-        let v: Vec<i64> = (0..node::vlen(&fs.store, s, pos)).map(|i| shim::i(node::value(&fs.store, s, pos, i))).collect();
+        let v: Vec<Word> = (0..node::vlen(&fs.store, s, pos)).map(|i| node::value(&fs.store, s, pos, i)).collect();
         items.push((k, v));
         pos += node::size(&fs.store, s, pos);
     }
@@ -97,9 +97,9 @@ fn collect<S: Store>(
             if v.len() != CHILD_WORDS as usize {
                 return Err(format!("node {b}: a child that is not a block and a sum"));
             }
-            let (c, sum) = (v[CH_BLOCK as usize], v[CH_SUM as usize]);
+            let (c, sum) = (shim::i(v[CH_BLOCK as usize]), v[CH_SUM as usize]);
             let cs = fs.node(c).map_err(|e| format!("node {c}: unreadable ({})", e.to_i64()))?;
-            if shim::i(fs.store.word(cs, N_SUM as usize)) != sum {
+            if fs.store.word(cs, N_SUM as usize) != sum {
                 return Err(format!("node {b}: child {c}'s sum is not the one it records"));
             }
             let lo = if i > 0 { Some(k) } else { lo };
@@ -178,15 +178,15 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
                 if Key::dirent(shim::w(ino), &name[..n]) != r.key {
                     bad.push(format!("directory {ino}: an entry's name is not packed as names are"));
                 }
-                entries.push((ino, name[..n].to_vec(), r.value[DE_INO as usize], r.value[DE_TYPE as usize]));
+                entries.push((ino, name[..n].to_vec(), shim::i(r.value[DE_INO as usize]), shim::i(r.value[DE_TYPE as usize])));
             }
             K_EXTENT if r.key.len == 3 => match Extent::from_value(&r.value) {
-                Some(e) if extent_ok(&e.head(), r.seq, in_range) => {
-                    extents.entry(ino).or_default().push((shim::i(r.key.w[2]), e.start, e.len));
+                Some(e) if extent_ok(&e.head(), shim::w(r.seq), |b| in_range(shim::i(b))) => {
+                    extents.entry(ino).or_default().push((shim::i(r.key.w[2]), shim::i(e.start), shim::i(e.len)));
                 }
                 Some(e) => bad.push(format!(
                     "file {ino}: an extent born at commit {}, not one up to its leaf's {}, or with blocks outside the disk",
-                    e.birth, r.seq
+                    shim::i(e.birth), r.seq
                 )),
                 None => bad.push(format!("file {ino}: an extent whose length and sums do not fit")),
             },

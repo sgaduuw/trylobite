@@ -789,7 +789,7 @@ fn a_root_that_gives_way_to_a_stale_child_fails() {
     let mut fs = new(50);
     let keys: Vec<Key> = (1000..1500).map(|i| Key::inode(trynum::Word::new(i))).collect();
     for k in &keys {
-        fs.put(k, &[7; INODE_WORDS as usize]).unwrap();
+        fs.put(k, &[Word::new(7); INODE_WORDS as usize]).unwrap();
     }
     fs.commit().unwrap();
     let three = fs.root;
@@ -799,7 +799,7 @@ fn a_root_that_gives_way_to_a_stale_child_fails() {
     let old_right = last_child(&mut fs, three);
     let before = fs.store.image();
     // The last record: a new right leaf, the old one left on the disk.
-    fs.put(&keys[499], &[8; INODE_WORDS as usize]).unwrap();
+    fs.put(&keys[499], &[Word::new(8); INODE_WORDS as usize]).unwrap();
     fs.commit().unwrap();
     let four = fs.root;
     let new_right = last_child(&mut fs, four);
@@ -878,7 +878,7 @@ fn a_root_given_way_to_reads_before_the_commit() {
     let mut fs = new(50);
     let keys: Vec<Key> = (1000..1500).map(|i| Key::inode(trynum::Word::new(i))).collect();
     for k in &keys {
-        fs.put(k, &[7; INODE_WORDS as usize]).unwrap();
+        fs.put(k, &[Word::new(7); INODE_WORDS as usize]).unwrap();
     }
     fs.commit().unwrap();
     let mut fs = remount(&fs);
@@ -1020,8 +1020,8 @@ fn a_data_block_the_older_tree_uses_twice_damages_it() {
     let mut fs = new(30);
     let d = 10;
     assert!(!fs.in_use(d));
-    let extent = crate::extent::Extent { start: d, len: 1, birth: 1, sums: [0; EXT_MAX as usize] };
-    let mut e = [0; crate::tree::VALUE_MAX];
+    let extent = crate::extent::Extent { start: Word::new(d), len: Word::ONE, birth: Word::ONE, sums: [Word::ZERO; EXT_MAX as usize] };
+    let mut e = [Word::ZERO; crate::tree::VALUE_MAX];
     let n = extent.value(&mut e);
     let keys = [Key::extent(trynum::Word::new(ROOT_INO + 1), trynum::Word::new(1)), Key::extent(trynum::Word::new(ROOT_INO + 2), trynum::Word::new(1))];
     for k in &keys {

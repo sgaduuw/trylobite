@@ -726,7 +726,7 @@ impl Server {
         let mut n = 0;
         let mut k = Key::extent(Word::new(ino), -Word::ONE);
         while self.fs.seek(&k, true, &mut it)? && it.key.ino().to_i64() == ino && it.key.kind().to_i64() == K_EXTENT {
-            n += it.value[EX_LEN as usize];
+            n += it.value[EX_LEN as usize].to_i64();
             k = it.key;
         }
         Ok(n)
@@ -930,7 +930,7 @@ impl Server {
         // copy_to_scratch refuses with E_IO if the leaf took window 0.
         self.fs.store.scratch(0)?;
         let (leaf, at, n) = self.fs.find_value(&Key::inline(Word::new(ino)))?.ok_or(E_NOEXEC)?;
-        let l = self.fs.node(leaf)?;
+        let l = self.fs.node(leaf.to_i64())?;
         self.fs.store.copy_to_scratch(l, at, 0, n)
     }
 
@@ -1412,7 +1412,7 @@ impl Server {
                 let mut cps = [Tryte::ZERO; NAME_LEN];
                 let n = it.key.name_with(&mut cps, |w| sys::trytes(w.to_i64()));
                 name[..n].copy_from_slice(&cps[..n]);
-                (it.value[DE_INO as usize], n, Cursor::After)
+                (it.value[DE_INO as usize].to_i64(), n, Cursor::After)
             }
         };
         name[n] = Tryte::ZERO;

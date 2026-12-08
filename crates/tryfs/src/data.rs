@@ -26,7 +26,7 @@ impl<S: Store> Fs<S> {
     /// The extent bmap found lately (`ecache`) that covers file block
     /// `fb` of inode `ino`, if one does.
     fn cached(&self, ino: i64, fb: i64) -> Option<&CachedExtent> {
-        self.ecache.iter().flatten().find(|c| c.ino == ino && c.first <= fb && fb < c.first + c.e.len)
+        self.ecache.iter().flatten().find(|c| c.ino == ino && c.first <= fb && fb < c.first + shim::i(c.e.len))
     }
 
     /// The disk block holding file block `fb` of inode `ino`, or NO_BLOCK
@@ -41,7 +41,7 @@ impl<S: Store> Fs<S> {
     pub fn bmap_sum(&mut self, ino: i64, fb: i64) -> Result<(i64, i64)> {
         if let Some(c) = self.cached(ino, fb) {
             let i = (fb - c.first) as usize;
-            return Ok((c.e.start + i as i64, c.e.sums[i]));
+            return Ok((shim::i(c.e.start) + i as i64, shim::i(c.e.sums[i])));
         }
         let (mut b, mut sum) = ([NO_BLOCK], [0]);
         self.bmap_sums(ino, fb, &mut b, &mut sum)?;
@@ -72,7 +72,7 @@ impl<S: Store> Fs<S> {
                 && shim::i(it.key.kind()) == K_EXTENT
             {
                 let e = Extent::from_value(it.value()).ok_or(E_IO)?;
-                let first = e.first(shim::i(it.key.w[2]));
+                let first = shim::i(e.first(it.key.w[2]));
                 if first <= at {
                     self.cache_extent(ino, first, &e);
                     found = Some((first, e));
@@ -85,11 +85,11 @@ impl<S: Store> Fs<S> {
                     // at is in it (seek found it as the first extent
                     // ending after at): from block at - first of it to its
                     // end, or as many as are left.
-                    let n = (first + e.len - at).min(left) as usize;
+                    let n = (first + shim::i(e.len) - at).min(left) as usize;
                     let i = (at - first) as usize;
                     for j in 0..n {
-                        blocks[k + j] = e.start + (i + j) as i64;
-                        sums[k + j] = e.sums[i + j];
+                        blocks[k + j] = shim::i(e.start) + (i + j) as i64;
+                        sums[k + j] = shim::i(e.sums[i + j]);
                     }
                     k += n;
                 }
@@ -203,12 +203,12 @@ impl<S: Store> Fs<S> {
         let mut held = None;
         if self.seek(&Key::extent(shim::w(ino), shim::w(fb)), true, &mut it)? && shim::i(it.key.ino()) == ino && shim::i(it.key.kind()) == K_EXTENT {
             let e = Extent::from_value(it.value()).ok_or(E_IO)?;
-            if e.first(shim::i(it.key.w[2])) <= fb {
+            if shim::i(e.first(it.key.w[2])) <= fb {
                 held = Some((shim::i(it.key.w[2]), e));
             }
         }
         let (first, old) = match &held {
-            Some((end, e)) => (e.first(*end), e.start + fb - e.first(*end)),
+            Some((end, e)) => (shim::i(e.first(shim::w(*end))), shim::i(e.start) + fb - shim::i(e.first(shim::w(*end)))),
             None => (fb, NO_BLOCK),
         };
         if old != NO_BLOCK && self.is_fresh(old) {
@@ -222,8 +222,8 @@ impl<S: Store> Fs<S> {
             // and may then write it again (Fs::write_at). Nothing to do
             // for a slot still checked from its first write.
             let i = EX_SUMS as usize + (fb - first) as usize;
-            let sum = self.fill_block(old, Some(it.value[i]), fill)?;
-            it.value[i] = sum;
+            let sum = self.fill_block(old, Some(shim::i(it.value[i])), fill)?;
+            it.value[i] = shim::w(sum);
             let k = it.key;
             self.put(&k, &it.value[..it.len])?;
             return Ok(old);
@@ -237,7 +237,7 @@ impl<S: Store> Fs<S> {
         let mut prev = None;
         if fb > 0 && first == fb && self.get(&before, &mut it)? {
             let e = Extent::from_value(it.value()).ok_or(E_IO)?;
-            near = e.start + e.len;
+            near = shim::i(e.start + e.len);
             prev = Some(e);
         }
         // Copying bad data would give it a good sum: the old block must be
@@ -247,10 +247,10 @@ impl<S: Store> Fs<S> {
         let mut src = None;
         if let (Some((_, e)), false) = (&held, whole) {
             let s = self.store.load(shim::w(old))?;
-            self.check_data(s, old, e.sums[(fb - first) as usize])?;
+            self.check_data(s, old, shim::i(e.sums[(fb - first) as usize]))?;
             src = Some(s);
         }
-        let grow = prev.is_some_and(|e| e.len < EXT_MAX) && self.alloc_at(near);
+        let grow = prev.is_some_and(|e| shim::i(e.len) < EXT_MAX) && self.alloc_at(near);
         let b = if grow { near } else { self.alloc(near)? };
         match src {
             Some(s) => self.store.copy_to(s, shim::w(b))?,
@@ -262,16 +262,16 @@ impl<S: Store> Fs<S> {
             if i > 0 {
                 // The piece before, ending at fb.
                 e.value(&mut it.value);
-                let n = Extent::shorten(&mut it.value, i);
+                let n = Extent::shorten(&mut it.value, shim::w(i));
                 self.put(&before, &it.value[..n])?;
             }
             if fb + 1 < end {
                 // The piece after, under the extent's own key.
                 let rest = (end - fb - 1) as usize;
-                e.sums.copy_within(i as usize + 1..e.len as usize, 0);
-                e.sums[rest..].fill(0);
-                e.start = old + 1;
-                e.len = rest as i64;
+                e.sums.copy_within(i as usize + 1..shim::i(e.len) as usize, 0);
+                e.sums[rest..].fill(trynum::Word::ZERO);
+                e.start = shim::w(old + 1);
+                e.len = shim::w(rest as i64);
                 self.put_extent(ino, end, &e, &mut it.value)?;
             }
             // Else the extent ended at fb + 1, so its key is the one the
@@ -284,13 +284,18 @@ impl<S: Store> Fs<S> {
                 // It keeps its birth: older is safe, younger would free a
                 // block a snapshot still has.
                 self.delete(&before)?;
-                e.sums[e.len as usize] = sum;
-                e.len += 1;
+                e.sums[shim::i(e.len) as usize] = shim::w(sum);
+                e.len = e.len + trynum::Word::ONE;
                 self.put_extent(ino, fb + 1, &e, &mut it.value)?;
             }
             _ => {
-                let mut e = Extent { start: b, len: 1, birth: self.this_commit(), sums: [0; EXT_MAX as usize] };
-                e.sums[0] = sum;
+                let mut e = Extent {
+                    start: shim::w(b),
+                    len: trynum::Word::ONE,
+                    birth: shim::w(self.this_commit()),
+                    sums: [trynum::Word::ZERO; EXT_MAX as usize],
+                };
+                e.sums[0] = shim::w(sum);
                 self.put_extent(ino, fb + 1, &e, &mut it.value)?;
             }
         }
@@ -321,7 +326,7 @@ impl<S: Store> Fs<S> {
     /// through the caller's value buffer `buf`: a buffer of its own would
     /// be a second one on the file server's stack, which was tight under
     /// its old limit of 9,597 trytes; the one buffer is kept.
-    fn put_extent(&mut self, ino: i64, end: i64, e: &Extent, buf: &mut [i64; VALUE_MAX]) -> Result<()> {
+    fn put_extent(&mut self, ino: i64, end: i64, e: &Extent, buf: &mut [trynum::Word; VALUE_MAX]) -> Result<()> {
         let n = e.value(buf);
         self.put(&Key::extent(shim::w(ino), shim::w(end)), &buf[..n])
     }
@@ -355,7 +360,7 @@ impl<S: Store> Fs<S> {
             let Some(e) = Extent::from_value(it.value()) else {
                 return Err(E_IO);
             };
-            let (start, len, first) = (e.start, e.len, e.first(end));
+            let (start, len, first) = (shim::i(e.start), shim::i(e.len), shim::i(e.first(shim::w(end))));
             self.delete(&k)?;
             let keep = (from - first).max(0); // blocks of it below from
             for b in start + keep..start + len {
@@ -364,7 +369,7 @@ impl<S: Store> Fs<S> {
             if keep > 0 {
                 // What stays keeps its birth and its sums, in the value
                 // `it` still holds; those of the blocks given back go.
-                let n = Extent::shorten(&mut it.value, keep);
+                let n = Extent::shorten(&mut it.value, shim::w(keep));
                 self.put(&Key::extent(shim::w(ino), shim::w(first + keep)), &it.value[..n])?;
             }
         }

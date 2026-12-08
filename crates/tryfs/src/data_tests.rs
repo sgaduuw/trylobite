@@ -46,7 +46,7 @@ pub(crate) fn extents(fs: &mut Fs<MemStore>, ino: i64) -> Vec<(i64, Extent)> {
     let mut k = Key::extent(trynum::Word::new(ino), trynum::Word::new(-1));
     while fs.seek(&k, true, &mut it).unwrap() && it.key.ino().to_i64() == ino && it.key.kind().to_i64() == K_EXTENT {
         let e = Extent::from_value(it.value()).expect("a sound extent");
-        out.push((e.first(it.key.w[2].to_i64()), e));
+        out.push((e.first(it.key.w[2]).to_i64(), e));
         k = it.key;
     }
     out
@@ -81,7 +81,7 @@ fn a_written_block_carries_its_sum() {
     let sum = fs.data_sum(s);
     assert_eq!(sum, sum_of(&mut fs, b), "data_sum counts every word");
     assert_ne!(sum, 0, "precondition: a block of 1s does not sum to 0");
-    assert_eq!(extents(&mut fs, f)[0].1.sums[0], sum);
+    assert_eq!(extents(&mut fs, f)[0].1.sums[0].to_i64(), sum);
     ok(&mut fs);
 }
 
@@ -116,7 +116,7 @@ fn a_block_written_twice_in_one_call_stays_where_it_is() {
     assert_eq!(second, first, "a block of this call is written in place");
     fs.commit().unwrap();
     assert_eq!(fs.store.trytes(second), [3; PAGE as usize]);
-    assert_eq!(extents(&mut fs, f)[0].1.sums[0], sum_of(&mut fs, second), "the sum is the last write's");
+    assert_eq!(extents(&mut fs, f)[0].1.sums[0].to_i64(), sum_of(&mut fs, second), "the sum is the last write's");
     ok(&mut fs);
 }
 
@@ -136,7 +136,7 @@ fn a_partial_write_keeps_the_rest_of_the_block() {
     assert!(t[..100].iter().all(|&x| x == 1));
     assert!(t[100..110].iter().all(|&x| x == 2));
     assert!(t[110..].iter().all(|&x| x == 1));
-    assert_eq!(extents(&mut fs, f)[0].1.sums[0], sum_of(&mut fs, b));
+    assert_eq!(extents(&mut fs, f)[0].1.sums[0].to_i64(), sum_of(&mut fs, b));
     ok(&mut fs);
 }
 
@@ -170,12 +170,12 @@ fn a_split_keeps_each_pieces_birth_and_sums() {
     put(&mut fs, f, 2, &[9; PAGE as usize]).unwrap();
     fs.commit().unwrap();
     let got = extents(&mut fs, f);
-    let shape: Vec<(i64, i64, i64)> = got.iter().map(|(first, e)| (*first, e.len, e.birth)).collect();
+    let shape: Vec<(i64, i64, i64)> = got.iter().map(|(first, e)| (*first, e.len.to_i64(), e.birth.to_i64())).collect();
     assert_eq!(shape, [(0, 2, c), (2, 1, c + 1), (3, 2, c)]);
     for (first, e) in got {
-        for i in 0..e.len {
-            let b = e.start + i;
-            assert_eq!(e.sums[i as usize], sum_of(&mut fs, b), "file block {}", first + i);
+        for i in 0..e.len.to_i64() {
+            let b = e.start.to_i64() + i;
+            assert_eq!(e.sums[i as usize].to_i64(), sum_of(&mut fs, b), "file block {}", first + i);
             assert_eq!(fs.bmap(f, first + i).unwrap(), b);
         }
     }
@@ -403,8 +403,8 @@ fn bmap_sums_answers_a_run_of_blocks_across_extents_and_holes() {
     // What each block should be, from the extents as the tree has them.
     let want = |fb: i64| {
         all.iter()
-            .find(|(first, e)| *first <= fb && fb < first + e.len)
-            .map_or((NO_BLOCK, 0), |(first, e)| (e.start + fb - first, e.sums[(fb - first) as usize]))
+            .find(|(first, e)| *first <= fb && fb < first + e.len.to_i64())
+            .map_or((NO_BLOCK, 0), |(first, e)| (e.start.to_i64() + fb - first, e.sums[(fb - first) as usize].to_i64()))
     };
     for (fb, n) in [(0, 9), (1, 3), (3, 4), (4, 2), (5, 2), (7, 3), (2, 1)] {
         let mut blocks = std::vec![-77; n];
@@ -601,7 +601,7 @@ fn a_node_not_the_one_its_parent_names_is_named() {
 /// tree or from the extent cache. Its trytes, or None for a hole.
 pub(crate) fn read_afresh(fs: &mut Fs<MemStore>, ino: i64, fb: i64) -> Result<Option<Vec<i64>>> {
     for (_, e) in extents(fs, ino) {
-        for b in e.start..e.start + e.len {
+        for b in e.start.to_i64()..(e.start + e.len).to_i64() {
             fs.store.uncheck(b as usize);
         }
     }
