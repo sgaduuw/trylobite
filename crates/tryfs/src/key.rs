@@ -133,10 +133,8 @@ pub fn trytes(w: Word) -> [Tryte; 3] {
 /// trits rounds to nearest, so what is left below is a tryte.
 fn low(w: Word) -> (Tryte, Word) {
     let rest = w.shr_trits(9);
-    match Tryte::try_from_word(w - rest.shl_trits(9)) {
-        Some(t) => (t, rest),
-        None => panic!("tryfs: a word's low trits are not a tryte"),
-    }
+    let t = Tryte::try_from_word(w - rest.shl_trits(9)).expect("tryfs: a word's low trits are not a tryte");
+    (t, rest)
 }
 
 /// Unpack words of a name into code points, stopping at the first 0:

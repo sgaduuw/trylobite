@@ -74,7 +74,7 @@ fn error_name(e: tryfs::Error) -> String {
 
 /// A path's code points as trytes: one past a tryte is no name's.
 fn cps(s: &str) -> tryfs::Result<Vec<Tryte>> {
-    s.chars().map(|c| Word::from_i64(c as i64).and_then(Tryte::try_from_word).ok_or(tryfs::consts::E_INVAL)).collect()
+    s.chars().map(|c| Word::from_i64(c as i64).and_then(Tryte::try_from_word).ok_or(E_INVAL)).collect()
 }
 
 fn text(cps: &[Tryte]) -> String {
@@ -132,7 +132,7 @@ fn save(fs: &Disk, image: &str) -> Result<(), String> {
 fn parent(fs: &mut Disk, path: &str) -> tryfs::Result<(Word, Vec<Tryte>)> {
     let p = cps(path)?;
     if p.len() > layout::PATH_MAX as usize {
-        return Err(tryfs::consts::E_NAMETOOLONG); // as the file server has it
+        return Err(E_NAMETOOLONG); // as the file server has it
     }
     let last = fs.walk_path(ROOT_INO, &p)?;
     Ok((last.dir, p[last.start..last.end].to_vec()))
@@ -146,7 +146,7 @@ fn put(fs: &mut Disk, path: &str, trytes: &[i64]) -> tryfs::Result<()> {
     let ino = match fs.lookup(&node, &name)? {
         Some(ino) => {
             if fs.iget(ino)?.is_dir() {
-                return Err(tryfs::consts::E_ISDIR);
+                return Err(E_ISDIR);
             }
             fs.truncate(ino)?;
             ino
@@ -176,7 +176,7 @@ fn get(fs: &mut Disk, path: &str) -> tryfs::Result<Vec<i64>> {
     let ino = fs.resolve(ROOT_INO, &cps(path)?)?;
     let node = fs.iget(ino)?;
     if node.is_dir() {
-        return Err(tryfs::consts::E_ISDIR);
+        return Err(E_ISDIR);
     }
     let mut out = Vec::with_capacity(node.size.to_usize().unwrap_or(0));
     while word(out.len()) < node.size {
@@ -263,12 +263,12 @@ fn boot(fs: &mut Disk, image: &[i64], page: Word, entry: Word) -> tryfs::Result<
         b = b + Word::ONE;
     }
     if run < n {
-        return Err(tryfs::consts::E_NOSPC);
+        return Err(E_NOSPC);
     }
     for (k, chunk) in image.chunks(index(PAGE)).enumerate() {
         let b = first + word(k);
         if !fs.alloc_at(b) {
-            return Err(tryfs::consts::E_NOSPC); // the run is free, but filling it would take the reserve
+            return Err(E_NOSPC); // the run is free, but filling it would take the reserve
         }
         let s = fs.store.zero(b)?;
         fs.store.set_trytes(s, chunk);
@@ -383,7 +383,7 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
         "ls" => {
             let dir = fs.resolve(ROOT_INO, &cps(arg(1)?).map_err(fail)?).map_err(fail)?;
             if !fs.iget(dir).map_err(fail)?.is_dir() {
-                return Err(fail(tryfs::consts::E_NOTDIR));
+                return Err(fail(E_NOTDIR));
             }
             let mut lines = String::new();
             let mut it = Item::new();
@@ -422,14 +422,7 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
             let bad = check::check(fs);
             if !bad.is_empty() {
                 // Each finding's text, a line each but the last.
-                let mut out = Vec::new();
-                for (k, e) in bad.iter().enumerate() {
-                    if k > 0 {
-                        out.push(b'\n');
-                    }
-                    e.describe(&mut |b: &[u8]| out.extend_from_slice(b));
-                }
-                return Err(String::from_utf8_lossy(&out).into_owned());
+                return Err(bad.iter().map(|e| e.text()).collect::<Vec<_>>().join("\n"));
             }
             String::new()
         }

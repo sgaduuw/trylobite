@@ -10,11 +10,7 @@ use trynum::{Tryte, Word};
 
 use crate::check::CheckError::{self, *};
 use crate::consts::INLINE_MAX;
-use crate::tests::text;
-
-fn w(v: i64) -> Word {
-    Word::new(v)
-}
+use crate::tests::w;
 
 /// A name as trytes, and as the String the old checker showed it as: a
 /// tryte that is no char left out.
@@ -81,7 +77,7 @@ fn every_message_is_what_format_wrote() {
             (PastSize { ino: w(a) }, format!("file {a}: a block past its size")),
         ]);
         for (e, want) in &cases {
-            assert_eq!(&text(e), want);
+            assert_eq!(&e.text(), want);
         }
     }
 }
@@ -112,7 +108,7 @@ fn names_are_written_as_debug_writes_them() {
             (WrongType { dir: w(5), name: n.clone() }, format!("directory 5: {shown:?} has the wrong type")),
         ];
         for (e, want) in &cases {
-            assert_eq!(&text(e), want, "{cps:?}");
+            assert_eq!(&e.text(), want, "{cps:?}");
         }
     }
 }

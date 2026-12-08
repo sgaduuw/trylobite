@@ -121,6 +121,14 @@ fn put<W: FnMut(&[u8])>(out: &mut W, parts: &[Part]) {
 }
 
 impl CheckError {
+    /// What [`describe`](Self::describe) writes, as a `String`, for the host.
+    #[cfg(feature = "std")]
+    pub fn text(&self) -> std::string::String {
+        let mut out = std::vec::Vec::new();
+        self.describe(&mut |b: &[u8]| out.extend_from_slice(b));
+        std::string::String::from_utf8(out).expect("tryfs: describe writes UTF-8")
+    }
+
     /// Write the message, without a newline.
     pub fn describe<W: FnMut(&[u8])>(&self, out: &mut W) {
         use CheckError::*;
@@ -354,11 +362,6 @@ pub fn why_not_mounted<S: Store>(fs: &mut Fs<S>) -> CheckError {
     }
 }
 
-/// Where `ino` is in `list`, sorted by `of`'s inode number.
-fn find<T>(list: &[T], ino: Word, of: impl Fn(&T) -> Word) -> Option<usize> {
-    list.binary_search_by(|t| of(t).cmp(&ino)).ok()
-}
-
 /// How many of the sorted `list` are `x`.
 fn count(list: &[Word], x: Word) -> Word {
     word(list.partition_point(|&y| y <= x) - list.partition_point(|&y| y < x))
@@ -408,8 +411,8 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<CheckError> {
             _ => bad.push(CheckError::BadKind { ino, kind }),
         }
     }
-    let inode = |ino: Word| find(&inodes, ino, |n| n.ino).map(|i| &inodes[i]);
-    let has_extents = |ino: Word| find(&extents, ino, |e| e.0).is_some();
+    let inode = |ino: Word| inodes.binary_search_by_key(&ino, |n| n.ino).ok().map(|i| &inodes[i]);
+    let has_extents = |ino: Word| extents.binary_search_by_key(&ino, |e| e.0).is_ok();
 
     // Inodes.
     for node in &inodes {
@@ -496,7 +499,7 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<CheckError> {
     }
     // Reachable from the root, going down.
     let mut seen = vec![false; inodes.len()];
-    if let Some(i) = find(&inodes, ROOT_INO, |n| n.ino) {
+    if let Ok(i) = inodes.binary_search_by_key(&ROOT_INO, |n| n.ino) {
         seen[i] = true;
     }
     let mut todo = vec![ROOT_INO];
@@ -505,7 +508,7 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<CheckError> {
             if *d != dir {
                 continue;
             }
-            if let Some(i) = find(&inodes, *ino, |n| n.ino)
+            if let Ok(i) = inodes.binary_search_by_key(ino, |n| n.ino)
                 && !seen[i]
             {
                 seen[i] = true;
