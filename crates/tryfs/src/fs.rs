@@ -363,6 +363,7 @@ pub(crate) struct CachedExtent {
 }
 
 /// A superblock word's index from its offset from the block's centre.
+#[inline(always)]
 pub(crate) const fn word_of(offset: Word) -> usize {
     ((offset.to_i64() - BLOCK_W0.to_i64()) / 3) as usize
 }
