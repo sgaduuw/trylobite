@@ -185,3 +185,4 @@ Asked before Task 3's code, from the survey: trystd has 486 `int-binary`, and bi
    - 2c: Task 5 and the docs.
 
 Every PR measures `make benchmark` and the ten smallest programs' sizes against 6ee3c75. A program that crosses a page stops the work for the owner.
+6. **Seeking to 2^31 is a fix (2026-12-08).** Today `File::seek` to position 2^31 (Start(2^31 - 1), then Current(1)) gives an unnamed error: fsd keeps the position, but trystd reads its reply as an `i32`, so a valid position becomes an error. When the migration makes it return 2147483648, the pin in `tests/test_trystd_edges.py` changes in the same commit, not before, and that commit's body and the pull request name it as an intended change in behaviour.
