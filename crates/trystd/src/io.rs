@@ -18,7 +18,7 @@ use crate::sys;
 
 pub mod form;
 
-use form::{Left, Millis, Pad0, Right};
+use form::Millis;
 
 /// What went wrong: the kernel's error (a negative E_ number), or one
 /// the library found itself.
@@ -951,25 +951,6 @@ impl Piece for B32 {
     }
 }
 
-/// An `i64` past a word's range, which only `Line::num` is given: the
-/// digits above the low twelve, then those twelve with their zeros, each
-/// part a word. It goes with `num` (#223).
-struct Wide(i64);
-
-impl Piece for Wide {
-    fn emit_to(&self, line: &mut Line) {
-        const LOW: u64 = 1_000_000_000_000;
-        let m = self.0.unsigned_abs();
-        if self.0 < 0 {
-            line.bytes(b"-");
-        }
-        // Both fit a word: m / LOW is under 2 × 10^7.
-        let high = Word::new((m / LOW) as i64);
-        let low = Word::new((m % LOW) as i64);
-        line.emit(high).emit(Pad0(low, 12));
-    }
-}
-
 impl Default for Line {
     fn default() -> Self {
         Self::new()
@@ -1027,9 +1008,16 @@ impl Line {
     }
 
     /// `s`, then spaces to fill `width` columns (`{s:<width}`), counting
-    /// bytes.
+    /// bytes. Kept as it was rather than over `emit(Left(..))`, as are
+    /// `num_right` and `ip`: over the pieces, a program that calls them
+    /// carried the field code too (wc grew into a fifth page, #221). They
+    /// go once callers emit (#223).
     pub fn str_left(&mut self, s: &str, width: usize) -> &mut Line {
-        self.emit(Left(s, width))
+        self.str(s);
+        for _ in s.len()..width {
+            self.byte(b' ');
+        }
+        self
     }
 
     /// `n` in decimal.
@@ -1038,14 +1026,32 @@ impl Line {
     }
 
     /// `n` in decimal, right-aligned in `width` columns (`{n:>width}`),
-    /// but never wider than 24, as when it was put together in a 24-byte
-    /// buffer. Goes with `num` once callers emit words (#223).
+    /// but never wider than 24. A number that fits a u32 is divided as
+    /// one: a 64-bit division is a helper of some 3,000 steps.
     pub fn num_right(&mut self, n: i64, width: usize) -> &mut Line {
-        let width = width.min(24);
-        match Word::from_i64(n) {
-            Some(w) => self.emit(Right(w, width)),
-            None => self.emit(Right(Wide(n), width)),
+        let mut digits = [b' '; 24];
+        let mut k = digits.len();
+        let mut m = n.unsigned_abs();
+        while m > u32::MAX as u64 {
+            k -= 1;
+            digits[k] = b'0' + (m % 10) as u8;
+            m /= 10;
         }
+        let mut m = m as u32;
+        loop {
+            k -= 1;
+            digits[k] = b'0' + (m % 10) as u8;
+            m /= 10;
+            if m == 0 {
+                break;
+            }
+        }
+        if n < 0 {
+            k -= 1;
+            digits[k] = b'-';
+        }
+        let k = k.min(digits.len().saturating_sub(width));
+        self.bytes(&digits[k..])
     }
 
     /// `d` in milliseconds, to the microsecond: 12.345 (`form::Millis`).
@@ -1081,7 +1087,7 @@ impl Line {
             if i > 0 {
                 self.byte(b'.');
             }
-            self.emit(Word::from(o));
+            self.num(o as i64);
         }
         self
     }
