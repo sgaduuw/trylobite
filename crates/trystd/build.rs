@@ -7,9 +7,14 @@
 //! (crates/tryfs), the file server (servers/fsd), the IP server
 //! (servers/ipd) and the host disk tool (tools/rust/tryfs) share this
 //! script and get every one as an i64, since they work in words.
+//!
+//! A crate that depends on trynum (its Cargo.toml names it) also gets two
+//! typed views of every constant: `word::NAME: Word`, and, for one that
+//! is not negative and fits 32 bits, `index::NAME: usize`. The check is
+//! the manifest, not a list of crate names, so a crate that adopts trynum
+//! gets them with no edit here; the kernel's and the IP server's crates
+//! do not depend on trynum, where `Word` would not resolve.
 
-use std::collections::HashMap;
-use std::fmt::Write as _;
 use std::path::Path;
 
 fn main() {
@@ -32,8 +37,19 @@ fn main() {
             "trykern" | "tryfs" | "fsd" | "ipd" | "tryfs-tool"
         )
     });
-    let mut names: HashMap<String, i64> = HashMap::new();
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    println!("cargo::rerun-if-changed={}", manifest.display());
+    let typed = std::fs::read_to_string(&manifest)
+        .expect("Cargo.toml")
+        .lines()
+        .any(|line| line.trim_start().starts_with("trynum"));
+    // Few names, one pass over one file: a list of pairs, searched in
+    // order, is all the parser needs.
+    let mut names: Vec<(String, i64)> = Vec::new();
     let mut out = String::from("// Written by build.rs from include/layout.s.\n");
+    let mut word_view = String::new();
+    let mut indexes = String::new();
+    let mut checks = String::new();
     for line in text.lines() {
         let Some(rest) = line.trim_start().strip_prefix(".equ") else {
             continue;
@@ -51,22 +67,82 @@ fn main() {
         let Some(value) = p.expr().filter(|_| p.done()) else {
             continue;
         };
-        names.insert(name.to_string(), value);
+        names.push((name.to_string(), value));
         let ty = if !words && i32::try_from(value).is_ok() {
             "i32"
         } else {
             "i64"
         };
-        writeln!(out, "pub const {name}: {ty} = {value};").unwrap();
+        let text = value.to_string();
+        out.push_str(&["pub const ", name, ": ", ty, " = ", &text, ";\n"].concat());
+        // The views are of the same number, so a constant a word cannot
+        // hold has none. Only the names in BEYOND_A_WORD may be so: a new
+        // one that does not fit is a mistake to stop the build on, not a
+        // view to drop in silence, and a listed one that now fits is a
+        // stale entry.
+        let fits = value.abs() <= WORD_MAX;
+        if fits == BEYOND_A_WORD.contains(&name) {
+            let why = [
+                name,
+                " = ",
+                &text,
+                ": BEYOND_A_WORD in build.rs is out of date",
+            ];
+            std::panic::panic_any(why.concat());
+        }
+        if !fits {
+            continue;
+        }
+        let word = ["    pub const ", name, ": Word = Word::new(", &text, ");\n"];
+        word_view.push_str(&word.concat());
+        if u32::try_from(value).is_ok() {
+            let index = ["    pub const ", name, ": usize = ", &text, ";\n"];
+            indexes.push_str(&index.concat());
+            let same = [
+                "        assert_eq!(index::",
+                name,
+                ", ",
+                name,
+                " as usize);\n",
+            ];
+            checks.push_str(&same.concat());
+        }
+        let same = [
+            "        assert_eq!(word::",
+            name,
+            ".to_i64(), i64::from(",
+            name,
+            "));\n",
+        ];
+        checks.push_str(&same.concat());
+    }
+    if typed {
+        out.push_str("pub mod word {\n    use trynum::Word;\n");
+        out.push_str(&word_view);
+        out.push_str("}\npub mod index {\n");
+        out.push_str(&indexes);
+        // One assertion per name: the views are written from the same
+        // number as the raw constant, and this proves it stays so.
+        out.push_str("}\n#[cfg(test)]\n#[test]\nfn typed_views_equal_the_raw_constants() {\n    use self::*;\n");
+        out.push_str(&checks);
+        out.push_str("}\n");
     }
     let dest = Path::new(&std::env::var("OUT_DIR").unwrap()).join("layout.rs");
     std::fs::write(dest, out).unwrap();
 }
 
+/// The largest word, (3^27 - 1) / 2: trynum's `Word::MAX`, repeated here
+/// because a build script cannot depend on the crate it builds for.
+const WORD_MAX: i64 = (3_i64.pow(27) - 1) / 2;
+
+/// The constants too big for a word, which have no `word` view: a count
+/// of ticks that needs a `DWord`.
+const BEYOND_A_WORD: &[&str] = &["TIMEH_TICKS"];
+
 struct Parser<'a> {
     s: &'a [u8],
     i: usize,
-    names: &'a HashMap<String, i64>,
+    names: &'a [(String, i64)],
 }
 
 impl Parser<'_> {
@@ -131,7 +207,11 @@ impl Parser<'_> {
         let word = std::str::from_utf8(&self.s[start..self.i]).ok()?;
         match word.parse::<i64>() {
             Ok(n) => Some(n),
-            Err(_) => self.names.get(word).copied(),
+            Err(_) => self
+                .names
+                .iter()
+                .find(|(name, _)| name == word)
+                .map(|&(_, v)| v),
         }
     }
 }
