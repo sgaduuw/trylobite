@@ -10,7 +10,8 @@
 //!
 //! `call_w` takes and gives words (#221): the i32s the start code takes
 //! are made here, at this edge, and a word argument that does not fit
-//! one gives E_INVAL without the call.
+//! one gives E_INVAL without the call. Its result is the whole word the
+//! call left in a0 (`sysw`); `call` reads only its low 32 bits.
 
 #![allow(dead_code, clippy::all)]
 
@@ -21,6 +22,8 @@ include!(concat!(env!("OUT_DIR"), "/layout.rs"));
 unsafe extern "C" {
     #[link_name = "sys"]
     fn raw_sys(n: i32, a: i32, b: i32, c: i32, d: i32, e: i32) -> i32;
+    #[link_name = "sysw"]
+    fn raw_sysw(n: i32, a: i32, b: i32, c: i32, d: i32, e: i32) -> i64;
     #[link_name = "sysu"]
     fn raw_sysu(n: i32, a: u32, b: u32, c: u32, d: u32, e: u32) -> i32;
     #[link_name = "sys_more"]
@@ -56,9 +59,9 @@ pub fn call(n: i32, args: &[i32]) -> i32 {
 }
 
 /// System call `n` with up to five word arguments, each taken signed:
-/// the call's a0. The entry takes an i32 for each, so an argument (or
-/// the call number) that does not fit one gives E_INVAL, and the call
-/// is not made. Not inlined: a program carries this check once.
+/// the call's a0, whole. The entry takes an i32 for each, so an argument
+/// (or the call number) that does not fit one gives E_INVAL, and the
+/// call is not made. Not inlined: a program carries this check once.
 #[inline(never)]
 pub fn call_w(n: Word, args: &[Word]) -> Word {
     let mut a = [0; 5];
@@ -72,8 +75,7 @@ pub fn call_w(n: Word, args: &[Word]) -> Word {
         return word::E_INVAL;
     };
     // SAFETY: as `call`'s.
-    let r = unsafe { raw_sys(n, a[0], a[1], a[2], a[3], a[4]) };
-    Word::new(r.into())
+    Word::new(unsafe { raw_sysw(n, a[0], a[1], a[2], a[3], a[4]) })
 }
 
 /// The same with the arguments taken unsigned, so that an address of

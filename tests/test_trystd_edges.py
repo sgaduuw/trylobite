@@ -108,8 +108,12 @@ def test_integers_at_their_edges(shell):
 @pytest.mark.parametrize("clock", [1_767_225_600, 2**31 + 7, 2**32 + 11])
 def test_the_time_of_day_past_32_bits(shell, clock):
     out = session(shell, "redges clock\n", clock=clock)
-    m = re.fullmatch(r"\$ redges clock\nclock (-?\d+) (.*)\n\$ \n", out)
+    m = re.fullmatch(
+        r"\$ redges clock\nclock (-?\d+) (.*)\ncall_w clock (-?\d+)\n\$ \n", out
+    )
     assert m, out
     seen = int(m.group(1))
     assert clock <= seen < clock + 60, out
     assert m.group(2) == calendar(seen), out
+    # A system call's result whole, past an i32 (call_w, lib/rust-start.s).
+    assert seen <= int(m.group(3)) < seen + 60, out

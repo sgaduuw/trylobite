@@ -261,6 +261,9 @@ fn clock() -> io::Result<()> {
     line.str("clock ").num(now.unix_seconds()).str(" ");
     utc(&mut line, &Utc::from_system_time(now));
     line.print().ok();
+    // SYS_CLOCK's own result, the seconds, as call_w gives it: whole,
+    // past an i32 too.
+    sayln!("call_w clock ", sys::call_w(sys::word::SYS_CLOCK, &[]));
     Ok(())
 }
 
