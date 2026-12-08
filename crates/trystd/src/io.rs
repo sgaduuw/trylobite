@@ -886,8 +886,9 @@ pub struct Line {
 /// other ways to write them. A `u8` is not a piece, so a byte is never
 /// written by accident as a number or as a character: write
 /// `form::Octet(b)` for the raw byte (`Octet(b'\n')` is a newline), or
-/// widen it to a `usize` or a `Word` for its number. An `io::Error`
-/// writes what it says went wrong, as `Line::error` does.
+/// widen it to a `usize` or a `Word` for its number. A bare integer
+/// literal is a `usize`, the only integer piece: `emit(5)` writes `5`.
+/// An `io::Error` writes what it says went wrong, as `Line::error` does.
 pub trait Piece {
     fn emit_to(&self, line: &mut Line);
 }

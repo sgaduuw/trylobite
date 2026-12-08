@@ -185,6 +185,11 @@ fn a_usize_is_decimal_and_a_byte_an_octet() {
     crate::say!(l; "count ", 65usize);
     assert_eq!(text(&l), "count 65");
     assert_eq!(emitted(Octet(65)), "A");
+    // A bare literal is a usize: its number, never a raw byte.
+    assert_eq!(text(Line::new().emit(5)), "5");
+    let mut l = Line::new();
+    crate::say!(l; "n=", 65, " of ", 300);
+    assert_eq!(text(&l), "n=65 of 300");
     assert_eq!(emitted(usize::from(65u8)), "65");
     // A length takes zeros as any number does.
     assert_eq!(emitted(Pad0(7usize, 3)), "007");
