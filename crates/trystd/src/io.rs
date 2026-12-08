@@ -996,6 +996,9 @@ impl Line {
 }
 
 #[cfg(test)]
+mod line_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use alloc::vec::Vec;
