@@ -62,6 +62,7 @@ pub struct Inode {
 }
 
 impl Inode {
+    #[inline]
     pub fn is_dir(&self) -> bool {
         self.typ == T_DIR
     }

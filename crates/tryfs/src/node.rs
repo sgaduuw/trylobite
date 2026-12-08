@@ -269,8 +269,10 @@ pub fn seal<S: Store>(st: &mut S, s: Slot, seq: Word) {
 
 /// Whether an item's key and value lengths, whole words, are what an item
 /// may have: a key of at most KEY_WORDS words, a value of at most ROOM.
+/// Bounds spelt out here and in [`verify`], both hot: a `Word` range's
+/// `contains` stays a call through core's `&Word` comparisons in fsd.
 pub(crate) fn lengths_sound(klen: Word, vlen: Word) -> bool {
-    (Word::ZERO..=word(KEY_WORDS)).contains(&klen) && (Word::ZERO..=word(ROOM)).contains(&vlen)
+    Word::ZERO <= klen && klen <= word(KEY_WORDS) && Word::ZERO <= vlen && vlen <= word(ROOM)
 }
 
 /// Check what a node read from the disk says about itself: E_IO if its
@@ -278,11 +280,14 @@ pub(crate) fn lengths_sound(klen: Word, vlen: Word) -> bool {
 pub fn verify<S: Store>(st: &S, s: Slot) -> Result<()> {
     // The counts as whole words: a word of 2^32 + 5 must not pass for 5,
     // and the accessors' `index` must never see a bad one.
-    let (n, u) = (st.word(s, N_COUNT), st.word(s, N_USED));
+    let (n, u, l) = (st.word(s, N_COUNT), st.word(s, N_USED), level(st, s));
     let bad = st.word(s, 0) != NODE_MAGIC
-        || !(Word::ZERO..Word::new(8)).contains(&level(st, s))
-        || !(Word::ZERO..=word(ROOM)).contains(&u)
-        || !(Word::ZERO..=u).contains(&n)
+        || l < Word::ZERO
+        || l >= Word::new(8)
+        || u < Word::ZERO
+        || u > word(ROOM)
+        || n < Word::ZERO
+        || n > u
         || st.word(s, N_SUM) != sum_of(st, s);
     if bad {
         return Err(E_IO);
