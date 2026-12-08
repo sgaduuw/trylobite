@@ -45,7 +45,7 @@ So this plan **grows `Line` into the sink** rather than adding a second API. The
 ## Rulings (plan-level; for the owner's review)
 
 1. **`Line` becomes the sink.**
-   - `pub trait Piece { fn emit_to(&self, line: &mut Line); }`, implemented for `&str`, `&[u8]`, `u8` (one octet), `Word`, `Tryte`, `Trit`, `B32` (as decimal) and the format values.
+   - `pub trait Piece { fn emit_to(&self, line: &mut Line); }`, implemented for `&str`, `&[u8]`, `Word`, `Tryte`, `Trit`, `B32` (as decimal) and the format values.
    - `Line::emit<P: Piece>(&mut self, p: P) -> &mut Line`.
    - `print`, `eprint`, `println` and `eprintln` stay as they are.
    - The existing `str`, `bytes`, `byte`, `str_left`, `num`, `num_right`, `millis` and `error` stay as wrappers. `num(i64)` and `num_right` keep their signatures until #223, then go.
@@ -169,3 +169,4 @@ So this plan **grows `Line` into the sink** rather than adding a second API. The
 - **Ruling 7, the `Arc` exception:** agreed.
 - **Ruling 4:** the old `print!` family and `Write::write_fmt` stay until #223 has moved every caller. #223 carries a reminder to check and remove them.
 - **`Hept`'s digit alphabet:** option A, balanced and trit-aligned, as ruling 2 gives it.
+- **A raw octet is explicit:** `u8` is not a `Piece`. `trystd::io::form::Octet(u8)` writes one raw byte, so writing a byte instead of a number is always spelled out. A bare integer literal is a `usize` (the only integer piece) and writes in decimal.
