@@ -120,14 +120,18 @@ fn millis_is_lines() {
     }
 }
 
-/// A field cut off at the end of the line keeps its first bytes, as
-/// `num_right` did (`line_tests`, what overflows).
+/// A field cut off at the end of the line pads by what of its piece the
+/// line kept; what runs past `LINE_MAX` is dropped, never a panic.
 #[test]
-fn a_field_at_the_end_of_the_line_keeps_its_first_bytes() {
+fn a_field_at_the_end_of_the_line_pads_by_what_was_kept() {
     let fill = [b'x'; LINE_MAX - 3];
+    // Three bytes left: "123" of 1234 is kept, so the field pads as for a
+    // three-digit piece. The whole field, " 1234", would have kept " 12";
+    // the difference is accepted rather than count dropped bytes (form.rs,
+    // `written`).
     let mut l = Line::new();
     l.bytes(&fill).emit(Right(Word::new(1234), 5));
-    assert_eq!(&l.as_bytes()[LINE_MAX - 3..], b" 12");
+    assert_eq!(&l.as_bytes()[LINE_MAX - 3..], b"  1");
     let mut l = Line::new();
     l.bytes(&fill).emit(Pad0(Word::new(-7), 4)).emit("z");
     assert_eq!(&l.as_bytes()[LINE_MAX - 3..], b"-00");
@@ -181,6 +185,9 @@ fn a_usize_is_decimal_and_a_u8_an_octet() {
     crate::say!(l; "count ", 65usize);
     assert_eq!(text(&l), "count 65");
     assert_eq!(emitted(65u8), "A");
+    // A length takes zeros as any number does.
+    assert_eq!(emitted(Pad0(7usize, 3)), "007");
+    assert_eq!(emitted(Right(Pad0(42usize, 4), 6)), "  0042");
 }
 
 #[test]
@@ -193,4 +200,13 @@ fn an_error_writes_what_line_error_writes() {
         chained.str("wc: a.txt: ").error(&e);
         assert_eq!(said.as_bytes(), chained.as_bytes());
     }
+}
+
+/// On a 64-bit host a usize can run past a word, which detrytus's 32-bit
+/// one never does: a debug build stops rather than print 0.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "usize past a word")]
+fn a_usize_past_a_word_is_caught_in_debug() {
+    let _ = emitted(usize::MAX);
 }

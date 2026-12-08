@@ -875,11 +875,7 @@ pub const LINE_MAX: usize = 512;
 /// dropped.
 pub struct Line {
     buf: [u8; LINE_MAX],
-    /// How many bytes have been written, counting those dropped past
-    /// `LINE_MAX`: a field (`form::Right`) pads by what its piece wrote,
-    /// and a piece cut off at the end of the line must still count whole
-    /// for its field to keep the bytes it would have kept written whole.
-    asked: usize,
+    len: usize,
 }
 
 /// Something a `Line` can write: `line.emit(piece)`. A type writes
@@ -930,8 +926,12 @@ impl Piece for u8 {
 impl Piece for usize {
     #[inline]
     fn emit_to(&self, line: &mut Line) {
-        // Every usize fits a word on detrytus, where it is 32 bits.
-        Word::from_usize(*self).unwrap_or(Word::ZERO).emit_to(line)
+        // Every usize fits a word on detrytus, where it is 32 bits. A
+        // host's is wider: there, one past a word would print 0, so a host
+        // test asserts it never happens rather than pass on that 0.
+        let w = Word::from_usize(*self);
+        debug_assert!(w.is_some(), "usize past a word");
+        w.unwrap_or(Word::ZERO).emit_to(line)
     }
 }
 
@@ -980,11 +980,11 @@ impl Default for Line {
 
 impl Line {
     pub const fn new() -> Line {
-        Line { buf: [0; LINE_MAX], asked: 0 }
+        Line { buf: [0; LINE_MAX], len: 0 }
     }
 
     pub fn as_bytes(&self) -> &[u8] {
-        &self.buf[..self.asked.min(LINE_MAX)]
+        &self.buf[..self.len]
     }
 
     /// Add `piece`, which writes itself (`Piece`).
@@ -994,32 +994,27 @@ impl Line {
         self
     }
 
-    /// Add bytes. The count is read and written once: a usize in
+    /// Add bytes. The length is read and written once: a usize in
     /// memory is four trytes, loaded and stored by helper calls.
     pub fn bytes(&mut self, s: &[u8]) -> &mut Line {
-        let asked = self.asked;
-        let at = asked.min(LINE_MAX);
-        let n = s.len().min(LINE_MAX - at);
-        self.buf[at..at + n].copy_from_slice(&s[..n]);
-        self.asked = asked.saturating_add(s.len());
+        let len = self.len;
+        let n = s.len().min(LINE_MAX - len);
+        self.buf[len..len + n].copy_from_slice(&s[..n]);
+        self.len = len + n;
         self
     }
 
-    /// Put `n` bytes of `fill` in at `at`, moving what follows along, for
-    /// a field's padding: what is moved past `LINE_MAX` is dropped, as
-    /// `bytes` drops it.
+    /// Put `n` bytes of `fill` in at `at` (at most the length), moving
+    /// what follows along, for a field's padding: what is moved past
+    /// `LINE_MAX` is dropped, as `bytes` drops it.
     fn insert(&mut self, at: usize, fill: u8, n: usize) {
-        let asked = self.asked;
-        if at < LINE_MAX {
-            let end = asked.min(LINE_MAX);
-            // Saturating: a width can be anything, a wrapped subtraction
-            // included, and all of it past the line is dropped.
-            let to = at.saturating_add(n).min(LINE_MAX);
-            let keep = (LINE_MAX - to).min(end - at);
-            self.buf.copy_within(at..at + keep, to);
-            self.buf[at..to].fill(fill);
-        }
-        self.asked = asked.saturating_add(n);
+        // Saturating: a width can be anything, a wrapped subtraction
+        // included, and all of it past the line is dropped.
+        let to = at.saturating_add(n).min(LINE_MAX);
+        let keep = (LINE_MAX - to).min(self.len - at);
+        self.buf.copy_within(at..at + keep, to);
+        self.buf[at..to].fill(fill);
+        self.len = to + keep;
     }
 
     pub fn str(&mut self, s: &str) -> &mut Line {
@@ -1120,7 +1115,7 @@ impl Line {
     pub fn print(&mut self) -> Result<()> {
         self.byte(b'\n');
         let r = stdout().write_all(self.as_bytes()).and_then(|()| stdout().flush());
-        self.asked = 0;
+        self.len = 0;
         r
     }
 
@@ -1130,7 +1125,7 @@ impl Line {
         self.byte(b'\n');
         let _ = stdout().flush();
         let _ = stderr().write_all(self.as_bytes());
-        self.asked = 0;
+        self.len = 0;
     }
 
     /// Write the line to standard output as it is, with no newline, and
@@ -1138,7 +1133,7 @@ impl Line {
     /// out with the next newline, or when the program ends.
     pub fn put(&mut self) -> Result<()> {
         let r = stdout().write_all(self.as_bytes());
-        self.asked = 0;
+        self.len = 0;
         r
     }
 
@@ -1147,7 +1142,7 @@ impl Line {
     pub fn eput(&mut self) {
         let _ = stdout().flush();
         let _ = stderr().write_all(self.as_bytes());
-        self.asked = 0;
+        self.len = 0;
     }
 }
 

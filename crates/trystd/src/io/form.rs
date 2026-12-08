@@ -12,8 +12,8 @@
 //!
 //! Widths count bytes, as `Line::str_left` always has, so they differ
 //! from a format string's, which counts characters, only for text that
-//! is not ASCII. A field cut off at the end of the line keeps the bytes it
-//! would have kept written whole. The binary radices take binary values
+//! is not ASCII. A field cut off at the end of the line pads by what of
+//! its piece was kept (`written`). The binary radices take binary values
 //! only (`Hex` and `Oct` of a `B32`), and the ternary ones words, so a
 //! value is never spelled in a radix foreign to it.
 
@@ -26,6 +26,7 @@ use crate::time::Duration;
 /// pieces `Pad0` may pad. `Tern` is not one, since its `-` is a digit.
 pub trait Number: Piece {}
 
+impl Number for usize {}
 impl Number for Word {}
 impl Number for Tryte {}
 impl Number for Trit {}
@@ -71,13 +72,17 @@ pub struct Oct(pub B32);
 #[derive(Clone, Copy)]
 pub struct Millis(pub Duration);
 
-/// How many bytes `piece` wrote from `start`, counting any dropped past
-/// the end of the line.
+/// Where `piece` started and how many of its bytes the line kept. A
+/// field pads by what was kept, so one cut off at the end of the line
+/// pads as if its piece were that short: `Right(1234, 5)` with three
+/// bytes left keeps `  1`, not the ` 12` of the whole field. No program
+/// fills a line, and counting the dropped bytes too cost every program
+/// that writes a line some 150 trytes (#221).
 #[inline]
 fn written<P: Piece>(piece: &P, line: &mut Line) -> (usize, usize) {
-    let start = line.asked;
+    let start = line.len;
     piece.emit_to(line);
-    (start, line.asked - start)
+    (start, line.len - start)
 }
 
 impl<P: Number> Piece for Pad0<P> {
@@ -103,7 +108,7 @@ impl<P: Piece> Piece for Left<P> {
     fn emit_to(&self, line: &mut Line) {
         let (_, n) = written(&self.0, line);
         if n < self.1 {
-            line.insert(line.asked, b' ', self.1 - n);
+            line.insert(line.len, b' ', self.1 - n);
         }
     }
 }

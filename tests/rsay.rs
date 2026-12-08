@@ -80,7 +80,8 @@ fn others() {
     }
     sayln!("ms ", Millis(Duration::new(opaque(3_999), opaque(999_999_999))));
     sayln!("ms ", Millis(Duration::new(opaque(4_000), opaque(500_999_999))));
-    // A field cut off at the end of the line keeps its first bytes.
+    // A field cut off at the end of the line pads by what of its piece
+    // was kept: "123" of 1234 in three bytes, so two spaces and "1".
     let mut edge = Line::new();
     edge.bytes(&[b'x'; 509]).emit(Right(opaque(Word::new(1_234)), 5));
     sayln!("edge [", &edge.as_bytes()[509..], "]");

@@ -81,7 +81,9 @@ def expected() -> list[str]:
         lines.append(f"ms {millis(us)}")
     lines.append(f"ms {millis(3_999 * 10**6 + 999_999)}")
     lines.append(f"ms {millis(4_000 * 10**6 + 500_999)}")
-    lines.append(f"edge [{f'{1234:>5}'[:3]}]")
+    # A field cut off at the end of the line pads by the bytes of its piece
+    # the line kept ("123" of 1234, three left), not by the whole piece.
+    lines.append(f"edge [{f'{123:>5}'[:3]}]")
     for n in [0, -5, 2**32, WORD_MAX + 1, -WORD_MAX - 1, 2**63 - 1, -(2**63)]:
         # num_right's field stops at 24 columns.
         lines.append(f"num {n} [{n:>24}]")
