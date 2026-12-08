@@ -132,7 +132,7 @@ So this plan **grows `Line` into the sink** rather than adding a second API. The
 - 2 `dyn-trait` (ruling 8).
 - `alloc-other`: ruling 7 exceptions recorded.
 
-- [ ] **Step 1: Pin today's behaviour.** Wherever an integer's meaning matters (times, the clock join `(high << 32) | low`, process IDs, file sizes), add host or guest tests recording today's results at the edges, before changing anything.
+- [x] **Step 1: Pin today's behaviour.** Wherever an integer's meaning matters (times, the clock join `(high << 32) | low`, process IDs, file sizes), add host or guest tests recording today's results at the edges, before changing anything. As landed: `tests/redges.rs` with `tests/test_trystd_edges.py` (792bc08); `tests/rtime.rs` already pinned the ticks past +H27. Seeking to 2^31 gives an unnamed error today, since the library reads fsd's reply as an `i32`; pinned as it is.
 - [ ] **Step 2: Migrate module by module.** The order is: `sys`, `heap`, `random`, `time`, `os`, `env`, `users`, `fs`, `net`, `process`, `signal`, `sync`, `thread`, `console`. Run `trystd`'s host tests and the guest tests that use each module (`tests/rstd.rs` and others) as each module lands.
 - [ ] **Step 3: Lower the baseline.** Record the exceptions in `docs/rust-subset.md`. Any program entry that rose because of an interface change is raised by hand, with the reason.
 - [ ] **Step 4: Commit,** one commit per module group.
@@ -170,3 +170,18 @@ So this plan **grows `Line` into the sink** rather than adding a second API. The
 - **Ruling 4:** the old `print!` family and `Write::write_fmt` stay until #223 has moved every caller. #223 carries a reminder to check and remove them.
 - **`Hept`'s digit alphabet:** option A, balanced and trit-aligned, as ruling 2 gives it.
 - **A raw octet is explicit:** `u8` is not a `Piece`. `trystd::io::form::Octet(u8)` writes one raw byte, so writing a byte instead of a number is always spelled out. A bare integer literal is a `usize` (the only integer piece) and writes in decimal.
+
+## Owner's answers on PR 2 (2026-12-08)
+
+Asked before Task 3's code, from the survey: trystd has 486 `int-binary`, and binary integers in 129 public function signatures and 32 public fields.
+
+1. **The system-call edge: a real check.** `lib/rust-start.s`'s `sys` keeps taking and returning `i32`. `sys.rs` gets `Word` wrappers that every internal caller uses. A `Word` argument that does not fit an `i32` gives `E_INVAL` without making the call. The check lives once, in those wrappers, not at each call site, so each program carries one copy. A result widens with `Word::new`, which cannot fail for an `i32`. The few `i32` conversions at that edge stay in `sys.rs` as a recorded exception. A guest or host test shows an out-of-range argument gives `E_INVAL`.
+2. **Twins are `_w`.** Where a public function has a binary integer in its signature, the `Word` form sits beside it as the same name plus `_w` (`process::id_w()`). #223 deletes the old form and renames each twin back, so std's names stay. A public field changes type in place only where nothing outside the libraries uses it. Otherwise the field stays, with a `_w` accessor beside it.
+3. **`Duration` stays core's in this PR.** Internals stop naming `u64`/`u32` where they touch it. trystd's own `Duration`, with `Word` and `DWord` inside, comes in #223.
+4. **Ticks and clock times are `DWord`,** as ruling 6 says. Their cost is measured.
+5. **Three pull requests,** each from main after the previous one merges:
+   - 2a: `sys`, `heap`, `random`, `time`, `os`, `env`, `users`.
+   - 2b: `fs`, `net`, `process`, `signal`, `sync`, `thread`, `console`, and Task 4.
+   - 2c: Task 5 and the docs.
+
+Every PR measures `make benchmark` and the ten smallest programs' sizes against 6ee3c75. A program that crosses a page stops the work for the owner.
