@@ -367,6 +367,22 @@ impl PartialOrd for Word {
     fn partial_cmp(&self, o: &Word) -> Option<Ordering> {
         Some(self.cmp(o))
     }
+    #[inline(always)]
+    fn lt(&self, o: &Word) -> bool {
+        sys::wcmp(self.0, o.0) < 0
+    }
+    #[inline(always)]
+    fn le(&self, o: &Word) -> bool {
+        sys::wcmp(self.0, o.0) <= 0
+    }
+    #[inline(always)]
+    fn gt(&self, o: &Word) -> bool {
+        sys::wcmp(self.0, o.0) > 0
+    }
+    #[inline(always)]
+    fn ge(&self, o: &Word) -> bool {
+        sys::wcmp(self.0, o.0) >= 0
+    }
 }
 
 impl From<u8> for Word {

@@ -326,6 +326,25 @@ fn shifts_by_every_count_at_the_edges() {
     }
 }
 
+// lt, le, gt and ge are Word's own, not core's defaults over cmp: every
+// pair of edges, equal pairs included, must answer as cmp does.
+#[test]
+fn comparisons_agree_with_cmp_at_the_edges() {
+    let max = half(WORD_TRITS);
+    let edges = [max, -max, max - 1, -max + 1, 1, -1, 0, 13, -14];
+    for a in edges {
+        for b in edges {
+            let (x, y) = (w(a), w(b));
+            let o = x.cmp(&y);
+            chk!(o, cmp_trits(a, b), "cmp {a} {b}");
+            chk!(x < y, o.is_lt(), "lt {a} {b}");
+            chk!(x <= y, o.is_le(), "le {a} {b}");
+            chk!(x > y, o.is_gt(), "gt {a} {b}");
+            chk!(x >= y, o.is_ge(), "ge {a} {b}");
+        }
+    }
+}
+
 #[test]
 fn dword_matches_the_trit_model() {
     hush();
