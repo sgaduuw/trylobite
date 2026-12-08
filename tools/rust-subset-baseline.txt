@@ -95,10 +95,6 @@ bin/whoami/main.rs	int-binary	3
 bin/xargs/main.rs	fmt-macro	2
 bin/xargs/main.rs	int-binary	1
 crates/trycrypto/src/password.rs	fmt-macro	1
-crates/tryfs/src/check.rs	alloc-other	15
-crates/tryfs/src/check.rs	fmt-macro	42
-crates/tryfs/src/check.rs	int-binary	21
-crates/tryfs/src/shim.rs	int-binary	2
 crates/tryhttp/src/config.rs	core-fmt	4
 crates/tryhttp/src/config.rs	derive-debug	3
 crates/tryhttp/src/config.rs	fmt-macro	6
@@ -198,7 +194,7 @@ kernel/rust/trykern/src/wait.rs	int-binary	4
 kernel/rust/trykern/src/word.rs	int-binary	11
 kernel/rust/trykern/src/word.rs	unsafe-no-safety	8
 sbin/dhcp/main.rs	int-binary	19
-sbin/fsck/main.rs	fmt-macro	10
+sbin/fsck/main.rs	fmt-macro	9
 sbin/fsck/main.rs	int-binary	19
 sbin/fsck/main.rs	unsafe-no-safety	2
 sbin/httpd/main.rs	alloc-other	5

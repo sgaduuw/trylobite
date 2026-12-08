@@ -421,7 +421,15 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
         "check" => {
             let bad = check::check(fs);
             if !bad.is_empty() {
-                return Err(bad.join("\n"));
+                // Each finding's text, a line each but the last.
+                let mut out = Vec::new();
+                for (k, e) in bad.iter().enumerate() {
+                    if k > 0 {
+                        out.push(b'\n');
+                    }
+                    e.describe(&mut |b: &[u8]| out.extend_from_slice(b));
+                }
+                return Err(String::from_utf8_lossy(&out).into_owned());
             }
             String::new()
         }

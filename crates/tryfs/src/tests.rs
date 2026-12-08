@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 use std::string::String;
 use std::vec::Vec;
 
-use crate::check::check;
 use crate::data_tests::put;
 use crate::fs::{Fs, Inode, Time, CACHED};
 use crate::key::NAME_LEN;
@@ -26,6 +25,23 @@ pub(crate) const fn w(v: i64) -> Word {
 
 /// A page's trytes, as an array length.
 pub(crate) const PAGE_LEN: usize = crate::layout::PAGE as usize;
+
+/// A checker finding as the text it describes.
+pub(crate) fn text(e: &crate::check::CheckError) -> String {
+    let mut out = Vec::new();
+    e.describe(&mut |b: &[u8]| out.extend_from_slice(b));
+    String::from_utf8(out).unwrap()
+}
+
+/// The checker's findings, as text.
+pub(crate) fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
+    crate::check::check(fs).iter().map(text).collect()
+}
+
+/// Why the mount failed, as text.
+pub(crate) fn why_not_mounted<S: Store>(fs: &mut Fs<S>) -> String {
+    text(&crate::check::why_not_mounted(fs))
+}
 
 /// The words of `v`, for a value written out in a test.
 pub(crate) fn ws(v: &[i64]) -> Vec<Word> {
@@ -1565,7 +1581,7 @@ fn a_damaged_root_leaf_is_refused_and_explained_never_a_panic() {
         }
         let mut again = Fs::new(MemStore::from_image(&st.image()).unwrap());
         assert_eq!(again.mount(), Err(E_IO), "{what}");
-        let why = crate::check::why_not_mounted(&mut again);
+        let why = why_not_mounted(&mut again);
         assert!(!why.is_empty(), "{what}");
     }
 }

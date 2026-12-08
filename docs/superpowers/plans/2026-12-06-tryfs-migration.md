@@ -294,22 +294,30 @@ As landed: `write_block` is the body itself, `#[inline(never)]` and generic over
 
 **Check:** H1 to H6. **Done when:** green; `ops.rs` at 0.
 
-### Stage 17: refactor(tryfs): the checker without fmt or B-trees (L, decisions 3 and 4)
+### Stage 17: refactor(tryfs): the checker without fmt or B-trees (L, decisions 3 and 4) [done]
 
 **Files:** `check.rs`; `sbin/fsck/main.rs`; `tools/rust/tryfs/src/main.rs`; host tests that read messages (they map through a test helper that calls `describe` into a `String`).
-- [ ] First commit inside this stage's work (it may be its own commit, before the change): a host test per message, building each with today's `format!` text as the oracle and keeping those `format!` strings in the test. After the change, each variant's `describe` must give that text byte for byte.
-- [ ] Names in those tests include `"`, `'`, `\`, a control character, a combining mark first and in the middle, and an unpaired code point, compared with `std::format!("{:?}", s)` on the pinned toolchain.
-- [ ] `CheckError`, `describe` and the escaper as pattern 8; `Record.value: Vec<Word>`; sorted `Vec`s as pattern 9.
-- [ ] fsck writes each error with `describe` and a newline to standard output, where it now uses `println!("{b}")` and `println!("{why}")`. The host tool's `check` does the same.
-- [ ] An image made at the base (stage 0's `base.img`, and one with damage from stage 3) gives byte-identical `tryfs check` output from the base tool and this one.
+- [x] First commit inside this stage's work (it may be its own commit, before the change): a host test per message, building each with today's `format!` text as the oracle and keeping those `format!` strings in the test. After the change, each variant's `describe` must give that text byte for byte.
+- [x] Names in those tests include `"`, `'`, `\`, a control character, a combining mark first and in the middle, and an unpaired code point, compared with `std::format!("{:?}", s)` on the pinned toolchain.
+- [x] `CheckError`, `describe` and the escaper as pattern 8; `Record.value: Vec<Word>`; sorted `Vec`s as pattern 9.
+- [x] fsck writes each error with `describe` and a newline to standard output, where it now uses `println!("{b}")` and `println!("{why}")`. The host tool's `check` does the same.
+- [x] An image made at the base (stage 0's `base.img`, and one with damage from stage 3) gives byte-identical `tryfs check` output from the base tool and this one.
 
 **Check:** H1 to H5; `uv run pytest tests/test_fsck.py tests/test_fs.py`. **Done when:** green; `check.rs` at 0 `int-binary`, `fmt-macro`, `alloc-other`.
+
+As landed, in one commit: the oracle tests (`check_tests.rs`) went in with the change rather than before it, since they need `CheckError` to name a case. Each keeps the old `format!` string and runs with numbers small, zero, negative and at a word's ends. `CheckError` has 45 variants, not about 35: one per distinct message. They were seen red on three mutants of `describe`: a changed word in one message, the single quote escaped, and `escape_default` for `escape_debug`. A tryte cannot reach a surrogate, so the "unpaired code point" case is a negative tryte, which no char is and the old `String` left out. `str`'s `Debug` matched `char::escape_debug` with `'` let through for every name tried, combining marks first and in the middle included.
+
+The inodes, extents (one flat `Vec` of `(ino, end, len)`, grouped with `chunk_by`) and inline data are sorted `Vec`s searched with `binary_search_by`. The name and subdirectory counts are sorted `Vec<Word>`s counted with `partition_point`. `seen` is a `Vec<bool>` beside the inodes. Two sums that an `i64` could not overflow and a `Word` could keep the old answer at a word's ends with `checked_add` and `checked_sub`. These are a block count from a size within a block of the end, and an extent's start from a key end near the word's start.
+
+fsck writes a finding through `describe` and its own `say`. For a failed mount that is not E_IO it still prints the error's description with `println!`, as before. The host tool joins the findings with newlines, as `join` did. `shim.rs` went here too: nothing used it once `check.rs` stopped, and a dead module warns on every build. `check.rs`: `int-binary` 21 to 0, `fmt-macro` 42 to 0, `alloc-other` 15 to 0. fsck's `fmt-macro`: 10 to 9.
+
+`check` from the base tool and from this one is byte-identical, exit status and standard error included, on `base.img` and four damaged copies. One copy has two out-of-range modes set by the base tool's `chmod` (99999 and -7). One has superblock 0 flipped (damaged, and the boot record line), one has superblock 1 flipped, and one has both faults. fsd is unchanged: 87,714 trytes, `FS_PAGES` 5, stack 10,077. H1 208 / 205; H2 and H3 hold; H4 2,328 passed, 1 skipped; `tests/test_fsck.py` and `tests/test_fs.py` 104 passed; H5 after `--update`.
 
 ### Stage 18: Debug, shims gone, docs, and the gate (M)
 
 **Files:** `extent.rs`, `fs.rs`, `key.rs` (derives); `shim.rs` (deleted); `lib.rs` (crate docs: "a word is a `Word`"); `docs/rust-subset.md` (the Today column, and `mem.rs`'s exemption, still needed for its `i16` image bytes); `CONTEXT.md` (an entry: what moved, the patterns, the numbers); `tools/rust-subset-baseline.txt`.
 - [ ] Each `derive(Debug)` becomes `#[cfg_attr(test, derive(Debug))]` (Q4).
-- [ ] Delete `shim.rs`; the build proves nothing used it. `grep -rn wrapping_new crates/tryfs/src` finds only tests.
+- [x] Delete `shim.rs` (done in stage 17); the build proves nothing used it. `grep -rn wrapping_new crates/tryfs/src` finds only tests.
 - [ ] `--update`; tryfs's entries are gone apart from `mem.rs`'s exempt file.
 - [ ] Measure everything stage 0 measured, on matched builds. If any regression is over 1%, attribute it (below).
 - [ ] H2 and H3 against the base. Run the create workload's disk through `tryfs check` (clean) and compare `ls` and `stat` JSON with the base's, times aside.

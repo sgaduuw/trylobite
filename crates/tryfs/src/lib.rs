@@ -44,7 +44,6 @@ pub mod inline;
 pub mod key;
 pub mod node;
 pub mod ops;
-mod shim;
 pub mod store;
 pub mod sum;
 pub mod tree;
@@ -76,3 +75,5 @@ mod data_tests;
 mod inline_tests;
 #[cfg(all(test, feature = "std"))]
 mod model_tests;
+#[cfg(all(test, feature = "std"))]
+mod check_tests;

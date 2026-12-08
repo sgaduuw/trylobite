@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::string::String;
 use std::vec::Vec;
 
-use crate::check::check;
+use crate::tests::check;
 use crate::data_tests::put;
 use crate::fs::{Fs, Super, Time};
 use crate::consts::*;

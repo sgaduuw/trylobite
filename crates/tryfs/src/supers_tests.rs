@@ -6,7 +6,7 @@ use trynum::Word;
 use std::string::String;
 use std::vec::Vec;
 
-use crate::check::check;
+use crate::tests::check;
 use crate::data_tests::put;
 use crate::fs::{Boot, Fs, Root, Super, Time, read_root, word_of, write_root};
 use crate::consts::*;
@@ -456,7 +456,7 @@ fn a_failed_mount_says_which_of_two_things_went_wrong() {
     let mut back = Fs::new(MemStore::from_image(&bad).unwrap());
     assert_eq!(back.mount(), Err(E_IO));
     assert_eq!(back.supers, [Super::Damaged, Super::Damaged]);
-    assert!(crate::check::why_not_mounted(&mut back).starts_with("both superblocks are unusable"));
+    assert!(crate::tests::why_not_mounted(&mut back).starts_with("both superblocks are unusable"));
     let mut bad = image.clone();
     for b in SUPERS..10 {
         flip(&mut bad, b, N_ITEMS as usize + 2);
@@ -464,7 +464,7 @@ fn a_failed_mount_says_which_of_two_things_went_wrong() {
     let mut back = Fs::new(MemStore::from_image(&bad).unwrap());
     assert_eq!(back.mount(), Err(E_IO));
     assert!(matches!(back.supers, [Super::TreeDamaged(_), Super::TreeDamaged(_)]), "{:?}", back.supers);
-    let why = crate::check::why_not_mounted(&mut back);
+    let why = crate::tests::why_not_mounted(&mut back);
     assert!(!why.starts_with("both superblocks"), "{why}");
 }
 
@@ -1106,7 +1106,7 @@ fn a_mount_that_fails_on_the_roots_sum_says_so() {
     let mut back = Fs::new(MemStore::from_image(&image).unwrap());
     assert_eq!(back.mount(), Err(E_IO));
     assert_eq!(back.supers, [Super::Damaged, Super::TreeDamaged(w(3))]);
-    let why = crate::check::why_not_mounted(&mut back);
+    let why = crate::tests::why_not_mounted(&mut back);
     assert!(why.contains("root"), "the message names neither the root nor its sum: {why}");
 }
 
@@ -1161,7 +1161,7 @@ fn both_trees_fail(st: &MemStore, newest: i64) -> String {
         back.supers
     );
     assert_eq!(back.root, w(newest), "the newest superblock's root, for the checker");
-    crate::check::why_not_mounted(&mut back)
+    crate::tests::why_not_mounted(&mut back)
 }
 
 /// Both trees damaged at a leaf they share: the mount tries the newest,

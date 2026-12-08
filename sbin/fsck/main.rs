@@ -28,7 +28,6 @@
 extern crate alloc;
 
 use alloc::alloc::{Layout, alloc_zeroed};
-use alloc::string::String;
 
 use trystd::prelude::*;
 use trystd::sys::{self, Server};
@@ -184,12 +183,22 @@ impl Store for Disk {
     fn discard(&mut self) {}
 }
 
-/// What a failed mount means, as well as fsck can say.
-fn why_not(fs: &mut Fs<Disk>, e: tryfs::Error) -> String {
+/// What a failed mount means, as well as fsck can say: the checker's
+/// finding for E_IO, else the error's own description.
+fn why_not(fs: &mut Fs<Disk>, e: tryfs::Error) -> core::result::Result<check::CheckError, &'static str> {
     if e != E_IO {
-        return String::from(io::Error::from_raw(e.to_i32().unwrap_or(sys::E_IO)).description());
+        return Err(io::Error::from_raw(e.to_i32().unwrap_or(sys::E_IO)).description());
     }
-    check::why_not_mounted(fs)
+    Ok(check::why_not_mounted(fs))
+}
+
+/// Write a checker finding and a newline to standard output.
+fn say(e: &check::CheckError) {
+    let mut out = io::stdout();
+    e.describe(&mut |b: &[u8]| {
+        let _ = out.write_all(b);
+    });
+    let _ = out.write_all(b"\n");
 }
 
 /// The filesystem, in the heap: its bit sets of blocks are thousands of
@@ -256,12 +265,15 @@ fn run() -> i32 {
                 CANNOT
             }
             Err((_, why)) => {
-                println!("{why}");
+                match why {
+                    Ok(why) => say(&why),
+                    Err(text) => println!("{text}"),
+                }
                 UNSOUND
             }
             Ok(bad) => {
                 for b in &bad {
-                    println!("{b}");
+                    say(b);
                 }
                 if verbose {
                     let used = (fs.blocks - fs.free_blocks()).to_i64();
