@@ -313,16 +313,32 @@ fsck writes a finding through `describe` and its own `say`. For a failed mount t
 
 `check` from the base tool and from this one is byte-identical, exit status and standard error included, on `base.img` and four damaged copies. One copy has two out-of-range modes set by the base tool's `chmod` (99999 and -7). One has superblock 0 flipped (damaged, and the boot record line), one has superblock 1 flipped, and one has both faults. fsd is unchanged: 87,714 trytes, `FS_PAGES` 5, stack 10,077. H1 208 / 205; H2 and H3 hold; H4 2,328 passed, 1 skipped; `tests/test_fsck.py` and `tests/test_fs.py` 104 passed; H5 after `--update`.
 
-### Stage 18: Debug, shims gone, docs, and the gate (M)
+### Stage 18: Debug, shims gone, docs, and the gate (M) [done]
 
 **Files:** `extent.rs`, `fs.rs`, `key.rs` (derives); `shim.rs` (deleted); `lib.rs` (crate docs: "a word is a `Word`"); `docs/rust-subset.md` (the Today column, and `mem.rs`'s exemption, still needed for its `i16` image bytes); `CONTEXT.md` (an entry: what moved, the patterns, the numbers); `tools/rust-subset-baseline.txt`.
-- [ ] Each `derive(Debug)` becomes `#[cfg_attr(test, derive(Debug))]` (Q4).
+- [x] Each `derive(Debug)` becomes `#[cfg_attr(test, derive(Debug))]` (Q4).
 - [x] Delete `shim.rs` (done in stage 17); the build proves nothing used it. `grep -rn wrapping_new crates/tryfs/src` finds only tests.
-- [ ] `--update`; tryfs's entries are gone apart from `mem.rs`'s exempt file.
-- [ ] Measure everything stage 0 measured, on matched builds. If any regression is over 1%, attribute it (below).
-- [ ] H2 and H3 against the base. Run the create workload's disk through `tryfs check` (clean) and compare `ls` and `stat` JSON with the base's, times aside.
+- [x] `--update`; tryfs's entries are gone apart from `mem.rs`'s exempt file.
+- [x] Measure everything stage 0 measured, on matched builds. If any regression is over 1%, attribute it (below).
+- [x] H2 and H3 against the base. Run the create workload's disk through `tryfs check` (clean) and compare `ls` and `stat` JSON with the base's, times aside.
 
 **Check:** H1 to H7. **Done when:** green, measured, and any regression over 1% explained.
+
+As landed: the derives had already moved, stage by stage; the two plain ones left are in test-only modules (`power.rs`, `model_tests.rs`), and the baseline has no tryfs entry. The docs commit carries the crate doc, `docs/rust-subset.md`'s Today column and a `CONTEXT.md` entry.
+
+The first measurement, after stage 17, had boot +10.06% and every workload over 1%. Five commits before the docs bring all of them under it, each measured on its own (figures in each commit):
+
+1. C, `Word::cmp` and `partial_cmp` always inlined (Owner's answers).
+2. `word_of` always inlined: every caller passes a constant, which an `i64` argument had let LLVM fold, and a `Word` one left as a call dividing through `ll$sdiv64`.
+3. `lt`, `le`, `gt` and `ge` overridden on `wcmp`, always inlined (the C note). The boot trace put 143,937 of fsd's +176,568 steps in core's defaults for them, each a call joining both words.
+4. `walk` compares a node's level once, not once per item: `here > Word::ZERO` is an opaque builtin call LLVM would not hoist, 38,394 steps of boot in one loop.
+5. `node::verify` and `lengths_sound` spell out their bounds, and `Inode::is_dir` is `#[inline]`. In the lookups trace, a `Word` range's `contains` and core's `&Word` comparisons inside it stayed calls, 3,417 in 1,000 lookups, and `is_dir` was a call about 5,000 times. Mutants that loosen one bound of `verify` survive the damages table, since its later checks reject the same nodes; the bounds are the base's.
+
+The attribution followed the steps below. The patched detrytus tags each instruction; a trace of the run is split into fsd's steps and the other processes' by which program's listing each run of user steps falls in (the other processes' counts are identical in both trees, which checks the split). The kernel's +34,120 steps in lookups are not attributed: it does not link trynum, and its digest cannot be compared across a tagged and a plain build.
+
+What is left in 1,000 lookups, fsd at the base and now: limb joins 451,535 and 905,441 (+453,906), untagged moves around them +454,204, against `i64` compares and arithmetic that went (`icmp-br` -355,575, `bin` -152,601) and fewer splits, loads and builtin calls. Net fsd +148,905 (+0.58% of its steps). The largest function is `node::child_for`, +185,035: its key search was 472,502 steps of `i64` compares and is now `wcmp` calls (63,166) behind 315,830 steps of joins. That is the translator's cost, for detrytus#112, not a trynum or tryfs problem. One fsd cost is its own: `sys::trytes` builds each `Tryte` with `Tryte::new`, whose range check the opaque `tex` builtin keeps in the code (+109,683, 0.31% of lookups); an unchecked constructor in trynum would remove it, if wanted.
+
+fsd ends at 87,354 trytes, 1,219 below a sixth page, so `test_httpd_streams_a_file_bigger_than_its_heap` stays at `P_PROG0 + 160`. H1 205 / 208; H2 and H3 hold; H4 2,328 passed, 1 skipped; H5 clean; H6 above; H7 not needed (no Python changed). The create workload's disk checks clean, and `ls` and `stat` of `/` and `/c` match the base's, times aside.
 
 ## Attributing a regression over 1%
 
@@ -358,13 +374,13 @@ Filled in by stage 0, then by stages 10, 15 and 18.
 
 | | base | stage 10 | stage 15 | stage 18 |
 |---|---:|---:|---:|---:|
-| `make benchmark`, steps | 190,462,168 | 192,791,893 | 193,314,625 | |
-| Create 2,000 entries, steps (net of a 3,049,481-step boot) | 183,664,404 | 203,592,077 | 195,070,004 | |
-| `ls` of them, steps | 175,386,006 | 192,991,544 | 190,314,616 | |
-| 1,000 random lookups, steps | 35,283,620 | 38,013,815 | 37,533,984 | |
-| fsd image, trytes (`FS_PAGES`) | 82,482 (5) | 86,955 (5) | 87,714 (5) | |
-| fsd deepest stack chain, trytes (budget 29,508) | 9,570 | 9,570 | 10,077 | |
-| H1 tests, release / debug, seconds (cargo's own time, build excluded) | 12.1 / 14.7 | 15.3 / 20.8 | 15.4 / 21.1 | |
+| `make benchmark`, steps | 190,462,168 | 192,791,893 | 193,314,625 | 190,867,983 |
+| Create 2,000 entries, steps (net of a 3,049,481-step boot) | 183,664,404 | 203,592,077 | 195,070,004 | 179,285,681 |
+| `ls` of them, steps | 175,386,006 | 192,991,544 | 190,314,616 | 175,169,797 |
+| 1,000 random lookups, steps | 35,283,620 | 38,013,815 | 37,533,984 | 35,460,040 |
+| fsd image, trytes (`FS_PAGES`) | 82,482 (5) | 86,955 (5) | 87,714 (5) | 87,354 (5) |
+| fsd deepest stack chain, trytes (budget 29,508) | 9,570 | 9,570 | 10,077 | 9,681 |
+| H1 tests, release / debug, seconds (cargo's own time, build excluded) | 12.1 / 14.7 | 15.3 / 20.8 | 15.4 / 21.1 | 15.4 / 21.1 |
 
 Base: 3b2e3f4, detrytus 9772609, `--no-jit` for the workloads. The base H1 debug run passes (195 tests; 194 in release). fsd's image has 6,091 trytes to spare before a sixth page (`FS_PAGES` is 1 + the pages past the first 9,841 trytes). AGENTS.md's and docs/filesystem.md's "`FS_PAGES` (6)" were stale; it is 5 at the base, and PR 1 corrects both.
 
@@ -376,6 +392,7 @@ The plan follows these answers; the Q numbers are the ones the stages refer to.
 - **Q2, layout constants:** `Word` for values, `usize` for offsets (pattern 3).
 - **Q3, `dyn` to generics:** go generic even if it costs one more fsd page. Record the measured pages and stack depth in the pull request.
 - **C, `Word`'s comparisons inlined (Eelco, 2026-12-08, from stage 18's figure):** trynum's `Word::cmp` and `partial_cmp` are `#[inline(always)]`, in this pull request, as their own commit before stage 18's measurement. At fsd's opt-level z the plain `#[inline]` left each comparison a call. Against base, from HEAD 99ba2fa to the variant: create +6.21% to +0.19%, ls +8.51% to +2.32%, lookups +6.38% to +1.53%, boot +10.06% to +6.13%, `make benchmark` +1.47% to +1.17%. fsd 87,714 to 87,963 trytes (+249), `FS_PAGES` 5, stack 10,077 both. The kernel's and ipd's translations are byte-identical (neither links trynum), and so are the fsck and rtrynum programs (3 and 2 pages), already inlined at their opt-level. **Then `lt`, `le`, `gt` and `ge` (Eelco, 2026-12-08, from stage 18's boot trace):** core's defaults for those four stayed a call per crate, each joining both words from their limbs, and took 143,937 of fsd's +176,568 boot steps. Word overrides them on `wcmp`, `#[inline(always)]`, held to `cmp` by `comparisons_agree_with_cmp_at_the_edges` (seen failing with `le` as `< 0`). Against base, from HEAD 146ada5 to the variant: boot +5.67% to +2.35%, create −1.02% to −2.31%, ls +1.05% to +0.03%, lookups +1.52% to +1.69%, `make benchmark` +0.45% to +0.26%. fsd 87,393 to 87,675 trytes (+282, 898 below a sixth page), stack 10,077 to 10,053. The kernel, ipd, fsck and rtrynum are byte-identical.
+- **Ruling 5 stays: ternary first (Eelco, 2026-12-08, from stage 18's boot trace).** trynum's ruling 5 (`Ord` from `wcmp` on detrytus) keeps `Word` on the machine's ternary operations, and that is its reason; reasonable costs are accepted for it. Plain `i64` comparisons were measured (boot +0.35% against base) and turned down: they make the order the translator's binary limb compare, which trynum exists to avoid. The ruling's cost claim, "the machine's `cmp` (plus a `band`)", does not hold under today's translator. Each operand is joined from its two 32-bit limbs first (9 instructions), and the builtin is an opaque `extern` call, so LLVM cannot hoist or merge a comparison as it did an `i64` one (`#[ffi_const]`, which would let it, is not on the stable toolchain). tryfs hoists a hot comparison by hand where it matters (stage 18); the joins are a translator cost, detrytus#112's, not trynum's.
 - **Q4, tryfs's `debug` feature:** none. `#[cfg_attr(test, derive(Debug))]`, no feature, no new guard; stage 6 dropped. PR #229's trynum guard stays.
 - **Q5:** no `Tryte::write_decimal`.
 - **Q6, `bits.rs`:** `B32`, with trynum's `count_ones` and `bit` (pattern 7).

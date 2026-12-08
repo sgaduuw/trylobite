@@ -9,8 +9,10 @@
 //! server; the host's ([`mem::MemStore`], with the `std` feature) is a
 //! whole disk image in memory.
 //!
-//! A word is an `i64` here, as in the kernel: every number on the disk is
-//! a word, and include/layout.s names them all ([`layout`]).
+//! A word is a [`trynum::Word`] here: every number on the disk is a word,
+//! and include/layout.s names them all. [`layout`] has them as the `i64`s
+//! its build script writes, for callers; the crate itself reads them from
+//! [`consts`], values as `Word` and offsets within a block as `usize`.
 //!
 //! Changes are transactions. Nothing reachable from either superblock's
 //! root is ever written over: a node about to change is first copied to a
