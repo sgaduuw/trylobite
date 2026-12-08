@@ -52,7 +52,7 @@ So this plan **grows `Line` into the sink** rather than adding a second API. The
    - Overflow past `LINE_MAX` is dropped, as today.
 2. **Formats are typed values** in `trystd::io::fmt2` (or a better name the implementer proposes; not `fmt`, which would shadow core's in readers' minds):
    - **Fields:** `Pad0(piece, width)` (zeros on the left, for numbers), `Right(piece, width)` and `Left(piece, width)` (spaces).
-   - **Ternary:** `Tern(word)` writes balanced-ternary digits with `+0-`, no leading zeros, `0` for zero. `Hept(word)` writes base 27, three trits a digit, with a documented digit alphabet; the implementer proposes one and the owner confirms it in review.
+   - **Ternary:** `Tern(word)` writes balanced-ternary digits with `+0-`, no leading zeros, `0` for zero. `Hept(word)` writes balanced base 27, three trits a digit, in the owner's alphabet (2026-12-08): digit values −13..+13, written `0` for 0, `1`..`9` for +1..+9, `A B C D` for +10..+13, `Z Y X W V U T S R` for −1..−9 and `Q P N M` for −10..−13. Negatives count back from `Z`, so negating a word mirrors every digit (`1`↔`Z`, `D`↔`M`). `I`, `L` and `O` are skipped as too like `1` and `0`. No sign, no leading zeros, `0` for zero: 13 is `D`, −13 is `M`, 14 is `1M`, `Word::MAX` is `DDDDDDDDD`, `Word::MIN` is `MMMMMMMMM`. The alphabet is defined once, in `trynum`, as a 27-byte table indexed by digit value + 13.
    - **Binary, only on binary types:** `Hex(b32)`, `Oct(b32)` (the one `{:03o}` today is a file mode). There is no `Hex` of a `Word`; the types keep binary radices off ternary values.
    - **Time:** `Millis(duration)` replaces `Line::millis`.
    - The digit writers for `Tern` and `Hept` go into `trynum` beside `Word::write_decimal` (`write_tern`, `write_hept`), since the type owns how it is spelled.
@@ -89,7 +89,7 @@ So this plan **grows `Line` into the sink** rather than adding a second API. The
 ## Review Focus
 
 1. **Output is byte-for-byte unchanged.** Every `Line` wrapper writes exactly what it wrote before. Each new format value writes what the format-string form it replaces wrote (`{:02}`, `{:>5}`, `{:<16}`, `{:03o}`, `{}` of a negative number). Test each against the old function's output, computed at the base commit and pinned. (Task 1.)
-2. **Ternary spellings at the edges.** `Tern` and `Hept` of `0`, `±1`, `Word::MAX`, `Word::MIN` and `±9,841`. Both must round-trip: a parser in the test reads the text back to the same `Word`. `Hept`'s alphabet is documented in one place. (Task 1.)
+2. **Ternary spellings at the edges.** `Tern` and `Hept` of `0`, `±1`, `±13`, `±14`, `Word::MAX`, `Word::MIN` and `±9,841` (expected: `0`, `1`/`Z`, `D`/`M`, `1M`/`Z1`, `DDDDDDDDD`, `MMMMMMMMM`, and 9,841's digits worked out in the test), and negation mirrors every digit. Both must round-trip: a parser in the test reads the text back to the same `Word`. `Hept`'s alphabet is documented in one place. (Task 1.)
 3. **Programs stay in their pages.** The small `bin/` programs that `Line` keeps under half a page must not grow into another page from the trait's monomorphisation. Report each program's size before and after for the ten smallest, and any program that changes page count. (Task 1 and Task 5.)
 4. **Typed constants agree with the raw ones.** Every `layout::word::NAME` equals `Word::new(layout::NAME)`, and every `layout::index::NAME` equals `layout::NAME as usize`. The generator refuses a constant outside a word's range. Folding `tryfs::consts` changes no `tryfs` behaviour: #220's H1 to H3 checks still hold. (Task 2.)
 5. **No caller breaks on a removed `Debug`.** Before the `Debug` impls go, find every `unwrap()`/`expect()`/`{:?}` on `io::Error`, `io::ErrorKind` or `PoisonError` across the tree, and handle each. The full suite proves it. (Task 4.)
@@ -168,4 +168,4 @@ So this plan **grows `Line` into the sink** rather than adding a second API. The
 
 - **Ruling 7, the `Arc` exception:** agreed.
 - **Ruling 4:** the old `print!` family and `Write::write_fmt` stay until #223 has moved every caller. #223 carries a reminder to check and remove them.
-- **`Hept`'s digit alphabet:** open. The owner is reading; the implementer proposes one in Task 1 for confirmation.
+- **`Hept`'s digit alphabet:** option A, balanced and trit-aligned, as ruling 2 gives it.
