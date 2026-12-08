@@ -8,6 +8,7 @@ own tests (the tree, transactions, fsck) are the crate's: cargo test
 
 import hashlib
 import struct
+import subprocess
 
 import pytest
 
@@ -285,6 +286,26 @@ def test_a_blank_disk_is_not_a_filesystem(tmp_path):
     image.write_bytes(bytes(4 * PAGE * 2))
     with pytest.raises(FsError, match="no filesystem"):
         Filesystem.load(image)
+
+
+def test_the_tool_refuses_a_file_that_is_not_trytes(tmp_path):
+    image = tmp_path / "disk.img"
+    Filesystem.new(8).save(image)
+    bad = tmp_path / "bad"
+    bad.write_bytes(struct.pack("<h", HALF + 1))
+    tool = [fs.tryfs_binary(), "put", str(image), "/bad", str(bad)]
+    done = subprocess.run(tool, capture_output=True, text=True)
+    assert done.returncode == 1
+    assert "not a file of trytes" in done.stderr
+
+
+def test_the_tool_refuses_a_name_past_a_tryte(tmp_path):
+    image = tmp_path / "disk.img"
+    Filesystem.new(8).save(image)
+    tool = [fs.tryfs_binary(), "mkdir", str(image), chr(HALF + 1)]
+    done = subprocess.run(tool, capture_output=True, text=True)
+    assert done.returncode == 1
+    assert "invalid" in done.stderr
 
 
 def test_damage_is_noticed(tmp_path):

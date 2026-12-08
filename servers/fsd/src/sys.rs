@@ -5,6 +5,7 @@
 //! word-aligned, which Rust cannot do itself.
 
 use tryfs::layout::{NWIN, SYS_PUTS};
+use trynum::{Tryte, Word};
 
 unsafe extern "C" {
     fn fs_sys(n: i32, a1: i32, a2: i32, a3: i32, a4: i32, a5: i32) -> i32;
@@ -101,11 +102,11 @@ pub fn slot_resize(k: usize, pos: usize, old: usize, new: usize) {
 /// `w` (servers/fsd/fsd.s's fs_find), the walk starting at `from`: the position
 /// of the first item whose key is `k` or more (more when `strict`), and
 /// whether it is `k`.
-pub fn find(node: *const u8, w: usize, id: i64, from: usize, k: &[i64], strict: bool) -> (usize, bool) {
+pub fn find(node: *const u8, w: usize, id: i64, from: usize, k: &[Word], strict: bool) -> (usize, bool) {
     let key = (&raw const fs_key).cast_mut();
     let out = (&raw const fs_found).cast_mut();
     for (i, &w) in k.iter().enumerate() {
-        set_word(key, i, w);
+        set_word(key, i, w.to_i64());
     }
     set_word(out, 0, from as i64); // where fs_find starts
     set_word(out, 2, id); // the window's residency number
@@ -136,9 +137,12 @@ pub fn set_word(p: *mut u8, i: usize, w: i64) {
     unsafe { sw(p.wrapping_add(3 * i), w) }
 }
 
-/// A word's three trytes, low first.
-pub fn trytes(w: i64) -> [i64; 3] {
-    unsafe { [tex(w, 0, 9), tex(w, 9, 9), tex(w, 18, 9)] }
+/// A word's three trytes, low first. Each is 9 trits, so in range:
+/// `Tryte::new`'s check is never taken.
+pub fn trytes(w: i64) -> [Tryte; 3] {
+    // tex takes its position as a constant: no closure over it.
+    let [a, b, c] = unsafe { [tex(w, 0, 9), tex(w, 9, 9), tex(w, 18, 9)] };
+    [Tryte::new(a as i32), Tryte::new(b as i32), Tryte::new(c as i32)]
 }
 
 /// Say in the kernel log that block `b` failed its sum: one SYS_PUTS of

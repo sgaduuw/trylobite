@@ -28,12 +28,13 @@
 extern crate alloc;
 
 use alloc::alloc::{Layout, alloc_zeroed};
-use alloc::string::String;
 
 use trystd::prelude::*;
 use trystd::sys::{self, Server};
 use tryfs::layout::*;
+use tryfs::consts::{E_INVAL, E_IO, E_NOBLOCK, E_NOFS};
 use tryfs::{Fs, Result, Slot, Store, check};
+use trynum::Word;
 
 trystd::main!(run);
 
@@ -91,7 +92,9 @@ impl Disk {
     /// Note a failed read: `e` is its error, returned as it is. Only
     /// E_NOBLOCK says something of the disk (it is smaller); every other
     /// error is a read that did not happen.
-    fn refuse(&mut self, e: i64) -> i64 {
+    fn refuse(&mut self, e: i64) -> tryfs::Error {
+        // A register holds a word: the E_IO is never taken.
+        let e = tryfs::Error::from_i64(e).unwrap_or(E_IO);
         if e != E_NOBLOCK {
             self.refused = true;
         }
@@ -108,7 +111,8 @@ impl Disk {
 }
 
 impl Store for Disk {
-    fn load(&mut self, b: i64) -> Result<Slot> {
+    fn load(&mut self, b: Word) -> Result<Slot> {
+        let b = b.to_i64();
         self.clock += 1;
         if let Some(k) = (0..NS).find(|&k| self.w[k].block == b) {
             self.w[k].used = self.clock;
@@ -133,14 +137,16 @@ impl Store for Disk {
     }
 
     #[inline(always)]
-    fn word(&self, s: Slot, i: usize) -> i64 {
+    fn word(&self, s: Slot, i: usize) -> Word {
         let p = (centre(s) + BLOCK_W0) as usize as *const u8;
-        unsafe { lw(p.wrapping_add(3 * i)) }
+        // SAFETY: lw loads a word, so the value is in a word's range;
+        // p is window s's block, which the disk server filled.
+        unsafe { Word::from_i64_unchecked(lw(p.wrapping_add(3 * i))) }
     }
 
-    fn forget(&mut self, b: i64) {
+    fn forget(&mut self, b: Word) {
         for w in self.w.iter_mut() {
-            if w.block == b {
+            if w.block == b.to_i64() {
                 w.block = NONE;
             }
         }
@@ -156,19 +162,19 @@ impl Store for Disk {
 
     // Mounting and checking read: nothing below is ever asked of a
     // store that only they use.
-    fn zero(&mut self, _b: i64) -> Result<Slot> {
+    fn zero(&mut self, _b: Word) -> Result<Slot> {
         Err(E_INVAL)
     }
 
-    fn set_word(&mut self, _s: Slot, _i: usize, _w: i64) {}
+    fn set_word(&mut self, _s: Slot, _i: usize, _w: Word) {}
 
-    fn copy_to(&mut self, _s: Slot, _to: i64) -> Result<Slot> {
+    fn copy_to(&mut self, _s: Slot, _to: Word) -> Result<Slot> {
         Err(E_INVAL)
     }
 
     fn set_node(&mut self, _s: Slot) {}
 
-    fn set_seq(&mut self, _seq: i64) {}
+    fn set_seq(&mut self, _seq: Word) {}
 
     fn flush(&mut self) -> Result<()> {
         Ok(())
@@ -177,12 +183,22 @@ impl Store for Disk {
     fn discard(&mut self) {}
 }
 
-/// What a failed mount means, as well as fsck can say.
-fn why_not(fs: &mut Fs<Disk>, e: i64) -> String {
+/// What a failed mount means, as well as fsck can say: the checker's
+/// finding for E_IO, else the error's own description.
+fn why_not(fs: &mut Fs<Disk>, e: tryfs::Error) -> core::result::Result<check::CheckError, &'static str> {
     if e != E_IO {
-        return String::from(io::Error::from_raw(e as i32).description());
+        return Err(io::Error::from_raw(e.to_i32().unwrap_or(sys::E_IO)).description());
     }
-    check::why_not_mounted(fs)
+    Ok(check::why_not_mounted(fs))
+}
+
+/// Write a checker finding and a newline to standard output.
+fn say(e: &check::CheckError) {
+    let mut out = io::stdout();
+    e.describe(&mut |b: &[u8]| {
+        let _ = out.write_all(b);
+    });
+    let _ = out.write_all(b"\n");
 }
 
 /// The filesystem, in the heap: its bit sets of blocks are thousands of
@@ -249,16 +265,19 @@ fn run() -> i32 {
                 CANNOT
             }
             Err((_, why)) => {
-                println!("{why}");
+                match why {
+                    Ok(why) => say(&why),
+                    Err(text) => println!("{text}"),
+                }
                 UNSOUND
             }
             Ok(bad) => {
                 for b in &bad {
-                    println!("{b}");
+                    say(b);
                 }
                 if verbose {
-                    let used = fs.blocks - fs.free_blocks();
-                    println!("{} inodes, {used} of {} blocks in use, commit {}", fs.inodes, fs.blocks, fs.seq);
+                    let used = (fs.blocks - fs.free_blocks()).to_i64();
+                    println!("{} inodes, {used} of {} blocks in use, commit {}", fs.inodes.to_i64(), fs.blocks.to_i64(), fs.seq.to_i64());
                 }
                 if bad.is_empty() { SOUND } else { UNSOUND }
             }

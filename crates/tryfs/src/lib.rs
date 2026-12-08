@@ -9,8 +9,10 @@
 //! server; the host's ([`mem::MemStore`], with the `std` feature) is a
 //! whole disk image in memory.
 //!
-//! A word is an `i64` here, as in the kernel: every number on the disk is
-//! a word, and include/layout.s names them all ([`layout`]).
+//! A word is a [`trynum::Word`] here: every number on the disk is a word,
+//! and include/layout.s names them all. [`layout`] has them as the `i64`s
+//! its build script writes, for callers; the crate itself reads them from
+//! [`consts`], values as `Word` and offsets within a block as `usize`.
 //!
 //! Changes are transactions. Nothing reachable from either superblock's
 //! root is ever written over: a node about to change is first copied to a
@@ -36,6 +38,7 @@ pub mod layout {
 }
 
 pub mod bits;
+pub mod consts;
 pub mod data;
 pub mod extent;
 pub mod fs;
@@ -56,8 +59,8 @@ pub use fs::{Boot, Fs, Inode, Root, Super, Time};
 pub use key::Key;
 pub use store::{Slot, Store};
 
-/// A failure: one of include/layout.s's E_ numbers.
-pub type Error = i64;
+/// A failure: one of include/layout.s's E_ numbers ([`consts`]).
+pub type Error = trynum::Word;
 pub type Result<T> = core::result::Result<T, Error>;
 
 #[cfg(all(test, feature = "std"))]
@@ -74,3 +77,5 @@ mod data_tests;
 mod inline_tests;
 #[cfg(all(test, feature = "std"))]
 mod model_tests;
+#[cfg(all(test, feature = "std"))]
+mod check_tests;

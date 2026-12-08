@@ -4,26 +4,27 @@
 //! 27-trit register would keep it, by adding or taking away 3^27. Two
 //! is a unit modulo 3^27, so every word counts, wherever it is.
 
-/// The largest word, (3^27 - 1) / 2.
-pub const WORD_MAX: i64 = 3_812_798_742_493;
-/// 3^27: the range a word wraps in.
-const WRAP: i64 = 2 * WORD_MAX + 1;
+use trynum::Word;
 
-/// The sum so far, `s`, with one more word `w`.
+/// The sum so far, `s`, with one more word `w`: `2s + w` wrapped into a
+/// word, two `wadd`s on detrytus. Wrapping is the algorithm, so it must
+/// not abort where a debug build checks `+` for overflow.
 #[inline]
-pub fn step(s: i64, w: i64) -> i64 {
-    let mut t = s + s + w; // within 3 * WORD_MAX: one wrap brings it back
-    if t > WORD_MAX {
-        t -= WRAP;
-    } else if t < -WORD_MAX {
-        t += WRAP;
-    }
-    t
+pub fn step(s: Word, w: Word) -> Word {
+    s.wrapping_add(s).wrapping_add(w)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const WORD_MAX: i64 = 3_812_798_742_493;
+    /// 3^27: the range a word wraps in.
+    const WRAP: i64 = 2 * WORD_MAX + 1;
+
+    fn step(s: i64, w: i64) -> i64 {
+        super::step(Word::new(s), Word::new(w)).to_i64()
+    }
 
     #[test]
     fn stays_within_a_word() {

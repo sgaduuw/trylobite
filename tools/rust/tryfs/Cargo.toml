@@ -10,3 +10,4 @@ path = "src/main.rs"
 
 [dependencies]
 tryfs = { path = "../../../crates/tryfs", features = ["std"] }
+trynum = { path = "../../../crates/trynum" }

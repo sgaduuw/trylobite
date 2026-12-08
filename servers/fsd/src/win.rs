@@ -9,7 +9,9 @@
 //! naming it, on its own.
 
 use tryfs::layout::*;
+use tryfs::consts::E_IO;
 use tryfs::{Result, Slot, Store};
+use trynum::{Tryte, Word};
 
 use crate::sys;
 
@@ -35,7 +37,7 @@ pub struct Windows {
     pub disk: i64,
     w: [Win; NW],
     clock: u32,
-    seq: i64,
+    seq: Word,
     gens: i64, // the last residency number given
     made: u32, // a bit for each window SYS_WINDOW has made
 }
@@ -60,7 +62,7 @@ pub fn first_tryte(k: usize) -> i64 {
 impl Windows {
     pub const fn new() -> Windows {
         let none = Win { block: NONE, used: 0, dirty: false, checked: false, node: false, id: 0 };
-        Windows { disk: E_NOPROC, w: [none; NW], clock: 0, seq: 0, gens: 0, made: 0 }
+        Windows { disk: tryfs::layout::E_NOPROC, w: [none; NW], clock: 0, seq: Word::ZERO, gens: 0, made: 0 }
     }
 
     /// Window `k` holds block `b` afresh: nothing of what it held, its slot
@@ -84,7 +86,8 @@ impl Windows {
         if self.made & (1 << k) == 0 {
             let r = sys::call(SYS_WINDOW, k as i64, 0, 0, 0, 0);
             if r < 0 {
-                return Err(r);
+                // A register holds a word: the E_IO is never taken.
+                return Err(tryfs::Error::from_i64(r).unwrap_or(E_IO));
             }
             self.made |= 1 << k;
         }
@@ -199,7 +202,8 @@ impl Windows {
 }
 
 impl Store for Windows {
-    fn load(&mut self, b: i64) -> Result<Slot> {
+    fn load(&mut self, b: Word) -> Result<Slot> {
+        let b = b.to_i64();
         if let Some(k) = self.find(b) {
             self.touch(k);
             return Ok(k);
@@ -209,7 +213,8 @@ impl Store for Windows {
         Ok(k)
     }
 
-    fn zero(&mut self, b: i64) -> Result<Slot> {
+    fn zero(&mut self, b: Word) -> Result<Slot> {
+        let b = b.to_i64();
         let k = match self.find(b) {
             Some(k) => k,
             None => self.victim()?,
@@ -222,11 +227,12 @@ impl Store for Windows {
     }
 
     #[inline(always)]
-    fn word(&self, s: Slot, i: usize) -> i64 {
-        sys::word(base(s), i)
+    fn word(&self, s: Slot, i: usize) -> Word {
+        // SAFETY: lw loads a word, so the value is in a word's range.
+        unsafe { Word::from_i64_unchecked(sys::word(base(s), i)) }
     }
 
-    fn find(&self, s: Slot, from: usize, k: &[i64], strict: bool) -> Option<(usize, bool)> {
+    fn find(&self, s: Slot, from: usize, k: &[Word], strict: bool) -> Option<(usize, bool)> {
         Some(sys::find(base(s), s, self.w[s].id, from, k, strict))
     }
 
@@ -246,16 +252,17 @@ impl Store for Windows {
         sys::slot_resize(s, pos, old, new);
     }
 
-    fn trytes(&self, w: i64) -> [i64; 3] {
-        sys::trytes(w)
+    fn trytes(&self, w: Word) -> [Tryte; 3] {
+        sys::trytes(w.to_i64())
     }
 
-    fn sum_words(&self, s: Slot, n: usize, skip: usize) -> i64 {
-        sys::sum(base(s), n, skip)
+    fn sum_words(&self, s: Slot, n: usize, skip: usize) -> Word {
+        // SAFETY: fs_sum leaves a word, loaded with lw.
+        unsafe { Word::from_i64_unchecked(sys::sum(base(s), n, skip)) }
     }
 
-    fn set_word(&mut self, s: Slot, i: usize, w: i64) {
-        sys::set_word(base(s), i, w);
+    fn set_word(&mut self, s: Slot, i: usize, w: Word) {
+        sys::set_word(base(s), i, w.to_i64());
         self.w[s].dirty = true;
     }
 
@@ -272,7 +279,8 @@ impl Store for Windows {
         self.w[b].dirty = true;
     }
 
-    fn copy_to(&mut self, s: Slot, to: i64) -> Result<Slot> {
+    fn copy_to(&mut self, s: Slot, to: Word) -> Result<Slot> {
+        let to = to.to_i64();
         if let Some(other) = self.find(to) {
             if other != s {
                 self.w[other].block = NONE;
@@ -286,7 +294,8 @@ impl Store for Windows {
         Ok(s)
     }
 
-    fn forget(&mut self, b: i64) {
+    fn forget(&mut self, b: Word) {
+        let b = b.to_i64();
         if let Some(k) = self.find(b) {
             self.w[k].block = NONE;
             self.w[k].dirty = false;
@@ -305,7 +314,7 @@ impl Store for Windows {
         self.w[s].node = true;
     }
 
-    fn set_seq(&mut self, seq: i64) {
+    fn set_seq(&mut self, seq: Word) {
         self.seq = seq;
     }
 

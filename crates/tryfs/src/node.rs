@@ -5,28 +5,30 @@
 
 use core::cmp::Ordering;
 
+use trynum::Word;
+
+use crate::consts::*;
 use crate::key::{KEY_WORDS, Key};
-use crate::layout::*;
 use crate::store::{Slot, Store};
 use crate::Result;
 
-pub const ITEMS: usize = N_ITEMS as usize;
+pub const ITEMS: usize = N_ITEMS;
 /// Words the items may take.
-pub const ROOM: usize = BLOCK_WORDS as usize - ITEMS;
+pub const ROOM: usize = BLOCK_WORDS - ITEMS;
 
 #[inline(always)]
-pub fn level<S: Store>(st: &S, s: Slot) -> i64 {
-    st.word(s, N_LEVEL as usize)
+pub fn level<S: Store>(st: &S, s: Slot) -> Word {
+    st.word(s, N_LEVEL)
 }
 
 #[inline(always)]
 pub fn count<S: Store>(st: &S, s: Slot) -> usize {
-    st.word(s, N_COUNT as usize) as usize
+    index(st.word(s, N_COUNT))
 }
 
 #[inline(always)]
 pub fn used<S: Store>(st: &S, s: Slot) -> usize {
-    st.word(s, N_USED as usize) as usize
+    index(st.word(s, N_USED))
 }
 
 /// Where the items end.
@@ -37,29 +39,29 @@ pub fn end<S: Store>(st: &S, s: Slot) -> usize {
 
 #[inline(always)]
 pub fn klen<S: Store>(st: &S, s: Slot, pos: usize) -> usize {
-    st.word(s, pos + IT_KLEN as usize) as usize
+    index(st.word(s, pos + IT_KLEN))
 }
 
 #[inline(always)]
 pub fn vlen<S: Store>(st: &S, s: Slot, pos: usize) -> usize {
-    st.word(s, pos + IT_VLEN as usize) as usize
+    index(st.word(s, pos + IT_VLEN))
 }
 
 /// Words the item at `pos` takes.
 #[inline(always)]
 pub fn size<S: Store>(st: &S, s: Slot, pos: usize) -> usize {
-    IT_KEY as usize + klen(st, s, pos) + vlen(st, s, pos)
+    IT_KEY + klen(st, s, pos) + vlen(st, s, pos)
 }
 
 /// Where the item at `pos`'s value starts.
 #[inline(always)]
 pub fn value_at<S: Store>(st: &S, s: Slot, pos: usize) -> usize {
-    pos + IT_KEY as usize + klen(st, s, pos)
+    pos + IT_KEY + klen(st, s, pos)
 }
 
 /// Word `i` of the value of the item at `pos`.
 #[inline(always)]
-pub fn value<S: Store>(st: &S, s: Slot, pos: usize, i: usize) -> i64 {
+pub fn value<S: Store>(st: &S, s: Slot, pos: usize, i: usize) -> Word {
     st.word(s, value_at(st, s, pos) + i)
 }
 
@@ -74,20 +76,20 @@ pub fn key<S: Store>(st: &S, s: Slot, pos: usize) -> Key {
 pub fn key_into<S: Store>(st: &S, s: Slot, pos: usize, k: &mut Key) {
     let n = klen(st, s, pos).min(KEY_WORDS);
     for i in 0..n {
-        k.w[i] = st.word(s, pos + IT_KEY as usize + i);
+        k.w[i] = st.word(s, pos + IT_KEY + i);
     }
     k.len = n;
 }
 
 /// Compare the key of the item at `pos` with `k`.
 #[inline(always)]
-pub fn cmp_key<S: Store>(st: &S, s: Slot, pos: usize, k: &[i64]) -> Ordering {
+pub fn cmp_key<S: Store>(st: &S, s: Slot, pos: usize, k: &[Word]) -> Ordering {
     let n = klen(st, s, pos);
-    let at = pos + IT_KEY as usize;
+    let at = pos + IT_KEY;
     for i in 0..n.min(k.len()) {
         let w = st.word(s, at + i);
         if w != k[i] {
-            return if w < k[i] { Ordering::Less } else { Ordering::Greater };
+            return w.cmp(&k[i]);
         }
     }
     n.cmp(&k.len())
@@ -96,7 +98,7 @@ pub fn cmp_key<S: Store>(st: &S, s: Slot, pos: usize, k: &[i64]) -> Ordering {
 /// In a leaf: the position of the first item whose key is `k` or more
 /// (more than `k` when `strict`), or where the items end, and whether
 /// that item's key is `k`.
-pub fn find<S: Store>(st: &S, s: Slot, k: &[i64], strict: bool) -> (usize, bool) {
+pub fn find<S: Store>(st: &S, s: Slot, k: &[Word], strict: bool) -> (usize, bool) {
     find_from(st, s, ITEMS, k, strict)
 }
 
@@ -107,7 +109,7 @@ pub fn find<S: Store>(st: &S, s: Slot, k: &[i64], strict: bool) -> (usize, bool)
 /// when that item is no more than `k`, they are less than `k` too, and
 /// skipped. When it is more, the walk starts again from the first item:
 /// the answer is find's whatever `from` is.
-pub fn find_from<S: Store>(st: &S, s: Slot, from: usize, k: &[i64], strict: bool) -> (usize, bool) {
+pub fn find_from<S: Store>(st: &S, s: Slot, from: usize, k: &[Word], strict: bool) -> (usize, bool) {
     if let Some(found) = st.find(s, from, k, strict) {
         return found;
     }
@@ -121,7 +123,7 @@ pub fn find_from<S: Store>(st: &S, s: Slot, from: usize, k: &[i64], strict: bool
         // leaf is searched a word an item until the inode is k's.
         let kl = klen(st, s, pos);
         let o = match k0 {
-            Some(k0) if kl > 0 => match st.word(s, pos + IT_KEY as usize).cmp(&k0) {
+            Some(k0) if kl > 0 => match st.word(s, pos + IT_KEY).cmp(&k0) {
                 Ordering::Equal => cmp_key(st, s, pos, k),
                 o => o,
             },
@@ -139,7 +141,7 @@ pub fn find_from<S: Store>(st: &S, s: Slot, from: usize, k: &[i64], strict: bool
             }
             o => return (pos, o == Ordering::Equal),
         }
-        pos += IT_KEY as usize + kl + vlen(st, s, pos);
+        pos += IT_KEY + kl + vlen(st, s, pos);
     }
     (end, false)
 }
@@ -147,7 +149,7 @@ pub fn find_from<S: Store>(st: &S, s: Slot, from: usize, k: &[i64], strict: bool
 /// In an inner node: the position of the item whose child holds `k`
 /// (the last whose key is `k` or less, or the first), and of the item
 /// after it, if there is one.
-pub fn child_for<S: Store>(st: &S, s: Slot, k: &[i64]) -> (usize, Option<usize>) {
+pub fn child_for<S: Store>(st: &S, s: Slot, k: &[Word]) -> (usize, Option<usize>) {
     let end = end(st, s);
     let mut pos = ITEMS;
     loop {
@@ -164,7 +166,7 @@ pub fn child_for<S: Store>(st: &S, s: Slot, k: &[i64]) -> (usize, Option<usize>)
 
 /// Room for an item of key `k` and `v` words of value?
 pub fn fits<S: Store>(st: &S, s: Slot, k: &Key, vlen: usize) -> bool {
-    has_room(st, s, IT_KEY as usize + k.len + vlen)
+    has_room(st, s, IT_KEY + k.len + vlen)
 }
 
 /// Room for `words` more words of items?
@@ -175,7 +177,7 @@ pub fn has_room<S: Store>(st: &S, s: Slot, words: usize) -> bool {
 
 /// Put an item at `pos`, moving those after it along; the caller has
 /// made sure it fits.
-pub fn insert<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, v: &[i64]) {
+pub fn insert<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, v: &[Word]) {
     place(st, s, pos, k, v.len(), Some(v));
 }
 
@@ -186,23 +188,23 @@ pub fn insert_zeroed<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, vlen: u
 }
 
 /// Put an item of `vlen` words of value at `pos`: `v`'s, or zeros.
-fn place<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, vlen: usize, v: Option<&[i64]>) {
-    let size = IT_KEY as usize + k.len + vlen;
+fn place<S: Store>(st: &mut S, s: Slot, pos: usize, k: &Key, vlen: usize, v: Option<&[Word]>) {
+    let size = IT_KEY + k.len + vlen;
     let end = end(st, s);
     st.item_added(s, pos, size);
     st.move_words(s, pos, pos + size, end - pos);
-    st.set_word(s, pos + IT_KLEN as usize, k.len as i64);
-    st.set_word(s, pos + IT_VLEN as usize, vlen as i64);
+    st.set_word(s, pos + IT_KLEN, word(k.len));
+    st.set_word(s, pos + IT_VLEN, word(vlen));
     for i in 0..k.len {
-        st.set_word(s, pos + IT_KEY as usize + i, k.w[i]);
+        st.set_word(s, pos + IT_KEY + i, k.w[i]);
     }
-    let at = pos + IT_KEY as usize + k.len;
+    let at = pos + IT_KEY + k.len;
     for i in 0..vlen {
         // The words moved along are still there: a zero value is written.
-        st.set_word(s, at + i, v.map_or(0, |v| v[i]));
+        st.set_word(s, at + i, v.map_or(Word::ZERO, |v| v[i]));
     }
-    st.set_word(s, N_COUNT as usize, (count(st, s) + 1) as i64);
-    st.set_word(s, N_USED as usize, (used(st, s) + size) as i64);
+    st.set_word(s, N_COUNT, word(count(st, s) + 1));
+    st.set_word(s, N_USED, word(used(st, s) + size));
 }
 
 /// Make the value of the item at `pos` `vlen` words, moving the items
@@ -218,17 +220,17 @@ pub fn resize<S: Store>(st: &mut S, s: Slot, pos: usize, vlen: usize) {
         let grow = vlen - old;
         st.move_words(s, tail, tail + grow, end - tail);
         for i in tail..tail + grow {
-            st.set_word(s, i, 0);
+            st.set_word(s, i, Word::ZERO);
         }
     } else {
         let cut = old - vlen;
         st.move_words(s, tail, tail - cut, end - tail);
         for i in end - cut..end {
-            st.set_word(s, i, 0); // a node's unused words are zero
+            st.set_word(s, i, Word::ZERO); // a node's unused words are zero
         }
     }
-    st.set_word(s, pos + IT_VLEN as usize, vlen as i64);
-    st.set_word(s, N_USED as usize, (used(st, s) + vlen - old) as i64);
+    st.set_word(s, pos + IT_VLEN, word(vlen));
+    st.set_word(s, N_USED, word(used(st, s) + vlen - old));
 }
 
 /// Take away the item at `pos`, moving those after it back.
@@ -238,50 +240,55 @@ pub fn remove<S: Store>(st: &mut S, s: Slot, pos: usize) {
     st.item_removed(s, pos, size);
     st.move_words(s, pos + size, pos, end - pos - size);
     for i in end - size..end {
-        st.set_word(s, i, 0); // a node's unused words are zero
+        st.set_word(s, i, Word::ZERO); // a node's unused words are zero
     }
-    st.set_word(s, N_COUNT as usize, (count(st, s) - 1) as i64);
-    st.set_word(s, N_USED as usize, (used(st, s) - size) as i64);
+    st.set_word(s, N_COUNT, word(count(st, s) - 1));
+    st.set_word(s, N_USED, word(used(st, s) - size));
 }
 
 /// Make the zeroed block in slot `s` an empty node at `level`.
-pub fn init<S: Store>(st: &mut S, s: Slot, level: i64) {
+pub fn init<S: Store>(st: &mut S, s: Slot, level: Word) {
     st.set_word(s, 0, NODE_MAGIC);
-    st.set_word(s, N_LEVEL as usize, level);
+    st.set_word(s, N_LEVEL, level);
     st.set_node(s);
 }
 
 /// The sum of the node in slot `s`: its header and items, N_SUM counted
 /// as 0.
-pub fn sum_of<S: Store>(st: &S, s: Slot) -> i64 {
-    let end = end(st, s).min(BLOCK_WORDS as usize);
-    st.sum_words(s, end, N_SUM as usize)
+pub fn sum_of<S: Store>(st: &S, s: Slot) -> Word {
+    let end = end(st, s).min(BLOCK_WORDS);
+    st.sum_words(s, end, N_SUM)
 }
 
 /// Fill in a node's sequence number and sum, just before it is written.
-pub fn seal<S: Store>(st: &mut S, s: Slot, seq: i64) {
-    st.set_word(s, N_SEQ as usize, seq);
+pub fn seal<S: Store>(st: &mut S, s: Slot, seq: Word) {
+    st.set_word(s, N_SEQ, seq);
     let sum = sum_of(st, s);
-    st.set_word(s, N_SUM as usize, sum);
+    st.set_word(s, N_SUM, sum);
 }
 
 /// Whether an item's key and value lengths, whole words, are what an item
 /// may have: a key of at most KEY_WORDS words, a value of at most ROOM.
-pub(crate) fn lengths_sound(klen: i64, vlen: i64) -> bool {
-    (0..=KEY_WORDS as i64).contains(&klen) && (0..=ROOM as i64).contains(&vlen)
+/// Bounds spelt out here and in [`verify`], both hot: a `Word` range's
+/// `contains` stays a call through core's `&Word` comparisons in fsd.
+pub(crate) fn lengths_sound(klen: Word, vlen: Word) -> bool {
+    Word::ZERO <= klen && klen <= word(KEY_WORDS) && Word::ZERO <= vlen && vlen <= word(ROOM)
 }
 
 /// Check what a node read from the disk says about itself: E_IO if its
 /// magic word, sizes or sum are wrong.
 pub fn verify<S: Store>(st: &S, s: Slot) -> Result<()> {
-    // The counts as whole words: `as usize` keeps 32 bits on the file
-    // server's machine, and a word of 2^32 + 5 would pass for 5.
-    let (n, u) = (st.word(s, N_COUNT as usize), st.word(s, N_USED as usize));
+    // The counts as whole words: a word of 2^32 + 5 must not pass for 5,
+    // and the accessors' `index` must never see a bad one.
+    let (n, u, l) = (st.word(s, N_COUNT), st.word(s, N_USED), level(st, s));
     let bad = st.word(s, 0) != NODE_MAGIC
-        || !(0..8).contains(&level(st, s))
-        || !(0..=ROOM as i64).contains(&u)
-        || !(0..=u).contains(&n)
-        || st.word(s, N_SUM as usize) != sum_of(st, s);
+        || l < Word::ZERO
+        || l >= Word::new(8)
+        || u < Word::ZERO
+        || u > word(ROOM)
+        || n < Word::ZERO
+        || n > u
+        || st.word(s, N_SUM) != sum_of(st, s);
     if bad {
         return Err(E_IO);
     }
@@ -292,16 +299,15 @@ pub fn verify<S: Store>(st: &S, s: Slot) -> Result<()> {
     let end = end(st, s);
     let mut pos = ITEMS;
     for _ in 0..count(st, s) {
-        if pos + IT_KEY as usize > end {
+        if pos + IT_KEY > end {
             return Err(E_IO);
         }
-        // The lengths as whole words, as the counts above: `as usize` on
-        // the file server's machine (and the on-machine fsck's) keeps 32 bits.
-        let (kl, vl) = (st.word(s, pos + IT_KLEN as usize), st.word(s, pos + IT_VLEN as usize));
+        // The lengths as whole words, as the counts above.
+        let (kl, vl) = (st.word(s, pos + IT_KLEN), st.word(s, pos + IT_VLEN));
         if !lengths_sound(kl, vl) {
             return Err(E_IO);
         }
-        pos += IT_KEY as usize + kl as usize + vl as usize;
+        pos += IT_KEY + index(kl) + index(vl);
     }
     if pos != end {
         return Err(E_IO);
@@ -312,6 +318,10 @@ pub fn verify<S: Store>(st: &S, s: Slot) -> Result<()> {
 #[cfg(test)]
 mod length_tests {
     use super::*;
+
+    fn lengths_sound(klen: i64, vlen: i64) -> bool {
+        super::lengths_sound(Word::new(klen), Word::new(vlen))
+    }
 
     /// A length as a 32-bit usize reads it, which is what the file server's
     /// and the on-machine fsck's `as usize` of a word did.

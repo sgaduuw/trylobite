@@ -123,19 +123,19 @@ writing (entries in `tools/rust-subset-baseline.txt`, summed per rule).
 
 | Rule | Counts | Standing | Why | Instead | Today |
 |---|---|---|---|---|---|
-| `dyn-trait` | each `dyn Trait` type, in a `Box`, a reference or anywhere | forbidden | vtables, trait objects and their coercions are a large piece of a compiler, and static dispatch says the same without them | a generic, or an enum of the cases | 4 in 2 files |
+| `dyn-trait` | each `dyn Trait` type, in a `Box`, a reference or anywhere | forbidden | vtables, trait objects and their coercions are a large piece of a compiler, and static dispatch says the same without them | a generic, or an enum of the cases | 2 in 1 file |
 | `float` | each `f32`/`f64` type and each float literal | forbidden | Rust's `f32` and `f64` are binary IEEE floats, which detrytus runs on a coprocessor device rather than its own ternary floats (detrytus `docs/rust.md`, Floating point); printing them takes a seventh of the `core` items trylobite reaches (The measurement) | ternary fixed point, or a `Word` count of small units | 19 in 2 files |
-| `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32`/`B64` where binary | 2,689 in 170 files |
-| `fmt-macro` | each `format!`, `format_args!`, `write!` and `writeln!`, and each of `trystd`'s `print!`, `println!`, `eprint!` and `eprintln!` | forbidden | the `core::fmt` machinery behind them is the largest module of `core` that trylobite reaches | trylobite's own writers of decimal, hex and padded fields in `trystd`, added during the migration | 289 in 38 files |
+| `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32`/`B64` where binary | 2,282 in 157 files |
+| `fmt-macro` | each `format!`, `format_args!`, `write!` and `writeln!`, and each of `trystd`'s `print!`, `println!`, `eprint!` and `eprintln!` | forbidden | the `core::fmt` machinery behind them is the largest module of `core` that trylobite reaches | trylobite's own writers of decimal, hex and padded fields in `trystd`, added during the migration | 246 in 37 files |
 | `core-fmt` | each path through `core::fmt`, `alloc::fmt` or `std::fmt`, `use` items included, and each path that starts with a name a `use` binds to that module or to an item in it (`fmt::Result` after `use core::fmt;`) | forbidden | as `fmt-macro`: a `Display` impl or a `fmt::Write` bound pulls in the same machinery | as `fmt-macro` | 57 in 12 files |
-| `derive-debug` | each `Debug` in a `#[derive(...)]` | `Debug` only in the host test build, as `#[cfg_attr(test, derive(Debug))]`; a plain derive is outside the subset | `Debug` is `core::fmt`; see `derive-debug`, below | `#[cfg_attr(test, derive(Debug))]` on the type; never a plain derive | 57 in 17 files |
+| `derive-debug` | each `Debug` in a `#[derive(...)]` | `Debug` only in the host test build, as `#[cfg_attr(test, derive(Debug))]`; a plain derive is outside the subset | `Debug` is `core::fmt`; see `derive-debug`, below | `#[cfg_attr(test, derive(Debug))]` on the type; never a plain derive | 49 in 14 files |
 | `derive-nonstd` | each derive other than `Clone Copy PartialEq Eq PartialOrd Ord Debug Default Hash` | limited: none allowed today | a procedural derive is a host program the compiler would have to run | write the impl by hand; a derive that earns its place is added here and to the checker | 0; a derive inside `cfg_attr` is not seen (Exemptions) |
 | `asm` | each `asm!`, `global_asm!`, `naked_asm!` | forbidden | none is in use, and assembly already has a home | an assembly file and a call, as now | 0 |
 | `const-generic` | each const generic parameter whose type is not `usize` | limited: `usize` parameters only | simple integer parameters (`trystd::sys::Words<const T: usize>`) are cheap to compile; anything wider brings const evaluation of arbitrary types | a `usize` parameter, or an ordinary argument | 0 |
-| `alloc-other` | each use of `BTreeMap BTreeSet VecDeque BinaryHeap LinkedList Rc Arc Cow HashMap HashSet` as a type or path segment | forbidden | the subset keeps `alloc`'s `Vec`, `String` and `Box` of a concrete type; each further collection is a library the compiler must build and trylobite must keep | a `Vec` (sorted, with a binary search, for a map), a `Box`, or a structure of the crate's own | 76 in 17 files |
+| `alloc-other` | each use of `BTreeMap BTreeSet VecDeque BinaryHeap LinkedList Rc Arc Cow HashMap HashSet` as a type or path segment | forbidden | the subset keeps `alloc`'s `Vec`, `String` and `Box` of a concrete type; each further collection is a library the compiler must build and trylobite must keep | a `Vec` (sorted, with a binary search, for a map), a `Box`, or a structure of the crate's own | 53 in 15 files |
 | `async` | each `async` fn, block or closure, and each `.await` | forbidden | generators and their state machines are compiler work nothing in trylobite needs | blocking calls and explicit state, as the servers do now | 0 |
 | `union` | each `union` item | forbidden | none is in use, and reading one is `unsafe` | an enum, or an explicit conversion of bytes or words | 0 |
-| `unsafe-no-safety` | each `unsafe` block, fn or impl without a line containing `SAFETY` on its own line or in the 3 lines above | limited: `unsafe` with a `SAFETY` comment | the comment says why the operation is sound, which is what a reviewer checks | the same `unsafe`, with `// SAFETY:` and the reason | 158 in 30 files |
+| `unsafe-no-safety` | each `unsafe` block, fn or impl without a line containing `SAFETY` on its own line or in the 3 lines above | limited: `unsafe` with a `SAFETY` comment | the comment says why the operation is sound, which is what a reviewer checks | the same `unsafe`, with `// SAFETY:` and the reason | 157 in 30 files |
 
 Notes on what the rules count:
 
@@ -155,7 +155,7 @@ Notes on what the rules count:
   does, but `fmt-macro` does not name them. At run time the message is
   never formatted (panics abort first); the compile-time dependency on
   `core::fmt` remains. Outside test code there is one today, in `tryfs`'s
-  host-only `mem.rs` (line 134), and none in target code. Review catches
+  host-only `mem.rs` (line 147), and none in target code. Review catches
   new ones until the checker counts them.
 - **The `print!` family is counted by name.** `trystd`'s `print!`,
   `println!`, `eprint!` and `eprintln!` expand to `format_args!` inside
@@ -204,8 +204,8 @@ it.
 
 What it costs today:
 
-- **57 derives in 17 files** (the baseline), most in `trystd` (`fs.rs` 10,
-  `net.rs` 8), the rest in `tryfs`, `tryhttp` and `bin/sh`.
+- **49 derives in 14 files** (the baseline), most in `trystd` (`fs.rs` 10,
+  `net.rs` 8), the rest in `tryhttp` and `bin/sh`.
 - **No code at run time.** Not one `Debug` impl of a trylobite type
   survives pruning in any of the 67 translations measured (The
   measurement), and none of the 57 `fmt` functions those translations
@@ -227,8 +227,9 @@ built (2026-12-06, after the print-family change; one of the 58 was in
 built at once. The programs failed in one place only: `trystd`'s
 hand-written `impl fmt::Debug for io::Error` (`io.rs`, line 175) formats
 `io::ErrorKind` with `{:?}`. With that one derive put back, all 64
-programs built. So 56 of today's 57 derives serve only tests; the one
-that does not is `io::ErrorKind`'s, held up by `io::Error`'s `Debug`.
+programs built. So 56 of those 57 derives served only tests (`tryfs`'s 8
+have since moved to `cfg_attr`, #220); the one that does not is
+`io::ErrorKind`'s, held up by `io::Error`'s `Debug`.
 
 The hand-written impls are the same problem under another rule
 (`core-fmt` counts their `fmt::` paths). There are two outside tests:

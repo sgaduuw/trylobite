@@ -12,10 +12,12 @@
 //! sum goes into its extent as it is written, and is checked when the
 //! block is read into a window ([`Fs::read_block`]).
 
+use trynum::Word;
+
+use crate::consts::*;
 use crate::extent::Extent;
 use crate::fs::{CachedExtent, Fs};
 use crate::key::Key;
-use crate::layout::*;
 use crate::store::{Slot, Store};
 use crate::tree::{Item, VALUE_MAX};
 use crate::Result;
@@ -23,25 +25,25 @@ use crate::Result;
 impl<S: Store> Fs<S> {
     /// The extent bmap found lately (`ecache`) that covers file block
     /// `fb` of inode `ino`, if one does.
-    fn cached(&self, ino: i64, fb: i64) -> Option<&CachedExtent> {
+    fn cached(&self, ino: Word, fb: Word) -> Option<&CachedExtent> {
         self.ecache.iter().flatten().find(|c| c.ino == ino && c.first <= fb && fb < c.first + c.e.len)
     }
 
     /// The disk block holding file block `fb` of inode `ino`, or NO_BLOCK
     /// for a hole.
-    pub fn bmap(&mut self, ino: i64, fb: i64) -> Result<i64> {
+    pub fn bmap(&mut self, ino: Word, fb: Word) -> Result<Word> {
         Ok(self.bmap_sum(ino, fb)?.0)
     }
 
     /// The disk block holding file block `fb` of inode `ino` and the sum
     /// its extent records for it, or (NO_BLOCK, 0) for a hole: from the
     /// extent cache when an extent there covers it, with no lookup.
-    pub fn bmap_sum(&mut self, ino: i64, fb: i64) -> Result<(i64, i64)> {
+    pub fn bmap_sum(&mut self, ino: Word, fb: Word) -> Result<(Word, Word)> {
         if let Some(c) = self.cached(ino, fb) {
-            let i = (fb - c.first) as usize;
-            return Ok((c.e.start + i as i64, c.e.sums[i]));
+            let i = fb - c.first;
+            return Ok((c.e.start + i, c.e.sums[index(i)]));
         }
-        let (mut b, mut sum) = ([NO_BLOCK], [0]);
+        let (mut b, mut sum) = ([NO_BLOCK], [Word::ZERO]);
         self.bmap_sums(ino, fb, &mut b, &mut sum)?;
         Ok((b[0], sum[0]))
     }
@@ -54,12 +56,12 @@ impl<S: Store> Fs<S> {
     /// inlined, so that its Item and extent are not in the frame of its
     /// callers, on the file server's stack.
     #[inline(never)]
-    pub fn bmap_sums(&mut self, ino: i64, fb: i64, blocks: &mut [i64], sums: &mut [i64]) -> Result<()> {
+    pub fn bmap_sums(&mut self, ino: Word, fb: Word, blocks: &mut [Word], sums: &mut [Word]) -> Result<()> {
         let mut it = Item::new();
         let mut k = 0;
         while k < blocks.len() {
-            let at = fb + k as i64;
-            let left = (blocks.len() - k) as i64;
+            let at = fb + word(k);
+            let left = word(blocks.len() - k);
             // Holes from at: up to the next extent, or all that are left
             // when there is none.
             let mut run = left;
@@ -83,18 +85,19 @@ impl<S: Store> Fs<S> {
                     // at is in it (seek found it as the first extent
                     // ending after at): from block at - first of it to its
                     // end, or as many as are left.
-                    let n = (first + e.len - at).min(left) as usize;
-                    let i = (at - first) as usize;
+                    let n = index((first + e.len - at).min(left));
+                    let i = index(at - first);
                     for j in 0..n {
-                        blocks[k + j] = e.start + (i + j) as i64;
+                        blocks[k + j] = e.start + word(i + j);
                         sums[k + j] = e.sums[i + j];
                     }
                     k += n;
                 }
                 None => {
-                    blocks[k..k + run as usize].fill(NO_BLOCK);
-                    sums[k..k + run as usize].fill(0);
-                    k += run as usize;
+                    let run = index(run);
+                    blocks[k..k + run].fill(NO_BLOCK);
+                    sums[k..k + run].fill(Word::ZERO);
+                    k += run;
                 }
             }
         }
@@ -104,8 +107,8 @@ impl<S: Store> Fs<S> {
     /// The sum of the data block in slot `s`: FS_SUM over every one of its
     /// words, none skipped, since a data block keeps its sum in its extent
     /// and not in itself. A block of zeros sums to 0.
-    pub fn data_sum(&self, s: Slot) -> i64 {
-        self.store.sum_words(s, BLOCK_WORDS as usize, BLOCK_WORDS as usize)
+    pub fn data_sum(&self, s: Slot) -> Word {
+        self.store.sum_words(s, BLOCK_WORDS, BLOCK_WORDS)
     }
 
     /// Check the data block `b`, in slot `s`, against `sum`, its extent's:
@@ -115,7 +118,7 @@ impl<S: Store> Fs<S> {
     /// unchecked, so that a second read finds it again. Not inlined: a
     /// sum is a loop of its own, and not to be copied into each caller.
     #[inline(never)]
-    pub fn check_data(&mut self, s: Slot, b: i64, sum: i64) -> Result<()> {
+    pub fn check_data(&mut self, s: Slot, b: Word, sum: Word) -> Result<()> {
         if self.store.checked(s) {
             return Ok(());
         }
@@ -135,7 +138,7 @@ impl<S: Store> Fs<S> {
     /// read through looks up each extent once, not each block. The
     /// lookup, when there is one, comes before the block is loaded, since
     /// it reads nodes, which may take the block's slot.
-    pub fn read_block(&mut self, ino: i64, fb: i64) -> Result<Option<Slot>> {
+    pub fn read_block(&mut self, ino: Word, fb: Word) -> Result<Option<Slot>> {
         let (b, sum) = self.bmap_sum(ino, fb)?;
         if b == NO_BLOCK {
             return Ok(None);
@@ -164,36 +167,20 @@ impl<S: Store> Fs<S> {
     /// The disk block. E_FBIG outside 0..FS_MAX_BLOCKS, E_NOSPC, E_IO for
     /// old data that fails its sum, and whatever `fill` says; after a
     /// failure the call must be aborted.
+    ///
+    /// Not inlined, so that its Item is in no caller's frame on the file
+    /// server's stack. Generic: the file server writes through two fills
+    /// (a write's copy from the caller, and an inline file's move to its
+    /// block, Fs::write_at), so its image holds this body twice.
+    #[inline(never)]
     pub fn write_block(
         &mut self,
-        ino: i64,
-        fb: i64,
+        ino: Word,
+        fb: Word,
         whole: bool,
         fill: impl FnOnce(&mut S, Slot) -> Result<()>,
-    ) -> Result<i64> {
-        // One body for every fill, called through a reference: a body
-        // for each would be a copy of all of it, and the file server
-        // writes through two (a write's copy from the caller, and an
-        // inline file's move to its block, Fs::write_at), on an image
-        // that has pages to the tryte.
-        let mut fill = Some(fill);
-        self.write_block_dyn(ino, fb, whole, &mut |st, s| match fill.take() {
-            Some(f) => f(st, s),
-            None => Err(E_IO), // called once, by fill_block
-        })
-    }
-
-    /// [`Fs::write_block`]'s body. Not inlined, so that its Item is in no
-    /// caller's frame on the file server's stack.
-    #[inline(never)]
-    fn write_block_dyn(
-        &mut self,
-        ino: i64,
-        fb: i64,
-        whole: bool,
-        fill: &mut dyn FnMut(&mut S, Slot) -> Result<()>,
-    ) -> Result<i64> {
-        if !(0..FS_MAX_BLOCKS).contains(&fb) {
+    ) -> Result<Word> {
+        if !(Word::ZERO..FS_MAX_BLOCKS).contains(&fb) {
             return Err(E_FBIG);
         }
         let mut it = Item::new();
@@ -219,7 +206,7 @@ impl<S: Store> Fs<S> {
             // changed. A call that moves an inline file writes block 0
             // and may then write it again (Fs::write_at). Nothing to do
             // for a slot still checked from its first write.
-            let i = EX_SUMS as usize + (fb - first) as usize;
+            let i = EX_SUMS + index(fb - first);
             let sum = self.fill_block(old, Some(it.value[i]), fill)?;
             it.value[i] = sum;
             let k = it.key;
@@ -230,10 +217,10 @@ impl<S: Store> Fs<S> {
         // it then grows, when that block is free and the extent has room;
         // else near it, or near the old block. Only another extent can end
         // at fb, and only when fb begins the one holding it.
-        let mut near = if old == NO_BLOCK { 0 } else { old + 1 };
+        let mut near = if old == NO_BLOCK { Word::ZERO } else { old + Word::ONE };
         let before = Key::extent(ino, fb);
         let mut prev = None;
-        if fb > 0 && first == fb && self.get(&before, &mut it)? {
+        if fb > Word::ZERO && first == fb && self.get(&before, &mut it)? {
             let e = Extent::from_value(it.value()).ok_or(E_IO)?;
             near = e.start + e.len;
             prev = Some(e);
@@ -245,10 +232,10 @@ impl<S: Store> Fs<S> {
         let mut src = None;
         if let (Some((_, e)), false) = (&held, whole) {
             let s = self.store.load(old)?;
-            self.check_data(s, old, e.sums[(fb - first) as usize])?;
+            self.check_data(s, old, e.sums[index(fb - first)])?;
             src = Some(s);
         }
-        let grow = prev.is_some_and(|e| e.len < EXT_MAX) && self.alloc_at(near);
+        let grow = prev.is_some_and(|e| index(e.len) < EXT_MAX) && self.alloc_at(near);
         let b = if grow { near } else { self.alloc(near)? };
         match src {
             Some(s) => self.store.copy_to(s, b)?,
@@ -257,19 +244,19 @@ impl<S: Store> Fs<S> {
         let sum = self.fill_block(b, None, fill)?;
         if let Some((end, mut e)) = held {
             let i = fb - first;
-            if i > 0 {
+            if i > Word::ZERO {
                 // The piece before, ending at fb.
                 e.value(&mut it.value);
                 let n = Extent::shorten(&mut it.value, i);
                 self.put(&before, &it.value[..n])?;
             }
-            if fb + 1 < end {
+            if fb + Word::ONE < end {
                 // The piece after, under the extent's own key.
-                let rest = (end - fb - 1) as usize;
-                e.sums.copy_within(i as usize + 1..e.len as usize, 0);
-                e.sums[rest..].fill(0);
-                e.start = old + 1;
-                e.len = rest as i64;
+                let rest = end - fb - Word::ONE;
+                e.sums.copy_within(index(i) + 1..index(e.len), 0);
+                e.sums[index(rest)..].fill(Word::ZERO);
+                e.start = old + Word::ONE;
+                e.len = rest;
                 self.put_extent(ino, end, &e, &mut it.value)?;
             }
             // Else the extent ended at fb + 1, so its key is the one the
@@ -282,14 +269,14 @@ impl<S: Store> Fs<S> {
                 // It keeps its birth: older is safe, younger would free a
                 // block a snapshot still has.
                 self.delete(&before)?;
-                e.sums[e.len as usize] = sum;
-                e.len += 1;
-                self.put_extent(ino, fb + 1, &e, &mut it.value)?;
+                e.sums[index(e.len)] = sum;
+                e.len = e.len + Word::ONE;
+                self.put_extent(ino, fb + Word::ONE, &e, &mut it.value)?;
             }
             _ => {
-                let mut e = Extent { start: b, len: 1, birth: self.this_commit(), sums: [0; EXT_MAX as usize] };
+                let mut e = Extent { start: b, len: Word::ONE, birth: self.this_commit(), sums: [Word::ZERO; EXT_MAX] };
                 e.sums[0] = sum;
-                self.put_extent(ino, fb + 1, &e, &mut it.value)?;
+                self.put_extent(ino, fb + Word::ONE, &e, &mut it.value)?;
             }
         }
         Ok(b)
@@ -301,10 +288,10 @@ impl<S: Store> Fs<S> {
     /// the slot `fill` then writes, so that no other read comes between.
     fn fill_block(
         &mut self,
-        b: i64,
-        was: Option<i64>,
-        fill: &mut dyn FnMut(&mut S, Slot) -> Result<()>,
-    ) -> Result<i64> {
+        b: Word,
+        was: Option<Word>,
+        fill: impl FnOnce(&mut S, Slot) -> Result<()>,
+    ) -> Result<Word> {
         let s = self.store.load(b)?;
         if let Some(sum) = was {
             self.check_data(s, b, sum)?;
@@ -319,7 +306,7 @@ impl<S: Store> Fs<S> {
     /// through the caller's value buffer `buf`: a buffer of its own would
     /// be a second one on the file server's stack, which was tight under
     /// its old limit of 9,597 trytes; the one buffer is kept.
-    fn put_extent(&mut self, ino: i64, end: i64, e: &Extent, buf: &mut [i64; VALUE_MAX]) -> Result<()> {
+    fn put_extent(&mut self, ino: Word, end: Word, e: &Extent, buf: &mut [Word; VALUE_MAX]) -> Result<()> {
         let n = e.value(buf);
         self.put(&Key::extent(ino, end), &buf[..n])
     }
@@ -327,7 +314,7 @@ impl<S: Store> Fs<S> {
     /// Give back inode `ino`'s data blocks from file block `from` on,
     /// and from 0 its inline value too (crate::inline), which a file has
     /// in place of blocks.
-    pub fn free_data(&mut self, ino: i64, from: i64) -> Result<()> {
+    pub fn free_data(&mut self, ino: Word, from: Word) -> Result<()> {
         let mut it = Item::new();
         loop {
             if !self.seek(&Key::extent(ino, from), true, &mut it)? {
@@ -341,7 +328,7 @@ impl<S: Store> Fs<S> {
                 // K_INLINE sorts after K_EXTENT, so this seek finds an
                 // inline file's value where it would find its extents:
                 // deleted by the key found, with no lookup of its own.
-                if from == 0 {
+                if from == Word::ZERO {
                     self.delete(&k)?;
                 }
                 return Ok(());
@@ -349,17 +336,18 @@ impl<S: Store> Fs<S> {
             if k.kind() != K_EXTENT {
                 return Ok(());
             }
-            let end = k.w[2];
             let Some(e) = Extent::from_value(it.value()) else {
                 return Err(E_IO);
             };
-            let (start, len, first) = (e.start, e.len, e.first(end));
+            let (start, len, first) = (e.start, e.len, e.first(k.w[2]));
             self.delete(&k)?;
-            let keep = (from - first).max(0); // blocks of it below from
-            for b in start + keep..start + len {
+            let keep = (from - first).max(Word::ZERO); // blocks of it below from
+            let mut b = start + keep;
+            while b < start + len {
                 self.release(b);
+                b = b + Word::ONE;
             }
-            if keep > 0 {
+            if keep > Word::ZERO {
                 // What stays keeps its birth and its sums, in the value
                 // `it` still holds; those of the blocks given back go.
                 let n = Extent::shorten(&mut it.value, keep);

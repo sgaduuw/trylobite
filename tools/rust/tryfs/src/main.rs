@@ -41,15 +41,17 @@ use std::process::ExitCode;
 use tryfs::check;
 use tryfs::inline::Span;
 use tryfs::key::NAME_LEN;
-use tryfs::layout::*;
+use tryfs::consts::*;
+use tryfs::layout;
 use tryfs::mem::MemStore;
 use tryfs::tree::Item;
 use tryfs::{Boot, Fs, Inode, Store, Super, Time};
+use trynum::{Tryte, Word};
 
 type Disk = Fs<MemStore>;
 
 /// What an E_ number is called.
-fn error_name(e: i64) -> String {
+fn error_name(e: tryfs::Error) -> String {
     let names = [
         (E_NOFS, "no filesystem"),
         (E_NOENT, "no such file or directory"),
@@ -65,25 +67,26 @@ fn error_name(e: i64) -> String {
         (E_BUSY, "busy"),
     ];
     match names.iter().find(|(n, _)| *n == e) {
-        Some((_, name)) => format!("{name} ({e})"),
-        None => format!("error {e}"),
+        Some((_, name)) => format!("{name} ({})", e.to_i64()),
+        None => format!("error {}", e.to_i64()),
     }
 }
 
-fn cps(s: &str) -> Vec<i32> {
-    s.chars().map(|c| c as i32).collect()
+/// A path's code points as trytes: one past a tryte is no name's.
+fn cps(s: &str) -> tryfs::Result<Vec<Tryte>> {
+    s.chars().map(|c| Word::from_i64(c as i64).and_then(Tryte::try_from_word).ok_or(E_INVAL)).collect()
 }
 
-fn text(cps: &[i32]) -> String {
-    cps.iter().map(|&c| char::from_u32(c as u32).unwrap_or('\u{fffd}')).collect()
+fn text(cps: &[Tryte]) -> String {
+    cps.iter().map(|&c| Word::from(c).to_u32().and_then(char::from_u32).unwrap_or('\u{fffd}')).collect()
 }
 
 fn now() -> Time {
-    if let Some(secs) = std::env::var("TRYFS_TIME").ok().and_then(|s| s.parse().ok()) {
-        return Time { secs, nanos: 0 };
+    if let Some(secs) = std::env::var("TRYFS_TIME").ok().and_then(|s| s.parse().ok()).and_then(Word::from_i64) {
+        return Time { secs, nanos: Word::ZERO };
     }
     let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-    Time { secs: d.as_secs() as i64, nanos: d.subsec_nanos() as i64 }
+    Time { secs: Word::new(d.as_secs() as i64), nanos: Word::new(d.subsec_nanos() as i64) }
 }
 
 fn read_trytes(file: &str) -> Result<Vec<i64>, String> {
@@ -94,7 +97,13 @@ fn read_trytes(file: &str) -> Result<Vec<i64>, String> {
     } else {
         std::fs::read(file).map_err(|e| format!("{file}: {e}"))?
     };
-    Ok(data.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as i64).collect())
+    let trytes: Vec<i64> = data.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as i64).collect();
+    // A tryte is within ±9,841: a file that holds anything else is not
+    // trytes, and its words would not be words.
+    if trytes.iter().any(|t| t.abs() > (layout::PAGE - 1) / 2) {
+        return Err(format!("{file}: not a file of trytes (one is past ±9,841)"));
+    }
+    Ok(trytes)
 }
 
 fn write_trytes(file: &str, trytes: &[i64]) -> Result<(), String> {
@@ -108,7 +117,8 @@ fn write_trytes(file: &str, trytes: &[i64]) -> Result<(), String> {
 
 fn load(image: &str) -> Result<Disk, String> {
     let data = std::fs::read(image).map_err(|e| format!("{image}: {e}"))?;
-    let mut fs = Fs::new(MemStore::from_image(&data));
+    let store = MemStore::from_image(&data).map_err(|e| format!("{image}: {}", error_name(e)))?;
+    let mut fs = Fs::new(store);
     fs.mount().map_err(|e| format!("{image}: {}", error_name(e)))?;
     fs.now = now();
     Ok(fs)
@@ -119,9 +129,9 @@ fn save(fs: &Disk, image: &str) -> Result<(), String> {
 }
 
 /// The directory a path's last name is in, and that name.
-fn parent(fs: &mut Disk, path: &str) -> tryfs::Result<(i64, Vec<i32>)> {
-    let p = cps(path);
-    if p.len() > PATH_MAX as usize {
+fn parent(fs: &mut Disk, path: &str) -> tryfs::Result<(Word, Vec<Tryte>)> {
+    let p = cps(path)?;
+    if p.len() > layout::PATH_MAX as usize {
         return Err(E_NAMETOOLONG); // as the file server has it
     }
     let last = fs.walk_path(ROOT_INO, &p)?;
@@ -142,20 +152,20 @@ fn put(fs: &mut Disk, path: &str, trytes: &[i64]) -> tryfs::Result<()> {
             ino
         }
         None => {
-            let program = trytes.len() >= 3 && tryfs::mem::join([trytes[0], trytes[1], trytes[2]]) == EXEC_MAGIC;
-            fs.create(dir, &name, T_FILE, if program { MODE_PROGRAM } else { MODE_FILE })?.ino
+            let program = trytes.len() >= 3 && tryfs::mem::join([trytes[0], trytes[1], trytes[2]]) == layout::EXEC_MAGIC;
+            fs.create(dir, &name, T_FILE, if program { Word::new(layout::MODE_PROGRAM) } else { MODE_FILE })?.ino
         }
     };
     // Through write_at, as the file server writes, a block's worth a
     // call: a file of at most INLINE_MAX trytes is kept inline.
-    for (k, chunk) in trytes.chunks(PAGE as usize).enumerate() {
-        fs.write_at(ino, k as i64 * PAGE, chunk.len() as i64, |st, s, at| {
+    for (k, chunk) in trytes.chunks(index(PAGE)).enumerate() {
+        fs.write_at(ino, word(k) * PAGE, word(chunk.len()), |st, s, at| {
             st.set_trytes_at(s, at, chunk);
             Ok(())
         })?;
     }
     let mut node = fs.iget(ino)?;
-    node.size = trytes.len() as i64;
+    node.size = word(trytes.len());
     node.mtime = fs.now;
     node.ctime = fs.now;
     fs.iput(&node)
@@ -163,18 +173,18 @@ fn put(fs: &mut Disk, path: &str, trytes: &[i64]) -> tryfs::Result<()> {
 
 /// The trytes of the file `path` names.
 fn get(fs: &mut Disk, path: &str) -> tryfs::Result<Vec<i64>> {
-    let ino = fs.resolve(ROOT_INO, &cps(path))?;
+    let ino = fs.resolve(ROOT_INO, &cps(path)?)?;
     let node = fs.iget(ino)?;
     if node.is_dir() {
         return Err(E_ISDIR);
     }
-    let mut out = Vec::with_capacity(node.size as usize);
-    while (out.len() as i64) < node.size {
+    let mut out = Vec::with_capacity(node.size.to_usize().unwrap_or(0));
+    while word(out.len()) < node.size {
         // Through read_at, as the file server reads: trytes only if they
         // are what was written, inline or in a block, and E_IO for damage.
         // To the end of the block or the file, whichever comes first.
-        let pos = out.len() as i64;
-        let n = (PAGE - pos % PAGE).min(node.size - pos) as usize;
+        let pos = word(out.len());
+        let n = index((PAGE - pos % PAGE).min(node.size - pos));
         match fs.read_at(ino, pos)? {
             // A MemStore's slot is its block.
             Span::At(s, at) => out.extend_from_slice(&fs.store.trytes(s as i64)[at..at + n]),
@@ -185,15 +195,15 @@ fn get(fs: &mut Disk, path: &str) -> tryfs::Result<Vec<i64>> {
 }
 
 fn time_json(t: Time) -> String {
-    format!("[{}, {}]", t.secs, t.nanos)
+    format!("[{}, {}]", t.secs.to_i64(), t.nanos.to_i64())
 }
 
 fn inode_json(fs: &mut Disk, name: Option<&str>, node: &Inode) -> tryfs::Result<String> {
     let mut blocks = 0;
     let mut it = Item::new();
-    let mut k = tryfs::Key::extent(node.ino, -1);
+    let mut k = tryfs::Key::extent(node.ino, -Word::ONE);
     while fs.seek(&k, true, &mut it)? && it.key.ino() == node.ino && it.key.kind() == K_EXTENT {
-        blocks += it.value[EX_LEN as usize];
+        blocks += it.value[EX_LEN].to_i64();
         k = it.key;
     }
     let name = match name {
@@ -202,15 +212,15 @@ fn inode_json(fs: &mut Disk, name: Option<&str>, node: &Inode) -> tryfs::Result<
     };
     Ok(format!(
         "{{{name}\"ino\": {}, \"type\": {}, \"mode\": {}, \"uid\": {}, \"gid\": {}, \"links\": {}, \"size\": {}, \"blocks\": {}, \"parent\": {}, \"atime\": {}, \"mtime\": {}, \"ctime\": {}, \"btime\": {}}}",
-        node.ino,
-        node.typ,
-        node.mode,
-        node.uid,
-        node.gid,
-        node.links,
-        node.size,
+        node.ino.to_i64(),
+        node.typ.to_i64(),
+        node.mode.to_i64(),
+        node.uid.to_i64(),
+        node.gid.to_i64(),
+        node.links.to_i64(),
+        node.size.to_i64(),
         blocks,
-        node.parent,
+        node.parent.to_i64(),
         time_json(node.atime),
         time_json(node.mtime),
         time_json(node.ctime),
@@ -219,15 +229,17 @@ fn inode_json(fs: &mut Disk, name: Option<&str>, node: &Inode) -> tryfs::Result<
 }
 
 /// The boot record's blocks: (first, count), if there is one.
-fn boot_record(fs: &Disk) -> Option<(i64, i64)> {
+fn boot_record(fs: &Disk) -> Option<(Word, Word)> {
     fs.boot.map(|b| (b.first, b.count))
 }
 
 /// No boot record: its blocks are free again.
 fn noboot(fs: &mut Disk) {
     if let Some((first, n)) = boot_record(fs) {
-        for b in first..first + n {
+        let mut b = first;
+        while b < first + n {
             fs.release(b);
+            b = b + Word::ONE;
         }
     }
     fs.boot = None;
@@ -235,26 +247,26 @@ fn noboot(fs: &mut Disk) {
 
 /// Put `image`'s trytes in the first run of free blocks long enough, and
 /// make the boot record name them.
-fn boot(fs: &mut Disk, image: &[i64], page: i64, entry: i64) -> tryfs::Result<()> {
+fn boot(fs: &mut Disk, image: &[i64], page: Word, entry: Word) -> tryfs::Result<()> {
     noboot(fs);
-    let n = (image.len() as i64 + PAGE - 1) / PAGE;
+    let n = word(image.len().div_ceil(index(PAGE)));
     let mut first = FS_SUPERS;
-    let mut run = 0;
+    let mut run = Word::ZERO;
     let mut b = FS_SUPERS;
     while run < n && b < fs.blocks {
         if fs.in_use(b) {
-            run = 0;
-            first = b + 1;
+            run = Word::ZERO;
+            first = b + Word::ONE;
         } else {
-            run += 1;
+            run = run + Word::ONE;
         }
-        b += 1;
+        b = b + Word::ONE;
     }
     if run < n {
         return Err(E_NOSPC);
     }
-    for (k, chunk) in image.chunks(PAGE as usize).enumerate() {
-        let b = first + k as i64;
+    for (k, chunk) in image.chunks(index(PAGE)).enumerate() {
+        let b = first + word(k);
         if !fs.alloc_at(b) {
             return Err(E_NOSPC); // the run is free, but filling it would take the reserve
         }
@@ -274,12 +286,12 @@ fn super_json(found: Super) -> String {
         Super::Good(seq) => ("good", Some(seq)),
         Super::TreeDamaged(seq) => ("tree damaged", Some(seq)),
     };
-    let seq = seq.map_or(String::from("null"), |s| s.to_string());
+    let seq = seq.map_or(String::from("null"), |s| s.to_i64().to_string());
     format!("{{\"state\": \"{state}\", \"seq\": {seq}}}")
 }
 
-fn list(blocks: impl Iterator<Item = i64>) -> String {
-    blocks.map(|b| b.to_string()).collect::<Vec<_>>().join(", ")
+fn list(blocks: impl Iterator<Item = Word>) -> String {
+    blocks.map(|b| b.to_i64().to_string()).collect::<Vec<_>>().join(", ")
 }
 
 /// The superblocks, and the blocks: "free" those the mounted tree and
@@ -289,33 +301,34 @@ fn list(blocks: impl Iterator<Item = i64>) -> String {
 /// take (`Fs::reserve`).
 fn info(fs: &mut Disk) -> tryfs::Result<String> {
     let supers: Vec<String> = fs.supers.iter().map(|&s| super_json(s)).collect();
-    let free = list((FS_SUPERS..fs.blocks).filter(|&b| !fs.in_use(b) || fs.is_held(b)));
-    let held = list((FS_SUPERS..fs.blocks).filter(|&b| fs.is_held(b)));
+    let all = || (FS_SUPERS.to_i64()..fs.blocks.to_i64()).map(Word::new);
+    let free = list(all().filter(|&b| !fs.in_use(b) || fs.is_held(b)));
+    let held = list(all().filter(|&b| fs.is_held(b)));
     let boot = match boot_record(fs) {
-        Some((first, n)) => format!("[{first}, {n}]"),
+        Some((first, n)) => format!("[{}, {}]", first.to_i64(), n.to_i64()),
         None => String::from("null"),
     };
-    let reserve = fs.reserve();
+    let reserve = fs.reserve().to_i64();
     Ok(format!(
         "{{\"blocks\": {}, \"disk_blocks\": {}, \"supers\": [{}], \"super\": {}, \"free\": [{free}], \"held\": [{held}], \"reserve\": {reserve}, \"inodes\": {}, \"next_ino\": {}, \"root\": {}, \"seq\": {}, \"boot\": {boot}}}",
-        fs.blocks,
+        fs.blocks.to_i64(),
         fs.store.len(),
         supers.join(", "),
         fs.super_used,
-        fs.inodes,
-        fs.next_ino,
-        fs.root,
-        fs.seq,
+        fs.inodes.to_i64(),
+        fs.next_ino.to_i64(),
+        fs.root.to_i64(),
+        fs.seq.to_i64(),
     ))
 }
 
-fn number(s: &str) -> Result<i64, String> {
-    s.parse().map_err(|_| format!("not a number: {s}"))
+fn number(s: &str) -> Result<Word, String> {
+    s.parse().ok().and_then(Word::from_i64).ok_or_else(|| format!("not a number: {s}"))
 }
 
 /// Run one command on a mounted filesystem: what to print.
 fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
-    let fail = |e: i64| error_name(e);
+    let fail = |e: tryfs::Error| error_name(e);
     let arg = |i: usize| args.get(i).copied().ok_or_else(|| format!("{}: too few arguments", args[0]));
     let out = match args[0] {
         "mkdir" => {
@@ -350,7 +363,7 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
             String::new()
         }
         "chmod" | "chown" | "utimes" => {
-            let ino = fs.resolve(ROOT_INO, &cps(arg(1)?)).map_err(fail)?;
+            let ino = fs.resolve(ROOT_INO, &cps(arg(1)?).map_err(fail)?).map_err(fail)?;
             let mut node = fs.iget(ino).map_err(fail)?;
             match args[0] {
                 "chmod" => node.mode = number(arg(2)?)?,
@@ -359,8 +372,8 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
                     node.gid = number(arg(3)?)?;
                 }
                 _ => {
-                    node.atime = Time { secs: number(arg(2)?)?, nanos: 0 };
-                    node.mtime = Time { secs: number(arg(3)?)?, nanos: 0 };
+                    node.atime = Time { secs: number(arg(2)?)?, nanos: Word::ZERO };
+                    node.mtime = Time { secs: number(arg(3)?)?, nanos: Word::ZERO };
                 }
             }
             node.ctime = fs.now;
@@ -368,7 +381,7 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
             String::new()
         }
         "ls" => {
-            let dir = fs.resolve(ROOT_INO, &cps(arg(1)?)).map_err(fail)?;
+            let dir = fs.resolve(ROOT_INO, &cps(arg(1)?).map_err(fail)?).map_err(fail)?;
             if !fs.iget(dir).map_err(fail)?.is_dir() {
                 return Err(fail(E_NOTDIR));
             }
@@ -376,10 +389,10 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
             let mut it = Item::new();
             let mut after = None;
             while fs.next_entry(dir, after.as_ref(), &mut it).map_err(fail)? {
-                let mut name = [0; NAME_LEN];
+                let mut name = [Tryte::ZERO; NAME_LEN];
                 let n = it.key.name(&mut name);
                 let key = it.key;
-                let node = fs.iget(it.value[DE_INO as usize]).map_err(fail)?;
+                let node = fs.iget(it.value[DE_INO]).map_err(fail)?;
                 lines += &inode_json(fs, Some(&text(&name[..n])), &node).map_err(fail)?;
                 lines.push('\n');
                 after = Some(key);
@@ -388,7 +401,7 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
         }
         "stat" | "istat" => {
             let ino = match args[0] {
-                "stat" => fs.resolve(ROOT_INO, &cps(arg(1)?)).map_err(fail)?,
+                "stat" => fs.resolve(ROOT_INO, &cps(arg(1)?).map_err(fail)?).map_err(fail)?,
                 _ => number(arg(1)?)?,
             };
             let node = fs.iget(ino).map_err(fail)?;
@@ -396,9 +409,11 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
             let mut data = Vec::new();
             // An inline file has no data blocks, not one hole.
             let inline = fs.get(&tryfs::Key::inline(ino), &mut Item::new()).map_err(fail)?;
-            let files = if node.is_dir() || inline { 0 } else { (node.size + PAGE - 1) / PAGE };
-            for fb in 0..files {
-                data.push(fs.bmap(ino, fb).map_err(fail)?.to_string());
+            let files = if node.is_dir() || inline { Word::ZERO } else { (node.size + PAGE - Word::ONE) / PAGE };
+            let mut fb = Word::ZERO;
+            while fb < files {
+                data.push(fs.bmap(ino, fb).map_err(fail)?.to_i64().to_string());
+                fb = fb + Word::ONE;
             }
             format!("{}, \"data\": [{}]}}\n", &json[..json.len() - 1], data.join(", "))
         }
@@ -406,7 +421,8 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
         "check" => {
             let bad = check::check(fs);
             if !bad.is_empty() {
-                return Err(bad.join("\n"));
+                // Each finding's text, a line each but the last.
+                return Err(bad.iter().map(|e| e.text()).collect::<Vec<_>>().join("\n"));
             }
             String::new()
         }
@@ -436,7 +452,7 @@ fn run(args: &[String]) -> Result<(), String> {
             if disk < blocks {
                 return Err(String::from("the disk is smaller than the filesystem"));
             }
-            let mut fs = Fs::new(MemStore::new(disk as usize));
+            let mut fs = Fs::new(MemStore::new(disk.to_usize().unwrap_or(0)));
             fs.now = now();
             fs.format(blocks).map_err(error_name)?;
             save(&fs, image)
