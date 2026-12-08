@@ -348,7 +348,7 @@ impl Neg for Word {
 
 /// Ruling 5: the order is `wcmp`'s on detrytus.
 impl Ord for Word {
-    #[inline]
+    #[inline(always)]
     fn cmp(&self, o: &Word) -> Ordering {
         sys::wcmp(self.0, o.0).cmp(&0)
     }
@@ -363,7 +363,7 @@ impl Ord for Word {
 }
 
 impl PartialOrd for Word {
-    #[inline]
+    #[inline(always)]
     fn partial_cmp(&self, o: &Word) -> Option<Ordering> {
         Some(self.cmp(o))
     }
