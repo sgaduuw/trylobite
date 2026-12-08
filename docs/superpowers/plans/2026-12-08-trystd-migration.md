@@ -1,0 +1,171 @@
+# trystd and the small libraries onto trynum (#221, migration step 2)
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** `crates/trystd`, `tryhttp`, `tryssh`, `trysvc` and `trycrypto` move onto `trynum`. Programs get a printing API without `core::fmt`: the typed writer with `say!`/`sayln!` on top. `crates/trystd/build.rs` emits typed layout constants, so `tryfs::consts` folds away. The libraries' baseline entries fall to zero, except the recorded exceptions below.
+
+**Issue:** #221 (sub-issue of #210). The programs that use all this move in #223, so this step adds the new API beside the old one and removes nothing programs still call.
+
+**Spec and precedent:**
+- `docs/superpowers/specs/2026-12-06-rust-subset-design.md`.
+- `docs/rust-subset.md`.
+- `docs/superpowers/plans/2026-12-06-tryfs-migration.md`, #220's plan. Its patterns and the owner's answers there are this plan's defaults:
+  - `Word` for values, `usize` for indices;
+  - `Word::from_i64_unchecked` for trusted `lw` loads, with a `SAFETY` line;
+  - `#[cfg_attr(test, derive(Debug))]`, with no feature;
+  - ternary first: `Word`'s order comes from `wcmp`;
+  - comparisons always inlined.
+
+## Owner's decisions (2026-12-08)
+
+- **Printing: option 2 with option 1's sugar.** A typed writer: a sink with `emit(piece)`, where each piece writes itself, and formats are typed values, not format strings. On top sit two sequencing macros, `say!` and `sayln!`, which only expand to `emit` calls.
+- **Names: `say!` and `sayln!`.** They pair like `print!`/`println!` but are new names, so nobody mistakes them for std's.
+
+## What exists today (and changes the shape)
+
+`trystd` already has a builder without `core::fmt`: `io::Line`, used 202 times across 54 programs (`Line::new().str("wc: ").str(name).error(&e).eprint()`). It was built because `core::fmt` costs about 6,000 trytes per program and about 1,000 steps per number.
+- It already holds the writing half of option 2: a fixed 512-byte buffer on the stack, written in one go.
+- What it lacks:
+  - typed pieces (`num` takes an `i64`);
+  - ternary formats;
+  - a trait other types can implement;
+  - the macros.
+
+So this plan **grows `Line` into the sink** rather than adding a second API. The existing methods stay as thin wrappers over `emit` while #223 moves callers.
+
+## Global Constraints
+
+- **Behaviour.** The ABI, the message layouts, the on-disk format and program output don't change: every byte the suite asserts stays the same.
+- **The baseline only falls.**
+  - The libraries go to zero except the exceptions listed under Rulings.
+  - A program's entries may rise only where an interface change forces a conversion at its edge, raised by hand with the reason in the PR. Keep that rare: prefer adding the typed API beside the old one.
+- **Performance.** `make benchmark` (the current base is 190,867,983 steps after #220) and the size of the small `bin/` programs (pages, as the `Line` comment explains) are measured before and after on matched builds. A regression over 1%, or a program growing into another page, is explained or fixed.
+- **Repository rules.** No em-dashes or double hyphens in prose; comments explain why. Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Never force-push; merge main into the branch when it moves.
+
+## Rulings (plan-level; for the owner's review)
+
+1. **`Line` becomes the sink.**
+   - `pub trait Piece { fn emit_to(&self, line: &mut Line); }`, implemented for `&str`, `&[u8]`, `u8` (one octet), `Word`, `Tryte`, `Trit`, `B32` (as decimal) and the format values.
+   - `Line::emit<P: Piece>(&mut self, p: P) -> &mut Line`.
+   - `print`, `eprint`, `println` and `eprintln` stay as they are.
+   - The existing `str`, `bytes`, `byte`, `str_left`, `num`, `num_right`, `millis` and `error` stay as wrappers. `num(i64)` and `num_right` keep their signatures until #223, then go.
+   - Overflow past `LINE_MAX` is dropped, as today.
+2. **Formats are typed values** in `trystd::io::fmt2` (or a better name the implementer proposes; not `fmt`, which would shadow core's in readers' minds):
+   - **Fields:** `Pad0(piece, width)` (zeros on the left, for numbers), `Right(piece, width)` and `Left(piece, width)` (spaces).
+   - **Ternary:** `Tern(word)` writes balanced-ternary digits with `+0-`, no leading zeros, `0` for zero. `Hept(word)` writes base 27, three trits a digit, with a documented digit alphabet; the implementer proposes one and the owner confirms it in review.
+   - **Binary, only on binary types:** `Hex(b32)`, `Oct(b32)` (the one `{:03o}` today is a file mode). There is no `Hex` of a `Word`; the types keep binary radices off ternary values.
+   - **Time:** `Millis(duration)` replaces `Line::millis`.
+   - The digit writers for `Tern` and `Hept` go into `trynum` beside `Word::write_decimal` (`write_tern`, `write_hept`), since the type owns how it is spelled.
+3. **`say!` and `sayln!`** are `macro_rules`:
+   - `say!(line; a, b, c)` expands to `line.emit(a).emit(b).emit(c)`.
+   - The forms without `line;` write a fresh `Line` to standard output: `say!(a, b)` and `sayln!(a, b)`.
+   - `esay!` and `esayln!` do the same for standard error.
+   - The macros add nothing else, so every call site can be written as plain `emit` calls, and the subset compiler needs only simple `macro_rules`.
+4. **The old `print!`, `println!`, `eprint!`, `eprintln!` and `trystd::io::Write::write_fmt` stay until #223 has moved every caller.** Their `core::fmt` plumbing is a recorded transitional exception (`core-fmt`, `fmt-macro`) in `io.rs` and `lib.rs`, with the reason "removed with the last caller in #223". #223's plan ends by deleting them, and the exception with them.
+5. **Typed layout constants from `build.rs`.**
+   - For every constant, `build.rs` writes the raw `i64`/`i32` as today, plus two typed views:
+     - `layout::word::NAME: Word`, for every constant, since every one is in a word's range; checked by the generator, failing the build otherwise;
+     - `layout::index::NAME: usize`, for those that are non-negative and fit 32 bits.
+   - A module picks the view it means: `use crate::layout::word::*` for values, `layout::index::N_COUNT` for offsets.
+   - `tryfs::consts`'s two macros and lists go. Its `index()` and `word()` helpers stay, and move to `trynum` if `trystd` needs them too.
+   - The kernel, fsd and ipd keep reading the raw `i64` constants until their own migrations.
+6. **The program-facing API: typed additions, old signatures kept until #223.**
+   - Process IDs: `process::id`, `Child::id`.
+   - Thread IDs: `Thread::id`.
+   - Seconds: `os::Info::time`, `SystemTime::unix_seconds`.
+   - File sizes and positions: `Metadata::len`, `seek`.
+   - Byte counts returned by `read`/`write` stay `usize` (indices into a buffer).
+
+   Where a function returns a binary integer today, add the `Word` form beside it under a clear name, or change it if it has no callers outside the libraries. The old form goes in #223. Times that need more than a word (the 54-trit clock) are `DWord`. `Duration` keeps std's shape (`as_secs`, `subsec_nanos`) with `Word` and `DWord` inside.
+7. **`Arc` is a recorded exception** (`alloc-other`) in `trystd::sync` and `thread`, and in `tryssh::transport`. Replacing it would mean hand-written reference counting with `unsafe`, and the subset's anti-goal forbids rules that push code towards more `unsafe`. `docs/rust-subset.md` lists `Arc` as allowed, under limits. **This needs the owner's agreement in review.**
+8. **The thread start trampoline loses its `dyn`.** `thread::spawn` boxes `Box<dyn FnOnce()>` to cross the raw start pointer. A generic trampoline (`extern "C" fn start<F: FnOnce()>(arg: *mut u8)`, monomorphised per closure, given the boxed `F` as the argument) does the same with no trait object.
+9. **`build.rs` is host-only.** Its `int-binary` is already exempt. Its 4 `alloc-other` (a `HashMap`) become a `Vec` of pairs: the script reads one file once, so speed doesn't matter.
+10. **`io::Error`'s and `PoisonError`'s `Debug` go,** with the `unwrap()` calls that need them:
+    - `thread.rs`'s `LOCK.lock().unwrap()` becomes explicit handling: a poisoned lock aborts with a message.
+    - `io::Error` keeps `kind()` and its non-`fmt` description.
+    - `io::ErrorKind`'s derive becomes `cfg_attr(test)`.
+    - Check every caller in `bin/`, `sbin/` and `tests/` for `unwrap()` and `expect()` on these types first. Those callers get explicit handling here, not in #223, or the build breaks.
+
+## Review Focus
+
+1. **Output is byte-for-byte unchanged.** Every `Line` wrapper writes exactly what it wrote before. Each new format value writes what the format-string form it replaces wrote (`{:02}`, `{:>5}`, `{:<16}`, `{:03o}`, `{}` of a negative number). Test each against the old function's output, computed at the base commit and pinned. (Task 1.)
+2. **Ternary spellings at the edges.** `Tern` and `Hept` of `0`, `±1`, `Word::MAX`, `Word::MIN` and `±9,841`. Both must round-trip: a parser in the test reads the text back to the same `Word`. `Hept`'s alphabet is documented in one place. (Task 1.)
+3. **Programs stay in their pages.** The small `bin/` programs that `Line` keeps under half a page must not grow into another page from the trait's monomorphisation. Report each program's size before and after for the ten smallest, and any program that changes page count. (Task 1 and Task 5.)
+4. **Typed constants agree with the raw ones.** Every `layout::word::NAME` equals `Word::new(layout::NAME)`, and every `layout::index::NAME` equals `layout::NAME as usize`. The generator refuses a constant outside a word's range. Folding `tryfs::consts` changes no `tryfs` behaviour: #220's H1 to H3 checks still hold. (Task 2.)
+5. **No caller breaks on a removed `Debug`.** Before the `Debug` impls go, find every `unwrap()`/`expect()`/`{:?}` on `io::Error`, `io::ErrorKind` or `PoisonError` across the tree, and handle each. The full suite proves it. (Task 4.)
+
+---
+
+### Task 1: printing: pieces, formats, `say!`
+
+**Files:**
+- `crates/trynum/src/word.rs` (`write_tern`, `write_hept`; tests).
+- `crates/trystd/src/io.rs` (`Piece`, `Line::emit`, the wrappers kept).
+- A new `crates/trystd/src/io/` module, or a section, for the format values.
+- `crates/trystd/src/lib.rs` (`say!`, `sayln!`, `esay!`, `esayln!`, exported).
+- Tests in both crates, and a guest test (`tests/rsay.rs` with `tests/test_say.py`) that checks every piece and format on detrytus against Python.
+
+- [ ] **Step 1: Pin today's output.** At the base commit, add tests recording what `Line::num`, `num_right`, `str_left`, `millis` and `error` write for edge inputs, and what `{:02}`, `{:06}`, `{:>5}`, `{:<16}` and `{:03o}` write through `format!` for the same inputs, in host tests. Commit these separately, passing on the old code.
+- [ ] **Step 2: Write the failing tests.**
+  - Each `Piece` and format value matches the pinned output.
+  - `Tern` and `Hept` round-trip at the edges (Review Focus 2).
+  - The macros expand to the same bytes as the plain `emit` chain.
+  - The guest test passes on detrytus.
+- [ ] **Step 3: Implement.** Rulings 1 to 3.
+- [ ] **Step 4: Measure sizes and the benchmark** (Review Focus 3).
+- [ ] **Step 5: Commit:** `trystd: pieces, formats and say!/sayln!, without core::fmt (#221)`.
+
+### Task 2: typed layout constants
+
+**Files:** `crates/trystd/build.rs` (ruling 5, ruling 9), `crates/tryfs/src/consts.rs` (fold) and the `tryfs` modules that use it, and tests.
+
+- [ ] **Step 1: Write the failing test** for Review Focus 4: a host test in `trystd`, or a build-time check, that the typed views equal the raw constants for every name.
+- [ ] **Step 2: Implement the views.** Move `tryfs` onto them, deleting the two macros and their lists.
+- [ ] **Step 3: Run the checks.** #220's H1 (tryfs host tests, both builds) and H2/H3 (the host tool writes and reads the same image as at the base) still hold. `make kernel` builds fsd, and its image size is unchanged or reported.
+- [ ] **Step 4: Commit:** `build: typed layout constants; tryfs::consts folds away (#221)`.
+
+### Task 3: `trystd`'s internals
+
+**Files:** `crates/trystd/src/*.rs`, excluding the printing done in Task 1.
+- 486 `int-binary` go to `Word`/`usize`/`B32`, with ruling 6 for the program-facing API.
+- 64 `unsafe-no-safety`: a `SAFETY` comment on each, saying why it is sound. Most are system-call wrappers.
+- 2 `dyn-trait` (ruling 8).
+- `alloc-other`: ruling 7 exceptions recorded.
+
+- [ ] **Step 1: Pin today's behaviour.** Wherever an integer's meaning matters (times, the clock join `(high << 32) | low`, process IDs, file sizes), add host or guest tests recording today's results at the edges, before changing anything.
+- [ ] **Step 2: Migrate module by module.** The order is: `sys`, `heap`, `random`, `time`, `os`, `env`, `users`, `fs`, `net`, `process`, `signal`, `sync`, `thread`, `console`. Run `trystd`'s host tests and the guest tests that use each module (`tests/rstd.rs` and others) as each module lands.
+- [ ] **Step 3: Lower the baseline.** Record the exceptions in `docs/rust-subset.md`. Any program entry that rose because of an interface change is raised by hand, with the reason.
+- [ ] **Step 4: Commit,** one commit per module group.
+
+### Task 4: `Debug` and the `unwrap()`s
+
+**Files:** `trystd`'s `io.rs`, `sync.rs`, `thread.rs`, the `derive(Debug)` sites (39) moved to `cfg_attr(test)`, and the callers across `bin/`, `sbin/` and `tests/` found by Review Focus 5.
+
+- [ ] **Step 1: Search, and write tests.** List every use of `Debug` on these types in the tree (`git grep` for `unwrap()`/`expect(`/`{:?}` on them; compile with the impls removed to find the rest). Write a test for the poisoned-lock path's new message.
+- [ ] **Step 2: Implement ruling 10.**
+- [ ] **Step 3: Run the full suite.**
+- [ ] **Step 4: Commit:** `trystd: Debug only in test builds; no unwrap needs it (#221)`.
+
+### Task 5: the small libraries, docs, gates
+
+**Files:**
+- `tryhttp` (`int-binary` 35, `core-fmt` 8, `fmt-macro` 8, `derive-debug` 7). Its formatting moves to pieces; HTTP's numbers stay `usize` or `Word` as fits.
+- `tryssh` (`int-binary` 42; `alloc-other` 6, the `Arc` exception from ruling 7). SSH's wire integers are binary by nature, so `B32`, and the `trycrypto` boundary stays.
+- `trysvc` (1).
+- `trycrypto` (`fmt-macro` 1).
+- `docs/rust-subset.md`: the new printing API, the Today column, the exceptions with their reasons.
+- `AGENTS.md`: how programs print now (point at `say!`), so new code uses it.
+- `CONTEXT.md`: an entry with these rulings and the measurements.
+
+- [ ] **Step 1: Migrate each crate,** running its host tests (`tryhttp` has them; the others are covered by the suite's sshd, httpd and svcd tests).
+- [ ] **Step 2: Measure on matched builds:** `make benchmark`, the small programs' sizes, and httpd's and sshd's own tests.
+- [ ] **Step 3: Run the gates.** Host tests in every crate (debug and release where CI runs both), the full suite, ruff check and format, and `uv run python tools/subset.py` exiting 0 with the libraries at zero apart from the recorded exceptions.
+- [ ] **Step 4: Commit.** Then the final review and the PR flow. Suggested PR split, as #220 did:
+  - PR 1: Tasks 1 and 2, the printing API and the constants. Programs can start using `say!` right away.
+  - PR 2: Tasks 3 to 5.
+
+## Open questions for the owner (raised in review, not blocking the start)
+
+- **Ruling 7, the `Arc` exception:** agree, or prefer another route?
+- **`Hept`'s digit alphabet:** the implementer proposes one in Task 1.
+- **Ruling 4, timing:** do the old `print!` family and `Write::write_fmt` stay until #223 ends? This plan assumes yes.
