@@ -15,16 +15,16 @@ use crate::data_tests::extents;
 use crate::fs::{Fs, Time};
 use crate::inline::Span;
 use crate::inline_tests::{read, write};
-use crate::layout::*;
-use crate::consts::E_NOSPC;
+use crate::consts::*;
+use crate::layout;
 use crate::mem::MemStore;
-use crate::tests::{cps, names, new, ok};
+use crate::tests::{cps, names, new, ok, w};
 
 /// Every file's trytes, by name; all files are in the root.
 type Model = BTreeMap<String, Vec<i64>>;
 
 const NAMES: [&str; 6] = ["f0", "f1", "f2", "f3", "f4", "f5"];
-const NOW: Time = Time { secs: 1_800_000_000, nanos: 5 };
+const NOW: Time = Time { secs: w(1_800_000_000), nanos: w(5) };
 
 /// xorshift64*: deterministic, so that a failing seed fails again.
 struct Rng(u64);
@@ -48,13 +48,13 @@ impl Rng {
 }
 
 fn ino_of(fs: &mut Fs<MemStore>, name: &str) -> i64 {
-    fs.resolve(ROOT_INO, &cps(name)).unwrap_or_else(|e| panic!("{name}: {e:?}"))
+    (fs.resolve(ROOT_INO, &cps(name)).unwrap_or_else(|e| panic!("{name}: {e:?}"))).to_i64()
 }
 
 /// Every file on `fs` and its trytes, read through read_at.
 fn state(fs: &mut Fs<MemStore>) -> Model {
     let mut out = Model::new();
-    for name in names(fs, ROOT_INO) {
+    for name in names(fs, ROOT_INO.to_i64()) {
         let ino = ino_of(fs, &name);
         out.insert(name, read(fs, ino).unwrap());
     }
@@ -71,7 +71,7 @@ fn read_some(fs: &mut Fs<MemStore>, rng: &mut Rng, model: &Model, what: &str) {
     let name = rng.pick(&files);
     let data = &model[name];
     let pos = rng.range(0, data.len() as i64 - 1);
-    let n = (PAGE - pos % PAGE).min(data.len() as i64 - pos) as usize;
+    let n = (layout::PAGE - pos % layout::PAGE).min(data.len() as i64 - pos) as usize;
     let ino = ino_of(fs, name);
     let want = &data[pos as usize..pos as usize + n];
     // As if the file's windows had been taken and read again, which a
@@ -82,7 +82,7 @@ fn read_some(fs: &mut Fs<MemStore>, rng: &mut Rng, model: &Model, what: &str) {
             fs.store.uncheck(b as usize);
         }
     }
-    match fs.read_at(ino, pos).unwrap_or_else(|e| panic!("{what}: read {name} at {pos}: {e:?}")) {
+    match fs.read_at(w(ino), w(pos)).unwrap_or_else(|e| panic!("{what}: read {name} at {pos}: {e:?}")) {
         Span::Zeros => assert!(want.iter().all(|&t| t == 0), "{what}: {name} at {pos} read as zeros"),
         // A MemStore's slot is its block.
         Span::At(s, i) => assert_eq!(&fs.store.trytes(s as i64)[i..i + n], want, "{what}: {name} at {pos}"),
@@ -105,11 +105,11 @@ fn change(fs: &mut Fs<MemStore>, rng: &mut Rng, model: &mut Model) -> crate::Res
             let (pos, n) = match rng.range(0, 4) {
                 0 => (rng.range(0, 1500), rng.range(1, 300)),            // within INLINE_MAX
                 1 => (rng.range(1800, 2300), rng.range(1, 500)),         // across it
-                2 => (rng.range(PAGE, 6 * PAGE - 600), rng.range(1, 500)), // a hole before
-                3 => (rng.range(0, 7) * PAGE, PAGE),                     // a whole block
+                2 => (rng.range(layout::PAGE, 6 * layout::PAGE - 600), rng.range(1, 500)), // a hole before
+                3 => (rng.range(0, 7) * layout::PAGE, layout::PAGE),     // a whole block
                 _ => (size, rng.range(1, 400)),                          // an append
             };
-            let trytes: Vec<i64> = (0..n).map(|_| rng.range(-(PAGE / 2), PAGE / 2)).collect();
+            let trytes: Vec<i64> = (0..n).map(|_| rng.range(-(layout::PAGE / 2), layout::PAGE / 2)).collect();
             let ino = ino_of(fs, name);
             write(fs, ino, pos, &trytes)?;
             let data = model.get_mut(name).unwrap();
@@ -121,7 +121,7 @@ fn change(fs: &mut Fs<MemStore>, rng: &mut Rng, model: &mut Model) -> crate::Res
         }
         6 => {
             let ino = ino_of(fs, name);
-            fs.truncate(ino)?;
+            fs.truncate(w(ino))?;
             model.get_mut(name).unwrap().clear();
         }
         7 => {

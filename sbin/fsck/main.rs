@@ -264,8 +264,8 @@ fn run() -> i32 {
                     println!("{b}");
                 }
                 if verbose {
-                    let used = fs.blocks - fs.free_blocks();
-                    println!("{} inodes, {used} of {} blocks in use, commit {}", fs.inodes, fs.blocks, fs.seq);
+                    let used = (fs.blocks - fs.free_blocks()).to_i64();
+                    println!("{} inodes, {used} of {} blocks in use, commit {}", fs.inodes.to_i64(), fs.blocks.to_i64(), fs.seq.to_i64());
                 }
                 if bad.is_empty() { SOUND } else { UNSOUND }
             }

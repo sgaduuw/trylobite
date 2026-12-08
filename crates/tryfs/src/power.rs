@@ -10,11 +10,11 @@ use std::vec::Vec;
 use crate::check::check;
 use crate::data_tests::put;
 use crate::fs::{Fs, Super, Time};
-use crate::layout::*;
-use crate::consts::{E_IO, E_NOSPC};
+use crate::consts::*;
+use crate::layout;
 use crate::mem::MemStore;
 use crate::store::Store;
-use crate::tests::{counts_ok, cps, flip, names, remount};
+use crate::tests::{counts_ok, cps, flip, names, remount, w, PAGE_LEN};
 use crate::Result;
 
 /// A change, committed on its own as the file server commits each call.
@@ -42,16 +42,16 @@ pub(crate) enum Op {
 pub(crate) const OPS: &[Op] = &[
     Op::Put("/a", 1),
     Op::Put("/s", 100),
-    Op::Put("/t", INLINE_MAX as usize),
+    Op::Put("/t", layout::INLINE_MAX as usize),
     Op::Mkdir("/d"),
     Op::Put("/d/u", 2000),
-    Op::Put("/w", INLINE_MAX as usize),
+    Op::Put("/w", layout::INLINE_MAX as usize),
     Op::WriteAt("/s", 50, 3, 2500),
     Op::Rename("/t", "/d/u"),
     Op::Put("/d/u", 5),
     Op::WriteAt("/d/u", 2100, 4, 200),
-    Op::Put("/d/b", 2 * PAGE as usize + 5),
-    Op::Put("/a", 3 * PAGE as usize),
+    Op::Put("/d/b", 2 * PAGE_LEN + 5),
+    Op::Put("/a", 3 * PAGE_LEN),
     Op::Rename("/d/b", "/c"),
     Op::Many(300),
     Op::Put("/m15x", 10),
@@ -70,10 +70,10 @@ pub(crate) const OPS: &[Op] = &[
 pub(crate) type State = BTreeMap<String, Option<Vec<i64>>>;
 
 const DISK_BLOCKS: usize = 60;
-const NOW: Time = Time { secs: 1_800_000_000, nanos: 5 };
+const NOW: Time = Time { secs: w(1_800_000_000), nanos: w(5) };
 /// A time after [`NOW`], for a call whose modification time must tell
 /// whether it reached the disk.
-const LATER: Time = Time { secs: 1_800_000_060, nanos: 0 };
+const LATER: Time = Time { secs: w(1_800_000_060), nanos: w(0) };
 
 /// `n` trytes that differ from path to path and from length to length,
 /// each in the balanced range (a tryte has PAGE values, 3^9). The length
@@ -81,15 +81,15 @@ const LATER: Time = Time { secs: 1_800_000_060, nanos: 0 };
 /// contents from its first tryte: a block of the old file overwritten in
 /// place before the superblock must show in the state before.
 fn pattern(path: &str, n: usize) -> Vec<i64> {
-    let seed = path.chars().fold(7 + n as i64, |h, c| (h * 31 + c as i64) % PAGE);
-    (0..n as i64).map(|i| (seed + i * 7919) % PAGE - PAGE / 2).collect()
+    let seed = path.chars().fold(7 + n as i64, |h, c| (h * 31 + c as i64) % layout::PAGE);
+    (0..n as i64).map(|i| (seed + i * 7919) % layout::PAGE - layout::PAGE / 2).collect()
 }
 
 /// The directory a path's last name is in, and that name.
 fn parent(fs: &mut Fs<MemStore>, path: &str) -> Result<(i64, Vec<trynum::Tryte>)> {
     let p = cps(path);
     let last = fs.walk_path(ROOT_INO, &p)?;
-    Ok((last.dir, p[last.start..last.end].to_vec()))
+    Ok((last.dir.to_i64(), p[last.start..last.end].to_vec()))
 }
 
 /// Do `op`, uncommitted. A put is the host tool's: create or truncate,
@@ -98,42 +98,42 @@ pub(crate) fn apply(fs: &mut Fs<MemStore>, op: &Op) -> Result<()> {
     match *op {
         Op::Put(path, n) => {
             let (dir, name) = parent(fs, path)?;
-            let node = fs.iget(dir)?;
+            let node = fs.iget(w(dir))?;
             let ino = match fs.lookup(&node, &name)? {
                 Some(ino) => {
                     fs.truncate(ino)?;
                     ino
                 }
-                None => fs.create(dir, &name, T_FILE, MODE_FILE)?.ino,
+                None => fs.create(w(dir), &name, T_FILE, MODE_FILE)?.ino,
             };
-            for (k, chunk) in pattern(path, n).chunks(PAGE as usize).enumerate() {
-                fs.write_at(ino, k as i64 * PAGE, chunk.len() as i64, |st, s, at| {
+            for (k, chunk) in pattern(path, n).chunks(PAGE_LEN).enumerate() {
+                fs.write_at(ino, w(k as i64 * layout::PAGE), w(chunk.len() as i64), |st, s, at| {
                     st.set_trytes_at(s, at, chunk);
                     Ok(())
                 })?;
             }
             let mut node = fs.iget(ino)?;
-            node.size = n as i64;
+            node.size = w(n as i64);
             node.mtime = fs.now;
             node.ctime = fs.now;
             fs.iput(&node)
         }
         Op::Mkdir(path) => {
             let (dir, name) = parent(fs, path)?;
-            fs.create(dir, &name, T_DIR, MODE_DIR).map(|_| ())
+            fs.create(w(dir), &name, T_DIR, MODE_DIR).map(|_| ())
         }
         Op::Rename(from, to) => {
             let (fdir, fname) = parent(fs, from)?;
             let (tdir, tname) = parent(fs, to)?;
-            fs.rename(fdir, &fname, tdir, &tname)
+            fs.rename(w(fdir), &fname, w(tdir), &tname)
         }
         Op::Unlink(path) => {
             let (dir, name) = parent(fs, path)?;
-            fs.unlink(dir, &name)
+            fs.unlink(w(dir), &name)
         }
         Op::Rmdir(path) => {
             let (dir, name) = parent(fs, path)?;
-            fs.rmdir(dir, &name)
+            fs.rmdir(w(dir), &name)
         }
         Op::Many(n) => {
             for i in 0..n {
@@ -144,7 +144,7 @@ pub(crate) fn apply(fs: &mut Fs<MemStore>, op: &Op) -> Result<()> {
         Op::Overwrite(path, fb, with, n) => {
             fs.now = LATER;
             let ino = fs.resolve(ROOT_INO, &cps(path))?;
-            put(fs, ino, fb, &std::vec![with; n])?;
+            put(fs, ino.to_i64(), fb, &std::vec![with; n])?;
             let mut node = fs.iget(ino)?;
             node.mtime = fs.now;
             fs.iput(&node)
@@ -152,7 +152,7 @@ pub(crate) fn apply(fs: &mut Fs<MemStore>, op: &Op) -> Result<()> {
         Op::WriteAt(path, pos, with, n) => {
             fs.now = LATER;
             let ino = fs.resolve(ROOT_INO, &cps(path))?;
-            crate::inline_tests::write(fs, ino, pos, &std::vec![with; n])?;
+            crate::inline_tests::write(fs, ino.to_i64(), pos, &std::vec![with; n])?;
             let mut node = fs.iget(ino)?;
             node.mtime = fs.now;
             fs.iput(&node)
@@ -163,21 +163,21 @@ pub(crate) fn apply(fs: &mut Fs<MemStore>, op: &Op) -> Result<()> {
 /// Every path under the root and its contents.
 pub(crate) fn state(fs: &mut Fs<MemStore>) -> State {
     let mut out = State::new();
-    walk(fs, ROOT_INO, "", &mut out);
+    walk(fs, ROOT_INO.to_i64(), "", &mut out);
     out
 }
 
 fn walk(fs: &mut Fs<MemStore>, dir: i64, prefix: &str, out: &mut State) {
-    let node = fs.iget(dir).unwrap();
+    let node = fs.iget(w(dir)).unwrap();
     for name in names(fs, dir) {
         let path = std::format!("{prefix}/{name}");
         let ino = fs.lookup(&node, &cps(&name)).unwrap().unwrap();
         let it = fs.iget(ino).unwrap();
         if it.is_dir() {
             out.insert(path.clone(), None);
-            walk(fs, ino, &path, out);
+            walk(fs, ino.to_i64(), &path, out);
         } else {
-            let data = crate::inline_tests::read(fs, ino).unwrap();
+            let data = crate::inline_tests::read(fs, ino.to_i64()).unwrap();
             out.insert(path, Some(data));
         }
     }
@@ -200,7 +200,7 @@ pub(crate) fn mounted(image: &[u8], what: impl core::fmt::Display) -> Fs<MemStor
 pub(crate) fn images() -> Vec<(Vec<u8>, State)> {
     let mut fs = Fs::new(MemStore::new(DISK_BLOCKS));
     fs.now = NOW;
-    fs.format(DISK_BLOCKS as i64).unwrap();
+    fs.format(w(DISK_BLOCKS as i64)).unwrap();
     let mut image = fs.store.image();
     let mut steps = Vec::new();
     for op in OPS {
@@ -243,16 +243,16 @@ pub(crate) fn cut_run(before: &[u8], op: &Op, k: usize, torn: usize) -> (Result<
 fn full_image() -> Vec<u8> {
     let mut fs = Fs::new(MemStore::new(DISK_BLOCKS));
     fs.now = NOW;
-    fs.format(DISK_BLOCKS as i64).unwrap();
+    fs.format(w(DISK_BLOCKS as i64)).unwrap();
     apply(&mut fs, &Op::Put("/keep", 1)).unwrap();
     fs.commit().unwrap();
     let big = fs.create(ROOT_INO, &cps("big"), T_FILE, MODE_FILE).unwrap().ino;
     fs.commit().unwrap();
     let mut n = 0;
     loop {
-        let wrote = put(&mut fs, big, n, &[]).and_then(|_| {
+        let wrote = put(&mut fs, big.to_i64(), n, &[]).and_then(|_| {
             let mut node = fs.iget(big)?;
-            node.size = (n + 1) * PAGE;
+            node.size = w((n + 1) * layout::PAGE);
             fs.iput(&node)
         });
         if let Err(e) = wrote {
@@ -339,19 +339,19 @@ fn every_torn_superblock_length_is_before_or_after() {
     let last = (SB_TABLE + RT_WORDS) as usize;
     let mut seen = (0usize, 0usize, 0usize); // before and whole, before and damaged, after
     for (i, op) in OPS.iter().enumerate() {
-        let w = writes_of(&steps[i].0, op);
+        let writes = writes_of(&steps[i].0, op);
         let before = mounted(&steps[i].0, format_args!("before {op:?}"));
         let b = 1 - before.super_used; // the block this commit writes
         let (old, new) = (MemStore::from_image(&steps[i].0).unwrap(), MemStore::from_image(&steps[i + 1].0).unwrap());
-        assert!((last..SB_WORDS as usize).all(|k| old.word(b, k).to_i64() == new.word(b, k).to_i64()), "{op:?}");
+        assert!((last..SB_WORDS as usize).all(|k| old.word(b, k) == new.word(b, k)), "{op:?}");
         for torn in 1..=last {
             let what = std::format!("{op:?} torn after {torn} words");
-            let (result, disk) = cut_run(&steps[i].0, op, w - 1, torn);
+            let (result, disk) = cut_run(&steps[i].0, op, writes - 1, torn);
             assert_eq!(result, Err(E_IO), "{what}");
             let mut fs = mounted(&disk, &what);
             let got = state(&mut fs);
             if got == steps[i + 1].1 {
-                assert_eq!((fs.super_used, fs.supers[b]), (b, Super::Good(before.seq + 1)), "{what}");
+                assert_eq!((fs.super_used, fs.supers[b]), (b, Super::Good(before.seq + w(1))), "{what}");
                 assert!(check(&mut fs).is_empty(), "{what}");
                 seen.2 += 1;
             } else {
@@ -359,7 +359,7 @@ fn every_torn_superblock_length_is_before_or_after() {
                 assert_eq!((fs.super_used, fs.seq), (1 - b, before.seq), "{what}");
                 match fs.supers[b] {
                     Super::Good(s) => {
-                        assert_eq!(s, before.seq - 1, "{what}");
+                        assert_eq!(s, before.seq - w(1), "{what}");
                         assert!(check(&mut fs).is_empty(), "{what}");
                         seen.0 += 1;
                     }
@@ -383,10 +383,10 @@ fn a_torn_superblock_heals_at_the_next_commit() {
     let steps = images();
     let mut damaged = 0;
     for (i, op) in OPS.iter().enumerate() {
-        let w = writes_of(&steps[i].0, op);
+        let writes = writes_of(&steps[i].0, op);
         for torn in [1, SB_SEQ as usize + 1, SB_SUM as usize, SB_SUM as usize + 1] {
             let what = std::format!("{op:?} torn after {torn} words");
-            let (_, disk) = cut_run(&steps[i].0, op, w - 1, torn);
+            let (_, disk) = cut_run(&steps[i].0, op, writes - 1, torn);
             let mut fs = mounted(&disk, &what);
             let b = 1 - fs.super_used; // the block the next commit writes
             damaged += usize::from(fs.supers[b] == Super::Damaged);
@@ -394,7 +394,7 @@ fn a_torn_superblock_heals_at_the_next_commit() {
             fs.commit().unwrap();
             let mut healed = remount(&fs);
             assert_eq!(healed.supers[b], Super::Good(fs.seq), "{what}");
-            assert_eq!(healed.supers[1 - b], Super::Good(fs.seq - 1), "{what}");
+            assert_eq!(healed.supers[1 - b], Super::Good(fs.seq - w(1)), "{what}");
             assert!(check(&mut healed).is_empty(), "{what}");
         }
     }
@@ -416,7 +416,7 @@ fn a_superblock_torn_past_its_summed_words_is_whole() {
 /// The newest tree's root, its commit and the superblock holding it.
 fn newest_of(fs: &Fs<MemStore>) -> (usize, i64, usize) {
     let b = fs.supers.iter().position(|&s| s == Super::Good(fs.seq)).unwrap();
-    (fs.live.root as usize, fs.seq, b)
+    (index(fs.live.root), fs.seq.to_i64(), b)
 }
 
 /// `disk`, left by a cut in the commit after `newest`'s, with that newest
@@ -425,7 +425,7 @@ fn newest_of(fs: &Fs<MemStore>) -> (usize, i64, usize) {
 fn falls_back(mut disk: Vec<u8>, (root, seq, b): (usize, i64, usize), want: &State, what: &str) {
     flip(&mut disk, root, N_ITEMS as usize + 2);
     let mut fs = mounted(&disk, what);
-    assert_eq!((fs.super_used, fs.seq), (1 - b, seq - 1), "{what}");
+    assert_eq!((fs.super_used, fs.seq), (1 - b, w(seq - 1)), "{what}");
     assert_eq!(&state(&mut fs), want, "{what}");
     assert_eq!(check(&mut fs), [std::format!("superblock {b}: commit {seq}'s tree is damaged")], "{what}");
 }
@@ -454,9 +454,9 @@ fn the_last_but_one_tree_survives_a_cut_in_the_next_commit() {
         flip(&mut damaged, at.0, N_ITEMS as usize + 2);
         let mut older = mounted(&damaged, format_args!("op {i}'s tree damaged"));
         assert_eq!(state(&mut older), steps[i].1, "op {i}: the fallback");
-        assert_ne!(older.live.root as usize, at.0, "op {i}");
-        assert!(newest.held_count() > 0, "op {i}: nothing held");
-        let all_held = (0..newest.blocks).all(|x| !older.in_use(x) || newest.in_use(x));
+        assert_ne!(index(older.live.root), at.0, "op {i}");
+        assert!(newest.held_count() > w(0), "op {i}: nothing held");
+        let all_held = (0..newest.blocks.to_i64()).all(|x| !older.in_use(w(x)) || newest.in_use(w(x)));
         assert!(all_held, "op {i}: the older tree is not all held");
         let w = writes_of(after_i, next);
         for k in 0..w {
@@ -520,7 +520,7 @@ fn every_cut_of_a_delete_at_the_reserve_is_before_or_after() {
     apply(&mut dry, &op).unwrap();
     dry.commit().unwrap();
     dry.settle().unwrap();
-    assert_eq!(dry.held_count(), 0); // precondition: the release commit ran
+    assert_eq!(dry.held_count(), w(0)); // precondition: the release commit ran
     let after = state(&mut mounted(&dry.store.image(), "after"));
     let was = state(&mut mounted(&before, "before"));
     assert_ne!(was, after, "the delete changes nothing");
@@ -569,7 +569,7 @@ fn the_commit_after_a_release_restores_the_fallback() {
     apply(&mut fs, &Op::Unlink("/big")).unwrap();
     fs.commit().unwrap();
     fs.settle().unwrap();
-    assert_eq!(fs.held_count(), 0);
+    assert_eq!(fs.held_count(), w(0));
     let after = state(&mut mounted(&fs.store.image(), "after"));
     fs.create(ROOT_INO, &cps("next"), T_DIR, MODE_DIR).unwrap();
     fs.commit().unwrap();
@@ -590,7 +590,7 @@ fn a_commit_after_a_refused_one_writes_nothing() {
     for i in 0..30 {
         let name = std::format!("f{i:02}");
         let mut node = fs.create(ROOT_INO, &cps(&name), T_FILE, MODE_FILE).unwrap();
-        put(&mut fs, node.ino, 0, &[]).unwrap();
+        put(&mut fs, node.ino.to_i64(), 0, &[]).unwrap();
         node.size = PAGE;
         fs.iput(&node).unwrap();
         fs.commit().unwrap();
@@ -603,7 +603,7 @@ fn a_commit_after_a_refused_one_writes_nothing() {
     let mut fs = mounted(&before, "before");
     fs.store.cut_after(0, 0); // the disk refuses every write from here
     let mut node = fs.create(ROOT_INO, &cps("new"), T_FILE, MODE_FILE).unwrap();
-    put(&mut fs, node.ino, 0, &[]).unwrap();
+    put(&mut fs, node.ino.to_i64(), 0, &[]).unwrap();
     node.size = PAGE;
     fs.iput(&node).unwrap();
     assert_eq!(fs.commit(), Err(E_IO));
@@ -651,18 +651,18 @@ fn a_commit_after_a_refused_release_writes_nothing() {
 fn a_delete_whose_commit_lands_is_ok_and_the_next_call_releases() {
     let before = full_image();
     let op = Op::Unlink("/big");
-    let w = writes_of(&before, &op);
+    let writes = writes_of(&before, &op);
     let mut fs = mounted(&before, "before");
     let seq0 = fs.seq;
-    fs.store.cut_after(w, 0); // every write after the delete's commit is refused
+    fs.store.cut_after(writes, 0); // every write after the delete's commit is refused
     apply(&mut fs, &op).unwrap();
     assert_eq!(fs.commit(), Ok(()));
-    assert_eq!(fs.seq - seq0, 1, "the delete's call wrote more than its own commit");
+    assert_eq!(fs.seq - seq0, w(1), "the delete's call wrote more than its own commit");
     assert!(fs.mounted);
     let disk = fs.store.disk_image();
     assert!(mounted(&disk, "after").resolve(ROOT_INO, &cps("big")).is_err(), "the delete is on the disk");
     // Precondition: a release is due.
-    assert!(fs.held_count() > 0 && fs.free_blocks() < fs.reserve() + fs.held_count());
+    assert!(fs.held_count() > w(0) && fs.free_blocks() < fs.reserve() + fs.held_count());
     assert_eq!(fs.settle(), Err(E_IO));
     assert!(!fs.mounted, "the next call mounts again");
     assert!(!fs.changed());
@@ -671,7 +671,7 @@ fn a_delete_whose_commit_lands_is_ok_and_the_next_call_releases() {
     let mut up = mounted(&disk, "up");
     assert!(up.free_blocks() < up.reserve() + up.held_count(), "precondition: due after the mount too");
     assert_eq!(up.settle(), Ok(()));
-    assert_eq!(up.held_count(), 0);
+    assert_eq!(up.held_count(), w(0));
     assert!(up.free_blocks() > up.reserve());
     counts_ok(&up);
     assert!(check(&mut up).is_empty());
@@ -693,7 +693,7 @@ fn a_cut_before_a_release_comes_up_at_the_reserve_and_recovers() {
         let name = std::format!("{:0>50}", i * 7919 % 400);
         let mut node = fs.create(ROOT_INO, &cps(&name), T_FILE, MODE_FILE).unwrap();
         if i % 10 == 0 {
-            put(&mut fs, node.ino, 0, &[]).unwrap();
+            put(&mut fs, node.ino.to_i64(), 0, &[]).unwrap();
             node.size = PAGE;
             fs.iput(&node).unwrap();
             victims.push(name);
@@ -708,9 +708,9 @@ fn a_cut_before_a_release_comes_up_at_the_reserve_and_recovers() {
     assert!(crate::node::level(&fs.store, s).to_i64() >= 1, "precondition: two levels");
     let mut n = 0;
     loop {
-        let wrote = put(&mut fs, fill, n, &[]).and_then(|_| {
+        let wrote = put(&mut fs, fill.to_i64(), n, &[]).and_then(|_| {
             let mut node = fs.iget(fill)?;
-            node.size = (n + 1) * PAGE;
+            node.size = w((n + 1) * layout::PAGE);
             fs.iput(&node)
         });
         if let Err(e) = wrote {
@@ -732,7 +732,7 @@ fn a_cut_before_a_release_comes_up_at_the_reserve_and_recovers() {
         dry.unlink(ROOT_INO, &cps(victim)).unwrap();
         dry.commit().unwrap();
         dry.settle().unwrap();
-        if dry.seq - seq != 2 {
+        if dry.seq - seq != w(2) {
             continue; // no release, so no cut before one
         }
         released += 1;
@@ -746,7 +746,7 @@ fn a_cut_before_a_release_comes_up_at_the_reserve_and_recovers() {
         if up.free_blocks() <= up.reserve() {
             at_reserve += 1;
         }
-        least = least.min(up.free_blocks() - up.reserve());
+        least = least.min((up.free_blocks() - up.reserve()).to_i64());
         up.settle().unwrap(); // the first changing call's first step
         assert!(up.free_blocks() > up.reserve(), "{what}: settling freed the hold");
         up.unlink(ROOT_INO, &cps(other)).unwrap_or_else(|e| panic!("{what}, then rm {other}: {e:?}"));
@@ -754,7 +754,7 @@ fn a_cut_before_a_release_comes_up_at_the_reserve_and_recovers() {
         up.settle().unwrap(); // the write's call settles first, as every changing call
         assert!(up.free_blocks() > up.reserve(), "{what}: the rm's hold freed for the write");
         let mut again = up.create(ROOT_INO, &cps("again"), T_FILE, MODE_FILE).unwrap();
-        put(&mut up, again.ino, 0, &[]).unwrap();
+        put(&mut up, again.ino.to_i64(), 0, &[]).unwrap();
         again.size = PAGE;
         up.iput(&again).unwrap();
         up.commit().unwrap();
@@ -776,7 +776,7 @@ fn a_cut_before_a_release_comes_up_at_the_reserve_and_recovers() {
 /// (write_block's copy_to), so the kept trytes must come through too.
 #[test]
 fn a_cut_overwrite_is_wholly_old_or_wholly_new() {
-    for n in [PAGE as usize, 100] {
+    for n in [PAGE_LEN, 100] {
         cut_overwrite(n);
     }
 }
@@ -786,23 +786,23 @@ fn a_cut_overwrite_is_wholly_old_or_wholly_new() {
 fn cut_overwrite(n: usize) {
     let mut fs = Fs::new(MemStore::new(DISK_BLOCKS));
     fs.now = NOW;
-    fs.format(DISK_BLOCKS as i64).unwrap();
+    fs.format(w(DISK_BLOCKS as i64)).unwrap();
     let f = fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap().ino;
     for fb in 0..3 {
-        put(&mut fs, f, fb, &[1; PAGE as usize]).unwrap();
+        put(&mut fs, f.to_i64(), fb, &[1; PAGE_LEN]).unwrap();
     }
     let mut node = fs.iget(f).unwrap();
-    node.size = 3 * PAGE;
+    node.size = w(3) * PAGE;
     fs.iput(&node).unwrap();
     fs.commit().unwrap();
     let before = fs.store.image();
     let op = Op::Overwrite("/f", 1, 2, n);
-    let w = writes_of(&before, &op);
+    let writes = writes_of(&before, &op);
     let (mut old, mut new) = (0, 0);
-    for k in 0..=w {
-        let what = std::format!("{op:?} cut after {k} of {w}");
+    for k in 0..=writes {
+        let what = std::format!("{op:?} cut after {k} of {writes}");
         let (result, disk) = cut_run(&before, &op, k, 0);
-        assert_eq!(result.is_ok(), k == w, "{what}");
+        assert_eq!(result.is_ok(), k == writes, "{what}");
         let mut fs = mounted(&disk, &what);
         assert!(check(&mut fs).is_empty(), "{what}: {:?}", check(&mut fs));
         let node = fs.iget(f).unwrap();
@@ -812,12 +812,12 @@ fn cut_overwrite(n: usize) {
             let s = fs.read_block(f, fb).expect(&what).expect("a block of the file");
             let b = fs.bmap(f, fb).unwrap();
             assert!(fs.store.checked(s));
-            fs.store.trytes(b)
+            fs.store.trytes(b.to_i64())
         };
         for fb in [0, 2] {
-            assert!(block(&mut fs, fb).iter().all(|&t| t == 1), "{what}: block {fb} changed");
+            assert!(block(&mut fs, w(fb)).iter().all(|&t| t == 1), "{what}: block {fb} changed");
         }
-        let data = block(&mut fs, 1);
+        let data = block(&mut fs, w(1));
         if data.iter().all(|&t| t == 1) && node.mtime == NOW {
             old += 1;
         } else {
@@ -829,7 +829,7 @@ fn cut_overwrite(n: usize) {
             new += 1;
         }
     }
-    assert_eq!((old, new), (w, 1), "only the whole commit holds the new block");
+    assert_eq!((old, new), (writes, 1), "only the whole commit holds the new block");
 }
 
 /// Moving an inline file to a block is one transaction: a cut anywhere
@@ -840,11 +840,11 @@ fn cut_overwrite(n: usize) {
 fn a_cut_move_to_a_block_is_wholly_old_or_wholly_new() {
     let mut fs = Fs::new(MemStore::new(DISK_BLOCKS));
     fs.now = NOW;
-    fs.format(DISK_BLOCKS as i64).unwrap();
+    fs.format(w(DISK_BLOCKS as i64)).unwrap();
     let f = fs.create(ROOT_INO, &cps("f"), T_FILE, MODE_FILE).unwrap().ino;
-    crate::inline_tests::write(&mut fs, f, 0, &[1; 2000]).unwrap();
+    crate::inline_tests::write(&mut fs, f.to_i64(), 0, &[1; 2000]).unwrap();
     fs.commit().unwrap();
-    assert!(crate::tests::inline_of(&mut fs, f).is_some(), "precondition: the file is inline");
+    assert!(crate::tests::inline_of(&mut fs, f.to_i64()).is_some(), "precondition: the file is inline");
     let before = fs.store.image();
     let op = Op::WriteAt("/f", 1900, 2, 300);
     let w = writes_of(&before, &op);
@@ -857,9 +857,9 @@ fn a_cut_move_to_a_block_is_wholly_old_or_wholly_new() {
         assert_eq!(result.is_ok(), k == w, "{what}");
         let mut fs = mounted(&disk, &what);
         assert!(check(&mut fs).is_empty(), "{what}: {:?}", check(&mut fs));
-        let inline = crate::tests::inline_of(&mut fs, f).is_some();
-        let blocks = crate::data_tests::extents(&mut fs, f).len();
-        let data = crate::inline_tests::read(&mut fs, f).expect(&what);
+        let inline = crate::tests::inline_of(&mut fs, f.to_i64()).is_some();
+        let blocks = crate::data_tests::extents(&mut fs, f.to_i64()).len();
+        let data = crate::inline_tests::read(&mut fs, f.to_i64()).expect(&what);
         let mtime = fs.iget(f).unwrap().mtime;
         if data == [1; 2000] && inline && blocks == 0 && mtime == NOW {
             old += 1;
@@ -884,7 +884,7 @@ fn the_script_keeps_inline_files_moves_one_and_splits_a_leaf_growing_one() {
     };
     let inline = |fs: &mut Fs<MemStore>, p: &str| {
         let ino = fs.resolve(ROOT_INO, &cps(p)).unwrap();
-        (crate::tests::inline_of(fs, ino).map(|v| v.len()), crate::data_tests::extents(fs, ino).len())
+        (crate::tests::inline_of(fs, ino.to_i64()).map(|v| v.len()), crate::data_tests::extents(fs, ino.to_i64()).len())
     };
     let mut fs = after("Put(\"/w\", 2187)");
     assert_eq!(inline(&mut fs, "/w"), (Some(729), 0));

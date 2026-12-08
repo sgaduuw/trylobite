@@ -9,11 +9,10 @@ use std::vec::Vec;
 use crate::extent::Extent;
 use crate::fs::Fs;
 use crate::key::Key;
-use crate::layout::*;
-use crate::consts::{E_FAULT, E_IO};
+use crate::consts::*;
 use crate::mem::{join, split, MemStore};
 use crate::store::{Slot, Store};
-use crate::tests::{cps, new, ok, remount};
+use crate::tests::{cps, new, ok, remount, w, PAGE_LEN};
 use crate::tree::Item;
 use crate::Result;
 
@@ -31,8 +30,8 @@ fn set_at(st: &mut MemStore, s: Slot, at: usize, trytes: &[i64]) {
 /// Write `trytes` into file block `fb` of inode `ino` from its first
 /// tryte, the rest of the block kept, as the host tool writes a file: a
 /// whole block when they fill it. The disk block it went to.
-pub(crate) fn put(fs: &mut Fs<MemStore>, ino: i64, fb: i64, trytes: &[i64]) -> Result<i64> {
-    fs.write_block(ino, fb, trytes.len() == PAGE as usize, |st, s| {
+pub(crate) fn put(fs: &mut Fs<MemStore>, ino: i64, fb: i64, trytes: &[i64]) -> Result<Word> {
+    fs.write_block(w(ino), w(fb), trytes.len() == PAGE_LEN, |st, s| {
         st.set_trytes(s, trytes);
         Ok(())
     })
@@ -44,7 +43,7 @@ pub(crate) fn extents(fs: &mut Fs<MemStore>, ino: i64) -> Vec<(i64, Extent)> {
     let mut out = Vec::new();
     let mut it = Item::new();
     let mut k = Key::extent(trynum::Word::new(ino), trynum::Word::new(-1));
-    while fs.seek(&k, true, &mut it).unwrap() && it.key.ino().to_i64() == ino && it.key.kind().to_i64() == K_EXTENT {
+    while fs.seek(&k, true, &mut it).unwrap() && it.key.ino().to_i64() == ino && it.key.kind() == K_EXTENT {
         let e = Extent::from_value(it.value()).expect("a sound extent");
         out.push((e.first(it.key.w[2]).to_i64(), e));
         k = it.key;
@@ -57,12 +56,12 @@ pub(crate) fn extents(fs: &mut Fs<MemStore>, ino: i64) -> Vec<(i64, Extent)> {
 fn file(fs: &mut Fs<MemStore>, name: &str, blocks: i64) -> i64 {
     let ino = fs.create(ROOT_INO, &cps(name), T_FILE, MODE_FILE).unwrap().ino;
     for fb in 0..blocks {
-        put(fs, ino, fb, &[fb + 1; PAGE as usize]).unwrap();
+        put(fs, ino.to_i64(), fb, &[fb + 1; PAGE_LEN]).unwrap();
     }
     let mut node = fs.iget(ino).unwrap();
-    node.size = blocks * PAGE;
+    node.size = w(blocks) * PAGE;
     fs.iput(&node).unwrap();
-    ino
+    ino.to_i64()
 }
 
 /// The sum of disk block `b`, worked out here over every word.
@@ -76,12 +75,12 @@ fn a_written_block_carries_its_sum() {
     let mut fs = new(40);
     let f = file(&mut fs, "f", 1);
     fs.commit().unwrap();
-    let b = fs.bmap(f, 0).unwrap();
-    let s = fs.store.load(Word::new(b)).unwrap();
+    let b = fs.bmap(w(f), w(0)).unwrap();
+    let s = fs.store.load(b).unwrap();
     let sum = fs.data_sum(s);
-    assert_eq!(sum, sum_of(&mut fs, b), "data_sum counts every word");
-    assert_ne!(sum, 0, "precondition: a block of 1s does not sum to 0");
-    assert_eq!(extents(&mut fs, f)[0].1.sums[0].to_i64(), sum);
+    assert_eq!(sum, w(sum_of(&mut fs, b.to_i64())), "data_sum counts every word");
+    assert_ne!(sum, Word::ZERO, "precondition: a block of 1s does not sum to 0");
+    assert_eq!(extents(&mut fs, f)[0].1.sums[0].to_i64(), sum.to_i64());
     ok(&mut fs);
 }
 
@@ -90,13 +89,13 @@ fn an_overwrite_goes_to_a_fresh_block_and_frees_the_old() {
     let mut fs = new(40);
     let f = file(&mut fs, "f", 1);
     fs.commit().unwrap();
-    let old = fs.bmap(f, 0).unwrap();
-    put(&mut fs, f, 0, &[2; PAGE as usize]).unwrap();
+    let old = fs.bmap(w(f), w(0)).unwrap();
+    put(&mut fs, f, 0, &[2; PAGE_LEN]).unwrap();
     fs.commit().unwrap();
-    let new = fs.bmap(f, 0).unwrap();
+    let new = fs.bmap(w(f), w(0)).unwrap();
     assert_ne!(new, old, "the committed block is not written over");
-    assert_eq!(fs.store.trytes(old), [1; PAGE as usize], "the old block keeps the old data");
-    assert_eq!(fs.store.trytes(new), [2; PAGE as usize]);
+    assert_eq!(fs.store.trytes(old.to_i64()), [1; PAGE_LEN], "the old block keeps the old data");
+    assert_eq!(fs.store.trytes(new.to_i64()), [2; PAGE_LEN]);
     assert!(fs.is_held(old) && fs.in_use(old), "the older superblock's tree still has the old block");
     fs.create(ROOT_INO, &cps("g"), T_FILE, MODE_FILE).unwrap();
     fs.commit().unwrap();
@@ -109,14 +108,14 @@ fn a_block_written_twice_in_one_call_stays_where_it_is() {
     let mut fs = new(40);
     let f = file(&mut fs, "f", 1);
     fs.commit().unwrap();
-    let old = fs.bmap(f, 0).unwrap();
-    let first = put(&mut fs, f, 0, &[2; PAGE as usize]).unwrap();
-    let second = put(&mut fs, f, 0, &[3; PAGE as usize]).unwrap();
+    let old = fs.bmap(w(f), w(0)).unwrap();
+    let first = put(&mut fs, f, 0, &[2; PAGE_LEN]).unwrap();
+    let second = put(&mut fs, f, 0, &[3; PAGE_LEN]).unwrap();
     assert_ne!(first, old, "precondition: the first write copies");
     assert_eq!(second, first, "a block of this call is written in place");
     fs.commit().unwrap();
-    assert_eq!(fs.store.trytes(second), [3; PAGE as usize]);
-    assert_eq!(extents(&mut fs, f)[0].1.sums[0].to_i64(), sum_of(&mut fs, second), "the sum is the last write's");
+    assert_eq!(fs.store.trytes(second.to_i64()), [3; PAGE_LEN]);
+    assert_eq!(extents(&mut fs, f)[0].1.sums[0].to_i64(), sum_of(&mut fs, second.to_i64()), "the sum is the last write's");
     ok(&mut fs);
 }
 
@@ -126,17 +125,17 @@ fn a_partial_write_keeps_the_rest_of_the_block() {
     let f = file(&mut fs, "f", 1);
     fs.commit().unwrap();
     let b = fs
-        .write_block(f, 0, false, |st, s| {
+        .write_block(w(f), w(0), false, |st, s| {
             set_at(st, s, 100, &[2; 10]);
             Ok(())
         })
         .unwrap();
     fs.commit().unwrap();
-    let t = fs.store.trytes(b);
+    let t = fs.store.trytes(b.to_i64());
     assert!(t[..100].iter().all(|&x| x == 1));
     assert!(t[100..110].iter().all(|&x| x == 2));
     assert!(t[110..].iter().all(|&x| x == 1));
-    assert_eq!(extents(&mut fs, f)[0].1.sums[0].to_i64(), sum_of(&mut fs, b));
+    assert_eq!(extents(&mut fs, f)[0].1.sums[0].to_i64(), sum_of(&mut fs, b.to_i64()));
     ok(&mut fs);
 }
 
@@ -145,18 +144,18 @@ fn a_file_rewritten_from_the_start_lies_in_one_run() {
     let mut fs = new(200);
     let f = file(&mut fs, "f", 30);
     fs.commit().unwrap();
-    let was: Vec<i64> = (0..30).map(|fb| fs.bmap(f, fb).unwrap()).collect();
+    let was: Vec<Word> = (0..30).map(|fb| fs.bmap(w(f), w(fb)).unwrap()).collect();
     for fb in 0..30 {
-        put(&mut fs, f, fb, &[-1; PAGE as usize]).unwrap();
+        put(&mut fs, f, fb, &[-1; PAGE_LEN]).unwrap();
         fs.commit().unwrap();
     }
-    let first = fs.bmap(f, 0).unwrap();
+    let first = fs.bmap(w(f), w(0)).unwrap();
     for fb in 0..30 {
-        let b = fs.bmap(f, fb).unwrap();
+        let b = fs.bmap(w(f), w(fb)).unwrap();
         assert_ne!(b, was[fb as usize], "file block {fb} moved");
-        assert_eq!(b, first + fb, "file block {fb} follows the one before it");
+        assert_eq!(b, first + w(fb), "file block {fb} follows the one before it");
     }
-    assert_eq!(extents(&mut fs, f).len() as i64, (30 + EXT_MAX - 1) / EXT_MAX);
+    assert_eq!(extents(&mut fs, f).len(), (30 + EXT_MAX - 1) / EXT_MAX);
     ok(&mut fs);
 }
 
@@ -166,21 +165,21 @@ fn a_split_keeps_each_pieces_birth_and_sums() {
     let c = fs.this_commit();
     let f = file(&mut fs, "f", 5);
     fs.commit().unwrap();
-    assert_eq!(fs.this_commit(), c + 1);
-    put(&mut fs, f, 2, &[9; PAGE as usize]).unwrap();
+    assert_eq!(fs.this_commit(), c + w(1));
+    put(&mut fs, f, 2, &[9; PAGE_LEN]).unwrap();
     fs.commit().unwrap();
     let got = extents(&mut fs, f);
-    let shape: Vec<(i64, i64, i64)> = got.iter().map(|(first, e)| (*first, e.len.to_i64(), e.birth.to_i64())).collect();
-    assert_eq!(shape, [(0, 2, c), (2, 1, c + 1), (3, 2, c)]);
+    let shape: Vec<(i64, i64, Word)> = got.iter().map(|(first, e)| (*first, e.len.to_i64(), e.birth)).collect();
+    assert_eq!(shape, [(0, 2, c), (2, 1, c + w(1)), (3, 2, c)]);
     for (first, e) in got {
         for i in 0..e.len.to_i64() {
             let b = e.start.to_i64() + i;
             assert_eq!(e.sums[i as usize].to_i64(), sum_of(&mut fs, b), "file block {}", first + i);
-            assert_eq!(fs.bmap(f, first + i).unwrap(), b);
+            assert_eq!(fs.bmap(w(f), w(first + i)).unwrap(), w(b));
         }
     }
-    let after = fs.bmap(f, 3).unwrap();
-    assert!(fs.store.trytes(after).iter().all(|&t| t == 4), "the piece after keeps its data");
+    let after = fs.bmap(w(f), w(3)).unwrap();
+    assert!(fs.store.trytes(after.to_i64()).iter().all(|&t| t == 4), "the piece after keeps its data");
     ok(&mut fs);
 }
 
@@ -189,19 +188,19 @@ fn a_partial_write_over_damaged_data_fails_and_changes_nothing() {
     let mut fs = new(40);
     let f = file(&mut fs, "f", 1);
     fs.commit().unwrap();
-    let b = fs.bmap(f, 0).unwrap();
+    let b = fs.bmap(w(f), w(0)).unwrap();
     let mut image = fs.store.image();
-    crate::tests::flip(&mut image, b as usize, 5);
+    crate::tests::flip(&mut image, index(b), 5);
     let mut fs = Fs::new(MemStore::from_image(&image).unwrap());
     fs.mount().unwrap(); // a mount reads no data
-    let written = fs.write_block(f, 0, false, |st, s| {
+    let written = fs.write_block(w(f), w(0), false, |st, s| {
         set_at(st, s, 0, &[2; 10]);
         Ok(())
     });
     assert_eq!(written, Err(E_IO), "copying it would give damaged data a good sum");
     assert!(!fs.changed(), "nothing changed before the check");
     // A whole block reads nothing of the old one, so has nothing to check.
-    let b2 = put(&mut fs, f, 0, &[2; PAGE as usize]).unwrap();
+    let b2 = put(&mut fs, f, 0, &[2; PAGE_LEN]).unwrap();
     assert_ne!(b2, b);
 }
 
@@ -266,17 +265,17 @@ fn a_partial_write_copies_the_data_it_checked() {
     let mut fs = new(40);
     let f = file(&mut fs, "f", 3);
     fs.commit().unwrap();
-    let old = fs.bmap(f, 1).unwrap();
+    let old = fs.bmap(w(f), w(1)).unwrap();
     let image = fs.store.image();
-    let mut fs = Fs::new(Flaky { disk: MemStore::from_image(&image).unwrap(), block: old, loads: 0 });
+    let mut fs = Fs::new(Flaky { disk: MemStore::from_image(&image).unwrap(), block: old.to_i64(), loads: 0 });
     fs.mount().unwrap();
     let b = fs
-        .write_block(f, 1, false, |st, s| {
+        .write_block(w(f), w(1), false, |st, s| {
             set_at(&mut st.disk, s, 0, &[5; 3]);
             Ok(())
         })
         .unwrap();
-    let t = fs.store.disk.trytes(b);
+    let t = fs.store.disk.trytes(b.to_i64());
     assert_eq!(&t[..3], &[5; 3]);
     assert!(t[3..].iter().all(|&x| x == 2), "the copy is of the block as its sum was checked, read once");
 }
@@ -296,18 +295,18 @@ fn a_damaged_data_block_reads_as_e_io() {
     let mut fs = new(40);
     let f = file(&mut fs, "f", 3);
     fs.commit().unwrap();
-    let b = fs.bmap(f, 1).unwrap();
-    let mut fs = damaged(&fs, b, 5);
+    let b = fs.bmap(w(f), w(1)).unwrap();
+    let mut fs = damaged(&fs, b.to_i64(), 5);
     assert_eq!(fs.bad_block, NO_BLOCK, "precondition: nothing is wrong yet");
-    assert_eq!(fs.read_block(f, 1), Err(E_IO));
+    assert_eq!(fs.read_block(w(f), w(1)), Err(E_IO));
     assert_eq!(fs.bad_block, b, "the block that failed is named");
     for fb in [0, 2] {
-        let s = fs.read_block(f, fb).unwrap().expect("a block of the file");
-        let b = fs.bmap(f, fb).unwrap();
-        assert!(fs.store.trytes(b).iter().all(|&t| t == fb + 1));
+        let s = fs.read_block(w(f), w(fb)).unwrap().expect("a block of the file");
+        let b = fs.bmap(w(f), w(fb)).unwrap();
+        assert!(fs.store.trytes(b.to_i64()).iter().all(|&t| t == fb + 1));
         assert!(fs.store.checked(s));
     }
-    assert_eq!(fs.read_block(f, 1), Err(E_IO), "it does not read as good the second time");
+    assert_eq!(fs.read_block(w(f), w(1)), Err(E_IO), "it does not read as good the second time");
 }
 
 #[test]
@@ -315,23 +314,23 @@ fn a_partial_write_over_damage_fails_and_a_whole_one_replaces_it() {
     let mut fs = new(40);
     let f = file(&mut fs, "f", 2);
     fs.commit().unwrap();
-    let b = fs.bmap(f, 0).unwrap();
-    let mut fs = damaged(&fs, b, 5);
-    let partial = fs.write_block(f, 0, false, |st, s| {
+    let b = fs.bmap(w(f), w(0)).unwrap();
+    let mut fs = damaged(&fs, b.to_i64(), 5);
+    let partial = fs.write_block(w(f), w(0), false, |st, s| {
         set_at(st, s, 0, &[7; 3]);
         Ok(())
     });
     assert_eq!(partial, Err(E_IO));
     assert_eq!(fs.bad_block, b, "the copy's check names the block too");
     fs.abort();
-    assert_eq!(fs.bmap(f, 0).unwrap(), b, "after the abort the old block is still the file's");
-    let new = put(&mut fs, f, 0, &[2; PAGE as usize]).unwrap();
+    assert_eq!(fs.bmap(w(f), w(0)).unwrap(), b, "after the abort the old block is still the file's");
+    let new = put(&mut fs, f, 0, &[2; PAGE_LEN]).unwrap();
     assert_ne!(new, b);
     fs.commit().unwrap();
     // Read from the disk, not from a slot the write left checked.
     let mut again = remount(&fs);
-    assert!(again.read_block(f, 0).unwrap().is_some(), "the replacement's sum is recorded");
-    assert!(again.store.trytes(new).iter().all(|&t| t == 2));
+    assert!(again.read_block(w(f), w(0)).unwrap().is_some(), "the replacement's sum is recorded");
+    assert!(again.store.trytes(new.to_i64()).iter().all(|&t| t == 2));
     ok(&mut fs);
 }
 
@@ -345,10 +344,10 @@ fn a_fill_that_fails_changes_no_extent() {
     let mut fs = new(40);
     let f = file(&mut fs, "f", 2);
     fs.commit().unwrap();
-    put(&mut fs, f, 1, &[5; PAGE as usize]).unwrap(); // block 1 is fresh now
+    put(&mut fs, f, 1, &[5; PAGE_LEN]).unwrap(); // block 1 is fresh now
     let before = extents(&mut fs, f);
     for (fb, what) in [(1, "a block of this call"), (0, "a committed block"), (4, "a hole")] {
-        let r = fs.write_block(f, fb, false, |st, s| {
+        let r = fs.write_block(w(f), w(fb), false, |st, s| {
             set_at(st, s, 0, &[9; 3]);
             Err(E_FAULT)
         });
@@ -357,12 +356,12 @@ fn a_fill_that_fails_changes_no_extent() {
     }
     fs.abort();
     for fb in 0..2 {
-        let s = fs.read_block(f, fb).unwrap().expect("a block of the file");
-        let b = fs.bmap(f, fb).unwrap();
-        assert!(fs.store.trytes(b).iter().all(|&t| t == fb + 1), "block {fb} as committed");
+        let s = fs.read_block(w(f), w(fb)).unwrap().expect("a block of the file");
+        let b = fs.bmap(w(f), w(fb)).unwrap();
+        assert!(fs.store.trytes(b.to_i64()).iter().all(|&t| t == fb + 1), "block {fb} as committed");
         assert!(fs.store.checked(s));
     }
-    assert_eq!(fs.read_block(f, 4), Ok(None), "still a hole");
+    assert_eq!(fs.read_block(w(f), w(4)), Ok(None), "still a hole");
     ok(&mut fs);
 }
 
@@ -370,16 +369,16 @@ fn a_fill_that_fails_changes_no_extent() {
 fn a_hole_reads_as_zeros_and_has_no_sum() {
     let mut fs = new(40);
     let f = file(&mut fs, "f", 0);
-    put(&mut fs, f, 3, &[1; PAGE as usize]).unwrap();
+    put(&mut fs, f, 3, &[1; PAGE_LEN]).unwrap();
     fs.commit().unwrap();
     for fb in 0..3 {
-        assert_eq!(fs.read_block(f, fb), Ok(None), "block {fb} is a hole");
-        assert_eq!(fs.bmap_sum(f, fb), Ok((NO_BLOCK, 0)));
+        assert_eq!(fs.read_block(w(f), w(fb)), Ok(None), "block {fb} is a hole");
+        assert_eq!(fs.bmap_sum(w(f), w(fb)), Ok((NO_BLOCK, Word::ZERO)));
     }
-    let (b, sum) = fs.bmap_sum(f, 3).unwrap();
-    assert_eq!(b, fs.bmap(f, 3).unwrap());
-    assert_eq!(sum, sum_of(&mut fs, b));
-    assert!(fs.read_block(f, 3).unwrap().is_some());
+    let (b, sum) = fs.bmap_sum(w(f), w(3)).unwrap();
+    assert_eq!(b, fs.bmap(w(f), w(3)).unwrap());
+    assert_eq!(sum, w(sum_of(&mut fs, b.to_i64())));
+    assert!(fs.read_block(w(f), w(3)).unwrap().is_some());
     assert_eq!(fs.bad_block, NO_BLOCK);
 }
 
@@ -391,10 +390,10 @@ fn bmap_sums_answers_a_run_of_blocks_across_extents_and_holes() {
     let mut fs = new(60);
     let f = file(&mut fs, "f", 4);
     fs.commit().unwrap();
-    put(&mut fs, f, 1, &[7; PAGE as usize]).unwrap();
-    put(&mut fs, f, 6, &[8; PAGE as usize]).unwrap();
-    let mut node = fs.iget(f).unwrap();
-    node.size = 7 * PAGE;
+    put(&mut fs, f, 1, &[7; PAGE_LEN]).unwrap();
+    put(&mut fs, f, 6, &[8; PAGE_LEN]).unwrap();
+    let mut node = fs.iget(w(f)).unwrap();
+    node.size = w(7) * PAGE;
     fs.iput(&node).unwrap();
     fs.commit().unwrap();
     let all = extents(&mut fs, f);
@@ -404,14 +403,14 @@ fn bmap_sums_answers_a_run_of_blocks_across_extents_and_holes() {
     let want = |fb: i64| {
         all.iter()
             .find(|(first, e)| *first <= fb && fb < first + e.len.to_i64())
-            .map_or((NO_BLOCK, 0), |(first, e)| (e.start.to_i64() + fb - first, e.sums[(fb - first) as usize].to_i64()))
+            .map_or((NO_BLOCK, Word::ZERO), |(first, e)| (e.start + w(fb - first), e.sums[(fb - first) as usize]))
     };
     for (fb, n) in [(0, 9), (1, 3), (3, 4), (4, 2), (5, 2), (7, 3), (2, 1)] {
-        let mut blocks = std::vec![-77; n];
-        let mut sums = std::vec![-77; n];
-        fs.bmap_sums(f, fb, &mut blocks, &mut sums).unwrap();
-        let got: Vec<(i64, i64)> = blocks.into_iter().zip(sums).collect();
-        let expected: Vec<(i64, i64)> = (fb..fb + n as i64).map(want).collect();
+        let mut blocks = std::vec![w(-77); n];
+        let mut sums = std::vec![w(-77); n];
+        fs.bmap_sums(w(f), w(fb), &mut blocks, &mut sums).unwrap();
+        let got: Vec<(Word, Word)> = blocks.into_iter().zip(sums).collect();
+        let expected: Vec<(Word, Word)> = (fb..fb + n as i64).map(want).collect();
         assert_eq!(got, expected, "{n} blocks from {fb}");
     }
     ok(&mut fs);
@@ -478,14 +477,14 @@ fn a_data_block_is_summed_once_per_load() {
     let mut fs = Fs::new(Counting { disk: MemStore::from_image(&image).unwrap(), sums: Cell::new(0) });
     fs.mount().unwrap();
     for _ in 0..3 {
-        assert!(fs.read_block(f, 1).unwrap().is_some());
+        assert!(fs.read_block(w(f), w(1)).unwrap().is_some());
     }
     assert_eq!(fs.store.sums.get(), 1, "three reads of one block, one sum");
-    assert!(fs.read_block(f, 0).unwrap().is_some());
+    assert!(fs.read_block(w(f), w(0)).unwrap().is_some());
     assert_eq!(fs.store.sums.get(), 2, "another block is another sum");
     // A partial write of a block read and checked checks nothing again:
     // the one sum it takes is the new block's, for its extent.
-    fs.write_block(f, 1, false, |st, s| {
+    fs.write_block(w(f), w(1), false, |st, s| {
         set_at(&mut st.disk, s, 0, &[5; 3]);
         Ok(())
     })
@@ -501,7 +500,7 @@ fn a_node_that_fails_its_sum_names_its_block() {
     let root = fs.root;
     // A word of the root's first item's key, as tests/test_fs.py damages it.
     let mut image = fs.store.image();
-    crate::tests::flip(&mut image, root as usize, N_ITEMS as usize + 2);
+    crate::tests::flip(&mut image, index(root), N_ITEMS + 2);
     let mut again = Fs::new(MemStore::from_image(&image).unwrap());
     assert_eq!(again.bad_block, NO_BLOCK, "precondition: nothing is wrong yet");
     // The mount may fall back to the older superblock's tree and succeed;
@@ -568,10 +567,10 @@ fn a_checked_block_read_again_takes_no_tree_lookup() {
     let mut fs = Fs::new(Loads { disk: MemStore::from_image(&image).unwrap(), n: 0 });
     fs.mount().unwrap();
     let before = fs.store.n;
-    assert!(fs.read_block(f, 1).unwrap().is_some());
+    assert!(fs.read_block(w(f), w(1)).unwrap().is_some());
     assert!(fs.store.n - before >= 2, "precondition: the first read looked in the tree");
     let before = fs.store.n;
-    assert!(fs.read_block(f, 1).unwrap().is_some());
+    assert!(fs.read_block(w(f), w(1)).unwrap().is_some());
     assert_eq!(fs.store.n - before, 1, "a checked block is loaded, and no node with it");
 }
 
@@ -590,7 +589,7 @@ fn a_node_not_the_one_its_parent_names_is_named() {
     let sum = fs.store.word(s, N_SUM as usize).to_i64();
     fs.store.set_word(s, N_SUM as usize, Word::new(if sum > 0 { sum - 1 } else { sum + 1 }));
     assert_eq!(fs.bad_block, NO_BLOCK, "precondition: nothing is wrong yet");
-    assert_eq!(fs.bmap_sum(f, 0), Err(E_IO));
+    assert_eq!(fs.bmap_sum(w(f), w(0)), Err(E_IO));
     assert_eq!(fs.bad_block, root, "the node that is not its parent's is named");
 }
 
@@ -606,7 +605,7 @@ pub(crate) fn read_afresh(fs: &mut Fs<MemStore>, ino: i64, fb: i64) -> Result<Op
         }
     }
     // A MemStore's slot is its block.
-    Ok(fs.read_block(ino, fb)?.map(|s| fs.store.trytes(s as i64)))
+    Ok(fs.read_block(w(ino), w(fb))?.map(|s| fs.store.trytes(s as i64)))
 }
 
 #[test]
@@ -621,11 +620,11 @@ fn a_block_not_read_yet_in_a_cached_extent_takes_no_tree_lookup() {
     let image = fs.store.image();
     let mut fs = Fs::new(Loads { disk: MemStore::from_image(&image).unwrap(), n: 0 });
     fs.mount().unwrap();
-    assert!(fs.read_block(f, 0).unwrap().is_some());
-    let b1 = fs.bmap(f, 1).unwrap() as Slot;
+    assert!(fs.read_block(w(f), w(0)).unwrap().is_some());
+    let b1: Slot = index(fs.bmap(w(f), w(1)).unwrap());
     assert!(!fs.store.disk.checked(b1), "precondition: block 1 not read yet");
     let before = fs.store.n;
-    assert!(fs.read_block(f, 1).unwrap().is_some());
+    assert!(fs.read_block(w(f), w(1)).unwrap().is_some());
     assert_eq!(fs.store.n - before, 1, "the block is loaded, and no node with it");
 }
 
@@ -634,10 +633,10 @@ fn a_block_found_through_the_extent_cache_is_still_checked() {
     let mut fs = new(40);
     let f = file(&mut fs, "f", 3);
     fs.commit().unwrap();
-    let b = fs.bmap(f, 1).unwrap();
-    let mut fs = damaged(&fs, b, 5);
-    assert!(fs.read_block(f, 0).unwrap().is_some(), "block 0 is sound, and its extent cached");
-    assert_eq!(fs.read_block(f, 1), Err(E_IO), "the cached sum is the extent's");
+    let b = fs.bmap(w(f), w(1)).unwrap();
+    let mut fs = damaged(&fs, b.to_i64(), 5);
+    assert!(fs.read_block(w(f), w(0)).unwrap().is_some(), "block 0 is sound, and its extent cached");
+    assert_eq!(fs.read_block(w(f), w(1)), Err(E_IO), "the cached sum is the extent's");
     assert_eq!(fs.bad_block, b);
 }
 
@@ -647,24 +646,24 @@ fn a_cached_extent_is_forgotten_when_its_blocks_or_sums_change() {
     // before it cached. The read after it, the block unchecked, must find
     // the new trytes and check them against the new sum: a sum kept from
     // before would fail them, a block kept from before would be the old.
-    let page = PAGE as usize;
+    let page = PAGE_LEN;
     let mut fs = new(40);
     let f = file(&mut fs, "f", 3); // uncommitted: its blocks are this call's
     assert_eq!(read_afresh(&mut fs, f, 1), Ok(Some(std::vec![2; page])));
-    let b = fs.bmap(f, 1).unwrap();
-    assert_eq!(put(&mut fs, f, 1, &[7; PAGE as usize]), Ok(b), "precondition: written again in place");
+    let b = fs.bmap(w(f), w(1)).unwrap();
+    assert_eq!(put(&mut fs, f, 1, &[7; PAGE_LEN]), Ok(b), "precondition: written again in place");
     assert_eq!(read_afresh(&mut fs, f, 1), Ok(Some(std::vec![7; page])), "a block of this call written again");
 
     fs.commit().unwrap();
     assert_eq!(read_afresh(&mut fs, f, 0), Ok(Some(std::vec![1; page])));
-    assert_ne!(put(&mut fs, f, 1, &[8; PAGE as usize]), Ok(b), "precondition: copied to a fresh block");
+    assert_ne!(put(&mut fs, f, 1, &[8; PAGE_LEN]), Ok(b), "precondition: copied to a fresh block");
     for (fb, t) in [(0, 1), (1, 8), (2, 3)] {
         assert_eq!(read_afresh(&mut fs, f, fb), Ok(Some(std::vec![t; page])), "an overwrite's split: block {fb}");
     }
 
     fs.commit().unwrap();
     assert!(read_afresh(&mut fs, f, 2).unwrap().is_some());
-    fs.write_block(f, 2, false, |st, s| {
+    fs.write_block(w(f), w(2), false, |st, s| {
         set_at(st, s, 0, &[5; 3]);
         Ok(())
     })
@@ -674,13 +673,13 @@ fn a_cached_extent_is_forgotten_when_its_blocks_or_sums_change() {
     assert_eq!(read_afresh(&mut fs, f, 2), Ok(Some(want)), "a partial write");
 
     fs.commit().unwrap();
-    put(&mut fs, f, 0, &[9; PAGE as usize]).unwrap();
+    put(&mut fs, f, 0, &[9; PAGE_LEN]).unwrap();
     assert_eq!(read_afresh(&mut fs, f, 0), Ok(Some(std::vec![9; page])));
     fs.abort();
     assert_eq!(read_afresh(&mut fs, f, 0), Ok(Some(std::vec![1; page])), "an abort");
 
     assert!(read_afresh(&mut fs, f, 1).unwrap().is_some());
-    fs.truncate(f).unwrap();
+    fs.truncate(w(f)).unwrap();
     for fb in 0..3 {
         assert_eq!(read_afresh(&mut fs, f, fb), Ok(None), "a truncation: block {fb}");
     }
@@ -696,7 +695,7 @@ fn bmap_sums_answers_the_same_from_the_extent_cache() {
     let mut fs = new(60);
     let f = file(&mut fs, "f", 4);
     fs.commit().unwrap();
-    put(&mut fs, f, 1, &[7; PAGE as usize]).unwrap();
+    put(&mut fs, f, 1, &[7; PAGE_LEN]).unwrap();
     fs.commit().unwrap();
     assert_eq!(extents(&mut fs, f).len(), 3, "precondition: three extents");
     let mut fs = remount(&fs);
@@ -704,16 +703,16 @@ fn bmap_sums_answers_the_same_from_the_extent_cache() {
         let mut all = Vec::new();
         for fb in 0..6 {
             for n in 1..6 - fb as usize {
-                let (mut blocks, mut sums) = (std::vec![-77; n], std::vec![-77; n]);
-                fs.bmap_sums(f, fb, &mut blocks, &mut sums).unwrap();
+                let (mut blocks, mut sums) = (std::vec![w(-77); n], std::vec![w(-77); n]);
+                fs.bmap_sums(w(f), w(fb), &mut blocks, &mut sums).unwrap();
                 all.push((blocks, sums));
             }
         }
         all
     };
     let cold = runs(&mut remount(&fs));
-    fs.read_block(f, 0).unwrap();
-    fs.read_block(f, 1).unwrap();
-    fs.read_block(f, 3).unwrap();
+    fs.read_block(w(f), w(0)).unwrap();
+    fs.read_block(w(f), w(1)).unwrap();
+    fs.read_block(w(f), w(3)).unwrap();
     assert_eq!(runs(&mut fs), cold);
 }

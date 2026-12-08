@@ -11,13 +11,11 @@
 
 use crate::fs::{Fs, Inode, Time};
 use crate::key::{Key, NAME_LEN};
-use crate::layout::*;
-use crate::consts::{K_DIRENT, E_ACCES, E_EXIST, E_INVAL, E_IO, E_ISDIR, E_NAMETOOLONG, E_NOENT, E_NOTDIR, E_NOTEMPTY};
+use crate::consts::*;
 use crate::store::Store;
 use crate::tree::Item;
 use crate::Result;
-use crate::shim::{self, w};
-use trynum::Tryte;
+use trynum::{Tryte, Word};
 
 // Code points: '.', '/', ' ' and DEL.
 const DOT: Tryte = Tryte::new(46);
@@ -45,7 +43,7 @@ pub fn name_ok(name: &[Tryte]) -> Result<()> {
 /// Where a path's last name is, after the rest has been followed.
 pub struct Last {
     /// The directory it is in.
-    pub dir: i64,
+    pub dir: Word,
     /// Its first code point's index in the path, and one past its last;
     /// equal for a path with no last name (the root, or empty).
     pub start: usize,
@@ -56,7 +54,7 @@ impl<S: Store> Fs<S> {
     /// Inode `ino`'s record: E_IO if there is none. A copy, for a caller
     /// that changes it and puts it back; one that only reads it uses
     /// [`Fs::with_inode`].
-    pub fn iget(&mut self, ino: i64) -> Result<Inode> {
+    pub fn iget(&mut self, ino: Word) -> Result<Inode> {
         self.with_inode(ino, |node| *node)
     }
 
@@ -70,7 +68,7 @@ impl<S: Store> Fs<S> {
     /// all), so it is never an old record, and `f` cannot change the tree
     /// while it holds the loan: it is given the record alone, with `self`
     /// borrowed for the call. It cannot keep the reference either.
-    pub fn with_inode<T>(&mut self, ino: i64, f: impl FnOnce(&Inode) -> T) -> Result<T> {
+    pub fn with_inode<T>(&mut self, ino: Word, f: impl FnOnce(&Inode) -> T) -> Result<T> {
         let k = match self.icache.iter().position(|c| c.is_some_and(|n| n.ino == ino)) {
             Some(k) => k,
             None => self.read_inode(ino)?,
@@ -87,9 +85,9 @@ impl<S: Store> Fs<S> {
     /// once more, so that the read's code and its Item are not copied
     /// to each, nor in the frame of the reads that hit.
     #[inline(never)]
-    fn read_inode(&mut self, ino: i64) -> Result<usize> {
+    fn read_inode(&mut self, ino: Word) -> Result<usize> {
         let mut it = Item::new();
-        if !self.get(&Key::inode(w(ino)), &mut it)? || it.len != INODE_WORDS as usize {
+        if !self.get(&Key::inode(ino), &mut it)? || it.len != INODE_WORDS {
             return Err(E_IO);
         }
         self.cache_inode(&Inode::from_words(ino, it.value()));
@@ -98,14 +96,14 @@ impl<S: Store> Fs<S> {
 
     /// Store an inode's record.
     pub fn iput(&mut self, node: &Inode) -> Result<()> {
-        self.put(&Key::inode(w(node.ino)), &node.to_words().map(w))?;
+        self.put(&Key::inode(node.ino), &node.to_words())?;
         self.cache_inode(node);
         Ok(())
     }
 
     /// A new inode, stored: a directory with `parent` as its parent and
     /// 2 links, or a file with 1; its times all now.
-    pub fn new_inode(&mut self, typ: i64, mode: i64, parent: i64) -> Result<Inode> {
+    pub fn new_inode(&mut self, typ: Word, mode: Word, parent: Word) -> Result<Inode> {
         let ino = self.next_ino;
         let dir = typ == T_DIR;
         let node = Inode {
@@ -114,8 +112,8 @@ impl<S: Store> Fs<S> {
             mode,
             uid: self.owner.0,
             gid: self.owner.1,
-            links: if dir { 2 } else { 1 },
-            size: if dir { 2 } else { 0 },
+            links: if dir { Word::new(2) } else { Word::ONE },
+            size: if dir { Word::new(2) } else { Word::ZERO },
             atime: self.now,
             mtime: self.now,
             ctime: self.now,
@@ -123,13 +121,13 @@ impl<S: Store> Fs<S> {
             parent: if dir { parent } else { NO_INO },
         };
         self.iput(&node)?;
-        self.next_ino += 1;
-        self.inodes += 1;
+        self.next_ino = self.next_ino + Word::ONE;
+        self.inodes = self.inodes + Word::ONE;
         Ok(node)
     }
 
     /// What `name` names in directory `dir`: its inode, or None.
-    pub fn lookup(&mut self, dir: &Inode, name: &[Tryte]) -> Result<Option<i64>> {
+    pub fn lookup(&mut self, dir: &Inode, name: &[Tryte]) -> Result<Option<Word>> {
         if !dir.is_dir() {
             return Err(E_NOTDIR);
         }
@@ -142,8 +140,8 @@ impl<S: Store> Fs<S> {
             return Err(E_NAMETOOLONG);
         }
         let mut it = Item::new();
-        if self.get(&Key::dirent(w(dir.ino), name), &mut it)? {
-            Ok(Some(shim::i(it.value[DE_INO as usize])))
+        if self.get(&Key::dirent(dir.ino, name), &mut it)? {
+            Ok(Some(it.value[DE_INO]))
         } else {
             Ok(None)
         }
@@ -153,7 +151,7 @@ impl<S: Store> Fs<S> {
     /// slash) up to its last name. E_NOENT for an empty path or a name
     /// not there on the way, E_NOTDIR for one that is not a directory,
     /// E_NAMETOOLONG for one too long.
-    pub fn walk_path(&mut self, cwd: i64, path: &[Tryte]) -> Result<Last> {
+    pub fn walk_path(&mut self, cwd: Word, path: &[Tryte]) -> Result<Last> {
         self.walk_path_with(cwd, path, |_| true)
     }
 
@@ -161,7 +159,7 @@ impl<S: Store> Fs<S> {
     /// name up in, the last one included (not when the path has no last
     /// name, as `/`): E_ACCES as soon as it says no. The file server's
     /// check for search permission (x) on a directory.
-    pub fn walk_path_with(&mut self, cwd: i64, path: &[Tryte], search: impl Fn(&Inode) -> bool) -> Result<Last> {
+    pub fn walk_path_with(&mut self, cwd: Word, path: &[Tryte], search: impl Fn(&Inode) -> bool) -> Result<Last> {
         if path.is_empty() {
             return Err(E_NOENT);
         }
@@ -201,7 +199,7 @@ impl<S: Store> Fs<S> {
 
     /// What `path` names, from `cwd`: its inode. E_NOENT if it is not
     /// there, and the failures of [`Fs::walk_path`].
-    pub fn resolve(&mut self, cwd: i64, path: &[Tryte]) -> Result<i64> {
+    pub fn resolve(&mut self, cwd: Word, path: &[Tryte]) -> Result<Word> {
         let last = self.walk_path(cwd, path)?;
         if last.start == last.end {
             return Ok(last.dir); // the root, or a path of slashes
@@ -213,7 +211,7 @@ impl<S: Store> Fs<S> {
     /// Make `name` in directory `dir` a new file or directory (`typ`),
     /// with permissions `mode`: E_EXIST if the name is taken, E_INVAL or
     /// E_NAMETOOLONG for a name that may not be one, E_NOSPC.
-    pub fn create(&mut self, dir: i64, name: &[Tryte], typ: i64, mode: i64) -> Result<Inode> {
+    pub fn create(&mut self, dir: Word, name: &[Tryte], typ: Word, mode: Word) -> Result<Inode> {
         let mut parent = self.iget(dir)?;
         if !parent.is_dir() {
             return Err(E_NOTDIR);
@@ -225,7 +223,7 @@ impl<S: Store> Fs<S> {
         let node = self.new_inode(typ, mode, dir)?;
         self.link(&mut parent, name, &node)?;
         if node.is_dir() {
-            parent.links += 1; // its ..
+            parent.links = parent.links + Word::ONE; // its ..
         }
         self.iput(&parent)?;
         Ok(node)
@@ -234,8 +232,8 @@ impl<S: Store> Fs<S> {
     /// Enter `node` in directory `parent` as `name`; the caller stores
     /// the directory's record.
     fn link(&mut self, parent: &mut Inode, name: &[Tryte], node: &Inode) -> Result<()> {
-        self.put(&Key::dirent(w(parent.ino), name), &[w(node.ino), w(node.typ)])?;
-        parent.size += 1;
+        self.put(&Key::dirent(parent.ino, name), &[node.ino, node.typ])?;
+        parent.size = parent.size + Word::ONE;
         parent.mtime = self.now;
         parent.ctime = self.now;
         Ok(())
@@ -244,10 +242,10 @@ impl<S: Store> Fs<S> {
     /// Take `name` out of directory `parent`; the caller stores the
     /// directory's record.
     fn unlink_entry(&mut self, parent: &mut Inode, name: &[Tryte]) -> Result<()> {
-        if !self.delete(&Key::dirent(w(parent.ino), name))? {
+        if !self.delete(&Key::dirent(parent.ino, name))? {
             return Err(E_NOENT);
         }
-        parent.size -= 1;
+        parent.size = parent.size - Word::ONE;
         parent.mtime = self.now;
         parent.ctime = self.now;
         Ok(())
@@ -256,20 +254,20 @@ impl<S: Store> Fs<S> {
     /// One name of `node` fewer: when it has none left, it goes, and its
     /// blocks with it.
     fn drop_link(&mut self, mut node: Inode) -> Result<()> {
-        node.links -= 1;
-        if node.links > 0 && !node.is_dir() {
+        node.links = node.links - Word::ONE;
+        if node.links > Word::ZERO && !node.is_dir() {
             node.ctime = self.now;
             return self.iput(&node);
         }
-        self.free_data(node.ino, 0)?;
-        self.delete(&Key::inode(w(node.ino)))?;
-        self.inodes -= 1;
+        self.free_data(node.ino, Word::ZERO)?;
+        self.delete(&Key::inode(node.ino))?;
+        self.inodes = self.inodes - Word::ONE;
         Ok(())
     }
 
     /// Remove file `name` from directory `dir`: E_NOENT, E_ISDIR, E_INVAL
     /// for `.` or `..`. It frees space, so it may use the reserve.
-    pub fn unlink(&mut self, dir: i64, name: &[Tryte]) -> Result<()> {
+    pub fn unlink(&mut self, dir: Word, name: &[Tryte]) -> Result<()> {
         self.with_reserve(|fs| {
             let mut parent = fs.iget(dir)?;
             if is_dots(name) {
@@ -287,16 +285,16 @@ impl<S: Store> Fs<S> {
     }
 
     /// Whether directory `dir` holds nothing but `.` and `..`.
-    pub fn dir_empty(&mut self, dir: i64) -> Result<bool> {
+    pub fn dir_empty(&mut self, dir: Word) -> Result<bool> {
         let mut it = Item::new();
-        let found = self.seek(&Key::dirent(w(dir), &[]), false, &mut it)?;
-        Ok(!(found && it.key.ino() == w(dir) && it.key.kind() == K_DIRENT))
+        let found = self.seek(&Key::dirent(dir, &[]), false, &mut it)?;
+        Ok(!(found && it.key.ino() == dir && it.key.kind() == K_DIRENT))
     }
 
     /// Remove empty directory `name` from directory `dir`: E_NOENT,
     /// E_NOTDIR, E_NOTEMPTY, E_INVAL for `.` or `..`. It frees space, so
     /// it may use the reserve.
-    pub fn rmdir(&mut self, dir: i64, name: &[Tryte]) -> Result<()> {
+    pub fn rmdir(&mut self, dir: Word, name: &[Tryte]) -> Result<()> {
         self.with_reserve(|fs| {
             let mut parent = fs.iget(dir)?;
             if is_dots(name) {
@@ -311,17 +309,18 @@ impl<S: Store> Fs<S> {
                 return Err(E_NOTEMPTY);
             }
             fs.unlink_entry(&mut parent, name)?;
-            parent.links -= 1; // its ..
+            parent.links = parent.links - Word::ONE; // its ..
             fs.iput(&parent)?;
-            fs.delete(&Key::inode(w(ino)))?;
-            fs.inodes -= 1;
+            fs.delete(&Key::inode(ino))?;
+            fs.inodes = fs.inodes - Word::ONE;
             Ok(())
         })
     }
 
     /// Whether directory `dir` is `ancestor` or inside it.
-    fn within(&mut self, mut dir: i64, ancestor: i64) -> Result<bool> {
-        for _ in 0..self.inodes + 1 {
+    fn within(&mut self, mut dir: Word, ancestor: Word) -> Result<bool> {
+        // A negative count, from a damaged superblock, makes no turn.
+        for _ in 0..self.inodes.to_usize().map_or(0, |n| n + 1) {
             if dir == ancestor {
                 return Ok(true);
             }
@@ -339,7 +338,7 @@ impl<S: Store> Fs<S> {
     /// E_INVAL (. or .., or a directory into itself), and the failures of
     /// [`Fs::create`] for the new name. One that replaces a file frees
     /// space, so it may use the reserve.
-    pub fn rename(&mut self, fdir: i64, from: &[Tryte], tdir: i64, to: &[Tryte]) -> Result<()> {
+    pub fn rename(&mut self, fdir: Word, from: &[Tryte], tdir: Word, to: &[Tryte]) -> Result<()> {
         if is_dots(from) || is_dots(to) {
             return Err(E_INVAL);
         }
@@ -385,16 +384,16 @@ impl<S: Store> Fs<S> {
         &mut self,
         mut src: Inode,
         from: &[Tryte],
-        tdir: i64,
+        tdir: Word,
         to: &[Tryte],
         mut node: Inode,
-        old: Option<i64>,
+        old: Option<Word>,
     ) -> Result<()> {
         let fdir = src.ino;
         // Out of the old directory.
         self.unlink_entry(&mut src, from)?;
         if node.is_dir() && fdir != tdir {
-            src.links -= 1;
+            src.links = src.links - Word::ONE;
         }
         self.iput(&src)?;
         let mut dst = self.iget(tdir)?;
@@ -404,7 +403,7 @@ impl<S: Store> Fs<S> {
             // cannot empty and send it to a full neighbour that would
             // split. The directory keeps its size, as link and
             // unlink_entry together would leave it.
-            self.put(&Key::dirent(w(tdir), to), &[w(node.ino), w(node.typ)])?;
+            self.put(&Key::dirent(tdir, to), &[node.ino, node.typ])?;
             dst.mtime = self.now;
             dst.ctime = self.now;
             let gone = self.iget(old)?;
@@ -414,7 +413,7 @@ impl<S: Store> Fs<S> {
             self.link(&mut dst, to, &node)?;
         }
         if node.is_dir() && fdir != tdir {
-            dst.links += 1;
+            dst.links = dst.links + Word::ONE;
             node.parent = tdir;
         }
         self.iput(&dst)?;
@@ -424,19 +423,19 @@ impl<S: Store> Fs<S> {
 
     /// The name directory `dir` has in its parent, into `out`: how many
     /// code points. The root has none.
-    pub fn name_in_parent(&mut self, dir: i64, out: &mut [Tryte; NAME_LEN]) -> Result<usize> {
+    pub fn name_in_parent(&mut self, dir: Word, out: &mut [Tryte; NAME_LEN]) -> Result<usize> {
         let node = self.iget(dir)?;
         if dir == ROOT_INO {
             return Ok(0);
         }
         let mut it = Item::new();
-        let mut k = Key::dirent(w(node.parent), &[]);
+        let mut k = Key::dirent(node.parent, &[]);
         let mut strict = false;
         while self.seek(&k, strict, &mut it)? {
-            if it.key.ino() != w(node.parent) || it.key.kind() != K_DIRENT {
+            if it.key.ino() != node.parent || it.key.kind() != K_DIRENT {
                 break;
             }
-            if shim::i(it.value[DE_INO as usize]) == dir {
+            if it.value[DE_INO] == dir {
                 return Ok(it.key.name_with(out, |w| self.store.trytes(w)));
             }
             k = it.key;
@@ -448,21 +447,21 @@ impl<S: Store> Fs<S> {
     /// The entry of directory `dir` after `after` (from the first with
     /// None), `.` and `..` not counted: its key and inode, or None at the
     /// end.
-    pub fn next_entry(&mut self, dir: i64, after: Option<&Key>, it: &mut Item) -> Result<bool> {
+    pub fn next_entry(&mut self, dir: Word, after: Option<&Key>, it: &mut Item) -> Result<bool> {
         let found = match after {
             Some(k) => self.seek(k, true, it)?,
-            None => self.seek(&Key::dirent(w(dir), &[]), false, it)?,
+            None => self.seek(&Key::dirent(dir, &[]), false, it)?,
         };
-        Ok(found && it.key.ino() == w(dir) && it.key.kind() == K_DIRENT)
+        Ok(found && it.key.ino() == dir && it.key.kind() == K_DIRENT)
     }
 
     /// Empty file `ino`: its blocks go, its size is 0. It frees space, so
     /// it may use the reserve; what the caller writes after it may not.
-    pub fn truncate(&mut self, ino: i64) -> Result<()> {
+    pub fn truncate(&mut self, ino: Word) -> Result<()> {
         self.with_reserve(|fs| {
-            fs.free_data(ino, 0)?;
+            fs.free_data(ino, Word::ZERO)?;
             let mut node = fs.iget(ino)?;
-            node.size = 0;
+            node.size = Word::ZERO;
             node.mtime = fs.now;
             node.ctime = fs.now;
             fs.iput(&node)
@@ -480,7 +479,7 @@ impl<S: Store> Fs<S> {
     /// It may take the reserve, so that a full disk still records reads;
     /// whether a read is served whatever happens here is
     /// [`Fs::note_read`]'s to decide.
-    pub fn accessed(&mut self, ino: i64) -> Result<()> {
+    pub fn accessed(&mut self, ino: Word) -> Result<()> {
         let now = self.now;
         let due = self.with_inode(ino, |node| !past_changes(node, node.atime) && past_changes(node, now))?;
         if !due {
@@ -504,7 +503,7 @@ impl<S: Store> Fs<S> {
     /// call: safe because the call changed nothing else, which is checked
     /// first rather than trusted. A refused commit leaves the filesystem
     /// to be mounted again, so the next call meets the disk's trouble.
-    pub fn note_read(&mut self, ino: i64, clock: impl FnOnce() -> Time) {
+    pub fn note_read(&mut self, ino: Word, clock: impl FnOnce() -> Time) {
         if self.changed() {
             return;
         }
@@ -523,7 +522,7 @@ impl<S: Store> Fs<S> {
 
     /// Whether a read should bring the access time up: whether it is no
     /// later than the modification or change time.
-    pub fn atime_due(&mut self, ino: i64) -> Result<bool> {
+    pub fn atime_due(&mut self, ino: Word) -> Result<bool> {
         self.with_inode(ino, |node| !past_changes(node, node.atime))
     }
 }

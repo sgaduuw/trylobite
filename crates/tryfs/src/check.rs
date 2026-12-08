@@ -43,10 +43,10 @@ pub struct Record {
 /// own, before its commit) has no recorded sum to compare.
 pub fn records<S: Store>(fs: &mut Fs<S>) -> Result<Vec<Record>, String> {
     let mut out = Vec::new();
-    let root = fs.root;
-    if root == fs.live.root {
-        let s = fs.node(root).map_err(|e| format!("node {root}: unreadable ({})", e.to_i64()))?;
-        if shim::i(fs.store.word(s, N_SUM as usize)) != fs.live.sum {
+    let root = shim::i(fs.root);
+    if fs.root == fs.live.root {
+        let s = fs.node(fs.root).map_err(|e| format!("node {root}: unreadable ({})", e.to_i64()))?;
+        if fs.store.word(s, N_SUM as usize) != fs.live.sum {
             return Err(format!("the root, node {root}: its sum is not the one the root table records"));
         }
     }
@@ -61,7 +61,7 @@ fn collect<S: Store>(
     hi: Option<&Key>,
     out: &mut Vec<Record>,
 ) -> Result<(), String> {
-    let s = fs.node(b).map_err(|e| format!("node {b}: unreadable ({})", e.to_i64()))?;
+    let s = fs.node(shim::w(b)).map_err(|e| format!("node {b}: unreadable ({})", e.to_i64()))?;
     let level = shim::i(node::level(&fs.store, s));
     let n = node::count(&fs.store, s);
     if level > 0 && n == 0 {
@@ -91,14 +91,14 @@ fn collect<S: Store>(
             return Err(format!("node {b}: a key past its parent's next"));
         }
         if level == 0 {
-            let seq = if fs.is_fresh(b) { fs.this_commit() } else { shim::i(fs.store.word(s, N_SEQ as usize)) };
+            let seq = shim::i(if fs.is_fresh(shim::w(b)) { fs.this_commit() } else { fs.store.word(s, N_SEQ as usize) });
             out.push(Record { key: *k, value: v.clone(), seq });
         } else {
             if v.len() != CHILD_WORDS as usize {
                 return Err(format!("node {b}: a child that is not a block and a sum"));
             }
             let (c, sum) = (shim::i(v[CH_BLOCK as usize]), v[CH_SUM as usize]);
-            let cs = fs.node(c).map_err(|e| format!("node {c}: unreadable ({})", e.to_i64()))?;
+            let cs = fs.node(shim::w(c)).map_err(|e| format!("node {c}: unreadable ({})", e.to_i64()))?;
             if fs.store.word(cs, N_SUM as usize) != sum {
                 return Err(format!("node {b}: child {c}'s sum is not the one it records"));
             }
@@ -118,7 +118,7 @@ pub fn supers<S: Store>(fs: &Fs<S>) -> Vec<String> {
         match found {
             Super::Missing => bad.push(format!("superblock {b}: none of this version")),
             Super::Damaged => bad.push(format!("superblock {b}: damaged (its sum or its fields are wrong)")),
-            Super::TreeDamaged(seq) => bad.push(format!("superblock {b}: commit {seq}'s tree is damaged")),
+            Super::TreeDamaged(seq) => bad.push(format!("superblock {b}: commit {}'s tree is damaged", shim::i(*seq))),
             Super::Good(_) | Super::Newer => {}
         }
     }
@@ -164,13 +164,13 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
     let mut entries: Vec<(i64, Vec<Tryte>, i64, i64)> = Vec::new(); // dir, name, ino, type
     let mut extents: BTreeMap<i64, Vec<(i64, i64, i64)>> = BTreeMap::new(); // ino: end, start, len
     let mut inline: BTreeMap<i64, usize> = BTreeMap::new(); // ino: words
-    let disk_blocks = fs.blocks;
+    let disk_blocks = shim::i(fs.blocks);
     let in_range = |b: i64| (FS_SUPERS..disk_blocks).contains(&b);
     for r in &all {
         let (ino, kind) = (shim::i(r.key.ino()), shim::i(r.key.kind()));
         match kind {
             K_INODE if r.key.len == 2 && r.value.len() == INODE_WORDS as usize => {
-                inodes.insert(ino, Inode::from_words(ino, &r.value));
+                inodes.insert(ino, Inode::from_words(r.key.ino(), &r.value));
             }
             K_DIRENT if r.value.len() == DIRENT_WORDS as usize => {
                 let mut name = [Tryte::ZERO; NAME_LEN];
@@ -199,30 +199,32 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
 
     // Inodes.
     for node in inodes.values() {
-        let ino = node.ino;
-        if ino < ROOT_INO || ino >= fs.next_ino {
+        let ino = shim::i(node.ino);
+        let (typ, mode, size, links) = (shim::i(node.typ), shim::i(node.mode), shim::i(node.size), shim::i(node.links));
+        if ino < ROOT_INO || ino >= shim::i(fs.next_ino) {
             bad.push(format!("inode {ino}: a number never handed out"));
         }
-        if node.typ != T_FILE && node.typ != T_DIR {
-            bad.push(format!("inode {ino}: type {}", node.typ));
+        if typ != T_FILE && typ != T_DIR {
+            bad.push(format!("inode {ino}: type {typ}"));
         }
-        if !(0..=MODE_MAX).contains(&node.mode) {
-            bad.push(format!("inode {ino}: permissions {}", node.mode));
+        if !(0..=MODE_MAX).contains(&mode) {
+            bad.push(format!("inode {ino}: permissions {mode}"));
         }
-        if node.size < 0 || node.links < 1 {
-            bad.push(format!("inode {ino}: size {} and {} links", node.size, node.links));
+        if size < 0 || links < 1 {
+            bad.push(format!("inode {ino}: size {size} and {links} links"));
         }
         for t in [node.atime, node.mtime, node.ctime, node.btime] {
-            if !(0..1_000_000_000).contains(&t.nanos) {
-                bad.push(format!("inode {ino}: a time of {} nanoseconds", t.nanos));
+            let nanos = shim::i(t.nanos);
+            if !(0..1_000_000_000).contains(&nanos) {
+                bad.push(format!("inode {ino}: a time of {nanos} nanoseconds"));
             }
         }
     }
-    if fs.inodes != inodes.len() as i64 {
-        bad.push(format!("the superblock counts {} inodes, the tree holds {}", fs.inodes, inodes.len()));
+    if shim::i(fs.inodes) != inodes.len() as i64 {
+        bad.push(format!("the superblock counts {} inodes, the tree holds {}", shim::i(fs.inodes), inodes.len()));
     }
     match inodes.get(&ROOT_INO) {
-        Some(root) if root.is_dir() && root.parent == ROOT_INO => {}
+        Some(root) if root.is_dir() && shim::i(root.parent) == ROOT_INO => {}
         _ => bad.push(String::from("the root is not a directory that is its own parent")),
     }
 
@@ -241,12 +243,12 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
         }
         match inodes.get(ino) {
             None => bad.push(format!("directory {dir}: {shown:?} names inode {ino}, which is not there")),
-            Some(n) if n.typ != *typ => bad.push(format!("directory {dir}: {shown:?} has the wrong type")),
+            Some(n) if shim::i(n.typ) != *typ => bad.push(format!("directory {dir}: {shown:?} has the wrong type")),
             Some(n) => {
                 if n.is_dir() {
                     *subdirs.entry(*dir).or_default() += 1;
-                    if n.parent != *dir {
-                        bad.push(format!("directory {ino}: its parent is {}, but {dir} lists it", n.parent));
+                    if shim::i(n.parent) != *dir {
+                        bad.push(format!("directory {ino}: its parent is {}, but {dir} lists it", shim::i(n.parent)));
                     }
                 }
             }
@@ -255,7 +257,8 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
         *counts.entry(*dir).or_default() += 1;
     }
     for node in inodes.values() {
-        let ino = node.ino;
+        let ino = shim::i(node.ino);
+        let (size, links) = (shim::i(node.size), shim::i(node.links));
         let named = names.get(&ino).map_or(0, |v| v.len() as i64);
         if node.is_dir() {
             if ino != ROOT_INO && named != 1 {
@@ -265,18 +268,18 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
                 bad.push(String::from("the root has a name"));
             }
             let want = 2 + subdirs.get(&ino).copied().unwrap_or(0);
-            if node.links != want {
-                bad.push(format!("directory {ino}: {} links, should be {want}", node.links));
+            if links != want {
+                bad.push(format!("directory {ino}: {links} links, should be {want}"));
             }
             let want = 2 + counts.get(&ino).copied().unwrap_or(0);
-            if node.size != want {
-                bad.push(format!("directory {ino}: size {}, should be {want}", node.size));
+            if size != want {
+                bad.push(format!("directory {ino}: size {size}, should be {want}"));
             }
             if extents.contains_key(&ino) {
                 bad.push(format!("directory {ino}: has data blocks"));
             }
-        } else if node.links != named {
-            bad.push(format!("file {ino}: {} links, named {named} times", node.links));
+        } else if links != named {
+            bad.push(format!("file {ino}: {links} links, named {named} times"));
         }
     }
     // Reachable from the root, going down.
@@ -305,15 +308,16 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
             bad.push(format!("directory {ino}: has inline data"));
             continue;
         }
-        if node.typ != T_FILE {
+        let size = shim::i(node.size);
+        if shim::i(node.typ) != T_FILE {
             continue; // its type is reported already
         }
-        if node.size > INLINE_MAX {
-            bad.push(format!("file {ino}: inline, but its size {} is past {INLINE_MAX}", node.size));
+        if size > INLINE_MAX {
+            bad.push(format!("file {ino}: inline, but its size {size} is past {INLINE_MAX}"));
         } else {
-            let want = (node.size + 2) / 3;
+            let want = (size + 2) / 3;
             if words as i64 != want {
-                bad.push(format!("file {ino}: {words} words inline for size {}, should be {want}", node.size));
+                bad.push(format!("file {ino}: {words} words inline for size {size}, should be {want}"));
             }
         }
         if extents.contains_key(ino) {
@@ -327,7 +331,7 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<String> {
             bad.push(format!("extents of inode {ino}, which is not there"));
             continue;
         };
-        let blocks = (node.size + PAGE - 1) / PAGE;
+        let blocks = (shim::i(node.size) + PAGE - 1) / PAGE;
         let mut prev_end = 0;
         for &(end, _, len) in list {
             if len < 1 || end - len < prev_end {

@@ -17,7 +17,6 @@ use crate::key::{self, Key};
 use crate::consts::*;
 use crate::layout;
 use crate::node;
-use crate::shim;
 use crate::store::{Slot, Store};
 use crate::Result;
 
@@ -93,27 +92,27 @@ impl<S: Store> Fs<S> {
     /// gave way to before the commit, checked the same way (Fs::child).
     fn find_in(&mut self, b: Word, s: Slot, k: &[Word], strict: bool) -> (usize, bool) {
         let from = match self.cursor {
-            Some((cb, pos, g)) if cb == shim::i(b) && g == self.generation => pos,
+            Some((cb, pos, g)) if cb == b && g == self.generation => pos,
             _ => node::ITEMS,
         };
         let (pos, exact) = node::find_from(&self.store, s, from, k, strict);
-        let own_sum_only = self.fresh.has(b) || (shim::i(b) == self.root && self.root != self.live.root);
+        let own_sum_only = self.fresh.has(b) || (b == self.root && self.root != self.live.root);
         if pos < node::end(&self.store, s) && !own_sum_only {
-            self.cursor = Some((shim::i(b), pos, self.generation));
+            self.cursor = Some((b, pos, self.generation));
         }
         (pos, exact)
     }
 
     /// Go down from the root to the leaf that holds `k`, or would.
     fn descend(&mut self, k: &[Word], path: &mut Path) -> Result<()> {
-        let mut b = shim::w(self.root);
-        let mut sum = shim::w(self.live.sum); // the root's, as the root table records it
+        let mut b = self.root;
+        let mut sum = self.live.sum; // the root's, as the root table records it
         path.depth = 0;
         loop {
             if path.depth == DEPTH {
                 return Err(E_IO);
             }
-            let s = self.child(shim::i(b), shim::i(sum))?;
+            let s = self.child(b, sum)?;
             path.block[path.depth] = b;
             if node::level(&self.store, s) == Word::ZERO {
                 path.depth += 1;
@@ -146,8 +145,8 @@ impl<S: Store> Fs<S> {
                 Some(a) => a.words(),
                 None => k.words(),
             };
-            let mut b = shim::w(self.root);
-            let mut sum = shim::w(self.live.sum); // the root's, as the root table records it
+            let mut b = self.root;
+            let mut sum = self.live.sum; // the root's, as the root table records it
             let mut upper: Option<(Word, usize)> = None; // the next leaf's separator
             let mut levels = 0;
             let s = loop {
@@ -155,7 +154,7 @@ impl<S: Store> Fs<S> {
                 if levels > DEPTH {
                     return Err(E_IO);
                 }
-                let s = self.child(shim::i(b), shim::i(sum))?;
+                let s = self.child(b, sum)?;
                 if node::level(&self.store, s) == Word::ZERO {
                     break s;
                 }
@@ -180,7 +179,7 @@ impl<S: Store> Fs<S> {
             }
             match upper {
                 Some((ub, next)) => {
-                    let s = self.node(shim::i(ub))?;
+                    let s = self.node(ub)?;
                     let mut a = Key::empty();
                     node::key_into(&self.store, s, next, &mut a);
                     again = Some(a);
@@ -207,8 +206,8 @@ impl<S: Store> Fs<S> {
         self.forget_for(k);
         let mut path = Path { depth: 0, block: [Word::ZERO; DEPTH], pos: [0; DEPTH] };
         self.descend(k.words(), &mut path)?;
-        let b = shim::w(self.cow(shim::i(path.block[path.depth - 1]))?);
-        let s = self.node(shim::i(b))?;
+        let b = self.cow(path.block[path.depth - 1])?;
+        let s = self.node(b)?;
         let (pos, exact) = node::find(&self.store, s, k.words(), false);
         let split = if exact && node::vlen(&self.store, s, pos) == v.len() {
             // The same size: the new value over the old, as an inode's
@@ -242,13 +241,13 @@ impl<S: Store> Fs<S> {
         self.forget_for(k);
         let mut path = Path { depth: 0, block: [Word::ZERO; DEPTH], pos: [0; DEPTH] };
         self.descend(k.words(), &mut path)?;
-        let b = shim::w(self.cow(shim::i(path.block[path.depth - 1]))?);
-        let s = self.node(shim::i(b))?;
+        let b = self.cow(path.block[path.depth - 1])?;
+        let s = self.node(b)?;
         let (pos, exact) = node::find(&self.store, s, k.words(), false);
         let old = if exact { node::vlen(&self.store, s, pos) } else { 0 };
         let need = if exact { vlen.saturating_sub(old) } else { IT_KEY + k.len + vlen };
         let (hb, hpos, split) = self.room_at(b, pos, need, exact)?;
-        let s = self.node(shim::i(hb))?;
+        let s = self.node(hb)?;
         if exact {
             node::resize(&mut self.store, s, hpos, vlen);
         } else {
@@ -271,7 +270,7 @@ impl<S: Store> Fs<S> {
         let mut path = Path { depth: 0, block: [Word::ZERO; DEPTH], pos: [0; DEPTH] };
         self.descend(k.words(), &mut path)?;
         let b = path.block[path.depth - 1];
-        let s = self.node(shim::i(b))?;
+        let s = self.node(b)?;
         let (pos, exact) = self.find_in(b, s, k.words(), false);
         if !exact {
             return Ok(None);
@@ -295,8 +294,8 @@ impl<S: Store> Fs<S> {
         while level > 0 {
             level -= 1;
             let child = b;
-            b = shim::w(self.cow(shim::i(path.block[level]))?);
-            let s = self.node(shim::i(b))?;
+            b = self.cow(path.block[level])?;
+            let s = self.node(b)?;
             let pos = path.pos[level];
             // The child is fresh: its sum is filled in at the commit.
             let at = node::value_at(&self.store, s, pos);
@@ -309,14 +308,14 @@ impl<S: Store> Fs<S> {
                 }
             };
         }
-        self.root = shim::i(b);
+        self.root = b;
         if let Some((sep, right)) = split {
             // The root split: a new root above the two halves.
-            let s = self.node(shim::i(b))?;
+            let s = self.node(b)?;
             let first = node::key(&self.store, s, node::ITEMS);
             let up = node::level(&self.store, s) + Word::ONE;
             let nb = self.alloc_node()?;
-            let s = self.store.zero(shim::w(nb))?;
+            let s = self.store.zero(nb)?;
             node::init(&mut self.store, s, up);
             node::insert(&mut self.store, s, node::ITEMS, &first, &[b, Word::ZERO]);
             let end = node::end(&self.store, s);
@@ -331,7 +330,7 @@ impl<S: Store> Fs<S> {
     /// split.
     fn insert_at(&mut self, b: Word, pos: usize, k: &Key, v: &[Word]) -> Result<Option<(Key, Word)>> {
         let (hb, hpos, split) = self.room_at(b, pos, IT_KEY + k.len + v.len(), false)?;
-        let s = self.node(shim::i(hb))?;
+        let s = self.node(hb)?;
         node::insert(&mut self.store, s, hpos, k, v);
         Ok(split)
     }
@@ -346,7 +345,7 @@ impl<S: Store> Fs<S> {
     /// the file server's stack (see [`Fs::up`]).
     #[inline(always)]
     fn room_at(&mut self, b: Word, pos: usize, need: usize, grows: bool) -> Result<(Word, usize, Option<(Key, Word)>)> {
-        let s = self.node(shim::i(b))?;
+        let s = self.node(b)?;
         if node::has_room(&self.store, s, need) {
             return Ok((b, pos, None));
         }
@@ -362,10 +361,10 @@ impl<S: Store> Fs<S> {
         if cut >= end {
             return Err(E_IO); // one item takes a whole node: cannot happen
         }
-        let rb = shim::w(self.alloc_node()?);
+        let rb = self.alloc_node()?;
         let r = self.store.zero(rb)?;
         node::init(&mut self.store, r, level);
-        let s = self.node(shim::i(b))?;
+        let s = self.node(b)?;
         let moved = end - cut;
         self.store.copy_words(s, cut, r, node::ITEMS, moved);
         let n = node::count(&self.store, s);
@@ -376,7 +375,7 @@ impl<S: Store> Fs<S> {
         }
         self.store.set_word(s, N_COUNT, word(kept));
         self.store.set_word(s, N_USED, word(cut - node::ITEMS));
-        let r = self.node(shim::i(rb))?;
+        let r = self.node(rb)?;
         let sep = node::key(&self.store, r, node::ITEMS);
         // The item is in whichever half its position is in: one growing
         // there starts before the cut, a new one goes in at the cut, the
@@ -395,32 +394,32 @@ impl<S: Store> Fs<S> {
         self.descend(k.words(), &mut path)?;
         let mut level = path.depth - 1;
         {
-            let s = self.node(shim::i(path.block[level]))?;
+            let s = self.node(path.block[level])?;
             if !node::find(&self.store, s, k.words(), false).1 {
                 return Ok(false);
             }
         }
-        let mut b = shim::w(self.cow(shim::i(path.block[level]))?);
-        let s = self.node(shim::i(b))?;
+        let mut b = self.cow(path.block[level])?;
+        let s = self.node(b)?;
         let (pos, _) = node::find(&self.store, s, k.words(), false);
         node::remove(&mut self.store, s, pos);
         let mut empty = node::count(&self.store, s) == 0;
         while level > 0 {
             level -= 1;
             let child = b;
-            b = shim::w(self.cow(shim::i(path.block[level]))?);
-            let s = self.node(shim::i(b))?;
+            b = self.cow(path.block[level])?;
+            let s = self.node(b)?;
             let pos = path.pos[level];
             if empty {
                 node::remove(&mut self.store, s, pos);
-                self.release(shim::i(child));
+                self.release(child);
                 empty = node::count(&self.store, s) == 0;
             } else {
                 let at = node::value_at(&self.store, s, pos);
                 self.store.set_word(s, at + CH_BLOCK, child);
             }
         }
-        self.root = shim::i(b);
+        self.root = b;
         loop {
             let s = self.node(self.root)?;
             let level = node::level(&self.store, s);
@@ -432,14 +431,14 @@ impl<S: Store> Fs<S> {
             if n == 1 {
                 // A root with one child: the child is the root, if it is
                 // the node its parent says.
-                let c = shim::i(node::value(&self.store, s, node::ITEMS, CH_BLOCK));
-                let sum = shim::i(node::value(&self.store, s, node::ITEMS, CH_SUM));
+                let c = node::value(&self.store, s, node::ITEMS, CH_BLOCK);
+                let sum = node::value(&self.store, s, node::ITEMS, CH_SUM);
                 self.child(c, sum)?;
                 self.root = c;
             } else {
                 // Every leaf went: an empty leaf is the root.
                 let nb = self.alloc_node()?;
-                let s = self.store.zero(shim::w(nb))?;
+                let s = self.store.zero(nb)?;
                 node::init(&mut self.store, s, Word::ZERO);
                 self.root = nb;
             }

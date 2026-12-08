@@ -265,20 +265,28 @@ As landed: `bits.rs` at 0 (22 before). Block numbers convert once per public met
 
 As landed: `extent.rs` 16 to 0, `tree.rs` 17 to 0, `node.rs` 2 to 0, `check.rs` 23 to 21. `extent_ok` adds the last block with `checked_add`, so a start at a word's edge is refused rather than wrapped (new test, seen red: the plain sum overflows in a debug build and wraps into range in a release one). `check::Record.value` is a `Vec<Word>` and `Inode::from_words` takes `&[Word]`, so the checker and `read_inode` pass a leaf's words straight through. `Extent` derives `Debug` under `cfg(test)` only. fsd: 88,242 trytes, `FS_PAGES` 5, stack 9,693: 331 trytes short of a sixth page, about 1,500 up on stage 12; the likely cause, not yet measured, is the shims at the tree's calls into `fs.rs`, which stage 14 removes. Against stage 0: create +10.1%, ls +11.0%, lookups +8.4%, boot +5.0%, `make benchmark` +1.7%. The httpd test passes. H1 203 / 206; H2 and H3 hold; H4 2,328 passed, 1 skipped.
 
-### Stage 14: refactor(tryfs): the filesystem core (L)
+### Stage 14: refactor(tryfs): the filesystem core (L) [done]
 
 **Files:** `fs.rs` (`Time`, `Inode`, `Root`, `Boot`, `Super`, `Head`, the caches, `alloc`, `cow`, `mount`, `commit`, `reserve`, `super_block` as pattern 6); remaining shims in modules that call it; fsd, fsck and the host tool where they read these types or call these methods; host tests.
 
 **Check:** H1 to H6; stage 4's parity pin. **Done when:** green; `fs.rs` at 0 `int-binary`.
 
+As landed, with stage 16 and stage 15's types folded in. `fs.rs`, `ops.rs`, `data.rs` and `inline.rs` all moved to `Word` in this commit, because `fs.rs`'s types (`Inode`, `Time`, block numbers) are what the other three pass around: moving `fs.rs` alone would have put shims, each a range check, at about 90 calls inside fsd's image, then taken them out again in stages 15 and 16, and retyped the host tests twice. Stage 15 keeps only the `dyn` change; stage 16 has nothing left. `int-binary`: `fs.rs` 96 to 0, `ops.rs` 30 to 0, `data.rs` 36 to 0, `inline.rs` 17 to 0, fsd's `lib.rs` 117 to 105. `fs.rs` also derives `Debug` under `cfg(test)` only (`derive-debug` 5 to 0). `check.rs` keeps its shims until stage 17.
+
+fsd holds an inode number as a `Word` (`File.ino`, `cwd`, `resolve`, `busy`): every one comes from tryfs and goes back to it, so an `i64` there would cost a range check (`Word::new`) at each call. Its protocol words stay `i64`, converted with `to_i64()` where it replies, and the mode bit operations go through one helper, `without`, as `Word` has none. The host tool's `number` gives a `Word` and refuses one out of range as "not a number". sbin/fsck converts in its verbose line only.
+
+The parity pin was seen red with `super_block` mapping a negative remainder to 0 (`-r` is an equivalent mutant: the remainder is -1, 0 or 1). fsd: 85,002 trytes, `FS_PAGES` 5, stack 10,077: 3,240 trytes down on stage 13, which confirms stage 13's guess that the shims caused its rise; 3,571 trytes short of a sixth page. Against stage 0: create +6.2%, ls +8.6%, lookups +6.4%, boot +10.1%, `make benchmark` 193,338,882 (+1.5%). The boot rise (5.0% at stage 13) is left for stage 18's attribution. The httpd test passes. H1 206 / 203; H2 and H3 hold; H4 2,328 passed, 1 skipped; H5 after `--update`.
+
 ### Stage 15: refactor(tryfs): file data and inline data, without dyn (M/L, decision 5)
 
 **Files:** `data.rs`, `inline.rs` (`in_block` as pattern 6); fsd's `write_at` and `read_at` callers; host tool; host tests.
+
+Stage 14 moved these files' types to `Word`; this stage is the `dyn` change alone.
 - [ ] Measure fsd's image and stack (H6) before and after the `dyn` change, and record both in the table and the pull request. One more page is accepted (Q3); stop and ask if the stack passes its budget or a second page is needed.
 
 **Check:** H1 to H6. **Done when:** green; `data.rs`, `inline.rs` at 0 `int-binary` and 0 `dyn-trait`.
 
-### Stage 16: refactor(tryfs): the operations (M)
+### Stage 16: refactor(tryfs): the operations (M) [folded into stage 14]
 
 **Files:** `ops.rs` (inode numbers, types, modes as `Word`), fsd's and the host tool's calls, host tests.
 
