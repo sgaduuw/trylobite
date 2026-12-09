@@ -6,12 +6,14 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use trynum::Word;
+
 use crate::io::{self, Read, Seek, SeekFrom, Write};
-use crate::sys::{self, CPath, FS, Words};
+use crate::sys::{self, CPath, FS, Words, word};
 use crate::time::SystemTime;
 
 /// A descriptor this program owns: closed when it is dropped.
-#[derive(Debug)]
+#[cfg_attr(test, derive(Debug))]
 pub struct OwnedFd(i32);
 
 impl OwnedFd {
@@ -29,6 +31,21 @@ impl OwnedFd {
         let fd = self.0;
         core::mem::forget(self);
         fd
+    }
+
+    /// `from_raw` in words. A number past an i32 names no descriptor, so
+    /// it is kept as -1, which every call refuses (E_BADF), rather than
+    /// cut to one that may be open.
+    pub fn from_raw_w(fd: Word) -> OwnedFd {
+        OwnedFd(fd.to_i32().unwrap_or(-1))
+    }
+
+    pub fn raw_w(&self) -> Word {
+        sys::from_i32(self.0)
+    }
+
+    pub fn into_raw_w(self) -> Word {
+        sys::from_i32(self.into_raw())
     }
 
     pub(crate) fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
@@ -96,6 +113,26 @@ pub fn set_inherit(fd: i32, inherit: bool) -> io::Result<()> {
     sys::check(sys::call(sys::SYS_FDFLAGS, &[fd, flags])).map(|_| ())
 }
 
+// The same in words (#221): a number past an i32 is E_INVAL, without the
+// call (sys::call_w), rather than the descriptor it would be cut to.
+
+pub fn dup2_w(fd: Word, to: Word) -> io::Result<()> {
+    sys::check_w(sys::call_w(word::SYS_DUP2, &[fd, to])).map(|_| ())
+}
+
+pub fn close_w(fd: Word) {
+    sys::call_w(word::SYS_CLOSE, &[fd]);
+}
+
+pub fn is_open_w(fd: Word) -> bool {
+    sys::call_w(word::SYS_DUP2, &[fd, fd]) >= Word::ZERO
+}
+
+pub fn set_inherit_w(fd: Word, inherit: bool) -> io::Result<()> {
+    let flags = if inherit { Word::ZERO } else { word::FD_NOINHERIT };
+    sys::check_w(sys::call_w(word::SYS_FDFLAGS, &[fd, flags])).map(|_| ())
+}
+
 impl Drop for OwnedFd {
     fn drop(&mut self) {
         sys::call(sys::SYS_CLOSE, &[self.0]);
@@ -103,13 +140,14 @@ impl Drop for OwnedFd {
 }
 
 /// An open file (or directory, to list).
-#[derive(Debug)]
+#[cfg_attr(test, derive(Debug))]
 pub struct File {
     fd: OwnedFd,
 }
 
 /// How to open a file, as std's: `OpenOptions::new().append(true).open(p)`.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub struct OpenOptions {
     read: bool,
     write: bool,
@@ -177,6 +215,14 @@ impl OpenOptions {
     /// there.
     pub fn mode(&mut self, mode: u32) -> &mut Self {
         self.mode = mode;
+        self
+    }
+
+    /// `mode` in words. One that no u32 holds is kept as all ones, which
+    /// the server refuses as it does any mode past the permission bits,
+    /// rather than cut to a small one it would take.
+    pub fn mode_w(&mut self, mode: Word) -> &mut Self {
+        self.mode = mode.to_u32().unwrap_or(!0);
         self
     }
 
@@ -282,19 +328,27 @@ impl Write for &File {
 impl Seek for File {
     fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
         let (offset, whence) = match pos {
-            SeekFrom::Start(n) => (n as i64, sys::SEEK_SET),
-            SeekFrom::Current(n) => (n, sys::SEEK_CUR),
-            SeekFrom::End(n) => (n, sys::SEEK_END),
+            SeekFrom::Start(n) => (n.try_into().ok(), word::SEEK_SET),
+            SeekFrom::Current(n) => (Some(n), word::SEEK_CUR),
+            SeekFrom::End(n) => (Some(n), word::SEEK_END),
         };
-        let offset = i32::try_from(offset).map_err(|_| io::Error::from_raw(sys::E_INVAL))?;
-        self.fd
-            .iocall(sys::IO_LSEEK, offset, whence)
-            .map(|n| n as u64)
+        // An offset past an i32 is E_INVAL, here or in call_w. The reply
+        // is read whole, but fsd still cuts it to an i32 when it replies
+        // (servers/fsd/src/sys.rs), so a position of 2^31 or more is
+        // still an error until system-call arguments are whole words
+        // (#241).
+        let offset = offset.and_then(Word::from_i64);
+        let offset = offset.ok_or(io::Error::from_raw_w(word::E_INVAL))?;
+        let args = [self.fd.raw_w(), word::IO_LSEEK, offset, whence];
+        let n = sys::check_w(sys::call_w(word::SYS_IOCALL, &args))?;
+        // check_w made a negative answer an error, so this cannot fail.
+        Ok(n.to_i64().try_into().unwrap_or(0))
     }
 }
 
 /// What a file is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct FileType(i32);
 
 impl FileType {
@@ -308,7 +362,8 @@ impl FileType {
 }
 
 /// What stat says of a file.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Metadata {
     ino: i32,
     kind: FileType,
@@ -380,6 +435,37 @@ impl Metadata {
         self.blocks
     }
 
+    // The same in words (#221). A file is at most FS_MAX_BLOCKS pages,
+    // well inside an i32, so `len` was read whole.
+
+    pub fn len_w(&self) -> Word {
+        Word::new(self.len.try_into().unwrap_or(0))
+    }
+
+    pub fn ino_w(&self) -> Word {
+        sys::from_i32(self.ino)
+    }
+
+    pub fn nlink_w(&self) -> Word {
+        sys::from_i32(self.links)
+    }
+
+    pub fn mode_w(&self) -> Word {
+        Word::new(self.mode.into())
+    }
+
+    pub fn uid_w(&self) -> Word {
+        sys::from_i32(self.uid)
+    }
+
+    pub fn gid_w(&self) -> Word {
+        sys::from_i32(self.gid)
+    }
+
+    pub fn blocks_w(&self) -> Word {
+        sys::from_i32(self.blocks)
+    }
+
     /// When it was last written.
     pub fn modified(&self) -> io::Result<SystemTime> {
         Ok(self.mtime)
@@ -405,7 +491,8 @@ impl Metadata {
 }
 
 /// A file's permission bits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Permissions(u32);
 
 impl Permissions {
@@ -417,6 +504,18 @@ impl Permissions {
 
     pub fn mode(&self) -> u32 {
         self.0
+    }
+
+    /// `from_mode` in words. One that no u32 holds is kept as all ones,
+    /// unmasked, which `set_permissions` sends as -1 and the server
+    /// refuses (E_INVAL), as `OpenOptions::mode_w`'s; rather than the bits
+    /// it would be cut to, or masked to.
+    pub fn from_mode_w(mode: Word) -> Permissions {
+        mode.to_u32().map_or(Permissions(!0), Permissions::from_mode)
+    }
+
+    pub fn mode_w(&self) -> Word {
+        Word::new(self.0.into())
     }
 
     /// Whether no one may write it.
@@ -469,8 +568,17 @@ pub fn chown<P: AsRef<[u8]>>(path: P, uid: Option<i32>, gid: Option<i32>) -> io:
     FS.call(sys::FS_CHOWN, &[path.ptr(), uid, gid]).map(|_| ())
 }
 
+/// `chown` in words: an id past an i32 is E_INVAL, rather than the id it
+/// would be cut to (2^32 - 1 to -1, KEEP_ID: no change).
+pub fn chown_w<P: AsRef<[u8]>>(path: P, uid: Option<Word>, gid: Option<Word>) -> io::Result<()> {
+    let path = CPath::new(path.as_ref())?;
+    let id = |v: Option<Word>| v.unwrap_or(word::KEEP_ID);
+    FS.call_w(word::FS_CHOWN, &[path.ptr_w(), id(uid), id(gid)]).map(|_| ())
+}
+
 /// The times `set_times` gives a file: each one left as it is unless set.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Default)]
+#[cfg_attr(test, derive(Debug))]
 pub struct FileTimes {
     accessed: Option<SystemTime>,
     modified: Option<SystemTime>,
@@ -563,7 +671,8 @@ pub fn create_dir<P: AsRef<[u8]>>(path: P) -> io::Result<()> {
 
 /// How to make a directory, as std's: the mode is 0o777 less the umask
 /// unless `mode` says otherwise.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub struct DirBuilder {
     mode: u32,
 }
@@ -583,6 +692,12 @@ impl DirBuilder {
     /// `DirBuilderExt::mode`. The file server judges it, as for a file.
     pub fn mode(&mut self, mode: u32) -> &mut Self {
         self.mode = mode;
+        self
+    }
+
+    /// `mode` in words, as `OpenOptions::mode_w`.
+    pub fn mode_w(&mut self, mode: Word) -> &mut Self {
+        self.mode = mode.to_u32().unwrap_or(!0);
         self
     }
 
@@ -609,6 +724,20 @@ pub fn get_umask() -> io::Result<u32> {
     FS.call(sys::FS_UMASK, &[sys::KEEP_ID]).map(|old| old as u32)
 }
 
+/// `umask` in words. A negative mask is refused here as one past
+/// UMASK_MAX is: -1 is KEEP_ID, which the server would read as "do not
+/// set".
+pub fn umask_w(mask: Word) -> io::Result<Word> {
+    if mask < Word::ZERO || mask > word::UMASK_MAX {
+        return Err(io::Error::from_raw_w(word::E_INVAL));
+    }
+    FS.call_w(word::FS_UMASK, &[mask])
+}
+
+pub fn get_umask_w() -> io::Result<Word> {
+    FS.call_w(word::FS_UMASK, &[word::KEEP_ID])
+}
+
 /// Remove an empty directory.
 pub fn remove_dir<P: AsRef<[u8]>>(path: P) -> io::Result<()> {
     path_call(sys::FS_RMDIR, path.as_ref())
@@ -628,6 +757,11 @@ pub fn copy<P: AsRef<[u8]>, Q: AsRef<[u8]>>(from: P, to: Q) -> io::Result<u64> {
     io::copy(&mut input, &mut output)
 }
 
+/// `copy` in words: a file's length always fits one.
+pub fn copy_w<P: AsRef<[u8]>, Q: AsRef<[u8]>>(from: P, to: Q) -> io::Result<Word> {
+    copy(from, to).map(|n| Word::new(n.try_into().unwrap_or(0)))
+}
+
 /// The entries of a directory, "." and ".." left out.
 pub fn read_dir<P: AsRef<[u8]>>(path: P) -> io::Result<ReadDir> {
     let dir = File::open(path.as_ref())?;
@@ -644,7 +778,8 @@ pub struct ReadDir {
 }
 
 /// One entry of a directory.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub struct DirEntry {
     name: String,
     ino: i32,
@@ -658,6 +793,10 @@ impl DirEntry {
 
     pub fn ino(&self) -> i32 {
         self.ino
+    }
+
+    pub fn ino_w(&self) -> Word {
+        sys::from_i32(self.ino)
     }
 
     /// The directory's path joined with the name.
@@ -706,12 +845,33 @@ impl Iterator for ReadDir {
 }
 
 /// How full the disk is (FS_STATFS).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Debug))]
 pub struct FsStats {
     pub blocks: i32,
     pub blocks_free: i32,
     pub inodes: i32,
     pub inodes_free: i32,
+}
+
+// The fields in words (#221); programs read the fields, so they stay
+// until #223.
+impl FsStats {
+    pub fn blocks_w(&self) -> Word {
+        sys::from_i32(self.blocks)
+    }
+
+    pub fn blocks_free_w(&self) -> Word {
+        sys::from_i32(self.blocks_free)
+    }
+
+    pub fn inodes_w(&self) -> Word {
+        sys::from_i32(self.inodes)
+    }
+
+    pub fn inodes_free_w(&self) -> Word {
+        sys::from_i32(self.inodes_free)
+    }
 }
 
 pub fn statfs() -> io::Result<FsStats> {

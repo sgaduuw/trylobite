@@ -34,7 +34,8 @@ enum Repr {
 }
 
 /// The kind of an error, to match on, as std's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 #[non_exhaustive]
 pub enum ErrorKind {
     NotFound,
@@ -184,6 +185,7 @@ impl fmt::Display for Error {
     }
 }
 
+#[cfg(test)]
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.repr {
@@ -311,7 +313,8 @@ pub trait Write {
 }
 
 /// Where to seek from, as std's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum SeekFrom {
     Start(u64),
     End(i64),
@@ -635,8 +638,13 @@ static IN: LibLock = LibLock::new();
 static OUT: LibLock = LibLock::new();
 
 fn std() -> &'static mut Std {
-    // Only under IN or OUT, as the fields go, and no reference is kept
-    // past a call.
+    // Each caller holds IN or OUT and touches only that lock's fields.
+    // This relies on two things Rust's model does not grant. A thread
+    // under IN and one under OUT can each hold this &mut at once, over
+    // disjoint fields. And `fill_buf` returns a slice of inbuf after it
+    // lets IN go, so Stdin's rule (one reading thread at a time) is what
+    // keeps a refill from changing it under its reader.
+    // SAFETY: as above: each field has one thread at a time.
     unsafe { &mut *core::ptr::addr_of_mut!(STD) }
 }
 

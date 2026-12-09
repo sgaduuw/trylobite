@@ -86,7 +86,8 @@ impl SysInfo {
 
 /// What a process is doing, as `ProcInfo::state` reports it (the
 /// kernel's ST_ values).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum State {
     /// On a hart, or in the kernel for it.
     Running,
@@ -169,7 +170,8 @@ impl State {
 
 /// A process (or thread) of the table, as `process` reports it
 /// (SYS_PROC).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Debug))]
 pub struct ProcInfo {
     pub state: State,
     /// The process that started it; None for init.
@@ -216,7 +218,8 @@ pub fn processes() -> impl Iterator<Item = (u32, ProcInfo)> {
 }
 
 /// What a hart has done with its time (SYS_HARTINFO).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Debug))]
 pub struct HartInfo {
     /// The clock, both its words, as the kernel read the rest.
     pub time: i64,

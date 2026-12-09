@@ -68,9 +68,12 @@ def calendar(s: int) -> str:
 def seek_model() -> list[str]:
     """Seeks on a 20,001-byte file. The library refuses an offset past an
     i32 itself (E_INVAL), and the file server a position before the start
-    (E_INVAL). The server keeps 2^31 as a position, but the library reads
-    its reply as an i32, so the answer is negative: an error no E_ names
-    ("system error"). That cut is today's, pinned so a change shows."""
+    (E_INVAL). The server keeps 2^31 as a position, but fsd replies through
+    its 32-bit system-call arguments (servers/fsd/src/sys.rs:51, its
+    SYS_REPLY at servers/fsd/src/lib.rs:318), so the answer is negative:
+    an error no E_ names ("system error"). The library reads the reply
+    whole since #221; the fix waits for whole-word arguments in fsd
+    (#241)."""
     return [
         "seek end -1 20000",
         "seek current -5 19995",
@@ -80,6 +83,36 @@ def seek_model() -> list[str]:
         "seek end -20002 invalid argument",
         "seek end -2147483649 invalid argument",
         "seek start 0 0",
+    ]
+
+
+def fs_words_model() -> list[str]:
+    """fs's word twins: past an i32 is E_INVAL (call_w), not the small
+    descriptor, mode or id it would be cut to; a mode no u32 holds is
+    refused by the server or has no bits."""
+    return [
+        "from_raw_w 2^32 + 1 -1",
+        "is_open_w 2^32 + 1 0",
+        "dup2_w 2^32 + 5 invalid argument",
+        "close_w 2^32 + 1 leaves 1 1",
+        "set_inherit_w 2^32 + 1 invalid argument",
+        "mode_w 2^32 + 0o644 invalid argument",
+        "mode_w -1 invalid argument",
+        "dir mode_w 2^32 + 0o755 invalid argument",
+        "metadata_w same 1",
+        f"from_mode_w 0o100644 {0o644}",
+        "from_mode_w 2^32 + 0o644 4294967295",
+        "from_mode_w -1 4294967295",
+        "set_permissions from_mode_w 2^32 + 0o644 invalid argument",
+        "set_permissions from_mode_w kept mode 1",
+        "chown_w 2^32 - 1 invalid argument",
+        "chown_w 7 owner 7",
+        "umask_w -1 invalid argument",
+        f"umask_w 0o27 {0o22}",
+        f"get_umask_w {0o27}",
+        "copy_w 20001",
+        "ino_w same 1",
+        "statfs_w same 1",
     ]
 
 
@@ -103,9 +136,47 @@ def test_integers_at_their_edges(shell):
     # Written at 20,000, past the end: the gap takes no block.
     want += ["len 20001 blocks 1"]
     want += seek_model()
+    want += fs_words_model()
+    # net's word twins: past the old form's type is refused, not cut.
+    want += ["new_w 65535 65535", "new_w 65536 + 80 none 1", "new_w -1 none 1"]
+    want += ["bind_with_limit_w 2^32 + 1 invalid argument"]
+    want += ["timeout_w 2^32 + 5 invalid argument", "timeout_w 5 1"]
+    want += ["ping_w seq 65536 + 1 invalid argument"]
+    want += ["ping_w wait 2^32 + 1 invalid argument"]
     # The shell runs its programs from process 8; the child and the
     # thread take the next free slots.
     want += ["pid 8 thread 8 group 8", "in child 9 parent 8", "child 9", "tid 10 10"]
+    # process's word twins: past an i32 is refused, or a failure.
+    want += ["id_w same 1", "child id_w same 1"]
+    want += ["signal_w 2^32 + 15 invalid argument"]
+    want += ["exit_w 2^32 code_w 1", "exit_w 2^32 not signalled 1"]
+    want += ["of_w 2^32 + me none 1", "of_w me 1", "group_w same 1"]
+    no_proc = "no such process or program"
+    want += [f"group_w 2^32 + me {no_proc}", f"group_w -1 {no_proc}"]
+    want += [f"set_group_w 2^32 + me {no_proc}"]
+    want += [f"release_group_w 2^32 + me {no_proc}"]
+    want += [f"set_group_w -1 {no_proc}", f"release_group_w -1 {no_proc}"]
+    want += ["of_w -1 none 1"]
+    want += ["spawn_image_w 2^32 + 1 invalid argument"]
+    # signal's word twins: refused, or in no set, not cut or wrapped.
+    want += ["by_name_w TERM 15", "name_w 2^32 + INT none 1"]
+    want += ["signal_w 2^32 + USR1 invalid argument"]
+    want += [f"kill_w 2^32 + me {no_proc}", "kill_w sig 2^32 invalid argument"]
+    want += [f"kill_group_w -1 {no_proc}", f"kill_group_w 2^32 + group {no_proc}"]
+    want += ["raise_w 2^32 + USR1 invalid argument"]
+    want += ["with_w 2^32 + INT empty 1", "contains_w 33 0"]
+    want += ["without_w 2^32 + INT keeps 1", "of_w same 1"]
+    want += ["alarm_w 2^32 invalid argument"]
+    # thread's word twins; a sleep past 2^31 - 1 ticks is not cut.
+    want += ["thread id_w same 1", "hart_w in range 1"]
+    want += ["sleep_ticks_w 2^32 + 5 slept 1"]
+    # A spawned thread's stack stays in its block.
+    want += ["thread stack sum 1 heap kept 1"]
+    # console's word twins: past an i32 is no process, not NO_FOREGROUND.
+    want += [f"set_foreground_w 2^32 + me {no_proc}"]
+    want += [f"set_foreground_w 2^32 - 1 {no_proc}"]
+    want += [f"set_foreground_keys_w 2^32 + me {no_proc}"]
+    want += [f"set_foreground_w -1 {no_proc}", f"set_foreground_keys_w -1 {no_proc}"]
     # os's word twins: a number past an i32 is not cut to a small one.
     want += ["info_w same 1", "process_w same 1", "process_w 2^32 + me none 1"]
     want += ["hart_w 0 1", "hart_w 2^32 none 1", "read_log_w 2^31 invalid argument"]

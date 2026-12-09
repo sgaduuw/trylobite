@@ -7,7 +7,7 @@
 #![no_std]
 
 use trystd::prelude::*;
-use trystd::sync::{Arc, Mutex};
+use trystd::sync::{Arc, Mutex, PoisonError};
 
 trystd::main!(run);
 
@@ -37,10 +37,16 @@ fn run() -> i32 {
     }
     for h in handles {
         let tid = h.id();
-        let found = h.join().expect("join");
+        let found = match h.join() {
+            Ok(found) => found,
+            Err(_) => {
+                let _ = io::stderr().write_all(b"rthreads: a thread was not joined\n");
+                return 1;
+            }
+        };
         println!("thread {tid}: {found} primes");
     }
-    let t = tally.lock().unwrap();
+    let t = tally.lock().unwrap_or_else(PoisonError::into_inner);
     println!("primes below {below}: {}", t.primes);
     println!("harts used: {}", t.harts.count_ones());
     0
@@ -68,7 +74,7 @@ fn count(tally: &Mutex<Tally>, below: u32, k: u32, step: u32) -> u32 {
         n += 2 * step;
         if batch == 50 || n >= below {
             // Now and then, so the lock is taken while others work.
-            let mut t = tally.lock().unwrap();
+            let mut t = tally.lock().unwrap_or_else(PoisonError::into_inner);
             t.primes += batch;
             t.harts |= 1 << (thread::hart() + 4);
             batch = 0;

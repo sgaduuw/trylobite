@@ -233,7 +233,8 @@ pub fn alarm_until_w(until: DWord) {
 // --- serving ------------------------------------------------------------------
 
 /// What `receive` gave: a call to answer, or a notice from the kernel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Received {
     /// Process `from` called with these words (its a2..a4), and waits
     /// for `reply`.

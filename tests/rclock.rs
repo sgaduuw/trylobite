@@ -23,8 +23,14 @@ fn run() -> i32 {
         let _ = Instant::now();
         SystemTime::now().unix_seconds()
     })
-    .join()
-    .expect("join");
+    .join();
+    let other = match other {
+        Ok(other) => other,
+        Err(e) => {
+            Line::new().str("rclock: ").error(&e).eprint();
+            return 1;
+        }
+    };
     println!("agree {} {first} {other}", (other - first).abs() <= 1);
 
     // The first thread's last call leaves a value in its word 0; the
@@ -45,7 +51,10 @@ fn run() -> i32 {
     while !DONE.load(Ordering::SeqCst) {
         kept_through &= sys::more(0) == kept;
     }
-    h.join().expect("join");
+    if let Err(e) = h.join() {
+        Line::new().str("rclock: ").error(&e).eprint();
+        return 1;
+    }
     println!("precondition {}", kept != 0);
     println!("kept {kept_through}");
     0

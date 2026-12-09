@@ -11,7 +11,7 @@ use trystd::io::{BufReader, SeekFrom};
 use trystd::net::{Ipv4Addr, TcpStream, UdpSocket};
 use trystd::prelude::*;
 use trystd::process::{Command, Stdio};
-use trystd::sync::{Arc, Condvar, Mutex};
+use trystd::sync::{Arc, Condvar, Mutex, PoisonError};
 
 trystd::main!(run);
 
@@ -50,7 +50,9 @@ fn modes() -> io::Result<()> {
     // 0o1000 is past the permission bits; u32::MAX as an i32 is KEEP_ID,
     // which would be a read, so umask refuses it itself.
     let kind = |r: io::Result<u32>| r.err().map(|e| e.kind());
-    println!("refused {:?} {:?}", kind(fs::umask(0o1000)).unwrap(), kind(fs::umask(u32::MAX)).unwrap());
+    let (a, b) = (kind(fs::umask(0o1000)), kind(fs::umask(u32::MAX)));
+    let name = |k: Option<io::ErrorKind>| k.map_or("none", kind_name);
+    Line::new().str("refused ").str(name(a)).str(" ").str(name(b)).print().ok();
     println!("kept {:o}", fs::get_umask()?);
     Ok(())
 }
@@ -77,11 +79,15 @@ fn files() -> io::Result<()> {
     );
     match File::open("/missing") {
         Ok(_) => println!("missing opened"),
-        Err(e) => println!("missing {:?}: {e}", e.kind()),
+        Err(e) => {
+            Line::new().str("missing ").str(kind_name(e.kind())).str(": ").error(&e).print().ok();
+        }
     }
     match OpenOptions::new().write(true).create_new(true).open("/t1") {
         Ok(_) => println!("create_new made it"),
-        Err(e) => println!("create_new {:?}", e.kind()),
+        Err(e) => {
+            Line::new().str("create_new ").str(kind_name(e.kind())).print().ok();
+        }
     }
     match File::create("/t1").and_then(|mut f| f.read(&mut word)) {
         Ok(_) => println!("read a write-only file"),
@@ -203,10 +209,22 @@ fn processes() -> io::Result<()> {
     machine()
 }
 
+/// An error kind's name, as `{:?}` printed it before ErrorKind's Debug
+/// became test-only (#221): the ones this program meets.
+fn kind_name(k: io::ErrorKind) -> &'static str {
+    match k {
+        io::ErrorKind::NotFound => "NotFound",
+        io::ErrorKind::AlreadyExists => "AlreadyExists",
+        io::ErrorKind::InvalidInput => "InvalidInput",
+        _ => "another kind",
+    }
+}
+
 fn machine() -> io::Result<()> {
     use trystd::os;
-    let me = os::process(trystd::process::id()).map(|p| (p.name().to_string(), p.state));
-    println!("os me {me:?}");
+    let me = os::process(trystd::process::id());
+    let (name, state) = me.as_ref().map_or(("none", "none"), |p| (p.name(), p.state.name()));
+    Line::new().str("os me ").str(name).str(" ").str(state).print().ok();
     let init = os::process(0).map(|p| (p.name().to_string(), p.parent));
     println!("os init {init:?}");
     let info = os::info();
@@ -278,7 +296,7 @@ fn threads() -> io::Result<()> {
             let n = n.clone();
             thread::spawn(move || {
                 for _ in 0..200 {
-                    *n.lock().unwrap() += 1;
+                    *n.lock().unwrap_or_else(PoisonError::into_inner) += 1;
                     thread::yield_now();
                 }
             })
@@ -287,18 +305,18 @@ fn threads() -> io::Result<()> {
     for h in hs {
         h.join()?;
     }
-    println!("counted {}", *n.lock().unwrap());
+    println!("counted {}", *n.lock().unwrap_or_else(PoisonError::into_inner));
 
     // A thread asleep on a Condvar until the flag is set.
     let pair = Arc::new((Mutex::new(false), Condvar::new()));
     let theirs = pair.clone();
     let h = thread::spawn(move || {
         let (m, c) = &*theirs;
-        *c.wait_while(m.lock().unwrap(), |ready| !*ready).unwrap()
+        *c.wait_while(m.lock().unwrap_or_else(PoisonError::into_inner), |ready| !*ready).unwrap_or_else(PoisonError::into_inner)
     });
     {
         let (m, c) = &*pair;
-        *m.lock().unwrap() = true;
+        *m.lock().unwrap_or_else(PoisonError::into_inner) = true;
         c.notify_one();
     }
     println!("woken {}", h.join()?);
@@ -314,7 +332,13 @@ fn threads() -> io::Result<()> {
     env::set_current_dir("/thr")?;
     fs::write("f", "in thr\n")?;
     let read = thread::spawn(|| fs::read_to_string("f")).join()?;
-    println!("relative {read:?}");
+    let mut line = Line::new();
+    line.str("relative ");
+    match read {
+        Ok(s) => line.str("Ok(\"").str(&s.escape_debug().collect::<String>()).str("\")"),
+        Err(e) => line.str("Err(").error(&e).str(")"),
+    };
+    line.print().ok();
     env::set_current_dir("/")?;
 
     // More threads than the process table has slots, half of them let

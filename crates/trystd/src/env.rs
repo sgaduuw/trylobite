@@ -148,7 +148,8 @@ fn entries(block: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
 }
 
 /// Why `var` found no value.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum VarError {
     NotPresent,
     NotUnicode(Vec<u8>),

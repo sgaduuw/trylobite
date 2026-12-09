@@ -16,12 +16,15 @@ use core::str::FromStr;
 use core::sync::atomic::{AtomicU32, Ordering};
 use core::time::Duration;
 
+use trynum::Word;
+
 use crate::fs::OwnedFd;
 use crate::io::{self, ErrorKind, Read, Write};
-use crate::sys::{self, IP};
+use crate::sys::{self, IP, word};
 
 /// An IPv4 address.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Ipv4Addr(u32);
 
 impl Ipv4Addr {
@@ -60,7 +63,8 @@ impl fmt::Display for Ipv4Addr {
 }
 
 /// A string that is not an address, or not an address and port.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct AddrParseError;
 
 impl fmt::Display for AddrParseError {
@@ -91,7 +95,8 @@ impl FromStr for Ipv4Addr {
 }
 
 /// An IPv4 address and a port.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(test, derive(Debug))]
 pub struct SocketAddrV4 {
     ip: Ipv4Addr,
     port: u16,
@@ -110,6 +115,17 @@ impl SocketAddrV4 {
 
     pub const fn port(&self) -> u16 {
         self.port
+    }
+
+    /// `new` in words: None for a port past 65,535 or below 0, rather
+    /// than the port it would be cut to.
+    pub fn new_w(ip: Ipv4Addr, port: Word) -> Option<SocketAddrV4> {
+        let port = port.to_u32()?.try_into().ok()?;
+        Some(SocketAddrV4 { ip, port })
+    }
+
+    pub fn port_w(&self) -> Word {
+        Word::new(self.port.into())
     }
 }
 
@@ -179,7 +195,8 @@ impl<T: ToSocketAddrs + ?Sized> ToSocketAddrs for &T {
 const BAD_ADDRESS: io::Error = io::Error::new(ErrorKind::InvalidInput, "invalid socket address");
 
 /// Which way to shut a connection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Shutdown {
     /// Nothing changes: the IP server cannot refuse what comes.
     Read,
@@ -189,7 +206,7 @@ pub enum Shutdown {
 }
 
 /// A TCP connection.
-#[derive(Debug)]
+#[cfg_attr(test, derive(Debug))]
 pub struct TcpStream {
     fd: OwnedFd,
     peer: SocketAddrV4,
@@ -334,7 +351,7 @@ impl Write for &TcpStream {
 }
 
 /// Taking TCP connections on a port. Dropping it stops.
-#[derive(Debug)]
+#[cfg_attr(test, derive(Debug))]
 pub struct TcpListener {
     port: u16,
 }
@@ -360,6 +377,12 @@ impl TcpListener {
         }
         IP.call(sys::IP_LISTEN, &[port as i32, limit as i32])?;
         Ok(TcpListener { port })
+    }
+
+    /// `bind_with_limit` in words: a limit no u32 holds is E_INVAL.
+    pub fn bind_with_limit_w<A: ToSocketAddrs>(addr: A, limit: Word) -> io::Result<TcpListener> {
+        let limit = limit.to_u32().ok_or(io::Error::from_raw_w(word::E_INVAL))?;
+        TcpListener::bind_with_limit(addr, limit)
     }
 
     /// Wait for a connection (IP_ACCEPT): it and where it comes from.
@@ -403,7 +426,7 @@ pub const DATAGRAM_MAX: usize = sys::DATAGRAM_MAX as usize;
 const HEADER: usize = 6;
 
 /// A UDP port of this process's.
-#[derive(Debug)]
+#[cfg_attr(test, derive(Debug))]
 pub struct UdpSocket {
     port: u16,
     timeout: i32,
@@ -434,6 +457,13 @@ impl UdpSocket {
             Some(t) => i32::try_from(t).map_err(|_| io::Error::from_raw(sys::E_INVAL))?,
         };
         Ok(())
+    }
+
+    /// `set_read_timeout_ticks` in words: past an i32 is E_INVAL, as there.
+    pub fn set_read_timeout_ticks_w(&mut self, ticks: Option<Word>) -> io::Result<()> {
+        let inval = || io::Error::from_raw_w(word::E_INVAL);
+        let ticks = ticks.map(|t| t.to_u32().ok_or_else(inval)).transpose()?;
+        self.set_read_timeout_ticks(ticks)
     }
 
     /// Send `buf` (at most DATAGRAM_MAX bytes) to `addr`: how many bytes.
@@ -490,7 +520,8 @@ pub fn local_address() -> io::Result<Ipv4Addr> {
 }
 
 /// How the IP server is set up: what `ifconfig` says and sets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct IpConfig {
     /// The machine's address,
     pub address: Ipv4Addr,
@@ -524,6 +555,16 @@ pub fn set_config(config: IpConfig) -> io::Result<()> {
 /// when none came, ResourceBusy while another ping is under way.
 pub fn ping(to: Ipv4Addr, seq: u16, wait: u32) -> io::Result<u32> {
     IP.callu(sys::IP_PING, &[to.0, seq as u32, wait]).map(|t| t as u32)
+}
+
+/// `ping` in words: a number past 65,535 or a wait no u32 holds is
+/// E_INVAL, rather than the one it would be cut to.
+pub fn ping_w(to: Ipv4Addr, seq: Word, wait: Word) -> io::Result<Word> {
+    let seq = seq.to_u32().and_then(|s| s.try_into().ok());
+    match (seq, wait.to_u32()) {
+        (Some(seq), Some(wait)) => ping(to, seq, wait).map(|t| Word::new(t.into())),
+        _ => Err(io::Error::from_raw_w(word::E_INVAL)),
+    }
 }
 
 // --- names ----------------------------------------------------------------------

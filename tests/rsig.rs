@@ -54,7 +54,12 @@ fn run() -> io::Result<()> {
 
     let was = signal::signal(signal::SIGTERM, Handler::Ignore)?;
     signal::raise(signal::SIGTERM)?;
-    println!("ignored, was {was:?}");
+    let was = match was {
+        Handler::Default => "Default",
+        Handler::Ignore => "Ignore",
+        Handler::Catch(_) => "Catch",
+    };
+    Line::new().str("ignored, was ").str(was).print().ok();
     println!("kill refused {:?}", signal::signal(signal::SIGKILL, Handler::Ignore).is_err());
 
     signal::signal(signal::SIGALRM, Handler::Catch(count))?;

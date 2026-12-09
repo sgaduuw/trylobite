@@ -27,7 +27,8 @@ pub const PASSWD: &str = "/etc/passwd";
 pub const GROUP: &str = "/etc/group";
 
 /// The ids a process runs as (SYS_GETCRED).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Cred {
     pub ruid: u32,
     pub euid: u32,
@@ -136,7 +137,8 @@ pub fn setgroups(groups: &[u32]) -> io::Result<()> {
 }
 
 /// A user, a line of /etc/passwd.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub struct User {
     pub name: String,
     pub uid: u32,
@@ -148,7 +150,8 @@ pub struct User {
 }
 
 /// A group, a line of /etc/group.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Group {
     pub name: String,
     pub gid: u32,

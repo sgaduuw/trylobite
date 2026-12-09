@@ -168,6 +168,8 @@ unsafe extern "C" {
 
 /// End at once with a panic's exit code, as a panic does.
 pub(crate) fn abort() -> ! {
+    // SAFETY: the start code takes no arguments and makes SYS_EXIT with
+    // RUST_PANIC, which does not come back.
     unsafe { raw_abort() }
 }
 

@@ -8,8 +8,9 @@
 #![no_std]
 
 use trynum::{DWord, Word};
-use trystd::fs::{self, File, FileTimes, OpenOptions};
+use trystd::fs::{self, DirBuilder, File, FileTimes, OpenOptions, OwnedFd, Permissions};
 use trystd::io::SeekFrom;
+use trystd::net::{self, Ipv4Addr, SocketAddrV4, TcpListener, UdpSocket};
 use trystd::os;
 use trystd::prelude::*;
 use trystd::sys::{self, Words};
@@ -57,6 +58,13 @@ fn run() -> io::Result<()> {
     match env::args().nth(1) {
         Some("clock") => clock(),
         Some("child") => child(),
+        Some("hold") => {
+            // Until standard input closes: a live process in the group.
+            let mut all = Vec::new();
+            io::stdin().read_to_end(&mut all)?;
+            Ok(())
+        }
+        Some("exit") => trystd::process::exit_w(opaque(Word::new(4_294_967_296))),
         Some("wide") => {
             wide();
             Ok(())
@@ -66,7 +74,14 @@ fn run() -> io::Result<()> {
             calendar();
             file_times()?;
             sizes()?;
+            fs_words()?;
+            net_words();
             ids()?;
+            process_words()?;
+            signal_words()?;
+            thread_words()?;
+            thread_stack()?;
+            console_words();
             os_words();
             user_words();
             call_edge();
@@ -254,6 +269,107 @@ fn sizes() -> io::Result<()> {
     Ok(())
 }
 
+/// One line: `name`, then what `r` gave, or its error.
+fn result(name: &str, r: io::Result<Word>) {
+    let mut line = Line::new();
+    line.str(name).str(" ");
+    match r {
+        Ok(v) => line.emit(v),
+        Err(e) => line.error(&e),
+    };
+    line.print().ok();
+}
+
+/// fs's word twins (#221) agree with the forms they sit beside, and a
+/// descriptor, mode or id past an i32 (or a u32) is refused, rather than
+/// cut to a small one that may be open, valid or KEEP_ID.
+fn fs_words() -> io::Result<()> {
+    let cut = opaque(Word::new(4_294_967_296));
+    let one = Word::ONE;
+    let no = OwnedFd::from_raw_w(cut + one).into_raw_w();
+    sayln!("from_raw_w 2^32 + 1 ", no);
+    sayln!("is_open_w 2^32 + 1 ", Word::from(u8::from(fs::is_open_w(cut + one))));
+    let five = Word::new(5);
+    result("dup2_w 2^32 + 5", fs::dup2_w(one, cut + five).map(|_| five));
+    fs::close_w(cut + one);
+    sayln!("close_w 2^32 + 1 leaves 1 ", Word::from(u8::from(fs::is_open_w(one))));
+    result("set_inherit_w 2^32 + 1", fs::set_inherit_w(cut + one, true).map(|_| one));
+    let rw = Word::new(0o644);
+    let open = |mode: Word| {
+        let f = OpenOptions::new().write(true).create_new(true).mode_w(mode).open("/e3")?;
+        Ok(f.as_fd().raw_w())
+    };
+    result("mode_w 2^32 + 0o644", open(cut + rw));
+    result("mode_w -1", open(opaque(Word::new(-1))));
+    let dir = DirBuilder::new().mode_w(cut + Word::new(0o755)).create("/e4");
+    result("dir mode_w 2^32 + 0o755", dir.map(|_| one));
+    let f = File::open("/e2")?;
+    let same = f.as_fd().raw_w() == Word::new(f.as_fd().raw().into());
+    let m = fs::metadata("/e2")?;
+    let same = same
+        && m.len_w() == Word::new(m.len().try_into().unwrap_or(-1))
+        && m.ino_w() == Word::new(m.ino().into())
+        && m.nlink_w() == Word::new(m.nlink().into())
+        && m.mode_w() == Word::new(m.mode().into())
+        && m.uid_w() == Word::new(m.uid().into())
+        && m.gid_w() == Word::new(m.gid().into())
+        && m.blocks_w() == Word::new(m.blocks().into());
+    sayln!("metadata_w same ", Word::from(u8::from(same)));
+    let perm = |mode: Word| Permissions::from_mode_w(opaque(mode)).mode_w();
+    sayln!("from_mode_w 0o100644 ", perm(Word::new(0o100_644)));
+    sayln!("from_mode_w 2^32 + 0o644 ", perm(cut + rw));
+    sayln!("from_mode_w -1 ", perm(Word::new(-1)));
+    let was = fs::metadata("/e2")?.mode_w();
+    let r = fs::set_permissions("/e2", Permissions::from_mode_w(opaque(cut + rw)));
+    result("set_permissions from_mode_w 2^32 + 0o644", r.map(|_| one));
+    sayln!("set_permissions from_mode_w kept mode ", Word::from(u8::from(fs::metadata("/e2")?.mode_w() == was)));
+    result("chown_w 2^32 - 1", fs::chown_w("/e2", Some(cut - one), None).map(|_| one));
+    fs::chown_w("/e2", Some(opaque(Word::new(7))), None)?;
+    sayln!("chown_w 7 owner ", fs::metadata("/e2")?.uid_w());
+    result("umask_w -1", fs::umask_w(opaque(Word::new(-1))));
+    result("umask_w 0o27", fs::umask_w(opaque(Word::new(0o27))));
+    result("get_umask_w", fs::get_umask_w());
+    fs::umask_w(Word::new(0o22))?;
+    result("copy_w", fs::copy_w("/e2", "/e5"));
+    let ino = fs::read_dir("/")?
+        .filter_map(|e| e.ok())
+        .find(|e| e.file_name() == "e2")
+        .map(|e| e.ino_w() == Word::new(e.ino().into()) && e.ino_w() == m.ino_w());
+    sayln!("ino_w same ", Word::from(u8::from(ino == Some(true))));
+    let st = fs::statfs()?;
+    let same = st.blocks_w() == Word::new(st.blocks.into())
+        && st.blocks_free_w() == Word::new(st.blocks_free.into())
+        && st.inodes_w() == Word::new(st.inodes.into())
+        && st.inodes_free_w() == Word::new(st.inodes_free.into());
+    sayln!("statfs_w same ", Word::from(u8::from(same)));
+    Ok(())
+}
+
+/// net's word twins (#221): a port, limit, count or wait past what the
+/// old form's type holds is refused, rather than cut to a small one.
+fn net_words() {
+    let cut = opaque(Word::new(4_294_967_296));
+    let one = Word::ONE;
+    let at = |port: Word| SocketAddrV4::new_w(Ipv4Addr::LOCALHOST, opaque(port)).map(|a| a.port_w());
+    sayln!("new_w 65535 ", at(Word::new(65_535)).unwrap_or(-one));
+    sayln!("new_w 65536 + 80 none ", Word::from(u8::from(at(Word::new(65_616)).is_none())));
+    sayln!("new_w -1 none ", Word::from(u8::from(at(-one).is_none())));
+    let limit = TcpListener::bind_with_limit_w(("0.0.0.0", 7), cut + one);
+    result("bind_with_limit_w 2^32 + 1", limit.map(|_| one));
+    match UdpSocket::bind(("0.0.0.0", 0)) {
+        Ok(mut u) => {
+            result("timeout_w 2^32 + 5", u.set_read_timeout_ticks_w(Some(cut + Word::new(5))).map(|_| one));
+            result("timeout_w 5", u.set_read_timeout_ticks_w(Some(Word::new(5))).map(|_| one));
+        }
+        Err(e) => {
+            Line::new().str("udp bind ").error(&e).print().ok();
+        }
+    }
+    let ping = |seq: Word, wait: Word| net::ping_w(Ipv4Addr::LOCALHOST, opaque(seq), opaque(wait));
+    result("ping_w seq 65536 + 1", ping(Word::new(65_537), one));
+    result("ping_w wait 2^32 + 1", ping(one, cut + one));
+}
+
 /// This process's number, a child's as it and its parent see it, a
 /// thread's as it and its spawner see it, and the process group.
 fn ids() -> io::Result<()> {
@@ -285,6 +401,153 @@ fn ids() -> io::Result<()> {
         .print()
         .ok();
     Ok(())
+}
+
+/// process's word twins (#221): an exit code, signal, process or group
+/// number past an i32 is refused or a failure, rather than the small one
+/// it would be cut to (2^32 to 0, success; -1 to FOR_SELF).
+fn process_words() -> io::Result<()> {
+    use trystd::process::{self, Command, Group};
+    let cut = opaque(Word::new(4_294_967_296));
+    let me = Word::new(process::id().into());
+    sayln!("id_w same ", Word::from(u8::from(process::id_w() == me)));
+    let mut child = Command::new("redges").arg("exit").spawn()?;
+    let same = child.id_w() == Word::new(child.id().into());
+    sayln!("child id_w same ", Word::from(u8::from(same)));
+    let fifteen = Word::new(15);
+    result("signal_w 2^32 + 15", child.signal_w(cut + fifteen).map(|_| fifteen));
+    let status = child.wait()?;
+    sayln!("exit_w 2^32 code_w ", status.code_w().unwrap_or(-Word::ONE));
+    let none = status.signal_w().is_none() && status.fault_w().is_none() && status.stopped_w().is_none();
+    sayln!("exit_w 2^32 not signalled ", Word::from(u8::from(none)));
+    sayln!("of_w 2^32 + me none ", Word::from(u8::from(Group::of_w(cut + me).is_none())));
+    sayln!("of_w me ", Word::from(u8::from(Group::of_w(opaque(me)) == Some(Group::Of(process::id())))));
+    let own = Word::new(process::group(None)?.into());
+    sayln!("group_w same ", Word::from(u8::from(process::group_w(None)? == own)));
+    result("group_w 2^32 + me", process::group_w(Some(cut + me)));
+    result("group_w -1", process::group_w(Some(opaque(-Word::ONE))));
+    result("set_group_w 2^32 + me", process::set_group_w(Some(cut + me), Group::Same).map(|_| me));
+    result("release_group_w 2^32 + me", process::release_group_w(cut + me).map(|_| me));
+    let minus = opaque(-Word::ONE);
+    result("set_group_w -1", process::set_group_w(Some(minus), Group::New).map(|_| me));
+    result("release_group_w -1", process::release_group_w(minus).map(|_| me));
+    sayln!("of_w -1 none ", Word::from(u8::from(Group::of_w(minus).is_none())));
+    let image = process::spawn_image_w(cut + Word::ONE).map(|c| c.id_w());
+    result("spawn_image_w 2^32 + 1", image);
+    Ok(())
+}
+
+/// signal's word twins (#221): a signal, process or group past an i32,
+/// or an alarm past a u32, is refused or in no set, rather than the
+/// small one it would be cut or shifted to.
+fn signal_words() -> io::Result<()> {
+    use trystd::signal::{self, Handler, SigSet};
+    let cut = opaque(Word::new(4_294_967_296));
+    let int = Word::new(signal::SIGINT.into());
+    let usr1 = Word::new(signal::SIGUSR1.into());
+    sayln!("by_name_w TERM ", signal::by_name_w("TERM").unwrap_or(-Word::ONE));
+    sayln!("name_w 2^32 + INT none ", Word::from(u8::from(signal::name_w(cut + int).is_none())));
+    let set = signal::signal_w(cut + usr1, Handler::Ignore).map(|_| usr1);
+    result("signal_w 2^32 + USR1", set);
+    let me = Word::new(trystd::process::id().into());
+    result("kill_w 2^32 + me", signal::kill_w(cut + me, Word::ZERO).map(|b| Word::from(u8::from(b))));
+    result("kill_w sig 2^32", signal::kill_w(me, cut).map(|b| Word::from(u8::from(b))));
+    let group = Word::new(trystd::process::group(None)?.into());
+    result("kill_group_w -1", signal::kill_group_w(opaque(-Word::ONE), Word::ZERO).map(|_| group));
+    // A child of ours in the group, held there, so that the group cut to
+    // a small number would be found.
+    let mut held = trystd::process::Command::new("redges")
+        .arg("hold")
+        .stdin(trystd::process::Stdio::piped())
+        .spawn()?;
+    result("kill_group_w 2^32 + group", signal::kill_group_w(cut + group, Word::ZERO).map(|_| group));
+    held.wait()?;
+    result("raise_w 2^32 + USR1", signal::raise_w(cut + usr1).map(|_| usr1));
+    let hup = SigSet::empty().with(signal::SIGHUP);
+    sayln!("with_w 2^32 + INT empty ", Word::from(u8::from(SigSet::empty().with_w(cut + int) == SigSet::empty())));
+    sayln!("contains_w 33 ", Word::from(u8::from(hup.contains_w(opaque(Word::new(33))))));
+    let ints = SigSet::of(&[signal::SIGINT]);
+    sayln!("without_w 2^32 + INT keeps ", Word::from(u8::from(ints.without_w(cut + int) == ints)));
+    let two = SigSet::of_w(&[int, Word::new(signal::SIGTERM.into())]) == SigSet::of(&[signal::SIGINT, signal::SIGTERM]);
+    sayln!("of_w same ", Word::from(u8::from(two && ints.contains_w(int) && !ints.contains_w(usr1))));
+    result("alarm_w 2^32", signal::alarm_w(cut).map(|_| cut));
+    Ok(())
+}
+
+/// thread's word twins (#221) agree with the forms they sit beside, and
+/// a sleep past 2^31 - 1 ticks sleeps that long, rather than the 2^31 - 1
+/// `sleep_ticks` cuts it to.
+fn thread_words() -> io::Result<()> {
+    let h = thread::spawn(thread::current_id_w);
+    let spawned = h.id_w();
+    let same = spawned == Word::new(h.id().into());
+    let inside = h.join()?;
+    let same = same && inside == spawned;
+    let me = thread::current_id_w() == Word::new(thread::current_id().into());
+    sayln!("thread id_w same ", Word::from(u8::from(same && me)));
+    // Harts are numbered -4 to +4 (SYS_HART).
+    let hart = thread::hart_w();
+    let hart = hart >= Word::new(-4) && hart <= Word::new(4);
+    sayln!("hart_w in range ", Word::from(u8::from(hart)));
+    let ticks = opaque(Word::new(4_294_967_301));
+    let before = sys::ticks_w();
+    thread::sleep_ticks_w(ticks);
+    let slept = sys::ticks_w() - before >= DWord::from(ticks);
+    sayln!("sleep_ticks_w 2^32 + 5 slept ", Word::from(u8::from(slept)));
+    Ok(())
+}
+
+/// Fill 81 trytes of this frame and go `n` deeper: what each frame
+/// holds, summed, read back after the calls below it returned.
+fn deep(n: usize) -> usize {
+    // One tryte at a time through opaque, which rustc cannot widen.
+    let mut frame = [0u8; 81];
+    for (i, b) in frame.iter_mut().enumerate() {
+        *b = opaque(u8::try_from((i + n) % 251).unwrap_or(0));
+    }
+    let mut sum = if n == 0 { 0 } else { deep(n - 1) };
+    for b in &frame {
+        sum += usize::from(opaque(*b));
+    }
+    sum
+}
+
+/// A spawned thread's stack is the block spawn reserved: recursion that
+/// takes most of it gives the right sum and leaves the heap on both
+/// sides as it was. The thread waits until both canaries are in place.
+fn thread_stack() -> io::Result<()> {
+    use core::sync::atomic::{AtomicBool, Ordering};
+    static GO: AtomicBool = AtomicBool::new(false);
+    let before = vec![0x5au8; 2187];
+    let h = thread::Builder::new()
+        .stack_size(4374)
+        .spawn(|| {
+            while !GO.load(Ordering::Acquire) {
+                thread::yield_now();
+            }
+            deep(opaque(20))
+        })?;
+    let after = vec![0xa5u8; 2187];
+    GO.store(true, Ordering::Release);
+    let sum = h.join()?;
+    let want = deep(opaque(20));
+    let kept = before.iter().all(|&b| b == 0x5a) && after.iter().all(|&b| b == 0xa5);
+    sayln!("thread stack sum ", Word::from(u8::from(sum == want)), " heap kept ", Word::from(u8::from(kept)));
+    Ok(())
+}
+
+/// console's word twins (#221): a process past an i32, or below 0, is
+/// refused, rather than cut to a small one or to NO_FOREGROUND.
+fn console_words() {
+    use trystd::console;
+    let cut = opaque(Word::new(4_294_967_296));
+    let me = Word::new(trystd::process::id().into());
+    let one = Word::ONE;
+    result("set_foreground_w 2^32 + me", console::set_foreground_w(Some(cut + me)).map(|_| me));
+    result("set_foreground_w 2^32 - 1", console::set_foreground_w(Some(cut - one)).map(|_| me));
+    result("set_foreground_keys_w 2^32 + me", console::set_foreground_keys_w(cut + me).map(|_| me));
+    result("set_foreground_w -1", console::set_foreground_w(Some(opaque(-one))).map(|_| me));
+    result("set_foreground_keys_w -1", console::set_foreground_keys_w(opaque(-one)).map(|_| me));
 }
 
 /// os's word twins (#221) agree with the forms they sit beside, and a

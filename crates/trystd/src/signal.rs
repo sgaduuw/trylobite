@@ -32,8 +32,10 @@
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 
+use trynum::Word;
+
 use crate::io;
-use crate::sys;
+use crate::sys::{self, word};
 
 pub use crate::sys::{
     NSIG, SIGALRM, SIGCHLD, SIGCONT, SIGHUP, SIGINT, SIGKILL, SIGPIPE, SIGQUIT, SIGSTOP,
@@ -41,7 +43,8 @@ pub use crate::sys::{
 };
 
 /// What a signal does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Handler {
     /// Its default: end the process, stop it (SIGSTOP, SIGTSTP, SIGTTIN,
     /// SIGTTOU), or nothing (SIGCHLD, SIGCONT).
@@ -91,6 +94,22 @@ pub fn name(sig: i32) -> Option<&'static str> {
     NAMES.iter().find(|&&(s, _)| s == sig).map(|&(_, n)| n)
 }
 
+// `by_name`, `name` and `signal` in words (#221): a signal past an i32
+// has no name and is E_INVAL, rather than the one it would be cut to.
+// Handler::Catch keeps its fn(i32) until #223.
+
+pub fn by_name_w(name: &str) -> Option<Word> {
+    by_name(name).map(sys::from_i32)
+}
+
+pub fn name_w(sig: Word) -> Option<&'static str> {
+    name(sig.to_i32()?)
+}
+
+pub fn signal_w(sig: Word, handler: Handler) -> io::Result<Handler> {
+    signal(sig.to_i32().ok_or(io::Error::from_raw_w(word::E_INVAL))?, handler)
+}
+
 /// Make `sig` do what `handler` says from now on: the handler it had.
 /// SIGKILL and SIGSTOP can only have their default.
 pub fn signal(sig: i32, handler: Handler) -> io::Result<Handler> {
@@ -116,6 +135,8 @@ pub fn signal(sig: i32, handler: Handler) -> io::Result<Handler> {
     Ok(match was {
         sys::SIG_IGN => Handler::Ignore,
         sys::SIG_CATCH if old_f != 0 => {
+            // SAFETY: a slot holds 0 or a fn(i32)'s address, stored above
+            // from Handler::Catch, and this one is not 0.
             Handler::Catch(unsafe { core::mem::transmute::<usize, fn(i32)>(old_f) })
         }
         _ => Handler::Default,
@@ -128,6 +149,7 @@ pub fn signal(sig: i32, handler: Handler) -> io::Result<Handler> {
 extern "C" fn entry(sig: i32, frame: usize) -> ! {
     let f = HANDLERS.get(sig as usize).map_or(0, |s| s.load(Ordering::SeqCst));
     if f != 0 {
+        // SAFETY: as in `signal`: a slot that is not 0 holds a fn(i32).
         let f = unsafe { core::mem::transmute::<usize, fn(i32)>(f) };
         f(sig);
     }
@@ -143,8 +165,16 @@ pub fn kill(pid: i32, sig: i32) -> io::Result<bool> {
     Ok(r == 0)
 }
 
+/// `kill` in words: a process past an i32 is E_NOPROC and a signal past
+/// one E_INVAL, rather than the one it would be cut to.
+pub fn kill_w(pid: Word, sig: Word) -> io::Result<bool> {
+    let pid = pid.to_i32().ok_or(io::Error::from_raw_w(word::E_NOPROC))?;
+    kill(pid, sig.to_i32().ok_or(io::Error::from_raw_w(word::E_INVAL))?)
+}
+
 /// What signalling a group did (`kill_group`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Sent {
     /// Each process of it will end.
     Ended,
@@ -166,14 +196,27 @@ pub fn kill_group(pgrp: u32, sig: i32) -> io::Result<Sent> {
     })
 }
 
+/// `kill_group` in words: a group below 0 or past an i32 is E_NOPROC, as
+/// for `process::group_w`, and a signal past one E_INVAL.
+pub fn kill_group_w(pgrp: Word, sig: Word) -> io::Result<Sent> {
+    let pgrp = pgrp.to_i32().and_then(|g| g.try_into().ok());
+    let pgrp = pgrp.ok_or(io::Error::from_raw_w(word::E_NOPROC))?;
+    kill_group(pgrp, sig.to_i32().ok_or(io::Error::from_raw_w(word::E_INVAL))?)
+}
+
 /// Send signal `sig` to this process.
 pub fn raise(sig: i32) -> io::Result<()> {
     let me = sys::call(sys::SYS_GETPID, &[]);
     kill(me, sig).map(|_| ())
 }
 
+pub fn raise_w(sig: Word) -> io::Result<()> {
+    raise(sig.to_i32().ok_or(io::Error::from_raw_w(word::E_INVAL))?)
+}
+
 /// A set of signals.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct SigSet(i32);
 
 impl SigSet {
@@ -205,6 +248,25 @@ impl SigSet {
     /// Whether it holds `sig`.
     pub const fn contains(self, sig: i32) -> bool {
         self.0 & 1 << sig != 0
+    }
+
+    // The same in words (#221): a signal outside 0..NSIG is in no set,
+    // rather than the one its shift would wrap to (33 to 1, SIGHUP).
+
+    pub fn of_w(sigs: &[Word]) -> SigSet {
+        sigs.iter().fold(SigSet::empty(), |s, &sig| s.with_w(sig))
+    }
+
+    pub fn with_w(self, sig: Word) -> SigSet {
+        sig.to_i32().filter(|s| (0..NSIG).contains(s)).map_or(self, |s| self.with(s))
+    }
+
+    pub fn without_w(self, sig: Word) -> SigSet {
+        sig.to_i32().filter(|s| (0..NSIG).contains(s)).map_or(self, |s| self.without(s))
+    }
+
+    pub fn contains_w(self, sig: Word) -> bool {
+        sig.to_i32().filter(|s| (0..NSIG).contains(s)).is_some_and(|s| self.contains(s))
     }
 }
 
@@ -243,7 +305,16 @@ pub fn alarm(ticks: u32) {
         /// in two words.
         fn alarm_ticks(n: u32, how: i32);
     }
+    // SAFETY: the start code reads the time and its two arguments, in
+    // registers only, and makes one SYS_ALARM call: no memory is touched.
     unsafe { alarm_ticks(ticks, sys::ALARM_SIGNAL) }
+}
+
+/// `alarm` in words: a time no u32 holds is E_INVAL, rather than the one
+/// it would be cut to (2^32 to 0: at once).
+pub fn alarm_w(ticks: Word) -> io::Result<()> {
+    alarm(ticks.to_u32().ok_or(io::Error::from_raw_w(word::E_INVAL))?);
+    Ok(())
 }
 
 /// Cancel the alarm, if one is set.
