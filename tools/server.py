@@ -41,6 +41,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # What LLVM calls without the program asking: the server's assembly has
 # them, prefixed.
 RUNTIME = {"abort", "memcpy", "memmove", "memset", "memcmp", "bcmp"}
+# The system-call entry Rust shares, and its abort.
+SHARED = ROOT / "lib" / "rust-sys.s"
 
 
 @dataclass(frozen=True)
