@@ -8,7 +8,7 @@
 #![no_std]
 
 use trynum::{DWord, Word};
-use trystd::fs::{self, File, FileTimes, OpenOptions};
+use trystd::fs::{self, DirBuilder, File, FileTimes, OpenOptions, OwnedFd, Permissions};
 use trystd::io::SeekFrom;
 use trystd::os;
 use trystd::prelude::*;
@@ -66,6 +66,7 @@ fn run() -> io::Result<()> {
             calendar();
             file_times()?;
             sizes()?;
+            fs_words()?;
             ids()?;
             os_words();
             user_words();
@@ -251,6 +252,78 @@ fn sizes() -> io::Result<()> {
         };
         line.print().ok();
     }
+    Ok(())
+}
+
+/// One line: `name`, then what `r` gave, or its error.
+fn result(name: &str, r: io::Result<Word>) {
+    let mut line = Line::new();
+    line.str(name).str(" ");
+    match r {
+        Ok(v) => line.emit(v),
+        Err(e) => line.error(&e),
+    };
+    line.print().ok();
+}
+
+/// fs's word twins (#221) agree with the forms they sit beside, and a
+/// descriptor, mode or id past an i32 (or a u32) is refused, rather than
+/// cut to a small one that may be open, valid or KEEP_ID.
+fn fs_words() -> io::Result<()> {
+    let cut = opaque(Word::new(4_294_967_296));
+    let one = Word::ONE;
+    let no = OwnedFd::from_raw_w(cut + one).into_raw_w();
+    sayln!("from_raw_w 2^32 + 1 ", no);
+    sayln!("is_open_w 2^32 + 1 ", Word::from(u8::from(fs::is_open_w(cut + one))));
+    let five = Word::new(5);
+    result("dup2_w 2^32 + 5", fs::dup2_w(one, cut + five).map(|_| five));
+    fs::close_w(cut + one);
+    sayln!("close_w 2^32 + 1 leaves 1 ", Word::from(u8::from(fs::is_open_w(one))));
+    result("set_inherit_w 2^32 + 1", fs::set_inherit_w(cut + one, true).map(|_| one));
+    let rw = Word::new(0o644);
+    let open = |mode: Word| {
+        let f = OpenOptions::new().write(true).create_new(true).mode_w(mode).open("/e3")?;
+        Ok(f.as_fd().raw_w())
+    };
+    result("mode_w 2^32 + 0o644", open(cut + rw));
+    result("mode_w -1", open(opaque(Word::new(-1))));
+    let dir = DirBuilder::new().mode_w(cut + Word::new(0o755)).create("/e4");
+    result("dir mode_w 2^32 + 0o755", dir.map(|_| one));
+    let f = File::open("/e2")?;
+    let same = f.as_fd().raw_w() == Word::new(f.as_fd().raw().into());
+    let m = fs::metadata("/e2")?;
+    let same = same
+        && m.len_w() == Word::new(m.len().try_into().unwrap_or(-1))
+        && m.ino_w() == Word::new(m.ino().into())
+        && m.nlink_w() == Word::new(m.nlink().into())
+        && m.mode_w() == Word::new(m.mode().into())
+        && m.uid_w() == Word::new(m.uid().into())
+        && m.gid_w() == Word::new(m.gid().into())
+        && m.blocks_w() == Word::new(m.blocks().into());
+    sayln!("metadata_w same ", Word::from(u8::from(same)));
+    let perm = |mode: Word| Permissions::from_mode_w(opaque(mode)).mode_w();
+    sayln!("from_mode_w 0o100644 ", perm(Word::new(0o100_644)));
+    sayln!("from_mode_w 2^32 + 0o644 ", perm(cut + rw));
+    sayln!("from_mode_w -1 ", perm(Word::new(-1)));
+    result("chown_w 2^32 - 1", fs::chown_w("/e2", Some(cut - one), None).map(|_| one));
+    fs::chown_w("/e2", Some(opaque(Word::new(7))), None)?;
+    sayln!("chown_w 7 owner ", fs::metadata("/e2")?.uid_w());
+    result("umask_w -1", fs::umask_w(opaque(Word::new(-1))));
+    result("umask_w 0o27", fs::umask_w(opaque(Word::new(0o27))));
+    result("get_umask_w", fs::get_umask_w());
+    fs::umask_w(Word::new(0o22))?;
+    result("copy_w", fs::copy_w("/e2", "/e5"));
+    let ino = fs::read_dir("/")?
+        .filter_map(|e| e.ok())
+        .find(|e| e.file_name() == "e2")
+        .map(|e| e.ino_w() == Word::new(e.ino().into()) && e.ino_w() == m.ino_w());
+    sayln!("ino_w same ", Word::from(u8::from(ino == Some(true))));
+    let st = fs::statfs()?;
+    let same = st.blocks_w() == Word::new(st.blocks.into())
+        && st.blocks_free_w() == Word::new(st.blocks_free.into())
+        && st.inodes_w() == Word::new(st.inodes.into())
+        && st.inodes_free_w() == Word::new(st.inodes_free.into());
+    sayln!("statfs_w same ", Word::from(u8::from(same)));
     Ok(())
 }
 
