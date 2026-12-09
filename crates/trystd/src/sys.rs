@@ -481,6 +481,11 @@ impl<const T: usize> Words<T> {
         a + (3 - a % 3) % 3
     }
 
+    /// Its address as a word, for a call's argument.
+    pub fn ptr_w(&self) -> Word {
+        len_w(self.ptr())
+    }
+
     /// The word at offset `at` (in trytes, a multiple of 3).
     pub fn word(&self, at: i32) -> i32 {
         word_at(self.ptr() + at as usize)

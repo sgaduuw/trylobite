@@ -42,7 +42,8 @@ def session(shell, typed: str, clock=None) -> str:
     result = run_image(
         shell,
         input=typed,
-        disk=bin_disk(programs=(REDGES,)),
+        # users: /etc/passwd, for the user lookups.
+        disk=bin_disk(programs=(REDGES,), users=True),
         max_steps=60_000_000,
         clock=clock,
     )
@@ -106,6 +107,12 @@ def test_integers_at_their_edges(shell):
     # os's word twins: a number past an i32 is not cut to a small one.
     want += ["info_w same 1", "process_w same 1", "process_w 2^32 + me none 1"]
     want += ["hart_w 0 1", "hart_w 2^32 none 1", "read_log_w 2^31 invalid argument"]
+    # users's word twins: an id past an i32 is refused or nobody's.
+    want += ["ids_w same 1", "cred_w same 1"]
+    want += ["cred_w 2^32 + me no such process or program"]
+    want += ["setresuid_w 2^32 invalid argument", "setresuid_w keep ok"]
+    want += ["setgroups_w ten invalid argument"]
+    want += ["user_by_uid_w root 1", "user_by_uid_w 2^32 none 1"]
     # A word past an i32 as a call's number or argument is E_INVAL,
     # without the call (#221); within one, getpid answers.
     e_inval = L["E_INVAL"]

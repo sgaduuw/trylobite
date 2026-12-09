@@ -13,8 +13,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use trynum::Word;
+
 use crate::io;
-use crate::sys::{self, Words};
+use crate::sys::{self, Words, index, word};
 
 /// The user every check lets through.
 pub const ROOT: u32 = sys::ROOT_UID as u32;
@@ -416,4 +418,138 @@ pub fn become_user(user: &User) -> io::Result<()> {
     setgroups(&groups)?;
     setgid(user.gid)?;
     setuid(user.uid)
+}
+
+// --- words (#221) -------------------------------------------------------------
+//
+// The `_w` forms take and give trynum's types. They sit beside the forms
+// above, whose bodies stay as they are until #223, so a program that
+// uses none of them carries none of them. An id is a word; one the start
+// code cannot take (past an i32) is E_INVAL, and one no user or group
+// has finds none, rather than the id it would be cut to.
+
+/// `ROOT` as a word.
+pub const ROOT_W: Word = word::ROOT_UID;
+
+impl Cred {
+    pub fn ruid_w(&self) -> Word {
+        Word::new(self.ruid.into())
+    }
+
+    pub fn euid_w(&self) -> Word {
+        Word::new(self.euid.into())
+    }
+
+    pub fn suid_w(&self) -> Word {
+        Word::new(self.suid.into())
+    }
+
+    pub fn rgid_w(&self) -> Word {
+        Word::new(self.rgid.into())
+    }
+
+    pub fn egid_w(&self) -> Word {
+        Word::new(self.egid.into())
+    }
+
+    pub fn sgid_w(&self) -> Word {
+        Word::new(self.sgid.into())
+    }
+
+    /// `groups` as words.
+    pub fn groups_w(&self) -> impl Iterator<Item = Word> + '_ {
+        self.groups().iter().map(|&g| Word::new(g.into()))
+    }
+}
+
+/// `cred` with a word: E_NOPROC for a number no process has.
+pub fn cred_w(pid: Option<Word>) -> io::Result<Cred> {
+    let no = || io::Error::from_raw_w(word::E_NOPROC);
+    cred(pid.map(|p| p.to_u32().ok_or_else(no)).transpose()?)
+}
+
+pub fn getuid_w() -> Word {
+    own().ruid_w()
+}
+
+pub fn geteuid_w() -> Word {
+    own().euid_w()
+}
+
+pub fn getgid_w() -> Word {
+    own().rgid_w()
+}
+
+pub fn getegid_w() -> Word {
+    own().egid_w()
+}
+
+/// An id to set, or KEEP_ID for None. (KEEP_ID is -1, so an id of -1
+/// keeps the old one too.)
+fn keep_w(x: Option<Word>) -> Word {
+    x.unwrap_or(word::KEEP_ID)
+}
+
+/// `setresuid` with words.
+pub fn setresuid_w(ruid: Option<Word>, euid: Option<Word>, suid: Option<Word>) -> io::Result<()> {
+    let ids = [keep_w(ruid), keep_w(euid), keep_w(suid)];
+    sys::check_w(sys::call_w(word::SYS_SETUID, &ids)).map(|_| ())
+}
+
+/// `setresgid` with words.
+pub fn setresgid_w(rgid: Option<Word>, egid: Option<Word>, sgid: Option<Word>) -> io::Result<()> {
+    let ids = [keep_w(rgid), keep_w(egid), keep_w(sgid)];
+    sys::check_w(sys::call_w(word::SYS_SETGID, &ids)).map(|_| ())
+}
+
+pub fn setuid_w(uid: Word) -> io::Result<()> {
+    setresuid_w(Some(uid), Some(uid), Some(uid))
+}
+
+pub fn setgid_w(gid: Word) -> io::Result<()> {
+    setresgid_w(Some(gid), Some(gid), Some(gid))
+}
+
+/// `setgroups` with words.
+pub fn setgroups_w(groups: &[Word]) -> io::Result<()> {
+    let mut w: Words<{ 3 * index::NGROUPS + 4 }> = Words::new();
+    if groups.len() > index::NGROUPS {
+        return Err(io::Error::from_raw_w(word::E_INVAL));
+    }
+    for (k, &g) in groups.iter().enumerate() {
+        w.set_word_w(3 * k, g);
+    }
+    let args = [w.ptr_w(), sys::len_w(groups.len())];
+    sys::check_w(sys::call_w(word::SYS_SETGROUPS, &args)).map(|_| ())
+}
+
+impl User {
+    pub fn uid_w(&self) -> Word {
+        Word::new(self.uid.into())
+    }
+
+    pub fn gid_w(&self) -> Word {
+        Word::new(self.gid.into())
+    }
+}
+
+impl Group {
+    pub fn gid_w(&self) -> Word {
+        Word::new(self.gid.into())
+    }
+}
+
+/// `user_by_uid` with a word.
+pub fn user_by_uid_w(uid: Word) -> Option<User> {
+    find_user(|u| u.uid_w() == uid)
+}
+
+/// `group_by_gid` with a word.
+pub fn group_by_gid_w(gid: Word) -> Option<Group> {
+    find_group(|g| g.gid_w() == gid)
+}
+
+/// `groups_of` as words.
+pub fn groups_of_w(name: &str) -> impl Iterator<Item = Word> {
+    groups_of(name).into_iter().map(|g| Word::new(g.into()))
 }

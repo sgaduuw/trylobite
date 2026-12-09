@@ -64,6 +64,7 @@ fn run() -> io::Result<()> {
             sizes()?;
             ids()?;
             os_words();
+            user_words();
             call_edge();
             Ok(())
         }
@@ -308,6 +309,48 @@ fn os_words() {
         Err(e) => line.error(&e),
     };
     line.print().ok();
+}
+
+/// users's word twins (#221) agree with the forms they sit beside, and
+/// an id past an i32 is E_INVAL or no one, not the id it would be cut to.
+fn user_words() {
+    use trystd::users;
+    let same = users::getuid_w() == Word::new(users::getuid().into())
+        && users::geteuid_w() == Word::new(users::geteuid().into())
+        && users::getgid_w() == Word::new(users::getgid().into())
+        && users::getegid_w() == Word::new(users::getegid().into());
+    sayln!("ids_w same ", Word::from(u8::from(same)));
+    let me = trystd::process::id();
+    let cred = users::cred_w(Some(opaque(Word::new(me.into())))).ok();
+    let same = cred.is_some() && cred == users::cred(Some(me)).ok();
+    sayln!("cred_w same ", Word::from(u8::from(same)));
+    let cut = opaque(Word::new(4_294_967_296));
+    let mut line = Line::new();
+    line.str("cred_w 2^32 + me ");
+    match users::cred_w(Some(cut + Word::new(me.into()))) {
+        Ok(_) => line.str("found"),
+        Err(e) => line.error(&e),
+    };
+    line.print().ok();
+    let tries = [
+        ("setresuid_w 2^32", users::setresuid_w(Some(opaque(Word::new(4_294_967_296))), None, None)),
+        ("setresuid_w keep", users::setresuid_w(None, None, None)),
+        ("setgroups_w ten", users::setgroups_w(&[Word::ZERO; 10])),
+    ];
+    for (name, r) in tries {
+        let mut line = Line::new();
+        line.str(name).str(" ");
+        match r {
+            Ok(()) => line.str("ok"),
+            Err(e) => line.error(&e),
+        };
+        line.print().ok();
+    }
+    let root = users::user_by_uid_w(users::ROOT_W).map(|u| u.name);
+    let same = root.is_some() && root == users::user_by_uid(users::ROOT).map(|u| u.name);
+    sayln!("user_by_uid_w root ", Word::from(u8::from(same)));
+    let none = users::user_by_uid_w(cut + users::ROOT_W).is_none();
+    sayln!("user_by_uid_w 2^32 none ", Word::from(u8::from(none)));
 }
 
 /// The child: its own number and its parent's, as the kernel reports.
