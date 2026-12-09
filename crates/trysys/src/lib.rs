@@ -17,7 +17,7 @@ mod layout {
     include!(concat!(env!("OUT_DIR"), "/layout.rs"));
 }
 
-use layout::word::{SYS_EXIT, SYS_RECEIVE, SYS_REPLY};
+use layout::word::SYS_EXIT;
 
 unsafe extern "C" {
     /// The call the six words at `tp` name; it leaves a0 to a5 there.
@@ -77,15 +77,4 @@ pub fn exit(code: Word) -> ! {
 pub fn abort() -> ! {
     // SAFETY: lib/rust-sys.s's abort takes nothing and does not come back.
     unsafe { raw_abort() }
-}
-
-/// Wait for a call or a notice: the caller, or FROM_KERNEL, and the
-/// rest in `more` (docs/kernel.md, receive).
-pub fn receive() -> Word {
-    call(SYS_RECEIVE, &[])
-}
-
-/// Answer the call of `caller` with `answer`: 0, or E_NOPROC.
-pub fn reply(caller: Word, answer: Word) -> Word {
-    call(SYS_REPLY, &[caller, answer])
 }
