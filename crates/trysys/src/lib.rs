@@ -26,7 +26,10 @@ unsafe extern "C" {
     fn rt_words() -> *mut u8;
     #[link_name = "abort"]
     fn raw_abort() -> !;
-    // A `Word` is an `i64` (`repr(transparent)`), as the builtins take one.
+    // ABI: detrytus docs/rust.md declares these over `i64`. `Word` is
+    // `repr(transparent)` over its `i64`, so rustc lowers these to the
+    // same LLVM signature and the translator sees no difference; a word
+    // loaded is in a word's range, as `Word` requires.
     #[link_name = "detrytus.lw"]
     fn lw(p: *const u8) -> Word;
     #[link_name = "detrytus.sw"]
