@@ -7696,8 +7696,10 @@ design, owner's decisions in the plan
   there ended fsd (tryfs's `Word::new` aborts); at the base it took about
   1,800 seeks of 2^31 - 1. lseek now refuses such a position, `E_INVAL`.
 - **Declared over `Word`.** trysys declares `detrytus.lw` and `sw` over
-  `Word`, `repr(transparent)` over the `i64` they take, so the crate has
-  no `int-binary` and no baseline entry.
+  `Word`, `repr(transparent)` over the `i64` they take, so the LLVM
+  signature is the same and the callers need no conversion. It is not
+  what keeps the crate off the baseline: the checker never counts items
+  in `extern` blocks, so `i64` there would count nothing either.
 - **fsd's adapters stay i64** (`sys::call`, `more`, `exit`) until fsd's
   own move to trynum, so its call sites did not change.
 - **Numbers** against a9d6e11: `make benchmark` 191,028,728 to

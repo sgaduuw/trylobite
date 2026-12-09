@@ -45,9 +45,12 @@ unsafe extern "C" {
 /// A word the server holds as an i64 until its own move to trynum.
 #[inline(always)]
 fn w(v: i64) -> Word {
-    // SAFETY: every i64 the server passes is a word: a call's result, a
-    // word it loaded, a constant, an address, or a position lseek keeps
-    // within a word.
+    // Nearly every i64 the server passes is a word: a call's result, a
+    // word it loaded, a constant, or a position lseek keeps within one.
+    // An address a client gave, with a small sum on it (path_in, spawnas,
+    // zeros_out), may step past a word's end: the join wraps it to an
+    // address the kernel refuses with E_FAULT, as any bad one.
+    // SAFETY: as above. Not Word::new: its panic would end the server.
     unsafe { Word::from_i64_unchecked(v) }
 }
 
