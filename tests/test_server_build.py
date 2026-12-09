@@ -13,7 +13,7 @@ def test_the_file_server_is_described_as_it_always_was():
     assert fsd.crate == server.ROOT / "servers" / "fsd"
     assert fsd.out == server.ROOT / "servers" / "fsd" / "fsd-rust.s"
     assert (fsd.entry, fsd.prefix) == ("fsd_main", "fs$")
-    assert fsd.crates == ("fsd", "tryfs", "trynum", "core")
+    assert fsd.crates == ("fsd", "tryfs", "trysys", "trynum", "core")
     assert fsd.asm == tuple(
         server.ROOT / "servers" / "fsd" / f
         for f in ("fsd.s", "fs_sum.s", "fs_find.s", "fs_copy.s")
@@ -34,6 +34,16 @@ def test_the_ip_server_is_described():
     )
     assert ipd.recursive == {}
     assert ipd.stack_pages_symbol == "IP_STACK_PAGES"
+
+
+def test_the_file_servers_translation_has_its_own_system_call_entry():
+    # lib/rust-sys.s, prefixed as the translation (conftest built it):
+    # its labels, and never the instruction its entry makes.
+    text = server.SERVERS["fsd"].out.read_text()
+    for label in ("syscall", "rt_words", "abort"):
+        assert text.count(f"\nfs${label}:") == 1
+    assert "\n        sys\n" in text
+    assert "fs$sys\n" not in text
 
 
 def test_each_server_has_its_own_work_directory():

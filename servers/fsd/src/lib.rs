@@ -234,7 +234,7 @@ fn without(mode: Word, bits: i64) -> Word {
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
-    sys::exit(E_IO.to_i64())
+    trysys::abort()
 }
 
 /// Start here (servers/fsd/fsd.s): find the disk server, waiting for it to
@@ -1384,8 +1384,10 @@ impl Server {
             }
             _ => return Err(E_INVAL),
         };
+        // A position is a word, which the answer carries whole and tryfs
+        // takes; past one, two words' sum is not.
         let pos = from + self.a[1];
-        if pos < 0 {
+        if pos < 0 || pos > Word::MAX.to_i64() {
             return Err(E_INVAL);
         }
         // Back at the start, a listing starts again.

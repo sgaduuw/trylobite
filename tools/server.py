@@ -18,7 +18,8 @@ kernel and every other program (AGENTS.md), and the kernel's Rust has
 core's functions and runtime helpers of the same names: so every name
 the translation defines, and the runtime functions it calls (memcpy and
 the rest, which the server's assembly provides), get the server's prefix
-(`fs$`, `ip$`).
+(`fs$`, `ip$`). A server that uses crates/trysys gets the system-call
+entry, lib/rust-sys.s, ahead of the translation, prefixed with it.
 """
 
 from __future__ import annotations
@@ -41,7 +42,9 @@ ROOT = Path(__file__).resolve().parent.parent
 # What LLVM calls without the program asking: the server's assembly has
 # them, prefixed.
 RUNTIME = {"abort", "memcpy", "memmove", "memset", "memcmp", "bcmp"}
-# The system-call entry Rust shares, and its abort.
+# The system-call entry a server's Rust makes its calls through when it
+# uses crates/trysys, and its abort: put ahead of the translation, so
+# that each such server has its own copy, prefixed.
 SHARED = ROOT / "lib" / "rust-sys.s"
 
 
@@ -76,7 +79,7 @@ SERVERS = {
         out=SERVERS_DIR / "fsd" / "fsd-rust.s",
         entry="fsd_main",
         prefix="fs$",
-        crates=("fsd", "tryfs", "trynum", "core"),
+        crates=("fsd", "tryfs", "trysys", "trynum", "core"),
         asm=tuple(
             SERVERS_DIR / "fsd" / f
             for f in ("fsd.s", "fs_sum.s", "fs_find.s", "fs_copy.s")
@@ -280,6 +283,8 @@ def build(name: str, out: Path) -> Path:
         run([binary, "ll", "--root", server.entry, *map(str, ir), "-o", str(raw)])
         text = raw.read_text()
         check_stack(text, server)
+        if "trysys" in server.crates:
+            text = SHARED.read_text() + text
         out.write_text(prefixed(text, server))
     return out
 

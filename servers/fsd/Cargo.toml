@@ -11,6 +11,7 @@ crate-type = ["staticlib"]
 [dependencies]
 tryfs = { path = "../../crates/tryfs" }
 trynum = { path = "../../crates/trynum" }
+trysys = { path = "../../crates/trysys" }
 
 [profile.release]
 panic = "abort"
