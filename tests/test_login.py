@@ -3,12 +3,13 @@ passwords in /etc/shadow as PBKDF2 hashes (trycrypto::password), and
 the setuid programs that change them and change user: bin/passwd and
 bin/su."""
 
+import base64
 import re
 
 import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
-from tools.fs import password_hash
+from tools.fs import Filesystem, password_hash
 
 ADA = "ada:x:1000:100:Ada:/etc:/bin/sh\n"
 USERS_GROUP = "users:x:100:\nstaff:x:50:ada\n"
@@ -20,14 +21,15 @@ def shell():
     return assemble_file(ROOT / "shell.s")
 
 
-def console(shell, typed: str, etc_init: str = "login\n", **users) -> str:
-    """What the console said to typed, the kernel's messages left out."""
+def console(shell, typed: str, etc_init: str = "login\n", disk=None, **users) -> str:
+    """What the console said to typed, the kernel's messages left out;
+    on disk if given, else on a disk of its own."""
     users.setdefault("passwd", ADA)
     users.setdefault("group", USERS_GROUP)
     result = run_image(
         shell,
         input=typed,
-        disk=bin_disk(etc_init=etc_init, users=True, **users),
+        disk=disk or bin_disk(etc_init=etc_init, users=True, **users),
         ram_pages=729,
         max_steps=2_000_000_000,  # about 100,000,000 a password checked
     )
@@ -70,11 +72,18 @@ def test_no_such_user_is_asked_for_a_password_all_the_same(shell):
 
 
 def test_passwd_changes_your_own_password(shell):
+    on = bin_disk(
+        etc_init="login\n",
+        users=True,
+        passwd=ADA,
+        group=USERS_GROUP,
+        passwords={"ada": "secret"},
+    )
     out = console(
         shell,
         "ada\nsecret\npasswd\nsecret\nnew one\nnew one\nexit\n"
         "ada\nsecret\nada\nnew one\nwhoami\nls -l /etc/shadow\nexit\n",
-        passwords={"ada": "secret"},
+        disk=on,
     )
     assert out.startswith(
         "login: ada\nPassword: \n"
@@ -85,6 +94,17 @@ def test_passwd_changes_your_own_password(shell):
         "login: ada\nPassword: \n$ whoami\nada\n"
         "$ ls -l /etc/shadow\n-rw-------  1    0    0 "  # still root's, 600
     ), out
+    # The hash written is the host's for the same salt, rounds included
+    # (trycrypto::password::hash_with writes the rounds in decimal).
+    (line,) = [
+        x
+        for x in Filesystem.load(on[0]).read("etc/shadow").splitlines()
+        if x.startswith("ada:")
+    ]
+    written = line.split(":")[1]
+    salt = written.split("$")[3]
+    salt = base64.b64decode(salt.replace(".", "+") + "=" * (-len(salt) % 4))
+    assert written == password_hash("new one", salt=salt, rounds=2000), written
 
 
 def test_a_caller_with_umask_0_never_holds_the_new_shadow(shell):

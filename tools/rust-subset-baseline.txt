@@ -94,7 +94,6 @@ bin/wc/main.rs	int-binary	9
 bin/whoami/main.rs	int-binary	3
 bin/xargs/main.rs	fmt-macro	2
 bin/xargs/main.rs	int-binary	1
-crates/trycrypto/src/password.rs	fmt-macro	1
 crates/tryhttp/src/config.rs	core-fmt	4
 crates/tryhttp/src/config.rs	derive-debug	3
 crates/tryhttp/src/config.rs	fmt-macro	6
