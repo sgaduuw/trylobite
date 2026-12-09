@@ -8,6 +8,7 @@ extern crate alloc;
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use trynum::DWord;
 
 /// What a service file says, borrowed from its text. The defaults (the
 /// command is the service's name, the user `_NAME`) are the caller's,
@@ -116,7 +117,7 @@ pub fn valid_name(name: &[u8]) -> bool {
     };
     let points = name.chars().count();
     points >= 1
-        && points <= trystd::sys::NAME_MAX as usize
+        && points <= trystd::sys::index::NAME_MAX
         && !name.starts_with('.')
         && !name.contains(['/', '\0', '\n', ' '])
 }
@@ -126,3 +127,7 @@ pub fn valid_name(name: &[u8]) -> bool {
 /// has open. Here, not in svcd, because svctl waits GRACE and a little
 /// more for a stop to show before it says it did not.
 pub const GRACE: i64 = 3_000_000;
+
+/// `GRACE` as a double word, the type of `trystd::sys::ticks_w`. It
+/// replaces `GRACE` in #223, which renames it back.
+pub const GRACE_W: DWord = DWord::new(3_000_000);
