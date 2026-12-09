@@ -165,6 +165,10 @@ def test_integers_at_their_edges(shell):
     # thread's word twins; a sleep past 2^31 - 1 ticks is not cut.
     want += ["thread id_w same 1", "hart_w in range 1"]
     want += ["sleep_ticks_w 2^32 + 5 slept 1"]
+    # console's word twins: past an i32 is no process, not NO_FOREGROUND.
+    want += [f"set_foreground_w 2^32 + me {no_proc}"]
+    want += [f"set_foreground_w 2^32 - 1 {no_proc}"]
+    want += [f"set_foreground_keys_w 2^32 + me {no_proc}"]
     # os's word twins: a number past an i32 is not cut to a small one.
     want += ["info_w same 1", "process_w same 1", "process_w 2^32 + me none 1"]
     want += ["hart_w 0 1", "hart_w 2^32 none 1", "read_log_w 2^31 invalid argument"]

@@ -80,6 +80,7 @@ fn run() -> io::Result<()> {
             process_words()?;
             signal_words()?;
             thread_words()?;
+            console_words();
             os_words();
             user_words();
             call_edge();
@@ -485,6 +486,18 @@ fn thread_words() -> io::Result<()> {
     let slept = sys::ticks_w() - before >= DWord::from(ticks);
     sayln!("sleep_ticks_w 2^32 + 5 slept ", Word::from(u8::from(slept)));
     Ok(())
+}
+
+/// console's word twins (#221): a process past an i32, or below 0, is
+/// refused, rather than cut to a small one or to NO_FOREGROUND.
+fn console_words() {
+    use trystd::console;
+    let cut = opaque(Word::new(4_294_967_296));
+    let me = Word::new(trystd::process::id().into());
+    let one = Word::ONE;
+    result("set_foreground_w 2^32 + me", console::set_foreground_w(Some(cut + me)).map(|_| me));
+    result("set_foreground_w 2^32 - 1", console::set_foreground_w(Some(cut - one)).map(|_| me));
+    result("set_foreground_keys_w 2^32 + me", console::set_foreground_keys_w(cut + me).map(|_| me));
 }
 
 /// os's word twins (#221) agree with the forms they sit beside, and a

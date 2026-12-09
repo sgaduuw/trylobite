@@ -5,9 +5,11 @@
 //! output and error, inherited; these are for the one that hands it out
 //! (the shell) and for one that wants Ctrl-C as a key (vi).
 
+use trynum::Word;
+
 use crate::fs::OwnedFd;
 use crate::io;
-use crate::sys::{self, CONSOLE};
+use crate::sys::{self, CONSOLE, word};
 
 /// A new descriptor for the console (CN_OPEN).
 pub fn open() -> io::Result<OwnedFd> {
@@ -28,4 +30,22 @@ pub fn set_foreground(pid: Option<u32>) -> io::Result<()> {
 /// the console meanwhile are stopped, as with any foreground.
 pub fn set_foreground_keys(pid: u32) -> io::Result<()> {
     CONSOLE.call(sys::CN_KEYS, &[pid as i32]).map(|_| ())
+}
+
+// `set_foreground` and `set_foreground_keys` in words (#221): a process
+// below 0 or past an i32 is E_NOPROC, as for process::group_w, rather
+// than the one it would be cut to (2^32 - 1 to -1, NO_FOREGROUND).
+
+pub fn set_foreground_w(pid: Option<Word>) -> io::Result<()> {
+    let no = io::Error::from_raw_w(word::E_NOPROC);
+    let pid = match pid {
+        None => None,
+        Some(p) => Some(p.to_i32().and_then(|p| p.try_into().ok()).ok_or(no)?),
+    };
+    set_foreground(pid)
+}
+
+pub fn set_foreground_keys_w(pid: Word) -> io::Result<()> {
+    let pid = pid.to_i32().and_then(|p| p.try_into().ok());
+    set_foreground_keys(pid.ok_or(io::Error::from_raw_w(word::E_NOPROC))?)
 }
