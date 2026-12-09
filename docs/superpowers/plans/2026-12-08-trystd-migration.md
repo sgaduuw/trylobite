@@ -166,6 +166,13 @@ As landed in 2b (2026-12-09): the 39 derives are `cfg_attr(test)`, and `io::Erro
   - PR 1: Tasks 1 and 2, the printing API and the constants. Programs can start using `say!` right away.
   - PR 2: Tasks 3 to 5.
 
+As landed in 2c (2026-12-09), under (A), with the old forms and their bodies untouched:
+- `trycrypto`: `hash_with` writes its rounds through `io::Line`, so no `fmt-macro` is left. passwd shrinks 2,675 trytes. `test_login` recomputes the hash passwd wrote on the host, and fails on a leading zero that login still reads back.
+- `trysvc`: `GRACE_W`, a `DWord` like `sys::ticks_w`.
+- `tryhttp`: `http_date_w`, `clf_date_w`, `parse_http_date_w` and `CLOCK_SET_W` in words; `ConfigError::write_message`; `Config::timeout_w`/`keepalive_w`, `Refusal::status_w`, `Request::content_length_w` (a `DWord`, which holds every `u64`). They write to an `FnMut(&[u8])`, not trystd's `Piece`: a crate that depends on trystd cannot run `cargo test` on the host (trystd's language items meet std's), and tryhttp's tests run there. `Refusal`'s unused `Display` became `Refusal::message`; `Debug` is test-only. Host tests hold each twin to its i64 form, each seen failing on a broken twin.
+- `trystd`'s `build.rs` writes its cargo directives without `println!`.
+- **`tryssh` is #223's (decided mid-flight, the owner, 2026-12-09).** All 42 `int-binary` are `u32` in the API ssh, sshd and ssh-keygen use, or in the bodies behind it. Twins under (A) would have moved no count, and `Link` and `disconnect` need a live connection, so their twins could not be tested before a caller existed. #223 changes tryssh's API to `B32` in place with its three callers. ssh has 224 trytes before its next page. The `Arc` exception (ruling 7) is recorded in `docs/rust-subset.md`.
+
 ## Owner's answers on the plan (2026-12-08)
 
 - **Ruling 7, the `Arc` exception:** agreed.

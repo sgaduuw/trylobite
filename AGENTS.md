@@ -214,7 +214,10 @@ pipe.
   whose source names them (`LIBRARIES`), builds those crates at
   opt-level z, and they are big: curve25519 alone is about 70,000
   trytes, and its arithmetic needs a thread with a deep stack
-  (`thread::with_stack(177_147, ...)`). Random numbers are
+  (`thread::with_stack(177_147, ...)`). tryssh's SSH integers are
+  still `u32` (42 uses): #223 moves them to `B32` in place, with ssh,
+  sshd and ssh-keygen, its only callers (CONTEXT.md, 2026-12-09). ssh
+  has 224 trytes before its next page, so measure it there. Random numbers are
   `trystd::random`, the kernel's `random()`. Userland is meant to
   be Rust alone, so trystd sits on the kernel's calls with no C library
   under it; its numbers come from `include/layout.s`, which its
@@ -235,11 +238,18 @@ pipe.
   on every machine. core::fmt
   is 6,000 trytes, brought in by `println!`, `write!`, `format!` or a
   `run` returning an `io::Result` (main! prints its error); a `&mut dyn
-  Read` brings every default method of the trait. So the small tools
-  write with `io::Line` (a line on the stack, numbers by hand, errors by
-  `Error::description`), return an exit code, take readers generically
-  and walk `env::args()` rather than collecting it: `wc` is 8,000
-  trytes, `echo` 3,000.
+  Read` brings every default method of the trait. So a program prints
+  with `say!`, `sayln!`, `esay!` and `esayln!` (`esayln!("wc: ", name,
+  ": ", &e)`), which write pieces (`io::Piece`: text, numbers, an
+  `&io::Error`) and the format values of `io::form` (`Pad0`, `Right`,
+  `Left`, `Tern`, `Hept`, `Hex`, `Oct`, `Millis`, `Octet`) into an
+  `io::Line` on the stack, written at once; never `print!` and its
+  family, which #223 removes with their last callers. The small tools
+  also return an exit code, take readers generically and walk
+  `env::args()` rather than collecting it: `wc` is 8,000 trytes, `echo`
+  3,000. A crate that must stay testable on the host (`tryhttp`) cannot
+  depend on trystd, so it writes to an `FnMut(&[u8])` instead, as
+  trynum's `Word::write_decimal` does.
   Assembly (`.s`) and Trice (`.tc`, detrytus `docs/trice.md`) still
   build, for test programs: a Trice program imports `include/layout.s`,
   then `lib/start.s`, which places it at `V_USER` and calls `main(argc,

@@ -119,23 +119,24 @@ on `Word`, whose checked conversion (`to_usize`) is the only way across.
 
 Every rule the checker knows, with what it counts, its standing, why,
 and what to write instead. "Today" is the baseline's total at the time of
-writing (entries in `tools/rust-subset-baseline.txt`, summed per rule).
+writing (entries in `tools/rust-subset-baseline.txt`, summed per rule),
+last after #221's third pull request (2026-12-09).
 
 | Rule | Counts | Standing | Why | Instead | Today |
 |---|---|---|---|---|---|
-| `dyn-trait` | each `dyn Trait` type, in a `Box`, a reference or anywhere | forbidden | vtables, trait objects and their coercions are a large piece of a compiler, and static dispatch says the same without them | a generic, or an enum of the cases | 2 in 1 file |
+| `dyn-trait` | each `dyn Trait` type, in a `Box`, a reference or anywhere | forbidden | vtables, trait objects and their coercions are a large piece of a compiler, and static dispatch says the same without them | a generic, or an enum of the cases | 0 |
 | `float` | each `f32`/`f64` type and each float literal | forbidden | Rust's `f32` and `f64` are binary IEEE floats, which detrytus runs on a coprocessor device rather than its own ternary floats (detrytus `docs/rust.md`, Floating point); printing them takes a seventh of the `core` items trylobite reaches (The measurement) | ternary fixed point, or a `Word` count of small units | 19 in 2 files |
-| `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32`/`B64` where binary | 2,282 in 157 files |
-| `fmt-macro` | each `format!`, `format_args!`, `write!` and `writeln!`, and each of `trystd`'s `print!`, `println!`, `eprint!` and `eprintln!` | forbidden | the `core::fmt` machinery behind them is the largest module of `core` that trylobite reaches | trylobite's own writers of decimal, hex and padded fields in `trystd`, added during the migration | 246 in 37 files |
-| `core-fmt` | each path through `core::fmt`, `alloc::fmt` or `std::fmt`, `use` items included, and each path that starts with a name a `use` binds to that module or to an item in it (`fmt::Result` after `use core::fmt;`) | forbidden | as `fmt-macro`: a `Display` impl or a `fmt::Write` bound pulls in the same machinery | as `fmt-macro` | 57 in 12 files |
-| `derive-debug` | each `Debug` in a `#[derive(...)]` | `Debug` only in the host test build, as `#[cfg_attr(test, derive(Debug))]`; a plain derive is outside the subset | `Debug` is `core::fmt`; see `derive-debug`, below | `#[cfg_attr(test, derive(Debug))]` on the type; never a plain derive | 49 in 14 files |
+| `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32`/`B64` where binary | 2,284 in 157 files |
+| `fmt-macro` | each `format!`, `format_args!`, `write!` and `writeln!`, and each of `trystd`'s `print!`, `println!`, `eprint!` and `eprintln!` | forbidden | the `core::fmt` machinery behind them is the largest module of `core` that trylobite reaches | `say!`, `sayln!`, `esay!` and `esayln!` (Printing, below) | 231 in 35 files |
+| `core-fmt` | each path through `core::fmt`, `alloc::fmt` or `std::fmt`, `use` items included, and each path that starts with a name a `use` binds to that module or to an item in it (`fmt::Result` after `use core::fmt;`) | forbidden | as `fmt-macro`: a `Display` impl or a `fmt::Write` bound pulls in the same machinery | as `fmt-macro` | 45 in 9 files |
+| `derive-debug` | each `Debug` in a `#[derive(...)]` | `Debug` only in the host test build, as `#[cfg_attr(test, derive(Debug))]`; a plain derive is outside the subset | `Debug` is `core::fmt`; see `derive-debug`, below | `#[cfg_attr(test, derive(Debug))]` on the type; never a plain derive | 3 in 1 file |
 | `derive-nonstd` | each derive other than `Clone Copy PartialEq Eq PartialOrd Ord Debug Default Hash` | limited: none allowed today | a procedural derive is a host program the compiler would have to run | write the impl by hand; a derive that earns its place is added here and to the checker | 0; a derive inside `cfg_attr` is not seen (Exemptions) |
 | `asm` | each `asm!`, `global_asm!`, `naked_asm!` | forbidden | none is in use, and assembly already has a home | an assembly file and a call, as now | 0 |
 | `const-generic` | each const generic parameter whose type is not `usize` | limited: `usize` parameters only | simple integer parameters (`trystd::sys::Words<const T: usize>`) are cheap to compile; anything wider brings const evaluation of arbitrary types | a `usize` parameter, or an ordinary argument | 0 |
-| `alloc-other` | each use of `BTreeMap BTreeSet VecDeque BinaryHeap LinkedList Rc Arc Cow HashMap HashSet` as a type or path segment | forbidden | the subset keeps `alloc`'s `Vec`, `String` and `Box` of a concrete type; each further collection is a library the compiler must build and trylobite must keep | a `Vec` (sorted, with a binary search, for a map), a `Box`, or a structure of the crate's own | 53 in 15 files |
+| `alloc-other` | each use of `BTreeMap BTreeSet VecDeque BinaryHeap LinkedList Rc Arc Cow HashMap HashSet` as a type or path segment | forbidden | the subset keeps `alloc`'s `Vec`, `String` and `Box` of a concrete type; each further collection is a library the compiler must build and trylobite must keep | a `Vec` (sorted, with a binary search, for a map), a `Box`, or a structure of the crate's own; `Arc` only where threads share ownership (Recorded exceptions) | 49 in 14 files |
 | `async` | each `async` fn, block or closure, and each `.await` | forbidden | generators and their state machines are compiler work nothing in trylobite needs | blocking calls and explicit state, as the servers do now | 0 |
 | `union` | each `union` item | forbidden | none is in use, and reading one is `unsafe` | an enum, or an explicit conversion of bytes or words | 0 |
-| `unsafe-no-safety` | each `unsafe` block, fn or impl without a line containing `SAFETY` on its own line or in the 3 lines above | limited: `unsafe` with a `SAFETY` comment | the comment says why the operation is sound, which is what a reviewer checks | the same `unsafe`, with `// SAFETY:` and the reason | 157 in 30 files |
+| `unsafe-no-safety` | each `unsafe` block, fn or impl without a line containing `SAFETY` on its own line or in the 3 lines above | limited: `unsafe` with a `SAFETY` comment | the comment says why the operation is sound, which is what a reviewer checks | the same `unsafe`, with `// SAFETY:` and the reason | 93 in 21 files |
 
 Notes on what the rules count:
 
@@ -194,6 +195,34 @@ Nothing counts these; they are the subset:
   whose layout is defined in binary;
 - `unsafe`, with a `SAFETY` comment;
 - `alloc`'s `Vec`, `String` and `Box` of a concrete type.
+
+## Printing
+
+Programs print without `core::fmt` through `trystd::io::Line`, a line
+on the stack written at once, and four macros that only sequence its
+`emit` calls (#221):
+
+```rust
+sayln!("total ", n);                       // standard output, a newline after
+esayln!("wc: ", name, ": ", &e);           // standard error; e: io::Error
+say!(line; Pad0(minutes, 2), ":");         // onto a Line of the caller's
+```
+
+What `emit` takes is a piece (`io::Piece`): `&str`, `&[u8]`, `usize`
+(the only binary integer piece, so a bare literal is one), `Word`, `Tryte`,
+`Trit`, `B32` in decimal, `&io::Error`, and the format values of
+`io::form`, which stand for format strings: `Pad0(piece, width)`
+(`{:0width}`), `Right` and `Left` (`{:>width}`, `{:<width}`), `Tern`
+and `Hept` (balanced ternary and balanced base 27, for words), `Hex`
+and `Oct` (for `B32` only), `Millis` (a `Duration`) and `Octet` (one
+raw byte, since `u8` is not a piece). A type of a program's own
+implements `Piece`. A crate that must run `cargo test` on the host
+cannot depend on trystd, whose language items meet std's there, so it
+writes to an `FnMut(&[u8])` instead, as `Word::write_decimal` does
+(`tryhttp`'s `http_date_w`, `ConfigError::write_message`).
+
+`print!`, `println!`, `eprint!`, `eprintln!` and `write_fmt` stay
+until #223 has moved their last callers (Recorded exceptions, below).
 
 ## `derive-debug`
 
@@ -413,6 +442,37 @@ Raised by hand, and temporary: `crates/trystd/src/sys.rs` `int-binary`,
 of `from_i32`, `join` and `wide`, which the `_w` forms need while the old
 forms keep their binary bodies beside them. #223 deletes the old forms,
 and the exception with them.
+
+**Recorded exceptions.** What the libraries keep in the baseline after
+#221, and why (the plan, `docs/superpowers/plans/2026-12-08-trystd-migration.md`):
+
+- **`Arc`, for good** (`alloc-other`): `trystd`'s `sync.rs` (1) and
+  `thread.rs` (3), and `tryssh`'s `transport.rs` (6). Threads that
+  share a value need its reference count; written by hand it would be
+  more `unsafe`, which the subset never asks for. `Arc` is allowed
+  where threads share ownership, and nowhere else (ruling 7, agreed by
+  the owner 2026-12-08); a new use is a decision for the owner.
+- **The old forms, until #223:** every `trystd`, `tryhttp` and
+  `trysvc` function, field or constant with a binary integer in it that
+  a program still uses, beside its `_w` twin, keeps its binary body
+  until #223 moves the program, deletes it and renames the twin back.
+  Most of `trystd`'s `int-binary` (488) and all of `tryhttp`'s (35) and
+  `trysvc`'s (1) are these.
+- **`core::fmt`, until #223** (`core-fmt`, `fmt-macro`): the `print!`
+  family and `Write::write_fmt` in `trystd`'s `io.rs`; the `Display`
+  impls programs still format with `{}` (`io::Error`, `Ipv4Addr`,
+  `AddrParseError`, `SocketAddrV4`, `ExitStatus`, `process::Message`,
+  `SystemTimeError`, `tryhttp`'s `ConfigError`); `main!` printing a
+  `run`'s error, and `thread::spawn`'s failure message; `tryhttp`'s
+  `http_date` and `clf_date`. Each goes with its last caller (ruling 4).
+- **`tryssh`'s SSH integers, until #223** (`int-binary` 42): `u32` in
+  the API `ssh`, `sshd` and `ssh-keygen` use (`Writer::u32`,
+  `Reader::u32`, the message constants, `Link`, `parse_data`,
+  `disconnect`) and in the bodies behind it. They are binary by nature,
+  so `B32`. The owner chose (2026-12-09) to change them in place in
+  #223 with those three callers, rather than add twins nothing could
+  test: `Link` and `disconnect` need a live connection. `ssh` has 224
+  trytes before its next page, so #223 measures it.
 
 **A merge conflict in the baseline.** When this branch and another both
 touch the baseline, merge main into the branch (never force-push) and
