@@ -47,6 +47,8 @@ impl Iterator for ArgsBytes {
         if self.next == self.count {
             return None;
         }
+        // SAFETY: next < count, so argv[next] is one of the 0-ended
+        // strings the start code laid out, which live as long as the program.
         let arg = unsafe { CStr::from_ptr(*self.argv.add(self.next) as *const c_char) };
         self.next += 1;
         Some(arg.to_bytes())
@@ -110,13 +112,15 @@ static ENV_LOCK: LibLock = LibLock::new();
 /// library's lock.
 fn with_block<T>(f: impl FnOnce(&[u8]) -> T) -> T {
     ENV_LOCK.lock();
+    // SAFETY: ENV_LOCK is held, so no one writes BLOCK meanwhile.
     let block = unsafe { &*core::ptr::addr_of!(BLOCK) };
     let r = match block {
         Some(b) => f(&b[..b.len() - 1]),
         None => {
             let start = sys::envp();
             let mut n = 0;
-            // Strings until the empty one, within ENV_MAX.
+            // SAFETY: the start code's block is strings, each 0-ended,
+            // then an empty one; the walk stops at that or at ENV_MAX.
             unsafe {
                 while n < sys::ENV_MAX as usize - 1 && *start.add(n) != 0 {
                     while *start.add(n) != 0 {
@@ -226,6 +230,8 @@ fn replace(key: &[u8], value: Option<&[u8]>) -> io::Result<()> {
     let r = sys::check(sys::call(sys::SYS_ENVIRON, &[new.as_ptr() as i32]));
     if r.is_ok() {
         // The old block goes only now that the kernel no longer names it.
+        // SAFETY: ENV_LOCK is held, and no reference to BLOCK outlives
+        // `with_block`, which holds it too.
         unsafe { *core::ptr::addr_of_mut!(BLOCK) = Some(new) };
     }
     ENV_LOCK.unlock();
