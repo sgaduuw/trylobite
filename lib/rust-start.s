@@ -13,7 +13,7 @@
 
         .section program, V_USER, V_USER
         .gp   USER_GP                  # set by spawnw
-_start: la    tp, rt$more              # the first thread's own words (sys)
+_start: la    tp, rt$more              # the first thread's own words (syscall, sys)
         la    t0, rt$argc              # its environment, for trystd's env
         sw    a2, 6(t0)
         mv    s1, a0
@@ -55,10 +55,9 @@ _start: la    tp, rt$more              # the first thread's own words (sys)
         li    a0, SYS_EXIT
         sys
 
-# abort(): what a panic does.
-abort:  li    a1, RUST_PANIC
-        li    a0, SYS_EXIT
-        sys
+# syscall, rt_words and abort (what a panic does): the system-call
+# entry Rust shares with the servers, over six words at tp (#241).
+        .include "rust-sys.s"
 
 # exit(code): end the program; code is an i32.
 exit:   li    t0, I32_SIGN
@@ -118,9 +117,10 @@ on_stack:
 # (sysw, below). sysu(n, a, b, c, d, e) is the same
 # with a to e taken unsigned, for an IPv4 address of 2^31 or more. What
 # the call leaves in a1 to a3 is kept for sys_more(k) (crates/trystd),
-# in three words at tp: each thread's own, so that threads calling at
-# once do not take each other's (rt$more for the first, which _start
-# points tp at; trystd's thread::spawn gives each other its own).
+# in the first three of the six words at tp, which syscall uses whole:
+# each thread's own, so that threads calling at once do not take each
+# other's (rt$more for the first, which _start points tp at; trystd's
+# thread::spawn gives each other its own).
 # The result goes back as the two limbs Rust returns an i64 in (detrytus
 # abi.md 2.3, rust.md, Wide integers): a0's low 32 bits in a0, the rest
 # in a1. An i32 result reads a0 alone, so sys and sysw are one entry,
@@ -333,9 +333,8 @@ envp:   la    t0, rt$argc
         ret
 
         .align 1
-rt$more: .word 0                        # a1, a2 and a3 (sys), the first thread's
-        .word 0
-        .word 0
+rt$more: .words 6                       # the first thread's own: a0 to a5
+                                        # (syscall), a1 to a3 (sys)
 rt$argc: .word 0                        # argc, then argv, then envp
         .word 0
         .word 0
