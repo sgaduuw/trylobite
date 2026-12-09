@@ -380,7 +380,9 @@ fn user_words() {
     let kept = users::getuid_w() == other && users::geteuid_w() == other;
     let c = users::setresuid_w(None, Some(users::ROOT_W), None).is_ok();
     let back = users::geteuid_w() == users::ROOT_W;
-    let all = a && b && kept && c && back;
+    // The real id back to 0 too, so the rest of the run is root's.
+    let d = users::setresuid_w(Some(users::ROOT_W), None, None).is_ok();
+    let all = a && b && kept && c && back && d;
     sayln!("setresuid_w keeps ", Word::from(u8::from(all)));
     let root = users::user_by_uid_w(users::ROOT_W).map(|u| u.name);
     let same = root.is_some() && root == users::user_by_uid(users::ROOT).map(|u| u.name);
