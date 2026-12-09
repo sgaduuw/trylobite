@@ -10,6 +10,7 @@
 use trynum::{DWord, Word};
 use trystd::fs::{self, DirBuilder, File, FileTimes, OpenOptions, OwnedFd, Permissions};
 use trystd::io::SeekFrom;
+use trystd::net::{self, Ipv4Addr, SocketAddrV4, TcpListener, UdpSocket};
 use trystd::os;
 use trystd::prelude::*;
 use trystd::sys::{self, Words};
@@ -67,6 +68,7 @@ fn run() -> io::Result<()> {
             file_times()?;
             sizes()?;
             fs_words()?;
+            net_words();
             ids()?;
             os_words();
             user_words();
@@ -325,6 +327,31 @@ fn fs_words() -> io::Result<()> {
         && st.inodes_free_w() == Word::new(st.inodes_free.into());
     sayln!("statfs_w same ", Word::from(u8::from(same)));
     Ok(())
+}
+
+/// net's word twins (#221): a port, limit, count or wait past what the
+/// old form's type holds is refused, rather than cut to a small one.
+fn net_words() {
+    let cut = opaque(Word::new(4_294_967_296));
+    let one = Word::ONE;
+    let at = |port: Word| SocketAddrV4::new_w(Ipv4Addr::LOCALHOST, opaque(port)).map(|a| a.port_w());
+    sayln!("new_w 65535 ", at(Word::new(65_535)).unwrap_or(-one));
+    sayln!("new_w 65536 + 80 none ", Word::from(u8::from(at(Word::new(65_616)).is_none())));
+    sayln!("new_w -1 none ", Word::from(u8::from(at(-one).is_none())));
+    let limit = TcpListener::bind_with_limit_w(("0.0.0.0", 7), cut + one);
+    result("bind_with_limit_w 2^32 + 1", limit.map(|_| one));
+    match UdpSocket::bind(("0.0.0.0", 0)) {
+        Ok(mut u) => {
+            result("timeout_w 2^32 + 5", u.set_read_timeout_ticks_w(Some(cut + Word::new(5))).map(|_| one));
+            result("timeout_w 5", u.set_read_timeout_ticks_w(Some(Word::new(5))).map(|_| one));
+        }
+        Err(e) => {
+            Line::new().str("udp bind ").error(&e).print().ok();
+        }
+    }
+    let ping = |seq: Word, wait: Word| net::ping_w(Ipv4Addr::LOCALHOST, opaque(seq), opaque(wait));
+    result("ping_w seq 65536 + 1", ping(Word::new(65_537), one));
+    result("ping_w wait 2^32 + 1", ping(one, cut + one));
 }
 
 /// This process's number, a child's as it and its parent see it, a
