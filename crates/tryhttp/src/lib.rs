@@ -1,9 +1,6 @@
 //! The logic of `sbin/httpd` that does no I/O, so it is tested on the
-//! host with `cargo test`. It depends on trynum alone: a crate that
-//! depends on trystd cannot be tested on the host, where trystd's
-//! language items meet std's. So what it writes goes to a sink,
-//! `FnMut(&[u8])`, as trynum's `Word::write_decimal` does, rather than
-//! to trystd's `Piece`.
+//! host with `cargo test`, so it writes to an `FnMut(&[u8])`, not
+//! trystd's `Piece` (docs/rust-subset.md, Printing).
 #![no_std]
 
 extern crate alloc;

@@ -214,10 +214,7 @@ pipe.
   whose source names them (`LIBRARIES`), builds those crates at
   opt-level z, and they are big: curve25519 alone is about 70,000
   trytes, and its arithmetic needs a thread with a deep stack
-  (`thread::with_stack(177_147, ...)`). tryssh's SSH integers are
-  still `u32` (42 uses): #223 moves them to `B32` in place, with ssh,
-  sshd and ssh-keygen, its only callers (CONTEXT.md, 2026-12-09). ssh
-  has 224 trytes before its next page, so measure it there. Random numbers are
+  (`thread::with_stack(177_147, ...)`). Random numbers are
   `trystd::random`, the kernel's `random()`. Userland is meant to
   be Rust alone, so trystd sits on the kernel's calls with no C library
   under it; its numbers come from `include/layout.s`, which its
@@ -247,9 +244,8 @@ pipe.
   family, which #223 removes with their last callers. The small tools
   also return an exit code, take readers generically and walk
   `env::args()` rather than collecting it: `wc` is 8,000 trytes, `echo`
-  3,000. A crate that must stay testable on the host (`tryhttp`) cannot
-  depend on trystd, so it writes to an `FnMut(&[u8])` instead, as
-  trynum's `Word::write_decimal` does.
+  3,000. Why tryssh keeps its `u32`s until #223, and why tryhttp writes
+  to an `FnMut(&[u8])`: CONTEXT.md (2026-12-09) and docs/rust-subset.md.
   Assembly (`.s`) and Trice (`.tc`, detrytus `docs/trice.md`) still
   build, for test programs: a Trice program imports `include/layout.s`,
   then `lib/start.s`, which places it at `V_USER` and calls `main(argc,

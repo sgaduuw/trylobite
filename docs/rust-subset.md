@@ -471,8 +471,7 @@ and the exception with them.
   `disconnect`) and in the bodies behind it. They are binary by nature,
   so `B32`. The owner chose (2026-12-09) to change them in place in
   #223 with those three callers, rather than add twins nothing could
-  test: `Link` and `disconnect` need a live connection. `ssh` has 224
-  trytes before its next page, so #223 measures it.
+  test: `Link` and `disconnect` need a live connection.
 
 **A merge conflict in the baseline.** When this branch and another both
 touch the baseline, merge main into the branch (never force-push) and

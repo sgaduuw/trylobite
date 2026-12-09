@@ -285,21 +285,10 @@ fn assemble_w(y: Word, m: Word, d: Word, time: &str) -> Option<Word> {
         num_w(t.next()?, 2)?,
         num_w(t.next()?, 2)?,
     );
-    let feb = if is_leap_w(y) { w(29) } else { w(28) };
-    let mdays = [
-        w(31),
-        feb,
-        w(31),
-        w(30),
-        w(31),
-        w(30),
-        w(31),
-        w(31),
-        w(30),
-        w(31),
-        w(30),
-        w(31),
-    ];
+    let mut mdays = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31].map(Word::new);
+    if is_leap_w(y) {
+        mdays[1] = w(29);
+    }
     let last = mdays[(m - w(1)).to_usize()?];
     if t.next().is_some() || h > w(23) || mi > w(59) || s > w(59) || d < w(1) || d > last {
         return None;
@@ -388,19 +377,10 @@ mod tests {
             assert_eq!(parse_http_date(s), None);
         }
     }
-    fn http_w(t: i64) -> String {
+    /// What a word form writes, as text.
+    fn text(f: impl FnOnce(&mut dyn FnMut(&[u8]))) -> String {
         let mut s = String::new();
-        http_date_w(Word::new(t), &mut |b: &[u8]| {
-            s.push_str(core::str::from_utf8(b).unwrap())
-        });
-        s
-    }
-
-    fn clf_w(t: i64) -> String {
-        let mut s = String::new();
-        clf_date_w(Word::new(t), &mut |b: &[u8]| {
-            s.push_str(core::str::from_utf8(b).unwrap())
-        });
+        f(&mut |b: &[u8]| s.push_str(core::str::from_utf8(b).unwrap()));
         s
     }
 
@@ -431,8 +411,16 @@ mod tests {
     fn word_forms_write_what_the_i64_forms_write() {
         assert_eq!(CLOCK_SET_W, Word::new(CLOCK_SET));
         for t in edges() {
-            assert_eq!(http_w(t), http_date(t), "{t}");
-            assert_eq!(clf_w(t), clf_date(t), "{t}");
+            assert_eq!(
+                text(|mut o| http_date_w(Word::new(t), &mut o)),
+                http_date(t),
+                "{t}"
+            );
+            assert_eq!(
+                text(|mut o| clf_date_w(Word::new(t), &mut o)),
+                clf_date(t),
+                "{t}"
+            );
         }
     }
 
