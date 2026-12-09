@@ -166,6 +166,8 @@ def test_integers_at_their_edges(shell):
     # thread's word twins; a sleep past 2^31 - 1 ticks is not cut.
     want += ["thread id_w same 1", "hart_w in range 1"]
     want += ["sleep_ticks_w 2^32 + 5 slept 1"]
+    # A spawned thread's stack stays in its block.
+    want += ["thread stack sum 1 heap kept 1"]
     # console's word twins: past an i32 is no process, not NO_FOREGROUND.
     want += [f"set_foreground_w 2^32 + me {no_proc}"]
     want += [f"set_foreground_w 2^32 - 1 {no_proc}"]

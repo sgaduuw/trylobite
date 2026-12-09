@@ -80,6 +80,7 @@ fn run() -> io::Result<()> {
             process_words()?;
             signal_words()?;
             thread_words()?;
+            thread_stack()?;
             console_words();
             os_words();
             user_words();
@@ -485,6 +486,45 @@ fn thread_words() -> io::Result<()> {
     thread::sleep_ticks_w(ticks);
     let slept = sys::ticks_w() - before >= DWord::from(ticks);
     sayln!("sleep_ticks_w 2^32 + 5 slept ", Word::from(u8::from(slept)));
+    Ok(())
+}
+
+/// Fill 81 trytes of this frame and go `n` deeper: what each frame
+/// holds, summed, read back after the calls below it returned.
+fn deep(n: usize) -> usize {
+    // One tryte at a time through opaque, which rustc cannot widen.
+    let mut frame = [0u8; 81];
+    for (i, b) in frame.iter_mut().enumerate() {
+        *b = opaque(u8::try_from((i + n) % 251).unwrap_or(0));
+    }
+    let mut sum = if n == 0 { 0 } else { deep(n - 1) };
+    for b in &frame {
+        sum += usize::from(opaque(*b));
+    }
+    sum
+}
+
+/// A spawned thread's stack is the block spawn reserved: recursion that
+/// takes most of it gives the right sum and leaves the heap on both
+/// sides as it was. The thread waits until both canaries are in place.
+fn thread_stack() -> io::Result<()> {
+    use core::sync::atomic::{AtomicBool, Ordering};
+    static GO: AtomicBool = AtomicBool::new(false);
+    let before = vec![0x5au8; 2187];
+    let h = thread::Builder::new()
+        .stack_size(4374)
+        .spawn(|| {
+            while !GO.load(Ordering::Acquire) {
+                thread::yield_now();
+            }
+            deep(opaque(20))
+        })?;
+    let after = vec![0xa5u8; 2187];
+    GO.store(true, Ordering::Release);
+    let sum = h.join()?;
+    let want = deep(opaque(20));
+    let kept = before.iter().all(|&b| b == 0x5a) && after.iter().all(|&b| b == 0xa5);
+    sayln!("thread stack sum ", Word::from(u8::from(sum == want)), " heap kept ", Word::from(u8::from(kept)));
     Ok(())
 }
 

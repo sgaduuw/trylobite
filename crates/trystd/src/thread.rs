@@ -161,12 +161,10 @@ impl Builder {
         }
         // Only the thread's own words need a value to start with: the
         // rest of a large stack would cost a store per tryte for nothing.
+        // The rest of the block is the Vec's spare capacity, at least
+        // self.stack in all: the thread's, never read by Rust, and never
+        // moved, since nothing pushes to it.
         stack.resize(OWN, 0);
-        // set_len asks for the trytes past OWN to be initialised, and they
-        // are not: this relies on Rust never reading them. The thread
-        // writes its stack before reading it; dropping a Vec<u8> reads none.
-        // SAFETY: the capacity is self.stack, reserved above; see the note.
-        unsafe { stack.set_len(self.stack) };
         let base = stack.as_mut_ptr() as usize;
         // Words are at multiples of 3, each from the tryte below.
         let own = (base + 1).div_ceil(3) * 3;
