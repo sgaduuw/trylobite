@@ -189,6 +189,7 @@ impl SystemTime {
 
     /// Now, to the microsecond, from the real-time clock.
     pub fn now() -> SystemTime {
+        // SAFETY: `clock` is SYS_CLOCK; it takes no arguments.
         let low = unsafe { raw_clock() };
         let high = crate::sys::more(0);
         let micros = crate::sys::more(1);

@@ -151,7 +151,6 @@ crates/trystd/src/thread.rs	unsafe-no-safety	9
 crates/trystd/src/time.rs	core-fmt	4
 crates/trystd/src/time.rs	derive-debug	4
 crates/trystd/src/time.rs	int-binary	52
-crates/trystd/src/time.rs	unsafe-no-safety	1
 crates/trystd/src/users.rs	derive-debug	3
 crates/trystd/src/users.rs	int-binary	43
 crates/trysvc/src/lib.rs	int-binary	1
