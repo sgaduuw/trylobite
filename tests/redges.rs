@@ -58,6 +58,7 @@ fn run() -> io::Result<()> {
     match env::args().nth(1) {
         Some("clock") => clock(),
         Some("child") => child(),
+        Some("exit") => trystd::process::exit_w(opaque(Word::new(4_294_967_296))),
         Some("wide") => {
             wide();
             Ok(())
@@ -70,6 +71,7 @@ fn run() -> io::Result<()> {
             fs_words()?;
             net_words();
             ids()?;
+            process_words()?;
             os_words();
             user_words();
             call_edge();
@@ -384,6 +386,36 @@ fn ids() -> io::Result<()> {
         .num(inside.into())
         .print()
         .ok();
+    Ok(())
+}
+
+/// process's word twins (#221): an exit code, signal, process or group
+/// number past an i32 is refused or a failure, rather than the small one
+/// it would be cut to (2^32 to 0, success; -1 to FOR_SELF).
+fn process_words() -> io::Result<()> {
+    use trystd::process::{self, Command, Group};
+    let cut = opaque(Word::new(4_294_967_296));
+    let me = Word::new(process::id().into());
+    sayln!("id_w same ", Word::from(u8::from(process::id_w() == me)));
+    let mut child = Command::new("redges").arg("exit").spawn()?;
+    let same = child.id_w() == Word::new(child.id().into());
+    sayln!("child id_w same ", Word::from(u8::from(same)));
+    let fifteen = Word::new(15);
+    result("signal_w 2^32 + 15", child.signal_w(cut + fifteen).map(|_| fifteen));
+    let status = child.wait()?;
+    sayln!("exit_w 2^32 code_w ", status.code_w().unwrap_or(-Word::ONE));
+    let none = status.signal_w().is_none() && status.fault_w().is_none() && status.stopped_w().is_none();
+    sayln!("exit_w 2^32 not signalled ", Word::from(u8::from(none)));
+    sayln!("of_w 2^32 + me none ", Word::from(u8::from(Group::of_w(cut + me).is_none())));
+    sayln!("of_w me ", Word::from(u8::from(Group::of_w(opaque(me)) == Some(Group::Of(process::id())))));
+    let own = Word::new(process::group(None)?.into());
+    sayln!("group_w same ", Word::from(u8::from(process::group_w(None)? == own)));
+    result("group_w 2^32 + me", process::group_w(Some(cut + me)));
+    result("group_w -1", process::group_w(Some(opaque(-Word::ONE))));
+    result("set_group_w 2^32 + me", process::set_group_w(Some(cut + me), Group::Same).map(|_| me));
+    result("release_group_w 2^32 + me", process::release_group_w(cut + me).map(|_| me));
+    let image = process::spawn_image_w(cut + Word::ONE).map(|c| c.id_w());
+    result("spawn_image_w 2^32 + 1", image);
     Ok(())
 }
 

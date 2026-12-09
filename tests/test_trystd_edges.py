@@ -143,6 +143,16 @@ def test_integers_at_their_edges(shell):
     # The shell runs its programs from process 8; the child and the
     # thread take the next free slots.
     want += ["pid 8 thread 8 group 8", "in child 9 parent 8", "child 9", "tid 10 10"]
+    # process's word twins: past an i32 is refused, or a failure.
+    want += ["id_w same 1", "child id_w same 1"]
+    want += ["signal_w 2^32 + 15 invalid argument"]
+    want += ["exit_w 2^32 code_w 1", "exit_w 2^32 not signalled 1"]
+    want += ["of_w 2^32 + me none 1", "of_w me 1", "group_w same 1"]
+    no_proc = "no such process or program"
+    want += [f"group_w 2^32 + me {no_proc}", f"group_w -1 {no_proc}"]
+    want += [f"set_group_w 2^32 + me {no_proc}"]
+    want += [f"release_group_w 2^32 + me {no_proc}"]
+    want += ["spawn_image_w 2^32 + 1 invalid argument"]
     # os's word twins: a number past an i32 is not cut to a small one.
     want += ["info_w same 1", "process_w same 1", "process_w 2^32 + me none 1"]
     want += ["hart_w 0 1", "hart_w 2^32 none 1", "read_log_w 2^31 invalid argument"]
