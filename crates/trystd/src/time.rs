@@ -394,7 +394,8 @@ impl SystemTime {
             rest = rest + NANOS_W;
         }
         let nanos = rest.to_u32().unwrap_or(0);
-        SystemTime { secs: (secs + carry).to_i64(), nanos }
+        // In i64, as it is kept: a carry past Word::MAX must not wrap.
+        SystemTime { secs: secs.to_i64() + carry.to_i64(), nanos }
     }
 
     /// `subsec_nanos` as a word.

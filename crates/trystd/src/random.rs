@@ -14,7 +14,7 @@ pub fn u32() -> u32 {
 
 /// `u32` as a binary value (#221): random bits are binary by nature.
 pub fn u32_w() -> B32 {
-    B32::from_u32(sys::call(sys::SYS_RANDOM, &[]) as _)
+    B32::from_le_bytes(array())
 }
 
 /// Fill `buf` with random bytes.

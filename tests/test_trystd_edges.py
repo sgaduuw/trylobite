@@ -96,6 +96,8 @@ def test_integers_at_their_edges(shell):
     want += ["parts_w 5 1500000000 6 500000000", "parts_w 5 -1 4 999999999"]
     want += ["parts_w -5 -2000000001 -8 999999999"]
     want += [f"parts_w {WORD_MAX} 0 {WORD_MAX} 0"]
+    # A second carried past a word: the time past it, not wrapped.
+    want += [f"parts_w {WORD_MAX} 1000000000 {WORD_MAX} 0"]
     want += [f"past a word {WORD_MAX} {-WORD_MAX}"]
     want += [f"mtime {v} {v} 999999999" for v in EDGES]
     # Written at 20,000, past the end: the gap takes no block.
@@ -112,8 +114,8 @@ def test_integers_at_their_edges(shell):
     want += ["cred_w 2^32 + me no such process or program"]
     want += ["cred_w 2^32 - 1 no such process or program"]
     want += ["cred_w 2^31 no such process or program"]
-    want += ["setresuid_w 2^32 invalid argument", "setresuid_w keep ok"]
-    want += ["setgroups_w ten invalid argument"]
+    want += ["setresuid_w 2^32 invalid argument", "setgroups_w ten invalid argument"]
+    want += ["setresuid_w keeps 1"]
     want += ["user_by_uid_w root 1", "user_by_uid_w 2^32 none 1"]
     # A word past an i32 as a call's number or argument is E_INVAL,
     # without the call (#221); within one, getpid answers.
@@ -121,6 +123,7 @@ def test_integers_at_their_edges(shell):
     want += ["call_w arg 2147483647 8", "call_w arg -2147483648 8"]
     want += [f"call_w arg 2147483648 {e_inval}", f"call_w arg -2147483649 {e_inval}"]
     want += [f"call_w arg max {e_inval}", f"call_w number 2^32 + getpid {e_inval}"]
+    want += [f"call_w proc -5 {L['E_NOPROC']}"]
     want += ["$ "]
     assert out == "\n".join(want) + "\n", out
 

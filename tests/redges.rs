@@ -178,6 +178,7 @@ fn calendar() {
         (Word::new(5), Word::new(-1)),
         (Word::new(-5), Word::new(-2_000_000_001)),
         (Word::MAX, Word::ZERO),
+        (Word::MAX, Word::new(1_000_000_000)),
     ];
     for (secs, nanos) in parts {
         let t = SystemTime::from_unix_parts_w(opaque(secs), opaque(nanos));
@@ -358,7 +359,6 @@ fn user_words() {
     }
     let tries = [
         ("setresuid_w 2^32", users::setresuid_w(Some(opaque(Word::new(4_294_967_296))), None, None)),
-        ("setresuid_w keep", users::setresuid_w(None, None, None)),
         ("setgroups_w ten", users::setgroups_w(&[Word::ZERO; 10])),
     ];
     for (name, r) in tries {
@@ -370,6 +370,18 @@ fn user_words() {
         };
         line.print().ok();
     }
+    // None keeps an id (KEEP_ID), rather than setting one that root's 0
+    // happens to equal: the real id to 7, then the effective one with the
+    // real one kept, which must stay 7; back to root through the saved
+    // id, which None kept as 0.
+    let other = opaque(Word::new(7));
+    let a = users::setresuid_w(Some(other), None, None).is_ok();
+    let b = users::setresuid_w(None, Some(other), None).is_ok();
+    let kept = users::getuid_w() == other && users::geteuid_w() == other;
+    let c = users::setresuid_w(None, Some(users::ROOT_W), None).is_ok();
+    let back = users::geteuid_w() == users::ROOT_W;
+    let all = a && b && kept && c && back;
+    sayln!("setresuid_w keeps ", Word::from(u8::from(all)));
     let root = users::user_by_uid_w(users::ROOT_W).map(|u| u.name);
     let same = root.is_some() && root == users::user_by_uid(users::ROOT).map(|u| u.name);
     sayln!("user_by_uid_w root ", Word::from(u8::from(same)));
@@ -439,4 +451,9 @@ fn call_edge() {
         let r = sys::call_w(opaque(n), &[opaque(arg)]);
         sayln!("call_w ", name, " ", r);
     }
+    // A negative result comes back whole, its high limb (a1) included:
+    // proc of a slot no process has.
+    let w: Words<12> = Words::new();
+    let r = sys::call_w(sys::word::SYS_PROC, &[opaque(Word::new(-5)), w.ptr_w()]);
+    sayln!("call_w proc -5 ", r);
 }

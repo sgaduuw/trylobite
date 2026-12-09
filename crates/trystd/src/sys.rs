@@ -112,8 +112,10 @@ pub fn callu(n: i32, args: &[u32]) -> i32 {
 /// What the last call left in a1 (`k` = 0), a2 or a3: the further
 /// results of a call that has several, such as lookup's version.
 pub fn more(k: i32) -> i32 {
-    // SAFETY: sys_more reads this thread's own words at tp; any k reads
-    // one of them or the word past, which the start code keeps.
+    // Another k than 0, 1 or 2 loads the word at tp + 3k: it reads some
+    // word or faults (the kernel ends the process), and never writes.
+    // SAFETY: assumes k is 0, 1 or 2, as the library passes: sys_more
+    // then reads one of this thread's words at tp.
     unsafe { raw_more(k) }
 }
 
@@ -126,8 +128,9 @@ pub fn more_w(k: usize) -> Word {
 
 /// The word at an aligned address in this process's memory.
 pub fn word_at(address: usize) -> i32 {
-    // SAFETY: an aligned address of this process's, as the caller (one
-    // of `Words`) gives; the kernel ends a process that loads outside.
+    // SAFETY: assumes an aligned address of this process's, as `Words`
+    // passes. Any other is a load the assembly makes on its own: it reads
+    // a word or faults (the kernel ends the process); it never writes.
     unsafe { raw_word_at(address) }
 }
 
@@ -383,7 +386,8 @@ pub struct Server {
     pid: core::cell::Cell<i32>,
 }
 
-// SAFETY: a program is one process with one thread of control.
+// SAFETY: assumes no two threads look up one server at once, which
+// threads no longer guarantee: two first lookups race on `pid`.
 unsafe impl Sync for Server {}
 
 /// A process number that no lookup gives: not looked up yet.
