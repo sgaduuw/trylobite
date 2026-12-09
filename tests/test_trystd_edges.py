@@ -103,6 +103,9 @@ def test_integers_at_their_edges(shell):
     # The shell runs its programs from process 8; the child and the
     # thread take the next free slots.
     want += ["pid 8 thread 8 group 8", "in child 9 parent 8", "child 9", "tid 10 10"]
+    # os's word twins: a number past an i32 is not cut to a small one.
+    want += ["info_w same 1", "process_w same 1", "process_w 2^32 + me none 1"]
+    want += ["hart_w 0 1", "hart_w 2^32 none 1", "read_log_w 2^31 invalid argument"]
     # A word past an i32 as a call's number or argument is E_INVAL,
     # without the call (#221); within one, getpid answers.
     e_inval = L["E_INVAL"]

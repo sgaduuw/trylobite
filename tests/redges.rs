@@ -63,6 +63,7 @@ fn run() -> io::Result<()> {
             file_times()?;
             sizes()?;
             ids()?;
+            os_words();
             call_edge();
             Ok(())
         }
@@ -269,6 +270,44 @@ fn ids() -> io::Result<()> {
         .print()
         .ok();
     Ok(())
+}
+
+/// os's word twins (#221) agree with the forms they sit beside, and a
+/// number past an i32 is no slot, no hart, and no place in the log,
+/// rather than the one it would be cut to.
+fn os_words() {
+    let i = os::info();
+    let same = i.time_w() == DWord::new(i.time().into())
+        && i.timer_interrupts_w() == Word::new(i.timer_interrupts())
+        && i.pages_w() == Word::new(i.pages().into())
+        && i.free_pages_w() == Word::new(i.free_pages().into())
+        && i.slots_w() == Word::new(i.slots().into())
+        && i.processes_w() == Word::new(i.processes().into())
+        && i.harts_w() == Word::new(i.harts().into())
+        && i.booted_w() == Word::new(i.booted())
+        && i.load_w() == i.load().map(Word::new);
+    sayln!("info_w same ", Word::from(u8::from(same)));
+    let me = Word::new(trystd::process::id().into());
+    if let (Some(p), Some(q)) = (os::process_w(opaque(me)), os::process(trystd::process::id())) {
+        let same = p.parent_w() == q.parent.map(|v| Word::new(v.into()))
+            && p.pages_w() == Word::new(q.pages.into())
+            && p.cpu_w() <= Word::new(q.cpu); // read first
+        sayln!("process_w same ", Word::from(u8::from(same)));
+    }
+    let cut = opaque(Word::new(4_294_967_296));
+    let none = os::process_w(cut + me).is_none();
+    sayln!("process_w 2^32 + me none ", Word::from(u8::from(none)));
+    let hart = os::hart_w(opaque(Word::ZERO)).map(|h| h.time_w() >= h.started_w());
+    sayln!("hart_w 0 ", Word::from(u8::from(hart == Some(true))));
+    sayln!("hart_w 2^32 none ", Word::from(u8::from(os::hart_w(cut).is_none())));
+    let mut buf = [0u8; 9];
+    let mut line = Line::new();
+    line.str("read_log_w 2^31 ");
+    match os::read_log_w(&mut buf, opaque(Word::new(2_147_483_648))) {
+        Ok((n, _)) => line.num(n.try_into().unwrap_or(-1)),
+        Err(e) => line.error(&e),
+    };
+    line.print().ok();
 }
 
 /// The child: its own number and its parent's, as the kernel reports.
