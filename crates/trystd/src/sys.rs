@@ -265,7 +265,7 @@ pub fn receive() -> Received {
 
 /// `receive` in words.
 pub fn receive_w() -> ReceivedW {
-    let from = trysys::receive();
+    let from = call_w(word::SYS_RECEIVE, &[]);
     let words = [more_w(0), more_w(1), more_w(2)];
     if from == word::FROM_KERNEL {
         ReceivedW::Notice { note: words[0], about: words[1] }
@@ -281,7 +281,7 @@ pub fn reply(to: i32, value: i32) -> crate::io::Result<()> {
 
 /// `reply` in words.
 pub fn reply_w(to: Word, value: Word) -> crate::io::Result<()> {
-    check_w(trysys::reply(to, value)).map(|_| ())
+    check_w(call_w(word::SYS_REPLY, &[to, value])).map(|_| ())
 }
 
 /// Copy `data` to `at` in the memory of process `to`, whose call this

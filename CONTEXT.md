@@ -7723,8 +7723,9 @@ trystd's word calls take the same road as fsd's
   `E_INVAL`: the kernel or server answers for it. A seek to 2^31 works;
   a descriptor past an i32 is `E_BADF`; root may set an id of 2^32; a
   call number past an i32 is `E_NOCALL`. `sysw` and its split of the
-  result into limbs went. `receive_w` and `reply_w` are trysys's
-  `receive` and `reply`. No call pairs the old `more` with `call_w`, nor
+  result into limbs went. `receive_w` and `reply_w` stay on `call_w`:
+  nothing outside trystd calls them, so trysys's `receive` and `reply`
+  wait for ipd (stage 3). No call pairs the old `more` with `call_w`, nor
   `more_w` with an old call: the two layouts at `tp` overlap.
 - **A signal handler calls on words of its own.** The words hold the
   call a signal cut short, for `syscall` to make again; a handler's own

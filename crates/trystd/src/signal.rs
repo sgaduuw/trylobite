@@ -153,6 +153,9 @@ unsafe extern "C" {
 /// The handler gets words of its own for its calls: the thread's still
 /// hold the call the signal cut short, which goes again (#241).
 extern "C" fn entry(sig: i32, frame: usize) -> ! {
+    // Not an assembly-only entry that jumps to `run` by name: detrytus
+    // ll keeps only what `main` reaches, and `run` is reached only
+    // through the address passed here.
     // SAFETY: signal_words moves sp and tp down within this stack and
     // jumps to `run`, which never returns; sigreturn restores both.
     unsafe { signal_words(sig, frame, run) }
