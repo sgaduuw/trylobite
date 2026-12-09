@@ -332,10 +332,11 @@ impl ProcInfo {
     }
 }
 
-/// `process` with a word: None for a number no slot has, past a u32
-/// too, rather than the slot it would be cut to.
+/// `process` with a word: None for a number no slot has, past an i32
+/// or negative too, rather than the slot it would be cut to.
 pub fn process_w(pid: Word) -> Option<ProcInfo> {
-    process(pid.to_u32()?)
+    // `process` passes its number on as an i32, as `cred_w`'s.
+    process(pid.to_i32()?.try_into().ok()?)
 }
 
 /// `processes` with words.

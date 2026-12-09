@@ -110,6 +110,8 @@ def test_integers_at_their_edges(shell):
     # users's word twins: an id past an i32 is refused or nobody's.
     want += ["ids_w same 1", "cred_w same 1"]
     want += ["cred_w 2^32 + me no such process or program"]
+    want += ["cred_w 2^32 - 1 no such process or program"]
+    want += ["cred_w 2^31 no such process or program"]
     want += ["setresuid_w 2^32 invalid argument", "setresuid_w keep ok"]
     want += ["setgroups_w ten invalid argument"]
     want += ["user_by_uid_w root 1", "user_by_uid_w 2^32 none 1"]
@@ -135,3 +137,9 @@ def test_the_time_of_day_past_32_bits(shell, clock):
     assert m.group(2) == calendar(seen), out
     # A system call's result whole, past an i32 (call_w, lib/rust-start.s).
     assert seen <= int(m.group(3)) < seen + 60, out
+
+
+def test_a_sleep_past_h27_sleeps_until_then(shell):
+    # Its time's remainder of 3^27 is past a word (sys::wide, #221).
+    out = session(shell, "redges wide\n")
+    assert out == "$ redges wide\nsleep_until_w past H27 woke 1\n$ \n", out

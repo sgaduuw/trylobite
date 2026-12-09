@@ -186,10 +186,22 @@ pub fn ticks_w() -> DWord {
 /// nearest end of it, which the clock never reaches.
 fn wide(t: DWord) -> i64 {
     let t = t.clamp(DWord::new(i64::MIN.into()), DWord::new(i64::MAX.into()));
-    // Both parts are words, and their sum is t, inside an i64.
-    let (high, low) = (t / timeh(), t % timeh());
+    // The remainder truncates, so it runs to ±(3^27 - 1): balance it into
+    // a word, as the clock's own low word is. Then both parts are words
+    // (high is under 2^63 / 3^27), and high * 3^27 + low is t.
+    let (mut high, mut low) = (t / timeh(), t % timeh());
+    let most = DWord::from(Word::MAX);
+    if low > most {
+        low = low - timeh();
+        high = high + DWord::ONE;
+    } else if low < -most {
+        low = low + timeh();
+        high = high - DWord::ONE;
+    }
+    // to_word cannot fail: both are words, as above. Near an i64's end,
+    // high * 3^27 alone can pass it; the sum is t, so wrapping is exact.
     let part = |d: DWord| d.to_word().unwrap_or(Word::ZERO).to_i64();
-    part(high) * TIMEH_TICKS + part(low)
+    part(high).wrapping_mul(TIMEH_TICKS).wrapping_add(part(low))
 }
 
 /// Wait until the time CSR reaches `until` (SYS_SLEEP, absolute).
@@ -537,5 +549,23 @@ impl<const T: usize> Words<T> {
     pub fn trytes(&self, at: i32, n: usize) -> &[u8] {
         let start = self.ptr() - self.buf.as_ptr() as usize + at as usize;
         &self.buf[start..start + n]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `wide` keeps every time an i64 holds, whichever side of a word its
+    /// remainder of 3^27 falls, and clamps the rest to an i64's ends.
+    #[test]
+    fn wide_keeps_the_time() {
+        let h = 3_812_798_742_493; // +H27; 3^27 is 2h + 1
+        let past = 5 * (2 * h + 1) + h + 7;
+        for t in [0, 1, -1, h, h + 1, -h - 1, 2 * h + 1, past, -past] {
+            assert_eq!(wide(DWord::new(t.into())), t);
+        }
+        assert_eq!(wide(DWord::MAX), 9_223_372_036_854_775_807);
+        assert_eq!(wide(DWord::MIN), -9_223_372_036_854_775_808);
     }
 }

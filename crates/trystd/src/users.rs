@@ -464,7 +464,10 @@ impl Cred {
 
 /// `cred` with a word: E_NOPROC for a number no process has.
 pub fn cred_w(pid: Option<Word>) -> io::Result<Cred> {
-    let pid = pid.map(|p| p.to_u32().ok_or_else(|| io::Error::from_raw_w(word::E_NOPROC)));
+    // `cred` passes its number on as an i32: one past an i32, or negative,
+    // is no process, not the caller (2^32 - 1 cut is FOR_SELF).
+    let no = || io::Error::from_raw_w(word::E_NOPROC);
+    let pid = pid.map(|p| p.to_i32().and_then(|p| p.try_into().ok()).ok_or_else(no));
     cred(pid.transpose()?)
 }
 

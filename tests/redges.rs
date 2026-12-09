@@ -57,6 +57,10 @@ fn run() -> io::Result<()> {
     match env::args().nth(1) {
         Some("clock") => clock(),
         Some("child") => child(),
+        Some("wide") => {
+            wide();
+            Ok(())
+        }
         _ => {
             words();
             calendar();
@@ -341,6 +345,17 @@ fn user_words() {
         Err(e) => line.error(&e),
     };
     line.print().ok();
+    // Past an i32 is no process: not FOR_SELF (-1, which 2^32 - 1 is cut
+    // to), nor a negative number for the kernel.
+    for (name, pid) in [("2^32 - 1", 4_294_967_295), ("2^31", 2_147_483_648)] {
+        let mut line = Line::new();
+        line.str("cred_w ").str(name).str(" ");
+        match users::cred_w(Some(opaque(Word::new(pid)))) {
+            Ok(_) => line.str("found"),
+            Err(e) => line.error(&e),
+        };
+        line.print().ok();
+    }
     let tries = [
         ("setresuid_w 2^32", users::setresuid_w(Some(opaque(Word::new(4_294_967_296))), None, None)),
         ("setresuid_w keep", users::setresuid_w(None, None, None)),
@@ -360,6 +375,20 @@ fn user_words() {
     sayln!("user_by_uid_w root ", Word::from(u8::from(same)));
     let none = users::user_by_uid_w(cut + users::ROOT_W).is_none();
     sayln!("user_by_uid_w 2^32 none ", Word::from(u8::from(none)));
+}
+
+/// A sleep to a double-word time past +H27 (`redges wide`), where the
+/// time's remainder of 3^27 is past a word: it sleeps until then, as
+/// `sleep_until` does. Close to +H27 first, in two sleeps, as
+/// tests/rtime.rs does.
+fn wide() {
+    let h27 = Word::MAX.to_i64();
+    sys::sleep_until(h27 - 1_000_000);
+    sys::sleep_until(h27 - 100_000);
+    let until = DWord::from(Word::MAX) + DWord::from(opaque(Word::new(100_000)));
+    sys::sleep_until_w(until);
+    let woke = DWord::new(sys::ticks().into()) >= until;
+    sayln!("sleep_until_w past H27 woke ", Word::from(u8::from(woke)));
 }
 
 /// The child: its own number and its parent's, as the kernel reports.
