@@ -899,6 +899,8 @@ trystd has the calls as `users::cred`, `getuid`, `geteuid`, `getgid`,
 `setgroups`, and reads `/etc/passwd` and `/etc/group` (`user_by_uid`,
 `user_by_name`, `group_by_gid`, `groups_of`): lines of
 `name:x:uid:gid:gecos:home:shell` and `name:x:gid:member,member`.
+Its ids are 0 to i32::MAX, its word forms included: the kernel holds a
+whole word, but trystd reads an id cut to 32 bits until #223.
 `bin/id` and `bin/whoami` say who a process is.
 
 **Logging in.** Passwords are in `/etc/shadow`, a line per user,

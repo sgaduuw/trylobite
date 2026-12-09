@@ -7721,12 +7721,20 @@ trystd's word calls take the same road as fsd's
 - **`call_w` is `trysys::call`.** A call's number and arguments reach
   the kernel whole, so `call_w` no longer refuses one past an i32 with
   `E_INVAL`: the kernel or server answers for it. A seek to 2^31 works;
-  a descriptor past an i32 is `E_BADF`; root may set an id of 2^32; a
-  call number past an i32 is `E_NOCALL`. `sysw` and its split of the
+  a descriptor past an i32 is `E_BADF`; a call number past an i32 is
+  `E_NOCALL`. `sysw` and its split of the
   result into limbs went. `receive_w` and `reply_w` stay on `call_w`:
   nothing outside trystd calls them, so trysys's `receive` and `reply`
   wait for ipd (stage 3). No call pairs the old `more` with `call_w`, nor
   `more_w` with an old call: the two layouts at `tp` overlap.
+- **Ids stay at i32 until #223.** Whole words let root set an id past
+  an i32, but trystd's readers cut a word to 32 bits (`word_at`), so a
+  uid of 2^32 would read back as root's 0 (passwd, su and login check
+  `getuid` for root). `setresuid_w`, `setresgid_w`, `chown_w` and
+  `setgroups_w` refuse an id outside 0 to i32::MAX with `E_INVAL`
+  (`users::check_id`; `KEEP_ID` still keeps one); `setgroups_w`, which
+  took groups whole since #221, checks each before the call. #223 widens
+  ids together with the readers (Eelco's decision).
 - **A signal handler calls on words of its own.** The words hold the
   call a signal cut short, for `syscall` to make again; a handler's own
   call wrote over them, so a recv came back as the handler's last call
