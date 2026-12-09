@@ -142,10 +142,8 @@ crates/trystd/src/sync.rs	int-binary	9
 crates/trystd/src/sys.rs	derive-debug	1
 crates/trystd/src/sys.rs	int-binary	82
 crates/trystd/src/thread.rs	alloc-other	3
-crates/trystd/src/thread.rs	dyn-trait	2
 crates/trystd/src/thread.rs	fmt-macro	1
 crates/trystd/src/thread.rs	int-binary	15
-crates/trystd/src/thread.rs	unsafe-no-safety	9
 crates/trystd/src/time.rs	core-fmt	4
 crates/trystd/src/time.rs	derive-debug	4
 crates/trystd/src/time.rs	int-binary	52

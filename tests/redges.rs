@@ -79,6 +79,7 @@ fn run() -> io::Result<()> {
             ids()?;
             process_words()?;
             signal_words()?;
+            thread_words()?;
             os_words();
             user_words();
             call_edge();
@@ -460,6 +461,29 @@ fn signal_words() -> io::Result<()> {
     let two = SigSet::of_w(&[int, Word::new(signal::SIGTERM.into())]) == SigSet::of(&[signal::SIGINT, signal::SIGTERM]);
     sayln!("of_w same ", Word::from(u8::from(two && ints.contains_w(int) && !ints.contains_w(usr1))));
     result("alarm_w 2^32", signal::alarm_w(cut).map(|_| cut));
+    Ok(())
+}
+
+/// thread's word twins (#221) agree with the forms they sit beside, and
+/// a sleep past 2^31 - 1 ticks sleeps that long, rather than the 2^31 - 1
+/// `sleep_ticks` cuts it to.
+fn thread_words() -> io::Result<()> {
+    let h = thread::spawn(thread::current_id_w);
+    let spawned = h.id_w();
+    let same = spawned == Word::new(h.id().into());
+    let inside = h.join()?;
+    let same = same && inside == spawned;
+    let me = thread::current_id_w() == Word::new(thread::current_id().into());
+    sayln!("thread id_w same ", Word::from(u8::from(same && me)));
+    // Harts are numbered -4 to +4 (SYS_HART).
+    let hart = thread::hart_w();
+    let hart = hart >= Word::new(-4) && hart <= Word::new(4);
+    sayln!("hart_w in range ", Word::from(u8::from(hart)));
+    let ticks = opaque(Word::new(4_294_967_301));
+    let before = sys::ticks_w();
+    thread::sleep_ticks_w(ticks);
+    let slept = sys::ticks_w() - before >= DWord::from(ticks);
+    sayln!("sleep_ticks_w 2^32 + 5 slept ", Word::from(u8::from(slept)));
     Ok(())
 }
 

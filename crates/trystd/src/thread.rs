@@ -21,6 +21,8 @@ use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
+use trynum::{DWord, Word};
+
 use crate::io;
 use crate::sync::Mutex;
 use crate::sys;
@@ -43,8 +45,9 @@ struct Packet<T> {
     done: AtomicBool,
 }
 
-// The thread writes it before it ends, the joiner reads it after join
-// has seen it end: never both at once.
+// SAFETY: the thread writes `value` before it ends, and the joiner reads
+// it only after join has seen it end: never both at once. T: Send lets
+// the value cross from one thread to the other.
 unsafe impl<T: Send> Sync for Packet<T> {}
 
 /// Threads whose handles were dropped: each one's number and stack,
@@ -65,7 +68,8 @@ impl<T> JoinHandle<T> {
         sys::check(r)?;
         self.stack = None; // it has gone: its stack is free
         reap();
-        // It wrote its value before it ended.
+        // SAFETY: SYS_JOIN has seen the thread end, after its one write to
+        // the cell, and its clone of the Arc went with its closure.
         unsafe { (*self.packet.value.get()).take() }.ok_or(io::Error::from_raw(sys::E_NOCHILD))
     }
 
@@ -77,6 +81,10 @@ impl<T> JoinHandle<T> {
     /// The thread's number, as the kernel's calls (and ps) know it.
     pub fn id(&self) -> i32 {
         self.tid
+    }
+
+    pub fn id_w(&self) -> Word {
+        sys::from_i32(self.tid)
     }
 }
 
@@ -131,11 +139,14 @@ impl Builder {
             done: AtomicBool::new(false),
         });
         let theirs = packet.clone();
-        let main: Box<dyn FnOnce() + Send> = Box::new(move || {
+        let main = move || {
             let value = f();
+            // SAFETY: only this thread writes the cell, once, and the
+            // joiner reads it only after this thread has ended.
             unsafe { *theirs.value.get() = Some(value) };
             theirs.done.store(true, Ordering::Release);
-        });
+        };
+        let entry = entry_of(&main);
         let mut stack: Vec<u8> = Vec::new();
         if stack.try_reserve_exact(self.stack).is_err() {
             return Err(io::Error::from_raw(sys::E_NOMEM));
@@ -143,6 +154,10 @@ impl Builder {
         // Only the thread's own words need a value to start with: the
         // rest of a large stack would cost a store per tryte for nothing.
         stack.resize(OWN, 0);
+        // set_len asks for the trytes past OWN to be initialised, and they
+        // are not: this relies on Rust never reading them. The thread
+        // writes its stack before reading it; dropping a Vec<u8> reads none.
+        // SAFETY: the capacity is self.stack, reserved above; see the note.
         unsafe { stack.set_len(self.stack) };
         let base = stack.as_mut_ptr() as usize;
         // Words are at multiples of 3, each from the tryte below.
@@ -151,9 +166,11 @@ impl Builder {
         let arg = Box::into_raw(Box::new(main));
         let tid = sys::call(
             sys::SYS_THREAD,
-            &[start as usize as i32, top as i32, arg as i32, own as i32],
+            &[entry as usize as i32, top as i32, arg as i32, own as i32],
         );
         if tid < 0 {
+            // SAFETY: `arg` is the Box given up just above, and no thread
+            // started to take it.
             drop(unsafe { Box::from_raw(arg) });
             return Err(io::Error::from_raw(tid));
         }
@@ -171,14 +188,22 @@ impl Default for Builder {
     }
 }
 
-/// Where a thread starts (SYS_THREAD's entry): a0 is its closure, boxed
-/// twice; it runs it and ends alone.
-extern "C" fn start(arg: usize) -> ! {
-    let main = unsafe { Box::from_raw(arg as *mut Box<dyn FnOnce() + Send>) };
+/// Where a thread whose closure is an M starts (SYS_THREAD's entry): a0
+/// is the closure, boxed; it runs it and ends alone. One per closure
+/// type, so no trait object is needed (ruling 8).
+extern "C" fn start<M: FnOnce()>(arg: usize) -> ! {
+    // SAFETY: `spawn` passes this entry only with a Box<M> it gave up,
+    // and the kernel hands it to this thread alone.
+    let main = unsafe { Box::from_raw(arg as *mut M) };
     main();
     loop {
         sys::call(sys::SYS_TEXIT, &[0]);
     }
+}
+
+/// `start` for `main`'s type, which `spawn` cannot name.
+fn entry_of<M: FnOnce()>(_: &M) -> extern "C" fn(usize) -> ! {
+    start::<M>
 }
 
 /// Run `f` in a new thread, as std's `thread::spawn`: its handle. Ends
@@ -207,6 +232,8 @@ pub fn with_stack<F: FnOnce() -> R, R>(trytes: usize, f: F) -> R {
         fn on_stack(top: usize, f: extern "C" fn(usize), data: usize);
     }
     extern "C" fn trampoline<F: FnOnce() -> R, R>(data: usize) {
+        // SAFETY: `data` is `call` below, which outlives on_stack's call
+        // and which nothing else touches meanwhile.
         let (f, out) = unsafe { &mut *(data as *mut (Option<F>, Option<R>)) };
         if let Some(f) = f.take() {
             *out = Some(f());
@@ -219,6 +246,9 @@ pub fn with_stack<F: FnOnce() -> R, R>(trytes: usize, f: F) -> R {
     let base = stack.as_mut_ptr() as usize;
     let top = (base + trytes - 1) / 3 * 3;
     let mut call: (Option<F>, Option<R>) = (Some(f), None);
+    // SAFETY: `top` is a word inside the block reserved above, which
+    // lives until after the call; on_stack moves sp there, calls
+    // trampoline(data), and puts sp and ra back.
     unsafe { on_stack(top, trampoline::<F, R>, &mut call as *mut _ as usize) };
     drop(stack);
     match call.1 {
@@ -238,10 +268,18 @@ pub fn current_id() -> i32 {
     sys::call(sys::SYS_GETTID, &[])
 }
 
+pub fn current_id_w() -> Word {
+    sys::from_i32(current_id())
+}
+
 /// The hart running the calling thread just now (SYS_HART), which may
 /// change at any time slice: for showing that threads run in parallel.
 pub fn hart() -> i32 {
     sys::call(sys::SYS_HART, &[])
+}
+
+pub fn hart_w() -> Word {
+    sys::from_i32(hart())
 }
 
 unsafe extern "C" {
@@ -282,5 +320,13 @@ pub fn sleep(d: crate::time::Duration) {
 /// runs otherwise. `sleep` waits real time.
 pub fn sleep_ticks(ticks: u32) {
     // At most 2^31 - 1, which start.s takes as it is.
+    // SAFETY: the start code reads the time and its argument, in
+    // registers only, and sleeps (SYS_SLEEP): no memory is touched.
     unsafe { raw_sleep_ticks(ticks.min(i32::MAX as u32)) }
+}
+
+/// `sleep_ticks` in words, whole: past 2^31 - 1 ticks too, which
+/// `sleep_ticks` cuts to that. One below 1 does not sleep.
+pub fn sleep_ticks_w(ticks: Word) {
+    sys::sleep_until_w(sys::ticks_w() + DWord::from(ticks));
 }
