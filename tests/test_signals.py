@@ -304,6 +304,19 @@ def test_signals_from_rust(shell):
     ), out
 
 
+def test_a_rust_handler_that_calls_leaves_the_cut_call_its_words(shell):
+    # The handler runs on six words of its own (crates/trystd/src/signal.rs,
+    # entry), so the recv it cut short goes again as itself and gets 42.
+    result = run_image(
+        shell,
+        input="rsig call\n",
+        disk=bin_disk(programs=(RSIG,)),
+        max_steps=20_000_000,
+    )
+    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
+    assert out == "$ rsig call\nhandler took 1 recv 0 42 sent 0\n$ \n", out
+
+
 def test_kill_sends_the_signal_it_is_given(shell):
     result = run_image(
         shell,

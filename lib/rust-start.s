@@ -156,6 +156,15 @@ sysu:   mv    t1, a0
         band  a0, a0, t0
         ret
 
+# signal_words(sig, frame, run): run(sig, frame), with tp at six words
+# of its own just below sp. A caught signal's handler runs on them, so
+# its calls leave the words of the call the signal cut short, which
+# syscall makes again from them (#241). sigreturn gives tp back.
+signal_words:
+        addi  sp, sp, -18
+        mv    tp, sp
+        jalr  zero, 0(a2)
+
 # clock(): the time of day (SYS_CLOCK), split for Rust, whose i64 is
 # two limbs: the seconds' low 32 bits as a u32; after it, sys_more(0)
 # is their high part (the seconds >> 32, an i32) and sys_more(1) the

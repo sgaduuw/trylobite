@@ -4,8 +4,11 @@
 
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use trystd::prelude::*;
+use trystd::os::{self, State};
 use trystd::process::Command;
 use trystd::signal::{self, Handler, SigSet};
+use trystd::sys::{self, word};
+use trynum::Word;
 
 trystd::main!(run);
 
@@ -20,12 +23,37 @@ fn count(sig: i32) {
     LAST.store(sig, Ordering::SeqCst);
 }
 
+/// Which thread ran it, from a call of its own: a word call, as the
+/// handler in `handler_calls` must make.
 fn took(_: i32) {
-    TOOK.store(thread::current_id(), Ordering::SeqCst);
+    let id = sys::call_w(word::SYS_GETTID, &[]);
+    TOOK.store(id.to_i32().unwrap_or(-1), Ordering::SeqCst);
 }
 
 fn child_ended(_: i32) {
     CHILDREN.fetch_add(1, Ordering::SeqCst);
+}
+
+/// A handler that makes a call of its own, while the signal has cut
+/// main's recv short: the recv goes again with its own words (#241).
+fn handler_calls() -> io::Result<()> {
+    signal::signal(signal::SIGUSR1, Handler::Catch(took))?;
+    let main = thread::current_id();
+    let main_w = thread::current_id_w();
+    let worker = thread::spawn(move || {
+        signal::block(SigSet::of(&[signal::SIGUSR1])).ok();
+        while os::process_w(main_w).map(|p| p.state) != Some(State::Recv) {
+            thread::yield_now();
+        }
+        signal::kill(main, signal::SIGUSR1).ok();
+        sys::call_w(word::SYS_SEND, &[main_w, Word::new(42)])
+    });
+    let got = sys::call_w(word::SYS_RECV, &[]);
+    let value = sys::more_w(0);
+    let sent = worker.join().unwrap_or(Word::new(-2));
+    let took = Word::from(u8::from(TOOK.load(Ordering::SeqCst) == main));
+    sayln!("handler took ", took, " recv ", got, " ", value, " sent ", sent);
+    Ok(())
 }
 
 fn run() -> io::Result<()> {
@@ -34,6 +62,9 @@ fn run() -> io::Result<()> {
         loop {
             thread::sleep_ticks(100_000);
         }
+    }
+    if args.get(1) == Some(&"call") {
+        return handler_calls();
     }
 
     signal::signal(signal::SIGUSR1, Handler::Catch(count))?;

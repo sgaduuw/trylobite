@@ -143,10 +143,23 @@ pub fn signal(sig: i32, handler: Handler) -> io::Result<Handler> {
     })
 }
 
+unsafe extern "C" {
+    /// lib/rust-start.s: `run(sig, frame)` with tp at six words of its own.
+    fn signal_words(sig: i32, frame: usize, run: extern "C" fn(i32, usize) -> !) -> !;
+}
+
 /// Where every caught signal starts (SYS_SIGACTION's entry): a0 is the
 /// signal and a1 the frame the kernel pushed, below the interrupted sp.
-/// It runs the handler and goes back through sigreturn.
+/// The handler gets words of its own for its calls: the thread's still
+/// hold the call the signal cut short, which goes again (#241).
 extern "C" fn entry(sig: i32, frame: usize) -> ! {
+    // SAFETY: signal_words moves sp and tp down within this stack and
+    // jumps to `run`, which never returns; sigreturn restores both.
+    unsafe { signal_words(sig, frame, run) }
+}
+
+/// The handler, then back through sigreturn.
+extern "C" fn run(sig: i32, frame: usize) -> ! {
     let f = HANDLERS.get(sig as usize).map_or(0, |s| s.load(Ordering::SeqCst));
     if f != 0 {
         // SAFETY: as in `signal`: a slot that is not 0 holds a fn(i32).
