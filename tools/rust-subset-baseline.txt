@@ -117,9 +117,7 @@ crates/trystd/src/fs.rs	int-binary	72
 crates/trystd/src/io.rs	core-fmt	15
 crates/trystd/src/io.rs	fmt-macro	1
 crates/trystd/src/io.rs	int-binary	29
-crates/trystd/src/io.rs	unsafe-no-safety	1
 crates/trystd/src/lib.rs	int-binary	2
-crates/trystd/src/lib.rs	unsafe-no-safety	1
 crates/trystd/src/net.rs	core-fmt	10
 crates/trystd/src/net.rs	fmt-macro	2
 crates/trystd/src/net.rs	int-binary	61
