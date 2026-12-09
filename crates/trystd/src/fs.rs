@@ -335,7 +335,8 @@ impl Seek for File {
         // An offset past an i32 is E_INVAL, here or in call_w. The reply
         // is read whole, but fsd still cuts it to an i32 when it replies
         // (servers/fsd/src/sys.rs), so a position of 2^31 or more is
-        // still an error until system-call arguments are whole words.
+        // still an error until system-call arguments are whole words
+        // (#241).
         let offset = offset.and_then(Word::from_i64);
         let offset = offset.ok_or(io::Error::from_raw_w(word::E_INVAL))?;
         let args = [self.fd.raw_w(), word::IO_LSEEK, offset, whence];

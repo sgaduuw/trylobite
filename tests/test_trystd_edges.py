@@ -72,7 +72,8 @@ def seek_model() -> list[str]:
     its 32-bit system-call arguments (servers/fsd/src/sys.rs:51, its
     SYS_REPLY at servers/fsd/src/lib.rs:318), so the answer is negative:
     an error no E_ names ("system error"). The library reads the reply
-    whole since #221; the fix waits for whole-word arguments in fsd."""
+    whole since #221; the fix waits for whole-word arguments in fsd
+    (#241)."""
     return [
         "seek end -1 20000",
         "seek current -5 19995",
