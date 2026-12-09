@@ -66,17 +66,16 @@ def calendar(s: int) -> str:
 
 
 def seek_model() -> list[str]:
-    """Seeks on a 20,001-byte file. The library refuses an offset past an
-    i32 itself (E_INVAL) until trystd makes its calls through trysys
-    (#241's second step), and the file server a position before the start
-    (E_INVAL). A position of 2^31 reaches the caller whole: fsd replies in
-    whole words (#241), and the library reads the reply whole (#221)."""
+    """Seeks on a 20,001-byte file. The file server refuses a position
+    before the start (E_INVAL). An offset and a position of 2^31 or more
+    cross whole: trystd makes its calls through trysys, and fsd replies in
+    whole words (#241)."""
     return [
         "seek end -1 20000",
         "seek current -5 19995",
         "seek start 2147483647 2147483647",
-        "seek start 2147483648 invalid argument",
-        "seek current 1 2147483648",
+        "seek start 2147483648 2147483648",
+        "seek current 1 2147483649",
         "seek end -20002 invalid argument",
         "seek end -2147483649 invalid argument",
         "seek start 0 0",
@@ -84,15 +83,16 @@ def seek_model() -> list[str]:
 
 
 def fs_words_model() -> list[str]:
-    """fs's word twins: past an i32 is E_INVAL (call_w), not the small
-    descriptor, mode or id it would be cut to; a mode no u32 holds is
-    refused by the server or has no bits."""
+    """fs's word twins: a descriptor or id past an i32 reaches the kernel
+    or the server whole (#241), which answers for it, not the small one it
+    would be cut to; a mode no u32 holds is refused by the server or has
+    no bits."""
     return [
         "from_raw_w 2^32 + 1 -1",
         "is_open_w 2^32 + 1 0",
-        "dup2_w 2^32 + 5 invalid argument",
+        "dup2_w 2^32 + 5 bad descriptor",
         "close_w 2^32 + 1 leaves 1 1",
-        "set_inherit_w 2^32 + 1 invalid argument",
+        "set_inherit_w 2^32 + 1 bad descriptor",
         "mode_w 2^32 + 0o644 invalid argument",
         "mode_w -1 invalid argument",
         "dir mode_w 2^32 + 0o755 invalid argument",
@@ -102,7 +102,7 @@ def fs_words_model() -> list[str]:
         "from_mode_w -1 4294967295",
         "set_permissions from_mode_w 2^32 + 0o644 invalid argument",
         "set_permissions from_mode_w kept mode 1",
-        "chown_w 2^32 - 1 invalid argument",
+        "chown_w 2^32 - 1 1",
         "chown_w 7 owner 7",
         "umask_w -1 invalid argument",
         f"umask_w 0o27 {0o22}",
@@ -182,15 +182,15 @@ def test_integers_at_their_edges(shell):
     want += ["cred_w 2^32 + me no such process or program"]
     want += ["cred_w 2^32 - 1 no such process or program"]
     want += ["cred_w 2^31 no such process or program"]
-    want += ["setresuid_w 2^32 invalid argument", "setgroups_w ten invalid argument"]
+    # An id is a word: root may take 2^32 (#241).
+    want += ["setresuid_w 2^32 ok", "setgroups_w ten invalid argument"]
     want += ["setresuid_w keeps 1"]
     want += ["user_by_uid_w root 1", "user_by_uid_w 2^32 none 1"]
-    # A word past an i32 as a call's number or argument is E_INVAL,
-    # without the call (#221); within one, getpid answers.
-    e_inval = L["E_INVAL"]
+    # A call's number and arguments reach the kernel whole (#241): getpid
+    # answers whatever its argument, and a number past an i32 is no call.
     want += ["call_w arg 2147483647 8", "call_w arg -2147483648 8"]
-    want += [f"call_w arg 2147483648 {e_inval}", f"call_w arg -2147483649 {e_inval}"]
-    want += [f"call_w arg max {e_inval}", f"call_w number 2^32 + getpid {e_inval}"]
+    want += ["call_w arg 2147483648 8", "call_w arg -2147483649 8"]
+    want += ["call_w arg max 8", f"call_w number 2^32 + getpid {L['E_NOCALL']}"]
     want += [f"call_w proc -5 {L['E_NOPROC']}"]
     want += ["$ "]
     assert out == "\n".join(want) + "\n", out
@@ -206,7 +206,7 @@ def test_the_time_of_day_past_32_bits(shell, clock):
     seen = int(m.group(1))
     assert clock <= seen < clock + 60, out
     assert m.group(2) == calendar(seen), out
-    # A system call's result whole, past an i32 (call_w, lib/rust-start.s).
+    # A system call's result whole, past an i32 (call_w, crates/trysys).
     assert seen <= int(m.group(3)) < seen + 60, out
 
 

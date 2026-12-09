@@ -113,20 +113,15 @@ on_stack:
 
 # sys(n, a, b, c, d, e): system call n with a to e in a1 to a5, each an
 # i32 taken signed (so -1 is FOR_SELF, not 2^32 - 1), and an address
-# below 2^31 as it is: a0, read as an i32 (sys) or whole as an i64
-# (sysw, below). sysu(n, a, b, c, d, e) is the same
+# below 2^31 as it is: a0, as an i32. sysu(n, a, b, c, d, e) is the same
 # with a to e taken unsigned, for an IPv4 address of 2^31 or more. What
 # the call leaves in a1 to a3 is kept for sys_more(k) (crates/trystd),
 # in the first three of the six words at tp, which syscall uses whole:
 # each thread's own, so that threads calling at once do not take each
 # other's (rt$more for the first, which _start points tp at; trystd's
-# thread::spawn gives each other its own).
-# The result goes back as the two limbs Rust returns an i64 in (detrytus
-# abi.md 2.3, rust.md, Wide integers): a0's low 32 bits in a0, the rest
-# in a1. An i32 result reads a0 alone, so sys and sysw are one entry,
-# told apart only by what trystd declares each to return (sys::call and
-# sys::call_w). Until #221 every result was cut to its low 32 bits.
-sysw:
+# thread::spawn gives each other its own). The forms that take and give
+# whole words go through syscall (lib/rust-sys.s, crates/trysys); these
+# stay for the i32 forms until #223.
 sys:    li    t0, I32_SIGN
         bxor  a1, a1, t0
         sub   a1, a1, t0
@@ -158,12 +153,7 @@ sysu:   mv    t1, a0
         sw    a2, 3(tp)
         sw    a3, 6(tp)
         li    t0, I32_MASK
-        band  t1, a0, t0               # the low 32 bits
-        sub   a1, a0, t1
-        li    t2, 4294967296           # 2^32: exact, the low bits are gone
-        div   a1, a1, t2
-        band  a1, a1, t0               # the rest, as an i64's high limb
-        mv    a0, t1
+        band  a0, a0, t0
         ret
 
 # clock(): the time of day (SYS_CLOCK), split for Rust, whose i64 is

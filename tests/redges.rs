@@ -698,9 +698,9 @@ fn clock() -> io::Result<()> {
     Ok(())
 }
 
-/// `sys::call_w` refuses a call number or an argument past the i32 the
-/// start code takes, with E_INVAL, rather than cut it to one: cut, each
-/// of these would be getpid, which takes no argument and cannot fail.
+/// `sys::call_w` gives the kernel a call's number and arguments whole
+/// (#241): cut to an i32, the last would be getpid, and each argument
+/// one getpid ignores.
 fn call_edge() {
     let getpid = sys::word::SYS_GETPID;
     let cut = opaque(Word::new(4_294_967_296));

@@ -10,11 +10,11 @@
 //! the library turns them into `io::Error`s.
 //!
 //! The calls' `_w` forms (`call_w`, `ticks_w`, ...) take and give
-//! trynum's types (#221). The i32s and u32s the start code takes are
-//! converted here, at this edge, and nowhere else: a word argument that
-//! does not fit an i32 gives E_INVAL without the call (`call_w`), and a
-//! time is a `DWord`, the clock's 54 trits. The forms without `_w` stay
-//! for the programs until #223 moves them.
+//! trynum's types (#221). `call_w` and `more_w` go through crates/trysys,
+//! which gives the kernel every word whole (#241); the i32s and u32s the
+//! start code's other entries take are converted here, at this edge, and
+//! nowhere else, and a time is a `DWord`, the clock's 54 trits. The forms
+//! without `_w` stay for the programs until #223 moves them.
 
 #![allow(dead_code, clippy::all)]
 
@@ -25,8 +25,6 @@ include!(concat!(env!("OUT_DIR"), "/layout.rs"));
 unsafe extern "C" {
     #[link_name = "sys"]
     fn raw_sys(n: i32, a: i32, b: i32, c: i32, d: i32, e: i32) -> i32;
-    #[link_name = "sysw"]
-    fn raw_sysw(n: i32, a: i32, b: i32, c: i32, d: i32, e: i32) -> i64;
     #[link_name = "sysu"]
     fn raw_sysu(n: i32, a: u32, b: u32, c: u32, d: u32, e: u32) -> i32;
     #[link_name = "sys_more"]
@@ -61,24 +59,13 @@ pub fn call(n: i32, args: &[i32]) -> i32 {
     unsafe { raw_sys(n, a(0), a(1), a(2), a(3), a(4)) }
 }
 
-/// System call `n` with up to five word arguments, each taken signed:
-/// the call's a0. The entry takes an i32 for each, so an argument (or a
-/// call number) that does not fit one gives E_INVAL, and the call is
-/// not made. Not inlined: a program carries this check once.
-#[inline(never)]
+/// System call `n` with up to five word arguments, the rest 0: the
+/// call's a0, whole. Number and arguments reach the kernel whole too
+/// (crates/trysys, #241), and a call a caught signal cut short is made
+/// again.
+#[inline]
 pub fn call_w(n: Word, args: &[Word]) -> Word {
-    let mut a = [0; 5];
-    for (slot, w) in a.iter_mut().zip(args) {
-        match w.to_i32() {
-            Some(v) => *slot = v,
-            None => return word::E_INVAL,
-        }
-    }
-    let Some(n) = n.to_i32() else {
-        return word::E_INVAL;
-    };
-    // SAFETY: as `call`'s.
-    Word::new(unsafe { raw_sysw(n, a[0], a[1], a[2], a[3], a[4]) })
+    trysys::call(n, args)
 }
 
 /// An i32 from the start code as a word: every one is in range.
@@ -119,11 +106,11 @@ pub fn more(k: i32) -> i32 {
     unsafe { raw_more(k) }
 }
 
-/// `more`'s word: what the last call left in a1 (`k` = 0), a2 or a3,
-/// cut to an i32 as the start code keeps it.
+/// `more`'s word: what the last `call_w` left in a1 (`k` = 0) to a5,
+/// whole.
+#[inline]
 pub fn more_w(k: usize) -> Word {
-    // SAFETY: as `more`'s, with k at most 2.
-    from_i32(unsafe { raw_more(k.min(2).try_into().unwrap_or(0)) })
+    trysys::more(k)
 }
 
 /// The word at an aligned address in this process's memory.
@@ -278,7 +265,7 @@ pub fn receive() -> Received {
 
 /// `receive` in words.
 pub fn receive_w() -> ReceivedW {
-    let from = call_w(word::SYS_RECEIVE, &[]);
+    let from = trysys::receive();
     let words = [more_w(0), more_w(1), more_w(2)];
     if from == word::FROM_KERNEL {
         ReceivedW::Notice { note: words[0], about: words[1] }
@@ -294,7 +281,7 @@ pub fn reply(to: i32, value: i32) -> crate::io::Result<()> {
 
 /// `reply` in words.
 pub fn reply_w(to: Word, value: Word) -> crate::io::Result<()> {
-    check_w(call_w(word::SYS_REPLY, &[to, value])).map(|_| ())
+    check_w(trysys::reply(to, value)).map(|_| ())
 }
 
 /// Copy `data` to `at` in the memory of process `to`, whose call this
