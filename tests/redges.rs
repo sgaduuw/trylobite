@@ -620,9 +620,11 @@ fn user_words() {
         };
         line.print().ok();
     }
+    let had = users::cred(None).ok();
     let tries = [
         ("setresuid_w 2^32", users::setresuid_w(Some(opaque(Word::new(4_294_967_296))), None, None)),
         ("setgroups_w ten", users::setgroups_w(&[Word::ZERO; 10])),
+        ("setgroups_w 2^32", users::setgroups_w(&[Word::ZERO, opaque(Word::new(4_294_967_296))])),
     ];
     for (name, r) in tries {
         let mut line = Line::new();
@@ -632,6 +634,10 @@ fn user_words() {
             Err(e) => line.error(&e),
         };
         line.print().ok();
+    }
+    // The groups as they were, should a try have changed them.
+    if let Some(c) = had {
+        users::setgroups(c.groups()).ok();
     }
     // None keeps an id (KEEP_ID), rather than setting one that root's 0
     // happens to equal: the real id to 7, then the effective one with the

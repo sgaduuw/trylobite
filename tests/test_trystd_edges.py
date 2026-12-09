@@ -102,7 +102,7 @@ def fs_words_model() -> list[str]:
         "from_mode_w -1 4294967295",
         "set_permissions from_mode_w 2^32 + 0o644 invalid argument",
         "set_permissions from_mode_w kept mode 1",
-        "chown_w 2^32 - 1 1",
+        "chown_w 2^32 - 1 invalid argument",
         "chown_w 7 owner 7",
         "umask_w -1 invalid argument",
         f"umask_w 0o27 {0o22}",
@@ -182,8 +182,9 @@ def test_integers_at_their_edges(shell):
     want += ["cred_w 2^32 + me no such process or program"]
     want += ["cred_w 2^32 - 1 no such process or program"]
     want += ["cred_w 2^31 no such process or program"]
-    # An id is a word: root may take 2^32 (#241).
-    want += ["setresuid_w 2^32 ok", "setgroups_w ten invalid argument"]
+    # Ids stay at i32 until #223 widens them with the readers (#241).
+    want += ["setresuid_w 2^32 invalid argument", "setgroups_w ten invalid argument"]
+    want += ["setgroups_w 2^32 invalid argument"]
     want += ["setresuid_w keeps 1"]
     want += ["user_by_uid_w root 1", "user_by_uid_w 2^32 none 1"]
     # A call's number and arguments reach the kernel whole (#241): getpid

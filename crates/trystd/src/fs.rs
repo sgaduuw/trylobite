@@ -565,11 +565,13 @@ pub fn chown<P: AsRef<[u8]>>(path: P, uid: Option<i32>, gid: Option<i32>) -> io:
     FS.call(sys::FS_CHOWN, &[path.ptr(), uid, gid]).map(|_| ())
 }
 
-/// `chown` in words: an id past an i32 is E_INVAL, rather than the id it
-/// would be cut to (2^32 - 1 to -1, KEEP_ID: no change).
+/// `chown` in words: an id outside 0 to i32::MAX (or KEEP_ID) is E_INVAL
+/// (`users::check_id`): ids stay at i32 until #223.
 pub fn chown_w<P: AsRef<[u8]>>(path: P, uid: Option<Word>, gid: Option<Word>) -> io::Result<()> {
     let path = CPath::new(path.as_ref())?;
     let id = |v: Option<Word>| v.unwrap_or(word::KEEP_ID);
+    crate::users::check_id(id(uid))?;
+    crate::users::check_id(id(gid))?;
     FS.call_w(word::FS_CHOWN, &[path.ptr_w(), id(uid), id(gid)]).map(|_| ())
 }
 
