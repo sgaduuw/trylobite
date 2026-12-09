@@ -95,14 +95,10 @@ bin/whoami/main.rs	int-binary	3
 bin/xargs/main.rs	fmt-macro	2
 bin/xargs/main.rs	int-binary	1
 crates/tryhttp/src/config.rs	core-fmt	4
-crates/tryhttp/src/config.rs	derive-debug	3
 crates/tryhttp/src/config.rs	fmt-macro	6
 crates/tryhttp/src/config.rs	int-binary	7
 crates/tryhttp/src/date.rs	fmt-macro	2
 crates/tryhttp/src/date.rs	int-binary	22
-crates/tryhttp/src/path.rs	derive-debug	1
-crates/tryhttp/src/request.rs	core-fmt	4
-crates/tryhttp/src/request.rs	derive-debug	3
 crates/tryhttp/src/request.rs	int-binary	6
 crates/tryssh/src/channel.rs	int-binary	18
 crates/tryssh/src/msg.rs	int-binary	9

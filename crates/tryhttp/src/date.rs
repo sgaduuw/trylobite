@@ -1,6 +1,7 @@
 //! HTTP dates, by days-from-civil arithmetic.
 use alloc::format;
 use alloc::string::String;
+use trynum::Word;
 
 /// 2026-01-01T00:00:00Z. A clock earlier than this has not been set.
 pub const CLOCK_SET: i64 = 1_767_225_600;
@@ -152,6 +153,197 @@ pub fn parse_http_date(s: &str) -> Option<i64> {
     assemble(y, m, d, time)
 }
 
+// The word forms (#221). Each has its own body, beside the i64 form it
+// replaces, so that httpd is untouched until #223 moves it and deletes
+// the i64 forms.
+
+/// `CLOCK_SET` as a word, the type of `SystemTime::unix_seconds_w`.
+pub const CLOCK_SET_W: Word = Word::new(1_767_225_600);
+
+/// `a` divided by a positive `b`, rounded down, and what is left, 0 to
+/// `b` - 1: `div_euclid` and `rem_euclid`. A word's `/` truncates.
+fn floor_div(a: Word, b: Word) -> (Word, Word) {
+    let (q, r) = (a / b, a % b);
+    if r < Word::ZERO {
+        (q - Word::ONE, r + b)
+    } else {
+        (q, r)
+    }
+}
+
+/// [`days_from_civil`] in words.
+fn days_from_civil_w(y: Word, m: Word, d: Word) -> Word {
+    let w = Word::new;
+    let y = if m <= w(2) { y - w(1) } else { y };
+    let (era, yoe) = floor_div(y, w(400));
+    let doy = (w(153) * (if m > w(2) { m - w(3) } else { m + w(9) }) + w(2)) / w(5) + d - w(1);
+    let doe = yoe * w(365) + yoe / w(4) - yoe / w(100) + doy;
+    era * w(146_097) + doe - w(719_468)
+}
+
+/// [`civil_from_days`] in words.
+fn civil_from_days_w(z: Word) -> (Word, Word, Word) {
+    let w = Word::new;
+    let (era, doe) = floor_div(z + w(719_468), w(146_097));
+    let yoe = (doe - doe / w(1460) + doe / w(36_524) - doe / w(146_096)) / w(365);
+    let doy = doe - (w(365) * yoe + yoe / w(4) - yoe / w(100));
+    let mp = (w(5) * doy + w(2)) / w(153);
+    let d = doy - (w(153) * mp + w(2)) / w(5) + w(1);
+    let m = if mp < w(10) { mp + w(3) } else { mp - w(9) };
+    (
+        yoe + era * w(400) + if m <= w(2) { w(1) } else { w(0) },
+        m,
+        d,
+    )
+}
+
+/// `n` in decimal with zeros after its sign to fill `width` columns, as
+/// `{:0width$}` writes an i64.
+fn pad0<W: FnMut(&[u8])>(n: Word, width: usize, out: &mut W) {
+    n.write_decimal(&mut |text: &[u8]| {
+        let (sign, digits) = text.split_at(usize::from(text.first() == Some(&b'-')));
+        out(sign);
+        for _ in text.len()..width {
+            out(b"0");
+        }
+        out(digits);
+    });
+}
+
+/// A month's name, from its number 1..=12.
+fn month_name(m: Word) -> &'static [u8] {
+    MONTHS[(m - Word::ONE).to_usize().unwrap_or(0)].as_bytes()
+}
+
+/// `hh:mm:ss` of the seconds into a day.
+fn clock<W: FnMut(&[u8])>(rem: Word, out: &mut W) {
+    let (hour, minute) = (Word::new(3600), Word::new(60));
+    pad0(rem / hour, 2, out);
+    out(b":");
+    pad0(rem % hour / minute, 2, out);
+    out(b":");
+    pad0(rem % minute, 2, out);
+}
+
+/// [`http_date`] of a word, given to `out` a piece at a time.
+pub fn http_date_w<W: FnMut(&[u8])>(secs: Word, out: &mut W) {
+    let (days, rem) = floor_div(secs, Word::new(86_400));
+    let (y, m, d) = civil_from_days_w(days);
+    let (_, weekday) = floor_div(days + Word::new(4), Word::new(7));
+    out(DAYS[weekday.to_usize().unwrap_or(0)].as_bytes());
+    out(b", ");
+    pad0(d, 2, out);
+    out(b" ");
+    out(month_name(m));
+    out(b" ");
+    pad0(y, 4, out);
+    out(b" ");
+    clock(rem, out);
+    out(b" GMT");
+}
+
+/// [`clf_date`] of a word, given to `out` a piece at a time.
+pub fn clf_date_w<W: FnMut(&[u8])>(secs: Word, out: &mut W) {
+    let (days, rem) = floor_div(secs, Word::new(86_400));
+    let (y, m, d) = civil_from_days_w(days);
+    pad0(d, 2, out);
+    out(b"/");
+    out(month_name(m));
+    out(b"/");
+    pad0(y, 4, out);
+    out(b":");
+    clock(rem, out);
+    out(b" +0000");
+}
+
+/// [`num`] in words.
+fn num_w(s: &str, digits: usize) -> Option<Word> {
+    if s.len() != digits || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(
+        s.bytes()
+            .fold(Word::ZERO, |n, b| n * Word::new(10) + Word::from(b - b'0')),
+    )
+}
+
+fn month_w(s: &str) -> Option<Word> {
+    Word::from_usize(MONTHS.iter().position(|m| m.eq_ignore_ascii_case(s))? + 1)
+}
+
+fn is_leap_w(y: Word) -> bool {
+    let w = Word::new;
+    y % w(4) == w(0) && (y % w(100) != w(0) || y % w(400) == w(0))
+}
+
+/// [`assemble`] in words.
+fn assemble_w(y: Word, m: Word, d: Word, time: &str) -> Option<Word> {
+    let w = Word::new;
+    let mut t = time.split(':');
+    let (h, mi, s) = (
+        num_w(t.next()?, 2)?,
+        num_w(t.next()?, 2)?,
+        num_w(t.next()?, 2)?,
+    );
+    let feb = if is_leap_w(y) { w(29) } else { w(28) };
+    let mdays = [
+        w(31),
+        feb,
+        w(31),
+        w(30),
+        w(31),
+        w(30),
+        w(31),
+        w(31),
+        w(30),
+        w(31),
+        w(30),
+        w(31),
+    ];
+    let last = mdays[(m - w(1)).to_usize()?];
+    if t.next().is_some() || h > w(23) || mi > w(59) || s > w(59) || d < w(1) || d > last {
+        return None;
+    }
+    Some(days_from_civil_w(y, m, d) * w(86_400) + h * w(3600) + mi * w(60) + s)
+}
+
+/// [`parse_http_date`] in words.
+pub fn parse_http_date_w(s: &str) -> Option<Word> {
+    let mut w = s.split_ascii_whitespace();
+    let first = w.next()?;
+    let (y, m, d, time);
+    if first.ends_with(',') {
+        let date = w.next()?;
+        if date.contains('-') {
+            // RFC 850: `06-Nov-94 08:49:37 GMT`
+            let mut p = date.split('-');
+            let (dd, mm, yy) = (p.next()?, p.next()?, num_w(p.next()?, 2)?);
+            let century = if yy >= Word::new(70) { 1900 } else { 2000 };
+            (d, m, y) = (num_w(dd, 2)?, month_w(mm)?, yy + Word::new(century));
+        } else {
+            // IMF-fixdate: `06 Nov 1994 08:49:37 GMT`
+            d = num_w(date, 2)?;
+            m = month_w(w.next()?)?;
+            y = num_w(w.next()?, 4)?;
+        }
+        time = w.next()?;
+        if w.next()? != "GMT" {
+            return None;
+        }
+    } else {
+        // asctime: `Sun Nov  6 08:49:37 1994`
+        m = month_w(w.next()?)?;
+        let day = w.next().filter(|d| d.len() <= 2)?;
+        d = num_w(day, day.len())?;
+        time = w.next()?;
+        y = num_w(w.next()?, 4)?;
+    }
+    if w.next().is_some() {
+        return None;
+    }
+    assemble_w(y, m, d, time)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,6 +388,89 @@ mod tests {
             assert_eq!(parse_http_date(s), None);
         }
     }
+    fn http_w(t: i64) -> String {
+        let mut s = String::new();
+        http_date_w(Word::new(t), &mut |b: &[u8]| {
+            s.push_str(core::str::from_utf8(b).unwrap())
+        });
+        s
+    }
+
+    fn clf_w(t: i64) -> String {
+        let mut s = String::new();
+        clf_date_w(Word::new(t), &mut |b: &[u8]| {
+            s.push_str(core::str::from_utf8(b).unwrap())
+        });
+        s
+    }
+
+    /// Seconds to hold the word forms to the i64 ones at: a step through
+    /// 1970 to 2100, and the edges: just before 1970, the years 1 and 0
+    /// and before them, past 9999, CLOCK_SET, and a word's two ends.
+    fn edges() -> alloc::vec::Vec<i64> {
+        let mut t: alloc::vec::Vec<i64> = (0..4_102_444_800).step_by(86_399 * 37).collect();
+        t.extend([
+            -1,
+            -86_400,
+            -86_401,
+            -62_135_596_800, // 0001-01-01
+            -62_135_596_801,
+            -62_167_219_200, // 0000-01-01
+            -62_167_219_201,
+            -100_000_000_000,
+            253_402_300_799, // 9999-12-31T23:59:59
+            253_402_300_800,
+            CLOCK_SET,
+            Word::MAX.to_i64(),
+            Word::MIN.to_i64(),
+        ]);
+        t
+    }
+
+    #[test]
+    fn word_forms_write_what_the_i64_forms_write() {
+        assert_eq!(CLOCK_SET_W, Word::new(CLOCK_SET));
+        for t in edges() {
+            assert_eq!(http_w(t), http_date(t), "{t}");
+            assert_eq!(clf_w(t), clf_date(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn the_word_parse_reads_what_the_i64_parse_reads() {
+        let mut texts: alloc::vec::Vec<String> = [
+            "Sun, 06 Nov 1994 08:49:37 GMT",
+            "Sunday, 06-Nov-94 08:49:37 GMT",
+            "Thursday, 01-Jan-70 00:00:00 GMT",
+            "Wednesday, 31-Dec-69 23:59:59 GMT",
+            "Sun Nov  6 08:49:37 1994",
+            "Sat, 01 Jan 0000 00:00:00 GMT",
+            "Wed, 01 Mar 0000 00:00:00 GMT",
+            "Tue, 29 Feb 2000 00:00:00 GMT",
+            "Mon, 29 Feb 2100 00:00:00 GMT",
+            "Fri, 31 Dec 9999 23:59:59 GMT",
+            "",
+            "yesterday",
+            "Sun, 32 Nov 1994 08:49:37 GMT",
+            "Sun, 06 Nov 1994 25:00:00 GMT",
+            "Sun, 06 Nov 1994 08:49:37 UTC",
+            "Sun, 06 Foo 1994 08:49:37 GMT",
+            "Sun Nov +6 08:49:37 1994",
+            "Sun Nov 006 08:49:37 1994",
+            "Sun Nov 99999999999999999999 08:49:37 1994",
+        ]
+        .map(String::from)
+        .into();
+        texts.extend(edges().into_iter().map(http_date).filter(|s| s.len() == 29));
+        for s in texts {
+            assert_eq!(
+                parse_http_date_w(&s),
+                parse_http_date(&s).map(Word::new),
+                "{s}"
+            );
+        }
+    }
+
     #[test]
     fn round_trip() {
         for t in (0..4_102_444_800i64).step_by(86_399 * 37) {

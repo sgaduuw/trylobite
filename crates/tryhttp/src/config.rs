@@ -6,10 +6,12 @@ use crate::normalise_host;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
+use trynum::Word;
 
 pub const DEFAULT_ROOT: &str = "/var/www";
 
-#[derive(Debug, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
+#[derive(PartialEq)]
 pub struct Vhost {
     pub label: String,
     /// Normalised: see [`normalise_host`].
@@ -17,7 +19,8 @@ pub struct Vhost {
     pub wwwroot: String,
 }
 
-#[derive(Debug, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
+#[derive(PartialEq)]
 pub struct Config {
     pub wwwroot: String,
     pub vhosts: Vec<Vhost>,
@@ -29,7 +32,8 @@ pub struct Config {
     pub keepalive: u32,
 }
 
-#[derive(Debug, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
+#[derive(PartialEq)]
 pub enum ConfigError {
     NoName(String),
     NoRoot(String),
@@ -65,6 +69,31 @@ impl fmt::Display for ConfigError {
             Self::NotAbsolute(k) => write!(f, "{k}: not an absolute path"),
             Self::BadNumber { key, min, max } => {
                 write!(f, "{key}: not a whole number from {min} to {max}")
+            }
+        }
+    }
+}
+
+impl ConfigError {
+    /// What `Display` writes, without core::fmt, given to `out` a piece
+    /// at a time. It replaces `Display` in #223.
+    pub fn write_message<W: FnMut(&[u8])>(&self, out: &mut W) {
+        let mut all = |parts: &[&str]| parts.iter().for_each(|p| out(p.as_bytes()));
+        match self {
+            Self::NoName(l) => all(&["vhost ", l, ": no name"]),
+            Self::NoRoot(l) => all(&["vhost ", l, ": no wwwroot"]),
+            Self::TwoVhosts {
+                name,
+                first,
+                second,
+            } => all(&[name, ": in vhost ", first, " and vhost ", second]),
+            Self::UnknownKey(k) => all(&[k, ": unknown key"]),
+            Self::NotAbsolute(k) => all(&[k, ": not an absolute path"]),
+            Self::BadNumber { key, min, max } => {
+                all(&[key, ": not a whole number from "]);
+                Word::new((*min).into()).write_decimal(out);
+                out(b" to ");
+                Word::new((*max).into()).write_decimal(out);
             }
         }
     }
@@ -180,6 +209,16 @@ pub fn config<'a>(vars: impl Iterator<Item = (&'a str, &'a str)>) -> Result<Conf
 }
 
 impl Config {
+    /// `timeout` as a word, which replaces the field in #223.
+    pub fn timeout_w(&self) -> Word {
+        Word::new(self.timeout.into())
+    }
+
+    /// `keepalive` as a word, which replaces the field in #223.
+    pub fn keepalive_w(&self) -> Word {
+        Word::new(self.keepalive.into())
+    }
+
     /// The root serving `host` (raw, as received): the first vhost naming
     /// it, else the default.
     pub fn root_for(&self, host: Option<&str>) -> &str {
@@ -316,6 +355,36 @@ mod tests {
             cfg(&[("vhost.a.name", "x"), ("vhost.a.wwwroot", "srv/x")]),
             Err(ConfigError::NotAbsolute(k)) if k == "vhost.a.wwwroot"
         ));
+    }
+
+    #[test]
+    fn the_word_forms_say_what_the_old_ones_say() {
+        let errors = [
+            ConfigError::NoName("site1".into()),
+            ConfigError::NoRoot("site1".into()),
+            ConfigError::TwoVhosts {
+                name: "nu.nl".into(),
+                first: "a".into(),
+                second: "b".into(),
+            },
+            ConfigError::UnknownKey("vhost.a.port".into()),
+            ConfigError::NotAbsolute("wwwroot".into()),
+            ConfigError::BadNumber {
+                key: "workers".into(),
+                min: 0,
+                max: u32::MAX,
+            },
+        ];
+        for e in errors {
+            let mut said = alloc::vec::Vec::new();
+            e.write_message(&mut |b: &[u8]| said.extend_from_slice(b));
+            assert_eq!(said, format!("{e}").into_bytes(), "{e}");
+        }
+        let c = cfg(&[("timeout", "600"), ("keepalive", "0")]).unwrap();
+        assert_eq!(
+            (c.timeout_w(), c.keepalive_w()),
+            (Word::new(600), Word::new(0))
+        );
     }
 
     #[test]
