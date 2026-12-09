@@ -15,9 +15,11 @@
 
 # syscall(): the call the words at tp name. One a caught signal cut
 # short (E_INTR) had not happened, so it is made again from the words,
-# which still hold its arguments; a descriptor call (SYS_IOCALL) comes
-# back with its registers made a SYS_CALL's, so the registers will not
-# do. Clobbers a0 to a5 and t0.
+# which still hold its arguments only because no handler calls through
+# this thread's words: a signal entry that calls gives its handler six
+# words of its own. A descriptor call (SYS_IOCALL) comes back with its
+# registers made a SYS_CALL's, so the registers will not do. Clobbers
+# a0 to a5 and t0.
 syscall:
 1:      lw    a0, 0(tp)
         lw    a1, 3(tp)

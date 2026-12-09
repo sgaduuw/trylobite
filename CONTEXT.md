@@ -7683,6 +7683,11 @@ design, owner's decisions in the plan
   the kernel cuts a wait short only for a caught signal, fsd catches
   none, diskd ignores `NOTE_INTR`, and `reply` never waits. Were it to
   come, calling again is right, since `E_INTR` means nothing happened.
+  The retry reads the words again, so it holds only while no handler
+  calls through the same words: a handler shares `tp` with the call it
+  cut short. trystd's handler does call (sigreturn), so its signal
+  entry must give the handler six words of its own (Granny, plan stage
+  2; `tests/test_rust_sys.py` pins it as a strict xfail).
 - **A panic exits with `RUST_PANIC` (101)** in servers as in programs;
   fsd exited with `E_IO`, which reads as a disk fault. `RUST_PANIC`
   moved to `include/layout.s`, which both now read.
