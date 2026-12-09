@@ -464,8 +464,8 @@ impl Cred {
 
 /// `cred` with a word: E_NOPROC for a number no process has.
 pub fn cred_w(pid: Option<Word>) -> io::Result<Cred> {
-    let no = || io::Error::from_raw_w(word::E_NOPROC);
-    cred(pid.map(|p| p.to_u32().ok_or_else(no)).transpose()?)
+    let pid = pid.map(|p| p.to_u32().ok_or_else(|| io::Error::from_raw_w(word::E_NOPROC)));
+    cred(pid.transpose()?)
 }
 
 pub fn getuid_w() -> Word {
@@ -484,21 +484,17 @@ pub fn getegid_w() -> Word {
     own().egid_w()
 }
 
-/// An id to set, or KEEP_ID for None. (KEEP_ID is -1, so an id of -1
-/// keeps the old one too.)
-fn keep_w(x: Option<Word>) -> Word {
-    x.unwrap_or(word::KEEP_ID)
-}
-
 /// `setresuid` with words.
 pub fn setresuid_w(ruid: Option<Word>, euid: Option<Word>, suid: Option<Word>) -> io::Result<()> {
-    let ids = [keep_w(ruid), keep_w(euid), keep_w(suid)];
+    // None is KEEP_ID, -1, the kernel's encoding: an id of -1 keeps the old one too.
+    let ids = [ruid, euid, suid].map(|x| x.unwrap_or(word::KEEP_ID));
     sys::check_w(sys::call_w(word::SYS_SETUID, &ids)).map(|_| ())
 }
 
 /// `setresgid` with words.
 pub fn setresgid_w(rgid: Option<Word>, egid: Option<Word>, sgid: Option<Word>) -> io::Result<()> {
-    let ids = [keep_w(rgid), keep_w(egid), keep_w(sgid)];
+    // None is KEEP_ID, -1, as in `setresuid_w`.
+    let ids = [rgid, egid, sgid].map(|x| x.unwrap_or(word::KEEP_ID));
     sys::check_w(sys::call_w(word::SYS_SETGID, &ids)).map(|_| ())
 }
 

@@ -408,6 +408,12 @@ the pull request, where review sees it. Otherwise, if a violation is
 right, the rule is wrong for that place: say why in an exemption and
 here.
 
+Raised by hand, and temporary: `crates/trystd/src/sys.rs` `int-binary`,
+77 to 82 (#221). The five are the start code's types in the signatures
+of `from_i32`, `join` and `wide`, which the `_w` forms need while the old
+forms keep their binary bodies beside them. #223 deletes the old forms,
+and the exception with them.
+
 **A merge conflict in the baseline.** When this branch and another both
 touch the baseline, merge main into the branch (never force-push) and
 resolve the conflict by taking either side whole, then run `--update`.

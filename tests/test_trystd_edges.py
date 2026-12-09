@@ -90,7 +90,7 @@ def test_integers_at_their_edges(shell):
         want += [f"word {v} {v} {as_i32(v)}", f"word_w {v}"]
     for lo, hi in PAIRS:
         want += [f"time {lo} {hi} {hi * TIMEH_TICKS + lo}", "time_w same 1"]
-    want += ["sleep_until_w woke 1"]
+    want += ["trytes_w same 1", "sleep_until_w woke 1"]
     want += [f"utc {s} {calendar(s)} back {s}" for s in SECONDS]
     want += [f"utc_w {s} {calendar(s)} back {s}" for s in SECONDS]
     want += ["parts_w 5 1500000000 6 500000000", "parts_w 5 -1 4 999999999"]

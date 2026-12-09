@@ -114,6 +114,15 @@ fn words() {
         let same = w.time_w(0, 3) == DWord::new(w.time_i64(0, 3).into());
         sayln!("time_w same ", Word::from(u8::from(same)));
     }
+    // trytes_w reads at an offset from the aligned words, as trytes does:
+    // two different words, so a wrong offset reads the other one.
+    w.set_word_w(0, opaque(Word::new(1_234_567)));
+    w.set_word_w(3, opaque(Word::MIN));
+    let same = w.trytes_w(0, 6) == w.trytes(0, 6)
+        && w.trytes_w(3, 3) == w.trytes(3, 3)
+        && w.trytes_w(3, 3) != w.trytes_w(0, 3)
+        && w.tryte_w(4) == w.tryte(4);
+    sayln!("trytes_w same ", Word::from(u8::from(same)));
     // A sleep to a double-word time wakes no earlier than it.
     let until = sys::ticks_w() + DWord::from(opaque(Word::new(10_000_000)));
     sys::sleep_until_w(until);

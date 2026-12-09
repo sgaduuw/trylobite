@@ -94,14 +94,8 @@ fn join(low: u32, high: i32) -> Word {
     from_i32(high) * Word::new(1 << 32) + Word::new(low.into())
 }
 
-/// An address as a word, for a call's argument. Every address of a
-/// process is under 2^31 (USER_TOP), so it always fits.
-#[inline]
-pub fn addr_w<T>(p: *const T) -> Word {
-    Word::from_usize(p as usize).unwrap_or(Word::ZERO)
-}
-
-/// A length or an index as a word, for a call's argument.
+/// A length, an index or an address as a word, for a call's argument.
+/// Every address of a process is under 2^31 (USER_TOP).
 #[inline]
 pub fn len_w(n: usize) -> Word {
     Word::from_usize(n).unwrap_or(Word::MAX)
@@ -252,7 +246,7 @@ pub fn register(name: &'static [u8], version: i32) -> crate::io::Result<()> {
 
 /// `register` with a word for the version.
 pub fn register_w(name: &'static [u8], version: Word) -> crate::io::Result<()> {
-    check_w(call_w(word::SYS_REGISTER, &[addr_w(name.as_ptr()), version])).map(|_| ())
+    check_w(call_w(word::SYS_REGISTER, &[len_w(name.as_ptr() as usize), version])).map(|_| ())
 }
 
 /// Wait for a call or a notice (SYS_RECEIVE).
@@ -295,7 +289,7 @@ pub fn copy_out(to: i32, data: &[u8], at: i32) -> crate::io::Result<()> {
 
 /// `copy_out` in words.
 pub fn copy_out_w(to: Word, data: &[u8], at: Word) -> crate::io::Result<()> {
-    let args = [to, addr_w(data.as_ptr()), at, len_w(data.len())];
+    let args = [to, len_w(data.as_ptr() as usize), at, len_w(data.len())];
     check_w(call_w(word::SYS_COPYOUT, &args)).map(|_| ())
 }
 
@@ -308,7 +302,7 @@ pub fn copy_in(from: i32, at: i32, buf: &mut [u8]) -> crate::io::Result<()> {
 
 /// `copy_in` in words.
 pub fn copy_in_w(from: Word, at: Word, buf: &mut [u8]) -> crate::io::Result<()> {
-    let args = [from, at, addr_w(buf.as_mut_ptr()), len_w(buf.len())];
+    let args = [from, at, len_w(buf.as_mut_ptr() as usize), len_w(buf.len())];
     check_w(call_w(word::SYS_COPYIN, &args)).map(|_| ())
 }
 
@@ -459,7 +453,7 @@ impl CPath {
 
     /// Its address, for a call's argument.
     pub fn ptr_w(&self) -> Word {
-        addr_w(self.buf.as_ptr())
+        len_w(self.buf.as_ptr() as usize)
     }
 }
 
