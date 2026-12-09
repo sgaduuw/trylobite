@@ -94,8 +94,9 @@ impl Windows {
         Ok(())
     }
 
-    // Any nonzero result, E_INTR too, is E_IO: fsd catches no signal and diskd never
-    // answers NOTE_INTR. Retry E_INTR here if either changes.
+    // Any nonzero result is E_IO. E_INTR never comes back here: trysys's
+    // entry makes a call it cut short again, and fsd catches no signal
+    // and diskd never answers NOTE_INTR anyway.
     fn disk_call(&self, op: i64, b: i64, k: usize) -> Result<()> {
         if sys::call(SYS_CALL, self.disk, op, b, centre(k), 0) != 0 {
             return Err(E_IO);

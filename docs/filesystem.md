@@ -739,7 +739,7 @@ Numbers 1 to 4 and 7 were `close`, `read`, `lseek`, `readdir` and
 | `close(fd)` | empties the descriptor; the file closes when no descriptor names it |
 | `read(fd, buffer, n)` | copies up to `n` trytes from the position, and moves it past them: how many, never past the end of the file or of the block the position is in, so a caller loops until it gets 0. A directory is `E_ISDIR` |
 | `write(fd, buffer, n)` | copies up to `n` trytes to the position, or the end with `O_APPEND`, and moves it past them: how many, never past the end of the block the position is in, so a caller loops. A write past the end grows the file, leaving holes; one past its last block is `E_FBIG`. A write by a caller whose effective user is not root clears `MODE_SETUID` and `MODE_SETGID` on the file, in the same transaction (Permissions); the caller is the process making this write call, found afresh for each one, not the one that opened the descriptor |
-| `iocall(fd, IO_LSEEK, offset, whence)` | sets the position to `offset` from the start, where it is or the end (`SEEK_SET`, `SEEK_CUR`, `SEEK_END`): the new position. It may pass the end, but not the start |
+| `iocall(fd, IO_LSEEK, offset, whence)` | sets the position to `offset` from the start, where it is or the end (`SEEK_SET`, `SEEK_CUR`, `SEEK_END`): the new position. It may pass the end, but not the start, nor the largest word (`E_INVAL`) |
 | `iocall(fd, IO_READDIR, buffer, 0)` | the next entry of a directory: its name to the buffer, `NAME_MAX + 1` trytes, ended with 0, and its inode as the result; 0 at the end. `.` and `..` come first, then the rest in name order. The position counts one per entry, and seeking back to 0 starts again. A file is `E_NOTDIR` |
 
 `flags` is the access mode, `O_RDONLY` (0), `O_WRONLY` (1) or `O_RDWR`
@@ -786,8 +786,9 @@ every current directory is the root.
 
 ## The file server
 
-The server (`servers/fsd`, with its system-call stubs and start in
-`servers/fsd/fsd.s`) is Rust built with `tools/server.py` into
+The server (`servers/fsd`, with its start and leaves in
+`servers/fsd/fsd.s`, and its system calls in whole words through
+`crates/trysys`) is Rust built with `tools/server.py` into
 `servers/fsd/fsd-rust.s`, which `servers/fsd/fsd.s` includes; `make kernel` builds it
 with the kernel's Rust. Its image takes `FS_PAGES` (5) pages, the only
 built-in program of more than one (its `IMAGE_PAGES` word, kernel.md,

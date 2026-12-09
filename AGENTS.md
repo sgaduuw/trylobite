@@ -277,8 +277,11 @@ pipe.
   is made once, there, with its cargo tests (`cargo test --release
   --features std` in `crates/tryfs`). `tools/server.py` builds the
   server with `detrytus ll` into `servers/fsd/fsd-rust.s` (not committed), which
-  `servers/fsd/fsd.s` includes after its stubs; the tests build it once per run
+  `servers/fsd/fsd.s` includes after its start code and leaves; the tests build it once per run
   with the kernel (`tests/conftest.py`), and `make kernel` builds both.
+  Its system calls go through `crates/trysys`, in whole words, over
+  `lib/rust-sys.s`'s entry, which `tools/server.py` puts ahead of the
+  translation; `fs_main` points `tp` at the entry's six words.
   The server shares its build's symbol table, so its translated labels
   all start with `fs$`, its assembly ones with `fs_`. Its image is
   `FS_PAGES` (5) pages (the `IMAGE_PAGES` word), so programs after it in
@@ -358,7 +361,7 @@ pipe.
   how)` its kind in `a3`, after its time's two words: a caller sets all
   of them. A process that catches a
   signal gets `E_INTR` from a call the signal cut short, and must call
-  again: trystd's `sys` does, so Rust never sees it; an assembly program
+  again: trystd's `sys` and trysys's `syscall` do, so Rust never sees it; an assembly program
   that catches must loop itself. So must one that may be stopped while a
   server holds its call (job control), which the server then answers
   `E_INTR` (docs/kernel.md, Signals). A handler (trystd's or not) runs
