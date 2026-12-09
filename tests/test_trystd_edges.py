@@ -153,6 +153,15 @@ def test_integers_at_their_edges(shell):
     want += [f"set_group_w 2^32 + me {no_proc}"]
     want += [f"release_group_w 2^32 + me {no_proc}"]
     want += ["spawn_image_w 2^32 + 1 invalid argument"]
+    # signal's word twins: refused, or in no set, not cut or wrapped.
+    want += ["by_name_w TERM 15", "name_w 2^32 + INT none 1"]
+    want += ["signal_w 2^32 + USR1 invalid argument"]
+    want += [f"kill_w 2^32 + me {no_proc}", "kill_w sig 2^32 invalid argument"]
+    want += [f"kill_group_w -1 {no_proc}", f"kill_group_w 2^32 + group {no_proc}"]
+    want += ["raise_w 2^32 + USR1 invalid argument"]
+    want += ["with_w 2^32 + INT empty 1", "contains_w 33 0"]
+    want += ["without_w 2^32 + INT keeps 1", "of_w same 1"]
+    want += ["alarm_w 2^32 invalid argument"]
     # os's word twins: a number past an i32 is not cut to a small one.
     want += ["info_w same 1", "process_w same 1", "process_w 2^32 + me none 1"]
     want += ["hart_w 0 1", "hart_w 2^32 none 1", "read_log_w 2^31 invalid argument"]

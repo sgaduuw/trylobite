@@ -58,6 +58,12 @@ fn run() -> io::Result<()> {
     match env::args().nth(1) {
         Some("clock") => clock(),
         Some("child") => child(),
+        Some("hold") => {
+            // Until standard input closes: a live process in the group.
+            let mut all = Vec::new();
+            io::stdin().read_to_end(&mut all)?;
+            Ok(())
+        }
         Some("exit") => trystd::process::exit_w(opaque(Word::new(4_294_967_296))),
         Some("wide") => {
             wide();
@@ -72,6 +78,7 @@ fn run() -> io::Result<()> {
             net_words();
             ids()?;
             process_words()?;
+            signal_words()?;
             os_words();
             user_words();
             call_edge();
@@ -416,6 +423,43 @@ fn process_words() -> io::Result<()> {
     result("release_group_w 2^32 + me", process::release_group_w(cut + me).map(|_| me));
     let image = process::spawn_image_w(cut + Word::ONE).map(|c| c.id_w());
     result("spawn_image_w 2^32 + 1", image);
+    Ok(())
+}
+
+/// signal's word twins (#221): a signal, process or group past an i32,
+/// or an alarm past a u32, is refused or in no set, rather than the
+/// small one it would be cut or shifted to.
+fn signal_words() -> io::Result<()> {
+    use trystd::signal::{self, Handler, SigSet};
+    let cut = opaque(Word::new(4_294_967_296));
+    let int = Word::new(signal::SIGINT.into());
+    let usr1 = Word::new(signal::SIGUSR1.into());
+    sayln!("by_name_w TERM ", signal::by_name_w("TERM").unwrap_or(-Word::ONE));
+    sayln!("name_w 2^32 + INT none ", Word::from(u8::from(signal::name_w(cut + int).is_none())));
+    let set = signal::signal_w(cut + usr1, Handler::Ignore).map(|_| usr1);
+    result("signal_w 2^32 + USR1", set);
+    let me = Word::new(trystd::process::id().into());
+    result("kill_w 2^32 + me", signal::kill_w(cut + me, Word::ZERO).map(|b| Word::from(u8::from(b))));
+    result("kill_w sig 2^32", signal::kill_w(me, cut).map(|b| Word::from(u8::from(b))));
+    let group = Word::new(trystd::process::group(None)?.into());
+    result("kill_group_w -1", signal::kill_group_w(opaque(-Word::ONE), Word::ZERO).map(|_| group));
+    // A child of ours in the group, held there, so that the group cut to
+    // a small number would be found.
+    let mut held = trystd::process::Command::new("redges")
+        .arg("hold")
+        .stdin(trystd::process::Stdio::piped())
+        .spawn()?;
+    result("kill_group_w 2^32 + group", signal::kill_group_w(cut + group, Word::ZERO).map(|_| group));
+    held.wait()?;
+    result("raise_w 2^32 + USR1", signal::raise_w(cut + usr1).map(|_| usr1));
+    let hup = SigSet::empty().with(signal::SIGHUP);
+    sayln!("with_w 2^32 + INT empty ", Word::from(u8::from(SigSet::empty().with_w(cut + int) == SigSet::empty())));
+    sayln!("contains_w 33 ", Word::from(u8::from(hup.contains_w(opaque(Word::new(33))))));
+    let ints = SigSet::of(&[signal::SIGINT]);
+    sayln!("without_w 2^32 + INT keeps ", Word::from(u8::from(ints.without_w(cut + int) == ints)));
+    let two = SigSet::of_w(&[int, Word::new(signal::SIGTERM.into())]) == SigSet::of(&[signal::SIGINT, signal::SIGTERM]);
+    sayln!("of_w same ", Word::from(u8::from(two && ints.contains_w(int) && !ints.contains_w(usr1))));
+    result("alarm_w 2^32", signal::alarm_w(cut).map(|_| cut));
     Ok(())
 }
 

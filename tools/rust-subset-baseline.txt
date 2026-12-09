@@ -136,7 +136,6 @@ crates/trystd/src/process.rs	int-binary	57
 crates/trystd/src/random.rs	int-binary	3
 crates/trystd/src/signal.rs	derive-debug	3
 crates/trystd/src/signal.rs	int-binary	24
-crates/trystd/src/signal.rs	unsafe-no-safety	3
 crates/trystd/src/sync.rs	alloc-other	1
 crates/trystd/src/sync.rs	core-fmt	4
 crates/trystd/src/sync.rs	int-binary	9
