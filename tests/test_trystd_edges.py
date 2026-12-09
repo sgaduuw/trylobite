@@ -67,19 +67,16 @@ def calendar(s: int) -> str:
 
 def seek_model() -> list[str]:
     """Seeks on a 20,001-byte file. The library refuses an offset past an
-    i32 itself (E_INVAL), and the file server a position before the start
-    (E_INVAL). The server keeps 2^31 as a position, but fsd replies through
-    its 32-bit system-call arguments (servers/fsd/src/sys.rs:51, its
-    SYS_REPLY at servers/fsd/src/lib.rs:318), so the answer is negative:
-    an error no E_ names ("system error"). The library reads the reply
-    whole since #221; the fix waits for whole-word arguments in fsd
-    (#241)."""
+    i32 itself (E_INVAL) until trystd makes its calls through trysys
+    (#241's second step), and the file server a position before the start
+    (E_INVAL). A position of 2^31 reaches the caller whole: fsd replies in
+    whole words (#241), and the library reads the reply whole (#221)."""
     return [
         "seek end -1 20000",
         "seek current -5 19995",
         "seek start 2147483647 2147483647",
         "seek start 2147483648 invalid argument",
-        "seek current 1 system error",
+        "seek current 1 2147483648",
         "seek end -20002 invalid argument",
         "seek end -2147483649 invalid argument",
         "seek start 0 0",

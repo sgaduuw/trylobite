@@ -1311,6 +1311,9 @@
         .equ  WAIT_KILLED,  2             # a1 = the signal that ended it
         .equ  WAIT_STOPPED, 3             # it has stopped (SYS_WAITPID with
                                           # WAIT_UNTRACED): a1 = the signal
+# The exit code of a Rust panic or abort, in programs and servers alike
+# (lib/rust-sys.s, abort), as Rust's own.
+        .equ  RUST_PANIC, 101
 
 # --- the process table ---------------------------------------------------------
 # One record per process, in words. Register r is saved at 3 * (r + 13), so

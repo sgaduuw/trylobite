@@ -1,0 +1,13 @@
+[package]
+name = "trysys"
+version = "0.1.0"
+edition = "2024"
+description = "The system calls of trylobite's Rust, in whole words, over lib/rust-sys.s: shared by the servers and trystd"
+# include/layout.s's numbers, as words.
+build = "../trystd/build.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+trynum = { path = "../trynum" }

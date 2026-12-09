@@ -1,16 +1,12 @@
-//! The kernel's calls, through servers/fsd/fsd.s's stubs: `fs_sys` takes each
-//! argument as a signed i32, and leaves a1 to a5 for `fs_more`. Words
-//! that may not fit an i32 (a time, a stat buffer's words) go through
-//! memory, with detrytus' word builtins, in buffers servers/fsd/fsd.s lays out
-//! word-aligned, which Rust cannot do itself.
+//! The kernel's calls, in whole words through crates/trysys, and the
+//! leaves of servers/fsd/fsd.s. Words in memory (a time, a stat buffer's
+//! words) go through detrytus' word builtins, in buffers servers/fsd/fsd.s
+//! lays out word-aligned, which Rust cannot do itself.
 
 use tryfs::layout::{NWIN, SYS_PUTS};
 use trynum::{Tryte, Word};
 
 unsafe extern "C" {
-    fn fs_sys(n: i32, a1: i32, a2: i32, a3: i32, a4: i32, a5: i32) -> i32;
-    fn fs_more(k: i32) -> i32;
-    fn fs_exit(code: i32) -> !;
     /// SYS_CLOCK's seconds and microseconds, as two words at `out`.
     fn fs_clock(out: *mut u8);
     /// A block's sum over `n` words from `p`, word `skip` counted as 0,
@@ -46,18 +42,30 @@ unsafe extern "C" {
     static fs_found: u8;
 }
 
-/// System call `n`: its a0.
-pub fn call(n: i64, a1: i64, a2: i64, a3: i64, a4: i64, a5: i64) -> i64 {
-    unsafe { fs_sys(n as i32, a1 as i32, a2 as i32, a3 as i32, a4 as i32, a5 as i32) as i64 }
+/// A word the server holds as an i64 until its own move to trynum.
+#[inline(always)]
+fn w(v: i64) -> Word {
+    // Nearly every i64 the server passes is a word: a call's result, a
+    // word it loaded, a constant, or a position lseek keeps within one.
+    // An address a client gave, with a small sum on it (path_in, spawnas,
+    // zeros_out), may step past a word's end: the join wraps it to an
+    // address the kernel refuses with E_FAULT, as any bad one.
+    // SAFETY: as above. Not Word::new: its panic would end the server.
+    unsafe { Word::from_i64_unchecked(v) }
 }
 
-/// What the last call left in a1 (k = 0) to a5 (k = 4).
-pub fn more(k: i32) -> i64 {
-    unsafe { fs_more(k) as i64 }
+/// System call `n`: its a0, whole.
+pub fn call(n: i64, a1: i64, a2: i64, a3: i64, a4: i64, a5: i64) -> i64 {
+    trysys::call(w(n), &[w(a1), w(a2), w(a3), w(a4), w(a5)]).to_i64()
+}
+
+/// What the last call left in a1 (k = 0) to a5 (k = 4), whole.
+pub fn more(k: usize) -> i64 {
+    trysys::more(k).to_i64()
 }
 
 pub fn exit(code: i64) -> ! {
-    unsafe { fs_exit(code as i32) }
+    trysys::exit(w(code))
 }
 
 /// The time of day: seconds since 1970 and nanoseconds.

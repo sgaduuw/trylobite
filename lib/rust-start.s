@@ -8,7 +8,6 @@
 # stack and calls main(argc, argv). What main returns, an i32 held as
 # its unsigned value, is the exit code.
 
-        .equ  RUST_PANIC, 101          # the exit code of a panic, as Rust's
         .equ  I32_MASK, 4294967295     # 2^32 - 1
         .equ  I32_SIGN, 2147483648     # 2^31
 

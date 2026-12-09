@@ -342,6 +342,45 @@ def test_reads_and_seeks_that_cannot_be_done():
     ]
 
 
+def write(fd: int, n: int, src: str) -> str:
+    return f"""
+        li    a0, SYS_WRITE
+        li    a1, {fd}
+        la    a2, {src}
+        li    a3, {n}
+        sys"""
+
+
+def test_a_position_is_a_whole_word_up_to_the_largest():
+    # The offsets and the answers cross whole (#241); putn prints at most
+    # 11 digits, so the largest word is printed less itself.
+    top = (3**27 - 1) // 2
+    less_top = f"\n        li    t0, {top}\n        sub   a0, a0, t0"
+    program = report(
+        open_("f", "O_RDWR"),
+        lseek(0, 2**31, "SEEK_SET"),
+        lseek(0, 2**31 - 1, "SEEK_SET"),
+        lseek(0, 1, "SEEK_CUR"),
+        lseek(0, top, "SEEK_SET") + less_top,
+        lseek(0, top, "SEEK_CUR"),  # past a word, where no answer can say it
+        lseek(0, 1, "SEEK_CUR"),
+        write(0, 1, "f"),  # past a file's last block, and the server lives
+        lseek(0, 3, "SEEK_SET"),
+        data=string("f", "f"),
+    )
+    assert said(run(program, disk=disk(f="xy"))) == [
+        0,
+        2**31,
+        2**31 - 1,
+        2**31,
+        0,
+        L["E_INVAL"],
+        L["E_INVAL"],
+        L["E_FBIG"],
+        3,
+    ]
+
+
 def readdir(fd: int) -> str:
     return f"""
         li    a0, SYS_IOCALL

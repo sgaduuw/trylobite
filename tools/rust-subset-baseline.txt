@@ -187,8 +187,8 @@ sbin/telnetd/main.rs	alloc-other	4
 sbin/telnetd/main.rs	int-binary	10
 servers/fsd/src/lib.rs	int-binary	105
 servers/fsd/src/lib.rs	unsafe-no-safety	1
-servers/fsd/src/sys.rs	int-binary	54
-servers/fsd/src/sys.rs	unsafe-no-safety	13
+servers/fsd/src/sys.rs	int-binary	45
+servers/fsd/src/sys.rs	unsafe-no-safety	10
 servers/fsd/src/win.rs	int-binary	17
 servers/fsd/src/win.rs	unsafe-no-safety	5
 servers/ipd/src/arp.rs	int-binary	12

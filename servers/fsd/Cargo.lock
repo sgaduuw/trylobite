@@ -8,6 +8,7 @@ version = "0.1.0"
 dependencies = [
  "tryfs",
  "trynum",
+ "trysys",
 ]
 
 [[package]]
@@ -20,3 +21,10 @@ dependencies = [
 [[package]]
 name = "trynum"
 version = "0.1.0"
+
+[[package]]
+name = "trysys"
+version = "0.1.0"
+dependencies = [
+ "trynum",
+]
