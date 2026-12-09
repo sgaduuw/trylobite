@@ -1,5 +1,6 @@
 //! The logic of `sbin/httpd` that does no I/O, so it is tested on the
-//! host with `cargo test`. It depends on nothing, not even trystd.
+//! host with `cargo test`, so it writes to an `FnMut(&[u8])`, not
+//! trystd's `Piece` (docs/rust-subset.md, Printing).
 #![no_std]
 
 extern crate alloc;

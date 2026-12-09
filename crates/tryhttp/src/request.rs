@@ -1,10 +1,11 @@
 //! A request head: the request line and the few headers httpd reads.
 use alloc::string::String;
-use core::fmt;
+use trynum::{DWord, Word};
 
 /// The protocol version a request speaks. Any `HTTP/1.x` other than
 /// `HTTP/1.0` is taken as 1.1 (RFC 9110 2.5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Version {
     Http10,
     Http11,
@@ -12,7 +13,8 @@ pub enum Version {
 
 /// Why a request head is not served; each is answered with
 /// [`Refusal::status`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     /// Not `METHOD TARGET HTTP/1.x`, or a target httpd does not take.
     Malformed,
@@ -37,11 +39,18 @@ impl Refusal {
             _ => 400,
         }
     }
-}
 
-impl fmt::Display for Refusal {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+    /// `status` as a word, which replaces it in #223.
+    pub fn status_w(&self) -> Word {
+        match self {
+            Self::Encoding => Word::new(501),
+            _ => Word::new(400),
+        }
+    }
+
+    /// The refusal in words, for a log.
+    pub fn message(&self) -> &'static str {
+        match self {
             Self::Malformed => "malformed request",
             Self::SpaceInName => "whitespace in a header name",
             Self::NoHost => "HTTP/1.1 request without Host",
@@ -49,12 +58,13 @@ impl fmt::Display for Refusal {
             Self::BadLength => "bad Content-Length",
             Self::LengthAndEncoding => "Content-Length with Transfer-Encoding",
             Self::Encoding => "Transfer-Encoding not implemented",
-        })
+        }
     }
 }
 
 /// A parsed request head, borrowing from the bytes it was parsed from.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
+#[derive(PartialEq, Eq)]
 pub struct Request<'a> {
     pub method: &'a str,
     /// Starts with `/`, still percent-encoded.
@@ -78,6 +88,12 @@ pub struct Request<'a> {
 }
 
 impl Request<'_> {
+    /// `content_length` as a double word, which holds every `u64`; it
+    /// replaces the field in #223.
+    pub fn content_length_w(&self) -> Option<DWord> {
+        self.content_length.map(|n| DWord::new(n.into()))
+    }
+
     /// Whether the connection may carry another request after this one.
     pub fn keep_alive(&self) -> bool {
         self.version == Version::Http11 && !self.close
@@ -389,7 +405,10 @@ mod tests {
             let e = no(h);
             assert_eq!((e, e.status()), (Refusal::SpaceInName, 400), "{h:?}");
         }
-        assert_eq!(ok(b"GET / HTTP/1.1\r\nHost:a\r\nX-Y:\t z\r\n\r\n").host, Some("a"));
+        assert_eq!(
+            ok(b"GET / HTTP/1.1\r\nHost:a\r\nX-Y:\t z\r\n\r\n").host,
+            Some("a")
+        );
     }
     #[test]
     fn a_folded_line_without_a_colon_is_refused() {
@@ -407,8 +426,40 @@ mod tests {
         assert_eq!((e, e.status()), (Refusal::LengthAndEncoding, 400));
     }
     #[test]
+    fn the_word_forms_are_the_old_ones() {
+        use Refusal::*;
+        for r in [
+            Malformed,
+            SpaceInName,
+            NoHost,
+            TwoHosts,
+            BadLength,
+            LengthAndEncoding,
+            Encoding,
+        ] {
+            assert_eq!(r.status_w(), Word::new(r.status().into()), "{r:?}");
+        }
+        for (v, n) in [
+            ("0", 0),
+            ("5", 5),
+            ("18446744073709551615", 18_446_744_073_709_551_615),
+        ] {
+            let head = alloc::format!("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: {v}\r\n\r\n");
+            assert_eq!(
+                ok(head.as_bytes()).content_length_w(),
+                Some(DWord::new(n)),
+                "{v}"
+            );
+        }
+        assert_eq!(
+            ok(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n").content_length_w(),
+            None
+        );
+    }
+
+    #[test]
     fn refusal_message() {
-        assert_eq!(alloc::format!("{}", Refusal::TwoHosts), "two Host headers");
+        assert_eq!(Refusal::TwoHosts.message(), "two Host headers");
     }
     #[test]
     fn hosts() {

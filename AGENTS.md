@@ -235,11 +235,18 @@ pipe.
   on every machine. core::fmt
   is 6,000 trytes, brought in by `println!`, `write!`, `format!` or a
   `run` returning an `io::Result` (main! prints its error); a `&mut dyn
-  Read` brings every default method of the trait. So the small tools
-  write with `io::Line` (a line on the stack, numbers by hand, errors by
-  `Error::description`), return an exit code, take readers generically
-  and walk `env::args()` rather than collecting it: `wc` is 8,000
-  trytes, `echo` 3,000.
+  Read` brings every default method of the trait. So a program prints
+  with `say!`, `sayln!`, `esay!` and `esayln!` (`esayln!("wc: ", name,
+  ": ", &e)`), which write pieces (`io::Piece`: text, numbers, an
+  `&io::Error`) and the format values of `io::form` (`Pad0`, `Right`,
+  `Left`, `Tern`, `Hept`, `Hex`, `Oct`, `Millis`, `Octet`) into an
+  `io::Line` on the stack, written at once; never `print!` and its
+  family, which #223 removes with their last callers. The small tools
+  also return an exit code, take readers generically and walk
+  `env::args()` rather than collecting it: `wc` is 8,000 trytes, `echo`
+  3,000. Why tryssh keeps its `u32`s and `u64`s until #223, and why
+  tryhttp writes to an `FnMut(&[u8])`: CONTEXT.md (2026-12-09) and
+  docs/rust-subset.md.
   Assembly (`.s`) and Trice (`.tc`, detrytus `docs/trice.md`) still
   build, for test programs: a Trice program imports `include/layout.s`,
   then `lib/start.s`, which places it at `V_USER` and calls `main(argc,

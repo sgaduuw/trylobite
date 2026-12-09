@@ -42,7 +42,11 @@ pub fn hash_with(password: &[u8], salt: &[u8], rounds: u32) -> String {
     pbkdf2::pbkdf2_hmac::<Sha256>(password, salt, rounds, &mut key);
     let mut buf = [0u8; 64];
     let mut out = String::from(PREFIX);
-    out.push_str(&alloc::format!("{rounds}"));
+    // In decimal, through trystd's Line rather than core::fmt; a u32
+    // is at most 10 digits, so it is never cut.
+    let mut digits = trystd::io::Line::new();
+    digits.emit(rounds as usize);
+    out.push_str(core::str::from_utf8(digits.as_bytes()).unwrap_or(""));
     out.push('$');
     out.push_str(&ab64(salt, &mut buf));
     out.push('$');

@@ -6,3 +6,11 @@ description = "The I/O-free logic of sbin/httpd: request paths, percent coding"
 
 [lib]
 path = "src/lib.rs"
+
+[dependencies]
+trynum = { path = "../trynum" }
+
+# Debug on trynum's types, for the tests' assert_eq! only: nothing built
+# for detrytus carries it (crates/trynum/src/lib.rs says why).
+[dev-dependencies]
+trynum = { path = "../trynum", features = ["debug"] }
