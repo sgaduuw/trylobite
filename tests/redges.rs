@@ -147,6 +147,30 @@ fn calendar() {
         utc(&mut line, &u);
         line.str(" back ").num(u.to_unix()).print().ok();
     }
+    // The same through the words twins (#221).
+    for s in SECONDS {
+        let u = Utc::from_unix_w(opaque(s));
+        let mut line = Line::new();
+        say!(line; "utc_w ", s, " ", u.year_w(), " ", u.month_w(), " ", u.day_w());
+        say!(line; " ", u.hour_w(), " ", u.minute_w(), " ", u.second_w());
+        say!(line; " ", u.weekday_w(), " ", u.yday_w(), " back ", u.to_unix_w());
+        line.print().ok();
+    }
+    // Nanoseconds past a second either way carry into the seconds, and a
+    // time past a word reads as its nearest end.
+    let parts = [
+        (Word::new(5), Word::new(1_500_000_000)),
+        (Word::new(5), Word::new(-1)),
+        (Word::new(-5), Word::new(-2_000_000_001)),
+        (Word::MAX, Word::ZERO),
+    ];
+    for (secs, nanos) in parts {
+        let t = SystemTime::from_unix_parts_w(opaque(secs), opaque(nanos));
+        sayln!("parts_w ", secs, " ", nanos, " ", t.unix_seconds_w(), " ", t.subsec_nanos_w());
+    }
+    let past = SystemTime::from_unix_seconds(opaque(4_000_000_000_000));
+    let before = SystemTime::from_unix_seconds(opaque(-4_000_000_000_000));
+    sayln!("past a word ", past.unix_seconds_w(), " ", before.unix_seconds_w());
 }
 
 /// A file's modified time set at each edge, nanoseconds too, and read

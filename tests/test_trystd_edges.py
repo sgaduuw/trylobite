@@ -91,6 +91,11 @@ def test_integers_at_their_edges(shell):
         want += [f"time {lo} {hi} {hi * TIMEH_TICKS + lo}", "time_w same 1"]
     want += ["sleep_until_w woke 1"]
     want += [f"utc {s} {calendar(s)} back {s}" for s in SECONDS]
+    want += [f"utc_w {s} {calendar(s)} back {s}" for s in SECONDS]
+    want += ["parts_w 5 1500000000 6 500000000", "parts_w 5 -1 4 999999999"]
+    want += ["parts_w -5 -2000000001 -8 999999999"]
+    want += [f"parts_w {WORD_MAX} 0 {WORD_MAX} 0"]
+    want += [f"past a word {WORD_MAX} {-WORD_MAX}"]
     want += [f"mtime {v} {v} 999999999" for v in EDGES]
     # Written at 20,000, past the end: the gap takes no block.
     want += ["len 20001 blocks 1"]

@@ -16,6 +16,8 @@ pub use core::time::Duration;
 
 use core::fmt;
 
+use trynum::Word;
+
 unsafe extern "C" {
     #[link_name = "clock"]
     fn raw_clock() -> u32;
@@ -357,4 +359,100 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let doy = (153 * mp + 2) / 5 + day as i64 - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe - 719_468
+}
+
+// --- words (#221) -------------------------------------------------------------
+//
+// The `_w` forms take and give trynum's types. They sit beside the forms
+// above, whose bodies stay as they are until #223, so a program that
+// uses none of them carries none of them.
+
+/// A billion: nanoseconds in a second.
+const NANOS_W: Word = Word::new(1_000_000_000);
+
+impl SystemTime {
+    /// `unix_seconds` as a word.
+    /// Every time the clock or a `_w` form gives is one; past a word,
+    /// the nearest end of it.
+    pub fn unix_seconds_w(&self) -> Word {
+        let s = self.secs;
+        Word::from_i64(s).unwrap_or(if s < 0 { Word::MIN } else { Word::MAX })
+    }
+
+    /// `from_unix_seconds` with a word.
+    pub fn from_unix_seconds_w(secs: Word) -> SystemTime {
+        SystemTime { secs: secs.to_i64(), nanos: 0 }
+    }
+
+    /// `from_unix_parts` with words. Nanoseconds outside 0 to
+    /// 999,999,999 carry into the seconds, either way.
+    pub fn from_unix_parts_w(secs: Word, nanos: Word) -> SystemTime {
+        let (mut carry, mut rest) = (nanos / NANOS_W, nanos % NANOS_W);
+        if rest < Word::ZERO {
+            carry = carry - Word::ONE;
+            rest = rest + NANOS_W;
+        }
+        let nanos = rest.to_u32().unwrap_or(0);
+        SystemTime { secs: (secs + carry).to_i64(), nanos }
+    }
+
+    /// `subsec_nanos` as a word.
+    pub fn subsec_nanos_w(&self) -> Word {
+        Word::new(self.nanos.into())
+    }
+}
+
+/// `step_clock` with a word of microseconds.
+pub fn step_clock_w(micros: Word) -> crate::io::Result<()> {
+    step_clock(micros.to_i64())
+}
+
+impl Utc {
+    /// `from_unix` with a word.
+    pub fn from_unix_w(secs: Word) -> Utc {
+        Utc::from_unix(secs.to_i64())
+    }
+
+    /// `to_unix` as a word, as `unix_seconds_w`.
+    pub fn to_unix_w(&self) -> Word {
+        SystemTime::from_unix_seconds(self.to_unix()).unix_seconds_w()
+    }
+
+    /// The year as a word, as `unix_seconds_w`: any year of a word's
+    /// seconds is one.
+    pub fn year_w(&self) -> Word {
+        SystemTime::from_unix_seconds(self.year).unix_seconds_w()
+    }
+
+    /// The month, 1 to 12, as a word.
+    pub fn month_w(&self) -> Word {
+        Word::new(self.month.into())
+    }
+
+    /// The day of the month, 1 to 31, as a word.
+    pub fn day_w(&self) -> Word {
+        Word::new(self.day.into())
+    }
+
+    pub fn hour_w(&self) -> Word {
+        Word::new(self.hour.into())
+    }
+
+    pub fn minute_w(&self) -> Word {
+        Word::new(self.minute.into())
+    }
+
+    pub fn second_w(&self) -> Word {
+        Word::new(self.second.into())
+    }
+
+    /// 0 (Sunday) to 6, as a word.
+    pub fn weekday_w(&self) -> Word {
+        Word::new(self.weekday.into())
+    }
+
+    /// The day of the year, 1 to 366, as a word.
+    pub fn yday_w(&self) -> Word {
+        Word::new(self.yday.into())
+    }
 }
