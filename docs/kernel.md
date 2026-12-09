@@ -722,7 +722,10 @@ control), and the console server's to a background read it sends
 `SIGTTIN` (The console). Either way nothing of the call happened, and
 `E_INTR` always means: call again. trystd's entry keeps a call's
 arguments to call again with, since a descriptor call (`read`,
-`iocall`) comes back with its registers made a `call`'s.
+`iocall`) comes back with its registers made a `call`'s. trysys's keeps
+them in the thread's six words at `tp`, so trystd's signal entry runs
+the handler with `tp` at six words of its own (`signal_words`), and
+sigreturn gives the thread its `tp` back.
 
 A call a server holds is not cut short: part of it may have happened
 (some of a write gone into a pipe), and only the server knows. When no

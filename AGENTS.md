@@ -126,7 +126,8 @@ pipe.
   record, whose page fields are empty. A process's pages go back only
   after its last thread (`PCB_THREADS`), which `rk_release` and
   `thread::end` see to (docs/kernel.md, Threads). In trystd, `tp`
-  points at each thread's own words (`lib/rust-start.s`, `sys`), and
+  points at each thread's own six words (`lib/rust-sys.s`, `syscall`;
+  a signal handler gets six more of its own, `signal_words`), and
   library state threads share sits behind a `sync::RawLock` (the heap,
   standard I/O).
 - **One kernel lock.** Every path from trap entry to `resume` runs
