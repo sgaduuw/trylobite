@@ -258,17 +258,11 @@ impl SigSet {
     }
 
     pub fn with_w(self, sig: Word) -> SigSet {
-        match sig.to_i32().filter(|s| (0..NSIG).contains(s)) {
-            Some(s) => self.with(s),
-            None => self,
-        }
+        sig.to_i32().filter(|s| (0..NSIG).contains(s)).map_or(self, |s| self.with(s))
     }
 
     pub fn without_w(self, sig: Word) -> SigSet {
-        match sig.to_i32().filter(|s| (0..NSIG).contains(s)) {
-            Some(s) => self.without(s),
-            None => self,
-        }
+        sig.to_i32().filter(|s| (0..NSIG).contains(s)).map_or(self, |s| self.without(s))
     }
 
     pub fn contains_w(self, sig: Word) -> bool {

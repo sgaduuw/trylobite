@@ -642,19 +642,13 @@ pub fn set_children_group(g: Group, held: bool) -> io::Result<()> {
 
 pub fn group_w(pid: Option<Word>) -> io::Result<Word> {
     let no = io::Error::from_raw_w(word::E_NOPROC);
-    let pid = match pid {
-        None => None,
-        Some(p) => Some(p.to_i32().and_then(|p| p.try_into().ok()).ok_or(no)?),
-    };
+    let pid = pid.map(|p| p.to_i32().and_then(|p| p.try_into().ok()).ok_or(no)).transpose()?;
     group(pid).map(|g| Word::new(g.into()))
 }
 
 pub fn set_group_w(pid: Option<Word>, g: Group) -> io::Result<()> {
     let no = io::Error::from_raw_w(word::E_NOPROC);
-    let pid = match pid {
-        None => None,
-        Some(p) => Some(p.to_i32().and_then(|p| p.try_into().ok()).ok_or(no)?),
-    };
+    let pid = pid.map(|p| p.to_i32().and_then(|p| p.try_into().ok()).ok_or(no)).transpose()?;
     set_group(pid, g)
 }
 

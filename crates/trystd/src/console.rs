@@ -38,10 +38,7 @@ pub fn set_foreground_keys(pid: u32) -> io::Result<()> {
 
 pub fn set_foreground_w(pid: Option<Word>) -> io::Result<()> {
     let no = io::Error::from_raw_w(word::E_NOPROC);
-    let pid = match pid {
-        None => None,
-        Some(p) => Some(p.to_i32().and_then(|p| p.try_into().ok()).ok_or(no)?),
-    };
+    let pid = pid.map(|p| p.to_i32().and_then(|p| p.try_into().ok()).ok_or(no)).transpose()?;
     set_foreground(pid)
 }
 

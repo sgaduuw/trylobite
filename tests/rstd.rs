@@ -222,19 +222,9 @@ fn kind_name(k: io::ErrorKind) -> &'static str {
 
 fn machine() -> io::Result<()> {
     use trystd::os;
-    let me = os::process(trystd::process::id()).map(|p| (p.name().to_string(), p.state));
-    let mut line = Line::new();
-    line.str("os me ");
-    match me {
-        Some((name, state)) => line
-            .str("Some((\"")
-            .str(&name.escape_debug().collect::<String>())
-            .str("\", ")
-            .str(state.name())
-            .str("))"),
-        None => line.str("None"),
-    };
-    line.print().ok();
+    let me = os::process(trystd::process::id());
+    let (name, state) = me.as_ref().map_or(("none", "none"), |p| (p.name(), p.state.name()));
+    Line::new().str("os me ").str(name).str(" ").str(state).print().ok();
     let init = os::process(0).map(|p| (p.name().to_string(), p.parent));
     println!("os init {init:?}");
     let info = os::info();
