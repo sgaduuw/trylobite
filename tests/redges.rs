@@ -7,7 +7,7 @@
 //! calendar. The migration must leave every line as it is.
 #![no_std]
 
-use trynum::Word;
+use trynum::{DWord, Word};
 use trystd::fs::{self, File, FileTimes, OpenOptions};
 use trystd::io::SeekFrom;
 use trystd::os;
@@ -86,6 +86,9 @@ fn words() {
             .num(i.into())
             .print()
             .ok();
+        // The same through the words twins (#221): stored and read whole.
+        w.set_word_w(0, opaque(Word::new(v)));
+        sayln!("word_w ", w.word_w(0));
     }
     let pairs = [
         (0, 0),
@@ -106,7 +109,14 @@ fn words() {
             .num(w.time_i64(0, 3))
             .print()
             .ok();
+        let same = w.time_w(0, 3) == DWord::new(w.time_i64(0, 3).into());
+        sayln!("time_w same ", Word::from(u8::from(same)));
     }
+    // A sleep to a double-word time wakes no earlier than it.
+    let until = sys::ticks_w() + DWord::from(opaque(Word::new(10_000_000)));
+    sys::sleep_until_w(until);
+    let woke = DWord::new(sys::ticks().into()) >= until;
+    sayln!("sleep_until_w woke ", Word::from(u8::from(woke)));
 }
 
 fn utc(line: &mut Line, u: &Utc) {

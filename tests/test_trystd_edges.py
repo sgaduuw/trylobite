@@ -85,8 +85,11 @@ def seek_model() -> list[str]:
 def test_integers_at_their_edges(shell):
     out = session(shell, "redges\n")
     want = ["$ redges"]
-    want += [f"word {v} {v} {as_i32(v)}" for v in EDGES]
-    want += [f"time {lo} {hi} {hi * TIMEH_TICKS + lo}" for lo, hi in PAIRS]
+    for v in EDGES:
+        want += [f"word {v} {v} {as_i32(v)}", f"word_w {v}"]
+    for lo, hi in PAIRS:
+        want += [f"time {lo} {hi} {hi * TIMEH_TICKS + lo}", "time_w same 1"]
+    want += ["sleep_until_w woke 1"]
     want += [f"utc {s} {calendar(s)} back {s}" for s in SECONDS]
     want += [f"mtime {v} {v} 999999999" for v in EDGES]
     # Written at 20,000, past the end: the gap takes no block.

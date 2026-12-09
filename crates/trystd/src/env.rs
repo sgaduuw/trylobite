@@ -29,7 +29,7 @@ pub fn args() -> Args {
 pub fn args_bytes() -> ArgsBytes {
     ArgsBytes {
         next: 0,
-        count: sys::argc() as usize,
+        count: sys::argc(),
         argv: sys::argv(),
     }
 }
