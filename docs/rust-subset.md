@@ -465,13 +465,16 @@ and the exception with them.
   `SystemTimeError`, `tryhttp`'s `ConfigError`); `main!` printing a
   `run`'s error, and `thread::spawn`'s failure message; `tryhttp`'s
   `http_date` and `clf_date`. Each goes with its last caller (ruling 4).
-- **`tryssh`'s SSH integers, until #223** (`int-binary` 42): `u32` in
-  the API `ssh`, `sshd` and `ssh-keygen` use (`Writer::u32`,
+- **`tryssh`'s SSH integers, until #223** (`int-binary` 42): 33 `u32`
+  in the API `ssh`, `sshd` and `ssh-keygen` use (`Writer::u32`,
   `Reader::u32`, the message constants, `Link`, `parse_data`,
-  `disconnect`) and in the bodies behind it. They are binary by nature,
-  so `B32`. The owner chose (2026-12-09) to change them in place in
-  #223 with those three callers, rather than add twins nothing could
-  test: `Link` and `disconnect` need a live connection.
+  `disconnect`) and in the bodies behind it, binary by nature, so
+  `B32`; and 9 `u64`: `Window::space`, a count, with its arithmetic in
+  `channel.rs` (6), so a `Word` or `DWord`, and the cipher's nonces and
+  seek in `transport.rs` (3), so `B64`. The owner chose (2026-12-09) to
+  change them in place in #223 with those three callers, rather than
+  add twins nothing could test: `Link` and `disconnect` need a live
+  connection.
 
 **A merge conflict in the baseline.** When this branch and another both
 touch the baseline, merge main into the branch (never force-push) and

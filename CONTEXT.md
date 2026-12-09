@@ -7636,12 +7636,16 @@ is `docs/superpowers/plans/2026-12-08-trystd-migration.md`.
 - **A host-tested crate cannot depend on trystd:** `cargo test` meets
   trystd's language items beside std's. So `tryhttp` writes to an
   `FnMut(&[u8])`, as `Word::write_decimal` does, not to `Piece`.
-- **`tryssh` is #223's** (the owner, 2026-12-09). Its 42 `int-binary`
-  are `u32` in the API ssh, sshd and ssh-keygen use; twins would have
-  moved no count, and `Link` and `disconnect` need a live connection,
-  so they could not be tested before a caller existed. #223 changes
-  them to `B32` in place with those callers. ssh has 224 trytes before
-  its next page.
+- **`tryssh` is #223's** (the owner, 2026-12-09). Of its 42
+  `int-binary`, 33 are `u32` in the API ssh, sshd and ssh-keygen use
+  and the bodies behind it, and 9 are `u64`: `Window::space`, a count,
+  with the arithmetic on it in `channel.rs` (6), and the nonces and the
+  seek in `transport.rs` (3). Twins would have moved no count, and
+  `Link` and `disconnect` need a live connection, so they could not be
+  tested before a caller existed. #223 changes them in place with
+  those callers: the `u32`s to `B32`, `space` to a `Word` or `DWord`,
+  the nonces and the seek to `B64`. ssh has 224 trytes before its next
+  page.
 - **Recorded exceptions** (`docs/rust-subset.md`, The ratchet): `Arc`
   for good where threads share ownership (ruling 7); until #223 the
   old forms, the `print!` family and the `Display` impls programs
