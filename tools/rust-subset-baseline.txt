@@ -117,7 +117,6 @@ crates/trystd/src/env.rs	int-binary	3
 crates/trystd/src/env.rs	unsafe-no-safety	4
 crates/trystd/src/fs.rs	derive-debug	10
 crates/trystd/src/fs.rs	int-binary	75
-crates/trystd/src/heap.rs	unsafe-no-safety	25
 crates/trystd/src/io.rs	core-fmt	18
 crates/trystd/src/io.rs	derive-debug	2
 crates/trystd/src/io.rs	fmt-macro	3
