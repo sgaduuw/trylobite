@@ -319,6 +319,10 @@ fn fs_words() -> io::Result<()> {
     sayln!("from_mode_w 0o100644 ", perm(Word::new(0o100_644)));
     sayln!("from_mode_w 2^32 + 0o644 ", perm(cut + rw));
     sayln!("from_mode_w -1 ", perm(Word::new(-1)));
+    let was = fs::metadata("/e2")?.mode_w();
+    let r = fs::set_permissions("/e2", Permissions::from_mode_w(opaque(cut + rw)));
+    result("set_permissions from_mode_w 2^32 + 0o644", r.map(|_| one));
+    sayln!("set_permissions from_mode_w kept mode ", Word::from(u8::from(fs::metadata("/e2")?.mode_w() == was)));
     result("chown_w 2^32 - 1", fs::chown_w("/e2", Some(cut - one), None).map(|_| one));
     fs::chown_w("/e2", Some(opaque(Word::new(7))), None)?;
     sayln!("chown_w 7 owner ", fs::metadata("/e2")?.uid_w());
@@ -424,6 +428,10 @@ fn process_words() -> io::Result<()> {
     result("group_w -1", process::group_w(Some(opaque(-Word::ONE))));
     result("set_group_w 2^32 + me", process::set_group_w(Some(cut + me), Group::Same).map(|_| me));
     result("release_group_w 2^32 + me", process::release_group_w(cut + me).map(|_| me));
+    let minus = opaque(-Word::ONE);
+    result("set_group_w -1", process::set_group_w(Some(minus), Group::New).map(|_| me));
+    result("release_group_w -1", process::release_group_w(minus).map(|_| me));
+    sayln!("of_w -1 none ", Word::from(u8::from(Group::of_w(minus).is_none())));
     let image = process::spawn_image_w(cut + Word::ONE).map(|c| c.id_w());
     result("spawn_image_w 2^32 + 1", image);
     Ok(())
@@ -538,6 +546,8 @@ fn console_words() {
     result("set_foreground_w 2^32 + me", console::set_foreground_w(Some(cut + me)).map(|_| me));
     result("set_foreground_w 2^32 - 1", console::set_foreground_w(Some(cut - one)).map(|_| me));
     result("set_foreground_keys_w 2^32 + me", console::set_foreground_keys_w(cut + me).map(|_| me));
+    result("set_foreground_w -1", console::set_foreground_w(Some(opaque(-one))).map(|_| me));
+    result("set_foreground_keys_w -1", console::set_foreground_keys_w(opaque(-one)).map(|_| me));
 }
 
 /// os's word twins (#221) agree with the forms they sit beside, and a

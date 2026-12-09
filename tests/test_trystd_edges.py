@@ -101,8 +101,10 @@ def fs_words_model() -> list[str]:
         "dir mode_w 2^32 + 0o755 invalid argument",
         "metadata_w same 1",
         f"from_mode_w 0o100644 {0o644}",
-        "from_mode_w 2^32 + 0o644 0",
-        "from_mode_w -1 0",
+        "from_mode_w 2^32 + 0o644 4294967295",
+        "from_mode_w -1 4294967295",
+        "set_permissions from_mode_w 2^32 + 0o644 invalid argument",
+        "set_permissions from_mode_w kept mode 1",
         "chown_w 2^32 - 1 invalid argument",
         "chown_w 7 owner 7",
         "umask_w -1 invalid argument",
@@ -153,6 +155,8 @@ def test_integers_at_their_edges(shell):
     want += [f"group_w 2^32 + me {no_proc}", f"group_w -1 {no_proc}"]
     want += [f"set_group_w 2^32 + me {no_proc}"]
     want += [f"release_group_w 2^32 + me {no_proc}"]
+    want += [f"set_group_w -1 {no_proc}", f"release_group_w -1 {no_proc}"]
+    want += ["of_w -1 none 1"]
     want += ["spawn_image_w 2^32 + 1 invalid argument"]
     # signal's word twins: refused, or in no set, not cut or wrapped.
     want += ["by_name_w TERM 15", "name_w 2^32 + INT none 1"]
@@ -172,6 +176,7 @@ def test_integers_at_their_edges(shell):
     want += [f"set_foreground_w 2^32 + me {no_proc}"]
     want += [f"set_foreground_w 2^32 - 1 {no_proc}"]
     want += [f"set_foreground_keys_w 2^32 + me {no_proc}"]
+    want += [f"set_foreground_w -1 {no_proc}", f"set_foreground_keys_w -1 {no_proc}"]
     # os's word twins: a number past an i32 is not cut to a small one.
     want += ["info_w same 1", "process_w same 1", "process_w 2^32 + me none 1"]
     want += ["hart_w 0 1", "hart_w 2^32 none 1", "read_log_w 2^31 invalid argument"]

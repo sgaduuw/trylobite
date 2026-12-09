@@ -506,10 +506,12 @@ impl Permissions {
         self.0
     }
 
-    /// `from_mode` in words: one that no u32 holds has no bits, so no
-    /// permissions, rather than the bits it would be cut to.
+    /// `from_mode` in words. One that no u32 holds is kept as all ones,
+    /// unmasked, which `set_permissions` sends as -1 and the server
+    /// refuses (E_INVAL), as `OpenOptions::mode_w`'s; rather than the bits
+    /// it would be cut to, or masked to.
     pub fn from_mode_w(mode: Word) -> Permissions {
-        Permissions::from_mode(mode.to_u32().unwrap_or(0))
+        mode.to_u32().map_or(Permissions(!0), Permissions::from_mode)
     }
 
     pub fn mode_w(&self) -> Word {
