@@ -105,7 +105,6 @@ crates/tryssh/src/msg.rs	int-binary	9
 crates/tryssh/src/transport.rs	alloc-other	6
 crates/tryssh/src/transport.rs	int-binary	10
 crates/tryssh/src/wire.rs	int-binary	5
-crates/trystd/build.rs	fmt-macro	2
 crates/trystd/src/console.rs	int-binary	4
 crates/trystd/src/env.rs	int-binary	3
 crates/trystd/src/fs.rs	int-binary	72

@@ -17,6 +17,17 @@
 
 use std::path::Path;
 
+/// Ask cargo to run this script again when `path` changes. Written
+/// out rather than with `println!`, which the subset counts
+/// (docs/rust-subset.md, `fmt-macro`), host-only code included.
+fn rerun_if_changed(path: &Path) {
+    use std::io::Write;
+    let mut line = b"cargo::rerun-if-changed=".to_vec();
+    line.extend_from_slice(path.as_os_str().as_encoded_bytes());
+    line.push(b'\n');
+    std::io::stdout().write_all(&line).expect("standard output");
+}
+
 fn main() {
     // The crates sharing this script sit at different depths (crates/tryfs,
     // kernel/rust/trykern, tools/rust/tryfs), so look up from the crate for
@@ -29,7 +40,7 @@ fn main() {
         .find(|dir| dir.join("rust-toolchain.toml").exists())
         .expect("rust-toolchain.toml above the crate");
     let layout = root.join("include/layout.s");
-    println!("cargo::rerun-if-changed={}", layout.display());
+    rerun_if_changed(&layout);
     let text = std::fs::read_to_string(&layout).expect("include/layout.s");
     let words = std::env::var("CARGO_PKG_NAME").is_ok_and(|name| {
         matches!(
@@ -38,7 +49,7 @@ fn main() {
         )
     });
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-    println!("cargo::rerun-if-changed={}", manifest.display());
+    rerun_if_changed(&manifest);
     let typed = std::fs::read_to_string(&manifest)
         .expect("Cargo.toml")
         .lines()
