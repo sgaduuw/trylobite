@@ -10,8 +10,10 @@
 
 use alloc::vec::Vec;
 
+use trynum::{DWord, Word};
+
 use crate::io;
-use crate::sys::{self, Words};
+use crate::sys::{self, Words, index};
 
 /// What `info` reports about the machine as a whole (SYS_INFO).
 pub struct SysInfo {
@@ -266,4 +268,108 @@ pub fn log() -> io::Result<Vec<u8>> {
         all.extend_from_slice(&buf[..n]);
         from = next;
     }
+}
+
+// --- words (#221) -------------------------------------------------------------
+//
+// The `_w` forms take and give trynum's types. They sit beside the forms
+// above, whose bodies stay as they are until #223, so a program that
+// uses none of them carries none of them. A clock reading is a double
+// word; a count of ticks, a word, as the kernel keeps it.
+
+impl SysInfo {
+    /// `time` as a double word.
+    pub fn time_w(&self) -> DWord {
+        self.words.time_w(index::SI_TIME, index::SI_TIMEH)
+    }
+
+    pub fn timer_interrupts_w(&self) -> Word {
+        self.words.word_w(index::SI_TICKS)
+    }
+
+    pub fn pages_w(&self) -> Word {
+        self.words.word_w(index::SI_PAGES)
+    }
+
+    pub fn free_pages_w(&self) -> Word {
+        self.words.word_w(index::SI_FREE)
+    }
+
+    pub fn slots_w(&self) -> Word {
+        self.words.word_w(index::SI_NPROC)
+    }
+
+    pub fn processes_w(&self) -> Word {
+        self.words.word_w(index::SI_PROCS)
+    }
+
+    pub fn harts_w(&self) -> Word {
+        self.words.word_w(index::SI_HARTS)
+    }
+
+    pub fn booted_w(&self) -> Word {
+        self.words.word_w(index::SI_BOOTED)
+    }
+
+    pub fn load_w(&self) -> [Word; 3] {
+        [index::SI_LOAD1, index::SI_LOAD5, index::SI_LOAD15].map(|at| self.words.word_w(at))
+    }
+}
+
+impl ProcInfo {
+    pub fn parent_w(&self) -> Option<Word> {
+        self.parent.map(|p| Word::new(p.into()))
+    }
+
+    pub fn pages_w(&self) -> Word {
+        Word::new(self.pages.into())
+    }
+
+    /// A count of ticks, as the kernel keeps it in a word; MAX for a
+    /// field set past one by hand. So are `HartInfo`'s.
+    pub fn cpu_w(&self) -> Word {
+        Word::from_i64(self.cpu).unwrap_or(Word::MAX)
+    }
+}
+
+/// `process` with a word: None for a number no slot has, past an i32
+/// or negative too, rather than the slot it would be cut to.
+pub fn process_w(pid: Word) -> Option<ProcInfo> {
+    // `process` passes its number on as an i32, as `cred_w`'s.
+    process(pid.to_i32()?.try_into().ok()?)
+}
+
+/// `processes` with words.
+pub fn processes_w() -> impl Iterator<Item = (Word, ProcInfo)> {
+    processes().map(|(pid, p)| (Word::new(pid.into()), p))
+}
+
+impl HartInfo {
+    pub fn time_w(&self) -> DWord {
+        DWord::new(self.time.into())
+    }
+
+    pub fn started_w(&self) -> DWord {
+        DWord::new(self.started.into())
+    }
+
+    pub fn user_w(&self) -> Word {
+        Word::from_i64(self.user).unwrap_or(Word::MAX)
+    }
+
+    pub fn idle_w(&self) -> Word {
+        Word::from_i64(self.idle).unwrap_or(Word::MAX)
+    }
+}
+
+/// `hart` with a word: None past an i32 too.
+pub fn hart_w(h: Word) -> Option<HartInfo> {
+    hart(h.to_i32()?)
+}
+
+/// `read_log` with words. A `from` past an i32 is E_INVAL, as the start
+/// code cannot take it.
+pub fn read_log_w(buf: &mut [u8], from: Word) -> io::Result<(usize, Word)> {
+    let from = from.to_i32().ok_or(io::Error::from_raw_w(sys::word::E_INVAL))?;
+    read_log(buf, from).map(|(n, next)| (n, Word::new(next.into())))
 }

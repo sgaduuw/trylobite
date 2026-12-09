@@ -132,8 +132,8 @@ So this plan **grows `Line` into the sink** rather than adding a second API. The
 - 2 `dyn-trait` (ruling 8).
 - `alloc-other`: ruling 7 exceptions recorded.
 
-- [ ] **Step 1: Pin today's behaviour.** Wherever an integer's meaning matters (times, the clock join `(high << 32) | low`, process IDs, file sizes), add host or guest tests recording today's results at the edges, before changing anything.
-- [ ] **Step 2: Migrate module by module.** The order is: `sys`, `heap`, `random`, `time`, `os`, `env`, `users`, `fs`, `net`, `process`, `signal`, `sync`, `thread`, `console`. Run `trystd`'s host tests and the guest tests that use each module (`tests/rstd.rs` and others) as each module lands.
+- [x] **Step 1: Pin today's behaviour.** Wherever an integer's meaning matters (times, the clock join `(high << 32) | low`, process IDs, file sizes), add host or guest tests recording today's results at the edges, before changing anything. As landed: `tests/redges.rs` with `tests/test_trystd_edges.py` (792bc08); `tests/rtime.rs` already pinned the ticks past +H27. Seeking to 2^31 gives an unnamed error today, since the library reads fsd's reply as an `i32`; pinned as it is.
+- [ ] **Step 2: Migrate module by module.** The order is: `sys`, `heap`, `random`, `time`, `os`, `env`, `users`, `fs`, `net`, `process`, `signal`, `sync`, `thread`, `console`. Run `trystd`'s host tests and the guest tests that use each module (`tests/rstd.rs` and others) as each module lands. 2a, as landed (2026-12-09, owner's answer 8): `sys`, `heap`, `random`, `time`, `os`, `env` and `users`, as `_w` twins beside the old forms and SAFETY lines, every program the same size as at 7c74b9e. `tests/redges.rs` pins each twin. Each pin was seen failing on a broken twin, with two exceptions found in review: the first KEEP_ID pin could not tell KEEP_ID from root's 0 (it now makes the real and effective ids differ first, and fails when None sets 0), and `cred_w` at 2^31 never failed, since the kernel already refuses the negative number it would be cut to. `env` and `heap` show no binary integer at their interface; `State::from_raw` has no caller outside the library and `Instant` shows no binary integer, so both wait for #223. 2b: `fs` onward.
 - [ ] **Step 3: Lower the baseline.** Record the exceptions in `docs/rust-subset.md`. Any program entry that rose because of an interface change is raised by hand, with the reason.
 - [ ] **Step 4: Commit,** one commit per module group.
 
@@ -170,3 +170,22 @@ So this plan **grows `Line` into the sink** rather than adding a second API. The
 - **Ruling 4:** the old `print!` family and `Write::write_fmt` stay until #223 has moved every caller. #223 carries a reminder to check and remove them.
 - **`Hept`'s digit alphabet:** option A, balanced and trit-aligned, as ruling 2 gives it.
 - **A raw octet is explicit:** `u8` is not a `Piece`. `trystd::io::form::Octet(u8)` writes one raw byte, so writing a byte instead of a number is always spelled out. A bare integer literal is a `usize` (the only integer piece) and writes in decimal.
+
+## Owner's answers on PR 2 (2026-12-08)
+
+Asked before Task 3's code, from the survey: trystd has 486 `int-binary`, and binary integers in 129 public function signatures and 32 public fields.
+
+1. **The system-call edge: a real check.** `lib/rust-start.s`'s `sys` keeps taking and returning `i32`. `sys.rs` gets `Word` wrappers that every internal caller uses. A `Word` argument that does not fit an `i32` gives `E_INVAL` without making the call. The check lives once, in those wrappers, not at each call site, so each program carries one copy. A result widens with `Word::new`, which cannot fail for an `i32`. The few `i32` conversions at that edge stay in `sys.rs` as a recorded exception. A guest or host test shows an out-of-range argument gives `E_INVAL`.
+2. **Twins are `_w`.** Where a public function has a binary integer in its signature, the `Word` form sits beside it as the same name plus `_w` (`process::id_w()`). #223 deletes the old form and renames each twin back, so std's names stay. A public field changes type in place only where nothing outside the libraries uses it. Otherwise the field stays, with a `_w` accessor beside it.
+3. **`Duration` stays core's in this PR.** Internals stop naming `u64`/`u32` where they touch it. trystd's own `Duration`, with `Word` and `DWord` inside, comes in #223.
+4. **Ticks and clock times are `DWord`,** as ruling 6 says. Their cost is measured.
+5. **Three pull requests,** each from main after the previous one merges:
+   - 2a: `sys`, `heap`, `random`, `time`, `os`, `env`, `users`.
+   - 2b: `fs`, `net`, `process`, `signal`, `sync`, `thread`, `console`, and Task 4.
+   - 2c: Task 5 and the docs.
+
+Every PR measures `make benchmark` and the ten smallest programs' sizes against 6ee3c75. A program that crosses a page stops the work for the owner.
+6. **Seeking to 2^31 is a fix (2026-12-08).** Today `File::seek` to position 2^31 (Start(2^31 - 1), then Current(1)) gives an unnamed error: fsd keeps the position, but trystd reads its reply as an `i32`, so a valid position becomes an error. When the migration makes it return 2147483648, the pin in `tests/test_trystd_edges.py` changes in the same commit, not before, and that commit's body and the pull request name it as an intended change in behaviour.
+7. **The result comes back whole in a1 (2026-12-09).** `sysw` is a second label on `sys`'s entry, and its result is the i64 detrytus's ABI returns: the low 32 bits in a0, the rest as the high limb in a1 (abi.md 2.3), not through `sys_more`/rt$split. The old `call` reads a0 only, as before. Landed in 7c74b9e.
+8. **2a is strictly additive: option (A) (2026-12-09).** Measured on sys: with the old forms delegating to the twins (B), six programs crossed a page (grep 9,862 trytes against its 9,841 line; passwd, su, ntpd, ssh-keygen, ssh). A word travels as two binary limbs, so every `to_i32`, comparison and `Word::new` costs instructions; one range test over all the arguments made `call_w` larger, not smaller (110 to 186 instructions). So in 2a every old public form keeps today's body, and each `_w` twin has its own: no program grows until #223. That holds for `time`, `os`, `env` and `users` too: "ticks and clock times are `DWord`" lands in the twins, and the internals flip in #223. Each module is measured; another ratchet rise is a decision for the owner.
+9. **Temporary ratchet exception: sys.rs int-binary 77 to 82 (2026-12-09).** The five are start-code edge signatures (`from_i32`, `join`, `wide`) that (A) cannot offset while the old bodies stay. #223 removes the exception when it deletes them.

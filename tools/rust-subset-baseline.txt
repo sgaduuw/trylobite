@@ -114,10 +114,8 @@ crates/trystd/build.rs	fmt-macro	2
 crates/trystd/src/console.rs	int-binary	4
 crates/trystd/src/env.rs	derive-debug	1
 crates/trystd/src/env.rs	int-binary	3
-crates/trystd/src/env.rs	unsafe-no-safety	4
 crates/trystd/src/fs.rs	derive-debug	10
 crates/trystd/src/fs.rs	int-binary	75
-crates/trystd/src/heap.rs	unsafe-no-safety	25
 crates/trystd/src/io.rs	core-fmt	18
 crates/trystd/src/io.rs	derive-debug	2
 crates/trystd/src/io.rs	fmt-macro	3
@@ -144,8 +142,7 @@ crates/trystd/src/sync.rs	core-fmt	4
 crates/trystd/src/sync.rs	int-binary	9
 crates/trystd/src/sync.rs	unsafe-no-safety	6
 crates/trystd/src/sys.rs	derive-debug	1
-crates/trystd/src/sys.rs	int-binary	77
-crates/trystd/src/sys.rs	unsafe-no-safety	14
+crates/trystd/src/sys.rs	int-binary	82
 crates/trystd/src/thread.rs	alloc-other	3
 crates/trystd/src/thread.rs	dyn-trait	2
 crates/trystd/src/thread.rs	fmt-macro	1
@@ -154,7 +151,6 @@ crates/trystd/src/thread.rs	unsafe-no-safety	9
 crates/trystd/src/time.rs	core-fmt	4
 crates/trystd/src/time.rs	derive-debug	4
 crates/trystd/src/time.rs	int-binary	52
-crates/trystd/src/time.rs	unsafe-no-safety	1
 crates/trystd/src/users.rs	derive-debug	3
 crates/trystd/src/users.rs	int-binary	43
 crates/trysvc/src/lib.rs	int-binary	1

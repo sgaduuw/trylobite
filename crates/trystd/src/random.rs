@@ -3,11 +3,18 @@
 //! machine runs with a fixed seed (`detrytus run --seed`), which is for
 //! repeating a test, never for keys.
 
+use trynum::B32;
+
 use crate::sys;
 
 /// 32 random bits.
 pub fn u32() -> u32 {
     sys::call(sys::SYS_RANDOM, &[]) as u32
+}
+
+/// `u32` as a binary value (#221): random bits are binary by nature.
+pub fn u32_w() -> B32 {
+    B32::from_le_bytes(array())
 }
 
 /// Fill `buf` with random bytes.

@@ -1,0 +1,461 @@
+//! redges [clock | child]: trystd's integers at their edges, as the
+//! library gives them before #221 moves it onto trynum's types
+//! (tests/test_trystd.py). Each line is one value through one path:
+//! a word stored and read back whole and as an i32, a time made of two
+//! words, file times and sizes through the file server, seeks, process
+//! and thread numbers, and, with `clock`, the time of day and its
+//! calendar. The migration must leave every line as it is.
+#![no_std]
+
+use trynum::{DWord, Word};
+use trystd::fs::{self, File, FileTimes, OpenOptions};
+use trystd::io::SeekFrom;
+use trystd::os;
+use trystd::prelude::*;
+use trystd::sys::{self, Words};
+use trystd::time::{SystemTime, Utc};
+
+trystd::main!(run);
+
+/// `v`, read back through a volatile load, which rustc cannot see past.
+fn opaque<T: Copy>(v: T) -> T {
+    // SAFETY: a volatile read of a live local through a valid reference.
+    unsafe { core::ptr::read_volatile(&v) }
+}
+
+/// Values either side of each binary width a path might cut at, and a
+/// word's ends.
+const EDGES: [Word; 12] = [
+    Word::ZERO,
+    Word::ONE,
+    Word::new(-1),
+    Word::new(2_147_483_647),
+    Word::new(2_147_483_648),
+    Word::new(-2_147_483_648),
+    Word::new(-2_147_483_649),
+    Word::new(4_294_967_296),
+    Word::new(-4_294_967_296),
+    Word::new(4_294_967_301),
+    Word::MAX,
+    Word::MIN,
+];
+
+/// Seconds for the calendar: the epoch's sides, 2038, 2106, and the
+/// first and last second of the years 1 and 9999.
+const SECONDS: [Word; 8] = [
+    Word::new(-1),
+    Word::ZERO,
+    Word::new(2_147_483_647),
+    Word::new(2_147_483_648),
+    Word::new(4_294_967_296),
+    Word::new(-2_147_483_649),
+    Word::new(253_402_300_799),
+    Word::new(-62_135_596_800),
+];
+
+fn run() -> io::Result<()> {
+    match env::args().nth(1) {
+        Some("clock") => clock(),
+        Some("child") => child(),
+        Some("wide") => {
+            wide();
+            Ok(())
+        }
+        _ => {
+            words();
+            calendar();
+            file_times()?;
+            sizes()?;
+            ids()?;
+            os_words();
+            user_words();
+            call_edge();
+            Ok(())
+        }
+    }
+}
+
+/// A word stored whole and read back whole (the `(high << 32) | low`
+/// join) and as an i32, and a time from a low and a high word.
+fn words() {
+    let mut w: Words<9> = Words::new();
+    for v in EDGES {
+        let v = opaque(v).to_i64();
+        w.set_word_i64(0, v);
+        let i = w.word(0);
+        Line::new()
+            .str("word ")
+            .num(v)
+            .str(" ")
+            .num(w.word_i64(0))
+            .str(" ")
+            .num(i.into())
+            .print()
+            .ok();
+        // The same through the words twins (#221): stored and read whole.
+        w.set_word_w(0, opaque(Word::new(v)));
+        sayln!("word_w ", w.word_w(0));
+    }
+    let pairs = [
+        (0, 0),
+        (-1, 1),
+        (3_812_798_742_493, 0),
+        (-3_812_798_742_493, 1),
+        (5, -1),
+    ];
+    for (low, high) in pairs {
+        w.set_word_i64(0, opaque(low));
+        w.set_word_i64(3, opaque(high));
+        Line::new()
+            .str("time ")
+            .num(low)
+            .str(" ")
+            .num(high)
+            .str(" ")
+            .num(w.time_i64(0, 3))
+            .print()
+            .ok();
+        let same = w.time_w(0, 3) == DWord::new(w.time_i64(0, 3).into());
+        sayln!("time_w same ", Word::from(u8::from(same)));
+    }
+    // trytes_w reads at an offset from the aligned words, as trytes does:
+    // two different words, so a wrong offset reads the other one.
+    w.set_word_w(0, opaque(Word::new(1_234_567)));
+    w.set_word_w(3, opaque(Word::MIN));
+    let same = w.trytes_w(0, 6) == w.trytes(0, 6)
+        && w.trytes_w(3, 3) == w.trytes(3, 3)
+        && w.trytes_w(3, 3) != w.trytes_w(0, 3)
+        && w.tryte_w(4) == w.tryte(4);
+    sayln!("trytes_w same ", Word::from(u8::from(same)));
+    // A sleep to a double-word time wakes no earlier than it.
+    let until = sys::ticks_w() + DWord::from(opaque(Word::new(10_000_000)));
+    sys::sleep_until_w(until);
+    let woke = DWord::new(sys::ticks().into()) >= until;
+    sayln!("sleep_until_w woke ", Word::from(u8::from(woke)));
+}
+
+fn utc(line: &mut Line, u: &Utc) {
+    line.num(u.year)
+        .str(" ")
+        .num(u.month.into())
+        .str(" ")
+        .num(u.day.into());
+    line.str(" ")
+        .num(u.hour.into())
+        .str(" ")
+        .num(u.minute.into())
+        .str(" ")
+        .num(u.second.into());
+    line.str(" ")
+        .num(u.weekday.into())
+        .str(" ")
+        .num(u.yday.into());
+}
+
+/// Utc of each second, and back.
+fn calendar() {
+    for s in SECONDS {
+        let s = opaque(s).to_i64();
+        let u = Utc::from_unix(s);
+        let mut line = Line::new();
+        line.str("utc ").num(s).str(" ");
+        utc(&mut line, &u);
+        line.str(" back ").num(u.to_unix()).print().ok();
+    }
+    // The same through the words twins (#221).
+    for s in SECONDS {
+        let u = Utc::from_unix_w(opaque(s));
+        let mut line = Line::new();
+        say!(line; "utc_w ", s, " ", u.year_w(), " ", u.month_w(), " ", u.day_w());
+        say!(line; " ", u.hour_w(), " ", u.minute_w(), " ", u.second_w());
+        say!(line; " ", u.weekday_w(), " ", u.yday_w(), " back ", u.to_unix_w());
+        line.print().ok();
+    }
+    // Nanoseconds past a second either way carry into the seconds, and a
+    // time past a word reads as its nearest end.
+    let parts = [
+        (Word::new(5), Word::new(1_500_000_000)),
+        (Word::new(5), Word::new(-1)),
+        (Word::new(-5), Word::new(-2_000_000_001)),
+        (Word::MAX, Word::ZERO),
+        (Word::MAX, Word::new(1_000_000_000)),
+    ];
+    for (secs, nanos) in parts {
+        let t = SystemTime::from_unix_parts_w(opaque(secs), opaque(nanos));
+        sayln!("parts_w ", secs, " ", nanos, " ", t.unix_seconds_w(), " ", t.subsec_nanos_w());
+    }
+    let past = SystemTime::from_unix_seconds(opaque(4_000_000_000_000));
+    let before = SystemTime::from_unix_seconds(opaque(-4_000_000_000_000));
+    sayln!("past a word ", past.unix_seconds_w(), " ", before.unix_seconds_w());
+}
+
+/// A file's modified time set at each edge, nanoseconds too, and read
+/// back through the file server.
+fn file_times() -> io::Result<()> {
+    File::create("/e1")?;
+    for v in EDGES {
+        let v = opaque(v).to_i64();
+        let t = SystemTime::from_unix_parts(v, 999_999_999);
+        let mut line = Line::new();
+        line.str("mtime ").num(v).str(" ");
+        match fs::set_times("/e1", FileTimes::new().set_modified(t)) {
+            Ok(()) => {
+                let m = fs::metadata("/e1")?.modified()?;
+                line.num(m.unix_seconds())
+                    .str(" ")
+                    .num(m.subsec_nanos().into());
+            }
+            Err(e) => {
+                line.error(&e);
+            }
+        }
+        line.print().ok();
+    }
+    Ok(())
+}
+
+/// A file's length after a write past its end, and seeks at the edges
+/// of the i32 the file server takes.
+fn sizes() -> io::Result<()> {
+    let mut f = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .open("/e2")?;
+    f.seek(SeekFrom::Start(opaque(20_000)))?;
+    f.write_all(b"x")?;
+    let m = fs::metadata("/e2")?;
+    Line::new()
+        .str("len ")
+        .num(m.len().try_into().unwrap_or(-1))
+        .str(" blocks ")
+        .num(m.blocks().into())
+        .print()
+        .ok();
+    let seeks = [
+        ("end -1", SeekFrom::End(-1)),
+        ("current -5", SeekFrom::Current(-5)),
+        ("start 2147483647", SeekFrom::Start(2_147_483_647)),
+        ("start 2147483648", SeekFrom::Start(2_147_483_648)),
+        ("current 1", SeekFrom::Current(1)),
+        ("end -20002", SeekFrom::End(-20_002)),
+        ("end -2147483649", SeekFrom::End(-2_147_483_649)),
+        ("start 0", SeekFrom::Start(0)),
+    ];
+    for (name, at) in seeks {
+        let mut line = Line::new();
+        line.str("seek ").str(name).str(" ");
+        match f.seek(opaque(at)) {
+            Ok(p) => line.num(p.try_into().unwrap_or(-1)),
+            Err(e) => line.error(&e),
+        };
+        line.print().ok();
+    }
+    Ok(())
+}
+
+/// This process's number, a child's as it and its parent see it, a
+/// thread's as it and its spawner see it, and the process group.
+fn ids() -> io::Result<()> {
+    let me = trystd::process::id();
+    let group = trystd::process::group(None)?;
+    Line::new()
+        .str("pid ")
+        .num(me.into())
+        .str(" thread ")
+        .num(thread::current_id().into())
+        .str(" group ")
+        .num(group.into())
+        .print()
+        .ok();
+    let mut child = trystd::process::Command::new("redges")
+        .arg("child")
+        .spawn()?;
+    let id = child.id();
+    child.wait()?;
+    Line::new().str("child ").num(id.into()).print().ok();
+    let h = thread::spawn(thread::current_id);
+    let spawned = h.id();
+    let inside = h.join()?;
+    Line::new()
+        .str("tid ")
+        .num(spawned.into())
+        .str(" ")
+        .num(inside.into())
+        .print()
+        .ok();
+    Ok(())
+}
+
+/// os's word twins (#221) agree with the forms they sit beside, and a
+/// number past an i32 is no slot, no hart, and no place in the log,
+/// rather than the one it would be cut to.
+fn os_words() {
+    let i = os::info();
+    let same = i.time_w() == DWord::new(i.time().into())
+        && i.timer_interrupts_w() == Word::new(i.timer_interrupts())
+        && i.pages_w() == Word::new(i.pages().into())
+        && i.free_pages_w() == Word::new(i.free_pages().into())
+        && i.slots_w() == Word::new(i.slots().into())
+        && i.processes_w() == Word::new(i.processes().into())
+        && i.harts_w() == Word::new(i.harts().into())
+        && i.booted_w() == Word::new(i.booted())
+        && i.load_w() == i.load().map(Word::new);
+    sayln!("info_w same ", Word::from(u8::from(same)));
+    let me = Word::new(trystd::process::id().into());
+    if let (Some(p), Some(q)) = (os::process_w(opaque(me)), os::process(trystd::process::id())) {
+        let same = p.parent_w() == q.parent.map(|v| Word::new(v.into()))
+            && p.pages_w() == Word::new(q.pages.into())
+            && p.cpu_w() <= Word::new(q.cpu); // read first
+        sayln!("process_w same ", Word::from(u8::from(same)));
+    }
+    let cut = opaque(Word::new(4_294_967_296));
+    let none = os::process_w(cut + me).is_none();
+    sayln!("process_w 2^32 + me none ", Word::from(u8::from(none)));
+    let hart = os::hart_w(opaque(Word::ZERO)).map(|h| h.time_w() >= h.started_w());
+    sayln!("hart_w 0 ", Word::from(u8::from(hart == Some(true))));
+    sayln!("hart_w 2^32 none ", Word::from(u8::from(os::hart_w(cut).is_none())));
+    let mut buf = [0u8; 9];
+    let mut line = Line::new();
+    line.str("read_log_w 2^31 ");
+    match os::read_log_w(&mut buf, opaque(Word::new(2_147_483_648))) {
+        Ok((n, _)) => line.num(n.try_into().unwrap_or(-1)),
+        Err(e) => line.error(&e),
+    };
+    line.print().ok();
+}
+
+/// users's word twins (#221) agree with the forms they sit beside, and
+/// an id past an i32 is E_INVAL or no one, not the id it would be cut to.
+fn user_words() {
+    use trystd::users;
+    let same = users::getuid_w() == Word::new(users::getuid().into())
+        && users::geteuid_w() == Word::new(users::geteuid().into())
+        && users::getgid_w() == Word::new(users::getgid().into())
+        && users::getegid_w() == Word::new(users::getegid().into());
+    sayln!("ids_w same ", Word::from(u8::from(same)));
+    let me = trystd::process::id();
+    let cred = users::cred_w(Some(opaque(Word::new(me.into())))).ok();
+    let same = cred.is_some() && cred == users::cred(Some(me)).ok();
+    sayln!("cred_w same ", Word::from(u8::from(same)));
+    let cut = opaque(Word::new(4_294_967_296));
+    let mut line = Line::new();
+    line.str("cred_w 2^32 + me ");
+    match users::cred_w(Some(cut + Word::new(me.into()))) {
+        Ok(_) => line.str("found"),
+        Err(e) => line.error(&e),
+    };
+    line.print().ok();
+    // Past an i32 is no process: not FOR_SELF (-1, which 2^32 - 1 is cut
+    // to), nor a negative number for the kernel.
+    for (name, pid) in [("2^32 - 1", 4_294_967_295), ("2^31", 2_147_483_648)] {
+        let mut line = Line::new();
+        line.str("cred_w ").str(name).str(" ");
+        match users::cred_w(Some(opaque(Word::new(pid)))) {
+            Ok(_) => line.str("found"),
+            Err(e) => line.error(&e),
+        };
+        line.print().ok();
+    }
+    let tries = [
+        ("setresuid_w 2^32", users::setresuid_w(Some(opaque(Word::new(4_294_967_296))), None, None)),
+        ("setgroups_w ten", users::setgroups_w(&[Word::ZERO; 10])),
+    ];
+    for (name, r) in tries {
+        let mut line = Line::new();
+        line.str(name).str(" ");
+        match r {
+            Ok(()) => line.str("ok"),
+            Err(e) => line.error(&e),
+        };
+        line.print().ok();
+    }
+    // None keeps an id (KEEP_ID), rather than setting one that root's 0
+    // happens to equal: the real id to 7, then the effective one with the
+    // real one kept, which must stay 7; back to root through the saved
+    // id, which None kept as 0.
+    let other = opaque(Word::new(7));
+    let a = users::setresuid_w(Some(other), None, None).is_ok();
+    let b = users::setresuid_w(None, Some(other), None).is_ok();
+    let kept = users::getuid_w() == other && users::geteuid_w() == other;
+    let c = users::setresuid_w(None, Some(users::ROOT_W), None).is_ok();
+    let back = users::geteuid_w() == users::ROOT_W;
+    // The real id back to 0 too, so the rest of the run is root's.
+    let d = users::setresuid_w(Some(users::ROOT_W), None, None).is_ok();
+    let all = a && b && kept && c && back && d;
+    sayln!("setresuid_w keeps ", Word::from(u8::from(all)));
+    let root = users::user_by_uid_w(users::ROOT_W).map(|u| u.name);
+    let same = root.is_some() && root == users::user_by_uid(users::ROOT).map(|u| u.name);
+    sayln!("user_by_uid_w root ", Word::from(u8::from(same)));
+    let none = users::user_by_uid_w(cut + users::ROOT_W).is_none();
+    sayln!("user_by_uid_w 2^32 none ", Word::from(u8::from(none)));
+}
+
+/// A sleep to a double-word time past +H27 (`redges wide`), where the
+/// time's remainder of 3^27 is past a word: it sleeps until then, as
+/// `sleep_until` does. Close to +H27 first, in two sleeps, as
+/// tests/rtime.rs does.
+fn wide() {
+    let h27 = Word::MAX.to_i64();
+    sys::sleep_until(h27 - 1_000_000);
+    sys::sleep_until(h27 - 100_000);
+    let until = DWord::from(Word::MAX) + DWord::from(opaque(Word::new(100_000)));
+    sys::sleep_until_w(until);
+    let woke = DWord::new(sys::ticks().into()) >= until;
+    sayln!("sleep_until_w past H27 woke ", Word::from(u8::from(woke)));
+}
+
+/// The child: its own number and its parent's, as the kernel reports.
+fn child() -> io::Result<()> {
+    let me = trystd::process::id();
+    let parent = os::process(me)
+        .and_then(|p| p.parent)
+        .map_or(-1, |p| p.into());
+    Line::new()
+        .str("in child ")
+        .num(me.into())
+        .str(" parent ")
+        .num(parent)
+        .print()
+        .ok();
+    Ok(())
+}
+
+/// The time of day the machine started with (`--clock`), whole and in
+/// the calendar.
+fn clock() -> io::Result<()> {
+    let now = SystemTime::now();
+    let mut line = Line::new();
+    line.str("clock ").num(now.unix_seconds()).str(" ");
+    utc(&mut line, &Utc::from_system_time(now));
+    line.print().ok();
+    // SYS_CLOCK's own result, the seconds, as call_w gives it: whole,
+    // past an i32 too.
+    sayln!("call_w clock ", sys::call_w(sys::word::SYS_CLOCK, &[]));
+    Ok(())
+}
+
+/// `sys::call_w` refuses a call number or an argument past the i32 the
+/// start code takes, with E_INVAL, rather than cut it to one: cut, each
+/// of these would be getpid, which takes no argument and cannot fail.
+fn call_edge() {
+    let getpid = sys::word::SYS_GETPID;
+    let cut = opaque(Word::new(4_294_967_296));
+    let cases = [
+        ("arg 2147483647", getpid, Word::new(2_147_483_647)),
+        ("arg -2147483648", getpid, Word::new(-2_147_483_648)),
+        ("arg 2147483648", getpid, Word::new(2_147_483_648)),
+        ("arg -2147483649", getpid, Word::new(-2_147_483_649)),
+        ("arg max", getpid, Word::MAX),
+        ("number 2^32 + getpid", cut + getpid, Word::ZERO),
+    ];
+    for (name, n, arg) in cases {
+        let r = sys::call_w(opaque(n), &[opaque(arg)]);
+        sayln!("call_w ", name, " ", r);
+    }
+    // A negative result comes back whole, its high limb (a1) included:
+    // proc of a slot no process has.
+    let w: Words<12> = Words::new();
+    let r = sys::call_w(sys::word::SYS_PROC, &[opaque(Word::new(-5)), w.ptr_w()]);
+    sayln!("call_w proc -5 ", r);
+}
