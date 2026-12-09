@@ -78,7 +78,7 @@ use trystd::net::{self, SocketAddrV4, TcpListener, TcpStream};
 use trystd::prelude::*;
 use trystd::process::Message;
 use trystd::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use trystd::sync::{Arc, Condvar, Mutex};
+use trystd::sync::{Arc, Condvar, Mutex, PoisonError};
 use trystd::sys;
 use trystd::thread::{self, JoinHandle};
 use trystd::time::{Duration, Instant, SystemTime};
@@ -136,9 +136,9 @@ impl<T> Queue<T> {
     /// Put `item` in, waiting for room: false (and `item` dropped) once
     /// the queue is closed.
     fn push(&self, item: T) -> bool {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let mut state =
-            self.room.wait_while(state, |(q, closed)| !*closed && q.len() >= self.bound).unwrap();
+            self.room.wait_while(state, |(q, closed)| !*closed && q.len() >= self.bound).unwrap_or_else(PoisonError::into_inner);
         if state.1 {
             return false;
         }
@@ -151,7 +151,7 @@ impl<T> Queue<T> {
     /// Put `item` in if there is room: given back when the queue is full
     /// or closed.
     fn try_push(&self, item: T) -> Result<(), T> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if state.1 || state.0.len() >= self.bound {
             return Err(item);
         }
@@ -164,9 +164,9 @@ impl<T> Queue<T> {
     /// Take the oldest item, waiting for one: None once the queue is
     /// closed and empty.
     fn pop(&self) -> Option<T> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let mut state =
-            self.items.wait_while(state, |(q, closed)| q.is_empty() && !*closed).unwrap();
+            self.items.wait_while(state, |(q, closed)| q.is_empty() && !*closed).unwrap_or_else(PoisonError::into_inner);
         let item = state.0.pop_front();
         drop(state);
         if item.is_some() {
@@ -177,13 +177,13 @@ impl<T> Queue<T> {
 
     /// Let no more in, and wake every thread waiting on the queue.
     fn close(&self) {
-        self.state.lock().unwrap().1 = true;
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).1 = true;
         self.items.notify_all();
         self.room.notify_all();
     }
 
     fn is_empty(&self) -> bool {
-        self.state.lock().unwrap().0.is_empty()
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).0.is_empty()
     }
 }
 
@@ -299,7 +299,7 @@ fn run() -> Result<i32, Message> {
     });
     let theirs = shared.clone();
     let logger = thread::Builder::new().spawn(move || log_lines(&theirs.log))?;
-    *shared.logger.lock().unwrap() = Some(logger);
+    *shared.logger.lock().unwrap_or_else(PoisonError::into_inner) = Some(logger);
     for _ in 0..workers {
         let theirs = shared.clone();
         // Never joined: the last worker ends the process.
@@ -354,7 +354,7 @@ fn work(shared: &Shared) {
     }
     if shared.running.fetch_sub(1, Ordering::AcqRel) == 1 {
         shared.log.lines.close();
-        let logger = shared.logger.lock().unwrap().take();
+        let logger = shared.logger.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(logger) = logger {
             let _ = logger.join();
         }

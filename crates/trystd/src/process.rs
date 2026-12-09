@@ -520,7 +520,8 @@ impl Read for ChildStderr {
 }
 
 /// How a child ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct ExitStatus {
     how: i32,
     code: i32,
@@ -579,7 +580,8 @@ impl ExitStatus {
 }
 
 /// A process group to join (`set_group`, `set_children_group`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Group {
     /// A new one, which the process leads: its number is the process's.
     New,
@@ -683,7 +685,8 @@ impl fmt::Display for ExitStatus {
 }
 
 /// What `output` collects.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Output {
     pub status: ExitStatus,
     pub stdout: Vec<u8>,
@@ -730,7 +733,8 @@ impl<T: Termination, E: fmt::Display> Termination for Result<T, E> {
 }
 
 /// An exit code, as std's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct ExitCode(i32);
 
 impl ExitCode {

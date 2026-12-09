@@ -43,7 +43,8 @@ pub use crate::sys::{
 };
 
 /// What a signal does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Handler {
     /// Its default: end the process, stop it (SIGSTOP, SIGTSTP, SIGTTIN,
     /// SIGTTOU), or nothing (SIGCHLD, SIGCONT).
@@ -172,7 +173,8 @@ pub fn kill_w(pid: Word, sig: Word) -> io::Result<bool> {
 }
 
 /// What signalling a group did (`kill_group`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Sent {
     /// Each process of it will end.
     Ended,
@@ -213,7 +215,8 @@ pub fn raise_w(sig: Word) -> io::Result<()> {
 }
 
 /// A set of signals.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct SigSet(i32);
 
 impl SigSet {

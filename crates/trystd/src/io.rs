@@ -34,7 +34,8 @@ enum Repr {
 }
 
 /// The kind of an error, to match on, as std's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 #[non_exhaustive]
 pub enum ErrorKind {
     NotFound,
@@ -184,6 +185,7 @@ impl fmt::Display for Error {
     }
 }
 
+#[cfg(test)]
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.repr {
@@ -311,7 +313,8 @@ pub trait Write {
 }
 
 /// Where to seek from, as std's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum SeekFrom {
     Start(u64),
     End(i64),

@@ -27,7 +27,8 @@ unsafe extern "C" {
 /// at the rate real time passes, whatever is done to the time of day.
 /// Instants are only good for comparing with one another: `elapsed`,
 /// `duration_since`, and adding or taking away a `Duration`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Instant {
     secs: u64, // since the machine started
     nanos: u32, // 0 ..= 999,999,999, past secs
@@ -157,7 +158,8 @@ pub fn step_clock(micros: i64) -> crate::io::Result<()> {
 
 /// A moment in wall-clock time: seconds and nanoseconds since the Unix
 /// epoch, which may be negative for a moment before it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(test, derive(Debug))]
 pub struct SystemTime {
     secs: i64,
     nanos: u32, // 0 ..= 999,999,999, past secs
@@ -167,7 +169,8 @@ pub struct SystemTime {
 pub const UNIX_EPOCH: SystemTime = SystemTime { secs: 0, nanos: 0 };
 
 /// `duration_since` asked about a later moment: how much later it is.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub struct SystemTimeError(Duration);
 
 impl SystemTimeError {
@@ -284,7 +287,8 @@ impl core::ops::Sub<Duration> for SystemTime {
 
 /// A moment on the calendar, in UTC: the proleptic Gregorian calendar,
 /// as Unix time counts it (every day 86,400 seconds, no leap seconds).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Utc {
     pub year: i64,
     /// 1 to 12.

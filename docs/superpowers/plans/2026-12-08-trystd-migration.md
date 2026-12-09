@@ -146,6 +146,8 @@ So this plan **grows `Line` into the sink** rather than adding a second API. The
 - [ ] **Step 3: Run the full suite.**
 - [ ] **Step 4: Commit:** `trystd: Debug only in test builds; no unwrap needs it (#221)`.
 
+As landed in 2b (2026-12-09): the 39 derives are `cfg_attr(test)`, and `io::Error`'s and `PoisonError`'s own impls `cfg(test)`. Building every program without them found seven callers: `rthreads` and `httpd` (lock `unwrap`s become `unwrap_or_else(PoisonError::into_inner)`; a failed join writes a message and exits 1) and five test programs (`rstd`, `renv`, `rsig`, `rclock`, `ntpsd`). The test programs print what `{:?}` printed through `io::Line`, so no `fmt-macro` is added; `rstd`'s process state uses `State::name` ("run", as ps shows it), and `tests/test_trystd.py` expects that. `thread.rs`'s two `LOOSE.lock().unwrap()` become `poisoned()`, which writes a message and aborts. Its test cannot be written: `Mutex::lock` never returns `Err` (a panic ends the program), so the path cannot run. The message goes through `stderr().write_all`, since `io::Line` cost each thread-using program 16 to 232 trytes more (httpd the most).
+
 ### Task 5: the small libraries, docs, gates
 
 **Files:**

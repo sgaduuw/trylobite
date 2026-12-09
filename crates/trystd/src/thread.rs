@@ -92,14 +92,22 @@ impl<T> Drop for JoinHandle<T> {
     fn drop(&mut self) {
         if let Some(stack) = self.stack.take() {
             // Not joined: it runs on alone, and reap frees it later.
-            LOOSE.lock().unwrap().push((self.tid, stack));
+            let mut loose = LOOSE.lock().unwrap_or_else(|_| poisoned());
+            loose.push((self.tid, stack));
         }
     }
 }
 
+/// A lock never poisons here (`sync`: a panic ends the program), so this
+/// cannot run today; if that changes, it says so and ends the program.
+fn poisoned() -> ! {
+    let _ = io::Write::write_all(&mut io::stderr(), b"thread: a lock was poisoned\n");
+    crate::abort()
+}
+
 /// Give back the slots and stacks of loose threads that have ended.
 fn reap() {
-    let mut loose = LOOSE.lock().unwrap();
+    let mut loose = LOOSE.lock().unwrap_or_else(|_| poisoned());
     loose.retain(|&(tid, _)| sys::call(sys::SYS_JOIN, &[tid, sys::JOIN_POLL]) == sys::E_BUSY);
 }
 

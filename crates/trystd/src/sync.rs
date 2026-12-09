@@ -10,7 +10,6 @@
 //! `lock().unwrap()` reads the same.
 
 use core::cell::UnsafeCell;
-use core::fmt;
 use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -142,8 +141,9 @@ impl<T> PoisonError<T> {
     }
 }
 
-impl<T> fmt::Debug for PoisonError<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+#[cfg(test)]
+impl<T> core::fmt::Debug for PoisonError<T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("PoisonError")
     }
 }

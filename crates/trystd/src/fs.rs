@@ -13,7 +13,7 @@ use crate::sys::{self, CPath, FS, Words, word};
 use crate::time::SystemTime;
 
 /// A descriptor this program owns: closed when it is dropped.
-#[derive(Debug)]
+#[cfg_attr(test, derive(Debug))]
 pub struct OwnedFd(i32);
 
 impl OwnedFd {
@@ -140,13 +140,14 @@ impl Drop for OwnedFd {
 }
 
 /// An open file (or directory, to list).
-#[derive(Debug)]
+#[cfg_attr(test, derive(Debug))]
 pub struct File {
     fd: OwnedFd,
 }
 
 /// How to open a file, as std's: `OpenOptions::new().append(true).open(p)`.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub struct OpenOptions {
     read: bool,
     write: bool,
@@ -345,7 +346,8 @@ impl Seek for File {
 }
 
 /// What a file is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct FileType(i32);
 
 impl FileType {
@@ -359,7 +361,8 @@ impl FileType {
 }
 
 /// What stat says of a file.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Metadata {
     ino: i32,
     kind: FileType,
@@ -487,7 +490,8 @@ impl Metadata {
 }
 
 /// A file's permission bits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Permissions(u32);
 
 impl Permissions {
@@ -570,7 +574,8 @@ pub fn chown_w<P: AsRef<[u8]>>(path: P, uid: Option<Word>, gid: Option<Word>) ->
 }
 
 /// The times `set_times` gives a file: each one left as it is unless set.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Default)]
+#[cfg_attr(test, derive(Debug))]
 pub struct FileTimes {
     accessed: Option<SystemTime>,
     modified: Option<SystemTime>,
@@ -663,7 +668,8 @@ pub fn create_dir<P: AsRef<[u8]>>(path: P) -> io::Result<()> {
 
 /// How to make a directory, as std's: the mode is 0o777 less the umask
 /// unless `mode` says otherwise.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub struct DirBuilder {
     mode: u32,
 }
@@ -769,7 +775,8 @@ pub struct ReadDir {
 }
 
 /// One entry of a directory.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub struct DirEntry {
     name: String,
     ino: i32,
@@ -835,7 +842,8 @@ impl Iterator for ReadDir {
 }
 
 /// How full the disk is (FS_STATFS).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Debug))]
 pub struct FsStats {
     pub blocks: i32,
     pub blocks_free: i32,

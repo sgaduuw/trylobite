@@ -23,7 +23,8 @@ use crate::io::{self, ErrorKind, Read, Write};
 use crate::sys::{self, IP, word};
 
 /// An IPv4 address.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Ipv4Addr(u32);
 
 impl Ipv4Addr {
@@ -62,7 +63,8 @@ impl fmt::Display for Ipv4Addr {
 }
 
 /// A string that is not an address, or not an address and port.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct AddrParseError;
 
 impl fmt::Display for AddrParseError {
@@ -93,7 +95,8 @@ impl FromStr for Ipv4Addr {
 }
 
 /// An IPv4 address and a port.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(test, derive(Debug))]
 pub struct SocketAddrV4 {
     ip: Ipv4Addr,
     port: u16,
@@ -192,7 +195,8 @@ impl<T: ToSocketAddrs + ?Sized> ToSocketAddrs for &T {
 const BAD_ADDRESS: io::Error = io::Error::new(ErrorKind::InvalidInput, "invalid socket address");
 
 /// Which way to shut a connection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Shutdown {
     /// Nothing changes: the IP server cannot refuse what comes.
     Read,
@@ -202,7 +206,7 @@ pub enum Shutdown {
 }
 
 /// A TCP connection.
-#[derive(Debug)]
+#[cfg_attr(test, derive(Debug))]
 pub struct TcpStream {
     fd: OwnedFd,
     peer: SocketAddrV4,
@@ -347,7 +351,7 @@ impl Write for &TcpStream {
 }
 
 /// Taking TCP connections on a port. Dropping it stops.
-#[derive(Debug)]
+#[cfg_attr(test, derive(Debug))]
 pub struct TcpListener {
     port: u16,
 }
@@ -422,7 +426,7 @@ pub const DATAGRAM_MAX: usize = sys::DATAGRAM_MAX as usize;
 const HEADER: usize = 6;
 
 /// A UDP port of this process's.
-#[derive(Debug)]
+#[cfg_attr(test, derive(Debug))]
 pub struct UdpSocket {
     port: u16,
     timeout: i32,
@@ -516,7 +520,8 @@ pub fn local_address() -> io::Result<Ipv4Addr> {
 }
 
 /// How the IP server is set up: what `ifconfig` says and sets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct IpConfig {
     /// The machine's address,
     pub address: Ipv4Addr,

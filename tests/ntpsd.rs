@@ -32,7 +32,10 @@ fn run() -> io::Result<i32> {
         if n < 48 || got[0] & 7 != 3 {
             continue;
         }
-        let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        // A clock before 1970 has no NTP time to give: no reply.
+        let Ok(d) = SystemTime::now().duration_since(UNIX_EPOCH) else {
+            continue;
+        };
         let secs = d.as_secs() + offset + NTP_UNIX;
         let frac = ((d.subsec_micros() as u64) << 32) / 1_000_000;
         let mut stamp = [0u8; 8];
