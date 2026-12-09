@@ -40,6 +40,12 @@ static mut THREADED: bool = false;
 
 /// Note that the program is about to have more than one thread.
 pub(crate) fn threaded() {
+    // Every spawn makes this store, so once threads run it can meet a
+    // reader (`needed`): a data race in Rust's model, which this relies on
+    // being harmless on detrytus. An AtomicBool would cost every lock and
+    // unlock a detrytus atomic, which takes a lock of its own.
+    // SAFETY: a volatile store of one bool, one instruction (st), and every
+    // store after the first writes the true that is already there.
     unsafe { core::ptr::addr_of_mut!(THREADED).write_volatile(true) }
 }
 
@@ -61,6 +67,7 @@ impl LibLock {
     /// Whether to lock: once threads may run, for good. A thread that
     /// took it unlocked before the first spawn has let it go by then.
     fn needed() -> bool {
+        // SAFETY: a volatile load of one bool (lt), as `threaded` explains.
         unsafe { core::ptr::addr_of!(THREADED).read_volatile() }
     }
 
@@ -149,7 +156,11 @@ pub struct Mutex<T: ?Sized> {
     data: UnsafeCell<T>,
 }
 
+// SAFETY: as std's Mutex. The value is reached only through a
+// MutexGuard, which exists only while its thread holds `raw`, so one
+// thread at a time; T: Send lets that thread be another one.
 unsafe impl<T: ?Sized + Send> Send for Mutex<T> {}
+// SAFETY: as for Send above.
 unsafe impl<T: ?Sized + Send> Sync for Mutex<T> {}
 
 impl<T> Mutex<T> {
@@ -197,12 +208,15 @@ pub struct MutexGuard<'a, T: ?Sized> {
 impl<T: ?Sized> Deref for MutexGuard<'_, T> {
     type Target = T;
     fn deref(&self) -> &T {
+        // SAFETY: this guard exists only while its thread holds the lock.
         unsafe { &*self.lock.data.get() }
     }
 }
 
 impl<T: ?Sized> DerefMut for MutexGuard<'_, T> {
     fn deref_mut(&mut self) -> &mut T {
+        // SAFETY: as `deref`; `&mut self` makes this the only reference
+        // through the guard.
         unsafe { &mut *self.lock.data.get() }
     }
 }

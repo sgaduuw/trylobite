@@ -139,7 +139,6 @@ crates/trystd/src/signal.rs	int-binary	24
 crates/trystd/src/sync.rs	alloc-other	1
 crates/trystd/src/sync.rs	core-fmt	4
 crates/trystd/src/sync.rs	int-binary	9
-crates/trystd/src/sync.rs	unsafe-no-safety	6
 crates/trystd/src/sys.rs	derive-debug	1
 crates/trystd/src/sys.rs	int-binary	82
 crates/trystd/src/thread.rs	alloc-other	3
