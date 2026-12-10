@@ -89,14 +89,16 @@ def test_abort_ends_with_a_panics_code():
 
 @pytest.mark.xfail(
     strict=True,
-    reason="#241 step 2: a handler's own calls share the words at tp, so the "
-    "cut-short call is made again with the handler's last words",
+    reason="a handler calling on the words at tp leaves the cut-short call "
+    "the handler's last words: why trystd's entry gives a handler its own "
+    "(signal_words, #241; tests/test_signals.py)",
 )
 def test_a_handler_calling_through_the_entry_leaves_the_cut_call_its_arguments():
-    # As trystd's signal entry ends (crates/trystd/src/signal.rs, entry):
-    # sigreturn through the entry. The recv the signal cut short must go
-    # again with its own words and get init's 42; today it makes the
-    # handler's sigreturn again, and the child never ends.
+    # A handler that calls on the thread's own words, as trystd's entry
+    # did before it moved tp (crates/trystd/src/signal.rs, entry). The
+    # recv the signal cut short would go again with its own words and get
+    # init's 42; instead it makes the handler's sigreturn again, and the
+    # child never ends.
     prog = child(
         f"""        la    tp, c_words
         {catch("SIGUSR1", "g_h")}

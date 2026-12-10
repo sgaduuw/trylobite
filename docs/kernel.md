@@ -722,7 +722,10 @@ control), and the console server's to a background read it sends
 `SIGTTIN` (The console). Either way nothing of the call happened, and
 `E_INTR` always means: call again. trystd's entry keeps a call's
 arguments to call again with, since a descriptor call (`read`,
-`iocall`) comes back with its registers made a `call`'s.
+`iocall`) comes back with its registers made a `call`'s. trysys's keeps
+them in the thread's six words at `tp`, so trystd's signal entry runs
+the handler with `tp` at six words of its own (`signal_words`), and
+sigreturn gives the thread its `tp` back.
 
 A call a server holds is not cut short: part of it may have happened
 (some of a write gone into a pipe), and only the server knows. When no
@@ -896,6 +899,8 @@ trystd has the calls as `users::cred`, `getuid`, `geteuid`, `getgid`,
 `setgroups`, and reads `/etc/passwd` and `/etc/group` (`user_by_uid`,
 `user_by_name`, `group_by_gid`, `groups_of`): lines of
 `name:x:uid:gid:gecos:home:shell` and `name:x:gid:member,member`.
+Its ids are 0 to i32::MAX, its word forms included: the kernel holds a
+whole word, but trystd reads an id cut to 32 bits until #223.
 `bin/id` and `bin/whoami` say who a process is.
 
 **Logging in.** Passwords are in `/etc/shadow`, a line per user,

@@ -13,7 +13,7 @@
 
         .section program, V_USER, V_USER
         .gp   USER_GP                  # set by spawnw
-_start: la    tp, rt$more              # the first thread's own words (sys)
+_start: la    tp, rt$more              # the first thread's own words (syscall, sys)
         la    t0, rt$argc              # its environment, for trystd's env
         sw    a2, 6(t0)
         mv    s1, a0
@@ -55,10 +55,9 @@ _start: la    tp, rt$more              # the first thread's own words (sys)
         li    a0, SYS_EXIT
         sys
 
-# abort(): what a panic does.
-abort:  li    a1, RUST_PANIC
-        li    a0, SYS_EXIT
-        sys
+# syscall, rt_words and abort (what a panic does): the system-call
+# entry Rust shares with the servers, over six words at tp (#241).
+        .include "rust-sys.s"
 
 # exit(code): end the program; code is an i32.
 exit:   li    t0, I32_SIGN
@@ -114,19 +113,15 @@ on_stack:
 
 # sys(n, a, b, c, d, e): system call n with a to e in a1 to a5, each an
 # i32 taken signed (so -1 is FOR_SELF, not 2^32 - 1), and an address
-# below 2^31 as it is: a0, read as an i32 (sys) or whole as an i64
-# (sysw, below). sysu(n, a, b, c, d, e) is the same
+# below 2^31 as it is: a0, as an i32. sysu(n, a, b, c, d, e) is the same
 # with a to e taken unsigned, for an IPv4 address of 2^31 or more. What
 # the call leaves in a1 to a3 is kept for sys_more(k) (crates/trystd),
-# in three words at tp: each thread's own, so that threads calling at
-# once do not take each other's (rt$more for the first, which _start
-# points tp at; trystd's thread::spawn gives each other its own).
-# The result goes back as the two limbs Rust returns an i64 in (detrytus
-# abi.md 2.3, rust.md, Wide integers): a0's low 32 bits in a0, the rest
-# in a1. An i32 result reads a0 alone, so sys and sysw are one entry,
-# told apart only by what trystd declares each to return (sys::call and
-# sys::call_w). Until #221 every result was cut to its low 32 bits.
-sysw:
+# in the first three of the six words at tp, which syscall uses whole:
+# each thread's own, so that threads calling at once do not take each
+# other's (rt$more for the first, which _start points tp at; trystd's
+# thread::spawn gives each other its own). The forms that take and give
+# whole words go through syscall (lib/rust-sys.s, crates/trysys); these
+# stay for the i32 forms until #223.
 sys:    li    t0, I32_SIGN
         bxor  a1, a1, t0
         sub   a1, a1, t0
@@ -158,13 +153,17 @@ sysu:   mv    t1, a0
         sw    a2, 3(tp)
         sw    a3, 6(tp)
         li    t0, I32_MASK
-        band  t1, a0, t0               # the low 32 bits
-        sub   a1, a0, t1
-        li    t2, 4294967296           # 2^32: exact, the low bits are gone
-        div   a1, a1, t2
-        band  a1, a1, t0               # the rest, as an i64's high limb
-        mv    a0, t1
+        band  a0, a0, t0
         ret
+
+# signal_words(sig, frame, run): run(sig, frame), with tp at six words
+# of its own just below sp. A caught signal's handler runs on them, so
+# its calls leave the words of the call the signal cut short, which
+# syscall makes again from them (#241). sigreturn gives tp back.
+signal_words:
+        addi  sp, sp, -18
+        mv    tp, sp
+        jalr  zero, 0(a2)
 
 # clock(): the time of day (SYS_CLOCK), split for Rust, whose i64 is
 # two limbs: the seconds' low 32 bits as a u32; after it, sys_more(0)
@@ -333,9 +332,8 @@ envp:   la    t0, rt$argc
         ret
 
         .align 1
-rt$more: .word 0                        # a1, a2 and a3 (sys), the first thread's
-        .word 0
-        .word 0
+rt$more: .words 6                       # the first thread's own: a0 to a5
+                                        # (syscall), a1 to a3 (sys)
 rt$argc: .word 0                        # argc, then argv, then envp
         .word 0
         .word 0

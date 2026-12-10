@@ -113,8 +113,9 @@ pub fn set_inherit(fd: i32, inherit: bool) -> io::Result<()> {
     sys::check(sys::call(sys::SYS_FDFLAGS, &[fd, flags])).map(|_| ())
 }
 
-// The same in words (#221): a number past an i32 is E_INVAL, without the
-// call (sys::call_w), rather than the descriptor it would be cut to.
+// The same in words (#221): a number past an i32 reaches the kernel whole
+// (#241), which answers E_BADF, rather than the descriptor it would be
+// cut to.
 
 pub fn dup2_w(fd: Word, to: Word) -> io::Result<()> {
     sys::check_w(sys::call_w(word::SYS_DUP2, &[fd, to])).map(|_| ())
@@ -332,11 +333,8 @@ impl Seek for File {
             SeekFrom::Current(n) => (Some(n), word::SEEK_CUR),
             SeekFrom::End(n) => (Some(n), word::SEEK_END),
         };
-        // An offset past an i32 is E_INVAL, here or in call_w. The reply
-        // is read whole, but fsd still cuts it to an i32 when it replies
-        // (servers/fsd/src/sys.rs), so a position of 2^31 or more is
-        // still an error until system-call arguments are whole words
-        // (#241).
+        // An offset past a word is E_INVAL; the rest crosses whole, both
+        // ways (#241).
         let offset = offset.and_then(Word::from_i64);
         let offset = offset.ok_or(io::Error::from_raw_w(word::E_INVAL))?;
         let args = [self.fd.raw_w(), word::IO_LSEEK, offset, whence];
@@ -568,11 +566,13 @@ pub fn chown<P: AsRef<[u8]>>(path: P, uid: Option<i32>, gid: Option<i32>) -> io:
     FS.call(sys::FS_CHOWN, &[path.ptr(), uid, gid]).map(|_| ())
 }
 
-/// `chown` in words: an id past an i32 is E_INVAL, rather than the id it
-/// would be cut to (2^32 - 1 to -1, KEEP_ID: no change).
+/// `chown` in words: an id outside 0 to i32::MAX (or KEEP_ID) is E_INVAL
+/// (`users::check_id`): ids stay at i32 until #223.
 pub fn chown_w<P: AsRef<[u8]>>(path: P, uid: Option<Word>, gid: Option<Word>) -> io::Result<()> {
     let path = CPath::new(path.as_ref())?;
     let id = |v: Option<Word>| v.unwrap_or(word::KEEP_ID);
+    crate::users::check_id(id(uid))?;
+    crate::users::check_id(id(gid))?;
     FS.call_w(word::FS_CHOWN, &[path.ptr_w(), id(uid), id(gid)]).map(|_| ())
 }
 

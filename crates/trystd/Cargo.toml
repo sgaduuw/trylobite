@@ -10,6 +10,7 @@ path = "src/lib.rs"
 
 [dependencies]
 trynum = { path = "../trynum" }
+trysys = { path = "../trysys" }
 
 # Debug on trynum's types, for the tests' assert_eq! only: nothing built
 # for detrytus carries it (crates/trynum/src/lib.rs says why).

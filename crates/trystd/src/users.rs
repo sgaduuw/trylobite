@@ -490,10 +490,21 @@ pub fn getegid_w() -> Word {
     own().egid_w()
 }
 
+/// An id a twin passes on: KEEP_ID, or 0 to i32::MAX; else E_INVAL. Ids
+/// stay at i32 until #223 widens them with the readers, which cut a word
+/// to 32 bits: an id of 2^32 would read back as root's 0.
+pub(crate) fn check_id(id: Word) -> io::Result<()> {
+    match id.to_i32() {
+        Some(v) if v >= sys::KEEP_ID => Ok(()),
+        _ => Err(io::Error::from_raw_w(word::E_INVAL)),
+    }
+}
+
 /// `setresuid` with words.
 pub fn setresuid_w(ruid: Option<Word>, euid: Option<Word>, suid: Option<Word>) -> io::Result<()> {
     // None is KEEP_ID, -1, the kernel's encoding: an id of -1 keeps the old one too.
     let ids = [ruid, euid, suid].map(|x| x.unwrap_or(word::KEEP_ID));
+    ids.iter().try_for_each(|&id| check_id(id))?;
     sys::check_w(sys::call_w(word::SYS_SETUID, &ids)).map(|_| ())
 }
 
@@ -501,6 +512,7 @@ pub fn setresuid_w(ruid: Option<Word>, euid: Option<Word>, suid: Option<Word>) -
 pub fn setresgid_w(rgid: Option<Word>, egid: Option<Word>, sgid: Option<Word>) -> io::Result<()> {
     // None is KEEP_ID, -1, as in `setresuid_w`.
     let ids = [rgid, egid, sgid].map(|x| x.unwrap_or(word::KEEP_ID));
+    ids.iter().try_for_each(|&id| check_id(id))?;
     sys::check_w(sys::call_w(word::SYS_SETGID, &ids)).map(|_| ())
 }
 
@@ -512,13 +524,18 @@ pub fn setgid_w(gid: Word) -> io::Result<()> {
     setresgid_w(Some(gid), Some(gid), Some(gid))
 }
 
-/// `setgroups` with words.
+/// `setgroups` with words: a group outside 0 to i32::MAX is E_INVAL,
+/// as `check_id`, before any reaches the kernel.
 pub fn setgroups_w(groups: &[Word]) -> io::Result<()> {
     let mut w: Words<{ 3 * index::NGROUPS + 4 }> = Words::new();
     if groups.len() > index::NGROUPS {
         return Err(io::Error::from_raw_w(word::E_INVAL));
     }
     for (k, &g) in groups.iter().enumerate() {
+        if g < Word::ZERO {
+            return Err(io::Error::from_raw_w(word::E_INVAL));
+        }
+        check_id(g)?;
         w.set_word_w(3 * k, g);
     }
     let args = [w.ptr_w(), sys::len_w(groups.len())];
