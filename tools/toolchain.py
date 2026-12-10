@@ -118,7 +118,7 @@ def cargo_home() -> Path:
     return Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
 
 
-def link_root(project: Path, root: Path = ROOT) -> None:
+def link_root(project: Path) -> None:
     """Make `project/root` a link to the checkout, so that its Cargo.toml
     can name the checkout's crates as `root/crates/NAME`. Cargo hashes a
     path dependency inside the project relative to it, and one outside by
@@ -126,9 +126,8 @@ def link_root(project: Path, root: Path = ROOT) -> None:
     named by absolute path, one commit builds differently in each worktree
     (#248)."""
     link = project / "root"
-    if not link.is_symlink() or link.readlink() != root:
-        link.unlink(missing_ok=True)
-        link.symlink_to(root)
+    link.unlink(missing_ok=True)
+    link.symlink_to(ROOT)
 
 
 def cargo_env(cwd: Path, target_dir: Path) -> tuple[dict[str, str], Path]:

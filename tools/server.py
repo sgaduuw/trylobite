@@ -123,13 +123,10 @@ def project(server: Server) -> Path:
     """The server's crate as cargo builds it: in the work directory, with
     its manifest naming the crates beside it through `root`
     (toolchain.link_root), so that the build does not depend on where the
-    checkout is (#248). Its sources and lock are the crate's own: a lock
-    cargo changes is written back."""
+    checkout is (#248). Its sources and lock are the crate's own, linked."""
     where = work_dir(server) / "project"
     where.mkdir(parents=True, exist_ok=True)
     manifest = (server.crate / "Cargo.toml").read_text()
-    if "../../crates/" not in manifest:
-        raise BuildError(f"{server.name}'s Cargo.toml names no ../../crates/")
     (where / "Cargo.toml").write_text(manifest.replace("../../crates/", "root/crates/"))
     toolchain.link_root(where)
     # Linked too: the sources; the pinned toolchain, which rustup reads
@@ -139,10 +136,10 @@ def project(server: Server) -> Path:
         ("src", server.crate / "src"),
         ("rust-toolchain.toml", toolchain.TOOLCHAIN_FILE),
         ("include", ROOT / "include"),
+        ("Cargo.lock", server.crate / "Cargo.lock"),  # cargo writes through it
     ):
         (where / name).unlink(missing_ok=True)
         (where / name).symlink_to(to)
-    shutil.copyfile(server.crate / "Cargo.lock", where / "Cargo.lock")
     return where
 
 
@@ -167,10 +164,6 @@ def rust_ir(server: Server) -> list[Path]:
         cwd=where,
         env=env,
     )
-    if (where / "Cargo.lock").read_bytes() != (
-        server.crate / "Cargo.lock"
-    ).read_bytes():
-        shutil.copyfile(where / "Cargo.lock", server.crate / "Cargo.lock")
     # Where cargo leaves the IR moved in 1.100, so look under the whole
     # release directory.
     release = target / RUST_TARGET / "release"
