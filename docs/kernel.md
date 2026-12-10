@@ -1117,8 +1117,9 @@ finished still stops. Without a link, sends and receives fail with
 
 Above it, the **IP server** registers as `ip`, protocol `IP_PROTOCOL`:
 the TCP/IP stack. It is Rust, `servers/ipd`, built as the file
-server is (`tools/server.py`), with its stubs and buffers in
-`servers/ipd/ipd.s` and the leaves that file includes: the checksum
+server is (`tools/server.py`), making its system calls through
+`crates/trysys` in whole words, with its buffers in `servers/ipd/ipd.s`
+and the leaves that file includes: the checksum
 (`ip_sum.s`, one `bsum`), the copy (`ip_copy.s`, one `tmove`) and a
 header field's load and store in network order (`ip_order.s`, `bldn`
 and `bstn`), ISA 0.15 instructions Rust cannot emit. It speaks ARP and ICMP

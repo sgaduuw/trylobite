@@ -63,7 +63,7 @@ KERNEL_SOURCES := $(shell find kernel/rust -type f -not -path '*/target/*') crat
 FSD_RUST := servers/fsd/fsd-rust.s
 FSD_SOURCES := $(shell find servers/fsd crates/tryfs crates/trysys crates/trynum -type f -not -path '*/target/*' -not -name '*.s') crates/trystd/build.rs include/layout.s lib/rust-sys.s
 IPD_RUST := servers/ipd/ipd-rust.s
-IPD_SOURCES := $(shell find servers/ipd -type f -not -path '*/target/*' -not -name '*.s') crates/trystd/build.rs include/layout.s
+IPD_SOURCES := $(shell find servers/ipd crates/trysys crates/trynum -type f -not -path '*/target/*' -not -name '*.s') crates/trystd/build.rs include/layout.s lib/rust-sys.s
 SERVERS_RUST := $(FSD_RUST) $(IPD_RUST)
 
 # One directory a program, named as the program is on the disk, with its

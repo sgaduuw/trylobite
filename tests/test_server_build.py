@@ -27,7 +27,7 @@ def test_the_ip_server_is_described():
     assert ipd.crate == server.ROOT / "servers" / "ipd"
     assert ipd.out == server.ROOT / "servers" / "ipd" / "ipd-rust.s"
     assert (ipd.entry, ipd.prefix) == ("ipd_main", "ip$")
-    assert ipd.crates == ("ipd", "core")
+    assert ipd.crates == ("ipd", "trysys", "trynum", "core")
     assert ipd.asm == tuple(
         server.ROOT / "servers" / "ipd" / f
         for f in ("ipd.s", "ip_sum.s", "ip_copy.s", "ip_order.s", "ip_rt.s")
@@ -36,14 +36,16 @@ def test_the_ip_server_is_described():
     assert ipd.stack_pages_symbol == "IP_STACK_PAGES"
 
 
-def test_the_file_servers_translation_has_its_own_system_call_entry():
+@pytest.mark.parametrize("name", ["fsd", "ipd"])
+def test_each_servers_translation_has_its_own_system_call_entry(name):
     # lib/rust-sys.s, prefixed as the translation (conftest built it):
     # its labels, and never the instruction its entry makes.
-    text = server.SERVERS["fsd"].out.read_text()
+    s = server.SERVERS[name]
+    text = s.out.read_text()
     for label in ("syscall", "rt_words", "abort"):
-        assert text.count(f"\nfs${label}:") == 1
+        assert text.count(f"\n{s.prefix}{label}:") == 1
     assert "\n        sys\n" in text
-    assert "fs$sys\n" not in text
+    assert f"{s.prefix}sys\n" not in text
 
 
 def test_each_server_has_its_own_work_directory():

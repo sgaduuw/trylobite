@@ -1274,6 +1274,7 @@ def test_a_tcp_read_that_cannot_copy_out_leaves_the_octets():
 
 
 FAR = 1 << 40  # an address past what an i32 holds: no process has it
+WRAP = 1 << 32  # what an i32 cut drops: rbuf + WRAP, cut, would be rbuf
 
 
 def test_read_into_a_faulting_buffer():
@@ -1281,15 +1282,18 @@ def test_read_into_a_faulting_buffer():
     # either way, is E_FAULT and takes nothing: the next read, into a good
     # buffer, gets the octets (asking for FAR, a word past an i32: what
     # there is), and the connection lives on, carrying data the other way
-    # and then its end.
+    # and then its end. A buffer 2^32 past a good one is as far: whole
+    # words reach the kernel (#241), not the good buffer they cut to.
     result = run(
         report(
             ip_call("IP_LISTEN", 9000, 0),
             ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
             ip_call("IP_ACCEPT") + "\n        mv    s2, a0",
+            io("SYS_WRITE", "s1", f"hello + {WRAP}", 5),
             io("SYS_WRITE", "s1", "hello", 5),
             io("SYS_READ", "s2", str(FAR), 5),
             io("SYS_READ", "s2", str(-FAR), 5),
+            io("SYS_READ", "s2", f"rbuf + {WRAP}", 5),
             io("SYS_READ", "s2", "rbuf", FAR),
             tryte_at("rbuf", 4),
             io("SYS_WRITE", "s2", "hello", 2),
@@ -1301,8 +1305,39 @@ def test_read_into_a_faulting_buffer():
         )
     )
     assert said(result) == [
-        *(0, 0, 1, 5),
-        *(L["E_FAULT"], L["E_FAULT"], 5, ord("o"), 2, 2, 0, 0, 0),
+        *(0, 0, 1, L["E_FAULT"], 5),
+        *(L["E_FAULT"], L["E_FAULT"], L["E_FAULT"], 5, ord("o"), 2, 2, 0, 0, 0),
+    ], result.console
+
+
+WORD_MAX = (3**27 - 1) // 2  # the largest word
+
+
+def test_a_buffer_at_a_words_end_faults():
+    # ipd passes a client's buffer address on whole (#241), so the
+    # kernel sees the ends of the word range too: each is E_FAULT and
+    # takes nothing, and the octets still come to a good buffer.
+    result = run(
+        report(
+            ip_call("IP_LISTEN", 9000, 0),
+            ip_call("IP_CONNECT", OURS, 9000) + "\n        mv    s1, a0",
+            ip_call("IP_ACCEPT") + "\n        mv    s2, a0",
+            io("SYS_WRITE", "s1", str(WORD_MAX), 5),
+            io("SYS_WRITE", "s1", str(WORD_MAX - 2), 5),
+            io("SYS_WRITE", "s1", str(-WORD_MAX), 5),
+            io("SYS_WRITE", "s1", "hello", 5),
+            io("SYS_READ", "s2", str(WORD_MAX), 5),
+            io("SYS_READ", "s2", str(-WORD_MAX), 5),
+            io("SYS_READ", "s2", "rbuf", 5),
+            tryte_at("rbuf", 4),
+            close("s1"),
+            close("s2"),
+            data='hello: .ascii "hello"\n' + RBUF,
+        )
+    )
+    assert said(result) == [
+        *(0, 0, 1, L["E_FAULT"], L["E_FAULT"], L["E_FAULT"], 5),
+        *(L["E_FAULT"], L["E_FAULT"], 5, ord("o"), 0, 0),
     ], result.console
 
 

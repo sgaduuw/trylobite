@@ -11,6 +11,8 @@ path = "src/lib.rs"
 crate-type = ["staticlib"]
 
 [dependencies]
+trynum = { path = "../../crates/trynum" }
+trysys = { path = "../../crates/trysys" }
 
 [profile.release]
 panic = "abort"
