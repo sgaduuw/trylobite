@@ -81,9 +81,15 @@ Settled elsewhere, recorded here:
 
 ## Measuring (every PR)
 
-Until #248 is settled, a size used for a page decision comes from a **clean build**: an empty `TRYLOBITE_CACHE`, and a fresh Rust work directory for each program. The cache and the reused work directory have given sizes a fresh build does not (#248).
+A program's size depends on the checkout's absolute path (#248). Cargo hashes a path dependency's absolute path into its metadata, which changes the mangled names and so the layout. The same commit built at two paths differed by about 40 trytes (httpd: 62,300 and 62,340). A rebuild at the same path is identical. The cache's key ignores the path, so one worktree can read a program another path built.
 
-- Measure at the PR's base on main, then at its head, with the scripts in the Appendix.
+Until #248 is fixed:
+- Measure the base and every PR from **one fixed checkout path**, and record that path with the table. Never compare numbers from different paths.
+- Build **clean**: an empty `TRYLOBITE_CACHE`, and a fresh Rust work directory for each program.
+- Treat a program within about 60 trytes of its next page as at risk, whatever the measurement says.
+- When the fix lands, sizes may move by tens of trytes. Measure the base again then, before the next PR's comparison.
+
+- Measure at the PR's base on main, then at its head, from the same checkout path, with the scripts in the Appendix.
 - Sizes: every program of `bin/`, `sbin/` and `tests/*.rs`, as trytes, the page its image ends in, and the trytes to spare before the next page.
 - Benchmark: `TRYLOBITE_CACHE=<that run's cache> make benchmark`. Check that the cache gained no entry. A new entry means make built a program in a reused work directory, so the run does not count.
 - Report in the PR: the benchmark before and after, and every program whose size changed, with its spare room.
@@ -99,7 +105,7 @@ Stop and go back to the owner when:
 ## Baseline (c46fdaa, 2026-12-10)
 
 - `make benchmark`: **191,528,948 steps**, from a cache of clean builds.
-- Every program built clean twice, with identical sizes both times. The full table stays outside the repository, with the measurement notes. Each PR measures its own base again.
+- Every program built clean twice at one checkout path, with identical sizes both times. The full table, with its path, stays outside the repository with the measurement notes. Each PR measures its own base again.
 - Subset counts today (`tools/rust-subset-baseline.txt`):
   - `bin/`: `int-binary` 506, `fmt-macro` 51, `alloc-other` 19, `float` 19, `derive-debug` 3, `core-fmt` 2, `unsafe-no-safety` 1.
   - `sbin/`: `int-binary` 191, `fmt-macro` 57, `alloc-other` 15, `core-fmt` 2, `unsafe-no-safety` 2.
@@ -128,7 +134,7 @@ The tightest programs (trytes to spare before the next page):
 
 `passwd` has 2,805 spare since #221's 2c, and `sshd` 6,579. Every other program has more than 2,000.
 
-**Scratch measurements** (c46fdaa, clean builds, not committed). They give the size estimates below:
+**Scratch measurements** (c46fdaa, clean builds, not committed). They were built in a scratch worktree at another path than the base, so each figure may be off by about 40 trytes (#248). They give the size estimates below:
 
 | Change | Effect |
 |---|---:|
