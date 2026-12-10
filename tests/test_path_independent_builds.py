@@ -17,16 +17,17 @@ import pytest
 from tools import fs
 
 # What a build reads, so that a copy of the checkout is small.
-NEEDED = ("crates", "include", "lib", "tools", "servers", "bin/hello")
+NEEDED = ("crates", "include", "lib", "tools", "servers", "kernel", "bin/hello")
 NEEDED_FILES = ("rust-toolchain.toml", "detrytus.rev")
 
 # Run in a copy of the checkout, printing a digest of what it builds. A
-# program's IR (the mangled names are what move), a server's translation
-# without its comments, which name the build directory.
+# program's IR (the mangled names are what move), a server's or the
+# kernel's translation without its comments, which name the build
+# directory.
 SCRIPT = """
 import hashlib, sys
 from pathlib import Path
-from tools import fs, server
+from tools import fs, kernel, server
 
 what = sys.argv[1]
 digest = hashlib.sha256()
@@ -35,7 +36,10 @@ if what == "program":
         digest.update(ll.read_bytes())
 else:
     out = Path("out.s")
-    server.build(what, out)
+    if what == "kernel":
+        kernel.build(out)
+    else:
+        server.build(what, out)
     for line in out.read_text().splitlines():
         if not line.startswith("#"):
             digest.update(line.encode())
@@ -80,7 +84,7 @@ def start(root, what):
     )
 
 
-@pytest.mark.parametrize("what", ["program", "fsd", "ipd"])
+@pytest.mark.parametrize("what", ["program", "fsd", "ipd", "kernel"])
 def test_a_build_is_the_same_in_two_checkouts_at_different_paths(tmp_path, what):
     roots = [checkout_copy(tmp_path, "a"), checkout_copy(tmp_path, "longer-name")]
     builds = [start(root, what) for root in roots]  # at once: each is slow
