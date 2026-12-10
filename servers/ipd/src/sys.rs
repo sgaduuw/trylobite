@@ -1,25 +1,13 @@
-//! The kernel's calls, through servers/ipd/ipd.s's stubs, as the file
-//! server has them (servers/fsd/src/sys.rs): `ip_sys` takes each
-//! argument as a signed i32, and leaves a1 to a5 for `ip_more`. Words
-//! that may not fit an i32 go through memory, with detrytus' word
-//! builtins, in a buffer servers/ipd/ipd.s lays out word-aligned, which Rust
-//! cannot do itself: a message's words, both ways, since an address is
-//! up to 2^32 - 1 and a word past that must reach the server whole to be
-//! refused; and a time.
+//! The kernel's calls, in whole words through crates/trysys, as the file
+//! server has them (servers/fsd/src/sys.rs), and the leaves of
+//! servers/ipd/ipd.s. A number read from trytes with their signs comes
+//! back through memory, with detrytus' word builtins, in a buffer
+//! servers/ipd/ipd.s lays out word-aligned, which Rust cannot do itself.
 
 use crate::layout::*;
+use trynum::Word;
 
 unsafe extern "C" {
-    fn ip_sys(n: i32, a1: i32, a2: i32, a3: i32, a4: i32, a5: i32) -> i32;
-    fn ip_more(k: i32) -> i32;
-    fn ip_exit(code: i32) -> !;
-    /// SYS_RECEIVE: a0 to a5 as six words at `out`.
-    fn ip_receive(out: *mut u8);
-    /// SYS_REPLY to `to` with the four words at `w`: a0, as an i32.
-    fn ip_reply(to: i32, w: *const u8) -> i32;
-    /// SYS_ALARM for the time whose low and high words are at `at`, as a
-    /// NOTE_ALARM notice: a0, as an i32.
-    fn ip_alarm(at: *const u8) -> i32;
     /// The Internet checksum of `n` octets at `p`, starting from the sum
     /// `start` (servers/ipd/ip_sum.s).
     fn ip_sum(p: *const u8, n: i32, start: i32) -> i32;
@@ -41,24 +29,34 @@ unsafe extern "C" {
     fn csrr(csr: i32) -> i64;
     #[link_name = "detrytus.lw"]
     fn lw(p: *const u8) -> i64;
-    #[link_name = "detrytus.sw"]
-    fn sw(p: *mut u8, w: i64);
     /// The word-aligned buffer (servers/ipd/ipd.s).
     static ip_words: u8;
 }
 
-/// System call `n`: its a0.
-pub fn call(n: i64, a1: i64, a2: i64, a3: i64, a4: i64, a5: i64) -> i64 {
-    unsafe { ip_sys(n as i32, a1 as i32, a2 as i32, a3 as i32, a4 as i32, a5 as i32) as i64 }
+/// A word the server holds as an i64 until its own move to trynum.
+#[inline(always)]
+fn w(v: i64) -> Word {
+    // Every i64 the server passes is a word: a call's result, a word a
+    // message carried, a constant, or an address. A client's address with
+    // a piece's offset on it (held.rs) may step past a word's end: the
+    // join wraps it to an address the kernel refuses with E_FAULT, as any
+    // bad one.
+    // SAFETY: as above. Not Word::new: its panic would end the server.
+    unsafe { Word::from_i64_unchecked(v) }
 }
 
-/// What the last call left in a1 (k = 0) to a5 (k = 4).
-pub fn more(k: i32) -> i64 {
-    unsafe { ip_more(k) as i64 }
+/// System call `n`: its a0, whole.
+pub fn call(n: i64, a1: i64, a2: i64, a3: i64, a4: i64, a5: i64) -> i64 {
+    trysys::call(w(n), &[w(a1), w(a2), w(a3), w(a4), w(a5)]).to_i64()
+}
+
+/// What the last call left in a1 (k = 0) to a5 (k = 4), whole.
+pub fn more(k: usize) -> i64 {
+    trysys::more(k).to_i64()
 }
 
 pub fn exit(code: i64) -> ! {
-    unsafe { ip_exit(code as i32) }
+    trysys::exit(w(code))
 }
 
 /// A message receive gave: who sent it (FROM_KERNEL for a notice), its
@@ -72,39 +70,24 @@ pub struct Message {
 
 /// Wait for a call or a notice.
 pub fn receive() -> Message {
-    let w = words();
-    unsafe { ip_receive(w) };
-    Message {
-        from: word(w, 0),
-        op: word(w, 1),
-        a: [word(w, 2), word(w, 3), word(w, 4)],
-    }
+    let from = call(SYS_RECEIVE, 0, 0, 0, 0, 0);
+    Message { from, op: more(0), a: [more(1), more(2), more(3)] }
 }
 
 /// Answer the call of `to` with four words: 0, E_NOPROC.
 pub fn reply(to: i64, answer: [i64; 4]) -> i64 {
-    let w = words();
-    for (i, &x) in answer.iter().enumerate() {
-        set_word(w, i, x);
-    }
-    unsafe { ip_reply(to as i32, w) as i64 }
+    let [a, b, c, d] = answer;
+    call(SYS_REPLY, to, a, b, c, d)
 }
 
 /// Copy `n` trytes from `from` in process `pid`, whose call is held, to
-/// `to`: 0, E_NOPROC, E_FAULT. An address past an i32, which `call`
-/// cannot pass whole, is nowhere the process has: E_FAULT.
+/// `to`: 0, E_NOPROC, E_FAULT (an address the process does not have).
 pub fn copyin(pid: i64, from: i64, to: *mut u8, n: usize) -> i64 {
-    if from != from as i32 as i64 {
-        return E_FAULT;
-    }
     call(SYS_COPYIN, pid, from, addr(to), n as i64, 0)
 }
 
 /// Copy `n` trytes from `from` to `to` in process `pid`: as copyin.
 pub fn copyout(pid: i64, from: *const u8, to: i64, n: usize) -> i64 {
-    if to != to as i32 as i64 {
-        return E_FAULT;
-    }
     call(SYS_COPYOUT, pid, addr(from), to, n as i64, 0)
 }
 
@@ -133,10 +116,7 @@ pub fn brk(end: i64) -> i64 {
 /// A NOTE_ALARM notice when the clock reaches the time whose low and
 /// high words are `low` and `high` (NO_ALARM, 0 cancels it): 0, E_INVAL.
 pub fn alarm(low: i64, high: i64) -> i64 {
-    let w = words();
-    set_word(w, 0, low);
-    set_word(w, 1, high);
-    unsafe { ip_alarm(w) as i64 }
+    call(SYS_ALARM, low, high, ALARM_NOTICE, 0, 0)
 }
 
 /// The wall clock, the `time` CSR (detrytus isa.md 8.2): its low word,
@@ -217,11 +197,6 @@ pub fn copy(from: *const u8, to: *mut u8, n: usize) {
 #[inline(always)]
 pub fn word(p: *const u8, i: usize) -> i64 {
     unsafe { lw(p.wrapping_add(3 * i)) }
-}
-
-#[inline(always)]
-pub fn set_word(p: *mut u8, i: usize, w: i64) {
-    unsafe { sw(p.wrapping_add(3 * i), w) }
 }
 
 /// The words buffer: its first word's address (a word's centre).

@@ -5,3 +5,18 @@ version = 4
 [[package]]
 name = "ipd"
 version = "0.1.0"
+dependencies = [
+ "trynum",
+ "trysys",
+]
+
+[[package]]
+name = "trynum"
+version = "0.1.0"
+
+[[package]]
+name = "trysys"
+version = "0.1.0"
+dependencies = [
+ "trynum",
+]

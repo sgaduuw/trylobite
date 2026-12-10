@@ -198,8 +198,8 @@ servers/ipd/src/held.rs	int-binary	29
 servers/ipd/src/ip.rs	int-binary	40
 servers/ipd/src/lib.rs	int-binary	38
 servers/ipd/src/lib.rs	unsafe-no-safety	3
-servers/ipd/src/sys.rs	int-binary	79
-servers/ipd/src/sys.rs	unsafe-no-safety	18
+servers/ipd/src/sys.rs	int-binary	62
+servers/ipd/src/sys.rs	unsafe-no-safety	11
 servers/ipd/src/tcp.rs	int-binary	96
 servers/ipd/src/udp.rs	int-binary	49
 tests/asuser.rs	int-binary	3

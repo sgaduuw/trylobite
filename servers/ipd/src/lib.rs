@@ -202,7 +202,7 @@ fn must(r: i64) -> i64 {
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
-    sys::exit(E_IO)
+    trysys::abort()
 }
 
 /// Start here (servers/ipd/ipd.s): find the network server, waiting for it
