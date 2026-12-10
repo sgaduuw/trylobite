@@ -18,9 +18,7 @@ kernel and every other program (AGENTS.md), and the kernel's Rust has
 core's functions and runtime helpers of the same names: so every name
 the translation defines, and the runtime functions it calls (memcpy and
 the rest, which the server's assembly provides), get the server's prefix
-(`fs$`, `ip$`). Every server makes its system calls through
-crates/trysys, so each gets the entry, lib/rust-sys.s, ahead of the
-translation, prefixed with it.
+(`fs$`, `ip$`).
 """
 
 from __future__ import annotations
