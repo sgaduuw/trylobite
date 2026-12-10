@@ -11,7 +11,7 @@
 
 use core::cell::UnsafeCell;
 use core::ops::{Deref, DerefMut};
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::sys;
 
@@ -35,17 +35,15 @@ pub(crate) fn futex_wake(word: &AtomicU32, n: i32) {
 /// Whether the program has started a thread: set by thread::spawn just
 /// before its first, and never cleared. Until then nothing can contend
 /// for the library's own locks.
-static mut THREADED: bool = false;
+static THREADED: AtomicBool = AtomicBool::new(false);
 
 /// Note that the program is about to have more than one thread.
 pub(crate) fn threaded() {
-    // Every spawn makes this store, so once threads run it can meet a
-    // reader (`needed`): a data race in Rust's model, which this relies on
-    // being harmless on detrytus. An AtomicBool would cost every lock and
-    // unlock a detrytus atomic, which takes a lock of its own.
-    // SAFETY: a volatile store of one bool, one instruction (st), and every
-    // store after the first writes the true that is already there.
-    unsafe { core::ptr::addr_of_mut!(THREADED).write_volatile(true) }
+    // Relaxed: the flag only goes from false to true and guards no data;
+    // the lock it switches on guards its own. A thread started after this
+    // store sees it through the spawn. This relies on no caller holding a
+    // LibLock across thread::spawn, as LibLock says.
+    THREADED.store(true, Ordering::Relaxed);
 }
 
 /// The library's own lock (the heap, standard I/O), which no caller
@@ -66,8 +64,7 @@ impl LibLock {
     /// Whether to lock: once threads may run, for good. A thread that
     /// took it unlocked before the first spawn has let it go by then.
     fn needed() -> bool {
-        // SAFETY: a volatile load of one bool (lt), as `threaded` explains.
-        unsafe { core::ptr::addr_of!(THREADED).read_volatile() }
+        THREADED.load(Ordering::Relaxed)
     }
 
     pub(crate) fn lock(&self) {
