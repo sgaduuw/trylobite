@@ -18,6 +18,7 @@
 
 #![allow(dead_code, clippy::all)]
 
+use core::sync::atomic::{AtomicI32, Ordering};
 use trynum::{DWord, Word};
 
 include!(concat!(env!("OUT_DIR"), "/layout.rs"));
@@ -359,12 +360,16 @@ pub fn server_call_w(pid: Word, op: Word, args: &[Word]) -> crate::io::Result<Wo
 pub struct Server {
     name: &'static [u8],
     protocol: i32,
-    pid: core::cell::Cell<i32>,
+    // Atomic, as threads share a Server: two first lookups may race, and
+    // both store the same answer, so Relaxed is enough.
+    pid: AtomicI32,
 }
 
-// SAFETY: assumes no two threads look up one server at once, which
-// threads no longer guarantee: two first lookups race on `pid`.
-unsafe impl Sync for Server {}
+// Threads share a Server (the statics below), so it must stay Sync.
+const _: fn() = || {
+    fn sync<T: Sync>() {}
+    sync::<Server>();
+};
 
 /// A process number that no lookup gives: not looked up yet.
 const UNKNOWN: i32 = i32::MIN;
@@ -375,19 +380,21 @@ impl Server {
         Server {
             name,
             protocol,
-            pid: core::cell::Cell::new(UNKNOWN),
+            pid: AtomicI32::new(UNKNOWN),
         }
     }
 
     /// The server's process number, E_NOPROC when there is none or it
     /// speaks another protocol than ours.
     pub fn pid(&self) -> crate::io::Result<i32> {
-        if self.pid.get() == UNKNOWN {
-            let pid = call(SYS_LOOKUP, &[self.name.as_ptr() as i32, LOOKUP_NOW]);
-            let ok = pid >= 0 && more(0) == self.protocol;
-            self.pid.set(if ok { pid } else { E_NOPROC });
+        let mut pid = self.pid.load(Ordering::Relaxed);
+        if pid == UNKNOWN {
+            let found = call(SYS_LOOKUP, &[self.name.as_ptr() as i32, LOOKUP_NOW]);
+            let ok = found >= 0 && more(0) == self.protocol;
+            pid = if ok { found } else { E_NOPROC };
+            self.pid.store(pid, Ordering::Relaxed);
         }
-        check(self.pid.get())
+        check(pid)
     }
 
     /// `pid` as a word. The lookup stays `pid`'s until #223, so that a
