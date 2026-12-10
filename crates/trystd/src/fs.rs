@@ -113,8 +113,9 @@ pub fn set_inherit(fd: i32, inherit: bool) -> io::Result<()> {
     sys::check(sys::call(sys::SYS_FDFLAGS, &[fd, flags])).map(|_| ())
 }
 
-// The same in words (#221): a number past an i32 is E_INVAL, without the
-// call (sys::call_w), rather than the descriptor it would be cut to.
+// The same in words (#221): a number past an i32 reaches the kernel whole
+// (#241), which answers E_BADF, rather than the descriptor it would be
+// cut to.
 
 pub fn dup2_w(fd: Word, to: Word) -> io::Result<()> {
     sys::check_w(sys::call_w(word::SYS_DUP2, &[fd, to])).map(|_| ())

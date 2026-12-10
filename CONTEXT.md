@@ -7730,7 +7730,7 @@ trystd's word calls take the same road as fsd's
 - **Ids stay at i32 until #223.** Whole words let root set an id past
   an i32, but trystd's readers cut a word to 32 bits (`word_at`), so a
   uid of 2^32 would read back as root's 0 (passwd, su and login check
-  `getuid` for root). `setresuid_w`, `setresgid_w`, `chown_w` and
+  `getuid` or `geteuid` for root). `setresuid_w`, `setresgid_w`, `chown_w` and
   `setgroups_w` refuse an id outside 0 to i32::MAX with `E_INVAL`
   (`users::check_id`; `KEEP_ID` still keeps one); `setgroups_w`, which
   took groups whole since #221, checks each before the call. #223 widens
@@ -7746,4 +7746,4 @@ trystd's word calls take the same road as fsd's
   assembly test stays a strict xfail, showing why the entry must.
 - **Numbers** against 8560644: `make benchmark` 191,909,337 to
   191,748,805 steps (-0.08%); programs 40 to 64 trytes larger, none
-  over a page (ssh 160 spare, from 224); fsd and ipd unchanged.
+  changed page (ssh 160 spare, from 224); fsd and ipd unchanged.

@@ -83,10 +83,10 @@ def seek_model() -> list[str]:
 
 
 def fs_words_model() -> list[str]:
-    """fs's word twins: a descriptor or id past an i32 reaches the kernel
-    or the server whole (#241), which answers for it, not the small one it
-    would be cut to; a mode no u32 holds is refused by the server or has
-    no bits."""
+    """fs's word twins: a descriptor past an i32 reaches the kernel whole
+    (#241), which answers for it, not the small one it would be cut to; an
+    id past an i32 is refused (E_INVAL) until #223; a mode no u32 holds is
+    refused by the server or has no bits."""
     return [
         "from_raw_w 2^32 + 1 -1",
         "is_open_w 2^32 + 1 0",
