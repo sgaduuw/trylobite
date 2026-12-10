@@ -365,12 +365,6 @@ pub struct Server {
     pid: AtomicI32,
 }
 
-// Threads share a Server (the statics below), so it must stay Sync.
-const _: fn() = || {
-    fn sync<T: Sync>() {}
-    sync::<Server>();
-};
-
 /// A process number that no lookup gives: not looked up yet.
 const UNKNOWN: i32 = i32::MIN;
 
