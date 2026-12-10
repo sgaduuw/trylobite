@@ -161,9 +161,13 @@ pub fn sum(p: *const u8, n: usize, start: u32) -> i64 {
 /// that are not octets give what they gave there, which may be below 0
 /// or past 2^32. A Rust u8 load is only for trytes known to be octets.
 pub fn tgetn(p: *const u8, n: usize) -> i64 {
-    let w = words();
-    unsafe { ip_tgetn(p, n as i32, w) };
-    word(w, 0)
+    let w = (&raw const ip_words).cast_mut();
+    // SAFETY: ip_words is the word-aligned word ip_tgetn writes its
+    // number to (servers/ipd/ipd.s), and lw reads it back.
+    unsafe {
+        ip_tgetn(p, n as i32, w);
+        lw(w)
+    }
 }
 
 /// Write `v` as `n` big-endian trytes at `p`, as the assembly server's
@@ -191,17 +195,6 @@ pub fn putn(p: *mut u8, v: u32, n: usize) {
 /// connection's octets within the server goes through it.
 pub fn copy(from: *const u8, to: *mut u8, n: usize) {
     unsafe { ip_tcopy(from, to, n as i32) }
-}
-
-/// Word `i` from the word-aligned address `p`.
-#[inline(always)]
-pub fn word(p: *const u8, i: usize) -> i64 {
-    unsafe { lw(p.wrapping_add(3 * i)) }
-}
-
-/// The words buffer: its first word's address (a word's centre).
-fn words() -> *mut u8 {
-    (&raw const ip_words).cast_mut()
 }
 
 /// An address as a call's argument.

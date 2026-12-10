@@ -190,9 +190,8 @@ fn server() -> &'static mut Server {
 }
 
 /// `r`, unless it is an error: then the server cannot serve, and ends
-/// with it. Startup treats E_INTR like any other failure: ipd catches no
-/// signal and netd never answers NOTE_INTR, so none arrives. Retry E_INTR
-/// here if either changes.
+/// with it. A call cut short (E_INTR) never reaches here: trysys's entry
+/// makes it again, so `r` is a real failure.
 fn must(r: i64) -> i64 {
     if r < 0 {
         sys::exit(r);
