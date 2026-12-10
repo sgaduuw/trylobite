@@ -360,8 +360,9 @@ pub fn server_call_w(pid: Word, op: Word, args: &[Word]) -> crate::io::Result<Wo
 pub struct Server {
     name: &'static [u8],
     protocol: i32,
-    // Atomic, as threads share a Server: two first lookups may race, and
-    // both store the same answer, so Relaxed is enough.
+    // Atomic, as threads share a Server: two first lookups may race; each
+    // uses its own answer and either may be the one remembered, so Relaxed
+    // is enough.
     pid: AtomicI32,
 }
 
