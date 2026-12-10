@@ -317,6 +317,34 @@ def test_a_rust_handler_that_calls_leaves_the_cut_call_its_words(shell):
     assert out == "$ rsig call\nhandler took 1 recv 0 42 sent 0\n$ \n", out
 
 
+def test_a_thread_handler_that_calls_leaves_the_cut_call_its_words(shell):
+    # As above on a spawned thread: its words are thread::spawn's block,
+    # and its handler gets six more of its own.
+    result = run_image(
+        shell,
+        input="rsig thread-call\n",
+        disk=bin_disk(programs=(RSIG,)),
+        max_steps=20_000_000,
+    )
+    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
+    want = "thread handler took 1 recv 0 42 sent 0"
+    assert out == f"$ rsig thread-call\n{want}\n$ \n", out
+
+
+def test_a_nested_handler_that_calls_leaves_both_cut_calls_their_words(shell):
+    # SIGUSR2 cuts SIGUSR1's handler's recv short and its handler calls:
+    # sigreturn gives the first handler its words back, then main its own.
+    result = run_image(
+        shell,
+        input="rsig nested-call\n",
+        disk=bin_disk(programs=(RSIG,)),
+        max_steps=20_000_000,
+    )
+    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
+    want = "nested took 1 first 1 main 0 43 sent 0"
+    assert out == f"$ rsig nested-call\n{want}\n$ \n", out
+
+
 def test_kill_sends_the_signal_it_is_given(shell):
     result = run_image(
         shell,
