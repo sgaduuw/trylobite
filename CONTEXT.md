@@ -7758,9 +7758,11 @@ ipd takes the road fsd and trystd took
   `ip_receive`, `ip_reply`, `ip_alarm`, `ip_exit` and `ip$abort`.
   `ip_main` points `tp` at six words; `receive`, `reply` and `alarm`,
   which went through memory to carry whole words, are plain calls.
-- **No `trysys::receive` or `reply`.** ipd's own wrappers each make
-  one `call`, as trystd's `receive_w` and `reply_w` do, so a trysys
-  wrapper would only pass through (the step 1 Ponytail cut).
+- **No `trysys::receive` or `reply`, for good.** ipd's own wrappers
+  each make one `call`, as trystd's `receive_w` and `reply_w` do, so a
+  trysys wrapper would only pass through (the step 1 Ponytail cut).
+  This replaces the design comment on #241 and stage 2's "wait for
+  ipd": trysys has `call`, `more`, `exit` and `abort`, and no more.
 - **A panic exits with `RUST_PANIC` (101)**, the shared `abort`, not
   `E_IO`, as fsd's does.
 - **The address guards went.** `copyin` and `copyout` refused an
