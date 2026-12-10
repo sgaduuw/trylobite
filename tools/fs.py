@@ -646,7 +646,10 @@ def libraries(source: Path) -> list[Path]:
 
 ROOT = Path(__file__).resolve().parent.parent
 RUST_TARGET = "riscv32imac-unknown-none-elf"
-TRYSTD = ROOT / "crates" / "trystd"  # the system library, a crate
+# The crates are named through `root`, a link to ROOT in each cargo project
+# (toolchain.link_root): cargo hashes a path dependency outside the project
+# by its absolute path, which would make a build differ with the checkout.
+TRYSTD = "root/crates/trystd"  # the system library, a crate
 # Libraries a program may use besides trystd, each added to its project
 # only when its source names it (`tryssh::`), so a tool that does not
 # pays nothing to build them: the dependency line for each. tryfs is the
@@ -654,12 +657,12 @@ TRYSTD = ROOT / "crates" / "trystd"  # the system library, a crate
 # The crates.io dependencies, all trycrypto's, are locked in CRATES_LOCK,
 # which every program project that uses one of CRYPTO starts from.
 LIBRARIES = {
-    "trycrypto": f'path = "{ROOT / "crates" / "trycrypto"}"',
-    "tryssh": f'path = "{ROOT / "crates" / "tryssh"}"',
-    "trysvc": f'path = "{ROOT / "crates" / "trysvc"}"',
-    "tryhttp": f'path = "{ROOT / "crates" / "tryhttp"}"',
-    "tryfs": f'path = "{ROOT / "crates" / "tryfs"}", features = ["alloc"]',
-    "trynum": f'path = "{ROOT / "crates" / "trynum"}"',
+    "trycrypto": 'path = "root/crates/trycrypto"',
+    "tryssh": 'path = "root/crates/tryssh"',
+    "trysvc": 'path = "root/crates/trysvc"',
+    "tryhttp": 'path = "root/crates/tryhttp"',
+    "tryfs": 'path = "root/crates/tryfs", features = ["alloc"]',
+    "trynum": 'path = "root/crates/trynum"',
 }
 CRYPTO = {"trycrypto", "tryssh"}
 CRATES_LOCK = ROOT / "crates" / "trycrypto" / "Cargo.lock"
@@ -753,6 +756,7 @@ def rust_ir(source: Path) -> list[Path]:
     name = re.sub(r"\W", "_", program_name(source)).lower()
     project = work / name
     project.mkdir(parents=True, exist_ok=True)
+    toolchain.link_root(project)
     used = libraries_used(source)
     crypto = CRYPTO.intersection(used)
     (project / "Cargo.toml").write_text(
