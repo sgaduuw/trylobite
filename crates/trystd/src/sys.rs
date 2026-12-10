@@ -59,14 +59,9 @@ pub fn call(n: i32, args: &[i32]) -> i32 {
     unsafe { raw_sys(n, a(0), a(1), a(2), a(3), a(4)) }
 }
 
-/// System call `n` with up to five word arguments, the rest 0: the
-/// call's a0, whole. Number and arguments reach the kernel whole too
-/// (crates/trysys, #241), and a call a caught signal cut short is made
-/// again.
-#[inline]
-pub fn call_w(n: Word, args: &[Word]) -> Word {
-    trysys::call(n, args)
-}
+// The word forms are trysys's (#241): number, arguments and results whole,
+// and a call a caught signal cut short made again.
+pub use trysys::{call as call_w, more as more_w};
 
 /// An i32 from the start code as a word: every one is in range.
 #[inline]
@@ -104,13 +99,6 @@ pub fn more(k: i32) -> i32 {
     // SAFETY: assumes k is 0, 1 or 2, as the library passes: sys_more
     // then reads one of this thread's words at tp.
     unsafe { raw_more(k) }
-}
-
-/// `more`'s word: what the last `call_w` left in a1 (`k` = 0) to a5,
-/// whole.
-#[inline]
-pub fn more_w(k: usize) -> Word {
-    trysys::more(k)
 }
 
 /// The word at an aligned address in this process's memory.
