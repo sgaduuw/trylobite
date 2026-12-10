@@ -119,24 +119,49 @@ def work_dir(server: Server) -> Path:
     return toolchain.work_dir(server.name, root=ROOT)
 
 
+def project(server: Server) -> Path:
+    """The server's crate as cargo builds it: in the work directory, with
+    its manifest naming the crates beside it through `root`
+    (toolchain.link_root), so that the build does not depend on where the
+    checkout is (#248). Its sources and lock are the crate's own, linked."""
+    where = work_dir(server) / "project"
+    where.mkdir(parents=True, exist_ok=True)
+    manifest = (server.crate / "Cargo.toml").read_text()
+    (where / "Cargo.toml").write_text(manifest.replace("../../crates/", "root/crates/"))
+    toolchain.link_root(where)
+    # Linked too: the sources; the pinned toolchain, which rustup reads
+    # here; and, with it, what crates/trystd/build.rs finds in the first
+    # directory above the manifest that has the toolchain file.
+    for name, to in (
+        ("src", server.crate / "src"),
+        ("rust-toolchain.toml", toolchain.TOOLCHAIN_FILE),
+        ("include", ROOT / "include"),
+        ("Cargo.lock", server.crate / "Cargo.lock"),  # cargo writes through it
+    ):
+        (where / name).unlink(missing_ok=True)
+        (where / name).symlink_to(to)
+    return where
+
+
 def rust_ir(server: Server) -> list[Path]:
     """The LLVM IR of the server's crates and of core."""
     cargo = shutil.which("cargo")
     if cargo is None:
         raise BuildError(f"no cargo to build {server.name}'s Rust with")
-    env, target = toolchain.cargo_env(server.crate, work_dir(server))
+    where = project(server)
+    env, target = toolchain.cargo_env(where, work_dir(server))
     args = ["--release", "--target", RUST_TARGET]
     # Every crate but core cleaned first, so their IR is written afresh: a
     # build cargo thinks is up to date writes none.
     for crate in server.crates[:-1]:
         run(
             [cargo, "clean", "--quiet", "-p", crate, *args],
-            cwd=server.crate,
+            cwd=where,
             env=env,
         )
     run(
         [cargo, "build", "--quiet", "-Zbuild-std=core", *args],
-        cwd=server.crate,
+        cwd=where,
         env=env,
     )
     # Where cargo leaves the IR moved in 1.100, so look under the whole

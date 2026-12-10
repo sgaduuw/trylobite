@@ -118,6 +118,18 @@ def cargo_home() -> Path:
     return Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
 
 
+def link_root(project: Path) -> None:
+    """Make `project/root` a link to the checkout, so that its Cargo.toml
+    can name the checkout's crates as `root/crates/NAME`. Cargo hashes a
+    path dependency inside the project relative to it, and one outside by
+    its absolute path, and that hash is in every symbol the crate defines:
+    named by absolute path, one commit builds differently in each worktree
+    (#248)."""
+    link = project / "root"
+    link.unlink(missing_ok=True)
+    link.symlink_to(ROOT)
+
+
 def cargo_env(cwd: Path, target_dir: Path) -> tuple[dict[str, str], Path]:
     """The environment to run cargo in, in cwd, for detrytus' Rust
     target: build-std allowed, IR written, panics as traps, and the
@@ -135,6 +147,8 @@ def cargo_env(cwd: Path, target_dir: Path) -> tuple[dict[str, str], Path]:
         *RUSTFLAGS,
         f"--remap-path-prefix={src}=/rustc/{commit}",
         f"--remap-path-prefix={ROOT}=/trylobite",
+        # The checkout as a project names it (link_root), relative to the project.
+        "--remap-path-prefix=root=/trylobite",
         # The crates.io sources (crates/trycrypto's), wherever cargo keeps them.
         f"--remap-path-prefix={cargo_home()}=/cargo",
     ]
