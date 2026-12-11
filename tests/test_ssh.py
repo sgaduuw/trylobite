@@ -62,8 +62,9 @@ def test_ssh_runs_a_command_with_an_authorized_key(shell):
         "echo some text > f\n"
         "ssh 10.0.0.2 'upper; exit 3' < f\n"
         "ssh 10.0.0.2 echo again < f\n"
+        "ssh 10.0.0.2 'exit -5' < f\n"
         "cat /.ssh/known_hosts\n",
-        sshd(2),
+        sshd(3),
     )
     host = re.search(r"sshd: made host key (SHA256:\S+)", out).group(1)
     assert "Your identification has been saved in /.ssh/id_ed25519\n" in out
@@ -71,6 +72,8 @@ def test_ssh_runs_a_command_with_an_authorized_key(shell):
     assert f"Its key fingerprint is {host}." in out
     assert "SOME TEXT\nsh: exit 3\n" in out
     assert "$ ssh 10.0.0.2 echo again < f\nagain\n$ " in out
+    # A negative code crosses as an i32's two's complement and back.
+    assert "$ ssh 10.0.0.2 'exit -5' < f\nsh: exit -5\n$ " in out
     known = r"\$ cat /.ssh/known_hosts\n10\.0\.0\.2 ssh-ed25519 AAAA\S+\n"
     assert re.search(known, out)
 

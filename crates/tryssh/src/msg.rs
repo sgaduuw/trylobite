@@ -1,5 +1,7 @@
 //! SSH's message numbers (RFC 4250, 4.1).
 
+use trynum::B32;
+
 pub const DISCONNECT: u8 = 1;
 pub const IGNORE: u8 = 2;
 pub const UNIMPLEMENTED: u8 = 3;
@@ -32,16 +34,16 @@ pub const CHANNEL_SUCCESS: u8 = 99;
 pub const CHANNEL_FAILURE: u8 = 100;
 
 /// DISCONNECT reasons used here (RFC 4250, 4.2.2).
-pub const DISCONNECT_PROTOCOL_ERROR: u32 = 2;
-pub const DISCONNECT_KEY_EXCHANGE_FAILED: u32 = 3;
-pub const DISCONNECT_SERVICE_NOT_AVAILABLE: u32 = 7;
-pub const DISCONNECT_HOST_KEY_NOT_VERIFIABLE: u32 = 9;
-pub const DISCONNECT_BY_APPLICATION: u32 = 11;
-pub const DISCONNECT_NO_MORE_AUTH_METHODS: u32 = 14;
+pub const DISCONNECT_PROTOCOL_ERROR: B32 = B32::from_u32(2);
+pub const DISCONNECT_KEY_EXCHANGE_FAILED: B32 = B32::from_u32(3);
+pub const DISCONNECT_SERVICE_NOT_AVAILABLE: B32 = B32::from_u32(7);
+pub const DISCONNECT_HOST_KEY_NOT_VERIFIABLE: B32 = B32::from_u32(9);
+pub const DISCONNECT_BY_APPLICATION: B32 = B32::from_u32(11);
+pub const DISCONNECT_NO_MORE_AUTH_METHODS: B32 = B32::from_u32(14);
 
 /// CHANNEL_OPEN_FAILURE reasons.
-pub const OPEN_ADMINISTRATIVELY_PROHIBITED: u32 = 1;
-pub const OPEN_UNKNOWN_CHANNEL_TYPE: u32 = 3;
+pub const OPEN_ADMINISTRATIVELY_PROHIBITED: B32 = B32::from_u32(1);
+pub const OPEN_UNKNOWN_CHANNEL_TYPE: B32 = B32::from_u32(3);
 
 /// Standard error, the one extended data type (RFC 4254, 5.2).
-pub const EXTENDED_STDERR: u32 = 1;
+pub const EXTENDED_STDERR: B32 = B32::from_u32(1);

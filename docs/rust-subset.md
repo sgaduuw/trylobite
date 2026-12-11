@@ -451,7 +451,11 @@ and the exception with them.
   share a value need its reference count; written by hand it would be
   more `unsafe`, which the subset never asks for. `Arc` is allowed
   where threads share ownership, and nowhere else (ruling 7, agreed by
-  the owner 2026-12-08); a new use is a decision for the owner.
+  the owner 2026-12-08); a new use is a decision for the owner. The
+  programs whose threads share a value keep theirs for the same reason
+  (#223, decision 6): `ssh` (4), `sshd` (6), `telnet` (5), `telnetd`
+  (4), `httpd` (2), `rthreads` (2), and the tests `rclone` (2) and
+  `rstd` (3).
 - **The old forms, until #223:** every `trystd`, `tryhttp` and
   `trysvc` function, field or constant with a binary integer in it that
   a program still uses, beside its `_w` twin, keeps its binary body
@@ -465,17 +469,6 @@ and the exception with them.
   `SystemTimeError`, `tryhttp`'s `ConfigError`); `main!` printing a
   `run`'s error, and `thread::spawn`'s failure message; `tryhttp`'s
   `http_date` and `clf_date`. Each goes with its last caller (ruling 4).
-- **`tryssh`'s SSH integers, until #223** (`int-binary` 42): 33 `u32`
-  in the API `ssh`, `sshd` and `ssh-keygen` use (`Writer::u32`,
-  `Reader::u32`, the message constants, `Link`, `parse_data`,
-  `disconnect`) and in the bodies behind it, binary by nature, so
-  `B32`; and 9 `u64`: `Window::space`, a count, with its arithmetic in
-  `channel.rs` (6), so a `Word` or `DWord`, and the cipher's nonces and
-  seek in `transport.rs` (3), so `B64`. The owner chose (2026-12-09) to
-  change them in place in #223 with those three callers, rather than
-  add twins nothing could test: `Link` and `disconnect` need a live
-  connection.
-
 **A merge conflict in the baseline.** When this branch and another both
 touch the baseline, merge main into the branch (never force-push) and
 resolve the conflict by taking either side whole, then run `--update`.

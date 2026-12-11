@@ -245,9 +245,8 @@ pipe.
   family, which #223 removes with their last callers. The small tools
   also return an exit code, take readers generically and walk
   `env::args()` rather than collecting it: `wc` is 8,000 trytes, `echo`
-  3,000. Why tryssh keeps its `u32`s and `u64`s until #223, and why
-  tryhttp writes to an `FnMut(&[u8])`: CONTEXT.md (2026-12-09) and
-  docs/rust-subset.md.
+  3,000. Why tryhttp writes to an `FnMut(&[u8])`: CONTEXT.md
+  (2026-12-09) and docs/rust-subset.md.
   Assembly (`.s`) and Trice (`.tc`, detrytus `docs/trice.md`) still
   build, for test programs: a Trice program imports `include/layout.s`,
   then `lib/start.s`, which places it at `V_USER` and calls `main(argc,

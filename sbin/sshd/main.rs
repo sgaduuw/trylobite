@@ -52,7 +52,8 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use trycrypto::password;
 use trystd::fs::File;
-use trystd::net::{Ipv4Addr, TcpListener, TcpStream};
+use trynum::{B32, Word};
+use trystd::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
 use trystd::prelude::*;
 use trystd::process::{Child, ChildStdin, Command, Stdio};
 use trystd::users::{self, User};
@@ -65,7 +66,7 @@ use tryssh::wire::{Reader, Writer};
 
 trystd::main!(run);
 
-const PORT: u16 = 22;
+const PORT: Word = Word::new(22);
 const HOST_KEY: &str = "/etc/ssh/ssh_host_ed25519_key";
 /// Where a user's authorized keys are: %h their home, %u their name.
 const AUTHORIZED_KEYS: &str = "%h/.ssh/authorized_keys";
@@ -77,26 +78,26 @@ const NO_HASH: &str = "$pbkdf2-sha256$2000$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAA
 /// The methods a client may go on with.
 const METHODS: &[u8] = b"publickey,password";
 /// Mode bits that let someone besides a file's owner change it.
-const WRITABLE_BY_OTHERS: u32 = 0o022;
+const WRITABLE_BY_OTHERS: B32 = B32::from_u32(0o022);
 /// What a connection's thread needs: the curve arithmetic keeps tables of
 /// points on the stack.
 const STACK: usize = 177_147;
 /// Tries at authentication before the connection is dropped.
-const MAX_TRIES: u32 = 6;
+const MAX_TRIES: usize = 6;
 const CR: u8 = 13;
 const LF: u8 = 10;
 const CTRL_C: u8 = sys::CTRL_C as u8;
 
-fn usage() -> i32 {
+fn usage() -> Word {
     Line::new().str("usage: sshd [-p PORT] [-n COUNT] [-h HOSTKEY] [-a AUTHORIZED_KEYS]").eprint();
-    2
+    Word::new(2)
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     thread::with_stack(STACK, serve_all)
 }
 
-fn serve_all() -> i32 {
+fn serve_all() -> Word {
     // A pipe or connection whose other end has gone is an error to see,
     // not a signal that ends us.
     let _ = signal::signal(signal::SIGPIPE, signal::Handler::Catch(|_| {}));
@@ -111,7 +112,8 @@ fn serve_all() -> i32 {
         let Some(value) = args.next() else {
             return usage();
         };
-        let number = value.parse::<u16>().ok().filter(|&v| v > 0);
+        // 1 to 65,535, as when they were u16s.
+        let number = value.parse().ok().and_then(Word::from_usize).filter(|&v| v > Word::ZERO && v <= Word::new(65_535));
         match (arg, number) {
             ("-p", Some(p)) => port = p,
             ("-n", Some(n)) => count = Some(n),
@@ -122,40 +124,43 @@ fn serve_all() -> i32 {
     }
     if inetd {
         let Some(key) = load_host_key(&host_key) else {
-            return 1;
+            return Word::ONE;
         };
         // One connection, standard input, from the listening sshd.
         let stream = TcpStream::from_fd(trystd::fs::OwnedFd::from_raw(sys::STDIN));
         let _ = stream.as_fd().set_inherit(false);
         connection(Arc::new(stream), &key, &authorized);
-        return 0;
+        return Word::ZERO;
     }
-    let listener = match TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)) {
+    let Some(at) = SocketAddrV4::new_w(Ipv4Addr::UNSPECIFIED, port) else {
+        return usage();
+    };
+    let listener = match TcpListener::bind(at) {
         Ok(l) => l,
         Err(e) => {
-            Line::new().str("sshd: port ").num(port as i64).str(": ").error(&e).eprint();
-            return 1;
+            Line::new().str("sshd: port ").emit(port).str(": ").error(&e).eprint();
+            return Word::ONE;
         }
     };
     let me = String::from(env::args().next().unwrap_or("sshd"));
     let mut sessions = Vec::new();
-    let mut served = 0;
+    let mut served = Word::ZERO;
     while count.is_none_or(|n| served < n) {
         let (stream, _) = match listener.accept() {
             Ok(c) => c,
             Err(e) => {
                 Line::new().str("sshd: ").error(&e).eprint();
-                return 1;
+                return Word::ONE;
             }
         };
-        served += 1;
+        served += Word::ONE;
         // The host key is made for the first client, not at boot: making
         // one is some 60 million steps, which would hold up the rest of a
         // new machine's boot. It is made here, before any `sshd -i`, so
         // that two first clients cannot make two. Reading one that is
         // there is left to `sshd -i`, which does it anyway.
-        if served == 1 && fs::read(&host_key).is_err() && load_host_key(&host_key).is_none() {
-            return 1;
+        if served == Word::ONE && fs::read(&host_key).is_err() && load_host_key(&host_key).is_none() {
+            return Word::ONE;
         }
         // Each connection is a process of its own, `sshd -i` with the
         // connection as its standard input; a session needs six
@@ -185,7 +190,7 @@ fn serve_all() -> i32 {
     for session in sessions {
         let _ = session.join();
     }
-    0
+    Word::ZERO
 }
 
 /// The host key at `path`, made there if there is none.
@@ -244,7 +249,7 @@ fn connection(stream: Arc<TcpStream>, key: &SigningKey, authorized: &str) {
     }
 }
 
-type Refusal = (u32, &'static str);
+type Refusal = (B32, &'static str);
 
 fn proto(_: io::Error) -> Refusal {
     (DISCONNECT_PROTOCOL_ERROR, "protocol error")
@@ -367,7 +372,7 @@ fn is_authorized(key: &VerifyingKey, path: &str, user: &User) -> bool {
         return false;
     };
     let owner = meta.uid() as u32;
-    if (owner != user.uid && owner != users::ROOT) || meta.mode() & WRITABLE_BY_OTHERS != 0 {
+    if (owner != user.uid && owner != users::ROOT) || B32::from_u32(meta.mode()) & WRITABLE_BY_OTHERS != B32::default() {
         Line::new().str("sshd: ").str(path).str(": not trusted: must be ").str(&user.name).str("'s or root's and writable by no one else").eprint();
         return false;
     }
@@ -403,7 +408,7 @@ fn become_user(user: &User) -> Option<Login> {
 
 /// What the session runs, once the client has said.
 struct Program {
-    pid: u32,
+    pid: Word,
     input: Option<ChildStdin>,
     pty: bool,
 }
@@ -437,7 +442,7 @@ fn session(link: &Arc<Link>, rx: &mut Receiver, login: &Login) -> io::Result<()>
                 open = true;
                 link.opened(theirs, window, max);
                 let mut w = Writer::msg(CHANNEL_OPEN_CONFIRMATION);
-                w.u32(theirs).u32(0).u32(WINDOW).u32(MAX_DATA);
+                w.u32(theirs).u32(B32::default()).count(WINDOW).count(MAX_DATA);
                 link.send(&w.0)?;
             }
             CHANNEL_REQUEST => {
@@ -499,7 +504,7 @@ fn session(link: &Arc<Link>, rx: &mut Receiver, login: &Login) -> io::Result<()>
                 link.close();
                 if let Some(prog) = &program {
                     // It may still run: the client is gone.
-                    let _ = signal::kill(prog.pid as i32, signal::SIGHUP);
+                    let _ = signal::kill_w(prog.pid, sys::word::SIGHUP);
                 }
                 if let Some(out) = output.take() {
                     let _ = out.join();
@@ -509,7 +514,7 @@ fn session(link: &Arc<Link>, rx: &mut Receiver, login: &Login) -> io::Result<()>
             CHANNEL_SUCCESS | CHANNEL_FAILURE | REQUEST_SUCCESS | REQUEST_FAILURE => {}
             other => {
                 let mut w = Writer::msg(UNIMPLEMENTED);
-                w.u32(other as u32);
+                w.count(other.into());
                 link.send(&w.0)?;
             }
         }
@@ -530,7 +535,7 @@ fn start(login: &Login, command: Option<&[u8]>, pty: bool) -> io::Result<(Progra
         cmd.arg("-c").arg(core::str::from_utf8(c).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "command is not UTF-8"))?);
     }
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::from(out_write)).stderr(Stdio::from(err_write)).spawn()?;
-    let program = Program { pid: child.id(), input: child.stdin.take(), pty };
+    let program = Program { pid: child.id_w(), input: child.stdin.take(), pty };
     Ok((program, child, File::from_fd(out_read)))
 }
 
@@ -541,11 +546,11 @@ fn carry_output(link: &Arc<Link>, mut child: Child, out: File, pty: bool) -> io:
     thread::Builder::new().stack_size(thread::DEFAULT_STACK).spawn(move || {
         carry(&link, &out, pty);
         let code = match child.wait() {
-            Ok(s) => s.code().unwrap_or(255),
-            Err(_) => 255,
+            Ok(s) => s.code_w().unwrap_or(Word::new(255)),
+            Err(_) => Word::new(255),
         };
         let mut status = Writer::new();
-        status.u32(code as u32);
+        status.u32(channel::status_of(code));
         let _ = link.request(b"exit-status", false, &status.0);
         let _ = link.simple(CHANNEL_EOF);
         let _ = link.simple(CHANNEL_CLOSE);
@@ -605,11 +610,11 @@ fn type_in(prog: &mut Program, data: &[u8]) {
 }
 
 /// Send SIGINT to what shell `pid` runs: false if it runs nothing.
-fn interrupt(pid: u32) -> bool {
+fn interrupt(pid: Word) -> bool {
     let mut any = false;
-    for (child, p) in os::processes() {
-        if p.parent == Some(pid) {
-            let _ = signal::kill(child as i32, sys::SIGINT);
+    for (child, p) in os::processes_w() {
+        if p.parent_w() == Some(pid) {
+            let _ = signal::kill_w(child, sys::word::SIGINT);
             any = true;
         }
     }
