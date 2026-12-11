@@ -515,7 +515,7 @@
 
 # What the kernel can say about itself, for system tools (bin/dmesg,
 # bin/uname, bin/uptime, bin/free). A buffer of words must be word-aligned
-# and lie wholly in the caller's page or one block window.
+# and the caller's, on one page or across several (#256).
         .equ  SYS_LOG,   34               # log(buffer, n, from): copy the kernel's
                                           # log, from the a3-th code point it ever
                                           # printed (the oldest it still keeps, if
@@ -893,7 +893,7 @@
                                           # stay the parent's); the caller's
                                           # own ids never change. After
                                           # spawnw's errors: E_FAULT (the record
-                                          # not aligned or not all in one page),
+                                          # not aligned or not all the caller's),
                                           # E_INVAL (an id below KEEP_ID), E_PERM
                                           # (an id named, by a caller whose
                                           # effective user is not root); then

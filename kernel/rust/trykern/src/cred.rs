@@ -8,10 +8,10 @@
 //! thread reads and changes them through `Proc::space()`.
 
 use crate::layout::*;
-use crate::mem::uva;
+use crate::mem::span;
 use crate::proc::Proc;
 use crate::syscall::RESUME;
-use crate::word::{Word, store_at};
+use crate::word::{Word, load};
 
 /// The ids, in the record's order: real, effective, saved user ids,
 /// the same group ids, the supplementary groups' count and the groups.
@@ -99,17 +99,11 @@ fn getcred(p: Proc) -> Word {
     if at % 3 != 0 {
         return E_FAULT; // words must be aligned
     }
-    let Some((first, left)) = uva(p, at + CR_RUID - 1) else {
+    let Some(b) = span(p, at, CR_RUID - 1, CRED) else {
         return E_FAULT;
     };
-    if left < CRED {
-        return E_FAULT; // not all in one page
-    }
-    // The buffer, as its words see it: CR_ order is the record's.
-    let b = first.wrapping_offset((1 - CR_RUID) as isize);
-    for k in 0..IDS {
-        store_at(b, CR_RUID + 3 * k, q.get(PCB_RUID + 3 * k));
-    }
+    // The record is the PCB's ids as they are (layout.s asserts it).
+    b.put(CR_RUID - 1, q.at(PCB_RUID - 1), CRED);
     0
 }
 
@@ -175,15 +169,11 @@ fn setgroups(p: Proc) -> Word {
     }
     let mut groups = [0; NGROUPS as usize];
     if n > 0 {
-        let Some((first, left)) = uva(p, at - 1) else {
+        let Some(b) = span(p, at, -1, 3 * n) else {
             return E_FAULT;
         };
-        if left < 3 * n {
-            return E_FAULT;
-        }
-        let b = first.wrapping_offset(1); // its first word
         for k in 0..n as usize {
-            let g = crate::word::load_at(b, 3 * k as Word);
+            let g = load(b.at(3 * k as Word));
             if g < 0 {
                 return E_INVAL;
             }

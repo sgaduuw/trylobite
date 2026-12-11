@@ -7,9 +7,9 @@
 use crate::harts::{hart_entry, harts_present, present};
 use crate::kdata::{self, read};
 use crate::layout::*;
-use crate::mem::uva;
+use crate::mem::{span, uva};
 use crate::proc::Proc;
-use crate::word::{Time, Word, addr, elapsed, load, load_at, store_at};
+use crate::word::{Time, Word, addr, elapsed, load, load_at, store};
 
 /// log(buffer, n, from): copy at most n code points of the log, from the
 /// from-th the kernel ever printed, to buffer: a0 = how many, a1 = where
@@ -70,32 +70,27 @@ fn info(p: Proc) -> Word {
     if at % 3 != 0 {
         return E_FAULT; // words must be aligned
     }
-    let Some((first, left)) = uva(p, at + SI_TIME - 1) else {
+    let Some(b) = span(p, at, SI_TIME - 1, SYSINFO) else {
         return E_FAULT;
     };
-    if left < SYSINFO {
-        return E_FAULT; // not all in one page
-    }
-    // The buffer, as its words see it.
-    let b = first.wrapping_offset((1 - SI_TIME) as isize);
+    let store_at = |off: Word, w: Word| store(b.at(off), w);
     let now = Time::now();
-    store_at(b, SI_TIME, now.low);
-    store_at(b, SI_TIMEH, now.high);
-    store_at(b, SI_TICKS, read::ticks());
-    store_at(b, SI_PAGES, read::ram_pages());
-    store_at(b, SI_FREE, read::free_count());
-    store_at(b, SI_NPROC, NPROC);
+    store_at(SI_TIME, now.low);
+    store_at(SI_TIMEH, now.high);
+    store_at(SI_TICKS, read::ticks());
+    store_at(SI_PAGES, read::ram_pages());
+    store_at(SI_FREE, read::free_count());
+    store_at(SI_NPROC, NPROC);
     let in_use = Proc::table().filter(|q| q.state() != 0).count();
-    store_at(b, SI_PROCS, in_use as Word);
-    store_at(b, SI_HARTS, harts_present() as Word);
-    store_at(b, SI_BOOTED, read::booted());
+    store_at(SI_PROCS, in_use as Word);
+    store_at(SI_HARTS, harts_present() as Word);
+    store_at(SI_BOOTED, read::booted());
     let load = kdata::load_avg_base();
-    store_at(b, SI_LOAD1, load_at(load, 0));
-    store_at(b, SI_LOAD5, load_at(load, 3));
-    store_at(b, SI_LOAD15, load_at(load, 6));
+    store_at(SI_LOAD1, load_at(load, 0));
+    store_at(SI_LOAD5, load_at(load, 3));
+    store_at(SI_LOAD15, load_at(load, 6));
     // The version, 0-padded; the last is always the end.
     let version = kdata::version();
-    let release = b.wrapping_offset(SI_RELEASE as isize);
     let mut ended = false;
     for i in 0..RELEASE_MAX + 1 {
         let c = if ended || i == RELEASE_MAX {
@@ -104,7 +99,7 @@ fn info(p: Proc) -> Word {
             unsafe { *version.wrapping_offset(i as isize) }
         };
         ended |= c == 0;
-        unsafe { *release.wrapping_offset(i as isize) = c };
+        unsafe { *b.at(SI_RELEASE + i as Word) = c };
     }
     0
 }
@@ -129,16 +124,13 @@ fn hartinfo(p: Proc) -> Word {
     if at % 3 != 0 {
         return E_FAULT; // words must be aligned
     }
-    let Some((first, left)) = uva(p, at + HI_TIME - 1) else {
+    let Some(b) = span(p, at, HI_TIME - 1, HARTINFO) else {
         return E_FAULT;
     };
-    if left < HARTINFO {
-        return E_FAULT; // not all in one page
-    }
-    let b = first.wrapping_offset((1 - HI_TIME) as isize);
+    let store_at = |off: Word, w: Word| store(b.at(off), w);
     let h = h as i32;
-    store_at(b, HI_STARTED, load(hart_entry(kdata::hart_started_base(), h)));
-    store_at(b, HI_STARTEDH, load(hart_entry(kdata::hart_startedh_base(), h)));
+    store_at(HI_STARTED, load(hart_entry(kdata::hart_started_base(), h)));
+    store_at(HI_STARTEDH, load(hart_entry(kdata::hart_startedh_base(), h)));
     // Counted so far, and the stretch it is in now, if any: a hart adds
     // a stretch of user mode or of waiting only once it ends. A stretch
     // starts at a low word of the clock (kernel/trap.s, sched.s), a
@@ -148,11 +140,11 @@ fn hartinfo(p: Proc) -> Word {
         0 => 0,
         t => elapsed(now.low, t).max(0),
     };
-    store_at(b, HI_TIME, now.low);
-    store_at(b, HI_TIMEH, now.high);
+    store_at(HI_TIME, now.low);
+    store_at(HI_TIMEH, now.high);
     let user = load(hart_entry(kdata::hart_user_base(), h)) + since(kdata::hart_ran_base());
     let idle = load(hart_entry(kdata::hart_idle_base(), h)) + since(kdata::hart_waits_base());
-    store_at(b, HI_USER, user);
-    store_at(b, HI_IDLE, idle);
+    store_at(HI_USER, user);
+    store_at(HI_IDLE, idle);
     0
 }
