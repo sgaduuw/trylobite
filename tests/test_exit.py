@@ -38,3 +38,22 @@ def test_exit_codes_and_errors_reach_the_shell():
     out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
     want = "".join(f"$ rexit {arg}\n{said}" for arg, said in CASES.items()) + "$ \n"
     assert out == want
+
+
+def test_reports_go_to_standard_error():
+    typed = "rexit odd > out\nrexit message > out\nrexit noent 2> err\ncat err\n"
+    result = run_image(
+        assemble_file(ROOT / "shell.s"),
+        input=typed,
+        disk=bin_disk(programs=(REXIT,)),
+        max_steps=20_000_000,
+    )
+    assert result.exit_code == 0, result.console
+    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
+    assert out == (
+        "$ rexit odd > out\nrexit: system error -77\nsh: exit 1\n"
+        "$ rexit message > out\nrexit: only a message\nsh: exit 1\n"
+        "$ rexit noent 2> err\nsh: exit 1\n"
+        "$ cat err\nrexit: no such file or directory\n"
+        "$ \n"
+    )
