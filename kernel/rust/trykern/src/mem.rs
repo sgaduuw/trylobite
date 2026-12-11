@@ -3,7 +3,8 @@
 
 use crate::layout::*;
 use crate::proc::Proc;
-use crate::word::{Word, addr, load_at};
+use crate::trytes;
+use crate::word::{Word, addr, load_at, offset};
 
 /// Where address `a` of process `p` is in the kernel, through the direct
 /// map, and how many trytes its page has from there; None when the
@@ -12,6 +13,48 @@ use crate::word::{Word, addr, load_at};
 pub fn uva(p: Proc, a: Word) -> Option<(*mut u8, Word)> {
     let at = user_at(p, a);
     (!at.is_null()).then(|| (at, page_left(a)))
+}
+
+/// The caller's `n` trytes from `a + from`, `n` at most a page, on one
+/// page of its own or across two, for a call's record of words (#256);
+/// None if any of them is not its own. An aligned word never crosses a
+/// page: every page starts 2 above a multiple of 3, as V_USER - 9841 does.
+pub fn span(p: Proc, a: Word, from: Word, n: Word) -> Option<Span> {
+    let (first, left) = uva(p, a + from)?;
+    let cut = from + left;
+    let second = if left < n { uva(p, a + cut)?.0 } else { first };
+    Some(Span {
+        cut,
+        low: offset(first, -from),
+        high: offset(second, -cut),
+    })
+}
+
+/// The record as its offsets see it: `a + off` is at `low + off` below
+/// `cut`, and at `high + off` from it on. Offsets, not addresses, keep
+/// the pointer arithmetic as small as the record.
+pub struct Span {
+    cut: Word,
+    low: *mut u8,
+    high: *mut u8,
+}
+
+impl Span {
+    /// Where the caller's `a + off` is in the kernel.
+    #[inline]
+    pub fn at(&self, off: Word) -> *mut u8 {
+        offset(if off < self.cut { self.low } else { self.high }, off)
+    }
+
+    /// Copy the kernel's `n` trytes at `from` to the caller's `a + off`
+    /// on, in at most two pieces: getcred's record is the PCB's ids as
+    /// they are, and word by word costs it twice the steps. `off` to
+    /// `off + n` must lie inside the trytes span checked.
+    pub fn put(&self, off: Word, from: *const u8, n: Word) {
+        let m = (self.cut - off).min(n).max(0);
+        trytes::copy(from, self.at(off), m as usize);
+        trytes::copy(offset(from, m), self.at(off + m), (n - m) as usize);
+    }
 }
 
 /// uva's address alone, or null, for process or thread `p`: an Option of two values comes back
@@ -27,7 +70,7 @@ pub fn user_at(p: Proc, a: Word) -> *mut u8 {
     let own = a - (V_USER - 9841); // trytes from its own page's first
     if own >= 0 && own < PAGE {
         // Its own page, where most of what the kernel reads is.
-        return page_at(p.get(PCB_USERPG)).wrapping_offset((own - 9841) as isize);
+        return offset(page_at(p.get(PCB_USERPG)), own - 9841);
     }
     let from = a - USER_LOW; // trytes from its lowest page's first
     if from < 0 || from >= USER_TOP - USER_LOW {

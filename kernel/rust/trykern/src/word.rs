@@ -33,6 +33,12 @@ pub fn addr(w: Word) -> *mut u8 {
     w as i32 as isize as *mut u8
 }
 
+/// `off` trytes on from `p`.
+#[inline(always)]
+pub fn offset(p: *const u8, off: Word) -> *mut u8 {
+    p.wrapping_offset(off as isize).cast_mut()
+}
+
 /// The word at `p`, which must be aligned.
 pub fn load(p: *const u8) -> Word {
     unsafe { lw(p) }
@@ -41,7 +47,7 @@ pub fn load(p: *const u8) -> Word {
 /// The word `off` trytes from `p`, which must fit an i32 (a state, a
 /// small count): one instruction fewer than the four that split a word.
 pub fn load_small_at(p: *const u8, off: Word) -> i32 {
-    unsafe { lw32(p.wrapping_offset(off as isize)) }
+    unsafe { lw32(offset(p, off)) }
 }
 
 /// Store `w` in the word at `p`, which must be aligned.
@@ -51,12 +57,12 @@ pub fn store(p: *mut u8, w: Word) {
 
 /// The word `off` trytes from `p`.
 pub fn load_at(p: *const u8, off: Word) -> Word {
-    load(p.wrapping_offset(off as isize))
+    load(offset(p, off))
 }
 
 /// Store `w` in the word `off` trytes from `p`.
 pub fn store_at(p: *mut u8, off: Word, w: Word) {
-    store(p.wrapping_offset(off as isize), w)
+    store(offset(p, off), w)
 }
 
 /// `now - then` for two low words of the clock, wrapped into a word

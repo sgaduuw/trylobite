@@ -3,10 +3,10 @@
 //! count of user-mode ticks in each record for this; the tools format.
 
 use crate::layout::*;
-use crate::mem::uva;
+use crate::mem::{span, uva};
 use crate::proc::Proc;
 use crate::trytes;
-use crate::word::{Time, Word, store_at};
+use crate::word::{Time, Word, store};
 
 /// proc(pid, buffer): the PI_ words of process or thread pid at buffer.
 #[unsafe(no_mangle)]
@@ -26,21 +26,17 @@ fn proc_info(p: Proc) -> Word {
     if at % 3 != 0 {
         return E_FAULT; // words must be aligned
     }
-    let Some((first, left)) = uva(p, at + PI_STATE - 1) else {
+    let Some(b) = span(p, at, PI_STATE - 1, PROCINFO) else {
         return E_FAULT;
     };
-    if left < PROCINFO {
-        return E_FAULT; // not all in one page
-    }
-    // The buffer, as its words see it.
-    let b = first.wrapping_offset((1 - PI_STATE) as isize);
+    let store_at = |off: Word, w: Word| store(b.at(off), w);
     let mut state = q.get(PCB_STATE);
     let ended = [ST_ZOMBIE, ST_DYING].contains(&state);
     if !ended && crate::signal::halted(q.space()) {
         state = ST_STOPPED; // whatever its threads are doing, it is stopped
     }
-    store_at(b, PI_STATE, state);
-    store_at(b, PI_PARENT, q.get(PCB_PARENT));
+    store_at(PI_STATE, state);
+    store_at(PI_PARENT, q.get(PCB_PARENT));
     let pages = if state == ST_ZOMBIE {
         0 // none once it has ended
     } else {
@@ -49,18 +45,16 @@ fn proc_info(p: Proc) -> Word {
         // has none).
         PAGES_PER_PROCESS - 1 + q.get(PCB_MAPPED).max(1)
     };
-    store_at(b, PI_PAGES, pages);
-    store_at(b, PI_CPU, q.get(PCB_CPU));
-    trytes::copy(
-        q.at(PCB_NAME),
-        b.wrapping_offset(PI_NAME as isize),
-        PROC_NAME as usize,
-    );
+    store_at(PI_PAGES, pages);
+    store_at(PI_CPU, q.get(PCB_CPU));
+    for k in 0..PROC_NAME {
+        trytes::put(b.at(PI_NAME + k), trytes::get(q.at(PCB_NAME + k)));
+    }
     // Signals: the slot's own mask, as a thread's is its own, and its
     // process's actions (consd's SIGTTIN decides by them).
-    store_at(b, PI_SIGMASK, q.get(PCB_SIGMASK));
-    store_at(b, PI_SIGIGN, q.space().get(PCB_SIGIGN));
-    store_at(b, PI_SIGCATCH, q.space().get(PCB_SIGCATCH));
+    store_at(PI_SIGMASK, q.get(PCB_SIGMASK));
+    store_at(PI_SIGIGN, q.space().get(PCB_SIGIGN));
+    store_at(PI_SIGCATCH, q.space().get(PCB_SIGCATCH));
     0
 }
 

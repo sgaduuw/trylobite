@@ -14,7 +14,7 @@ use crate::desc;
 use crate::ipc;
 use crate::kdata::{self, read, write};
 use crate::layout::*;
-use crate::mem::{page_at, page_left, pages, user_at, uva};
+use crate::mem::{page_at, page_left, pages, span, user_at};
 use crate::proc::Proc;
 use crate::procinfo;
 use crate::thread;
@@ -552,26 +552,22 @@ fn started(p: Proc, r: Word) {
 }
 
 /// The ids of spawnas' record at a5, read as getcred writes its buffer;
-/// E_FAULT when it is not aligned or not all in one page of the
-/// caller's. spawn_file reports that only after the arguments' errors,
-/// so spawnw's keep their order.
+/// E_FAULT when it is not aligned or not all the caller's. spawn_file
+/// reports that only after the arguments' errors, so spawnw's keep
+/// their order.
 fn run_as_record(p: Proc) -> Result<RunAs, Word> {
     let at = p.get(PCB_A5);
     if at % 3 != 0 {
         return Err(E_FAULT); // words must be aligned
     }
-    let Some((first, left)) = uva(p, at + RA_UID - 1) else {
+    let Some(b) = span(p, at, RA_UID - 1, RUNAS) else {
         return Err(E_FAULT);
     };
-    if left < RUNAS {
-        return Err(E_FAULT); // not all in one page
-    }
-    let b = first.wrapping_offset((1 - RA_UID) as isize);
     Ok(RunAs {
-        uid: load_at(b, RA_UID),
-        gid: load_at(b, RA_GID),
-        ruid: load_at(b, RA_RUID),
-        rgid: load_at(b, RA_RGID),
+        uid: load(b.at(RA_UID)),
+        gid: load(b.at(RA_GID)),
+        ruid: load(b.at(RA_RUID)),
+        rgid: load(b.at(RA_RGID)),
     })
 }
 
