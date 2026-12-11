@@ -515,7 +515,7 @@
 
 # What the kernel can say about itself, for system tools (bin/dmesg,
 # bin/uname, bin/uptime, bin/free). A buffer of words must be word-aligned
-# and the caller's, on one page or across several (#256).
+# and the caller's, on one page or across two (#256).
         .equ  SYS_LOG,   34               # log(buffer, n, from): copy the kernel's
                                           # log, from the a3-th code point it ever
                                           # printed (the oldest it still keeps, if

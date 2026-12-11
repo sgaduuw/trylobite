@@ -7832,8 +7832,10 @@ that deep.
   call against 1,013 before, and fsd asks it on every request: 0.93%
   on `make benchmark`. It now takes 747.
 - **The check** is `tests/test_page_buffers.py`: each call writes or
-  reads a buffer across the stack page's lower edge, prefilled with
-  13s, and must leave what it leaves in an ordinary buffer. All ten
+  reads a buffer across the stack page's upper edge, which is the own
+  page's lower one, V_USER - 9841. proc, info and hartinfo prefill it
+  with 13s and must leave what they leave in an ordinary buffer;
+  getcred refills the groups setgroups read with 13s first. All ten
   cases fail with E_FAULT on 064ff5d's kernel.
 - **Numbers** against 064ff5d: every program byte for byte the same,
   `make benchmark` 183,176,554 steps against 183,438,505, and the

@@ -48,12 +48,12 @@ impl Span {
 
     /// Copy the kernel's `n` trytes at `from` to the caller's `a + off`
     /// on, in at most two pieces: getcred's record is the PCB's ids as
-    /// they are, and word by word costs it twice the steps.
+    /// they are, and word by word costs it twice the steps. `off` to
+    /// `off + n` must lie inside the trytes span checked.
     pub fn put(&self, off: Word, from: *const u8, n: Word) {
         let m = (self.cut - off).min(n).max(0);
-        let copy = |to, from, k: Word| trytes::copy(from, to, k as usize);
-        copy(self.at(off), from, m);
-        copy(self.at(off + m), offset(from, m), n - m);
+        trytes::copy(from, self.at(off), m as usize);
+        trytes::copy(offset(from, m), self.at(off + m), (n - m) as usize);
     }
 }
 
