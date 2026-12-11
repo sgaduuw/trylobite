@@ -94,6 +94,28 @@ def test_a_channel_carries_more_than_its_window(shell):
     assert "\n11000 11000 1100000\n$ " in out
 
 
+def test_ssh_and_sshd_on_another_port(shell):
+    out = session(
+        shell,
+        "ssh-keygen -C test\n"
+        "cp /.ssh/id_ed25519.pub /.ssh/authorized_keys\nsleep 2000000\n"
+        "touch e\n"
+        "ssh -p 0 10.0.0.2 echo no < e\n"
+        "ssh -p 65536 10.0.0.2 echo no < e\n"
+        "ssh -p 65535x 10.0.0.2 echo no < e\n"
+        "ssh -p 2222 10.0.0.2 echo far < e\n"
+        "cat /.ssh/known_hosts\n",
+        "pipe\nnet\nip\n/sbin/sshd -p 2222 -n 1\n",
+    )
+    usage = (
+        "usage: ssh [-p PORT] [-i IDENTITY] [-l USER] [-T] [USER@]HOST [COMMAND...]\n"
+        "sh: exit 255\n"
+    )
+    assert out.count(usage) == 3
+    assert "\nfar\n$ " in out
+    assert "$ cat /.ssh/known_hosts\n[10.0.0.2]:2222 ssh-ed25519 AAAA" in out
+
+
 def test_sshd_refuses_a_key_it_does_not_know(shell):
     out = session(
         shell,

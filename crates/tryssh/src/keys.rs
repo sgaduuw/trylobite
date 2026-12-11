@@ -174,7 +174,7 @@ pub fn write_private(key: &SigningKey, comment: &str) -> String {
         pad += 1;
     }
     let mut w = Writer::new();
-    w.raw(MAGIC).string(b"none").string(b"none").string(b"").count(1);
+    w.raw(MAGIC).string(b"none").string(b"none").string(b"").u32(B32::from_u32(1));
     w.string(&public_blob(&public)).string(&private.0);
     let body = base64(&w.0, true);
     let mut out = String::from(PEM_BEGIN);

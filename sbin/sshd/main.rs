@@ -100,7 +100,7 @@ fn run() -> Word {
 fn serve_all() -> Word {
     // A pipe or connection whose other end has gone is an error to see,
     // not a signal that ends us.
-    let _ = signal::signal(signal::SIGPIPE, signal::Handler::Catch(|_| {}));
+    let _ = signal::signal_w(sys::word::SIGPIPE, signal::Handler::Catch(|_| {}));
     let (mut port, mut count, mut inetd) = (PORT, None, false);
     let (mut host_key, mut authorized) = (String::from(HOST_KEY), String::from(AUTHORIZED_KEYS));
     let mut args = env::args().skip(1);
@@ -127,7 +127,7 @@ fn serve_all() -> Word {
             return Word::ONE;
         };
         // One connection, standard input, from the listening sshd.
-        let stream = TcpStream::from_fd(trystd::fs::OwnedFd::from_raw(sys::STDIN));
+        let stream = TcpStream::from_fd(trystd::fs::OwnedFd::from_raw_w(sys::word::STDIN));
         let _ = stream.as_fd().set_inherit(false);
         connection(Arc::new(stream), &key, &authorized);
         return Word::ZERO;
@@ -365,6 +365,11 @@ fn keys_file(pattern: &str, user: &User) -> String {
     pattern.replace("%h", home).replace("%u", &user.name)
 }
 
+/// A mode, 0 to 0o7777, as the bits it is.
+fn mode_bits(mode: Word) -> B32 {
+    mode.to_usize().and_then(B32::from_usize).unwrap_or_default()
+}
+
 /// Whether `key` is among those in `path`, a file `user` or root owns
 /// that no one else may write to.
 fn is_authorized(key: &VerifyingKey, path: &str, user: &User) -> bool {
@@ -372,7 +377,7 @@ fn is_authorized(key: &VerifyingKey, path: &str, user: &User) -> bool {
         return false;
     };
     let owner = meta.uid() as u32;
-    if (owner != user.uid && owner != users::ROOT) || B32::from_u32(meta.mode()) & WRITABLE_BY_OTHERS != B32::default() {
+    if (owner != user.uid && owner != users::ROOT) || mode_bits(meta.mode_w()) & WRITABLE_BY_OTHERS != B32::default() {
         Line::new().str("sshd: ").str(path).str(": not trusted: must be ").str(&user.name).str("'s or root's and writable by no one else").eprint();
         return false;
     }
