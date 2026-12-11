@@ -62,8 +62,9 @@ def test_ssh_runs_a_command_with_an_authorized_key(shell):
         "echo some text > f\n"
         "ssh 10.0.0.2 'upper; exit 3' < f\n"
         "ssh 10.0.0.2 echo again < f\n"
+        "ssh 10.0.0.2 'exit -5' < f\n"
         "cat /.ssh/known_hosts\n",
-        sshd(2),
+        sshd(3),
     )
     host = re.search(r"sshd: made host key (SHA256:\S+)", out).group(1)
     assert "Your identification has been saved in /.ssh/id_ed25519\n" in out
@@ -71,8 +72,48 @@ def test_ssh_runs_a_command_with_an_authorized_key(shell):
     assert f"Its key fingerprint is {host}." in out
     assert "SOME TEXT\nsh: exit 3\n" in out
     assert "$ ssh 10.0.0.2 echo again < f\nagain\n$ " in out
+    # A negative code crosses as an i32's two's complement and back.
+    assert "$ ssh 10.0.0.2 'exit -5' < f\nsh: exit -5\n$ " in out
     known = r"\$ cat /.ssh/known_hosts\n10\.0\.0\.2 ssh-ed25519 AAAA\S+\n"
     assert re.search(known, out)
+
+
+def test_a_channel_carries_more_than_its_window(shell):
+    # 1,100,000 octets, past the 1 MiB window tryssh gives (channel.rs,
+    # WINDOW): ssh goes on sending only as sshd's window adjusts come
+    # back. The file takes 56 blocks, so the disk has 250.
+    out = session(
+        shell,
+        "ssh-keygen -C test\n"
+        "cp /.ssh/id_ed25519.pub /.ssh/authorized_keys\nsleep 2000000\n"
+        "ssh 10.0.0.2 wc < big\n",
+        sshd(1),
+        blocks=250,
+        big=("x" * 99 + "\n") * 11_000,
+    )
+    assert "\n11000 11000 1100000\n$ " in out
+
+
+def test_ssh_and_sshd_on_another_port(shell):
+    out = session(
+        shell,
+        "ssh-keygen -C test\n"
+        "cp /.ssh/id_ed25519.pub /.ssh/authorized_keys\nsleep 2000000\n"
+        "touch e\n"
+        "ssh -p 0 10.0.0.2 echo no < e\n"
+        "ssh -p 65536 10.0.0.2 echo no < e\n"
+        "ssh -p 65535x 10.0.0.2 echo no < e\n"
+        "ssh -p 2222 10.0.0.2 echo far < e\n"
+        "cat /.ssh/known_hosts\n",
+        "pipe\nnet\nip\n/sbin/sshd -p 2222 -n 1\n",
+    )
+    usage = (
+        "usage: ssh [-p PORT] [-i IDENTITY] [-l USER] [-T] [USER@]HOST [COMMAND...]\n"
+        "sh: exit 255\n"
+    )
+    assert out.count(usage) == 3
+    assert "\nfar\n$ " in out
+    assert "$ cat /.ssh/known_hosts\n[10.0.0.2]:2222 ssh-ed25519 AAAA" in out
 
 
 def test_sshd_refuses_a_key_it_does_not_know(shell):

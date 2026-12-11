@@ -168,14 +168,19 @@ Nothing moves yet. This PR adds what the later PRs need. It starts after #248 an
 ### PR 2: SSH
 
 **Files:**
-- `crates/tryssh/src/*.rs`: 33 `u32` to `B32` (the wire API: `Writer::u32`, `Reader::u32`, the message constants, `Link`, `parse_data`, `disconnect`); `Window::space` and its arithmetic in `channel.rs` to `Word`; the cipher's nonces and seek in `transport.rs` to `B64`.
-- `bin/ssh/main.rs`, `sbin/sshd/main.rs`, `bin/ssh-keygen/main.rs`: whole.
+- `crates/trynum/src/binary.rs`: `B32::from_usize` and `B32::to_usize`, for lengths and counts on the wire (the owner's decision, 2026-12-11). PRs 6 and 7 use them too, for tryhttp and the network programs.
+- `crates/tryssh/src/*.rs`: 33 `u32` to `B32` (the wire API: `Writer::u32`, `Reader::u32`, the message constants, `Link`, `parse_data`, `disconnect`); `Window::space` and its arithmetic in `channel.rs` to `Word`. The cipher's nonce needs no `B64`: it is four zero bytes, then the `B32` sequence number's four; `seek` takes a `usize`.
+- `bin/ssh/main.rs`, `sbin/sshd/main.rs`, `bin/ssh-keygen/main.rs`: whole, except sshd's owner check (`meta.uid() as u32`), which is PR 3's.
 - `docs/rust-subset.md`: the `Arc` exception extended (decision 6).
 
-- [ ] **Step 1:** Check that the suite's ssh tests (`tests/test_ssh*.py`) cover the window's arithmetic. If not, add a test that sends more than one window's worth through a channel, and see it pass at the base.
-- [ ] **Step 2:** Change tryssh and the three programs together.
-- [ ] **Step 3:** Measure the three programs, and report their sizes and pages before and after. A crossing is allowed (decision 11).
-- [ ] **Step 4:** Run the gate. Commit: `refactor(tryssh): SSH integers as B32, B64 and Word, with ssh, sshd and ssh-keygen (#223)`.
+- [x] **Step 1:** Check that the suite's ssh tests (`tests/test_ssh*.py`) cover the window's arithmetic. If not, add a test that sends more than one window's worth through a channel, and see it pass at the base.
+  - *Done:* none did. `test_a_channel_carries_more_than_its_window` sends 1,100,000 octets with `ssh 10.0.0.2 wc < big`, on a 250-block disk. On 3 harts it takes about 80 s, the suite's slowest; the owner kept it rather than add a test-only window to tryssh (2026-12-11).
+- [x] **Step 2:** Change tryssh and the three programs together.
+- [x] **Step 3:** Measure the three programs, and report their sizes and pages before and after. A crossing is allowed (decision 11).
+  - *Measured against ea15d45, after review (the `_w` twins and the port test):* `ssh` 147,624 to 148,364 (+740), across a page; `sshd` 160,896 to 162,104 (+1,208), 5,203 to spare; `ssh-keygen` 68,346 to 68,594 (+248), 298 to spare. No other program changed. `make benchmark` 183,176,579 steps against 183,176,554.
+  - `ssh-keygen` is down to 298 spare: a risk for the next PR that touches it.
+  - *Known limit:* `cargo test` cannot run in `crates/tryssh` ("duplicate lang item `panic_impl`": trystd turns its panic handler off only for its own tests). tryssh has no host tests, so it is tested from inside, by `tests/test_ssh*.py`. Not fixed in this PR.
+- [x] **Step 4:** Run the gate. Commit: `refactor(tryssh): SSH integers as B32 and Word, with ssh, sshd and ssh-keygen (#223)`.
 
 ### PR 3: ids, whole
 

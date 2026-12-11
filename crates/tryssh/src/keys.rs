@@ -11,6 +11,7 @@ use trycrypto::base64ct::{Base64, Base64Unpadded, Encoding};
 use trycrypto::ed25519_dalek::{Signature, Signer};
 pub use trycrypto::ed25519_dalek::{SigningKey, VerifyingKey};
 use trycrypto::sha2::{Digest, Sha256};
+use trynum::B32;
 use trystd::io;
 
 use crate::wire::{MALFORMED, Reader, Writer};
@@ -137,7 +138,7 @@ pub fn read_private(text: &[u8]) -> io::Result<(SigningKey, String)> {
     if cipher != b"none" || kdf != b"none" {
         return Err(ENCRYPTED);
     }
-    if r.u32()? != 1 {
+    if r.u32()? != B32::from_u32(1) {
         return Err(BAD_KEY);
     }
     let public = parse_public_blob(r.string()?)?;
@@ -161,7 +162,7 @@ pub fn read_private(text: &[u8]) -> io::Result<(SigningKey, String)> {
 /// own ssh reads.
 pub fn write_private(key: &SigningKey, comment: &str) -> String {
     let public = key.verifying_key();
-    let check = trystd::random::u32();
+    let check = trystd::random::u32_w();
     let mut pair = [0u8; 64];
     pair[..32].copy_from_slice(&key.to_bytes());
     pair[32..].copy_from_slice(public.as_bytes());
@@ -173,7 +174,7 @@ pub fn write_private(key: &SigningKey, comment: &str) -> String {
         pad += 1;
     }
     let mut w = Writer::new();
-    w.raw(MAGIC).string(b"none").string(b"none").string(b"").u32(1);
+    w.raw(MAGIC).string(b"none").string(b"none").string(b"").u32(B32::from_u32(1));
     w.string(&public_blob(&public)).string(&private.0);
     let body = base64(&w.0, true);
     let mut out = String::from(PEM_BEGIN);

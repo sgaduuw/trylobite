@@ -9,4 +9,5 @@ path = "src/lib.rs"
 
 [dependencies]
 trystd = { path = "../trystd" }
+trynum = { path = "../trynum" }
 trycrypto = { path = "../trycrypto" }

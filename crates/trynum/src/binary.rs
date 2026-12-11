@@ -146,6 +146,22 @@ macro_rules! binary {
 binary!(B32, u32, 4, to_u32, from_u32, "A 32-bit binary value.");
 binary!(B64, u64, 8, to_u64, from_u64, "A 64-bit binary value.");
 
+impl B32 {
+    /// A length or count as a binary field, as SSH and the net protocols
+    /// write them: None past `u32::MAX`, rather than cut.
+    #[inline]
+    pub fn from_usize(v: usize) -> Option<B32> {
+        u32::try_from(v).ok().map(B32)
+    }
+
+    /// The field as a length or count. Every target trylobite builds
+    /// for has a `usize` of 32 bits or more.
+    #[inline]
+    pub const fn to_usize(self) -> usize {
+        self.0 as usize
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,6 +209,18 @@ mod tests {
         );
         assert_eq!(!B32::from_u32(0), B32::from_u32(u32::MAX));
         assert!(B32::from_u32(1) < B32::from_u32(u32::MAX));
+    }
+
+    #[test]
+    fn b32_holds_a_length_to_u32_max() {
+        assert_eq!(B32::from_usize(0), Some(B32::from_u32(0)));
+        assert_eq!(
+            B32::from_usize(u32::MAX as usize),
+            Some(B32::from_u32(u32::MAX))
+        );
+        assert_eq!(B32::from_usize(u32::MAX as usize + 1), None);
+        assert_eq!(B32::from_u32(0).to_usize(), 0);
+        assert_eq!(B32::from_u32(u32::MAX).to_usize(), u32::MAX as usize);
     }
 
     #[test]

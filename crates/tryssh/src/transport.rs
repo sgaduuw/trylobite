@@ -27,6 +27,7 @@ use trycrypto::sha2::{Digest, Sha256};
 use trycrypto::subtle::ConstantTimeEq;
 use trycrypto::x25519_dalek::{X25519_BASEPOINT_BYTES, x25519};
 use trystd::io::{self, Read, Write};
+use trynum::B32;
 use trystd::net::TcpStream;
 
 use crate::keys;
@@ -72,19 +73,24 @@ impl Cipher {
 
     /// ChaCha20 with the main key for packet `seq`, and the Poly1305 key
     /// its first block makes; the stream is left at block 1.
-    fn main_stream(&self, seq: u32) -> (ChaCha20Legacy, [u8; 32]) {
-        let nonce = (seq as u64).to_be_bytes();
-        let mut c = ChaCha20Legacy::new(&self.main.into(), &nonce.into());
+    fn main_stream(&self, seq: B32) -> (ChaCha20Legacy, [u8; 32]) {
+        let mut c = ChaCha20Legacy::new(&self.main.into(), &nonce(seq).into());
         let mut poly_key = [0u8; 32];
         c.apply_keystream(&mut poly_key);
-        c.seek(64u64);
+        c.seek(64usize);
         (c, poly_key)
     }
 
-    fn length(&self, seq: u32, bytes: &mut [u8]) {
-        let nonce = (seq as u64).to_be_bytes();
-        ChaCha20Legacy::new(&self.header.into(), &nonce.into()).apply_keystream(bytes);
+    fn length(&self, seq: B32, bytes: &mut [u8]) {
+        ChaCha20Legacy::new(&self.header.into(), &nonce(seq).into()).apply_keystream(bytes);
     }
+}
+
+/// The nonce for packet `seq`: its number as a big-endian uint64.
+fn nonce(seq: B32) -> [u8; 8] {
+    let mut n = [0u8; 8];
+    n[4..].copy_from_slice(&seq.to_be_bytes());
+    n
 }
 
 impl Drop for Cipher {
@@ -97,7 +103,7 @@ impl Drop for Cipher {
 /// Our half of the connection: packets out.
 pub struct Sender {
     stream: Arc<TcpStream>,
-    seq: u32,
+    seq: B32,
     cipher: Option<Cipher>,
 }
 
@@ -113,7 +119,7 @@ impl Sender {
         }
         let length = 1 + payload.len() + pad;
         let mut packet = Vec::with_capacity(4 + length + TAG);
-        packet.extend_from_slice(&(length as u32).to_be_bytes());
+        packet.extend_from_slice(&crate::wire::b32(length).to_be_bytes());
         packet.push(pad as u8);
         packet.extend_from_slice(payload);
         let mut padding = [0u8; 16];
@@ -126,7 +132,7 @@ impl Sender {
             let tag = Poly1305::new(&poly_key.into()).compute_unpadded(&packet);
             packet.extend_from_slice(&tag);
         }
-        self.seq = self.seq.wrapping_add(1);
+        self.seq = self.seq.wrapping_add(B32::from_u32(1));
         (&*self.stream).write_all(&packet)
     }
 }
@@ -134,7 +140,7 @@ impl Sender {
 /// The peer's half: packets in.
 pub struct Receiver {
     stream: Arc<TcpStream>,
-    seq: u32,
+    seq: B32,
     cipher: Option<Cipher>,
     buf: Vec<u8>,
     at: usize,
@@ -199,7 +205,7 @@ impl Receiver {
         if let Some(c) = &self.cipher {
             c.length(self.seq, &mut head);
         }
-        let length = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+        let length = B32::from_be_bytes([head[0], head[1], head[2], head[3]]).to_usize();
         if !(5..=MAX_PACKET).contains(&length) {
             return Err(error("bad packet length"));
         }
@@ -215,7 +221,7 @@ impl Receiver {
             }
             stream.apply_keystream(&mut body);
         }
-        self.seq = self.seq.wrapping_add(1);
+        self.seq = self.seq.wrapping_add(B32::from_u32(1));
         let pad = body[0] as usize;
         if pad + 1 > body.len() {
             return Err(MALFORMED);
@@ -267,7 +273,7 @@ fn kexinit(role: Role) -> Vec<u8> {
     }
     w.string(&kex).string(keys::ED25519);
     w.string(CIPHER).string(CIPHER).string(MACS).string(MACS).string(NONE).string(NONE);
-    w.string(b"").string(b"").bool(false).u32(0);
+    w.string(b"").string(b"").bool(false).u32(B32::default());
     w.0
 }
 
@@ -325,8 +331,8 @@ fn handshake(stream: Arc<TcpStream>, role: Role, host_key: Option<&SigningKey>) 
     let mut line = VERSION.to_vec();
     line.extend_from_slice(b"\r\n");
     (&*stream).write_all(&line)?;
-    let mut tx = Sender { stream: stream.clone(), seq: 0, cipher: None };
-    let mut rx = Receiver { stream, seq: 0, cipher: None, buf: Vec::new(), at: 0 };
+    let mut tx = Sender { stream: stream.clone(), seq: B32::default(), cipher: None };
+    let mut rx = Receiver { stream, seq: B32::default(), cipher: None, buf: Vec::new(), at: 0 };
     let theirs_version = rx.version()?;
     let ours = kexinit(role);
     tx.send(&ours)?;
@@ -385,7 +391,7 @@ fn handshake(stream: Arc<TcpStream>, role: Role, host_key: Option<&SigningKey>) 
     let mut key = derive(&k.0, &h, out_letter, &h);
     tx.cipher = Some(Cipher::new(&key));
     if strict {
-        tx.seq = 0;
+        tx.seq = B32::default();
     }
     expect(&mut rx, NEWKEYS, strict)?;
     key = derive(&k.0, &h, in_letter, &h);
@@ -393,7 +399,7 @@ fn handshake(stream: Arc<TcpStream>, role: Role, host_key: Option<&SigningKey>) 
     key.fill(0);
     k.0.fill(0);
     if strict {
-        rx.seq = 0;
+        rx.seq = B32::default();
     }
     Ok((Session { tx, rx, id: h }, k_s))
 }
@@ -412,7 +418,7 @@ pub fn server(stream: Arc<TcpStream>, host_key: &SigningKey) -> io::Result<Sessi
 }
 
 /// Say goodbye with a reason (RFC 4253, 11.1), as well as we can.
-pub fn disconnect(tx: &mut Sender, code: u32, why: &str) {
+pub fn disconnect(tx: &mut Sender, code: B32, why: &str) {
     let mut w = Writer::msg(DISCONNECT);
     w.u32(code).string(why.as_bytes()).string(b"");
     let _ = tx.send(&w.0);

@@ -15,23 +15,24 @@
 //! The keys and their files are tryssh's; the arithmetic ed25519-dalek's.
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
 use tryssh::keys;
 
 trystd::main!(run);
 
-fn usage() -> i32 {
+fn usage() -> Word {
     Line::new().str("usage: ssh-keygen [-f FILE] [-C COMMENT] | ssh-keygen -l|-y -f FILE").eprint();
-    2
+    Word::new(2)
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     // The curve arithmetic keeps tables of points on the stack, more than
     // the half page below a program's image.
     thread::with_stack(177_147, keygen)
 }
 
-fn keygen() -> i32 {
+fn keygen() -> Word {
     let (mut file, mut comment, mut mode) = (None, String::from("root@trylobite"), b'n');
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -57,15 +58,15 @@ fn keygen() -> i32 {
     }
 }
 
-fn make(file: &str, comment: &str) -> i32 {
+fn make(file: &str, comment: &str) -> Word {
     if fs::exists(file).unwrap_or(false) {
         Line::new().str("ssh-keygen: ").str(file).str(" already exists").eprint();
-        return 1;
+        return Word::ONE;
     }
     let key = keys::generate();
     if let Err(e) = tryssh::save_key(file, &key, comment) {
         Line::new().str("ssh-keygen: ").str(file).str(": ").error(&e).eprint();
-        return 1;
+        return Word::ONE;
     }
     let mut out = Line::new();
     out.str("Your identification has been saved in ").str(file).print().ok();
@@ -75,28 +76,28 @@ fn make(file: &str, comment: &str) -> i32 {
     out.str("The key fingerprint is:").print().ok();
     out = Line::new();
     out.str(&keys::fingerprint(&key.verifying_key())).byte(b' ').str(comment).print().ok();
-    0
+    Word::ZERO
 }
 
-fn show(file: &str, fingerprint: bool) -> i32 {
+fn show(file: &str, fingerprint: bool) -> Word {
     let text = match fs::read(file) {
         Ok(t) => t,
         Err(e) => {
             Line::new().str("ssh-keygen: ").str(file).str(": ").error(&e).eprint();
-            return 1;
+            return Word::ONE;
         }
     };
     let (key, comment) = match keys::read_private(&text) {
         Ok((k, c)) => (k.verifying_key(), c),
         Err(e) if !fingerprint => {
             Line::new().str("ssh-keygen: ").str(file).str(": ").error(&e).eprint();
-            return 1;
+            return Word::ONE;
         }
         Err(_) => match public_of(&text) {
             Some(kc) => kc,
             None => {
                 Line::new().str("ssh-keygen: ").str(file).str(": not an ssh-ed25519 key").eprint();
-                return 1;
+                return Word::ONE;
             }
         },
     };
@@ -106,7 +107,7 @@ fn show(file: &str, fingerprint: bool) -> i32 {
     } else {
         out.str(&keys::public_line(&key, &comment));
     }
-    out.print().is_err() as i32
+    if out.print().is_err() { Word::ONE } else { Word::ZERO }
 }
 
 /// The first key of a public key file and the comment after it.

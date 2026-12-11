@@ -27,8 +27,8 @@
 extern crate alloc;
 
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicI32, Ordering};
-use trystd::net::TcpStream;
+use trynum::{B32, Word};
+use trystd::net::{SocketAddrV4, TcpStream};
 use trystd::prelude::*;
 use trystd::{console, sys};
 use tryssh::channel::{self, Link, MAX_DATA, WINDOW};
@@ -39,39 +39,36 @@ use tryssh::wire::{Reader, Writer, has_name};
 
 trystd::main!(run);
 
-const PORT: u16 = 22;
-const FAILED: i32 = 255;
+const PORT: Word = Word::new(22);
+const FAILED: Word = Word::new(255);
 const STACK: usize = 177_147;
 const CR: u8 = 13;
 const LF: u8 = 10;
 const BS: u8 = 8;
 const DEL: u8 = 127;
 
-/// The remote program's exit code, once it says.
-static STATUS: AtomicI32 = AtomicI32::new(FAILED);
-
 struct Options {
     host: String,
-    port: u16,
+    port: Word,
     user: String,
     identity: String,
     command: Option<String>,
     terminal: bool,
 }
 
-fn usage() -> i32 {
+fn usage() -> Word {
     Line::new().str("usage: ssh [-p PORT] [-i IDENTITY] [-l USER] [-T] [USER@]HOST [COMMAND...]").eprint();
     FAILED
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     thread::with_stack(STACK, main_stack)
 }
 
-fn main_stack() -> i32 {
+fn main_stack() -> Word {
     // A pipe or connection whose other end has gone is an error to see,
     // not a signal that ends us.
-    let _ = signal::signal(signal::SIGPIPE, signal::Handler::Catch(|_| {}));
+    let _ = signal::signal_w(sys::word::SIGPIPE, signal::Handler::Catch(|_| {}));
     let Some(o) = options() else {
         return usage();
     };
@@ -96,7 +93,7 @@ fn options() -> Option<Options> {
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg {
-            "-p" => o.port = args.next()?.parse().ok().filter(|&p| p > 0)?,
+            "-p" => o.port = port(args.next()?)?,
             "-i" => o.identity = String::from(args.next()?),
             "-l" => o.user = String::from(args.next()?),
             "-T" => o.terminal = false,
@@ -121,9 +118,16 @@ fn options() -> Option<Options> {
     (!o.host.is_empty()).then_some(o)
 }
 
-fn connect(o: &Options) -> Result<i32, &'static str> {
+/// A port, 1 to 65,535, as `-p` takes it.
+fn port(arg: &str) -> Option<Word> {
+    let p = Word::from_usize(arg.parse().ok()?)?;
+    (p > Word::ZERO && p <= Word::new(65_535)).then_some(p)
+}
+
+fn connect(o: &Options) -> Result<Word, &'static str> {
     let addr = net::host_address(&o.host).map_err(|e| e.description())?;
-    let stream = TcpStream::connect((addr, o.port)).map_err(|e| e.description())?;
+    let to = SocketAddrV4::new_w(addr, o.port).ok_or("bad port")?;
+    let stream = TcpStream::connect(to).map_err(|e| e.description())?;
     let (Session { mut tx, mut rx, id }, host_key) = transport::client(Arc::new(stream)).map_err(|e| e.description())?;
     if let Err(why) = check_host(o, &host_key) {
         transport::disconnect(&mut tx, DISCONNECT_HOST_KEY_NOT_VERIFIABLE, "host key not verified");
@@ -144,7 +148,7 @@ fn host_name(o: &Options) -> String {
     name.push_str(&o.host);
     name.push_str("]:");
     let mut digits = Line::new();
-    digits.num(o.port as i64);
+    digits.emit(o.port);
     name.push_str(core::str::from_utf8(digits.as_bytes()).unwrap_or(""));
     name
 }
@@ -177,7 +181,7 @@ fn check_host(o: &Options, key: &VerifyingKey) -> Result<(), &'static str> {
     let saved = tryssh::make_parent(&path).and_then(|()| {
         // 644 at most, as OpenSSH: anyone may read it, but one who could
         // write it could vouch for any host's key.
-        let mut f = fs::File::options().append(true).create(true).mode(0o644).open(&path)?;
+        let mut f = fs::File::options().append(true).create(true).mode_w(Word::new(0o644)).open(&path)?;
         f.write_all(line.as_bytes())
     });
     let mut l = Line::new();
@@ -295,9 +299,9 @@ fn ask_password(o: &Options) -> Option<String> {
 }
 
 /// One session channel: a shell or the command, until it closes.
-fn session(o: &Options, link: &Arc<Link>, rx: &mut Receiver) -> io::Result<i32> {
+fn session(o: &Options, link: &Arc<Link>, rx: &mut Receiver) -> io::Result<Word> {
     let mut w = Writer::msg(CHANNEL_OPEN);
-    w.string(b"session").u32(0).u32(WINDOW).u32(MAX_DATA);
+    w.string(b"session").u32(B32::default()).count(WINDOW).count(MAX_DATA);
     link.send(&w.0)?;
     let p = expect_channel(link, rx)?;
     let mut r = Reader::new(&p[1..]);
@@ -310,7 +314,7 @@ fn session(o: &Options, link: &Arc<Link>, rx: &mut Receiver) -> io::Result<i32> 
         let (rows, cols) = io::terminal_size().unwrap_or((24, 80));
         let term = env::var("TERM").unwrap_or_else(|_| String::from("vt100"));
         let mut pty = Writer::new();
-        pty.string(term.as_bytes()).u32(cols as u32).u32(rows as u32).u32(0).u32(0).string(&[0]);
+        pty.string(term.as_bytes()).count(cols).count(rows).count(0).count(0).string(&[0]);
         link.request(b"pty-req", true, &pty.0)?;
         if expect_channel(link, rx)?[0] != CHANNEL_SUCCESS {
             Line::new().str("PTY allocation request failed").eprint();
@@ -331,14 +335,14 @@ fn session(o: &Options, link: &Arc<Link>, rx: &mut Receiver) -> io::Result<i32> 
     }
     if o.terminal {
         // Ctrl-C is a key for the other end now.
-        let _ = console::set_foreground(None);
+        let _ = console::set_foreground_w(None);
     }
     let keys = link.clone();
     let terminal = o.terminal;
     let _typing = thread::spawn(move || type_in(&keys, terminal));
     let code = read_out(link, rx, o.terminal);
     if o.terminal {
-        let _ = console::set_foreground(Some(process::id()));
+        let _ = console::set_foreground_w(Some(process::id_w()));
     }
     code
 }
@@ -368,8 +372,10 @@ fn expect_channel(link: &Link, rx: &mut Receiver) -> io::Result<Vec<u8>> {
 }
 
 /// Print what the session sends, until the channel closes: its exit code.
-fn read_out(link: &Link, rx: &mut Receiver, terminal: bool) -> io::Result<i32> {
+fn read_out(link: &Link, rx: &mut Receiver, terminal: bool) -> io::Result<Word> {
     let mut out = Vec::new();
+    // The remote program's exit code, once it says.
+    let mut status = FAILED;
     loop {
         let p = rx.next()?;
         let mut r = Reader::new(&p[1..]);
@@ -403,7 +409,7 @@ fn read_out(link: &Link, rx: &mut Receiver, terminal: bool) -> io::Result<i32> {
                 let kind = r.string()?;
                 let want_reply = r.bool()?;
                 if kind == b"exit-status" {
-                    STATUS.store(r.u32()? as i32, Ordering::SeqCst);
+                    status = channel::code_of(r.u32()?);
                 }
                 if want_reply {
                     link.simple(CHANNEL_FAILURE)?;
@@ -419,7 +425,7 @@ fn read_out(link: &Link, rx: &mut Receiver, terminal: bool) -> io::Result<i32> {
             CHANNEL_CLOSE => {
                 link.close();
                 let _ = link.simple(CHANNEL_CLOSE);
-                return Ok(STATUS.load(Ordering::SeqCst));
+                return Ok(status);
             }
             _ => {}
         }
@@ -450,9 +456,9 @@ fn type_in(link: &Link, terminal: bool) {
             if tilde {
                 tilde = false;
                 if b == b'.' {
-                    let _ = console::set_foreground(Some(process::id()));
+                    let _ = console::set_foreground_w(Some(process::id_w()));
                     let _ = io::stderr().write_all(b"\nConnection closed.\n");
-                    process::exit(FAILED);
+                    process::exit_w(FAILED);
                 }
                 if b != b'~' {
                     send.push(b'~');
