@@ -367,7 +367,7 @@ fn keys_file(pattern: &str, user: &User) -> String {
 
 /// A mode, 0 to 0o7777, as the bits it is.
 fn mode_bits(mode: Word) -> B32 {
-    mode.to_usize().and_then(B32::from_usize).unwrap_or_default()
+    mode.to_usize().and_then(B32::from_usize).unwrap_or(WRITABLE_BY_OTHERS)
 }
 
 /// Whether `key` is among those in `path`, a file `user` or root owns
