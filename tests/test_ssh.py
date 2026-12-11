@@ -75,6 +75,22 @@ def test_ssh_runs_a_command_with_an_authorized_key(shell):
     assert re.search(known, out)
 
 
+def test_a_channel_carries_more_than_its_window(shell):
+    # 1,100,000 octets, past the 1 MiB window tryssh gives (channel.rs,
+    # WINDOW): ssh goes on sending only as sshd's window adjusts come
+    # back. The file takes 56 blocks, so the disk has 250.
+    out = session(
+        shell,
+        "ssh-keygen -C test\n"
+        "cp /.ssh/id_ed25519.pub /.ssh/authorized_keys\nsleep 2000000\n"
+        "ssh 10.0.0.2 wc < big\n",
+        sshd(1),
+        blocks=250,
+        big=("x" * 99 + "\n") * 11_000,
+    )
+    assert "\n11000 11000 1100000\n$ " in out
+
+
 def test_sshd_refuses_a_key_it_does_not_know(shell):
     out = session(
         shell,
