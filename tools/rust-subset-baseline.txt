@@ -116,9 +116,9 @@ crates/trystd/src/net.rs	core-fmt	10
 crates/trystd/src/net.rs	fmt-macro	2
 crates/trystd/src/net.rs	int-binary	61
 crates/trystd/src/os.rs	int-binary	32
-crates/trystd/src/process.rs	core-fmt	8
+crates/trystd/src/process.rs	core-fmt	7
 crates/trystd/src/process.rs	fmt-macro	6
-crates/trystd/src/process.rs	int-binary	57
+crates/trystd/src/process.rs	int-binary	56
 crates/trystd/src/random.rs	int-binary	3
 crates/trystd/src/signal.rs	int-binary	24
 crates/trystd/src/sync.rs	alloc-other	1

@@ -1,0 +1,310 @@
+# The programs onto trynum (#223, migration step 4)
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** every program in `bin/`, `sbin/` and `tests/*.rs` uses trynum's types and `say!`. trystd's old forms go: the `print!` family, `write_fmt`, the `Display` impls, `Line::num` and `num_right`, every binary-integer form beside a `_w` twin, and the i32 system-call forms. The twins are renamed back to std's names. Ids are read whole. The programs' baseline entries fall to zero, except the recorded exceptions and the two float programs, which wait for #251.
+
+**Issue:** #223 (sub-issue of #210). It finishes #221's ruling 4 and #241's check 2 ("trystd makes system calls through it, with whole-word arguments and results").
+
+**Precedent:** #221's plan (`2026-12-08-trystd-migration.md`) and #241's plan (`2026-12-09-trysys.md`). Their decisions hold here:
+- strategy (A): a twin has its own body, so no program grows until it moves;
+- twins are `_w`, and #223 deletes the old form and renames the twin back;
+- `Word` for values, `usize` for indices, `DWord` for the clock and for values past a word, `B32`/`B64` where binary by nature;
+- `Debug` only in host tests (ruling 10);
+- the 1% benchmark line applies to each PR against its own base on main.
+
+## Owner's decisions (2026-12-10)
+
+The plan offered ten decisions. The owner replaced the first and accepted the rest as recommended.
+
+1. **The float programs leave #223.** `bin/rsqrt` and `bin/rmandel` stay as they are, with their 19 floats in the baseline (14 in `rmandel`, 5 in `rsqrt`). They move later to a new `trynum::Float`, built on the machine's native ternary floats (detrytus isa.md 7.11), not the binary coprocessor. That work is trylobite#251, which depends on detrytus#118 (translator builtins for the 7.11 instructions). `rsqrt`'s edge to trystd still moves (decision 12).
+2. **The old forms go as they lose their last caller.** Each PR deletes every old form, `Display` impl and print-family path it left with no caller, and those forms' pins in `tests/redges.rs`. The full suite builds every program, so the compiler proves no caller is left. PR 8 deletes the rest, the i32 system-call forms with them, then renames every twin back in one sweep. The `_w` suffix makes that sweep a mechanical rename the compiler checks.
+3. **Ids widen in a PR of their own (PR 3).** It moves every caller of `users::` and of the id readers. It reads `Cred`, `Passwd`, `Group` and `Metadata`'s ids whole, through `Words::word_w`. It lifts the 0..=i32::MAX refusal in `setresuid_w`, `setresgid_w`, `chown_w` and `setgroups_w`, and deletes `users`' old forms. This is the change where a mistake reads as root, so it gets its own review.
+4. **#206 is its own small PR, any time before PR 5 (sh).** A behaviour change with its own tests stays out of a migration whose rule is "no output changes".
+5. **`run` returns a `Word`.** 77 programs have `fn run() -> i32`, a counted `i32` in every program. trystd gets `impl Termination for Word`, and `_finish` exits through `process::exit_w`, so the code reaches the kernel whole. Measured naively, through `to_i32`, it cost `substgrab` 56 trytes. PR 1 measures both exit paths and takes the smaller. trystd's unused `ExitCode(i32)` went in PR 1. In PR 1, `Termination for Result<T, E>` also changes its bound from `E: Display` to `E: io::Piece`, and `process::Message` gets a `Piece` impl, so `main!` stops printing through core::fmt.
+   - *Found in PR 1 (2026-12-11):* `exit_w` does not send a code whole. It sends 1 for a code past an i32, on purpose: the parent's `ExitStatus` reads an i32, so 2^32 would read as 0, success. A whole exit code needs a whole reader, as the ids do. PR 1 keeps 1 past an i32. The owner decided whole exit codes go in PR 3, beside the ids: `ExitStatus` stores a `Word`, and `exit_w` exits whole.
+   - *Measured in PR 1:* with `run` returning a `Word` in a scratch edit of `echo`, `grep` and `substgrab`, a `Termination for Word` that cut the code with `to_i32().unwrap_or(1)` cost +56 trytes on each; one that exited through `exit_w`, +128. Both paid for a call rustc could not see through, and a `Word` crosses a call as two limbs. Marked `#[inline]`, the `to_i32` form costs nothing: the three are the base's size, byte for byte, whether `run` returns an `i32` or a `Word`. So `report` keeps its `i32`, and `_finish` is unchanged. A `report` returning a `Word` cost +88 on the same three. Inlining `_finish` as well took 20 to 40 trytes off every program but added 0.11% to the benchmark, so it is left out.
+   - *Changed in PR 1, agreed by the owner:* not `E: Piece`. A `Piece` writes an `io::Error` without the number `Display` adds for a code it has no name for (`system error -77`). So `Termination` gets two concrete impls instead, for `io::Result<T>` and `Result<T, Message>`, the only error types any `run` returns. The `io::Result` one says the error through a `Line`, number included. The `Message` one stays on core::fmt for now: `fetch`, `httpd` and `ntpd` return a `Message` and carry core::fmt anyway, and a report without it only adds to them: +200 to +226 trytes each through a `Line` that cuts a long message, more to say one whole. `ntpd` has 314 to spare. It loses core::fmt in PR 6, with them, and `Message` needs no `Piece`. The unused `ExitCode` goes now rather than in PR 8, which keeps `process.rs`'s `int-binary` count falling.
+6. **`Arc` in programs is a recorded exception,** for ruling 7's reason: threads share the value, and hand-written reference counting would need more `unsafe`. The programs: `ssh` (4), `sshd` (6), `telnet` (5), `telnetd` (4), `httpd` (2), `rthreads` (2), and the tests `rclone` (2) and `rstd` (3), 28 entries in all.
+7. **`sh`'s `Rc` becomes a `Box`,** and a function's body is cloned when the function is called. A running body then outlives a redefinition, as the `Rc` made it. PR 5 measures a script that calls a function in a loop.
+8. **A guest test program may change what it prints, together with its Python test, where the old text came from `Debug`** (`renv`'s strings and lists, `rsig`'s `Option`s), as in #221's 2b. `bin/` and `sbin/` output never changes, except `rfact`'s (below).
+9. **A guest test program crossing a page is reported, not a stop.** They are not shipped, and the test machine has 243 pages. `tests/substgrab` has 6 trytes spare and will cross.
+10. **#237 lands before PR 4 (the small tools), not before PR 1.** The scratch measurements (Baseline, below) show that `emit(Word)` is already 64 trytes smaller than `Line::num` in `ssh`. In `wc`, the growth came from `Word` counters, not from printing.
+11. **`ssh`, `sshd` and `ssh-keygen` may grow, page crossings included.** Each PR still reports their sizes and pages before and after. Every other crossing in `bin/` or `sbin/` stops the work, `su` and `head` included.
+
+12. **`rsqrt`'s edge to trystd moves in PR 4 (the owner, 2026-12-10).** `rsqrt` printed with `println!` and `eprintln!`, and its `run` returned an `i32`, all of which PR 8 deletes. So PR 4 changes only how it talks to trystd: `run` returns a `Word`, the usage line uses `esayln!`, and the float line is formatted into a `String` with `write!` and written with `write_all`. Its output stays byte-for-byte the same. Its floats and their formatting stay counted against `rsqrt` until #251. `rmandel` needs nothing: it writes with `write_all` and returns an `io::Result`, which PR 1 keeps.
+
+Settled elsewhere, recorded here:
+- `bin/rfact` moves to `DWord` and prints up to 25! instead of 34! (the spec). Its usage message says 25, and `tests/test_rust.py` changes with it. The column stays 39 wide, so lines 1! to 20! are unchanged.
+- tryssh's 42 binary ints change in place, with `ssh`, `sshd` and `ssh-keygen` (owner, 2026-12-09).
+- trystd gets its own `Duration`, with `Word` and `DWord` inside and std's shape (#221, answer 3).
+
+## Global constraints
+
+- **Behaviour.** Program output stays byte-for-byte the same, except the changes named in the decisions. The ABI, the message layouts and the disk format don't change. Ids past an i32 become possible (PR 3), named in that PR as an intended change.
+- **The baseline only falls,** except where the owner agrees to a raise, named in the PR.
+- **Ternary first.** Never trade a ternary path for a binary one for size or speed.
+- **Two hazards from #221's review:**
+  - `sayln!` cuts a line at 511 bytes and drops the newline. Write anything that can be longer with `write_all`, not `Line`. Sites found: `rsort` (`writeln!(out, "{line}")`), `date` (`println!` of the rendered format), `ntpctl` (`print!("{out}")`), `tcpthreads` (`print!("{t}")`), `renv` (`vars {:?}`, every variable), and httpd's log lines and headers. httpd builds Strings, so it writes numbers into them with `Word::write_decimal` and a closure.
+  - A `u8` is one raw octet: `u8` is not a `Piece`. A `u8` that holds a number (an octet of an address, an hour) widens to `usize` or `Word` before `emit`.
+- **Repository rules.** No em dashes in prose. Commits use Conventional Commits naming #223 and end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Never force-push; merge main into the branch when it moves. Each PR starts from main after the previous one merges.
+
+## Measuring (every PR)
+
+Builds no longer depend on the checkout's path (#248, fixed in 6af70fc). Before that fix, the same commit built at two paths differed by up to about 40 trytes, and the program cache served one path's build to another. Measure anyway:
+- **clean**: an empty `TRYLOBITE_CACHE`, and a fresh Rust work directory for each program;
+- from **one checkout path** for a PR's base and head, recorded with the table;
+- with **the pinned detrytus**: install `detrytus.rev`'s commit and point `DETRYTUS` at it. `tools/fs.py`, `tests/kernel.py` and `tools/benchmark.py` read it. A `detrytus` on the PATH may be older than the pin (on 2026-12-11 it was 9772609 against the pin 80c16b9).
+
+Treat a program within about 60 trytes of its next page as at risk.
+
+- Measure at the PR's base on main, then at its head, from the same checkout path, with the scripts in the Appendix.
+- Sizes: every program of `bin/`, `sbin/` and `tests/*.rs`, as trytes, the page its image ends in, and the trytes to spare before the next page. Pages follow the kernel's rule (`kernel/rust/trykern/src/mm.rs:594`): an image's first `EXEC_LOW` (9,843) trytes share the process's own page, and each further 19,683 trytes take a page more.
+- Benchmark: `make clean`, then `TRYLOBITE_CACHE=<that run's cache> make benchmark`. Check that the cache gained no entry. A new entry means make built a program in a reused work directory, so the run does not count.
+- Report in the PR: the benchmark before and after, and every program whose size changed, with its spare room.
+
+## Stop conditions (every PR)
+
+Stop and go back to the owner when:
+- a program of `bin/` or `sbin/` ends in a later page than at the PR's base, except `ssh`, `sshd` and `ssh-keygen` (decision 11; decision 9 for `tests/*.rs`);
+- `make benchmark` is more than 1% over the PR's base;
+- a subset count rises, other than a raise the owner has agreed;
+- output changes in a way this plan does not name.
+
+## Baseline (064ff5d, 2026-12-11)
+
+Measured again after #248, #247 and #254 (detrytus.rev to 80c16b9) merged. The plan was first written at c46fdaa.
+
+- `make benchmark`: **183,438,505 steps** (191,528,948 at c46fdaa; detrytus#112's steps 1 and 2 took 4.22% off).
+- Kernel code: 51,500 trytes.
+- Every program built clean, at one checkout path, with detrytus 80c16b9. The full table stays outside the repository with the measurement notes. Each PR measures its own base again.
+- Against c46fdaa, 47 programs changed size and none changed page: `fsck` +256, `sshd` +168, `ssh` +152, `telnetd` +152, `rclock` +140, `rclone` +132, `telnet` +120, `rthreads` +116; `rtrynum` −1,616, `redges` −128, `httpd` −96; the rest by 60 or less.
+- Subset counts (`tools/rust-subset-baseline.txt`), unchanged since c46fdaa:
+  - `bin/`: `int-binary` 506, `fmt-macro` 51, `alloc-other` 19, `float` 19, `derive-debug` 3, `core-fmt` 2, `unsafe-no-safety` 1.
+  - `sbin/`: `int-binary` 191, `fmt-macro` 57, `alloc-other` 15, `core-fmt` 2, `unsafe-no-safety` 2.
+  - `tests/`: `fmt-macro` 105, `int-binary` 127, `alloc-other` 5.
+  - The libraries' recorded exceptions that #223 removes: `trystd` `int-binary` 487 (including the hand raise of `sys.rs` from 77 to 82), `core-fmt` 37, `fmt-macro` 10; `tryhttp` `int-binary` 35, `core-fmt` 4, `fmt-macro` 8; `trysvc` `int-binary` 1; `tryssh` `int-binary` 42. `Arc` (`alloc-other`) stays.
+
+The tightest programs (trytes to spare before the next page). Every size in this plan is the image: the program file's length less its 6-tryte header, which is what mm.rs:594's page rule counts. `ssh`'s file is 147,630 trytes.
+
+| Program | Image trytes | Spare | Its PR |
+|---|---:|---:|---|
+| bin/ssh | 147,624 | 0 | 2 |
+| tests/substgrab | 9,837 | 6 | 7 |
+| sbin/ntpd | 29,212 | 314 | 6 |
+| bin/su | 29,112 | 414 | 3 |
+| bin/ssh-keygen | 68,346 | 546 | 2 |
+| bin/grep | 9,294 | 549 | 4 |
+| bin/head | 9,138 | 705 | 4 |
+| bin/rmandel | 9,014 | 829 | #251 |
+| bin/wc | 8,870 | 973 | 4 |
+| tests/rheap | 8,743 | 1,100 | 7 |
+| bin/mv | 8,469 | 1,374 | 4 |
+| tests/dirgrab | 8,316 | 1,527 | 7 |
+| sbin/ifconfig | 8,234 | 1,609 | 6 |
+| tests/svcwho | 8,222 | 1,621 | 3 |
+| tests/modegrab | 7,912 | 1,931 | 7 |
+
+`ssh` fills its eighth page exactly (`EXEC_LOW` + 7 × 19,683), so any growth crosses; decision 11 allows it. `passwd` has 2,789 spare, `sshd` 6,411. Every other program has more than 2,000.
+
+**Scratch measurements** (c46fdaa, detrytus 9772609, clean builds, not committed). They were built in a scratch worktree at another path than the base, before #248's fix, so each figure may be off by about 40 trytes. detrytus has changed since (80c16b9 carries an i64 in a word), so a `Word`'s cost may have changed too. Each PR measures its own. They give the size estimates below:
+
+| Change | Effect |
+|---|---:|
+| `wc` whole: three `u32` counters to `Word`, `Line::num` to `emit`, `esayln!` | +424 trytes (973 spare to 549); benchmark +0.22% |
+| `ssh`: its one `Line::num(port)` to `emit(Word)` | −64 |
+| `su`: `getuid`/`geteuid` against `ROOT` to the `_w` twins against `ROOT_W` | −16 |
+| `substgrab`: `run() -> Word`, through `to_i32` | +56 (crosses its page) |
+| #221 2a's option (B): every `sys` old form through its word twin | mean +509, at most +1,512 |
+| #241 stage 2: system calls through trysys | +40 to +64 per program |
+
+So printing a `Word` costs less than `Line::num`. A `Word` carried through arithmetic in a loop costs about 150 trytes per value. Dropping core::fmt saves thousands (AGENTS.md: about 6,000).
+
+## Size estimates by PR
+
+Rough, from the measurements above.
+
+| PR | Expected | At risk |
+|---|---|---|
+| 1 | `rmandel` and eight test programs shrink; nine test programs grow, none across a page: `tcptimeout` +1,800, `tcplimit` +800, `rclone` +605, `tcpfill` +545, `tcpthreads` +535, `rcclone` +473, `rstd` +400, `rsig` +214, and `rsay` +2,656 for its new lines. | none |
+| 2 | `ssh` +100 to +300: the exit code (+56), the window count as a `Word` in tryssh's channel, and the port (−64). `B32` costs nothing (`repr(transparent)`). `ssh-keygen` +50 to +250. | `ssh` (0 spare) crosses at its first tryte of growth, which decision 11 allows. `ssh-keygen` (546) may cross, also allowed. |
+| 3 | `su` +100 to +400: the exit code, and `Cred` and `Passwd` with `Word` fields. The other id programs have room. | **`su` (414).** |
+| 4 | `wc` +424 (measured). `head`'s counts as `Word`, +200 to +400. `grep` about +60. `rfact` likely shrinks: `u128` and core::fmt go. Benchmark: `wc` alone is +0.22%. | **`head` (705)**, `grep` (549), `wc` (549 after). |
+| 5 | `sh` has 13,211 spare, so no page risk. The benchmark runs through `sh`. | the benchmark |
+| 6 | `ntpd` sheds core::fmt only if all of it goes in this PR (`format!`, `println!`, `Message`'s `Display`, `Duration`): thousands saved. | `ntpd` (314) if its core::fmt is split across PRs |
+| 7 | Test programs shed core::fmt. | `substgrab` (6) crosses (decision 9) |
+| 8 | Renames and deletions: no size change expected. | none |
+
+## The pull requests
+
+Eight PRs, in order. Each starts from main after the previous one merges, because they all touch the baseline, `tests/redges.rs` and trystd's old forms. The order puts the tightest programs first: SSH (`ssh` 0 spare, allowed to cross by decision 11), then ids (`su`, 414 spare).
+
+Every PR runs the full gate (below), measures as above, and lowers the baseline with `uv run python tools/subset.py --update`. Every PR also deletes the old forms it left with no caller (decision 2), with their pins in `tests/redges.rs`.
+
+Done for every PR:
+- its programs' entries in `tools/rust-subset-baseline.txt` are gone, except the recorded exceptions;
+- the programs call no old form;
+- the output is unchanged, except what the PR names;
+- no stop condition is hit.
+
+### PR 1: what the programs need from the libraries
+
+Nothing moves yet. This PR adds what the later PRs need. It starts after #248 and #247 have merged, from a base measured afresh then: both change program sizes.
+
+**Files:**
+- `crates/trynum/src/word.rs`, `dword.rs`: `AddAssign` and `SubAssign`, since counters use `+=`; `DWord::write_decimal`. Host tests beside `Word`'s decimal test, against `format!` at the edges (0, ±1, ±`Word::MAX` ± 1, ±`DWord::MAX`, 25!) and over a seeded spread.
+- `crates/trystd/src/io.rs`: `impl Piece for DWord`.
+- `crates/trystd/src/process.rs`: `Termination for Word`, `io::Result<T>` and `Result<T, Message>`. The `Word` and `io::Result` reports drop core::fmt; the `Message` report keeps it until PR 6 (decision 5 and its notes).
+- `tests/rsay.rs` with `tests/test_say.py`: `DWord` pieces, checked against Python.
+- `tests/rexit.rs` with `tests/test_exit.py`: what sh reports for each kind of `run` result. A `Word` code past an i32 exits 1, never 0; an `io::Error` says its number when it has no name; a `Message` past a line is said whole.
+
+- [x] **Step 1:** Write the tests. See each fail for the intended reason.
+- [x] **Step 2:** Implement. Measure the two exit paths (`to_i32`, `exit_w`) on `substgrab`, `echo` and `grep`, and keep the smaller.
+- [x] **Step 3:** Run the gate and measure.
+- [x] **Step 4:** Commit: `feat(trystd): what the programs need to move onto trynum (#223)`.
+
+**Rebased on #256 (decided by the owner, 2026-12-11).** PR 1's gate failed `test_integers_at_their_edges`: the kernel refused a system-call buffer that crossed a page, and `os::process`'s buffer did. #256 fixed the kernel, and PR 1 was rebased onto it, at d37c95f. #256 changed no program's size, and the benchmark went to 183,176,554 steps and the kernel's code to 52,667 trytes. Against d37c95f, PR 1 leaves the benchmark the same, `bin/` and `sbin/` the same except `rmandel` (−2,851), and moves four test programs down a page. `rpipe` has 4 trytes to spare and `tcptimeout` 413: risks for PR 7.
+
+### PR 2: SSH
+
+**Files:**
+- `crates/tryssh/src/*.rs`: 33 `u32` to `B32` (the wire API: `Writer::u32`, `Reader::u32`, the message constants, `Link`, `parse_data`, `disconnect`); `Window::space` and its arithmetic in `channel.rs` to `Word`; the cipher's nonces and seek in `transport.rs` to `B64`.
+- `bin/ssh/main.rs`, `sbin/sshd/main.rs`, `bin/ssh-keygen/main.rs`: whole.
+- `docs/rust-subset.md`: the `Arc` exception extended (decision 6).
+
+- [ ] **Step 1:** Check that the suite's ssh tests (`tests/test_ssh*.py`) cover the window's arithmetic. If not, add a test that sends more than one window's worth through a channel, and see it pass at the base.
+- [ ] **Step 2:** Change tryssh and the three programs together.
+- [ ] **Step 3:** Measure the three programs, and report their sizes and pages before and after. A crossing is allowed (decision 11).
+- [ ] **Step 4:** Run the gate. Commit: `refactor(tryssh): SSH integers as B32, B64 and Word, with ssh, sshd and ssh-keygen (#223)`.
+
+### PR 3: ids, whole
+
+**Files:**
+- `crates/trystd/src/users.rs`: `Cred`, `Passwd` and `Group` hold `Word`s, read with `Words::word_w`; `check_id`'s refusal goes; the old forms go.
+- `crates/trystd/src/fs.rs`: `Metadata`'s `uid`, `gid` read whole; `chown_w` without the refusal.
+- The programs, whole: `bin/chown`, `id`, `login`, `ls`, `passwd`, `ps`, `stat`, `su`, `tar`, `whoami`; `sbin/svcd`, `svctl`; `tests/asuser.rs`, `dropwrite.rs`, `svckill.rs`, `svcparent.rs`, `svcwho.rs`.
+- `tests/redges.rs`, `tests/test_trystd_edges.py`: the pins below.
+- *Decided (owner, 2026-12-11):* exit codes whole, in the same way. `ExitStatus` reads the code as a `Word`; `code()` gives 1 for one past an i32; `exit_w` and `Termination for Word` then exit whole. `tests/test_exit.py`'s `past`, `big` and `max` change with it.
+
+- [ ] **Step 1: Write the failing tests.**
+  - As root, `setresuid_w` to 2^32, then `getuid_w` reads 2^32. Lift the refusal before widening the readers, and see the test read 0, root's id. That is the bug the order of this PR prevents.
+  - The same for a gid, a supplementary group, and a file's owner through `chown_w` and `metadata`.
+  - `register_w`'s version and `reply_w`'s value past an i32 read back whole (#223's comment).
+- [ ] **Step 2:** Widen the readers, then lift the refusals.
+- [ ] **Step 3:** Move the programs. `su`, `passwd`, `login` and `sshd` compare with `ROOT_W`.
+- [ ] **Step 4:** Measure `su` first. Run the gate. Commit: `feat(trystd): ids read and set whole, with their programs (#223)`. The body names ids past an i32 as an intended change.
+
+### PR 4: bin/, the tools and toys
+
+Every program of `bin/` that PRs 2 and 3 did not move, except `sh` and `rmandel` (decision 1); `rsqrt` only at its edge to trystd (decision 12). Tasks run tightest first, so a crossing shows early: `grep`, `head`, `wc`, `mv`, `touch`, `printenv`, `chmod`; then the benchmark's `rsort` and `tee`; then the toys `rfact` and `rthreads`; then the rest: `cp`, `date`, `df`, `diff`, `dmesg`, `echo`, `fail`, `fetch`, `find`, `free`, `hello`, `host`, `kill`, `less`, `nc`, `ping`, `sleep`, `sort`, `spin`, `stty`, `telnet`, `top`, `uname`, `upper`, `uptime`, `vi`, `xargs`.
+
+Depends on #237 (decision 10).
+
+- [ ] **Step 0 (decided by the owner, 2026-12-11):** Before any `{e}` moves to `&e`, `Line::error` (Piece for `&Error`) adds " N" for a code with no name, as Display's "system error N" does; without it, each move drops the number. The `description() == "system error"` test in process.rs's `io::Result` report goes, since `Line::error` does it. Measure what it costs each program that already writes `&e`, and `make benchmark`, both against PR 4's base, and report both before step 1.
+- [ ] **Step 1:** Port each program: values to `Word` or `DWord`, `Line::num` and the print family to `say!`, `run` to `Word`. Mind the 511-byte sites (`rsort`, `date`). Commit per cluster, measuring as each lands.
+- [ ] **Step 2:** `rfact` to `DWord`, up to 25!, with `tests/test_rust.py`. `rsqrt`'s edge to trystd (decision 12), checked by `tests/test_rust.py`'s unchanged expected output.
+- [ ] **Step 3:** Run the gate. Commit per cluster, for example `refactor(bin): small tools onto trynum and say! (#223)`.
+
+### PR 5: sh
+
+After #206 (decision 4).
+
+**Files:** `bin/sh/*.rs`: 167 `int-binary` (indices stay `usize`, values become `Word`); `Rc` per decision 7; the three `derive(Debug)` in `lex.rs` to `cfg_attr(test)`; a `SAFETY` line for `EDITOR` in `main.rs`.
+
+- [ ] **Step 1:** Add a test that calls a shell function in a loop and redefines it while it runs. See it pass at the base.
+- [ ] **Step 2:** Port module by module: `lex`, `parse`, `expand`, `glob`, `arith`, `vars`, `run`, `builtin`, `edit`, `out`, `main`. Run `tests/test_shell*.py` after each.
+- [ ] **Step 3:** Measure the benchmark, and the function test's steps.
+- [ ] **Step 4:** Run the gate. Commit: `refactor(sh): onto trynum and say! (#223)`.
+
+### PR 6: sbin/ and trystd's Duration
+
+**Files:**
+- `crates/trystd/src/time.rs`: trystd's own `Duration`, in place of core's, with `Word` and `DWord` inside and std's method names. Its callers in `net.rs`, `thread.rs`, `signal.rs` and `io/form.rs` change with it, as do the `Duration` lines of `bin/sleep`, `tests/rrandom.rs`, `rsay.rs`, `rstd.rs` and `tcptimeout.rs`.
+- `crates/tryhttp`: its old forms (`http_date`, `clf_date`, `parse_http_date`, `Config::timeout`, ...) go once httpd uses the twins.
+- `crates/trystd/src/process.rs`: `Result<T, Message>`'s report through a `Line`, as `io::Result`'s is, once `fetch` (PR 4), `httpd` and `ntpd` carry no core::fmt. Measure `ntpd` with it.
+- The programs, whole: `sbin/ntpd`, `ntpctl`, `httpd`, `fsck`, `dhcp`, `telnetd`, `ifconfig`, `nologin`. `httpd`'s `VecDeque`s become a `Vec` used as a queue. `fsck` gets its two `SAFETY` lines.
+
+`ntpd` sheds core::fmt only if all of it goes in this PR. Do not split it.
+
+- [ ] **Step 1:** Pin `Duration`'s edges (std's `new` carrying nanoseconds into seconds, `from_micros`, `as_secs`, `subsec_nanos`) in trystd's host tests, at the base, before changing it.
+- [ ] **Step 2:** Implement. Run `cargo test` in `crates/tryhttp` and `crates/trystd`.
+- [ ] **Step 3:** Measure `ntpd` first. Run the gate. Commit per program group.
+
+### PR 7: the guest test programs
+
+Every `tests/*.rs` not yet moved. The largest is `rstd.rs` (55 `fmt-macro`). Decision 8 lets `renv` and `rsig` change their Debug text together with their tests. `renv` writes its variables with `write_all`, since they can pass 511 bytes. Direct calls to `sys::call` and `sys::ticks` (`renv`, `rtime`, `rpipe`) move to `call_w` and `ticks_w`.
+
+- [ ] **Step 1:** Port, running each test's Python file as it lands.
+- [ ] **Step 2:** Run the gate and measure. Commit: `test: the guest programs onto trynum and say! (#223)`.
+
+### PR 8: the old forms go, the twins take std's names
+
+**Files:** across trystd, tryhttp and trysvc, every program, `lib/rust-start.s`, `tools/rust-subset-baseline.txt`, `docs/rust-subset.md`, `AGENTS.md`, `CONTEXT.md`.
+
+- [ ] **Step 1:** Delete what is left: the `print!`, `println!`, `eprint!` and `eprintln!` macros, `_print`, `_eprint`, `Write::write_fmt`, the `Display` impls listed in docs/rust-subset.md, `Line::num` and `num_right`, `Termination for i32`, and every old form beside a twin. Then delete trystd's `call`, `callu`, `more` and `word_at`, and the start code's `sys`, `sysu`, `sys_more` and `word_at`, which nothing calls any more.
+- [ ] **Step 2:** Rename every twin back (`getuid_w` to `getuid`), across the tree. The compiler checks the rename.
+- [ ] **Step 3:** The baseline: `sys.rs`'s hand raise goes, the `core-fmt` and `fmt-macro` exceptions go, and `trystd`'s `core-fmt` and `fmt-macro` reach zero. docs/rust-subset.md: the Today column, the recorded exceptions (`Arc`, and the float programs until #251), the printing section without the old family. AGENTS.md: the `println!` mention in trystd's list, and "#223 removes" becomes past. CONTEXT.md: an entry with the decisions and the numbers.
+- [ ] **Step 4:** Check the issue's list:
+  - `git grep` finds no `print!`, `println!`, `eprint!`, `eprintln!`, `write!` or `writeln!` in `bin/`, `sbin/`, `tests/` or the crates (build scripts excepted);
+  - trystd makes every system call through trysys, so #241's check 2 holds.
+- [ ] **Step 5:** Run the gate and measure. Commit: `refactor(trystd): the old forms go; the word forms take std's names (#223)`.
+
+## Review focus
+
+1. **Output is unchanged.** Every changed line of output is named by a decision, with its test.
+2. **Ids.** A uid of 2^32 is never root. The PR 3 test was seen failing for that reason.
+3. **Pages.** A table of every program whose size changed, from clean builds, against the PR's base.
+4. **The 511-byte and `u8` hazards.** Each site listed above writes the same bytes.
+5. **No old form is left behind.** A PR's programs call none; PR 8's deletion is the proof.
+
+## The full gate
+
+```sh
+set -e -o pipefail
+uv run pytest -n auto --dist worksteal
+uv run python tools/subset.py
+uv run ruff check tests tools
+uv run ruff format --check tests tools
+(cd crates/trynum && cargo test)
+(cd crates/trystd && cargo test)
+(cd crates/tryhttp && cargo test)
+```
+
+Delete any untracked `Cargo.lock` cargo leaves; never touch a tracked one.
+
+## Appendix: the clean-build measurement
+
+`clean_one.py`, kept outside the checkout and run from the checkout's root with a source path:
+
+```python
+import sys
+from pathlib import Path
+sys.path.insert(0, "tools")
+import fs
+src = Path(sys.argv[1])
+n = fs.join_word(fs.built(src)[3:6])
+low = fs.L["EXEC_LOW"]  # the kernel's page rule, mm.rs:594
+above = 0 if n <= low else (n - low + fs.PAGE - 1) // fs.PAGE
+spare = low + above * fs.PAGE - n
+end_page = fs.L["V_USER"] // fs.PAGE + above
+name = f"{src.parent.parent}/{src.parent.name}" if src.stem == "main" else f"tests/{src.stem}"
+print(f"{name}\t{n}\t{end_page}\t{spare}")
+```
+
+The run, from the checkout's root. `$CLEAN_ONE` is the script's path, `$CACHE` must not exist yet, `$OUT` names the table, and `DETRYTUS` is exported (Measuring):
+
+```sh
+set -e -o pipefail
+mkdir -p "$CACHE"
+one() {
+  w=$(mktemp -d)
+  TRYLOBITE_CACHE="$CACHE" TRYLOBITE_RUST_DIR="$w" uv run --quiet python "$CLEAN_ONE" "$1"
+  rm -rf "$w"
+}
+export -f one; export CACHE CLEAN_ONE
+ls bin/*/main.rs sbin/*/main.rs tests/*.rs | xargs -P 6 -I{} bash -c 'one {}' | sort > "$OUT"
+make clean
+TRYLOBITE_CACHE="$CACHE" make benchmark
+```
+
+Each work directory holds about 140 MB while its program builds. Six at a time take about four minutes on this machine.

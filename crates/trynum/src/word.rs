@@ -1,7 +1,7 @@
 //! `Word`: the machine word, 27 trits.
 
 use core::cmp::Ordering;
-use core::ops::{Add, Div, Mul, Neg, Rem, Sub};
+use core::ops::{Add, AddAssign, Div, Mul, Neg, Rem, Sub, SubAssign};
 
 use crate::sys::{self, WORD_MAX};
 use crate::{Trit, Tryte};
@@ -351,6 +351,20 @@ impl Sub for Word {
     }
 }
 
+impl AddAssign for Word {
+    #[inline]
+    fn add_assign(&mut self, o: Word) {
+        *self = *self + o;
+    }
+}
+
+impl SubAssign for Word {
+    #[inline]
+    fn sub_assign(&mut self, o: Word) {
+        *self = *self - o;
+    }
+}
+
 impl Mul for Word {
     type Output = Word;
     #[inline]
@@ -691,6 +705,25 @@ mod tests {
             let v = i64::try_from(seed >> 21).unwrap() % (2 * WORD_MAX + 1) - WORD_MAX;
             check(v);
         }
+    }
+
+    #[test]
+    fn compound_assignment_is_the_operator() {
+        let mut w = Word::new(5);
+        w += Word::MAX - Word::new(5);
+        assert_eq!(w, Word::MAX);
+        w -= Word::MAX;
+        assert_eq!(w, Word::ZERO);
+        w -= Word::ONE;
+        assert_eq!(w, Word::new(-1));
+    }
+
+    #[test]
+    #[should_panic(expected = "Word overflow")]
+    #[cfg(debug_assertions)]
+    fn compound_overflow_aborts_in_tests() {
+        let mut w = Word::MAX;
+        w += Word::ONE;
     }
 
     extern crate std;

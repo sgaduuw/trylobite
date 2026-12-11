@@ -1,6 +1,6 @@
 //! `DWord`: two words, 54 trits.
 
-use core::ops::{Add, Div, Mul, Neg, Rem, Sub};
+use core::ops::{Add, AddAssign, Div, Mul, Neg, Rem, Sub, SubAssign};
 
 use crate::sys::{WORD_MAX, WORD_MOD};
 use crate::{Trit, Tryte, Word};
@@ -124,6 +124,29 @@ impl DWord {
     pub fn checked_mul(self, o: DWord) -> Option<DWord> {
         exact(self.0.checked_mul(o.0))
     }
+
+    /// The double word in decimal, as `{}` writes an `i128`: a `-` first
+    /// when it is negative, then its digits, given to `out` in one call,
+    /// as `Word::write_decimal` does.
+    pub fn write_decimal<W: FnMut(&[u8])>(self, out: &mut W) {
+        let mut buf = [0u8; 27]; // a sign and DWORD_MAX's 26 digits
+        let mut at = buf.len();
+        // The range is symmetric: the magnitude is a double word too.
+        let mut v = self.0.abs();
+        loop {
+            at -= 1;
+            buf[at] = b'0' + (v % 10) as u8; // always 0 to 9
+            v /= 10;
+            if v == 0 {
+                break;
+            }
+        }
+        if self.0 < 0 {
+            at -= 1;
+            buf[at] = b'-';
+        }
+        out(&buf[at..]);
+    }
 }
 
 impl Add for DWord {
@@ -147,6 +170,20 @@ impl Sub for DWord {
         } else {
             self.wrapping_sub(o)
         }
+    }
+}
+
+impl AddAssign for DWord {
+    #[inline]
+    fn add_assign(&mut self, o: DWord) {
+        *self = *self + o;
+    }
+}
+
+impl SubAssign for DWord {
+    #[inline]
+    fn sub_assign(&mut self, o: DWord) {
+        *self = *self - o;
     }
 }
 
@@ -275,6 +312,45 @@ mod tests {
     #[cfg(debug_assertions)]
     fn dword_overflow_aborts_in_tests() {
         let _ = DWord::MAX * DWord::new(2);
+    }
+
+    /// What `{}` writes for the same `i128`, at the edges, at 25!
+    /// (`bin/rfact`'s largest), and over a seeded spread of the range.
+    #[test]
+    fn decimal_is_what_format_writes() {
+        extern crate std;
+        let check = |v: i128| {
+            let mut got = std::vec::Vec::new();
+            let mut calls = 0;
+            DWord::new(v).write_decimal(&mut |b: &[u8]| {
+                calls += 1;
+                got.extend_from_slice(b)
+            });
+            assert_eq!(std::str::from_utf8(&got), Ok(std::format!("{v}").as_str()));
+            assert_eq!(calls, 1, "one call to out");
+        };
+        let word = i128::from(crate::sys::WORD_MAX);
+        for v in [0, 1, -1, 9, -9, 10, -10, word, word + 1, -word - 1, DWORD_MAX, -DWORD_MAX] {
+            check(v);
+        }
+        check(15_511_210_043_330_985_984_000_000); // 25!
+        let mut seed: u128 = 223;
+        for _ in 0..10_000 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let v = i128::try_from(seed >> 40).unwrap() % (2 * DWORD_MAX + 1) - DWORD_MAX;
+            check(v);
+        }
+    }
+
+    #[test]
+    fn compound_assignment_is_the_operator() {
+        let mut d = DWord::new(5);
+        d += DWord::MAX - DWord::new(5);
+        assert_eq!(d, DWord::MAX);
+        d -= DWord::MAX;
+        assert_eq!(d, DWord::ZERO);
+        d -= DWord::ONE;
+        assert_eq!(d, DWord::new(-1));
     }
 
     #[test]

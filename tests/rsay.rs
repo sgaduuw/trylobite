@@ -6,7 +6,7 @@
 //! the lines out at build time: the machine writes them.
 #![no_std]
 
-use trynum::{B32, Trit, Tryte, Word};
+use trynum::{B32, DWord, Trit, Tryte, Word};
 use trystd::io::form::{Hept, Hex, Left, Millis, Oct, Octet, Pad0, Right, Tern};
 use trystd::io::{Error, ErrorKind};
 use trystd::net::Ipv4Addr;
@@ -73,6 +73,18 @@ fn others() {
     sayln!("str ", opaque("abc"), " ", &b"de"[..], " ", b"fg", " ", Octet(opaque(b'h')));
     sayln!("tryte ", opaque(Tryte::MIN), " ", opaque(Tryte::MAX));
     sayln!("trit ", opaque(Trit::NEG), " ", opaque(Trit::ZERO), " ", opaque(Trit::POS));
+    // Past a word, to DWord's edges and 25!, bin/rfact's largest (#223).
+    for d in [
+        DWord::ZERO,
+        DWord::new(-1),
+        DWord::new(3_812_798_742_494),
+        DWord::new(-3_812_798_742_494),
+        DWord::new(15_511_210_043_330_985_984_000_000),
+        DWord::MAX,
+        DWord::MIN,
+    ] {
+        sayln!("dword ", opaque(d), " [", Right(opaque(d), 30), "]");
+    }
     sayln!("rs [", Right(opaque("ab"), 5), "] [", Left(opaque("sshd"), 16), "]");
     let micros = [0, 999, 12_345, 1_000_005];
     for us in micros {
