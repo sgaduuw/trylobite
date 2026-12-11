@@ -160,8 +160,10 @@ Nothing moves yet. This PR adds what the later PRs need. It starts after #248 an
 
 - [x] **Step 1:** Write the tests. See each fail for the intended reason.
 - [x] **Step 2:** Implement. Measure the two exit paths (`to_i32`, `exit_w`) on `substgrab`, `echo` and `grep`, and keep the smaller.
-- [ ] **Step 3:** Run the gate and measure.
-- [ ] **Step 4:** Commit: `feat(trystd): what the programs need to move onto trynum (#223)`.
+- [x] **Step 3:** Run the gate and measure.
+- [x] **Step 4:** Commit: `feat(trystd): what the programs need to move onto trynum (#223)`.
+
+**Rebased on #256 (decided by the owner, 2026-12-11).** PR 1's gate failed `test_integers_at_their_edges`: the kernel refused a system-call buffer that crossed a page, and `os::process`'s buffer did. #256 fixed the kernel, and PR 1 was rebased onto it, at d37c95f. #256 changed no program's size, and the benchmark went to 183,176,554 steps and the kernel's code to 52,667 trytes. Against d37c95f, PR 1 leaves the benchmark the same, `bin/` and `sbin/` the same except `rmandel` (−2,851), and moves four test programs down a page. `rpipe` has 4 trytes to spare and `tcptimeout` 413: risks for PR 7.
 
 ### PR 2: SSH
 
