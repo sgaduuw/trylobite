@@ -48,17 +48,16 @@ Settled elsewhere, recorded here:
 
 ## Measuring (every PR)
 
-A program's size depends on the checkout's absolute path (#248). Cargo hashes a path dependency's absolute path into its metadata, which changes the mangled names and so the layout. The same commit built at two paths differed by about 40 trytes (httpd: 62,300 and 62,340). A rebuild at the same path is identical. The cache's key ignores the path, so one worktree can read a program another path built.
+Builds no longer depend on the checkout's path (#248, fixed in 6af70fc). Before that fix, the same commit built at two paths differed by up to about 40 trytes, and the program cache served one path's build to another. Measure anyway:
+- **clean**: an empty `TRYLOBITE_CACHE`, and a fresh Rust work directory for each program;
+- from **one checkout path** for a PR's base and head, recorded with the table;
+- with **the pinned detrytus**: install `detrytus.rev`'s commit and point `DETRYTUS` at it. `tools/fs.py`, `tests/kernel.py` and `tools/benchmark.py` read it. A `detrytus` on the PATH may be older than the pin (on 2026-12-11 it was 9772609 against the pin 80c16b9).
 
-Until #248 is fixed:
-- Measure the base and every PR from **one fixed checkout path**, and record that path with the table. Never compare numbers from different paths.
-- Build **clean**: an empty `TRYLOBITE_CACHE`, and a fresh Rust work directory for each program.
-- Treat a program within about 60 trytes of its next page as at risk, whatever the measurement says.
-- When the fix lands, sizes may move by tens of trytes. Measure the base again then, before the next PR's comparison.
+Treat a program within about 60 trytes of its next page as at risk.
 
 - Measure at the PR's base on main, then at its head, from the same checkout path, with the scripts in the Appendix.
 - Sizes: every program of `bin/`, `sbin/` and `tests/*.rs`, as trytes, the page its image ends in, and the trytes to spare before the next page. Pages follow the kernel's rule (`kernel/rust/trykern/src/mm.rs:594`): an image's first `EXEC_LOW` (9,843) trytes share the process's own page, and each further 19,683 trytes take a page more.
-- Benchmark: `TRYLOBITE_CACHE=<that run's cache> make benchmark`. Check that the cache gained no entry. A new entry means make built a program in a reused work directory, so the run does not count.
+- Benchmark: `make clean`, then `TRYLOBITE_CACHE=<that run's cache> make benchmark`. Check that the cache gained no entry. A new entry means make built a program in a reused work directory, so the run does not count.
 - Report in the PR: the benchmark before and after, and every program whose size changed, with its spare room.
 
 ## Stop conditions (every PR)
@@ -69,11 +68,15 @@ Stop and go back to the owner when:
 - a subset count rises, other than a raise the owner has agreed;
 - output changes in a way this plan does not name.
 
-## Baseline (c46fdaa, 2026-12-10)
+## Baseline (064ff5d, 2026-12-11)
 
-- `make benchmark`: **191,528,948 steps**, from a cache of clean builds.
-- Every program built clean twice at one checkout path, with identical sizes both times. The full table, with its path, stays outside the repository with the measurement notes. Each PR measures its own base again.
-- Subset counts today (`tools/rust-subset-baseline.txt`):
+Measured again after #248, #247 and #254 (detrytus.rev to 80c16b9) merged. The plan was first written at c46fdaa.
+
+- `make benchmark`: **183,438,505 steps** (191,528,948 at c46fdaa; detrytus#112's steps 1 and 2 took 4.22% off).
+- Kernel code: 51,500 trytes.
+- Every program built clean, at one checkout path, with detrytus 80c16b9. The full table stays outside the repository with the measurement notes. Each PR measures its own base again.
+- Against c46fdaa, 47 programs changed size and none changed page: `fsck` +256, `sshd` +168, `ssh` +152, `telnetd` +152, `rclock` +140, `rclone` +132, `telnet` +120, `rthreads` +116; `rtrynum` −1,616, `redges` −128, `httpd` −96; the rest by 60 or less.
+- Subset counts (`tools/rust-subset-baseline.txt`), unchanged since c46fdaa:
   - `bin/`: `int-binary` 506, `fmt-macro` 51, `alloc-other` 19, `float` 19, `derive-debug` 3, `core-fmt` 2, `unsafe-no-safety` 1.
   - `sbin/`: `int-binary` 191, `fmt-macro` 57, `alloc-other` 15, `core-fmt` 2, `unsafe-no-safety` 2.
   - `tests/`: `fmt-macro` 105, `int-binary` 127, `alloc-other` 5.
@@ -83,25 +86,25 @@ The tightest programs (trytes to spare before the next page):
 
 | Program | Trytes | Spare | Its PR |
 |---|---:|---:|---|
+| bin/ssh | 147,624 | 0 | 2 |
 | tests/substgrab | 9,837 | 6 | 7 |
-| bin/ssh | 147,472 | 152 | 2 |
-| sbin/ntpd | 29,232 | 294 | 6 |
-| bin/su | 29,104 | 422 | 3 |
+| sbin/ntpd | 29,212 | 314 | 6 |
+| bin/su | 29,112 | 414 | 3 |
 | bin/ssh-keygen | 68,346 | 546 | 2 |
 | bin/grep | 9,294 | 549 | 4 |
 | bin/head | 9,138 | 705 | 4 |
 | bin/rmandel | 9,014 | 829 | #251 |
 | bin/wc | 8,870 | 973 | 4 |
 | tests/rheap | 8,743 | 1,100 | 7 |
-| bin/mv | 8,473 | 1,370 | 4 |
-| tests/dirgrab | 8,320 | 1,523 | 7 |
-| sbin/ifconfig | 8,238 | 1,605 | 6 |
+| bin/mv | 8,469 | 1,374 | 4 |
+| tests/dirgrab | 8,316 | 1,527 | 7 |
+| sbin/ifconfig | 8,234 | 1,609 | 6 |
 | tests/svcwho | 8,222 | 1,621 | 3 |
 | tests/modegrab | 7,912 | 1,931 | 7 |
 
-`passwd` has 2,805 spare since #221's 2c, and `sshd` 6,579. Every other program has more than 2,000.
+`ssh` fills its eighth page exactly (`EXEC_LOW` + 7 × 19,683), so any growth crosses; decision 11 allows it. `passwd` has 2,789 spare, `sshd` 6,411. Every other program has more than 2,000.
 
-**Scratch measurements** (c46fdaa, clean builds, not committed). They were built in a scratch worktree at another path than the base, so each figure may be off by about 40 trytes (#248). They give the size estimates below:
+**Scratch measurements** (c46fdaa, detrytus 9772609, clean builds, not committed). They were built in a scratch worktree at another path than the base, before #248's fix, so each figure may be off by about 40 trytes. detrytus has changed since (80c16b9 carries an i64 in a word), so a `Word`'s cost may have changed too. Each PR measures its own. They give the size estimates below:
 
 | Change | Effect |
 |---|---:|
@@ -121,17 +124,17 @@ Rough, from the measurements above.
 | PR | Expected | At risk |
 |---|---|---|
 | 1 | Programs that return a `Result` shrink, since `main!` stops using core::fmt. No other program changes. | none |
-| 2 | `ssh` +100 to +300: the exit code (+56), the window count as a `Word` in tryssh's channel, and the port (−64). `B32` costs nothing (`repr(transparent)`). `ssh-keygen` +50 to +250. | `ssh` (152) is likely to cross, which decision 11 allows. |
-| 3 | `su` +100 to +400: the exit code, and `Cred` and `Passwd` with `Word` fields. The other id programs have room. | **`su` (422).** |
+| 2 | `ssh` +100 to +300: the exit code (+56), the window count as a `Word` in tryssh's channel, and the port (−64). `B32` costs nothing (`repr(transparent)`). `ssh-keygen` +50 to +250. | `ssh` (0 spare) crosses at its first tryte of growth, which decision 11 allows. `ssh-keygen` (546) may cross, also allowed. |
+| 3 | `su` +100 to +400: the exit code, and `Cred` and `Passwd` with `Word` fields. The other id programs have room. | **`su` (414).** |
 | 4 | `wc` +424 (measured). `head`'s counts as `Word`, +200 to +400. `grep` about +60. `rfact` likely shrinks: `u128` and core::fmt go. Benchmark: `wc` alone is +0.22%. | **`head` (705)**, `grep` (549), `wc` (549 after). |
-| 5 | `sh` has 13,151 spare, so no page risk. The benchmark runs through `sh`. | the benchmark |
-| 6 | `ntpd` sheds core::fmt only if all of it goes in this PR (`format!`, `println!`, `Message`'s `Display`, `Duration`): thousands saved. | `ntpd` (294) if its core::fmt is split across PRs |
+| 5 | `sh` has 13,211 spare, so no page risk. The benchmark runs through `sh`. | the benchmark |
+| 6 | `ntpd` sheds core::fmt only if all of it goes in this PR (`format!`, `println!`, `Message`'s `Display`, `Duration`): thousands saved. | `ntpd` (314) if its core::fmt is split across PRs |
 | 7 | Test programs shed core::fmt. | `substgrab` (6) crosses (decision 9) |
 | 8 | Renames and deletions: no size change expected. | none |
 
 ## The pull requests
 
-Eight PRs, in order. Each starts from main after the previous one merges, because they all touch the baseline, `tests/redges.rs` and trystd's old forms. The order puts the tightest programs first: SSH (152 spare), then ids (`su`, 422). If they cannot fit, the owner decides early.
+Eight PRs, in order. Each starts from main after the previous one merges, because they all touch the baseline, `tests/redges.rs` and trystd's old forms. The order puts the tightest programs first: SSH (`ssh` 0 spare, allowed to cross by decision 11), then ids (`su`, 414 spare).
 
 Every PR runs the full gate (below), measures as above, and lowers the baseline with `uv run python tools/subset.py --update`. Every PR also deletes the old forms it left with no caller (decision 2), with their pins in `tests/redges.rs`.
 
@@ -281,7 +284,7 @@ name = f"{src.parent.parent}/{src.parent.name}" if src.stem == "main" else f"tes
 print(f"{name}\t{n}\t{end_page}\t{spare}")
 ```
 
-The run, from the checkout's root. `$CLEAN_ONE` is the script's path, `$CACHE` must not exist yet, and `$OUT` names the table:
+The run, from the checkout's root. `$CLEAN_ONE` is the script's path, `$CACHE` must not exist yet, `$OUT` names the table, and `DETRYTUS` is exported (Measuring):
 
 ```sh
 set -e -o pipefail
@@ -293,6 +296,7 @@ one() {
 }
 export -f one; export CACHE CLEAN_ONE
 ls bin/*/main.rs sbin/*/main.rs tests/*.rs | xargs -P 6 -I{} bash -c 'one {}' | sort > "$OUT"
+make clean
 TRYLOBITE_CACHE="$CACHE" make benchmark
 ```
 
