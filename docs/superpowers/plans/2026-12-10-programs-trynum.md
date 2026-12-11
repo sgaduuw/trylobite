@@ -22,6 +22,9 @@ The plan offered ten decisions. The owner replaced the first and accepted the re
 3. **Ids widen in a PR of their own (PR 3).** It moves every caller of `users::` and of the id readers. It reads `Cred`, `Passwd`, `Group` and `Metadata`'s ids whole, through `Words::word_w`. It lifts the 0..=i32::MAX refusal in `setresuid_w`, `setresgid_w`, `chown_w` and `setgroups_w`, and deletes `users`' old forms. This is the change where a mistake reads as root, so it gets its own review.
 4. **#206 is its own small PR, any time before PR 5 (sh).** A behaviour change with its own tests stays out of a migration whose rule is "no output changes".
 5. **`run` returns a `Word`.** 77 programs have `fn run() -> i32`, a counted `i32` in every program. trystd gets `impl Termination for Word`, and `_finish` exits through `process::exit_w`, so the code reaches the kernel whole. Measured naively, through `to_i32`, it cost `substgrab` 56 trytes. PR 1 measures both exit paths and takes the smaller. trystd's unused `ExitCode(i32)` goes in PR 8. In PR 1, `Termination for Result<T, E>` also changes its bound from `E: Display` to `E: io::Piece`, and `process::Message` gets a `Piece` impl, so `main!` stops printing through core::fmt.
+   - *Found in PR 1 (2026-12-11):* `exit_w` does not send a code whole. It sends 1 for a code past an i32, on purpose: the parent's `ExitStatus` reads an i32, so 2^32 would read as 0, success. A whole exit code needs a whole reader, as the ids do. PR 1 keeps 1 past an i32 and proposes whole exit codes for PR 3 (below), pending the owner.
+   - *Measured in PR 1:* with `run` returning a `Word` in a scratch edit of `echo`, `grep` and `substgrab`, a `Termination for Word` that cut the code with `to_i32().unwrap_or(1)` cost +56 trytes on each; one that exited through `exit_w`, +128. Both paid for a call rustc could not see through, and a `Word` crosses a call as two limbs. Marked `#[inline]`, the `to_i32` form costs nothing: the three are the base's size, byte for byte, whether `run` returns an `i32` or a `Word`. So `report` keeps its `i32`, and `_finish` is unchanged. A `report` returning a `Word` cost +88 on the same three. Inlining `_finish` as well took 20 to 40 trytes off every program but added 0.11% to the benchmark, so it is left out.
+   - *Changed in PR 1:* not `E: Piece`. A `Piece` writes an `io::Error` without the number `Display` adds for a code it has no name for (`system error -77`). So `Termination` gets two concrete impls instead, for `io::Result<T>` and `Result<T, Message>`, the only error types any `run` returns. The `io::Result` one says the error through a `Line`, number included. The `Message` one stays on core::fmt for now: `fetch`, `httpd` and `ntpd` return a `Message` and carry core::fmt anyway, and a report without it only adds to them: +200 to +226 trytes each through a `Line` that cuts a long message, more to say one whole. `ntpd` has 314 to spare. It loses core::fmt in PR 6, with them, and `Message` needs no `Piece`. The unused `ExitCode` goes now rather than in PR 8, which keeps `process.rs`'s `int-binary` count falling.
 6. **`Arc` in programs is a recorded exception,** for ruling 7's reason: threads share the value, and hand-written reference counting would need more `unsafe`. The programs: `ssh` (4), `sshd` (6), `telnet` (5), `telnetd` (4), `httpd` (2), `rthreads` (2), and the tests `rclone` (2) and `rstd` (3), 28 entries in all.
 7. **`sh`'s `Rc` becomes a `Box`,** and a function's body is cloned when the function is called. A running body then outlives a redefinition, as the `Rc` made it. PR 5 measures a script that calls a function in a loop.
 8. **A guest test program may change what it prints, together with its Python test, where the old text came from `Debug`** (`renv`'s strings and lists, `rsig`'s `Option`s), as in #221's 2b. `bin/` and `sbin/` output never changes, except `rfact`'s (below).
@@ -149,15 +152,14 @@ Done for every PR:
 Nothing moves yet. This PR adds what the later PRs need. It starts after #248 and #247 have merged, from a base measured afresh then: both change program sizes.
 
 **Files:**
-- `crates/trynum/src/word.rs`, `dword.rs`: `AddAssign` and `SubAssign`, since counters use `+=`; `DWord::write_decimal`, with host tests in `crates/trynum/tests/spellings.rs` at the edges (0, ±1, ±`Word::MAX` ± 1, `DWord::MAX`, 25!).
-- `crates/trystd/src/io.rs`: `impl Piece for DWord`; `Piece` for `process::Message`.
-- `crates/trystd/src/process.rs`: `Termination for Word` (decision 5); the `Result` impl's bound becomes `E: Piece`.
-- `crates/trystd/src/lib.rs`: `_finish` takes a `Word`.
+- `crates/trynum/src/word.rs`, `dword.rs`: `AddAssign` and `SubAssign`, since counters use `+=`; `DWord::write_decimal`. Host tests beside `Word`'s decimal test, against `format!` at the edges (0, ±1, ±`Word::MAX` ± 1, ±`DWord::MAX`, 25!) and over a seeded spread.
+- `crates/trystd/src/io.rs`: `impl Piece for DWord`.
+- `crates/trystd/src/process.rs`: `Termination for Word`, `io::Result<T>` and `Result<T, Message>`, without core::fmt (decision 5 and its notes).
 - `tests/rsay.rs` with `tests/test_say.py`: `DWord` pieces, checked against Python.
-- A guest test that a `Word` exit code past an i32 reaches the parent whole, through `wait`. It should fail with the `to_i32` exit path.
+- `tests/rexit.rs` with `tests/test_exit.py`: what sh reports for each kind of `run` result. A `Word` code past an i32 exits 1, never 0; an `io::Error` says its number when it has no name; a `Message` past a line is said whole.
 
-- [ ] **Step 1:** Write the tests. See each fail for the intended reason.
-- [ ] **Step 2:** Implement. Measure the two exit paths (`to_i32`, `exit_w`) on `substgrab`, `echo` and `grep`, and keep the smaller.
+- [x] **Step 1:** Write the tests. See each fail for the intended reason.
+- [x] **Step 2:** Implement. Measure the two exit paths (`to_i32`, `exit_w`) on `substgrab`, `echo` and `grep`, and keep the smaller.
 - [ ] **Step 3:** Run the gate and measure.
 - [ ] **Step 4:** Commit: `feat(trystd): what the programs need to move onto trynum (#223)`.
 
@@ -180,6 +182,7 @@ Nothing moves yet. This PR adds what the later PRs need. It starts after #248 an
 - `crates/trystd/src/fs.rs`: `Metadata`'s `uid`, `gid` read whole; `chown_w` without the refusal.
 - The programs, whole: `bin/chown`, `id`, `login`, `ls`, `passwd`, `ps`, `stat`, `su`, `tar`, `whoami`; `sbin/svcd`, `svctl`; `tests/asuser.rs`, `dropwrite.rs`, `svckill.rs`, `svcparent.rs`, `svcwho.rs`.
 - `tests/redges.rs`, `tests/test_trystd_edges.py`: the pins below.
+- *Proposed in PR 1, pending the owner:* exit codes whole, in the same way. `ExitStatus` reads the code as a `Word`; `code()` gives 1 for one past an i32; `exit_w` and `Termination for Word` then exit whole. `tests/test_exit.py`'s `past`, `big` and `max` change with it.
 
 - [ ] **Step 1: Write the failing tests.**
   - As root, `setresuid_w` to 2^32, then `getuid_w` reads 2^32. Lift the refusal before widening the readers, and see the test read 0, root's id. That is the bug the order of this PR prevents.
@@ -215,6 +218,7 @@ After #206 (decision 4).
 **Files:**
 - `crates/trystd/src/time.rs`: trystd's own `Duration`, in place of core's, with `Word` and `DWord` inside and std's method names. Its callers in `net.rs`, `thread.rs`, `signal.rs` and `io/form.rs` change with it, as do the `Duration` lines of `bin/sleep`, `tests/rrandom.rs`, `rsay.rs`, `rstd.rs` and `tcptimeout.rs`.
 - `crates/tryhttp`: its old forms (`http_date`, `clf_date`, `parse_http_date`, `Config::timeout`, ...) go once httpd uses the twins.
+- `crates/trystd/src/process.rs`: `Result<T, Message>`'s report through a `Line`, as `io::Result`'s is, once `fetch` (PR 4), `httpd` and `ntpd` carry no core::fmt. Measure `ntpd` with it.
 - The programs, whole: `sbin/ntpd`, `ntpctl`, `httpd`, `fsck`, `dhcp`, `telnetd`, `ifconfig`, `nologin`. `httpd`'s `VecDeque`s become a `Vec` used as a queue. `fsck` gets its two `SAFETY` lines.
 
 `ntpd` sheds core::fmt only if all of it goes in this PR. Do not split it.

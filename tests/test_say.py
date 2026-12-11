@@ -5,6 +5,7 @@ Python's own formatting writes for the same value (#221, Review Focus 1
 and 2), never to the guest's own output. Balanced ternary and Hept are
 worked out here from their digit rules and the owner's alphabet."""
 
+import math
 import re
 
 import pytest
@@ -76,6 +77,17 @@ def expected() -> list[str]:
     lines.append("str abc de fg h")
     lines.append("tryte -9841 9841")
     lines.append("trit -1 0 1")
+    dword_max = (3**54 - 1) // 2
+    for d in [
+        0,
+        -1,
+        WORD_MAX + 1,
+        -WORD_MAX - 1,
+        math.factorial(25),
+        dword_max,
+        -dword_max,
+    ]:
+        lines.append(f"dword {d} [{d:>30}]")
     lines.append(f"rs [{'ab':>5}] [{'sshd':<16}]")
     for us in [0, 999, 12_345, 1_000_005]:
         lines.append(f"ms {millis(us)}")

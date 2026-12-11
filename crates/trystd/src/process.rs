@@ -706,39 +706,59 @@ impl Termination for i32 {
     }
 }
 
-impl Termination for ExitCode {
+/// An exit code as a word (#223). One no i32 holds exits with 1,
+/// failure, as `exit_w` does, until the readers of exit codes take whole
+/// words: cut, 2^32 would read as 0, success.
+impl Termination for Word {
+    #[inline]
     fn report(self) -> i32 {
-        self.0
+        self.to_i32().unwrap_or(1)
     }
 }
 
-impl<T: Termination, E: fmt::Display> Termination for Result<T, E> {
+/// The program's name as `main!`'s reports give it: argv[0]'s last part.
+#[inline]
+fn program_name() -> &'static str {
+    let name = crate::env::args().next().unwrap_or("");
+    name.rsplit('/').next().unwrap_or(name)
+}
+
+/// A failed `run` says "PROGRAM: ERROR" on standard error and exits with
+/// 1, as `eprintln!("{name}: {e}")` did, without core::fmt (#223).
+impl<T: Termination> Termination for io::Result<T> {
     fn report(self) -> i32 {
         match self {
             Ok(t) => t.report(),
             Err(e) => {
-                let name = crate::env::args().next().unwrap_or("");
-                let name = name.rsplit('/').next().unwrap_or(name);
-                crate::eprintln!("{name}: {e}");
+                let mut line = io::Line::new();
+                line.str(program_name()).str(": ").error(&e);
+                // As Display wrote it: an error no name is known for says
+                // its number.
+                if let Some(code) = e.raw_os_error().filter(|_| e.description() == "system error") {
+                    line.str(" ").emit(sys::from_i32(code));
+                }
+                line.eprint();
                 1
             }
         }
     }
 }
 
-/// An exit code, as std's.
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(test, derive(Debug))]
-pub struct ExitCode(i32);
-
-impl ExitCode {
-    pub const SUCCESS: ExitCode = ExitCode(0);
-    pub const FAILURE: ExitCode = ExitCode(1);
-}
-
-impl From<u8> for ExitCode {
-    fn from(code: u8) -> ExitCode {
-        ExitCode(code as i32)
+/// Said through core::fmt, as before: the programs that return a
+/// `Message` (fetch, httpd, ntpd) carry core::fmt anyway, so a report
+/// without it only adds to them (some 200 trytes each through a `Line`,
+/// more to say a long message whole). It loses core::fmt with them
+/// (#223's PR 6).
+impl<T: Termination> Termination for Result<T, Message> {
+    fn report(self) -> i32 {
+        match self {
+            Ok(t) => t.report(),
+            Err(m) => {
+                let name = program_name();
+                crate::eprintln!("{name}: {m}");
+                1
+            }
+        }
     }
 }
 

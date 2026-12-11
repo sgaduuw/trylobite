@@ -11,7 +11,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use trynum::{B32, Trit, Tryte, Word};
+use trynum::{B32, DWord, Trit, Tryte, Word};
 
 use crate::sync::LibLock;
 use crate::sys;
@@ -895,8 +895,8 @@ pub struct Line {
 /// Something a `Line` can write: `line.emit(piece)`. A type writes
 /// itself, so the line needs no format strings (#221).
 ///
-/// Text is written as it is, and the numbers (`Word`, `Tryte`, `Trit`,
-/// `B32`, and `usize` for lengths and counts) in decimal; `form` has the
+/// Text is written as it is, and the numbers (`Word`, `DWord`, `Tryte`,
+/// `Trit`, `B32`, and `usize` for lengths and counts) in decimal; `form` has the
 /// other ways to write them. A `u8` is not a piece, so a byte is never
 /// written by accident as a number or as a character: write
 /// `form::Octet(b)` for the raw byte (`Octet(b'\n')` is a newline), or
@@ -951,6 +951,16 @@ impl Piece for &Error {
 }
 
 impl Piece for Word {
+    #[inline]
+    fn emit_to(&self, line: &mut Line) {
+        self.write_decimal(&mut |digits: &[u8]| {
+            line.bytes(digits);
+        });
+    }
+}
+
+/// A double word in decimal: a clock's ticks, a count past a word.
+impl Piece for DWord {
     #[inline]
     fn emit_to(&self, line: &mut Line) {
         self.write_decimal(&mut |digits: &[u8]| {
