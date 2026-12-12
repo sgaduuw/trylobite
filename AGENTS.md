@@ -44,6 +44,7 @@ make BLOCKS=243  # disk.img: the kernel in its boot blocks, bin/ in /bin, sbin/ 
 printf 'hello\nls bin\necho a b | upper\nexit\n' | detrytus run --max-steps 18000000 --input - --disk disk.img
 make run         # the shell on detrytus' default 59,049 pages with that disk and the network
 make benchmark   # time the emulator: 3 Rust programs sorting 10,000 lines
+make fsbench     # the file server's steps on #201's workloads: create, ls and lookups of 2,000 names
 make clean-rust  # remove this checkout's Rust build directories (1.9 GB, in $TMPDIR)
 ```
 

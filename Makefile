@@ -21,6 +21,9 @@
 #   make run       boot disk.img: detrytus' boot ROM loads the kernel from
 #                  it (NET=user by default)
 #   make benchmark time the emulator sorting 10,000 lines on disk.img
+#   make fsbench   count the file server's steps on #201's workloads (a
+#                  2,000-entry create, ls of 2,000 entries, 1,000 lookups),
+#                  each net of a boot, on a disk of their own (tools/fsbench.py)
 #   make clean     remove disk.img, kernel/trykern.s and servers/*/*-rust.s
 #   make clean-rust remove this checkout's Rust build directories in the
 #                  temporary directory (1.9 GB: run it before removing a
@@ -38,7 +41,8 @@
 # scratch when a program or library changes, losing what sessions wrote
 # to it; copy it first to keep that.
 #
-# BENCH passes options to the benchmark's detrytus run (BENCH=--no-jit).
+# BENCH passes options to the benchmark's detrytus run (BENCH=--no-jit),
+# and to fsbench's (BENCH="--seed 7").
 # BLOCKS sets the disk's size in blocks (the build needs at least 142:
 # measured 2026-12-04 with 6 kernel code pages, where 141 failed, against
 # 139 on main before it, 6714400, where 138 failed: the kernel's boot
@@ -79,7 +83,7 @@ SOURCES := $(shell find lib crates include -type f -not -path '*/target/*')
 # What the kernel on the disk is built from.
 BOOT_SOURCES := shell.s $(wildcard firmware/*.s kernel/*.s servers/*/*.s examples/*.s) $(KERNEL_RUST) $(SERVERS_RUST)
 
-.PHONY: all disk kernel run benchmark clean clean-rust
+.PHONY: all disk kernel run benchmark fsbench clean clean-rust
 
 all: disk kernel
 
@@ -122,6 +126,9 @@ run: $(DISK)
 
 benchmark: $(DISK) $(KERNEL_RUST)
 	tools/benchmark.py $(DISK) $(BENCH)
+
+fsbench: $(KERNEL_RUST) $(SERVERS_RUST)
+	tools/fsbench.py -- $(BENCH)
 
 clean:
 	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) servers/*/*-rust.s
