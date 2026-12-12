@@ -989,3 +989,142 @@ def test_an_item_put_in_a_cut_leaf_before_any_search_is_searched_right() -> None
                     ),
                 ]
             )
+
+
+def del_one(n: int, at: int | None) -> tuple[int, int]:
+    """(steps, exit) of a leaf of n items, whose array fs_slot_verify makes,
+    with item `at` taken out by fs_slot_del (None: not called). The exit
+    is 0 if the record then holds n - 1 items (n with no call) and used
+    shrank by the item's words."""
+    items = [((i // 7 + 1, i % 7 + 1, 0), 0) for i in range(n)]
+    words, starts = leaf_words(items)
+    size = IT_KEY + 3
+    call = ""
+    if at is not None:
+        call = f"""
+        li    a0, 0
+        li    a1, {starts[at]}
+        li    a2, {size}
+        call  fs_slot_del
+"""
+    gone = int(at is not None)
+    body = f"""
+        li    t0, 1
+        li    t1, found
+        sw    t0, 6(t1)                # the window's residency number
+        li    a0, leaf
+        li    a1, image
+        li    a2, {len(words)}
+        call  copy
+        li    a0, leaf
+        li    a1, 0
+        li    a2, found
+        call  fs_slot_verify
+        beqz  a0, fail                 # the leaf is sound: 1
+{call}
+        li    t1, fs_slots
+        lw    t2, 0(t1)
+        li    t0, 1
+        li    t3, {n - gone}
+        bne   t2, t3, fail             # its items
+        lw    t2, 3(t1)
+        li    t3, {words[N_USED] - gone * size}
+        bne   t2, t3, fail             # their words
+"""
+    program = (
+        '        .include "include/layout.s"\n        li    sp, 3 * 19683\n'
+        + body
+        + "        li    t0, 0\nfail:   li    a1, POWER_PA\n        sw    t0, 0(a1)\n"
+        + SUBS
+        + '        .include "servers/fsd/fs_find.s"\n'
+        + f"        .org  {4 * 19_683}\nfound:  .word 0, 0, 0\n"
+        + f"fs_slots: .words {NWIN * FS_SLOT_STRIDE}\nleaf: .words 6561\n"
+        + f"image:\n{block(words)}"
+    )
+    done = detrytus(
+        "run",
+        "--stats",
+        "--ram-pages",
+        "243",
+        "--max-steps",
+        "300000000",
+        "-",
+        stdin=program,
+    )
+    m = re.search(r"detrytus: (\d+) steps, exit (-?\d+)", done.stderr)
+    assert m, done.stderr
+    return int(m[1]), int(m[2])
+
+
+def test_slot_del_of_the_last_of_a_full_array_does_not_walk_it() -> None:
+    """The slot is found by a binary search: a few dozen steps for a leaf of
+    a thousand items, where a walk from the first took four thousand."""
+    n = 1000
+    base, ok = del_one(n, None)
+    assert ok == 0
+    steps, ok = del_one(n, n - 1)
+    assert ok == 0
+    assert steps - base < 800, f"fs_slot_del took {steps - base} steps"
+    # The first, whose shift takes every other entry, is right too.
+    assert del_one(n, 0)[1] == 0
+
+
+def no_slot_step(w: Window, k: int, items: list[ITEM], pos: int, what: str) -> dict:
+    """A del of a pos no item starts at: the call leaves the window's record
+    SL_NONE, and the next search makes the array again."""
+    step = make_step(
+        w, k, items, items, ("del", pos, 5), what, stale=True
+    )  # no array comparison made by make_step: the record is SL_NONE after
+    return step | {"before": [SL_NONE]}
+
+
+def test_slot_del_takes_out_each_place_of_a_leaf_and_refuses_a_pos_with_no_slot() -> (
+    None
+):
+    def leaf(n: int) -> list[ITEM]:
+        return [((i + 1, 1, 0), 0) for i in range(n)]
+
+    k = WINS[0]
+    w = Window()
+    items = leaf(9)
+    steps = [make_step(w, k, [], items, ("drop",), "a leaf of nine items", 30)]
+    cur = items
+    # the last, the first, the middle, one before the last
+    for step in range(4):
+        n = len(cur)
+        at = (n - 1, 0, n // 2, n - 2)[step]
+        new = cur[:at] + cur[at + 1 :]
+        steps.append(
+            make_step(
+                w,
+                k,
+                cur,
+                new,
+                ("del", start_of(cur)[at], IT_KEY + 3),
+                f"item {at} of {len(cur)} out",
+                30,
+            )
+        )
+        cur = new
+    # a pos between two items, before the first, and past the last
+    for pos in (start_of(cur)[1] + 1, N_ITEMS - 1, start_of(cur)[-1] + 99):
+        steps.append(no_slot_step(w, k, cur, pos, f"no slot at {pos}"))
+    # down to one item and then none
+    while len(cur) > 1:
+        new = cur[1:]
+        steps.append(
+            make_step(
+                w,
+                k,
+                cur,
+                new,
+                ("del", start_of(cur)[0], IT_KEY + 3),
+                f"the first of {len(cur)}",
+                30,
+            )
+        )
+        cur = new
+    steps.append(
+        make_step(w, k, cur, [], ("del", N_ITEMS, IT_KEY + 3), "the only item", 30)
+    )
+    run_steps(steps)
