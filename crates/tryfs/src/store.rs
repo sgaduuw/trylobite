@@ -57,7 +57,12 @@ pub trait Store {
     }
 
     /// Copy `n` words from slot `a`'s word `from` to slot `b`'s word `to`.
+    /// `a` may be `b`, the ranges overlapping: the copy is then a move,
+    /// as memmove's, so an implementation must not assume two slots.
     fn copy_words(&mut self, a: Slot, from: usize, b: Slot, to: usize, n: usize) {
+        if a == b {
+            return self.move_words(a, from, to, n);
+        }
         for k in 0..n {
             let w = self.word(a, from + k);
             self.set_word(b, to + k, w);

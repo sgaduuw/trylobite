@@ -276,7 +276,11 @@ impl Store for Windows {
     fn copy_words(&mut self, a: Slot, from: usize, b: Slot, to: usize, n: usize) {
         let pa = base(a).wrapping_sub(1);
         let pb = base(b).wrapping_sub(1);
-        unsafe { core::ptr::copy_nonoverlapping(pa.wrapping_add(3 * from), pb.wrapping_add(3 * to), 3 * n) };
+        // `ptr::copy`, not `copy_nonoverlapping`: the trait lets `a` be
+        // `b` with the ranges overlapping (Store::copy_words), where the
+        // latter is undefined behaviour. Both are the same tmove here
+        // (fs_copy.s), so the sound one costs nothing.
+        unsafe { core::ptr::copy(pa.wrapping_add(3 * from), pb.wrapping_add(3 * to), 3 * n) };
         self.w[b].dirty = true;
     }
 
