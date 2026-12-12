@@ -40,7 +40,6 @@ PAGES = {
     "bin/find": 1,
     "bin/host": 1,
     "bin/id": 1,
-    "bin/kill": 1,
     "bin/less": 1,
     "bin/login": 2,
     "bin/ls": 1,

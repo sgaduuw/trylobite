@@ -6,25 +6,26 @@
 //! anything but `size`.
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
 
 trystd::main!(run);
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut args = env::args().skip(1);
     let mut line = Line::new();
     if args.next() != Some("size") || args.next().is_some() {
         line.str("usage: stty size").eprint();
-        return 2;
+        return Word::new(2);
     }
     match io::terminal_size_of(0) {
         Some((columns, rows)) => {
-            line.num(rows as i64).byte(b' ').num(columns as i64);
-            line.print().is_err() as i32
+            line.emit(rows).byte(b' ').emit(columns);
+            Word::from(u8::from(line.print().is_err()))
         }
         None => {
             line.str("stty: the console's size is not known").eprint();
-            1
+            Word::ONE
         }
     }
 }
