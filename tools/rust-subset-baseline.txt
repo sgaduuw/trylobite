@@ -32,8 +32,6 @@ bin/nc/main.rs	int-binary	12
 bin/ping/main.rs	int-binary	8
 bin/rfact/main.rs	fmt-macro	2
 bin/rfact/main.rs	int-binary	5
-bin/rsort/main.rs	fmt-macro	4
-bin/rsort/main.rs	int-binary	1
 bin/rthreads/main.rs	alloc-other	2
 bin/rthreads/main.rs	fmt-macro	4
 bin/rthreads/main.rs	int-binary	13
@@ -56,8 +54,6 @@ bin/sort/main.rs	int-binary	2
 bin/spin/main.rs	int-binary	1
 bin/ssh/main.rs	alloc-other	4
 bin/stty/main.rs	int-binary	4
-bin/tee/main.rs	fmt-macro	3
-bin/tee/main.rs	int-binary	1
 bin/telnet/main.rs	alloc-other	5
 bin/telnet/main.rs	int-binary	6
 bin/top/main.rs	fmt-macro	1
