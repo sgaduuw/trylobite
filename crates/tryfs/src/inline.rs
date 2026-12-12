@@ -55,7 +55,7 @@ const FILE_END: Word = Word::new(layout::FS_MAX_BLOCKS * layout::PAGE);
 /// word's own division (one instruction on detrytus). E_FBIG outside a
 /// file's positions.
 fn in_block(pos: Word) -> Result<(Word, usize)> {
-    if !(Word::ZERO..FILE_END).contains(&pos) {
+    if pos < Word::ZERO || pos >= FILE_END {
         return Err(E_FBIG);
     }
     Ok((pos / PAGE, index(pos % PAGE)))

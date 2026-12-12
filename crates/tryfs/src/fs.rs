@@ -450,7 +450,7 @@ impl<S: Store> Fs<S> {
     /// disk: two superblocks, a root directory and a leaf holding it.
     /// The boot record block 0 had is kept, and written into both.
     pub fn format(&mut self, blocks: Word) -> Result<()> {
-        if !(FS_SUPERS + Word::ONE..=FS_MAX_BLOCKS).contains(&blocks) {
+        if blocks <= FS_SUPERS || blocks > FS_MAX_BLOCKS {
             return Err(E_INVAL);
         }
         self.used.empty();
@@ -632,9 +632,11 @@ impl<S: Store> Fs<S> {
         let blocks = st.word(s, word_of(FS_HEAD_BLOCKS));
         let root = st.word(s, SB_ROOT);
         if super_block(seq) != b
-            || !(FS_SUPERS + Word::ONE..=FS_MAX_BLOCKS).contains(&blocks)
+            || blocks <= FS_SUPERS
+            || blocks > FS_MAX_BLOCKS
             || st.word(s, SB_TABLE + RT_KIND) != RT_LIVE
-            || !(FS_SUPERS..blocks).contains(&root)
+            || root < FS_SUPERS
+            || root >= blocks
             || !boot_fits(&read_boot(st, s), blocks)
         {
             return Ok(Super::Damaged);

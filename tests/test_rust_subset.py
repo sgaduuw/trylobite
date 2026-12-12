@@ -42,10 +42,13 @@ def test_baseline_round_trips(tmp_path):
 def test_scope():
     files = subset.scope_files()
     assert "kernel/rust/trykern/src/word.rs" in files and "bin/sh/glob.rs" in files
+    # tools/fsbench is a guest program (tools/subset.py, SCOPE_DIRS); the
+    # rest of tools/ is host code.
+    assert "tools/fsbench/main.rs" in files
     assert not [
         f
         for f in files
-        if f.startswith("tools/")
+        if (f.startswith("tools/") and not f.startswith("tools/fsbench/"))
         or f.endswith("_tests.rs")
         or f.endswith("/tests.rs")
         or "/tests/" in f
@@ -128,7 +131,9 @@ def test_guest_test_programs_are_in_scope():
     assert not [
         f
         for f in files
-        if f.startswith("tools/") or f.endswith("_tests.rs") or f.endswith("/tests.rs")
+        if (f.startswith("tools/") and not f.startswith("tools/fsbench/"))
+        or f.endswith("_tests.rs")
+        or f.endswith("/tests.rs")
     ]
 
 

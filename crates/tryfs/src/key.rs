@@ -141,13 +141,16 @@ fn low(w: Word) -> (Tryte, Word) {
 /// how many.
 pub fn unpack(words: &[Word], out: &mut [Tryte; NAME_LEN], split: impl Fn(Word) -> [Tryte; 3]) -> usize {
     let mut n = 0;
-    for &w in words {
-        let [c2, c1, c0] = split(w);
-        for c in [c0, c1, c2] {
-            if c == Tryte::ZERO || n == NAME_LEN {
+    // By index, not by iterator: core's iterators over a slice of words
+    // and an array of trytes stayed calls in the file server (#222).
+    for i in 0..words.len() {
+        let [c2, c1, c0] = split(words[i]);
+        let cs = [c0, c1, c2];
+        for j in 0..cs.len() {
+            if cs[j] == Tryte::ZERO || n == NAME_LEN {
                 return n;
             }
-            out[n] = c;
+            out[n] = cs[j];
             n += 1;
         }
     }

@@ -1590,3 +1590,23 @@ fn an_image_with_a_tryte_past_its_range_is_refused() {
         assert!(matches!(MemStore::from_image(&image), Err(e) if e == E_IO), "a tryte of {bad}");
     }
 }
+
+#[test]
+fn copying_words_within_one_slot_is_a_move() {
+    // tryfs copies between two slots, but the trait lets a caller name
+    // one slot twice: the copy must then be move_words', whichever way
+    // the ranges overlap, not a forward loop that reads what it has just
+    // written (#222; the file server's own copy is ptr::copy for this).
+    for (from, to) in [(0, 2), (2, 0)] {
+        let mut st = MemStore::new(1);
+        let s = st.zero(Word::ZERO).unwrap();
+        let mut want: Vec<Word> = (1..=8).map(Word::new).collect();
+        for (i, &w) in want.iter().enumerate() {
+            st.set_word(s, i, w);
+        }
+        st.copy_words(s, from, s, to, 5);
+        want.copy_within(from..from + 5, to);
+        let got: Vec<Word> = (0..8).map(|i| st.word(s, i)).collect();
+        assert_eq!(got, want, "from {from} to {to}");
+    }
+}
