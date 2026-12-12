@@ -100,7 +100,8 @@ def build(out: Path = OUT) -> Path:
         names = roots(ir[0])
         if not names:
             raise BuildError("trykern defines no rk_* function")
-        command = [binary, "ll", "--signed-pointers", "--sections", SECTIONS]
+        command = [binary, "ll", "--signed-pointers", "--no-binary-float"]
+        command += ["--sections", SECTIONS]
         for name in names:
             command += ["--root", name]
         run([*command, *map(str, ir), "-o", str(out)])

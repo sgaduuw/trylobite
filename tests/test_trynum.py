@@ -305,7 +305,7 @@ def translated(source: Path) -> str:
     assert binary, "no detrytus command: set DETRYTUS"
     with fs.rust_lock(), tempfile.TemporaryDirectory() as work:
         out = Path(work) / "program.s"
-        command = [binary, "ll", *map(str, fs.rust_ir(source))]
+        command = [binary, "ll", "--no-binary-float", *map(str, fs.rust_ir(source))]
         for include in (fs.LAYOUT, ROOT / "lib" / "rust-start.s"):
             command += ["--include", str(include)]
         subprocess.run([*command, "-o", str(out)], check=True)

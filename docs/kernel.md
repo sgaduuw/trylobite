@@ -101,9 +101,12 @@ every page the process owns (`uva` and `release` read it). trystd's heap
 The binary floating point coprocessor (detrytus platform.md, page −15)
 is not mapped: a process's floats are the machine's own ternary ones,
 each operation an instruction (`trynum::Float`; detrytus isa.md 7.11),
-so a trap has no bank of operands to save, and Rust's `f32` and `f64`,
+so a trap has no bank of operands to save. Rust's `f32` and `f64`,
 which `detrytus ll` would send to the coprocessor, are outside the
-subset (docs/rust-subset.md).
+subset (docs/rust-subset.md), and every Rust build, the kernel's and
+the servers' too, passes `detrytus ll --no-binary-float`, so code that
+would use the coprocessor, from `core` as much as from the program, does
+not build.
 
 | Physical page | Contents |
 |---------------|----------|

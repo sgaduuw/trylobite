@@ -12,8 +12,11 @@ import pytest
 
 from tests import ternary_float as tf
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+from tools import fs
 
 RFLOAT = ROOT / "tests" / "rfloat.rs"
+# A program that must not build, out of the prebuild's tests/*.rs.
+RSECS = ROOT / "tests" / "refused" / "rsecs.rs"
 FIXTURE = ROOT / tf.FIXTURE
 
 
@@ -134,3 +137,30 @@ def test_float_operations_are_the_machines_instructions():
         "fcvt.i.f.rtz",
     ):
         assert op in ops, op
+
+
+# detrytus ll --no-binary-float's refusal (detrytus docs/rust.md, Without
+# the coprocessor): the function, as the IR names it, and the IR line.
+REFUSED = re.compile(
+    r"detrytus: (?P<file>\S+):(?P<line>\d+): @(?P<function>\S+): (?P<why>.+?)"
+    r" \(--no-binary-float\): (?P<ir>.+)"
+)
+
+
+def test_a_binary_float_from_core_does_not_build():
+    """rsecs has no f32 or f64 of its own, so the subset rule passes it,
+    but core's Duration::as_secs_f64 is f64 arithmetic, which would fault
+    on the coprocessor's page, unmapped. The translator refuses it: the
+    subset rule guides the source, --no-binary-float is the guarantee."""
+    with pytest.raises(fs.FsError) as refused:
+        fs.built(RSECS)
+    m = REFUSED.fullmatch(str(refused.value))
+    assert m, refused.value
+    # rustc inlines run and as_secs_f64 into main: its first use of the
+    # device is the u64 of nanoseconds made a double.
+    assert (m["function"], m["why"]) == (
+        "main",
+        "uses the binary floating point coprocessor",
+    )
+    assert re.fullmatch(r"%\S+ = uitofp (nneg )?i64 %\S+ to double", m["ir"]), m["ir"]
+    assert m["file"].endswith(".ll") and int(m["line"]) > 0

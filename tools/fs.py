@@ -863,7 +863,11 @@ def assemble(source: Path) -> bytes:
         elif source.suffix == ".rs":
             locks.enter_context(rust_lock())
             includes = [LAYOUT, ROOT / "lib" / "rust-start.s"]
-            command = ["ll", *map(str, rust_ir(source))]
+            # Floats are the machine's own (trynum::Float): nothing maps
+            # the binary coprocessor, so code that would use it, from
+            # core as much as from the program, must not build
+            # (docs/rust-subset.md, float).
+            command = ["ll", "--no-binary-float", *map(str, rust_ir(source))]
             for include in includes:
                 command += ["--include", str(include)]
         else:
