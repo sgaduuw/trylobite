@@ -8415,11 +8415,29 @@ eight files are at 0 `int-binary` and 0 `unsafe-no-safety` (from 344 and
   leaves, trysys's `call`, `more` and `exit`, `abort`, memcpy, memset,
   and ipd's own functions.
 - **The wire test** (`tests/test_ipd_wire.py`, `tests/ipd_wire.txt`)
-  runs one script through `tests/tcp_peer.py`: an ICMP echo, a UDP echo,
-  ARP both ways, a connect, five octets each way and a close. It checks
-  every IP, ICMP, UDP and TCP checksum in Python, makes sequence numbers
-  relative to the ISNs and drops retransmissions, and passed on 3948e9d
-  and on this branch, one and three harts.
+  holds every frame ipd sends to `tests/tcp_peer.py`'s peer in one
+  script: ARP both ways, the program's own UDP send ("listening", which
+  waits on the ARP), an ICMP echo, the UDP echo service, a connection
+  the peer makes to the program's listener (it receives "hello", five
+  octets, and sends "world!", six, then both close), the program's
+  IP_PING of the peer, an IP_CONNECT to the peer (ipd's SYN with its
+  window-scale offer, and its ACK of the peer's SYN+ACK), and a reset
+  for a segment no connection takes. It checks every IP, ICMP, UDP and
+  TCP checksum in Python, makes sequence numbers relative to each
+  connection's ISN and drops retransmissions. The expectation was
+  written on 3948e9d and this branch matches it, one and three harts.
+  The outgoing half came from review: dropping the window-scale offer
+  from an outgoing SYN survived the first version and all of
+  `tests/test_ip.py`, and fails this one.
+- **Hostile frames** (`tests/test_ipd_hostile_frames.py`, from review):
+  malformed TCP options, data offsets past the segment, IP header and
+  total lengths at and past their edges, UDP lengths around the
+  datagram's, a short ICMP message, a bare Ethernet header, a short ARP
+  message and a whole-frame segment for no connection; ipd then still
+  answers an ICMP echo and the UDP echo service, and the program's
+  receive gets the last datagram. The battery is paced and each echo is
+  asked up to five times, as the link can drop a frame in a burst.
+  Passes on 3948e9d and on this branch.
 - **Wrap sweep.** Every `+`, `-` and `*` on a value from a frame or a
   client, checked against the old code:
   IHL (at most 60, checked at least 20) and the total length (at least
@@ -8453,8 +8471,11 @@ eight files are at 0 `int-binary` and 0 `unsafe-no-safety` (from 344 and
   - A ping's round trip past half of 3^27 ticks (44 days) is now the
     machine's wrapped difference, where the old code gave a value past
     a word. Not reachable in a test either.
-  No panic is new: the translation calls `abort` from the same five
-  functions as 3948e9d's (bounds checks on indexes `index()` checked).
+  No panic is new: 3948e9d and this branch each have 12 `abort` sites,
+  all index checks against `NP`, `NTCP`, `SLOTS` or `ARPS`, matching
+  one for one. They sit in six functions here against five there only
+  because `ipd_main` now inlines `Server::serve` and `tcp::serve` is
+  out of line.
 - **Spills in `Server::serve`.** On these types the httpd fetch rose
   0.6%: a trace of ipd's own instructions (the pc and its text, matched
   against the listing's ipd section, as programs from the disk share
