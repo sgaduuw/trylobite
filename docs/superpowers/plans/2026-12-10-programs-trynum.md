@@ -220,9 +220,18 @@ Depends on #237 (decision 10).
   - *Measured as first written (2026-12-12):* saying the number through `Word`'s decimal printer cost every program that writes an error about +450 trytes, since most never printed a number. `grep` and `head` crossed their pages and `wc` kept 5 to spare.
   - *Decided D (the owner, 2026-12-12):* no decimal printer. Every error code is -1 to -30, and trystd names all but one: `E_AGAIN`, -27. (-1, -2 and -3 are shared by several codes, but each already has a name, so Display never said them as numbers.) That one is a fixed string, "system error -27", in `Error::message`. A code in no table, which nothing returns, says plain "system error". The `description() == "system error"` test in process.rs's report goes. `tests/rexit.rs`'s "odd" error moves from the made-up -77 to `E_AGAIN`, so `tests/test_exit.py` reads "system error -27".
   - *Measured against e4c9b6f:* every program that writes an error +16 (`grep` 13 spare, `head` 169, `wc` 437); test programs that only report through `main!` 84 to 1,517 smaller (`tcptimeout` back under a page). No crossing. `make benchmark` 183,234,421 steps, the same.
-- [ ] **Step 1:** Port each program: values to `Word` or `DWord`, `Line::num` and the print family to `say!`, `run` to `Word`. Mind the 511-byte sites (`rsort`, `date`). Commit per cluster, measuring as each lands.
-- [ ] **Step 2:** `rfact` to `DWord`, up to 25!, with `tests/test_rust.py`. `rsqrt`'s edge to trystd (decision 12), checked by `tests/test_rust.py`'s unchanged expected output.
-- [ ] **Step 3:** Run the gate. Commit per cluster, for example `refactor(bin): small tools onto trynum and say! (#223)`.
+- [x] **Step 1:** Port each program: values to `Word` or `DWord`, `Line::num` and the print family to `say!`, `run` to `Word`. Mind the 511-byte sites (`rsort`, `date`). Commit per cluster, measuring as each lands.
+  - The 511-byte sites write whole: `rsort` and `tee` with `write_all`, `date` from a `Vec`. A new test gives `date` a 720-byte FORMAT; it failed when written through a `Line`.
+  - `process.rs` gains `Piece for &Message`, so a program says its own message on a `Line` without core::fmt.
+  - *Deferred to PR 6:* `sleep`'s `Duration` arithmetic (7 `int-binary` left) and `top`'s pacing (`sys::ticks`, `sleep_until`, `PERIOD`; 1 left), as PR 3 did for `svcd`.
+  - `top` reads through trystd's `os` twins rather than raw calls. `top -n 2` costs about 985,000 steps after boot, against 595,000 at the base, mostly `os::process_w` over 243 slots.
+  - `uptime` +4,908: its clock is a `DWord`, and `DWord`'s decimal printer is large.
+- [x] **Step 2:** `rfact` to `DWord`, up to 25!, with `tests/test_rust.py`. `rsqrt`'s edge to trystd (decision 12), checked by `tests/test_rust.py`'s unchanged expected output.
+  - `rfact 26` is refused. `rfact 25` takes about 10 times the steps of the u128 version, through `DWord`'s 128-bit division per digit (#112); its test has a 20,000,000-step budget.
+  - `rsqrt` builds its line with `format!`, not `write!`: `write!` needs `core::fmt::Write` in the source, which would raise its `core-fmt` count. The output is unchanged; the test failed with the newline dropped.
+- [x] **Step 3:** Run the gate. Commit per cluster, for example `refactor(bin): small tools onto trynum and say! (#223)`.
+  - *Measured against e4c9b6f:* no crossing. Least spare: `grep` 13 (+16, step 0's only), `wc` 297, `head` 449, `uptime` 521. Grew most: `uptime` +4,908, `top` +4,856, `rsqrt` +1,804, `rthreads` +1,005, `nc` +904. Shrank most: `date` -4,263, `vi` -3,741, `tee` -3,272, `xargs` -3,154, `kill` -2,577, `rsort` -2,344, `rfact` -1,901.
+  - `make benchmark` 178,408,824 steps against 183,234,421 (-2.6%), from `rsort` and `tee`. Suite 2,388 passed. `int-binary`, `fmt-macro` and `core-fmt` only fell.
 
 ### PR 5: sh
 
@@ -242,6 +251,7 @@ After #206 (decision 4).
 - `crates/tryhttp`: its old forms (`http_date`, `clf_date`, `parse_http_date`, `Config::timeout`, ...) go once httpd uses the twins.
 - `crates/trystd/src/process.rs`: `Result<T, Message>`'s report through a `Line`, as `io::Result`'s is, once `fetch` (PR 4), `httpd` and `ntpd` carry no core::fmt. Measure `ntpd` with it.
 - The programs, whole: `sbin/ntpd`, `ntpctl`, `httpd`, `fsck`, `dhcp`, `telnetd`, `ifconfig`, `nologin`. `httpd`'s `VecDeque`s become a `Vec` used as a queue. `fsck` gets its two `SAFETY` lines.
+- The time calls PRs 3 and 4 left on the old forms: `sbin/svcd`, `svctl`, `tests/svcparent.rs` (PR 3), and `bin/top`'s pacing (PR 4).
 
 `ntpd` sheds core::fmt only if all of it goes in this PR. Do not split it.
 
