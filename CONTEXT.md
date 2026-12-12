@@ -8295,8 +8295,10 @@ made; ipd is PR 3. fsd's three files are at 0 `int-binary` and 0
 - **Modes are `B32` at the inode's edge.** `bits`, `any` and `without`
   in `servers/fsd/src/lib.rs`. A word no `B32` holds (negative, or past
   32 bits, which only damage on the disk makes) has no bits: `without`
-  leaves it as it is, and `may` grants it nothing but root's. The old
-  code took the low 32 bits; no valid mode differs.
+  leaves it as it is, and `may` grants no one but root anything. Root
+  keeps what it has with no execute bit set: read and write, and search
+  on a directory, through `may`'s `is_dir` test. The old code took the
+  low 32 bits; no valid mode differs.
 - **A counter that is not a number on the disk is a `usize`.** The
   windows' LRU clock as a `Word` sent `touch` out of line and raised the
   boot by 6% (measured); as a `usize`, as the `u32` it was, it costs what
@@ -8325,6 +8327,19 @@ made; ipd is PR 3. fsd's three files are at 0 `int-binary` and 0
   (-0.7%), ls 152,997,887 to 149,106,594 (-2.5%), lookups 28,637,403 to
   28,203,834 (-1.5%); fsd 77,361 to 75,687 trytes, 12,886 short of a
   sixth page.
+- **Word arithmetic on a disk value stops before it wraps.** As
+  `i64`s, a sum or bound of two words could not leave the range; as
+  words it wraps. Granny's review found `read` taking `size - pos` with
+  a damaged size of `Word::MIN`: the count wrapped large, and `read_at`,
+  which trusts its caller to stop at the size, handed over the rest of
+  the leaf, another file's text. A read at or past the size now reads
+  nothing before any subtraction. A sweep of every `Word` add, subtract
+  and multiply in fsd found three more on disk values, each now bounded:
+  lseek's offset bound from a negative end, stat's sum of extent lengths
+  (E_IO past the disk's blocks) and statfs's inode count (saturating).
+  readdir at `Word::MAX` is E_INVAL rather than a wrapped position.
+  `tests/test_files_damaged_size.py` writes a damaged size with sound
+  sums through the host tool's `size` command.
 - **`make fsbench`** is #201's workloads, which #220 measured outside the
   tree: 2,000 creates, an `ls` of 2,000 names and 1,000 lookups, net of a
   boot, one hart, fixed seed and clock, no JIT (`tools/fsbench.py`).
