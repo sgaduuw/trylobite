@@ -51,6 +51,38 @@ mod imp {
         fn b_tmax(a: i64, b: i64) -> i64;
         #[link_name = "detrytus.wsh"]
         fn b_wsh(w: i64, n: i32) -> i64;
+        #[link_name = "detrytus.fadd"]
+        fn b_fadd(a: i64, b: i64) -> i64;
+        #[link_name = "detrytus.fsub"]
+        fn b_fsub(a: i64, b: i64) -> i64;
+        #[link_name = "detrytus.fmul"]
+        fn b_fmul(a: i64, b: i64) -> i64;
+        #[link_name = "detrytus.fdiv"]
+        fn b_fdiv(a: i64, b: i64) -> i64;
+        #[link_name = "detrytus.fsqrt"]
+        fn b_fsqrt(a: i64) -> i64;
+        #[link_name = "detrytus.fma"]
+        fn b_fma(a: i64, b: i64, c: i64) -> i64;
+        #[link_name = "detrytus.fmin"]
+        fn b_fmin(a: i64, b: i64) -> i64;
+        #[link_name = "detrytus.fmax"]
+        fn b_fmax(a: i64, b: i64) -> i64;
+        #[link_name = "detrytus.fcmp"]
+        fn b_fcmp(a: i64, b: i64) -> i32;
+        #[link_name = "detrytus.feq"]
+        fn b_feq(a: i64, b: i64) -> i32;
+        #[link_name = "detrytus.flt"]
+        fn b_flt(a: i64, b: i64) -> i32;
+        #[link_name = "detrytus.fle"]
+        fn b_fle(a: i64, b: i64) -> i32;
+        #[link_name = "detrytus.fclass"]
+        fn b_fclass(a: i64) -> i32;
+        #[link_name = "detrytus.fcvt.f.i"]
+        fn b_fcvt_f_i(n: i64) -> i64;
+        #[link_name = "detrytus.fcvt.i.f"]
+        fn b_fcvt_i_f(f: i64) -> i64;
+        #[link_name = "detrytus.fcvt.i.f.rtz"]
+        fn b_fcvt_i_f_rtz(f: i64) -> i64;
     }
 
     // SAFETY (for every wrapper below): each builtin is a single
@@ -119,7 +151,67 @@ mod imp {
         // SAFETY: a register-only instruction; any count is defined.
         unsafe { b_wsh(w, n) }
     }
+
+    // The float instructions (isa.md 7.11) round to nearest and never
+    // trap: every word is some float, NaNs included, and an invalid
+    // operation gives the default NaN. Their flags go to `fcsr`, which
+    // nothing here reads.
+
+    /// One float builtin of two operands, as a wrapper.
+    macro_rules! float2 {
+        ($($name:ident => $b:ident -> $t:ty),* $(,)?) => {$(
+            #[inline]
+            pub(crate) fn $name(a: i64, b: i64) -> $t {
+                // SAFETY: a register-only instruction defined for every
+                // pair of words; see above.
+                unsafe { $b(a, b) }
+            }
+        )*};
+    }
+    float2! {
+        fadd => b_fadd -> i64, fsub => b_fsub -> i64, fmul => b_fmul -> i64,
+        fdiv => b_fdiv -> i64, fmin => b_fmin -> i64, fmax => b_fmax -> i64,
+        fcmp => b_fcmp -> i32, feq => b_feq -> i32, flt => b_flt -> i32,
+        fle => b_fle -> i32,
+    }
+
+    /// One float builtin of one operand, as a wrapper.
+    macro_rules! float1 {
+        ($($name:ident => $b:ident -> $t:ty),* $(,)?) => {$(
+            #[inline]
+            pub(crate) fn $name(a: i64) -> $t {
+                // SAFETY: a register-only instruction defined for every
+                // word; see above.
+                unsafe { $b(a) }
+            }
+        )*};
+    }
+    float1! {
+        fsqrt => b_fsqrt -> i64, fclass => b_fclass -> i32,
+        fcvt_f_i => b_fcvt_f_i -> i64, fcvt_i_f => b_fcvt_i_f -> i64,
+        fcvt_i_f_rtz => b_fcvt_i_f_rtz -> i64,
+    }
+
+    #[inline]
+    pub(crate) fn fma(a: i64, b: i64, c: i64) -> i64 {
+        // SAFETY: a register-only instruction defined for every three
+        // words; see above.
+        unsafe { b_fma(a, b, c) }
+    }
 }
+
+// The float instructions on the host: exact arithmetic rounded as
+// isa.md 7.11 rounds (`float_host`).
+#[cfg(not(target_arch = "riscv32"))]
+pub(crate) use crate::float_host::{
+    fadd, fclass, fcmp, fcvt_f_i, fcvt_i_f, fcvt_i_f_rtz, fdiv, feq, fle, flt, fma, fmax, fmin,
+    fmul, fsqrt, fsub,
+};
+#[cfg(target_arch = "riscv32")]
+pub(crate) use imp::{
+    fadd, fclass, fcmp, fcvt_f_i, fcvt_i_f, fcvt_i_f_rtz, fdiv, feq, fle, flt, fma, fmax, fmin,
+    fmul, fsqrt, fsub,
+};
 
 #[cfg(not(target_arch = "riscv32"))]
 mod imp {

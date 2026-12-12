@@ -1,4 +1,4 @@
-//! trynum: the ternary integer types for trylobite's Rust.
+//! trynum: the ternary number types for trylobite's Rust.
 //!
 //! trylobite's Rust compiles for a 32-bit binary target, whose integers
 //! truncate words by accident and run 64-bit arithmetic as two halves
@@ -8,6 +8,8 @@
 //!   one trit, 9, 27 and 54 trits, each a balanced range.
 //! - [`B32`] and [`B64`] for algorithms defined in binary (SHA-256, the
 //!   curve arithmetic, checksums), with wrapping arithmetic only.
+//! - [`Float`], the machine's ternary floating point (detrytus isa.md
+//!   7.11), one word, in place of Rust's binary `f32` and `f64`.
 //!
 //! On detrytus, `Word`'s operations are the machine's builtins, each one
 //! instruction on the word (detrytus docs/rust.md, "Words and the
@@ -41,6 +43,9 @@
 
 mod binary;
 mod dword;
+mod float;
+#[cfg(not(target_arch = "riscv32"))]
+mod float_host;
 mod sys;
 mod trit;
 mod tryte;
@@ -48,6 +53,7 @@ mod word;
 
 pub use binary::{B32, B64};
 pub use dword::DWord;
+pub use float::Float;
 pub use trit::Trit;
 pub use tryte::Tryte;
 pub use word::Word;

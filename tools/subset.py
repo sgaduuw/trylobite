@@ -61,7 +61,17 @@ EXEMPT: dict[str, tuple[frozenset[str], str]] = {
     ),
     **{
         f"crates/trynum/src/{name}.rs": (frozenset({"int-binary"}), _TRYNUM)
-        for name in ("lib", "sys", "trit", "tryte", "word", "dword", "binary")
+        for name in (
+            "lib",
+            "sys",
+            "trit",
+            "tryte",
+            "word",
+            "dword",
+            "binary",
+            "float",
+            "float_host",
+        )
     },
 }
 

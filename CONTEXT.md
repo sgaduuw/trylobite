@@ -57,6 +57,14 @@ domain term or changes what one means updates this list.
   abort, a mount or a reset (`forget_cached`).
 - **Fallback**: a mount taking the older sound superblock because the
   newest one's tree is damaged (`Fs::mount`).
+- **Float**: `trynum::Float`, the machine's own floating point (detrytus
+  isa.md 7.11) in one word: 6 trits of exponent, 21 of significand,
+  about 9.5 digits, rounding to nearest with ties toward zero, no
+  negative zero. Each operation is one instruction on detrytus and an
+  exact model on the host (`crates/trynum/src/float_host.rs`), both
+  held to `tests/ternary_float.py` through
+  `crates/trynum/tests/floats.txt`. trylobite's Rust uses no `f32` or
+  `f64`.
 - **Fresh block**: one the current call allocated; nothing on the disk
   points to it, so it may change in place and be written early.
   *Freed* blocks are those the call stopped using (`fs.rs`).
@@ -236,10 +244,10 @@ domain term or changes what one means updates this list.
   `crates/trysvc`, shared by svcd and svctl so that what one starts and
   the other reports cannot disagree about a file (`parse`, `valid_name`,
   `GRACE`, and `set` and `unset` for svctl's edits).
-- **trynum**: the ternary integer types as one `no_std` crate,
+- **trynum**: the ternary number types as one `no_std` crate,
   `crates/trynum`: `Trit`, `Tryte`, `Word` and `DWord` for ordinary
   values, `B32` and `B64` for binary algorithms (docs/rust-subset.md,
-  the integer rule). On detrytus `Word`'s operations are the machine's
+  the integer rule), and `Float`. On detrytus `Word`'s operations are the machine's
   builtins; only its `sys.rs` knows the target.
 - **trysys**: the system calls of trylobite's Rust as one `no_std`
   crate, `crates/trysys`, over trynum's `Word` and the entry
@@ -7912,3 +7920,52 @@ divides by zero faults with cause 10, as any fault; one that catches
   matters for assembly and Trice. No `si_code` (`FPE_INTDIV`): the
   signal is the only cause, and the frame does not carry `tval`.
 - **In the kernel** a division by zero is `kpanic`, as any trap there.
+
+### 2026-12-12 · trynum::Float, the machine's own floats (#263)
+
+detrytus has ternary float instructions (isa.md 7.11) and builtins for
+them in `detrytus ll` (sgaduuw/detrytus#118, pinned at a633d02), so
+trylobite's two float programs can leave Rust's binary `f32` and `f64`,
+and with them the coprocessor every process pays for. The first step
+is the type.
+
+- **`Float` is a word**, private inside, as `Word` is: `+ - * /`,
+  `sqrt`, `mul_add`, `min` and `max` are the instructions; `==`, `<`
+  and `<=` are `feq`, `flt` and `fle`, a NaN unordered, so it is
+  `PartialEq` and `PartialOrd` only, and `total_cmp` is `fcmp`.
+  `classify` is `fclass` as core's `FpCategory`. `from_word` is
+  `fcvt.f.i`; `to_word` truncates and saturates as Rust's `as` does
+  (`fcvt.i.f.rtz`), `to_word_round` rounds (`fcvt.i.f`). Negation is
+  `0 − x`, as isa.md says. `from_trits` and `to_trits` reach the
+  encoding, named for trits rather than `f64`'s bits.
+- **The host's model is exact arithmetic**, not a port of the
+  emulator's: each operation forms its exact result as an integer, a
+  power of three and the sign of what lies below, and rounds it once
+  (`crates/trynum/src/float_host.rs`). A tie can only come from a
+  quotient, whose truncated quotient already lies toward zero, so the
+  model has no tie branch (one written first was found dead by
+  disabling it).
+- **Three implementations, one file.** `tests/ternary_float.py` models
+  7.11 again in Python fractions, from the specification: nearest
+  float, ties toward zero, the bottom-of-range exception falling out of
+  "nearest" with no case of its own. Its answers to 3,925 operations
+  (every class of float, the rounding edges, two encodings no operation
+  makes, random operands) are `crates/trynum/tests/floats.txt`. trynum's
+  host test checks every line, and `tests/test_float.py` runs the same
+  lines through `tests/rfloat.rs` on detrytus (10.7 million steps) and
+  checks the file is still what the model gives. All three agreed on
+  first contact; the model also gives the words detrytus's own tests
+  worked out by hand (½, 2.7, √2, the `fma` residue).
+- **Each case earns its place by a broken model.** Disabling the
+  bottom-of-range exception fails 14 lines and three unit tests;
+  rounding a square root from the floor of its 27-trit root instead of
+  the nearest failed nothing until a search found three roots whose
+  dropped trits are all `+` with more than half left over, now cases.
+  ½ itself is not the exception: 0.+++… truncates straight to E = −1's
+  largest. The exception's cases are sums 4/9, 1/3 (a tie) and 2/9 of
+  a place under 0.5's E = 0 bottom, and the overflow edge, one place
+  over the largest float, which ties and stays finite.
+- **The instructions are used**: `tests/test_float.py` finds each of the
+  16 in rfloat's translation, so the guest cannot be running the host's
+  model.
+

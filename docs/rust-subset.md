@@ -111,6 +111,10 @@ To use them:
 
 - **Printing** a value needs no `print!`: `tests/rtrynum.rs` writes its
   numbers digit by digit through `Word` and has no counts.
+- **Floats** are `Float`, the machine's own (detrytus isa.md 7.11), one
+  word each: its operations are the float instructions on detrytus and
+  an exact model of them on the host (`tests/test_float.py` holds the
+  two to the same answers).
 
 The checker counts binary integer names, not misuse of `usize`: whether
 an `as usize` came from a word is a question of types, which a parse
@@ -127,7 +131,7 @@ last after #221's third pull request (2026-12-09).
 | Rule | Counts | Standing | Why | Instead | Today |
 |---|---|---|---|---|---|
 | `dyn-trait` | each `dyn Trait` type, in a `Box`, a reference or anywhere | forbidden | vtables, trait objects and their coercions are a large piece of a compiler, and static dispatch says the same without them | a generic, or an enum of the cases | 0 |
-| `float` | each `f32`/`f64` type and each float literal | forbidden | Rust's `f32` and `f64` are binary IEEE floats, which detrytus runs on a coprocessor device rather than its own ternary floats (detrytus `docs/rust.md`, Floating point); printing them takes a seventh of the `core` items trylobite reaches (The measurement) | ternary fixed point, or a `Word` count of small units | 19 in 2 files |
+| `float` | each `f32`/`f64` type and each float literal | forbidden | Rust's `f32` and `f64` are binary IEEE floats, which detrytus runs on a coprocessor device rather than its own ternary floats (detrytus `docs/rust.md`, Floating point); printing them takes a seventh of the `core` items trylobite reaches (The measurement) | trynum's `Float`, the machine's ternary floats; or ternary fixed point, or a `Word` count of small units | 19 in 2 files |
 | `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32`/`B64` where binary | 2,284 in 157 files |
 | `fmt-macro` | each `format!`, `format_args!`, `write!` and `writeln!`, and each of `trystd`'s `print!`, `println!`, `eprint!` and `eprintln!` | forbidden | the `core::fmt` machinery behind them is the largest module of `core` that trylobite reaches | `say!`, `sayln!`, `esay!` and `esayln!` (Printing, below) | 231 in 35 files |
 | `core-fmt` | each path through `core::fmt`, `alloc::fmt` or `std::fmt`, `use` items included, and each path that starts with a name a `use` binds to that module or to an item in it (`fmt::Result` after `use core::fmt;`) | forbidden | as `fmt-macro`: a `Display` impl or a `fmt::Write` bound pulls in the same machinery | as `fmt-macro` | 45 in 9 files |
