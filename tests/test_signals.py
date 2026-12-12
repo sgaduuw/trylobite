@@ -550,10 +550,18 @@ t_h:    mv    s3, a1
 
 
 def test_a_sent_signal_s_frame_has_no_trap():
-    # SIGUSR1 from kill is no trap of the thread's: both words are 0.
+    # SIGUSR1 from kill is no trap of the thread's: both words are 0. The
+    # stack where the frame's SF_CAUSE and SF_TVAL will go is 0 already
+    # (fresh), so the child writes 4242 there first: only a kernel that
+    # writes the 0s passes, not one that leaves the words as they were.
     prog = f"""
         .gp   USER_GP
         {catch("SIGUSR1", "u_h")}
+        li    t0, SIGFRAME
+        sub   s3, sp, t0
+        li    t1, 4242
+        sw    t1, SF_CAUSE(s3)
+        sw    t1, SF_TVAL(s3)
         {READY}
         {RECV}
         li    a1, 0
