@@ -6,91 +6,97 @@
 //! run --harts 2`), the program waiting in `join` meanwhile.
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
 use trystd::sync::{Arc, Mutex, PoisonError};
 
 trystd::main!(run);
 
 /// What the threads share: the primes found so far, and the harts that
-/// ran any of them, a bit each by hart + 4 (the kernel's middle nine).
+/// ran any of them, by hart + 4 (the kernel's middle nine).
 struct Tally {
-    primes: u32,
-    harts: u32,
+    primes: Word,
+    harts: [bool; 9],
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     let args: Vec<&str> = env::args().collect();
-    let below = arg(&args, 1, 20_000, u32::MAX);
-    let threads = arg(&args, 2, 2, 9);
+    let below = arg(&args, 1, Word::new(20_000), Word::new(4_294_967_295));
+    let threads = arg(&args, 2, Word::new(2), Word::new(9));
     let (Some(below), Some(threads)) = (below, threads) else {
-        eprintln!("usage: rthreads [N [T]]");
-        return 2;
+        esayln!("usage: rthreads [N [T]]");
+        return Word::new(2);
     };
     let tally = Arc::new(Mutex::new(Tally {
-        primes: (below > 2) as u32, // 2, the one even prime
-        harts: 0,
+        primes: Word::from(u8::from(below > Word::new(2))), // 2, the one even prime
+        harts: [false; 9],
     }));
     let mut handles = Vec::new();
-    for k in 0..threads {
+    let mut k = Word::ZERO;
+    while k < threads {
         let tally = tally.clone();
         handles.push(thread::spawn(move || count(&tally, below, k, threads)));
+        k += Word::ONE;
     }
     for h in handles {
-        let tid = h.id();
+        let tid = h.id_w();
         let found = match h.join() {
             Ok(found) => found,
             Err(_) => {
                 let _ = io::stderr().write_all(b"rthreads: a thread was not joined\n");
-                return 1;
+                return Word::ONE;
             }
         };
-        println!("thread {tid}: {found} primes");
+        sayln!("thread ", tid, ": ", found, " primes");
     }
     let t = tally.lock().unwrap_or_else(PoisonError::into_inner);
-    println!("primes below {below}: {}", t.primes);
-    println!("harts used: {}", t.harts.count_ones());
-    0
+    sayln!("primes below ", below, ": ", t.primes);
+    sayln!("harts used: ", t.harts.iter().filter(|&&h| h).count());
+    Word::ZERO
 }
 
 /// Argument `k` as a number from 1 to `max`, `default` if not given.
-fn arg(args: &[&str], k: usize, default: u32, max: u32) -> Option<u32> {
+fn arg(args: &[&str], k: usize, default: Word, max: Word) -> Option<Word> {
     match args.get(k) {
         None => Some(default),
-        Some(a) => a.parse().ok().filter(|&n| n >= 1 && n <= max),
+        Some(a) => a.parse().ok().and_then(Word::from_usize).filter(|&n| n >= Word::ONE && n <= max),
     }
 }
 
 /// Count the primes among the odd numbers 3 + 2 * (k + step * i) below
 /// `below`, adding them to the tally as it goes: how many it found.
-fn count(tally: &Mutex<Tally>, below: u32, k: u32, step: u32) -> u32 {
-    let mut found = 0;
-    let mut batch = 0;
-    let mut n = 3 + 2 * k;
+fn count(tally: &Mutex<Tally>, below: Word, k: Word, step: Word) -> Word {
+    let two = Word::new(2);
+    let mut found = Word::ZERO;
+    let mut batch = Word::ZERO;
+    let mut n = Word::new(3) + two * k;
     while n < below {
         if is_prime(n) {
-            found += 1;
-            batch += 1;
+            found += Word::ONE;
+            batch += Word::ONE;
         }
-        n += 2 * step;
-        if batch == 50 || n >= below {
+        n += two * step;
+        if batch == Word::new(50) || n >= below {
             // Now and then, so the lock is taken while others work.
             let mut t = tally.lock().unwrap_or_else(PoisonError::into_inner);
             t.primes += batch;
-            t.harts |= 1 << (thread::hart() + 4);
-            batch = 0;
+            if let Some(h) = (thread::hart_w() + Word::new(4)).to_usize().and_then(|h| t.harts.get_mut(h)) {
+                *h = true;
+            }
+            batch = Word::ZERO;
         }
     }
     found
 }
 
 /// Whether odd `n`, 3 or more, is prime: trial division by odd numbers.
-fn is_prime(n: u32) -> bool {
-    let mut d = 3;
+fn is_prime(n: Word) -> bool {
+    let mut d = Word::new(3);
     while d * d <= n {
-        if n % d == 0 {
+        if n % d == Word::ZERO {
             return false;
         }
-        d += 2;
+        d += Word::new(2);
     }
     true
 }

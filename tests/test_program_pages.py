@@ -48,7 +48,6 @@ PAGES = {
     "bin/passwd": 1,
     "bin/ping": 1,
     "bin/ps": 1,
-    "bin/rfact": 1,
     "bin/rsort": 1,
     "bin/rthreads": 1,
     "bin/sh": 5,

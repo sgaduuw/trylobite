@@ -30,11 +30,7 @@ bin/kill/main.rs	int-binary	5
 bin/less/main.rs	int-binary	2
 bin/nc/main.rs	int-binary	12
 bin/ping/main.rs	int-binary	8
-bin/rfact/main.rs	fmt-macro	2
-bin/rfact/main.rs	int-binary	5
 bin/rthreads/main.rs	alloc-other	2
-bin/rthreads/main.rs	fmt-macro	4
-bin/rthreads/main.rs	int-binary	13
 bin/sh/arith.rs	int-binary	16
 bin/sh/builtin.rs	int-binary	48
 bin/sh/edit.rs	int-binary	12
