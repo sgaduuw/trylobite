@@ -776,6 +776,14 @@ impl fmt::Display for Message {
     }
 }
 
+/// A message on a `Line`, for a program to say without core::fmt.
+impl io::Piece for &Message {
+    #[inline]
+    fn emit_to(&self, line: &mut io::Line) {
+        line.str(&self.0);
+    }
+}
+
 impl From<io::Error> for Message {
     fn from(e: io::Error) -> Message {
         Message(alloc::format!("{e}"))

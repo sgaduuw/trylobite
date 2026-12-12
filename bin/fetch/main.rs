@@ -7,6 +7,7 @@
 //! TcpStream, and its resolver.
 #![no_std]
 
+use trynum::Word;
 use trystd::net::TcpStream;
 use trystd::prelude::*;
 use trystd::process::Message;
@@ -15,7 +16,7 @@ trystd::main!(run);
 
 const USAGE: &str = "usage: fetch [-i] URL..., URL http://HOST[:PORT][/PATH] or -";
 
-fn run() -> Result<i32, Message> {
+fn run() -> Result<Word, Message> {
     let mut headers = false;
     let mut urls: Vec<String> = Vec::new();
     for arg in env::args().skip(1) {
@@ -33,14 +34,14 @@ fn run() -> Result<i32, Message> {
         }
     }
     if urls.is_empty() {
-        eprintln!("{USAGE}");
-        return Ok(2);
+        esayln!(USAGE);
+        return Ok(Word::new(2));
     }
-    let mut code = 0;
+    let mut code = Word::ZERO;
     for url in &urls {
         if let Err(e) = get(url, headers) {
-            eprintln!("fetch: {url}: {e}");
-            code = 1;
+            esayln!("fetch: ", url.as_str(), ": ", &e);
+            code = Word::ONE;
         }
     }
     Ok(code)
@@ -61,10 +62,8 @@ fn get(url: &str, headers: bool) -> Result<(), Message> {
         None => (authority, 80),
     };
     let mut stream = TcpStream::connect((host, port))?;
-    write!(
-        stream,
-        "GET {path} HTTP/1.0\r\nHost: {authority}\r\nUser-Agent: trylobite-fetch\r\n\r\n"
-    )?;
+    let request = ["GET ", path, " HTTP/1.0\r\nHost: ", authority, "\r\nUser-Agent: trylobite-fetch\r\n\r\n"];
+    stream.write_all(request.concat().as_bytes())?;
     let mut response = Vec::new();
     stream.read_to_end(&mut response)?;
 

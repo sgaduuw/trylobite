@@ -7,9 +7,10 @@
 //! trystd's process.
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
 use trystd::process::Command;
-use trystd::sys::ARG_MAX;
+use trystd::sys::index;
 
 trystd::main!(run);
 
@@ -18,19 +19,19 @@ fn size(arg: &str) -> usize {
     arg.len() + 1
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut fixed: Vec<&str> = env::args().skip(1).collect();
     if fixed.is_empty() {
         fixed.push("echo");
     }
     let mut input = String::new();
     if let Err(e) = io::stdin().read_to_string(&mut input) {
-        eprintln!("xargs: {e}");
-        return 1;
+        esayln!("xargs: ", &e);
+        return Word::ONE;
     }
-    let room = ARG_MAX as usize - fixed.iter().map(|a| size(a)).sum::<usize>();
+    let room = index::ARG_MAX - fixed.iter().map(|a| size(a)).sum::<usize>();
     let mut words = input.split_ascii_whitespace().peekable();
-    let mut code = 0;
+    let mut code = Word::ZERO;
     loop {
         let mut batch: Vec<&str> = Vec::new();
         let mut used = 0;
@@ -48,10 +49,10 @@ fn run() -> i32 {
             .status()
         {
             Ok(status) if status.success() => {}
-            Ok(_) => code = 123,
+            Ok(_) => code = Word::new(123),
             Err(e) => {
-                eprintln!("xargs: {}: {e}", fixed[0]);
-                return 127;
+                esayln!("xargs: ", fixed[0], ": ", &e);
+                return Word::new(127);
             }
         }
         if words.peek().is_none() {

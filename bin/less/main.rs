@@ -29,6 +29,7 @@
 //! read (said on standard error).
 #![no_std]
 
+use trynum::Word;
 use trystd::fs::File;
 use trystd::prelude::*;
 use trystd::{console, sys};
@@ -448,17 +449,17 @@ impl Pager<'_> {
     }
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut args = env::args().skip(1);
     let name = args.next();
     if args.next().is_some() || name.is_some_and(|n| n.starts_with('-') && n != "-") {
         Line::new().str("usage: less [FILE]").eprint();
-        return 1;
+        return Word::ONE;
     }
     let from_stdin = name.is_none_or(|n| n == "-");
     if from_stdin && io::is_terminal(sys::STDIN) {
         Line::new().str("less: missing filename").eprint();
-        return 1;
+        return Word::ONE;
     }
     let mut text = Vec::new();
     let read = if from_stdin {
@@ -468,11 +469,11 @@ fn run() -> i32 {
     };
     if let Err(e) = read {
         Line::new().str("less: ").str(name.unwrap_or("-")).str(": ").error(&e).eprint();
-        return 1;
+        return Word::ONE;
     }
     if !io::is_terminal(sys::STDOUT) {
         let mut out = io::stdout();
-        return out.write_all(&text).and_then(|()| out.flush()).is_err() as i32;
+        return Word::from(u8::from(out.write_all(&text).and_then(|()| out.flush()).is_err()));
     }
     let from = if io::is_terminal(sys::STDIN) {
         Keys::Stdin
@@ -481,7 +482,7 @@ fn run() -> i32 {
             Ok(fd) => Keys::Console(File::from_fd(fd)),
             Err(e) => {
                 Line::new().str("less: the console: ").error(&e).eprint();
-                return 1;
+                return Word::ONE;
             }
         }
     };
@@ -530,5 +531,5 @@ fn run() -> i32 {
     }
     pager.out(b"\x1b[2J\x1b[H\x1b[?1049l");
     pager.flush();
-    0
+    Word::ZERO
 }

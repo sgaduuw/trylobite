@@ -25,6 +25,7 @@
 //! end of each line in another, and the second sorted.
 #![no_std]
 
+use trynum::Word;
 use core::cmp::Ordering;
 
 use trystd::fs::File;
@@ -207,11 +208,11 @@ fn put<W: Write>(to: &mut W, text: &[u8], lines: &[(usize, usize)]) -> io::Resul
     to.flush()
 }
 
-fn usage() -> i32 {
+fn usage() -> Word {
     Line::new()
         .str("usage: sort [-bfnru] [-t C] [-k N[,M]] [-o FILE] [FILE]...")
         .eprint();
-    2
+    Word::new(2)
 }
 
 /// A field number of -k, from 1, as an index from 0, with the letters
@@ -243,7 +244,7 @@ fn key_option(s: &str, order: &mut Order) -> Option<(usize, Option<usize>)> {
     }
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut order = Order::default();
     let mut output: Option<&str> = None;
     let mut files: Vec<&str> = Vec::new();
@@ -302,7 +303,7 @@ fn run() -> i32 {
         };
         if let Err(e) = read {
             Line::new().str("sort: ").str(name).str(": ").error(&e).eprint();
-            return 2;
+            return Word::new(2);
         }
     }
 
@@ -335,7 +336,7 @@ fn run() -> i32 {
     };
     if let Err(e) = written {
         Line::new().str("sort: ").str(output.unwrap_or("standard output")).str(": ").error(&e).eprint();
-        return 2;
+        return Word::new(2);
     }
-    0
+    Word::ZERO
 }

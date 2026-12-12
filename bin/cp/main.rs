@@ -5,15 +5,16 @@
 //! Exit with 0, or with 1 if anything fails (said on standard error).
 #![no_std]
 
+use trynum::Word;
 use trystd::fs::{self, File, OpenOptions};
 use trystd::prelude::*;
-use trystd::sys;
+use trystd::sys::{self, index};
 
 trystd::main!(run);
 
 /// Room for a path, on the stack: the tools keep off the heap, so that
 /// they need a page less.
-type PathBuf = [u8; sys::PATH_MAX as usize + 1];
+type PathBuf = [u8; index::PATH_MAX + 1];
 
 /// `dir`/the last name of `from`, made in `buf`; None if it is longer
 /// than a path may be.
@@ -25,7 +26,7 @@ fn into<'a>(buf: &'a mut PathBuf, dir: &str, from: &str) -> Option<&'a str> {
         buf.get_mut(n..n + part.len())?.copy_from_slice(part.as_bytes());
         n += part.len();
     }
-    if n > sys::PATH_MAX as usize {
+    if n > index::PATH_MAX {
         return None;
     }
     core::str::from_utf8(&buf[..n]).ok()
@@ -53,8 +54,8 @@ fn copy(from: &str, to: &str) -> bool {
     // mode would be readable (at umask 0 writable) by anyone for the whole
     // copy, and a descriptor taken then outlives a chmod afterwards. The
     // mode of a file that is there already is ignored, and kept.
-    let mode = what.mode() & sys::UMASK_MAX as u32;
-    let mut output = match OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(to) {
+    let mode = what.mode_w().to_usize().map_or(Word::ZERO, |m| sys::len_w(m & index::UMASK_MAX));
+    let mut output = match OpenOptions::new().write(true).create(true).truncate(true).mode_w(mode).open(to) {
         Ok(f) => f,
         Err(e) => return failed(to, e.description()),
     };
@@ -65,7 +66,7 @@ fn copy(from: &str, to: &str) -> bool {
     // original's permissions whole (a program stays one to run), less
     // setuid, setgid and sticky, as Unix's cp gives it.
     if new {
-        if let Err(e) = fs::set_permissions(to, fs::Permissions::from_mode(mode)) {
+        if let Err(e) = fs::set_permissions(to, fs::Permissions::from_mode_w(mode)) {
             return failed(to, e.description());
         }
     }
@@ -77,20 +78,20 @@ fn failed(name: &str, why: &str) -> bool {
     false
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     let args = env::args().skip(1);
     let froms = args.len().saturating_sub(1);
     let (Some(to), true) = (args.last(), froms > 0) else {
         Line::new().str("usage: cp FROM TO, or cp FROM... DIR").eprint();
-        return 1;
+        return Word::ONE;
     };
     let dir = fs::metadata(to).is_ok_and(|m| m.is_dir());
     if !dir && froms > 1 {
         failed(to, "not a directory");
-        return 1;
+        return Word::ONE;
     }
-    let mut status = 0;
-    let mut buf: PathBuf = [0; sys::PATH_MAX as usize + 1];
+    let mut status = Word::ZERO;
+    let mut buf: PathBuf = [0; index::PATH_MAX + 1];
     for from in env::args().skip(1).take(froms) {
         let ok = match dir {
             false => copy(from, to),
@@ -100,7 +101,7 @@ fn run() -> i32 {
             },
         };
         if !ok {
-            status = 1;
+            status = Word::ONE;
         }
     }
     status

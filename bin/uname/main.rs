@@ -4,12 +4,13 @@
 //! know (said on standard error).
 #![no_std]
 
+use trynum::Word;
 use trystd::os;
 use trystd::prelude::*;
 
 trystd::main!(run);
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut args = env::args().skip(1);
     let mut line = Line::new();
     match (args.next(), args.next()) {
@@ -17,8 +18,8 @@ fn run() -> i32 {
         (Some("-a"), None) => line.str("trylobite ").str(os::info().release()).str(" detrytus"),
         _ => {
             line.str("usage: uname [-a]").eprint();
-            return 2;
+            return Word::new(2);
         }
     };
-    line.print().is_err() as i32
+    Word::from(u8::from(line.print().is_err()))
 }

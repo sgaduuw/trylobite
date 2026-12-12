@@ -9,13 +9,14 @@
 //! server.
 #![no_std]
 
+use trynum::Word;
 use trystd::net::Ipv4Addr;
 use trystd::prelude::*;
 use trystd::sys;
 
 trystd::main!(run);
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut args = env::args().skip(1);
     let (name, server) = match (args.next(), args.next(), args.next()) {
         (Some(name), None, _) => (name, None),
@@ -27,7 +28,7 @@ fn run() -> i32 {
     };
     if sys::IP.pid().is_err() {
         Line::new().str("host: no IP server").eprint();
-        return 2;
+        return Word::new(2);
     }
     let found = match server {
         Some(s) => net::lookup_host_at(name, s),
@@ -38,19 +39,19 @@ fn run() -> i32 {
             let mut line = Line::new();
             for a in addresses {
                 if line.str(name).str(" has address ").ip(a).print().is_err() {
-                    return 1;
+                    return Word::ONE;
                 }
             }
-            0
+            Word::ZERO
         }
         Err(e) => {
             Line::new().str("host: ").str(name).str(": ").error(&e).eprint();
-            1
+            Word::ONE
         }
     }
 }
 
-fn usage() -> i32 {
+fn usage() -> Word {
     Line::new().str("usage: host NAME [SERVER]").eprint();
-    2
+    Word::new(2)
 }
