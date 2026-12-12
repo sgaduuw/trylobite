@@ -75,8 +75,7 @@
         .assert DMAP - SUPER / 2 > -2147483648, "the direct map reaches below -2^31"
         .equ  KOFF, (P_KCODE + NKCODE + 15) * PAGE   # kernel data and code: virtual =
                                           # physical - KOFF, so pages -22 (data) and
-                                          # -21 to -16 (code), just below the
-                                          # coprocessor's -15
+                                          # -21 to -16 (code)
         .equ  V_DISK,    -9 * PAGE        # block device
         .equ  V_IRQ,     -8 * PAGE        # interrupt controller
         .equ  V_HARTS,   -7 * PAGE        # hart controller: every hart's slot
@@ -84,13 +83,6 @@
         .equ  V_POWER,   -5 * PAGE        # power-off register
         .equ  V_CONSOLE, -4 * PAGE        # console output register
         .equ  HALT_NOINIT, 98             # power-off code: init could not start
-        .equ  V_FPU,    -15 * PAGE        # binary floating point coprocessor
-                                          # (detrytus platform.md, page -15): every
-                                          # process may use it, at its physical
-                                          # address, as detrytus ll's code expects
-        .equ  FPU_KA, V_FPU + DMAP        # the same, for the kernel: the direct map
-        .equ  FPU_REGS, 8                 # A, B, C, R: two words each, at
-                                          # FPU_KA - 9, -6, -3, 0, 3, 6, 12, 15
         .equ  CONSOLE_IN, 3               # with V_CONSOLE: the next input code
                                           # point, or one of these when there is none:
         .equ  CONSOLE_EMPTY, -1           # nothing yet: more may come
@@ -155,6 +147,9 @@
         .equ  CAUSE_SYSCALL, 4
         .equ  CAUSE_TIMER, -1
         .equ  CAUSE_EXTERNAL, -2          # devices and hot-plug events, on hart 0
+        .equ  CAUSE_ILLEGAL, 1            # an illegal instruction (detrytus isa.md
+                                          # 8.5): tval is the instruction word,
+                                          # or 0 for a privileged one
         .equ  CAUSE_LOAD_PAGE, 7          # a load page fault (detrytus isa.md 8.5)
         .equ  CAUSE_STORE_PAGE, 8         # a store page fault: either, in the
                                           # stack's pages not yet mapped, maps them
@@ -759,10 +754,14 @@
         # record keeps them (PCB_SP to PCB_T6, word k at PCB_ offset 3k),
         # then these.
         .equ  SF_PC,    81                # where the thread was
-        .equ  SF_FPU,   84                # its coprocessor bank, FPU_REGS words
-        .equ  SF_MASK,  SF_FPU + 3 * FPU_REGS   # its blocked set
+        .equ  SF_MASK,  84                # its blocked set
         .equ  SF_SIG,   SF_MASK + 3       # the signal
-        .equ  SIGFRAME, SF_SIG + 3        # trytes in a frame
+        .equ  SF_CAUSE, SF_SIG + 3        # for a fault (SIGFPE), the trap's
+                                          # cause (stcause); 0 for one sent
+        .equ  SF_TVAL,  SF_CAUSE + 3      # ... and its tval (stval): the
+                                          # instruction word for cause 1 or 10,
+                                          # else the address; 0 for one sent
+        .equ  SIGFRAME, SF_TVAL + 3       # trytes in a frame
 
 # The environment (docs/kernel.md, The environment): NAME=value strings a
 # process passes on to the programs it starts. See ENV_MAX.
@@ -1452,9 +1451,7 @@
         .equ  PCB_NAME,   PCB_RAN + 2     # its name, PROC_NAME trytes, 0-padded:
                                           # the last part of argv[0] (spawnw) or
                                           # what it gave SYS_NAME; empty if neither
-        .equ  PCB_FPU,    PCB_NAME + PROC_NAME + 1   # its coprocessor bank, FPU_REGS
-                                          # words in FPU_SAVED's order (trap.s)
-        .equ  PCB_ALARM,  PCB_FPU + 3 * FPU_REGS   # when its alarm goes off,
+        .equ  PCB_ALARM,  PCB_NAME + PROC_NAME + 1   # when its alarm goes off,
                                           # the low word (PCB_ALARMH the high), or
                                           # both 0 for none (alarm stores 1 for 0)
         .equ  PCB_RANG,   PCB_ALARM + 3   # 1 once it has gone off, until receive

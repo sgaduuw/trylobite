@@ -53,8 +53,6 @@ run_at:    .word 0                     # NPROC words: the run queue, a ring of
                                        # the ready, oldest first (sched.rs),
 run_head:  .word 0                     # its oldest's index
 nrun:      .word 0                     # and how many it holds
-fpu_owner: .words NHART                # whose bank each hart's coprocessor
-                                       # holds: a record, or 0 (see resume)
 
 # What each hart did with its time, for hartinfo (info.rs), by index.
 hart_started: .words NHART             # the time when the kernel started it,
@@ -106,6 +104,7 @@ msg_killed:   .string " killed\n"
 msg_fault:    .string "trylobite: process "
 msg_cause:    .string " faulted, cause "
 msg_at:       .string " at address "
+msg_insn:     .string " instruction "
 msg_done:     .string "trylobite: all processes exited after "
 msg_ticks:    .string " timer interrupts\n"
 msg_deadlock: .string "trylobite: deadlock, every process is waiting\n"

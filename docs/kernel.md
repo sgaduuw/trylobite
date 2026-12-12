@@ -62,7 +62,7 @@ pointer (detrytus docs/rust.md, Pointers):
 | Region | Virtual pages | Contents |
 |--------|---------------|----------|
 | direct map | mid entries −16 to −1, pages −108,256 to −3,281 | physical memory up to `MEM_MAX`, kernel only: kernel virtual = physical + `DMAP` (−16·3¹⁷) |
-| kernel | −22 to −15, −9 to −4 | kernel data and stack (−22), kernel code (−21 to −16, `NKCODE` pages), the binary floating point coprocessor, which every process may use; the block device, the interrupt controller, the hart controller (its slots, and this hart's own), power off, console; page 0 unmapped |
+| kernel | −22 to −16, −9 to −4 | kernel data and stack (−22), kernel code (−21 to −16, `NKCODE` pages); the block device, the interrupt controller, the hart controller (its slots, and this hart's own), power off, console; page 0 unmapped |
 | process | mid entry +1: pages 3,281 to 9,841, `V_USER` (page 6,561) in the middle | its block windows and device registers at the bottom (from `V_BLOCK`); its code, data and stack from `V_USER`, then the pages above its own that a large program's image takes, then its heap |
 
 The first two regions are shared by every address space. A new process
@@ -79,8 +79,7 @@ page above the block windows and device pages, some 3,260 pages; a
 page past that, or no RAM for it, ends the process with the fault, as
 before. A program
 file's image may go on past its own page through as many pages above
-it as it needs, which `spawnw` makes: `rsqrt`, whose float formatting
-comes to about 22,000 trytes, takes one, `sshd` nine. There is no
+it as it needs, which `spawnw` makes: `sshd` takes nine. There is no
 limit but the leaf table's `LEAF_HALF` (3,280) entries above `V_USER`
 and the RAM to fill them: a file longer than the caller's windows
 arrives in rounds (`loadw`; docs/filesystem.md, Program files). A
@@ -100,13 +99,14 @@ every page the process owns (`uva` and `release` read it). trystd's heap
 (`crates/trystd/src/heap.rs`) is Rust's allocator over it.
 
 The binary floating point coprocessor (detrytus platform.md, page −15)
-is mapped for every process at its physical address, `V_FPU`, where
-`detrytus ll`'s code for Rust's `f32` and `f64` reaches it. Each hart
-has its own bank of operands and result, which is process state like
-the registers: `ktrap` saves the bank into the process record
-(`PCB_FPU`) on every trap, since the process may have been stopped
-between an operation and its result, and `resume` restores it unless
-the hart's bank is still that process's (`fpu_owner`).
+is not mapped: a process's floats are the machine's own ternary ones,
+each operation an instruction (`trynum::Float`; detrytus isa.md 7.11),
+so a trap has no bank of operands to save. Rust's `f32` and `f64`,
+which `detrytus ll` would send to the coprocessor, are outside the
+subset (docs/rust-subset.md), and every Rust build, the kernel's and
+the servers' too, passes `detrytus ll --no-binary-float`, so code that
+would use the coprocessor, from `core` as much as from the program, does
+not build.
 
 | Physical page | Contents |
 |---------------|----------|
@@ -191,7 +191,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 48 | `gettid()` | the calling thread's number; a process's first thread's is the process's (`getpid`) |
 | 50 | `sigaction(sig, action, entry)` | what signal `sig` does to the caller's process from now: `SIG_DFL` (0) its default, `SIG_IGN` (1) nothing, `SIG_CATCH` (2) run `entry`, which becomes the process's signal entry (Signals): the action it had; −10 (`E_INVAL`) no such signal or action, or any but `SIG_DFL` for `SIGKILL` |
 | 51 | `sigmask(how, set)` | changes the calling thread's set of blocked signals, a bit 2^`sig` for each: `SIG_BLOCK` (0) adds `set`, `SIG_UNBLOCK` (1) takes it away, `SIG_SETMASK` (2) makes it `set`: the set it had; −10 another `how`, or `set` outside 0 to 2^`NSIG` − 1. `SIGKILL` is never blocked, and a signal it lets in is taken before the call returns |
-| 52 | `sigreturn(frame)` | goes back from a signal's handler to where the thread was, with the registers, coprocessor bank and mask the frame at `frame` keeps; does not return, but −12 if the frame is not all in the caller's memory |
+| 52 | `sigreturn(frame)` | goes back from a signal's handler to where the thread was, with the registers and mask the frame at `frame` keeps; does not return, but −12 if the frame is not all in the caller's memory |
 | 53 | `monotonic()` | the machine's monotonic clock, for intervals: `a0` whole seconds since the machine started, `a1` the nanoseconds past that second, 0 to 999,999,999; real time, steady, and never stepped; it cannot fail (The time of day) |
 | 54 | `environ(address)` | makes the block at `address` the caller's process's environment, which every process it starts from then on gets a copy of (The environment): 0; −12 (`E_FAULT`) if the block is not all in its memory, −29 (`E_2BIG`) if no empty string ends it within `ENV_MAX` trytes |
 | 55 | `waitpid(pid, options)` | as `wait`, and with `options` `WAIT_UNTRACED` (1) also when child `pid` stops: `a0` 3 (`WAIT_STOPPED`), `a1` the signal, once for each stop (Job control); −10 another option |
@@ -629,8 +629,8 @@ reply, ends with its work done and unheard of. `give` is `reserve` and
 A process may run more than one thread: `thread(entry, stack, arg,
 tp)` starts one at `entry`, with `sp` = `stack`, `a0` = `arg`, `tp` =
 `tp` and the caller's `gp`. A thread is a slot of the process table of
-its own, so its registers, state, coprocessor bank, messages, alarm and
-name are its own, every call that blocks blocks it alone, and two
+its own, so its registers, state, messages, alarm and name are its
+own, every call that blocks blocks it alone, and two
 threads run on two harts at once. Its number is its slot's, so calls,
 sends and kills reach it by that number; `gettid` gives it, while
 `getpid` gives its process's. What a process has as a whole, its threads
@@ -704,8 +704,10 @@ ends it at once, as `kill` always has, when some thread lets it in.
 A caught signal runs the entry in that thread, between two of its
 instructions: the kernel pushes a **signal frame** (`SIGFRAME` trytes)
 below the thread's `sp`, holding its registers as the record keeps them
-(`PCB_SP` to `PCB_T6`), its `pc` (`SF_PC`), coprocessor bank (`SF_FPU`),
-mask (`SF_MASK`) and the signal (`SF_SIG`); blocks the signal; and
+(`PCB_SP` to `PCB_T6`), its `pc` (`SF_PC`), mask (`SF_MASK`), the
+signal (`SF_SIG`) and the trap behind it: for a fault (`SIGFPE`) the
+trap's cause and `tval` (`SF_CAUSE`, `SF_TVAL`), for a signal sent 0 and
+0; blocks the signal; and
 starts the entry with `a0` = the signal, `a1` = the frame and `sp` just
 below it. The entry ends with `sigreturn(frame)`, which puts everything
 back, the mask too, so the thread carries on as if nothing had happened.
@@ -793,10 +795,20 @@ goes on another's. The frame's `SF_PC` is
 the division itself, so a handler that returns with `sigreturn` runs it
 again, and it traps again, as POSIX has it. A handler either ends the
 process or moves `SF_PC` past the division (3 trytes: no compressed
-form divides), where the destination register is as it was. At its
-default, ignored, or blocked by that thread, or with no room for the
-frame, it is a fault as before: the process ends, its parent's `wait`
-says `WAIT_FAULTED` with cause 10, and the console says so. Rust checks
+form divides), where the destination register is as it was. The
+frame's `SF_CAUSE` is 10 and its `SF_TVAL` the `div`'s instruction word,
+the word at `SF_PC`; trystd's `signal::trap` gives both to a Rust
+handler. At its default, ignored, or blocked by that thread, or with no
+room for the frame, it is a fault as before: the process ends, its
+parent's `wait` says `WAIT_FAULTED` with cause 10, and the console says
+so.
+
+The console's line for a fault gives the trap's cause and `tval`, named
+for what it is (detrytus isa.md 8.5): `process 3 faulted, cause 10
+instruction 1907798` for an illegal instruction (cause 1, whose `tval`
+is 0 for a privileged one) or a division by zero, and `cause 7 at
+address -78732` for the rest, a page, access or alignment fault, a
+breakpoint or a single step. Rust checks
 a divisor before dividing, so only assembly, Trice and trynum's
 `Word::wrapping_div` and `wrapping_rem` reach it. In the kernel a
 division by zero is a panic. `kill` may send `SIGFPE` too, as any

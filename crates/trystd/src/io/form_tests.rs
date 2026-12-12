@@ -11,7 +11,7 @@ use crate::time::Duration;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use trynum::{B32, Trit, Tryte, Word};
+use trynum::{B32, Float, Trit, Tryte, Word};
 
 fn text(l: &Line) -> String {
     String::from(core::str::from_utf8(l.as_bytes()).unwrap())
@@ -47,6 +47,18 @@ fn a_word_is_decimal_as_format_writes() {
     for (n, w) in words() {
         assert_eq!(emitted(w), format!("{n}"));
     }
+}
+
+#[test]
+fn a_float_is_its_shortest_decimal() {
+    let w = |n: i64| Float::from_word(Word::new(n));
+    // 0.5 is E = -1's largest float, 0.49999999997...; 0.5 reads back.
+    assert_eq!(emitted(Float::ONE / w(2)), "0.5");
+    assert_eq!(emitted(-(w(27) / w(10))), "-2.7");
+    assert_eq!(emitted(w(10) * w(10) * w(10)), "1000");
+    assert_eq!(emitted(Float::NAN), "NaN");
+    assert_eq!(emitted(Float::NEG_INFINITY), "-inf");
+    assert_eq!(emitted(Right(w(2).sqrt(), 14)), "  1.4142135624");
 }
 
 #[test]

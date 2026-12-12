@@ -304,7 +304,8 @@ def build(name: str, out: Path) -> Path:
     with toolchain.locked(work_dir(server)), tempfile.TemporaryDirectory() as work:
         ir = rust_ir(server)
         raw = Path(work) / f"{name}.s"
-        run([binary, "ll", "--root", server.entry, *map(str, ir), "-o", str(raw)])
+        command = [binary, "ll", "--no-binary-float", "--root", server.entry]
+        run([*command, *map(str, ir), "-o", str(raw)])
         text = raw.read_text()
         check_stack(text, server)
         text = SHARED.read_text() + text

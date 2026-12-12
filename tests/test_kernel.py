@@ -1,7 +1,6 @@
 """Boot, isolation, preemption, faults and messages."""
 
 import re
-import struct
 import tempfile
 from pathlib import Path
 
@@ -262,33 +261,18 @@ def test_the_kernel_alone_says_how_to_build_it():
     assert "such as demo.s or shell.s" in done.stderr
 
 
-def test_each_process_keeps_its_own_coprocessor_bank():
-    # Both write the coprocessor's operand A and have it compute a result
-    # into R, yield to the other, and read both back: the kernel saves and
-    # restores the bank around them. Each exits with A if R is right too.
-    def program(value: int) -> str:
-        bits = struct.unpack("<I", struct.pack("<f", float(value)))[0]
-        return f"""
-        li    s1, V_FPU
-        li    t0, {value}
-        sw    t0, -9(s1)
-        li    t0, -15                  # FPU_FROM_I32, binary32: into R
-        sw    t0, 9(s1)
-        li    a0, SYS_YIELD
-        sys
-        li    a0, SYS_YIELD
-        sys
-        lw    t1, -9(s1)
-        lw    t2, 12(s1)
-        li    t3, {bits}
-        beq   t2, t3, 1f
-        li    t1, 0                    # R was lost
-1:      {exit_with("t1")}
-        """
-
-    result = run(SPAWN_BOTH, program(5), program(9))
-    assert result.code_of(1) == 5
-    assert result.code_of(2) == 9
+def test_the_coprocessors_page_is_no_processs():
+    # Floats are the machine's own instructions (trynum::Float): nothing
+    # maps the binary coprocessor (detrytus platform.md, page -15), so a
+    # load from it is a page fault like any unmapped page's.
+    poke = "li t0, -15 * 19683\n        lw t1, 0(t0)\n        " + DONE
+    result = run(SPAWN_BOTH, poke, DONE)
+    m = re.search(
+        r"process 1 faulted, cause (-?\d+) at address (-?\d+)", result.console
+    )
+    assert m, result.console
+    assert (int(m.group(1)), int(m.group(2))) == (LOAD_PAGE_FAULT, -15 * 19683)
+    assert result.code_of(2) == 0
 
 
 # Every register but r0, in the order the record keeps them (register r at

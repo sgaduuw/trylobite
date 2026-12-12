@@ -37,13 +37,8 @@ bin/ping/main.rs	int-binary	8
 bin/printenv/main.rs	int-binary	1
 bin/rfact/main.rs	fmt-macro	2
 bin/rfact/main.rs	int-binary	5
-bin/rmandel/main.rs	float	14
-bin/rmandel/main.rs	int-binary	4
 bin/rsort/main.rs	fmt-macro	4
 bin/rsort/main.rs	int-binary	1
-bin/rsqrt/main.rs	float	5
-bin/rsqrt/main.rs	fmt-macro	2
-bin/rsqrt/main.rs	int-binary	4
 bin/rthreads/main.rs	alloc-other	2
 bin/rthreads/main.rs	fmt-macro	4
 bin/rthreads/main.rs	int-binary	13
@@ -130,7 +125,7 @@ kernel/rust/trykern/src/kdata.rs	unsafe-no-safety	4
 kernel/rust/trykern/src/lib.rs	unsafe-no-safety	1
 kernel/rust/trykern/src/mem.rs	int-binary	21
 kernel/rust/trykern/src/mem.rs	unsafe-no-safety	1
-kernel/rust/trykern/src/mm.rs	int-binary	60
+kernel/rust/trykern/src/mm.rs	int-binary	59
 kernel/rust/trykern/src/mm.rs	unsafe-no-safety	11
 kernel/rust/trykern/src/names.rs	int-binary	5
 kernel/rust/trykern/src/proc.rs	int-binary	8
@@ -138,7 +133,7 @@ kernel/rust/trykern/src/proc.rs	unsafe-no-safety	1
 kernel/rust/trykern/src/procinfo.rs	int-binary	3
 kernel/rust/trykern/src/random.rs	unsafe-no-safety	1
 kernel/rust/trykern/src/sched.rs	int-binary	24
-kernel/rust/trykern/src/signal.rs	int-binary	25
+kernel/rust/trykern/src/signal.rs	int-binary	24
 kernel/rust/trykern/src/syscall.rs	int-binary	56
 kernel/rust/trykern/src/syscall.rs	unsafe-no-safety	3
 kernel/rust/trykern/src/thread.rs	int-binary	14

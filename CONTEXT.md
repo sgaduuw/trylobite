@@ -57,6 +57,14 @@ domain term or changes what one means updates this list.
   abort, a mount or a reset (`forget_cached`).
 - **Fallback**: a mount taking the older sound superblock because the
   newest one's tree is damaged (`Fs::mount`).
+- **Float**: `trynum::Float`, the machine's own floating point (detrytus
+  isa.md 7.11) in one word: 6 trits of exponent, 21 of significand,
+  about 9.5 digits, rounding to nearest with ties toward zero, no
+  negative zero. Each operation is one instruction on detrytus and an
+  exact model on the host (`crates/trynum/src/float_host.rs`), both
+  held to `tests/ternary_float.py` through
+  `crates/trynum/tests/floats.txt`. trylobite's Rust uses no `f32` or
+  `f64`.
 - **Fresh block**: one the current call allocated; nothing on the disk
   points to it, so it may change in place and be written early.
   *Freed* blocks are those the call stopped using (`fs.rs`).
@@ -236,10 +244,10 @@ domain term or changes what one means updates this list.
   `crates/trysvc`, shared by svcd and svctl so that what one starts and
   the other reports cannot disagree about a file (`parse`, `valid_name`,
   `GRACE`, and `set` and `unset` for svctl's edits).
-- **trynum**: the ternary integer types as one `no_std` crate,
+- **trynum**: the ternary number types as one `no_std` crate,
   `crates/trynum`: `Trit`, `Tryte`, `Word` and `DWord` for ordinary
   values, `B32` and `B64` for binary algorithms (docs/rust-subset.md,
-  the integer rule). On detrytus `Word`'s operations are the machine's
+  the integer rule), and `Float`. On detrytus `Word`'s operations are the machine's
   builtins; only its `sys.rs` knows the target.
 - **trysys**: the system calls of trylobite's Rust as one `no_std`
   crate, `crates/trysys`, over trynum's `Word` and the entry
@@ -7912,3 +7920,229 @@ divides by zero faults with cause 10, as any fault; one that catches
   matters for assembly and Trice. No `si_code` (`FPE_INTDIV`): the
   signal is the only cause, and the frame does not carry `tval`.
 - **In the kernel** a division by zero is `kpanic`, as any trap there.
+
+### 2026-12-12 · trynum::Float, the machine's own floats (#263)
+
+detrytus has ternary float instructions (isa.md 7.11) and builtins for
+them in `detrytus ll` (sgaduuw/detrytus#118, pinned at a633d02), so
+trylobite's two float programs can leave Rust's binary `f32` and `f64`,
+and with them the coprocessor every process pays for. The first step
+is the type.
+
+- **`Float` is a word**, private inside, as `Word` is: `+ - * /`,
+  `sqrt`, `mul_add`, `min` and `max` are the instructions; `==`, `<`
+  and `<=` are `feq`, `flt` and `fle`, a NaN unordered, so it is
+  `PartialEq` and `PartialOrd` only, and `total_cmp` is `fcmp`.
+  `classify` is `fclass` as core's `FpCategory`. `from_word` is
+  `fcvt.f.i`; `to_word` truncates and saturates as Rust's `as` does
+  (`fcvt.i.f.rtz`), `to_word_round` rounds (`fcvt.i.f`). Negation is
+  `0 − x`, as isa.md says. `from_trits` and `to_trits` reach the
+  encoding, named for trits rather than `f64`'s bits.
+- **The host's model follows the emulator's structure**
+  (`crates/trynum/src/float_host.rs` after detrytus
+  `rust/core/src/float.rs`: the quotient's and the root's precision, the
+  nearest root, the bottom-of-range rule, the far-apart sum), in exact
+  arithmetic: each operation forms its exact result as an integer, a
+  power of three and the sign of what lies below, and rounds it once.
+  The independent oracle is `tests/ternary_float.py`, exact fractions
+  from the specification (below). Held to its answers on 2026-12-12:
+  this host model (trynum built for the host) on all 300,000 of
+  Granny's adversarial operations, in review; and the machine's float
+  instructions (`tests/rfloat.rs` on detrytus) on all 152,000 lines of
+  38 fresh 4,000-line runs of her generator, 15,200 of them `show`.
+  A tie can only come from a
+  quotient, whose truncated quotient already lies toward zero, so the
+  model has no tie branch (one written first was found dead by
+  disabling it).
+- **Three implementations, one file.** `tests/ternary_float.py` models
+  7.11 again in Python fractions, from the specification: nearest
+  float, ties toward zero, the bottom-of-range exception falling out of
+  "nearest" with no case of its own. Its answers to 3,925 operations
+  (every class of float, the rounding edges, two encodings no operation
+  makes, random operands) are `crates/trynum/tests/floats.txt`. trynum's
+  host test checks every line, and `tests/test_float.py` runs the same
+  lines through `tests/rfloat.rs` on detrytus (10.7 million steps) and
+  checks the file is still what the model gives. All three agreed on
+  first contact; the model also gives the words detrytus's own tests
+  worked out by hand (½, 2.7, √2, the `fma` residue).
+- **Each case earns its place by a broken model.** Disabling the
+  bottom-of-range exception fails 14 lines and three unit tests;
+  rounding a square root from the floor of its 27-trit root instead of
+  the nearest failed nothing until a search found three roots whose
+  dropped trits are all `+` with more than half left over, now cases.
+  ½ itself is not the exception: 0.+++… truncates straight to E = −1's
+  largest. The exception's cases are sums 4/9, 1/3 (a tie) and 2/9 of
+  a place under 0.5's E = 0 bottom, and the overflow edge, one place
+  over the largest float, which ties and stays finite.
+- **The instructions are used**: `tests/test_float.py` finds each of the
+  16 in rfloat's translation, so the guest cannot be running the host's
+  model.
+
+### 2026-12-12 · A Float in decimal: the shortest that reads back (#263)
+
+`rsqrt` printed its `f64` roots with `{}`, the shortest decimal that
+reads back as the same float; the owner chose the same for `Float`
+(over a fixed number of digits), so a program prints one with `say!`
+as it prints a `Word`.
+
+- **What it writes:** the fewest significant digits that round back,
+  under 7.11's nearest, to the same float; of those, the nearest to it,
+  and on an exact tie the one toward zero, as the format's own ties go.
+  Positional with no exponent and no `.0` on a whole number, as Rust's
+  `{}`; `NaN`, `inf`, `-inf`. The smallest subnormal is "0." and 182
+  zeros and a 2, so a line can take 187 bytes; `LINE_MAX` is 512.
+- **How:** Burger and Dybvig's free-format digit generation
+  (`crates/trynum/src/decimal.rs`), exact over a bignum of 44 16-bit
+  limbs, enough for the 10^186 it needs. The interval of reals that
+  round to a float is lopsided in two places, which the algorithm takes
+  as two small integers: at the bottom of an exponent's range (the float
+  below is 2/3 of a place down) and at `M_MAX` (the float above is two
+  places up). Its low end, toward zero, rounds to the float below and is
+  excluded; its high end rounds to the float and is included. A
+  significand is a `Word` and a place an `i32` there, since an `i64`
+  multiplication or division is a helper call on detrytus.
+- **Checked against brute force:** `tests/ternary_float.py`'s `shortest`
+  tries the nearest two multiples of each power of ten from the top,
+  rounding each back with the model, an algorithm unlike the Rust one.
+  808 floats (every class, powers of 3 and 10 across the range, both
+  lopsided significands at 34 exponents, square roots, random ones)
+  agree on the host and on detrytus (45.1 million steps for them all).
+  Every answer, parsed, rounds back to its float in the model.
+- **Which rules the cases pin:** breaking either lopsided end fails 6
+  and 11 lines, and leaving an unnormalised encoding unnormalised 1.
+  Choosing the upper of two decimals on a tie failed nothing until a
+  search found floats exactly half way between two shortest decimals
+  (47,071,589,535 between ...530 and ...540), now six cases. Whether an
+  end is in or out of the interval cannot be seen: an end is
+  `X · 3^(q−1)/2` with `X` odd or without a factor 5, so no decimal of
+  the digits in question lands on one (the search that found the ties
+  found none), and flipping either inclusion changes no answer.
+
+### 2026-12-12 · rmandel draws in ternary floats (#263)
+
+`bin/rmandel` keeps its algorithm and its picture, worked out now in
+`Float`: each `+ - * /` one instruction, rounded to nearest, where `f32`
+went through the coprocessor. Float has no literals, so 1.2, 2.4, −2.1
+and 2.8 are tenths, `n / 10` rounded once, and its counts are `usize`.
+
+- **The oracle is the model.** `tests/test_rust.py` draws the picture
+  with `tests/ternary_float.py`, operation for operation in the
+  program's order, where it used numpy's float32.
+- **The picture did not change.** About 9.5 digits against `f32`'s 7
+  and a different rounding leave every one of the 520 characters as it
+  was, so the picture alone cannot tell which floats drew it; a second
+  test requires the float instructions in rmandel's translation (red on
+  the `f32` program, green now).
+
+### 2026-12-12 · rsqrt in ternary floats, printed shortest (#263)
+
+`bin/rsqrt` finds its roots by Newton's method as before, in `Float`,
+and prints each with `sayln!` as `Float::write_decimal` writes it, the
+shortest decimal that reads back. The `f32` column goes: there is one
+float type now. Its usage line and exit 1 for a bad `N` stay, and it
+is in the subset (`Word` counts, `esayln!`), so its baseline entries
+(float 5, fmt-macro 2, int-binary 4) are gone, and with rmandel's the
+`float` rule has no exceptions left.
+
+- **The oracle** is the model's Newton steps and its brute-force
+  shortest (`tests/test_rust.py`), and each printed root, parsed, reads
+  back as the float the steps ended on. `sqrt(2)` is now
+  `1.414213562`: Newton's method stops a place away from the correctly
+  rounded root, `1.4142135624`, which `Float::sqrt` gives.
+- **Size:** 7,360 trytes of program file, from 23,696 with core's float
+  formatting (Grisu and Dragon), so it fits its first page and no
+  longer takes a second (docs/kernel.md's example of a program that
+  does is now `sshd` alone).
+
+### 2026-12-12 · The kernel no longer keeps a coprocessor bank (#263)
+
+With rmandel and rsqrt on `Float`, no program used the binary
+coprocessor (detrytus platform.md, page −15), yet every trap saved its
+eight-word bank into the process record and `resume` put it back when
+another process had used the hart. That goes: `ktrap`'s save, `resume`'s
+restore and `fpu_owner`, the page −15 mapping, `V_FPU`, `FPU_KA`,
+`FPU_REGS`, `PCB_FPU` (each record 24 trytes shorter) and the frame's
+`SF_FPU` (a signal frame 24 trytes shorter; `sigreturn` no longer clears
+a hart's ownership). A load from page −15 is now a page fault like any
+unmapped page's (`tests/test_kernel.py`, red before the change).
+
+- **Measured alone**, matched builds (`make clean clean-rust`, then
+  `make BLOCKS=243 kernel disk`; `--seed 1958 --clock 1767225600
+  --harts 1`), before at 749a6da and after on top of it:
+
+  | | before | after | change |
+  |---|---|---|---|
+  | boot to the shell and `exit` | 973,644 steps | 937,662 | −35,982 (−3.7%) |
+  | `make benchmark` | 173,312,669 steps | 167,355,932 | −5,956,737 (−3.4%) |
+  | kernel code | 44,216 trytes | 43,862 | −354 |
+  | kernel data spare | 14,704 trytes | 14,728 | +24 |
+  | one `rmandel` (third run less second) | 365,979 steps | 357,755 | −2.2% |
+  | one `rsqrt 99` | 1,882,017 steps | 1,856,794 | −1.3% |
+  | one `rsqrt` | 333,769 steps | 326,439 | −2.2% |
+
+  The save was 17 instructions on every trap, timer and system call
+  alike, and the check before the restore 7 more on every `resume`.
+- **Rust's `f32` and `f64`** would now fault at their first use of the
+  coprocessor. The subset's `float` rule (no exceptions left) keeps them
+  out of the source, but not out of what `core` brings in: see the next
+  entries, where the translator refuses them.
+
+### 2026-12-12 · A signal frame says the trap behind it (#263)
+
+The frame a caught signal pushes (docs/kernel.md, Signals) gains two
+words where the coprocessor's bank was: `SF_CAUSE` and `SF_TVAL`. For a
+fault that is a signal (SIGFPE now; SIGSEGV or SIGILL later) they are
+the trap's `stcause` and `stval`, which `signal::fault` reads from the
+CSRs (`word::trap`), not from `rk_fault`'s arguments: an `i64` from
+assembly would arrive as two limbs, and an instruction word does not fit
+the `i32`. For a signal sent they are 0 and 0. trystd's `signal::trap()`
+gives them to a Rust handler as `Option<Trap>`, `None` for a signal sent
+and outside a handler, without changing `Handler::Catch(fn(i32))` (#223
+owns that type): `run` records each thread's frame by thread number
+while its handler runs, a nested handler's standing for the outer's.
+
+- **The console's fault line names `tval` per cause.** detrytus isa.md
+  8.5 lists causes, not what `tval` holds; the rest of isa.md and the
+  emulator at a633d02 say: the instruction word for cause 1 (0 for a
+  privileged instruction, privileged.rs) and cause 10 (7.1), and an
+  address for 2, 3, 6, 7, 8 (9.6), 5 and 9 (the `brk` or the stepped
+  instruction's `pc`, hart.rs). So causes 1 and 10 say
+  `instruction <tval>`, the rest `at address <tval>` as before.
+- **Tests, red before the kernel side:** the caught SIGFPE frame holds
+  cause 10 and the word at `SF_PC`; a SIGUSR1 sent holds 0 and 0; the
+  fault line for a division names the `div`'s word, which the child
+  sends first; and a Rust handler's `trap()` matches the line for the
+  same division left uncaught. The tests that matched "cause 10 " in the
+  line now parse it (`tests/kernel.py`, `faults`).
+- **Kernel code:** 43,862 to 43,961 trytes (+99); each frame is 6
+  trytes longer than after the removal, 18 shorter than before it.
+
+### 2026-12-12 · Every Rust build refuses the binary coprocessor (#263)
+
+Review found a program the subset checker passes that still used binary
+floats: `tests/refused/rsecs.rs` has no `f32`, `f64` or float literal, but
+`Duration::as_secs_f64` is `f64` arithmetic in `core`, inlined into
+`main`. With page −15 unmapped it built and then faulted (cause 8, a
+store to −295,254, the coprocessor's operand A). Eelco chose the
+long-lived fix over a wider source rule: detrytus gained `ll
+--no-binary-float` (detrytus 358a35f, on a branch until it merges),
+and tools/fs.py, tools/kernel.py and tools/server.py pass it, as does
+`translated` in tests/test_trynum.py.
+
+- **The subset rule is the guide, the option the guarantee.** The rule
+  tells a writer what to use instead (`Float`); the translator refuses
+  whatever code would reach the device, wherever it came from, naming
+  the function and the IR line. `tests/test_float.py` builds `rsecs`
+  and parses the refusal: `@main`, `uitofp ... to double` (red with
+  the option left out: it built).
+- **The kernel and the servers too:** neither may touch the device, and
+  both build clean with the option (the full suite).
+- **`tests/refused/`, not `tests/`:** the suite's prebuild builds every
+  `tests/*.rs` before the workers start, and one that does not build
+  stops the run. rsecs sits a directory down, out of that glob; the
+  subset checker's guest pattern (`tests/[^/]+\.rs`) no longer covers
+  it, which loses nothing, since it passes the subset by design.
+- **detrytus.rev** stays at a633d02 until the detrytus pull request
+  merges; the pin moves then, as its own commit. Until it does, a build
+  with the pinned detrytus fails on the unknown option.
+

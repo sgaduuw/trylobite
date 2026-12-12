@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+from tests.kernel import ROOT, assemble_file, bin_disk, faults, run_image
 from tools import fs
 
 RTRYNUM = ROOT / "tests" / "rtrynum.rs"
@@ -291,7 +291,8 @@ def test_a_word_divided_by_zero_faults_on_detrytus(shell):
     result = run_image(
         shell, input="rtrynum div0\necho $?\n", disk=disk, max_steps=40_000_000
     )
-    assert "faulted, cause 10 " in result.console, result.console
+    [(_, cause, what, _)] = faults(result.console)
+    assert (cause, what) == (10, "instruction"), result.console
     out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
     assert "wdiv" not in out, out
     assert "sh: fault 10\n" in out and "\n255\n" in out, out
@@ -304,11 +305,17 @@ def translated(source: Path) -> str:
     assert binary, "no detrytus command: set DETRYTUS"
     with fs.rust_lock(), tempfile.TemporaryDirectory() as work:
         out = Path(work) / "program.s"
-        command = [binary, "ll", *map(str, fs.rust_ir(source))]
+        command = [binary, "ll", "--no-binary-float", *map(str, fs.rust_ir(source))]
         for include in (fs.LAYOUT, ROOT / "lib" / "rust-start.s"):
             command += ["--include", str(include)]
         subprocess.run([*command, "-o", str(out)], check=True)
         return out.read_text()
+
+
+def instructions(source: Path) -> set[str]:
+    """The mnemonics in a Rust program's translation (and its directives)."""
+    lines = translated(source).splitlines()
+    return {line.split()[0] for line in lines if line[:1] in " \t" and line.split()}
 
 
 def functions(assembly: str) -> dict[str, list[str]]:

@@ -413,7 +413,7 @@ pipe.
   checks that it fits (`make kernel` prints the room left): when it
   does not, raise `NKCODE` and remap the
   kernel's leaf table (`kernel/pagetables.s`), which keeps data and
-  code just below the coprocessor's page −15.
+  code just below page −15 (the coprocessor's, which nothing maps).
 - **Writing zero to a CSR needs a register holding 0.** A CSR
   instruction whose source is `r0` only reads (detrytus isa.md 7.12), so
   `csrw sie, zero` changes nothing: `li t0, 0` first.

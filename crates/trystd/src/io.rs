@@ -11,7 +11,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use trynum::{B32, DWord, Trit, Tryte, Word};
+use trynum::{B32, DWord, Float, Trit, Tryte, Word};
 
 use crate::sync::LibLock;
 use crate::sys;
@@ -896,7 +896,7 @@ pub struct Line {
 /// itself, so the line needs no format strings (#221).
 ///
 /// Text is written as it is, and the numbers (`Word`, `DWord`, `Tryte`,
-/// `Trit`, `B32`, and `usize` for lengths and counts) in decimal; `form` has the
+/// `Trit`, `B32`, `Float`, and `usize` for lengths and counts) in decimal; `form` has the
 /// other ways to write them. A `u8` is not a piece, so a byte is never
 /// written by accident as a number or as a character: write
 /// `form::Octet(b)` for the raw byte (`Octet(b'\n')` is a newline), or
@@ -951,6 +951,17 @@ impl Piece for &Error {
 }
 
 impl Piece for Word {
+    #[inline]
+    fn emit_to(&self, line: &mut Line) {
+        self.write_decimal(&mut |digits: &[u8]| {
+            line.bytes(digits);
+        });
+    }
+}
+
+/// A float as Rust's `{}` writes an `f64`: the shortest decimal that
+/// reads back as the same float (`Float::write_decimal`).
+impl Piece for Float {
     #[inline]
     fn emit_to(&self, line: &mut Line) {
         self.write_decimal(&mut |digits: &[u8]| {

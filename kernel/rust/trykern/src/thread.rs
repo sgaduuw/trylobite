@@ -1,8 +1,8 @@
 //! Threads (docs/kernel.md, Threads): more than one slot of the process
 //! table running in one address space. A thread has a record of its own,
-//! so its registers, state, coprocessor bank, messages, alarm and name
-//! are its own, and every call that blocks blocks it alone; what it
-//! shares with its process it reaches through PCB_SPACE (Proc::space):
+//! so its registers, state, messages, alarm and name are its own, and
+//! every call that blocks blocks it alone; what it shares with its
+//! process it reaches through PCB_SPACE (Proc::space):
 //! memory (mem::user_at, window, brk), descriptors (desc.rs), children
 //! (spawn, wait, kill) and the end.
 //!

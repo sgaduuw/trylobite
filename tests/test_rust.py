@@ -2,10 +2,11 @@
 `detrytus ll` (docs/rust.md), running in the shell."""
 
 import re
-import struct
+from fractions import Fraction
 
 import pytest
 
+from tests import ternary_float as tf
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 from tools.fs import Filesystem
 
@@ -44,54 +45,65 @@ def test_factorials_past_64_bits(shell):
     assert "34! = 295232799039604140847618609643520000000\n" in out
 
 
+def mandelbrot(cols: int = 40, rows: int = 13, steps: int = 24) -> list[str]:
+    """bin/rmandel/main.rs's picture in tests/ternary_float.py's model of
+    the machine's floats, operation for operation, each rounded as the
+    instruction rounds it."""
+
+    def tenths(n: int) -> int:
+        return tf.div(tf.of(n), tf.of(10))
+
+    def escape(cr: int, ci: int) -> int:
+        two, four, zr, zi = tf.of(2), tf.of(4), 0, 0
+        for n in range(steps):
+            rr, ii = tf.mul(zr, zr), tf.mul(zi, zi)
+            if tf.flt(four, tf.add(rr, ii)) > 0:
+                return n
+            zi = tf.add(tf.mul(tf.mul(two, zr), zi), ci)
+            zr = tf.add(tf.sub(rr, ii), cr)
+        return steps
+
+    shades = " .:-=+*%#@"
+    picture = []
+    for row in range(rows):
+        ci = tf.sub(tenths(12), tf.div(tf.mul(tenths(24), tf.of(row)), tf.of(rows - 1)))
+        line = ""
+        for col in range(cols):
+            scaled = tf.div(tf.mul(tenths(28), tf.of(col)), tf.of(cols - 1))
+            n = escape(tf.add(tf.sub(0, tenths(21)), scaled), ci)
+            line += "@" if n == steps else shades[min(n * 9 // steps, 8)]
+        picture.append(line)
+    return picture
+
+
 def test_mandelbrot_in_floating_point(shell):
-    # As numpy's float32 works it out, operation for operation.
-    picture = [
-        "              ..................        ",
-        "         .................:--+.......   ",
-        "      .................::-@@@@::........",
-        "    ...............::=@*@@@@@@@@=@+=....",
-        "   ........:-::::::-+@@@@@@@@@@@@@@-:...",
-        "  ........:-=@@@@@*@@@@@@@@@@@@@@@@*....",
-        "  @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@%-:....",
-    ]
-    picture += picture[-2::-1]
+    picture = mandelbrot()
     out = said(shell, "rmandel\n", max_steps=60_000_000)
     assert out == "$ rmandel\n" + "".join(f"{line}\n" for line in picture) + "$ \n"
 
 
-def shortest(x: float, single: bool = False) -> str:
-    """x as Rust's `{}` prints it: the shortest decimal that reads back as
-    the same f64 (or f32), with no exponent and no `.0` on a whole one."""
+def test_mandelbrot_uses_the_machines_floats():
+    """The picture is the same in f32 (it was, on the coprocessor), so it
+    alone does not show which floats drew it: the translation does."""
+    from tests.test_trynum import instructions
 
-    def back(s: str) -> float:
-        return struct.unpack("f", struct.pack("f", float(s)))[0] if single else float(s)
-
-    if single:
-        x = struct.unpack("f", struct.pack("f", x))[0]  # r as f32
-    for digits in range(1, 18):
-        s = f"{x:.{digits}g}"
-        if back(s) == x:
-            break
-    assert "e" not in s
-    return s.removesuffix(".0")
+    ops = instructions(ROOT / "bin" / "rmandel" / "main.rs")
+    assert {"fadd", "fsub", "fmul", "fdiv", "flt", "fcvt.f.i"} <= ops
 
 
-def newton_sqrt(x: float) -> float:
-    """bin/rsqrt/main.rs's square root, step for step: IEEE f64 is the same
-    here and in the coprocessor."""
-    r = x
-    while (step := (r + x / r) / 2) < r:
+def newton_sqrt(k: int) -> int:
+    """bin/rsqrt/main.rs's square root of k, step for step, in
+    tests/ternary_float.py's model of the machine's floats."""
+    x = r = tf.of(k)
+    while tf.fle(r, step := tf.div(tf.add(r, tf.div(x, r)), tf.of(2))) < 0:
         r = step
     return r
 
 
 def test_floats_print_with_braces(shell):
-    # Core's float formatting makes rsqrt a program of more than one block.
-    lines = []
-    for k in range(1, 100):
-        r = newton_sqrt(float(k))
-        lines.append(f"sqrt({k}) = {shortest(r)} ({shortest(r, single=True)})\n")
+    # Each root as Float::write_decimal writes it: the shortest decimal
+    # that reads back as the same float.
+    lines = [f"sqrt({k}) = {tf.shortest(newton_sqrt(k))}\n" for k in range(1, 100)]
     out = said(shell, "rsqrt 99\nrsqrt\nrsqrt 100\n", max_steps=40_000_000)
     assert out == (
         "$ rsqrt 99\n"
@@ -100,7 +112,10 @@ def test_floats_print_with_braces(shell):
         + "".join(lines[:10])
         + "$ rsqrt 100\nusage: rsqrt [N], N from 1 to 99\nsh: exit 1\n$ \n"
     )
-    assert "sqrt(2) = 1.414213562373095 (1.4142135)\n" in out
+    # And each, read back, is the float Newton's method ended on.
+    for line in lines:
+        k, text = re.fullmatch(r"sqrt\((\d+)\) = (\S+)\n", line).groups()
+        assert tf.round_float(Fraction(text)) == newton_sqrt(int(k))
 
 
 def test_sort_in_rust_on_the_heap(shell):

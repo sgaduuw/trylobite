@@ -242,6 +242,19 @@ def send_to_2(value: int) -> str:
 2:"""
 
 
+FAULT_LINE = re.compile(
+    r"process (\d+) faulted, cause (-?\d+) (at address|instruction) (-?\d+)\n"
+)
+
+
+def faults(console: str) -> list[tuple[int, int, str, int]]:
+    """The kernel's fault lines, parsed: the process, the cause, what the
+    trap's tval is ("at address" or "instruction") and its value."""
+    return [
+        (int(p), int(c), what, int(v)) for p, c, what, v in FAULT_LINE.findall(console)
+    ]
+
+
 def wait_for(register: str) -> str:
     """Wait for the child whose number is in register; a0 and a1 then say
     how it ended."""

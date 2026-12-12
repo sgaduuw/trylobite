@@ -29,7 +29,8 @@
 //! thread that divided; at its default, ignored or blocked, it is a
 //! fault. Rust checks a divisor before it divides, so only `Word`'s
 //! `wrapping_div` and `wrapping_rem` reach it. A SIGFPE handler that
-//! returns runs the division again: it should end the process. And
+//! returns runs the division again: it should end the process; `trap`
+//! tells it the cause and the instruction word. And
 //! `kill` reaches a whole process, never one of its threads alone.
 //! A child started with `process::Command` keeps the signals this
 //! process ignores and blocks, and its other signals do their default,
@@ -58,6 +59,42 @@ pub enum Handler {
     Ignore,
     /// Run this function with the signal's number.
     Catch(fn(i32)),
+}
+
+/// The trap behind the signal a handler runs for, as the kernel's frame
+/// keeps it (docs/kernel.md, Signals): the cause (detrytus isa.md 8.5:
+/// 10 for SIGFPE's division by zero) and `tval`, the instruction word for
+/// an illegal instruction or a division (causes 1 and 10), else the
+/// address that failed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
+pub struct Trap {
+    pub cause: Word,
+    pub tval: Word,
+}
+
+/// The frame of the handler each thread is running, by thread number;
+/// 0 outside a handler. A nested handler's frame stands for the outer's
+/// until it ends.
+static FRAMES: [AtomicUsize; sys::index::NPROC] =
+    [const { AtomicUsize::new(0) }; sys::index::NPROC];
+
+/// This thread's slot in FRAMES.
+fn frame_slot() -> Option<&'static AtomicUsize> {
+    crate::thread::current_id_w().to_usize().and_then(|t| FRAMES.get(t))
+}
+
+/// Called in a handler: the trap the signal comes from, for a fault
+/// such as SIGFPE; None for a signal sent (kill, raise, an alarm) and
+/// outside a handler.
+pub fn trap() -> Option<Trap> {
+    let frame = frame_slot()?.load(Ordering::SeqCst);
+    if frame == 0 {
+        return None;
+    }
+    let cause = sys::word_at_w(frame + sys::index::SF_CAUSE);
+    let tval = sys::word_at_w(frame + sys::index::SF_TVAL);
+    if cause == Word::ZERO { None } else { Some(Trap { cause, tval }) }
 }
 
 /// Each signal's handler while it is caught, as a function address; 0
@@ -173,7 +210,12 @@ extern "C" fn run(sig: i32, frame: usize) -> ! {
     if f != 0 {
         // SAFETY: as in `signal`: a slot that is not 0 holds a fn(i32).
         let f = unsafe { core::mem::transmute::<usize, fn(i32)>(f) };
+        let slot = frame_slot();
+        let outer = slot.map_or(0, |s| s.swap(frame, Ordering::SeqCst));
         f(sig);
+        if let Some(s) = slot {
+            s.store(outer, Ordering::SeqCst);
+        }
     }
     sys::call(sys::SYS_SIGRETURN, &[frame as i32]);
     crate::sys::exit_now(sys::E_FAULT) // a frame it cannot go back through

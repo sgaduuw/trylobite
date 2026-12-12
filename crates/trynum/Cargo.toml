@@ -2,7 +2,7 @@
 name = "trynum"
 version = "0.1.0"
 edition = "2024"
-description = "The ternary integer types for trylobite's Rust: Trit, Tryte, Word and DWord, and B32 and B64 for binary algorithms"
+description = "The ternary number types for trylobite's Rust: Trit, Tryte, Word and DWord, B32 and B64 for binary algorithms, and Float"
 
 [lib]
 path = "src/lib.rs"

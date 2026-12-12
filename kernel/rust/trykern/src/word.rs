@@ -122,6 +122,13 @@ pub fn csr(n: i32) -> Word {
     unsafe { csrr(n) }
 }
 
+/// The trap this hart took last: its cause and its tval, ring 0's
+/// `stcause` and `stval` (detrytus isa.md 8.2: CSRs 2190 and 2191, ring
+/// 0, read/write, indices 3 and 4).
+pub fn trap() -> (Word, Word) {
+    (csr(2190), csr(2191))
+}
+
 /// A random word from the hardware, every value as likely as any other
 /// (unless the machine runs with a fixed seed, `detrytus run --seed`).
 pub fn entropy() -> Word {

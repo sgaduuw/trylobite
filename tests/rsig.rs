@@ -20,8 +20,20 @@ static GO: AtomicBool = AtomicBool::new(false);
 static NESTED: AtomicBool = AtomicBool::new(false);
 static IN_FIRST: AtomicBool = AtomicBool::new(false);
 static FIRST_GOT_42: AtomicBool = AtomicBool::new(false);
+static USR1_TRAP: AtomicBool = AtomicBool::new(true);
+static FPE: AtomicBool = AtomicBool::new(false);
 
 fn count(sig: i32) {
+    // `rsig fpe`: whether a sent signal's handler sees a trap, and
+    // SIGFPE's, which says the trap and ends (a return divides again).
+    USR1_TRAP.store(signal::trap().is_some(), Ordering::SeqCst);
+    if FPE.load(Ordering::SeqCst) {
+        match signal::trap() {
+            Some(t) => sayln!("trap ", t.cause, " ", t.tval),
+            None => sayln!("no trap"),
+        }
+        trystd::process::exit_w(Word::ZERO);
+    }
     COUNT.fetch_add(1, Ordering::SeqCst);
     LAST.store(sig, Ordering::SeqCst);
     // `nested_calls`'s first handler (a handler of its own would cost
@@ -130,8 +142,35 @@ fn nested_calls() -> io::Result<()> {
     Ok(())
 }
 
+/// 7 over `by`, one `div` for both `fpe` modes.
+#[inline(never)]
+fn divide(by: Word) -> Word {
+    Word::new(7).wrapping_div(by)
+}
+
+/// rsig fpe (or fpe-default, SIGFPE at its default): what signal::trap
+/// says outside a handler, in a sent signal's, and in SIGFPE's.
+fn traps(catch: bool, zero: Word) -> io::Result<()> {
+    if catch {
+        let none = |t: bool| if t { "some" } else { "none" };
+        signal::signal(signal::SIGUSR1, Handler::Catch(count))?;
+        signal::raise(signal::SIGUSR1)?;
+        let usr1 = USR1_TRAP.load(Ordering::SeqCst);
+        sayln!("outside ", none(signal::trap().is_some()), " usr1 ", none(usr1));
+        FPE.store(true, Ordering::SeqCst);
+        signal::signal(signal::SIGFPE, Handler::Catch(count))?;
+    }
+    sayln!("quotient ", divide(zero));
+    Ok(())
+}
+
 fn run() -> io::Result<()> {
     let args: Vec<&str> = env::args().collect();
+    if let Some(&mode) = args.get(1).filter(|m| m.starts_with("fpe")) {
+        // 0, from the arguments so the compiler cannot see it.
+        let zero = Word::from_usize(args.len()).unwrap_or(Word::ONE) - Word::new(2);
+        return traps(mode == "fpe", zero);
+    }
     if args.get(1) == Some(&"sleep") {
         loop {
             thread::sleep_ticks(100_000);

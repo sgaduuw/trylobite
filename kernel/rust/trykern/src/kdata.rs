@@ -33,7 +33,6 @@ unsafe extern "C" {
     pub static run_at: u8;
     static run_head: u8;
     static nrun: u8;
-    static fpu_owner: u8;
     static idle_harts: u8;
     static leaving: u8;
     static hart_started: u8;
@@ -123,11 +122,6 @@ pub fn sleep_base() -> *mut u8 {
 /// from run_head on (sched.rs).
 pub fn run_base() -> *mut u8 {
     addr(load(unsafe { &raw const run_at }))
-}
-
-/// Whose bank each hart's coprocessor holds, a record or 0: NHART words.
-pub fn fpu_owner_base() -> *mut u8 {
-    (&raw const fpu_owner).cast_mut()
 }
 
 /// 1 for each hart that waits for work, by hart + HART_MAX: NHART words.
