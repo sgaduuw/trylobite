@@ -42,6 +42,7 @@
 
         .equ  PP_NPIPE, NHANDLE / 2    # pipes, two handles each
         .equ  PP_SIZE, 729             # trytes a pipe holds
+        .assert PP_SIZE == 3 * 3 * 3 * 3 * 3 * 3, "pp_serve and pp_put multiply by PP_SIZE with shi by 6: it must be 3^6"
         .equ  PP_CHUNK, 243            # trytes moved at a time
         .equ  PP_READER, 1             # pp_kinds: a held read,
         .equ  PP_WRITER, 2             # or a held write
@@ -98,8 +99,7 @@ pp_answer:
 # SYS_FILL), so E_MFILE gives nothing and takes no pipe.
 pp_pipe:
         li    s1, 0                    # s1: the pipe
-1:      li    t0, 3
-        mul   s2, s1, t0               # s2: its entries' offset
+1:      shi   s2, s1, 1                # s2: its entries' offset
         la    t0, pp_used
         add   t0, t0, s2
         lw    t1, 0(t0)
@@ -188,8 +188,7 @@ pp_write:
         j     pp_answer
 2:      li    t0, 2
         div   s1, a2, t0               # s1: the pipe
-        li    t0, 3
-        mul   t0, s0, t0               # t0: the caller's entries' offset
+        shi   t0, s0, 1                # t0: the caller's entries' offset
         la    t1, pp_pipes
         add   t1, t1, t0
         sw    s1, 0(t1)
@@ -225,8 +224,7 @@ pp_notice:
         li    t0, 2
         div   s1, a2, t0               # s1: the pipe
         rem   t1, a2, t0               # t1: 0 the read end, 1 the write end
-        li    t0, 3
-        mul   s2, s1, t0
+        shi   s2, s1, 1
         la    t0, pp_rgone
         beqz  t1, 1f
         la    t0, pp_wgone
@@ -250,8 +248,7 @@ pp_notice:
         beq   a1, t0, pp_intr
         li    t0, NOTE_ENDED
         bne   a1, t0, pp_wait
-        li    t0, 3
-        mul   t0, a2, t0
+        shi   t0, a2, 1
         la    t1, pp_kinds
         add   t1, t1, t0
         sw    zero, 0(t1)
@@ -267,8 +264,7 @@ pp_notice:
 # alone; the kernel names only a caller still held, so that is a guard.
 pp_intr:
         mv    s0, a2                   # s0: the caller
-        li    t0, 3
-        mul   t1, a2, t0               # t1: its entries' offset
+        shi   t1, a2, 1                # t1: its entries' offset
         la    t0, pp_kinds
         add   t0, t0, t1
         lw    t2, 0(t0)                # t2: its kind of call
@@ -330,8 +326,7 @@ pp_serve:
         la    t0, pp_pipes
         add   t0, t0, s7
         lw    s1, 0(t0)                # s1: the pipe
-        li    t0, 3
-        mul   s2, s1, t0               # s2: the pipe's entries' offset
+        shi   s2, s1, 1                # s2: the pipe's entries' offset
         la    t0, pp_counts
         add   t0, t0, s2
         lw    s3, 0(t0)                # s3: what it holds
@@ -361,8 +356,7 @@ pp_serve:
 # Nothing else touches the ring meanwhile, since the server is one
 # thread. What it holds may run past the buffer's end and on from its
 # start: two copies then.
-4:      li    t0, PP_SIZE
-        mul   t1, s1, t0
+4:      shi   t1, s1, 6
         lw    t0, pp_ring
         add   t1, t1, t0               # t1: the pipe's buffer
         la    t0, pp_heads
@@ -484,8 +478,7 @@ pp_serve:
 # the end of what it holds. s2 is the pipe's entries' offset. Clobber
 # t0..t4, a0 and a5.
 pp_put:
-        li    t0, PP_SIZE
-        mul   t1, s1, t0
+        shi   t1, s1, 6
         lw    t0, pp_ring
         add   t1, t1, t0               # t1: the pipe's buffer
         la    t0, pp_heads

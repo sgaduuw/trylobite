@@ -237,7 +237,13 @@ fs_slot_add:
         ret
 
 # fs_slot_del(k, pos, size): the item of size words at pos is to go from
-# the leaf in window k: its slot goes, and those after move back.
+# the leaf in window k: its slot goes, and those after move back. The slot
+# is found by a binary search of the array, which is sorted by position as
+# it is by key (fs_slot_search's search is for a key, read from the leaf;
+# this one has the position itself to compare, so it does not share that
+# loop, only its shape: lo, hi and a middle by div). The shift after it
+# visits only the entries after pos. A pos no slot has, in a leaf this
+# window's array is not of, leaves the record SL_NONE.
 fs_slot_del:
         li    t0, 3 * FS_SLOT_STRIDE
         mul   t0, t0, a0
@@ -246,13 +252,25 @@ fs_slot_del:
         lw    t1, 3 * SL_N(t0)
         bltz  t1, 9f
         addi  t2, t0, SL_ARR           # t2: the array
-        add   t3, t2, t1               # t3: past its last entry
-1:      bge   t2, t3, 8f
-        lt    t4, 0(t2)
-        bge   t4, a1, 2f
-        addi  t2, t2, 1
+        li    t3, 0                    # t3: lo, and t4 hi: the first entry
+        mv    t4, t1                   # at or after pos is in lo to hi
+        li    a3, 2
+1:      bge   t3, t4, 2f
+        add   t5, t3, t4
+        div   t5, t5, a3               # t5: the middle one
+        add   t6, t2, t5
+        lt    t6, 0(t6)
+        blt   t6, a1, 5f
+        mv    t4, t5                   # at or after pos: it or one before
         j     1b
-2:      bne   t4, a1, 8f               # no slot at pos: not this leaf's
+5:      addi  t3, t5, 1                # before pos: the answer is after it
+        j     1b
+2:      bge   t3, t1, 8f               # none at or after pos
+        add   t6, t2, t3               # t6: that entry
+        lt    t4, 0(t6)
+        bne   t4, a1, 8f               # no slot at pos: not this leaf's
+        add   t3, t2, t1               # t3: past the last entry
+        mv    t2, t6
 3:      addi  t2, t2, 1
         bge   t2, t3, 4f
         lt    t4, 0(t2)
@@ -316,8 +334,7 @@ fs_walk:
         li    t1, N_ITEMS              # at or past the end: from the first
         sw    t1, 0(a4)
 1:      bge   t1, t0, 8f
-        li    t2, 3
-        mul   t2, t2, t1
+        shi   t2, t1, 1
         add   t2, t2, a0               # t2: the item's first word
         lw    t3, 3 * IT_KLEN(t2)      # t3: its key's length
         min   t4, t3, a2               # t4: words to compare

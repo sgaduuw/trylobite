@@ -234,8 +234,7 @@ init_start:
         mul   t0, a0, t0
         la    s0, init_rows
         add   s0, s0, t0               # s0: a row
-        li    t0, 3
-        mul   t0, a0, t0
+        shi   t0, a0, 1
         la    s1, init_pids
         add   s1, s1, t0               # s1: its process
         la    s2, init_tries
@@ -253,8 +252,7 @@ init_start:
         bgt   t0, t1, 4f               # given up on
         lw    t0, ROW_NEED(s0)
         bltz  t0, 2f
-        li    t1, 3
-        mul   t0, t0, t1
+        shi   t0, t0, 1
         la    t1, init_pids
         add   t0, t0, t1
         lw    t0, 0(t0)
@@ -320,8 +318,7 @@ init_stopneed:
         mul   t0, a0, t0
         la    s0, init_rows
         add   s0, s0, t0               # s0: a row
-        li    t0, 3
-        mul   t0, a0, t0
+        shi   t0, a0, 1
         la    s1, init_pids
         add   s1, s1, t0               # s1: its process
 1:      lw    t0, ROW_PROG(s0)
@@ -330,8 +327,7 @@ init_stopneed:
         bltz  a1, 2f                   # down already
         lw    t0, ROW_NEED(s0)
         bltz  t0, 2f
-        li    t1, 3
-        mul   t0, t0, t1
+        shi   t0, t0, 1
         la    t1, init_pids
         add   t0, t0, t1
         lw    t0, 0(t0)
@@ -492,8 +488,7 @@ init_readtab:
         mul   t1, t0, t1
         la    s3, init_rows
         add   s3, s3, t1
-        li    t1, 3
-        mul   t1, t0, t1
+        shi   t1, t0, 1
         la    s4, init_want
         add   s4, s4, t1
         j     14b
@@ -512,8 +507,7 @@ init_readtab:
         mv    a3, s2
         call  init_say
         j     4b
-21:     li    t1, 3
-        mul   t1, t0, t1
+21:     shi   t1, t0, 1
         la    t2, init_pargs
         add   t2, t2, t1
         sw    s2, 0(t2)                # its arguments, the path first,

@@ -4,6 +4,7 @@
 # reads the kernel's message buffer. Each helper clobbers only a0 and
 # t0..t5.
 
+        .assert PAGE == 3 * 3 * 3 * 3 * 3 * 3 * 3 * 3 * 3, "log_init multiplies by PAGE with shi by 9: it must be 3^9"
         .compress
 # kout: print code point t0 and keep it in the log, once boot has given
 # the log its page. Clobbers t2, t3, t5.
@@ -85,8 +86,7 @@ log_init:
         sw    ra, 0(sp)
         call  rk_take_page             # not cleared: log reads only what
                                        # was printed
-        li    t0, PAGE
-        mul   t0, a0, t0
+        shi   t0, a0, 9
         li    t1, DMAP - 9841          # the page's first tryte
         add   t0, t0, t1
         sw    t0, log_base

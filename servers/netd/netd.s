@@ -39,6 +39,7 @@
         .compress
         .gp   USER_GP
 
+        .assert PAGE == 3 * 3 * 3 * 3 * 3 * 3 * 3 * 3 * 3, "nt_main multiplies by PAGE with shi by 9: it must be 3^9"
         .equ  NT_REGS, V_DEVICE + PAGE * (SRC_NET - 1)   # the device's registers
         .equ  NT_TXBUF, V_BLOCK + BLOCK_T0             # window 0's first tryte
         .equ  NT_RXBUF, V_BLOCK + PAGE + BLOCK_T0      # window 1's
@@ -58,8 +59,7 @@ nt_main:
         sys
         bltz  a0, nt_quit
         li    a0, SYS_PHYS
-        li    a1, PAGE
-        mul   a1, a1, s1
+        shi   a1, s1, 9
         li    t0, V_BLOCK
         add   a1, a1, t0
         sys
@@ -119,8 +119,7 @@ nt_hold:
         li    t0, NT_REGS
         lw    t0, NET_LINK(t0)
         blez  t0, nt_answer
-        li    t0, 3
-        mul   t0, s0, t0
+        shi   t0, s0, 1
         add   t0, t0, s1
         addi  a3, a3, 1
         sw    a3, 0(t0)
@@ -178,8 +177,7 @@ nt_notice:
         beq   a1, t0, nt_poll
         li    t0, NOTE_ENDED           # what it waited for goes with it
         bne   a1, t0, nt_wait
-        li    t0, 3
-        mul   t0, a2, t0
+        shi   t0, a2, 1
         la    a0, nt_sends
         call  nt_drop
         la    a0, nt_recvs
@@ -368,8 +366,7 @@ nt_find:
         bgt   s0, t3, 4f               # past the highest, or below the
         bge   s0, t1, 2f               # lowest: on from the lowest
 4:      mv    s0, t1
-2:      li    t0, 3
-        mul   t0, s0, t0
+2:      shi   t0, s0, 1
         add   t0, t0, a0
         lw    t0, 0(t0)
         bnez  t0, 5f
@@ -377,8 +374,7 @@ nt_find:
         bnez  t2, 1b
         li    s0, NT_IDLE
 3:      ret
-5:      li    t0, 3                    # t0: its entry
-        mul   t0, s0, t0
+5:      shi   t0, s0, 1                # t0: its entry
         add   t0, t0, a0
         ret
 
