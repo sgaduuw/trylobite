@@ -8161,8 +8161,10 @@ position is what is compared, so sharing would put a key walk in a loop
 that has the answer in its argument. The shape (lo, hi, a middle by
 `div`) is the same. `fs_slot_add` and `fs_slot_resize` scan from the end
 where the scan is the shift, and stay. Deleting the last of 1,000 slots:
-5,020 steps before, 110 after; the first of 1,000 is 6,104 steps, all of
-it the shift, which a binary search cannot save.
+5,020 steps before, 110 after; the middle, 5,519 before, 3,096 after. The
+first of 1,000 went from 6,019 to 6,104: it is all shift, which a binary
+search cannot save, and the search costs 85 steps that the scan, finding
+it at once, did not.
 
 **Every `li rN, 3^k` and `mul` is a `shi`.** 43 sites in the kernel, init,
 the servers and `lib/rust-start.s`, hot or not (the issue's "hot asm
@@ -8220,9 +8222,10 @@ constant power of 3 as `li` and `mul` too: 170 of the 1,021 `mul`s in
 after this change, the pattern left is the translator's alone: in boot 4,692
 of 928,435 steps (0.51%) are a `mul` by a register holding a power of 3,
 4,095 of them with the `li` within four instructions before it; in the
-benchmark 482,930 of 163,417,220 (0.30%), 423,719 of them with the `li`
+benchmark 482,930 of 163,417,220 (0.30%; the traced run, not the table's), 423,719 of them with the `li`
 close (0.26%). Before this change it was 9,114 (0.98%) and 1,703,576
-(1.03%): the change saved 4,431 steps of boot and 1,208,288 of the
-benchmark. A translator that emits `shi` for `mul x, 3^k` would
+(1.03%): those `mul`s fell by 4,422 in boot and 1,220,646 in the
+benchmark (the table's step savings, 4,431 and 1,208,288, also count
+the other edits and come from untraced runs). A translator that emits `shi` for `mul x, 3^k` would
 save about the 0.26% of the benchmark that is left (found by a trace
 through awk, whose dataflow ignores a constant that came in through memory).

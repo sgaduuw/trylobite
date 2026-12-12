@@ -1127,4 +1127,24 @@ def test_slot_del_takes_out_each_place_of_a_leaf_and_refuses_a_pos_with_no_slot(
     steps.append(
         make_step(w, k, cur, [], ("del", N_ITEMS, IT_KEY + 3), "the only item", 30)
     )
+    steps.append(no_slot_step(w, k, [], N_ITEMS, "an empty array"))
+    run_steps(steps)
+
+
+def test_slot_del_of_a_pos_just_taken_out_leaves_the_record_none() -> None:
+    """The last item goes, and then a del names its pos again. The entry
+    past the new last still holds that pos (the shift leaves it), so a
+    search that reads past SL_N would take it for a slot: the record must
+    go SL_NONE, as for any pos no slot has."""
+    items: list[ITEM] = [((i + 1, 1, 0), 0) for i in range(3)]
+    k = WINS[0]
+    w = Window()
+    last = start_of(items)[-1]
+    steps = [
+        make_step(w, k, [], items, ("drop",), "a leaf of three", 30),
+        make_step(
+            w, k, items, items[:2], ("del", last, IT_KEY + 3), "the last out", 30
+        ),
+        no_slot_step(w, k, items[:2], last, "its pos again"),
+    ]
     run_steps(steps)

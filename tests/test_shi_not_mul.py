@@ -1,6 +1,6 @@
 """No hand-written assembly multiplies by a power of three it loaded with `li`.
 
-`shi rd, rs, k` is rs x 3^k in one instruction (detrytus isa.md 7.5: a
+`shi rd, rs, k` is rs x 3^k in one instruction (detrytus isa.md 7.3: a
 left shift by n trits is wrap(rs x 3^n), and `mul` gives the low word of
 the product, so both wrap alike), with no register for the constant. A
 `li t0, 3` and a `mul` is two instructions for it, and on every hot path
