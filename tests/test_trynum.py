@@ -152,9 +152,6 @@ EXPECTED: list[tuple[str, object]] = [
     ("rem min 1000", trem(-W, 1000)),
     ("div other big", tdiv(OTHER, BIG)),
     ("rem other big", trem(OTHER, BIG)),
-    ("wdiv 5 0", 0),
-    ("wrem 5 0", 5),
-    ("wrem -5 0", -5),
     # checked_*: None at the edge, the value inside.
     ("cadd max one", checked(W + 1)),
     ("cadd min neg", checked(-W - 1)),
@@ -286,6 +283,20 @@ def test_trynum_matches_python_on_detrytus(shell):
     assert got == [f"{label} {value}" for label, value in EXPECTED]
 
 
+def test_a_word_divided_by_zero_faults_on_detrytus(shell):
+    """wrapping_div is the machine's `div`, which traps on a zero divisor
+    (cause +10, detrytus ISA 0.16): rtrynum, with SIGFPE at its default,
+    ends as a fault and prints nothing, and the shell says so (255)."""
+    disk = bin_disk(programs=(RTRYNUM,))
+    result = run_image(
+        shell, input="rtrynum div0\necho $?\n", disk=disk, max_steps=40_000_000
+    )
+    assert "faulted, cause 10 " in result.console, result.console
+    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
+    assert "wdiv" not in out, out
+    assert "sh: fault 10\n" in out and "\n255\n" in out, out
+
+
 def translated(source: Path) -> str:
     """The assembly `detrytus ll` makes of a Rust program, as tools/fs.py's
     assemble() builds it but written out as text."""
@@ -374,12 +385,16 @@ def test_word_add_is_one_instruction_on_detrytus():
 
 def test_word_chain_fuses_on_detrytus():
     """With trynum's methods inlined into a dependent, a chain of Word
-    operations is the builtins back to back: no call, and one split
-    (`bsh`) at the end (detrytus docs/rust.md, "Words and the machine")."""
+    operations is the builtins back to back: no call, and no split at
+    all. Since detrytus#123 a word a local function returns crosses in
+    one register, so the chain's last `sub` writes a0 and returns; until
+    then a split (`bsh`) at the end made it two limbs (detrytus
+    docs/rust.md, "Words and the machine")."""
     code, called = reached(translated(RTRYNUM), "chain_words")
     ops = [ins.split()[0] for ins in code]
     assert not called, called
-    assert ops.count("bsh") == 1, code
+    assert "bsh" not in ops, code
+    assert code[-2].split()[:2] == ["sub", "a0,"] and ops[-1] == "ret", code
 
 
 def test_tryte_arithmetic_runs_on_detrytus():

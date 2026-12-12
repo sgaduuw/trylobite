@@ -156,6 +156,14 @@ fn chain_words(a: Word, b: Word, c: Word) -> Word {
 
 fn run() -> io::Result<()> {
     let mut o = Out(Vec::new());
+    if env::args().nth(1) == Some("div0") {
+        // A word divided by zero on the machine: its `div` traps (cause
+        // +10), and with SIGFPE at its default the process ends as a
+        // fault before it prints.
+        o.word("wdiv 5 0", opaque(Word::new(5)).wrapping_div(opaque(Word::ZERO)));
+        io::stdout().write_all(&o.0)?;
+        return Ok(());
+    }
     words(&mut o);
     division(&mut o);
     checked(&mut o);
@@ -217,9 +225,6 @@ fn division(o: &mut Out) {
     o.word("rem min 1000", Word::MIN % Word::new(1000));
     o.word("div other big", OTHER / BIG);
     o.word("rem other big", OTHER % BIG);
-    o.word("wdiv 5 0", Word::new(5).wrapping_div(Word::ZERO));
-    o.word("wrem 5 0", Word::new(5).wrapping_rem(Word::ZERO));
-    o.word("wrem -5 0", Word::new(-5).wrapping_rem(Word::ZERO));
 }
 
 fn checked(o: &mut Out) {

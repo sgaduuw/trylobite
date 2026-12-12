@@ -130,7 +130,9 @@ fn hush() {
             .cloned()
             .or_else(|| info.payload().downcast_ref::<&str>().map(|s| s.to_string()))
             .unwrap_or_default();
-        if !msg.starts_with("Word ") && !msg.starts_with("Tryte ") && !msg.starts_with("DWord ") {
+        // ... and Rust's own, a wrapping division's zero divisor.
+        let ours = ["Word ", "Tryte ", "DWord ", "attempt to "];
+        if !ours.iter().any(|p| msg.starts_with(p)) {
             eprintln!("{info}");
         }
     }));
@@ -195,8 +197,11 @@ fn word_matches_the_trit_model() {
         );
 
         let (q, r) = trunc_div(a, b);
-        chk!(wi(x.wrapping_div(y)), q, "wrapping_div {}", ctx());
-        chk!(wi(x.wrapping_rem(y)), r, "wrapping_rem {}", ctx());
+        // A zero divisor panics, the host's model of the machine's trap.
+        let quotient = quiet(|| x.wrapping_div(y)).map(wi);
+        chk!(quotient, (b != 0).then_some(q), "wrapping_div {}", ctx());
+        let remainder = quiet(|| x.wrapping_rem(y)).map(wi);
+        chk!(remainder, (b != 0).then_some(r), "wrapping_rem {}", ctx());
         chk!(
             x.checked_div(y).map(wi),
             (b != 0).then_some(q),
@@ -490,8 +495,10 @@ fn tryte_matches_the_trit_model() {
             ctx()
         );
         let (q, r) = trunc_div(a, b);
-        chk!(x.wrapping_div(y), t(q), "wrapping_div {}", ctx());
-        chk!(x.wrapping_rem(y), t(r), "wrapping_rem {}", ctx());
+        let quotient = quiet(|| x.wrapping_div(y));
+        chk!(quotient, (b != 0).then(|| t(q)), "wrapping_div {}", ctx());
+        let remainder = quiet(|| x.wrapping_rem(y));
+        chk!(remainder, (b != 0).then(|| t(r)), "wrapping_rem {}", ctx());
         let want = |exact: i128| {
             if cfg!(debug_assertions) {
                 fits(exact).then(|| t(exact))

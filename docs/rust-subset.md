@@ -86,8 +86,9 @@ To use them:
 - **Overflow** wraps into the type's range in a release build, as the
   machine's `wrap` does, and aborts under `debug_assertions`; say which
   is meant with `wrapping_*` or `checked_*`. Division by zero aborts in
-  every build; `wrapping_div` and `wrapping_rem` give the machine's 0
-  and dividend instead.
+  every build; `checked_div` gives `None` instead. `wrapping_div` and
+  `wrapping_rem` are the machine's `div` and `rem`, which trap on a zero
+  divisor (cause +10, SIGFPE), and panic on the host.
 - **Conversions:** widening is `From`; narrowing, and `Word` to `usize`,
   `u32`, `i32` or `u8`, is a method returning an `Option`, never a
   truncation.

@@ -55,7 +55,9 @@ mod imp {
 
     // SAFETY (for every wrapper below): each builtin is a single
     // instruction on registers, with no memory access and no undefined
-    // input; division by zero is defined (0, or the dividend for `wrem`).
+    // input. A zero divisor to `wdiv` or `wrem` traps (cause +10,
+    // detrytus isa.md 7.1): the call does not come back, as a panic's
+    // would not, unless a SIGFPE handler moves the thread on.
 
     #[inline]
     pub(crate) fn wadd(a: i64, b: i64) -> i64 {
@@ -79,12 +81,12 @@ mod imp {
     }
     #[inline]
     pub(crate) fn wdiv(a: i64, b: i64) -> i64 {
-        // SAFETY: a register-only instruction; ÷0 is defined.
+        // SAFETY: a register-only instruction; ÷0 traps, see above.
         unsafe { b_wdiv(a, b) }
     }
     #[inline]
     pub(crate) fn wrem(a: i64, b: i64) -> i64 {
-        // SAFETY: a register-only instruction; ÷0 is defined.
+        // SAFETY: a register-only instruction; ÷0 traps, see above.
         unsafe { b_wrem(a, b) }
     }
     #[inline]
@@ -168,14 +170,14 @@ mod imp {
 
     // Rust's `/` truncates and `%` takes the dividend's sign, as `div`
     // and `rem` do. The balanced range is symmetric, so MIN / −1 is MAX
-    // and nothing overflows. ÷0 gives what the instructions give.
+    // and nothing overflows. ÷0 panics, where the instructions trap.
     #[inline]
     pub(crate) fn wdiv(a: i64, b: i64) -> i64 {
-        if b == 0 { 0 } else { a / b }
+        a / b
     }
     #[inline]
     pub(crate) fn wrem(a: i64, b: i64) -> i64 {
-        if b == 0 { a } else { a % b }
+        a % b
     }
 
     #[inline]
