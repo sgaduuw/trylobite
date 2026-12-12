@@ -124,8 +124,9 @@ impl Error {
         }
     }
 
-    /// What went wrong, in words: what Display says, without a number
-    /// for a code the library does not know, and without core::fmt.
+    /// What went wrong, in words, without core::fmt: what Display says,
+    /// except that a code no one returns is plain "system error", without
+    /// its number.
     pub fn description(&self) -> &'static str {
         self.message()
     }
@@ -165,6 +166,12 @@ impl Error {
             sys::E_NOMEM => "out of memory",
             sys::E_NOPROC => "no such process or program",
             sys::E_NOSLOT => "no free process slot",
+            // Every error code is -1 to -30, and this is the one without a
+            // name: said by its number, as Display says it, from a fixed
+            // string rather than a decimal printer, which would cost every
+            // program that writes an error some 450 trytes (the owner's
+            // decision D, #223).
+            sys::E_AGAIN => "system error -27",
             _ => "system error",
         }
     }

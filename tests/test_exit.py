@@ -19,7 +19,7 @@ CASES = {
     "big": "sh: exit 1\n",
     "max": "sh: exit 1\n",
     "noent": "rexit: no such file or directory\nsh: exit 1\n",
-    "odd": "rexit: system error -77\nsh: exit 1\n",
+    "odd": "rexit: system error -27\nsh: exit 1\n",
     "custom": "rexit: custom why\nsh: exit 1\n",
     "message": "rexit: only a message\nsh: exit 1\n",
     "long": f"rexit: {'m' * 600}\nsh: exit 1\n",
@@ -51,7 +51,7 @@ def test_reports_go_to_standard_error():
     assert result.exit_code == 0, result.console
     out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
     assert out == (
-        "$ rexit odd > out\nrexit: system error -77\nsh: exit 1\n"
+        "$ rexit odd > out\nrexit: system error -27\nsh: exit 1\n"
         "$ rexit message > out\nrexit: only a message\nsh: exit 1\n"
         "$ rexit noent 2> err\nsh: exit 1\n"
         "$ cat err\nrexit: no such file or directory\n"

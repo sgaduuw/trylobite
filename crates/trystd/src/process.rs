@@ -735,13 +735,7 @@ impl<T: Termination> Termination for io::Result<T> {
             Ok(t) => t.report(),
             Err(e) => {
                 let mut line = io::Line::new();
-                line.str(program_name()).str(": ").error(&e);
-                // As Display wrote it: an error no name is known for says
-                // its number.
-                if let Some(code) = e.raw_os_error().filter(|_| e.description() == "system error") {
-                    line.str(" ").emit(sys::from_i32(code));
-                }
-                line.eprint();
+                line.str(program_name()).str(": ").error(&e).eprint();
                 1
             }
         }

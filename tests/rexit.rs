@@ -25,8 +25,8 @@ fn run() -> io::Result<Result<Word, Message>> {
         "big" => Word::new(4_294_967_296),
         "max" => Word::MAX,
         "noent" => return Err(Error::from_raw_w(sys::word::E_NOENT)),
-        // A number the kernel has no name for.
-        "odd" => return Err(Error::from_raw_w(Word::new(-77))),
+        // The kernel's one code with no name (decision D, #223).
+        "odd" => return Err(Error::from_raw_w(sys::word::E_AGAIN)),
         "custom" => return Err(Error::new(ErrorKind::Other, "custom why")),
         "message" => return Ok(Err(Message::new("only a message"))),
         // Longer than a Line holds, and said whole.
