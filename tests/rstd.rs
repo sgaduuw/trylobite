@@ -200,10 +200,11 @@ fn processes() -> io::Result<()> {
     // every id named, the real ones distinct from the effective, so that
     // id shows each field reached its own id.
     use trystd::process::RunAs;
-    let as7 = RunAs { uid: Some(7), ..RunAs::default() };
+    let w = trynum::Word::new;
+    let as7 = RunAs { uid: Some(w(7)), ..RunAs::default() };
     let status = trystd::process::spawn_file_as(b"/bin/id", b"id\0", as7)?.wait()?;
     println!("as 7 {status}");
-    let all = RunAs { uid: Some(7), gid: Some(5), ruid: Some(8), rgid: Some(6) };
+    let all = RunAs { uid: Some(w(7)), gid: Some(w(5)), ruid: Some(w(8)), rgid: Some(w(6)) };
     let status = trystd::process::spawn_file_as(b"/bin/id", b"id\0", all)?.wait()?;
     println!("as 7 5 8 6 {status}");
     machine()

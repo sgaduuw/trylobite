@@ -4,26 +4,27 @@
 //! one line of standard output, then exit with 0.
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
 use trystd::users;
 
 trystd::main!(run);
 
-fn run() -> i32 {
+fn run() -> Word {
     let label = env::args().nth(1).unwrap_or("");
-    let Ok(c) = users::cred(None) else { return 1 };
+    let Ok(c) = users::cred_w(None) else { return Word::ONE };
     let mut line = Line::new();
     line.str("svcwho ").str(label);
-    line.str(" uid=").num(c.ruid as i64).byte(b',').num(c.euid as i64).byte(b',').num(c.suid as i64);
-    line.str(" gid=").num(c.rgid as i64).byte(b',').num(c.egid as i64).byte(b',').num(c.sgid as i64);
+    line.str(" uid=").emit(c.ruid).byte(b',').emit(c.euid).byte(b',').emit(c.suid);
+    line.str(" gid=").emit(c.rgid).byte(b',').emit(c.egid).byte(b',').emit(c.sgid);
     line.str(" groups=");
     for (k, &g) in c.groups().iter().enumerate() {
         if k > 0 {
             line.byte(b',');
         }
-        line.num(g as i64);
+        line.emit(g);
     }
-    let root = users::setresuid(Some(users::ROOT), Some(users::ROOT), Some(users::ROOT));
+    let root = users::setresuid_w(Some(users::ROOT_W), Some(users::ROOT_W), Some(users::ROOT_W));
     line.str(if root.is_ok() { " root=became" } else { " root=refused" });
     line.str(" env=");
     for (k, (name, value)) in env::vars_bytes().iter().enumerate() {
@@ -32,5 +33,5 @@ fn run() -> i32 {
         }
         line.bytes(name).byte(b'=').bytes(value);
     }
-    line.print().is_err() as i32
+    Word::from(u8::from(line.print().is_err()))
 }

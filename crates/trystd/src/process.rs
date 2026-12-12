@@ -24,10 +24,10 @@ pub fn exit(code: i32) -> ! {
     sys::exit_now(code)
 }
 
-/// `exit` in words. A code no i32 holds exits with 1, failure, rather
-/// than the code it would be cut to (2^32 to 0, success).
+/// `exit` in words: the code reaches the parent whole.
 pub fn exit_w(code: Word) -> ! {
-    exit(code.to_i32().unwrap_or(1))
+    let _ = io::stdout().flush();
+    trysys::exit(code)
 }
 
 /// End this program at once, as a panic does.
@@ -335,10 +335,10 @@ pub fn spawn_file(path: &[u8], args: &[u8]) -> io::Result<Child> {
 /// go back to and the supervisor never changes its own.
 #[derive(Clone, Copy, Default)]
 pub struct RunAs {
-    pub uid: Option<u32>,
-    pub gid: Option<u32>,
-    pub ruid: Option<u32>,
-    pub rgid: Option<u32>,
+    pub uid: Option<Word>,
+    pub gid: Option<Word>,
+    pub ruid: Option<Word>,
+    pub rgid: Option<Word>,
 }
 
 /// `spawn_file`, with the child running as `ids` (FS_SPAWNAS): naming
@@ -349,8 +349,7 @@ pub struct RunAs {
 pub fn spawn_file_as(path: &[u8], args: &[u8], ids: RunAs) -> io::Result<Child> {
     let path = CPath::new(path)?;
     let mut how: sys::Words<{ sys::SPAWNAS as usize + 4 }> = sys::Words::new();
-    // The address as a call's argument word carries it; each id whole, so
-    // that no u32 reads as KEEP_ID.
+    // The address as a call's argument word carries it; each id whole.
     how.set_word_i64(sys::SA_ARGS, args.as_ptr() as i32 as i64);
     how.set_word_i64(sys::SA_N, args.len() as i64);
     let fields = [
@@ -360,7 +359,7 @@ pub fn spawn_file_as(path: &[u8], args: &[u8], ids: RunAs) -> io::Result<Child> 
         (sys::RA_RGID, ids.rgid),
     ];
     for (at, id) in fields {
-        how.set_word_i64(sys::SA_RUNAS + at, id.map_or(sys::KEEP_ID as i64, |v| v as i64));
+        how.set_word_i64(sys::SA_RUNAS + at, id.map_or(sys::KEEP_ID as i64, Word::to_i64));
     }
     let _ = io::stdout().flush();
     let pid = FS.call(sys::FS_SPAWNAS, &[path.ptr(), how.ptr() as i32])?;
@@ -421,11 +420,9 @@ impl Child {
         if let Some(status) = self.status {
             return Ok(status);
         }
-        let how = sys::check(sys::call(sys::SYS_WAITPID, &[self.pid, sys::WAIT_UNTRACED]))?;
-        let status = ExitStatus {
-            how,
-            code: sys::more(0),
-        };
+        let args = [sys::from_i32(self.pid), word::WAIT_UNTRACED];
+        let how = sys::check_w(sys::call_w(word::SYS_WAITPID, &args))?;
+        let status = ExitStatus { how, code: sys::more_w(0) };
         if status.stopped().is_none() {
             self.status = Some(status);
         }
@@ -439,11 +436,8 @@ impl Child {
         if let Some(status) = self.status {
             return Ok(status);
         }
-        let how = sys::check(sys::call(sys::SYS_WAIT, &[self.pid]))?;
-        let status = ExitStatus {
-            how,
-            code: sys::more(0),
-        };
+        let how = sys::check_w(sys::call_w(word::SYS_WAIT, &[sys::from_i32(self.pid)]))?;
+        let status = ExitStatus { how, code: sys::more_w(0) };
         self.status = Some(status);
         Ok(status)
     }
@@ -523,11 +517,18 @@ impl Read for ChildStderr {
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 pub struct ExitStatus {
-    how: i32,
-    code: i32,
+    how: Word,
+    /// The exit code, signal or trap cause, whole.
+    code: Word,
 }
 
 impl ExitStatus {
+    /// `code` as an i32: 1, failure, for one no i32 holds, rather than
+    /// the one it would be cut to (2^32 to 0, success).
+    fn small(&self) -> i32 {
+        self.code.to_i32().unwrap_or(1)
+    }
+
     /// It exited with code 0.
     pub fn success(&self) -> bool {
         self.code() == Some(0)
@@ -535,47 +536,47 @@ impl ExitStatus {
 
     /// The code it gave exit, if it exited.
     pub fn code(&self) -> Option<i32> {
-        (self.how == sys::WAIT_EXITED).then_some(self.code)
+        (self.how == word::WAIT_EXITED).then(|| self.small())
     }
 
     /// It was killed (kill, or Ctrl-C).
     pub fn killed(&self) -> bool {
-        self.how == sys::WAIT_KILLED
+        self.how == word::WAIT_KILLED
     }
 
     /// The signal that ended it, if one did (std's
     /// `ExitStatusExt::signal`).
     pub fn signal(&self) -> Option<i32> {
-        self.killed().then_some(self.code)
+        self.killed().then(|| self.small())
     }
 
     /// The trap cause that ended it, if it faulted.
     pub fn fault(&self) -> Option<i32> {
-        (self.how == sys::WAIT_FAULTED).then_some(self.code)
+        (self.how == word::WAIT_FAULTED).then(|| self.small())
     }
 
     /// The signal that stopped it, if it has not ended but stopped
     /// (`Child::wait_or_stop`; std's `ExitStatusExt::stopped_signal`).
     pub fn stopped(&self) -> Option<i32> {
-        (self.how == sys::WAIT_STOPPED).then_some(self.code)
+        (self.how == word::WAIT_STOPPED).then(|| self.small())
     }
 
-    // The same in words (#221).
+    // The same in words (#221), whole.
 
     pub fn code_w(&self) -> Option<Word> {
-        self.code().map(sys::from_i32)
+        (self.how == word::WAIT_EXITED).then_some(self.code)
     }
 
     pub fn signal_w(&self) -> Option<Word> {
-        self.signal().map(sys::from_i32)
+        self.killed().then_some(self.code)
     }
 
     pub fn fault_w(&self) -> Option<Word> {
-        self.fault().map(sys::from_i32)
+        (self.how == word::WAIT_FAULTED).then_some(self.code)
     }
 
     pub fn stopped_w(&self) -> Option<Word> {
-        self.stopped().map(sys::from_i32)
+        (self.how == word::WAIT_STOPPED).then_some(self.code)
     }
 }
 
@@ -670,9 +671,9 @@ impl fmt::Display for ExitStatus {
         } else if let Some(cause) = self.fault() {
             write!(f, "fault {cause}")
         } else {
-            match crate::signal::name(self.code) {
+            match crate::signal::name(self.small()) {
                 Some(name) => write!(f, "killed by SIG{name}"),
-                None => write!(f, "killed by signal {}", self.code),
+                None => write!(f, "killed by signal {}", self.small()),
             }
         }
     }
@@ -706,13 +707,16 @@ impl Termination for i32 {
     }
 }
 
-/// An exit code as a word (#223). One no i32 holds exits with 1,
-/// failure, as `exit_w` does, until the readers of exit codes take whole
-/// words: cut, 2^32 would read as 0, success.
+/// An exit code as a word (#223), which reaches the parent whole. One
+/// an i32 holds goes back through `main`, as before; one past it exits
+/// here, through `exit_w`, since `main` returns an i32.
 impl Termination for Word {
     #[inline]
     fn report(self) -> i32 {
-        self.to_i32().unwrap_or(1)
+        match self.to_i32() {
+            Some(code) => code,
+            None => exit_w(self),
+        }
     }
 }
 

@@ -48,8 +48,9 @@
 //! trystd's sys.
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
-use trystd::sys::{self, Server};
+use trystd::sys::{self, Server, word};
 use trystd::thread;
 use trystd::users;
 
@@ -86,7 +87,7 @@ impl Row {
     }
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     let args: Vec<&str> = env::args().skip(1).collect();
     match args.as_slice() {
         ["ls", which @ ("all" | "on" | "off" | "started" | "stopped" | "failed" | "rogue")] => ls(which),
@@ -99,7 +100,7 @@ fn run() -> i32 {
         ["get", name, key] => get(name, Some(key)),
         _ => {
             Line::new().str(USAGE).eprint();
-            2
+            Word::new(2)
         }
     }
 }
@@ -115,7 +116,8 @@ fn complain(what: &str) {
 fn status() -> io::Result<Vec<Row>> {
     let mut buf = vec![0u8; 1024];
     let n = loop {
-        let n = SVC.call(sys::SVC_STATUS, &[buf.as_mut_ptr() as i32, buf.len() as i32])? as usize;
+        let args = [sys::len_w(buf.as_mut_ptr() as usize), sys::len_w(buf.len())];
+        let n = SVC.call_w(word::SVC_STATUS, &args)?.to_usize().unwrap_or(0);
         if n <= buf.len() {
             break n;
         }
@@ -142,11 +144,11 @@ fn ask() -> Option<Vec<Row>> {
     status().map_err(|e| svcd_failed(&e)).ok()
 }
 
-fn check(name: &str) -> i32 {
-    let Some(rows) = ask() else { return 1 };
+fn check(name: &str) -> Word {
+    let Some(rows) = ask() else { return Word::ONE };
     let up = rows.iter().any(|r| r.name == name && r.state == "running");
     let said = Line::new().str(name).str(if up { "(ok)" } else { "(failed)" }).print();
-    (!up || said.is_err()) as i32
+    Word::from(u8::from(!up || said.is_err()))
 }
 
 /// Whether `name` can be acted on, else said: a name a service can have
@@ -165,17 +167,17 @@ fn usable(name: &str, changing: bool) -> bool {
 }
 
 /// start, stop, restart or reload `name`, once it is a name for svcd.
-fn change(verb: &str, name: &str) -> i32 {
+fn change(verb: &str, name: &str) -> Word {
     if !usable(name, true) {
-        return 1;
+        return Word::ONE;
     }
     let op = match verb {
-        "start" => sys::SVC_START,
-        "stop" => sys::SVC_STOP,
-        "restart" => sys::SVC_RESTART,
-        _ => sys::SVC_RELOAD,
+        "start" => word::SVC_START,
+        "stop" => word::SVC_STOP,
+        "restart" => word::SVC_RESTART,
+        _ => word::SVC_RELOAD,
     };
-    if let Err(e) = SVC.call(op, &[name.as_ptr() as i32, name.len() as i32]) {
+    if let Err(e) = SVC.call_w(op, &[sys::len_w(name.as_ptr() as usize), sys::len_w(name.len())]) {
         match e.raw_os_error() {
             Some(sys::E_NOENT) => complain_of(name, "is not a service"),
             // Of the calls with a name valid here, only reload's can be E_INVAL.
@@ -185,37 +187,37 @@ fn change(verb: &str, name: &str) -> i32 {
             // Why svcd's start did not, as its own answer's offset from SVC_NOSTART.
             Some(n) if n <= sys::SVC_NOSTART => {
                 let mut line = Line::new();
-                line.str("svctl: ").str(name).str(" did not start: ").str(io::Error::from_raw(n - sys::SVC_NOSTART).description());
+                line.str("svctl: ").str(name).str(" did not start: ").str(io::Error::from_raw_w(Word::new(n.into()) - word::SVC_NOSTART).description());
                 line.eprint();
             }
             _ => svcd_failed(&e),
         }
-        return 1;
+        return Word::ONE;
     }
     if verb == "stop" || verb == "restart" {
         return settle(name, verb == "restart");
     }
-    0
+    Word::ZERO
 }
 
 /// Ask until `name` is no longer stopping: for a stop whatever it is,
 /// for a restart running again. Said and 1 if it is stopping still when
 /// svcd's grace and SLACK have gone by, or if it did not come back.
-fn settle(name: &str, running: bool) -> i32 {
+fn settle(name: &str, running: bool) -> Word {
     let until = sys::ticks() + trysvc::GRACE + SLACK;
     loop {
-        let Some(rows) = ask() else { return 1 };
+        let Some(rows) = ask() else { return Word::ONE };
         let state = rows.iter().find(|r| r.name == name).map(|r| r.state.as_str());
         if state != Some("stopping") {
             if running && state != Some("running") {
                 complain_of(name, "did not start again");
-                return 1;
+                return Word::ONE;
             }
-            return 0;
+            return Word::ZERO;
         }
         if sys::ticks() >= until {
             complain_of(name, "did not stop");
-            return 1;
+            return Word::ONE;
         }
         thread::sleep_ticks(POLL);
     }
@@ -247,9 +249,9 @@ fn key_ok(key: &str) -> bool {
 /// in for a missing file; then read it again (the verbs `enable`,
 /// `disable` and `set`). One function for the three, not a closure each,
 /// which would be built three times over.
-fn edit(name: &str, share: bool, key: &str, value: Option<&str>) -> i32 {
+fn edit(name: &str, share: bool, key: &str, value: Option<&str>) -> Word {
     if !usable(name, true) {
-        return 1;
+        return Word::ONE;
     }
     let path = join(&[ENABLED, "/", name]);
     let mut at = path.clone();
@@ -274,37 +276,27 @@ fn edit(name: &str, share: bool, key: &str, value: Option<&str>) -> i32 {
                 && key == "svc.disabled"
                 && matches!(fs::exists(join(&[SHIPPED, "/", name])), Ok(true)) =>
         {
-            return Line::new().str(name).str(" is already off").print().is_err() as i32;
+            return Word::from(u8::from(Line::new().str(name).str(" is already off").print().is_err()));
         }
         Err(e) if e.raw_os_error() == Some(sys::E_NOENT) => {
             complain(&join(&["no service ", name]));
-            return 1;
+            return Word::ONE;
         }
         Err(e) => {
             complain_path(&at, &e);
-            return 1;
+            return Word::ONE;
         }
     };
-    if write_service(name, &path, &text) { reread() } else { 1 }
+    if write_service(name, &path, &text) { reread() } else { Word::ONE }
 }
 
 /// The file this run writes before it renames it: TEMP and this process's
-/// number, in decimal by hand (no core::fmt). A process number is the slot
-/// of the table (`NPROC`), so a name is at most 10 code points.
+/// number, in decimal.
 fn temp_name() -> String {
-    let mut digits = [0u8; 10];
-    let mut at = digits.len();
-    let mut n = process::id();
-    loop {
-        at -= 1;
-        digits[at] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
-    }
     let mut name = join(&[ENABLED, TEMP]);
-    name.push_str(core::str::from_utf8(&digits[at..]).unwrap_or(""));
+    let mut line = Line::new();
+    line.emit(process::id_w());
+    name.push_str(core::str::from_utf8(line.as_bytes()).unwrap_or(""));
     name
 }
 
@@ -329,7 +321,7 @@ fn write_service(name: &str, path: &str, text: &str) -> bool {
         return false;
     };
     let tmp = temp_name();
-    let mut out = match fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp) {
+    let mut out = match fs::OpenOptions::new().write(true).create_new(true).mode_w(Word::new(0o600)).open(&tmp) {
         Ok(out) => out,
         Err(e) => {
             complain_path(&tmp, &e);
@@ -339,8 +331,8 @@ fn write_service(name: &str, path: &str, text: &str) -> bool {
     let written = out
         .write_all(text.as_bytes())
         .map(|()| drop(out))
-        .and_then(|()| fs::chown(&tmp, Some(sys::ROOT_UID), Some(user_ids.gid as i32)))
-        .and_then(|()| fs::set_permissions(&tmp, fs::Permissions::from_mode(0o640)))
+        .and_then(|()| fs::chown_w(&tmp, Some(users::ROOT_W), Some(user_ids.gid)))
+        .and_then(|()| fs::set_permissions(&tmp, fs::Permissions::from_mode_w(Word::new(0o640))))
         .and_then(|()| fs::rename(&tmp, path));
     if let Err(e) = written {
         let _ = fs::remove_file(&tmp);
@@ -352,51 +344,51 @@ fn write_service(name: &str, path: &str, text: &str) -> bool {
 
 /// Ask svcd to read /etc/svc.d again. If it is not there to ask, the
 /// files are written all the same, and that is said.
-fn reread() -> i32 {
-    match SVC.call(sys::SVC_REREAD, &[0, 0]) {
-        Ok(_) => 0,
+fn reread() -> Word {
+    match SVC.call_w(word::SVC_REREAD, &[Word::ZERO, Word::ZERO]) {
+        Ok(_) => Word::ZERO,
         Err(e) if e.raw_os_error() == Some(sys::E_NOPROC) => {
             complain("svcd is not running, so nothing was read again");
-            0
+            Word::ZERO
         }
         Err(e) => {
             svcd_failed(&e);
-            1
+            Word::ONE
         }
     }
 }
 
-fn set(name: &str, key: &str, value: &str) -> i32 {
+fn set(name: &str, key: &str, value: &str) -> Word {
     if !key_ok(key) {
         complain("bad key");
-        return 1;
+        return Word::ONE;
     }
     if value.contains('\n') {
         complain("bad value");
-        return 1;
+        return Word::ONE;
     }
     edit(name, false, key, Some(value))
 }
 
 /// Print the file of service `name`, or the value of `key` in it.
-fn get(name: &str, key: Option<&str>) -> i32 {
+fn get(name: &str, key: Option<&str>) -> Word {
     if !usable(name, false) {
-        return 1;
+        return Word::ONE;
     }
     if key.is_some_and(|k| !key_ok(k)) {
         complain("bad key");
-        return 1;
+        return Word::ONE;
     }
     let path = join(&[ENABLED, "/", name]);
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.raw_os_error() == Some(sys::E_NOENT) => {
             complain(&join(&["no service ", name]));
-            return 1;
+            return Word::ONE;
         }
         Err(e) => {
             complain_path(&path, &e);
-            return 1;
+            return Word::ONE;
         }
     };
     let out = match key {
@@ -405,7 +397,7 @@ fn get(name: &str, key: Option<&str>) -> i32 {
             Some(v) => v,
             None => {
                 complain(&join(&[name, " has no ", k]));
-                return 1;
+                return Word::ONE;
             }
         },
     };
@@ -414,7 +406,7 @@ fn get(name: &str, key: Option<&str>) -> i32 {
         Some(_) => stdout.write_all(b"\n"),
         None => Ok(()),
     });
-    said.and_then(|()| stdout.flush()).is_err() as i32
+    Word::from(u8::from(said.and_then(|()| stdout.flush()).is_err()))
 }
 
 /// `svctl: NAME did not stop`, and so on.
@@ -424,7 +416,7 @@ fn complain_of(name: &str, what: &str) {
     line.eprint();
 }
 
-fn ls(which: &str) -> i32 {
+fn ls(which: &str) -> Word {
     // The files alone say what exists, so these go on without svcd.
     if matches!(which, "all" | "on" | "off") {
         // Without svcd, the files alone; any other failure is no reason to
@@ -434,7 +426,7 @@ fn ls(which: &str) -> i32 {
             Err(e) if e.raw_os_error() == Some(sys::E_NOPROC) => None,
             Err(e) => {
                 complain(e.description());
-                return 1;
+                return Word::ONE;
             }
         };
         let mut names: Vec<(String, bool)> = Vec::new();
@@ -479,9 +471,9 @@ fn ls(which: &str) -> i32 {
                 failed |= line.print().is_err();
             }
         }
-        return failed as i32;
+        return Word::from(u8::from(failed));
     }
-    let Some(rows) = ask() else { return 1 };
+    let Some(rows) = ask() else { return Word::ONE };
     let mut names: Vec<(String, bool)> = Vec::new();
     for r in &rows {
         let is = match which {
@@ -498,7 +490,7 @@ fn ls(which: &str) -> i32 {
     for (name, _) in &names {
         failed |= Line::new().str(name).print().is_err();
     }
-    failed as i32
+    Word::from(u8::from(failed))
 }
 
 /// Put `name` into `names` in order, once: a file in /etc/svc.d and its

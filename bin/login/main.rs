@@ -28,6 +28,7 @@
 extern crate alloc;
 
 use trycrypto::password;
+use trynum::Word;
 use trystd::prelude::*;
 use trystd::process::Command;
 use trystd::{console, env, fs, sys, users};
@@ -37,7 +38,7 @@ trystd::main!(run);
 /// Tries a remote login has.
 const TRIES: usize = 3;
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut remote = false;
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -47,32 +48,32 @@ fn run() -> i32 {
                 // A session of the console's login: root's to start.
                 let name = args.next().unwrap_or("");
                 return match users::user_by_name(name) {
-                    Some(user) if users::geteuid() == users::ROOT => shell(&user),
-                    _ => 1,
+                    Some(user) if users::geteuid_w() == users::ROOT_W => shell(&user),
+                    _ => Word::ONE,
                 };
             }
             _ => {
                 Line::new().str("usage: login [-r]").eprint();
-                return 2;
+                return Word::new(2);
             }
         }
     }
-    if !fs::is_open(sys::STDIN) {
+    if !fs::is_open_w(sys::word::STDIN) {
         // Started by init: the console's first descriptor comes as 0.
         if let Ok(con) = console::open() {
-            let con = con.into_raw();
-            let _ = fs::dup2(con, sys::STDOUT);
-            let _ = fs::dup2(con, sys::STDERR);
+            let con = con.into_raw_w();
+            let _ = fs::dup2_w(con, sys::word::STDOUT);
+            let _ = fs::dup2_w(con, sys::word::STDERR);
         }
     }
-    if users::geteuid() != users::ROOT {
+    if users::geteuid_w() != users::ROOT_W {
         Line::new().str("login: must be run as root").eprint();
-        return 1;
+        return Word::ONE;
     }
     let mut failed = 0;
     loop {
         let Some(name) = users::ask("login: ", true) else {
-            return 0;
+            return Word::ZERO;
         };
         if name.is_empty() {
             continue;
@@ -89,7 +90,7 @@ fn run() -> i32 {
                 let _ = Line::new().str("Login incorrect").print();
                 failed += 1;
                 if remote && failed >= TRIES {
-                    return 1;
+                    return Word::ONE;
                 }
             }
         }
@@ -114,30 +115,30 @@ fn check(name: &str, remote: bool) -> Option<users::User> {
 /// its own (`login -s NAME`) becomes the user and runs the shell, since
 /// a child inherits all of its parent's ids, the saved one too; with -r
 /// login is done once the shell is, so it becomes the user itself.
-fn session(user: &users::User, remote: bool) -> i32 {
+fn session(user: &users::User, remote: bool) -> Word {
     if remote {
         return shell(user);
     }
     match Command::new("/bin/login").arg("-s").arg(&user.name).spawn() {
         Ok(mut child) => match child.wait() {
-            Ok(status) => status.code().unwrap_or(1),
-            Err(_) => 1,
+            Ok(status) => status.code_w().unwrap_or(Word::ONE),
+            Err(_) => Word::ONE,
         },
         Err(_) => {
             Line::new().str("login: cannot start a session").eprint();
-            1
+            Word::ONE
         }
     }
 }
 
 /// Become `user` for good and run their shell in their home: its exit
 /// code.
-fn shell(user: &users::User) -> i32 {
+fn shell(user: &users::User) -> Word {
     let home = if user.home.is_empty() { "/" } else { user.home.as_str() };
     let shell = if user.shell.is_empty() { "/bin/sh" } else { user.shell.as_str() };
     if users::become_user(user).is_err() {
         Line::new().str("login: cannot become ").str(&user.name).eprint();
-        return 1;
+        return Word::ONE;
     }
     if env::set_current_dir(home).is_err() {
         let _ = env::set_current_dir("/");
@@ -149,10 +150,10 @@ fn shell(user: &users::User) -> i32 {
         .env("SHELL", shell)
         .status();
     match status {
-        Ok(status) => status.code().unwrap_or(1),
+        Ok(status) => status.code_w().unwrap_or(Word::ONE),
         Err(_) => {
             Line::new().str("login: cannot start ").str(shell).eprint();
-            1
+            Word::ONE
         }
     }
 }

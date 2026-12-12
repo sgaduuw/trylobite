@@ -4,31 +4,32 @@
 //!   bounce: be uid 7 for one open call, be root again, then write
 #![no_std]
 
+use trynum::Word;
 use trystd::fs::OpenOptions;
 use trystd::prelude::*;
 use trystd::users;
 
 trystd::main!(run);
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut args = env::args().skip(1);
-    let (Some(mode), Some(path)) = (args.next(), args.next()) else { return 2 };
-    let Ok(mut f) = OpenOptions::new().write(true).append(true).open(path) else { return 3 };
+    let (Some(mode), Some(path)) = (args.next(), args.next()) else { return Word::new(2) };
+    let Ok(mut f) = OpenOptions::new().write(true).append(true).open(path) else { return Word::new(3) };
     if mode == "drop" {
-        if users::setgid(7).and_then(|_| users::setuid(7)).is_err() {
-            return 4;
+        if users::setgid_w(Word::new(7)).and_then(|_| users::setuid_w(Word::new(7))).is_err() {
+            return Word::new(4);
         }
     } else {
-        if users::setresuid(None, Some(7), None).is_err() {
-            return 4;
+        if users::setresuid_w(None, Some(Word::new(7)), None).is_err() {
+            return Word::new(4);
         }
         let _ = OpenOptions::new().read(true).open("/bin/id");
-        if users::setresuid(None, Some(0), None).is_err() {
-            return 6;
+        if users::setresuid_w(None, Some(Word::ZERO), None).is_err() {
+            return Word::new(6);
         }
     }
     match f.write_all(b"x") {
-        Ok(()) => 0,
-        Err(_) => 5,
+        Ok(()) => Word::ZERO,
+        Err(_) => Word::new(5),
     }
 }

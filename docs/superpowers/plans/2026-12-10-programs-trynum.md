@@ -30,7 +30,10 @@ The plan offered ten decisions. The owner replaced the first and accepted the re
 8. **A guest test program may change what it prints, together with its Python test, where the old text came from `Debug`** (`renv`'s strings and lists, `rsig`'s `Option`s), as in #221's 2b. `bin/` and `sbin/` output never changes, except `rfact`'s (below).
 9. **A guest test program crossing a page is reported, not a stop.** They are not shipped, and the test machine has 243 pages. `tests/substgrab` has 6 trytes spare and will cross.
 10. **#237 lands before PR 4 (the small tools), not before PR 1.** The scratch measurements (Baseline, below) show that `emit(Word)` is already 64 trytes smaller than `Line::num` in `ssh`. In `wc`, the growth came from `Word` counters, not from printing.
-11. **`ssh`, `sshd` and `ssh-keygen` may grow, page crossings included.** Each PR still reports their sizes and pages before and after. Every other crossing in `bin/` or `sbin/` stops the work, `su` and `head` included.
+11. **`ssh`, `sshd`, `ssh-keygen` and `su` may grow, page crossings included.** Each PR still reports their sizes and pages before and after. Every other crossing in `bin/` or `sbin/` stops the work, `head` included.
+   - *`su` added (the owner, 2026-12-12):* reading ids whole alone took it 194 trytes past its page in PR 3, before its own move; with `run` returning a `Word` (decision 5) it is 962 past.
+   - *`ntpd` excepted for now (the owner, 2026-12-12):* PR 3's whole `Server::pid` took it from 29,212 to 29,664, 138 trytes past its page. This is temporary. PR 6 must bring it back under its page; if it does not, that is a stop for the owner.
+   - *Next likely stop:* `grep`, with 29 trytes to spare after PR 3. Then `head` (185) and `wc` (453).
 
 12. **`rsqrt`'s edge to trystd moves in PR 4 (the owner, 2026-12-10).** `rsqrt` printed with `println!` and `eprintln!`, and its `run` returned an `i32`, all of which PR 8 deletes. So PR 4 changes only how it talks to trystd: `run` returns a `Word`, the usage line uses `esayln!`, and the float line is formatted into a `String` with `write!` and written with `write_all`. Its output stays byte-for-byte the same. Its floats and their formatting stay counted against `rsqrt` until #251. `rmandel` needs nothing: it writes with `write_all` and returns an `io::Result`, which PR 1 keeps.
 
@@ -189,15 +192,23 @@ Nothing moves yet. This PR adds what the later PRs need. It starts after #248 an
 - `crates/trystd/src/fs.rs`: `Metadata`'s `uid`, `gid` read whole; `chown_w` without the refusal.
 - The programs, whole: `bin/chown`, `id`, `login`, `ls`, `passwd`, `ps`, `stat`, `su`, `tar`, `whoami`; `sbin/svcd`, `svctl`; `tests/asuser.rs`, `dropwrite.rs`, `svckill.rs`, `svcparent.rs`, `svcwho.rs`.
 - `tests/redges.rs`, `tests/test_trystd_edges.py`: the pins below.
-- *Decided (owner, 2026-12-11):* exit codes whole, in the same way. `ExitStatus` reads the code as a `Word`; `code()` gives 1 for one past an i32; `exit_w` and `Termination for Word` then exit whole. `tests/test_exit.py`'s `past`, `big` and `max` change with it.
+- *Decided (owner, 2026-12-11):* exit codes whole, in the same way. `ExitStatus` reads the code as a `Word`; `code()` gives 1 for one past an i32; `exit_w` and `Termination for Word` then exit whole.
+  - *Corrected in PR 3:* `tests/test_exit.py` does not change. sh reads `code()`, which gives 1 past an i32, until PR 5 moves it, so it still says `exit 1`. `redges`'s `exit_w 2^32 code_w` carries the proof instead (1 before, 4294967296 after).
+  - `Termination for Word` returns a code an i32 holds through `main`, as before, and exits through `exit_w` only for one past it (88 trytes in `su`), since `main` returns an i32.
+- *Decided (owner, 2026-12-12):* `Server::pid` reads a server's version whole, with `call_w` and `more_w`. Cut to an i32, a server registering 2^32 + 5 passed for protocol 5. No server registers a version past an i32 today (all are small constants), so this is a pin, not a live bug. `redges` checks it: "Server 5 of 2^32 + 5" is no such process.
+- *Deferred to PR 6 (the owner, 2026-12-12):* the time calls of `svcd`, `svctl` and `tests/svcparent.rs` (`ticks`, `alarm_until`, `sleep_ticks`, `GRACE`) stay on the old forms. Their word twins pull in `DWord` multiply and divide and `wide`: about 6,300 trytes each (`svcd` +8,956, `svctl` +8,532, `svcparent` +6,988, against +2,776, +2,148 and +724 without). PR 6 owns trystd's time and moves them. `svcd` keeps 1 `int-binary` entry and `svctl` 2 until then.
+- *Note for later PRs:* `Word::tmax` and `tmin` are trit by trit (Kleene OR and AND), not a numeric max and min. 5 `tmax` 0 is 9. Use `Ord::max` and `min`. PR 3's tar test caught it.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - As root, `setresuid_w` to 2^32, then `getuid_w` reads 2^32. Lift the refusal before widening the readers, and see the test read 0, root's id. That is the bug the order of this PR prevents.
   - The same for a gid, a supplementary group, and a file's owner through `chown_w` and `metadata`.
   - `register_w`'s version and `reply_w`'s value past an i32 read back whole (#223's comment).
-- [ ] **Step 2:** Widen the readers, then lift the refusals.
-- [ ] **Step 3:** Move the programs. `su`, `passwd`, `login` and `sshd` compare with `ROOT_W`.
-- [ ] **Step 4:** Measure `su` first. Run the gate. Commit: `feat(trystd): ids read and set whole, with their programs (#223)`. The body names ids past an i32 as an intended change.
+  - *Seen red:* the setters said "invalid argument" at the base. With the refusals lifted first, `getuid_w`, `getgid_w`, the group and the owner read 0 and 1, and `register_w` and `reply_w` gave 5 and 7.
+- [x] **Step 2:** Widen the readers, then lift the refusals.
+- [x] **Step 3:** Move the programs. `su`, `passwd`, `login` and `sshd` compare with `ROOT_W`.
+- [x] **Step 4:** Measure `su` first. Run the gate. Commit: `feat(trystd): ids read and set whole, with their programs (#223)`. The body names ids past an i32 as an intended change.
+  - *Measured against a6c2536:* `su` 29,112 to 30,624 (+1,512), across a page (decision 11). `ntpd` 29,212 to 29,664 (+452), across a page (decision 11, until PR 6). `ssh-keygen` 68,594 to 69,258 (+664), across a page. `ssh` +560 and `sshd` +984 stay in their pages. Most programs that look up a server grow +444 to +456 (`Server::pid`); the moved programs grow most: `svcd` +2,936, `svctl` +2,356, `ls` +1,716, `stat` +1,603. Least spare after: `grep` 29, `head` 185, `wc` 453, `mv` 790. Test programs crossing (decision 9): `rpipe`, `substgrab`, `tcptimeout`.
+  - `make benchmark` 183,234,421 steps against 183,176,579 (+0.03%). `int-binary` fell in 22 files; `users.rs` reached 0.
 
 ### PR 4: bin/, the tools and toys
 
@@ -230,6 +241,8 @@ After #206 (decision 4).
 - The programs, whole: `sbin/ntpd`, `ntpctl`, `httpd`, `fsck`, `dhcp`, `telnetd`, `ifconfig`, `nologin`. `httpd`'s `VecDeque`s become a `Vec` used as a queue. `fsck` gets its two `SAFETY` lines.
 
 `ntpd` sheds core::fmt only if all of it goes in this PR. Do not split it.
+
+`ntpd` crosses its page since PR 3 (decision 11). This PR must bring it back under; if it does not, stop and ask the owner.
 
 - [ ] **Step 1:** Pin `Duration`'s edges (std's `new` carrying nanoseconds into seconds, `from_micros`, `as_secs`, `subsec_nanos`) in trystd's host tests, at the base, before changing it.
 - [ ] **Step 2:** Implement. Run `cargo test` in `crates/tryhttp` and `crates/trystd`.

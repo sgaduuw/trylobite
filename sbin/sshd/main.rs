@@ -350,7 +350,7 @@ fn by_password(r: &mut Reader, account: Option<&User>) -> io::Result<bool> {
     let change = r.bool()?;
     let typed = r.string()?;
     let hash = account
-        .filter(|a| a.uid != users::ROOT)
+        .filter(|a| a.uid != users::ROOT_W)
         .and_then(|a| users::shadow_hash(&a.name))
         .filter(|h| !h.is_empty());
     let good = password::verify(typed, hash.as_deref().unwrap_or(NO_HASH));
@@ -376,8 +376,8 @@ fn is_authorized(key: &VerifyingKey, path: &str, user: &User) -> bool {
     let Ok(meta) = fs::metadata(path) else {
         return false;
     };
-    let owner = meta.uid() as u32;
-    if (owner != user.uid && owner != users::ROOT) || mode_bits(meta.mode_w()) & WRITABLE_BY_OTHERS != B32::default() {
+    let owner = meta.uid_w();
+    if (owner != user.uid && owner != users::ROOT_W) || mode_bits(meta.mode_w()) & WRITABLE_BY_OTHERS != B32::default() {
         Line::new().str("sshd: ").str(path).str(": not trusted: must be ").str(&user.name).str("'s or root's and writable by no one else").eprint();
         return false;
     }
@@ -397,7 +397,7 @@ struct Login {
 /// Become `user` for good, in their home: what their session runs,
 /// None if this process cannot become them.
 fn become_user(user: &User) -> Option<Login> {
-    if users::geteuid() != user.uid {
+    if users::geteuid_w() != user.uid {
         if let Err(e) = users::become_user(user) {
             Line::new().str("sshd: cannot become ").str(&user.name).str(": ").error(&e).eprint();
             return None;
