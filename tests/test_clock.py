@@ -127,6 +127,12 @@ def test_date_formats_and_other_moments(shell):
     )
 
 
+def test_date_says_a_long_format_whole(shell):
+    # 720 bytes, past the 511 a Line holds (#223).
+    out = session(shell, "date -d @0 +" + "%F%T" * 40 + "\n")
+    assert out.endswith("\n" + "1970-01-0100:00:00" * 40 + "\n$ \n"), out
+
+
 # --- setting the clock ----------------------------------------------------------
 
 E_INVAL, E_PERM = -10, -21  # include/layout.s

@@ -57,7 +57,7 @@ PAGES = {
     "bin/tee": 1,
     "bin/telnet": 1,
     "bin/top": 1,
-    "bin/vi": 2,
+    "bin/vi": 1,
     "bin/whoami": 1,
     "bin/xargs": 1,
     "sbin/dhcp": 1,

@@ -50,6 +50,7 @@
 //! formatted number some 1,000.
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
 use trystd::sys;
 
@@ -257,7 +258,7 @@ struct Editor {
     cols: usize,
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     let args: Vec<&str> = env::args().skip(1).collect();
     let mut ed = Editor::new();
     match args.as_slice() {
@@ -268,8 +269,8 @@ fn run() -> i32 {
             }
         }
         _ => {
-            eprintln!("usage: vi [FILE]");
-            return 2;
+            esayln!("usage: vi [FILE]");
+            return Word::new(2);
         }
     }
     // The keys are the editor's, Ctrl-C too. Without a console server
@@ -278,7 +279,7 @@ fn run() -> i32 {
     let mut input = Input::new();
     ed.out(b"\x1b[?1049h");
     ed.draw();
-    let mut code = 0;
+    let mut code = Word::ZERO;
     while !ed.quit {
         match input.key() {
             Some((key, after_esc)) => {
@@ -289,7 +290,7 @@ fn run() -> i32 {
             }
             None => {
                 if ed.changed {
-                    code = 1;
+                    code = Word::ONE;
                 }
                 break;
             }
@@ -299,8 +300,8 @@ fn run() -> i32 {
     ed.screen.clear();
     ed.out(b"\x1b[2J\x1b[H\x1b[?1049l");
     ed.flush();
-    if code != 0 {
-        eprintln!("vi: input ended, changes not written");
+    if code != Word::ZERO {
+        esayln!("vi: input ended, changes not written");
     }
     code
 }
@@ -322,18 +323,7 @@ fn class(b: u8) -> u8 {
 
 /// `n` in decimal onto `to`, without core::fmt.
 fn decimal(to: &mut Vec<u8>, n: usize) {
-    let mut digits = [0u8; 10];
-    let mut k = digits.len();
-    let mut m = n as u32;
-    loop {
-        k -= 1;
-        digits[k] = b'0' + (m % 10) as u8;
-        m /= 10;
-        if m == 0 {
-            break;
-        }
-    }
-    to.extend_from_slice(&digits[k..]);
+    sys::len_w(n).write_decimal(&mut |digits: &[u8]| to.extend_from_slice(digits));
 }
 
 fn number(s: &[u8]) -> Option<usize> {
@@ -388,7 +378,7 @@ impl Editor {
 
     /// Read `name` in, or start it empty when it does not exist. Err with
     /// the exit code when it cannot be read.
-    fn load(&mut self, name: &str) -> Result<(), i32> {
+    fn load(&mut self, name: &str) -> Result<(), Word> {
         self.name = Some(String::from(name));
         match fs::read(name) {
             Ok(bytes) => {
@@ -409,8 +399,8 @@ impl Editor {
                 Ok(())
             }
             Err(e) => {
-                eprintln!("vi: {name}: {e}");
-                Err(1)
+                esayln!("vi: ", name, ": ", &e);
+                Err(Word::ONE)
             }
         }
     }
@@ -473,9 +463,7 @@ impl Editor {
                 self.msg.clear();
                 self.msg.extend_from_slice(&name);
                 self.msg.extend_from_slice(b": ");
-                let mut s = String::new();
-                let _ = core::fmt::write(&mut s, format_args!("{e}"));
-                self.msg.extend_from_slice(s.as_bytes());
+                self.msg.extend_from_slice(e.description().as_bytes());
                 false
             }
         }
@@ -648,11 +636,11 @@ impl Editor {
         let (mut y, mut x) = (self.cy, self.cx + off);
         let k = PAIRS.iter().position(|&b| b == self.at(y, x)).unwrap_or(0);
         let (open, close) = (PAIRS[k & !1], PAIRS[k | 1]);
-        let mut depth = 0isize;
+        let mut depth = Word::ZERO;
         loop {
             let b = self.at(y, x);
-            depth += (b == open) as isize - (b == close) as isize;
-            if depth == 0 {
+            depth += Word::from(u8::from(b == open)) - Word::from(u8::from(b == close));
+            if depth == Word::ZERO {
                 break;
             }
             let step = if k & 1 == 0 { self.next(y, x) } else { self.prev(y, x) };

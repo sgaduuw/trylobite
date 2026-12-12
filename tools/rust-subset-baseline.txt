@@ -10,9 +10,6 @@
 # a reason.
 #
 # PATH<TAB>RULE<TAB>COUNT
-bin/date/main.rs	core-fmt	1
-bin/date/main.rs	fmt-macro	22
-bin/date/main.rs	int-binary	7
 bin/rthreads/main.rs	alloc-other	2
 bin/sh/arith.rs	int-binary	16
 bin/sh/builtin.rs	int-binary	48
@@ -32,9 +29,6 @@ bin/sleep/main.rs	int-binary	7
 bin/ssh/main.rs	alloc-other	4
 bin/telnet/main.rs	alloc-other	5
 bin/top/main.rs	int-binary	1
-bin/vi/main.rs	core-fmt	1
-bin/vi/main.rs	fmt-macro	4
-bin/vi/main.rs	int-binary	6
 crates/tryhttp/src/config.rs	core-fmt	4
 crates/tryhttp/src/config.rs	fmt-macro	6
 crates/tryhttp/src/config.rs	int-binary	7
