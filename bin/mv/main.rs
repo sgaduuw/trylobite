@@ -7,14 +7,15 @@
 
 use trystd::fs;
 use trystd::io::ErrorKind;
+use trynum::Word;
 use trystd::prelude::*;
-use trystd::sys;
+use trystd::sys::index;
 
 trystd::main!(run);
 
 /// Room for a path, on the stack: the tools keep off the heap, so that
 /// they need a page less.
-type PathBuf = [u8; sys::PATH_MAX as usize + 1];
+type PathBuf = [u8; index::PATH_MAX + 1];
 
 /// `dir`/the last name of `from`, made in `buf`; None if it is longer
 /// than a path may be.
@@ -26,26 +27,26 @@ fn into<'a>(buf: &'a mut PathBuf, dir: &str, from: &str) -> Option<&'a str> {
         buf.get_mut(n..n + part.len())?.copy_from_slice(part.as_bytes());
         n += part.len();
     }
-    if n > sys::PATH_MAX as usize {
+    if n > index::PATH_MAX {
         return None;
     }
     core::str::from_utf8(&buf[..n]).ok()
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     let args = env::args().skip(1);
     let froms = args.len().saturating_sub(1);
     let (Some(to), true) = (args.last(), froms > 0) else {
         Line::new().str("usage: mv FROM TO, or mv FROM... DIR").eprint();
-        return 1;
+        return Word::ONE;
     };
     let dir = fs::metadata(to).is_ok_and(|m| m.is_dir());
     if !dir && froms > 1 {
         Line::new().str("mv: ").str(to).str(": not a directory").eprint();
-        return 1;
+        return Word::ONE;
     }
-    let mut status = 0;
-    let mut buf: PathBuf = [0; sys::PATH_MAX as usize + 1];
+    let mut status = Word::ZERO;
+    let mut buf: PathBuf = [0; index::PATH_MAX + 1];
     for from in env::args().skip(1).take(froms) {
         let target = match dir {
             false => to,
@@ -53,7 +54,7 @@ fn run() -> i32 {
                 Some(target) => target,
                 None => {
                     Line::new().str("mv: ").str(from).str(": name too long").eprint();
-                    status = 1;
+                    status = Word::ONE;
                     continue;
                 }
             },
@@ -68,7 +69,7 @@ fn run() -> i32 {
                 _ => e.description(),
             };
             Line::new().str("mv: ").str(from).str(": ").str(why).eprint();
-            status = 1;
+            status = Word::ONE;
         }
     }
     status

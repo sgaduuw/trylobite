@@ -8,6 +8,7 @@
 //! standard error) or output fails. A filter too: ls bin | grep e.
 #![no_std]
 
+use trynum::Word;
 use trystd::fs::File;
 use trystd::prelude::*;
 
@@ -73,12 +74,12 @@ impl Grep<'_> {
     }
 }
 
-fn usage() -> i32 {
+fn usage() -> Word {
     Line::new().str("usage: grep [-v] TEXT [FILE]...").eprint();
-    2
+    Word::new(2)
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut args = env::args().skip(1).peekable();
     let mut invert = false;
     if args.peek().is_some_and(|a| a.starts_with('-')) {
@@ -104,10 +105,10 @@ fn run() -> i32 {
         }
     }
     if failed {
-        2
+        Word::new(2)
     } else if grep.found {
-        0
+        Word::ZERO
     } else {
-        1
+        Word::ONE
     }
 }

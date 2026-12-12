@@ -5,17 +5,18 @@
 #![no_std]
 
 use trystd::fs::{self, OpenOptions};
+use trynum::Word;
 use trystd::prelude::*;
 
 trystd::main!(run);
 
-fn run() -> i32 {
+fn run() -> Word {
     let names = env::args().skip(1);
     if names.len() == 0 {
         Line::new().str("usage: touch FILE...").eprint();
-        return 1;
+        return Word::ONE;
     }
-    let mut status = 0;
+    let mut status = Word::ZERO;
     for name in names {
         let made = OpenOptions::new().read(true).create(true).open(name);
         if let Err(e) = made.and_then(|f| {
@@ -23,7 +24,7 @@ fn run() -> i32 {
             fs::touch_now(name)
         }) {
             Line::new().str("touch: ").str(name).str(": ").error(&e).eprint();
-            status = 1;
+            status = Word::ONE;
         }
     }
     status

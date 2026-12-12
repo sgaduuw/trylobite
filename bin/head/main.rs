@@ -6,6 +6,7 @@
 //! a number, or output fails. A filter too: ls bin | head -n 3.
 #![no_std]
 
+use trynum::Word;
 use trystd::fs::File;
 use trystd::prelude::*;
 
@@ -13,19 +14,19 @@ trystd::main!(run);
 
 /// Copy what `from` reads to standard output, up to the end of its
 /// `lines`th line or its end.
-fn copy<R: Read>(from: &mut R, lines: u32) -> io::Result<()> {
+fn copy<R: Read>(from: &mut R, lines: Word) -> io::Result<()> {
     let mut out = io::stdout();
     let mut left = lines;
     let mut buf = [0u8; 243];
-    while left > 0 {
+    while left > Word::ZERO {
         let n = from.read(&mut buf)?;
         if n == 0 {
             break;
         }
         let mut i = 0;
-        while i < n && left > 0 {
+        while i < n && left > Word::ZERO {
             if buf[i] == b'\n' {
-                left -= 1;
+                left -= Word::ONE;
             }
             i += 1;
         }
@@ -35,21 +36,21 @@ fn copy<R: Read>(from: &mut R, lines: u32) -> io::Result<()> {
 }
 
 /// A count in decimal digits, at most 9 of them.
-fn number(s: &str) -> Option<u32> {
+fn number(s: &str) -> Option<Word> {
     if s.is_empty() || s.len() > 9 || !s.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    Some(s.bytes().fold(0, |n, b| n * 10 + (b - b'0') as u32))
+    Some(s.bytes().fold(Word::ZERO, |n, b| n * Word::new(10) + Word::from(b - b'0')))
 }
 
-fn usage() -> i32 {
+fn usage() -> Word {
     Line::new().str("usage: head [-n N] [FILE]...").eprint();
-    1
+    Word::ONE
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut args = env::args().skip(1).peekable();
-    let mut lines = 10;
+    let mut lines = Word::new(10);
     if args.peek().is_some_and(|a| a.starts_with('-')) {
         if args.next() != Some("-n") {
             return usage();
@@ -60,11 +61,11 @@ fn run() -> i32 {
         };
     }
     if args.len() == 0 {
-        return copy(&mut io::stdin(), lines).is_err() as i32;
+        return Word::from(u8::from(copy(&mut io::stdin(), lines).is_err()));
     }
     let named = args.len() > 1;
     let mut said = false;
-    let mut status = 0;
+    let mut status = Word::ZERO;
     for name in args {
         let done = File::open(name).and_then(|mut file| {
             if named {
@@ -79,7 +80,7 @@ fn run() -> i32 {
         });
         if let Err(e) = done {
             Line::new().str("head: ").str(name).str(": ").error(&e).eprint();
-            status = 1;
+            status = Word::ONE;
         }
     }
     status

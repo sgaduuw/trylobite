@@ -10,7 +10,6 @@
 # a reason.
 #
 # PATH<TAB>RULE<TAB>COUNT
-bin/chmod/main.rs	int-binary	3
 bin/cp/main.rs	int-binary	2
 bin/date/main.rs	core-fmt	1
 bin/date/main.rs	fmt-macro	22
@@ -24,17 +23,13 @@ bin/fetch/main.rs	fmt-macro	3
 bin/fetch/main.rs	int-binary	1
 bin/find/main.rs	int-binary	3
 bin/free/main.rs	int-binary	5
-bin/grep/main.rs	int-binary	2
-bin/head/main.rs	int-binary	6
 bin/hello/main.rs	int-binary	2
 bin/host/main.rs	int-binary	2
 bin/kill/main.rs	fmt-macro	4
 bin/kill/main.rs	int-binary	5
 bin/less/main.rs	int-binary	2
-bin/mv/main.rs	int-binary	1
 bin/nc/main.rs	int-binary	12
 bin/ping/main.rs	int-binary	8
-bin/printenv/main.rs	int-binary	1
 bin/rfact/main.rs	fmt-macro	2
 bin/rfact/main.rs	int-binary	5
 bin/rsort/main.rs	fmt-macro	4
@@ -67,14 +62,12 @@ bin/telnet/main.rs	alloc-other	5
 bin/telnet/main.rs	int-binary	6
 bin/top/main.rs	fmt-macro	1
 bin/top/main.rs	int-binary	63
-bin/touch/main.rs	int-binary	1
 bin/uname/main.rs	int-binary	2
 bin/upper/main.rs	int-binary	2
 bin/uptime/main.rs	int-binary	9
 bin/vi/main.rs	core-fmt	1
 bin/vi/main.rs	fmt-macro	4
 bin/vi/main.rs	int-binary	6
-bin/wc/main.rs	int-binary	9
 bin/xargs/main.rs	fmt-macro	2
 bin/xargs/main.rs	int-binary	1
 crates/tryhttp/src/config.rs	core-fmt	4
