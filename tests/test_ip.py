@@ -840,7 +840,7 @@ def test_nc_sends_to_the_echo_service_and_prints_what_comes_back():
     result = run_image(
         assemble_file(ROOT / "shell.s"),
         input="echo hello udp | nc -u 10.0.0.2 7\nnc -u 10.0.0.2\n"
-        "echo x | nc -u 10.0.0.9 7\nnc -u -l 0\n",
+        "echo x | nc -u 10.0.0.9 7\nnc -u -l 0\nnc -u -l 65536\n",
         disk=bin_disk(),
         link="loop",
         max_steps=10_000_000,
@@ -853,6 +853,7 @@ def test_nc_sends_to_the_echo_service_and_prints_what_comes_back():
         f"$ nc -u 10.0.0.2\n{usage}"
         "$ echo x | nc -u 10.0.0.9 7\nnc: no answer\nsh: exit 1\n"
         f"$ nc -u -l 0\n{usage}"
+        f"$ nc -u -l 65536\n{usage}"
         "$ \n"
     ), out
 

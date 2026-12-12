@@ -338,7 +338,7 @@ Every program here is written in Rust.
 | Network | `ping`, `ifconfig`, `host`, `nc`, `fetch` (an HTTP client), `telnet`, `ssh`, `ssh-keygen` |
 | Users | `id`, `whoami`, `login`, `passwd`, `su` |
 | Daemons, in `/sbin` | `dhcp`, `ntpd`, `sshd`, `telnetd`, `httpd` (a static web server, with a site per host name), and `svcd`, which starts all but `ntpd` |
-| Toys and examples | `hello`, `upper`, `echo`, `fail` (exits with 3), `spin` (loops for ever; try Ctrl-C), `rfact` (factorials up to 34!), `rmandel` (the Mandelbrot set), `rsqrt` (square roots), `rsort`, `rthreads` (counts primes on several cores) |
+| Toys and examples | `hello`, `upper`, `echo`, `fail` (exits with 3), `spin` (loops for ever; try Ctrl-C), `rfact` (factorials up to 25!), `rmandel` (the Mandelbrot set), `rsqrt` (square roots), `rsort`, `rthreads` (counts primes on several cores) |
 
 `/etc/init` lists what starts at boot, and `/etc/svc.d` the daemons
 that run, a file each, copied from `/usr/share/svc`, where they ship

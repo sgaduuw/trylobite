@@ -337,12 +337,12 @@ impl Screen {
 
     /// `n` in decimal, right-aligned in `width` columns.
     fn num(&mut self, n: Word, width: usize) {
-        let mut said = 0;
-        n.write_decimal(&mut |digits: &[u8]| said = digits.len());
-        for _ in said..width {
-            self.byte(b' ');
-        }
-        n.write_decimal(&mut |digits: &[u8]| self.text(digits));
+        n.write_decimal(&mut |digits: &[u8]| {
+            for _ in digits.len()..width {
+                self.byte(b' ');
+            }
+            self.text(digits);
+        });
     }
 
     /// `n`, 0 to 10^width - 1, in exactly `width` digits (at most 3).
