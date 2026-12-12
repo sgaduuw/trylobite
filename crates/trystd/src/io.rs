@@ -893,7 +893,7 @@ pub const LINE_MAX: usize = 512;
 /// runs in its four pages, as an assembly one does, and one past it takes
 /// a fifth (docs/kernel.md, memory map), so the small tools of bin/ write
 /// with this rather than `println!`. What would run past `LINE_MAX` is
-/// dropped.
+/// dropped; `print` and `eprint` still end the line.
 pub struct Line {
     buf: [u8; LINE_MAX],
     len: usize,
@@ -1150,7 +1150,7 @@ impl Line {
     /// Write the line to standard output, with a newline, and start
     /// again. Standard output is line buffered, so it goes out now.
     pub fn print(&mut self) -> Result<()> {
-        self.byte(b'\n');
+        self.end_line();
         let r = stdout().write_all(self.as_bytes()).and_then(|()| stdout().flush());
         self.len = 0;
         r
@@ -1159,10 +1159,19 @@ impl Line {
     /// Write the line to standard error, with a newline, after what
     /// standard output holds, and start again.
     pub fn eprint(&mut self) {
-        self.byte(b'\n');
+        self.end_line();
         let _ = stdout().flush();
         let _ = stderr().write_all(self.as_bytes());
         self.len = 0;
+    }
+
+    /// End the line with a newline, in its last byte when it is full:
+    /// a line cut short still ends, so what is written next starts a
+    /// line of its own (#223).
+    fn end_line(&mut self) {
+        let at = self.len.min(LINE_MAX - 1);
+        self.buf[at] = b'\n';
+        self.len = at + 1;
     }
 
     /// Write the line to standard output as it is, with no newline, and

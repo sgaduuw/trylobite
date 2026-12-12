@@ -140,6 +140,24 @@ fn what_overflows_the_line_is_dropped() {
     assert_eq!(l.as_bytes().len(), LINE_MAX);
 }
 
+/// `print` and `eprint` end every line, a full one too: the newline
+/// takes the last byte rather than being dropped, so what comes next
+/// starts a line of its own (#223).
+#[test]
+fn a_full_line_still_ends_its_line() {
+    let mut l = Line::new();
+    l.bytes(&[b'x'; LINE_MAX + 10]).end_line();
+    assert_eq!(l.as_bytes().len(), LINE_MAX);
+    assert_eq!(&l.as_bytes()[LINE_MAX - 2..], b"x\n");
+    let mut l = Line::new();
+    l.bytes(&[b'x'; LINE_MAX - 1]).end_line();
+    assert_eq!(l.as_bytes().len(), LINE_MAX);
+    assert_eq!(&l.as_bytes()[LINE_MAX - 2..], b"x\n");
+    let mut l = Line::new();
+    l.str("ab").end_line();
+    assert_eq!(l.as_bytes(), b"ab\n");
+}
+
 /// The format strings the new format values replace, at the inputs they
 /// are written with across the tree: each format value writes these.
 pub(super) fn padded_zeros() -> [(i64, usize, &'static str); 12] {
