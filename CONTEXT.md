@@ -3018,13 +3018,12 @@ paths: six pages while it runs.
   then a real tar file once its trytes are bytes (the tests open it
   with Python's tarfile, and extract one Python made). Program files are
   archived raw, trytes beyond 255 and all, which only this tar reads
-  back. The filesystem has no modes, owners or times yet (the COW
-  B-tree rewrite brings them), so tar writes 0644 or 0755, owner 0 and
-  time 0, and find has no -mtime or -perm; both should learn them from
-  the new `stat`.
+  back. Each member now carries its file's real mode, owner, group and
+  time (a number octal cannot hold goes in base 256, below); find still
+  has no -mtime or -perm.
 - **tar writes a number octal cannot hold in base 256 (#262).** `octal`
-  dropped the high digits of a uid or gid past 8**7 or a time past 8**11
-  and wrote the wrong number without a word. Such a field now has 0x80 in
+  dropped the high digits of a uid or gid of 8**7 or more, or a size or
+  time of 8**11 or more, and wrote the wrong number without a word. Such a field now has 0x80 in
   its first tryte and the number big-endian in the rest, as GNU tar and
   star write it; a number that fits stays octal, so today's archives are
   byte for byte the same. `read_octal` reads both. Only the positive
