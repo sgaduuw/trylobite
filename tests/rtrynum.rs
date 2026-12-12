@@ -154,13 +154,95 @@ fn chain_words(a: Word, b: Word, c: Word) -> Word {
     (a + b) * c - a
 }
 
+// One function per new trynum operation, kept out of line so the
+// assembly test can read what each translates to: each must be the
+// machine's instructions and no call into trynum or the translator's
+// 64-bit helpers (tests/test_trynum.py).
+#[inline(never)]
+fn neg_word(a: Word) -> Word {
+    -a
+}
+
+#[inline(never)]
+fn abs_word(a: Word) -> Word {
+    a.abs()
+}
+
+#[inline(never)]
+fn rem_euclid_word(a: Word, b: Word) -> Word {
+    a.rem_euclid(b)
+}
+
+#[inline(never)]
+fn b32_of_word(w: Word) -> Option<B32> {
+    B32::from_word(w)
+}
+
+#[inline(never)]
+fn b32_wrapping_of_word(w: Word) -> B32 {
+    B32::wrapping_from_word(w)
+}
+
+#[inline(never)]
+fn word_of_b32(b: B32) -> Word {
+    Word::from(b)
+}
+
+#[inline(never)]
+fn b32_shl_by(b: B32, n: usize) -> B32 {
+    b.shl(n)
+}
+
+#[inline(never)]
+fn b32_shr_by(b: B32, n: usize) -> B32 {
+    b.shr(n)
+}
+
+#[inline(never)]
+fn b64_shl_by(b: B64, n: usize) -> B64 {
+    b.shl(n)
+}
+
+#[inline(never)]
+fn b64_shr_by(b: B64, n: usize) -> B64 {
+    b.shr(n)
+}
+
+// Through a Word, so that the function is not the identity, which the
+// optimizer would drop, calls and all; the value is read opaquely inside
+// (the subset keeps `i32` out of this file). `tryte_checked` is the
+// control: the same with `Tryte::new`, whose range check is what the
+// unchecked form leaves out.
+#[inline(never)]
+fn tryte_unchecked() -> Word {
+    // SAFETY: 9,841 is the largest tryte.
+    Word::from(unsafe { Tryte::from_i32_unchecked(opaque(9_841)) })
+}
+
+#[inline(never)]
+fn tryte_checked() -> Word {
+    Word::from(Tryte::new(opaque(9_841)))
+}
+
 fn run() -> io::Result<()> {
     let mut o = Out(Vec::new());
     if env::args().nth(1) == Some("div0") {
         // A word divided by zero on the machine: its `div` traps (cause
         // +10), and with SIGFPE at its default the process ends as a
         // fault before it prints.
-        o.word("wdiv 5 0", opaque(Word::new(5)).wrapping_div(opaque(Word::ZERO)));
+        o.word(
+            "wdiv 5 0",
+            opaque(Word::new(5)).wrapping_div(opaque(Word::ZERO)),
+        );
+        io::stdout().write_all(&o.0)?;
+        return Ok(());
+    }
+    if env::args().nth(1) == Some("rem0") {
+        // The same for rem_euclid: its `rem` traps.
+        o.word(
+            "rem_euclid 5 0",
+            opaque(Word::new(5)).rem_euclid(opaque(Word::ZERO)),
+        );
         io::stdout().write_all(&o.0)?;
         return Ok(());
     }
@@ -173,6 +255,7 @@ fn run() -> io::Result<()> {
     trytes(&mut o);
     dwords(&mut o);
     binary(&mut o);
+    prerequisites(&mut o);
     io::stdout().write_all(&o.0)?;
     Ok(())
 }
@@ -436,4 +519,93 @@ fn binary(o: &mut Out) {
         "b64 wadd",
         &d(0xFFFF_FFFF_FFFF_FFFF).wrapping_add(d(2)).to_be_bytes(),
     );
+}
+
+/// What the fsd and ipd migrations need (#222): abs, rem_euclid, the
+/// B32 and Word conversions, shifts by a usize, an unchecked tryte.
+fn prerequisites(o: &mut Out) {
+    let w = |v| opaque(Word::new(v));
+    o.word("abs -5", abs_word(w(-5)));
+    o.word("abs 5", abs_word(w(5)));
+    o.word("abs min", abs_word(opaque(Word::MIN)));
+    o.word("neg big", neg_word(opaque(BIG)));
+    o.word("neg max", neg_word(opaque(Word::MAX)));
+    o.word("rem_euclid -7 2", rem_euclid_word(w(-7), w(2)));
+    o.word("rem_euclid 7 -2", rem_euclid_word(w(7), w(-2)));
+    o.word("rem_euclid -7 -2", rem_euclid_word(w(-7), w(-2)));
+    o.word("rem_euclid 7 2", rem_euclid_word(w(7), w(2)));
+    o.word(
+        "rem_euclid min -1",
+        rem_euclid_word(opaque(Word::MIN), w(-1)),
+    );
+    o.word(
+        "rem_euclid min 1000",
+        rem_euclid_word(opaque(Word::MIN), w(1000)),
+    );
+    o.word(
+        "rem_euclid other big",
+        rem_euclid_word(opaque(OTHER), opaque(BIG)),
+    );
+    o.word(
+        "rem_euclid big other",
+        rem_euclid_word(opaque(BIG), opaque(OTHER)),
+    );
+    let from = |v| b32_of_word(w(v)).map(Word::from);
+    o.opt("b32 from_word 0", from(0));
+    o.opt("b32 from_word 2^32-1", from((1 << 32) - 1));
+    o.opt("b32 from_word 2^32", from(1 << 32));
+    o.opt("b32 from_word -1", from(-1));
+    o.opt("b32 from_word max", from(3_812_798_742_493));
+    let wrapped = |v| Word::from(b32_wrapping_of_word(w(v)));
+    o.word("b32 wrapping_from_word 2^32", wrapped(1 << 32));
+    o.word("b32 wrapping_from_word 2^32+5", wrapped((1 << 32) + 5));
+    o.word("b32 wrapping_from_word -1", wrapped(-1));
+    o.word("b32 wrapping_from_word -2^32-1", wrapped(-(1 << 32) - 1));
+    o.word("b32 wrapping_from_word max", wrapped(3_812_798_742_493));
+    o.word("b32 wrapping_from_word min", wrapped(-3_812_798_742_493));
+    o.word("b32 to word max", word_of_b32(!opaque(B32::from_u32(0))));
+    o.word(
+        "b32 to word 2^31",
+        word_of_b32(opaque(B32::from_u32(1 << 31))),
+    );
+    let b = |v| opaque(B32::from_u32(v));
+    o.hex("b32 shl by 31", &b32_shl_by(b(1), opaque(31)).to_be_bytes());
+    o.hex("b32 shl by 32", &b32_shl_by(b(1), opaque(32)).to_be_bytes());
+    o.hex(
+        "b32 shr by 31",
+        &b32_shr_by(b(0x8000_0000), opaque(31)).to_be_bytes(),
+    );
+    o.hex(
+        "b32 shr by max",
+        &b32_shr_by(!b(0), opaque(usize::MAX)).to_be_bytes(),
+    );
+    // A count past the width, read at run time, is 0 too, not a trap
+    // (detrytus#151 fixed the translator's `rem` by 0).
+    o.hex("b32 shl by 33", &b32_shl_by(b(1), opaque(33)).to_be_bytes());
+    o.hex(
+        "b32 shl by max",
+        &b32_shl_by(!b(0), opaque(usize::MAX)).to_be_bytes(),
+    );
+    o.hex(
+        "b32 shr by 33",
+        &b32_shr_by(!b(0), opaque(33)).to_be_bytes(),
+    );
+    let d = |v| opaque(B64::from_u64(v));
+    o.hex("b64 shl by 63", &b64_shl_by(d(1), opaque(63)).to_be_bytes());
+    o.hex("b64 shl by 64", &b64_shl_by(d(1), opaque(64)).to_be_bytes());
+    o.hex("b64 shl by 65", &b64_shl_by(d(1), opaque(65)).to_be_bytes());
+    o.hex(
+        "b64 shl by max",
+        &b64_shl_by(!d(0), opaque(usize::MAX)).to_be_bytes(),
+    );
+    o.hex(
+        "b64 shr by 63",
+        &b64_shr_by(d(1 << 63), opaque(63)).to_be_bytes(),
+    );
+    o.hex(
+        "b64 shr by max",
+        &b64_shr_by(!d(0), opaque(usize::MAX)).to_be_bytes(),
+    );
+    o.word("tryte unchecked max", tryte_unchecked());
+    o.word("tryte checked max", tryte_checked());
 }

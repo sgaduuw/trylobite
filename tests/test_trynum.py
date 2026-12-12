@@ -108,6 +108,12 @@ def cmp(a: int, b: int) -> int:
     return (a > b) - (a < b)
 
 
+def rem_euclid(a: int, b: int) -> int:
+    """Never negative: Python's `%` takes the divisor's sign, so the
+    divisor's magnitude is the modulus."""
+    return a % abs(b)
+
+
 def hex_bytes(v: int, n: int) -> str:
     return (v % 2 ** (8 * n)).to_bytes(n, "big").hex()
 
@@ -265,6 +271,49 @@ EXPECTED: list[tuple[str, object]] = [
     ("b64 wmul", hex_bytes(0xDEADBEEFCAFEBABE * 0x0123456789ABCDEF, 8)),
     ("b64 rotl", hex_bytes(rotl(0x8000000000000001, 4, 64), 8)),
     ("b64 wadd", hex_bytes(0xFFFFFFFFFFFFFFFF + 2, 8)),
+    # #222's prerequisites: abs, rem_euclid (never negative), B32 and
+    # Word in both directions, shifts by a usize, an unchecked tryte.
+    ("abs -5", 5),
+    ("abs 5", 5),
+    ("abs min", W),
+    ("neg big", -BIG),
+    ("neg max", -W),
+    ("rem_euclid -7 2", rem_euclid(-7, 2)),
+    ("rem_euclid 7 -2", rem_euclid(7, -2)),
+    ("rem_euclid -7 -2", rem_euclid(-7, -2)),
+    ("rem_euclid 7 2", rem_euclid(7, 2)),
+    ("rem_euclid min -1", rem_euclid(-W, -1)),
+    ("rem_euclid min 1000", rem_euclid(-W, 1000)),
+    ("rem_euclid other big", rem_euclid(OTHER, BIG)),
+    ("rem_euclid big other", rem_euclid(BIG, OTHER)),
+    ("b32 from_word 0", within(0, 0, U32_MAX)),
+    ("b32 from_word 2^32-1", within(U32_MAX, 0, U32_MAX)),
+    ("b32 from_word 2^32", within(2**32, 0, U32_MAX)),
+    ("b32 from_word -1", within(-1, 0, U32_MAX)),
+    ("b32 from_word max", within(W, 0, U32_MAX)),
+    ("b32 wrapping_from_word 2^32", 0),
+    ("b32 wrapping_from_word 2^32+5", 5),
+    ("b32 wrapping_from_word -1", U32_MAX),
+    ("b32 wrapping_from_word -2^32-1", U32_MAX),
+    ("b32 wrapping_from_word max", W % 2**32),
+    ("b32 wrapping_from_word min", -W % 2**32),
+    ("b32 to word max", U32_MAX),
+    ("b32 to word 2^31", 2**31),
+    ("b32 shl by 31", hex_bytes(1 << 31, 4)),
+    ("b32 shl by 32", hex_bytes(0, 4)),
+    ("b32 shr by 31", hex_bytes(1, 4)),
+    ("b32 shr by max", hex_bytes(0, 4)),
+    ("b32 shl by 33", hex_bytes(0, 4)),
+    ("b32 shl by max", hex_bytes(0, 4)),
+    ("b32 shr by 33", hex_bytes(0, 4)),
+    ("b64 shl by 63", hex_bytes(1 << 63, 8)),
+    ("b64 shl by 64", hex_bytes(0, 8)),
+    ("b64 shl by 65", hex_bytes(0, 8)),
+    ("b64 shl by max", hex_bytes(0, 8)),
+    ("b64 shr by 63", hex_bytes(1, 8)),
+    ("b64 shr by max", hex_bytes(0, 8)),
+    ("tryte unchecked max", T),
+    ("tryte checked max", T),
 ]
 
 
@@ -283,18 +332,21 @@ def test_trynum_matches_python_on_detrytus(shell):
     assert got == [f"{label} {value}" for label, value in EXPECTED]
 
 
-def test_a_word_divided_by_zero_faults_on_detrytus(shell):
+@pytest.mark.parametrize(("mode", "label"), [("div0", "wdiv"), ("rem0", "rem_euclid")])
+def test_a_word_divided_by_zero_faults_on_detrytus(shell, mode, label):
     """wrapping_div is the machine's `div`, which traps on a zero divisor
-    (cause +10, detrytus ISA 0.16): rtrynum, with SIGFPE at its default,
-    ends as a fault and prints nothing, and the shell says so (255)."""
+    (cause +10, detrytus ISA 0.16), and rem_euclid is built on the
+    machine's `rem`, which traps the same: rtrynum, with SIGFPE at its
+    default, ends as a fault and prints nothing, and the shell says so
+    (255)."""
     disk = bin_disk(programs=(RTRYNUM,))
     result = run_image(
-        shell, input="rtrynum div0\necho $?\n", disk=disk, max_steps=40_000_000
+        shell, input=f"rtrynum {mode}\necho $?\n", disk=disk, max_steps=40_000_000
     )
     [(_, cause, what, _)] = faults(result.console)
     assert (cause, what) == (10, "instruction"), result.console
     out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
-    assert "wdiv" not in out, out
+    assert label not in out, out
     assert "sh: fault 10\n" in out and "\n255\n" in out, out
 
 
@@ -415,3 +467,39 @@ def test_binary_arithmetic_runs_on_detrytus():
     build time, their operands would be gone from the translation and only
     the answers' bytes left. 0xDEADBEEF is B32 wmul's operand."""
     assert re.search(rf"\b{0xDEADBEEF}\b", translated(RTRYNUM))
+
+
+# What #222 added to trynum, each in a function of its own in rtrynum
+# (out of line, so its translation can be read): the machine's
+# instructions and no call, so none into trynum, none to `wrapping_new`
+# (a 64-bit remainder in limbs), none to the translator's `ll$` helpers.
+@pytest.mark.parametrize(
+    "name",
+    [
+        "neg_word",
+        "abs_word",
+        "rem_euclid_word",
+        "b32_of_word",
+        "b32_wrapping_of_word",
+        "word_of_b32",
+        "b32_shl_by",
+        "b32_shr_by",
+    ],
+)
+def test_the_new_trynum_operations_call_nothing_on_detrytus(name):
+    code, called = reached(translated(RTRYNUM), name)
+    assert not called, called
+    assert code, name
+
+
+def test_an_unchecked_tryte_has_no_range_check_on_detrytus():
+    """Tryte::new tests the range and panics past it (a branch, and a call
+    to the panic); from_i32_unchecked is the value as it is. The checked
+    function is the control: were it free of branches too, this test would
+    not see a check at all."""
+    assembly = translated(RTRYNUM)
+    code, called = reached(assembly, "tryte_unchecked")
+    assert not called, called
+    assert not BRANCHES.intersection(ins.split()[0] for ins in code), code
+    checked, _ = reached(assembly, "tryte_checked")
+    assert BRANCHES.intersection(ins.split()[0] for ins in checked), checked

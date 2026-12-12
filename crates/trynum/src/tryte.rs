@@ -58,6 +58,23 @@ impl Tryte {
         Tryte(v)
     }
 
+    /// The tryte `v`, unchecked. For a value a builtin produced (`tex`
+    /// of nine trits), which is in range by construction: the check
+    /// `new` makes on every tryte of a path never fails there, and
+    /// #220 measured what it costs.
+    /// `Word::from_i64_unchecked` is its twin. Debug builds assert the
+    /// range.
+    ///
+    /// # Safety
+    ///
+    /// SAFETY: the caller guarantees `v` is in ±9,841. A tryte outside
+    /// its range breaks the arithmetic that assumes it, though no memory.
+    #[inline(always)]
+    pub const unsafe fn from_i32_unchecked(v: i32) -> Tryte {
+        debug_assert!(in_range(v), "Tryte out of range");
+        Tryte(v)
+    }
+
     /// `v` wrapped into a tryte's range.
     #[inline]
     pub const fn wrapping_new(v: i32) -> Tryte {
@@ -231,6 +248,27 @@ impl From<u8> for Tryte {
 mod tests {
     use super::*;
     use crate::Word;
+
+    #[test]
+    fn an_unchecked_tryte_in_range_is_the_tryte() {
+        // SAFETY: each value is in ±9,841.
+        let [a, b, c] = unsafe {
+            [
+                Tryte::from_i32_unchecked(-9_841),
+                Tryte::from_i32_unchecked(0),
+                Tryte::from_i32_unchecked(9_841),
+            ]
+        };
+        assert_eq!((a, b, c), (Tryte::MIN, Tryte::ZERO, Tryte::MAX));
+    }
+
+    #[test]
+    #[should_panic(expected = "Tryte out of range")]
+    #[cfg(debug_assertions)]
+    fn an_unchecked_tryte_out_of_range_aborts_in_tests() {
+        // SAFETY: none; the value is out of range on purpose.
+        let _ = unsafe { Tryte::from_i32_unchecked(9_842) };
+    }
 
     #[test]
     fn tryte_edges() {

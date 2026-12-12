@@ -9,6 +9,8 @@
 
 use core::ops::{BitAnd, BitOr, BitXor, Not};
 
+use crate::Word;
+
 macro_rules! binary {
     ($name:ident, $int:ty, $bytes:literal, $to:ident, $from:ident, $doc:literal) => {
         #[doc = $doc]
@@ -46,22 +48,26 @@ macro_rules! binary {
             }
 
             /// Shifted left by `n` bits; the full width or more gives 0,
-            /// rather than the count taken modulo the width.
+            /// rather than the count taken modulo the width. The count
+            /// is a `usize`, as `bit`'s index is, so a count that is a
+            /// length or a prefix needs no cast.
             #[inline]
-            pub const fn shl(self, n: u32) -> $name {
-                match self.0.checked_shl(n) {
-                    Some(v) => $name(v),
-                    None => $name(0),
+            pub const fn shl(self, n: usize) -> $name {
+                if n < <$int>::BITS as usize {
+                    $name(self.0 << n)
+                } else {
+                    $name(0)
                 }
             }
 
             /// Shifted right by `n` bits, zeros coming in; the full width
             /// or more gives 0.
             #[inline]
-            pub const fn shr(self, n: u32) -> $name {
-                match self.0.checked_shr(n) {
-                    Some(v) => $name(v),
-                    None => $name(0),
+            pub const fn shr(self, n: usize) -> $name {
+                if n < <$int>::BITS as usize {
+                    $name(self.0 >> n)
+                } else {
+                    $name(0)
                 }
             }
 
@@ -69,7 +75,11 @@ macro_rules! binary {
             /// as `shl` gives.
             #[inline]
             pub const fn bit(i: usize) -> $name {
-                if i < <$int>::BITS as usize { $name(1 << i) } else { $name(0) }
+                if i < <$int>::BITS as usize {
+                    $name(1 << i)
+                } else {
+                    $name(0)
+                }
             }
 
             /// How many bits are set.
@@ -154,6 +164,34 @@ impl B32 {
         u32::try_from(v).ok().map(B32)
     }
 
+    /// A word as a binary field, if it is 0 to `u32::MAX`: None for a
+    /// negative word or one past 32 bits, rather than cut. For a value a
+    /// client hands over (an address, a port, a mode), where an
+    /// out-of-range one is an error to answer, not to wrap.
+    #[inline]
+    pub fn from_word(w: Word) -> Option<B32> {
+        w.to_u32().map(B32)
+    }
+
+    /// A word's value modulo 2^32, as a binary counter takes it: the low
+    /// 32 bits of the word's two's-complement value, so `-1` is
+    /// `u32::MAX`. For a value that is a binary counter by definition (a
+    /// sequence number seeded from the clock), where wrapping is the
+    /// point; use `from_word` for a value that must fit. It stays on the
+    /// word's builtins (a `rem`, a compare, an `add`), where an `i64`
+    /// remainder would call the translator's 64-bit helpers.
+    #[inline]
+    pub fn wrapping_from_word(w: Word) -> B32 {
+        // The modulus is positive, so `rem_euclid` would only add its
+        // magnitude (an `abs` of a constant, run each time) to a negative
+        // remainder: add the constant itself.
+        let m = Word::new(1 << 32);
+        let r = w.wrapping_rem(m);
+        let r = if r < Word::ZERO { r.wrapping_add(m) } else { r };
+        // 0..2^32, so the cast cuts nothing.
+        B32(r.to_i64() as u32)
+    }
+
     /// The field as a length or count. Every target trylobite builds
     /// for has a `usize` of 32 bits or more.
     #[inline]
@@ -235,5 +273,75 @@ mod tests {
         assert_eq!(B32::from_u32(0xF0F0_0001).count_ones(), 9);
         assert_eq!(B32::from_u32(u32::MAX).count_ones(), 32);
         assert_eq!(B64::from_u64(u64::MAX).count_ones(), 64);
+    }
+
+    #[test]
+    fn shifts_take_a_usize_count() {
+        let n: usize = 31;
+        assert_eq!(B32::from_u32(1).shl(n), B32::from_u32(0x8000_0000));
+        assert_eq!(B32::from_u32(0x8000_0000).shr(n), B32::from_u32(1));
+        // A count at the width or past it, even `usize::MAX`, shifts
+        // everything out; it is never taken modulo the width.
+        for n in [32, 33, 1000, usize::MAX] {
+            assert_eq!(B32::from_u32(u32::MAX).shl(n), B32::from_u32(0));
+            assert_eq!(B32::from_u32(u32::MAX).shr(n), B32::from_u32(0));
+        }
+        assert_eq!(B64::from_u64(1).shl(63usize), B64::from_u64(1 << 63));
+        assert_eq!(B64::from_u64(u64::MAX).shr(64usize), B64::from_u64(0));
+        assert_eq!(B32::from_u32(5).shl(0usize), B32::from_u32(5));
+    }
+
+    #[test]
+    fn a_word_in_32_bits_is_checked() {
+        let w = Word::new;
+        assert_eq!(B32::from_word(w(0)), Some(B32::from_u32(0)));
+        assert_eq!(B32::from_word(w(1)), Some(B32::from_u32(1)));
+        assert_eq!(
+            B32::from_word(w(i64::from(u32::MAX))),
+            Some(B32::from_u32(u32::MAX))
+        );
+        assert_eq!(B32::from_word(w(1 << 32)), None);
+        assert_eq!(B32::from_word(w(-1)), None);
+        assert_eq!(B32::from_word(Word::MAX), None);
+        assert_eq!(B32::from_word(Word::MIN), None);
+    }
+
+    #[test]
+    fn a_word_wrapped_into_32_bits_is_modulo_2_to_the_32() {
+        let m = 1i64 << 32;
+        let w = Word::new;
+        assert_eq!(B32::wrapping_from_word(w(0)), B32::from_u32(0));
+        assert_eq!(B32::wrapping_from_word(w(m)), B32::from_u32(0));
+        assert_eq!(B32::wrapping_from_word(w(m + 5)), B32::from_u32(5));
+        assert_eq!(B32::wrapping_from_word(w(-1)), B32::from_u32(u32::MAX));
+        assert_eq!(B32::wrapping_from_word(w(-m)), B32::from_u32(0));
+        assert_eq!(B32::wrapping_from_word(w(-m - 1)), B32::from_u32(u32::MAX));
+        for v in [
+            Word::MAX.to_i64(),
+            Word::MIN.to_i64(),
+            1 << 40,
+            -(1 << 40) + 7,
+        ] {
+            assert_eq!(
+                B32::wrapping_from_word(w(v)).to_u32(),
+                u32::try_from(v.rem_euclid(m)).unwrap(),
+                "{v}"
+            );
+        }
+        // Where the checked form answers, the wrapping form agrees.
+        for v in [0, 1, 12345, i64::from(u32::MAX)] {
+            assert_eq!(B32::from_word(w(v)), Some(B32::wrapping_from_word(w(v))));
+        }
+    }
+
+    #[test]
+    fn b32_widens_to_a_word_exactly() {
+        for v in [0, 1, 0x8000_0000, u32::MAX] {
+            assert_eq!(Word::from(B32::from_u32(v)).to_i64(), i64::from(v));
+            assert_eq!(
+                B32::from_word(Word::from(B32::from_u32(v))),
+                Some(B32::from_u32(v))
+            );
+        }
     }
 }
