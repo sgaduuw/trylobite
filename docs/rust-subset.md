@@ -216,7 +216,7 @@ say!(line; Pad0(minutes, 2), ":");         // onto a Line of the caller's
 
 What `emit` takes is a piece (`io::Piece`): `&str`, `&[u8]`, `usize`
 (the only binary integer piece, so a bare literal is one), `Word`, `Tryte`,
-`Trit`, `B32` in decimal, `&io::Error`, and the format values of
+`Trit`, `B32` in decimal, `Float` as its shortest decimal, `&io::Error`, and the format values of
 `io::form`, which stand for format strings: `Pad0(piece, width)`
 (`{:0width}`), `Right` and `Left` (`{:>width}`, `{:<width}`), `Tern`
 and `Hept` (balanced ternary and balanced base 27, for words), `Hex`

@@ -71,6 +71,7 @@ EXEMPT: dict[str, tuple[frozenset[str], str]] = {
             "binary",
             "float",
             "float_host",
+            "decimal",
         )
     },
 }

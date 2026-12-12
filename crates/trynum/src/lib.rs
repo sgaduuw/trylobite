@@ -42,6 +42,7 @@
 #![no_std]
 
 mod binary;
+mod decimal;
 mod dword;
 mod float;
 #[cfg(not(target_arch = "riscv32"))]

@@ -62,6 +62,32 @@ def test_the_model_rounds_as_isa_md_says():
     assert tf.fclass(tf.SUB) == 2 and tf.fclass(tf.MIN_NORMAL) == 3
 
 
+def test_every_decimal_reads_back_and_the_cases_reach_each_path():
+    """Each `show` answer, parsed, rounds back to its float; and the cases
+    include what the digit generation treats apart: both lopsided
+    intervals, subnormals, values below 1 and above 10^20, and exact ties
+    between two shortest decimals."""
+    shown = []
+    for q, a in cases():
+        op, *args = q.split()
+        if op != "show":
+            continue
+        w = int(args[0])
+        if tf.is_nan(w) or tf.is_inf(w):
+            assert a == tf.shortest(w)
+            continue
+        x = Fraction(a)
+        assert x == 0 or tf.round_float(x) == tf.round_float(tf.value(w)), q
+        shown.append((w, x))
+    significands = {abs(tf.fields(w)[1]) for w, _ in shown}
+    assert {tf.M_NORMAL, tf.M_MAX} <= significands
+    assert any(tf.fclass(w) == 2 for w, _ in shown)
+    assert any(0 < abs(x) < Fraction(1, 10**100) for _, x in shown)
+    assert any(abs(x) > 10**170 for _, x in shown)
+    ties = [w for w, x in shown if tf.value(w) - x == 5]  # ...535 shown ...530
+    assert len(ties) == 3
+
+
 def test_floats_on_detrytus_are_the_models(shell):
     want = cases()
     disk = bin_disk(

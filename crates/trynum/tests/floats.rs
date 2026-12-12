@@ -27,7 +27,26 @@ fn kleene(o: Option<Ordering>, holds: fn(Ordering) -> bool) -> i64 {
     o.map_or(0, |o| trit(holds(o)))
 }
 
-fn answer(op: &str, a: &[&str]) -> i64 {
+/// A float in decimal, through Float::write_decimal.
+fn shown(x: Float) -> String {
+    let mut text = String::new();
+    let mut calls = 0;
+    x.write_decimal(&mut |b: &[u8]| {
+        text.push_str(std::str::from_utf8(b).expect("ASCII"));
+        calls += 1;
+    });
+    assert_eq!(calls, 1, "one call");
+    text
+}
+
+fn answer(op: &str, a: &[&str]) -> String {
+    if op == "show" {
+        return shown(float(a[0]));
+    }
+    number(op, a).to_string()
+}
+
+fn number(op: &str, a: &[&str]) -> i64 {
     let f = |i: usize| float(a[i]);
     let bits = |x: Float| x.to_trits().to_i64();
     let ordering = |o: Ordering| o as i64;
@@ -79,7 +98,7 @@ fn every_case_is_the_models_answer() {
         let (op, rest) = parts.split_first().expect("an operation");
         let (want, args) = rest.split_last().expect("an answer");
         let got = answer(op, args);
-        if got.to_string() != *want {
+        if got != *want {
             wrong.push(format!("{line}: got {got}"));
         }
         n += 1;

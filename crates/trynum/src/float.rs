@@ -4,8 +4,7 @@ use core::cmp::Ordering;
 use core::num::FpCategory;
 use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
-use crate::Word;
-use crate::sys;
+use crate::{Word, decimal, sys};
 
 /// A ternary float (detrytus isa.md 7.11): one word, its exponent in
 /// the top 6 trits and its significand in the other 21, worth
@@ -120,6 +119,28 @@ impl Float {
     #[inline]
     pub fn is_nan(self) -> bool {
         sys::fclass(self.0) == 1
+    }
+
+    /// The float in decimal, as Rust's `{}` writes an `f64`: the fewest
+    /// significant digits that read back as this float, the nearest of
+    /// those to it (on a tie the one toward zero), positional with no
+    /// exponent and no `.0` on a whole number, `-` first when negative;
+    /// `NaN`, `inf` and `-inf`. Given to `out` in one call, at most 200
+    /// bytes (the smallest subnormal has 182 zeros after the point).
+    pub fn write_decimal<W: FnMut(&[u8])>(self, out: &mut W) {
+        match self.classify() {
+            FpCategory::Nan => out(b"NaN"),
+            FpCategory::Infinite if self < Float::ZERO => out(b"-inf"),
+            FpCategory::Infinite => out(b"inf"),
+            FpCategory::Zero => out(b"0"),
+            _ => {
+                let (e, m) = decimal::fields(self.to_trits());
+                let q = if e == -364 { -383 } else { e - 20 };
+                let negative = m < Word::ZERO;
+                let digits = decimal::shortest(if negative { -m } else { m }, q);
+                decimal::write(negative, &digits, out);
+            }
+        }
     }
 }
 

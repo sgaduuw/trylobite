@@ -1,7 +1,8 @@
 //! rfloat: trynum's Float on detrytus. Each line of standard input is an
 //! operation and its operands, words in decimal, as in
 //! crates/trynum/tests/floats.txt without the answer; rfloat writes the
-//! answer of each, a word a line. tests/test_float.py holds them to that
+//! answer of each, a word a line, or for `show` the float in decimal
+//! (`Float::write_decimal`). tests/test_float.py holds them to that
 //! file, which trynum's host tests are held to too, so the machine's
 //! instructions and the host's model agree wherever the file looks.
 #![no_std]
@@ -94,6 +95,11 @@ fn run() -> io::Result<()> {
                 *slot = v;
                 n += 1;
             }
+        }
+        if op == b"show" && n == 1 {
+            Float::from_trits(w[0]).write_decimal(&mut |d: &[u8]| out.extend_from_slice(d));
+            out.push(b'\n');
+            continue;
         }
         match answer(op, &w[..n]) {
             Some(r) => r.write_decimal(&mut |d: &[u8]| out.extend_from_slice(d)),
