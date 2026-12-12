@@ -30,11 +30,10 @@ The plan offered ten decisions. The owner replaced the first and accepted the re
 8. **A guest test program may change what it prints, together with its Python test, where the old text came from `Debug`** (`renv`'s strings and lists, `rsig`'s `Option`s), as in #221's 2b. `bin/` and `sbin/` output never changes, except `rfact`'s (below).
 9. **A guest test program crossing a page is reported, not a stop.** They are not shipped, and the test machine has 243 pages. `tests/substgrab` has 6 trytes spare and will cross.
 10. **#237 lands before PR 4 (the small tools), not before PR 1.** The scratch measurements (Baseline, below) show that `emit(Word)` is already 64 trytes smaller than `Line::num` in `ssh`. In `wc`, the growth came from `Word` counters, not from printing.
-11. **`ssh`, `sshd`, `ssh-keygen` and `su` may grow, page crossings included.** Each PR still reports their sizes and pages before and after. Every other crossing in `bin/` or `sbin/` stops the work, `head` included.
-   - *`su` added (the owner, 2026-12-12):* reading ids whole alone took it 194 trytes past its page in PR 3, before its own move; with `run` returning a `Word` (decision 5) it is 962 past.
-   - *`ntpd` excepted for now (the owner, 2026-12-12):* PR 3's whole `Server::pid` took it from 29,212 to 29,664, 138 trytes past its page. This is temporary. PR 6 must bring it back under its page; if it does not, that is a stop for the owner.
+11. **`ssh`, `sshd` and `ssh-keygen` may grow, page crossings included.** Each PR still reports their sizes and pages before and after. Every other crossing in `bin/` or `sbin/` stops the work, `head`, `su` and `ntpd` included.
+   - *`su` and `ntpd` were excepted in PR 3 (the owner, 2026-12-12)* when they crossed: `su` by reading ids whole, `ntpd` by the whole `Server::pid`. *Removed in PR 4 (the owner, 2026-12-12):* on detrytus a633d02 (d046b58) both fit their pages again, `su` at 29,168 and `ntpd` at 27,944.
    - *Next likely stop:* `grep`, with 29 trytes to spare after PR 3. Then `head` (185) and `wc` (453).
-   - *Watch after PR 4 (on d046b58, detrytus a633d02):* `su` 358 trytes to spare, `grep` 657, `head` 785, `wc` 849, `uptime` 937. On this pin `su` (29,168) and `ntpd` (27,944) are back under their pages.
+   - *Watch after PR 4 (on d046b58, detrytus a633d02):* `su` 358 trytes to spare, `grep` 657, `head` 785, `wc` 849, `uptime` 937.
 
 12. **`rsqrt`'s edge to trystd moves in PR 4 (the owner, 2026-12-10).** `rsqrt` printed with `println!` and `eprintln!`, and its `run` returned an `i32`, all of which PR 8 deletes. So PR 4 changes only how it talks to trystd: `run` returns a `Word`, the usage line uses `esayln!`, and the float line is formatted into a `String` with `write!` and written with `write_all`. Its output stays byte-for-byte the same. Its floats and their formatting stay counted against `rsqrt` until #251. `rmandel` needs nothing: it writes with `write_all` and returns an `io::Result`, which PR 1 keeps.
    - *Changed in PR 4 (the owner, 2026-12-12):* `format!`, not `write!`. `write!` needs `core::fmt::Write` in the source, which would raise `rsqrt`'s `core-fmt` count; the baseline does not change. `format!` builds the same `String`, 520 trytes larger on the old pin.
@@ -259,7 +258,6 @@ After #206 (decision 4).
 
 `ntpd` sheds core::fmt only if all of it goes in this PR. Do not split it.
 
-`ntpd` crosses its page since PR 3 (decision 11). This PR must bring it back under; if it does not, stop and ask the owner.
 
 - [ ] **Step 1:** Pin `Duration`'s edges (std's `new` carrying nanoseconds into seconds, `from_micros`, `as_secs`, `subsec_nanos`) in trystd's host tests, at the base, before changing it.
 - [ ] **Step 2:** Implement. Run `cargo test` in `crates/tryhttp` and `crates/trystd`.
@@ -283,6 +281,8 @@ Every `tests/*.rs` not yet moved. The largest is `rstd.rs` (55 `fmt-macro`). Dec
   - `git grep` finds no `print!`, `println!`, `eprint!`, `eprintln!`, `write!` or `writeln!` in `bin/`, `sbin/`, `tests/` or the crates (build scripts excepted);
   - trystd makes every system call through trysys, so #241's check 2 holds.
 - [ ] **Step 5:** Run the gate and measure. Commit: `refactor(trystd): the old forms go; the word forms take std's names (#223)`.
+
+*Decided (the owner, 2026-12-12):* `From<bool> for Word` waits for this PR. It would shorten the 18 `Word::from(u8::from(...))` exit-code sites in `bin/` that PR 4 wrote.
 
 ## Review focus
 
