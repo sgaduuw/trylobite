@@ -198,6 +198,16 @@ fn b32_shr_by(b: B32, n: usize) -> B32 {
     b.shr(n)
 }
 
+#[inline(never)]
+fn b64_shl_by(b: B64, n: usize) -> B64 {
+    b.shl(n)
+}
+
+#[inline(never)]
+fn b64_shr_by(b: B64, n: usize) -> B64 {
+    b.shr(n)
+}
+
 // Through a Word, so that the function is not the identity, which the
 // optimizer would drop, calls and all; the value is read opaquely inside
 // (the subset keeps `i32` out of this file). `tryte_checked` is the
@@ -224,6 +234,11 @@ fn run() -> io::Result<()> {
             "wdiv 5 0",
             opaque(Word::new(5)).wrapping_div(opaque(Word::ZERO)),
         );
+        io::stdout().write_all(&o.0)?;
+        return Ok(());
+    }
+    if env::args().nth(1) == Some("shlpast") {
+        shl_past_width(&mut o);
         io::stdout().write_all(&o.0)?;
         return Ok(());
     }
@@ -569,6 +584,41 @@ fn prerequisites(o: &mut Out) {
         "b32 shr by max",
         &b32_shr_by(!b(0), opaque(usize::MAX)).to_be_bytes(),
     );
+    // B32 shl past 33 is in `shl_past_width`: it traps until detrytus#151.
+    o.hex(
+        "b32 shr by 33",
+        &b32_shr_by(!b(0), opaque(33)).to_be_bytes(),
+    );
+    let d = |v| opaque(B64::from_u64(v));
+    o.hex("b64 shl by 63", &b64_shl_by(d(1), opaque(63)).to_be_bytes());
+    o.hex("b64 shl by 64", &b64_shl_by(d(1), opaque(64)).to_be_bytes());
+    o.hex("b64 shl by 65", &b64_shl_by(d(1), opaque(65)).to_be_bytes());
+    o.hex(
+        "b64 shl by max",
+        &b64_shl_by(!d(0), opaque(usize::MAX)).to_be_bytes(),
+    );
+    o.hex(
+        "b64 shr by 63",
+        &b64_shr_by(d(1 << 63), opaque(63)).to_be_bytes(),
+    );
+    o.hex(
+        "b64 shr by max",
+        &b64_shr_by(!d(0), opaque(usize::MAX)).to_be_bytes(),
+    );
     o.word("tryte unchecked max", tryte_unchecked());
     o.word("tryte checked max", tryte_checked());
+}
+
+/// A B32 `shl` by a count past the width, read at run time, is 0 and not
+/// a trap. The translator emits a `rem` by zero for it (a fault, cause
+/// 10) until detrytus#151 is pinned, so these lines run alone, in the
+/// `shlpast` mode, where tests/test_trynum.py holds them to a strict
+/// xfail that goes red when the pin is bumped and the xfail stays.
+fn shl_past_width(o: &mut Out) {
+    let b = |v| opaque(B32::from_u32(v));
+    o.hex("b32 shl by 33", &b32_shl_by(b(1), opaque(33)).to_be_bytes());
+    o.hex(
+        "b32 shl by max",
+        &b32_shl_by(!b(0), opaque(usize::MAX)).to_be_bytes(),
+    );
 }

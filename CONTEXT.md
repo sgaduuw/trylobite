@@ -8245,9 +8245,12 @@ tests. PR 2 migrates fsd and PR 3 ipd.
   is, so a client's out-of-range address or mode is an error to answer.
   `B32::wrapping_from_word` is the second form, the value modulo 2^32, for
   a counter that is binary by definition (a sequence number seeded from the
-  clock); it is built from `rem_euclid`, so on detrytus it is a `rem`, a
-  compare and an `add`, not the 64-bit remainder `Word::wrapping_new`
-  calls. Both exist because the survey found both uses; neither is a
+  clock); on detrytus it is one `rem` by 2^32, a compare and, for a
+  negative remainder, an `add` of 2^32: 19 instructions in all with the
+  joins and the cast, no call, not the 64-bit remainder
+  `Word::wrapping_new` calls. (It used `rem_euclid` first, which added a
+  run-time `abs` of the constant: 2 instructions more on the negative
+  path.) Both exist because the survey found both uses; neither is a
   default for the other, and the checked form is the one to reach for.
 - **B32 and B64 shifts take a `usize`** (they took a `u32`), as `bit`
   already does. Every caller passed a literal, so none changed; the count

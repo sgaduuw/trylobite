@@ -182,8 +182,14 @@ impl B32 {
     /// remainder would call the translator's 64-bit helpers.
     #[inline]
     pub fn wrapping_from_word(w: Word) -> B32 {
+        // The modulus is positive, so `rem_euclid` would only add its
+        // magnitude (an `abs` of a constant, run each time) to a negative
+        // remainder: add the constant itself.
+        let m = Word::new(1 << 32);
+        let r = w.wrapping_rem(m);
+        let r = if r < Word::ZERO { r.wrapping_add(m) } else { r };
         // 0..2^32, so the cast cuts nothing.
-        B32(w.rem_euclid(Word::new(1 << 32)).to_i64() as u32)
+        B32(r.to_i64() as u32)
     }
 
     /// The field as a length or count. Every target trylobite builds

@@ -303,6 +303,13 @@ EXPECTED: list[tuple[str, object]] = [
     ("b32 shl by 32", hex_bytes(0, 4)),
     ("b32 shr by 31", hex_bytes(1, 4)),
     ("b32 shr by max", hex_bytes(0, 4)),
+    ("b32 shr by 33", hex_bytes(0, 4)),
+    ("b64 shl by 63", hex_bytes(1 << 63, 8)),
+    ("b64 shl by 64", hex_bytes(0, 8)),
+    ("b64 shl by 65", hex_bytes(0, 8)),
+    ("b64 shl by max", hex_bytes(0, 8)),
+    ("b64 shr by 63", hex_bytes(1, 8)),
+    ("b64 shr by max", hex_bytes(0, 8)),
     ("tryte unchecked max", T),
     ("tryte checked max", T),
 ]
@@ -321,6 +328,28 @@ def test_trynum_matches_python_on_detrytus(shell):
     assert out.startswith("$ rtrynum\n") and out.endswith("$ \n"), out
     got = out[len("$ rtrynum\n") : -len("$ \n")].splitlines()
     assert got == [f"{label} {value}" for label, value in EXPECTED]
+
+
+SHL_PAST_WIDTH = [
+    ("b32 shl by 33", hex_bytes(0, 4)),
+    ("b32 shl by max", hex_bytes(0, 4)),
+]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="detrytus#151: a B32 shl by a run-time count past 32 traps "
+    "(`rem` by 0); strict, so the pin bump that fixes it fails this "
+    "test until the xfail is removed",
+)
+def test_a_b32_shl_past_the_width_is_zero_on_detrytus(shell):
+    disk = bin_disk(programs=(RTRYNUM,))
+    result = run_image(
+        shell, input="rtrynum shlpast\n", disk=disk, max_steps=40_000_000
+    )
+    out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
+    got = out[len("$ rtrynum shlpast\n") : -len("$ \n")].splitlines()
+    assert got == [f"{label} {value}" for label, value in SHL_PAST_WIDTH], out
 
 
 @pytest.mark.parametrize(("mode", "label"), [("div0", "wdiv"), ("rem0", "rem_euclid")])

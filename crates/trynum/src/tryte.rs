@@ -59,8 +59,9 @@ impl Tryte {
     }
 
     /// The tryte `v`, unchecked. For a value a builtin produced (`tex`
-    /// of nine trits), where the range check on every tryte of a path
-    /// is a cost the type cannot see is never taken (#220 measured it).
+    /// of nine trits), which is in range by construction: the check
+    /// `new` makes on every tryte of a path never fails there, and
+    /// #220 measured what it costs.
     /// `Word::from_i64_unchecked` is its twin. Debug builds assert the
     /// range.
     ///
