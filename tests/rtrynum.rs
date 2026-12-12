@@ -237,11 +237,6 @@ fn run() -> io::Result<()> {
         io::stdout().write_all(&o.0)?;
         return Ok(());
     }
-    if env::args().nth(1) == Some("shlpast") {
-        shl_past_width(&mut o);
-        io::stdout().write_all(&o.0)?;
-        return Ok(());
-    }
     if env::args().nth(1) == Some("rem0") {
         // The same for rem_euclid: its `rem` traps.
         o.word(
@@ -584,7 +579,13 @@ fn prerequisites(o: &mut Out) {
         "b32 shr by max",
         &b32_shr_by(!b(0), opaque(usize::MAX)).to_be_bytes(),
     );
-    // B32 shl past 33 is in `shl_past_width`: it traps until detrytus#151.
+    // A count past the width, read at run time, is 0 too, not a trap
+    // (detrytus#151 fixed the translator's `rem` by 0).
+    o.hex("b32 shl by 33", &b32_shl_by(b(1), opaque(33)).to_be_bytes());
+    o.hex(
+        "b32 shl by max",
+        &b32_shl_by(!b(0), opaque(usize::MAX)).to_be_bytes(),
+    );
     o.hex(
         "b32 shr by 33",
         &b32_shr_by(!b(0), opaque(33)).to_be_bytes(),
@@ -607,18 +608,4 @@ fn prerequisites(o: &mut Out) {
     );
     o.word("tryte unchecked max", tryte_unchecked());
     o.word("tryte checked max", tryte_checked());
-}
-
-/// A B32 `shl` by a count past the width, read at run time, is 0 and not
-/// a trap. The translator emits a `rem` by zero for it (a fault, cause
-/// 10) until detrytus#151 is pinned, so these lines run alone, in the
-/// `shlpast` mode, where tests/test_trynum.py holds them to a strict
-/// xfail that goes red when the pin is bumped and the xfail stays.
-fn shl_past_width(o: &mut Out) {
-    let b = |v| opaque(B32::from_u32(v));
-    o.hex("b32 shl by 33", &b32_shl_by(b(1), opaque(33)).to_be_bytes());
-    o.hex(
-        "b32 shl by max",
-        &b32_shl_by(!b(0), opaque(usize::MAX)).to_be_bytes(),
-    );
 }
