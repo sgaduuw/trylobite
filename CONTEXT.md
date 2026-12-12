@@ -8219,13 +8219,16 @@ constant power of 3 as `li` and `mul` too: 170 of the 1,021 `mul`s in
 `kernel/trykern.s` (98), `servers/fsd/fsd-rust.s` (67) and
 `servers/ipd/ipd-rust.s` (5), and 100 of 11,439 in the 64 programs of
 `bin/` and `sbin/` (477,815 instructions, 0.02% of them). Dynamically,
-after this change, the pattern left is the translator's alone: in boot 4,692
-of 928,435 steps (0.51%) are a `mul` by a register holding a power of 3,
-4,095 of them with the `li` within four instructions before it; in the
-benchmark 482,930 of 163,417,220 (0.30%; the traced run, not the table's), 423,719 of them with the `li`
-close (0.26%). Before this change it was 9,114 (0.98%) and 1,703,576
-(1.03%): those `mul`s fell by 4,422 in boot and 1,220,646 in the
-benchmark (the table's step savings, 4,431 and 1,208,288, also count
-the other edits and come from untraced runs). A translator that emits `shi` for `mul x, 3^k` would
-save about the 0.26% of the benchmark that is left (found by a trace
-through awk, whose dataflow ignores a constant that came in through memory).
+after this change, the pattern left is the translator's alone: in a
+traced boot 4,680 of 927,501 steps (0.50%) are a `mul` by a register
+holding a power of 3; in a traced benchmark 482,930 of 163,417,220
+(0.30%), 423,719 of them with the `li` within four instructions before
+it (0.26%). Before this change it was 9,114 (0.98%) and 1,703,576
+(1.03%): those `mul`s fell by 4,434 in boot and 1,220,646 in the
+benchmark. Boot saved 4,431 steps, not 4,434: `lib/rust-start.s`'s
+`_start` keeps its `li` for the `div`, so its `mul` becomes a `shi` with
+no step saved, once per process start (3 in boot). The benchmark's
+1,208,288 also comes from runs other than the traced ones. A translator
+that emits `shi` for `mul x, 3^k` would save about the 0.26% of the
+benchmark that is left (found by a trace through awk, whose dataflow
+ignores a constant that came in through memory).
