@@ -130,9 +130,14 @@ fn hush() {
             .cloned()
             .or_else(|| info.payload().downcast_ref::<&str>().map(|s| s.to_string()))
             .unwrap_or_default();
-        // ... and Rust's own, a wrapping division's zero divisor.
-        let ours = ["Word ", "Tryte ", "DWord ", "attempt to "];
-        if !ours.iter().any(|p| msg.starts_with(p)) {
+        // ... and Rust's own for a wrapping division's zero divisor, and
+        // no other: an overflow in the model itself must still be shown.
+        let ours = ["Word ", "Tryte ", "DWord "];
+        let zero = [
+            "attempt to divide by zero",
+            "attempt to calculate the remainder with a divisor of zero",
+        ];
+        if !ours.iter().any(|p| msg.starts_with(p)) && !zero.contains(&msg.as_str()) {
             eprintln!("{info}");
         }
     }));

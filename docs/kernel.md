@@ -642,7 +642,7 @@ server's `receive` gives a caller's process in `a5`, so the file server
 keeps one current directory per process, whichever thread asks.
 
 `exit`, a fault or a kill in any thread ends the whole process, as on
-Unix: every thread is killed, and goes the next time the kernel would
+Unix (a division by zero the thread catches as SIGFPE excepted, Signals): every thread is killed, and goes the next time the kernel would
 run it, as a killed process does; the process waits as `ST_DYING` until
 the last has gone, so no hart still runs in its address space when its
 pages go back, and only then does its parent's `wait` see it end (with

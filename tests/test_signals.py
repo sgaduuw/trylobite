@@ -493,3 +493,85 @@ def test_kill_can_send_sigfpe():
     # As any other signal: at its default it ends the process.
     result = run_kernel(report(SPAWN, kill("SIGFPE"), WAIT), FOREVER)
     assert said(result) == [1, 0, L["WAIT_KILLED"], L["SIGFPE"]]
+
+
+# SIGFPE in a process of two threads: it goes to the thread that divided,
+# by that thread's own mask, whatever the others block.
+FPE_B_STACK = "V_USER - 3000"
+
+
+def fpe_threads(main_mask: str, b_mask: str) -> str:
+    # Main catches SIGFPE, sets its own mask, starts B (which inherits it,
+    # then applies b_mask) and joins it. B divides 77 by zero. The handler
+    # records which thread ran it and moves the frame's pc past the div.
+    # Exit code: 1000 * handler runs + 100 * (handler ran in B) + B's s5.
+    return f"""
+        .gp   USER_GP
+        {catch("SIGFPE", "f_h")}
+        {main_mask}
+        li    a0, SYS_THREAD
+        la    a1, k_b
+        li    a2, {FPE_B_STACK}
+        li    a3, 0
+        li    a4, 0
+        sys
+        mv    s1, a0
+        sw    s1, b_tid
+        li    a0, SYS_JOIN
+        mv    a1, s1
+        li    a2, JOIN_WAIT
+        sys
+        lw    t0, f_hits
+        li    t1, 1000
+        mul   t0, t0, t1
+        lw    t1, f_who
+        lw    t2, b_tid
+        bne   t1, t2, 1f
+        addi  t0, t0, 100
+1:      lw    t1, b_s5
+        add   a1, t0, t1
+        li    a0, SYS_EXIT
+        sys
+
+k_b:    {b_mask}
+        li    s5, 77
+        li    t4, 0
+f_div:  div   s5, s5, t4
+        sw    s5, b_s5
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys
+
+f_h:    mv    s8, a1
+        li    a0, SYS_GETTID
+        sys
+        sw    a0, f_who
+        lw    t0, f_hits
+        addi  t0, t0, 1
+        sw    t0, f_hits
+        lw    t1, SF_PC(s8)
+        addi  t1, t1, 3
+        sw    t1, SF_PC(s8)
+        li    a0, SYS_SIGRETURN
+        mv    a1, s8
+        sys
+        .align 1
+b_tid:  .word 0
+b_s5:   .word 0
+f_hits: .word 0
+f_who:  .word 0
+"""
+
+
+@pytest.mark.parametrize("harts", [1, 2])
+def test_the_dividing_thread_takes_it_though_main_blocks_it(harts):
+    prog = fpe_threads(sigmask("SIG_BLOCK", "256"), sigmask("SIG_UNBLOCK", "256"))
+    result = run_kernel(report(SPAWN, WAIT), prog, harts=harts)
+    assert said(result) == [1, L["WAIT_EXITED"], 1177], result.console
+
+
+@pytest.mark.parametrize("harts", [1, 2])
+def test_a_dividing_thread_that_blocks_it_faults_the_process(harts):
+    prog = fpe_threads("nop", sigmask("SIG_BLOCK", "256"))
+    result = run_kernel(report(SPAWN, WAIT), prog, harts=harts)
+    assert said(result) == [1, L["WAIT_FAULTED"], L["CAUSE_DIV_ZERO"]], result.console

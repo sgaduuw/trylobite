@@ -65,12 +65,12 @@ The types exist: they are the `trynum` crate, `crates/trynum` (PR 3
 of #210). On detrytus `Word`'s arithmetic, comparisons, trit-wise
 `tmin`/`tmax` and trit shifts are the machine's builtins, each one
 instruction on the word (detrytus docs/rust.md, "Words and the
-machine"). A word crosses a function boundary as two binary limbs, so
-the translator joins each argument and splits the result; trynum's
-methods are `#[inline]`, so a chain of operations in one function
-fuses: `(a + b) * c - a` is the three instructions back to back, the
-joins of its arguments and one split at the end (27 instructions in
-all, `tests/test_trynum.py`). Checked operations add comparisons. On
+machine"). A word argument crosses a function boundary as two binary
+limbs, so the translator joins each one; a word result goes back in one
+register (detrytus #123); trynum's methods are `#[inline]`, so a chain
+of operations in one function fuses: `(a + b) * c - a` is the three
+instructions back to back after the joins of its arguments, with no
+split (22 instructions in all, `tests/test_trynum.py`). Checked operations add comparisons. On
 the host the methods are plain Rust giving the same answers, edges
 included.
 `tests/test_trynum.py` holds the two to the same values. Nothing uses
@@ -86,9 +86,10 @@ To use them:
 - **Overflow** wraps into the type's range in a release build, as the
   machine's `wrap` does, and aborts under `debug_assertions`; say which
   is meant with `wrapping_*` or `checked_*`. Division by zero aborts in
-  every build; `checked_div` gives `None` instead. `wrapping_div` and
-  `wrapping_rem` are the machine's `div` and `rem`, which trap on a zero
-  divisor (cause +10, SIGFPE), and panic on the host.
+  every build; `checked_div` gives `None` instead. `Word`'s
+  `wrapping_div` and `wrapping_rem` are the machine's `div` and `rem`,
+  which trap on a zero divisor (cause +10, SIGFPE), and panic on the
+  host; `Tryte`'s check the divisor first and panic on both.
 - **Conversions:** widening is `From`; narrowing, and `Word` to `usize`,
   `u32`, `i32` or `u8`, is a method returning an `Option`, never a
   truncation.

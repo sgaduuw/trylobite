@@ -15,10 +15,10 @@ use crate::{Trit, Tryte};
 /// fuses, one split at its end. An overflow wraps into the range, as
 /// the ISA's `wrap` does, in a release build, and aborts under
 /// `debug_assertions`; the `wrapping_*` and `checked_*` methods are for
-/// code that means one or the other. Division by zero aborts in every
+/// code that means one or the other. Division by zero fails in every
 /// build, `wrapping_div` and `wrapping_rem` too: on detrytus their `div`
-/// and `rem` trap (cause +10, which a process may catch as SIGFPE), and
-/// on the host they panic, as `i64::wrapping_div` does.
+/// and `rem` trap (cause +10, which ends the process unless it catches
+/// SIGFPE), and on the host they panic, as `i64::wrapping_div` does.
 ///
 /// The `i64` inside is the word's value and nothing else. It is reached
 /// only through [`Word::to_i64`] and [`Word::from_i64`], at the ABI.
