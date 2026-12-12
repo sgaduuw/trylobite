@@ -787,7 +787,15 @@ impl Server {
         let mut n = Word::ZERO;
         let mut k = Key::extent(ino, -Word::ONE);
         while self.fs.seek(&k, true, &mut it)? && it.key.ino() == ino && it.key.kind() == K_EXTENT {
-            n += it.value[EX_LEN];
+            // A length is the disk's word, unchecked by the seek: damage
+            // can make it anything, and a sum of words wraps. No file has
+            // more blocks than the disk, so n stays within fs.blocks (at
+            // most FS_MAX_BLOCKS), and a length past what is left is E_IO.
+            let len = it.value[EX_LEN];
+            if len < Word::ZERO || len > self.fs.blocks - n {
+                return Err(E_IO);
+            }
+            n += len;
             k = it.key;
         }
         Ok(n)
@@ -1174,7 +1182,10 @@ impl Server {
         let put = |offset: usize, w: Word| sys::set_word(out, offset / 3, w);
         put(at::SF_BLOCKS, self.fs.blocks);
         put(at::SF_BFREE, free);
-        put(at::SF_INODES, self.fs.inodes + ifree);
+        // The superblock's count is the disk's word, which no mount
+        // checks; ifree is at most FS_MAX_BLOCKS times INODES_PER_BLOCK.
+        // A count damage made too large says Word::MAX, not a wrapped one.
+        put(at::SF_INODES, self.fs.inodes.min(Word::MAX - ifree) + ifree);
         put(at::SF_IFREE, ifree);
         self.copy_out(sys::addr(out) + SF_BLOCKS - Word::ONE, moved(to, SF_BLOCKS - Word::ONE), STATFS)?;
         Ok(Word::ZERO)
@@ -1447,10 +1458,13 @@ impl Server {
             _ => return Err(E_INVAL),
         };
         // A position is a word, which the answer carries whole and tryfs
-        // takes, and not negative. from is one of those, so the bounds on
-        // the offset are words too, where the sum past them would wrap.
+        // takes, and not negative. The bounds on the offset are words, so
+        // the sum cannot wrap: -from is one for any from (the range is
+        // symmetric), and Word::MAX - from is for a from not negative. A
+        // negative from, a size damage made, has no upper bound that is a
+        // word, and needs none: the sum of it and any word is one.
         let off = self.a[1];
-        if off < -from || off > Word::MAX - from {
+        if off < -from || (from > Word::ZERO && off > Word::MAX - from) {
             return Err(E_INVAL);
         }
         let pos = from + off;
@@ -1468,6 +1482,11 @@ impl Server {
         let dir = self.fs.iget(f.ino)?;
         if !dir.is_dir() {
             return Err(E_NOTDIR);
+        }
+        // The position after an entry here would be past a word: refused,
+        // with nothing given or moved, rather than wrapped.
+        if f.pos == Word::MAX {
+            return Err(E_INVAL);
         }
         let mut name = [Tryte::ZERO; NAME_LEN + 1];
         let mut it = Item::new();
