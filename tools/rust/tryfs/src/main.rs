@@ -14,6 +14,9 @@
 //!     tryfs utimes IMAGE PATH ATIME MTIME    access and modification times, in seconds
 //!     tryfs size IMAGE PATH SIZE             a size its data does not have, with the
 //!                                            sums sound: damage, for tests
+//!     tryfs extent-len IMAGE PATH LEN        the file's first extent's length, its
+//!                                            blocks and sums as they were, the
+//!                                            leaf's sum sound: damage, for tests
 //!     tryfs ls IMAGE PATH                    a directory's entries, one JSON object a line
 //!     tryfs stat IMAGE PATH                  what PATH names, as JSON, with
 //!                                            "data": each file block's disk block
@@ -362,6 +365,17 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
             let (fdir, from) = parent(fs, arg(1)?).map_err(fail)?;
             let (tdir, to) = parent(fs, arg(2)?).map_err(fail)?;
             fs.rename(fdir, &from, tdir, &to).map_err(fail)?;
+            String::new()
+        }
+        "extent-len" => {
+            let ino = fs.resolve(ROOT_INO, &cps(arg(1)?).map_err(fail)?).map_err(fail)?;
+            let mut it = Item::new();
+            let k = tryfs::Key::extent(ino, -Word::ONE);
+            if !fs.seek(&k, true, &mut it).map_err(fail)? || it.key.ino() != ino || it.key.kind() != K_EXTENT {
+                return Err(format!("{}: no extent", arg(1)?));
+            }
+            it.value[EX_LEN] = number(arg(2)?)?;
+            fs.put(&it.key, it.value()).map_err(fail)?;
             String::new()
         }
         "chmod" | "chown" | "utimes" | "size" => {

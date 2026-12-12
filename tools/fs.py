@@ -622,6 +622,12 @@ class Filesystem:
     def utimes(self, path: str, atime: int, mtime: int) -> None:
         self._run("utimes", _path(path), str(atime), str(mtime))
 
+    def set_extent_len(self, path: str, length: int) -> None:
+        """Give a file's first extent a length its blocks do not have, any
+        word, with every sum sound: damage a test needs, which no sum
+        catches."""
+        self._run("extent-len", _path(path), str(length))
+
     def set_size(self, path: str, size: int) -> None:
         """Give a file a size its data does not have, any word, with every
         sum sound: damage a test needs, which no sum catches."""

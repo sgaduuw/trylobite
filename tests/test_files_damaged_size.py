@@ -115,3 +115,48 @@ def test_a_program_whose_damaged_size_nears_a_words_end_is_refused():
         sys"""
     program = report(spawn, open_("o"), data=string("p", "prog") + string("o", "other"))
     assert said(run(program, disk=on)) == [L["E_NOEXEC"], 0]
+
+
+def test_statfs_saturates_a_damaged_inode_count():
+    # No mount checks the superblock's inode count: Word::MAX there, with
+    # the sums sound, must not wrap when the free inodes are added to it.
+    # (Granny's review of #222.)
+    on = disk(a="ab")
+    blocks = fs.read_blocks(on[0])
+    for b in range(L["FS_SUPERS"]):
+        blocks[b].set_word(L["BLOCK_W0"] + 3 * L["SB_INODES"], WORD_MAX)
+        blocks[b].set_word(
+            L["BLOCK_W0"] + 3 * L["SB_SUM"], fs.superblock_sum(blocks[b])
+        )
+    fs.write_blocks(on[0], blocks)
+    statfs = """
+        CALL_FS
+        li    a2, FS_STATFS
+        la    a3, statbuf
+        sys"""
+    count = f"""
+        lw    a0, statbuf + SF_INODES
+        li    t0, {WORD_MAX}
+        sub   a0, a0, t0"""
+    program = report(statfs, count)
+    assert said(run(program, disk=on)) == [0, 0]
+
+
+def test_an_extent_past_the_disk_is_refused_before_stat_counts_it():
+    # stat's block count sums a file's extent lengths, and stops at the
+    # disk's blocks (Server::blocks_of). The mount refuses first: it
+    # checks every extent's blocks are on the disk and none is used
+    # twice, so a mounted file's lengths sum to no more than the disk has,
+    # and stat answers the mount's E_IO. This holds that mount check, on
+    # which blocks_of's bound rests.
+    on = disk(16, f="x" * (PAGE + 5))
+    made = Filesystem.load(on[0])
+    made.set_extent_len("/f", 17)
+    made.save(on[0])
+    stat = """
+        CALL_FS
+        li    a2, FS_STAT
+        la    a3, p
+        la    a4, statbuf
+        sys"""
+    assert said(run(report(stat, data=string("p", "f")), disk=on)) == [L["E_IO"]]
