@@ -17,11 +17,6 @@ fn usage() -> Word {
     Word::new(2)
 }
 
-/// An id given as a number, 0 or more.
-fn number(s: &str) -> Option<Word> {
-    s.parse().ok().and_then(Word::from_usize)
-}
-
 fn run() -> Word {
     let mut args = env::args().skip(1);
     let (Some(spec), true) = (args.next(), args.len() > 0) else {
@@ -36,14 +31,14 @@ fn run() -> Word {
     }
     let uid = match owner {
         "" => None,
-        name => match number(name).or_else(|| users::user_by_name(name).map(|u| u.uid)) {
+        name => match users::id(name).or_else(|| users::user_by_name(name).map(|u| u.uid)) {
             Some(uid) => Some(uid),
             None => return unknown("user", name),
         },
     };
     let gid = match group {
         None | Some("") => None,
-        Some(name) => match number(name).or_else(|| users::group_by_name(name).map(|g| g.gid)) {
+        Some(name) => match users::id(name).or_else(|| users::group_by_name(name).map(|g| g.gid)) {
             Some(gid) => Some(gid),
             None => return unknown("group", name),
         },

@@ -171,7 +171,7 @@ fn run() -> Word {
 /// The one alarm, at the earliest deadline of a service being stopped,
 /// or none: a process with an alarm set keeps the machine on.
 fn rearm(all: &[Service]) {
-    sys::alarm_until(all.iter().filter_map(|s| s.deadline).min().unwrap_or(-1));
+    sys::alarm_until(all.iter().filter_map(|s| s.deadline).min().unwrap_or(word::NO_ALARM.to_i64()));
 }
 
 /// SIGKILL each service that was told to end and has not by its deadline.

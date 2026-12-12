@@ -257,7 +257,7 @@ Every `tests/*.rs` not yet moved. The largest is `rstd.rs` (55 `fmt-macro`). Dec
 
 ### PR 8: the old forms go, the twins take std's names
 
-**Files:** across trystd, tryhttp and trysvc, every program, `lib/rust-start.s`, `tools/rust-subset-baseline.txt`, `docs/rust-subset.md`, `AGENTS.md`, `CONTEXT.md`.
+**Files:** across trystd, tryhttp and trysvc, every program, `lib/rust-start.s`, `tools/rust-subset-baseline.txt`, `docs/rust-subset.md`, `docs/kernel.md` (it names the `_w` ids calls since PR 3), `AGENTS.md`, `CONTEXT.md`.
 
 - [ ] **Step 1:** Delete what is left: the `print!`, `println!`, `eprint!` and `eprintln!` macros, `_print`, `_eprint`, `Write::write_fmt`, the `Display` impls listed in docs/rust-subset.md, `Line::num` and `num_right`, `Termination for i32`, and every old form beside a twin. Then delete trystd's `call`, `callu`, `more` and `word_at`, and the start code's `sys`, `sysu`, `sys_more` and `word_at`, which nothing calls any more.
 - [ ] **Step 2:** Rename every twin back (`getuid_w` to `getuid`), across the tree. The compiler checks the rename.

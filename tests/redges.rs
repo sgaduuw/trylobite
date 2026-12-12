@@ -329,6 +329,8 @@ fn fs_words() -> io::Result<()> {
     }
     fs::chown_w("/e2", Some(opaque(Word::new(7))), None)?;
     sayln!("chown_w 7 owner ", fs::metadata("/e2")?.uid_w());
+    // fsd refuses a negative id other than KEEP_ID, as the kernel does.
+    result("chown_w -2", fs::chown_w("/e2", Some(opaque(Word::new(-2))), None).map(|_| one));
     result("umask_w -1", fs::umask_w(opaque(Word::new(-1))));
     result("umask_w 0o27", fs::umask_w(opaque(Word::new(0o27))));
     result("get_umask_w", fs::get_umask_w());
@@ -423,6 +425,10 @@ fn process_words() -> io::Result<()> {
     sayln!("exit_w 2^32 code_w ", status.code_w().unwrap_or(-Word::ONE));
     let none = status.signal_w().is_none() && status.fault_w().is_none() && status.stopped_w().is_none();
     sayln!("exit_w 2^32 not signalled ", Word::from(u8::from(none)));
+    // A `run` that returns a Word past an i32 exits through Termination's
+    // exit_w, whole: rexit (tests/rexit.rs) returns 2^32 for "big".
+    let big = Command::new("rexit").arg("big").status()?;
+    sayln!("Termination 2^32 code_w ", big.code_w().unwrap_or(-Word::ONE));
     sayln!("of_w 2^32 + me none ", Word::from(u8::from(Group::of_w(cut + me).is_none())));
     sayln!("of_w me ", Word::from(u8::from(Group::of_w(opaque(me)) == Some(Group::Of(process::id())))));
     let own = Word::new(process::group(None)?.into());

@@ -14,6 +14,7 @@ from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 from tools.fs import L
 
 REDGES = ROOT / "tests" / "redges.rs"
+REXIT = ROOT / "tests" / "rexit.rs"
 WORD_MAX = (3**27 - 1) // 2
 TIMEH_TICKS = 3**27
 
@@ -42,8 +43,9 @@ def session(shell, typed: str, clock=None) -> str:
     result = run_image(
         shell,
         input=typed,
-        # users: /etc/passwd, for the user lookups.
-        disk=bin_disk(programs=(REDGES,), users=True),
+        # users: /etc/passwd, for the user lookups; rexit returns a Word
+        # past an i32 from its run.
+        disk=bin_disk(programs=(REDGES, REXIT), users=True),
         max_steps=60_000_000,
         clock=clock,
     )
@@ -104,6 +106,7 @@ def fs_words_model() -> list[str]:
         "set_permissions from_mode_w kept mode 1",
         "chown_w 2^32 owner 4294967296 group 4294967297",
         "chown_w 7 owner 7",
+        "chown_w -2 invalid argument",
         "umask_w -1 invalid argument",
         f"umask_w 0o27 {0o22}",
         f"get_umask_w {0o27}",
@@ -147,6 +150,7 @@ def test_integers_at_their_edges(shell):
     want += ["id_w same 1", "child id_w same 1"]
     want += ["signal_w 2^32 + 15 invalid argument"]
     want += ["exit_w 2^32 code_w 4294967296", "exit_w 2^32 not signalled 1"]
+    want += ["Termination 2^32 code_w 4294967296"]
     want += ["of_w 2^32 + me none 1", "of_w me 1", "group_w same 1"]
     no_proc = "no such process or program"
     want += [f"group_w 2^32 + me {no_proc}", f"group_w -1 {no_proc}"]

@@ -48,8 +48,8 @@ impl Cred {
     }
 }
 
-/// The ids of process `pid`, or this one's for None: E_NOPROC if there
-/// is no such process.
+/// The ids of process `pid`, or this one's for None (FOR_SELF, -1, the
+/// caller's own ids): E_NOPROC if there is no such process.
 pub fn cred_w(pid: Option<Word>) -> io::Result<Cred> {
     let w: Words<{ index::CRED + 4 }> = Words::new();
     sys::check_w(sys::call_w(word::SYS_GETCRED, &[pid.unwrap_or(word::FOR_SELF), w.ptr_w()]))?;
@@ -70,13 +70,14 @@ pub fn cred_w(pid: Option<Word>) -> io::Result<Cred> {
     })
 }
 
-/// One of this process's ids, at `at` in getcred's record: 0, root's,
-/// should the call fail, which it does only for a bad buffer.
+/// One of this process's ids, at `at` in getcred's record. The call
+/// fails only for a bad buffer, which this one is not; should it fail,
+/// the program ends rather than guess an id, since a guess of 0 is root.
 fn own(at: usize) -> Word {
     let w: Words<{ index::CRED + 4 }> = Words::new();
     match sys::check_w(sys::call_w(word::SYS_GETCRED, &[word::FOR_SELF, w.ptr_w()])) {
         Ok(_) => w.word_w(at),
-        Err(_) => Word::ZERO,
+        Err(_) => crate::process::abort(),
     }
 }
 
@@ -192,8 +193,11 @@ fn lines(path: &str, n: usize, mut each: impl FnMut(&[&str]) -> bool) {
     }
 }
 
-/// An id as /etc/passwd and /etc/group give it: a number, 0 or more.
-fn id(f: &str) -> Option<Word> {
+/// An id as /etc/passwd and /etc/group give it, or a command line: a
+/// number from 0 to u32::MAX, since it parses as a usize, which is 32
+/// bits on trylobite. Anything else is None, so a line with a larger id
+/// drops out rather than pass as another.
+pub fn id(f: &str) -> Option<Word> {
     f.parse().ok().and_then(Word::from_usize)
 }
 

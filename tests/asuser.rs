@@ -11,15 +11,10 @@ use trystd::users;
 
 trystd::main!(run);
 
-/// An id given as a number, 0 or more.
-fn id(a: &str) -> Option<Word> {
-    a.parse().ok().and_then(Word::from_usize)
-}
-
 fn run() -> Word {
     let mut args = env::args().skip(1);
-    let uid = args.next().and_then(id);
-    let gid = args.next().and_then(id);
+    let uid = args.next().and_then(users::id);
+    let gid = args.next().and_then(users::id);
     let (Some(uid), Some(gid), Some(cmd)) = (uid, gid, args.next()) else {
         Line::new().str("usage: asuser UID GID COMMAND [ARG...]").eprint();
         return Word::new(2);
