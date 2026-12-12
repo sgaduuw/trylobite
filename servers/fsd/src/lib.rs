@@ -915,9 +915,16 @@ impl Server {
         let mut child = E_NOPROC;
         let mut fb = Word::ZERO; // the next block to hand over
         loop {
-            // A word's division is one instruction; an i64's is the
-            // translator's 64-bit helper, a long loop.
-            let n = index(((end - fb * PAGE + PAGE - Word::ONE) / PAGE).min(NWIN));
+            // The blocks the trytes still to come take, NWIN at most: the
+            // ceiling of rest / PAGE as (rest - 1) / PAGE + 1, which cannot
+            // wrap, where rest + PAGE - 1 does for an end near Word::MAX
+            // (a damaged size). rest is at least 1 at every turn: end is
+            // at least EXEC_HEAD at the first, and after it fb's blocks
+            // end before the kernel's left, which the check below holds
+            // to 1 to end. A word's division is one instruction; an
+            // i64's is the translator's 64-bit helper, a long loop.
+            let rest = end - fb * PAGE;
+            let n = index(((rest - Word::ONE) / PAGE + Word::ONE).min(NWIN));
             // An inline program is at most INLINE_MAX trytes: one lot of
             // one window, copied again since the access time's commit may
             // have taken window 0.
@@ -968,6 +975,13 @@ impl Server {
                 // Started, or killed before it had all of it (its parent
                 // hears how it ended, as of any child).
                 return Ok(child);
+            }
+            // The kernel's count is of the header's EXEC_SIZE, so below
+            // end. One past it would put fb before the file, and the next
+            // count wrong: given up, as a lot that fails.
+            if left > end {
+                sys::call(SYS_LOADW, &[child, LOADW_ABANDON]);
+                return Err(E_IO);
             }
             fb = (end - left) / PAGE; // the kernel took whole windows
         }

@@ -1,10 +1,11 @@
-"""A file whose size the disk holds wrongly, with every sum sound (#222).
+"""Counts the disk holds wrongly, with every sum sound (#222).
 
 Sums catch damage to what was written, not a wrong value written with a
-sound sum; a size is such a value. The file server's arithmetic on it is
-a word's, which wraps where an i64's did not, so each call that does
-arithmetic on a size must stop before a wrap, and give no trytes past
-the file's own. The host tool's `size` command writes such a size."""
+sound sum; a file's size, an extent's length and the superblock's inode
+count are such values. The file server's arithmetic on them is a
+word's, which wraps where an i64's did not, so each call that does
+arithmetic on one must stop before a wrap, and give no trytes past the
+file's own. The host tool's `size` command writes a damaged size."""
 
 from tests.test_files import (
     L,
@@ -18,10 +19,12 @@ from tests.test_files import (
     said,
     string,
 )
+from tools import fs
 from tools.fs import Filesystem
 
 WORD_MIN = -(3**27 - 1) // 2  # Word::MIN, -3,812,798,742,493
 WORD_MAX = -WORD_MIN
+PAGE = L["PAGE"]
 
 
 def damaged(size: int, **files: str):
@@ -90,3 +93,25 @@ def test_a_listing_at_the_largest_position_goes_no_further():
         0,
         L["ROOT_INO"],
     ]
+
+
+def test_a_program_whose_damaged_size_nears_a_words_end_is_refused():
+    # A program in a block, its size Word::MAX and its header's EXEC_SIZE
+    # all but EXEC_HEAD of it: it passes the header's check, and the
+    # count of blocks to hand over must not wrap on the way to a lot of
+    # them. Its first lot has no second block: E_NOEXEC, and the file
+    # server goes on (the open after it). (Granny's review of #222.)
+    head = fs.split_word(L["EXEC_MAGIC"]) + fs.split_word(WORD_MAX - L["EXEC_HEAD"])
+    on = disk(16, prog=head + [0] * (PAGE - len(head)), other="x")
+    made = Filesystem.load(on[0])
+    made.chmod("prog", L["MODE_PROGRAM"])
+    made.set_size("/prog", WORD_MAX)
+    made.save(on[0])
+    spawn = """
+        CALL_FS
+        li    a2, FS_SPAWN
+        la    a3, p
+        li    a5, 0
+        sys"""
+    program = report(spawn, open_("o"), data=string("p", "prog") + string("o", "other"))
+    assert said(run(program, disk=on)) == [L["E_NOEXEC"], 0]
