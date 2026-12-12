@@ -5,45 +5,48 @@
 //! on standard error).
 #![no_std]
 
+use trynum::Word;
 use trystd::fs;
+use trystd::io::form::Pad0;
 use trystd::prelude::*;
 use trystd::time::{SystemTime, Utc};
 
 trystd::main!(run);
 
-fn run() -> i32 {
+fn run() -> Word {
     let paths = env::args().skip(1);
     if paths.len() == 0 {
         Line::new().str("usage: stat PATH...").eprint();
-        return 2;
+        return Word::new(2);
     }
-    let mut status = 0;
+    let mut status = Word::ZERO;
     for path in paths {
         let m = match fs::metadata(path) {
             Ok(m) => m,
             Err(e) => {
                 Line::new().str("stat: ").str(path).str(": ").error(&e).eprint();
-                status = 1;
+                status = Word::ONE;
                 continue;
             }
         };
         Line::new().str("  File: ").str(path).print().ok();
         Line::new()
             .str("  Size: ")
-            .num(m.len() as i64)
+            .emit(m.len_w())
             .str("  Blocks: ")
-            .num(m.blocks() as i64)
+            .emit(m.blocks_w())
             .str("  ")
             .str(if m.is_dir() { "directory" } else { "regular file" })
             .print()
             .ok();
-        Line::new().str(" Inode: ").num(m.ino() as i64).str("  Links: ").num(m.nlink() as i64).print().ok();
+        Line::new().str(" Inode: ").emit(m.ino_w()).str("  Links: ").emit(m.nlink_w()).print().ok();
         let mut line = Line::new();
         line.str("Access: (0");
+        let mode = m.mode_w().to_usize().unwrap_or(0);
         for shift in [6, 3, 0] {
-            line.byte(b'0' + ((m.mode() >> shift) & 7) as u8);
+            line.byte(b'0' + ((mode >> shift) & 7) as u8);
         }
-        line.str(")  Uid: ").num(m.uid() as i64).str("  Gid: ").num(m.gid() as i64);
+        line.str(")  Uid: ").emit(m.uid_w()).str("  Gid: ").emit(m.gid_w());
         line.print().ok();
         time("Access: ", m.accessed().ok());
         time("Modify: ", m.modified().ok());
@@ -57,24 +60,12 @@ fn time(what: &str, t: Option<SystemTime>) {
     let Some(t) = t else { return };
     let u = Utc::from_system_time(t);
     let mut line = Line::new();
-    line.str(what).num(u.year).str("-");
-    two(&mut line, u.month).str("-");
-    two(&mut line, u.day).str(" ");
-    two(&mut line, u.hour).str(":");
-    two(&mut line, u.minute).str(":");
-    two(&mut line, u.second).str(".");
-    let ns = t.subsec_nanos();
-    let mut d = 100_000_000;
-    while d > 0 {
-        line.byte(b'0' + (ns / d % 10) as u8);
-        d /= 10;
-    }
+    line.str(what).emit(u.year_w()).str("-");
+    line.emit(Pad0(u.month_w(), 2)).str("-");
+    line.emit(Pad0(u.day_w(), 2)).str(" ");
+    line.emit(Pad0(u.hour_w(), 2)).str(":");
+    line.emit(Pad0(u.minute_w(), 2)).str(":");
+    line.emit(Pad0(u.second_w(), 2)).str(".");
+    line.emit(Pad0(t.subsec_nanos_w(), 9));
     line.str(" +0000").print().ok();
-}
-
-fn two(line: &mut Line, n: u32) -> &mut Line {
-    if n < 10 {
-        line.str("0");
-    }
-    line.num(n as i64)
 }

@@ -894,13 +894,14 @@ A root client of the file server may name any of them for a program
 file with `FS_SPAWNAS` (docs/filesystem.md); `sbin/svcd` names all
 four to start a service.
 
-trystd has the calls as `users::cred`, `getuid`, `geteuid`, `getgid`,
-`getegid`, `setresuid`, `setresgid`, `setuid`, `setgid` and
-`setgroups`, and reads `/etc/passwd` and `/etc/group` (`user_by_uid`,
-`user_by_name`, `group_by_gid`, `groups_of`): lines of
-`name:x:uid:gid:gecos:home:shell` and `name:x:gid:member,member`.
-Its ids are 0 to i32::MAX, its word forms included: the kernel holds a
-whole word, but trystd reads an id cut to 32 bits until #223.
+trystd has the calls as `users::cred_w`, `getuid_w`, `geteuid_w`,
+`getgid_w`, `getegid_w`, `setresuid_w`, `setresgid_w`, `setuid_w`,
+`setgid_w` and `setgroups_w`, and reads `/etc/passwd` and `/etc/group`
+(`user_by_uid_w`, `user_by_name`, `group_by_gid_w`, `groups_of_w`): lines
+of `name:x:uid:gid:gecos:home:shell` and `name:x:gid:member,member`.
+Its ids are whole words, as the kernel holds them (#223). A line of
+`/etc/passwd` or `/etc/group` gives an id from 0 to u32::MAX; one with a
+larger id is skipped.
 `bin/id` and `bin/whoami` say who a process is.
 
 **Logging in.** Passwords are in `/etc/shadow`, a line per user,

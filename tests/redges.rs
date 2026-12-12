@@ -65,6 +65,7 @@ fn run() -> io::Result<()> {
             Ok(())
         }
         Some("exit") => trystd::process::exit_w(opaque(Word::new(4_294_967_296))),
+        Some("serve") => serve(),
         Some("wide") => {
             wide();
             Ok(())
@@ -85,7 +86,7 @@ fn run() -> io::Result<()> {
             os_words();
             user_words();
             call_edge();
-            Ok(())
+            server_words()
         }
     }
 }
@@ -311,8 +312,6 @@ fn fs_words() -> io::Result<()> {
         && m.ino_w() == Word::new(m.ino().into())
         && m.nlink_w() == Word::new(m.nlink().into())
         && m.mode_w() == Word::new(m.mode().into())
-        && m.uid_w() == Word::new(m.uid().into())
-        && m.gid_w() == Word::new(m.gid().into())
         && m.blocks_w() == Word::new(m.blocks().into());
     sayln!("metadata_w same ", Word::from(u8::from(same)));
     let perm = |mode: Word| Permissions::from_mode_w(opaque(mode)).mode_w();
@@ -323,9 +322,15 @@ fn fs_words() -> io::Result<()> {
     let r = fs::set_permissions("/e2", Permissions::from_mode_w(opaque(cut + rw)));
     result("set_permissions from_mode_w 2^32 + 0o644", r.map(|_| one));
     sayln!("set_permissions from_mode_w kept mode ", Word::from(u8::from(fs::metadata("/e2")?.mode_w() == was)));
-    result("chown_w 2^32 - 1", fs::chown_w("/e2", Some(cut - one), None).map(|_| one));
+    // Root gives a file an owner and group past an i32, read back whole.
+    match fs::chown_w("/e2", Some(cut), Some(cut + one)).and_then(|_| fs::metadata("/e2")) {
+        Ok(m) => sayln!("chown_w 2^32 owner ", m.uid_w(), " group ", m.gid_w()),
+        Err(e) => result("chown_w 2^32", Err(e)),
+    }
     fs::chown_w("/e2", Some(opaque(Word::new(7))), None)?;
     sayln!("chown_w 7 owner ", fs::metadata("/e2")?.uid_w());
+    // fsd refuses a negative id other than KEEP_ID, as the kernel does.
+    result("chown_w -2", fs::chown_w("/e2", Some(opaque(Word::new(-2))), None).map(|_| one));
     result("umask_w -1", fs::umask_w(opaque(Word::new(-1))));
     result("umask_w 0o27", fs::umask_w(opaque(Word::new(0o27))));
     result("get_umask_w", fs::get_umask_w());
@@ -420,6 +425,10 @@ fn process_words() -> io::Result<()> {
     sayln!("exit_w 2^32 code_w ", status.code_w().unwrap_or(-Word::ONE));
     let none = status.signal_w().is_none() && status.fault_w().is_none() && status.stopped_w().is_none();
     sayln!("exit_w 2^32 not signalled ", Word::from(u8::from(none)));
+    // A `run` that returns a Word past an i32 exits through Termination's
+    // exit_w, whole: rexit (tests/rexit.rs) returns 2^32 for "big".
+    let big = Command::new("rexit").arg("big").status()?;
+    sayln!("Termination 2^32 code_w ", big.code_w().unwrap_or(-Word::ONE));
     sayln!("of_w 2^32 + me none ", Word::from(u8::from(Group::of_w(cut + me).is_none())));
     sayln!("of_w me ", Word::from(u8::from(Group::of_w(opaque(me)) == Some(Group::Of(process::id())))));
     let own = Word::new(process::group(None)?.into());
@@ -592,14 +601,17 @@ fn os_words() {
 /// an id past an i32 is E_INVAL or no one, not the id it would be cut to.
 fn user_words() {
     use trystd::users;
-    let same = users::getuid_w() == Word::new(users::getuid().into())
-        && users::geteuid_w() == Word::new(users::geteuid().into())
-        && users::getgid_w() == Word::new(users::getgid().into())
-        && users::getegid_w() == Word::new(users::getegid().into());
+    let c = users::cred_w(None).ok();
+    let same = c.is_some_and(|c| {
+        users::getuid_w() == c.ruid
+            && users::geteuid_w() == c.euid
+            && users::getgid_w() == c.rgid
+            && users::getegid_w() == c.egid
+    });
     sayln!("ids_w same ", Word::from(u8::from(same)));
     let me = trystd::process::id();
     let cred = users::cred_w(Some(opaque(Word::new(me.into())))).ok();
-    let same = cred.is_some() && cred == users::cred(Some(me)).ok();
+    let same = cred.is_some() && cred == users::cred_w(None).ok();
     sayln!("cred_w same ", Word::from(u8::from(same)));
     let cut = opaque(Word::new(4_294_967_296));
     let mut line = Line::new();
@@ -620,11 +632,20 @@ fn user_words() {
         };
         line.print().ok();
     }
-    let had = users::cred(None).ok();
+    let had = users::cred_w(None).ok();
+    // Root's ids past an i32 are stored and read back whole, never cut
+    // to root's 0; a negative one is still refused, by the kernel.
+    result("setresuid_w 2^32 getuid_w", users::setresuid_w(Some(cut), None, None).map(|_| users::getuid_w()));
+    users::setresuid_w(Some(users::ROOT_W), None, None).ok();
+    result("setresgid_w 2^32 getgid_w", users::setresgid_w(Some(cut), None, None).map(|_| users::getgid_w()));
+    users::setresgid_w(Some(Word::ZERO), None, None).ok();
+    let last = |c: users::Cred| c.groups().last().copied().unwrap_or(-Word::ONE);
+    let r = users::setgroups_w(&[Word::ZERO, cut]).and_then(|_| users::cred_w(None)).map(last);
+    result("setgroups_w 2^32 last", r);
     let tries = [
-        ("setresuid_w 2^32", users::setresuid_w(Some(opaque(Word::new(4_294_967_296))), None, None)),
+        ("setresuid_w -2", users::setresuid_w(Some(opaque(Word::new(-2))), None, None)),
         ("setgroups_w ten", users::setgroups_w(&[Word::ZERO; 10])),
-        ("setgroups_w 2^32", users::setgroups_w(&[Word::ZERO, opaque(Word::new(4_294_967_296))])),
+        ("setgroups_w -2", users::setgroups_w(&[Word::ZERO, opaque(Word::new(-2))])),
     ];
     for (name, r) in tries {
         let mut line = Line::new();
@@ -637,7 +658,7 @@ fn user_words() {
     }
     // The groups as they were, should a try have changed them.
     if let Some(c) = had {
-        users::setgroups(c.groups()).ok();
+        users::setgroups_w(c.groups()).ok();
     }
     // None keeps an id (KEEP_ID), rather than setting one that root's 0
     // happens to equal: the real id to 7, then the effective one with the
@@ -654,10 +675,36 @@ fn user_words() {
     let all = a && b && kept && c && back && d;
     sayln!("setresuid_w keeps ", Word::from(u8::from(all)));
     let root = users::user_by_uid_w(users::ROOT_W).map(|u| u.name);
-    let same = root.is_some() && root == users::user_by_uid(users::ROOT).map(|u| u.name);
+    let same = root.as_deref() == Some("root");
     sayln!("user_by_uid_w root ", Word::from(u8::from(same)));
     let none = users::user_by_uid_w(cut + users::ROOT_W).is_none();
     sayln!("user_by_uid_w 2^32 none ", Word::from(u8::from(none)));
+}
+
+/// `redges serve`: a server registered with a version past an i32, which
+/// answers one call with a value past an i32.
+fn serve() -> io::Result<()> {
+    sys::register_w(b"redges\0", opaque(Word::new(4_294_967_301)))?;
+    if let sys::ReceivedW::Call { from, .. } = sys::receive_w() {
+        sys::reply_w(from, opaque(Word::new(4_294_967_303)))?;
+    }
+    Ok(())
+}
+
+/// `register_w`'s version and `reply_w`'s value reach the other side
+/// whole (#223): read with the word calls, not cut to 32 bits.
+fn server_words() -> io::Result<()> {
+    let mut child = trystd::process::Command::new("redges").arg("serve").spawn()?;
+    let name: &'static [u8] = b"redges\0";
+    let at = sys::len_w(name.as_ptr() as usize);
+    let pid = sys::call_w(sys::word::SYS_LOOKUP, &[at, sys::word::LOOKUP_WAIT]);
+    sayln!("register_w 2^32 + 5 version ", sys::more_w(0));
+    // A client of protocol 5 must not take version 2^32 + 5 for its own.
+    let five = sys::Server::new(b"redges\0", 5);
+    result("Server 5 of 2^32 + 5", five.pid_w());
+    result("reply_w 2^32 + 7", sys::server_call_w(pid, Word::ZERO, &[]));
+    child.wait()?;
+    Ok(())
 }
 
 /// A sleep to a double-word time past +H27 (`redges wide`), where the

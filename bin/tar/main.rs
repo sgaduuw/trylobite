@@ -25,9 +25,11 @@
 //! failed (said on standard error).
 #![no_std]
 
+use trynum::Word;
 use trystd::fs::{self, File, OpenOptions};
+use trystd::io::form::Right;
 use trystd::prelude::*;
-use trystd::sys;
+use trystd::sys::{index, word};
 use trystd::time::SystemTime;
 
 trystd::main!(run);
@@ -57,7 +59,7 @@ struct Tar<'a> {
     /// standard output.
     to_stderr: bool,
     /// The archive's inode, when it is a file, so -c leaves it out.
-    archive_ino: Option<i32>,
+    archive_ino: Option<Word>,
     /// -x: only these members, and what they hold.
     only: &'a [&'a str],
     failed: bool,
@@ -110,21 +112,24 @@ fn read_full<R: Read>(from: &mut R, buf: &mut [u8]) -> io::Result<bool> {
     Ok(true)
 }
 
-/// `n` in octal, `width - 1` digits and a 0 after, into the field.
-fn octal(h: &mut Header, (at, width): (usize, usize), mut n: u64) {
+const EIGHT: Word = Word::new(8);
+
+/// `n` (0 or more) in octal, `width - 1` digits and a 0 after, into the field.
+fn octal(h: &mut Header, (at, width): (usize, usize), mut n: Word) {
     h[at + width - 1] = 0;
     for i in (0..width - 1).rev() {
-        h[at + i] = b'0' + (n & 7) as u8;
-        n >>= 3;
+        h[at + i] = b'0' + n.wrapping_rem(EIGHT).to_u8().unwrap_or(0);
+        n = n.wrapping_div(EIGHT);
     }
 }
 
-/// The octal number in a field, up to a space or 0.
-fn read_octal(h: &Header, (at, width): (usize, usize)) -> Option<u64> {
-    let mut n: u64 = 0;
+/// The octal number in a field, up to a space or 0: None for another
+/// character, or one past a word.
+fn read_octal(h: &Header, (at, width): (usize, usize)) -> Option<Word> {
+    let mut n = Word::ZERO;
     for &c in h[at..at + width].iter().skip_while(|&&c| c == b' ') {
         match c {
-            b'0'..=b'7' => n = (n << 3) | (c - b'0') as u64,
+            b'0'..=b'7' => n = n.checked_mul(EIGHT)?.checked_add(Word::from(c - b'0'))?,
             b' ' | 0 => break,
             _ => return None,
         }
@@ -134,12 +139,20 @@ fn read_octal(h: &Header, (at, width): (usize, usize)) -> Option<u64> {
 
 /// What the header's checksum is: the sum of its trytes as bytes, with
 /// its own field counted as spaces.
-fn checksum(h: &Header) -> u64 {
+fn checksum(h: &Header) -> Word {
     let field = CHKSUM.0..CHKSUM.0 + CHKSUM.1;
-    h.iter()
-        .enumerate()
-        .map(|(i, &c)| if field.contains(&i) { b' ' as u64 } else { c as u64 })
-        .sum()
+    let sum: usize = h.iter().enumerate().map(|(i, &c)| usize::from(if field.contains(&i) { b' ' } else { c })).sum();
+    Word::from_usize(sum).unwrap_or(Word::ZERO)
+}
+
+/// A mode's bits, for the binary masks below.
+fn bits(mode: Word) -> usize {
+    mode.to_usize().unwrap_or(0)
+}
+
+/// Bits as a mode.
+fn mode(bits: usize) -> Word {
+    Word::from_usize(bits).unwrap_or(Word::ZERO)
 }
 
 /// A member's name, prefix and name joined, into `buf`.
@@ -165,7 +178,7 @@ fn member_name<'a>(h: &Header, buf: &'a mut [u8; 256]) -> &'a [u8] {
 fn names(path: &[u8]) -> io::Result<Vec<u8>> {
     let mut names: Vec<u8> = Vec::new();
     let dir = File::open(path)?;
-    let mut name = [0u8; sys::NAME_MAX as usize + 1];
+    let mut name = [0u8; index::NAME_MAX + 1];
     while let Some(n) = dir.read_name(&mut name)? {
         if n != b"." && n != b".." {
             names.extend_from_slice(n);
@@ -235,7 +248,7 @@ impl Tar<'_> {
                 return Ok(false);
             }
         };
-        if Some(meta.ino()) == self.archive_ino {
+        if Some(meta.ino_w()) == self.archive_ino {
             // As GNU tar: a note, not a failure.
             Line::new().str("tar: ").bytes(path).str(": is the archive; not dumped").eprint();
             return Ok(false);
@@ -255,12 +268,12 @@ impl Tar<'_> {
         if self.verbose {
             self.say(&name);
         }
-        let (kind, size) = if meta.is_dir() { (DIRECTORY, 0) } else { (REGULAR, meta.len()) };
-        octal(&mut h, MODE, meta.mode() as u64);
-        octal(&mut h, UID, meta.uid().max(0) as u64);
-        octal(&mut h, GID, meta.gid().max(0) as u64);
+        let (kind, size) = if meta.is_dir() { (DIRECTORY, Word::ZERO) } else { (REGULAR, meta.len_w()) };
+        octal(&mut h, MODE, meta.mode_w());
+        octal(&mut h, UID, meta.uid_w().max(Word::ZERO));
+        octal(&mut h, GID, meta.gid_w().max(Word::ZERO));
         octal(&mut h, SIZE, size);
-        octal(&mut h, MTIME, meta.modified().map_or(0, |t| t.unix_seconds().max(0) as u64));
+        octal(&mut h, MTIME, meta.modified().map_or(Word::ZERO, |t| t.unix_seconds_w().max(Word::ZERO)));
         h[TYPEFLAG] = kind;
         h[MAGIC.0..MAGIC.0 + MAGIC.1].copy_from_slice(b"ustar\x0000");
         let sum = checksum(&h);
@@ -281,12 +294,12 @@ impl Tar<'_> {
         out.write_all(&h)?;
         // The data, record by record; a file that is shorter than it said
         // is padded, so the archive stays whole.
-        let mut left = size;
+        let mut left = size.to_usize().unwrap_or(0);
         let mut short = false;
         while left > 0 {
             let mut rec: Header = [0; RECORD];
             if !short {
-                let want = left.min(RECORD as u64) as usize;
+                let want = left.min(RECORD);
                 let mut n = 0;
                 while n < want {
                     match file.read(&mut rec[n..want]) {
@@ -301,7 +314,7 @@ impl Tar<'_> {
                 short = n < want;
             }
             out.write_all(&rec)?;
-            left = left.saturating_sub(RECORD as u64);
+            left = left.saturating_sub(RECORD);
         }
         Ok(false)
     }
@@ -343,7 +356,8 @@ impl Tar<'_> {
             if !read_full(from, &mut h)? || h.iter().all(|&c| c == 0) {
                 return Ok(()); // the end, or its first empty record
             }
-            let (Some(size), Some(sum)) = (read_octal(&h, SIZE), read_octal(&h, CHKSUM)) else {
+            let size = read_octal(&h, SIZE).and_then(Word::to_usize);
+            let (Some(size), Some(sum)) = (size, read_octal(&h, CHKSUM)) else {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "not a tar archive"));
             };
             if sum != checksum(&h) {
@@ -353,11 +367,11 @@ impl Tar<'_> {
             let name = member_name(&h, &mut buf);
             let kind = h[TYPEFLAG];
             let is_dir = kind == DIRECTORY || (kind != REGULAR && name.last() == Some(&b'/'));
-            let records = size.div_ceil(RECORD as u64);
+            let records = size.div_ceil(RECORD);
             if !extract {
                 let mut line = Line::new();
                 if self.verbose {
-                    line.str(if is_dir { "d " } else { "- " }).num_right(size as i64, 8).byte(b' ');
+                    line.str(if is_dir { "d " } else { "- " }).emit(Right(size, 8)).byte(b' ');
                 }
                 line.bytes(name).print()?;
                 self.skip(from, records)?;
@@ -386,7 +400,7 @@ impl Tar<'_> {
                 continue;
             }
             if is_dir {
-                let mode = read_octal(&h, MODE).map_or(sys::MODE_MKDIR as u32, |m| m as u32);
+                let mode = read_octal(&h, MODE).unwrap_or(word::MODE_MKDIR);
                 self.make_dirs(&path, Some(mode));
                 self.skip(from, records)?;
                 restore(&h, &path);
@@ -402,7 +416,7 @@ impl Tar<'_> {
         }
     }
 
-    fn skip(&mut self, from: &mut Archive, records: u64) -> io::Result<()> {
+    fn skip(&mut self, from: &mut Archive, records: usize) -> io::Result<()> {
         let mut rec: Header = [0; RECORD];
         for _ in 0..records {
             if !read_full(from, &mut rec)? {
@@ -419,15 +433,14 @@ impl Tar<'_> {
     /// keep a descriptor, before the members meant to be private arrive.
     /// `restore` gives the whole mode right after. One there already is
     /// fine.
-    fn make_dirs(&mut self, path: &[u8], whole: Option<u32>) {
+    fn make_dirs(&mut self, path: &[u8], whole: Option<Word>) {
         for (i, &c) in path.iter().enumerate() {
             if c == b'/' && i > 0 {
                 let _ = fs::create_dir(&path[..i]);
             }
         }
-        if let Some(mode) = whole {
-            let mode = mode & sys::UMASK_MAX as u32;
-            if let Err(e) = fs::DirBuilder::new().mode(mode).create(path) {
+        if let Some(m) = whole {
+            if let Err(e) = fs::DirBuilder::new().mode_w(self::mode(bits(m) & index::UMASK_MAX)).create(path) {
                 if !fs::metadata(path).is_ok_and(|m| m.is_dir()) {
                     self.complain(path, &e);
                 }
@@ -439,11 +452,11 @@ impl Tar<'_> {
     /// the rest, which `restore` gives after the data is in) so that a
     /// private member is never readable or writable by others while it is
     /// written; a file that is there already keeps its mode until `restore`.
-    fn extract_file(&mut self, from: &mut Archive, h: &Header, path: &[u8], size: u64) -> io::Result<()> {
+    fn extract_file(&mut self, from: &mut Archive, h: &Header, path: &[u8], size: usize) -> io::Result<()> {
         let mut open = OpenOptions::new();
         open.write(true).create(true).truncate(true);
-        if let Some(mode) = read_octal(h, MODE) {
-            open.mode(mode as u32 & sys::UMASK_MAX as u32);
+        if let Some(m) = read_octal(h, MODE) {
+            open.mode_w(mode(bits(m) & index::UMASK_MAX));
         }
         let mut file = match open.open(path) {
             Ok(f) => Some(f),
@@ -458,14 +471,14 @@ impl Tar<'_> {
             if !read_full(from, &mut rec)? {
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the archive ends inside a member"));
             }
-            let n = left.min(RECORD as u64) as usize;
+            let n = left.min(RECORD);
             if let Some(f) = &mut file {
                 if let Err(e) = f.write_all(&rec[..n]) {
                     self.complain(path, &e);
                     file = None;
                 }
             }
-            left -= n as u64;
+            left -= n;
         }
         Ok(())
     }
@@ -474,25 +487,24 @@ impl Tar<'_> {
 /// Give what was taken out the header's mode and modification time,
 /// as far as the filesystem allows.
 fn restore(h: &Header, path: &[u8]) {
-    if let Some(mode) = read_octal(h, MODE) {
+    if let Some(m) = read_octal(h, MODE) {
         // As GNU tar does: a directory keeps the setgid bit it inherited
         // from a setgid parent, so what goes in it takes that group too.
-        let kept = fs::metadata(path)
-            .map_or(0, |m| if m.is_dir() { m.mode() & sys::MODE_SETGID as u32 } else { 0 });
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode as u32 | kept));
+        let kept = fs::metadata(path).map_or(0, |m| if m.is_dir() { bits(m.mode_w()) & index::MODE_SETGID } else { 0 });
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode_w(mode(bits(m) | kept)));
     }
     if let Some(secs) = read_octal(h, MTIME) {
-        let t = SystemTime::from_unix_seconds(secs as i64);
+        let t = SystemTime::from_unix_seconds_w(secs);
         let _ = fs::set_times(path, fs::FileTimes::new().set_modified(t));
     }
 }
 
-fn usage() -> i32 {
+fn usage() -> Word {
     Line::new().str("usage: tar -c|-t|-x [-v] [-f ARCHIVE] [PATH]...").eprint();
-    2
+    Word::new(2)
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut args = env::args().skip(1).peekable();
     let (mut mode, mut verbose, mut archive) = (0u8, false, "-");
     let mut first = true;
@@ -521,19 +533,19 @@ fn run() -> i32 {
     let done = if mode == b'c' {
         if paths.is_empty() {
             Line::new().str("tar: refusing to make an empty archive").eprint();
-            return 2;
+            return Word::new(2);
         }
         let mut out = if std {
             Archive::Std
         } else {
             match File::create(archive) {
                 Ok(f) => {
-                    tar.archive_ino = fs::metadata(archive).ok().map(|m| m.ino());
+                    tar.archive_ino = fs::metadata(archive).ok().map(|m| m.ino_w());
                     Archive::File(f)
                 }
                 Err(e) => {
                     tar.complain(archive.as_bytes(), &e);
-                    return 2;
+                    return Word::new(2);
                 }
             }
         };
@@ -547,7 +559,7 @@ fn run() -> i32 {
                 Ok(f) => Archive::File(f),
                 Err(e) => {
                     tar.complain(archive.as_bytes(), &e);
-                    return 2;
+                    return Word::new(2);
                 }
             }
         };
@@ -557,5 +569,5 @@ fn run() -> i32 {
     if let Err(e) = done {
         tar.complain(archive.as_bytes(), &e);
     }
-    if tar.failed { 2 } else { 0 }
+    if tar.failed { Word::new(2) } else { Word::ZERO }
 }

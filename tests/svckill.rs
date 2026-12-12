@@ -9,31 +9,33 @@
 //! yield, or on after that, only kept a one-hart machine from finishing.
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
+use trystd::sys::word;
 use trystd::{os, process, signal, thread, users};
 
 trystd::main!(run);
 
 /// Tries between looks at the process table, which costs a call a slot.
-const TRIES: u32 = 64;
+const TRIES: usize = 64;
 
-fn run() -> i32 {
-    let me = process::id();
-    let Some(parent) = os::process(me).and_then(|p| p.parent) else {
-        return 1;
+fn run() -> Word {
+    let me = process::id_w();
+    let Some(parent) = os::process_w(me).and_then(|p| p.parent_w()) else {
+        return Word::ONE;
     };
-    let Ok(mine) = users::cred(None) else { return 1 };
+    let Ok(mine) = users::cred_w(None) else { return Word::ONE };
     let _ = Line::new().str("svckill running").print();
-    let mut tries = 0u32;
+    let mut tries = 0usize;
     loop {
-        if signal::kill(parent as i32, signal::SIGKILL).is_ok() {
-            let _ = Line::new().str("svckill killed ").num(parent as i64).print();
-            return 0;
+        if signal::kill_w(parent, word::SIGKILL).is_ok() {
+            sayln!("svckill killed ", parent);
+            return Word::ZERO;
         }
         tries += 1;
         if tries % TRIES == 0 && past(me, parent, mine.ruid) {
             let _ = Line::new().str("svckill refused").print();
-            return 0;
+            return Word::ZERO;
         }
         thread::yield_now();
     }
@@ -41,7 +43,7 @@ fn run() -> i32 {
 
 /// Whether svcd (`parent`) has started another service and has a real
 /// user id other than `ruid`: the moment has passed.
-fn past(me: u32, parent: u32, ruid: u32) -> bool {
-    let sibling = os::processes().any(|(pid, p)| pid != me && p.parent == Some(parent));
-    sibling && users::cred(Some(parent)).is_ok_and(|c| c.ruid != ruid)
+fn past(me: Word, parent: Word, ruid: Word) -> bool {
+    let sibling = os::processes_w().any(|(pid, p)| pid != me && p.parent_w() == Some(parent));
+    sibling && users::cred_w(Some(parent)).is_ok_and(|c| c.ruid != ruid)
 }

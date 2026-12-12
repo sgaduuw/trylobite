@@ -14,6 +14,7 @@ from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 from tools.fs import L
 
 REDGES = ROOT / "tests" / "redges.rs"
+REXIT = ROOT / "tests" / "rexit.rs"
 WORD_MAX = (3**27 - 1) // 2
 TIMEH_TICKS = 3**27
 
@@ -42,8 +43,9 @@ def session(shell, typed: str, clock=None) -> str:
     result = run_image(
         shell,
         input=typed,
-        # users: /etc/passwd, for the user lookups.
-        disk=bin_disk(programs=(REDGES,), users=True),
+        # users: /etc/passwd, for the user lookups; rexit returns a Word
+        # past an i32 from its run.
+        disk=bin_disk(programs=(REDGES, REXIT), users=True),
         max_steps=60_000_000,
         clock=clock,
     )
@@ -102,8 +104,9 @@ def fs_words_model() -> list[str]:
         "from_mode_w -1 4294967295",
         "set_permissions from_mode_w 2^32 + 0o644 invalid argument",
         "set_permissions from_mode_w kept mode 1",
-        "chown_w 2^32 - 1 invalid argument",
+        "chown_w 2^32 owner 4294967296 group 4294967297",
         "chown_w 7 owner 7",
+        "chown_w -2 invalid argument",
         "umask_w -1 invalid argument",
         f"umask_w 0o27 {0o22}",
         f"get_umask_w {0o27}",
@@ -146,7 +149,8 @@ def test_integers_at_their_edges(shell):
     # process's word twins: past an i32 is refused, or a failure.
     want += ["id_w same 1", "child id_w same 1"]
     want += ["signal_w 2^32 + 15 invalid argument"]
-    want += ["exit_w 2^32 code_w 1", "exit_w 2^32 not signalled 1"]
+    want += ["exit_w 2^32 code_w 4294967296", "exit_w 2^32 not signalled 1"]
+    want += ["Termination 2^32 code_w 4294967296"]
     want += ["of_w 2^32 + me none 1", "of_w me 1", "group_w same 1"]
     no_proc = "no such process or program"
     want += [f"group_w 2^32 + me {no_proc}", f"group_w -1 {no_proc}"]
@@ -182,9 +186,12 @@ def test_integers_at_their_edges(shell):
     want += ["cred_w 2^32 + me no such process or program"]
     want += ["cred_w 2^32 - 1 no such process or program"]
     want += ["cred_w 2^31 no such process or program"]
-    # Ids stay at i32 until #223 widens them with the readers (#241).
-    want += ["setresuid_w 2^32 invalid argument", "setgroups_w ten invalid argument"]
-    want += ["setgroups_w 2^32 invalid argument"]
+    # Ids past an i32 are read back whole (#223): never cut to root's 0.
+    want += ["setresuid_w 2^32 getuid_w 4294967296"]
+    want += ["setresgid_w 2^32 getgid_w 4294967296"]
+    want += ["setgroups_w 2^32 last 4294967296"]
+    want += ["setresuid_w -2 invalid argument", "setgroups_w ten invalid argument"]
+    want += ["setgroups_w -2 invalid argument"]
     want += ["setresuid_w keeps 1"]
     want += ["user_by_uid_w root 1", "user_by_uid_w 2^32 none 1"]
     # A call's number and arguments reach the kernel whole (#241): getpid
@@ -193,6 +200,9 @@ def test_integers_at_their_edges(shell):
     want += ["call_w arg 2147483648 8", "call_w arg -2147483649 8"]
     want += ["call_w arg max 8", f"call_w number 2^32 + getpid {L['E_NOCALL']}"]
     want += [f"call_w proc -5 {L['E_NOPROC']}"]
+    # A server's version and its answer reach the other side whole.
+    want += ["register_w 2^32 + 5 version 4294967301"]
+    want += [f"Server 5 of 2^32 + 5 {no_proc}", "reply_w 2^32 + 7 4294967303"]
     want += ["$ "]
     assert out == "\n".join(want) + "\n", out
 

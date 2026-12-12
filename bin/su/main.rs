@@ -12,13 +12,14 @@
 extern crate alloc;
 
 use trycrypto::password;
+use trynum::Word;
 use trystd::prelude::*;
 use trystd::process::Command;
 use trystd::{env, users};
 
 trystd::main!(run);
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut name = None;
     let mut command = None;
     let mut args = env::args().skip(1);
@@ -35,29 +36,29 @@ fn run() -> i32 {
     let name = name.unwrap_or("root");
     let Some(user) = users::user_by_name(name) else {
         Line::new().str("su: no such user: ").str(name).eprint();
-        return 1;
+        return Word::ONE;
     };
-    if users::geteuid() != users::ROOT {
+    if users::geteuid_w() != users::ROOT_W {
         Line::new().str("su: must be setuid root").eprint();
-        return 1;
+        return Word::ONE;
     }
-    if users::getuid() != users::ROOT {
+    if users::getuid_w() != users::ROOT_W {
         let hash = users::shadow_hash(&user.name).unwrap_or_default();
         if hash.is_empty() {
             Line::new().str("su: ").str(&user.name).str(" has no password; set one with passwd").eprint();
-            return 1;
+            return Word::ONE;
         }
         let Some(typed) = users::ask("Password: ", false) else {
-            return 1;
+            return Word::ONE;
         };
         if !password::verify(typed.as_bytes(), &hash) {
             Line::new().str("su: incorrect password").eprint();
-            return 1;
+            return Word::ONE;
         }
     }
     if users::become_user(&user).is_err() {
         Line::new().str("su: cannot become ").str(&user.name).eprint();
-        return 1;
+        return Word::ONE;
     }
     let shell = if user.shell.is_empty() { "/bin/sh" } else { user.shell.as_str() };
     let home = if user.home.is_empty() { "/" } else { user.home.as_str() };
@@ -72,15 +73,15 @@ fn run() -> i32 {
         .env("SHELL", shell)
         .status();
     match status {
-        Ok(status) => status.code().unwrap_or(1),
+        Ok(status) => status.code_w().unwrap_or(Word::ONE),
         Err(_) => {
             Line::new().str("su: cannot start ").str(shell).eprint();
-            1
+            Word::ONE
         }
     }
 }
 
-fn usage() -> i32 {
+fn usage() -> Word {
     Line::new().str("usage: su [-c COMMAND] [NAME]").eprint();
-    2
+    Word::new(2)
 }

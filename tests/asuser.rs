@@ -4,24 +4,25 @@
 //! It must be started as root.
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
 use trystd::process::Command;
 use trystd::users;
 
 trystd::main!(run);
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut args = env::args().skip(1);
-    let uid = args.next().and_then(|a| a.parse::<u32>().ok());
-    let gid = args.next().and_then(|a| a.parse::<u32>().ok());
+    let uid = args.next().and_then(users::id);
+    let gid = args.next().and_then(users::id);
     let (Some(uid), Some(gid), Some(cmd)) = (uid, gid, args.next()) else {
         Line::new().str("usage: asuser UID GID COMMAND [ARG...]").eprint();
-        return 2;
+        return Word::new(2);
     };
-    let became = users::setgroups(&[]).and_then(|_| users::setgid(gid)).and_then(|_| users::setuid(uid));
+    let became = users::setgroups_w(&[]).and_then(|_| users::setgid_w(gid)).and_then(|_| users::setuid_w(uid));
     if let Err(e) = became {
         Line::new().str("asuser: ").error(&e).eprint();
-        return 1;
+        return Word::ONE;
     }
     // As the shell would find it: a bare name in /bin.
     let mut path = String::from(cmd);
@@ -29,10 +30,10 @@ fn run() -> i32 {
         path = String::from("/bin/") + cmd;
     }
     match Command::new(&path).args(args).status() {
-        Ok(s) => s.code().unwrap_or(1),
+        Ok(s) => s.code_w().unwrap_or(Word::ONE),
         Err(e) => {
             Line::new().str("asuser: ").str(cmd).str(": ").error(&e).eprint();
-            127
+            Word::new(127)
         }
     }
 }

@@ -4,18 +4,19 @@
 //! error, with the number) or output fails.
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
 use trystd::users;
 
 trystd::main!(run);
 
-fn run() -> i32 {
-    let uid = users::geteuid();
-    match users::user_by_uid(uid) {
-        Some(u) => Line::new().str(&u.name).print().is_err() as i32,
+fn run() -> Word {
+    let uid = users::geteuid_w();
+    match users::user_by_uid_w(uid) {
+        Some(u) => Word::from(u8::from(Line::new().str(&u.name).print().is_err())),
         None => {
-            Line::new().str("whoami: cannot find name for user ID ").num(uid as i64).eprint();
-            1
+            esayln!("whoami: cannot find name for user ID ", uid);
+            Word::ONE
         }
     }
 }

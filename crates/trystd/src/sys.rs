@@ -384,9 +384,11 @@ impl Server {
     pub fn pid(&self) -> crate::io::Result<i32> {
         let mut pid = self.pid.load(Ordering::Relaxed);
         if pid == UNKNOWN {
-            let found = call(SYS_LOOKUP, &[self.name.as_ptr() as i32, LOOKUP_NOW]);
-            let ok = found >= 0 && more(0) == self.protocol;
-            pid = if ok { found } else { E_NOPROC };
+            // The version read whole (#223): cut to an i32, 2^32 + 5 would
+            // pass for 5.
+            let found = call_w(word::SYS_LOOKUP, &[len_w(self.name.as_ptr() as usize), word::LOOKUP_NOW]);
+            let ok = found >= Word::ZERO && more_w(0) == from_i32(self.protocol);
+            pid = if ok { found.to_i32().unwrap_or(E_NOPROC) } else { E_NOPROC };
             self.pid.store(pid, Ordering::Relaxed);
         }
         check(pid)

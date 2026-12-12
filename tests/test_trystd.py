@@ -60,6 +60,8 @@ def test_files_directories_and_processes_from_rust(shell):
         "as 7 exit 0\n"
         "uid=8 gid=6 euid=7 egid=5 groups=6\n"
         "as 7 5 8 6 exit 0\n"
+        "uid=4294967296 gid=0 euid=4294967295 groups=0\n"
+        "as 2^32 - 1 exit 0\n"
         "os me rstd run\n"
         'os init Some(("init", None))\n'
         "os info true true 0.1.0\n"

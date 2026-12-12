@@ -4,20 +4,21 @@
 //! starting each service.
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
 use trystd::{os, process, thread, users};
 
 trystd::main!(run);
 
-fn run() -> i32 {
-    let Some(parent) = os::process(process::id()).and_then(|p| p.parent) else {
-        return 1;
+fn run() -> Word {
+    let Some(parent) = os::process_w(process::id_w()).and_then(|p| p.parent_w()) else {
+        return Word::ONE;
     };
     thread::sleep_ticks(2_000_000);
-    let Ok(c) = users::cred(Some(parent)) else { return 1 };
+    let Ok(c) = users::cred_w(Some(parent)) else { return Word::ONE };
     let mut line = Line::new();
-    line.str("svcparent uid=").num(c.ruid as i64).byte(b',').num(c.euid as i64).byte(b',').num(c.suid as i64);
-    line.str(" gid=").num(c.rgid as i64).byte(b',').num(c.egid as i64).byte(b',').num(c.sgid as i64);
-    line.str(" groups=").num(c.groups().len() as i64);
-    line.print().is_err() as i32
+    line.str("svcparent uid=").emit(c.ruid).byte(b',').emit(c.euid).byte(b',').emit(c.suid);
+    line.str(" gid=").emit(c.rgid).byte(b',').emit(c.egid).byte(b',').emit(c.sgid);
+    line.str(" groups=").emit(c.groups().len());
+    Word::from(u8::from(line.print().is_err()))
 }

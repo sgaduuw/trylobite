@@ -6,19 +6,20 @@
 //! USER that is not there (said on standard error) or failing output.
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
 use trystd::users::{self, User};
 
 trystd::main!(run);
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut args = env::args().skip(1);
     let (first, more) = (args.next(), args.next());
     let mut line = Line::new();
     match (first, more) {
         (None, _) => {
-            let c = users::cred(None).ok();
-            let Some(c) = c else { return 1 };
+            let c = users::cred_w(None).ok();
+            let Some(c) = c else { return Word::ONE };
             let known = users::users();
             ids(&mut line, &known, "uid=", c.ruid);
             ids_group(&mut line, " gid=", c.rgid);
@@ -40,13 +41,13 @@ fn run() -> i32 {
         (Some(name), None) => {
             let Some(u) = users::user_by_name(name) else {
                 Line::new().str("id: ").str(name).str(": no such user").eprint();
-                return 1;
+                return Word::ONE;
             };
-            line.str("uid=").num(u.uid as i64).byte(b'(').str(&u.name).byte(b')');
+            line.str("uid=").emit(u.uid).byte(b'(').str(&u.name).byte(b')');
             ids_group(&mut line, " gid=", u.gid);
             line.str(" groups=");
             group(&mut line, u.gid);
-            for g in users::groups_of(&u.name) {
+            for g in users::groups_of_w(&u.name) {
                 if g != u.gid {
                     line.byte(b',');
                     group(&mut line, g);
@@ -55,29 +56,29 @@ fn run() -> i32 {
         }
         _ => {
             Line::new().str("usage: id [USER]").eprint();
-            return 2;
+            return Word::new(2);
         }
     }
-    line.print().is_err() as i32
+    Word::from(u8::from(line.print().is_err()))
 }
 
 /// `what`, the user id and its name in brackets, if it has one.
-fn ids(line: &mut Line, known: &[User], what: &str, uid: u32) {
-    line.str(what).num(uid as i64);
+fn ids(line: &mut Line, known: &[User], what: &str, uid: Word) {
+    line.str(what).emit(uid);
     if let Some(u) = known.iter().find(|u| u.uid == uid) {
         line.byte(b'(').str(&u.name).byte(b')');
     }
 }
 
-fn ids_group(line: &mut Line, what: &str, gid: u32) {
+fn ids_group(line: &mut Line, what: &str, gid: Word) {
     line.str(what);
     group(line, gid);
 }
 
 /// A group id and its name in brackets, if it has one.
-fn group(line: &mut Line, gid: u32) {
-    line.num(gid as i64);
-    if let Some(g) = users::group_by_gid(gid) {
+fn group(line: &mut Line, gid: Word) {
+    line.emit(gid);
+    if let Some(g) = users::group_by_gid_w(gid) {
         line.byte(b'(').str(&g.name).byte(b')');
     }
 }

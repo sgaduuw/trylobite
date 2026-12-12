@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use trynum::Word;
 
 use crate::io::{self, Read, Seek, SeekFrom, Write};
-use crate::sys::{self, CPath, FS, Words, word};
+use crate::sys::{self, CPath, FS, Words, index, word};
 use crate::time::SystemTime;
 
 /// A descriptor this program owns: closed when it is dropped.
@@ -368,8 +368,8 @@ pub struct Metadata {
     links: i32,
     len: u64,
     mode: u32,
-    uid: i32,
-    gid: i32,
+    uid: Word,
+    gid: Word,
     blocks: i32,
     atime: SystemTime,
     mtime: SystemTime,
@@ -418,16 +418,6 @@ impl Metadata {
         self.mode
     }
 
-    /// Its owner.
-    pub fn uid(&self) -> i32 {
-        self.uid
-    }
-
-    /// Its group.
-    pub fn gid(&self) -> i32 {
-        self.gid
-    }
-
     /// The disk blocks its data takes.
     pub fn blocks(&self) -> i32 {
         self.blocks
@@ -452,12 +442,14 @@ impl Metadata {
         Word::new(self.mode.into())
     }
 
+    /// Its owner, whole.
     pub fn uid_w(&self) -> Word {
-        sys::from_i32(self.uid)
+        self.uid
     }
 
+    /// Its group, whole.
     pub fn gid_w(&self) -> Word {
-        sys::from_i32(self.gid)
+        self.gid
     }
 
     pub fn blocks_w(&self) -> Word {
@@ -542,8 +534,8 @@ pub fn metadata<P: AsRef<[u8]>>(path: P) -> io::Result<Metadata> {
         links: words.word(sys::ST_LINKS),
         len: words.word(sys::ST_SIZE) as u64,
         mode: words.word(sys::ST_MODE) as u32,
-        uid: words.word(sys::ST_UID),
-        gid: words.word(sys::ST_GID),
+        uid: words.word_w(index::ST_UID),
+        gid: words.word_w(index::ST_GID),
         blocks: words.word(sys::ST_BLOCKS),
         atime: time(sys::ST_ATIME),
         mtime: time(sys::ST_MTIME),
@@ -559,20 +551,11 @@ pub fn set_permissions<P: AsRef<[u8]>>(path: P, perm: Permissions) -> io::Result
 }
 
 /// Give the file at `path` an owner and group (FS_CHOWN), as Unix's
-/// std::os::unix::fs::chown; None leaves one as it is.
-pub fn chown<P: AsRef<[u8]>>(path: P, uid: Option<i32>, gid: Option<i32>) -> io::Result<()> {
-    let path = CPath::new(path.as_ref())?;
-    let (uid, gid) = (uid.unwrap_or(-1), gid.unwrap_or(-1));
-    FS.call(sys::FS_CHOWN, &[path.ptr(), uid, gid]).map(|_| ())
-}
-
-/// `chown` in words: an id outside 0 to i32::MAX (or KEEP_ID) is E_INVAL
-/// (`users::check_id`): ids stay at i32 until #223.
+/// std::os::unix::fs::chown; None leaves one as it is. A negative id is
+/// E_INVAL.
 pub fn chown_w<P: AsRef<[u8]>>(path: P, uid: Option<Word>, gid: Option<Word>) -> io::Result<()> {
     let path = CPath::new(path.as_ref())?;
     let id = |v: Option<Word>| v.unwrap_or(word::KEEP_ID);
-    crate::users::check_id(id(uid))?;
-    crate::users::check_id(id(gid))?;
     FS.call_w(word::FS_CHOWN, &[path.ptr_w(), id(uid), id(gid)]).map(|_| ())
 }
 

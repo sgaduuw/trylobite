@@ -7734,7 +7734,9 @@ trystd's word calls take the same road as fsd's
   `setgroups_w` refuse an id outside 0 to i32::MAX with `E_INVAL`
   (`users::check_id`; `KEEP_ID` still keeps one); `setgroups_w`, which
   took groups whole since #221, checks each before the call. #223 widens
-  ids together with the readers (Eelco's decision).
+  ids together with the readers (Eelco's decision). *Done in #223's ids
+  PR (2026-12-12): trystd reads and sets ids whole, and the refusal is
+  gone.*
 - **A signal handler calls on words of its own.** The words hold the
   call a signal cut short, for `syscall` to make again; a handler's own
   call wrote over them, so a recv came back as the handler's last call

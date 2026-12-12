@@ -8,7 +8,9 @@
 //! PATH cannot be listed (said on standard error).
 #![no_std]
 
+use trynum::Word;
 use trystd::fs::{self, Metadata};
+use trystd::io::form::{Pad0, Right};
 use trystd::prelude::*;
 use trystd::time::Utc;
 
@@ -19,7 +21,7 @@ struct Opts {
     all: bool,
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut opts = Opts { long: false, all: false };
     let mut paths = 0;
     for arg in env::args().skip(1) {
@@ -31,7 +33,7 @@ fn run() -> i32 {
                         b'a' => opts.all = true,
                         _ => {
                             Line::new().str("usage: ls [-l] [-a] [PATH...]").eprint();
-                            return 2;
+                            return Word::new(2);
                         }
                     }
                 }
@@ -39,27 +41,27 @@ fn run() -> i32 {
             _ => paths += 1,
         }
     }
-    let mut status = 0;
+    let mut status = Word::ZERO;
     if paths == 0 {
-        status |= list(".", &opts, false);
+        status = list(".", &opts, false);
     }
     for arg in env::args().skip(1) {
         if !arg.starts_with('-') || arg == "-" {
-            status |= list(arg, &opts, paths > 1);
+            status = status.max(list(arg, &opts, paths > 1));
         }
     }
     status
 }
 
 /// List `path`: a directory's entries, or the file. 0, or 1 on failure.
-fn list(path: &str, opts: &Opts, heading: bool) -> i32 {
+fn list(path: &str, opts: &Opts, heading: bool) -> Word {
     let m = match fs::metadata(path) {
         Ok(m) => m,
         Err(e) => return fail(path, &e),
     };
     if !m.is_dir() {
         entry(path, &m, opts);
-        return 0;
+        return Word::ZERO;
     }
     if heading {
         Line::new().str(path).str(":").print().ok();
@@ -78,7 +80,7 @@ fn list(path: &str, opts: &Opts, heading: bool) -> i32 {
             }
         }
     }
-    let mut status = 0;
+    let mut status = Word::ZERO;
     for e in dir {
         match e.and_then(|e| e.metadata().map(|m| (e, m))) {
             Ok((e, m)) => {
@@ -98,7 +100,7 @@ fn entry(name: &str, m: &Metadata, opts: &Opts) {
         if m.is_dir() {
             line.str(name).str("/");
         } else {
-            line.num(m.len() as i64).str(" ").str(name);
+            line.emit(m.len_w()).str(" ").str(name);
         }
         line.print().ok();
         return;
@@ -106,28 +108,29 @@ fn entry(name: &str, m: &Metadata, opts: &Opts) {
     line.byte(if m.is_dir() { b'd' } else { b'-' });
     // setuid, setgid and sticky show in the x of owner, group and
     // others: s or t over an x, S or T where there is none.
+    let mode = m.mode_w().to_usize().unwrap_or(0);
     for (shift, special, mark) in [(6, 0o4000, b's'), (3, 0o2000, b's'), (0, 0o1000, b't')] {
-        let bits = m.mode() >> shift;
+        let bits = mode >> shift;
         line.byte(if bits & 4 != 0 { b'r' } else { b'-' });
         line.byte(if bits & 2 != 0 { b'w' } else { b'-' });
-        line.byte(match (bits & 1 != 0, m.mode() & special != 0) {
+        line.byte(match (bits & 1 != 0, mode & special != 0) {
             (true, true) => mark,
             (false, true) => mark - 32, // S or T
             (true, false) => b'x',
             (false, false) => b'-',
         });
     }
-    line.num_right(m.nlink() as i64, 3).str(" ");
-    line.num_right(m.uid() as i64, 4).str(" ");
-    line.num_right(m.gid() as i64, 4);
-    line.num_right(m.len() as i64, 8).str(" ");
+    line.emit(Right(m.nlink_w(), 3)).str(" ");
+    line.emit(Right(m.uid_w(), 4)).str(" ");
+    line.emit(Right(m.gid_w(), 4));
+    line.emit(Right(m.len_w(), 8)).str(" ");
     if let Ok(t) = m.modified() {
         let t = Utc::from_system_time(t);
-        line.num(t.year).str("-");
-        two(&mut line, t.month).str("-");
-        two(&mut line, t.day).str(" ");
-        two(&mut line, t.hour).str(":");
-        two(&mut line, t.minute).str(" ");
+        line.emit(t.year_w()).str("-");
+        line.emit(Pad0(t.month_w(), 2)).str("-");
+        line.emit(Pad0(t.day_w(), 2)).str(" ");
+        line.emit(Pad0(t.hour_w(), 2)).str(":");
+        line.emit(Pad0(t.minute_w(), 2)).str(" ");
     }
     line.str(name);
     if m.is_dir() {
@@ -136,14 +139,7 @@ fn entry(name: &str, m: &Metadata, opts: &Opts) {
     line.print().ok();
 }
 
-fn two(line: &mut Line, n: u32) -> &mut Line {
-    if n < 10 {
-        line.str("0");
-    }
-    line.num(n as i64)
-}
-
-fn fail(path: &str, e: &io::Error) -> i32 {
+fn fail(path: &str, e: &io::Error) -> Word {
     Line::new().str("ls: ").str(path).str(": ").error(e).eprint();
-    1
+    Word::ONE
 }
