@@ -147,6 +147,9 @@
         .equ  CAUSE_SYSCALL, 4
         .equ  CAUSE_TIMER, -1
         .equ  CAUSE_EXTERNAL, -2          # devices and hot-plug events, on hart 0
+        .equ  CAUSE_ILLEGAL, 1            # an illegal instruction (detrytus isa.md
+                                          # 8.5): tval is the instruction word,
+                                          # or 0 for a privileged one
         .equ  CAUSE_LOAD_PAGE, 7          # a load page fault (detrytus isa.md 8.5)
         .equ  CAUSE_STORE_PAGE, 8         # a store page fault: either, in the
                                           # stack's pages not yet mapped, maps them
@@ -753,7 +756,12 @@
         .equ  SF_PC,    81                # where the thread was
         .equ  SF_MASK,  84                # its blocked set
         .equ  SF_SIG,   SF_MASK + 3       # the signal
-        .equ  SIGFRAME, SF_SIG + 3        # trytes in a frame
+        .equ  SF_CAUSE, SF_SIG + 3        # for a fault (SIGFPE), the trap's
+                                          # cause (stcause); 0 for one sent
+        .equ  SF_TVAL,  SF_CAUSE + 3      # ... and its tval (stval): the
+                                          # instruction word for cause 1 or 10,
+                                          # else the address; 0 for one sent
+        .equ  SIGFRAME, SF_TVAL + 3       # trytes in a frame
 
 # The environment (docs/kernel.md, The environment): NAME=value strings a
 # process passes on to the programs it starts. See ENV_MAX.

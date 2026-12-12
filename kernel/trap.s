@@ -166,8 +166,15 @@ on_fault:
         call  kputs
         csrr  a0, stcause
         call  kputn
+        csrr  t0, stcause              # tval: the instruction word for
+        la    a0, msg_insn             # these two causes (0 for a privileged
+        li    t1, CAUSE_ILLEGAL        # one), else an address (detrytus
+                                       # isa.md 6.1, 7.1, 9.6)
+        beq   t0, t1, 1f
+        li    t1, CAUSE_DIV_ZERO
+        beq   t0, t1, 1f
         la    a0, msg_at
-        call  kputs
+1:      call  kputs
         csrr  a0, stval
         call  kputn
         li    a0, 10

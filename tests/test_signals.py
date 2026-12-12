@@ -8,7 +8,15 @@ import re
 
 import pytest
 
-from tests.kernel import GETC, ROOT, assemble_file, bin_disk, run_image, wait_for
+from tests.kernel import (
+    GETC,
+    ROOT,
+    assemble_file,
+    bin_disk,
+    faults,
+    run_image,
+    wait_for,
+)
 from tests.kernel import run as run_kernel
 from tests.test_files import L, report, said
 
@@ -345,6 +353,27 @@ def test_a_nested_handler_that_calls_leaves_both_cut_calls_their_words(shell):
     assert out == f"$ rsig nested-call\n{want}\n$ \n", out
 
 
+def test_a_rust_handler_sees_the_trap_behind_sigfpe(shell):
+    # rsig fpe: trap() is None outside a handler and in SIGUSR1's (a sent
+    # signal), and SIGFPE's handler gets the division's cause and word.
+    # rsig fpe-default divides the same way with SIGFPE at its default:
+    # the kernel's fault line names the same instruction word.
+    disk = bin_disk(programs=(RSIG,))
+    caught = run_image(shell, input="rsig fpe\n", disk=disk, max_steps=20_000_000)
+    out = re.sub(r"trylobite: [^\n]*\n", "", caught.after_boot)
+    m = re.fullmatch(
+        r"\$ rsig fpe\noutside none usr1 none\ntrap (-?\d+) (-?\d+)\n\$ \n", out
+    )
+    assert m, out
+    cause, tval = int(m.group(1)), int(m.group(2))
+    ended = run_image(
+        shell, input="rsig fpe-default\n", disk=disk, max_steps=20_000_000
+    )
+    [(_, fault_cause, what, value)] = faults(ended.console)
+    assert (fault_cause, what, value) == (cause, "instruction", tval)
+    assert cause == L["CAUSE_DIV_ZERO"]
+
+
 def test_kill_sends_the_signal_it_is_given(shell):
     result = run_image(
         shell,
@@ -486,7 +515,80 @@ def test_an_uncaught_division_by_zero_is_a_fault(how):
     prog = child(f"{how}\n{DIVIDE}\n        {EXIT_A1}")
     result = run_kernel(report(SPAWN, WAIT), prog)
     assert said(result) == [1, L["WAIT_FAULTED"], L["CAUSE_DIV_ZERO"]]
-    assert "process 1 faulted, cause 10 " in result.console
+    [(pid, cause, what, _)] = faults(result.console)
+    assert (pid, cause, what) == (1, L["CAUSE_DIV_ZERO"], "instruction")
+
+
+# The child's handler sends init a frame's words, each a message to
+# process 0, and init says them (RECV_WORD).
+def send_frame_word(at: str) -> str:
+    return f"lw a2, {at}\n        li a0, SYS_SEND\n        li a1, 0\n        sys"
+
+
+def test_a_caught_sigfpe_s_frame_holds_the_trap():
+    # SF_CAUSE is the trap's cause (+10) and SF_TVAL its tval, which for a
+    # division by zero is the instruction word: the word at SF_PC, which
+    # the child exits with (a message sent just before its end may never
+    # be received).
+    prog = f"""
+        .gp   USER_GP
+        {catch("SIGFPE", "t_h")}
+{DIVIDE}
+        {EXIT_A1}
+t_h:    mv    s3, a1
+        {send_frame_word("SF_CAUSE(s3)")}
+        {send_frame_word("SF_TVAL(s3)")}
+        lw    s4, SF_PC(s3)
+        lw    a1, 0(s4)
+        {EXIT_A1}
+"""
+    result = run_kernel(report(SPAWN, RECV_WORD, RECV_WORD, WAIT), prog)
+    spawned, cause, tval, how, word = said(result)
+    assert (spawned, how) == (1, L["WAIT_EXITED"])
+    assert cause == L["CAUSE_DIV_ZERO"]
+    assert tval == word != 0
+
+
+def test_a_sent_signal_s_frame_has_no_trap():
+    # SIGUSR1 from kill is no trap of the thread's: both words are 0.
+    prog = f"""
+        .gp   USER_GP
+        {catch("SIGUSR1", "u_h")}
+        {READY}
+        {RECV}
+        li    a1, 0
+        {EXIT_A1}
+u_h:    mv    s3, a1
+        {send_frame_word("SF_CAUSE(s3)")}
+        {send_frame_word("SF_TVAL(s3)")}
+        mv    a1, s3
+        li    a0, SYS_SIGRETURN
+        sys
+"""
+    steps = (SPAWN, RECV_WORD, kill("SIGUSR1"), RECV_WORD, RECV_WORD, WAIT)
+    result = run_kernel(report(*steps), prog)
+    assert said(result) == [1, 1, L["KILL_CAUGHT"], 0, 0, L["WAIT_EXITED"], 0]
+
+
+def test_a_division_fault_names_the_instruction_not_an_address():
+    # The child sends init its `div`'s word and waits for an answer, so
+    # the message is taken before it ends; then it divides by zero with
+    # SIGFPE at its default: the kernel's line gives that word as the
+    # instruction, where for a page fault tval is the address.
+    prog = f"""
+        .gp   USER_GP
+        la    s4, w_div
+        {send_frame_word("0(s4)")}
+        {RECV}
+        li    s5, 77
+        li    t4, 0
+w_div:  div   s5, s5, t4
+        {EXIT_A1}
+"""
+    result = run_kernel(report(SPAWN, RECV_WORD, send(1), WAIT), prog)
+    spawned, word, sent, how, cause = said(result)
+    assert (spawned, sent, how, cause) == (1, 0, L["WAIT_FAULTED"], L["CAUSE_DIV_ZERO"])
+    assert faults(result.console) == [(1, L["CAUSE_DIV_ZERO"], "instruction", word)]
 
 
 def test_kill_can_send_sigfpe():

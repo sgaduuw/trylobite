@@ -401,7 +401,7 @@ pub extern "C" fn rk_signal(p: *mut u8) -> i32 {
             return 1;
         }
         Action::Catch => {
-            if !deliver(t, sp, sig) {
+            if !deliver(t, sp, sig, (0, 0)) {
                 // Nowhere to put the frame: as a fault would, it ends.
                 thread::end(sp, WAIT_KILLED, sig);
             }
@@ -426,15 +426,16 @@ pub fn fault(t: Proc, sig: Word) -> bool {
     sp.get(PCB_ENDING) == 0
         && action(sp, sig) == Action::Catch
         && set_of(t, PCB_SIGMASK) & bit(sig) == 0
-        && deliver(t, sp, sig)
+        && deliver(t, sp, sig, crate::word::trap())
 }
 
-/// Push thread `t`'s registers, pc and mask onto its
-/// stack as a SIGFRAME, block `sig` while its handler runs, and start
+/// Push thread `t`'s registers, pc and mask, the signal and the trap
+/// behind it (`trap`: its cause and tval for a fault, 0 and 0 for a
+/// signal sent) onto its stack as a SIGFRAME, block `sig` while its handler runs, and start
 /// the process's entry with a0 = sig, a1 = the frame and sp just below
 /// it. A server woken to run receive again (PCB_RETRY) gets E_INTR from
 /// it instead. false if the stack is not the process's memory.
-fn deliver(t: Proc, sp: Proc, sig: Word) -> bool {
+fn deliver(t: Proc, sp: Proc, sig: Word, trap: (Word, Word)) -> bool {
     if t.get(PCB_RETRY) != 0 {
         t.set(PCB_RETRY, 0);
         t.set(PCB_A0, E_INTR);
@@ -450,8 +451,12 @@ fn deliver(t: Proc, sp: Proc, sig: Word) -> bool {
             t.get(PCB_PC)
         } else if off == SF_MASK {
             mask
-        } else {
+        } else if off == SF_SIG {
             sig
+        } else if off == SF_CAUSE {
+            trap.0
+        } else {
+            trap.1
         };
         let at = user_at(t, frame + off);
         if at.is_null() {

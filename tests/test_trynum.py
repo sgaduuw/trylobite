@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+from tests.kernel import ROOT, assemble_file, bin_disk, faults, run_image
 from tools import fs
 
 RTRYNUM = ROOT / "tests" / "rtrynum.rs"
@@ -291,7 +291,8 @@ def test_a_word_divided_by_zero_faults_on_detrytus(shell):
     result = run_image(
         shell, input="rtrynum div0\necho $?\n", disk=disk, max_steps=40_000_000
     )
-    assert "faulted, cause 10 " in result.console, result.console
+    [(_, cause, what, _)] = faults(result.console)
+    assert (cause, what) == (10, "instruction"), result.console
     out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
     assert "wdiv" not in out, out
     assert "sh: fault 10\n" in out and "\n255\n" in out, out

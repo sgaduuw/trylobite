@@ -701,8 +701,10 @@ ends it at once, as `kill` always has, when some thread lets it in.
 A caught signal runs the entry in that thread, between two of its
 instructions: the kernel pushes a **signal frame** (`SIGFRAME` trytes)
 below the thread's `sp`, holding its registers as the record keeps them
-(`PCB_SP` to `PCB_T6`), its `pc` (`SF_PC`), mask (`SF_MASK`) and the
-signal (`SF_SIG`); blocks the signal; and
+(`PCB_SP` to `PCB_T6`), its `pc` (`SF_PC`), mask (`SF_MASK`), the
+signal (`SF_SIG`) and the trap behind it: for a fault (`SIGFPE`) the
+trap's cause and `tval` (`SF_CAUSE`, `SF_TVAL`), for a signal sent 0 and
+0; blocks the signal; and
 starts the entry with `a0` = the signal, `a1` = the frame and `sp` just
 below it. The entry ends with `sigreturn(frame)`, which puts everything
 back, the mask too, so the thread carries on as if nothing had happened.
@@ -790,10 +792,20 @@ goes on another's. The frame's `SF_PC` is
 the division itself, so a handler that returns with `sigreturn` runs it
 again, and it traps again, as POSIX has it. A handler either ends the
 process or moves `SF_PC` past the division (3 trytes: no compressed
-form divides), where the destination register is as it was. At its
-default, ignored, or blocked by that thread, or with no room for the
-frame, it is a fault as before: the process ends, its parent's `wait`
-says `WAIT_FAULTED` with cause 10, and the console says so. Rust checks
+form divides), where the destination register is as it was. The
+frame's `SF_CAUSE` is 10 and its `SF_TVAL` the `div`'s instruction word,
+the word at `SF_PC`; trystd's `signal::trap` gives both to a Rust
+handler. At its default, ignored, or blocked by that thread, or with no
+room for the frame, it is a fault as before: the process ends, its
+parent's `wait` says `WAIT_FAULTED` with cause 10, and the console says
+so.
+
+The console's line for a fault gives the trap's cause and `tval`, named
+for what it is (detrytus isa.md 8.5): `process 3 faulted, cause 10
+instruction 1907798` for an illegal instruction (cause 1, whose `tval`
+is 0 for a privileged one) or a division by zero, and `cause 7 at
+address -78732` for the rest, a page, access or alignment fault, a
+breakpoint or a single step. Rust checks
 a divisor before dividing, so only assembly, Trice and trynum's
 `Word::wrapping_div` and `wrapping_rem` reach it. In the kernel a
 division by zero is a panic. `kill` may send `SIGFPE` too, as any

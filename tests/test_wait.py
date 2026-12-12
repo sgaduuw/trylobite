@@ -6,6 +6,7 @@ from tests.kernel import (
     SPAWN_BOTH,
     build,
     exit_with,
+    faults,
     run,
     run_image,
     wait_for,
@@ -76,7 +77,8 @@ def test_wait_reports_a_child_that_divided_by_zero():
     divide = "li t0, 7\n        li t1, 0\n        div t0, t0, t1"
     result = run(spawn_and_wait(), divide)
     assert result.code_of(0) == 1000 * WAIT_FAULTED + fs.L["CAUSE_DIV_ZERO"]
-    assert "process 1 faulted, cause 10 " in result.console
+    [(pid, cause, what, _)] = faults(result.console)
+    assert (pid, cause, what) == (1, fs.L["CAUSE_DIV_ZERO"], "instruction")
 
 
 def test_a_parent_waiting_for_one_child_is_not_woken_by_another():
