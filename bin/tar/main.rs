@@ -113,20 +113,41 @@ fn read_full<R: Read>(from: &mut R, buf: &mut [u8]) -> io::Result<bool> {
 }
 
 const EIGHT: Word = Word::new(8);
+const BASE_256: Word = Word::new(256);
+/// The first tryte of a number in base 256, as GNU tar and star write one
+/// that does not fit its octal field.
+const BASE_256_MARK: u8 = 0x80;
 
-/// `n` (0 or more) in octal, `width - 1` digits and a 0 after, into the field.
-fn octal(h: &mut Header, (at, width): (usize, usize), mut n: Word) {
+/// `n` (0 or more) in octal, `width - 1` digits and a 0 after, into the
+/// field; one too big for that goes in base 256: the mark, then the
+/// number big-endian in the rest of the field.
+fn octal(h: &mut Header, (at, width): (usize, usize), n: Word) {
+    let mut rest = n;
     h[at + width - 1] = 0;
     for i in (0..width - 1).rev() {
-        h[at + i] = b'0' + n.wrapping_rem(EIGHT).to_u8().unwrap_or(0);
-        n = n.wrapping_div(EIGHT);
+        h[at + i] = b'0' + rest.wrapping_rem(EIGHT).to_u8().unwrap_or(0);
+        rest = rest.wrapping_div(EIGHT);
+    }
+    if rest != Word::ZERO {
+        let mut rest = n;
+        for i in (1..width).rev() {
+            h[at + i] = rest.wrapping_rem(BASE_256).to_u8().unwrap_or(0);
+            rest = rest.wrapping_div(BASE_256);
+        }
+        h[at] = BASE_256_MARK;
     }
 }
 
-/// The octal number in a field, up to a space or 0: None for another
-/// character, or one past a word.
+/// The number in a field, in octal up to a space or 0, or in base 256
+/// after the mark: None for another character, or one past a word.
 fn read_octal(h: &Header, (at, width): (usize, usize)) -> Option<Word> {
     let mut n = Word::ZERO;
+    if h[at] == BASE_256_MARK {
+        for &c in &h[at + 1..at + width] {
+            n = n.checked_mul(BASE_256)?.checked_add(Word::from(c))?;
+        }
+        return Some(n);
+    }
     for &c in h[at..at + width].iter().skip_while(|&&c| c == b' ') {
         match c {
             b'0'..=b'7' => n = n.checked_mul(EIGHT)?.checked_add(Word::from(c - b'0'))?,

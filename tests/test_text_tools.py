@@ -342,6 +342,53 @@ def test_tar_lists_and_extracts(shell):
     assert (made.mode, made.mtime.secs) == (0o600, WHEN)
 
 
+def test_tar_writes_what_octal_cannot_hold_in_base_256(shell):
+    """A uid, gid or time past its octal field (8**7 and 8**11) is written
+    as GNU tar writes it, the first tryte 0x80 and the number after it,
+    and what fits stays octal (#262)."""
+    on = tree_disk()
+    fs = Filesystem.load(on[0])
+    fs.chown("docs/a.txt", 2**21, 2**32)
+    fs.utimes("docs/a.txt", 2**34, 2**34)
+    fs.save(on[0])
+    said(shell, "tar cf a.tar docs\n", on)
+    fs = Filesystem.load(on[0])
+    with archive(fs, "a.tar") as tar:
+        a = tar.getmember("docs/a.txt")
+        assert (a.uid, a.gid, a.mtime) == (2**21, 2**32, 2**34)
+        assert tar.getmember("docs/b.md").uid == 0
+    trytes = fs.read_trytes("a.tar")
+    header = trytes[512:1024]  # docs/a.txt's header; docs/'s is the first
+    assert header[:10] == list(b"docs/a.txt")
+    assert header[108] == 0x80 and header[116] == 0x80 and header[136] == 0x80
+    assert bytes(header[100:107]) == b"0000644"  # a mode that fits, octal
+    # docs/b.md's header, 1536 on (a.txt's data is 1024 to 1536): its gid fits
+    assert bytes(trytes[1536 + 116 : 1536 + 124]) == b"0000000\0"
+
+
+def test_tar_reads_base_256_numbers(shell):
+    made = io.BytesIO()
+    with tarfile.open(fileobj=made, mode="w", format=tarfile.GNU_FORMAT) as tar:
+        info = tarfile.TarInfo("big")
+        info.size = 3
+        info.mtime = 2**34
+        info.uid = 2**32
+        tar.addfile(info, io.BytesIO(b"abc"))
+    raw = bytearray(made.getvalue())
+    raw[124:136] = b"\x80" + (3).to_bytes(11, "big")  # the size, in base 256
+    raw[148:156] = b" " * 8
+    raw[148:156] = b"%06o\0 " % sum(raw[:512])
+    disk = bin_disk()
+    fs = Filesystem.load(disk[0])
+    fs.write_trytes("big.tar", list(raw))
+    fs.save(disk[0])
+    out = said(shell, "tar tvf big.tar\ntar xf big.tar\n", disk)
+    assert out == "$ tar tvf big.tar\n-        3 big\n$ tar xf big.tar\n$ \n"
+    fs = Filesystem.load(disk[0])
+    assert fs.read("big") == "abc"
+    assert fs.stat("big").mtime.secs == 2**34
+
+
 def test_tar_through_a_pipe_and_with_programs(shell):
     on = tree_disk()
     out = said(
@@ -356,6 +403,24 @@ def test_tar_through_a_pipe_and_with_programs(shell):
     )
     fs = Filesystem.load(on[0])
     assert fs.read_trytes("x/bin/hello") == fs.read_trytes("bin/hello")
+
+
+def test_tar_refuses_a_base_256_size_past_a_word(shell):
+    made = io.BytesIO()
+    with tarfile.open(fileobj=made, mode="w", format=tarfile.GNU_FORMAT) as tar:
+        tar.addfile(tarfile.TarInfo("x"))
+    raw = bytearray(made.getvalue())
+    raw[124:136] = b"\x80\x01" + bytes(10)  # 2**80, more than a word holds
+    raw[148:156] = b" " * 8
+    raw[148:156] = b"%06o\0 " % sum(raw[:512])
+    disk = bin_disk()
+    fs = Filesystem.load(disk[0])
+    fs.write_trytes("huge.tar", list(raw))
+    fs.save(disk[0])
+    out = said(shell, "tar tf huge.tar\n", disk)
+    assert (
+        out == "$ tar tf huge.tar\ntar: huge.tar: not a tar archive\nsh: exit 2\n$ \n"
+    )
 
 
 def test_tar_takes_an_archive_python_made(shell):

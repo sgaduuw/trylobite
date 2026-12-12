@@ -1786,9 +1786,11 @@ a small way, and say what fails on standard error as `NAME: why`:
   tryte for each byte, so an archive of text files is a tar file any
   tar reads once its trytes are written out as bytes; each member
   keeps its mode, owner, group and modification time, and `-x` restores
-  the mode and the time. Both walk a tree with the paths
-  still to visit on the heap, so a deep tree takes neither an open
-  directory nor a stack frame per level.
+  the mode and the time. A uid, gid, size or time too big for its octal
+  field is written in base 256, as GNU tar's own format does, and read
+  back. Both walk a tree with the paths still to visit on the heap, so
+  a deep tree takes neither an open directory nor a stack frame per
+  level.
 - `cp FROM TO` copies a file, and `mv FROM TO` renames one, or a
   directory (`FS_RENAME`), replacing a file of that name; both take
   several names and a directory last (`cp a b dir`) to copy or move
