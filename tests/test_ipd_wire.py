@@ -251,6 +251,11 @@ def script(wire: Wire) -> None:
     stray = tcp(123_456, 654_321, F_PSH | F_ACK, b"stray", dport=NOBODY)
     wire.send(ether(MAC, 0x0800, stray))
     wire.until(lambda f: is_tcp(f, F_RST))
+    # The peer resets the program's connection, which ipd answers with
+    # nothing: closed at the program's exit, it would send its FIN again
+    # until it gave up, and the machine would run on for that.
+    reset = tcp(CONNECT_ISS + 1, 0, F_RST, **out)
+    wire.send(ether(MAC, 0x0800, reset))
     # The program's last receive: it exits.
     wire.send(ether(MAC, 0x0800, udp(PEER_PORT, UDP_PORT, b"done")))
 

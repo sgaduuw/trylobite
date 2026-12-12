@@ -21,6 +21,7 @@ from tests.test_ip import ip_call
 from tests.test_ipd_wire import (
     F_ACK,
     F_PSH,
+    F_RST,
     F_SYN,
     MAC,
     MOD,
@@ -170,6 +171,10 @@ def test_ipd_survives_hostile_frames():
         got["udp"] = ask(
             wire, still, lambda f: is_ip(f, 17) and f[42:] == b"still here"
         )
+        # The battery's first SYN opened an echo connection (sequence 0):
+        # reset it, or it sends its SYN+ACK again until it gives up, and
+        # the machine runs on for that.
+        wire.send(ether(MAC, 0x0800, raw_tcp(7, 1, 0, F_RST)))
         wire.send(ether(MAC, 0x0800, udp(PEER_PORT, UDP_PORT, b"done")))
 
     result = tcp_peer.run_with_peer(image, build_ram_pages(image, False), talk)
