@@ -158,7 +158,10 @@
         .equ  CAUSE_LOAD_PAGE, 7          # a load page fault (detrytus isa.md 8.5)
         .equ  CAUSE_STORE_PAGE, 8         # a store page fault: either, in the
                                           # stack's pages not yet mapped, maps them
-        .equ  EDELEG_ALL, 29523           # trits 1..9: every exception to ring 0
+        .equ  CAUSE_DIV_ZERO, 10          # div, rem, divr or remr by zero (detrytus
+                                          # isa.md 7.1, ISA 0.16); tval is the
+                                          # instruction word
+        .equ  EDELEG_ALL, 88572           # trits 1..10: every exception to ring 0
         .equ  IDELEG_KERNEL, 36           # trits 2 and 3 to ring 0: devices and
                                           # hot-plug events, and the mailbox doorbell
         .equ  IE_TIMER, 3                 # sie trit 1
