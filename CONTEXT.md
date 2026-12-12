@@ -7938,10 +7938,16 @@ is the type.
   (`fcvt.i.f.rtz`), `to_word_round` rounds (`fcvt.i.f`). Negation is
   `0 − x`, as isa.md says. `from_trits` and `to_trits` reach the
   encoding, named for trits rather than `f64`'s bits.
-- **The host's model is exact arithmetic**, not a port of the
-  emulator's: each operation forms its exact result as an integer, a
-  power of three and the sign of what lies below, and rounds it once
-  (`crates/trynum/src/float_host.rs`). A tie can only come from a
+- **The host's model follows the emulator's structure**
+  (`crates/trynum/src/float_host.rs` after detrytus
+  `rust/core/src/float.rs`: the quotient's and the root's precision, the
+  nearest root, the bottom-of-range rule, the far-apart sum), in exact
+  arithmetic: each operation forms its exact result as an integer, a
+  power of three and the sign of what lies below, and rounds it once.
+  The independent oracle is `tests/ternary_float.py`, exact fractions
+  from the specification (below); in review, the two agreed over
+  Granny's 300,000 adversarial operations and the emulator over 148,000
+  lines. A tie can only come from a
   quotient, whose truncated quotient already lies toward zero, so the
   model has no tie branch (one written first was found dead by
   disabling it).
