@@ -608,6 +608,12 @@ fn port_free(srv: &mut Server) -> Option<B32> {
 /// for each connection send its SYN once ARP has answered, give a
 /// connecting process its descriptor, send what waits to be sent, and
 /// forget a connection that has finished. Then set the alarm.
+///
+/// Never inlined: in `Server::serve` its loops over the entries shared
+/// that function's registers, and the translator kept their counters on
+/// the stack; on its own the 300 KB httpd fetch over loopback took
+/// 16,338,529 steps, where inlined it took 16,510,868 (2026-12-12).
+#[inline(never)]
 pub fn serve(srv: &mut Server) {
     held::serve(srv);
     for k in 0..NTCP {
