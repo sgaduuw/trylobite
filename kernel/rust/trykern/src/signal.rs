@@ -46,6 +46,10 @@
 //! back to user mode, so post wakes and tells nobody for it; if that
 //! thread blocks the signal or ends first, the others are woken or told
 //! then (`given_up`), once, as post would have.
+//!
+//! One fault is a signal: a division by zero is SIGFPE, taken at once by
+//! the thread that divided if its process catches it and the thread lets
+//! it in (`fault`), and otherwise the fault it always was.
 
 use crate::layout::*;
 use crate::mem::user_at;
@@ -405,6 +409,25 @@ pub extern "C" fn rk_signal(p: *mut u8) -> i32 {
         }
     }
     0
+}
+
+/// A fault that is a signal: thread `t` divided by zero (SIGFPE,
+/// kernel/trap.s on_fault, mm.rs rk_fault). If its process catches the
+/// signal and `t` does not block it, `t` takes it now, synchronously:
+/// its frame goes on first, and the frame's pc is the faulting `div`,
+/// so a handler that returns runs it again and it traps again, as POSIX
+/// has it; the handler moves the frame's pc on, or ends the process. A
+/// signal waiting that `t` lets in is taken in resume as ever, a frame
+/// on this one, so its handler runs before SIGFPE's starts.
+/// true if it did. Otherwise (its default, ignored, blocked, the process
+/// ending, or no room for the frame) false, and the process ends as a
+/// fault, as it did before there was SIGFPE.
+pub fn fault(t: Proc, sig: Word) -> bool {
+    let sp = t.space();
+    sp.get(PCB_ENDING) == 0
+        && action(sp, sig) == Action::Catch
+        && set_of(t, PCB_SIGMASK) & bit(sig) == 0
+        && deliver(t, sp, sig)
 }
 
 /// Push thread `t`'s registers, pc, coprocessor bank and mask onto its

@@ -25,7 +25,12 @@
 //!
 //! Where trylobite differs: a fault is
 //! not a signal (it ends the process, and its parent's wait says so),
-//! and `kill` reaches a whole process, never one of its threads alone.
+//! but for SIGFPE, a division by zero, which a handler may catch in the
+//! thread that divided; at its default, ignored or blocked, it is a
+//! fault. Rust checks a divisor before it divides, so only `Word`'s
+//! `wrapping_div` and `wrapping_rem` reach it. A SIGFPE handler that
+//! returns runs the division again: it should end the process. And
+//! `kill` reaches a whole process, never one of its threads alone.
 //! A child started with `process::Command` keeps the signals this
 //! process ignores and blocks, and its other signals do their default,
 //! as across Unix's fork and exec.
@@ -38,7 +43,7 @@ use crate::io;
 use crate::sys::{self, word};
 
 pub use crate::sys::{
-    NSIG, SIGALRM, SIGCHLD, SIGCONT, SIGHUP, SIGINT, SIGKILL, SIGPIPE, SIGQUIT, SIGSTOP,
+    NSIG, SIGALRM, SIGCHLD, SIGCONT, SIGFPE, SIGHUP, SIGINT, SIGKILL, SIGPIPE, SIGQUIT, SIGSTOP,
     SIGTERM, SIGTSTP, SIGTTIN, SIGTTOU, SIGUSR1, SIGUSR2,
 };
 
@@ -60,10 +65,11 @@ pub enum Handler {
 static HANDLERS: [AtomicUsize; NSIG as usize] = [const { AtomicUsize::new(0) }; NSIG as usize];
 
 /// Every signal's name, by number, as `kill -l` lists them.
-pub const NAMES: [(i32, &str); 15] = [
+pub const NAMES: [(i32, &str); 16] = [
     (SIGHUP, "HUP"),
     (SIGINT, "INT"),
     (SIGQUIT, "QUIT"),
+    (SIGFPE, "FPE"),
     (SIGKILL, "KILL"),
     (SIGUSR1, "USR1"),
     (SIGUSR2, "USR2"),

@@ -17,6 +17,7 @@ use crate::layout::*;
 use crate::mem::{page_at, page_left, pages, span, user_at};
 use crate::proc::Proc;
 use crate::procinfo;
+use crate::signal;
 use crate::thread;
 use crate::trytes;
 use crate::wait;
@@ -753,13 +754,19 @@ pub fn grow_stack(sp: Proc, e: i32) -> bool {
     true
 }
 
-/// A page fault (kernel/trap.s, on_fault): a load or store into a
-/// page of the stack's reach it does not have yet maps the pages down to
-/// there, and the process goes on (1); anything else ends it (0).
+/// A fault (kernel/trap.s, on_fault): a load or store into a page of
+/// the stack's reach it does not have yet maps the pages down to there,
+/// and a division by zero the thread catches runs its SIGFPE handler
+/// (signal.rs, `fault`); either way it goes on (1). Anything else ends
+/// the process (0).
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_fault(p: *mut u8, cause: i32, a: i32) -> i32 {
+    let cause = Word::from(cause);
+    if cause == CAUSE_DIV_ZERO {
+        return if signal::fault(Proc(p), SIGFPE) { 1 } else { 0 };
+    }
     let sp = Proc(p).space();
-    if cause != CAUSE_LOAD_PAGE as i32 && cause != CAUSE_STORE_PAGE as i32 {
+    if cause != CAUSE_LOAD_PAGE && cause != CAUSE_STORE_PAGE {
         return 0;
     }
     match stack_entry(a as Word) {

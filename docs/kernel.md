@@ -669,7 +669,7 @@ primes in threads on two harts.
 
 Signals are POSIX's, kept small (`kernel/rust/trykern/src/signal.rs`),
 and numbered as Linux numbers them: `SIGHUP` 1, `SIGINT` 2, `SIGQUIT` 3,
-`SIGKILL` 9, `SIGUSR1` 10, `SIGUSR2` 12, `SIGPIPE` 13, `SIGALRM` 14,
+`SIGFPE` 8, `SIGKILL` 9, `SIGUSR1` 10, `SIGUSR2` 12, `SIGPIPE` 13, `SIGALRM` 14,
 `SIGTERM` 15, `SIGCHLD` 17, and for job control `SIGCONT` 18,
 `SIGSTOP` 19, `SIGTSTP` 20, `SIGTTIN` 21 and `SIGTTOU` 22, any of 1 to
 `NSIG` − 1 (30) being one. A
@@ -779,9 +779,28 @@ writing to a pipe nobody can read, as well as failing the write with
 reader went); `alarm` with `ALARM_SIGNAL` sends `SIGALRM`; a child's end
 or stop sends its parent `SIGCHLD`; `bin/kill` and the shell's `kill`
 send any. A fault is not a
-signal: it ends the process as `WAIT_FAULTED`. No signal reaches one
-thread alone, and nothing sends `SIGTTOU` yet: a background job may
-write to the console.
+signal: it ends the process as `WAIT_FAULTED`, with the cause in `a1`.
+No signal reaches one thread alone, but for `SIGFPE`, and nothing sends
+`SIGTTOU` yet: a background job may write to the console.
+
+`SIGFPE` is the one fault that is a signal, and the first taken
+synchronously. A `div`, `rem`, `divr` or `remr` by zero traps with
+cause 10 (`CAUSE_DIV_ZERO`, detrytus ISA 0.16). If the process catches
+`SIGFPE` and the thread that divided does not block it, that thread
+takes it at once: its frame goes on first, below any for a signal
+waiting, whose handler then runs first, as one waiting signal's frame
+goes on another's. The frame's `SF_PC` is
+the division itself, so a handler that returns with `sigreturn` runs it
+again, and it traps again, as POSIX has it. A handler either ends the
+process or moves `SF_PC` past the division (3 trytes: no compressed
+form divides), where the destination register is as it was. At its
+default, ignored, or blocked by that thread, or with no room for the
+frame, it is a fault as before: the process ends, its parent's `wait`
+says `WAIT_FAULTED` with cause 10, and the console says so. Rust checks
+a divisor before dividing, so only assembly, Trice and trynum's
+`Word::wrapping_div` and `wrapping_rem` reach it. In the kernel a
+division by zero is a panic. `kill` may send `SIGFPE` too, as any
+signal.
 
 The shell catches `SIGPIPE`, so that a built-in writing into a pipeline
 whose reader has gone gets `E_PIPE` and the shell lives on; catching

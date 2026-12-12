@@ -709,10 +709,14 @@
 # gets E_INTR from it, after the handler; trystd calls it again. A held
 # call is not cut short: its server hears NOTE_INTR and answers it, as it
 # does when the process stops (E_INTR then too: call again).
-# SIGKILL cannot be caught, ignored or blocked.
+# SIGKILL cannot be caught, ignored or blocked. SIGFPE is the one fault
+# that is a signal: a division by zero (CAUSE_DIV_ZERO) caught by the
+# thread that divided runs its handler at once, with the frame's pc at
+# the division; at its default, ignored or blocked, it is a fault.
         .equ  SIGHUP,   1
         .equ  SIGINT,   2                 # Ctrl-C, from the console server
         .equ  SIGQUIT,  3
+        .equ  SIGFPE,   8                 # a division by zero (signal.rs, fault)
         .equ  SIGKILL,  9
         .equ  SIGUSR1, 10
         .equ  SIGUSR2, 12

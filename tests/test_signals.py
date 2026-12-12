@@ -300,7 +300,7 @@ def test_signals_from_rust(shell):
         "thread took it true\n"
         "child killed by SIGINT Some(2) chld 1\n"
         "$ /bin/kill -l\n"
-        " 1 HUP\n 2 INT\n"
+        " 1 HUP\n 2 INT\n 3 QUIT\n 8 FPE\n 9 KILL\n"
     ), out
 
 
@@ -414,3 +414,82 @@ def test_a_pipeline_writer_ended_by_sigpipe_goes_quietly(shell):
     out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
     assert out == "$ upper < notes | head -n 1\nA LINE\n$ exit\n"
     assert re.search(r"process \d+ killed", result.console)
+
+
+# SIGFPE: a division by zero (cause +10) is the one fault that is a
+# signal. s5 is the dividend, 77; a `div` that traps leaves it as it was.
+DIVIDE = """
+        li    s5, 77
+        li    t4, 0
+f_div:  div   s5, s5, t4"""
+
+
+def test_a_caught_sigfpe_runs_the_handler_at_the_division():
+    # The frame's pc is the `div` itself, so the handler's first return
+    # runs it again and it traps again; the second moves the frame's pc
+    # past it (a full word: no compressed form divides) and the child
+    # goes on. Its exit code: 100,000 * the handler's runs + 1,000 * the
+    # signal + 100 * how far the frame's pc was from the div + s5.
+    prog = f"""
+        .gp   USER_GP
+        {catch("SIGFPE", "f_h")}
+{DIVIDE}
+        lw    t0, f_hits
+        li    t1, 100000
+        mul   t0, t0, t1
+        lw    t1, f_got
+        li    t2, 1000
+        mul   t1, t1, t2
+        add   t0, t0, t1
+        lw    t1, f_pc
+        la    t2, f_div
+        sub   t1, t1, t2
+        li    t2, 100
+        mul   t1, t1, t2
+        add   t0, t0, t1
+        add   a1, t0, s5
+        {EXIT_A1}
+f_h:    sw    a0, f_got
+        lw    t0, f_hits
+        addi  t0, t0, 1
+        sw    t0, f_hits
+        lw    t1, SF_PC(a1)
+        sw    t1, f_pc
+        li    t2, 2
+        blt   t0, t2, 1f
+        addi  t1, t1, 3
+        sw    t1, SF_PC(a1)
+1:      li    a0, SYS_SIGRETURN
+        sys
+        .align 1
+f_got:  .word 0
+f_hits: .word 0
+f_pc:   .word 0
+"""
+    result = run_kernel(report(SPAWN, WAIT), prog)
+    assert said(result) == [1, L["WAIT_EXITED"], 2 * 100000 + L["SIGFPE"] * 1000 + 77]
+    assert "faulted" not in result.console
+
+
+@pytest.mark.parametrize(
+    "how",
+    [
+        "",  # its default
+        action("SIGFPE", "SIG_IGN"),
+        catch("SIGFPE") + "\n        " + sigmask("SIG_BLOCK", "256"),
+    ],
+    ids=["default", "ignored", "blocked"],
+)
+def test_an_uncaught_division_by_zero_is_a_fault(how):
+    # Not caught, or blocked by the thread that divided: the process ends
+    # as a fault did before SIGFPE, and its parent's wait says so.
+    prog = child(f"{how}\n{DIVIDE}\n        {EXIT_A1}")
+    result = run_kernel(report(SPAWN, WAIT), prog)
+    assert said(result) == [1, L["WAIT_FAULTED"], L["CAUSE_DIV_ZERO"]]
+    assert "process 1 faulted, cause 10 " in result.console
+
+
+def test_kill_can_send_sigfpe():
+    # As any other signal: at its default it ends the process.
+    result = run_kernel(report(SPAWN, kill("SIGFPE"), WAIT), FOREVER)
+    assert said(result) == [1, 0, L["WAIT_KILLED"], L["SIGFPE"]]
