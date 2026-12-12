@@ -333,8 +333,9 @@ and `derive-debug` is held at its baseline like the others.
   as `#[cfg_attr(test, derive(...))]`, for tests; review catches the
   rest until the checker learns it.
 - **Host-only code.** `tools/rust/*` is outside the checker's scope (it
-  covers `kernel/rust`, `crates`, `servers`, `bin`, `sbin` and the
-  guest programs `tests/*.rs`).
+  covers `kernel/rust`, `crates`, `servers`, `bin`, `sbin`,
+  `tools/fsbench`, the guest program `make fsbench` runs, and the guest
+  programs `tests/*.rs`).
   Inside the scope, items under exactly `#[cfg(feature = "std")]`, the
   host build of `tryfs`, are exempt from `int-binary` only, since host
   file sizes and the like are binary; floats, `dyn` and the rest still

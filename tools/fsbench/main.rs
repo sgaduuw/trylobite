@@ -19,14 +19,14 @@ trystd::main!(run);
 /// How many names the lookups choose from: tools/fsbench.py's /many.
 const MANY_W: Word = Word::new(2_000);
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut args = env::args().skip(1);
     let (Some(what), Some(dir), Some(n)) = (args.next(), args.next(), args.next()) else {
-        return 0; // the baseline: a program that exits at once
+        return Word::ZERO; // the baseline: a program that exits at once
     };
     let Ok(n) = n.parse::<usize>() else {
         esayln!("fsbench: not a count: ", n);
-        return 1;
+        return Word::ONE;
     };
     let mut path = [0u8; 64];
     let mut done = 0;
@@ -42,17 +42,17 @@ fn run() -> i32 {
         };
         let Some(p) = name(&mut path, dir, k) else {
             esayln!("fsbench: path too long: ", dir);
-            return 1;
+            return Word::ONE;
         };
         let r = if what == "create" { fs::File::create(p).map(drop) } else { fs::metadata(p).map(drop) };
         if let Err(e) = r {
             esayln!("fsbench: ", what, " ", done, ": ", &e);
-            return 1;
+            return Word::ONE;
         }
         done += 1;
     }
     sayln!(what, " ", done);
-    0
+    Word::ZERO
 }
 
 /// `dir/nKKKK` in `buf`, if it fits.
