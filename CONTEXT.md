@@ -3022,6 +3022,13 @@ paths: six pages while it runs.
   B-tree rewrite brings them), so tar writes 0644 or 0755, owner 0 and
   time 0, and find has no -mtime or -perm; both should learn them from
   the new `stat`.
+- **tar writes a number octal cannot hold in base 256 (#262).** `octal`
+  dropped the high digits of a uid or gid past 8**7 or a time past 8**11
+  and wrote the wrong number without a word. Such a field now has 0x80 in
+  its first tryte and the number big-endian in the rest, as GNU tar and
+  star write it; a number that fits stays octal, so today's archives are
+  byte for byte the same. `read_octal` reads both. Only the positive
+  form: a negative base-256 number (first tryte 0xff) is refused.
 - `bin_disk` is 84 blocks now (70 on main, with dhcp, telnet and printenv) and CI's disk
   100: the five programs take seven blocks more.
 
