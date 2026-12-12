@@ -144,11 +144,11 @@ def test_statfs_saturates_a_damaged_inode_count():
 
 def test_an_extent_past_the_disk_is_refused_before_stat_counts_it():
     # stat's block count sums a file's extent lengths, and stops at the
-    # disk's blocks (Server::blocks_of). The mount refuses first: it
-    # checks every extent's blocks are on the disk and none is used
-    # twice, so a mounted file's lengths sum to no more than the disk has,
-    # and stat answers the mount's E_IO. This holds that mount check, on
-    # which blocks_of's bound rests.
+    # disk's blocks (Server::blocks_of). A length of 17 is past EXT_MAX
+    # and does not match the extent's shape, so the mount refuses it as
+    # malformed before stat runs, and stat answers the mount's E_IO. This
+    # pins that refusal only: it does not reach the mount's on-the-disk or
+    # used-twice checks, nor blocks_of's own bound.
     on = disk(16, f="x" * (PAGE + 5))
     made = Filesystem.load(on[0])
     made.set_extent_len("/f", 17)

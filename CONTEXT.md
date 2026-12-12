@@ -8343,10 +8343,13 @@ made; ipd is PR 3. fsd's three files are at 0 `int-binary` and 0
   `Word::MAX` the sum wrapped, a slice panicked and fsd exited; it is
   `(rest - 1) / PAGE + 1` now (Granny's re-review). A second sweep for
   that pattern, a constant added after a one-sided bound, found no other.
-  Stat's bound cannot be reached today: the mount refuses an extent off
-  the disk or a block used twice, so a mounted file's lengths sum to no
-  more than the disk has; the bound stays as cheap insurance, and a test
-  holds the mount's refusal. `tests/test_files_damaged_size.py` writes
+  Stat's bound cannot be reached on a disk only fsd writes after mount:
+  the mount refuses a malformed extent, one off the disk, or a block
+  used twice, so a mounted file's lengths sum to no more than the disk
+  has. A disk rewritten after mount is another matter (diskd takes
+  writes from any caller, and a leaf's linear sum can be kept while
+  `EX_LEN` changes), so the bound stays, and a test holds the mount's
+  refusal of a malformed extent. `tests/test_files_damaged_size.py` writes
   the damage with sound sums, through the host tool's `size` and
   `extent-len` commands and a rewritten superblock.
 - **readdir at `Word::MAX` is a new refusal.** A listing whose position
