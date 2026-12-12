@@ -151,7 +151,7 @@ pub fn word(p: *const u8, i: usize) -> Word {
 /// Make word `i` at the word-aligned address `p` `w`.
 #[inline(always)]
 pub fn set_word(p: *mut u8, i: usize, w: Word) {
-    // SAFETY: as word_at's, and the window or buffer is writable.
+    // SAFETY: as word's, and the window or buffer is writable.
     unsafe { sw(p.wrapping_add(3 * i), w) }
 }
 

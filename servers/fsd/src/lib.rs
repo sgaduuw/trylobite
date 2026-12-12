@@ -228,9 +228,15 @@ fn server() -> &'static mut Server {
         sys::exit(E_NOMEM);
     }
     let p = at as *mut Server;
-    // brk's pages are zeroed, and zero is a value of every field but the
-    // windows and the files' records, which are written before the
-    // reference is made. The server has one thread and calls this once.
+    // brk's pages are zeroed. The windows and the files' records are
+    // written here before the reference is made; every other field is an
+    // integer, a Word, a bool, or an array, tuple or struct of those, or
+    // an enum or Option of them. None is a reference, Box, NonZero or fn
+    // pointer, which zero is not. Zero is a variant of each enum under
+    // rustc's layout (the first, or Some for `taken`, through Cursor's
+    // niche), and each is written before it is read: Fs::reset sets Fs's
+    // (supers, boot, the caches), serve sets moved and taken to None at
+    // each call. The server has one thread and calls this once.
     // SAFETY: brk gave the heap up to end and never takes it back, so p is
     // a Server's room, mapped, writable and aligned, all 'static, and the
     // &mut made here is the only reference to it, valid as said above.

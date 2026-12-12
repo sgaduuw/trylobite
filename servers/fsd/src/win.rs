@@ -214,14 +214,20 @@ impl Windows {
     /// Copy `n` words of slot `from`, from its word `at`, to the start of
     /// scratch window `k`, which stays clean. E_IO if `from` is `k` or `k`
     /// has a block: the copy would read what it writes, or dirty a block
-    /// behind the store's back.
+    /// behind the store's back; and if either window is not made, or the
+    /// words run past a block.
     pub fn copy_to_scratch(&mut self, from: Slot, at: usize, k: usize, n: usize) -> Result<()> {
-        if from == k || self.w[k].block != NONE {
+        // What the copy needs, checked here rather than trusted to the
+        // caller (its scratch and find_value): a few compares, once a spawn.
+        if from == k || self.w[k].block != NONE || !self.made[k] || !self.made[from] {
             return Err(E_IO);
         }
-        // Both windows are made: from holds a block, k was made scratch.
-        // SAFETY: from != k (checked above), so the ranges cannot overlap,
-        // and at + n is within BLOCK_WORDS (a value's words in its leaf).
+        if n > BLOCK_WORDS || at > BLOCK_WORDS - n {
+            return Err(E_IO);
+        }
+        // SAFETY: both windows are made, so mapped and writable, and the
+        // words at to at + n are within a block, as are 0 to n; from != k,
+        // so the ranges cannot overlap.
         unsafe { core::ptr::copy_nonoverlapping(first(from).wrapping_add(3 * at), first(k), 3 * n) };
         Ok(())
     }
