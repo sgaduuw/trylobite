@@ -311,6 +311,12 @@ def translated(source: Path) -> str:
         return out.read_text()
 
 
+def instructions(source: Path) -> set[str]:
+    """The mnemonics in a Rust program's translation (and its directives)."""
+    lines = translated(source).splitlines()
+    return {line.split()[0] for line in lines if line[:1] in " \t" and line.split()}
+
+
 def functions(assembly: str) -> dict[str, list[str]]:
     """Each function's instructions by its label, its own local labels
     (NAME$S1) inside it; comments and directives left out."""

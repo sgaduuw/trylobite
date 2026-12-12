@@ -112,13 +112,9 @@ def test_float_operations_are_the_machines_instructions():
     """Had sys.rs's cfg missed, rfloat would carry the host's model, i128
     arithmetic and all, and agree with it by construction. Each operation
     is the instruction of its name instead."""
-    from tests.test_trynum import translated
+    from tests.test_trynum import instructions
 
-    ops = {
-        line.split()[0]
-        for line in translated(RFLOAT).splitlines()
-        if line[:1] in " \t" and line.split()
-    }
+    ops = instructions(RFLOAT)
     for op in (
         "fadd",
         "fsub",

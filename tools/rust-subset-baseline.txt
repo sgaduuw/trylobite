@@ -37,8 +37,6 @@ bin/ping/main.rs	int-binary	8
 bin/printenv/main.rs	int-binary	1
 bin/rfact/main.rs	fmt-macro	2
 bin/rfact/main.rs	int-binary	5
-bin/rmandel/main.rs	float	14
-bin/rmandel/main.rs	int-binary	4
 bin/rsort/main.rs	fmt-macro	4
 bin/rsort/main.rs	int-binary	1
 bin/rsqrt/main.rs	float	5
