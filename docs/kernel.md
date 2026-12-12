@@ -79,8 +79,7 @@ page above the block windows and device pages, some 3,260 pages; a
 page past that, or no RAM for it, ends the process with the fault, as
 before. A program
 file's image may go on past its own page through as many pages above
-it as it needs, which `spawnw` makes: `rsqrt`, whose float formatting
-comes to about 22,000 trytes, takes one, `sshd` nine. There is no
+it as it needs, which `spawnw` makes: `sshd` takes nine. There is no
 limit but the leaf table's `LEAF_HALF` (3,280) entries above `V_USER`
 and the RAM to fill them: a file longer than the caller's windows
 arrives in rounds (`loadw`; docs/filesystem.md, Program files). A

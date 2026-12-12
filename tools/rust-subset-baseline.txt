@@ -39,9 +39,6 @@ bin/rfact/main.rs	fmt-macro	2
 bin/rfact/main.rs	int-binary	5
 bin/rsort/main.rs	fmt-macro	4
 bin/rsort/main.rs	int-binary	1
-bin/rsqrt/main.rs	float	5
-bin/rsqrt/main.rs	fmt-macro	2
-bin/rsqrt/main.rs	int-binary	4
 bin/rthreads/main.rs	alloc-other	2
 bin/rthreads/main.rs	fmt-macro	4
 bin/rthreads/main.rs	int-binary	13

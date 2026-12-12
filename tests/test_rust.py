@@ -2,7 +2,7 @@
 `detrytus ll` (docs/rust.md), running in the shell."""
 
 import re
-import struct
+from fractions import Fraction
 
 import pytest
 
@@ -91,38 +91,19 @@ def test_mandelbrot_uses_the_machines_floats():
     assert {"fadd", "fsub", "fmul", "fdiv", "flt", "fcvt.f.i"} <= ops
 
 
-def shortest(x: float, single: bool = False) -> str:
-    """x as Rust's `{}` prints it: the shortest decimal that reads back as
-    the same f64 (or f32), with no exponent and no `.0` on a whole one."""
-
-    def back(s: str) -> float:
-        return struct.unpack("f", struct.pack("f", float(s)))[0] if single else float(s)
-
-    if single:
-        x = struct.unpack("f", struct.pack("f", x))[0]  # r as f32
-    for digits in range(1, 18):
-        s = f"{x:.{digits}g}"
-        if back(s) == x:
-            break
-    assert "e" not in s
-    return s.removesuffix(".0")
-
-
-def newton_sqrt(x: float) -> float:
-    """bin/rsqrt/main.rs's square root, step for step: IEEE f64 is the same
-    here and in the coprocessor."""
-    r = x
-    while (step := (r + x / r) / 2) < r:
+def newton_sqrt(k: int) -> int:
+    """bin/rsqrt/main.rs's square root of k, step for step, in
+    tests/ternary_float.py's model of the machine's floats."""
+    x = r = tf.of(k)
+    while tf.fle(r, step := tf.div(tf.add(r, tf.div(x, r)), tf.of(2))) < 0:
         r = step
     return r
 
 
 def test_floats_print_with_braces(shell):
-    # Core's float formatting makes rsqrt a program of more than one block.
-    lines = []
-    for k in range(1, 100):
-        r = newton_sqrt(float(k))
-        lines.append(f"sqrt({k}) = {shortest(r)} ({shortest(r, single=True)})\n")
+    # Each root as Float::write_decimal writes it: the shortest decimal
+    # that reads back as the same float.
+    lines = [f"sqrt({k}) = {tf.shortest(newton_sqrt(k))}\n" for k in range(1, 100)]
     out = said(shell, "rsqrt 99\nrsqrt\nrsqrt 100\n", max_steps=40_000_000)
     assert out == (
         "$ rsqrt 99\n"
@@ -131,7 +112,10 @@ def test_floats_print_with_braces(shell):
         + "".join(lines[:10])
         + "$ rsqrt 100\nusage: rsqrt [N], N from 1 to 99\nsh: exit 1\n$ \n"
     )
-    assert "sqrt(2) = 1.414213562373095 (1.4142135)\n" in out
+    # And each, read back, is the float Newton's method ended on.
+    for line in lines:
+        k, text = re.fullmatch(r"sqrt\((\d+)\) = (\S+)\n", line).groups()
+        assert tf.round_float(Fraction(text)) == newton_sqrt(int(k))
 
 
 def test_sort_in_rust_on_the_heap(shell):
