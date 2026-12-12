@@ -4,15 +4,16 @@
 //! the assembly server's ip_arp, ip_arpsend, ip_lookup and ip_learn did.
 
 use crate::Server;
-use crate::frame::{self, DST, Frame, HDR, Mac, SRC, T_ARP, TYPE};
+use crate::frame::{self, DST, Frame, HDR, Mac, ONE, SRC, T_ARP, TYPE, ZERO};
+use trynum::{B32, Word};
 
 /// Entries in the cache.
 const ARPS: usize = 8;
 
 /// Ticks a send waits for ARP before it fails.
-pub const WAIT: i64 = 100_000;
+pub const WAIT: Word = Word::new(100_000);
 
-/// A message after the Ethernet header: the hardware, Ethernet (1),
+/// A message after the Ethernet header: the hardware, Ethernet (`ONE`),
 const AHW: usize = HDR;
 /// the protocol and both sizes (`AFORM`),
 const APROTO: usize = 16;
@@ -26,13 +27,13 @@ const ATPA: usize = 38;
 const ALEN: usize = 42;
 
 /// ARP for IPv4 on Ethernet: 0800 06 04.
-const AFORM: u32 = 0x0800_0604;
-const REQUEST: u32 = 1;
-const REPLY: u32 = 2;
+const AFORM: B32 = B32::from_u32(0x0800_0604);
+const REQUEST: B32 = ONE;
+const REPLY: B32 = B32::from_u32(2);
 
 #[derive(Clone, Copy)]
 struct Entry {
-    addr: u32, // 0: none
+    addr: B32, // 0: none
     mac: Mac,
 }
 
@@ -43,19 +44,19 @@ pub struct Cache {
 
 impl Cache {
     pub const fn new() -> Cache {
-        Cache { e: [Entry { addr: 0, mac: Mac::NONE }; ARPS], next: 0 }
+        Cache { e: [Entry { addr: ZERO, mac: Mac::NONE }; ARPS], next: 0 }
     }
 }
 
 /// The Ethernet address of `hop`, if the cache has it.
-pub fn resolve(srv: &Server, hop: u32) -> Option<Mac> {
-    srv.arp.e.iter().find(|e| e.addr == hop && hop != 0).map(|e| e.mac)
+pub fn resolve(srv: &Server, hop: B32) -> Option<Mac> {
+    srv.arp.e.iter().find(|e| e.addr == hop && hop != ZERO).map(|e| e.mac)
 }
 
 /// Keep `addr` at `mac`, in its entry if it has one, else in place of the
 /// oldest. Address 0, a host that does not know its own yet, is not kept.
-fn learn(srv: &mut Server, addr: u32, mac: Mac) {
-    if addr == 0 {
+fn learn(srv: &mut Server, addr: B32, mac: Mac) {
+    if addr == ZERO {
         return;
     }
     let c = &mut srv.arp;
@@ -72,19 +73,19 @@ fn learn(srv: &mut Server, addr: u32, mac: Mac) {
 
 /// Ask every host on the wire for `hop`'s Ethernet address: what the send
 /// said when it failed.
-pub fn ask(srv: &mut Server, hop: u32) -> Result<(), i64> {
+pub fn ask(srv: &mut Server, hop: B32) -> Result<(), Word> {
     send(srv, REQUEST, Mac::NONE, hop)
 }
 
 /// Send ARP message `op` about address `tpa`: a request to everyone, a
 /// reply to `to`.
-fn send(srv: &mut Server, op: u32, to: Mac, tpa: u32) -> Result<(), i64> {
+fn send(srv: &mut Server, op: B32, to: Mac, tpa: B32) -> Result<(), Word> {
     let dst = if op == REQUEST { Mac::BROADCAST } else { to };
     let f = Frame::SEND;
     f.put_mac(DST, dst);
     f.put_mac(SRC, srv.mac);
     f.put_n(TYPE, T_ARP, 2);
-    f.put_n(AHW, 1, 2);
+    f.put_n(AHW, ONE, 2);
     f.put_n(APROTO, AFORM, 4);
     f.put_n(AOP, op, 2);
     f.put_mac(ASHA, srv.mac);
@@ -99,7 +100,7 @@ fn send(srv: &mut Server, op: u32, to: Mac, tpa: u32) -> Result<(), i64> {
 /// looked at again before the next receive.
 pub fn input(srv: &mut Server, len: usize) {
     let f = Frame::RECV;
-    if len < ALEN || f.get_n(AHW, 2) != 1 || f.get_n(APROTO, 4) != AFORM {
+    if len < ALEN || f.get_n(AHW, 2) != ONE || f.get_n(APROTO, 4) != AFORM {
         return;
     }
     if f.get_n(ATPA, 4) != srv.addr {

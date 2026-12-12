@@ -38,44 +38,81 @@ mod tcp;
 mod udp;
 
 pub mod layout {
-    //! include/layout.s's numbers, every one an i64.
+    //! include/layout.s's numbers: each as the raw constant build.rs
+    //! writes, and in its `word` and `index` views, which ipd uses.
     include!(concat!(env!("OUT_DIR"), "/layout.rs"));
 }
 
 use frame::{Frame, HDR, Mac, T_ARP, T_IP, TYPE};
-use layout::*;
+use layout::index::{FRAME_MAX, NPROC};
+use layout::word::*;
+use trynum::{B32, Word};
 
 /// The address, prefix length, gateway and name server until told
 /// otherwise: 10.0.0.2/24, 10.0.0.1 and 10.0.0.3.
-const ADDR: u32 = 10 << 24 | 2;
-const PREFIX: u32 = 24;
-const GATEWAY: u32 = 10 << 24 | 1;
-const NAMESERVER: u32 = 10 << 24 | 3;
+const ADDR: B32 = B32::from_u32(10 << 24 | 2);
+const PREFIX: usize = 24;
+const GATEWAY: B32 = B32::from_u32(10 << 24 | 1);
+const NAMESERVER: B32 = B32::from_u32(10 << 24 | 3);
 
 pub struct Server {
-    pub net: i64,               // the network server
+    pub net: Word,              // the network server
     pub mac: Mac,               // the interface's Ethernet address
-    pub addr: u32,              // ours,
-    pub prefix: u32,            // how much of it names the network,
-    pub gateway: u32,           // and the way off it (0 for none)
-    pub dns: u32,               // the name server, for resolvers
-    pub ident: u32,             // the next packet's identification
+    pub addr: B32,              // ours,
+    pub prefix: usize,          // how much of it names the network, 0 to 32,
+    pub gateway: B32,           // and the way off it (0 for none)
+    pub dns: B32,               // the name server, for resolvers
+    pub ident: B32,             // the next packet's identification, below 2^16
     pub arp: arp::Cache,        // what ARP has said
     pub ping: Option<ip::Ping>, // the ping under way
     pub udp: udp::Udp,          // the ports, and what waits on them
     pub tcp: tcp::Tcp,          // the connections, listeners and held calls
-    pub ephem: u32,             // the port bind(0) or a connect tries next
+    pub ephem: B32,             // the port bind(0) or a connect tries next
     pub heap: Heap,             // where it ends
 }
 
 /// A time on the clock, which counts in 54 trits: `high` x 3^27 + `low`,
-/// each a word. The fields are in that order so that the derived
-/// comparison, the high words first and the low only when they are equal,
-/// orders times as ip_rearm compares them.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// each a word. Times compare the high words first and the low only when
+/// they are equal, as ip_rearm compared them.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Time {
-    pub high: i64,
-    pub low: i64,
+    pub high: Word,
+    pub low: Word,
+}
+
+// Spelled out, each always inline: derived over words, the comparisons
+// are calls at opt-level z, each moving both times through memory.
+impl Ord for Time {
+    #[inline(always)]
+    fn cmp(&self, o: &Time) -> core::cmp::Ordering {
+        match self.high.cmp(&o.high) {
+            core::cmp::Ordering::Equal => self.low.cmp(&o.low),
+            order => order,
+        }
+    }
+}
+
+impl PartialOrd for Time {
+    #[inline(always)]
+    fn partial_cmp(&self, o: &Time) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+    #[inline(always)]
+    fn lt(&self, o: &Time) -> bool {
+        self.high < o.high || (self.high == o.high && self.low < o.low)
+    }
+    #[inline(always)]
+    fn le(&self, o: &Time) -> bool {
+        !o.lt(self)
+    }
+    #[inline(always)]
+    fn gt(&self, o: &Time) -> bool {
+        o.lt(self)
+    }
+    #[inline(always)]
+    fn ge(&self, o: &Time) -> bool {
+        !self.lt(o)
+    }
 }
 
 impl Time {
@@ -85,7 +122,7 @@ impl Time {
     }
 
     /// `ticks` from now (0 <= ticks, a word).
-    pub fn later(ticks: i64) -> Time {
+    pub fn later(ticks: Word) -> Time {
         let (low, high) = sys::later(ticks);
         Time { high, low }
     }
@@ -96,61 +133,75 @@ impl Time {
 #[inline(always)]
 pub fn earliest(a: Option<Time>, b: Option<Time>) -> Option<Time> {
     match (a, b) {
-        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), Some(b)) => Some(if b < a { b } else { a }),
         _ => a.or(b),
     }
 }
 
 /// Processes, each with an entry in the per-process tables.
-pub const NP: usize = NPROC as usize;
+pub const NP: usize = NPROC;
 
 /// A process number from the kernel, as a table index.
-pub fn index(pid: i64) -> Option<usize> {
-    usize::try_from(pid).ok().filter(|&p| p < NP)
+pub fn index(pid: Word) -> Option<usize> {
+    pid.to_usize().filter(|&p| p < NP)
 }
 
-/// The heap: the first tryte past what it has taken. The kernel's break
-/// is in whole pages, so each thing taken goes on from the last, not from
-/// the break.
-pub struct Heap(i64);
+/// The heap: the first tryte past what it has taken, an address. The
+/// kernel's break is in whole pages, so each thing taken goes on from the
+/// last, not from the break.
+pub struct Heap(usize);
 
 impl Heap {
+    /// From the break; the server cannot serve without a heap, and ends
+    /// if the kernel gives none.
     fn new() -> Heap {
-        Heap(sys::brk(BRK_QUERY))
+        match sys::brk(BRK_QUERY).to_usize() {
+            Some(at) => Heap(at),
+            None => sys::exit(E_NOMEM),
+        }
     }
 
     /// Room for `n` of `T` at the heap's end, which grows to hold them;
-    /// at startup, which ends the server if it cannot.
+    /// at startup, which ends the server if it cannot. The room is the
+    /// caller's for good: the heap never gives it again, nor shrinks.
     fn grow<T>(&mut self, n: usize) -> *mut T {
-        let align = core::mem::align_of::<T>() as i64;
-        let at = (self.0 + align - 1) & -align;
-        self.0 = at + (n * core::mem::size_of::<T>()) as i64;
-        if sys::brk(self.0) < 0 {
+        let at = self.0.next_multiple_of(core::mem::align_of::<T>());
+        self.0 = at + n * core::mem::size_of::<T>();
+        if sys::brk(sys::word(self.0)) < Word::ZERO {
             sys::exit(E_NOMEM);
         }
-        at as usize as *mut T
+        at as *mut T
     }
 
     /// Room for `n` trytes from the start of a word, as the assembly
     /// server's windows were (the kernel's memcpy once took words only
     /// when both ends started one; its tmove does not care); None,
-    /// taking nothing, if the heap cannot grow to hold them.
+    /// taking nothing, if the heap cannot grow to hold them. Like grow's,
+    /// the room is the caller's for good.
     pub fn words(&mut self, n: usize) -> Option<*mut u8> {
-        let at = self.0 + (-(self.0 + 1)).rem_euclid(3); // a word starts at 3k - 1
-        let end = at + n as i64;
-        if sys::brk(end) < 0 {
+        // A word starts at 3k - 1: on to the next such tryte. The heap's
+        // end is an address, so not negative, and its remainders are the
+        // machine's rem on it.
+        let at = self.0 + (3 - (self.0 + 1) % 3) % 3;
+        let end = at + n;
+        if sys::brk(sys::word(end)) < Word::ZERO {
             return None;
         }
         self.0 = end;
-        Some(at as usize as *mut u8)
+        Some(at as *mut u8)
     }
 
     /// A table of `N` entries, each `x`, written in its place.
     fn table<T: Copy, const N: usize>(&mut self, x: T) -> &'static mut [T; N] {
         let at = self.grow::<T>(N);
         for i in 0..N {
+            // SAFETY: grow::<T>(N) gave room for N aligned T, mapped and
+            // writable (brk succeeded, or it ended the server), and i < N.
             unsafe { at.add(i).write(x) };
         }
+        // SAFETY: all N entries were written above; the room is grow's,
+        // the caller's for good and no one else's, so the reference made
+        // here is the only one and may be 'static.
         unsafe { &mut *at.cast::<[T; N]>() }
     }
 }
@@ -163,10 +214,10 @@ fn server() -> &'static mut Server {
     let srv = heap.grow::<Server>(1);
     let procs = heap.table(udp::Proc::NONE);
     let tcbs = heap.table(tcp::Tcb::FREE);
-    let (ports, limits, calls) = (heap.table(0), heap.table(0), heap.table(None));
+    let (ports, limits, calls) = (heap.table(frame::ZERO), heap.table(0), heap.table(None));
     // The first connection's buffers now, so that one connection always
     // opens, though others may take the memory later (tcp::alloc).
-    let Some(first) = tcp::take_buffers(&mut heap) else { sys::exit(E_NOMEM) };
+    let Some(first) = frame::Ring::take(&mut heap) else { sys::exit(E_NOMEM) };
     let tcp = tcp::Tcp::new(ports, limits, calls, tcbs, first);
     let new = Server {
         net: E_NOPROC,
@@ -175,7 +226,7 @@ fn server() -> &'static mut Server {
         prefix: PREFIX,
         gateway: GATEWAY,
         dns: NAMESERVER,
-        ident: 0,
+        ident: frame::ZERO,
         arp: arp::Cache::new(),
         ping: None,
         udp: udp::Udp::new(procs),
@@ -183,6 +234,9 @@ fn server() -> &'static mut Server {
         ephem: udp::EPHEMERAL,
         heap,
     };
+    // SAFETY: grow::<Server>(1) gave room for one aligned Server, mapped,
+    // writable and the caller's for good; it is written here before the
+    // reference is made, which is then the only one, and may be 'static.
     unsafe {
         srv.write(new);
         &mut *srv
@@ -192,8 +246,8 @@ fn server() -> &'static mut Server {
 /// `r`, unless it is an error: then the server cannot serve, and ends
 /// with it. A call cut short (E_INTR) never reaches here: trysys's entry
 /// makes it again, so `r` is a real failure.
-fn must(r: i64) -> i64 {
-    if r < 0 {
+fn must(r: Word) -> Word {
+    if r < Word::ZERO {
         sys::exit(r);
     }
     r
@@ -212,19 +266,24 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 pub extern "C" fn ipd_main() -> ! {
     let srv = server();
     // For ps: a program of the image has no argv[0] to name it.
-    sys::call(SYS_NAME, sys::addr(b"ipd\0".as_ptr()), 0, 0, 0, 0);
-    let net = must(sys::call(SYS_LOOKUP, sys::addr(b"net\0".as_ptr()), LOOKUP_WAIT, 0, 0, 0));
+    sys::call(SYS_NAME, &[sys::addr(b"ipd\0".as_ptr())]);
+    let net = must(sys::call(SYS_LOOKUP, &[sys::addr(b"net\0".as_ptr()), LOOKUP_WAIT]));
     if sys::more(0) != NET_PROTOCOL {
         sys::exit(E_INVAL); // a network server it would misread
     }
     srv.net = net;
-    must(sys::call(SYS_CALL, net, NT_ADDRESS, 0, 0, 0));
-    srv.mac = Mac { hi: sys::more(0) as u32, lo: sys::more(1) as u32 };
-    must(sys::call(SYS_CALL, net, NT_LISTEN, 0, 0, 0));
-    must(sys::window(0)); // the frame sent,
-    must(sys::window(1)); // the one received,
-    must(sys::window(2)); // and the datagrams kept
-    must(sys::call(SYS_REGISTER, sys::addr(b"ip\0".as_ptr()), IP_PROTOCOL, 0, 0, 0));
+    must(sys::call(SYS_CALL, &[net, NT_ADDRESS]));
+    // Two halves of 24 bits, taken modulo 2^32 as the server always took
+    // them: put_n writes the low 24 of each.
+    let (hi, lo) = (sys::more(0), sys::more(1));
+    srv.mac = Mac { hi: B32::wrapping_from_word(hi), lo: B32::wrapping_from_word(lo) };
+    must(sys::call(SYS_CALL, &[net, NT_LISTEN]));
+    // frame.rs's accesses are sound because nothing touches a frame
+    // before these are made: they are, or the server has ended.
+    must(sys::window(Word::ZERO)); // the frame sent,
+    must(sys::window(Word::ONE)); // the one received,
+    must(sys::window(Word::new(2))); // and the datagrams kept
+    must(sys::call(SYS_REGISTER, &[sys::addr(b"ip\0".as_ptr()), IP_PROTOCOL]));
     loop {
         srv.serve();
     }
@@ -247,7 +306,8 @@ impl Server {
                 None => return, // under way
             },
             IP_ADDRESS => {
-                let answer = [0, self.addr as i64, self.prefix as i64, self.gateway as i64];
+                let (prefix, gateway) = (sys::word(self.prefix), Word::from(self.gateway));
+                let answer = [Word::ZERO, Word::from(self.addr), prefix, gateway];
                 sys::reply(m.from, answer);
                 return;
             }
@@ -279,34 +339,40 @@ impl Server {
             }
             _ => E_INVAL,
         };
-        sys::reply(m.from, [r, 0, 0, 0]);
+        sys::reply(m.from, [r, Word::ZERO, Word::ZERO, Word::ZERO]);
     }
 
     /// IP_CONFIG: config(address `a[0]`, prefix length `a[1]`, gateway
-    /// `a[2]` or 0).
-    fn config(&mut self, a: [i64; 3]) -> i64 {
+    /// `a[2]` or 0). Each is checked as it comes from the client, a word:
+    /// an address or gateway of 32 bits, an address not 0, a prefix 0 to
+    /// 32.
+    fn config(&mut self, a: [Word; 3]) -> Word {
         let [addr, prefix, gateway] = a;
-        if addr <= 0 || addr >= ip::LIMIT || !(0..=32).contains(&prefix) {
+        let (Some(addr), Some(prefix), Some(gateway)) =
+            (B32::from_word(addr), prefix.to_usize(), B32::from_word(gateway))
+        else {
+            return E_INVAL;
+        };
+        if addr == frame::ZERO || prefix > 32 {
             return E_INVAL;
         }
-        if !(0..ip::LIMIT).contains(&gateway) {
-            return E_INVAL;
-        }
-        self.addr = addr as u32;
-        self.prefix = prefix as u32;
-        self.gateway = gateway as u32;
-        0
+        self.addr = addr;
+        self.prefix = prefix;
+        self.gateway = gateway;
+        Word::ZERO
     }
 
     /// IP_NAMESERVER: nameserver(address `a`): the one it was, and with an
-    /// address it is that now (NS_KEEP, below 0, keeps it).
-    fn nameserver(&mut self, a: i64) -> i64 {
-        if a >= ip::LIMIT {
-            return E_INVAL;
+    /// address it is that now (NS_KEEP, below 0, keeps it). An address
+    /// past 32 bits is E_INVAL.
+    fn nameserver(&mut self, a: Word) -> Word {
+        let was = Word::from(self.dns);
+        if a < Word::ZERO {
+            return was;
         }
-        let was = self.dns as i64;
-        if a >= 0 {
-            self.dns = a as u32;
+        match B32::from_word(a) {
+            Some(dns) => self.dns = dns,
+            None => return E_INVAL,
         }
         was
     }
@@ -314,7 +380,7 @@ impl Server {
     /// A notice from the kernel, about process `pid` (for NOTE_CLOSED, the
     /// handle no descriptor names now). Without the network server it can
     /// do nothing more; what another process held goes with it.
-    fn notice(&mut self, what: i64, pid: i64) {
+    fn notice(&mut self, what: Word, pid: Word) {
         match what {
             NOTE_SIGNAL if pid == self.net => self.frame(),
             NOTE_ALARM => self.alarm(),
@@ -348,11 +414,9 @@ impl Server {
 
     /// The network server has a frame for us: take it, and see what it is.
     fn frame(&mut self) {
-        let n = frame::receive(self.net);
-        if n < HDR as i64 || n > FRAME_MAX {
-            return; // a failure is negative
-        }
-        let len = n as usize;
+        // A failure is negative, and no B32 holds it.
+        let n = frame::receive(self.net).to_usize();
+        let Some(len) = n.filter(|&n| n >= HDR && n <= FRAME_MAX) else { return };
         match Frame::RECV.get_n(TYPE, 2) {
             T_ARP => arp::input(self, len),
             T_IP => ip::input(self, len),
@@ -369,7 +433,7 @@ impl Server {
         let first = earliest(first, self.tcp.earliest());
         match first {
             Some(t) => sys::alarm(t.low, t.high),
-            None => sys::alarm(NO_ALARM, 0),
+            None => sys::alarm(NO_ALARM, Word::ZERO),
         };
     }
 }

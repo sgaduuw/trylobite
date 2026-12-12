@@ -126,13 +126,13 @@ on `Word`, whose checked conversion (`to_usize`) is the only way across.
 Every rule the checker knows, with what it counts, its standing, why,
 and what to write instead. "Today" is the baseline's total at the time of
 writing (entries in `tools/rust-subset-baseline.txt`, summed per rule),
-last after #222's second pull request (2026-12-12).
+last after #222's third pull request (2026-12-12).
 
 | Rule | Counts | Standing | Why | Instead | Today |
 |---|---|---|---|---|---|
 | `dyn-trait` | each `dyn Trait` type, in a `Box`, a reference or anywhere | forbidden | vtables, trait objects and their coercions are a large piece of a compiler, and static dispatch says the same without them | a generic, or an enum of the cases | 0 |
 | `float` | each `f32`/`f64` type and each float literal | forbidden | Rust's `f32` and `f64` are binary IEEE floats, which detrytus runs on a coprocessor device rather than its own ternary floats (detrytus `docs/rust.md`, Floating point), and trylobite does not map it (docs/kernel.md); printing them takes a seventh of the `core` items trylobite reaches (The measurement). The rule sees the source only, not what `core` brings in (`Duration::as_secs_f64`): every build passes `detrytus ll --no-binary-float`, which refuses any code that would use the coprocessor, and that is the guarantee (`tests/test_float.py`, `rsecs`) | trynum's `Float`, the machine's ternary floats; or ternary fixed point, or a `Word` count of small units | 0 |
-| `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32`/`B64` where binary | 1,778 in 129 files |
+| `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32`/`B64` where binary | 1,434 in 121 files |
 | `fmt-macro` | each `format!`, `format_args!`, `write!` and `writeln!`, and each of `trystd`'s `print!`, `println!`, `eprint!` and `eprintln!` | forbidden | the `core::fmt` machinery behind them is the largest module of `core` that trylobite reaches | `say!`, `sayln!`, `esay!` and `esayln!` (Printing, below) | 229 in 34 files |
 | `core-fmt` | each path through `core::fmt`, `alloc::fmt` or `std::fmt`, `use` items included, and each path that starts with a name a `use` binds to that module or to an item in it (`fmt::Result` after `use core::fmt;`) | forbidden | as `fmt-macro`: a `Display` impl or a `fmt::Write` bound pulls in the same machinery | as `fmt-macro` | 44 in 9 files |
 | `derive-debug` | each `Debug` in a `#[derive(...)]` | `Debug` only in the host test build, as `#[cfg_attr(test, derive(Debug))]`; a plain derive is outside the subset | `Debug` is `core::fmt`; see `derive-debug`, below | `#[cfg_attr(test, derive(Debug))]` on the type; never a plain derive | 3 in 1 file |
@@ -142,7 +142,7 @@ last after #222's second pull request (2026-12-12).
 | `alloc-other` | each use of `BTreeMap BTreeSet VecDeque BinaryHeap LinkedList Rc Arc Cow HashMap HashSet` as a type or path segment | forbidden | the subset keeps `alloc`'s `Vec`, `String` and `Box` of a concrete type; each further collection is a library the compiler must build and trylobite must keep | a `Vec` (sorted, with a binary search, for a map), a `Box`, or a structure of the crate's own; `Arc` only where threads share ownership (Recorded exceptions) | 49 in 14 files |
 | `async` | each `async` fn, block or closure, and each `.await` | forbidden | generators and their state machines are compiler work nothing in trylobite needs | blocking calls and explicit state, as the servers do now | 0 |
 | `union` | each `union` item | forbidden | none is in use, and reading one is `unsafe` | an enum, or an explicit conversion of bytes or words | 0 |
-| `unsafe-no-safety` | each `unsafe` block, fn or impl without a line containing `SAFETY` on its own line or in the 3 lines above | limited: `unsafe` with a `SAFETY` comment | the comment says why the operation is sound, which is what a reviewer checks | the same `unsafe`, with `// SAFETY:` and the reason | 65 in 18 files |
+| `unsafe-no-safety` | each `unsafe` block, fn or impl without a line containing `SAFETY` on its own line or in the 3 lines above | limited: `unsafe` with a `SAFETY` comment | the comment says why the operation is sound, which is what a reviewer checks | the same `unsafe`, with `// SAFETY:` and the reason | 50 in 15 files |
 
 Notes on what the rules count:
 
