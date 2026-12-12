@@ -1,14 +1,19 @@
 """What the IP server puts on the wire for a fixed script (#222, PR 3):
 every frame it sends to tests/tcp_peer.py's peer through an ARP
 exchange both ways, a UDP send of the machine's program, an ICMP echo,
-the UDP echo service, and a TCP connection that carries data both ways
-and closes, held to a committed expectation, tests/ipd_wire.txt.
+the UDP echo service, a TCP connection the peer makes to the program's
+listener that carries data both ways and closes, the program's ping of
+the peer, a connection the program makes to the peer, and a reset for a
+segment no connection takes, held to a committed expectation,
+tests/ipd_wire.txt.
 
-Byte for byte is impossible: the TCP connection's first sequence number
+Byte for byte is impossible: a TCP connection's first sequence number
 is the clock's low word, so any change in ipd's steps moves every
 sequence number, acknowledgment and checksum after it. So the frames
-are compared normalised: TCP sequence numbers relative to ipd's first,
-acknowledgments relative to the peer's, checksums verified here, each
+are compared normalised: each connection's sequence numbers relative to
+ipd's first on it, acknowledgments relative to the peer's (a reset with
+no connection keeps its numbers, which are the peer's), checksums
+verified here, each
 independently of ipd's ip_sum, and then zeroed, and the IP identification
 checked to count up by one from 0 and then zeroed. The run is live, so a
 loaded host may make ipd send a frame again (an ARP request its send
@@ -36,7 +41,8 @@ OURS, PEER = tcp_peer.OURS, tcp_peer.PEER
 MAC, PEER_MAC = tcp_peer.MAC, tcp_peer.PEER_MAC
 BROADCAST = b"\xff" * 6
 MOD = 1 << 32
-ISS = 70_000  # the peer's first sequence number
+ISS = 70_000  # the peer's first sequence number, on the connection it makes
+CONNECT_ISS = 90_000  # and on the one the program makes
 F_FIN, F_SYN, F_RST, F_PSH, F_ACK = 1, 2, 4, 8, 16
 FLAG_NAMES = (("F", F_FIN), ("S", F_SYN), ("R", F_RST), ("P", F_PSH), ("A", F_ACK))
 WAIT = 30  # seconds the peer waits for any one frame
@@ -44,6 +50,11 @@ WAIT = 30  # seconds the peer waits for any one frame
 UDP_PORT = 5000  # the program's UDP port
 TCP_PORT = 9000  # and the one it listens on
 PEER_PORT = 1000
+CONNECT_PORT = 2000  # the peer's port the program connects to
+NOBODY = 9001  # a port nothing listens on
+# The peer's first sequence number on each connection, by the peer's port.
+PEER_ISS = {PEER_PORT: ISS, CONNECT_PORT: CONNECT_ISS}
+PING_TICKS = 10_000_000  # how long the program's ping waits for its reply
 LISTENING = b"listening"
 HELLO = b"hello"
 WORLD = b"world!"
@@ -52,8 +63,9 @@ WORLD = b"world!"
 def program() -> str:
     """Init: bind UDP_PORT, listen on TCP_PORT, tell the peer so in a
     datagram (sent again until ARP has answered), take a connection,
-    read what comes, write WORLD, close, and wait for the peer's last
-    datagram; exit with what the read took."""
+    read what comes, write WORLD, close; once the peer's datagram says
+    go, ping the peer and connect to its CONNECT_PORT; then wait for the
+    peer's last datagram, and exit with what the read took."""
     datagram = [*PEER.to_bytes(4), *PEER_PORT.to_bytes(2), *LISTENING]
     trytes = ", ".join(map(str, datagram))
     return f"""
@@ -68,6 +80,9 @@ def program() -> str:
         mv    s2, a0
         {io("SYS_WRITE", "s1", "world", len(WORLD))}
         {close("s1")}
+        {ip_call("IP_RECEIVE", "rbuf", 1600, 0)}
+        {ip_call("IP_PING", PEER, 1, PING_TICKS)}
+        {ip_call("IP_CONNECT", PEER, CONNECT_PORT)}
         {ip_call("IP_RECEIVE", "rbuf", 1600, 0)}
         {exit_with("s2")}
 listening: .tryte {trytes}
@@ -109,9 +124,17 @@ def udp(sport: int, dport: int, data: bytes) -> bytes:
     return ipv4(17, bytes(seg))
 
 
-def tcp(seq: int, ack: int, flags: int, data: bytes = b"", opts: bytes = b"") -> bytes:
+def tcp(
+    seq: int,
+    ack: int,
+    flags: int,
+    data: bytes = b"",
+    opts: bytes = b"",
+    sport: int = PEER_PORT,
+    dport: int = TCP_PORT,
+) -> bytes:
     hl = 20 + len(opts)
-    seg = bytearray(PEER_PORT.to_bytes(2) + TCP_PORT.to_bytes(2))
+    seg = bytearray(sport.to_bytes(2) + dport.to_bytes(2))
     seg += (seq % MOD).to_bytes(4) + (ack % MOD).to_bytes(4)
     seg += bytes([hl // 4 << 4, flags]) + (9000).to_bytes(2) + bytes(4) + opts + data
     seg[16:18] = checksum(pseudo(PEER, OURS, 6, len(seg)) + seg).to_bytes(2)
@@ -164,6 +187,10 @@ def tcp_field(frame: bytes, at: int, n: int) -> int:
     return int.from_bytes(frame[start : start + n])
 
 
+def is_icmp(frame: bytes, kind: int) -> bool:
+    return frame[12:14] == b"\x08\x00" and frame[23] == 1 and frame[34] == kind
+
+
 def script(wire: Wire) -> None:
     """The peer's part, each step once the machine has answered the last."""
     # The program's datagram: its ARP request first, answered by `until`.
@@ -203,6 +230,27 @@ def script(wire: Wire) -> None:
     # Ours, and its acknowledgment.
     wire.send(ether(MAC, 0x0800, tcp(sent, rcv, F_FIN | F_ACK)))
     wire.until(lambda f: is_tcp(f, F_ACK) and tcp_field(f, 8, 4) == (sent + 1) % MOD)
+    # Go on: the program pings the peer, which answers.
+    wire.send(ether(MAC, 0x0800, udp(PEER_PORT, UDP_PORT, b"go")))
+    request = wire.until(lambda f: is_icmp(f, 8))
+    total = int.from_bytes(request[16:18])
+    reply = bytearray(request[34 : 14 + total])
+    reply[0] = 0
+    reply[2:4] = bytes(2)
+    reply[2:4] = checksum(bytes(reply)).to_bytes(2)
+    wire.send(ether(MAC, 0x0800, ipv4(1, bytes(reply))))
+    # Then it connects: its SYN, the peer's SYN+ACK with an MSS and a
+    # window scale, and its ACK.
+    syn = wire.until(lambda f: is_tcp(f, F_SYN) and tcp_field(f, 2, 2) == CONNECT_PORT)
+    port, isn = tcp_field(syn, 0, 2), tcp_field(syn, 4, 4)
+    out = {"sport": CONNECT_PORT, "dport": port}
+    synack = tcp(CONNECT_ISS, isn + 1, F_SYN | F_ACK, opts=opts, **out)
+    wire.send(ether(MAC, 0x0800, synack))
+    wire.until(lambda f: is_tcp(f, F_ACK) and tcp_field(f, 2, 2) == CONNECT_PORT)
+    # A segment for no connection: refused with a reset.
+    stray = tcp(123_456, 654_321, F_PSH | F_ACK, b"stray", dport=NOBODY)
+    wire.send(ether(MAC, 0x0800, stray))
+    wire.until(lambda f: is_tcp(f, F_RST))
     # The program's last receive: it exits.
     wire.send(ether(MAC, 0x0800, udp(PEER_PORT, UDP_PORT, b"done")))
 
@@ -213,7 +261,7 @@ def normalised(frames: list[bytes]) -> list[tuple[str, str]]:
     before it left out."""
     out: list[tuple[str, str]] = []
     ident = 0
-    isn = None
+    isns: dict[tuple[int, int], int] = {}  # ipd's first, by the two ports
     for raw in frames:
         f = bytearray(raw)
         assert f[6:12] == MAC, raw.hex()
@@ -251,11 +299,15 @@ def normalised(frames: list[bytes]) -> list[tuple[str, str]]:
                 assert sum_ == 0, f"TCP checksum: {raw.hex()}"
                 seq, ack = int.from_bytes(body[4:8]), int.from_bytes(body[8:12])
                 flags = body[13]
-                if isn is None:
-                    assert flags & F_SYN, raw.hex()
-                    isn = seq
-                rseq = (seq - isn) % MOD
-                rack = (ack - ISS) % MOD if flags & F_ACK else ack
+                ports = (int.from_bytes(body[0:2]), int.from_bytes(body[2:4]))
+                if ports not in isns and flags & F_SYN:
+                    isns[ports] = seq
+                if ports in isns:
+                    rseq = (seq - isns[ports]) % MOD
+                    rack = (ack - PEER_ISS[ports[1]]) % MOD if flags & F_ACK else ack
+                else:
+                    # A reset for no connection: its numbers are the peer's.
+                    rseq, rack = seq, ack
                 f[at + 4 : at + 8] = rseq.to_bytes(4)
                 f[at + 8 : at + 12] = rack.to_bytes(4)
                 f[at + 16 : at + 18] = bytes(2)
