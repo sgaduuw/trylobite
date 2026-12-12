@@ -8254,7 +8254,9 @@ tests. PR 2 migrates fsd and PR 3 ipd.
   default for the other, and the checked form is the one to reach for.
 - **B32 and B64 shifts take a `usize`** (they took a `u32`), as `bit`
   already does. Every caller passed a literal, so none changed; the count
-  past the width still gives 0. Rotates keep their `u32`, as core's do.
+  past the width still gives 0, and for a count known only at run time
+  that needs detrytus#151 (pin da5c615): before it, a `shl` past 32
+  divided by zero and trapped. Rotates keep their `u32`, as core's do.
 - **`Word::abs` and `Word::rem_euclid`**, with `wrapping_div`'s rules:
   nothing overflows (the range is symmetric, `MIN.abs()` is `MAX`), and a
   zero divisor traps on detrytus and panics on the host.
