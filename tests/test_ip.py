@@ -980,6 +980,32 @@ def test_listen_limits():
     assert said(result) == [L["E_INVAL"], 0, L["E_NOSPC"], 0, 0, 0, 0], result.console
 
 
+def test_a_listen_limit_past_32_bits_is_refused():
+    # A limit is a word from the client, and one past 32 bits is past what
+    # may be reserved: the server once cut 2^32 + 1 to 1 and took it. And
+    # it once added a limit to the others' before it compared: 2^32 - 1
+    # beside the thread's 4 wrapped to 3, and was taken too. The thread
+    # holds its listener in an accept while the main thread listens.
+    room = L["NTCP"] - L["UNRESERVED"]
+    result = run(
+        report(
+            ip_call("IP_LISTEN", 9000, 2**32 + 1),
+            thread("t_side", "t_stack"),
+            until("s8", "ST_REPLY") + "\n        li    a0, 0",
+            ip_call("IP_LISTEN", 9000, 2**32 - 1),
+            ip_call("IP_LISTEN", 9000, room - 4),  # what the thread's 4 leave
+            data=PINFO
+            + f"""
+t_side: {ip_call("IP_LISTEN", 9001, 4)}
+{ip_call("IP_ACCEPT")}
+        li    a0, SYS_TEXIT
+        sys
+{stack("t_stack")}""",
+        )
+    )
+    assert said(result) == [L["E_NOSPC"], 0, 0, L["E_NOSPC"], 0], result.console
+
+
 def connect_retrying(port: int) -> str:
     """Connect to our own port, again while it is refused: the listener
     may not be listening yet. s1 = the descriptor."""

@@ -439,19 +439,24 @@ pub fn listen(srv: &mut Server, pid: Word, port: Word, limit: Word) -> Word {
     if limit < Word::ZERO {
         return E_INVAL;
     }
-    // As the server has always taken it: the low 32 bits of the word.
-    let limit = match B32::wrapping_from_word(limit).to_usize() {
-        0 => LISTEN_DEFAULT,
-        limit => limit,
+    // A limit past what a usize holds is past what may be reserved too:
+    // the most, so that the check below refuses it.
+    let limit = match limit.to_usize() {
+        Some(0) => LISTEN_DEFAULT,
+        Some(limit) => limit,
+        None => usize::MAX,
     };
-    let mut reserved = limit; // with everyone else's
+    let mut others = 0; // everyone else's limits: each checked here, so their sum is small
     for p in (0..NP).filter(|&p| p != me) {
         if srv.tcp.ports[p] == port {
             return E_BUSY; // another listens there
         }
-        reserved += srv.tcp.limits[p];
+        others += srv.tcp.limits[p];
     }
-    if reserved > NTCP - UNRESERVED {
+    // The room is NTCP - UNRESERVED; a limit is compared with what the
+    // others leave of it, never added to them, so no limit wraps the sum.
+    let room = NTCP - UNRESERVED;
+    if others > room || limit > room - others {
         return E_NOSPC;
     }
     srv.tcp.ports[me] = port;
