@@ -8,20 +8,24 @@
 //! window in any order: Fs::commit flushes the tree, then the superblock
 //! naming it, on its own.
 
-use tryfs::layout::*;
-use tryfs::consts::E_IO;
-use tryfs::{Result, Slot, Store};
+use tryfs::consts::{word, E_IO};
+use tryfs::layout::index::{BLOCK_WORDS, NWIN as NW, PAGE, V_BLOCK};
+use tryfs::layout::word::{DK_READ, DK_WRITE, FS_SUPERS, SYS_CALL, SYS_WINDOW};
+use tryfs::{layout, Result, Slot, Store};
 use trynum::{Tryte, Word};
 
 use crate::sys;
 
-const NW: usize = NWIN as usize;
-const NONE: i64 = -1;
+/// No block: a window's block number when it holds none, as no block on
+/// the disk can be.
+const NONE: Word = Word::new(-1);
 
 #[derive(Clone, Copy)]
 struct Win {
-    block: i64,
-    used: u32,
+    block: Word,
+    /// The clock when it was last used: a count, not a number on the
+    /// disk, so a usize, whose add and compare are one instruction each.
+    used: usize,
     dirty: bool,
     checked: bool,
     node: bool,
@@ -29,67 +33,86 @@ struct Win {
     /// it was made for (servers/fsd/fs_find.s; not the tree's generation): a number
     /// no other residency of any window has had, given when a block is put
     /// in (`put`), kept when it is copied to another block.
-    id: i64,
+    id: Word,
 }
 
 pub struct Windows {
     /// The disk server's process.
-    pub disk: i64,
+    pub disk: Word,
     w: [Win; NW],
-    clock: u32,
+    clock: usize,
     seq: Word,
-    gens: i64, // the last residency number given
-    made: u32, // a bit for each window SYS_WINDOW has made
+    gens: Word,       // the last residency number given
+    made: [bool; NW], // each window SYS_WINDOW has made
 }
+
+/// Window 0's first tryte, V_BLOCK + BLOCK_T0, as an address: window `k`'s
+/// is PAGE * k on. The windows' addresses are `usize` arithmetic, which
+/// the compiler folds, and hoists out of a loop over a block's words,
+/// where a `Word`'s are builtins it cannot move; Store::word asks for one
+/// on every word it reads. The build checks it is an address.
+const T0: usize = {
+    let t = layout::V_BLOCK + layout::BLOCK_T0;
+    assert!(t > 0 && t < 1 << 31, "the block windows are at no address");
+    t as usize
+};
 
 /// Window `k`'s centre, as the disk server and spawnw take it.
 #[inline(always)]
-pub fn centre(k: usize) -> i64 {
-    V_BLOCK + PAGE * k as i64
+pub fn centre(k: usize) -> Word {
+    word(V_BLOCK + PAGE * k)
 }
 
-/// Window `k`'s first word.
+/// Window `k`'s first tryte, as an address.
+#[inline(always)]
+fn first(k: usize) -> *mut u8 {
+    (T0 + PAGE * k) as *mut u8
+}
+
+/// Window `k`'s first word, a tryte on from its first tryte.
 #[inline(always)]
 fn base(k: usize) -> *mut u8 {
-    (centre(k) + BLOCK_W0) as usize as *mut u8
+    first(k).wrapping_add(1)
 }
 
 /// Window `k`'s first tryte, where a file's data starts.
-pub fn first_tryte(k: usize) -> i64 {
-    centre(k) + BLOCK_T0
+pub fn first_tryte(k: usize) -> Word {
+    word(T0 + PAGE * k)
 }
 
 impl Windows {
     pub const fn new() -> Windows {
-        let none = Win { block: NONE, used: 0, dirty: false, checked: false, node: false, id: 0 };
-        Windows { disk: tryfs::layout::E_NOPROC, w: [none; NW], clock: 0, seq: Word::ZERO, gens: 0, made: 0 }
+        let none = Win { block: NONE, used: 0, dirty: false, checked: false, node: false, id: Word::ZERO };
+        let w = [none; NW];
+        Windows { disk: tryfs::consts::E_NOPROC, w, clock: 0, seq: Word::ZERO, gens: Word::ZERO, made: [false; NW] }
     }
 
     /// Window `k` holds block `b` afresh: nothing of what it held, its slot
     /// array included, is its now, which a new residency number says.
-    fn put(&mut self, k: usize, b: i64, dirty: bool, checked: bool) {
-        self.gens += 1;
+    fn put(&mut self, k: usize, b: Word, dirty: bool, checked: bool) {
+        self.gens = self.gens + Word::ONE;
         self.w[k] = Win { block: b, used: 0, dirty, checked, node: false, id: self.gens };
     }
 
     fn touch(&mut self, k: usize) {
-        self.clock += 1;
+        // Wrapping: 2^32 uses on, the order is wrong once, and one window
+        // goes early, which costs a read and nothing else.
+        self.clock = self.clock.wrapping_add(1);
         self.w[k].used = self.clock;
     }
 
-    fn find(&self, b: i64) -> Option<usize> {
+    fn find(&self, b: Word) -> Option<usize> {
         (0..NW).find(|&k| self.w[k].block == b)
     }
 
     /// Make window `k` if it is not there yet.
     fn make(&mut self, k: usize) -> Result<()> {
-        if self.made & (1 << k) == 0 {
-            let r = sys::call(SYS_WINDOW, k as i64, 0, 0, 0, 0);
-            if r < 0 {
-                // A register holds a word: the E_IO is never taken.
-                return Err(tryfs::Error::from_i64(r).unwrap_or(E_IO));
+        if !self.made[k] {
+            let r = sys::call(SYS_WINDOW, &[word(k)]);
+            if r < Word::ZERO {
+                return Err(r);
             }
-            self.made |= 1 << k;
+            self.made[k] = true;
         }
         Ok(())
     }
@@ -97,8 +120,8 @@ impl Windows {
     // Any nonzero result is E_IO. E_INTR never comes back here: trysys's
     // entry makes a call it cut short again, and fsd catches no signal
     // and diskd never answers NOTE_INTR anyway.
-    fn disk_call(&self, op: i64, b: i64, k: usize) -> Result<()> {
-        if sys::call(SYS_CALL, self.disk, op, b, centre(k), 0) != 0 {
+    fn disk_call(&self, op: Word, b: Word, k: usize) -> Result<()> {
+        if sys::call(SYS_CALL, &[self.disk, op, b, centre(k)]) != Word::ZERO {
             return Err(E_IO);
         }
         Ok(())
@@ -142,7 +165,7 @@ impl Windows {
 
     /// Read block `b` into window `k`, which must not be dirty: what it
     /// held is dropped, and so is any other window's copy of `b`.
-    pub fn read_into(&mut self, b: i64, k: usize) -> Result<()> {
+    pub fn read_into(&mut self, b: Word, k: usize) -> Result<()> {
         if self.w[k].block == b {
             self.touch(k);
             return Ok(());
@@ -180,8 +203,9 @@ impl Windows {
             return Err(E_IO);
         }
         self.make(k)?;
-        let p = base(k).wrapping_sub(1); // the first tryte
-        unsafe { core::ptr::write_bytes(p, 0, 3 * BLOCK_WORDS as usize) };
+        // SAFETY: make has made window k, a page mapped writable, and a
+        // block is the 3 * BLOCK_WORDS trytes from its first tryte.
+        unsafe { core::ptr::write_bytes(first(k), 0, 3 * BLOCK_WORDS) };
         self.put(k, NONE, false, false);
         self.touch(k);
         Ok(())
@@ -195,16 +219,16 @@ impl Windows {
         if from == k || self.w[k].block != NONE {
             return Err(E_IO);
         }
-        let pa = base(from).wrapping_sub(1);
-        let pb = base(k).wrapping_sub(1);
-        unsafe { core::ptr::copy_nonoverlapping(pa.wrapping_add(3 * at), pb, 3 * n) };
+        // Both windows are made: from holds a block, k was made scratch.
+        // SAFETY: from != k (checked above), so the ranges cannot overlap,
+        // and at + n is within BLOCK_WORDS (a value's words in its leaf).
+        unsafe { core::ptr::copy_nonoverlapping(first(from).wrapping_add(3 * at), first(k), 3 * n) };
         Ok(())
     }
 }
 
 impl Store for Windows {
     fn load(&mut self, b: Word) -> Result<Slot> {
-        let b = b.to_i64();
         if let Some(k) = self.find(b) {
             self.touch(k);
             return Ok(k);
@@ -215,13 +239,13 @@ impl Store for Windows {
     }
 
     fn zero(&mut self, b: Word) -> Result<Slot> {
-        let b = b.to_i64();
         let k = match self.find(b) {
             Some(k) => k,
             None => self.victim()?,
         };
-        let p = base(k).wrapping_sub(1); // the first tryte
-        unsafe { core::ptr::write_bytes(p, 0, 3 * BLOCK_WORDS as usize) };
+        // SAFETY: victim made window k, or find found it holding a block,
+        // so made; a block is the 3 * BLOCK_WORDS trytes from its first.
+        unsafe { core::ptr::write_bytes(first(k), 0, 3 * BLOCK_WORDS) };
         self.put(k, b, true, true);
         self.touch(k);
         Ok(k)
@@ -229,8 +253,7 @@ impl Store for Windows {
 
     #[inline(always)]
     fn word(&self, s: Slot, i: usize) -> Word {
-        // SAFETY: lw loads a word, so the value is in a word's range.
-        unsafe { Word::from_i64_unchecked(sys::word(base(s), i)) }
+        sys::word(base(s), i)
     }
 
     fn find(&self, s: Slot, from: usize, k: &[Word], strict: bool) -> Option<(usize, bool)> {
@@ -254,38 +277,40 @@ impl Store for Windows {
     }
 
     fn trytes(&self, w: Word) -> [Tryte; 3] {
-        sys::trytes(w.to_i64())
+        sys::trytes(w)
     }
 
     fn sum_words(&self, s: Slot, n: usize, skip: usize) -> Word {
-        // SAFETY: fs_sum leaves a word, loaded with lw.
-        unsafe { Word::from_i64_unchecked(sys::sum(base(s), n, skip)) }
+        sys::sum(base(s), n, skip)
     }
 
     fn set_word(&mut self, s: Slot, i: usize, w: Word) {
-        sys::set_word(base(s), i, w.to_i64());
+        sys::set_word(base(s), i, w);
         self.w[s].dirty = true;
     }
 
     fn move_words(&mut self, s: Slot, from: usize, to: usize, n: usize) {
-        let p = base(s).wrapping_sub(1); // the first tryte
+        let p = first(s);
+        // SAFETY: slot s is a made window holding a block, and tryfs
+        // keeps from + n and to + n within BLOCK_WORDS (an item's move in
+        // its node); ptr::copy allows the overlap.
         unsafe { core::ptr::copy(p.wrapping_add(3 * from), p.wrapping_add(3 * to), 3 * n) };
         self.w[s].dirty = true;
     }
 
     fn copy_words(&mut self, a: Slot, from: usize, b: Slot, to: usize, n: usize) {
-        let pa = base(a).wrapping_sub(1);
-        let pb = base(b).wrapping_sub(1);
         // `ptr::copy`, not `copy_nonoverlapping`: the trait lets `a` be
         // `b` with the ranges overlapping (Store::copy_words), where the
         // latter is undefined behaviour. Both are the same tmove here
         // (fs_copy.s), so the sound one costs nothing.
-        unsafe { core::ptr::copy(pa.wrapping_add(3 * from), pb.wrapping_add(3 * to), 3 * n) };
+        // SAFETY: slots a and b are made windows holding blocks, and tryfs
+        // keeps from + n and to + n within BLOCK_WORDS; ptr::copy allows
+        // a to be b, overlapping.
+        unsafe { core::ptr::copy(first(a).wrapping_add(3 * from), first(b).wrapping_add(3 * to), 3 * n) };
         self.w[b].dirty = true;
     }
 
     fn copy_to(&mut self, s: Slot, to: Word) -> Result<Slot> {
-        let to = to.to_i64();
         if let Some(other) = self.find(to) {
             if other != s {
                 self.w[other].block = NONE;
@@ -300,7 +325,6 @@ impl Store for Windows {
     }
 
     fn forget(&mut self, b: Word) {
-        let b = b.to_i64();
         if let Some(k) = self.find(b) {
             self.w[k].block = NONE;
             self.w[k].dirty = false;

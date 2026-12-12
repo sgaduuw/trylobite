@@ -24,25 +24,29 @@
 mod sys;
 mod win;
 
-use tryfs::key::NAME_LEN;
-use tryfs::layout::*;
+use tryfs::consts::{index, word};
 use tryfs::consts::{DE_INO, EX_LEN, K_EXTENT, NO_BLOCK, NO_INO, ROOT_INO, T_DIR, T_FILE};
 use tryfs::consts::{E_ACCES, E_BADF, E_BUSY, E_EXIST, E_FAULT, E_INVAL, E_IO, E_ISDIR, E_MFILE, E_NAMETOOLONG, E_NOENT, E_NOEXEC, E_NOFS, E_NOMEM, E_NOPROC, E_NOROOM, E_NOTDIR, E_PERM};
 use tryfs::inline::Span;
+use tryfs::key::NAME_LEN;
+use tryfs::layout::index as at;
+use tryfs::layout::word::*;
 use tryfs::ops::is_dots;
 use tryfs::tree::Item;
 use tryfs::{Fs, Inode, Key, Result, Store, Time};
 
-use trynum::{Tryte, Word};
+use trynum::{B32, Tryte, Word};
 use win::Windows;
 
 // Code points: '.' and '/'.
 const DOT: Tryte = Tryte::new(46);
 const SLASH: Tryte = Tryte::new(47);
 
-const NF: usize = NFILE as usize;
-const NP: usize = NPROC as usize;
-const PATH: usize = PATH_MAX as usize + 1;
+const NF: usize = at::NFILE;
+const NP: usize = at::NPROC;
+const PATH: usize = at::PATH_MAX + 1;
+const NG: usize = at::NGROUPS;
+const THREE: Word = Word::new(3);
 
 /// Where a directory's listing has got to.
 #[derive(Clone, Copy, PartialEq)]
@@ -56,8 +60,8 @@ enum Cursor {
 #[derive(Clone, Copy)]
 struct File {
     ino: Word, // NO_INO when the record is free
-    pos: i64,
-    flags: i32,
+    pos: Word,
+    flags: Word,
     cursor: Cursor,
     after: Key,
 }
@@ -67,25 +71,63 @@ struct File {
 #[derive(Clone, Copy)]
 struct Basics {
     ino: Word,
-    pos: i64,
-    flags: i32,
+    pos: Word,
+    flags: Word,
 }
 
-const CLOSED: File = File { ino: NO_INO, pos: 0, flags: 0, cursor: Cursor::Dot, after: Key::empty() };
+const CLOSED: File = File { ino: NO_INO, pos: Word::ZERO, flags: Word::ZERO, cursor: Cursor::Dot, after: Key::empty() };
 
 /// The words of the run-as buffer (`sys::runas()`, an FS_SPAWNAS record)
 /// that hold its RA_ record, every one an id: indices, as usize, which
-/// the 32-bit target counts with in half the instructions of an i64.
-const IDS: core::ops::Range<usize> = (SA_RUNAS / 3) as usize..((SA_RUNAS + RUNAS) / 3) as usize;
+/// the 32-bit target counts with in half the instructions of a word.
+const IDS: core::ops::Range<usize> = at::SA_RUNAS / 3..(at::SA_RUNAS + at::RUNAS) / 3;
+
+/// A mode's bits, as the binary set they are: the inode's edge, and a
+/// caller's. A word no mode can be (negative, or past 32 bits, which
+/// only damage leaves on the disk) has none set.
+#[inline(always)]
+fn bits(mode: Word) -> B32 {
+    B32::from_word(mode).unwrap_or_default()
+}
+
+/// Whether `mode` has any of the bits `set`.
+#[inline(always)]
+fn any(mode: Word, set: B32) -> bool {
+    bits(mode) & set != B32::default()
+}
+
+/// `mode` less the bits `set`. A word no mode can be stays as it is: it
+/// has no bits to take away.
+fn without(mode: Word, set: B32) -> Word {
+    match B32::from_word(mode) {
+        Some(m) => Word::from(m & !set),
+        None => mode,
+    }
+}
+
+/// The setuid and setgid bits, which a change of hands or of contents
+/// takes away.
+#[inline(always)]
+fn special() -> B32 {
+    bits(MODE_SETUID) | bits(MODE_SETGID)
+}
+
+/// An address a caller gave, moved by `off`: past a word's end it wraps,
+/// as the machine's add does, to an address the kernel refuses with
+/// E_FAULT, as any bad one.
+#[inline(always)]
+fn moved(at: Word, off: Word) -> Word {
+    at.wrapping_add(off)
+}
 
 /// Who a call is for: its process's effective ids and supplementary
 /// groups (getcred), which the permissions are checked against.
 #[derive(Clone, Copy)]
 struct Who {
-    uid: i64,
-    gid: i64,
+    uid: Word,
+    gid: Word,
     ngroups: usize,
-    groups: [i64; NGROUPS as usize],
+    groups: [Word; NG],
 }
 
 impl Who {
@@ -93,31 +135,36 @@ impl Who {
         self.uid == ROOT_UID
     }
 
-    fn in_group(&self, g: i64) -> bool {
-        self.gid == g || self.groups[..self.ngroups].contains(&g)
+    fn in_group(&self, g: Word) -> bool {
+        // A loop, not the slice's contains: core's over Word stays a call.
+        self.gid == g || self.groups[..self.ngroups].iter().any(|&x| x == g)
     }
 
     /// Whether it may do `want` (MAY_ bits) to `node`, as Unix decides:
     /// the owner's bits if it owns it, else the group's if it is in the
     /// group, else the others'. Root may do anything but run a file no
     /// class may run.
-    fn may(&self, node: &Inode, want: i64) -> bool {
-        let mode = node.mode.to_i64() as i32; // i32: the machine's own shifts
+    fn may(&self, node: &Inode, want: Word) -> bool {
+        let (mode, want) = (bits(node.mode), bits(want));
         if self.root() {
-            return want & MAY_EXEC == 0 || node.is_dir() || mode & 0o111 != 0;
+            // Anyone's execute bit: the others' MAY_EXEC, and the group's
+            // and the owner's, shifted up to theirs.
+            let exec = bits(MAY_EXEC);
+            let any_exec = exec | exec.shl(3) | exec.shl(6);
+            return want & exec == B32::default() || node.is_dir() || mode & any_exec != B32::default();
         }
-        let bits = if node.uid.to_i64() == self.uid {
-            mode >> 6
-        } else if self.in_group(node.gid.to_i64()) {
-            mode >> 3
+        let class = if node.uid == self.uid {
+            mode.shr(6)
+        } else if self.in_group(node.gid) {
+            mode.shr(3)
         } else {
             mode
         };
-        bits as i64 & want == want
+        class & want == want
     }
 
     /// E_ACCES unless it may do `want` to `node`.
-    fn check(&self, node: &Inode, want: i64) -> Result<()> {
+    fn check(&self, node: &Inode, want: Word) -> Result<()> {
         if self.may(node, want) { Ok(()) } else { Err(E_ACCES) }
     }
 
@@ -126,13 +173,13 @@ impl Who {
     /// file only), and so does a caller in `gid`. Without that, someone
     /// could make a file in another group's setgid directory, with the
     /// bit and any program in it, and run it in a group it is not in.
-    fn keeps_setgid(&self, gid: i64, is_dir: bool) -> bool {
+    fn keeps_setgid(&self, gid: Word, is_dir: bool) -> bool {
         self.root() || is_dir || self.in_group(gid)
     }
 
     /// Whether it may change `node`'s permissions and times: its owner or root.
     fn owns(&self, node: &Inode) -> bool {
-        self.root() || node.uid.to_i64() == self.uid
+        self.root() || node.uid == self.uid
     }
 }
 
@@ -143,16 +190,16 @@ struct Server {
     /// Each process's file creation mask. Initialised to UMASK_DEFAULT in
     /// server() rather than zero meaning the default: zero is a real
     /// mask, and would leave every process's files open to all.
-    umask: [i64; NP],
-    caller: i64,
-    whose: i64,
+    umask: [Word; NP],
+    caller: Word,
+    whose: Word,
     who: Who,
     /// The call's words after its operation.
-    a: [i64; 3],
+    a: [Word; 3],
     /// Where a write leaves its file's position: (handle, position),
     /// applied by serve once the write's commit lands, since a write the
     /// disk refused did not happen and must not move it.
-    moved: Option<(usize, i64)>,
+    moved: Option<(usize, Word)>,
     /// Where a read, a seek or a listing leaves its file: (handle,
     /// position, the listing's cursor if it moves), applied by serve only
     /// once the reply has reached the caller. Such a call changes nothing
@@ -160,7 +207,7 @@ struct Server {
     /// before it, and the descriptor's other holders must find the file
     /// where it was. Not `moved`: a write has happened once its commit
     /// lands, answered or not.
-    taken: Option<(usize, i64, Option<Cursor>)>,
+    taken: Option<(usize, Word, Option<Cursor>)>,
     /// The key a listing's cursor moves after, with `taken`.
     listed: Key,
 }
@@ -171,13 +218,22 @@ struct Server {
 /// zeros would take pages, and so twice as many of RAM. brk's pages are
 /// zeroed, so only what is not zero in a new server is set.
 fn server() -> &'static mut Server {
-    let start = sys::call(SYS_BRK, BRK_QUERY, 0, 0, 0, 0); // the heap's start
-    let at = (start + 7) & !7; // as Rust aligns an i64
-    let end = at + core::mem::size_of::<Server>() as i64;
-    if sys::call(SYS_BRK, end, 0, 0, 0, 0) < 0 {
-        sys::exit(E_NOMEM.to_i64());
+    let start = sys::call(SYS_BRK, &[BRK_QUERY]); // the heap's start
+    // As Rust aligns a Server. Not a usize, an address: E_NOMEM.
+    let Some(at) = start.to_usize().map(|a| a.next_multiple_of(core::mem::align_of::<Server>())) else {
+        sys::exit(E_NOMEM)
+    };
+    let end = word(at + core::mem::size_of::<Server>());
+    if sys::call(SYS_BRK, &[end]) < Word::ZERO {
+        sys::exit(E_NOMEM);
     }
-    let p = at as usize as *mut Server;
+    let p = at as *mut Server;
+    // brk's pages are zeroed, and zero is a value of every field but the
+    // windows and the files' records, which are written before the
+    // reference is made. The server has one thread and calls this once.
+    // SAFETY: brk gave the heap up to end and never takes it back, so p is
+    // a Server's room, mapped, writable and aligned, all 'static, and the
+    // &mut made here is the only reference to it, valid as said above.
     unsafe {
         (&raw mut (*p).fs.store).write(Windows::new());
         for k in 0..NF {
@@ -206,30 +262,23 @@ impl Path {
     }
 }
 
-/// The file block a position is in, and where in it: positions are
-/// below 2^31, so u32 division, which the machine does itself, serves
-/// (an i64's takes a long loop).
-fn in_block(pos: i64) -> (i64, i64) {
-    let p = pos as u32;
-    ((p / PAGE as u32) as i64, (p % PAGE as u32) as i64)
+/// Where in its file block a position is: the word's remainder, one
+/// instruction on detrytus.
+fn in_block(pos: Word) -> Word {
+    pos % PAGE
 }
 
 /// Whether call `op` only reads: it changes nothing but now and then an
 /// access time, which is its own best-effort commit (Server::accessed).
 /// Such a call takes no time stamp and does not settle.
-fn reads_only(op: i64) -> bool {
+fn reads_only(op: Word) -> bool {
     matches!(op, IO_READ | IO_LSEEK | IO_READDIR | FS_STAT | FS_GETCWD | FS_STATFS)
 }
 
 /// The time of day, as tryfs keeps it.
 fn now() -> Time {
     let (secs, nanos) = sys::clock();
-    Time { secs: Word::new(secs), nanos: Word::new(nanos) }
-}
-
-/// `mode` less the mode bits `bits`: i64 bit operations, which Word has none of.
-fn without(mode: Word, bits: i64) -> Word {
-    Word::new(mode.to_i64() & !bits)
+    Time { secs, nanos }
 }
 
 #[panic_handler]
@@ -243,13 +292,13 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 #[unsafe(no_mangle)]
 pub extern "C" fn fsd_main() -> ! {
     let srv = server();
-    sys::call(SYS_NAME, sys::addr(b"fsd\0".as_ptr()), 0, 0, 0, 0);
-    let disk = sys::call(SYS_LOOKUP, sys::addr(b"disk\0".as_ptr()), LOOKUP_WAIT, 0, 0, 0);
-    if disk >= 0 && sys::more(0) == DISK_PROTOCOL {
+    sys::call(SYS_NAME, &[sys::addr(b"fsd\0".as_ptr())]);
+    let disk = sys::call(SYS_LOOKUP, &[sys::addr(b"disk\0".as_ptr()), LOOKUP_WAIT]);
+    if disk >= Word::ZERO && sys::more(0) == DISK_PROTOCOL {
         srv.fs.store.disk = disk;
     }
-    let r = sys::call(SYS_REGISTER, sys::addr(b"fs\0".as_ptr()), FS_PROTOCOL, 0, 0, 0);
-    if r < 0 {
+    let r = sys::call(SYS_REGISTER, &[sys::addr(b"fs\0".as_ptr()), FS_PROTOCOL]);
+    if r < Word::ZERO {
         sys::exit(r);
     }
     loop {
@@ -260,7 +309,7 @@ pub extern "C" fn fsd_main() -> ! {
 impl Server {
     /// Take one call or notice and answer it.
     fn serve(&mut self) {
-        let who = sys::call(SYS_RECEIVE, 0, 0, 0, 0, 0);
+        let who = sys::call(SYS_RECEIVE, &[]);
         let op = sys::more(0);
         self.a = [sys::more(1), sys::more(2), sys::more(3)];
         if who == FROM_KERNEL {
@@ -269,14 +318,14 @@ impl Server {
         }
         self.caller = who;
         self.whose = sys::more(4);
-        if op >= 0 || op == IO_WRITE {
+        if op >= Word::ZERO || op == IO_WRITE {
             // A file call: whom it is for. A write is the one descriptor
             // call that also needs it, for it clears setuid and setgid
             // for anyone but root, and that is the process writing now,
             // not whoever opened the descriptor or called last. Other
             // descriptor calls were checked when the file was opened.
             if let Err(e) = self.whom() {
-                sys::call(SYS_REPLY, self.caller, e.to_i64(), 0, 0, 0);
+                sys::call(SYS_REPLY, &[self.caller, e]);
                 return;
             }
         }
@@ -307,15 +356,15 @@ impl Server {
         // E_IO from the disk itself must not name this one.
         if self.fs.bad_block != NO_BLOCK {
             if result == Err(E_IO) {
-                sys::bad_sum(self.fs.bad_block.to_i64());
+                sys::bad_sum(self.fs.bad_block);
             }
             self.fs.bad_block = NO_BLOCK;
         }
         let answer = match result {
             Ok(v) => v,
-            Err(e) => e.to_i64(),
+            Err(e) => e,
         };
-        if sys::call(SYS_REPLY, self.caller, answer, 0, 0, 0) == 0 && result.is_ok() {
+        if sys::call(SYS_REPLY, &[self.caller, answer]) == Word::ZERO && result.is_ok() {
             self.take();
         }
     }
@@ -339,17 +388,18 @@ impl Server {
     /// what the call makes.
     fn whom(&mut self) -> Result<()> {
         let buf = sys::words();
-        if sys::call(SYS_GETCRED, self.whose, sys::addr(buf) + CR_RUID, 0, 0, 0) != 0 {
+        if sys::call(SYS_GETCRED, &[self.whose, sys::addr(buf) + CR_RUID]) != Word::ZERO {
             return Err(E_NOPROC);
         }
-        let w = |at: i64| sys::word(buf, (at as u32 / 3) as usize);
-        let ngroups = (w(CR_NGROUPS) as usize).min(NGROUPS as usize);
-        let mut groups = [0; NGROUPS as usize];
+        let w = |offset: usize| sys::word(buf, offset / 3);
+        // The kernel's count, 0 to NGROUPS: a count no index is is none.
+        let ngroups = w(at::CR_NGROUPS).to_usize().unwrap_or(0).min(NG);
+        let mut groups = [Word::ZERO; NG];
         for (k, g) in groups.iter_mut().enumerate().take(ngroups) {
-            *g = w(CR_GROUPS + 3 * k as i64);
+            *g = w(at::CR_GROUPS + 3 * k);
         }
-        self.who = Who { uid: w(CR_EUID), gid: w(CR_EGID), ngroups, groups };
-        self.fs.owner = (Word::new(self.who.uid), Word::new(self.who.gid));
+        self.who = Who { uid: w(at::CR_EUID), gid: w(at::CR_EGID), ngroups, groups };
+        self.fs.owner = (self.who.uid, self.who.gid);
         Ok(())
     }
 
@@ -369,17 +419,20 @@ impl Server {
 
     /// A handle no descriptor names any more: its file is closed. A
     /// process ended: forget its current directory and its umask.
-    fn notice(&mut self, what: i64, x: i64) {
-        if what == NOTE_CLOSED && (0..NF as i64).contains(&x) {
-            self.files[x as usize].ino = NO_INO;
-        } else if what == NOTE_ENDED && (0..NP as i64).contains(&x) {
-            self.cwd[x as usize] = NO_INO;
-            self.umask[x as usize] = UMASK_DEFAULT;
+    fn notice(&mut self, what: Word, x: Word) {
+        let Some(x) = x.to_usize() else {
+            return;
+        };
+        if what == NOTE_CLOSED && x < NF {
+            self.files[x].ino = NO_INO;
+        } else if what == NOTE_ENDED && x < NP {
+            self.cwd[x] = NO_INO;
+            self.umask[x] = UMASK_DEFAULT;
         }
     }
 
-    fn call(&mut self, op: i64) -> Result<i64> {
-        if op < 0 {
+    fn call(&mut self, op: Word) -> Result<Word> {
+        if op < Word::ZERO {
             return self.io(op);
         }
         self.enter(op)?;
@@ -405,12 +458,8 @@ impl Server {
 
     /// A descriptor call, from a descriptor this server gave: the handle
     /// in the first word.
-    fn io(&mut self, op: i64) -> Result<i64> {
-        let h = self.a[0];
-        if !(0..NF as i64).contains(&h) || self.files[h as usize].ino == NO_INO {
-            return Err(E_BADF);
-        }
-        let h = h as usize;
+    fn io(&mut self, op: Word) -> Result<Word> {
+        let h = self.a[0].to_usize().filter(|&h| h < NF && self.files[h].ino != NO_INO).ok_or(E_BADF)?;
         if op == IO_LSEEK {
             return self.lseek(h);
         }
@@ -429,7 +478,7 @@ impl Server {
     /// before this call changes anything, so a disk that refuses it fails
     /// this call with nothing done, and the delete's own answer, given
     /// when its commit landed, stays true.
-    fn enter(&mut self, op: i64) -> Result<()> {
+    fn enter(&mut self, op: Word) -> Result<()> {
         if !self.fs.mounted {
             self.fs.mount().map_err(|e| if e == E_IO || e == E_NOMEM { e } else { E_NOFS })?;
         }
@@ -441,15 +490,15 @@ impl Server {
 
     /// The caller's process's current directory.
     fn cwd(&self) -> Word {
-        match self.cwd.get(self.whose as usize) {
+        match self.whose.to_usize().and_then(|p| self.cwd.get(p)) {
             Some(&d) if d != NO_INO => d,
             _ => ROOT_INO,
         }
     }
 
     /// The caller's process's umask.
-    fn mask(&self) -> i64 {
-        match self.umask.get(self.whose as usize) {
+    fn mask(&self) -> Word {
+        match self.whose.to_usize().and_then(|p| self.umask.get(p)) {
             Some(&m) => m,
             None => UMASK_DEFAULT,
         }
@@ -459,13 +508,13 @@ impl Server {
     /// less the umask. Checked only where a name is about to be made, so
     /// that an old caller's junk register, or the argument of an open of
     /// a file already there, never fails a call. The mask holds only the
-    /// 0o777 bits, so a special bit asked for survives it. `i32`, as the
-    /// other mode arithmetic here: `i64` bit operations are helper calls.
-    fn new_mode(&self, asked: i64) -> Result<i64> {
-        if !(0..=MODE_MAX).contains(&asked) {
+    /// 0o777 bits, so a special bit asked for survives it. A binary set,
+    /// B32, as the other mode arithmetic here.
+    fn new_mode(&self, asked: Word) -> Result<Word> {
+        if asked < Word::ZERO || asked > MODE_MAX {
             return Err(E_INVAL);
         }
-        Ok((asked as i32 & !(self.mask() as i32)) as i64)
+        Ok(without(asked, bits(self.mask())))
     }
 
     /// Make `name` in `dir`, a file or directory (`typ`), asked for with
@@ -478,36 +527,37 @@ impl Server {
     /// (Who::keeps_setgid). The group goes through Fs's `owner`, put back
     /// after, so tryfs and the host tool stay as they are.
     #[inline(never)]
-    fn make(&mut self, dir: &Inode, name: &[Tryte], typ: Word, asked: i64) -> Result<Inode> {
+    fn make(&mut self, dir: &Inode, name: &[Tryte], typ: Word, asked: Word) -> Result<Inode> {
         let mut mode = self.new_mode(asked)?;
-        let inherit = dir.mode.to_i64() & MODE_SETGID != 0;
+        let inherit = any(dir.mode, bits(MODE_SETGID));
         // The caller's group is fs.owner's, which whom() set.
         let gid = if inherit { dir.gid } else { self.fs.owner.1 };
         if typ == T_DIR && inherit {
-            mode |= MODE_SETGID;
+            mode = Word::from(bits(mode) | bits(MODE_SETGID));
         }
-        if mode & MODE_SETGID != 0 && !self.who.keeps_setgid(gid.to_i64(), typ == T_DIR) {
-            mode &= !MODE_SETGID;
+        if any(mode, bits(MODE_SETGID)) && !self.who.keeps_setgid(gid, typ == T_DIR) {
+            mode = without(mode, bits(MODE_SETGID));
         }
         let owner = self.fs.owner;
         self.fs.owner.1 = gid;
-        let made = self.fs.create(dir.ino, name, typ, Word::new(mode));
+        let made = self.fs.create(dir.ino, name, typ, mode);
         self.fs.owner = owner;
         made
     }
 
     /// Copy the path at `at` in the caller's memory: E_FAULT if it is not
     /// all there, E_NAMETOOLONG if it has no 0 within PATH_MAX + 1 trytes.
-    fn path_in(&mut self, at: i64, out: &mut Path) -> Result<()> {
+    fn path_in(&mut self, from: Word, out: &mut Path) -> Result<()> {
         let buf = sys::pathbuf();
         let mut n = PATH;
-        if sys::call(SYS_COPYIN, self.caller, at, sys::addr(buf), PATH as i64, 0) != 0 {
+        if sys::call(SYS_COPYIN, &[self.caller, from, sys::addr(buf), word(PATH)]) != Word::ZERO {
             // It may end near the end of the caller's memory: a tryte at
             // a time, up to its 0.
             n = 0;
             loop {
-                let r = sys::call(SYS_COPYIN, self.caller, at + n as i64, sys::addr(buf) + n as i64, 1, 0);
-                if r != 0 {
+                let (theirs, ours) = (moved(from, word(n)), sys::addr(buf.wrapping_add(n)));
+                let r = sys::call(SYS_COPYIN, &[self.caller, theirs, ours, Word::ONE]);
+                if r != Word::ZERO {
                     return Err(E_FAULT);
                 }
                 if self.tryte_at(n) == Tryte::ZERO {
@@ -571,7 +621,7 @@ impl Server {
     /// it may write in: unless the directory is sticky, where only the
     /// file's owner, the directory's or root may (E_PERM, as Unix's).
     fn removable(&mut self, dir: &Inode, ino: Word) -> Result<()> {
-        if dir.mode.to_i64() & MODE_STICKY == 0 || self.who.owns(dir) {
+        if !any(dir.mode, bits(MODE_STICKY)) || self.who.owns(dir) {
             return Ok(());
         }
         if self.who.owns(&self.fs.iget(ino)?) { Ok(()) } else { Err(E_PERM) }
@@ -585,7 +635,8 @@ impl Server {
     }
 
     fn busy(&self, ino: Word) -> Result<()> {
-        if self.files.iter().any(|f| f.ino == ino) || self.cwd.contains(&ino) {
+        // A loop, not the slice's contains: core's over Word stays a call.
+        if self.files.iter().any(|f| f.ino == ino) || self.cwd.iter().any(|&d| d == ino) {
             return Err(E_BUSY);
         }
         Ok(())
@@ -593,16 +644,16 @@ impl Server {
 
     /// Copy `n` trytes from `from` here to `to` in the caller's memory:
     /// E_FAULT if they do not all fit there.
-    fn copy_out(&self, from: i64, to: i64, n: i64) -> Result<()> {
-        if sys::call(SYS_COPYOUT, self.caller, from, to, n, 0) != 0 {
+    fn copy_out(&self, from: Word, to: Word, n: Word) -> Result<()> {
+        if sys::call(SYS_COPYOUT, &[self.caller, from, to, n]) != Word::ZERO {
             return Err(E_FAULT);
         }
         Ok(())
     }
 
     /// E_FAULT unless `at` is a word's address.
-    fn aligned(at: i64) -> Result<()> {
-        if at < 0 || (at as u32) % 3 != 0 {
+    fn aligned(at: Word) -> Result<()> {
+        if at < Word::ZERO || at % THREE != Word::ZERO {
             return Err(E_FAULT);
         }
         Ok(())
@@ -620,25 +671,27 @@ impl Server {
     /// nothing: the descriptor is reserved before the work and filled
     /// after its commit, last.
     #[inline(never)]
-    fn open(&mut self) -> Result<i64> {
+    fn open(&mut self) -> Result<Word> {
         let h = self.files.iter().position(|f| f.ino == NO_INO).ok_or(E_MFILE)?;
-        if !(0..81).contains(&self.a[1]) {
+        // Four trits: the access, then O_CREAT, O_TRUNC and O_APPEND,
+        // each 0 or 1. Word division, the machine's own.
+        let flags = self.a[1];
+        if flags < Word::ZERO || flags >= O_APPEND * THREE {
             return Err(E_INVAL);
         }
-        let flags = self.a[1] as i32; // i32, whose division is the machine's
-        if (flags / 3) % 3 > 1 || (flags / 9) % 3 > 1 {
+        if (flags / O_CREAT) % THREE > Word::ONE || (flags / O_TRUNC) % THREE > Word::ONE {
             return Err(E_INVAL);
         }
         // The caller's descriptor, kept for it before anything changes, so
         // that no free one is E_MFILE with nothing done. Any error from here
         // on is answered, and the answer frees it.
-        let fd = sys::call(SYS_RESERVE, self.caller, 0, 0, 0, 0);
-        if fd < 0 {
-            return Err(tryfs::Error::from_i64(fd).unwrap_or(E_IO));
+        let fd = sys::call(SYS_RESERVE, &[self.caller]);
+        if fd < Word::ZERO {
+            return Err(fd);
         }
-        let access = flags % 3;
-        let creat = (flags / O_CREAT as i32) % 3 == 1;
-        let trunc = (flags / O_TRUNC as i32) % 3 == 1;
+        let access = flags % THREE;
+        let creat = (flags / O_CREAT) % THREE == Word::ONE;
+        let trunc = (flags / O_TRUNC) % THREE == Word::ONE;
         let mut path = Path::new();
         let path = &mut path;
         let mut made = false;
@@ -663,25 +716,25 @@ impl Server {
             self.resolve(0)?
         };
         let node = self.fs.iget(ino)?;
-        if node.is_dir() && access != O_RDONLY as i32 {
+        if node.is_dir() && access != O_RDONLY {
             return Err(E_ISDIR);
         }
         if !made {
             // One the call made is the caller's to read and write, as on
             // Unix, whatever the mode.
             let want = match access {
-                0 => MAY_READ, // O_RDONLY
-                1 => MAY_WRITE, // O_WRONLY
-                _ => MAY_READ | MAY_WRITE,
+                O_RDONLY => MAY_READ,
+                O_WRONLY => MAY_WRITE,
+                _ => Word::from(bits(MAY_READ) | bits(MAY_WRITE)),
             };
             self.who.check(&node, want)?;
         }
-        if !node.is_dir() && access != O_RDONLY as i32 && trunc && !made && node.size > Word::ZERO {
+        if !node.is_dir() && access != O_RDONLY && trunc && !made && node.size > Word::ZERO {
             self.fs.truncate(ino)?;
-            if !self.who.root() && node.mode.to_i64() & (MODE_SETUID | MODE_SETGID) != 0 {
+            if !self.who.root() && any(node.mode, special()) {
                 // The same rule as write: emptying a file is changing it.
                 let mut emptied = self.fs.iget(ino)?;
-                emptied.mode = without(emptied.mode, MODE_SETUID | MODE_SETGID);
+                emptied.mode = without(emptied.mode, special());
                 self.fs.iput(&emptied)?;
             }
         }
@@ -691,51 +744,50 @@ impl Server {
         // commit finds nothing to write), so a caller holding the
         // descriptor has the whole open. E_NOPROC if the caller's process
         // ended meanwhile: the open is on the disk, and nobody holds it.
-        let filled = sys::call(SYS_FILL, self.caller, fd, h as i64, 0, 0);
-        if filled < 0 {
-            return Err(tryfs::Error::from_i64(filled).unwrap_or(E_IO));
+        let filled = sys::call(SYS_FILL, &[self.caller, fd, word(h)]);
+        if filled < Word::ZERO {
+            return Err(filled);
         }
-        self.files[h] = File { ino, pos: 0, flags, cursor: Cursor::Dot, after: Key::empty() };
+        self.files[h] = File { ino, pos: Word::ZERO, flags, cursor: Cursor::Dot, after: Key::empty() };
         Ok(fd)
     }
 
     /// stat(path, buffer): what path names, as the ST_ words at the buffer.
     #[inline(never)]
-    fn stat(&mut self) -> Result<i64> {
+    fn stat(&mut self) -> Result<Word> {
         let to = self.a[1];
         Self::aligned(to)?;
         let ino = self.resolve(0)?;
         let node = self.fs.iget(ino)?;
         let blocks = self.blocks_of(ino)?;
         let out = sys::words();
-        for i in 0..(STAT / 3) as usize {
-            sys::set_word(out, i, 0);
+        for i in 0..at::STAT / 3 {
+            sys::set_word(out, i, Word::ZERO);
         }
-        // u32 division: the machine's own, where an i64's is a long loop.
-        let put = |at: i64, w: i64| sys::set_word(out, (at as u32 / 3) as usize, w);
-        put(ST_INO, ino.to_i64());
-        put(ST_TYPE, node.typ.to_i64());
-        put(ST_LINKS, node.links.to_i64());
-        put(ST_SIZE, node.size.to_i64());
-        put(ST_MODE, node.mode.to_i64());
-        put(ST_UID, node.uid.to_i64());
-        put(ST_GID, node.gid.to_i64());
-        for (at, t) in [(ST_ATIME, node.atime), (ST_MTIME, node.mtime), (ST_CTIME, node.ctime), (ST_BTIME, node.btime)] {
-            put(at, t.secs.to_i64());
-            put(at + 3, t.nanos.to_i64());
+        let put = |offset: usize, w: Word| sys::set_word(out, offset / 3, w);
+        put(at::ST_INO, ino);
+        put(at::ST_TYPE, node.typ);
+        put(at::ST_LINKS, node.links);
+        put(at::ST_SIZE, node.size);
+        put(at::ST_MODE, node.mode);
+        put(at::ST_UID, node.uid);
+        put(at::ST_GID, node.gid);
+        for (offset, t) in [(at::ST_ATIME, node.atime), (at::ST_MTIME, node.mtime), (at::ST_CTIME, node.ctime), (at::ST_BTIME, node.btime)] {
+            put(offset, t.secs);
+            put(offset + 3, t.nanos);
         }
-        put(ST_BLOCKS, blocks);
-        self.copy_out(sys::addr(out) + ST_INO - 1, to + ST_INO - 1, STAT)?;
-        Ok(0)
+        put(at::ST_BLOCKS, blocks);
+        self.copy_out(sys::addr(out) + ST_INO - Word::ONE, moved(to, ST_INO - Word::ONE), STAT)?;
+        Ok(Word::ZERO)
     }
 
     /// The data blocks inode `ino` has.
-    fn blocks_of(&mut self, ino: Word) -> Result<i64> {
+    fn blocks_of(&mut self, ino: Word) -> Result<Word> {
         let mut it = Item::new();
-        let mut n = 0;
+        let mut n = Word::ZERO;
         let mut k = Key::extent(ino, -Word::ONE);
         while self.fs.seek(&k, true, &mut it)? && it.key.ino() == ino && it.key.kind() == K_EXTENT {
-            n += it.value[EX_LEN].to_i64();
+            n += it.value[EX_LEN];
             k = it.key;
         }
         Ok(n)
@@ -744,10 +796,10 @@ impl Server {
     /// spawnf(path, args, n): spawn as the caller, the record its
     /// arguments with every id KEEP_ID.
     #[inline(never)]
-    fn spawnf(&mut self) -> Result<i64> {
+    fn spawnf(&mut self) -> Result<Word> {
         let runas = sys::runas();
-        sys::set_word(runas, (SA_ARGS / 3) as usize, self.a[1]);
-        sys::set_word(runas, (SA_N / 3) as usize, self.a[2]);
+        sys::set_word(runas, at::SA_ARGS / 3, self.a[1]);
+        sys::set_word(runas, at::SA_N / 3, self.a[2]);
         for k in IDS {
             sys::set_word(runas, k, KEEP_ID);
         }
@@ -760,13 +812,14 @@ impl Server {
     /// service wholly as its own user so. The record is read and checked
     /// before the path is looked up, so a call that fails starts nothing.
     #[inline(never)]
-    fn spawnfas(&mut self) -> Result<i64> {
-        let at = self.a[1];
-        Self::aligned(at)?;
+    fn spawnfas(&mut self) -> Result<Word> {
+        let from = self.a[1];
+        Self::aligned(from)?;
         // Into the run-as buffer whole, so that its RA_ record is the one
         // the kernel reads, with no copying of fields.
         let buf = sys::runas();
-        if sys::call(SYS_COPYIN, self.caller, at + SA_ARGS - 1, sys::addr(buf) - 1, SPAWNAS, 0) != 0 {
+        let theirs = moved(from, SA_ARGS - Word::ONE);
+        if sys::call(SYS_COPYIN, &[self.caller, theirs, sys::addr(buf) - Word::ONE, SPAWNAS]) != Word::ZERO {
             return Err(E_FAULT);
         }
         // Every id before any is used, as the kernel checks its record: a
@@ -796,14 +849,14 @@ impl Server {
     /// its whole image and starts. The child starts in the caller's
     /// current directory.
     #[inline(never)]
-    fn spawn(&mut self) -> Result<i64> {
+    fn spawn(&mut self) -> Result<Word> {
         let ino = self.resolve(0)?;
         let node = self.fs.iget(ino)?;
         if node.is_dir() {
             return Err(E_ACCES); // as Unix says for a directory
         }
         self.who.check(&node, MAY_EXEC)?;
-        if node.size.to_i64() < EXEC_HEAD {
+        if node.size < EXEC_HEAD {
             return Err(E_NOEXEC);
         }
         // A setuid program runs as its owner and a setgid one in its
@@ -812,12 +865,11 @@ impl Server {
         // asked (the caller's for spawnf), the supplementary groups the
         // caller's.
         let runas = sys::runas();
-        let mode = node.mode.to_i64();
-        if mode & MODE_SETUID != 0 {
-            sys::set_word(runas, ((SA_RUNAS + RA_UID) / 3) as usize, node.uid.to_i64());
+        if any(node.mode, bits(MODE_SETUID)) {
+            sys::set_word(runas, (at::SA_RUNAS + at::RA_UID) / 3, node.uid);
         }
-        if mode & MODE_SETGID != 0 {
-            sys::set_word(runas, ((SA_RUNAS + RA_GID) / 3) as usize, node.gid.to_i64());
+        if any(node.mode, bits(MODE_SETGID)) {
+            sys::set_word(runas, (at::SA_RUNAS + at::RA_GID) / 3, node.gid);
         }
         // The first block is checked like any read (damage would pass for
         // a file that is no program, unlogged), and read straight into
@@ -833,22 +885,25 @@ impl Server {
         if inline {
             self.inline_lot(ino)?;
         } else {
-            self.fs.store.read_into(first.to_i64(), 0)?;
+            self.fs.store.read_into(first, 0)?;
             self.fs.check_data(0, first, sum)?;
         }
-        let magic = self.fs.store.word(0, 0).to_i64();
-        let size = self.fs.store.word(0, 1).to_i64(); // EXEC_SIZE
-        if magic != EXEC_MAGIC || size < 0 || size + EXEC_HEAD > node.size.to_i64() {
+        let magic = self.fs.store.word(0, 0);
+        let size = self.fs.store.word(0, 1); // EXEC_SIZE
+        // Not size + EXEC_HEAD: a damaged size near a word's end would wrap.
+        if magic != EXEC_MAGIC || size < Word::ZERO || size > node.size - EXEC_HEAD {
             return Err(E_NOEXEC);
         }
         let end = size + EXEC_HEAD; // the file's trytes that matter
         // The access time goes first, committed or dropped: the windows
         // are about to hold the program, so none may be dirty.
         self.accessed(ino);
-        let mut child = tryfs::layout::E_NOPROC;
-        let mut fb = 0; // the next block to hand over
+        let mut child = E_NOPROC;
+        let mut fb = Word::ZERO; // the next block to hand over
         loop {
-            let n = ((end - fb * PAGE + PAGE - 1) / PAGE).min(NWIN);
+            // A word's division is one instruction; an i64's is the
+            // translator's 64-bit helper, a long loop.
+            let n = index(((end - fb * PAGE + PAGE - Word::ONE) / PAGE).min(NWIN));
             // An inline program is at most INLINE_MAX trytes: one lot of
             // one window, copied again since the access time's commit may
             // have taken window 0.
@@ -859,40 +914,43 @@ impl Server {
                 // server does not. It is given up as nobody's child, since
                 // the caller hears only the error and never its number,
                 // and its slot and pages go back once it ends.
-                if child >= 0 {
-                    sys::call(SYS_LOADW, child, LOADW_ABANDON, 0, 0, 0);
+                if child >= Word::ZERO {
+                    sys::call(SYS_LOADW, &[child, LOADW_ABANDON]);
                 }
                 return Err(e);
             }
-            let left = if fb == 0 {
+            let left = if fb == Word::ZERO {
                 // spawnas reads the ids from memory, so they sit in a
                 // buffer of their own: words() is the out-buffer of every
                 // node sum and stat, and a read in between would have
                 // overwritten them.
-                child = sys::call(
-                    SYS_SPAWNAS,
-                    0,
+                let args = [
+                    Word::ZERO,
                     self.caller,
-                    sys::word(runas, (SA_ARGS / 3) as usize),
-                    sys::word(runas, (SA_N / 3) as usize),
+                    sys::word(runas, at::SA_ARGS / 3),
+                    sys::word(runas, at::SA_N / 3),
                     sys::addr(runas) + SA_RUNAS,
-                );
-                if child < 0 {
-                    return Err(tryfs::Error::from_i64(child).unwrap_or(E_IO));
+                ];
+                child = sys::call(SYS_SPAWNAS, &args);
+                if child < Word::ZERO {
+                    return Err(child);
                 }
-                let here = self.cwd.get(self.whose as usize).copied().unwrap_or(NO_INO);
-                if let Some(c) = self.cwd.get_mut(child as usize) {
-                    *c = here;
+                let here = self.whose.to_usize().and_then(|p| self.cwd.get(p)).copied().unwrap_or(NO_INO);
+                // A process number, 0 to NPROC - 1: the slots are found
+                // by index, and one no index is has none.
+                let c = child.to_usize().unwrap_or(NP);
+                if let Some(d) = self.cwd.get_mut(c) {
+                    *d = here;
                 }
                 let mask = self.mask();
-                if let Some(m) = self.umask.get_mut(child as usize) {
+                if let Some(m) = self.umask.get_mut(c) {
                     *m = mask;
                 }
                 sys::more(0) // a1: the trytes of its image still to come
             } else {
-                sys::call(SYS_LOADW, child, 0, 0, 0, 0)
+                sys::call(SYS_LOADW, &[child])
             };
-            if left <= 0 {
+            if left <= Word::ZERO {
                 // Started, or killed before it had all of it (its parent
                 // hears how it ended, as of any child).
                 return Ok(child);
@@ -907,16 +965,16 @@ impl Server {
     /// sum is looked up first, an extent a lookup: the lookups may use
     /// any window.
     #[inline(never)]
-    fn lot(&mut self, ino: Word, fb: i64, n: i64) -> Result<()> {
-        let n = n as usize;
-        let mut blocks = [NO_BLOCK; NWIN as usize];
-        let mut sums = [Word::ZERO; NWIN as usize];
-        self.fs.bmap_sums(ino, Word::new(fb), &mut blocks[..n], &mut sums[..n])?;
-        if blocks[..n].contains(&NO_BLOCK) {
+    fn lot(&mut self, ino: Word, fb: Word, n: usize) -> Result<()> {
+        let mut blocks = [NO_BLOCK; at::NWIN];
+        let mut sums = [Word::ZERO; at::NWIN];
+        self.fs.bmap_sums(ino, fb, &mut blocks[..n], &mut sums[..n])?;
+        // A loop, not the slice's contains: core's over Word stays a call.
+        if blocks[..n].iter().any(|&b| b == NO_BLOCK) {
             return Err(E_NOEXEC); // a hole: not one the tools make
         }
         for k in 0..n {
-            self.fs.store.read_into(blocks[k].to_i64(), k)?;
+            self.fs.store.read_into(blocks[k], k)?;
             self.fs.check_data(k, blocks[k], sums[k])?;
         }
         Ok(())
@@ -948,7 +1006,7 @@ impl Server {
     /// other. A directory is E_ISDIR, and a file some process has open
     /// E_BUSY.
     #[inline(never)]
-    fn unlink(&mut self) -> Result<i64> {
+    fn unlink(&mut self) -> Result<Word> {
         let mut path = Path::new();
         let path = &mut path;
         let last = self.last(0, path)?;
@@ -967,12 +1025,12 @@ impl Server {
             self.busy(ino)?;
         }
         self.fs.unlink(last.dir, name)?;
-        Ok(0)
+        Ok(Word::ZERO)
     }
 
     /// mkdir(path, mode): a new, empty directory with `mode` less the umask.
     #[inline(never)]
-    fn mkdir(&mut self) -> Result<i64> {
+    fn mkdir(&mut self) -> Result<Word> {
         let mut path = Path::new();
         let path = &mut path;
         let last = self.last(0, path)?;
@@ -987,14 +1045,14 @@ impl Server {
         self.who.check(&dir, MAY_WRITE)?;
         let asked = self.a[1];
         self.make(&dir, name, T_DIR, asked)?;
-        Ok(0)
+        Ok(Word::ZERO)
     }
 
     /// rmdir(path): remove a directory holding nothing but . and .. . One
     /// a process has open, or as its current directory, is E_BUSY, as is
     /// the root.
     #[inline(never)]
-    fn rmdir(&mut self) -> Result<i64> {
+    fn rmdir(&mut self) -> Result<Word> {
         let mut path = Path::new();
         let path = &mut path;
         let last = self.last(0, path)?;
@@ -1016,35 +1074,35 @@ impl Server {
             }
         }
         self.fs.rmdir(last.dir, name)?;
-        Ok(0)
+        Ok(Word::ZERO)
     }
 
     /// chdir(path): make the directory path names the caller's current one.
     #[inline(never)]
-    fn chdir(&mut self) -> Result<i64> {
+    fn chdir(&mut self) -> Result<Word> {
         let ino = self.resolve(0)?;
         let node = self.fs.iget(ino)?;
         if !node.is_dir() {
             return Err(E_NOTDIR);
         }
         self.who.check(&node, MAY_EXEC)?;
-        if let Some(c) = self.cwd.get_mut(self.whose as usize) {
+        if let Some(c) = self.whose.to_usize().and_then(|p| self.cwd.get_mut(p)) {
             *c = ino;
         }
-        Ok(0)
+        Ok(Word::ZERO)
     }
 
     /// umask(mask): the caller's process's mask becomes `mask`, or stays
     /// when it is KEEP_ID; the previous one.
     #[inline(never)]
-    fn umask(&mut self) -> Result<i64> {
+    fn umask(&mut self) -> Result<Word> {
         let mask = self.a[0];
-        if mask != KEEP_ID && !(0..=UMASK_MAX).contains(&mask) {
+        if mask != KEEP_ID && (mask < Word::ZERO || mask > UMASK_MAX) {
             return Err(E_INVAL);
         }
         let old = self.mask();
         if mask != KEEP_ID {
-            if let Some(m) = self.umask.get_mut(self.whose as usize) {
+            if let Some(m) = self.whose.to_usize().and_then(|p| self.umask.get_mut(p)) {
                 *m = mask;
             }
         }
@@ -1056,7 +1114,7 @@ impl Server {
     /// length. It is put together from the end back, a name at a time,
     /// each directory's parent's entry for it giving its name.
     #[inline(never)]
-    fn getcwd(&mut self) -> Result<i64> {
+    fn getcwd(&mut self) -> Result<Word> {
         let mut path = Path::new();
         let path = &mut path;
         let mut start = PATH - 1; // path.c[start..PATH - 1] so far
@@ -1077,31 +1135,32 @@ impl Server {
             start -= 1;
             path.c[start] = SLASH; // the root alone is /
         }
-        let len = (PATH - 1 - start) as i64;
-        if len + 1 > self.a[1] {
+        let len = word(PATH - 1 - start);
+        if len + Word::ONE > self.a[1] {
             return Err(E_NOROOM);
         }
         path.c[PATH - 1] = Tryte::ZERO;
         let buf = self.out_trytes(&path.c[start..]);
-        self.copy_out(buf, self.a[0], len + 1)?;
+        self.copy_out(buf, self.a[0], len + Word::ONE)?;
         Ok(len)
     }
 
     /// Lay code points out as trytes in the words buffer: its first tryte.
-    fn out_trytes(&self, cps: &[Tryte]) -> i64 {
+    fn out_trytes(&self, cps: &[Tryte]) -> Word {
         let out = sys::words();
-        let c = |i: usize| cps.get(i).map_or(0, |&t| Word::from(t).to_i64());
+        let c = |i: usize| cps.get(i).map_or(Word::ZERO, |&t| Word::from(t));
+        // A tryte up is nine trits up: the machine's shift, one instruction.
         for j in 0..cps.len().div_ceil(3) {
-            let w = c(3 * j) + 19683 * (c(3 * j + 1) + 19683 * c(3 * j + 2));
+            let w = c(3 * j) + (c(3 * j + 1) + c(3 * j + 2).shl_trits(9)).shl_trits(9);
             sys::set_word(out, j, w);
         }
-        sys::addr(out) - 1
+        sys::addr(out) - Word::ONE
     }
 
     /// statfs(buffer): how full the disk is, as the SF_ words at the
     /// buffer.
     #[inline(never)]
-    fn statfs(&mut self) -> Result<i64> {
+    fn statfs(&mut self) -> Result<Word> {
         let to = self.a[0];
         Self::aligned(to)?;
         let out = sys::words();
@@ -1110,23 +1169,22 @@ impl Server {
         // so a program that reads "free" to decide whether to write
         // stops about where the server would refuse it: a write also
         // copies its path.
-        let free = (self.fs.free_blocks() - self.fs.reserve()).max(Word::ZERO).to_i64();
+        let free = (self.fs.free_blocks() - self.fs.reserve()).max(Word::ZERO);
         let ifree = free * INODES_PER_BLOCK;
-        // u32 division: the machine's own, where an i64's is a long loop.
-        let put = |at: i64, w: i64| sys::set_word(out, (at as u32 / 3) as usize, w);
-        put(SF_BLOCKS, self.fs.blocks.to_i64());
-        put(SF_BFREE, free);
-        put(SF_INODES, self.fs.inodes.to_i64() + ifree);
-        put(SF_IFREE, ifree);
-        self.copy_out(sys::addr(out) + SF_BLOCKS - 1, to + SF_BLOCKS - 1, STATFS)?;
-        Ok(0)
+        let put = |offset: usize, w: Word| sys::set_word(out, offset / 3, w);
+        put(at::SF_BLOCKS, self.fs.blocks);
+        put(at::SF_BFREE, free);
+        put(at::SF_INODES, self.fs.inodes + ifree);
+        put(at::SF_IFREE, ifree);
+        self.copy_out(sys::addr(out) + SF_BLOCKS - Word::ONE, moved(to, SF_BLOCKS - Word::ONE), STATFS)?;
+        Ok(Word::ZERO)
     }
 
     /// rename(from, to): give what from names the name to, replacing a
     /// file of that name unless a process has it open (E_BUSY). The root
     /// can neither move (E_BUSY) nor be replaced (E_EXIST).
     #[inline(never)]
-    fn rename(&mut self) -> Result<i64> {
+    fn rename(&mut self) -> Result<Word> {
         let mut from = Path::new();
         let from = &mut from;
         let a = self.last(0, from)?;
@@ -1167,17 +1225,19 @@ impl Server {
             }
         }
         self.fs.rename(a.dir, fname, b.dir, tname)?;
-        Ok(0)
+        Ok(Word::ZERO)
     }
 
     /// utimes(path, times): its access and modification times.
     #[inline(never)]
-    fn utimes(&mut self) -> Result<i64> {
-        let at = self.a[1];
-        Self::aligned(at)?;
+    fn utimes(&mut self) -> Result<Word> {
+        let from = self.a[1];
+        Self::aligned(from)?;
         let ino = self.resolve(0)?;
         let buf = sys::words();
-        if sys::call(SYS_COPYIN, self.caller, at - 1, sys::addr(buf) - 1, 12, 0) != 0 {
+        // Two times, two words each: 12 trytes.
+        let (theirs, ours) = (moved(from, -Word::ONE), sys::addr(buf) - Word::ONE);
+        if sys::call(SYS_COPYIN, &[self.caller, theirs, ours, Word::new(12)]) != Word::ZERO {
             return Err(E_FAULT);
         }
         let mut node = self.fs.iget(ino)?;
@@ -1193,11 +1253,12 @@ impl Server {
         let now = self.fs.now;
         let set = |t: &mut Time, i: usize| -> Result<()> {
             let (secs, nanos) = (sys::word(buf, i), sys::word(buf, i + 1));
-            match nanos {
-                UTIME_OMIT => {}
-                UTIME_NOW => *t = now,
-                0..=999_999_999 => *t = Time { secs: Word::new(secs), nanos: Word::new(nanos) },
-                _ => return Err(E_INVAL),
+            if nanos == UTIME_NOW {
+                *t = now;
+            } else if nanos >= Word::ZERO && nanos <= Word::new(999_999_999) {
+                *t = Time { secs, nanos };
+            } else if nanos != UTIME_OMIT {
+                return Err(E_INVAL);
             }
             Ok(())
         };
@@ -1205,14 +1266,14 @@ impl Server {
         set(&mut node.mtime, 2)?;
         node.ctime = now;
         self.fs.iput(&node)?;
-        Ok(0)
+        Ok(Word::ZERO)
     }
 
     /// chmod(path, mode): its permissions.
     #[inline(never)]
-    fn chmod(&mut self) -> Result<i64> {
+    fn chmod(&mut self) -> Result<Word> {
         let mode = self.a[1];
-        if !(0..=MODE_MAX).contains(&mode) {
+        if mode < Word::ZERO || mode > MODE_MAX {
             return Err(E_INVAL);
         }
         let who = self.who;
@@ -1220,12 +1281,12 @@ impl Server {
             if !who.owns(node) {
                 return Err(E_PERM);
             }
-            node.mode = Word::new(mode);
+            node.mode = mode;
             // As Linux does, an owner outside the file's group cannot set
             // its setgid bit: it would run the file with a group it is not
             // in. The same predicate as creation (Who::keeps_setgid).
-            if !who.keeps_setgid(node.gid.to_i64(), node.is_dir()) {
-                node.mode = without(node.mode, MODE_SETGID);
+            if !who.keeps_setgid(node.gid, node.is_dir()) {
+                node.mode = without(node.mode, bits(MODE_SETGID));
             }
             Ok(())
         })
@@ -1233,9 +1294,9 @@ impl Server {
 
     /// chown(path, uid, gid): its owner and group.
     #[inline(never)]
-    fn chown(&mut self) -> Result<i64> {
+    fn chown(&mut self) -> Result<Word> {
         let (uid, gid) = (self.a[1], self.a[2]);
-        if (uid < 0 && uid != KEEP_ID) || (gid < 0 && gid != KEEP_ID) {
+        if (uid < Word::ZERO && uid != KEEP_ID) || (gid < Word::ZERO && gid != KEEP_ID) {
             return Err(E_INVAL);
         }
         let who = self.who;
@@ -1243,31 +1304,31 @@ impl Server {
             if !who.root() {
                 // Its owner may give it one of its own groups, and that
                 // is all: no one but root gives a file away.
-                let to_self = uid == KEEP_ID || uid == node.uid.to_i64();
-                if node.uid.to_i64() != who.uid || !to_self || (gid != KEEP_ID && !who.in_group(gid)) {
+                let to_self = uid == KEEP_ID || uid == node.uid;
+                if node.uid != who.uid || !to_self || (gid != KEEP_ID && !who.in_group(gid)) {
                     return Err(E_PERM);
                 }
                 // As Unix does, a file that changes hands is no longer setuid.
-                node.mode = without(node.mode, MODE_SETUID | MODE_SETGID);
+                node.mode = without(node.mode, special());
             }
             if uid != KEEP_ID {
-                node.uid = Word::new(uid);
+                node.uid = uid;
             }
             if gid != KEEP_ID {
-                node.gid = Word::new(gid);
+                node.gid = gid;
             }
             Ok(())
         })
     }
 
     /// Change what the path names, which changes its change time.
-    fn change(&mut self, f: impl FnOnce(&mut Inode) -> Result<()>) -> Result<i64> {
+    fn change(&mut self, f: impl FnOnce(&mut Inode) -> Result<()>) -> Result<Word> {
         let ino = self.resolve(0)?;
         let mut node = self.fs.iget(ino)?;
         f(&mut node)?;
         node.ctime = self.fs.now;
         self.fs.iput(&node)?;
-        Ok(0)
+        Ok(Word::ZERO)
     }
 
     // --- the descriptor calls -------------------------------------------------
@@ -1275,32 +1336,31 @@ impl Server {
     /// read(handle, buffer, n): copy up to n trytes from the position,
     /// no further than its block's end: how many, 0 at the end.
     #[inline(never)]
-    fn read(&mut self, h: usize) -> Result<i64> {
+    fn read(&mut self, h: usize) -> Result<Word> {
         let f = self.basics(h);
-        if f.flags % 3 == O_WRONLY as i32 {
+        if f.flags % THREE == O_WRONLY {
             return Err(E_BADF);
         }
         let n = self.a[2];
-        if n < 0 {
+        if n < Word::ZERO {
             return Err(E_INVAL);
         }
         // Lent, not copied: a read wants the type and the size, and this is
         // the call a cached file is read by, over and over.
-        let (dir, size) = self.fs.with_inode(f.ino, |node| (node.is_dir(), node.size.to_i64()))?;
+        let (dir, size) = self.fs.with_inode(f.ino, |node| (node.is_dir(), node.size))?;
         if dir {
             return Err(E_ISDIR);
         }
-        let (_, off) = in_block(f.pos);
-        let count = n.min(size - f.pos).min(PAGE - off);
-        if count <= 0 {
-            return Ok(0);
+        let count = n.min(size - f.pos).min(PAGE - in_block(f.pos));
+        if count <= Word::ZERO {
+            return Ok(Word::ZERO);
         }
         // Through read_at, inline or in a block: E_IO for trytes that are
         // not the ones written (the leaf's sum or the block's), checked
         // once a load, not once a read.
-        match self.fs.read_at(f.ino, Word::new(f.pos))? {
+        match self.fs.read_at(f.ino, f.pos)? {
             Span::Zeros => self.zeros_out(self.a[1], count)?,
-            Span::At(s, t) => self.copy_out(win::first_tryte(s) + t as i64, self.a[1], count)?,
+            Span::At(s, t) => self.copy_out(win::first_tryte(s) + word(t), self.a[1], count)?,
         }
         self.accessed(f.ino);
         self.taken = Some((h, f.pos + count, None));
@@ -1308,12 +1368,12 @@ impl Server {
     }
 
     /// Copy `n` zeros to `to` in the caller's memory: a hole.
-    fn zeros_out(&self, to: i64, n: i64) -> Result<()> {
+    fn zeros_out(&self, to: Word, n: Word) -> Result<()> {
         static ZEROS: [u8; 729] = [0; 729];
-        let mut done = 0;
+        let mut done = Word::ZERO;
         while done < n {
-            let k = (n - done).min(ZEROS.len() as i64);
-            self.copy_out(sys::addr(ZEROS.as_ptr()), to + done, k)?;
+            let k = (n - done).min(word(ZEROS.len()));
+            self.copy_out(sys::addr(ZEROS.as_ptr()), moved(to, done), k)?;
             done += k;
         }
         Ok(())
@@ -1323,32 +1383,31 @@ impl Server {
     /// the file at the position (its end, with O_APPEND), no further than
     /// the end of the block the position is in: how many.
     #[inline(never)]
-    fn write(&mut self, h: usize) -> Result<i64> {
+    fn write(&mut self, h: usize) -> Result<Word> {
         let f = self.basics(h);
-        if f.flags % 3 == O_RDONLY as i32 {
+        if f.flags % THREE == O_RDONLY {
             return Err(E_BADF);
         }
         let n = self.a[2];
-        if n < 0 {
+        if n < Word::ZERO {
             return Err(E_INVAL);
         }
-        if n == 0 {
-            return Ok(0);
+        if n == Word::ZERO {
+            return Ok(Word::ZERO);
         }
         // Only the size is wanted here: the inode that is changed is the
         // one read again after the data is in, as write_at may have moved
         // it.
-        let size = self.fs.with_inode(f.ino, |node| node.size.to_i64())?;
-        let pos = if (f.flags / O_APPEND as i32) % 3 == 1 { size } else { f.pos };
-        let (_, off) = in_block(pos);
-        let count = n.min(PAGE - off);
+        let size = self.fs.with_inode(f.ino, |node| node.size)?;
+        let pos = if (f.flags / O_APPEND) % THREE == Word::ONE { size } else { f.pos };
+        let count = n.min(PAGE - in_block(pos));
         // A buffer that is not all the caller's fails the call, which is
         // then aborted, so nothing of it stays. Through write_at, which
         // keeps a small file inline and moves one that outgrows that.
         let (caller, from) = (self.caller, self.a[1]);
-        let (at, n) = (Word::new(pos), Word::new(count));
+        let (at, n) = (pos, count);
         self.fs.write_at(f.ino, at, n, |st, s, t| {
-            if sys::call(SYS_COPYIN, caller, from, win::first_tryte(s) + t as i64, count, 0) != 0 {
+            if sys::call(SYS_COPYIN, &[caller, from, win::first_tryte(s) + word(t), count]) != Word::ZERO {
                 return Err(E_FAULT);
             }
             st.mark_dirty(s);
@@ -1362,7 +1421,7 @@ impl Server {
         // program: whoever may write it could otherwise run their own
         // code as its owner. This call's caller, not the descriptor's opener.
         if !self.who.root() {
-            node.mode = without(node.mode, MODE_SETUID | MODE_SETGID);
+            node.mode = without(node.mode, special());
         }
         self.fs.iput(&node)?;
         self.moved = Some((h, pos + count));
@@ -1373,25 +1432,27 @@ impl Server {
     /// where it is or the end. It may pass the end of a file, but not its
     /// start; a directory may only go back to its start.
     #[inline(never)]
-    fn lseek(&mut self, h: usize) -> Result<i64> {
+    fn lseek(&mut self, h: usize) -> Result<Word> {
         let f = self.basics(h);
         let from = match self.a[2] {
-            SEEK_SET => 0,
+            SEEK_SET => Word::ZERO,
             SEEK_CUR => f.pos,
             SEEK_END => {
                 self.enter(IO_LSEEK)?;
-                self.fs.with_inode(f.ino, |node| node.size.to_i64())?
+                self.fs.with_inode(f.ino, |node| node.size)?
             }
             _ => return Err(E_INVAL),
         };
         // A position is a word, which the answer carries whole and tryfs
-        // takes; past one, two words' sum is not.
-        let pos = from + self.a[1];
-        if pos < 0 || pos > Word::MAX.to_i64() {
+        // takes, and not negative. from is one of those, so the bounds on
+        // the offset are words too, where the sum past them would wrap.
+        let off = self.a[1];
+        if off < -from || off > Word::MAX - from {
             return Err(E_INVAL);
         }
+        let pos = from + off;
         // Back at the start, a listing starts again.
-        self.taken = Some((h, pos, if pos == 0 { Some(Cursor::Dot) } else { None }));
+        self.taken = Some((h, pos, if pos == Word::ZERO { Some(Cursor::Dot) } else { None }));
         Ok(pos)
     }
 
@@ -1399,7 +1460,7 @@ impl Server {
     /// `..` first: its name to the buffer, NAME_MAX + 1 trytes, and its
     /// inode as the result; 0 at the end.
     #[inline(never)]
-    fn readdir(&mut self, h: usize) -> Result<i64> {
+    fn readdir(&mut self, h: usize) -> Result<Word> {
         let f = self.files[h];
         let dir = self.fs.iget(f.ino)?;
         if !dir.is_dir() {
@@ -1420,10 +1481,10 @@ impl Server {
             _ => {
                 let after = if f.cursor == Cursor::After { Some(&f.after) } else { None };
                 if !self.fs.next_entry(dir.ino, after, &mut it)? {
-                    return Ok(0);
+                    return Ok(Word::ZERO);
                 }
                 let mut cps = [Tryte::ZERO; NAME_LEN];
-                let n = it.key.name_with(&mut cps, |w| sys::trytes(w.to_i64()));
+                let n = it.key.name_with(&mut cps, sys::trytes);
                 name[..n].copy_from_slice(&cps[..n]);
                 (it.value[DE_INO], n, Cursor::After)
             }
@@ -1433,11 +1494,11 @@ impl Server {
         // The cursor moves only once the name is out and answered: a
         // listing that reports E_FAULT, or whose caller has gone, gives
         // the same entry again.
-        self.copy_out(buf, self.a[1], NAME_MAX + 1)?;
+        self.copy_out(buf, self.a[1], NAME_MAX + Word::ONE)?;
         if next == Cursor::After {
             self.listed = it.key;
         }
-        self.taken = Some((h, f.pos + 1, Some(next)));
-        Ok(ino.to_i64())
+        self.taken = Some((h, f.pos + Word::ONE, Some(next)));
+        Ok(ino)
     }
 }
