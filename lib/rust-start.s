@@ -23,7 +23,7 @@ _start: la    tp, rt$more              # the first thread's own words (syscall, 
         addi  t1, t1, 2
         li    t0, 3
         div   t1, t1, t0
-        mul   t1, t1, t0
+        shi   t1, t1, 1                # back up to a multiple of 3
         sub   sp, sp, t1
         addi  s3, sp, -1               # the copy: its lowest tryte
         li    t2, 255
@@ -207,8 +207,7 @@ alarm_ticks:
 # sys_more(k): a1 (k = 0), a2 or a3 as the last sys or sysu left it,
 # as an i32.
 sys_more:
-        li    t0, 3
-        mul   a0, a0, t0
+        shi   a0, a0, 1
         add   t0, tp, a0
         lw    a0, 0(t0)
         li    t0, I32_MASK

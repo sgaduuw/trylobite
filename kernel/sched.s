@@ -15,8 +15,7 @@ schedule:
 # hart to go.
 pick:
         addi  t0, tp, HART_MAX
-        li    t1, 3
-        mul   t0, t0, t1
+        shi   t0, t0, 1
         la    t1, leaving
         add   t0, t0, t1
         lw    t1, 0(t0)
@@ -54,8 +53,7 @@ pick:
 idle:
         mv    t0, tp
         addi  t0, t0, HART_MAX
-        li    t1, 3
-        mul   t0, t0, t1
+        shi   t0, t0, 1
         la    t1, idle_harts
         add   s1, t0, t1               # s1: this hart's entry
         li    t0, 1
@@ -75,8 +73,7 @@ idle:
         addi  t0, t0, IE_TIMER
 2:      csrw  sie, t0
         addi  t1, tp, HART_MAX         # s2: its entry in the tables of
-        li    t2, 3                    # what harts do with their time
-        mul   s2, t1, t2
+        shi   s2, t1, 1                # what harts do with their time
         la    t1, hart_waits           # it waits from now (hartinfo)
         add   t1, t1, s2
         csrr  t2, time

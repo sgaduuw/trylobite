@@ -120,8 +120,7 @@ cn_notice:
         beq   a1, t0, cn_intr
         li    t0, NOTE_ENDED           # NOTE_CLOSED: its one handle needs
         bne   a1, t0, cn_wait          # no tidying
-        li    t0, 3                    # a reader no longer
-        mul   t0, a2, t0
+        shi   t0, a2, 1                # a reader no longer
         la    t1, cn_readers
         add   t1, t1, t0
         sw    zero, 0(t1)
@@ -147,8 +146,7 @@ cn_notice:
 # so that is a guard. Then back to receive, not on to serve: the next
 # notice may name another reader, which must not be given input first.
 cn_intr:
-        li    t0, 3
-        mul   t0, a2, t0
+        shi   t0, a2, 1
         la    t1, cn_readers
         add   t1, t1, t0
         lw    t0, 0(t1)
@@ -181,8 +179,7 @@ cn_ioread:
         bnez  a4, 1f
         li    a2, 0
         j     cn_answer
-1:      li    t0, 3
-        mul   t0, s0, t0
+1:      shi   t0, s0, 1
         la    t1, cn_rbufs
         add   t1, t1, t0
         sw    a3, 0(t1)
@@ -193,8 +190,7 @@ cn_ioread:
 
 # cn_hold: keep process s0's call, of kind t0, until there is input.
 cn_hold:
-        li    t1, 3
-        mul   t1, s0, t1
+        shi   t1, s0, 1
         la    t2, cn_readers
         add   t2, t2, t1
         sw    t0, 0(t2)
@@ -314,8 +310,7 @@ cn_keyfg:
         blt   t1, t2, 2f
         sub   t1, t1, t2
 2:      mv    s7, t1                   # s7: where in cn_buf
-        li    t2, 3
-        mul   t1, t1, t2
+        shi   t1, t1, 1
         la    t2, cn_buf
         add   t1, t1, t2
         lw    a0, 0(t1)
@@ -398,8 +393,7 @@ cn_drain:
 # A reader that has gone meanwhile gives what it took back.
 cn_give:
         li    s6, 0                    # s6: the process
-1:      li    t0, 3
-        mul   s7, s6, t0
+1:      shi   s7, s6, 1
         la    t0, cn_readers
         add   s7, s7, t0               # s7: its entry
         lw    s3, 0(s7)                # s3: its kind of call
@@ -545,8 +539,7 @@ cn_kill:
         beq   a0, t0, 3f
         bnez  a0, 2f
         lw    a1, cn_fg                # it reads nothing more
-        li    t0, 3
-        mul   t0, a1, t0
+        shi   t0, a1, 1
         la    t1, cn_readers
         add   t1, t1, t0
         sw    zero, 0(t1)
@@ -618,8 +611,7 @@ cn_push:
         li    t3, CN_MAX
         blt   t1, t3, 1f
         sub   t1, t1, t3
-1:      li    t3, 3
-        mul   t1, t1, t3
+1:      shi   t1, t1, 1
         la    t3, cn_buf
         add   t1, t1, t3
         sw    a0, 0(t1)
@@ -631,8 +623,7 @@ cn_push:
 # Clobbers t0..t2.
 cn_pop:
         lw    t0, cn_head
-        li    t1, 3
-        mul   t1, t0, t1
+        shi   t1, t0, 1
         la    t2, cn_buf
         add   t1, t1, t2
         lw    a0, 0(t1)

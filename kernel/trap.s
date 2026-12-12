@@ -5,6 +5,7 @@
 # process's record is this hart's alone while the process is ST_RUNNING,
 # so saving needs no lock.
 
+        .assert NPROC == 3 * 3 * 3 * 3 * 3, "resume multiplies by NPROC with shi by 5: it must be 3^5"
         .compress
 ktrap:
         csrrw sp, sscratch, sp         # sp = process record, sscratch = user sp
@@ -28,11 +29,10 @@ ktrap:
         sw    t1, PCB_CPU(s0)
         lw    tp, PCB_HART(s0)         # tp: this hart's number (see resume)
         addi  t1, tp, HART_MAX         # ... and its count of them: only this
-        li    t2, 3                    # hart writes its own entries, and it
-        mul   t1, t1, t2               # stops counting as in user mode first,
-        la    t2, hart_ran             # so hartinfo may count these ticks a
-        add   t2, t2, t1               # moment late, never twice
-        sw    zero, 0(t2)
+        shi   t1, t1, 1                # hart writes its own entries, and it
+        la    t2, hart_ran             # stops counting as in user mode first,
+        add   t2, t2, t1               # so hartinfo may count these ticks a
+        sw    zero, 0(t2)              # moment late, never twice
         la    t2, hart_user
         add   t1, t1, t2
         lw    t2, 0(t1)
@@ -71,17 +71,14 @@ resume:
         li    t1, PCB_SIZE
         div   t2, t0, t1               # t2: the slot
         lw    t0, epochs_at
-        li    t1, 3
-        mul   t3, t2, t1
+        shi   t3, t2, 1
         add   t0, t0, t3
         lw    t4, 0(t0)                # t4: its epoch
         mv    t0, tp
         addi  t0, t0, HART_MAX
-        li    t1, NPROC
-        mul   t0, t0, t1
+        shi   t0, t0, 5
         add   t0, t0, t2
-        li    t1, 3
-        mul   t0, t0, t1
+        shi   t0, t0, 1
         lw    t1, seen_at
         add   t0, t0, t1               # t0: the epoch this hart last saw
         lw    t1, 0(t0)
@@ -110,8 +107,7 @@ resume:
         lw    t0, PCB_RETRY(s0)        # its call runs again: a server woken
         bnez  t0, retry                # in receive or lookup (ipc.rs, names.rs)
         addi  t1, tp, HART_MAX         # this hart is in user mode from now
-        li    t2, 3                    # (hartinfo)
-        mul   t1, t1, t2
+        shi   t1, t1, 1                # (hartinfo)
         la    t2, hart_ran
         add   t1, t1, t2
         csrr  t0, time

@@ -334,8 +334,7 @@ fs_walk:
         li    t1, N_ITEMS              # at or past the end: from the first
         sw    t1, 0(a4)
 1:      bge   t1, t0, 8f
-        li    t2, 3
-        mul   t2, t2, t1
+        shi   t2, t1, 1
         add   t2, t2, a0               # t2: the item's first word
         lw    t3, 3 * IT_KLEN(t2)      # t3: its key's length
         min   t4, t3, a2               # t4: words to compare

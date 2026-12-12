@@ -81,8 +81,7 @@ dk_wait:
         li    t0, DK_REGS
         lw    t0, DISK_BLOCKS(t0)
         bge   a2, t0, dk_answer        # past the end, or no disk at all
-        li    t0, 3                    # keep it until the disk is free
-        mul   t1, s0, t0
+        shi   t1, s0, 1                # keep it until the disk is free
         addi  a1, a1, 1                # 0 there means no call
         la    t0, dk_ops
         add   t0, t0, t1
@@ -125,8 +124,7 @@ dk_notice:
         beq   a1, t0, dk_done
         li    t0, NOTE_ENDED
         bne   a1, t0, dk_wait
-        li    t0, 3                    # its waiting call failed with it
-        mul   t0, a2, t0
+        shi   t0, a2, 1                # its waiting call failed with it
         la    t1, dk_ops
         add   t1, t1, t0
         lw    t0, 0(t1)
@@ -185,8 +183,7 @@ dk_next:
         li    t0, NPROC
         blt   s0, t0, 2f
         li    s0, 0
-2:      li    t0, 3
-        mul   s2, s0, t0               # s2: its entries' offset
+2:      shi   s2, s0, 1                # s2: its entries' offset
         la    t0, dk_ops
         add   t0, t0, s2
         lw    t1, 0(t0)
