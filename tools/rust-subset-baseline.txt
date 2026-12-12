@@ -162,17 +162,6 @@ sbin/svcd/main.rs	int-binary	1
 sbin/svctl/main.rs	int-binary	2
 sbin/telnetd/main.rs	alloc-other	4
 sbin/telnetd/main.rs	int-binary	10
-servers/ipd/src/arp.rs	int-binary	12
-servers/ipd/src/frame.rs	int-binary	19
-servers/ipd/src/frame.rs	unsafe-no-safety	3
-servers/ipd/src/held.rs	int-binary	29
-servers/ipd/src/ip.rs	int-binary	40
-servers/ipd/src/lib.rs	int-binary	38
-servers/ipd/src/lib.rs	unsafe-no-safety	3
-servers/ipd/src/sys.rs	int-binary	61
-servers/ipd/src/sys.rs	unsafe-no-safety	9
-servers/ipd/src/tcp.rs	int-binary	96
-servers/ipd/src/udp.rs	int-binary	49
 tests/dhcpsd.rs	int-binary	2
 tests/dirgrab.rs	int-binary	7
 tests/fill.rs	int-binary	5

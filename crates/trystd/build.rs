@@ -12,8 +12,8 @@
 //! typed views of every constant: `word::NAME: Word`, and, for one that
 //! is not negative and fits 32 bits, `index::NAME: usize`. The check is
 //! the manifest, not a list of crate names, so a crate that adopts trynum
-//! gets them with no edit here; the kernel's and the IP server's crates
-//! do not depend on trynum, where `Word` would not resolve.
+//! gets them with no edit here; the kernel's crate does not depend on
+//! trynum, where `Word` would not resolve.
 
 use std::path::Path;
 

@@ -15,17 +15,20 @@
 //! time has come. A call without a limit has no deadline, and sets no
 //! alarm.
 
-use crate::layout::*;
+use crate::frame::Piece;
+use crate::layout::word::{E_FAULT, E_TIMEDOUT};
+use crate::sys::word;
 use crate::tcp::{self, NTCP, State, TBUF};
 use crate::{NP, Server, Time, earliest, sys};
+use trynum::Word;
 
-/// A held call: on which connection, the caller's buffer and its n; and,
-/// writing, how much has gone in so far; and when it times out, if it
-/// can.
+/// A held call: on which connection, the caller's buffer and its n, as
+/// the client gave them (n more than 0); and, writing, how much has gone
+/// in so far, 0 to n; and when it times out, if it can.
 #[derive(Clone, Copy)]
 pub enum Held {
-    Read { tcb: usize, buf: i64, n: i64, dead: Option<Time> },
-    Write { tcb: usize, buf: i64, n: i64, done: i64, dead: Option<Time> },
+    Read { tcb: usize, buf: Word, n: Word, dead: Option<Time> },
+    Write { tcb: usize, buf: Word, n: Word, done: Word, dead: Option<Time> },
     Accept,
 }
 
@@ -41,8 +44,8 @@ impl Held {
 
 /// The deadline of a call held now on a connection whose limit is
 /// `limit` ticks: None for 0, no limit.
-pub fn deadline(limit: i64) -> Option<Time> {
-    if limit > 0 { Some(Time::later(limit)) } else { None }
+pub fn deadline(limit: Word) -> Option<Time> {
+    if limit > Word::ZERO { Some(Time::later(limit)) } else { None }
 }
 
 /// Each thread's held call, by its number, and how many are held.
@@ -122,7 +125,7 @@ pub fn expire(srv: &mut Server, now: Time) {
             continue;
         }
         let r = match call {
-            Held::Write { done, .. } if done != 0 => done,
+            Held::Write { done, .. } if done != Word::ZERO => done,
             _ => E_TIMEDOUT,
         };
         answer(srv, p, r);
@@ -130,37 +133,42 @@ pub fn expire(srv: &mut Server, now: Time) {
 }
 
 /// Answer process `p`'s held call with `r`.
-fn answer(srv: &mut Server, p: usize, r: i64) {
+fn answer(srv: &mut Server, p: usize, r: Word) {
     srv.tcp.calls.forget(p);
-    sys::reply(p as i64, [r, 0, 0, 0]);
+    sys::reply(word(p), [r, Word::ZERO, Word::ZERO, Word::ZERO]);
 }
 
 /// Process `p`'s read of `n` octets (n > 0) into `buf` from connection
 /// `k`: data, or the end, or what went wrong, or nothing yet.
-fn read(srv: &mut Server, p: usize, k: usize, buf: i64, n: i64) {
+fn read(srv: &mut Server, p: usize, k: usize, buf: Word, n: Word) {
     let t = &srv.tcp.tcbs[k];
     if t.rlen == 0 {
         if t.fin_rcvd {
-            answer(srv, p, 0);
+            answer(srv, p, Word::ZERO);
         } else if t.state == State::Dead {
             answer(srv, p, t.err);
         }
         return;
     }
-    let n = (t.rlen as i64).min(n) as usize; // what it holds, or n (a word)
+    // What it holds, or n: an n past what a usize holds is more than it
+    // holds.
+    let n = n.to_usize().map_or(t.rlen, |n| n.min(t.rlen));
     // A copy for each piece of the ring. A failed read takes nothing: the
-    // octets stay for the next one.
+    // octets stay for the next one. The second piece's address may wrap
+    // past the largest word, to a negative one the kernel refuses, as it
+    // refuses the first's.
     let [a, b] = t.rx(0, n);
-    let failed =
-        |at: i64, (from, n): tcp::Piece| n > 0 && sys::copyout(p as i64, from, at, n) != 0;
-    if failed(buf, a) || failed(buf.wrapping_add(a.1 as i64), b) {
+    let failed = |at: Word, from: Piece| {
+        from.len() > 0 && sys::copyout(word(p), from, at) != Word::ZERO
+    };
+    if failed(buf, a) || failed(buf.wrapping_add(word(a.len())), b) {
         return answer(srv, p, E_FAULT);
     }
     // The answer is the commit point: nothing else runs in this server
     // between the copy and it, and a reader killed before it arrives did
     // not read.
     srv.tcp.calls.forget(p);
-    if sys::reply(p as i64, [n as i64, 0, 0, 0]) != 0 {
+    if sys::reply(word(p), [word(n), Word::ZERO, Word::ZERO, Word::ZERO]) != Word::ZERO {
         return;
     }
     // Taken only now, so the window the ACK offers counts only what was
@@ -174,33 +182,37 @@ fn read(srv: &mut Server, p: usize, k: usize, buf: i64, n: i64) {
 
 /// Process `p`'s write of `n` octets from `buf` to connection `k`, `done`
 /// of them in: room for some of the rest.
-fn write(srv: &mut Server, p: usize, k: usize, buf: i64, n: i64, done: i64) {
+fn write(srv: &mut Server, p: usize, k: usize, buf: Word, n: Word, done: Word) {
     let t = &mut srv.tcp.tcbs[k];
     if t.state == State::Dead {
         // Reset or timed out: say how much went in, as the other end may
         // have had some; the next call finds the connection dead, with
         // none in.
-        let r = if done != 0 { done } else { t.err };
+        let r = if done != Word::ZERO { done } else { t.err };
         return answer(srv, p, r);
     }
     let room = TBUF - t.len;
     if room == 0 {
         return; // held as it was, its deadline too
     }
-    let m = (n - done).min(room as i64) as usize; // the room, or the rest
+    // The room, or the rest: done is below n, so the rest is more than 0,
+    // and past what a usize holds it is more than the room.
+    let m = (n - done).to_usize().map_or(room, |rest| rest.min(room));
     // A copy for each piece of the ring; the part is queued once both are
-    // in.
+    // in. An address that wraps past the largest word is refused, as in
+    // read.
     let [a, b] = t.tx(t.len, m);
     let from = buf.wrapping_add(done);
-    let failed =
-        |from: i64, (to, n): tcp::Piece| n > 0 && sys::copyin(p as i64, from, to, n) != 0;
-    if failed(from, a) || failed(from.wrapping_add(a.1 as i64), b) {
+    let failed = |from: Word, to: Piece| {
+        to.len() > 0 && sys::copyin(word(p), from, to) != Word::ZERO
+    };
+    if failed(from, a) || failed(from.wrapping_add(word(a.len())), b) {
         // What went in before is queued and goes, so say how much, or
         // E_FAULT when none did.
-        return answer(srv, p, if done != 0 { done } else { E_FAULT });
+        return answer(srv, p, if done != Word::ZERO { done } else { E_FAULT });
     }
     t.len += m;
-    let done = done + m as i64;
+    let done = done + word(m); // at most n
     if done == n {
         return answer(srv, p, n); // all of it
     }
@@ -220,17 +232,17 @@ fn accept(srv: &mut Server, p: usize) {
     let Some(k) = (0..NTCP).find(mine) else { return };
     // A descriptor first: with none free (E_MFILE) it stays queued,
     // unreset, for an accept that can take it.
-    let fd = sys::reserve(p as i64);
-    if fd < 0 {
+    let fd = sys::reserve(word(p));
+    if fd < Word::ZERO {
         return answer(srv, p, fd);
     }
-    let r = sys::fill(p as i64, fd, k);
-    if r < 0 {
+    let r = sys::fill(word(p), fd, k);
+    if r < Word::ZERO {
         return answer(srv, p, r); // the caller has ended: queued for tcp::ended
     }
     let t = &mut srv.tcp.tcbs[k];
     t.parent = None;
-    let (raddr, rport) = (t.raddr as i64, t.rport as i64);
+    let (raddr, rport) = (Word::from(t.raddr), Word::from(t.rport));
     srv.tcp.calls.forget(p);
-    sys::reply(p as i64, [r, raddr, rport, 0]);
+    sys::reply(word(p), [r, raddr, rport, Word::ZERO]);
 }
