@@ -22,8 +22,10 @@
 //! The rules every ternary type follows: an overflow wraps into the range
 //! in a release build, as the ISA does, and aborts under
 //! `debug_assertions`; division by zero aborts in every build; widening
-//! is `From`, and narrowing is a method that returns an `Option`. The
-//! integer inside each type is private.
+//! is `From`, and narrowing is a method that returns an `Option`; where
+//! wrapping is the point (a counter in binary), a `wrapping_` method says
+//! so by name, as `B32::wrapping_from_word` does. The integer inside
+//! each type is private.
 //!
 //! `Debug` exists only in host test builds (docs/rust-subset.md,
 //! `derive-debug`): in trynum's own under `cfg(test)`, and in a

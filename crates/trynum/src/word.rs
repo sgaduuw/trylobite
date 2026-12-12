@@ -4,7 +4,7 @@ use core::cmp::Ordering;
 use core::ops::{Add, AddAssign, Div, Mul, Neg, Rem, Sub, SubAssign};
 
 use crate::sys::{self, WORD_MAX};
-use crate::{Trit, Tryte};
+use crate::{B32, Trit, Tryte};
 
 /// A machine word: a value in ±(3^27 − 1)/2 = ±3,812,798,742,493.
 ///
@@ -179,6 +179,32 @@ impl Word {
             None
         } else {
             Some(self.wrapping_div(o))
+        }
+    }
+
+    /// The magnitude. The range is symmetric, so `MIN.abs()` is `MAX`
+    /// and nothing overflows: one `sub` and one `max` on detrytus, so
+    /// always inline, as `Neg` is.
+    #[inline(always)]
+    pub fn abs(self) -> Word {
+        self.max(-self)
+    }
+
+    /// The remainder, never negative: `self - o * floor(self / o)` for a
+    /// positive `o`, and the same magnitude for a negative one, as
+    /// `i64::rem_euclid` takes it. From the machine's `rem` (the
+    /// dividend's sign), one `add` of `o`'s magnitude mends a negative
+    /// one. A zero divisor traps on detrytus and panics on the host, as
+    /// `wrapping_rem` does; nothing else can overflow, since the range
+    /// is symmetric.
+    #[inline]
+    pub fn rem_euclid(self, o: Word) -> Word {
+        let r = self.wrapping_rem(o);
+        if r < Word::ZERO {
+            // r is in (-|o|, 0), so the sum is in (0, |o|): no wrap.
+            r.wrapping_add(o.abs())
+        } else {
+            r
         }
     }
 
@@ -405,10 +431,11 @@ impl Rem for Word {
     }
 }
 
-/// Negation flips every trit, so it never overflows.
+/// Negation flips every trit, so it never overflows. Always inline: it
+/// is one `sub` from zero, and left to the inliner it was a call in fsd.
 impl Neg for Word {
     type Output = Word;
-    #[inline]
+    #[inline(always)]
     fn neg(self) -> Word {
         Word(sys::wsub(0, self.0))
     }
@@ -457,6 +484,14 @@ impl From<u8> for Word {
     #[inline]
     fn from(v: u8) -> Word {
         Word(i64::from(v))
+    }
+}
+
+/// A binary field is below 2^32, well inside a word's range.
+impl From<B32> for Word {
+    #[inline(always)]
+    fn from(b: B32) -> Word {
+        Word(i64::from(b.to_u32()))
     }
 }
 
@@ -720,6 +755,61 @@ mod tests {
             let v = i64::try_from(seed >> 21).unwrap() % (2 * WORD_MAX + 1) - WORD_MAX;
             check(v);
         }
+    }
+
+    #[test]
+    fn abs_never_overflows() {
+        assert_eq!(Word::new(5).abs(), Word::new(5));
+        assert_eq!(Word::new(-5).abs(), Word::new(5));
+        assert_eq!(Word::ZERO.abs(), Word::ZERO);
+        // The range is symmetric, so the magnitude is a word too.
+        assert_eq!(Word::MIN.abs(), Word::MAX);
+        assert_eq!(Word::MAX.abs(), Word::MAX);
+    }
+
+    #[test]
+    fn rem_euclid_is_never_negative() {
+        let w = Word::new;
+        assert_eq!(w(-7).rem_euclid(w(2)), w(1));
+        assert_eq!(w(7).rem_euclid(w(-2)), w(1));
+        assert_eq!(w(-7).rem_euclid(w(-2)), w(1));
+        assert_eq!(w(7).rem_euclid(w(2)), w(1));
+        assert_eq!(w(-6).rem_euclid(w(3)), Word::ZERO);
+        // MIN / -1 is MAX here, so nothing overflows.
+        assert_eq!(Word::MIN.rem_euclid(w(-1)), Word::ZERO);
+        assert_eq!(Word::MIN.rem_euclid(Word::MAX), Word::ZERO);
+        assert_eq!((Word::MIN + Word::ONE).rem_euclid(Word::MAX), w(1));
+        let mut seed: u64 = 222;
+        for _ in 0..10_000 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let a = i64::try_from(seed >> 20).unwrap() % (2 * WORD_MAX + 1) - WORD_MAX;
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            // A divisor of any size, small to large.
+            let b =
+                i64::try_from(seed >> (20 + (seed >> 60))).unwrap() % (2 * WORD_MAX + 1) - WORD_MAX;
+            if b != 0 {
+                assert_eq!(w(a).rem_euclid(w(b)).to_i64(), a.rem_euclid(b), "{a} {b}");
+            }
+        }
+    }
+
+    // The host's model of the machine's trap, as wrapping_rem's.
+    #[test]
+    #[should_panic(expected = "attempt to calculate the remainder with a divisor of zero")]
+    fn rem_euclid_by_zero_panics() {
+        let _ = Word::new(5).rem_euclid(Word::ZERO);
+    }
+
+    #[test]
+    fn negation_flips_the_sign_and_never_overflows() {
+        assert_eq!(-Word::new(5), Word::new(-5));
+        assert_eq!(-Word::ZERO, Word::ZERO);
+        assert_eq!(-Word::MIN, Word::MAX);
+        assert_eq!(-Word::MAX, Word::MIN);
     }
 
     #[test]
