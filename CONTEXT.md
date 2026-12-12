@@ -7848,3 +7848,67 @@ that deep.
 - **Numbers** against 064ff5d: every program byte for byte the same,
   `make benchmark` 183,176,554 steps against 183,438,505, and the
   kernel's code 52,667 trytes against 51,500.
+
+### 2026-12-12 · trynum's wrapping division by zero traps (#266)
+
+detrytus ISA 0.16 (sgaduuw/detrytus#134) makes `div` and `rem` by zero
+trap with cause +10, where they gave 0 and the dividend. trynum's
+`Word::wrapping_div` and `wrapping_rem` are those instructions, so the
+choice was to check for zero first and keep the old results, or let
+them fail as Rust's own `i64::wrapping_div` does.
+
+- **They fail.** On detrytus the `div` traps, with no extra code: the
+  process gets SIGFPE, and at its default ends as a fault with cause
+  10. On the host, sys.rs's model panics (`a / b`), Rust's "attempt to
+  divide by zero". A zero check would cost a branch per division for a
+  result nobody asked for; `checked_div` is there for code that means
+  to handle zero.
+- **`Tryte` follows**, as its division is documented as the machine's:
+  `wrapping_div` and `wrapping_rem` are now plain `/` and `%`, which
+  panic on zero on the host and on detrytus alike (rustc checks first).
+- **`/` and `%` keep their own check** (ruling 4 of 2026-12-06), so a
+  panic names `Word` or `Tryte`; only the `wrapping_*` results for zero
+  changed.
+- **The checks:** host tests that each panics on zero, the trit model
+  (crates/trynum/tests/model.rs) expecting a panic for a zero divisor,
+  and on detrytus `rtrynum div0`, which must end as a fault with cause
+  10 (tests/test_trynum.py). rtrynum's three lines for a zero divisor
+  are gone.
+- **The word chain** (`test_word_chain_fuses_on_detrytus`) now ends in
+  no split at all: since detrytus#123 a word a local function returns
+  crosses in one register.
+
+### 2026-12-12 · SIGFPE, the first synchronous signal (#266)
+
+Since detrytus ISA 0.16 a division by zero traps with cause +10. The
+firmware now hands that cause to the kernel (`EDELEG_ALL`); before, it
+reached ring +1, which powers the machine off. A user process that
+divides by zero faults with cause 10, as any fault; one that catches
+`SIGFPE` (8, POSIX's number) can handle it.
+
+- **Synchronous.** Every other signal is posted, pending, and taken on
+  the way back to user mode by whichever thread lets it in. SIGFPE
+  belongs to the thread that divided and to that instruction, so
+  `rk_fault` delivers it there and then (`signal::fault`, through the
+  same `deliver` as a posted signal), and it is never marked pending.
+  Its frame goes on first; a pending signal the thread lets in is then
+  taken in `resume` as ever, a frame on it, and runs its handler before
+  SIGFPE's starts, as any two waiting signals do.
+- **Default, ignored or blocked keep the fault path.** A process that
+  does not catch SIGFPE, or whose dividing thread blocks it, ends
+  exactly as a fault did before: `wait` says `WAIT_FAULTED` with cause
+  10, and the console prints the fault line. So nothing that faults
+  today changes, and ignoring or blocking a division by zero (undefined
+  in POSIX) cannot loop forever on the same instruction. A frame with
+  no room on the stack is a fault too, where a posted signal is a kill.
+- **The frame's pc is the faulting `div`.** Returning from the handler
+  runs it again and traps again, as POSIX has it; a handler that means
+  to go on moves `SF_PC` past it (3 trytes: no compressed form
+  divides), and finds the destination register unchanged. The test does
+  both: the first return re-runs it, the second skips it.
+- **Who reaches it.** rustc checks every divisor before it divides, so
+  Rust only reaches the trap through trynum's `Word::wrapping_div` and
+  `wrapping_rem`, the machine's instructions (the entry above). It
+  matters for assembly and Trice. No `si_code` (`FPE_INTDIV`): the
+  signal is the only cause, and the frame does not carry `tval`.
+- **In the kernel** a division by zero is `kpanic`, as any trap there.

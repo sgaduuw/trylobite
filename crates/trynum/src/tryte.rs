@@ -96,21 +96,18 @@ impl Tryte {
         Tryte(wrap(self.0 * o.0))
     }
 
-    /// As the machine divides words: truncating, and 0 for a zero
-    /// divisor. The range is symmetric, so nothing overflows.
+    /// As the machine divides words: truncating. The range is
+    /// symmetric, so nothing overflows; a zero divisor panics, as
+    /// `Word`'s does on the host and traps on detrytus.
     #[inline]
     pub fn wrapping_div(self, o: Tryte) -> Tryte {
-        if o.0 == 0 {
-            Tryte(0)
-        } else {
-            Tryte(self.0 / o.0)
-        }
+        Tryte(self.0 / o.0)
     }
 
-    /// The dividend's sign, and the dividend itself for a zero divisor.
+    /// The dividend's sign; a zero divisor panics, as for `wrapping_div`.
     #[inline]
     pub fn wrapping_rem(self, o: Tryte) -> Tryte {
-        if o.0 == 0 { self } else { Tryte(self.0 % o.0) }
+        Tryte(self.0 % o.0)
     }
 
     #[inline]
@@ -267,11 +264,21 @@ mod tests {
         assert_eq!(Tryte::new(100).checked_mul(Tryte::new(100)), None);
         assert_eq!(Tryte::MIN.checked_sub(Tryte::ONE), None);
         assert_eq!(Tryte::new(5).checked_div(Tryte::ZERO), None);
-        assert_eq!(Tryte::new(5).wrapping_div(Tryte::ZERO), Tryte::ZERO);
-        assert_eq!(Tryte::new(5).wrapping_rem(Tryte::ZERO), Tryte::new(5));
         assert_eq!(Tryte::new(-7) / Tryte::new(2), Tryte::new(-3));
         assert_eq!(Tryte::new(-7) % Tryte::new(2), Tryte::new(-1));
         assert_eq!(-Tryte::MIN, Tryte::MAX);
+    }
+
+    #[test]
+    #[should_panic(expected = "attempt to divide by zero")]
+    fn tryte_wrapping_division_by_zero_panics() {
+        let _ = Tryte::new(5).wrapping_div(Tryte::ZERO);
+    }
+
+    #[test]
+    #[should_panic(expected = "attempt to calculate the remainder with a divisor of zero")]
+    fn tryte_wrapping_remainder_by_zero_panics() {
+        let _ = Tryte::new(5).wrapping_rem(Tryte::ZERO);
     }
 
     #[test]

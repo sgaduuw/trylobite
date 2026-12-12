@@ -69,6 +69,16 @@ def test_wait_reports_a_child_that_faulted_and_why():
     assert result.code_of(0) == 1000 * WAIT_FAULTED + LOAD_PAGE_FAULT
 
 
+def test_wait_reports_a_child_that_divided_by_zero():
+    # Division by zero traps (detrytus ISA 0.16, cause +10), and the
+    # firmware hands it to the kernel as every other exception: without
+    # that trit of EDELEG_ALL it reached ring +1, which powers off.
+    divide = "li t0, 7\n        li t1, 0\n        div t0, t0, t1"
+    result = run(spawn_and_wait(), divide)
+    assert result.code_of(0) == 1000 * WAIT_FAULTED + fs.L["CAUSE_DIV_ZERO"]
+    assert "process 1 faulted, cause 10 " in result.console
+
+
 def test_a_parent_waiting_for_one_child_is_not_woken_by_another():
     # Program 2 ends first, once init is waiting (the spawn's length can
     # cost init its slice before it gets to wait): init waits for program 1

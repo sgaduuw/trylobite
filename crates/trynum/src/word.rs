@@ -15,8 +15,10 @@ use crate::{Trit, Tryte};
 /// fuses, one split at its end. An overflow wraps into the range, as
 /// the ISA's `wrap` does, in a release build, and aborts under
 /// `debug_assertions`; the `wrapping_*` and `checked_*` methods are for
-/// code that means one or the other. Division by zero aborts in every
-/// build.
+/// code that means one or the other. Division by zero fails in every
+/// build, `wrapping_div` and `wrapping_rem` too: on detrytus their `div`
+/// and `rem` trap (cause +10, which ends the process unless it catches
+/// SIGFPE), and on the host they panic, as `i64::wrapping_div` does.
 ///
 /// The `i64` inside is the word's value and nothing else. It is reached
 /// only through [`Word::to_i64`] and [`Word::from_i64`], at the ABI.
@@ -122,14 +124,16 @@ impl Word {
         Word(sys::wmul(self.0, o.0))
     }
 
-    /// The machine's `div`: truncating, and 0 for a zero divisor.
+    /// The machine's `div`: truncating. A zero divisor traps on detrytus
+    /// (SIGFPE) and panics on the host, as `i64::wrapping_div` does.
     #[inline]
     pub fn wrapping_div(self, o: Word) -> Word {
         Word(sys::wdiv(self.0, o.0))
     }
 
-    /// The machine's `rem`: the dividend's sign, and the dividend itself
-    /// for a zero divisor.
+    /// The machine's `rem`: the dividend's sign. A zero divisor traps on
+    /// detrytus (SIGFPE) and panics on the host, as `i64::wrapping_rem`
+    /// does.
     #[inline]
     pub fn wrapping_rem(self, o: Word) -> Word {
         Word(sys::wrem(self.0, o.0))
@@ -377,8 +381,8 @@ impl Mul for Word {
     }
 }
 
-/// Ruling 4: a zero divisor aborts in every build, rather than give the
-/// machine's silent 0.
+/// Ruling 4: a zero divisor aborts in every build. The check comes before
+/// the machine's trap, so the panic says what went wrong.
 impl Div for Word {
     type Output = Word;
     #[inline]
@@ -510,10 +514,21 @@ mod tests {
         let _ = Word::new(7) / Word::ZERO;
     }
 
+    // The host's model of the machine's trap (cause +10): a panic.
+    #[test]
+    #[should_panic(expected = "attempt to divide by zero")]
+    fn wrapping_division_by_zero_panics() {
+        let _ = Word::new(5).wrapping_div(Word::ZERO);
+    }
+
+    #[test]
+    #[should_panic(expected = "attempt to calculate the remainder with a divisor of zero")]
+    fn wrapping_remainder_by_zero_panics() {
+        let _ = Word::new(5).wrapping_rem(Word::ZERO);
+    }
+
     #[test]
     fn wrapping_division_is_the_machines() {
-        assert_eq!(Word::new(5).wrapping_div(Word::ZERO), Word::ZERO);
-        assert_eq!(Word::new(5).wrapping_rem(Word::ZERO), Word::new(5));
         assert_eq!(Word::new(-7) / Word::new(2), Word::new(-3));
         assert_eq!(Word::new(-7) % Word::new(2), Word::new(-1));
     }

@@ -192,8 +192,9 @@ on_external:
         j     resume
 
 # A process faulted: if its stack has reached pages it does not have
-# yet, map them and let it go on (rk_fault); else report it, end it,
-# and carry on with the others.
+# yet, map them, and if it divided by zero and catches SIGFPE, start its
+# handler, and let it go on (rk_fault); else report it, end it, and
+# carry on with the others.
 on_fault:
         mv    a0, s0
         csrr  a1, stcause
