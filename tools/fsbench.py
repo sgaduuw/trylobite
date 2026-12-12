@@ -78,6 +78,17 @@ def disk(path: Path) -> None:
     made.save(path)
 
 
+def run_args(detrytus: str, image: Path, typed: Path, options: list[str]) -> list[str]:
+    """A workload's detrytus run; options given win over its own."""
+    argv = [detrytus, "run", str(ROOT / "shell.s"), "--disk", str(image)]
+    argv += ["--input", str(typed), "--stats", "--max-steps", "10000000000"]
+    argv += ["--ram-pages", "6561", "--no-jit"]
+    for flag, default in (("--seed", SEED), ("--clock", CLOCK), ("--harts", 1)):
+        if flag not in options:
+            argv += [flag, str(default)]
+    return argv + options
+
+
 def steps(
     detrytus: str, image: Path, script: str, options: list[str]
 ) -> tuple[int, str]:
@@ -85,13 +96,8 @@ def steps(
     and what it printed."""
     typed = image.with_suffix(".in")
     typed.write_text(script + "exit\n")
-    argv = [detrytus, "run", str(ROOT / "shell.s"), "--disk", str(image)]
-    argv += ["--input", str(typed), "--stats", "--max-steps", "10000000000"]
-    argv += ["--ram-pages", "6561", "--harts", "1", "--no-jit"]
-    for flag, default in (("--seed", SEED), ("--clock", CLOCK)):
-        if flag not in options:
-            argv += [flag, str(default)]
-    done = subprocess.run(argv + options, capture_output=True, text=True)
+    argv = run_args(detrytus, image, typed, options)
+    done = subprocess.run(argv, capture_output=True, text=True)
     found = re.search(r"detrytus: (\d+) steps", done.stderr)
     if done.returncode != 0 or not found:
         sys.stdout.write(done.stdout)
