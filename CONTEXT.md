@@ -8337,9 +8337,24 @@ made; ipd is PR 3. fsd's three files are at 0 `int-binary` and 0
   and multiply in fsd found three more on disk values, each now bounded:
   lseek's offset bound from a negative end, stat's sum of extent lengths
   (E_IO past the disk's blocks) and statfs's inode count (saturating).
-  readdir at `Word::MAX` is E_INVAL rather than a wrapped position.
-  `tests/test_files_damaged_size.py` writes a damaged size with sound
-  sums through the host tool's `size` command.
+  The sweep missed one that a guard sat before but did not make
+  wrap-free: spawn's block count, `(rest + PAGE - 1) / PAGE`, after a
+  check that the header's size fits the file's. For a size near
+  `Word::MAX` the sum wrapped, a slice panicked and fsd exited; it is
+  `(rest - 1) / PAGE + 1` now (Granny's re-review). A second sweep for
+  that pattern, a constant added after a one-sided bound, found no other.
+  Stat's bound cannot be reached today: the mount refuses an extent off
+  the disk or a block used twice, so a mounted file's lengths sum to no
+  more than the disk has; the bound stays as cheap insurance, and a test
+  holds the mount's refusal. `tests/test_files_damaged_size.py` writes
+  the damage with sound sums, through the host tool's `size` and
+  `extent-len` commands and a rewritten superblock.
+- **readdir at `Word::MAX` is a new refusal.** A listing whose position
+  is `Word::MAX` answers E_INVAL and gives no entry. The i64 code gave
+  the entry and kept a position past a word, which a later lseek then
+  refused; the `Word` code wrapped it to `Word::MIN`. This is neither:
+  a call that worked before now fails, which only an lseek to the
+  largest word can reach.
 - **`make fsbench`** is #201's workloads, which #220 measured outside the
   tree: 2,000 creates, an `ls` of 2,000 names and 1,000 lookups, net of a
   boot, one hart, fixed seed and clock, no JIT (`tools/fsbench.py`).
