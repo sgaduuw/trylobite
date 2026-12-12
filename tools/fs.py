@@ -622,6 +622,11 @@ class Filesystem:
     def utimes(self, path: str, atime: int, mtime: int) -> None:
         self._run("utimes", _path(path), str(atime), str(mtime))
 
+    def set_size(self, path: str, size: int) -> None:
+        """Give a file a size its data does not have, any word, with every
+        sum sound: damage a test needs, which no sum catches."""
+        self._run("size", _path(path), str(size))
+
 
 # --- the command line --------------------------------------------------------------
 

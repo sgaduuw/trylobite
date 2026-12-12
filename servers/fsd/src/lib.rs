@@ -1351,10 +1351,13 @@ impl Server {
         if dir {
             return Err(E_ISDIR);
         }
-        let count = n.min(size - f.pos).min(PAGE - in_block(f.pos));
-        if count <= Word::ZERO {
+        // At or past the end, even of a size damage made negative, or for
+        // nothing: no trytes. Before the end, size - pos is 1 to Word::MAX
+        // (pos is not negative), so it cannot wrap, and count is at least 1.
+        if f.pos >= size || n == Word::ZERO {
             return Ok(Word::ZERO);
         }
+        let count = n.min(size - f.pos).min(PAGE - in_block(f.pos));
         // Through read_at, inline or in a block: E_IO for trytes that are
         // not the ones written (the leaf's sum or the block's), checked
         // once a load, not once a read.
