@@ -180,7 +180,7 @@ impl<S: Store> Fs<S> {
         whole: bool,
         fill: impl FnOnce(&mut S, Slot) -> Result<()>,
     ) -> Result<Word> {
-        if !(Word::ZERO..FS_MAX_BLOCKS).contains(&fb) {
+        if fb < Word::ZERO || fb >= FS_MAX_BLOCKS {
             return Err(E_FBIG);
         }
         let mut it = Item::new();

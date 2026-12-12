@@ -50,7 +50,9 @@ impl ExtentHead {
             return None;
         }
         let len = w[EX_LEN];
-        if !(Word::ONE..=word(EXT_MAX)).contains(&len) || n != EX_SUMS + index(len) {
+        // Comparisons, not a range's contains: core's stays a call in
+        // the file server, over Word (#222).
+        if len < Word::ONE || len > word(EXT_MAX) || n != EX_SUMS + index(len) {
             return None;
         }
         Some(ExtentHead { start: w[EX_START], len, birth: w[EX_BIRTH] })
@@ -104,7 +106,8 @@ impl Extent {
 pub fn extent_ok(e: &ExtentHead, leaf_seq: Word, in_range: impl Fn(Word) -> bool) -> bool {
     // A damaged start may be near a word's edge: its last block is
     // out of range then, as it was when this added i64s.
-    (Word::ONE..=leaf_seq).contains(&e.birth)
+    Word::ONE <= e.birth
+        && e.birth <= leaf_seq
         && in_range(e.start)
         && e.start.checked_add(e.len - Word::ONE).is_some_and(in_range)
 }

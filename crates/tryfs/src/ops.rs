@@ -531,6 +531,8 @@ impl<S: Store> Fs<S> {
 /// modification and its change time. The one predicate for relatime, so
 /// that whether a file is due and whether an access time ends that agree.
 fn past_changes(node: &Inode, t: Time) -> bool {
-    let later = |a: Time, b: Time| (a.secs, a.nanos) > (b.secs, b.nanos);
+    // Spelt out: a tuple's comparison stays a call of core's in the
+    // file server, over Word (#222).
+    let later = |a: Time, b: Time| a.secs > b.secs || (a.secs == b.secs && a.nanos > b.nanos);
     later(t, node.mtime) && later(t, node.ctime)
 }
