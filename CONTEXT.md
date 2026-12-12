@@ -7945,9 +7945,12 @@ is the type.
   arithmetic: each operation forms its exact result as an integer, a
   power of three and the sign of what lies below, and rounds it once.
   The independent oracle is `tests/ternary_float.py`, exact fractions
-  from the specification (below); in review, the two agreed over
-  Granny's 300,000 adversarial operations and the emulator over 148,000
-  lines. A tie can only come from a
+  from the specification (below). Held to its answers on 2026-12-12:
+  this host model (trynum built for the host) on all 300,000 of
+  Granny's adversarial operations, in review; and the machine's float
+  instructions (`tests/rfloat.rs` on detrytus) on all 152,000 lines of
+  38 fresh 4,000-line runs of her generator, 15,200 of them `show`.
+  A tie can only come from a
   quotient, whose truncated quotient already lies toward zero, so the
   model has no tie branch (one written first was found dead by
   disabling it).

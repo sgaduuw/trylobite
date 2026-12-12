@@ -6,13 +6,14 @@ host's model against it (cargo test), and here the machine's
 instructions, through tests/rfloat.rs, against the same lines."""
 
 import re
+import subprocess
 from fractions import Fraction
 
 import pytest
 
 from tests import ternary_float as tf
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
-from tools import fs
+from tools import fs, subset
 
 RFLOAT = ROOT / "tests" / "rfloat.rs"
 # A program that must not build, out of the prebuild's tests/*.rs.
@@ -152,6 +153,14 @@ def test_a_binary_float_from_core_does_not_build():
     but core's Duration::as_secs_f64 is f64 arithmetic, which would fault
     on the coprocessor's page, unmapped. The translator refuses it: the
     subset rule guides the source, --no-binary-float is the guarantee."""
+    # The premise: the subset checker finds nothing in rsecs at all.
+    checked = subprocess.run(
+        [subset.checker_binary(), str(RSECS.relative_to(ROOT))],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert (checked.returncode, checked.stdout) == (0, ""), checked.stderr
     with pytest.raises(fs.FsError) as refused:
         fs.built(RSECS)
     m = REFUSED.fullmatch(str(refused.value))
