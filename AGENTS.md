@@ -426,6 +426,13 @@ pipe.
   address; keep anything whose layout matters (data, page tables, a
   vectored trap table) outside. A system call resumes at `stval`, the
   instruction after the `sys`, since `stpc + 3` is wrong inside a bundle.
+- **Multiply by a power of 3 with `shi`**, never `li` and `mul`: a word
+  index to a tryte offset is `shi rd, i, 1`, a page number to an address
+  `shi rd, n, 9`. It is one step, wraps as `mul` does, and needs no
+  register. `tests/test_shi_not_mul.py` reads the assembler's listing and
+  fails for a `mul` by a register `li` set to 3^k; a named constant that
+  is a power of 3 (`NPROC`, `PAGE`, `PP_SIZE`) gets an `.assert` beside
+  the shift, so a change to it cannot leave the shift behind.
 - **Comments explain why.** No em-dashes or double hyphens in prose.
 - One concern per file, as in `kernel/`.
 
