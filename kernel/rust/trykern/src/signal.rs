@@ -56,7 +56,6 @@ use crate::mem::user_at;
 use crate::proc::Proc;
 use crate::syscall::{RESUME, SCHEDULE};
 use crate::{jobs, thread};
-use crate::kdata;
 use crate::word::{Word, load, load_small_at, store};
 
 /// The bit for signal `sig` in a set.
@@ -430,7 +429,7 @@ pub fn fault(t: Proc, sig: Word) -> bool {
         && deliver(t, sp, sig)
 }
 
-/// Push thread `t`'s registers, pc, coprocessor bank and mask onto its
+/// Push thread `t`'s registers, pc and mask onto its
 /// stack as a SIGFRAME, block `sig` while its handler runs, and start
 /// the process's entry with a0 = sig, a1 = the frame and sp just below
 /// it. A server woken to run receive again (PCB_RETRY) gets E_INTR from
@@ -449,8 +448,6 @@ fn deliver(t: Proc, sp: Proc, sig: Word) -> bool {
             t.get(off)
         } else if off == SF_PC {
             t.get(PCB_PC)
-        } else if off < SF_MASK {
-            t.get(PCB_FPU + off - SF_FPU)
         } else if off == SF_MASK {
             mask
         } else {
@@ -473,7 +470,7 @@ fn deliver(t: Proc, sp: Proc, sig: Word) -> bool {
 }
 
 /// sigreturn(frame): the thread goes back to where the frame says,
-/// with its registers, coprocessor bank and mask; the thread's own tp
+/// with its registers and mask; the thread's own tp
 /// and gp come back too, as everything else does. Its call returns
 /// nothing of its own: a0 is the frame's.
 pub fn sys_sigreturn(t: Proc) -> i32 {
@@ -491,18 +488,6 @@ pub fn sys_sigreturn(t: Proc) -> i32 {
         }
     }
     t.set(PCB_PC, w(SF_PC));
-    for k in 0..FPU_REGS {
-        t.set(PCB_FPU + 3 * k, w(SF_FPU + 3 * k));
-    }
-    // The bank changed under the hart that last ran it: no hart holds it
-    // now, so resume loads it from the record.
-    let mut owner = kdata::fpu_owner_base();
-    for _ in 0..NHART as i32 {
-        if load(owner) == t.addr_word() {
-            store(owner, 0);
-        }
-        owner = owner.wrapping_offset(3);
-    }
     let mask = w(SF_MASK);
     let mask = if (0..1 << NSIG).contains(&mask) { mask as i32 & MASKABLE } else { 0 };
     let old = set_of(t, PCB_SIGMASK);

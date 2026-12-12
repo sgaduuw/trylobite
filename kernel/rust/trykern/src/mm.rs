@@ -449,23 +449,13 @@ pub fn free_slot() -> Option<Proc> {
 }
 
 /// Make free slot `s` a new tenant's, in the address space of process
-/// `space` (`s` itself for a process): a zeroed record, which no hart's
-/// coprocessor bank or translations belong to yet. The next free_slot
+/// `space` (`s` itself for a process): a zeroed record, whose
+/// translations no hart holds yet. The next free_slot
 /// looks after it.
 pub fn claim(s: Proc, space: Proc) {
     crate::sched::unlist(s); // its last tenant may still be on the lists
     unsafe { core::ptr::write_bytes(s.at(-1), 0, PCB_SIZE as usize) };
     s.set(PCB_SPACE, space.pid()); // before anything reaches its descriptors
-    // No hart's coprocessor bank is its yet: it starts from its zeroed
-    // PCB_FPU, not what the slot's last tenant left.
-    let me = s.addr_word();
-    let mut owner = kdata::fpu_owner_base();
-    for _ in 0..NHART as i32 {
-        if load(owner) == me {
-            store(owner, 0);
-        }
-        owner = words(owner, 1);
-    }
     // The slot's last tenant had this ASID: a new epoch makes each hart
     // drop its translations before running the new one (see resume).
     let epoch = words(kdata::epochs_base(), s.pid() as i32);
