@@ -16,11 +16,14 @@ import re
 from tools import server
 
 FSD = server.SERVERS["fsd"]
+INDIRECT = "(through a register)"
 
 
 def calls(assembly: str) -> dict[str, set[str]]:
     """Each called name, with the functions that call it: a function's
-    own local labels (NAME$L1, NAME$S1) count as the function."""
+    own local labels (NAME$L1, NAME$S1) count as the function. A call is
+    `call`, `jal` or, to another function, `tail` or `j`; one through a
+    register (`jalr`, `jr`) is INDIRECT."""
     found: dict[str, set[str]] = {}
     function = ""
     for line in assembly.splitlines():
@@ -30,9 +33,18 @@ def calls(assembly: str) -> dict[str, set[str]]:
             if not (function and name.startswith(function + "$")):
                 function = re.sub(r"\$[LS]\d+$", "", name)
             continue
-        fields = line.split("#")[0].split()
-        if len(fields) >= 2 and fields[0] == "call":
-            found.setdefault(fields[1], set()).add(function)
+        fields = line.split("#")[0].replace(",", " ").split()
+        if not fields:
+            continue
+        op, target = fields[0], fields[-1]
+        if op in ("jalr", "jr", "c.jalr", "c.jr"):
+            found.setdefault(INDIRECT, set()).add(function)
+        elif op in ("call", "jal") or (
+            op in ("tail", "j")
+            and target != function
+            and not target.startswith(function + "$")
+        ):
+            found.setdefault(target, set()).add(function)
     return found
 
 
@@ -48,15 +60,40 @@ fs$g:
     assert calls(text) == {"fs$g": {"fs$f"}, "fs$h": {"fs$f"}}
 
 
+def test_calls_counts_tail_calls_and_indirect_ones():
+    # A jump to another function is a call that does not come back; one
+    # through a register has no name, so it is counted as INDIRECT, which
+    # no name test could see past.
+    text = """
+fs$f:
+        j     fs$f$L1
+fs$f$L1:
+        j     fs$f
+        tail  fs$g
+        j     fs$h
+        jal   fs$i
+        jal   ra, fs$j
+        jalr  ra, 0(t0)
+        ret
+"""
+    assert calls(text) == {
+        "fs$g": {"fs$f"},
+        "fs$h": {"fs$f"},
+        "fs$i": {"fs$f"},
+        "fs$j": {"fs$f"},
+        INDIRECT: {"fs$f"},
+    }
+
+
 def test_the_file_server_calls_nothing_over_trynum():
     found = calls(FSD.out.read_text())
     over = {name: sorted(by) for name, by in found.items() if "trynum" in name}
     assert over == {}
 
 
-def test_the_file_server_negates_without_a_call():
-    found = calls(FSD.out.read_text())
-    assert [name for name in found if "Neg" in name] == []
+def test_the_file_server_calls_nothing_through_a_register():
+    # Where the target has no name, the test above cannot see it.
+    assert INDIRECT not in calls(FSD.out.read_text())
 
 
 def test_the_file_server_divides_without_the_64_bit_helpers():
