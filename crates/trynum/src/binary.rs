@@ -179,8 +179,10 @@ impl B32 {
     /// sequence number seeded from the clock), where wrapping is the
     /// point; use `from_word` for a value that must fit. It stays on the
     /// word's builtins (a `rem`, a compare, an `add`), where an `i64`
-    /// remainder would call the translator's 64-bit helpers.
-    #[inline]
+    /// remainder would call the translator's 64-bit helpers. Always
+    /// inline: at opt-level z it was left a call in ipd, its word passed
+    /// and its field returned through limbs.
+    #[inline(always)]
     pub fn wrapping_from_word(w: Word) -> B32 {
         // The modulus is positive, so `rem_euclid` would only add its
         // magnitude (an `abs` of a constant, run each time) to a negative
