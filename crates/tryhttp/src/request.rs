@@ -1,5 +1,6 @@
 //! A request head: the request line and the few headers httpd reads.
 use alloc::string::String;
+use alloc::vec::Vec;
 use trynum::{DWord, Word};
 
 /// The protocol version a request speaks. Any `HTTP/1.x` other than
@@ -79,6 +80,11 @@ pub struct Request<'a> {
     pub referer: Option<&'a str>,
     /// The `User-Agent` header, for the log.
     pub user_agent: Option<&'a str>,
+    /// Every `X-Forwarded-For` header, in order, for the log: a proxy may
+    /// add a line of its own rather than append to the list, and HTTP
+    /// reads several as one list joined with `, `. Recorded, not trusted:
+    /// any client can send one.
+    pub forwarded_for: Vec<&'a str>,
     /// The request line as received, for the log.
     pub line: &'a str,
     pub version: Version,
@@ -178,6 +184,7 @@ pub fn parse_request(head: &[u8]) -> Result<Request<'_>, Refusal> {
     let (path, query, absolute_host) = parse_target(target).ok_or(Refusal::Malformed)?;
     let (mut host, mut hosts, mut if_modified_since) = (None, 0, None);
     let (mut referer, mut user_agent) = (None, None);
+    let mut forwarded_for = Vec::new();
     let (mut close, mut encoding) = (false, false);
     // The one Content-Length so far, and whether any was unusable or
     // differed from another.
@@ -203,6 +210,8 @@ pub fn parse_request(head: &[u8]) -> Result<Request<'_>, Refusal> {
             referer = Some(value);
         } else if name.eq_ignore_ascii_case("user-agent") && user_agent.is_none() {
             user_agent = Some(value);
+        } else if name.eq_ignore_ascii_case("x-forwarded-for") {
+            forwarded_for.push(value);
         } else if name.eq_ignore_ascii_case("connection") {
             close |= value
                 .split(',')
@@ -242,6 +251,7 @@ pub fn parse_request(head: &[u8]) -> Result<Request<'_>, Refusal> {
         if_modified_since,
         referer,
         user_agent,
+        forwarded_for,
         line,
         version,
         close,
@@ -283,6 +293,13 @@ mod tests {
         assert_eq!((r.referer, r.user_agent), (None, None));
         let r = parse_request(b"GET / HTTP/1.0\r\nUser-Agent:\r\n\r\n").unwrap();
         assert_eq!(r.user_agent, Some(""));
+    }
+    #[test]
+    fn forwarded_for_keeps_every_line_in_order() {
+        let r = parse_request(b"GET / HTTP/1.0\r\nx-forwarded-for:  a, b \r\nX-Forwarded-For:c\r\n\r\n").unwrap();
+        assert_eq!(r.forwarded_for, ["a, b", "c"]);
+        let r = parse_request(b"GET / HTTP/1.0\r\nForwarded: for=a\r\n\r\n").unwrap();
+        assert!(r.forwarded_for.is_empty());
     }
     #[test]
     fn absolute_overrides_host() {

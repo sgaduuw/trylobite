@@ -11,12 +11,16 @@
 //! It says its URL on standard output, which it then closes, so that a
 //! pipe can hand it on (`httpd -n 1 | fetch -`), and each request on
 //! standard error in the Combined Log Format, `httpd: FROM - - [TIME]
-//! "REQUEST LINE" STATUS BYTES "REFERER" "USER-AGENT" host=HOST`: FROM
-//! the client's address and port, TIME as `15/Jan/2027:08:00:00 +0000`
+//! "REQUEST LINE" STATUS BYTES "REFERER" "USER-AGENT" host=HOST fwd=FWD`:
+//! FROM the address and port of the connection (behind a proxy or NAT,
+//! the proxy's or the gateway's), TIME as `15/Jan/2027:08:00:00 +0000`
 //! (UTC, when the request came; a bare `-` and no brackets while the
-//! clock is unset), BYTES `-` when none were sent, `-` for a REFERER,
-//! USER-AGENT or HOST the request lacks, and every byte of the request
-//! line and those three outside printable ASCII, `"` and `\` as \xHH.
+//! clock is unset), BYTES `-` when none were sent, FWD the request's
+//! X-Forwarded-For as sent, several lines joined with `, ` (recorded, not
+//! trusted: any client can send one), `-` for a REFERER, USER-AGENT, HOST
+//! or FWD the request lacks, and every byte of the request line and
+//! those four outside printable ASCII, `"` and `\` as \xHH, and the
+//! spaces of HOST and FWD, which are not quoted, as \x20.
 //! It serves COUNT requests and ends, or for ever. A wrong
 //! argument gives the usage and exit code 2; a config that does not
 //! hold, a root that is not a directory, or a listen ipd cannot fit
@@ -623,7 +627,10 @@ fn log_request(
     line.push_str("\" \"");
     escape_or_dash(&mut line, agent.unwrap_or("").as_bytes());
     line.push_str("\" host=");
-    escape_host(&mut line, host_of(request).unwrap_or(""));
+    escape_unquoted(&mut line, host_of(request).unwrap_or(""));
+    line.push_str(" fwd=");
+    let fwd = request.map_or(String::new(), |r| r.forwarded_for.join(", "));
+    escape_unquoted(&mut line, &fwd);
     line.push('\n');
     log.line(line);
 }
@@ -655,10 +662,10 @@ fn escape_or_dash(log: &mut String, bytes: &[u8]) {
     escape(log, if bytes.is_empty() { b"-" } else { bytes });
 }
 
-/// The host, the one field outside quotes: escaped as the others and
-/// its spaces too, so that a parser reading up to the next space reads
-/// all of it; `-` for none.
-fn escape_host(log: &mut String, host: &str) {
+/// The host or the forwarded-for list, the fields outside quotes:
+/// escaped as the others and their spaces too, so that a parser reading
+/// up to the next space reads all of it; `-` for none.
+fn escape_unquoted(log: &mut String, host: &str) {
     if host.is_empty() {
         log.push('-');
         return;
