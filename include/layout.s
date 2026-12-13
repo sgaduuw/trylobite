@@ -1030,7 +1030,14 @@
         .equ  SA_N,       3               # ... their length in trytes,
         .equ  SA_RUNAS,   6               # ... and an RA_ record of the ids
         .equ  SPAWNAS,    SA_RUNAS + RUNAS # trytes spawnfas reads, from SA_ARGS - 1
-        .equ  FS_NOPS,   20               # how many FS_ operations there are
+        .equ  FS_BLOCK,  20               # block(block, buffer): block's trytes, read
+                                          # from the disk (not the server's cache),
+                                          # to the page-sized buffer centred at
+                                          # buffer: 0, as a disk call fails, and
+                                          # E_PERM (a caller whose effective user is
+                                          # not root). For sbin/fsck, since only
+                                          # the file server has the disk
+        .equ  FS_NOPS,   21               # how many FS_ operations there are
         .equ  UMASK_DEFAULT, 18           # 0o022: what a process starts with (a
                                           # child of spawn, which is not spawnf)
         .equ  UMASK_MAX, 511              # 0o777: the permission bits a mask holds
@@ -1040,15 +1047,22 @@
         .equ  PATH_MAX, 243               # trytes a path may have, its 0 not counted
 
 # Blocks come from the disk server, which registers as "disk" with
-# protocol DISK_PROTOCOL. A disk call is a call to it with the DK_
-# operation in a2, the block in a3, and in a4 the centre of a page-sized
-# buffer in the caller's memory: a block window's address, V_BLOCK +
-# PAGE * k. The reply's first word is 0, or E_NOBLOCK (no such block, or
-# no disk), E_IO (the disk refused it), E_FAULT (the buffer is not all
-# in the caller's memory) or E_INVAL (no such operation).
-        .equ  DISK_PROTOCOL, 1
-        .equ  DK_READ,    0               # read(block, buffer)
-        .equ  DK_WRITE,   1               # write(block, buffer)
+# protocol DISK_PROTOCOL, and only through its one descriptor: DK_OPEN,
+# which it answers only for its parent, init, gives the caller it as its
+# lowest free descriptor. Init keeps it as DISK_FD, marked FD_NOINHERIT,
+# and lets only the file server inherit it, so only the file server
+# reads and writes the disk (docs/kernel.md, The disk). Every other
+# call, and DK_OPEN from any other process, is E_PERM. A disk call is a
+# descriptor call (SYS_IOCALL) on it: IO_READ or IO_WRITE, the block in
+# x, and in y the centre of a page-sized buffer in the caller's memory,
+# a block window's address, V_BLOCK + PAGE * k. The answer is 0, or
+# E_NOBLOCK (no such block, or no disk), E_IO (the disk refused it),
+# E_FAULT (the buffer is not all in the caller's memory), E_BADF (not
+# the disk's handle) or E_INVAL (another IO_ operation).
+        .equ  DISK_PROTOCOL, 2            # 2: a descriptor, init's to give
+        .equ  DK_OPEN,    0               # open(): the disk's descriptor
+        .equ  DISK_HANDLE, 0              # the disk server's one handle
+        .equ  DISK_FD,    NDESC - 1       # where init and the file server keep it
 
 # The console comes from the console server, which registers as
 # "console" with protocol CONSOLE_PROTOCOL and drives SRC_CONSOLE. A

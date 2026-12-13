@@ -1,5 +1,7 @@
 //! The file server's store: its NWIN block windows, which the disk
-//! server reads blocks into and writes them from, a call each. They are
+//! server reads blocks into and writes them from, a call each on the
+//! disk's descriptor, DISK_FD, which init lets only the file server
+//! inherit (include/layout.s). They are
 //! a cache: the window used least recently goes when another block is
 //! needed, a clean one first, else a dirty one written out early (only
 //! ever a fresh block or a new data block, which the disk's tree does
@@ -10,7 +12,7 @@
 
 use tryfs::consts::{word, E_IO};
 use tryfs::layout::index::{BLOCK_WORDS, NWIN as NW, PAGE, V_BLOCK};
-use tryfs::layout::word::{DK_READ, DK_WRITE, FS_SUPERS, SYS_CALL, SYS_WINDOW};
+use tryfs::layout::word::{DISK_FD, FS_SUPERS, IO_READ, IO_WRITE, SYS_IOCALL, SYS_WINDOW};
 use tryfs::{layout, Result, Slot, Store};
 use trynum::{Tryte, Word};
 
@@ -37,8 +39,6 @@ struct Win {
 }
 
 pub struct Windows {
-    /// The disk server's process.
-    pub disk: Word,
     w: [Win; NW],
     clock: usize,
     seq: Word,
@@ -80,11 +80,19 @@ pub fn first_tryte(k: usize) -> Word {
     word(T0 + PAGE * k)
 }
 
+/// A disk call: IO_READ or IO_WRITE of block `b` to or from the
+/// page-sized buffer centred at `buf`, in this process's memory. The disk
+/// server's answer: 0, or how it failed (E_BADF with no disk descriptor,
+/// a file server started without one).
+pub fn disk(op: Word, b: Word, buf: Word) -> Word {
+    sys::call(SYS_IOCALL, &[DISK_FD, op, b, buf])
+}
+
 impl Windows {
     pub const fn new() -> Windows {
         let none = Win { block: NONE, used: 0, dirty: false, checked: false, node: false, id: Word::ZERO };
         let w = [none; NW];
-        Windows { disk: tryfs::consts::E_NOPROC, w, clock: 0, seq: Word::ZERO, gens: Word::ZERO, made: [false; NW] }
+        Windows { w, clock: 0, seq: Word::ZERO, gens: Word::ZERO, made: [false; NW] }
     }
 
     /// Window `k` holds block `b` afresh: nothing of what it held, its slot
@@ -121,7 +129,7 @@ impl Windows {
     // entry makes a call it cut short again, and fsd catches no signal
     // and diskd never answers NOTE_INTR anyway.
     fn disk_call(&self, op: Word, b: Word, k: usize) -> Result<()> {
-        if sys::call(SYS_CALL, &[self.disk, op, b, centre(k)]) != Word::ZERO {
+        if disk(op, b, centre(k)) != Word::ZERO {
             return Err(E_IO);
         }
         Ok(())
@@ -135,7 +143,7 @@ impl Windows {
         if seal && self.w[k].node {
             tryfs::node::seal(self, k, self.seq);
         }
-        self.disk_call(DK_WRITE, self.w[k].block, k)?;
+        self.disk_call(IO_WRITE, self.w[k].block, k)?;
         self.w[k].dirty = false;
         Ok(())
     }
@@ -179,7 +187,7 @@ impl Windows {
         self.make(k)?;
         self.w[k].block = NONE; // nothing, unless the read works
         self.w[k].dirty = false;
-        self.disk_call(DK_READ, b, k)?;
+        self.disk_call(IO_READ, b, k)?;
         self.put(k, b, false, false);
         self.touch(k);
         Ok(())

@@ -6,9 +6,11 @@
 //! sizes that add up, extents within their files and the disk, every
 //! inode reachable from the root, and the superblock's counts.
 //!
-//! It reads the disk itself, block by block from the disk server, into
-//! its own block windows, and writes nothing: the file server keeps the
-//! disk, and only it changes what is on it. That works while the file
+//! It reads the disk itself, block by block, into its own block windows,
+//! and writes nothing: the file server keeps the disk, and only it may
+//! call the disk server (docs/kernel.md, The disk), so each block comes
+//! through the file server's FS_BLOCK, which reads it from the disk, not
+//! from the file server's cache, and serves only root. That works while the file
 //! server works on, because the disk is copy-on-write: the tree a
 //! superblock names is never written over until a newer superblock is on
 //! the disk. So fsck reads the newer of the two superblocks' commits
@@ -19,8 +21,8 @@
 //!
 //! With -v it also says how many inodes and blocks are in use. Exit with
 //! 0 if the filesystem is sound, 4 if it is not (each problem on
-//! standard output, a line each), or 8 if it cannot check: no disk
-//! server, no filesystem on the disk, a read that failed, or a
+//! standard output, a line each), or 8 if it cannot check: no file
+//! server, not root, no filesystem on the disk, a read that failed, or a
 //! disk that changed under every try (said on standard error). Those are
 //! the BSD and Linux fsck's numbers.
 #![no_std]
@@ -32,7 +34,7 @@ use alloc::alloc::{Layout, alloc_zeroed};
 use trystd::prelude::*;
 use trystd::sys::{self, Server};
 use tryfs::layout::*;
-use tryfs::consts::{E_INVAL, E_IO, E_NOBLOCK, E_NOFS};
+use tryfs::consts::{E_INVAL, E_IO, E_NOBLOCK, E_NOFS, E_PERM};
 use tryfs::{Fs, Result, Slot, Store, check};
 use trynum::Word;
 
@@ -45,7 +47,7 @@ const SOUND: i32 = 0;
 const UNSOUND: i32 = 4;
 const CANNOT: i32 = 8;
 
-static DISK: Server = Server::new(b"disk\0", DISK_PROTOCOL as i32);
+static FS: Server = Server::new(b"fs\0", FS_PROTOCOL as i32);
 
 unsafe extern "C" {
     #[link_name = "detrytus.lw"]
@@ -65,18 +67,22 @@ struct Win {
     made: bool,
 }
 
-/// A read-only store: blocks read from the disk server into this
-/// process's block windows, the one used least recently replaced.
+/// A read-only store: blocks read from the disk, through the file
+/// server, into this process's block windows, the one used least
+/// recently replaced.
 struct Disk {
     w: [Win; NS],
     clock: u32,
     /// Whether a read failed since the last [`Disk::clear`] for any reason
     /// but E_NOBLOCK, a block past the disk's end: the disk server refused
-    /// it (E_IO, E_FAULT, E_INVAL), the server was gone (E_NOPROC), or no
-    /// window could be had for it. The mount takes a block it cannot read
+    /// it (E_IO, E_FAULT, E_INVAL), the file server did (E_PERM, not
+    /// root; `denied`), a server was gone (E_NOPROC), or no window could
+    /// be had for it. The mount takes a block it cannot read
     /// for a missing superblock, so only this tells a disk that was not
     /// read from one with no filesystem or a damaged one.
     refused: bool,
+    /// Whether the refusal was E_PERM: fsck runs as a user who is not root.
+    denied: bool,
 }
 
 /// Window `k`'s centre, as the disk server takes it.
@@ -86,7 +92,7 @@ fn centre(k: usize) -> i64 {
 
 impl Disk {
     fn new() -> Disk {
-        Disk { w: [Win { block: NONE, used: 0, checked: false, made: false }; NS], clock: 0, refused: false }
+        Disk { w: [Win { block: NONE, used: 0, checked: false, made: false }; NS], clock: 0, refused: false, denied: false }
     }
 
     /// Note a failed read: `e` is its error, returned as it is. Only
@@ -98,12 +104,16 @@ impl Disk {
         if e != E_NOBLOCK {
             self.refused = true;
         }
+        if e == E_PERM {
+            self.denied = true;
+        }
         e
     }
 
     /// Forget every block, so that each is read again, and every refusal.
     fn clear(&mut self) {
         self.refused = false;
+        self.denied = false;
         for w in self.w.iter_mut() {
             w.block = NONE;
         }
@@ -127,7 +137,7 @@ impl Store for Disk {
             self.w[k].made = true;
         }
         self.w[k].block = NONE; // nothing, unless the read works
-        match DISK.call(DK_READ as i32, &[b as i32, centre(k) as i32]) {
+        match FS.call(FS_BLOCK as i32, &[b as i32, centre(k) as i32]) {
             Ok(0) => {}
             Ok(r) => return Err(self.refuse(r as i64)),
             Err(e) => return Err(self.refuse(e.raw_os_error().unwrap_or(sys::E_IO) as i64)),
@@ -217,6 +227,15 @@ fn filesystem() -> &'static mut Fs<Disk> {
     }
 }
 
+/// Say why the disk could not be read.
+fn unread(d: &Disk) {
+    if d.denied {
+        eprintln!("fsck: only root may read the disk");
+    } else {
+        eprintln!("fsck: cannot read the disk");
+    }
+}
+
 fn run() -> i32 {
     let mut verbose = false;
     for arg in env::args().skip(1) {
@@ -228,8 +247,8 @@ fn run() -> i32 {
             }
         }
     }
-    if DISK.pid().is_err() {
-        eprintln!("fsck: no disk server");
+    if FS.pid().is_err() {
+        eprintln!("fsck: no file server");
         return CANNOT;
     }
     let fs = filesystem();
@@ -241,7 +260,7 @@ fn run() -> i32 {
         // is the disk not being read.
         let before = fs.newest_seq();
         if matches!(before, Err(e) if e != E_IO) {
-            eprintln!("fsck: cannot read the disk");
+            unread(&fs.store);
             return CANNOT;
         }
         let found = match fs.mount() {
@@ -253,7 +272,7 @@ fn run() -> i32 {
         // included: a refused block is not a fault in what is on it, nor
         // a commit in between.
         if fs.store.refused {
-            eprintln!("fsck: cannot read the disk");
+            unread(&fs.store);
             return CANNOT;
         }
         if after != before {

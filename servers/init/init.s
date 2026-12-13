@@ -257,11 +257,22 @@ init_start:
         add   t0, t0, t1
         lw    t0, 0(t0)
         bltz  t0, 5f                   # what it needs is down: so is it
-2:      li    a0, SYS_SPAWN
+2:      lw    t0, ROW_PROG(s0)         # the file server, and only it,
+        li    t1, INIT_FSD             # inherits the disk (init_opendisk)
+        bne   t0, t1, 8f
+        li    a0, SYS_FDFLAGS
+        li    a1, DISK_FD
+        li    a2, 0
+        sys
+8:      li    a0, SYS_SPAWN
         lw    a1, ROW_PROG(s0)
         sys
-        bltz  a0, 3f
         mv    s3, a0                   # s3: its process
+        li    a0, SYS_FDFLAGS          # whatever started, nothing else
+        li    a1, DISK_FD              # inherits the disk
+        li    a2, FD_NOINHERIT
+        sys
+        bltz  s3, 3f
         li    a0, SYS_LOOKUP           # wait until it is ready, or ends
         lw    a1, ROW_NAME(s0)
         li    a2, LOOKUP_WHILE
@@ -273,6 +284,12 @@ init_start:
         lw    t0, ROW_VERSION(s0)
         bne   a1, t0, 3f               # calls to it would be misread
         sw    s3, 0(s1)
+        lw    t0, ROW_PROG(s0)
+        li    t1, INIT_DISKD
+        bne   t0, t1, 8f
+        mv    a1, s3
+        call  init_opendisk
+8:
         la    a1, init_started         # "started fs, process 4"
         lw    a2, ROW_NAME(s0)
         la    a3, init_process
@@ -638,6 +655,38 @@ init_startprogs:
         sys
         lw    ra, 0(sp)
         addi  sp, sp, 3
+        ret
+
+# init_opendisk: hold the disk server's descriptor, from process a1, as
+# DISK_FD, marked FD_NOINHERIT: DK_OPEN gives it to init alone, and of
+# init's children only the file server inherits it (init_start), so only
+# the file server reads and writes the disk (docs/kernel.md, The disk).
+# Done each time the disk server starts, since one that ends takes its
+# handle with it. A DK_OPEN that fails leaves DISK_FD empty, and the file
+# server without a disk, rather than holding the last server's.
+init_opendisk:
+        li    a0, SYS_CALL
+        li    a2, DK_OPEN
+        sys
+        bltz  a0, 8f
+        mv    t0, a0
+        mv    a1, a0
+        li    a0, SYS_DUP2
+        li    a2, DISK_FD
+        sys
+        li    t1, DISK_FD
+        beq   t0, t1, 1f
+        li    a0, SYS_CLOSE
+        mv    a1, t0
+        sys
+1:      li    a0, SYS_FDFLAGS
+        li    a1, DISK_FD
+        li    a2, FD_NOINHERIT
+        sys
+        ret
+8:      li    a0, SYS_CLOSE
+        li    a1, DISK_FD
+        sys
         ret
 
 # init_opencon: make init's standard output and error the console, if

@@ -1,11 +1,21 @@
 # The disk server: the block device's driver, as a process. It drives
 # source SRC_DISK (SYS_DRIVE), so the device's registers are mapped into
 # it and its interrupts come to it as notices, and registers as "disk",
-# protocol DISK_PROTOCOL, before it takes its first call. Clients find it
-# by that name (SYS_LOOKUP); the file server is the usual one.
+# protocol DISK_PROTOCOL, before it takes its first call.
 #
-# A disk call is a SYS_CALL with DK_READ or DK_WRITE in a2, the block in
-# a3 and the centre of a page-sized buffer in a4 (include/layout.s). The
+# Who may call it: only a holder of its one descriptor, which DK_OPEN
+# gives to its parent and to no other process. The parent is init, which
+# lets only the file server inherit it (include/layout.s, docs/kernel.md
+# The disk), so a program cannot read or write the disk under the file
+# server's permissions, however it finds the server: a plain call, or
+# DK_OPEN from another process, is E_PERM. A descriptor call cannot be
+# forged (SYS_CALL refuses IO_ operations), which is what makes this the
+# kernel's check rather than a convention.
+#
+# A disk call is a descriptor call (SYS_IOCALL) with IO_READ or IO_WRITE,
+# the block as x and the centre of a page-sized buffer as y
+# (include/layout.s), which reach the server as a1 to a4: the operation,
+# the handle, the block and the buffer. The
 # disk moves one block at a time, through the server's block window 0:
 # a write copies the caller's buffer in, then gives the disk the command;
 # a read gives the command, then copies the block out. The server arms
@@ -41,6 +51,16 @@ dk_main:
         li    a1, 0
         sys
         bltz  a0, dk_quit
+        li    a0, SYS_GETPID           # the one process DK_OPEN serves:
+        sys                            # the parent, read into the window
+        mv    a1, a0                   # before any block is
+        li    a0, SYS_PROC
+        li    a2, V_BLOCK
+        sys
+        bnez  a0, dk_quit
+        li    t0, V_BLOCK
+        lw    t0, PI_PARENT(t0)
+        sw    t0, dk_parent
         li    a0, SYS_PHYS
         li    a1, V_BLOCK
         sys
@@ -71,19 +91,36 @@ dk_wait:
         li    t0, FROM_KERNEL
         beq   a0, t0, dk_notice
         mv    s0, a0                   # s0: the caller
-        li    a5, E_INVAL
-        li    t0, DK_READ
+        bltz  a1, dk_io                # a descriptor call
+        lw    t0, dk_parent            # a plain call: only the parent's
+        bne   a5, t0, dk_perm          # DK_OPEN is served
+        li    t0, DK_OPEN
+        bne   a1, t0, dk_perm
+        li    a0, SYS_GIVE
+        mv    a1, s0
+        li    a2, DISK_HANDLE
+        sys
+        mv    a5, a0
+        j     dk_answer
+dk_perm:
+        li    a5, E_PERM
+        j     dk_answer
+dk_io:  li    a5, E_INVAL
+        li    t0, IO_READ
         beq   a1, t0, 1f
-        li    t0, DK_WRITE
+        li    t0, IO_WRITE
         bne   a1, t0, dk_answer
-1:      li    a5, E_NOBLOCK
+1:      li    a5, E_BADF               # the server's one handle
+        bnez  a2, dk_answer
+        mv    a2, a3                   # a2: the block, a3: the buffer
+        mv    a3, a4
+        li    a5, E_NOBLOCK
         bltz  a2, dk_answer
         li    t0, DK_REGS
         lw    t0, DISK_BLOCKS(t0)
         bge   a2, t0, dk_answer        # past the end, or no disk at all
         shi   t1, s0, 1                # keep it until the disk is free
-        addi  a1, a1, 1                # 0 there means no call
-        la    t0, dk_ops
+        la    t0, dk_ops               # (its IO_ operation is not 0)
         add   t0, t0, t1
         lw    t2, 0(t0)                # a call where there was none:
         bnez  t2, 2f                   # one more waits
@@ -156,7 +193,7 @@ dk_done:
         beq   t1, t0, 1f
         li    a5, 0
         lw    t0, dk_op
-        li    t1, DK_READ
+        li    t1, IO_READ
         bne   t0, t1, 1f
         li    a0, SYS_COPYOUT
         mv    a1, s0
@@ -193,7 +230,7 @@ dk_next:
         j     dk_wait
 
 # dk_start: give the disk process s0's call, its entry in dk_ops at t0,
-# its op plus 1 in t1 and its entries' offset in s2. A write first
+# its op in t1 and its entries' offset in s2. A write first
 # copies the caller's buffer in.
 dk_start:
         sw    zero, 0(t0)
@@ -201,7 +238,6 @@ dk_start:
         addi  t0, t0, -1
         sw    t0, dk_queued
         sw    s0, dk_last
-        addi  t1, t1, -1
         sw    t1, dk_op
         la    t0, dk_blocks
         add   t0, t0, s2
@@ -211,7 +247,7 @@ dk_start:
         lw    t0, 0(t0)
         sw    t0, dk_buf
         li    s4, BLOCK_READ           # s4: the command
-        li    t2, DK_READ
+        li    t2, IO_READ
         beq   t1, t2, 3f
         li    s4, BLOCK_WRITE
         li    a0, SYS_COPYIN
@@ -243,8 +279,9 @@ dk_buf: .word 0                        # and its buffer
 dk_last: .word NPROC - 1               # whose call was started last
 dk_queued: .word 0                     # how many calls wait in dk_ops
 dk_list: .word 0                       # the disk's list: window 0's page
+dk_parent: .word 0                     # the process DK_OPEN serves: init
 dk_ops: .words NPROC                   # each process's waiting call: its
-dk_blocks: .words NPROC                # operation plus 1 (0 for none), the
+dk_blocks: .words NPROC                # operation, IO_READ or IO_WRITE (0 for none), the
 dk_bufs: .words NPROC                  # block, and the buffer
 dk_name: .string "disk"
 dk_myname: .string "diskd"

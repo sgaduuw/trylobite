@@ -1,6 +1,7 @@
 """sbin/fsck checks the mounted filesystem from inside the machine, with
-crates/tryfs's checker, reading the disk itself through the disk
-server while the file server keeps it."""
+crates/tryfs's checker, reading the disk's blocks as they are through
+the file server (FS_BLOCK), which alone holds the disk, while it keeps
+working."""
 
 import re
 
@@ -72,3 +73,14 @@ def test_system_programs_are_in_sbin_and_found_by_path(shell):
     assert "$ echo $PATH\n/bin:/sbin\n" in out
     assert "$ ifconfig\ninet " in out
     assert "$ /bin/ifconfig\nsh: no such program: /bin/ifconfig\n" in out
+
+
+def test_only_root_may_check_the_disk(shell):
+    # Only the file server holds the disk's descriptor (#275), so fsck
+    # reads through the file server's FS_BLOCK, which serves root alone:
+    # an ordinary user would otherwise read every file, whatever its mode.
+    from tests.test_login import console
+
+    out = console(shell, "su -c fsck ada\nfsck\necho $?\n", etc_init="")
+    assert "$ su -c fsck ada\nfsck: only root may read the disk\n" in out, out
+    assert "$ fsck\n$ echo $?\n0\n" in out, out

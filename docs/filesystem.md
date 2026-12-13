@@ -671,6 +671,7 @@ file's last block) and `E_BUSY`.
 | `FS_CHOWN` (17) | `chown(path, uid, gid)` | sets its owner and group, `KEEP_ID` (−1) leaving one as it is; any other negative is `E_INVAL` |
 | `FS_UMASK` (18) | `umask(mask)` | makes `mask` (0 to 0o777, `UMASK_MAX`) the caller's file creation mask and gives the previous one; `KEEP_ID` leaves it, a read; anything else is `E_INVAL` |
 | `FS_SPAWNAS` (19) | `spawnfas(path, how)` | `spawnf`, with its arguments and the ids to run the child as in a record at the word-aligned `how`: `SA_ARGS`, the arguments' address, `SA_N`, their length in trytes, and at `SA_RUNAS` the kernel's `RA_` record (`spawnas`, docs/kernel.md): the user and the group the child runs as, effective and saved, then its real user and real group, each `KEEP_ID` to keep the caller's. A record because `spawnf`'s call has no word left. Only a caller whose effective user is root may name an id: `E_PERM` otherwise; `E_INVAL` for an id below `KEEP_ID`, from anyone; `E_FAULT` for a record not all in the caller's memory; each before the path is looked up, so nothing starts. The supplementary groups stay the caller's. A setuid file still runs as its owner and a setgid one in its group, whatever is named, as a Unix exec after `setresuid` would, and the real ids are as named. `sbin/svcd` names all four, its service's user and group, so that the service has no root id to go back to and svcd never changes its own |
+| `FS_BLOCK` (20) | `block(block, buffer)` | copies the block, as the disk holds it (not the server's windows, which may be ahead of it), to the page-sized buffer centred at `buffer`, for `sbin/fsck`, since only the file server may call the disk server (docs/kernel.md, The disk): 0, or the disk server's failure (`E_NOBLOCK` past the end, `E_IO`), `E_FAULT` for a buffer not all in the caller's memory, `E_PERM` for a caller whose effective user is not root. It needs no mounted filesystem |
 
 ### Permissions
 
@@ -831,7 +832,7 @@ store do these its own way.
 
 It keeps blocks in its `NWIN` (9) block windows, as a cache: a block
 it needs and has not got is read into the window used least recently,
-by a `DK_READ` call to the disk server (`servers/diskd/diskd.s`), while the
+by an `IO_READ` call on the disk server's descriptor (`servers/diskd/diskd.s`), while the
 server, and so every call waiting for it, sleeps. The tree never needs
 more than four blocks at once, so none it is using goes. A window that
 changed is dirty until the commit writes it; one may be written early
@@ -842,18 +843,19 @@ fails with `E_NOMEM`. The server also remembers the last few inodes and
 extents it read, each extent with its blocks' sums, until the tree
 changes: a file read through looks up each extent once, not each block,
 and a block of a remembered extent is checked against the sum
-remembered for it. It finds the disk server by
-its name, `disk`, when it starts, waiting for it; with none, or one of
-another protocol, every call finds no filesystem.
+remembered for it. It reaches the disk server through `DISK_FD`, a
+descriptor inherited from init, the only one the disk server gives out
+(docs/kernel.md, The disk); without it every call finds no filesystem.
+`FS_BLOCK` reads a block for root as the disk holds it, not from the
+windows, which is how `sbin/fsck` reads the disk.
 
 The server mounts the filesystem at its first call, and again after the
 disk refused a block, walking the whole tree of the superblock it takes
 and the nodes of the other's that differ (The superblocks,
 Transactions); so a disk it cannot read
 is `E_NOFS` and a damaged one `E_IO`, for every call until one mounts.
-It takes for granted that nothing else writes the disk while it runs: a
-block another process writes through the disk server is not seen in its
-windows.
+Nothing else writes the disk while it runs: only the file server holds
+the disk server's descriptor, so its windows are never stale.
 
 ## The shell
 

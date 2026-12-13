@@ -1107,9 +1107,22 @@ travel through **block windows**: up to nine pages, window `k` at
 of its image and heap, each made by
 `window` and freed when the process ends. The disk belongs to a
 process, the **disk server** (`servers/diskd/diskd.s`), which registers as
-`disk`, protocol `DISK_PROTOCOL`: a call to it with `DK_READ` or
-`DK_WRITE`, a block and a buffer (a window's address) fills the buffer
-from the block or writes it to the block. The server has the disk move
+`disk`, protocol `DISK_PROTOCOL`: `IO_READ` or `IO_WRITE` on its
+descriptor, with a block and a buffer (a window's address), fills the
+buffer from the block or writes it to the block.
+
+Only the file server may call it. The disk server serves descriptor
+calls alone, on its one handle, and gives that descriptor (`DK_OPEN`)
+only to its parent, init; every other call, and `DK_OPEN` from any other
+process, is `E_PERM`. Init keeps it as `DISK_FD`, marked
+`FD_NOINHERIT`, and clears the mark just for the spawn of the file
+server, which inherits it; it opens it again each time the disk server
+starts, since a server that ends takes its handles with it. A
+descriptor call cannot be forged (`call` refuses `IO_` operations), so
+no program can read or write the disk under the file server's
+permissions, however it finds the server by name. `sbin/fsck`, which
+reads the disk itself, asks the file server for each block
+(`FS_BLOCK`, root only). The server has the disk move
 the block into or out of a window of its own, by DMA, and copies it to
 or from the caller with `copyout` or `copyin`; it takes other calls
 while the disk works, and starts them in turn. Run with `detrytus run
@@ -1478,8 +1491,10 @@ mounting found wrong with either superblock, each node's sum and the
 one its parent records, levels, no block used twice, keys in order,
 entries, links and sizes, extents, every inode reachable, the
 superblock's counts. It reads the
-disk itself, from the disk server into its own block windows, and
-writes nothing. That is safe while the file server works on, because
+disk itself, into its own block windows, through the file server's
+`FS_BLOCK`, which reads each block from the disk, not from its cache,
+and serves only root (only the file server holds the disk: The disk);
+it writes nothing. That is safe while the file server works on, because
 the tree a superblock names is never written over until a newer
 superblock is on the disk: `fsck` reads the newer commit number
 (`SB_SEQ`) of the two superblocks before and after (they are written in
@@ -1490,8 +1505,9 @@ each problem on a line and exits with 0 (sound), 4 (problems found) or
 when there is no filesystem on the disk, when a read failed for any
 reason but a block past the disk's end (`fsck: cannot read the disk`,
 whichever block it was, the comparison's reads included, and whether
-the disk server refused it or was gone: a disk not read is not a
-damaged filesystem), or when the disk changed under every
+a server refused it or was gone: a disk not read is not a
+damaged filesystem; `fsck: only root may read the disk` for another
+user), or when the disk changed under every
 try. With neither superblock usable it says `both superblocks are
 unusable`. `-v` adds the inodes and blocks in use. It repairs nothing.
 

@@ -6,7 +6,7 @@ mapped into it, and its interrupts come to it as notices."""
 
 import pytest
 
-from tests.kernel import EXIT, exit_with, new_disk, wait_for
+from tests.kernel import EXIT, OPEN_DISK, disk_io, exit_with, new_disk, wait_for
 from tests.kernel import run as run_kernel
 from tests.test_files import L, report, said
 from tests.test_spawnw import disk_with, program, start_from
@@ -15,19 +15,14 @@ from tools.fs import program_file
 MESSAGE = "kept on a ternary disk\n"
 
 
-def run(*args, **kwargs):
-    """A run with the disk server, process 1, started first."""
-    return run_kernel(*args, disk_server=True, **kwargs)
+def run(init: str, *args, **kwargs):
+    """A run with the disk server, process 1, started first, and init
+    holding its descriptor as DISK_FD, which the children it spawns
+    inherit."""
+    return run_kernel(OPEN_DISK + init, *args, disk_server=True, **kwargs)
 
 
-def disk_call(op: str, block: int | str, buffer: str = "V_BLOCK") -> str:
-    """A call to the disk server; a0 is how it went."""
-    return f"""
-        CALL_DISK
-        li    a2, {op}
-        li    a3, {block}
-        li    a4, {buffer}
-        sys"""
+disk_call = disk_io
 
 
 WINDOW = "li a0, SYS_WINDOW\n        li a1, 0\n        sys"
@@ -35,7 +30,7 @@ WINDOW = "li a0, SYS_WINDOW\n        li a1, 0\n        sys"
 # Read block 3, copy MESSAGE into it, write it back.
 WRITE = f"""
         {WINDOW}
-        {disk_call("DK_READ", 3)}
+        {disk_call("IO_READ", 3)}
         bnez  a0, 9f
         li    s1, V_BLOCK - 9841       # the window's first tryte
         la    t1, msg
@@ -44,7 +39,7 @@ WRITE = f"""
         addi  t1, t1, 1
         addi  s1, s1, 1
         bnez  t0, 1b
-        {disk_call("DK_WRITE", 3)}
+        {disk_call("IO_WRITE", 3)}
 9:      {exit_with("a0")}
 msg:    .string "{MESSAGE.strip()}\\n"
 """
@@ -52,7 +47,7 @@ msg:    .string "{MESSAGE.strip()}\\n"
 # Read block 3 and print it from the window.
 READ = f"""
         {WINDOW}
-        {disk_call("DK_READ", 3)}
+        {disk_call("IO_READ", 3)}
         bnez  a0, 9f
         li    a0, SYS_PUTS
         li    a1, V_BLOCK - 9841
@@ -80,7 +75,7 @@ def test_a_block_never_written_reads_as_zeros():
         li    t0, V_BLOCK              # something to overwrite
         li    t1, 5
         sw    t1, 9840(t0)
-        {disk_call("DK_READ", 2)}
+        {disk_call("IO_READ", 2)}
         li    t0, V_BLOCK
         lw    a1, 9840(t0)
         add   a1, a1, a0
@@ -94,12 +89,12 @@ def test_a_block_never_written_reads_as_zeros():
 def test_a_disk_call_says_what_is_wrong_with_it():
     program = report(
         WINDOW,
-        disk_call("DK_READ", 4),  # past the end
-        disk_call("DK_WRITE", -1),
-        disk_call("DK_READ", 3),
-        disk_call(2, 3),  # no such operation
-        disk_call("DK_READ", 3, "V_BLOCK + PAGE"),  # no window there
-        disk_call("DK_WRITE", 3, "V_BLOCK + 9"),  # runs off the window
+        disk_call("IO_READ", 4),  # past the end
+        disk_call("IO_WRITE", -1),
+        disk_call("IO_READ", 3),
+        disk_call("IO_LSEEK", 3),  # no such operation
+        disk_call("IO_READ", 3, "V_BLOCK + PAGE"),  # no window there
+        disk_call("IO_WRITE", 3, "V_BLOCK + 9"),  # runs off the window
     )
     assert said(run(program, disk=(new_disk(), 4))) == [
         0,
@@ -110,7 +105,7 @@ def test_a_disk_call_says_what_is_wrong_with_it():
         L["E_FAULT"],
         L["E_FAULT"],
     ]
-    no_disk = report(WINDOW, disk_call("DK_READ", 0))
+    no_disk = report(WINDOW, disk_call("IO_READ", 0))
     assert said(run(no_disk)) == [0, L["E_NOBLOCK"]]
 
 
@@ -131,7 +126,7 @@ def writer(block: int, value: int) -> str:
         li    t0, V_BLOCK
         li    t1, {value}
         sw    t1, 0(t0)
-        {disk_call("DK_WRITE", block)}
+        {disk_call("IO_WRITE", block)}
         {exit_with("a0")}
 """
 
@@ -153,10 +148,10 @@ def test_two_processes_using_the_disk_at_once_each_get_their_block():
         {wait_for("s1")}
         {wait_for("s2")}
         {WINDOW}
-        {disk_call("DK_READ", 1)}
+        {disk_call("IO_READ", 1)}
         li    t0, V_BLOCK
         lw    s3, 0(t0)
-        {disk_call("DK_READ", 2)}
+        {disk_call("IO_READ", 2)}
         li    t0, V_BLOCK
         lw    s4, 0(t0)
         li    t0, 100
@@ -183,11 +178,7 @@ def test_several_processes_waiting_for_the_disk_are_all_served():
         {WINDOW}
         li    t0, V_BLOCK
         sw    s0, 0(t0)
-        CALL_DISK
-        li    a2, DK_WRITE
-        mv    a3, s0
-        li    a4, V_BLOCK
-        sys
+        {disk_call("IO_WRITE", "s0")}
         {exit_with("a0")}
 """
     spawns = "".join(
@@ -204,11 +195,7 @@ def test_several_processes_waiting_for_the_disk_are_all_served():
         li    t0, 10
         mul   a1, a1, t0
         add   s5, s5, a1
-        CALL_DISK
-        li    a2, DK_READ
-        mv    a3, s{k}
-        li    a4, V_BLOCK
-        sys
+        {disk_call("IO_READ", f"s{k}")}
         li    t0, V_BLOCK
         lw    t0, 0(t0)
         bne   t0, s{k}, 1f
@@ -233,7 +220,7 @@ def disk_steps(rounds: int) -> int:
     init = f"""
         {WINDOW}
         li    s3, {rounds}
-2:      {disk_call("DK_READ", 1)}
+2:      {disk_call("IO_READ", 1)}
         bnez  a0, 9f
         addi  s3, s3, -1
         bnez  s3, 2b
@@ -263,7 +250,7 @@ def test_a_client_killed_with_its_block_in_flight_leaves_the_server_usable():
     # the server finds nobody to copy it to, and init's read still works.
     child = f"""
         {WINDOW}
-        {disk_call("DK_READ", 1)}
+        {disk_call("IO_READ", 1)}
         {exit_with("a0")}
 """
     init = f"""
@@ -289,7 +276,7 @@ def test_a_client_killed_with_its_block_in_flight_leaves_the_server_usable():
         {wait_for("s1")}
         mv    s3, a0
         {WINDOW}
-        {disk_call("DK_READ", 1)}
+        {disk_call("IO_READ", 1)}
         li    t0, 10
         mul   a1, s3, t0
         add   a1, a1, a0
@@ -370,5 +357,78 @@ def test_a_program_file_cannot_drive_a_device():
         sys
 """
     disk, first = disk_with(d=program_file(program(body)))
-    result = run_kernel(start_from(first["d"]), disk=disk, disk_server=True)
+    result = run_kernel(OPEN_DISK + start_from(first["d"]), disk=disk, disk_server=True)
     assert result.code_of(0) == L["E_PERM"]
+
+
+# --- who may use the disk (#275) ---------------------------------------------
+
+
+def plain_call(op: int, block: int) -> str:
+    """A plain call (SYS_CALL) to the disk server, as protocol 1's
+    DK_READ (0) and DK_WRITE (1) were, of block to or from window 0."""
+    return f"""
+        CALL_DISK
+        li    a2, {op}
+        li    a3, {block}
+        li    a4, V_BLOCK
+        sys"""
+
+
+def test_a_process_not_given_the_disk_can_neither_read_nor_write_it():
+    # Only the disk server's parent may open it (init, here program 0,
+    # which does not), so an ordinary user's program that finds the
+    # server by name is refused whatever it sends, and the disk is as it
+    # was. Under protocol 1 the write landed and the read answered 0.
+    path = new_disk()
+    path.write_bytes(bytes(4 * 39366))
+    before = path.read_bytes()
+    child = report(
+        WINDOW,
+        "li a0, SYS_SETUID\n        li a1, 100\n        li a2, 100\n"
+        "        li a3, 100\n        sys",
+        "li t0, V_BLOCK\n        li t1, 7\n        sw t1, 0(t0)\n        li a0, 0",
+        plain_call(1, 3),  # protocol 1's DK_WRITE
+        plain_call(0, 3),  # protocol 1's DK_READ, DK_OPEN now: not its parent
+        disk_io("IO_WRITE", 3, fd="NDESC - 1"),  # a descriptor it does not hold
+    )
+    init = f"""
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        {wait_for("s1")}
+        {exit_with("a1")}
+"""
+    result = run_kernel(init, child, disk_server=True, disk=(path, 4))
+    assert said(result) == [0, 0, 0, L["E_PERM"], L["E_PERM"], L["E_BADF"]], (
+        result.console
+    )
+    assert path.read_bytes() == before
+
+
+def test_only_the_disk_servers_parent_may_open_it():
+    # Program 0, its parent, opens it; a root child of program 0 does
+    # not inherit what program 0 opened after it started, and may not
+    # open it itself.
+    child = report(plain_call("DK_OPEN", 0), disk_io("IO_READ", 0))
+    init = f"""
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        {wait_for("s1")}
+        {OPEN_DISK}
+        mv    s2, a0
+        li    a0, SYS_WINDOW
+        li    a1, 0
+        sys
+        {disk_io("IO_READ", 0)}
+        li    t0, 10
+        mul   a1, s2, t0
+        add   a1, a1, a0
+        {EXIT}
+"""
+    result = run_kernel(init, child, disk_server=True, disk=(new_disk(), 4))
+    assert said(result)[:2] == [L["E_PERM"], L["E_BADF"]], result.console
+    assert result.code_of(0) == L["DISK_FD"] * 10

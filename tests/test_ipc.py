@@ -11,9 +11,11 @@ import pytest
 from tests.kernel import (
     _WORK,
     EXIT,
+    OPEN_DISK,
     ROOT,
     TABLE_PAGES,
     build,
+    disk_io,
     exit_with,
     new_disk,
     run,
@@ -395,13 +397,9 @@ def window(k: int | str) -> str:
 
 
 def disk_call(op: str, block: int, buffer: str) -> str:
-    """A call to the disk server: op on block, through buffer."""
-    return f"""
-        CALL_DISK
-        li    a2, {op}
-        li    a3, {block}
-        li    a4, {buffer}
-        sys"""
+    """A call to the disk server: op on block, through buffer, on the
+    disk's descriptor, which the program opens first (OPEN_DISK)."""
+    return disk_io(op, block, buffer)
 
 
 def test_block_windows_hold_a_block_each():
@@ -410,24 +408,25 @@ def test_block_windows_hold_a_block_each():
     # read into window 1, which there is not.
     program = f"""
         .gp   USER_GP
+        {OPEN_DISK}
         {window(0)}
         {window(2)}
-        {disk_call("DK_READ", 1, "V_BLOCK")}
+        {disk_call("IO_READ", 1, "V_BLOCK")}
         li    t0, V_BLOCK
         li    t1, 11
         sw    t1, 0(t0)
-        {disk_call("DK_READ", 2, "V_BLOCK + 2 * PAGE")}
+        {disk_call("IO_READ", 2, "V_BLOCK + 2 * PAGE")}
         li    t0, V_BLOCK + 2 * PAGE
         li    t1, 22
         sw    t1, 0(t0)
-        {disk_call("DK_WRITE", 1, "V_BLOCK + 2 * PAGE")}
-        {disk_call("DK_READ", 1, "V_BLOCK")}
+        {disk_call("IO_WRITE", 1, "V_BLOCK + 2 * PAGE")}
+        {disk_call("IO_READ", 1, "V_BLOCK")}
         li    t0, V_BLOCK              # block 1 again: now 22
         lw    a0, 0(t0)
         call  putn
         {window("NWIN")}
         call  putn
-        {disk_call("DK_READ", 1, "V_BLOCK + PAGE")}
+        {disk_call("IO_READ", 1, "V_BLOCK + PAGE")}
         call  putn
         li    a0, SYS_PUTS             # the window between is not there
         li    a1, V_BLOCK + PAGE
@@ -889,6 +888,7 @@ def test_a_child_abandoned_while_loading_is_never_received_as_a_caller():
     disk, _, every = disk_blocks(8, big=program_file(BIG))
     init = f"""
         .gp   USER_GP
+        {OPEN_DISK}
         {spawn(1, "s1")}
 {read_into(0, every["big"][0])}
         li    s2, FOR_SELF
