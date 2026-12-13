@@ -104,7 +104,7 @@ fn head(srv: &mut Server, to: Mac, dst: B32, proto: u8, len: usize) {
 /// failed.
 pub fn send(srv: &mut Server, to: Mac, dst: B32, proto: u8, len: usize) -> Result<(), Word> {
     head(srv, to, dst, proto, len);
-    frame::send(srv.net, IHDR + len)
+    frame::send(IHDR + len)
 }
 
 /// An IPv4 packet in `Frame::RECV`, `len` octets long, `HDR` of them at
@@ -270,7 +270,7 @@ fn echo(srv: &mut Server, to: Mac) {
     if let Some(p) = &mut srv.ping {
         p.start = Time::now().low;
     }
-    if let Err(e) = frame::send(srv.net, IHDR + CDATA + DATA) {
+    if let Err(e) = frame::send(IHDR + CDATA + DATA) {
         done(srv, e);
     }
 }

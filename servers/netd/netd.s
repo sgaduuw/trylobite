@@ -1,11 +1,22 @@
 # The network server: the network device's driver, as a process. It
 # drives source SRC_NET (SYS_DRIVE), so the device's registers are mapped
 # into it and its interrupts come to it as notices, and registers as
-# "net", protocol NET_PROTOCOL, before it takes its first call. Clients
-# find it by that name (SYS_LOOKUP); a network stack is the one it is for.
+# "net", protocol NET_PROTOCOL, before it takes its first call.
 #
-# A network call is a SYS_CALL with an NT_ operation in a2 and the
-# arguments in a3 and a4 (include/layout.s). Frames pass through two
+# Who may call it: anyone may ask its address (NT_ADDRESS), but frames go
+# only to a holder of its one descriptor, which NT_OPEN gives to its
+# parent and to no other process. The parent is init, which lets only
+# the IP server inherit it (include/layout.s, docs/kernel.md The
+# network), so a program cannot send frames under the IP server's name or
+# read its traffic, however it finds the server: any other plain call,
+# and NT_OPEN from another process, is E_PERM. A descriptor call cannot be
+# forged (SYS_CALL refuses IO_ operations), which is what makes this the
+# kernel's check rather than a convention.
+#
+# Frames move by descriptor calls (SYS_IOCALL): IO_WRITE sends, IO_READ
+# receives and IO_LISTEN listens (include/layout.s), which reach the
+# server as a1 to a4: the operation, the handle, then the frame or buffer
+# and its length. Frames pass through two
 # block windows of the server's: window 0 holds the frame being sent and
 # window 1 the receive buffer the device fills, each told to the device
 # once, by physical address. Only the server's windows are ever given to
@@ -24,7 +35,7 @@
 # A frame that arrives while nobody reads waits in window 1 (nt_held).
 #
 # Listening: a network stack cannot wait in a receive and take calls at
-# once, so it calls NT_LISTEN instead, and the server notifies it
+# once, so it calls IO_LISTEN instead, and the server notifies it
 # (SYS_NOTIFY) once for each frame that waits with nobody reading; its
 # receive then takes the frame at once. One process listens at a time.
 #
@@ -75,6 +86,16 @@ nt_main:
         sw    t1, NET_RX_SIZE(t0)
         li    t1, NET_RECEIVE
         sw    t1, NET_RX_COMMAND(t0)
+        li    a0, SYS_GETPID           # the one process NT_OPEN serves:
+        sys                            # the parent, read into window 0
+        mv    a1, a0                   # before any frame is sent
+        li    a0, SYS_PROC
+        li    a2, V_BLOCK
+        sys
+        bnez  a0, nt_quit
+        li    t0, V_BLOCK
+        lw    t0, PI_PARENT(t0)
+        sw    t0, nt_parent
         li    a0, SYS_REGISTER
         la    a1, nt_name
         li    a2, NET_PROTOCOL
@@ -92,14 +113,32 @@ nt_wait:
         li    t0, FROM_KERNEL
         beq   a0, t0, nt_notice
         mv    s0, a0                   # s0: the caller
-        li    t0, NT_ADDRESS
-        beq   a1, t0, nt_address
-        li    t0, NT_LISTEN
+        bltz  a1, nt_io                # a descriptor call
+        li    t0, NT_ADDRESS           # a plain call: the address is
+        beq   a1, t0, nt_address       # anyone's, the descriptor only
+        lw    t0, nt_parent            # the parent's
+        bne   a5, t0, nt_perm
+        li    t0, NT_OPEN
+        bne   a1, t0, nt_perm
+        li    a0, SYS_GIVE
+        mv    a1, s0
+        li    a2, NET_HANDLE
+        sys
+        mv    a5, a0
+        j     nt_answer
+nt_perm:
+        li    a5, E_PERM
+        j     nt_answer
+nt_io:  li    a5, E_BADF               # the server's one handle
+        bnez  a2, nt_answer
+        mv    a2, a3                   # a2: the frame or buffer,
+        mv    a3, a4                   # a3: its length
+        li    t0, IO_LISTEN
         beq   a1, t0, nt_listen
         li    a5, E_INVAL
-        li    t0, NT_SEND
+        li    t0, IO_WRITE
         beq   a1, t0, nt_send
-        li    t0, NT_RECEIVE
+        li    t0, IO_READ
         bne   a1, t0, nt_answer
         li    t0, FRAME_MAX            # receive: room for any frame, so
         blt   a3, t0, nt_answer        # that none is too long to give
@@ -396,6 +435,7 @@ nt_txlast: .word NPROC - 1             # whose send was started last
 nt_rxlast: .word NPROC - 1             # who was given a frame last
 nt_held: .word 0                       # 1 while window 1 holds a frame
 nt_listener: .word NT_IDLE             # who listens, NT_IDLE for nobody
+nt_parent: .word 0                     # the process NT_OPEN serves: init
 nt_told: .word 0                       # 1 once the listener knows of it
 nt_shi: .word 0                        # the highest and lowest slot a held
 nt_slo: .word 0                        # send may be in (nt_hold, nt_find),

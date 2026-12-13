@@ -19,7 +19,7 @@
 //! so a copy between pieces (`copy`) is sound for any pieces.
 
 use crate::layout::index::PAGE;
-use crate::layout::word::{FRAME_MAX, NT_RECEIVE, NT_SEND, SYS_CALL};
+use crate::layout::word::{FRAME_MAX, IO_READ, IO_WRITE, NET_FD, SYS_IOCALL};
 use crate::tcp::TBUF;
 use crate::{Heap, sys};
 use trynum::{B32, Word};
@@ -316,15 +316,16 @@ pub fn copy(from: [Piece; 2], to: [Piece; 2]) {
 }
 
 /// Put the first `n` octets of `Frame::SEND` on the wire, through the
-/// network server `net`, waiting until they have left: what NT_SEND said
-/// when it failed.
-pub fn send(net: Word, n: usize) -> Result<(), Word> {
-    let r = sys::call(SYS_CALL, &[net, NT_SEND, Frame::SEND.addr(), sys::word(n)]);
+/// network server's descriptor, NET_FD, which init lets only the IP
+/// server inherit, waiting until they have left: what the network server
+/// said when it failed.
+pub fn send(n: usize) -> Result<(), Word> {
+    let r = sys::call(SYS_IOCALL, &[NET_FD, IO_WRITE, Frame::SEND.addr(), sys::word(n)]);
     if r < Word::ZERO { Err(r) } else { Ok(()) }
 }
 
-/// Take the frame the network server `net` has for us into `Frame::RECV`:
-/// its length, or why there is none (negative).
-pub fn receive(net: Word) -> Word {
-    sys::call(SYS_CALL, &[net, NT_RECEIVE, Frame::RECV.addr(), FRAME_MAX])
+/// Take the frame the network server has for us into `Frame::RECV`: its
+/// length, or why there is none (negative).
+pub fn receive() -> Word {
+    sys::call(SYS_IOCALL, &[NET_FD, IO_READ, Frame::RECV.addr(), FRAME_MAX])
 }
