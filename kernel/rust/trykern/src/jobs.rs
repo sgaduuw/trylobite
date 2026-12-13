@@ -213,6 +213,27 @@ pub fn stopped(c: Proc, sig: Word) {
     signal::post(Proc::of(parent), SIGCHLD);
 }
 
+/// orphaned(pgrp): 1 if group `g` is orphaned, else 0; E_NOPROC for a
+/// group with nobody in it, E_INVAL for no group. Orphaned as POSIX has
+/// it: no process of it has a parent outside it that could set it going
+/// again. With no sessions here, any such parent counts; one that has
+/// ended counts for nothing, as bury leaves its children NO_PARENT. A
+/// stop sent to an orphaned group would last for ever, so consd answers
+/// its background read E_IO instead of sending SIGTTIN. A call of its
+/// own, not a word of proc's: it scans the process table, which proc,
+/// called for every process by ps and top, should not.
+pub fn group_orphaned(g: Word) -> Word {
+    if !(0..NPROC).contains(&g) {
+        return E_INVAL;
+    }
+    if members(g).next().is_none() {
+        return E_NOPROC;
+    }
+    let held = members(g)
+        .any(|q| Proc::alive(q.get(PCB_PARENT)).is_some_and(|par| par.get(PCB_PGRP) != g));
+    Word::from(!held)
+}
+
 /// Process `q` has lost its parent (wait::bury): if it is stopped,
 /// nobody is left to set it going, so it is sent SIGHUP, which ends it
 /// unless it catches or ignores it, and SIGCONT, as Unix does to a

@@ -23,6 +23,7 @@ from tests.test_ipc import QPINFO, signal, spawn, until_state
 from tests.test_signals import (
     EXIT_A1,
     FOREVER,
+    RECV_WORD,
     SPAWN,
     action,
     catch,
@@ -466,6 +467,88 @@ t_read:
     init = report(*BACKGROUND, SPAWN, both(waitpid()), kill("SIGKILL"))
     result = run_kernel(init, reader, console=True, harts=harts)
     assert said(result)[-3:-1] == [L["WAIT_EXITED"], L["E_IO"]], result.console
+
+
+def send_to(pid: str, value: str) -> str:
+    """Send `value` (a register) to process `pid` (a register or a number)."""
+    load = "li" if pid.lstrip("-").isdigit() else "mv"
+    return (
+        f"li a0, SYS_SEND\n        {load} a1, {pid}\n        mv a2, {value}\n"
+        "        sys"
+    )
+
+
+def orphaned(group: str) -> str:
+    """a0 = orphaned(group), group a register."""
+    return f"li a0, SYS_ORPHANED\n        mv a1, {group}\n        sys"
+
+
+def parent_of_self(reg: str) -> str:
+    """reg = this process's PI_PARENT (s0 its pid, data=PINFO)."""
+    return (
+        "li a0, SYS_PROC\n        mv a1, s0\n        la a2, pinfo\n        sys\n"
+        f"        lw {reg}, pinfo + PI_PARENT"
+    )
+
+
+@HARTS
+def test_a_background_reader_in_an_orphaned_group_gets_e_io_and_is_not_stopped(harts):
+    # Program 1 starts program 2 in a group of its own and ends once told:
+    # the group then has nobody outside it to set it going (POSIX's
+    # orphaned group), so a background read is answered E_IO and no
+    # SIGTTIN is sent, which would stop the reader for good (#180). The
+    # reader tells init what orphaned says of its group while its parent
+    # lives (0) and after (1), then the read's answer.
+    parent = f"""
+        {setpgrp("PGRP_CHILDREN", "PGRP_NEW")}
+        {spawn_to("s1", 2)}
+        li    a0, SYS_RECV
+        sys
+        li    a1, 0
+        {EXIT_A1}"""
+    reader = f"""
+        .gp   USER_GP
+        li    a0, SYS_GETPID
+        sys
+        mv    s0, a0
+        li    a0, SYS_GETPGRP
+        li    a1, FOR_SELF
+        sys
+        mv    s3, a0
+        {orphaned("s3")}
+        mv    s2, a0
+        {send_to("0", "s2")}
+        {parent_of_self("s1")}
+        {send_to("s1", "s1")}
+1:      {parent_of_self("t0")}
+        bgez  t0, 1b
+        {orphaned("s3")}
+        mv    s2, a0
+        {send_to("0", "s2")}
+        {GETC}
+        mv    s2, a0
+        {send_to("0", "s2")}
+        li    a1, 0
+        {EXIT_A1}
+{PINFO}"""
+    init = report(BACKGROUND[0], SPAWN, RECV_WORD, RECV_WORD, RECV_WORD, wait_for("s1"))
+    result = run_kernel(init, parent, reader, console=True, harts=harts)
+    assert said(result)[2:5] == [0, 1, L["E_IO"]], result.console
+
+
+def test_orphaned_refuses_a_group_out_of_range_and_names_an_empty_one():
+    # Init's group (0) is its own: init has no parent, and its children's
+    # is init, inside it, so it is orphaned; group 5 has nobody in it.
+    init = report(
+        "li s0, NPROC\n" + orphaned("s0"),
+        "li s0, -1\n" + orphaned("s0"),
+        "li s0, 5\n" + orphaned("s0"),
+        "li s0, 0\n" + orphaned("s0"),
+    )
+    result = run_kernel(init)
+    assert said(result) == [L["E_INVAL"], L["E_INVAL"], L["E_NOPROC"], 1], (
+        result.console
+    )
 
 
 # --- the shell -------------------------------------------------------------

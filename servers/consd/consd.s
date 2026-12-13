@@ -39,9 +39,9 @@
 #
 # While the console has a foreground, a process of another group that
 # reads it is a background job wanting input meant for the foreground,
-# answered as Unix answers one (cn_ttin): if its process ignores SIGTTIN
-# or its reading thread blocks it, its read ends with E_IO and nothing
-# is sent; otherwise its group is sent SIGTTIN, which stops it unless it
+# answered as Unix answers one (cn_ttin): if its process ignores SIGTTIN,
+# its reading thread blocks it or its group is orphaned, its read ends
+# with E_IO and nothing is sent; otherwise its group is sent SIGTTIN, which stops it unless it
 # catches it, and its read ends with E_INTR, to be made again once it
 # goes on or after its handler. Init's group, which holds the servers,
 # is left alone.
@@ -555,7 +555,9 @@ cn_kill:
 # foreground is another group's, and is answered as Unix answers a
 # background read. If its process ignores SIGTTIN or the reading thread
 # blocks it, E_IO, and nothing is sent: the signal would stop nothing,
-# and E_INTR would have the reader call again for ever. Otherwise its
+# and E_INTR would have the reader call again for ever. So too if its
+# group is orphaned (SYS_ORPHANED): nobody is left to continue it, and the
+# stop would last for ever. Otherwise its
 # group is sent SIGTTIN and the read ends with E_INTR, whatever killpg
 # said: it reads again once it goes on, or after its handler. It decides
 # from proc before sending, as kill's result comes after the signal; a
@@ -577,6 +579,11 @@ cn_ttin:
         sys
         li    a2, E_IO
         bnez  a0, 2f                   # gone meanwhile
+        li    a0, SYS_ORPHANED
+        mv    a1, t1
+        sys
+        bnez  a0, 2f                   # orphaned (a stop would last), or
+                                       # emptied meanwhile
         li    a1, CN_TTIN_BIT          # the bit, by div and rem: the
         li    a3, 2                    # machine has no binary and
         lw    t0, cn_pinfo + PI_SIGIGN

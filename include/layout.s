@@ -821,6 +821,12 @@
                                           # KILL_CAUGHT if one went on, else 0
                                           # (each ends); E_NOPROC (no such
                                           # process), E_INVAL, E_PERM
+        .equ  SYS_ORPHANED, 68            # orphaned(pgrp): 1 if group a1 is
+                                          # orphaned, no process of it with a
+                                          # living parent outside it to continue
+                                          # it (consd answers its background read
+                                          # E_IO), else 0; E_NOPROC (an empty
+                                          # group), E_INVAL
         .equ  SYS_RANDOM, 63              # random(): a0 = 32 random bits, 0 to
                                           # 2^32 - 1, from the machine's entropy
                                           # source (detrytus platform.md), for
