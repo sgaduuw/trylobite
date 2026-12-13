@@ -1,9 +1,10 @@
 # Roadmap: a self-hosting trylobite
 
 Where trylobite is going, and the decisions that shape the way there.
-Status: direction agreed 2026-12-06. The milestones are a plan, not a
-schedule. CONTEXT.md (2026-12-06, "Self-hosting, packages, static
-programs") records why.
+Status: direction agreed 2026-12-06; the language and milestone 4
+revised 2026-12-13 for Tryst. The milestones are a plan, not a schedule.
+CONTEXT.md records why (2026-12-06, "Self-hosting, packages, static
+programs"; 2026-12-13, "The roadmap moves to Tryst").
 
 ## The goal
 
@@ -24,49 +25,66 @@ as packages, one per program, so an update can target a single tool.
 
 ## Decisions
 
-### Rust stays, for its safety
+### Tryst, with its own safety checker
 
-trylobite's programs stay in Rust. Trice (detrytus `docs/trice.md`) is
-not a replacement for it, but it has a place below it: see "Which
-language where" below.
+trylobite's code moves from Rust to **Tryst**, a ternary-first language
+of the project's own (detrytus `docs/tryst.md`, and its design in
+detrytus `docs/superpowers/specs/2026-12-13-native-language-design.md`).
+Decided 2026-12-13, it replaces the earlier plan of a compiler for a
+subset of Rust.
 
-rustc cannot move into trylobite. It is millions of lines, LLVM is C++
+rustc cannot move into trylobite: it is millions of lines, LLVM is C++
 we have no way to build here, and it needs gigabytes. So the compiler
-that runs in trylobite is a new one: a compiler for a defined **subset
-of Rust**, written in that subset and emitting detrytus code directly.
-Because it targets the machine, `usize` can be a word, and the 32/64
-mismatch of today's path (rustc for a 32-bit target, then `detrytus ll`)
-goes away by construction.
+that runs in trylobite was always going to be a new one. The earlier
+plan made it a compiler for a written-down subset of Rust, with host
+rustc checking the same source in CI. But rustc and LLVM think in
+binary: every feature arrives as `i64` limbs, `u8` strings and `usize`
+fences, and the migration onto trynum (#210) spends its effort keeping
+those faithful. Tryst drops that tax. `Word`, `Tryte` and `Trit` are its
+primitives, a two-valued `bool` sits beside the three-valued `Trit`,
+strings are trytes, and binary types live only in libraries.
 
-Safety is split while that compiler grows. Host rustc keeps checking the
-same source in CI (types and borrows), and the in-system compiler
-generates the code. Whether trylobite later gets its own borrow checker
-is left open.
+Safety comes with it. rustc cannot read Tryst, so Tryst's compiler does
+its own checking: types, exhaustiveness, initialisation, moves and
+exclusivity. A reference cannot be stored: a parameter is borrowed,
+`inout` or `sink`, and a borrow lives only within its block. So there
+are no lifetimes, and the checker stays small enough to self-host. That
+answers the old open question: trylobite does get its own borrow
+checker, and it is Tryst's.
+
+The compiler is `detrytus tryst`, a Rust program in detrytus
+(`rust/tryst/`) on Trice's back end. It becomes the self-hosting
+compiler of milestone 4. Its first stage, the core language, is done
+(detrytus #168, #169): it compiles trynum's behaviour, all of
+`floats.txt` included, and runs it on the emulator.
 
 What follows now:
 
-- **The subset is written down and enforced early.** A document says
-  which Rust features trylobite code may use, and a lint or test fails on
-  the rest. Without it, the code grows past what a home-grown compiler
-  can handle, and the gap costs more every month. That document is
-  [`docs/rust-subset.md`](rust-subset.md), and the suite holds the tree
-  to it with a ratchet (`tools/subset.py`).
-- **Words get their own type** (#208): an `i64` newtype with checked
-  conversions only, so a word cannot be cut to 32 bits by accident. A
-  rustc build keeps it a checked `i64`; the subset compiler can make it a
-  native word.
-- **New tools are written in Rust**, not Python, so they can run in the
-  guest. Today's Python build tools are ported as the build moves in.
+- **Rust stays until each crate moves.** Code still in Rust keeps to
+  [`docs/rust-subset.md`](rust-subset.md), held there by a ratchet
+  (`tools/subset.py`), and host rustc keeps checking it in CI. The
+  migration onto trynum (#210: #223 programs, #224 kernel) continues: it
+  makes the Rust ternary-shaped, which is what porting needs.
+- **Porting goes crate by crate, with an aid.** A planned `syn`-based
+  translator does the mechanical part of each crate (syntax, `usize` to
+  `Word`, `match` arms), and a person does the rest in the same pull
+  request. A crate moves when the Tryst stage it needs has landed
+  (milestone 4).
+- **New tools are written in Rust** until Tryst can take them (its
+  third stage brings the heap), not in Python, so they can run in the
+  guest.
 
 ### Which language where
 
 Three tiers, decided 2026-12-06. Code goes in the highest tier that can
 do its job.
 
-1. **Rust, wherever it works.** Its safety is why it stays. This
-   includes the servers still written in assembly (`init`, `consd`,
-   `piped`, `netd`, `diskd`): ipd's port (#194) showed a server can move
-   to Rust, so they move to Rust, not to Trice.
+1. **Tryst, once it can do the job; Rust until then.** Each crate
+   moves to Tryst when the stage it needs has landed. Until then Rust,
+   for its safety. That includes the servers still written in assembly
+   (`init`, `consd`, `piped`, `netd`, `diskd`): ipd's port (#194) showed
+   a server can move to Rust, so they move to Rust (#226), not to Trice,
+   and on to Tryst with the rest.
 2. **Trice, where Rust is a poor fit but a compiler still beats hand
    assembly.** Trice computes in words, trytes and trits natively, with
    trit-wise operations, `tex`/`tins`, binary operations and `sys` as
@@ -79,16 +97,18 @@ do its job.
    context switches, boot entry, locks, and the boot ROM.
 
 Trice code has none of Rust's checks, so it is held to assembly's
-standard: small, listed, and covered by tests. Before the first Trice
-leaf that passes words to or from Rust, the calling convention needs
-settling: Rust passes a `Word` as an `i64`, two words in two registers,
+standard: small, listed, and covered by tests. Trice and Tryst share
+one calling convention, detrytus `docs/abi.md`. Before the first Trice
+leaf that passes words to or from Rust, Rust's side needs settling
+(#225): Rust passes a `Word` as an `i64`, two words in two registers,
 while a Trice `int` is one word in one register. Today's assembly
-leaves avoid that by taking pointers and 32-bit values.
+leaves avoid that by taking pointers and 32-bit values. A leaf moves on
+to Tryst when Tryst can take it.
 
 Trice also helps self-hosting. Its compiler is Rust (detrytus
 `rust/tc`), so it can be among the first tools moved into trylobite in
-milestone 3, giving trylobite a compiler of its own long before the
-subset compiler exists.
+milestone 3, giving trylobite a compiler of its own long before
+Tryst's compiler runs there.
 
 ### Every program is static
 
@@ -168,9 +188,10 @@ the host's byte for byte, which also checks the self-hosted toolchain.
 
 ### What stays on the host
 
-- The first build of the subset compiler, by rustc.
+- The first build of Tryst's compiler, by rustc: it is a Rust program
+  until it compiles itself (milestone 4).
 - Release images.
-- rustc as the safety check in CI, until or unless trylobite has its own.
+- rustc as the safety check in CI, for code still in Rust.
 
 ## Milestones
 
@@ -204,22 +225,29 @@ Roughly in order. Each pays off on its own before the next starts.
      use, fsd included, with running processes keeping their loaded
      image. Check what fsd and the loader do today.
    - The packages built here should match the host's.
-4. **The subset compiler.** The long pole, months of work.
-   1. On the host, it builds userland, and the suite passes on what it
-      built.
-   2. It builds the kernel: `no_std`, the `detrytus.*` builtins, named
-      sections, signed pointers.
-   3. It compiles itself to a fixed point: stage 2 and stage 3 are
-      identical.
-   4. It runs in the guest. The installed compiler builds the new one,
-      and the new one builds everything else.
+4. **Tryst, and its compiler in itself.** The long pole. Each stage of
+   the language is proven by porting real trylobite code, and crates
+   move as their stage lands (the design's "Staging"). The suite passes
+   on what each stage builds, as it does on what rustc builds today.
+   1. **The core language** (done, detrytus #168): primitives, structs,
+      enums, `match`, modules, `unsafe`, builtins, and the move and
+      exclusivity checkers. Proven on trynum's behaviour.
+   2. **Generics and traits**, monomorphised; `Option`, `Result`, `?`.
+      trystd, tryfs and trynum move.
+   3. **Closures, iterators, `Vec`, `String` and `Box`,** with a heap
+      through trystd. The servers and programs move, fsd first.
+   4. **Kernel features:** named sections, signed pointers, the
+      remaining `detrytus.*` builtins. The kernel moves.
+   5. **The compiler in itself.** Tryst's compiler is ported to Tryst
+      and compiles itself to a fixed point: stage 2 and stage 3 are
+      identical. Then it runs in the guest: the installed compiler
+      builds the new one, and the new one builds everything else.
 
 ## Open questions
 
-- Which Rust features the subset admits, and how much of `core` it
-  needs, or whether trylobite brings a small core of its own.
-- Whether trylobite needs its own borrow checker, or host rustc as the
-  checker is enough.
+- How much of trystd and trynum becomes Tryst's own standard library.
+- When the Trice leaves move to Tryst, and whether Trice is retired
+  then.
 - The package format, its metadata, and how contract versions are named.
 - Which signature scheme packages use, and whether sshd's crypto serves.
 - How the boot ROM picks a fallback kernel.
