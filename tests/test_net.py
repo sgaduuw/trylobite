@@ -7,8 +7,9 @@ import tempfile
 from pathlib import Path
 
 from tests import kernel
-from tests.kernel import EXIT, ROOT, exit_with, start, wait_for
+from tests.kernel import EXIT, OPEN_NET, ROOT, exit_with, start, wait_for
 from tests.kernel import run as run_kernel
+from tests.test_files import L, report, said
 from tools import fs
 
 PAYLOAD = "hello, wire"
@@ -26,13 +27,32 @@ frame:  .tryte 255, 255, 255, 255, 255, 255, 2, 0, 0, 0, 0, 1, 0x88, 0xB5
 BUFFER = "buf:    .zero 1800"
 
 
-def run(*args, link="loop", **kwargs):
-    """A run with the network server, process 1, started first."""
-    return run_kernel(*args, net=True, link=link, **kwargs)
+def run(init: str, *args, link="loop", **kwargs):
+    """A run with the network server, process 1, started first, and init
+    holding its descriptor as NET_FD (OPEN_NET), which the children it
+    spawns inherit."""
+    return run_kernel(OPEN_NET + init, *args, net=True, link=link, **kwargs)
+
+
+# What each of protocol 2's calls is now: a descriptor call on NET_FD.
+ON_THE_DESCRIPTOR = {
+    "NT_SEND": "IO_WRITE",
+    "NT_RECEIVE": "IO_READ",
+    "NT_LISTEN": "IO_LISTEN",
+}
 
 
 def net_call(op: str, a3: str = "zero", a4: str = "zero") -> str:
-    """A call to the network server; a0 is how it went."""
+    """A call to the network server, on its descriptor for sending,
+    receiving and listening, else a plain call; a0 is how it went."""
+    if op in ON_THE_DESCRIPTOR:
+        return f"""
+        li    a0, SYS_IOCALL
+        li    a1, NET_FD
+        li    a2, {ON_THE_DESCRIPTOR[op]}
+        mv    a3, {a3}
+        mv    a4, {a4}
+        sys"""
     return f"""
         CALL_NET
         li    a2, {op}
@@ -572,3 +592,69 @@ pinfo:  .words PROCINFO / 3
     # The first frame, A ("hello, wire"), not B ("bravo"): the reader
     # killed before its answer did not take it.
     assert result.code_of(0) == 1000 * fs.L["WAIT_KILLED"] + ord("h"), result.console
+
+
+# --- who may use the network (#281) ------------------------------------------
+
+MARK = "init's own"
+MARK_LEN = 14 + len(MARK)
+MARKED = f"""
+marked: .tryte 255, 255, 255, 255, 255, 255, 2, 0, 0, 0, 0, 1, 0x88, 0xB5
+        .ascii "{MARK}"
+"""
+
+
+def plain_call(op: int | str, a3: str = "zero", a4: str = "zero") -> str:
+    """A plain call (SYS_CALL) to the network server, as protocol 2 made
+    every call: NT_SEND 0, NT_RECEIVE 1, NT_LISTEN 3."""
+    return f"""
+        CALL_NET
+        li    a2, {op}
+        mv    a3, {a3}
+        mv    a4, {a4}
+        sys"""
+
+
+def test_a_process_not_given_the_network_can_neither_send_nor_read():
+    # Only the network server's parent may open it (init, here program 0,
+    # which opens it only once the child is done), so an ordinary user's
+    # program that finds the server by name is refused frames, though it
+    # may ask the address. No frame of its leaves: the first frame back on
+    # the loopback link is init's own. Under protocol 2 the send went out
+    # and the receive took it back.
+    child = report(
+        "li a0, SYS_SETUID\n        li a1, 100\n        li a2, 100\n"
+        "        li a3, 100\n        sys",
+        f"la s1, frame\n        li s2, {FRAME_LEN}\n" + plain_call(0, "s1", "s2"),
+        "la s1, rbuf\n        li s2, FRAME_MAX\n" + plain_call(1, "s1", "s2"),
+        plain_call(3),
+        plain_call("NT_ADDRESS"),
+        f"la s1, frame\n        li s2, {FRAME_LEN}\n" + net_call("NT_SEND", "s1", "s2"),
+        data=FRAME + "rbuf:   .zero 1800\n",
+    )
+    init = f"""
+        {start(1)}
+        mv    s5, a0
+        {wait_for("s5")}
+        {OPEN_NET}
+        la    s1, marked
+        li    s2, {MARK_LEN}
+        {net_call("NT_SEND", "s1", "s2")}
+        bnez  a0, 9f
+        la    s1, mbuf
+        li    s2, FRAME_MAX
+        {net_call("NT_RECEIVE", "s1", "s2")}
+        mv    s3, a0
+        li    a0, SYS_PUTS
+        la    a1, mbuf + 14
+        sys
+        mv    a0, s3
+9:      {exit_with("a0")}
+{MARKED}
+mbuf:   .zero 1800
+"""
+    result = run_kernel(init, child, net=True, link="loop")
+    e_perm, e_badf = L["E_PERM"], L["E_BADF"]
+    assert said(result)[:6] == [0, e_perm, e_perm, e_perm, 0, e_badf], result.console
+    assert result.code_of(0) == MARK_LEN, result.console
+    assert MARK in result.console and PAYLOAD not in result.console

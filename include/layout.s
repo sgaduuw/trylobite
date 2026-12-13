@@ -413,7 +413,12 @@
                                           # connection's, not the descriptor's
                                           # (TCP connections): 0; E_INVAL (below
                                           # 0) and from servers of anything else
-        .equ  IO_FIRST,  -7               # the lowest IO_ operation
+        .equ  IO_LISTEN, -8               # listen(handle): notify the caller
+                                          # (SYS_NOTIFY) when a read would not
+                                          # wait, in place of any other listener:
+                                          # 0 (the network); E_INVAL from servers
+                                          # of anything else
+        .equ  IO_FIRST,  -8               # the lowest IO_ operation
 
 # Messages for servers (docs/kernel.md, Messages for servers). A message is four words, a2 to
 # a5 as sent; a server answers each call with a reply of four words.
@@ -1100,31 +1105,32 @@
                                           # at its prompt
 
 # Frames come from the network server, which registers as "net" with
-# protocol NET_PROTOCOL and drives SRC_NET. A network call is a call to
-# it with the NT_ operation in a2 and the arguments in a3 and a4; the
-# reply's first word is the result. A frame in the caller's memory is
-# octets, one per tryte, from the Ethernet header on.
-        .equ  NET_PROTOCOL, 2
-        .equ  NT_SEND,    0               # send(frame, n): put n octets on the
-                                          # wire, waiting until they have left: 0;
-                                          # E_INVAL (n outside FRAME_MIN to
-                                          # FRAME_MAX), E_FAULT, E_IO (no link, or
-                                          # an octet that is not one)
-        .equ  NT_RECEIVE, 1               # receive(buffer, size): the next frame
-                                          # to arrive, waiting for one: its length;
-                                          # E_INVAL (size below FRAME_MAX, so that
-                                          # every frame fits), E_FAULT (the frame
-                                          # stays for the next receive), E_IO (no
-                                          # link)
+# protocol NET_PROTOCOL and drives SRC_NET. Anyone may ask its address
+# (NT_ADDRESS, a call); frames pass only through its one descriptor,
+# which NT_OPEN gives to its parent, init, and to no other process. Init
+# keeps it as NET_FD, marked FD_NOINHERIT, and lets only the IP server
+# inherit it, so only the IP server sends and reads frames
+# (docs/kernel.md, The network). Any other call, and NT_OPEN from any
+# other process, is E_PERM. A frame in the caller's memory is octets, one
+# per tryte, from the Ethernet header on. As descriptor calls
+# (SYS_IOCALL), on NET_HANDLE (E_BADF for another):
+# write(frame, n), IO_WRITE: put n octets on the wire, waiting until they
+# have left: 0; E_INVAL (n outside FRAME_MIN to FRAME_MAX), E_FAULT,
+# E_IO (no link, or an octet that is not one).
+# read(buffer, size), IO_READ: the next frame to arrive, waiting for
+# one: its length; E_INVAL (size below FRAME_MAX, so that every frame
+# fits), E_FAULT (the frame stays for the next read), E_IO (no link).
+# listen(), IO_LISTEN: make the caller the listener, in place of any
+# other: 0. For each frame that waits with no read for it, the server
+# notifies the listener (SYS_NOTIFY) once, and keeps the frame for its
+# next read. Another IO_ operation is E_INVAL.
+        .equ  NET_PROTOCOL, 3             # 3: a descriptor, init's to give
+        .equ  NT_OPEN,    0               # open(): the network's descriptor
         .equ  NT_ADDRESS, 2               # address(): 0, then the interface's
                                           # address in the reply's next two words,
                                           # 24 bits each, high half first
-        .equ  NT_LISTEN,  3               # listen(): make the caller the listener,
-                                          # in place of any other: 0. For each
-                                          # frame that waits with no receive for
-                                          # it, the server notifies the listener
-                                          # (SYS_NOTIFY) once, and keeps the frame
-                                          # for its next receive
+        .equ  NET_HANDLE, 0               # the network server's one handle
+        .equ  NET_FD,     NDESC - 2       # where init and the IP server keep it
         .equ  CN_OPEN,    3               # open(): give the caller a descriptor
                                           # for the console: its lowest free one,
                                           # E_MFILE

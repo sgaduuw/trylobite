@@ -13,7 +13,7 @@
 //! nothing.
 //!
 //! Like every server it waits only in its own receive. The network server
-//! notifies it (NOTE_SIGNAL) when a frame waits, and NT_RECEIVE then takes
+//! notifies it (NOTE_SIGNAL) when a frame waits, and IO_READ then takes
 //! the frame at once; a ping's time limit is its alarm (SYS_ALARM), which
 //! comes as NOTE_ALARM, set for the earliest of everything that waits for
 //! a time (`Server::rearm`), as are a UDP receive's, a send's waiting
@@ -259,7 +259,8 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 }
 
 /// Start here (servers/ipd/ipd.s): find the network server, waiting for it
-/// to start, learn its address and listen to it, make the windows the
+/// to start, learn its address and listen on its descriptor (NET_FD,
+/// inherited from init: the only one it gives out), make the windows the
 /// frames pass through (frame.rs), then register, then answer calls for
 /// ever. A second IP server finds the name taken, and leaves with why.
 #[unsafe(no_mangle)]
@@ -277,7 +278,8 @@ pub extern "C" fn ipd_main() -> ! {
     // them: put_n writes the low 24 of each.
     let (hi, lo) = (sys::more(0), sys::more(1));
     srv.mac = Mac { hi: B32::wrapping_from_word(hi), lo: B32::wrapping_from_word(lo) };
-    must(sys::call(SYS_CALL, &[net, NT_LISTEN]));
+    // Frames, and word of them, come through NET_FD, inherited from init.
+    must(sys::call(SYS_IOCALL, &[NET_FD, IO_LISTEN]));
     // frame.rs's accesses are sound because nothing touches a frame
     // before these are made: they are, or the server has ended.
     must(sys::window(Word::ZERO)); // the frame sent,
@@ -415,7 +417,7 @@ impl Server {
     /// The network server has a frame for us: take it, and see what it is.
     fn frame(&mut self) {
         // A failure is negative, and no B32 holds it.
-        let n = frame::receive(self.net).to_usize();
+        let n = frame::receive().to_usize();
         let Some(len) = n.filter(|&n| n >= HDR && n <= FRAME_MAX) else { return };
         match Frame::RECV.get_n(TYPE, 2) {
             T_ARP => arp::input(self, len),

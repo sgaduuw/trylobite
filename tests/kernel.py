@@ -297,35 +297,42 @@ def start(program: int) -> str:
 """
 
 
-# The disk server's descriptor, which DK_OPEN gives only to its parent:
-# program 0, or init in shell.s. OPEN_DISK, in program 0 of a build with
-# the disk server, makes it DISK_FD, as init keeps it; a child spawned
-# after that inherits it. a0 is DISK_FD, or how the open failed.
-OPEN_DISK = """
+def open_device(server: str, op: str, fd: str) -> str:
+    """Open a device server's descriptor, which it gives only to its
+    parent (program 0, or init in shell.s), as descriptor fd, as init
+    keeps it; a child spawned after that inherits it. a0 is fd, or how
+    the open failed."""
+    return f"""
         .gp   USER_GP
-        CALL_DISK
-        li    a2, DK_OPEN
+        CALL_{server.upper()}
+        li    a2, {op}
         sys
         bltz  a0, 1f
         mv    t0, a0
         mv    a1, a0
         li    a0, SYS_DUP2
-        li    a2, DISK_FD
+        li    a2, {fd}
         sys
-        li    t1, DISK_FD
+        li    t1, {fd}
         beq   t0, t1, 1f
         mv    a1, t0
         li    a0, SYS_CLOSE
         sys
-        li    a0, DISK_FD
+        li    a0, {fd}
 1:"""
 
 
-CLOSE_DISK = """
+def close_fd(fd: str) -> str:
+    return f"""
         li    a0, SYS_CLOSE
-        li    a1, DISK_FD
+        li    a1, {fd}
         sys
 """
+
+
+# The disk server's descriptor, as DISK_FD; the network server's, as NET_FD.
+OPEN_DISK = open_device("disk", "DK_OPEN", "DISK_FD")
+OPEN_NET = open_device("net", "NT_OPEN", "NET_FD")
 
 
 def disk_io(
@@ -450,16 +457,18 @@ def build(
 """
         if name in PAGES_SYMBOLS:
             shift += f" + {PAGES_SYMBOLS[name]} - 1"
-    # The file server gets the disk's descriptor as init gives it: program
-    # 0 opens it, the file server inherits it, and program 0 closes it
-    # again, so a test starts with no descriptors, as before.
+    # The file server gets the disk's descriptor, and the IP server the
+    # network's, as init gives them: program 0 opens it, the client
+    # inherits it, and program 0 closes it again, so a test starts with no
+    # descriptors, as before.
+    clients = {"fs": (OPEN_DISK, "DISK_FD"), "ip": (OPEN_NET, "NET_FD")}
     prefix = ""
     for k, name in enumerate(servers, 3):
-        if name == "fs":
-            prefix += OPEN_DISK
+        if name in clients:
+            prefix += clients[name][0]
         prefix += start(k)
-        if name == "fs":
-            prefix += CLOSE_DISK
+        if name in clients:
+            prefix += close_fd(clients[name][1])
     init, prog1, prog2 = (
         one_page(find_servers(p, n), n)
         for n, p in enumerate((prefix + init, prog1, prog2))

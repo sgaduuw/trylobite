@@ -13,6 +13,7 @@ import pytest
 from tests import tcp_peer
 from tests.kernel import (
     EXIT,
+    OPEN_NET,
     ROOT,
     assemble_file,
     bin_disk,
@@ -220,10 +221,13 @@ def frame(label: str, octets: list[int]) -> str:
 
 def put_frame(label: str) -> str:
     """Send the frame at label to the network server, as the IP server
-    sends one: on the loopback link it comes back to the IP server."""
+    sends one: on the loopback link it comes back to the IP server. Program
+    0, the network server's parent, opens its descriptor for it first."""
     return f"""
-        CALL_NET
-        li    a2, NT_SEND
+        {OPEN_NET}
+        li    a0, SYS_IOCALL
+        li    a1, NET_FD
+        li    a2, IO_WRITE
         la    a3, {label}
         li    a4, {label}_n
         sys"""

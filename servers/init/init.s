@@ -257,11 +257,14 @@ init_start:
         add   t0, t0, t1
         lw    t0, 0(t0)
         bltz  t0, 5f                   # what it needs is down: so is it
-2:      lw    t0, ROW_PROG(s0)         # the file server, and only it,
-        li    t1, INIT_FSD             # inherits the disk (init_opendisk)
+2:      lw    t0, ROW_PROG(s0)         # a device's one client inherits
+        li    a1, DISK_FD              # its descriptor (init_opendev):
+        li    t1, INIT_FSD             # the file server the disk's,
+        beq   t0, t1, 7f
+        li    a1, NET_FD               # the IP server the network's
+        li    t1, INIT_IPD
         bne   t0, t1, 8f
-        li    a0, SYS_FDFLAGS
-        li    a1, DISK_FD
+7:      li    a0, SYS_FDFLAGS
         li    a2, 0
         sys
 8:      li    a0, SYS_SPAWN
@@ -269,7 +272,11 @@ init_start:
         sys
         mv    s3, a0                   # s3: its process
         li    a0, SYS_FDFLAGS          # whatever started, nothing else
-        li    a1, DISK_FD              # inherits the disk
+        li    a1, DISK_FD              # inherits either
+        li    a2, FD_NOINHERIT
+        sys
+        li    a0, SYS_FDFLAGS
+        li    a1, NET_FD
         li    a2, FD_NOINHERIT
         sys
         bltz  s3, 3f
@@ -284,11 +291,15 @@ init_start:
         lw    t0, ROW_VERSION(s0)
         bne   a1, t0, 3f               # calls to it would be misread
         sw    s3, 0(s1)
-        lw    t0, ROW_PROG(s0)
+        lw    t0, ROW_PROG(s0)         # a device server: hold its
+        li    a3, DISK_FD              # descriptor for its client
         li    t1, INIT_DISKD
+        beq   t0, t1, 7f
+        li    a3, NET_FD
+        li    t1, INIT_NETD
         bne   t0, t1, 8f
-        mv    a1, s3
-        call  init_opendisk
+7:      mv    a1, s3
+        call  init_opendev
 8:
         la    a1, init_started         # "started fs, process 4"
         lw    a2, ROW_NAME(s0)
@@ -657,14 +668,17 @@ init_startprogs:
         addi  sp, sp, 3
         ret
 
-# init_opendisk: hold the disk server's descriptor, from process a1, as
-# DISK_FD, marked FD_NOINHERIT: DK_OPEN gives it to init alone, and of
-# init's children only the file server inherits it (init_start), so only
-# the file server reads and writes the disk (docs/kernel.md, The disk).
-# Done each time the disk server starts, since one that ends takes its
-# handle with it. A DK_OPEN that fails leaves DISK_FD empty, and the file
-# server without a disk, rather than holding the last server's.
-init_opendisk:
+# init_opendev: hold device server a1's descriptor as descriptor a3,
+# DISK_FD or NET_FD, marked FD_NOINHERIT: DK_OPEN and NT_OPEN give it to
+# init alone, and of init's children only the device's one client
+# inherits it (init_start), the file server the disk's and the IP server
+# the network's (docs/kernel.md, The disk, The network). Done each time
+# the server starts, since one that ends takes its handle with it. An
+# open that fails leaves a3 empty, and the client without the device,
+# rather than holding the last server's.
+        .assert DK_OPEN == NT_OPEN, "init_opendev opens either server the same way"
+init_opendev:
+        mv    t2, a3                   # t2: where it goes
         li    a0, SYS_CALL
         li    a2, DK_OPEN
         sys
@@ -672,20 +686,19 @@ init_opendisk:
         mv    t0, a0
         mv    a1, a0
         li    a0, SYS_DUP2
-        li    a2, DISK_FD
+        mv    a2, t2
         sys
-        li    t1, DISK_FD
-        beq   t0, t1, 1f
+        beq   t0, t2, 1f
         li    a0, SYS_CLOSE
         mv    a1, t0
         sys
 1:      li    a0, SYS_FDFLAGS
-        li    a1, DISK_FD
+        mv    a1, t2
         li    a2, FD_NOINHERIT
         sys
         ret
 8:      li    a0, SYS_CLOSE
-        li    a1, DISK_FD
+        mv    a1, t2
         sys
         ret
 

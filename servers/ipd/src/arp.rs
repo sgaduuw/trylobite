@@ -92,7 +92,7 @@ fn send(srv: &mut Server, op: B32, to: Mac, tpa: B32) -> Result<(), Word> {
     f.put_n(ASPA, srv.addr, 4);
     f.put_mac(ATHA, to);
     f.put_n(ATPA, tpa, 4);
-    frame::send(srv.net, ALEN)
+    frame::send(ALEN)
 }
 
 /// An ARP message in `Frame::RECV`, `len` octets long: learn the sender if

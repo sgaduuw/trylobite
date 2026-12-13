@@ -227,9 +227,9 @@ ends keeps its slot until its parent waits for it, or until the parent
 ends too.
 
 The `IO_` operations `iocall` takes run from `IO_READ` (−1) down to
-`IO_FIRST` (−7): `IO_READ` and `IO_WRITE` (what `read` and `write`
+`IO_FIRST` (−8): `IO_READ` and `IO_WRITE` (what `read` and `write`
 send), `IO_LSEEK` and `IO_READDIR` (files), `IO_SHUTDOWN` and
-`IO_TIMEOUT` (TCP connections, The network) and `IO_WINSIZE` (the
+`IO_TIMEOUT` (TCP connections, The network), `IO_LISTEN` (the network server) and `IO_WINSIZE` (the
 console). A server answers one it does not take with −10.
 
 Process numbers are handed out round-robin, so a number is not reused
@@ -1135,30 +1135,40 @@ The network device (detrytus `docs/platform.md`, page −16) belongs to a
 process, the **network server** (`servers/netd/netd.s`), which drives source
 `SRC_NET` and registers as `net`, protocol `NET_PROTOCOL`. It moves
 Ethernet frames, octets one to a tryte from the header on, and nothing
-above them: ARP, IP and TCP are for a network stack to build on it. A
-call with `NT_SEND`, a frame and its length puts the frame on the wire
-and answers once it has left; with `NT_RECEIVE`, a buffer and its size,
-it answers with the length of the next frame to arrive, holding the call
-until there is one. A receive's buffer must hold the longest frame,
+above them: ARP, IP and TCP are for a network stack to build on it.
+Frames pass only through its descriptor: `IO_WRITE`, a frame and its
+length, puts the frame on the wire and answers once it has left;
+`IO_READ`, a buffer and its size, answers with the length of the next
+frame to arrive, holding the call until there is one. A receive's buffer must hold the longest frame,
 `FRAME_MAX` (19,683, a page) octets, or the call is `E_INVAL` as it arrives, so
 that no frame is ever too long to give. A frame leaves the server only
 when its reader has it: one whose copy to the buffer fails is answered
 `E_FAULT` and stays for the next reader, and so does one whose reader
 ended before its answer; either way it is news to the listener again
-(below). `NT_ADDRESS` gives the interface's address, 24 bits
-in each of the reply's next two words. Frames pass through two block
+(below). `NT_ADDRESS`, a plain call anyone may make, gives the
+interface's address, 24 bits in each of the reply's next two words. Frames pass through two block
 windows of the server's, by DMA, and are copied to and from the caller,
 as the disk server's blocks are. Sends wait their turn one per process,
 and so do readers; a frame that arrives while nobody reads waits in the
 server, and the device keeps nine more behind it. A network stack,
-which must keep taking calls of its own, calls `NT_LISTEN` instead of
-waiting in a receive: the server then notifies it (`notify`) once for
-each frame that waits with nobody reading, and its `NT_RECEIVE` takes
-the frame at once. The server arms the device only while somebody waits
+which must keep taking calls of its own, makes an `IO_LISTEN` call
+instead of waiting in a read: the server then notifies it (`notify`)
+once for each frame that waits with nobody reading, and its `IO_READ`
+takes the frame at once. The server arms the device only while somebody waits
 on it or listens, and an armed device keeps the machine on only while
 some process waits on something, so a machine whose processes have all
 finished still stops. Without a link, sends and receives fail with
 `E_IO`.
+
+Only the IP server may send and read frames, as only the file server
+may use the disk (The disk). The network server gives its descriptor
+(`NT_OPEN`) only to its parent, init, and answers `E_PERM` to every
+other plain call but `NT_ADDRESS`, and to `NT_OPEN` from any other
+process. Init keeps it as `NET_FD`, marked `FD_NOINHERIT`, clears the
+mark just for the spawn of the IP server, and opens it again each time
+the network server starts. So no program can put frames on the wire in
+the IP server's name, read its traffic, or take its frames by listening,
+however it finds the server by name.
 
 Above it, the **IP server** registers as `ip`, protocol `IP_PROTOCOL`:
 the TCP/IP stack. It is Rust, `servers/ipd`, built as the file
