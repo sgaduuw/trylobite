@@ -14,7 +14,7 @@ last test uses the disk server (servers/diskd/diskd.s) instead."""
 
 import pytest
 
-from tests.kernel import new_disk, wait_for
+from tests.kernel import OPEN_DISK, new_disk, wait_for
 from tests.kernel import run as run_kernel
 from tests.test_files import L, report, said
 from tests.test_pipes import PINFO, held
@@ -615,8 +615,9 @@ def test_the_disk_server_finishes_a_read_whose_caller_is_signalled(harts):
         sys
         li    s3, 20
         li    s4, 0
-1:      CALL_DISK
-        li    a2, DK_READ
+1:      li    a0, SYS_IOCALL
+        li    a1, DISK_FD
+        li    a2, IO_READ
         li    a3, 1
         li    a4, V_BLOCK
         sys
@@ -655,7 +656,7 @@ def test_the_disk_server_finishes_a_read_whose_caller_is_signalled(harts):
         li    a0, 1
 3:"""
     )
-    init = report(
+    init = OPEN_DISK + report(  # the clients inherit the disk
         spawn(1, "s1"),
         spawn(1, "s3"),
         spawn(1, "s4"),

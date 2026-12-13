@@ -8,7 +8,7 @@ V_USER."""
 
 import pytest
 
-from tests.kernel import _assemble, exit_with, new_disk, wait_for
+from tests.kernel import OPEN_DISK, _assemble, disk_io, exit_with, new_disk, wait_for
 from tests.kernel import run as run_kernel
 from tools import fs
 from tools.fs import Filesystem, FsError, program_file
@@ -16,8 +16,10 @@ from tools.fs import Filesystem, FsError, program_file
 E_NOPROG = -2  # include/layout.s
 
 
-def run(*args, **kwargs):
-    return run_kernel(*args, disk_server=True, **kwargs)
+def run(init: str, *args, **kwargs):
+    """A run with the disk server, and init holding its descriptor as
+    DISK_FD (OPEN_DISK), for read_into, which its children inherit."""
+    return run_kernel(OPEN_DISK + init, *args, disk_server=True, **kwargs)
 
 
 def program(body: str) -> bytes:
@@ -60,16 +62,12 @@ def disk_blocks(blocks: int = 5, **files: list[int] | str):
 
 def read_into(window: int, block: int) -> str:
     """Make the window, and read block into it from the disk server,
-    process 1."""
+    process 1, through the disk's descriptor (run opens it)."""
     return f"""
         li    a0, SYS_WINDOW
         li    a1, {window}
         sys
-        CALL_DISK
-        li    a2, DK_READ
-        li    a3, {block}
-        li    a4, V_BLOCK + PAGE * {window}
-        sys
+        {disk_io("IO_READ", block, f"V_BLOCK + PAGE * {window}")}
 """
 
 

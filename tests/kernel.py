@@ -297,6 +297,53 @@ def start(program: int) -> str:
 """
 
 
+# The disk server's descriptor, which DK_OPEN gives only to its parent:
+# program 0, or init in shell.s. OPEN_DISK, in program 0 of a build with
+# the disk server, makes it DISK_FD, as init keeps it; a child spawned
+# after that inherits it. a0 is DISK_FD, or how the open failed.
+OPEN_DISK = """
+        .gp   USER_GP
+        CALL_DISK
+        li    a2, DK_OPEN
+        sys
+        bltz  a0, 1f
+        mv    t0, a0
+        mv    a1, a0
+        li    a0, SYS_DUP2
+        li    a2, DISK_FD
+        sys
+        li    t1, DISK_FD
+        beq   t0, t1, 1f
+        mv    a1, t0
+        li    a0, SYS_CLOSE
+        sys
+        li    a0, DISK_FD
+1:"""
+
+
+CLOSE_DISK = """
+        li    a0, SYS_CLOSE
+        li    a1, DISK_FD
+        sys
+"""
+
+
+def disk_io(
+    op: str, block: int | str, buffer: str = "V_BLOCK", fd: str = "DISK_FD"
+) -> str:
+    """A disk call on the disk's descriptor: IO_READ or IO_WRITE of block
+    to or from the page-sized buffer centred at buffer; a0 is how it went.
+    block may be a register (s0, t1, ...) or a number."""
+    load = "mv" if re.fullmatch(r"[sta]\d+", str(block)) else "li"
+    return f"""
+        li    a0, SYS_IOCALL
+        li    a1, {fd}
+        li    a2, {op}
+        {load}    a3, {block}
+        li    a4, {buffer}
+        sys"""
+
+
 # A line of its own, CALL_FS, CALL_DISK or CALL_CONSOLE (a label may lead, a
 # # comment may trail), starts a call to that server in a test program:
 # build expands it to a lookup of the server's name, waiting for it to
@@ -386,9 +433,6 @@ def build(
     after it, all of which init starts first. kernel is
     the file to include for the kernel: a test may give a changed copy of
     include/kernel.s (tests/test_ipc.py)."""
-    init, prog1, prog2 = (
-        one_page(find_servers(p, n), n) for n, p in enumerate((init, prog1, prog2))
-    )
     servers = [
         *(["disk"] if files or disk_server else []),
         *(["fs"] if files else []),
@@ -406,7 +450,20 @@ def build(
 """
         if name in PAGES_SYMBOLS:
             shift += f" + {PAGES_SYMBOLS[name]} - 1"
-    init = "".join(start(k) for k in range(3, 3 + len(servers))) + init
+    # The file server gets the disk's descriptor as init gives it: program
+    # 0 opens it, the file server inherits it, and program 0 closes it
+    # again, so a test starts with no descriptors, as before.
+    prefix = ""
+    for k, name in enumerate(servers, 3):
+        if name == "fs":
+            prefix += OPEN_DISK
+        prefix += start(k)
+        if name == "fs":
+            prefix += CLOSE_DISK
+    init, prog1, prog2 = (
+        one_page(find_servers(p, n), n)
+        for n, p in enumerate((prefix + init, prog1, prog2))
+    )
     source = f"""
         .equ  NPROG, {3 + len(servers)}
         .include "{kernel}"

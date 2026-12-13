@@ -210,6 +210,9 @@ struct Server {
     taken: Option<(usize, Word, Option<Cursor>)>,
     /// The key a listing's cursor moves after, with `taken`.
     listed: Key,
+    /// FS_BLOCK's page, which the disk reads a block into for fsck: its
+    /// centre, or 0 until the first FS_BLOCK takes one from the heap.
+    raw: Word,
 }
 
 /// The server's state, a few pages (the bit sets of which blocks are in
@@ -278,7 +281,7 @@ fn in_block(pos: Word) -> Word {
 /// access time, which is its own best-effort commit (Server::accessed).
 /// Such a call takes no time stamp and does not settle.
 fn reads_only(op: Word) -> bool {
-    matches!(op, IO_READ | IO_LSEEK | IO_READDIR | FS_STAT | FS_GETCWD | FS_STATFS)
+    matches!(op, IO_READ | IO_LSEEK | IO_READDIR | FS_STAT | FS_GETCWD | FS_STATFS | FS_BLOCK)
 }
 
 /// The time of day, as tryfs keeps it.
@@ -292,17 +295,15 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
     trysys::abort()
 }
 
-/// Start here (servers/fsd/fsd.s): find the disk server, waiting for it to
-/// start, then register, then answer calls for ever. A second file
-/// server finds the name taken, and leaves with why.
+/// Start here (servers/fsd/fsd.s): register, then answer calls for
+/// ever. The disk comes as DISK_FD, inherited from init, which checked
+/// the disk server's protocol when it registered; without it every disk
+/// call fails, and there is no filesystem. A second file server finds the
+/// name taken, and leaves with why.
 #[unsafe(no_mangle)]
 pub extern "C" fn fsd_main() -> ! {
     let srv = server();
     sys::call(SYS_NAME, &[sys::addr(b"fsd\0".as_ptr())]);
-    let disk = sys::call(SYS_LOOKUP, &[sys::addr(b"disk\0".as_ptr()), LOOKUP_WAIT]);
-    if disk >= Word::ZERO && sys::more(0) == DISK_PROTOCOL {
-        srv.fs.store.disk = disk;
-    }
     let r = sys::call(SYS_REGISTER, &[sys::addr(b"fs\0".as_ptr()), FS_PROTOCOL]);
     if r < Word::ZERO {
         sys::exit(r);
@@ -440,6 +441,10 @@ impl Server {
     fn call(&mut self, op: Word) -> Result<Word> {
         if op < Word::ZERO {
             return self.io(op);
+        }
+        if op == FS_BLOCK {
+            // The disk as it is: no mount, which fsck may find fails.
+            return self.block();
         }
         self.enter(op)?;
         match op {
@@ -1188,6 +1193,34 @@ impl Server {
     /// statfs(buffer): how full the disk is, as the SF_ words at the
     /// buffer.
     #[inline(never)]
+    /// block(block, buffer): the block as the disk holds it, for fsck,
+    /// which may not call the disk server itself (only the file server has
+    /// its descriptor). Root only: it reads past every file's permissions.
+    /// Not from the windows, whose blocks may be ahead of the disk, but
+    /// into a page of its own, taken from the heap the first time, then
+    /// copied out whole.
+    fn block(&mut self) -> Result<Word> {
+        if !self.who.root() {
+            return Err(E_PERM);
+        }
+        if self.raw == Word::ZERO {
+            let end = sys::call(SYS_BRK, &[BRK_QUERY]);
+            if sys::call(SYS_BRK, &[end + PAGE]) < Word::ZERO {
+                return Err(E_NOMEM);
+            }
+            self.raw = end - BLOCK_T0; // its first tryte at the old break
+        }
+        let r = win::disk(IO_READ, self.a[0], self.raw);
+        if r != Word::ZERO {
+            return Err(r);
+        }
+        let to = self.a[1];
+        if sys::call(SYS_COPYOUT, &[self.caller, self.raw + BLOCK_T0, to + BLOCK_T0, PAGE]) != Word::ZERO {
+            return Err(E_FAULT);
+        }
+        Ok(Word::ZERO)
+    }
+
     fn statfs(&mut self) -> Result<Word> {
         let to = self.a[0];
         Self::aligned(to)?;
