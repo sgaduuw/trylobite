@@ -207,6 +207,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 65 | `spawnas(window, for, args, n, ids)` | as `spawnw` for `window`, `for`, `args` and `n`, its results and its failures, but the child runs as the ids in the record at `ids`, a word-aligned `RA_` record of four words (`RUNAS`, 12 trytes) in the caller's memory: `RA_UID` and `RA_GID`, effective and saved, and `RA_RUID` and `RA_RGID`, real, each `KEEP_ID` (−1) to leave the parent's (the supplementary groups stay the parent's, and the caller's own ids never change). After `spawnw`'s failures, and before anything starts, all four checked together: −12 (`E_FAULT`) for a record not aligned or not all the caller's, −10 (`E_INVAL`) for an id below `KEEP_ID`, −21 (`E_PERM`) for an id named by a caller that is not root. `spawnw` has no register left for a group, and packing one into its `a5` would cap ids at half a word (Users) |
 | 66 | `reserve(pid)` | reserves the lowest free descriptor of process `pid`, whose call the caller holds, for the caller to `fill` before it replies (Descriptors): the descriptor; −9 none free, −2 `pid` is not waiting for the caller |
 | 67 | `fill(pid, fd, handle)` | puts the caller's `handle`, 0 to 242, in descriptor `fd`, which it reserved for the call of `pid` it still holds: `fd`; −10 no such handle, −2 `pid` is not waiting for the caller (its process ended, say: then nobody has the handle), −8 `fd` is not reserved for that call |
+| 68 | `orphaned(pgrp)` | 1 if group `pgrp` is orphaned (no process of it has a living parent outside it, so nothing is left to continue it), else 0; −2 an empty group, −10 out of range |
 
 Numbers 9, 11, 12 and 14 are free: console input, blocks and
 files are not system calls but calls to the console server, the disk
@@ -871,6 +872,11 @@ chose another for its children with `setpgrp(PGRP_CHILDREN, ...)`
 group or one its own family is in. `killpg` signals a group's members,
 those that descend from the sender (or, for a driver, from the process
 it acts for), and `getpgrp` says which group a process is in.
+`orphaned` says whether a group is orphaned, as POSIX has it: no process
+of it has a living parent outside it that could continue it. With no
+sessions, any parent outside the group counts; one that has ended
+counts for nothing, since a process's children are left `NO_PARENT`,
+not handed to init.
 
 The shell starts a foreground job's first program in a new group and
 the rest in that one, all **held** (`PCB_CHELD`, `PCB_HELD`): stopped
@@ -1061,16 +1067,15 @@ reads it (init's group aside) is a background job, and is answered as
 a Unix terminal answers one. If its process ignores `SIGTTIN`, or the
 reading thread blocks it, the read fails with `E_IO` and no signal is
 sent: it would stop nothing, and `E_INTR` would have the reader call
-again for ever. Otherwise the server sends its group `SIGTTIN` and
+again for ever. So too, as on Unix, if its group is orphaned
+(`orphaned`): no process of the group has a living parent outside it,
+so a stop would never be continued. Otherwise the server sends its group `SIGTTIN` and
 answers the read `E_INTR`, whatever `killpg` said: by default that
 stops it, and it reads again once it goes on, in the foreground or to
 be stopped again; a reader that catches it reads again after its
 handler. The server decides before it sends, from `proc` on the
-reader's slot (`PI_SIGIGN`, `PI_SIGMASK`), since what a kill returns
-comes after the signal; a reader gone by then gets `E_IO`. A reader in
-a process group with no parent outside it to set it going (orphaned,
-in POSIX's words) is still sent `SIGTTIN`, where Unix answers `E_IO`:
-a known gap (CONTEXT.md, 2026-12-04, "SIGTTIN the Unix way").
+reader's slot (`PI_SIGIGN`, `PI_SIGMASK`) and `orphaned` on its group, since what a
+kill returns comes after the signal; a reader gone by then gets `E_IO`.
 To see a Ctrl-C while nobody reads, the server reads
 console input into a buffer of its own, but only while a reader waits
 (as much as the readers need) or a foreground process runs (all of it).
