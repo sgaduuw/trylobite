@@ -6,7 +6,9 @@
 //! its bytes, content type and modification time, a 304 if it has not
 //! changed since If-Modified-Since; a directory redirects to its name
 //! with a slash, which serves its index.html. The file goes out in
-//! pieces, so its size is the disk's to bound, not the heap's.
+//! pieces, so its size is the disk's to bound, not the heap's; the first
+//! is read before the head, so a read failing there is answered 503 (out
+//! of memory) or 500, not a 200 with no body.
 //!
 //! It says its URL on standard output, which it then closes, so that a
 //! pipe can hand it on (`httpd -n 1 | fetch -`), and each request on
@@ -729,6 +731,20 @@ fn answer(
         let head = Head { modified: Some(modified), ..Head::default() };
         return write_head(reply, 304, &head);
     }
+    // The file's first piece, read before the head goes out: a read that
+    // fails then (fsd short of a page for its window, say) is answered
+    // with a status that says so, not a 200 with no body (#233). One that
+    // fails later ends the connection short of Content-Length, and the
+    // connection's loop logs why.
+    let first = if reply.body {
+        let want = usize::try_from(meta.len()).map_or(chunk.len(), |n| n.min(chunk.len()));
+        match file.read(&mut chunk[..want]) {
+            Ok(n) => n,
+            Err(e) => return error(reply, status_of(&e, &path, log), Head::default()),
+        }
+    } else {
+        0
+    };
     let head = Head {
         content_type: Some(tryhttp::content_type(path.rsplit('/').next().unwrap_or(""))),
         length: Some(meta.len()),
@@ -737,10 +753,12 @@ fn answer(
     };
     write_head(reply, 200, &head)?;
     if reply.body {
+        send_piece(reply, &chunk[..first])?;
         send_file(reply, &mut file, meta.len(), chunk)?;
     }
     Ok(())
 }
+
 
 /// `name` added to `path`, after a slash.
 fn join(path: &mut String, name: &str) {
@@ -755,25 +773,35 @@ fn lookup(path: &str, log: &Log) -> Result<Metadata, u16> {
     fs::metadata(path).map_err(|e| status_of(&e, path, log))
 }
 
-/// The status for an error looking up or opening `path`: not there (a
-/// name or path too long for any file to have names nothing either),
-/// not `_httpd`'s to read, or anything else, which is logged.
+/// The status for an error looking up, opening or first reading `path`:
+/// not there (a name or path too long for any file to have names nothing
+/// either), not `_httpd`'s to read, out of memory (503), or anything
+/// else (500); those last two are logged.
 fn status_of(e: &io::Error, path: &str, log: &Log) -> u16 {
     match e.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory | io::ErrorKind::InvalidFilename => {
             404
         }
         io::ErrorKind::PermissionDenied => 403,
+        // fsd short of a page, say: it may pass.
+        io::ErrorKind::OutOfMemory => {
+            log_path_error(e, path, log);
+            503
+        }
         _ => {
-            // The path's names are the client's: escaped, so that none
-            // can end the line or start one of its own.
-            let mut line = String::from("httpd: ");
-            escape(&mut line, path.as_bytes());
-            let _ = writeln!(line, ": {e}");
-            log.line(line);
+            log_path_error(e, path, log);
             500
         }
     }
+}
+
+/// Log an error with `path`, whose names are the client's: escaped, so
+/// that none can end the line or start one of its own.
+fn log_path_error(e: &io::Error, path: &str, log: &Log) {
+    let mut line = String::from("httpd: ");
+    escape(&mut line, path.as_bytes());
+    let _ = writeln!(line, ": {e}");
+    log.line(line);
 }
 
 /// The headers of a reply besides its status line, Date and Connection,
@@ -799,6 +827,7 @@ fn reason(code: u16) -> &'static str {
         408 => "Request Timeout",
         431 => "Request Header Fields Too Large",
         501 => "Not Implemented",
+        503 => "Service Unavailable",
         _ => "Internal Server Error",
     }
 }
@@ -885,8 +914,14 @@ fn send_file(reply: &mut Reply, file: &mut File, length: u64, buf: &mut [u8]) ->
             reply.keep = false;
             break;
         }
-        reply.stream.write_all(&buf[..n])?;
-        reply.sent += n as u64;
+        send_piece(reply, &buf[..n])?;
     }
+    Ok(())
+}
+
+/// Send `piece` of the body, counting it in `reply.sent`.
+fn send_piece(reply: &mut Reply, piece: &[u8]) -> io::Result<()> {
+    reply.stream.write_all(piece)?;
+    reply.sent += piece.len() as u64;
     Ok(())
 }
