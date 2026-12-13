@@ -129,9 +129,11 @@ def test_httpd_serves_index_and_types(shell):
     assert parse(replies[2])[2] == "read me\n"
     assert log == (
         f'httpd: 10.0.0.2:49152 - - - "GET / HTTP/1.0" 200 {len(INDEX)} '
-        '"-" "-" host=-\n'
-        'httpd: 10.0.0.2:49153 - - - "GET /logo.png HTTP/1.0" 200 17 "-" "-" host=-\n'
-        'httpd: 10.0.0.2:49154 - - - "GET /README HTTP/1.0" 200 8 "-" "-" host=-\n'
+        '"-" "-" host=- fwd=-\n'
+        'httpd: 10.0.0.2:49153 - - - "GET /logo.png HTTP/1.0" 200 17 "-" "-" '
+        "host=- fwd=-\n"
+        'httpd: 10.0.0.2:49154 - - - "GET /README HTTP/1.0" 200 8 "-" "-" '
+        "host=- fwd=-\n"
     )
 
 
@@ -225,8 +227,8 @@ def test_httpd_statuses(shell):
     _, head_headers, head_body = parse(replies[4])
     _, get_headers, _ = parse(replies[8])
     assert head_headers == get_headers and head_body == ""
-    assert '"HEAD / HTTP/1.0" 200 - "-" "-" host=-\n' in log  # CLF's %b: no bytes
-    assert '"GET" 400 12 "-" "-" host=-\n' in log
+    assert '"HEAD / HTTP/1.0" 200 - "-" "-" host=- fwd=-\n' in log  # CLF's %b: no bytes
+    assert '"GET" 400 12 "-" "-" host=- fwd=-\n' in log
 
 
 def test_httpd_not_modified(shell):
@@ -313,7 +315,8 @@ def test_httpd_serves_after_a_short_file(shell):
     assert sent == "-" or int(sent) < len(big), log
     assert sorted(set(log) - set(cut)) == [
         "httpd: 10.0.0.2:49152: connection reset",
-        f'httpd: 10.0.0.2:49153 - - - "GET / HTTP/1.0" 200 {len(INDEX)} "-" "-" host=-',
+        f'httpd: 10.0.0.2:49153 - - - "GET / HTTP/1.0" 200 {len(INDEX)} "-" "-" '
+        "host=- fwd=-",
     ], log
     assert len(log) == 3, log
 
@@ -352,7 +355,7 @@ def test_httpd_serves_while_another_client_is_silent(shell):
     assert made.read("rep0") == ""
     assert made.read("log") == (
         f'httpd: 10.0.0.2:49153 - - - "GET / HTTP/1.0" 200 {len(INDEX)} '
-        '"-" "-" host=-\n'
+        '"-" "-" host=- fwd=-\n'
     )
 
 
@@ -556,8 +559,8 @@ def test_httpd_cuts_off_a_partial_head(shell):
     made = run_line(shell, disk, line, max_steps=FAST)
     assert (made.read("rep1"), made.read("rep2")) == ("", "")
     assert made.read("log") == (
-        'httpd: 10.0.0.2:49152 - - - "GET / HTTP/1.1" 408 - "-" "-" host=-\n'
-        'httpd: 10.0.0.2:49153 - - - "GET / HTTP/1.1" 408 - "-" "-" host=-\n'
+        'httpd: 10.0.0.2:49152 - - - "GET / HTTP/1.1" 408 - "-" "-" host=- fwd=-\n'
+        'httpd: 10.0.0.2:49153 - - - "GET / HTTP/1.1" 408 - "-" "-" host=- fwd=-\n'
     )
 
 
@@ -792,15 +795,15 @@ def test_httpd_logs_control_characters_escaped(shell):
     _, log, _ = serve(shell, disk, 2)
     assert log == (
         'httpd: 10.0.0.2:49152 - - - "GET /a\\x0dhttpd:\\x1b[2J\\x22x HTTP/1.0" 404 10 '
-        '"-" "-" host=x\\x01\\x22y\n'
+        '"-" "-" host=x\\x01\\x22y fwd=-\n'
         f'httpd: 10.0.0.2:49153 - - - "GET / HTTP/1.0" 200 {len(INDEX)} '
-        '"-" "-" host=-\n'
+        '"-" "-" host=- fwd=-\n'
     )
 
 
 def test_httpd_logs_the_combined_log_format(shell):
     # FROM - - TIME "REQUEST LINE" STATUS BYTES "REFERER" "USER-AGENT"
-    # host=HOST. The clock is unset, so TIME is a bare `-`; the referer,
+    # host=HOST fwd=FWD. The clock is unset, so TIME is a bare `-`; the referer,
     # user agent and host are escaped as the request line is (a `"` and
     # a `\\` as \xHH, as is each byte of a UTF-8 character), and `-` when
     # a request has none, or none that parsed (400, 431).
@@ -824,13 +827,15 @@ def test_httpd_logs_the_combined_log_format(shell):
     _, log, _ = serve(shell, disk, 6)
     assert log == (
         f'httpd: 10.0.0.2:49152 - - - "GET / HTTP/1.0" 200 {len(INDEX)} '
-        '"http://a.test/\\x22x\\x5c" "curl/8.7.1 (caf\\xc3\\xa9)" host=example.org\n'
+        '"http://a.test/\\x22x\\x5c" "curl/8.7.1 (caf\\xc3\\xa9)" '
+        "host=example.org fwd=-\n"
         f'httpd: 10.0.0.2:49153 - - - "GET / HTTP/1.0" 200 {len(INDEX)} '
-        '"one" "-" host=-\n'
-        'httpd: 10.0.0.2:49154 - - - "GET /nope HTTP/1.0" 404 10 "-" "ua" host=-\n'
-        'httpd: 10.0.0.2:49155 - - - "HEAD / HTTP/1.0" 200 - "-" "-" host=-\n'
-        'httpd: 10.0.0.2:49156 - - - "GET" 400 12 "-" "-" host=-\n'
-        'httpd: 10.0.0.2:49157 - - - "GET / HTTP/1.0" 431 32 "-" "-" host=-\n'
+        '"one" "-" host=- fwd=-\n'
+        'httpd: 10.0.0.2:49154 - - - "GET /nope HTTP/1.0" 404 10 "-" "ua" '
+        "host=- fwd=-\n"
+        'httpd: 10.0.0.2:49155 - - - "HEAD / HTTP/1.0" 200 - "-" "-" host=- fwd=-\n'
+        'httpd: 10.0.0.2:49156 - - - "GET" 400 12 "-" "-" host=- fwd=-\n'
+        'httpd: 10.0.0.2:49157 - - - "GET / HTTP/1.0" 431 32 "-" "-" host=- fwd=-\n'
     ), log
 
 
@@ -843,8 +848,8 @@ def test_httpd_logs_a_dash_for_an_empty_request_line(shell):
     made = run_line(shell, disk, line, max_steps=FAST)
     assert made.read("rep1") == ""
     assert made.read("log") == (
-        'httpd: 10.0.0.2:49153 - - - "-" 400 12 "-" "-" host=-\n'
-        'httpd: 10.0.0.2:49154 - - - "-" 400 12 "-" "-" host=-\n'
+        'httpd: 10.0.0.2:49153 - - - "-" 400 12 "-" "-" host=- fwd=-\n'
+        'httpd: 10.0.0.2:49154 - - - "-" 400 12 "-" "-" host=- fwd=-\n'
     )
 
 
@@ -855,8 +860,51 @@ def test_httpd_logs_a_host_with_spaces_escaped(shell):
     _, log, _ = serve(shell, disk, 1)
     assert log == (
         f'httpd: 10.0.0.2:49152 - - - "GET / HTTP/1.0" 200 {len(INDEX)} '
-        '"-" "-" host=a\\x20\\x20b\n'
+        '"-" "-" host=a\\x20\\x20b fwd=-\n'
     ), log
+
+
+LOG_LINE = re.compile(
+    r'^httpd: (?P<from>\S+) - - (?:-|\[[^\]]*\]) "[^"]*" \d+ \S+ '
+    r'"[^"]*" "[^"]*" host=\S+ fwd=(?P<fwd>\S+)$'
+)
+
+
+def log_fields(log: str) -> list[tuple[str, str]]:
+    """FROM and FWD of each line of an access log, parsed, in order."""
+    fields = []
+    for line in log.splitlines():
+        m = LOG_LINE.match(line)
+        assert m, line
+        fields.append((m["from"], m["fwd"]))
+    return fields
+
+
+def test_httpd_logs_x_forwarded_for_whole_and_escaped(shell):
+    # Behind a proxy or NAT, FROM is always the proxy's: fwd= keeps what
+    # the request says it forwarded for, whole, recorded but not trusted
+    # (#274). A list of hops stays one field, its spaces escaped as host's
+    # are; several header lines join with `, `, as HTTP reads them; a
+    # control byte, `"` or `\` is escaped; and FROM is the connection's
+    # whatever the header says.
+    disk = www_disk(
+        FILES,
+        requests=[
+            get("/", headers="X-Forwarded-For: 192.0.2.7\r\n"),
+            get("/"),
+            get("/", headers="x-forwarded-for: 192.0.2.7, 198.51.100.1, 10.0.0.1\r\n"),
+            get("/", headers="X-Forwarded-For: a\r\nX-Forwarded-For: b\r\n"),
+            get("/", headers='X-Forwarded-For: 1\x01"\\2\r\n'),
+        ],
+    )
+    _, log, _ = serve(shell, disk, 5)
+    assert log_fields(log) == [
+        ("10.0.0.2:49152", "192.0.2.7"),
+        ("10.0.0.2:49153", "-"),
+        ("10.0.0.2:49154", "192.0.2.7,\\x20198.51.100.1,\\x2010.0.0.1"),
+        ("10.0.0.2:49155", "a,\\x20b"),
+        ("10.0.0.2:49156", "1\\x01\\x22\\x5c2"),
+    ], log
 
 
 def test_httpd_logs_the_headers_of_a_refused_path(shell):
@@ -867,7 +915,7 @@ def test_httpd_logs_the_headers_of_a_refused_path(shell):
     _, log, _ = serve(shell, disk, 1)
     assert log == (
         'httpd: 10.0.0.2:49152 - - - "GET /../etc/passwd HTTP/1.0" 400 12 '
-        '"r" "u" host=h\n'
+        '"r" "u" host=h fwd=-\n'
     ), log
 
 
@@ -899,7 +947,8 @@ def test_httpd_logs_a_long_decoded_name_escaped(shell):
     _, log, _ = serve(shell, disk, 1)
     assert not any(line.startswith("httpd: 10.0.0.9") for line in log.splitlines()), log
     assert log == (
-        f'httpd: 10.0.0.2:49152 - - - "GET /{name} HTTP/1.0" 404 10 "-" "-" host=-\n'
+        f'httpd: 10.0.0.2:49152 - - - "GET /{name} HTTP/1.0" 404 10 "-" "-" '
+        "host=- fwd=-\n"
     ), log
 
 
@@ -939,7 +988,7 @@ def logged(console: str) -> list[tuple[str, str]]:
     """The host and request line of each request httpd logged."""
     found = re.findall(
         r'^httpd: 10\.0\.0\.2:\d+ - - (?:-|\[[^\]]*\]) "([^"]*)" \d+ \S+ '
-        r'"[^"]*" "[^"]*" host=(\S+)$',
+        r'"[^"]*" "[^"]*" host=(\S+) fwd=\S+$',
         console,
         re.M,
     )

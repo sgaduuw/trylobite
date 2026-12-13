@@ -2146,16 +2146,23 @@ reply's status line says `HTTP/1.1`, and the connection stays open for
 the next request unless the reply says `Connection: close` (below), as
 it does to an `HTTP/1.0` request. Each request is logged on standard error in the Combined Log
 Format, `httpd: FROM - - [TIME] "REQUEST LINE" STATUS BYTES "REFERER"
-"USER-AGENT" host=HOST`. TIME is UTC, as `15/Jan/2027:08:00:00 +0000`,
+"USER-AGENT" host=HOST fwd=FWD`. FROM is the address and port of the
+connection, which behind a reverse proxy or the emulator's NAT is
+always the proxy's or the gateway's; FWD is the request's
+`X-Forwarded-For` as sent, several such lines joined with `, `, which
+the proxy usually adds and which tells visitors apart. It is recorded,
+not trusted: any client can send one, so FROM stays the connection's and
+the reader judges which hops to believe. TIME is UTC, as `15/Jan/2027:08:00:00 +0000`,
 taken when the request's head has arrived, so a keep-alive connection's
 later requests each carry their own (a bare `-` for a clock that is
 unset). BYTES is `-` when none were sent. Each
-of REQUEST LINE, REFERER, USER-AGENT and HOST is `-` when the request
+of REQUEST LINE, REFERER, USER-AGENT, HOST and FWD is `-` when the request
 lacks it or it is empty, and every byte outside printable ASCII, and `"`
-and `\`, is `\xHH`, so a client cannot forge a line; HOST, the one
-field outside quotes, has its spaces escaped as `\x20` too, so that
-`host=(\S+)` reads it whole. A request that did not parse (a `400` for
-its request line, a `431`) has `-` for its referer, user agent and host;
+and `\`, is `\xHH`, so a client cannot forge a line; HOST and FWD, the
+fields outside quotes, have their spaces escaped as `\x20` too, so that
+`host=(\S+)` and `fwd=(\S+)` read them whole. A request that did not
+parse (a `400` for its request line, a `431`) has `-` for its referer,
+user agent, host and forwarded-for;
 a `400` for a path that climbs out of the root parsed, and logs its own.
 
 **A refused config.** httpd says why on standard error and exits 1,
