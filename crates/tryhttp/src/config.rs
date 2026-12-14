@@ -6,6 +6,7 @@ use crate::normalise_host;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
+use core::time::Duration;
 use trynum::Word;
 
 pub const DEFAULT_ROOT: &str = "/var/www";
@@ -36,6 +37,10 @@ pub struct Config {
     /// Bytes of one file's body kept at most (`cache_file`, in KiB); a
     /// longer file is read from the disk each time, in pieces.
     pub cache_file: usize,
+    /// How long a kept file goes out without being looked up to see
+    /// that it has not changed (`recheck`, in seconds); zero looks every
+    /// time.
+    pub recheck: Duration,
 }
 
 #[cfg_attr(test, derive(Debug))]
@@ -144,6 +149,9 @@ pub fn config<'a>(vars: impl Iterator<Item = (&'a str, &'a str)>) -> Result<Conf
     // The cache in KiB: room for a small site's pages and styles, not its
     // downloads, which stream as before.
     let (mut cache, mut cache_file) = (2048, 256);
+    // Look a kept file up on every request, unless told it changes
+    // seldom enough to send it unchecked for a while.
+    let mut recheck = 0;
     let mut partials: Vec<Partial> = Vec::new();
     for (key, value) in vars {
         match key {
@@ -152,6 +160,7 @@ pub fn config<'a>(vars: impl Iterator<Item = (&'a str, &'a str)>) -> Result<Conf
             "keepalive" => keepalive = number(key, value, 0, 600)?,
             "cache" => cache = number(key, value, 0, 65_536)?,
             "cache_file" => cache_file = number(key, value, 0, 65_536)?,
+            "recheck" => recheck = number(key, value, 0, 86_400)?,
             _ => {}
         }
         if key == "wwwroot" {
@@ -218,6 +227,7 @@ pub fn config<'a>(vars: impl Iterator<Item = (&'a str, &'a str)>) -> Result<Conf
         keepalive,
         cache: cache as usize * 1024,
         cache_file: cache_file as usize * 1024,
+        recheck: Duration::from_secs(recheck.into()),
     })
 }
 
@@ -268,6 +278,7 @@ mod tests {
         assert!(c.vhosts.is_empty());
         assert_eq!((c.workers, c.timeout, c.keepalive), (8, 10, 5));
         assert_eq!((c.cache, c.cache_file), (2048 * 1024, 256 * 1024));
+        assert_eq!(c.recheck, Duration::ZERO);
     }
 
     #[test]
@@ -284,6 +295,20 @@ mod tests {
                 })
             );
         }
+    }
+
+    #[test]
+    fn recheck() {
+        let c = cfg(&[("recheck", "86400")]).unwrap();
+        assert_eq!(c.recheck, Duration::from_secs(86_400));
+        assert_eq!(
+            cfg(&[("recheck", "86401")]),
+            Err(ConfigError::BadNumber {
+                key: "recheck".into(),
+                min: 0,
+                max: 86400
+            })
+        );
     }
 
     #[test]
