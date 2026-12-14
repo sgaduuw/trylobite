@@ -53,11 +53,9 @@ def test_a_hart_outside_the_middle_nine_is_not_started():
 
 
 def test_a_removed_hart_can_come_back():
-    # Hart 1 is gone by about time 250000 (it leaves at its next pick;
-    # 2026-12-03 it had stopped by 250000 at one build and only by 255000
-    # at the next, which moved code alone). It must have stopped when the
-    # plug comes, or start_hart passes over the event, so the plug comes
-    # at 300000; the work lasts past its return.
+    # Hart 1 has stopped well before the plug at 300000 (it leaves at its
+    # next pick), so this is a plain return; a plug while it still
+    # leaves is the next test's. The work lasts past its return.
     longer = spin_then_hart(200_000)
     result = run(
         SPAWN_BOTH,
@@ -72,6 +70,28 @@ def test_a_removed_hart_can_come_back():
     left = lines.index("trylobite: hart 1 left")
     joined = lines.index("trylobite: hart 1 joined")
     assert left < joined
+
+
+def test_a_hart_plugged_in_again_while_it_leaves_comes_back():
+    # The plug comes 1000 ticks after the unplug, while hart 1 is still
+    # leaving (2026-12-14 it had stopped by 160000 but not by 151000):
+    # detrytus keeps the plug until the hart has stopped, then says it was
+    # added, and the kernel starts it (#178). Before, the plug was dropped
+    # and the hart stayed gone.
+    longer = spin_then_hart(200_000)
+    result = run(
+        SPAWN_BOTH,
+        longer,
+        longer,
+        harts=3,
+        unplug=[(150_000, 1)],
+        plug=[(151_000, 1)],
+    )
+    assert result.exit_code == 0
+    lines = result.console.splitlines()
+    left = lines.index("trylobite: hart 1 left")
+    assert "trylobite: hart 1 joined" in lines, result.console
+    assert left < lines.index("trylobite: hart 1 joined")
 
 
 def test_an_event_wakes_hart_0_when_it_has_nothing_to_do():
