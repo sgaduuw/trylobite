@@ -2117,11 +2117,15 @@ environment, which is the file's keys:
 # timeout the seconds a request head may take, and a write may wait (1 to 600);
 # keepalive the seconds an idle connection is kept for another request
 # (0 to 600, 0 closes after every reply); it gives way within a second
-# to a client that waits, or when the port holds all it may. Their
-# defaults:
+# to a client that waits, or when the port holds all it may. cache is
+# the KiB of files httpd keeps in memory between requests (0 to 65536,
+# 0 keeps none), cache_file the KiB of the largest file it keeps (0 to
+# 65536); a larger file is read from the disk each time. Their defaults:
 #   workers=8
 #   timeout=10
 #   keepalive=5
+#   cache=2048
+#   cache_file=256
 svc.cmd=httpd
 svc.disabled=1
 ```
@@ -2134,6 +2138,22 @@ tree: `/var/www` and its directories root's, mode 755, its files root's,
 mode 644, each file as its bytes (a tryte a byte, as httpd sends them)
 and each name as its UTF-8 (a placeholder `index.html` ships).
 Changing the keys takes `svctl restart httpd`.
+
+**The file cache** (#293). httpd keeps the bodies of the files it
+serves, at most `cache` KiB in all and none over `cache_file`, and
+drops those used least recently to make room. Every request still
+looks the file up, and a kept body goes out only if the file's inode,
+length, mtime and ctime are what they were when it was read: any write,
+chmod or chown moves the ctime, and the times are to the nanosecond, so
+a changed file is read again on the next request. A file is kept only
+when a second look-up after reading it finds it unchanged, and only
+when the heap has room for it whole (`try_reserve`); otherwise it
+streams as below. A kept body is shared by the workers sending it, so
+one the cache drops lives until the last of them is done. The heap
+never shrinks, so a full cache holds its pages for good. What it saves
+is fsd's open and reads, not its look-up, which is most of fsd's work
+for a small page: fsd's time per repeated request of a 56 KB page fell
+from 59,497 to 37,522 (tests/test_httpd.py, measured 2026-12-14).
 
 What it serves: GET and HEAD (others `405` with `Allow`); a file with a
 `Content-Type` by its extension, `Content-Length` and `Last-Modified`

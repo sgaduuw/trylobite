@@ -10,6 +10,12 @@
 //! is read before the head, so a read failing there is answered 503 (out
 //! of memory) or 500, not a 200 with no body.
 //!
+//! Files of at most `cache_file` KiB (256 if not given) are read whole
+//! and kept, `cache` KiB of them at most (2048; 0 keeps none), the least
+//! recently used dropped to make room: a request for a kept file looks
+//! it up and sends it from memory, with no open or read, while its
+//! inode, length, mtime and ctime are what they were (#293).
+//!
 //! It says its URL on standard output, which it then closes, so that a
 //! pipe can hand it on (`httpd -n 1 | fetch -`), and each request on
 //! standard error in the Combined Log Format, `httpd: FROM - - [TIME]
@@ -78,7 +84,8 @@ extern crate alloc;
 
 use alloc::collections::VecDeque;
 use core::fmt::Write as _;
-use tryhttp::{Config, Request};
+use tryhttp::{Cache, Config, Request};
+use trynum::Word;
 use trystd::fs::{self, File, Metadata};
 use trystd::net::{self, SocketAddrV4, TcpListener, TcpStream};
 use trystd::prelude::*;
@@ -209,9 +216,33 @@ impl Log {
     }
 }
 
+/// A file's body as the cache keeps it, shared by the workers sending
+/// it: a body the cache drops lives on until the last of them is done.
+type Body = Arc<Vec<u8>>;
+
+/// What a file was when its body was read: any change to it moves its
+/// ctime (a chmod or chown too), a new file at its path has another
+/// inode, and the times are to the nanosecond, so a body is sent again
+/// only for the same stamp (#293).
+#[derive(Clone, Copy, PartialEq)]
+struct Stamp {
+    ino: Word,
+    len: Word,
+    modified: Option<SystemTime>,
+    changed: SystemTime,
+}
+
+impl Stamp {
+    fn of(m: &Metadata) -> Stamp {
+        Stamp { ino: m.ino_w(), len: m.len_w(), modified: m.modified().ok(), changed: m.changed() }
+    }
+}
+
 /// What main, the workers and the logger share.
 struct Shared {
     config: Config,
+    /// Files' bodies, kept between requests (#293).
+    cache: Mutex<Cache<Stamp, Body>>,
     /// Accepted connections, for the workers; closed when httpd ends.
     conns: Queue<(TcpStream, SocketAddrV4)>,
     log: Log,
@@ -301,6 +332,7 @@ fn run() -> Result<i32, Message> {
         held: AtomicUsize::new(0),
         limit,
         logger: Mutex::new(None),
+        cache: Mutex::new(Cache::new(config.cache, config.cache_file)),
         config,
     });
     let theirs = shared.clone();
@@ -477,7 +509,8 @@ fn serve(
             (_, None) => error(&mut reply, 431, Head::default()),
             (_, Some(Err(refusal))) => error(&mut reply, refusal.status(), Head::default()),
             (_, Some(Ok(r))) => {
-                answer(&mut reply, r, config.root_for(host_of(request)), &shared.log, chunk)
+                let root = config.root_for(host_of(request));
+                answer(&mut reply, r, root, shared, chunk)
             }
         };
         let (status, sent, keep) = (reply.status, reply.sent, reply.keep);
@@ -686,9 +719,10 @@ fn answer(
     reply: &mut Reply,
     r: &Request,
     root: &str,
-    log: &Log,
+    shared: &Shared,
     chunk: &mut [u8],
 ) -> io::Result<()> {
+    let log = &shared.log;
     if r.method != "GET" && r.method != "HEAD" {
         let allow = Head { allow: true, ..Head::default() };
         return error(reply, 405, allow);
@@ -721,6 +755,12 @@ fn answer(
         Ok(m) => m,
         Err(code) => return error(reply, code, Head::default()),
     };
+    let stamp = Stamp::of(&meta);
+    let kept = shared.cache.lock().unwrap_or_else(PoisonError::into_inner).get(&path, &stamp);
+    if let Some(body) = kept {
+        // The same file as when it was read: no open, no reads (#293).
+        return send_body(reply, r, &path, &meta, &body);
+    }
     let mut file = match File::open(&path) {
         Ok(file) => file,
         Err(e) => return error(reply, status_of(&e, &path, log), Head::default()),
@@ -730,6 +770,30 @@ fn answer(
     if since.is_some_and(|t| t >= modified) {
         let head = Head { modified: Some(modified), ..Head::default() };
         return write_head(reply, 304, &head);
+    }
+    // A file the cache may keep is read whole, before the head goes out,
+    // and kept if it is still what it was when looked up (its first
+    // read failing is answered as below). One the heap has no room for
+    // goes out in pieces, as a longer one does.
+    let whole = usize::try_from(meta.len()).ok().filter(|&n| {
+        reply.body && shared.cache.lock().unwrap_or_else(PoisonError::into_inner).fits(n)
+    });
+    if let Some(n) = whole {
+        let body = match read_whole(&mut file, n) {
+            Ok(Some(body)) => Some(body),
+            Ok(None) => None,
+            Err(e) => return error(reply, status_of(&e, &path, log), Head::default()),
+        };
+        if let Some(body) = body {
+            let body = Body::new(body);
+            // Looked up again: a change between the first look and the
+            // end of the read moves the ctime, or the inode.
+            if body.len() == n && fs::metadata(&path).is_ok_and(|m| Stamp::of(&m) == stamp) {
+                let mut cache = shared.cache.lock().unwrap_or_else(PoisonError::into_inner);
+                cache.put(&path, stamp, body.clone(), n);
+            }
+            return send_body(reply, r, &path, &meta, &body);
+        }
     }
     // The file's first piece, read before the head goes out: a read that
     // fails then (fsd short of a page for its window, say) is answered
@@ -759,6 +823,60 @@ fn answer(
     Ok(())
 }
 
+/// Answer with `body`, the file at `path` read whole: 304 if it has not
+/// changed since If-Modified-Since, else 200 and the body, in pieces of
+/// CHUNK as a streamed file goes. A body shorter than the file's length
+/// ends the connection after it, which tells the client.
+fn send_body(
+    reply: &mut Reply,
+    r: &Request,
+    path: &str,
+    meta: &Metadata,
+    body: &[u8],
+) -> io::Result<()> {
+    let modified = meta.modified()?.unix_seconds();
+    let since = r.if_modified_since.and_then(tryhttp::parse_http_date);
+    if since.is_some_and(|t| t >= modified) {
+        let head = Head { modified: Some(modified), ..Head::default() };
+        return write_head(reply, 304, &head);
+    }
+    let head = Head {
+        content_type: Some(tryhttp::content_type(path.rsplit('/').next().unwrap_or(""))),
+        length: Some(meta.len()),
+        modified: Some(modified),
+        ..Head::default()
+    };
+    write_head(reply, 200, &head)?;
+    if reply.body {
+        for piece in body.chunks(CHUNK) {
+            send_piece(reply, piece)?;
+        }
+        if reply.sent < meta.len() {
+            reply.keep = false;
+        }
+    }
+    Ok(())
+}
+
+/// The file's bytes from where it is to its end or `len` of them, read
+/// into a buffer of their own; None when the heap has no room for one.
+fn read_whole(file: &mut File, len: usize) -> io::Result<Option<Vec<u8>>> {
+    let mut body = Vec::new();
+    if body.try_reserve_exact(len).is_err() {
+        return Ok(None);
+    }
+    body.resize(len, 0);
+    let mut got = 0;
+    while got < len {
+        let n = file.read(&mut body[got..])?;
+        if n == 0 {
+            break;
+        }
+        got += n;
+    }
+    body.truncate(got);
+    Ok(Some(body))
+}
 
 /// `name` added to `path`, after a slash.
 fn join(path: &mut String, name: &str) {

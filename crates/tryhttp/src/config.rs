@@ -30,6 +30,12 @@ pub struct Config {
     pub timeout: u32,
     /// Seconds an idle connection is kept for another request.
     pub keepalive: u32,
+    /// Bytes of files' bodies kept in memory at most, in all (`cache`,
+    /// in KiB); 0 keeps none.
+    pub cache: usize,
+    /// Bytes of one file's body kept at most (`cache_file`, in KiB); a
+    /// longer file is read from the disk each time, in pieces.
+    pub cache_file: usize,
 }
 
 #[cfg_attr(test, derive(Debug))]
@@ -135,12 +141,17 @@ fn number(key: &str, value: &str, min: u32, max: u32) -> Result<u32, ConfigError
 pub fn config<'a>(vars: impl Iterator<Item = (&'a str, &'a str)>) -> Result<Config, ConfigError> {
     let mut wwwroot = DEFAULT_ROOT.to_string();
     let (mut workers, mut timeout, mut keepalive) = (8, 10, 5);
+    // The cache in KiB: room for a small site's pages and styles, not its
+    // downloads, which stream as before.
+    let (mut cache, mut cache_file) = (2048, 256);
     let mut partials: Vec<Partial> = Vec::new();
     for (key, value) in vars {
         match key {
             "workers" => workers = number(key, value, 1, 24)?,
             "timeout" => timeout = number(key, value, 1, 600)?,
             "keepalive" => keepalive = number(key, value, 0, 600)?,
+            "cache" => cache = number(key, value, 0, 65_536)?,
+            "cache_file" => cache_file = number(key, value, 0, 65_536)?,
             _ => {}
         }
         if key == "wwwroot" {
@@ -205,6 +216,8 @@ pub fn config<'a>(vars: impl Iterator<Item = (&'a str, &'a str)>) -> Result<Conf
         workers: workers as usize,
         timeout,
         keepalive,
+        cache: cache as usize * 1024,
+        cache_file: cache_file as usize * 1024,
     })
 }
 
@@ -254,6 +267,23 @@ mod tests {
         assert_eq!(c.wwwroot, "/var/www");
         assert!(c.vhosts.is_empty());
         assert_eq!((c.workers, c.timeout, c.keepalive), (8, 10, 5));
+        assert_eq!((c.cache, c.cache_file), (2048 * 1024, 256 * 1024));
+    }
+
+    #[test]
+    fn cache_sizes() {
+        let c = cfg(&[("cache", "0"), ("cache_file", "65536")]).unwrap();
+        assert_eq!((c.cache, c.cache_file), (0, 65536 * 1024));
+        for key in ["cache", "cache_file"] {
+            assert_eq!(
+                cfg(&[(key, "65537")]),
+                Err(ConfigError::BadNumber {
+                    key: key.into(),
+                    min: 0,
+                    max: 65536
+                })
+            );
+        }
     }
 
     #[test]

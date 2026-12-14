@@ -5,7 +5,9 @@
 
 extern crate alloc;
 
+mod cache;
 mod path;
+pub use cache::*;
 pub use path::*;
 mod config;
 mod date;

@@ -10,10 +10,14 @@
 # timeout the seconds a request head may take, and a write may wait (1 to 600);
 # keepalive the seconds an idle connection is kept for another request
 # (0 to 600, 0 closes after every reply); it gives way within a second
-# to a client that waits, or when the port holds all it may. Their
-# defaults:
+# to a client that waits, or when the port holds all it may. cache is
+# the KiB of files httpd keeps in memory between requests (0 to 65536,
+# 0 keeps none), cache_file the KiB of the largest file it keeps (0 to
+# 65536); a larger file is read from the disk each time. Their defaults:
 #   workers=8
 #   timeout=10
 #   keepalive=5
+#   cache=2048
+#   cache_file=256
 svc.cmd=httpd
 svc.disabled=1
