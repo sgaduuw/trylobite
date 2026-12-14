@@ -73,16 +73,28 @@ fn cmp_trits(a: i128, b: i128) -> std::cmp::Ordering {
     std::cmp::Ordering::Equal
 }
 
-fn tritwise(a: i128, b: i128, f: fn(i8, i8) -> i8) -> i128 {
-    let (ta, tb) = (padded(a, WORD_TRITS), padded(b, WORD_TRITS));
+/// `f` on each pair of trits of `a` and `b`, `width` trits each.
+fn tritwise(a: i128, b: i128, width: usize, f: fn(i8, i8) -> i8) -> i128 {
+    let (ta, tb) = (padded(a, width), padded(b, width));
     let out: Vec<i8> = ta.iter().zip(&tb).map(|(&x, &y)| f(x, y)).collect();
     value(&out)
 }
 
-/// Right shift as the ISA defines it: the low n trits dropped.
-fn drop_low(a: i128, n: usize) -> i128 {
-    let ts = padded(a, WORD_TRITS);
-    if n >= WORD_TRITS { 0 } else { value(&ts[n..]) }
+/// Right shift as the ISA defines it: the low n trits of `width`
+/// dropped.
+fn drop_low(a: i128, n: usize, width: usize) -> i128 {
+    let ts = padded(a, width);
+    if n >= width { 0 } else { value(&ts[n..]) }
+}
+
+/// Left shift: n zero trits below `width` trits, the top n lost.
+fn push_low(a: i128, n: usize, width: usize) -> i128 {
+    if n >= width {
+        return 0;
+    }
+    let mut ts = vec![0; n];
+    ts.extend_from_slice(&padded(a, width)[..width - n]);
+    value(&ts)
 }
 
 fn trunc_div(a: i128, b: i128) -> (i128, i128) {
@@ -116,6 +128,13 @@ impl Rng {
                 v.clamp(-max, max)
             }
             2 => ((r >> 8) as i128 % 20_000 - 10_000).clamp(-max, max),
+            // A double word's halves at a word's edges, so that carries
+            // between them and products past a word come up often.
+            3 if max == half(DWORD_TRITS) => {
+                let wmax = half(WORD_TRITS);
+                let edge = |k: u128| [wmax, -wmax, wmax - 1, -wmax + 1, 0, 1, -1, wmax / 2][k as usize % 8];
+                edge(r >> 8) * pow3(WORD_TRITS) + edge(r >> 12)
+            }
             _ => ((r >> 4) as i128).rem_euclid(span) - max,
         }
     }
@@ -246,13 +265,13 @@ fn word_matches_the_trit_model() {
         chk!(wi(x.max(y)), a.max(b), "max {}", ctx());
         chk!(
             wi(x.tmin(y)),
-            tritwise(a, b, |s, t| s.min(t)),
+            tritwise(a, b, WORD_TRITS, |s, t| s.min(t)),
             "tmin {}",
             ctx()
         );
         chk!(
             wi(x.tmax(y)),
-            tritwise(a, b, |s, t| s.max(t)),
+            tritwise(a, b, WORD_TRITS, |s, t| s.max(t)),
             "tmax {}",
             ctx()
         );
@@ -266,7 +285,7 @@ fn word_matches_the_trit_model() {
         chk!(wi(x.shl_trits(n)), shl, "shl_trits {n} {}", ctx());
         chk!(
             wi(x.shr_trits(n)),
-            drop_low(a, n as usize),
+            drop_low(a, n as usize, WORD_TRITS),
             "shr_trits {n} {}",
             ctx()
         );
@@ -329,7 +348,7 @@ fn shifts_by_every_count_at_the_edges() {
             chk!(wi(w(a).shl_trits(n)), shl, "shl {a} by {n}");
             chk!(
                 wi(w(a).shr_trits(n)),
-                drop_low(a, n as usize),
+                drop_low(a, n as usize, WORD_TRITS),
                 "shr {a} by {n}"
             );
         }
@@ -435,6 +454,31 @@ fn dword_matches_the_trit_model() {
         );
         chk!(x < y, a < b, "lt {}", ctx());
         chk!(-x, DWord::new(-a), "neg {}", ctx());
+        chk!(
+            x.tmin(y),
+            DWord::new(tritwise(a, b, DWORD_TRITS, |s, t| s.min(t))),
+            "tmin {}",
+            ctx()
+        );
+        chk!(
+            x.tmax(y),
+            DWord::new(tritwise(a, b, DWORD_TRITS, |s, t| s.max(t))),
+            "tmax {}",
+            ctx()
+        );
+        let n = (rng.next() % 60) as u32;
+        chk!(
+            x.shl_trits(n),
+            DWord::new(push_low(a, n as usize, DWORD_TRITS)),
+            "shl_trits {n} {}",
+            ctx()
+        );
+        chk!(
+            x.shr_trits(n),
+            DWord::new(drop_low(a, n as usize, DWORD_TRITS)),
+            "shr_trits {n} {}",
+            ctx()
+        );
         let wa = rng.pick(wmax);
         chk!(DWord::from(w(wa)).to_word(), Some(w(wa)));
         chk!(

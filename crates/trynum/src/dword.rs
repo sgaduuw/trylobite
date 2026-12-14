@@ -125,6 +125,53 @@ impl DWord {
         exact(self.0.checked_mul(o.0))
     }
 
+    /// The two words of the double word's trits, high and low: `hi × 3^27
+    /// + lo`, each a word, as the machine holds a double word.
+    fn halves(self) -> (Word, Word) {
+        let (hi, lo) = split(self.0);
+        // |self| <= DWORD_MAX = WORD_MAX × 3^27 + WORD_MAX, so hi is a word.
+        (Word::wrapping_new(hi as i64), Word::wrapping_new(lo as i64))
+    }
+
+    fn join(hi: Word, lo: Word) -> DWord {
+        DWord(i128::from(hi.to_i64()) * i128::from(WORD_MOD) + i128::from(lo.to_i64()))
+    }
+
+    /// Trit by trit, the lesser of each pair (Kleene AND), a half at a
+    /// time with `Word::tmin`.
+    pub fn tmin(self, o: DWord) -> DWord {
+        let ((ah, al), (bh, bl)) = (self.halves(), o.halves());
+        DWord::join(ah.tmin(bh), al.tmin(bl))
+    }
+
+    /// Trit by trit, the greater of each pair (Kleene OR).
+    pub fn tmax(self, o: DWord) -> DWord {
+        let ((ah, al), (bh, bl)) = (self.halves(), o.halves());
+        DWord::join(ah.tmax(bh), al.tmax(bl))
+    }
+
+    /// Shifted left by `n` trits, wrapping: `self × 3^n`, wrapped.
+    /// 54 or more gives 0.
+    pub fn shl_trits(self, n: u32) -> DWord {
+        if n >= 54 {
+            return DWord::ZERO;
+        }
+        self.wrapping_mul(DWord(3i128.pow(n)))
+    }
+
+    /// Shifted right by `n` trits: the low `n` trits dropped, which is
+    /// `self / 3^n` rounded to nearest. 54 or more gives 0.
+    pub fn shr_trits(self, n: u32) -> DWord {
+        if n >= 54 {
+            return DWord::ZERO;
+        }
+        let m = 3i128.pow(n);
+        // The low n trits as a balanced number: m is odd, so no tie.
+        let r = self.0.rem_euclid(m);
+        let low = if r > m / 2 { r - m } else { r };
+        DWord((self.0 - low) / m)
+    }
+
     /// The double word in decimal, as `{}` writes an `i128`: a `-` first
     /// when it is negative, then its digits, given to `out` in one call,
     /// as `Word::write_decimal` does.
@@ -267,6 +314,33 @@ mod tests {
     // Expected values from an independent trit-digit model in Python.
 
     #[test]
+    fn dword_trit_logic_goes_trit_by_trit() {
+        let a = DWord::new(12_345_678_901_234_567_890_123);
+        let b = DWord::new(-9_876_543_210_987_654_321);
+        assert_eq!(a.tmin(b), DWord::new(-484_277_724_330_640_132_881));
+        assert_eq!(a.tmax(b), DWord::new(12_820_080_082_354_220_368_683));
+        assert_eq!(DWord::MAX.tmin(DWord::MIN), DWord::MIN);
+        assert_eq!(DWord::MAX.tmax(DWord::MIN), DWord::MAX);
+        assert_eq!(DWord::new(7).tmin(DWord::new(2)), DWord::new(-4));
+        assert_eq!(DWord::new(7).tmax(DWord::new(2)), DWord::new(13));
+    }
+
+    #[test]
+    fn dword_trit_shifts() {
+        let a = DWord::new(12_345_678_901_234_567_890_123);
+        assert_eq!(a.shl_trits(5), DWord::new(2_999_999_972_999_999_997_299_889));
+        assert_eq!(a.shl_trits(30), DWord::new(9_185_011_626_620_913_171_373_170));
+        assert_eq!(a.shr_trits(5), DWord::new(50_805_262_968_043_489_260));
+        assert_eq!(DWord::new(-9_876_543_210_987_654_321).shr_trits(30), DWord::new(-47_970));
+        assert_eq!(DWord::MAX.shr_trits(53), DWord::ONE);
+        assert_eq!(DWord::ONE.shl_trits(53), DWord::new(19_383_245_667_680_019_896_796_723));
+        assert_eq!(DWord::new(7).shl_trits(2), DWord::new(63));
+        assert_eq!(DWord::new(8).shr_trits(1), DWord::new(3));
+        assert_eq!(a.shl_trits(54), DWord::ZERO);
+        assert_eq!(a.shr_trits(54), DWord::ZERO);
+    }
+
+    #[test]
     fn dword_wraps_at_its_edges() {
         assert_eq!(DWord::MAX.wrapping_add(DWord::ONE), DWord::MIN);
         assert_eq!(DWord::MIN.wrapping_sub(DWord::ONE), DWord::MAX);
@@ -296,6 +370,26 @@ mod tests {
         assert_eq!(DWord::new(-7) % DWord::new(2), DWord::new(-1));
         assert_eq!(DWord::from(Word::MIN).to_word(), Some(Word::MIN));
         assert_eq!(-DWord::MIN, DWord::MAX);
+    }
+
+    /// Products of two values both past a word, which the model's
+    /// random picks seldom reach: exact at the range's edge, None just
+    /// past it, with every sign.
+    #[test]
+    fn checked_mul_past_a_word_on_both_sides() {
+        let (m, w) = (i128::from(WORD_MOD), i128::from(WORD_MAX));
+        let cases = [
+            (m - 1, w + 1, Some(DWORD_MAX)),
+            (m - 1, w + 2, None),
+            (w + 1, w + 1, Some((w + 1) * (w + 1))),
+            (m + 1, w, Some(DWORD_MAX)),
+        ];
+        for (a, b, want) in cases {
+            for (sa, sb) in [(1, 1), (-1, 1), (1, -1), (-1, -1)] {
+                let got = DWord::new(sa * a).checked_mul(DWord::new(sb * b));
+                assert_eq!(got, want.map(|v| DWord::new(sa * sb * v)), "{a} {b} {sa} {sb}");
+            }
+        }
     }
 
     #[test]
