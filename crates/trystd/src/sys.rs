@@ -149,7 +149,10 @@ pub fn ticks() -> i64 {
 
 /// What a tick of the clock's high word is worth: 3^27 ticks.
 fn timeh() -> DWord {
-    DWord::new(TIMEH_TICKS.into())
+    // A const, so that no i128 arithmetic is left for run time: 3^27,
+    // TIMEH_TICKS, as a literal, which a const can take.
+    const TIMEH: DWord = DWord::new(7_625_597_484_987);
+    TIMEH
 }
 
 /// The time CSR as a double word: its low and high words, as `ticks`.
@@ -164,7 +167,10 @@ pub fn ticks_w() -> DWord {
 /// holds every time the emulator counts to (`ticks`). Past an i64, the
 /// nearest end of it, which the clock never reaches.
 fn wide(t: DWord) -> i64 {
-    let t = t.clamp(DWord::new(i64::MIN.into()), DWord::new(i64::MAX.into()));
+    // An i64's ends, as literals, as timeh's.
+    const LEAST: DWord = DWord::new(-9_223_372_036_854_775_808);
+    const MOST: DWord = DWord::new(9_223_372_036_854_775_807);
+    let t = t.clamp(LEAST, MOST);
     // The remainder truncates, so it runs to ±(3^27 - 1): balance it into
     // a word, as the clock's own low word is. Then both parts are words
     // (high is under 2^63 / 3^27), and high * 3^27 + low is t.
