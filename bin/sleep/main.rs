@@ -6,13 +6,14 @@
 //! no number or a bad one.
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
 use trystd::sys;
 use trystd::time::Duration;
 
 trystd::main!(run);
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut args = env::args().skip(1);
     let arg = match (args.next(), args.next()) {
         (Some(a), None) => a,
@@ -28,7 +29,7 @@ fn run() -> i32 {
     let n = whole.bytes().fold(0u32, |t, b| t * 10 + (b - b'0') as u32);
     if rest.is_empty() {
         sys::sleep_until(sys::ticks() + n as i64);
-        return 0;
+        return Word::ZERO;
     }
     let (fraction, unit) = match rest.strip_prefix('.') {
         Some(r) => {
@@ -53,10 +54,10 @@ fn run() -> i32 {
         nanos += (b - b'0') as u32 * part;
     }
     trystd::thread::sleep(Duration::new((n / in_second) as u64, nanos));
-    0
+    Word::ZERO
 }
 
-fn usage() -> i32 {
+fn usage() -> Word {
     Line::new().str("usage: sleep TICKS | sleep NUMBER{s|ms|us}").eprint();
-    2
+    Word::new(2)
 }

@@ -75,11 +75,16 @@ def test_no_one_without_a_password_logs_in_remotely(shell):
 
 def test_telnet_talks_to_any_tcp_service(shell):
     # The echo service on port 7 speaks no Telnet: line mode.
-    out = session(shell, "echo hello | telnet 10.0.0.2 7\ntelnet 10.0.0.2 9\ntelnet\n")
+    out = session(
+        shell,
+        "echo hello | telnet 10.0.0.2 7\ntelnet 10.0.0.2 9\n"
+        "telnet\ntelnet 10.0.0.2 0\n",
+    )
     assert out == (
         "$ echo hello | telnet 10.0.0.2 7\nhello\n"
         "$ telnet 10.0.0.2 9\ntelnet: 10.0.0.2:9: connection refused\nsh: exit 1\n"
         "$ telnet\nusage: telnet HOST [PORT]\nsh: exit 2\n"
+        "$ telnet 10.0.0.2 0\nusage: telnet HOST [PORT]\nsh: exit 2\n"
         "$ \n"
     )
 

@@ -6,34 +6,31 @@
 //! or with 1 if output fails.
 #![no_std]
 
+use trynum::Word;
 use trystd::os;
+use trystd::io::form::Pad0;
 use trystd::prelude::*;
 use trystd::time;
 
 trystd::main!(run);
 
-fn run() -> i32 {
+fn run() -> Word {
     let info = os::info();
-    let harts = info.harts();
-    // Seconds fit a u32 for 136 years, and u32s divide cheaply.
-    let up = time::uptime().as_secs().min(u32::MAX as u64) as u32;
+    let harts = info.harts_w();
+    // Seconds fit a usize for 136 years. The Duration is PR 6's (#223).
+    let up = Word::from_usize(time::uptime().as_secs() as usize).unwrap_or(Word::ZERO);
     let mut line = Line::new();
     line.str("up ");
-    let days = up / 86_400;
-    if days > 0 {
-        line.num(days as i64).str(if days == 1 { " day, " } else { " days, " });
+    let (day, sixty) = (Word::new(86_400), Word::new(60));
+    let days = up / day;
+    if days > Word::ZERO {
+        line.emit(days).str(if days == Word::ONE { " day, " } else { " days, " });
     }
-    let rest = up % 86_400;
-    two(&mut line, rest / 3600).byte(b':');
-    two(&mut line, rest / 60 % 60).byte(b':');
-    two(&mut line, rest % 60);
-    line.str(", ").num(info.time()).str(" ticks, ").num(info.processes() as i64);
-    line.str(" processes, ").num(harts as i64);
-    line.str(if harts == 1 { " hart" } else { " harts" });
-    line.print().is_err() as i32
-}
-
-/// `n`, under 100, in two digits.
-fn two(line: &mut Line, n: u32) -> &mut Line {
-    line.byte(b'0' + (n / 10) as u8).byte(b'0' + (n % 10) as u8)
+    let rest = up % day;
+    line.emit(Pad0(rest / Word::new(3600), 2)).byte(b':');
+    line.emit(Pad0(rest / sixty % sixty, 2)).byte(b':').emit(Pad0(rest % sixty, 2));
+    line.str(", ").emit(info.time_w()).str(" ticks, ").emit(info.processes_w());
+    line.str(" processes, ").emit(harts);
+    line.str(if harts == Word::ONE { " hart" } else { " harts" });
+    Word::from(u8::from(line.print().is_err()))
 }

@@ -22,8 +22,8 @@ def said(shell, typed: str, max_steps: int = 8_000_000) -> str:
     return re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
 
 
-def test_factorials_in_rust_with_println(shell):
-    out = said(shell, "rfact 5\nrfact\nrfact 35\n")
+def test_factorials_in_rust(shell):
+    out = said(shell, "rfact 5\nrfact\nrfact 26\n")
     assert out.startswith(
         "$ rfact 5\n"
         " 1! =                                       1\n"
@@ -35,14 +35,17 @@ def test_factorials_in_rust_with_println(shell):
     )
     assert "20! =                     2432902008176640000\n" in out
     assert out.endswith(
-        "$ rfact 35\nusage: rfact [N], N from 1 to 34\nsh: exit 1\n$ \n"
+        "$ rfact 26\nusage: rfact [N], N from 1 to 25\nsh: exit 1\n$ \n"
     )
 
 
-def test_factorials_past_64_bits(shell):
-    out = said(shell, "rfact 34\n")
+def test_factorials_past_64_bits_in_a_double_word(shell):
+    # About 8.6 million steps: a double word's arithmetic and decimal
+    # digits are slower than u128's were (#223; the translator's, #112).
+    out = said(shell, "rfact 25\n", max_steps=20_000_000)
     assert "21! =                    51090942171709440000\n" in out
-    assert "34! = 295232799039604140847618609643520000000\n" in out
+    assert "25! =              15511210043330985984000000\n" in out
+    assert out.endswith("25! =              15511210043330985984000000\n$ \n")
 
 
 def mandelbrot(cols: int = 40, rows: int = 13, steps: int = 24) -> list[str]:

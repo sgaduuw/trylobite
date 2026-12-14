@@ -216,3 +216,18 @@ def test_httpd_serves_files_that_fetch_gets(shell):
         "$ httpd -p 0\nusage: httpd [-n COUNT] [-p PORT]\nsh: exit 2\n"
         "$ httpd notes\nusage: httpd [-n COUNT] [-p PORT]\nsh: exit 2\n$ \n"
     )
+
+
+def test_an_error_past_a_line_still_ends_its_line(shell):
+    # $x$x$x is 600 bytes, past what a Line holds (#223); the shell's own
+    # input line is shorter, so the argument comes from expansion.
+    x = "x" * 200
+    out = session(
+        shell,
+        f"x={x}\nfetch ftp://$x$x$x\n/bin/kill -$x$x$x\n"
+        f"echo a | tee $x$x$x\necho a | xargs $x$x$x\nvi $x$x$x\n",
+    )
+    lines = out.splitlines()
+    for report in ("sh: exit 1", "sh: exit 2", "sh: exit 127"):
+        assert report in lines, out
+    assert lines.count("sh: exit 1") == 3, out  # fetch, tee, vi

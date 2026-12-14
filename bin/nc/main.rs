@@ -15,24 +15,25 @@
 //! arguments or no IP server.
 #![no_std]
 
-use trystd::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream, UdpSocket};
+use trynum::Word;
+use trystd::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
 use trystd::prelude::*;
 use trystd::sys;
 
 trystd::main!(run);
 
 /// Ticks to wait for what comes back to a datagram.
-const WAIT: u32 = 200_000;
+const WAIT: Word = Word::new(200_000);
 /// Octets a stream read or write moves at a time.
 const CHUNK: usize = 1460;
 
-fn usage() -> i32 {
+fn usage() -> Word {
     Line::new().str("usage: nc [-u] HOST PORT, or nc [-u] -l PORT").eprint();
-    2
+    Word::new(2)
 }
 
 /// Say on standard error why the network failed, and give 1.
-fn failed(e: io::Error) -> i32 {
+fn failed(e: io::Error) -> Word {
     let why = match e.raw_os_error() {
         Some(sys::E_NOROUTE) => "no route there",
         Some(sys::E_TIMEDOUT) => "no answer",
@@ -43,10 +44,10 @@ fn failed(e: io::Error) -> i32 {
         _ => "failed",
     };
     Line::new().str("nc: ").str(why).eprint();
-    1
+    Word::ONE
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut args = env::args().skip(1).peekable();
     let udp = args.next_if_eq(&"-u").is_some();
     let (Some(host), Some(port), None) = (args.next(), args.next(), args.next()) else {
@@ -58,7 +59,7 @@ fn run() -> i32 {
     };
     if sys::IP.pid().is_err() {
         Line::new().str("nc: no IP server").eprint();
-        return 2;
+        return Word::new(2);
     }
     let mut to = Ipv4Addr::UNSPECIFIED;
     if !listening {
@@ -66,7 +67,7 @@ fn run() -> i32 {
             Ok(a) => to = a,
             Err(e) => {
                 Line::new().str("nc: ").str(host).str(": ").error(&e).eprint();
-                return 1;
+                return Word::ONE;
             }
         }
     }
@@ -77,9 +78,9 @@ fn run() -> i32 {
         (false, false) => connect(to, port),
     };
     match done {
-        Ok(()) => 0,
+        Ok(()) => Word::ZERO,
         Err(Failure::Net(e)) => failed(e),
-        Err(Failure::Local) => 1,
+        Err(Failure::Local) => Word::ONE,
     }
 }
 
@@ -102,8 +103,8 @@ fn out(bytes: &[u8]) -> bool {
     stdout.write_all(bytes).and_then(|()| stdout.flush()).is_ok()
 }
 
-fn listen(port: u16) -> Result<(), Failure> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))?;
+fn listen(port: Word) -> Result<(), Failure> {
+    let socket = UdpSocket::bind(at(Ipv4Addr::UNSPECIFIED, port)?)?;
     let mut buf = [0u8; net::DATAGRAM_MAX];
     loop {
         let (n, _) = socket.recv_from(&mut buf)?;
@@ -113,9 +114,10 @@ fn listen(port: u16) -> Result<(), Failure> {
     }
 }
 
-fn talk(to: Ipv4Addr, port: u16) -> Result<(), Failure> {
-    let mut socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
-    socket.set_read_timeout_ticks(Some(WAIT))?;
+fn talk(to: Ipv4Addr, port: Word) -> Result<(), Failure> {
+    let mut socket = UdpSocket::bind(at(Ipv4Addr::UNSPECIFIED, Word::ZERO)?)?;
+    socket.set_read_timeout_ticks_w(Some(WAIT))?;
+    let to = at(to, port)?;
     let mut send = [0u8; net::DATAGRAM_MAX];
     let mut got = [0u8; net::DATAGRAM_MAX];
     loop {
@@ -123,7 +125,7 @@ fn talk(to: Ipv4Addr, port: u16) -> Result<(), Failure> {
         if n == 0 {
             return Ok(());
         }
-        socket.send_to(&send[..n], (to, port))?;
+        socket.send_to(&send[..n], to)?;
         if let Ok((m, _)) = socket.recv_from(&mut got) {
             out(&got[..m]);
         }
@@ -141,15 +143,15 @@ fn drain(from: &mut TcpStream) -> Result<(), Failure> {
     }
 }
 
-fn accept_one(port: u16) -> Result<(), Failure> {
-    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))?;
+fn accept_one(port: Word) -> Result<(), Failure> {
+    let listener = TcpListener::bind(at(Ipv4Addr::UNSPECIFIED, port)?)?;
     let (mut stream, _) = listener.accept()?;
     drop(listener);
     drain(&mut stream)
 }
 
-fn connect(to: Ipv4Addr, port: u16) -> Result<(), Failure> {
-    let mut stream = TcpStream::connect((to, port))?;
+fn connect(to: Ipv4Addr, port: Word) -> Result<(), Failure> {
+    let mut stream = TcpStream::connect(at(to, port)?)?;
     let mut buf = [0u8; CHUNK];
     loop {
         let n = io::stdin().read(&mut buf).map_err(|_| Failure::Local)?;
@@ -163,10 +165,16 @@ fn connect(to: Ipv4Addr, port: u16) -> Result<(), Failure> {
 }
 
 /// A port, 1 to 65535.
-fn port_of(s: &str) -> Option<u16> {
+fn port_of(s: &str) -> Option<Word> {
     if s.is_empty() || s.len() > 5 || !s.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let n = s.bytes().fold(0u32, |n, b| n * 10 + (b - b'0') as u32);
-    (1..=65535).contains(&n).then_some(n as u16)
+    let n = s.bytes().fold(Word::ZERO, |n, b| n * Word::new(10) + Word::from(b - b'0'));
+    (Word::ONE..=Word::new(65_535)).contains(&n).then_some(n)
+}
+
+/// The address of `ip` and `port`; port_of has checked the port, so
+/// E_INVAL only if it had not.
+fn at(ip: Ipv4Addr, port: Word) -> io::Result<SocketAddrV4> {
+    SocketAddrV4::new_w(ip, port).ok_or(io::Error::from_raw_w(sys::word::E_INVAL))
 }

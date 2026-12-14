@@ -7,6 +7,7 @@
 //! failed, and 2 for bad arguments or no IP server.
 #![no_std]
 
+use trynum::Word;
 use trystd::io::ErrorKind;
 use trystd::prelude::*;
 use trystd::sys;
@@ -18,47 +19,50 @@ trystd::main!(run);
 /// a TCP segment again (RTO, servers/ipd/src/tcp.rs). The first ping's
 /// ARP and echo exchange alone takes some 76,000 ticks on one hart, so a
 /// tenth of a second left no room for anything else that runs meanwhile.
-const WAIT: u32 = 1_000_000;
+const WAIT: Word = Word::new(1_000_000);
 
-fn usage() -> i32 {
+fn usage() -> Word {
     Line::new().str("usage: ping HOST [COUNT]").eprint();
-    2
+    Word::new(2)
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut args = env::args().skip(1);
     let (host, count) = match (args.next(), args.next(), args.next()) {
-        (Some(host), None, _) => (host, 3),
+        (Some(host), None, _) => (host, Word::new(3)),
         (Some(host), Some(n), None) => match number(n) {
-            Some(c) if c > 0 => (host, c),
+            Some(c) if c > Word::ZERO => (host, c),
             _ => return usage(),
         },
         _ => return usage(),
     };
     if sys::IP.pid().is_err() {
         Line::new().str("ping: no IP server").eprint();
-        return 2;
+        return Word::new(2);
     }
     let to = match net::host_address(host) {
         Ok(a) => a,
         Err(e) => {
             Line::new().str("ping: ").str(host).str(": ").error(&e).eprint();
-            return 1;
+            return Word::ONE;
         }
     };
-    let mut replies = 0;
+    let mut replies = Word::ZERO;
+    let wrap = Word::new(65_536);
     let mut line = Line::new();
-    for seq in 1..=count {
+    let mut seq = Word::ZERO;
+    while seq < count {
+        seq += Word::ONE;
         let sent = Instant::now();
-        match net::ping(to, (seq % 65536) as u16, WAIT) {
+        match net::ping_w(to, seq % wrap, WAIT) {
             Ok(_) => {
                 let took = sent.elapsed();
-                replies += 1;
-                line.str("reply from ").str(host).str(": seq ").num(seq as i64);
+                replies += Word::ONE;
+                line.str("reply from ").str(host).str(": seq ").emit(seq);
                 line.str(", ").millis(took).str(" ms");
             }
             Err(e) if e.kind() == ErrorKind::TimedOut => {
-                line.str("no reply from ").str(host).str(": seq ").num(seq as i64);
+                line.str("no reply from ").str(host).str(": seq ").emit(seq);
             }
             Err(e) => {
                 let why = match e.raw_os_error() {
@@ -68,20 +72,20 @@ fn run() -> i32 {
                     _ => "failed",
                 };
                 Line::new().str("ping: ").str(host).str(": ").str(why).eprint();
-                return 1;
+                return Word::ONE;
             }
         }
         if line.print().is_err() {
-            return 1;
+            return Word::ONE;
         }
     }
-    if replies > 0 { 0 } else { 1 }
+    if replies > Word::ZERO { Word::ZERO } else { Word::ONE }
 }
 
 /// A number of up to six decimal digits.
-fn number(s: &str) -> Option<u32> {
+fn number(s: &str) -> Option<Word> {
     if s.is_empty() || s.len() > 6 || !s.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    Some(s.bytes().fold(0, |n, b| n * 10 + (b - b'0') as u32))
+    Some(s.bytes().fold(Word::ZERO, |n, b| n * Word::new(10) + Word::from(b - b'0')))
 }

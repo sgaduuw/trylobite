@@ -4,13 +4,14 @@
 //! printenv does.
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
 
 trystd::main!(run);
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut out = io::stdout();
-    let mut missing = 0;
+    let mut missing = Word::ZERO;
     let mut said = Ok(());
     if env::args_bytes().len() == 1 {
         for (name, value) in env::vars_bytes() {
@@ -26,9 +27,9 @@ fn run() -> i32 {
             Some(value) => {
                 said = said.and_then(|_| out.write_all(&value)).and_then(|_| out.write_all(b"\n"));
             }
-            None => missing = 1,
+            None => missing = Word::ONE,
         }
     }
     let flushed = said.and_then(|_| out.flush());
-    if flushed.is_err() { 1 } else { missing }
+    if flushed.is_err() { Word::ONE } else { missing }
 }

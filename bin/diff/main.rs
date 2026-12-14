@@ -19,10 +19,15 @@
 //! on the heap.
 #![no_std]
 
+use trynum::Word;
 use trystd::fs::File;
 use trystd::prelude::*;
+use trystd::sys::len_w;
 
 trystd::main!(run);
+
+/// The multiplier of the lines' hash: a prime.
+const HASH: Word = Word::new(1_000_003);
 
 /// Lines of context around a change in a unified diff.
 const CONTEXT: usize = 3;
@@ -32,7 +37,7 @@ const CONTEXT: usize = 3;
 struct Text {
     bytes: Vec<u8>,
     lines: Vec<(usize, usize)>,
-    hashes: Vec<u32>,
+    hashes: Vec<Word>,
 }
 
 impl Text {
@@ -46,14 +51,16 @@ impl Text {
         let mut lines = Vec::new();
         let mut hashes = Vec::new();
         let mut start = 0;
-        let mut hash: u32 = 2_166_136_261; // FNV-1a
+        // A polynomial hash, in words: the lines it calls alike are then
+        // compared whole.
+        let mut hash = Word::ZERO;
         for (i, &b) in bytes.iter().enumerate() {
-            hash = (hash ^ b as u32).wrapping_mul(16_777_619);
+            hash = hash.wrapping_mul(HASH).wrapping_add(Word::from(b));
             if b == b'\n' || i + 1 == bytes.len() {
                 lines.push((start, i + 1));
                 hashes.push(hash);
                 start = i + 1;
-                hash = 2_166_136_261;
+                hash = Word::ZERO;
             }
         }
         Ok(Text { bytes, lines, hashes })
@@ -93,33 +100,36 @@ fn changes(a: &Text, b: &Text) -> Vec<Change> {
         ea -= 1;
         eb -= 1;
     }
-    let (n, m) = ((ea - lo) as isize, (eb - lo) as isize);
+    let (unit, two) = (Word::ONE, Word::new(2));
+    let (n, m) = (len_w(ea - lo), len_w(eb - lo));
     let max = n + m;
     // v[k + off] is the furthest x reached on diagonal k = x - y.
-    let off = max + 1;
-    let mut v = vec![0isize; (2 * max + 3) as usize];
+    let off = max + unit;
+    let mut v = vec![Word::ZERO; at(two * max + Word::new(3))];
     // trace holds v as each pass d found it, diagonals -(d+1)..=d+1, at
     // d * (d + 2): what the way back reads.
-    let mut trace: Vec<isize> = Vec::new();
-    let mut found = 0;
-    'passes: for d in 0..=max {
-        trace.extend_from_slice(&v[(off - d - 1) as usize..=(off + d + 1) as usize]);
+    let mut trace: Vec<Word> = Vec::new();
+    let mut found = Word::ZERO;
+    let mut d = Word::ZERO;
+    'passes: while d <= max {
+        trace.extend_from_slice(&v[at(off - d - unit)..=at(off + d + unit)]);
         let mut k = -d;
         while k <= d {
-            let i = (off + k) as usize;
-            let mut x = if k == -d || (k != d && v[i - 1] < v[i + 1]) { v[i + 1] } else { v[i - 1] + 1 };
+            let i = at(off + k);
+            let mut x = if k == -d || (k != d && v[i - 1] < v[i + 1]) { v[i + 1] } else { v[i - 1] + unit };
             let mut y = x - k;
-            while x < n && y < m && same(a, (lo as isize + x) as usize, b, (lo as isize + y) as usize) {
-                x += 1;
-                y += 1;
+            while x < n && y < m && same(a, lo + at(x), b, lo + at(y)) {
+                x += unit;
+                y += unit;
             }
             v[i] = x;
             if x >= n && y >= m {
                 found = d;
                 break 'passes;
             }
-            k += 2;
+            k += two;
         }
+        d += unit;
     }
 
     // Back from the end, a pass at a time, gathering runs of lines taken
@@ -127,18 +137,18 @@ fn changes(a: &Text, b: &Text) -> Vec<Change> {
     let mut out: Vec<Change> = Vec::new();
     let (mut x, mut y) = (n, m);
     let mut d = found;
-    while d > 0 {
-        let at = |k: isize| trace[(d * (d + 2) + k + d + 1) as usize];
+    while d > Word::ZERO {
+        let pass = |k: Word| trace[at(d * (d + two) + k + d + unit)];
         let k = x - y;
-        let prev_k = if k == -d || (k != d && at(k - 1) < at(k + 1)) { k + 1 } else { k - 1 };
-        let prev_x = at(prev_k);
+        let prev_k = if k == -d || (k != d && pass(k - unit) < pass(k + unit)) { k + unit } else { k - unit };
+        let prev_x = pass(prev_k);
         let prev_y = prev_x - prev_k;
         while x > prev_x && y > prev_y {
-            x -= 1;
-            y -= 1;
+            x -= unit;
+            y -= unit;
         }
         // One line: taken away (x moved) or put in (y moved).
-        let (ax, by) = ((lo as isize + x) as usize, (lo as isize + y) as usize);
+        let (ax, by) = (lo + at(x), lo + at(y));
         let one = if x == prev_x {
             Change { a: (ax, ax), b: (by - 1, by) }
         } else {
@@ -153,19 +163,25 @@ fn changes(a: &Text, b: &Text) -> Vec<Change> {
         }
         x = prev_x;
         y = prev_y;
-        d -= 1;
+        d -= unit;
     }
     out.reverse();
     out
+}
+
+/// A word as an index; one below 0 is past any slice, so indexing with it
+/// fails as it should.
+fn at(w: Word) -> usize {
+    w.to_usize().unwrap_or(usize::MAX)
 }
 
 /// Lines s..e as diff numbers them: `s+1` or `s+1,e`, or for no lines
 /// the line before them.
 fn range(line: &mut Line, (s, e): (usize, usize)) {
     if e <= s + 1 {
-        line.num(e as i64);
+        line.emit(e);
     } else {
-        line.num(s as i64 + 1).byte(b',').num(e as i64);
+        line.emit(s + 1).byte(b',').emit(e);
     }
 }
 
@@ -173,9 +189,9 @@ fn range(line: &mut Line, (s, e): (usize, usize)) {
 /// `l,n` otherwise, with l the line before for none.
 fn hunk_range(line: &mut Line, (s, e): (usize, usize)) {
     if e == s + 1 {
-        line.num(e as i64);
+        line.emit(e);
     } else {
-        line.num(if e == s { s } else { s + 1 } as i64).byte(b',').num((e - s) as i64);
+        line.emit(if e == s { s } else { s + 1 }).byte(b',').emit(e - s);
     }
 }
 
@@ -258,12 +274,12 @@ fn unified(a: &Text, b: &Text, changes: &[Change], names: [&str; 2]) -> io::Resu
     out.flush()
 }
 
-fn usage() -> i32 {
+fn usage() -> Word {
     Line::new().str("usage: diff [-u] FILE1 FILE2").eprint();
-    2
+    Word::new(2)
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut args = env::args().skip(1).peekable();
     let mut unified_diff = false;
     if args.peek() == Some(&"-u") {
@@ -280,12 +296,12 @@ fn run() -> i32 {
         })
     });
     let (Ok(a), Ok(b)) = (&texts[0], &texts[1]) else {
-        return 2;
+        return Word::new(2);
     };
     let changes = changes(a, b);
     if changes.is_empty() {
-        return 0;
+        return Word::ZERO;
     }
     let written = if unified_diff { unified(a, b, &changes, names) } else { normal(a, b, &changes) };
-    if written.is_err() { 2 } else { 1 }
+    if written.is_err() { Word::new(2) } else { Word::ONE }
 }

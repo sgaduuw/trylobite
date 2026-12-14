@@ -104,6 +104,10 @@ fn error_writes_its_description() {
     }
     let e = Error::new(ErrorKind::Other, "custom why");
     assert_eq!(text(Line::new().str("x: ").error(&e)), "x: custom why");
+    // The kernel's one code with no name says its number, as Display
+    // does (#223); a code no one returns says none.
+    assert_eq!(text(Line::new().error(&Error::from_raw(sys::E_AGAIN))), "system error -27");
+    assert_eq!(text(Line::new().error(&Error::from_raw(-77))), "system error");
 }
 
 #[test]
@@ -134,6 +138,24 @@ fn what_overflows_the_line_is_dropped() {
     l.bytes(&fill).str_left("ab", 6).str("z");
     assert_eq!(&l.as_bytes()[LINE_MAX - 3..], b"ab ");
     assert_eq!(l.as_bytes().len(), LINE_MAX);
+}
+
+/// `print` and `eprint` end every line, a full one too: the newline
+/// takes the last byte rather than being dropped, so what comes next
+/// starts a line of its own (#223).
+#[test]
+fn a_full_line_still_ends_its_line() {
+    let mut l = Line::new();
+    l.bytes(&[b'x'; LINE_MAX + 10]).end_line();
+    assert_eq!(l.as_bytes().len(), LINE_MAX);
+    assert_eq!(&l.as_bytes()[LINE_MAX - 2..], b"x\n");
+    let mut l = Line::new();
+    l.bytes(&[b'x'; LINE_MAX - 1]).end_line();
+    assert_eq!(l.as_bytes().len(), LINE_MAX);
+    assert_eq!(&l.as_bytes()[LINE_MAX - 2..], b"x\n");
+    let mut l = Line::new();
+    l.str("ab").end_line();
+    assert_eq!(l.as_bytes(), b"ab\n");
 }
 
 /// The format strings the new format values replace, at the inputs they

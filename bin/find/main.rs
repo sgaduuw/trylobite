@@ -20,6 +20,7 @@
 //! heap too, not in a recursion, so a deep tree needs no deep stack.
 #![no_std]
 
+use trynum::Word;
 use trystd::fs::{self, File};
 use trystd::prelude::*;
 use trystd::sys;
@@ -173,14 +174,14 @@ impl Find<'_> {
     }
 }
 
-fn usage() -> i32 {
+fn usage() -> Word {
     Line::new()
         .str("usage: find [PATH]... [-name PATTERN] [-type f|d] [-maxdepth N]")
         .eprint();
-    2
+    Word::new(2)
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut args = env::args().skip(1).peekable();
     let mut paths: Vec<&str> = Vec::new();
     while let Some(path) = args.next_if(|a| !a.starts_with('-')) {
@@ -206,8 +207,8 @@ fn run() -> i32 {
     }
     for path in paths {
         if find.walk(path).and_then(|()| io::stdout().flush()).is_err() {
-            return 1;
+            return Word::ONE;
         }
     }
-    find.failed as i32
+    Word::from(u8::from(find.failed))
 }

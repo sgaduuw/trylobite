@@ -124,8 +124,9 @@ impl Error {
         }
     }
 
-    /// What went wrong, in words: what Display says, without a number
-    /// for a code the library does not know, and without core::fmt.
+    /// What went wrong, in words, without core::fmt: what Display says,
+    /// except that a code no one returns is plain "system error", without
+    /// its number.
     pub fn description(&self) -> &'static str {
         self.message()
     }
@@ -165,6 +166,12 @@ impl Error {
             sys::E_NOMEM => "out of memory",
             sys::E_NOPROC => "no such process or program",
             sys::E_NOSLOT => "no free process slot",
+            // Every error code is -1 to -30, and this is the one without a
+            // name: said by its number, as Display says it, from a fixed
+            // string rather than a decimal printer, which would cost every
+            // program that writes an error some 450 trytes (the owner's
+            // decision D, #223).
+            sys::E_AGAIN => "system error -27",
             _ => "system error",
         }
     }
@@ -886,7 +893,7 @@ pub const LINE_MAX: usize = 512;
 /// runs in its four pages, as an assembly one does, and one past it takes
 /// a fifth (docs/kernel.md, memory map), so the small tools of bin/ write
 /// with this rather than `println!`. What would run past `LINE_MAX` is
-/// dropped.
+/// dropped; `print` and `eprint` still end the line.
 pub struct Line {
     buf: [u8; LINE_MAX],
     len: usize,
@@ -1143,7 +1150,7 @@ impl Line {
     /// Write the line to standard output, with a newline, and start
     /// again. Standard output is line buffered, so it goes out now.
     pub fn print(&mut self) -> Result<()> {
-        self.byte(b'\n');
+        self.end_line();
         let r = stdout().write_all(self.as_bytes()).and_then(|()| stdout().flush());
         self.len = 0;
         r
@@ -1152,10 +1159,19 @@ impl Line {
     /// Write the line to standard error, with a newline, after what
     /// standard output holds, and start again.
     pub fn eprint(&mut self) {
-        self.byte(b'\n');
+        self.end_line();
         let _ = stdout().flush();
         let _ = stderr().write_all(self.as_bytes());
         self.len = 0;
+    }
+
+    /// End the line with a newline, in its last byte when it is full:
+    /// a line cut short still ends, so what is written next starts a
+    /// line of its own (#223).
+    fn end_line(&mut self) {
+        let at = self.len.min(LINE_MAX - 1);
+        self.buf[at] = b'\n';
+        self.len = at + 1;
     }
 
     /// Write the line to standard output as it is, with no newline, and

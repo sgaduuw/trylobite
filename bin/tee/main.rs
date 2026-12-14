@@ -5,11 +5,12 @@
 #![no_std]
 
 use trystd::fs::{File, OpenOptions};
+use trynum::Word;
 use trystd::prelude::*;
 
 trystd::main!(run);
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut append = false;
     let mut names: Vec<&str> = Vec::new();
     for arg in env::args().skip(1) {
@@ -18,7 +19,7 @@ fn run() -> i32 {
             _ => names.push(arg),
         }
     }
-    let mut code = 0;
+    let mut code = Word::ZERO;
     let mut files: Vec<(&str, File)> = Vec::new();
     for name in names {
         let opened = if append {
@@ -29,8 +30,8 @@ fn run() -> i32 {
         match opened {
             Ok(file) => files.push((name, file)),
             Err(e) => {
-                eprintln!("tee: {name}: {e}");
-                code = 1;
+                esayln!("tee: ", name, ": ", &e);
+                code = Word::ONE;
             }
         }
     }
@@ -42,8 +43,8 @@ fn run() -> i32 {
             Ok(0) => break,
             Ok(n) => n,
             Err(e) => {
-                eprintln!("tee: {e}");
-                return 1;
+                esayln!("tee: ", &e);
+                return Word::ONE;
             }
         };
         if stdout
@@ -51,13 +52,13 @@ fn run() -> i32 {
             .and_then(|()| stdout.flush())
             .is_err()
         {
-            return 1;
+            return Word::ONE;
         }
         files.retain_mut(|(name, file)| match file.write_all(&buf[..n]) {
             Ok(()) => true,
             Err(e) => {
-                eprintln!("tee: {name}: {e}");
-                code = 1;
+                esayln!("tee: ", *name, ": ", &e);
+                code = Word::ONE;
                 false
             }
         });

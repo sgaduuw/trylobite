@@ -22,15 +22,16 @@
 
 extern crate alloc;
 
+use trynum::Word;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
-use trystd::net::{Shutdown, TcpStream};
+use trystd::net::{Shutdown, SocketAddrV4, TcpStream};
 use trystd::prelude::*;
 use trystd::{console, sys, thread};
 
 trystd::main!(run);
 
-const PORT: u16 = 23;
+const PORT: Word = Word::new(23);
 const CHUNK: usize = 1460;
 
 // The protocol's commands and the options it negotiates.
@@ -53,39 +54,43 @@ const ESCAPE: u8 = 29; // Ctrl-]
 /// The server echoes: character mode.
 static REMOTE_ECHO: AtomicBool = AtomicBool::new(false);
 
-fn usage() -> i32 {
+fn usage() -> Word {
     Line::new().str("usage: telnet HOST [PORT]").eprint();
-    2
+    Word::new(2)
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut args = env::args().skip(1);
     let (Some(host), port, None) = (args.next(), args.next(), args.next()) else {
         return usage();
     };
     let port = match port {
         None => PORT,
-        Some(p) => match p.parse::<u16>() {
-            Ok(p) if p > 0 => p,
+        Some(p) => match p.parse().ok().and_then(Word::from_usize) {
+            Some(p) if (Word::ONE..=Word::new(65_535)).contains(&p) => p,
             _ => return usage(),
         },
     };
     if sys::IP.pid().is_err() {
         Line::new().str("telnet: no IP server").eprint();
-        return 2;
+        return Word::new(2);
     }
     let to = match net::host_address(host) {
         Ok(a) => a,
         Err(e) => {
             Line::new().str("telnet: ").str(host).str(": ").error(&e).eprint();
-            return 1;
+            return Word::ONE;
         }
     };
-    let stream = match TcpStream::connect((to, port)) {
+    // The port is 1 to 65,535, so there is always an address.
+    let Some(addr) = SocketAddrV4::new_w(to, port) else {
+        return usage();
+    };
+    let stream = match TcpStream::connect(addr) {
         Ok(s) => Arc::new(s),
         Err(e) => {
-            Line::new().str("telnet: ").ip(to).byte(b':').num(port as i64).str(": ").error(&e).eprint();
-            return 1;
+            Line::new().str("telnet: ").ip(to).byte(b':').emit(port).str(": ").error(&e).eprint();
+            return Word::ONE;
         }
     };
     let terminal = io::is_terminal(sys::STDIN);
@@ -104,7 +109,7 @@ fn run() -> i32 {
 }
 
 /// Print what the server sends, answering its options, until it closes.
-fn read_out(stream: &Arc<TcpStream>, terminal: bool) -> i32 {
+fn read_out(stream: &Arc<TcpStream>, terminal: bool) -> Word {
     let mut net = &**stream;
     let mut buf = [0u8; CHUNK];
     let mut out = [0u8; CHUNK];
@@ -115,7 +120,7 @@ fn read_out(stream: &Arc<TcpStream>, terminal: bool) -> i32 {
             Ok(n) => n,
             Err(e) => {
                 Line::new().str("telnet: ").error(&e).eprint();
-                return 1;
+                return Word::ONE;
             }
         };
         let mut m = 0;
@@ -168,13 +173,13 @@ fn read_out(stream: &Arc<TcpStream>, terminal: bool) -> i32 {
             };
         }
         if m > 0 && !write_out(&out[..m]) {
-            return 1;
+            return Word::ONE;
         }
     }
     if terminal {
         Line::new().str("Connection closed by foreign host.").eprint();
     }
-    0
+    Word::ZERO
 }
 
 /// Where the reader is in what the server sends.

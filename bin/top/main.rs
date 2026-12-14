@@ -20,30 +20,33 @@
 //! with 2 for a bad argument.
 //!
 //! A screen is written by hand into one buffer, not with core::fmt or
-//! String, and its arithmetic is in u32 wherever the numbers allow: a
-//! 64-bit division is a helper of some 3,000 steps here, a String::push
-//! some 150, and a monitor should not top its own list.
+//! String (a String::push is some 150 steps, and a monitor should not
+//! top its own list), and its numbers are words: a clock reading is a
+//! double word only until two are taken apart.
 #![no_std]
 
+use trynum::{DWord, Word};
+use trystd::os::{self, HartInfo, ProcInfo, State, SysInfo};
 use trystd::prelude::*;
-use trystd::sys::{self, Words};
+use trystd::sys::{self, index, len_w, word};
 use trystd::time::{self, SystemTime};
 
 trystd::main!(run);
 
-/// Ticks between screens.
+/// Ticks between screens. The pacing stays on the old time calls until
+/// PR 6 moves trystd's time (#223).
 const PERIOD: i64 = 1_000_000;
 
-const NPROC: usize = sys::NPROC as usize;
-const NHART: usize = 2 * sys::HART_MAX as usize + 1;
+const NPROC: usize = index::NPROC;
+const NHART: usize = 2 * index::HART_MAX + 1;
 
-fn run() -> i32 {
-    let mut left: Option<u32> = None; // screens still to show
+fn run() -> Word {
+    let mut left: Option<Word> = None; // screens still to show
     let args: Vec<&str> = env::args().skip(1).collect();
     match args.as_slice() {
         [] => {}
         [n, count] if *n == "-n" => match number(count) {
-            Some(c) if c > 0 => left = Some(c),
+            Some(c) if c > Word::ZERO => left = Some(c),
             _ => return usage(),
         },
         _ => return usage(),
@@ -56,12 +59,12 @@ fn run() -> i32 {
         out.clear();
         top.render(&mut out);
         if io::stdout().write_all(out.bytes()).and_then(|_| io::stdout().flush()).is_err() {
-            return 1;
+            return Word::ONE;
         }
         if let Some(n) = left.as_mut() {
-            *n -= 1;
-            if *n == 0 {
-                return 0;
+            *n -= Word::ONE;
+            if *n == Word::ZERO {
+                return Word::ZERO;
             }
         }
         due += PERIOD;
@@ -71,112 +74,64 @@ fn run() -> i32 {
 
 /// A count in decimal digits, at most 9 of them (by hand: str::parse
 /// needs an overflow check detrytus ll does not translate yet).
-fn number(text: &str) -> Option<u32> {
+fn number(text: &str) -> Option<Word> {
     if text.is_empty() || text.len() > 9 || !text.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    Some(text.bytes().fold(0, |n, b| n * 10 + (b - b'0') as u32))
+    Some(text.bytes().fold(Word::ZERO, |n, b| n * Word::new(10) + Word::from(b - b'0')))
 }
 
-fn usage() -> i32 {
-    eprintln!("usage: top [-n COUNT]");
-    2
+fn usage() -> Word {
+    esayln!("usage: top [-n COUNT]");
+    Word::new(2)
 }
-
-/// What a hart did with its time, as hartinfo says.
-#[derive(Clone, Copy)]
-struct Hart {
-    time: i64,
-    /// When the kernel started it; ABSENT for no hart.
-    started: i64,
-    user: i64,
-    idle: i64,
-}
-
-/// No hart: no time is ever this.
-const ABSENT: i64 = i64::MIN;
-
-/// A process, as proc says: `state` FREE for a free slot.
-#[derive(Clone, Copy)]
-struct Proc {
-    state: i32,
-    parent: i32,
-    pages: i32,
-    cpu: i64,
-    name: [u8; sys::PROC_NAME as usize],
-}
-
-/// A free slot: no state is ever this.
-const FREE: i32 = i32::MIN;
 
 /// The machine as two screens in a row saw it: everything a screen shows
 /// is read first, then shown from here, so that the parts agree.
 struct Top {
-    up: u32, // seconds since the machine started
-    info: Words<{ sys::SYSINFO as usize + 4 }>,
-    clock: i64,
-    harts: [Hart; NHART],
-    was_harts: [Hart; NHART],
-    procs: [Proc; NPROC],
-    was_cpu: [i64; NPROC],
-    time: i64,
-    was_time: i64,
+    up: Word, // seconds since the machine started
+    info: SysInfo,
+    clock: Word,
+    harts: [Option<HartInfo>; NHART],
+    was_harts: [Option<HartInfo>; NHART],
+    procs: [Option<ProcInfo>; NPROC],
+    was_cpu: [Word; NPROC],
+    time: DWord,
+    was_time: DWord,
 }
-
-const NO_HART: Hart = Hart { time: 0, started: ABSENT, user: 0, idle: 0 };
 
 impl Top {
     fn new() -> Top {
-        let proc = Proc { state: FREE, parent: 0, pages: 0, cpu: 0, name: [0; sys::PROC_NAME as usize] };
         Top {
-            info: Words::new(),
-            up: 0,
-            clock: 0,
-            harts: [NO_HART; NHART],
-            was_harts: [NO_HART; NHART],
-            procs: [proc; NPROC],
-            was_cpu: [0; NPROC],
-            time: 0,
-            was_time: 0,
+            info: os::info(),
+            up: Word::ZERO,
+            clock: Word::ZERO,
+            harts: [None; NHART],
+            was_harts: [None; NHART],
+            procs: [None; NPROC],
+            was_cpu: [Word::ZERO; NPROC],
+            time: DWord::ZERO,
+            was_time: DWord::ZERO,
         }
     }
 
     /// Read the kernel's numbers, keeping the last screen's.
     fn sample(&mut self) {
-        sys::call(sys::SYS_INFO, &[self.info.ptr() as i32]);
+        self.info = os::info();
         self.was_time = self.time;
-        self.time = self.info.time_i64(sys::SI_TIME, sys::SI_TIMEH);
-        self.clock = SystemTime::now().unix_seconds();
-        self.up = small(time::uptime().as_secs() as i64);
-        let hi: Words<{ sys::HARTINFO as usize + 4 }> = Words::new();
-        for (k, h) in (-sys::HART_MAX..=sys::HART_MAX).enumerate() {
+        self.time = self.info.time_w();
+        self.clock = SystemTime::now().unix_seconds_w();
+        // Seconds fit a usize for 136 years. The Duration is PR 6's.
+        self.up = Word::from_usize(time::uptime().as_secs() as usize).unwrap_or(Word::ZERO);
+        let mut h = -word::HART_MAX;
+        for k in 0..NHART {
             self.was_harts[k] = self.harts[k];
-            self.harts[k] = if sys::call(sys::SYS_HARTINFO, &[h, hi.ptr() as i32]) < 0 {
-                NO_HART
-            } else {
-                Hart {
-                    time: hi.time_i64(sys::HI_TIME, sys::HI_TIMEH),
-                    started: hi.time_i64(sys::HI_STARTED, sys::HI_STARTEDH),
-                    user: hi.word_i64(sys::HI_USER),
-                    idle: hi.word_i64(sys::HI_IDLE),
-                }
-            };
+            self.harts[k] = os::hart_w(h);
+            h += Word::ONE;
         }
-        let pi: Words<{ sys::PROCINFO as usize + 4 }> = Words::new();
         for pid in 0..NPROC {
-            let p = &mut self.procs[pid];
-            self.was_cpu[pid] = if p.state == FREE { 0 } else { p.cpu };
-            if sys::call(sys::SYS_PROC, &[pid as i32, pi.ptr() as i32]) < 0 {
-                p.state = FREE;
-                continue;
-            }
-            p.state = pi.word(sys::PI_STATE);
-            p.parent = pi.word(sys::PI_PARENT);
-            p.pages = pi.word(sys::PI_PAGES);
-            p.cpu = pi.word_i64(sys::PI_CPU);
-            for (k, c) in p.name.iter_mut().enumerate() {
-                *c = pi.tryte(sys::PI_NAME + k as i32);
-            }
+            self.was_cpu[pid] = self.procs[pid].map_or(Word::ZERO, |p| p.cpu_w());
+            self.procs[pid] = os::process_w(len_w(pid));
         }
     }
 
@@ -185,8 +140,7 @@ impl Top {
         self.summary(out);
         self.tasks(out);
         self.cpus(out);
-        let pages = self.info.word_i64(sys::SI_PAGES);
-        let free = self.info.word_i64(sys::SI_FREE);
+        let (pages, free) = (self.info.pages_w(), self.info.free_pages_w());
         out.text(b"Mem   : ");
         out.num(pages, 6);
         out.text(b" pages total, ");
@@ -194,48 +148,42 @@ impl Top {
         out.text(b" free, ");
         out.num(pages - free, 6);
         out.text(b" used  (");
-        out.grouped(sys::PAGE as u32);
+        out.grouped(word::PAGE);
         out.text(b" trytes a page)\n\n  PID  PPID STATE    PAGES   CPU%       TIME NAME\n");
-        let span = self.time - self.was_time;
+        let span = ticks(self.time, self.was_time);
         for (pid, p) in self.procs.iter().enumerate() {
-            if p.state != FREE {
-                let mut ran = p.cpu - self.was_cpu[pid];
-                if ran < 0 {
-                    ran = p.cpu; // a new tenant of the slot
+            if let Some(p) = p {
+                let mut ran = p.cpu_w() - self.was_cpu[pid];
+                if ran < Word::ZERO {
+                    ran = p.cpu_w(); // a new tenant of the slot
                 }
-                row(out, pid as i64, p, tenths(ran, span));
+                row(out, len_w(pid), p, tenths(ran, span));
             }
         }
     }
 
     /// top - HH:MM:SS up [D days, ]HH:MM:SS, trylobite R, load average: ...
     fn summary(&self, out: &mut Screen) {
+        let day = Word::new(86_400);
         out.text(b"top - ");
-        // The seconds into the day, without a 64-bit division: the clock
-        // is high * 2^32 + low, and 2^32 is 23,296 past a whole day.
-        let (high, low) = ((self.clock >> 32) as u32, self.clock as u32);
-        out.clock(((high % 86_400) * 23_296 % 86_400 + low % 86_400) % 86_400);
+        // The seconds into the day; the clock is after 1970.
+        out.clock(self.clock % day);
         out.text(b" up ");
-        let up = self.up;
-        let days = up / 86_400;
-        if days > 0 {
-            out.num(days as i64, 0);
-            out.text(if days == 1 { b" day, " } else { b" days, " });
+        let days = self.up / day;
+        if days > Word::ZERO {
+            out.num(days, 0);
+            out.text(if days == Word::ONE { b" day, " } else { b" days, " });
         }
-        out.clock(up % 86_400);
+        out.clock(self.up % day);
         out.text(b", trylobite ");
-        let mut k = sys::SI_RELEASE;
-        while k < sys::SI_RELEASE + sys::RELEASE_MAX && self.info.tryte(k) != 0 {
-            out.byte(self.info.tryte(k));
-            k += 1;
-        }
+        out.text(self.info.release().as_bytes());
         out.text(b", load average: ");
-        for (i, at) in [sys::SI_LOAD1, sys::SI_LOAD5, sys::SI_LOAD15].into_iter().enumerate() {
-            let one = sys::LOAD_ONE as u32; // a load is under 2^32 / 100 of them
-            let hundredths = (small(self.info.word_i64(at)) * 100 + one / 2) / one;
-            out.num((hundredths / 100) as i64, 0);
+        let (one, hundred) = (word::LOAD_ONE, Word::new(100));
+        for (i, load) in self.info.load_w().into_iter().enumerate() {
+            let hundredths = (load * hundred + one / Word::new(2)) / one;
+            out.num(hundredths / hundred, 0);
             out.byte(b'.');
-            out.digits(hundredths % 100, 2);
+            out.digits(hundredths % hundred, 2);
             out.text(if i == 2 { b"\n" } else { b", " });
         }
     }
@@ -243,20 +191,20 @@ impl Top {
     /// Tasks: the processes by state: running, ready for a hart,
     /// waiting (for a call, a child, the clock and so on), ended.
     fn tasks(&self, out: &mut Screen) {
-        let mut count = [0i64; 5]; // total, running, ready, waiting, zombie
-        for p in self.procs.iter().filter(|p| p.state != FREE) {
+        let mut count = [0usize; 5]; // total, running, ready, waiting, zombie
+        for p in self.procs.iter().flatten() {
             count[0] += 1;
             count[match p.state {
-                sys::ST_RUNNING => 1,
-                sys::ST_READY => 2,
-                sys::ST_ZOMBIE => 4,
+                State::Running => 1,
+                State::Ready => 2,
+                State::Zombie => 4,
                 _ => 3,
             }] += 1;
         }
         let words: [&[u8]; 5] = [b" total,", b" running,", b" ready,", b" waiting,", b" zombie\n"];
         out.text(b"Tasks:");
         for (n, what) in count.into_iter().zip(words) {
-            out.num(n, 4);
+            out.num(len_w(n), 4);
             out.text(what);
         }
     }
@@ -264,30 +212,21 @@ impl Top {
     /// A line for each hart: its shares of the ticks since the last
     /// screen (or since it started) in user mode, in the kernel and idle.
     fn cpus(&self, out: &mut Screen) {
-        for (k, h) in (-sys::HART_MAX..=sys::HART_MAX).enumerate() {
-            let now = self.harts[k];
-            if now.started == ABSENT {
+        const LABELS: [&[u8]; NHART] =
+            [b"%Cpu-4:", b"%Cpu-3:", b"%Cpu-2:", b"%Cpu-1:", b"%Cpu0 :", b"%Cpu1 :", b"%Cpu2 :", b"%Cpu3 :", b"%Cpu4 :"];
+        for (k, label) in LABELS.iter().enumerate() {
+            let Some(now) = self.harts[k] else {
                 continue;
-            }
-            let mut was = self.was_harts[k];
-            if was.started != now.started {
-                was = Hart { time: now.started, started: now.started, user: 0, idle: 0 };
-            }
-            let ticks = now.time - was.time;
-            let us = tenths(now.user - was.user, ticks);
-            let id = tenths(now.idle - was.idle, ticks);
-            let sy = 1000u32.saturating_sub(us + id);
-            out.text(match h {
-                -4 => b"%Cpu-4:",
-                -3 => b"%Cpu-3:",
-                -2 => b"%Cpu-2:",
-                -1 => b"%Cpu-1:",
-                0 => b"%Cpu0 :",
-                1 => b"%Cpu1 :",
-                2 => b"%Cpu2 :",
-                3 => b"%Cpu3 :",
-                _ => b"%Cpu4 :",
-            });
+            };
+            let (from, user, idle) = match self.was_harts[k] {
+                Some(was) if was.started_w() == now.started_w() => (was.time_w(), was.user_w(), was.idle_w()),
+                _ => (now.started_w(), Word::ZERO, Word::ZERO),
+            };
+            let span = ticks(now.time_w(), from);
+            let us = tenths(now.user_w() - user, span);
+            let id = tenths(now.idle_w() - idle, span);
+            let sy = (Word::new(1000) - us - id).max(Word::ZERO);
+            out.text(label);
             out.percent(us, 6);
             out.text(b" us,");
             out.percent(sy, 6);
@@ -298,64 +237,66 @@ impl Top {
     }
 }
 
-/// `part` of `whole` in tenths of a percent, 0 for no whole. Both are
-/// halved until a thousand wholes fit a u32, for a 32-bit division.
-fn tenths(mut part: i64, mut whole: i64) -> u32 {
-    if whole <= 0 || part <= 0 {
-        return 0;
-    }
-    while whole > 4_000_000 {
-        whole >>= 1;
-        part >>= 1;
-    }
-    let part = small(part).min(100 * whole as u32); // at most 100 wholes
-    part * 1000 / whole as u32
+/// The ticks from `was` to `now`, two clock readings: a word, as a count
+/// of ticks is (MAX for a span no word holds).
+fn ticks(now: DWord, was: DWord) -> Word {
+    (now - was).to_word().unwrap_or(Word::MAX)
 }
 
-/// A count known to be at least 0 and under 2^32, as a u32.
-fn small(n: i64) -> u32 {
-    n.clamp(0, u32::MAX as i64) as u32
+/// `part` of `whole` in tenths of a percent, 0 for no whole. Both are
+/// halved while the whole is past 4,000,000, as they were when this was
+/// a u32's arithmetic, so the shares round as before.
+fn tenths(mut part: Word, mut whole: Word) -> Word {
+    if whole <= Word::ZERO || part <= Word::ZERO {
+        return Word::ZERO;
+    }
+    let two = Word::new(2);
+    while whole > Word::new(4_000_000) {
+        whole = whole / two;
+        part = part / two;
+    }
+    let thousand = Word::new(1000);
+    part.min(Word::new(100) * whole) * thousand / whole // at most 100 wholes
 }
 
 /// A process's line: PID, PPID (- for none), STATE, PAGES, CPU%, TIME
 /// and NAME (- for none).
-fn row(out: &mut Screen, pid: i64, p: &Proc, cpu: u32) {
+fn row(out: &mut Screen, pid: Word, p: &ProcInfo, cpu: Word) {
     out.num(pid, 5);
-    if p.parent < 0 {
-        out.text(b"     -");
-    } else {
-        out.num(p.parent as i64, 6);
+    match p.parent_w() {
+        None => out.text(b"     -"),
+        Some(parent) => out.num(parent, 6),
     }
     out.text(match p.state {
-        sys::ST_SLEEP => b" sleep  ",
-        sys::ST_LOOKUP => b" lookup ",
-        sys::ST_RECEIVE => b" receive",
-        sys::ST_REPLY => b" reply  ",
-        sys::ST_CALL => b" call   ",
-        sys::ST_ZOMBIE => b" zombie ",
-        sys::ST_WAIT => b" wait   ",
-        sys::ST_RECV => b" recv   ",
-        sys::ST_READY => b" ready  ",
-        sys::ST_RUNNING => b" run    ",
+        State::Sleep => b" sleep  ",
+        State::Lookup => b" lookup ",
+        State::Receive => b" receive",
+        State::Reply => b" reply  ",
+        State::Call => b" call   ",
+        State::Zombie => b" zombie ",
+        State::Wait => b" wait   ",
+        State::Recv => b" recv   ",
+        State::Ready => b" ready  ",
+        State::Running => b" run    ",
         _ => b" ?      ",
     });
-    out.num(p.pages as i64, 6);
+    out.num(p.pages_w(), 6);
     out.percent(cpu, 7);
-    out.num(p.cpu, 11);
+    out.num(p.cpu_w(), 11);
     out.byte(b' ');
-    match p.name.iter().position(|&c| c == 0) {
-        Some(0) => out.byte(b'-'),
-        Some(n) => out.text(&p.name[..n]),
-        None => out.text(&p.name),
+    match p.name() {
+        "" => out.byte(b'-'),
+        name => out.text(name.as_bytes()),
     }
     out.byte(b'\n');
 }
 
 /// `n` in exactly `to.len()` decimal digits.
-fn put(to: &mut [u8], mut n: u32) {
+fn put(to: &mut [u8], mut n: Word) {
+    let ten = Word::new(10);
     for d in to.iter_mut().rev() {
-        *d = b'0' + (n % 10) as u8;
-        n /= 10;
+        *d = b'0' + (n % ten).to_u8().unwrap_or(0);
+        n = n / ten;
     }
 }
 
@@ -386,8 +327,7 @@ impl Screen {
         self.text(&[b]);
     }
 
-    /// The length is read and written once, not for each byte: a u32 in
-    /// memory is four trytes, and loading or storing one is a helper call.
+    /// The length is read and written once, not for each byte.
     fn text(&mut self, s: &[u8]) {
         let len = self.len;
         let n = s.len().min(SCREEN - len);
@@ -395,68 +335,50 @@ impl Screen {
         self.len = len + n;
     }
 
-    /// `n` in decimal, right-aligned in `width` columns. A number that
-    /// fits a u32 is divided as one: a 64-bit division is a helper call.
-    fn num(&mut self, n: i64, width: usize) {
-        let mut digits = [0u8; 24]; // a sign, 20 digits, padding to 11 columns
-        let mut k = digits.len();
-        let mut m = n.unsigned_abs();
-        while m > u32::MAX as u64 {
-            k -= 1;
-            digits[k] = b'0' + (m % 10) as u8;
-            m /= 10;
-        }
-        let mut m = m as u32;
-        loop {
-            k -= 1;
-            digits[k] = b'0' + (m % 10) as u8;
-            m /= 10;
-            if m == 0 {
-                break;
+    /// `n` in decimal, right-aligned in `width` columns.
+    fn num(&mut self, n: Word, width: usize) {
+        n.write_decimal(&mut |digits: &[u8]| {
+            for _ in digits.len()..width {
+                self.byte(b' ');
             }
-        }
-        if n < 0 {
-            k -= 1;
-            digits[k] = b'-';
-        }
-        while digits.len() - k < width {
-            k -= 1;
-            digits[k] = b' ';
-        }
-        self.text(&digits[k..]);
+            self.text(digits);
+        });
     }
 
     /// `n`, 0 to 10^width - 1, in exactly `width` digits (at most 3).
-    fn digits(&mut self, n: u32, width: usize) {
+    fn digits(&mut self, n: Word, width: usize) {
         let mut d = [0u8; 3];
         put(&mut d[..width], n);
         self.text(&d[..width]);
     }
 
     /// Seconds within a day as HH:MM:SS.
-    fn clock(&mut self, s: u32) {
+    fn clock(&mut self, s: Word) {
+        let (sixty, hour) = (Word::new(60), Word::new(3600));
         let mut t = [b':'; 8];
-        put(&mut t[0..2], s / 3600);
-        put(&mut t[3..5], s % 3600 / 60);
-        put(&mut t[6..8], s % 60);
+        put(&mut t[0..2], s / hour);
+        put(&mut t[3..5], s % hour / sixty);
+        put(&mut t[6..8], s % sixty);
         self.text(&t);
     }
 
     /// Tenths of a percent as a percentage in `width` columns: " 95.7".
-    fn percent(&mut self, tenths: u32, width: usize) {
-        self.num((tenths / 10) as i64, width - 2);
+    fn percent(&mut self, tenths: Word, width: usize) {
+        let ten = Word::new(10);
+        self.num(tenths / ten, width - 2);
         self.byte(b'.');
-        self.digits(tenths % 10, 1);
+        self.digits(tenths % ten, 1);
     }
 
     /// A number with commas between its thousands: 19,683.
-    fn grouped(&mut self, n: u32) {
-        if n >= 1000 {
-            self.grouped(n / 1000);
+    fn grouped(&mut self, n: Word) {
+        let thousand = Word::new(1000);
+        if n >= thousand {
+            self.grouped(n / thousand);
             self.byte(b',');
-            self.digits(n % 1000, 3);
+            self.digits(n % thousand, 3);
         } else {
-            self.num(n as i64, 0);
+            self.num(n, 0);
         }
     }
 }

@@ -18,6 +18,7 @@
 The plan offered ten decisions. The owner replaced the first and accepted the rest as recommended.
 
 1. **The float programs leave #223.** `bin/rsqrt` and `bin/rmandel` stay as they are, with their 19 floats in the baseline (14 in `rmandel`, 5 in `rsqrt`). They move later to a new `trynum::Float`, built on the machine's native ternary floats (detrytus isa.md 7.11), not the binary coprocessor. That work is trylobite#251, which depends on detrytus#118 (translator builtins for the 7.11 instructions). `rsqrt`'s edge to trystd still moves (decision 12).
+   - *Done in #263 (#269, merged during PR 4):* `rsqrt` and `rmandel` draw in `trynum::Float`, and every Rust build refuses the binary float coprocessor (`ll --no-binary-float`).
 2. **The old forms go as they lose their last caller.** Each PR deletes every old form, `Display` impl and print-family path it left with no caller, and those forms' pins in `tests/redges.rs`. The full suite builds every program, so the compiler proves no caller is left. PR 8 deletes the rest, the i32 system-call forms with them, then renames every twin back in one sweep. The `_w` suffix makes that sweep a mechanical rename the compiler checks.
 3. **Ids widen in a PR of their own (PR 3).** It moves every caller of `users::` and of the id readers. It reads `Cred`, `Passwd`, `Group` and `Metadata`'s ids whole, through `Words::word_w`. It lifts the 0..=i32::MAX refusal in `setresuid_w`, `setresgid_w`, `chown_w` and `setgroups_w`, and deletes `users`' old forms. This is the change where a mistake reads as root, so it gets its own review.
 4. **#206 is its own small PR, any time before PR 5 (sh).** A behaviour change with its own tests stays out of a migration whose rule is "no output changes".
@@ -30,12 +31,13 @@ The plan offered ten decisions. The owner replaced the first and accepted the re
 8. **A guest test program may change what it prints, together with its Python test, where the old text came from `Debug`** (`renv`'s strings and lists, `rsig`'s `Option`s), as in #221's 2b. `bin/` and `sbin/` output never changes, except `rfact`'s (below).
 9. **A guest test program crossing a page is reported, not a stop.** They are not shipped, and the test machine has 243 pages. `tests/substgrab` has 6 trytes spare and will cross.
 10. **#237 lands before PR 4 (the small tools), not before PR 1.** The scratch measurements (Baseline, below) show that `emit(Word)` is already 64 trytes smaller than `Line::num` in `ssh`. In `wc`, the growth came from `Word` counters, not from printing.
-11. **`ssh`, `sshd`, `ssh-keygen` and `su` may grow, page crossings included.** Each PR still reports their sizes and pages before and after. Every other crossing in `bin/` or `sbin/` stops the work, `head` included.
-   - *`su` added (the owner, 2026-12-12):* reading ids whole alone took it 194 trytes past its page in PR 3, before its own move; with `run` returning a `Word` (decision 5) it is 962 past.
-   - *`ntpd` excepted for now (the owner, 2026-12-12):* PR 3's whole `Server::pid` took it from 29,212 to 29,664, 138 trytes past its page. This is temporary. PR 6 must bring it back under its page; if it does not, that is a stop for the owner.
+11. **`ssh`, `sshd` and `ssh-keygen` may grow, page crossings included.** Each PR still reports their sizes and pages before and after. Every other crossing in `bin/` or `sbin/` stops the work, `head`, `su` and `ntpd` included.
+   - *`su` and `ntpd` were excepted in PR 3 (the owner, 2026-12-12)* when they crossed: `su` by reading ids whole, `ntpd` by the whole `Server::pid`. *Removed in PR 4 (the owner, 2026-12-12):* on detrytus a633d02 (d046b58) both fit their pages again, `su` at 29,168 and `ntpd` at 27,944.
    - *Next likely stop:* `grep`, with 29 trytes to spare after PR 3. Then `head` (185) and `wc` (453).
+   - *Watch after PR 4 (on a8b3737, detrytus 011a29d):* `su` 390 trytes to spare, `grep` 661, `head` 793, `wc` 857, `uptime` 945.
 
 12. **`rsqrt`'s edge to trystd moves in PR 4 (the owner, 2026-12-10).** `rsqrt` printed with `println!` and `eprintln!`, and its `run` returned an `i32`, all of which PR 8 deletes. So PR 4 changes only how it talks to trystd: `run` returns a `Word`, the usage line uses `esayln!`, and the float line is formatted into a `String` with `write!` and written with `write_all`. Its output stays byte-for-byte the same. Its floats and their formatting stay counted against `rsqrt` until #251. `rmandel` needs nothing: it writes with `write_all` and returns an `io::Result`, which PR 1 keeps.
+   - *Overtaken by #263 (#269):* main's `rsqrt` returns a `Word`, says its usage with `esayln!` and prints its `Float`s with `sayln!`, without core::fmt. That is all of this decision, so PR 4 leaves `rsqrt` as main has it, and its `format!` (the owner's choice of 2026-12-12, over `write!`) went with the rebase.
 
 Settled elsewhere, recorded here:
 - `bin/rfact` moves to `DWord` and prints up to 25! instead of 34! (the spec). Its usage message says 25, and `tests/test_rust.py` changes with it. The column stays 39 wide, so lines 1! to 20! are unchanged.
@@ -216,10 +218,23 @@ Every program of `bin/` that PRs 2 and 3 did not move, except `sh` and `rmandel`
 
 Depends on #237 (decision 10).
 
-- [ ] **Step 0 (decided by the owner, 2026-12-11):** Before any `{e}` moves to `&e`, `Line::error` (Piece for `&Error`) adds " N" for a code with no name, as Display's "system error N" does; without it, each move drops the number. The `description() == "system error"` test in process.rs's `io::Result` report goes, since `Line::error` does it. Measure what it costs each program that already writes `&e`, and `make benchmark`, both against PR 4's base, and report both before step 1.
-- [ ] **Step 1:** Port each program: values to `Word` or `DWord`, `Line::num` and the print family to `say!`, `run` to `Word`. Mind the 511-byte sites (`rsort`, `date`). Commit per cluster, measuring as each lands.
-- [ ] **Step 2:** `rfact` to `DWord`, up to 25!, with `tests/test_rust.py`. `rsqrt`'s edge to trystd (decision 12), checked by `tests/test_rust.py`'s unchanged expected output.
-- [ ] **Step 3:** Run the gate. Commit per cluster, for example `refactor(bin): small tools onto trynum and say! (#223)`.
+- [x] **Step 0 (decided by the owner, 2026-12-11):** Before any `{e}` moves to `&e`, `Line::error` (Piece for `&Error`) adds " N" for a code with no name, as Display's "system error N" does; without it, each move drops the number. The `description() == "system error"` test in process.rs's `io::Result` report goes, since `Line::error` does it. Measure what it costs each program that already writes `&e`, and `make benchmark`, both against PR 4's base, and report both before step 1.
+  - *Measured as first written (2026-12-12):* saying the number through `Word`'s decimal printer cost every program that writes an error about +450 trytes, since most never printed a number. `grep` and `head` crossed their pages and `wc` kept 5 to spare.
+  - *Decided D (the owner, 2026-12-12):* no decimal printer. Every error code is -1 to -30, and trystd names all but one: `E_AGAIN`, -27. (-1, -2 and -3 are shared by several codes, but each already has a name, so Display never said them as numbers.) That one is a fixed string, "system error -27", in `Error::message`. A code in no table, which nothing returns, says plain "system error". The `description() == "system error"` test in process.rs's report goes. `tests/rexit.rs`'s "odd" error moves from the made-up -77 to `E_AGAIN`, so `tests/test_exit.py` reads "system error -27".
+  - *Measured against e4c9b6f:* every program that writes an error +16 (`grep` 13 spare, `head` 169, `wc` 437); test programs that only report through `main!` 84 to 1,517 smaller (`tcptimeout` back under a page). No crossing. `make benchmark` 183,234,421 steps, the same.
+- [x] **Step 1:** Port each program: values to `Word` or `DWord`, `Line::num` and the print family to `say!`, `run` to `Word`. Mind the 511-byte sites (`rsort`, `date`). Commit per cluster, measuring as each lands.
+  - The 511-byte sites write whole: `rsort` and `tee` with `write_all`, `date` from a `Vec`. A new test gives `date` a 720-byte FORMAT; it failed when written through a `Line`.
+  - `process.rs` gains `Piece for &Message`, so a program says its own message on a `Line` without core::fmt.
+  - *Deferred to PR 6:* `sleep`'s `Duration` arithmetic (7 `int-binary` left) and `top`'s pacing (`sys::ticks`, `sleep_until`, `PERIOD`; 1 left), as PR 3 did for `svcd`.
+  - `top` reads through trystd's `os` twins rather than raw calls. `top -n 2` costs about 649,000 steps more than an `echo` session, against 311,000 at the base (a8b3737), mostly `os::process_w` over 243 slots.
+  - `uptime` +4,496 prints its clock's ticks, a `DWord`. Reading the clock costs most of it, not printing (see PR 6). A word cannot hold the ticks: 3^27 is about a day at 43 million a second.
+- [x] **Step 2:** `rfact` to `DWord`, up to 25!, with `tests/test_rust.py`. `rsqrt`'s edge to trystd (decision 12), checked by `tests/test_rust.py`'s unchanged expected output.
+  - `rfact 26` is refused. `rfact 25` takes about 10 times the steps of the u128 version, through `DWord`'s 128-bit division per digit (#112); its test has a 20,000,000-step budget.
+  - `rsqrt`: nothing left to do after #263 (decision 12).
+- [x] **Step 3:** Run the gate. Commit per cluster, for example `refactor(bin): small tools onto trynum and say! (#223)`.
+  - Rebased onto d046b58 (#268, division by zero traps): PR 4 adds no `wrapping_div` or `wrapping_rem`. Then onto a9e914d (#269, detrytus 06ccb37): PR 4 adds no `f32` or `f64`, and every program builds with `ll --no-binary-float`. Then onto 0bc6964 (#271) and a8b3737 (detrytus 011a29d), with no conflict. #291's page test (#270) then asked for lower records: `kill` and `rfact` take no page past their own, and `vi` one, not two.
+  - *Measured against a8b3737, on 011a29d:* no crossing. Least spare: `su` 390 (-32), `grep` 661 (+20), `head` 793, `wc` 857, `uptime` 945. Grew most: `uptime` +4,496, `top` +3,768, `nc` +896, `rthreads` +637, `ping` +460. Shrank most: `date` -3,923, `vi` -3,681, `xargs` -3,142, `tee` -2,956, `kill` -2,841, `rfact` -2,413, `rsort` -2,332.
+  - `make benchmark` 152,697,082 steps against 163,013,856 (-6.3%). Nearly all of it, -10.23M of -10.32M, is the `rsort` and `tee` commit (measured commit by commit on 06ccb37 and on 011a29d): `rsort` wrote each of some 20,000 lines with `writeln!` through core::fmt, and now with `write_all`, about 500 steps a line. On a633d02 the gap was -2.8%; why it widened since is not traced. Suite 2,554 passed. `int-binary`, `fmt-macro` and `core-fmt` only fell.
 
 ### PR 5: sh
 
@@ -237,12 +252,13 @@ After #206 (decision 4).
 **Files:**
 - `crates/trystd/src/time.rs`: trystd's own `Duration`, in place of core's, with `Word` and `DWord` inside and std's method names. Its callers in `net.rs`, `thread.rs`, `signal.rs` and `io/form.rs` change with it, as do the `Duration` lines of `bin/sleep`, `tests/rrandom.rs`, `rsay.rs`, `rstd.rs` and `tcptimeout.rs`.
 - `crates/tryhttp`: its old forms (`http_date`, `clf_date`, `parse_http_date`, `Config::timeout`, ...) go once httpd uses the twins.
-- `crates/trystd/src/process.rs`: `Result<T, Message>`'s report through a `Line`, as `io::Result`'s is, once `fetch` (PR 4), `httpd` and `ntpd` carry no core::fmt. Measure `ntpd` with it.
+- `crates/trystd/src/process.rs`: `Result<T, Message>`'s report through a `Line`, as `io::Result`'s is, once `fetch` (PR 4), `httpd` and `ntpd` carry no core::fmt. Measure `ntpd` with it. PR 4 added `Piece for &Message`, which the report can use.
 - The programs, whole: `sbin/ntpd`, `ntpctl`, `httpd`, `fsck`, `dhcp`, `telnetd`, `ifconfig`, `nologin`. `httpd`'s `VecDeque`s become a `Vec` used as a queue. `fsck` gets its two `SAFETY` lines.
+- The time calls PRs 3 and 4 left on the old forms: `sbin/svcd`, `svctl`, `tests/svcparent.rs` (PR 3), and `bin/top`'s pacing (PR 4).
+- `sys::Words::time_w` builds a clock reading as `hi × 3^27 + lo` through `DWord`'s wrapping multiply and its 128-bit division helpers: most of `uptime`'s +4,496 in PR 4, and `top`'s. The sum never leaves a double word's range, so an exact form needs no wrap. *Not measured.*
 
 `ntpd` sheds core::fmt only if all of it goes in this PR. Do not split it.
 
-`ntpd` crosses its page since PR 3 (decision 11). This PR must bring it back under; if it does not, stop and ask the owner.
 
 - [ ] **Step 1:** Pin `Duration`'s edges (std's `new` carrying nanoseconds into seconds, `from_micros`, `as_secs`, `subsec_nanos`) in trystd's host tests, at the base, before changing it.
 - [ ] **Step 2:** Implement. Run `cargo test` in `crates/tryhttp` and `crates/trystd`.
@@ -266,6 +282,8 @@ Every `tests/*.rs` not yet moved. The largest is `rstd.rs` (55 `fmt-macro`). Dec
   - `git grep` finds no `print!`, `println!`, `eprint!`, `eprintln!`, `write!` or `writeln!` in `bin/`, `sbin/`, `tests/` or the crates (build scripts excepted);
   - trystd makes every system call through trysys, so #241's check 2 holds.
 - [ ] **Step 5:** Run the gate and measure. Commit: `refactor(trystd): the old forms go; the word forms take std's names (#223)`.
+
+*Decided (the owner, 2026-12-12):* `From<bool> for Word` waits for this PR. It would shorten the 18 `Word::from(u8::from(...))` exit-code sites in `bin/` that PR 4 wrote.
 
 ## Review focus
 

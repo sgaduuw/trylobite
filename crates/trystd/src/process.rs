@@ -735,13 +735,7 @@ impl<T: Termination> Termination for io::Result<T> {
             Ok(t) => t.report(),
             Err(e) => {
                 let mut line = io::Line::new();
-                line.str(program_name()).str(": ").error(&e);
-                // As Display wrote it: an error no name is known for says
-                // its number.
-                if let Some(code) = e.raw_os_error().filter(|_| e.description() == "system error") {
-                    line.str(" ").emit(sys::from_i32(code));
-                }
-                line.eprint();
+                line.str(program_name()).str(": ").error(&e).eprint();
                 1
             }
         }
@@ -779,6 +773,14 @@ impl Message {
 impl fmt::Display for Message {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+/// A message on a `Line`, for a program to say without core::fmt.
+impl io::Piece for &Message {
+    #[inline]
+    fn emit_to(&self, line: &mut io::Line) {
+        line.str(&self.0);
     }
 }
 

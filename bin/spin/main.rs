@@ -2,9 +2,11 @@
 //! on. Only the timer takes the hart away from it.
 #![no_std]
 
+use trynum::Word;
+
 trystd::main!(run);
 
-fn run() -> i32 {
+fn run() -> Word {
     #[allow(clippy::empty_loop)]
     loop {}
 }

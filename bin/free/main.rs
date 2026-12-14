@@ -5,23 +5,25 @@
 //! output fails.
 #![no_std]
 
+use trynum::Word;
+use trystd::io::form::Right;
 use trystd::prelude::*;
 use trystd::{os, sys};
 
 trystd::main!(run);
 
-fn run() -> i32 {
-    say().is_err() as i32
+fn run() -> Word {
+    Word::from(u8::from(say().is_err()))
 }
 
 fn say() -> io::Result<()> {
     let info = os::info();
-    let (total, free) = (info.pages() as i64, info.free_pages() as i64);
+    let (total, free) = (info.pages_w(), info.free_pages_w());
     let mut line = Line::new();
     line.str("               total        used        free").print()?;
-    for (unit, label) in [(1, "pages:  "), (sys::PAGE as i64, "trytes: ")] {
-        line.str(label).num_right(total * unit, 12);
-        line.num_right((total - free) * unit, 12).num_right(free * unit, 12).print()?;
+    for (unit, label) in [(Word::ONE, "pages:  "), (sys::word::PAGE, "trytes: ")] {
+        line.str(label).emit(Right(total * unit, 12));
+        line.emit(Right((total - free) * unit, 12)).emit(Right(free * unit, 12)).print()?;
     }
     Ok(())
 }

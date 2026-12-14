@@ -3,12 +3,13 @@
 //! filter, for the end of a pipe: hello | upper.
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
 
 trystd::main!(run);
 
-fn run() -> i32 {
-    copy().is_err() as i32
+fn run() -> Word {
+    Word::from(u8::from(copy().is_err()))
 }
 
 fn copy() -> io::Result<()> {

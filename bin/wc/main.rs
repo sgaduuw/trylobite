@@ -10,16 +10,18 @@
 //! four pages (trystd's io::Line).
 #![no_std]
 
+use trynum::Word;
 use trystd::fs::File;
 use trystd::prelude::*;
+use trystd::sys;
 
 trystd::main!(run);
 
 #[derive(Default, Clone, Copy)]
 struct Counts {
-    lines: u32,
-    words: u32,
-    points: u32,
+    lines: Word,
+    words: Word,
+    points: Word,
 }
 
 /// Count what `from` reads until its end.
@@ -32,10 +34,10 @@ fn count<R: Read>(from: &mut R) -> io::Result<Counts> {
         if n == 0 {
             return Ok(c);
         }
-        c.points += n as u32;
+        c.points += sys::len_w(n);
         for &b in &buf[..n] {
             if b == b'\n' {
-                c.lines += 1;
+                c.lines += Word::ONE;
             }
             // A space, or a control character such as a newline or tab,
             // ends a word.
@@ -43,7 +45,7 @@ fn count<R: Read>(from: &mut R) -> io::Result<Counts> {
                 inside = false;
             } else if !inside {
                 inside = true;
-                c.words += 1;
+                c.words += Word::ONE;
             }
         }
     }
@@ -52,20 +54,20 @@ fn count<R: Read>(from: &mut R) -> io::Result<Counts> {
 /// Say the counts, and the name unless it is empty.
 fn say(c: Counts, name: &str) -> io::Result<()> {
     let mut line = Line::new();
-    line.num(c.lines as i64).byte(b' ').num(c.words as i64).byte(b' ').num(c.points as i64);
+    line.emit(c.lines).byte(b' ').emit(c.words).byte(b' ').emit(c.points);
     if !name.is_empty() {
         line.byte(b' ').str(name);
     }
     line.print()
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     let names = env::args().skip(1);
     let several = names.len() > 1;
     if names.len() == 0 {
-        return count(&mut io::stdin()).and_then(|c| say(c, "")).is_err() as i32;
+        return Word::from(u8::from(count(&mut io::stdin()).and_then(|c| say(c, "")).is_err()));
     }
-    let mut status = 0;
+    let mut status = Word::ZERO;
     let mut total = Counts::default();
     for name in names {
         match File::open(name).and_then(|mut f| count(&mut f)) {
@@ -74,17 +76,17 @@ fn run() -> i32 {
                 total.words += c.words;
                 total.points += c.points;
                 if say(c, name).is_err() {
-                    return 1;
+                    return Word::ONE;
                 }
             }
             Err(e) => {
                 Line::new().str("wc: ").str(name).str(": ").error(&e).eprint();
-                status = 1;
+                status = Word::ONE;
             }
         }
     }
     if several && say(total, "total").is_err() {
-        return 1;
+        return Word::ONE;
     }
     status
 }

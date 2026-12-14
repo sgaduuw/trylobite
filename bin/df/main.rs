@@ -5,25 +5,28 @@
 //! fails, or with 2 if there is no filesystem (said on standard error).
 #![no_std]
 
+use trynum::Word;
+use trystd::io::form::Right;
 use trystd::prelude::*;
 
 trystd::main!(run);
 
-fn run() -> i32 {
+fn run() -> Word {
     let Ok(s) = fs::statfs() else {
         Line::new().str("df: no filesystem").eprint();
-        return 2;
+        return Word::new(2);
     };
-    let used = s.blocks - s.blocks_free;
+    let (blocks, free) = (s.blocks_w(), s.blocks_free_w());
+    let used = blocks - free;
     // The share used, rounded up as Unix's df does.
-    let share = if s.blocks > 0 { (used * 100 + s.blocks - 1) / s.blocks } else { 0 };
+    let share = if blocks > Word::ZERO { (used * Word::new(100) + blocks - Word::ONE) / blocks } else { Word::ZERO };
     let mut line = Line::new();
     line.str("Filesystem    Blocks     Used     Free  Use%   Inodes    IFree  Mounted on");
     let said = line.print().and_then(|()| {
-        line.str("disk0      ").num_right(s.blocks as i64, 9).num_right(used as i64, 9);
-        line.num_right(s.blocks_free as i64, 9).num_right(share as i64, 5).byte(b'%');
-        line.num_right(s.inodes as i64, 9).num_right(s.inodes_free as i64, 9).str("  /");
+        line.str("disk0      ").emit(Right(blocks, 9)).emit(Right(used, 9));
+        line.emit(Right(free, 9)).emit(Right(share, 5)).byte(b'%');
+        line.emit(Right(s.inodes_w(), 9)).emit(Right(s.inodes_free_w(), 9)).str("  /");
         line.print()
     });
-    said.is_err() as i32
+    Word::from(u8::from(said.is_err()))
 }
