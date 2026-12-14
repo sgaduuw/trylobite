@@ -1301,3 +1301,20 @@ def test_httpd_streams_a_page_over_the_cache_file_limit(shell):
         status, headers, body = parse(reply)
         assert status == "HTTP/1.1 200 OK" and body == PAGE
         assert dict(headers)["Content-Length"] == str(len(PAGE))
+
+
+def test_httpd_sends_a_kept_index_unchecked_as_html(shell):
+    """With recheck set, `/` asked for again comes from memory with no
+    look-up; it is still the index's page, with the index's type, not
+    the directory's name's (none: application/octet-stream), as the
+    detrytus site's `/` went out after #296."""
+    disk = www_disk(FILES, requests=[get11("/") * 3])
+    replies, _, _ = serve(
+        shell, disk, 1, httpd="recheck=60 httpd -n 3 -p 8080", max_steps=FAST
+    )
+    got = split_replies(replies[0])
+    assert len(got) == 3, replies
+    for reply in got:
+        assert reply.startswith("HTTP/1.1 200 OK\r\n"), reply
+        assert "\r\nContent-Type: text/html; charset=utf-8\r\n" in reply, reply
+        assert reply.endswith(INDEX), reply
