@@ -223,9 +223,10 @@ pub enum Received {
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 pub enum ReceivedW {
-    /// Process `from` called with these words (its a2..a4), and waits
-    /// for `reply_w`.
-    Call { from: Word, words: [Word; 3] },
+    /// Process `from` called with these words (its a2..a5), and waits
+    /// for `reply_w`: a descriptor call's are the operation, the handle,
+    /// and its two arguments.
+    Call { from: Word, words: [Word; 4] },
     /// A NOTE_ notice and its word (FROM_KERNEL).
     Notice { note: Word, about: Word },
 }
@@ -255,7 +256,7 @@ pub fn receive() -> Received {
 /// `receive` in words.
 pub fn receive_w() -> ReceivedW {
     let from = call_w(word::SYS_RECEIVE, &[]);
-    let words = [more_w(0), more_w(1), more_w(2)];
+    let words = [more_w(0), more_w(1), more_w(2), more_w(3)];
     if from == word::FROM_KERNEL {
         ReceivedW::Notice { note: words[0], about: words[1] }
     } else {

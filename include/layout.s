@@ -1168,6 +1168,9 @@
         .equ  NET_FD,     NDESC - 2       # where init and the IP server keep it
         .equ  DEV_FD,     NDESC - 3       # where a device's server keeps the
                                           # grant init gave it for its name (#297)
+        .equ  DEVICES_FD, NDESC - 4       # where init keeps the file server's
+                                          # devices descriptor (FS_DEVICES), which
+                                          # no child inherits (#297)
         .equ  CN_OPEN,    3               # open(): give the caller a descriptor
                                           # for the console: its lowest free one,
                                           # E_MFILE

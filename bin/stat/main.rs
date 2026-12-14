@@ -36,7 +36,13 @@ fn run() -> Word {
             .str("  Blocks: ")
             .emit(m.blocks_w())
             .str("  ")
-            .str(if m.is_dir() { "directory" } else { "regular file" })
+            .str(if m.is_dir() {
+                "directory"
+            } else if m.file_type().is_char_device() {
+                "character special file"
+            } else {
+                "regular file"
+            })
             .print()
             .ok();
         Line::new().str(" Inode: ").emit(m.ino_w()).str("  Links: ").emit(m.nlink_w()).print().ok();

@@ -186,8 +186,8 @@ fn kill_overdue(all: &mut [Service]) {
 }
 
 /// Answer one call of svctl's: `words` are its operation and arguments.
-fn call(all: &mut Vec<Service>, me: &users::Cred, from: Word, words: [Word; 3]) -> Word {
-    let [op, at, size] = words;
+fn call(all: &mut Vec<Service>, me: &users::Cred, from: Word, words: [Word; 4]) -> Word {
+    let [op, at, size, _] = words;
     // A size below 0 is none.
     let size = size.to_usize().unwrap_or(0);
     if op == word::SVC_STATUS {

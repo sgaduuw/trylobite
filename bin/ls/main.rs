@@ -105,7 +105,14 @@ fn entry(name: &str, m: &Metadata, opts: &Opts) {
         line.print().ok();
         return;
     }
-    line.byte(if m.is_dir() { b'd' } else { b'-' });
+    let kind = m.file_type();
+    line.byte(if kind.is_dir() {
+        b'd'
+    } else if kind.is_char_device() {
+        b'c'
+    } else {
+        b'-'
+    });
     // setuid, setgid and sticky show in the x of owner, group and
     // others: s or t over an x, S or T where there is none.
     let mode = m.mode_w().to_usize().unwrap_or(0);

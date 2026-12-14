@@ -46,6 +46,7 @@ extern crate alloc;
 mod heap;
 
 pub mod console;
+pub mod device;
 pub mod env;
 pub mod fs;
 pub mod io;

@@ -357,6 +357,12 @@ impl FileType {
     pub fn is_file(&self) -> bool {
         self.0 == sys::T_FILE
     }
+
+    /// A device of /dev (T_DEV), as std's FileTypeExt names Unix's
+    /// character devices, which /dev/null and the rest are there.
+    pub fn is_char_device(&self) -> bool {
+        self.0 == sys::T_DEV
+    }
 }
 
 /// What stat says of a file.

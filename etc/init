@@ -20,6 +20,12 @@ pipe
 net
 ip
 
+# The devices of /dev (#297), each served by a program of its own, which
+# init gives the grant for the name: nothing else can make a name there.
+device null /sbin/nulld
+device zero /sbin/zerod
+device random /sbin/randomd
+
 # The time of day from pool.ntp.org, kept right (sbin/ntpd): here, as
 # root, since only init's children may set the clock.
 /sbin/ntpd
