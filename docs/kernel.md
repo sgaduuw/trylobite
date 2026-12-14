@@ -212,6 +212,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 66 | `reserve(pid)` | reserves the lowest free descriptor of process `pid`, whose call the caller holds, for the caller to `fill` before it replies (Descriptors): the descriptor; −9 none free, −2 `pid` is not waiting for the caller |
 | 67 | `fill(pid, fd, handle)` | puts the caller's `handle`, 0 to 242, in descriptor `fd`, which it reserved for the call of `pid` it still holds: `fd`; −10 no such handle, −2 `pid` is not waiting for the caller (its process ended, say: then nobody has the handle), −8 `fd` is not reserved for that call |
 | 68 | `orphaned(pgrp)` | 1 if group `pgrp` is orphaned (no process of it has a living parent outside it, so nothing is left to continue it), else 0; −2 an empty group, −10 out of range |
+| 69 | `pass(pid, to, x, y)` | hands the call of process `pid`, which the caller holds, to server `to`, as if `pid` had called it there, with the words `PASSED` (−81), the caller's process, `x` and `y` (Messages for servers): 0; −2 if `pid` is not waiting for the caller or there is no process `to`, −3 if `to` is the caller or `pid`, and then the caller still holds the call |
 
 Numbers 9, 11, 12 and 14 are free: console input, blocks and
 files are not system calls but calls to the console server, the disk
@@ -495,6 +496,22 @@ back to `receive`: the kernel may give a notice a server was never
 written for, and taking one for another (an ending, say) loses a
 caller's call. A server need not answer `NOTE_INTR`; one that ignores
 it holds the call until it would have answered anyway.
+
+A server may hand a call it holds to another with `pass(pid, to, x,
+y)`, and go back to `receive`: the call waits for `to` as if `pid` had
+made it there, and `to` answers it, gives it descriptors and copies to
+and from its memory as for any call. Its words are `PASSED`, the
+passer's process, `x` and `y`. `PASSED` is below every `IO_` operation,
+so no `call` and no descriptor sends it: a server that gets it knows
+the passer named was the one that passed the call, which is how a
+server trusts a check another made (the file server's permissions, for
+the devices of #297). What the passer reserved for the call and did not
+fill is free again, as after a reply. When `pass` fails the passer
+still holds the call and answers it itself. The caller's `a4` and `a5`
+come back as `x` and `y`, as a descriptor call's are rewritten. A
+caught signal waiting for the caller when its call is passed cuts it
+short with `E_INTR` at once, as it would a call just made: the new
+server has done nothing of it yet.
 
 `receive` never gives a server a call that is still waiting to be taken
 from a process that is stopped or held (Job control): taken, the call

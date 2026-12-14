@@ -46,7 +46,7 @@ pub extern "C" fn rk_syscall(p: *mut u8) -> i32 {
 
 /// Each call's routine, by its number (SYS_ in include/layout.s): one
 /// indirect call, where a chain of tests took 40 for the last.
-static CALLS: [fn(Proc) -> i32; SYS_ORPHANED as usize + 1] = [
+static CALLS: [fn(Proc) -> i32; SYS_PASS as usize + 1] = [
     sys_putc,           // 0
     sys_send,           // 1
     sys_recv,           // 2
@@ -116,6 +116,7 @@ static CALLS: [fn(Proc) -> i32; SYS_ORPHANED as usize + 1] = [
     desc::sys_reserve,  // 66
     desc::sys_fill,     // 67
     |p| done(p, jobs::group_orphaned(p.get(PCB_A1))), // 68
+    |p| ipc::rk_sys_pass(p.0), // 69
 ];
 
 const _: () = assert!(
@@ -147,6 +148,7 @@ const _: () = assert!(
         && SYS_RESERVE == 66
         && SYS_FILL == 67
         && SYS_ORPHANED == 68
+        && SYS_PASS == 69
 );
 
 /// A number that names no call.

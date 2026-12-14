@@ -433,6 +433,17 @@
                                           # thread that ended
         .equ  SYS_REPLY, 25               # answer the call of process a1 with a2..a5:
                                           # 0, E_NOPROC (it is not waiting for you)
+        .equ  SYS_PASS,  69               # pass(pid, to, x, y): hand the call of
+                                          # process a1, which you hold, to server
+                                          # a2, as if a1 had called it, with
+                                          # PASSED, your process, x and y as its
+                                          # words: 0; E_NOPROC (a1 is not waiting
+                                          # for you, or no server a2), E_SELF (a2
+                                          # is you or the caller), and you still
+                                          # hold the call
+        .equ  PASSED,    -81              # a passed call's first word: below
+                                          # every IO_ operation, so neither call
+                                          # nor a descriptor can send it
         .equ  SYS_COPYIN, 26              # copy a4 trytes from a2 in process a1,
                                           # whose call you hold, to your a3: 0,
                                           # E_NOPROC, E_FAULT (not all in its memory
