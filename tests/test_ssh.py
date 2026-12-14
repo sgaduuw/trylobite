@@ -163,6 +163,27 @@ def test_a_user_signs_in_with_their_password(shell):
     assert out.endswith("sh: exit 5\n$ \n")
 
 
+SSHUNIMP = ROOT / "tests" / "sshunimp.rs"
+
+
+def test_sshd_answers_an_unknown_message_with_its_sequence_number(shell):
+    # RFC 4253 11.4: SSH_MSG_UNIMPLEMENTED names the sequence number of
+    # the packet it refuses, not its message type (#259). sshunimp signs
+    # in with a password, then sends types 199 and 198. Its packets since
+    # NEWKEYS, from 0 (strict key exchange restarts the numbers): the
+    # service request, the password, then those two, so 2 and 3.
+    out = session(
+        shell,
+        ADA_HOME + "sleep 60000000\nsshunimp ada secret\n",
+        sshd(1),
+        passwd=ADA,
+        group=USERS,
+        passwords={"ada": "secret"},
+        programs=(SSHUNIMP,),
+    )
+    assert "type 199 unimplemented 2\ntype 198 unimplemented 3\n" in out, out
+
+
 def test_each_user_has_their_own_authorized_keys(shell):
     out = session(
         shell,
