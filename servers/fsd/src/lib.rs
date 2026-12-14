@@ -18,6 +18,16 @@
 //! descriptor names it any more (NOTE_CLOSED). Each process's current
 //! directory is kept here too, and dropped when the kernel says the
 //! process ended (NOTE_ENDED).
+//!
+//! /dev is kept here, in memory (#297): an empty directory on the disk,
+//! whose names come from a table of the devices their servers
+//! registered, never from the disk. init takes the devices descriptor
+//! (FS_DEVICES, once, as this server's parent), grants each device's
+//! server a descriptor for its one name (IO_GRANT), and the server
+//! registers it with that (IO_MKDEV). Nothing else can be made there, so
+//! output sent to a device whose server is not running fails rather than
+//! fill the disk. An open of a device is checked against its mode here
+//! and passed to its server (SYS_PASS), which gives the descriptor.
 
 #![no_std]
 
@@ -47,6 +57,38 @@ const NP: usize = at::NPROC;
 const PATH: usize = at::PATH_MAX + 1;
 const NG: usize = at::NGROUPS;
 const THREE: Word = Word::new(3);
+
+/// The handles past the files': the devices descriptor's, then one for
+/// each device name granted, to NHANDLE.
+const H_DEVICES: usize = NF;
+const NDEV: usize = at::NHANDLE - NF - 1;
+/// Code points in a device's name.
+const DEV_NAME: usize = 27;
+/// A device's inode number, as stat and a listing give it: past every
+/// inode a disk can have (FS_MAX_BLOCKS blocks of INODES_PER_BLOCK each
+/// is under 3^15), one for each slot.
+fn dev_ino(k: usize) -> Word {
+    Word::new(14_348_907) + word(k) // 3^15
+}
+
+/// A device in /dev: a name granted, and the server that registered it.
+#[derive(Clone, Copy)]
+struct Dev {
+    len: usize, // 0 when the slot is free
+    name: [Tryte; DEV_NAME],
+    server: Word, // its server's process + 1; 0 until it registers
+    mode: Word,
+    time: Time,
+}
+
+impl Dev {
+    /// Whether this is device `name`. A loop of word compares: a slice's
+    /// == calls into trynum, which the file server never does
+    /// (tests/test_fsd_calls.py).
+    fn named(&self, name: &[Tryte]) -> bool {
+        self.len == name.len() && (0..self.len).all(|i| self.name[i] == name[i])
+    }
+}
 
 /// Where a directory's listing has got to.
 #[derive(Clone, Copy, PartialEq)]
@@ -145,17 +187,22 @@ impl Who {
     /// group, else the others'. Root may do anything but run a file no
     /// class may run.
     fn may(&self, node: &Inode, want: Word) -> bool {
-        let (mode, want) = (bits(node.mode), bits(want));
+        self.may_as(node.mode, node.uid, node.gid, node.is_dir(), want)
+    }
+
+    /// `may` for what has `mode`, `uid` and `gid`, and is a directory or not.
+    fn may_as(&self, mode: Word, uid: Word, gid: Word, is_dir: bool, want: Word) -> bool {
+        let (mode, want) = (bits(mode), bits(want));
         if self.root() {
             // Anyone's execute bit: the others' MAY_EXEC, and the group's
             // and the owner's, shifted up to theirs.
             let exec = bits(MAY_EXEC);
             let any_exec = exec | exec.shl(3) | exec.shl(6);
-            return want & exec == B32::default() || node.is_dir() || mode & any_exec != B32::default();
+            return want & exec == B32::default() || is_dir || mode & any_exec != B32::default();
         }
-        let class = if node.uid == self.uid {
+        let class = if uid == self.uid {
             mode.shr(6)
-        } else if self.in_group(node.gid) {
+        } else if self.in_group(gid) {
             mode.shr(3)
         } else {
             mode
@@ -213,6 +260,16 @@ struct Server {
     /// FS_BLOCK's page, which the disk reads a block into for fsck: its
     /// centre, or 0 until the first FS_BLOCK takes one from the heap.
     raw: Word,
+    /// The devices in /dev, a slot for each name granted.
+    devs: [Dev; NDEV],
+    /// /dev's inode, once init has taken the devices descriptor
+    /// (`dev_set`): its names come from `devs`.
+    dev_ino: Word,
+    dev_set: bool,
+    /// Whether init has taken the devices descriptor: it is given once.
+    devices_given: bool,
+    /// The call was passed to a device's server, which answers it.
+    passed: bool,
 }
 
 /// The server's state, a few pages (the bit sets of which blocks are in
@@ -342,6 +399,7 @@ impl Server {
         }
         self.moved = None;
         self.taken = None;
+        self.passed = false;
         let mut result = self.call(op);
         match result {
             Ok(_) => {
@@ -366,6 +424,9 @@ impl Server {
                 sys::bad_sum(self.fs.bad_block);
             }
             self.fs.bad_block = NO_BLOCK;
+        }
+        if self.passed {
+            return; // the device's server answers it
         }
         let answer = match result {
             Ok(v) => v,
@@ -435,6 +496,11 @@ impl Server {
         } else if what == NOTE_ENDED && x < NP {
             self.cwd[x] = NO_INO;
             self.umask[x] = UMASK_DEFAULT;
+            // Its devices are gone from /dev with it.
+            let server = word(x) + Word::ONE;
+            for d in self.devs.iter_mut().filter(|d| d.server == server) {
+                d.server = Word::ZERO;
+            }
         }
     }
 
@@ -463,6 +529,7 @@ impl Server {
             FS_CHMOD => self.chmod(),
             FS_CHOWN => self.chown(),
             FS_UMASK => self.umask(),
+            FS_DEVICES => self.devices(),
             _ => Err(E_INVAL),
         }
     }
@@ -470,6 +537,9 @@ impl Server {
     /// A descriptor call, from a descriptor this server gave: the handle
     /// in the first word.
     fn io(&mut self, op: Word) -> Result<Word> {
+        if let Some(h) = self.a[0].to_usize().filter(|&h| (H_DEVICES..at::NHANDLE).contains(&h)) {
+            return self.dev_io(op, h);
+        }
         let h = self.a[0].to_usize().filter(|&h| h < NF && self.files[h].ino != NO_INO).ok_or(E_BADF)?;
         if op == IO_LSEEK {
             return self.lseek(h);
@@ -610,14 +680,188 @@ impl Server {
     fn resolve(&mut self, k: usize) -> Result<Word> {
         let mut path = Path::new();
         let path = &mut path;
-        self.path_in(self.a[k], path)?;
-        let (cwd, who) = (self.cwd(), self.who);
-        let last = self.fs.walk_path_with(cwd, path.cps(), |d| who.may(d, MAY_EXEC))?;
+        let last = self.last(k, path)?;
+        match self.dev_of(&last, path) {
+            // A device is no inode: what runs, enters or changes one
+            // cannot have it.
+            Some(dev) => Err(dev.map_or(E_NOENT, |_| E_PERM)),
+            None => self.ino_of(&last, path),
+        }
+    }
+
+    /// The inode `last` names in `path`.
+    fn ino_of(&mut self, last: &tryfs::ops::Last, path: &Path) -> Result<Word> {
         if last.start == last.end {
             return Ok(last.dir); // the root, or a path of slashes
         }
         let dir = self.fs.iget(last.dir)?;
         self.fs.lookup(&dir, &path.c[last.start..last.end])?.ok_or(E_NOENT)
+    }
+
+    // --- /dev (#297) --------------------------------------------------------
+
+    /// For a path whose last name is in /dev, the slot of the device it
+    /// names: Some(None) for a name no server has registered, which is
+    /// nothing, whatever the disk keeps there. None for any other path.
+    fn dev_of(&self, last: &tryfs::ops::Last, path: &Path) -> Option<Option<usize>> {
+        if !self.dev_set || last.dir != self.dev_ino || last.start == last.end {
+            return None;
+        }
+        let name = &path.c[last.start..last.end];
+        Some(self.devs.iter().position(|d| d.server != Word::ZERO && d.named(name)))
+    }
+
+    /// E_PERM for a name in /dev: nothing but a registered device is there,
+    /// and nothing makes, removes or renames one.
+    fn not_in_dev(&self, last: &tryfs::ops::Last) -> Result<()> {
+        if self.dev_set && last.dir == self.dev_ino && last.start != last.end {
+            return Err(E_PERM);
+        }
+        Ok(())
+    }
+
+    /// devices(): the devices descriptor, to this server's parent (init)
+    /// alone, once. /dev is made then if the disk has none: root's, 0o755.
+    fn devices(&mut self) -> Result<Word> {
+        if self.devices_given || self.whose != self.parent()? {
+            return Err(E_PERM);
+        }
+        let root = self.fs.iget(ROOT_INO)?;
+        let name = [Tryte::new(100), Tryte::new(101), Tryte::new(118)]; // dev
+        let ino = match self.fs.lookup(&root, &name)? {
+            Some(ino) if self.fs.iget(ino)?.is_dir() => ino,
+            Some(_) => return Err(E_NOTDIR),
+            None => {
+                let owner = self.fs.owner;
+                self.fs.owner = (ROOT_UID, Word::ZERO);
+                let made = self.fs.create(ROOT_INO, &name, T_DIR, Word::new(0o755));
+                self.fs.owner = owner;
+                made?.ino
+            }
+        };
+        self.fs.commit()?;
+        let fd = sys::call(SYS_GIVE, &[self.caller, word(H_DEVICES)]);
+        if fd < Word::ZERO {
+            return Err(fd);
+        }
+        (self.dev_ino, self.dev_set, self.devices_given) = (ino, true, true);
+        Ok(fd)
+    }
+
+    /// This server's parent, the process the devices descriptor is for.
+    fn parent(&self) -> Result<Word> {
+        let me = sys::call(SYS_GETPID, &[]);
+        let buf = sys::words();
+        if sys::call(SYS_PROC, &[me, sys::addr(buf) + PI_STATE]) != Word::ZERO {
+            return Err(E_PERM);
+        }
+        Ok(sys::word(buf, at::PI_PARENT / 3))
+    }
+
+    /// A call on the devices descriptor (IO_GRANT) or on a name's grant
+    /// (IO_MKDEV).
+    fn dev_io(&mut self, op: Word, h: usize) -> Result<Word> {
+        if h == H_DEVICES {
+            return if op == IO_GRANT { self.grant() } else { Err(E_INVAL) };
+        }
+        if op != IO_MKDEV {
+            return Err(E_INVAL);
+        }
+        let mode = self.a[1];
+        if mode < Word::ZERO || mode > Word::new(0o777) {
+            return Err(E_INVAL);
+        }
+        let server = self.whose + Word::ONE;
+        let d = &mut self.devs[h - H_DEVICES - 1];
+        if d.server != Word::ZERO && d.server != server {
+            return Err(E_BUSY);
+        }
+        (d.server, d.mode, d.time) = (server, mode, now());
+        Ok(Word::ZERO)
+    }
+
+    /// grant(name): a descriptor for registering device `name`, its slot
+    /// taken now (the same slot for a name granted again).
+    fn grant(&mut self) -> Result<Word> {
+        let mut path = Path::new();
+        let path = &mut path;
+        self.path_in(self.a[1], path)?;
+        let name = path.cps();
+        if name.is_empty() || name.len() > DEV_NAME || is_dots(name) || name.iter().any(|&c| c == SLASH) {
+            return Err(E_INVAL);
+        }
+        let k = match self.devs.iter().position(|d| d.len != 0 && d.named(name)) {
+            Some(k) => k,
+            None => self.devs.iter().position(|d| d.len == 0).ok_or(E_NOROOM)?,
+        };
+        let d = &mut self.devs[k];
+        if d.len == 0 {
+            d.len = name.len();
+            d.name[..d.len].copy_from_slice(name);
+        }
+        let fd = sys::call(SYS_GIVE, &[self.caller, word(H_DEVICES + 1 + k)]);
+        if fd < Word::ZERO {
+            return Err(fd);
+        }
+        Ok(fd)
+    }
+
+    /// Open device `k`, checked against its mode as a file's is, by
+    /// passing the call to its server, which gives the descriptor and
+    /// answers. Its server ended since: E_NOENT, as it is gone.
+    fn open_dev(&mut self, k: usize, access: Word, flags: Word) -> Result<Word> {
+        let d = self.devs[k];
+        let want = match access {
+            O_RDONLY => MAY_READ,
+            O_WRONLY => MAY_WRITE,
+            _ => Word::from(bits(MAY_READ) | bits(MAY_WRITE)),
+        };
+        if !self.who.may_as(d.mode, ROOT_UID, Word::ZERO, false, want) {
+            return Err(E_ACCES);
+        }
+        if sys::call(SYS_PASS, &[self.caller, d.server - Word::ONE, flags, Word::ZERO]) != Word::ZERO {
+            return Err(E_NOENT);
+        }
+        self.passed = true;
+        Ok(Word::ZERO)
+    }
+
+    /// stat for device `k`: T_DEV, root's, no size, its registration's time.
+    fn stat_dev(&mut self, k: usize, to: Word) -> Result<Word> {
+        let d = self.devs[k];
+        let out = sys::words();
+        for i in 0..at::STAT / 3 {
+            sys::set_word(out, i, Word::ZERO);
+        }
+        let put = |offset: usize, w: Word| sys::set_word(out, offset / 3, w);
+        put(at::ST_INO, dev_ino(k));
+        put(at::ST_TYPE, T_DEV);
+        put(at::ST_LINKS, Word::ONE);
+        put(at::ST_MODE, d.mode);
+        put(at::ST_UID, ROOT_UID);
+        for offset in [at::ST_ATIME, at::ST_MTIME, at::ST_CTIME, at::ST_BTIME] {
+            put(offset, d.time.secs);
+            put(offset + 3, d.time.nanos);
+        }
+        self.copy_out(sys::addr(out) + ST_INO - Word::ONE, moved(to, ST_INO - Word::ONE), STAT)?;
+        Ok(Word::ZERO)
+    }
+
+    /// The next entry of /dev's listing from position `pos`: the
+    /// registered devices, in slot order, after . and .. (positions 0 and
+    /// 1); a device at slot k leaves the listing at k + 3.
+    fn readdir_dev(&mut self, h: usize, pos: Word) -> Result<Word> {
+        let from = (pos - Word::new(2)).to_usize().unwrap_or(0);
+        let Some(k) = (from..NDEV).find(|&k| self.devs[k].server != Word::ZERO) else {
+            return Ok(Word::ZERO);
+        };
+        let d = self.devs[k];
+        let mut name = [Tryte::ZERO; NAME_LEN + 1];
+        name[..d.len].copy_from_slice(&d.name[..d.len]);
+        let buf = self.out_trytes(&name);
+        self.copy_out(buf, self.a[1], NAME_MAX + Word::ONE)?;
+        self.taken = Some((h, word(k) + THREE, None));
+        Ok(dev_ino(k))
     }
 
     /// E_ACCES unless the caller may write in directory `dir`: add,
@@ -646,6 +890,9 @@ impl Server {
     }
 
     fn busy(&self, ino: Word) -> Result<()> {
+        if self.dev_set && ino == self.dev_ino {
+            return Err(E_BUSY); // /dev, which init's devices are in
+        }
         // A loop, not the slice's contains: core's over Word stays a call.
         if self.files.iter().any(|f| f.ino == ino) || self.cwd.iter().any(|&d| d == ino) {
             return Err(E_BUSY);
@@ -706,8 +953,13 @@ impl Server {
         let mut path = Path::new();
         let path = &mut path;
         let mut made = false;
+        let last = self.last(0, path)?;
+        if let Some(dev) = self.dev_of(&last, path) {
+            // A device, or no file at all: nothing is made in /dev, so
+            // output sent to a device nobody serves fails here (#297).
+            return self.open_dev(dev.ok_or(E_NOENT)?, access, flags);
+        }
         let ino = if creat {
-            let last = self.last(0, path)?;
             let name = &path.c[last.start..last.end];
             if name.is_empty() {
                 last.dir // the root, which is there
@@ -724,7 +976,7 @@ impl Server {
                 }
             }
         } else {
-            self.resolve(0)?
+            self.ino_of(&last, path)?
         };
         let node = self.fs.iget(ino)?;
         if node.is_dir() && access != O_RDONLY {
@@ -768,7 +1020,13 @@ impl Server {
     fn stat(&mut self) -> Result<Word> {
         let to = self.a[1];
         Self::aligned(to)?;
-        let ino = self.resolve(0)?;
+        let mut path = Path::new();
+        let path = &mut path;
+        let last = self.last(0, path)?;
+        if let Some(dev) = self.dev_of(&last, path) {
+            return self.stat_dev(dev.ok_or(E_NOENT)?, to);
+        }
+        let ino = self.ino_of(&last, path)?;
         let node = self.fs.iget(ino)?;
         let blocks = self.blocks_of(ino)?;
         let out = sys::words();
@@ -1043,6 +1301,7 @@ impl Server {
         let mut path = Path::new();
         let path = &mut path;
         let last = self.last(0, path)?;
+        self.not_in_dev(&last)?;
         let name = &path.c[last.start..last.end];
         if name.is_empty() {
             return Err(E_ISDIR); // the root
@@ -1067,6 +1326,7 @@ impl Server {
         let mut path = Path::new();
         let path = &mut path;
         let last = self.last(0, path)?;
+        self.not_in_dev(&last)?;
         let name = &path.c[last.start..last.end];
         if name.is_empty() {
             return Err(E_EXIST); // the root
@@ -1089,6 +1349,7 @@ impl Server {
         let mut path = Path::new();
         let path = &mut path;
         let last = self.last(0, path)?;
+        self.not_in_dev(&last)?;
         let name = &path.c[last.start..last.end];
         if name.is_empty() {
             return Err(E_BUSY);
@@ -1261,9 +1522,19 @@ impl Server {
         if b.start == b.end {
             return Err(E_EXIST);
         }
+        self.not_in_dev(&a)?;
+        self.not_in_dev(&b)?;
         let (fname, tname) = (&from.c[a.start..a.end], &to.c[b.start..b.end]);
         let sdir = self.writable(a.dir)?;
         let tdir = self.writable(b.dir)?;
+        if self.dev_set {
+            // /dev neither moves nor is replaced.
+            for (dir, name) in [(&sdir, fname), (&tdir, tname)] {
+                if self.fs.lookup(dir, name)? == Some(self.dev_ino) {
+                    return Err(E_BUSY);
+                }
+            }
+        }
         if !is_dots(fname) {
             let moving = self.fs.lookup(&sdir, fname)?.ok_or(E_NOENT)?;
             self.removable(&sdir, moving)?;
@@ -1540,6 +1811,9 @@ impl Server {
         // with nothing given or moved, rather than wrapped.
         if f.pos == Word::MAX {
             return Err(E_INVAL);
+        }
+        if self.dev_set && dir.ino == self.dev_ino && matches!(f.cursor, Cursor::First | Cursor::After) {
+            return self.readdir_dev(h, f.pos);
         }
         let mut name = [Tryte::ZERO; NAME_LEN + 1];
         let mut it = Item::new();

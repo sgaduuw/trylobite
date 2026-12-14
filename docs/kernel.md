@@ -1511,6 +1511,13 @@ in `/bin`, or in `/sbin` for one of the repository's `sbin/`. trystd's
 `mode`) and `umask`/`get_umask`; `create_dir` and a create that names no
 mode ask for 0o777 and 0o666, so the default umask makes them 0o755 and 0o644.
 
+**`/dev`.** The file server keeps `/dev` in memory: the devices that
+their servers registered, each a process of its own, and nothing else,
+so a name no server has registered cannot be made there. init holds the
+one descriptor that grants names; an `open` of a device is checked
+there and handed to its server with `pass` (docs/filesystem.md,
+Devices).
+
 **`/bin` and `/sbin`.** As on Unix, `/bin` holds the tools anyone uses
 and `/sbin` the system's own programs: the daemons (`dhcp`, `ntpd`,
 `sshd`, `telnetd`, `httpd`, and `svcd`, which starts most of them), the
