@@ -105,8 +105,7 @@ impl Shell {
         f.end();
         let mut out = Vec::new();
         for (text, quoted) in f.done {
-            let pattern = text.iter().zip(&quoted).any(|(&c, &q)| !q && matches!(c, b'*' | b'?' | b'['));
-            if pattern {
+            if glob::is_pattern(&text, &quoted) {
                 let found = glob::expand(&text, &quoted);
                 if !found.is_empty() {
                     out.extend(found);

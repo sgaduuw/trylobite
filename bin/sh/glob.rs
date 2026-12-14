@@ -95,9 +95,19 @@ fn class(pat: &[u8], quoted: &[bool], at: usize, c: u8) -> Option<(bool, usize)>
     None
 }
 
-/// Whether part `p` of a pattern has an unquoted pattern character.
-fn is_pattern(pat: &[u8], quoted: &[bool]) -> bool {
-    pat.iter().zip(quoted).any(|(&c, &q)| !q && matches!(c, b'*' | b'?' | b'['))
+/// Whether `pat` is a pattern: an unquoted * or ?, or an unquoted [ that
+/// starts a bracket expression. A [ with no closing ] only matches
+/// itself (POSIX), so `[ -e f ]` and `a[b` read no directory (#206);
+/// `class` decides, so this and `matches` cannot disagree.
+pub fn is_pattern(pat: &[u8], quoted: &[bool]) -> bool {
+    (0..pat.len()).any(|i| {
+        !quoted[i]
+            && match pat[i] {
+                b'*' | b'?' => true,
+                b'[' => class(pat, quoted, i, 0).is_some(),
+                _ => false,
+            }
+    })
 }
 
 /// The paths pattern `pat` matches, in order; none if it matches none.

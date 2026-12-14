@@ -1731,7 +1731,9 @@ programs (System tools, above).
 - Patterns: a word holding an unquoted `*`, `?` or `[...]` (`[a-z]`,
   `[!x]`) is replaced by the paths it matches, in order, or kept as it
   is if none does; names starting with a dot only match a pattern
-  starting with one. `case` matches its patterns the same way.
+  starting with one. A `[` with no closing `]` is an ordinary character,
+  so `[ -e f ]` and `a[b` are not patterns and read no directory.
+  `case` matches its patterns the same way.
 - Redirections take a descriptor, 0 to 2: `2> errors`, `2>> log`, and
   `>&2` or `2>&1` to copy one onto another.
 - `#` starting a word starts a comment, to the line's end, and a `\`
