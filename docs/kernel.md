@@ -1516,11 +1516,14 @@ their servers registered, each a process of its own, and nothing else,
 so a name no server has registered cannot be made there. init holds the
 one descriptor that grants names; an `open` of a device is checked
 there and handed to its server with `pass` (docs/filesystem.md,
-Devices).
+Devices). `/dev/null`, `/dev/zero` and `/dev/random` are
+`sbin/nulld`, `sbin/zerod` and `sbin/randomd`, which `/etc/init` starts
+(The shell, below).
 
 **`/bin` and `/sbin`.** As on Unix, `/bin` holds the tools anyone uses
 and `/sbin` the system's own programs: the daemons (`dhcp`, `ntpd`,
 `sshd`, `telnetd`, `httpd`, and `svcd`, which starts most of them), the
+device servers (`nulld`, `zerod`, `randomd`), the
 tools for running the machine (`fsck`, `ifconfig`, `ntpctl`, `svctl`) and
 `nologin`, the shell of an account nobody logs in to. Their sources are in `bin/` and
 `sbin/`, and `make` and the tests put each directory's programs in its
@@ -1614,7 +1617,16 @@ starts with `#`, says nothing. A line names either
   Daemons are not program lines but services of `/etc/svc.d`, which the
   program line `/sbin/svcd` starts, each as its own user (Services,
   below); a program line is for what must be init's own child, as
-  `ntpd` is, since only init's children may set the clock.
+  `ntpd` is, since only init's children may set the clock; or
+- a device of `/dev`, as **`device NAME PATH ARGS`**: the program at
+  `PATH` is started as a program line is, holding at `DEV_FD` the grant
+  for `NAME` that init asks the file server for (docs/filesystem.md,
+  Devices). init takes the devices descriptor each time the file server
+  registers and keeps it at `DEVICES_FD`, where no child inherits it, so
+  only a program `/etc/init` names as a device's can register one;
+  `init: /etc/init: device needs a name and a program's path` for a line
+  without both. The repository's `sbin/nulld`, `sbin/zerod` and
+  `sbin/randomd` serve `/dev/null`, `/dev/zero` and `/dev/random`.
 
 Init reads all of it, a piece at a time, and keeps the words of the
 lines that say something, at most 729 characters of them (`INIT_TAB`;
@@ -1624,14 +1636,17 @@ kernel's log a line it cannot follow (`init: /etc/init: no server named www`, `i
 start /bin/nothing`). Without `/etc/init`, or without a file server to
 read it, init starts every server and no program, so a disk with no
 `/etc` starts the same servers as the `etc/init` that `make` puts on
-`disk.img`, which also starts `sbin/ntpd` and `sbin/svcd`, and has the
-line `login` commented out:
+`disk.img`, which also starts the devices, `sbin/ntpd` and `sbin/svcd`,
+and has the line `login` commented out:
 
 ```text
 # login
 pipe
 net
 ip
+device null /sbin/nulld
+device zero /sbin/zerod
+device random /sbin/randomd
 /sbin/ntpd
 /sbin/svcd
 ```

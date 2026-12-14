@@ -15,6 +15,14 @@
 # console as its standard output and error, in the file's order, after
 # the servers. A line `login` has the console run /bin/login, which
 # asks who you are and starts that user's shell, instead of the shell.
+# A line `device NAME PATH ARGS` names a device of /dev and the program
+# that serves it (sbin/nulld and the rest, #297): started as any program
+# file is, but holding at DEV_FD the grant for NAME, which init asks the
+# file server for through the devices descriptor. init takes that
+# descriptor (FS_DEVICES) each time the file server registers, as its
+# parent, the one process it is given to, and keeps it at DEVICES_FD,
+# where no child inherits it: only a program /etc/init names as a
+# device's can register one.
 # Empty lines and lines that start with # say nothing.
 # Without /etc/init, or with no file server to read it, every server of
 # init_rows starts and no program.
@@ -291,7 +299,12 @@ init_start:
         lw    t0, ROW_VERSION(s0)
         bne   a1, t0, 3f               # calls to it would be misread
         sw    s3, 0(s1)
-        lw    t0, ROW_PROG(s0)         # a device server: hold its
+        lw    t0, ROW_PROG(s0)         # the file server: hold its devices
+        li    t1, INIT_FSD             # descriptor
+        bne   t0, t1, 11f
+        mv    a1, s3
+        call  init_devices
+11:     lw    t0, ROW_PROG(s0)         # a device server: hold its
         li    a3, DISK_FD              # descriptor for its client
         li    t1, INIT_DISKD
         beq   t0, t1, 7f
@@ -482,9 +495,36 @@ init_readtab:
         beqz  t2, 12f                  # ended it
         st    zero, 0(s1)
         addi  s1, s1, 1
-12:     lt    t0, 0(s2)
+12:     li    s4, 0                    # s4: a program's device, if any
+        lt    t0, 0(s2)
         li    t1, '/'
         beq   t0, t1, 20f              # a program file
+        la    a0, init_kwdevice        # "device NAME PATH ARGS": a device's
+        mv    a1, s2                   # program
+        call  init_streq
+        beqz  a0, 17f
+        mv    t0, s2                   # past "device" and its 0: the name
+18:     lt    t1, 0(t0)
+        addi  t0, t0, 1
+        bnez  t1, 18b
+        mv    s4, t0                   # s4: the name
+19:     bge   t0, s1, 26f              # none, or no path after it
+        lt    t1, 0(t0)
+        addi  t0, t0, 1
+        bnez  t1, 19b
+        bge   t0, s1, 26f
+        lt    t1, 0(t0)
+        li    t2, '/'
+        bne   t1, t2, 26f              # the program, by its path
+        mv    s2, t0
+        j     20f
+26:     la    a1, init_tabname         # "/etc/init: device needs a name
+        la    a2, init_colon           # and a program's path"
+        la    a3, init_badline
+        li    a4, 0
+        call  init_say
+        j     4b
+17:
         la    a0, init_kwlogin         # "login": the console asks who
         mv    a1, s2                   # you are before the shell
         call  init_streq
@@ -539,6 +579,9 @@ init_readtab:
         la    t2, init_pargs
         add   t2, t2, t1
         sw    s2, 0(t2)                # its arguments, the path first,
+        la    t2, init_pdev
+        add   t2, t2, t1
+        sw    s4, 0(t2)                # the device it serves, or 0,
         la    t2, init_plen
         add   t2, t2, t1
         sub   t3, s1, s2
@@ -622,7 +665,31 @@ init_startprogs:
         bnez  s4, 2f
         li    s4, 1
         call  init_opencon
-2:      li    a0, E_NOPROC
+2:      li    a0, SYS_CLOSE            # no grant but its own: the last
+        li    a1, DEV_FD               # program's goes first
+        sys
+        la    t0, init_pargs           # a device's program holds the
+        sub   t0, s0, t0               # grant for its name at DEV_FD
+        la    t1, init_pdev
+        add   t0, t0, t1
+        lw    a3, 0(t0)
+        beqz  a3, 6f
+        li    a0, SYS_IOCALL
+        li    a1, DEVICES_FD
+        li    a2, IO_GRANT
+        sys
+        bltz  a0, 6f                   # it starts without, and cannot register
+        mv    t2, a0
+        mv    a1, a0
+        li    a0, SYS_DUP2
+        li    a2, DEV_FD
+        sys
+        li    t0, DEV_FD
+        beq   t2, t0, 6f
+        li    a0, SYS_CLOSE
+        mv    a1, t2
+        sys
+6:      li    a0, E_NOPROC
         lw    a1, init_fspid
         bltz  a1, 3f                   # no file server to start it
         li    a0, SYS_CALL
@@ -652,7 +719,10 @@ init_startprogs:
         addi  s3, s3, 3
         addi  s5, s5, -1
         j     1b
-8:      beqz  s4, 9f                   # the programs have their copies
+8:      li    a0, SYS_CLOSE            # and the last grant theirs
+        li    a1, DEV_FD
+        sys
+        beqz  s4, 9f                   # the programs have their copies
         li    a0, SYS_CLOSE
         li    a1, STDOUT
         sys
@@ -699,6 +769,37 @@ init_opendev:
         ret
 8:      li    a0, SYS_CLOSE
         mv    a1, t2
+        sys
+        ret
+
+# init_devices: hold file server a1's devices descriptor (FS_DEVICES) as
+# DEVICES_FD, marked FD_NOINHERIT: it grants the names of /dev, so no
+# child but a device's server, given one name's grant, may register a
+# device (init_startprogs). Taken each time the file server starts, since
+# a new one knows no devices; one that refuses leaves DEVICES_FD empty,
+# and the devices without their names.
+init_devices:
+        li    a0, SYS_CALL
+        li    a2, FS_DEVICES
+        sys
+        bltz  a0, 8f
+        mv    t0, a0
+        mv    a1, a0
+        li    a0, SYS_DUP2
+        li    a2, DEVICES_FD
+        sys
+        li    t2, DEVICES_FD
+        beq   t0, t2, 1f
+        li    a0, SYS_CLOSE
+        mv    a1, t0
+        sys
+1:      li    a0, SYS_FDFLAGS
+        li    a1, DEVICES_FD
+        li    a2, FD_NOINHERIT
+        sys
+        ret
+8:      li    a0, SYS_CLOSE
+        li    a1, DEVICES_FD
         sys
         ret
 
@@ -842,6 +943,8 @@ init_shtries: .word 0                  # and how often it has started again
 init_nprogs:  .word 0                  # how many
 init_pargs:   .words INIT_PROGS        # each one's arguments, in init_tab,
 init_plen:    .words INIT_PROGS        # how many trytes they take,
+init_pdev:    .words INIT_PROGS        # the device it serves, its name in
+                                       # init_tab, or 0,
 init_ppids:   .word INIT_DOWN, INIT_DOWN, INIT_DOWN, INIT_DOWN, INIT_DOWN
               .word INIT_DOWN, INIT_DOWN, INIT_DOWN, INIT_DOWN
                                        # its process,
@@ -863,6 +966,8 @@ init_shfile:   .string "/bin/sh"
 init_loginname: .string "login"
 init_loginfile: .string "/bin/login"
 init_kwlogin:  .string "login"
+init_kwdevice: .string "device"
+init_badline:  .string "device needs a name and a program's path"
 init_shfile_p: .word init_shfile       # what runs on the console: the shell,
 init_shname_p: .word init_shname       # or with "login" in /etc/init,
 init_shlen:    .word 3                 # /bin/login, its name's trytes and 0

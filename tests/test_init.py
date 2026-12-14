@@ -40,7 +40,7 @@ def test_init_starts_the_servers_before_the_shell_and_ends_after_it():
     )
     assert result.exit_code == 0, result.console
     # Every server is up by the shell's first prompt, so ls works at once.
-    assert "$ ls\nbin/\nsbin/\n$ exit\n" in result.console
+    assert "$ ls\nbin/\ndev/\nsbin/\n$ exit\n" in result.console
     lines = result.console.splitlines()
     assert lines[-3:-1] == [
         "trylobite: process 7 exited with code 0",  # the shell,
@@ -274,7 +274,7 @@ def test_etc_init_says_which_servers_start_after_the_bootstrap_ones():
         "init: started pipe, process 4",
         "init: starting sh",
     ]
-    assert "$ ls\nbin/\netc/\n" in result.console
+    assert "$ ls\nbin/\ndev/\netc/\n" in result.console
     assert "trylobite: process 5 exited with code 0" in result.console
 
 
@@ -338,7 +338,7 @@ def test_a_program_in_etc_init_that_faults_is_started_again_until_init_gives_up(
 def test_a_program_in_etc_init_that_cannot_start_is_said():
     result = boot("/bin/nothing\npipe\n", input="ls\n")
     assert trouble(result.console) == ["init: cannot start /bin/nothing"]
-    assert "$ ls\nbin/\netc/\n" in result.console
+    assert "$ ls\nbin/\ndev/\netc/\n" in result.console
 
 
 def test_init_ends_the_programs_when_the_shell_exits():

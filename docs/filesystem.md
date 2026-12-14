@@ -818,6 +818,23 @@ inode number of its own past any a disk has (3^15 and up), and the
 registration's time for all four times. `IO_READDIR` on `/dev` lists
 `.`, `..` and the devices, in the order of their slots.
 
+The devices are programs of `sbin/`, which init starts from `/etc/init`
+lines `device NAME PATH` (docs/kernel.md, The shell), each built on
+trystd's `device::serve`: it registers the grant at `DEV_FD` (and closes
+it), gives a descriptor (handle 0) for each open the file server passes
+it, from that server alone, and answers its reads and writes. A read
+gives up to 243 trytes at a time; a write is taken whole and kept
+nowhere.
+
+| Device | Server | A read gives |
+|--------|--------|--------------|
+| `/dev/null` | `sbin/nulld` | nothing: the end at once |
+| `/dev/zero` | `sbin/zerod` | zeros |
+| `/dev/random` | `sbin/randomd` | random bytes, 0 to 255 a tryte, from the kernel's entropy source (`SYS_RANDOM`, docs/kernel.md, Random numbers) |
+
+All three are 0o666, and `ls -l` shows them as `c`, Unix's character
+devices (trystd's `FileType::is_char_device`).
+
 Nothing else is ever in `/dev`. A name no server has registered is
 `E_NOENT`, for `open` with `O_CREAT` too, so output sent to a device
 whose server is not running fails at once rather than filling the disk

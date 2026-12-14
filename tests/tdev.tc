@@ -1,0 +1,25 @@
+// tdev: /dev from Trice, for tests/test_devices.py: five trytes of
+// /dev/zero, printed as digits, and what /dev/null takes and gives.
+
+import "../include/layout.s";
+import "../lib/start.s";
+import "../lib/io.tc";
+
+tryte buf[6];
+
+int main() {
+    for (int i = 0; i < 5; i++) buf[i] = 7;
+    int z = open("/dev/zero");
+    int n = read(z, buf, 5);
+    for (int i = 0; i < 5; i++) buf[i] = '0' + buf[i];
+    buf[5] = '\n';
+    put(STDOUT, buf, 6);
+    int null = sys(SYS_CALL, fs, FS_OPEN, "/dev/null", O_RDWR);
+    tryte line[2];
+    line[0] = '0' + sys(SYS_WRITE, null, buf, 4);
+    line[1] = '\n';
+    put(STDOUT, line, 2);
+    line[0] = '0' + read(null, buf, 5);
+    put(STDOUT, line, 2);
+    return n == 5 ? 0 : 1;
+}

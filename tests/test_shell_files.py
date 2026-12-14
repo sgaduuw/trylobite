@@ -44,19 +44,19 @@ def said(shell, typed: str, on) -> str:
 def test_ls_lists_each_file_with_its_size(shell):
     on = disk(notes="kept on a ternary disk\n", empty="")
     # In name order: a directory's entries are sorted in the tree.
-    assert said(shell, "ls\n", on) == "$ ls\nbin/\n0 empty\n23 notes\n$ \n"
+    assert said(shell, "ls\n", on) == "$ ls\nbin/\ndev/\n0 empty\n23 notes\n$ \n"
 
 
 def test_ls_marks_directories_and_lists_them(shell):
     on = disk(dirs=("docs", "docs/old"), docs__a="one\n", top="x")
     assert said(shell, "ls\nls docs\nls /docs/old/\n", on) == (
-        "$ ls\nbin/\ndocs/\n1 top\n$ ls docs\n4 a\nold/\n$ ls /docs/old/\n$ \n"
+        "$ ls\nbin/\ndev/\ndocs/\n1 top\n$ ls docs\n4 a\nold/\n$ ls /docs/old/\n$ \n"
     )
 
 
 def test_ls_hides_names_that_start_with_a_dot(shell):
     on = disk(**{".profile": "hidden\n", "shown": ""})
-    assert said(shell, "ls\n", on) == "$ ls\nbin/\n0 shown\n$ \n"
+    assert said(shell, "ls\n", on) == "$ ls\nbin/\ndev/\n0 shown\n$ \n"
 
 
 def test_cat_prints_a_file(shell):
@@ -160,14 +160,18 @@ def test_mkdir_rm_and_rmdir(shell):
         "$ mkdir docs\nsh: docs: file exists\n"
         "$ rmdir docs\nsh: docs: directory not empty\n"
         "$ rm docs\nsh: docs: is a directory\n"
-        "$ ls docs\n4 a\n$ rm docs/a\n$ rmdir docs\n$ ls\nbin/\n"
+        "$ ls docs\n4 a\n$ rm docs/a\n$ rmdir docs\n$ ls\nbin/\ndev/\n"
         "$ rm nope\nsh: nope: no such file or directory\n$ \n"
     )
     made = Filesystem.load(on[0])
-    assert [name for name, _ in made.listdir()] == ["bin"]
-    # All but blocks 0 and 1, the shell's and the tree's one leaf, at the
-    # end (held blocks count as free).
-    assert made.free_blocks() == list(range(2 + SH_BLOCKS, 7 + SH_BLOCKS))
+    assert [name for name, _ in made.listdir()] == ["bin", "dev"]
+    # All but blocks 0 and 1, the shell's and the tree's one leaf (held
+    # blocks count as free): the leaf is one from the end, where the
+    # commit that made /dev at boot (init taking the devices descriptor)
+    # left the tree's blocks turning over.
+    free = list(range(2 + SH_BLOCKS, 8 + SH_BLOCKS))
+    del free[-2]
+    assert made.free_blocks() == free
 
 
 def test_a_full_disk_is_said(shell):
