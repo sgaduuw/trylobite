@@ -2146,7 +2146,14 @@ a 19,629-byte buffer (`CHUNK`), so its size is not bounded by the heap: a
 (tests/test_httpd.py, first measured 2026-12-03 at d2acd8f). The floors
 move with the worker pool, each thread costing a stack page: measured
 156-159 pages for `workers=1`, 171-175 for the default 8 and 201-205 for
-24, all past `P_PROG0` (CONTEXT.md has the runs). Every
+24, all past `P_PROG0` (CONTEXT.md has the runs). The file's first
+piece is read before the head is sent, so a read that fails there is
+the status: `503 Service Unavailable` when the machine is out of memory
+(fsd with no page for a window, 158 pages past `P_PROG0` with
+`workers=1`, measured 2026-12-14), `500` for anything else, each logged
+with the path; a lookup or open out of memory is a `503` too. A read that fails later can no longer change the status:
+the connection ends short of `Content-Length`, which tells the client,
+and the error is logged. Every
 reply's status line says `HTTP/1.1`, and the connection stays open for
 the next request unless the reply says `Connection: close` (below), as
 it does to an `HTTP/1.0` request. Each request is logged on standard error in the Combined Log
