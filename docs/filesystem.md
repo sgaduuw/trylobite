@@ -672,6 +672,7 @@ file's last block) and `E_BUSY`.
 | `FS_UMASK` (18) | `umask(mask)` | makes `mask` (0 to 0o777, `UMASK_MAX`) the caller's file creation mask and gives the previous one; `KEEP_ID` leaves it, a read; anything else is `E_INVAL` |
 | `FS_SPAWNAS` (19) | `spawnfas(path, how)` | `spawnf`, with its arguments and the ids to run the child as in a record at the word-aligned `how`: `SA_ARGS`, the arguments' address, `SA_N`, their length in trytes, and at `SA_RUNAS` the kernel's `RA_` record (`spawnas`, docs/kernel.md): the user and the group the child runs as, effective and saved, then its real user and real group, each `KEEP_ID` to keep the caller's. A record because `spawnf`'s call has no word left. Only a caller whose effective user is root may name an id: `E_PERM` otherwise; `E_INVAL` for an id below `KEEP_ID`, from anyone; `E_FAULT` for a record not all in the caller's memory; each before the path is looked up, so nothing starts. The supplementary groups stay the caller's. A setuid file still runs as its owner and a setgid one in its group, whatever is named, as a Unix exec after `setresuid` would, and the real ids are as named. `sbin/svcd` names all four, its service's user and group, so that the service has no root id to go back to and svcd never changes its own |
 | `FS_BLOCK` (20) | `block(block, buffer)` | copies the block, as the disk holds it (not the server's windows, which may be ahead of it), to the page-sized buffer centred at `buffer`, for `sbin/fsck`, since only the file server may call the disk server (docs/kernel.md, The disk): 0, or the disk server's failure (`E_NOBLOCK` past the end, `E_IO`), `E_FAULT` for a buffer not all in the caller's memory, `E_PERM` for a caller whose effective user is not root. It needs no mounted filesystem |
+| `FS_DEVICES` (21) | `devices()` | the devices descriptor, for granting names in `/dev` (Devices, below), making `/dev` first if the disk has none: the descriptor; `E_PERM` to any process but the server's parent (init), and after the first |
 
 ### Permissions
 
@@ -784,6 +785,47 @@ image (`spawn`), or that a `spawnw` or `spawnas` caller other than the
 server starts, has the default 0o022 (`UMASK_DEFAULT`). It is lost with
 the server, which init restarts: every process then has 0o022 again, as
 every current directory is the root.
+
+## Devices
+
+`/dev` is the server's, kept in memory (#297): a directory on the disk,
+root's and 0o755, whose names are never read from the disk but come
+from a table of the devices their servers registered. Each device is a
+process of its own (`/dev/null`'s server does nothing else), and the
+server only checks who may open it and hands the open on.
+
+Who may register a name is a capability, as the disk's descriptor is
+(docs/kernel.md, The disk). The server gives one devices descriptor,
+once, to its parent, init (`FS_DEVICES`), and makes `/dev` then if the
+disk has none. Through it init grants each device's server a descriptor
+for its one name, and passes it on by inheritance at `DEV_FD`, with
+`FD_NOINHERIT` everywhere else. The device's server registers the name
+with that, and holds it while it runs:
+
+| Call | Does |
+|------|------|
+| `iocall(devices, IO_GRANT, name, 0)` | a descriptor for the device `name` (one to 27 code points, no `/`, not `.` or `..`), its slot in the table taken now; a name granted again has the same slot: the descriptor; `E_INVAL` (a bad name, or this on a grant), `E_NOROOM` (26 names, all taken), `E_FAULT` |
+| `iocall(DEV_FD, IO_MKDEV, mode, 0)` | registers the grant's name as served by the caller's process, with permissions `mode` (0 to 0o777) and the time now: 0; `E_BUSY` (another server has it), `E_INVAL` |
+
+A device is root's, of group 0, with the mode its server gave it. It
+goes when its server ends (`NOTE_ENDED`), and its name is free to
+register again. An `open` of it is checked against that mode as a
+file's is, then given to its server with `pass` (docs/kernel.md,
+Messages for servers), whose words are `PASSED`, this server's process,
+the open's flags and 0; the device's server gives the descriptor and
+answers the caller. `stat` says `T_DEV` (3), one link, no size, an
+inode number of its own past any a disk has (3^15 and up), and the
+registration's time for all four times. `IO_READDIR` on `/dev` lists
+`.`, `..` and the devices, in the order of their slots.
+
+Nothing else is ever in `/dev`. A name no server has registered is
+`E_NOENT`, for `open` with `O_CREAT` too, so output sent to a device
+whose server is not running fails at once rather than filling the disk
+with a file of that name. Making, removing or renaming a name in it
+(`mkdir`, `unlink`, `rename` in or out), and `chmod`, `chown`,
+`utimes`, `chdir` or `spawnf` on a device, are `E_PERM`; `/dev` itself
+may not be removed or renamed (`E_BUSY`). Whatever the disk holds in
+`/dev` is hidden.
 
 ## The file server
 

@@ -418,7 +418,19 @@
                                           # wait, in place of any other listener:
                                           # 0 (the network); E_INVAL from servers
                                           # of anything else
-        .equ  IO_FIRST,  -8               # the lowest IO_ operation
+        .equ  IO_MKDEV,  -9               # mkdev(handle, mode): register the
+                                          # device a grant names, served by the
+                                          # caller's process, with permissions
+                                          # mode (0 to 0o777): 0; E_BUSY (another
+                                          # server has it), E_INVAL (the file
+                                          # server, #297)
+        .equ  IO_GRANT,  -10              # grant(handle, name): a descriptor
+                                          # for registering the device name (a
+                                          # string), given through the file
+                                          # server's devices descriptor (FS_DEVICES):
+                                          # it; E_INVAL (a bad name), E_NOROOM (no
+                                          # slot), E_FAULT (#297)
+        .equ  IO_FIRST,  -10              # the lowest IO_ operation
 
 # Messages for servers (docs/kernel.md, Messages for servers). A message is four words, a2 to
 # a5 as sent; a server answers each call with a reply of four words.
@@ -1059,7 +1071,13 @@
                                           # E_PERM (a caller whose effective user is
                                           # not root). For sbin/fsck, since only
                                           # the file server has the disk
-        .equ  FS_NOPS,   21               # how many FS_ operations there are
+        .equ  FS_DEVICES, 21              # devices(): the devices descriptor, for
+                                          # granting names in /dev (IO_GRANT),
+                                          # making /dev first if it is missing:
+                                          # it; E_PERM to any process but the
+                                          # file server's parent (init), and after
+                                          # the first (#297)
+        .equ  FS_NOPS,   22               # how many FS_ operations there are
         .equ  UMASK_DEFAULT, 18           # 0o022: what a process starts with (a
                                           # child of spawn, which is not spawnf)
         .equ  UMASK_MAX, 511              # 0o777: the permission bits a mask holds
@@ -1148,6 +1166,8 @@
                                           # 24 bits each, high half first
         .equ  NET_HANDLE, 0               # the network server's one handle
         .equ  NET_FD,     NDESC - 2       # where init and the IP server keep it
+        .equ  DEV_FD,     NDESC - 3       # where a device's server keeps the
+                                          # grant init gave it for its name (#297)
         .equ  CN_OPEN,    3               # open(): give the caller a descriptor
                                           # for the console: its lowest free one,
                                           # E_MFILE
@@ -1323,7 +1343,7 @@
         .equ  O_CREAT,  3                 # writing) and O_APPEND (write at its end,
         .equ  O_TRUNC,  9                 # each time): ternary digits of 0 or 1,
         .equ  O_APPEND, 27                # so they add as Unix flags OR together
-        .equ  NFILE, 243                  # files the file server keeps open, a
+        .equ  NFILE, 216                  # files the file server keeps open, a
         .equ  FD,           9             # record each, its handle the index:
                                           # three words each,
         .equ  FD_INO,       0             # the inode, NO_INO when closed,
@@ -1816,6 +1836,8 @@
                                           # reads as zeros (block 0 never is one)
         .equ  T_FILE, 1                   # a regular file
         .equ  T_DIR, 2                    # a directory
+        .equ  T_DEV, 3                    # a device in /dev, which its server
+                                          # registered; on no disk (#297)
         .equ  ROOT_INO, 1                 # the root directory, /
         .equ  NO_INO, 0
         .equ  MODE_FILE, 420              # the permissions the host tool gives a
