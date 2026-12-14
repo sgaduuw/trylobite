@@ -14,7 +14,10 @@
 //! and kept, `cache` KiB of them at most (2048; 0 keeps none), the least
 //! recently used dropped to make room: a request for a kept file looks
 //! it up and sends it from memory, with no open or read, while its
-//! inode, length, mtime and ctime are what they were (#293).
+//! inode, length, mtime and ctime are what they were (#293). With
+//! `recheck` set, a kept file looked up less than that many seconds ago
+//! is sent with no look-up at all: an edit or a chmod is then seen only
+//! once its time is up, for a site that changes only when rebuilt.
 //!
 //! It says its URL on standard output, which it then closes, so that a
 //! pipe can hand it on (`httpd -n 1 | fetch -`), and each request on
@@ -218,7 +221,14 @@ impl Log {
 
 /// A file's body as the cache keeps it, shared by the workers sending
 /// it: a body the cache drops lives on until the last of them is done.
-type Body = Arc<Vec<u8>>;
+type Body = Arc<Kept>;
+
+/// A file read whole, and what it was when read: what a reply from
+/// memory needs, with no look-up (`recheck`).
+struct Kept {
+    meta: Metadata,
+    bytes: Vec<u8>,
+}
 
 /// What a file was when its body was read: any change to it moves its
 /// ctime (a chmod or chown too), a new file at its path has another
@@ -241,8 +251,9 @@ impl Stamp {
 /// What main, the workers and the logger share.
 struct Shared {
     config: Config,
-    /// Files' bodies, kept between requests (#293).
-    cache: Mutex<Cache<Stamp, Body>>,
+    /// Files' bodies, kept between requests (#293), each sent unchecked
+    /// until an instant `recheck` after it was last looked up.
+    cache: Mutex<Cache<Stamp, Body, Instant>>,
     /// Accepted connections, for the workers; closed when httpd ends.
     conns: Queue<(TcpStream, SocketAddrV4)>,
     log: Log,
@@ -734,6 +745,23 @@ fn answer(
     for name in &names {
         join(&mut path, name);
     }
+    let now = Instant::now();
+    if !shared.config.recheck.is_zero() {
+        // Looked up less than `recheck` ago: sent as it was then, without
+        // asking fsd. A path that ends in / was a directory's index.
+        let mut cache = shared.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = cache.fresh(&path, now);
+        if kept.is_none() && r.path.ends_with('/') {
+            let mut index = path.clone();
+            join(&mut index, "index.html");
+            kept = cache.fresh(&index, now);
+        }
+        drop(cache);
+        if let Some(kept) = kept {
+            return send_body(reply, r, &path, &kept.meta, &kept.bytes);
+        }
+    }
+    let until = now + shared.config.recheck;
     let meta = match lookup(&path, log) {
         Ok(m) if m.is_dir() && !r.path.ends_with('/') => {
             let mut location = tryhttp::encode_path(&names, true);
@@ -756,10 +784,11 @@ fn answer(
         Err(code) => return error(reply, code, Head::default()),
     };
     let stamp = Stamp::of(&meta);
-    let kept = shared.cache.lock().unwrap_or_else(PoisonError::into_inner).get(&path, &stamp);
-    if let Some(body) = kept {
+    let kept =
+        shared.cache.lock().unwrap_or_else(PoisonError::into_inner).get(&path, &stamp, until);
+    if let Some(kept) = kept {
         // The same file as when it was read: no open, no reads (#293).
-        return send_body(reply, r, &path, &meta, &body);
+        return send_body(reply, r, &path, &meta, &kept.bytes);
     }
     let mut file = match File::open(&path) {
         Ok(file) => file,
@@ -785,14 +814,15 @@ fn answer(
             Err(e) => return error(reply, status_of(&e, &path, log), Head::default()),
         };
         if let Some(body) = body {
-            let body = Body::new(body);
+            let body = Body::new(Kept { meta: meta.clone(), bytes: body });
             // Looked up again: a change between the first look and the
             // end of the read moves the ctime, or the inode.
-            if body.len() == n && fs::metadata(&path).is_ok_and(|m| Stamp::of(&m) == stamp) {
+            let whole = body.bytes.len() == n;
+            if whole && fs::metadata(&path).is_ok_and(|m| Stamp::of(&m) == stamp) {
                 let mut cache = shared.cache.lock().unwrap_or_else(PoisonError::into_inner);
-                cache.put(&path, stamp, body.clone(), n);
+                cache.put(&path, stamp, body.clone(), n, until);
             }
-            return send_body(reply, r, &path, &meta, &body);
+            return send_body(reply, r, &path, &meta, &body.bytes);
         }
     }
     // The file's first piece, read before the head goes out: a read that

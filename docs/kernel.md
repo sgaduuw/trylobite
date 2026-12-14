@@ -2120,12 +2120,17 @@ environment, which is the file's keys:
 # to a client that waits, or when the port holds all it may. cache is
 # the KiB of files httpd keeps in memory between requests (0 to 65536,
 # 0 keeps none), cache_file the KiB of the largest file it keeps (0 to
-# 65536); a larger file is read from the disk each time. Their defaults:
+# 65536); a larger file is read from the disk each time. recheck is the
+# seconds a kept file is sent without looking it up to see that it has
+# not changed (0 to 86400, 0 looks every time): for a site that changes
+# only when it is rebuilt, as an edit or chmod waits that long to show.
+# Their defaults:
 #   workers=8
 #   timeout=10
 #   keepalive=5
 #   cache=2048
 #   cache_file=256
+#   recheck=0
 svc.cmd=httpd
 svc.disabled=1
 ```
@@ -2151,9 +2156,14 @@ when the heap has room for it whole (`try_reserve`); otherwise it
 streams as below. A kept body is shared by the workers sending it, so
 one the cache drops lives until the last of them is done. The heap
 never shrinks, so a full cache holds its pages for good. What it saves
-is fsd's open and reads, not its look-up, which is most of fsd's work
-for a small page: fsd's time per repeated request of a 56 KB page fell
-from 59,497 to 37,522 (tests/test_httpd.py, measured 2026-12-14).
+is fsd's open and reads, not its look-up: fsd's time per repeated
+request of a 56 KB page fell from 33,364 to 12,345, the look-up
+(tests/test_httpd.py, httpd's log on a pipe, measured 2026-12-14).
+With `recheck` set, a kept file looked up less than that many seconds
+ago goes out with no look-up either, and fsd's time per repeat falls to
+22; a path ending in `/` finds its directory's kept `index.html`. An
+edit, a chmod or the file's removal is then seen only once its time is
+up, so it is for a site that changes when it is rebuilt.
 
 What it serves: GET and HEAD (others `405` with `Allow`); a file with a
 `Content-Type` by its extension, `Content-Length` and `Last-Modified`

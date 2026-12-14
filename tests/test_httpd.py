@@ -1194,16 +1194,16 @@ def test_www_puts_a_name_as_its_utf8(shell, tmp_path):
 PAGE = "".join(f"<p>line {i:05d} of a page</p>\n" for i in range(2_000))
 
 
-def fsd_time(shell, httpd: str, n: int) -> tuple[int, str]:
-    """fsd's user time (ps) after httpd answers n requests of /page.html,
+def fsd_time(shell, httpd: str, n: int, path: str = "/page.html") -> tuple[int, str]:
+    """fsd's user time (ps) after httpd answers n requests of path,
     pipelined on one connection, and what wc counted of the replies: one
-    nc and one wc whatever n is, so what fsd does past one request is
-    httpd's own."""
+    nc and one wc whatever n is, and httpd's log goes to the pipe, not a
+    file, so what fsd does past one request is httpd's files' work."""
     disk = www_disk(
-        {**FILES, "page.html": PAGE}, requests=[get11("/page.html") * n], blocks=200
+        {**FILES, "page.html": PAGE}, requests=[get11(path) * n], blocks=200
     )
     clients = f"nc 10.0.0.2 {PORT} < req1 | wc > count; ps -e > ps"
-    line = f"{httpd.format(f'-n {n} -p {PORT}')} 2> log | {{ read url; {clients}; }}\n"
+    line = f"{httpd.format(f'-n {n} -p {PORT}')} 2>&1 | {{ read url; {clients}; }}\n"
     result = run_image(
         shell, input=line, disk=disk, link="loop", clock=NO_CLOCK, max_steps=200_000_000
     )
@@ -1218,17 +1218,26 @@ def test_httpd_sends_a_page_again_without_reading_it(shell):
     """#293: a page asked for again comes from httpd's cache. fsd then
     only answers the look-up that checks the file has not changed, not
     an open and reads: its time per repeated request falls well below
-    what it is with the cache off (cache=0), for the same replies."""
+    what it is with the cache off (cache=0), for the same replies. With
+    recheck set, a page looked up less than that ago is not looked up
+    again, and fsd does next to nothing more per request."""
     per_request = {}
-    for httpd in ("httpd {}", "cache=0 httpd {}"):
+    for httpd in ("httpd {}", "cache=0 httpd {}", "recheck=60 httpd {}"):
         (one, said), (six, said6) = fsd_time(shell, httpd, 1), fsd_time(shell, httpd, 6)
         assert int(said.split()[-1]) > len(PAGE)  # precondition: the page went out
         per_request[httpd] = ((six - one) // 5, said6)
-    (kept, kept_said), (read, read_said) = per_request.values()
-    assert kept_said == read_said  # the same bytes, cache or not
-    # 2026-12-14: 37,522 against 59,497. A body read whole but not kept
-    # costs more than cache=0, not less.
+    (kept, kept_said), (read, read_said), (fresh, fresh_said) = per_request.values()
+    assert kept_said == read_said == fresh_said  # the same bytes, cache or not
+    # 2026-12-14: 12,345 against 33,364, and 22 with recheck. A body
+    # read whole but not kept costs more than cache=0, not less.
     assert kept * 13 < read * 10, (kept, read)
+    assert fresh * 10 < kept, (fresh, kept)
+    # A directory's index is sent unchecked too, for the path that ends in /.
+    (one, said), (six, _) = (
+        fsd_time(shell, "recheck=60 httpd {}", n, "/") for n in (1, 6)
+    )
+    assert int(said.split()[-1]) > len(INDEX)  # precondition: the index went out
+    assert (six - one) // 5 * 10 < kept, (one, six)
 
 
 def test_httpd_sends_a_changed_page_changed(shell):
