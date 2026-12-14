@@ -389,6 +389,47 @@ pub extern "C" fn rk_sys_reply(p: *mut u8) -> i32 {
     done(p, 0)
 }
 
+/// pass(pid, to, x, y): the call of `pid`, which the caller holds, goes
+/// to server `to` as if `pid` had called it there, with the words
+/// PASSED, the caller's process, x and y. PASSED is below every IO_
+/// operation, so neither a call nor a descriptor sends it, and `to` knows
+/// the call came through the passer, and which one. The passer's
+/// reservations for the call are freed, as a reply frees them. When it
+/// fails the passer still holds the call, to answer itself (#297).
+///
+/// The caller's a1..a5 become the passed call's, as a descriptor call's
+/// are rewritten (desc.rs, io): its a4 and a5 come back as x and y.
+#[unsafe(no_mangle)]
+pub extern "C" fn rk_sys_pass(p: *mut u8) -> i32 {
+    let p = Proc(p);
+    let Some(c) = client_of(p, p.get(PCB_A1)) else {
+        return done(p, E_NOPROC);
+    };
+    let to = p.get(PCB_A2);
+    let Some(q) = Proc::alive(to) else {
+        return done(p, E_NOPROC);
+    };
+    if q == p || q == c {
+        return done(p, E_SELF);
+    }
+    desc::release(p, c);
+    c.set(PCB_A1, to);
+    c.set(PCB_A2, PASSED);
+    c.set(PCB_A3, p.space().pid());
+    c.set(PCB_A4, p.get(PCB_A3));
+    c.set(PCB_A5, p.get(PCB_A4));
+    call(c);
+    // Queued now, as a call is: a caught signal that waits cuts it
+    // short, as it would have one made just now (rk_syscall). Nothing
+    // of it has happened at `to` yet.
+    if load_small_at(c.0, PCB_SIGNOTE) != 0 {
+        signal::interrupt_sleeper(c);
+    }
+    done(p, 0)
+}
+
+const _: () = assert!(PASSED < IO_FIRST);
+
 /// copyin(pid, from, to, n): from the caller's memory to the server's.
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_sys_copyin(p: *mut u8) -> i32 {
