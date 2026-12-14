@@ -461,7 +461,7 @@ and the exception with them.
   the owner 2026-12-08); a new use is a decision for the owner. The
   programs whose threads share a value keep theirs for the same reason
   (#223, decision 6): `ssh` (4), `sshd` (6), `telnet` (5), `telnetd`
-  (4), `httpd` (2), `rthreads` (2), and the tests `rclone` (2) and
+  (4), `httpd` (3, the cache's bodies since #293), `rthreads` (2), and the tests `rclone` (2) and
   `rstd` (3).
 - **The old forms, until #223:** every `trystd`, `tryhttp` and
   `trysvc` function, field or constant with a binary integer in it that

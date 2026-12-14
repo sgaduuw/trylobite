@@ -1188,3 +1188,107 @@ def test_www_puts_a_name_as_its_utf8(shell, tmp_path):
     replies, _, _ = serve(shell, disk, 1)
     status, _, body = parse(replies[0])
     assert (status, body) == ("HTTP/1.1 200 OK", "koffie\n"), replies
+
+
+# A page well over one piece (CHUNK), as a site's larger pages are.
+PAGE = "".join(f"<p>line {i:05d} of a page</p>\n" for i in range(2_000))
+
+
+def fsd_time(shell, httpd: str, n: int) -> tuple[int, str]:
+    """fsd's user time (ps) after httpd answers n requests of /page.html,
+    pipelined on one connection, and what wc counted of the replies: one
+    nc and one wc whatever n is, so what fsd does past one request is
+    httpd's own."""
+    disk = www_disk(
+        {**FILES, "page.html": PAGE}, requests=[get11("/page.html") * n], blocks=200
+    )
+    clients = f"nc 10.0.0.2 {PORT} < req1 | wc > count; ps -e > ps"
+    line = f"{httpd.format(f'-n {n} -p {PORT}')} 2> log | {{ read url; {clients}; }}\n"
+    result = run_image(
+        shell, input=line, disk=disk, link="loop", clock=NO_CLOCK, max_steps=200_000_000
+    )
+    assert result.exit_code == 0, result.console
+    made = Filesystem.load(disk[0])
+    fsd = [x for x in made.read("ps").splitlines() if x.split()[-1] == "fsd"]
+    assert len(fsd) == 1, made.read("ps")
+    return int(fsd[0].split()[-2]), made.read("count")
+
+
+def test_httpd_sends_a_page_again_without_reading_it(shell):
+    """#293: a page asked for again comes from httpd's cache. fsd then
+    only answers the look-up that checks the file has not changed, not
+    an open and reads: its time per repeated request falls well below
+    what it is with the cache off (cache=0), for the same replies."""
+    per_request = {}
+    for httpd in ("httpd {}", "cache=0 httpd {}"):
+        (one, said), (six, said6) = fsd_time(shell, httpd, 1), fsd_time(shell, httpd, 6)
+        assert int(said.split()[-1]) > len(PAGE)  # precondition: the page went out
+        per_request[httpd] = ((six - one) // 5, said6)
+    (kept, kept_said), (read, read_said) = per_request.values()
+    assert kept_said == read_said  # the same bytes, cache or not
+    # 2026-12-14: 37,522 against 59,497. A body read whole but not kept
+    # costs more than cache=0, not less.
+    assert kept * 13 < read * 10, (kept, read)
+
+
+def test_httpd_sends_a_changed_page_changed(shell):
+    """A kept page is sent again only while the file is as it was: the
+    second GET, a HEAD and a 304 come from the cache; an edit that keeps
+    its length moves its times, and the next GET sends the new text; a
+    chmod moves its ctime, and the next is refused."""
+    old, new = "<h1>trylobite</h1>\n", "<h1>changed!!</h1>\n"
+    assert len(old) == len(new)
+    disk = www_disk(
+        {**FILES, "page.html": old},
+        users=True,
+        requests=[
+            get("/page.html"),
+            get("/page.html"),
+            get("/page.html", method="HEAD"),
+            get("/page.html", headers=f"If-Modified-Since: {LAST_MODIFIED}\r\n"),
+            get("/page.html"),
+            get("/page.html"),
+        ],
+    )
+    made = Filesystem.load(disk[0])
+    _as_httpd(made)
+    # The clients and the changes between them, as a script: one line
+    # of them is longer than the console takes.
+    nc = [f"nc 10.0.0.2 {PORT} < req{i} > rep{i}" for i in range(1, 7)]
+    script = [*nc[:4], f"echo '{new.strip()}' > /var/www/page.html", nc[4]]
+    script += ["chmod 600 /var/www/page.html", nc[5]]
+    made.write("steps", "".join(f"{x}\n" for x in script))
+    made.save(disk[0])
+    line = f"su -c 'httpd -n 6 -p {PORT}' _httpd 2> log | {{ read url; sh steps; }}\n"
+    result = run_image(
+        shell, input=line, disk=disk, link="loop", clock=NO_CLOCK, max_steps=200_000_000
+    )
+    assert result.exit_code == 0, result.console
+    made = Filesystem.load(disk[0])
+    replies = [parse(made.read(f"rep{i}")) for i in range(1, 7)]
+    assert [r[0] for r in replies] == [
+        "HTTP/1.1 200 OK",
+        "HTTP/1.1 200 OK",
+        "HTTP/1.1 200 OK",
+        "HTTP/1.1 304 Not Modified",
+        "HTTP/1.1 200 OK",
+        "HTTP/1.1 403 Forbidden",
+    ], made.read("log")
+    assert replies[0][2] == old and replies[1][2] == old
+    assert replies[2][2] == "" and dict(replies[2][1])["Content-Length"] == str(
+        len(old)
+    )
+    assert replies[4][2] == new
+
+
+def test_httpd_streams_a_page_over_the_cache_file_limit(shell):
+    # cache_file=1 (KiB): the page is never kept, and goes out in pieces
+    # every time, whole.
+    disk = www_disk(
+        {**FILES, "page.html": PAGE}, requests=[get("/page.html")] * 2, blocks=200
+    )
+    replies, _, _ = serve(shell, disk, 2, httpd="cache_file=1 httpd {}")
+    for reply in replies:
+        status, headers, body = parse(reply)
+        assert status == "HTTP/1.1 200 OK" and body == PAGE
+        assert dict(headers)["Content-Length"] == str(len(PAGE))
