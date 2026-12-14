@@ -74,6 +74,28 @@ def test_a_removed_hart_can_come_back():
     assert left < joined
 
 
+def test_a_hart_plugged_in_again_while_it_leaves_comes_back():
+    # The plug comes 1000 ticks after the unplug, while hart 1 is still
+    # leaving (2026-12-14 it had stopped by 160000 but not by 151000):
+    # detrytus keeps the plug until the hart has stopped, then says it was
+    # added, and the kernel starts it (#178). Before, the plug was dropped
+    # and the hart stayed gone.
+    longer = spin_then_hart(200_000)
+    result = run(
+        SPAWN_BOTH,
+        longer,
+        longer,
+        harts=3,
+        unplug=[(150_000, 1)],
+        plug=[(151_000, 1)],
+    )
+    assert result.exit_code == 0
+    lines = result.console.splitlines()
+    left = lines.index("trylobite: hart 1 left")
+    assert "trylobite: hart 1 joined" in lines, result.console
+    assert left < lines.index("trylobite: hart 1 joined")
+
+
 def test_an_event_wakes_hart_0_when_it_has_nothing_to_do():
     # Init leaves at once and one child keeps hart -1 busy, so hart 0 is
     # idle when hart 2 arrives: only the event can wake it to start hart 2.
