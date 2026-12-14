@@ -175,6 +175,46 @@ def test_patterns_match_files(shell):
     ]
 
 
+def test_a_bracket_with_no_closing_bracket_is_not_a_pattern(shell):
+    # `[ ... ]` and `a[b` have no bracket expression, so no directory is
+    # read for them (#206): twenty `[` lines cost the same in a directory
+    # of 60 names as in an empty one. Before, each read the directory.
+    from tools.fs import Filesystem
+
+    disk = bin_disk(blocks=200)
+    made = Filesystem.load(disk[0])
+    for d in ("e", "m"):
+        made.mkdir(d)
+    for i in range(60):
+        made.write(f"m/f{i:03d}", "")
+    made.save(disk[0])
+    lines = "[ -n x ] && echo a[b ]\n" * 20
+
+    def steps(where: str) -> int:
+        typed = f"cd /{where}\n{lines}"
+        result = run_image(shell, input=typed, disk=disk, max_steps=200_000_000)
+        assert result.exit_code == 0, result.console
+        said = result.console.splitlines()
+        assert said.count("a[b ]") == 20, result.console  # echoed lines aside
+        return result.steps
+
+    empty, full = steps("e"), steps("m")
+    # 2026-12-14: 14M to 19M steps apart before (about 700,000 a line,
+    # one read of /m each), 87,000 after: cd and the disks' layout, not a
+    # line's cost. Under one line's read either way.
+    assert abs(full - empty) < 200_000, (empty, full)
+
+
+def test_patterns_still_glob_and_a_quoted_bracket_does_not_close(shell):
+    on = bin_disk(a1="", a2="", b1="", x="", **{"a]": ""})
+    typed = "echo [ab]1 x[!y] [a-b]*\necho a[']'1 a[\\]]\necho a[1\n"
+    assert outputs(shell, typed, on) == [
+        "a1 b1 x[!y] a1 a2 a] b1 bin",
+        "a[]1 a]",
+        "a[1",
+    ]
+
+
 def test_redirections_on_compound_commands_and_descriptors(shell):
     typed = (
         "{ echo one; echo two; } > out\ncat out\n"
