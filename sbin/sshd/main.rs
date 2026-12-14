@@ -517,9 +517,10 @@ fn session(link: &Arc<Link>, rx: &mut Receiver, login: &Login) -> io::Result<()>
                 return Ok(());
             }
             CHANNEL_SUCCESS | CHANNEL_FAILURE | REQUEST_SUCCESS | REQUEST_FAILURE => {}
-            other => {
+            _ => {
+                // RFC 4253 11.4: the refused packet's sequence number.
                 let mut w = Writer::msg(UNIMPLEMENTED);
-                w.count(other.into());
+                w.u32(rx.last_seq());
                 link.send(&w.0)?;
             }
         }

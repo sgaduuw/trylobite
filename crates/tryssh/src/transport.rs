@@ -229,6 +229,13 @@ impl Receiver {
         Ok(body[1..body.len() - pad].to_vec())
     }
 
+    /// The sequence number of the packet `packet` (or `next`) gave last,
+    /// as RFC 4253 11.4's SSH_MSG_UNIMPLEMENTED names it: counted from
+    /// the last NEWKEYS, which restarts the numbers.
+    pub fn last_seq(&self) -> B32 {
+        self.seq.wrapping_sub(B32::from_u32(1))
+    }
+
     /// The next message that matters: IGNORE, DEBUG and UNIMPLEMENTED
     /// are dropped, DISCONNECT is an error, and another KEXINIT (a
     /// rekey) too.
