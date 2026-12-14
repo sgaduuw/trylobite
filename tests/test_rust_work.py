@@ -4,6 +4,7 @@ one machine do not build each other's sources, or pick up each other's IR."""
 
 import contextlib
 import fcntl
+import json
 import os
 import threading
 import time
@@ -43,11 +44,11 @@ def test_ir_of_another_build_is_not_picked(tmp_path):
     build's of the same name, which has other settings."""
     (tmp_path / "deps").mkdir()
     (tmp_path / "deps" / "core-bbbb.ll").write_text("other build")
-    assert fs.find_ir(tmp_path, "core", {"core": "aaaa"}) is None
+    assert toolchain.find_ir(tmp_path, "core", {"core": "aaaa"}) is None
     ours = tmp_path / "build" / "core-aaaa.ll"
     ours.parent.mkdir()
     ours.write_text("ours")
-    assert fs.find_ir(tmp_path, "core", {"core": "aaaa"}) == ours
+    assert toolchain.find_ir(tmp_path, "core", {"core": "aaaa"}) == ours
 
 
 def test_the_program_has_no_hash_so_only_ir_written_by_this_build_counts(tmp_path):
@@ -56,10 +57,10 @@ def test_the_program_has_no_hash_so_only_ir_written_by_this_build_counts(tmp_pat
     old.write_text("from before")
     os.utime(old, (1000, 1000))
     started = time.time() - 1
-    assert fs.find_ir(tmp_path, "tool", {}, started) is None  # stale: not ours
+    assert toolchain.find_ir(tmp_path, "tool", {}, started) is None  # stale: not ours
     new = tmp_path / "deps" / "tool-2222.ll"
     new.write_text("this build's")
-    assert fs.find_ir(tmp_path, "tool", {}, started) == new
+    assert toolchain.find_ir(tmp_path, "tool", {}, started) == new
 
 
 def test_a_build_holds_its_directory_against_another(tmp_path, monkeypatch):
@@ -160,3 +161,56 @@ def test_a_file_server_build_waits_for_its_directory(tmp_path, monkeypatch):
         monkeypatch,
         server_rust,
     )
+
+
+def _artifact(crate: str, file: str) -> str:
+    """A line of cargo's JSON messages: a built crate and its file."""
+    return json.dumps(
+        {"reason": "compiler-artifact", "target": {"name": crate}, "filenames": [file]}
+    )
+
+
+def _ir(release, crate: str, hash: str, when: float):
+    """IR as cargo leaves it since 1.100: build/<crate>/<hash>/out/."""
+    ll = release / "build" / crate / hash / "out" / f"{crate}-{hash}.ll"
+    ll.parent.mkdir(parents=True)
+    ll.write_text(f"{crate} {hash}")
+    os.utime(ll, (when, when))
+    return ll
+
+
+def test_the_kernel_takes_this_builds_core_not_a_newer_one(tmp_path):
+    """Another rustc of the same release (Homebrew's and rustup's) hashes
+    core differently and leaves its IR beside ours; when ours is up to
+    date and writes none, theirs is newer. The kernel's build takes the
+    IR of the hashes cargo named, not the newest (#198)."""
+    started = time.time() - 1
+    kernel = _ir(tmp_path, "trykern", "1111", started + 5)
+    core = _ir(tmp_path, "core", "aaaa", started - 100)
+    sha2 = _ir(tmp_path, "sha2", "cccc", started - 100)
+    _ir(tmp_path, "core", "bbbb", started - 10)  # the other rustc's, newer
+    _ir(tmp_path, "sha2", "dddd", started - 10)
+    messages = "\n".join(
+        [
+            _artifact("core", "/t/libcore-aaaa.rlib"),
+            _artifact("sha2", "/t/libsha2-cccc.rlib"),
+            _artifact("trykern", "/t/libtrykern.a"),  # a staticlib: no hash
+        ]
+    )
+    assert kernel_rust.pick_ir(tmp_path, messages, started) == [kernel, core, sha2]
+
+
+def test_a_server_takes_this_builds_crates_not_newer_ones(tmp_path):
+    started = time.time() - 1
+    mine = {
+        c: _ir(tmp_path, c, "a" * (i + 1), started - 100)
+        for i, c in enumerate(FSD.crates)
+    }
+    for c in FSD.crates:
+        _ir(tmp_path, c, "ffff", started - 10)  # the other rustc's, newer
+    messages = "\n".join(
+        _artifact(c, f"/t/lib{c}-{mine[c].stem.split('-')[1]}.rlib") for c in FSD.crates
+    )
+    assert server_rust.pick_ir(FSD, tmp_path, messages, started) == [
+        mine[c] for c in FSD.crates
+    ]

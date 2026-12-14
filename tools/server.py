@@ -29,6 +29,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -159,20 +160,30 @@ def rust_ir(server: Server) -> list[Path]:
             cwd=where,
             env=env,
         )
-    run(
-        [cargo, "build", "--quiet", "-Zbuild-std=core", *args],
+    started = time.time() - 1  # file times may be coarse
+    messages = run(
+        [cargo, "build", "--quiet", "-Zbuild-std=core", "--message-format=json", *args],
         cwd=where,
         env=env,
     )
     # Where cargo leaves the IR moved in 1.100, so look under the whole
     # release directory.
     release = target / RUST_TARGET / "release"
+    return pick_ir(server, release, messages, started)
+
+
+def pick_ir(server: Server, release: Path, messages: str, started: float) -> list[Path]:
+    """The IR of the server's crates, in server.crates' order, from what
+    cargo left in release: each of the hash cargo's messages name for this
+    build, as the kernel's (kernel.pick_ir, #198); the server's own crate,
+    a staticlib with no hash there, the one written since `started`."""
+    hashes = toolchain.crate_hashes(messages)
     found = []
     for crate in server.crates:
-        ir = sorted(release.rglob(f"{crate}-*.ll"), key=lambda p: p.stat().st_mtime)
-        if not ir:
+        ir = toolchain.find_ir(release, crate, hashes, started)
+        if ir is None:
             raise BuildError(f"cargo left no LLVM IR for {crate} in {release}")
-        found.append(ir[-1])
+        found.append(ir)
     return found
 
 

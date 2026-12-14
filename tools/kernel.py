@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 try:
@@ -40,10 +41,12 @@ class BuildError(Exception):
     pass
 
 
-def run(command: list[str], **kwargs) -> None:
+def run(command: list[str], **kwargs) -> str:
+    """Run command; what it wrote to stdout."""
     done = subprocess.run(command, capture_output=True, text=True, **kwargs)
     if done.returncode != 0:
         raise BuildError(done.stderr.strip() or done.stdout.strip())
+    return done.stdout
 
 
 def work_dir() -> Path:
@@ -61,27 +64,33 @@ def rust_ir() -> list[Path]:
     # Cleaned first, so its IR is written afresh: a build cargo thinks is
     # up to date writes none.
     run([cargo, "clean", "--quiet", "-p", "trykern", *args], cwd=CRATE, env=env)
-    run(
-        [cargo, "build", "--quiet", "-Zbuild-std=core", *args],
+    started = time.time() - 1  # file times may be coarse
+    messages = run(
+        [cargo, "build", "--quiet", "-Zbuild-std=core", "--message-format=json", *args],
         cwd=CRATE,
         env=env,
     )
     release = target / RUST_TARGET / "release"
+    return pick_ir(release, messages, started)
 
-    def newest(pattern: str) -> list[Path]:
-        return sorted(release.rglob(pattern), key=lambda p: p.stat().st_mtime)
 
-    crate, core = newest("trykern-*.ll"), newest("core-*.ll")
-    if not crate or not core:
+def pick_ir(release: Path, messages: str, started: float) -> list[Path]:
+    """The IR to translate, from what cargo left in release: trykern's,
+    core's, then the crates trykern depends on (Cargo.lock: chacha20 and
+    sha2, and theirs). Each crate's of the hash cargo's messages name for
+    this build, never the newest of its name: another rustc of the same
+    release (Homebrew's and rustup's) hashes core differently, and when
+    ours is up to date it writes no IR, so theirs can be newer (#198).
+    trykern, a staticlib, has no hash in the messages: its IR is the one
+    written since `started` (it was cleaned first)."""
+    hashes = toolchain.crate_hashes(messages)
+    crate = toolchain.find_ir(release, "trykern", hashes, started)
+    core = toolchain.find_ir(release, "core", hashes, started)
+    if crate is None or core is None:
         raise BuildError(f"cargo left no LLVM IR for trykern in {release}")
-    # The crates trykern depends on (Cargo.lock: chacha20 and sha2, and
-    # theirs), the newest IR of each, by the crate's name before its hash.
-    deps: dict[str, Path] = {}
-    for ll in newest("*.ll"):
-        name = ll.stem.rsplit("-", 1)[0]
-        if name not in ("trykern", "core", *TOOLCHAIN_CRATES):
-            deps[name] = ll
-    return [crate[-1], core[-1], *sorted(deps.values())]
+    skip = {"trykern", "core", *TOOLCHAIN_CRATES}
+    found = (toolchain.find_ir(release, c, hashes) for c in set(hashes) - skip)
+    return [crate, core, *sorted(filter(None, found))]
 
 
 def roots(ir: Path) -> list[str]:
