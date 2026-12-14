@@ -748,13 +748,17 @@ fn answer(
     let now = Instant::now();
     if !shared.config.recheck.is_zero() {
         // Looked up less than `recheck` ago: sent as it was then, without
-        // asking fsd. A path that ends in / was a directory's index.
+        // asking fsd. A path that ends in / was a directory's index,
+        // which then names the type, as it does after a look-up.
         let mut cache = shared.cache.lock().unwrap_or_else(PoisonError::into_inner);
         let mut kept = cache.fresh(&path, now);
         if kept.is_none() && r.path.ends_with('/') {
             let mut index = path.clone();
             join(&mut index, "index.html");
             kept = cache.fresh(&index, now);
+            if kept.is_some() {
+                path = index;
+            }
         }
         drop(cache);
         if let Some(kept) = kept {
