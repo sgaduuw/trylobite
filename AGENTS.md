@@ -459,6 +459,11 @@ are built from, so a later run builds only what changed (`tools/fs.py`'s
 so that a worker that runs dry takes tests from another's queue, and
 `tests/conftest.py` starts the slowest modules first under `-n`
 (`SLOW_FIRST`); a plain `pytest` keeps the files' order.
+A program of `bin/` or `sbin/` that grows into a page more fails
+`tests/test_program_pages.py`, and one that shrinks out of one fails it
+until its number in `PAGES` is lowered in the same change: a crossing is
+the owner's to accept (`ssh`, `sshd` and `ssh-keygen` may, `MAY_CROSS`).
+The tests' own programs are held to the same record but only warn.
 While fixing,
 run the files you touched. When you change the kernel, add a test that fails without your
 change, and see it fail: break the code it guards, run it, restore.
