@@ -97,9 +97,12 @@ fn divrem(a: DWord, b: DWord) -> (DWord, DWord) {
     }
     let (mut q, mut r) = (DWord::ZERO, n);
     loop {
-        while r >= s {
-            r = r.wrapping_sub(s);
-            q = q.wrapping_add(DWord::ONE);
+        // At most two: r < 3s on every step.
+        for _ in 0..2 {
+            if r >= s {
+                r = r.wrapping_sub(s);
+                q = q.wrapping_add(DWord::ONE);
+            }
         }
         if k == 0 {
             break;
@@ -266,19 +269,18 @@ impl DWord {
         let part = DWord::from(TWELVE_DIGITS);
         let (rest, low) = divrem(self.magnitude(), part);
         let (head, mid) = divrem(rest, part);
-        // Each part is under 10^12, a word; only the leading one is
-        // written without its zeros.
-        let word = |d: DWord| d.lo;
+        // Each part is under 10^12, a word (its lo); only the leading
+        // one is written without its zeros.
         let mut at = buf.len();
         if rest == DWord::ZERO {
-            at = digits(&mut buf, at, word(low), 1);
+            at = digits(&mut buf, at, low.lo, 1);
         } else {
-            at = digits(&mut buf, at, word(low), 12);
+            at = digits(&mut buf, at, low.lo, 12);
             if head == DWord::ZERO {
-                at = digits(&mut buf, at, word(mid), 1);
+                at = digits(&mut buf, at, mid.lo, 1);
             } else {
-                at = digits(&mut buf, at, word(mid), 12);
-                at = digits(&mut buf, at, word(head), 1);
+                at = digits(&mut buf, at, mid.lo, 12);
+                at = digits(&mut buf, at, head.lo, 1);
             }
         }
         if self < DWord::ZERO {

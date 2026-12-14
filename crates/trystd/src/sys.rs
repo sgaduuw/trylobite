@@ -543,6 +543,7 @@ mod tests {
     /// remainder of 3^27 falls, and clamps the rest to an i64's ends.
     #[test]
     fn wide_keeps_the_time() {
+        assert_eq!(timeh(), DWord::new(TIMEH_TICKS.into()));
         let h = 3_812_798_742_493; // +H27; 3^27 is 2h + 1
         let past = 5 * (2 * h + 1) + h + 7;
         let (most, least) = (9_223_372_036_854_775_807, -9_223_372_036_854_775_808);
