@@ -8697,8 +8697,8 @@ it got the 200 with an empty body.
 A program of `bin/` or `sbin/` that grows into a page more needs that
 page of RAM in every process that runs it, and nothing caught one: the
 #223 plan's stop condition was checked by a person comparing sizes by
-hand before each PR, with `su` 358 trytes and `grep` 677 short of their
-next pages.
+hand before each PR, with `su` 358 trytes and `grep` 681 short of their
+next pages (detrytus 011a29d).
 
 - **The kernel's pages, not a flat page.** #270 asked for an image of at
   most 19,683 trytes, but `spawnw` already loads images past their own
