@@ -5,9 +5,10 @@
 
 use trystd::device;
 use trystd::io;
+use trynum::Word;
 
 trystd::main!(run);
 
 fn run() -> io::Result<()> {
-    device::serve(0o666, |_| 0)
+    device::serve(Word::new(0o666), |_| 0)
 }

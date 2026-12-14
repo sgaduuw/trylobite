@@ -5,12 +5,13 @@
 #![no_std]
 
 use trystd::io;
+use trynum::Word;
 use trystd::{device, random};
 
 trystd::main!(run);
 
 fn run() -> io::Result<()> {
-    device::serve(0o666, |buf| {
+    device::serve(Word::new(0o666), |buf| {
         random::fill(buf);
         buf.len()
     })

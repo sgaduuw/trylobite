@@ -27,8 +27,8 @@ const HANDLE: Word = Word::ZERO;
 /// ever: a read with what `fill` puts in the start of the buffer it is
 /// given, and how much (0, the end, for /dev/null). Fails only if the
 /// device cannot be registered: no grant, or another server has it.
-pub fn serve(mode: i64, mut fill: impl FnMut(&mut [u8]) -> usize) -> io::Result<()> {
-    sys::check_w(sys::call_w(word::SYS_IOCALL, &[word::DEV_FD, word::IO_MKDEV, Word::new(mode)]))?;
+pub fn serve(mode: Word, mut fill: impl FnMut(&mut [u8]) -> usize) -> io::Result<()> {
+    sys::check_w(sys::call_w(word::SYS_IOCALL, &[word::DEV_FD, word::IO_MKDEV, mode]))?;
     let fs = sys::FS.pid_w()?;
     // The grant is no use to anyone else, and none of this program's
     // children (it has none) should hold it.
