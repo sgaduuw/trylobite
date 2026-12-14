@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -161,3 +162,36 @@ def cargo_env(cwd: Path, target_dir: Path) -> tuple[dict[str, str], Path]:
     }
     env.pop("RUSTFLAGS", None)
     return env, target
+
+
+def crate_hashes(messages: str) -> dict[str, str]:
+    """Each crate of a build by the hash cargo gave it, from the
+    artifacts its JSON messages name (libtrystd-HASH.rlib): the IR
+    beside another build's crate of the same name, built with other
+    settings, names other symbols."""
+    hashes: dict[str, str] = {}
+    for line in messages.splitlines():
+        message = json.loads(line) if line.startswith("{") else {}
+        if message.get("reason") != "compiler-artifact":
+            continue
+        for artifact in message.get("filenames", []):
+            m = re.fullmatch(r"lib(\w+)-([0-9a-f]+)\.(rlib|a)", Path(artifact).name)
+            if m:
+                hashes[m.group(1)] = m.group(2)
+    return hashes
+
+
+def find_ir(
+    release: Path, crate: str, hashes: dict[str, str], since: float = 0.0
+) -> Path | None:
+    """The IR of a crate of this build. For a crate cargo named by its
+    hash, only the IR of that hash, never another build's of the same name
+    (other settings, other symbols). The program's own library has no hash
+    in cargo's messages (a staticlib's file has none), so for a crate not
+    named, the newest IR of that name written since `since`, the start of
+    this build."""
+    if crate in hashes:
+        found = sorted(release.rglob(f"{crate}-{hashes[crate]}.ll"))
+        return found[0] if found else None
+    fresh = [p for p in release.rglob(f"{crate}-*.ll") if p.stat().st_mtime >= since]
+    return max(fresh, key=lambda p: p.stat().st_mtime, default=None)
