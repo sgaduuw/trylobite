@@ -16,11 +16,17 @@ const DWORD_MOD: i128 = 58_149_737_003_040_059_690_390_169;
 ///
 /// Its arithmetic follows `Word`'s rules: an overflow wraps in a release
 /// build and aborts under `debug_assertions`, and division by zero aborts
-/// in every build. An `i128` inside (ruling 2): simple and exact, though
-/// slow on detrytus, where the translator carries it as four limbs.
+/// in every build. Two words inside, `hi × 3^27 + lo`: the high and low
+/// 27 trits, as the machine holds a double word, so that every operation
+/// is word instructions on detrytus.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 #[cfg_attr(any(test, feature = "debug"), derive(Debug))]
-pub struct DWord(i128);
+pub struct DWord {
+    // hi must stay the first field: the derived order compares the
+    // fields in turn, and high before low is the numeric order.
+    hi: Word,
+    lo: Word,
+}
 
 #[inline]
 const fn in_range(v: i128) -> bool {
@@ -33,12 +39,13 @@ const fn wrap(v: i128) -> i128 {
     if r > DWORD_MAX { r - DWORD_MOD } else { r }
 }
 
-/// `v` split as `hi × 3^27 + lo`, `lo` a balanced word.
-fn split(v: i128) -> (i128, i128) {
-    let m = i128::from(WORD_MOD);
+/// The double word `v`, already in range, as its two words.
+const fn split(v: i128) -> DWord {
+    let m = WORD_MOD as i128;
     let r = v.rem_euclid(m);
-    let lo = if r > i128::from(WORD_MAX) { r - m } else { r };
-    ((v - lo) / m, lo)
+    let lo = if r > WORD_MAX as i128 { r - m } else { r };
+    // |v| <= DWORD_MAX = WORD_MAX × 3^27 + WORD_MAX, so hi is a word.
+    DWord { hi: Word::new(((v - lo) / m) as i64), lo: Word::new(lo as i64) }
 }
 
 /// Abort on an overflow that a debug build checks for.
@@ -50,145 +57,231 @@ const fn overflowed(d: Option<DWord>) -> DWord {
     }
 }
 
+/// `a + b` wrapped, and the carry out of the word: -1, 0 or 1. A sum
+/// that wraps lands on the wrong side of `a`, as in `Word::checked_add`.
 #[inline]
-fn exact(v: Option<i128>) -> Option<DWord> {
-    match v {
-        Some(v) if in_range(v) => Some(DWord(v)),
-        _ => None,
+fn add_carry(a: Word, b: Word) -> (Word, Word) {
+    let r = a.wrapping_add(b);
+    let carry = if b > Word::ZERO && r < a {
+        Word::ONE
+    } else if b < Word::ZERO && r > a {
+        -Word::ONE
+    } else {
+        Word::ZERO
+    };
+    (r, carry)
+}
+
+/// 10^12, the most decimal digits a word holds whole.
+const TWELVE_DIGITS: Word = Word::new(1_000_000_000_000);
+
+/// 3^53 − 1 over 2: the largest double word that can be tripled.
+const THIRD: DWord = DWord::new((DWORD_MOD / 3 - 1) / 2);
+
+/// Truncating quotient and remainder (the dividend's sign), as `Word`'s.
+/// `b` is not zero.
+fn divrem(a: DWord, b: DWord) -> (DWord, DWord) {
+    if a.hi == Word::ZERO && b.hi == Word::ZERO {
+        let q = DWord::from(a.lo.wrapping_div(b.lo));
+        return (q, DWord::from(a.lo.wrapping_rem(b.lo)));
+    }
+    // Long division in base 3 on the magnitudes: the divisor scaled up
+    // by threes while it stays at most the dividend, then each trit of
+    // the quotient (0, 1 or 2 subtractions) on the way back down.
+    let (n, d) = (a.magnitude(), b.magnitude());
+    let mut s = d;
+    let mut k = 0;
+    while s <= THIRD && s.shl_trits(1) <= n {
+        s = s.shl_trits(1);
+        k += 1;
+    }
+    let (mut q, mut r) = (DWord::ZERO, n);
+    loop {
+        while r >= s {
+            r = r.wrapping_sub(s);
+            q = q.wrapping_add(DWord::ONE);
+        }
+        if k == 0 {
+            break;
+        }
+        // s is d × 3^k, so this is exact.
+        s = s.shr_trits(1);
+        q = q.shl_trits(1);
+        k -= 1;
+    }
+    let q = if (a < DWord::ZERO) != (b < DWord::ZERO) { -q } else { q };
+    let r = if a < DWord::ZERO { -r } else { r };
+    (q, r)
+}
+
+/// `w`'s digits, at least `width` of them, written backwards into `buf`
+/// ending at `at`; returns where they start.
+fn digits(buf: &mut [u8], mut at: usize, mut w: Word, width: usize) -> usize {
+    let ten = Word::new(10);
+    let end = at;
+    loop {
+        at -= 1;
+        buf[at] = b'0' + (w % ten).to_u8().unwrap_or(0); // always 0 to 9
+        w = w / ten;
+        if w == Word::ZERO && end - at >= width {
+            return at;
+        }
     }
 }
 
 impl DWord {
-    pub const MIN: DWord = DWord(-DWORD_MAX);
-    pub const MAX: DWord = DWord(DWORD_MAX);
-    pub const ZERO: DWord = DWord(0);
-    pub const ONE: DWord = DWord(1);
+    pub const MIN: DWord = DWord { hi: Word::MIN, lo: Word::MIN };
+    pub const MAX: DWord = DWord { hi: Word::MAX, lo: Word::MAX };
+    pub const ZERO: DWord = DWord { hi: Word::ZERO, lo: Word::ZERO };
+    pub const ONE: DWord = DWord { hi: Word::ZERO, lo: Word::ONE };
 
     /// The double word `v`, which must be in range: out of range, it is
-    /// a compile error in a const and aborts at run time.
+    /// a compile error in a const and aborts at run time. Splitting an
+    /// i128 at run time brings in detrytus's 128-bit helper routines, so
+    /// give it a const's place, or build from words with `From`.
     #[inline]
     pub const fn new(v: i128) -> DWord {
         if !in_range(v) {
             panic!("DWord out of range");
         }
-        DWord(v)
+        split(v)
     }
 
     /// `v` wrapped into a double word's range.
     #[inline]
     pub const fn wrapping_new(v: i128) -> DWord {
-        DWord(wrap(v))
+        split(wrap(v))
     }
 
     /// The word this holds, if it is in a word's range.
     #[inline]
     pub fn to_word(self) -> Option<Word> {
-        i64::try_from(self.0).ok().and_then(Word::from_i64)
+        if self.hi == Word::ZERO { Some(self.lo) } else { None }
     }
 
-    // A sum or difference of two double words is within ±6 × 10^25,
-    // well inside an i128, so it is exact before it is wrapped.
+    /// The low words' carry goes into the high words' sum; the high
+    /// word wraps, which wraps the double word.
     #[inline]
     pub fn wrapping_add(self, o: DWord) -> DWord {
-        DWord(wrap(self.0 + o.0))
+        let (lo, carry) = add_carry(self.lo, o.lo);
+        DWord { hi: self.hi.wrapping_add(o.hi).wrapping_add(carry), lo }
     }
 
     #[inline]
     pub fn wrapping_sub(self, o: DWord) -> DWord {
-        DWord(wrap(self.0 - o.0))
+        self.wrapping_add(-o)
     }
 
-    /// A product of two double words reaches 8 × 10^50, past an i128, so
-    /// it is reduced by halves: with `a = ah × 3^27 + al` and `b` alike,
-    /// `a × b ≡ al × bl + (ah × bl + al × bh) × 3^27` modulo 3^54, and
-    /// each piece fits an i128 once the middle sum is reduced to a word.
+    /// With `a = ah × 3^27 + al` and `b` alike, `a × b ≡ al × bl +
+    /// (ah × bl + al × bh) × 3^27` modulo 3^54: the low product whole
+    /// (`mul_wide`), and only the low words of the middle terms.
     pub fn wrapping_mul(self, o: DWord) -> DWord {
-        let (ah, al) = split(self.0);
-        let (bh, bl) = split(o.0);
-        let (_, mid) = split(ah * bl + al * bh);
-        DWord(wrap(al * bl + mid * i128::from(WORD_MOD)))
+        let (lo, hi) = self.lo.mul_wide(o.lo);
+        let mid = self.hi.wrapping_mul(o.lo).wrapping_add(self.lo.wrapping_mul(o.hi));
+        DWord { hi: hi.wrapping_add(mid), lo }
     }
 
+    /// The high words' sum and the low words' carry each carry out at
+    /// most one; the sum is exact when those carries cancel.
     #[inline]
     pub fn checked_add(self, o: DWord) -> Option<DWord> {
-        exact(Some(self.0 + o.0))
+        let (lo, c0) = add_carry(self.lo, o.lo);
+        let (h, c1) = add_carry(self.hi, o.hi);
+        let (hi, c2) = add_carry(h, c0);
+        if c1.wrapping_add(c2) == Word::ZERO { Some(DWord { hi, lo }) } else { None }
     }
 
     #[inline]
     pub fn checked_sub(self, o: DWord) -> Option<DWord> {
-        exact(Some(self.0 - o.0))
+        self.checked_add(-o)
     }
 
-    /// A product past an i128 is far past the range, so `None` there.
-    #[inline]
+    /// Two words' product always fits, and `mul_wide` gives it whole.
+    /// Past a word, the wrapped product is exact when dividing it by
+    /// one side gives back the other with nothing over.
     pub fn checked_mul(self, o: DWord) -> Option<DWord> {
-        exact(self.0.checked_mul(o.0))
+        if self.hi == Word::ZERO && o.hi == Word::ZERO {
+            let (lo, hi) = self.lo.mul_wide(o.lo);
+            return Some(DWord { hi, lo });
+        }
+        let p = self.wrapping_mul(o);
+        // The side past a word is not zero.
+        let (by, other) = if self.hi != Word::ZERO { (self, o) } else { (o, self) };
+        let (q, r) = divrem(p, by);
+        if q == other && r == DWord::ZERO { Some(p) } else { None }
     }
 
-    /// The two words of the double word's trits, high and low: `hi × 3^27
-    /// + lo`, each a word, as the machine holds a double word.
-    fn halves(self) -> (Word, Word) {
-        let (hi, lo) = split(self.0);
-        // |self| <= DWORD_MAX = WORD_MAX × 3^27 + WORD_MAX, so hi is a word.
-        (Word::wrapping_new(hi as i64), Word::wrapping_new(lo as i64))
+    /// The range is symmetric: the magnitude is a double word too.
+    #[inline]
+    fn magnitude(self) -> DWord {
+        if self < DWord::ZERO { -self } else { self }
     }
 
-    fn join(hi: Word, lo: Word) -> DWord {
-        DWord(i128::from(hi.to_i64()) * i128::from(WORD_MOD) + i128::from(lo.to_i64()))
-    }
-
-    /// Trit by trit, the lesser of each pair (Kleene AND), a half at a
+    /// Trit by trit, the lesser of each pair (Kleene AND), a word at a
     /// time with `Word::tmin`.
     pub fn tmin(self, o: DWord) -> DWord {
-        let ((ah, al), (bh, bl)) = (self.halves(), o.halves());
-        DWord::join(ah.tmin(bh), al.tmin(bl))
+        DWord { hi: self.hi.tmin(o.hi), lo: self.lo.tmin(o.lo) }
     }
 
     /// Trit by trit, the greater of each pair (Kleene OR).
     pub fn tmax(self, o: DWord) -> DWord {
-        let ((ah, al), (bh, bl)) = (self.halves(), o.halves());
-        DWord::join(ah.tmax(bh), al.tmax(bl))
+        DWord { hi: self.hi.tmax(o.hi), lo: self.lo.tmax(o.lo) }
     }
 
     /// Shifted left by `n` trits, wrapping: `self × 3^n`, wrapped.
     /// 54 or more gives 0.
     pub fn shl_trits(self, n: u32) -> DWord {
-        if n >= 54 {
-            return DWord::ZERO;
+        match n {
+            // The low word's top n trits move to the bottom of the high.
+            0..27 => DWord {
+                hi: self.hi.shl_trits(n).wrapping_add(self.lo.shr_trits(27 - n)),
+                lo: self.lo.shl_trits(n),
+            },
+            27..54 => DWord { hi: self.lo.shl_trits(n - 27), lo: Word::ZERO },
+            _ => DWord::ZERO,
         }
-        self.wrapping_mul(DWord(3i128.pow(n)))
     }
 
     /// Shifted right by `n` trits: the low `n` trits dropped, which is
     /// `self / 3^n` rounded to nearest. 54 or more gives 0.
     pub fn shr_trits(self, n: u32) -> DWord {
-        if n >= 54 {
-            return DWord::ZERO;
+        match n {
+            // The high word's low n trits move to the top of the low;
+            // the wrapping shift keeps just those.
+            0..27 => DWord {
+                hi: self.hi.shr_trits(n),
+                lo: self.lo.shr_trits(n).wrapping_add(self.hi.shl_trits(27 - n)),
+            },
+            27..54 => DWord { hi: Word::ZERO, lo: self.hi.shr_trits(n - 27) },
+            _ => DWord::ZERO,
         }
-        let m = 3i128.pow(n);
-        // The low n trits as a balanced number: m is odd, so no tie.
-        let r = self.0.rem_euclid(m);
-        let low = if r > m / 2 { r - m } else { r };
-        DWord((self.0 - low) / m)
     }
 
     /// The double word in decimal, as `{}` writes an `i128`: a `-` first
     /// when it is negative, then its digits, given to `out` in one call,
-    /// as `Word::write_decimal` does.
+    /// as `Word::write_decimal` does. The magnitude goes in parts of 12
+    /// digits, each a word: at most 2 digits, 12 and 12.
     pub fn write_decimal<W: FnMut(&[u8])>(self, out: &mut W) {
         let mut buf = [0u8; 27]; // a sign and DWORD_MAX's 26 digits
+        let part = DWord::from(TWELVE_DIGITS);
+        let (rest, low) = divrem(self.magnitude(), part);
+        let (head, mid) = divrem(rest, part);
+        // Each part is under 10^12, a word; only the leading one is
+        // written without its zeros.
+        let word = |d: DWord| d.lo;
         let mut at = buf.len();
-        // The range is symmetric: the magnitude is a double word too.
-        let mut v = self.0.abs();
-        loop {
-            at -= 1;
-            buf[at] = b'0' + (v % 10) as u8; // always 0 to 9
-            v /= 10;
-            if v == 0 {
-                break;
+        if rest == DWord::ZERO {
+            at = digits(&mut buf, at, word(low), 1);
+        } else {
+            at = digits(&mut buf, at, word(low), 12);
+            if head == DWord::ZERO {
+                at = digits(&mut buf, at, word(mid), 1);
+            } else {
+                at = digits(&mut buf, at, word(mid), 12);
+                at = digits(&mut buf, at, word(head), 1);
             }
         }
-        if self.0 < 0 {
+        if self < DWord::ZERO {
             at -= 1;
             buf[at] = b'-';
         }
@@ -252,10 +345,10 @@ impl Div for DWord {
     type Output = DWord;
     #[inline]
     fn div(self, o: DWord) -> DWord {
-        if o.0 == 0 {
+        if o == DWord::ZERO {
             panic!("DWord division by zero");
         }
-        DWord(self.0 / o.0)
+        divrem(self, o).0
     }
 }
 
@@ -264,39 +357,40 @@ impl Rem for DWord {
     type Output = DWord;
     #[inline]
     fn rem(self, o: DWord) -> DWord {
-        if o.0 == 0 {
+        if o == DWord::ZERO {
             panic!("DWord division by zero");
         }
-        DWord(self.0 % o.0)
+        divrem(self, o).1
     }
 }
 
+/// Each word negated: the range is symmetric, so nothing overflows.
 impl Neg for DWord {
     type Output = DWord;
     #[inline]
     fn neg(self) -> DWord {
-        DWord(-self.0)
+        DWord { hi: -self.hi, lo: -self.lo }
     }
 }
 
 impl From<Word> for DWord {
     #[inline]
     fn from(w: Word) -> DWord {
-        DWord(i128::from(w.to_i64()))
+        DWord { hi: Word::ZERO, lo: w }
     }
 }
 
 impl From<Tryte> for DWord {
     #[inline]
     fn from(t: Tryte) -> DWord {
-        DWord(i128::from(t.to_i32()))
+        DWord::from(Word::from(t))
     }
 }
 
 impl From<Trit> for DWord {
     #[inline]
     fn from(t: Trit) -> DWord {
-        DWord(i128::from(t.to_i8()))
+        DWord::from(Word::from(t))
     }
 }
 
