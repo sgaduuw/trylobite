@@ -99,6 +99,27 @@ def test_functions_parameters_and_return(shell):
     ]
 
 
+def test_a_running_function_outlives_its_redefinition(shell):
+    # f redefines itself while it runs: the rest of the old body still
+    # runs, and the next call runs the new one. Then a function called
+    # in a loop, whose steps PR 5 of #223 measures, since a call there
+    # copies the body (decision 7 of its plan).
+    typed = (
+        'f() { echo "a$1"; f() { echo "b$1"; }; echo "c$1"; }\n'
+        "for i in 1 2 3; do f $i; done\n"
+        'g() { n=$((n + $1)); echo "g$1"; }\n'
+        "n=0; i=0; while [ $i -lt 20 ]; do g $i; i=$((i + 1)); done; echo $n\n"
+    )
+    assert outputs(shell, typed) == [
+        "a1",
+        "c1",
+        "b2",
+        "b3",
+        *[f"g{i}" for i in range(20)],
+        "190",
+    ]
+
+
 def test_arithmetic(shell):
     typed = (
         "x=7\n"
