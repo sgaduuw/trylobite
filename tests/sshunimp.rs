@@ -7,7 +7,6 @@
 
 extern crate alloc;
 
-use alloc::sync::Arc;
 use trynum::Word;
 use trystd::net::{Ipv4Addr, SocketAddrV4, TcpStream};
 use trystd::prelude::*;
@@ -43,7 +42,7 @@ fn try_it() -> io::Result<()> {
     };
     let to = SocketAddrV4::new_w(Ipv4Addr::new(10, 0, 0, 2), Word::new(22)).ok_or(transport::error("bad port"))?;
     let stream = TcpStream::connect(to)?;
-    let (Session { mut tx, mut rx, .. }, _) = transport::client(Arc::new(stream))?;
+    let (Session { mut tx, mut rx, .. }, _) = transport::client(stream.into())?;
     let mut w = Writer::msg(SERVICE_REQUEST);
     w.string(b"ssh-userauth");
     tx.send(&w.0)?;
