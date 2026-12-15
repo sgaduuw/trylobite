@@ -101,6 +101,24 @@ def test_functions_parameters_and_return(shell):
     ]
 
 
+def test_functions_nest_to_the_limit_through_compound_commands(shell):
+    # Each call goes through { }, while and if, with a redirection: three
+    # compound commands, each a pipeline's frames on the shell's stack.
+    # MAX_DEPTH (40) calls must fit in STACK (sh/main.rs) and end with the
+    # limit's message: past the stack is the heap, which nothing guards.
+    # PR 5 of #223 grew the frames, and ran out at 35.
+    typed = (
+        "echo > o\n"
+        "g() { while true; do if [ $1 -lt 99 ]; then "
+        "echo x$1; g $(($1 + 1)) < o; fi; break; done; }\n"
+        "g 1\necho $?\n"
+    )
+    assert outputs(shell, typed) == [f"x{i}" for i in range(1, 41)] + [
+        "sh: functions call each other too deep",
+        "0",
+    ]
+
+
 def test_a_running_function_outlives_its_redefinition(shell):
     # f redefines itself while it runs: the rest of the old body still
     # runs, and the next call runs the new one. Then a function called

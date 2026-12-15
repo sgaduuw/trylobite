@@ -157,6 +157,24 @@ impl Shell {
         if cmds.len() > 1 {
             self.close_strays();
         }
+        self.finish(cmds, background, monitor, r, children)
+    }
+
+    /// The rest of `pipeline`, once its commands have run or started:
+    /// the job it makes, waited for or left in the background. Not
+    /// inlined: a function's call runs inside `pipeline` (stages), so its
+    /// frame is on the stack once per compound command a call nests
+    /// through, and this part's locals would make it several times larger
+    /// (tests/test_shell_scripting.py, the nesting limit).
+    #[inline(never)]
+    fn finish(
+        &mut self,
+        cmds: &[Command],
+        background: bool,
+        monitor: bool,
+        r: Result<Option<Word>, Stop>,
+        children: Vec<Option<Child>>,
+    ) -> Word {
         let last_ran = children.last().is_some_and(|c| c.is_some());
         let started: Vec<Child> = children.into_iter().flatten().collect();
         let pgrp = if monitor { started.first().map(|c| c.id_w()) } else { None };
@@ -218,6 +236,20 @@ impl Shell {
                 Started::Done(status) => Ok(Some(status)),
             };
         }
+        self.stages_many(cmds, background, children)
+    }
+
+    /// `stages` for a pipeline of two commands or more. Not inlined, for
+    /// `finish`'s reason: a single command, a function's call among them,
+    /// runs in `stages` without this part's frame.
+    #[inline(never)]
+    fn stages_many<'a>(
+        &mut self,
+        cmds: &'a [Command],
+        background: bool,
+        children: &mut Vec<Option<Child>>,
+    ) -> Result<Option<Word>, Stop> {
+        let n = cmds.len();
         // The shell's standard input and output, which the first and
         // last commands get.
         let mark = self.saves.len();
