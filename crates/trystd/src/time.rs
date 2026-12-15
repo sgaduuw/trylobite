@@ -462,3 +462,62 @@ impl Utc {
         Word::new(self.yday.into())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Durations as (seconds, nanoseconds), through these five, so that
+    // the pins below hold whatever Duration keeps inside.
+    fn new(secs: i64, nanos: i64) -> Duration {
+        Duration::new(secs as u64, nanos as u32)
+    }
+
+    fn micros(n: i64) -> Duration {
+        Duration::from_micros(n as u64)
+    }
+
+    fn millis(n: i64) -> Duration {
+        Duration::from_millis(n as u64)
+    }
+
+    fn parts(d: Duration) -> (i64, i64) {
+        (d.as_secs() as i64, d.subsec_nanos() as i64)
+    }
+
+    fn subsec_micros(d: Duration) -> i64 {
+        d.subsec_micros() as i64
+    }
+
+    #[test]
+    fn new_carries_nanoseconds_into_seconds() {
+        assert_eq!(parts(new(5, 1_500_000_000)), (6, 500_000_000));
+        assert_eq!(parts(new(1, 2_000_000_000)), (3, 0));
+        assert_eq!(parts(new(0, 999_999_999)), (0, 999_999_999));
+    }
+
+    #[test]
+    fn from_a_count_splits_at_the_second() {
+        assert_eq!(parts(micros(1_500_000)), (1, 500_000_000));
+        assert_eq!(parts(micros(999_999)), (0, 999_999_000));
+        assert_eq!(parts(millis(1_100)), (1, 100_000_000));
+        assert_eq!(parts(Duration::from_secs(86_400)), (86_400, 0));
+        assert_eq!(parts(Duration::from_nanos(1_000_000_001)), (1, 1));
+    }
+
+    #[test]
+    fn subsec_parts_cut_toward_zero() {
+        assert_eq!(subsec_micros(new(2, 1_999)), 1);
+        assert_eq!(subsec_micros(new(2, 999)), 0);
+    }
+
+    #[test]
+    fn adding_and_taking_away_carry_and_borrow() {
+        assert_eq!(parts(new(1, 600_000_000) + new(0, 500_000_000)), (2, 100_000_000));
+        assert_eq!(parts(new(2, 100_000_000) - new(0, 500_000_000)), (1, 600_000_000));
+        assert!(new(0, 1).checked_sub(new(0, 2)).is_none());
+        assert!(Duration::MAX.checked_add(new(0, 1)).is_none());
+        assert!(new(1, 0) > new(0, 999_999_999));
+        assert!(Duration::ZERO.is_zero() && !new(0, 1).is_zero());
+    }
+}
