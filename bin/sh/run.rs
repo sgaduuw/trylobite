@@ -23,9 +23,9 @@
 //! could not start (a redirection's file); a pipeline's is its last
 //! command's, negated by !.
 
-use alloc::rc::Rc;
 use trystd::env;
 use trystd::fs::{self, OpenOptions};
+use trynum::Word;
 use trystd::prelude::*;
 use trystd::process::{self, Child};
 use trystd::{console, os, sys};
@@ -40,20 +40,20 @@ use crate::out::Out;
 use crate::parse::{Command, Item, List, Node, Pipeline, Redirect};
 
 /// Statuses of commands that never ran, as Unix shells give them.
-pub const NOT_FOUND: i32 = 127;
-pub const NOT_STARTED: i32 = 126;
+pub const NOT_FOUND: Word = Word::new(127);
+pub const NOT_STARTED: Word = Word::new(126);
 /// The status of a command the shell stopped before it ran.
-pub const FAILED: i32 = 1;
+pub const FAILED: Word = Word::ONE;
 
 /// Programs of the kernel image the shell starts by number (shell.s);
 /// everything else is on the disk.
-pub const PROGRAMS: &[(&[u8], i32)] = &[(b"pingpong", 3)];
+pub const PROGRAMS: &[(&[u8], Word)] = &[(b"pingpong", Word::new(3))];
 
 /// What breaks the run of a list: break N, continue N, return.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Flow {
-    Break(u32),
-    Continue(u32),
+    Break(usize),
+    Continue(usize),
     Return,
 }
 
@@ -61,7 +61,7 @@ pub enum Flow {
 /// pipeline to start.
 enum Job<'a> {
     Builtin(Builtin, Vec<Arg>, Vec<(Vec<u8>, Vec<u8>)>, &'a [Redirect]),
-    Function(Rc<Command>, Vec<Arg>, &'a [Redirect]),
+    Function(Box<Command>, Vec<Arg>, &'a [Redirect]),
     Compound(&'a Command),
 }
 
@@ -70,31 +70,31 @@ enum Started<'a> {
     Program(Child),
     Shell(Job<'a>),
     /// Assignments or redirections alone, done: their status.
-    Done(i32),
+    Done(Word),
 }
 
 /// It has been said why a command did not start; the status it leaves.
-pub struct Stop(pub i32);
+pub struct Stop(pub Word);
 
 /// A job: a pipeline's programs, running in the background or stopped.
 pub struct JobEntry {
     /// Its number, %N; 0 until it has one.
-    pub id: u32,
+    pub id: Word,
     /// The process group its programs are in, with job control.
-    pub pgrp: Option<u32>,
+    pub pgrp: Option<Word>,
     pub children: Vec<Child>,
     /// How many of its programs (in order) have been waited for.
     pub done: usize,
     pub text: Vec<u8>,
     pub stopped: bool,
     /// The signal that stopped it last.
-    pub stopsig: i32,
+    pub stopsig: Word,
 }
 
 impl Shell {
     /// Run a list: each and-or list in turn, until break, continue or
     /// return. Its status, the last one's.
-    pub fn run_list(&mut self, list: &List) -> i32 {
+    pub fn run_list(&mut self, list: &List) -> Word {
         for item in list {
             if self.flow.is_some() {
                 break;
@@ -104,7 +104,7 @@ impl Shell {
         self.status
     }
 
-    fn run_item(&mut self, item: &Item) -> i32 {
+    fn run_item(&mut self, item: &Item) -> Word {
         if item.background {
             if !item.rest.is_empty() || item.first.bang {
                 Out::err().b(b"sh: only a pipeline of programs runs in the background").nl();
@@ -117,7 +117,7 @@ impl Shell {
             if self.flow.is_some() {
                 break;
             }
-            if *and == (status == 0) {
+            if *and == (status == Word::ZERO) {
                 self.status = status;
                 status = self.run_pipeline(p, k + 1 < item.rest.len());
             }
@@ -127,17 +127,17 @@ impl Shell {
 
     /// A pipeline whose status the caller tests (&&, ||, !) does not say
     /// how its programs ended.
-    fn run_pipeline(&mut self, p: &Pipeline, tested: bool) -> i32 {
+    fn run_pipeline(&mut self, p: &Pipeline, tested: bool) -> Word {
         let tested = tested || p.bang;
-        self.testing += tested as u32;
+        self.testing += usize::from(tested);
         let status = self.pipeline(&p.cmds, false);
-        self.testing -= tested as u32;
-        if p.bang { (status == 0) as i32 } else { status }
+        self.testing -= usize::from(tested);
+        if p.bang { Word::from((status == Word::ZERO) as u8) } else { status }
     }
 
     /// Run the commands of a pipeline; in the background, its programs
     /// are left running as a job.
-    fn pipeline(&mut self, cmds: &[Command], background: bool) -> i32 {
+    fn pipeline(&mut self, cmds: &[Command], background: bool) -> Word {
         let mark = self.saves.len();
         let mut children: Vec<Option<Child>> = Vec::new();
         // With job control, the job's programs are a group of their own
@@ -155,37 +155,37 @@ impl Shell {
         self.close_strays();
         let last_ran = children.last().is_some_and(|c| c.is_some());
         let started: Vec<Child> = children.into_iter().flatten().collect();
-        let pgrp = if monitor { started.first().map(|c| c.id()) } else { None };
+        let pgrp = if monitor { started.first().map(|c| c.id_w()) } else { None };
         let job = JobEntry {
-            id: 0,
+            id: Word::ZERO,
             pgrp,
             children: started,
             done: 0,
             text: describe(cmds),
             stopped: false,
-            stopsig: sys::SIGTSTP,
+            stopsig: sys::word::SIGTSTP,
         };
         if background {
             if let Some(last) = job.children.last() {
-                self.last_bg = Some(last.id());
+                self.last_bg = Some(last.id_w());
                 let id = self.next_job_id();
                 if self.interactive {
-                    Out::err().c(b'[').n(id as i32).b(b"] ").n(last.id() as i32).nl();
+                    Out::err().c(b'[').n(id).b(b"] ").n(last.id_w()).nl();
                 }
                 self.jobs.push(JobEntry { id, ..job });
             }
             return match r {
                 Err(Stop(status)) => status,
-                Ok(_) => 0,
+                Ok(_) => Word::ZERO,
             };
         }
-        let status = if job.children.is_empty() { 0 } else { self.wait_job(job, false) };
+        let status = if job.children.is_empty() { Word::ZERO } else { self.wait_job(job, false) };
         match r {
             Err(Stop(s)) => s,
             Ok(Some(s)) => s, // the last command ran in the shell
             // A stopped job's status, else the last program's
-            Ok(None) if last_ran || status > 128 => status,
-            Ok(None) => 0,
+            Ok(None) if last_ran || status > SIGNALLED => status,
+            Ok(None) => Word::ZERO,
         }
     }
 
@@ -196,7 +196,7 @@ impl Shell {
         cmds: &'a [Command],
         background: bool,
         children: &mut Vec<Option<Child>>,
-    ) -> Result<Option<i32>, Stop> {
+    ) -> Result<Option<Word>, Stop> {
         let n = cmds.len();
         if n == 1 {
             return match self.start(&cmds[0])? {
@@ -217,36 +217,35 @@ impl Shell {
         // The shell's standard input and output, which the first and
         // last commands get.
         let mark = self.saves.len();
-        self.save_fd(sys::STDIN)?;
-        self.save_fd(sys::STDOUT)?;
+        self.save_fd(sys::word::STDIN)?;
+        self.save_fd(sys::word::STDOUT)?;
         let (shell_in, shell_out) = (self.saves[mark].1, self.saves[mark + 1].1);
-        let mut read_end: Option<i32> = None;
-        let mut parked: Option<(Job<'a>, i32, i32)> = None;
+        let mut read_end: Option<Word> = None;
+        let mut parked: Option<(Job<'a>, Word, Word)> = None;
         let mut last_shell = false;
         let r = (|| {
             for (k, cmd) in cmds.iter().enumerate() {
                 match read_end.take() {
                     Some(r) => {
-                        let _ = fs::dup2(r, sys::STDIN);
-                        fs::close(r);
+                        let _ = fs::dup2_w(r, sys::word::STDIN);
+                        fs::close_w(r);
                     }
-                    None => put(shell_in, sys::STDIN),
+                    None => put(shell_in, sys::word::STDIN),
                 }
                 if k + 1 == n {
-                    put(shell_out, sys::STDOUT);
+                    put(shell_out, sys::word::STDOUT);
                 } else {
                     let (r, w) = match process::pipe() {
                         Ok(ends) => ends,
                         Err(e) => {
-                            let code = e.raw_os_error().unwrap_or(0);
-                            Out::err().b(b"sh: cannot make a pipe: ").n(code).nl();
+                            Out::err().b(b"sh: cannot make a pipe: ").code(&e).nl();
                             return Err(Stop(FAILED));
                         }
                     };
                     // The writer must not hold the read end.
                     let _ = r.set_inherit(false);
-                    let _ = fs::dup2(w.raw(), sys::STDOUT);
-                    read_end = Some(r.into_raw());
+                    let _ = fs::dup2_w(w.raw_w(), sys::word::STDOUT);
+                    read_end = Some(r.into_raw_w());
                 }
                 match self.start(cmd)? {
                     Started::Program(child) => {
@@ -261,9 +260,9 @@ impl Shell {
                             return say(b"sh: one built-in to a pipeline");
                         }
                         let into = spare().ok_or_else(too_many)?;
-                        park(sys::STDIN, into);
+                        park(sys::word::STDIN, into);
                         let out = spare().ok_or_else(too_many)?;
-                        park(sys::STDOUT, out);
+                        park(sys::word::STDOUT, out);
                         parked = Some((job, into, out));
                         last_shell = k + 1 == n;
                         children.push(None);
@@ -274,22 +273,22 @@ impl Shell {
             Ok(())
         })();
         if let Some(r) = read_end {
-            fs::close(r);
+            fs::close_w(r);
         }
         if let Err(stop) = r {
             if let Some((_, i, o)) = parked {
-                fs::close(i);
-                fs::close(o);
+                fs::close_w(i);
+                fs::close_w(o);
             }
             return Err(stop);
         }
         if let Some((job, into, out)) = parked {
             self.release();
             self.set_child_group(process::Group::Same, false);
-            let _ = fs::dup2(into, sys::STDIN);
-            let _ = fs::dup2(out, sys::STDOUT);
-            fs::close(into);
-            fs::close(out);
+            let _ = fs::dup2_w(into, sys::word::STDIN);
+            let _ = fs::dup2_w(out, sys::word::STDOUT);
+            fs::close_w(into);
+            fs::close_w(out);
             let status = self.run_job(job);
             if last_shell {
                 return Ok(Some(status));
@@ -306,7 +305,7 @@ impl Shell {
             Node::Function(name, body) => {
                 self.functions.retain(|(n, _)| n != name);
                 self.functions.push((name.clone(), body.clone()));
-                Ok(Started::Done(0))
+                Ok(Started::Done(Word::ZERO))
             }
             _ => Ok(Started::Shell(Job::Compound(cmd))),
         }
@@ -343,7 +342,7 @@ impl Shell {
                     return Err(Stop(FAILED));
                 }
             }
-            return Ok(Started::Done(0));
+            return Ok(Started::Done(Word::ZERO));
         };
         if let Some(body) = self.function(&name) {
             return Ok(Started::Shell(Job::Function(body, args, redirs)));
@@ -375,7 +374,7 @@ impl Shell {
                     | sys::E_NAMETOOLONG => out.b(b"sh: no such program: ").b(&name),
                     sys::E_2BIG => out.b(b"sh: the environment is too large for ").b(&name),
                     sys::E_ACCES => out.b(b"sh: ").b(&name).b(b": permission denied"),
-                    code => out.b(b"sh: cannot start it: ").n(code),
+                    _ => out.b(b"sh: cannot start it: ").code(&e),
                 };
                 out.nl();
                 Err(Stop(if matches!(e.raw_os_error(), Some(sys::E_NOEXEC | sys::E_ACCES)) { NOT_STARTED } else { NOT_FOUND }))
@@ -383,12 +382,14 @@ impl Shell {
         }
     }
 
-    pub fn function(&self, name: &[u8]) -> Option<Rc<Command>> {
+    /// Function `name`'s body, a copy: one that is running outlives its
+    /// redefinition.
+    pub fn function(&self, name: &[u8]) -> Option<Box<Command>> {
         self.functions.iter().find(|(n, _)| n == name).map(|(_, b)| b.clone())
     }
 
     /// Run what runs in the shell, with its redirections meanwhile.
-    fn run_job(&mut self, job: Job) -> i32 {
+    fn run_job(&mut self, job: Job) -> Word {
         let mark = self.saves.len();
         let redirs = match &job {
             Job::Builtin(_, _, _, r) | Job::Function(_, _, r) => *r,
@@ -414,7 +415,7 @@ impl Shell {
 
     /// Call a function: its arguments are the positional parameters
     /// while it runs, and return ends it.
-    pub fn call(&mut self, body: &Command, args: &[Arg]) -> i32 {
+    pub fn call(&mut self, body: &Command, args: &[Arg]) -> Word {
         if self.depth >= MAX_DEPTH {
             Out::err().b(b"sh: functions call each other too deep").nl();
             return FAILED;
@@ -447,7 +448,7 @@ impl Shell {
         status
     }
 
-    fn compound(&mut self, node: &Node) -> i32 {
+    fn compound(&mut self, node: &Node) -> Word {
         match node {
             Node::If(arms, els) => {
                 for (cond, body) in arms {
@@ -455,20 +456,20 @@ impl Shell {
                     if self.flow.is_some() {
                         return s;
                     }
-                    if s == 0 {
+                    if s == Word::ZERO {
                         return self.run_list(body);
                     }
                 }
                 match els {
                     Some(body) => self.run_list(body),
-                    None => 0,
+                    None => Word::ZERO,
                 }
             }
             Node::Loop(until, cond, body) => {
-                let mut status = 0;
+                let mut status = Word::ZERO;
                 loop {
                     let s = self.condition(cond);
-                    if self.flow.is_some() || (s == 0) == *until {
+                    if self.flow.is_some() || (s == Word::ZERO) == *until {
                         break;
                     }
                     status = self.run_list(body);
@@ -489,7 +490,7 @@ impl Shell {
                     }
                     None => self.params.clone(),
                 };
-                let mut status = 0;
+                let mut status = Word::ZERO;
                 for v in values {
                     if !self.vars.set(name, &v) {
                         return FAILED;
@@ -511,7 +512,7 @@ impl Shell {
                         }
                     }
                 }
-                0
+                Word::ZERO
             }
             Node::Group(list) => self.run_list(list),
             Node::Simple(_) | Node::Function(..) => FAILED,
@@ -519,7 +520,7 @@ impl Shell {
     }
 
     /// An if's or a loop's condition, whose status is tested.
-    fn condition(&mut self, cond: &List) -> i32 {
+    fn condition(&mut self, cond: &List) -> Word {
         self.testing += 1;
         let s = self.run_list(cond);
         self.testing -= 1;
@@ -560,20 +561,20 @@ impl Shell {
     /// Point descriptor r.fd where `r` says, keeping what it held.
     fn redirect(&mut self, r: &Redirect) -> Result<(), Stop> {
         let fd = r.fd;
-        if !(0..=2).contains(&fd) {
+        if !(Word::ZERO..=sys::word::STDERR).contains(&fd) {
             return say(b"sh: only descriptors 0 to 2 can be redirected");
         }
         if r.how == Redir::Dup {
-            let from = (r.target.text[0] - b'0') as i32;
+            let from = Word::from(r.target.text[0] - b'0');
             if from == fd {
                 return Ok(());
             }
-            if !(0..=2).contains(&from) || !fs::is_open(from) {
+            if !(Word::ZERO..=sys::word::STDERR).contains(&from) || !fs::is_open_w(from) {
                 Out::err().b(b"sh: ").n(from).b(b": not an open descriptor").nl();
                 return Err(Stop(FAILED));
             }
             self.save_fd(fd)?;
-            let _ = fs::dup2(from, fd);
+            let _ = fs::dup2_w(from, fd);
             return Ok(());
         }
         let opens = match r.how {
@@ -594,18 +595,18 @@ impl Shell {
                 return Err(Stop(FAILED));
             }
         };
-        if file.raw() == fd {
-            file.into_raw(); // it came there itself: keep it open
+        if file.raw_w() == fd {
+            file.into_raw_w(); // it came there itself: keep it open
         } else {
-            let _ = fs::dup2(file.raw(), fd);
+            let _ = fs::dup2_w(file.raw_w(), fd);
         }
         Ok(())
     }
 
     /// Keep what descriptor `fd` holds in a spare one, out of children,
     /// to put back with `restore_to`; once per descriptor per command.
-    pub fn save_fd(&mut self, fd: i32) -> Result<(), Stop> {
-        if !fs::is_open(fd) {
+    pub fn save_fd(&mut self, fd: Word) -> Result<(), Stop> {
+        if !fs::is_open_w(fd) {
             self.saves.push((fd, None));
             return Ok(());
         }
@@ -620,11 +621,11 @@ impl Shell {
     /// Put back every descriptor saved since `mark`, last first.
     pub fn restore_to(&mut self, mark: usize) {
         while self.saves.len() > mark {
-            let (fd, copy) = self.saves.pop().unwrap_or((0, None));
-            fs::close(fd);
+            let Some((fd, copy)) = self.saves.pop() else { break };
+            fs::close_w(fd);
             if let Some(c) = copy {
-                let _ = fs::dup2(c, fd);
-                fs::close(c);
+                let _ = fs::dup2_w(c, fd);
+                fs::close_w(c);
             }
         }
     }
@@ -633,9 +634,9 @@ impl Shell {
     /// its programs see their pipes end: every descriptor past 2 that
     /// holds nothing saved.
     fn close_strays(&mut self) {
-        for fd in sys::STDERR + 1..sys::NDESC {
+        for fd in past_stderr() {
             if !self.saves.iter().any(|&(_, c)| c == Some(fd)) {
-                fs::close(fd);
+                fs::close_w(fd);
             }
         }
     }
@@ -647,7 +648,7 @@ impl Shell {
     /// starts with #! runs the program it names, with the file's path.
     fn spawn(&self, name: &[u8], args: &[Arg]) -> io::Result<Child> {
         if let Some(&(_, number)) = PROGRAMS.iter().find(|&&(p, _)| p == name) {
-            return process::spawn_image(number);
+            return process::spawn_image_w(number);
         }
         let mut block = Vec::new();
         for a in args {
@@ -658,7 +659,7 @@ impl Shell {
             return spawn_file(name, &block, args);
         }
         let path = self.vars.get(b"PATH").unwrap_or(crate::vars::PATH);
-        let mut last = io::Error::from_raw(sys::E_NOENT);
+        let mut last = io::Error::from_raw_w(sys::word::E_NOENT);
         for dir in path.split(|&c| c == b':') {
             let mut file = if dir.is_empty() { b".".to_vec() } else { dir.to_vec() };
             file.push(b'/');
@@ -680,7 +681,7 @@ impl Shell {
     /// input is the console, takes it.
     pub fn take_console(&self) {
         if self.interactive && crate::on_console() {
-            let _ = console::set_foreground_keys(process::id());
+            let _ = console::set_foreground_keys_w(process::id_w());
         }
     }
 
@@ -698,9 +699,11 @@ impl Shell {
     fn started(&mut self, child: &Child) {
         let (g, held) = self.child_group;
         if g == process::Group::New {
-            self.set_child_group(process::Group::Of(child.id()), held);
+            if let Some(of) = process::Group::of_w(child.id_w()) {
+                self.set_child_group(of, held);
+            }
             if held {
-                self.held = Some(child.id());
+                self.held = Some(child.id_w());
             }
         }
     }
@@ -711,9 +714,9 @@ impl Shell {
     fn release(&mut self) {
         if let Some(g) = self.held.take() {
             if crate::on_console() {
-                let _ = console::set_foreground(Some(g));
+                let _ = console::set_foreground_w(Some(g));
             }
-            let _ = process::release_group(g);
+            let _ = process::release_group_w(g);
         }
     }
 
@@ -725,25 +728,25 @@ impl Shell {
     /// which goes on the jobs list. With `cont`, the job was stopped
     /// (fg): it is sent SIGCONT once it has the console. The status of
     /// the last program, or 128 and the signal that stopped it.
-    pub fn wait_job(&mut self, mut job: JobEntry, cont: bool) -> i32 {
+    pub fn wait_job(&mut self, mut job: JobEntry, cont: bool) -> Word {
         let console = self.interactive && crate::on_console();
         if console && let Some(g) = job.pgrp {
-            let _ = console::set_foreground(Some(g));
+            let _ = console::set_foreground_w(Some(g));
         }
         if cont {
-            signal_job(&mut job, sys::SIGCONT);
+            signal_job(&mut job, sys::word::SIGCONT);
             job.stopped = false;
         }
         let n = job.children.len();
-        let mut status = 0;
+        let mut status = Word::ZERO;
         let mut stop = None;
         while job.done < n {
             let child = &mut job.children[job.done];
             let r = if self.interactive { child.wait_or_stop() } else { child.wait() };
             let last = job.done + 1 == n;
             match r {
-                Ok(s) if s.stopped().is_some() => {
-                    stop = s.stopped();
+                Ok(s) if s.stopped_w().is_some() => {
+                    stop = s.stopped_w();
                     break;
                 }
                 Ok(s) => {
@@ -765,24 +768,24 @@ impl Shell {
         let Some(sig) = stop else { return status };
         job.stopped = true;
         job.stopsig = sig;
-        if job.id == 0 {
+        if job.id == Word::ZERO {
             job.id = self.next_job_id();
         }
-        Out::err().b(b"\n[").n(job.id as i32).b(b"]+ stopped  ").b(&job.text).nl();
+        Out::err().b(b"\n[").n(job.id).b(b"]+ stopped  ").b(&job.text).nl();
         self.jobs.push(job); // the current job now
-        128 + sig
+        SIGNALLED + sig
     }
 
-    fn next_job_id(&self) -> u32 {
-        self.jobs.iter().map(|j| j.id).max().unwrap_or(0) + 1
+    fn next_job_id(&self) -> Word {
+        self.jobs.iter().map(|j| j.id).max().unwrap_or(Word::ZERO) + Word::ONE
     }
 
     /// Say how a program ended, if there is something to say: its
     /// status.
-    fn report(&self, status: &process::ExitStatus) -> i32 {
+    fn report(&self, status: &process::ExitStatus) -> Word {
         let (code, said) = describe_status(status);
         if let Some(said) = said {
-            let quiet = self.testing > 0 || (!self.interactive && status.code().is_some());
+            let quiet = self.testing > 0 || (!self.interactive && status.code_w().is_some());
             if !quiet {
                 Out::err().b(b"sh: ").b(&said).nl();
             }
@@ -798,12 +801,12 @@ impl Shell {
         while k < self.jobs.len() {
             let job = &mut self.jobs[k];
             let left = &job.children[job.done..];
-            let state = |c: &Child| os::process(c.id()).map(|p| p.state);
+            let state = |c: &Child| os::process_w(c.id_w()).map(|p| p.state);
             let ended = left.iter().all(|c| state(c).is_none_or(|s| s == os::State::Zombie));
             if !ended {
                 let stopped = left.iter().any(|c| state(c) == Some(os::State::Stopped));
                 if stopped && !job.stopped {
-                    Out::err().c(b'[').n(job.id as i32).b(b"] stopped  ").b(&job.text).nl();
+                    Out::err().c(b'[').n(job.id).b(b"] stopped  ").b(&job.text).nl();
                 }
                 job.stopped = stopped;
                 k += 1;
@@ -812,7 +815,7 @@ impl Shell {
             let mut job = self.jobs.remove(k);
             let status = job.children.iter_mut().map(|c| c.wait()).last();
             let mut out = Out::err();
-            out.c(b'[').n(job.id as i32).b(b"] ");
+            out.c(b'[').n(job.id).b(b"] ");
             match status {
                 Some(Ok(s)) if s.success() => out.b(b"done  "),
                 Some(Ok(s)) => {
@@ -837,7 +840,7 @@ impl Shell {
             b"" | b"%" | b"+" => n.checked_sub(1),
             b"-" => n.checked_sub(2),
             _ => match builtin::parse_number(s) {
-                Some(id) => self.jobs.iter().position(|j| j.id as i32 == id),
+                Some(id) => self.jobs.iter().position(|j| j.id == id),
                 None if spec.starts_with(b"%") => self.jobs.iter().rposition(|j| j.text.starts_with(s)),
                 None => None,
             },
@@ -847,15 +850,15 @@ impl Shell {
     /// Wait for background job `id`, or every one that is running: the
     /// last one's status. A job that stops meanwhile (it read the
     /// console) is waited for no longer: 128 and the signal.
-    pub fn wait_jobs(&mut self, which: Option<WaitFor>) -> i32 {
-        let mut status = 0;
+    pub fn wait_jobs(&mut self, which: Option<WaitFor>) -> Word {
+        let mut status = Word::ZERO;
         let mut k = 0;
         let mut found = which.is_none();
         while k < self.jobs.len() {
             let hit = match which {
                 None => !self.jobs[k].stopped,
                 Some(WaitFor::Job(at)) => k == at,
-                Some(WaitFor::Pid(pid)) => self.jobs[k].children.iter().any(|c| c.id() == pid),
+                Some(WaitFor::Pid(pid)) => self.jobs[k].children.iter().any(|c| c.id_w() == pid),
             };
             if !hit {
                 k += 1;
@@ -866,7 +869,7 @@ impl Shell {
             let job = &mut self.jobs[k];
             if job.stopped {
                 // It would never end: as if it had stopped meanwhile.
-                status = 128 + job.stopsig;
+                status = SIGNALLED + job.stopsig;
                 k += 1;
                 continue;
             }
@@ -875,8 +878,8 @@ impl Shell {
                 let c = &mut job.children[job.done];
                 let r = if interactive { c.wait_or_stop() } else { c.wait() };
                 match r {
-                    Ok(s) if s.stopped().is_some() => {
-                        stopped = s.stopped();
+                    Ok(s) if s.stopped_w().is_some() => {
+                        stopped = s.stopped_w();
                         break;
                     }
                     Ok(s) => status = describe_status(&s).0,
@@ -886,11 +889,11 @@ impl Shell {
             }
             if let Some(sig) = stopped {
                 if !job.stopped {
-                    Out::err().c(b'[').n(job.id as i32).b(b"] stopped  ").b(&job.text).nl();
+                    Out::err().c(b'[').n(job.id).b(b"] stopped  ").b(&job.text).nl();
                 }
                 job.stopped = true;
                 job.stopsig = sig;
-                status = 128 + sig;
+                status = SIGNALLED + sig;
                 k += 1;
                 continue;
             }
@@ -904,14 +907,14 @@ impl Shell {
 }
 
 /// Send each program of a job signal `sig`: its group, if it has one.
-pub fn signal_job(job: &mut JobEntry, sig: i32) {
+pub fn signal_job(job: &mut JobEntry, sig: Word) {
     if let Some(g) = job.pgrp {
-        let _ = trystd::signal::kill_group(g, sig);
+        let _ = trystd::signal::kill_group_w(g, sig);
         return;
     }
     let done = job.done;
     for c in job.children[done..].iter_mut() {
-        let _ = c.signal(sig);
+        let _ = c.signal_w(sig);
     }
 }
 
@@ -920,25 +923,29 @@ pub fn signal_job(job: &mut JobEntry, sig: i32) {
 #[derive(Clone, Copy)]
 pub enum WaitFor {
     Job(usize),
-    Pid(u32),
+    Pid(Word),
 }
 
 /// How deep functions may call each other: each call takes stack.
-pub const MAX_DEPTH: u32 = 40;
+pub const MAX_DEPTH: usize = 40;
+
+/// A status past this one is 128 and a signal: one ended or stopped the
+/// program.
+const SIGNALLED: Word = Word::new(128);
 
 /// A status as a number, and what to say about it, if anything.
-fn describe_status(status: &process::ExitStatus) -> (i32, Option<Vec<u8>>) {
+fn describe_status(status: &process::ExitStatus) -> (Word, Option<Vec<u8>>) {
     let num = crate::expand::number;
-    if let Some(code) = status.code() {
-        let said = (code != 0).then(|| [&b"exit "[..], &num(code)].concat());
+    if let Some(code) = status.code_w() {
+        let said = (code != Word::ZERO).then(|| [&b"exit "[..], &num(code)].concat());
         return (code, said);
     }
-    if let Some(cause) = status.fault() {
-        return (255, Some([&b"fault "[..], &num(cause)].concat()));
+    if let Some(cause) = status.fault_w() {
+        return (Word::new(255), Some([&b"fault "[..], &num(cause)].concat()));
     }
-    let sig = status.signal().unwrap_or(sys::SIGKILL);
+    let sig = status.signal_w().unwrap_or(sys::word::SIGKILL);
     // A writer whose reader left: as Unix shells, nothing to say.
-    (128 + sig, (sig != sys::SIGPIPE).then(|| b"killed".to_vec()))
+    (SIGNALLED + sig, (sig != sys::word::SIGPIPE).then(|| b"killed".to_vec()))
 }
 
 /// A pipeline's words as typed, for `jobs`.
@@ -1020,24 +1027,29 @@ fn too_many() -> Stop {
     Stop(FAILED)
 }
 
+/// The descriptors past standard error, lowest first.
+fn past_stderr() -> impl DoubleEndedIterator<Item = Word> {
+    (sys::index::STDERR + 1..sys::index::NDESC).map(sys::len_w)
+}
+
 /// The highest descriptor past 2 that holds nothing.
-fn spare() -> Option<i32> {
-    (sys::STDERR + 1..sys::NDESC).rev().find(|&fd| !fs::is_open(fd))
+fn spare() -> Option<Word> {
+    past_stderr().rev().find(|&fd| !fs::is_open_w(fd))
 }
 
 /// Copy descriptor `fd` to `to`, kept out of children.
-fn park(fd: i32, to: i32) {
-    if fs::dup2(fd, to).is_ok() {
-        let _ = fs::set_inherit(to, false);
+fn park(fd: Word, to: Word) {
+    if fs::dup2_w(fd, to).is_ok() {
+        let _ = fs::set_inherit_w(to, false);
     }
 }
 
 /// Point descriptor `fd` at what `copy` holds, or close it for none.
-fn put(copy: Option<i32>, fd: i32) {
+fn put(copy: Option<Word>, fd: Word) {
     match copy {
         Some(c) => {
-            let _ = fs::dup2(c, fd);
+            let _ = fs::dup2_w(c, fd);
         }
-        None => fs::close(fd),
+        None => fs::close_w(fd),
     }
 }

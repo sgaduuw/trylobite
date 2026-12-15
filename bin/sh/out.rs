@@ -5,29 +5,31 @@
 use core::mem::ManuallyDrop;
 
 use trystd::fs::{File, OwnedFd};
+use trystd::sys;
+use trynum::Word;
 use trystd::prelude::*;
 
 /// Descriptor `fd` as a File that is never closed by dropping it.
-pub fn fd_file(fd: i32) -> ManuallyDrop<File> {
-    ManuallyDrop::new(File::from_fd(OwnedFd::from_raw(fd)))
+pub fn fd_file(fd: Word) -> ManuallyDrop<File> {
+    ManuallyDrop::new(File::from_fd(OwnedFd::from_raw_w(fd)))
 }
 
 const OUT_MAX: usize = 120;
 
 pub struct Out {
-    fd: i32,
+    fd: Word,
     buf: [u8; OUT_MAX],
     len: usize,
 }
 
 impl Out {
-    pub const fn new(fd: i32) -> Out {
+    pub const fn new(fd: Word) -> Out {
         Out { fd, buf: [0; OUT_MAX], len: 0 }
     }
 
     /// Standard error, for what the shell says about a command.
     pub const fn err() -> Out {
-        Out::new(2)
+        Out::new(sys::word::STDERR)
     }
 
     pub fn b(&mut self, s: &[u8]) -> &mut Out {
@@ -46,31 +48,22 @@ impl Out {
         self
     }
 
-    /// `n` copies of `c`, none if `n` is not positive.
-    pub fn rep(&mut self, n: isize, c: u8) -> &mut Out {
-        for _ in 0..n.max(0) {
+    /// `n` copies of `c`.
+    pub fn rep(&mut self, n: usize, c: u8) -> &mut Out {
+        for _ in 0..n {
             self.c(c);
         }
         self
     }
 
     /// `n` in decimal.
-    pub fn n(&mut self, n: i32) -> &mut Out {
-        if n < 0 {
-            self.c(b'-');
-        }
-        let mut m = n.unsigned_abs();
-        let mut digits = [0u8; 10];
-        let mut k = digits.len();
-        loop {
-            k -= 1;
-            digits[k] = b'0' + (m % 10) as u8;
-            m /= 10;
-            if m == 0 {
-                break;
-            }
-        }
-        self.b(&digits[k..])
+    pub fn n(&mut self, n: Word) -> &mut Out {
+        self.b(&crate::expand::number(n))
+    }
+
+    /// The number of the system error `e` names, 0 for none.
+    pub fn code(&mut self, e: &io::Error) -> &mut Out {
+        self.n(Word::new(e.raw_os_error().unwrap_or(0).into()))
     }
 
     /// A newline, and out it goes.

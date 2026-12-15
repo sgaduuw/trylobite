@@ -51,6 +51,7 @@
 #![no_std]
 
 use core::sync::atomic::{AtomicBool, Ordering};
+use trynum::Word;
 use trystd::prelude::*;
 use trystd::{console, fs, process, signal, sys, thread};
 
@@ -65,7 +66,6 @@ mod parse;
 mod run;
 mod vars;
 
-use alloc::rc::Rc;
 use edit::{Editor, Got};
 use out::Out;
 use parse::{Error, Parser};
@@ -80,7 +80,7 @@ pub const PROMPT: &[u8] = b"$ ";
 /// The prompt for a line that goes on with what came before.
 pub const PROMPT2: &[u8] = b"> ";
 /// The status of a script with a syntax error, and of a usage error.
-pub const SYNTAX: i32 = 2;
+pub const SYNTAX: Word = Word::new(2);
 
 /// Whether standard input is the console, as the shell started.
 static ON_CONSOLE: AtomicBool = AtomicBool::new(false);
@@ -97,18 +97,18 @@ static mut EDITOR: Editor = Editor::new();
 /// program's image holds, so the shell moves to a stack from the heap.
 const STACK: usize = 177147;
 
-fn sh() -> i32 {
+fn sh() -> Word {
     thread::with_stack(STACK, shell)
 }
 
-fn shell() -> i32 {
-    let _ = signal::signal(signal::SIGPIPE, signal::Handler::Catch(|_| {}));
-    if !fs::is_open(sys::STDIN) {
+fn shell() -> Word {
+    let _ = signal::signal_w(sys::word::SIGPIPE, signal::Handler::Catch(|_| {}));
+    if !fs::is_open_w(sys::word::STDIN) {
         // Started by init: the console's first descriptor comes as 0.
         if let Ok(con) = console::open() {
-            let con = con.into_raw();
-            let _ = fs::dup2(con, sys::STDOUT);
-            let _ = fs::dup2(con, sys::STDERR);
+            let con = con.into_raw_w();
+            let _ = fs::dup2_w(con, sys::word::STDOUT);
+            let _ = fs::dup2_w(con, sys::word::STDERR);
         }
     }
     ON_CONSOLE.store(io::is_terminal(sys::STDIN), Ordering::Relaxed);
@@ -147,45 +147,45 @@ fn shell() -> i32 {
 pub struct Shell {
     pub vars: vars::Vars,
     /// $?: the last command's status.
-    pub status: i32,
+    pub status: Word,
     /// $0, and $1 on.
     pub arg0: Vec<u8>,
     pub params: Vec<Vec<u8>>,
     /// $!: the last background job's last program.
-    pub last_bg: Option<u32>,
-    pub functions: Vec<(Vec<u8>, Rc<parse::Command>)>,
+    pub last_bg: Option<Word>,
+    pub functions: Vec<(Vec<u8>, Box<parse::Command>)>,
     pub jobs: Vec<run::JobEntry>,
     /// The group the shell's next children join (job control), and
     /// whether they start stopped (a foreground job's).
     pub child_group: (process::Group, bool),
     /// A foreground job's group while its programs start, stopped until
     /// it has the console (run.rs, release).
-    pub held: Option<u32>,
+    pub held: Option<Word>,
     /// Lines typed so far, and the one at which exit last warned that
     /// jobs are stopped: exit right after that one exits all the same.
-    pub lines: u32,
-    pub exit_warned: Option<u32>,
+    pub lines: usize,
+    pub exit_warned: Option<usize>,
     /// A break, continue or return under way.
     pub flow: Option<run::Flow>,
     /// Reading lines typed at the prompt, not a script.
     pub interactive: bool,
     /// More than 0 while a status runs that is tested (an if's
     /// condition, a side of && or ||): programs' exits go unsaid.
-    pub testing: u32,
+    pub testing: usize,
     /// Functions called and not yet returned.
-    pub depth: u32,
+    pub depth: usize,
     /// Descriptors redirected, and the spare one keeping what each held
     /// (sh/run.rs).
-    pub saves: Vec<(i32, Option<i32>)>,
+    pub saves: Vec<(Word, Option<Word>)>,
     /// Command substitutions so far, to name their files.
-    pub substs: u32,
+    pub substs: Word,
 }
 
 impl Shell {
     fn new(arg0: &[u8]) -> Shell {
         Shell {
             vars: vars::Vars::import(),
-            status: 0,
+            status: Word::ZERO,
             arg0: arg0.to_vec(),
             params: Vec::new(),
             last_bg: None,
@@ -200,23 +200,23 @@ impl Shell {
             testing: 0,
             depth: 0,
             saves: Vec::new(),
-            substs: 0,
+            substs: Word::ZERO,
         }
     }
 
     /// Read lines at the prompt and run them, until the end of input.
-    fn interactive(&mut self) -> i32 {
+    fn interactive(&mut self) -> Word {
         self.interactive = true;
         // Job control: a group of its own, whose jobs each get another;
         // the shell itself is not stopped by the keys or reads meant for
         // a job (its handlers do nothing, and its children take the
         // default again).
-        let _ = process::set_group(None, process::Group::New);
-        for sig in [signal::SIGTSTP, signal::SIGTTIN, signal::SIGTTOU] {
-            let _ = signal::signal(sig, signal::Handler::Catch(|_| {}));
+        let _ = process::set_group_w(None, process::Group::New);
+        for sig in [sys::word::SIGTSTP, sys::word::SIGTTIN, sys::word::SIGTTOU] {
+            let _ = signal::signal_w(sig, signal::Handler::Catch(|_| {}));
         }
         self.take_console();
-        // Only this function touches it, and only from here on.
+        // SAFETY: only this function touches it, and only from here on.
         let editor = unsafe { &mut *core::ptr::addr_of_mut!(EDITOR) };
         let mut text: Vec<u8> = Vec::new();
         loop {
@@ -224,7 +224,7 @@ impl Shell {
                 self.check_jobs();
             }
             let prompt = if text.is_empty() { PROMPT } else { PROMPT2 };
-            Out::new(sys::STDOUT).b(prompt).flush();
+            Out::new(sys::word::STDOUT).b(prompt).flush();
             match editor.read() {
                 Got::End => {
                     if !text.is_empty() {
@@ -280,13 +280,13 @@ impl Shell {
     }
 
     /// At the end of input: 0, as the shell always has.
-    fn status_at_end(&self) -> i32 {
-        0
+    fn status_at_end(&self) -> Word {
+        Word::ZERO
     }
 
     /// Run a script's text, a command line at a time: its last status, or
     /// SYNTAX at an error, said with the line it is on.
-    pub fn source(&mut self, text: &[u8], name: &[u8]) -> i32 {
+    pub fn source(&mut self, text: &[u8], name: &[u8]) -> Word {
         if self.depth >= run::MAX_DEPTH {
             Out::err().b(b"sh: ").b(name).b(b": nested too deep").nl();
             return run::FAILED;
@@ -297,7 +297,7 @@ impl Shell {
         status
     }
 
-    fn source_in(&mut self, text: &[u8], name: &[u8]) -> i32 {
+    fn source_in(&mut self, text: &[u8], name: &[u8]) -> Word {
         let toks = match lex::lex(text) {
             Ok(toks) => toks,
             Err(lex::Unclosed) => {
@@ -322,7 +322,7 @@ impl Shell {
                 }
                 Err(Error::Syntax(line, said)) => {
                     let mut out = Out::err();
-                    out.b(b"sh: ").b(name).b(b": line ").n(line as i32).b(b": ");
+                    out.b(b"sh: ").b(name).b(b": line ").n(sys::len_w(line)).b(b": ");
                     out.b(said.strip_prefix(b"sh: ").unwrap_or(&said)).nl();
                     return SYNTAX;
                 }
@@ -336,26 +336,26 @@ impl Shell {
     /// back, so that it can run anything, built-ins and all, with no
     /// fork and no pipe to fill.
     pub fn substitute(&mut self, text: &[u8]) -> Vec<u8> {
-        self.substs += 1;
+        self.substs += Word::ONE;
         let dir: &[u8] = if fs::metadata("/tmp").is_ok_and(|m| m.is_dir()) { b"/tmp/" } else { b"/" };
         let mut path = dir.to_vec();
         path.extend_from_slice(b".sh");
-        path.extend_from_slice(&expand::number(process::id() as i32));
+        path.extend_from_slice(&expand::number(process::id_w()));
         path.push(b'.');
-        path.extend_from_slice(&expand::number(self.substs as i32));
+        path.extend_from_slice(&expand::number(self.substs));
         let mark = self.saves.len();
         // 600 whatever the umask: another user who could write it while
         // the command runs could change what the shell reads back.
-        let file = match fs::File::options().write(true).create(true).truncate(true).mode(0o600).open(&path) {
+        let file = match fs::File::options().write(true).create(true).truncate(true).mode_w(Word::new(0o600)).open(&path) {
             Ok(f) => f.into_fd(),
             Err(e) => {
                 fail(&path, &e);
                 return Vec::new();
             }
         };
-        let redirected = self.save_fd(sys::STDOUT).is_ok();
+        let redirected = self.save_fd(sys::word::STDOUT).is_ok();
         if redirected {
-            let _ = fs::dup2(file.raw(), sys::STDOUT);
+            let _ = fs::dup2_w(file.raw_w(), sys::word::STDOUT);
         }
         drop(file);
         if redirected {
@@ -381,11 +381,10 @@ impl Shell {
 
 /// Say why a call about `path` failed, as Unix tools do, in the words
 /// the shell has always used: the status that leaves, 1.
-pub fn fail(path: &[u8], e: &io::Error) -> i32 {
+pub fn fail(path: &[u8], e: &io::Error) -> Word {
     let mut out = Out::err();
     out.b(b"sh: ").b(path).b(b": ");
-    let code = e.raw_os_error().unwrap_or(0);
-    let said: &[u8] = match code {
+    let said: &[u8] = match e.raw_os_error().unwrap_or(0) {
         sys::E_NOENT => b"no such file or directory",
         sys::E_NOTDIR => b"not a directory",
         sys::E_ISDIR => b"is a directory",
@@ -400,10 +399,10 @@ pub fn fail(path: &[u8], e: &io::Error) -> i32 {
         sys::E_ACCES => b"permission denied",
         sys::E_PERM => b"not allowed",
         _ => {
-            out.b(b"error ").n(code).nl();
-            return 1;
+            out.b(b"error ").code(e).nl();
+            return run::FAILED;
         }
     };
     out.b(said).nl();
-    1
+    run::FAILED
 }

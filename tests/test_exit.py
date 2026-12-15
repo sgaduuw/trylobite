@@ -1,8 +1,7 @@
 """What trystd's main! makes of run's result (tests/rexit.rs, #223): a
-Word exit code reaches sh as it is while an i32 holds it, and as 1,
-failure, past one, never cut to 0; an io::Error or a Message is said
-on standard error as "rexit: ERROR", whole, and an io::Error with its
-number when it has no name."""
+Word exit code reaches sh whole, past an i32 too, never cut to 0; an
+io::Error or a Message is said on standard error as "rexit: ERROR",
+whole, and an io::Error with its number when it has no name."""
 
 import re
 
@@ -15,9 +14,9 @@ CASES = {
     "three": "sh: exit 3\n",
     "top": "sh: exit 2147483647\n",
     "low": "sh: exit -2147483648\n",
-    "past": "sh: exit 1\n",
-    "big": "sh: exit 1\n",
-    "max": "sh: exit 1\n",
+    "past": "sh: exit 2147483648\n",
+    "big": "sh: exit 4294967296\n",
+    "max": "sh: exit 3812798742493\n",
     "noent": "rexit: no such file or directory\nsh: exit 1\n",
     "odd": "rexit: system error -27\nsh: exit 1\n",
     "custom": "rexit: custom why\nsh: exit 1\n",

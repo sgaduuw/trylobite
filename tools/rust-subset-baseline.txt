@@ -12,19 +12,8 @@
 # PATH<TAB>RULE<TAB>COUNT
 bin/rthreads/main.rs	alloc-other	2
 bin/sh/arith.rs	int-binary	16
-bin/sh/builtin.rs	int-binary	48
-bin/sh/edit.rs	int-binary	12
-bin/sh/expand.rs	int-binary	7
-bin/sh/lex.rs	derive-debug	3
-bin/sh/lex.rs	int-binary	7
-bin/sh/main.rs	alloc-other	2
-bin/sh/main.rs	int-binary	21
-bin/sh/main.rs	unsafe-no-safety	1
-bin/sh/out.rs	int-binary	5
-bin/sh/parse.rs	alloc-other	3
-bin/sh/parse.rs	int-binary	3
-bin/sh/run.rs	alloc-other	3
-bin/sh/run.rs	int-binary	48
+bin/sh/builtin.rs	int-binary	3
+bin/sh/expand.rs	int-binary	1
 bin/sleep/main.rs	int-binary	7
 bin/ssh/main.rs	alloc-other	4
 bin/telnet/main.rs	alloc-other	5
