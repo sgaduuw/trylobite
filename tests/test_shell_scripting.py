@@ -106,7 +106,7 @@ def test_functions_nest_to_the_limit_through_compound_commands(shell):
     # compound commands, each a pipeline's frames on the shell's stack.
     # MAX_DEPTH (40) calls must fit in STACK (sh/main.rs) and end with the
     # limit's message: past the stack is the heap, which nothing guards.
-    # PR 5 of #223 grew the frames, and ran out at 35.
+    # PR 5 of #223 grew the frames, and this ran out at 22.
     typed = (
         "echo > o\n"
         "g() { while true; do if [ $1 -lt 99 ]; then "
