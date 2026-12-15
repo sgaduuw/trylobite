@@ -445,10 +445,11 @@ right, the rule is wrong for that place: say why in an exemption and
 here.
 
 Raised by hand, and temporary: `crates/trystd/src/sys.rs` `int-binary`,
-77 to 82 (#221). The five are the start code's types in the signatures
+77 to 82 (#221). The five were the start code's types in the signatures
 of `from_i32`, `join` and `wide`, which the `_w` forms need while the old
-forms keep their binary bodies beside them. #223 deletes the old forms,
-and the exception with them.
+forms keep their binary bodies beside them. `wide` went in #223's PR 6a,
+when the `_w` time calls began passing the kernel its two words. #223
+deletes the old forms, and the exception with them.
 
 **Recorded exceptions.** What the libraries keep in the baseline after
 #221, and why (the plan, `docs/superpowers/plans/2026-12-08-trystd-migration.md`):

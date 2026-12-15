@@ -147,38 +147,12 @@ pub fn ticks() -> i64 {
     more(1) as i64 * TIMEH_TICKS + word
 }
 
-/// What a tick of the clock's high word is worth: 3^27 ticks.
-fn timeh() -> DWord {
-    // A const, so that no i128 arithmetic is left for run time: 3^27,
-    // TIMEH_TICKS, as a literal, which a const can take.
-    const TIMEH: DWord = DWord::new(7_625_597_484_987);
-    TIMEH
-}
-
 /// The time CSR as a double word: its low and high words, as `ticks`.
 pub fn ticks_w() -> DWord {
     // SAFETY: as `ticks`'s.
     let low = unsafe { raw_ticks() };
     let word = join(low, more(0));
-    DWord::from(from_i32(more(1))) * timeh() + DWord::from(word)
-}
-
-/// A time as the start code takes one: the i64 of its ticks, which
-/// holds every time the emulator counts to (`ticks`). Past an i64, the
-/// nearest end of it, which the clock never reaches.
-fn wide(t: DWord) -> i64 {
-    // An i64's ends, as literals, as timeh's.
-    const LEAST: DWord = DWord::new(-9_223_372_036_854_775_808);
-    const MOST: DWord = DWord::new(9_223_372_036_854_775_807);
-    let t = t.clamp(LEAST, MOST);
-    // t's top 27 trits and the rest: two balanced words, as the clock's
-    // own (high is under 2^63 / 3^27), and high * 3^27 + low is t.
-    let high = t.shr_trits(27);
-    let low = t - high.shl_trits(27);
-    // to_word cannot fail: both are words, as above. Near an i64's end,
-    // high * 3^27 alone can pass it; the sum is t, so wrapping is exact.
-    let part = |d: DWord| d.to_word().unwrap_or(Word::ZERO).to_i64();
-    part(high).wrapping_mul(TIMEH_TICKS).wrapping_add(part(low))
+    DWord::from_words(from_i32(more(1)), word)
 }
 
 /// Wait until the time CSR reaches `until` (SYS_SLEEP, absolute).
@@ -187,9 +161,11 @@ pub fn sleep_until(until: i64) {
     unsafe { raw_sleep_until(until as u32, (until >> 32) as i32) }
 }
 
-/// `sleep_until` with the time as a double word.
+/// `sleep_until` with the time as a double word, its two words as the
+/// kernel takes them. call_w makes a call a signal cut short again.
 pub fn sleep_until_w(until: DWord) {
-    sleep_until(wide(until))
+    let (high, low) = until.words();
+    call_w(word::SYS_SLEEP, &[low, high]);
 }
 
 /// Have `receive` give a NOTE_ALARM notice once the time CSR reaches
@@ -199,9 +175,10 @@ pub fn alarm_until(until: i64) {
     unsafe { raw_alarm_until(until as u32, (until >> 32) as i32) }
 }
 
-/// `alarm_until` with the time as a double word.
+/// `alarm_until` with the time as a double word, as `sleep_until_w`.
 pub fn alarm_until_w(until: DWord) {
-    alarm_until(wide(until))
+    let (high, low) = until.words();
+    call_w(word::SYS_ALARM, &[low, high, word::ALARM_NOTICE]);
 }
 
 // --- serving ------------------------------------------------------------------
@@ -488,7 +465,7 @@ impl<const T: usize> Words<T> {
     /// The time in the words at offsets `low` and `high`, its low and
     /// high words, as a double word.
     pub fn time_w(&self, low: usize, high: usize) -> DWord {
-        DWord::from(self.word_w(high)) * timeh() + DWord::from(self.word_w(low))
+        DWord::from_words(self.word_w(high), self.word_w(low))
     }
 
     /// Store `w` at offset `at`.
@@ -532,28 +509,5 @@ impl<const T: usize> Words<T> {
     pub fn trytes(&self, at: i32, n: usize) -> &[u8] {
         let start = self.ptr() - self.buf.as_ptr() as usize + at as usize;
         &self.buf[start..start + n]
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// `wide` keeps every time an i64 holds, whichever side of a word its
-    /// remainder of 3^27 falls, and clamps the rest to an i64's ends.
-    #[test]
-    fn wide_keeps_the_time() {
-        assert_eq!(timeh(), DWord::new(TIMEH_TICKS.into()));
-        let h = 3_812_798_742_493; // +H27; 3^27 is 2h + 1
-        let past = 5 * (2 * h + 1) + h + 7;
-        let (most, least) = (9_223_372_036_854_775_807, -9_223_372_036_854_775_808);
-        for t in [0, 1, -1, h, -h, h + 1, -h - 1, 2 * h + 1, past, -past, most, least] {
-            assert_eq!(wide(DWord::new(t.into())), t);
-        }
-        // Past an i64, its nearest end.
-        assert_eq!(wide(DWord::new(9_223_372_036_854_775_808)), most);
-        assert_eq!(wide(DWord::new(-9_223_372_036_854_775_809)), least);
-        assert_eq!(wide(DWord::MAX), most);
-        assert_eq!(wide(DWord::MIN), least);
     }
 }

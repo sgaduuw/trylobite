@@ -39,7 +39,7 @@ crates/trystd/src/random.rs	int-binary	3
 crates/trystd/src/signal.rs	int-binary	24
 crates/trystd/src/sync.rs	alloc-other	1
 crates/trystd/src/sync.rs	int-binary	9
-crates/trystd/src/sys.rs	int-binary	78
+crates/trystd/src/sys.rs	int-binary	77
 crates/trystd/src/thread.rs	alloc-other	3
 crates/trystd/src/thread.rs	fmt-macro	1
 crates/trystd/src/thread.rs	int-binary	14

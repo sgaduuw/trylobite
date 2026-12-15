@@ -156,6 +156,19 @@ impl DWord {
         split(wrap(v))
     }
 
+    /// The double word `hi × 3^27 + lo`, as the kernel gives a time: its
+    /// high and low words. Free, since a double word is kept so.
+    #[inline]
+    pub const fn from_words(hi: Word, lo: Word) -> DWord {
+        DWord { hi, lo }
+    }
+
+    /// The high and low words, as `from_words` takes them.
+    #[inline]
+    pub const fn words(self) -> (Word, Word) {
+        (self.hi, self.lo)
+    }
+
     /// The word this holds, if it is in a word's range.
     #[inline]
     pub fn to_word(self) -> Option<Word> {
@@ -405,6 +418,20 @@ mod tests {
     fn dword_holds_every_u64() {
         let v = DWord::from(Word::MAX) * DWord::from(Word::MAX);
         assert!(v.to_word().is_none());
+    }
+
+    /// A double word is hi × 3^27 + lo: the two words a time comes in.
+    #[test]
+    fn dword_from_its_two_words_and_back() {
+        let h: i64 = 3_812_798_742_493; // a word's most; 3^27 is 2h + 1
+        let cases = [(0, 0), (0, 1), (1, -1), (-1, 1), (5, h), (-5, -h), (h, h), (-h, -h), (7, -3)];
+        for (hi, lo) in cases {
+            let d = DWord::from_words(Word::new(hi), Word::new(lo));
+            assert_eq!(d, DWord::new(i128::from(hi) * i128::from(2 * h + 1) + i128::from(lo)));
+            assert_eq!(d.words(), (Word::new(hi), Word::new(lo)));
+        }
+        assert_eq!(DWord::from_words(Word::MAX, Word::MAX), DWord::MAX);
+        assert_eq!(DWord::MIN.words(), (Word::MIN, Word::MIN));
     }
 
     // Expected values from an independent trit-digit model in Python.
