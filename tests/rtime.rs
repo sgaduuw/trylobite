@@ -6,6 +6,7 @@
 #![no_std]
 
 use core::sync::atomic::{AtomicBool, Ordering};
+use trynum::DWord;
 use trystd::prelude::*;
 use trystd::os;
 use trystd::signal::{self, Handler};
@@ -15,6 +16,8 @@ trystd::main!(run);
 
 /// The largest word, (3^27 - 1) / 2 ticks, some 44 days of idle time.
 const H27: i64 = 3_812_798_742_493;
+/// H27 as a double word, as HartInfo keeps its times.
+const H27_W: DWord = DWord::new(3_812_798_742_493);
 
 static RANG: AtomicBool = AtomicBool::new(false);
 
@@ -63,8 +66,9 @@ fn run() -> io::Result<()> {
 
     // What the kernel reports (info, hartinfo) is two words too.
     let info = os::info().time();
-    let hart = os::hart(0).map_or(0, |h| h.time);
+    let hart = os::hart(0).map_or(DWord::ZERO, |h| h.time);
     let now = sys::ticks();
-    println!("info {} hart {}", info > H27 && info <= now, hart > H27 && hart <= now);
+    let now_w = sys::ticks_w();
+    println!("info {} hart {}", info > H27 && info <= now, hart > H27_W && hart <= now_w);
     Ok(())
 }
