@@ -805,7 +805,7 @@ with that, and holds it while it runs:
 | Call | Does |
 |------|------|
 | `iocall(devices, IO_GRANT, name, 0)` | a descriptor for the device `name` (one to 27 code points, no `/`, not `.` or `..`), its slot in the table taken now; a name granted again has the same slot: the descriptor; `E_INVAL` (a bad name, or this on a grant), `E_NOROOM` (26 names, all taken), `E_FAULT` |
-| `iocall(DEV_FD, IO_MKDEV, mode, 0)` | registers the grant's name as served by the caller's process, with permissions `mode` (0 to 0o777) and the time now: 0; `E_BUSY` (another server has it), `E_INVAL` |
+| `iocall(DEV_FD, IO_MKDEV, mode, size)` | registers the grant's name as served by the caller's process, with permissions `mode` (0 to 0o777), the size `stat` reports (0 for none) and the time now: 0; `E_BUSY` (another server has it), `E_INVAL` |
 
 A device is root's, of group 0, with the mode its server gave it. It
 goes when its server ends (`NOTE_ENDED`), and its name is free to
@@ -813,7 +813,7 @@ register again. An `open` of it is checked against that mode as a
 file's is, then given to its server with `pass` (docs/kernel.md,
 Messages for servers), whose words are `PASSED`, this server's process,
 the open's flags and 0; the device's server gives the descriptor and
-answers the caller. `stat` says `T_DEV` (3), one link, no size, an
+answers the caller. `stat` says `T_DEV` (3), one link, the size registered, an
 inode number of its own past any a disk has (3^15 and up), and the
 registration's time for all four times. `IO_READDIR` on `/dev` lists
 `.`, `..` and the devices, in the order of their slots.

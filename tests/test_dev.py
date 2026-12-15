@@ -9,14 +9,16 @@ from tests.test_files import PUTN, L, disk, open_, report, run, said, string
 DEV_INO = 3**15  # fsd's first device's inode number
 
 # A device's server: registers its grant (DEV_FD) with mode 0o666 and
-# tells init (process 0) how that went; then gives each passed open its
-# handle 5 and answers a write with its length and a read with 0, the end.
+# size 1,234, and tells init (process 0) how that went; then gives each
+# passed open its handle 5 and answers a write with its length and a read
+# with 0, the end.
 DEVICE = """
         .gp   USER_GP
         li    a0, SYS_IOCALL
         li    a1, DEV_FD
         li    a2, IO_MKDEV
         li    a3, 438
+        li    a4, 1234
         sys
         mv    a2, a0
         li    a0, SYS_SEND
@@ -100,6 +102,7 @@ def test_a_registered_device_is_opened_through_its_server():
         asm("la    t0, statbuf", "lw    a0, ST_TYPE(t0)"),
         asm("la    t0, statbuf", "lw    a0, ST_MODE(t0)"),
         asm("la    t0, statbuf", "lw    a0, ST_INO(t0)"),
+        asm("la    t0, statbuf", "lw    a0, ST_SIZE(t0)"),
         open_("dev") + "\n        mv    s5, a0",
         iocall("s5", "IO_READDIR", "buf"),
         iocall("s5", "IO_READDIR", "buf"),
@@ -113,6 +116,7 @@ def test_a_registered_device_is_opened_through_its_server():
         fs("FS_RMDIR", "dev"),
         fs("FS_UNLINK", "dtst"),
         fs("FS_RENAME", "dtst", "moved"),
+        asm("li    a4, -1") + iocall("DEV_FD", "IO_MKDEV", "438"),  # a size below 0
         iocall("DEV_FD", "IO_MKDEV", "438"),  # init holds it too: the server has it
         iocall("DEV_FD", "IO_GRANT", "dnope"),  # a grant grants nothing
         asm("li    a0, SYS_KILL", "mv    a1, s3", "li    a2, FOR_SELF")
@@ -133,15 +137,15 @@ def test_a_registered_device_is_opened_through_its_server():
     _pid, registered, fd, wrote, read_, stat = got[6:12]
     assert registered == 0 and fd >= 0, got
     assert (wrote, read_, stat) == (7, 0, 0), got
-    assert got[12:15] == [L["T_DEV"], 0o666, DEV_INO], got
-    _dir_fd, _dot, dotdot, dev_ino, first, end = got[15:21]
+    assert got[12:16] == [L["T_DEV"], 0o666, DEV_INO, 1234], got
+    _dir_fd, _dot, dotdot, dev_ino, first, end = got[16:22]
     assert (dotdot, dev_ino, first, end) == (L["ROOT_INO"], DEV_INO, ord("t"), 0), got
-    _free, nope, spent = got[21:24]
+    _free, nope, spent = got[22:25]
     assert (nope, spent) == (L["E_NOENT"], 0), got
-    assert got[24:28] == [L["E_PERM"], L["E_BUSY"], L["E_PERM"], L["E_PERM"]], got
-    assert got[28:30] == [L["E_BUSY"], L["E_INVAL"]], got
-    assert got[30] == 0 and got[32] == L["E_NOENT"], got
-    assert len(got) == 33, got
+    assert got[25:29] == [L["E_PERM"], L["E_BUSY"], L["E_PERM"], L["E_PERM"]], got
+    assert got[29:32] == [L["E_INVAL"], L["E_BUSY"], L["E_INVAL"]], got
+    assert got[32] == 0 and got[34] == L["E_NOENT"], got
+    assert len(got) == 35, got
 
 
 def test_only_init_takes_the_devices_descriptor():

@@ -78,6 +78,7 @@ struct Dev {
     name: [Tryte; DEV_NAME],
     server: Word, // its server's process + 1; 0 until it registers
     mode: Word,
+    size: Word, // what its server says stat should report, or 0
     time: Time,
 }
 
@@ -767,8 +768,8 @@ impl Server {
         if op != IO_MKDEV {
             return Err(E_INVAL);
         }
-        let mode = self.a[1];
-        if mode < Word::ZERO || mode > Word::new(0o777) {
+        let (mode, size) = (self.a[1], self.a[2]);
+        if mode < Word::ZERO || mode > Word::new(0o777) || size < Word::ZERO {
             return Err(E_INVAL);
         }
         let server = self.whose + Word::ONE;
@@ -776,7 +777,7 @@ impl Server {
         if d.server != Word::ZERO && d.server != server {
             return Err(E_BUSY);
         }
-        (d.server, d.mode, d.time) = (server, mode, now());
+        (d.server, d.mode, d.size, d.time) = (server, mode, size, now());
         Ok(Word::ZERO)
     }
 
@@ -826,7 +827,8 @@ impl Server {
         Ok(Word::ZERO)
     }
 
-    /// stat for device `k`: T_DEV, root's, no size, its registration's time.
+    /// stat for device `k`: T_DEV, root's, the size its server registered
+    /// (0 if none), its registration's time.
     fn stat_dev(&mut self, k: usize, to: Word) -> Result<Word> {
         let d = self.devs[k];
         let out = sys::words();
@@ -839,6 +841,7 @@ impl Server {
         put(at::ST_LINKS, Word::ONE);
         put(at::ST_MODE, d.mode);
         put(at::ST_UID, ROOT_UID);
+        put(at::ST_SIZE, d.size);
         for offset in [at::ST_ATIME, at::ST_MTIME, at::ST_CTIME, at::ST_BTIME] {
             put(offset, d.time.secs);
             put(offset + 3, d.time.nanos);

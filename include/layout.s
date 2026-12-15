@@ -418,12 +418,13 @@
                                           # wait, in place of any other listener:
                                           # 0 (the network); E_INVAL from servers
                                           # of anything else
-        .equ  IO_MKDEV,  -9               # mkdev(handle, mode): register the
-                                          # device a grant names, served by the
-                                          # caller's process, with permissions
-                                          # mode (0 to 0o777): 0; E_BUSY (another
-                                          # server has it), E_INVAL (the file
-                                          # server, #297)
+        .equ  IO_MKDEV,  -9               # mkdev(handle, mode, size): register
+                                          # the device a grant names, served by
+                                          # the caller's process, with
+                                          # permissions mode (0 to 0o777) and the
+                                          # size stat reports (0 for none, #305):
+                                          # 0; E_BUSY (another server has it),
+                                          # E_INVAL (the file server, #297)
         .equ  IO_GRANT,  -10              # grant(handle, name): a descriptor
                                           # for registering the device name (a
                                           # string), given through the file
