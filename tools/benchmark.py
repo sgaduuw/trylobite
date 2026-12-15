@@ -31,7 +31,8 @@ ROOT = Path(__file__).resolve().parent.parent
 LINES = 10_000
 COMMAND = "rsort < words | tee sorted | rsort -r -u | wc"
 SEED = 1958  # the entropy CSR's stream
-CLOCK = 1767225600  # the real-time clock starts at 2026-01-01 00:00 UTC
+CLOCK = 1767225600  # the real-time clock starts at 2026-01-01 00:00 UTC,
+# when the disk's files were stamped (tools/fs.py's BUILD_TIME, #304)
 
 
 def words() -> str:

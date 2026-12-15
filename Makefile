@@ -55,7 +55,9 @@
 # which installs the Rust that rust-toolchain.toml pins
 # (tools/toolchain.py), and so does the kernel: build kernel/trykern.s
 # and the servers' servers/*/*-rust.s before assembling shell.s or demo.s.
-# tools/fs.py builds tools/rust/tryfs, the host's disk tool, with cargo.
+# tools/fs.py builds tools/rust/tryfs, the host's disk tool, with cargo,
+# and stamps what it makes 2026-01-01 (TRYFS_TIME, #304): the same tree
+# builds the same disk.img on any day.
 
 BLOCKS ?= 243
 DISK ?= disk.img
