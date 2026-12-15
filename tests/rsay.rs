@@ -86,12 +86,12 @@ fn others() {
         sayln!("dword ", opaque(d), " [", Right(opaque(d), 30), "]");
     }
     sayln!("rs [", Right(opaque("ab"), 5), "] [", Left(opaque("sshd"), 16), "]");
-    let micros = [0, 999, 12_345, 1_000_005];
+    let micros = [Word::ZERO, Word::new(999), Word::new(12_345), Word::new(1_000_005)];
     for us in micros {
         sayln!("ms ", Millis(Duration::from_micros(opaque(us))));
     }
-    sayln!("ms ", Millis(Duration::new(opaque(3_999), opaque(999_999_999))));
-    sayln!("ms ", Millis(Duration::new(opaque(4_000), opaque(500_999_999))));
+    sayln!("ms ", Millis(Duration::new(opaque(Word::new(3_999)), opaque(Word::new(999_999_999)))));
+    sayln!("ms ", Millis(Duration::new(opaque(Word::new(4_000)), opaque(Word::new(500_999_999)))));
     // A field cut off at the end of the line pads by what of its piece
     // was kept: "123" of 1234 in three bytes, so two spaces and "1".
     let mut edge = Line::new();
@@ -123,7 +123,7 @@ fn wrappers() {
     l.str("left [").str_left(opaque("ps"), opaque(6)).str("]");
     let _ = l.print();
     let mut l = Line::new();
-    l.str("millis ").millis(Duration::from_micros(opaque(12_345)));
+    l.str("millis ").millis(Duration::from_micros(opaque(Word::new(12_345))));
     let _ = l.print();
     let e = Error::new(ErrorKind::Other, "custom why");
     let mut l = Line::new();

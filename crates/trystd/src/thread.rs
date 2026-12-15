@@ -309,14 +309,15 @@ pub fn sleep(d: crate::time::Duration) {
             return;
         }
         // A tick a microsecond, at most 2^31 - 1 of them (some 35
-        // minutes) at a time, in u32s.
+        // minutes) at a time: what the start code takes.
         let left = until - now;
-        let ticks = if left.as_secs() >= 2147 {
-            i32::MAX as u32
+        let secs = left.as_secs();
+        let ticks = if secs >= Word::new(2147) {
+            Word::new(i32::MAX as i64)
         } else {
-            left.as_secs() as u32 * 1_000_000 + left.subsec_nanos() / 1000
+            secs * Word::new(1_000_000) + left.subsec_micros()
         };
-        sleep_ticks(ticks.max(1));
+        sleep_ticks(ticks.max(Word::ONE).to_u32().unwrap_or(1));
     }
 }
 

@@ -8,7 +8,7 @@
 use core::sync::atomic::{AtomicBool, Ordering};
 use trystd::prelude::*;
 use trystd::sys;
-use trystd::time::{Instant, SystemTime};
+use trystd::time::SystemTime;
 
 trystd::main!(run);
 
@@ -17,10 +17,10 @@ static DONE: AtomicBool = AtomicBool::new(false);
 
 fn run() -> i32 {
     let first = SystemTime::now().unix_seconds();
-    // A thread's words start empty. Instant::now leaves its nanoseconds
+    // A thread's words start empty. SYS_MONOTONIC leaves its nanoseconds
     // in a thread's own word 0, so the clock has junk to get right.
     let other = thread::spawn(|| {
-        let _ = Instant::now();
+        let _ = sys::call(sys::SYS_MONOTONIC, &[]);
         SystemTime::now().unix_seconds()
     })
     .join();
@@ -44,7 +44,9 @@ fn run() -> i32 {
         }
         DONE.store(true, Ordering::SeqCst);
     });
-    let _ = Instant::now();
+    // SYS_MONOTONIC leaves its nanoseconds in a1, word 0: some value
+    // other than 0, which the seconds since the start are not, yet.
+    let _ = sys::call(sys::SYS_MONOTONIC, &[]);
     let kept = sys::more(0);
     GO.store(true, Ordering::SeqCst);
     let mut kept_through = true;

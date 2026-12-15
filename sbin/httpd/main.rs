@@ -126,7 +126,7 @@ const LOG_BATCH: usize = 4096;
 const BODY_MAX: u64 = 65_536;
 /// How often a worker holding an idle connection looks for a waiting
 /// one, or httpd full, either of which it then gives way to.
-const IDLE_CHECK: Duration = Duration::from_secs(1);
+const IDLE_CHECK: Duration = Duration::from_secs(Word::ONE);
 
 /// A queue of at most `bound` items between threads, which can be
 /// closed: then no more go in, and takers get what is left, then None.
@@ -333,7 +333,7 @@ fn run() -> Result<i32, Message> {
         return Ok(0);
     }
 
-    let timeout = Some(Duration::from_secs(config.timeout.into()));
+    let timeout = Some(Duration::from_secs(Word::new(config.timeout.into())));
     let shared = Arc::new(Shared {
         conns: Queue::new(workers),
         log: Log { lines: Queue::new(LOG_LINES), dropped: AtomicU32::new(0) },
@@ -374,7 +374,7 @@ fn run() -> Result<i32, Message> {
     // is closed at once rather than left waiting in ipd.
     loop {
         if listener.accept().is_err() {
-            thread::sleep(Duration::from_secs(1));
+            thread::sleep(Duration::from_secs(Word::ONE));
         }
     }
 }
@@ -474,7 +474,7 @@ fn serve(
     chunk: &mut [u8],
 ) -> io::Result<()> {
     let config = &shared.config;
-    let timeout = Duration::from_secs(config.timeout.into());
+    let timeout = Duration::from_secs(Word::new(config.timeout.into()));
     let mut len = 0;
     let mut kept = false;
     loop {
@@ -553,8 +553,8 @@ fn read_head(
     kept: bool,
     shared: &Shared,
 ) -> io::Result<Arrival> {
-    let timeout = Duration::from_secs(shared.config.timeout.into());
-    let idle_until = Instant::now() + Duration::from_secs(shared.config.keepalive.into());
+    let timeout = Duration::from_secs(Word::new(shared.config.timeout.into()));
+    let idle_until = Instant::now() + Duration::from_secs(Word::new(shared.config.keepalive.into()));
     let mut deadline = (!kept).then(|| Instant::now() + timeout);
     loop {
         if let Some(end) = head_end(&head[..*len]) {
@@ -746,7 +746,7 @@ fn answer(
         join(&mut path, name);
     }
     let now = Instant::now();
-    if !shared.config.recheck.is_zero() {
+    if shared.config.recheck != Word::ZERO {
         // Looked up less than `recheck` ago: sent as it was then, without
         // asking fsd. A path that ends in / was a directory's index,
         // which then names the type, as it does after a look-up.
@@ -765,7 +765,7 @@ fn answer(
             return send_body(reply, r, &path, &kept.meta, &kept.bytes);
         }
     }
-    let until = now + shared.config.recheck;
+    let until = now + Duration::from_secs(shared.config.recheck);
     let meta = match lookup(&path, log) {
         Ok(m) if m.is_dir() && !r.path.ends_with('/') => {
             let mut location = tryhttp::encode_path(&names, true);

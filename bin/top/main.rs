@@ -121,8 +121,7 @@ impl Top {
         self.was_time = self.time;
         self.time = self.info.time_w();
         self.clock = SystemTime::now().unix_seconds_w();
-        // Seconds fit a usize for 136 years. The Duration is PR 6's.
-        self.up = Word::from_usize(time::uptime().as_secs() as usize).unwrap_or(Word::ZERO);
+        self.up = time::uptime().as_secs();
         let mut h = -word::HART_MAX;
         for k in 0..NHART {
             self.was_harts[k] = self.harts[k];

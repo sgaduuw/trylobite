@@ -14,6 +14,7 @@
 //! sees an acknowledgement that is already on its way.
 #![no_std]
 
+use trynum::Word;
 use trystd::net::{TcpListener, TcpStream};
 use trystd::prelude::*;
 use trystd::sys;
@@ -31,7 +32,7 @@ const TRIES: u32 = 4;
 /// The write limit while the peer reads: well over the ticks ipd spends
 /// sending a window (about 1,000,000 before ISA 0.15's block copies,
 /// less since).
-const DRAIN_LIMIT: Duration = Duration::from_secs(2);
+const DRAIN_LIMIT: Duration = Duration::from_secs(Word::new(2));
 /// What the reader takes at a time, and the ticks it waits after each:
 /// a quarter of DRAIN_LIMIT, so each part of the write goes in well
 /// within the limit. The write ends only once all but what the two
@@ -69,7 +70,7 @@ fn run() -> io::Result<()> {
     let mut b = [0u8; 1];
 
     // read: nothing comes in time; what comes later is still read.
-    let limit = Some(Duration::from_millis(200));
+    let limit = Some(Duration::from_millis(Word::new(200)));
     client.set_read_timeout(limit)?;
     if client.read_timeout()? != limit || client.write_timeout()?.is_some() {
         return Err(wrong("read_timeout"));
@@ -90,7 +91,7 @@ fn run() -> io::Result<()> {
     // RTO), so writes go on, each partial, until one times out: the two
     // rings hold less than BIG, so a few do.
     let (mut writer, _deaf) = pair(&listener)?;
-    writer.set_write_timeout(Some(Duration::from_millis(300)))?;
+    writer.set_write_timeout(Some(Duration::from_millis(Word::new(300))))?;
     let big = vec![0u8; BIG];
     let partial = |r: io::Result<usize>| matches!(r, Ok(n) if 0 < n && n < BIG);
     if !partial(writer.write(&big)) {
@@ -132,7 +133,7 @@ fn run() -> io::Result<()> {
     if writer.write(&big)? != BIG {
         return Err(wrong("write to a reader stopped"));
     }
-    if sys::ticks() - start <= DRAIN_LIMIT.as_micros() as i64 {
+    if sys::ticks() - start <= DRAIN_LIMIT.as_secs().to_i64() * 1_000_000 {
         return Err(wrong("write to a reader within one limit"));
     }
     drop(writer);
@@ -158,7 +159,7 @@ fn run() -> io::Result<()> {
         return Err(wrong("read_timeout after None"));
     }
     let late = thread::spawn(move || -> io::Result<TcpStream> {
-        thread::sleep(Duration::from_millis(500));
+        thread::sleep(Duration::from_millis(Word::new(500)));
         server.write_all(b"y")?;
         Ok(server)
     });

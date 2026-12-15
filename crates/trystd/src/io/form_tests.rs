@@ -128,7 +128,7 @@ fn tern_and_hept_are_trynums_spellings() {
 
 #[test]
 fn millis_is_lines() {
-    for d in [Duration::from_micros(12_345), Duration::new(4_000, 500_999_999)] {
+    for d in [Duration::from_micros(Word::new(12_345)), Duration::new(Word::new(4_000), Word::new(500_999_999))] {
         assert_eq!(emitted(Millis(d)), text(Line::new().millis(d)));
     }
 }

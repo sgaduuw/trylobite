@@ -12,11 +12,135 @@
 //! as bin/date need not each carry one, and `uptime()`. There are no
 //! time zones: everything is UTC.
 
-pub use core::time::Duration;
-
 use core::fmt;
 
 use trynum::Word;
+
+use crate::sys::{self, word};
+
+/// A span of time, as std's `Duration`, in words: whole seconds and
+/// the nanoseconds past them, 0 to 999,999,999. Never negative. Where
+/// std takes and gives a `u64` or a `u32`, this takes and gives a word:
+/// some 120,000 years of seconds, or 3,812 seconds of nanoseconds.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[cfg_attr(test, derive(Debug))]
+pub struct Duration {
+    secs: Word,
+    nanos: Word, // 0 ..= 999,999,999
+}
+
+impl Duration {
+    pub const ZERO: Duration = Duration { secs: Word::ZERO, nanos: Word::ZERO };
+    pub const MAX: Duration = Duration { secs: Word::MAX, nanos: Word::new(999_999_999) };
+
+    /// `secs` seconds and `nanos` nanoseconds, the whole seconds of
+    /// `nanos` carried into `secs`, as std's. Panics if that is past
+    /// `MAX` or below zero.
+    pub fn new(secs: Word, nanos: Word) -> Duration {
+        let (mut carry, mut nanos) = (nanos / NANOS_W, nanos % NANOS_W);
+        if nanos < Word::ZERO {
+            carry = carry - Word::ONE;
+            nanos = nanos + NANOS_W;
+        }
+        match secs.checked_add(carry) {
+            Some(secs) if secs >= Word::ZERO => Duration { secs, nanos },
+            _ => panic!("overflow in Duration::new"),
+        }
+    }
+
+    /// Panics if `secs` is below zero; in a const, a compile error.
+    pub const fn from_secs(secs: Word) -> Duration {
+        if secs.to_i64() < 0 {
+            panic!("overflow in Duration::from_secs");
+        }
+        Duration { secs, nanos: Word::ZERO }
+    }
+
+    pub fn from_millis(millis: Word) -> Duration {
+        let k = Word::new(1_000);
+        Duration::new(millis / k, millis % k * Word::new(1_000_000))
+    }
+
+    pub fn from_micros(micros: Word) -> Duration {
+        let k = Word::new(1_000_000);
+        Duration::new(micros / k, micros % k * Word::new(1_000))
+    }
+
+    pub fn from_nanos(nanos: Word) -> Duration {
+        Duration::new(Word::ZERO, nanos)
+    }
+
+    pub fn is_zero(&self) -> bool {
+        *self == Duration::ZERO
+    }
+
+    /// The whole seconds.
+    pub fn as_secs(&self) -> Word {
+        self.secs
+    }
+
+    /// The nanoseconds past `as_secs`.
+    pub fn subsec_nanos(&self) -> Word {
+        self.nanos
+    }
+
+    /// The whole microseconds past `as_secs`.
+    pub fn subsec_micros(&self) -> Word {
+        self.nanos / Word::new(1_000)
+    }
+
+    pub fn checked_add(self, d: Duration) -> Option<Duration> {
+        let mut secs = self.secs.checked_add(d.secs)?;
+        let mut nanos = self.nanos + d.nanos;
+        if nanos >= NANOS_W {
+            nanos = nanos - NANOS_W;
+            secs = secs.checked_add(Word::ONE)?;
+        }
+        Some(Duration { secs, nanos })
+    }
+
+    /// None if `d` is the longer.
+    pub fn checked_sub(self, d: Duration) -> Option<Duration> {
+        let mut secs = self.secs - d.secs; // both at least 0: no overflow
+        let mut nanos = self.nanos - d.nanos;
+        if nanos < Word::ZERO {
+            nanos = nanos + NANOS_W;
+            secs = secs - Word::ONE;
+        }
+        (secs >= Word::ZERO).then_some(Duration { secs, nanos })
+    }
+
+    /// Zero if `d` is the longer.
+    pub fn saturating_sub(self, d: Duration) -> Duration {
+        self.checked_sub(d).unwrap_or(Duration::ZERO)
+    }
+}
+
+impl core::ops::Add for Duration {
+    type Output = Duration;
+    fn add(self, d: Duration) -> Duration {
+        self.checked_add(d).expect("overflow when adding durations")
+    }
+}
+
+impl core::ops::AddAssign for Duration {
+    fn add_assign(&mut self, d: Duration) {
+        *self = *self + d;
+    }
+}
+
+impl core::ops::Sub for Duration {
+    type Output = Duration;
+    fn sub(self, d: Duration) -> Duration {
+        self.checked_sub(d).expect("overflow when subtracting durations")
+    }
+}
+
+impl core::ops::SubAssign for Duration {
+    fn sub_assign(&mut self, d: Duration) {
+        *self = *self - d;
+    }
+}
 
 unsafe extern "C" {
     #[link_name = "clock"]
@@ -29,17 +153,13 @@ unsafe extern "C" {
 /// `duration_since`, and adding or taking away a `Duration`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(test, derive(Debug))]
-pub struct Instant {
-    secs: u64, // since the machine started
-    nanos: u32, // 0 ..= 999,999,999, past secs
-}
+pub struct Instant(Duration); // since the machine started
 
 impl Instant {
     /// Now, to the nanosecond.
     pub fn now() -> Instant {
-        let secs = crate::sys::call(crate::sys::SYS_MONOTONIC, &[]);
-        let nanos = crate::sys::more(0);
-        Instant { secs: secs as u32 as u64, nanos: nanos as u32 }
+        let secs = sys::call_w(word::SYS_MONOTONIC, &[]);
+        Instant(Duration { secs, nanos: sys::more_w(0) })
     }
 
     /// How long after `earlier` this is; zero if `earlier` is later, as
@@ -50,14 +170,7 @@ impl Instant {
 
     /// How long after `earlier` this is, None if `earlier` is later.
     pub fn checked_duration_since(&self, earlier: Instant) -> Option<Duration> {
-        if *self < earlier {
-            return None;
-        }
-        Some(if self.nanos >= earlier.nanos {
-            Duration::new(self.secs - earlier.secs, self.nanos - earlier.nanos)
-        } else {
-            Duration::new(self.secs - earlier.secs - 1, self.nanos + NANOS - earlier.nanos)
-        })
+        self.0.checked_sub(earlier.0)
     }
 
     /// The same as `duration_since`.
@@ -71,25 +184,12 @@ impl Instant {
     }
 
     pub fn checked_add(&self, d: Duration) -> Option<Instant> {
-        let mut secs = self.secs.checked_add(d.as_secs())?;
-        let mut nanos = self.nanos + d.subsec_nanos();
-        if nanos >= NANOS {
-            nanos -= NANOS;
-            secs = secs.checked_add(1)?;
-        }
-        Some(Instant { secs, nanos })
+        self.0.checked_add(d).map(Instant)
     }
 
     /// None for a moment before the machine started.
     pub fn checked_sub(&self, d: Duration) -> Option<Instant> {
-        let mut secs = self.secs.checked_sub(d.as_secs())?;
-        let nanos = if self.nanos >= d.subsec_nanos() {
-            self.nanos - d.subsec_nanos()
-        } else {
-            secs = secs.checked_sub(1)?;
-            self.nanos + NANOS - d.subsec_nanos()
-        };
-        Some(Instant { secs, nanos })
+        self.0.checked_sub(d).map(Instant)
     }
 }
 
@@ -129,8 +229,7 @@ impl core::ops::Sub<Instant> for Instant {
 /// How long the machine has run: the monotonic clock's reading, which
 /// starts with it. (Not in std.)
 pub fn uptime() -> Duration {
-    let t = Instant::now();
-    Duration::new(t.secs, t.nanos)
+    Instant::now().0
 }
 
 const MICROS: i64 = 1_000_000;
@@ -237,8 +336,8 @@ impl SystemTime {
     }
 
     pub fn checked_add(&self, d: Duration) -> Option<SystemTime> {
-        let mut secs = self.secs.checked_add(i64::try_from(d.as_secs()).ok()?)?;
-        let mut nanos = self.nanos + d.subsec_nanos();
+        let mut secs = self.secs.checked_add(d.secs.to_i64())?;
+        let mut nanos = self.nanos + nanos_u32(d);
         if nanos >= NANOS {
             nanos -= NANOS;
             secs = secs.checked_add(1)?;
@@ -247,12 +346,13 @@ impl SystemTime {
     }
 
     pub fn checked_sub(&self, d: Duration) -> Option<SystemTime> {
-        let mut secs = self.secs.checked_sub(i64::try_from(d.as_secs()).ok()?)?;
-        let nanos = if self.nanos >= d.subsec_nanos() {
-            self.nanos - d.subsec_nanos()
+        let mut secs = self.secs.checked_sub(d.secs.to_i64())?;
+        let n = nanos_u32(d);
+        let nanos = if self.nanos >= n {
+            self.nanos - n
         } else {
             secs = secs.checked_sub(1)?;
-            self.nanos + NANOS - d.subsec_nanos()
+            self.nanos + NANOS - n
         };
         Some(SystemTime { secs, nanos })
     }
@@ -268,7 +368,14 @@ fn between(a: SystemTime, b: SystemTime) -> Duration {
     if secs < 0 {
         secs = 0; // cannot happen when b >= a
     }
-    Duration::new(secs as u64, nanos)
+    // Past a word of seconds, the longest a Duration holds.
+    let secs = Word::from_i64(secs).unwrap_or(Word::MAX);
+    Duration { secs, nanos: Word::new(nanos.into()) }
+}
+
+/// `d`'s nanoseconds as SystemTime keeps them: they are 0 to 999,999,999.
+fn nanos_u32(d: Duration) -> u32 {
+    d.nanos.to_u32().unwrap_or(0)
 }
 
 impl core::ops::Add<Duration> for SystemTime {
@@ -470,23 +577,23 @@ mod tests {
     // Durations as (seconds, nanoseconds), through these five, so that
     // the pins below hold whatever Duration keeps inside.
     fn new(secs: i64, nanos: i64) -> Duration {
-        Duration::new(secs as u64, nanos as u32)
+        Duration::new(Word::new(secs), Word::new(nanos))
     }
 
     fn micros(n: i64) -> Duration {
-        Duration::from_micros(n as u64)
+        Duration::from_micros(Word::new(n))
     }
 
     fn millis(n: i64) -> Duration {
-        Duration::from_millis(n as u64)
+        Duration::from_millis(Word::new(n))
     }
 
     fn parts(d: Duration) -> (i64, i64) {
-        (d.as_secs() as i64, d.subsec_nanos() as i64)
+        (d.as_secs().to_i64(), d.subsec_nanos().to_i64())
     }
 
     fn subsec_micros(d: Duration) -> i64 {
-        d.subsec_micros() as i64
+        d.subsec_micros().to_i64()
     }
 
     #[test]
@@ -501,8 +608,8 @@ mod tests {
         assert_eq!(parts(micros(1_500_000)), (1, 500_000_000));
         assert_eq!(parts(micros(999_999)), (0, 999_999_000));
         assert_eq!(parts(millis(1_100)), (1, 100_000_000));
-        assert_eq!(parts(Duration::from_secs(86_400)), (86_400, 0));
-        assert_eq!(parts(Duration::from_nanos(1_000_000_001)), (1, 1));
+        assert_eq!(parts(Duration::from_secs(Word::new(86_400))), (86_400, 0));
+        assert_eq!(parts(Duration::from_nanos(Word::new(1_000_000_001))), (1, 1));
     }
 
     #[test]
@@ -519,5 +626,32 @@ mod tests {
         assert!(Duration::MAX.checked_add(new(0, 1)).is_none());
         assert!(new(1, 0) > new(0, 999_999_999));
         assert!(Duration::ZERO.is_zero() && !new(0, 1).is_zero());
+    }
+
+    // Past std's: a word can be below zero, which a Duration cannot.
+
+    #[test]
+    fn new_borrows_for_negative_nanoseconds() {
+        assert_eq!(parts(new(2, -1)), (1, 999_999_999));
+        assert_eq!(parts(new(2, -1_000_000_001)), (0, 999_999_999));
+        assert_eq!(parts(micros(-1 + 2_000_000)), (1, 999_999_000));
+    }
+
+    #[test]
+    #[should_panic(expected = "overflow in Duration::new")]
+    fn new_below_zero_panics() {
+        millis(-1);
+    }
+
+    #[test]
+    #[should_panic(expected = "overflow in Duration::from_secs")]
+    fn from_secs_below_zero_panics() {
+        Duration::from_secs(Word::new(-1));
+    }
+
+    #[test]
+    #[should_panic(expected = "overflow in Duration::new")]
+    fn new_past_the_most_panics() {
+        new(Word::MAX.to_i64(), 1_000_000_000);
     }
 }

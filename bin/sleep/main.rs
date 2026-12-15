@@ -8,7 +8,7 @@
 
 use trynum::Word;
 use trystd::prelude::*;
-use trystd::sys;
+use trystd::thread;
 use trystd::time::Duration;
 
 trystd::main!(run);
@@ -19,16 +19,16 @@ fn run() -> Word {
         (Some(a), None) => a,
         _ => return usage(),
     };
-    // Whole numbers of at most 9 digits, so that the sums and divisions
-    // are u32s: a 64-bit division is a helper of some 3,000 steps.
+    // Whole numbers of at most 9 digits.
     let digits = arg.bytes().take_while(|b| b.is_ascii_digit()).count();
     let (whole, rest) = arg.split_at(digits);
     if whole.is_empty() || whole.len() > 9 {
         return usage();
     }
-    let n = whole.bytes().fold(0u32, |t, b| t * 10 + (b - b'0') as u32);
+    let ten = Word::new(10);
+    let n = whole.bytes().fold(Word::ZERO, |t, b| t * ten + Word::from(b - b'0'));
     if rest.is_empty() {
-        sys::sleep_until(sys::ticks() + n as i64);
+        thread::sleep_ticks_w(n);
         return Word::ZERO;
     }
     let (fraction, unit) = match rest.strip_prefix('.') {
@@ -41,19 +41,19 @@ fn run() -> Word {
         }
         None => ("", rest),
     };
-    let (per, in_second): (u32, u32) = match unit {
-        "s" => (1_000_000_000, 1),
-        "ms" => (1_000_000, 1_000),
-        "us" => (1_000, 1_000_000),
+    let (per, in_second) = match unit {
+        "s" => (Word::new(1_000_000_000), Word::ONE),
+        "ms" => (Word::new(1_000_000), Word::new(1_000)),
+        "us" => (Word::new(1_000), Word::new(1_000_000)),
         _ => return usage(),
     };
     let mut nanos = n % in_second * per;
     let mut part = per;
     for b in fraction.bytes() {
-        part /= 10;
-        nanos += (b - b'0') as u32 * part;
+        part = part / ten;
+        nanos = nanos + Word::from(b - b'0') * part;
     }
-    trystd::thread::sleep(Duration::new((n / in_second) as u64, nanos));
+    thread::sleep(Duration::new(n / in_second, nanos));
     Word::ZERO
 }
 

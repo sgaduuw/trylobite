@@ -36,8 +36,8 @@ fn run() -> io::Result<i32> {
         let Ok(d) = SystemTime::now().duration_since(UNIX_EPOCH) else {
             continue;
         };
-        let secs = d.as_secs() + offset + NTP_UNIX;
-        let frac = ((d.subsec_micros() as u64) << 32) / 1_000_000;
+        let secs = d.as_secs().to_i64() as u64 + offset + NTP_UNIX;
+        let frac = (d.subsec_micros().to_i64() << 32) / 1_000_000;
         let mut stamp = [0u8; 8];
         stamp[..4].copy_from_slice(&(secs as u32).to_be_bytes());
         stamp[4..].copy_from_slice(&(frac as u32).to_be_bytes());

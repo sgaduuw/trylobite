@@ -5,6 +5,7 @@
 //! look at as a whole. Each is a name and the hex of its bytes.
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
 use trystd::random;
 use trystd::time::Duration;
@@ -26,7 +27,7 @@ fn run() -> i32 {
     hex("first", &random::array::<16>());
     let mut line = String::new();
     let _ = io::stdin().read_line(&mut line);
-    thread::sleep(Duration::from_millis(1100));
+    thread::sleep(Duration::from_millis(Word::new(1100)));
     hex("second", &random::array::<16>());
     hex("many", &random::array::<1024>());
     0

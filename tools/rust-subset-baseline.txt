@@ -11,7 +11,6 @@
 #
 # PATH<TAB>RULE<TAB>COUNT
 bin/rthreads/main.rs	alloc-other	2
-bin/sleep/main.rs	int-binary	7
 bin/ssh/main.rs	alloc-other	4
 bin/telnet/main.rs	alloc-other	5
 bin/top/main.rs	int-binary	1
@@ -27,11 +26,11 @@ crates/trystd/src/env.rs	int-binary	3
 crates/trystd/src/fs.rs	int-binary	66
 crates/trystd/src/io.rs	core-fmt	15
 crates/trystd/src/io.rs	fmt-macro	1
-crates/trystd/src/io.rs	int-binary	29
+crates/trystd/src/io.rs	int-binary	25
 crates/trystd/src/lib.rs	int-binary	2
 crates/trystd/src/net.rs	core-fmt	10
 crates/trystd/src/net.rs	fmt-macro	2
-crates/trystd/src/net.rs	int-binary	61
+crates/trystd/src/net.rs	int-binary	56
 crates/trystd/src/os.rs	int-binary	32
 crates/trystd/src/process.rs	core-fmt	7
 crates/trystd/src/process.rs	fmt-macro	6
@@ -43,9 +42,9 @@ crates/trystd/src/sync.rs	int-binary	9
 crates/trystd/src/sys.rs	int-binary	78
 crates/trystd/src/thread.rs	alloc-other	3
 crates/trystd/src/thread.rs	fmt-macro	1
-crates/trystd/src/thread.rs	int-binary	15
+crates/trystd/src/thread.rs	int-binary	14
 crates/trystd/src/time.rs	core-fmt	4
-crates/trystd/src/time.rs	int-binary	52
+crates/trystd/src/time.rs	int-binary	45
 crates/trysvc/src/lib.rs	int-binary	1
 kernel/rust/trykern/src/boot.rs	int-binary	14
 kernel/rust/trykern/src/console.rs	int-binary	10
@@ -94,7 +93,7 @@ sbin/ntpctl/main.rs	fmt-macro	15
 sbin/ntpctl/main.rs	int-binary	9
 sbin/ntpd/main.rs	core-fmt	1
 sbin/ntpd/main.rs	fmt-macro	14
-sbin/ntpd/main.rs	int-binary	41
+sbin/ntpd/main.rs	int-binary	34
 sbin/sshd/main.rs	alloc-other	6
 sbin/svcd/main.rs	int-binary	1
 sbin/svctl/main.rs	int-binary	2
@@ -141,4 +140,4 @@ tests/tcpmany.rs	int-binary	2
 tests/tcpthreads.rs	fmt-macro	4
 tests/tcpthreads.rs	int-binary	1
 tests/tcptimeout.rs	fmt-macro	10
-tests/tcptimeout.rs	int-binary	8
+tests/tcptimeout.rs	int-binary	7

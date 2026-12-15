@@ -1114,21 +1114,21 @@ impl Line {
         self.emit(Millis(d))
     }
 
-    /// `Millis`'s writing: done in u32s below about 71 minutes, as
-    /// `num_right` divided, and whole milliseconds from there on. Retyped
-    /// with `Duration` (#221, Task 3).
+    /// `Millis`'s writing: the seconds and the milliseconds past them
+    /// side by side, which is the whole milliseconds without a product
+    /// that could overflow; then, below 4,000 seconds, the microseconds.
     fn write_millis(&mut self, d: crate::time::Duration) -> &mut Line {
-        let secs = d.as_secs();
-        let micros = d.subsec_nanos() / 1000;
-        if secs < 4000 {
-            let us = secs as u32 * 1_000_000 + micros;
-            self.num((us / 1000) as i64).byte(b'.');
-            let frac = us % 1000;
-            self.byte(b'0' + (frac / 100) as u8).byte(b'0' + (frac / 10 % 10) as u8);
-            self.byte(b'0' + (frac % 10) as u8)
+        let k = Word::new(1000);
+        let (secs, micros) = (d.as_secs(), d.subsec_micros());
+        if secs > Word::ZERO {
+            self.emit(secs).emit(form::Pad0(micros / k, 3));
         } else {
-            self.num((secs * 1000 + (micros / 1000) as u64) as i64)
+            self.emit(micros / k);
         }
+        if secs < Word::new(4000) {
+            self.byte(b'.').emit(form::Pad0(micros % k, 3));
+        }
+        self
     }
 
     /// What `e` says went wrong.
