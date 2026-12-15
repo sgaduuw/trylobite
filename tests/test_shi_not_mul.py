@@ -49,7 +49,7 @@ LIBS = [
     "lib/rust-start.s",
     "lib/start.s",
 ]
-ROOTS = ["shell.s", "demo.s", "tests/crash.s", "tests/adev.s"]
+ROOTS = ["shell.s", "demo.s", "tests/crash.s", "tests/adev.s", "tests/nomemd.s"]
 
 
 def regs(operands: str) -> list[str]:
