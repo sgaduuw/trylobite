@@ -117,7 +117,7 @@ def test_a_registered_device_is_opened_through_its_server():
         fs("FS_UNLINK", "dtst"),
         fs("FS_RENAME", "dtst", "moved"),
         asm("li    a4, -1") + iocall("DEV_FD", "IO_MKDEV", "438"),  # a size below 0
-        iocall("DEV_FD", "IO_MKDEV", "438"),  # init holds it too: the server has it
+        asm("li    a4, 0") + iocall("DEV_FD", "IO_MKDEV", "438"),  # init holds it too
         iocall("DEV_FD", "IO_GRANT", "dnope"),  # a grant grants nothing
         asm("li    a0, SYS_KILL", "mv    a1, s3", "li    a2, FOR_SELF")
         + asm("li    a3, SIGKILL", "sys"),
