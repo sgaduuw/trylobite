@@ -331,6 +331,22 @@ def write_blocks(path: Path, blocks: list[Block]) -> None:
 TRYFS_CRATE = Path(__file__).resolve().parent / "rust" / "tryfs"
 _tryfs: list[str] = []
 
+# The time every image is stamped with (#304), as TRYFS_TIME: 2026-01-01
+# 00:00 UTC, where the benchmark's clock starts (benchmark.py's CLOCK).
+# Stamped with the host's, the same tree built on another day made
+# another image, and a boot did other work: a file stamped after the
+# guest's clock never has its access time written (relatime), one
+# stamped before has it written on its first read. The environment's
+# TRYFS_TIME wins; set empty, the host's clock is used again.
+BUILD_TIME = 1767225600
+
+
+def tryfs_env() -> dict[str, str]:
+    """The host tool's environment: TRYFS_TIME is BUILD_TIME unless set."""
+    env = dict(os.environ)
+    env.setdefault("TRYFS_TIME", str(BUILD_TIME))
+    return env
+
 
 def tryfs_binary() -> str:
     """The host tool: $TRYFS, or built with cargo (once a run; cargo
@@ -435,6 +451,7 @@ class Filesystem:
             [tryfs_binary(), args[0], str(self.image), *args[1:]],
             input=stdin,
             capture_output=True,
+            env=tryfs_env(),
         )
         if done.returncode:
             message = done.stderr.decode(errors="replace").strip()
@@ -459,6 +476,7 @@ class Filesystem:
                 str(disk_blocks or count),
             ],
             capture_output=True,
+            env=tryfs_env(),
             text=True,
         )
         if done.returncode:
@@ -569,6 +587,7 @@ class Filesystem:
         done = subprocess.run(
             [tryfs_binary(), "get", str(self.image), _path(path), "-"],
             capture_output=True,
+            env=tryfs_env(),
         )
         if done.returncode:
             raise FsError(done.stderr.decode().strip().removeprefix("tryfs: "))

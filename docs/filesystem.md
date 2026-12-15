@@ -1066,6 +1066,14 @@ tools/fs.py check disk.img                       # fsck: says what is wrong
 detrytus run shell.s --disk disk.img
 ```
 
+Everything the host tool makes or changes is stamped 2026-01-01 00:00
+UTC (`tools/fs.py`'s `BUILD_TIME`, passed as `TRYFS_TIME`), where the
+benchmark's clock starts, not with the host's time (#304). The same
+tree so builds the same `disk.img` on any day, and a boot does the same
+work: with the guest's clock past every file's times, each file's first
+read writes its access time (relatime, Inodes). `TRYFS_TIME=SECONDS`
+in the environment stamps another time; set empty, the host's.
+
 `tools/fs.py` is a Python front end over `tools/rust/tryfs`, a host
 program built on the same `crates/tryfs` crate as the file server,
 which it builds with `cargo` the first time (or runs the one `$TRYFS`
