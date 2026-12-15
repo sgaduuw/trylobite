@@ -149,7 +149,10 @@ pub fn ticks() -> i64 {
 
 /// What a tick of the clock's high word is worth: 3^27 ticks.
 fn timeh() -> DWord {
-    DWord::new(TIMEH_TICKS.into())
+    // A const, so that no i128 arithmetic is left for run time: 3^27,
+    // TIMEH_TICKS, as a literal, which a const can take.
+    const TIMEH: DWord = DWord::new(7_625_597_484_987);
+    TIMEH
 }
 
 /// The time CSR as a double word: its low and high words, as `ticks`.
@@ -164,19 +167,14 @@ pub fn ticks_w() -> DWord {
 /// holds every time the emulator counts to (`ticks`). Past an i64, the
 /// nearest end of it, which the clock never reaches.
 fn wide(t: DWord) -> i64 {
-    let t = t.clamp(DWord::new(i64::MIN.into()), DWord::new(i64::MAX.into()));
-    // The remainder truncates, so it runs to ±(3^27 - 1): balance it into
-    // a word, as the clock's own low word is. Then both parts are words
-    // (high is under 2^63 / 3^27), and high * 3^27 + low is t.
-    let (mut high, mut low) = (t / timeh(), t % timeh());
-    let most = DWord::from(Word::MAX);
-    if low > most {
-        low = low - timeh();
-        high = high + DWord::ONE;
-    } else if low < -most {
-        low = low + timeh();
-        high = high - DWord::ONE;
-    }
+    // An i64's ends, as literals, as timeh's.
+    const LEAST: DWord = DWord::new(-9_223_372_036_854_775_808);
+    const MOST: DWord = DWord::new(9_223_372_036_854_775_807);
+    let t = t.clamp(LEAST, MOST);
+    // t's top 27 trits and the rest: two balanced words, as the clock's
+    // own (high is under 2^63 / 3^27), and high * 3^27 + low is t.
+    let high = t.shr_trits(27);
+    let low = t - high.shl_trits(27);
     // to_word cannot fail: both are words, as above. Near an i64's end,
     // high * 3^27 alone can pass it; the sum is t, so wrapping is exact.
     let part = |d: DWord| d.to_word().unwrap_or(Word::ZERO).to_i64();
@@ -545,12 +543,17 @@ mod tests {
     /// remainder of 3^27 falls, and clamps the rest to an i64's ends.
     #[test]
     fn wide_keeps_the_time() {
+        assert_eq!(timeh(), DWord::new(TIMEH_TICKS.into()));
         let h = 3_812_798_742_493; // +H27; 3^27 is 2h + 1
         let past = 5 * (2 * h + 1) + h + 7;
-        for t in [0, 1, -1, h, h + 1, -h - 1, 2 * h + 1, past, -past] {
+        let (most, least) = (9_223_372_036_854_775_807, -9_223_372_036_854_775_808);
+        for t in [0, 1, -1, h, -h, h + 1, -h - 1, 2 * h + 1, past, -past, most, least] {
             assert_eq!(wide(DWord::new(t.into())), t);
         }
-        assert_eq!(wide(DWord::MAX), 9_223_372_036_854_775_807);
-        assert_eq!(wide(DWord::MIN), -9_223_372_036_854_775_808);
+        // Past an i64, its nearest end.
+        assert_eq!(wide(DWord::new(9_223_372_036_854_775_808)), most);
+        assert_eq!(wide(DWord::new(-9_223_372_036_854_775_809)), least);
+        assert_eq!(wide(DWord::MAX), most);
+        assert_eq!(wide(DWord::MIN), least);
     }
 }
