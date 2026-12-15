@@ -8,6 +8,7 @@ use std::vec::Vec;
 
 use crate::extent::Extent;
 use crate::fs::Fs;
+use crate::inline::Span;
 use crate::key::Key;
 use crate::consts::*;
 use crate::mem::{join, split, MemStore};
@@ -81,6 +82,23 @@ fn a_written_block_carries_its_sum() {
     assert_eq!(sum, w(sum_of(&mut fs, b.to_i64())), "data_sum counts every word");
     assert_ne!(sum, Word::ZERO, "precondition: a block of 1s does not sum to 0");
     assert_eq!(extents(&mut fs, f)[0].1.sums[0].to_i64(), sum.to_i64());
+    ok(&mut fs);
+}
+
+/// A block the store has no room for, as the file server has no page
+/// for its window, fails the read with E_NOMEM, which the file server
+/// answers and httpd turns into a 503 (#305), not E_IO; and leaves
+/// nothing behind, so that it reads once there is room.
+#[test]
+fn a_block_the_store_has_no_room_for_fails_its_read_with_e_nomem() {
+    let mut fs = new(40);
+    let f = file(&mut fs, "f", 1);
+    fs.commit().unwrap();
+    let b = fs.bmap(w(f), w(0)).unwrap();
+    fs.store.starved = Some(b);
+    assert!(matches!(fs.read_at(w(f), w(0)), Err(E_NOMEM)));
+    fs.store.starved = None;
+    assert!(matches!(fs.read_at(w(f), w(0)), Ok(Span::At(_, 0))));
     ok(&mut fs);
 }
 

@@ -284,34 +284,27 @@ def test_httpd_streams_a_file_bigger_than_its_heap(shell):
     assert len(body) == len(BIG) and body == BIG
 
 
-# Two pages short of SMALL_RAM_PAGES: httpd starts and opens the file,
-# but fsd finds no free page for the window its first block needs
-# (measured 2026-12-14; image sizes move this, and the precondition below
-# says when they have).
-STARVED_RAM_PAGES = SMALL_RAM_PAGES - 2
-
-
 def test_httpd_answers_503_when_the_first_read_runs_out_of_memory(shell):
     # Before #233 the head went out first: the client got 200 and a
     # Content-Length, then a closed connection and no body. Now the first
-    # piece is read before the head, so its failure is the status.
-    disk = www_disk({**FILES, "big": BIG}, requests=[get("/big")], blocks=200)
-    replies, log, _ = serve(
-        shell,
-        disk,
-        1,
-        httpd="workers=1 httpd {}",
-        ram_pages=STARVED_RAM_PAGES,
-        max_steps=300_000_000,
+    # piece is read before the head, so its failure is the status. The
+    # file is a device whose reads all fail as fsd's do when it has no
+    # page for a window (tests/nomemd.s): starving the machine of pages
+    # instead hit that only within a page or two, which image sizes moved
+    # (#305).
+    disk = www_disk(
+        FILES,
+        requests=[get("/nomem")],
+        programs=(ROOT / "tests" / "nomemd.s",),
+        etc_init="pipe\nnet\nip\ndevice nomem /bin/nomemd\n",
     )
-    # Precondition: this machine is the starved one.
-    assert ": out of memory\n" in log, f"re-measure STARVED_RAM_PAGES: {log!r}"
+    replies, log, _ = serve(shell, disk, 1, httpd="wwwroot=/dev workers=1 httpd {}")
     status, headers, body = parse(replies[0])
     assert status == "HTTP/1.1 503 Service Unavailable", replies[0]
-    assert "httpd: /var/www/big: out of memory\n" in log, log
+    assert "httpd: /dev/nomem: out of memory\n" in log, log
     assert body == "service unavailable\n"
     assert dict(headers)["Content-Length"] == str(len(body))
-    assert '"GET /big HTTP/1.0" 503 20 ' in log, log
+    assert '"GET /nomem HTTP/1.0" 503 20 ' in log, log
 
 
 def test_httpd_serves_after_a_short_file(shell):

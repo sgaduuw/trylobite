@@ -30,6 +30,10 @@ pub struct MemStore {
     dirty: Vec<bool>,
     checked: Vec<bool>,
     cut: Option<Cut>,
+    /// A block whose load fails with E_NOMEM, as the file server's does
+    /// when it has no page for the window the block needs (#305).
+    #[cfg(test)]
+    pub(crate) starved: Option<Word>,
 }
 
 /// A power cut to come: the disk as the block writes since
@@ -113,6 +117,8 @@ impl MemStore {
             dirty: std::vec![false; n],
             checked: std::vec![false; n],
             cut: None,
+            #[cfg(test)]
+            starved: None,
         }
     }
 
@@ -221,6 +227,10 @@ impl MemStore {
 
 impl Store for MemStore {
     fn load(&mut self, b: Word) -> Result<Slot> {
+        #[cfg(test)]
+        if self.starved == Some(b) {
+            return Err(crate::consts::E_NOMEM);
+        }
         match b.to_usize() {
             Some(s) if s < self.blocks.len() => Ok(s),
             _ => Err(E_IO),
