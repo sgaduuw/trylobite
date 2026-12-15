@@ -24,7 +24,7 @@
 //! or [ is a pattern (sh/glob.rs), replaced by the paths it matches, in
 //! order, or kept as it is when none does.
 
-use trynum::Word;
+use trynum::{DWord, Word};
 use trystd::prelude::*;
 use trystd::sys;
 
@@ -317,20 +317,11 @@ pub fn number(n: Word) -> Vec<u8> {
     v
 }
 
-pub fn number64(n: i64) -> Vec<u8> {
+/// `n` in decimal, a double word: $((...))'s values.
+pub fn number_d(n: DWord) -> Vec<u8> {
     let mut v = Vec::new();
-    if n < 0 {
-        v.push(b'-');
-    }
-    let mut m = n.unsigned_abs();
-    let at = v.len();
-    loop {
-        v.insert(at, b'0' + (m % 10) as u8);
-        m /= 10;
-        if m == 0 {
-            return v;
-        }
-    }
+    n.write_decimal(&mut |digits: &[u8]| v.extend_from_slice(digits));
+    v
 }
 
 /// The variable a word as typed assigns, NAME=VALUE: its name and its

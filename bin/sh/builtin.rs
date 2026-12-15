@@ -6,7 +6,7 @@
 //! not, having said why, as Unix's.
 
 use trystd::fs::{self, File, OpenOptions};
-use trynum::Word;
+use trynum::{DWord, Word};
 use trystd::prelude::*;
 use trystd::{signal, sys};
 
@@ -92,11 +92,12 @@ fn exit(sh: &mut Shell, args: &[Arg]) -> Word {
 /// A decimal number, perhaps negative, that a status, a process or a
 /// count can be: one an i32 holds, as before #223.
 pub fn parse_number(s: &[u8]) -> Option<Word> {
-    parse_word(s).filter(|n| n.to_i32().is_some())
+    parse_dword(s)?.to_word().filter(|n| n.to_i32().is_some())
 }
 
-/// A decimal number a word holds, perhaps after a + or a -.
-pub fn parse_word(s: &[u8]) -> Option<Word> {
+/// A decimal number a double word holds, perhaps after a + or a -: what
+/// test compares and $((...)) reads from a variable.
+pub fn parse_dword(s: &[u8]) -> Option<DWord> {
     let s = s.strip_prefix(b"+").unwrap_or(s);
     let (neg, digits) = match s.strip_prefix(b"-") {
         Some(d) => (true, d),
@@ -105,27 +106,14 @@ pub fn parse_word(s: &[u8]) -> Option<Word> {
     if digits.is_empty() {
         return None;
     }
-    let mut n = Word::ZERO;
+    let ten = DWord::from(Word::new(10));
+    let mut n = DWord::ZERO;
     for &c in digits {
         if !c.is_ascii_digit() {
             return None;
         }
-        n = n.checked_mul(Word::new(10))?.checked_add(Word::from(c - b'0'))?;
+        n = n.checked_mul(ten)?.checked_add(DWord::from(Word::from(c - b'0')))?;
     }
-    Some(if neg { -n } else { n })
-}
-
-/// The same in 64 bits, perhaps after a +.
-pub fn parse_number64(s: &[u8]) -> Option<i64> {
-    let s = s.strip_prefix(b"+").unwrap_or(s);
-    let (neg, digits) = match s.strip_prefix(b"-") {
-        Some(d) => (true, d),
-        None => (false, s),
-    };
-    if digits.is_empty() || digits.len() > 18 || !digits.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    let n = digits.iter().fold(0i64, |n, &c| n * 10 + (c - b'0') as i64);
     Some(if neg { -n } else { n })
 }
 
@@ -469,7 +457,7 @@ impl<'a> Test<'a> {
                 b"=" | b"==" => Some(a == b),
                 b"!=" => Some(a != b),
                 b"-eq" | b"-ne" | b"-lt" | b"-le" | b"-gt" | b"-ge" => {
-                    match (parse_number64(a.trim_ascii()), parse_number64(b.trim_ascii())) {
+                    match (parse_dword(a.trim_ascii()), parse_dword(b.trim_ascii())) {
                         (Some(x), Some(y)) => Some(match op {
                             b"-eq" => x == y,
                             b"-ne" => x != y,

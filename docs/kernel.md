@@ -1740,7 +1740,7 @@ anything but octal 0 to 777); and for variables `export
 [NAME[=VALUE]]...`, `unset NAME...`, `env` (the environment) and `set`
 (every variable); and for scripts `true`, `false`, `:`, `test EXPR`
 and `[ EXPR ]` (`-e -f -d -s FILE`, `-z -n S`, `S = T`, `S != T`, `N
--eq M` and `-ne -lt -le -gt -ge`, `!`, `-a`, `-o`), `read [-r]
+-eq M` and `-ne -lt -le -gt -ge` on double words, `!`, `-a`, `-o`), `read [-r]
 NAME...` (a line of standard input, split at blanks, read a character
 at a time so the rest stays for the next reader), `shift [N]`, `break
 [N]`, `continue [N]`, `return [N]`, `wait [%JOB|PID]...`, `jobs`, `fg
@@ -1770,7 +1770,8 @@ programs (System tools, above).
   `$(LIST)`, what LIST prints less its last newlines (its output goes
   to a file the shell reads back, `/tmp/.shPID.N` or `/.shPID.N`, so
   any command works there, built-ins too); and `$((SUM))`, whole
-  numbers with C's operators (no `?:`) and variables by name.
+  numbers of a double word with C's operators (no `?:`) and variables
+  by name, its trit operators on trits (Arithmetic on trits, below).
 - Patterns: a word holding an unquoted `*`, `?` or `[...]` (`[a-z]`,
   `[!x]`) is replaced by the paths it matches, in order, or kept as it
   is if none does; names starting with a dot only match a pattern
@@ -1786,6 +1787,29 @@ programs (System tools, above).
   prompt; at the end of the input the shell says `sh: the input ends
   inside a command`. A syntax error is said (`sh: unexpected fi`) and the line
   not run; its status is 2.
+
+**Arithmetic on trits.** `$((SUM))` counts in balanced ternary, so its
+trit operators work on trits where a binary shell's work on bits. A
+number's trits are written high first, `+` `0` `-` for 1, 0 and −1: 7
+is `+-+` (9 − 3 + 1), and 2 is `+-`, or `0+-` beside 7. `& | ^ ~` take
+the trits a pair at a time as Kleene's three-valued logic does, `+`
+true, `-` false and `0` unknown; `<< >>` move them.
+
+| Operator | What it does | Example |
+| --- | --- | --- |
+| `a & b` | AND: the lesser trit of each pair | `7 & 2` is −4: `+-+` and `0+-` give `0--` |
+| `a \| b` | OR: the greater trit of each pair | `7 \| 2` is 13: `+++` |
+| `a ^ b` | exclusive or, `(a \| b) & ~(a & b)`: `+` where one trit is `+` and the other `-`, `-` where they are equal and not `0`, `0` where either is `0` | `7 ^ 2` is 4: `0++` |
+| `~a` | NOT: each trit negated, which is `-a` | `~7` is −7: `-+-` |
+| `a << n` | left by n trits: a × 3^n, wrapped | `7 << 2` is 63: `+-+00` |
+| `a >> n` | right by n trits: the low n dropped, a ÷ 3^n to the nearest | `7 >> 1` is 2 (`+-`), `8 >> 1` is 3 |
+
+From a binary shell: `7 << 2` is 63, not 28, and `7 & 2` is −4, not 2.
+Unlike binary exclusive or, `^` applied twice does not undo itself:
+`7 ^ 2 ^ 2` is −2, not 7. A negative count shifts the other way
+(`7 << -1` is 2), and 54 or more leaves 0. Numbers run to
+±(3^54 − 1)/2, about ±2.9 × 10^25, so every 64-bit number fits; past
+that they wrap.
 
 **Scripts.** `sh FILE [ARG...]` runs a file's commands, with `$0` the
 file and the arguments as `$1`...; `sh -c COMMANDS [NAME [ARG...]]` a

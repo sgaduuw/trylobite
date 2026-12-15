@@ -130,9 +130,38 @@ def test_arithmetic(shell):
     assert outputs(shell, typed) == [
         "15 2 3 -7 1",
         "sh: $((x == 7 ? 1 : 0)): not a sum",
-        "28 28 1 0",
+        "63 63 1 0",
         "sh: $((5 / 0)): division by 0",
         "0",
+    ]
+
+
+def test_arithmetic_works_on_trits(shell):
+    # The trit operators work trit by trit on balanced ternary, as
+    # docs/kernel.md's worked examples show: 7 is +-+ and 2 is 0+-. One
+    # line per operator. Then values past 64 bits, up to a double word.
+    typed = (
+        "echo $((7 & 2)) $((5 & 3))\n"
+        "echo $((7 | 2)) $((5 | 3))\n"
+        "echo $((7 ^ 2)) $((5 ^ 3)) $((7 ^ 2 ^ 2))\n"
+        # 9464 is +++000--- and 6056 is +0-+0-+0-: every pair of trits.
+        "echo $((9464 & 6056)) $((9464 | 6056)) $((9464 ^ 6056))\n"
+        "echo $((~7)) $((~-2))\n"
+        "echo $((7 << 2)) $((7 << -1)) $((1 << 54))\n"
+        "echo $((7 >> 1)) $((7 >> 2)) $((8 >> 1)) $((-7 >> 1))\n"
+        "echo $((9223372036854775807 + 1))\n"
+        "[ 10000000000000000000 -gt 9223372036854775807 ] && echo bigger\n"
+    )
+    assert outputs(shell, typed) == [
+        "-4 -4",
+        "13 12",
+        "4 3 -2",
+        "5792 9728 -5824",
+        "-7 2",
+        "63 2 0",
+        "2 1 3 -2",
+        "9223372036854775808",
+        "bigger",
     ]
 
 
