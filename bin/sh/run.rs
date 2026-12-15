@@ -152,7 +152,11 @@ impl Shell {
         }
         self.release();
         self.restore_to(mark);
-        self.close_strays();
+        // Only a pipeline of more than one command makes pipes; a single
+        // command's descriptors are put back by restore_to.
+        if cmds.len() > 1 {
+            self.close_strays();
+        }
         let last_ran = children.last().is_some_and(|c| c.is_some());
         let started: Vec<Child> = children.into_iter().flatten().collect();
         let pgrp = if monitor { started.first().map(|c| c.id_w()) } else { None };

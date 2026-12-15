@@ -87,6 +87,17 @@ def test_what_a_pipeline_cannot_do_is_said(shell):
     )
 
 
+def test_pipelines_that_stop_partway_leave_nothing_open(shell):
+    # Each stops at a program that is not there, after the shell has made
+    # its pipe: a built-in parked before it, or a program started. More of
+    # them than the shell has descriptors, so a pipe end left open would
+    # be seen by the last line. close_strays answers for them (sh/run.rs).
+    typed = "pwd | nope\n" * 70 + "hello | nope\n" * 10 + "hello | upper | wc\n"
+    out = said(shell, typed)
+    assert out.count("sh: no such program: nope\n") == 80
+    assert out.count("1 5 38\n") == 1
+
+
 def test_ctrl_c_ends_every_program_of_a_pipeline(shell):
     # spin never ends: Ctrl-C reaches the job's whole group, wc with it.
     out = said(shell, "spin | wc\n\x03hello\n")
