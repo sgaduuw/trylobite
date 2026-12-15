@@ -29,6 +29,7 @@ The plan offered ten decisions. The owner replaced the first and accepted the re
 6. **`Arc` in programs is a recorded exception,** for ruling 7's reason: threads share the value, and hand-written reference counting would need more `unsafe`. The programs: `ssh` (4), `sshd` (6), `telnet` (5), `telnetd` (4), `httpd` (2), `rthreads` (2), and the tests `rclone` (2) and `rstd` (3), 28 entries in all.
 7. **`sh`'s `Rc` becomes a `Box`,** and a function's body is cloned when the function is called. A running body then outlives a redefinition, as the `Rc` made it. PR 5 measures a script that calls a function in a loop.
 8. **A guest test program may change what it prints, together with its Python test, where the old text came from `Debug`** (`renv`'s strings and lists, `rsig`'s `Option`s), as in #221's 2b. `bin/` and `sbin/` output never changes, except `rfact`'s (below).
+   - *Excepted in PR 5 (the owner, 2026-12-14):* sh's `$((...))` works on double words, and its `& | ^ ~ << >>` work trit by trit: Kleene AND, OR and XOR, negation, and trit shifts. So `$((7 << 2))` says 63, not 28, and `$((7 & 2))` says -4. docs/kernel.md gives a worked example for each.
 9. **A guest test program crossing a page is reported, not a stop.** They are not shipped, and the test machine has 243 pages. `tests/substgrab` has 6 trytes spare and will cross.
 10. **#237 lands before PR 4 (the small tools), not before PR 1.** The scratch measurements (Baseline, below) show that `emit(Word)` is already 64 trytes smaller than `Line::num` in `ssh`. In `wc`, the growth came from `Word` counters, not from printing.
 11. **`ssh`, `sshd` and `ssh-keygen` may grow, page crossings included.** Each PR still reports their sizes and pages before and after. Every other crossing in `bin/` or `sbin/` stops the work, `head`, `su` and `ntpd` included.
@@ -242,10 +243,15 @@ After #206 (decision 4).
 
 **Files:** `bin/sh/*.rs`: 167 `int-binary` (indices stay `usize`, values become `Word`); `Rc` per decision 7; the three `derive(Debug)` in `lex.rs` to `cfg_attr(test)`; a `SAFETY` line for `EDITOR` in `main.rs`.
 
-- [ ] **Step 1:** Add a test that calls a shell function in a loop and redefines it while it runs. See it pass at the base.
-- [ ] **Step 2:** Port module by module: `lex`, `parse`, `expand`, `glob`, `arith`, `vars`, `run`, `builtin`, `edit`, `out`, `main`. Run `tests/test_shell*.py` after each.
-- [ ] **Step 3:** Measure the benchmark, and the function test's steps.
-- [ ] **Step 4:** Run the gate. Commit: `refactor(sh): onto trynum and say! (#223)`.
+- [x] **Step 1:** Add a test that calls a shell function in a loop and redefines it while it runs. See it pass at the base.
+- [x] **Step 2:** Port module by module: `lex`, `parse`, `expand`, `glob`, `arith`, `vars`, `run`, `builtin`, `edit`, `out`, `main`. Run `tests/test_shell*.py` after each.
+  - `$((...))` and `test`'s comparisons on `DWord`, with the trit operators (decision 8). On an `i128` `DWord`, `$((5 + 5))` cost 274,182 steps and sh crossed a page. #299 made `DWord` two words first.
+  - `close_strays` runs only after a pipeline of two or more commands: a word `close` costs more than an i32 one, and it made about 78 per command. Command substitution writes to a file, and sh has no here-documents, so neither makes a pipe.
+- [x] **Step 3:** Measure the benchmark, and the function test's steps.
+  - *Measured against 66405b7:* the benchmark 153,167,574 to 153,183,877 steps (+0.011%). The function test's script 9,194,863 to 6,466,205 (9,916,904 before `close_strays` changed). `$((5 + 5))` 10,835 to 11,666.
+  - sh 93,095 to 105,423 trytes (+12,328): the port +7,164, `DWord` arithmetic +5,156, `close_strays` +8. It stays in its recorded pages with 2,835 to spare. No 128-bit helpers in its assembly.
+  - `int-binary` 167 to 0, `derive-debug` 3 to 0, `alloc-other` 8 to 0, `unsafe-no-safety` 1 to 0.
+- [x] **Step 4:** Run the gate. Commit: `refactor(sh): onto trynum and say! (#223)`. The arithmetic and `close_strays` are commits of their own.
 
 ### PR 6: sbin/ and trystd's Duration
 
@@ -255,7 +261,8 @@ After #206 (decision 4).
 - `crates/trystd/src/process.rs`: `Result<T, Message>`'s report through a `Line`, as `io::Result`'s is, once `fetch` (PR 4), `httpd` and `ntpd` carry no core::fmt. Measure `ntpd` with it. PR 4 added `Piece for &Message`, which the report can use.
 - The programs, whole: `sbin/ntpd`, `ntpctl`, `httpd`, `fsck`, `dhcp`, `telnetd`, `ifconfig`, `nologin`. `httpd`'s `VecDeque`s become a `Vec` used as a queue. `fsck` gets its two `SAFETY` lines.
 - The time calls PRs 3 and 4 left on the old forms: `sbin/svcd`, `svctl`, `tests/svcparent.rs` (PR 3), and `bin/top`'s pacing (PR 4).
-- `sys::Words::time_w` builds a clock reading as `hi × 3^27 + lo` through `DWord`'s wrapping multiply and its 128-bit division helpers: most of `uptime`'s +4,496 in PR 4, and `top`'s. The sum never leaves a double word's range, so an exact form needs no wrap. *Not measured.*
+- `sys::Words::time_w` builds a clock reading as `hi × 3^27 + lo` through `DWord`'s multiply. Since #299 that is word instructions, with no 128-bit helpers: `uptime` went from 8,898 to 7,666 trytes.
+- `os::HartInfo::time_w` and `started_w` still bring in the 128-bit helpers, in `top` and `tests/redges`: `HartInfo` keeps the time as an `i64`, and `DWord::new(i64.into())` splits an `i128` at run time. The fix: `HartInfo` builds its `DWord` from the kernel's two words.
 
 `ntpd` sheds core::fmt only if all of it goes in this PR. Do not split it.
 
