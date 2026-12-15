@@ -183,6 +183,10 @@ def test_top_shows_a_screen_each_period(shell):
             )
             assert m, cpu
             assert 99.0 <= sum(float(x) for x in m.groups()) <= 100.0, cpu
+            # top waits a period between screens, so from the second on
+            # every hart was idle for most of it (about 84% for top's).
+            if n > 0:
+                assert float(m[3]) >= 50.0, cpu
         mem = lines[2 + kernel.HARTS]
         m = re.fullmatch(
             r"Mem   : +243 pages total, +(\d+) free, +(\d+) used  "

@@ -13,7 +13,6 @@
 bin/rthreads/main.rs	alloc-other	2
 bin/ssh/main.rs	alloc-other	4
 bin/telnet/main.rs	alloc-other	5
-bin/top/main.rs	int-binary	1
 crates/tryhttp/src/config.rs	core-fmt	4
 crates/tryhttp/src/config.rs	fmt-macro	6
 crates/tryhttp/src/config.rs	int-binary	7
