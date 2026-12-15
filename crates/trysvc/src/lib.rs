@@ -125,9 +125,6 @@ pub fn valid_name(name: &[u8]) -> bool {
 /// Ticks svcd gives a service to end after SIGTERM before it sends
 /// SIGKILL: about 3 seconds, the time a daemon needs to close what it
 /// has open. Here, not in svcd, because svctl waits GRACE and a little
-/// more for a stop to show before it says it did not.
-pub const GRACE: i64 = 3_000_000;
-
-/// `GRACE` as a double word, the type of `trystd::sys::ticks_w`. It
-/// replaces `GRACE` in #223, which renames it back.
-pub const GRACE_W: DWord = DWord::new(3_000_000);
+/// more for a stop to show before it says it did not. A double word, as
+/// `trystd::sys::ticks_w` gives the time.
+pub const GRACE: DWord = DWord::new(3_000_000);
