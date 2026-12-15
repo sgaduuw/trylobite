@@ -19,9 +19,11 @@
 //! Each word keeps how many spaces came before it, so that `write` can
 //! give its text back as typed, and its line, for errors in scripts.
 
+use trynum::Word;
 use trystd::prelude::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Kind {
     Word,
     Newline,
@@ -44,7 +46,8 @@ pub enum Kind {
     Redir(Redir),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Redir {
     In,
     Out,
@@ -53,17 +56,18 @@ pub enum Redir {
     Dup,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Tok {
     pub kind: Kind,
     /// A word's characters as typed, quotes and all; >&N's N.
     pub text: Vec<u8>,
     /// Spaces before it, as typed.
     pub gap: u8,
-    /// A redirection's descriptor.
-    pub fd: i8,
+    /// A redirection's descriptor, NO_FD for any other token.
+    pub fd: Word,
     /// The line it is on, from 1.
-    pub line: u32,
+    pub line: usize,
 }
 
 impl Tok {
@@ -82,6 +86,9 @@ pub struct Unclosed;
 fn ends_word(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\n' | b'|' | b'&' | b';' | b'<' | b'>' | b'(' | b')')
 }
+
+/// A token's `fd` when it is not a redirection.
+const NO_FD: Word = Word::new(-1);
 
 pub fn lex(src: &[u8]) -> Result<Vec<Tok>, Unclosed> {
     let mut toks: Vec<Tok> = Vec::new();
@@ -108,9 +115,9 @@ pub fn lex(src: &[u8]) -> Result<Vec<Tok>, Unclosed> {
         let next = src.get(i + 1).copied();
         // A digit before < or > names the descriptor it redirects.
         let (fd, at) = if c.is_ascii_digit() && matches!(next, Some(b'<' | b'>')) {
-            ((c - b'0') as i8, i + 1)
+            (Word::from(c - b'0'), i + 1)
         } else {
-            (-1, i)
+            (NO_FD, i)
         };
         let op = src[at];
         let after = src.get(at + 1).copied();
@@ -135,11 +142,11 @@ pub fn lex(src: &[u8]) -> Result<Vec<Tok>, Unclosed> {
                 // >&N: the N is one digit.
                 let n = src.get(at + 2).copied().filter(u8::is_ascii_digit);
                 let Some(n) = n else {
-                    toks.push(tok(Kind::Redir(Redir::Dup), b"", if fd < 0 { (op == b'>') as i8 } else { fd }));
+                    toks.push(tok(Kind::Redir(Redir::Dup), b"", if fd < Word::ZERO { Word::from((op == b'>') as u8) } else { fd }));
                     i = at + 2;
                     continue;
                 };
-                let fd = if fd < 0 { (op == b'>') as i8 } else { fd };
+                let fd = if fd < Word::ZERO { Word::from((op == b'>') as u8) } else { fd };
                 toks.push(tok(Kind::Redir(Redir::Dup), &[n], fd));
                 i = at + 3;
                 continue;
@@ -151,8 +158,8 @@ pub fn lex(src: &[u8]) -> Result<Vec<Tok>, Unclosed> {
         };
         if kind != Kind::Word {
             let fd = match kind {
-                Kind::Redir(Redir::In) if fd < 0 => 0,
-                Kind::Redir(_) if fd < 0 => 1,
+                Kind::Redir(Redir::In) if fd < Word::ZERO => Word::ZERO,
+                Kind::Redir(_) if fd < Word::ZERO => Word::ONE,
                 _ => fd,
             };
             toks.push(tok(kind, b"", fd));
@@ -164,7 +171,7 @@ pub fn lex(src: &[u8]) -> Result<Vec<Tok>, Unclosed> {
         }
         let start = i;
         let (end, lines) = word_end(src, i)?;
-        toks.push(Tok { kind, text: src[start..end].to_vec(), gap, fd: -1, line });
+        toks.push(Tok { kind, text: src[start..end].to_vec(), gap, fd: NO_FD, line });
         line += lines;
         i = end;
     }
@@ -172,7 +179,7 @@ pub fn lex(src: &[u8]) -> Result<Vec<Tok>, Unclosed> {
 
 /// Where the word starting at `i` ends, past its last character, and
 /// how many newlines it holds.
-fn word_end(src: &[u8], mut i: usize) -> Result<(usize, u32), Unclosed> {
+fn word_end(src: &[u8], mut i: usize) -> Result<(usize, usize), Unclosed> {
     let mut lines = 0;
     let mut quote = 0;
     while i < src.len() {
@@ -201,7 +208,7 @@ fn word_end(src: &[u8], mut i: usize) -> Result<(usize, u32), Unclosed> {
             b'"' | b'\'' if quote == 0 => quote = c,
             b'$' if matches!(src.get(i + 1), Some(b'{' | b'(')) => {
                 let end = closing(src, i + 1)?;
-                lines += src[i..end].iter().filter(|&&c| c == b'\n').count() as u32;
+                lines += src[i..end].iter().filter(|&&c| c == b'\n').count();
                 i = end;
                 continue;
             }

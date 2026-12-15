@@ -8,6 +8,8 @@ import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 
+MAX = 29074868501520029845195084  # a double word's largest, (3^54 - 1) / 2
+
 
 @pytest.fixture(scope="module")
 def shell():
@@ -99,6 +101,45 @@ def test_functions_parameters_and_return(shell):
     ]
 
 
+def test_functions_nest_to_the_limit_through_compound_commands(shell):
+    # Each call goes through { }, while and if, with a redirection: three
+    # compound commands, each a pipeline's frames on the shell's stack.
+    # MAX_DEPTH (40) calls must fit in STACK (sh/main.rs) and end with the
+    # limit's message: past the stack is the heap, which nothing guards.
+    # PR 5 of #223 grew the frames, and this ran out at 22.
+    typed = (
+        "echo > o\n"
+        "g() { while true; do if [ $1 -lt 99 ]; then "
+        "echo x$1; g $(($1 + 1)) < o; fi; break; done; }\n"
+        "g 1\necho $?\n"
+    )
+    assert outputs(shell, typed) == [f"x{i}" for i in range(1, 41)] + [
+        "sh: functions call each other too deep",
+        "0",
+    ]
+
+
+def test_a_running_function_outlives_its_redefinition(shell):
+    # f redefines itself while it runs: the rest of the old body still
+    # runs, and the next call runs the new one. Then a function called
+    # in a loop, whose steps PR 5 of #223 measures, since a call there
+    # copies the body (decision 7 of its plan).
+    typed = (
+        'f() { echo "a$1"; f() { echo "b$1"; }; echo "c$1"; }\n'
+        "for i in 1 2 3; do f $i; done\n"
+        'g() { n=$((n + $1)); echo "g$1"; }\n'
+        "n=0; i=0; while [ $i -lt 20 ]; do g $i; i=$((i + 1)); done; echo $n\n"
+    )
+    assert outputs(shell, typed) == [
+        "a1",
+        "c1",
+        "b2",
+        "b3",
+        *[f"g{i}" for i in range(20)],
+        "190",
+    ]
+
+
 def test_arithmetic(shell):
     typed = (
         "x=7\n"
@@ -109,9 +150,118 @@ def test_arithmetic(shell):
     assert outputs(shell, typed) == [
         "15 2 3 -7 1",
         "sh: $((x == 7 ? 1 : 0)): not a sum",
-        "28 28 1 0",
+        "63 63 1 0",
         "sh: $((5 / 0)): division by 0",
         "0",
+    ]
+
+
+def test_arithmetic_works_on_trits(shell):
+    # The trit operators work trit by trit on balanced ternary, as
+    # docs/kernel.md's worked examples show: 7 is +-+ and 2 is 0+-. One
+    # line per operator. Then values past 64 bits, up to a double word.
+    typed = (
+        "echo $((7 & 2)) $((5 & 3))\n"
+        "echo $((7 | 2)) $((5 | 3))\n"
+        "echo $((7 ^ 2)) $((5 ^ 3)) $((7 ^ 2 ^ 2))\n"
+        # 9464 is +++000--- and 6056 is +0-+0-+0-: every pair of trits.
+        "echo $((9464 & 6056)) $((9464 | 6056)) $((9464 ^ 6056))\n"
+        "echo $((~7)) $((~-2))\n"
+        "echo $((7 << 2)) $((7 << -1)) $((1 << 54))\n"
+        "echo $((7 >> 1)) $((7 >> 2)) $((8 >> 1)) $((-7 >> 1))\n"
+        "echo $((9223372036854775807 + 1))\n"
+        "[ 10000000000000000000 -gt 9223372036854775807 ] && echo bigger\n"
+    )
+    assert outputs(shell, typed) == [
+        "-4 -4",
+        "13 12",
+        "4 3 -2",
+        "5792 9728 -5824",
+        "-7 2",
+        "63 2 0",
+        "2 1 3 -2",
+        "9223372036854775808",
+        "bigger",
+    ]
+
+
+def test_shift_counts_at_the_edges(shell):
+    # Counts past a word (3^30 and its negative) and past an i32 leave 0,
+    # as a count past a double word's 54 trits does. Expected values from
+    # a balanced-ternary model, not from the shell.
+    typed = (
+        "echo $((1 << 53)) $((2 << 53)) $((1 << 27)) $((5 << 30))\n"
+        "echo $((1 << 205891132094649)) $((1 << -205891132094649))\n"
+        "echo $((7 >> 205891132094649)) $((7 >> -205891132094649))\n"
+        "echo $((1 << 4294967295)) $((1 << 4294967296))\n"
+        f"m={MAX}; echo $((m >> 27)) $((-m >> 53)) $((m >> 30))\n"
+    )
+    assert outputs(shell, typed) == [
+        "19383245667680019896796723 -19383245667680019896796723"
+        " 7625597484987 1029455660473245",
+        "0 0",
+        "0 0",
+        "0 0",
+        "3812798742493 -1 141214768240",
+    ]
+
+
+def test_double_words_wrap_and_divide_as_c(shell):
+    typed = (
+        f"m={MAX}; echo $((m + 1)) $((-m - 1)) $((m * m))\n"
+        "echo $((29074868501520029845195085)) $((100000000000000000000000000))\n"
+        "echo $((-7 / 2)) $((7 % -2)) $((-7 % 2))\n"
+        f"m={MAX}; echo $((m & -m)) $((m ^ 1))\n"
+        "x=29074868501520029845195085; echo $((x))\n"
+    )
+    assert outputs(shell, typed) == [
+        f"{-MAX} {MAX} -14537434250760014922597542",
+        f"{-MAX} -16299474006080119380780338",
+        "-3 1 -1",
+        f"{-MAX} -1",
+        "sh: $((x)): a variable is not a number",
+        "0",
+    ]
+
+
+def test_counts_and_statuses_keep_their_i32_range(shell):
+    # exit, return, shift, wait and kill take an i32, as they did before
+    # the double words; test compares double words.
+    typed = (
+        "exit 2147483648\n"
+        "echo $?\n"
+        "f() { return -2147483648; }; f; echo $?\n"
+        "g() { return 2147483648; }; g; echo $?\n"
+        "shift 2147483648; echo $?\n"
+        "shift -1; echo $?\n"
+        "wait 99999999999; echo $?\n"
+        "kill -99999999999 1; echo $?\n"
+        "kill -31 1; echo $?\n"
+        "[ 1000000000000000000 -lt 1000000000000000001 ] && echo dword\n"
+        f"[ {MAX} -gt -{MAX} ] && echo ends\n"
+        f"[ {MAX}0 -eq 1 ]; echo $?\n"
+    )
+    assert outputs(shell, typed) == [
+        "sh: exit: not a number: 2147483648",
+        "2",
+        "-2147483648",
+        "sh: return: not a number: 2147483648",
+        "2",
+        "sh: shift: not a count: 2147483648",
+        "2",
+        "sh: shift: not a count: -1",
+        "2",
+        "sh: wait: not a job: 99999999999",
+        "2",
+        "sh: kill: no such signal: -99999999999",
+        "2",
+        "sh: kill: no such signal: -31",
+        "2",
+        "dword",
+        "ends",
+        "sh: test: not a number",
+        "sh: test: not an expression",
+        "2",
     ]
 
 

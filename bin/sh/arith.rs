@@ -1,14 +1,20 @@
-//! Arithmetic, $((SUM)): whole numbers (64-bit) with C's operators and
-//! precedence, as a Unix shell has them: unary - + ! ~, then * / %, + -,
-//! << >>, < <= > >=, == !=, &, ^, |, &&, ||, and parentheses. A name is
-//! its variable's value, read as a number, 0 if it is unset or empty;
-//! NAME = SUM sets it. Division by 0 is an error, and so is anything that
-//! is not a sum: the shell says so and the value is 0.
+//! Arithmetic, $((SUM)): whole numbers of a double word (54 trits, about
+//! ±2.9 × 10^25) with C's operators and precedence: unary - + ! ~, then
+//! * / %, + -, << >>, < <= > >=, == !=, &, ^, |, &&, ||, and
+//! parentheses. The trit operators work on trits, not bits (#223): & |
+//! and ^ are Kleene AND, OR and exclusive or trit by trit, ~ is Kleene
+//! NOT (negation), and << >> shift by trits, so 7 << 2 is 63
+//! (docs/kernel.md, The shell). A name is its variable's value, read as
+//! a number, 0 if it is unset or empty; NAME = SUM sets it. Division by
+//! 0 is an error, and so is anything that is not a sum: the shell says
+//! so and the value is 0.
 
+use trynum::{DWord, Word};
 use trystd::prelude::*;
 
 use crate::Shell;
-use crate::expand::number64;
+use crate::builtin::parse_dword;
+use crate::expand::number_d;
 use crate::out::Out;
 
 struct Sum<'a> {
@@ -30,11 +36,11 @@ impl Shell {
             Out::err().b(b"sh: $((").b(sum).b(b")): ").b(why).nl();
             return b"0".to_vec();
         }
-        number64(v)
+        number_d(v)
     }
 
     /// NAME = SUM, or a sum.
-    fn assign(&mut self, s: &mut Sum) -> i64 {
+    fn assign(&mut self, s: &mut Sum) -> DWord {
         s.blanks();
         let start = s.at;
         let name = s.name();
@@ -43,7 +49,7 @@ impl Shell {
             s.at += 1;
             let v = self.assign(s);
             let name = name.to_vec();
-            self.vars.set(&name, &number64(v));
+            self.vars.set(&name, &number_d(v));
             return v;
         }
         s.at = start;
@@ -51,7 +57,7 @@ impl Shell {
     }
 
     /// Operators of precedence `min` and above, left to right.
-    fn binary(&mut self, s: &mut Sum, min: u8) -> i64 {
+    fn binary(&mut self, s: &mut Sum, min: u8) -> DWord {
         let mut left = self.unary(s);
         loop {
             s.blanks();
@@ -65,40 +71,41 @@ impl Shell {
             left = match op {
                 b"*" => left.wrapping_mul(right),
                 b"/" | b"%" => {
-                    if right == 0 {
+                    if right == DWord::ZERO {
                         s.failed.get_or_insert(b"division by 0");
-                        0
+                        DWord::ZERO
                     } else if op == b"/" {
-                        left.wrapping_div(right)
+                        left / right
                     } else {
-                        left.wrapping_rem(right)
+                        left % right
                     }
                 }
                 b"+" => left.wrapping_add(right),
                 b"-" => left.wrapping_sub(right),
-                b"<<" => left.wrapping_shl(right as u32),
-                b">>" => left.wrapping_shr(right as u32),
-                b"<" => (left < right) as i64,
-                b"<=" => (left <= right) as i64,
-                b">" => (left > right) as i64,
-                b">=" => (left >= right) as i64,
-                b"==" => (left == right) as i64,
-                b"!=" => (left != right) as i64,
-                b"&" => left & right,
-                b"^" => left ^ right,
-                b"|" => left | right,
-                b"&&" => (left != 0 && right != 0) as i64,
-                _ => (left != 0 || right != 0) as i64,
+                b"<<" => shift(left, right),
+                b">>" => shift(left, -right),
+                b"<" => truth(left < right),
+                b"<=" => truth(left <= right),
+                b">" => truth(left > right),
+                b">=" => truth(left >= right),
+                b"==" => truth(left == right),
+                b"!=" => truth(left != right),
+                b"&" => left.tmin(right),
+                // Kleene exclusive or: (a | b) & ~(a & b).
+                b"^" => left.tmax(right).tmin(-left.tmin(right)),
+                b"|" => left.tmax(right),
+                b"&&" => truth(left != DWord::ZERO && right != DWord::ZERO),
+                _ => truth(left != DWord::ZERO || right != DWord::ZERO),
             };
         }
     }
 
-    fn unary(&mut self, s: &mut Sum) -> i64 {
+    fn unary(&mut self, s: &mut Sum) -> DWord {
         s.blanks();
         match s.peek() {
             Some(b'-') => {
                 s.at += 1;
-                self.unary(s).wrapping_neg()
+                -self.unary(s)
             }
             Some(b'+') => {
                 s.at += 1;
@@ -106,11 +113,13 @@ impl Shell {
             }
             Some(b'!') => {
                 s.at += 1;
-                (self.unary(s) == 0) as i64
+                truth(self.unary(s) == DWord::ZERO)
             }
             Some(b'~') => {
+                // Kleene NOT: each trit negated, which is the number's
+                // negation.
                 s.at += 1;
-                !self.unary(s)
+                -self.unary(s)
             }
             Some(b'(') => {
                 s.at += 1;
@@ -124,9 +133,9 @@ impl Shell {
                 v
             }
             Some(c) if c.is_ascii_digit() => {
-                let mut v: i64 = 0;
+                let mut v = DWord::ZERO;
                 while let Some(c) = s.peek().filter(u8::is_ascii_digit) {
-                    v = v.wrapping_mul(10).wrapping_add((c - b'0') as i64);
+                    v = v.wrapping_mul(DWord::from(Word::new(10))).wrapping_add(DWord::from(Word::from(c - b'0')));
                     s.at += 1;
                 }
                 v
@@ -136,22 +145,36 @@ impl Shell {
                 let value = self.vars.get(&name).unwrap_or(b"").to_vec();
                 let text = value.trim_ascii();
                 if text.is_empty() {
-                    return 0;
+                    return DWord::ZERO;
                 }
-                match crate::builtin::parse_number64(text) {
+                match parse_dword(text) {
                     Some(v) => v,
                     None => {
                         s.failed.get_or_insert(b"a variable is not a number");
-                        0
+                        DWord::ZERO
                     }
                 }
             }
             _ => {
                 s.failed.get_or_insert(b"not a sum");
-                0
+                DWord::ZERO
             }
         }
     }
+}
+
+/// 1 for true, 0 for false, as C's comparisons give.
+fn truth(b: bool) -> DWord {
+    if b { DWord::ONE } else { DWord::ZERO }
+}
+
+/// `v` shifted left by `n` trits, right for a negative `n`, as the
+/// machine's `wsh` takes its count; a count past a double word's 54
+/// trits leaves 0.
+fn shift(v: DWord, n: DWord) -> DWord {
+    let far = 54;
+    let trits = |n: DWord| n.to_word().and_then(Word::to_u32).unwrap_or(far);
+    if n < DWord::ZERO { v.shr_trits(trits(-n)) } else { v.shl_trits(trits(n)) }
 }
 
 impl<'a> Sum<'a> {

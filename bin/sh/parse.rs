@@ -11,7 +11,7 @@
 //! until do done for in case esac { } !) count only unquoted, where a
 //! command's name could stand.
 
-use alloc::rc::Rc;
+use trynum::Word;
 use trystd::prelude::*;
 
 use crate::lex::{Kind, Redir, Tok};
@@ -19,6 +19,7 @@ use crate::lex::{Kind, Redir, Tok};
 pub type List = Vec<Item>;
 
 /// An and-or list, and whether & ends it.
+#[derive(Clone)]
 pub struct Item {
     pub first: Pipeline,
     /// Each next pipeline, and whether && (or else ||) comes before it.
@@ -26,25 +27,29 @@ pub struct Item {
     pub background: bool,
 }
 
+#[derive(Clone)]
 pub struct Pipeline {
     /// ! before it: its status is negated.
     pub bang: bool,
     pub cmds: Vec<Command>,
 }
 
+#[derive(Clone)]
 pub struct Command {
     pub node: Node,
     /// A simple command's redirections, or those after a compound one.
     pub redirs: Vec<Redirect>,
 }
 
+#[derive(Clone)]
 pub struct Redirect {
-    pub fd: i32,
+    pub fd: Word,
     pub how: Redir,
     /// The file, as typed; >&N's N.
     pub target: Tok,
 }
 
+#[derive(Clone)]
 pub enum Node {
     /// Assignments and words, in order: the assignments are the words
     /// before the first that is not one.
@@ -60,7 +65,7 @@ pub enum Node {
     /// { list; } or ( list ): run in the shell either way.
     Group(List),
     /// NAME() COMMAND
-    Function(Vec<u8>, Rc<Command>),
+    Function(Vec<u8>, Box<Command>),
 }
 
 /// Why tokens do not make a command.
@@ -69,7 +74,7 @@ pub enum Error {
     Incomplete,
     /// They cannot make one: the token at fault, by its line, and what
     /// the shell says.
-    Syntax(u32, Vec<u8>),
+    Syntax(usize, Vec<u8>),
 }
 
 const RESERVED: &[&[u8]] = &[
@@ -274,7 +279,7 @@ impl Parser {
                 if matches!(body.node, Node::Simple(_)) {
                     return Err(Error::Syntax(t.line, b"sh: a function's body is a compound command".to_vec()));
                 }
-                return Ok(Command { node: Node::Function(t.text.clone(), Rc::new(body)), redirs: Vec::new() });
+                return Ok(Command { node: Node::Function(t.text.clone(), Box::new(body)), redirs: Vec::new() });
             }
             Kind::Word | Kind::Redir(_) => return self.simple(),
             _ => return self.unexpected(),
@@ -310,7 +315,7 @@ impl Parser {
                 Some(_) => return Err(Error::Syntax(t.line, b"sh: which file?".to_vec())),
             }
         };
-        Ok(Redirect { fd: t.fd as i32, how, target })
+        Ok(Redirect { fd: t.fd, how, target })
     }
 
     fn simple(&mut self) -> Result<Command, Error> {

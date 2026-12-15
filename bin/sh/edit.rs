@@ -77,7 +77,7 @@ pub struct Editor {
     dlen: usize,
     state: State,
     /// An escape sequence's number, as the 3 of ESC [ 3 ~.
-    param: i32,
+    param: usize,
     /// The last key was a Tab that found several names.
     tabbed: bool,
     out: Out,
@@ -124,7 +124,7 @@ impl Editor {
             state: State::Plain,
             param: 0,
             tabbed: false,
-            out: Out::new(1),
+            out: Out::new(sys::word::STDOUT),
             tab: Tab {
                 cmd: false,
                 at: 0,
@@ -157,7 +157,7 @@ impl Editor {
         loop {
             self.out.flush();
             let mut ch = [0u8; 1];
-            match fd_file(sys::STDIN).read(&mut ch) {
+            match fd_file(sys::word::STDIN).read(&mut ch) {
                 Ok(1) => {}
                 _ => {
                     self.out.nl(); // end the prompt's line
@@ -188,7 +188,7 @@ impl Editor {
                     } else {
                         self.state = State::Seq;
                         if c.is_ascii_digit() {
-                            self.param = self.param * 10 + (c - b'0') as i32;
+                            self.param = self.param.saturating_mul(10).saturating_add(usize::from(c - b'0'));
                         } else {
                             self.param = 0;
                         }
@@ -285,7 +285,7 @@ impl Editor {
     }
 
     fn home(&mut self) {
-        self.out.rep(self.cur as isize, BS);
+        self.out.rep(self.cur, BS);
         self.cur = 0;
     }
 
@@ -308,7 +308,7 @@ impl Editor {
         self.len += 1;
         self.show(self.cur);
         self.cur += 1;
-        self.out.rep((self.len - self.cur) as isize, BS);
+        self.out.rep(self.len - self.cur, BS);
     }
 
     /// Erase the `n` characters before the cursor.
@@ -316,7 +316,7 @@ impl Editor {
         if n == 0 {
             return;
         }
-        self.out.rep(n as isize, BS);
+        self.out.rep(n, BS);
         self.cur -= n;
         self.del_fwd(n);
     }
@@ -330,8 +330,8 @@ impl Editor {
         self.line.copy_within(self.cur + n..self.len, self.cur);
         self.len -= n;
         self.show(self.cur);
-        self.out.rep(n as isize, b' ');
-        self.out.rep((n + self.len - self.cur) as isize, BS);
+        self.out.rep(n, b' ');
+        self.out.rep(n + self.len - self.cur, BS);
     }
 
     /// Print the line from `from` to its end.
@@ -344,19 +344,19 @@ impl Editor {
     fn redraw(&mut self) {
         self.out.b(crate::PROMPT);
         self.show(0);
-        self.out.rep((self.len - self.cur) as isize, BS);
+        self.out.rep(self.len - self.cur, BS);
     }
 
     /// Make the line `text`, shown in place of the old one, with the
     /// cursor at its end.
     fn set_line(&mut self, text: &[u8]) {
         let old = self.len;
-        self.out.rep(self.cur as isize, BS);
+        self.out.rep(self.cur, BS);
         self.line[..text.len()].copy_from_slice(text);
         self.len = text.len();
         self.show(0);
         self.cur = self.len;
-        let blank = old as isize - self.len as isize;
+        let blank = old.saturating_sub(self.len);
         self.out.rep(blank, b' ').rep(blank, BS);
     }
 
@@ -551,7 +551,7 @@ impl Editor {
         }
         let mut len = name.len();
         if self.tab.listing {
-            self.out.rep(self.tab.pad as isize, b' ').b(name);
+            self.out.rep(self.tab.pad, b' ').b(name);
             if !self.tab.cmd && self.is_dir(name) {
                 self.out.c(b'/');
                 len += 1;

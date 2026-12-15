@@ -24,7 +24,9 @@
 //! or [ is a pattern (sh/glob.rs), replaced by the paths it matches, in
 //! order, or kept as it is when none does.
 
+use trynum::{DWord, Word};
 use trystd::prelude::*;
+use trystd::sys;
 
 use crate::vars::is_name;
 use crate::{Shell, glob};
@@ -246,7 +248,7 @@ impl Shell {
         if let Some(name) = inner.strip_prefix(b"#") {
             if !name.is_empty() {
                 let n = self.lookup(name).map_or(0, |v| v.len());
-                return Value::Text(number(n as i32));
+                return Value::Text(number(sys::len_w(n)));
             }
         }
         let n = inner.iter().take_while(|&&c| c.is_ascii_alphanumeric() || c == b'_').count();
@@ -298,9 +300,9 @@ impl Shell {
     fn special(&self, c: u8) -> Option<Vec<u8>> {
         match c {
             b'?' => Some(number(self.status)),
-            b'$' => Some(number(trystd::process::id() as i32)),
-            b'!' => Some(self.last_bg.map(|p| number(p as i32)).unwrap_or_default()),
-            b'#' => Some(number(self.params.len() as i32)),
+            b'$' => Some(number(trystd::process::id_w())),
+            b'!' => Some(self.last_bg.map(number).unwrap_or_default()),
+            b'#' => Some(number(sys::len_w(self.params.len()))),
             b'0' => Some(self.arg0.clone()),
             b'1'..=b'9' => Some(self.params.get((c - b'1') as usize).cloned().unwrap_or_default()),
             _ => None,
@@ -309,24 +311,17 @@ impl Shell {
 }
 
 /// `n` in decimal.
-pub fn number(n: i32) -> Vec<u8> {
-    number64(n as i64)
+pub fn number(n: Word) -> Vec<u8> {
+    let mut v = Vec::new();
+    n.write_decimal(&mut |digits: &[u8]| v.extend_from_slice(digits));
+    v
 }
 
-pub fn number64(n: i64) -> Vec<u8> {
+/// `n` in decimal, a double word: $((...))'s values.
+pub fn number_d(n: DWord) -> Vec<u8> {
     let mut v = Vec::new();
-    if n < 0 {
-        v.push(b'-');
-    }
-    let mut m = n.unsigned_abs();
-    let at = v.len();
-    loop {
-        v.insert(at, b'0' + (m % 10) as u8);
-        m /= 10;
-        if m == 0 {
-            return v;
-        }
-    }
+    n.write_decimal(&mut |digits: &[u8]| v.extend_from_slice(digits));
+    v
 }
 
 /// The variable a word as typed assigns, NAME=VALUE: its name and its
