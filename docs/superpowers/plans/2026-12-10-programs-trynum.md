@@ -40,6 +40,15 @@ The plan offered ten decisions. The owner replaced the first and accepted the re
 12. **`rsqrt`'s edge to trystd moves in PR 4 (the owner, 2026-12-10).** `rsqrt` printed with `println!` and `eprintln!`, and its `run` returned an `i32`, all of which PR 8 deletes. So PR 4 changes only how it talks to trystd: `run` returns a `Word`, the usage line uses `esayln!`, and the float line is formatted into a `String` with `write!` and written with `write_all`. Its output stays byte-for-byte the same. Its floats and their formatting stay counted against `rsqrt` until #251. `rmandel` needs nothing: it writes with `write_all` and returns an `io::Result`, which PR 1 keeps.
    - *Overtaken by #263 (#269):* main's `rsqrt` returns a `Word`, says its usage with `esayln!` and prints its `Float`s with `sayln!`, without core::fmt. That is all of this decision, so PR 4 leaves `rsqrt` as main has it, and its `format!` (the owner's choice of 2026-12-12, over `write!`) went with the rebase.
 
+13. **PR 6 is two PRs (the owner, 2026-12-15).** PR 6a: trystd's `Duration`, `HartInfo`, and the time calls PRs 3 and 4 left behind (`svcd`, `svctl`, `svcparent`, `top`). PR 6b: the `sbin/` programs, with `ntpd`'s core::fmt in one piece.
+14. **`Duration` keeps its seconds in a `Word` (the owner, 2026-12-15),** and its nanoseconds in a `Word`, 0 to 999,999,999. Its API takes and gives words where std's takes and gives a `u64` or a `u32`, with std's names: `new(Word, Word)`, `from_secs`, `from_millis`, `from_micros` and `from_nanos` take a word, `as_secs`, `subsec_nanos` and `subsec_micros` give one. `as_micros` would give a `DWord`; nothing calls it, so it is not there yet. A word holds some 120,000 years of seconds.
+15. **`HartInfo` builds its `DWord`s from the kernel's two words (the owner, 2026-12-15).** Its `time` and `started` become `DWord`s, read with `Words::time_w`. The parked branch that converted the `i64` instead was deleted.
+16. **Thread stacks are measured and reported, nothing committed (the owner, 2026-12-15).** At c9bbf70, httpd with `workers=2` over seven requests (200, 404, 301, a 408,000-byte file, HEAD, 304) used 194 trytes of its logger's stack and 4,575 and 3,344 of its workers', each of 16,384. Measured by painting each stack in a scratch build and reading the high-water mark at exit.
+17. **`Instant` reads the clock through trysys's `call_w` (the owner, 2026-12-15).** It is a `Duration` since the machine started. trysys's call costs about 50 instructions in a program that had none; it is the word path, so it stays.
+18. **tryhttp's `recheck` is a `Word` of seconds (the owner, 2026-12-15),** so tryhttp names no `Duration` and needs no trystd. httpd builds the `Duration`.
+19. **`thread::sleep` keeps the start code's `u32` tick sleep (the owner, 2026-12-15),** with its arithmetic in words. Through `sleep_ticks_w` it cost about 1,400 trytes in every program that sleeps and put `tcptimeout` across a page. After decision 20 it still costs about 370 (`tcptimeout` 586 spare, `rrandom` and `httpd` +364 and +368).
+20. **The word time calls pass the kernel its two words (the owner, 2026-12-15).** A `DWord` is kept as `hi × 3^27 + lo`, the two words the kernel gives and takes a time in. trynum's `DWord` gets `from_words` and `words`, which cost nothing. `sleep_until_w` and `alarm_until_w` call `SYS_SLEEP` and `SYS_ALARM` through `call_w`, and `ticks_w` and `Words::time_w` no longer multiply by 3^27. `sys::wide`, which turned a `DWord` into the start code's `i64`, went. Against c9bbf70, before and after: `svcd` +1,416 to +184, `svctl` +1,512 to +432, `svcparent` +1,364 to +304, `sleep` +1,584 to +524, `top` -828 to -2,388, `rtime` +648 to +144. `tcptimeout` (+840) and `httpd` (+1,008) use none of these calls and did not change.
+
 Settled elsewhere, recorded here:
 - `bin/rfact` moves to `DWord` and prints up to 25! instead of 34! (the spec). Its usage message says 25, and `tests/test_rust.py` changes with it. The column stays 39 wide, so lines 1! to 20! are unchanged.
 - tryssh's 42 binary ints change in place, with `ssh`, `sshd` and `ssh-keygen` (owner, 2026-12-09).
@@ -253,23 +262,42 @@ After #206 (decision 4).
   - `int-binary` 167 to 0, `derive-debug` 3 to 0, `alloc-other` 8 to 0, `unsafe-no-safety` 1 to 0.
 - [x] **Step 4:** Run the gate. Commit: `refactor(sh): onto trynum and say! (#223)`. The arithmetic and `close_strays` are commits of their own.
 
-### PR 6: sbin/ and trystd's Duration
+### PR 6a: trystd's Duration and the time calls
+
+Decisions 13 to 15.
 
 **Files:**
-- `crates/trystd/src/time.rs`: trystd's own `Duration`, in place of core's, with `Word` and `DWord` inside and std's method names. Its callers in `net.rs`, `thread.rs`, `signal.rs` and `io/form.rs` change with it, as do the `Duration` lines of `bin/sleep`, `tests/rrandom.rs`, `rsay.rs`, `rstd.rs` and `tcptimeout.rs`.
+- `crates/trystd/src/time.rs`: trystd's own `Duration`, in place of core's (decision 14). Its callers in `net.rs`, `thread.rs` and `io.rs` change with it, as do the `Duration` lines of `bin/sleep`, `top`, `uptime`, `tests/rrandom.rs`, `rsay.rs`, `rstd.rs` and `tcptimeout.rs`.
+- `crates/trystd/src/os.rs`: `HartInfo` (decision 15).
+- The time calls PRs 3 and 4 left on the old forms: `sbin/svcd`, `svctl`, `tests/svcparent.rs` (PR 3), and `bin/top`'s pacing (PR 4).
+
+- [x] **Step 1:** Pin `Duration`'s edges (`new` carrying nanoseconds into seconds, the `from_` counts, the subsecond parts, adding and taking away) in trystd's host tests, at the base, before changing it.
+- [x] **Step 2:** Implement, with `cargo test` in `crates/tryhttp` and `crates/trystd`.
+  - `Duration` is never negative: `new` and `from_secs` panic below zero, as std's `new` does past its most. `new` borrows for negative nanoseconds.
+  - `Instant` reads the clock in words (decision 17). `SystemTime` keeps its `i64` seconds until its programs move in PR 6b.
+  - `thread::sleep` keeps the start code's tick sleep (decision 19).
+  - `Millis` writes the seconds and the milliseconds past them side by side: no product that could overflow a word. Its 10^15-second pin is past a word, so `Duration::MAX` replaces it.
+  - tryhttp's `recheck` is a word of seconds (decision 18). `httpd`, `ntpd` and `tests/ntpsd.rs` change only where they touch it.
+  - `tests/rclock.rs` relied on `Instant::now` leaving its nanoseconds in a thread's word 0. It makes the raw `SYS_MONOTONIC` call itself.
+- [x] **Step 3:** `HartInfo`, then the two-word time calls (decision 20), then `svcd`, `svctl` and `svcparent`, then `top`. Run the gate. Commit per group.
+  - trysvc's `GRACE` becomes the `DWord` that `GRACE_W` was.
+  - `top`'s test now checks that each hart idles for most of a period between screens. Nothing pinned the pacing before.
+  - *Measured against c9bbf70:* no crossing. Shrank: `top` -2,388 (no 128-bit helpers left), `redges` -1,312, `stat` -372, `ls` -228, `uptime` -184. Grew: `httpd` +1,008, `tcptimeout` +840 (954 spare), `rstd` +704, `rrandom` +620, `sleep` +524, `svctl` +432, `svcparent` +304, `svcd` +184.
+  - `make benchmark` 153,276,283 steps against 153,275,873. Suite 2,598 passed. `int-binary` only fell: `sleep`, `top`, `svcd`, `svctl` and trysvc to 0.
+
+### PR 6b: sbin/
+
+**Files:**
 - `crates/tryhttp`: its old forms (`http_date`, `clf_date`, `parse_http_date`, `Config::timeout`, ...) go once httpd uses the twins.
 - `crates/trystd/src/process.rs`: `Result<T, Message>`'s report through a `Line`, as `io::Result`'s is, once `fetch` (PR 4), `httpd` and `ntpd` carry no core::fmt. Measure `ntpd` with it. PR 4 added `Piece for &Message`, which the report can use.
 - The programs, whole: `sbin/ntpd`, `ntpctl`, `httpd`, `fsck`, `dhcp`, `telnetd`, `ifconfig`, `nologin`. `httpd`'s `VecDeque`s become a `Vec` used as a queue. `fsck` gets its two `SAFETY` lines.
-- The time calls PRs 3 and 4 left on the old forms: `sbin/svcd`, `svctl`, `tests/svcparent.rs` (PR 3), and `bin/top`'s pacing (PR 4).
-- `sys::Words::time_w` builds a clock reading as `hi × 3^27 + lo` through `DWord`'s multiply. Since #299 that is word instructions, with no 128-bit helpers: `uptime` went from 8,898 to 7,666 trytes.
-- `os::HartInfo::time_w` and `started_w` still bring in the 128-bit helpers, in `top` and `tests/redges`: `HartInfo` keeps the time as an `i64`, and `DWord::new(i64.into())` splits an `i128` at run time. The fix: `HartInfo` builds its `DWord` from the kernel's two words.
+- *Open, for the owner:* `SystemTime` still keeps `i64` seconds (PR 6a left it). Whether they become a word decides how `ntpd`, `httpd` and `tests/ntpsd.rs` move.
+- `tests/redges`' `SysInfo` pin still converts an `i64` with `DWord::new` at run time, which brings the 128-bit helpers.
 
 `ntpd` sheds core::fmt only if all of it goes in this PR. Do not split it.
 
-
-- [ ] **Step 1:** Pin `Duration`'s edges (std's `new` carrying nanoseconds into seconds, `from_micros`, `as_secs`, `subsec_nanos`) in trystd's host tests, at the base, before changing it.
-- [ ] **Step 2:** Implement. Run `cargo test` in `crates/tryhttp` and `crates/trystd`.
-- [ ] **Step 3:** Measure `ntpd` first. Run the gate. Commit per program group.
+- [ ] **Step 1:** Port the programs, `ntpd` first and measured. Run `cargo test` in `crates/tryhttp` and `crates/trystd`.
+- [ ] **Step 2:** Run the gate. Commit per program group.
 
 ### PR 7: the guest test programs
 
