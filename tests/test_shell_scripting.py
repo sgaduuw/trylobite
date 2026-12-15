@@ -8,6 +8,8 @@ import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 
+MAX = 29074868501520029845195084  # a double word's largest, (3^54 - 1) / 2
+
 
 @pytest.fixture(scope="module")
 def shell():
@@ -162,6 +164,86 @@ def test_arithmetic_works_on_trits(shell):
         "2 1 3 -2",
         "9223372036854775808",
         "bigger",
+    ]
+
+
+def test_shift_counts_at_the_edges(shell):
+    # Counts past a word (3^30 and its negative) and past an i32 leave 0,
+    # as a count past a double word's 54 trits does. Expected values from
+    # a balanced-ternary model, not from the shell.
+    typed = (
+        "echo $((1 << 53)) $((2 << 53)) $((1 << 27)) $((5 << 30))\n"
+        "echo $((1 << 205891132094649)) $((1 << -205891132094649))\n"
+        "echo $((7 >> 205891132094649)) $((7 >> -205891132094649))\n"
+        "echo $((1 << 4294967295)) $((1 << 4294967296))\n"
+        f"m={MAX}; echo $((m >> 27)) $((-m >> 53)) $((m >> 30))\n"
+    )
+    assert outputs(shell, typed) == [
+        "19383245667680019896796723 -19383245667680019896796723"
+        " 7625597484987 1029455660473245",
+        "0 0",
+        "0 0",
+        "0 0",
+        "3812798742493 -1 141214768240",
+    ]
+
+
+def test_double_words_wrap_and_divide_as_c(shell):
+    typed = (
+        f"m={MAX}; echo $((m + 1)) $((-m - 1)) $((m * m))\n"
+        "echo $((29074868501520029845195085)) $((100000000000000000000000000))\n"
+        "echo $((-7 / 2)) $((7 % -2)) $((-7 % 2))\n"
+        f"m={MAX}; echo $((m & -m)) $((m ^ 1))\n"
+        "x=29074868501520029845195085; echo $((x))\n"
+    )
+    assert outputs(shell, typed) == [
+        f"{-MAX} {MAX} -14537434250760014922597542",
+        f"{-MAX} -16299474006080119380780338",
+        "-3 1 -1",
+        f"{-MAX} -1",
+        "sh: $((x)): a variable is not a number",
+        "0",
+    ]
+
+
+def test_counts_and_statuses_keep_their_i32_range(shell):
+    # exit, return, shift, wait and kill take an i32, as they did before
+    # the double words; test compares double words.
+    typed = (
+        "exit 2147483648\n"
+        "echo $?\n"
+        "f() { return -2147483648; }; f; echo $?\n"
+        "g() { return 2147483648; }; g; echo $?\n"
+        "shift 2147483648; echo $?\n"
+        "shift -1; echo $?\n"
+        "wait 99999999999; echo $?\n"
+        "kill -99999999999 1; echo $?\n"
+        "kill -31 1; echo $?\n"
+        "[ 1000000000000000000 -lt 1000000000000000001 ] && echo dword\n"
+        f"[ {MAX} -gt -{MAX} ] && echo ends\n"
+        f"[ {MAX}0 -eq 1 ]; echo $?\n"
+    )
+    assert outputs(shell, typed) == [
+        "sh: exit: not a number: 2147483648",
+        "2",
+        "-2147483648",
+        "sh: return: not a number: 2147483648",
+        "2",
+        "sh: shift: not a count: 2147483648",
+        "2",
+        "sh: shift: not a count: -1",
+        "2",
+        "sh: wait: not a job: 99999999999",
+        "2",
+        "sh: kill: no such signal: -99999999999",
+        "2",
+        "sh: kill: no such signal: -31",
+        "2",
+        "dword",
+        "ends",
+        "sh: test: not a number",
+        "sh: test: not an expression",
+        "2",
     ]
 
 

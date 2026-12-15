@@ -8,6 +8,7 @@ import re
 import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+from tools.fs import L
 
 
 @pytest.fixture(scope="module")
@@ -15,12 +16,12 @@ def shell():
     return assemble_file(ROOT / "shell.s")
 
 
-def said(shell, typed: str, on=None) -> str:
+def said(shell, typed: str, on=None, max_steps=30_000_000) -> str:
     """What the shell printed between booting and its exit, without the
     kernel's lines."""
     # 15 pipelines take about 12 million steps with the descriptor calls
     # in Rust (8.3 million in assembly), before the port's speed pass.
-    result = run_image(shell, input=typed, disk=on or bin_disk(), max_steps=30_000_000)
+    result = run_image(shell, input=typed, disk=on or bin_disk(), max_steps=max_steps)
     assert result.exit_code == 0, result.console
     console = result.after_boot
     return re.sub(r"trylobite: [^\n]*\n", "", console)
@@ -91,11 +92,52 @@ def test_pipelines_that_stop_partway_leave_nothing_open(shell):
     # Each stops at a program that is not there, after the shell has made
     # its pipe: a built-in parked before it, or a program started. More of
     # them than the shell has descriptors, so a pipe end left open would
-    # be seen by the last line. close_strays answers for them (sh/run.rs).
+    # be seen by the last line. The shell closes the pipe's ends and a
+    # parked built-in's descriptors on that path itself (sh/run.rs,
+    # stages), not close_strays.
     typed = "pwd | nope\n" * 70 + "hello | nope\n" * 10 + "hello | upper | wc\n"
     out = said(shell, typed)
     assert out.count("sh: no such program: nope\n") == 80
     assert out.count("1 5 38\n") == 1
+
+
+def test_a_built_in_short_of_descriptors_leaves_none_open(shell):
+    # A built-in inside a pipeline is parked on two spare descriptors.
+    # Blocks that each save two (< and 2>) nest so deep that, after the
+    # pipeline's own two saves and its pipe, one spare is left: the
+    # built-in takes it, finds no second, and the pipeline stops with it
+    # open. Only close_strays (sh/run.rs) closes it, so the same line fails
+    # the same way again; left open, the pipe it needs runs out first.
+    depth = (L["NDESC"] - 7) // 2
+    line = "hello | pwd | wc"
+    for _ in range(depth):
+        line = "{\n" + line + "\n} < o 2> e"
+    typed = f"echo > o\n{line}\ncat e\n{line}\ncat e\n"
+    out = said(shell, typed, max_steps=100_000_000)
+    assert out.count("sh: no descriptor left to redirect with\n") == 2, out
+    assert "cannot make a pipe" not in out, out
+
+
+def test_single_commands_leave_no_descriptor_open(shell):
+    # Every way a single command opens a descriptor, 90 times over, more
+    # than the shell's 81: then a pipeline and a redirection that need
+    # spares. No pipeline runs in the loop, so close_strays never sweeps
+    # it: a descriptor left open would run them out.
+    typed = (
+        "f() { echo fn; }\n"
+        "i=0; while [ $i -lt 90 ]; do "
+        "echo a > o; cat < o > o2; x=$(echo s); "
+        "{ echo g; } > o; f > o; nope > o; cat < missing; read r < o; "
+        "echo e 2>&1 > o; hello > o; "
+        "i=$((i + 1)); done 2> e\n"
+        "y=$(echo p | cat); echo $x $y $i\n"
+        "hello | upper | wc > o; cat o\n"
+    )
+    out = said(shell, typed, max_steps=200_000_000)
+    assert "no descriptor left" not in out
+    assert "cannot make a pipe" not in out
+    lines = [ln for ln in out.splitlines() if not ln.startswith("$")]
+    assert lines[-2:] == ["s p 90", "1 5 38"]
 
 
 def test_ctrl_c_ends_every_program_of_a_pipeline(shell):
