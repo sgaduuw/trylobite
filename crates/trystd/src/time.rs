@@ -109,11 +109,6 @@ impl Duration {
         }
         (secs >= Word::ZERO).then_some(Duration { secs, nanos })
     }
-
-    /// Zero if `d` is the longer.
-    pub fn saturating_sub(self, d: Duration) -> Duration {
-        self.checked_sub(d).unwrap_or(Duration::ZERO)
-    }
 }
 
 impl core::ops::Add for Duration {
@@ -123,22 +118,10 @@ impl core::ops::Add for Duration {
     }
 }
 
-impl core::ops::AddAssign for Duration {
-    fn add_assign(&mut self, d: Duration) {
-        *self = *self + d;
-    }
-}
-
 impl core::ops::Sub for Duration {
     type Output = Duration;
     fn sub(self, d: Duration) -> Duration {
         self.checked_sub(d).expect("overflow when subtracting durations")
-    }
-}
-
-impl core::ops::SubAssign for Duration {
-    fn sub_assign(&mut self, d: Duration) {
-        *self = *self - d;
     }
 }
 
@@ -634,7 +617,6 @@ mod tests {
     fn taking_away_the_most_from_zero_is_none() {
         assert!(Duration::ZERO.checked_sub(Duration::MAX).is_none());
         assert!(new(0, 5).checked_sub(new(Word::MAX.to_i64(), 6)).is_none());
-        assert_eq!(Duration::ZERO.saturating_sub(Duration::MAX), Duration::ZERO);
     }
 
     // Past std's: a word can be below zero, which a Duration cannot.

@@ -16,8 +16,6 @@ trystd::main!(run);
 
 /// The largest word, (3^27 - 1) / 2 ticks, some 44 days of idle time.
 const H27: i64 = 3_812_798_742_493;
-/// H27 as a double word, as HartInfo keeps its times.
-const H27_W: DWord = DWord::new(3_812_798_742_493);
 
 static RANG: AtomicBool = AtomicBool::new(false);
 
@@ -69,7 +67,7 @@ fn run() -> io::Result<()> {
     let hart = os::hart(0).map_or(DWord::ZERO, |h| h.time);
     let now = sys::ticks();
     let now_w = sys::ticks_w();
-    println!("info {} hart {}", info > H27 && info <= now, hart > H27_W && hart <= now_w);
+    println!("info {} hart {}", info > H27 && info <= now, hart > DWord::from(Word::MAX) && hart <= now_w);
 
     // The word time calls, past +H27: the high word is 1 now, so a time
     // given with its two words swapped is long past, and wakes at once.
