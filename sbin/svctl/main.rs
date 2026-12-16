@@ -48,7 +48,7 @@
 //! trystd's sys.
 #![no_std]
 
-use trynum::Word;
+use trynum::{DWord, Word};
 use trystd::prelude::*;
 use trystd::sys::{self, Server, word};
 use trystd::thread;
@@ -67,9 +67,9 @@ const INIT: &str = "/etc/init";
 /// make a name at the limit too long.
 const TEMP: &str = "/.svctl.";
 /// Ticks between asks of the status while a service stops.
-const POLL: u32 = 500_000;
+const POLL: Word = Word::new(500_000);
 /// Ticks past svcd's grace for a stop to show before giving up.
-const SLACK: i64 = 2_000_000;
+const SLACK: DWord = DWord::new(2_000_000);
 static SVC: Server = Server::new(b"svc\0", sys::SVC_PROTOCOL);
 
 /// One line of SVC_STATUS: how the service's process is (`state`), and
@@ -204,7 +204,7 @@ fn change(verb: &str, name: &str) -> Word {
 /// for a restart running again. Said and 1 if it is stopping still when
 /// svcd's grace and SLACK have gone by, or if it did not come back.
 fn settle(name: &str, running: bool) -> Word {
-    let until = sys::ticks() + trysvc::GRACE + SLACK;
+    let until = sys::ticks_w() + trysvc::GRACE + SLACK;
     loop {
         let Some(rows) = ask() else { return Word::ONE };
         let state = rows.iter().find(|r| r.name == name).map(|r| r.state.as_str());
@@ -215,11 +215,11 @@ fn settle(name: &str, running: bool) -> Word {
             }
             return Word::ZERO;
         }
-        if sys::ticks() >= until {
+        if sys::ticks_w() >= until {
             complain_of(name, "did not stop");
             return Word::ONE;
         }
-        thread::sleep_ticks(POLL);
+        thread::sleep_ticks_w(POLL);
     }
 }
 

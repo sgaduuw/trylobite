@@ -14,13 +14,13 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::str::FromStr;
 use core::sync::atomic::{AtomicU32, Ordering};
-use core::time::Duration;
 
 use trynum::Word;
 
 use crate::fs::OwnedFd;
 use crate::io::{self, ErrorKind, Read, Write};
 use crate::sys::{self, IP, word};
+use crate::time::Duration;
 
 /// An IPv4 address.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -303,27 +303,18 @@ impl TcpStream {
 /// i32::MAX ticks (about 35 minutes), the most a call's word takes here.
 pub(crate) fn ticks_of(d: Option<Duration>) -> io::Result<u32> {
     let Some(d) = d else { return Ok(0) };
-    let invalid = io::Error::from_raw(sys::E_INVAL);
-    if d.is_zero() {
-        return Err(invalid);
+    let k = Word::new(1_000);
+    let micros = (d.as_secs().checked_mul(Word::new(1_000_000)))
+        .and_then(|m| m.checked_add((d.subsec_nanos() + k - Word::ONE) / k));
+    match micros {
+        Some(t) if t > Word::ZERO && t <= Word::new(i32::MAX as i64) => Ok(t.to_u32().unwrap_or(0)),
+        _ => Err(io::Error::from_raw(sys::E_INVAL)),
     }
-    // In u64, not as_micros' u128, whose division is a helper to carry,
-    // and bounded first rather than checked_mul, whose overflow
-    // intrinsic detrytus ll does not take.
-    let secs = d.as_secs();
-    if secs > i32::MAX as u64 / 1_000_000 {
-        return Err(invalid);
-    }
-    let micros = secs * 1_000_000 + d.subsec_nanos().div_ceil(1_000) as u64;
-    if micros > i32::MAX as u64 {
-        return Err(invalid);
-    }
-    Ok(micros as u32)
 }
 
 /// The limit `ticks` stands for: None for 0.
 fn duration_of(ticks: u32) -> Option<Duration> {
-    (ticks != 0).then(|| Duration::from_micros(ticks as u64))
+    (ticks != 0).then(|| Duration::from_micros(Word::new(ticks.into())))
 }
 
 impl Read for TcpStream {
@@ -736,7 +727,6 @@ fn dns_answer(query: &[u8], m: &[u8]) -> Option<io::Result<Vec<Ipv4Addr>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::time::Duration;
 
     fn kind(d: Duration) -> ErrorKind {
         ticks_of(Some(d)).unwrap_err().kind()
@@ -749,20 +739,20 @@ mod tests {
 
     #[test]
     fn rounds_up_to_whole_ticks() {
-        assert_eq!(ticks_of(Some(Duration::from_nanos(1))).unwrap(), 1);
-        assert_eq!(ticks_of(Some(Duration::from_micros(1500))).unwrap(), 1500);
-        assert_eq!(ticks_of(Some(Duration::from_secs(10))).unwrap(), 10_000_000);
+        assert_eq!(ticks_of(Some(Duration::from_nanos(Word::ONE))).unwrap(), 1);
+        assert_eq!(ticks_of(Some(Duration::from_micros(Word::new(1500)))).unwrap(), 1500);
+        assert_eq!(ticks_of(Some(Duration::from_secs(Word::new(10)))).unwrap(), 10_000_000);
     }
 
     #[test]
     fn zero_and_too_long_are_invalid() {
         assert_eq!(kind(Duration::ZERO), ErrorKind::InvalidInput);
-        let over = Duration::from_micros(i32::MAX as u64 + 1);
+        let over = Duration::from_micros(Word::new(i32::MAX as i64 + 1));
         assert_eq!(kind(over), ErrorKind::InvalidInput);
-        let most = Duration::from_micros(i32::MAX as u64);
+        let most = Duration::from_micros(Word::new(i32::MAX as i64));
         assert_eq!(ticks_of(Some(most)).unwrap(), i32::MAX as u32);
         // Rounded up past the most.
-        assert_eq!(kind(most + Duration::from_nanos(1)), ErrorKind::InvalidInput);
+        assert_eq!(kind(most + Duration::from_nanos(Word::ONE)), ErrorKind::InvalidInput);
         assert_eq!(kind(Duration::MAX), ErrorKind::InvalidInput);
     }
 }

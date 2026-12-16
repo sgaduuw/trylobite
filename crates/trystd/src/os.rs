@@ -222,9 +222,9 @@ pub fn processes() -> impl Iterator<Item = (u32, ProcInfo)> {
 #[cfg_attr(test, derive(Debug))]
 pub struct HartInfo {
     /// The clock, both its words, as the kernel read the rest.
-    pub time: i64,
+    pub time: DWord,
     /// The clock, both its words, when the kernel started it.
-    pub started: i64,
+    pub started: DWord,
     /// Ticks it has run processes in user mode.
     pub user: i64,
     /// Ticks it has waited for work; the rest since `started` it spent
@@ -239,8 +239,8 @@ pub fn hart(hart: i32) -> Option<HartInfo> {
         return None;
     }
     Some(HartInfo {
-        time: w.time_i64(sys::HI_TIME, sys::HI_TIMEH),
-        started: w.time_i64(sys::HI_STARTED, sys::HI_STARTEDH),
+        time: w.time_w(index::HI_TIME, index::HI_TIMEH),
+        started: w.time_w(index::HI_STARTED, index::HI_STARTEDH),
         user: w.word_i64(sys::HI_USER),
         idle: w.word_i64(sys::HI_IDLE),
     })
@@ -348,12 +348,14 @@ pub fn processes_w() -> impl Iterator<Item = (Word, ProcInfo)> {
 }
 
 impl HartInfo {
+    /// The same as `time`.
     pub fn time_w(&self) -> DWord {
-        DWord::new(self.time.into())
+        self.time
     }
 
+    /// The same as `started`.
     pub fn started_w(&self) -> DWord {
-        DWord::new(self.started.into())
+        self.started
     }
 
     pub fn user_w(&self) -> Word {

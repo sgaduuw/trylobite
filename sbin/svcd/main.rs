@@ -31,7 +31,7 @@
 //! Files are `svctl`'s to write, never svcd's.
 #![no_std]
 
-use trynum::Word;
+use trynum::{DWord, Word};
 use trystd::prelude::*;
 use trystd::process::{Child, ExitStatus, RunAs};
 use trystd::sys::{self, ReceivedW, index, word};
@@ -121,7 +121,7 @@ struct Service {
     last: Option<ExitStatus>,
     /// While Stopping, when to send SIGKILL (in `sys::ticks_w`); None once
     /// it has been sent, so that one alarm is never set for it twice.
-    deadline: Option<i64>,
+    deadline: Option<DWord>,
     /// While Stopping, that it is a restart: start it when it has ended.
     again: bool,
 }
@@ -171,12 +171,12 @@ fn run() -> Word {
 /// The one alarm, at the earliest deadline of a service being stopped,
 /// or none: a process with an alarm set keeps the machine on.
 fn rearm(all: &[Service]) {
-    sys::alarm_until(all.iter().filter_map(|s| s.deadline).min().unwrap_or(word::NO_ALARM.to_i64()));
+    sys::alarm_until_w(all.iter().filter_map(|s| s.deadline).min().unwrap_or(DWord::from(word::NO_ALARM)));
 }
 
 /// SIGKILL each service that was told to end and has not by its deadline.
 fn kill_overdue(all: &mut [Service]) {
-    let now = sys::ticks();
+    let now = sys::ticks_w();
     for s in all.iter_mut().filter(|s| s.deadline.is_some_and(|d| d <= now)) {
         s.deadline = None;
         if let Some(c) = s.child.as_mut() {
@@ -264,7 +264,7 @@ fn stop(s: &mut Service, again: bool) {
             let _ = c.signal_w(word::SIGTERM);
         }
         s.state = State::Stopping;
-        s.deadline = Some(sys::ticks() + trysvc::GRACE);
+        s.deadline = Some(sys::ticks_w() + trysvc::GRACE);
     }
     if matches!(s.state, State::Running | State::Stopping) {
         s.again = again;

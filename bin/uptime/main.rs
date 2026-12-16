@@ -17,8 +17,7 @@ trystd::main!(run);
 fn run() -> Word {
     let info = os::info();
     let harts = info.harts_w();
-    // Seconds fit a usize for 136 years. The Duration is PR 6's (#223).
-    let up = Word::from_usize(time::uptime().as_secs() as usize).unwrap_or(Word::ZERO);
+    let up = time::uptime().as_secs();
     let mut line = Line::new();
     line.str("up ");
     let (day, sixty) = (Word::new(86_400), Word::new(60));

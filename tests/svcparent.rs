@@ -14,7 +14,7 @@ fn run() -> Word {
     let Some(parent) = os::process_w(process::id_w()).and_then(|p| p.parent_w()) else {
         return Word::ONE;
     };
-    thread::sleep_ticks(2_000_000);
+    thread::sleep_ticks_w(Word::new(2_000_000));
     let Ok(c) = users::cred_w(Some(parent)) else { return Word::ONE };
     let mut line = Line::new();
     line.str("svcparent uid=").emit(c.ruid).byte(b',').emit(c.euid).byte(b',').emit(c.suid);

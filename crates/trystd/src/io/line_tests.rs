@@ -81,16 +81,18 @@ fn str_left_pads_by_bytes() {
 fn millis_to_the_microsecond_below_4000_seconds() {
     let cases = [
         (Duration::ZERO, "0.000"),
-        (Duration::from_nanos(999), "0.000"),
-        (Duration::from_nanos(1_999), "0.001"),
-        (Duration::from_micros(999), "0.999"),
-        (Duration::from_micros(12_345), "12.345"),
-        (Duration::new(1, 5_000), "1000.005"),
-        (Duration::new(3_999, 999_999_999), "3999999.999"),
+        (Duration::from_nanos(Word::new(999)), "0.000"),
+        (Duration::from_nanos(Word::new(1_999)), "0.001"),
+        (Duration::from_micros(Word::new(999)), "0.999"),
+        (Duration::from_micros(Word::new(12_345)), "12.345"),
+        (Duration::new(Word::new(1), Word::new(5_000)), "1000.005"),
+        (Duration::new(Word::new(3_999), Word::new(999_999_999)), "3999999.999"),
         // From 4,000 seconds on, whole milliseconds and no fraction.
-        (Duration::new(4_000, 0), "4000000"),
-        (Duration::new(4_000, 500_999_999), "4000500"),
-        (Duration::new(1_000_000_000_000_000, 0), "1000000000000000000"),
+        (Duration::from_secs(Word::new(4_000)), "4000000"),
+        (Duration::new(Word::new(4_000), Word::new(500_999_999)), "4000500"),
+        // The longest: whole milliseconds past a word, which a product
+        // of the seconds would overflow.
+        (Duration::MAX, "3812798742493999"),
     ];
     for (d, want) in cases {
         assert_eq!(text(Line::new().millis(d)), want, "{d:?}");

@@ -6,7 +6,6 @@ use crate::normalise_host;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
-use core::time::Duration;
 use trynum::Word;
 
 pub const DEFAULT_ROOT: &str = "/var/www";
@@ -40,7 +39,7 @@ pub struct Config {
     /// How long a kept file goes out without being looked up to see
     /// that it has not changed (`recheck`, in seconds); zero looks every
     /// time.
-    pub recheck: Duration,
+    pub recheck: Word,
 }
 
 #[cfg_attr(test, derive(Debug))]
@@ -227,7 +226,7 @@ pub fn config<'a>(vars: impl Iterator<Item = (&'a str, &'a str)>) -> Result<Conf
         keepalive,
         cache: cache as usize * 1024,
         cache_file: cache_file as usize * 1024,
-        recheck: Duration::from_secs(recheck.into()),
+        recheck: Word::new(recheck.into()),
     })
 }
 
@@ -278,7 +277,7 @@ mod tests {
         assert!(c.vhosts.is_empty());
         assert_eq!((c.workers, c.timeout, c.keepalive), (8, 10, 5));
         assert_eq!((c.cache, c.cache_file), (2048 * 1024, 256 * 1024));
-        assert_eq!(c.recheck, Duration::ZERO);
+        assert_eq!(c.recheck, Word::ZERO);
     }
 
     #[test]
@@ -300,7 +299,7 @@ mod tests {
     #[test]
     fn recheck() {
         let c = cfg(&[("recheck", "86400")]).unwrap();
-        assert_eq!(c.recheck, Duration::from_secs(86_400));
+        assert_eq!(c.recheck, Word::new(86_400));
         assert_eq!(
             cfg(&[("recheck", "86401")]),
             Err(ConfigError::BadNumber {

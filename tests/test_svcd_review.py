@@ -34,7 +34,7 @@ def test_a_service_cannot_kill_svcd(shell):
     # user signals only its own processes (docs/kernel.md, Users), and svcd
     # is root's, so it must stay up and start both. c lives on, so that
     # svckill sees svcd is past those starts and stops trying: only for
-    # svcparent's sleep_ticks(2_000_000), against a look every 64 tries
+    # svcparent's sleep of 2,000,000 ticks, against a look every 64 tries
     # (tests/svckill.rs, TRIES), so the margin rests on that sleep.
     console = boot(
         shell,

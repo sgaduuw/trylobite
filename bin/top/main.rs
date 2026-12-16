@@ -33,9 +33,8 @@ use trystd::time::{self, SystemTime};
 
 trystd::main!(run);
 
-/// Ticks between screens. The pacing stays on the old time calls until
-/// PR 6 moves trystd's time (#223).
-const PERIOD: i64 = 1_000_000;
+/// Ticks between screens.
+const PERIOD: DWord = DWord::new(1_000_000);
 
 const NPROC: usize = index::NPROC;
 const NHART: usize = 2 * index::HART_MAX + 1;
@@ -53,7 +52,7 @@ fn run() -> Word {
     }
     let mut top = Top::new();
     let mut out = Screen::new();
-    let mut due = sys::ticks();
+    let mut due = sys::ticks_w();
     loop {
         top.sample();
         out.clear();
@@ -68,7 +67,7 @@ fn run() -> Word {
             }
         }
         due += PERIOD;
-        sys::sleep_until(due);
+        sys::sleep_until_w(due);
     }
 }
 
@@ -121,8 +120,7 @@ impl Top {
         self.was_time = self.time;
         self.time = self.info.time_w();
         self.clock = SystemTime::now().unix_seconds_w();
-        // Seconds fit a usize for 136 years. The Duration is PR 6's.
-        self.up = Word::from_usize(time::uptime().as_secs() as usize).unwrap_or(Word::ZERO);
+        self.up = time::uptime().as_secs();
         let mut h = -word::HART_MAX;
         for k in 0..NHART {
             self.was_harts[k] = self.harts[k];

@@ -313,7 +313,7 @@ impl<'a> Ntp<'a> {
         // Moments are kept on the monotonic clock, which the steps do
         // not move, and told as the time of day now less how long ago.
         let today = now().div_euclid(MICROS);
-        let unix = |t: Option<Instant>| t.map_or(0, |t| today - t.elapsed().as_secs() as i64);
+        let unix = |t: Option<Instant>| t.map_or(0, |t| today - t.elapsed().as_secs().to_i64());
         let (at, by) = match self.stepped {
             Some((t, by)) => (unix(Some(t)), by),
             None => (0, 0),
@@ -419,15 +419,15 @@ fn answer(p: &[u8], sent: &[u8], t1: i64, t4: i64) -> Result<Option<Sample>, &'s
 
 /// A duration in µs.
 fn micros_of(d: Duration) -> i64 {
-    d.as_secs() as i64 * MICROS + d.subsec_micros() as i64
+    d.as_secs().to_i64() * MICROS + d.subsec_micros().to_i64()
 }
 
 /// The time of day in µs since the Unix epoch.
 fn now() -> i64 {
     let t = SystemTime::now();
     let d = match t.duration_since(clock::UNIX_EPOCH) {
-        Ok(d) => d.as_secs() as i64 * MICROS + d.subsec_micros() as i64,
-        Err(e) => -(e.duration().as_secs() as i64 * MICROS + e.duration().subsec_micros() as i64),
+        Ok(d) => micros_of(d),
+        Err(e) => -micros_of(e.duration()),
     };
     d
 }
