@@ -18,7 +18,7 @@ const IDLE: Word = Word::new(3_000_000);
 /// Seconds from 1900-01-01, where NTP counts from, to 1970-01-01.
 const NTP_UNIX: Word = Word::new(2_208_988_800);
 /// NTP's seconds and fractions are 32 bits.
-const B32: Word = Word::new(1 << 32);
+const TWO_32: Word = Word::new(1 << 32);
 
 fn run() -> io::Result<Word> {
     let mut args = env::args().skip(1);
@@ -48,7 +48,7 @@ fn run() -> io::Result<Word> {
         let us = now.subsec_nanos_w() / Word::new(1000);
         let frac = us * Word::new(4294) + us * Word::new(967_296) / Word::new(1_000_000);
         let mut stamp = [0u8; 8];
-        stamp[..4].copy_from_slice(&be32(secs % B32));
+        stamp[..4].copy_from_slice(&be32(secs % TWO_32));
         stamp[4..].copy_from_slice(&be32(frac));
         let mut out = [0u8; 48];
         out[0] = (got[0] & 0x38) | 4; // their version, mode 4 (server)

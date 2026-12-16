@@ -47,7 +47,7 @@ const STEP_LOUD: DWord = DWord::from_words(Word::ZERO, Word::new(128_000));
 const NTP_UNIX: Word = Word::new(2_208_988_800);
 const MICROS: Word = Word::new(1_000_000);
 /// NTP's seconds and fractions are 32 bits.
-const B32: Word = Word::new(1 << 32);
+const TWO_32: Word = Word::new(1 << 32);
 
 #[derive(PartialEq)]
 enum Mode {
@@ -487,7 +487,7 @@ fn timestamp(us: DWord) -> [u8; 8] {
         part = part + million;
     }
     // A SystemTime's seconds are a word.
-    let secs = (secs.to_word().unwrap_or(Word::ZERO) + NTP_UNIX).rem_euclid(B32);
+    let secs = (secs.to_word().unwrap_or(Word::ZERO) + NTP_UNIX).rem_euclid(TWO_32);
     // µs × 2^32 / 10^6 is µs × 4294.967296: in two parts, so that no
     // product outgrows a word.
     let part = part.words().1;
@@ -503,10 +503,10 @@ fn timestamp(us: DWord) -> [u8; 8] {
 /// section 3), which holds until 2104.
 fn micros(t: &[u8]) -> DWord {
     let secs = from_be(&t[..4]);
-    let secs = if secs < Word::new(1 << 31) { secs + B32 } else { secs };
+    let secs = if secs < Word::new(1 << 31) { secs + TWO_32 } else { secs };
     let million = DWord::from(MICROS);
     // The fraction's µs, rounded down: frac × 10^6 / 2^32.
-    let frac = DWord::from(from_be(&t[4..8])) * million / DWord::from(B32);
+    let frac = DWord::from(from_be(&t[4..8])) * million / DWord::from(TWO_32);
     DWord::from(secs - NTP_UNIX) * million + frac
 }
 
