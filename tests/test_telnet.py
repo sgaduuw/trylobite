@@ -90,9 +90,10 @@ def test_telnet_talks_to_any_tcp_service(shell):
 
 
 def test_telnetd_says_how_to_use_it(shell):
-    out = session(shell, "telnetd -x\ntelnetd -p\n")
+    # A port or a count is 1 to 65,535.
+    out = session(shell, "telnetd -x\ntelnetd -p\ntelnetd -p 0\ntelnetd -n 65536\n")
+    usage = "usage: telnetd [-p PORT] [-n COUNT]\nsh: exit 2\n"
     assert out == (
-        "$ telnetd -x\nusage: telnetd [-p PORT] [-n COUNT]\nsh: exit 2\n"
-        "$ telnetd -p\nusage: telnetd [-p PORT] [-n COUNT]\nsh: exit 2\n"
-        "$ \n"
+        f"$ telnetd -x\n{usage}$ telnetd -p\n{usage}"
+        f"$ telnetd -p 0\n{usage}$ telnetd -n 65536\n{usage}$ \n"
     )
