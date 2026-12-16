@@ -105,7 +105,7 @@ impl Duration {
         let mut nanos = self.nanos - d.nanos;
         if nanos < Word::ZERO {
             nanos = nanos + NANOS_W;
-            secs = secs - Word::ONE;
+            secs = secs.checked_sub(Word::ONE)?; // -MAX less one would wrap
         }
         (secs >= Word::ZERO).then_some(Duration { secs, nanos })
     }
@@ -626,6 +626,15 @@ mod tests {
         assert!(Duration::MAX.checked_add(new(0, 1)).is_none());
         assert!(new(1, 0) > new(0, 999_999_999));
         assert!(Duration::ZERO.is_zero() && !new(0, 1).is_zero());
+    }
+
+    /// A longer duration taken away is None, the borrow included: from
+    /// zero, MAX's seconds and one nanosecond more than there is.
+    #[test]
+    fn taking_away_the_most_from_zero_is_none() {
+        assert!(Duration::ZERO.checked_sub(Duration::MAX).is_none());
+        assert!(new(0, 5).checked_sub(new(Word::MAX.to_i64(), 6)).is_none());
+        assert_eq!(Duration::ZERO.saturating_sub(Duration::MAX), Duration::ZERO);
     }
 
     // Past std's: a word can be below zero, which a Duration cannot.
