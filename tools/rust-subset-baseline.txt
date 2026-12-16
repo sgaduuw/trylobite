@@ -87,8 +87,6 @@ sbin/httpd/main.rs	fmt-macro	19
 sbin/httpd/main.rs	int-binary	26
 sbin/ifconfig/main.rs	int-binary	5
 sbin/nologin/main.rs	int-binary	1
-sbin/ntpctl/main.rs	fmt-macro	15
-sbin/ntpctl/main.rs	int-binary	9
 sbin/sshd/main.rs	alloc-other	6
 sbin/telnetd/main.rs	alloc-other	4
 sbin/telnetd/main.rs	int-binary	10
