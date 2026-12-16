@@ -533,7 +533,7 @@ pub fn metadata<P: AsRef<[u8]>>(path: P) -> io::Result<Metadata> {
     let path = CPath::new(path.as_ref())?;
     let words: Words<{ sys::STAT as usize + 4 }> = Words::new();
     FS.call(sys::FS_STAT, &[path.ptr(), words.ptr() as i32])?;
-    let time = |at: i32| SystemTime::from_unix_parts(words.word_i64(at), words.word(at + 3) as u32);
+    let time = |at: i32| SystemTime::from_stat(words.word_w(at as usize), words.word_w(at as usize + 3));
     Ok(Metadata {
         ino: words.word(sys::ST_INO),
         kind: FileType(words.word(sys::ST_TYPE)),
@@ -596,11 +596,11 @@ pub fn set_times<P: AsRef<[u8]>>(path: P, times: FileTimes) -> io::Result<()> {
     let mut words: Words<{ 12 + 4 }> = Words::new();
     for (at, t) in [(0, times.accessed), (6, times.modified)] {
         let (secs, nanos) = match t {
-            Some(t) => (t.unix_seconds(), t.subsec_nanos() as i64),
-            None => (0, sys::UTIME_OMIT as i64),
+            Some(t) => (t.unix_seconds_w(), t.subsec_nanos_w()),
+            None => (Word::ZERO, Word::new(sys::UTIME_OMIT.into())),
         };
-        words.set_word_i64(at, secs);
-        words.set_word_i64(at + 3, nanos);
+        words.set_word_w(at, secs);
+        words.set_word_w(at + 3, nanos);
     }
     FS.call(sys::FS_UTIMES, &[path.ptr(), words.ptr() as i32]).map(|_| ())
 }

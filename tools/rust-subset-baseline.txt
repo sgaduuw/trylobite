@@ -22,7 +22,7 @@ crates/tryhttp/src/request.rs	int-binary	6
 crates/tryssh/src/transport.rs	alloc-other	6
 crates/trystd/src/console.rs	int-binary	4
 crates/trystd/src/env.rs	int-binary	3
-crates/trystd/src/fs.rs	int-binary	66
+crates/trystd/src/fs.rs	int-binary	63
 crates/trystd/src/io.rs	core-fmt	15
 crates/trystd/src/io.rs	fmt-macro	1
 crates/trystd/src/io.rs	int-binary	25
@@ -43,7 +43,7 @@ crates/trystd/src/thread.rs	alloc-other	3
 crates/trystd/src/thread.rs	fmt-macro	1
 crates/trystd/src/thread.rs	int-binary	14
 crates/trystd/src/time.rs	core-fmt	4
-crates/trystd/src/time.rs	int-binary	45
+crates/trystd/src/time.rs	int-binary	38
 kernel/rust/trykern/src/boot.rs	int-binary	14
 kernel/rust/trykern/src/console.rs	int-binary	10
 kernel/rust/trykern/src/console.rs	unsafe-no-safety	2

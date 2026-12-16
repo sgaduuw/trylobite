@@ -1,8 +1,8 @@
 //! rclock: the time of day on a thread of its own (tests/test_clock.py).
-//! `SystemTime::now()` hands its high seconds and microseconds back in
-//! the calling thread's own words, as every system call does, so a
-//! thread other than the first must read the same time as the first,
-//! and must not disturb what the first thread's last call left.
+//! `SystemTime::now()` hands its microseconds back in the calling
+//! thread's own words, as every system call does, so a thread other
+//! than the first must read the same time as the first, and must not
+//! disturb what the first thread's last call left.
 #![no_std]
 
 use core::sync::atomic::{AtomicBool, Ordering};
