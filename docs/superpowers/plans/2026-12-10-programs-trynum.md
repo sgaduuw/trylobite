@@ -264,7 +264,7 @@ After #206 (decision 4).
 
 ### PR 6a: trystd's Duration and the time calls
 
-Decisions 13 to 15.
+Decisions 13 to 20.
 
 **Files:**
 - `crates/trystd/src/time.rs`: trystd's own `Duration`, in place of core's (decision 14). Its callers in `net.rs`, `thread.rs` and `io.rs` change with it, as do the `Duration` lines of `bin/sleep`, `top`, `uptime`, `tests/rrandom.rs`, `rsay.rs`, `rstd.rs` and `tcptimeout.rs`.
