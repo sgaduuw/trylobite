@@ -75,5 +75,10 @@ fn seconds(text: &str) -> Word {
 
 /// `n`, 0 to 2^32 - 1, as four bytes, the highest first.
 fn be32(n: Word) -> [u8; 4] {
-    n.to_u32().unwrap_or(0).to_be_bytes()
+    let (mut out, mut n) = ([0u8; 4], n);
+    for b in out.iter_mut().rev() {
+        *b = (n % Word::new(256)).to_u8().unwrap_or(0);
+        n = n / Word::new(256);
+    }
+    out
 }

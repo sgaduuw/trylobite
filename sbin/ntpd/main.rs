@@ -21,30 +21,33 @@
 //! time and sys.
 #![no_std]
 
-use core::fmt::Write as _;
-use trystd::net::{self, Ipv4Addr, UdpSocket};
+use trystd::io::form::Pad0;
+use trystd::io::Piece;
+use trystd::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use trystd::prelude::*;
-use trystd::process::Message;
-use trystd::sys::{self, Received};
+use trystd::sys::{self, ReceivedW, word};
 use trystd::time::{self as clock, Duration, Instant, SystemTime};
+use trynum::{DWord, Word};
 
 trystd::main!(run);
 
 const USAGE: &str = "usage: ntpd [-n | -q] [SERVER]";
 const SERVER: &str = "pool.ntp.org";
-const PORT: u16 = 123;
 const SOURCES: usize = 4; // addresses of a name to ask at most
 
-const POLL: i64 = 1_024_000_000; // ticks between rounds: 1,024 s at a million a second,
-const RETRY: i64 = 64_000_000; // and after a round with no answer, 64 s
-const WAIT: u32 = 1_000_000; // ticks to wait for each answer,
+const POLL: Word = Word::new(1_024_000_000); // ticks between rounds: 1,024 s at a million a second,
+const RETRY: Word = Word::new(64_000_000); // and after a round with no answer, 64 s
+const WAIT: Word = Word::new(1_000_000); // ticks to wait for each answer,
 const TRIES: usize = 3; // and how many times to ask
-const QUIET: u32 = 3; // failed rounds in a row before one is reported
-const STEP_LOUD: i64 = 128_000; // µs: a step this large is worth a line on the console
+const QUIET: Word = Word::new(3); // failed rounds in a row before one is reported
+/// µs: a step this large is worth a line on the console.
+const STEP_LOUD: DWord = DWord::from_words(Word::ZERO, Word::new(128_000));
 
 /// Seconds from 1900-01-01, where NTP counts from, to 1970-01-01.
-const NTP_UNIX: i64 = 2_208_988_800;
-const MICROS: i64 = 1_000_000;
+const NTP_UNIX: Word = Word::new(2_208_988_800);
+const MICROS: Word = Word::new(1_000_000);
+/// NTP's seconds and fractions are 32 bits.
+const B32: Word = Word::new(1 << 32);
 
 #[derive(PartialEq)]
 enum Mode {
@@ -53,7 +56,7 @@ enum Mode {
     Show,
 }
 
-fn run() -> Result<i32, Message> {
+fn run() -> Word {
     let mut mode = Mode::Daemon;
     let mut server = SERVER;
     let mut named = false;
@@ -66,8 +69,8 @@ fn run() -> Result<i32, Message> {
                 named = true;
             }
             _ => {
-                eprintln!("{USAGE}");
-                return Ok(2);
+                esayln!(USAGE);
+                return Word::new(2);
             }
         }
     }
@@ -76,97 +79,95 @@ fn run() -> Result<i32, Message> {
     }
     let mut ntp = Ntp::new(server);
     if let Err(e) = ntp.resolve() {
-        eprintln!("ntpd: {server}: {e}");
-        return Ok(1);
+        esayln!("ntpd: ", server, ": ", &e);
+        return Word::ONE;
     }
     let best = ntp.round();
     for s in &ntp.sources {
-        match &s.last {
+        match s.last {
             Ok(()) if mode == Mode::Show => {
                 let x = s.sample();
-                println!(
-                "{}: offset {} s, delay {} s, stratum {}",
-                ntp.name(s.ip),
-                seconds(x.offset),
-                seconds(x.delay),
-                x.stratum
-                )
+                let (name, stratum) = (ntp.name(s.ip), Word::from(x.stratum));
+                sayln!(name, ": offset ", Secs(x.offset), " s, delay ", Secs(x.delay), " s, stratum ", stratum);
             }
             Ok(()) => {}
-            Err(e) => eprintln!("ntpd: {}: {e}", ntp.name(s.ip)),
+            Err(e) => esayln!("ntpd: ", ntp.name(s.ip), ": ", e),
         }
     }
     match best {
-        None => Ok(1),
-        Some(_) if mode == Mode::Show => Ok(0),
+        None => Word::ONE,
+        Some(_) if mode == Mode::Show => Word::ZERO,
         Some(i) => match ntp.step(i) {
-            Ok(()) => Ok(0),
-            Err(e) => {
-                eprintln!("ntpd: {e}");
-                Ok(1)
-            }
+            Ok(()) => Word::ZERO,
+            Err(e) => cannot_set(&e),
         },
     }
 }
 
+/// The clock may not be set: say so, and exit with 1.
+fn cannot_set(e: &io::Error) -> Word {
+    esayln!("ntpd: setting the clock: ", e);
+    Word::ONE
+}
+
 /// Ask, step, serve status until the next round, for ever: an exit only
 /// when the clock may not be set, which asking again will not change.
-fn daemon(server: &str) -> Result<i32, Message> {
+fn daemon(server: &str) -> Word {
     let mut ntp = Ntp::new(server);
     // Without the name (another ntpd has it) it still keeps time.
-    let serving = sys::register(b"ntp\0", sys::NTP_PROTOCOL).is_ok();
-    let mut failures = 0;
+    let serving = sys::register_w(b"ntp\0", word::NTP_PROTOCOL).is_ok();
+    let mut failures = Word::ZERO;
     loop {
         let answered = match ntp.resolve() {
             Ok(()) => ntp.round(),
             Err(e) => {
-                ntp.failure = format!("{e}");
+                ntp.failure = e.description();
                 None
             }
         };
         let wait = match answered {
             Some(i) => {
-                let loud = !ntp.synced || ntp.sources[i].sample().offset.abs() >= STEP_LOUD;
-                if loud {
-                    ntp.step(i)?;
-                } else {
-                    ntp.step_quietly(i)?;
+                let loud = !ntp.synced || abs(ntp.sources[i].sample().offset) >= STEP_LOUD;
+                let stepped = if loud { ntp.step(i) } else { ntp.step_quietly(i) };
+                if let Err(e) = stepped {
+                    return cannot_set(&e);
                 }
-                failures = 0;
+                failures = Word::ZERO;
                 POLL
             }
             None => {
-                failures += 1;
+                failures = failures + Word::ONE;
                 if failures == QUIET {
-                    eprintln!("ntpd: {}: {}", server, ntp.failure);
+                    esayln!("ntpd: ", server, ": ", ntp.failure);
                 }
                 RETRY
             }
         };
         ntp.poll = wait;
-        let until = sys::ticks() + wait;
+        let until = sys::ticks_w() + DWord::from(wait);
         if !serving {
-            sys::sleep_until(until);
+            sys::sleep_until_w(until);
             continue;
         }
-        sys::alarm_until(until);
+        sys::alarm_until_w(until);
         loop {
-            match sys::receive() {
-                Received::Notice { note, .. } if note == sys::NOTE_ALARM => break,
-                Received::Notice { .. } => {}
-                Received::Call { from, words } => {
+            match sys::receive_w() {
+                ReceivedW::Notice { note, .. } if note == word::NOTE_ALARM => break,
+                ReceivedW::Notice { .. } => {}
+                ReceivedW::Call { from, words } => {
                     let r = match words {
-                        [op, at, size] if op == sys::NTP_STATUS => {
+                        [op, at, size, _] if op == word::NTP_STATUS => {
                             let text = ntp.status();
-                            let n = text.len().min(size.max(0) as usize);
-                            match sys::copy_out(from, &text.as_bytes()[..n], at) {
-                                Ok(()) => n as i32,
-                                Err(e) => e.raw_os_error().unwrap_or(sys::E_FAULT),
+                            // A size below 0 is none.
+                            let n = text.len().min(size.to_usize().unwrap_or(0));
+                            match sys::copy_out_w(from, &text[..n], at) {
+                                Ok(()) => sys::len_w(n),
+                                Err(e) => e.raw_os_error().map_or(word::E_FAULT, |c| Word::new(c.into())),
                             }
                         }
-                        _ => sys::E_INVAL,
+                        _ => word::E_INVAL,
                     };
-                    let _ = sys::reply(from, r);
+                    let _ = sys::reply_w(from, r);
                 }
             }
         }
@@ -176,8 +177,8 @@ fn daemon(server: &str) -> Result<i32, Message> {
 /// What one exchange with a server found.
 #[derive(Clone, Copy)]
 struct Sample {
-    offset: i64, // µs to add to the clock
-    delay: i64,  // µs there and back, less the server's time
+    offset: DWord, // µs to add to the clock
+    delay: DWord,  // µs there and back, less the server's time
     stratum: u8,
     refid: [u8; 4],
 }
@@ -185,11 +186,11 @@ struct Sample {
 /// One address of the server, and how it has answered.
 struct Source {
     ip: Ipv4Addr,
-    reach: u32,     // the last 8 rounds, the newest lowest: 1 for an answer
-    when: Option<Instant>, // its last answer, by the monotonic clock
-    last: Result<(), Message>, // how its last round went
-    good: Option<Sample>, // its last answer
-    selected: bool, // its offset set the clock last
+    reach: Word,                    // the last 8 rounds as 8 bits, the newest lowest: 1 for an answer
+    when: Option<Instant>,          // its last answer, by the monotonic clock
+    last: Result<(), &'static str>, // how its last round went
+    good: Option<Sample>,           // its last answer
+    selected: bool,                 // its offset set the clock last
 }
 
 impl Source {
@@ -203,9 +204,9 @@ struct Ntp<'a> {
     server: &'a str,
     sources: Vec<Source>,
     synced: bool,
-    stepped: Option<(Instant, i64)>, // when the clock was last stepped, and by how much (µs)
-    poll: i64,
-    failure: String, // why the last round failed
+    stepped: Option<(Instant, DWord)>, // when the clock was last stepped, and by how much (µs)
+    poll: Word,
+    failure: &'static str, // why the last round failed
 }
 
 impl<'a> Ntp<'a> {
@@ -215,15 +216,15 @@ impl<'a> Ntp<'a> {
             sources: Vec::new(),
             synced: false,
             stepped: None,
-            poll: 0,
-            failure: String::new(),
+            poll: Word::ZERO,
+            failure: "",
         }
     }
 
     /// Look the server up while no source has answered for 8 rounds:
     /// pools hand out other addresses, and the network may have come up.
     fn resolve(&mut self) -> io::Result<()> {
-        if !self.sources.is_empty() && self.sources.iter().any(|s| s.reach != 0) {
+        if !self.sources.is_empty() && self.sources.iter().any(|s| s.reach != Word::ZERO) {
             return Ok(());
         }
         let ips = match self.server.parse::<Ipv4Addr>() {
@@ -235,9 +236,9 @@ impl<'a> Ntp<'a> {
             .take(SOURCES)
             .map(|ip| Source {
                 ip,
-                reach: 0,
+                reach: Word::ZERO,
                 when: None,
-                last: Err(Message::new("not asked yet")),
+                last: Err("not asked yet"),
                 good: None,
                 selected: false,
             })
@@ -258,17 +259,17 @@ impl<'a> Ntp<'a> {
                 _ => false,
             };
             let s = &mut self.sources[i];
-            s.reach = (s.reach << 1) & 0xff;
+            s.reach = (s.reach * Word::new(2)) % Word::new(256);
             s.selected = false;
             match got {
                 Ok(sample) => {
-                    s.reach |= 1;
+                    s.reach = s.reach + Word::ONE;
                     s.when = Some(Instant::now());
                     s.good = Some(sample);
                     s.last = Ok(());
                 }
                 Err(e) => {
-                    self.failure = format!("{e}");
+                    self.failure = e;
                     s.last = Err(e);
                 }
             }
@@ -280,16 +281,16 @@ impl<'a> Ntp<'a> {
     }
 
     /// Step the clock by what source `i` found, and say so.
-    fn step(&mut self, i: usize) -> Result<(), Message> {
+    fn step(&mut self, i: usize) -> io::Result<()> {
         self.step_quietly(i)?;
         let s = &self.sources[i];
-        println!("ntpd: clock stepped by {} s ({})", seconds(s.sample().offset), self.name(s.ip));
+        sayln!("ntpd: clock stepped by ", Secs(s.sample().offset), " s (", self.name(s.ip), ")");
         Ok(())
     }
 
-    fn step_quietly(&mut self, i: usize) -> Result<(), Message> {
+    fn step_quietly(&mut self, i: usize) -> io::Result<()> {
         let offset = self.sources[i].sample().offset;
-        clock::step_clock(offset).map_err(|e| Message::new(format!("setting the clock: {e}")))?;
+        clock::step_clock_w(offset)?;
         self.sources[i].selected = true;
         self.synced = true;
         self.stepped = Some((Instant::now(), offset));
@@ -297,9 +298,8 @@ impl<'a> Ntp<'a> {
     }
 
     /// An address as the server's: with its name, when that was not it.
-    fn name(&self, ip: Ipv4Addr) -> String {
-        let ip = ip.to_string();
-        if ip == self.server { ip } else { format!("{} {ip}", self.server) }
+    fn name(&self, ip: Ipv4Addr) -> Name<'a> {
+        Name { server: self.server, ip }
     }
 
     /// NTP_STATUS: a line of words for the daemon, then one per source.
@@ -308,50 +308,98 @@ impl<'a> Ntp<'a> {
     /// STEPPED-AT and WHEN are Unix seconds, 0 for never; REACH is the
     /// last 8 rounds as a number, 1 bits for answers; REFID is the
     /// server's reference, "-" when it has said none.
-    fn status(&self) -> String {
-        let mut out = String::new();
+    fn status(&self) -> Vec<u8> {
         // Moments are kept on the monotonic clock, which the steps do
         // not move, and told as the time of day now less how long ago.
-        let today = now().div_euclid(MICROS);
-        let unix = |t: Option<Instant>| t.map_or(0, |t| today - t.elapsed().as_secs().to_i64());
+        let today = SystemTime::now().unix_seconds_w();
+        let unix = |t: Option<Instant>| t.map_or(Word::ZERO, |t| today - t.elapsed().as_secs());
         let (at, by) = match self.stepped {
             Some((t, by)) => (unix(Some(t)), by),
-            None => (0, 0),
+            None => (Word::ZERO, DWord::ZERO),
         };
-        let _ = writeln!(out, "server {} {} {} {at} {by}", self.server, self.poll, self.synced as u8);
+        // Each line is short, but the name may be long: a line at a time.
+        let mut out = Vec::new();
+        let mut line = Line::new();
+        say!(line; "server ", self.server, " ", self.poll, " ", flag(self.synced), " ", at, " ", by, "\n");
+        out.extend_from_slice(line.as_bytes());
         for s in &self.sources {
-            let (stratum, offset, delay, refid) = match &s.good {
-                Some(x) => (x.stratum, x.offset, x.delay, refid(x)),
-                None => (0, 0, 0, String::from("-")),
+            let mut line = Line::new();
+            line.str("source ").ip(s.ip);
+            match &s.good {
+                Some(x) => say!(line; " ", Word::from(x.stratum)),
+                None => say!(line; " 0"),
             };
-            let _ = writeln!(
-                out,
-                "source {} {stratum} {} {} {offset} {delay} {} {refid}",
-                s.ip, s.reach, unix(s.when), s.selected as u8
-            );
+            say!(line; " ", s.reach, " ", unix(s.when), " ");
+            match &s.good {
+                Some(x) => say!(line; x.offset, " ", x.delay, " ", flag(s.selected), " ", RefId(x)),
+                None => say!(line; "0 0 ", flag(s.selected), " -"),
+            };
+            line.str("\n");
+            out.extend_from_slice(line.as_bytes());
         }
         out
     }
 }
 
+fn flag(b: bool) -> Word {
+    if b { Word::ONE } else { Word::ZERO }
+}
+
+fn abs(d: DWord) -> DWord {
+    if d < DWord::ZERO { -d } else { d }
+}
+
+/// An address as the server's: the address alone when the server was
+/// named by it, else the name and then the address.
+struct Name<'a> {
+    server: &'a str,
+    ip: Ipv4Addr,
+}
+
+impl Piece for Name<'_> {
+    fn emit_to(&self, line: &mut Line) {
+        if self.server.parse::<Ipv4Addr>() != Ok(self.ip) {
+            line.str(self.server).str(" ");
+        }
+        line.ip(self.ip);
+    }
+}
+
+/// µs as seconds with a sign and six decimals: +0.004213.
+struct Secs(DWord);
+
+impl Piece for Secs {
+    fn emit_to(&self, line: &mut Line) {
+        line.str(if self.0 < DWord::ZERO { "-" } else { "+" });
+        let (us, million) = (abs(self.0), DWord::from(MICROS));
+        line.emit(us / million).str(".").emit(Pad0((us % million).words().1, 6));
+    }
+}
+
 /// A server's reference: four letters for stratum 1 (a clock, such as
 /// GPS), the address of its own server above.
-fn refid(x: &Sample) -> String {
-    let r = x.refid;
-    if x.stratum == 1 {
-        let text: String = r.iter().take_while(|&&c| c != 0).map(|&c| {
-            if c.is_ascii_graphic() { c as char } else { '?' }
-        }).collect();
-        if text.is_empty() { String::from("-") } else { text }
-    } else {
-        Ipv4Addr::new(r[0], r[1], r[2], r[3]).to_string()
+struct RefId<'a>(&'a Sample);
+
+impl Piece for RefId<'_> {
+    fn emit_to(&self, line: &mut Line) {
+        let r = self.0.refid;
+        if self.0.stratum != 1 {
+            line.ip(Ipv4Addr::new(r[0], r[1], r[2], r[3]));
+        } else if r[0] == 0 {
+            line.str("-");
+        } else {
+            for &c in r.iter().take_while(|&&c| c != 0) {
+                line.byte(if c.is_ascii_graphic() { c } else { b'?' });
+            }
+        }
     }
 }
 
 /// Ask `ip` the time, TRIES times at most.
-fn exchange(ip: Ipv4Addr) -> Result<Sample, Message> {
-    let mut socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
-    socket.set_read_timeout_ticks(Some(WAIT))?;
+fn exchange(ip: Ipv4Addr) -> Result<Sample, &'static str> {
+    let server = SocketAddrV4::new(ip, 123); // NTP's port
+    let mut socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(|e| e.description())?;
+    socket.set_read_timeout_ticks_w(Some(WAIT)).map_err(|e| e.description())?;
     let mut got = [0u8; 68]; // 48, or 68 with a key and digest
     for _ in 0..TRIES {
         // The transmit time goes out as it is and must come back as the
@@ -359,30 +407,30 @@ fn exchange(ip: Ipv4Addr) -> Result<Sample, Message> {
         let t1 = now();
         let sent = Instant::now();
         let query = request(t1);
-        socket.send_to(&query, (ip, PORT))?;
+        socket.send_to(&query, server).map_err(|e| e.description())?;
         loop {
             match socket.recv_from(&mut got) {
-                Ok((n, from)) if from == net::SocketAddrV4::new(ip, PORT) => {
+                Ok((n, from)) if from == server => {
                     // The round trip by the monotonic clock: steady
                     // whatever happens to the time of day meanwhile.
                     let t4 = t1 + micros_of(sent.elapsed());
                     match answer(&got[..n], &query[40..48], t1, t4) {
                         Ok(Some(sample)) => return Ok(sample),
                         Ok(None) => {} // not ours
-                        Err(e) => return Err(Message::new(e)),
+                        Err(e) => return Err(e),
                     }
                 }
                 Ok(_) => {}
                 Err(e) if e.kind() == io::ErrorKind::TimedOut => break,
-                Err(e) => return Err(e.into()),
+                Err(e) => return Err(e.description()),
             }
         }
     }
-    Err(Message::new("no answer"))
+    Err("no answer")
 }
 
 /// A client request: version 4, mode 3 (client), the transmit time t1.
-fn request(t1: i64) -> [u8; 48] {
+fn request(t1: DWord) -> [u8; 48] {
     let mut packet = [0u8; 48];
     packet[0] = (4 << 3) | 3;
     packet[40..48].copy_from_slice(&timestamp(t1));
@@ -391,7 +439,7 @@ fn request(t1: i64) -> [u8; 48] {
 
 /// What a server's answer says, None when it does not answer `sent` (our
 /// transmit timestamp), an error when it does but will not serve.
-fn answer(p: &[u8], sent: &[u8], t1: i64, t4: i64) -> Result<Option<Sample>, &'static str> {
+fn answer(p: &[u8], sent: &[u8], t1: DWord, t4: DWord) -> Result<Option<Sample>, &'static str> {
     if p.len() < 48 || p[0] & 7 != 4 || p[24..32] != *sent {
         return Ok(None);
     }
@@ -407,7 +455,7 @@ fn answer(p: &[u8], sent: &[u8], t1: i64, t4: i64) -> Result<Option<Sample>, &'s
     if p[40..48] == [0; 8] {
         return Err("the server sent no time");
     }
-    let offset = ((t2 - t1) + (t3 - t4)) / 2;
+    let offset = ((t2 - t1) + (t3 - t4)) / DWord::from(Word::new(2));
     let delay = (t4 - t1) - (t3 - t2);
     Ok(Some(Sample {
         offset,
@@ -418,44 +466,61 @@ fn answer(p: &[u8], sent: &[u8], t1: i64, t4: i64) -> Result<Option<Sample>, &'s
 }
 
 /// A duration in µs.
-fn micros_of(d: Duration) -> i64 {
-    d.as_secs().to_i64() * MICROS + d.subsec_micros().to_i64()
+fn micros_of(d: Duration) -> DWord {
+    DWord::from(d.as_secs()) * DWord::from(MICROS) + DWord::from(d.subsec_micros())
 }
 
 /// The time of day in µs since the Unix epoch.
-fn now() -> i64 {
+fn now() -> DWord {
     let t = SystemTime::now();
-    let d = match t.duration_since(clock::UNIX_EPOCH) {
-        Ok(d) => micros_of(d),
-        Err(e) => -micros_of(e.duration()),
-    };
-    d
+    DWord::from(t.unix_seconds_w()) * DWord::from(MICROS) + DWord::from(t.subsec_nanos_w() / Word::new(1000))
 }
 
 /// µs since the Unix epoch as an NTP timestamp: seconds since 1900 in 32
 /// bits, then the fraction of a second in 32.
-fn timestamp(us: i64) -> [u8; 8] {
-    let secs = us.div_euclid(MICROS);
-    let frac = ((us.rem_euclid(MICROS) as u64) << 32) / MICROS as u64;
+fn timestamp(us: DWord) -> [u8; 8] {
+    let million = DWord::from(MICROS);
+    // Rounded down, so that the fraction is never below 0.
+    let (mut secs, mut part) = (us / million, us % million);
+    if part < DWord::ZERO {
+        secs = secs - DWord::ONE;
+        part = part + million;
+    }
+    // A SystemTime's seconds are a word.
+    let secs = (secs.to_word().unwrap_or(Word::ZERO) + NTP_UNIX).rem_euclid(B32);
+    // µs × 2^32 / 10^6 is µs × 4294.967296: in two parts, so that no
+    // product outgrows a word.
+    let part = part.words().1;
+    let frac = part * Word::new(4294) + part * Word::new(967_296) / MICROS;
     let mut out = [0u8; 8];
-    out[..4].copy_from_slice(&((secs + NTP_UNIX) as u32).to_be_bytes());
-    out[4..].copy_from_slice(&(frac as u32).to_be_bytes());
+    out[..4].copy_from_slice(&be32(secs));
+    out[4..].copy_from_slice(&be32(frac));
     out
 }
 
 /// An NTP timestamp as µs since the Unix epoch. Its seconds wrap in
 /// 2036; one with the top bit clear is taken to be after that (RFC 4330,
 /// section 3), which holds until 2104.
-fn micros(t: &[u8]) -> i64 {
-    let secs = u32::from_be_bytes([t[0], t[1], t[2], t[3]]) as i64;
-    let frac = u32::from_be_bytes([t[4], t[5], t[6], t[7]]) as u64;
-    let secs = if secs < 1 << 31 { secs + (1 << 32) } else { secs };
-    (secs - NTP_UNIX) * MICROS + ((frac * MICROS as u64) >> 32) as i64
+fn micros(t: &[u8]) -> DWord {
+    let secs = from_be(&t[..4]);
+    let secs = if secs < Word::new(1 << 31) { secs + B32 } else { secs };
+    let million = DWord::from(MICROS);
+    // The fraction's µs, rounded down: frac × 10^6 / 2^32.
+    let frac = DWord::from(from_be(&t[4..8])) * million / DWord::from(B32);
+    DWord::from(secs - NTP_UNIX) * million + frac
 }
 
-/// µs as seconds with a sign and six decimals: +0.004213.
-fn seconds(us: i64) -> String {
-    let sign = if us < 0 { '-' } else { '+' };
-    let us = us.abs();
-    format!("{sign}{}.{:06}", us / MICROS, us % MICROS)
+/// Bytes, the highest first, as a number.
+fn from_be(b: &[u8]) -> Word {
+    b.iter().fold(Word::ZERO, |n, &b| n * Word::new(256) + Word::from(b))
+}
+
+/// `n`, 0 to 2^32 - 1, as four bytes, the highest first.
+fn be32(n: Word) -> [u8; 4] {
+    let (mut out, mut n) = ([0u8; 4], n);
+    for b in out.iter_mut().rev() {
+        *b = (n % Word::new(256)).to_u8().unwrap_or(0);
+        n = n / Word::new(256);
+    }
+    out
 }

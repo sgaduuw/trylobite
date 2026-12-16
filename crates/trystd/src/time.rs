@@ -2,7 +2,7 @@
 //! (SYS_MONOTONIC), for measuring how long something takes;
 //! `SystemTime::now()` reads the time of day (SYS_CLOCK), and
 //! `duration_since` measures from `UNIX_EPOCH` or any other moment.
-//! `step_clock` moves the time of day, for sbin/ntpd.
+//! `step_clock_w` moves the time of day, for sbin/ntpd.
 //!
 //! The time of day jumps when it is stepped; an `Instant` does not: it
 //! counts real time since the machine started, steadily, to the
@@ -14,7 +14,7 @@
 
 use core::fmt;
 
-use trynum::Word;
+use trynum::{DWord, Word};
 
 use crate::sys::{self, word};
 
@@ -208,29 +208,6 @@ impl core::ops::Sub<Instant> for Instant {
 /// starts with it. (Not in std.)
 pub fn uptime() -> Duration {
     Instant::now().0
-}
-
-const MICROS: i64 = 1_000_000;
-
-/// Move the time of day by `micros` microseconds, later when positive
-/// (SYS_STEPCLOCK). Not in std, which cannot set the clock. Only a
-/// process init started may (PermissionDenied for the rest): the
-/// servers and the programs /etc/init names, such as sbin/ntpd.
-pub fn step_clock(micros: i64) -> crate::io::Result<()> {
-    let mut secs = micros / MICROS; // both towards 0, so of one sign
-    let mut us = (micros % MICROS) as i32;
-    // The call takes an i32 of seconds: a step of more than 68 years
-    // goes in parts.
-    let most = i32::MAX as i64;
-    loop {
-        let part = if secs > most { most } else if secs < -most { -most } else { secs };
-        crate::sys::check(crate::sys::call(crate::sys::SYS_STEPCLOCK, &[part as i32, us]))?;
-        secs -= part;
-        us = 0;
-        if secs == 0 {
-            return Ok(());
-        }
-    }
 }
 
 /// A moment in wall-clock time: seconds and nanoseconds since the Unix
@@ -490,9 +467,18 @@ impl SystemTime {
     }
 }
 
-/// `step_clock` with a word of microseconds.
-pub fn step_clock_w(micros: Word) -> crate::io::Result<()> {
-    step_clock(micros.to_i64())
+/// Move the time of day by `micros` microseconds, later when positive
+/// (SYS_STEPCLOCK): a double word, for a word of microseconds is only
+/// 44 days, and a clock not yet set is off by decades. Not in std, which
+/// cannot set the clock. Only a process init started may
+/// (PermissionDenied for the rest): the servers and the programs
+/// /etc/init names, such as sbin/ntpd.
+pub fn step_clock_w(micros: DWord) -> crate::io::Result<()> {
+    let million = DWord::from(Word::new(1_000_000));
+    // Both toward 0, so of one sign, as the kernel takes them.
+    let (secs, us) = (micros / million, micros % million);
+    let secs = secs.to_word().ok_or_else(|| crate::io::Error::from_raw_w(word::E_INVAL))?;
+    sys::check_w(sys::call_w(word::SYS_STEPCLOCK, &[secs, us.words().1])).map(|_| ())
 }
 
 impl Utc {

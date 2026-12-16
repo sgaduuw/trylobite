@@ -43,7 +43,7 @@ crates/trystd/src/thread.rs	alloc-other	3
 crates/trystd/src/thread.rs	fmt-macro	1
 crates/trystd/src/thread.rs	int-binary	14
 crates/trystd/src/time.rs	core-fmt	4
-crates/trystd/src/time.rs	int-binary	38
+crates/trystd/src/time.rs	int-binary	32
 kernel/rust/trykern/src/boot.rs	int-binary	14
 kernel/rust/trykern/src/console.rs	int-binary	10
 kernel/rust/trykern/src/console.rs	unsafe-no-safety	2
@@ -89,9 +89,6 @@ sbin/ifconfig/main.rs	int-binary	5
 sbin/nologin/main.rs	int-binary	1
 sbin/ntpctl/main.rs	fmt-macro	15
 sbin/ntpctl/main.rs	int-binary	9
-sbin/ntpd/main.rs	core-fmt	1
-sbin/ntpd/main.rs	fmt-macro	14
-sbin/ntpd/main.rs	int-binary	34
 sbin/sshd/main.rs	alloc-other	6
 sbin/telnetd/main.rs	alloc-other	4
 sbin/telnetd/main.rs	int-binary	10

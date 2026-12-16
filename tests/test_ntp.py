@@ -98,6 +98,16 @@ def test_ntpd_from_etc_init_sets_the_clock(shell):
     ), out
 
 
+def test_ntpd_steps_the_clock_past_a_word_of_microseconds(shell):
+    # 4,000,000 s is past H27 µs (44 days), the most a word of µs holds.
+    etc_init = "pipe\nnet\nip\n/bin/ntpsd 4000000\n/sbin/ntpd 10.0.0.2\n"
+    out = session(shell, "sleep 5000000\ndate +%F\n", etc_init)
+    assert re.search(
+        r"ntpd: clock stepped by \+4000000\.[0-4]\d{5} s \(10\.0\.0\.2\)\n", out
+    ), out
+    assert re.search(r"\$ date \+%F\n2027-01-13\n", out), out
+
+
 def test_ntpctl_shows_a_source_that_does_not_answer(shell):
     etc_init = "pipe\nnet\nip\n/sbin/ntpd 10.0.0.9\n"
     out = session(shell, "sleep 9000000\nntpctl -s all\n", etc_init)
