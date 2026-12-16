@@ -100,7 +100,6 @@ tests/dirgrab.rs	int-binary	7
 tests/fill.rs	int-binary	5
 tests/mkmode.rs	int-binary	2
 tests/modegrab.rs	int-binary	3
-tests/ntpsd.rs	int-binary	8
 tests/rcclone.rs	fmt-macro	1
 tests/rcclone.rs	int-binary	1
 tests/rclock.rs	fmt-macro	3

@@ -37,6 +37,8 @@ def test_ntpd_asks_and_only_init_s_programs_set_the_clock(shell):
     out = session(
         shell,
         "ntpsd 3600 | ntpd -n 10.0.0.2\n"
+        "ntpsd -3600 | ntpd -n 10.0.0.2\n"
+        "ntpsd 4000000 | ntpd -n 10.0.0.2\n"
         "ntpsd 60 | ntpd -q 10.0.0.2\n"
         "ntpsd kiss | ntpd -n 10.0.0.2\n"
         "ntpd -q 10.0.0.2\n"
@@ -48,6 +50,11 @@ def test_ntpd_asks_and_only_init_s_programs_set_the_clock(shell):
         r"\$ ntpsd 3600 \| ntpd -n 10\.0\.0\.2\n"
         # Off by the server's hour, give or take half the way there and back.
         r"10\.0\.0\.2: offset \+3600\.0\d{5} s, delay \+0\.\d{6} s, stratum 2\n"
+        # Behind, and further ahead than a word of µs (H27 µs is 44 days).
+        r"\$ ntpsd -3600 \| ntpd -n 10\.0\.0\.2\n"
+        r"10\.0\.0\.2: offset -3599\.9\d{5} s, delay \+0\.\d{6} s, stratum 2\n"
+        r"\$ ntpsd 4000000 \| ntpd -n 10\.0\.0\.2\n"
+        r"10\.0\.0\.2: offset \+4000000\.0\d{5} s, delay \+0\.\d{6} s, stratum 2\n"
         # What the shell runs may ask, but not set the clock.
         r"\$ ntpsd 60 \| ntpd -q 10\.0\.0\.2\n"
         r"ntpd: setting the clock: not allowed\nsh: exit 1\n"
