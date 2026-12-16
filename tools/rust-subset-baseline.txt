@@ -31,8 +31,8 @@ crates/trystd/src/net.rs	core-fmt	10
 crates/trystd/src/net.rs	fmt-macro	2
 crates/trystd/src/net.rs	int-binary	56
 crates/trystd/src/os.rs	int-binary	30
-crates/trystd/src/process.rs	core-fmt	7
-crates/trystd/src/process.rs	fmt-macro	6
+crates/trystd/src/process.rs	core-fmt	4
+crates/trystd/src/process.rs	fmt-macro	4
 crates/trystd/src/process.rs	int-binary	50
 crates/trystd/src/random.rs	int-binary	3
 crates/trystd/src/signal.rs	int-binary	24

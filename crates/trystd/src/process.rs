@@ -742,18 +742,15 @@ impl<T: Termination> Termination for io::Result<T> {
     }
 }
 
-/// Said through core::fmt, as before: the programs that return a
-/// `Message` (fetch, httpd, ntpd) carry core::fmt anyway, so a report
-/// without it only adds to them (some 200 trytes each through a `Line`,
-/// more to say a long message whole). It loses core::fmt with them
-/// (#223's PR 6).
+/// Said in one write, not through a `Line`: a message may be longer
+/// than one holds, and is said whole.
 impl<T: Termination> Termination for Result<T, Message> {
     fn report(self) -> i32 {
         match self {
             Ok(t) => t.report(),
             Err(m) => {
-                let name = program_name();
-                crate::eprintln!("{name}: {m}");
+                let said = [program_name(), ": ", &m.0, "\n"].concat();
+                let _ = io::stderr().write_all(said.as_bytes());
                 1
             }
         }
@@ -770,12 +767,6 @@ impl Message {
     }
 }
 
-impl fmt::Display for Message {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
 /// A message on a `Line`, for a program to say without core::fmt.
 impl io::Piece for &Message {
     #[inline]
@@ -784,8 +775,9 @@ impl io::Piece for &Message {
     }
 }
 
+/// The error's description, as `main!` says an `io::Error`.
 impl From<io::Error> for Message {
     fn from(e: io::Error) -> Message {
-        Message(alloc::format!("{e}"))
+        Message::new(e.description())
     }
 }
