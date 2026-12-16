@@ -77,10 +77,7 @@ kernel/rust/trykern/src/trytes.rs	unsafe-no-safety	4
 kernel/rust/trykern/src/wait.rs	int-binary	4
 kernel/rust/trykern/src/word.rs	int-binary	9
 kernel/rust/trykern/src/word.rs	unsafe-no-safety	8
-sbin/httpd/main.rs	alloc-other	6
-sbin/httpd/main.rs	core-fmt	1
-sbin/httpd/main.rs	fmt-macro	19
-sbin/httpd/main.rs	int-binary	26
+sbin/httpd/main.rs	alloc-other	3
 sbin/sshd/main.rs	alloc-other	6
 sbin/telnetd/main.rs	alloc-other	4
 tests/dhcpsd.rs	int-binary	2
