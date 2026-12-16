@@ -6,7 +6,7 @@
 #![no_std]
 
 use core::sync::atomic::{AtomicBool, Ordering};
-use trynum::DWord;
+use trynum::{DWord, Word};
 use trystd::prelude::*;
 use trystd::os;
 use trystd::signal::{self, Handler};
@@ -70,5 +70,32 @@ fn run() -> io::Result<()> {
     let now = sys::ticks();
     let now_w = sys::ticks_w();
     println!("info {} hart {}", info > H27 && info <= now, hart > H27_W && hart <= now_w);
+
+    // The word time calls, past +H27: the high word is 1 now, so a time
+    // given with its two words swapped is long past, and wakes at once.
+    let (short, window) = (DWord::from(Word::new(50_000)), DWord::from(Word::new(1_000_000)));
+    let until = sys::ticks_w() + short;
+    sys::sleep_until_w(until);
+    let woke = sys::ticks_w();
+    sayln!("slept_w ", yes(woke >= until), " ", yes(woke < until + window));
+
+    // A notice alarm across the low word's next wrap, where the high
+    // word goes from 1 to 2, as the i64 alarm crossed +H27. It rings at
+    // 2 * 3^27 + 1, so swapped words ask for 3^27 + 2, long past, and it
+    // rings at once; a negative time would cancel it instead.
+    let wrap = DWord::from_words(Word::new(2), Word::MIN);
+    sys::sleep_until_w(wrap - window);
+    sys::sleep_until_w(wrap - DWord::from(Word::new(100_000)));
+    let set = sys::ticks_w();
+    let ring = DWord::from_words(Word::new(2), Word::ONE);
+    sys::alarm_until_w(ring);
+    let noted = matches!(sys::receive_w(), sys::ReceivedW::Notice { note, .. } if note == sys::word::NOTE_ALARM);
+    let rang = sys::ticks_w();
+    sayln!("alarm_w ", yes(noted && set < wrap), " ", yes(rang >= ring), " ", yes(rang < ring + window));
     Ok(())
+}
+
+/// A bool as println! says it.
+fn yes(b: bool) -> &'static str {
+    if b { "true" } else { "false" }
 }
