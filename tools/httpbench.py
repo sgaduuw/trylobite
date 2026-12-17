@@ -35,6 +35,23 @@ default is `small`. Each run reports requests a second, MB a second, the
 median and 99th percentile of latency, errors, and the CPU time of
 detrytus (RUSAGE_CHILDREN, the whole run) and of this client.
 
+`huge1` and `huge4` fetch huge.bin, 150 MiB (157,286,400 bytes), with 1 and
+4 clients. They are opt-in: never in the default workloads, no test builds
+the file in memory or on a disk (one streams its bytes through a hash, in
+1 MiB pieces, to pin them), and the file is made and put on the disk only
+when one is named.
+A fetch takes minutes at threads' default device latency (about 0.7 MB/s,
+215 s), so a window cannot work: a counted workload has each client fetch
+the file `--fetches` times (2; NAME=PATH:CLIENTS:COUNTx for another), with
+no warm-up, and its rate is the bytes over the time from the first
+request's start to the last one's end. A client waits REQUEST_TIMEOUT
+plus the time the clients sharing the guest need at 100 kB/s (patience).
+The file needs about 7,991 blocks, which `make`'s 243 do not hold and the
+file system cannot grow into: build a disk for it, and httpbench says
+what if the one it is given has no room (RoomError):
+
+    make BLOCKS=8400 DISK=disk-huge.img httpbench HTTPBENCH="--workload huge1"
+
 A matrix, to compare configurations on a host whose speed moves:
 
     tools/httpbench.py disk.img --rounds 7 --baseline rounds1 \\
@@ -78,7 +95,7 @@ import sys
 import tempfile
 import time
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -94,13 +111,25 @@ SEED = 1958  # the file set's bytes
 RECHECK = "recheck=86400\n"  # a kept file sent without a look-up for a day
 SERVICES = ["dhcp", "httpd"]
 READY_PATH = "/small.html"
-SIZES = {"small.html": 1024, "page.html": 56 * 1024, "big.bin": 1_476_822}
-WORKLOADS = {  # name: path, clients, seconds
+HUGE = "huge.bin"
+SIZES = {
+    "small.html": 1024,
+    "page.html": 56 * 1024,
+    "big.bin": 1_476_822,
+    HUGE: 150 * 1024 * 1024,  # opt-in: not in the default file set
+}
+FETCHES = 2  # what each client of a huge workload fetches, by default
+WORKLOADS = {  # name: path, clients, seconds (and fetches, for a counted one)
     "small": ("/small.html", 8, 10.0),
     "big1": ("/big.bin", 1, 5.0),
     "big4": ("/big.bin", 4, 5.0),
+    "huge1": ("/huge.bin", 1, 0.0, FETCHES),
+    "huge4": ("/huge.bin", 4, 0.0, FETCHES),
 }
+DEFAULT_WORKLOADS = ["small"]  # huge is never among them: it is opt-in
 REQUEST_TIMEOUT = 30.0  # seconds a client waits on one answer
+SLOWEST = 100_000.0  # bytes a second a counted workload's patience allows for
+MARGIN_BLOCKS = 16  # blocks past a disk's files for the services and the tree
 IDLE_REUSE = 1.0  # seconds idle after which a kept connection is not trusted
 STDERR_TAIL = 2000  # characters of detrytus' stderr kept with a failed run
 
@@ -147,16 +176,98 @@ def html(rng: random.Random, title: str, size: int) -> bytes:
     return (head + text + tail).encode("ascii")
 
 
+def huge_chunks(size: int | None = None, chunk: int = 1 << 20) -> Iterator[bytes]:
+    """The bytes of huge.bin in pieces, from the fixed seed (used by the
+    tests, which hash all 150 MiB without holding it). A chunk a
+    multiple of 4 bytes gives the same stream as huge_bytes does in one
+    piece (the generator hands out 32 bits at a time), so a digest can be
+    taken without holding 150 MiB."""
+    rng = random.Random(SEED)
+    left = SIZES[HUGE] if size is None else size
+    while left > 0:
+        piece = min(chunk, left)
+        yield rng.randbytes(piece)
+        left -= piece
+
+
+def huge_bytes(size: int | None = None) -> bytes:
+    return random.Random(SEED).randbytes(SIZES[HUGE] if size is None else size)
+
+
 def file_set(names: list[str] | None = None) -> dict[str, bytes]:
     """The files the measurements fetch, name to bytes, from a fixed seed:
-    two pages of text and a large binary."""
+    two pages of text and a large binary. huge.bin (150 MiB, its own
+    stream of the seed) is made only when named."""
     rng = random.Random(SEED)  # the year of the first Setun
     made = {
         "small.html": html(rng, "small", SIZES["small.html"]),
         "page.html": html(rng, "page", SIZES["page.html"]),
         "big.bin": rng.randbytes(SIZES["big.bin"]),
     }
+    if names and HUGE in names:
+        made[HUGE] = huge_bytes()
     return {n: made[n] for n in (names or made)}
+
+
+def files_for(workloads: Iterable[tuple], wanted: list[str] | None) -> list[str]:
+    """The files the disk is to hold: `wanted` (else the three that are
+    always made), and huge.bin if a workload fetches it, and only then."""
+    names = list(wanted or ["small.html", "page.html", "big.bin"])
+    if any(w[1] == f"/{HUGE}" for w in workloads) and HUGE not in names:
+        names.append(HUGE)
+    return names
+
+
+# -- the disk for huge --------------------------------------------------------
+
+
+class RoomError(Exception):
+    """A disk with too few free blocks for the files a run would put on it."""
+
+
+def data_blocks(size: int) -> int:
+    """The blocks a file of `size` bytes takes: a tryte a byte, a page of
+    trytes a block (measured: 1,000 pages of a file took 1,000 blocks)."""
+    return -(-size // fs.PAGE)
+
+
+def room_blocks(info: dict) -> int:
+    """The blocks a change may take: the free ones, less the reserve only a
+    change that frees space may take."""
+    return len(info["free"]) - info["reserve"]
+
+
+def reserve_for(blocks: int) -> int:
+    """The blocks tryfs keeps back on a filesystem of `blocks`: RESERVE_BLOCKS
+    (27), or a share of a small one (fs.rs: min(RESERVE_BLOCKS, blocks /
+    RESERVE_SHARE)), so 9 on make's 243 and 27 from 729 up."""
+    return min(fs.L["RESERVE_BLOCKS"], blocks // fs.L["RESERVE_SHARE"])
+
+
+def blocks_to_build(info: dict, sizes: dict[str, int]) -> int:
+    """BLOCKS for a disk that holds what this one does and the files too.
+    The reserve is that of the disk to be built, which depends on its
+    size, so the count is found by taking it again until it holds."""
+    used = info["blocks"] - len(info["free"])
+    need = used + sum(data_blocks(n) for n in sizes.values()) + MARGIN_BLOCKS
+    blocks = need
+    while blocks < need + reserve_for(blocks):
+        blocks = need + reserve_for(blocks)
+    return blocks
+
+
+def check_room(info: dict, sizes: dict[str, int]) -> None:
+    """RoomError, saying what to build, if the files do not fit. The
+    default disk (make's 243 blocks) holds a megabyte or two; the file
+    system cannot grow, so a disk for huge is built big: `make
+    BLOCKS=N DISK=disk-huge.img httpbench HTTPBENCH=...`."""
+    need = sum(data_blocks(n) for n in sizes.values()) + MARGIN_BLOCKS
+    if need > room_blocks(info):
+        raise RoomError(
+            f"the disk has room for {room_blocks(info)} blocks, the files need "
+            f"{need}: build a disk for them, make BLOCKS="
+            f"{blocks_to_build(info, sizes)} DISK=disk-huge.img httpbench"
+        )
 
 
 def prepare_disk(base: Path, dest: Path, files: dict[str, bytes]) -> None:
@@ -195,21 +306,31 @@ def parse_config(text: str) -> tuple[str, list[str]]:
     return name, shlex.split(options)
 
 
-def parse_workload(text: str) -> tuple[str, str, int, float]:
+def parse_workload(text: str, fetches: int | None = None) -> tuple:
     """A preset's name, or NAME=PATH:CLIENTS:SECONDS: name, path, clients
-    and seconds."""
+    and seconds. A counted workload (huge1, huge4, or NAME=PATH:CLIENTS:Nx,
+    N fetches a client) has the count after a seconds of 0.0: name, path,
+    clients, 0.0, N. `fetches` sets the count of a counted preset."""
+    if fetches is not None and fetches < 1:
+        raise ValueError(f"workload {text!r}: fetches must be at least 1")
     if text in WORKLOADS:
-        return (text, *WORKLOADS[text])
+        got = (text, *WORKLOADS[text])
+        return (*got[:4], fetches) if len(got) == 5 and fetches else got
     name, sep, spec = text.partition("=")
     try:
-        path, clients, seconds = spec.rsplit(":", 2)
+        path, clients, last = spec.rsplit(":", 2)
         if sep and name and path.startswith("/"):
-            return name, path, int(clients), float(seconds)
+            if last.endswith("x"):
+                count = int(last[:-1])
+                if count >= 1:
+                    return name, path, int(clients), 0.0, count
+            else:
+                return name, path, int(clients), float(last)
     except ValueError:
         pass
     raise ValueError(
         f"workload {text!r}: one of {', '.join(WORKLOADS)},"
-        " or NAME=PATH:CLIENTS:SECONDS"
+        " or NAME=PATH:CLIENTS:SECONDS, or NAME=PATH:CLIENTS:COUNTx"
     )
 
 
@@ -219,7 +340,7 @@ class Settings:
     warmup: float = 3.0
     ready_bound: float = 60.0
     attempts: int = 3
-    workloads: tuple[tuple[str, str, int, float], ...] = (parse_workload("small"),)
+    workloads: tuple[tuple, ...] = (parse_workload("small"),)
 
 
 # -- the client ---------------------------------------------------------------
@@ -237,6 +358,7 @@ class Load:
     latencies: list[float] = field(default_factory=list)
     seconds: float = 0.0
     cpu: float = 0.0  # this process's, for the load
+    expected: int = 0  # requests a counted load is to answer (0: a window)
 
 
 LOG_CAP = 100  # errors kept with their times; the counts are all of them
@@ -340,8 +462,11 @@ class Client:
     """One keep-alive client: a connection kept for the next request, a new
     one when the server has closed it."""
 
-    def __init__(self, port: int, path: str, phase: Phase):
+    def __init__(
+        self, port: int, path: str, phase: Phase, patience: float | None = None
+    ):
         self.port, self.phase = port, phase
+        self.patience = patience  # seconds to a reply; None is REQUEST_TIMEOUT
         self.request = f"GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode()
         self.writer: asyncio.StreamWriter | None = None
         self.reader: asyncio.StreamReader | None = None
@@ -363,49 +488,53 @@ class Client:
     async def fetch(self) -> tuple[int, bytes, bool]:
         """One request: the status, the body, and whether the server is
         closing the connection."""
+        wait = self.patience or REQUEST_TIMEOUT
         if self.writer is None or self.reader is None:
             self.reader, self.writer = await asyncio.wait_for(
-                asyncio.open_connection("127.0.0.1", self.port), REQUEST_TIMEOUT
+                asyncio.open_connection("127.0.0.1", self.port), wait
             )
             self.reused = False
         self.writer.write(self.request)
-        status, length, closing = await asyncio.wait_for(
-            read_head(self.reader), REQUEST_TIMEOUT
-        )
-        body = await asyncio.wait_for(self.reader.readexactly(length), REQUEST_TIMEOUT)
+        status, length, closing = await asyncio.wait_for(read_head(self.reader), wait)
+        body = await asyncio.wait_for(self.reader.readexactly(length), wait)
         self.reused = True
         self.idle_since = asyncio.get_running_loop().time()
         return status, body, closing
 
+    async def once(self) -> None:
+        """One request, its outcome to the phase current when it ends."""
+        loop = asyncio.get_running_loop()
+        began = loop.time()
+        try:
+            status, body, closing = await self.fetch()
+        except (
+            TimeoutError,
+            OSError,
+            ValueError,
+            IndexError,
+            EOFError,
+            ClosedError,
+            TruncatedHeadError,
+        ) as why:
+            self.phase.error(kind_of(why, self.reused), loop.time())
+            self.drop()
+            await asyncio.sleep(0.01)  # not a hot loop on a refused port
+            return
+        if status == 200:
+            self.phase.out.requests += 1
+            self.phase.out.body_bytes += len(body)
+            self.phase.out.latencies.append(loop.time() - began)
+        else:
+            self.phase.error(f"status {status}", loop.time())
+        if closing:
+            self.drop()
+
     async def work(self, until: Callable[[], float]) -> None:
         """Requests, one after another, while the loop's clock is short of
-        until(); each outcome goes to the phase current when it ends."""
+        until()."""
         loop = asyncio.get_running_loop()
         while loop.time() < until():
-            began = loop.time()
-            try:
-                status, body, closing = await self.fetch()
-            except (
-                TimeoutError,
-                OSError,
-                ValueError,
-                IndexError,
-                EOFError,
-                ClosedError,
-                TruncatedHeadError,
-            ) as why:
-                self.phase.error(kind_of(why, self.reused), loop.time())
-                self.drop()
-                await asyncio.sleep(0.01)  # not a hot loop on a refused port
-                continue
-            if status == 200:
-                self.phase.out.requests += 1
-                self.phase.out.body_bytes += len(body)
-                self.phase.out.latencies.append(loop.time() - began)
-            else:
-                self.phase.error(f"status {status}", loop.time())
-            if closing:
-                self.drop()
+            await self.once()
 
 
 async def client(
@@ -444,6 +573,77 @@ async def drive(
     out.seconds = time.perf_counter() - phase.wall
     out.cpu = time.process_time() - phase.cpu
     return out
+
+
+@dataclass
+class Span:
+    """From the first request's start to the last one's end, on the loop's
+    clock: the time a counted workload's rate is over."""
+
+    first: float | None = None
+    last: float | None = None
+
+    def begin(self, now: float) -> None:
+        self.first = now if self.first is None else min(self.first, now)
+
+    def end(self, now: float) -> None:
+        self.last = now if self.last is None else max(self.last, now)
+
+    @property
+    def seconds(self) -> float:
+        if self.first is None or self.last is None:
+            return 0.0
+        return self.last - self.first
+
+
+def patience(clients: int, size: int) -> float:
+    """Seconds a client of a counted workload waits on a reply: the
+    REQUEST_TIMEOUT, and the time `clients` sharing the guest need for
+    `size` bytes at SLOWEST. 30 s is for a page; the body of 150 MiB takes
+    minutes."""
+    return REQUEST_TIMEOUT + clients * size / SLOWEST
+
+
+async def count_client(
+    port: int, path: str, phase: Phase, fetches: int, wait: float, span: Span
+) -> None:
+    """`fetches` requests, one after another, on one connection."""
+    me = Client(port, path, phase, wait)
+    loop = asyncio.get_running_loop()
+    try:
+        for _ in range(fetches):
+            span.begin(loop.time())
+            await me.once()
+            span.end(loop.time())
+    finally:
+        me.drop()
+
+
+async def drive_count(port: int, path: str, n: int, fetches: int, size: int) -> Load:
+    loop = asyncio.get_running_loop()
+    phase, span = Phase(), Span()
+    phase.start(loop.time())
+    wait = patience(n, size)
+    await asyncio.gather(
+        *(count_client(port, path, phase, fetches, wait, span) for _ in range(n))
+    )
+    out = phase.out
+    out.seconds = span.seconds
+    out.expected = n * fetches
+    out.cpu = time.process_time() - phase.cpu
+    return out
+
+
+def load_count(
+    port: int, path: str, clients: int, fetches: int, size: int | None = None
+) -> Load:
+    """`clients` keep-alive clients fetching `path` `fetches` times each, no
+    warm-up: the load's seconds are from the first request's start to the
+    last one's end. `size` (bytes, else that of the file the path names) sets
+    how long a client waits (patience)."""
+    if size is None:
+        size = SIZES.get(path.lstrip("/"), 0)
+    return asyncio.run(drive_count(port, path, clients, fetches, size))
 
 
 def load(
@@ -539,7 +739,7 @@ def children_cpu() -> float:
 def row_of(got: Load, name: str, path: str, clients: int) -> dict:
     seconds = got.seconds or math.nan
     ms = [x * 1000 for x in got.latencies]
-    return {
+    row = {
         "workload": name,
         "path": path,
         "clients": clients,
@@ -554,6 +754,9 @@ def row_of(got: Load, name: str, path: str, clients: int) -> dict:
         "wall": got.seconds,
         "client_cpu_s": got.cpu,
     }
+    if got.expected:  # a counted run; a windowed row keeps its old fields
+        row["expected"] = got.expected
+    return row
 
 
 def one_run(
@@ -582,10 +785,14 @@ def one_run(
         try:
             ready = wait_ready(port, process, settings.ready_bound, settings.settle)
             warmed: set[str] = set()
-            for name, path, n, seconds in settings.workloads:
-                warm = 0.0 if path in warmed else settings.warmup
-                warmed.add(path)
-                rows.append(row_of(load(port, path, n, seconds, warm), name, path, n))
+            for name, path, n, seconds, *counted in settings.workloads:
+                if counted:  # no warm-up: a window of minutes, not seconds
+                    got = load_count(port, path, n, counted[0])
+                else:
+                    warm = 0.0 if path in warmed else settings.warmup
+                    warmed.add(path)
+                    got = load(port, path, n, seconds, warm)
+                rows.append(row_of(got, name, path, n))
         except RunError as why:
             failure = why
         finally:
@@ -632,6 +839,13 @@ def failed(
             return FailedError(f"{row['workload']}: no request was answered")
         if "TimeoutError" in row["error_kinds"]:
             return FailedError(f"{row['workload']}: a request timed out")
+        if row.get("expected") and (
+            row["errors"] or row["requests"] != row["expected"]
+        ):
+            return FailedError(
+                f"{row['workload']}: {row['requests']} of {row['expected']} "
+                f"fetches answered, {row['errors']} errors"
+            )
     return None
 
 
@@ -799,6 +1013,12 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("disk", type=Path)
     p.add_argument("--config", action="append", default=[], metavar="NAME=OPTIONS")
     p.add_argument("--workload", action="append", default=[], metavar="W")
+    p.add_argument(
+        "--fetches",
+        type=int,
+        metavar="N",
+        help=f"what each client of huge1 or huge4 fetches ({FETCHES})",
+    )
     p.add_argument("--rounds", type=int, default=1)
     p.add_argument("--baseline", help="the configuration ratios are against")
     p.add_argument("--control", metavar="DETRYTUS", help="a build of the same commit")
@@ -811,13 +1031,51 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
+def files_on_disk(
+    disk: Path, workloads: Iterable[tuple], files: str | None
+) -> list[str] | None:
+    """The files to put on the disk, or None, said on stderr, if they do
+    not fit. Only huge.bin can outgrow a disk made by `make`, so only it
+    is looked at."""
+    names = files_for(workloads, files.split(",") if files else None)
+    if HUGE not in names:
+        return names
+    try:
+        check_room(fs.Filesystem.load(disk).info(), {n: SIZES[n] for n in names})
+    except RoomError as why:
+        print(f"httpbench: {why}", file=sys.stderr)
+        return None
+    return names
+
+
+def the_plan(
+    detrytus: str,
+    configs: list[tuple[str, list[str]]],
+    common: list[str],
+    baseline: str,
+    control: str | None,
+) -> tuple[list[str], dict[str, tuple[str, list[str], str]]]:
+    """The names of what a round runs, and for each its binary, options and
+    kind: the configurations, and the control (the baseline's options on
+    the --control binary) if there is one."""
+    names = [n for n, _ in configs]
+    plan = {n: (detrytus, o + common, "main") for n, o in configs}
+    if control:
+        names.append("control")
+        plan["control"] = (control, dict(configs)[baseline] + common, "control")
+    return names, plan
+
+
+def split_argv(argv: list[str]) -> tuple[list[str], list[str]]:
+    """Our options, and what follows `--`, which goes to every detrytus run."""
+    if "--" not in argv:
+        return argv, []
+    at = argv.index("--")
+    return argv[:at], argv[at + 1 :]
+
+
 def main(argv: list[str] | None = None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
-    ours, common = (
-        (argv[: argv.index("--")], argv[argv.index("--") + 1 :])
-        if "--" in argv
-        else (argv, [])
-    )
+    ours, common = split_argv(sys.argv[1:] if argv is None else argv)
     args = parser().parse_args(ours)
     detrytus = os.environ.get("DETRYTUS") or shutil.which("detrytus")
     if not detrytus:
@@ -825,7 +1083,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         configs = [parse_config(c) for c in args.config] or [("run", [])]
-        workloads = tuple(parse_workload(w) for w in args.workload or ["small"])
+        workloads = tuple(
+            parse_workload(w, args.fetches) for w in args.workload or DEFAULT_WORKLOADS
+        )
     except ValueError as why:
         print(f"httpbench: {why}", file=sys.stderr)
         return 2
@@ -839,10 +1099,7 @@ def main(argv: list[str] | None = None) -> int:
         attempts=args.attempts,
         workloads=workloads,
     )
-    names = [n for n, _ in configs] + (["control"] if args.control else [])
-    plan = {n: (detrytus, o + common, "main") for n, o in configs}
-    if args.control:
-        plan["control"] = (args.control, dict(configs)[baseline] + common, "control")
+    names, plan = the_plan(detrytus, configs, common, baseline, args.control)
     rows: list[dict] = []
     with tempfile.TemporaryDirectory() as tmp, args.out.open("a") as out:
 
@@ -852,7 +1109,9 @@ def main(argv: list[str] | None = None) -> int:
             out.flush()
 
         master = Path(tmp, "master.img")
-        wanted = args.files.split(",") if args.files else None
+        wanted = files_on_disk(args.disk, workloads, args.files)
+        if wanted is None:
+            return 2
         prepare_disk(args.disk, master, file_set(wanted))
         emit(
             {

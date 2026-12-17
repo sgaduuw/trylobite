@@ -27,6 +27,9 @@
 #   make httpbench measure httpd under concurrent load from the host, on a copy
 #                  of disk.img with httpd and dhcp enabled and a fixed file set
 #                  (tools/httpbench.py: HTTPBENCH has its options)
+#                  huge1 and huge4 (150 MiB, opt-in) need a disk of BLOCKS=8400
+#                  or more, which they say if it has none: make BLOCKS=8400
+#                  DISK=disk-huge.img httpbench HTTPBENCH="--workload huge1"
 #   make clean     remove disk.img, kernel/trykern.s and servers/*/*-rust.s
 #   make clean-rust remove this checkout's Rust build directories in the
 #                  temporary directory (1.9 GB: run it before removing a

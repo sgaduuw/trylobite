@@ -106,6 +106,247 @@ def test_a_workload_is_a_preset_or_name_path_clients_seconds():
         httpbench.parse_workload("nonesuch")
 
 
+# -- the huge workload (#opt-in: 150 MiB, minutes a run, never CI's) ---------
+
+HUGE_DIGEST = "5db3d654376d777b3704306d016ac33742a5a2bd213a14405174e1efa797151a"
+
+
+def digest_of(chunks):
+    h = hashlib.sha256()
+    for chunk in chunks:
+        h.update(chunk)
+    return h.hexdigest()
+
+
+def test_the_default_workloads_leave_huge_out_and_the_files_do_too():
+    # Opt-in: 150 MiB of disk, a build that takes a while and a run of
+    # minutes, so nothing runs it unless it is named.
+    assert httpbench.DEFAULT_WORKLOADS == ["small"]
+    for text in httpbench.DEFAULT_WORKLOADS:
+        assert "huge" not in httpbench.parse_workload(text)[0]
+        assert httpbench.parse_workload(text)[1] != "/huge.bin"
+    assert "huge.bin" not in httpbench.file_set()
+    assert httpbench.files_for([httpbench.parse_workload("big4")], None) == [
+        "small.html",
+        "page.html",
+        "big.bin",
+    ]
+
+
+def test_huge_is_one_file_of_150_mib_made_from_the_fixed_seed():
+    assert httpbench.SIZES["huge.bin"] == 157_286_400 == 150 * 1024 * 1024
+    # Streamed in chunks, so no test holds the file: the size and digest
+    # of all of it.
+    size = 0
+    h = hashlib.sha256()
+    for chunk in httpbench.huge_chunks():
+        size += len(chunk)
+        h.update(chunk)
+    assert size == 157_286_400
+    assert h.hexdigest() == HUGE_DIGEST
+
+
+def test_huge_in_chunks_is_the_bytes_of_one_piece():
+    # What the disk gets (one piece) is what the digest above covers
+    # (chunks), at a size a test can hold.
+    for size in (1000, 4096, 100_003):
+        whole = httpbench.huge_bytes(size)
+        assert len(whole) == size
+        assert b"".join(httpbench.huge_chunks(size, chunk=4096)) == whole
+
+
+def test_asking_for_huge_puts_it_in_the_file_set(monkeypatch):
+    monkeypatch.setitem(httpbench.SIZES, "huge.bin", 5000)
+    files = httpbench.file_set(["huge.bin"])
+    assert list(files) == ["huge.bin"] and len(files["huge.bin"]) == 5000
+    # The others stay what they were, huge or not.
+    assert httpbench.file_set()["big.bin"] == httpbench.file_set(["big.bin"])["big.bin"]
+
+
+def test_the_disk_has_huge_only_when_a_workload_fetches_it():
+    huge = httpbench.parse_workload("huge1")
+    small = httpbench.parse_workload("small")
+    assert httpbench.files_for([small, huge], None)[-1] == "huge.bin"
+    assert "huge.bin" not in httpbench.files_for([small], None)
+    assert httpbench.files_for([huge], ["small.html"]) == ["small.html", "huge.bin"]
+
+
+def test_huge_workloads_are_named_clients_and_a_count_not_seconds():
+    assert httpbench.parse_workload("huge1") == ("huge1", "/huge.bin", 1, 0.0, 2)
+    assert httpbench.parse_workload("huge4") == ("huge4", "/huge.bin", 4, 0.0, 2)
+    assert httpbench.parse_workload("huge1", fetches=3)[4] == 3
+    assert httpbench.parse_workload("huge4", fetches=1)[4] == 1
+    # The windowed presets are what they were, whatever the count.
+    assert httpbench.parse_workload("big1", fetches=9) == ("big1", "/big.bin", 1, 5.0)
+    # A count of one's own: CLIENTS, then COUNTx where the seconds go.
+    assert httpbench.parse_workload("mine=/huge.bin:2:5x") == (
+        "mine",
+        "/huge.bin",
+        2,
+        0.0,
+        5,
+    )
+    for bad in ("m=/x:1:0x", "m=/x:1:-1x", "m=/x:1:x"):
+        with pytest.raises(ValueError, match="workload"):
+            httpbench.parse_workload(bad)
+    with pytest.raises(ValueError, match="at least 1"):
+        httpbench.parse_workload("huge1", fetches=0)
+
+
+def test_the_rate_of_a_counted_load_is_bytes_over_first_start_to_last_end():
+    span = httpbench.Span()
+    assert span.seconds == 0.0
+    span.begin(10.0)
+    span.begin(12.0)  # a later start does not move the beginning
+    span.end(40.0)
+    span.end(35.0)  # an earlier end does not move the end
+    assert span.seconds == 30.0
+    row = httpbench.row_of(
+        httpbench.Load(
+            requests=4,
+            body_bytes=300_000_000,
+            latencies=[1.0, 2.0, 3.0, 4.0],
+            seconds=span.seconds,
+        ),
+        "huge1",
+        "/huge.bin",
+        2,
+    )
+    assert row["mbps"] == pytest.approx(10.0)
+    assert row["rps"] == pytest.approx(4 / 30.0)
+    assert row["p50_ms"] == 2000.0 and row["p99_ms"] == 4000.0
+
+
+def test_a_counted_load_fetches_each_client_its_count_and_times_the_span(stand):
+    server = stand(body=b"y" * 20_000)
+    got = httpbench.load_count(server.server_port, "/", clients=3, fetches=4)
+    assert got.errors == 0
+    assert got.requests == 12 and server.requests == 12
+    assert server.connections == 3  # kept alive
+    assert got.body_bytes == 12 * 20_000
+    assert len(got.latencies) == 12
+    assert 0 < got.seconds < 30
+
+
+def test_a_counted_load_counts_its_errors_and_does_not_hang(stand):
+    server = stand()
+    got = httpbench.load_count(server.server_port, "/missing", clients=2, fetches=3)
+    assert got.requests == 0 and got.errors == 6
+    assert got.kinds == {"status 404": 6}
+
+
+def test_the_patience_for_a_big_file_grows_with_its_size_and_the_clients():
+    # 30 s is a timeout for a page; 150 MiB at 0.7 MB/s is 215 s, and four
+    # clients share it.
+    assert httpbench.patience(1, 1_476_822) < 60
+    one = httpbench.patience(1, httpbench.SIZES["huge.bin"])
+    four = httpbench.patience(4, httpbench.SIZES["huge.bin"])
+    assert one > 215 * 2 and four > 4 * 215 * 2
+    assert httpbench.patience(1, 0) == httpbench.REQUEST_TIMEOUT
+
+
+def test_a_counted_workload_waits_longer_than_a_windowed_one(stand, monkeypatch):
+    # A reply that takes longer than REQUEST_TIMEOUT is no error to a
+    # counted load whose patience covers it.
+    monkeypatch.setattr(httpbench, "REQUEST_TIMEOUT", 0.2)
+    monkeypatch.setattr(httpbench, "SLOWEST", 1000.0)  # bytes a second
+    server = stand(body=b"z" * 300)
+    server.delay = 0.35
+    got = httpbench.load_count(server.server_port, "/", clients=1, fetches=1, size=300)
+    assert got.errors == 0 and got.requests == 1
+
+
+# -- the disk for it ----------------------------------------------------------
+
+
+def test_a_disk_for_huge_needs_a_block_for_each_page_of_the_file_and_a_reserve():
+    page = fs.PAGE
+    assert httpbench.data_blocks(0) == 0
+    assert httpbench.data_blocks(1) == 1
+    assert httpbench.data_blocks(page) == 1
+    assert httpbench.data_blocks(page + 1) == 2
+    assert httpbench.data_blocks(httpbench.SIZES["huge.bin"]) == 7991
+
+
+def test_the_room_a_disk_has_is_its_free_blocks_less_the_reserve():
+    info = {"blocks": 243, "free": list(range(60)), "reserve": 3}
+    assert httpbench.room_blocks(info) == 57
+    httpbench.check_room(info, {"x": fs.PAGE * 10})
+    with pytest.raises(httpbench.RoomError, match="BLOCKS=") as why:
+        httpbench.check_room(info, {"x": fs.PAGE * 50})
+    # What to build: the blocks the disk uses now, the file's, the reserve
+    # of the disk that is built (not this one's) and a margin.
+    want = httpbench.blocks_to_build(info, {"x": fs.PAGE * 50})
+    assert f"BLOCKS={want}" in str(why.value)
+    reserve = min(fs.L["RESERVE_BLOCKS"], want // fs.L["RESERVE_SHARE"])
+    assert want == 243 - 60 + 50 + reserve + httpbench.MARGIN_BLOCKS
+
+
+def test_the_blocks_to_build_for_the_150_mib_file_fit_the_filesystem():
+    info = {"blocks": 243, "free": list(range(20)), "reserve": 3}
+    need = httpbench.blocks_to_build(info, {"huge.bin": 157_286_400})
+    assert 7991 < need <= 19683  # FS_MAX_BLOCKS
+    # A disk of 729 blocks or more reserves the cap, 27, not the 9 of the
+    # 243-block disk it is made from.
+    assert need == (243 - 20) + 7991 + 27 + httpbench.MARGIN_BLOCKS
+
+
+def test_the_blocks_it_says_to_build_hold_the_files():
+    small = fs.Filesystem.new(243)  # make's default size: reserve 243 // 27 = 9
+    sizes = {"f.bin": fs.PAGE * 800}
+    with pytest.raises(httpbench.RoomError):
+        httpbench.check_room(small.info(), sizes)
+    blocks = httpbench.blocks_to_build(small.info(), sizes)
+    built = fs.Filesystem.new(blocks)  # what `make BLOCKS=<that>` gives
+    httpbench.check_room(built.info(), sizes)  # RoomError here is the bug
+
+
+def test_a_disk_without_room_for_huge_is_refused_before_anything_boots(
+    tmp_path, monkeypatch, capsys
+):
+    disk = tmp_path / "small.img"
+    fs.Filesystem.new(243).save(disk)
+    huge = httpbench.parse_workload("huge1")
+    assert httpbench.files_on_disk(disk, [huge], None) is None
+    assert "BLOCKS=" in capsys.readouterr().err
+    # The other files need no look at the disk.
+    assert httpbench.files_on_disk(disk, [httpbench.parse_workload("big1")], None)
+    # main says so with 2, and makes no file set, copies no disk, boots nothing.
+    monkeypatch.setenv("DETRYTUS", "/nonesuch/detrytus")
+
+    def never(*_a, **_k):
+        raise AssertionError("went on past a disk with no room")
+
+    monkeypatch.setattr(httpbench, "file_set", never)
+    monkeypatch.setattr(httpbench, "prepare_disk", never)
+    code = httpbench.main(
+        [str(disk), "--workload", "huge1", "--out", str(tmp_path / "o.jsonl")]
+    )
+    assert code == 2
+    assert "BLOCKS=" in capsys.readouterr().err
+
+
+def test_a_counted_run_with_a_failed_fetch_is_failed(stand):
+    # Three fetches on one connection; the server drops it, unannounced,
+    # after the second, so the third is an error ("closed, reused") and
+    # the counted workload delivers 2 of its 3 files.
+    server = stand(body=b"q" * 5000, close_after=2, silent=True)
+    got = httpbench.load_count(server.server_port, "/", clients=1, fetches=3)
+    assert got.requests == 2 and got.errors == 1  # the setup did what it should
+    row = httpbench.row_of(got, "mine", "/", 1)
+    why = httpbench.failed([row], 0, {"wall": 1.0})
+    assert why is not None, "a counted run that lost a fetch was accepted"
+    assert "mine" in str(why)
+
+
+def test_a_counted_run_that_got_all_its_files_is_not_failed(stand):
+    server = stand(body=b"q" * 5000)
+    got = httpbench.load_count(server.server_port, "/", clients=2, fetches=3)
+    row = httpbench.row_of(got, "mine", "/", 2)
+    assert row["expected"] == 6
+    assert httpbench.failed([row], 0, {"wall": 1.0}) is None
+
+
 # -- the numbers --------------------------------------------------------------
 
 
@@ -245,6 +486,7 @@ class StandHandler(http.server.BaseHTTPRequestHandler):
         self.served += 1
         body = self.server.body  # type: ignore[attr-defined]
         limit = self.server.close_after  # type: ignore[attr-defined]
+        time.sleep(getattr(self.server, "delay", 0))  # a slow reply
         closing = limit is not None and self.served >= limit
         self.send_response(200 if self.path != "/missing" else 404)
         self.send_header("Content-Length", str(len(body)))
@@ -796,3 +1038,28 @@ def test_the_measured_window_is_its_length_from_the_gate_not_from_the_warm_up():
         server.shutdown()
         server.server_close()
     assert got.seconds >= 0.5
+
+
+# The fields of a windowed run line as they were before counted workloads
+# (a90b422's row_of): a counted run adds `expected`, a windowed one does not.
+WINDOWED_FIELDS = [
+    "workload",
+    "path",
+    "clients",
+    "requests",
+    "errors",
+    "error_kinds",
+    "error_log",
+    "rps",
+    "mbps",
+    "p50_ms",
+    "p99_ms",
+    "wall",
+    "client_cpu_s",
+]
+
+
+def test_a_windowed_row_has_the_fields_it_had(stand):
+    server = stand()
+    got = httpbench.load(server.server_port, "/", clients=1, seconds=0.2)
+    assert list(httpbench.row_of(got, "small", "/", 1)) == WINDOWED_FIELDS
