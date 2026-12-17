@@ -7,6 +7,7 @@
 use trynum::Word;
 use trystd::prelude::*;
 use trystd::signal::{self, Handler};
+use trystd::sys::word;
 use trystd::thread;
 
 trystd::main!(run);
@@ -15,16 +16,16 @@ fn hup(_: Word) {
     let _ = Line::new().str("svcterm hup").print();
 }
 
-fn run() -> i32 {
-    if signal::signal(signal::SIGHUP, Handler::Catch(hup)).is_err() {
-        return 1;
+fn run() -> Word {
+    if signal::signal_w(word::SIGHUP, Handler::Catch(hup)).is_err() {
+        return Word::ONE;
     }
-    if env::args().nth(1) == Some("-i") && signal::signal(signal::SIGTERM, Handler::Ignore).is_err() {
-        return 1;
+    if env::args().nth(1) == Some("-i") && signal::signal_w(word::SIGTERM, Handler::Ignore).is_err() {
+        return Word::ONE;
     }
     loop {
         // Asleep, not spinning: a caught signal ends a sleep early, and the
         // loop sleeps again.
-        thread::sleep_ticks(1_000_000);
+        thread::sleep_ticks_w(Word::new(1_000_000));
     }
 }
