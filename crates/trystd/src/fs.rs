@@ -533,7 +533,7 @@ pub fn metadata<P: AsRef<[u8]>>(path: P) -> io::Result<Metadata> {
     let path = CPath::new(path.as_ref())?;
     let words: Words<{ sys::STAT as usize + 4 }> = Words::new();
     FS.call(sys::FS_STAT, &[path.ptr(), words.ptr() as i32])?;
-    let time = |at: i32| SystemTime::from_stat(words.word_w(at as usize), words.word_w(at as usize + 3));
+    let time = |at: i32| SystemTime::from_unix_parts_w(words.word_w(at as usize), words.word_w(at as usize + 3));
     Ok(Metadata {
         ino: words.word(sys::ST_INO),
         kind: FileType(words.word(sys::ST_TYPE)),

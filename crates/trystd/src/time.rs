@@ -455,12 +455,6 @@ impl SystemTime {
         SystemTime { secs, nanos: rest }
     }
 
-    /// A time as the file server keeps it: its nanoseconds are 0 to
-    /// 999,999,999 already.
-    pub(crate) fn from_stat(secs: Word, nanos: Word) -> SystemTime {
-        SystemTime { secs, nanos }
-    }
-
     /// `subsec_nanos` as a word.
     pub fn subsec_nanos_w(&self) -> Word {
         self.nanos
@@ -655,5 +649,15 @@ mod tests {
         assert_eq!(lo.duration_since(hi).unwrap_err().duration(), Duration::MAX);
         let d = at(Word::new(3), 100).duration_since(at(Word::new(1), 200));
         assert_eq!(parts(d.unwrap()), (1, 999_999_900));
+    }
+
+    /// A damaged inode's time (fsck's BadNanos) still makes a SystemTime
+    /// whose nanoseconds are 0 to 999,999,999, as the struct promises.
+    #[test]
+    fn a_stat_time_past_a_second_of_nanoseconds_carries() {
+        let t = SystemTime::from_unix_parts_w(Word::ZERO, Word::new(1_500_000_000));
+        assert_eq!(since_epoch(t), (1, 500_000_000));
+        let t = SystemTime::from_unix_parts_w(Word::ZERO, Word::new(-1));
+        assert_eq!(since_epoch(t), (-1, 999_999_999));
     }
 }
