@@ -24,6 +24,9 @@
 #   make fsbench   count the file server's steps on #201's workloads (a
 #                  2,000-entry create, ls of 2,000 entries, 1,000 lookups),
 #                  each net of a boot, on a disk of their own (tools/fsbench.py)
+#   make httpbench measure httpd under concurrent load from the host, on a copy
+#                  of disk.img with httpd and dhcp enabled and a fixed file set
+#                  (tools/httpbench.py: HTTPBENCH has its options)
 #   make clean     remove disk.img, kernel/trykern.s and servers/*/*-rust.s
 #   make clean-rust remove this checkout's Rust build directories in the
 #                  temporary directory (1.9 GB: run it before removing a
@@ -42,7 +45,8 @@
 # to it; copy it first to keep that.
 #
 # BENCH passes options to the benchmark's detrytus run (BENCH=--no-jit),
-# and to fsbench's (BENCH="--seed 7").
+# and to fsbench's (BENCH="--seed 7"). HTTPBENCH is httpbench's own options
+# (HTTPBENCH="--rounds 7 --config a= --config b='--threads' -- --no-jit").
 # BLOCKS sets the disk's size in blocks (the build needs at least 142:
 # measured 2026-12-04 with 6 kernel code pages, where 141 failed, against
 # 139 on main before it, 6714400, where 138 failed: the kernel's boot
@@ -131,6 +135,9 @@ benchmark: $(DISK) $(KERNEL_RUST)
 
 fsbench: $(KERNEL_RUST) $(SERVERS_RUST)
 	tools/fsbench.py -- $(BENCH)
+
+httpbench: $(DISK)
+	tools/httpbench.py $(DISK) $(HTTPBENCH)
 
 clean:
 	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) servers/*/*-rust.s

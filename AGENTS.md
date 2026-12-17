@@ -45,6 +45,7 @@ printf 'hello\nls bin\necho a b | upper\nexit\n' | detrytus run --max-steps 1800
 make run         # the shell on detrytus' default 59,049 pages with that disk and the network
 make benchmark   # time the emulator: 3 Rust programs sorting 10,000 lines
 make fsbench     # the file server's steps on #201's workloads: create, ls and lookups of 2,000 names
+make httpbench   # httpd under concurrent load from the host (tools/httpbench.py, HTTPBENCH=options)
 make clean-rust  # remove this checkout's Rust build directories (1.9 GB, in $TMPDIR)
 ```
 
