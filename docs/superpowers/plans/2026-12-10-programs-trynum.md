@@ -293,7 +293,7 @@ Decisions 13 to 20.
 **Files:**
 - `crates/tryhttp`: its old forms (`http_date`, `clf_date`, `parse_http_date`, `Config::timeout`, ...) go once httpd uses the twins.
 - `crates/trystd/src/process.rs`: `Result<T, Message>`'s report without core::fmt, once `fetch` (PR 4) and `httpd` carry none. Measure `httpd` and `fetch` with it (decision 22).
-- The programs, whole: `sbin/ntpd`, `ntpctl`, `httpd`, `fsck`, `dhcp`, `telnetd`, `ifconfig`, `nologin`. `httpd`'s `VecDeque`s become a `Vec` used as a queue. `fsck` gets its two `SAFETY` lines.
+- The programs, whole: `sbin/ntpd`, `ntpctl`, `httpd`, `fsck`, `dhcp`, `telnetd`, `ifconfig`, `nologin`. `httpd`'s `VecDeque`s become tryhttp's `Ring`, a fixed-size queue. `fsck` gets its two `SAFETY` lines.
 - `crates/trystd/src/time.rs` and `fs.rs`, `lib/rust-start.s`: `SystemTime` in words, first (decision 21). `ntpd`, `httpd` and `tests/ntpsd.rs` then read the clock through the `_w` forms.
 - `tests/redges`' `SysInfo` pin still converts an `i64` with `DWord::new` at run time, which brings the 128-bit helpers.
 
@@ -303,6 +303,7 @@ Decisions 13 to 20.
 - [ ] **Step 2:** Run the gate. Commit per program group.
   - *Measured after the `ntp` group (58f701b):* `make benchmark` 153,383,589 steps on two runs, against 153,276,289 at 73af877 (+107,300, +0.07%). `SystemTime` in words gives 153,276,363; the `ntpd` port brings the rest. The console is the same; the run takes one more timer interrupt (4,019 against 4,018). Unproven explanation: a timing shift around `ntpd`'s failed lookups, as the benchmark boots with no network. Inside the 1% gate; not chased (the owner, 2026-12-16).
   - `main!` says a `Message` in one write, whole, without core::fmt (2297d3c). `Message`'s `From<io::Error>` takes the error's description, as `main!` says an `io::Error`: a kernel code with no name now says `system error` without its number. `fetch` is 4,009 trytes smaller; `rexit` leaves a page.
+  - *Measured at the end of 6b (1f64d85, on 60ea6ba):* `make benchmark` 154,537,129 steps on two fresh-cache runs, against 153,276,289 at 60ea6ba (+1,260,840, +0.82%). The detrytus pin move to 25ccdf1 (#312) changed neither count. Nearly all of it, +1,154,170, is the `Message` commit, through `sshd`, which runs at boot: it loses `write_fmt`'s fast path, comes out 136 trytes smaller and drops below 8 pages. A data-dependent loop in the file server then runs about 7.9 times per entry against 3.5. That loop is fsd's `Windows::find` scanning in order (#261), so it is not fixed here (the owner, 2026-12-17).
 
 ### PR 7: the guest test programs
 
