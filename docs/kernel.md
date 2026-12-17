@@ -974,12 +974,12 @@ our own: `trycrypto::password` puts the RustCrypto crates' `pbkdf2`,
 with Python's hashlib. An empty hash is no password; one that is not a
 hash (`*`, `!`) is an account no password opens.
 
-- **`bin/login [-r]`** reads a name and a password, not echoed, checks
+- **`bin/login`** reads a name and a password, not echoed, checks
   the hash, then becomes the user (`users::become_user`: their groups,
   as `/etc/group` lists them and their own, then their group and user
   ids, all three), goes to their home, sets `USER`, `LOGNAME`, `HOME`
   and `SHELL` and runs their shell. A user with no password needs
-  only their name at the console, and with `-r` (remote) may not log in at all. Every failure says only `Login
+  only their name. Every failure says only `Login
   incorrect`, a name with no such user asked for a password all the
   same. At the console, where it stays root to ask again, it starts
   each session from a process of its own (`login -s NAME`), since a
@@ -1415,7 +1415,7 @@ any user of `/etc/passwd`: by public key, from the user's
 and `%u` their name, as OpenSSH's AuthorizedKeysFile; root's home is
 `/`), which counts only if it is the user's or root's and nobody else
 may write to it; or by password, checked against `/etc/shadow` as
-`login` checks it. As with `login -r`, a user with no password cannot
+`login` checks it. A user with no password cannot
 sign in with one, and root signs in by key only (OpenSSH's
 `PermitRootLogin prohibit-password`); a name that is no user's is
 refused after as long a check as a wrong password. Each connection gets a

@@ -1,4 +1,4 @@
-//! login [-r]: ask who is there, and give them their shell. It reads a
+//! login: ask who is there, and give them their shell. It reads a
 //! name at a "login: " prompt and a password, not echoed, at
 //! "Password: ", checks the password against the user's hash in
 //! /etc/shadow (trycrypto::password: PBKDF2 over HMAC-SHA-256, from the
@@ -8,16 +8,14 @@
 //! as root, which init is.
 //!
 //! A user whose hash is empty has no password: at the console the name
-//! is enough, but with -r (remote) such a user
-//! may not log in at all. A hash that is not one (`*`, `!`) opens to no
+//! is enough. A hash that is not one (`*`, `!`) opens to no
 //! password. Every failure says only "Login incorrect", and asks for a
 //! password even for a name there is no such user of.
 //!
 //! At the console (init starts it for an /etc/init line `login`) it asks
 //! again when the shell exits, as getty and login do on Unix; at the end
 //! of input (Ctrl-D at the prompt) it exits, which powers the machine
-//! off as the console shell's exit does. With -r it exits with the
-//! shell, which ends the connection, and after three failures.
+//! off as the console shell's exit does.
 //!
 //! `login -s NAME` is how the console's login starts a session: it
 //! becomes NAME and runs the shell, and only root may (a child has all
@@ -35,15 +33,10 @@ use trystd::{console, env, fs, sys, users};
 
 trystd::main!(run);
 
-/// Tries a remote login has.
-const TRIES: usize = 3;
-
 fn run() -> Word {
-    let mut remote = false;
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg {
-            "-r" => remote = true,
             "-s" => {
                 // A session of the console's login: root's to start.
                 let name = args.next().unwrap_or("");
@@ -53,7 +46,7 @@ fn run() -> Word {
                 };
             }
             _ => {
-                Line::new().str("usage: login [-r]").eprint();
+                Line::new().str("usage: login").eprint();
                 return Word::new(2);
             }
         }
@@ -70,7 +63,6 @@ fn run() -> Word {
         Line::new().str("login: must be run as root").eprint();
         return Word::ONE;
     }
-    let mut failed = 0;
     loop {
         let Some(name) = users::ask("login: ", true) else {
             return Word::ZERO;
@@ -78,32 +70,24 @@ fn run() -> Word {
         if name.is_empty() {
             continue;
         }
-        match check(&name, remote) {
+        match check(&name) {
             Some(user) => {
-                let code = session(&user, remote);
-                if remote {
-                    return code;
-                }
-                failed = 0;
+                session(&user);
             }
             None => {
                 let _ = Line::new().str("Login incorrect").print();
-                failed += 1;
-                if remote && failed >= TRIES {
-                    return Word::ONE;
-                }
             }
         }
     }
 }
 
 /// The user `name` is, if they know its password.
-fn check(name: &str, remote: bool) -> Option<users::User> {
+fn check(name: &str) -> Option<users::User> {
     let user = users::user_by_name(name);
     let hash = user.as_ref().and_then(|u| users::shadow_hash(&u.name)).unwrap_or_default();
     if hash.is_empty() && user.is_some() {
-        // No password: enough at the console, never from afar.
-        return if remote { None } else { user };
+        // No password: enough at the console.
+        return user;
     }
     let typed = users::ask("Password: ", false)?;
     let good = password::verify(typed.as_bytes(), &hash);
@@ -113,12 +97,8 @@ fn check(name: &str, remote: bool) -> Option<users::User> {
 /// Run `user`'s shell as them, and wait for it: its exit code. At the
 /// console, where login carries on as root for the next, a process of
 /// its own (`login -s NAME`) becomes the user and runs the shell, since
-/// a child inherits all of its parent's ids, the saved one too; with -r
-/// login is done once the shell is, so it becomes the user itself.
-fn session(user: &users::User, remote: bool) -> Word {
-    if remote {
-        return shell(user);
-    }
+/// a child inherits all of its parent's ids, the saved one too.
+fn session(user: &users::User) -> Word {
     match Command::new("/bin/login").arg("-s").arg(&user.name).spawn() {
         Ok(mut child) => match child.wait() {
             Ok(status) => status.code_w().unwrap_or(Word::ONE),

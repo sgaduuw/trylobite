@@ -21,7 +21,7 @@
 //!   or root's and writable by no one else, as OpenSSH's StrictModes
 //!   has it, or it counts for nothing.
 //! - **Passwords** (RFC 4252, 8) are checked as login checks them,
-//!   against /etc/shadow (trycrypto::password). As with `login -r`, a
+//!   against /etc/shadow (trycrypto::password). A
 //!   user with no password cannot sign in with one; and root signs in
 //!   by key only (OpenSSH's PermitRootLogin prohibit-password). A name
 //!   that is no user's costs as long a check as one that is, and both
