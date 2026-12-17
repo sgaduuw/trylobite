@@ -21,11 +21,10 @@
 //!   or root's and writable by no one else, as OpenSSH's StrictModes
 //!   has it, or it counts for nothing.
 //! - **Passwords** (RFC 4252, 8) are checked as login checks them,
-//!   against /etc/shadow (trycrypto::password). As with `login -r`, a
-//!   user with no password cannot sign in with one; and root signs in
-//!   by key only (OpenSSH's PermitRootLogin prohibit-password). A name
-//!   that is no user's costs as long a check as one that is, and both
-//!   fail alike. Changing an expired password is not offered.
+//!   against /etc/shadow (trycrypto::password). A user with no
+//!   password cannot sign in with one; and root signs in by key only
+//!   (OpenSSH's PermitRootLogin prohibit-password). A name that is no
+//!   user's costs as long a check as one that is, and both fail alike. Changing an expired password is not offered.
 //! - **After signing in** the connection's process becomes the user for
 //!   good (their groups, group id and user id, as login does), goes to
 //!   their home and runs their shell from /etc/passwd with USER,
