@@ -253,12 +253,6 @@ impl SystemTime {
         SystemTime { secs, nanos: sys::more_w(0) * Word::new(1000) }
     }
 
-    /// Whole seconds since the Unix epoch, rounded down: what a Unix
-    /// `time()` says. (Not in std, where this takes `duration_since`.)
-    pub fn unix_seconds(&self) -> i64 {
-        self.secs.to_i64()
-    }
-
     /// The moment `secs` whole seconds after the Unix epoch.
     pub fn from_unix_seconds(secs: i64) -> SystemTime {
         SystemTime::from_unix_seconds_w(clamp(secs))
@@ -270,7 +264,7 @@ impl SystemTime {
         SystemTime::from_unix_parts_w(clamp(secs), Word::new(nanos.into()))
     }
 
-    /// The nanoseconds past `unix_seconds`.
+    /// The nanoseconds past `unix_seconds_w`.
     pub fn subsec_nanos(&self) -> u32 {
         self.nanos.to_u32().unwrap_or(0)
     }
@@ -431,8 +425,9 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
 const NANOS_W: Word = Word::new(1_000_000_000);
 
 impl SystemTime {
-    /// `unix_seconds` as a word.
-    /// Every time the clock or a `_w` form gives is one; past a word,
+    /// Whole seconds since the Unix epoch, rounded down: what a Unix
+    /// `time()` says. (Not in std, where this takes `duration_since`.)
+    /// Every time the clock or a `_w` form gives is a word; past a word,
     /// the nearest end of it.
     pub fn unix_seconds_w(&self) -> Word {
         self.secs
@@ -637,8 +632,8 @@ mod tests {
         let max = Word::MAX.to_i64();
         assert_eq!(since_epoch(at(Word::MAX, 0) - new(1, 1)), (max - 2, 999_999_999));
         // An i64 past a word is kept as the nearest end, not only shown so.
-        assert_eq!(SystemTime::from_unix_seconds(i64::MAX).unix_seconds(), max);
-        assert_eq!(SystemTime::from_unix_parts(i64::MIN, 5).unix_seconds(), -max);
+        assert_eq!(SystemTime::from_unix_seconds(i64::MAX).unix_seconds_w(), Word::MAX);
+        assert_eq!(SystemTime::from_unix_parts(i64::MIN, 5).unix_seconds_w(), -Word::MAX);
     }
 
     /// From one end of a word to the other is past the longest Duration:

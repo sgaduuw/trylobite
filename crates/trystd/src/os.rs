@@ -29,35 +29,14 @@ pub fn info() -> SysInfo {
 }
 
 impl SysInfo {
-    /// The clock, both its words, when the kernel read the rest: ticks
-    /// since boot.
-    pub fn time(&self) -> i64 {
-        self.words.time_i64(sys::SI_TIME, sys::SI_TIMEH)
-    }
-
     /// Timer interrupts taken since boot.
     pub fn timer_interrupts(&self) -> i64 {
         self.words.word_i64(sys::SI_TICKS)
     }
 
-    /// Pages of memory the kernel uses.
-    pub fn pages(&self) -> i32 {
-        self.words.word(sys::SI_PAGES)
-    }
-
-    /// Pages of them free.
-    pub fn free_pages(&self) -> i32 {
-        self.words.word(sys::SI_FREE)
-    }
-
     /// Slots in the process table.
     pub fn slots(&self) -> i32 {
         self.words.word(sys::SI_NPROC)
-    }
-
-    /// Slots in use, zombies and threads included.
-    pub fn processes(&self) -> i32 {
-        self.words.word(sys::SI_PROCS)
     }
 
     /// Harts present.
@@ -281,7 +260,8 @@ pub fn log() -> io::Result<Vec<u8>> {
 // word; a count of ticks, a word, as the kernel keeps it.
 
 impl SysInfo {
-    /// `time` as a double word.
+    /// The clock, both its words, when the kernel read the rest: ticks
+    /// since boot.
     pub fn time_w(&self) -> DWord {
         self.words.time_w(index::SI_TIME, index::SI_TIMEH)
     }
@@ -290,10 +270,12 @@ impl SysInfo {
         self.words.word_w(index::SI_TICKS)
     }
 
+    /// Pages of memory the kernel uses.
     pub fn pages_w(&self) -> Word {
         self.words.word_w(index::SI_PAGES)
     }
 
+    /// Pages of them free.
     pub fn free_pages_w(&self) -> Word {
         self.words.word_w(index::SI_FREE)
     }
@@ -302,6 +284,7 @@ impl SysInfo {
         self.words.word_w(index::SI_NPROC)
     }
 
+    /// Slots in use, zombies and threads included.
     pub fn processes_w(&self) -> Word {
         self.words.word_w(index::SI_PROCS)
     }

@@ -293,11 +293,6 @@ impl SigSet {
         SigSet(((1i64 << NSIG) - 2) as i32)
     }
 
-    /// The set of `sigs`.
-    pub fn of(sigs: &[i32]) -> SigSet {
-        sigs.iter().fold(SigSet::empty(), |s, &sig| s.with(sig))
-    }
-
     /// This set and `sig`.
     pub const fn with(self, sig: i32) -> SigSet {
         SigSet(self.0 | 1 << sig)
@@ -316,6 +311,7 @@ impl SigSet {
     // The same in words (#221): a signal outside 0..NSIG is in no set,
     // rather than the one its shift would wrap to (33 to 1, SIGHUP).
 
+    /// The set of `sigs`.
     pub fn of_w(sigs: &[Word]) -> SigSet {
         sigs.iter().fold(SigSet::empty(), |s, &sig| s.with_w(sig))
     }

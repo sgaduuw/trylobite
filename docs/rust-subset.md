@@ -472,11 +472,9 @@ deletes the old forms, and the exception with them.
   `trysvc`'s (1) are these.
 - **`core::fmt`, until #223** (`core-fmt`, `fmt-macro`): the `print!`
   family and `Write::write_fmt` in `trystd`'s `io.rs`; the `Display`
-  impls programs still format with `{}` (`io::Error`, `Ipv4Addr`,
-  `AddrParseError`, `SocketAddrV4`, `ExitStatus`, `process::Message`,
-  `SystemTimeError`, `tryhttp`'s `ConfigError`); `main!` printing a
-  `run`'s error, and `thread::spawn`'s failure message; `tryhttp`'s
-  `http_date` and `clf_date`. Each goes with its last caller (ruling 4).
+  impls left (`io::Error`, `AddrParseError`, `SystemTimeError`); and
+  `thread::spawn`'s failure message. Each goes with its last caller
+  (ruling 4).
 **A merge conflict in the baseline.** When this branch and another both
 touch the baseline, merge main into the branch (never force-push) and
 resolve the conflict by taking either side whole, then run `--update`.

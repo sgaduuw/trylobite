@@ -79,10 +79,6 @@ impl<T> JoinHandle<T> {
     }
 
     /// The thread's number, as the kernel's calls (and ps) know it.
-    pub fn id(&self) -> i32 {
-        self.tid
-    }
-
     pub fn id_w(&self) -> Word {
         sys::from_i32(self.tid)
     }
