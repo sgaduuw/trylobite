@@ -46,6 +46,8 @@ make run         # the shell on detrytus' default 59,049 pages with that disk an
 make benchmark   # time the emulator: 3 Rust programs sorting 10,000 lines
 make fsbench     # the file server's steps on #201's workloads: create, ls and lookups of 2,000 names
 make httpbench   # httpd under concurrent load from the host (tools/httpbench.py, HTTPBENCH=options)
+                 # huge1/huge4 (150 MiB, opt-in, minutes a run, never in CI) need a disk built for them:
+                 # make BLOCKS=8400 DISK=disk-huge.img httpbench HTTPBENCH="--workload huge1"
 make clean-rust  # remove this checkout's Rust build directories (1.9 GB, in $TMPDIR)
 ```
 
