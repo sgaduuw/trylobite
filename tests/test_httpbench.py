@@ -11,9 +11,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
+import textwrap
 import threading
 from pathlib import Path
 
@@ -127,6 +129,7 @@ def run_row(cfg, rnd, rps, binary="main", workload="small", **extra):
         "p50_ms": 10.0,
         "p99_ms": 20.0,
         "cpu_s": 5.0,
+        "run_wall_s": 10.0,
         "errors": 0,
     } | extra
 
@@ -293,9 +296,47 @@ def test_a_client_opens_another_connection_when_the_server_closes_one(stand):
 def test_a_connection_the_server_closed_unannounced_is_an_error_of_its_own(stand):
     server = stand(close_after=3, silent=True)
     got = httpbench.load(server.server_port, "/", clients=1, seconds=0.5)
-    assert got.requests > 0
-    assert got.kinds.get("closed", 0) > 0
+    assert got.requests > 3
+    assert server.connections > 1
+    closed = {k: n for k, n in got.kinds.items() if k.startswith("closed")}
+    assert closed
+    assert "closed, reused" in closed  # a kept connection, dropped
     assert got.errors == sum(got.kinds.values())
+    assert all(isinstance(at, float) for at, _ in got.log)  # when, since the start
+
+
+def test_the_warm_up_and_the_measurement_share_their_connections(stand):
+    # A reconnect storm at the boundary is what a measurement of steady
+    # state must not contain.
+    server = stand()
+    got = httpbench.load(server.server_port, "/", clients=3, seconds=0.4, warmup=0.4)
+    assert server.connections == 3
+    assert got.seconds < 0.7  # the measured phase only
+    assert got.requests < server.requests  # the warm-up's are not counted
+
+
+def test_a_config_named_control_is_refused():
+    with pytest.raises(ValueError, match="control"):
+        httpbench.parse_config("control=--threads")
+
+
+def test_a_run_that_ends_before_it_answers_is_exited_with_its_stderr(tmp_path):
+    fake = tmp_path / "detrytus"
+    fake.write_text("#!/bin/sh\necho 'detrytus: no such disk' >&2\nexit 2\n")
+    fake.chmod(0o755)
+    disk = tmp_path / "d.img"
+    disk.write_bytes(b"")
+    settings = httpbench.Settings(settle=0.0, ready_bound=5.0, attempts=3)
+    rows = httpbench.run_config(str(fake), disk, "cfg", [], settings, 1)
+    assert [r["kind"] for r in rows] == ["exited"]  # not rerun as a wedge
+    assert "no such disk" in rows[0]["stderr"]
+
+
+def test_the_table_gives_the_run_wide_cpu_and_the_cores_it_means():
+    rows = [run_row("a", 1, 10.0, run_wall_s=20.0, cpu_s=40.0)]
+    s = httpbench.summarize(rows, "a")["small"][0]
+    assert s["cores"] == 2.0
+    assert "cores" in httpbench.table({"small": [s]})
 
 
 def test_an_answer_other_than_200_is_an_error_not_a_request(stand):
@@ -436,7 +477,7 @@ def test_httpbench_boots_httpd_serves_it_and_measures(tmp_path):
     image.set_boot(fs.boot_image(boot), fs.boot_entry(boot))
     image.save(made)
     out = tmp_path / "out.jsonl"
-    done = subprocess.run(
+    tool = subprocess.Popen(
         [
             sys.executable,
             str(kernel.ROOT / "tools" / "httpbench.py"),
@@ -456,11 +497,17 @@ def test_httpbench_boots_httpd_serves_it_and_measures(tmp_path):
             "--out",
             str(out),
         ],
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=300,
+        start_new_session=True,  # detrytus is its child: one group to kill
     )
-    assert done.returncode == 0, done.stdout + done.stderr
+    try:
+        stdout, stderr = tool.communicate(timeout=300)
+    except subprocess.TimeoutExpired:
+        os.killpg(tool.pid, signal.SIGKILL)
+        raise
+    assert tool.returncode == 0, stdout + stderr
     rows = [json.loads(line) for line in out.read_text().splitlines()]
     meta = [r for r in rows if r["kind"] == "meta"]
     runs = [r for r in rows if r["kind"] == "run"]
@@ -470,4 +517,100 @@ def test_httpbench_boots_httpd_serves_it_and_measures(tmp_path):
     assert run["errors"] == 0 and run["rps"] > 0 and run["requests"] > 0
     assert run["p50_ms"] > 0 and run["cpu_s"] > 0
     assert run["stats"]["unit"] == "steps" and run["stats"]["count"] > 0
-    assert re.search(r"tiny\b", done.stdout)
+    assert re.search(r"tiny\b", stdout)
+
+
+# -- a reply that is not whole, and a machine that dies under load -------------
+
+
+def raw_server(answer: bytes) -> tuple[socket.socket, int]:
+    """A server that reads a request, writes `answer`, and closes."""
+    listener = socket.socket()
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(16)
+
+    def serve() -> None:
+        while True:
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            with conn:
+                try:
+                    conn.recv(4096)
+                    conn.sendall(answer)
+                except OSError:
+                    pass
+
+    threading.Thread(target=serve, daemon=True).start()
+    return listener, listener.getsockname()[1]
+
+
+def test_a_reply_cut_off_after_its_status_line_is_not_a_request():
+    listener, port = raw_server(b"HTTP/1.1 200 OK\r\n")
+    try:
+        got = httpbench.load(port, "/", clients=1, seconds=0.3)
+    finally:
+        listener.close()
+    assert got.requests == 0
+    assert got.errors > 0
+
+
+def test_a_body_cut_short_is_not_counted_as_a_closed_idle_connection():
+    listener, port = raw_server(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n" + b"x" * 400
+    )
+    try:
+        got = httpbench.load(port, "/", clients=1, seconds=0.3)
+    finally:
+        listener.close()
+    assert got.requests == 0
+    assert got.errors > 0
+    assert "closed" not in got.kinds
+    assert "short body" in got.kinds
+
+
+FAKE = textwrap.dedent(
+    """\
+    import http.server, os, sys, threading, time
+    port = int(sys.argv[sys.argv.index("--forward") + 1].split(":")[0])
+
+    class H(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "5")
+            self.end_headers()
+            self.wfile.write(b"hello")
+        def log_message(self, *a):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), H)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    time.sleep(0.5)
+    sys.stderr.write("detrytus: internal error: boom\\n")
+    os._exit(3)  # dies under load, no --stats line
+    """
+)
+
+
+def test_a_machine_that_dies_during_the_load_is_not_a_measurement(tmp_path):
+    fake = tmp_path / "fake.py"
+    fake.write_text(FAKE)
+    detrytus = tmp_path / "detrytus"
+    detrytus.write_text(f'#!/bin/sh\nexec {sys.executable} {fake} "$@"\n')
+    detrytus.chmod(0o755)
+    disk = tmp_path / "d.img"
+    disk.write_bytes(b"")
+    settings = httpbench.Settings(
+        settle=0.0,
+        warmup=0.0,
+        ready_bound=5.0,
+        attempts=1,
+        workloads=(("w", "/small.html", 2, 1.5),),
+    )
+    rows = httpbench.run_config(str(detrytus), Path(disk), "cfg", [], settings, 1)
+    assert [r for r in rows if r["kind"] == "run"] == []
+    assert [r["kind"] for r in rows] in (["failed"], ["exited"])
+    assert "boom" in rows[0]["stderr"]

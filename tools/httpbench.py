@@ -13,11 +13,17 @@ DISK is a disk built by `make` (it is copied, not changed). A run is:
    with the options given, stdin held open, PORT a free one;
 3. a settle delay (--settle, 3 s), then a poll for GET /small.html to
    answer 200, bounded at 60 s. A connection early in boot can wedge the
-   forward for good (issue #313), so none is made before the settle, and a
-   boot that does not answer, or whose process exits, is a failed run that
-   is run again (--attempts), never averaged in;
-4. for each workload a warm-up of --warmup seconds (JIT, httpd's cache;
-   once a path), then N concurrent keep-alive clients for a fixed time;
+   forward or the guest's listener for good, cause not found (issue
+   https://github.com/sgaduuw/trylobite/issues/313), so none is made
+   before the settle. A boot that does not answer is a wedge, and a run
+   that fails after (nonzero exit, no --stats line, a workload with no
+   request answered, a timed-out request) is "failed": each is a line of
+   its own and is run again (--attempts), never averaged in. A process
+   that exits before it answers is "exited" and is not run again;
+4. for each workload N concurrent keep-alive clients, a warm-up of
+   --warmup seconds first (JIT, httpd's cache; the first workload of a
+   path), then a fixed time, on the same connections: the counters start
+   again at the boundary and nothing reconnects;
 5. stdin closed, so the shell exits and the machine powers off, and the
    --stats line read: steps in rounds, wall time and the per-hart
    instructions retired (and compiled, if detrytus says) under --threads.
@@ -44,8 +50,12 @@ ratio against the baseline is 1 unless the host's speed moved between the
 two runs. The table gives the median of each configuration's own values
 and the median of its per-round ratios of requests a second against the
 baseline's of the same round, with the rounds it won. Every run, and the
-host's core mix, is a JSON line in --out (httpbench.jsonl). A run that
-wedged is a line of its own.
+host's core mix, is a JSON line appended to --out (httpbench.jsonl). A run that
+wedged, ended before it answered, or failed after (a nonzero exit, no
+--stats line, no request answered, a request timed out) is a line of its
+own, with the end of detrytus' stderr, and is not in the table. `cpu s`
+and `cores` cover the whole run (boot, warm-up, every workload), not one
+workload; cores is its CPU time over its wall time.
 
 DETRYTUS names the binary, else `detrytus` on the PATH. #114, stage 5.
 """
@@ -91,10 +101,29 @@ WORKLOADS = {  # name: path, clients, seconds
     "big4": ("/big.bin", 4, 5.0),
 }
 REQUEST_TIMEOUT = 30.0  # seconds a client waits on one answer
+STDERR_TAIL = 2000  # characters of detrytus' stderr kept with a failed run
 
 
-class WedgedError(Exception):
-    """A boot that did not come to answer, or whose process ended."""
+class RunError(Exception):
+    """A run that is not a measurement. `stderr` is the end of what
+    detrytus wrote, when it is known."""
+
+    stderr = ""
+
+
+class WedgedError(RunError):
+    """A boot that did not come to answer in its bound (issue #313)."""
+
+
+class ExitedError(WedgedError):
+    """A process that ended before httpd answered: not a wedge, and not
+    run again as one."""
+
+
+class FailedError(RunError):
+    """A run that came up and then did not end as a measurement should: a
+    nonzero exit, no --stats line, a workload with no request answered, or
+    a request that timed out."""
 
 
 # -- the file set -------------------------------------------------------------
@@ -160,6 +189,8 @@ def parse_config(text: str) -> tuple[str, list[str]]:
     name, sep, options = text.partition("=")
     if not sep or not name:
         raise ValueError(f"{text!r}: a configuration is NAME=OPTIONS")
+    if name == "control":
+        raise ValueError("a configuration cannot be named control: --control is")
     return name, shlex.split(options)
 
 
@@ -200,21 +231,58 @@ class Load:
     requests: int = 0
     errors: int = 0
     kinds: dict[str, int] = field(default_factory=dict)  # errors by what they were
+    log: list[tuple[float, str]] = field(default_factory=list)  # (s since start, kind)
     body_bytes: int = 0
     latencies: list[float] = field(default_factory=list)
     seconds: float = 0.0
     cpu: float = 0.0  # this process's, for the load
 
 
+LOG_CAP = 100  # errors kept with their times; the counts are all of them
+
+
+class ClosedError(Exception):
+    """The server closed the connection before a byte of its reply."""
+
+
+class TruncatedHeadError(Exception):
+    """A reply's head ended, at the end of the stream, with no blank line."""
+
+
+@dataclass
+class Phase:
+    """The counters of the phase being measured, and when it began. The
+    warm-up and the measured phase are one run on the same connections:
+    the boundary swaps in a new Phase's numbers and nothing reconnects."""
+
+    out: Load = field(default_factory=Load)
+    began: float = 0.0  # the loop's clock
+    wall: float = 0.0
+    cpu: float = 0.0
+
+    def start(self, now: float) -> None:
+        self.out, self.began = Load(), now
+        self.wall, self.cpu = time.perf_counter(), time.process_time()
+
+    def error(self, kind: str, now: float) -> None:
+        self.out.errors += 1
+        self.out.kinds[kind] = self.out.kinds.get(kind, 0) + 1
+        if len(self.out.log) < LOG_CAP:
+            self.out.log.append((round(now - self.began, 3), kind))
+
+
 async def read_head(reader: asyncio.StreamReader) -> tuple[int, int, bool]:
     """A response's status, Content-Length and whether it closes."""
     first = await reader.readline()
     if not first.strip():
-        raise EOFError("the server closed the connection")
+        raise ClosedError
     status = int(first.split()[1])
     length, closing = 0, False
     while True:
-        line = (await reader.readline()).decode("latin-1").strip()
+        raw = await reader.readline()
+        if not raw.endswith(b"\n"):  # the stream ended inside the head
+            raise TruncatedHeadError
+        line = raw.decode("latin-1").strip()
         if not line:
             return status, length, closing
         name, _, value = line.partition(":")
@@ -224,13 +292,26 @@ async def read_head(reader: asyncio.StreamReader) -> tuple[int, int, bool]:
             closing = value.strip().lower() == "close"
 
 
-async def client(port: int, path: str, stop: float, out: Load) -> None:
+def kind_of(why: Exception, reused: bool) -> str:
+    """What an error was, for the counts: a connection closed before any
+    reply is told by whether it had served a request already."""
+    if isinstance(why, ClosedError):
+        return "closed, reused" if reused else "closed, fresh"
+    if isinstance(why, asyncio.IncompleteReadError):
+        return "short body"
+    if isinstance(why, TruncatedHeadError):
+        return "truncated head"
+    return type(why).__name__
+
+
+async def client(port: int, path: str, stop: float, phase: Phase) -> None:
     """One keep-alive client: requests one after another until `stop`,
     a new connection when the server has closed the old one."""
     loop = asyncio.get_running_loop()
     request = f"GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode()
     writer: asyncio.StreamWriter | None = None
     reader: asyncio.StreamReader | None = None
+    reused = False  # whether this connection has served a request
     while loop.time() < stop:
         began = loop.time()
         try:
@@ -238,27 +319,34 @@ async def client(port: int, path: str, stop: float, out: Load) -> None:
                 reader, writer = await asyncio.wait_for(
                     asyncio.open_connection("127.0.0.1", port), REQUEST_TIMEOUT
                 )
+                reused = False
             writer.write(request)
             status, length, closing = await asyncio.wait_for(
                 read_head(reader), REQUEST_TIMEOUT
             )
             body = await asyncio.wait_for(reader.readexactly(length), REQUEST_TIMEOUT)
-        except (TimeoutError, OSError, ValueError, IndexError, EOFError) as why:
-            out.errors += 1
-            kind = "closed" if isinstance(why, EOFError) else type(why).__name__
-            out.kinds[kind] = out.kinds.get(kind, 0) + 1
+        except (
+            TimeoutError,
+            OSError,
+            ValueError,
+            IndexError,
+            EOFError,
+            ClosedError,
+            TruncatedHeadError,
+        ) as why:
+            phase.error(kind_of(why, reused), loop.time())
             if writer is not None:
                 writer.close()
             reader = writer = None
             await asyncio.sleep(0.01)  # not a hot loop on a refused port
             continue
+        reused = True
         if status == 200:
-            out.requests += 1
-            out.body_bytes += len(body)
-            out.latencies.append(loop.time() - began)
+            phase.out.requests += 1
+            phase.out.body_bytes += len(body)
+            phase.out.latencies.append(loop.time() - began)
         else:
-            out.errors += 1
-            out.kinds[f"status {status}"] = out.kinds.get(f"status {status}", 0) + 1
+            phase.error(f"status {status}", loop.time())
         if closing:
             writer.close()
             reader = writer = None
@@ -266,20 +354,34 @@ async def client(port: int, path: str, stop: float, out: Load) -> None:
         writer.close()
 
 
-async def drive(port: int, path: str, n: int, seconds: float) -> Load:
-    out = Load()
-    stop = asyncio.get_running_loop().time() + seconds
-    began = time.perf_counter()
-    cpu = time.process_time()
-    await asyncio.gather(*(client(port, path, stop, out) for _ in range(n)))
-    out.seconds = time.perf_counter() - began
-    out.cpu = time.process_time() - cpu
+async def drive(
+    port: int, path: str, n: int, seconds: float, warmup: float = 0.0
+) -> Load:
+    loop = asyncio.get_running_loop()
+    phase = Phase()
+    phase.start(loop.time())
+    stop = phase.began + warmup + seconds
+
+    async def boundary() -> None:
+        await asyncio.sleep(warmup)
+        phase.start(loop.time())  # counters from here; connections kept
+
+    tasks = [client(port, path, stop, phase) for _ in range(n)]
+    if warmup > 0:
+        tasks.append(boundary())
+    await asyncio.gather(*tasks)
+    out = phase.out
+    out.seconds = time.perf_counter() - phase.wall
+    out.cpu = time.process_time() - phase.cpu
     return out
 
 
-def load(port: int, path: str, clients: int, seconds: float) -> Load:
-    """`clients` keep-alive clients fetching `path` for `seconds`."""
-    return asyncio.run(drive(port, path, clients, seconds))
+def load(
+    port: int, path: str, clients: int, seconds: float, warmup: float = 0.0
+) -> Load:
+    """`clients` keep-alive clients fetching `path`: `warmup` seconds not
+    counted, then `seconds` measured, on the same connections."""
+    return asyncio.run(drive(port, path, clients, seconds, warmup))
 
 
 def percentile(data: list[float], p: float) -> float:
@@ -329,7 +431,7 @@ def wait_ready(
     for deadline, polling in ((began + settle, False), (None, True)):
         while True:
             if process.poll() is not None:
-                raise WedgedError(
+                raise ExitedError(
                     f"the process exited ({process.returncode}) before it answered"
                 )
             if not polling:
@@ -374,6 +476,7 @@ def row_of(got: Load, name: str, path: str, clients: int) -> dict:
         "requests": got.requests,
         "errors": got.errors,
         "error_kinds": got.kinds,
+        "error_log": got.log,
         "rps": got.requests / seconds,
         "mbps": got.body_bytes / seconds / 1e6,
         "p50_ms": percentile(ms, 50),
@@ -404,14 +507,17 @@ def one_run(
                 stderr=err,
             )
         rows: list[dict] = []
+        began = time.perf_counter()
+        failure: RunError | None = None
         try:
             ready = wait_ready(port, process, settings.ready_bound, settings.settle)
             warmed: set[str] = set()
             for name, path, n, seconds in settings.workloads:
-                if path not in warmed and settings.warmup > 0:
-                    load(port, path, n, settings.warmup)
-                    warmed.add(path)
-                rows.append(row_of(load(port, path, n, seconds), name, path, n))
+                warm = 0.0 if path in warmed else settings.warmup
+                warmed.add(path)
+                rows.append(row_of(load(port, path, n, seconds, warm), name, path, n))
+        except RunError as why:
+            failure = why
         finally:
             if process.stdin:
                 process.stdin.close()  # the shell's end of input: it exits
@@ -420,18 +526,43 @@ def one_run(
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
+        run_wall = time.perf_counter() - began
         cpu = children_cpu() - cpu0
-        stats = stats_of(errfile.read_text())
+        text = errfile.read_text()
+        stats = stats_of(text)
+    if failure is None:
+        failure = failed(rows, process.returncode, stats)
+    if failure is not None:
+        failure.stderr = text[-STDERR_TAIL:]
+        raise failure
     for row in rows:
         row |= {
             "kind": "run",
             "cpu_s": cpu,
+            "run_wall_s": run_wall,
             "ready_s": ready,
             "load_avg": load_avg,
             "exit": process.returncode,
             "stats": stats,
         }
     return rows
+
+
+def failed(
+    rows: list[dict], code: int | None, stats: dict | None
+) -> FailedError | None:
+    """Why a run that came up is not a measurement, or None. What is
+    averaged must have ended as it should."""
+    if code != 0:
+        return FailedError(f"detrytus exited {code}")
+    if stats is None:
+        return FailedError("no --stats line")
+    for row in rows:
+        if row["requests"] == 0:
+            return FailedError(f"{row['workload']}: no request was answered")
+        if "TimeoutError" in row["error_kinds"]:
+            return FailedError(f"{row['workload']}: a request timed out")
+    return None
 
 
 def run_config(
@@ -446,21 +577,40 @@ def run_config(
     """One configuration's rows for a round: its run, again if a boot
     wedged (each wedge is a row of its own, never a measurement)."""
     notes: list[dict] = []
-    for attempt in range(1, settings.attempts + 1):
+    port_retry = True
+    attempt = 0
+    while attempt < settings.attempts:
+        attempt += 1
         try:
             rows = one_run(detrytus, master, options, settings)
-        except WedgedError as why:
-            print(f"httpbench: {name}: wedged ({why})", file=sys.stderr)
+        except RunError as why:
+            kind = (
+                "exited"
+                if isinstance(why, ExitedError)
+                else "wedge"
+                if isinstance(why, WedgedError)
+                else "failed"
+            )
+            print(f"httpbench: {name}: {kind} ({why})", file=sys.stderr)
             notes.append(
                 {
-                    "kind": "wedge",
+                    "kind": kind,
                     "round": round_no,
                     "config": name,
                     "binary": binary,
                     "attempt": attempt,
                     "why": str(why),
+                    "stderr": why.stderr,
                 }
             )
+            if kind == "exited":
+                # Not a wedge, and not run again, except once for a port
+                # another process took between free_port and the bind.
+                if port_retry and "in use" in why.stderr.lower():
+                    port_retry = False
+                    attempt -= 1
+                    continue
+                return notes
             continue
         for row in rows:
             row |= {"round": round_no, "config": name, "binary": binary}
@@ -514,6 +664,7 @@ def summarize(rows: list[dict], baseline: str) -> dict[str, list[dict]]:
                     "p50_ms": med(r["p50_ms"] for r in own),
                     "p99_ms": med(r["p99_ms"] for r in own),
                     "cpu_s": med(r["cpu_s"] for r in own),
+                    "cores": med(r["cpu_s"] / r["run_wall_s"] for r in own),
                     "errors": sum(r["errors"] for r in own),
                     "ratio": 1.0
                     if name == baseline
@@ -532,7 +683,7 @@ def table(summary: dict[str, list[dict]]) -> str:
     out: list[str] = []
     head = (
         f"{'config':<14}{'rounds':>7}{'req/s':>9}{'MB/s':>8}{'p50 ms':>9}"
-        f"{'p99 ms':>9}{'cpu s':>8}{'err':>5}{'ratio':>8}{'won':>7}"
+        f"{'p99 ms':>9}{'run cpu s':>10}{'cores':>7}{'err':>5}{'ratio':>8}{'won':>7}"
     )
     for workload, lines in summary.items():
         out += [f"== {workload}", head]
@@ -541,8 +692,8 @@ def table(summary: dict[str, list[dict]]) -> str:
             won = "-" if s["won"] is None else f"{s['won'][0]}/{s['won'][1]}"
             out.append(
                 f"{s['config']:<14}{s['rounds']:>7}{s['rps']:>9.1f}{s['mbps']:>8.2f}"
-                f"{s['p50_ms']:>9.1f}{s['p99_ms']:>9.1f}{s['cpu_s']:>8.1f}"
-                f"{s['errors']:>5}{ratio:>8}{won:>7}"
+                f"{s['p50_ms']:>9.1f}{s['p99_ms']:>9.1f}{s['cpu_s']:>10.1f}"
+                f"{s['cores']:>7.2f}{s['errors']:>5}{ratio:>8}{won:>7}"
             )
         out.append("")
     return "\n".join(out)
@@ -623,7 +774,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.control:
         plan["control"] = (args.control, dict(configs)[baseline] + common, "control")
     rows: list[dict] = []
-    with tempfile.TemporaryDirectory() as tmp, args.out.open("w") as out:
+    with tempfile.TemporaryDirectory() as tmp, args.out.open("a") as out:
 
         def emit(row: dict) -> None:
             rows.append(row)
