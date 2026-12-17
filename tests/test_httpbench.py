@@ -1038,3 +1038,28 @@ def test_the_measured_window_is_its_length_from_the_gate_not_from_the_warm_up():
         server.shutdown()
         server.server_close()
     assert got.seconds >= 0.5
+
+
+# The fields of a windowed run line as they were before counted workloads
+# (a90b422's row_of): a counted run adds `expected`, a windowed one does not.
+WINDOWED_FIELDS = [
+    "workload",
+    "path",
+    "clients",
+    "requests",
+    "errors",
+    "error_kinds",
+    "error_log",
+    "rps",
+    "mbps",
+    "p50_ms",
+    "p99_ms",
+    "wall",
+    "client_cpu_s",
+]
+
+
+def test_a_windowed_row_has_the_fields_it_had(stand):
+    server = stand()
+    got = httpbench.load(server.server_port, "/", clients=1, seconds=0.2)
+    assert list(httpbench.row_of(got, "small", "/", 1)) == WINDOWED_FIELDS

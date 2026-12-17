@@ -739,7 +739,7 @@ def children_cpu() -> float:
 def row_of(got: Load, name: str, path: str, clients: int) -> dict:
     seconds = got.seconds or math.nan
     ms = [x * 1000 for x in got.latencies]
-    return {
+    row = {
         "workload": name,
         "path": path,
         "clients": clients,
@@ -751,10 +751,12 @@ def row_of(got: Load, name: str, path: str, clients: int) -> dict:
         "mbps": got.body_bytes / seconds / 1e6,
         "p50_ms": percentile(ms, 50),
         "p99_ms": percentile(ms, 99),
-        "expected": got.expected,
         "wall": got.seconds,
         "client_cpu_s": got.cpu,
     }
+    if got.expected:  # a counted run; a windowed row keeps its old fields
+        row["expected"] = got.expected
+    return row
 
 
 def one_run(

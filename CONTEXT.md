@@ -9234,13 +9234,14 @@ slow configurations (threads at its default device latency, about
   27 from 729 up, so `blocks_to_build` takes the reserve of its own
   answer and repeats until it holds (the first version took the current
   disk's 9 and suggested a disk its own check refused; review).
-  **MEASURED** on the default disk (131 of 243 blocks used) for the four
-  files: 8,245. `FS_MAX_BLOCKS` is 19,683. The 8,400-block disk passes
+  Computed from the measured default disk (131 of 243 blocks used) for
+  the four files: 8,245 (**REASONED**). `FS_MAX_BLOCKS` is 19,683. The 8,400-block disk passes
   the check with room for 8,242 blocks against 8,087 needed.
-- **A counted run is a measurement only if it got every file.** The row
-  carries `expected` (clients times count); `failed()` rejects a counted
-  row with any error or fewer answers than that, where the windowed rows
-  are as they were (a window's errors are data). The first version took
+- **A counted run is a measurement only if it got every file.** A
+  counted row carries `expected` (clients times count); `failed()` rejects
+  it on any error or fewer answers than that. A windowed row has the
+  fields it had, with no `expected`, and is judged as before (a window's
+  errors are data). The first version took
   a run whose second fetch failed as one with a request fewer.
 - **`fs.py` gets `write_bytes`** (and `put_www` uses it): `write_trytes`
   takes a list with an int a byte and `struct.pack`s them as arguments,
