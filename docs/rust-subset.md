@@ -461,8 +461,8 @@ deletes the old forms, and the exception with them.
   where threads share ownership, and nowhere else (ruling 7, agreed by
   the owner 2026-12-08); a new use is a decision for the owner. The
   programs whose threads share a value keep theirs for the same reason
-  (#223, decision 6): `ssh` (4), `sshd` (6), `telnet` (5), `telnetd`
-  (4), `httpd` (3, the cache's bodies since #293), `rthreads` (2), and the tests `rclone` (2) and
+  (#223, decision 6): `ssh` (4), `sshd` (6),
+  `httpd` (3, the cache's bodies since #293), `rthreads` (2), and the tests `rclone` (2) and
   `rstd` (3).
 - **The old forms, until #223:** every `trystd`, `tryhttp` and
   `trysvc` function, field or constant with a binary integer in it that
@@ -567,7 +567,6 @@ defined):
 | sbin/ntpctl | 32 | 17 | 89 |
 | bin/vi | 28 | 31 | 125 |
 | sbin/svcd | 27 | 44 | 150 |
-| sbin/telnetd | 26 | 31 | 130 |
 | bin/rsort | 26 | 18 | 76 |
 | bin/date | 25 | 10 | 68 |
 

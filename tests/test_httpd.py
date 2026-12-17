@@ -750,10 +750,11 @@ def test_httpd_limit_is_at_most_20(shell):
     assert out == f"$ {line}http://10.0.0.2:{PORT}/\n$ \n", out
 
 
-# The entries ipd will reserve (28), and what sshd and telnetd hold back
-# of them beside httpd: ipd's default limit each.
+# The entries ipd will reserve (28), and what sshd (its default 4) and the
+# 4 left spare hold back of them beside httpd's 20.
 ROOM = L["NTCP"] - L["UNRESERVED"]
-BESIDE = 2 * L["LISTEN_DEFAULT"]
+SSHD = L["LISTEN_DEFAULT"]
+BESIDE = SSHD + L["LISTEN_DEFAULT"]
 
 
 @pytest.mark.parametrize(
@@ -761,8 +762,8 @@ BESIDE = 2 * L["LISTEN_DEFAULT"]
 )
 def test_httpd_limit_is_20(shell, held, said):
     # httpd's most, 20, is what ipd's 28 reservable entries leave beside
-    # sshd's and telnetd's default 4 each: workers=24 listens beside 8
-    # held, and does not fit beside 9.
+    # sshd's default 4 and 4 spare: workers=24 listens beside 8 held, and
+    # does not fit beside 9.
     disk = www_disk(FILES, programs=(ROOT / "tests/tcpfill.rs",))
     line = (
         f"tcpfill hold 7091 {held} {HOLD_TICKS}"
@@ -780,6 +781,38 @@ def test_httpd_limit_is_20(shell, held, said):
     assert result.exit_code == 0, result.console
     out = re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
     assert said in out, out
+
+
+def test_nc_listens_beside_httpd_at_its_limit_and_sshd(shell):
+    # The 4 spare entries are for a listener such as nc -l: with sshd's 4
+    # held and httpd at 20 (workers=24), nc -l PORT still gets its
+    # listener and a client reaches it.
+    disk = www_disk(FILES, programs=(ROOT / "tests/tcpfill.rs",))
+    line = (
+        f"tcpfill hold 7091 {SSHD} {HOLD_TICKS}"
+        " | { read held;"
+        f" workers=24 keepalive=60 timeout=60 httpd -p {PORT} 2> log &\n"
+        "nc -l 9000 > got &\n"
+        "sleep 1000000\n"
+        "echo hello | nc 10.0.0.2 9000\n"
+        "sleep 1000000\n"
+        "cat got\n"
+        "kill %1 %2; }\n"
+    )
+    result = run_image(
+        shell,
+        input=line,
+        disk=disk,
+        link="loop",
+        clock=NO_CLOCK,
+        ram_pages=FILL_RAM_PAGES,
+        max_steps=80_000_000,
+    )
+    assert result.exit_code == 0, result.console
+    # httpd listened (it says its URL only once bound), so nc's 4 are
+    # beside httpd's 20, not in room httpd failed to take.
+    assert f"http://10.0.0.2:{PORT}/\n" in result.after_boot, result.after_boot
+    assert "hello\n" in result.after_boot, result.after_boot
 
 
 def test_httpd_is_refused_when_ipd_has_no_room(shell):

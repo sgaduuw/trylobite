@@ -192,7 +192,7 @@ def test_init_ends_svcd_with_its_services(shell):
 def test_the_repository_services_are_on_the_disk_as_svcd_takes_them(tmp_path):
     from tools.fs import L, enable_text, main
 
-    # What make does: the four ship in /usr/share/svc, each off, and the
+    # What make does: the three ship in /usr/share/svc, each off, and the
     # build enables the Makefile's ENABLED ones in /etc/svc.d.
     enabled = enabled_services()
     assert enabled == ["dhcp", "sshd"]
@@ -202,7 +202,7 @@ def test_the_repository_services_are_on_the_disk_as_svcd_takes_them(tmp_path):
     assert main(["services", str(image), str(share), *enabled]) == 0
     made = Filesystem.load(image)
     shipped = dict(made.listdir("usr/share/svc"))
-    assert sorted(shipped) == ["dhcp", "httpd", "sshd", "telnetd"]
+    assert sorted(shipped) == ["dhcp", "httpd", "sshd"]
     for name, node in shipped.items():
         text = made.read(f"usr/share/svc/{name}")
         assert "svc.disabled=1\n" in text.splitlines(keepends=True), name

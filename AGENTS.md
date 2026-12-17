@@ -199,8 +199,8 @@ pipe.
   becomes `/sbin`. **`servers/` holds the programs built into the
   kernel image that run the system**, one directory each: the servers
   that hold calls (fsd, ipd, netd, diskd, consd, piped), and init;
-  background programs on the disk (httpd, sshd, ntpd, svcd, dhcp,
-  telnetd) stay in `sbin/`.
+  background programs on the disk (httpd, sshd, ntpd, svcd, dhcp)
+  stay in `sbin/`.
   The Rust crates programs and servers share are in `crates/`, and
   `examples/` holds the demonstration programs of the image (ping,
   pong). A program whose source names `tryfs::` (`sbin/fsck/main.rs`)

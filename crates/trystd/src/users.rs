@@ -366,7 +366,7 @@ pub fn set_shadow_hash(name: &str, hash: &str) -> io::Result<()> {
 }
 
 /// Print `prompt` on standard output and read a line from standard
-/// input, as typed at the console or over telnet: echoed if `echo` (a
+/// input, as typed at the console or over a connection: echoed if `echo` (a
 /// name), not if not (a password, as Unix's getpass). Backspace erases,
 /// Ctrl-U the whole line, Ctrl-C drops it (an empty line). None at the
 /// end of the input, or Ctrl-D on an empty line.

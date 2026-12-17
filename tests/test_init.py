@@ -398,10 +398,9 @@ def test_the_repository_etc_init_is_read_whole():
     assert "init: started /bin/spin, process " in result.console
 
 
-def test_the_repository_daemons_start_sshd_and_not_telnetd():
-    # init starts ntpd and svcd; svcd starts dhcp and sshd, and not telnetd
-    # or httpd, which are off. Remote logins are the secure shell's:
-    # telnet sends passwords as typed.
+def test_the_repository_daemons_start_sshd_and_not_httpd():
+    # init starts ntpd and svcd; svcd starts dhcp and sshd, and not
+    # httpd, which is off.
     result = boot(
         (ROOT / "etc" / "init").read_text(),
         input="sleep 6000000\nexit\n",  # until svcd has started them
@@ -413,7 +412,6 @@ def test_the_repository_daemons_start_sshd_and_not_telnetd():
     assert "init: started /sbin/svcd, process " in result.console
     assert "svcd: started dhcp, process " in result.console
     assert "svcd: started sshd, process " in result.console
-    assert "telnetd" not in result.console
     assert "httpd" not in result.console
 
 
