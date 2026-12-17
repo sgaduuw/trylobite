@@ -809,6 +809,9 @@ def test_nc_listens_beside_httpd_at_its_limit_and_sshd(shell):
         max_steps=80_000_000,
     )
     assert result.exit_code == 0, result.console
+    # httpd listened (it says its URL only once bound), so nc's 4 are
+    # beside httpd's 20, not in room httpd failed to take.
+    assert f"http://10.0.0.2:{PORT}/\n" in result.after_boot, result.after_boot
     assert "hello\n" in result.after_boot, result.after_boot
 
 
