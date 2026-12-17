@@ -154,7 +154,11 @@ def main() -> int:
         start = time.perf_counter()
         try:
             done = subprocess.run(argv, capture_output=True, text=True, timeout=TIMEOUT)
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as late:
+            for part in (late.stdout, late.stderr):
+                sys.stderr.write(
+                    part.decode() if isinstance(part, bytes) else part or ""
+                )
             print(f"benchmark: no end in {TIMEOUT} s", file=sys.stderr)
             return 1
         seconds = time.perf_counter() - start
