@@ -4,10 +4,11 @@
 #![no_std]
 
 use trystd::prelude::*;
+use trynum::Word;
 
 trystd::main!(run);
 
-fn run() -> i32 {
-    let _ = Line::new().str("This account is currently not available.").print();
-    1
+fn run() -> Word {
+    sayln!("This account is currently not available.");
+    Word::ONE
 }

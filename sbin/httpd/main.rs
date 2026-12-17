@@ -85,17 +85,15 @@
 
 extern crate alloc;
 
-use alloc::collections::VecDeque;
-use core::fmt::Write as _;
-use tryhttp::{Cache, Config, Request};
-use trynum::Word;
+use tryhttp::{Cache, Config, Request, Ring};
+use trynum::{DWord, Word};
 use trystd::fs::{self, File, Metadata};
 use trystd::net::{self, SocketAddrV4, TcpListener, TcpStream};
 use trystd::prelude::*;
 use trystd::process::Message;
-use trystd::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use trystd::sync::atomic::{AtomicUsize, Ordering};
 use trystd::sync::{Arc, Condvar, Mutex, PoisonError};
-use trystd::sys;
+use trystd::sys::{self, index, word};
 use trystd::thread::{self, JoinHandle};
 use trystd::time::{Duration, Instant, SystemTime};
 
@@ -104,7 +102,7 @@ trystd::main!(run);
 /// The most connections httpd's port may hold: 20, so that with sshd's 4
 /// and telnetd's 4 (ipd's default for a listener) it adds up to the 28
 /// entries ipd will reserve (its NTCP less UNRESERVED, include/layout.s).
-const LISTEN_MAX: usize = (sys::NTCP - sys::UNRESERVED - 2 * sys::LISTEN_DEFAULT) as usize;
+const LISTEN_MAX: usize = index::NTCP - index::UNRESERVED - 2 * index::LISTEN_DEFAULT;
 const USAGE: &str = "usage: httpd [-n COUNT] [-p PORT]";
 /// The most a request head may take, its empty line too.
 const HEAD_MAX: usize = 4096;
@@ -123,7 +121,7 @@ const LOG_LINES: usize = 256;
 const LOG_BATCH: usize = 4096;
 /// The longest request body passed over to keep a connection; a longer
 /// one closes it instead.
-const BODY_MAX: u64 = 65_536;
+const BODY_MAX: Word = Word::new(65_536);
 /// How often a worker holding an idle connection looks for a waiting
 /// one, or httpd full, either of which it then gives way to.
 const IDLE_CHECK: Duration = Duration::from_secs(Word::ONE);
@@ -131,8 +129,7 @@ const IDLE_CHECK: Duration = Duration::from_secs(Word::ONE);
 /// A queue of at most `bound` items between threads, which can be
 /// closed: then no more go in, and takers get what is left, then None.
 struct Queue<T> {
-    state: Mutex<(VecDeque<T>, bool /* closed */)>,
-    bound: usize,
+    state: Mutex<(Ring<T>, bool /* closed */)>,
     /// Notified when an item goes in or the queue closes.
     items: Condvar,
     /// Notified when an item comes out or the queue closes.
@@ -142,8 +139,7 @@ struct Queue<T> {
 impl<T> Queue<T> {
     fn new(bound: usize) -> Queue<T> {
         Queue {
-            state: Mutex::new((VecDeque::with_capacity(bound), false)),
-            bound,
+            state: Mutex::new((Ring::new(bound), false)),
             items: Condvar::new(),
             room: Condvar::new(),
         }
@@ -154,11 +150,11 @@ impl<T> Queue<T> {
     fn push(&self, item: T) -> bool {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let mut state =
-            self.room.wait_while(state, |(q, closed)| !*closed && q.len() >= self.bound).unwrap_or_else(PoisonError::into_inner);
-        if state.1 {
+            self.room.wait_while(state, |(q, closed)| !*closed && q.len() == q.capacity()).unwrap_or_else(PoisonError::into_inner);
+        // Waited for room: push_back takes it.
+        if state.1 || state.0.push_back(item).is_err() {
             return false;
         }
-        state.0.push_back(item);
         drop(state);
         self.items.notify_one();
         true
@@ -168,10 +164,10 @@ impl<T> Queue<T> {
     /// or closed.
     fn try_push(&self, item: T) -> Result<(), T> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if state.1 || state.0.len() >= self.bound {
+        if state.1 {
             return Err(item);
         }
-        state.0.push_back(item);
+        state.0.push_back(item)?;
         drop(state);
         self.items.notify_one();
         Ok(())
@@ -205,14 +201,14 @@ impl<T> Queue<T> {
 
 /// The lines for the logger to write, and how many found no room.
 struct Log {
-    lines: Queue<String>,
-    dropped: AtomicU32,
+    lines: Queue<Vec<u8>>,
+    dropped: AtomicUsize,
 }
 
 impl Log {
     /// Queue a line, `\n` and all, for the logger; never waits, so a
     /// slow standard error stalls no request: a full queue drops it.
-    fn line(&self, s: String) {
+    fn line(&self, s: Vec<u8>) {
         if self.lines.try_push(s).is_err() {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
@@ -258,11 +254,11 @@ struct Shared {
     conns: Queue<(TcpStream, SocketAddrV4)>,
     log: Log,
     /// Requests to answer before ending (-n), or None for no end.
-    count: Option<u32>,
+    count: Option<usize>,
     /// Requests claimed so far, answered or about to be (-n only).
-    claimed: AtomicU32,
+    claimed: AtomicUsize,
     /// Workers not yet stopped.
-    running: AtomicU32,
+    running: AtomicUsize,
     /// Connections main has accepted and not yet closed: served, queued
     /// or in main's hand.
     held: AtomicUsize,
@@ -307,39 +303,45 @@ fn listen_limit(workers: usize) -> usize {
     (2 * workers + 1).min(LISTEN_MAX)
 }
 
-fn run() -> Result<i32, Message> {
-    let Some((count, port)) = options() else {
-        eprintln!("{USAGE}");
-        return Ok(2);
+fn run() -> Result<Word, Message> {
+    let Some((count, at)) = options() else {
+        esayln!(USAGE);
+        return Ok(Word::new(2));
     };
     let vars: Vec<(String, String)> = env::vars().collect();
-    let config = tryhttp::config(vars.iter().map(|(k, v)| (k.as_str(), v.as_str())))
-        .map_err(|e| Message::new(e.to_string()))?;
+    let config = tryhttp::config(vars.iter().map(|(k, v)| (k.as_str(), v.as_str()))).map_err(|e| {
+        let mut why = Vec::new();
+        e.write_message(&mut |b: &[u8]| why.extend_from_slice(b));
+        Message::new(String::from_utf8(why).unwrap_or_default())
+    })?;
     for root in config.roots() {
         match fs::metadata(root) {
             Ok(m) if m.is_dir() => {}
-            Ok(_) => return Err(Message::new(format!("{root}: not a directory"))),
-            Err(e) => return Err(Message::new(format!("{root}: {e}"))),
+            Ok(_) => return Err(Message::new([root, ": not a directory"].concat())),
+            Err(e) => return Err(Message::new([root, ": ", e.description()].concat())),
         }
     }
     let workers = config.workers;
     let limit = listen_limit(workers);
-    let listener = TcpListener::bind_with_limit((net::Ipv4Addr::UNSPECIFIED, port), limit as u32)?;
-    println!("http://{}/", listener.local_addr()?);
+    let listener = TcpListener::bind_with_limit_w(at, sys::len_w(limit))?;
+    let mut url = Vec::from(&b"http://"[..]);
+    put_addr(&mut url, listener.local_addr()?);
+    url.extend_from_slice(b"/\n");
+    io::stdout().write_all(&url)?;
     io::stdout().flush()?;
     // Standard output is done with, so that whoever reads it sees its end.
-    drop(fs::OwnedFd::from_raw(sys::STDOUT));
+    drop(fs::OwnedFd::from_raw_w(word::STDOUT));
     if count == Some(0) {
-        return Ok(0);
+        return Ok(Word::ZERO);
     }
 
-    let timeout = Some(Duration::from_secs(Word::new(config.timeout.into())));
+    let timeout = Some(Duration::from_secs(config.timeout_w()));
     let shared = Arc::new(Shared {
         conns: Queue::new(workers),
-        log: Log { lines: Queue::new(LOG_LINES), dropped: AtomicU32::new(0) },
+        log: Log { lines: Queue::new(LOG_LINES), dropped: AtomicUsize::new(0) },
         count,
-        claimed: AtomicU32::new(0),
-        running: AtomicU32::new(workers as u32),
+        claimed: AtomicUsize::new(0),
+        running: AtomicUsize::new(workers),
         held: AtomicUsize::new(0),
         limit,
         logger: Mutex::new(None),
@@ -363,7 +365,7 @@ fn run() -> Result<i32, Message> {
         if let Err(e) = limited {
             drop(stream);
             shared.closed();
-            shared.log.line(format!("httpd: {from}: {e}\n"));
+            log_error(&shared.log, from, &e);
         } else if !shared.conns.push((stream, from)) {
             shared.closed(); // dropped by push
             break;
@@ -395,7 +397,7 @@ fn work(shared: &Shared) {
         };
         shared.closed();
         if let Err(e) = served {
-            shared.log.line(format!("httpd: {from}: {e}\n"));
+            log_error(&shared.log, from, &e);
         }
         if shared.ended() {
             shared.conns.close();
@@ -407,7 +409,7 @@ fn work(shared: &Shared) {
         if let Some(logger) = logger {
             let _ = logger.join();
         }
-        process::exit(0);
+        process::exit_w(Word::ZERO);
     }
 }
 
@@ -420,31 +422,40 @@ fn log_lines(log: &Log) {
         let next = log.lines.pop();
         let dropped = log.dropped.swap(0, Ordering::Relaxed);
         if dropped > 0 {
-            let _ = err.write_all(format!("httpd: {dropped} log lines dropped\n").as_bytes());
+            esayln!("httpd: ", dropped, " log lines dropped");
         }
         let Some(mut out) = next else { return };
         // The logger is the only taker, so pop finds the line that
         // is_empty saw, without waiting.
         while out.len() < LOG_BATCH && !log.lines.is_empty() {
-            out.push_str(&log.lines.pop().unwrap_or_default());
+            out.extend_from_slice(&log.lines.pop().unwrap_or_default());
         }
-        let _ = err.write_all(out.as_bytes());
+        let _ = err.write_all(&out);
     }
 }
 
 /// The arguments: how many requests to serve (None for no end) and the
-/// port; None if they make no sense.
-fn options() -> Option<(Option<u32>, u16)> {
+/// address to listen on; None if they make no sense.
+fn options() -> Option<(Option<usize>, SocketAddrV4)> {
     let mut args = env::args().skip(1);
-    let (mut count, mut port) = (None, 80);
+    let (mut count, mut port) = (None, Word::new(80));
     while let Some(arg) = args.next() {
         match arg {
             "-n" => count = Some(args.next()?.parse().ok()?),
-            "-p" => port = args.next()?.parse().ok().filter(|&p| p != 0)?,
+            "-p" => port = port_of(args.next()?)?,
             _ => return None,
         }
     }
-    Some((count, port))
+    Some((count, SocketAddrV4::new_w(net::Ipv4Addr::UNSPECIFIED, port)?))
+}
+
+/// A port: digits, 1 to 65,535.
+fn port_of(s: &str) -> Option<Word> {
+    if s.is_empty() || s.len() > 5 || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n = s.bytes().fold(Word::ZERO, |n, b| n * Word::new(10) + Word::from(b - b'0'));
+    (Word::ONE..=Word::new(65_535)).contains(&n).then_some(n)
 }
 
 /// How the wait for a request head ended.
@@ -474,7 +485,7 @@ fn serve(
     chunk: &mut [u8],
 ) -> io::Result<()> {
     let config = &shared.config;
-    let timeout = Duration::from_secs(Word::new(config.timeout.into()));
+    let timeout = Duration::from_secs(config.timeout_w());
     let mut len = 0;
     let mut kept = false;
     loop {
@@ -489,12 +500,12 @@ fn serve(
         if !shared.claim() {
             return Ok(());
         }
-        let arrived = SystemTime::now().unix_seconds();
+        let arrived = SystemTime::now().unix_seconds_w();
         let parsed = end.map(|end| tryhttp::parse_request(&head[..end]));
         let request = parsed.as_ref().and_then(|p| p.as_ref().ok());
         let first = head[..len].split(|&c| c == b'\n').next().unwrap_or(&[]);
         let first = first.strip_suffix(b"\r").unwrap_or(first);
-        let length = request.and_then(|r| r.content_length).unwrap_or(0);
+        let length = request.and_then(|r| r.content_length_w()).unwrap_or(DWord::ZERO);
         let mut reply = Reply {
             stream: &mut stream,
             // The close rules: the request's own, a body too big to
@@ -502,23 +513,23 @@ fn serve(
             // connection waiting for a worker; and the status's
             // (write_head).
             keep: request.is_some_and(|r| r.keep_alive())
-                && length <= BODY_MAX
+                && length <= DWord::from(BODY_MAX)
                 && !matches!(arrival, Arrival::End)
-                && config.keepalive > 0
+                && config.keepalive_w() > Word::ZERO
                 && !shared.ended()
                 && shared.conns.is_empty(),
             body: first.split(|&c| c == b' ').next() != Some(b"HEAD"),
-            status: 0,
-            sent: 0,
+            status: Word::ZERO,
+            sent: Word::ZERO,
         };
         let done = match (&arrival, &parsed) {
             // Never answered: the log says why the connection went.
             (Arrival::Partial, _) => {
-                reply.status(408);
+                reply.status(TIMEOUT);
                 Ok(())
             }
-            (_, None) => error(&mut reply, 431, Head::default()),
-            (_, Some(Err(refusal))) => error(&mut reply, refusal.status(), Head::default()),
+            (_, None) => error(&mut reply, TOO_LARGE, Head::default()),
+            (_, Some(Err(refusal))) => error(&mut reply, refusal.status_w(), Head::default()),
             (_, Some(Ok(r))) => {
                 let root = config.root_for(host_of(request));
                 answer(&mut reply, r, root, shared, chunk)
@@ -532,6 +543,10 @@ fn serve(
             return Ok(());
         }
         let end = end.unwrap_or(len);
+        // Kept, so at most BODY_MAX, a word.
+        let Some(length) = length.to_word() else {
+            return Ok(());
+        };
         if !skip_body(&mut stream, head, &mut len, end, length, chunk, timeout)? {
             return Ok(());
         }
@@ -553,8 +568,8 @@ fn read_head(
     kept: bool,
     shared: &Shared,
 ) -> io::Result<Arrival> {
-    let timeout = Duration::from_secs(Word::new(shared.config.timeout.into()));
-    let idle_until = Instant::now() + Duration::from_secs(Word::new(shared.config.keepalive.into()));
+    let timeout = Duration::from_secs(shared.config.timeout_w());
+    let idle_until = Instant::now() + Duration::from_secs(shared.config.keepalive_w());
     let mut deadline = (!kept).then(|| Instant::now() + timeout);
     loop {
         if let Some(end) = head_end(&head[..*len]) {
@@ -616,14 +631,16 @@ fn skip_body(
     head: &mut [u8],
     len: &mut usize,
     end: usize,
-    length: u64,
+    length: Word,
     chunk: &mut [u8],
     timeout: Duration,
 ) -> io::Result<bool> {
-    let held = (*len - end).min(length as usize);
+    // At most BODY_MAX, which a usize holds.
+    let length = length.to_usize().unwrap_or(0);
+    let held = (*len - end).min(length);
     head.copy_within(end + held..*len, 0);
     *len -= end + held;
-    let mut left = length as usize - held;
+    let mut left = length - held;
     let deadline = Instant::now() + timeout;
     while left > 0 {
         let want = left.min(chunk.len());
@@ -645,40 +662,66 @@ fn host_of<'a>(request: Option<&Request<'a>>) -> Option<&'a str> {
 fn log_request(
     log: &Log,
     from: SocketAddrV4,
-    arrived: i64,
+    arrived: Word,
     first: &[u8],
     request: Option<&Request>,
-    status: u16,
-    sent: u64,
+    status: Word,
+    sent: Word,
 ) {
-    let mut line = format!("httpd: {from} - - ");
+    let mut line = Vec::from(&b"httpd: "[..]);
+    put_addr(&mut line, from);
+    line.extend_from_slice(b" - - ");
     // `-` for a clock ntpd has not set, as write_head sends no Date.
-    if arrived >= tryhttp::CLOCK_SET {
-        let _ = write!(line, "[{}]", tryhttp::clf_date(arrived));
+    if arrived >= tryhttp::CLOCK_SET_W {
+        line.push(b'[');
+        tryhttp::clf_date_w(arrived, &mut |b: &[u8]| line.extend_from_slice(b));
+        line.push(b']');
     } else {
-        line.push('-');
+        line.push(b'-');
     }
-    line.push_str(" \"");
+    line.extend_from_slice(b" \"");
     escape_or_dash(&mut line, first);
-    let _ = write!(line, "\" {status} ");
+    line.extend_from_slice(b"\" ");
+    put_decimal(&mut line, status);
+    line.push(b' ');
     // CLF's %b: `-` when no byte of body was sent.
-    if sent == 0 {
-        line.push('-');
+    if sent == Word::ZERO {
+        line.push(b'-');
     } else {
-        let _ = write!(line, "{sent}");
+        put_decimal(&mut line, sent);
     }
-    line.push_str(" \"");
+    line.extend_from_slice(b" \"");
     let (referer, agent) = request.map_or((None, None), |r| (r.referer, r.user_agent));
     escape_or_dash(&mut line, referer.unwrap_or("").as_bytes());
-    line.push_str("\" \"");
+    line.extend_from_slice(b"\" \"");
     escape_or_dash(&mut line, agent.unwrap_or("").as_bytes());
-    line.push_str("\" host=");
+    line.extend_from_slice(b"\" host=");
     escape_unquoted(&mut line, host_of(request).unwrap_or(""));
-    line.push_str(" fwd=");
+    line.extend_from_slice(b" fwd=");
     let fwd = request.map_or(String::new(), |r| r.forwarded_for.join(", "));
     escape_unquoted(&mut line, &fwd);
-    line.push('\n');
+    line.push(b'\n');
     log.line(line);
+}
+
+/// Queue `httpd: FROM: WHY` for the log: a connection that failed.
+fn log_error(log: &Log, from: SocketAddrV4, e: &io::Error) {
+    let mut line = Vec::from(&b"httpd: "[..]);
+    put_addr(&mut line, from);
+    line.extend_from_slice(b": ");
+    line.extend_from_slice(e.description().as_bytes());
+    line.push(b'\n');
+    log.line(line);
+}
+
+/// `a` as a.b.c.d:PORT, on the end of `out`.
+fn put_addr(out: &mut Vec<u8>, a: SocketAddrV4) {
+    out.extend_from_slice(Line::new().ip(*a.ip()).str(":").emit(a.port_w()).as_bytes());
+}
+
+/// `n` in decimal, on the end of `out`.
+fn put_decimal(out: &mut Vec<u8>, n: Word) {
+    n.write_decimal(&mut |digits: &[u8]| out.extend_from_slice(digits));
 }
 
 /// Where the head in `buf` ends, past its empty line, if it has one.
@@ -693,32 +736,33 @@ fn head_end(buf: &[u8]) -> Option<usize> {
 /// `bytes` on the end of a log line, printable ASCII as itself but `"`
 /// and `\`, and any other byte as \xHH, so that no client can end the
 /// line or its quotes.
-fn escape(log: &mut String, bytes: &[u8]) {
+fn escape(log: &mut Vec<u8>, bytes: &[u8]) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     for &b in bytes {
         if (b' '..=b'~').contains(&b) && b != b'"' && b != b'\\' {
-            log.push(b as char);
+            log.push(b);
         } else {
-            let _ = write!(log, "\\x{b:02x}");
+            log.extend_from_slice(&[b'\\', b'x', HEX[usize::from(b >> 4)], HEX[usize::from(b & 15)]]);
         }
     }
 }
 
 /// `bytes` escaped, or `-` for none: a field that is absent or empty.
-fn escape_or_dash(log: &mut String, bytes: &[u8]) {
+fn escape_or_dash(log: &mut Vec<u8>, bytes: &[u8]) {
     escape(log, if bytes.is_empty() { b"-" } else { bytes });
 }
 
 /// The host or the forwarded-for list, the fields outside quotes:
 /// escaped as the others and their spaces too, so that a parser reading
 /// up to the next space reads all of it; `-` for none.
-fn escape_unquoted(log: &mut String, host: &str) {
+fn escape_unquoted(log: &mut Vec<u8>, host: &str) {
     if host.is_empty() {
-        log.push('-');
+        log.push(b'-');
         return;
     }
     for (i, part) in host.as_bytes().split(|&b| b == b' ').enumerate() {
         if i > 0 {
-            log.push_str("\\x20");
+            log.extend_from_slice(b"\\x20");
         }
         escape(log, part);
     }
@@ -736,10 +780,10 @@ fn answer(
     let log = &shared.log;
     if r.method != "GET" && r.method != "HEAD" {
         let allow = Head { allow: true, ..Head::default() };
-        return error(reply, 405, allow);
+        return error(reply, NOT_ALLOWED, allow);
     }
     let Ok(names) = tryhttp::clean_path(r.path) else {
-        return error(reply, 400, Head::default());
+        return error(reply, BAD_REQUEST, Head::default());
     };
     let mut path = String::from(root);
     for name in &names {
@@ -774,13 +818,14 @@ fn answer(
                 location.push_str(&tryhttp::encode_query(q));
             }
             let moved = Head { location: Some(location), ..Head::default() };
-            return error(reply, 301, moved);
+            return error(reply, MOVED, moved);
         }
         Ok(m) if m.is_dir() => {
             join(&mut path, "index.html");
             match lookup(&path, log) {
                 Ok(m) if !m.is_dir() => m,
-                Ok(_) | Err(404) => return error(reply, 403, Head::default()),
+                Ok(_) => return error(reply, FORBIDDEN, Head::default()),
+                Err(code) if code == NOT_FOUND => return error(reply, FORBIDDEN, Head::default()),
                 Err(code) => return error(reply, code, Head::default()),
             }
         }
@@ -798,17 +843,17 @@ fn answer(
         Ok(file) => file,
         Err(e) => return error(reply, status_of(&e, &path, log), Head::default()),
     };
-    let modified = meta.modified()?.unix_seconds();
-    let since = r.if_modified_since.and_then(tryhttp::parse_http_date);
+    let modified = meta.modified()?.unix_seconds_w();
+    let since = r.if_modified_since.and_then(tryhttp::parse_http_date_w);
     if since.is_some_and(|t| t >= modified) {
         let head = Head { modified: Some(modified), ..Head::default() };
-        return write_head(reply, 304, &head);
+        return write_head(reply, NOT_MODIFIED, &head);
     }
     // A file the cache may keep is read whole, before the head goes out,
     // and kept if it is still what it was when looked up (its first
     // read failing is answered as below). One the heap has no room for
     // goes out in pieces, as a longer one does.
-    let whole = usize::try_from(meta.len()).ok().filter(|&n| {
+    let whole = meta.len_w().to_usize().filter(|&n| {
         reply.body && shared.cache.lock().unwrap_or_else(PoisonError::into_inner).fits(n)
     });
     if let Some(n) = whole {
@@ -835,7 +880,7 @@ fn answer(
     // fails later ends the connection short of Content-Length, and the
     // connection's loop logs why.
     let first = if reply.body {
-        let want = usize::try_from(meta.len()).map_or(chunk.len(), |n| n.min(chunk.len()));
+        let want = meta.len_w().to_usize().map_or(chunk.len(), |n| n.min(chunk.len()));
         match file.read(&mut chunk[..want]) {
             Ok(n) => n,
             Err(e) => return error(reply, status_of(&e, &path, log), Head::default()),
@@ -845,14 +890,14 @@ fn answer(
     };
     let head = Head {
         content_type: Some(tryhttp::content_type(path.rsplit('/').next().unwrap_or(""))),
-        length: Some(meta.len()),
+        length: Some(meta.len_w()),
         modified: Some(modified),
         ..Head::default()
     };
-    write_head(reply, 200, &head)?;
+    write_head(reply, OK, &head)?;
     if reply.body {
         send_piece(reply, &chunk[..first])?;
-        send_file(reply, &mut file, meta.len(), chunk)?;
+        send_file(reply, &mut file, meta.len_w(), chunk)?;
     }
     Ok(())
 }
@@ -868,24 +913,24 @@ fn send_body(
     meta: &Metadata,
     body: &[u8],
 ) -> io::Result<()> {
-    let modified = meta.modified()?.unix_seconds();
-    let since = r.if_modified_since.and_then(tryhttp::parse_http_date);
+    let modified = meta.modified()?.unix_seconds_w();
+    let since = r.if_modified_since.and_then(tryhttp::parse_http_date_w);
     if since.is_some_and(|t| t >= modified) {
         let head = Head { modified: Some(modified), ..Head::default() };
-        return write_head(reply, 304, &head);
+        return write_head(reply, NOT_MODIFIED, &head);
     }
     let head = Head {
         content_type: Some(tryhttp::content_type(path.rsplit('/').next().unwrap_or(""))),
-        length: Some(meta.len()),
+        length: Some(meta.len_w()),
         modified: Some(modified),
         ..Head::default()
     };
-    write_head(reply, 200, &head)?;
+    write_head(reply, OK, &head)?;
     if reply.body {
         for piece in body.chunks(CHUNK) {
             send_piece(reply, piece)?;
         }
-        if reply.sent < meta.len() {
+        if reply.sent < meta.len_w() {
             reply.keep = false;
         }
     }
@@ -921,7 +966,7 @@ fn join(path: &mut String, name: &str) {
 }
 
 /// What `path` is, or the status to answer when it cannot be looked up.
-fn lookup(path: &str, log: &Log) -> Result<Metadata, u16> {
+fn lookup(path: &str, log: &Log) -> Result<Metadata, Word> {
     fs::metadata(path).map_err(|e| status_of(&e, path, log))
 }
 
@@ -929,20 +974,20 @@ fn lookup(path: &str, log: &Log) -> Result<Metadata, u16> {
 /// not there (a name or path too long for any file to have names nothing
 /// either), not `_httpd`'s to read, out of memory (503), or anything
 /// else (500); those last two are logged.
-fn status_of(e: &io::Error, path: &str, log: &Log) -> u16 {
+fn status_of(e: &io::Error, path: &str, log: &Log) -> Word {
     match e.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory | io::ErrorKind::InvalidFilename => {
-            404
+            NOT_FOUND
         }
-        io::ErrorKind::PermissionDenied => 403,
+        io::ErrorKind::PermissionDenied => FORBIDDEN,
         // fsd short of a page, say: it may pass.
         io::ErrorKind::OutOfMemory => {
             log_path_error(e, path, log);
-            503
+            UNAVAILABLE
         }
         _ => {
             log_path_error(e, path, log);
-            500
+            SERVER_ERROR
         }
     }
 }
@@ -950,9 +995,11 @@ fn status_of(e: &io::Error, path: &str, log: &Log) -> u16 {
 /// Log an error with `path`, whose names are the client's: escaped, so
 /// that none can end the line or start one of its own.
 fn log_path_error(e: &io::Error, path: &str, log: &Log) {
-    let mut line = String::from("httpd: ");
+    let mut line = Vec::from(&b"httpd: "[..]);
     escape(&mut line, path.as_bytes());
-    let _ = writeln!(line, ": {e}");
+    line.extend_from_slice(b": ");
+    line.extend_from_slice(e.description().as_bytes());
+    line.push(b'\n');
     log.line(line);
 }
 
@@ -961,27 +1008,42 @@ fn log_path_error(e: &io::Error, path: &str, log: &Log) {
 #[derive(Default)]
 struct Head {
     content_type: Option<&'static str>,
-    length: Option<u64>,
-    modified: Option<i64>,
+    length: Option<Word>,
+    modified: Option<Word>,
     location: Option<String>,
     allow: bool,
 }
 
-fn reason(code: u16) -> &'static str {
-    match code {
-        200 => "OK",
-        301 => "Moved Permanently",
-        304 => "Not Modified",
-        400 => "Bad Request",
-        403 => "Forbidden",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        408 => "Request Timeout",
-        431 => "Request Header Fields Too Large",
-        501 => "Not Implemented",
-        503 => "Service Unavailable",
-        _ => "Internal Server Error",
-    }
+const OK: Word = Word::new(200);
+const MOVED: Word = Word::new(301);
+const NOT_MODIFIED: Word = Word::new(304);
+const BAD_REQUEST: Word = Word::new(400);
+const FORBIDDEN: Word = Word::new(403);
+const NOT_FOUND: Word = Word::new(404);
+const NOT_ALLOWED: Word = Word::new(405);
+const TIMEOUT: Word = Word::new(408);
+const TOO_LARGE: Word = Word::new(431);
+const SERVER_ERROR: Word = Word::new(500);
+const UNAVAILABLE: Word = Word::new(503);
+
+/// Each status and its reason; tryhttp's refusals give 501 too.
+const REASONS: [(Word, &str); 12] = [
+    (OK, "OK"),
+    (MOVED, "Moved Permanently"),
+    (NOT_MODIFIED, "Not Modified"),
+    (BAD_REQUEST, "Bad Request"),
+    (FORBIDDEN, "Forbidden"),
+    (NOT_FOUND, "Not Found"),
+    (NOT_ALLOWED, "Method Not Allowed"),
+    (TIMEOUT, "Request Timeout"),
+    (TOO_LARGE, "Request Header Fields Too Large"),
+    (SERVER_ERROR, "Internal Server Error"),
+    (Word::new(501), "Not Implemented"),
+    (UNAVAILABLE, "Service Unavailable"),
+];
+
+fn reason(code: Word) -> &'static str {
+    REASONS.iter().find(|(c, _)| *c == code).map_or("Internal Server Error", |(_, r)| r)
 }
 
 /// A reply going out on a connection, and what the log and the
@@ -994,73 +1056,88 @@ struct Reply<'a> {
     /// Whether it carries a body: not for HEAD (a refusal's neither).
     body: bool,
     /// Its status, once chosen.
-    status: u16,
+    status: Word,
     /// Bytes of its body sent.
-    sent: u64,
+    sent: Word,
 }
 
 impl Reply<'_> {
     /// Choose the status; one that leaves the stream out of step with
     /// the client (a refusal, a head too long or too slow) ends the
     /// connection.
-    fn status(&mut self, code: u16) {
+    fn status(&mut self, code: Word) {
         self.status = code;
-        self.keep &= !matches!(code, 400 | 408 | 431);
+        self.keep &= ![BAD_REQUEST, TIMEOUT, TOO_LARGE].contains(&code);
     }
 }
 
 /// Send a reply whose body is its reason, lowercased (`not found\n`),
 /// as text; for HEAD, only its head.
-fn error(reply: &mut Reply, code: u16, head: Head) -> io::Result<()> {
+fn error(reply: &mut Reply, code: Word, head: Head) -> io::Result<()> {
     let text = reason(code).to_ascii_lowercase() + "\n";
-    let head = Head { content_type: Some(TEXT), length: Some(text.len() as u64), ..head };
+    let head = Head { content_type: Some(TEXT), length: Some(sys::len_w(text.len())), ..head };
     write_head(reply, code, &head)?;
     if reply.body {
         reply.stream.write_all(text.as_bytes())?;
-        reply.sent = text.len() as u64;
+        reply.sent = sys::len_w(text.len());
     }
     Ok(())
 }
 
 /// Send the status line and headers, in their order, and the empty line;
 /// `Connection: close` when the connection ends after the reply.
-fn write_head(reply: &mut Reply, code: u16, head: &Head) -> io::Result<()> {
+fn write_head(reply: &mut Reply, code: Word, head: &Head) -> io::Result<()> {
     reply.status(code);
-    let mut s = format!("HTTP/1.1 {code} {}\r\n", reason(code));
-    let now = SystemTime::now().unix_seconds();
+    let mut s = Vec::from(&b"HTTP/1.1 "[..]);
+    put_decimal(&mut s, code);
+    s.push(b' ');
+    s.extend_from_slice(reason(code).as_bytes());
+    s.extend_from_slice(b"\r\n");
+    let mut date = |s: &mut Vec<u8>, name: &[u8], t: Word| {
+        s.extend_from_slice(name);
+        tryhttp::http_date_w(t, &mut |b: &[u8]| s.extend_from_slice(b));
+        s.extend_from_slice(b"\r\n");
+    };
+    let now = SystemTime::now().unix_seconds_w();
     // No Date from a clock ntpd has not set (RFC 9110 6.6.1).
-    if now >= tryhttp::CLOCK_SET {
-        let _ = write!(s, "Date: {}\r\n", tryhttp::http_date(now));
+    if now >= tryhttp::CLOCK_SET_W {
+        date(&mut s, b"Date: ", now);
     }
     if let Some(t) = head.content_type {
-        let _ = write!(s, "Content-Type: {t}\r\n");
+        s.extend_from_slice(b"Content-Type: ");
+        s.extend_from_slice(t.as_bytes());
+        s.extend_from_slice(b"\r\n");
     }
     if let Some(n) = head.length {
-        let _ = write!(s, "Content-Length: {n}\r\n");
+        s.extend_from_slice(b"Content-Length: ");
+        put_decimal(&mut s, n);
+        s.extend_from_slice(b"\r\n");
     }
     if let Some(t) = head.modified {
-        let _ = write!(s, "Last-Modified: {}\r\n", tryhttp::http_date(t));
+        date(&mut s, b"Last-Modified: ", t);
     }
     if let Some(l) = &head.location {
-        let _ = write!(s, "Location: {l}\r\n");
+        s.extend_from_slice(b"Location: ");
+        s.extend_from_slice(l.as_bytes());
+        s.extend_from_slice(b"\r\n");
     }
     if head.allow {
-        s.push_str("Allow: GET, HEAD\r\n");
+        s.extend_from_slice(b"Allow: GET, HEAD\r\n");
     }
     if !reply.keep {
-        s.push_str("Connection: close\r\n");
+        s.extend_from_slice(b"Connection: close\r\n");
     }
-    s.push_str("\r\n");
-    reply.stream.write_all(s.as_bytes())
+    s.extend_from_slice(b"\r\n");
+    reply.stream.write_all(&s)
 }
 
 /// Send `file` until its end or `length` bytes, whichever comes first,
 /// `buf` at a time, counting them in `reply.sent`. A file shorter than
 /// its length ends the reply early, and the connection with it, which
 /// tells the client.
-fn send_file(reply: &mut Reply, file: &mut File, length: u64, buf: &mut [u8]) -> io::Result<()> {
+fn send_file(reply: &mut Reply, file: &mut File, length: Word, buf: &mut [u8]) -> io::Result<()> {
     while reply.sent < length {
-        let want = (length - reply.sent).min(buf.len() as u64) as usize;
+        let want = (length - reply.sent).to_usize().map_or(buf.len(), |n| n.min(buf.len()));
         let n = file.read(&mut buf[..want])?;
         if n == 0 {
             reply.keep = false;
@@ -1074,6 +1151,6 @@ fn send_file(reply: &mut Reply, file: &mut File, length: u64, buf: &mut [u8]) ->
 /// Send `piece` of the body, counting it in `reply.sent`.
 fn send_piece(reply: &mut Reply, piece: &[u8]) -> io::Result<()> {
     reply.stream.write_all(piece)?;
-    reply.sent += piece.len() as u64;
+    reply.sent = reply.sent + sys::len_w(piece.len());
     Ok(())
 }

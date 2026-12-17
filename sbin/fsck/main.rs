@@ -32,8 +32,7 @@ extern crate alloc;
 use alloc::alloc::{Layout, alloc_zeroed};
 
 use trystd::prelude::*;
-use trystd::sys::{self, Server};
-use tryfs::layout::*;
+use trystd::sys::{self, FS, word};
 use tryfs::consts::{E_INVAL, E_IO, E_NOBLOCK, E_NOFS, E_PERM};
 use tryfs::{Fs, Result, Slot, Store, check};
 use trynum::Word;
@@ -43,26 +42,27 @@ trystd::main!(run);
 const USAGE: &str = "usage: fsck [-v]";
 const TRIES: usize = 3;
 // Exit codes, as fsck(8)'s.
-const SOUND: i32 = 0;
-const UNSOUND: i32 = 4;
-const CANNOT: i32 = 8;
-
-static FS: Server = Server::new(b"fs\0", FS_PROTOCOL as i32);
+const SOUND: Word = Word::ZERO;
+const UNSOUND: Word = Word::new(4);
+const CANNOT: Word = Word::new(8);
 
 unsafe extern "C" {
+    // ABI: detrytus docs/rust.md declares lw over `i64`. `Word` is
+    // `repr(transparent)` over its `i64`, so the IR is the same, as
+    // trysys's lw is; a word loaded is in a word's range.
     #[link_name = "detrytus.lw"]
-    fn lw(p: *const u8) -> i64;
+    fn lw(p: *const u8) -> Word;
 }
 
 /// Block windows to read into: the tree needs four at once (tryfs's
 /// store.rs); the rest are a cache.
 const NS: usize = 6;
-const NONE: i64 = -1;
+const NONE: Word = Word::new(-1);
 
 #[derive(Clone, Copy)]
 struct Win {
-    block: i64,
-    used: u32,
+    block: Word,
+    used: Word,
     checked: bool,
     made: bool,
 }
@@ -72,7 +72,7 @@ struct Win {
 /// recently replaced.
 struct Disk {
     w: [Win; NS],
-    clock: u32,
+    clock: Word,
     /// Whether a read failed since the last [`Disk::clear`] for any reason
     /// but E_NOBLOCK, a block past the disk's end: the disk server refused
     /// it (E_IO, E_FAULT, E_INVAL), the file server did (E_PERM, not
@@ -86,21 +86,20 @@ struct Disk {
 }
 
 /// Window `k`'s centre, as the disk server takes it.
-fn centre(k: usize) -> i64 {
-    V_BLOCK + PAGE * k as i64
+fn centre(k: usize) -> Word {
+    word::V_BLOCK + word::PAGE * sys::len_w(k)
 }
 
 impl Disk {
     fn new() -> Disk {
-        Disk { w: [Win { block: NONE, used: 0, checked: false, made: false }; NS], clock: 0, refused: false, denied: false }
+        let w = Win { block: NONE, used: Word::ZERO, checked: false, made: false };
+        Disk { w: [w; NS], clock: Word::ZERO, refused: false, denied: false }
     }
 
     /// Note a failed read: `e` is its error, returned as it is. Only
     /// E_NOBLOCK says something of the disk (it is smaller); every other
     /// error is a read that did not happen.
-    fn refuse(&mut self, e: i64) -> tryfs::Error {
-        // A register holds a word: the E_IO is never taken.
-        let e = tryfs::Error::from_i64(e).unwrap_or(E_IO);
+    fn refuse(&mut self, e: Word) -> tryfs::Error {
         if e != E_NOBLOCK {
             self.refused = true;
         }
@@ -122,25 +121,24 @@ impl Disk {
 
 impl Store for Disk {
     fn load(&mut self, b: Word) -> Result<Slot> {
-        let b = b.to_i64();
-        self.clock += 1;
+        self.clock = self.clock + Word::ONE;
         if let Some(k) = (0..NS).find(|&k| self.w[k].block == b) {
             self.w[k].used = self.clock;
             return Ok(k);
         }
         let k = (0..NS).min_by_key(|&k| self.w[k].used).unwrap_or(0);
         if !self.w[k].made {
-            let r = sys::call(sys::SYS_WINDOW, &[k as i32]);
-            if r < 0 {
-                return Err(self.refuse(r as i64));
+            let r = sys::call_w(word::SYS_WINDOW, &[sys::len_w(k)]);
+            if r < Word::ZERO {
+                return Err(self.refuse(r));
             }
             self.w[k].made = true;
         }
         self.w[k].block = NONE; // nothing, unless the read works
-        match FS.call(FS_BLOCK as i32, &[b as i32, centre(k) as i32]) {
-            Ok(0) => {}
-            Ok(r) => return Err(self.refuse(r as i64)),
-            Err(e) => return Err(self.refuse(e.raw_os_error().unwrap_or(sys::E_IO) as i64)),
+        match FS.call_w(word::FS_BLOCK, &[b, centre(k)]) {
+            Ok(r) if r == Word::ZERO => {}
+            Ok(r) => return Err(self.refuse(r)),
+            Err(e) => return Err(self.refuse(e.raw_os_error().map_or(word::E_IO, |c| Word::new(c.into())))),
         }
         self.w[k] = Win { block: b, used: self.clock, checked: false, made: true };
         Ok(k)
@@ -148,15 +146,15 @@ impl Store for Disk {
 
     #[inline(always)]
     fn word(&self, s: Slot, i: usize) -> Word {
-        let p = (centre(s) + BLOCK_W0) as usize as *const u8;
-        // SAFETY: lw loads a word, so the value is in a word's range;
-        // p is window s's block, which the disk server filled.
-        unsafe { Word::from_i64_unchecked(lw(p.wrapping_add(3 * i))) }
+        // Above 0: the windows are high in the address space.
+        let p = (centre(s) + word::BLOCK_W0).to_usize().unwrap_or(0) as *const u8;
+        // SAFETY: p is window s's block, which the disk server filled.
+        unsafe { lw(p.wrapping_add(3 * i)) }
     }
 
     fn forget(&mut self, b: Word) {
         for w in self.w.iter_mut() {
-            if w.block == b.to_i64() {
+            if w.block == b {
                 w.block = NONE;
             }
         }
@@ -197,7 +195,7 @@ impl Store for Disk {
 /// finding for E_IO, else the error's own description.
 fn why_not(fs: &mut Fs<Disk>, e: tryfs::Error) -> core::result::Result<check::CheckError, &'static str> {
     if e != E_IO {
-        return Err(io::Error::from_raw(e.to_i32().unwrap_or(sys::E_IO)).description());
+        return Err(io::Error::from_raw_w(e).description());
     }
     Ok(check::why_not_mounted(fs))
 }
@@ -214,11 +212,15 @@ fn say(e: &check::CheckError) {
 /// The filesystem, in the heap: its bit sets of blocks are thousands of
 /// trytes, more than the stack has room for.
 fn filesystem() -> &'static mut Fs<Disk> {
+    // SAFETY: Fs<Disk>'s layout has a size above 0, as alloc_zeroed asks.
     let p = unsafe { alloc_zeroed(Layout::new::<Fs<Disk>>()) } as *mut Fs<Disk>;
     if p.is_null() {
-        eprintln!("fsck: no memory");
-        trystd::process::exit(CANNOT);
+        esayln!("fsck: no memory");
+        trystd::process::exit_w(CANNOT);
     }
+    // SAFETY: p is the zeroed allocation above, sized and aligned for an
+    // Fs<Disk> and held by nothing else. The store is written first; the
+    // rest is plain data, no pointers, at zero until reset() sets it.
     unsafe {
         (&raw mut (*p).store).write(Disk::new());
         let fs = &mut *p;
@@ -230,25 +232,25 @@ fn filesystem() -> &'static mut Fs<Disk> {
 /// Say why the disk could not be read.
 fn unread(d: &Disk) {
     if d.denied {
-        eprintln!("fsck: only root may read the disk");
+        esayln!("fsck: only root may read the disk");
     } else {
-        eprintln!("fsck: cannot read the disk");
+        esayln!("fsck: cannot read the disk");
     }
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut verbose = false;
     for arg in env::args().skip(1) {
         match arg {
             "-v" => verbose = true,
             _ => {
-                eprintln!("{USAGE}");
+                esayln!(USAGE);
                 return CANNOT;
             }
         }
     }
-    if FS.pid().is_err() {
-        eprintln!("fsck: no file server");
+    if FS.pid_w().is_err() {
+        esayln!("fsck: no file server");
         return CANNOT;
     }
     let fs = filesystem();
@@ -280,13 +282,13 @@ fn run() -> i32 {
         }
         return match found {
             Err((e, _)) if e == E_NOFS => {
-                eprintln!("fsck: no filesystem on the disk");
+                esayln!("fsck: no filesystem on the disk");
                 CANNOT
             }
             Err((_, why)) => {
                 match why {
                     Ok(why) => say(&why),
-                    Err(text) => println!("{text}"),
+                    Err(text) => sayln!(text),
                 }
                 UNSOUND
             }
@@ -295,13 +297,13 @@ fn run() -> i32 {
                     say(b);
                 }
                 if verbose {
-                    let used = (fs.blocks - fs.free_blocks()).to_i64();
-                    println!("{} inodes, {used} of {} blocks in use, commit {}", fs.inodes.to_i64(), fs.blocks.to_i64(), fs.seq.to_i64());
+                    let used = fs.blocks - fs.free_blocks();
+                    sayln!(fs.inodes, " inodes, ", used, " of ", fs.blocks, " blocks in use, commit ", fs.seq);
                 }
                 if bad.is_empty() { SOUND } else { UNSOUND }
             }
         };
     }
-    eprintln!("fsck: the disk kept changing while it was checked; try again");
+    esayln!("fsck: the disk kept changing while it was checked; try again");
     CANNOT
 }

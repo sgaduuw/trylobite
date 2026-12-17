@@ -7,8 +7,10 @@ extern crate alloc;
 
 mod cache;
 mod path;
+mod ring;
 pub use cache::*;
 pub use path::*;
+pub use ring::*;
 mod config;
 mod date;
 mod mime;

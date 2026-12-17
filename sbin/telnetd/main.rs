@@ -34,15 +34,16 @@ extern crate alloc;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use trystd::fs::File;
-use trystd::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
+use trystd::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpListener, TcpStream};
 use trystd::os;
 use trystd::prelude::*;
 use trystd::process::{ChildStdin, Command, Stdio};
-use trystd::sys;
+use trystd::sys::{self, word};
+use trynum::Word;
 
 trystd::main!(run);
 
-const PORT: u16 = 23;
+const PORT: Word = Word::new(23);
 const CHUNK: usize = 1460;
 
 const IAC: u8 = 255;
@@ -59,40 +60,51 @@ const CR: u8 = 13;
 const LF: u8 = 10;
 const CTRL_C: u8 = sys::CTRL_C as u8;
 
-fn usage() -> i32 {
-    Line::new().str("usage: telnetd [-p PORT] [-n COUNT]").eprint();
-    2
+fn usage() -> Word {
+    esayln!("usage: telnetd [-p PORT] [-n COUNT]");
+    Word::new(2)
 }
 
-fn run() -> i32 {
+/// A port or a count: 1 to 65,535.
+fn number(s: &str) -> Option<Word> {
+    if s.is_empty() || s.len() > 5 || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n = s.bytes().fold(Word::ZERO, |n, b| n * Word::new(10) + Word::from(b - b'0'));
+    (Word::ONE..=Word::new(65_535)).contains(&n).then_some(n)
+}
+
+fn run() -> Word {
     let (mut port, mut count) = (PORT, None);
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
-        let value = args.next().and_then(|v| v.parse::<u16>().ok()).filter(|&v| v > 0);
-        match (arg, value) {
+        match (arg, args.next().and_then(number)) {
             ("-p", Some(p)) => port = p,
             ("-n", Some(n)) => count = Some(n),
             _ => return usage(),
         }
     }
-    let listener = match TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)) {
+    let Some(at) = SocketAddrV4::new_w(Ipv4Addr::UNSPECIFIED, port) else {
+        return usage();
+    };
+    let listener = match TcpListener::bind(at) {
         Ok(l) => l,
         Err(e) => {
-            Line::new().str("telnetd: port ").num(port as i64).str(": ").error(&e).eprint();
-            return 1;
+            esayln!("telnetd: port ", port, ": ", &e);
+            return Word::ONE;
         }
     };
     let mut sessions = Vec::new();
-    let mut served = 0;
+    let mut served = Word::ZERO;
     while count.is_none_or(|n| served < n) {
         let (stream, _) = match listener.accept() {
             Ok(c) => c,
             Err(e) => {
-                Line::new().str("telnetd: ").error(&e).eprint();
-                return 1;
+                esayln!("telnetd: ", &e);
+                return Word::ONE;
             }
         };
-        served += 1;
+        served = served + Word::ONE;
         // Neither this shell nor the next gets the connection itself.
         let _ = stream.as_fd().set_inherit(false);
         let session = thread::spawn(move || serve(Arc::new(stream)));
@@ -104,7 +116,7 @@ fn run() -> i32 {
     for session in sessions {
         let _ = session.join();
     }
-    0
+    Word::ZERO
 }
 
 /// Give the client a login, and carry its output until it ends.
@@ -117,7 +129,7 @@ fn serve(stream: Arc<TcpStream>) {
     };
     let _ = net.write_all(&[IAC, WILL, ECHO, IAC, WILL, SGA]);
     let input = shell.stdin.take();
-    let pid = shell.id();
+    let pid = shell.id_w();
     let keys = stream.clone();
     let typing = thread::spawn(move || {
         if let Some(input) = input {
@@ -189,7 +201,7 @@ enum In {
 
 /// Pass the client's keys to the shell `pid`'s input until the client
 /// goes: options answered and dropped, Enter as CR, Ctrl-C an interrupt.
-fn type_in(stream: &Arc<TcpStream>, mut to: ChildStdin, pid: u32) {
+fn type_in(stream: &Arc<TcpStream>, mut to: ChildStdin, pid: Word) {
     let mut net = &**stream;
     let mut buf = [0u8; CHUNK];
     let mut keys = [0u8; CHUNK];
@@ -262,13 +274,13 @@ fn answer(net: &mut &TcpStream, verb: u8, option: u8) {
 
 /// Send SIGINT to what the shell that login `pid` runs runs: false if
 /// it runs nothing (or there is no shell yet, at login's prompts).
-fn interrupt(pid: u32) -> bool {
-    let all: Vec<(u32, os::ProcInfo)> = os::processes().collect();
-    let shells: Vec<u32> = all.iter().filter(|(_, p)| p.parent == Some(pid)).map(|&(q, _)| q).collect();
+fn interrupt(pid: Word) -> bool {
+    let all: Vec<(Word, os::ProcInfo)> = os::processes_w().collect();
+    let shells: Vec<Word> = all.iter().filter(|(_, p)| p.parent_w() == Some(pid)).map(|&(q, _)| q).collect();
     let mut any = false;
     for (child, p) in &all {
-        if p.parent.is_some_and(|q| shells.contains(&q)) {
-            let _ = signal::kill(*child as i32, sys::SIGINT);
+        if p.parent_w().is_some_and(|q| shells.contains(&q)) {
+            let _ = signal::kill_w(*child, word::SIGINT);
             any = true;
         }
     }

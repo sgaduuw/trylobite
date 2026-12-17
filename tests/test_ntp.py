@@ -37,6 +37,8 @@ def test_ntpd_asks_and_only_init_s_programs_set_the_clock(shell):
     out = session(
         shell,
         "ntpsd 3600 | ntpd -n 10.0.0.2\n"
+        "ntpsd -3600 | ntpd -n 10.0.0.2\n"
+        "ntpsd 4000000 | ntpd -n 10.0.0.2\n"
         "ntpsd 60 | ntpd -q 10.0.0.2\n"
         "ntpsd kiss | ntpd -n 10.0.0.2\n"
         "ntpd -q 10.0.0.2\n"
@@ -48,6 +50,11 @@ def test_ntpd_asks_and_only_init_s_programs_set_the_clock(shell):
         r"\$ ntpsd 3600 \| ntpd -n 10\.0\.0\.2\n"
         # Off by the server's hour, give or take half the way there and back.
         r"10\.0\.0\.2: offset \+3600\.0\d{5} s, delay \+0\.\d{6} s, stratum 2\n"
+        # Behind, and further ahead than a word of µs (H27 µs is 44 days).
+        r"\$ ntpsd -3600 \| ntpd -n 10\.0\.0\.2\n"
+        r"10\.0\.0\.2: offset -3599\.9\d{5} s, delay \+0\.\d{6} s, stratum 2\n"
+        r"\$ ntpsd 4000000 \| ntpd -n 10\.0\.0\.2\n"
+        r"10\.0\.0\.2: offset \+4000000\.0\d{5} s, delay \+0\.\d{6} s, stratum 2\n"
         # What the shell runs may ask, but not set the clock.
         r"\$ ntpsd 60 \| ntpd -q 10\.0\.0\.2\n"
         r"ntpd: setting the clock: not allowed\nsh: exit 1\n"
@@ -91,6 +98,19 @@ def test_ntpd_from_etc_init_sets_the_clock(shell):
     ), out
 
 
+def test_ntpd_steps_the_clock_past_a_word_of_microseconds(shell):
+    # 4,000,000 s is past H27 µs (44 days), the most a word of µs holds.
+    etc_init = "pipe\nnet\nip\n/bin/ntpsd 4000000\n/sbin/ntpd 10.0.0.2\n"
+    out = session(shell, "sleep 5000000\ndate +%F\nntpctl -s status\n", etc_init)
+    assert re.search(
+        r"ntpd: clock stepped by \+4000000\.[0-4]\d{5} s \(10\.0\.0\.2\)\n", out
+    ), out
+    assert re.search(r"\$ date \+%F\n2027-01-13\n", out), out
+    assert re.search(
+        r"clock synced to 10\.0\.0\.2, stepped \+4000000\.[0-4]\d{5} s ", out
+    ), out
+
+
 def test_ntpctl_shows_a_source_that_does_not_answer(shell):
     etc_init = "pipe\nnet\nip\n/sbin/ntpd 10.0.0.9\n"
     out = session(shell, "sleep 9000000\nntpctl -s all\n", etc_init)
@@ -102,3 +122,15 @@ def test_ntpctl_shows_a_source_that_does_not_answer(shell):
         r"\? 10\.0\.0\.9 +- +- +- +64 +000 +- +-\n",
         out,
     ), out
+
+
+def test_ntpd_steps_the_clock_back(shell):
+    # Behind: the step's seconds and microseconds both below 0, as the
+    # kernel's stepclock takes them (one sign), so the clock goes back.
+    etc_init = "pipe\nnet\nip\n/bin/ntpsd -3600\n/sbin/ntpd 10.0.0.2\n"
+    out = session(shell, "sleep 5000000\ndate +%F\ndate +%T\n", etc_init)
+    assert re.search(
+        r"ntpd: clock stepped by -3(599\.9|600\.0)\d{5} s \(10\.0\.0\.2\)\n", out
+    ), out
+    # The test machine boots at 01:30 (test_ntpd_asks_..., date +%T).
+    assert re.search(r"\$ date \+%T\n00:30:\d\d\n", out), out

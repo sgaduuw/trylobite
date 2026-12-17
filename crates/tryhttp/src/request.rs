@@ -13,7 +13,7 @@ pub enum Version {
 }
 
 /// Why a request head is not served; each is answered with
-/// [`Refusal::status`].
+/// [`Refusal::status_w`].
 #[cfg_attr(test, derive(Debug))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
@@ -34,14 +34,7 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    pub fn status(&self) -> u16 {
-        match self {
-            Self::Encoding => 501,
-            _ => 400,
-        }
-    }
-
-    /// `status` as a word, which replaces it in #223.
+    /// The status to answer with.
     pub fn status_w(&self) -> Word {
         match self {
             Self::Encoding => Word::new(501),
@@ -90,14 +83,13 @@ pub struct Request<'a> {
     pub version: Version,
     /// A `Connection` header lists the `close` token.
     pub close: bool,
-    pub content_length: Option<u64>,
+    content_length: Option<DWord>,
 }
 
 impl Request<'_> {
-    /// `content_length` as a double word, which holds every `u64`; it
-    /// replaces the field in #223.
+    /// The `Content-Length`, if the request gives one.
     pub fn content_length_w(&self) -> Option<DWord> {
-        self.content_length.map(|n| DWord::new(n.into()))
+        self.content_length
     }
 
     /// Whether the connection may carry another request after this one.
@@ -114,20 +106,22 @@ fn parse_version(v: &str) -> Option<Version> {
     }
 }
 
-/// A `Content-Length` value: digits only, and fits a `u64`. Summed by
-/// hand: `str::parse` needs `llvm.umul.with.overflow`, which detrytus
-/// does not compile.
-fn parse_length(v: &str) -> Option<u64> {
+/// The largest `Content-Length` taken: 2^64 - 1, a `u64`'s, as before
+/// #223. A double word holds it, and every step of the sum below it.
+const LENGTH_MAX: DWord = DWord::new(18_446_744_073_709_551_615);
+
+/// A `Content-Length` value: digits only, at most LENGTH_MAX.
+fn parse_length(v: &str) -> Option<DWord> {
     if v.is_empty() {
         return None;
     }
-    let mut n: u64 = 0;
+    let mut n = DWord::ZERO;
     for c in v.bytes() {
-        let d = u64::from(c.checked_sub(b'0').filter(|d| *d <= 9)?);
-        if n > (u64::MAX - d) / 10 {
+        let d = c.checked_sub(b'0').filter(|d| *d <= 9)?;
+        n = n * DWord::from(Word::new(10)) + DWord::from(Word::from(d));
+        if n > LENGTH_MAX {
             return None;
         }
-        n = n * 10 + d;
     }
     Some(n)
 }
@@ -372,17 +366,14 @@ mod tests {
     #[test]
     fn content_length() {
         let with = |v: &str| alloc::format!("POST / HTTP/1.1\r\nHost: a\r\n{v}\r\n\r\n");
-        let len = |v: &str| parse_request(with(v).as_bytes()).map(|r| r.content_length);
-        assert_eq!(len("Content-Length: 12"), Ok(Some(12)));
-        assert_eq!(
-            len("Content-Length: 12\r\nContent-Length: 12"),
-            Ok(Some(12))
-        );
+        let len = |v: &str| parse_request(with(v).as_bytes()).map(|r| r.content_length_w());
+        let n = |n: i128| Ok(Some(DWord::new(n)));
+        assert_eq!(len("Content-Length: 0"), n(0));
+        assert_eq!(len("Content-Length: 12"), n(12));
+        assert_eq!(len("Content-Length: 12\r\nContent-Length: 12"), n(12));
+        assert_eq!(len("Content-Length: 0012"), n(12));
         assert_eq!(len("X: y"), Ok(None));
-        assert_eq!(
-            len("Content-Length: 18446744073709551615"),
-            Ok(Some(u64::MAX))
-        );
+        assert_eq!(len("Content-Length: 18446744073709551615"), Ok(Some(LENGTH_MAX)));
         assert_eq!(
             len("Content-Length: 18446744073709551616"),
             Err(Refusal::BadLength)
@@ -401,12 +392,12 @@ mod tests {
     #[test]
     fn transfer_encoding() {
         let e = no(b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n");
-        assert_eq!((e, e.status()), (Refusal::Encoding, 501));
+        assert_eq!((e, e.status_w()), (Refusal::Encoding, Word::new(501)));
         let e = no(
             b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n",
         );
-        assert_eq!((e, e.status()), (Refusal::LengthAndEncoding, 400));
-        assert_eq!(Refusal::NoHost.status(), 400);
+        assert_eq!((e, e.status_w()), (Refusal::LengthAndEncoding, Word::new(400)));
+        assert_eq!(Refusal::NoHost.status_w(), Word::new(400));
     }
     #[test]
     fn space_in_a_header_name() {
@@ -420,7 +411,7 @@ mod tests {
             b"GET / HTTP/1.1\r\nHost: a\r\n Content-Length: 5\r\n\r\n",
         ] {
             let e = no(h);
-            assert_eq!((e, e.status()), (Refusal::SpaceInName, 400), "{h:?}");
+            assert_eq!((e, e.status_w()), (Refusal::SpaceInName, Word::new(400)), "{h:?}");
         }
         assert_eq!(
             ok(b"GET / HTTP/1.1\r\nHost:a\r\nX-Y:\t z\r\n\r\n").host,
@@ -431,7 +422,7 @@ mod tests {
     fn a_folded_line_without_a_colon_is_refused() {
         let h = b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n 6\r\n\r\n";
         assert_eq!(
-            parse_request(h).map(|r| r.content_length),
+            parse_request(h).map(|r| r.content_length_w()),
             Err(Refusal::SpaceInName)
         );
     }
@@ -440,38 +431,15 @@ mod tests {
         let e = no(
             b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nContent-Length: abc\r\n\r\n",
         );
-        assert_eq!((e, e.status()), (Refusal::LengthAndEncoding, 400));
+        assert_eq!((e, e.status_w()), (Refusal::LengthAndEncoding, Word::new(400)));
     }
     #[test]
-    fn the_word_forms_are_the_old_ones() {
+    fn every_refusal_but_encoding_is_a_400() {
         use Refusal::*;
-        for r in [
-            Malformed,
-            SpaceInName,
-            NoHost,
-            TwoHosts,
-            BadLength,
-            LengthAndEncoding,
-            Encoding,
-        ] {
-            assert_eq!(r.status_w(), Word::new(r.status().into()), "{r:?}");
+        for r in [Malformed, SpaceInName, NoHost, TwoHosts, BadLength, LengthAndEncoding] {
+            assert_eq!(r.status_w(), Word::new(400), "{r:?}");
         }
-        for (v, n) in [
-            ("0", 0),
-            ("5", 5),
-            ("18446744073709551615", 18_446_744_073_709_551_615),
-        ] {
-            let head = alloc::format!("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: {v}\r\n\r\n");
-            assert_eq!(
-                ok(head.as_bytes()).content_length_w(),
-                Some(DWord::new(n)),
-                "{v}"
-            );
-        }
-        assert_eq!(
-            ok(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n").content_length_w(),
-            None
-        );
+        assert_eq!(Encoding.status_w(), Word::new(501));
     }
 
     #[test]

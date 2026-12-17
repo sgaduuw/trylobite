@@ -45,9 +45,13 @@ def test_fsck_finds_a_sound_disk_sound(shell):
         bin_disk(),
     )
     assert "$ fsck\n$ echo $?\n0\n" in out
-    assert re.search(
-        r"\$ fsck -v\n\d+ inodes, \d+ of 150 blocks in use, commit \d+\n", out
-    ), out
+    m = re.search(
+        r"\$ fsck -v\n(\d+) inodes, (\d+) of 150 blocks in use, commit (\d+)\n", out
+    )
+    assert m, out
+    inodes, used, commit = map(int, m.groups())
+    # The four written above at least, some blocks but not all, a commit.
+    assert inodes >= 4 and 0 < used < 150 and commit > 0, out
 
 
 def test_fsck_says_what_is_wrong_and_exits_with_4(shell):

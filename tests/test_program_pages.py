@@ -76,7 +76,7 @@ PAGES = {
     "tests/rcrypto.rs": 4,
     "tests/redges.rs": 4,
     "tests/renv.rs": 2,
-    "tests/rexit.rs": 1,
+    "tests/rexit.rs": 0,
     "tests/rfloat.rs": 1,
     "tests/rpipe.rs": 1,
     "tests/rsay.rs": 1,

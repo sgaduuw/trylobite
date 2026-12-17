@@ -13,13 +13,13 @@
 use trystd::net::{IpConfig, Ipv4Addr};
 use trystd::prelude::*;
 use trystd::sys;
+use trynum::Word;
 
 trystd::main!(run);
 
-fn usage() -> i32 {
-    let usage = "usage: ifconfig [ADDRESS/PREFIX [GATEWAY]], or ifconfig nameserver ADDRESS";
-    Line::new().str(usage).eprint();
-    2
+fn usage() -> Word {
+    esayln!("usage: ifconfig [ADDRESS/PREFIX [GATEWAY]], or ifconfig nameserver ADDRESS");
+    Word::new(2)
 }
 
 /// An address, None for 0.0.0.0.
@@ -35,42 +35,42 @@ fn shown(line: &mut Line, a: Option<Ipv4Addr>) {
     };
 }
 
-fn refused() -> i32 {
-    Line::new().str("ifconfig: the IP server refused").eprint();
-    1
+fn refused() -> Word {
+    esayln!("ifconfig: the IP server refused");
+    Word::ONE
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut args = env::args().skip(1);
     let (first, second) = (args.next(), args.next());
     if args.next().is_some() {
         return usage();
     }
-    if sys::IP.pid().is_err() {
-        Line::new().str("ifconfig: no IP server").eprint();
-        return 2;
+    if sys::IP.pid_w().is_err() {
+        esayln!("ifconfig: no IP server");
+        return Word::new(2);
     }
     if let (Some("nameserver"), Some(server)) = (first, second) {
         let Ok(server) = server.parse() else {
             return usage();
         };
         return match net::set_nameserver(some(server)) {
-            Ok(()) => 0,
+            Ok(()) => Word::ZERO,
             Err(_) => refused(),
         };
     }
     let Ok(now) = net::config() else {
-        Line::new().str("ifconfig: the IP server failed").eprint();
-        return 1;
+        esayln!("ifconfig: the IP server failed");
+        return Word::ONE;
     };
     let Some(first) = first else {
         let server = net::nameserver().ok().flatten();
         let mut line = Line::new();
-        line.str("inet ").ip(now.address).byte(b'/').num(now.prefix as i64).str(" gateway ");
+        line.str("inet ").ip(now.address).str("/").emit(Word::from(now.prefix)).str(" gateway ");
         shown(&mut line, now.gateway);
         line.str(" nameserver ");
         shown(&mut line, server);
-        return line.print().is_err() as i32;
+        return if line.print().is_err() { Word::ONE } else { Word::ZERO };
     };
     let Some((address, prefix)) = first.split_once('/') else {
         return usage();
@@ -86,7 +86,7 @@ fn run() -> i32 {
         },
     };
     match net::set_config(IpConfig { address, prefix, gateway }) {
-        Ok(()) => 0,
+        Ok(()) => Word::ZERO,
         Err(_) => refused(),
     }
 }
