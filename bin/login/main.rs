@@ -8,9 +8,9 @@
 //! as root, which init is.
 //!
 //! A user whose hash is empty has no password: at the console the name
-//! is enough. A hash that is not one (`*`, `!`) opens to no
-//! password. Every failure says only "Login incorrect", and asks for a
-//! password even for a name there is no such user of.
+//! is enough. A hash that is not one (`*`, `!`) opens to no password.
+//! Every failure says only "Login incorrect", and asks for a password
+//! even for a name there is no such user of.
 //!
 //! At the console (init starts it for an /etc/init line `login`) it asks
 //! again when the shell exits, as getty and login do on Unix; at the end
@@ -71,9 +71,7 @@ fn run() -> Word {
             continue;
         }
         match check(&name) {
-            Some(user) => {
-                session(&user);
-            }
+            Some(user) => session(&user),
             None => {
                 let _ = Line::new().str("Login incorrect").print();
             }
@@ -94,20 +92,16 @@ fn check(name: &str) -> Option<users::User> {
     if good { user } else { None }
 }
 
-/// Run `user`'s shell as them, and wait for it: its exit code. At the
+/// Run `user`'s shell as them, and wait for it. At the
 /// console, where login carries on as root for the next, a process of
 /// its own (`login -s NAME`) becomes the user and runs the shell, since
 /// a child inherits all of its parent's ids, the saved one too.
-fn session(user: &users::User) -> Word {
+fn session(user: &users::User) {
     match Command::new("/bin/login").arg("-s").arg(&user.name).spawn() {
-        Ok(mut child) => match child.wait() {
-            Ok(status) => status.code_w().unwrap_or(Word::ONE),
-            Err(_) => Word::ONE,
-        },
-        Err(_) => {
-            Line::new().str("login: cannot start a session").eprint();
-            Word::ONE
+        Ok(mut child) => {
+            let _ = child.wait();
         }
+        Err(_) => Line::new().str("login: cannot start a session").eprint(),
     }
 }
 

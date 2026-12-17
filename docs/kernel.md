@@ -979,11 +979,11 @@ hash (`*`, `!`) is an account no password opens.
   as `/etc/group` lists them and their own, then their group and user
   ids, all three), goes to their home, sets `USER`, `LOGNAME`, `HOME`
   and `SHELL` and runs their shell. A user with no password needs
-  only their name. Every failure says only `Login
-  incorrect`, a name with no such user asked for a password all the
-  same. At the console, where it stays root to ask again, it starts
-  each session from a process of its own (`login -s NAME`), since a
-  child inherits all three of its parent's ids.
+  only their name. Every failure says only `Login incorrect`, a name
+  with no such user asked for a password all the same. At the console,
+  where it stays root to ask again, it starts each session from a
+  process of its own (`login -s NAME`), since a child inherits all
+  three of its parent's ids.
 - **`bin/passwd [NAME]`** and **`passwd -d NAME`** change a password,
   or remove one (root only). They are setuid root (mode 4755, as
   `tools/fs.py` makes them): anyone may change their own, giving the
@@ -1415,11 +1415,11 @@ any user of `/etc/passwd`: by public key, from the user's
 and `%u` their name, as OpenSSH's AuthorizedKeysFile; root's home is
 `/`), which counts only if it is the user's or root's and nobody else
 may write to it; or by password, checked against `/etc/shadow` as
-`login` checks it. A user with no password cannot
-sign in with one, and root signs in by key only (OpenSSH's
-`PermitRootLogin prohibit-password`); a name that is no user's is
-refused after as long a check as a wrong password. Each connection gets a
-process of its own (`sshd -i`, the connection its standard input),
+`login` checks it. A user with no password cannot sign in with one,
+and root signs in by key only
+(OpenSSH's `PermitRootLogin prohibit-password`); a name that is no
+user's is refused after as long a check as a wrong password. Each
+connection gets a process of its own (`sshd -i`, the connection its standard input),
 which, once the client has signed in, becomes the user for good (their
 groups, group id and user id), goes to their home and runs the command
 it asks for with their shell's `-c`, or the shell, with `USER`,
