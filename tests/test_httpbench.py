@@ -1,0 +1,473 @@
+"""tools/httpbench.py: httpd measured under load from the host. The pure
+parts (the file set, the argument lists, the ratios, the client against a
+stand-in server) are unit tests; one smoke test boots httpd on a disk
+under detrytus and measures it for a moment."""
+
+from __future__ import annotations
+
+import hashlib
+import http.server
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+from tests import kernel
+from tools import benchmark, fs, httpbench
+
+
+@pytest.fixture
+def harts():
+    """Not the suite's one-hart and three-hart pair: nothing here is a
+    kernel's (the smoke test names its own harts)."""
+    return 0
+
+
+# -- the fixed file set -------------------------------------------------------
+
+
+def test_the_file_set_has_the_sizes_the_measurements_name():
+    files = httpbench.file_set()
+    assert {n: len(b) for n, b in files.items()} == {
+        "small.html": 1024,
+        "page.html": 56 * 1024,
+        "big.bin": 1_476_822,
+    }
+
+
+def test_the_file_set_is_the_same_every_time():
+    # Measurements on two days compare only if they fetched the same bytes.
+    files = httpbench.file_set()
+    assert files == httpbench.file_set()
+    digest = hashlib.sha256()
+    for name in sorted(files):
+        digest.update(files[name])
+    assert digest.hexdigest() == (
+        "bee7fd4d22b4f6da73312fb5dda2f124bb5efb3c3e8953f7297daf755815a26d"
+    )
+
+
+def test_the_html_files_are_text_httpd_calls_html():
+    files = httpbench.file_set()
+    for name in ("small.html", "page.html"):
+        files[name].decode("ascii")
+        assert files[name].startswith(b"<!doctype html>")
+        assert files[name].endswith(b"</html>\n")
+
+
+# -- the argument lists -------------------------------------------------------
+
+
+def test_the_run_is_live_on_a_forwarded_user_net():
+    argv = httpbench.run_args("detrytus", 8123, Path("d.img"), ["--threads"])
+    assert argv[:2] == ["detrytus", "run"]
+    for pair in (
+        ["--net", "user"],
+        ["--forward", "8123:80"],
+        ["--disk", "d.img"],
+    ):
+        at = argv.index(pair[0])
+        assert argv[at : at + 2] == pair
+    assert "--live" in argv and "--stats" in argv
+    assert argv[-1] == "--threads"
+
+
+def test_a_config_is_a_name_and_the_options_it_gives_detrytus():
+    assert httpbench.parse_config("t3=--threads --harts 3") == (
+        "t3",
+        ["--threads", "--harts", "3"],
+    )
+    assert httpbench.parse_config("rounds=") == ("rounds", [])
+    with pytest.raises(ValueError, match="NAME=OPTIONS"):
+        httpbench.parse_config("nothing")
+
+
+def test_a_workload_is_a_preset_or_name_path_clients_seconds():
+    assert httpbench.parse_workload("small") == ("small", "/small.html", 8, 10.0)
+    assert httpbench.parse_workload("big1") == ("big1", "/big.bin", 1, 5.0)
+    assert httpbench.parse_workload("big4") == ("big4", "/big.bin", 4, 5.0)
+    assert httpbench.parse_workload("quick=/page.html:2:1.5") == (
+        "quick",
+        "/page.html",
+        2,
+        1.5,
+    )
+    with pytest.raises(ValueError, match="workload"):
+        httpbench.parse_workload("nonesuch")
+
+
+# -- the numbers --------------------------------------------------------------
+
+
+def test_a_percentile_is_the_nearest_rank():
+    data = [float(n) for n in range(1, 101)]
+    assert httpbench.percentile(data, 50) == 50.0
+    assert httpbench.percentile(data, 99) == 99.0
+    assert httpbench.percentile(data, 100) == 100.0
+    assert httpbench.percentile([7.0], 99) == 7.0
+    assert httpbench.percentile([], 50) != httpbench.percentile([], 50)  # nan
+
+
+def run_row(cfg, rnd, rps, binary="main", workload="small", **extra):
+    return {
+        "kind": "run",
+        "round": rnd,
+        "config": cfg,
+        "binary": binary,
+        "workload": workload,
+        "rps": rps,
+        "mbps": rps / 1000,
+        "p50_ms": 10.0,
+        "p99_ms": 20.0,
+        "cpu_s": 5.0,
+        "errors": 0,
+    } | extra
+
+
+def test_ratios_are_taken_within_a_round_and_the_median_kept():
+    # The host's speed moves between rounds, so a round's own baseline is
+    # what a configuration is measured against, not an overall one.
+    rows = [
+        run_row("base", 1, 100.0),
+        run_row("fast", 1, 200.0),
+        run_row("base", 2, 50.0),  # a slow round: both halve
+        run_row("fast", 2, 100.0),
+        run_row("base", 3, 100.0),
+        run_row("fast", 3, 100.0),  # fast loses this one
+    ]
+    by = {s["config"]: s for s in httpbench.summarize(rows, "base")["small"]}
+    assert by["base"]["ratio"] == 1.0
+    assert by["fast"]["ratio"] == 2.0  # the median of 2, 2, 1
+    assert by["fast"]["won"] == (2, 3)
+    assert by["fast"]["rps"] == 100.0  # its own median: 200, 100, 100
+
+
+def test_a_round_the_baseline_missed_is_left_out_of_a_ratio():
+    rows = [
+        run_row("base", 1, 100.0),
+        run_row("other", 1, 300.0),
+        run_row("other", 2, 10.0),  # no baseline this round: no ratio
+    ]
+    by = {s["config"]: s for s in httpbench.summarize(rows, "base")["small"]}
+    assert by["other"]["ratio"] == 3.0
+    assert by["other"]["won"] == (1, 1)
+
+
+def test_the_control_is_summarised_like_a_configuration():
+    rows = [
+        run_row("base", 1, 100.0),
+        run_row("base", 1, 110.0, binary="control"),
+        run_row("base", 2, 100.0),
+        run_row("base", 2, 90.0, binary="control"),
+    ]
+    got = {s["config"]: s for s in httpbench.summarize(rows, "base")["small"]}
+    assert got["control"]["ratio"] == pytest.approx(1.0)  # median of 1.1, 0.9
+
+
+def test_a_wedged_run_is_not_averaged_in():
+    rows = [
+        run_row("base", 1, 100.0),
+        run_row("a", 1, 100.0),
+        {"kind": "wedge", "round": 2, "config": "a"},
+        run_row("base", 2, 100.0),
+    ]
+    by = {s["config"]: s for s in httpbench.summarize(rows, "base")["small"]}
+    assert by["a"]["rounds"] == 1
+
+
+def test_the_table_has_a_row_a_configuration():
+    rows = [run_row("base", 1, 100.0), run_row("fast", 1, 200.0)]
+    text = httpbench.table(httpbench.summarize(rows, "base"))
+    assert "small" in text.splitlines()[0]
+    assert len([x for x in text.splitlines() if x.startswith(("base", "fast"))]) == 2
+
+
+# -- the host -----------------------------------------------------------------
+
+
+def test_the_host_mix_is_the_performance_levels_where_the_host_has_them():
+    answers = {
+        "hw.nperflevels": "2",
+        "hw.perflevel0.name": "Performance",
+        "hw.perflevel0.logicalcpu": "2",
+        "hw.perflevel1.name": "Efficiency",
+        "hw.perflevel1.logicalcpu": "4",
+    }
+    assert httpbench.host_cores(lambda key: answers.get(key)) == (
+        "Performance x2, Efficiency x4"
+    )
+
+
+def test_the_host_mix_is_the_core_count_where_it_does_not():
+    assert httpbench.host_cores(lambda _key: None, cpus=8) == "8 cores"
+
+
+# -- the client ---------------------------------------------------------------
+
+
+class Stand(http.server.ThreadingHTTPServer):
+    """A server of one body that counts connections and requests."""
+
+    daemon_threads = True
+
+    def __init__(
+        self, body: bytes, close_after: int | None = None, silent: bool = False
+    ):
+        self.body = body
+        self.silent = silent
+        self.connections = 0
+        self.requests = 0
+        self.close_after = close_after
+        super().__init__(("127.0.0.1", 0), StandHandler)
+
+
+class StandHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def setup(self):
+        super().setup()
+        self.server.connections += 1  # type: ignore[attr-defined]
+        self.served = 0
+
+    def do_GET(self):
+        self.server.requests += 1  # type: ignore[attr-defined]
+        self.served += 1
+        body = self.server.body  # type: ignore[attr-defined]
+        limit = self.server.close_after  # type: ignore[attr-defined]
+        closing = limit is not None and self.served >= limit
+        self.send_response(200 if self.path != "/missing" else 404)
+        self.send_header("Content-Length", str(len(body)))
+        if closing and not self.server.silent:  # type: ignore[attr-defined]
+            self.send_header("Connection", "close")
+        if closing:
+            self.close_connection = True
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        pass
+
+
+@pytest.fixture
+def stand():
+    made = []
+
+    def start(body=b"x" * 1000, close_after=None, silent=False):
+        server = Stand(body, close_after, silent)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        made.append(server)
+        return server
+
+    yield start
+    for server in made:
+        server.shutdown()
+        server.server_close()
+
+
+def test_clients_keep_their_connection_alive(stand):
+    server = stand()
+    got = httpbench.load(server.server_port, "/", clients=3, seconds=0.5)
+    assert got.errors == 0
+    assert got.requests > 10
+    assert server.connections == 3  # one a client, not one a request
+    assert got.body_bytes == got.requests * 1000
+    assert len(got.latencies) == got.requests
+    assert got.seconds >= 0.5
+
+
+def test_a_client_opens_another_connection_when_the_server_closes_one(stand):
+    server = stand(close_after=4)
+    got = httpbench.load(server.server_port, "/", clients=1, seconds=0.5)
+    assert got.errors == 0
+    assert server.connections > 2
+    assert got.requests == server.requests
+
+
+def test_a_connection_the_server_closed_unannounced_is_an_error_of_its_own(stand):
+    server = stand(close_after=3, silent=True)
+    got = httpbench.load(server.server_port, "/", clients=1, seconds=0.5)
+    assert got.requests > 0
+    assert got.kinds.get("closed", 0) > 0
+    assert got.errors == sum(got.kinds.values())
+
+
+def test_an_answer_other_than_200_is_an_error_not_a_request(stand):
+    server = stand()
+    got = httpbench.load(server.server_port, "/missing", clients=1, seconds=0.3)
+    assert got.requests == 0
+    assert got.errors > 0
+    assert set(got.kinds) == {"status 404"}
+
+
+def test_nothing_listening_is_errors_and_the_load_still_ends():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    got = httpbench.load(port, "/", clients=2, seconds=0.3)
+    assert got.requests == 0
+    assert got.errors > 0
+
+
+# -- readiness and the wedge --------------------------------------------------
+
+
+def test_a_process_that_has_exited_is_a_failed_boot_at_once():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    with pytest.raises(httpbench.WedgedError, match="exited"):
+        httpbench.wait_ready(port, dead, bound=30.0, settle=0.0)
+
+
+def test_a_boot_that_never_answers_is_a_wedge_after_its_bound():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen()  # accepts and says nothing: the wedge as seen from outside
+    port = s.getsockname()[1]
+    alive = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        with pytest.raises(httpbench.WedgedError, match="not ready"):
+            httpbench.wait_ready(port, alive, bound=1.0, settle=0.0, timeout=0.2)
+    finally:
+        alive.kill()
+        alive.wait()
+        s.close()
+
+
+def test_a_ready_server_is_found_after_the_settle(stand):
+    server = stand()
+    alive = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        waited = httpbench.wait_ready(server.server_port, alive, bound=5.0, settle=0.2)
+    finally:
+        alive.kill()
+        alive.wait()
+    assert 0.2 <= waited < 5.0
+
+
+def test_a_wedged_run_is_run_again_and_noted(monkeypatch):
+    calls = []
+
+    def one(*_args, **_kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise httpbench.WedgedError("not ready in 60 s")
+        return [{"kind": "run", "workload": "small"}]
+
+    monkeypatch.setattr(httpbench, "one_run", one)
+    rows = httpbench.run_config(
+        "detrytus", Path("d"), "cfg", [], httpbench.Settings(), round_no=1
+    )
+    assert [r["kind"] for r in rows] == ["wedge", "run"]
+    assert rows[0]["config"] == "cfg" and "not ready" in rows[0]["why"]
+
+
+def test_a_run_that_wedges_every_time_is_given_up_not_averaged(monkeypatch):
+    def one(*_args, **_kwargs):
+        raise httpbench.WedgedError("not ready in 60 s")
+
+    monkeypatch.setattr(httpbench, "one_run", one)
+    settings = httpbench.Settings(attempts=2)
+    rows = httpbench.run_config("detrytus", Path("d"), "cfg", [], settings, 1)
+    assert [r["kind"] for r in rows] == ["wedge", "wedge"]
+
+
+# -- the matrix ---------------------------------------------------------------
+
+
+def test_each_round_runs_every_configuration_once_in_a_random_order():
+    names = ["a", "b", "c", "control"]
+    orders = [httpbench.round_order(names, seed=1, round_no=r) for r in range(1, 9)]
+    assert all(sorted(o) == sorted(names) for o in orders)
+    assert len({tuple(o) for o in orders}) > 1  # not one order every round
+    assert orders == [
+        httpbench.round_order(names, seed=1, round_no=r) for r in range(1, 9)
+    ]
+
+
+# -- the benchmark's stats lines, as httpbench reads them ---------------------
+
+
+def test_the_stats_of_a_run_are_the_benchmarks_reading():
+    line = "\ndetrytus: 3.250 s, exit 0, instret 0:100 -1:50, compiled 0:90 -1:1\n"
+    got = httpbench.stats_of(line)
+    assert got == {
+        "unit": "instructions retired",
+        "count": 150,
+        "wall": 3.25,
+        "instret": {"0": 100, "-1": 50},
+        "compiled": {"0": 90, "-1": 1},
+    }
+    assert httpbench.stats_of("no line") is None
+    assert benchmark.measure(line) is not None
+
+
+# -- the smoke test -----------------------------------------------------------
+
+
+def detrytus_binary() -> str | None:
+    return os.environ.get("DETRYTUS") or shutil.which("detrytus")
+
+
+@pytest.mark.skipif(detrytus_binary() is None, reason="no detrytus")
+def test_httpbench_boots_httpd_serves_it_and_measures(tmp_path):
+    """The real thing, short: a disk with httpd and dhcp enabled, detrytus
+    run --live --net user --forward, a few clients for a second, and the
+    stats line back after stdin closes. One hart, rounds: the slowest and
+    the simplest configuration."""
+    made = kernel.bin_disk(
+        blocks=729,
+        etc_init="pipe\nnet\nip\n/sbin/svcd\n",
+        users=True,
+    )[0]
+    image = fs.Filesystem.load(made)
+    boot = fs.kernel(kernel.ROOT / "shell.s")
+    image.set_boot(fs.boot_image(boot), fs.boot_entry(boot))
+    image.save(made)
+    out = tmp_path / "out.jsonl"
+    done = subprocess.run(
+        [
+            sys.executable,
+            str(kernel.ROOT / "tools" / "httpbench.py"),
+            str(made),
+            "--config",
+            "rounds=",
+            "--workload",
+            "tiny=/small.html:2:1",
+            "--files",
+            "small.html",
+            "--settle",
+            "2",
+            "--warmup",
+            "1",
+            "--rounds",
+            "1",
+            "--out",
+            str(out),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    meta = [r for r in rows if r["kind"] == "meta"]
+    runs = [r for r in rows if r["kind"] == "run"]
+    assert len(meta) == 1 and meta[0]["host"]["cores"]
+    assert len(runs) == 1
+    run = runs[0]
+    assert run["errors"] == 0 and run["rps"] > 0 and run["requests"] > 0
+    assert run["p50_ms"] > 0 and run["cpu_s"] > 0
+    assert run["stats"]["unit"] == "steps" and run["stats"]["count"] > 0
+    assert re.search(r"tiny\b", done.stdout)
