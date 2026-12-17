@@ -76,8 +76,6 @@ tests/rclone.rs	alloc-other	2
 tests/rsig.rs	fmt-macro	7
 tests/rsig.rs	int-binary	3
 tests/rstd.rs	alloc-other	3
-tests/rstd.rs	fmt-macro	55
-tests/rstd.rs	int-binary	6
 tests/rtime.rs	fmt-macro	7
 tests/rtime.rs	int-binary	2
 tests/svcterm.rs	int-binary	2
