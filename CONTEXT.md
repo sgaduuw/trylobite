@@ -9077,3 +9077,68 @@ overflowed at 40 with `if` only, by about 7,400 trytes, silently.
   deep". On 13b82b7 it stopped at x22 with garbage and never exited.
 - Four compounds a call still overflow at 40. A guard that checks the
   stack left, and says "too deep" before it runs out, is #308.
+
+### 2026-12-17 · Load measurements for detrytus' parallel mode (#114, stage 5)
+
+**Why.** detrytus' stage 5 has to say whether `--threads` serves more
+than rounds does, which needs two things trylobite owns: the benchmark
+under `--threads`, and httpd under concurrent load. `make benchmark`
+added `--max-steps`, which `--threads` refuses, and looked for rounds'
+step count, which a threaded run does not have. The httpd figures in
+#114 came from commands that were never kept (CONTEXT, #189, #191, #293).
+
+**Decision.**
+- `tools/benchmark.py` drops `--max-steps` when `--threads` is among the
+  options, ends either mode after `TIMEOUT` (900) wall seconds, and reads
+  either `--stats` line: rounds' steps, or the threads line's wall time
+  and per-hart `instret`, with a per-hart `compiled` if detrytus gives
+  one. The fields are read by name, so one added later is passed over.
+  Rounds' output line is unchanged byte for byte (153,276,289 steps at
+  60ea6ba). Under threads the count moves with the host's clock and
+  scheduling, so only wall time compares; `wc` is the check.
+- `tools/httpbench.py` (standard-library Python, `make httpbench`) boots
+  a copy of the disk with httpd and dhcp enabled, httpd's shipped config
+  plus `recheck=86400` (as detrytus-site runs it), and a file set made
+  from a fixed seed (`small.html` 1 KB, `page.html` 56 KB, `big.bin`
+  1,476,822 bytes) put by `fs.py`'s www. It runs `detrytus run --live
+  --stats --net user --forward PORT:80`, holds stdin, and drives N
+  keep-alive clients (asyncio, raw sockets) for a fixed time after a
+  warm-up. Closing stdin ends the machine and prints `--stats`. Each run
+  reports requests a second, MB a second, p50 and p99 latency, errors,
+  detrytus' CPU time (`RUSAGE_CHILDREN`) and the stats line.
+- **No connection before the guest has settled.** A connection made in
+  the first moments of a boot wedged the forward for the rest of the run
+  once in eight boots (rounds mode; #313). The tool waits `--settle`
+  seconds (3), then polls `GET /small.html` for 60 s, watching for the
+  process to end. A boot that does not answer is a `wedge` line in the
+  output and is run again (`--attempts`, 3), never averaged in.
+- **A matrix is rounds of every configuration once, in random order,
+  with a control.** The laptop's speed moves between two levels about 16%
+  apart, each steady for minutes (detrytus CONTEXT, PR 4), so a ratio is
+  taken inside a round, against the baseline's run of that round, and the
+  summary is the median of those ratios with the rounds a configuration
+  won. The control is the baseline's options on a second binary built from
+  the same commit elsewhere (`--control`); its ratio is 1 unless the speed
+  moved between its run and the baseline's. Every run is a JSON line
+  (`httpbench.jsonl`, ignored by git), with the host's core mix
+  (`hw.perflevelN` on macOS, else the core count).
+- Workloads: `small` (small.html, 8 clients, 10 s) is #114's small pages
+  served concurrently; `big1` and `big4` fetch `big.bin` with 1 and 4
+  clients for 5 s. Each takes `NAME=PATH:CLIENTS:SECONDS` too.
+- Results do not live here: detrytus' CONTEXT has the stage 5 entry that
+  answers #114's risks, and pins this tool's commit.
+
+**Not done.** `fsbench.py` still passes `--max-steps` (it counts the
+steps of deterministic runs, which mean nothing under `--threads`). The
+tool measures `--device-latency` but does not change the 1 ms link poll
+of the device thread, which needs a scratch build of detrytus.
+
+**Test.** `tests/test_benchmark.py`: no `--max-steps` with `--threads`
+(red before), either stats line with and without the compiled field,
+an unknown field passed over, and rounds' report line pinned.
+`tests/test_httpbench.py`: the file set's sizes and digest, the argument
+lists, percentiles, ratios taken within a round, the host mix, the client
+against a stand-in server (keep-alive, a closing server, a 404, a refused
+port), the wedge and its rerun, and one boot of httpd under detrytus,
+`--net user --forward`, that serves a second and gets the `--stats` line
+back.
