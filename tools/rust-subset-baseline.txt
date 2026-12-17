@@ -81,13 +81,3 @@ tests/rstd.rs	int-binary	6
 tests/rtime.rs	fmt-macro	7
 tests/rtime.rs	int-binary	2
 tests/svcterm.rs	int-binary	2
-tests/tcpfill.rs	fmt-macro	4
-tests/tcpfill.rs	int-binary	9
-tests/tcplimit.rs	fmt-macro	2
-tests/tcplimit.rs	int-binary	14
-tests/tcpmany.rs	fmt-macro	1
-tests/tcpmany.rs	int-binary	2
-tests/tcpthreads.rs	fmt-macro	4
-tests/tcpthreads.rs	int-binary	1
-tests/tcptimeout.rs	fmt-macro	10
-tests/tcptimeout.rs	int-binary	7
