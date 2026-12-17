@@ -2305,14 +2305,14 @@ and 24 about 49; a machine of RAM too small for them cannot start httpd
 connections at once (Listener limits, above): the ones served, the
 ones queued, and the one `main` holds. ipd keeps that many entries for
 it, 17 at the default 8 workers and 20 from 10 on, and drops a SYN past
-them, so a burst of clients cannot fill ipd and lock `sshd` and
-`telnetd` out. 20 and the 4 each of `sshd` and `telnetd` (they bind with
-the default, `LISTEN_DEFAULT`) make the 28 ipd will reserve; from 10
+them, so a burst of clients cannot fill ipd and lock `sshd` out.
+20, the 4 of `sshd` (it binds with the default, `LISTEN_DEFAULT`) and 4
+left spare make the 28 ipd will reserve; from 10
 workers on, the queue holds fewer connections than the workers would
-like and a client waits in its own retries. With all three running,
-28 entries are reserved, so `nc -l` is refused (its `bind` fails with
-`E_NOSPC`, "no space left") until one of them stops; that is the
-reservation working. A listen ipd cannot fit makes httpd say `httpd: no space left`
+like and a client waits in its own retries. With `sshd` and
+httpd running, 24 entries are reserved and the spare 4 are another
+listener's, such as one `nc -l` (the default 4); a listen past them is
+refused with `E_NOSPC`, "no space left", until a listener stops. A listen ipd cannot fit makes httpd say `httpd: no space left`
 and exit 1, so it shows in `svctl ls stopped`, as a refused config does.
 
 httpd's program is 61,879 trytes (4 image pages), up from 48,698 (3) on

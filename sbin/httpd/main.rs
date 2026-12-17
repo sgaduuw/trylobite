@@ -56,8 +56,9 @@
 //! The port may hold `min(2 * workers + 1, 20)` connections at once, the
 //! served, the queued and one in main's hand: ipd keeps that many
 //! entries for it and drops a SYN past them, so a burst of clients cannot
-//! fill ipd and lock sshd and telnetd out. 20 is so that with sshd's 4
-//! and telnetd's 4 it adds up to the 28 entries ipd will reserve. A
+//! fill ipd and lock sshd out. 20 is so that with sshd's 4 and 4 left
+//! spare (for `nc -l`, or a daemon to come) it adds up to the 28 entries
+//! ipd will reserve. A
 //! listen ipd cannot fit, with others' limits reserved, is refused and
 //! httpd says `httpd: no space left` and exits 1. From `workers` 10 on
 //! the limit is 20 and the queue holds fewer than the workers would
@@ -100,9 +101,11 @@ use trystd::time::{Duration, Instant, SystemTime};
 trystd::main!(run);
 
 /// The most connections httpd's port may hold: 20, so that with sshd's 4
-/// and telnetd's 4 (ipd's default for a listener) it adds up to the 28
-/// entries ipd will reserve (its NTCP less UNRESERVED, include/layout.s).
-const LISTEN_MAX: usize = index::NTCP - index::UNRESERVED - 2 * index::LISTEN_DEFAULT;
+/// and 4 spare (each ipd's default for a listener, for `nc -l` or a
+/// daemon to come) it adds up to the 28 entries ipd will reserve (its
+/// NTCP less UNRESERVED, include/layout.s).
+const LISTEN_MAX: usize =
+    index::NTCP - index::UNRESERVED - index::LISTEN_DEFAULT /* sshd */ - index::LISTEN_DEFAULT /* spare */;
 const USAGE: &str = "usage: httpd [-n COUNT] [-p PORT]";
 /// The most a request head may take, its empty line too.
 const HEAD_MAX: usize = 4096;
