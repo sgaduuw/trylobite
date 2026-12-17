@@ -14,6 +14,7 @@
 //! more than a shell line of 240 can type and more than svcd reads.
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
 use trystd::sys::{self, Server};
 
@@ -21,38 +22,38 @@ trystd::main!(run);
 
 static SVC: Server = Server::new(b"svc\0", sys::SVC_PROTOCOL);
 
-fn run() -> i32 {
+fn run() -> Word {
     // A digit by hand: str::parse needs an overflow check detrytus ll lacks.
     let Some(op) = env::args().nth(1).and_then(|a| a.bytes().next()).filter(u8::is_ascii_digit) else {
-        return 2;
+        return Word::new(2);
     };
-    let op = (op - b'0') as i32;
+    let op = Word::from(op - b'0');
     let word = env::args().nth(2);
     let mut buf = vec![0u8; 4096];
     let (at, size) = match word {
-        None => (0, 0),
-        Some("unmapped") => (sys::USER_TOP as i32, buf.len() as i32),
-        Some("unmapped-name") => (sys::USER_TOP as i32, 10),
+        None => (Word::ZERO, Word::ZERO),
+        Some("unmapped") => (sys::word::USER_TOP, sys::len_w(buf.len())),
+        Some("unmapped-name") => (sys::word::USER_TOP, Word::new(10)),
         Some("long") => {
             buf[..300].fill(b'a');
-            (buf.as_mut_ptr() as i32, 300)
+            (sys::len_w(buf.as_mut_ptr() as usize), Word::new(300))
         }
         Some(w) => {
             buf[..w.len()].copy_from_slice(w.as_bytes());
-            let size = if op == sys::SVC_STATUS { buf.len() } else { w.len() };
-            (buf.as_mut_ptr() as i32, size as i32)
+            let size = if op == sys::word::SVC_STATUS { buf.len() } else { w.len() };
+            (sys::len_w(buf.as_mut_ptr() as usize), sys::len_w(size))
         }
     };
-    let reply = match SVC.call(op, &[at, size]) {
+    let reply = match SVC.call_w(op, &[at, size]) {
         Ok(n) => n,
-        Err(e) => e.raw_os_error().unwrap_or(0),
+        Err(e) => Word::new(e.raw_os_error().unwrap_or(0).into()),
     };
     let mut line = Line::new();
-    line.str("svcask reply=").num(reply as i64);
+    line.str("svcask reply=").emit(reply);
     let mut failed = line.print().is_err();
-    if op == sys::SVC_STATUS && word.is_some() && reply > 0 {
-        let n = (reply as usize).min(buf.len());
+    if op == sys::word::SVC_STATUS && word.is_some() && reply > Word::ZERO {
+        let n = reply.to_usize().unwrap_or(0).min(buf.len());
         failed |= io::stdout().write_all(&buf[..n]).and_then(|()| io::stdout().flush()).is_err();
     }
-    failed as i32
+    Word::from(u8::from(failed))
 }

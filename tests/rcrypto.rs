@@ -4,6 +4,7 @@
 //! from the kernel's random().
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
 use trycrypto::sha2::{Digest, Sha256, Sha512};
 
@@ -20,13 +21,13 @@ fn hex(name: &str, bytes: &[u8]) {
     let _ = out.write_all(b"\n");
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     // The curve arithmetic keeps tables of points on the stack, more than
     // the half page below a program's image.
     thread::with_stack(177_147, checks)
 }
 
-fn checks() -> i32 {
+fn checks() -> Word {
     hex("sha256", &Sha256::digest(b"abc"));
     hex("sha512", &Sha512::digest(b"abc"));
     let k = [7u8; 32];
@@ -48,5 +49,5 @@ fn checks() -> i32 {
     let tag = trycrypto::poly1305::Poly1305::new(&[3u8; 32].into()).compute_unpadded(b"hello world");
     hex("poly", &tag);
     hex("random", &trycrypto::secret());
-    0
+    Word::ZERO
 }

@@ -4,24 +4,29 @@
 //! closed, a pipe works.
 #![no_std]
 
-use trystd::fs::{close, dup2, is_open};
+use trynum::Word;
+use trystd::fs::{close_w, dup2_w, is_open_w};
 use trystd::prelude::*;
-use trystd::{process, sys};
+use trystd::process;
+use trystd::sys::word;
 
 trystd::main!(run);
 
 fn run() -> io::Result<()> {
-    for fd in (sys::STDERR + 1)..sys::NDESC {
-        dup2(sys::STDOUT, fd)?;
+    let mut fd = word::STDERR + Word::ONE;
+    while fd < word::NDESC {
+        dup2_w(word::STDOUT, fd)?;
+        fd += Word::ONE;
     }
     let full = match process::pipe() {
-        Ok(_) => 0,
-        Err(e) => e.raw_os_error().unwrap_or(0),
+        Ok(_) => Word::ZERO,
+        Err(e) => Word::new(e.raw_os_error().unwrap_or(0).into()),
     };
-    let stdin = is_open(sys::STDIN);
-    close(sys::NDESC - 1);
-    close(sys::NDESC - 2);
+    let stdin = if is_open_w(word::STDIN) { "true" } else { "false" };
+    close_w(word::NDESC - Word::ONE);
+    close_w(word::NDESC - Word::new(2));
     let (r, w) = process::pipe()?;
-    println!("full {} stdin {stdin} then {} {}", full == sys::E_MFILE, r.raw(), w.raw());
+    let full = if full == word::E_MFILE { "true" } else { "false" };
+    sayln!("full ", full, " stdin ", stdin, " then ", r.raw_w(), " ", w.raw_w());
     Ok(())
 }

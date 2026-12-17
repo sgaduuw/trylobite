@@ -8,6 +8,7 @@
 #![no_std]
 
 use core::mem::ManuallyDrop;
+use trynum::Word;
 use trystd::fs::OwnedFd;
 use trystd::net::{self, Ipv4Addr, TcpStream};
 use trystd::os::{self, State};
@@ -24,15 +25,16 @@ fn run() -> io::Result<()> {
             Err(e) => e.raw_os_error().unwrap_or(0),
         }
     });
-    let tid = connector.id() as u32;
-    while !matches!(os::process(tid).map(|p| p.state), Some(State::Reply)) {
+    let tid = connector.id_w();
+    while !matches!(os::process_w(tid).map(|p| p.state), Some(State::Reply)) {
         thread::yield_now();
     }
     net::nameserver()?; // answered after the connect's turn, reserve and all
-    let out = ManuallyDrop::new(OwnedFd::from_raw(sys::STDOUT));
+    let out = ManuallyDrop::new(OwnedFd::from_raw_w(sys::word::STDOUT));
     let during = out.try_clone()?;
     let failed = connector.join()? == sys::E_TIMEDOUT;
     let after = out.try_clone()?;
-    println!("during {} failed {failed} after {}", during.raw(), after.raw());
+    let failed = if failed { "true" } else { "false" };
+    sayln!("during ", during.raw_w(), " failed ", failed, " after ", after.raw_w());
     Ok(())
 }

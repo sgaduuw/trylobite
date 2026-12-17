@@ -3,13 +3,14 @@
 //! for each of its own keys, or `error=<message>`, on one line.
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
 
 trystd::main!(run);
 
-fn run() -> i32 {
-    let Some(path) = env::args().nth(1) else { return 1 };
-    let Ok(text) = fs::read_to_string(path) else { return 1 };
+fn run() -> Word {
+    let Some(path) = env::args().nth(1) else { return Word::ONE };
+    let Ok(text) = fs::read_to_string(path) else { return Word::ONE };
     let mut line = Line::new();
     line.str("svcparse");
     match trysvc::parse(&text) {
@@ -24,5 +25,5 @@ fn run() -> i32 {
             line.str(" error=").str(why);
         }
     }
-    line.print().is_err() as i32
+    Word::from(u8::from(line.print().is_err()))
 }
