@@ -17,6 +17,7 @@ import subprocess
 import sys
 import textwrap
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -367,7 +368,7 @@ def test_a_process_that_has_exited_is_a_failed_boot_at_once():
     s.close()
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
     dead.wait()
-    with pytest.raises(httpbench.WedgedError, match="exited"):
+    with pytest.raises(httpbench.ExitedError, match="exited"):
         httpbench.wait_ready(port, dead, bound=30.0, settle=0.0)
 
 
@@ -506,6 +507,7 @@ def test_httpbench_boots_httpd_serves_it_and_measures(tmp_path):
         stdout, stderr = tool.communicate(timeout=300)
     except subprocess.TimeoutExpired:
         os.killpg(tool.pid, signal.SIGKILL)
+        tool.wait()
         raise
     assert tool.returncode == 0, stdout + stderr
     rows = [json.loads(line) for line in out.read_text().splitlines()]
@@ -612,5 +614,185 @@ def test_a_machine_that_dies_during_the_load_is_not_a_measurement(tmp_path):
     )
     rows = httpbench.run_config(str(detrytus), Path(disk), "cfg", [], settings, 1)
     assert [r for r in rows if r["kind"] == "run"] == []
-    assert [r["kind"] for r in rows] in (["failed"], ["exited"])
+    assert [r["kind"] for r in rows] == ["failed"]
     assert "boom" in rows[0]["stderr"]
+
+
+PERIOD = 0.3
+
+
+class Slow(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self):
+        time.sleep(PERIOD)
+        self.send_response(200)
+        self.send_header("Content-Length", "1000")
+        self.end_headers()
+        self.wfile.write(b"x" * 1000)
+
+    def log_message(self, *_args):
+        pass
+
+
+@pytest.mark.parametrize("warmup", [0.0, 0.29, 0.59])
+def test_a_slow_answer_rate_is_the_server_rate_wherever_the_boundary_falls(warmup):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        got = httpbench.load(
+            server.server_port, "/", clients=1, seconds=0.6, warmup=warmup
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert got.requests / got.seconds == pytest.approx(1 / PERIOD, rel=0.15)
+
+
+def fake_machine(tmp_path, source: str) -> tuple[str, Path]:
+    """A `detrytus` that runs `source` (python) with the argument list."""
+    script = tmp_path / "fake.py"
+    script.write_text(textwrap.dedent(source))
+    fake = tmp_path / "detrytus"
+    fake.write_text(f'#!/bin/sh\nexec {sys.executable} {script} "$@"\n')
+    fake.chmod(0o755)
+    disk = tmp_path / "d.img"
+    disk.write_bytes(b"")
+    return str(fake), disk
+
+
+HANGS = """\
+    import http.server, sys, threading, time
+    port = int(sys.argv[sys.argv.index("--forward") + 1].split(":")[0])
+    count = [0]
+
+    class H(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        def do_GET(self):
+            count[0] += 1
+            if self.path == "/w" and count[0] % 2:
+                time.sleep(5)  # every other request of the workload hangs
+            self.send_response(200)
+            self.send_header("Content-Length", "5")
+            self.end_headers()
+            self.wfile.write(b"hello")
+        def log_message(self, *a):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), H)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    sys.stdin.read()  # until stdin closes
+    sys.stderr.write("\\ndetrytus: 5 steps, exit 0\\n")
+"""
+
+
+def test_a_run_with_a_request_that_timed_out_is_failed_not_measured(
+    tmp_path, monkeypatch
+):
+    # Some requests are answered, the exit is 0 and the stats line is
+    # there: only the timeout is what makes this run a failure.
+    monkeypatch.setattr(httpbench, "REQUEST_TIMEOUT", 0.3)
+    fake, disk = fake_machine(tmp_path, HANGS)
+    settings = httpbench.Settings(
+        settle=0.0,
+        warmup=0.0,
+        ready_bound=5.0,
+        attempts=1,
+        workloads=(("w", "/w", 2, 1.5),),
+    )
+    rows = httpbench.run_config(fake, disk, "cfg", [], settings, 1)
+    assert [r["kind"] for r in rows] == ["failed"]
+    assert "timed out" in rows[0]["why"]
+
+
+def test_a_taken_port_is_retried_once_not_without_end(monkeypatch):
+    calls = []
+
+    def one(*_args, **_kwargs):
+        calls.append(1)
+        if len(calls) > 4:
+            raise RuntimeError("retried without bound")
+        why = httpbench.ExitedError("the process exited (2) before it answered")
+        why.stderr = "detrytus: Address already in use"
+        raise why
+
+    monkeypatch.setattr(httpbench, "one_run", one)
+    settings = httpbench.Settings(attempts=3)
+    rows = httpbench.run_config("d", Path("d"), "cfg", [], settings, 1)
+    assert len(calls) == 2
+    assert [r["kind"] for r in rows] == ["exited", "exited"]
+
+
+def test_exited_and_wedged_are_siblings_not_one_kind_of_the_other():
+    assert not issubclass(httpbench.ExitedError, httpbench.WedgedError)
+    assert issubclass(httpbench.ExitedError, httpbench.RunError)
+
+
+def test_a_reset_connection_says_whether_it_had_been_used():
+    kind = httpbench.kind_of
+    assert kind(ConnectionResetError(), True) == "ConnectionResetError, reused"
+    assert kind(BrokenPipeError(), False) == "BrokenPipeError, fresh"
+    assert kind(TimeoutError(), True) == "TimeoutError"  # failed() looks for it
+    assert kind(IndexError(), False) == "bad head"
+    assert kind(ValueError(), False) == "bad head"
+
+
+class Idle(http.server.BaseHTTPRequestHandler):
+    """Closes a connection idle for 0.4 s, as httpd closes one idle past
+    its keepalive. The first connection's requests are quick; the others'
+    are slow, so that the first client waits at the gate."""
+
+    protocol_version = "HTTP/1.1"
+    timeout = 0.4
+
+    def setup(self):
+        super().setup()
+        self.nth = self.server.opened = getattr(self.server, "opened", 0) + 1
+
+    def do_GET(self):
+        time.sleep(0.05 if self.nth == 1 else 1.2)
+        self.send_response(200)
+        self.send_header("Content-Length", "5")
+        self.end_headers()
+        self.wfile.write(b"hello")
+
+    def log_message(self, *_args):
+        pass
+
+
+def test_a_client_that_waited_at_the_gate_does_not_reuse_a_connection_httpd_closed(
+    monkeypatch,
+):
+    # Keep-alive closes a connection idle past its limit, and a client
+    # waiting for the slowest has been idle that long: its first measured
+    # request would be an error of the tool's making.
+    monkeypatch.setattr(httpbench, "IDLE_REUSE", 0.2)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Idle)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        got = httpbench.load(
+            server.server_port, "/", clients=2, seconds=0.5, warmup=0.3
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert got.errors == 0, got.kinds
+    assert got.requests > 0
+
+
+def test_the_measured_window_is_its_length_from_the_gate_not_from_the_warm_up():
+    # The warm-up ends at 0.1 s but the gate opens when the request in
+    # flight is answered, at 0.3 s: the window runs from there.
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        got = httpbench.load(
+            server.server_port, "/", clients=1, seconds=0.5, warmup=0.1
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert got.seconds >= 0.5

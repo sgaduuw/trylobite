@@ -101,6 +101,7 @@ WORKLOADS = {  # name: path, clients, seconds
     "big4": ("/big.bin", 4, 5.0),
 }
 REQUEST_TIMEOUT = 30.0  # seconds a client waits on one answer
+IDLE_REUSE = 1.0  # seconds idle after which a kept connection is not trusted
 STDERR_TAIL = 2000  # characters of detrytus' stderr kept with a failed run
 
 
@@ -115,7 +116,7 @@ class WedgedError(RunError):
     """A boot that did not come to answer in its bound (issue #313)."""
 
 
-class ExitedError(WedgedError):
+class ExitedError(RunError):
     """A process that ended before httpd answered: not a wedge, and not
     run again as one."""
 
@@ -253,7 +254,8 @@ class TruncatedHeadError(Exception):
 class Phase:
     """The counters of the phase being measured, and when it began. The
     warm-up and the measured phase are one run on the same connections:
-    the boundary swaps in a new Phase's numbers and nothing reconnects."""
+    the boundary (a Gate) swaps in a new Phase's numbers and nothing
+    reconnects."""
 
     out: Load = field(default_factory=Load)
     began: float = 0.0  # the loop's clock
@@ -293,65 +295,138 @@ async def read_head(reader: asyncio.StreamReader) -> tuple[int, int, bool]:
 
 
 def kind_of(why: Exception, reused: bool) -> str:
-    """What an error was, for the counts: a connection closed before any
-    reply is told by whether it had served a request already."""
+    """What an error was, for the counts. An error of the connection is
+    told by whether it had served a request already (`reused`), as httpd's
+    giving up a kept connection is not a refusal of a fresh one. A timeout
+    is not tagged: failed() looks for it by name."""
+    state = "reused" if reused else "fresh"
     if isinstance(why, ClosedError):
-        return "closed, reused" if reused else "closed, fresh"
+        return f"closed, {state}"
     if isinstance(why, asyncio.IncompleteReadError):
         return "short body"
-    if isinstance(why, TruncatedHeadError):
-        return "truncated head"
+    if isinstance(why, TruncatedHeadError | IndexError | ValueError):
+        return "bad head"  # cut off, or a status line or length that is not one
+    if isinstance(why, TimeoutError):
+        return "TimeoutError"
+    if isinstance(why, OSError):
+        return f"{type(why).__name__}, {state}"
     return type(why).__name__
 
 
-async def client(port: int, path: str, stop: float, phase: Phase) -> None:
-    """One keep-alive client: requests one after another until `stop`,
-    a new connection when the server has closed the old one."""
-    loop = asyncio.get_running_loop()
-    request = f"GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode()
-    writer: asyncio.StreamWriter | None = None
-    reader: asyncio.StreamReader | None = None
-    reused = False  # whether this connection has served a request
-    while loop.time() < stop:
-        began = loop.time()
-        try:
-            if writer is None or reader is None:
-                reader, writer = await asyncio.wait_for(
-                    asyncio.open_connection("127.0.0.1", port), REQUEST_TIMEOUT
-                )
-                reused = False
-            writer.write(request)
-            status, length, closing = await asyncio.wait_for(
-                read_head(reader), REQUEST_TIMEOUT
-            )
-            body = await asyncio.wait_for(reader.readexactly(length), REQUEST_TIMEOUT)
-        except (
-            TimeoutError,
-            OSError,
-            ValueError,
-            IndexError,
-            EOFError,
-            ClosedError,
-            TruncatedHeadError,
-        ) as why:
-            phase.error(kind_of(why, reused), loop.time())
-            if writer is not None:
-                writer.close()
-            reader = writer = None
-            await asyncio.sleep(0.01)  # not a hot loop on a refused port
-            continue
-        reused = True
-        if status == 200:
-            phase.out.requests += 1
-            phase.out.body_bytes += len(body)
-            phase.out.latencies.append(loop.time() - began)
+class Gate:
+    """Where the clients meet at the end of the warm-up: each finishes its
+    request in flight and waits, and the last to arrive starts the measured
+    phase. No request is then credited to a phase it began before."""
+
+    def __init__(self, n: int, phase: Phase, loop: asyncio.AbstractEventLoop):
+        self.left, self.phase, self.loop = n, phase, loop
+        self.open = asyncio.Event()
+
+    async def arrive(self) -> None:
+        self.left -= 1
+        if self.left == 0:
+            self.phase.start(self.loop.time())
+            self.open.set()
         else:
-            phase.error(f"status {status}", loop.time())
-        if closing:
-            writer.close()
-            reader = writer = None
-    if writer is not None:
-        writer.close()
+            await self.open.wait()
+
+    def abandon(self) -> None:
+        """A client that cannot arrive: release the others, so none waits
+        for it (its error is raised by the gather)."""
+        self.open.set()
+
+
+class Client:
+    """One keep-alive client: a connection kept for the next request, a new
+    one when the server has closed it."""
+
+    def __init__(self, port: int, path: str, phase: Phase):
+        self.port, self.phase = port, phase
+        self.request = f"GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode()
+        self.writer: asyncio.StreamWriter | None = None
+        self.reader: asyncio.StreamReader | None = None
+        self.reused = False  # whether this connection has served a request
+        self.idle_since = 0.0  # the loop's clock when its last reply ended
+
+    def drop(self) -> None:
+        if self.writer is not None:
+            self.writer.close()
+        self.reader = self.writer = None
+
+    def stale(self) -> None:
+        """Drop a connection idle past IDLE_REUSE: httpd closes one idle
+        past its keepalive, and a client that waited at the gate for the
+        slowest has been idle that long. The reconnect is not an error."""
+        if asyncio.get_running_loop().time() - self.idle_since > IDLE_REUSE:
+            self.drop()
+
+    async def fetch(self) -> tuple[int, bytes, bool]:
+        """One request: the status, the body, and whether the server is
+        closing the connection."""
+        if self.writer is None or self.reader is None:
+            self.reader, self.writer = await asyncio.wait_for(
+                asyncio.open_connection("127.0.0.1", self.port), REQUEST_TIMEOUT
+            )
+            self.reused = False
+        self.writer.write(self.request)
+        status, length, closing = await asyncio.wait_for(
+            read_head(self.reader), REQUEST_TIMEOUT
+        )
+        body = await asyncio.wait_for(self.reader.readexactly(length), REQUEST_TIMEOUT)
+        self.reused = True
+        self.idle_since = asyncio.get_running_loop().time()
+        return status, body, closing
+
+    async def work(self, until: Callable[[], float]) -> None:
+        """Requests, one after another, while the loop's clock is short of
+        until(); each outcome goes to the phase current when it ends."""
+        loop = asyncio.get_running_loop()
+        while loop.time() < until():
+            began = loop.time()
+            try:
+                status, body, closing = await self.fetch()
+            except (
+                TimeoutError,
+                OSError,
+                ValueError,
+                IndexError,
+                EOFError,
+                ClosedError,
+                TruncatedHeadError,
+            ) as why:
+                self.phase.error(kind_of(why, self.reused), loop.time())
+                self.drop()
+                await asyncio.sleep(0.01)  # not a hot loop on a refused port
+                continue
+            if status == 200:
+                self.phase.out.requests += 1
+                self.phase.out.body_bytes += len(body)
+                self.phase.out.latencies.append(loop.time() - began)
+            else:
+                self.phase.error(f"status {status}", loop.time())
+            if closing:
+                self.drop()
+
+
+async def client(
+    port: int, path: str, phase: Phase, seconds: float, warm_end: float, gate
+) -> None:
+    """Until `warm_end` a client's requests are the warm-up's; it then
+    waits at the gate, and after that works for `seconds` of the measured
+    phase, on the same connection."""
+    me = Client(port, path, phase)
+    try:
+        if gate is not None:
+            await me.work(lambda: warm_end)
+            await gate.arrive()
+            me.stale()
+        await me.work(lambda: phase.began + seconds)
+    except BaseException:
+        if gate is not None:
+            gate.abandon()
+        raise
+    finally:
+        me.drop()
 
 
 async def drive(
@@ -360,16 +435,11 @@ async def drive(
     loop = asyncio.get_running_loop()
     phase = Phase()
     phase.start(loop.time())
-    stop = phase.began + warmup + seconds
-
-    async def boundary() -> None:
-        await asyncio.sleep(warmup)
-        phase.start(loop.time())  # counters from here; connections kept
-
-    tasks = [client(port, path, stop, phase) for _ in range(n)]
-    if warmup > 0:
-        tasks.append(boundary())
-    await asyncio.gather(*tasks)
+    gate = Gate(n, phase, loop) if warmup > 0 else None
+    warm_end = phase.began + warmup
+    await asyncio.gather(
+        *(client(port, path, phase, seconds, warm_end, gate) for _ in range(n))
+    )
     out = phase.out
     out.seconds = time.perf_counter() - phase.wall
     out.cpu = time.process_time() - phase.cpu
