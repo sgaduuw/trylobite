@@ -842,7 +842,8 @@ rather than ignoring leaves its children `SIGPIPE`'s default. It says
 nothing of a program `SIGPIPE` ended, as Unix shells do not.
 
 trystd's `signal` module has it for Rust: `signal(sig,
-Handler::Catch(f))` (or `Ignore`, `Default`), `kill(pid, sig)`,
+Handler::Catch(f))` (or `Ignore`, `Default`; `f` takes the signal as a
+`Word`), `kill(pid, sig)`,
 `raise`, `block`, `unblock` and `set_mask` over a `SigSet`, `alarm`,
 and `Child::signal` and `ExitStatus::signal` in `process`. A handler
 should only set an atomic or end the process: printing or allocating

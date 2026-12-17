@@ -19,7 +19,7 @@ const H27: i64 = 3_812_798_742_493;
 
 static RANG: AtomicBool = AtomicBool::new(false);
 
-fn rang(_: i32) {
+fn rang(_: Word) {
     RANG.store(true, Ordering::SeqCst);
 }
 

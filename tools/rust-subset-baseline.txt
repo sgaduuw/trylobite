@@ -28,7 +28,7 @@ crates/trystd/src/process.rs	core-fmt	4
 crates/trystd/src/process.rs	fmt-macro	4
 crates/trystd/src/process.rs	int-binary	50
 crates/trystd/src/random.rs	int-binary	3
-crates/trystd/src/signal.rs	int-binary	24
+crates/trystd/src/signal.rs	int-binary	21
 crates/trystd/src/sync.rs	alloc-other	1
 crates/trystd/src/sync.rs	int-binary	9
 crates/trystd/src/sys.rs	int-binary	77
@@ -74,8 +74,7 @@ sbin/httpd/main.rs	alloc-other	3
 sbin/sshd/main.rs	alloc-other	6
 tests/rclone.rs	alloc-other	2
 tests/rsig.rs	fmt-macro	7
-tests/rsig.rs	int-binary	3
 tests/rstd.rs	alloc-other	3
 tests/rtime.rs	fmt-macro	7
-tests/rtime.rs	int-binary	2
-tests/svcterm.rs	int-binary	2
+tests/rtime.rs	int-binary	1
+tests/svcterm.rs	int-binary	1

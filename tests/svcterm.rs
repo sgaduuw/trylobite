@@ -4,13 +4,14 @@
 //! every SIGHUP (what `svctl reload` sends), and otherwise sleeps.
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
 use trystd::signal::{self, Handler};
 use trystd::thread;
 
 trystd::main!(run);
 
-fn hup(_: i32) {
+fn hup(_: Word) {
     let _ = Line::new().str("svcterm hup").print();
 }
 

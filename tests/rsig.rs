@@ -23,7 +23,7 @@ static FIRST_GOT_42: AtomicBool = AtomicBool::new(false);
 static USR1_TRAP: AtomicBool = AtomicBool::new(true);
 static FPE: AtomicBool = AtomicBool::new(false);
 
-fn count(sig: i32) {
+fn count(sig: Word) {
     // `rsig fpe`: whether a sent signal's handler sees a trap, and
     // SIGFPE's, which says the trap and ends (a return divides again).
     USR1_TRAP.store(signal::trap().is_some(), Ordering::SeqCst);
@@ -35,7 +35,7 @@ fn count(sig: i32) {
         trystd::process::exit_w(Word::ZERO);
     }
     COUNT.fetch_add(1, Ordering::SeqCst);
-    LAST.store(sig, Ordering::SeqCst);
+    LAST.store(sig.to_i32().unwrap_or(-1), Ordering::SeqCst);
     // `nested_calls`'s first handler (a handler of its own would cost
     // an i32 the subset counts): a recv of its own, which SIGUSR2 cuts
     // short.
@@ -48,12 +48,12 @@ fn count(sig: i32) {
 
 /// Which thread ran it, from a call of its own: a word call, as the
 /// handler in `handler_calls` must make.
-fn took(_: i32) {
+fn took(_: Word) {
     let id = sys::call_w(word::SYS_GETTID, &[]);
     TOOK.store(id.to_i32().unwrap_or(-1), Ordering::SeqCst);
 }
 
-fn child_ended(_: i32) {
+fn child_ended(_: Word) {
     CHILDREN.fetch_add(1, Ordering::SeqCst);
 }
 
