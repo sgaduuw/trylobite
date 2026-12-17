@@ -627,13 +627,18 @@ class Filesystem:
         file = Path(self._dir.name) / "put"
         file.write_bytes(wide)
         self._run("put", _path(path), str(file))
+        self._setuid(path)
+
+    def _setuid(self, path: str) -> None:
+        """A program of SETUID is made setuid."""
+        if _path(path) in SETUID:
+            self.chmod(path, L["MODE_PROGRAM"] | L["MODE_SETUID"])
 
     def write_trytes(self, path: str, trytes: list[int]) -> None:
         """Make a file of any trytes, or replace one at the same path.
         A program of SETUID is made setuid."""
         self._run("put", _path(path), self._file("put", trytes))
-        if _path(path) in SETUID:
-            self.chmod(path, L["MODE_PROGRAM"] | L["MODE_SETUID"])
+        self._setuid(path)
 
     def remove(self, path: str) -> None:
         """Remove a file, or a directory with nothing in it."""

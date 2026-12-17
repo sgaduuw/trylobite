@@ -36,8 +36,10 @@ median and 99th percentile of latency, errors, and the CPU time of
 detrytus (RUSAGE_CHILDREN, the whole run) and of this client.
 
 `huge1` and `huge4` fetch huge.bin, 150 MiB (157,286,400 bytes), with 1 and
-4 clients. They are opt-in: never in the default workloads, never in a
-test, and the file is made and put on the disk only when one is named.
+4 clients. They are opt-in: never in the default workloads, no test builds
+the file in memory or on a disk (one streams its bytes through a hash, in
+1 MiB pieces, to pin them), and the file is made and put on the disk only
+when one is named.
 A fetch takes minutes at threads' default device latency (about 0.7 MB/s,
 215 s), so a window cannot work: a counted workload has each client fetch
 the file `--fetches` times (2; NAME=PATH:CLIENTS:COUNTx for another), with
@@ -175,7 +177,8 @@ def html(rng: random.Random, title: str, size: int) -> bytes:
 
 
 def huge_chunks(size: int | None = None, chunk: int = 1 << 20) -> Iterator[bytes]:
-    """The bytes of huge.bin in pieces, from the fixed seed. A chunk a
+    """The bytes of huge.bin in pieces, from the fixed seed (used by the
+    tests, which hash all 150 MiB without holding it). A chunk a
     multiple of 4 bytes gives the same stream as huge_bytes does in one
     piece (the generator hands out 32 bits at a time), so a digest can be
     taken without holding 150 MiB."""
@@ -234,11 +237,23 @@ def room_blocks(info: dict) -> int:
     return len(info["free"]) - info["reserve"]
 
 
+def reserve_for(blocks: int) -> int:
+    """The blocks tryfs keeps back on a filesystem of `blocks`: RESERVE_BLOCKS
+    (27), or a share of a small one (fs.rs: min(RESERVE_BLOCKS, blocks /
+    RESERVE_SHARE)), so 9 on make's 243 and 27 from 729 up."""
+    return min(fs.L["RESERVE_BLOCKS"], blocks // fs.L["RESERVE_SHARE"])
+
+
 def blocks_to_build(info: dict, sizes: dict[str, int]) -> int:
-    """BLOCKS for a disk that holds what this one does and the files too."""
+    """BLOCKS for a disk that holds what this one does and the files too.
+    The reserve is that of the disk to be built, which depends on its
+    size, so the count is found by taking it again until it holds."""
     used = info["blocks"] - len(info["free"])
-    need = sum(data_blocks(n) for n in sizes.values())
-    return used + need + info["reserve"] + MARGIN_BLOCKS
+    need = used + sum(data_blocks(n) for n in sizes.values()) + MARGIN_BLOCKS
+    blocks = need
+    while blocks < need + reserve_for(blocks):
+        blocks = need + reserve_for(blocks)
+    return blocks
 
 
 def check_room(info: dict, sizes: dict[str, int]) -> None:
@@ -343,6 +358,7 @@ class Load:
     latencies: list[float] = field(default_factory=list)
     seconds: float = 0.0
     cpu: float = 0.0  # this process's, for the load
+    expected: int = 0  # requests a counted load is to answer (0: a window)
 
 
 LOG_CAP = 100  # errors kept with their times; the counts are all of them
@@ -613,6 +629,7 @@ async def drive_count(port: int, path: str, n: int, fetches: int, size: int) -> 
     )
     out = phase.out
     out.seconds = span.seconds
+    out.expected = n * fetches
     out.cpu = time.process_time() - phase.cpu
     return out
 
@@ -734,6 +751,7 @@ def row_of(got: Load, name: str, path: str, clients: int) -> dict:
         "mbps": got.body_bytes / seconds / 1e6,
         "p50_ms": percentile(ms, 50),
         "p99_ms": percentile(ms, 99),
+        "expected": got.expected,
         "wall": got.seconds,
         "client_cpu_s": got.cpu,
     }
@@ -819,6 +837,13 @@ def failed(
             return FailedError(f"{row['workload']}: no request was answered")
         if "TimeoutError" in row["error_kinds"]:
             return FailedError(f"{row['workload']}: a request timed out")
+        if row.get("expected") and (
+            row["errors"] or row["requests"] != row["expected"]
+        ):
+            return FailedError(
+                f"{row['workload']}: {row['requests']} of {row['expected']} "
+                f"fetches answered, {row['errors']} errors"
+            )
     return None
 
 

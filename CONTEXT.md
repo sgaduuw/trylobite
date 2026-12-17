@@ -9215,7 +9215,7 @@ slow configurations (threads at its default device latency, about
   `(name, path, clients, 0.0, count)`; the others stay four long.
 - **Patience scaled.** `REQUEST_TIMEOUT` (30 s) stays for the windowed
   workloads. A counted client waits it plus `clients * size / 100 kB/s`
-  (`patience`: 1,603 s for one client, 6,323 s for four), on the head and
+  (`patience`: 1,603 s for one client, 6,321 s for four), on the head and
   the body alike, since four clients may queue behind one another in
   httpd. A reply that needs longer is still a `TimeoutError`, and a run
   with one is still `failed`.
@@ -9228,13 +9228,25 @@ slow configurations (threads at its default device latency, about
   HTTPBENCH="--workload huge1"` (`disk-huge.img` is ignored by git). The
   default `make disk` is unchanged. Given a disk with no room, httpbench
   stops before it boots anything and says the BLOCKS to build
-  (`check_room`: used blocks, the file's, the reserve and 16 spare; 8,165
-  for the default disk's contents). `FS_MAX_BLOCKS` is 19,683, so 8,400
-  fits.
+  (`check_room`: the blocks the disk uses, the files', the reserve of
+  the disk to be built and 16 spare). The reserve is tryfs's
+  `min(RESERVE_BLOCKS, blocks / RESERVE_SHARE)`: 9 on make's 243 blocks,
+  27 from 729 up, so `blocks_to_build` takes the reserve of its own
+  answer and repeats until it holds (the first version took the current
+  disk's 9 and suggested a disk its own check refused; review).
+  **MEASURED** on the default disk (131 of 243 blocks used) for the four
+  files: 8,245. `FS_MAX_BLOCKS` is 19,683. The 8,400-block disk passes
+  the check with room for 8,242 blocks against 8,087 needed.
+- **A counted run is a measurement only if it got every file.** The row
+  carries `expected` (clients times count); `failed()` rejects a counted
+  row with any error or fewer answers than that, where the windowed rows
+  are as they were (a window's errors are data). The first version took
+  a run whose second fetch failed as one with a request fewer.
 - **`fs.py` gets `write_bytes`** (and `put_www` uses it): `write_trytes`
   takes a list with an int a byte and `struct.pack`s them as arguments,
   which cannot do 157 million. It widens the bytes to 16-bit words with a
-  slice assignment and puts the file as before.
+  slice assignment and puts the file as before, and makes a program of
+  `SETUID` setuid as `write_trytes` does.
 - **No httpd change.** **TRACED** in `sbin/httpd/main.rs`: files over
   `cache_file` (256 KiB) are not read whole, and a file goes out in
   pieces ("its size is the disk's to bound, not the heap's", lines 6 to

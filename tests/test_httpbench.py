@@ -275,15 +275,76 @@ def test_the_room_a_disk_has_is_its_free_blocks_less_the_reserve():
     with pytest.raises(httpbench.RoomError, match="BLOCKS=") as why:
         httpbench.check_room(info, {"x": fs.PAGE * 50})
     # What to build: the blocks the disk uses now, the file's, the reserve
-    # and a margin.
-    want = 243 - 60 + 50 + 3 + httpbench.MARGIN_BLOCKS
+    # of the disk that is built (not this one's) and a margin.
+    want = httpbench.blocks_to_build(info, {"x": fs.PAGE * 50})
     assert f"BLOCKS={want}" in str(why.value)
+    reserve = min(fs.L["RESERVE_BLOCKS"], want // fs.L["RESERVE_SHARE"])
+    assert want == 243 - 60 + 50 + reserve + httpbench.MARGIN_BLOCKS
 
 
 def test_the_blocks_to_build_for_the_150_mib_file_fit_the_filesystem():
     info = {"blocks": 243, "free": list(range(20)), "reserve": 3}
     need = httpbench.blocks_to_build(info, {"huge.bin": 157_286_400})
     assert 7991 < need <= 19683  # FS_MAX_BLOCKS
+    # A disk of 729 blocks or more reserves the cap, 27, not the 9 of the
+    # 243-block disk it is made from.
+    assert need == (243 - 20) + 7991 + 27 + httpbench.MARGIN_BLOCKS
+
+
+def test_the_blocks_it_says_to_build_hold_the_files():
+    small = fs.Filesystem.new(243)  # make's default size: reserve 243 // 27 = 9
+    sizes = {"f.bin": fs.PAGE * 800}
+    with pytest.raises(httpbench.RoomError):
+        httpbench.check_room(small.info(), sizes)
+    blocks = httpbench.blocks_to_build(small.info(), sizes)
+    built = fs.Filesystem.new(blocks)  # what `make BLOCKS=<that>` gives
+    httpbench.check_room(built.info(), sizes)  # RoomError here is the bug
+
+
+def test_a_disk_without_room_for_huge_is_refused_before_anything_boots(
+    tmp_path, monkeypatch, capsys
+):
+    disk = tmp_path / "small.img"
+    fs.Filesystem.new(243).save(disk)
+    huge = httpbench.parse_workload("huge1")
+    assert httpbench.files_on_disk(disk, [huge], None) is None
+    assert "BLOCKS=" in capsys.readouterr().err
+    # The other files need no look at the disk.
+    assert httpbench.files_on_disk(disk, [httpbench.parse_workload("big1")], None)
+    # main says so with 2, and makes no file set, copies no disk, boots nothing.
+    monkeypatch.setenv("DETRYTUS", "/nonesuch/detrytus")
+
+    def never(*_a, **_k):
+        raise AssertionError("went on past a disk with no room")
+
+    monkeypatch.setattr(httpbench, "file_set", never)
+    monkeypatch.setattr(httpbench, "prepare_disk", never)
+    code = httpbench.main(
+        [str(disk), "--workload", "huge1", "--out", str(tmp_path / "o.jsonl")]
+    )
+    assert code == 2
+    assert "BLOCKS=" in capsys.readouterr().err
+
+
+def test_a_counted_run_with_a_failed_fetch_is_failed(stand):
+    # Three fetches on one connection; the server drops it, unannounced,
+    # after the second, so the third is an error ("closed, reused") and
+    # the counted workload delivers 2 of its 3 files.
+    server = stand(body=b"q" * 5000, close_after=2, silent=True)
+    got = httpbench.load_count(server.server_port, "/", clients=1, fetches=3)
+    assert got.requests == 2 and got.errors == 1  # the setup did what it should
+    row = httpbench.row_of(got, "mine", "/", 1)
+    why = httpbench.failed([row], 0, {"wall": 1.0})
+    assert why is not None, "a counted run that lost a fetch was accepted"
+    assert "mine" in str(why)
+
+
+def test_a_counted_run_that_got_all_its_files_is_not_failed(stand):
+    server = stand(body=b"q" * 5000)
+    got = httpbench.load_count(server.server_port, "/", clients=2, fetches=3)
+    row = httpbench.row_of(got, "mine", "/", 2)
+    assert row["expected"] == 6
+    assert httpbench.failed([row], 0, {"wall": 1.0}) is None
 
 
 # -- the numbers --------------------------------------------------------------
