@@ -9105,26 +9105,48 @@ step count, which a threaded run does not have. The httpd figures in
   keep-alive clients (asyncio, raw sockets) for a fixed time after a
   warm-up. Closing stdin ends the machine and prints `--stats`. Each run
   reports requests a second, MB a second, p50 and p99 latency, errors,
-  detrytus' CPU time (`RUSAGE_CHILDREN`, the whole run: the table's `run cpu s`, with `cores` its CPU over its wall time) and the stats line.
+  detrytus' CPU time (`RUSAGE_CHILDREN`, the whole run: the table's
+  `run cpu s`, with `cores` its CPU over its wall time) and the stats
+  line.
 - **No connection before the guest has settled.** A connection made in
-  the first moments of a boot wedged the forward, or the guest's listener (not diagnosed), for the
-  rest of the run once in eight boots (rounds mode;
-  https://github.com/sgaduuw/trylobite/issues/313). The tool waits `--settle`
-  seconds (3), then polls `GET /small.html` for 60 s, watching for the
-  process to end. A boot that does not answer is a `wedge` line in the
-  output, and a run that comes up and then fails (nonzero exit, no
-  `--stats` line, a workload with no answer, a timed-out request) is a
-  `failed` line with detrytus' stderr; both are run again (`--attempts`,
-  3), never averaged in. A process that exits before it answers is
-  `exited` and is not run again.
+  the first moments of a boot wedged the forward, or the guest's
+  listener (not diagnosed), for the rest of the run once in eight boots
+  (rounds mode; https://github.com/sgaduuw/trylobite/issues/313). The tool
+  waits `--settle` seconds (3), then polls `GET /small.html` for 60 s,
+  watching for the process to end. A boot that does not answer is a
+  `wedge` line in the output, and a run that comes up and then fails
+  (nonzero exit, no `--stats` line, a workload with no answer, a
+  timed-out request) is a `failed` line with detrytus' stderr; both are
+  run again (`--attempts`, 3), never averaged in. A process that exits
+  before it answers is `exited` and is not run again.
 - **The warm-up and the measurement are one run on the same
-  connections**, the counters starting again at the boundary, so a
-  reconnect storm at the start is not in the measurement. Errors are
+  connections**, the counters starting again at a gate where each client
+  has finished its request in flight, so neither a reconnect storm nor a
+  request spanning the boundary is in the measurement. A connection idle
+  past a second at the gate is replaced, as httpd closes one idle past
+  its `keepalive`. Errors are
   counted by kind (`closed, reused`, `closed, fresh`, `short body`,
-  `truncated head`, status, timeout) with the time since the phase began.
-  `closed, reused` is most likely httpd giving up a kept connection when
-  its port is full (TRACED, `sbin/httpd/main.rs` `keep`), which is httpd's
-  and not this tool's.
+  `bad head`, status, timeout, each connection-level error tagged reused
+  or fresh) with the time since the phase began.
+  - `closed, reused` (a kept connection closed before any reply) is
+    **MEASURED** to appear only under `--threads`, at the start of the
+    measured phase on cold connections: 6, 3 and 3 in three runs of one
+    hart with no warm-up, at 0.03 to 0.13 s, and one at about 1.04 s in
+    each run. With the 3 s warm-up and the gate there are none in three
+    runs. httpd's log, kept for one run, has every request as a 200 and
+    no line about them.
+  - The cause is **not established**. One candidate is httpd giving up a
+    kept connection while its connection queue is not empty (TRACED,
+    `sbin/httpd/main.rs`, `keep` at :509 and the give-up at :571; the
+    port being full is a separate rule, `full()` at :584). Against it,
+    `workers=16` did not remove them (6, 4 and 2 errors with no
+    warm-up): the key is in the disk's `/etc/svc.d/httpd`, and
+    `tryhttp::config` reads it by name (`config.rs:157`), but httpd logs
+    no worker count, so that it ran 16 threads is not shown. The
+    recurring error at about 1 s is unexplained.
+  - Issue #313 (https://github.com/sgaduuw/trylobite/issues/313, a wedge
+    after a connection early in boot) also involves early connections;
+    no link is claimed.
 - **A matrix is rounds of every configuration once, in random order,
   with a control.** The laptop's speed moves between two levels about 16%
   apart, each steady for minutes (detrytus CONTEXT, PR 4), so a ratio is
@@ -9152,6 +9174,13 @@ an unknown field passed over, and rounds' report line pinned.
 `tests/test_httpbench.py`: the file set's sizes and digest, the argument
 lists, percentiles, ratios taken within a round, the host mix, the client
 against a stand-in server (keep-alive, a closing server, a 404, a refused
-port), the wedge and its rerun, and one boot of httpd under detrytus,
-`--net user --forward`, that serves a second and gets the `--stats` line
-back.
+port, a reply cut off after its status line, a short body, a slow answer
+whose rate holds wherever the warm-up ends, a client that waited at the
+gate on a connection the server closed, the window's length from the
+gate), the wedge and its rerun, a run that exits before it answers
+(`exited`, not rerun), one that dies or times out under load (`failed`,
+not measured), a taken port retried once and not without end, and one
+boot of httpd under detrytus, `--net user --forward`, that serves a
+second and gets the `--stats` line back. Mutants (timeout rule off, port
+retry unbounded, no gate, no idle reconnect, the window from the warm-up)
+each turn a test red.
