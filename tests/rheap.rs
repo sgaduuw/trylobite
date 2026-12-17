@@ -6,13 +6,14 @@
 //! into one. tests/test_heap.py also times it, for N and 2N.
 #![no_std]
 
+use trynum::Word;
 use trystd::prelude::*;
 
 trystd::main!(run);
 
 const SIZE: usize = 24;
 
-fn run() -> i32 {
+fn run() -> Word {
     let n: usize = env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(0);
     let mut blocks: Vec<Option<Vec<u8>>> = Vec::with_capacity(n);
     for k in 0..n {
@@ -31,10 +32,10 @@ fn run() -> i32 {
     drop(kept);
     drop(blocks);
     let Some(lowest) = lowest else {
-        println!("empty");
-        return 0;
+        sayln!("empty");
+        return Word::ZERO;
     };
     let all = vec![0u8; n * SIZE];
-    println!("merged {}", all.as_ptr() as usize <= lowest);
-    0
+    sayln!("merged ", if all.as_ptr() as usize <= lowest { "true" } else { "false" });
+    Word::ZERO
 }

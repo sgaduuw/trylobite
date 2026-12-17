@@ -72,11 +72,6 @@ kernel/rust/trykern/src/word.rs	int-binary	9
 kernel/rust/trykern/src/word.rs	unsafe-no-safety	8
 sbin/httpd/main.rs	alloc-other	3
 sbin/sshd/main.rs	alloc-other	6
-tests/dhcpsd.rs	int-binary	2
-tests/dirgrab.rs	int-binary	7
-tests/fill.rs	int-binary	5
-tests/mkmode.rs	int-binary	2
-tests/modegrab.rs	int-binary	3
 tests/rcclone.rs	fmt-macro	1
 tests/rcclone.rs	int-binary	1
 tests/rclock.rs	fmt-macro	3
@@ -87,8 +82,6 @@ tests/rclone.rs	int-binary	2
 tests/rcrypto.rs	int-binary	2
 tests/renv.rs	fmt-macro	7
 tests/renv.rs	int-binary	1
-tests/rheap.rs	fmt-macro	2
-tests/rheap.rs	int-binary	1
 tests/rpipe.rs	fmt-macro	1
 tests/rrandom.rs	int-binary	1
 tests/rsig.rs	fmt-macro	7
@@ -98,8 +91,6 @@ tests/rstd.rs	fmt-macro	55
 tests/rstd.rs	int-binary	6
 tests/rtime.rs	fmt-macro	7
 tests/rtime.rs	int-binary	2
-tests/shadowgrab.rs	int-binary	1
-tests/substgrab.rs	int-binary	1
 tests/svcask.rs	int-binary	10
 tests/svcparse.rs	int-binary	2
 tests/svcterm.rs	int-binary	2
