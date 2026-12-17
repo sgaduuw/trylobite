@@ -979,8 +979,7 @@ hash (`*`, `!`) is an account no password opens.
   as `/etc/group` lists them and their own, then their group and user
   ids, all three), goes to their home, sets `USER`, `LOGNAME`, `HOME`
   and `SHELL` and runs their shell. A user with no password needs
-  only their name at the console, and with `-r` (remote, as telnetd
-  starts it) may not log in at all. Every failure says only `Login
+  only their name at the console, and with `-r` (remote) may not log in at all. Every failure says only `Login
   incorrect`, a name with no such user asked for a password all the
   same. At the console, where it stays root to ask again, it starts
   each session from a process of its own (`login -s NAME`), since a
@@ -998,7 +997,7 @@ hash (`*`, `!`) is an account no password opens.
 
 The console stays root's shell unless `/etc/init` says `login`, so a
 new disk and the tests start as before; root has no password there,
-and the remote logins of `sbin/telnetd` let no one in until a user has
+and the remote logins of `sbin/sshd` let no one in until a user has
 one.
 
 ## The environment
@@ -1399,27 +1398,6 @@ of it, and starts over after 60 s when nobody answers; with no answer
 at all the machine keeps 10.0.0.2. detrytus's `--net user` leases
 10.0.0.15/24.
 
-**`sbin/telnetd [-p PORT] [-n COUNT]`** gives remote logins: it takes
-TCP connections on port 23 and gives each a `/bin/login -r` (Users,
-below) whose standard input, output and error are the connection,
-through a pipe each way, speaking the Telnet protocol (RFC 854); login
-then runs the user's shell. It says it will ECHO and
-SUPPRESS-GO-AHEAD, so a client sends each key as typed and the shell's
-own echo and line editing work as at the console; CR LF and CR NUL
-from the client become CR, the shell's newlines go out as CR LF, and
-Ctrl-C (or Interrupt Process) is `SIGINT` to what the shell runs, or
-the key that drops the line at the prompt. A shell whose standard input
-is not the console leaves the console's foreground alone. Over telnet
-login lets in no one without a password, and root has none on a new
-disk, so a user needs one set with `passwd` first; Telnet sends it
-unencrypted. `/usr/share/svc/telnetd` ships it off (`svc.disabled=1`). On `--net user` only the host
-reaches it, through detrytus' `--forward 2323:23` (`telnet localhost
-2323`).
-**`bin/telnet HOST [PORT]`** is the client: in character mode with a
-server that echoes (telnetd), where Ctrl-C goes to the server too, and
-otherwise in line mode, editing a line on the console and sending it at
-Enter, so it talks to any TCP service; Ctrl-] ends it.
-
 **`sbin/sshd [-p PORT] [-n COUNT] [-h HOSTKEY] [-a AUTHORIZED_KEYS]`**
 is a secure shell server (SSH 2, RFCs 4251-4254) on port 22, and
 **`bin/ssh [-p PORT] [-i IDENTITY] [-l USER] [-T] [USER@]HOST
@@ -1522,7 +1500,7 @@ Devices). `/dev/null`, `/dev/zero` and `/dev/random` are
 
 **`/bin` and `/sbin`.** As on Unix, `/bin` holds the tools anyone uses
 and `/sbin` the system's own programs: the daemons (`dhcp`, `ntpd`,
-`sshd`, `telnetd`, `httpd`, and `svcd`, which starts most of them), the
+`sshd`, `httpd`, and `svcd`, which starts most of them), the
 device servers (`nulld`, `zerod`, `randomd`), the
 tools for running the machine (`fsck`, `ifconfig`, `ntpctl`, `svctl`) and
 `nologin`, the shell of an account nobody logs in to. Their sources are in `bin/` and
@@ -1986,7 +1964,7 @@ The `svc.` keys are svcd's:
 | Key | Says | If not given |
 |-----|------|--------------|
 | `svc.cmd` | the program and its words, split at spaces, no shell; a bare name is looked for in `/sbin`, then `/bin` (not the service's `PATH`); one with no words, on any line, makes the file bad | the file's name |
-| `svc.user` | the user it runs as, from `/etc/passwd`; its group from there, its supplementary groups from `/etc/group`. `root` for a daemon that becomes the user who signs in (`sshd`, `telnetd`) | `_NAME` |
+| `svc.user` | the user it runs as, from `/etc/passwd`; its group from there, its supplementary groups from `/etc/group`. `root` for a daemon that becomes the user who signs in (`sshd`) | `_NAME` |
 | `svc.after` | services to start first, names split at spaces; a cycle is said, and its services not started | name order |
 | `svc.disabled` | `1`: keep the entry, start nothing; `0`: start it. Any other value makes the entry bad | started |
 
@@ -2148,13 +2126,12 @@ lists and changes the services:
   skipped.
 
 The repository's `usr/share/svc` holds the services that ship: `dhcp`
-(`dhcp -d` as `_dhcp`), `sshd` (the secure shell, as root), `telnetd`
-(root) and `httpd` (`_httpd`), each with `svc.disabled=1`. `make` puts
+(`dhcp -d` as `_dhcp`), `sshd` (the secure shell, as root) and `httpd` (`_httpd`), each with `svc.disabled=1`. `make` puts
 them on `disk.img` in `/usr/share/svc` (root's, mode 644,
 `tools/fs.py services`) and enables the Makefile's `ENABLED`, `dhcp` and
 `sshd`, by putting each in `/etc/svc.d` without its `svc.disabled` line,
 root's, in its user's group, mode 640, which is what svcd takes; so the
-disk starts `dhcp -d` and `sshd`, and `telnetd` and `httpd` wait off
+disk starts `dhcp -d` and `sshd`, and `httpd` waits off
 (`svctl enable` does the same on a running machine, from the shipped
 copy). `_dhcp` and `_httpd` have their own groups, a locked password and
 `/sbin/nologin` as their shell, and a home, `/var/empty`, that is not
@@ -2346,7 +2323,7 @@ CONTEXT.md has the figures and what they cost.
 **A process that leaves the group.** svcd's services are in svcd's
 process group (init's `killpg` ends them with it), and so are their
 children, unless one makes a group of its own, as an interactive shell
-does for job control: a shell under `sshd` or `telnetd`. Such a process
+does for job control: a shell under `sshd`. Such a process
 is not ended with svcd, at its restart or when the console's shell
 exits: it runs on as an orphan. A session's shell whose connection
 process (`sshd -i`) went with svcd reads the end of its input and

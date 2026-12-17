@@ -5,10 +5,10 @@
 //! RustCrypto crates), and then becomes that user (their groups, group
 //! id and user id), goes to their home directory, sets USER, LOGNAME,
 //! HOME and SHELL, and runs their shell from /etc/passwd. It must start
-//! as root, which init and telnetd are.
+//! as root, which init and sshd are.
 //!
 //! A user whose hash is empty has no password: at the console the name
-//! is enough, but with -r (remote: telnetd starts login so) such a user
+//! is enough, but with -r (remote) such a user
 //! may not log in at all. A hash that is not one (`*`, `!`) opens to no
 //! password. Every failure says only "Login incorrect", and asks for a
 //! password even for a name there is no such user of.

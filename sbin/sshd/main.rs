@@ -33,7 +33,7 @@
 //!   reaches nothing that runs as root.
 //! - **A session** (RFC 4254) is a shell or one command, `SHELL -c COMMAND`,
 //!   on a channel. With a terminal (ssh's pty-req, which it asks for when
-//!   run on one) it behaves as telnetd: the shell echoes and edits the
+//!   run on one) the shell echoes and edits the
 //!   line itself, Enter comes as CR, Ctrl-C is SIGINT to what the shell
 //!   runs, and newlines go out as CR LF. Without one, standard input,
 //!   output and error are the channel's data and its standard error, as

@@ -72,7 +72,7 @@ def test_fsck_takes_only_v(shell):
 
 def test_system_programs_are_in_sbin_and_found_by_path(shell):
     out = said(shell, "ls /sbin\necho $PATH\nifconfig\n/bin/ifconfig\n", bin_disk())
-    for name in ("dhcp", "fsck", "httpd", "ifconfig", "ntpctl", "ntpd", "telnetd"):
+    for name in ("dhcp", "fsck", "httpd", "ifconfig", "ntpctl", "ntpd"):
         assert re.search(rf" {name}\n", out), out
     assert "$ echo $PATH\n/bin:/sbin\n" in out
     assert "$ ifconfig\ninet " in out
