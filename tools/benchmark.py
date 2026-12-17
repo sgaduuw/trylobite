@@ -13,6 +13,14 @@ random source and clock, and on more than one hart the count moves.
 Extra options go to `detrytus run`, such as --no-jit, --harts N or
 --ram-pages N, and win over the benchmark's own. DETRYTUS names the
 binary, else `detrytus` on the PATH.
+
+With --threads the harts run on host threads, and there is no step count:
+the benchmark reports the instructions retired, in all and by hart (and
+those compiled, when detrytus says), and detrytus' own wall time. They move
+from run to run with the host's clock and scheduling, so only wall time
+compares; the `wc` line is the check that the work was done. Rounds mode
+has a step bound as its guard against a hang (--max-steps, which --threads
+refuses); either mode ends at TIMEOUT seconds of wall time.
 """
 
 from __future__ import annotations
@@ -25,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -33,6 +42,7 @@ COMMAND = "rsort < words | tee sorted | rsort -r -u | wc"
 SEED = 1958  # the entropy CSR's stream
 CLOCK = 1767225600  # the real-time clock starts at 2026-01-01 00:00 UTC,
 # when the disk's files were stamped (tools/fs.py's BUILD_TIME, #304)
+TIMEOUT = 900  # seconds of wall time, in either mode (a hung run's end)
 
 
 def words() -> str:
@@ -48,12 +58,80 @@ def words() -> str:
 def run_args(detrytus: str, image: Path, script: Path, options: list[str]) -> list[str]:
     """The benchmark's detrytus run; options given win over its own."""
     argv = [detrytus, "run", str(ROOT / "shell.s"), "--disk", str(image)]
-    argv += ["--input", str(script), "--stats", "--max-steps", "10000000000"]
-    argv += ["--ram-pages", "6561"]
-    for flag, default in (("--seed", SEED), ("--clock", CLOCK)):
+    argv += ["--input", str(script), "--stats"]
+    if "--threads" not in options:  # which refuses it: there are no rounds
+        argv += ["--max-steps", "10000000000"]
+    for flag, default in (
+        ("--ram-pages", 6561),
+        ("--seed", SEED),
+        ("--clock", CLOCK),
+    ):
         if flag not in options:
             argv += [flag, str(default)]
     return argv + options
+
+
+@dataclass(frozen=True)
+class Measure:
+    """What a run's --stats line says: the steps of a rounds run, or the
+    instructions retired under --threads, with detrytus' own wall time and
+    the per-hart counts (instret, and compiled when detrytus gives them)."""
+
+    unit: str
+    count: int
+    wall: float | None = None
+    instret: dict[int, int] = field(default_factory=dict)
+    compiled: dict[int, int] = field(default_factory=dict)
+
+
+def hart_counts(text: str) -> dict[int, int]:
+    """`0:12 -1:34` as {0: 12, -1: 34}."""
+    return {int(h): int(n) for h, n in re.findall(r"(-?\d+):(\d+)", text)}
+
+
+def measure(stderr: str) -> Measure | None:
+    """The run's --stats line: rounds' `detrytus: N steps, exit 0`, or
+    threads' `detrytus: S s, exit 0, instret 0:N -1:N`, which may go on
+    with more fields of the same shape (`compiled 0:N -1:N`) and is read
+    by their names, so one this does not know is passed over."""
+    found = re.search(r"detrytus: (\d+) steps", stderr)
+    if found:
+        return Measure("steps", int(found.group(1)))
+    line = re.search(r"^detrytus: ([\d.]+) s, exit -?\d+(.*)$", stderr, re.M)
+    if not line:
+        return None
+    fields = {
+        name: hart_counts(counts)
+        for name, counts in re.findall(r"(\w+) ((?:-?\d+:\d+ ?)+)", line.group(2))
+    }
+    instret = fields.get("instret", {})
+    return Measure(
+        "instructions retired",
+        sum(instret.values()),
+        float(line.group(1)),
+        instret,
+        fields.get("compiled", {}),
+    )
+
+
+def report(got: Measure, seconds: float) -> list[str]:
+    """The lines the benchmark prints for a run of `seconds` host seconds.
+    Rounds' is one line, which people compare against as it stands."""
+    rate = got.count / seconds / 1e6
+    if got.unit == "steps":
+        return [
+            f"{got.count:,} steps in {seconds:.1f} s: {rate:.1f} million steps a second"
+        ]
+    lines = [
+        f"{got.count:,} {got.unit} in {seconds:.1f} s: {rate:.1f} million a second"
+        f" (detrytus: {got.wall:.3f} s)"
+    ]
+    for name, counts in (("per hart", got.instret), ("compiled", got.compiled)):
+        if counts:
+            lines.append(
+                f"  {name}: " + " ".join(f"{h}:{n:,}" for h, n in counts.items())
+            )
+    return lines
 
 
 def main() -> int:
@@ -74,19 +152,21 @@ def main() -> int:
         script.write_text(f"{COMMAND}\nexit\n")
         argv = run_args(detrytus, image, script, options)
         start = time.perf_counter()
-        done = subprocess.run(argv, capture_output=True, text=True)
+        try:
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            print(f"benchmark: no end in {TIMEOUT} s", file=sys.stderr)
+            return 1
         seconds = time.perf_counter() - start
-    steps = re.search(r"detrytus: (\d+) steps", done.stderr)
+    got = measure(done.stderr)
     counts = re.search(r"^\s*(\d+)\s+(\d+)\s+(\d+)\s*$", done.stdout, re.M)
-    if done.returncode != 0 or not steps or not counts:
+    if done.returncode != 0 or not got or not counts:
         sys.stdout.write(done.stdout)
         sys.stderr.write(done.stderr)
         print("benchmark: the run did not finish as expected", file=sys.stderr)
         return 1
-    n = int(steps.group(1))
     print(f"{COMMAND}  ->  wc: {counts.group(0).strip()}")
-    rate = n / seconds / 1e6
-    print(f"{n:,} steps in {seconds:.1f} s: {rate:.1f} million steps a second")
+    print("\n".join(report(got, seconds)))
     return 0
 
 
