@@ -313,15 +313,16 @@ impl SystemTime {
 
 /// From `a` to `b`, `b` not earlier.
 fn between(a: SystemTime, b: SystemTime) -> Duration {
-    // Past a word of seconds, the longest a Duration holds.
-    let Some(mut secs) = b.secs.checked_sub(a.secs) else {
-        return Duration::MAX;
-    };
-    let mut nanos = b.nanos - a.nanos;
+    // Borrow first: a span can fit a word of seconds only after it.
+    let (mut end, mut nanos) = (b.secs, b.nanos - a.nanos);
     if nanos < Word::ZERO {
         nanos = nanos + NANOS_W;
-        secs = secs - Word::ONE; // at least 0: b is not earlier
+        end = end - Word::ONE; // still a.secs or later: b is not earlier
     }
+    // Past a word of seconds, the longest a Duration holds.
+    let Some(secs) = end.checked_sub(a.secs) else {
+        return Duration::MAX;
+    };
     Duration { secs, nanos }
 }
 
@@ -649,6 +650,16 @@ mod tests {
         assert_eq!(lo.duration_since(hi).unwrap_err().duration(), Duration::MAX);
         let d = at(Word::new(3), 100).duration_since(at(Word::new(1), 200));
         assert_eq!(parts(d.unwrap()), (1, 999_999_900));
+    }
+
+    /// From a moment before the epoch to Word::MAX seconds, a span that
+    /// overflows a word of seconds only before the nanosecond borrow: the
+    /// Duration fits, and is exact, not the longest one.
+    #[test]
+    fn between_borrows_before_it_clamps() {
+        let (a, b) = (at(Word::new(-1), 500), at(Word::MAX, 0));
+        let max = Word::MAX.to_i64();
+        assert_eq!(parts(b.duration_since(a).unwrap()), (max, 999_999_500));
     }
 
     /// A damaged inode's time (fsck's BadNanos) still makes a SystemTime
