@@ -5,7 +5,7 @@
 //! RustCrypto crates), and then becomes that user (their groups, group
 //! id and user id), goes to their home directory, sets USER, LOGNAME,
 //! HOME and SHELL, and runs their shell from /etc/passwd. It must start
-//! as root, which init and sshd are.
+//! as root, which init is.
 //!
 //! A user whose hash is empty has no password: at the console the name
 //! is enough, but with -r (remote) such a user

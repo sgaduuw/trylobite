@@ -997,8 +997,8 @@ hash (`*`, `!`) is an account no password opens.
 
 The console stays root's shell unless `/etc/init` says `login`, so a
 new disk and the tests start as before; root has no password there,
-and the remote logins of `sbin/sshd` let no one in until a user has
-one.
+and `sbin/sshd` lets root in by key only, and a user by key or by a
+password once they have one.
 
 ## The environment
 

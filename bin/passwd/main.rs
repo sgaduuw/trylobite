@@ -3,8 +3,8 @@
 //! /etc/shadow. Anyone may change their own password, giving the old one
 //! first if they have one; root may change anyone's without, and with
 //! -d remove one (the user then logs in at the console without one, and
-//! not over a remote login). The new password is asked twice, not echoed, and
-//! kept as a hash (trycrypto::password: PBKDF2 over HMAC-SHA-256, with a
+//! cannot sign in to sshd with a password). The new password is asked
+//! twice, not echoed, and kept as a hash (trycrypto::password: PBKDF2 over HMAC-SHA-256, with a
 //! fresh random salt). Exit with 0 once changed; with 1 if not.
 #![no_std]
 
