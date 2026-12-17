@@ -157,7 +157,9 @@ def main() -> int:
         except subprocess.TimeoutExpired as late:
             for part in (late.stdout, late.stderr):
                 sys.stderr.write(
-                    part.decode() if isinstance(part, bytes) else part or ""
+                    part.decode(errors="replace")
+                    if isinstance(part, bytes)
+                    else part or ""
                 )
             print(f"benchmark: no end in {TIMEOUT} s", file=sys.stderr)
             return 1
