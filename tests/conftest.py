@@ -39,10 +39,10 @@ def pytest_configure(config):
     parallel run (pytest -n, pytest-xdist) the first process builds them,
     and every program the tests use (those of bin/, sbin/ and tests/,
     which tests/kernel.py keeps built; `prebuild` makes them in
-    parallel), before its workers start, and the host tool
+    parallel), before its workers start, and the host tools
     tools/rust/tryfs and tools/rust/subset, which the workers run as
-    $TRYFS and $RUST_SUBSET; a worker builds
-    other Rust in a directory of its own."""
+    $TRYFS and $RUST_SUBSET; a worker builds other Rust in a directory of
+    its own."""
     worker = os.environ.get("PYTEST_XDIST_WORKER")
     if worker:
         os.environ["TRYLOBITE_RUST_DIR"] = str(fs.rust_work_dir(worker))
