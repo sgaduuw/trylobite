@@ -424,8 +424,8 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
 // --- words (#221) -------------------------------------------------------------
 //
 // The `_w` forms take and give trynum's types. They sit beside the forms
-// above, which stay until #223; a SystemTime keeps words, and the forms
-// above convert.
+// above, which stay until their last caller goes (PR 8); a SystemTime
+// keeps words, and the forms above convert.
 
 /// A billion: nanoseconds in a second.
 const NANOS_W: Word = Word::new(1_000_000_000);
