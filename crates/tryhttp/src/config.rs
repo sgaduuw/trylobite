@@ -5,7 +5,6 @@
 use crate::normalise_host;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use core::fmt;
 use trynum::Word;
 
 pub const DEFAULT_ROOT: &str = "/var/www";
@@ -27,9 +26,9 @@ pub struct Config {
     /// Threads serving connections.
     pub workers: usize,
     /// Seconds a read or write on a connection may take.
-    pub timeout: u32,
+    timeout: Word,
     /// Seconds an idle connection is kept for another request.
-    pub keepalive: u32,
+    keepalive: Word,
     /// Bytes of files' bodies kept in memory at most, in all (`cache`,
     /// in KiB); 0 keeps none.
     pub cache: usize,
@@ -60,33 +59,13 @@ pub enum ConfigError {
     /// The key whose value is not a whole number from `min` to `max`.
     BadNumber {
         key: String,
-        min: u32,
-        max: u32,
+        min: Word,
+        max: Word,
     },
 }
 
-impl fmt::Display for ConfigError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoName(l) => write!(f, "vhost {l}: no name"),
-            Self::NoRoot(l) => write!(f, "vhost {l}: no wwwroot"),
-            Self::TwoVhosts {
-                name,
-                first,
-                second,
-            } => write!(f, "{name}: in vhost {first} and vhost {second}"),
-            Self::UnknownKey(k) => write!(f, "{k}: unknown key"),
-            Self::NotAbsolute(k) => write!(f, "{k}: not an absolute path"),
-            Self::BadNumber { key, min, max } => {
-                write!(f, "{key}: not a whole number from {min} to {max}")
-            }
-        }
-    }
-}
-
 impl ConfigError {
-    /// What `Display` writes, without core::fmt, given to `out` a piece
-    /// at a time. It replaces `Display` in #223.
+    /// What went wrong, given to `out` a piece at a time.
     pub fn write_message<W: FnMut(&[u8])>(&self, out: &mut W) {
         let mut all = |parts: &[&str]| parts.iter().for_each(|p| out(p.as_bytes()));
         match self {
@@ -101,9 +80,9 @@ impl ConfigError {
             Self::NotAbsolute(k) => all(&[k, ": not an absolute path"]),
             Self::BadNumber { key, min, max } => {
                 all(&[key, ": not a whole number from "]);
-                Word::new((*min).into()).write_decimal(out);
+                min.write_decimal(out);
                 out(b" to ");
-                Word::new((*max).into()).write_decimal(out);
+                max.write_decimal(out);
             }
         }
     }
@@ -126,7 +105,7 @@ fn absolute(key: &str, root: &str) -> Result<String, ConfigError> {
 }
 
 /// The number `key` gives, if it is digits only and from `min` to `max`.
-fn number(key: &str, value: &str, min: u32, max: u32) -> Result<u32, ConfigError> {
+fn number(key: &str, value: &str, min: Word, max: Word) -> Result<Word, ConfigError> {
     let bad = || ConfigError::BadNumber {
         key: key.to_string(),
         min,
@@ -135,31 +114,31 @@ fn number(key: &str, value: &str, min: u32, max: u32) -> Result<u32, ConfigError
     if value.is_empty() || !value.bytes().all(|c| c.is_ascii_digit()) {
         return Err(bad());
     }
-    value
-        .parse()
-        .ok()
-        .filter(|n| (min..=max).contains(n))
-        .ok_or_else(bad)
+    // Held at max + 1 once past it, so that no run of digits leaves a word.
+    let past = max + Word::ONE;
+    let n = value.bytes().fold(Word::ZERO, |n, c| (n * Word::new(10) + Word::from(c - b'0')).min(past));
+    (min..=max).contains(&n).then_some(n).ok_or_else(bad)
 }
 
 pub fn config<'a>(vars: impl Iterator<Item = (&'a str, &'a str)>) -> Result<Config, ConfigError> {
     let mut wwwroot = DEFAULT_ROOT.to_string();
-    let (mut workers, mut timeout, mut keepalive) = (8, 10, 5);
+    let w = Word::new;
+    let (mut workers, mut timeout, mut keepalive) = (w(8), w(10), w(5));
     // The cache in KiB: room for a small site's pages and styles, not its
     // downloads, which stream as before.
-    let (mut cache, mut cache_file) = (2048, 256);
+    let (mut cache, mut cache_file) = (w(2048), w(256));
     // Look a kept file up on every request, unless told it changes
     // seldom enough to send it unchecked for a while.
-    let mut recheck = 0;
+    let mut recheck = Word::ZERO;
     let mut partials: Vec<Partial> = Vec::new();
     for (key, value) in vars {
         match key {
-            "workers" => workers = number(key, value, 1, 24)?,
-            "timeout" => timeout = number(key, value, 1, 600)?,
-            "keepalive" => keepalive = number(key, value, 0, 600)?,
-            "cache" => cache = number(key, value, 0, 65_536)?,
-            "cache_file" => cache_file = number(key, value, 0, 65_536)?,
-            "recheck" => recheck = number(key, value, 0, 86_400)?,
+            "workers" => workers = number(key, value, w(1), w(24))?,
+            "timeout" => timeout = number(key, value, w(1), w(600))?,
+            "keepalive" => keepalive = number(key, value, w(0), w(600))?,
+            "cache" => cache = number(key, value, w(0), w(65_536))?,
+            "cache_file" => cache_file = number(key, value, w(0), w(65_536))?,
+            "recheck" => recheck = number(key, value, w(0), w(86_400))?,
             _ => {}
         }
         if key == "wwwroot" {
@@ -218,27 +197,29 @@ pub fn config<'a>(vars: impl Iterator<Item = (&'a str, &'a str)>) -> Result<Conf
             wwwroot: root,
         });
     }
+    // Each at most 65,536 KiB, which a usize holds.
+    let kib = |n: Word| (n * w(1024)).to_usize().unwrap_or(0);
     Ok(Config {
         wwwroot,
         vhosts,
-        workers: workers as usize,
+        workers: workers.to_usize().unwrap_or(1),
         timeout,
         keepalive,
-        cache: cache as usize * 1024,
-        cache_file: cache_file as usize * 1024,
-        recheck: Word::new(recheck.into()),
+        cache: kib(cache),
+        cache_file: kib(cache_file),
+        recheck,
     })
 }
 
 impl Config {
-    /// `timeout` as a word, which replaces the field in #223.
+    /// Seconds a read or write on a connection may take.
     pub fn timeout_w(&self) -> Word {
-        Word::new(self.timeout.into())
+        self.timeout
     }
 
-    /// `keepalive` as a word, which replaces the field in #223.
+    /// Seconds an idle connection is kept for another request.
     pub fn keepalive_w(&self) -> Word {
-        Word::new(self.keepalive.into())
+        self.keepalive
     }
 
     /// The root serving `host` (raw, as received): the first vhost naming
@@ -264,10 +245,20 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::format;
 
     fn cfg(kv: &[(&'static str, &'static str)]) -> Result<Config, ConfigError> {
         config(kv.iter().copied())
+    }
+
+    /// What `write_message` says, as text.
+    fn said(e: &ConfigError) -> String {
+        let mut said = Vec::new();
+        e.write_message(&mut |b: &[u8]| said.extend_from_slice(b));
+        String::from_utf8(said).unwrap()
+    }
+
+    fn words(t: (usize, Word, Word)) -> (usize, i64, i64) {
+        (t.0, t.1.to_i64(), t.2.to_i64())
     }
 
     #[test]
@@ -275,7 +266,7 @@ mod tests {
         let c = cfg(&[("PATH", "/bin")]).unwrap();
         assert_eq!(c.wwwroot, "/var/www");
         assert!(c.vhosts.is_empty());
-        assert_eq!((c.workers, c.timeout, c.keepalive), (8, 10, 5));
+        assert_eq!(words((c.workers, c.timeout_w(), c.keepalive_w())), (8, 10, 5));
         assert_eq!((c.cache, c.cache_file), (2048 * 1024, 256 * 1024));
         assert_eq!(c.recheck, Word::ZERO);
     }
@@ -289,8 +280,8 @@ mod tests {
                 cfg(&[(key, "65537")]),
                 Err(ConfigError::BadNumber {
                     key: key.into(),
-                    min: 0,
-                    max: 65536
+                    min: Word::ZERO,
+                    max: Word::new(65536)
                 })
             );
         }
@@ -304,8 +295,8 @@ mod tests {
             cfg(&[("recheck", "86401")]),
             Err(ConfigError::BadNumber {
                 key: "recheck".into(),
-                min: 0,
-                max: 86400
+                min: Word::ZERO,
+                max: Word::new(86400)
             })
         );
     }
@@ -313,40 +304,30 @@ mod tests {
     #[test]
     fn numbers() {
         let c = cfg(&[("workers", "24"), ("timeout", "600"), ("keepalive", "0")]).unwrap();
-        assert_eq!((c.workers, c.timeout, c.keepalive), (24, 600, 0));
+        assert_eq!(words((c.workers, c.timeout_w(), c.keepalive_w())), (24, 600, 0));
         let c = cfg(&[("workers", "1"), ("timeout", "1"), ("keepalive", "600")]).unwrap();
-        assert_eq!((c.workers, c.timeout, c.keepalive), (1, 1, 600));
-        for v in ["25", "0", "x", "", " 3"] {
+        assert_eq!(words((c.workers, c.timeout_w(), c.keepalive_w())), (1, 1, 600));
+        // Zeros before the digits, as `str::parse` takes them.
+        let c = cfg(&[("workers", "0000000000000000000024")]).unwrap();
+        assert_eq!(c.workers, 24);
+        for v in ["25", "0", "x", "", " 3", "+3", "99999999999999999999999999"] {
             assert_eq!(
                 cfg(&[("workers", v)]),
                 Err(ConfigError::BadNumber {
                     key: "workers".into(),
-                    min: 1,
-                    max: 24
+                    min: Word::ONE,
+                    max: Word::new(24)
                 }),
                 "{v:?}"
             );
         }
         for v in ["0", "601"] {
-            assert!(matches!(
-                cfg(&[("timeout", v)]),
-                Err(ConfigError::BadNumber {
-                    min: 1,
-                    max: 600,
-                    ..
-                })
-            ));
+            assert_eq!(said(&cfg(&[("timeout", v)]).unwrap_err()), "timeout: not a whole number from 1 to 600");
         }
-        assert!(matches!(
-            cfg(&[("keepalive", "601")]),
-            Err(ConfigError::BadNumber {
-                min: 0,
-                max: 600,
-                ..
-            })
-        ));
+        let e = cfg(&[("keepalive", "601")]).unwrap_err();
+        assert_eq!(said(&e), "keepalive: not a whole number from 0 to 600");
         let e = cfg(&[("workers", "0")]).unwrap_err();
-        assert_eq!(format!("{e}"), "workers: not a whole number from 1 to 24");
+        assert_eq!(said(&e), "workers: not a whole number from 1 to 24");
     }
 
     #[test]
@@ -412,36 +393,6 @@ mod tests {
     }
 
     #[test]
-    fn the_word_forms_say_what_the_old_ones_say() {
-        let errors = [
-            ConfigError::NoName("site1".into()),
-            ConfigError::NoRoot("site1".into()),
-            ConfigError::TwoVhosts {
-                name: "nu.nl".into(),
-                first: "a".into(),
-                second: "b".into(),
-            },
-            ConfigError::UnknownKey("vhost.a.port".into()),
-            ConfigError::NotAbsolute("wwwroot".into()),
-            ConfigError::BadNumber {
-                key: "workers".into(),
-                min: 0,
-                max: u32::MAX,
-            },
-        ];
-        for e in errors {
-            let mut said = alloc::vec::Vec::new();
-            e.write_message(&mut |b: &[u8]| said.extend_from_slice(b));
-            assert_eq!(said, format!("{e}").into_bytes(), "{e}");
-        }
-        let c = cfg(&[("timeout", "600"), ("keepalive", "0")]).unwrap();
-        assert_eq!(
-            (c.timeout_w(), c.keepalive_w()),
-            (Word::new(600), Word::new(0))
-        );
-    }
-
-    #[test]
     fn messages() {
         let two = cfg(&[
             ("vhost.a.name", "nu.nl"),
@@ -450,23 +401,14 @@ mod tests {
             ("vhost.b.wwwroot", "/2"),
         ])
         .unwrap_err();
-        assert_eq!(format!("{two}"), "nu.nl: in vhost a and vhost b");
-        assert_eq!(
-            format!("{}", ConfigError::NoName("site1".into())),
-            "vhost site1: no name"
-        );
-        assert_eq!(
-            format!("{}", ConfigError::NoRoot("site1".into())),
-            "vhost site1: no wwwroot"
-        );
-        assert_eq!(
-            format!("{}", ConfigError::UnknownKey("vhost.a.port".into())),
-            "vhost.a.port: unknown key"
-        );
+        assert_eq!(said(&two), "nu.nl: in vhost a and vhost b");
+        assert_eq!(said(&ConfigError::NoName("site1".into())), "vhost site1: no name");
+        assert_eq!(said(&ConfigError::NoRoot("site1".into())), "vhost site1: no wwwroot");
+        assert_eq!(said(&ConfigError::UnknownKey("vhost.a.port".into())), "vhost.a.port: unknown key");
         // The key, not the value, which may be empty.
         let empty = cfg(&[("wwwroot", "")]).unwrap_err();
-        assert_eq!(format!("{empty}"), "wwwroot: not an absolute path");
+        assert_eq!(said(&empty), "wwwroot: not an absolute path");
         let vhost = cfg(&[("vhost.a.name", "x"), ("vhost.a.wwwroot", "")]).unwrap_err();
-        assert_eq!(format!("{vhost}"), "vhost.a.wwwroot: not an absolute path");
+        assert_eq!(said(&vhost), "vhost.a.wwwroot: not an absolute path");
     }
 }
