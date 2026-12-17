@@ -618,6 +618,16 @@ class Filesystem:
         check_text(text, path)
         self.write_trytes(path, [ord(c) for c in text])
 
+    def write_bytes(self, path: str, data: bytes) -> None:
+        """Make a file of bytes, a tryte each (0 to 255), or replace one at
+        the same path. write_trytes would build a list of an int a byte,
+        and struct.pack takes them as arguments: not for 150 MiB."""
+        wide = bytearray(2 * len(data))
+        wide[0::2] = data  # each tryte a little-endian 16-bit word
+        file = Path(self._dir.name) / "put"
+        file.write_bytes(wide)
+        self._run("put", _path(path), str(file))
+
     def write_trytes(self, path: str, trytes: list[int]) -> None:
         """Make a file of any trytes, or replace one at the same path.
         A program of SETUID is made setuid."""
@@ -1107,7 +1117,7 @@ def put_www(fs: Filesystem, site: Path) -> None:
             fs.mkdir(path)
             mode = 0o755
         else:
-            fs.write_trytes(path, list(file.read_bytes()))
+            fs.write_bytes(path, file.read_bytes())
             mode = 0o644
         fs.chown(path, L["ROOT_UID"], 0)
         fs.chmod(path, mode)
