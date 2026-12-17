@@ -9105,13 +9105,26 @@ step count, which a threaded run does not have. The httpd figures in
   keep-alive clients (asyncio, raw sockets) for a fixed time after a
   warm-up. Closing stdin ends the machine and prints `--stats`. Each run
   reports requests a second, MB a second, p50 and p99 latency, errors,
-  detrytus' CPU time (`RUSAGE_CHILDREN`) and the stats line.
+  detrytus' CPU time (`RUSAGE_CHILDREN`, the whole run: the table's `run cpu s`, with `cores` its CPU over its wall time) and the stats line.
 - **No connection before the guest has settled.** A connection made in
-  the first moments of a boot wedged the forward for the rest of the run
-  once in eight boots (rounds mode; #313). The tool waits `--settle`
+  the first moments of a boot wedged the forward, or the guest's listener (not diagnosed), for the
+  rest of the run once in eight boots (rounds mode;
+  https://github.com/sgaduuw/trylobite/issues/313). The tool waits `--settle`
   seconds (3), then polls `GET /small.html` for 60 s, watching for the
   process to end. A boot that does not answer is a `wedge` line in the
-  output and is run again (`--attempts`, 3), never averaged in.
+  output, and a run that comes up and then fails (nonzero exit, no
+  `--stats` line, a workload with no answer, a timed-out request) is a
+  `failed` line with detrytus' stderr; both are run again (`--attempts`,
+  3), never averaged in. A process that exits before it answers is
+  `exited` and is not run again.
+- **The warm-up and the measurement are one run on the same
+  connections**, the counters starting again at the boundary, so a
+  reconnect storm at the start is not in the measurement. Errors are
+  counted by kind (`closed, reused`, `closed, fresh`, `short body`,
+  `truncated head`, status, timeout) with the time since the phase began.
+  `closed, reused` is most likely httpd giving up a kept connection when
+  its port is full (TRACED, `sbin/httpd/main.rs` `keep`), which is httpd's
+  and not this tool's.
 - **A matrix is rounds of every configuration once, in random order,
   with a control.** The laptop's speed moves between two levels about 16%
   apart, each steady for minutes (detrytus CONTEXT, PR 4), so a ratio is
@@ -9125,8 +9138,8 @@ step count, which a threaded run does not have. The httpd figures in
 - Workloads: `small` (small.html, 8 clients, 10 s) is #114's small pages
   served concurrently; `big1` and `big4` fetch `big.bin` with 1 and 4
   clients for 5 s. Each takes `NAME=PATH:CLIENTS:SECONDS` too.
-- Results do not live here: detrytus' CONTEXT has the stage 5 entry that
-  answers #114's risks, and pins this tool's commit.
+- Results do not live here: detrytus' CONTEXT will have the stage 5 entry that
+  answers #114's risks, and pin this tool's commit.
 
 **Not done.** `fsbench.py` still passes `--max-steps` (it counts the
 steps of deterministic runs, which mean nothing under `--threads`). The
