@@ -545,11 +545,6 @@ impl ExitStatus {
         self.killed().then(|| self.small())
     }
 
-    /// The trap cause that ended it, if it faulted.
-    pub fn fault(&self) -> Option<i32> {
-        (self.how == word::WAIT_FAULTED).then(|| self.small())
-    }
-
     /// The signal that stopped it, if it has not ended but stopped
     /// (`Child::wait_or_stop`; std's `ExitStatusExt::stopped_signal`).
     pub fn stopped(&self) -> Option<i32> {
@@ -566,6 +561,7 @@ impl ExitStatus {
         self.killed().then_some(self.code)
     }
 
+    /// The trap cause that ended it, if it faulted.
     pub fn fault_w(&self) -> Option<Word> {
         (self.how == word::WAIT_FAULTED).then_some(self.code)
     }
