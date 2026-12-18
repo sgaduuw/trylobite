@@ -101,11 +101,11 @@ fn words() {
         let i = w.word(0);
         Line::new()
             .str("word ")
-            .num(v)
+            .emit(Word::new(v))
             .str(" ")
-            .num(w.word_i64(0))
+            .emit(Word::new(w.word_i64(0)))
             .str(" ")
-            .num(i.into())
+            .emit(Word::new(i.into()))
             .print()
             .ok();
         // The same through the words twins (#221): stored and read whole.
@@ -141,21 +141,21 @@ fn words() {
 }
 
 fn utc(line: &mut Line, u: &Utc) {
-    line.num(u.year)
+    line.emit(Word::new(u.year))
         .str(" ")
-        .num(u.month.into())
+        .emit(Word::new(u.month.into()))
         .str(" ")
-        .num(u.day.into());
+        .emit(Word::new(u.day.into()));
     line.str(" ")
-        .num(u.hour.into())
+        .emit(Word::new(u.hour.into()))
         .str(" ")
-        .num(u.minute.into())
+        .emit(Word::new(u.minute.into()))
         .str(" ")
-        .num(u.second.into());
+        .emit(Word::new(u.second.into()));
     line.str(" ")
-        .num(u.weekday.into())
+        .emit(Word::new(u.weekday.into()))
         .str(" ")
-        .num(u.yday.into());
+        .emit(Word::new(u.yday.into()));
 }
 
 /// Utc of each second, and back.
@@ -164,9 +164,9 @@ fn calendar() {
         let s = opaque(s).to_i64();
         let u = Utc::from_unix(s);
         let mut line = Line::new();
-        line.str("utc ").num(s).str(" ");
+        line.str("utc ").emit(Word::new(s)).str(" ");
         utc(&mut line, &u);
-        line.str(" back ").num(u.to_unix()).print().ok();
+        line.str(" back ").emit(Word::new(u.to_unix())).print().ok();
     }
     // The same through the words twins (#221).
     for s in SECONDS {
@@ -203,13 +203,13 @@ fn file_times() -> io::Result<()> {
         let v = opaque(v).to_i64();
         let t = SystemTime::from_unix_parts(v, 999_999_999);
         let mut line = Line::new();
-        line.str("mtime ").num(v).str(" ");
+        line.str("mtime ").emit(Word::new(v)).str(" ");
         match fs::set_times("/e1", FileTimes::new().set_modified(t)) {
             Ok(()) => {
                 let m = fs::metadata("/e1")?.modified()?;
                 line.emit(m.unix_seconds_w())
                     .str(" ")
-                    .num(m.subsec_nanos().into());
+                    .emit(Word::new(m.subsec_nanos().into()));
             }
             Err(e) => {
                 line.error(&e);
@@ -233,9 +233,9 @@ fn sizes() -> io::Result<()> {
     let m = fs::metadata("/e2")?;
     Line::new()
         .str("len ")
-        .num(m.len().try_into().unwrap_or(-1))
+        .emit(Word::new(m.len().try_into().unwrap_or(-1)))
         .str(" blocks ")
-        .num(m.blocks().into())
+        .emit(Word::new(m.blocks().into()))
         .print()
         .ok();
     let seeks = [
@@ -252,7 +252,7 @@ fn sizes() -> io::Result<()> {
         let mut line = Line::new();
         line.str("seek ").str(name).str(" ");
         match f.seek(opaque(at)) {
-            Ok(p) => line.num(p.try_into().unwrap_or(-1)),
+            Ok(p) => line.emit(Word::new(p.try_into().unwrap_or(-1))),
             Err(e) => line.error(&e),
         };
         line.print().ok();
@@ -374,9 +374,9 @@ fn ids() -> io::Result<()> {
         .str("pid ")
         .emit(me)
         .str(" thread ")
-        .num(thread::current_id().into())
+        .emit(Word::new(thread::current_id().into()))
         .str(" group ")
-        .num(group.into())
+        .emit(Word::new(group.into()))
         .print()
         .ok();
     let mut child = trystd::process::Command::new("redges")
@@ -384,7 +384,7 @@ fn ids() -> io::Result<()> {
         .spawn()?;
     let id = child.id();
     child.wait()?;
-    Line::new().str("child ").num(id.into()).print().ok();
+    Line::new().str("child ").emit(Word::new(id.into())).print().ok();
     let h = thread::spawn(thread::current_id_w);
     let spawned = h.id_w();
     let inside = h.join()?;
@@ -569,7 +569,7 @@ fn os_words() {
     let mut line = Line::new();
     line.str("read_log_w 2^31 ");
     match os::read_log_w(&mut buf, opaque(Word::new(2_147_483_648))) {
-        Ok((n, _)) => line.num(n.try_into().unwrap_or(-1)),
+        Ok((n, _)) => line.emit(Word::new(n.try_into().unwrap_or(-1))),
         Err(e) => line.error(&e),
     };
     line.print().ok();

@@ -12,7 +12,6 @@
 //! as bin/date need not each carry one, and `uptime()`. There are no
 //! time zones: everything is UTC.
 
-use core::fmt;
 
 use trynum::{DWord, Word};
 
@@ -235,12 +234,6 @@ pub struct SystemTimeError(Duration);
 impl SystemTimeError {
     pub fn duration(&self) -> Duration {
         self.0
-    }
-}
-
-impl fmt::Display for SystemTimeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("second time provided was later than self")
     }
 }
 

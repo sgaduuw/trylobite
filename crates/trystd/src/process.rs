@@ -677,12 +677,6 @@ impl Termination for () {
     }
 }
 
-impl Termination for i32 {
-    fn report(self) -> i32 {
-        self
-    }
-}
-
 /// An exit code as a word (#223), which reaches the parent whole. One
 /// an i32 holds goes back through `main`, as before; one past it exits
 /// here, through `exit_w`, since `main` returns an i32.
@@ -704,7 +698,7 @@ fn program_name() -> &'static str {
 }
 
 /// A failed `run` says "PROGRAM: ERROR" on standard error and exits with
-/// 1, as `eprintln!("{name}: {e}")` did, without core::fmt (#223).
+/// 1, without core::fmt (#223).
 impl<T: Termination> Termination for io::Result<T> {
     fn report(self) -> i32 {
         match self {
