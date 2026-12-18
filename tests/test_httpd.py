@@ -613,6 +613,46 @@ def test_httpd_idle_connection_gives_way(shell):
     assert port_lines(log, 49153) == ["GET /README HTTP/1.1"], log
 
 
+def test_httpd_gives_way_only_after_a_request_that_came(shell):
+    # One worker. Client A asks for a big file on a kept connection and,
+    # a second later, while that reply is still going out, sends its next
+    # request; client B connects then too and waits in the queue. Before
+    # #317 the worker, done with the big reply, saw B waiting and closed
+    # A unread: A's second request went unanswered. Now it is answered,
+    # with Connection: close, as B waits, and B after it. Two last
+    # clients, one after the other, so that httpd reaches its count of 4
+    # either way (the second finding it gone once fixed) and the replies
+    # are there to look at.
+    # Assumed: the big reply takes longer than a second of the machine's
+    # time (about 20 at 1 tick a step); were it sent within one, A's
+    # second request would be read as it came and nothing given way.
+    nc = f"nc 10.0.0.2 {PORT}"
+    clients = (
+        f"sh -c '{{ cat req1; sleep 1s; cat req2; sleep 5s; }} | {nc} > repA' &\n"
+        f"sleep 1s; {nc} < req3 > rep3; wait\n"
+        f"{nc} < req4 > rep4; {nc} < req5 > rep5\n"
+    )
+    disk = www_disk(
+        {**FILES, "big": BIG},
+        requests=[get11("/big"), get11("/README"), get11("/"), get("/"), get("/")],
+        clients=clients,
+        blocks=200,
+    )
+    httpd = f"workers=1 keepalive=60 httpd -n 4 -p {PORT}"
+    line = f"{httpd} 2> log | {{ read url; sh clients; }}\n"
+    made = run_line(shell, disk, line, max_steps=300_000_000)
+    log = made.read("log")
+    got = split_replies(made.read("repA"))
+    assert [parse(r)[0::2] for r in got] == [
+        ("HTTP/1.1 200 OK", BIG),
+        ("HTTP/1.1 200 OK", FILES["README"]),
+    ], (len(got), log)
+    assert "Connection" not in dict(parse(got[0])[1])
+    assert dict(parse(got[1])[1])["Connection"] == "close"
+    assert parse(made.read("rep3"))[0::2] == ("HTTP/1.1 200 OK", INDEX)
+    assert port_lines(log, 49152) == ["GET /big HTTP/1.1", "GET /README HTTP/1.1"], log
+
+
 def test_httpd_counts_closed_connections_out(shell):
     # An idle connection also gives way when httpd holds as many as its
     # listen limit, 3 for one worker, which cannot be shown on a looped
