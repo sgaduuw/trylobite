@@ -16,7 +16,7 @@ trystd::main!(run);
 
 fn run() -> Word {
     let info = os::info();
-    let harts = info.harts_w();
+    let harts = info.harts();
     let up = time::uptime().as_secs();
     let mut line = Line::new();
     line.str("up ");
@@ -28,7 +28,7 @@ fn run() -> Word {
     let rest = up % day;
     line.emit(Pad0(rest / Word::new(3600), 2)).byte(b':');
     line.emit(Pad0(rest / sixty % sixty, 2)).byte(b':').emit(Pad0(rest % sixty, 2));
-    line.str(", ").emit(info.time_w()).str(" ticks, ").emit(info.processes_w());
+    line.str(", ").emit(info.time()).str(" ticks, ").emit(info.processes());
     line.str(" processes, ").emit(harts);
     line.str(if harts == Word::ONE { " hart" } else { " harts" });
     Word::from(u8::from(line.print().is_err()))

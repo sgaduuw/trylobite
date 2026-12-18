@@ -32,19 +32,19 @@ fn run() -> Word {
     let mut buf = vec![0u8; 4096];
     let (at, size) = match word {
         None => (Word::ZERO, Word::ZERO),
-        Some("unmapped") => (sys::word::USER_TOP, sys::len_w(buf.len())),
+        Some("unmapped") => (sys::word::USER_TOP, sys::len(buf.len())),
         Some("unmapped-name") => (sys::word::USER_TOP, Word::new(10)),
         Some("long") => {
             buf[..300].fill(b'a');
-            (sys::len_w(buf.as_mut_ptr() as usize), Word::new(300))
+            (sys::len(buf.as_mut_ptr() as usize), Word::new(300))
         }
         Some(w) => {
             buf[..w.len()].copy_from_slice(w.as_bytes());
             let size = if op == sys::word::SVC_STATUS { buf.len() } else { w.len() };
-            (sys::len_w(buf.as_mut_ptr() as usize), sys::len_w(size))
+            (sys::len(buf.as_mut_ptr() as usize), sys::len(size))
         }
     };
-    let reply = match SVC.call_w(op, &[at, size]) {
+    let reply = match SVC.call(op, &[at, size]) {
         Ok(n) => n,
         Err(e) => Word::new(e.raw_os_error().unwrap_or(0).into()),
     };

@@ -6,17 +6,17 @@
 //! `Word` and a `usize`. Results that are negative are failures, as in
 //! the kernel; the rest of the library turns them into `io::Error`s.
 //!
-//! The calls programs make (`call_w`, `ticks_w`, ...) take and give
-//! trynum's types (#221). `call_w` and `more_w` go through crates/trysys,
+//! The calls programs make (`call`, `ticks`, ...) take and give
+//! trynum's types (#221). `call` and `more` go through crates/trysys,
 //! which gives the kernel every word whole (#241); the i32s and u32s the
 //! start code's other entries take are converted here, at this edge, and
 //! nowhere else, and a time is a `DWord`, the clock's 54 trits.
 //!
 //! The library's own calls still go through the start code's `sys` and
-//! `sysu` (lib/rust-start.s), crate-private here: `sys` takes each
-//! argument as a signed i32, so -1 arrives as -1, and `sysu` takes them
-//! unsigned, for an IPv4 address of 2^31 or more. #223's PR 8b moves
-//! them to trysys.
+//! `sysu` (lib/rust-start.s), through the crate-private `_i32` forms
+//! here (`call_i32`, `more_i32`, ...): `sys` takes each argument as a
+//! signed i32, so -1 arrives as -1, and `sysu` takes them unsigned, for
+//! an IPv4 address of 2^31 or more. #223's PR 8b moves them to trysys.
 
 #![allow(dead_code, clippy::all)]
 
@@ -51,7 +51,7 @@ unsafe extern "C" {
 
 /// System call `n` with up to five arguments, each taken signed: the
 /// call's a0.
-pub(crate) fn call(n: i32, args: &[i32]) -> i32 {
+pub(crate) fn call_i32(n: i32, args: &[i32]) -> i32 {
     let a = |k: usize| args.get(k).copied().unwrap_or(0);
     // SAFETY: `sys` is the start code's system call entry, which takes
     // any five values; a bad address is the kernel's to refuse.
@@ -60,7 +60,7 @@ pub(crate) fn call(n: i32, args: &[i32]) -> i32 {
 
 // The word forms are trysys's (#241): number, arguments and results whole,
 // and a call a caught signal cut short made again.
-pub use trysys::{call as call_w, more as more_w};
+pub use trysys::{call, more};
 
 /// An i32 from the start code as a word: every one is in range.
 #[inline]
@@ -78,7 +78,7 @@ fn join(low: u32, high: i32) -> Word {
 /// A length, an index or an address as a word, for a call's argument.
 /// Every address of a process is under 2^31 (USER_TOP).
 #[inline]
-pub fn len_w(n: usize) -> Word {
+pub fn len(n: usize) -> Word {
     Word::from_usize(n).unwrap_or(Word::MAX)
 }
 
@@ -92,7 +92,7 @@ pub(crate) fn callu(n: i32, args: &[u32]) -> i32 {
 
 /// What the last call left in a1 (`k` = 0), a2 or a3: the further
 /// results of a call that has several, such as lookup's version.
-pub(crate) fn more(k: i32) -> i32 {
+pub(crate) fn more_i32(k: i32) -> i32 {
     // Another k than 0, 1 or 2 loads the word at tp + 3k: it reads some
     // word or faults (the kernel ends the process), and never writes.
     // SAFETY: assumes k is 0, 1 or 2, as the library passes: sys_more
@@ -101,7 +101,7 @@ pub(crate) fn more(k: i32) -> i32 {
 }
 
 /// The word at an aligned address in this process's memory.
-pub(crate) fn word_at(address: usize) -> i32 {
+pub(crate) fn word_at_i32(address: usize) -> i32 {
     // SAFETY: assumes an aligned address of this process's, as `Words`
     // passes. Any other is a load the assembly makes on its own: it reads
     // a word or faults (the kernel ends the process); it never writes.
@@ -109,10 +109,10 @@ pub(crate) fn word_at(address: usize) -> i32 {
 }
 
 /// The word at an aligned address in this process's memory, whole.
-pub fn word_at_w(address: usize) -> Word {
+pub fn word_at(address: usize) -> Word {
     // SAFETY: as `word_at`'s.
     let low = unsafe { raw_word_split(address) };
-    join(low, more(0))
+    join(low, more_i32(0))
 }
 
 /// Store `w` whole at an aligned address.
@@ -122,42 +122,42 @@ fn put_word_i64(address: usize, w: i64) {
 }
 
 /// Store `w` at an aligned address.
-pub fn put_word_w(address: usize, w: Word) {
+pub fn put_word(address: usize, w: Word) {
     put_word_i64(address, w.to_i64())
 }
 
 /// The time CSR: ticks since boot, the clock for intervals, as a double
 /// word, its low and high words (lib/rust-start.s, ticks).
-pub fn ticks_w() -> DWord {
+pub fn ticks() -> DWord {
     // SAFETY: `ticks` reads the time CSR; it has no arguments.
     let low = unsafe { raw_ticks() };
-    let word = join(low, more(0));
-    DWord::from_words(from_i32(more(1)), word)
+    let word = join(low, more_i32(0));
+    DWord::from_words(from_i32(more_i32(1)), word)
 }
 
 /// Wait until the time CSR reaches `until` (SYS_SLEEP, absolute), its
-/// two words as the kernel takes them. call_w makes a call a signal cut
+/// two words as the kernel takes them. call makes a call a signal cut
 /// short again.
-pub fn sleep_until_w(until: DWord) {
+pub fn sleep_until(until: DWord) {
     let (high, low) = until.words();
-    call_w(word::SYS_SLEEP, &[low, high]);
+    call(word::SYS_SLEEP, &[low, high]);
 }
 
-/// Have `receive_w` give a NOTE_ALARM notice once the time CSR reaches
+/// Have `receive` give a NOTE_ALARM notice once the time CSR reaches
 /// `until` (SYS_ALARM, absolute), in place of any alarm set before.
-pub fn alarm_until_w(until: DWord) {
+pub fn alarm_until(until: DWord) {
     let (high, low) = until.words();
-    call_w(word::SYS_ALARM, &[low, high, word::ALARM_NOTICE]);
+    call(word::SYS_ALARM, &[low, high, word::ALARM_NOTICE]);
 }
 
 // --- serving ------------------------------------------------------------------
 
-/// What `receive_w` gave: a call to answer, or a notice from the kernel.
+/// What `receive` gave: a call to answer, or a notice from the kernel.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
-pub enum ReceivedW {
+pub enum Received {
     /// Process `from` called with these words (its a2..a5), and waits
-    /// for `reply_w`: a descriptor call's are the operation, the handle,
+    /// for `reply`: a descriptor call's are the operation, the handle,
     /// and its two arguments.
     Call { from: Word, words: [Word; 4] },
     /// A NOTE_ notice and its word (FROM_KERNEL).
@@ -166,39 +166,39 @@ pub enum ReceivedW {
 
 /// Take a name, 0-ended, for a server speaking protocol `version`
 /// (SYS_REGISTER), so that clients find it with `Server`.
-pub fn register_w(name: &'static [u8], version: Word) -> crate::io::Result<()> {
-    check_w(call_w(word::SYS_REGISTER, &[len_w(name.as_ptr() as usize), version])).map(|_| ())
+pub fn register(name: &'static [u8], version: Word) -> crate::io::Result<()> {
+    check(call(word::SYS_REGISTER, &[len(name.as_ptr() as usize), version])).map(|_| ())
 }
 
 /// Wait for a call or a notice (SYS_RECEIVE).
-pub fn receive_w() -> ReceivedW {
-    let from = call_w(word::SYS_RECEIVE, &[]);
-    let words = [more_w(0), more_w(1), more_w(2), more_w(3)];
+pub fn receive() -> Received {
+    let from = call(word::SYS_RECEIVE, &[]);
+    let words = [more(0), more(1), more(2), more(3)];
     if from == word::FROM_KERNEL {
-        ReceivedW::Notice { note: words[0], about: words[1] }
+        Received::Notice { note: words[0], about: words[1] }
     } else {
-        ReceivedW::Call { from, words }
+        Received::Call { from, words }
     }
 }
 
 /// Answer the call of process `to` with `value` (SYS_REPLY).
-pub fn reply_w(to: Word, value: Word) -> crate::io::Result<()> {
-    check_w(call_w(word::SYS_REPLY, &[to, value])).map(|_| ())
+pub fn reply(to: Word, value: Word) -> crate::io::Result<()> {
+    check(call(word::SYS_REPLY, &[to, value])).map(|_| ())
 }
 
 /// Copy `data` to `at` in the memory of process `to`, whose call this
 /// process holds (SYS_COPYOUT).
-pub fn copy_out_w(to: Word, data: &[u8], at: Word) -> crate::io::Result<()> {
-    let args = [to, len_w(data.as_ptr() as usize), at, len_w(data.len())];
-    check_w(call_w(word::SYS_COPYOUT, &args)).map(|_| ())
+pub fn copy_out(to: Word, data: &[u8], at: Word) -> crate::io::Result<()> {
+    let args = [to, len(data.as_ptr() as usize), at, len(data.len())];
+    check(call(word::SYS_COPYOUT, &args)).map(|_| ())
 }
 
 /// Fill `buf` from `at` in the memory of process `from`, whose call this
 /// process holds (SYS_COPYIN): a name or a request's words, as the file
 /// server reads a path.
-pub fn copy_in_w(from: Word, at: Word, buf: &mut [u8]) -> crate::io::Result<()> {
-    let args = [from, at, len_w(buf.as_mut_ptr() as usize), len_w(buf.len())];
-    check_w(call_w(word::SYS_COPYIN, &args)).map(|_| ())
+pub fn copy_in(from: Word, at: Word, buf: &mut [u8]) -> crate::io::Result<()> {
+    let args = [from, at, len(buf.as_mut_ptr() as usize), len(buf.len())];
+    check(call(word::SYS_COPYIN, &args)).map(|_| ())
 }
 
 /// How many arguments main has, as the start code laid them out.
@@ -228,18 +228,18 @@ pub(crate) fn exit_now(code: i32) -> ! {
 }
 
 /// A call's result as a `Result`: the error for a negative one.
-pub(crate) fn check(r: i32) -> crate::io::Result<i32> {
+pub(crate) fn check_i32(r: i32) -> crate::io::Result<i32> {
     if r < 0 {
-        Err(crate::io::Error::from_raw_w(from_i32(r)))
+        Err(crate::io::Error::from_raw(from_i32(r)))
     } else {
         Ok(r)
     }
 }
 
 /// A call's result as a `Result`, in words.
-pub fn check_w(r: Word) -> crate::io::Result<Word> {
+pub fn check(r: Word) -> crate::io::Result<Word> {
     if r < Word::ZERO {
-        Err(crate::io::Error::from_raw_w(r))
+        Err(crate::io::Error::from_raw(r))
     } else {
         Ok(r)
     }
@@ -247,15 +247,15 @@ pub fn check_w(r: Word) -> crate::io::Result<Word> {
 
 /// A call to server `pid` (SYS_CALL): operation `op`, then up to three
 /// more arguments, signed.
-pub(crate) fn server_call(pid: i32, op: i32, args: &[i32]) -> crate::io::Result<i32> {
+pub(crate) fn server_call_i32(pid: i32, op: i32, args: &[i32]) -> crate::io::Result<i32> {
     let a = |k: usize| args.get(k).copied().unwrap_or(0);
-    check(call(SYS_CALL, &[pid, op, a(0), a(1), a(2)]))
+    check_i32(call_i32(SYS_CALL, &[pid, op, a(0), a(1), a(2)]))
 }
 
 /// A call to server `pid` (SYS_CALL), in words.
-pub fn server_call_w(pid: Word, op: Word, args: &[Word]) -> crate::io::Result<Word> {
+pub fn server_call(pid: Word, op: Word, args: &[Word]) -> crate::io::Result<Word> {
     let a = |k: usize| args.get(k).copied().unwrap_or(Word::ZERO);
-    check_w(call_w(word::SYS_CALL, &[pid, op, a(0), a(1), a(2)]))
+    check(call(word::SYS_CALL, &[pid, op, a(0), a(1), a(2)]))
 }
 
 /// A server, looked up by name once and then remembered: its process
@@ -284,39 +284,39 @@ impl Server {
 
     /// The server's process number, E_NOPROC when there is none or it
     /// speaks another protocol than ours.
-    pub(crate) fn pid(&self) -> crate::io::Result<i32> {
+    pub(crate) fn pid_i32(&self) -> crate::io::Result<i32> {
         let mut pid = self.pid.load(Ordering::Relaxed);
         if pid == UNKNOWN {
             // The version read whole (#223): cut to an i32, 2^32 + 5 would
             // pass for 5.
-            let found = call_w(word::SYS_LOOKUP, &[len_w(self.name.as_ptr() as usize), word::LOOKUP_NOW]);
-            let ok = found >= Word::ZERO && more_w(0) == from_i32(self.protocol);
+            let found = call(word::SYS_LOOKUP, &[len(self.name.as_ptr() as usize), word::LOOKUP_NOW]);
+            let ok = found >= Word::ZERO && more(0) == from_i32(self.protocol);
             pid = if ok { found.to_i32().unwrap_or(E_NOPROC) } else { E_NOPROC };
             self.pid.store(pid, Ordering::Relaxed);
         }
-        check(pid)
+        check_i32(pid)
     }
 
     /// The server's process number as a word.
-    pub fn pid_w(&self) -> crate::io::Result<Word> {
-        self.pid().map(from_i32)
+    pub fn pid(&self) -> crate::io::Result<Word> {
+        self.pid_i32().map(from_i32)
     }
 
     /// A call to it: operation `op` and up to three arguments, signed.
-    pub(crate) fn call(&self, op: i32, args: &[i32]) -> crate::io::Result<i32> {
-        server_call(self.pid()?, op, args)
+    pub(crate) fn call_i32(&self, op: i32, args: &[i32]) -> crate::io::Result<i32> {
+        server_call_i32(self.pid_i32()?, op, args)
     }
 
     /// A call to it: operation `op` and up to three arguments, in words.
-    pub fn call_w(&self, op: Word, args: &[Word]) -> crate::io::Result<Word> {
-        server_call_w(self.pid_w()?, op, args)
+    pub fn call(&self, op: Word, args: &[Word]) -> crate::io::Result<Word> {
+        server_call(self.pid()?, op, args)
     }
 
     /// The same with unsigned arguments (an IPv4 address).
     pub(crate) fn callu(&self, op: i32, args: &[u32]) -> crate::io::Result<i32> {
-        let pid = self.pid()?;
+        let pid = self.pid_i32()?;
         let a = |k: usize| args.get(k).copied().unwrap_or(0);
-        check(callu(SYS_CALL, &[pid as u32, op as u32, a(0), a(1), a(2)]))
+        check_i32(callu(SYS_CALL, &[pid as u32, op as u32, a(0), a(1), a(2)]))
     }
 }
 
@@ -335,23 +335,23 @@ pub struct CPath {
 impl CPath {
     pub fn new(path: &[u8]) -> crate::io::Result<CPath> {
         if path.len() > index::PATH_MAX {
-            return Err(crate::io::Error::from_raw_w(word::E_NAMETOOLONG));
+            return Err(crate::io::Error::from_raw(word::E_NAMETOOLONG));
         }
         if path.contains(&0) {
-            return Err(crate::io::Error::from_raw_w(word::E_INVAL));
+            return Err(crate::io::Error::from_raw(word::E_INVAL));
         }
         let mut buf = [0u8; index::PATH_MAX + 1];
         buf[..path.len()].copy_from_slice(path);
         Ok(CPath { buf })
     }
 
-    pub(crate) fn ptr(&self) -> i32 {
+    pub(crate) fn ptr_i32(&self) -> i32 {
         self.buf.as_ptr() as i32
     }
 
     /// Its address, for a call's argument.
-    pub fn ptr_w(&self) -> Word {
-        len_w(self.buf.as_ptr() as usize)
+    pub fn ptr(&self) -> Word {
+        len(self.buf.as_ptr() as usize)
     }
 }
 
@@ -368,50 +368,50 @@ impl<const T: usize> Words<T> {
 
     /// The first word's address: a multiple of 3, past the buffer's
     /// first tryte, so that the word's lower tryte is in the buffer too.
-    pub(crate) fn ptr(&self) -> usize {
+    pub(crate) fn addr(&self) -> usize {
         let a = self.buf.as_ptr() as usize + 1;
         a + (3 - a % 3) % 3
     }
 
     /// Its address as a word, for a call's argument.
-    pub fn ptr_w(&self) -> Word {
-        len_w(self.ptr())
+    pub fn ptr(&self) -> Word {
+        len(self.addr())
     }
 
     /// The word at offset `at` (in trytes, a multiple of 3).
-    pub(crate) fn word(&self, at: i32) -> i32 {
-        word_at(self.ptr() + at as usize)
+    pub(crate) fn word_i32(&self, at: i32) -> i32 {
+        word_at_i32(self.addr() + at as usize)
     }
 
     /// The word at offset `at` (in trytes, a multiple of 3), whole.
-    pub fn word_w(&self, at: usize) -> Word {
-        word_at_w(self.ptr() + at)
+    pub fn word(&self, at: usize) -> Word {
+        word_at(self.addr() + at)
     }
 
     /// The time in the words at offsets `low` and `high`, its low and
     /// high words, as a double word.
-    pub fn time_w(&self, low: usize, high: usize) -> DWord {
-        DWord::from_words(self.word_w(high), self.word_w(low))
+    pub fn time(&self, low: usize, high: usize) -> DWord {
+        DWord::from_words(self.word(high), self.word(low))
     }
 
     /// Store `w` at offset `at`.
-    pub fn set_word_w(&mut self, at: usize, w: Word) {
-        put_word_w(self.ptr() + at, w)
+    pub fn set_word(&mut self, at: usize, w: Word) {
+        put_word(self.addr() + at, w)
     }
 
     /// The tryte at offset `at`.
-    pub fn tryte_w(&self, at: usize) -> u8 {
-        self.trytes_w(at, 1)[0]
+    pub fn tryte(&self, at: usize) -> u8 {
+        self.trytes(at, 1)[0]
     }
 
     /// `n` trytes from offset `at`.
-    pub fn trytes_w(&self, at: usize, n: usize) -> &[u8] {
-        let start = self.ptr() - self.buf.as_ptr() as usize + at;
+    pub fn trytes(&self, at: usize, n: usize) -> &[u8] {
+        let start = self.addr() - self.buf.as_ptr() as usize + at;
         &self.buf[start..start + n]
     }
 
     /// Store `w` at offset `at`: words a call takes (utimes).
     pub(crate) fn set_word_i64(&mut self, at: i32, w: i64) {
-        put_word_i64(self.ptr() + at as usize, w)
+        put_word_i64(self.addr() + at as usize, w)
     }
 }

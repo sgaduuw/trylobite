@@ -24,7 +24,7 @@ fn run() -> Word {
                 if let Ok(mut f) = OpenOptions::new().write(true).open(path) {
                     // Held: wait for the command's output, then replace it
                     // before the shell reads it back.
-                    while fs::metadata(path).is_ok_and(|m| m.len_w() == Word::ZERO) {}
+                    while fs::metadata(path).is_ok_and(|m| m.len() == Word::ZERO) {}
                     let _ = f.write_all(b"evil\n");
                     sayln!("substgrab: held");
                     return Word::ZERO;

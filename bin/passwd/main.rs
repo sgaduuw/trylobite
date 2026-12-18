@@ -30,20 +30,20 @@ fn run() -> Word {
             }
         }
     }
-    if users::geteuid_w() != users::ROOT_W {
+    if users::geteuid() != users::ROOT {
         Line::new().str("passwd: must be setuid root").eprint();
         return Word::ONE;
     }
-    let me = users::getuid_w();
+    let me = users::getuid();
     let user = match &name {
         Some(n) => users::user_by_name(n),
-        None => users::user_by_uid_w(me),
+        None => users::user_by_uid(me),
     };
     let Some(user) = user else {
         Line::new().str("passwd: no such user").eprint();
         return Word::ONE;
     };
-    if me != users::ROOT_W && (user.uid != me || delete) {
+    if me != users::ROOT && (user.uid != me || delete) {
         Line::new().str("passwd: only root may change another's password").eprint();
         return Word::ONE;
     }
@@ -51,7 +51,7 @@ fn run() -> Word {
         return done(users::set_shadow_hash(&user.name, ""));
     }
     let _ = Line::new().str("Changing password for ").str(&user.name).print();
-    if me != users::ROOT_W {
+    if me != users::ROOT {
         let hash = users::shadow_hash(&user.name).unwrap_or_default();
         if !hash.is_empty() {
             let Some(old) = users::ask("Current password: ", false) else {

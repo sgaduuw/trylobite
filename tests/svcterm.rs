@@ -17,15 +17,15 @@ fn hup(_: Word) {
 }
 
 fn run() -> Word {
-    if signal::signal_w(word::SIGHUP, Handler::Catch(hup)).is_err() {
+    if signal::signal(word::SIGHUP, Handler::Catch(hup)).is_err() {
         return Word::ONE;
     }
-    if env::args().nth(1) == Some("-i") && signal::signal_w(word::SIGTERM, Handler::Ignore).is_err() {
+    if env::args().nth(1) == Some("-i") && signal::signal(word::SIGTERM, Handler::Ignore).is_err() {
         return Word::ONE;
     }
     loop {
         // Asleep, not spinning: a caught signal ends a sleep early, and the
         // loop sleeps again.
-        thread::sleep_ticks_w(Word::new(1_000_000));
+        thread::sleep_ticks(Word::new(1_000_000));
     }
 }

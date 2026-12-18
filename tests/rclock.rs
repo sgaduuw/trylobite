@@ -17,12 +17,12 @@ static GO: AtomicBool = AtomicBool::new(false);
 static DONE: AtomicBool = AtomicBool::new(false);
 
 fn run() -> Word {
-    let first = SystemTime::now().unix_seconds_w();
+    let first = SystemTime::now().unix_seconds();
     // A thread's words start empty. SYS_MONOTONIC leaves its nanoseconds
     // in a thread's own word 0, so the clock has junk to get right.
     let other = thread::spawn(|| {
-        let _ = sys::call_w(sys::word::SYS_MONOTONIC, &[]);
-        SystemTime::now().unix_seconds_w()
+        let _ = sys::call(sys::word::SYS_MONOTONIC, &[]);
+        SystemTime::now().unix_seconds()
     })
     .join();
     let other = match other {
@@ -48,12 +48,12 @@ fn run() -> Word {
     });
     // SYS_MONOTONIC leaves its nanoseconds in a1, word 0: some value
     // other than 0, which the seconds since the start are not, yet.
-    let _ = sys::call_w(sys::word::SYS_MONOTONIC, &[]);
-    let kept = sys::more_w(0);
+    let _ = sys::call(sys::word::SYS_MONOTONIC, &[]);
+    let kept = sys::more(0);
     GO.store(true, Ordering::SeqCst);
     let mut kept_through = true;
     while !DONE.load(Ordering::SeqCst) {
-        kept_through &= sys::more_w(0) == kept;
+        kept_through &= sys::more(0) == kept;
     }
     if let Err(e) = h.join() {
         Line::new().str("rclock: ").error(&e).eprint();

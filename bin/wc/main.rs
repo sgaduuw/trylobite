@@ -34,7 +34,7 @@ fn count<R: Read>(from: &mut R) -> io::Result<Counts> {
         if n == 0 {
             return Ok(c);
         }
-        c.points += sys::len_w(n);
+        c.points += sys::len(n);
         for &b in &buf[..n] {
             if b == b'\n' {
                 c.lines += Word::ONE;

@@ -46,7 +46,7 @@ fn run() -> Word {
     if args.next().is_some() {
         return usage();
     }
-    if sys::IP.pid_w().is_err() {
+    if sys::IP.pid().is_err() {
         esayln!("ifconfig: no IP server");
         return Word::new(2);
     }

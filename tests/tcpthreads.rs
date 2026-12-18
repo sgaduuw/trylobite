@@ -30,7 +30,7 @@ fn line(s: &mut TcpStream) -> io::Result<String> {
             break;
         }
     }
-    String::from_utf8(got).map_err(|_| io::Error::from_raw_w(trystd::sys::word::E_INVAL))
+    String::from_utf8(got).map_err(|_| io::Error::from_raw(trystd::sys::word::E_INVAL))
 }
 
 /// Print what the threads read, in thread order, then ok.
@@ -53,7 +53,7 @@ fn run() -> io::Result<()> {
             s.write_all(Line::new().emit(i).byte(b'\n').as_bytes())?;
             let got = line(&mut s)?;
             if got.as_bytes() != text(i) {
-                return Err(io::Error::from_raw_w(trystd::sys::word::E_INVAL));
+                return Err(io::Error::from_raw(trystd::sys::word::E_INVAL));
             }
             Ok(got)
         }));
@@ -64,7 +64,7 @@ fn run() -> io::Result<()> {
         let who: usize = line(&mut s)?
             .trim_end()
             .parse()
-            .map_err(|_| io::Error::from_raw_w(trystd::sys::word::E_INVAL))?;
+            .map_err(|_| io::Error::from_raw(trystd::sys::word::E_INVAL))?;
         accepted.push((who, s));
     }
     for (who, s) in accepted.iter_mut().rev() {
@@ -87,7 +87,7 @@ fn run() -> io::Result<()> {
         servers.push(thread::spawn(move || -> io::Result<String> {
             let got = line(&mut s)?;
             if got.as_bytes() != text(i) {
-                return Err(io::Error::from_raw_w(trystd::sys::word::E_INVAL));
+                return Err(io::Error::from_raw(trystd::sys::word::E_INVAL));
             }
             Ok(got)
         }));

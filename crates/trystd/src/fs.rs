@@ -19,28 +19,28 @@ pub struct OwnedFd(i32);
 impl OwnedFd {
     /// Take ownership of descriptor `fd`, as the start code's calls
     /// give it.
-    pub(crate) fn from_raw(fd: i32) -> OwnedFd {
+    pub(crate) fn from_raw_i32(fd: i32) -> OwnedFd {
         OwnedFd(fd)
     }
 
-    pub(crate) fn raw(&self) -> i32 {
+    pub(crate) fn raw_i32(&self) -> i32 {
         self.0
     }
 
     /// Take ownership of descriptor `fd`. A number past an i32 names no
     /// descriptor, so it is kept as -1, which every call refuses
     /// (E_BADF), rather than cut to one that may be open.
-    pub fn from_raw_w(fd: Word) -> OwnedFd {
+    pub fn from_raw(fd: Word) -> OwnedFd {
         OwnedFd(fd.to_i32().unwrap_or(-1))
     }
 
-    pub fn raw_w(&self) -> Word {
+    pub fn raw(&self) -> Word {
         sys::from_i32(self.0)
     }
 
     /// The descriptor, no longer closed on drop.
-    pub fn into_raw_w(self) -> Word {
-        let fd = self.raw_w();
+    pub fn into_raw(self) -> Word {
+        let fd = self.raw();
         core::mem::forget(self);
         fd
     }
@@ -55,20 +55,20 @@ impl OwnedFd {
 
     /// A descriptor call (SYS_IOCALL): operation `op` (an IO_ one).
     pub(crate) fn iocall(&self, op: i32, x: i32, y: i32) -> io::Result<i32> {
-        sys::check(sys::call(sys::SYS_IOCALL, &[self.0, op, x, y]))
+        sys::check_i32(sys::call_i32(sys::SYS_IOCALL, &[self.0, op, x, y]))
     }
 
     /// Keep it from children (FD_NOINHERIT), or let them have it.
     pub fn set_inherit(&self, inherit: bool) -> io::Result<()> {
-        set_inherit(self.0, inherit)
+        set_inherit_i32(self.0, inherit)
     }
 
     /// Another descriptor for the same thing, the lowest free one past
     /// standard error, kept from children, as std's try_clone (dup).
     pub fn try_clone(&self) -> io::Result<OwnedFd> {
         for spare in (sys::STDERR + 1)..sys::NDESC {
-            if !is_open(spare) {
-                match dup2(self.0, spare) {
+            if !is_open_i32(spare) {
+                match dup2_i32(self.0, spare) {
                     // A server has reserved it for a call another thread
                     // made (docs/kernel.md, Descriptors): not free.
                     Err(e) if e.raw_os_error() == Some(sys::E_BUSY) => continue,
@@ -79,7 +79,7 @@ impl OwnedFd {
                 return Ok(copy);
             }
         }
-        Err(io::Error::from_raw_w(sys::word::E_MFILE))
+        Err(io::Error::from_raw(sys::word::E_MFILE))
     }
 }
 
@@ -88,51 +88,51 @@ impl OwnedFd {
 // redirections and pipelines; the rest take OwnedFd and File. The library
 // keeps i32 forms of its own, through the start code, until #223's PR 8b.
 
-/// `dup2_w` for the library's descriptors.
-pub(crate) fn dup2(fd: i32, to: i32) -> io::Result<()> {
-    sys::check(sys::call(sys::SYS_DUP2, &[fd, to])).map(|_| ())
+/// `dup2` for the library's descriptors.
+pub(crate) fn dup2_i32(fd: i32, to: i32) -> io::Result<()> {
+    sys::check_i32(sys::call_i32(sys::SYS_DUP2, &[fd, to])).map(|_| ())
 }
 
-/// `is_open_w` for the library's descriptors.
-pub(crate) fn is_open(fd: i32) -> bool {
-    sys::call(sys::SYS_DUP2, &[fd, fd]) >= 0
+/// `is_open` for the library's descriptors.
+pub(crate) fn is_open_i32(fd: i32) -> bool {
+    sys::call_i32(sys::SYS_DUP2, &[fd, fd]) >= 0
 }
 
-/// `set_inherit_w` for the library's descriptors.
-pub(crate) fn set_inherit(fd: i32, inherit: bool) -> io::Result<()> {
+/// `set_inherit` for the library's descriptors.
+pub(crate) fn set_inherit_i32(fd: i32, inherit: bool) -> io::Result<()> {
     let flags = if inherit { 0 } else { sys::FD_NOINHERIT };
-    sys::check(sys::call(sys::SYS_FDFLAGS, &[fd, flags])).map(|_| ())
+    sys::check_i32(sys::call_i32(sys::SYS_FDFLAGS, &[fd, flags])).map(|_| ())
 }
 
 // A number past an i32 reaches the kernel whole (#241), which answers
 // E_BADF, rather than the descriptor it would be cut to.
 
 /// Make descriptor `to` a copy of `fd`, closing what `to` named.
-pub fn dup2_w(fd: Word, to: Word) -> io::Result<()> {
-    sys::check_w(sys::call_w(word::SYS_DUP2, &[fd, to])).map(|_| ())
+pub fn dup2(fd: Word, to: Word) -> io::Result<()> {
+    sys::check(sys::call(word::SYS_DUP2, &[fd, to])).map(|_| ())
 }
 
 /// Close descriptor `fd`; one that is not open is let be.
-pub fn close_w(fd: Word) {
-    sys::call_w(word::SYS_CLOSE, &[fd]);
+pub fn close(fd: Word) {
+    sys::call(word::SYS_CLOSE, &[fd]);
 }
 
 /// Whether descriptor `fd` names something: dup2 onto itself changes
 /// nothing (fdflags would clear its flags), and is E_BADF if it does not.
-pub fn is_open_w(fd: Word) -> bool {
-    sys::call_w(word::SYS_DUP2, &[fd, fd]) >= Word::ZERO
+pub fn is_open(fd: Word) -> bool {
+    sys::call(word::SYS_DUP2, &[fd, fd]) >= Word::ZERO
 }
 
 /// Keep descriptor `fd` from the children this program starts
 /// (FD_NOINHERIT), or let them have it again.
-pub fn set_inherit_w(fd: Word, inherit: bool) -> io::Result<()> {
+pub fn set_inherit(fd: Word, inherit: bool) -> io::Result<()> {
     let flags = if inherit { Word::ZERO } else { word::FD_NOINHERIT };
-    sys::check_w(sys::call_w(word::SYS_FDFLAGS, &[fd, flags])).map(|_| ())
+    sys::check(sys::call(word::SYS_FDFLAGS, &[fd, flags])).map(|_| ())
 }
 
 impl Drop for OwnedFd {
     fn drop(&mut self) {
-        sys::call(sys::SYS_CLOSE, &[self.0]);
+        sys::call_i32(sys::SYS_CLOSE, &[self.0]);
     }
 }
 
@@ -212,7 +212,7 @@ impl OpenOptions {
     /// is kept as all ones, which the server refuses as it does any mode
     /// past the permission bits, rather than cut to a small one it would
     /// take.
-    pub fn mode_w(&mut self, mode: Word) -> &mut Self {
+    pub fn mode(&mut self, mode: Word) -> &mut Self {
         self.mode = mode.to_u32().unwrap_or(!0);
         self
     }
@@ -228,7 +228,7 @@ impl OpenOptions {
         if self.create_new {
             // The file server has no O_EXCL, so look first.
             if metadata(path).is_ok() {
-                return Err(io::Error::from_raw_w(sys::word::E_EXIST));
+                return Err(io::Error::from_raw(sys::word::E_EXIST));
             }
             flags += sys::O_CREAT;
         } else if self.create {
@@ -241,7 +241,7 @@ impl OpenOptions {
             flags += sys::O_APPEND;
         }
         let path = CPath::new(path)?;
-        let fd = FS.call(sys::FS_OPEN, &[path.ptr(), flags, self.mode as i32])?;
+        let fd = FS.call_i32(sys::FS_OPEN, &[path.ptr_i32(), flags, self.mode as i32])?;
         Ok(File { fd: OwnedFd(fd) })
     }
 }
@@ -326,10 +326,10 @@ impl Seek for File {
         // An offset past a word is E_INVAL; the rest crosses whole, both
         // ways (#241).
         let offset = offset.and_then(Word::from_i64);
-        let offset = offset.ok_or(io::Error::from_raw_w(word::E_INVAL))?;
-        let args = [self.fd.raw_w(), word::IO_LSEEK, offset, whence];
-        let n = sys::check_w(sys::call_w(word::SYS_IOCALL, &args))?;
-        // check_w made a negative answer an error, so this cannot fail.
+        let offset = offset.ok_or(io::Error::from_raw(word::E_INVAL))?;
+        let args = [self.fd.raw(), word::IO_LSEEK, offset, whence];
+        let n = sys::check(sys::call(word::SYS_IOCALL, &args))?;
+        // check made a negative answer an error, so this cannot fail.
         Ok(n.to_i64().try_into().unwrap_or(0))
     }
 }
@@ -396,37 +396,37 @@ impl Metadata {
 
     /// Its size in bytes. A file is at most FS_MAX_BLOCKS pages, well
     /// inside an i32, so it was read whole.
-    pub fn len_w(&self) -> Word {
+    pub fn len(&self) -> Word {
         Word::new(self.len.try_into().unwrap_or(0))
     }
 
     /// Its inode number.
-    pub fn ino_w(&self) -> Word {
+    pub fn ino(&self) -> Word {
         sys::from_i32(self.ino)
     }
 
     /// How many directory entries name it.
-    pub fn nlink_w(&self) -> Word {
+    pub fn nlink(&self) -> Word {
         sys::from_i32(self.links)
     }
 
     /// Its permission bits, 0o777 at most (Unix's st_mode without the type).
-    pub fn mode_w(&self) -> Word {
+    pub fn mode(&self) -> Word {
         Word::new(self.mode.into())
     }
 
     /// Its owner, whole.
-    pub fn uid_w(&self) -> Word {
+    pub fn uid(&self) -> Word {
         self.uid
     }
 
     /// Its group, whole.
-    pub fn gid_w(&self) -> Word {
+    pub fn gid(&self) -> Word {
         self.gid
     }
 
     /// The disk blocks its data takes.
-    pub fn blocks_w(&self) -> Word {
+    pub fn blocks(&self) -> Word {
         sys::from_i32(self.blocks)
     }
 
@@ -463,13 +463,13 @@ impl Permissions {
     /// The bits of `mode` there are: rwx for owner, group and others,
     /// and setuid, setgid and sticky (0o7777). One that no u32 holds is
     /// kept as all ones, unmasked, which `set_permissions` sends as -1
-    /// and the server refuses (E_INVAL), as `OpenOptions::mode_w`'s;
+    /// and the server refuses (E_INVAL), as `OpenOptions::mode`'s;
     /// rather than the bits it would be cut to, or masked to.
-    pub fn from_mode_w(mode: Word) -> Permissions {
+    pub fn from_mode(mode: Word) -> Permissions {
         mode.to_u32().map_or(Permissions(!0), |m| Permissions(m & sys::MODE_MAX as u32))
     }
 
-    pub fn mode_w(&self) -> Word {
+    pub fn mode(&self) -> Word {
         Word::new(self.0.into())
     }
 
@@ -491,17 +491,17 @@ impl Permissions {
 pub fn metadata<P: AsRef<[u8]>>(path: P) -> io::Result<Metadata> {
     let path = CPath::new(path.as_ref())?;
     let words: Words<{ sys::STAT as usize + 4 }> = Words::new();
-    FS.call(sys::FS_STAT, &[path.ptr(), words.ptr() as i32])?;
-    let time = |at: i32| SystemTime::from_unix_parts_w(words.word_w(at as usize), words.word_w(at as usize + 3));
+    FS.call_i32(sys::FS_STAT, &[path.ptr_i32(), words.addr() as i32])?;
+    let time = |at: i32| SystemTime::from_unix_parts(words.word(at as usize), words.word(at as usize + 3));
     Ok(Metadata {
-        ino: words.word(sys::ST_INO),
-        kind: FileType(words.word(sys::ST_TYPE)),
-        links: words.word(sys::ST_LINKS),
-        len: words.word(sys::ST_SIZE) as u64,
-        mode: words.word(sys::ST_MODE) as u32,
-        uid: words.word_w(index::ST_UID),
-        gid: words.word_w(index::ST_GID),
-        blocks: words.word(sys::ST_BLOCKS),
+        ino: words.word_i32(sys::ST_INO),
+        kind: FileType(words.word_i32(sys::ST_TYPE)),
+        links: words.word_i32(sys::ST_LINKS),
+        len: words.word_i32(sys::ST_SIZE) as u64,
+        mode: words.word_i32(sys::ST_MODE) as u32,
+        uid: words.word(index::ST_UID),
+        gid: words.word(index::ST_GID),
+        blocks: words.word_i32(sys::ST_BLOCKS),
         atime: time(sys::ST_ATIME),
         mtime: time(sys::ST_MTIME),
         ctime: time(sys::ST_CTIME),
@@ -512,16 +512,16 @@ pub fn metadata<P: AsRef<[u8]>>(path: P) -> io::Result<Metadata> {
 /// Give the file at `path` these permission bits (FS_CHMOD).
 pub fn set_permissions<P: AsRef<[u8]>>(path: P, perm: Permissions) -> io::Result<()> {
     let path = CPath::new(path.as_ref())?;
-    FS.call(sys::FS_CHMOD, &[path.ptr(), perm.0 as i32]).map(|_| ())
+    FS.call_i32(sys::FS_CHMOD, &[path.ptr_i32(), perm.0 as i32]).map(|_| ())
 }
 
 /// Give the file at `path` an owner and group (FS_CHOWN), as Unix's
 /// std::os::unix::fs::chown; None leaves one as it is. A negative id is
 /// E_INVAL.
-pub fn chown_w<P: AsRef<[u8]>>(path: P, uid: Option<Word>, gid: Option<Word>) -> io::Result<()> {
+pub fn chown<P: AsRef<[u8]>>(path: P, uid: Option<Word>, gid: Option<Word>) -> io::Result<()> {
     let path = CPath::new(path.as_ref())?;
     let id = |v: Option<Word>| v.unwrap_or(word::KEEP_ID);
-    FS.call_w(word::FS_CHOWN, &[path.ptr_w(), id(uid), id(gid)]).map(|_| ())
+    FS.call(word::FS_CHOWN, &[path.ptr(), id(uid), id(gid)]).map(|_| ())
 }
 
 /// The times `set_times` gives a file: each one left as it is unless set.
@@ -555,13 +555,13 @@ pub fn set_times<P: AsRef<[u8]>>(path: P, times: FileTimes) -> io::Result<()> {
     let mut words: Words<{ 12 + 4 }> = Words::new();
     for (at, t) in [(0, times.accessed), (6, times.modified)] {
         let (secs, nanos) = match t {
-            Some(t) => (t.unix_seconds_w(), t.subsec_nanos_w()),
+            Some(t) => (t.unix_seconds(), t.subsec_nanos()),
             None => (Word::ZERO, Word::new(sys::UTIME_OMIT.into())),
         };
-        words.set_word_w(at, secs);
-        words.set_word_w(at + 3, nanos);
+        words.set_word(at, secs);
+        words.set_word(at + 3, nanos);
     }
-    FS.call(sys::FS_UTIMES, &[path.ptr(), words.ptr() as i32]).map(|_| ())
+    FS.call_i32(sys::FS_UTIMES, &[path.ptr_i32(), words.addr() as i32]).map(|_| ())
 }
 
 /// Set both times of the file at `path` to now (touch).
@@ -572,7 +572,7 @@ pub fn touch_now<P: AsRef<[u8]>>(path: P) -> io::Result<()> {
         words.set_word_i64(at, 0);
         words.set_word_i64(at + 3, sys::UTIME_NOW as i64);
     }
-    FS.call(sys::FS_UTIMES, &[path.ptr(), words.ptr() as i32]).map(|_| ())
+    FS.call_i32(sys::FS_UTIMES, &[path.ptr_i32(), words.addr() as i32]).map(|_| ())
 }
 
 /// Whether `path` names anything.
@@ -605,7 +605,7 @@ pub fn write<P: AsRef<[u8]>, C: AsRef<[u8]>>(path: P, contents: C) -> io::Result
 
 fn path_call(op: i32, path: &[u8]) -> io::Result<()> {
     let path = CPath::new(path)?;
-    FS.call(op, &[path.ptr()]).map(|_| ())
+    FS.call_i32(op, &[path.ptr_i32()]).map(|_| ())
 }
 
 pub fn remove_file<P: AsRef<[u8]>>(path: P) -> io::Result<()> {
@@ -638,15 +638,15 @@ impl DirBuilder {
 
     /// The permission bits of the directory, less the umask, as std's
     /// `DirBuilderExt::mode`. The file server judges it, as for a file,
-    /// and one no u32 holds as `OpenOptions::mode_w` keeps it.
-    pub fn mode_w(&mut self, mode: Word) -> &mut Self {
+    /// and one no u32 holds as `OpenOptions::mode` keeps it.
+    pub fn mode(&mut self, mode: Word) -> &mut Self {
         self.mode = mode.to_u32().unwrap_or(!0);
         self
     }
 
     pub fn create<P: AsRef<[u8]>>(&self, path: P) -> io::Result<()> {
         let path = CPath::new(path.as_ref())?;
-        FS.call(sys::FS_MKDIR, &[path.ptr(), self.mode as i32]).map(|_| ())
+        FS.call_i32(sys::FS_MKDIR, &[path.ptr_i32(), self.mode as i32]).map(|_| ())
     }
 }
 
@@ -654,16 +654,16 @@ impl DirBuilder {
 /// permission bits a file or directory it makes never gets. A negative
 /// mask is refused here as one past UMASK_MAX is: -1 is KEEP_ID, which
 /// the server would read as "do not set".
-pub fn umask_w(mask: Word) -> io::Result<Word> {
+pub fn umask(mask: Word) -> io::Result<Word> {
     if mask < Word::ZERO || mask > word::UMASK_MAX {
-        return Err(io::Error::from_raw_w(word::E_INVAL));
+        return Err(io::Error::from_raw(word::E_INVAL));
     }
-    FS.call_w(word::FS_UMASK, &[mask])
+    FS.call(word::FS_UMASK, &[mask])
 }
 
 /// This process's umask, as it is (FS_UMASK with KEEP_ID).
-pub fn get_umask_w() -> io::Result<Word> {
-    FS.call_w(word::FS_UMASK, &[word::KEEP_ID])
+pub fn get_umask() -> io::Result<Word> {
+    FS.call(word::FS_UMASK, &[word::KEEP_ID])
 }
 
 /// Remove an empty directory.
@@ -675,12 +675,12 @@ pub fn remove_dir<P: AsRef<[u8]>>(path: P) -> io::Result<()> {
 pub fn rename<P: AsRef<[u8]>, Q: AsRef<[u8]>>(from: P, to: Q) -> io::Result<()> {
     let from = CPath::new(from.as_ref())?;
     let to = CPath::new(to.as_ref())?;
-    FS.call(sys::FS_RENAME, &[from.ptr(), to.ptr()]).map(|_| ())
+    FS.call_i32(sys::FS_RENAME, &[from.ptr_i32(), to.ptr_i32()]).map(|_| ())
 }
 
 /// Copy a file's contents to another: how many bytes, which always fit
 /// a word.
-pub fn copy_w<P: AsRef<[u8]>, Q: AsRef<[u8]>>(from: P, to: Q) -> io::Result<Word> {
+pub fn copy<P: AsRef<[u8]>, Q: AsRef<[u8]>>(from: P, to: Q) -> io::Result<Word> {
     let mut input = File::open(from)?;
     let mut output = File::create(to)?;
     io::copy(&mut input, &mut output).map(|n| Word::new(n.try_into().unwrap_or(0)))
@@ -715,7 +715,7 @@ impl DirEntry {
         &self.name
     }
 
-    pub fn ino_w(&self) -> Word {
+    pub fn ino(&self) -> Word {
         sys::from_i32(self.ino)
     }
 
@@ -775,30 +775,30 @@ pub struct FsStats {
 }
 
 impl FsStats {
-    pub fn blocks_w(&self) -> Word {
+    pub fn blocks(&self) -> Word {
         sys::from_i32(self.blocks)
     }
 
-    pub fn blocks_free_w(&self) -> Word {
+    pub fn blocks_free(&self) -> Word {
         sys::from_i32(self.blocks_free)
     }
 
-    pub fn inodes_w(&self) -> Word {
+    pub fn inodes(&self) -> Word {
         sys::from_i32(self.inodes)
     }
 
-    pub fn inodes_free_w(&self) -> Word {
+    pub fn inodes_free(&self) -> Word {
         sys::from_i32(self.inodes_free)
     }
 }
 
 pub fn statfs() -> io::Result<FsStats> {
     let words: Words<{ sys::STATFS as usize + 4 }> = Words::new();
-    FS.call(sys::FS_STATFS, &[words.ptr() as i32])?;
+    FS.call_i32(sys::FS_STATFS, &[words.addr() as i32])?;
     Ok(FsStats {
-        blocks: words.word(sys::SF_BLOCKS),
-        blocks_free: words.word(sys::SF_BFREE),
-        inodes: words.word(sys::SF_INODES),
-        inodes_free: words.word(sys::SF_IFREE),
+        blocks: words.word_i32(sys::SF_BLOCKS),
+        blocks_free: words.word_i32(sys::SF_BFREE),
+        inodes: words.word_i32(sys::SF_INODES),
+        inodes_free: words.word_i32(sys::SF_IFREE),
     })
 }

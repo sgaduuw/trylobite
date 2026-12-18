@@ -17,7 +17,7 @@ fn run() -> Word {
         Line::new().str("usage: fill PATH").eprint();
         return Word::ONE;
     };
-    let mut f = match OpenOptions::new().write(true).create(true).mode_w(Word::new(0o644)).open(path) {
+    let mut f = match OpenOptions::new().write(true).create(true).mode(Word::new(0o644)).open(path) {
         Ok(f) => f,
         Err(e) => {
             Line::new().str("fill: ").str(path).str(": ").error(&e).eprint();

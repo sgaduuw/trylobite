@@ -22,7 +22,7 @@
 use trynum::Word;
 use trystd::fs::File;
 use trystd::prelude::*;
-use trystd::sys::len_w;
+use trystd::sys::len;
 
 trystd::main!(run);
 
@@ -101,7 +101,7 @@ fn changes(a: &Text, b: &Text) -> Vec<Change> {
         eb -= 1;
     }
     let (unit, two) = (Word::ONE, Word::new(2));
-    let (n, m) = (len_w(ea - lo), len_w(eb - lo));
+    let (n, m) = (len(ea - lo), len(eb - lo));
     let max = n + m;
     // v[k + off] is the furthest x reached on diagonal k = x - y.
     let off = max + unit;

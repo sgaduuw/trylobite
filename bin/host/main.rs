@@ -26,7 +26,7 @@ fn run() -> Word {
         },
         _ => return usage(),
     };
-    if sys::IP.pid_w().is_err() {
+    if sys::IP.pid().is_err() {
         Line::new().str("host: no IP server").eprint();
         return Word::new(2);
     }

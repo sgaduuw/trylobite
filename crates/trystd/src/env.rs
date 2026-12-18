@@ -92,7 +92,7 @@ pub fn current_dir() -> io::Result<String> {
 
 /// The same into `buf`, without the heap: the path's bytes.
 pub fn current_dir_in(buf: &mut [u8]) -> io::Result<&[u8]> {
-    let n = FS.call(sys::FS_GETCWD, &[buf.as_mut_ptr() as i32, buf.len() as i32])?;
+    let n = FS.call_i32(sys::FS_GETCWD, &[buf.as_mut_ptr() as i32, buf.len() as i32])?;
     Ok(&buf[..n as usize])
 }
 
@@ -100,7 +100,7 @@ pub fn current_dir_in(buf: &mut [u8]) -> io::Result<&[u8]> {
 /// the children it starts from now on.
 pub fn set_current_dir<P: AsRef<[u8]>>(path: P) -> io::Result<()> {
     let path = CPath::new(path.as_ref())?;
-    FS.call(sys::FS_CHDIR, &[path.ptr()]).map(|_| ())
+    FS.call_i32(sys::FS_CHDIR, &[path.ptr_i32()]).map(|_| ())
 }
 
 /// The environment block this program made, once it has made one; until
@@ -188,7 +188,7 @@ pub fn vars() -> impl Iterator<Item = (String, String)> {
 pub fn set_var<K: AsRef<[u8]>, V: AsRef<[u8]>>(key: K, value: V) -> io::Result<()> {
     let (key, value) = (key.as_ref(), value.as_ref());
     if key.is_empty() || key.contains(&b'=') || key.contains(&0) || value.contains(&0) {
-        return Err(io::Error::from_raw_w(sys::word::E_INVAL));
+        return Err(io::Error::from_raw(sys::word::E_INVAL));
     }
     replace(key, Some(value))
 }
@@ -225,10 +225,10 @@ fn replace(key: &[u8], value: Option<&[u8]>) -> io::Result<()> {
     }
     new.push(0);
     if new.len() > sys::ENV_MAX as usize {
-        return Err(io::Error::from_raw_w(sys::word::E_2BIG));
+        return Err(io::Error::from_raw(sys::word::E_2BIG));
     }
     ENV_LOCK.lock();
-    let r = sys::check(sys::call(sys::SYS_ENVIRON, &[new.as_ptr() as i32]));
+    let r = sys::check_i32(sys::call_i32(sys::SYS_ENVIRON, &[new.as_ptr() as i32]));
     if r.is_ok() {
         // The old block goes only now that the kernel no longer names it.
         // SAFETY: ENV_LOCK is held, and no reference to BLOCK outlives

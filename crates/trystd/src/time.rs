@@ -2,7 +2,7 @@
 //! (SYS_MONOTONIC), for measuring how long something takes;
 //! `SystemTime::now()` reads the time of day (SYS_CLOCK), and
 //! `duration_since` measures from `UNIX_EPOCH` or any other moment.
-//! `step_clock_w` moves the time of day, for sbin/ntpd.
+//! `step_clock` moves the time of day, for sbin/ntpd.
 //!
 //! The time of day jumps when it is stepped; an `Instant` does not: it
 //! counts real time since the machine started, steadily, to the
@@ -36,10 +36,10 @@ impl Duration {
     /// `nanos` carried into `secs`, as std's. Panics if that is past
     /// `MAX` or below zero.
     pub fn new(secs: Word, nanos: Word) -> Duration {
-        let (mut carry, mut nanos) = (nanos / NANOS_W, nanos % NANOS_W);
+        let (mut carry, mut nanos) = (nanos / NANOS, nanos % NANOS);
         if nanos < Word::ZERO {
             carry = carry - Word::ONE;
-            nanos = nanos + NANOS_W;
+            nanos = nanos + NANOS;
         }
         match secs.checked_add(carry) {
             Some(secs) if secs >= Word::ZERO => Duration { secs, nanos },
@@ -91,8 +91,8 @@ impl Duration {
     pub fn checked_add(self, d: Duration) -> Option<Duration> {
         let mut secs = self.secs.checked_add(d.secs)?;
         let mut nanos = self.nanos + d.nanos;
-        if nanos >= NANOS_W {
-            nanos = nanos - NANOS_W;
+        if nanos >= NANOS {
+            nanos = nanos - NANOS;
             secs = secs.checked_add(Word::ONE)?;
         }
         Some(Duration { secs, nanos })
@@ -103,7 +103,7 @@ impl Duration {
         let mut secs = self.secs - d.secs; // both at least 0: no overflow
         let mut nanos = self.nanos - d.nanos;
         if nanos < Word::ZERO {
-            nanos = nanos + NANOS_W;
+            nanos = nanos + NANOS;
             secs = secs.checked_sub(Word::ONE)?; // -MAX less one would wrap
         }
         (secs >= Word::ZERO).then_some(Duration { secs, nanos })
@@ -135,8 +135,8 @@ pub struct Instant(Duration); // since the machine started
 impl Instant {
     /// Now, to the nanosecond.
     pub fn now() -> Instant {
-        let secs = sys::call_w(word::SYS_MONOTONIC, &[]);
-        Instant(Duration { secs, nanos: sys::more_w(0) })
+        let secs = sys::call(word::SYS_MONOTONIC, &[]);
+        Instant(Duration { secs, nanos: sys::more(0) })
     }
 
     /// How long after `earlier` this is; zero if `earlier` is later, as
@@ -242,8 +242,8 @@ impl SystemTime {
 
     /// Now, to the microsecond, from the real-time clock.
     pub fn now() -> SystemTime {
-        let secs = sys::call_w(word::SYS_CLOCK, &[]);
-        SystemTime { secs, nanos: sys::more_w(0) * Word::new(1000) }
+        let secs = sys::call(word::SYS_CLOCK, &[]);
+        SystemTime { secs, nanos: sys::more(0) * Word::new(1000) }
     }
 
     /// How long after `earlier` this is, or, if `earlier` is the later
@@ -264,8 +264,8 @@ impl SystemTime {
     pub fn checked_add(&self, d: Duration) -> Option<SystemTime> {
         let mut secs = self.secs.checked_add(d.secs)?;
         let mut nanos = self.nanos + d.nanos;
-        if nanos >= NANOS_W {
-            nanos = nanos - NANOS_W;
+        if nanos >= NANOS {
+            nanos = nanos - NANOS;
             secs = secs.checked_add(Word::ONE)?;
         }
         Some(SystemTime { secs, nanos })
@@ -275,7 +275,7 @@ impl SystemTime {
         let mut secs = self.secs.checked_sub(d.secs)?;
         let mut nanos = self.nanos - d.nanos;
         if nanos < Word::ZERO {
-            nanos = nanos + NANOS_W;
+            nanos = nanos + NANOS;
             secs = secs.checked_sub(Word::ONE)?;
         }
         Some(SystemTime { secs, nanos })
@@ -287,7 +287,7 @@ fn between(a: SystemTime, b: SystemTime) -> Duration {
     // Borrow first: a span can fit a word of seconds only after it.
     let (mut end, mut nanos) = (b.secs, b.nanos - a.nanos);
     if nanos < Word::ZERO {
-        nanos = nanos + NANOS_W;
+        nanos = nanos + NANOS;
         end = end - Word::ONE; // still a.secs or later: b is not earlier
     }
     // Past a word of seconds, the longest a Duration holds.
@@ -333,7 +333,7 @@ pub const MONTHS: [&str; 12] =
 
 impl Utc {
     /// The calendar moment `secs` seconds after the Unix epoch.
-    fn from_unix(secs: i64) -> Utc {
+    fn of_seconds(secs: i64) -> Utc {
         let days = secs.div_euclid(86_400);
         let rest = secs.rem_euclid(86_400) as u32;
         let (year, month, day) = civil_from_days(days);
@@ -352,11 +352,11 @@ impl Utc {
 
     /// The calendar moment of `t`, its fraction of a second dropped.
     pub fn from_system_time(t: SystemTime) -> Utc {
-        Utc::from_unix(t.secs.to_i64())
+        Utc::of_seconds(t.secs.to_i64())
     }
 
     /// Back to seconds since the Unix epoch.
-    fn to_unix(&self) -> i64 {
+    fn seconds(&self) -> i64 {
         days_from_civil(self.year, self.month, self.day) * 86_400
             + (self.hour * 3600 + self.minute * 60 + self.second) as i64
     }
@@ -390,42 +390,42 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
 
 // --- words (#221) -------------------------------------------------------------
 //
-// The `_w` forms take and give trynum's types. A SystemTime keeps words;
-// Utc works its calendar out in an i64 and gives its fields as words.
+// These take and give trynum's types. A SystemTime keeps words; Utc
+// works its calendar out in an i64 and gives its fields as words.
 
 /// A billion: nanoseconds in a second.
-const NANOS_W: Word = Word::new(1_000_000_000);
+const NANOS: Word = Word::new(1_000_000_000);
 
 impl SystemTime {
     /// Whole seconds since the Unix epoch, rounded down: what a Unix
     /// `time()` says. (Not in std, where this takes `duration_since`.)
-    /// Every time the clock or a `_w` form gives is a word; past a word,
+    /// Every time the clock or a form here gives is a word; past a word,
     /// the nearest end of it.
-    pub fn unix_seconds_w(&self) -> Word {
+    pub fn unix_seconds(&self) -> Word {
         self.secs
     }
 
     /// The moment `secs` whole seconds after the Unix epoch.
-    pub fn from_unix_seconds_w(secs: Word) -> SystemTime {
+    pub fn from_unix_seconds(secs: Word) -> SystemTime {
         SystemTime { secs, nanos: Word::ZERO }
     }
 
     /// The moment `secs` seconds and `nanos` nanoseconds after the
     /// epoch, as the file server keeps times. Nanoseconds outside 0 to
     /// 999,999,999 carry into the seconds, either way.
-    pub fn from_unix_parts_w(secs: Word, nanos: Word) -> SystemTime {
-        let (mut carry, mut rest) = (nanos / NANOS_W, nanos % NANOS_W);
+    pub fn from_unix_parts(secs: Word, nanos: Word) -> SystemTime {
+        let (mut carry, mut rest) = (nanos / NANOS, nanos % NANOS);
         if rest < Word::ZERO {
             carry = carry - Word::ONE;
-            rest = rest + NANOS_W;
+            rest = rest + NANOS;
         }
         // A carry past a word's end stops there.
         let secs = secs.checked_add(carry).unwrap_or(if carry < Word::ZERO { Word::MIN } else { Word::MAX });
         SystemTime { secs, nanos: rest }
     }
 
-    /// The nanoseconds past `unix_seconds_w`.
-    pub fn subsec_nanos_w(&self) -> Word {
+    /// The nanoseconds past `unix_seconds`.
+    pub fn subsec_nanos(&self) -> Word {
         self.nanos
     }
 }
@@ -436,60 +436,60 @@ impl SystemTime {
 /// cannot set the clock. Only a process init started may
 /// (PermissionDenied for the rest): the servers and the programs
 /// /etc/init names, such as sbin/ntpd.
-pub fn step_clock_w(micros: DWord) -> crate::io::Result<()> {
+pub fn step_clock(micros: DWord) -> crate::io::Result<()> {
     let million = DWord::from(Word::new(1_000_000));
     // Both toward 0, so of one sign, as the kernel takes them.
     let (secs, us) = (micros / million, micros % million);
-    let secs = secs.to_word().ok_or_else(|| crate::io::Error::from_raw_w(word::E_INVAL))?;
-    sys::check_w(sys::call_w(word::SYS_STEPCLOCK, &[secs, us.words().1])).map(|_| ())
+    let secs = secs.to_word().ok_or_else(|| crate::io::Error::from_raw(word::E_INVAL))?;
+    sys::check(sys::call(word::SYS_STEPCLOCK, &[secs, us.words().1])).map(|_| ())
 }
 
 impl Utc {
     /// The calendar moment `secs` seconds after the Unix epoch.
-    pub fn from_unix_w(secs: Word) -> Utc {
-        Utc::from_unix(secs.to_i64())
+    pub fn from_unix(secs: Word) -> Utc {
+        Utc::of_seconds(secs.to_i64())
     }
 
-    /// Back to seconds since the Unix epoch, as `unix_seconds_w`.
-    pub fn to_unix_w(&self) -> Word {
-        clamp(self.to_unix())
+    /// Back to seconds since the Unix epoch, as `unix_seconds`.
+    pub fn to_unix(&self) -> Word {
+        clamp(self.seconds())
     }
 
-    /// The year as a word, as `unix_seconds_w`: any year of a word's
+    /// The year as a word, as `unix_seconds`: any year of a word's
     /// seconds is one.
-    pub fn year_w(&self) -> Word {
+    pub fn year(&self) -> Word {
         clamp(self.year)
     }
 
     /// The month, 1 to 12, as a word.
-    pub fn month_w(&self) -> Word {
+    pub fn month(&self) -> Word {
         Word::new(self.month.into())
     }
 
     /// The day of the month, 1 to 31, as a word.
-    pub fn day_w(&self) -> Word {
+    pub fn day(&self) -> Word {
         Word::new(self.day.into())
     }
 
-    pub fn hour_w(&self) -> Word {
+    pub fn hour(&self) -> Word {
         Word::new(self.hour.into())
     }
 
-    pub fn minute_w(&self) -> Word {
+    pub fn minute(&self) -> Word {
         Word::new(self.minute.into())
     }
 
-    pub fn second_w(&self) -> Word {
+    pub fn second(&self) -> Word {
         Word::new(self.second.into())
     }
 
     /// 0 (Sunday) to 6, as a word.
-    pub fn weekday_w(&self) -> Word {
+    pub fn weekday(&self) -> Word {
         Word::new(self.weekday.into())
     }
 
     /// The day of the year, 1 to 366, as a word.
-    pub fn yday_w(&self) -> Word {
+    pub fn yday(&self) -> Word {
         Word::new(self.yday.into())
     }
 }
@@ -589,11 +589,11 @@ mod tests {
 
     // SystemTimes as (seconds, nanoseconds) since the epoch.
     fn at(secs: Word, nanos: i64) -> SystemTime {
-        SystemTime::from_unix_parts_w(secs, Word::new(nanos))
+        SystemTime::from_unix_parts(secs, Word::new(nanos))
     }
 
     fn since_epoch(t: SystemTime) -> (i64, i64) {
-        (t.unix_seconds_w().to_i64(), t.subsec_nanos_w().to_i64())
+        (t.unix_seconds().to_i64(), t.subsec_nanos().to_i64())
     }
 
     /// A SystemTime is a word of seconds: past either end, adding or
@@ -634,9 +634,9 @@ mod tests {
     /// whose nanoseconds are 0 to 999,999,999, as the struct promises.
     #[test]
     fn a_stat_time_past_a_second_of_nanoseconds_carries() {
-        let t = SystemTime::from_unix_parts_w(Word::ZERO, Word::new(1_500_000_000));
+        let t = SystemTime::from_unix_parts(Word::ZERO, Word::new(1_500_000_000));
         assert_eq!(since_epoch(t), (1, 500_000_000));
-        let t = SystemTime::from_unix_parts_w(Word::ZERO, Word::new(-1));
+        let t = SystemTime::from_unix_parts(Word::ZERO, Word::new(-1));
         assert_eq!(since_epoch(t), (-1, 999_999_999));
     }
 }

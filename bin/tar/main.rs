@@ -269,7 +269,7 @@ impl Tar<'_> {
                 return Ok(false);
             }
         };
-        if Some(meta.ino_w()) == self.archive_ino {
+        if Some(meta.ino()) == self.archive_ino {
             // As GNU tar: a note, not a failure.
             Line::new().str("tar: ").bytes(path).str(": is the archive; not dumped").eprint();
             return Ok(false);
@@ -289,12 +289,12 @@ impl Tar<'_> {
         if self.verbose {
             self.say(&name);
         }
-        let (kind, size) = if meta.is_dir() { (DIRECTORY, Word::ZERO) } else { (REGULAR, meta.len_w()) };
-        octal(&mut h, MODE, meta.mode_w());
-        octal(&mut h, UID, meta.uid_w().max(Word::ZERO));
-        octal(&mut h, GID, meta.gid_w().max(Word::ZERO));
+        let (kind, size) = if meta.is_dir() { (DIRECTORY, Word::ZERO) } else { (REGULAR, meta.len()) };
+        octal(&mut h, MODE, meta.mode());
+        octal(&mut h, UID, meta.uid().max(Word::ZERO));
+        octal(&mut h, GID, meta.gid().max(Word::ZERO));
         octal(&mut h, SIZE, size);
-        octal(&mut h, MTIME, meta.modified().map_or(Word::ZERO, |t| t.unix_seconds_w().max(Word::ZERO)));
+        octal(&mut h, MTIME, meta.modified().map_or(Word::ZERO, |t| t.unix_seconds().max(Word::ZERO)));
         h[TYPEFLAG] = kind;
         h[MAGIC.0..MAGIC.0 + MAGIC.1].copy_from_slice(b"ustar\x0000");
         let sum = checksum(&h);
@@ -461,7 +461,7 @@ impl Tar<'_> {
             }
         }
         if let Some(m) = whole {
-            if let Err(e) = fs::DirBuilder::new().mode_w(self::mode(bits(m) & index::UMASK_MAX)).create(path) {
+            if let Err(e) = fs::DirBuilder::new().mode(self::mode(bits(m) & index::UMASK_MAX)).create(path) {
                 if !fs::metadata(path).is_ok_and(|m| m.is_dir()) {
                     self.complain(path, &e);
                 }
@@ -477,7 +477,7 @@ impl Tar<'_> {
         let mut open = OpenOptions::new();
         open.write(true).create(true).truncate(true);
         if let Some(m) = read_octal(h, MODE) {
-            open.mode_w(mode(bits(m) & index::UMASK_MAX));
+            open.mode(mode(bits(m) & index::UMASK_MAX));
         }
         let mut file = match open.open(path) {
             Ok(f) => Some(f),
@@ -511,11 +511,11 @@ fn restore(h: &Header, path: &[u8]) {
     if let Some(m) = read_octal(h, MODE) {
         // As GNU tar does: a directory keeps the setgid bit it inherited
         // from a setgid parent, so what goes in it takes that group too.
-        let kept = fs::metadata(path).map_or(0, |m| if m.is_dir() { bits(m.mode_w()) & index::MODE_SETGID } else { 0 });
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode_w(mode(bits(m) | kept)));
+        let kept = fs::metadata(path).map_or(0, |m| if m.is_dir() { bits(m.mode()) & index::MODE_SETGID } else { 0 });
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode(bits(m) | kept)));
     }
     if let Some(secs) = read_octal(h, MTIME) {
-        let t = SystemTime::from_unix_seconds_w(secs);
+        let t = SystemTime::from_unix_seconds(secs);
         let _ = fs::set_times(path, fs::FileTimes::new().set_modified(t));
     }
 }
@@ -561,7 +561,7 @@ fn run() -> Word {
         } else {
             match File::create(archive) {
                 Ok(f) => {
-                    tar.archive_ino = fs::metadata(archive).ok().map(|m| m.ino_w());
+                    tar.archive_ino = fs::metadata(archive).ok().map(|m| m.ino());
                     Archive::File(f)
                 }
                 Err(e) => {

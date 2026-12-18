@@ -20,7 +20,7 @@ fn run() -> Word {
         Line::new().str("shadowgrab: no /etc/shadow").eprint();
         return Word::new(2);
     };
-    let before = before.ino_w();
+    let before = before.ino();
     loop {
         if let Ok(mut f) = OpenOptions::new().write(true).open(NEW) {
             // Held. Wait for passwd to rename it over /etc/shadow, then
@@ -31,7 +31,7 @@ fn run() -> Word {
             return Word::ZERO;
         }
         if let Ok(now) = fs::metadata(SHADOW) {
-            if now.ino_w() != before {
+            if now.ino() != before {
                 sayln!("shadowgrab: refused");
                 return Word::ZERO;
             }

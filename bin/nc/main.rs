@@ -57,7 +57,7 @@ fn run() -> Word {
     let Some(port) = port_of(port) else {
         return usage();
     };
-    if sys::IP.pid_w().is_err() {
+    if sys::IP.pid().is_err() {
         Line::new().str("nc: no IP server").eprint();
         return Word::new(2);
     }
@@ -116,7 +116,7 @@ fn listen(port: Word) -> Result<(), Failure> {
 
 fn talk(to: Ipv4Addr, port: Word) -> Result<(), Failure> {
     let mut socket = UdpSocket::bind(at(Ipv4Addr::UNSPECIFIED, Word::ZERO)?)?;
-    socket.set_read_timeout_ticks_w(Some(WAIT))?;
+    socket.set_read_timeout_ticks(Some(WAIT))?;
     let to = at(to, port)?;
     let mut send = [0u8; net::DATAGRAM_MAX];
     let mut got = [0u8; net::DATAGRAM_MAX];
@@ -176,5 +176,5 @@ fn port_of(s: &str) -> Option<Word> {
 /// The address of `ip` and `port`; port_of has checked the port, so
 /// E_INVAL only if it had not.
 fn at(ip: Ipv4Addr, port: Word) -> io::Result<SocketAddrV4> {
-    SocketAddrV4::new_w(ip, port).ok_or(io::Error::from_raw_w(sys::word::E_INVAL))
+    SocketAddrV4::new(ip, port).ok_or(io::Error::from_raw(sys::word::E_INVAL))
 }

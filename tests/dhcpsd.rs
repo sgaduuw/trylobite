@@ -24,7 +24,7 @@ fn run() -> io::Result<Word> {
     };
     let refuse = args.next() == Some("nak");
     let mut socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 67))?;
-    socket.set_read_timeout_ticks_w(Some(IDLE))?;
+    socket.set_read_timeout_ticks(Some(IDLE))?;
     let mut m = [0u8; 576];
     loop {
         let n = match socket.recv_from(&mut m) {

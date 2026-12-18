@@ -20,15 +20,15 @@ trystd::main!(run);
 const TRIES: usize = 64;
 
 fn run() -> Word {
-    let me = process::id_w();
-    let Some(parent) = os::process_w(me).and_then(|p| p.parent_w()) else {
+    let me = process::id();
+    let Some(parent) = os::process(me).and_then(|p| p.parent()) else {
         return Word::ONE;
     };
-    let Ok(mine) = users::cred_w(None) else { return Word::ONE };
+    let Ok(mine) = users::cred(None) else { return Word::ONE };
     let _ = Line::new().str("svckill running").print();
     let mut tries = 0usize;
     loop {
-        if signal::kill_w(parent, word::SIGKILL).is_ok() {
+        if signal::kill(parent, word::SIGKILL).is_ok() {
             sayln!("svckill killed ", parent);
             return Word::ZERO;
         }
@@ -44,6 +44,6 @@ fn run() -> Word {
 /// Whether svcd (`parent`) has started another service and has a real
 /// user id other than `ruid`: the moment has passed.
 fn past(me: Word, parent: Word, ruid: Word) -> bool {
-    let sibling = os::processes_w().any(|(pid, p)| pid != me && p.parent_w() == Some(parent));
-    sibling && users::cred_w(Some(parent)).is_ok_and(|c| c.ruid != ruid)
+    let sibling = os::processes().any(|(pid, p)| pid != me && p.parent() == Some(parent));
+    sibling && users::cred(Some(parent)).is_ok_and(|c| c.ruid != ruid)
 }

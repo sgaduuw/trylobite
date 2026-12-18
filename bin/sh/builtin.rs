@@ -86,7 +86,7 @@ fn exit(sh: &mut Shell, args: &[Arg]) -> Word {
             }
         },
     };
-    process::exit_w(code)
+    process::exit(code)
 }
 
 /// A decimal number, perhaps negative, that a status, a process or a
@@ -159,7 +159,7 @@ fn ls(_: &mut Shell, args: &[Arg]) -> Word {
         if meta.is_dir() {
             out.b(name).c(b'/');
         } else {
-            out.n(meta.len_w()).c(b' ').b(name);
+            out.n(meta.len()).c(b' ').b(name);
         }
         out.nl();
     }
@@ -252,7 +252,7 @@ fn cd(sh: &mut Shell, args: &[Arg]) -> Word {
 /// then inherits, as `cd` is.
 fn umask(_: &mut Shell, args: &[Arg]) -> Word {
     let Some(text) = arg(args, 1) else {
-        return match fs::get_umask_w() {
+        return match fs::get_umask() {
             Ok(mask) => {
                 let mut out = Out::new(sys::word::STDOUT);
                 for place in [512, 64, 8, 1] {
@@ -278,7 +278,7 @@ fn umask(_: &mut Shell, args: &[Arg]) -> Word {
         Out::err().b(b"sh: umask: not a mode: ").b(text).nl();
         return SYNTAX;
     }
-    match fs::umask_w(mask) {
+    match fs::umask(mask) {
         Ok(_) => Word::ZERO,
         Err(e) => fail(b"umask", &e),
     }
@@ -488,7 +488,7 @@ impl<'a> Test<'a> {
                     b'e' => Some(fs::metadata(b).is_ok()),
                     b'f' => Some(fs::metadata(b).is_ok_and(|m| m.is_file())),
                     b'd' => Some(fs::metadata(b).is_ok_and(|m| m.is_dir())),
-                    b's' => Some(fs::metadata(b).is_ok_and(|m| m.len_w() > Word::ZERO)),
+                    b's' => Some(fs::metadata(b).is_ok_and(|m| m.len() > Word::ZERO)),
                     _ => None,
                 };
                 if let Some(r) = r {
@@ -728,7 +728,7 @@ fn kill(sh: &mut Shell, args: &[Arg]) -> Word {
     let text = |k: usize| core::str::from_utf8(arg(args, k).unwrap_or(b"")).unwrap_or("");
     let parse = |s: &str| match parse_number(s.as_bytes()) {
         Some(n) => (Word::ZERO..sys::word::NSIG).contains(&n).then_some(n),
-        None => signal::by_name_w(s),
+        None => signal::by_name(s),
     };
     let mut sig = sys::word::SIGTERM;
     let mut first = 1;
@@ -737,7 +737,7 @@ fn kill(sh: &mut Shell, args: &[Arg]) -> Word {
             let mut out = Out::new(sys::word::STDOUT);
             let mut n = Word::ONE;
             while n < sys::word::NSIG {
-                if let Some(name) = signal::name_w(n) {
+                if let Some(name) = signal::name(n) {
                     if n < Word::new(10) {
                         out.c(b' ');
                     }
@@ -785,7 +785,7 @@ fn kill(sh: &mut Shell, args: &[Arg]) -> Word {
             }
         } else {
             match parse_number(&a.text) {
-                Some(pid) => signal::kill_w(pid, sig).map(|_| ()).map_err(|e| match e.raw_os_error() {
+                Some(pid) => signal::kill(pid, sig).map(|_| ()).map_err(|e| match e.raw_os_error() {
                     Some(sys::E_NOPROC) => &b"no such process"[..],
                     Some(sys::E_PERM) => &b"not allowed"[..],
                     _ => &b"cannot signal it"[..],

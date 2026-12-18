@@ -13,11 +13,11 @@ const AT: &str = "10.0.0.2:7071";
 const N: usize = 6;
 
 fn bad() -> io::Error {
-    io::Error::from_raw_w(trystd::sys::word::E_INVAL)
+    io::Error::from_raw(trystd::sys::word::E_INVAL)
 }
 
 fn run() -> io::Result<()> {
-    let listener = TcpListener::bind_with_limit_w(AT, trystd::sys::len_w(N))?;
+    let listener = TcpListener::bind_with_limit(AT, trystd::sys::len(N))?;
     let mut mine = Vec::new();
     let mut theirs = Vec::new();
     // Connects and accepts go one at a time, so the Nth of each are a pair.

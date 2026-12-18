@@ -39,7 +39,7 @@ fn run() -> Word {
         k += Word::ONE;
     }
     for h in handles {
-        let tid = h.id_w();
+        let tid = h.id();
         let found = match h.join() {
             Ok(found) => found,
             Err(_) => {
@@ -80,7 +80,7 @@ fn count(tally: &Mutex<Tally>, below: Word, k: Word, step: Word) -> Word {
             // Now and then, so the lock is taken while others work.
             let mut t = tally.lock().unwrap_or_else(PoisonError::into_inner);
             t.primes += batch;
-            if let Some(h) = (thread::hart_w() + Word::new(4)).to_usize().and_then(|h| t.harts.get_mut(h)) {
+            if let Some(h) = (thread::hart() + Word::new(4)).to_usize().and_then(|h| t.harts.get_mut(h)) {
                 *h = true;
             }
             batch = Word::ZERO;

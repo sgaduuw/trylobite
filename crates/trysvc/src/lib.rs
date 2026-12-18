@@ -126,5 +126,5 @@ pub fn valid_name(name: &[u8]) -> bool {
 /// SIGKILL: about 3 seconds, the time a daemon needs to close what it
 /// has open. Here, not in svcd, because svctl waits GRACE and a little
 /// more for a stop to show before it says it did not. A double word, as
-/// `trystd::sys::ticks_w` gives the time.
+/// `trystd::sys::ticks` gives the time.
 pub const GRACE: DWord = DWord::new(3_000_000);

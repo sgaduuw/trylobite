@@ -35,7 +35,7 @@ fn run() -> Word {
             return usage();
         }
     }
-    let secs = at.unwrap_or_else(|| SystemTime::now().unix_seconds_w());
+    let secs = at.unwrap_or_else(|| SystemTime::now().unix_seconds());
     // Written whole, not through a Line: a FORMAT can make more than a
     // Line holds.
     let mut said = render(format, secs);
@@ -74,7 +74,7 @@ fn put<P: Piece>(out: &mut Vec<u8>, piece: P) {
 /// is taken a byte at a time: a % and its letter are ASCII, and any
 /// other byte, of a code point past ASCII too, is kept as it is.
 fn render(format: &str, secs: Word) -> Vec<u8> {
-    let t = Utc::from_unix_w(secs);
+    let t = Utc::from_unix(secs);
     let hundred = Word::new(100);
     let mut out = Vec::new();
     let mut bytes = format.bytes();
@@ -84,31 +84,31 @@ fn render(format: &str, secs: Word) -> Vec<u8> {
             continue;
         }
         match bytes.next() {
-            Some(b'Y') => put(&mut out, t.year_w()),
-            Some(b'y') => put(&mut out, Pad0((t.year_w() % hundred + hundred) % hundred, 2)),
-            Some(b'm') => put(&mut out, Pad0(t.month_w(), 2)),
-            Some(b'd') => put(&mut out, Pad0(t.day_w(), 2)),
-            Some(b'e') => put(&mut out, Right(t.day_w(), 2)),
-            Some(b'j') => put(&mut out, Pad0(t.yday_w(), 3)),
-            Some(b'H') => put(&mut out, Pad0(t.hour_w(), 2)),
-            Some(b'M') => put(&mut out, Pad0(t.minute_w(), 2)),
-            Some(b'S') => put(&mut out, Pad0(t.second_w(), 2)),
+            Some(b'Y') => put(&mut out, t.year()),
+            Some(b'y') => put(&mut out, Pad0((t.year() % hundred + hundred) % hundred, 2)),
+            Some(b'm') => put(&mut out, Pad0(t.month(), 2)),
+            Some(b'd') => put(&mut out, Pad0(t.day(), 2)),
+            Some(b'e') => put(&mut out, Right(t.day(), 2)),
+            Some(b'j') => put(&mut out, Pad0(t.yday(), 3)),
+            Some(b'H') => put(&mut out, Pad0(t.hour(), 2)),
+            Some(b'M') => put(&mut out, Pad0(t.minute(), 2)),
+            Some(b'S') => put(&mut out, Pad0(t.second(), 2)),
             Some(b's') => put(&mut out, secs),
-            Some(b'a') => put(&mut out, t.weekday_w().to_usize().and_then(|d| WEEKDAYS.get(d)).copied().unwrap_or("?")),
-            Some(b'b') => put(&mut out, t.month_w().to_usize().and_then(|m| MONTHS.get(m - 1)).copied().unwrap_or("?")),
+            Some(b'a') => put(&mut out, t.weekday().to_usize().and_then(|d| WEEKDAYS.get(d)).copied().unwrap_or("?")),
+            Some(b'b') => put(&mut out, t.month().to_usize().and_then(|m| MONTHS.get(m - 1)).copied().unwrap_or("?")),
             Some(b'F') => {
-                put(&mut out, t.year_w());
+                put(&mut out, t.year());
                 put(&mut out, "-");
-                put(&mut out, Pad0(t.month_w(), 2));
+                put(&mut out, Pad0(t.month(), 2));
                 put(&mut out, "-");
-                put(&mut out, Pad0(t.day_w(), 2));
+                put(&mut out, Pad0(t.day(), 2));
             }
             Some(b'T') => {
-                put(&mut out, Pad0(t.hour_w(), 2));
+                put(&mut out, Pad0(t.hour(), 2));
                 put(&mut out, ":");
-                put(&mut out, Pad0(t.minute_w(), 2));
+                put(&mut out, Pad0(t.minute(), 2));
                 put(&mut out, ":");
-                put(&mut out, Pad0(t.second_w(), 2));
+                put(&mut out, Pad0(t.second(), 2));
             }
             Some(b'Z') => out.extend_from_slice(b"UTC"),
             Some(b'n') => out.push(b'\n'),

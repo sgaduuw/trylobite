@@ -162,7 +162,7 @@ pub fn read_private(text: &[u8]) -> io::Result<(SigningKey, String)> {
 /// own ssh reads.
 pub fn write_private(key: &SigningKey, comment: &str) -> String {
     let public = key.verifying_key();
-    let check = trystd::random::u32_w();
+    let check = trystd::random::u32();
     let mut pair = [0u8; 64];
     pair[..32].copy_from_slice(&key.to_bytes());
     pair[32..].copy_from_slice(public.as_bytes());

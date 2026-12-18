@@ -80,15 +80,15 @@ fn millis_to_the_microsecond_below_4000_seconds() {
 
 #[test]
 fn error_writes_its_description() {
-    for e in [Error::from_raw_w(sys::word::E_NOENT), Error::new(ErrorKind::Other, "custom why")] {
+    for e in [Error::from_raw(sys::word::E_NOENT), Error::new(ErrorKind::Other, "custom why")] {
         assert_eq!(Line::new().error(&e).as_bytes(), e.description().as_bytes());
     }
     let e = Error::new(ErrorKind::Other, "custom why");
     assert_eq!(text(Line::new().str("x: ").error(&e)), "x: custom why");
     // The kernel's one code with no name says its number, as Display
     // does (#223); a code no one returns says none.
-    assert_eq!(text(Line::new().error(&Error::from_raw_w(sys::word::E_AGAIN))), "system error -27");
-    assert_eq!(text(Line::new().error(&Error::from_raw_w(Word::new(-77)))), "system error");
+    assert_eq!(text(Line::new().error(&Error::from_raw(sys::word::E_AGAIN))), "system error -27");
+    assert_eq!(text(Line::new().error(&Error::from_raw(Word::new(-77)))), "system error");
 }
 
 #[test]

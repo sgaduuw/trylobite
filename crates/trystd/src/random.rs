@@ -8,14 +8,14 @@ use trynum::B32;
 use crate::sys;
 
 /// 32 random bits, as a binary value: random bits are binary by nature.
-pub fn u32_w() -> B32 {
+pub fn u32() -> B32 {
     B32::from_le_bytes(array())
 }
 
 /// Fill `buf` with random bytes.
 pub fn fill(buf: &mut [u8]) {
     for chunk in buf.chunks_mut(4) {
-        let bits = (sys::call(sys::SYS_RANDOM, &[]) as u32).to_le_bytes();
+        let bits = (sys::call_i32(sys::SYS_RANDOM, &[]) as u32).to_le_bytes();
         chunk.copy_from_slice(&bits[..chunk.len()]);
     }
 }

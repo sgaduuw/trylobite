@@ -99,7 +99,7 @@ fn run() -> Word {
 fn serve_all() -> Word {
     // A pipe or connection whose other end has gone is an error to see,
     // not a signal that ends us.
-    let _ = signal::signal_w(sys::word::SIGPIPE, signal::Handler::Catch(|_| {}));
+    let _ = signal::signal(sys::word::SIGPIPE, signal::Handler::Catch(|_| {}));
     let (mut port, mut count, mut inetd) = (PORT, None, false);
     let (mut host_key, mut authorized) = (String::from(HOST_KEY), String::from(AUTHORIZED_KEYS));
     let mut args = env::args().skip(1);
@@ -126,12 +126,12 @@ fn serve_all() -> Word {
             return Word::ONE;
         };
         // One connection, standard input, from the listening sshd.
-        let stream = TcpStream::from_fd(trystd::fs::OwnedFd::from_raw_w(sys::word::STDIN));
+        let stream = TcpStream::from_fd(trystd::fs::OwnedFd::from_raw(sys::word::STDIN));
         let _ = stream.as_fd().set_inherit(false);
         connection(Arc::new(stream), &key, &authorized);
         return Word::ZERO;
     }
-    let Some(at) = SocketAddrV4::new_w(Ipv4Addr::UNSPECIFIED, port) else {
+    let Some(at) = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port) else {
         return usage();
     };
     let listener = match TcpListener::bind(at) {
@@ -349,7 +349,7 @@ fn by_password(r: &mut Reader, account: Option<&User>) -> io::Result<bool> {
     let change = r.bool()?;
     let typed = r.string()?;
     let hash = account
-        .filter(|a| a.uid != users::ROOT_W)
+        .filter(|a| a.uid != users::ROOT)
         .and_then(|a| users::shadow_hash(&a.name))
         .filter(|h| !h.is_empty());
     let good = password::verify(typed, hash.as_deref().unwrap_or(NO_HASH));
@@ -375,8 +375,8 @@ fn is_authorized(key: &VerifyingKey, path: &str, user: &User) -> bool {
     let Ok(meta) = fs::metadata(path) else {
         return false;
     };
-    let owner = meta.uid_w();
-    if (owner != user.uid && owner != users::ROOT_W) || mode_bits(meta.mode_w()) & WRITABLE_BY_OTHERS != B32::default() {
+    let owner = meta.uid();
+    if (owner != user.uid && owner != users::ROOT) || mode_bits(meta.mode()) & WRITABLE_BY_OTHERS != B32::default() {
         Line::new().str("sshd: ").str(path).str(": not trusted: must be ").str(&user.name).str("'s or root's and writable by no one else").eprint();
         return false;
     }
@@ -396,7 +396,7 @@ struct Login {
 /// Become `user` for good, in their home: what their session runs,
 /// None if this process cannot become them.
 fn become_user(user: &User) -> Option<Login> {
-    if users::geteuid_w() != user.uid {
+    if users::geteuid() != user.uid {
         if let Err(e) = users::become_user(user) {
             Line::new().str("sshd: cannot become ").str(&user.name).str(": ").error(&e).eprint();
             return None;
@@ -508,7 +508,7 @@ fn session(link: &Arc<Link>, rx: &mut Receiver, login: &Login) -> io::Result<()>
                 link.close();
                 if let Some(prog) = &program {
                     // It may still run: the client is gone.
-                    let _ = signal::kill_w(prog.pid, sys::word::SIGHUP);
+                    let _ = signal::kill(prog.pid, sys::word::SIGHUP);
                 }
                 if let Some(out) = output.take() {
                     let _ = out.join();
@@ -540,7 +540,7 @@ fn start(login: &Login, command: Option<&[u8]>, pty: bool) -> io::Result<(Progra
         cmd.arg("-c").arg(core::str::from_utf8(c).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "command is not UTF-8"))?);
     }
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::from(out_write)).stderr(Stdio::from(err_write)).spawn()?;
-    let program = Program { pid: child.id_w(), input: child.stdin.take(), pty };
+    let program = Program { pid: child.id(), input: child.stdin.take(), pty };
     Ok((program, child, File::from_fd(out_read)))
 }
 
@@ -551,7 +551,7 @@ fn carry_output(link: &Arc<Link>, mut child: Child, out: File, pty: bool) -> io:
     thread::Builder::new().stack_size(thread::DEFAULT_STACK).spawn(move || {
         carry(&link, &out, pty);
         let code = match child.wait() {
-            Ok(s) => s.code_w().unwrap_or(Word::new(255)),
+            Ok(s) => s.code().unwrap_or(Word::new(255)),
             Err(_) => Word::new(255),
         };
         let mut status = Writer::new();
@@ -617,9 +617,9 @@ fn type_in(prog: &mut Program, data: &[u8]) {
 /// Send SIGINT to what shell `pid` runs: false if it runs nothing.
 fn interrupt(pid: Word) -> bool {
     let mut any = false;
-    for (child, p) in os::processes_w() {
-        if p.parent_w() == Some(pid) {
-            let _ = signal::kill_w(child, sys::word::SIGINT);
+    for (child, p) in os::processes() {
+        if p.parent() == Some(pid) {
+            let _ = signal::kill(child, sys::word::SIGINT);
             any = true;
         }
     }

@@ -20,7 +20,7 @@ fn copy() -> io::Result<()> {
     let mut buf = [0u8; 243];
     let mut from = Word::ZERO;
     loop {
-        let (n, next) = os::read_log_w(&mut buf, from)?;
+        let (n, next) = os::read_log(&mut buf, from)?;
         if n == 0 {
             return out.flush();
         }

@@ -87,7 +87,7 @@ struct Disk {
 
 /// Window `k`'s centre, as the disk server takes it.
 fn centre(k: usize) -> Word {
-    word::V_BLOCK + word::PAGE * sys::len_w(k)
+    word::V_BLOCK + word::PAGE * sys::len(k)
 }
 
 impl Disk {
@@ -128,14 +128,14 @@ impl Store for Disk {
         }
         let k = (0..NS).min_by_key(|&k| self.w[k].used).unwrap_or(0);
         if !self.w[k].made {
-            let r = sys::call_w(word::SYS_WINDOW, &[sys::len_w(k)]);
+            let r = sys::call(word::SYS_WINDOW, &[sys::len(k)]);
             if r < Word::ZERO {
                 return Err(self.refuse(r));
             }
             self.w[k].made = true;
         }
         self.w[k].block = NONE; // nothing, unless the read works
-        match FS.call_w(word::FS_BLOCK, &[b, centre(k)]) {
+        match FS.call(word::FS_BLOCK, &[b, centre(k)]) {
             Ok(r) if r == Word::ZERO => {}
             Ok(r) => return Err(self.refuse(r)),
             Err(e) => return Err(self.refuse(e.raw_os_error().map_or(word::E_IO, |c| Word::new(c.into())))),
@@ -195,7 +195,7 @@ impl Store for Disk {
 /// finding for E_IO, else the error's own description.
 fn why_not(fs: &mut Fs<Disk>, e: tryfs::Error) -> core::result::Result<check::CheckError, &'static str> {
     if e != E_IO {
-        return Err(io::Error::from_raw_w(e).description());
+        return Err(io::Error::from_raw(e).description());
     }
     Ok(check::why_not_mounted(fs))
 }
@@ -216,7 +216,7 @@ fn filesystem() -> &'static mut Fs<Disk> {
     let p = unsafe { alloc_zeroed(Layout::new::<Fs<Disk>>()) } as *mut Fs<Disk>;
     if p.is_null() {
         esayln!("fsck: no memory");
-        trystd::process::exit_w(CANNOT);
+        trystd::process::exit(CANNOT);
     }
     // SAFETY: p is the zeroed allocation above, sized and aligned for an
     // Fs<Disk> and held by nothing else. The store is written first; the
@@ -249,7 +249,7 @@ fn run() -> Word {
             }
         }
     }
-    if FS.pid_w().is_err() {
+    if FS.pid().is_err() {
         esayln!("fsck: no file server");
         return CANNOT;
     }

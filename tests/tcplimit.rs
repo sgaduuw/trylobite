@@ -78,12 +78,12 @@ static MOVED: AtomicU32 = AtomicU32::new(0);
 /// A check that did not come out as it should: the program fails.
 fn wrong(what: &str) -> io::Error {
     esayln!("tcplimit: ", what);
-    io::Error::from_raw_w(sys::word::E_INVAL)
+    io::Error::from_raw(sys::word::E_INVAL)
 }
 
 /// ADDR at `port`.
 fn at(port: Word) -> io::Result<SocketAddrV4> {
-    SocketAddrV4::new_w(ADDR, port).ok_or_else(|| wrong("no such port"))
+    SocketAddrV4::new(ADDR, port).ok_or_else(|| wrong("no such port"))
 }
 
 fn full<T>(r: &io::Result<T>) -> bool {
@@ -100,7 +100,7 @@ fn wait_for(flag: &AtomicU32, tries: usize, what: &str) -> io::Result<()> {
         if flag.load(Ordering::Acquire) != 0 {
             return Ok(());
         }
-        thread::sleep_ticks_w(STEP);
+        thread::sleep_ticks(STEP);
     }
     Err(wrong(what))
 }
@@ -109,7 +109,7 @@ fn wait_for(flag: &AtomicU32, tries: usize, what: &str) -> io::Result<()> {
 /// once main says GO.
 fn hold(port: Word, limit: Word) -> thread::JoinHandle<io::Result<()>> {
     thread::spawn(move || {
-        let l = TcpListener::bind_with_limit_w(at(port)?, limit)?;
+        let l = TcpListener::bind_with_limit(at(port)?, limit)?;
         set(&READY);
         wait_for(&GO, PARK, "no go")?;
         drop(l);
@@ -129,7 +129,7 @@ fn connect_aside(port: Word) -> thread::JoinHandle<io::Result<TcpStream>> {
 
 /// The connect aside has not come back after WAIT: its SYN was dropped.
 fn still_waiting(what: &str) -> io::Result<()> {
-    thread::sleep_ticks_w(WAIT);
+    thread::sleep_ticks(WAIT);
     if DONE.load(Ordering::Acquire) != 0 {
         return Err(wrong(what));
     }
@@ -144,7 +144,7 @@ fn pair(listener: &TcpListener, port: Word) -> io::Result<(TcpStream, TcpStream)
 }
 
 fn limit() -> io::Result<()> {
-    let listener = TcpListener::bind_with_limit_w(at(A)?, Word::new(2))?;
+    let listener = TcpListener::bind_with_limit(at(A)?, Word::new(2))?;
     let (c, s) = pair(&listener, A)?;
     let _waiting = TcpStream::connect(at(A)?)?; // not accepted: it counts too
     let third = connect_aside(A);
@@ -167,13 +167,13 @@ fn default() -> io::Result<()> {
 
 fn reserve() -> io::Result<()> {
     let a = thread::spawn(|| -> io::Result<()> {
-        let a = TcpListener::bind_with_limit_w(at(A)?, Word::new(20))?;
+        let a = TcpListener::bind_with_limit(at(A)?, Word::new(20))?;
         set(&READY);
         let _ = a.accept()?;
         Ok(())
     });
     wait_for(&READY, TRIES, "A was not listened on")?;
-    let b = TcpListener::bind_with_limit_w(at(B)?, Word::new(8))?;
+    let b = TcpListener::bind_with_limit(at(B)?, Word::new(8))?;
     let mut pairs = Vec::new();
     for _ in 0..4 {
         pairs.push(pair(&b, B)?);
@@ -197,7 +197,7 @@ fn reserve() -> io::Result<()> {
             Ok(c) => break c,
             Err(e) if e.kind() == io::ErrorKind::StorageFull && tries < TRIES => {
                 tries += 1;
-                thread::sleep_ticks_w(STEP);
+                thread::sleep_ticks(STEP);
             }
             Err(e) => return Err(e),
         }
@@ -208,8 +208,8 @@ fn reserve() -> io::Result<()> {
 fn overcommit() -> io::Result<()> {
     let a = hold(A, Word::new(20));
     wait_for(&READY, TRIES, "A was not listened on")?;
-    let b = TcpListener::bind_with_limit_w(at(B)?, Word::new(4))?;
-    if !full(&TcpListener::bind_with_limit_w(at(C)?, Word::new(9))) {
+    let b = TcpListener::bind_with_limit(at(B)?, Word::new(4))?;
+    if !full(&TcpListener::bind_with_limit(at(C)?, Word::new(9))) {
         return Err(wrong("a limit of 9 beside 20 was not refused"));
     }
     let _p = pair(&b, B)?; // the refused listen left B as it was
@@ -220,7 +220,7 @@ fn overcommit() -> io::Result<()> {
 fn release() -> io::Result<()> {
     // Stopping gives it back at once, while the thread still runs.
     let t = thread::spawn(|| -> io::Result<()> {
-        let l = TcpListener::bind_with_limit_w(at(A)?, Word::new(24))?;
+        let l = TcpListener::bind_with_limit(at(A)?, Word::new(24))?;
         set(&READY);
         wait_for(&GO, PARK, "no go")?;
         drop(l);
@@ -228,12 +228,12 @@ fn release() -> io::Result<()> {
         wait_for(&BACK, PARK, "no word back")
     });
     wait_for(&READY, TRIES, "A was not listened on")?;
-    if !full(&TcpListener::bind_with_limit_w(at(B)?, Word::new(9))) {
+    if !full(&TcpListener::bind_with_limit(at(B)?, Word::new(9))) {
         return Err(wrong("9 fit beside 24"));
     }
     set(&GO);
     wait_for(&STOPPED, TRIES, "A was not stopped")?;
-    drop(TcpListener::bind_with_limit_w(at(B)?, Word::new(9))?);
+    drop(TcpListener::bind_with_limit(at(B)?, Word::new(9))?);
     set(&BACK);
     t.join()??;
 
@@ -242,26 +242,26 @@ fn release() -> io::Result<()> {
     READY.store(0, Ordering::Release);
     GO.store(0, Ordering::Release);
     let t = thread::spawn(|| -> io::Result<()> {
-        let l = TcpListener::bind_with_limit_w(at(A)?, Word::new(24))?;
+        let l = TcpListener::bind_with_limit(at(A)?, Word::new(24))?;
         set(&READY);
         wait_for(&GO, PARK, "no go")?;
         core::mem::forget(l);
         Ok(())
     });
     wait_for(&READY, TRIES, "A was not listened on again")?;
-    if !full(&TcpListener::bind_with_limit_w(at(B)?, Word::new(9))) {
+    if !full(&TcpListener::bind_with_limit(at(B)?, Word::new(9))) {
         return Err(wrong("9 fit beside 24 again"));
     }
     set(&GO);
     // Ended once join returns, and ipd hears of an end before any call
     // after it (receive takes notices first).
     t.join()??;
-    drop(TcpListener::bind_with_limit_w(at(B)?, Word::new(9))?);
+    drop(TcpListener::bind_with_limit(at(B)?, Word::new(9))?);
     Ok(())
 }
 
 fn closing() -> io::Result<()> {
-    let listener = TcpListener::bind_with_limit_w(at(A)?, Word::new(1))?;
+    let listener = TcpListener::bind_with_limit(at(A)?, Word::new(1))?;
     let (c, s) = pair(&listener, A)?;
     drop(c); // its FIN goes; the accepted end is still open
     let next = connect_aside(A);
@@ -275,9 +275,9 @@ fn outgoing() -> io::Result<()> {
     let listener = TcpListener::bind(at(A)?)?;
     let _out = TcpStream::connect(at(A)?)?;
     let (_s, from) = listener.accept()?;
-    let p = from.port_w(); // the outgoing connection's own port
+    let p = from.port(); // the outgoing connection's own port
     let t = thread::spawn(move || -> io::Result<()> {
-        let l = TcpListener::bind_with_limit_w(at(p)?, Word::new(1))?;
+        let l = TcpListener::bind_with_limit(at(p)?, Word::new(1))?;
         set(&READY);
         let _ = l.accept()?;
         Ok(())
@@ -290,7 +290,7 @@ fn outgoing() -> io::Result<()> {
 fn echo() -> io::Result<()> {
     let a = hold(A, Word::new(20));
     wait_for(&READY, TRIES, "A was not listened on")?;
-    let b = TcpListener::bind_with_limit_w(at(B)?, Word::new(8))?;
+    let b = TcpListener::bind_with_limit(at(B)?, Word::new(8))?;
     let mut pairs = Vec::new();
     for _ in 0..3 {
         pairs.push(pair(&b, B)?);
@@ -307,7 +307,7 @@ fn echo() -> io::Result<()> {
 
 fn orphan() -> io::Result<()> {
     let t = thread::spawn(|| -> io::Result<()> {
-        let a = TcpListener::bind_with_limit_w(at(A)?, Word::new(6))?;
+        let a = TcpListener::bind_with_limit(at(A)?, Word::new(6))?;
         set(&READY);
         let mut accepted = Vec::new();
         for _ in 0..6 {
@@ -316,7 +316,7 @@ fn orphan() -> io::Result<()> {
         set(&ACCEPTED);
         wait_for(&GO, PARK, "no go")?;
         // In place of A, so A's six accepted ends count to no listener.
-        let d = TcpListener::bind_with_limit_w(at(D)?, Word::new(20))?;
+        let d = TcpListener::bind_with_limit(at(D)?, Word::new(20))?;
         core::mem::forget(a); // dropped, it would stop D
         set(&MOVED);
         wait_for(&BACK, PARK, "no word back")?;
@@ -325,7 +325,7 @@ fn orphan() -> io::Result<()> {
         Ok(())
     });
     wait_for(&READY, TRIES, "A was not listened on")?;
-    let b = TcpListener::bind_with_limit_w(at(B)?, Word::new(1))?;
+    let b = TcpListener::bind_with_limit(at(B)?, Word::new(1))?;
     let mut clients = Vec::new();
     for _ in 0..6 {
         clients.push(TcpStream::connect(at(A)?)?);
@@ -336,7 +336,7 @@ fn orphan() -> io::Result<()> {
     still_waiting("a second connection got past B's limit of 1")?;
     set(&GO);
     wait_for(&MOVED, TRIES, "D was not listened on")?;
-    let more = TcpListener::bind_with_limit_w(at(B)?, Word::new(4))?;
+    let more = TcpListener::bind_with_limit(at(B)?, Word::new(4))?;
     core::mem::forget(b); // dropped, it would stop B
     // 15 entries in use (six pairs, B's pair, the connect aside's end),
     // 17 free; D holds 20 back and B 3, so B may take none: every free

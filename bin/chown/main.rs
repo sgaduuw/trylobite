@@ -45,7 +45,7 @@ fn run() -> Word {
     };
     let mut status = Word::ZERO;
     for file in args {
-        if let Err(e) = fs::chown_w(file, uid, gid) {
+        if let Err(e) = fs::chown(file, uid, gid) {
             Line::new().str("chown: ").str(file).str(": ").error(&e).eprint();
             status = Word::ONE;
         }

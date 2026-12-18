@@ -210,7 +210,7 @@ fn a_usize_is_decimal_and_a_byte_an_octet() {
 
 #[test]
 fn an_error_writes_what_line_error_writes() {
-    for e in [Error::from_raw_w(sys::word::E_NOENT), Error::new(ErrorKind::Other, "custom why")] {
+    for e in [Error::from_raw(sys::word::E_NOENT), Error::new(ErrorKind::Other, "custom why")] {
         assert_eq!(emitted(&e), text(Line::new().error(&e)));
         let mut said = Line::new();
         crate::say!(said; "wc: ", "a.txt", ": ", &e);

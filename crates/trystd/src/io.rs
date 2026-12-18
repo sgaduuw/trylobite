@@ -70,7 +70,7 @@ impl Error {
     /// The error for the kernel's (negative) error number `code`. The
     /// kernel's numbers are all small; one past an i32 cannot be one of
     /// them, so it is E_INVAL's.
-    pub fn from_raw_w(code: Word) -> Error {
+    pub fn from_raw(code: Word) -> Error {
         Error {
             repr: Repr::Os(code.to_i32().unwrap_or(sys::E_INVAL)),
         }
@@ -543,17 +543,17 @@ pub fn copy<R: Read + ?Sized, W: Write + ?Sized>(reader: &mut R, writer: &mut W)
 
 /// Read from descriptor `fd` into `buf`.
 pub(crate) fn read_fd(fd: i32, buf: &mut [u8]) -> Result<usize> {
-    let n = sys::call(
+    let n = sys::call_i32(
         sys::SYS_READ,
         &[fd, buf.as_mut_ptr() as i32, buf.len() as i32],
     );
-    sys::check(n).map(|n| n as usize)
+    sys::check_i32(n).map(|n| n as usize)
 }
 
 /// Write to descriptor `fd` from `buf`.
 pub(crate) fn write_fd(fd: i32, buf: &[u8]) -> Result<usize> {
-    let n = sys::call(sys::SYS_WRITE, &[fd, buf.as_ptr() as i32, buf.len() as i32]);
-    sys::check(n).map(|n| n as usize)
+    let n = sys::call_i32(sys::SYS_WRITE, &[fd, buf.as_ptr() as i32, buf.len() as i32]);
+    sys::check_i32(n).map(|n| n as usize)
 }
 
 /// The size of the terminal behind standard output, as `(columns, rows)`,
@@ -568,15 +568,15 @@ pub fn terminal_size() -> Option<(usize, usize)> {
 /// Whether descriptor `fd` is the console, as Unix's isatty: only the
 /// console answers IO_WINSIZE.
 pub fn is_terminal(fd: i32) -> bool {
-    sys::call(sys::SYS_IOCALL, &[fd, sys::IO_WINSIZE, 0, 0]) >= 0
+    sys::call_i32(sys::SYS_IOCALL, &[fd, sys::IO_WINSIZE, 0, 0]) >= 0
 }
 
 /// The same for descriptor `fd` (IO_WINSIZE).
 pub fn terminal_size_of(fd: i32) -> Option<(usize, usize)> {
-    if sys::call(sys::SYS_IOCALL, &[fd, sys::IO_WINSIZE, 0, 0]) < 0 {
+    if sys::call_i32(sys::SYS_IOCALL, &[fd, sys::IO_WINSIZE, 0, 0]) < 0 {
         return None;
     }
-    let (rows, columns) = (sys::more(0), sys::more(1));
+    let (rows, columns) = (sys::more_i32(0), sys::more_i32(1));
     (rows > 0 && columns > 0).then_some((columns as usize, rows as usize))
 }
 

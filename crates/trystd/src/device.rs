@@ -13,7 +13,7 @@
 use trynum::Word;
 
 use crate::io;
-use crate::sys::{self, ReceivedW, word};
+use crate::sys::{self, Received, word};
 
 /// Trytes a read gives at most, in one piece: a caller wanting more
 /// reads again, as for a pipe.
@@ -28,18 +28,18 @@ const HANDLE: Word = Word::ZERO;
 /// given, and how much (0, the end, for /dev/null). Fails only if the
 /// device cannot be registered: no grant, or another server has it.
 pub fn serve(mode: Word, mut fill: impl FnMut(&mut [u8]) -> usize) -> io::Result<()> {
-    sys::check_w(sys::call_w(word::SYS_IOCALL, &[word::DEV_FD, word::IO_MKDEV, mode]))?;
-    let fs = sys::FS.pid_w()?;
+    sys::check(sys::call(word::SYS_IOCALL, &[word::DEV_FD, word::IO_MKDEV, mode]))?;
+    let fs = sys::FS.pid()?;
     // The grant is no use to anyone else, and none of this program's
     // children (it has none) should hold it.
-    let _ = sys::call_w(word::SYS_CLOSE, &[word::DEV_FD]);
+    let _ = sys::call(word::SYS_CLOSE, &[word::DEV_FD]);
     let mut piece = [0u8; PIECE];
     loop {
-        let ReceivedW::Call { from, words: [op, handle, x, y] } = sys::receive_w() else {
+        let Received::Call { from, words: [op, handle, x, y] } = sys::receive() else {
             continue; // notices: a descriptor closed, which costs nothing here
         };
         let answer = if op == word::PASSED {
-            if handle == fs { sys::call_w(word::SYS_GIVE, &[from, HANDLE]) } else { word::E_PERM }
+            if handle == fs { sys::call(word::SYS_GIVE, &[from, HANDLE]) } else { word::E_PERM }
         } else if handle != HANDLE {
             word::E_BADF
         } else if op == word::IO_WRITE {
@@ -47,13 +47,13 @@ pub fn serve(mode: Word, mut fill: impl FnMut(&mut [u8]) -> usize) -> io::Result
         } else if op == word::IO_READ {
             let want = y.to_usize().unwrap_or(0).min(PIECE);
             let n = fill(&mut piece[..want]).min(want);
-            match sys::copy_out_w(from, &piece[..n], x) {
-                Ok(()) => sys::len_w(n),
+            match sys::copy_out(from, &piece[..n], x) {
+                Ok(()) => sys::len(n),
                 Err(_) => word::E_FAULT,
             }
         } else {
             word::E_INVAL
         };
-        let _ = sys::reply_w(from, answer);
+        let _ = sys::reply(from, answer);
     }
 }

@@ -40,7 +40,7 @@ fn try_it() -> io::Result<()> {
     let (Some(user), Some(password)) = (args.next(), args.next()) else {
         return Err(transport::error("usage: sshunimp USER PASSWORD"));
     };
-    let to = SocketAddrV4::new_w(Ipv4Addr::new(10, 0, 0, 2), Word::new(22)).ok_or(transport::error("bad port"))?;
+    let to = SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 2), Word::new(22)).ok_or(transport::error("bad port"))?;
     let stream = TcpStream::connect(to)?;
     let (Session { mut tx, mut rx, .. }, _) = transport::client(stream.into())?;
     let mut w = Writer::msg(SERVICE_REQUEST);

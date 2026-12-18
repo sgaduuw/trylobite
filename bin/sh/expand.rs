@@ -248,7 +248,7 @@ impl Shell {
         if let Some(name) = inner.strip_prefix(b"#") {
             if !name.is_empty() {
                 let n = self.lookup(name).map_or(0, |v| v.len());
-                return Value::Text(number(sys::len_w(n)));
+                return Value::Text(number(sys::len(n)));
             }
         }
         let n = inner.iter().take_while(|&&c| c.is_ascii_alphanumeric() || c == b'_').count();
@@ -300,9 +300,9 @@ impl Shell {
     fn special(&self, c: u8) -> Option<Vec<u8>> {
         match c {
             b'?' => Some(number(self.status)),
-            b'$' => Some(number(trystd::process::id_w())),
+            b'$' => Some(number(trystd::process::id())),
             b'!' => Some(self.last_bg.map(number).unwrap_or_default()),
-            b'#' => Some(number(sys::len_w(self.params.len()))),
+            b'#' => Some(number(sys::len(self.params.len()))),
             b'0' => Some(self.arg0.clone()),
             b'1'..=b'9' => Some(self.params.get((c - b'1') as usize).cloned().unwrap_or_default()),
             _ => None,

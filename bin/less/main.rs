@@ -516,7 +516,7 @@ fn run() -> Word {
         screen: Vec::new(),
     };
     // The keys are the pager's, Ctrl-C too.
-    let _ = console::set_foreground_w(None);
+    let _ = console::set_foreground(None);
     let mut input = Input { from, esc: false, cr: false };
     pager.out(b"\x1b[?1049h\x1b[2J");
     pager.draw();

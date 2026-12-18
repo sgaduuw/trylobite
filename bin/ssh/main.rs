@@ -68,7 +68,7 @@ fn run() -> Word {
 fn main_stack() -> Word {
     // A pipe or connection whose other end has gone is an error to see,
     // not a signal that ends us.
-    let _ = signal::signal_w(sys::word::SIGPIPE, signal::Handler::Catch(|_| {}));
+    let _ = signal::signal(sys::word::SIGPIPE, signal::Handler::Catch(|_| {}));
     let Some(o) = options() else {
         return usage();
     };
@@ -126,7 +126,7 @@ fn port(arg: &str) -> Option<Word> {
 
 fn connect(o: &Options) -> Result<Word, &'static str> {
     let addr = net::host_address(&o.host).map_err(|e| e.description())?;
-    let to = SocketAddrV4::new_w(addr, o.port).ok_or("bad port")?;
+    let to = SocketAddrV4::new(addr, o.port).ok_or("bad port")?;
     let stream = TcpStream::connect(to).map_err(|e| e.description())?;
     let (Session { mut tx, mut rx, id }, host_key) = transport::client(Arc::new(stream)).map_err(|e| e.description())?;
     if let Err(why) = check_host(o, &host_key) {
@@ -181,7 +181,7 @@ fn check_host(o: &Options, key: &VerifyingKey) -> Result<(), &'static str> {
     let saved = tryssh::make_parent(&path).and_then(|()| {
         // 644 at most, as OpenSSH: anyone may read it, but one who could
         // write it could vouch for any host's key.
-        let mut f = fs::File::options().append(true).create(true).mode_w(Word::new(0o644)).open(&path)?;
+        let mut f = fs::File::options().append(true).create(true).mode(Word::new(0o644)).open(&path)?;
         f.write_all(line.as_bytes())
     });
     let mut l = Line::new();
@@ -335,14 +335,14 @@ fn session(o: &Options, link: &Arc<Link>, rx: &mut Receiver) -> io::Result<Word>
     }
     if o.terminal {
         // Ctrl-C is a key for the other end now.
-        let _ = console::set_foreground_w(None);
+        let _ = console::set_foreground(None);
     }
     let keys = link.clone();
     let terminal = o.terminal;
     let _typing = thread::spawn(move || type_in(&keys, terminal));
     let code = read_out(link, rx, o.terminal);
     if o.terminal {
-        let _ = console::set_foreground_w(Some(process::id_w()));
+        let _ = console::set_foreground(Some(process::id()));
     }
     code
 }
@@ -456,9 +456,9 @@ fn type_in(link: &Link, terminal: bool) {
             if tilde {
                 tilde = false;
                 if b == b'.' {
-                    let _ = console::set_foreground_w(Some(process::id_w()));
+                    let _ = console::set_foreground(Some(process::id()));
                     let _ = io::stderr().write_all(b"\nConnection closed.\n");
-                    process::exit_w(FAILED);
+                    process::exit(FAILED);
                 }
                 if b != b'~' {
                     send.push(b'~');

@@ -28,7 +28,7 @@
 use trynum::{DWord, Word};
 use trystd::os::{self, HartInfo, ProcInfo, State, SysInfo};
 use trystd::prelude::*;
-use trystd::sys::{self, index, len_w, word};
+use trystd::sys::{self, index, len, word};
 use trystd::time::{self, SystemTime};
 
 trystd::main!(run);
@@ -52,7 +52,7 @@ fn run() -> Word {
     }
     let mut top = Top::new();
     let mut out = Screen::new();
-    let mut due = sys::ticks_w();
+    let mut due = sys::ticks();
     loop {
         top.sample();
         out.clear();
@@ -67,7 +67,7 @@ fn run() -> Word {
             }
         }
         due += PERIOD;
-        sys::sleep_until_w(due);
+        sys::sleep_until(due);
     }
 }
 
@@ -118,18 +118,18 @@ impl Top {
     fn sample(&mut self) {
         self.info = os::info();
         self.was_time = self.time;
-        self.time = self.info.time_w();
-        self.clock = SystemTime::now().unix_seconds_w();
+        self.time = self.info.time();
+        self.clock = SystemTime::now().unix_seconds();
         self.up = time::uptime().as_secs();
         let mut h = -word::HART_MAX;
         for k in 0..NHART {
             self.was_harts[k] = self.harts[k];
-            self.harts[k] = os::hart_w(h);
+            self.harts[k] = os::hart(h);
             h += Word::ONE;
         }
         for pid in 0..NPROC {
-            self.was_cpu[pid] = self.procs[pid].map_or(Word::ZERO, |p| p.cpu_w());
-            self.procs[pid] = os::process_w(len_w(pid));
+            self.was_cpu[pid] = self.procs[pid].map_or(Word::ZERO, |p| p.cpu());
+            self.procs[pid] = os::process(len(pid));
         }
     }
 
@@ -138,7 +138,7 @@ impl Top {
         self.summary(out);
         self.tasks(out);
         self.cpus(out);
-        let (pages, free) = (self.info.pages_w(), self.info.free_pages_w());
+        let (pages, free) = (self.info.pages(), self.info.free_pages());
         out.text(b"Mem   : ");
         out.num(pages, 6);
         out.text(b" pages total, ");
@@ -151,11 +151,11 @@ impl Top {
         let span = ticks(self.time, self.was_time);
         for (pid, p) in self.procs.iter().enumerate() {
             if let Some(p) = p {
-                let mut ran = p.cpu_w() - self.was_cpu[pid];
+                let mut ran = p.cpu() - self.was_cpu[pid];
                 if ran < Word::ZERO {
-                    ran = p.cpu_w(); // a new tenant of the slot
+                    ran = p.cpu(); // a new tenant of the slot
                 }
-                row(out, len_w(pid), p, tenths(ran, span));
+                row(out, len(pid), p, tenths(ran, span));
             }
         }
     }
@@ -177,7 +177,7 @@ impl Top {
         out.text(self.info.release().as_bytes());
         out.text(b", load average: ");
         let (one, hundred) = (word::LOAD_ONE, Word::new(100));
-        for (i, load) in self.info.load_w().into_iter().enumerate() {
+        for (i, load) in self.info.load().into_iter().enumerate() {
             let hundredths = (load * hundred + one / Word::new(2)) / one;
             out.num(hundredths / hundred, 0);
             out.byte(b'.');
@@ -202,7 +202,7 @@ impl Top {
         let words: [&[u8]; 5] = [b" total,", b" running,", b" ready,", b" waiting,", b" zombie\n"];
         out.text(b"Tasks:");
         for (n, what) in count.into_iter().zip(words) {
-            out.num(len_w(n), 4);
+            out.num(len(n), 4);
             out.text(what);
         }
     }
@@ -217,12 +217,12 @@ impl Top {
                 continue;
             };
             let (from, user, idle) = match self.was_harts[k] {
-                Some(was) if was.started_w() == now.started_w() => (was.time_w(), was.user_w(), was.idle_w()),
-                _ => (now.started_w(), Word::ZERO, Word::ZERO),
+                Some(was) if was.started() == now.started() => (was.time(), was.user(), was.idle()),
+                _ => (now.started(), Word::ZERO, Word::ZERO),
             };
-            let span = ticks(now.time_w(), from);
-            let us = tenths(now.user_w() - user, span);
-            let id = tenths(now.idle_w() - idle, span);
+            let span = ticks(now.time(), from);
+            let us = tenths(now.user() - user, span);
+            let id = tenths(now.idle() - idle, span);
             let sy = (Word::new(1000) - us - id).max(Word::ZERO);
             out.text(label);
             out.percent(us, 6);
@@ -261,7 +261,7 @@ fn tenths(mut part: Word, mut whole: Word) -> Word {
 /// and NAME (- for none).
 fn row(out: &mut Screen, pid: Word, p: &ProcInfo, cpu: Word) {
     out.num(pid, 5);
-    match p.parent_w() {
+    match p.parent() {
         None => out.text(b"     -"),
         Some(parent) => out.num(parent, 6),
     }
@@ -278,9 +278,9 @@ fn row(out: &mut Screen, pid: Word, p: &ProcInfo, cpu: Word) {
         State::Running => b" run    ",
         _ => b" ?      ",
     });
-    out.num(p.pages_w(), 6);
+    out.num(p.pages(), 6);
     out.percent(cpu, 7);
-    out.num(p.cpu_w(), 11);
+    out.num(p.cpu(), 11);
     out.byte(b' ');
     match p.name() {
         "" => out.byte(b'-'),

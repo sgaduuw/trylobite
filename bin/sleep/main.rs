@@ -28,7 +28,7 @@ fn run() -> Word {
     let ten = Word::new(10);
     let n = whole.bytes().fold(Word::ZERO, |t, b| t * ten + Word::from(b - b'0'));
     if rest.is_empty() {
-        thread::sleep_ticks_w(n);
+        thread::sleep_ticks(n);
         return Word::ZERO;
     }
     let (fraction, unit) = match rest.strip_prefix('.') {

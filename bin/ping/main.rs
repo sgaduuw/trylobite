@@ -36,7 +36,7 @@ fn run() -> Word {
         },
         _ => return usage(),
     };
-    if sys::IP.pid_w().is_err() {
+    if sys::IP.pid().is_err() {
         Line::new().str("ping: no IP server").eprint();
         return Word::new(2);
     }
@@ -54,7 +54,7 @@ fn run() -> Word {
     while seq < count {
         seq += Word::ONE;
         let sent = Instant::now();
-        match net::ping_w(to, seq % wrap, WAIT) {
+        match net::ping(to, seq % wrap, WAIT) {
             Ok(_) => {
                 let took = sent.elapsed();
                 replies += Word::ONE;

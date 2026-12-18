@@ -44,7 +44,7 @@ const PACE: Word = Word::new(500_000);
 /// A check that did not come out as it should: the program fails.
 fn wrong(what: &str) -> io::Error {
     esayln!("tcptimeout: ", what);
-    io::Error::from_raw_w(word::E_INVAL)
+    io::Error::from_raw(word::E_INVAL)
 }
 
 /// A connection to the listener, and its accepted end.
@@ -60,7 +60,7 @@ fn timed_out<T>(r: &io::Result<T>) -> bool {
 
 /// IO_TIMEOUT on descriptor `fd` itself, as the kernel takes it.
 fn raw_timeout(fd: Word, read: Word, write: Word) -> Word {
-    sys::call_w(word::SYS_IOCALL, &[fd, word::IO_TIMEOUT, read, write])
+    sys::call(word::SYS_IOCALL, &[fd, word::IO_TIMEOUT, read, write])
 }
 
 fn run() -> io::Result<()> {
@@ -125,14 +125,14 @@ fn run() -> io::Result<()> {
                 0 => return Ok(got),
                 n => got += n,
             }
-            thread::sleep_ticks_w(PACE);
+            thread::sleep_ticks(PACE);
         }
     });
-    let start = sys::ticks_w();
+    let start = sys::ticks();
     if writer.write(&big)? != BIG {
         return Err(wrong("write to a reader stopped"));
     }
-    if sys::ticks_w() - start <= DWord::from(DRAIN_LIMIT.as_secs()) * DWord::from(Word::new(1_000_000)) {
+    if sys::ticks() - start <= DWord::from(DRAIN_LIMIT.as_secs()) * DWord::from(Word::new(1_000_000)) {
         return Err(wrong("write to a reader within one limit"));
     }
     drop(writer);
@@ -142,12 +142,12 @@ fn run() -> io::Result<()> {
     sayln!("write drained");
 
     // raw: a negative limit, and a server that does not take IO_TIMEOUT.
-    if raw_timeout(client.as_fd().raw_w(), Word::new(-1), Word::ZERO) != word::E_INVAL {
+    if raw_timeout(client.as_fd().raw(), Word::new(-1), Word::ZERO) != word::E_INVAL {
         return Err(wrong("negative limit taken"));
     }
     sayln!("negative refused");
     let file = fs::File::open("/bin/tcptimeout")?;
-    if raw_timeout(file.as_fd().raw_w(), Word::new(1_000), Word::ZERO) != word::E_INVAL {
+    if raw_timeout(file.as_fd().raw(), Word::new(1_000), Word::ZERO) != word::E_INVAL {
         return Err(wrong("file took IO_TIMEOUT"));
     }
     sayln!("file refused");

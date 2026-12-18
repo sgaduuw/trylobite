@@ -41,7 +41,7 @@ fn run() -> Word {
                 // A session of the console's login: root's to start.
                 let name = args.next().unwrap_or("");
                 return match users::user_by_name(name) {
-                    Some(user) if users::geteuid_w() == users::ROOT_W => shell(&user),
+                    Some(user) if users::geteuid() == users::ROOT => shell(&user),
                     _ => Word::ONE,
                 };
             }
@@ -51,15 +51,15 @@ fn run() -> Word {
             }
         }
     }
-    if !fs::is_open_w(sys::word::STDIN) {
+    if !fs::is_open(sys::word::STDIN) {
         // Started by init: the console's first descriptor comes as 0.
         if let Ok(con) = console::open() {
-            let con = con.into_raw_w();
-            let _ = fs::dup2_w(con, sys::word::STDOUT);
-            let _ = fs::dup2_w(con, sys::word::STDERR);
+            let con = con.into_raw();
+            let _ = fs::dup2(con, sys::word::STDOUT);
+            let _ = fs::dup2(con, sys::word::STDERR);
         }
     }
-    if users::geteuid_w() != users::ROOT_W {
+    if users::geteuid() != users::ROOT {
         Line::new().str("login: must be run as root").eprint();
         return Word::ONE;
     }
@@ -124,7 +124,7 @@ fn shell(user: &users::User) -> Word {
         .env("SHELL", shell)
         .status();
     match status {
-        Ok(status) => status.code_w().unwrap_or(Word::ONE),
+        Ok(status) => status.code().unwrap_or(Word::ONE),
         Err(_) => {
             Line::new().str("login: cannot start ").str(shell).eprint();
             Word::ONE

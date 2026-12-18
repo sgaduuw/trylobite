@@ -16,7 +16,7 @@ fn run() -> Word {
         Line::new().str("df: no filesystem").eprint();
         return Word::new(2);
     };
-    let (blocks, free) = (s.blocks_w(), s.blocks_free_w());
+    let (blocks, free) = (s.blocks(), s.blocks_free());
     let used = blocks - free;
     // The share used, rounded up as Unix's df does.
     let share = if blocks > Word::ZERO { (used * Word::new(100) + blocks - Word::ONE) / blocks } else { Word::ZERO };
@@ -25,7 +25,7 @@ fn run() -> Word {
     let said = line.print().and_then(|()| {
         line.str("disk0      ").emit(Right(blocks, 9)).emit(Right(used, 9));
         line.emit(Right(free, 9)).emit(Right(share, 5)).byte(b'%');
-        line.emit(Right(s.inodes_w(), 9)).emit(Right(s.inodes_free_w(), 9)).str("  /");
+        line.emit(Right(s.inodes(), 9)).emit(Right(s.inodes_free(), 9)).str("  /");
         line.print()
     });
     Word::from(u8::from(said.is_err()))

@@ -32,7 +32,7 @@ fn number(s: &str) -> Option<Word> {
 fn parse_signal(s: &str) -> Option<Word> {
     match number(s) {
         Some(n) => (n < word::NSIG).then_some(n),
-        None => signal::by_name_w(s),
+        None => signal::by_name(s),
     }
 }
 
@@ -45,7 +45,7 @@ fn run() -> Word {
             // Every signal by number, as signal::NAMES lists them.
             let mut n = Word::ONE;
             while n < word::NSIG {
-                if let Some(name) = signal::name_w(n) {
+                if let Some(name) = signal::name(n) {
                     sayln!(Right(n, 2), " ", name);
                 }
                 n += Word::ONE;
@@ -77,7 +77,7 @@ fn run() -> Word {
         let Some(pid) = number(arg) else {
             return usage();
         };
-        if let Err(e) = signal::kill_w(pid, sig) {
+        if let Err(e) = signal::kill(pid, sig) {
             let why = match e.raw_os_error() {
                 Some(sys::E_NOPROC) => "no such process",
                 Some(sys::E_PERM) => "not allowed",
