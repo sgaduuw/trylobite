@@ -9,21 +9,20 @@ use trystd::prelude::*;
 
 trystd::main!(run);
 
-const PORT: u16 = 7071;
-const ADDR: &str = "10.0.0.2";
+const AT: &str = "10.0.0.2:7071";
 const N: usize = 6;
 
 fn bad() -> io::Error {
-    io::Error::from_raw(trystd::sys::E_INVAL)
+    io::Error::from_raw_w(trystd::sys::word::E_INVAL)
 }
 
 fn run() -> io::Result<()> {
-    let listener = TcpListener::bind_with_limit((ADDR, PORT), N as u32)?;
+    let listener = TcpListener::bind_with_limit_w(AT, trystd::sys::len_w(N))?;
     let mut mine = Vec::new();
     let mut theirs = Vec::new();
     // Connects and accepts go one at a time, so the Nth of each are a pair.
     for _ in 0..N {
-        mine.push(TcpStream::connect((ADDR, PORT))?);
+        mine.push(TcpStream::connect(AT)?);
         let (s, _) = listener.accept()?;
         theirs.push(s);
     }
@@ -41,6 +40,6 @@ fn run() -> io::Result<()> {
             return Err(bad());
         }
     }
-    println!("ok {N}");
+    sayln!("ok ", N);
     Ok(())
 }

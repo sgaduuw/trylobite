@@ -12,12 +12,12 @@ use trystd::prelude::*;
 
 trystd::main!(run);
 
-const PORT: u16 = 7070;
-const ADDR: &str = "10.0.0.2";
+const AT: &str = "10.0.0.2:7070";
 const N: usize = 3;
 
-fn text(i: usize) -> String {
-    format!("to {i}\n")
+/// What `i` is told: `to I`, a line.
+fn text(i: usize) -> Vec<u8> {
+    Line::new().str("to ").emit(i).byte(b'\n').as_bytes().to_vec()
 }
 
 /// Read the whole of one message, up to the newline.
@@ -30,30 +30,30 @@ fn line(s: &mut TcpStream) -> io::Result<String> {
             break;
         }
     }
-    String::from_utf8(got).map_err(|_| io::Error::from_raw(trystd::sys::E_INVAL))
+    String::from_utf8(got).map_err(|_| io::Error::from_raw_w(trystd::sys::word::E_INVAL))
 }
 
 /// Print what the threads read, in thread order, then ok.
 fn report(texts: &[String]) {
     for t in texts {
-        print!("{t}");
+        let _ = io::stdout().write_all(t.as_bytes());
     }
-    println!("ok");
+    sayln!("ok");
 }
 
 fn run() -> io::Result<()> {
-    let listener = TcpListener::bind((ADDR, PORT))?;
+    let listener = TcpListener::bind(AT)?;
 
     // Clients wait in reads, main accepts and answers.
     let mut clients = Vec::new();
     for i in 1..=N {
         clients.push(thread::spawn(move || -> io::Result<String> {
-            let mut s = TcpStream::connect((ADDR, PORT))?;
+            let mut s = TcpStream::connect(AT)?;
             // Who this is, as the accepts come in no order of ours.
-            s.write_all(format!("{i}\n").as_bytes())?;
+            s.write_all(Line::new().emit(i).byte(b'\n').as_bytes())?;
             let got = line(&mut s)?;
-            if got != text(i) {
-                return Err(io::Error::from_raw(trystd::sys::E_INVAL));
+            if got.as_bytes() != text(i) {
+                return Err(io::Error::from_raw_w(trystd::sys::word::E_INVAL));
             }
             Ok(got)
         }));
@@ -64,11 +64,11 @@ fn run() -> io::Result<()> {
         let who: usize = line(&mut s)?
             .trim_end()
             .parse()
-            .map_err(|_| io::Error::from_raw(trystd::sys::E_INVAL))?;
+            .map_err(|_| io::Error::from_raw_w(trystd::sys::word::E_INVAL))?;
         accepted.push((who, s));
     }
     for (who, s) in accepted.iter_mut().rev() {
-        s.write_all(text(*who).as_bytes())?;
+        s.write_all(&text(*who))?;
     }
     let mut texts = Vec::new();
     for c in clients {
@@ -82,18 +82,18 @@ fn run() -> io::Result<()> {
     let mut mine = Vec::new();
     let mut servers = Vec::new();
     for i in 1..=N {
-        mine.push(TcpStream::connect((ADDR, PORT))?);
+        mine.push(TcpStream::connect(AT)?);
         let (mut s, _) = listener.accept()?;
         servers.push(thread::spawn(move || -> io::Result<String> {
             let got = line(&mut s)?;
-            if got != text(i) {
-                return Err(io::Error::from_raw(trystd::sys::E_INVAL));
+            if got.as_bytes() != text(i) {
+                return Err(io::Error::from_raw_w(trystd::sys::word::E_INVAL));
             }
             Ok(got)
         }));
     }
     for (i, s) in mine.iter_mut().enumerate().rev() {
-        s.write_all(text(i + 1).as_bytes())?;
+        s.write_all(&text(i + 1))?;
     }
     let mut texts = Vec::new();
     for s in servers {

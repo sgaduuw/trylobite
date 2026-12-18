@@ -38,8 +38,6 @@ unsafe extern "C" {
     fn raw_word_put(address: usize, low: u32, high: i32);
     #[link_name = "ticks"]
     fn raw_ticks() -> u32;
-    #[link_name = "sleep_until"]
-    fn raw_sleep_until(low: u32, high: i32);
     #[link_name = "alarm_until"]
     fn raw_alarm_until(low: u32, high: i32);
     #[link_name = "argc"]
@@ -155,14 +153,9 @@ pub fn ticks_w() -> DWord {
     DWord::from_words(from_i32(more(1)), word)
 }
 
-/// Wait until the time CSR reaches `until` (SYS_SLEEP, absolute).
-pub fn sleep_until(until: i64) {
-    // SAFETY: sleep_until takes any time, as its two halves.
-    unsafe { raw_sleep_until(until as u32, (until >> 32) as i32) }
-}
-
-/// `sleep_until` with the time as a double word, its two words as the
-/// kernel takes them. call_w makes a call a signal cut short again.
+/// Wait until the time CSR reaches `until` (SYS_SLEEP, absolute), its
+/// two words as the kernel takes them. call_w makes a call a signal cut
+/// short again.
 pub fn sleep_until_w(until: DWord) {
     let (high, low) = until.words();
     call_w(word::SYS_SLEEP, &[low, high]);
@@ -171,7 +164,7 @@ pub fn sleep_until_w(until: DWord) {
 /// Have `receive` give a NOTE_ALARM notice once the time CSR reaches
 /// `until` (SYS_ALARM, absolute), in place of any alarm set before.
 pub fn alarm_until(until: i64) {
-    // SAFETY: as `sleep_until`'s.
+    // SAFETY: alarm_until takes any time, as its two halves.
     unsafe { raw_alarm_until(until as u32, (until >> 32) as i32) }
 }
 
@@ -487,12 +480,6 @@ impl<const T: usize> Words<T> {
     /// The same, whole, for a word past what an i32 holds.
     pub fn word_i64(&self, at: i32) -> i64 {
         word_at_i64(self.ptr() + at as usize)
-    }
-
-    /// The time in the words at offsets `low` and `high`, its low and
-    /// high words (a time is two: TIMEH_TICKS), as an i64.
-    pub fn time_i64(&self, low: i32, high: i32) -> i64 {
-        self.word_i64(high) * TIMEH_TICKS + self.word_i64(low)
     }
 
     /// Store `w` at offset `at`: words a call takes (utimes).

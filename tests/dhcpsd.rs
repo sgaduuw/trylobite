@@ -7,28 +7,29 @@
 //! for IDLE ticks. Its answers go to everyone, as a real server's do.
 #![no_std]
 
+use trynum::Word;
 use trystd::net::{Ipv4Addr, UdpSocket};
 use trystd::prelude::*;
 
 trystd::main!(run);
 
-const IDLE: u32 = 6_000_000;
+const IDLE: Word = Word::new(6_000_000);
 const OPTIONS: usize = 240;
 
-fn run() -> io::Result<i32> {
+fn run() -> io::Result<Word> {
     let mut args = env::args().skip(1);
     let Some(Ok(offered)) = args.next().map(|a| a.parse::<Ipv4Addr>()) else {
         Line::new().str("usage: dhcpsd ADDRESS [nak]").eprint();
-        return Ok(2);
+        return Ok(Word::new(2));
     };
     let refuse = args.next() == Some("nak");
     let mut socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 67))?;
-    socket.set_read_timeout_ticks(Some(IDLE))?;
+    socket.set_read_timeout_ticks_w(Some(IDLE))?;
     let mut m = [0u8; 576];
     loop {
         let n = match socket.recv_from(&mut m) {
             Ok((n, _)) => n,
-            Err(e) if e.kind() == io::ErrorKind::TimedOut => return Ok(0),
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => return Ok(Word::ZERO),
             Err(e) => return Err(e),
         };
         if n < OPTIONS + 3 || m[0] != 1 || m[OPTIONS] != 53 {

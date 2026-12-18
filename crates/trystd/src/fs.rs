@@ -697,25 +697,9 @@ impl DirBuilder {
 }
 
 /// Set this process's umask (FS_UMASK) and return the old one: the
-/// permission bits a file or directory it makes never gets.
-pub fn umask(mask: u32) -> io::Result<u32> {
-    // The client checks this one itself: u32::MAX as an i32 is KEEP_ID,
-    // which the server reads as "do not set", so it would quietly be a
-    // read. Anything else past UMASK_MAX the server refuses as well.
-    if mask > sys::UMASK_MAX as u32 {
-        return Err(io::Error::from_raw(sys::E_INVAL));
-    }
-    FS.call(sys::FS_UMASK, &[mask as i32]).map(|old| old as u32)
-}
-
-/// This process's umask, as it is (FS_UMASK with KEEP_ID).
-pub fn get_umask() -> io::Result<u32> {
-    FS.call(sys::FS_UMASK, &[sys::KEEP_ID]).map(|old| old as u32)
-}
-
-/// `umask` in words. A negative mask is refused here as one past
-/// UMASK_MAX is: -1 is KEEP_ID, which the server would read as "do not
-/// set".
+/// permission bits a file or directory it makes never gets. A negative
+/// mask is refused here as one past UMASK_MAX is: -1 is KEEP_ID, which
+/// the server would read as "do not set".
 pub fn umask_w(mask: Word) -> io::Result<Word> {
     if mask < Word::ZERO || mask > word::UMASK_MAX {
         return Err(io::Error::from_raw_w(word::E_INVAL));
@@ -723,6 +707,7 @@ pub fn umask_w(mask: Word) -> io::Result<Word> {
     FS.call_w(word::FS_UMASK, &[mask])
 }
 
+/// This process's umask, as it is (FS_UMASK with KEEP_ID).
 pub fn get_umask_w() -> io::Result<Word> {
     FS.call_w(word::FS_UMASK, &[word::KEEP_ID])
 }

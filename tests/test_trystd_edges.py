@@ -122,7 +122,7 @@ def test_integers_at_their_edges(shell):
     for v in EDGES:
         want += [f"word {v} {v} {as_i32(v)}", f"word_w {v}"]
     for lo, hi in PAIRS:
-        want += [f"time {lo} {hi} {hi * TIMEH_TICKS + lo}", "time_w same 1"]
+        want += [f"time {lo} {hi} {hi * TIMEH_TICKS + lo}"]
     want += ["trytes_w same 1", "sleep_until_w woke 1"]
     want += [f"utc {s} {calendar(s)} back {s}" for s in SECONDS]
     want += [f"utc_w {s} {calendar(s)} back {s}" for s in SECONDS]
@@ -147,7 +147,7 @@ def test_integers_at_their_edges(shell):
     # thread take the next free slots.
     want += ["pid 8 thread 8 group 8", "in child 9 parent 8", "child 9", "tid 10 10"]
     # process's word twins: past an i32 is refused, or a failure.
-    want += ["id_w same 1", "child id_w same 1"]
+    want += ["child id_w same 1"]
     want += ["signal_w 2^32 + 15 invalid argument"]
     want += ["exit_w 2^32 code_w 4294967296", "exit_w 2^32 not signalled 1"]
     want += ["Termination 2^32 code_w 4294967296"]

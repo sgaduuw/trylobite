@@ -14,21 +14,20 @@
 //! sees an acknowledgement that is already on its way.
 #![no_std]
 
-use trynum::Word;
+use trynum::{DWord, Word};
 use trystd::net::{TcpListener, TcpStream};
 use trystd::prelude::*;
-use trystd::sys;
+use trystd::sys::{self, word};
 use trystd::time::Duration;
 
 trystd::main!(run);
 
-const PORT: u16 = 7072;
-const ADDR: &str = "10.0.0.2";
+const AT: &str = "10.0.0.2:7072";
 /// More than the two rings of a looped connection hold, the writer's
 /// and the reader's (ipd's TBUF each), so the write waits.
 const BIG: usize = 400_000;
 /// Partial writes after the first before one must time out.
-const TRIES: u32 = 4;
+const TRIES: usize = 4;
 /// The write limit while the peer reads: well over the ticks ipd spends
 /// sending a window (about 1,000,000 before ISA 0.15's block copies,
 /// less since).
@@ -40,17 +39,17 @@ const DRAIN_LIMIT: Duration = Duration::from_secs(Word::new(2));
 /// 6,000,000 ticks (6,350,000 measured), three limits, however fast ipd
 /// moves them. Ticks, as the limit counts.
 const PIECE: usize = 19_683;
-const PACE: u32 = 500_000;
+const PACE: Word = Word::new(500_000);
 
 /// A check that did not come out as it should: the program fails.
 fn wrong(what: &str) -> io::Error {
-    eprintln!("tcptimeout: {what}");
-    io::Error::from_raw(sys::E_INVAL)
+    esayln!("tcptimeout: ", what);
+    io::Error::from_raw_w(word::E_INVAL)
 }
 
 /// A connection to the listener, and its accepted end.
 fn pair(listener: &TcpListener) -> io::Result<(TcpStream, TcpStream)> {
-    let client = TcpStream::connect((ADDR, PORT))?;
+    let client = TcpStream::connect(AT)?;
     let (server, _) = listener.accept()?;
     Ok((client, server))
 }
@@ -60,12 +59,12 @@ fn timed_out<T>(r: &io::Result<T>) -> bool {
 }
 
 /// IO_TIMEOUT on descriptor `fd` itself, as the kernel takes it.
-fn raw_timeout(fd: i32, read: i32, write: i32) -> i32 {
-    sys::call(sys::SYS_IOCALL, &[fd, sys::IO_TIMEOUT, read, write])
+fn raw_timeout(fd: Word, read: Word, write: Word) -> Word {
+    sys::call_w(word::SYS_IOCALL, &[fd, word::IO_TIMEOUT, read, write])
 }
 
 fn run() -> io::Result<()> {
-    let listener = TcpListener::bind((ADDR, PORT))?;
+    let listener = TcpListener::bind(AT)?;
     let (mut client, mut server) = pair(&listener)?;
     let mut b = [0u8; 1];
 
@@ -78,12 +77,12 @@ fn run() -> io::Result<()> {
     if !timed_out(&client.read(&mut b)) {
         return Err(wrong("read did not time out"));
     }
-    println!("read timed out");
+    sayln!("read timed out");
     server.write_all(b"x")?;
     if client.read(&mut b)? != 1 {
         return Err(wrong("read after"));
     }
-    println!("read after: {}", b[0] as char);
+    sayln!("read after: ", &b);
 
     // write: the peer never reads, so some goes in, then none. How much
     // each write gets in depends on how far the writer's ring has drained
@@ -97,7 +96,7 @@ fn run() -> io::Result<()> {
     if !partial(writer.write(&big)) {
         return Err(wrong("write was not partial"));
     }
-    println!("write partial");
+    sayln!("write partial");
     let mut tries = 0;
     loop {
         let r = writer.write(&big);
@@ -109,7 +108,7 @@ fn run() -> io::Result<()> {
             return Err(wrong("write did not time out"));
         }
     }
-    println!("write timed out");
+    sayln!("write timed out");
 
     // drain: the peer reads all it gets, a piece at a time with a pause
     // after each, so the write goes on for several limits, every part
@@ -126,32 +125,32 @@ fn run() -> io::Result<()> {
                 0 => return Ok(got),
                 n => got += n,
             }
-            thread::sleep_ticks(PACE);
+            thread::sleep_ticks_w(PACE);
         }
     });
-    let start = sys::ticks();
+    let start = sys::ticks_w();
     if writer.write(&big)? != BIG {
         return Err(wrong("write to a reader stopped"));
     }
-    if sys::ticks() - start <= DRAIN_LIMIT.as_secs().to_i64() * 1_000_000 {
+    if sys::ticks_w() - start <= DWord::from(DRAIN_LIMIT.as_secs()) * DWord::from(Word::new(1_000_000)) {
         return Err(wrong("write to a reader within one limit"));
     }
     drop(writer);
     if drain.join()?? != BIG {
         return Err(wrong("reader got less"));
     }
-    println!("write drained");
+    sayln!("write drained");
 
     // raw: a negative limit, and a server that does not take IO_TIMEOUT.
-    if raw_timeout(client.as_fd().raw(), -1, 0) != sys::E_INVAL {
+    if raw_timeout(client.as_fd().raw_w(), Word::new(-1), Word::ZERO) != word::E_INVAL {
         return Err(wrong("negative limit taken"));
     }
-    println!("negative refused");
+    sayln!("negative refused");
     let file = fs::File::open("/bin/tcptimeout")?;
-    if raw_timeout(file.as_fd().raw(), 1_000, 0) != sys::E_INVAL {
+    if raw_timeout(file.as_fd().raw_w(), Word::new(1_000), Word::ZERO) != word::E_INVAL {
         return Err(wrong("file took IO_TIMEOUT"));
     }
-    println!("file refused");
+    sayln!("file refused");
 
     // none: the read limit taken away, a read waits past it.
     client.set_read_timeout(None)?;
@@ -166,9 +165,9 @@ fn run() -> io::Result<()> {
     if client.read(&mut b)? != 1 || b[0] != b'y' {
         return Err(wrong("read after None"));
     }
-    println!("none waits");
+    sayln!("none waits");
     late.join()??;
 
-    println!("ok");
+    sayln!("ok");
     Ok(())
 }

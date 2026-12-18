@@ -8,7 +8,6 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt;
 
 use trynum::Word;
 
@@ -36,10 +35,6 @@ pub fn abort() -> ! {
 }
 
 /// This process's number.
-pub fn id() -> u32 {
-    sys::call(sys::SYS_GETPID, &[]) as u32
-}
-
 pub fn id_w() -> Word {
     sys::from_i32(sys::call(sys::SYS_GETPID, &[]))
 }
@@ -550,11 +545,6 @@ impl ExitStatus {
         self.killed().then(|| self.small())
     }
 
-    /// The trap cause that ended it, if it faulted.
-    pub fn fault(&self) -> Option<i32> {
-        (self.how == word::WAIT_FAULTED).then(|| self.small())
-    }
-
     /// The signal that stopped it, if it has not ended but stopped
     /// (`Child::wait_or_stop`; std's `ExitStatusExt::stopped_signal`).
     pub fn stopped(&self) -> Option<i32> {
@@ -571,6 +561,7 @@ impl ExitStatus {
         self.killed().then_some(self.code)
     }
 
+    /// The trap cause that ended it, if it faulted.
     pub fn fault_w(&self) -> Option<Word> {
         (self.how == word::WAIT_FAULTED).then_some(self.code)
     }
@@ -662,21 +653,6 @@ pub fn release_group_w(g: Word) -> io::Result<()> {
 /// (`set_children_group`).
 pub fn release_group(g: u32) -> io::Result<()> {
     sys::check(sys::call(sys::SYS_SETPGRP, &[sys::PGRP_RELEASE, g as i32])).map(|_| ())
-}
-
-impl fmt::Display for ExitStatus {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(code) = self.code() {
-            write!(f, "exit {code}")
-        } else if let Some(cause) = self.fault() {
-            write!(f, "fault {cause}")
-        } else {
-            match crate::signal::name(self.small()) {
-                Some(name) => write!(f, "killed by SIG{name}"),
-                None => write!(f, "killed by signal {}", self.small()),
-            }
-        }
-    }
 }
 
 /// What `output` collects.

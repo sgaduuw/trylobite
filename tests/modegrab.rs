@@ -8,28 +8,29 @@
 //! it outlives the chmod.
 #![no_std]
 
+use trynum::Word;
 use trystd::fs::{self, File, OpenOptions};
 use trystd::prelude::*;
 
 trystd::main!(run);
 
-fn run() -> i32 {
+fn run() -> Word {
     let Some(path) = env::args().nth(1) else {
         Line::new().str("usage: modegrab PATH").eprint();
-        return 2;
+        return Word::new(2);
     };
-    let mut least = u64::MAX;
+    let mut least = Word::MAX;
     loop {
         if let Ok(m) = fs::metadata(path) {
-            least = least.min(m.len());
+            least = least.min(m.len_w());
         }
         if OpenOptions::new().write(true).open(path).is_ok() || File::open(path).is_ok() {
-            let _ = Line::new().str("modegrab: held").print();
-            return 0;
+            sayln!("modegrab: held");
+            return Word::ZERO;
         }
         if fs::metadata("/done").is_ok() {
-            let _ = Line::new().str("modegrab: refused, least ").num(least as i64).print();
-            return 0;
+            sayln!("modegrab: refused, least ", least);
+            return Word::ZERO;
         }
     }
 }

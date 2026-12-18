@@ -23,12 +23,12 @@ fn hex(name: &str, bytes: &[u8]) {
     let _ = out.write_all(b"\n");
 }
 
-fn run() -> i32 {
+fn run() -> Word {
     hex("first", &random::array::<16>());
     let mut line = String::new();
     let _ = io::stdin().read_line(&mut line);
     thread::sleep(Duration::from_millis(Word::new(1100)));
     hex("second", &random::array::<16>());
     hex("many", &random::array::<1024>());
-    0
+    Word::ZERO
 }

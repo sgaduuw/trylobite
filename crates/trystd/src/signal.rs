@@ -5,10 +5,10 @@
 //!
 //! ```ignore
 //! static STOP: AtomicBool = AtomicBool::new(false);
-//! fn on_int(_: i32) {
+//! fn on_int(_: Word) {
 //!     STOP.store(true, Ordering::Relaxed);
 //! }
-//! signal::signal(signal::SIGINT, signal::Handler::Catch(on_int))?;
+//! signal::signal_w(sys::word::SIGINT, signal::Handler::Catch(on_int))?;
 //! while !STOP.load(Ordering::Relaxed) { /* work */ }
 //! ```
 //!
@@ -58,7 +58,7 @@ pub enum Handler {
     /// Nothing: it is thrown away.
     Ignore,
     /// Run this function with the signal's number.
-    Catch(fn(i32)),
+    Catch(fn(Word)),
 }
 
 /// The trap behind the signal a handler runs for, as the kernel's frame
@@ -139,7 +139,6 @@ pub fn name(sig: i32) -> Option<&'static str> {
 
 // `by_name`, `name` and `signal` in words (#221): a signal past an i32
 // has no name and is E_INVAL, rather than the one it would be cut to.
-// Handler::Catch keeps its fn(i32) until #223.
 
 pub fn by_name_w(name: &str) -> Option<Word> {
     by_name(name).map(sys::from_i32)
@@ -178,9 +177,9 @@ pub fn signal(sig: i32, handler: Handler) -> io::Result<Handler> {
     Ok(match was {
         sys::SIG_IGN => Handler::Ignore,
         sys::SIG_CATCH if old_f != 0 => {
-            // SAFETY: a slot holds 0 or a fn(i32)'s address, stored above
+            // SAFETY: a slot holds 0 or a fn(Word)'s address, stored above
             // from Handler::Catch, and this one is not 0.
-            Handler::Catch(unsafe { core::mem::transmute::<usize, fn(i32)>(old_f) })
+            Handler::Catch(unsafe { core::mem::transmute::<usize, fn(Word)>(old_f) })
         }
         _ => Handler::Default,
     })
@@ -208,11 +207,11 @@ extern "C" fn entry(sig: i32, frame: usize) -> ! {
 extern "C" fn run(sig: i32, frame: usize) -> ! {
     let f = HANDLERS.get(sig as usize).map_or(0, |s| s.load(Ordering::SeqCst));
     if f != 0 {
-        // SAFETY: as in `signal`: a slot that is not 0 holds a fn(i32).
-        let f = unsafe { core::mem::transmute::<usize, fn(i32)>(f) };
+        // SAFETY: as in `signal`: a slot that is not 0 holds a fn(Word).
+        let f = unsafe { core::mem::transmute::<usize, fn(Word)>(f) };
         let slot = frame_slot();
         let outer = slot.map_or(0, |s| s.swap(frame, Ordering::SeqCst));
-        f(sig);
+        f(sys::from_i32(sig));
         if let Some(s) = slot {
             s.store(outer, Ordering::SeqCst);
         }
@@ -294,11 +293,6 @@ impl SigSet {
         SigSet(((1i64 << NSIG) - 2) as i32)
     }
 
-    /// The set of `sigs`.
-    pub fn of(sigs: &[i32]) -> SigSet {
-        sigs.iter().fold(SigSet::empty(), |s, &sig| s.with(sig))
-    }
-
     /// This set and `sig`.
     pub const fn with(self, sig: i32) -> SigSet {
         SigSet(self.0 | 1 << sig)
@@ -317,6 +311,7 @@ impl SigSet {
     // The same in words (#221): a signal outside 0..NSIG is in no set,
     // rather than the one its shift would wrap to (33 to 1, SIGHUP).
 
+    /// The set of `sigs`.
     pub fn of_w(sigs: &[Word]) -> SigSet {
         sigs.iter().fold(SigSet::empty(), |s, &sig| s.with_w(sig))
     }

@@ -248,18 +248,9 @@ rt$split:
 2:      sw    t1, 0(tp)
         ret
 
-# sleep_until(low, high): SYS_SLEEP until the time high * 2^32 + low,
-# low a u32 and high an i32: a Rust i64 of ticks (rt$wide).
-sleep_until:
-        jal   t6, rt$wide
-1:      li    a0, SYS_SLEEP            # until then, a signal or not
-        sys
-        li    t0, E_INTR
-        beq   a0, t0, 1b
-        ret
-
-# alarm_until(low, high): SYS_ALARM at that time, given as sleep_until's,
-# for a NOTE_ALARM notice from receive (ALARM_NOTICE, not a signal).
+# alarm_until(low, high): SYS_ALARM at the time high * 2^32 + low, low
+# a u32 and high an i32: a Rust i64 of ticks (rt$wide), for a
+# NOTE_ALARM notice from receive (ALARM_NOTICE, not a signal).
 alarm_until:
         jal   t6, rt$wide
         li    a3, ALARM_NOTICE

@@ -6,12 +6,13 @@
 //! checks that $(...)'s file is never one another user may write.
 #![no_std]
 
+use trynum::Word;
 use trystd::fs::{self, OpenOptions};
 use trystd::prelude::*;
 
 trystd::main!(run);
 
-fn run() -> i32 {
+fn run() -> Word {
     loop {
         for dir in ["/", "/tmp/"] {
             let Ok(entries) = fs::read_dir(dir) else { continue };
@@ -23,16 +24,16 @@ fn run() -> i32 {
                 if let Ok(mut f) = OpenOptions::new().write(true).open(path) {
                     // Held: wait for the command's output, then replace it
                     // before the shell reads it back.
-                    while fs::metadata(path).is_ok_and(|m| m.len() == 0) {}
+                    while fs::metadata(path).is_ok_and(|m| m.len_w() == Word::ZERO) {}
                     let _ = f.write_all(b"evil\n");
-                    let _ = Line::new().str("substgrab: held").print();
-                    return 0;
+                    sayln!("substgrab: held");
+                    return Word::ZERO;
                 }
             }
         }
         if fs::metadata("/done").is_ok() {
-            let _ = Line::new().str("substgrab: refused").print();
-            return 0;
+            sayln!("substgrab: refused");
+            return Word::ZERO;
         }
     }
 }

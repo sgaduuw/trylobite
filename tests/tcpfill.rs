@@ -17,81 +17,95 @@
 //! ticks, for a test that needs ipd's reservations used up.
 #![no_std]
 
-use core::sync::atomic::{AtomicU32, Ordering};
-use trystd::net::{TcpListener, TcpStream};
+use core::sync::atomic::{AtomicUsize, Ordering};
+use trynum::Word;
+use trystd::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
 use trystd::prelude::*;
 use trystd::thread;
 
 trystd::main!(run);
 
 const USAGE: &str = "usage: tcpfill PORT N TICKS | tcpfill hold PORT LIMIT TICKS";
-const ADDR: &str = "10.0.0.2";
-/// The port of the listener that has room, and its limit.
-const OTHER: u16 = 7090;
+const ADDR: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 2);
+/// The listener that has room, and its limit.
+const OTHER: &str = "10.0.0.2:7090";
 /// How long a thread that has its connection sleeps, over and over,
 /// until the process ends.
-const KEEP: u32 = 1_000_000;
+const KEEP: Word = Word::new(1_000_000);
 
 /// How long, and how many times, to wait for a server to listen: at
 /// most 10,000,000 ticks in all.
-const STEP: u32 = 100_000;
-const TRIES: u32 = 100;
+const STEP: Word = Word::new(100_000);
+const TRIES: usize = 100;
 
 /// Connects that came back with a connection.
-static IN: AtomicU32 = AtomicU32::new(0);
+static IN: AtomicUsize = AtomicUsize::new(0);
 
-fn options() -> Option<(bool, u16, u32, u32)> {
+/// A decimal number, as many digits as a word holds.
+fn number(s: &str) -> Option<Word> {
+    if s.is_empty() {
+        return None;
+    }
+    s.bytes().try_fold(Word::ZERO, |n, b| {
+        let d = b.checked_sub(b'0').filter(|d| *d < 10)?;
+        n.checked_mul(Word::new(10))?.checked_add(Word::from(d))
+    })
+}
+
+fn options() -> Option<(bool, SocketAddrV4, Word, Word)> {
     let mut args = env::args().skip(1);
     let first = args.next()?;
     let hold = first == "hold";
-    let port = if hold { args.next()? } else { first }.parse().ok().filter(|&p| p != 0)?;
-    let n = args.next()?.parse().ok()?;
-    let ticks = args.next()?.parse().ok()?;
-    args.next().is_none().then_some((hold, port, n, ticks))
+    let port = number(if hold { args.next()? } else { first }).filter(|&p| p != Word::ZERO)?;
+    let at = SocketAddrV4::new_w(ADDR, port)?;
+    let n = number(args.next()?)?;
+    let ticks = number(args.next()?)?;
+    args.next().is_none().then_some((hold, at, n, ticks))
 }
 
-/// A connect to PORT, tried again while nothing listens there yet: the
+/// A connect to `at`, tried again while nothing listens there yet: the
 /// server a test starts beside tcpfill may not be listening when it
 /// starts. A SYN dropped for a limit is not that, and waits in connect.
-fn connect(port: u16) -> io::Result<TcpStream> {
+fn connect(at: SocketAddrV4) -> io::Result<TcpStream> {
     for _ in 0..TRIES {
-        match TcpStream::connect((ADDR, port)) {
-            Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => thread::sleep_ticks(STEP),
+        match TcpStream::connect(at) {
+            Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => thread::sleep_ticks_w(STEP),
             r => return r,
         }
     }
-    TcpStream::connect((ADDR, port))
+    TcpStream::connect(at)
 }
 
-fn run() -> io::Result<i32> {
-    let Some((hold, port, n, ticks)) = options() else {
-        eprintln!("{USAGE}");
-        return Ok(2);
+fn run() -> io::Result<Word> {
+    let Some((hold, at, n, ticks)) = options() else {
+        esayln!(USAGE);
+        return Ok(Word::new(2));
     };
     if hold {
-        let _listener = TcpListener::bind_with_limit((ADDR, port), n)?;
-        println!("held");
-        io::stdout().flush()?;
-        thread::sleep_ticks(ticks);
-        return Ok(0);
+        let _listener = TcpListener::bind_with_limit_w(at, n)?;
+        sayln!("held");
+        thread::sleep_ticks_w(ticks);
+        return Ok(Word::ZERO);
     }
-    for _ in 0..n {
+    let mut k = Word::ZERO;
+    while k < n {
         // Never joined: a connect that is refused does not come back.
         drop(thread::spawn(move || {
-            let conn = connect(port);
+            let conn = connect(at);
             if conn.is_ok() {
                 IN.fetch_add(1, Ordering::AcqRel);
             }
             loop {
-                thread::sleep_ticks(KEEP);
+                thread::sleep_ticks_w(KEEP);
             }
         }));
+        k += Word::ONE;
     }
-    thread::sleep_ticks(ticks);
-    println!("in {} of {n}", IN.load(Ordering::Acquire));
-    let other = TcpListener::bind_with_limit((ADDR, OTHER), 1)?;
-    let _client = TcpStream::connect((ADDR, OTHER))?;
-    println!("other ok");
+    thread::sleep_ticks_w(ticks);
+    sayln!("in ", IN.load(Ordering::Acquire), " of ", n);
+    let other = TcpListener::bind_with_limit_w(OTHER, Word::ONE)?;
+    let _client = TcpStream::connect(OTHER)?;
+    sayln!("other ok");
     drop(other);
-    Ok(0)
+    Ok(Word::ZERO)
 }

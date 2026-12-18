@@ -55,13 +55,6 @@ impl Ipv4Addr {
     }
 }
 
-impl fmt::Display for Ipv4Addr {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let [a, b, c, d] = self.octets();
-        write!(f, "{a}.{b}.{c}.{d}")
-    }
-}
-
 /// A string that is not an address, or not an address and port.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
@@ -126,12 +119,6 @@ impl SocketAddrV4 {
 
     pub fn port_w(&self) -> Word {
         Word::new(self.port.into())
-    }
-}
-
-impl fmt::Display for SocketAddrV4 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}", self.ip, self.port)
     }
 }
 

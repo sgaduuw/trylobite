@@ -12,29 +12,30 @@
 //! is the one tar writes a private member into.
 #![no_std]
 
+use trynum::Word;
 use trystd::fs::{self, OpenOptions};
 use trystd::io::Read;
 use trystd::prelude::*;
 
 trystd::main!(run);
 
-fn run() -> i32 {
+fn run() -> Word {
     let mut args = env::args().skip(1);
     let (Some(prefix), Some(count), Some(name)) = (args.next(), args.next(), args.next()) else {
         Line::new().str("usage: dirgrab PREFIX COUNT NAME").eprint();
-        return 2;
+        return Word::new(2);
     };
-    // By hand: parse checks its multiplication, which the machine lacks.
-    let count = count.bytes().fold(0i32, |a, c| a.wrapping_mul(10).wrapping_add(c as i32 - 48));
-    let mut tries = 0i64;
+    let count = count.bytes().fold(Word::ZERO, |a, c| a.wrapping_mul(Word::new(10)).wrapping_add(Word::from(c) - Word::new(48)));
+    let mut tries = Word::ZERO;
     // Follow the extraction: hammer the open for one directory's file until
     // the directory is there (made, or refused to us), then the next, so
     // that the attempt is always already waiting when tar makes it.
-    for n in 0..count {
+    let mut n = Word::ZERO;
+    while n < count {
         let mut dir = Line::new();
-        dir.str(prefix).num(n as i64);
+        dir.str(prefix).emit(n);
         let mut path = Line::new();
-        path.str(prefix).num(n as i64).str("/").str(name);
+        path.str(prefix).emit(n).str("/").str(name);
         loop {
             match OpenOptions::new().read(true).write(true).create(true).open(path.as_bytes()) {
                 Ok(mut f) => {
@@ -47,18 +48,19 @@ fn run() -> i32 {
                         }
                         n += got;
                     }
-                    let _ = Line::new().str("dirgrab: read ").num(n as i64).print();
-                    return 0;
+                    sayln!("dirgrab: read ", n);
+                    return Word::ZERO;
                 }
                 Err(_) if fs::metadata(dir.as_bytes()).is_ok() => {
-                    tries += 1;
+                    tries += Word::ONE;
                     break;
                 }
                 Err(_) => {}
             }
         }
+        n += Word::ONE;
     }
     while fs::metadata("/done").is_err() {}
-    let _ = Line::new().str("dirgrab: refused, tries ").num(tries).print();
-    0
+    sayln!("dirgrab: refused, tries ", tries);
+    Word::ZERO
 }

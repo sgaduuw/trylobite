@@ -5,39 +5,36 @@
 //! fails the same way, with no count.
 #![no_std]
 
+use trynum::Word;
 use trystd::fs::OpenOptions;
 use trystd::prelude::*;
 use trystd::sys;
 
 trystd::main!(run);
 
-fn run() -> i32 {
+fn run() -> Word {
     let Some(path) = env::args().nth(1) else {
         Line::new().str("usage: fill PATH").eprint();
-        return 1;
+        return Word::ONE;
     };
-    let mut f = match OpenOptions::new().write(true).create(true).mode(0o644).open(path) {
+    let mut f = match OpenOptions::new().write(true).create(true).mode_w(Word::new(0o644)).open(path) {
         Ok(f) => f,
         Err(e) => {
             Line::new().str("fill: ").str(path).str(": ").error(&e).eprint();
-            return 1;
+            return Word::ONE;
         }
     };
     // Static, not on the stack: a page of trytes is as much as a tool's
     // stack holds.
-    static PAGE_OF_ZEROS: [u8; sys::PAGE as usize] = [0; sys::PAGE as usize];
-    let mut written: u64 = 0;
+    static PAGE_OF_ZEROS: [u8; sys::index::PAGE] = [0; sys::index::PAGE];
+    let mut written = Word::ZERO;
     let why = loop {
         match f.write(&PAGE_OF_ZEROS) {
-            Ok(n) => written += n as u64,
+            Ok(n) => written += Word::from_usize(n).unwrap_or(Word::ZERO),
             Err(e) => break e,
         }
     };
     Line::new().str("fill: ").str(path).str(": ").error(&why).eprint();
-    let mut line = Line::new();
-    line.num((written / sys::PAGE as u64) as i64);
-    if line.print().is_err() {
-        return 1;
-    }
-    1
+    let _ = Line::new().emit(written / sys::word::PAGE).print();
+    Word::ONE
 }
