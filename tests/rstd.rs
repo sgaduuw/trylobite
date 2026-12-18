@@ -20,7 +20,8 @@ trystd::main!(run);
 // What `{:?}` and `{}` wrote before this program left core::fmt (#223),
 // written by hand, so that tests/test_trystd.py reads the same lines.
 
-/// `s` in double quotes, escaped as `{:?}` escaped it.
+/// `s` in double quotes, escaped as `{:?}` escaped it, except a single quote,
+/// which none of these strings has.
 fn quoted(s: &str) -> String {
     let mut out = String::from("\"");
     out.extend(s.escape_debug());

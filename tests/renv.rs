@@ -23,7 +23,8 @@ fn var_line(label: &str, r: Result<String, env::VarError>) {
     line.print().ok();
 }
 
-/// `s` in double quotes, escaped as `{:?}` escaped it.
+/// `s` in double quotes, escaped as `{:?}` escaped it, except a single quote,
+/// which none of these strings has.
 fn quote(out: &mut String, s: &str) {
     out.push('"');
     out.extend(s.escape_debug());
