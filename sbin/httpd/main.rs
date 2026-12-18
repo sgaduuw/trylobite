@@ -69,11 +69,13 @@
 //! `Connection: close`: after an HTTP/1.0 request, one that asks for it,
 //! a refusal (a 400, or a 501 for a Transfer-Encoding), a 408 or a 431,
 //! a body too long to pass over (BODY_MAX), or when httpd is ending or a
-//! connection is waiting for a worker. A request head has
+//! connection is waiting for a worker (one no idle worker is woken
+//! for). A request head has
 //! `timeout` seconds in all; a part of one when they run out is logged
 //! as a 408 and closed unanswered, silence closed unlogged. A connection
 //! that idles `keepalive` seconds after a reply closes, and gives way
-//! sooner, within a second, to one that is waiting, or after a second
+//! sooner, within a second, to one that is waiting (a request its
+//! client has sent already is answered first), or after a second
 //! when httpd holds as many connections as its listen limit (accepted
 //! and not yet closed: served, queued and in main's hand). Past the
 //! limit ipd drops a SYN, so none waits in the queue to be seen: from
@@ -132,7 +134,9 @@ const IDLE_CHECK: Duration = Duration::from_secs(Word::ONE);
 /// A queue of at most `bound` items between threads, which can be
 /// closed: then no more go in, and takers get what is left, then None.
 struct Queue<T> {
-    state: Mutex<(Ring<T>, bool /* closed */)>,
+    /// The items, whether closed, and how many takers are in `pop`:
+    /// waiting, or woken and not yet back with the lock.
+    state: Mutex<(Ring<T>, bool /* closed */, usize /* takers */)>,
     /// Notified when an item goes in or the queue closes.
     items: Condvar,
     /// Notified when an item comes out or the queue closes.
@@ -142,7 +146,7 @@ struct Queue<T> {
 impl<T> Queue<T> {
     fn new(bound: usize) -> Queue<T> {
         Queue {
-            state: Mutex::new((Ring::new(bound), false)),
+            state: Mutex::new((Ring::new(bound), false, 0)),
             items: Condvar::new(),
             room: Condvar::new(),
         }
@@ -153,7 +157,7 @@ impl<T> Queue<T> {
     fn push(&self, item: T) -> bool {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let mut state =
-            self.room.wait_while(state, |(q, closed)| !*closed && q.len() == q.capacity()).unwrap_or_else(PoisonError::into_inner);
+            self.room.wait_while(state, |(q, closed, _)| !*closed && q.len() == q.capacity()).unwrap_or_else(PoisonError::into_inner);
         // Waited for room: push_back takes it.
         if state.1 || state.0.push_back(item).is_err() {
             return false;
@@ -179,9 +183,11 @@ impl<T> Queue<T> {
     /// Take the oldest item, waiting for one: None once the queue is
     /// closed and empty.
     fn pop(&self) -> Option<T> {
-        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.2 += 1;
         let mut state =
-            self.items.wait_while(state, |(q, closed)| q.is_empty() && !*closed).unwrap_or_else(PoisonError::into_inner);
+            self.items.wait_while(state, |(q, closed, _)| q.is_empty() && !*closed).unwrap_or_else(PoisonError::into_inner);
+        state.2 -= 1;
         let item = state.0.pop_front();
         drop(state);
         if item.is_some() {
@@ -199,6 +205,16 @@ impl<T> Queue<T> {
 
     fn is_empty(&self) -> bool {
         self.state.lock().unwrap_or_else(PoisonError::into_inner).0.is_empty()
+    }
+
+    /// Whether an item waits that no taker in `pop` will take: more
+    /// items than takers. An item that `push` has woken a taker for is
+    /// still in the queue until that taker runs (on one hart, maybe not
+    /// before another thread looks), so the queue not being empty is not
+    /// enough to say a connection waits for a worker (trylobite #317).
+    fn waiting(&self) -> bool {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.0.len() > state.2
     }
 }
 
@@ -520,7 +536,7 @@ fn serve(
                 && !matches!(arrival, Arrival::End)
                 && config.keepalive_w() > Word::ZERO
                 && !shared.ended()
-                && shared.conns.is_empty(),
+                && !shared.conns.waiting(),
             body: first.split(|&c| c == b' ').next() != Some(b"HEAD"),
             status: Word::ZERO,
             sent: Word::ZERO,
@@ -561,9 +577,9 @@ fn serve(
 /// read (past the previous request), reading more into it. The first
 /// head on a connection has `timeout` in all, a later one `keepalive` for
 /// its first byte, read a second at a time to see whether a connection
-/// is waiting or httpd ending, either of which ends the wait, as httpd
-/// being full does after a second, and then `timeout` from that byte for
-/// the rest.
+/// is waiting or httpd ending, either of which ends the wait (a waiting
+/// one only once no byte has come), as httpd being full does after a
+/// second, and then `timeout` from that byte for the rest.
 fn read_head(
     stream: &mut TcpStream,
     head: &mut [u8],
@@ -586,7 +602,17 @@ fn read_head(
         }
         let until = match deadline {
             Some(d) => d,
-            None if !shared.conns.is_empty() || shared.ended() => return Ok(Arrival::Nothing),
+            // Ending: nothing read now could be claimed.
+            None if shared.ended() => return Ok(Arrival::Nothing),
+            // Give way, but not over a request that has come already:
+            // its client sent it on a kept connection (#317).
+            None if shared.conns.waiting() => match look(stream, &mut head[*len..])? {
+                Some(n) if n > 0 => {
+                    *len += n;
+                    continue;
+                }
+                _ => return Ok(Arrival::Nothing),
+            },
             None => idle_until.min(Instant::now() + IDLE_CHECK),
         };
         match read_by(stream, &mut head[*len..], until)? {
@@ -621,6 +647,18 @@ fn read_by(stream: &mut TcpStream, buf: &mut [u8], deadline: Instant) -> io::Res
             Err(e) if e.kind() == io::ErrorKind::TimedOut => {}
             read => return read.map(Some),
         }
+    }
+}
+
+/// What `stream` has for `buf` already, without waiting for more:
+/// None if nothing has come, Some(0) at the client's end.
+fn look(stream: &mut TcpStream, buf: &mut [u8]) -> io::Result<Option<usize>> {
+    // The shortest wait a read takes, a microsecond: no wait at all is
+    // no limit to set_read_timeout.
+    stream.set_read_timeout(Some(Duration::from_micros(Word::ONE)))?;
+    match stream.read(buf) {
+        Err(e) if e.kind() == io::ErrorKind::TimedOut => Ok(None),
+        read => read.map(Some),
     }
 }
 
