@@ -163,6 +163,26 @@ def test_a_user_signs_in_with_their_password(shell):
     assert out.endswith("sh: exit 5\n$ \n")
 
 
+def test_a_user_with_no_password_cannot_sign_in_with_one(shell):
+    # passwd -d empties ada's hash, as an account with no password has
+    # it. Her old password, an empty one and a guess all fail as a wrong
+    # password does; at the console the name alone would be enough.
+    out = session(
+        shell,
+        ADA_HOME + "passwd -d ada\nsleep 60000000\nssh ada@10.0.0.2\nsecret\n\nx\nid\n",
+        sshd(1),
+        passwd=ADA,
+        group=USERS,
+        passwords={"ada": "secret"},
+    )
+    assert "passwd: password changed\n" in out
+    # If ada got in, her shell would answer id, not the console's.
+    assert "uid=1000" not in out
+    assert out.count("Permission denied, please try again.\n") == 3
+    assert "ssh: 10.0.0.2: permission denied\nsh: exit 255\n" in out
+    assert "$ id\nuid=0(root)" in out
+
+
 SSHUNIMP = ROOT / "tests" / "sshunimp.rs"
 
 
