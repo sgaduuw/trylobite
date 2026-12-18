@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from tests import kernel
-from tools import fs
+from tools import fs, subset
 from tools import kernel as kernel_rust
 from tools import server as server_rust
 from tools.fs import FsError
@@ -39,9 +39,10 @@ def pytest_configure(config):
     parallel run (pytest -n, pytest-xdist) the first process builds them,
     and every program the tests use (those of bin/, sbin/ and tests/,
     which tests/kernel.py keeps built; `prebuild` makes them in
-    parallel), before its workers start, and the host tool
-    tools/rust/tryfs, which the workers run as $TRYFS; a worker builds
-    other Rust in a directory of its own."""
+    parallel), before its workers start, and the host tools
+    tools/rust/tryfs and tools/rust/subset, which the workers run as
+    $TRYFS and $RUST_SUBSET; a worker builds other Rust in a directory of
+    its own."""
     worker = os.environ.get("PYTEST_XDIST_WORKER")
     if worker:
         os.environ["TRYLOBITE_RUST_DIR"] = str(fs.rust_work_dir(worker))
@@ -54,10 +55,16 @@ def pytest_configure(config):
     except kernel_rust.BuildError as e:
         pytest.exit(f"cannot build the kernel's or a server's Rust: {e}", returncode=1)
     if config.getoption("numprocesses", None):
-        # Workers inherit $TRYFS and never run cargo for the host tool:
-        # even with nothing to rebuild, cargo removes target/release/tryfs
-        # and links it again, and a worker running it then finds no file.
+        # Workers inherit $TRYFS and $RUST_SUBSET and never run cargo for
+        # the host tools: even with nothing to rebuild, cargo removes
+        # target/release/tryfs and links it again, and a worker running it
+        # then finds no file (on macOS, rust-subset is killed, -9, by
+        # Gatekeeper while it scans the path).
         os.environ["TRYFS"] = fs.tryfs_binary()
+        try:
+            os.environ["RUST_SUBSET"] = subset.checker_binary()
+        except subset.SubsetError as e:
+            pytest.exit(f"cannot build rust-subset: {e}", returncode=1)
         try:
             kernel.prebuild(
                 [*kernel.bin_sources(), *kernel.own_sources()],
