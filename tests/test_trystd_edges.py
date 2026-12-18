@@ -53,11 +53,6 @@ def session(shell, typed: str, clock=None) -> str:
     return re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
 
 
-def as_i32(v: int) -> int:
-    """v cut to 32 bits, two's complement: what `Words::word` gives."""
-    return (v + 2**31) % 2**32 - 2**31
-
-
 def calendar(s: int) -> str:
     """Utc's fields for s seconds after the epoch, as redges prints them:
     year month day hour minute second weekday (0 Sunday) yday."""
@@ -87,7 +82,7 @@ def seek_model() -> list[str]:
 def fs_words_model() -> list[str]:
     """fs's word twins: a descriptor past an i32 reaches the kernel whole
     (#241), which answers for it, not the small one it would be cut to; an
-    id past an i32 is refused (E_INVAL) until #223; a mode no u32 holds is
+    id past an i32 is set and read back whole (#223); a mode no u32 holds is
     refused by the server or has no bits."""
     return [
         "from_raw_w 2^32 + 1 -1",
@@ -98,7 +93,6 @@ def fs_words_model() -> list[str]:
         "mode_w 2^32 + 0o644 invalid argument",
         "mode_w -1 invalid argument",
         "dir mode_w 2^32 + 0o755 invalid argument",
-        "metadata_w same 1",
         f"from_mode_w 0o100644 {0o644}",
         "from_mode_w 2^32 + 0o644 4294967295",
         "from_mode_w -1 4294967295",
@@ -112,7 +106,6 @@ def fs_words_model() -> list[str]:
         f"get_umask_w {0o27}",
         "copy_w 20001",
         "ino_w same 1",
-        "statfs_w same 1",
     ]
 
 
@@ -120,18 +113,16 @@ def test_integers_at_their_edges(shell):
     out = session(shell, "redges\n")
     want = ["$ redges"]
     for v in EDGES:
-        want += [f"word {v} {v} {as_i32(v)}", f"word_w {v}"]
+        want += [f"word_w {v}"]
     for lo, hi in PAIRS:
         want += [f"time {lo} {hi} {hi * TIMEH_TICKS + lo}"]
-    want += ["trytes_w same 1", "sleep_until_w woke 1"]
-    want += [f"utc {s} {calendar(s)} back {s}" for s in SECONDS]
+    want += ["sleep_until_w woke 1"]
     want += [f"utc_w {s} {calendar(s)} back {s}" for s in SECONDS]
     want += ["parts_w 5 1500000000 6 500000000", "parts_w 5 -1 4 999999999"]
     want += ["parts_w -5 -2000000001 -8 999999999"]
     want += [f"parts_w {WORD_MAX} 0 {WORD_MAX} 0"]
     # A second carried past a word: the time past it, not wrapped.
     want += [f"parts_w {WORD_MAX} 1000000000 {WORD_MAX} 0"]
-    want += [f"past a word {WORD_MAX} {-WORD_MAX}"]
     want += [f"mtime {v} {v} 999999999" for v in EDGES]
     # Written at 20,000, past the end: the gap takes no block.
     want += ["len 20001 blocks 1"]
@@ -147,15 +138,15 @@ def test_integers_at_their_edges(shell):
     # thread take the next free slots.
     want += ["pid 8 thread 8 group 8", "in child 9 parent 8", "child 9", "tid 10 10"]
     # process's word twins: past an i32 is refused, or a failure.
-    want += ["child id_w same 1"]
     want += ["signal_w 2^32 + 15 invalid argument"]
     want += ["exit_w 2^32 code_w 4294967296", "exit_w 2^32 not signalled 1"]
     want += ["Termination 2^32 code_w 4294967296"]
-    want += ["of_w 2^32 + me none 1", "of_w me 1", "group_w same 1"]
+    want += ["of_w 2^32 + me none 1", "of_w me 1"]
     no_proc = "no such process or program"
     want += [f"group_w 2^32 + me {no_proc}", f"group_w -1 {no_proc}"]
     want += [f"set_group_w 2^32 + me {no_proc}"]
     want += [f"release_group_w 2^32 + me {no_proc}"]
+    want += [f"set_group_w Of 2^32 + me {no_proc}"]
     want += [f"set_group_w -1 {no_proc}", f"release_group_w -1 {no_proc}"]
     want += ["of_w -1 none 1"]
     want += ["spawn_image_w 2^32 + 1 invalid argument"]
@@ -179,7 +170,7 @@ def test_integers_at_their_edges(shell):
     want += [f"set_foreground_keys_w 2^32 + me {no_proc}"]
     want += [f"set_foreground_w -1 {no_proc}", f"set_foreground_keys_w -1 {no_proc}"]
     # os's word twins: a number past an i32 is not cut to a small one.
-    want += ["info_w same 1", "process_w same 1", "process_w 2^32 + me none 1"]
+    want += ["process_w 2^32 + me none 1"]
     want += ["hart_w 0 1", "hart_w 2^32 none 1", "read_log_w 2^31 invalid argument"]
     # users's word twins: an id past an i32 is refused or nobody's.
     want += ["ids_w same 1", "cred_w same 1"]

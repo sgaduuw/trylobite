@@ -5,7 +5,7 @@
 //! The kernel only reports (`SYS_INFO`, `SYS_PROC`, `SYS_HARTINFO`,
 //! `SYS_LOG`); these types read its words and leave the formatting to
 //! the program. Times are ticks of the clock, its two words (`time` and
-//! `timeh`) as one i64, one per step of the machine (detrytus
+//! `timeh`) as one double word, one per step of the machine (detrytus
 //! platform.md, Time), except `booted`, which is Unix seconds.
 
 use alloc::vec::Vec;
@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use trynum::{DWord, Word};
 
 use crate::io;
-use crate::sys::{self, Words, index};
+use crate::sys::{self, Words, index, word};
 
 /// What `info` reports about the machine as a whole (SYS_INFO).
 pub struct SysInfo {
@@ -29,37 +29,58 @@ pub fn info() -> SysInfo {
 }
 
 impl SysInfo {
+    /// The clock, both its words, when the kernel read the rest: ticks
+    /// since boot.
+    pub fn time_w(&self) -> DWord {
+        self.words.time_w(index::SI_TIME, index::SI_TIMEH)
+    }
+
     /// Timer interrupts taken since boot.
-    pub fn timer_interrupts(&self) -> i64 {
-        self.words.word_i64(sys::SI_TICKS)
+    pub fn timer_interrupts_w(&self) -> Word {
+        self.words.word_w(index::SI_TICKS)
+    }
+
+    /// Pages of memory the kernel uses.
+    pub fn pages_w(&self) -> Word {
+        self.words.word_w(index::SI_PAGES)
+    }
+
+    /// Pages of them free.
+    pub fn free_pages_w(&self) -> Word {
+        self.words.word_w(index::SI_FREE)
     }
 
     /// Slots in the process table.
-    pub fn slots(&self) -> i32 {
-        self.words.word(sys::SI_NPROC)
+    pub fn slots_w(&self) -> Word {
+        self.words.word_w(index::SI_NPROC)
+    }
+
+    /// Slots in use, zombies and threads included.
+    pub fn processes_w(&self) -> Word {
+        self.words.word_w(index::SI_PROCS)
     }
 
     /// Harts present.
-    pub fn harts(&self) -> i32 {
-        self.words.word(sys::SI_HARTS)
+    pub fn harts_w(&self) -> Word {
+        self.words.word_w(index::SI_HARTS)
     }
 
     /// The kernel's version, such as "0.1.0".
     pub fn release(&self) -> &str {
-        let bytes = self.words.trytes(sys::SI_RELEASE, sys::RELEASE_MAX as usize);
+        let bytes = self.words.trytes_w(index::SI_RELEASE, index::RELEASE_MAX);
         let n = bytes.iter().position(|&c| c == 0).unwrap_or(bytes.len());
         core::str::from_utf8(&bytes[..n]).unwrap_or("?")
     }
 
     /// The time of day at boot, in Unix seconds.
-    pub fn booted(&self) -> i64 {
-        self.words.word_i64(sys::SI_BOOTED)
+    pub fn booted_w(&self) -> Word {
+        self.words.word_w(index::SI_BOOTED)
     }
 
     /// The load averages over 1, 5 and 15 minutes' worth of ticks, in
     /// `sys::LOAD_ONE` parts of a process.
-    pub fn load(&self) -> [i64; 3] {
-        [sys::SI_LOAD1, sys::SI_LOAD5, sys::SI_LOAD15].map(|at| self.words.word_i64(at))
+    pub fn load_w(&self) -> [Word; 3] {
+        [index::SI_LOAD1, index::SI_LOAD5, index::SI_LOAD15].map(|at| self.words.word_w(at))
     }
 }
 
@@ -147,18 +168,15 @@ impl State {
     }
 }
 
-/// A process (or thread) of the table, as `process` reports it
+/// A process (or thread) of the table, as `process_w` reports it
 /// (SYS_PROC).
 #[derive(Clone, Copy)]
 #[cfg_attr(test, derive(Debug))]
 pub struct ProcInfo {
     pub state: State,
-    /// The process that started it; None for init.
-    pub parent: Option<u32>,
-    /// Pages it holds.
-    pub pages: i32,
-    /// Ticks it has run in user mode.
-    pub cpu: i64,
+    parent: Word,
+    pages: Word,
+    cpu: Word,
     name: [u8; sys::PROC_NAME as usize],
 }
 
@@ -169,195 +187,125 @@ impl ProcInfo {
         let n = self.name.iter().position(|&c| c == 0).unwrap_or(self.name.len());
         core::str::from_utf8(&self.name[..n]).unwrap_or("?")
     }
+
+    /// The process that started it; None for init.
+    pub fn parent_w(&self) -> Option<Word> {
+        (self.parent >= Word::ZERO).then_some(self.parent)
+    }
+
+    /// Pages it holds.
+    pub fn pages_w(&self) -> Word {
+        self.pages
+    }
+
+    /// Ticks it has run in user mode, as the kernel keeps them in a word.
+    pub fn cpu_w(&self) -> Word {
+        self.cpu
+    }
 }
 
-/// Process `pid` as it is now; None for a free slot or no such slot.
-pub fn process(pid: u32) -> Option<ProcInfo> {
+/// Process `pid` as it is now; None for a free slot or no such slot,
+/// past an i32 or negative too, rather than the slot it would be cut to.
+pub fn process_w(pid: Word) -> Option<ProcInfo> {
+    let pid = pid.to_i32().filter(|&p| p >= 0)?;
     let w: Words<{ sys::PROCINFO as usize + 4 }> = Words::new();
-    if sys::call(sys::SYS_PROC, &[pid as i32, w.ptr() as i32]) < 0 {
+    if sys::call(sys::SYS_PROC, &[pid, w.ptr() as i32]) < 0 {
         return None;
     }
     let mut name = [0u8; sys::PROC_NAME as usize];
     for (k, c) in name.iter_mut().enumerate() {
-        *c = w.tryte(sys::PI_NAME + k as i32);
+        *c = w.tryte_w(index::PI_NAME + k);
     }
-    let parent = w.word(sys::PI_PARENT);
     Some(ProcInfo {
-        state: State::from_raw(w.word(sys::PI_STATE)),
-        parent: (parent >= 0).then_some(parent as u32),
-        pages: w.word(sys::PI_PAGES),
-        cpu: w.word_i64(sys::PI_CPU),
+        state: State::from_raw(w.word_w(index::PI_STATE).to_i32().unwrap_or(-1)),
+        parent: w.word_w(index::PI_PARENT),
+        pages: w.word_w(index::PI_PAGES),
+        cpu: w.word_w(index::PI_CPU),
         name,
     })
 }
 
 /// Every slot in use, by number, from 0.
-pub fn processes() -> impl Iterator<Item = (u32, ProcInfo)> {
-    (0..sys::NPROC as u32).filter_map(|pid| process(pid).map(|p| (pid, p)))
+pub fn processes_w() -> impl Iterator<Item = (Word, ProcInfo)> {
+    (0..index::NPROC).filter_map(|pid| {
+        let pid = sys::len_w(pid);
+        process_w(pid).map(|p| (pid, p))
+    })
 }
 
 /// What a hart has done with its time (SYS_HARTINFO).
 #[derive(Clone, Copy)]
 #[cfg_attr(test, derive(Debug))]
 pub struct HartInfo {
-    /// The clock, both its words, as the kernel read the rest.
-    pub time: DWord,
-    /// The clock, both its words, when the kernel started it.
-    pub started: DWord,
-    /// Ticks it has run processes in user mode.
-    pub user: i64,
-    /// Ticks it has waited for work; the rest since `started` it spent
-    /// in the kernel.
-    pub idle: i64,
+    time: DWord,
+    started: DWord,
+    user: Word,
+    idle: Word,
 }
 
-/// Hart `hart`, -HART_MAX to HART_MAX; None if it is not present.
-pub fn hart(hart: i32) -> Option<HartInfo> {
+impl HartInfo {
+    /// The clock, both its words, as the kernel read the rest.
+    pub fn time_w(&self) -> DWord {
+        self.time
+    }
+
+    /// The clock, both its words, when the kernel started it.
+    pub fn started_w(&self) -> DWord {
+        self.started
+    }
+
+    /// Ticks it has run processes in user mode.
+    pub fn user_w(&self) -> Word {
+        self.user
+    }
+
+    /// Ticks it has waited for work; the rest since `started` it spent
+    /// in the kernel.
+    pub fn idle_w(&self) -> Word {
+        self.idle
+    }
+}
+
+/// Hart `h`, -HART_MAX to HART_MAX; None if it is not present, or past
+/// an i32.
+pub fn hart_w(h: Word) -> Option<HartInfo> {
+    let h = h.to_i32()?;
     let w: Words<{ sys::HARTINFO as usize + 4 }> = Words::new();
-    if sys::call(sys::SYS_HARTINFO, &[hart, w.ptr() as i32]) < 0 {
+    if sys::call(sys::SYS_HARTINFO, &[h, w.ptr() as i32]) < 0 {
         return None;
     }
     Some(HartInfo {
         time: w.time_w(index::HI_TIME, index::HI_TIMEH),
         started: w.time_w(index::HI_STARTED, index::HI_STARTEDH),
-        user: w.word_i64(sys::HI_USER),
-        idle: w.word_i64(sys::HI_IDLE),
+        user: w.word_w(index::HI_USER),
+        idle: w.word_w(index::HI_IDLE),
     })
 }
 
 /// Read the kernel's log (SYS_LOG) into `buf` from the `from`th code
 /// point it ever printed (the oldest it keeps, if that one is gone):
 /// how many it gave, 0 once it has given all, and where the next read
-/// starts.
-pub fn read_log(buf: &mut [u8], from: i32) -> io::Result<(usize, i32)> {
+/// starts. A `from` past an i32 is E_INVAL.
+pub fn read_log_w(buf: &mut [u8], from: Word) -> io::Result<(usize, Word)> {
+    let from = from.to_i32().ok_or(io::Error::from_raw_w(word::E_INVAL))?;
     let n = sys::check(sys::call(
         sys::SYS_LOG,
         &[buf.as_mut_ptr() as i32, buf.len() as i32, from],
     ))?;
-    Ok((n as usize, sys::more(0)))
+    Ok((n as usize, sys::from_i32(sys::more(0))))
 }
 
 /// The whole log the kernel keeps: its last `sys::LOG_SIZE` code points.
 pub fn log() -> io::Result<Vec<u8>> {
     let mut all = Vec::new();
     let mut buf = [0u8; 243];
-    let mut from = 0;
+    let mut from = Word::ZERO;
     loop {
-        let (n, next) = read_log(&mut buf, from)?;
+        let (n, next) = read_log_w(&mut buf, from)?;
         if n == 0 {
             return Ok(all);
         }
         all.extend_from_slice(&buf[..n]);
         from = next;
     }
-}
-
-// --- words (#221) -------------------------------------------------------------
-//
-// The `_w` forms take and give trynum's types. They sit beside the forms
-// above, whose bodies stay as they are until #223, so a program that
-// uses none of them carries none of them. A clock reading is a double
-// word; a count of ticks, a word, as the kernel keeps it.
-
-impl SysInfo {
-    /// The clock, both its words, when the kernel read the rest: ticks
-    /// since boot.
-    pub fn time_w(&self) -> DWord {
-        self.words.time_w(index::SI_TIME, index::SI_TIMEH)
-    }
-
-    pub fn timer_interrupts_w(&self) -> Word {
-        self.words.word_w(index::SI_TICKS)
-    }
-
-    /// Pages of memory the kernel uses.
-    pub fn pages_w(&self) -> Word {
-        self.words.word_w(index::SI_PAGES)
-    }
-
-    /// Pages of them free.
-    pub fn free_pages_w(&self) -> Word {
-        self.words.word_w(index::SI_FREE)
-    }
-
-    pub fn slots_w(&self) -> Word {
-        self.words.word_w(index::SI_NPROC)
-    }
-
-    /// Slots in use, zombies and threads included.
-    pub fn processes_w(&self) -> Word {
-        self.words.word_w(index::SI_PROCS)
-    }
-
-    pub fn harts_w(&self) -> Word {
-        self.words.word_w(index::SI_HARTS)
-    }
-
-    pub fn booted_w(&self) -> Word {
-        self.words.word_w(index::SI_BOOTED)
-    }
-
-    pub fn load_w(&self) -> [Word; 3] {
-        [index::SI_LOAD1, index::SI_LOAD5, index::SI_LOAD15].map(|at| self.words.word_w(at))
-    }
-}
-
-impl ProcInfo {
-    pub fn parent_w(&self) -> Option<Word> {
-        self.parent.map(|p| Word::new(p.into()))
-    }
-
-    pub fn pages_w(&self) -> Word {
-        Word::new(self.pages.into())
-    }
-
-    /// A count of ticks, as the kernel keeps it in a word; MAX for a
-    /// field set past one by hand. So are `HartInfo`'s.
-    pub fn cpu_w(&self) -> Word {
-        Word::from_i64(self.cpu).unwrap_or(Word::MAX)
-    }
-}
-
-/// `process` with a word: None for a number no slot has, past an i32
-/// or negative too, rather than the slot it would be cut to.
-pub fn process_w(pid: Word) -> Option<ProcInfo> {
-    // `process` passes its number on as an i32, as `cred_w`'s.
-    process(pid.to_i32()?.try_into().ok()?)
-}
-
-/// `processes` with words.
-pub fn processes_w() -> impl Iterator<Item = (Word, ProcInfo)> {
-    processes().map(|(pid, p)| (Word::new(pid.into()), p))
-}
-
-impl HartInfo {
-    /// The same as `time`.
-    pub fn time_w(&self) -> DWord {
-        self.time
-    }
-
-    /// The same as `started`.
-    pub fn started_w(&self) -> DWord {
-        self.started
-    }
-
-    pub fn user_w(&self) -> Word {
-        Word::from_i64(self.user).unwrap_or(Word::MAX)
-    }
-
-    pub fn idle_w(&self) -> Word {
-        Word::from_i64(self.idle).unwrap_or(Word::MAX)
-    }
-}
-
-/// `hart` with a word: None past an i32 too.
-pub fn hart_w(h: Word) -> Option<HartInfo> {
-    hart(h.to_i32()?)
-}
-
-/// `read_log` with words. A `from` past an i32 is E_INVAL, as the start
-/// code cannot take it.
-pub fn read_log_w(buf: &mut [u8], from: Word) -> io::Result<(usize, Word)> {
-    let from = from.to_i32().ok_or(io::Error::from_raw_w(sys::word::E_INVAL))?;
-    read_log(buf, from).map(|(n, next)| (n, Word::new(next.into())))
 }

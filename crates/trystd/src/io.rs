@@ -67,17 +67,13 @@ pub enum ErrorKind {
 pub type Result<T> = core::result::Result<T, Error>;
 
 impl Error {
-    /// The error for the kernel's (negative) error number `code`.
-    pub const fn from_raw(code: i32) -> Error {
-        Error {
-            repr: Repr::Os(code),
-        }
-    }
-
-    /// `from_raw` for a word. The kernel's numbers are all small; one
-    /// past an i32 cannot be one of them, so it is E_INVAL's.
+    /// The error for the kernel's (negative) error number `code`. The
+    /// kernel's numbers are all small; one past an i32 cannot be one of
+    /// them, so it is E_INVAL's.
     pub fn from_raw_w(code: Word) -> Error {
-        Error::from_raw(code.to_i32().unwrap_or(sys::E_INVAL))
+        Error {
+            repr: Repr::Os(code.to_i32().unwrap_or(sys::E_INVAL)),
+        }
     }
 
     /// An error the library or a program finds itself.

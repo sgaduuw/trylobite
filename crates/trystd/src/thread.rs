@@ -70,7 +70,7 @@ impl<T> JoinHandle<T> {
         reap();
         // SAFETY: SYS_JOIN has seen the thread end, after its one write to
         // the cell, and its clone of the Arc went with its closure.
-        unsafe { (*self.packet.value.get()).take() }.ok_or(io::Error::from_raw(sys::E_NOCHILD))
+        unsafe { (*self.packet.value.get()).take() }.ok_or(io::Error::from_raw_w(sys::word::E_NOCHILD))
     }
 
     /// Whether the thread has ended (its closure has returned).
@@ -152,7 +152,7 @@ impl Builder {
         let entry = entry_of(&main);
         let mut stack: Vec<u8> = Vec::new();
         if stack.try_reserve_exact(self.stack).is_err() {
-            return Err(io::Error::from_raw(sys::E_NOMEM));
+            return Err(io::Error::from_raw_w(sys::word::E_NOMEM));
         }
         // Only the thread's own words need a value to start with: the
         // rest of a large stack would cost a store per tryte for nothing.
@@ -173,7 +173,7 @@ impl Builder {
             // SAFETY: `arg` is the Box given up just above, and no thread
             // started to take it.
             drop(unsafe { Box::from_raw(arg) });
-            return Err(io::Error::from_raw(tid));
+            return Err(io::Error::from_raw_w(sys::from_i32(tid)));
         }
         Ok(JoinHandle {
             tid,
@@ -265,22 +265,14 @@ pub fn yield_now() {
 
 /// The calling thread's number (SYS_GETTID): the process's number in
 /// its first thread.
-pub fn current_id() -> i32 {
-    sys::call(sys::SYS_GETTID, &[])
-}
-
 pub fn current_id_w() -> Word {
-    sys::from_i32(current_id())
+    sys::from_i32(sys::call(sys::SYS_GETTID, &[]))
 }
 
 /// The hart running the calling thread just now (SYS_HART), which may
 /// change at any time slice: for showing that threads run in parallel.
-pub fn hart() -> i32 {
-    sys::call(sys::SYS_HART, &[])
-}
-
 pub fn hart_w() -> Word {
-    sys::from_i32(hart())
+    sys::from_i32(sys::call(sys::SYS_HART, &[]))
 }
 
 unsafe extern "C" {
@@ -312,23 +304,17 @@ pub fn sleep(d: crate::time::Duration) {
         } else {
             secs * Word::new(1_000_000) + left.subsec_micros()
         };
-        sleep_ticks(ticks.max(Word::ONE).to_u32().unwrap_or(1));
+        // 1 to 2^31 - 1, which start.s takes as it is.
+        // SAFETY: the start code reads the time and its argument, in
+        // registers only, and sleeps (SYS_SLEEP): no memory is touched.
+        unsafe { raw_sleep_ticks(ticks.max(Word::ONE).to_u32().unwrap_or(1)) }
     }
 }
 
 /// Wait at least `ticks` ticks of the time CSR (SYS_SLEEP), this thread
 /// alone: steps of the machine, about a million a second while it idles
 /// with a live console (detrytus platform.md, Time), and as fast as it
-/// runs otherwise. `sleep` waits real time.
-pub fn sleep_ticks(ticks: u32) {
-    // At most 2^31 - 1, which start.s takes as it is.
-    // SAFETY: the start code reads the time and its argument, in
-    // registers only, and sleeps (SYS_SLEEP): no memory is touched.
-    unsafe { raw_sleep_ticks(ticks.min(i32::MAX as u32)) }
-}
-
-/// `sleep_ticks` in words, whole: past 2^31 - 1 ticks too, which
-/// `sleep_ticks` cuts to that. One below 1 does not sleep.
+/// runs otherwise. `sleep` waits real time. One below 1 does not sleep.
 pub fn sleep_ticks_w(ticks: Word) {
     sys::sleep_until_w(sys::ticks_w() + DWord::from(ticks));
 }

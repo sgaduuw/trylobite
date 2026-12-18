@@ -72,7 +72,7 @@ PAGES = {
     "tests/rclock.rs": 0,
     "tests/rclone.rs": 1,
     "tests/rcrypto.rs": 4,
-    "tests/redges.rs": 4,
+    "tests/redges.rs": 3,
     "tests/renv.rs": 1,
     "tests/rexit.rs": 0,
     "tests/rfloat.rs": 1,

@@ -488,7 +488,7 @@ impl<'a> Test<'a> {
                     b'e' => Some(fs::metadata(b).is_ok()),
                     b'f' => Some(fs::metadata(b).is_ok_and(|m| m.is_file())),
                     b'd' => Some(fs::metadata(b).is_ok_and(|m| m.is_dir())),
-                    b's' => Some(fs::metadata(b).is_ok_and(|m| m.len() > 0)),
+                    b's' => Some(fs::metadata(b).is_ok_and(|m| m.len_w() > Word::ZERO)),
                     _ => None,
                 };
                 if let Some(r) = r {

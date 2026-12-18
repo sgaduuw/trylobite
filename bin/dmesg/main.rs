@@ -18,9 +18,9 @@ fn run() -> Word {
 fn copy() -> io::Result<()> {
     let mut out = io::stdout();
     let mut buf = [0u8; 243];
-    let mut from = 0;
+    let mut from = Word::ZERO;
     loop {
-        let (n, next) = os::read_log(&mut buf, from)?;
+        let (n, next) = os::read_log_w(&mut buf, from)?;
         if n == 0 {
             return out.flush();
         }

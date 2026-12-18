@@ -57,7 +57,7 @@ fn run() -> Word {
     let Some(port) = port_of(port) else {
         return usage();
     };
-    if sys::IP.pid().is_err() {
+    if sys::IP.pid_w().is_err() {
         Line::new().str("nc: no IP server").eprint();
         return Word::new(2);
     }

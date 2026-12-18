@@ -308,7 +308,7 @@ fn machine() -> io::Result<()> {
         info.release()
     );
     sayln!("os log ", yes(os::log()?.starts_with(b"trylobite: ")));
-    sayln!("os hart ", yes(os::hart_w(Word::ZERO).is_some_and(|h| h.started <= h.time)));
+    sayln!("os hart ", yes(os::hart_w(Word::ZERO).is_some_and(|h| h.started_w() <= h.time_w())));
     let a = trystd::time::Instant::now();
     let wait = trystd::time::Duration::from_micros(Word::new(1500));
     trystd::thread::sleep(wait);

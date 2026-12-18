@@ -23,7 +23,7 @@
 
 use trystd::io::form::Pad0;
 use trystd::io::Piece;
-use trystd::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use trystd::net::{Ipv4Addr, ToSocketAddrs, UdpSocket};
 use trystd::prelude::*;
 use trystd::sys::{self, ReceivedW, word};
 use trystd::time::{self as clock, Duration, Instant, SystemTime};
@@ -397,7 +397,7 @@ impl Piece for RefId<'_> {
 
 /// Ask `ip` the time, TRIES times at most.
 fn exchange(ip: Ipv4Addr) -> Result<Sample, &'static str> {
-    let server = SocketAddrV4::new(ip, 123); // NTP's port
+    let server = (ip, 123).to_socket_addr().map_err(|e| e.description())?; // NTP's port
     let mut socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(|e| e.description())?;
     socket.set_read_timeout_ticks_w(Some(WAIT)).map_err(|e| e.description())?;
     let mut got = [0u8; 68]; // 48, or 68 with a key and digest

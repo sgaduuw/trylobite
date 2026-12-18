@@ -275,7 +275,7 @@ fn run() -> Word {
     }
     // The keys are the editor's, Ctrl-C too. Without a console server
     // (input from a pipe) there is no foreground to give back.
-    let _ = CONSOLE.call(sys::CN_FOREGROUND, &[sys::NO_FOREGROUND]);
+    let _ = CONSOLE.call_w(sys::word::CN_FOREGROUND, &[sys::word::NO_FOREGROUND]);
     let mut input = Input::new();
     ed.out(b"\x1b[?1049h");
     ed.draw();

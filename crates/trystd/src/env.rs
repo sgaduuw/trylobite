@@ -188,7 +188,7 @@ pub fn vars() -> impl Iterator<Item = (String, String)> {
 pub fn set_var<K: AsRef<[u8]>, V: AsRef<[u8]>>(key: K, value: V) -> io::Result<()> {
     let (key, value) = (key.as_ref(), value.as_ref());
     if key.is_empty() || key.contains(&b'=') || key.contains(&0) || value.contains(&0) {
-        return Err(io::Error::from_raw(sys::E_INVAL));
+        return Err(io::Error::from_raw_w(sys::word::E_INVAL));
     }
     replace(key, Some(value))
 }
@@ -225,7 +225,7 @@ fn replace(key: &[u8], value: Option<&[u8]>) -> io::Result<()> {
     }
     new.push(0);
     if new.len() > sys::ENV_MAX as usize {
-        return Err(io::Error::from_raw(sys::E_2BIG));
+        return Err(io::Error::from_raw_w(sys::word::E_2BIG));
     }
     ENV_LOCK.lock();
     let r = sys::check(sys::call(sys::SYS_ENVIRON, &[new.as_ptr() as i32]));

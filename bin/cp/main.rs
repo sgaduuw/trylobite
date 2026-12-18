@@ -41,7 +41,7 @@ fn copy(from: &str, to: &str) -> bool {
     if what.is_dir() {
         return failed(from, "is a directory");
     }
-    if fs::metadata(to).is_ok_and(|m| m.ino() == what.ino()) {
+    if fs::metadata(to).is_ok_and(|m| m.ino_w() == what.ino_w()) {
         return failed(from, "is the same file");
     }
     let mut input = match File::open(from) {

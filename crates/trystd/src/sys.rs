@@ -3,18 +3,20 @@
 //! Every number is include/layout.s's, written out as Rust by build.rs,
 //! so `sys::SYS_WRITE` and `sys::E_NOENT` are the kernel's own, and
 //! `sys::word::E_NOENT` and `sys::index::PATH_MAX` the same numbers as a
-//! `Word` and a `usize`. The calls are assembly, in lib/rust-start.s:
-//! `sys` takes each argument as a signed i32, so -1 arrives as -1, and
-//! `sysu` takes them unsigned, for an IPv4 address of 2^31 or more.
-//! Results that are negative are failures, as in the kernel; the rest of
-//! the library turns them into `io::Error`s.
+//! `Word` and a `usize`. Results that are negative are failures, as in
+//! the kernel; the rest of the library turns them into `io::Error`s.
 //!
-//! The calls' `_w` forms (`call_w`, `ticks_w`, ...) take and give
+//! The calls programs make (`call_w`, `ticks_w`, ...) take and give
 //! trynum's types (#221). `call_w` and `more_w` go through crates/trysys,
 //! which gives the kernel every word whole (#241); the i32s and u32s the
 //! start code's other entries take are converted here, at this edge, and
-//! nowhere else, and a time is a `DWord`, the clock's 54 trits. The forms
-//! without `_w` stay for the programs until #223 moves them.
+//! nowhere else, and a time is a `DWord`, the clock's 54 trits.
+//!
+//! The library's own calls still go through the start code's `sys` and
+//! `sysu` (lib/rust-start.s), crate-private here: `sys` takes each
+//! argument as a signed i32, so -1 arrives as -1, and `sysu` takes them
+//! unsigned, for an IPv4 address of 2^31 or more. #223's PR 8b moves
+//! them to trysys.
 
 #![allow(dead_code, clippy::all)]
 
@@ -38,8 +40,6 @@ unsafe extern "C" {
     fn raw_word_put(address: usize, low: u32, high: i32);
     #[link_name = "ticks"]
     fn raw_ticks() -> u32;
-    #[link_name = "alarm_until"]
-    fn raw_alarm_until(low: u32, high: i32);
     #[link_name = "argc"]
     fn raw_argc() -> i32;
     #[link_name = "argv"]
@@ -51,7 +51,7 @@ unsafe extern "C" {
 
 /// System call `n` with up to five arguments, each taken signed: the
 /// call's a0.
-pub fn call(n: i32, args: &[i32]) -> i32 {
+pub(crate) fn call(n: i32, args: &[i32]) -> i32 {
     let a = |k: usize| args.get(k).copied().unwrap_or(0);
     // SAFETY: `sys` is the start code's system call entry, which takes
     // any five values; a bad address is the kernel's to refuse.
@@ -84,7 +84,7 @@ pub fn len_w(n: usize) -> Word {
 
 /// The same with the arguments taken unsigned, so that an address of
 /// 2^31 or more stays positive.
-pub fn callu(n: i32, args: &[u32]) -> i32 {
+pub(crate) fn callu(n: i32, args: &[u32]) -> i32 {
     let a = |k: usize| args.get(k).copied().unwrap_or(0);
     // SAFETY: as `call`'s.
     unsafe { raw_sysu(n, a(0), a(1), a(2), a(3), a(4)) }
@@ -92,7 +92,7 @@ pub fn callu(n: i32, args: &[u32]) -> i32 {
 
 /// What the last call left in a1 (`k` = 0), a2 or a3: the further
 /// results of a call that has several, such as lookup's version.
-pub fn more(k: i32) -> i32 {
+pub(crate) fn more(k: i32) -> i32 {
     // Another k than 0, 1 or 2 loads the word at tp + 3k: it reads some
     // word or faults (the kernel ends the process), and never writes.
     // SAFETY: assumes k is 0, 1 or 2, as the library passes: sys_more
@@ -101,19 +101,11 @@ pub fn more(k: i32) -> i32 {
 }
 
 /// The word at an aligned address in this process's memory.
-pub fn word_at(address: usize) -> i32 {
+pub(crate) fn word_at(address: usize) -> i32 {
     // SAFETY: assumes an aligned address of this process's, as `Words`
     // passes. Any other is a load the assembly makes on its own: it reads
     // a word or faults (the kernel ends the process); it never writes.
     unsafe { raw_word_at(address) }
-}
-
-/// The word at an aligned address whole, past what an i32 holds: a
-/// count of ticks, Unix seconds.
-pub fn word_at_i64(address: usize) -> i64 {
-    // SAFETY: as `word_at`'s.
-    let low = unsafe { raw_word_split(address) };
-    ((more(0) as i64) << 32) | low as i64
 }
 
 /// The word at an aligned address in this process's memory, whole.
@@ -124,7 +116,7 @@ pub fn word_at_w(address: usize) -> Word {
 }
 
 /// Store `w` whole at an aligned address.
-pub fn put_word_i64(address: usize, w: i64) {
+fn put_word_i64(address: usize, w: i64) {
     // SAFETY: as `word_at`'s, for a store.
     unsafe { raw_word_put(address, w as u32, (w >> 32) as i32) }
 }
@@ -134,20 +126,10 @@ pub fn put_word_w(address: usize, w: Word) {
     put_word_i64(address, w.to_i64())
 }
 
-/// The time CSR: ticks since boot, the clock for intervals. The clock
-/// counts in 54 trits, two words (lib/rust-start.s, ticks), and an i64
-/// holds every time the emulator counts to: it stops at 3^39 - 1
-/// (detrytus platform.md, Time).
-pub fn ticks() -> i64 {
-    // SAFETY: `ticks` reads the time CSR; it has no arguments.
-    let low = unsafe { raw_ticks() };
-    let word = ((more(0) as i64) << 32) | low as i64;
-    more(1) as i64 * TIMEH_TICKS + word
-}
-
-/// The time CSR as a double word: its low and high words, as `ticks`.
+/// The time CSR: ticks since boot, the clock for intervals, as a double
+/// word, its low and high words (lib/rust-start.s, ticks).
 pub fn ticks_w() -> DWord {
-    // SAFETY: as `ticks`'s.
+    // SAFETY: `ticks` reads the time CSR; it has no arguments.
     let low = unsafe { raw_ticks() };
     let word = join(low, more(0));
     DWord::from_words(from_i32(more(1)), word)
@@ -161,14 +143,8 @@ pub fn sleep_until_w(until: DWord) {
     call_w(word::SYS_SLEEP, &[low, high]);
 }
 
-/// Have `receive` give a NOTE_ALARM notice once the time CSR reaches
+/// Have `receive_w` give a NOTE_ALARM notice once the time CSR reaches
 /// `until` (SYS_ALARM, absolute), in place of any alarm set before.
-pub fn alarm_until(until: i64) {
-    // SAFETY: alarm_until takes any time, as its two halves.
-    unsafe { raw_alarm_until(until as u32, (until >> 32) as i32) }
-}
-
-/// `alarm_until` with the time as a double word, as `sleep_until_w`.
 pub fn alarm_until_w(until: DWord) {
     let (high, low) = until.words();
     call_w(word::SYS_ALARM, &[low, high, word::ALARM_NOTICE]);
@@ -176,18 +152,7 @@ pub fn alarm_until_w(until: DWord) {
 
 // --- serving ------------------------------------------------------------------
 
-/// What `receive` gave: a call to answer, or a notice from the kernel.
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(test, derive(Debug))]
-pub enum Received {
-    /// Process `from` called with these words (its a2..a4), and waits
-    /// for `reply`.
-    Call { from: i32, words: [i32; 3] },
-    /// A NOTE_ notice and its word (FROM_KERNEL).
-    Notice { note: i32, about: i32 },
-}
-
-/// `Received` in words, as `receive_w` gives it.
+/// What `receive_w` gave: a call to answer, or a notice from the kernel.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 pub enum ReceivedW {
@@ -201,27 +166,11 @@ pub enum ReceivedW {
 
 /// Take a name, 0-ended, for a server speaking protocol `version`
 /// (SYS_REGISTER), so that clients find it with `Server`.
-pub fn register(name: &'static [u8], version: i32) -> crate::io::Result<()> {
-    check(call(SYS_REGISTER, &[name.as_ptr() as i32, version])).map(|_| ())
-}
-
-/// `register` with a word for the version.
 pub fn register_w(name: &'static [u8], version: Word) -> crate::io::Result<()> {
     check_w(call_w(word::SYS_REGISTER, &[len_w(name.as_ptr() as usize), version])).map(|_| ())
 }
 
 /// Wait for a call or a notice (SYS_RECEIVE).
-pub fn receive() -> Received {
-    let from = call(SYS_RECEIVE, &[]);
-    let words = [more(0), more(1), more(2)];
-    if from == FROM_KERNEL {
-        Received::Notice { note: words[0], about: words[1] }
-    } else {
-        Received::Call { from, words }
-    }
-}
-
-/// `receive` in words.
 pub fn receive_w() -> ReceivedW {
     let from = call_w(word::SYS_RECEIVE, &[]);
     let words = [more_w(0), more_w(1), more_w(2), more_w(3)];
@@ -233,22 +182,12 @@ pub fn receive_w() -> ReceivedW {
 }
 
 /// Answer the call of process `to` with `value` (SYS_REPLY).
-pub fn reply(to: i32, value: i32) -> crate::io::Result<()> {
-    check(call(SYS_REPLY, &[to, value])).map(|_| ())
-}
-
-/// `reply` in words.
 pub fn reply_w(to: Word, value: Word) -> crate::io::Result<()> {
     check_w(call_w(word::SYS_REPLY, &[to, value])).map(|_| ())
 }
 
 /// Copy `data` to `at` in the memory of process `to`, whose call this
 /// process holds (SYS_COPYOUT).
-pub fn copy_out(to: i32, data: &[u8], at: i32) -> crate::io::Result<()> {
-    check(call(SYS_COPYOUT, &[to, data.as_ptr() as i32, at, data.len() as i32])).map(|_| ())
-}
-
-/// `copy_out` in words.
 pub fn copy_out_w(to: Word, data: &[u8], at: Word) -> crate::io::Result<()> {
     let args = [to, len_w(data.as_ptr() as usize), at, len_w(data.len())];
     check_w(call_w(word::SYS_COPYOUT, &args)).map(|_| ())
@@ -257,11 +196,6 @@ pub fn copy_out_w(to: Word, data: &[u8], at: Word) -> crate::io::Result<()> {
 /// Fill `buf` from `at` in the memory of process `from`, whose call this
 /// process holds (SYS_COPYIN): a name or a request's words, as the file
 /// server reads a path.
-pub fn copy_in(from: i32, at: i32, buf: &mut [u8]) -> crate::io::Result<()> {
-    check(call(SYS_COPYIN, &[from, at, buf.as_mut_ptr() as i32, buf.len() as i32])).map(|_| ())
-}
-
-/// `copy_in` in words.
 pub fn copy_in_w(from: Word, at: Word, buf: &mut [u8]) -> crate::io::Result<()> {
     let args = [from, at, len_w(buf.as_mut_ptr() as usize), len_w(buf.len())];
     check_w(call_w(word::SYS_COPYIN, &args)).map(|_| ())
@@ -294,15 +228,15 @@ pub(crate) fn exit_now(code: i32) -> ! {
 }
 
 /// A call's result as a `Result`: the error for a negative one.
-pub fn check(r: i32) -> crate::io::Result<i32> {
+pub(crate) fn check(r: i32) -> crate::io::Result<i32> {
     if r < 0 {
-        Err(crate::io::Error::from_raw(r))
+        Err(crate::io::Error::from_raw_w(from_i32(r)))
     } else {
         Ok(r)
     }
 }
 
-/// `check` in words.
+/// A call's result as a `Result`, in words.
 pub fn check_w(r: Word) -> crate::io::Result<Word> {
     if r < Word::ZERO {
         Err(crate::io::Error::from_raw_w(r))
@@ -313,12 +247,12 @@ pub fn check_w(r: Word) -> crate::io::Result<Word> {
 
 /// A call to server `pid` (SYS_CALL): operation `op`, then up to three
 /// more arguments, signed.
-pub fn server_call(pid: i32, op: i32, args: &[i32]) -> crate::io::Result<i32> {
+pub(crate) fn server_call(pid: i32, op: i32, args: &[i32]) -> crate::io::Result<i32> {
     let a = |k: usize| args.get(k).copied().unwrap_or(0);
     check(call(SYS_CALL, &[pid, op, a(0), a(1), a(2)]))
 }
 
-/// `server_call` in words.
+/// A call to server `pid` (SYS_CALL), in words.
 pub fn server_call_w(pid: Word, op: Word, args: &[Word]) -> crate::io::Result<Word> {
     let a = |k: usize| args.get(k).copied().unwrap_or(Word::ZERO);
     check_w(call_w(word::SYS_CALL, &[pid, op, a(0), a(1), a(2)]))
@@ -350,7 +284,7 @@ impl Server {
 
     /// The server's process number, E_NOPROC when there is none or it
     /// speaks another protocol than ours.
-    pub fn pid(&self) -> crate::io::Result<i32> {
+    pub(crate) fn pid(&self) -> crate::io::Result<i32> {
         let mut pid = self.pid.load(Ordering::Relaxed);
         if pid == UNKNOWN {
             // The version read whole (#223): cut to an i32, 2^32 + 5 would
@@ -363,24 +297,23 @@ impl Server {
         check(pid)
     }
 
-    /// `pid` as a word. The lookup stays `pid`'s until #223, so that a
-    /// program that does not use the words carries none of them.
+    /// The server's process number as a word.
     pub fn pid_w(&self) -> crate::io::Result<Word> {
         self.pid().map(from_i32)
     }
 
     /// A call to it: operation `op` and up to three arguments, signed.
-    pub fn call(&self, op: i32, args: &[i32]) -> crate::io::Result<i32> {
+    pub(crate) fn call(&self, op: i32, args: &[i32]) -> crate::io::Result<i32> {
         server_call(self.pid()?, op, args)
     }
 
-    /// `call` in words.
+    /// A call to it: operation `op` and up to three arguments, in words.
     pub fn call_w(&self, op: Word, args: &[Word]) -> crate::io::Result<Word> {
         server_call_w(self.pid_w()?, op, args)
     }
 
     /// The same with unsigned arguments (an IPv4 address).
-    pub fn callu(&self, op: i32, args: &[u32]) -> crate::io::Result<i32> {
+    pub(crate) fn callu(&self, op: i32, args: &[u32]) -> crate::io::Result<i32> {
         let pid = self.pid()?;
         let a = |k: usize| args.get(k).copied().unwrap_or(0);
         check(callu(SYS_CALL, &[pid as u32, op as u32, a(0), a(1), a(2)]))
@@ -412,7 +345,7 @@ impl CPath {
         Ok(CPath { buf })
     }
 
-    pub fn ptr(&self) -> i32 {
+    pub(crate) fn ptr(&self) -> i32 {
         self.buf.as_ptr() as i32
     }
 
@@ -435,7 +368,7 @@ impl<const T: usize> Words<T> {
 
     /// The first word's address: a multiple of 3, past the buffer's
     /// first tryte, so that the word's lower tryte is in the buffer too.
-    pub fn ptr(&self) -> usize {
+    pub(crate) fn ptr(&self) -> usize {
         let a = self.buf.as_ptr() as usize + 1;
         a + (3 - a % 3) % 3
     }
@@ -446,7 +379,7 @@ impl<const T: usize> Words<T> {
     }
 
     /// The word at offset `at` (in trytes, a multiple of 3).
-    pub fn word(&self, at: i32) -> i32 {
+    pub(crate) fn word(&self, at: i32) -> i32 {
         word_at(self.ptr() + at as usize)
     }
 
@@ -477,24 +410,8 @@ impl<const T: usize> Words<T> {
         &self.buf[start..start + n]
     }
 
-    /// The same, whole, for a word past what an i32 holds.
-    pub fn word_i64(&self, at: i32) -> i64 {
-        word_at_i64(self.ptr() + at as usize)
-    }
-
     /// Store `w` at offset `at`: words a call takes (utimes).
-    pub fn set_word_i64(&mut self, at: i32, w: i64) {
+    pub(crate) fn set_word_i64(&mut self, at: i32, w: i64) {
         put_word_i64(self.ptr() + at as usize, w)
-    }
-
-    /// The tryte at offset `at`, a code point of a string the call left.
-    pub fn tryte(&self, at: i32) -> u8 {
-        self.trytes(at, 1)[0]
-    }
-
-    /// `n` trytes from offset `at`: a string the call left.
-    pub fn trytes(&self, at: i32, n: usize) -> &[u8] {
-        let start = self.ptr() - self.buf.as_ptr() as usize + at as usize;
-        &self.buf[start..start + n]
     }
 }

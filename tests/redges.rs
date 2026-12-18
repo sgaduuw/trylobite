@@ -91,25 +91,12 @@ fn run() -> io::Result<()> {
     }
 }
 
-/// A word stored whole and read back whole (the `(high << 32) | low`
-/// join) and as an i32, and a time from a low and a high word.
+/// A word stored whole and read back whole, and a time from a low and a
+/// high word.
 fn words() {
     let mut w: Words<9> = Words::new();
     for v in EDGES {
-        let v = opaque(v).to_i64();
-        w.set_word_i64(0, v);
-        let i = w.word(0);
-        Line::new()
-            .str("word ")
-            .emit(Word::new(v))
-            .str(" ")
-            .emit(Word::new(w.word_i64(0)))
-            .str(" ")
-            .emit(Word::new(i.into()))
-            .print()
-            .ok();
-        // The same through the words twins (#221): stored and read whole.
-        w.set_word_w(0, opaque(Word::new(v)));
+        w.set_word_w(0, opaque(v));
         sayln!("word_w ", w.word_w(0));
     }
     let pairs = [
@@ -120,55 +107,19 @@ fn words() {
         (5, -1),
     ];
     for (low, high) in pairs {
-        w.set_word_i64(0, opaque(low));
-        w.set_word_i64(3, opaque(high));
+        w.set_word_w(0, opaque(Word::new(low)));
+        w.set_word_w(3, opaque(Word::new(high)));
         sayln!("time ", Word::new(low), " ", Word::new(high), " ", w.time_w(0, 3));
     }
-    // trytes_w reads at an offset from the aligned words, as trytes does:
-    // two different words, so a wrong offset reads the other one.
-    w.set_word_w(0, opaque(Word::new(1_234_567)));
-    w.set_word_w(3, opaque(Word::MIN));
-    let same = w.trytes_w(0, 6) == w.trytes(0, 6)
-        && w.trytes_w(3, 3) == w.trytes(3, 3)
-        && w.trytes_w(3, 3) != w.trytes_w(0, 3)
-        && w.tryte_w(4) == w.tryte(4);
-    sayln!("trytes_w same ", Word::from(u8::from(same)));
     // A sleep to a double-word time wakes no earlier than it.
     let until = sys::ticks_w() + DWord::from(opaque(Word::new(10_000_000)));
     sys::sleep_until_w(until);
-    let woke = DWord::new(sys::ticks().into()) >= until;
+    let woke = sys::ticks_w() >= until;
     sayln!("sleep_until_w woke ", Word::from(u8::from(woke)));
-}
-
-fn utc(line: &mut Line, u: &Utc) {
-    line.emit(Word::new(u.year))
-        .str(" ")
-        .emit(Word::new(u.month.into()))
-        .str(" ")
-        .emit(Word::new(u.day.into()));
-    line.str(" ")
-        .emit(Word::new(u.hour.into()))
-        .str(" ")
-        .emit(Word::new(u.minute.into()))
-        .str(" ")
-        .emit(Word::new(u.second.into()));
-    line.str(" ")
-        .emit(Word::new(u.weekday.into()))
-        .str(" ")
-        .emit(Word::new(u.yday.into()));
 }
 
 /// Utc of each second, and back.
 fn calendar() {
-    for s in SECONDS {
-        let s = opaque(s).to_i64();
-        let u = Utc::from_unix(s);
-        let mut line = Line::new();
-        line.str("utc ").emit(Word::new(s)).str(" ");
-        utc(&mut line, &u);
-        line.str(" back ").emit(Word::new(u.to_unix())).print().ok();
-    }
-    // The same through the words twins (#221).
     for s in SECONDS {
         let u = Utc::from_unix_w(opaque(s));
         let mut line = Line::new();
@@ -190,9 +141,6 @@ fn calendar() {
         let t = SystemTime::from_unix_parts_w(opaque(secs), opaque(nanos));
         sayln!("parts_w ", secs, " ", nanos, " ", t.unix_seconds_w(), " ", t.subsec_nanos_w());
     }
-    let past = SystemTime::from_unix_seconds(opaque(4_000_000_000_000));
-    let before = SystemTime::from_unix_seconds(opaque(-4_000_000_000_000));
-    sayln!("past a word ", past.unix_seconds_w(), " ", before.unix_seconds_w());
 }
 
 /// A file's modified time set at each edge, nanoseconds too, and read
@@ -200,16 +148,16 @@ fn calendar() {
 fn file_times() -> io::Result<()> {
     File::create("/e1")?;
     for v in EDGES {
-        let v = opaque(v).to_i64();
-        let t = SystemTime::from_unix_parts(v, 999_999_999);
+        let v = opaque(v);
+        let t = SystemTime::from_unix_parts_w(v, Word::new(999_999_999));
         let mut line = Line::new();
-        line.str("mtime ").emit(Word::new(v)).str(" ");
+        line.str("mtime ").emit(v).str(" ");
         match fs::set_times("/e1", FileTimes::new().set_modified(t)) {
             Ok(()) => {
                 let m = fs::metadata("/e1")?.modified()?;
                 line.emit(m.unix_seconds_w())
                     .str(" ")
-                    .emit(Word::new(m.subsec_nanos().into()));
+                    .emit(m.subsec_nanos_w());
             }
             Err(e) => {
                 line.error(&e);
@@ -233,9 +181,9 @@ fn sizes() -> io::Result<()> {
     let m = fs::metadata("/e2")?;
     Line::new()
         .str("len ")
-        .emit(Word::new(m.len().try_into().unwrap_or(-1)))
+        .emit(m.len_w())
         .str(" blocks ")
-        .emit(Word::new(m.blocks().into()))
+        .emit(m.blocks_w())
         .print()
         .ok();
     let seeks = [
@@ -294,16 +242,7 @@ fn fs_words() -> io::Result<()> {
     result("mode_w -1", open(opaque(Word::new(-1))));
     let dir = DirBuilder::new().mode_w(cut + Word::new(0o755)).create("/e4");
     result("dir mode_w 2^32 + 0o755", dir.map(|_| one));
-    let f = File::open("/e2")?;
-    let same = f.as_fd().raw_w() == Word::new(f.as_fd().raw().into());
     let m = fs::metadata("/e2")?;
-    let same = same
-        && m.len_w() == Word::new(m.len().try_into().unwrap_or(-1))
-        && m.ino_w() == Word::new(m.ino().into())
-        && m.nlink_w() == Word::new(m.nlink().into())
-        && m.mode_w() == Word::new(m.mode().into())
-        && m.blocks_w() == Word::new(m.blocks().into());
-    sayln!("metadata_w same ", Word::from(u8::from(same)));
     let perm = |mode: Word| Permissions::from_mode_w(opaque(mode)).mode_w();
     sayln!("from_mode_w 0o100644 ", perm(Word::new(0o100_644)));
     sayln!("from_mode_w 2^32 + 0o644 ", perm(cut + rw));
@@ -329,14 +268,8 @@ fn fs_words() -> io::Result<()> {
     let ino = fs::read_dir("/")?
         .filter_map(|e| e.ok())
         .find(|e| e.file_name() == "e2")
-        .map(|e| e.ino_w() == Word::new(e.ino().into()) && e.ino_w() == m.ino_w());
+        .map(|e| e.ino_w() == m.ino_w());
     sayln!("ino_w same ", Word::from(u8::from(ino == Some(true))));
-    let st = fs::statfs()?;
-    let same = st.blocks_w() == Word::new(st.blocks.into())
-        && st.blocks_free_w() == Word::new(st.blocks_free.into())
-        && st.inodes_w() == Word::new(st.inodes.into())
-        && st.inodes_free_w() == Word::new(st.inodes_free.into());
-    sayln!("statfs_w same ", Word::from(u8::from(same)));
     Ok(())
 }
 
@@ -369,22 +302,14 @@ fn net_words() {
 /// thread's as it and its spawner see it, and the process group.
 fn ids() -> io::Result<()> {
     let me = trystd::process::id_w();
-    let group = trystd::process::group(None)?;
-    Line::new()
-        .str("pid ")
-        .emit(me)
-        .str(" thread ")
-        .emit(Word::new(thread::current_id().into()))
-        .str(" group ")
-        .emit(Word::new(group.into()))
-        .print()
-        .ok();
+    let group = trystd::process::group_w(None)?;
+    sayln!("pid ", me, " thread ", thread::current_id_w(), " group ", group);
     let mut child = trystd::process::Command::new("redges")
         .arg("child")
         .spawn()?;
-    let id = child.id();
+    let id = child.id_w();
     child.wait()?;
-    Line::new().str("child ").emit(Word::new(id.into())).print().ok();
+    sayln!("child ", id);
     let h = thread::spawn(thread::current_id_w);
     let spawned = h.id_w();
     let inside = h.join()?;
@@ -400,8 +325,6 @@ fn process_words() -> io::Result<()> {
     let cut = opaque(Word::new(4_294_967_296));
     let me = process::id_w();
     let mut child = Command::new("redges").arg("exit").spawn()?;
-    let same = child.id_w() == Word::new(child.id().into());
-    sayln!("child id_w same ", Word::from(u8::from(same)));
     let fifteen = Word::new(15);
     result("signal_w 2^32 + 15", child.signal_w(cut + fifteen).map(|_| fifteen));
     let status = child.wait()?;
@@ -413,13 +336,13 @@ fn process_words() -> io::Result<()> {
     let big = Command::new("rexit").arg("big").status()?;
     sayln!("Termination 2^32 code_w ", big.code_w().unwrap_or(-Word::ONE));
     sayln!("of_w 2^32 + me none ", Word::from(u8::from(Group::of_w(cut + me).is_none())));
-    sayln!("of_w me ", Word::from(u8::from(Group::of_w(opaque(me)) == me.to_u32().map(Group::Of))));
-    let own = Word::new(process::group(None)?.into());
-    sayln!("group_w same ", Word::from(u8::from(process::group_w(None)? == own)));
+    sayln!("of_w me ", Word::from(u8::from(Group::of_w(opaque(me)) == Some(Group::Of(me)))));
     result("group_w 2^32 + me", process::group_w(Some(cut + me)));
     result("group_w -1", process::group_w(Some(opaque(-Word::ONE))));
     result("set_group_w 2^32 + me", process::set_group_w(Some(cut + me), Group::Same).map(|_| me));
     result("release_group_w 2^32 + me", process::release_group_w(cut + me).map(|_| me));
+    // An Of made by hand, past an i32, is no group, not the one it would be cut to.
+    result("set_group_w Of 2^32 + me", process::set_group_w(None, Group::Of(cut + me)).map(|_| me));
     let minus = opaque(-Word::ONE);
     result("set_group_w -1", process::set_group_w(Some(minus), Group::New).map(|_| me));
     result("release_group_w -1", process::release_group_w(minus).map(|_| me));
@@ -444,7 +367,7 @@ fn signal_words() -> io::Result<()> {
     let me = trystd::process::id_w();
     result("kill_w 2^32 + me", signal::kill_w(cut + me, Word::ZERO).map(|b| Word::from(u8::from(b))));
     result("kill_w sig 2^32", signal::kill_w(me, cut).map(|b| Word::from(u8::from(b))));
-    let group = Word::new(trystd::process::group(None)?.into());
+    let group = trystd::process::group_w(None)?;
     result("kill_group_w -1", signal::kill_group_w(opaque(-Word::ONE), Word::ZERO).map(|_| group));
     // A child of ours in the group, held there, so that the group cut to
     // a small number would be found.
@@ -455,12 +378,13 @@ fn signal_words() -> io::Result<()> {
     result("kill_group_w 2^32 + group", signal::kill_group_w(cut + group, Word::ZERO).map(|_| group));
     held.wait()?;
     result("raise_w 2^32 + USR1", signal::raise_w(cut + usr1).map(|_| usr1));
-    let hup = SigSet::empty().with(signal::SIGHUP);
+    let hup = SigSet::of_w(&[sys::word::SIGHUP]);
     sayln!("with_w 2^32 + INT empty ", Word::from(u8::from(SigSet::empty().with_w(cut + int) == SigSet::empty())));
     sayln!("contains_w 33 ", Word::from(u8::from(hup.contains_w(opaque(Word::new(33))))));
     let ints = SigSet::of_w(&[int]);
     sayln!("without_w 2^32 + INT keeps ", Word::from(u8::from(ints.without_w(cut + int) == ints)));
-    let two = SigSet::of_w(&[int, Word::new(signal::SIGTERM.into())]) == SigSet::empty().with(signal::SIGINT).with(signal::SIGTERM);
+    let term = sys::word::SIGTERM;
+    let two = SigSet::of_w(&[int, term]) == SigSet::empty().with_w(int).with_w(term);
     sayln!("of_w same ", Word::from(u8::from(two && ints.contains_w(int) && !ints.contains_w(usr1))));
     result("alarm_w 2^32", signal::alarm_w(cut).map(|_| cut));
     Ok(())
@@ -473,9 +397,7 @@ fn thread_words() -> io::Result<()> {
     let h = thread::spawn(thread::current_id_w);
     let spawned = h.id_w();
     let inside = h.join()?;
-    let same = inside == spawned;
-    let me = thread::current_id_w() == Word::new(thread::current_id().into());
-    sayln!("thread id_w same ", Word::from(u8::from(same && me)));
+    sayln!("thread id_w same ", Word::from(u8::from(inside == spawned)));
     // Harts are numbered -4 to +4 (SYS_HART).
     let hart = thread::hart_w();
     let hart = hart >= Word::new(-4) && hart <= Word::new(4);
@@ -545,20 +467,7 @@ fn console_words() {
 /// number past an i32 is no slot, no hart, and no place in the log,
 /// rather than the one it would be cut to.
 fn os_words() {
-    let i = os::info();
-    let same = i.timer_interrupts_w() == Word::new(i.timer_interrupts())
-        && i.slots_w() == Word::new(i.slots().into())
-        && i.harts_w() == Word::new(i.harts().into())
-        && i.booted_w() == Word::new(i.booted())
-        && i.load_w() == i.load().map(Word::new);
-    sayln!("info_w same ", Word::from(u8::from(same)));
     let me = trystd::process::id_w();
-    if let (Some(p), Some(q)) = (os::process_w(opaque(me)), me.to_u32().and_then(os::process)) {
-        let same = p.parent_w() == q.parent.map(|v| Word::new(v.into()))
-            && p.pages_w() == Word::new(q.pages.into())
-            && p.cpu_w() <= Word::new(q.cpu); // read first
-        sayln!("process_w same ", Word::from(u8::from(same)));
-    }
     let cut = opaque(Word::new(4_294_967_296));
     let none = os::process_w(cut + me).is_none();
     sayln!("process_w 2^32 + me none ", Word::from(u8::from(none)));
@@ -694,7 +603,7 @@ fn wide() {
     sys::sleep_until_w(h27 - DWord::from(Word::new(100_000)));
     let until = h27 + DWord::from(opaque(Word::new(100_000)));
     sys::sleep_until_w(until);
-    let woke = DWord::new(sys::ticks().into()) >= until;
+    let woke = sys::ticks_w() >= until;
     sayln!("sleep_until_w past H27 woke ", Word::from(u8::from(woke)));
 }
 
@@ -710,9 +619,11 @@ fn child() -> io::Result<()> {
 /// the calendar.
 fn clock() -> io::Result<()> {
     let now = SystemTime::now();
+    let u = Utc::from_system_time(now);
     let mut line = Line::new();
-    line.str("clock ").emit(now.unix_seconds_w()).str(" ");
-    utc(&mut line, &Utc::from_system_time(now));
+    say!(line; "clock ", now.unix_seconds_w(), " ", u.year_w(), " ", u.month_w(), " ", u.day_w());
+    say!(line; " ", u.hour_w(), " ", u.minute_w(), " ", u.second_w());
+    say!(line; " ", u.weekday_w(), " ", u.yday_w());
     line.print().ok();
     // SYS_CLOCK's own result, the seconds, as call_w gives it: whole,
     // past an i32 too.

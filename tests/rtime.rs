@@ -68,7 +68,7 @@ fn run() -> io::Result<()> {
 
     // What the kernel reports (info, hartinfo) is two words too.
     let info = os::info().time_w();
-    let hart = os::hart_w(Word::ZERO).map_or(DWord::ZERO, |h| h.time);
+    let hart = os::hart_w(Word::ZERO).map_or(DWord::ZERO, |h| h.time_w());
     let now = sys::ticks_w();
     sayln!("info ", yes(info > h27 && info <= now), " hart ", yes(hart > h27 && hart <= now));
 

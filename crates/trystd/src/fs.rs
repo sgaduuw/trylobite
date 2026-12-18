@@ -17,25 +17,19 @@ use crate::time::SystemTime;
 pub struct OwnedFd(i32);
 
 impl OwnedFd {
-    /// Take ownership of descriptor `fd`.
-    pub fn from_raw(fd: i32) -> OwnedFd {
+    /// Take ownership of descriptor `fd`, as the start code's calls
+    /// give it.
+    pub(crate) fn from_raw(fd: i32) -> OwnedFd {
         OwnedFd(fd)
     }
 
-    pub fn raw(&self) -> i32 {
+    pub(crate) fn raw(&self) -> i32 {
         self.0
     }
 
-    /// The descriptor, no longer closed on drop.
-    pub fn into_raw(self) -> i32 {
-        let fd = self.0;
-        core::mem::forget(self);
-        fd
-    }
-
-    /// `from_raw` in words. A number past an i32 names no descriptor, so
-    /// it is kept as -1, which every call refuses (E_BADF), rather than
-    /// cut to one that may be open.
+    /// Take ownership of descriptor `fd`. A number past an i32 names no
+    /// descriptor, so it is kept as -1, which every call refuses
+    /// (E_BADF), rather than cut to one that may be open.
     pub fn from_raw_w(fd: Word) -> OwnedFd {
         OwnedFd(fd.to_i32().unwrap_or(-1))
     }
@@ -44,8 +38,11 @@ impl OwnedFd {
         sys::from_i32(self.0)
     }
 
+    /// The descriptor, no longer closed on drop.
     pub fn into_raw_w(self) -> Word {
-        sys::from_i32(self.into_raw())
+        let fd = self.raw_w();
+        core::mem::forget(self);
+        fd
     }
 
     pub(crate) fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
@@ -82,53 +79,52 @@ impl OwnedFd {
                 return Ok(copy);
             }
         }
-        Err(io::Error::from_raw(sys::E_MFILE))
+        Err(io::Error::from_raw_w(sys::word::E_MFILE))
     }
 }
 
 // --- descriptors by number, as Unix's dup2, close and fcntl ---------------------
 // For a program that arranges its own descriptors, as the shell does for
-// redirections and pipelines; the rest take OwnedFd and File.
+// redirections and pipelines; the rest take OwnedFd and File. The library
+// keeps i32 forms of its own, through the start code, until #223's PR 8b.
 
-/// Make descriptor `to` a copy of `fd`, closing what `to` named.
-pub fn dup2(fd: i32, to: i32) -> io::Result<()> {
+/// `dup2_w` for the library's descriptors.
+pub(crate) fn dup2(fd: i32, to: i32) -> io::Result<()> {
     sys::check(sys::call(sys::SYS_DUP2, &[fd, to])).map(|_| ())
 }
 
-/// Close descriptor `fd`; one that is not open is let be.
-pub fn close(fd: i32) {
-    sys::call(sys::SYS_CLOSE, &[fd]);
-}
-
-/// Whether descriptor `fd` names something: dup2 onto itself changes
-/// nothing (fdflags would clear its flags), and is E_BADF if it does not.
-pub fn is_open(fd: i32) -> bool {
+/// `is_open_w` for the library's descriptors.
+pub(crate) fn is_open(fd: i32) -> bool {
     sys::call(sys::SYS_DUP2, &[fd, fd]) >= 0
 }
 
-/// Keep descriptor `fd` from the children this program starts
-/// (FD_NOINHERIT), or let them have it again.
-pub fn set_inherit(fd: i32, inherit: bool) -> io::Result<()> {
+/// `set_inherit_w` for the library's descriptors.
+pub(crate) fn set_inherit(fd: i32, inherit: bool) -> io::Result<()> {
     let flags = if inherit { 0 } else { sys::FD_NOINHERIT };
     sys::check(sys::call(sys::SYS_FDFLAGS, &[fd, flags])).map(|_| ())
 }
 
-// The same in words (#221): a number past an i32 reaches the kernel whole
-// (#241), which answers E_BADF, rather than the descriptor it would be
-// cut to.
+// A number past an i32 reaches the kernel whole (#241), which answers
+// E_BADF, rather than the descriptor it would be cut to.
 
+/// Make descriptor `to` a copy of `fd`, closing what `to` named.
 pub fn dup2_w(fd: Word, to: Word) -> io::Result<()> {
     sys::check_w(sys::call_w(word::SYS_DUP2, &[fd, to])).map(|_| ())
 }
 
+/// Close descriptor `fd`; one that is not open is let be.
 pub fn close_w(fd: Word) {
     sys::call_w(word::SYS_CLOSE, &[fd]);
 }
 
+/// Whether descriptor `fd` names something: dup2 onto itself changes
+/// nothing (fdflags would clear its flags), and is E_BADF if it does not.
 pub fn is_open_w(fd: Word) -> bool {
     sys::call_w(word::SYS_DUP2, &[fd, fd]) >= Word::ZERO
 }
 
+/// Keep descriptor `fd` from the children this program starts
+/// (FD_NOINHERIT), or let them have it again.
 pub fn set_inherit_w(fd: Word, inherit: bool) -> io::Result<()> {
     let flags = if inherit { Word::ZERO } else { word::FD_NOINHERIT };
     sys::check_w(sys::call_w(word::SYS_FDFLAGS, &[fd, flags])).map(|_| ())
@@ -212,16 +208,10 @@ impl OpenOptions {
 
     /// The permission bits of a file this open makes, less the umask, as
     /// std's `OpenOptionsExt::mode`. The file server judges it: a value
-    /// outside the permission bits (or one that wraps negative) is E_INVAL
-    /// there.
-    pub fn mode(&mut self, mode: u32) -> &mut Self {
-        self.mode = mode;
-        self
-    }
-
-    /// `mode` in words. One that no u32 holds is kept as all ones, which
-    /// the server refuses as it does any mode past the permission bits,
-    /// rather than cut to a small one it would take.
+    /// outside the permission bits is E_INVAL there. One that no u32 holds
+    /// is kept as all ones, which the server refuses as it does any mode
+    /// past the permission bits, rather than cut to a small one it would
+    /// take.
     pub fn mode_w(&mut self, mode: Word) -> &mut Self {
         self.mode = mode.to_u32().unwrap_or(!0);
         self
@@ -238,7 +228,7 @@ impl OpenOptions {
         if self.create_new {
             // The file server has no O_EXCL, so look first.
             if metadata(path).is_ok() {
-                return Err(io::Error::from_raw(sys::E_EXIST));
+                return Err(io::Error::from_raw_w(sys::word::E_EXIST));
             }
             flags += sys::O_CREAT;
         } else if self.create {
@@ -396,54 +386,31 @@ impl Metadata {
         self.kind.is_file()
     }
 
-    /// Its size in bytes.
-    pub fn len(&self) -> u64 {
-        self.len
-    }
-
     pub fn is_empty(&self) -> bool {
         self.len == 0
-    }
-
-    /// Its inode number.
-    pub fn ino(&self) -> i32 {
-        self.ino
-    }
-
-    /// How many directory entries name it.
-    pub fn nlink(&self) -> i32 {
-        self.links
     }
 
     pub fn permissions(&self) -> Permissions {
         Permissions(self.mode)
     }
 
-    /// Its permission bits, 0o777 at most (Unix's st_mode without the type).
-    pub fn mode(&self) -> u32 {
-        self.mode
-    }
-
-    /// The disk blocks its data takes.
-    pub fn blocks(&self) -> i32 {
-        self.blocks
-    }
-
-    // The same in words (#221). A file is at most FS_MAX_BLOCKS pages,
-    // well inside an i32, so `len` was read whole.
-
+    /// Its size in bytes. A file is at most FS_MAX_BLOCKS pages, well
+    /// inside an i32, so it was read whole.
     pub fn len_w(&self) -> Word {
         Word::new(self.len.try_into().unwrap_or(0))
     }
 
+    /// Its inode number.
     pub fn ino_w(&self) -> Word {
         sys::from_i32(self.ino)
     }
 
+    /// How many directory entries name it.
     pub fn nlink_w(&self) -> Word {
         sys::from_i32(self.links)
     }
 
+    /// Its permission bits, 0o777 at most (Unix's st_mode without the type).
     pub fn mode_w(&self) -> Word {
         Word::new(self.mode.into())
     }
@@ -458,6 +425,7 @@ impl Metadata {
         self.gid
     }
 
+    /// The disk blocks its data takes.
     pub fn blocks_w(&self) -> Word {
         sys::from_i32(self.blocks)
     }
@@ -493,21 +461,12 @@ pub struct Permissions(u32);
 
 impl Permissions {
     /// The bits of `mode` there are: rwx for owner, group and others,
-    /// and setuid, setgid and sticky (0o7777).
-    pub fn from_mode(mode: u32) -> Permissions {
-        Permissions(mode & sys::MODE_MAX as u32)
-    }
-
-    pub fn mode(&self) -> u32 {
-        self.0
-    }
-
-    /// `from_mode` in words. One that no u32 holds is kept as all ones,
-    /// unmasked, which `set_permissions` sends as -1 and the server
-    /// refuses (E_INVAL), as `OpenOptions::mode_w`'s; rather than the bits
-    /// it would be cut to, or masked to.
+    /// and setuid, setgid and sticky (0o7777). One that no u32 holds is
+    /// kept as all ones, unmasked, which `set_permissions` sends as -1
+    /// and the server refuses (E_INVAL), as `OpenOptions::mode_w`'s;
+    /// rather than the bits it would be cut to, or masked to.
     pub fn from_mode_w(mode: Word) -> Permissions {
-        mode.to_u32().map_or(Permissions(!0), Permissions::from_mode)
+        mode.to_u32().map_or(Permissions(!0), |m| Permissions(m & sys::MODE_MAX as u32))
     }
 
     pub fn mode_w(&self) -> Word {
@@ -678,13 +637,8 @@ impl DirBuilder {
     }
 
     /// The permission bits of the directory, less the umask, as std's
-    /// `DirBuilderExt::mode`. The file server judges it, as for a file.
-    pub fn mode(&mut self, mode: u32) -> &mut Self {
-        self.mode = mode;
-        self
-    }
-
-    /// `mode` in words, as `OpenOptions::mode_w`.
+    /// `DirBuilderExt::mode`. The file server judges it, as for a file,
+    /// and one no u32 holds as `OpenOptions::mode_w` keeps it.
     pub fn mode_w(&mut self, mode: Word) -> &mut Self {
         self.mode = mode.to_u32().unwrap_or(!0);
         self
@@ -724,16 +678,12 @@ pub fn rename<P: AsRef<[u8]>, Q: AsRef<[u8]>>(from: P, to: Q) -> io::Result<()> 
     FS.call(sys::FS_RENAME, &[from.ptr(), to.ptr()]).map(|_| ())
 }
 
-/// Copy a file's contents to another: how many bytes.
-pub fn copy<P: AsRef<[u8]>, Q: AsRef<[u8]>>(from: P, to: Q) -> io::Result<u64> {
+/// Copy a file's contents to another: how many bytes, which always fit
+/// a word.
+pub fn copy_w<P: AsRef<[u8]>, Q: AsRef<[u8]>>(from: P, to: Q) -> io::Result<Word> {
     let mut input = File::open(from)?;
     let mut output = File::create(to)?;
-    io::copy(&mut input, &mut output)
-}
-
-/// `copy` in words: a file's length always fits one.
-pub fn copy_w<P: AsRef<[u8]>, Q: AsRef<[u8]>>(from: P, to: Q) -> io::Result<Word> {
-    copy(from, to).map(|n| Word::new(n.try_into().unwrap_or(0)))
+    io::copy(&mut input, &mut output).map(|n| Word::new(n.try_into().unwrap_or(0)))
 }
 
 /// The entries of a directory, "." and ".." left out.
@@ -763,10 +713,6 @@ pub struct DirEntry {
 impl DirEntry {
     pub fn file_name(&self) -> &str {
         &self.name
-    }
-
-    pub fn ino(&self) -> i32 {
-        self.ino
     }
 
     pub fn ino_w(&self) -> Word {
@@ -822,14 +768,12 @@ impl Iterator for ReadDir {
 #[derive(Clone, Copy)]
 #[cfg_attr(test, derive(Debug))]
 pub struct FsStats {
-    pub blocks: i32,
-    pub blocks_free: i32,
-    pub inodes: i32,
-    pub inodes_free: i32,
+    blocks: i32,
+    blocks_free: i32,
+    inodes: i32,
+    inodes_free: i32,
 }
 
-// The fields in words (#221); programs read the fields, so they stay
-// until #223.
 impl FsStats {
     pub fn blocks_w(&self) -> Word {
         sys::from_i32(self.blocks)

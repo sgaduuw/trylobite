@@ -17,13 +17,7 @@ use crate::io::{self, Read, Write};
 use crate::sys::{self, CPath, FS, PIPE, word};
 
 /// End this program with exit code `code`, after what standard output
-/// holds has gone out.
-pub fn exit(code: i32) -> ! {
-    let _ = io::stdout().flush();
-    sys::exit_now(code)
-}
-
-/// `exit` in words: the code reaches the parent whole.
+/// holds has gone out. The code reaches the parent whole.
 pub fn exit_w(code: Word) -> ! {
     let _ = io::stdout().flush();
     trysys::exit(code)
@@ -249,7 +243,7 @@ impl Command {
             return spawn(&self.program);
         }
         let dirs = env::var_bytes("PATH").unwrap_or_else(|| Vec::from(&b"/bin:/sbin"[..]));
-        let mut last = io::Error::from_raw(sys::E_NOENT);
+        let mut last = io::Error::from_raw_w(sys::word::E_NOENT);
         for dir in dirs.split(|&c| c == b':') {
             let mut path = Vec::from(if dir.is_empty() { &b"."[..] } else { dir });
             path.push(b'/');
@@ -362,15 +356,12 @@ pub fn spawn_file_as(path: &[u8], args: &[u8], ids: RunAs) -> io::Result<Child> 
 }
 
 /// Start program `number` of the kernel image (SYS_SPAWN), as the shell
-/// starts pingpong: no arguments, this program's descriptors.
-pub fn spawn_image(number: i32) -> io::Result<Child> {
+/// starts pingpong: no arguments, this program's descriptors. A number
+/// past an i32 is E_INVAL.
+pub fn spawn_image_w(number: Word) -> io::Result<Child> {
+    let number = number.to_i32().ok_or(io::Error::from_raw_w(word::E_INVAL))?;
     let _ = io::stdout().flush();
     sys::check(sys::call(sys::SYS_SPAWN, &[number])).map(Child::of)
-}
-
-/// `spawn_image` in words: a number past an i32 is E_INVAL.
-pub fn spawn_image_w(number: Word) -> io::Result<Child> {
-    spawn_image(number.to_i32().ok_or(io::Error::from_raw_w(word::E_INVAL))?)
 }
 
 /// A new pipe from the pipe server: its read end, then its write end.
@@ -400,10 +391,6 @@ impl Child {
         }
     }
 
-    pub fn id(&self) -> u32 {
-        self.pid as u32
-    }
-
     pub fn id_w(&self) -> Word {
         sys::from_i32(self.pid)
     }
@@ -418,7 +405,7 @@ impl Child {
         let args = [sys::from_i32(self.pid), word::WAIT_UNTRACED];
         let how = sys::check_w(sys::call_w(word::SYS_WAITPID, &args))?;
         let status = ExitStatus { how, code: sys::more_w(0) };
-        if status.stopped().is_none() {
+        if status.stopped_w().is_none() {
             self.status = Some(status);
         }
         Ok(status)
@@ -439,21 +426,17 @@ impl Child {
 
     /// End it with SIGKILL; `wait` then says it was killed.
     pub fn kill(&mut self) -> io::Result<()> {
-        self.signal(sys::SIGKILL)
+        self.signal_w(word::SIGKILL)
     }
 
-    /// Send it signal `sig` (SYS_KILL, `signal`).
-    pub fn signal(&mut self, sig: i32) -> io::Result<()> {
+    /// Send it signal `sig` (SYS_KILL, `signal`). A signal past an i32 is
+    /// E_INVAL, rather than the one it would be cut to.
+    pub fn signal_w(&mut self, sig: Word) -> io::Result<()> {
+        let sig = sig.to_i32().ok_or(io::Error::from_raw_w(word::E_INVAL))?;
         if self.status.is_some() {
             return Ok(());
         }
         sys::check(sys::call(sys::SYS_KILL, &[self.pid, sys::FOR_SELF, sig])).map(|_| ())
-    }
-
-    /// `signal` in words: a signal past an i32 is E_INVAL, rather than the
-    /// one it would be cut to.
-    pub fn signal_w(&mut self, sig: Word) -> io::Result<()> {
-        self.signal(sig.to_i32().ok_or(io::Error::from_raw_w(word::E_INVAL))?)
     }
 
     pub fn wait_with_output(mut self) -> io::Result<Output> {
@@ -518,20 +501,9 @@ pub struct ExitStatus {
 }
 
 impl ExitStatus {
-    /// `code` as an i32: 1, failure, for one no i32 holds, rather than
-    /// the one it would be cut to (2^32 to 0, success).
-    fn small(&self) -> i32 {
-        self.code.to_i32().unwrap_or(1)
-    }
-
     /// It exited with code 0.
     pub fn success(&self) -> bool {
-        self.code() == Some(0)
-    }
-
-    /// The code it gave exit, if it exited.
-    pub fn code(&self) -> Option<i32> {
-        (self.how == word::WAIT_EXITED).then(|| self.small())
+        self.code_w() == Some(Word::ZERO)
     }
 
     /// It was killed (kill, or Ctrl-C).
@@ -539,24 +511,13 @@ impl ExitStatus {
         self.how == word::WAIT_KILLED
     }
 
-    /// The signal that ended it, if one did (std's
-    /// `ExitStatusExt::signal`).
-    pub fn signal(&self) -> Option<i32> {
-        self.killed().then(|| self.small())
-    }
-
-    /// The signal that stopped it, if it has not ended but stopped
-    /// (`Child::wait_or_stop`; std's `ExitStatusExt::stopped_signal`).
-    pub fn stopped(&self) -> Option<i32> {
-        (self.how == word::WAIT_STOPPED).then(|| self.small())
-    }
-
-    // The same in words (#221), whole.
-
+    /// The code it gave exit, if it exited, whole.
     pub fn code_w(&self) -> Option<Word> {
         (self.how == word::WAIT_EXITED).then_some(self.code)
     }
 
+    /// The signal that ended it, if one did (std's
+    /// `ExitStatusExt::signal`).
     pub fn signal_w(&self) -> Option<Word> {
         self.killed().then_some(self.code)
     }
@@ -566,6 +527,8 @@ impl ExitStatus {
         (self.how == word::WAIT_FAULTED).then_some(self.code)
     }
 
+    /// The signal that stopped it, if it has not ended but stopped
+    /// (`Child::wait_or_stop`; std's `ExitStatusExt::stopped_signal`).
     pub fn stopped_w(&self) -> Option<Word> {
         (self.how == word::WAIT_STOPPED).then_some(self.code)
     }
@@ -579,42 +542,31 @@ pub enum Group {
     New,
     /// The caller's own (for `set_children_group`: as at first).
     Same,
-    /// Group `g`, which the caller or one it started is in.
-    Of(u32),
+    /// Group `g`, which the caller or one it started is in: made by
+    /// `of_w`, which takes only a number a process may have.
+    Of(Word),
 }
 
 impl Group {
-    /// `Of(g)` in words: None for a number no process has (below 0 or
-    /// past an i32), rather than the one it would be cut to.
+    /// `Of(g)`: None for a number no process has (below 0 or past an
+    /// i32), rather than the one it would be cut to.
     pub fn of_w(g: Word) -> Option<Group> {
-        g.to_i32().and_then(|g| g.try_into().ok()).map(Group::Of)
+        process_number(g).map(|_| Group::Of(g))
     }
 
-    fn raw(self) -> i32 {
+    /// As a call's argument; an `Of` no process has is E_NOPROC.
+    fn raw(self) -> io::Result<i32> {
         match self {
-            Group::New => sys::PGRP_NEW,
-            Group::Same => sys::PGRP_SAME,
-            Group::Of(g) => g as i32,
+            Group::New => Ok(sys::PGRP_NEW),
+            Group::Same => Ok(sys::PGRP_SAME),
+            Group::Of(g) => process_number(g).ok_or(io::Error::from_raw_w(word::E_NOPROC)),
         }
     }
 }
 
-/// The process group of process `pid`, or this process's with None
-/// (getpgrp).
-pub fn group(pid: Option<u32>) -> io::Result<u32> {
-    let pid = pid.map_or(sys::FOR_SELF, |p| p as i32);
-    sys::check(sys::call(sys::SYS_GETPGRP, &[pid])).map(|g| g as u32)
-}
-
-/// Put process `pid`, this one (None) or a child of it, in group `g`
-/// (setpgrp); `Group::Same` is this process's group.
-pub fn set_group(pid: Option<u32>, g: Group) -> io::Result<()> {
-    let pid = pid.map_or(sys::FOR_SELF, |p| p as i32);
-    let g = match g {
-        Group::Same => group(None)? as i32,
-        g => g.raw(),
-    };
-    sys::check(sys::call(sys::SYS_SETPGRP, &[pid, g])).map(|_| ())
+/// `n` if a process or group may have it: 0 to 2^31 - 1.
+fn process_number(n: Word) -> Option<i32> {
+    n.to_i32().filter(|&n| n >= 0)
 }
 
 /// The group the children this process starts from now on join, from
@@ -624,35 +576,44 @@ pub fn set_group(pid: Option<u32>, g: Group) -> io::Result<()> {
 /// held, stopped until `release_group` (a foreground job's, until its
 /// group has the console); a stop signal meanwhile stops them for real.
 pub fn set_children_group(g: Group, held: bool) -> io::Result<()> {
-    let args = [sys::PGRP_CHILDREN, g.raw(), held as i32];
+    let args = [sys::PGRP_CHILDREN, g.raw()?, held as i32];
     sys::check(sys::call(sys::SYS_SETPGRP, &args)).map(|_| ())
 }
 
-// `group`, `set_group` and `release_group` in words (#221): a process or
-// group number below 0 or past an i32 is E_NOPROC, as for users::cred_w,
-// rather than the one it would be cut to (-1 is FOR_SELF).
+// A process or group number below 0 or past an i32 is E_NOPROC, as for
+// users::cred_w, rather than the one it would be cut to (-1 is
+// FOR_SELF).
 
+/// `pid` as a call's argument, FOR_SELF for None.
+fn pid_or_self(pid: Option<Word>) -> io::Result<i32> {
+    match pid {
+        None => Ok(sys::FOR_SELF),
+        Some(p) => process_number(p).ok_or(io::Error::from_raw_w(word::E_NOPROC)),
+    }
+}
+
+/// The process group of process `pid`, or this process's with None
+/// (getpgrp).
 pub fn group_w(pid: Option<Word>) -> io::Result<Word> {
-    let no = io::Error::from_raw_w(word::E_NOPROC);
-    let pid = pid.map(|p| p.to_i32().and_then(|p| p.try_into().ok()).ok_or(no)).transpose()?;
-    group(pid).map(|g| Word::new(g.into()))
+    sys::check(sys::call(sys::SYS_GETPGRP, &[pid_or_self(pid)?])).map(sys::from_i32)
 }
 
+/// Put process `pid`, this one (None) or a child of it, in group `g`
+/// (setpgrp); `Group::Same` is this process's group.
 pub fn set_group_w(pid: Option<Word>, g: Group) -> io::Result<()> {
-    let no = io::Error::from_raw_w(word::E_NOPROC);
-    let pid = pid.map(|p| p.to_i32().and_then(|p| p.try_into().ok()).ok_or(no)).transpose()?;
-    set_group(pid, g)
-}
-
-pub fn release_group_w(g: Word) -> io::Result<()> {
-    let g = g.to_i32().and_then(|g| g.try_into().ok());
-    release_group(g.ok_or(io::Error::from_raw_w(word::E_NOPROC))?)
+    let pid = pid_or_self(pid)?;
+    let g = match g {
+        Group::Same => sys::check(sys::call(sys::SYS_GETPGRP, &[sys::FOR_SELF]))?,
+        g => g.raw()?,
+    };
+    sys::check(sys::call(sys::SYS_SETPGRP, &[pid, g])).map(|_| ())
 }
 
 /// Let the held processes of group `g` that this one started go
 /// (`set_children_group`).
-pub fn release_group(g: u32) -> io::Result<()> {
-    sys::check(sys::call(sys::SYS_SETPGRP, &[sys::PGRP_RELEASE, g as i32])).map(|_| ())
+pub fn release_group_w(g: Word) -> io::Result<()> {
+    let g = process_number(g).ok_or(io::Error::from_raw_w(word::E_NOPROC))?;
+    sys::check(sys::call(sys::SYS_SETPGRP, &[sys::PGRP_RELEASE, g])).map(|_| ())
 }
 
 /// What `output` collects.

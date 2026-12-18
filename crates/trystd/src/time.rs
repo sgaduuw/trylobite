@@ -246,22 +246,6 @@ impl SystemTime {
         SystemTime { secs, nanos: sys::more_w(0) * Word::new(1000) }
     }
 
-    /// The moment `secs` whole seconds after the Unix epoch.
-    pub fn from_unix_seconds(secs: i64) -> SystemTime {
-        SystemTime::from_unix_seconds_w(clamp(secs))
-    }
-
-    /// The moment `secs` seconds and `nanos` nanoseconds after the
-    /// epoch, as the file server keeps times.
-    pub fn from_unix_parts(secs: i64, nanos: u32) -> SystemTime {
-        SystemTime::from_unix_parts_w(clamp(secs), Word::new(nanos.into()))
-    }
-
-    /// The nanoseconds past `unix_seconds_w`.
-    pub fn subsec_nanos(&self) -> u32 {
-        self.nanos.to_u32().unwrap_or(0)
-    }
-
     /// How long after `earlier` this is, or, if `earlier` is the later
     /// one, an error holding how much later.
     pub fn duration_since(&self, earlier: SystemTime) -> Result<Duration, SystemTimeError> {
@@ -332,18 +316,14 @@ impl core::ops::Sub<Duration> for SystemTime {
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 pub struct Utc {
-    pub year: i64,
-    /// 1 to 12.
-    pub month: u32,
-    /// 1 to 31.
-    pub day: u32,
-    pub hour: u32,
-    pub minute: u32,
-    pub second: u32,
-    /// 0 (Sunday) to 6 (Saturday).
-    pub weekday: u32,
-    /// The day of the year, 1 to 366.
-    pub yday: u32,
+    year: i64,
+    month: u32,
+    day: u32,
+    hour: u32,
+    minute: u32,
+    second: u32,
+    weekday: u32,
+    yday: u32,
 }
 
 /// Day names and month names, three letters each, as C's asctime.
@@ -353,7 +333,7 @@ pub const MONTHS: [&str; 12] =
 
 impl Utc {
     /// The calendar moment `secs` seconds after the Unix epoch.
-    pub fn from_unix(secs: i64) -> Utc {
+    fn from_unix(secs: i64) -> Utc {
         let days = secs.div_euclid(86_400);
         let rest = secs.rem_euclid(86_400) as u32;
         let (year, month, day) = civil_from_days(days);
@@ -376,7 +356,7 @@ impl Utc {
     }
 
     /// Back to seconds since the Unix epoch.
-    pub fn to_unix(&self) -> i64 {
+    fn to_unix(&self) -> i64 {
         days_from_civil(self.year, self.month, self.day) * 86_400
             + (self.hour * 3600 + self.minute * 60 + self.second) as i64
     }
@@ -410,9 +390,8 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
 
 // --- words (#221) -------------------------------------------------------------
 //
-// The `_w` forms take and give trynum's types. They sit beside the forms
-// above, which stay until their last caller goes (PR 8); a SystemTime
-// keeps words, and the forms above convert.
+// The `_w` forms take and give trynum's types. A SystemTime keeps words;
+// Utc works its calendar out in an i64 and gives its fields as words.
 
 /// A billion: nanoseconds in a second.
 const NANOS_W: Word = Word::new(1_000_000_000);
@@ -426,12 +405,13 @@ impl SystemTime {
         self.secs
     }
 
-    /// `from_unix_seconds` with a word.
+    /// The moment `secs` whole seconds after the Unix epoch.
     pub fn from_unix_seconds_w(secs: Word) -> SystemTime {
         SystemTime { secs, nanos: Word::ZERO }
     }
 
-    /// `from_unix_parts` with words. Nanoseconds outside 0 to
+    /// The moment `secs` seconds and `nanos` nanoseconds after the
+    /// epoch, as the file server keeps times. Nanoseconds outside 0 to
     /// 999,999,999 carry into the seconds, either way.
     pub fn from_unix_parts_w(secs: Word, nanos: Word) -> SystemTime {
         let (mut carry, mut rest) = (nanos / NANOS_W, nanos % NANOS_W);
@@ -444,7 +424,7 @@ impl SystemTime {
         SystemTime { secs, nanos: rest }
     }
 
-    /// `subsec_nanos` as a word.
+    /// The nanoseconds past `unix_seconds_w`.
     pub fn subsec_nanos_w(&self) -> Word {
         self.nanos
     }
@@ -465,20 +445,20 @@ pub fn step_clock_w(micros: DWord) -> crate::io::Result<()> {
 }
 
 impl Utc {
-    /// `from_unix` with a word.
+    /// The calendar moment `secs` seconds after the Unix epoch.
     pub fn from_unix_w(secs: Word) -> Utc {
         Utc::from_unix(secs.to_i64())
     }
 
-    /// `to_unix` as a word, as `unix_seconds_w`.
+    /// Back to seconds since the Unix epoch, as `unix_seconds_w`.
     pub fn to_unix_w(&self) -> Word {
-        SystemTime::from_unix_seconds(self.to_unix()).unix_seconds_w()
+        clamp(self.to_unix())
     }
 
     /// The year as a word, as `unix_seconds_w`: any year of a word's
     /// seconds is one.
     pub fn year_w(&self) -> Word {
-        SystemTime::from_unix_seconds(self.year).unix_seconds_w()
+        clamp(self.year)
     }
 
     /// The month, 1 to 12, as a word.
@@ -624,9 +604,9 @@ mod tests {
         assert!(at(Word::MIN, 0).checked_sub(new(0, 1)).is_none());
         let max = Word::MAX.to_i64();
         assert_eq!(since_epoch(at(Word::MAX, 0) - new(1, 1)), (max - 2, 999_999_999));
-        // An i64 past a word is kept as the nearest end, not only shown so.
-        assert_eq!(SystemTime::from_unix_seconds(i64::MAX).unix_seconds_w(), Word::MAX);
-        assert_eq!(SystemTime::from_unix_parts(i64::MIN, 5).unix_seconds_w(), -Word::MAX);
+        // An i64 past a word, as Utc's calendar works one out, is the
+        // nearest end.
+        assert_eq!((clamp(i64::MAX), clamp(i64::MIN)), (Word::MAX, -Word::MAX));
     }
 
     /// From one end of a word to the other is past the longest Duration:

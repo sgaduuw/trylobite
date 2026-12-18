@@ -357,8 +357,8 @@ pub fn set_shadow_hash(name: &str, hash: &str) -> io::Result<()> {
     // a descriptor taken in that moment outlives the chmod. The chmod
     // stays, to make it exactly 600 whatever the mask.
     let mut f =
-        crate::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(new)?;
-    crate::fs::set_permissions(new, crate::fs::Permissions::from_mode(0o600))?;
+        crate::fs::OpenOptions::new().write(true).create_new(true).mode_w(Word::new(0o600)).open(new)?;
+    crate::fs::set_permissions(new, crate::fs::Permissions::from_mode_w(Word::new(0o600)))?;
     crate::fs::chown_w(new, Some(ROOT_W), Some(word::ROOT_GID))?;
     io::Write::write_all(&mut f, text.as_bytes())?;
     drop(f);
