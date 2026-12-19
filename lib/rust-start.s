@@ -99,7 +99,7 @@ sleep_ticks:
 # ticks(): the clock, its two words read so that they agree (detrytus
 # isa.md 8.2), left whole in this thread's words where a call leaves its
 # a1 and a2 (crates/trysys, more(0) and more(1)): the low word, then the
-# high, which trystd's sys::ticks_w puts together.
+# high, which trystd's sys::ticks puts together.
 ticks:
 1:      csrr  t1, timeh
         csrr  t0, time
