@@ -12,9 +12,9 @@ use alloc::vec::Vec;
 use trynum::Word;
 
 use crate::env;
-use crate::fs::{File, OwnedFd, dup2_i32, is_open_i32};
+use crate::fs::{File, OwnedFd, close, dup2, is_open};
 use crate::io::{self, Read, Write};
-use crate::sys::{self, CPath, FS, PIPE, word};
+use crate::sys::{self, CPath, FS, PIPE, index, word};
 
 /// End this program with exit code `code`, after what standard output
 /// holds has gone out. The code reaches the parent whole.
@@ -30,7 +30,7 @@ pub fn abort() -> ! {
 
 /// This process's number.
 pub fn id() -> Word {
-    sys::from_i32(sys::call_i32(sys::SYS_GETPID, &[]))
+    sys::call(word::SYS_GETPID, &[])
 }
 
 /// What a child's standard input, output or error is to be.
@@ -153,6 +153,7 @@ impl Command {
         let mut ends: [Option<OwnedFd>; 3] = [None, None, None];
         let mut result = Ok(());
         for fd in 0..3 {
+            let at = sys::len(fd);
             let Some(Stdio(how)) = self.stdio[fd].take() else {
                 continue;
             };
@@ -176,19 +177,19 @@ impl Command {
                     }
                 },
             };
-            match keep_aside(fd as i32) {
+            match keep_aside(at) {
                 Ok(kept) => saved[fd] = kept,
                 Err(e) => {
                     result = Err(e);
                     break;
                 }
             }
-            if theirs.raw_i32() == fd as i32 {
+            if theirs.raw() == at {
                 // Already in place (an accepted connection that came as
                 // descriptor 0): dropping it would close what the child
                 // is to get.
                 core::mem::forget(theirs);
-            } else if let Err(e) = dup2_i32(theirs.raw_i32(), fd as i32) {
+            } else if let Err(e) = dup2(theirs.raw(), at) {
                 result = Err(e);
                 break;
             }
@@ -214,11 +215,12 @@ impl Command {
             };
         }
         for (fd, kept) in saved.iter_mut().enumerate() {
+            let at = sys::len(fd);
             if let Some(kept) = kept.take() {
-                let _ = dup2_i32(kept.raw_i32(), fd as i32);
+                let _ = dup2(kept.raw(), at);
             } else if redirected[fd] {
                 // This program had none there: it goes back to none.
-                sys::call_i32(sys::SYS_CLOSE, &[fd as i32]);
+                close(at);
             }
         }
         let pid = started?;
@@ -234,16 +236,13 @@ impl Command {
 
     /// Ask the file server to start the program, searching $PATH for a
     /// name without a slash.
-    fn start(&self) -> io::Result<i32> {
-        let spawn = |path: &[u8]| {
-            let path = CPath::new(path)?;
-            FS.call_i32(sys::FS_SPAWN, &[path.ptr_i32(), self.args.as_ptr() as i32, self.args.len() as i32])
-        };
+    fn start(&self) -> io::Result<Word> {
+        let spawn = |path: &[u8]| spawn_call(path, &self.args);
         if self.program.contains(&b'/') {
             return spawn(&self.program);
         }
         let dirs = env::var_bytes("PATH").unwrap_or_else(|| Vec::from(&b"/bin:/sbin"[..]));
-        let mut last = io::Error::from_raw(sys::word::E_NOENT);
+        let mut last = io::Error::from_raw(word::E_NOENT);
         for dir in dirs.split(|&c| c == b':') {
             let mut path = Vec::from(if dir.is_empty() { &b"."[..] } else { dir });
             path.push(b'/');
@@ -295,12 +294,18 @@ impl Command {
 
 /// A copy of descriptor `fd` in a free descriptor that children do not
 /// get, or None if `fd` is not open.
-fn keep_aside(fd: i32) -> io::Result<Option<OwnedFd>> {
-    if !is_open_i32(fd) {
+fn keep_aside(fd: Word) -> io::Result<Option<OwnedFd>> {
+    if !is_open(fd) {
         return Ok(None);
     }
-    let fd = core::mem::ManuallyDrop::new(OwnedFd::from_raw_i32(fd));
+    let fd = core::mem::ManuallyDrop::new(OwnedFd::from_raw(fd));
     fd.try_clone().map(Some)
+}
+
+/// FS_SPAWN: start the program file at `path` with the arguments `args`.
+fn spawn_call(path: &[u8], args: &[u8]) -> io::Result<Word> {
+    let path = CPath::new(path)?;
+    FS.call(word::FS_SPAWN, &[path.ptr(), sys::len(args.as_ptr() as usize), sys::len(args.len())])
 }
 
 /// Start the program file at `path` with this program's descriptors and
@@ -310,11 +315,8 @@ fn keep_aside(fd: i32) -> io::Result<Option<OwnedFd>> {
 pub fn spawn_file(path: &[u8], args: &[u8]) -> io::Result<Child> {
     let path = CPath::new(path)?;
     let _ = io::stdout().flush();
-    let pid = FS.call_i32(
-        sys::FS_SPAWN,
-        &[path.ptr_i32(), args.as_ptr() as i32, args.len() as i32],
-    )?;
-    Ok(Child::of(pid))
+    let args = [path.ptr(), sys::len(args.as_ptr() as usize), sys::len(args.len())];
+    FS.call(word::FS_SPAWN, &args).map(Child::of)
 }
 
 /// The ids a child of `spawn_file_as` runs as, each None to keep this
@@ -338,42 +340,43 @@ pub struct RunAs {
 pub fn spawn_file_as(path: &[u8], args: &[u8], ids: RunAs) -> io::Result<Child> {
     let path = CPath::new(path)?;
     let mut how: sys::Words<{ sys::SPAWNAS as usize + 4 }> = sys::Words::new();
-    // The address as a call's argument word carries it; each id whole.
-    how.set_word_i64(sys::SA_ARGS, args.as_ptr() as i32 as i64);
-    how.set_word_i64(sys::SA_N, args.len() as i64);
+    // Each id whole.
+    how.set_word(index::SA_ARGS, sys::len(args.as_ptr() as usize));
+    how.set_word(index::SA_N, sys::len(args.len()));
     let fields = [
-        (sys::RA_UID, ids.uid),
-        (sys::RA_GID, ids.gid),
-        (sys::RA_RUID, ids.ruid),
-        (sys::RA_RGID, ids.rgid),
+        (index::RA_UID, ids.uid),
+        (index::RA_GID, ids.gid),
+        (index::RA_RUID, ids.ruid),
+        (index::RA_RGID, ids.rgid),
     ];
     for (at, id) in fields {
-        how.set_word_i64(sys::SA_RUNAS + at, id.map_or(sys::KEEP_ID as i64, Word::to_i64));
+        how.set_word(index::SA_RUNAS + at, id.unwrap_or(word::KEEP_ID));
     }
     let _ = io::stdout().flush();
-    let pid = FS.call_i32(sys::FS_SPAWNAS, &[path.ptr_i32(), how.addr() as i32])?;
-    Ok(Child::of(pid))
+    FS.call(word::FS_SPAWNAS, &[path.ptr(), how.ptr()]).map(Child::of)
 }
 
 /// Start program `number` of the kernel image (SYS_SPAWN), as the shell
 /// starts pingpong: no arguments, this program's descriptors. A number
 /// past an i32 is E_INVAL.
 pub fn spawn_image(number: Word) -> io::Result<Child> {
-    let number = number.to_i32().ok_or(io::Error::from_raw(word::E_INVAL))?;
+    if number.to_i32().is_none() {
+        return Err(io::Error::from_raw(word::E_INVAL));
+    }
     let _ = io::stdout().flush();
-    sys::check_i32(sys::call_i32(sys::SYS_SPAWN, &[number])).map(Child::of)
+    sys::check(sys::call(word::SYS_SPAWN, &[number])).map(Child::of)
 }
 
 /// A new pipe from the pipe server: its read end, then its write end.
 pub fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     // An error gives neither end: the server reserves both first.
-    let read = PIPE.call_i32(sys::PP_PIPE, &[])?;
-    Ok((OwnedFd::from_raw_i32(read), OwnedFd::from_raw_i32(sys::more_i32(0))))
+    let read = PIPE.call(word::PP_PIPE, &[])?;
+    Ok((OwnedFd::from_raw(read), OwnedFd::from_raw(sys::more(0))))
 }
 
 /// A child process. Dropping it neither waits for it nor ends it.
 pub struct Child {
-    pid: i32,
+    pid: Word,
     status: Option<ExitStatus>,
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
@@ -381,7 +384,7 @@ pub struct Child {
 }
 
 impl Child {
-    fn of(pid: i32) -> Child {
+    fn of(pid: Word) -> Child {
         Child {
             pid,
             status: None,
@@ -392,7 +395,7 @@ impl Child {
     }
 
     pub fn id(&self) -> Word {
-        sys::from_i32(self.pid)
+        self.pid
     }
 
     /// Wait for it to end or stop (SYS_WAITPID, WAIT_UNTRACED), as a
@@ -402,7 +405,7 @@ impl Child {
         if let Some(status) = self.status {
             return Ok(status);
         }
-        let args = [sys::from_i32(self.pid), word::WAIT_UNTRACED];
+        let args = [self.pid, word::WAIT_UNTRACED];
         let how = sys::check(sys::call(word::SYS_WAITPID, &args))?;
         let status = ExitStatus { how, code: sys::more(0) };
         if status.stopped().is_none() {
@@ -418,7 +421,7 @@ impl Child {
         if let Some(status) = self.status {
             return Ok(status);
         }
-        let how = sys::check(sys::call(word::SYS_WAIT, &[sys::from_i32(self.pid)]))?;
+        let how = sys::check(sys::call(word::SYS_WAIT, &[self.pid]))?;
         let status = ExitStatus { how, code: sys::more(0) };
         self.status = Some(status);
         Ok(status)
@@ -430,13 +433,16 @@ impl Child {
     }
 
     /// Send it signal `sig` (SYS_KILL, `signal`). A signal past an i32 is
-    /// E_INVAL, rather than the one it would be cut to.
+    /// E_INVAL.
     pub fn signal(&mut self, sig: Word) -> io::Result<()> {
-        let sig = sig.to_i32().ok_or(io::Error::from_raw(word::E_INVAL))?;
+        if sig.to_i32().is_none() {
+            return Err(io::Error::from_raw(word::E_INVAL));
+        }
         if self.status.is_some() {
             return Ok(());
         }
-        sys::check_i32(sys::call_i32(sys::SYS_KILL, &[self.pid, sys::FOR_SELF, sig])).map(|_| ())
+        let args = [self.pid, word::FOR_SELF, sig];
+        sys::check(sys::call(word::SYS_KILL, &args)).map(|_| ())
     }
 
     pub fn wait_with_output(mut self) -> io::Result<Output> {
@@ -551,14 +557,14 @@ impl Group {
     /// `Of(g)`: None for a number no process has (below 0 or past an
     /// i32), rather than the one it would be cut to.
     pub fn of(g: Word) -> Option<Group> {
-        process_number(g).ok().map(|_| Group::Of(g))
+        process_number(g).ok().map(Group::Of)
     }
 
     /// As a call's argument; an `Of` no process has is E_NOPROC.
-    fn raw(self) -> io::Result<i32> {
+    fn raw(self) -> io::Result<Word> {
         match self {
-            Group::New => Ok(sys::PGRP_NEW),
-            Group::Same => Ok(sys::PGRP_SAME),
+            Group::New => Ok(word::PGRP_NEW),
+            Group::Same => Ok(word::PGRP_SAME),
             Group::Of(g) => process_number(g),
         }
     }
@@ -566,8 +572,8 @@ impl Group {
 
 /// `n` if a process or group may have it, 0 to 2^31 - 1; E_NOPROC if
 /// not, rather than the one it would be cut to.
-pub(crate) fn process_number(n: Word) -> io::Result<i32> {
-    n.to_i32().filter(|&n| n >= 0).ok_or(io::Error::from_raw(word::E_NOPROC))
+pub(crate) fn process_number(n: Word) -> io::Result<Word> {
+    n.to_i32().filter(|&n| n >= 0).map(|_| n).ok_or(io::Error::from_raw(word::E_NOPROC))
 }
 
 /// The group the children this process starts from now on join, from
@@ -577,8 +583,8 @@ pub(crate) fn process_number(n: Word) -> io::Result<i32> {
 /// held, stopped until `release_group` (a foreground job's, until its
 /// group has the console); a stop signal meanwhile stops them for real.
 pub fn set_children_group(g: Group, held: bool) -> io::Result<()> {
-    let args = [sys::PGRP_CHILDREN, g.raw()?, held as i32];
-    sys::check_i32(sys::call_i32(sys::SYS_SETPGRP, &args)).map(|_| ())
+    let args = [word::PGRP_CHILDREN, g.raw()?, Word::from(held)];
+    sys::check(sys::call(word::SYS_SETPGRP, &args)).map(|_| ())
 }
 
 // A process or group number below 0 or past an i32 is E_NOPROC, as for
@@ -586,9 +592,9 @@ pub fn set_children_group(g: Group, held: bool) -> io::Result<()> {
 // FOR_SELF).
 
 /// `pid` as a call's argument, FOR_SELF for None.
-fn pid_or_self(pid: Option<Word>) -> io::Result<i32> {
+fn pid_or_self(pid: Option<Word>) -> io::Result<Word> {
     match pid {
-        None => Ok(sys::FOR_SELF),
+        None => Ok(word::FOR_SELF),
         Some(p) => process_number(p),
     }
 }
@@ -596,7 +602,7 @@ fn pid_or_self(pid: Option<Word>) -> io::Result<i32> {
 /// The process group of process `pid`, or this process's with None
 /// (getpgrp).
 pub fn group(pid: Option<Word>) -> io::Result<Word> {
-    sys::check_i32(sys::call_i32(sys::SYS_GETPGRP, &[pid_or_self(pid)?])).map(sys::from_i32)
+    sys::check(sys::call(word::SYS_GETPGRP, &[pid_or_self(pid)?]))
 }
 
 /// Put process `pid`, this one (None) or a child of it, in group `g`
@@ -604,17 +610,17 @@ pub fn group(pid: Option<Word>) -> io::Result<Word> {
 pub fn set_group(pid: Option<Word>, g: Group) -> io::Result<()> {
     let pid = pid_or_self(pid)?;
     let g = match g {
-        Group::Same => sys::check_i32(sys::call_i32(sys::SYS_GETPGRP, &[sys::FOR_SELF]))?,
+        Group::Same => group(None)?,
         g => g.raw()?,
     };
-    sys::check_i32(sys::call_i32(sys::SYS_SETPGRP, &[pid, g])).map(|_| ())
+    sys::check(sys::call(word::SYS_SETPGRP, &[pid, g])).map(|_| ())
 }
 
 /// Let the held processes of group `g` that this one started go
 /// (`set_children_group`).
 pub fn release_group(g: Word) -> io::Result<()> {
     let g = process_number(g)?;
-    sys::check_i32(sys::call_i32(sys::SYS_SETPGRP, &[sys::PGRP_RELEASE, g])).map(|_| ())
+    sys::check(sys::call(word::SYS_SETPGRP, &[word::PGRP_RELEASE, g])).map(|_| ())
 }
 
 /// What `output` collects.

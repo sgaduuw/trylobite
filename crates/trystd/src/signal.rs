@@ -38,7 +38,7 @@
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-use trynum::Word;
+use trynum::{DWord, Word};
 
 use crate::io;
 use crate::sys::{self, word};
@@ -141,33 +141,33 @@ pub fn name(sig: Word) -> Option<&'static str> {
 /// SIGKILL and SIGSTOP can only have their default. A signal outside 1
 /// to NSIG - 1 is E_INVAL.
 pub fn signal(sig: Word, handler: Handler) -> io::Result<Handler> {
-    let Some(sig) = sig.to_i32().filter(|s| (1..NSIG).contains(s)) else {
+    let Some(at) = sig.to_usize().filter(|s| (1..NSIG as usize).contains(s)) else {
         return Err(io::Error::from_raw(word::E_INVAL));
     };
-    let slot = &HANDLERS[sig as usize];
+    let slot = &HANDLERS[at];
     let (action, f) = match handler {
-        Handler::Default => (sys::SIG_DFL, 0),
-        Handler::Ignore => (sys::SIG_IGN, 0),
-        Handler::Catch(f) => (sys::SIG_CATCH, f as usize),
+        Handler::Default => (word::SIG_DFL, 0),
+        Handler::Ignore => (word::SIG_IGN, 0),
+        Handler::Catch(f) => (word::SIG_CATCH, f as usize),
     };
     // In place before the kernel can run it.
     let old_f = if f != 0 { slot.swap(f, Ordering::SeqCst) } else { slot.load(Ordering::SeqCst) };
-    let was = sys::call_i32(sys::SYS_SIGACTION, &[sig, action, entry as usize as i32]);
-    if was < 0 {
+    let was = sys::call(word::SYS_SIGACTION, &[sig, action, sys::len(entry as usize)]);
+    if was < Word::ZERO {
         slot.store(old_f, Ordering::SeqCst);
-        return Err(io::Error::from_raw(sys::from_i32(was)));
+        return Err(io::Error::from_raw(was));
     }
     if f == 0 {
         slot.store(0, Ordering::SeqCst);
     }
-    Ok(match was {
-        sys::SIG_IGN => Handler::Ignore,
-        sys::SIG_CATCH if old_f != 0 => {
-            // SAFETY: a slot holds 0 or a fn(Word)'s address, stored above
-            // from Handler::Catch, and this one is not 0.
-            Handler::Catch(unsafe { core::mem::transmute::<usize, fn(Word)>(old_f) })
-        }
-        _ => Handler::Default,
+    Ok(if was == word::SIG_IGN {
+        Handler::Ignore
+    } else if was == word::SIG_CATCH && old_f != 0 {
+        // SAFETY: a slot holds 0 or a fn(Word)'s address, stored above
+        // from Handler::Catch, and this one is not 0.
+        Handler::Catch(unsafe { core::mem::transmute::<usize, fn(Word)>(old_f) })
+    } else {
+        Handler::Default
     })
 }
 
@@ -202,8 +202,8 @@ extern "C" fn run(sig: i32, frame: usize) -> ! {
             s.store(outer, Ordering::SeqCst);
         }
     }
-    sys::call_i32(sys::SYS_SIGRETURN, &[frame as i32]);
-    crate::sys::exit_now(sys::E_FAULT) // a frame it cannot go back through
+    sys::call(word::SYS_SIGRETURN, &[sys::len(frame)]);
+    trysys::exit(word::E_FAULT) // a frame it cannot go back through
 }
 
 /// Send signal `sig` to process `pid`, any but init (kill(pid,
@@ -211,15 +211,18 @@ extern "C" fn run(sig: i32, frame: usize) -> ! {
 /// process will end, Ok(false) if it goes on (or stops). A process
 /// past an i32 is E_NOPROC and a signal past one E_INVAL.
 pub fn kill(pid: Word, sig: Word) -> io::Result<bool> {
-    let pid = pid.to_i32().ok_or(io::Error::from_raw(word::E_NOPROC))?;
-    let r = sys::check_i32(sys::call_i32(sys::SYS_KILL, &[pid, sys::KILL_ANY, small_signal(sig)?]))?;
-    Ok(r == 0)
+    if pid.to_i32().is_none() {
+        return Err(io::Error::from_raw(word::E_NOPROC));
+    }
+    let sig = small_signal(sig)?;
+    let r = sys::check(sys::call(word::SYS_KILL, &[pid, word::KILL_ANY, sig]))?;
+    Ok(r == Word::ZERO)
 }
 
 /// `sig` if an i32 holds it, E_INVAL if not, rather than the signal it
 /// would be cut to.
-fn small_signal(sig: Word) -> io::Result<i32> {
-    sig.to_i32().ok_or(io::Error::from_raw(word::E_INVAL))
+fn small_signal(sig: Word) -> io::Result<Word> {
+    sig.to_i32().map(|_| sig).ok_or(io::Error::from_raw(word::E_INVAL))
 }
 
 /// What signalling a group did (`kill_group`).
@@ -240,19 +243,22 @@ pub enum Sent {
 /// or past an i32 is E_NOPROC, as for `process::group`, and a signal
 /// past one E_INVAL.
 pub fn kill_group(pgrp: Word, sig: Word) -> io::Result<Sent> {
-    let pgrp = crate::process::process_number(pgrp)?;
-    let r = sys::check_i32(sys::call_i32(sys::SYS_KILLPG, &[pgrp, sys::FOR_SELF, small_signal(sig)?]))?;
-    Ok(match r {
-        sys::KILL_STOPPED => Sent::Stopped,
-        sys::KILL_CAUGHT => Sent::Caught,
-        _ => Sent::Ended,
+    crate::process::process_number(pgrp)?;
+    let sig = small_signal(sig)?;
+    let r = sys::check(sys::call(word::SYS_KILLPG, &[pgrp, word::FOR_SELF, sig]))?;
+    Ok(if r == word::KILL_STOPPED {
+        Sent::Stopped
+    } else if r == word::KILL_CAUGHT {
+        Sent::Caught
+    } else {
+        Sent::Ended
     })
 }
 
 /// Send signal `sig` to this process.
 pub fn raise(sig: Word) -> io::Result<()> {
-    let me = sys::from_i32(sys::call_i32(sys::SYS_GETPID, &[]));
-    kill(me, sig).map(|_| ())
+    let sig = small_signal(sig)?;
+    kill(sys::call(word::SYS_GETPID, &[]), sig).map(|_| ())
 }
 
 /// A set of signals.
@@ -300,31 +306,32 @@ fn bit(sig: Word) -> i32 {
     sig.to_i32().filter(|s| (0..NSIG).contains(s)).map_or(0, |s| 1 << s)
 }
 
-fn mask(how: i32, set: SigSet) -> io::Result<SigSet> {
-    sys::check_i32(sys::call_i32(sys::SYS_SIGMASK, &[how, set.0])).map(SigSet)
+fn mask(how: Word, set: SigSet) -> io::Result<SigSet> {
+    let was = sys::check(sys::call(word::SYS_SIGMASK, &[how, sys::from_i32(set.0)]))?;
+    Ok(SigSet(was.to_i32().unwrap_or(0)))
 }
 
 /// Hold off the signals of `set` in the calling thread, as well as
 /// those it holds off already: they wait until it lets them in, or
 /// another thread takes them. The set it had.
 pub fn block(set: SigSet) -> io::Result<SigSet> {
-    mask(sys::SIG_BLOCK, set)
+    mask(word::SIG_BLOCK, set)
 }
 
 /// Let the signals of `set` in again; one waiting is taken before this
 /// returns. The set it had.
 pub fn unblock(set: SigSet) -> io::Result<SigSet> {
-    mask(sys::SIG_UNBLOCK, set)
+    mask(word::SIG_UNBLOCK, set)
 }
 
 /// Make the calling thread's blocked set `set`: the set it had.
 pub fn set_mask(set: SigSet) -> io::Result<SigSet> {
-    mask(sys::SIG_SETMASK, set)
+    mask(word::SIG_SETMASK, set)
 }
 
 /// The calling thread's blocked set.
 pub fn blocked() -> SigSet {
-    mask(sys::SIG_BLOCK, SigSet::empty()).unwrap_or_default()
+    mask(word::SIG_BLOCK, SigSet::empty()).unwrap_or_default()
 }
 
 /// Send this process SIGALRM in `ticks` ticks of the time CSR
@@ -332,19 +339,15 @@ pub fn blocked() -> SigSet {
 /// no u32 holds is E_INVAL, rather than the one it would be cut to (2^32
 /// to 0: at once).
 pub fn alarm(ticks: Word) -> io::Result<()> {
-    unsafe extern "C" {
-        /// lib/rust-start.s: SYS_ALARM at the time CSR plus n, a sum
-        /// in two words.
-        fn alarm_ticks(n: u32, how: i32);
+    if ticks.to_u32().is_none() {
+        return Err(io::Error::from_raw(word::E_INVAL));
     }
-    let ticks = ticks.to_u32().ok_or(io::Error::from_raw(word::E_INVAL))?;
-    // SAFETY: the start code reads the time and its two arguments, in
-    // registers only, and makes one SYS_ALARM call: no memory is touched.
-    unsafe { alarm_ticks(ticks, sys::ALARM_SIGNAL) }
+    let (high, low) = (sys::ticks() + DWord::from(ticks)).words();
+    sys::call(word::SYS_ALARM, &[low, high, word::ALARM_SIGNAL]);
     Ok(())
 }
 
 /// Cancel the alarm, if one is set.
 pub fn cancel_alarm() {
-    sys::call_i32(sys::SYS_ALARM, &[sys::NO_ALARM, 0, sys::ALARM_SIGNAL]);
+    sys::call(word::SYS_ALARM, &[word::NO_ALARM, Word::ZERO, word::ALARM_SIGNAL]);
 }

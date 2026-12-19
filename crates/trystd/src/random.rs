@@ -15,7 +15,8 @@ pub fn u32() -> B32 {
 /// Fill `buf` with random bytes.
 pub fn fill(buf: &mut [u8]) {
     for chunk in buf.chunks_mut(4) {
-        let bits = (sys::call_i32(sys::SYS_RANDOM, &[]) as u32).to_le_bytes();
+        // SYS_RANDOM's word holds 32 random bits: its value mod 2^32.
+        let bits = B32::wrapping_from_word(sys::call(sys::word::SYS_RANDOM, &[])).to_le_bytes();
         chunk.copy_from_slice(&bits[..chunk.len()]);
     }
 }
