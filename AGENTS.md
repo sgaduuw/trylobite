@@ -260,8 +260,9 @@ pipe.
   (`-Zbuild-std`, with the Rust `rust-toolchain.toml` pins, its
   `rust-src` and the `riscv32imac-unknown-none-elf` target, and paths
   mapped away: `tools/toolchain.py`) and `detrytus ll`, with
-  `lib/rust-start.s` as its start code and runtime (the system call
-  entry `sys`, `brk`, `memcpy` and the rest). trystd's parts that make
+  `lib/rust-start.s` as its start code and runtime (`main`'s arguments,
+  the clock, `memcpy` and the rest; system calls go through
+  `crates/trysys`, over `lib/rust-sys.s`). trystd's parts that make
   no system call (the I/O traits, `copy`, `BufReader`) have host tests,
   `cargo test` in `crates/trystd`; the rest is tested from inside, by
   `tests/rstd.rs`. `bin_disk` in `tests/kernel.py` makes room for every
