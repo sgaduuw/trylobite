@@ -98,8 +98,11 @@ impl Desc {
     }
 }
 
-/// A call a server holds, as a reservation names it: the server plus 1
-/// and the client thread. Worked out once per call, as Proc::pid divides.
+/// A call a server holds, as a reservation names it: the server's
+/// process plus 1 and the client thread. Worked out once per call, as
+/// Proc::pid divides. The call is held by the thread that received it,
+/// but what it gives belongs to its process: a thread's end does not
+/// clear descriptors (thread::bury), a process's does (rk_desc_ended).
 #[derive(Clone, Copy)]
 struct Held {
     server: i32,
@@ -108,7 +111,7 @@ struct Held {
 
 impl Held {
     fn of(s: Proc, c: Proc) -> Held {
-        Held { server: s.pid() as i32 + 1, client: c.pid() as i32 }
+        Held { server: s.space().pid() as i32 + 1, client: c.pid() as i32 }
     }
 }
 
@@ -291,7 +294,7 @@ fn handed(p: Proc, what: i32) -> Word {
     d.set_flags(0);
     named(k.server as Word, handle);
     // A descriptor names it again: a notice not yet taken is stale.
-    p.flag_off(PCB_CLOSED + handle);
+    p.space().flag_off(PCB_CLOSED + handle); // where the notice would go
     fd
 }
 
