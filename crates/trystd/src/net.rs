@@ -355,9 +355,7 @@ impl TcpListener {
     /// `StorageFull` means the limits of all listeners would pass what
     /// ipd may reserve. A limit no u32 holds is E_INVAL.
     pub fn bind_with_limit<A: ToSocketAddrs>(addr: A, limit: Word) -> io::Result<TcpListener> {
-        if limit.to_u32().is_none() {
-            return Err(io::Error::from_raw(word::E_INVAL));
-        }
+        limit.to_u32().ok_or(io::Error::from_raw(word::E_INVAL))?;
         let port = addr.to_socket_addr()?.port;
         if port == 0 {
             return Err(io::Error::from_raw(word::E_INVAL));

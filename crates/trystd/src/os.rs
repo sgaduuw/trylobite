@@ -287,9 +287,7 @@ pub fn hart(h: Word) -> Option<HartInfo> {
 /// how many it gave, 0 once it has given all, and where the next read
 /// starts. A `from` past an i32 is E_INVAL.
 pub fn read_log(buf: &mut [u8], from: Word) -> io::Result<(usize, Word)> {
-    if from.to_i32().is_none() {
-        return Err(io::Error::from_raw(word::E_INVAL));
-    }
+    from.to_i32().ok_or(io::Error::from_raw(word::E_INVAL))?;
     let args = [sys::len(buf.as_mut_ptr() as usize), sys::len(buf.len()), from];
     let n = sys::check(sys::call(word::SYS_LOG, &args))?;
     Ok((n.to_usize().unwrap_or(0), sys::more(0)))

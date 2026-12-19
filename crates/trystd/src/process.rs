@@ -360,9 +360,7 @@ pub fn spawn_file_as(path: &[u8], args: &[u8], ids: RunAs) -> io::Result<Child> 
 /// starts pingpong: no arguments, this program's descriptors. A number
 /// past an i32 is E_INVAL.
 pub fn spawn_image(number: Word) -> io::Result<Child> {
-    if number.to_i32().is_none() {
-        return Err(io::Error::from_raw(word::E_INVAL));
-    }
+    number.to_i32().ok_or(io::Error::from_raw(word::E_INVAL))?;
     let _ = io::stdout().flush();
     sys::check(sys::call(word::SYS_SPAWN, &[number])).map(Child::of)
 }
@@ -435,9 +433,7 @@ impl Child {
     /// Send it signal `sig` (SYS_KILL, `signal`). A signal past an i32 is
     /// E_INVAL.
     pub fn signal(&mut self, sig: Word) -> io::Result<()> {
-        if sig.to_i32().is_none() {
-            return Err(io::Error::from_raw(word::E_INVAL));
-        }
+        sig.to_i32().ok_or(io::Error::from_raw(word::E_INVAL))?;
         if self.status.is_some() {
             return Ok(());
         }

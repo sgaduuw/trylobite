@@ -211,9 +211,7 @@ extern "C" fn run(sig: i32, frame: usize) -> ! {
 /// process will end, Ok(false) if it goes on (or stops). A process
 /// past an i32 is E_NOPROC and a signal past one E_INVAL.
 pub fn kill(pid: Word, sig: Word) -> io::Result<bool> {
-    if pid.to_i32().is_none() {
-        return Err(io::Error::from_raw(word::E_NOPROC));
-    }
+    pid.to_i32().ok_or(io::Error::from_raw(word::E_NOPROC))?;
     let sig = small_signal(sig)?;
     let r = sys::check(sys::call(word::SYS_KILL, &[pid, word::KILL_ANY, sig]))?;
     Ok(r == Word::ZERO)
@@ -339,9 +337,7 @@ pub fn blocked() -> SigSet {
 /// no u32 holds is E_INVAL, rather than the one it would be cut to (2^32
 /// to 0: at once).
 pub fn alarm(ticks: Word) -> io::Result<()> {
-    if ticks.to_u32().is_none() {
-        return Err(io::Error::from_raw(word::E_INVAL));
-    }
+    ticks.to_u32().ok_or(io::Error::from_raw(word::E_INVAL))?;
     let (high, low) = (sys::ticks() + DWord::from(ticks)).words();
     sys::call(word::SYS_ALARM, &[low, high, word::ALARM_SIGNAL]);
     Ok(())
