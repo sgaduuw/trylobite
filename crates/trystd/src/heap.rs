@@ -1,7 +1,7 @@
 //! The heap, trystd's global allocator, so that a program may use
 //! `alloc` (`Vec`, `String`, `Box`, `format!`).
 //!
-//! The memory comes from the kernel's `brk` (lib/rust-start.s), which
+//! The memory comes from the kernel's `brk` (crates/trysys), which
 //! maps whole pages from the page after the program's image (where
 //! `brk(BRK_QUERY)` says the heap starts) and never takes them back. Free
 //! blocks are a list in address order, each starting with its size and
@@ -26,10 +26,6 @@ use core::alloc::{GlobalAlloc, Layout};
 use core::ptr::null_mut;
 
 use crate::sync::LibLock;
-
-unsafe extern "C" {
-    fn brk(end: usize) -> isize;
-}
 
 /// Bytes (trytes) per unit: room for a free block's size and link.
 const UNIT: usize = 2 * core::mem::size_of::<usize>();
@@ -190,9 +186,9 @@ unsafe fn take(size: usize, align: usize) -> *mut u8 {
 unsafe fn grow(more: usize) -> bool {
     unsafe {
         if TOP == 0 {
-            TOP = round(brk(0) as usize, UNIT);
+            TOP = round(trysys::brk(0) as usize, UNIT);
         }
-        let end = brk(TOP + more);
+        let end = trysys::brk(TOP + more);
         if end < 0 || (end as usize) < TOP + more {
             return false;
         }

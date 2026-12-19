@@ -542,17 +542,17 @@ pub fn copy<R: Read + ?Sized, W: Write + ?Sized>(reader: &mut R, writer: &mut W)
 
 /// Read from descriptor `fd` into `buf`.
 pub(crate) fn read_fd(fd: i32, buf: &mut [u8]) -> Result<usize> {
-    let n = sys::call_i32(
-        sys::SYS_READ,
-        &[fd, buf.as_mut_ptr() as i32, buf.len() as i32],
-    );
-    sys::check_i32(n).map(|n| n as usize)
+    // SAFETY: trysys's entry passes the three registers to the kernel,
+    // which writes at most `buf.len()` bytes of `buf`, ours to write.
+    let n = unsafe { trysys::read(fd, buf.as_mut_ptr(), buf.len()) };
+    usize::try_from(n).map_err(|_| Error::from_raw(-sys::len(n.unsigned_abs())))
 }
 
 /// Write to descriptor `fd` from `buf`.
 pub(crate) fn write_fd(fd: i32, buf: &[u8]) -> Result<usize> {
-    let n = sys::call_i32(sys::SYS_WRITE, &[fd, buf.as_ptr() as i32, buf.len() as i32]);
-    sys::check_i32(n).map(|n| n as usize)
+    // SAFETY: as `read_fd`'s; the kernel only reads `buf`.
+    let n = unsafe { trysys::write(fd, buf.as_ptr(), buf.len()) };
+    usize::try_from(n).map_err(|_| Error::from_raw(-sys::len(n.unsigned_abs())))
 }
 
 /// The size of the terminal behind standard output, as `(columns, rows)`,
