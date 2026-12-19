@@ -366,6 +366,7 @@ What PR 8 left (decision 31), at its head: outside `sys.rs`, 67 calls through `c
 - [x] **Step 3:** Check 2: every call through trysys but `sleep_ticks`. The baseline, docs/rust-subset.md's recorded exceptions, docs/kernel.md, CONTEXT.md.
 - [x] **Step 4:** Run the gate and measure against PR 8's head (154,226,750), within 1%.
   - Against c74a49b, PR 8 rebased onto 8bfac25 (154,226,751): 153,970,026 steps on two fresh-cache runs, -0.17%. Rebased onto main at 07ccaa2, #335's merge, with the detrytus pin at 1aa3b18 (#334): the same, on both sides, steps and every size. All 104 programs 2,095,444 trytes, +36,436 (the six words every other call stores), -16,556 against 8bfac25; no program of `bin/` or `sbin/` ends in a later page. `redges` and `rsig` take back the page PR 8 saved them (decision 9). A hand-made `Group::Of` past an `i32` stays E_NOPROC, as PR 8's pin holds; the port first handed it to the kernel whole, which answered E_INVAL.
+  - After the review's follow-ups: 153,970,196 steps on two fresh-cache runs, -0.17%; all 104 programs 2,095,708 trytes, +264 on the above, `tcpfill` +96 the most and `bin/sh` +72 of `bin/` and `sbin/`; `su` 29,432, 94 to spare.
   - One output changes: `TcpListener::bind_with_limit` with a limit from 2^31 to 2^32 - 1 gave E_INVAL, because the start code cut it to an i32. It now reaches ipd, which gives E_NOSPC, as its doc says. Pinned in `tests/redges.rs` (`net_words`).
   - Check 2 holds: the start code makes two calls, `sleep_ticks` (decision 19) and `_start`'s SYS_EXIT once `main` returns.
 

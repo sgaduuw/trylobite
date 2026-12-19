@@ -9357,10 +9357,10 @@ two runs each.
 
 | | PR 8 | PR 8b |
 |---|---|---|
-| `make benchmark` steps | 154,226,751 | 153,970,026 (-0.17%) |
-| all 104 programs, trytes | 2,059,008 | 2,095,444 (+36,436) |
-| `int-binary` | 581 in 33 files | 445 in 31 files |
+| `make benchmark` steps | 154,226,751 | 153,970,196 (-0.17%) |
+| all 104 programs, trytes | 2,059,008 | 2,095,708 (+36,700) |
+| `int-binary` | 581 in 33 files | 444 in 31 files |
 
-83 programs grew, by the six words each call stores; `rstd`, `rsig`,
+84 programs grew, most by the six words each call stores; `rstd`, `rsig`,
 `redges` and `renv` most. `redges` and `rsig` take back the page PR 8
 saved them; no program of `bin/` or `sbin/` takes one more.

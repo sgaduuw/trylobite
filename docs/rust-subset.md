@@ -458,7 +458,7 @@ baseline after #223, and why (the plans,
   (#223, decision 6): `ssh` (4), `sshd` (6),
   `httpd` (3, the cache's bodies since #293), `rthreads` (2), and the tests `rclone` (2) and
   `rstd` (3).
-- **`trystd`'s own binary values** (`int-binary`, 104 in 11 files).
+- **`trystd`'s own binary values** (`int-binary`, 103 in 11 files).
   Every binary form that had a word twin went in #223, the word forms
   took std's names, and the library's calls went through trysys (PR 8b).
   What is left is binary where it meets a binary interface or keeps a
