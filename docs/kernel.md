@@ -618,10 +618,8 @@ draw repeats exactly.
 ## Descriptors
 
 Each process has `NDESC` (81), 0 to 80, in its record, and
-each names a server and a handle that server gave out. The server is a
-process, not the thread that gave the handle: calls on the descriptor go
-to the process's first thread, and the descriptor goes with the process,
-not when the thread that gave it ends. Only the server
+each names a server and a handle that server gave out. The server is its
+process, not the thread that gave the handle (Messages for servers). Only the server
 puts one there, with `give` (or `fill`, below), into a process whose call it holds: the
 console server's `CN_OPEN` gives `CONSOLE_HANDLE`, and the file server's
 `open` hands over a handle for the open file. `read`, `write` and `iocall` on

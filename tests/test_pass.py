@@ -196,11 +196,11 @@ handler:
 # thread of its own (#234's route for a threaded server, #342). By the
 # call's first word: 1 passes it to a new thread, which copies in
 # three trytes at the caller's second word and replies with its passer's
-# number, the word it was passed and the first tryte it copied; 3 passes it to a
-# thread that gives the caller its handle 0 and replies; 2 has a new
-# thread reply to a call it was not passed, and answers with that
-# reply's result; 4 is answered at once. A descriptor call (IO_
-# operations are negative) is answered 77. Each thread ends alone, and
+# number, the word it was passed and the first tryte it copied; 3 passes
+# it to a thread that gives the caller its handle 0 and replies; 2 has a
+# new thread reply to a call it was not passed, and answers with that
+# reply's result. A descriptor call (IO_ operations are negative) is
+# answered 77. Each thread ends alone, and
 # the first thread joins it before it receives again.
 THREADED = """
         .gp   USER_GP
@@ -214,8 +214,6 @@ THREADED = """
         bltz  s2, 7f
         li    t0, 2
         beq   s2, t0, 3f
-        li    t0, 4
-        beq   s2, t0, 6f
         li    a0, SYS_THREAD
         la    a1, t_pass
         li    a2, V_USER - 3000
@@ -244,8 +242,6 @@ THREADED = """
         li    t0, 2
         bne   s2, t0, 1b
         lw    a2, result
-        j     8f
-6:      li    a2, 4
         j     8f
 7:      li    a2, 77
 8:      li    a0, SYS_REPLY
@@ -354,16 +350,9 @@ def test_a_handle_a_server_thread_gave_outlives_the_thread():
         li    a3, 1
         sys
         {printed("a0")}
-        {call("s1", 4, 0)}
-        {printed("a0")}
-        li    a0, SYS_READ
-        mv    a1, s4
-        la    a2, buf
-        li    a3, 1
-        sys
-        {printed("a0")}""")
-    _, fd, first, ping, again = said(result)
-    # The read arrives at the first thread, which answers 77, and still
-    # does once the thread that gave the handle has ended (the ping is
-    # answered only after the first thread has joined it).
-    assert (fd, first, ping, again) == (0, 77, 4, 77), result.console
+""")
+    _, fd, first = said(result)
+    # The read arrives at the first thread, which answers 77. It takes
+    # the read only after it has joined the thread that gave the handle,
+    # so that thread has ended by then.
+    assert (fd, first) == (0, 77), result.console
