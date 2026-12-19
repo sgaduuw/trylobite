@@ -540,11 +540,6 @@ pub fn copy<R: Read + ?Sized, W: Write + ?Sized>(reader: &mut R, writer: &mut W)
 
 // --- the descriptors underneath -------------------------------------------------
 
-// Reads and writes take trysys's register entries, not its six words at
-// tp: a descriptor, an address under USER_TOP and a length are 32-bit
-// values by the machine's layout, so none is cut, and the benchmark's
-// pipes would pay for every word stored and loaded (#223, PR 8b).
-
 /// Read from descriptor `fd` into `buf`.
 pub(crate) fn read_fd(fd: i32, buf: &mut [u8]) -> Result<usize> {
     // SAFETY: trysys's entry passes the three registers to the kernel,
