@@ -7,10 +7,6 @@
 //! caught signal cut short is made again before it comes back here. The
 //! servers (fsd, ipd) and trystd share this crate; each server's start
 //! code points `tp` at six words of its own before its first call.
-//!
-//! `read`, `write` and `brk` are entries of their own, in registers:
-//! their arguments each fit 32 bits, and reads and writes are the hot
-//! path (#223, PR 8b).
 
 #![no_std]
 
