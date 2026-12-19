@@ -20,5 +20,5 @@ fn run() -> Word {
     line.str("svcparent uid=").emit(c.ruid).byte(b',').emit(c.euid).byte(b',').emit(c.suid);
     line.str(" gid=").emit(c.rgid).byte(b',').emit(c.egid).byte(b',').emit(c.sgid);
     line.str(" groups=").emit(c.groups().len());
-    Word::from(u8::from(line.print().is_err()))
+    Word::from(line.print().is_err())
 }

@@ -33,5 +33,5 @@ fn run() -> Word {
         }
         line.bytes(name).byte(b'=').bytes(value);
     }
-    Word::from(u8::from(line.print().is_err()))
+    Word::from(line.print().is_err())
 }

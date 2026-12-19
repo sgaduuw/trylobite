@@ -13,7 +13,7 @@ use trystd::{os, sys};
 trystd::main!(run);
 
 fn run() -> Word {
-    Word::from(u8::from(say().is_err()))
+    Word::from(say().is_err())
 }
 
 fn say() -> io::Result<()> {

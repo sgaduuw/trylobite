@@ -21,5 +21,5 @@ fn run() -> Word {
             return Word::new(2);
         }
     };
-    Word::from(u8::from(line.print().is_err()))
+    Word::from(line.print().is_err())
 }

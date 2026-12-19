@@ -28,7 +28,7 @@ fn run() -> Word {
         return Word::new(2);
     };
     let tally = Arc::new(Mutex::new(Tally {
-        primes: Word::from(u8::from(below > Word::new(2))), // 2, the one even prime
+        primes: Word::from(below > Word::new(2)), // 2, the one even prime
         harts: [false; 9],
     }));
     let mut handles = Vec::new();

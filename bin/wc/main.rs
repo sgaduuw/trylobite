@@ -65,7 +65,7 @@ fn run() -> Word {
     let names = env::args().skip(1);
     let several = names.len() > 1;
     if names.len() == 0 {
-        return Word::from(u8::from(count(&mut io::stdin()).and_then(|c| say(c, "")).is_err()));
+        return Word::from(count(&mut io::stdin()).and_then(|c| say(c, "")).is_err());
     }
     let mut status = Word::ZERO;
     let mut total = Counts::default();

@@ -55,5 +55,5 @@ fn run() -> Word {
         let n = reply.to_usize().unwrap_or(0).min(buf.len());
         failed |= io::stdout().write_all(&buf[..n]).and_then(|()| io::stdout().flush()).is_err();
     }
-    Word::from(u8::from(failed))
+    Word::from(failed)
 }

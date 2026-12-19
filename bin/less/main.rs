@@ -473,7 +473,7 @@ fn run() -> Word {
     }
     if !io::is_terminal(sys::STDOUT) {
         let mut out = io::stdout();
-        return Word::from(u8::from(out.write_all(&text).and_then(|()| out.flush()).is_err()));
+        return Word::from(out.write_all(&text).and_then(|()| out.flush()).is_err());
     }
     let from = if io::is_terminal(sys::STDIN) {
         Keys::Stdin

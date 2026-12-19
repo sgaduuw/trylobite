@@ -31,5 +31,5 @@ fn run() -> Word {
     line.str(", ").emit(info.time()).str(" ticks, ").emit(info.processes());
     line.str(" processes, ").emit(harts);
     line.str(if harts == Word::ONE { " hart" } else { " harts" });
-    Word::from(u8::from(line.print().is_err()))
+    Word::from(line.print().is_err())
 }

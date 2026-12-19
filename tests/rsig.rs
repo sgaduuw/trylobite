@@ -87,7 +87,7 @@ fn handler_calls() -> io::Result<()> {
     let got = sys::call(word::SYS_RECV, &[]);
     let value = sys::more(0);
     let sent = worker.join().unwrap_or(Word::new(-2));
-    let took = Word::from(u8::from(took_by(main_w)));
+    let took = Word::from(took_by(main_w));
     sayln!("handler took ", took, " recv ", got, " ", value, " sent ", sent);
     Ok(())
 }
@@ -110,7 +110,7 @@ fn thread_handler_calls() -> io::Result<()> {
     signal::kill(me, word::SIGUSR1).ok();
     let sent = sys::call(word::SYS_SEND, &[id, Word::new(42)]);
     let (got, value) = worker.join().unwrap_or((Word::new(-2), Word::new(-2)));
-    let took = Word::from(u8::from(took_by(id)));
+    let took = Word::from(took_by(id));
     sayln!("thread handler took ", took, " recv ", got, " ", value, " sent ", sent);
     signal::unblock(SigSet::of(&[word::SIGUSR1]))?;
     Ok(())
@@ -148,8 +148,8 @@ fn nested_calls() -> io::Result<()> {
     let got = sys::call(word::SYS_RECV, &[]);
     let value = sys::more(0);
     let sent = worker.join().unwrap_or(Word::new(-2));
-    let took = Word::from(u8::from(took_by(main_w)));
-    let first = Word::from(u8::from(FIRST_GOT_42.load(Ordering::SeqCst)));
+    let took = Word::from(took_by(main_w));
+    let first = Word::from(FIRST_GOT_42.load(Ordering::SeqCst));
     sayln!("nested took ", took, " first ", first, " main ", got, " ", value, " sent ", sent);
     Ok(())
 }

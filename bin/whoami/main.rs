@@ -13,7 +13,7 @@ trystd::main!(run);
 fn run() -> Word {
     let uid = users::geteuid();
     match users::user_by_uid(uid) {
-        Some(u) => Word::from(u8::from(Line::new().str(&u.name).print().is_err())),
+        Some(u) => Word::from(Line::new().str(&u.name).print().is_err()),
         None => {
             esayln!("whoami: cannot find name for user ID ", uid);
             Word::ONE

@@ -15,7 +15,7 @@ use trystd::prelude::*;
 trystd::main!(run);
 
 fn run() -> Word {
-    Word::from(u8::from(list().is_err()))
+    Word::from(list().is_err())
 }
 
 fn list() -> io::Result<()> {

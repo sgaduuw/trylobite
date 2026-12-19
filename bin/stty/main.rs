@@ -21,7 +21,7 @@ fn run() -> Word {
     match io::terminal_size_of(0) {
         Some((columns, rows)) => {
             line.emit(rows).byte(b' ').emit(columns);
-            Word::from(u8::from(line.print().is_err()))
+            Word::from(line.print().is_err())
         }
         None => {
             line.str("stty: the console's size is not known").eprint();

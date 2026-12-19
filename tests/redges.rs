@@ -115,7 +115,7 @@ fn words() {
     let until = sys::ticks() + DWord::from(opaque(Word::new(10_000_000)));
     sys::sleep_until(until);
     let woke = sys::ticks() >= until;
-    sayln!("sleep_until_w woke ", Word::from(u8::from(woke)));
+    sayln!("sleep_until_w woke ", Word::from(woke));
 }
 
 /// Utc of each second, and back.
@@ -227,11 +227,11 @@ fn fs_words() -> io::Result<()> {
     let one = Word::ONE;
     let no = OwnedFd::from_raw(cut + one).into_raw();
     sayln!("from_raw_w 2^32 + 1 ", no);
-    sayln!("is_open_w 2^32 + 1 ", Word::from(u8::from(fs::is_open(cut + one))));
+    sayln!("is_open_w 2^32 + 1 ", Word::from(fs::is_open(cut + one)));
     let five = Word::new(5);
     result("dup2_w 2^32 + 5", fs::dup2(one, cut + five).map(|_| five));
     fs::close(cut + one);
-    sayln!("close_w 2^32 + 1 leaves 1 ", Word::from(u8::from(fs::is_open(one))));
+    sayln!("close_w 2^32 + 1 leaves 1 ", Word::from(fs::is_open(one)));
     result("set_inherit_w 2^32 + 1", fs::set_inherit(cut + one, true).map(|_| one));
     let rw = Word::new(0o644);
     let open = |mode: Word| {
@@ -250,7 +250,7 @@ fn fs_words() -> io::Result<()> {
     let was = fs::metadata("/e2")?.mode();
     let r = fs::set_permissions("/e2", Permissions::from_mode(opaque(cut + rw)));
     result("set_permissions from_mode_w 2^32 + 0o644", r.map(|_| one));
-    sayln!("set_permissions from_mode_w kept mode ", Word::from(u8::from(fs::metadata("/e2")?.mode() == was)));
+    sayln!("set_permissions from_mode_w kept mode ", Word::from(fs::metadata("/e2")?.mode() == was));
     // Root gives a file an owner and group past an i32, read back whole.
     match fs::chown("/e2", Some(cut), Some(cut + one)).and_then(|_| fs::metadata("/e2")) {
         Ok(m) => sayln!("chown_w 2^32 owner ", m.uid(), " group ", m.gid()),
@@ -269,7 +269,7 @@ fn fs_words() -> io::Result<()> {
         .filter_map(|e| e.ok())
         .find(|e| e.file_name() == "e2")
         .map(|e| e.ino() == m.ino());
-    sayln!("ino_w same ", Word::from(u8::from(ino == Some(true))));
+    sayln!("ino_w same ", Word::from(ino == Some(true)));
     Ok(())
 }
 
@@ -280,8 +280,8 @@ fn net_words() {
     let one = Word::ONE;
     let at = |port: Word| SocketAddrV4::new(Ipv4Addr::LOCALHOST, opaque(port)).map(|a| a.port());
     sayln!("new_w 65535 ", at(Word::new(65_535)).unwrap_or(-one));
-    sayln!("new_w 65536 + 80 none ", Word::from(u8::from(at(Word::new(65_616)).is_none())));
-    sayln!("new_w -1 none ", Word::from(u8::from(at(-one).is_none())));
+    sayln!("new_w 65536 + 80 none ", Word::from(at(Word::new(65_616)).is_none()));
+    sayln!("new_w -1 none ", Word::from(at(-one).is_none()));
     let limit = TcpListener::bind_with_limit(("0.0.0.0", 7), cut + one);
     result("bind_with_limit_w 2^32 + 1", limit.map(|_| one));
     match UdpSocket::bind(("0.0.0.0", 0)) {
@@ -330,13 +330,13 @@ fn process_words() -> io::Result<()> {
     let status = child.wait()?;
     sayln!("exit_w 2^32 code_w ", status.code().unwrap_or(-Word::ONE));
     let none = status.signal().is_none() && status.fault().is_none() && status.stopped().is_none();
-    sayln!("exit_w 2^32 not signalled ", Word::from(u8::from(none)));
+    sayln!("exit_w 2^32 not signalled ", Word::from(none));
     // A `run` that returns a Word past an i32 exits through Termination's
     // exit, whole: rexit (tests/rexit.rs) returns 2^32 for "big".
     let big = Command::new("rexit").arg("big").status()?;
     sayln!("Termination 2^32 code_w ", big.code().unwrap_or(-Word::ONE));
-    sayln!("of_w 2^32 + me none ", Word::from(u8::from(Group::of(cut + me).is_none())));
-    sayln!("of_w me ", Word::from(u8::from(Group::of(opaque(me)) == Some(Group::Of(me)))));
+    sayln!("of_w 2^32 + me none ", Word::from(Group::of(cut + me).is_none()));
+    sayln!("of_w me ", Word::from(Group::of(opaque(me)) == Some(Group::Of(me))));
     result("group_w 2^32 + me", process::group(Some(cut + me)));
     result("group_w -1", process::group(Some(opaque(-Word::ONE))));
     result("set_group_w 2^32 + me", process::set_group(Some(cut + me), Group::Same).map(|_| me));
@@ -346,7 +346,7 @@ fn process_words() -> io::Result<()> {
     let minus = opaque(-Word::ONE);
     result("set_group_w -1", process::set_group(Some(minus), Group::New).map(|_| me));
     result("release_group_w -1", process::release_group(minus).map(|_| me));
-    sayln!("of_w -1 none ", Word::from(u8::from(Group::of(minus).is_none())));
+    sayln!("of_w -1 none ", Word::from(Group::of(minus).is_none()));
     let image = process::spawn_image(cut + Word::ONE).map(|c| c.id());
     result("spawn_image_w 2^32 + 1", image);
     Ok(())
@@ -361,12 +361,12 @@ fn signal_words() -> io::Result<()> {
     let int = Word::new(signal::SIGINT.into());
     let usr1 = Word::new(signal::SIGUSR1.into());
     sayln!("by_name_w TERM ", signal::by_name("TERM").unwrap_or(-Word::ONE));
-    sayln!("name_w 2^32 + INT none ", Word::from(u8::from(signal::name(cut + int).is_none())));
+    sayln!("name_w 2^32 + INT none ", Word::from(signal::name(cut + int).is_none()));
     let set = signal::signal(cut + usr1, Handler::Ignore).map(|_| usr1);
     result("signal_w 2^32 + USR1", set);
     let me = trystd::process::id();
-    result("kill_w 2^32 + me", signal::kill(cut + me, Word::ZERO).map(|b| Word::from(u8::from(b))));
-    result("kill_w sig 2^32", signal::kill(me, cut).map(|b| Word::from(u8::from(b))));
+    result("kill_w 2^32 + me", signal::kill(cut + me, Word::ZERO).map(|b| Word::from(b)));
+    result("kill_w sig 2^32", signal::kill(me, cut).map(|b| Word::from(b)));
     let group = trystd::process::group(None)?;
     result("kill_group_w -1", signal::kill_group(opaque(-Word::ONE), Word::ZERO).map(|_| group));
     // A child of ours in the group, held there, so that the group cut to
@@ -379,13 +379,13 @@ fn signal_words() -> io::Result<()> {
     held.wait()?;
     result("raise_w 2^32 + USR1", signal::raise(cut + usr1).map(|_| usr1));
     let hup = SigSet::of(&[sys::word::SIGHUP]);
-    sayln!("with_w 2^32 + INT empty ", Word::from(u8::from(SigSet::empty().with(cut + int) == SigSet::empty())));
-    sayln!("contains_w 33 ", Word::from(u8::from(hup.contains(opaque(Word::new(33))))));
+    sayln!("with_w 2^32 + INT empty ", Word::from(SigSet::empty().with(cut + int) == SigSet::empty()));
+    sayln!("contains_w 33 ", Word::from(hup.contains(opaque(Word::new(33)))));
     let ints = SigSet::of(&[int]);
-    sayln!("without_w 2^32 + INT keeps ", Word::from(u8::from(ints.without(cut + int) == ints)));
+    sayln!("without_w 2^32 + INT keeps ", Word::from(ints.without(cut + int) == ints));
     let term = sys::word::SIGTERM;
     let two = SigSet::of(&[int, term]) == SigSet::empty().with(int).with(term);
-    sayln!("of_w same ", Word::from(u8::from(two && ints.contains(int) && !ints.contains(usr1))));
+    sayln!("of_w same ", Word::from(two && ints.contains(int) && !ints.contains(usr1)));
     result("alarm_w 2^32", signal::alarm(cut).map(|_| cut));
     Ok(())
 }
@@ -397,16 +397,16 @@ fn thread_words() -> io::Result<()> {
     let h = thread::spawn(thread::current_id);
     let spawned = h.id();
     let inside = h.join()?;
-    sayln!("thread id_w same ", Word::from(u8::from(inside == spawned)));
+    sayln!("thread id_w same ", Word::from(inside == spawned));
     // Harts are numbered -4 to +4 (SYS_HART).
     let hart = thread::hart();
     let hart = hart >= Word::new(-4) && hart <= Word::new(4);
-    sayln!("hart_w in range ", Word::from(u8::from(hart)));
+    sayln!("hart_w in range ", Word::from(hart));
     let ticks = opaque(Word::new(4_294_967_301));
     let before = sys::ticks();
     thread::sleep_ticks(ticks);
     let slept = sys::ticks() - before >= DWord::from(ticks);
-    sayln!("sleep_ticks_w 2^32 + 5 slept ", Word::from(u8::from(slept)));
+    sayln!("sleep_ticks_w 2^32 + 5 slept ", Word::from(slept));
     Ok(())
 }
 
@@ -445,7 +445,7 @@ fn thread_stack() -> io::Result<()> {
     let sum = h.join()?;
     let want = deep(opaque(20));
     let kept = before.iter().all(|&b| b == 0x5a) && after.iter().all(|&b| b == 0xa5);
-    sayln!("thread stack sum ", Word::from(u8::from(sum == want)), " heap kept ", Word::from(u8::from(kept)));
+    sayln!("thread stack sum ", Word::from(sum == want), " heap kept ", Word::from(kept));
     Ok(())
 }
 
@@ -469,10 +469,10 @@ fn os_words() {
     let me = trystd::process::id();
     let cut = opaque(Word::new(4_294_967_296));
     let none = os::process(cut + me).is_none();
-    sayln!("process_w 2^32 + me none ", Word::from(u8::from(none)));
+    sayln!("process_w 2^32 + me none ", Word::from(none));
     let hart = os::hart(opaque(Word::ZERO)).map(|h| h.time() >= h.started());
-    sayln!("hart_w 0 ", Word::from(u8::from(hart == Some(true))));
-    sayln!("hart_w 2^32 none ", Word::from(u8::from(os::hart(cut).is_none())));
+    sayln!("hart_w 0 ", Word::from(hart == Some(true)));
+    sayln!("hart_w 2^32 none ", Word::from(os::hart(cut).is_none()));
     let mut buf = [0u8; 9];
     let mut line = Line::new();
     line.str("read_log_w 2^31 ");
@@ -494,11 +494,11 @@ fn user_words() {
             && users::getgid() == c.rgid
             && users::getegid() == c.egid
     });
-    sayln!("ids_w same ", Word::from(u8::from(same)));
+    sayln!("ids_w same ", Word::from(same));
     let me = trystd::process::id();
     let cred = users::cred(Some(opaque(me))).ok();
     let same = cred.is_some() && cred == users::cred(None).ok();
-    sayln!("cred_w same ", Word::from(u8::from(same)));
+    sayln!("cred_w same ", Word::from(same));
     let cut = opaque(Word::new(4_294_967_296));
     let mut line = Line::new();
     line.str("cred_w 2^32 + me ");
@@ -559,12 +559,12 @@ fn user_words() {
     // The real id back to 0 too, so the rest of the run is root's.
     let d = users::setresuid(Some(users::ROOT), None, None).is_ok();
     let all = a && b && kept && c && back && d;
-    sayln!("setresuid_w keeps ", Word::from(u8::from(all)));
+    sayln!("setresuid_w keeps ", Word::from(all));
     let root = users::user_by_uid(users::ROOT).map(|u| u.name);
     let same = root.as_deref() == Some("root");
-    sayln!("user_by_uid_w root ", Word::from(u8::from(same)));
+    sayln!("user_by_uid_w root ", Word::from(same));
     let none = users::user_by_uid(cut + users::ROOT).is_none();
-    sayln!("user_by_uid_w 2^32 none ", Word::from(u8::from(none)));
+    sayln!("user_by_uid_w 2^32 none ", Word::from(none));
 }
 
 /// `redges serve`: a server registered with a version past an i32, which
@@ -603,7 +603,7 @@ fn wide() {
     let until = h27 + DWord::from(opaque(Word::new(100_000)));
     sys::sleep_until(until);
     let woke = sys::ticks() >= until;
-    sayln!("sleep_until_w past H27 woke ", Word::from(u8::from(woke)));
+    sayln!("sleep_until_w past H27 woke ", Word::from(woke));
 }
 
 /// The child: its own number and its parent's, as the kernel reports.

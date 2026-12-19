@@ -148,7 +148,7 @@ fn check(name: &str) -> Word {
     let Some(rows) = ask() else { return Word::ONE };
     let up = rows.iter().any(|r| r.name == name && r.state == "running");
     let said = Line::new().str(name).str(if up { "(ok)" } else { "(failed)" }).print();
-    Word::from(u8::from(!up || said.is_err()))
+    Word::from(!up || said.is_err())
 }
 
 /// Whether `name` can be acted on, else said: a name a service can have
@@ -276,7 +276,7 @@ fn edit(name: &str, share: bool, key: &str, value: Option<&str>) -> Word {
                 && key == "svc.disabled"
                 && matches!(fs::exists(join(&[SHIPPED, "/", name])), Ok(true)) =>
         {
-            return Word::from(u8::from(Line::new().str(name).str(" is already off").print().is_err()));
+            return Word::from(Line::new().str(name).str(" is already off").print().is_err());
         }
         Err(e) if e.raw_os_error() == Some(sys::E_NOENT) => {
             complain(&join(&["no service ", name]));
@@ -406,7 +406,7 @@ fn get(name: &str, key: Option<&str>) -> Word {
         Some(_) => stdout.write_all(b"\n"),
         None => Ok(()),
     });
-    Word::from(u8::from(said.and_then(|()| stdout.flush()).is_err()))
+    Word::from(said.and_then(|()| stdout.flush()).is_err())
 }
 
 /// `svctl: NAME did not stop`, and so on.
@@ -471,7 +471,7 @@ fn ls(which: &str) -> Word {
                 failed |= line.print().is_err();
             }
         }
-        return Word::from(u8::from(failed));
+        return Word::from(failed);
     }
     let Some(rows) = ask() else { return Word::ONE };
     let mut names: Vec<(String, bool)> = Vec::new();
@@ -490,7 +490,7 @@ fn ls(which: &str) -> Word {
     for (name, _) in &names {
         failed |= Line::new().str(name).print().is_err();
     }
-    Word::from(u8::from(failed))
+    Word::from(failed)
 }
 
 /// Put `name` into `names` in order, once: a file in /etc/svc.d and its

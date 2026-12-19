@@ -28,5 +28,5 @@ fn run() -> Word {
         line.emit(Right(s.inodes(), 9)).emit(Right(s.inodes_free(), 9)).str("  /");
         line.print()
     });
-    Word::from(u8::from(said.is_err()))
+    Word::from(said.is_err())
 }

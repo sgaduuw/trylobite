@@ -639,7 +639,7 @@ impl Editor {
         let mut depth = Word::ZERO;
         loop {
             let b = self.at(y, x);
-            depth += Word::from(u8::from(b == open)) - Word::from(u8::from(b == close));
+            depth += Word::from(b == open) - Word::from(b == close);
             if depth == Word::ZERO {
                 break;
             }

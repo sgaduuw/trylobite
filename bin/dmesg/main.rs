@@ -12,7 +12,7 @@ use trystd::prelude::*;
 trystd::main!(run);
 
 fn run() -> Word {
-    Word::from(u8::from(copy().is_err()))
+    Word::from(copy().is_err())
 }
 
 fn copy() -> io::Result<()> {
