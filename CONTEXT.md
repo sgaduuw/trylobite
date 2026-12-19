@@ -9319,7 +9319,7 @@ decisions 26 to 33).
 |---|---|---|
 | `make benchmark` steps | 153,399,364 | 154,226,750 (+0.54%) |
 | all 104 programs, trytes | 2,111,200 | 2,058,168 (-53,032) |
-| `int-binary` | 707 in 34 files | 582 in 34 files |
+| `int-binary` | 707 in 34 files | 581 in 33 files |
 | `core-fmt` | 23 in 3 files | 0 |
 | `fmt-macro` | 2 in 2 files | 0 |
 
@@ -9359,7 +9359,7 @@ two runs each.
 |---|---|---|
 | `make benchmark` steps | 154,226,751 | 153,970,026 (-0.17%) |
 | all 104 programs, trytes | 2,059,008 | 2,095,444 (+36,436) |
-| `int-binary` | 582 in 34 files | 445 in 31 files |
+| `int-binary` | 581 in 33 files | 445 in 31 files |
 
 83 programs grew, by the six words each call stores; `rstd`, `rsig`,
 `redges` and `renv` most. `redges` and `rsig` take back the page PR 8
