@@ -17,16 +17,6 @@ use crate::time::SystemTime;
 pub struct OwnedFd(i32);
 
 impl OwnedFd {
-    /// Take ownership of descriptor `fd`, as the start code's calls
-    /// give it.
-    pub(crate) fn from_raw_i32(fd: i32) -> OwnedFd {
-        OwnedFd(fd)
-    }
-
-    pub(crate) fn raw_i32(&self) -> i32 {
-        self.0
-    }
-
     /// Take ownership of descriptor `fd`. A number past an i32 names no
     /// descriptor, so it is kept as -1, which every call refuses
     /// (E_BADF), rather than cut to one that may be open.
@@ -54,21 +44,22 @@ impl OwnedFd {
     }
 
     /// A descriptor call (SYS_IOCALL): operation `op` (an IO_ one).
-    pub(crate) fn iocall(&self, op: i32, x: i32, y: i32) -> io::Result<i32> {
-        sys::check_i32(sys::call_i32(sys::SYS_IOCALL, &[self.0, op, x, y]))
+    pub(crate) fn iocall(&self, op: Word, x: Word, y: Word) -> io::Result<Word> {
+        sys::check(sys::call(word::SYS_IOCALL, &[self.raw(), op, x, y]))
     }
 
     /// Keep it from children (FD_NOINHERIT), or let them have it.
     pub fn set_inherit(&self, inherit: bool) -> io::Result<()> {
-        set_inherit_i32(self.0, inherit)
+        set_inherit(self.raw(), inherit)
     }
 
     /// Another descriptor for the same thing, the lowest free one past
     /// standard error, kept from children, as std's try_clone (dup).
     pub fn try_clone(&self) -> io::Result<OwnedFd> {
         for spare in (sys::STDERR + 1)..sys::NDESC {
-            if !is_open_i32(spare) {
-                match dup2_i32(self.0, spare) {
+            let to = sys::from_i32(spare);
+            if !is_open(to) {
+                match dup2(self.raw(), to) {
                     // A server has reserved it for a call another thread
                     // made (docs/kernel.md, Descriptors): not free.
                     Err(e) if e.raw_os_error() == Some(sys::E_BUSY) => continue,
@@ -79,33 +70,15 @@ impl OwnedFd {
                 return Ok(copy);
             }
         }
-        Err(io::Error::from_raw(sys::word::E_MFILE))
+        Err(io::Error::from_raw(word::E_MFILE))
     }
 }
 
 // --- descriptors by number, as Unix's dup2, close and fcntl ---------------------
 // For a program that arranges its own descriptors, as the shell does for
-// redirections and pipelines; the rest take OwnedFd and File. The library
-// keeps i32 forms of its own, through the start code, until #223's PR 8b.
-
-/// `dup2` for the library's descriptors.
-pub(crate) fn dup2_i32(fd: i32, to: i32) -> io::Result<()> {
-    sys::check_i32(sys::call_i32(sys::SYS_DUP2, &[fd, to])).map(|_| ())
-}
-
-/// `is_open` for the library's descriptors.
-pub(crate) fn is_open_i32(fd: i32) -> bool {
-    sys::call_i32(sys::SYS_DUP2, &[fd, fd]) >= 0
-}
-
-/// `set_inherit` for the library's descriptors.
-pub(crate) fn set_inherit_i32(fd: i32, inherit: bool) -> io::Result<()> {
-    let flags = if inherit { 0 } else { sys::FD_NOINHERIT };
-    sys::check_i32(sys::call_i32(sys::SYS_FDFLAGS, &[fd, flags])).map(|_| ())
-}
-
-// A number past an i32 reaches the kernel whole (#241), which answers
-// E_BADF, rather than the descriptor it would be cut to.
+// redirections and pipelines; the rest take OwnedFd and File. A number
+// past an i32 reaches the kernel whole (#241), which answers E_BADF,
+// rather than the descriptor it would be cut to.
 
 /// Make descriptor `to` a copy of `fd`, closing what `to` named.
 pub fn dup2(fd: Word, to: Word) -> io::Result<()> {
@@ -132,7 +105,7 @@ pub fn set_inherit(fd: Word, inherit: bool) -> io::Result<()> {
 
 impl Drop for OwnedFd {
     fn drop(&mut self) {
-        sys::call_i32(sys::SYS_CLOSE, &[self.0]);
+        close(self.raw());
     }
 }
 
@@ -228,7 +201,7 @@ impl OpenOptions {
         if self.create_new {
             // The file server has no O_EXCL, so look first.
             if metadata(path).is_ok() {
-                return Err(io::Error::from_raw(sys::word::E_EXIST));
+                return Err(io::Error::from_raw(word::E_EXIST));
             }
             flags += sys::O_CREAT;
         } else if self.create {
@@ -241,8 +214,9 @@ impl OpenOptions {
             flags += sys::O_APPEND;
         }
         let path = CPath::new(path)?;
-        let fd = FS.call_i32(sys::FS_OPEN, &[path.ptr_i32(), flags, self.mode as i32])?;
-        Ok(File { fd: OwnedFd(fd) })
+        let args = [path.ptr(), sys::from_i32(flags), mode_word(self.mode)];
+        let fd = FS.call(word::FS_OPEN, &args)?;
+        Ok(File { fd: OwnedFd::from_raw(fd) })
     }
 }
 
@@ -284,7 +258,7 @@ impl File {
         &self,
         name: &'a mut [u8; sys::NAME_MAX as usize + 1],
     ) -> io::Result<Option<&'a [u8]>> {
-        if self.fd.iocall(sys::IO_READDIR, name.as_mut_ptr() as i32, 0)? == 0 {
+        if self.fd.iocall(word::IO_READDIR, sys::len(name.as_mut_ptr() as usize), Word::ZERO)? == Word::ZERO {
             return Ok(None);
         }
         let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
@@ -337,21 +311,21 @@ impl Seek for File {
 /// What a file is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
-pub struct FileType(i32);
+pub struct FileType(Word);
 
 impl FileType {
     pub fn is_dir(&self) -> bool {
-        self.0 == sys::T_DIR
+        self.0 == word::T_DIR
     }
 
     pub fn is_file(&self) -> bool {
-        self.0 == sys::T_FILE
+        self.0 == word::T_FILE
     }
 
     /// A device of /dev (T_DEV), as std's FileTypeExt names Unix's
     /// character devices, which /dev/null and the rest are there.
     pub fn is_char_device(&self) -> bool {
-        self.0 == sys::T_DEV
+        self.0 == word::T_DEV
     }
 }
 
@@ -359,14 +333,14 @@ impl FileType {
 #[derive(Clone)]
 #[cfg_attr(test, derive(Debug))]
 pub struct Metadata {
-    ino: i32,
+    ino: Word,
     kind: FileType,
-    links: i32,
-    len: u64,
+    links: Word,
+    len: Word,
     mode: u32,
     uid: Word,
     gid: Word,
-    blocks: i32,
+    blocks: Word,
     atime: SystemTime,
     mtime: SystemTime,
     ctime: SystemTime,
@@ -387,27 +361,26 @@ impl Metadata {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.len == 0
+        self.len == Word::ZERO
     }
 
     pub fn permissions(&self) -> Permissions {
         Permissions(self.mode)
     }
 
-    /// Its size in bytes. A file is at most FS_MAX_BLOCKS pages, well
-    /// inside an i32, so it was read whole.
+    /// Its size in bytes.
     pub fn len(&self) -> Word {
-        Word::new(self.len.try_into().unwrap_or(0))
+        self.len
     }
 
     /// Its inode number.
     pub fn ino(&self) -> Word {
-        sys::from_i32(self.ino)
+        self.ino
     }
 
     /// How many directory entries name it.
     pub fn nlink(&self) -> Word {
-        sys::from_i32(self.links)
+        self.links
     }
 
     /// Its permission bits, 0o777 at most (Unix's st_mode without the type).
@@ -427,7 +400,7 @@ impl Metadata {
 
     /// The disk blocks its data takes.
     pub fn blocks(&self) -> Word {
-        sys::from_i32(self.blocks)
+        self.blocks
     }
 
     /// When it was last written.
@@ -491,28 +464,34 @@ impl Permissions {
 pub fn metadata<P: AsRef<[u8]>>(path: P) -> io::Result<Metadata> {
     let path = CPath::new(path.as_ref())?;
     let words: Words<{ sys::STAT as usize + 4 }> = Words::new();
-    FS.call_i32(sys::FS_STAT, &[path.ptr_i32(), words.addr() as i32])?;
-    let time = |at: i32| SystemTime::from_unix_parts(words.word(at as usize), words.word(at as usize + 3));
+    FS.call(word::FS_STAT, &[path.ptr(), words.ptr()])?;
+    let time = |at: usize| SystemTime::from_unix_parts(words.word(at), words.word(at + 3));
     Ok(Metadata {
-        ino: words.word_i32(sys::ST_INO),
-        kind: FileType(words.word_i32(sys::ST_TYPE)),
-        links: words.word_i32(sys::ST_LINKS),
-        len: words.word_i32(sys::ST_SIZE) as u64,
-        mode: words.word_i32(sys::ST_MODE) as u32,
+        ino: words.word(index::ST_INO),
+        kind: FileType(words.word(index::ST_TYPE)),
+        links: words.word(index::ST_LINKS),
+        len: words.word(index::ST_SIZE),
+        mode: words.word(index::ST_MODE).to_u32().unwrap_or(0),
         uid: words.word(index::ST_UID),
         gid: words.word(index::ST_GID),
-        blocks: words.word_i32(sys::ST_BLOCKS),
-        atime: time(sys::ST_ATIME),
-        mtime: time(sys::ST_MTIME),
-        ctime: time(sys::ST_CTIME),
-        btime: time(sys::ST_BTIME),
+        blocks: words.word(index::ST_BLOCKS),
+        atime: time(index::ST_ATIME),
+        mtime: time(index::ST_MTIME),
+        ctime: time(index::ST_CTIME),
+        btime: time(index::ST_BTIME),
     })
 }
 
 /// Give the file at `path` these permission bits (FS_CHMOD).
 pub fn set_permissions<P: AsRef<[u8]>>(path: P, perm: Permissions) -> io::Result<()> {
     let path = CPath::new(path.as_ref())?;
-    FS.call_i32(sys::FS_CHMOD, &[path.ptr_i32(), perm.0 as i32]).map(|_| ())
+    FS.call(word::FS_CHMOD, &[path.ptr(), mode_word(perm.0)]).map(|_| ())
+}
+
+/// A mode as a call's argument: all ones, the mark of one no u32 held,
+/// as -1, which the server refuses, as before the word calls.
+fn mode_word(mode: u32) -> Word {
+    sys::from_i32(mode as i32)
 }
 
 /// Give the file at `path` an owner and group (FS_CHOWN), as Unix's
@@ -561,7 +540,7 @@ pub fn set_times<P: AsRef<[u8]>>(path: P, times: FileTimes) -> io::Result<()> {
         words.set_word(at, secs);
         words.set_word(at + 3, nanos);
     }
-    FS.call_i32(sys::FS_UTIMES, &[path.ptr_i32(), words.addr() as i32]).map(|_| ())
+    FS.call(word::FS_UTIMES, &[path.ptr(), words.ptr()]).map(|_| ())
 }
 
 /// Set both times of the file at `path` to now (touch).
@@ -569,10 +548,10 @@ pub fn touch_now<P: AsRef<[u8]>>(path: P) -> io::Result<()> {
     let path = CPath::new(path.as_ref())?;
     let mut words: Words<{ 12 + 4 }> = Words::new();
     for at in [0, 6] {
-        words.set_word_i64(at, 0);
-        words.set_word_i64(at + 3, sys::UTIME_NOW as i64);
+        words.set_word(at, Word::ZERO);
+        words.set_word(at + 3, word::UTIME_NOW);
     }
-    FS.call_i32(sys::FS_UTIMES, &[path.ptr_i32(), words.addr() as i32]).map(|_| ())
+    FS.call(word::FS_UTIMES, &[path.ptr(), words.ptr()]).map(|_| ())
 }
 
 /// Whether `path` names anything.
@@ -603,13 +582,13 @@ pub fn write<P: AsRef<[u8]>, C: AsRef<[u8]>>(path: P, contents: C) -> io::Result
     File::create(path)?.write_all(contents.as_ref())
 }
 
-fn path_call(op: i32, path: &[u8]) -> io::Result<()> {
+fn path_call(op: Word, path: &[u8]) -> io::Result<()> {
     let path = CPath::new(path)?;
-    FS.call_i32(op, &[path.ptr_i32()]).map(|_| ())
+    FS.call(op, &[path.ptr()]).map(|_| ())
 }
 
 pub fn remove_file<P: AsRef<[u8]>>(path: P) -> io::Result<()> {
-    path_call(sys::FS_UNLINK, path.as_ref())
+    path_call(word::FS_UNLINK, path.as_ref())
 }
 
 /// Make a directory with the default mode: `DirBuilder::new().create`.
@@ -646,7 +625,7 @@ impl DirBuilder {
 
     pub fn create<P: AsRef<[u8]>>(&self, path: P) -> io::Result<()> {
         let path = CPath::new(path.as_ref())?;
-        FS.call_i32(sys::FS_MKDIR, &[path.ptr_i32(), self.mode as i32]).map(|_| ())
+        FS.call(word::FS_MKDIR, &[path.ptr(), mode_word(self.mode)]).map(|_| ())
     }
 }
 
@@ -668,14 +647,14 @@ pub fn get_umask() -> io::Result<Word> {
 
 /// Remove an empty directory.
 pub fn remove_dir<P: AsRef<[u8]>>(path: P) -> io::Result<()> {
-    path_call(sys::FS_RMDIR, path.as_ref())
+    path_call(word::FS_RMDIR, path.as_ref())
 }
 
 /// Give what `from` names the name `to`, replacing a file there.
 pub fn rename<P: AsRef<[u8]>, Q: AsRef<[u8]>>(from: P, to: Q) -> io::Result<()> {
     let from = CPath::new(from.as_ref())?;
     let to = CPath::new(to.as_ref())?;
-    FS.call_i32(sys::FS_RENAME, &[from.ptr_i32(), to.ptr_i32()]).map(|_| ())
+    FS.call(word::FS_RENAME, &[from.ptr(), to.ptr()]).map(|_| ())
 }
 
 /// Copy a file's contents to another: how many bytes, which always fit
@@ -706,7 +685,7 @@ pub struct ReadDir {
 #[cfg_attr(test, derive(Debug))]
 pub struct DirEntry {
     name: String,
-    ino: i32,
+    ino: Word,
     path: Vec<u8>,
 }
 
@@ -716,7 +695,7 @@ impl DirEntry {
     }
 
     pub fn ino(&self) -> Word {
-        sys::from_i32(self.ino)
+        self.ino
     }
 
     /// The directory's path joined with the name.
@@ -739,12 +718,9 @@ impl Iterator for ReadDir {
     fn next(&mut self) -> Option<io::Result<DirEntry>> {
         loop {
             let mut name = [0u8; sys::NAME_MAX as usize + 1];
-            let ino = match self
-                .dir
-                .fd
-                .iocall(sys::IO_READDIR, name.as_mut_ptr() as i32, 0)
-            {
-                Ok(0) => return None,
+            let at = sys::len(name.as_mut_ptr() as usize);
+            let ino = match self.dir.fd.iocall(word::IO_READDIR, at, Word::ZERO) {
+                Ok(ino) if ino == Word::ZERO => return None,
                 Ok(ino) => ino,
                 Err(e) => return Some(Err(e)),
             };
@@ -768,37 +744,37 @@ impl Iterator for ReadDir {
 #[derive(Clone, Copy)]
 #[cfg_attr(test, derive(Debug))]
 pub struct FsStats {
-    blocks: i32,
-    blocks_free: i32,
-    inodes: i32,
-    inodes_free: i32,
+    blocks: Word,
+    blocks_free: Word,
+    inodes: Word,
+    inodes_free: Word,
 }
 
 impl FsStats {
     pub fn blocks(&self) -> Word {
-        sys::from_i32(self.blocks)
+        self.blocks
     }
 
     pub fn blocks_free(&self) -> Word {
-        sys::from_i32(self.blocks_free)
+        self.blocks_free
     }
 
     pub fn inodes(&self) -> Word {
-        sys::from_i32(self.inodes)
+        self.inodes
     }
 
     pub fn inodes_free(&self) -> Word {
-        sys::from_i32(self.inodes_free)
+        self.inodes_free
     }
 }
 
 pub fn statfs() -> io::Result<FsStats> {
     let words: Words<{ sys::STATFS as usize + 4 }> = Words::new();
-    FS.call_i32(sys::FS_STATFS, &[words.addr() as i32])?;
+    FS.call(word::FS_STATFS, &[words.ptr()])?;
     Ok(FsStats {
-        blocks: words.word_i32(sys::SF_BLOCKS),
-        blocks_free: words.word_i32(sys::SF_BFREE),
-        inodes: words.word_i32(sys::SF_INODES),
-        inodes_free: words.word_i32(sys::SF_IFREE),
+        blocks: words.word(index::SF_BLOCKS),
+        blocks_free: words.word(index::SF_BFREE),
+        inodes: words.word(index::SF_INODES),
+        inodes_free: words.word(index::SF_IFREE),
     })
 }

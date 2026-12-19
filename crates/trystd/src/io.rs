@@ -540,6 +540,11 @@ pub fn copy<R: Read + ?Sized, W: Write + ?Sized>(reader: &mut R, writer: &mut W)
 
 // --- the descriptors underneath -------------------------------------------------
 
+// Reads and writes take trysys's register entries, not its six words at
+// tp: a descriptor, an address under USER_TOP and a length are 32-bit
+// values by the machine's layout, so none is cut, and the benchmark's
+// pipes would pay for every word stored and loaded (#223, PR 8b).
+
 /// Read from descriptor `fd` into `buf`.
 pub(crate) fn read_fd(fd: i32, buf: &mut [u8]) -> Result<usize> {
     // SAFETY: trysys's entry passes the three registers to the kernel,
@@ -567,16 +572,22 @@ pub fn terminal_size() -> Option<(usize, usize)> {
 /// Whether descriptor `fd` is the console, as Unix's isatty: only the
 /// console answers IO_WINSIZE.
 pub fn is_terminal(fd: i32) -> bool {
-    sys::call_i32(sys::SYS_IOCALL, &[fd, sys::IO_WINSIZE, 0, 0]) >= 0
+    winsize(fd) >= Word::ZERO
+}
+
+/// IO_WINSIZE on descriptor `fd`: its answer, the rows and columns in
+/// the call's further words.
+fn winsize(fd: i32) -> Word {
+    sys::call(sys::word::SYS_IOCALL, &[sys::from_i32(fd), sys::word::IO_WINSIZE])
 }
 
 /// The same for descriptor `fd` (IO_WINSIZE).
 pub fn terminal_size_of(fd: i32) -> Option<(usize, usize)> {
-    if sys::call_i32(sys::SYS_IOCALL, &[fd, sys::IO_WINSIZE, 0, 0]) < 0 {
+    if winsize(fd) < Word::ZERO {
         return None;
     }
-    let (rows, columns) = (sys::more_i32(0), sys::more_i32(1));
-    (rows > 0 && columns > 0).then_some((columns as usize, rows as usize))
+    let (rows, columns) = (sys::more(0).to_usize()?, sys::more(1).to_usize()?);
+    (rows > 0 && columns > 0).then_some((columns, rows))
 }
 
 // --- standard input, output and error -------------------------------------------

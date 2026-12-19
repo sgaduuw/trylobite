@@ -13,7 +13,7 @@
 
         .section program, V_USER, V_USER
         .gp   USER_GP                  # set by spawnw
-_start: la    tp, rt$more              # the first thread's own words (syscall, sys)
+_start: la    tp, rt$more              # the first thread's own words (syscall)
         la    t0, rt$argc              # its environment, for trystd's env
         sw    a2, 6(t0)
         mv    s1, a0
@@ -59,13 +59,6 @@ _start: la    tp, rt$more              # the first thread's own words (syscall, 
 # entry Rust shares with the servers, over six words at tp (#241).
         .include "rust-sys.s"
 
-# exit(code): end the program; code is an i32.
-exit:   li    t0, I32_SIGN
-        bxor  a0, a0, t0
-        sub   a1, a0, t0
-        li    a0, SYS_EXIT
-        sys
-
 # on_stack(top, f, data): call f(data) on another stack, which starts
 # below top (a word address), and come back to this one: for a thread
 # whose half page of stack is too small (trystd::thread::with_stack).
@@ -81,51 +74,6 @@ on_stack:
         lw    ra, 0(sp)
         lw    s1, 3(sp)
         addi  sp, sp, 6
-        ret
-
-# sys(n, a, b, c, d, e): system call n with a to e in a1 to a5, each an
-# i32 taken signed (so -1 is FOR_SELF, not 2^32 - 1), and an address
-# below 2^31 as it is: a0, as an i32. sysu(n, a, b, c, d, e) is the same
-# with a to e taken unsigned, for an IPv4 address of 2^31 or more. What
-# the call leaves in a1 to a3 is kept for sys_more(k) (crates/trystd),
-# in the first three of the six words at tp, which syscall uses whole:
-# each thread's own, so that threads calling at once do not take each
-# other's (rt$more for the first, which _start points tp at; trystd's
-# thread::spawn gives each other its own). The forms that take and give
-# whole words go through syscall (lib/rust-sys.s, crates/trysys); these
-# stay for the i32 forms until #223.
-sys:    li    t0, I32_SIGN
-        bxor  a1, a1, t0
-        sub   a1, a1, t0
-        bxor  a2, a2, t0
-        sub   a2, a2, t0
-        bxor  a3, a3, t0
-        sub   a3, a3, t0
-        bxor  a4, a4, t0
-        sub   a4, a4, t0
-        bxor  a5, a5, t0
-        sub   a5, a5, t0
-sysu:   mv    t1, a0
-        mv    t2, a1                   # kept, as a descriptor call
-        mv    t3, a2                   # (SYS_IOCALL) comes back with its
-        mv    t4, a3                   # registers made a SYS_CALL's
-        mv    t5, a4
-        mv    t6, a5
-1:      sys
-        li    t0, E_INTR               # a caught signal cut it short: its
-        bne   a0, t0, 2f               # handler has run, and the call had
-        mv    a0, t1                   # not happened, so it goes again, as
-        mv    a1, t2                   # with SA_RESTART
-        mv    a2, t3
-        mv    a3, t4
-        mv    a4, t5
-        mv    a5, t6
-        j     1b
-2:      sw    a1, 0(tp)
-        sw    a2, 3(tp)
-        sw    a3, 6(tp)
-        li    t0, I32_MASK
-        band  a0, a0, t0
         ret
 
 # signal_words(sig, frame, run): run(sig, frame), with tp at six words
@@ -148,90 +96,21 @@ sleep_ticks:
         beq   a0, t0, 1b
         ret
 
-# alarm_ticks(n, how): SYS_ALARM n ticks from now, n a u32: the time
-# to ring at is two words, made here as sleep_ticks makes its own.
-alarm_ticks:
-        mv    a3, a1
-        jal   t6, rt$later
-        li    a0, SYS_ALARM
-        sys
-        ret
-
-# sys_more(k): a1 (k = 0), a2 or a3 as the last sys or sysu left it,
-# as an i32.
-sys_more:
-        shi   a0, a0, 1
-        add   t0, tp, a0
-        lw    a0, 0(t0)
-        li    t0, I32_MASK
-        band  a0, a0, t0
-        ret
-
-# word_at(address): the word at an aligned address, as an i32, such as
-# one of the ST_ words stat leaves.
-word_at:
-        lw    a0, 0(a0)
-        li    t0, I32_MASK
-        band  a0, a0, t0
-        ret
-
-# word_split(address): the word at an aligned address whole, which may
-# not fit an i32 (a count of ticks, a low word of the clock): a0 = its
-# low 32 bits, and sys_more(0) the rest (rt$split).
-word_split:
-        lw    a0, 0(a0)
-        j     rt$split
-
-# word_put(address, low, high): store the word high * 2^32 + low at an
-# aligned address, low a u32 and high an i32: word_split the other way,
-# for the times utimes takes.
-word_put:
-        li    t0, I32_SIGN
-        bxor  a2, a2, t0
-        sub   a2, a2, t0
-        li    t0, 4294967296
-        mul   a2, a2, t0
-        add   a2, a2, a1
-        sw    a2, 0(a0)
-        ret
-
 # ticks(): the clock, its two words read so that they agree (detrytus
-# isa.md 8.2): a0 = the low word's low 32 bits, and in this thread's
-# words (sys_more) the rest of the low word, then the high word, which
-# trystd's sys::ticks puts together.
+# isa.md 8.2), left whole in this thread's words where a call leaves its
+# a1 and a2 (crates/trysys, more(0) and more(1)): the low word, then the
+# high, which trystd's sys::ticks_w puts together.
 ticks:
 1:      csrr  t1, timeh
-        csrr  a0, time
+        csrr  t0, time
         csrr  t2, timeh
         bne   t1, t2, 1b
-        sw    t1, 3(tp)
-# rt$split: a0 = the word a0's low 32 bits, 0 .. 2^32 - 1, and the rest,
-# floor(a0 / 2^32), in this thread's first word (sys_more(0)). Past +H27
-# a low word of the clock is negative, down to -H27, where the word
-# less its low bits is below the smallest word and would wrap: the
-# quotient and remainder of the word itself, floored, cannot.
-rt$split:
-        li    t2, 4294967296           # 2^32
-        div   t1, a0, t2               # toward 0,
-        rem   a0, a0, t2               # with the low word's sign
-        bgez  a0, 2f
-        addi  t1, t1, -1               # floored, so the low bits are
-        add   a0, a0, t2               # 0 .. 2^32 - 1
-2:      sw    t1, 0(tp)
-        ret
-
-# alarm_until(low, high): SYS_ALARM at the time high * 2^32 + low, low
-# a u32 and high an i32: a Rust i64 of ticks (rt$wide), for a
-# NOTE_ALARM notice from receive (ALARM_NOTICE, not a signal).
-alarm_until:
-        jal   t6, rt$wide
-        li    a3, ALARM_NOTICE
-        li    a0, SYS_ALARM
-        sys
+        sw    t0, 3(tp)
+        sw    t1, 6(tp)
         ret
 
 # rt$later: a1, a2 = the time a0 ticks from now (0 <= a0 < 3^27), its
-# low and high words, as SYS_SLEEP and SYS_ALARM take a time: the clock
+# low and high words, as SYS_SLEEP takes a time: the clock
 # read high, low, high, again until the high word held, and a low word
 # that wraps carried into the high. Called with jal t6; clobbers t0.
 rt$later:
@@ -244,24 +123,6 @@ rt$later:
         addi  a2, a2, 1
 2:      mv    a1, t0
         jalr  zero, 0(t6)
-
-# rt$wide: a1, a2 = the time a Rust i64 gives as its halves, a0 the low
-# 32 bits and a1 the high (each as Rust passes a u32), in the two words
-# SYS_SLEEP and SYS_ALARM take. The high half, an i32, is worth 2^32
-# each: mul and mulh give that product as its two words (detrytus isa.md
-# 7.1), and the low half, under a word, carries into the high word when
-# the low one wraps. Called with jal t6; clobbers t0, t1.
-rt$wide:
-        li    t0, I32_SIGN
-        bxor  a1, a1, t0
-        sub   a1, a1, t0
-        li    t0, 4294967296
-        mulh  a2, a1, t0
-        mul   t1, a1, t0
-        add   a1, t1, a0
-        bge   a1, t1, 1f
-        addi  a2, a2, 1
-1:      jalr  zero, 0(t6)
 
 # argc() and argv(): main's arguments, as start passed them.
 argc:   la    t0, rt$argc
@@ -276,7 +137,7 @@ envp:   la    t0, rt$argc
 
         .align 1
 rt$more: .words 6                       # the first thread's own: a0 to a5
-                                        # (syscall), a1 to a3 (sys)
+                                        # (syscall)
 rt$argc: .word 0                        # argc, then argv, then envp
         .word 0
         .word 0

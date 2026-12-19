@@ -25,7 +25,7 @@ use trynum::{DWord, Word};
 
 use crate::io;
 use crate::sync::Mutex;
-use crate::sys;
+use crate::sys::{self, word};
 
 /// A thread's stack, in trytes, unless `Builder::stack_size` says.
 pub const DEFAULT_STACK: usize = 16_384;
@@ -52,11 +52,11 @@ unsafe impl<T: Send> Sync for Packet<T> {}
 
 /// Threads whose handles were dropped: each one's number and stack,
 /// until it has ended.
-static LOOSE: Mutex<Vec<(i32, Vec<u8>)>> = Mutex::new(Vec::new());
+static LOOSE: Mutex<Vec<(Word, Vec<u8>)>> = Mutex::new(Vec::new());
 
 /// A thread to wait for: `join` gives what its closure returned.
 pub struct JoinHandle<T> {
-    tid: i32,
+    tid: Word,
     packet: Arc<Packet<T>>,
     stack: Option<Vec<u8>>,
 }
@@ -64,13 +64,12 @@ pub struct JoinHandle<T> {
 impl<T> JoinHandle<T> {
     /// Wait for the thread to end, and take what its closure returned.
     pub fn join(mut self) -> io::Result<T> {
-        let r = sys::call_i32(sys::SYS_JOIN, &[self.tid, sys::JOIN_WAIT]);
-        sys::check_i32(r)?;
+        sys::check(sys::call(word::SYS_JOIN, &[self.tid, word::JOIN_WAIT]))?;
         self.stack = None; // it has gone: its stack is free
         reap();
         // SAFETY: SYS_JOIN has seen the thread end, after its one write to
         // the cell, and its clone of the Arc went with its closure.
-        unsafe { (*self.packet.value.get()).take() }.ok_or(io::Error::from_raw(sys::word::E_NOCHILD))
+        unsafe { (*self.packet.value.get()).take() }.ok_or(io::Error::from_raw(word::E_NOCHILD))
     }
 
     /// Whether the thread has ended (its closure has returned).
@@ -80,7 +79,7 @@ impl<T> JoinHandle<T> {
 
     /// The thread's number, as the kernel's calls (and ps) know it.
     pub fn id(&self) -> Word {
-        sys::from_i32(self.tid)
+        self.tid
     }
 }
 
@@ -104,7 +103,7 @@ fn poisoned() -> ! {
 /// Give back the slots and stacks of loose threads that have ended.
 fn reap() {
     let mut loose = LOOSE.lock().unwrap_or_else(|_| poisoned());
-    loose.retain(|&(tid, _)| sys::call_i32(sys::SYS_JOIN, &[tid, sys::JOIN_POLL]) == sys::E_BUSY);
+    loose.retain(|&(tid, _)| sys::call(word::SYS_JOIN, &[tid, word::JOIN_POLL]) == word::E_BUSY);
 }
 
 /// A thread's settings before it starts, as std's `Builder`.
@@ -152,7 +151,7 @@ impl Builder {
         let entry = entry_of(&main);
         let mut stack: Vec<u8> = Vec::new();
         if stack.try_reserve_exact(self.stack).is_err() {
-            return Err(io::Error::from_raw(sys::word::E_NOMEM));
+            return Err(io::Error::from_raw(word::E_NOMEM));
         }
         // Only the thread's own words need a value to start with: the
         // rest of a large stack would cost a store per tryte for nothing.
@@ -165,15 +164,13 @@ impl Builder {
         let own = (base + 1).div_ceil(3) * 3;
         let top = (base + self.stack - 1) / 3 * 3;
         let arg = Box::into_raw(Box::new(main));
-        let tid = sys::call_i32(
-            sys::SYS_THREAD,
-            &[entry as usize as i32, top as i32, arg as i32, own as i32],
-        );
-        if tid < 0 {
+        let args = [entry as usize, top, arg as usize, own].map(sys::len);
+        let tid = sys::call(word::SYS_THREAD, &args);
+        if tid < Word::ZERO {
             // SAFETY: `arg` is the Box given up just above, and no thread
             // started to take it.
             drop(unsafe { Box::from_raw(arg) });
-            return Err(io::Error::from_raw(sys::from_i32(tid)));
+            return Err(io::Error::from_raw(tid));
         }
         Ok(JoinHandle {
             tid,
@@ -198,7 +195,7 @@ extern "C" fn start<M: FnOnce()>(arg: usize) -> ! {
     let main = unsafe { Box::from_raw(arg as *mut M) };
     main();
     loop {
-        sys::call_i32(sys::SYS_TEXIT, &[0]);
+        sys::call(word::SYS_TEXIT, &[Word::ZERO]);
     }
 }
 
@@ -260,19 +257,19 @@ pub fn with_stack<F: FnOnce() -> R, R>(trytes: usize, f: F) -> R {
 
 /// Let another thread or process run.
 pub fn yield_now() {
-    sys::call_i32(sys::SYS_YIELD, &[]);
+    sys::call(word::SYS_YIELD, &[]);
 }
 
 /// The calling thread's number (SYS_GETTID): the process's number in
 /// its first thread.
 pub fn current_id() -> Word {
-    sys::from_i32(sys::call_i32(sys::SYS_GETTID, &[]))
+    sys::call(word::SYS_GETTID, &[])
 }
 
 /// The hart running the calling thread just now (SYS_HART), which may
 /// change at any time slice: for showing that threads run in parallel.
 pub fn hart() -> Word {
-    sys::from_i32(sys::call_i32(sys::SYS_HART, &[]))
+    sys::call(word::SYS_HART, &[])
 }
 
 unsafe extern "C" {
