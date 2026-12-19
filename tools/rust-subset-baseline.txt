@@ -13,7 +13,6 @@
 bin/rthreads/main.rs	alloc-other	2
 bin/ssh/main.rs	alloc-other	4
 crates/tryssh/src/transport.rs	alloc-other	6
-crates/trystd/src/console.rs	int-binary	1
 crates/trystd/src/env.rs	int-binary	3
 crates/trystd/src/fs.rs	int-binary	43
 crates/trystd/src/io.rs	int-binary	18
