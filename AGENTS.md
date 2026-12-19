@@ -245,8 +245,7 @@ pipe.
   ": ", &e)`), which write pieces (`io::Piece`: text, numbers, an
   `&io::Error`) and the format values of `io::form` (`Pad0`, `Right`,
   `Left`, `Tern`, `Hept`, `Hex`, `Oct`, `Millis`, `Octet`) into an
-  `io::Line` on the stack, written at once; trystd has no `print!` and
-  its family since #223 removed them. The small tools
+  `io::Line` on the stack, written at once. The small tools
   also return an exit code, take readers generically and walk
   `env::args()` rather than collecting it: `wc` is 8,000 trytes, `echo`
   3,000. Why tryhttp writes to an `FnMut(&[u8])`: CONTEXT.md
