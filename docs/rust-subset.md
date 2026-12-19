@@ -126,23 +126,23 @@ on `Word`, whose checked conversion (`to_usize`) is the only way across.
 Every rule the checker knows, with what it counts, its standing, why,
 and what to write instead. "Today" is the baseline's total at the time of
 writing (entries in `tools/rust-subset-baseline.txt`, summed per rule),
-last after #222's third pull request (2026-12-12).
+last after #223 (2026-12-18).
 
 | Rule | Counts | Standing | Why | Instead | Today |
 |---|---|---|---|---|---|
 | `dyn-trait` | each `dyn Trait` type, in a `Box`, a reference or anywhere | forbidden | vtables, trait objects and their coercions are a large piece of a compiler, and static dispatch says the same without them | a generic, or an enum of the cases | 0 |
 | `float` | each `f32`/`f64` type and each float literal | forbidden | Rust's `f32` and `f64` are binary IEEE floats, which detrytus runs on a coprocessor device rather than its own ternary floats (detrytus `docs/rust.md`, Floating point), and trylobite does not map it (docs/kernel.md); printing them takes a seventh of the `core` items trylobite reaches (The measurement). The rule sees the source only, not what `core` brings in (`Duration::as_secs_f64`): every build passes `detrytus ll --no-binary-float`, which refuses any code that would use the coprocessor, and that is the guarantee (`tests/test_float.py`, `rsecs`) | trynum's `Float`, the machine's ternary floats; or ternary fixed point, or a `Word` count of small units | 0 |
-| `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32`/`B64` where binary | 1,434 in 121 files |
-| `fmt-macro` | each `format!`, `format_args!`, `write!` and `writeln!`, and each of `trystd`'s `print!`, `println!`, `eprint!` and `eprintln!` | forbidden | the `core::fmt` machinery behind them is the largest module of `core` that trylobite reaches | `say!`, `sayln!`, `esay!` and `esayln!` (Printing, below) | 229 in 34 files |
-| `core-fmt` | each path through `core::fmt`, `alloc::fmt` or `std::fmt`, `use` items included, and each path that starts with a name a `use` binds to that module or to an item in it (`fmt::Result` after `use core::fmt;`) | forbidden | as `fmt-macro`: a `Display` impl or a `fmt::Write` bound pulls in the same machinery | as `fmt-macro` | 44 in 9 files |
-| `derive-debug` | each `Debug` in a `#[derive(...)]` | `Debug` only in the host test build, as `#[cfg_attr(test, derive(Debug))]`; a plain derive is outside the subset | `Debug` is `core::fmt`; see `derive-debug`, below | `#[cfg_attr(test, derive(Debug))]` on the type; never a plain derive | 3 in 1 file |
+| `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32`/`B64` where binary | 582 in 34 files |
+| `fmt-macro` | each `format!`, `format_args!`, `write!` and `writeln!`, and each `print!`, `println!`, `eprint!` and `eprintln!` | forbidden | the `core::fmt` machinery behind them is the largest module of `core` that trylobite reaches | `say!`, `sayln!`, `esay!` and `esayln!` (Printing, below) | 0 |
+| `core-fmt` | each path through `core::fmt`, `alloc::fmt` or `std::fmt`, `use` items included, and each path that starts with a name a `use` binds to that module or to an item in it (`fmt::Result` after `use core::fmt;`) | forbidden | as `fmt-macro`: a `Display` impl or a `fmt::Write` bound pulls in the same machinery | as `fmt-macro` | 0 |
+| `derive-debug` | each `Debug` in a `#[derive(...)]` | `Debug` only in the host test build, as `#[cfg_attr(test, derive(Debug))]`; a plain derive is outside the subset | `Debug` is `core::fmt`; see `derive-debug`, below | `#[cfg_attr(test, derive(Debug))]` on the type; never a plain derive | 0 |
 | `derive-nonstd` | each derive other than `Clone Copy PartialEq Eq PartialOrd Ord Debug Default Hash` | limited: none allowed today | a procedural derive is a host program the compiler would have to run | write the impl by hand; a derive that earns its place is added here and to the checker | 0; a derive inside `cfg_attr` is not seen (Exemptions) |
 | `asm` | each `asm!`, `global_asm!`, `naked_asm!` | forbidden | none is in use, and assembly already has a home | an assembly file and a call, as now | 0 |
 | `const-generic` | each const generic parameter whose type is not `usize` | limited: `usize` parameters only | simple integer parameters (`trystd::sys::Words<const T: usize>`) are cheap to compile; anything wider brings const evaluation of arbitrary types | a `usize` parameter, or an ordinary argument | 0 |
-| `alloc-other` | each use of `BTreeMap BTreeSet VecDeque BinaryHeap LinkedList Rc Arc Cow HashMap HashSet` as a type or path segment | forbidden | the subset keeps `alloc`'s `Vec`, `String` and `Box` of a concrete type; each further collection is a library the compiler must build and trylobite must keep | a `Vec` (sorted, with a binary search, for a map), a `Box`, or a structure of the crate's own; `Arc` only where threads share ownership (Recorded exceptions) | 49 in 14 files |
+| `alloc-other` | each use of `BTreeMap BTreeSet VecDeque BinaryHeap LinkedList Rc Arc Cow HashMap HashSet` as a type or path segment | forbidden | the subset keeps `alloc`'s `Vec`, `String` and `Box` of a concrete type; each further collection is a library the compiler must build and trylobite must keep | a `Vec` (sorted, with a binary search, for a map), a `Box`, or a structure of the crate's own; `Arc` only where threads share ownership (Recorded exceptions) | 30 in 9 files |
 | `async` | each `async` fn, block or closure, and each `.await` | forbidden | generators and their state machines are compiler work nothing in trylobite needs | blocking calls and explicit state, as the servers do now | 0 |
 | `union` | each `union` item | forbidden | none is in use, and reading one is `unsafe` | an enum, or an explicit conversion of bytes or words | 0 |
-| `unsafe-no-safety` | each `unsafe` block, fn or impl without a line containing `SAFETY` on its own line or in the 3 lines above | limited: `unsafe` with a `SAFETY` comment | the comment says why the operation is sound, which is what a reviewer checks | the same `unsafe`, with `// SAFETY:` and the reason | 50 in 15 files |
+| `unsafe-no-safety` | each `unsafe` block, fn or impl without a line containing `SAFETY` on its own line or in the 3 lines above | limited: `unsafe` with a `SAFETY` comment | the comment says why the operation is sound, which is what a reviewer checks | the same `unsafe`, with `// SAFETY:` and the reason | 47 in 13 files |
 
 Notes on what the rules count:
 
@@ -164,13 +164,12 @@ Notes on what the rules count:
   `core::fmt` remains. Outside test code there is one today, in `tryfs`'s
   host-only `mem.rs` (line 147), and none in target code. Review catches
   new ones until the checker counts them.
-- **The `print!` family is counted by name.** `trystd`'s `print!`,
-  `println!`, `eprint!` and `eprintln!` expand to `format_args!` inside
-  `trystd`'s own `macro_rules!` bodies, which the checker does not parse
-  for macro names, so `fmt-macro` counts the four names themselves. A
-  program's `eprintln!("{}", x)` reaches `core::fmt` as surely as a
-  `write!` does. A build script's `println!` is std's, and counts the
-  same way.
+- **The `print!` family is counted by name.** `trystd` had its own
+  `print!`, `println!`, `eprint!` and `eprintln!` until #223, which
+  expanded to `format_args!` inside `macro_rules!` bodies the checker
+  does not parse for macro names, so `fmt-macro` counts the four names
+  themselves. A build script's `println!` is std's, and reaches
+  `core::fmt` as surely as a `write!` does: it counts the same way.
 - **`unsafe extern` blocks** are declarations, not unsafe operations, so
   `unsafe-no-safety` does not count them or the `unsafe fn` inside them.
   Their callers are counted.
@@ -225,10 +224,10 @@ raw byte, since `u8` is not a piece). A type of a program's own
 implements `Piece`. A crate that must run `cargo test` on the host
 cannot depend on trystd, whose language items meet std's there, so it
 writes to an `FnMut(&[u8])` instead, as `Word::write_decimal` does
-(`tryhttp`'s `http_date_w`, `ConfigError::write_message`).
+(`tryhttp`'s `http_date`, `ConfigError::write_message`).
 
-`print!`, `println!`, `eprint!`, `eprintln!` and `write_fmt` stay
-until #223 has moved their last callers (Recorded exceptions, below).
+`trystd` has no `print!` family, `write_fmt` or `Display` impls since
+#223: `say!` and its kin are the only way it prints.
 
 ## `derive-debug`
 
@@ -444,15 +443,10 @@ the pull request, where review sees it. Otherwise, if a violation is
 right, the rule is wrong for that place: say why in an exemption and
 here.
 
-Raised by hand, and temporary: `crates/trystd/src/sys.rs` `int-binary`,
-77 to 82 (#221). The five were the start code's types in the signatures
-of `from_i32`, `join` and `wide`, which the `_w` forms need while the old
-forms keep their binary bodies beside them. `wide` went in #223's PR 6a,
-when the `_w` time calls began passing the kernel its two words. #223
-deletes the old forms, and the exception with them.
-
-**Recorded exceptions.** What the libraries keep in the baseline after
-#221, and why (the plan, `docs/superpowers/plans/2026-12-08-trystd-migration.md`):
+**Recorded exceptions.** What the libraries and programs keep in the
+baseline after #223, and why (the plans,
+`docs/superpowers/plans/2026-12-08-trystd-migration.md` and
+`docs/superpowers/plans/2026-12-10-programs-trynum.md`):
 
 - **`Arc`, for good** (`alloc-other`): `trystd`'s `sync.rs` (1) and
   `thread.rs` (3), and `tryssh`'s `transport.rs` (6). Threads that
@@ -464,17 +458,26 @@ deletes the old forms, and the exception with them.
   (#223, decision 6): `ssh` (4), `sshd` (6),
   `httpd` (3, the cache's bodies since #293), `rthreads` (2), and the tests `rclone` (2) and
   `rstd` (3).
-- **The old forms, until #223:** every `trystd`, `tryhttp` and
-  `trysvc` function, field or constant with a binary integer in it that
-  a program still uses, beside its `_w` twin, keeps its binary body
-  until #223 moves the program, deletes it and renames the twin back.
-  Most of `trystd`'s `int-binary` (488) and all of `tryhttp`'s (35) and
-  `trysvc`'s (1) are these.
-- **`core::fmt`, until #223** (`core-fmt`, `fmt-macro`): the `print!`
-  family and `Write::write_fmt` in `trystd`'s `io.rs`; the `Display`
-  impls left (`io::Error`, `AddrParseError`, `SystemTimeError`); and
-  `thread::spawn`'s failure message. Each goes with its last caller
-  (ruling 4).
+- **`trystd`'s own binary values** (`int-binary`, 241 in 14 files).
+  Every binary form that had a word twin went in #223, and the word
+  forms took std's names. Most of what is left is the library's own
+  calls through the start code's `sys`, `sysu`, `sys_more` and
+  `word_at` (`lib/rust-start.s`), which take and give `i32`s: the
+  crate-private `_i32` forms in `sys.rs` and `fs.rs` and their callers
+  across the crate. #223's PR 8b moves those calls to trysys and deletes
+  the forms (the plan, decisions 31 and 32). The rest is binary where it
+  meets a binary interface or keeps a binary value inside: `main`'s
+  `i32` exit code (`lib.rs`, `process.rs`), IPv4 addresses and ports
+  (`net.rs`), the futex's lock word (`sync.rs`), signal sets as bits
+  (`signal.rs`), the start code's `u32` sleep (`thread.rs`, #223
+  decision 19) and alarm (`signal.rs`), the process number cache
+  (`sys.rs`), `os::State`'s number (`os.rs`), and `Utc`'s calendar,
+  worked out in an `i64` (`time.rs`). A few are public with no word form
+  yet: `io::is_terminal`, `io::terminal_size_of`,
+  `io::Error::raw_os_error`, `os::State::from_raw` and `State::Other`,
+  `Ipv4Addr::to_bits` and `from_bits`, and `sys::Server::new`'s
+  protocol. Each is a change of its own; none is kept for good.
+
 **A merge conflict in the baseline.** When this branch and another both
 touch the baseline, merge main into the branch (never force-push) and
 resolve the conflict by taking either side whole, then run `--update`.

@@ -35,8 +35,8 @@ fn run() -> Word {
         }
     };
     let mut buf = vec![0u8; 4096];
-    let args = [sys::len_w(buf.as_mut_ptr() as usize), sys::len_w(buf.len())];
-    let n = match NTP.call_w(word::NTP_STATUS, &args) {
+    let args = [sys::len(buf.as_mut_ptr() as usize), sys::len(buf.len())];
+    let n = match NTP.call(word::NTP_STATUS, &args) {
         Ok(n) => n.to_usize().unwrap_or(0).min(buf.len()),
         Err(_) => {
             esayln!("ntpctl: ntpd is not running");
@@ -44,7 +44,7 @@ fn run() -> Word {
         }
     };
     let text = core::str::from_utf8(&buf[..n]).unwrap_or("");
-    let now = SystemTime::now().unix_seconds_w();
+    let now = SystemTime::now().unix_seconds();
     let mut rows = Vec::new();
     let mut header: Option<Vec<&str>> = None;
     for line in text.lines() {

@@ -38,11 +38,11 @@ fn run() -> Word {
         Line::new().str("su: no such user: ").str(name).eprint();
         return Word::ONE;
     };
-    if users::geteuid_w() != users::ROOT_W {
+    if users::geteuid() != users::ROOT {
         Line::new().str("su: must be setuid root").eprint();
         return Word::ONE;
     }
-    if users::getuid_w() != users::ROOT_W {
+    if users::getuid() != users::ROOT {
         let hash = users::shadow_hash(&user.name).unwrap_or_default();
         if hash.is_empty() {
             Line::new().str("su: ").str(&user.name).str(" has no password; set one with passwd").eprint();
@@ -73,7 +73,7 @@ fn run() -> Word {
         .env("SHELL", shell)
         .status();
     match status {
-        Ok(status) => status.code_w().unwrap_or(Word::ONE),
+        Ok(status) => status.code().unwrap_or(Word::ONE),
         Err(_) => {
             Line::new().str("su: cannot start ").str(shell).eprint();
             Word::ONE

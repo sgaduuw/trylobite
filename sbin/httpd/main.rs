@@ -259,7 +259,7 @@ struct Stamp {
 
 impl Stamp {
     fn of(m: &Metadata) -> Stamp {
-        Stamp { ino: m.ino_w(), len: m.len_w(), modified: m.modified().ok(), changed: m.changed() }
+        Stamp { ino: m.ino(), len: m.len(), modified: m.modified().ok(), changed: m.changed() }
     }
 }
 
@@ -342,19 +342,19 @@ fn run() -> Result<Word, Message> {
     }
     let workers = config.workers;
     let limit = listen_limit(workers);
-    let listener = TcpListener::bind_with_limit_w(at, sys::len_w(limit))?;
+    let listener = TcpListener::bind_with_limit(at, sys::len(limit))?;
     let mut url = Vec::from(&b"http://"[..]);
     put_addr(&mut url, listener.local_addr()?);
     url.extend_from_slice(b"/\n");
     io::stdout().write_all(&url)?;
     io::stdout().flush()?;
     // Standard output is done with, so that whoever reads it sees its end.
-    drop(fs::OwnedFd::from_raw_w(word::STDOUT));
+    drop(fs::OwnedFd::from_raw(word::STDOUT));
     if count == Some(0) {
         return Ok(Word::ZERO);
     }
 
-    let timeout = Some(Duration::from_secs(config.timeout_w()));
+    let timeout = Some(Duration::from_secs(config.timeout()));
     let shared = Arc::new(Shared {
         conns: Queue::new(workers),
         log: Log { lines: Queue::new(LOG_LINES), dropped: AtomicUsize::new(0) },
@@ -428,7 +428,7 @@ fn work(shared: &Shared) {
         if let Some(logger) = logger {
             let _ = logger.join();
         }
-        process::exit_w(Word::ZERO);
+        process::exit(Word::ZERO);
     }
 }
 
@@ -465,7 +465,7 @@ fn options() -> Option<(Option<usize>, SocketAddrV4)> {
             _ => return None,
         }
     }
-    Some((count, SocketAddrV4::new_w(net::Ipv4Addr::UNSPECIFIED, port)?))
+    Some((count, SocketAddrV4::new(net::Ipv4Addr::UNSPECIFIED, port)?))
 }
 
 /// A port: digits, 1 to 65,535.
@@ -504,7 +504,7 @@ fn serve(
     chunk: &mut [u8],
 ) -> io::Result<()> {
     let config = &shared.config;
-    let timeout = Duration::from_secs(config.timeout_w());
+    let timeout = Duration::from_secs(config.timeout());
     let mut len = 0;
     let mut kept = false;
     loop {
@@ -519,12 +519,12 @@ fn serve(
         if !shared.claim() {
             return Ok(());
         }
-        let arrived = SystemTime::now().unix_seconds_w();
+        let arrived = SystemTime::now().unix_seconds();
         let parsed = end.map(|end| tryhttp::parse_request(&head[..end]));
         let request = parsed.as_ref().and_then(|p| p.as_ref().ok());
         let first = head[..len].split(|&c| c == b'\n').next().unwrap_or(&[]);
         let first = first.strip_suffix(b"\r").unwrap_or(first);
-        let length = request.and_then(|r| r.content_length_w()).unwrap_or(DWord::ZERO);
+        let length = request.and_then(|r| r.content_length()).unwrap_or(DWord::ZERO);
         let mut reply = Reply {
             stream: &mut stream,
             // The close rules: the request's own, a body too big to
@@ -534,7 +534,7 @@ fn serve(
             keep: request.is_some_and(|r| r.keep_alive())
                 && length <= DWord::from(BODY_MAX)
                 && !matches!(arrival, Arrival::End)
-                && config.keepalive_w() > Word::ZERO
+                && config.keepalive() > Word::ZERO
                 && !shared.ended()
                 && !shared.conns.waiting(),
             body: first.split(|&c| c == b' ').next() != Some(b"HEAD"),
@@ -548,7 +548,7 @@ fn serve(
                 Ok(())
             }
             (_, None) => error(&mut reply, TOO_LARGE, Head::default()),
-            (_, Some(Err(refusal))) => error(&mut reply, refusal.status_w(), Head::default()),
+            (_, Some(Err(refusal))) => error(&mut reply, refusal.status(), Head::default()),
             (_, Some(Ok(r))) => {
                 let root = config.root_for(host_of(request));
                 answer(&mut reply, r, root, shared, chunk)
@@ -587,8 +587,8 @@ fn read_head(
     kept: bool,
     shared: &Shared,
 ) -> io::Result<Arrival> {
-    let timeout = Duration::from_secs(shared.config.timeout_w());
-    let idle_until = Instant::now() + Duration::from_secs(shared.config.keepalive_w());
+    let timeout = Duration::from_secs(shared.config.timeout());
+    let idle_until = Instant::now() + Duration::from_secs(shared.config.keepalive());
     let mut deadline = (!kept).then(|| Instant::now() + timeout);
     loop {
         if let Some(end) = head_end(&head[..*len]) {
@@ -713,9 +713,9 @@ fn log_request(
     put_addr(&mut line, from);
     line.extend_from_slice(b" - - ");
     // `-` for a clock ntpd has not set, as write_head sends no Date.
-    if arrived >= tryhttp::CLOCK_SET_W {
+    if arrived >= tryhttp::CLOCK_SET {
         line.push(b'[');
-        tryhttp::clf_date_w(arrived, &mut |b: &[u8]| line.extend_from_slice(b));
+        tryhttp::clf_date(arrived, &mut |b: &[u8]| line.extend_from_slice(b));
         line.push(b']');
     } else {
         line.push(b'-');
@@ -757,7 +757,7 @@ fn log_error(log: &Log, from: SocketAddrV4, e: &io::Error) {
 
 /// `a` as a.b.c.d:PORT, on the end of `out`.
 fn put_addr(out: &mut Vec<u8>, a: SocketAddrV4) {
-    out.extend_from_slice(Line::new().ip(*a.ip()).str(":").emit(a.port_w()).as_bytes());
+    out.extend_from_slice(Line::new().ip(*a.ip()).str(":").emit(a.port()).as_bytes());
 }
 
 /// `n` in decimal, on the end of `out`.
@@ -884,8 +884,8 @@ fn answer(
         Ok(file) => file,
         Err(e) => return error(reply, status_of(&e, &path, log), Head::default()),
     };
-    let modified = meta.modified()?.unix_seconds_w();
-    let since = r.if_modified_since.and_then(tryhttp::parse_http_date_w);
+    let modified = meta.modified()?.unix_seconds();
+    let since = r.if_modified_since.and_then(tryhttp::parse_http_date);
     if since.is_some_and(|t| t >= modified) {
         let head = Head { modified: Some(modified), ..Head::default() };
         return write_head(reply, NOT_MODIFIED, &head);
@@ -894,7 +894,7 @@ fn answer(
     // and kept if it is still what it was when looked up (its first
     // read failing is answered as below). One the heap has no room for
     // goes out in pieces, as a longer one does.
-    let whole = meta.len_w().to_usize().filter(|&n| {
+    let whole = meta.len().to_usize().filter(|&n| {
         reply.body && shared.cache.lock().unwrap_or_else(PoisonError::into_inner).fits(n)
     });
     if let Some(n) = whole {
@@ -921,7 +921,7 @@ fn answer(
     // fails later ends the connection short of Content-Length, and the
     // connection's loop logs why.
     let first = if reply.body {
-        let want = meta.len_w().to_usize().map_or(chunk.len(), |n| n.min(chunk.len()));
+        let want = meta.len().to_usize().map_or(chunk.len(), |n| n.min(chunk.len()));
         match file.read(&mut chunk[..want]) {
             Ok(n) => n,
             Err(e) => return error(reply, status_of(&e, &path, log), Head::default()),
@@ -931,14 +931,14 @@ fn answer(
     };
     let head = Head {
         content_type: Some(tryhttp::content_type(path.rsplit('/').next().unwrap_or(""))),
-        length: Some(meta.len_w()),
+        length: Some(meta.len()),
         modified: Some(modified),
         ..Head::default()
     };
     write_head(reply, OK, &head)?;
     if reply.body {
         send_piece(reply, &chunk[..first])?;
-        send_file(reply, &mut file, meta.len_w(), chunk)?;
+        send_file(reply, &mut file, meta.len(), chunk)?;
     }
     Ok(())
 }
@@ -954,15 +954,15 @@ fn send_body(
     meta: &Metadata,
     body: &[u8],
 ) -> io::Result<()> {
-    let modified = meta.modified()?.unix_seconds_w();
-    let since = r.if_modified_since.and_then(tryhttp::parse_http_date_w);
+    let modified = meta.modified()?.unix_seconds();
+    let since = r.if_modified_since.and_then(tryhttp::parse_http_date);
     if since.is_some_and(|t| t >= modified) {
         let head = Head { modified: Some(modified), ..Head::default() };
         return write_head(reply, NOT_MODIFIED, &head);
     }
     let head = Head {
         content_type: Some(tryhttp::content_type(path.rsplit('/').next().unwrap_or(""))),
-        length: Some(meta.len_w()),
+        length: Some(meta.len()),
         modified: Some(modified),
         ..Head::default()
     };
@@ -971,7 +971,7 @@ fn send_body(
         for piece in body.chunks(CHUNK) {
             send_piece(reply, piece)?;
         }
-        if reply.sent < meta.len_w() {
+        if reply.sent < meta.len() {
             reply.keep = false;
         }
     }
@@ -1116,11 +1116,11 @@ impl Reply<'_> {
 /// as text; for HEAD, only its head.
 fn error(reply: &mut Reply, code: Word, head: Head) -> io::Result<()> {
     let text = reason(code).to_ascii_lowercase() + "\n";
-    let head = Head { content_type: Some(TEXT), length: Some(sys::len_w(text.len())), ..head };
+    let head = Head { content_type: Some(TEXT), length: Some(sys::len(text.len())), ..head };
     write_head(reply, code, &head)?;
     if reply.body {
         reply.stream.write_all(text.as_bytes())?;
-        reply.sent = sys::len_w(text.len());
+        reply.sent = sys::len(text.len());
     }
     Ok(())
 }
@@ -1136,12 +1136,12 @@ fn write_head(reply: &mut Reply, code: Word, head: &Head) -> io::Result<()> {
     s.extend_from_slice(b"\r\n");
     let mut date = |s: &mut Vec<u8>, name: &[u8], t: Word| {
         s.extend_from_slice(name);
-        tryhttp::http_date_w(t, &mut |b: &[u8]| s.extend_from_slice(b));
+        tryhttp::http_date(t, &mut |b: &[u8]| s.extend_from_slice(b));
         s.extend_from_slice(b"\r\n");
     };
-    let now = SystemTime::now().unix_seconds_w();
+    let now = SystemTime::now().unix_seconds();
     // No Date from a clock ntpd has not set (RFC 9110 6.6.1).
-    if now >= tryhttp::CLOCK_SET_W {
+    if now >= tryhttp::CLOCK_SET {
         date(&mut s, b"Date: ", now);
     }
     if let Some(t) = head.content_type {
@@ -1192,6 +1192,6 @@ fn send_file(reply: &mut Reply, file: &mut File, length: Word, buf: &mut [u8]) -
 /// Send `piece` of the body, counting it in `reply.sent`.
 fn send_piece(reply: &mut Reply, piece: &[u8]) -> io::Result<()> {
     reply.stream.write_all(piece)?;
-    reply.sent = reply.sent + sys::len_w(piece.len());
+    reply.sent = reply.sent + sys::len(piece.len());
     Ok(())
 }

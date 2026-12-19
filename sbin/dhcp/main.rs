@@ -30,7 +30,7 @@ use trynum::{B32, DWord, Word};
 trystd::main!(run);
 
 /// Servers listen on port 67, everyone's; a client on 68.
-const SERVERS: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::BROADCAST, 67);
+const SERVER_PORT: Word = Word::new(67);
 const WAIT: Word = Word::new(1_000_000); // ticks to wait for an answer: a second,
 const TRIES: usize = 4; // and how many times to ask, the wait doubling
 const RETRY: Word = Word::new(60_000_000); // ticks before a daemon that got nothing asks again
@@ -131,7 +131,7 @@ fn run() -> Word {
                 DWord::from(RETRY)
             }
         };
-        sys::sleep_until_w(sys::ticks_w() + wait);
+        sys::sleep_until(sys::ticks() + wait);
     }
 }
 
@@ -181,7 +181,7 @@ impl Client {
     fn new() -> io::Result<Client> {
         let mac = net::mac_address()?;
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 68))?;
-        let ticks = B32::wrapping_from_word(sys::ticks_w().words().1);
+        let ticks = B32::wrapping_from_word(sys::ticks().words().1);
         let xid = ticks ^ B32::from_be_bytes([mac[2], mac[3], mac[4], mac[5]]);
         Ok(Client { socket, mac, xid, refused: false })
     }
@@ -238,12 +238,13 @@ impl Client {
         self.refused = false;
         let mut wait = WAIT;
         let mut got = [0u8; MSG_MAX];
+        let servers = SocketAddrV4::new(Ipv4Addr::BROADCAST, SERVER_PORT)?;
         for _ in 0..TRIES {
-            self.socket.send_to(&m, SERVERS).ok()?;
-            let _ = self.socket.set_read_timeout_ticks_w(Some(wait));
+            self.socket.send_to(&m, servers).ok()?;
+            let _ = self.socket.set_read_timeout_ticks(Some(wait));
             loop {
                 match self.socket.recv_from(&mut got) {
-                    Ok((n, from)) if from.port() == SERVERS.port() => {
+                    Ok((n, from)) if from.port() == SERVER_PORT => {
                         match self.answer(&got[..n]) {
                             Some((k, lease)) if k == want => return Some(lease),
                             Some((NAK, _)) => {

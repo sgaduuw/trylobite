@@ -32,9 +32,9 @@ fn run() -> Word {
         Line::new().str("  File: ").str(path).print().ok();
         Line::new()
             .str("  Size: ")
-            .emit(m.len_w())
+            .emit(m.len())
             .str("  Blocks: ")
-            .emit(m.blocks_w())
+            .emit(m.blocks())
             .str("  ")
             .str(if m.is_dir() {
                 "directory"
@@ -45,14 +45,14 @@ fn run() -> Word {
             })
             .print()
             .ok();
-        Line::new().str(" Inode: ").emit(m.ino_w()).str("  Links: ").emit(m.nlink_w()).print().ok();
+        Line::new().str(" Inode: ").emit(m.ino()).str("  Links: ").emit(m.nlink()).print().ok();
         let mut line = Line::new();
         line.str("Access: (0");
-        let mode = m.mode_w().to_usize().unwrap_or(0);
+        let mode = m.mode().to_usize().unwrap_or(0);
         for shift in [6, 3, 0] {
             line.byte(b'0' + ((mode >> shift) & 7) as u8);
         }
-        line.str(")  Uid: ").emit(m.uid_w()).str("  Gid: ").emit(m.gid_w());
+        line.str(")  Uid: ").emit(m.uid()).str("  Gid: ").emit(m.gid());
         line.print().ok();
         time("Access: ", m.accessed().ok());
         time("Modify: ", m.modified().ok());
@@ -66,12 +66,12 @@ fn time(what: &str, t: Option<SystemTime>) {
     let Some(t) = t else { return };
     let u = Utc::from_system_time(t);
     let mut line = Line::new();
-    line.str(what).emit(u.year_w()).str("-");
-    line.emit(Pad0(u.month_w(), 2)).str("-");
-    line.emit(Pad0(u.day_w(), 2)).str(" ");
-    line.emit(Pad0(u.hour_w(), 2)).str(":");
-    line.emit(Pad0(u.minute_w(), 2)).str(":");
-    line.emit(Pad0(u.second_w(), 2)).str(".");
-    line.emit(Pad0(t.subsec_nanos_w(), 9));
+    line.str(what).emit(u.year()).str("-");
+    line.emit(Pad0(u.month(), 2)).str("-");
+    line.emit(Pad0(u.day(), 2)).str(" ");
+    line.emit(Pad0(u.hour(), 2)).str(":");
+    line.emit(Pad0(u.minute(), 2)).str(":");
+    line.emit(Pad0(u.second(), 2)).str(".");
+    line.emit(Pad0(t.subsec_nanos(), 9));
     line.str(" +0000").print().ok();
 }

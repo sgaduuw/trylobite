@@ -100,7 +100,7 @@ fn entry(name: &str, m: &Metadata, opts: &Opts) {
         if m.is_dir() {
             line.str(name).str("/");
         } else {
-            line.emit(m.len_w()).str(" ").str(name);
+            line.emit(m.len()).str(" ").str(name);
         }
         line.print().ok();
         return;
@@ -115,7 +115,7 @@ fn entry(name: &str, m: &Metadata, opts: &Opts) {
     });
     // setuid, setgid and sticky show in the x of owner, group and
     // others: s or t over an x, S or T where there is none.
-    let mode = m.mode_w().to_usize().unwrap_or(0);
+    let mode = m.mode().to_usize().unwrap_or(0);
     for (shift, special, mark) in [(6, 0o4000, b's'), (3, 0o2000, b's'), (0, 0o1000, b't')] {
         let bits = mode >> shift;
         line.byte(if bits & 4 != 0 { b'r' } else { b'-' });
@@ -127,17 +127,17 @@ fn entry(name: &str, m: &Metadata, opts: &Opts) {
             (false, false) => b'-',
         });
     }
-    line.emit(Right(m.nlink_w(), 3)).str(" ");
-    line.emit(Right(m.uid_w(), 4)).str(" ");
-    line.emit(Right(m.gid_w(), 4));
-    line.emit(Right(m.len_w(), 8)).str(" ");
+    line.emit(Right(m.nlink(), 3)).str(" ");
+    line.emit(Right(m.uid(), 4)).str(" ");
+    line.emit(Right(m.gid(), 4));
+    line.emit(Right(m.len(), 8)).str(" ");
     if let Ok(t) = m.modified() {
         let t = Utc::from_system_time(t);
-        line.emit(t.year_w()).str("-");
-        line.emit(Pad0(t.month_w(), 2)).str("-");
-        line.emit(Pad0(t.day_w(), 2)).str(" ");
-        line.emit(Pad0(t.hour_w(), 2)).str(":");
-        line.emit(Pad0(t.minute_w(), 2)).str(" ");
+        line.emit(t.year()).str("-");
+        line.emit(Pad0(t.month(), 2)).str("-");
+        line.emit(Pad0(t.day(), 2)).str(" ");
+        line.emit(Pad0(t.hour(), 2)).str(":");
+        line.emit(Pad0(t.minute(), 2)).str(" ");
     }
     line.str(name);
     if m.is_dir() {

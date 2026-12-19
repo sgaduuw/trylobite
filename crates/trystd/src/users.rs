@@ -19,7 +19,7 @@ use crate::io;
 use crate::sys::{self, Words, index, word};
 
 /// The user every check lets through.
-pub const ROOT_W: Word = word::ROOT_UID;
+pub const ROOT: Word = word::ROOT_UID;
 
 /// Where the users are listed.
 pub const PASSWD: &str = "/etc/passwd";
@@ -50,21 +50,21 @@ impl Cred {
 
 /// The ids of process `pid`, or this one's for None (FOR_SELF, -1, the
 /// caller's own ids): E_NOPROC if there is no such process.
-pub fn cred_w(pid: Option<Word>) -> io::Result<Cred> {
+pub fn cred(pid: Option<Word>) -> io::Result<Cred> {
     let w: Words<{ index::CRED + 4 }> = Words::new();
-    sys::check_w(sys::call_w(word::SYS_GETCRED, &[pid.unwrap_or(word::FOR_SELF), w.ptr_w()]))?;
+    sys::check(sys::call(word::SYS_GETCRED, &[pid.unwrap_or(word::FOR_SELF), w.ptr()]))?;
     let mut groups = [Word::ZERO; index::NGROUPS];
-    let ngroups = w.word_w(index::CR_NGROUPS).to_usize().unwrap_or(0).min(groups.len());
+    let ngroups = w.word(index::CR_NGROUPS).to_usize().unwrap_or(0).min(groups.len());
     for (k, g) in groups.iter_mut().enumerate().take(ngroups) {
-        *g = w.word_w(index::CR_GROUPS + 3 * k);
+        *g = w.word(index::CR_GROUPS + 3 * k);
     }
     Ok(Cred {
-        ruid: w.word_w(index::CR_RUID),
-        euid: w.word_w(index::CR_EUID),
-        suid: w.word_w(index::CR_SUID),
-        rgid: w.word_w(index::CR_RGID),
-        egid: w.word_w(index::CR_EGID),
-        sgid: w.word_w(index::CR_SGID),
+        ruid: w.word(index::CR_RUID),
+        euid: w.word(index::CR_EUID),
+        suid: w.word(index::CR_SUID),
+        rgid: w.word(index::CR_RGID),
+        egid: w.word(index::CR_EGID),
+        sgid: w.word(index::CR_SGID),
         ngroups,
         groups,
     })
@@ -75,41 +75,41 @@ pub fn cred_w(pid: Option<Word>) -> io::Result<Cred> {
 /// the program ends rather than guess an id, since a guess of 0 is root.
 fn own(at: usize) -> Word {
     let w: Words<{ index::CRED + 4 }> = Words::new();
-    match sys::check_w(sys::call_w(word::SYS_GETCRED, &[word::FOR_SELF, w.ptr_w()])) {
-        Ok(_) => w.word_w(at),
+    match sys::check(sys::call(word::SYS_GETCRED, &[word::FOR_SELF, w.ptr()])) {
+        Ok(_) => w.word(at),
         Err(_) => crate::process::abort(),
     }
 }
 
 /// This process's real user id.
-pub fn getuid_w() -> Word {
+pub fn getuid() -> Word {
     own(index::CR_RUID)
 }
 
 /// This process's effective user id: the one that counts.
-pub fn geteuid_w() -> Word {
+pub fn geteuid() -> Word {
     own(index::CR_EUID)
 }
 
 /// This process's real group id.
-pub fn getgid_w() -> Word {
+pub fn getgid() -> Word {
     own(index::CR_RGID)
 }
 
 /// This process's effective group id.
-pub fn getegid_w() -> Word {
+pub fn getegid() -> Word {
     own(index::CR_EGID)
 }
 
 /// Change this process's real, effective and saved user ids, None to
 /// leave one (Unix's setresuid): root may name any, anyone else only
 /// ids among its three (E_PERM). A negative id is E_INVAL.
-pub fn setresuid_w(ruid: Option<Word>, euid: Option<Word>, suid: Option<Word>) -> io::Result<()> {
+pub fn setresuid(ruid: Option<Word>, euid: Option<Word>, suid: Option<Word>) -> io::Result<()> {
     set_ids(word::SYS_SETUID, [ruid, euid, suid])
 }
 
 /// The same for the group ids, as Unix's setresgid.
-pub fn setresgid_w(rgid: Option<Word>, egid: Option<Word>, sgid: Option<Word>) -> io::Result<()> {
+pub fn setresgid(rgid: Option<Word>, egid: Option<Word>, sgid: Option<Word>) -> io::Result<()> {
     set_ids(word::SYS_SETGID, [rgid, egid, sgid])
 }
 
@@ -117,32 +117,32 @@ pub fn setresgid_w(rgid: Option<Word>, egid: Option<Word>, sgid: Option<Word>) -
 /// kernel's encoding: an id of -1 keeps the old one too.
 fn set_ids(call: Word, ids: [Option<Word>; 3]) -> io::Result<()> {
     let id = |k: usize| ids[k].unwrap_or(word::KEEP_ID);
-    sys::check_w(sys::call_w(call, &[id(0), id(1), id(2)])).map(|_| ())
+    sys::check(sys::call(call, &[id(0), id(1), id(2)])).map(|_| ())
 }
 
 /// Become user `uid` for good, as Unix's setuid does for root: all
 /// three ids.
-pub fn setuid_w(uid: Word) -> io::Result<()> {
-    setresuid_w(Some(uid), Some(uid), Some(uid))
+pub fn setuid(uid: Word) -> io::Result<()> {
+    setresuid(Some(uid), Some(uid), Some(uid))
 }
 
 /// Join group `gid` for good: all three group ids.
-pub fn setgid_w(gid: Word) -> io::Result<()> {
-    setresgid_w(Some(gid), Some(gid), Some(gid))
+pub fn setgid(gid: Word) -> io::Result<()> {
+    setresgid(Some(gid), Some(gid), Some(gid))
 }
 
 /// Set this process's supplementary groups, at most NGROUPS: root only
 /// (E_PERM), E_INVAL for too many or a negative one.
-pub fn setgroups_w(groups: &[Word]) -> io::Result<()> {
+pub fn setgroups(groups: &[Word]) -> io::Result<()> {
     let mut w: Words<{ 3 * index::NGROUPS + 4 }> = Words::new();
     if groups.len() > index::NGROUPS {
-        return Err(io::Error::from_raw_w(word::E_INVAL));
+        return Err(io::Error::from_raw(word::E_INVAL));
     }
     for (k, &g) in groups.iter().enumerate() {
-        w.set_word_w(3 * k, g);
+        w.set_word(3 * k, g);
     }
-    let args = [w.ptr_w(), sys::len_w(groups.len())];
-    sys::check_w(sys::call_w(word::SYS_SETGROUPS, &args)).map(|_| ())
+    let args = [w.ptr(), sys::len(groups.len())];
+    sys::check(sys::call(word::SYS_SETGROUPS, &args)).map(|_| ())
 }
 
 /// A user, a line of /etc/passwd.
@@ -243,7 +243,7 @@ fn find_group(matches: impl Fn(&Group) -> bool) -> Option<Group> {
 }
 
 /// The user with id `uid`, as getpwuid.
-pub fn user_by_uid_w(uid: Word) -> Option<User> {
+pub fn user_by_uid(uid: Word) -> Option<User> {
     find_user(|u| u.uid == uid)
 }
 
@@ -253,7 +253,7 @@ pub fn user_by_name(name: &str) -> Option<User> {
 }
 
 /// The group with id `gid`, as getgrgid.
-pub fn group_by_gid_w(gid: Word) -> Option<Group> {
+pub fn group_by_gid(gid: Word) -> Option<Group> {
     find_group(|g| g.gid == gid)
 }
 
@@ -264,7 +264,7 @@ pub fn group_by_name(name: &str) -> Option<Group> {
 
 /// The groups that list user `name` as a member, as getgrouplist leaves
 /// them (its own group, which /etc/passwd gives, not included).
-pub fn groups_of_w(name: &str) -> Vec<Word> {
+pub fn groups_of(name: &str) -> Vec<Word> {
     let mut gids = Vec::new();
     lines(GROUP, 3, |f| {
         if let Some(g) = group_from(f) {
@@ -357,9 +357,9 @@ pub fn set_shadow_hash(name: &str, hash: &str) -> io::Result<()> {
     // a descriptor taken in that moment outlives the chmod. The chmod
     // stays, to make it exactly 600 whatever the mask.
     let mut f =
-        crate::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(new)?;
-    crate::fs::set_permissions(new, crate::fs::Permissions::from_mode(0o600))?;
-    crate::fs::chown_w(new, Some(ROOT_W), Some(word::ROOT_GID))?;
+        crate::fs::OpenOptions::new().write(true).create_new(true).mode(Word::new(0o600)).open(new)?;
+    crate::fs::set_permissions(new, crate::fs::Permissions::from_mode(Word::new(0o600)))?;
+    crate::fs::chown(new, Some(ROOT), Some(word::ROOT_GID))?;
     io::Write::write_all(&mut f, text.as_bytes())?;
     drop(f);
     crate::fs::rename(new, SHADOW)
@@ -430,12 +430,12 @@ pub fn ask(prompt: &str, echo: bool) -> Option<String> {
 /// groups (its own and those /etc/group lists it in) as the
 /// supplementary ones, its group and then its user id, all three each.
 pub fn become_user(user: &User) -> io::Result<()> {
-    let mut groups = groups_of_w(&user.name);
+    let mut groups = groups_of(&user.name);
     if !groups.contains(&user.gid) {
         groups.insert(0, user.gid);
     }
     groups.truncate(index::NGROUPS);
-    setgroups_w(&groups)?;
-    setgid_w(user.gid)?;
-    setuid_w(user.uid)
+    setgroups(&groups)?;
+    setgid(user.gid)?;
+    setuid(user.uid)
 }

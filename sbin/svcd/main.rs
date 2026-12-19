@@ -34,7 +34,7 @@
 use trynum::{DWord, Word};
 use trystd::prelude::*;
 use trystd::process::{Child, ExitStatus, RunAs};
-use trystd::sys::{self, ReceivedW, index, word};
+use trystd::sys::{self, Received, index, word};
 use trystd::users;
 
 trystd::main!(run);
@@ -119,7 +119,7 @@ struct Service {
     /// Starts again done since the first, or since `start` by hand.
     restarts: usize,
     last: Option<ExitStatus>,
-    /// While Stopping, when to send SIGKILL (in `sys::ticks_w`); None once
+    /// While Stopping, when to send SIGKILL (in `sys::ticks`); None once
     /// it has been sent, so that one alarm is never set for it twice.
     deadline: Option<DWord>,
     /// While Stopping, that it is a restart: start it when it has ended.
@@ -131,7 +131,7 @@ fn run() -> Word {
     for (key, _) in env::vars_bytes() {
         let _ = env::remove_var(&key);
     }
-    let Ok(me) = users::cred_w(None) else { return Word::ONE };
+    let Ok(me) = users::cred(None) else { return Word::ONE };
     let mut all = load();
     let first = order(&all);
     for (i, s) in all.iter_mut().enumerate() {
@@ -144,22 +144,22 @@ fn run() -> Word {
     }
     // Only now: a caller that finds `svc` finds a svcd that has started
     // what it was going to, so its first status is not a half-booted one.
-    if let Err(e) = sys::register_w(b"svc\0", word::SVC_PROTOCOL) {
+    if let Err(e) = sys::register(b"svc\0", word::SVC_PROTOCOL) {
         say(&["cannot register svc: ", e.description()]);
     }
     loop {
-        match sys::receive_w() {
-            ReceivedW::Notice { note, about } if note == word::NOTE_ENDED => {
-                if let Some(s) = all.iter_mut().find(|s| s.child.as_ref().is_some_and(|c| c.id_w() == about)) {
+        match sys::receive() {
+            Received::Notice { note, about } if note == word::NOTE_ENDED => {
+                if let Some(s) = all.iter_mut().find(|s| s.child.as_ref().is_some_and(|c| c.id() == about)) {
                     ended(s, &me);
                 }
                 // A service with no file that has ended is no one's now.
                 all.retain(|s| s.listed != Listed::Gone || s.child.is_some());
             }
-            ReceivedW::Notice { note, .. } if note == word::NOTE_ALARM => kill_overdue(&mut all),
-            ReceivedW::Call { from, words } => {
+            Received::Notice { note, .. } if note == word::NOTE_ALARM => kill_overdue(&mut all),
+            Received::Call { from, words } => {
                 let r = call(&mut all, &me, from, words);
-                let _ = sys::reply_w(from, r);
+                let _ = sys::reply(from, r);
             }
             _ => {}
         }
@@ -171,12 +171,12 @@ fn run() -> Word {
 /// The one alarm, at the earliest deadline of a service being stopped,
 /// or none: a process with an alarm set keeps the machine on.
 fn rearm(all: &[Service]) {
-    sys::alarm_until_w(all.iter().filter_map(|s| s.deadline).min().unwrap_or(DWord::from(word::NO_ALARM)));
+    sys::alarm_until(all.iter().filter_map(|s| s.deadline).min().unwrap_or(DWord::from(word::NO_ALARM)));
 }
 
 /// SIGKILL each service that was told to end and has not by its deadline.
 fn kill_overdue(all: &mut [Service]) {
-    let now = sys::ticks_w();
+    let now = sys::ticks();
     for s in all.iter_mut().filter(|s| s.deadline.is_some_and(|d| d <= now)) {
         s.deadline = None;
         if let Some(c) = s.child.as_mut() {
@@ -193,15 +193,15 @@ fn call(all: &mut Vec<Service>, me: &users::Cred, from: Word, words: [Word; 4]) 
     if op == word::SVC_STATUS {
         let text = status(all);
         let n = text.len().min(size);
-        return match sys::copy_out_w(from, &text[..n], at) {
-            Ok(()) => sys::len_w(text.len()),
+        return match sys::copy_out(from, &text[..n], at) {
+            Ok(()) => sys::len(text.len()),
             Err(e) => code(&e, word::E_FAULT),
         };
     }
     // Whoever changes what runs must be root: asked of the kernel at each
     // call, for the caller's process may have changed user since the last.
     // A caller it cannot name is refused too.
-    if !matches!(users::cred_w(Some(from)), Ok(c) if c.euid == users::ROOT_W) {
+    if !matches!(users::cred(Some(from)), Ok(c) if c.euid == users::ROOT) {
         return word::E_PERM;
     }
     if op == word::SVC_REREAD {
@@ -219,7 +219,7 @@ fn call(all: &mut Vec<Service>, me: &users::Cred, from: Word, words: [Word; 4]) 
     let Some(name) = name.get_mut(..size) else {
         return word::E_INVAL;
     };
-    if let Err(e) = sys::copy_in_w(from, at, name) {
+    if let Err(e) = sys::copy_in(from, at, name) {
         return code(&e, word::E_FAULT);
     }
     if !trysvc::valid_name(name) {
@@ -241,7 +241,7 @@ fn call(all: &mut Vec<Service>, me: &users::Cred, from: Word, words: [Word; 4]) 
         word::SVC_RELOAD if s.state != State::Running => return word::E_INVAL,
         word::SVC_RELOAD => {
             if let Some(c) = s.child.as_mut() {
-                let _ = c.signal_w(word::SIGHUP);
+                let _ = c.signal(word::SIGHUP);
             }
         }
         _ => {}
@@ -261,10 +261,10 @@ fn code(e: &io::Error, or: Word) -> Word {
 fn stop(s: &mut Service, again: bool) {
     if s.state == State::Running {
         if let Some(c) = s.child.as_mut() {
-            let _ = c.signal_w(word::SIGTERM);
+            let _ = c.signal(word::SIGTERM);
         }
         s.state = State::Stopping;
-        s.deadline = Some(sys::ticks_w() + trysvc::GRACE);
+        s.deadline = Some(sys::ticks() + trysvc::GRACE);
     }
     if matches!(s.state, State::Running | State::Stopping) {
         s.again = again;
@@ -319,11 +319,11 @@ fn status(all: &[Service]) -> Vec<u8> {
         let mut line = Line::new();
         line.byte(b' ').str(s.state.word()).byte(b' ').str(s.listed.word()).byte(b' ');
         match &s.child {
-            Some(c) => line.emit(c.id_w()),
+            Some(c) => line.emit(c.id()),
             None => line.byte(b'-'),
         };
         line.byte(b' ').emit(s.restarts).byte(b' ');
-        match s.last.map(|st| (st.code_w(), st.signal_w(), st.fault_w())) {
+        match s.last.map(|st| (st.code(), st.signal(), st.fault())) {
             Some((Some(n), ..)) => line.str("exit=").emit(n),
             Some((_, Some(n), _)) => line.str("signal=").emit(n),
             Some((.., Some(n))) => line.str("fault=").emit(n),
@@ -386,7 +386,7 @@ fn service(name: &str, known: &[users::User], listed: &[users::Group]) -> Option
     // What root starts: only root may change it, nor others read it. The
     // owner and mode first, before anything of it is read or said; its
     // group once its user is known.
-    if meta.uid_w() != users::ROOT_W || meta.mode_w().to_usize().is_none_or(|m| m & 0o027 != 0) {
+    if meta.uid() != users::ROOT || meta.mode().to_usize().is_none_or(|m| m & 0o027 != 0) {
         return bad(UNSAFE);
     }
     let text = match fs::read_to_string(&path) {
@@ -410,7 +410,7 @@ fn service(name: &str, known: &[users::User], listed: &[users::Group]) -> Option
     let Some(u) = known.iter().find(|k| k.name == user) else {
         return bad("no such user");
     };
-    if meta.gid_w() != u.gid {
+    if meta.gid() != u.gid {
         return bad(UNSAFE);
     }
     for key in file.unknown {
@@ -483,7 +483,7 @@ fn order(all: &[Service]) -> Vec<usize> {
 /// Only a start asked for by a call is answered; the others are said on
 /// the console.
 fn start(s: &mut Service, me: &users::Cred) -> Word {
-    let mut started = Err(io::Error::from_raw_w(word::E_INVAL));
+    let mut started = Err(io::Error::from_raw(word::E_INVAL));
     let mut set = true;
     for (key, value) in &s.env {
         if env::set_var(key, value).is_err() {
@@ -495,13 +495,13 @@ fn start(s: &mut Service, me: &users::Cred) -> Word {
     // user's, that user could have killed it. The supplementary groups
     // are lent, which opens no such moment, since the signal rule looks
     // at user ids alone.
-    let became = users::setgroups_w(&s.groups);
+    let became = users::setgroups(&s.groups);
     if set && became.is_ok() {
         let (uid, gid) = (Some(s.uid), Some(s.gid));
         started = spawn(&s.args, RunAs { uid, gid, ruid: uid, rgid: gid });
     }
     // Back to root's groups: its effective id never left, so it may.
-    let back = users::setgroups_w(me.groups());
+    let back = users::setgroups(me.groups());
     for (key, _) in &s.env {
         let _ = env::remove_var(key);
     }
@@ -510,7 +510,7 @@ fn start(s: &mut Service, me: &users::Cred) -> Word {
         // them: be killed instead, which init answers with a new svcd
         // (and the end of this one's group).
         say(&["cannot take back its own groups"]);
-        let _ = signal::raise_w(word::SIGKILL);
+        let _ = signal::raise(word::SIGKILL);
     }
     match (set, became, started) {
         (false, _, _) => {
@@ -526,7 +526,7 @@ fn start(s: &mut Service, me: &users::Cred) -> Word {
         }
         (_, _, Ok(child)) => {
             let mut line = Line::new();
-            line.str("svcd: started ").str(&s.name).str(", process ").emit(child.id_w()).eprint();
+            line.str("svcd: started ").str(&s.name).str(", process ").emit(child.id()).eprint();
             s.child = Some(child);
             s.state = State::Running;
             Word::ZERO
@@ -541,7 +541,7 @@ fn spawn(args: &[u8], ids: RunAs) -> io::Result<Child> {
     if program.contains(&b'/') {
         return process::spawn_file_as(program, args, ids);
     }
-    let mut last = io::Error::from_raw_w(word::E_NOENT);
+    let mut last = io::Error::from_raw(word::E_NOENT);
     for dir in PROGRAMS {
         let mut path = Vec::from(dir.as_bytes());
         path.extend_from_slice(program);
@@ -580,7 +580,7 @@ fn ended(s: &mut Service, me: &users::Cred) {
 /// An end nobody asked for: done if it exited, else started again until
 /// it has been too often.
 fn unasked(s: &mut Service, me: &users::Cred) {
-    if s.last.is_some_and(|st| st.code_w().is_some()) {
+    if s.last.is_some_and(|st| st.code().is_some()) {
         s.state = State::Done;
         return;
     }

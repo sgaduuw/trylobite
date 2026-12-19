@@ -210,5 +210,5 @@ fn run() -> Word {
             return Word::ONE;
         }
     }
-    Word::from(u8::from(find.failed))
+    Word::from(find.failed)
 }

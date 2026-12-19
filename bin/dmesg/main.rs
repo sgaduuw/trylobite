@@ -12,13 +12,13 @@ use trystd::prelude::*;
 trystd::main!(run);
 
 fn run() -> Word {
-    Word::from(u8::from(copy().is_err()))
+    Word::from(copy().is_err())
 }
 
 fn copy() -> io::Result<()> {
     let mut out = io::stdout();
     let mut buf = [0u8; 243];
-    let mut from = 0;
+    let mut from = Word::ZERO;
     loop {
         let (n, next) = os::read_log(&mut buf, from)?;
         if n == 0 {

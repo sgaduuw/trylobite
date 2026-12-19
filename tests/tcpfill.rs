@@ -57,7 +57,7 @@ fn options() -> Option<(bool, SocketAddrV4, Word, Word)> {
     let first = args.next()?;
     let hold = first == "hold";
     let port = number(if hold { args.next()? } else { first }).filter(|&p| p != Word::ZERO)?;
-    let at = SocketAddrV4::new_w(ADDR, port)?;
+    let at = SocketAddrV4::new(ADDR, port)?;
     let n = number(args.next()?)?;
     let ticks = number(args.next()?)?;
     args.next().is_none().then_some((hold, at, n, ticks))
@@ -69,7 +69,7 @@ fn options() -> Option<(bool, SocketAddrV4, Word, Word)> {
 fn connect(at: SocketAddrV4) -> io::Result<TcpStream> {
     for _ in 0..TRIES {
         match TcpStream::connect(at) {
-            Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => thread::sleep_ticks_w(STEP),
+            Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => thread::sleep_ticks(STEP),
             r => return r,
         }
     }
@@ -82,9 +82,9 @@ fn run() -> io::Result<Word> {
         return Ok(Word::new(2));
     };
     if hold {
-        let _listener = TcpListener::bind_with_limit_w(at, n)?;
+        let _listener = TcpListener::bind_with_limit(at, n)?;
         sayln!("held");
-        thread::sleep_ticks_w(ticks);
+        thread::sleep_ticks(ticks);
         return Ok(Word::ZERO);
     }
     let mut k = Word::ZERO;
@@ -96,14 +96,14 @@ fn run() -> io::Result<Word> {
                 IN.fetch_add(1, Ordering::AcqRel);
             }
             loop {
-                thread::sleep_ticks_w(KEEP);
+                thread::sleep_ticks(KEEP);
             }
         }));
         k += Word::ONE;
     }
-    thread::sleep_ticks_w(ticks);
+    thread::sleep_ticks(ticks);
     sayln!("in ", IN.load(Ordering::Acquire), " of ", n);
-    let other = TcpListener::bind_with_limit_w(OTHER, Word::ONE)?;
+    let other = TcpListener::bind_with_limit(OTHER, Word::ONE)?;
     let _client = TcpStream::connect(OTHER)?;
     sayln!("other ok");
     drop(other);

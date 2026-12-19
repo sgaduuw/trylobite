@@ -26,7 +26,7 @@ fn run() -> io::Result<Word> {
     let kiss = offset == "kiss";
     let offset = if kiss { Word::ZERO } else { seconds(offset) };
     let mut socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 123))?;
-    socket.set_read_timeout_ticks_w(Some(IDLE))?;
+    socket.set_read_timeout_ticks(Some(IDLE))?;
     let mut got = [0u8; 48];
     loop {
         let (n, from) = match socket.recv_from(&mut got) {
@@ -39,13 +39,13 @@ fn run() -> io::Result<Word> {
         }
         // A time before 1900 has no NTP time to give: no reply.
         let now = SystemTime::now();
-        let secs = now.unix_seconds_w() + offset + NTP_UNIX;
+        let secs = now.unix_seconds() + offset + NTP_UNIX;
         if secs < Word::ZERO {
             continue;
         }
         // The fraction is µs × 2^32 / 10^6, which is µs × 4294.967296:
         // in two parts, so that no product outgrows a word.
-        let us = now.subsec_nanos_w() / Word::new(1000);
+        let us = now.subsec_nanos() / Word::new(1000);
         let frac = us * Word::new(4294) + us * Word::new(967_296) / Word::new(1_000_000);
         let mut stamp = [0u8; 8];
         stamp[..4].copy_from_slice(&be32(secs % TWO_32));

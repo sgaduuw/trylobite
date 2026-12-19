@@ -15,23 +15,23 @@ use trystd::prelude::*;
 trystd::main!(run);
 
 fn run() -> Word {
-    Word::from(u8::from(list().is_err()))
+    Word::from(list().is_err())
 }
 
 fn list() -> io::Result<()> {
     let known = users::users();
     let mut line = Line::new();
     line.str("  PID  PPID USER     STATE    PAGES       TIME NAME").print()?;
-    for (pid, p) in os::processes_w() {
+    for (pid, p) in os::processes() {
         line.emit(Right(pid, 5));
-        match p.parent_w() {
+        match p.parent() {
             Some(n) => line.emit(Right(n, 6)),
             None => line.str("     -"),
         };
         line.byte(b' ');
         user(&mut line, &known, pid);
         line.byte(b' ').str_left(p.state.name(), 7);
-        line.emit(Right(p.pages_w(), 6)).emit(Right(p.cpu_w(), 11)).byte(b' ');
+        line.emit(Right(p.pages(), 6)).emit(Right(p.cpu(), 11)).byte(b' ');
         line.str(if p.name().is_empty() { "-" } else { p.name() }).print()?;
     }
     Ok(())
@@ -40,7 +40,7 @@ fn list() -> io::Result<()> {
 /// The user process `pid` runs as, in eight columns: its name, or its
 /// number when /etc/passwd has none.
 fn user(line: &mut Line, known: &[User], pid: Word) {
-    let Ok(c) = users::cred_w(Some(pid)) else {
+    let Ok(c) = users::cred(Some(pid)) else {
         line.str_left("-", 8);
         return;
     };

@@ -18,7 +18,7 @@ fn run() -> Word {
     let mut line = Line::new();
     match (first, more) {
         (None, _) => {
-            let c = users::cred_w(None).ok();
+            let c = users::cred(None).ok();
             let Some(c) = c else { return Word::ONE };
             let known = users::users();
             ids(&mut line, &known, "uid=", c.ruid);
@@ -47,7 +47,7 @@ fn run() -> Word {
             ids_group(&mut line, " gid=", u.gid);
             line.str(" groups=");
             group(&mut line, u.gid);
-            for g in users::groups_of_w(&u.name) {
+            for g in users::groups_of(&u.name) {
                 if g != u.gid {
                     line.byte(b',');
                     group(&mut line, g);
@@ -59,7 +59,7 @@ fn run() -> Word {
             return Word::new(2);
         }
     }
-    Word::from(u8::from(line.print().is_err()))
+    Word::from(line.print().is_err())
 }
 
 /// `what`, the user id and its name in brackets, if it has one.
@@ -78,7 +78,7 @@ fn ids_group(line: &mut Line, what: &str, gid: Word) {
 /// A group id and its name in brackets, if it has one.
 fn group(line: &mut Line, gid: Word) {
     line.emit(gid);
-    if let Some(g) = users::group_by_gid_w(gid) {
+    if let Some(g) = users::group_by_gid(gid) {
         line.byte(b'(').str(&g.name).byte(b')');
     }
 }

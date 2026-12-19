@@ -28,7 +28,7 @@ fn run() -> io::Result<()> {
         theirs.store(true, Ordering::SeqCst);
         opened
     });
-    let out = ManuallyDrop::new(OwnedFd::from_raw_w(Word::ONE));
+    let out = ManuallyDrop::new(OwnedFd::from_raw(Word::ONE));
     let (mut ok, mut busy, mut other) = (false, Word::ZERO, Word::ZERO);
     while !done.load(Ordering::SeqCst) {
         match out.try_clone() {

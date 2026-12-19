@@ -61,7 +61,7 @@ fn run() -> Word {
         };
     }
     if args.len() == 0 {
-        return Word::from(u8::from(copy(&mut io::stdin(), lines).is_err()));
+        return Word::from(copy(&mut io::stdin(), lines).is_err());
     }
     let named = args.len() > 1;
     let mut said = false;

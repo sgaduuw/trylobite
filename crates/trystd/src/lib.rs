@@ -24,7 +24,7 @@
 //!
 //! fn run() -> io::Result<()> {
 //!     for arg in env::args().skip(1) {
-//!         println!("{arg}");
+//!         sayln!(arg);
 //!     }
 //!     Ok(())
 //! }
@@ -67,7 +67,6 @@ pub use alloc::{boxed, format, string, vec};
 pub mod prelude {
     pub use crate::io::{self, BufRead, Line, Read, Seek, Write};
     pub use crate::{env, fs, net, process, signal, sync, thread, time};
-    pub use crate::{eprint, eprintln, print, println};
     pub use crate::{esay, esayln, say, sayln};
     pub use alloc::borrow::ToOwned;
     pub use alloc::boxed::Box;
@@ -75,32 +74,6 @@ pub mod prelude {
     pub use alloc::string::{String, ToString};
     pub use alloc::vec;
     pub use alloc::vec::Vec;
-}
-
-/// Print to standard output, as std's `print!`.
-#[macro_export]
-macro_rules! print {
-    ($($arg:tt)*) => { $crate::io::_print(format_args!($($arg)*)) };
-}
-
-/// Print a line to standard output, as std's `println!`.
-#[macro_export]
-macro_rules! println {
-    () => { $crate::io::_print(format_args!("\n")) };
-    ($($arg:tt)*) => { $crate::io::_print(format_args!("{}\n", format_args!($($arg)*))) };
-}
-
-/// Print to standard error, as std's `eprint!`.
-#[macro_export]
-macro_rules! eprint {
-    ($($arg:tt)*) => { $crate::io::_eprint(format_args!($($arg)*)) };
-}
-
-/// Print a line to standard error, as std's `eprintln!`.
-#[macro_export]
-macro_rules! eprintln {
-    () => { $crate::io::_eprint(format_args!("\n")) };
-    ($($arg:tt)*) => { $crate::io::_eprint(format_args!("{}\n", format_args!($($arg)*))) };
 }
 
 /// Write pieces (`io::Piece`) without core::fmt (#221). The macros only

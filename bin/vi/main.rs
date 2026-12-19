@@ -275,7 +275,7 @@ fn run() -> Word {
     }
     // The keys are the editor's, Ctrl-C too. Without a console server
     // (input from a pipe) there is no foreground to give back.
-    let _ = CONSOLE.call(sys::CN_FOREGROUND, &[sys::NO_FOREGROUND]);
+    let _ = CONSOLE.call(sys::word::CN_FOREGROUND, &[sys::word::NO_FOREGROUND]);
     let mut input = Input::new();
     ed.out(b"\x1b[?1049h");
     ed.draw();
@@ -323,7 +323,7 @@ fn class(b: u8) -> u8 {
 
 /// `n` in decimal onto `to`, without core::fmt.
 fn decimal(to: &mut Vec<u8>, n: usize) {
-    sys::len_w(n).write_decimal(&mut |digits: &[u8]| to.extend_from_slice(digits));
+    sys::len(n).write_decimal(&mut |digits: &[u8]| to.extend_from_slice(digits));
 }
 
 fn number(s: &[u8]) -> Option<usize> {
@@ -639,7 +639,7 @@ impl Editor {
         let mut depth = Word::ZERO;
         loop {
             let b = self.at(y, x);
-            depth += Word::from(u8::from(b == open)) - Word::from(u8::from(b == close));
+            depth += Word::from(b == open) - Word::from(b == close);
             if depth == Word::ZERO {
                 break;
             }

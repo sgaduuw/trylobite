@@ -213,12 +213,12 @@ pub fn config<'a>(vars: impl Iterator<Item = (&'a str, &'a str)>) -> Result<Conf
 
 impl Config {
     /// Seconds a read or write on a connection may take.
-    pub fn timeout_w(&self) -> Word {
+    pub fn timeout(&self) -> Word {
         self.timeout
     }
 
     /// Seconds an idle connection is kept for another request.
-    pub fn keepalive_w(&self) -> Word {
+    pub fn keepalive(&self) -> Word {
         self.keepalive
     }
 
@@ -266,7 +266,7 @@ mod tests {
         let c = cfg(&[("PATH", "/bin")]).unwrap();
         assert_eq!(c.wwwroot, "/var/www");
         assert!(c.vhosts.is_empty());
-        assert_eq!(words((c.workers, c.timeout_w(), c.keepalive_w())), (8, 10, 5));
+        assert_eq!(words((c.workers, c.timeout(), c.keepalive())), (8, 10, 5));
         assert_eq!((c.cache, c.cache_file), (2048 * 1024, 256 * 1024));
         assert_eq!(c.recheck, Word::ZERO);
     }
@@ -304,9 +304,9 @@ mod tests {
     #[test]
     fn numbers() {
         let c = cfg(&[("workers", "24"), ("timeout", "600"), ("keepalive", "0")]).unwrap();
-        assert_eq!(words((c.workers, c.timeout_w(), c.keepalive_w())), (24, 600, 0));
+        assert_eq!(words((c.workers, c.timeout(), c.keepalive())), (24, 600, 0));
         let c = cfg(&[("workers", "1"), ("timeout", "1"), ("keepalive", "600")]).unwrap();
-        assert_eq!(words((c.workers, c.timeout_w(), c.keepalive_w())), (1, 1, 600));
+        assert_eq!(words((c.workers, c.timeout(), c.keepalive())), (1, 1, 600));
         // Zeros before the digits, as `str::parse` takes them.
         let c = cfg(&[("workers", "0000000000000000000024")]).unwrap();
         assert_eq!(c.workers, 24);

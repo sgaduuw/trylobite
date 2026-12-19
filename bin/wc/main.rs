@@ -34,7 +34,7 @@ fn count<R: Read>(from: &mut R) -> io::Result<Counts> {
         if n == 0 {
             return Ok(c);
         }
-        c.points += sys::len_w(n);
+        c.points += sys::len(n);
         for &b in &buf[..n] {
             if b == b'\n' {
                 c.lines += Word::ONE;
@@ -65,7 +65,7 @@ fn run() -> Word {
     let names = env::args().skip(1);
     let several = names.len() > 1;
     if names.len() == 0 {
-        return Word::from(u8::from(count(&mut io::stdin()).and_then(|c| say(c, "")).is_err()));
+        return Word::from(count(&mut io::stdin()).and_then(|c| say(c, "")).is_err());
     }
     let mut status = Word::ZERO;
     let mut total = Counts::default();

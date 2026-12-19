@@ -99,26 +99,9 @@ fn others() {
     sayln!("edge [", &edge.as_bytes()[509..], "]");
 }
 
-/// The old `Line` methods: `str`, `byte`, `error` and `millis` now write
-/// through `emit`, while `num`, `num_right`, `str_left` and `ip` keep
-/// their own bodies until #223. The i64s past a u32 take num's 64-bit
-/// path.
+/// The `Line` methods beside `emit`: `str`, `byte`, `error`, `millis`
+/// and `ip` write through it, while `str_left` keeps its own body.
 fn wrappers() {
-    let nums = [
-        0,
-        -5,
-        4_294_967_296,
-        3_812_798_742_494,
-        -3_812_798_742_494,
-        9_223_372_036_854_775_807,
-        -9_223_372_036_854_775_808,
-    ];
-    for n in nums {
-        let n = opaque(n);
-        let mut l = Line::new();
-        l.str("num ").num(n).str(" [").num_right(n, opaque(30)).str("]");
-        let _ = l.print();
-    }
     let mut l = Line::new();
     l.str("left [").str_left(opaque("ps"), opaque(6)).str("]");
     let _ = l.print();

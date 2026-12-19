@@ -23,9 +23,9 @@
 
 use trystd::io::form::Pad0;
 use trystd::io::Piece;
-use trystd::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use trystd::net::{Ipv4Addr, ToSocketAddrs, UdpSocket};
 use trystd::prelude::*;
-use trystd::sys::{self, ReceivedW, word};
+use trystd::sys::{self, Received, word};
 use trystd::time::{self as clock, Duration, Instant, SystemTime};
 use trynum::{DWord, Word};
 
@@ -115,7 +115,7 @@ fn cannot_set(e: &io::Error) -> Word {
 fn daemon(server: &str) -> Word {
     let mut ntp = Ntp::new(server);
     // Without the name (another ntpd has it) it still keeps time.
-    let serving = sys::register_w(b"ntp\0", word::NTP_PROTOCOL).is_ok();
+    let serving = sys::register(b"ntp\0", word::NTP_PROTOCOL).is_ok();
     let mut failures = Word::ZERO;
     loop {
         let answered = match ntp.resolve() {
@@ -144,30 +144,30 @@ fn daemon(server: &str) -> Word {
             }
         };
         ntp.poll = wait;
-        let until = sys::ticks_w() + DWord::from(wait);
+        let until = sys::ticks() + DWord::from(wait);
         if !serving {
-            sys::sleep_until_w(until);
+            sys::sleep_until(until);
             continue;
         }
-        sys::alarm_until_w(until);
+        sys::alarm_until(until);
         loop {
-            match sys::receive_w() {
-                ReceivedW::Notice { note, .. } if note == word::NOTE_ALARM => break,
-                ReceivedW::Notice { .. } => {}
-                ReceivedW::Call { from, words } => {
+            match sys::receive() {
+                Received::Notice { note, .. } if note == word::NOTE_ALARM => break,
+                Received::Notice { .. } => {}
+                Received::Call { from, words } => {
                     let r = match words {
                         [op, at, size, _] if op == word::NTP_STATUS => {
                             let text = ntp.status();
                             // A size below 0 is none.
                             let n = text.len().min(size.to_usize().unwrap_or(0));
-                            match sys::copy_out_w(from, &text[..n], at) {
-                                Ok(()) => sys::len_w(n),
+                            match sys::copy_out(from, &text[..n], at) {
+                                Ok(()) => sys::len(n),
                                 Err(e) => e.raw_os_error().map_or(word::E_FAULT, |c| Word::new(c.into())),
                             }
                         }
                         _ => word::E_INVAL,
                     };
-                    let _ = sys::reply_w(from, r);
+                    let _ = sys::reply(from, r);
                 }
             }
         }
@@ -290,7 +290,7 @@ impl<'a> Ntp<'a> {
 
     fn step_quietly(&mut self, i: usize) -> io::Result<()> {
         let offset = self.sources[i].sample().offset;
-        clock::step_clock_w(offset)?;
+        clock::step_clock(offset)?;
         self.sources[i].selected = true;
         self.synced = true;
         self.stepped = Some((Instant::now(), offset));
@@ -311,7 +311,7 @@ impl<'a> Ntp<'a> {
     fn status(&self) -> Vec<u8> {
         // Moments are kept on the monotonic clock, which the steps do
         // not move, and told as the time of day now less how long ago.
-        let today = SystemTime::now().unix_seconds_w();
+        let today = SystemTime::now().unix_seconds();
         let unix = |t: Option<Instant>| t.map_or(Word::ZERO, |t| today - t.elapsed().as_secs());
         let (at, by) = match self.stepped {
             Some((t, by)) => (unix(Some(t)), by),
@@ -397,9 +397,9 @@ impl Piece for RefId<'_> {
 
 /// Ask `ip` the time, TRIES times at most.
 fn exchange(ip: Ipv4Addr) -> Result<Sample, &'static str> {
-    let server = SocketAddrV4::new(ip, 123); // NTP's port
+    let server = (ip, 123).to_socket_addr().map_err(|e| e.description())?; // NTP's port
     let mut socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(|e| e.description())?;
-    socket.set_read_timeout_ticks_w(Some(WAIT)).map_err(|e| e.description())?;
+    socket.set_read_timeout_ticks(Some(WAIT)).map_err(|e| e.description())?;
     let mut got = [0u8; 68]; // 48, or 68 with a key and digest
     for _ in 0..TRIES {
         // The transmit time goes out as it is and must come back as the
@@ -473,7 +473,7 @@ fn micros_of(d: Duration) -> DWord {
 /// The time of day in µs since the Unix epoch.
 fn now() -> DWord {
     let t = SystemTime::now();
-    DWord::from(t.unix_seconds_w()) * DWord::from(MICROS) + DWord::from(t.subsec_nanos_w() / Word::new(1000))
+    DWord::from(t.unix_seconds()) * DWord::from(MICROS) + DWord::from(t.subsec_nanos() / Word::new(1000))
 }
 
 /// µs since the Unix epoch as an NTP timestamp: seconds since 1900 in 32

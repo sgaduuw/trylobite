@@ -80,10 +80,10 @@ fn run() -> io::Result<()> {
     Line::new().str("big ").error(&env::set_var("BIG", &big).unwrap_err()).print().ok();
     var_line("kept", env::var("A"));
     // The kernel checks the block it is given.
-    let fault = sys::call_w(sys::word::SYS_ENVIRON, &[Word::new(-1)]) == sys::word::E_FAULT;
+    let fault = sys::call(sys::word::SYS_ENVIRON, &[Word::new(-1)]) == sys::word::E_FAULT;
     sayln!("fault ", if fault { "true" } else { "false" });
     let unended = vec![b'y'; sys::index::ENV_MAX + 9];
-    let unended = sys::call_w(sys::word::SYS_ENVIRON, &[sys::len_w(unended.as_ptr() as usize)]) == sys::word::E_2BIG;
+    let unended = sys::call(sys::word::SYS_ENVIRON, &[sys::len(unended.as_ptr() as usize)]) == sys::word::E_2BIG;
     sayln!("unended ", if unended { "true" } else { "false" });
     let out = Command::new("printenv").output()?;
     whole("still", &quoted_output(&out.stdout));

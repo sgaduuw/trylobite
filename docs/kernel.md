@@ -293,9 +293,9 @@ good once the low word passed the largest word, +H27, some 44 days of
 idle time at a microsecond a tick (CONTEXT.md, Times are two words).
 Lengths of time, such as the ticks a process ran, are still differences
 of low words, which the machine's `sub` gets right across that wrap.
-trystd's `sys::ticks` and `alarm_until` still take and give an `i64`,
-which `lib/rust-start.s` turns into the two words and back; their `_w`
-twins, and `sleep_until_w`, keep a time as a `DWord` of the two words.
+trystd's `sys::ticks`, `sleep_until` and `alarm_until` keep a time as
+a `DWord` of the two words, which the start code's `ticks` and the
+calls give and take as they are (#223).
 
 **Harts.** `hartinfo(hart, buffer)` fills, for one of the middle nine
 harts, `HI_TIME` (the clock as it read the rest), `HI_STARTED` (when
@@ -954,10 +954,10 @@ A root client of the file server may name any of them for a program
 file with `FS_SPAWNAS` (docs/filesystem.md); `sbin/svcd` names all
 four to start a service.
 
-trystd has the calls as `users::cred_w`, `getuid_w`, `geteuid_w`,
-`getgid_w`, `getegid_w`, `setresuid_w`, `setresgid_w`, `setuid_w`,
-`setgid_w` and `setgroups_w`, and reads `/etc/passwd` and `/etc/group`
-(`user_by_uid_w`, `user_by_name`, `group_by_gid_w`, `groups_of_w`): lines
+trystd has the calls as `users::cred`, `getuid`, `geteuid`,
+`getgid`, `getegid`, `setresuid`, `setresgid`, `setuid`,
+`setgid` and `setgroups`, and reads `/etc/passwd` and `/etc/group`
+(`user_by_uid`, `user_by_name`, `group_by_gid`, `groups_of`): lines
 of `name:x:uid:gid:gecos:home:shell` and `name:x:gid:member,member`.
 Its ids are whole words, as the kernel holds them (#223). A line of
 `/etc/passwd` or `/etc/group` gives an id from 0 to u32::MAX; one with a
@@ -1488,7 +1488,7 @@ doing, not the kernel's (`spawnw`). `tools/fs.py` makes and changes
 filesystems on the host, and stores a `.s` or `.dti` file as a program,
 in `/bin`, or in `/sbin` for one of the repository's `sbin/`. trystd's
 `fs` gives a program the modes: `OpenOptions::mode`, `DirBuilder` (with
-`mode`) and `umask_w`/`get_umask_w`; `create_dir` and a create that names no
+`mode`) and `umask`/`get_umask`; `create_dir` and a create that names no
 mode ask for 0o777 and 0o666, so the default umask makes them 0o755 and 0o644.
 
 **`/dev`.** The file server keeps `/dev` in memory: the devices that

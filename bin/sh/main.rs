@@ -102,13 +102,13 @@ fn sh() -> Word {
 }
 
 fn shell() -> Word {
-    let _ = signal::signal_w(sys::word::SIGPIPE, signal::Handler::Catch(|_| {}));
-    if !fs::is_open_w(sys::word::STDIN) {
+    let _ = signal::signal(sys::word::SIGPIPE, signal::Handler::Catch(|_| {}));
+    if !fs::is_open(sys::word::STDIN) {
         // Started by init: the console's first descriptor comes as 0.
         if let Ok(con) = console::open() {
-            let con = con.into_raw_w();
-            let _ = fs::dup2_w(con, sys::word::STDOUT);
-            let _ = fs::dup2_w(con, sys::word::STDERR);
+            let con = con.into_raw();
+            let _ = fs::dup2(con, sys::word::STDOUT);
+            let _ = fs::dup2(con, sys::word::STDERR);
         }
     }
     ON_CONSOLE.store(io::is_terminal(sys::STDIN), Ordering::Relaxed);
@@ -211,9 +211,9 @@ impl Shell {
         // the shell itself is not stopped by the keys or reads meant for
         // a job (its handlers do nothing, and its children take the
         // default again).
-        let _ = process::set_group_w(None, process::Group::New);
+        let _ = process::set_group(None, process::Group::New);
         for sig in [sys::word::SIGTSTP, sys::word::SIGTTIN, sys::word::SIGTTOU] {
-            let _ = signal::signal_w(sig, signal::Handler::Catch(|_| {}));
+            let _ = signal::signal(sig, signal::Handler::Catch(|_| {}));
         }
         self.take_console();
         // SAFETY: only this function touches it, and only from here on.
@@ -322,7 +322,7 @@ impl Shell {
                 }
                 Err(Error::Syntax(line, said)) => {
                     let mut out = Out::err();
-                    out.b(b"sh: ").b(name).b(b": line ").n(sys::len_w(line)).b(b": ");
+                    out.b(b"sh: ").b(name).b(b": line ").n(sys::len(line)).b(b": ");
                     out.b(said.strip_prefix(b"sh: ").unwrap_or(&said)).nl();
                     return SYNTAX;
                 }
@@ -340,13 +340,13 @@ impl Shell {
         let dir: &[u8] = if fs::metadata("/tmp").is_ok_and(|m| m.is_dir()) { b"/tmp/" } else { b"/" };
         let mut path = dir.to_vec();
         path.extend_from_slice(b".sh");
-        path.extend_from_slice(&expand::number(process::id_w()));
+        path.extend_from_slice(&expand::number(process::id()));
         path.push(b'.');
         path.extend_from_slice(&expand::number(self.substs));
         let mark = self.saves.len();
         // 600 whatever the umask: another user who could write it while
         // the command runs could change what the shell reads back.
-        let file = match fs::File::options().write(true).create(true).truncate(true).mode_w(Word::new(0o600)).open(&path) {
+        let file = match fs::File::options().write(true).create(true).truncate(true).mode(Word::new(0o600)).open(&path) {
             Ok(f) => f.into_fd(),
             Err(e) => {
                 fail(&path, &e);
@@ -355,7 +355,7 @@ impl Shell {
         };
         let redirected = self.save_fd(sys::word::STDOUT).is_ok();
         if redirected {
-            let _ = fs::dup2_w(file.raw_w(), sys::word::STDOUT);
+            let _ = fs::dup2(file.raw(), sys::word::STDOUT);
         }
         drop(file);
         if redirected {

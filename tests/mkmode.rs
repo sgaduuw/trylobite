@@ -22,9 +22,9 @@ fn run() -> Word {
         return Word::new(2);
     };
     let made = if dir {
-        DirBuilder::new().mode_w(mode).create(path)
+        DirBuilder::new().mode(mode).create(path)
     } else {
-        OpenOptions::new().write(true).create_new(true).mode_w(mode).open(path).map(|_| ())
+        OpenOptions::new().write(true).create_new(true).mode(mode).open(path).map(|_| ())
     };
     match made {
         Ok(()) => Word::ZERO,

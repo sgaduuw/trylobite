@@ -19,7 +19,7 @@ fn run() -> Word {
     };
     let mut status = Word::ZERO;
     for file in args {
-        if let Err(e) = fs::set_permissions(file, Permissions::from_mode_w(mode)) {
+        if let Err(e) = fs::set_permissions(file, Permissions::from_mode(mode)) {
             Line::new().str("chmod: ").str(file).str(": ").error(&e).eprint();
             status = Word::ONE;
         }

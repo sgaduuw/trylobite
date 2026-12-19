@@ -9,6 +9,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+#[cfg(test)]
 use core::fmt;
 
 use trynum::{B32, DWord, Float, Trit, Tryte, Word};
@@ -66,17 +67,13 @@ pub enum ErrorKind {
 pub type Result<T> = core::result::Result<T, Error>;
 
 impl Error {
-    /// The error for the kernel's (negative) error number `code`.
-    pub const fn from_raw(code: i32) -> Error {
+    /// The error for the kernel's (negative) error number `code`. The
+    /// kernel's numbers are all small; one past an i32 cannot be one of
+    /// them, so it is E_INVAL's.
+    pub fn from_raw(code: Word) -> Error {
         Error {
-            repr: Repr::Os(code),
+            repr: Repr::Os(code.to_i32().unwrap_or(sys::E_INVAL)),
         }
-    }
-
-    /// `from_raw` for a word. The kernel's numbers are all small; one
-    /// past an i32 cannot be one of them, so it is E_INVAL's.
-    pub fn from_raw_w(code: Word) -> Error {
-        Error::from_raw(code.to_i32().unwrap_or(sys::E_INVAL))
     }
 
     /// An error the library or a program finds itself.
@@ -124,9 +121,8 @@ impl Error {
         }
     }
 
-    /// What went wrong, in words, without core::fmt: what Display says,
-    /// except that a code no one returns is plain "system error", without
-    /// its number.
+    /// What went wrong, in words, without core::fmt; a code no one
+    /// returns is plain "system error", without its number.
     pub fn description(&self) -> &'static str {
         self.message()
     }
@@ -167,7 +163,7 @@ impl Error {
             sys::E_NOPROC => "no such process or program",
             sys::E_NOSLOT => "no free process slot",
             // Every error code is -1 to -30, and this is the one without a
-            // name: said by its number, as Display says it, from a fixed
+            // name: said by its number, from a fixed
             // string rather than a decimal printer, which would cost every
             // program that writes an error some 450 trytes (the owner's
             // decision D, #223).
@@ -180,15 +176,6 @@ impl Error {
 impl From<ErrorKind> for Error {
     fn from(kind: ErrorKind) -> Error {
         Error::new(kind, "error")
-    }
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.repr {
-            Repr::Os(code) if self.message() == "system error" => write!(f, "system error {code}"),
-            _ => f.write_str(self.message()),
-        }
     }
 }
 
@@ -290,32 +277,6 @@ pub trait Write {
             }
         }
         Ok(())
-    }
-
-    /// Write formatted text: what `write!` and `writeln!` call.
-    fn write_fmt(&mut self, args: fmt::Arguments<'_>) -> Result<()> {
-        struct Adapter<'a, W: ?Sized> {
-            inner: &'a mut W,
-            error: Option<Error>,
-        }
-        impl<W: Write + ?Sized> fmt::Write for Adapter<'_, W> {
-            fn write_str(&mut self, s: &str) -> fmt::Result {
-                self.inner.write_all(s.as_bytes()).map_err(|e| {
-                    self.error = Some(e);
-                    fmt::Error
-                })
-            }
-        }
-        let mut out = Adapter {
-            inner: self,
-            error: None,
-        };
-        match fmt::write(&mut out, args) {
-            Ok(()) => Ok(()),
-            Err(_) => Err(out
-                .error
-                .unwrap_or(Error::new(ErrorKind::Other, "formatter error"))),
-        }
     }
 }
 
@@ -581,17 +542,17 @@ pub fn copy<R: Read + ?Sized, W: Write + ?Sized>(reader: &mut R, writer: &mut W)
 
 /// Read from descriptor `fd` into `buf`.
 pub(crate) fn read_fd(fd: i32, buf: &mut [u8]) -> Result<usize> {
-    let n = sys::call(
+    let n = sys::call_i32(
         sys::SYS_READ,
         &[fd, buf.as_mut_ptr() as i32, buf.len() as i32],
     );
-    sys::check(n).map(|n| n as usize)
+    sys::check_i32(n).map(|n| n as usize)
 }
 
 /// Write to descriptor `fd` from `buf`.
 pub(crate) fn write_fd(fd: i32, buf: &[u8]) -> Result<usize> {
-    let n = sys::call(sys::SYS_WRITE, &[fd, buf.as_ptr() as i32, buf.len() as i32]);
-    sys::check(n).map(|n| n as usize)
+    let n = sys::call_i32(sys::SYS_WRITE, &[fd, buf.as_ptr() as i32, buf.len() as i32]);
+    sys::check_i32(n).map(|n| n as usize)
 }
 
 /// The size of the terminal behind standard output, as `(columns, rows)`,
@@ -606,15 +567,15 @@ pub fn terminal_size() -> Option<(usize, usize)> {
 /// Whether descriptor `fd` is the console, as Unix's isatty: only the
 /// console answers IO_WINSIZE.
 pub fn is_terminal(fd: i32) -> bool {
-    sys::call(sys::SYS_IOCALL, &[fd, sys::IO_WINSIZE, 0, 0]) >= 0
+    sys::call_i32(sys::SYS_IOCALL, &[fd, sys::IO_WINSIZE, 0, 0]) >= 0
 }
 
 /// The same for descriptor `fd` (IO_WINSIZE).
 pub fn terminal_size_of(fd: i32) -> Option<(usize, usize)> {
-    if sys::call(sys::SYS_IOCALL, &[fd, sys::IO_WINSIZE, 0, 0]) < 0 {
+    if sys::call_i32(sys::SYS_IOCALL, &[fd, sys::IO_WINSIZE, 0, 0]) < 0 {
         return None;
     }
-    let (rows, columns) = (sys::more(0), sys::more(1));
+    let (rows, columns) = (sys::more_i32(0), sys::more_i32(1));
     (rows > 0 && columns > 0).then_some((columns as usize, rows as usize))
 }
 
@@ -640,8 +601,7 @@ static mut STD: Std = Std {
 
 /// Held while a thread uses inbuf, inpos and inlen.
 static IN: LibLock = LibLock::new();
-/// Held while a thread uses outbuf and outlen: for a whole print!, so
-/// that threads printing at once do not mix their lines.
+/// Held while a thread uses outbuf and outlen.
 static OUT: LibLock = LibLock::new();
 
 fn std() -> &'static mut Std {
@@ -728,13 +688,11 @@ impl BufRead for Stdin {
 
 /// Standard output, line buffered.
 pub struct Stdout {
-    /// Whether the thread holds OUT already (_print), so that a call
-    /// does not take it again.
-    held: bool,
+    _private: (),
 }
 
 pub fn stdout() -> Stdout {
-    Stdout { held: false }
+    Stdout { _private: () }
 }
 
 impl Stdout {
@@ -745,9 +703,6 @@ impl Stdout {
 
 impl Write for Stdout {
     fn write(&mut self, buf: &[u8]) -> Result<usize> {
-        if self.held {
-            return Held.write(buf);
-        }
         OUT.lock();
         let r = Held.write(buf);
         OUT.unlock();
@@ -755,9 +710,6 @@ impl Write for Stdout {
     }
 
     fn flush(&mut self) -> Result<()> {
-        if self.held {
-            return Held.flush();
-        }
         OUT.lock();
         let r = Held.flush();
         OUT.unlock();
@@ -817,63 +769,6 @@ impl Write for Stderr {
     fn write(&mut self, buf: &[u8]) -> Result<usize> {
         write_fd(sys::STDERR, buf)
     }
-}
-
-#[doc(hidden)]
-pub fn _print(args: fmt::Arguments<'_>) {
-    OUT.lock();
-    let _ = Stdout { held: true }.write_fmt(args);
-    OUT.unlock();
-}
-
-#[doc(hidden)]
-pub fn _eprint(args: fmt::Arguments<'_>) {
-    OUT.lock(); // standard output first, and no print! between
-    let _ = Held.flush();
-    write_whole(&mut stderr(), args);
-    OUT.unlock();
-}
-
-/// Write `args` to `out` in one call, or in pieces of `LINE_MAX` bytes
-/// when it is longer: put together on the stack first, so that no other
-/// process's output lands inside an `eprintln!` line (standard error is
-/// not buffered, and each piece of a format would be a write of its
-/// own), and no heap is needed: it works when the heap has run out. The
-/// buffer is some 520 trytes of the caller's stack, as `Line`'s is
-/// (`thread::Builder::stack_size`). Errors are dropped, as eprint! drops
-/// them.
-fn write_whole<W: Write>(out: &mut W, args: fmt::Arguments<'_>) {
-    struct Pieces<'a, W> {
-        out: &'a mut W,
-        buf: [u8; LINE_MAX],
-        len: usize,
-    }
-    impl<W: Write> Pieces<'_, W> {
-        fn send(&mut self) {
-            if self.len > 0 {
-                let _ = self.out.write_all(&self.buf[..self.len]);
-                self.len = 0;
-            }
-        }
-    }
-    impl<W: Write> fmt::Write for Pieces<'_, W> {
-        fn write_str(&mut self, s: &str) -> fmt::Result {
-            let mut b = s.as_bytes();
-            while !b.is_empty() {
-                if self.len == LINE_MAX {
-                    self.send();
-                }
-                let n = b.len().min(LINE_MAX - self.len);
-                self.buf[self.len..self.len + n].copy_from_slice(&b[..n]);
-                self.len += n;
-                b = &b[n..];
-            }
-            Ok(())
-        }
-    }
-    let mut p = Pieces { out, buf: [0; LINE_MAX], len: 0 };
-    let _ = fmt::write(&mut p, args);
-    p.send();
 }
 
 // --- lines without core::fmt -----------------------------------------------------
@@ -1063,50 +958,15 @@ impl Line {
     }
 
     /// `s`, then spaces to fill `width` columns (`{s:<width}`), counting
-    /// bytes. Kept as it was rather than over `emit(Left(..))`, as are
-    /// `num_right` and `ip`: over the pieces, a program that calls them
-    /// carried the field code too (wc grew into a fifth page, #221). They
-    /// go once callers emit (#223).
+    /// bytes. Kept as it was rather than over `emit(Left(..))`: over the
+    /// pieces, a program that calls it carried the field code too (wc
+    /// grew into a fifth page, #221).
     pub fn str_left(&mut self, s: &str, width: usize) -> &mut Line {
         self.str(s);
         for _ in s.len()..width {
             self.byte(b' ');
         }
         self
-    }
-
-    /// `n` in decimal.
-    pub fn num(&mut self, n: i64) -> &mut Line {
-        self.num_right(n, 0)
-    }
-
-    /// `n` in decimal, right-aligned in `width` columns (`{n:>width}`),
-    /// but never wider than 24. A number that fits a u32 is divided as
-    /// one: a 64-bit division is a helper of some 3,000 steps.
-    pub fn num_right(&mut self, n: i64, width: usize) -> &mut Line {
-        let mut digits = [b' '; 24];
-        let mut k = digits.len();
-        let mut m = n.unsigned_abs();
-        while m > u32::MAX as u64 {
-            k -= 1;
-            digits[k] = b'0' + (m % 10) as u8;
-            m /= 10;
-        }
-        let mut m = m as u32;
-        loop {
-            k -= 1;
-            digits[k] = b'0' + (m % 10) as u8;
-            m /= 10;
-            if m == 0 {
-                break;
-            }
-        }
-        if n < 0 {
-            k -= 1;
-            digits[k] = b'-';
-        }
-        let k = k.min(digits.len().saturating_sub(width));
-        self.bytes(&digits[k..])
     }
 
     /// `d` in milliseconds, to the microsecond: 12.345 (`form::Millis`).
@@ -1142,7 +1002,7 @@ impl Line {
             if i > 0 {
                 self.byte(b'.');
             }
-            self.num(o as i64);
+            self.emit(usize::from(o));
         }
         self
     }
@@ -1218,27 +1078,6 @@ mod tests {
         let mut out = Counted(Vec::new(), 0);
         assert_eq!(copy(&mut &data[..], &mut out).unwrap(), 19_683);
         assert_eq!((out.0 == data, out.1), (true, 3));
-    }
-
-    #[test]
-    fn eprint_writes_a_line_in_one_call() {
-        // Variables, not literals: rustc folds literal arguments into
-        // the format string, which would leave one piece to write.
-        let (name, why, n) = ("httpd", "vhost a:", 7);
-        let mut out = Counted(Vec::new(), 0);
-        write_whole(&mut out, format_args!("{}: {} {}\n", name, why, n));
-        assert_eq!((&out.0[..], out.1), (&b"httpd: vhost a: 7\n"[..], 1));
-    }
-
-    #[test]
-    fn eprint_writes_what_outgrows_a_line_in_pieces() {
-        let long: Vec<u8> = (0..1200u32).map(|i| b'a' + (i % 26) as u8).collect();
-        let long = core::str::from_utf8(&long).unwrap();
-        let mut out = Counted(Vec::new(), 0);
-        write_whole(&mut out, format_args!("{}{}\n", long, 9));
-        let mut want = long.as_bytes().to_vec();
-        want.extend_from_slice(b"9\n");
-        assert_eq!((out.0 == want, out.1), (true, 3)); // 1,202 bytes: 512, 512, 178
     }
 
     #[test]

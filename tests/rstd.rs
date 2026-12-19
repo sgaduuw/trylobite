@@ -60,7 +60,7 @@ fn oct(m: Word) -> Oct {
 
 /// How a child ended, as ExitStatus's Display wrote an exit: `exit N`.
 fn status(line: &mut Line, s: ExitStatus) -> &mut Line {
-    match s.code_w() {
+    match s.code() {
         Some(c) => line.str("exit ").emit(c),
         None => line.str("not an exit"),
     }
@@ -68,7 +68,7 @@ fn status(line: &mut Line, s: ExitStatus) -> &mut Line {
 
 /// An address and port, as SocketAddrV4's Display wrote them: a.b.c.d:p.
 fn socket(line: &mut Line, a: SocketAddrV4) -> &mut Line {
-    line.ip(*a.ip()).byte(b':').emit(a.port_w())
+    line.ip(*a.ip()).byte(b':').emit(a.port())
 }
 
 fn run() -> io::Result<()> {
@@ -95,21 +95,21 @@ fn run() -> io::Result<()> {
 }
 
 fn modes() -> io::Result<()> {
-    let old = fs::umask_w(Word::new(0o027))?;
-    sayln!("umask ", oct(old), " ", oct(fs::get_umask_w()?));
-    OpenOptions::new().write(true).create(true).mode_w(Word::new(0o666)).open("/m1")?;
-    DirBuilder::new().mode_w(Word::new(0o777)).create("/m2")?;
+    let old = fs::umask(Word::new(0o027))?;
+    sayln!("umask ", oct(old), " ", oct(fs::get_umask()?));
+    OpenOptions::new().write(true).create(true).mode(Word::new(0o666)).open("/m1")?;
+    DirBuilder::new().mode(Word::new(0o777)).create("/m2")?;
     fs::create_dir("/m3")?;
     File::create("/m4")?;
-    let mode = |p: &str| -> io::Result<Word> { Ok(fs::metadata(p)?.permissions().mode_w()) };
+    let mode = |p: &str| -> io::Result<Word> { Ok(fs::metadata(p)?.permissions().mode()) };
     sayln!("modes ", oct(mode("/m1")?), " ", oct(mode("/m2")?), " ", oct(mode("/m3")?), " ", oct(mode("/m4")?));
     // 0o1000 is past the permission bits; -1 is KEEP_ID, which would be
     // a read, so umask refuses it itself.
     let kind = |r: io::Result<Word>| r.err().map(|e| e.kind());
-    let (a, b) = (kind(fs::umask_w(Word::new(0o1000))), kind(fs::umask_w(Word::new(-1))));
+    let (a, b) = (kind(fs::umask(Word::new(0o1000))), kind(fs::umask(Word::new(-1))));
     let name = |k: Option<io::ErrorKind>| k.map_or("none", kind_name);
     Line::new().str("refused ").str(name(a)).str(" ").str(name(b)).print().ok();
-    sayln!("kept ", oct(fs::get_umask_w()?));
+    sayln!("kept ", oct(fs::get_umask()?));
     Ok(())
 }
 
@@ -119,7 +119,7 @@ fn files() -> io::Result<()> {
     f.write_all(b"three 3\n")?;
     drop(f);
     sayln!("read ", &*quoted(&fs::read_to_string("/t1")?));
-    sayln!("len ", fs::metadata("/t1")?.len_w());
+    sayln!("len ", fs::metadata("/t1")?.len());
     let lines: Vec<String> = BufReader::new(File::open("/t1")?)
         .lines()
         .collect::<io::Result<_>>()?;
@@ -146,7 +146,7 @@ fn files() -> io::Result<()> {
         Ok(_) => sayln!("read a write-only file"),
         Err(e) => sayln!("write-only read: ", &e),
     }
-    sayln!("copy ", fs::copy_w("/notes", "/t2")?);
+    sayln!("copy ", fs::copy("/notes", "/t2")?);
     copy_in_chunks()?;
     fs::rename("/t2", "/t3")?;
     sayln!("renamed ", yes(fs::exists("/t2")?), " ", fs::read_to_string("/t3")?.trim_end());
@@ -219,7 +219,7 @@ fn processes() -> io::Result<()> {
     let s = Command::new("/bin/fail").status()?;
     let mut line = Line::new();
     status(line.str("fail "), s).str(" ");
-    match s.code_w() {
+    match s.code() {
         Some(c) => line.str("Some(").emit(c).str(")"),
         None => line.str("None"),
     };
@@ -247,7 +247,7 @@ fn processes() -> io::Result<()> {
         Err(e) => sayln!("nosuch: ", &e),
     }
     // This program's own standard output is as it was.
-    sayln!("still here, process ", yes(trystd::process::id_w() > Word::ZERO));
+    sayln!("still here, process ", yes(trystd::process::id() > Word::ZERO));
     // Root starts a program file as another user: id says so. Then with
     // every id named, the real ones distinct from the effective, so that
     // id shows each field reached its own id.
@@ -263,7 +263,7 @@ fn processes() -> io::Result<()> {
     // root's 0 and 2^32 - 1 KEEP_ID, which keeps root.
     let big = RunAs { uid: Some(w(4_294_967_295)), ruid: Some(w(4_294_967_296)), ..RunAs::default() };
     let s = trystd::process::spawn_file_as(b"/bin/id", b"id\0", big)?.wait()?;
-    sayln!("as 2^32 - 1 exit ", s.code_w().unwrap_or(-w(1)));
+    sayln!("as 2^32 - 1 exit ", s.code().unwrap_or(-w(1)));
     machine()
 }
 
@@ -280,17 +280,17 @@ fn kind_name(k: io::ErrorKind) -> &'static str {
 
 fn machine() -> io::Result<()> {
     use trystd::os;
-    let me = os::process_w(trystd::process::id_w());
+    let me = os::process(trystd::process::id());
     let (name, state) = me.as_ref().map_or(("none", "none"), |p| (p.name(), p.state.name()));
     Line::new().str("os me ").str(name).str(" ").str(state).print().ok();
     // As `{:?}` wrote an Option<(String, Option<pid>)>.
     let mut line = Line::new();
     line.str("os init ");
-    match os::process_w(Word::ZERO) {
+    match os::process(Word::ZERO) {
         None => line.str("None"),
         Some(p) => {
             line.str("Some((").str(&quoted(p.name())).str(", ");
-            match p.parent_w() {
+            match p.parent() {
                 None => line.str("None"),
                 Some(w) => line.str("Some(").emit(w).str(")"),
             };
@@ -301,14 +301,14 @@ fn machine() -> io::Result<()> {
     let info = os::info();
     sayln!(
         "os info ",
-        yes(info.free_pages_w() <= info.pages_w()),
+        yes(info.free_pages() <= info.pages()),
         " ",
-        yes(info.processes_w() >= Word::new(9)),
+        yes(info.processes() >= Word::new(9)),
         " ",
         info.release()
     );
     sayln!("os log ", yes(os::log()?.starts_with(b"trylobite: ")));
-    sayln!("os hart ", yes(os::hart_w(Word::ZERO).is_some_and(|h| h.started <= h.time)));
+    sayln!("os hart ", yes(os::hart(Word::ZERO).is_some_and(|h| h.started() <= h.time())));
     let a = trystd::time::Instant::now();
     let wait = trystd::time::Duration::from_micros(Word::new(1500));
     trystd::thread::sleep(wait);
@@ -338,14 +338,14 @@ fn sockets() -> io::Result<()> {
         None => line.str("None"),
     };
     line.print().ok();
-    sayln!("ping ", yes(trystd::net::ping_w(ours, Word::ONE, Word::new(100_000)).is_ok()));
+    sayln!("ping ", yes(trystd::net::ping(ours, Word::ONE, Word::new(100_000)).is_ok()));
     let mut udp = UdpSocket::bind("0.0.0.0:0")?;
-    udp.set_read_timeout_ticks_w(Some(Word::new(2_000_000)))?;
-    let echo = SocketAddrV4::new_w(ours, Word::new(7)).ok_or(io::Error::from_raw_w(trystd::sys::word::E_INVAL))?;
+    udp.set_read_timeout_ticks(Some(Word::new(2_000_000)))?;
+    let echo = SocketAddrV4::new(ours, Word::new(7)).ok_or(io::Error::from_raw(trystd::sys::word::E_INVAL))?;
     udp.send_to(b"ping over udp", echo)?;
     let mut buf = [0u8; 64];
     let (n, from) = udp.recv_from(&mut buf)?;
-    sayln!("udp ", &*quoted(core::str::from_utf8(&buf[..n]).unwrap()), " from port ", from.port_w());
+    sayln!("udp ", &*quoted(core::str::from_utf8(&buf[..n]).unwrap()), " from port ", from.port());
     let mut tcp = TcpStream::connect(echo)?;
     tcp.write_all(b"ping over tcp")?;
     tcp.shutdown(trystd::net::Shutdown::Write)?;
@@ -400,8 +400,8 @@ fn threads() -> io::Result<()> {
     sayln!("woken ", yes(h.join()?));
 
     // Its own number, its process's, and its process's directory.
-    let (tid, pid) = thread::spawn(|| (thread::current_id_w(), trystd::process::id_w())).join()?;
-    sayln!("numbers: own ", yes(tid != pid), " process same ", yes(pid == trystd::process::id_w()));
+    let (tid, pid) = thread::spawn(|| (thread::current_id(), trystd::process::id())).join()?;
+    sayln!("numbers: own ", yes(tid != pid), " process same ", yes(pid == trystd::process::id()));
     fs::create_dir("/thr")?;
     env::set_current_dir("/thr")?;
     fs::write("f", "in thr\n")?;

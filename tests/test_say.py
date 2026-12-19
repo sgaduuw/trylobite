@@ -96,9 +96,6 @@ def expected() -> list[str]:
     # A field cut off at the end of the line pads by the bytes of its piece
     # the line kept ("123" of 1234, three left), not by the whole piece.
     lines.append(f"edge [{f'{123:>5}'[:3]}]")
-    for n in [0, -5, 2**32, WORD_MAX + 1, -WORD_MAX - 1, 2**63 - 1, -(2**63)]:
-        # num_right's field stops at 24 columns.
-        lines.append(f"num {n} [{n:>24}]")
     lines.append(f"left [{'ps':<6}]")
     lines.append(f"millis {millis(12_345)}")
     lines.append("error custom why 10.0.2.255")

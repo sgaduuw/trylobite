@@ -13,7 +13,7 @@ pub enum Version {
 }
 
 /// Why a request head is not served; each is answered with
-/// [`Refusal::status_w`].
+/// [`Refusal::status`].
 #[cfg_attr(test, derive(Debug))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
@@ -35,7 +35,7 @@ pub enum Refusal {
 
 impl Refusal {
     /// The status to answer with.
-    pub fn status_w(&self) -> Word {
+    pub fn status(&self) -> Word {
         match self {
             Self::Encoding => Word::new(501),
             _ => Word::new(400),
@@ -88,7 +88,7 @@ pub struct Request<'a> {
 
 impl Request<'_> {
     /// The `Content-Length`, if the request gives one.
-    pub fn content_length_w(&self) -> Option<DWord> {
+    pub fn content_length(&self) -> Option<DWord> {
         self.content_length
     }
 
@@ -366,7 +366,7 @@ mod tests {
     #[test]
     fn content_length() {
         let with = |v: &str| alloc::format!("POST / HTTP/1.1\r\nHost: a\r\n{v}\r\n\r\n");
-        let len = |v: &str| parse_request(with(v).as_bytes()).map(|r| r.content_length_w());
+        let len = |v: &str| parse_request(with(v).as_bytes()).map(|r| r.content_length());
         let n = |n: i128| Ok(Some(DWord::new(n)));
         assert_eq!(len("Content-Length: 0"), n(0));
         assert_eq!(len("Content-Length: 12"), n(12));
@@ -392,12 +392,12 @@ mod tests {
     #[test]
     fn transfer_encoding() {
         let e = no(b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n");
-        assert_eq!((e, e.status_w()), (Refusal::Encoding, Word::new(501)));
+        assert_eq!((e, e.status()), (Refusal::Encoding, Word::new(501)));
         let e = no(
             b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n",
         );
-        assert_eq!((e, e.status_w()), (Refusal::LengthAndEncoding, Word::new(400)));
-        assert_eq!(Refusal::NoHost.status_w(), Word::new(400));
+        assert_eq!((e, e.status()), (Refusal::LengthAndEncoding, Word::new(400)));
+        assert_eq!(Refusal::NoHost.status(), Word::new(400));
     }
     #[test]
     fn space_in_a_header_name() {
@@ -411,7 +411,7 @@ mod tests {
             b"GET / HTTP/1.1\r\nHost: a\r\n Content-Length: 5\r\n\r\n",
         ] {
             let e = no(h);
-            assert_eq!((e, e.status_w()), (Refusal::SpaceInName, Word::new(400)), "{h:?}");
+            assert_eq!((e, e.status()), (Refusal::SpaceInName, Word::new(400)), "{h:?}");
         }
         assert_eq!(
             ok(b"GET / HTTP/1.1\r\nHost:a\r\nX-Y:\t z\r\n\r\n").host,
@@ -422,7 +422,7 @@ mod tests {
     fn a_folded_line_without_a_colon_is_refused() {
         let h = b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n 6\r\n\r\n";
         assert_eq!(
-            parse_request(h).map(|r| r.content_length_w()),
+            parse_request(h).map(|r| r.content_length()),
             Err(Refusal::SpaceInName)
         );
     }
@@ -431,15 +431,15 @@ mod tests {
         let e = no(
             b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nContent-Length: abc\r\n\r\n",
         );
-        assert_eq!((e, e.status_w()), (Refusal::LengthAndEncoding, Word::new(400)));
+        assert_eq!((e, e.status()), (Refusal::LengthAndEncoding, Word::new(400)));
     }
     #[test]
     fn every_refusal_but_encoding_is_a_400() {
         use Refusal::*;
         for r in [Malformed, SpaceInName, NoHost, TwoHosts, BadLength, LengthAndEncoding] {
-            assert_eq!(r.status_w(), Word::new(400), "{r:?}");
+            assert_eq!(r.status(), Word::new(400), "{r:?}");
         }
-        assert_eq!(Encoding.status_w(), Word::new(501));
+        assert_eq!(Encoding.status(), Word::new(501));
     }
 
     #[test]

@@ -11,7 +11,7 @@ trystd::main!(run);
 // Returning a code, not an io::Result, keeps core::fmt (which would say
 // the error) out: echo is a third of the size for it.
 fn run() -> Word {
-    Word::from(u8::from(say().is_err()))
+    Word::from(say().is_err())
 }
 
 fn say() -> io::Result<()> {

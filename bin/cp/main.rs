@@ -54,8 +54,8 @@ fn copy(from: &str, to: &str) -> bool {
     // mode would be readable (at umask 0 writable) by anyone for the whole
     // copy, and a descriptor taken then outlives a chmod afterwards. The
     // mode of a file that is there already is ignored, and kept.
-    let mode = what.mode_w().to_usize().map_or(Word::ZERO, |m| sys::len_w(m & index::UMASK_MAX));
-    let mut output = match OpenOptions::new().write(true).create(true).truncate(true).mode_w(mode).open(to) {
+    let mode = what.mode().to_usize().map_or(Word::ZERO, |m| sys::len(m & index::UMASK_MAX));
+    let mut output = match OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(to) {
         Ok(f) => f,
         Err(e) => return failed(to, e.description()),
     };
@@ -66,7 +66,7 @@ fn copy(from: &str, to: &str) -> bool {
     // original's permissions whole (a program stays one to run), less
     // setuid, setgid and sticky, as Unix's cp gives it.
     if new {
-        if let Err(e) = fs::set_permissions(to, fs::Permissions::from_mode_w(mode)) {
+        if let Err(e) = fs::set_permissions(to, fs::Permissions::from_mode(mode)) {
             return failed(to, e.description());
         }
     }

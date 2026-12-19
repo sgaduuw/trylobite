@@ -11,7 +11,7 @@ use trystd::prelude::*;
 
 /// Descriptor `fd` as a File that is never closed by dropping it.
 pub fn fd_file(fd: Word) -> ManuallyDrop<File> {
-    ManuallyDrop::new(File::from_fd(OwnedFd::from_raw_w(fd)))
+    ManuallyDrop::new(File::from_fd(OwnedFd::from_raw(fd)))
 }
 
 const OUT_MAX: usize = 120;

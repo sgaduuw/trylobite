@@ -13,8 +13,7 @@ use alloc::string::String;
 
 const WORD_MAX: i64 = 3_812_798_742_493;
 
-/// Numbers at the edges: of a digit, a u32 (where `num_right` changes
-/// how it divides), a word, and an i64.
+/// Numbers at the edges: of a digit, a u32, a word, and an i64.
 pub(super) const NUMS: [i64; 22] = [
     0,
     1,
@@ -44,26 +43,6 @@ pub(super) const WIDTHS: [usize; 8] = [0, 1, 2, 5, 13, 23, 24, 30];
 
 fn text(l: &Line) -> String {
     String::from(core::str::from_utf8(l.as_bytes()).unwrap())
-}
-
-#[test]
-fn num_writes_what_format_writes() {
-    for n in NUMS {
-        assert_eq!(text(Line::new().num(n)), format!("{n}"), "{n}");
-    }
-}
-
-/// Right-aligned as `{:>width}`, but never wider than 24 columns: the
-/// digits are put together in a 24-byte buffer.
-#[test]
-fn num_right_is_right_aligned_up_to_24_columns() {
-    for n in NUMS {
-        for w in WIDTHS {
-            let want = format!("{:>1$}", n, w.min(24));
-            assert_eq!(text(Line::new().num_right(n, w)), want, "{n} in {w}");
-        }
-    }
-    assert_eq!(text(Line::new().num_right(5, 30)), format!("{:>24}", 5));
 }
 
 /// Left-aligned as `{:<width}`, counting bytes, not characters.
@@ -101,15 +80,15 @@ fn millis_to_the_microsecond_below_4000_seconds() {
 
 #[test]
 fn error_writes_its_description() {
-    for e in [Error::from_raw(sys::E_NOENT), Error::new(ErrorKind::Other, "custom why")] {
+    for e in [Error::from_raw(sys::word::E_NOENT), Error::new(ErrorKind::Other, "custom why")] {
         assert_eq!(Line::new().error(&e).as_bytes(), e.description().as_bytes());
     }
     let e = Error::new(ErrorKind::Other, "custom why");
     assert_eq!(text(Line::new().str("x: ").error(&e)), "x: custom why");
-    // The kernel's one code with no name says its number, as Display
-    // does (#223); a code no one returns says none.
-    assert_eq!(text(Line::new().error(&Error::from_raw(sys::E_AGAIN))), "system error -27");
-    assert_eq!(text(Line::new().error(&Error::from_raw(-77))), "system error");
+    // The kernel's one code with no name says its number (#223); a code
+    // no one returns says none.
+    assert_eq!(text(Line::new().error(&Error::from_raw(sys::word::E_AGAIN))), "system error -27");
+    assert_eq!(text(Line::new().error(&Error::from_raw(Word::new(-77)))), "system error");
 }
 
 #[test]
@@ -131,10 +110,7 @@ fn bytes_str_and_byte_append() {
 fn what_overflows_the_line_is_dropped() {
     let fill = [b'x'; LINE_MAX - 3];
     let mut l = Line::new();
-    l.bytes(&fill).num_right(1234, 5);
-    assert_eq!(&l.as_bytes()[LINE_MAX - 3..], b" 12");
-    let mut l = Line::new();
-    l.bytes(&fill).num_right(-5, 0).str("abc");
+    l.bytes(&fill).emit(Word::new(-5)).str("abc");
     assert_eq!(&l.as_bytes()[LINE_MAX - 3..], b"-5a");
     let mut l = Line::new();
     l.bytes(&fill).str_left("ab", 6).str("z");

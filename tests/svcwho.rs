@@ -12,7 +12,7 @@ trystd::main!(run);
 
 fn run() -> Word {
     let label = env::args().nth(1).unwrap_or("");
-    let Ok(c) = users::cred_w(None) else { return Word::ONE };
+    let Ok(c) = users::cred(None) else { return Word::ONE };
     let mut line = Line::new();
     line.str("svcwho ").str(label);
     line.str(" uid=").emit(c.ruid).byte(b',').emit(c.euid).byte(b',').emit(c.suid);
@@ -24,7 +24,7 @@ fn run() -> Word {
         }
         line.emit(g);
     }
-    let root = users::setresuid_w(Some(users::ROOT_W), Some(users::ROOT_W), Some(users::ROOT_W));
+    let root = users::setresuid(Some(users::ROOT), Some(users::ROOT), Some(users::ROOT));
     line.str(if root.is_ok() { " root=became" } else { " root=refused" });
     line.str(" env=");
     for (k, (name, value)) in env::vars_bytes().iter().enumerate() {
@@ -33,5 +33,5 @@ fn run() -> Word {
         }
         line.bytes(name).byte(b'=').bytes(value);
     }
-    Word::from(u8::from(line.print().is_err()))
+    Word::from(line.print().is_err())
 }

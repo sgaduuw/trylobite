@@ -22,7 +22,7 @@ fn run() -> Word {
     let mut least = Word::MAX;
     loop {
         if let Ok(m) = fs::metadata(path) {
-            least = least.min(m.len_w());
+            least = least.min(m.len());
         }
         if OpenOptions::new().write(true).open(path).is_ok() || File::open(path).is_ok() {
             sayln!("modegrab: held");

@@ -28,7 +28,7 @@ fn run() -> Word {
         return Word::new(2);
     };
     let tally = Arc::new(Mutex::new(Tally {
-        primes: Word::from(u8::from(below > Word::new(2))), // 2, the one even prime
+        primes: Word::from(below > Word::new(2)), // 2, the one even prime
         harts: [false; 9],
     }));
     let mut handles = Vec::new();
@@ -39,7 +39,7 @@ fn run() -> Word {
         k += Word::ONE;
     }
     for h in handles {
-        let tid = h.id_w();
+        let tid = h.id();
         let found = match h.join() {
             Ok(found) => found,
             Err(_) => {
@@ -80,7 +80,7 @@ fn count(tally: &Mutex<Tally>, below: Word, k: Word, step: Word) -> Word {
             // Now and then, so the lock is taken while others work.
             let mut t = tally.lock().unwrap_or_else(PoisonError::into_inner);
             t.primes += batch;
-            if let Some(h) = (thread::hart_w() + Word::new(4)).to_usize().and_then(|h| t.harts.get_mut(h)) {
+            if let Some(h) = (thread::hart() + Word::new(4)).to_usize().and_then(|h| t.harts.get_mut(h)) {
                 *h = true;
             }
             batch = Word::ZERO;

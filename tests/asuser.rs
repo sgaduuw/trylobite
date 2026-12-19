@@ -19,7 +19,7 @@ fn run() -> Word {
         Line::new().str("usage: asuser UID GID COMMAND [ARG...]").eprint();
         return Word::new(2);
     };
-    let became = users::setgroups_w(&[]).and_then(|_| users::setgid_w(gid)).and_then(|_| users::setuid_w(uid));
+    let became = users::setgroups(&[]).and_then(|_| users::setgid(gid)).and_then(|_| users::setuid(uid));
     if let Err(e) = became {
         Line::new().str("asuser: ").error(&e).eprint();
         return Word::ONE;
@@ -30,7 +30,7 @@ fn run() -> Word {
         path = String::from("/bin/") + cmd;
     }
     match Command::new(&path).args(args).status() {
-        Ok(s) => s.code_w().unwrap_or(Word::ONE),
+        Ok(s) => s.code().unwrap_or(Word::ONE),
         Err(e) => {
             Line::new().str("asuser: ").str(cmd).str(": ").error(&e).eprint();
             Word::new(127)

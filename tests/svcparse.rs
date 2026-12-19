@@ -25,5 +25,5 @@ fn run() -> Word {
             line.str(" error=").str(why);
         }
     }
-    Word::from(u8::from(line.print().is_err()))
+    Word::from(line.print().is_err())
 }

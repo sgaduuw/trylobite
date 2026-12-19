@@ -11,7 +11,6 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt;
 use core::str::FromStr;
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -60,12 +59,6 @@ impl Ipv4Addr {
 #[cfg_attr(test, derive(Debug))]
 pub struct AddrParseError;
 
-impl fmt::Display for AddrParseError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("invalid IP address syntax")
-    }
-}
-
 impl FromStr for Ipv4Addr {
     type Err = AddrParseError;
 
@@ -98,26 +91,18 @@ pub struct SocketAddrV4 {
 pub type SocketAddr = SocketAddrV4;
 
 impl SocketAddrV4 {
-    pub const fn new(ip: Ipv4Addr, port: u16) -> SocketAddrV4 {
-        SocketAddrV4 { ip, port }
-    }
-
     pub const fn ip(&self) -> &Ipv4Addr {
         &self.ip
     }
 
-    pub const fn port(&self) -> u16 {
-        self.port
-    }
-
-    /// `new` in words: None for a port past 65,535 or below 0, rather
-    /// than the port it would be cut to.
-    pub fn new_w(ip: Ipv4Addr, port: Word) -> Option<SocketAddrV4> {
+    /// An address and port: None for a port past 65,535 or below 0,
+    /// rather than the port it would be cut to.
+    pub fn new(ip: Ipv4Addr, port: Word) -> Option<SocketAddrV4> {
         let port = port.to_u32()?.try_into().ok()?;
         Some(SocketAddrV4 { ip, port })
     }
 
-    pub fn port_w(&self) -> Word {
+    pub fn port(&self) -> Word {
         Word::new(self.port.into())
     }
 }
@@ -149,13 +134,13 @@ impl ToSocketAddrs for SocketAddrV4 {
 
 impl ToSocketAddrs for (Ipv4Addr, u16) {
     fn to_socket_addr(&self) -> io::Result<SocketAddrV4> {
-        Ok(SocketAddrV4::new(self.0, self.1))
+        Ok(SocketAddrV4 { ip: self.0, port: self.1 })
     }
 }
 
 impl ToSocketAddrs for (&str, u16) {
     fn to_socket_addr(&self) -> io::Result<SocketAddrV4> {
-        Ok(SocketAddrV4::new(host_address(self.0)?, self.1))
+        Ok(SocketAddrV4 { ip: host_address(self.0)?, port: self.1 })
     }
 }
 
@@ -210,7 +195,7 @@ impl TcpStream {
     pub fn connect<A: ToSocketAddrs>(addr: A) -> io::Result<TcpStream> {
         let peer = addr.to_socket_addr()?;
         let fd = IP.callu(sys::IP_CONNECT, &[peer.ip.0, peer.port as u32])?;
-        Ok(TcpStream::new(OwnedFd::from_raw(fd), peer))
+        Ok(TcpStream::new(OwnedFd::from_raw_i32(fd), peer))
     }
 
     fn new(fd: OwnedFd, peer: SocketAddrV4) -> TcpStream {
@@ -245,7 +230,7 @@ impl TcpStream {
     /// standard input (an inetd-style server, sbin/sshd -i). Its peer is
     /// not known: peer_addr says 0.0.0.0:0.
     pub fn from_fd(fd: OwnedFd) -> TcpStream {
-        TcpStream::new(fd, SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))
+        TcpStream::new(fd, SocketAddrV4 { ip: Ipv4Addr::UNSPECIFIED, port: 0 })
     }
 
     /// A read that waits this long with no data fails with TimedOut,
@@ -295,7 +280,7 @@ pub(crate) fn ticks_of(d: Option<Duration>) -> io::Result<u32> {
         .and_then(|m| m.checked_add((d.subsec_nanos() + k - Word::ONE) / k));
     match micros {
         Some(t) if t > Word::ZERO && t <= Word::new(i32::MAX as i64) => Ok(t.to_u32().unwrap_or(0)),
-        _ => Err(io::Error::from_raw(sys::E_INVAL)),
+        _ => Err(io::Error::from_raw(sys::word::E_INVAL)),
     }
 }
 
@@ -340,34 +325,29 @@ impl TcpListener {
     /// (`bind_with_limit` with 0). Its address part is ignored: the
     /// machine has one.
     pub fn bind<A: ToSocketAddrs>(addr: A) -> io::Result<TcpListener> {
-        TcpListener::bind_with_limit(addr, 0)
+        TcpListener::bind_with_limit(addr, Word::ZERO)
     }
 
     /// `bind`, with `limit` as the most connections the port may hold at
     /// once, accepted or not. ipd reserves that many entries for the
     /// port, so no other port can take them: 0 is the default, and
     /// `StorageFull` means the limits of all listeners would pass what
-    /// ipd may reserve.
-    pub fn bind_with_limit<A: ToSocketAddrs>(addr: A, limit: u32) -> io::Result<TcpListener> {
+    /// ipd may reserve. A limit no u32 holds is E_INVAL.
+    pub fn bind_with_limit<A: ToSocketAddrs>(addr: A, limit: Word) -> io::Result<TcpListener> {
+        let limit = limit.to_u32().ok_or(io::Error::from_raw(word::E_INVAL))?;
         let port = addr.to_socket_addr()?.port;
         if port == 0 {
-            return Err(io::Error::from_raw(sys::E_INVAL));
+            return Err(io::Error::from_raw(sys::word::E_INVAL));
         }
-        IP.call(sys::IP_LISTEN, &[port as i32, limit as i32])?;
+        IP.call_i32(sys::IP_LISTEN, &[port as i32, limit as i32])?;
         Ok(TcpListener { port })
-    }
-
-    /// `bind_with_limit` in words: a limit no u32 holds is E_INVAL.
-    pub fn bind_with_limit_w<A: ToSocketAddrs>(addr: A, limit: Word) -> io::Result<TcpListener> {
-        let limit = limit.to_u32().ok_or(io::Error::from_raw_w(word::E_INVAL))?;
-        TcpListener::bind_with_limit(addr, limit)
     }
 
     /// Wait for a connection (IP_ACCEPT): it and where it comes from.
     pub fn accept(&self) -> io::Result<(TcpStream, SocketAddrV4)> {
-        let fd = IP.call(sys::IP_ACCEPT, &[])?;
-        let peer = SocketAddrV4::new(Ipv4Addr(sys::more(0) as u32), sys::more(1) as u16);
-        Ok((TcpStream::new(OwnedFd::from_raw(fd), peer), peer))
+        let fd = IP.call_i32(sys::IP_ACCEPT, &[])?;
+        let peer = SocketAddrV4 { ip: Ipv4Addr(sys::more_i32(0) as u32), port: sys::more_i32(1) as u16 };
+        Ok((TcpStream::new(OwnedFd::from_raw_i32(fd), peer), peer))
     }
 
     /// The connections as they come.
@@ -376,13 +356,13 @@ impl TcpListener {
     }
 
     pub fn local_addr(&self) -> io::Result<SocketAddrV4> {
-        Ok(SocketAddrV4::new(local_address()?, self.port))
+        Ok(SocketAddrV4 { ip: local_address()?, port: self.port })
     }
 }
 
 impl Drop for TcpListener {
     fn drop(&mut self) {
-        let _ = IP.call(sys::IP_LISTEN, &[0, 0]);
+        let _ = IP.call_i32(sys::IP_LISTEN, &[0, 0]);
     }
 }
 
@@ -414,7 +394,7 @@ impl UdpSocket {
     /// Take the port of `addr` (IP_BIND), or a free one with port 0, in
     /// place of any UDP port this process had.
     pub fn bind<A: ToSocketAddrs>(addr: A) -> io::Result<UdpSocket> {
-        let port = IP.call(sys::IP_BIND, &[addr.to_socket_addr()?.port as i32])?;
+        let port = IP.call_i32(sys::IP_BIND, &[addr.to_socket_addr()?.port as i32])?;
         Ok(UdpSocket {
             port: port as u16,
             timeout: 0,
@@ -422,39 +402,31 @@ impl UdpSocket {
     }
 
     pub fn local_addr(&self) -> io::Result<SocketAddrV4> {
-        Ok(SocketAddrV4::new(local_address()?, self.port))
+        Ok(SocketAddrV4 { ip: local_address()?, port: self.port })
     }
 
     /// Wait at most this many ticks in `recv_from` (TimedOut after), or
     /// for ever with None. std's takes a Duration; the machine counts
-    /// time in ticks of its time CSR.
-    pub fn set_read_timeout_ticks(&mut self, ticks: Option<u32>) -> io::Result<()> {
+    /// time in ticks of its time CSR. 0, or past 2^31 - 1, is E_INVAL.
+    pub fn set_read_timeout_ticks(&mut self, ticks: Option<Word>) -> io::Result<()> {
         self.timeout = match ticks {
             None => 0,
-            Some(0) => return Err(io::Error::from_raw(sys::E_INVAL)),
-            Some(t) => i32::try_from(t).map_err(|_| io::Error::from_raw(sys::E_INVAL))?,
+            Some(t) => t.to_i32().filter(|&t| t > 0).ok_or(io::Error::from_raw(word::E_INVAL))?,
         };
         Ok(())
-    }
-
-    /// `set_read_timeout_ticks` in words: past an i32 is E_INVAL, as there.
-    pub fn set_read_timeout_ticks_w(&mut self, ticks: Option<Word>) -> io::Result<()> {
-        let inval = || io::Error::from_raw_w(word::E_INVAL);
-        let ticks = ticks.map(|t| t.to_u32().ok_or_else(inval)).transpose()?;
-        self.set_read_timeout_ticks(ticks)
     }
 
     /// Send `buf` (at most DATAGRAM_MAX bytes) to `addr`: how many bytes.
     pub fn send_to<A: ToSocketAddrs>(&self, buf: &[u8], addr: A) -> io::Result<usize> {
         let to = addr.to_socket_addr()?;
         if buf.len() > DATAGRAM_MAX {
-            return Err(io::Error::from_raw(sys::E_INVAL));
+            return Err(io::Error::from_raw(sys::word::E_INVAL));
         }
         let mut out = [0u8; HEADER + DATAGRAM_MAX];
         out[..4].copy_from_slice(&to.ip.octets());
         out[4..6].copy_from_slice(&to.port.to_be_bytes());
         out[HEADER..HEADER + buf.len()].copy_from_slice(buf);
-        IP.call(
+        IP.call_i32(
             sys::IP_SEND,
             &[out.as_ptr() as i32, (HEADER + buf.len()) as i32],
         )?;
@@ -465,17 +437,17 @@ impl UdpSocket {
     /// where it came from. One longer than `buf` is cut short.
     pub fn recv_from(&self, buf: &mut [u8]) -> io::Result<(usize, SocketAddrV4)> {
         let mut got = [0u8; HEADER + DATAGRAM_MAX];
-        let n = IP.call(
+        let n = IP.call_i32(
             sys::IP_RECEIVE,
             &[got.as_mut_ptr() as i32, got.len() as i32, self.timeout],
         )? as usize;
         if n < HEADER {
-            return Err(io::Error::from_raw(sys::E_IO));
+            return Err(io::Error::from_raw(sys::word::E_IO));
         }
-        let from = SocketAddrV4::new(
-            Ipv4Addr(u32::from_be_bytes([got[0], got[1], got[2], got[3]])),
-            u16::from_be_bytes([got[4], got[5]]),
-        );
+        let from = SocketAddrV4 {
+            ip: Ipv4Addr(u32::from_be_bytes([got[0], got[1], got[2], got[3]])),
+            port: u16::from_be_bytes([got[4], got[5]]),
+        };
         let len = (n - HEADER).min(buf.len());
         buf[..len].copy_from_slice(&got[HEADER..HEADER + len]);
         Ok((len, from))
@@ -485,8 +457,8 @@ impl UdpSocket {
 /// The interface's Ethernet address, from the network server
 /// (NT_ADDRESS), as six octets.
 pub fn mac_address() -> io::Result<[u8; 6]> {
-    sys::NET.call(sys::NT_ADDRESS, &[])?;
-    let (hi, lo) = (sys::more(0) as u32, sys::more(1) as u32);
+    sys::NET.call_i32(sys::NT_ADDRESS, &[])?;
+    let (hi, lo) = (sys::more_i32(0) as u32, sys::more_i32(1) as u32);
     let [_, a, b, c] = hi.to_be_bytes();
     let [_, d, e, f] = lo.to_be_bytes();
     Ok([a, b, c, d, e, f])
@@ -511,11 +483,11 @@ pub struct IpConfig {
 
 /// The IP server's address, prefix length and gateway (IP_ADDRESS).
 pub fn config() -> io::Result<IpConfig> {
-    IP.call(sys::IP_ADDRESS, &[])?;
-    let gateway = Ipv4Addr(sys::more(2) as u32);
+    IP.call_i32(sys::IP_ADDRESS, &[])?;
+    let gateway = Ipv4Addr(sys::more_i32(2) as u32);
     Ok(IpConfig {
-        address: Ipv4Addr(sys::more(0) as u32),
-        prefix: sys::more(1) as u8,
+        address: Ipv4Addr(sys::more_i32(0) as u32),
+        prefix: sys::more_i32(1) as u8,
         gateway: (!gateway.is_unspecified()).then_some(gateway),
     })
 }
@@ -530,25 +502,21 @@ pub fn set_config(config: IpConfig) -> io::Result<()> {
 
 /// Send an ICMP echo request numbered `seq` to `to` and wait up to
 /// `wait` ticks for its reply (IP_PING): the ticks it took. TimedOut
-/// when none came, ResourceBusy while another ping is under way.
-pub fn ping(to: Ipv4Addr, seq: u16, wait: u32) -> io::Result<u32> {
-    IP.callu(sys::IP_PING, &[to.0, seq as u32, wait]).map(|t| t as u32)
-}
-
-/// `ping` in words: a number past 65,535 or a wait no u32 holds is
-/// E_INVAL, rather than the one it would be cut to.
-pub fn ping_w(to: Ipv4Addr, seq: Word, wait: Word) -> io::Result<Word> {
-    let seq = seq.to_u32().and_then(|s| s.try_into().ok());
+/// when none came, ResourceBusy while another ping is under way. A
+/// number past 65,535 or a wait no u32 holds is E_INVAL, rather than
+/// the one it would be cut to.
+pub fn ping(to: Ipv4Addr, seq: Word, wait: Word) -> io::Result<Word> {
+    let seq = seq.to_u32().filter(|&s| s <= 65_535);
     match (seq, wait.to_u32()) {
-        (Some(seq), Some(wait)) => ping(to, seq, wait).map(|t| Word::new(t.into())),
-        _ => Err(io::Error::from_raw_w(word::E_INVAL)),
+        (Some(seq), Some(wait)) => IP.callu(sys::IP_PING, &[to.0, seq, wait]).map(|t| Word::new((t as u32).into())),
+        _ => Err(io::Error::from_raw(word::E_INVAL)),
     }
 }
 
 // --- names ----------------------------------------------------------------------
 
 const DNS_PORT: u16 = 53;
-const DNS_WAIT: u32 = 200_000; // ticks to wait for each answer,
+const DNS_WAIT: Word = Word::new(200_000); // ticks to wait for each answer,
 const DNS_TRIES: usize = 3; // and how many times to ask
 const DNS_MAX: usize = 512; // octets DNS over UDP carries
 
@@ -573,12 +541,12 @@ pub fn host_address(host: &str) -> io::Result<Ipv4Addr> {
 
 /// The name server resolvers ask (IP_NAMESERVER), None if there is none.
 pub fn nameserver() -> io::Result<Option<Ipv4Addr>> {
-    let pid = IP.pid()?;
-    let r = sys::call(sys::SYS_CALL, &[pid, sys::IP_NAMESERVER, sys::NS_KEEP]);
+    let pid = IP.pid_i32()?;
+    let r = sys::call_i32(sys::SYS_CALL, &[pid, sys::IP_NAMESERVER, sys::NS_KEEP]);
     // An address of 2^31 or more comes back below 0 as an i32; only the
     // few numbers just below 0 are errors.
     if (sys::E_RESET..0).contains(&r) {
-        return Err(io::Error::from_raw(r));
+        return Err(io::Error::from_raw(sys::from_i32(r)));
     }
     Ok((r != 0).then_some(Ipv4Addr(r as u32)))
 }
@@ -586,12 +554,12 @@ pub fn nameserver() -> io::Result<Option<Ipv4Addr>> {
 /// Make `server` the name server resolvers ask, or have none
 /// (IP_NAMESERVER).
 pub fn set_nameserver(server: Option<Ipv4Addr>) -> io::Result<()> {
-    let pid = IP.pid()?;
+    let pid = IP.pid_i32()?;
     let to = server.unwrap_or(Ipv4Addr::UNSPECIFIED).0;
     let r = sys::callu(sys::SYS_CALL, &[pid as u32, sys::IP_NAMESERVER as u32, to]);
     // What comes back is the old address, which may look negative.
     if (sys::E_RESET..0).contains(&r) {
-        return Err(io::Error::from_raw(r));
+        return Err(io::Error::from_raw(sys::from_i32(r)));
     }
     Ok(())
 }
@@ -618,7 +586,7 @@ pub fn lookup_host_at(name: &str, server: Ipv4Addr) -> io::Result<Vec<Ipv4Addr>>
         }
         loop {
             match socket.recv_from(&mut got) {
-                Ok((n, from)) if from == SocketAddrV4::new(server, DNS_PORT) => {
+                Ok((n, from)) if from == (SocketAddrV4 { ip: server, port: DNS_PORT }) => {
                     if let Some(answer) = dns_answer(&query, &got[..n]) {
                         return answer;
                     }

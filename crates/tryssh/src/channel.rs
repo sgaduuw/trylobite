@@ -155,7 +155,7 @@ pub fn parse_data(p: &[u8]) -> io::Result<(B32, bool, Vec<u8>)> {
 
 /// An exit code as exit-status's uint32 (RFC 4254, 6.10): a negative one
 /// as an i32's two's complement, as it went before, and one no i32 holds
-/// as 1, as `process::exit_w` exits it.
+/// as 1, as `process::exit` exits it.
 pub fn status_of(code: Word) -> B32 {
     let code = if code >= -I32_TOP && code < I32_TOP { code } else { Word::ONE };
     let unsigned = if code < Word::ZERO { code + U32_SPAN } else { code };

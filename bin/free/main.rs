@@ -13,12 +13,12 @@ use trystd::{os, sys};
 trystd::main!(run);
 
 fn run() -> Word {
-    Word::from(u8::from(say().is_err()))
+    Word::from(say().is_err())
 }
 
 fn say() -> io::Result<()> {
     let info = os::info();
-    let (total, free) = (info.pages_w(), info.free_pages_w());
+    let (total, free) = (info.pages(), info.free_pages());
     let mut line = Line::new();
     line.str("               total        used        free").print()?;
     for (unit, label) in [(Word::ONE, "pages:  "), (sys::word::PAGE, "trytes: ")] {

@@ -64,13 +64,13 @@ pub struct JoinHandle<T> {
 impl<T> JoinHandle<T> {
     /// Wait for the thread to end, and take what its closure returned.
     pub fn join(mut self) -> io::Result<T> {
-        let r = sys::call(sys::SYS_JOIN, &[self.tid, sys::JOIN_WAIT]);
-        sys::check(r)?;
+        let r = sys::call_i32(sys::SYS_JOIN, &[self.tid, sys::JOIN_WAIT]);
+        sys::check_i32(r)?;
         self.stack = None; // it has gone: its stack is free
         reap();
         // SAFETY: SYS_JOIN has seen the thread end, after its one write to
         // the cell, and its clone of the Arc went with its closure.
-        unsafe { (*self.packet.value.get()).take() }.ok_or(io::Error::from_raw(sys::E_NOCHILD))
+        unsafe { (*self.packet.value.get()).take() }.ok_or(io::Error::from_raw(sys::word::E_NOCHILD))
     }
 
     /// Whether the thread has ended (its closure has returned).
@@ -79,7 +79,7 @@ impl<T> JoinHandle<T> {
     }
 
     /// The thread's number, as the kernel's calls (and ps) know it.
-    pub fn id_w(&self) -> Word {
+    pub fn id(&self) -> Word {
         sys::from_i32(self.tid)
     }
 }
@@ -104,7 +104,7 @@ fn poisoned() -> ! {
 /// Give back the slots and stacks of loose threads that have ended.
 fn reap() {
     let mut loose = LOOSE.lock().unwrap_or_else(|_| poisoned());
-    loose.retain(|&(tid, _)| sys::call(sys::SYS_JOIN, &[tid, sys::JOIN_POLL]) == sys::E_BUSY);
+    loose.retain(|&(tid, _)| sys::call_i32(sys::SYS_JOIN, &[tid, sys::JOIN_POLL]) == sys::E_BUSY);
 }
 
 /// A thread's settings before it starts, as std's `Builder`.
@@ -121,9 +121,8 @@ impl Builder {
 
     /// Its stack, in trytes, at least 729. There is no guard page below
     /// it, so a thread that runs past it writes over the heap: one that
-    /// prints with `eprint!`, `eprintln!` or `io::Line` needs some 520
-    /// trytes for the line's buffer, plus core::fmt's frames for the
-    /// macros (not measured against 729).
+    /// prints with `say!` and its family, or an `io::Line`, needs some
+    /// 520 trytes for the line's buffer.
     pub fn stack_size(mut self, trytes: usize) -> Builder {
         self.stack = trytes.max(MIN_STACK);
         self
@@ -153,7 +152,7 @@ impl Builder {
         let entry = entry_of(&main);
         let mut stack: Vec<u8> = Vec::new();
         if stack.try_reserve_exact(self.stack).is_err() {
-            return Err(io::Error::from_raw(sys::E_NOMEM));
+            return Err(io::Error::from_raw(sys::word::E_NOMEM));
         }
         // Only the thread's own words need a value to start with: the
         // rest of a large stack would cost a store per tryte for nothing.
@@ -166,7 +165,7 @@ impl Builder {
         let own = (base + 1).div_ceil(3) * 3;
         let top = (base + self.stack - 1) / 3 * 3;
         let arg = Box::into_raw(Box::new(main));
-        let tid = sys::call(
+        let tid = sys::call_i32(
             sys::SYS_THREAD,
             &[entry as usize as i32, top as i32, arg as i32, own as i32],
         );
@@ -174,7 +173,7 @@ impl Builder {
             // SAFETY: `arg` is the Box given up just above, and no thread
             // started to take it.
             drop(unsafe { Box::from_raw(arg) });
-            return Err(io::Error::from_raw(tid));
+            return Err(io::Error::from_raw(sys::from_i32(tid)));
         }
         Ok(JoinHandle {
             tid,
@@ -199,7 +198,7 @@ extern "C" fn start<M: FnOnce()>(arg: usize) -> ! {
     let main = unsafe { Box::from_raw(arg as *mut M) };
     main();
     loop {
-        sys::call(sys::SYS_TEXIT, &[0]);
+        sys::call_i32(sys::SYS_TEXIT, &[0]);
     }
 }
 
@@ -218,7 +217,7 @@ where
     match Builder::new().spawn(f) {
         Ok(h) => h,
         Err(e) => {
-            crate::eprintln!("thread::spawn: {e}");
+            crate::esayln!("thread::spawn: ", &e);
             crate::abort()
         }
     }
@@ -261,27 +260,19 @@ pub fn with_stack<F: FnOnce() -> R, R>(trytes: usize, f: F) -> R {
 
 /// Let another thread or process run.
 pub fn yield_now() {
-    sys::call(sys::SYS_YIELD, &[]);
+    sys::call_i32(sys::SYS_YIELD, &[]);
 }
 
 /// The calling thread's number (SYS_GETTID): the process's number in
 /// its first thread.
-pub fn current_id() -> i32 {
-    sys::call(sys::SYS_GETTID, &[])
-}
-
-pub fn current_id_w() -> Word {
-    sys::from_i32(current_id())
+pub fn current_id() -> Word {
+    sys::from_i32(sys::call_i32(sys::SYS_GETTID, &[]))
 }
 
 /// The hart running the calling thread just now (SYS_HART), which may
 /// change at any time slice: for showing that threads run in parallel.
-pub fn hart() -> i32 {
-    sys::call(sys::SYS_HART, &[])
-}
-
-pub fn hart_w() -> Word {
-    sys::from_i32(hart())
+pub fn hart() -> Word {
+    sys::from_i32(sys::call_i32(sys::SYS_HART, &[]))
 }
 
 unsafe extern "C" {
@@ -313,23 +304,17 @@ pub fn sleep(d: crate::time::Duration) {
         } else {
             secs * Word::new(1_000_000) + left.subsec_micros()
         };
-        sleep_ticks(ticks.max(Word::ONE).to_u32().unwrap_or(1));
+        // 1 to 2^31 - 1, which start.s takes as it is.
+        // SAFETY: the start code reads the time and its argument, in
+        // registers only, and sleeps (SYS_SLEEP): no memory is touched.
+        unsafe { raw_sleep_ticks(ticks.max(Word::ONE).to_u32().unwrap_or(1)) }
     }
 }
 
 /// Wait at least `ticks` ticks of the time CSR (SYS_SLEEP), this thread
 /// alone: steps of the machine, about a million a second while it idles
 /// with a live console (detrytus platform.md, Time), and as fast as it
-/// runs otherwise. `sleep` waits real time.
-pub fn sleep_ticks(ticks: u32) {
-    // At most 2^31 - 1, which start.s takes as it is.
-    // SAFETY: the start code reads the time and its argument, in
-    // registers only, and sleeps (SYS_SLEEP): no memory is touched.
-    unsafe { raw_sleep_ticks(ticks.min(i32::MAX as u32)) }
-}
-
-/// `sleep_ticks` in words, whole: past 2^31 - 1 ticks too, which
-/// `sleep_ticks` cuts to that. One below 1 does not sleep.
-pub fn sleep_ticks_w(ticks: Word) {
-    sys::sleep_until_w(sys::ticks_w() + DWord::from(ticks));
+/// runs otherwise. `sleep` waits real time. One below 1 does not sleep.
+pub fn sleep_ticks(ticks: Word) {
+    sys::sleep_until(sys::ticks() + DWord::from(ticks));
 }

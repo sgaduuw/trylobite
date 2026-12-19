@@ -509,6 +509,14 @@ impl From<Trit> for Word {
     }
 }
 
+/// A truth as 1 or 0, as an exit code or a count takes it.
+impl From<bool> for Word {
+    #[inline]
+    fn from(b: bool) -> Word {
+        Word(i64::from(b))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -535,6 +543,11 @@ mod tests {
     fn an_unchecked_word_out_of_range_aborts_in_tests() {
         // SAFETY: none; the value is out of range on purpose.
         let _ = unsafe { Word::from_i64_unchecked(WORD_MAX + 1) };
+    }
+
+    #[test]
+    fn a_truth_is_one_or_zero() {
+        assert_eq!((Word::from(true), Word::from(false)), (Word::ONE, Word::ZERO));
     }
 
     #[test]
