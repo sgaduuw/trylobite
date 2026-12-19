@@ -542,17 +542,17 @@ pub fn copy<R: Read + ?Sized, W: Write + ?Sized>(reader: &mut R, writer: &mut W)
 
 /// Read from descriptor `fd` into `buf`.
 pub(crate) fn read_fd(fd: i32, buf: &mut [u8]) -> Result<usize> {
-    let n = sys::call_i32(
-        sys::SYS_READ,
-        &[fd, buf.as_mut_ptr() as i32, buf.len() as i32],
-    );
-    sys::check_i32(n).map(|n| n as usize)
+    // SAFETY: trysys's entry passes the three registers to the kernel,
+    // which writes at most `buf.len()` bytes of `buf`, ours to write.
+    let n = unsafe { trysys::read(fd, buf.as_mut_ptr(), buf.len()) };
+    usize::try_from(n).map_err(|_| Error::from_raw(-sys::len(n.unsigned_abs())))
 }
 
 /// Write to descriptor `fd` from `buf`.
 pub(crate) fn write_fd(fd: i32, buf: &[u8]) -> Result<usize> {
-    let n = sys::call_i32(sys::SYS_WRITE, &[fd, buf.as_ptr() as i32, buf.len() as i32]);
-    sys::check_i32(n).map(|n| n as usize)
+    // SAFETY: as `read_fd`'s; the kernel only reads `buf`.
+    let n = unsafe { trysys::write(fd, buf.as_ptr(), buf.len()) };
+    usize::try_from(n).map_err(|_| Error::from_raw(-sys::len(n.unsigned_abs())))
 }
 
 /// The size of the terminal behind standard output, as `(columns, rows)`,
@@ -567,16 +567,22 @@ pub fn terminal_size() -> Option<(usize, usize)> {
 /// Whether descriptor `fd` is the console, as Unix's isatty: only the
 /// console answers IO_WINSIZE.
 pub fn is_terminal(fd: i32) -> bool {
-    sys::call_i32(sys::SYS_IOCALL, &[fd, sys::IO_WINSIZE, 0, 0]) >= 0
+    winsize(fd) >= Word::ZERO
+}
+
+/// IO_WINSIZE on descriptor `fd`: its answer, the rows and columns in
+/// the call's further words.
+fn winsize(fd: i32) -> Word {
+    sys::call(sys::word::SYS_IOCALL, &[sys::from_i32(fd), sys::word::IO_WINSIZE])
 }
 
 /// The same for descriptor `fd` (IO_WINSIZE).
 pub fn terminal_size_of(fd: i32) -> Option<(usize, usize)> {
-    if sys::call_i32(sys::SYS_IOCALL, &[fd, sys::IO_WINSIZE, 0, 0]) < 0 {
+    if winsize(fd) < Word::ZERO {
         return None;
     }
-    let (rows, columns) = (sys::more_i32(0), sys::more_i32(1));
-    (rows > 0 && columns > 0).then_some((columns as usize, rows as usize))
+    let (rows, columns) = (sys::more(0).to_usize()?, sys::more(1).to_usize()?);
+    (rows > 0 && columns > 0).then_some((columns, rows))
 }
 
 // --- standard input, output and error -------------------------------------------

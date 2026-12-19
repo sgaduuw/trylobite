@@ -62,6 +62,7 @@ The plan offered ten decisions. The owner replaced the first and accepted the re
 32. **In PR 8b, `read`, `write` and `brk` become trysys entries (the owner, 2026-12-18; option A, `brk` confirmed).** Each passes its arguments in registers, as the start code's do, so check 2 holds with one exception, decision 19's `sleep_ticks`. Option B, `read` and `write` left on the start code, was the quick fix: it keeps the steps (+0.37%) but leaves three exceptions to check 2 (PR 8b, below).
 33. **PR 8b stacks on PR 8 and starts once PR 8 is reported (the owner, 2026-12-18).** Its benchmark is measured against PR 8's head. The work on `feat/223-pr8b-trysys` (98c0c8b) is material, not its base.
 34. **The library's own i32 forms take an `_i32` suffix (the owner, 2026-12-18).** Where a twin's std name would collide with a crate-private form PR 8 keeps for the start code (`sys::call_i32`, `Server::pid_i32`, `OwnedFd::raw_i32`, ...; step 2 lists them), that form takes the suffix. PR 8b deletes every `_i32`.
+35. **In PR 8b, trysys declares `read`, `write` and `brk` with their register types (the owner, 2026-12-19).** The owner's rule: measure trystd holding descriptors as `Word` (`OwnedFd(Word)`, `read_fd(Word)`), with trysys's three taking and giving words and one `to_i32` inside; take it if `make benchmark` is within 1% of PR 8's head and `bin/su` keeps its page, else declare the entries in trysys's `unsafe extern "C"` block, as `pub fn read(fd: i32, buf: *mut u8, n: usize) -> isize` and the like, which trystd calls with the `i32` and `usize` it holds. Measured against PR 8's head (c74a49b: 154,226,751 steps, `su` 29,224 trytes), fresh caches: words, 155,488,663 (+0.82%), `su` 29,592, 66 past its page, so not taken; the extern entries, 153,970,026 on two runs (-0.17%), `su` 29,416 with 110 to spare. Moving descriptors to words waits for a faster translator, beside #112, as #336. Every word conversion is the cost: the first `Word`-typed wrappers, converting an `i32` descriptor in and an `isize` out, came to 158,120,677 (+2.5%).
 
 Settled elsewhere, recorded here:
 - `bin/rfact` moves to `DWord` and prints up to 25! instead of 34! (the spec). Its usage message says 25, and `tests/test_rust.py` changes with it. The column stays 39 wide, so lines 1! to 20! are unchanged.
@@ -359,10 +360,15 @@ What PR 8 left (decision 31), at its head: outside `sys.rs`, 67 calls through `c
 
 **`brk`.** The heap's `brk` (`heap.rs`) went past trysys at the base already, calling the start code in registers, so check 2 did not hold to the letter before #223. A moves it with `read` and `write`.
 
-- [ ] **Step 1:** `read`, `write` and `brk` as trysys entries, with a test each that goes red when the entry is wrong.
-- [ ] **Step 2:** Port the sites above, module by module, then delete the `_i32` forms and the start code's entries.
-- [ ] **Step 3:** Check 2: every call through trysys but `sleep_ticks`. The baseline, docs/rust-subset.md's recorded exceptions, docs/kernel.md, CONTEXT.md.
-- [ ] **Step 4:** Run the gate and measure against PR 8's head (154,226,750), within 1%.
+- [x] **Step 1:** `read`, `write` and `brk` as trysys entries, with a test each that goes red when the entry is wrong.
+  - Seen red: `read_fd`'s error with its sign flipped (`cat d` says "error 7", not "is a directory", `tests/test_shell_files.py`), and a heap that never grows (`sh` says nothing). Not seen: the read entry without its E_INTR retry passes every signal, console and shell test. That retry is the start code's, unchanged since before #223, so the gap is older than this PR: #337.
+- [x] **Step 2:** Port the sites above, module by module, then delete the `_i32` forms and the start code's entries.
+- [x] **Step 3:** Check 2: every call through trysys but `sleep_ticks`. The baseline, docs/rust-subset.md's recorded exceptions, docs/kernel.md, CONTEXT.md.
+- [x] **Step 4:** Run the gate and measure against PR 8's head (154,226,750), within 1%.
+  - Against c74a49b, PR 8 rebased onto 8bfac25 (154,226,751): 153,970,026 steps on two fresh-cache runs, -0.17%. Rebased onto main at 07ccaa2, #335's merge, with the detrytus pin at 1aa3b18 (#334): the same, on both sides, steps and every size. All 104 programs 2,095,444 trytes, +36,436 (the six words every other call stores), -16,556 against 8bfac25; no program of `bin/` or `sbin/` ends in a later page. `redges` and `rsig` take back the page PR 8 saved them (decision 9). A hand-made `Group::Of` past an `i32` stays E_NOPROC, as PR 8's pin holds; the port first handed it to the kernel whole, which answered E_INVAL.
+  - After the review's follow-ups: 153,970,196 steps on two fresh-cache runs, -0.17%; all 104 programs 2,095,708 trytes, +264 on the above, `tcpfill` +96 the most and `bin/sh` +72 of `bin/` and `sbin/`; `su` 29,432, 94 to spare.
+  - One output changes: `TcpListener::bind_with_limit` with a limit from 2^31 to 2^32 - 1 gave E_INVAL, because the start code cut it to an i32. It now reaches ipd, which gives E_NOSPC, as its doc says. Pinned in `tests/redges.rs` (`net_words`).
+  - Check 2 holds: the start code makes two calls, `sleep_ticks` (decision 19) and `_start`'s SYS_EXIT once `main` returns.
 
 ## Review focus
 

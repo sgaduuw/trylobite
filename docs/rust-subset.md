@@ -132,7 +132,7 @@ last after #223 (2026-12-18).
 |---|---|---|---|---|---|
 | `dyn-trait` | each `dyn Trait` type, in a `Box`, a reference or anywhere | forbidden | vtables, trait objects and their coercions are a large piece of a compiler, and static dispatch says the same without them | a generic, or an enum of the cases | 0 |
 | `float` | each `f32`/`f64` type and each float literal | forbidden | Rust's `f32` and `f64` are binary IEEE floats, which detrytus runs on a coprocessor device rather than its own ternary floats (detrytus `docs/rust.md`, Floating point), and trylobite does not map it (docs/kernel.md); printing them takes a seventh of the `core` items trylobite reaches (The measurement). The rule sees the source only, not what `core` brings in (`Duration::as_secs_f64`): every build passes `detrytus ll --no-binary-float`, which refuses any code that would use the coprocessor, and that is the guarantee (`tests/test_float.py`, `rsecs`) | trynum's `Float`, the machine's ternary floats; or ternary fixed point, or a `Word` count of small units | 0 |
-| `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32`/`B64` where binary | 582 in 34 files |
+| `int-binary` | each `i8 i16 i32 i64 i128 isize u16 u32 u64 u128` as a type, a cast, a path's first segment (`i64::MAX`) or a literal suffix (`5u32`) | forbidden | the integer rule, above | the ternary types, or `B32`/`B64` where binary | 445 in 31 files |
 | `fmt-macro` | each `format!`, `format_args!`, `write!` and `writeln!`, and each `print!`, `println!`, `eprint!` and `eprintln!` | forbidden | the `core::fmt` machinery behind them is the largest module of `core` that trylobite reaches | `say!`, `sayln!`, `esay!` and `esayln!` (Printing, below) | 0 |
 | `core-fmt` | each path through `core::fmt`, `alloc::fmt` or `std::fmt`, `use` items included, and each path that starts with a name a `use` binds to that module or to an item in it (`fmt::Result` after `use core::fmt;`) | forbidden | as `fmt-macro`: a `Display` impl or a `fmt::Write` bound pulls in the same machinery | as `fmt-macro` | 0 |
 | `derive-debug` | each `Debug` in a `#[derive(...)]` | `Debug` only in the host test build, as `#[cfg_attr(test, derive(Debug))]`; a plain derive is outside the subset | `Debug` is `core::fmt`; see `derive-debug`, below | `#[cfg_attr(test, derive(Debug))]` on the type; never a plain derive | 0 |
@@ -458,19 +458,15 @@ baseline after #223, and why (the plans,
   (#223, decision 6): `ssh` (4), `sshd` (6),
   `httpd` (3, the cache's bodies since #293), `rthreads` (2), and the tests `rclone` (2) and
   `rstd` (3).
-- **`trystd`'s own binary values** (`int-binary`, 241 in 14 files).
-  Every binary form that had a word twin went in #223, and the word
-  forms took std's names. Most of what is left is the library's own
-  calls through the start code's `sys`, `sysu`, `sys_more` and
-  `word_at` (`lib/rust-start.s`), which take and give `i32`s: the
-  crate-private `_i32` forms in `sys.rs` and `fs.rs` and their callers
-  across the crate. #223's PR 8b moves those calls to trysys and deletes
-  the forms (the plan, decisions 31 and 32). The rest is binary where it
-  meets a binary interface or keeps a binary value inside: `main`'s
-  `i32` exit code (`lib.rs`, `process.rs`), IPv4 addresses and ports
-  (`net.rs`), the futex's lock word (`sync.rs`), signal sets as bits
-  (`signal.rs`), the start code's `u32` sleep (`thread.rs`, #223
-  decision 19) and alarm (`signal.rs`), the process number cache
+- **`trystd`'s own binary values** (`int-binary`, 103 in 11 files).
+  Every binary form that had a word twin went in #223, the word forms
+  took std's names, and the library's calls went through trysys (PR 8b).
+  What is left is binary where it meets a binary interface or keeps a
+  binary value inside: `main`'s `i32` exit code (`lib.rs`,
+  `process.rs`), a descriptor or error number kept as an `i32` (`io.rs`,
+  `fs.rs`), IPv4 addresses and ports (`net.rs`), the futex's lock word
+  (`sync.rs`), signal sets as bits (`signal.rs`), the start code's `u32`
+  sleep (`thread.rs`, #223 decision 19), the process number cache
   (`sys.rs`), `os::State`'s number (`os.rs`), and `Utc`'s calendar,
   worked out in an `i64` (`time.rs`). A few are public with no word form
   yet: `io::is_terminal`, `io::terminal_size_of`,

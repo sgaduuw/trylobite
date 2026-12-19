@@ -13,6 +13,8 @@ use core::cell::UnsafeCell;
 use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+use trynum::Word;
+
 use crate::sys;
 
 pub use alloc::sync::{Arc, Weak};
@@ -21,15 +23,14 @@ pub use core::sync::atomic;
 /// Sleep while the u32 at `word` is `value` (FUTEX_WAIT); a wake, or a
 /// value that has changed already, returns.
 pub(crate) fn futex_wait(word: &AtomicU32, value: u32) {
-    sys::call_i32(
-        sys::SYS_FUTEX,
-        &[word.as_ptr() as i32, sys::FUTEX_WAIT, value as i32],
-    );
+    let args = [sys::len(word.as_ptr() as usize), sys::word::FUTEX_WAIT, Word::new(value.into())];
+    sys::call(sys::word::SYS_FUTEX, &args);
 }
 
 /// Wake at most `n` threads sleeping on `word` (FUTEX_WAKE).
 pub(crate) fn futex_wake(word: &AtomicU32, n: i32) {
-    sys::call_i32(sys::SYS_FUTEX, &[word.as_ptr() as i32, sys::FUTEX_WAKE, n]);
+    let args = [sys::len(word.as_ptr() as usize), sys::word::FUTEX_WAKE, sys::from_i32(n)];
+    sys::call(sys::word::SYS_FUTEX, &args);
 }
 
 /// Whether the program has started a thread: set by thread::spawn just

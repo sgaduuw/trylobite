@@ -131,6 +131,7 @@ def test_integers_at_their_edges(shell):
     # net's word twins: past the old form's type is refused, not cut.
     want += ["new_w 65535 65535", "new_w 65536 + 80 none 1", "new_w -1 none 1"]
     want += ["bind_with_limit_w 2^32 + 1 invalid argument"]
+    want += ["bind_with_limit 2^31 no space left"]
     want += ["timeout_w 2^32 + 5 invalid argument", "timeout_w 5 1"]
     want += ["ping_w seq 65536 + 1 invalid argument"]
     want += ["ping_w wait 2^32 + 1 invalid argument"]

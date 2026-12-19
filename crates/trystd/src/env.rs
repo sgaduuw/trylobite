@@ -92,15 +92,15 @@ pub fn current_dir() -> io::Result<String> {
 
 /// The same into `buf`, without the heap: the path's bytes.
 pub fn current_dir_in(buf: &mut [u8]) -> io::Result<&[u8]> {
-    let n = FS.call_i32(sys::FS_GETCWD, &[buf.as_mut_ptr() as i32, buf.len() as i32])?;
-    Ok(&buf[..n as usize])
+    let n = FS.call(sys::word::FS_GETCWD, &[sys::len(buf.as_mut_ptr() as usize), sys::len(buf.len())])?;
+    Ok(&buf[..n.to_usize().unwrap_or(0)])
 }
 
 /// Make `path` the current directory (FS_CHDIR), for this process and
 /// the children it starts from now on.
 pub fn set_current_dir<P: AsRef<[u8]>>(path: P) -> io::Result<()> {
     let path = CPath::new(path.as_ref())?;
-    FS.call_i32(sys::FS_CHDIR, &[path.ptr_i32()]).map(|_| ())
+    FS.call(sys::word::FS_CHDIR, &[path.ptr()]).map(|_| ())
 }
 
 /// The environment block this program made, once it has made one; until
@@ -228,7 +228,7 @@ fn replace(key: &[u8], value: Option<&[u8]>) -> io::Result<()> {
         return Err(io::Error::from_raw(sys::word::E_2BIG));
     }
     ENV_LOCK.lock();
-    let r = sys::check_i32(sys::call_i32(sys::SYS_ENVIRON, &[new.as_ptr() as i32]));
+    let r = sys::check(sys::call(sys::word::SYS_ENVIRON, &[sys::len(new.as_ptr() as usize)]));
     if r.is_ok() {
         // The old block goes only now that the kernel no longer names it.
         // SAFETY: ENV_LOCK is held, and no reference to BLOCK outlives

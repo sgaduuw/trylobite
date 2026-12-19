@@ -260,8 +260,9 @@ pipe.
   (`-Zbuild-std`, with the Rust `rust-toolchain.toml` pins, its
   `rust-src` and the `riscv32imac-unknown-none-elf` target, and paths
   mapped away: `tools/toolchain.py`) and `detrytus ll`, with
-  `lib/rust-start.s` as its start code and runtime (the system call
-  entry `sys`, `brk`, `memcpy` and the rest). trystd's parts that make
+  `lib/rust-start.s` as its start code and runtime (`main`'s arguments,
+  the clock, `memcpy` and the rest; system calls go through
+  `crates/trysys`, over `lib/rust-sys.s`). trystd's parts that make
   no system call (the I/O traits, `copy`, `BufReader`) have host tests,
   `cargo test` in `crates/trystd`; the rest is tested from inside, by
   `tests/rstd.rs`. `bin_disk` in `tests/kernel.py` makes room for every
@@ -364,7 +365,8 @@ pipe.
   how)` its kind in `a3`, after its time's two words: a caller sets all
   of them. A process that catches a
   signal gets `E_INTR` from a call the signal cut short, and must call
-  again: trystd's `sys` and trysys's `syscall` do, so Rust never sees it; an assembly program
+  again: trysys's `syscall` and its `read` and `write` entries do, as
+  does `sleep_ticks` in its own loop, so Rust never sees it; an assembly program
   that catches must loop itself. So must one that may be stopped while a
   server holds its call (job control), which the server then answers
   `E_INTR` (docs/kernel.md, Signals). A handler (trystd's or not) runs

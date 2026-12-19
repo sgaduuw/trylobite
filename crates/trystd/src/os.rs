@@ -24,7 +24,7 @@ pub struct SysInfo {
 pub fn info() -> SysInfo {
     let words = Words::new();
     // info fails only for a bad buffer, and this one is good.
-    sys::call_i32(sys::SYS_INFO, &[words.addr() as i32]);
+    sys::call(word::SYS_INFO, &[words.ptr()]);
     SysInfo { words }
 }
 
@@ -207,9 +207,9 @@ impl ProcInfo {
 /// Process `pid` as it is now; None for a free slot or no such slot,
 /// past an i32 or negative too, rather than the slot it would be cut to.
 pub fn process(pid: Word) -> Option<ProcInfo> {
-    let pid = crate::process::process_number(pid).ok()?;
+    crate::process::process_number(pid).ok()?;
     let w: Words<{ sys::PROCINFO as usize + 4 }> = Words::new();
-    if sys::call_i32(sys::SYS_PROC, &[pid, w.addr() as i32]) < 0 {
+    if sys::call(word::SYS_PROC, &[pid, w.ptr()]) < Word::ZERO {
         return None;
     }
     let mut name = [0u8; sys::PROC_NAME as usize];
@@ -269,9 +269,9 @@ impl HartInfo {
 /// Hart `h`, -HART_MAX to HART_MAX; None if it is not present, or past
 /// an i32.
 pub fn hart(h: Word) -> Option<HartInfo> {
-    let h = h.to_i32()?;
+    h.to_i32()?;
     let w: Words<{ sys::HARTINFO as usize + 4 }> = Words::new();
-    if sys::call_i32(sys::SYS_HARTINFO, &[h, w.addr() as i32]) < 0 {
+    if sys::call(word::SYS_HARTINFO, &[h, w.ptr()]) < Word::ZERO {
         return None;
     }
     Some(HartInfo {
@@ -287,12 +287,10 @@ pub fn hart(h: Word) -> Option<HartInfo> {
 /// how many it gave, 0 once it has given all, and where the next read
 /// starts. A `from` past an i32 is E_INVAL.
 pub fn read_log(buf: &mut [u8], from: Word) -> io::Result<(usize, Word)> {
-    let from = from.to_i32().ok_or(io::Error::from_raw(word::E_INVAL))?;
-    let n = sys::check_i32(sys::call_i32(
-        sys::SYS_LOG,
-        &[buf.as_mut_ptr() as i32, buf.len() as i32, from],
-    ))?;
-    Ok((n as usize, sys::from_i32(sys::more_i32(0))))
+    from.to_i32().ok_or(io::Error::from_raw(word::E_INVAL))?;
+    let args = [sys::len(buf.as_mut_ptr() as usize), sys::len(buf.len()), from];
+    let n = sys::check(sys::call(word::SYS_LOG, &args))?;
+    Ok((n.to_usize().unwrap_or(0), sys::more(0)))
 }
 
 /// The whole log the kernel keeps: its last `sys::LOG_SIZE` code points.
