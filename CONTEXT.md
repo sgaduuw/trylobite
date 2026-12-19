@@ -9293,9 +9293,11 @@ and the `Display` impls, and gives the twins std's names.
 **Decision** (the plan, `docs/superpowers/plans/2026-12-10-programs-trynum.md`,
 decisions 26 to 33).
 - `say!`, `sayln!`, `esay!` and `esayln!` are the only way trystd
-  prints. No program's output changed but `tests/redges`', whose pins
-  held each old form to its twin and went with them (plan, step 1); the
-  rename left string literals, and so output labels, alone.
+  prints. No program's output changed but two test programs':
+  `tests/redges`', whose pins held each old form to its twin and went
+  with them (plan, step 1), and `tests/rsay`', whose `Line::num` and
+  `num_right` lines went with those two. The rename left string
+  literals, and so output labels, alone.
 - Fields a program reads are getters giving words (`ProcInfo`,
   `HartInfo`, `FsStats`, `Utc`). `Group::Of` holds a `Word`, and one
   past an `i32` is no group; `SocketAddrV4` takes and gives its port as
