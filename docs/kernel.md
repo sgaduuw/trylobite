@@ -514,6 +514,17 @@ caught signal waiting for the caller when its call is passed cuts it
 short with `E_INTR` at once, as it would a call just made: the new
 server has done nothing of it yet.
 
+A call is held by the thread that received it, not by the thread's
+process: calls go to the slot they were addressed to, and `reply`,
+`copyin`, `copyout`, `reserve`, `fill`, `give` and `pass` from any other
+thread are `E_NOPROC`. A thread of a server may still answer a call it
+did not receive if the thread that did passes it. What the call gives is
+the process's: a descriptor it gives names the server's process, whichever
+thread gave it (Descriptors), and `NOTE_CLOSED` for it comes to the
+process's first thread. That fits a server whose first thread receives
+every call and passes it on: it owns the handle table, and the other
+threads only answer what they are passed.
+
 `receive` never gives a server a call that is still waiting to be taken
 from a process that is stopped or held (Job control): taken, the call
 could be handed what comes for whoever runs next, such as console input
@@ -607,7 +618,8 @@ draw repeats exactly.
 ## Descriptors
 
 Each process has `NDESC` (81), 0 to 80, in its record, and
-each names a server and a handle that server gave out. Only the server
+each names a server and a handle that server gave out. The server is its
+process, not the thread that gave the handle (Messages for servers). Only the server
 puts one there, with `give` (or `fill`, below), into a process whose call it holds: the
 console server's `CN_OPEN` gives `CONSOLE_HANDLE`, and the file server's
 `open` hands over a handle for the open file. `read`, `write` and `iocall` on

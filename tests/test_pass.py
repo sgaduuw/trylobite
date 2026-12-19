@@ -190,3 +190,169 @@ handler:
 """
     result = run(init, client, BACK)
     assert said(result) == [L["KILL_CAUGHT"], 0, L["E_INTR"], 1], result.console
+
+
+# A server whose first thread takes every call and hands each on to a
+# thread of its own (#234's route for a threaded server, #342). By the
+# call's first word: 1 passes it to a new thread, which copies in
+# three trytes at the caller's second word and replies with its passer's
+# number, the word it was passed and the first tryte it copied; 3 passes
+# it to a thread that gives the caller its handle 0 and replies; 2 has a
+# new thread reply to a call it was not passed, and answers with that
+# reply's result. A descriptor call (IO_ operations are negative) is
+# answered 77. Each thread ends alone, and
+# the first thread joins it before it receives again.
+THREADED = """
+        .gp   USER_GP
+1:      li    a0, SYS_RECEIVE
+        sys
+        li    t0, FROM_KERNEL
+        beq   a0, t0, 1b
+        mv    s1, a0                   # s1: the caller
+        mv    s2, a1                   # s2: the first word
+        sw    a2, saved
+        bltz  s2, 7f
+        li    t0, 2
+        beq   s2, t0, 3f
+        li    a0, SYS_THREAD
+        la    a1, t_pass
+        li    a2, V_USER - 3000
+        li    a3, 0
+        li    a4, 0
+        sys
+        mv    s3, a0                   # s3: the thread
+        li    a0, SYS_PASS
+        mv    a1, s1
+        mv    a2, s3
+        mv    a3, s2
+        li    a4, 0
+        sys
+        j     4f
+3:      li    a0, SYS_THREAD
+        la    a1, t_stray
+        li    a2, V_USER - 3000
+        mv    a3, s1
+        li    a4, 0
+        sys
+        mv    s3, a0
+4:      li    a0, SYS_JOIN
+        mv    a1, s3
+        li    a2, JOIN_WAIT
+        sys
+        li    t0, 2
+        bne   s2, t0, 1b
+        lw    a2, result
+        j     8f
+7:      li    a2, 77
+8:      li    a0, SYS_REPLY
+        mv    a1, s1
+        li    a3, 0
+        li    a4, 0
+        li    a5, 0
+        sys
+        j     1b
+t_pass:
+1:      li    a0, SYS_RECEIVE
+        sys
+        li    t0, FROM_KERNEL
+        beq   a0, t0, 1b
+        mv    s1, a0                   # s1: the caller
+        mv    s2, a2                   # s2: who passed it
+        mv    s3, a3                   # s3: the word it passed
+        li    t0, 3
+        beq   s3, t0, 2f
+        li    a0, SYS_COPYIN
+        mv    a1, s1
+        lw    a2, saved
+        la    a3, here
+        li    a4, 3
+        sys
+        mv    s5, a0                   # s5: copyin's result
+        la    t1, here
+        lt    s4, 0(t1)
+        j     3f
+2:      li    a0, SYS_GIVE
+        mv    a1, s1
+        li    a2, 0
+        sys
+        mv    s4, a0                   # s4: the descriptor
+        li    s5, 0
+3:      li    a0, SYS_REPLY
+        mv    a1, s1
+        mv    a2, s2
+        mv    a3, s3
+        mv    a4, s4
+        mv    a5, s5
+        sys
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys
+t_stray:
+        mv    a1, a0                   # the call this thread was not passed
+        li    a0, SYS_REPLY
+        li    a2, 0
+        li    a3, 0
+        li    a4, 0
+        li    a5, 0
+        sys
+        sw    a0, result
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys
+saved:  .word 0
+result: .word 0
+here:   .zero 4
+"""
+
+THREADED_INIT = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {printed("s1")}
+{{body}}
+        li    a1, 0
+        {EXIT}
+{PUTN}
+text:   .string "abc"
+buf:    .zero 4
+"""
+
+
+def run_threaded(body: str):
+    return run(THREADED_INIT.format(body=body), THREADED)
+
+
+def test_a_server_thread_gets_a_passed_call_and_copies_from_its_caller():
+    result = run_threaded(f"""
+        {call("s1", 1, "text")}
+        {printed("a0", "a1", "a2", "a3")}""")
+    server, *got = said(result)
+    # The thread was passed the call by the first thread (the server's
+    # number), as 1 (the word it passed), and read "abc" from the caller
+    # (its first tryte is "a").
+    assert got == [server, 1, ord("a"), 0], got
+
+
+def test_a_server_thread_cannot_reply_to_a_call_another_holds():
+    result = run_threaded(f"""
+        {call("s1", 2, 0)}
+        {printed("a0")}""")
+    assert said(result)[1:] == [E_NOPROC], result.console
+
+
+def test_a_handle_a_server_thread_gave_outlives_the_thread():
+    result = run_threaded(f"""
+        {call("s1", 3, 0)}
+        mv    s4, a2
+        {printed("a2")}
+        li    a0, SYS_READ
+        mv    a1, s4
+        la    a2, buf
+        li    a3, 1
+        sys
+        {printed("a0")}
+""")
+    _, fd, first = said(result)
+    # The read arrives at the first thread, which answers 77. It takes
+    # the read only after it has joined the thread that gave the handle,
+    # so that thread has ended by then.
+    assert (fd, first) == (0, 77), result.console
