@@ -45,10 +45,11 @@ rt_words:
         ret
 
 # write(fd, buf, n) and read(fd, buf, n): how many bytes, or a negative
-# error, as an isize (held as its unsigned 32-bit value). In registers,
-# not the words at tp: a descriptor, an address and a length are 32-bit
-# values, and the pipes' reads and writes are the benchmark's hot path
-# (#223, PR 8b). crates/trysys declares them.
+# error, left whole in the first of the six words at tp. The arguments
+# come in registers, not those words: a descriptor, an address and a
+# length are 32-bit values, and the pipes' reads and writes are the
+# benchmark's hot path (#223, PR 8b). crates/trysys's read and write
+# call them.
 write:  li    t0, SYS_WRITE
         j     1f
 read:   li    t0, SYS_READ
@@ -62,18 +63,16 @@ read:   li    t0, SYS_READ
         sys
         li    t1, E_INTR
         beq   a0, t1, 2b
-        li    t0, 4294967295           # 2^32 - 1
-        band  a0, a0, t0
+        sw    a0, 0(tp)
         ret
 
 # brk(end): the break, the first address past the heap, once it reaches
-# end (SYS_BRK; BRK_QUERY asks), or a negative error, as an isize, in
-# registers as read and write are (crates/trysys).
+# end (SYS_BRK; BRK_QUERY asks), or a negative error, left at tp as read
+# and write leave theirs (crates/trysys's brk).
 brk:    mv    a1, a0
         li    a0, SYS_BRK
         sys
-        li    t0, 4294967295           # 2^32 - 1
-        band  a0, a0, t0
+        sw    a0, 0(tp)
         ret
 
 # abort(): what a panic does, and LLVM's abort.

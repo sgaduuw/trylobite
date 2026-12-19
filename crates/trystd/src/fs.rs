@@ -14,18 +14,18 @@ use crate::time::SystemTime;
 
 /// A descriptor this program owns: closed when it is dropped.
 #[cfg_attr(test, derive(Debug))]
-pub struct OwnedFd(i32);
+pub struct OwnedFd(Word);
 
 impl OwnedFd {
-    /// Take ownership of descriptor `fd`. A number past an i32 names no
-    /// descriptor, so it is kept as -1, which every call refuses
-    /// (E_BADF), rather than cut to one that may be open.
+    /// Take ownership of descriptor `fd`, kept whole: a number past an
+    /// i32 names no descriptor, and every call refuses it (E_BADF)
+    /// rather than cut it to one that may be open.
     pub fn from_raw(fd: Word) -> OwnedFd {
-        OwnedFd(fd.to_i32().unwrap_or(-1))
+        OwnedFd(fd)
     }
 
     pub fn raw(&self) -> Word {
-        sys::from_i32(self.0)
+        self.0
     }
 
     /// The descriptor, no longer closed on drop.
@@ -65,7 +65,7 @@ impl OwnedFd {
                     Err(e) if e.raw_os_error() == Some(sys::E_BUSY) => continue,
                     r => r?,
                 }
-                let copy = OwnedFd(spare);
+                let copy = OwnedFd(to);
                 copy.set_inherit(false)?;
                 return Ok(copy);
             }

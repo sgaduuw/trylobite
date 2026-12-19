@@ -540,24 +540,15 @@ pub fn copy<R: Read + ?Sized, W: Write + ?Sized>(reader: &mut R, writer: &mut W)
 
 // --- the descriptors underneath -------------------------------------------------
 
-// Reads and writes take trysys's register entries, not its six words at
-// tp: a descriptor, an address under USER_TOP and a length are 32-bit
-// values by the machine's layout, so none is cut, and the benchmark's
-// pipes would pay for every word stored and loaded (#223, PR 8b).
 
 /// Read from descriptor `fd` into `buf`.
-pub(crate) fn read_fd(fd: i32, buf: &mut [u8]) -> Result<usize> {
-    // SAFETY: trysys's entry passes the three registers to the kernel,
-    // which writes at most `buf.len()` bytes of `buf`, ours to write.
-    let n = unsafe { trysys::read(fd, buf.as_mut_ptr(), buf.len()) };
-    usize::try_from(n).map_err(|_| Error::from_raw(-sys::len(n.unsigned_abs())))
+pub(crate) fn read_fd(fd: Word, buf: &mut [u8]) -> Result<usize> {
+    sys::check(trysys::read(fd, buf)).map(|n| n.to_usize().unwrap_or(0))
 }
 
 /// Write to descriptor `fd` from `buf`.
-pub(crate) fn write_fd(fd: i32, buf: &[u8]) -> Result<usize> {
-    // SAFETY: as `read_fd`'s; the kernel only reads `buf`.
-    let n = unsafe { trysys::write(fd, buf.as_ptr(), buf.len()) };
-    usize::try_from(n).map_err(|_| Error::from_raw(-sys::len(n.unsigned_abs())))
+pub(crate) fn write_fd(fd: Word, buf: &[u8]) -> Result<usize> {
+    sys::check(trysys::write(fd, buf)).map(|n| n.to_usize().unwrap_or(0))
 }
 
 /// The size of the terminal behind standard output, as `(columns, rows)`,
@@ -657,7 +648,7 @@ impl Read for Stdin {
         IN.lock();
         let s = std();
         let r = if s.inpos == s.inlen {
-            read_fd(sys::STDIN, out)
+            read_fd(sys::word::STDIN, out)
         } else {
             let n = (s.inlen - s.inpos).min(out.len());
             out[..n].copy_from_slice(&s.inbuf[s.inpos..s.inpos + n]);
@@ -674,7 +665,7 @@ impl BufRead for Stdin {
         IN.lock();
         let s = std();
         if s.inpos == s.inlen {
-            match read_fd(sys::STDIN, &mut s.inbuf) {
+            match read_fd(sys::word::STDIN, &mut s.inbuf) {
                 Ok(n) => {
                     s.inlen = n;
                     s.inpos = 0;
@@ -735,7 +726,7 @@ impl Write for Held {
     fn write(&mut self, buf: &[u8]) -> Result<usize> {
         let s = std();
         if s.outlen == 0 && buf.len() >= CHUNK {
-            return write_fd(sys::STDOUT, buf);
+            return write_fd(sys::word::STDOUT, buf);
         }
         let n = (CHUNK - s.outlen).min(buf.len());
         s.outbuf[s.outlen..s.outlen + n].copy_from_slice(&buf[..n]);
@@ -750,7 +741,7 @@ impl Write for Held {
         let s = std();
         let mut at = 0;
         while at < s.outlen {
-            match write_fd(sys::STDOUT, &s.outbuf[at..s.outlen]) {
+            match write_fd(sys::word::STDOUT, &s.outbuf[at..s.outlen]) {
                 Ok(0) => {
                     s.outlen = 0;
                     return Err(WRITE_ZERO);
@@ -778,7 +769,7 @@ pub fn stderr() -> Stderr {
 
 impl Write for Stderr {
     fn write(&mut self, buf: &[u8]) -> Result<usize> {
-        write_fd(sys::STDERR, buf)
+        write_fd(sys::word::STDERR, buf)
     }
 }
 

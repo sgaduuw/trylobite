@@ -377,13 +377,13 @@ pub fn ask(prompt: &str, echo: bool) -> Option<String> {
     const CTRL_U: u8 = 21;
     const CR: u8 = 13;
     let out = |b: &[u8]| {
-        let _ = io::write_fd(sys::STDOUT, b);
+        let _ = io::write_fd(sys::word::STDOUT, b);
     };
     out(prompt.as_bytes());
     let mut line: Vec<u8> = Vec::new();
     let mut key = [0u8; 1];
     loop {
-        match io::read_fd(sys::STDIN, &mut key) {
+        match io::read_fd(sys::word::STDIN, &mut key) {
             Ok(1) => {}
             _ => {
                 out(b"\n");

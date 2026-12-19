@@ -21,7 +21,7 @@ mod layout {
     include!(concat!(env!("OUT_DIR"), "/layout.rs"));
 }
 
-use layout::word::SYS_EXIT;
+use layout::word::{E_BADF, E_NOMEM, SYS_EXIT};
 
 unsafe extern "C" {
     /// The call the six words at `tp` name; it leaves a0 to a5 there.
@@ -70,19 +70,50 @@ pub fn more(k: usize) -> Word {
     unsafe { lw(rt_words().wrapping_add(3 * (k.min(4) + 1))) }
 }
 
-// The calls whose arguments each fit 32 bits, in registers rather than
-// the words at `tp` (lib/rust-sys.s): the pipes' reads and writes are
-// the benchmark's hot path, and the heap's break is an address (#223,
-// PR 8b). Each answers how many bytes, or the break, or a negative
-// error, as an isize; a caller turns that into its own types.
+// In registers (lib/rust-sys.s), as each argument fits 32 bits; each
+// leaves its answer whole in the first of the words at `tp`.
 unsafe extern "C" {
-    /// SYS_READ from descriptor `fd` into the `n` bytes at `buf`, made
-    /// again after a caught signal's E_INTR.
-    pub fn read(fd: i32, buf: *mut u8, n: usize) -> isize;
-    /// SYS_WRITE to descriptor `fd` from the `n` bytes at `buf`, as `read`.
-    pub fn write(fd: i32, buf: *const u8, n: usize) -> isize;
-    /// SYS_BRK: the break once it reaches `end` (BRK_QUERY asks).
-    pub fn brk(end: usize) -> isize;
+    #[link_name = "read"]
+    fn raw_read(fd: i32, buf: *mut u8, n: usize);
+    #[link_name = "write"]
+    fn raw_write(fd: i32, buf: *const u8, n: usize);
+    #[link_name = "brk"]
+    fn raw_brk(end: usize);
+}
+
+/// SYS_READ from descriptor `fd` into `buf`, made again after a caught
+/// signal's E_INTR: how many bytes, or a negative error. A descriptor
+/// past an i32 is E_BADF, as the kernel answers for one.
+pub fn read(fd: Word, buf: &mut [u8]) -> Word {
+    let Some(fd) = fd.to_i32() else { return E_BADF };
+    // SAFETY: the kernel writes at most `buf.len()` bytes of `buf`, ours
+    // to write; the entry touches only registers and the words at `tp`.
+    unsafe {
+        raw_read(fd, buf.as_mut_ptr(), buf.len());
+        lw(rt_words())
+    }
+}
+
+/// SYS_WRITE to descriptor `fd` from `buf`, as `read`.
+pub fn write(fd: Word, buf: &[u8]) -> Word {
+    let Some(fd) = fd.to_i32() else { return E_BADF };
+    // SAFETY: as `read`'s; the kernel only reads `buf`.
+    unsafe {
+        raw_write(fd, buf.as_ptr(), buf.len());
+        lw(rt_words())
+    }
+}
+
+/// SYS_BRK: the break once it reaches `end` (BRK_QUERY asks), or a
+/// negative error; an `end` no address holds is E_NOMEM.
+pub fn brk(end: Word) -> Word {
+    let Some(end) = end.to_usize() else { return E_NOMEM };
+    // SAFETY: the kernel maps pages past the program's image, which no
+    // Rust value holds; the entry touches only registers and `tp`'s words.
+    unsafe {
+        raw_brk(end);
+        lw(rt_words())
+    }
 }
 
 /// End with `code`.

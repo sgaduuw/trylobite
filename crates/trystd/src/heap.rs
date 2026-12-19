@@ -25,7 +25,10 @@
 use core::alloc::{GlobalAlloc, Layout};
 use core::ptr::null_mut;
 
+use trynum::Word;
+
 use crate::sync::LibLock;
+use crate::sys;
 
 /// Bytes (trytes) per unit: room for a free block's size and link.
 const UNIT: usize = 2 * core::mem::size_of::<usize>();
@@ -186,13 +189,12 @@ unsafe fn take(size: usize, align: usize) -> *mut u8 {
 unsafe fn grow(more: usize) -> bool {
     unsafe {
         if TOP == 0 {
-            TOP = round(trysys::brk(0) as usize, UNIT);
+            TOP = round(trysys::brk(Word::ZERO).to_usize().unwrap_or(0), UNIT);
         }
-        let end = trysys::brk(TOP + more);
-        if end < 0 || (end as usize) < TOP + more {
-            return false;
-        }
-        let end = end as usize / UNIT * UNIT;
+        let end = match trysys::brk(sys::len(TOP + more)).to_usize() {
+            Some(end) if end >= TOP + more => end / UNIT * UNIT,
+            _ => return false,
+        };
         give(TOP, end - TOP);
         TOP = end;
         true
