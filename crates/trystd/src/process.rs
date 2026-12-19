@@ -551,7 +551,7 @@ impl Group {
     /// `Of(g)`: None for a number no process has (below 0 or past an
     /// i32), rather than the one it would be cut to.
     pub fn of(g: Word) -> Option<Group> {
-        process_number(g).map(|_| Group::Of(g))
+        process_number(g).ok().map(|_| Group::Of(g))
     }
 
     /// As a call's argument; an `Of` no process has is E_NOPROC.
@@ -559,14 +559,15 @@ impl Group {
         match self {
             Group::New => Ok(sys::PGRP_NEW),
             Group::Same => Ok(sys::PGRP_SAME),
-            Group::Of(g) => process_number(g).ok_or(io::Error::from_raw(word::E_NOPROC)),
+            Group::Of(g) => process_number(g),
         }
     }
 }
 
-/// `n` if a process or group may have it: 0 to 2^31 - 1.
-fn process_number(n: Word) -> Option<i32> {
-    n.to_i32().filter(|&n| n >= 0)
+/// `n` if a process or group may have it, 0 to 2^31 - 1; E_NOPROC if
+/// not, rather than the one it would be cut to.
+pub(crate) fn process_number(n: Word) -> io::Result<i32> {
+    n.to_i32().filter(|&n| n >= 0).ok_or(io::Error::from_raw(word::E_NOPROC))
 }
 
 /// The group the children this process starts from now on join, from
@@ -588,7 +589,7 @@ pub fn set_children_group(g: Group, held: bool) -> io::Result<()> {
 fn pid_or_self(pid: Option<Word>) -> io::Result<i32> {
     match pid {
         None => Ok(sys::FOR_SELF),
-        Some(p) => process_number(p).ok_or(io::Error::from_raw(word::E_NOPROC)),
+        Some(p) => process_number(p),
     }
 }
 
@@ -612,7 +613,7 @@ pub fn set_group(pid: Option<Word>, g: Group) -> io::Result<()> {
 /// Let the held processes of group `g` that this one started go
 /// (`set_children_group`).
 pub fn release_group(g: Word) -> io::Result<()> {
-    let g = process_number(g).ok_or(io::Error::from_raw(word::E_NOPROC))?;
+    let g = process_number(g)?;
     sys::check_i32(sys::call_i32(sys::SYS_SETPGRP, &[sys::PGRP_RELEASE, g])).map(|_| ())
 }
 

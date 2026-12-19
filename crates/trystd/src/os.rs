@@ -207,7 +207,7 @@ impl ProcInfo {
 /// Process `pid` as it is now; None for a free slot or no such slot,
 /// past an i32 or negative too, rather than the slot it would be cut to.
 pub fn process(pid: Word) -> Option<ProcInfo> {
-    let pid = pid.to_i32().filter(|&p| p >= 0)?;
+    let pid = crate::process::process_number(pid).ok()?;
     let w: Words<{ sys::PROCINFO as usize + 4 }> = Words::new();
     if sys::call_i32(sys::SYS_PROC, &[pid, w.addr() as i32]) < 0 {
         return None;

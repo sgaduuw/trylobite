@@ -240,7 +240,7 @@ pub enum Sent {
 /// or past an i32 is E_NOPROC, as for `process::group`, and a signal
 /// past one E_INVAL.
 pub fn kill_group(pgrp: Word, sig: Word) -> io::Result<Sent> {
-    let pgrp = pgrp.to_i32().filter(|&g| g >= 0).ok_or(io::Error::from_raw(word::E_NOPROC))?;
+    let pgrp = crate::process::process_number(pgrp)?;
     let r = sys::check_i32(sys::call_i32(sys::SYS_KILLPG, &[pgrp, sys::FOR_SELF, small_signal(sig)?]))?;
     Ok(match r {
         sys::KILL_STOPPED => Sent::Stopped,
