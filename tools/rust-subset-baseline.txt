@@ -16,7 +16,7 @@ crates/tryssh/src/transport.rs	alloc-other	6
 crates/trystd/src/fs.rs	int-binary	11
 crates/trystd/src/io.rs	int-binary	15
 crates/trystd/src/lib.rs	int-binary	2
-crates/trystd/src/net.rs	int-binary	25
+crates/trystd/src/net.rs	int-binary	24
 crates/trystd/src/os.rs	int-binary	2
 crates/trystd/src/process.rs	int-binary	5
 crates/trystd/src/signal.rs	int-binary	4

@@ -117,11 +117,6 @@ impl SocketAddrV4 {
         Word::new(self.port.into())
     }
 
-    /// A port as a word, for a call's argument.
-    fn port_word(port: u16) -> Word {
-        Word::new(port.into())
-    }
-
     /// The port a call gives as a word; 0 for one past 65,535, which no
     /// server gives.
     fn port_of(w: Word) -> u16 {
@@ -216,7 +211,7 @@ impl TcpStream {
     /// Open a connection (IP_CONNECT), waiting for the handshake.
     pub fn connect<A: ToSocketAddrs>(addr: A) -> io::Result<TcpStream> {
         let peer = addr.to_socket_addr()?;
-        let fd = IP.call(word::IP_CONNECT, &[peer.ip.word(), SocketAddrV4::port_word(peer.port)])?;
+        let fd = IP.call(word::IP_CONNECT, &[peer.ip.word(), peer.port()])?;
         Ok(TcpStream::new(OwnedFd::from_raw(fd), peer))
     }
 
@@ -360,7 +355,7 @@ impl TcpListener {
         if port == 0 {
             return Err(io::Error::from_raw(word::E_INVAL));
         }
-        IP.call(word::IP_LISTEN, &[SocketAddrV4::port_word(port), limit])?;
+        IP.call(word::IP_LISTEN, &[Word::new(port.into()), limit])?;
         Ok(TcpListener { port })
     }
 
@@ -418,7 +413,7 @@ impl UdpSocket {
     /// Take the port of `addr` (IP_BIND), or a free one with port 0, in
     /// place of any UDP port this process had.
     pub fn bind<A: ToSocketAddrs>(addr: A) -> io::Result<UdpSocket> {
-        let port = SocketAddrV4::port_word(addr.to_socket_addr()?.port);
+        let port = Word::new(addr.to_socket_addr()?.port.into());
         let port = IP.call(word::IP_BIND, &[port])?;
         Ok(UdpSocket {
             port: SocketAddrV4::port_of(port),
