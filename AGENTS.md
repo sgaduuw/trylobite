@@ -185,7 +185,7 @@ pipe.
   kernel's reports on the machine and its processes (`os`), the
   console's foreground (`console`), threads
   (`thread`, `sync`) and the time of day (`time`), the heap for `Vec`,
-  `String` and `Box`, and `println!`. A program says `use
+  `String` and `Box`, and `say!` and its kin for printing. A program says `use
   trystd::prelude::*;` and `trystd::main!(run);` (`bin/echo/main.rs` is the
   smallest, `bin/cp/main.rs` a full one, `sbin/httpd/main.rs` a larger).
   Each program is a directory of its own, named as the program is on
@@ -238,15 +238,15 @@ pipe.
   test machine (243 pages) is roomy on purpose, so a test never fails
   for want of memory; keep programs small anyway, as every page counts
   on every machine. core::fmt
-  is 6,000 trytes, brought in by `println!`, `write!`, `format!` or a
-  `run` returning an `io::Result` (main! prints its error); a `&mut dyn
+  is 6,000 trytes, brought in by `write!`, `format!` or a `Display`
+  impl; a `&mut dyn
   Read` brings every default method of the trait. So a program prints
   with `say!`, `sayln!`, `esay!` and `esayln!` (`esayln!("wc: ", name,
   ": ", &e)`), which write pieces (`io::Piece`: text, numbers, an
   `&io::Error`) and the format values of `io::form` (`Pad0`, `Right`,
   `Left`, `Tern`, `Hept`, `Hex`, `Oct`, `Millis`, `Octet`) into an
-  `io::Line` on the stack, written at once; never `print!` and its
-  family, which #223 removes with their last callers. The small tools
+  `io::Line` on the stack, written at once; trystd has no `print!` and
+  its family since #223 removed them. The small tools
   also return an exit code, take readers generically and walk
   `env::args()` rather than collecting it: `wc` is 8,000 trytes, `echo`
   3,000. Why tryhttp writes to an `FnMut(&[u8])`: CONTEXT.md
