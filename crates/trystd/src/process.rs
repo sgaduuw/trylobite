@@ -313,10 +313,8 @@ fn spawn_call(path: &[u8], args: &[u8]) -> io::Result<Word> {
 /// takes them. `Command` without the heap, for a program that arranges
 /// descriptors itself (the shell).
 pub fn spawn_file(path: &[u8], args: &[u8]) -> io::Result<Child> {
-    let path = CPath::new(path)?;
     let _ = io::stdout().flush();
-    let args = [path.ptr(), sys::len(args.as_ptr() as usize), sys::len(args.len())];
-    FS.call(word::FS_SPAWN, &args).map(Child::of)
+    spawn_call(path, args).map(Child::of)
 }
 
 /// The ids a child of `spawn_file_as` runs as, each None to keep this
