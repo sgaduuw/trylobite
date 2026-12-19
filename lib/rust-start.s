@@ -66,34 +66,6 @@ exit:   li    t0, I32_SIGN
         li    a0, SYS_EXIT
         sys
 
-# write(fd, buf, n) and read(fd, buf, n): how many bytes, or a negative
-# error, as an isize (held as its unsigned 32-bit value).
-write:  li    t0, SYS_WRITE
-        j     1f
-read:   li    t0, SYS_READ
-1:      mv    t3, a0                   # kept: the kernel makes a descriptor
-        mv    t4, a1                   # call a SYS_CALL in the registers,
-        mv    t5, a2                   # so a1 to a3 come back changed
-2:      mv    a0, t0                   # again after a signal's E_INTR (sysu),
-        mv    a1, t3                   # as when a console read ends for a
-        mv    a2, t4                   # Ctrl-C caught or a stop
-        mv    a3, t5
-        sys
-        li    t1, E_INTR
-        beq   a0, t1, 2b
-        li    t0, I32_MASK
-        band  a0, a0, t0
-        ret
-
-# brk(end): the break, the first address past the heap, once it reaches
-# end (SYS_BRK; BRK_QUERY asks), or a negative error, as an isize.
-brk:    mv    a1, a0
-        li    a0, SYS_BRK
-        sys
-        li    t0, I32_MASK
-        band  a0, a0, t0
-        ret
-
 # on_stack(top, f, data): call f(data) on another stack, which starts
 # below top (a word address), and come back to this one: for a thread
 # whose half page of stack is too small (trystd::thread::with_stack).

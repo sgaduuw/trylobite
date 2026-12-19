@@ -7,6 +7,10 @@
 //! caught signal cut short is made again before it comes back here. The
 //! servers (fsd, ipd) and trystd share this crate; each server's start
 //! code points `tp` at six words of its own before its first call.
+//!
+//! `read`, `write` and `brk` are entries of their own, in registers:
+//! their arguments each fit 32 bits, and reads and writes are the hot
+//! path (#223, PR 8b).
 
 #![no_std]
 
@@ -64,6 +68,21 @@ pub fn call(n: Word, args: &[Word]) -> Word {
 pub fn more(k: usize) -> Word {
     // SAFETY: as `call`'s; k past 4 reads a5.
     unsafe { lw(rt_words().wrapping_add(3 * (k.min(4) + 1))) }
+}
+
+// The calls whose arguments each fit 32 bits, in registers rather than
+// the words at `tp` (lib/rust-sys.s): the pipes' reads and writes are
+// the benchmark's hot path, and the heap's break is an address (#223,
+// PR 8b). Each answers how many bytes, or the break, or a negative
+// error, as an isize; a caller turns that into its own types.
+unsafe extern "C" {
+    /// SYS_READ from descriptor `fd` into the `n` bytes at `buf`, made
+    /// again after a caught signal's E_INTR.
+    pub fn read(fd: i32, buf: *mut u8, n: usize) -> isize;
+    /// SYS_WRITE to descriptor `fd` from the `n` bytes at `buf`, as `read`.
+    pub fn write(fd: i32, buf: *const u8, n: usize) -> isize;
+    /// SYS_BRK: the break once it reaches `end` (BRK_QUERY asks).
+    pub fn brk(end: usize) -> isize;
 }
 
 /// End with `code`.
