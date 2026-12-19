@@ -284,6 +284,10 @@ fn net_words() {
     sayln!("new_w -1 none ", Word::from(at(-one).is_none()));
     let limit = TcpListener::bind_with_limit(("0.0.0.0", 7), cut + one);
     result("bind_with_limit_w 2^32 + 1", limit.map(|_| one));
+    // A u32 holds 2^31, so it reaches ipd, which weighs it as more than it
+    // may reserve.
+    let limit = TcpListener::bind_with_limit(("0.0.0.0", 7), opaque(Word::new(2_147_483_648)));
+    result("bind_with_limit 2^31", limit.map(|_| one));
     match UdpSocket::bind(("0.0.0.0", 0)) {
         Ok(mut u) => {
             result("timeout_w 2^32 + 5", u.set_read_timeout_ticks(Some(cut + Word::new(5))).map(|_| one));
