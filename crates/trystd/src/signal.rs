@@ -255,7 +255,6 @@ pub fn kill_group(pgrp: Word, sig: Word) -> io::Result<Sent> {
 
 /// Send signal `sig` to this process.
 pub fn raise(sig: Word) -> io::Result<()> {
-    let sig = small_signal(sig)?;
     kill(sys::call(word::SYS_GETPID, &[]), sig).map(|_| ())
 }
 
