@@ -85,8 +85,8 @@ fn error_writes_its_description() {
     }
     let e = Error::new(ErrorKind::Other, "custom why");
     assert_eq!(text(Line::new().str("x: ").error(&e)), "x: custom why");
-    // The kernel's one code with no name says its number, as Display
-    // does (#223); a code no one returns says none.
+    // The kernel's one code with no name says its number (#223); a code
+    // no one returns says none.
     assert_eq!(text(Line::new().error(&Error::from_raw(sys::word::E_AGAIN))), "system error -27");
     assert_eq!(text(Line::new().error(&Error::from_raw(Word::new(-77)))), "system error");
 }

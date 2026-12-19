@@ -96,7 +96,7 @@ fn run() -> io::Result<()> {
     Ok(())
 }
 
-/// A bool as println! says it.
+/// A bool as println! said it.
 fn yes(b: bool) -> &'static str {
     if b { "true" } else { "false" }
 }
