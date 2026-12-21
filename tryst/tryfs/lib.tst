@@ -8,7 +8,9 @@
 // emulator. A module's paths start here, at the root, so the modules
 // build as one image, and its tests run in the order of the `mod`
 // items below. tests.rs's two longest tests, its sweeps, are a second
-// image (sweeps_image.tst), run beside this one.
+// image (sweeps_image.tst), and model_tests.rs's test a third
+// (model_image.tst), run beside this one. The Rust tests not carried are
+// in STAGE3.md, with what each needs.
 //
 // layout.tst is include/layout.s's numbers, each a Word, or a DWord
 // past one, written by tools/layout-tst (`make tryst`), so that no
@@ -28,8 +30,13 @@ mod fs;
 mod ops;
 mod data;
 mod inline;
+mod escape;
 mod check;
 mod common;
 mod tests;
 mod data_tests;
 mod inline_tests;
+mod check_tests;
+mod supers_tests;
+mod reserve_tests;
+mod power;

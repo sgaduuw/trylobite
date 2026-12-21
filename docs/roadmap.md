@@ -233,7 +233,9 @@ Roughly in order. Each pays off on its own before the next starts.
       enums, `match`, modules, `unsafe`, builtins, and the move and
       exclusivity checkers. Proven on trynum's behaviour.
    2. **Generics and traits**, monomorphised; `Option`, `Result`, `?`.
-      trystd, tryfs and trynum move.
+      trystd, tryfs and trynum move. Proven on tryfs: `tryst/tryfs` is
+      crates/tryfs in Tryst with its tests carried, and
+      `tryst/tryfs/STAGE3.md` lists the tests that wait for stage 3.
    3. **Closures, iterators, `Vec`, `String` and `Box`,** with a heap
       through trystd. The servers and programs move, fsd first.
    4. **Kernel features:** named sections, signed pointers, the

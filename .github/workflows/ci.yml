@@ -8,8 +8,8 @@ on:
 jobs:
   # The port of crates/tryfs to Tryst, its tests carried from the Rust,
   # built by detrytus tryst and run on the emulator: minutes of emulated
-  # steps, so a job of its own beside `test`, its two test images and the
-  # panic programs run side by side (make -j).
+  # steps, so a job of its own beside `test`, its three test images and
+  # the panic programs run side by side (make -j).
   tryst:
     runs-on: ubuntu-latest
     steps:

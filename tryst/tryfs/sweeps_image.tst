@@ -19,6 +19,7 @@ mod fs;
 mod ops;
 mod data;
 mod inline;
+mod escape;
 mod check;
 mod common;
 mod sweeps;

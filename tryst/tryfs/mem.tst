@@ -27,7 +27,7 @@ use store::Store;
 const W: Word = BLOCK_WORDS;
 // Disks at once, and blocks on one.
 pub const DISKS: Word = 4;
-pub const MAX_BLOCKS: Word = 600;
+pub const MAX_BLOCKS: Word = 729;
 // 3^9: a tryte's digits.
 const DIGIT: Word = 19683;
 // The largest Word: as many block writes as a cut can count.
@@ -430,6 +430,29 @@ impl MemStore {
         copy
     }
 
+    // Make this store's disk what `other`'s disk_image would hold,
+    // nothing dirty: disk_image onto a disk this store has already, for a
+    // test that takes one at every turn of a loop.
+    pub fn assign_disk_image(inout self, other: MemStore) {
+        if !other.is_cut() {
+            self.assign(other);
+            return;
+        }
+        let n = other.len();
+        // SAFETY: as in `new`.
+        unsafe {
+            self.live();
+            other.live();
+            if self.d == other.d {
+                panic("tryfs: a MemStore assigned its own disk");
+            }
+            for b in 0..n {
+                BLOCKS[self.d][b] = CUT_DISK[b];
+            }
+        }
+        self.reset(n);
+    }
+
     fn is_cut(self) -> bool {
         // SAFETY: as in `new`.
         unsafe { CUT.owner == self.d + 1 }
@@ -499,7 +522,9 @@ impl Store for MemStore {
 
     // Not checked for a stale store, unlike every other call: it is the
     // hottest one (a check here costs about 40% more steps over the
-    // tests), and a slot is reached only through `load`, which is.
+    // tests). What that gives up: a slot loaded before a newer store took
+    // the disk still reads that store's block, silently; only the stale
+    // store's next write, load or flush stops.
     fn word(self, s: Word, i: Word) -> Word {
         // SAFETY: as in `new`.
         unsafe { BLOCKS[self.d][s][i] }

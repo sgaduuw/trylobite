@@ -37,9 +37,20 @@ pub fn new(blocks: Word) -> Fs[MemStore] {
     fs
 }
 
+// The counts, and the whole checker: on a finding, the test panics with
+// its message, and says how many more there were.
 pub fn ok(inout fs: Fs[MemStore]) {
     counts_ok(fs);
-    assert(check::shape(inout fs).is_ok());
+    let bad = check::check(inout fs);
+    if !bad.is_empty() {
+        let mut t = bad.text(0);
+        if bad.n > 1 {
+            t.s(", and ");
+            t.num(bad.n - 1);
+            t.s(" more");
+        }
+        panic(t.text());
+    }
 }
 
 // The counts the free blocks and the release read, kept as blocks change
@@ -79,6 +90,33 @@ pub fn err_of[T](sink r: Result[T, Word]) -> Word {
 // those of a key a seek fills in are whatever the last one left there.
 pub fn same_key(a: Key, b: Key) -> bool {
     cmp(a.words(), b.words()) == Trit::Zero
+}
+
+// How many of the checker's findings say `part`: the Rust's
+// `bad.iter().filter(|m| m.contains(part)).count()`. Only the findings
+// `Found` keeps are read; a test that asks has fewer.
+pub fn saying(bad: check::Found, part: [Tryte]) -> Word {
+    assert(bad.n <= check::FOUND_MAX);
+    let mut n = 0;
+    for i in 0..bad.n {
+        let t = bad.text(i);
+        if contains(t.text(), part) {
+            n += 1;
+        }
+    }
+    n
+}
+
+// Whether string `s` has `part` in it.
+pub fn contains(s: [Tryte], part: [Tryte]) -> bool {
+    let mut i = 0;
+    while i + part.len() <= s.len() {
+        if same(s[i..i + part.len()], part) {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 // Whether two strings are the same.

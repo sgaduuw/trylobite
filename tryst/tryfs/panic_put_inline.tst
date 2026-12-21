@@ -6,6 +6,7 @@
 // build only; Tryst has no debug-only check, so tree.tst checks it in
 // every build.
 //
+// carries: put_refuses_an_inline_key
 // panics: an inline value is never put: it would be cut to an Item's
 
 mod layout;

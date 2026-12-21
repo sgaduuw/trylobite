@@ -1,20 +1,13 @@
 // crates/tryfs/src/tests.rs: the filesystem on a disk in memory, checked
-// after every change; and the helpers data_tests.tst and inline_tests.tst
-// share.
+// after every change.
 //
 // What differs from the Rust, throughout:
 // - A string is a slice of code points, so `cps("a")` is `"a"`; a name
 //   made with `format!` is made by `numbered`; a list of names is
 //   compared as one string, each name followed by a comma (`names`).
 // - A Vec is a fixed array and a count.
-// - `ok` checks only the counts and the tree's shape (check.tst), where
-//   the Rust's runs the whole checker: what the items say about inodes,
-//   directories and files is not checked after each change here, since
-//   that part of the checker is not ported yet. Three tests ask that
-//   part what it found and are not carried, for the same reason:
-//   the_checker_reports_an_extent_born_after_its_leaf,
-//   check_reports_an_inline_file_that_also_has_an_extent and
-//   check_reports_inline_data_past_inline_max_or_of_no_inode.
+// - The checker's findings are a `check::Found`, each message a
+//   `check::Text` (check.tst), where the Rust's are a Vec of Strings.
 // - an_image_with_a_tryte_past_its_range_is_refused is not carried: it
 //   loads the host's binary image (little-endian i16s), which a MemStore
 //   has no form for (mem.tst).
@@ -120,6 +113,8 @@ use common::PROBES;
 use common::all_keys;
 use common::around;
 use common::files_with_extents;
+use common::saying;
+use check::Text;
 
 // Tests.
 
@@ -489,6 +484,23 @@ fn giving_back_the_end_of_an_older_extent_keeps_the_commit_it_was_born_in() {
     // What stays keeps its birth, not this call's commit.
     assert_eq(kept.len, 3);
     assert_eq(kept.birth, born);
+}
+
+#[test]
+fn the_checker_reports_an_extent_born_after_its_leaf() {
+    let mut fs = new(40);
+    let f = fs.create(ROOT_INO, "data", T_FILE, MODE_FILE).unwrap();
+    let birth = fs.this_commit() + 1;
+    let e = Extent { start: 10, len: 1, birth: birth, sums: [0; EXT_MAX] };
+    let mut v = [0; VALUE_MAX];
+    let n = e.value(inout v);
+    fs.put(Key::extent(f.ino, 1), v[0..n]).unwrap();
+    let mut node = fs.iget(f.ino).unwrap();
+    node.size = PAGE;
+    fs.iput(node).unwrap();
+    let bad = check::check(inout fs);
+    assert_eq(bad.n, 1);
+    assert_eq(saying(bad, "an extent born at commit"), 1);
 }
 
 #[test]
@@ -1071,6 +1083,39 @@ fn size_value_refuses_a_value_past_an_eighth_of_a_leaf() {
     assert(fs.size_value(k, most).is_ok()); // the control: one word less is taken
 }
 
+#[test]
+fn check_reports_an_inline_file_that_also_has_an_extent() {
+    let mut fs = new(40);
+    let both = fs.create(ROOT_INO, "both", T_FILE, MODE_FILE).unwrap().ino;
+    put(inout fs, both, 0, 0, 0).unwrap();
+    let two = [1, 2];
+    set_inline(inout fs, both, two[..]);
+    set_size(inout fs, both, 6);
+    let wrong = fs.create(ROOT_INO, "wrong", T_FILE, MODE_FILE).unwrap().ino;
+    set_inline(inout fs, wrong, two[..]);
+    set_size(inout fs, wrong, 9); // three words' worth
+    let dir = fs.create(ROOT_INO, "dir", T_DIR, MODE_DIR).unwrap().ino;
+    let one = [1];
+    set_inline(inout fs, dir, one[..]);
+    let bad = check::check(inout fs);
+    assert_eq(bad.n, 3);
+    let mut t = Text::new();
+    t.s("file ");
+    t.num(both);
+    t.s(": both inline data and extents");
+    assert_eq(saying(bad, t.text()), 1);
+    let mut t = Text::new();
+    t.s("file ");
+    t.num(wrong);
+    t.s(": 2 words inline for size 9, should be 3");
+    assert_eq(saying(bad, t.text()), 1);
+    let mut t = Text::new();
+    t.s("directory ");
+    t.num(dir);
+    t.s(": has inline data");
+    assert_eq(saying(bad, t.text()), 1);
+}
+
 // An inline file whose size is past its value's trytes is refused, not
 // read: the file server copies up to the size from the value's first
 // word, so it would hand out the next item's words as the file's. Only a
@@ -1094,6 +1139,37 @@ fn reading_an_inline_file_sized_past_its_value_is_e_io() {
     assert(fs.read_at(f, 0) == Err(E_IO)); // seven trytes from two words
     assert(fs.read_at(f, 6) == Err(E_IO)); // at the first tryte past the value too
 }
+
+#[test]
+fn check_reports_inline_data_past_inline_max_or_of_no_inode() {
+    let mut fs = new(40);
+    let big = fs.create(ROOT_INO, "big", T_FILE, MODE_FILE).unwrap().ino;
+    let size = INLINE_MAX + 3;
+    let zeros = [0; PAST_WORDS];
+    set_inline(inout fs, big, zeros[..]);
+    set_size(inout fs, big, size);
+    let none = fs.next_ino + 5;
+    let one = [1];
+    set_inline(inout fs, none, one[..]);
+    let bad = check::check(inout fs);
+    assert_eq(bad.n, 2);
+    let mut t = Text::new();
+    t.s("file ");
+    t.num(big);
+    t.s(": inline, but its size ");
+    t.num(size);
+    t.s(" is past ");
+    t.num(INLINE_MAX);
+    assert_eq(saying(bad, t.text()), 1);
+    let mut t = Text::new();
+    t.s("inline data of inode ");
+    t.num(none);
+    t.s(", which is not there");
+    assert_eq(saying(bad, t.text()), 1);
+}
+
+// The words of an inline value of INLINE_MAX + 3 trytes.
+const PAST_WORDS: Word = (INLINE_MAX + 3 + 2) / 3;
 
 #[test]
 fn a_version_5_disk_does_not_mount() {
@@ -1665,8 +1741,7 @@ fn verify_judges_each_damaged_leaf_as_it_always_has() {
 }
 
 // The same damage to a mounted filesystem's root leaf: the mount refuses
-// it. The Rust then asks the checker why (why_not_mounted), a part of
-// the checker not ported yet; this carries the mount's answer.
+// it, and the checker says why without reading past what verify allowed.
 #[test]
 fn a_damaged_root_leaf_is_refused_and_explained_never_a_panic() {
     let mut fs = new(20);
@@ -1691,6 +1766,8 @@ fn a_damaged_root_leaf_is_refused_and_explained_never_a_panic() {
         again.store.assign(st);
         again.reset();
         assert(again.mount() == Err(E_IO));
+        let why = check::why_not_mounted(inout again).text();
+        assert(why.n > 0);
     }
 }
 

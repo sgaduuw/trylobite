@@ -9395,3 +9395,69 @@ record, so only the first thread hears it.
 copies from its caller; cannot reply to a call another holds; and a
 handle it gave outlives it (the last failed with `E_NOPROC` on the
 descriptor before the change).
+
+### 2026-12-21 · tryfs in Tryst
+
+**Why.** Tryst's stage 2 (generics, traits, `Option`, `Result`, `?`) is
+proven by porting real code, and tryfs is the code the roadmap names for
+it: a filesystem with a test suite, no heap in its core, and a checker
+that says what is wrong.
+
+**Decision.** `tryst/tryfs` is crates/tryfs in Tryst, a module to each
+Rust module, with every Rust test carried as a Tryst test of the same
+name or listed in `tryst/tryfs/STAGE3.md` with what it needs (a heap,
+binary data, a closure). `tools/tryst-carried`, run by `make
+tryst-test`, fails when a Rust test is neither. The choices along the
+way:
+
+- The Rust crate stays, and stays what the file server and the host's
+  disk tool build on, until its last Rust user moves; the two are kept
+  in step by hand until then, and the carried tests hold the Tryst copy
+  to the Rust's behaviour.
+- `Bits` holds a block a trit, 27 to a word, where the Rust's holds a
+  bit: a block's trit is 0 when it is out of the set and + when it is
+  in, so union and intersection are the tritwise maximum and minimum,
+  and counting a word's blocks or finding its lowest is one instruction
+  each. Tryst has no binary integers to hold bits in.
+- The tests' random generators are ternary (`Rand`, an LCG modulo 3^27,
+  the word's own wrap, drawing from its high trits) where the Rust's are
+  binary (a 64-bit LCG in bits.rs's model test, xorshift64* in
+  model_tests.rs). The draws
+  differ; the kinds of call and the assertions that every kind was
+  taken do not.
+- Tryst has no debug-only assert, so the guards the Rust keeps to debug
+  builds (put refusing an inline key; `index` refusing a negative word,
+  which Bits does for a negative block here) run in every build. So
+  does the MemStore's guard against a stale handle. The file server
+  cannot move
+  to Tryst with a guard on every word it reads: that needs a cheaper
+  guard or a language decision, which is the owner's.
+- A MemStore is one of four fixed static disks of at most 729 blocks
+  (`mem.tst`), not a heap's Vec, and notes which turn of `new` took its
+  disk: a store whose disk a newer one took stops at its next write,
+  load or flush. Its `word` is not checked, for speed (a check there
+  cost about 40% more steps), so a slot loaded before the disk was taken
+  still reads the newer store's block silently.
+- The checker keeps what its walk finds in fixed tables, 6,561 rows of
+  each kind, and stops, naming the limit, past them. Its messages are
+  written as code points (`check::Text`), the same characters the Rust
+  writes; which characters a name's `{:?}` writes as `\u{...}` comes
+  from Rust's Unicode tables, in `escape.tst`, written by
+  `tools/escape-tst.rs`.
+- Three test images, run side by side by `make -j tryst-test`: lib.tst's
+  (every module's tests but these two), the sweeps' (sweeps_image.tst,
+  tests.rs's two longest) and the model test's (model_image.tst). A
+  panic ends a test image, so each `#[should_panic]` test is a
+  `panic_*.tst` program that tools/tryst-panics runs. Each run's budget
+  is in steps with about a fifth to spare, so a test that runs away
+  fails.
+
+**Left out.** consts.rs's two `#[should_panic]` tests of `index`, which
+turns a Word into a usize: Tryst has no usize, so there is nothing to
+convert. The power tests that run the Rust's script of ops, which hold
+its 25 disk images and the state after each as a map of paths to
+contents, and the reserve's sizing on a 7,000-block disk: they wait for
+the heap (STAGE3.md).
+
+**Tests.** `make tryst-test`: the carried tests on the emulator, the
+panic programs, and the carried-or-listed check.

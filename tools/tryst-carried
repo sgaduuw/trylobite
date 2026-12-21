@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Check that every crates/tryfs test is carried to the Tryst tree or
+# listed as staying for Tryst stage 3 (make tryst-test).
+#
+#     tools/tryst-carried
+#
+# A Rust test, a `#[test]` function in crates/tryfs/src, is carried when a
+# Tryst test of the same name is in tryst/tryfs (a `#[test]` function), or
+# a program that must panic says it carries it (a `// carries: NAME` line
+# in a panic_*.tst), and listed when tryst/tryfs/STAGE3.md has a line
+# starting `` - `NAME` ``. Names are compared without their modules, so a
+# name two Rust modules share is refused, as is a name STAGE3.md lists
+# that is carried too, or that no Rust test has. Each refusal is printed,
+# and the status is 1 if there was one. The test crates/trystd/build.rs
+# writes into its generated layout.rs is not read (STAGE3.md says why).
+set -uo pipefail
+
+cd "$(dirname "$0")/.." || exit 1
+
+# The `fn` names after `#[test]`, other attributes between them skipped.
+tests() {
+    awk '/#\[test\]/ { t = 1; next }
+         t && /^[[:space:]]*#\[/ { next }
+         t && match($0, /fn [a-z0-9_]+/) { print substr($0, RSTART + 3, RLENGTH - 3) }
+         { t = 0 }' "$@"
+}
+
+rust=$(tests crates/tryfs/src/*.rs | sort)
+carried=$( { tests tryst/tryfs/*.tst; sed -n 's|^// carries: *||p' tryst/tryfs/panic_*.tst; } | sort -u)
+# shellcheck disable=SC2016 # the backquotes are STAGE3.md's, not a command
+listed=$(sed -n 's|^- `\([a-z0-9_]*\)`.*|\1|p' tryst/tryfs/STAGE3.md | sort)
+
+status=0
+refuse() {
+    echo "tools/tryst-carried: $*" >&2
+    status=1
+}
+
+while read -r name; do
+    [ -n "$name" ] && refuse "two Rust tests are named $name"
+done < <(uniq -d <<< "$rust")
+while read -r name; do
+    [ -n "$name" ] && refuse "$name is neither carried nor listed in tryst/tryfs/STAGE3.md"
+done < <(comm -23 <(echo "$rust") <(sort -u <(echo "$carried") <(echo "$listed")))
+while read -r name; do
+    [ -n "$name" ] && refuse "$name is carried and listed in tryst/tryfs/STAGE3.md"
+done < <(comm -12 <(echo "$carried") <(echo "$listed"))
+while read -r name; do
+    [ -n "$name" ] && refuse "tryst/tryfs/STAGE3.md lists $name, which no Rust test is"
+done < <(comm -13 <(echo "$rust") <(echo "$listed"))
+
+if [ "$status" -eq 0 ]; then
+    count() { grep -c . || true; }
+    echo "tools/tryst-carried: $(count <<< "$rust") Rust tests, $(comm -12 <(echo "$rust") <(echo "$carried") | count) carried, $(count <<< "$listed") listed"
+fi
+exit "$status"
