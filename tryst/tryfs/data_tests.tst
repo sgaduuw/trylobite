@@ -19,22 +19,21 @@ use layout::N_ITEMS;
 use layout::N_SUM;
 use layout::E_IO;
 use layout::E_NOMEM;
-use layout::E_FAULT;
 use extent::Extent;
 use fs::Fs;
 use inline::Span;
 use mem::MemStore;
 use store::Store;
 use sum::step;
-use tests::new;
-use tests::ok;
-use tests::remount;
-use tests::put;
-use tests::extents;
-use tests::count_extents;
-use tests::no_extent;
-use tests::set_size;
-use tests::EXTENTS;
+use common::new;
+use common::ok;
+use common::remount;
+use common::put;
+use common::extents;
+use common::count_extents;
+use common::no_extent;
+use common::set_size;
+use common::EXTENTS;
 
 // A new file `name` of `blocks` blocks, block `fb` all trytes `fb + 1`,
 // uncommitted: its inode.
@@ -384,7 +383,8 @@ fn a_fill_that_fails_changes_no_extent() {
     for i in 0..3 {
         let w = fs.write_begin(f, fbs[i], false).unwrap();
         fs.store.fill_trytes(w.slot, 0, 3, 9);
-        // The fill fails (E_FAULT): write_end is not called.
+        // The fill fails, as the Rust's does with E_FAULT: write_end is
+        // not called.
         let mut now_firsts = [0; EXTENTS];
         let mut now_es = [no_extent(); EXTENTS];
         let m = extents(inout fs, f, inout now_firsts, inout now_es);
@@ -395,7 +395,6 @@ fn a_fill_that_fails_changes_no_extent() {
             assert(now_es[k] == es[k]);
         }
     }
-    let _ = E_FAULT;
     fs.abort();
     for fb in 0..2 {
         let s = fs.read_block(f, fb).unwrap().expect("a block of the file");

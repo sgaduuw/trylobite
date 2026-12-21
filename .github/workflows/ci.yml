@@ -6,6 +6,41 @@ on:
     branches: [main]
 
 jobs:
+  # The port of crates/tryfs to Tryst, its tests carried from the Rust,
+  # built by detrytus tryst and run on the emulator: minutes of emulated
+  # steps, so a job of its own beside `test`, its two test images and the
+  # panic programs run side by side (make -j).
+  tryst:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Detrytus built before
+        # As in `test`, the same key, so either job's build serves both.
+        id: detrytus
+        uses: actions/cache@v4
+        with:
+          path: ~/.detrytus
+          key: detrytus-${{ runner.os }}-${{ hashFiles('detrytus.rev', 'rust-toolchain.toml', 'tools/install-detrytus') }}
+      - name: Toolchain
+        # Only to build detrytus; nothing else here is Rust.
+        if: steps.detrytus.outputs.cache-hit != 'true'
+        run: rustup toolchain install
+      - name: Install detrytus
+        if: steps.detrytus.outputs.cache-hit != 'true'
+        run: tools/install-detrytus --root ~/.detrytus
+      - name: Use that detrytus
+        run: echo ~/.detrytus/bin >> "$GITHUB_PATH"
+      - name: Check detrytus
+        # As in `test`: the commit detrytus.rev pins.
+        run: |
+          grep -qF "?rev=$(tr -d '[:space:]' < detrytus.rev)#$(tr -d '[:space:]' < detrytus.rev)" ~/.detrytus/.crates.toml
+          test "$(command -v detrytus)" = "$HOME/.detrytus/bin/detrytus"
+          detrytus --version
+      - name: tryfs in Tryst
+        # Each target's output held until it ends (GNU make 4), so the
+        # images' runs do not interleave in the log.
+        run: make -j3 --output-sync=target tryst-test
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -38,10 +73,6 @@ jobs:
           grep -qF "?rev=$(tr -d '[:space:]' < detrytus.rev)#$(tr -d '[:space:]' < detrytus.rev)" ~/.detrytus/.crates.toml
           test "$(command -v detrytus)" = "$HOME/.detrytus/bin/detrytus"
           detrytus --version
-      - name: tryfs in Tryst
-        # The port of crates/tryfs to Tryst, its tests carried from the
-        # Rust, built by detrytus tryst and run on the emulator.
-        run: make tryst-test
       - run: uv sync
       - name: Build the kernel's Rust
         run: make kernel

@@ -7,9 +7,19 @@
 //   made with `format!` is made by `numbered`; a list of names is
 //   compared as one string, each name followed by a comma (`names`).
 // - A Vec is a fixed array and a count.
-// - `ok` checks the counts and the tree's shape (check.tst); the rest of
-//   the checker is the next task's, and the tests that ask what it says
-//   go with it (task 14's report lists them).
+// - `ok` checks only the counts and the tree's shape (check.tst), where
+//   the Rust's runs the whole checker: what the items say about inodes,
+//   directories and files is not checked after each change here, since
+//   that part of the checker is not ported yet. Three tests ask that
+//   part what it found and are not carried, for the same reason:
+//   the_checker_reports_an_extent_born_after_its_leaf,
+//   check_reports_an_inline_file_that_also_has_an_extent and
+//   check_reports_inline_data_past_inline_max_or_of_no_inode.
+// - an_image_with_a_tryte_past_its_range_is_refused is not carried: it
+//   loads the host's binary image (little-endian i16s), which a MemStore
+//   has no form for (mem.tst).
+// - put_refuses_an_inline_key, a #[should_panic] test, is the program
+//   panic_put_inline.tst, since a panic ends the test image.
 // - An image is a MemStore holding a copy of a disk (mem.tst): `image`
 //   and `same` for the Rust's image and its comparison, `flip` for its
 //   damage.
@@ -17,6 +27,9 @@
 //   the code it ran, written out where it was called.
 // - The Rust's binary generators are ternary ones (`Rand`, as bits.tst's
 //   tests have it): the draws differ, their kinds and the checks do not.
+// - The helpers the test modules share are in common.tst, and tests.rs's
+//   two sweeps are in sweeps.tst, a test image of their own
+//   (sweeps_image.tst), so that the two images run side by side.
 
 use layout::PAGE;
 use layout::BLOCK_WORDS;
@@ -30,7 +43,6 @@ use layout::KEY_MAX;
 use layout::NO_BLOCK;
 use layout::EXT_MAX;
 use layout::EX_SUMS;
-use layout::EX_LEN;
 use layout::INLINE_MAX;
 use layout::FS_SUPERS;
 use layout::FS_MAX_BLOCKS;
@@ -47,7 +59,6 @@ use layout::IT_KEY;
 use layout::IT_KLEN;
 use layout::IT_VLEN;
 use layout::CH_BLOCK;
-use layout::K_EXTENT;
 use layout::K_INLINE;
 use layout::E_IO;
 use layout::E_NOFS;
@@ -80,247 +91,35 @@ use store::Store;
 use tree::Item;
 use tree::VALUE_MAX;
 use inline::Span;
-
-// Helpers.
-
-// The time every test's calls happen at, unless one says otherwise.
-pub fn when() -> Time {
-    Time { secs: 1800000000, nanos: 5 }
-}
-
-pub fn new(blocks: Word) -> Fs[MemStore] {
-    let mut fs = Fs::new(MemStore::new(blocks));
-    fs.now = when();
-    fs.format(blocks).unwrap();
-    fs
-}
-
-pub fn ok(inout fs: Fs[MemStore]) {
-    counts_ok(fs);
-    assert(check::shape(inout fs).is_ok());
-}
-
-// The counts the free blocks and the release read, kept as blocks change
-// (Bits::len), agree with a walk of the words.
-pub fn counts_ok(fs: Fs[MemStore]) {
-    assert_eq(fs.used.len(), fs.used.count(fs.blocks));
-    assert_eq(fs.held.len(), fs.held.count(fs.blocks));
-}
-
-// Mount the disk afresh from its image, as another program would.
-pub fn remount(fs: Fs[MemStore]) -> Fs[MemStore] {
-    let mut again = Fs::new(fs.store.image());
-    again.mount().unwrap();
-    again
-}
-
-// remount, onto `again`'s disk rather than another: for a test that
-// mounts afresh at every turn of a loop, which would otherwise take every
-// disk in turn (mem.tst).
-pub fn remount_onto(fs: Fs[MemStore], inout again: Fs[MemStore]) {
-    again.store.assign(fs.store);
-    again.reset();
-    again.mount().unwrap();
-}
-
-// The error of a result, 0 for none: the Rust's `.err()` and
-// `.unwrap_err()`, for a result whose value has no `==`.
-pub fn err_of[T](sink r: Result[T, Word]) -> Word {
-    match r {
-        Ok(_) => 0,
-        Err(e) => e,
-    }
-}
-
-// Whether two keys are the same key: their words, as the Rust compares
-// `words()`. Not `==`, which compares the words past the length too, and
-// those of a key a seek fills in are whatever the last one left there.
-pub fn same_key(a: Key, b: Key) -> bool {
-    cmp(a.words(), b.words()) == Trit::Zero
-}
-
-// Whether two strings are the same.
-pub fn same(a: [Tryte], b: [Tryte]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    for i in 0..a.len() {
-        if a[i] != b[i] {
-            return false;
-        }
-    }
-    true
-}
-
-// Whether string `a` comes before `b`, code point by code point, as the
-// Rust's Strings sort.
-pub fn earlier(a: [Tryte], b: [Tryte]) -> bool {
-    for i in 0..a.len().min(b.len()) {
-        if a[i] != b[i] {
-            return a[i] < b[i];
-        }
-    }
-    a.len() < b.len()
-}
-
-// `pre`, then `i` in at least `digits` decimal digits, then `post`, into
-// `out`: how many code points. The Rust's `format!("{pre}{i:0digits$}{post}")`.
-pub fn numbered(inout out: [Tryte; NAME_LEN], pre: [Tryte], i: Word, digits: Word, post: [Tryte]) -> Word {
-    let mut n = 0;
-    for k in 0..pre.len() {
-        out[n] = pre[k];
-        n += 1;
-    }
-    let mut d = 1;
-    let mut x = i / 10;
-    while x > 0 {
-        d += 1;
-        x /= 10;
-    }
-    let d = d.max(digits);
-    let mut x = i;
-    let mut k = d - 1;
-    while k >= 0 {
-        out[n + k] = ('0' as Word + x % 10) as Tryte;
-        x /= 10;
-        k -= 1;
-    }
-    n += d;
-    for k in 0..post.len() {
-        out[n] = post[k];
-        n += 1;
-    }
-    n
-}
-
-pub const LISTED: Word = 16000;
-
-// The names in directory `dir`, each followed by a comma, into `out`:
-// how many code points. The Rust's `names`, a Vec of Strings.
-pub fn names(inout fs: Fs[MemStore], dir: Word, inout out: [Tryte; LISTED]) -> Word {
-    let mut n = 0;
-    let mut it = Item::new();
-    let mut after: Option[Key] = None;
-    let mut name: [Tryte; NAME_LEN] = [0; NAME_LEN];
-    while fs.next_entry(dir, after, inout it).unwrap() {
-        let m = it.key.name(inout name);
-        for i in 0..m {
-            out[n] = name[i];
-            n += 1;
-        }
-        out[n] = ',';
-        n += 1;
-        after = Some(it.key);
-    }
-    n
-}
-
-// Whether directory `dir`'s names, listed, are `want`.
-pub fn names_are(inout fs: Fs[MemStore], dir: Word, want: [Tryte]) -> bool {
-    let mut out: [Tryte; LISTED] = [0; LISTED];
-    let n = names(inout fs, dir, inout out);
-    same(out[0..n], want)
-}
-
-// How many names directory `dir` lists.
-pub fn count_names(inout fs: Fs[MemStore], dir: Word) -> Word {
-    let mut it = Item::new();
-    let mut after: Option[Key] = None;
-    let mut n = 0;
-    while fs.next_entry(dir, after, inout it).unwrap() {
-        n += 1;
-        after = Some(it.key);
-    }
-    n
-}
-
-// Write `n` trytes `t` into file block `fb` of inode `ino` from its first
-// tryte, the rest of the block kept, as the host tool writes a file: a
-// whole block when they fill it. The disk block it went to. The Rust's
-// data_tests `put`, which takes the trytes as a slice (`&[]` is n = 0).
-pub fn put(inout fs: Fs[MemStore], ino: Word, fb: Word, t: Tryte, n: Word) -> Result[Word, Word] {
-    let w = fs.write_begin(ino, fb, n == PAGE)?;
-    fs.store.fill_trytes(w.slot, 0, n, t);
-    fs.write_end(w)
-}
-
-pub const EXTENTS: Word = 64;
-
-pub fn no_extent() -> Extent {
-    Extent { start: 0, len: 0, birth: 0, sums: [0; EXT_MAX] }
-}
-
-// Inode `ino`'s extents in file order: each one's first file block and
-// the extent, into `firsts` and `es`: how many.
-pub fn extents(inout fs: Fs[MemStore], ino: Word, inout firsts: [Word; EXTENTS], inout es: [Extent; EXTENTS]) -> Word {
-    let mut n = 0;
-    let mut it = Item::new();
-    let mut k = Key::extent(ino, -1);
-    while fs.seek(k, true, inout it).unwrap() && it.key.ino() == ino && it.key.kind() == K_EXTENT {
-        let e = Extent::from_value(it.value()).expect("a sound extent");
-        firsts[n] = e.first(it.key.w[2]);
-        es[n] = e;
-        n += 1;
-        k = it.key;
-    }
-    n
-}
-
-// How many extents inode `ino` has.
-pub fn count_extents(inout fs: Fs[MemStore], ino: Word) -> Word {
-    let mut firsts = [0; EXTENTS];
-    let mut es = [no_extent(); EXTENTS];
-    extents(inout fs, ino, inout firsts, inout es)
-}
-
-pub fn set_size(inout fs: Fs[MemStore], ino: Word, size: Word) {
-    let mut node = fs.iget(ino).unwrap();
-    node.size = size;
-    fs.iput(node).unwrap();
-}
-
-// The longest value size_value makes, in words.
-pub const VALUE_WORDS: Word = 819;
-
-// Inode `ino`'s inline value as its leaf holds it, every word (past an
-// Item's VALUE_MAX), into `out`: how many words, or -1 if it has none.
-// The Rust's reads it from check::records.
-pub fn inline_of(inout fs: Fs[MemStore], ino: Word, inout out: [Word; VALUE_WORDS]) -> Word {
-    match fs.find_value(Key::inline(ino)).unwrap() {
-        None => -1,
-        Some((b, at, n)) => {
-            let s = fs.node(b).unwrap();
-            for i in 0..n {
-                out[i] = fs.store.word(s, at + i);
-            }
-            n
-        }
-    }
-}
-
-// Give inode `ino` the inline value `words`, written through the leaf
-// size_value names, as its callers write.
-pub fn set_inline(inout fs: Fs[MemStore], ino: Word, words: [Word]) {
-    let (b, at) = fs.size_value(Key::inline(ino), words.len()).unwrap();
-    let s = fs.node(b).unwrap();
-    for i in 0..words.len() {
-        fs.store.set_word(s, at + i, words[i]);
-    }
-}
-
-// A ternary generator, as bits.tst's tests have it: an LCG modulo 3^27,
-// the word's own wrap, its draws from its high trits.
-pub struct Rand {
-    pub seed: Word,
-}
-
-impl Rand {
-    pub fn below(inout self, n: Word) -> Word {
-        self.seed = self.seed.wrapping_mul(1779394342801).wrapping_add(1000000007);
-        let r = (self.seed >> 9) % n;
-        if r < 0 { r + n } else { r }
-    }
-}
+use common::when;
+use common::new;
+use common::ok;
+use common::counts_ok;
+use common::remount;
+use common::remount_onto;
+use common::err_of;
+use common::same_key;
+use common::same;
+use common::earlier;
+use common::numbered;
+use common::names_are;
+use common::count_names;
+use common::put;
+use common::EXTENTS;
+use common::no_extent;
+use common::extents;
+use common::count_extents;
+use common::set_size;
+use common::VALUE_WORDS;
+use common::inline_of;
+use common::set_inline;
+use common::Rand;
+use common::INLINE_WORDS;
+use common::KEYS;
+use common::PROBES;
+use common::all_keys;
+use common::around;
+use common::files_with_extents;
 
 // Tests.
 
@@ -1180,9 +979,6 @@ fn size_value_inserts_zeros_then_grows_keeping_and_shrinks_cutting() {
     assert_eq(again.iget(g).unwrap().typ, T_FILE);
 }
 
-// The words of an inline value of INLINE_MAX trytes.
-const INLINE_WORDS: Word = (INLINE_MAX + 2) / 3;
-
 // A file "inline" with the value 1 to 10 and a size of 30.
 fn make_inline(inout fs: Fs[MemStore]) -> Word {
     let f = fs.create(ROOT_INO, "inline", T_FILE, MODE_FILE).unwrap().ino;
@@ -1320,123 +1116,6 @@ fn a_version_5_disk_does_not_mount() {
     }
 }
 
-// Fill a leaf around file f, `before` files ahead of it, until it has
-// less room than f's inline value needs (grown from 10 words, or new),
-// then size it to INLINE_MAX's words: whether the leaf split with the
-// value first in the right half, and whether last in the left. None if
-// the fill itself split the leaf.
-fn split_around(inout fs: Fs[MemStore], inout again: Fs[MemStore], before: Word, grow: bool) -> Option[(bool, bool)] {
-    let words = INLINE_WORDS;
-    // new(40), on the disk the test holds.
-    fs.store.renew(40);
-    fs.reset();
-    fs.now = when();
-    fs.format(40).unwrap();
-    let mut name: [Tryte; NAME_LEN] = [0; NAME_LEN];
-    for n in 0..before {
-        let m = numbered(inout name, "a-", n, 4, "");
-        fs.create(ROOT_INO, name[0..m], T_FILE, MODE_FILE).unwrap();
-    }
-    let f = fs.create(ROOT_INO, "inline", T_FILE, MODE_FILE).unwrap().ino;
-    let ten = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-    let need = if grow {
-        set_inline(inout fs, f, ten[..]);
-        set_size(inout fs, f, 30);
-        words - 10
-    } else {
-        IT_KEY + 2 + words
-    };
-    let mut n = 0;
-    loop {
-        let s = fs.node(fs.root).unwrap();
-        if node::level(fs.store, s) != 0 {
-            return None;
-        }
-        if node::ROOM - node::used(fs.store, s) < need {
-            break;
-        }
-        let m = numbered(inout name, "z-", n, 4, "");
-        fs.create(ROOT_INO, name[0..m], T_FILE, MODE_FILE).unwrap();
-        n += 1;
-    }
-    let k = Key::inline(f);
-    let (b, at) = fs.size_value(k, words).unwrap();
-    let s = fs.node(fs.root).unwrap();
-    // The leaf split.
-    assert_eq(node::level(fs.store, s), 1);
-    assert_eq(node::count(fs.store, s), 2);
-    let second = node::ITEMS + node::size(fs.store, s, node::ITEMS);
-    let lb = node::value(fs.store, s, node::ITEMS, CH_BLOCK);
-    let rb = node::value(fs.store, s, second, CH_BLOCK);
-    let r = fs.node(rb).unwrap();
-    let first_right = same_key(node::key(fs.store, r, node::ITEMS), k);
-    let l = fs.node(lb).unwrap();
-    let mut p = node::ITEMS;
-    let mut last = node::ITEMS;
-    while p < node::end(fs.store, l) {
-        last = p;
-        p += node::size(fs.store, l, p);
-    }
-    let last_left = same_key(node::key(fs.store, l, last), k);
-    // The caller's write through the words named, at the value's end.
-    let s = fs.node(b).unwrap();
-    fs.store.set_word(s, at + words - 1, 7);
-    set_size(inout fs, f, INLINE_MAX);
-    fs.commit().unwrap();
-    let mut want = [0; VALUE_WORDS];
-    if grow {
-        for i in 0..10 {
-            want[i] = i + 1;
-        }
-    }
-    want[words - 1] = 7;
-    let mut v = [0; VALUE_WORDS];
-    assert_eq(inline_of(inout fs, f, inout v), words);
-    for i in 0..words {
-        assert_eq(v[i], want[i]);
-    }
-    ok(inout fs);
-    // remount, onto a disk the test holds already.
-    again.store.assign(fs.store);
-    again.reset();
-    again.mount().unwrap();
-    ok(inout again);
-    assert_eq(inline_of(inout again, f, inout v), words);
-    for i in 0..words {
-        assert_eq(v[i], want[i]);
-    }
-    Some((first_right, last_left))
-}
-
-#[test]
-fn size_value_at_the_cut_puts_a_growing_item_right_and_a_new_one_left() {
-    // A growing item at the cut is the right half's first; a new one
-    // there goes at the left half's end, before the right half's first
-    // key. Sweep f's place until each case comes up. Each turn makes its
-    // filesystem afresh on the two disks the test holds, which the Rust
-    // makes anew each time (`new(40)` and `remount`).
-    let mut fs = new(40);
-    let mut again = Fs::new(MemStore::new(40));
-    for g in 0..2 {
-        let grow = g == 0;
-        let mut runs = 0;
-        let mut at_cut = 0;
-        for before in 0..330 {
-            match split_around(inout fs, inout again, before, grow) {
-                None => {}
-                Some((first_right, last_left)) => {
-                    runs += 1;
-                    if (grow && first_right) || (!grow && last_left) {
-                        at_cut += 1;
-                    }
-                }
-            }
-        }
-        assert(runs > 100); // precondition: splits
-        assert(at_cut > 0); // precondition: the item at the cut
-    }
-}
-
 // The record inode `ino` has in the cache slot with_inode gives: the
 // Rust's `with_inode(ino, |n| *n)`.
 fn lent(inout fs: Fs[MemStore], ino: Word) -> Result[Inode, Word] {
@@ -1567,221 +1246,6 @@ fn with_inode_lends_the_cached_inode_itself_not_a_copy() {
         let again = fs.with_inode(ino).unwrap();
         assert_eq(again, k); // a hit gives the same slot
     }
-}
-
-// Keys and probes, as fixed arrays: the Rust's Vecs of Vecs.
-const KEYS: Word = 1200;
-const PROBES: Word = 6100;
-const ORDER: Word = 6 * PROBES;
-
-// Every key in the tree, in order, from a walk that searches nothing,
-// into `out`: how many. The Rust's reads them from check::records and
-// sorts them; the walk gives them in the tree's order, which is checked
-// here to rise, so no sort is needed.
-fn all_keys(inout fs: Fs[MemStore], inout out: [Key; KEYS]) -> Word {
-    let mut n = 0;
-    let root = fs.root;
-    walk_keys(inout fs, root, inout out, inout n);
-    for i in 1..n {
-        assert(cmp(out[i - 1].words(), out[i].words()) == Trit::Neg);
-    }
-    n
-}
-
-fn walk_keys(inout fs: Fs[MemStore], b: Word, inout out: [Key; KEYS], inout n: Word) {
-    let s = fs.node(b).unwrap();
-    let leaf = node::level(fs.store, s) == 0;
-    let mut pos = node::ITEMS;
-    loop {
-        let s = fs.node(b).unwrap(); // the walk below may have moved it
-        if pos >= node::end(fs.store, s) {
-            return;
-        }
-        let next = pos + node::size(fs.store, s, pos);
-        if leaf {
-            out[n] = node::key(fs.store, s, pos);
-            n += 1;
-        } else {
-            let c = node::value(fs.store, s, pos, CH_BLOCK);
-            walk_keys(inout fs, c, inout out, inout n);
-        }
-        pos = next;
-    }
-}
-
-// What a search for `k` must find among `keys` (every key, in order):
-// the first that is `k` or more, more than `k` when `strict`; its index,
-// or `keys.len()` for none. A binary search, where the Rust's walks the
-// list: the same answer.
-fn first_from(keys: [Key], k: [Word], strict: bool) -> Word {
-    let mut lo = 0;
-    let mut hi = keys.len();
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        let o = cmp(keys[mid].words(), k);
-        let found = o == Trit::Pos || (o == Trit::Zero && !strict);
-        if found {
-            hi = mid;
-        } else {
-            lo = mid + 1;
-        }
-    }
-    lo
-}
-
-// A key of the words `w`.
-fn key_of(w: [Word]) -> Key {
-    let mut k = Key::empty();
-    for i in 0..w.len() {
-        k.w[i] = w[i];
-    }
-    k.len = w.len();
-    k
-}
-
-const WORD_MAX: Word = 3812798742493;
-
-// Keys before, at and after each of `keys`: itself, its last word one
-// less and one more, it with a word more, its first word alone, and keys
-// before and after them all. Into `out`: how many.
-fn around(keys: [Key], inout out: [Key; PROBES]) -> Word {
-    let mut n = 0;
-    out[n] = Key::empty();
-    n += 1;
-    let none = [-1];
-    out[n] = key_of(none[..]);
-    n += 1;
-    let most = [WORD_MAX];
-    out[n] = key_of(most[..]);
-    n += 1;
-    for i in 0..keys.len() {
-        let k = keys[i];
-        let last = k.len - 1;
-        for d in -1..2 {
-            let mut w = k;
-            w.w[last] = w.w[last].wrapping_add(d);
-            out[n] = w;
-            n += 1;
-        }
-        let mut longer = k;
-        longer.w[longer.len] = 0;
-        longer.len += 1;
-        out[n] = longer;
-        n += 1;
-        let first = [k.w[0]];
-        out[n] = key_of(first[..]);
-        n += 1;
-    }
-    n
-}
-
-// Probe orders that start searches before, at and after where the last
-// one ended: rising, falling, each key then the one before it, it again
-// and the one after, and a shuffle. As indices into the probes, into
-// `out`: how many. The Rust's shuffle draws from a binary xorshift; this
-// one from Rand.
-fn orders(n: Word, inout out: [Word; ORDER]) -> Word {
-    let mut m = 0;
-    for i in 0..n {
-        out[m] = i;
-        m += 1;
-    }
-    let mut i = n - 1;
-    while i >= 0 {
-        out[m] = i;
-        m += 1;
-        i -= 1;
-    }
-    for i in 1..n - 1 {
-        out[m] = i;
-        out[m + 1] = i - 1;
-        out[m + 2] = i;
-        out[m + 3] = i + 1;
-        m += 4;
-    }
-    let start = m;
-    for i in 0..n {
-        out[m] = i;
-        m += 1;
-    }
-    let mut r = Rand { seed: 2654435769 };
-    let mut i = n - 1;
-    while i >= 1 {
-        let j = r.below(i + 1);
-        let t = out[start + i];
-        out[start + i] = out[start + j];
-        out[start + j] = t;
-        i -= 1;
-    }
-    m
-}
-
-// Seek each of the probes `order` names, in that order, at both
-// strictnesses, and compare with what `keys` says.
-fn seeks_agree(inout fs: Fs[MemStore], keys: [Key], probes: [Key], order: [Word]) {
-    let mut it = Item::new();
-    for i in 0..order.len() {
-        let p = probes[order[i]];
-        for st in 0..2 {
-            let strict = st == 1;
-            let got = fs.seek(p, strict, inout it).unwrap();
-            let want = first_from(keys, p.words(), strict);
-            if want == keys.len() {
-                assert(!got);
-            } else {
-                assert(got);
-                assert(same_key(it.key, keys[want]));
-            }
-        }
-    }
-}
-
-// Files `file{from}` on in the root, every seventh with blocks 0 and 3
-// and a hole between: inode, entry and extent keys side by side.
-fn files_with_extents(inout fs: Fs[MemStore], start: Word, n: Word) {
-    let mut name: [Tryte; NAME_LEN] = [0; NAME_LEN];
-    for i in start..start + n {
-        let m = numbered(inout name, "file", i, 3, "");
-        let ino = fs.create(ROOT_INO, name[0..m], T_FILE, MODE_FILE).unwrap().ino;
-        if i % 7 == 0 {
-            put(inout fs, ino, 0, 1, PAGE).unwrap();
-            put(inout fs, ino, 3, 2, PAGE).unwrap();
-            set_size(inout fs, ino, 4 * PAGE);
-        }
-    }
-}
-
-#[test]
-fn a_seek_from_the_leaf_cursor_finds_what_a_walk_from_the_start_does() {
-    let mut fs = new(600);
-    files_with_extents(inout fs, 0, 450);
-    fs.commit().unwrap();
-    let root = fs.node(fs.root).unwrap();
-    assert(node::level(fs.store, root) > 0); // precondition: more than one leaf
-    let mut keys = [Key::empty(); KEYS];
-    let nk = all_keys(inout fs, inout keys);
-    let mut probes = [Key::empty(); PROBES];
-    let np = around(keys[0..nk], inout probes);
-    let mut order = [0; ORDER];
-    let no = orders(np, inout order);
-    seeks_agree(inout fs, keys[0..nk], probes[0..np], order[0..no]); // committed
-
-    // A change in between: fresh leaves, then committed ones.
-    files_with_extents(inout fs, 450, 20);
-    let mut changed = [Key::empty(); KEYS];
-    let nc = all_keys(inout fs, inout changed);
-    seeks_agree(inout fs, changed[0..nc], probes[0..np], order[0..no]); // changed
-    fs.commit().unwrap();
-    seeks_agree(inout fs, changed[0..nc], probes[0..np], order[0..no]); // changed and committed
-
-    // And one aborted, its searches between.
-    files_with_extents(inout fs, 470, 10);
-    let mut aborted = [Key::empty(); KEYS];
-    let na = all_keys(inout fs, inout aborted);
-    seeks_agree(inout fs, aborted[0..na], probes[0..np], order[0..no / 4]); // to be aborted
-    fs.abort();
-    seeks_agree(inout fs, changed[0..nc], probes[0..np], order[0..no]); // aborted
-    ok(inout fs);
 }
 
 #[test]
@@ -2201,8 +1665,8 @@ fn verify_judges_each_damaged_leaf_as_it_always_has() {
 }
 
 // The same damage to a mounted filesystem's root leaf: the mount refuses
-// it. The Rust then asks the checker why (why_not_mounted), which is the
-// next task's; this carries the mount's answer.
+// it. The Rust then asks the checker why (why_not_mounted), a part of
+// the checker not ported yet; this carries the mount's answer.
 #[test]
 fn a_damaged_root_leaf_is_refused_and_explained_never_a_panic() {
     let mut fs = new(20);

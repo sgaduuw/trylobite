@@ -1,8 +1,8 @@
 // crates/tryfs/src/check.rs, its first part: the tree's shape, as
 // `records` and `collect` walk it. The rest of the checker (what the
 // items say about inodes, directories and files, and its findings as
-// text) is the next task's; the tests here use this part after every
-// change, as the Rust's `ok` uses the whole.
+// text) is not ported yet; the tests here use this part after every
+// change, where the Rust's `ok` uses the whole.
 //
 // The Rust collects every leaf item into a Vec for the checks that
 // follow; Tryst has no heap yet (stage 3), and the shape alone needs
