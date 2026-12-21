@@ -9,8 +9,8 @@
 // to MAX_BLOCKS blocks each (the largest carried test's disk), and a
 // MemStore is a handle to one: `new` takes the next in turn, and the
 // handle notes which turn it was, so that a store whose disk was taken
-// again for a newer one stops at its next load rather than reading
-// another test's blocks. A test holds at most DISKS stores at once.
+// again for a newer one stops at its next use (a word read aside, see
+// `word`) rather than reading or changing another test's blocks. A test holds at most DISKS stores at once.
 //
 // The Rust's disk image file (`image`, `from_image`) is the host's byte
 // form of a disk, little-endian i16s, which Tryst has no counterpart
@@ -45,9 +45,11 @@ struct Disk {
     len: Word,
     // The turn of `new` that took it.
     turn: Word,
-    // The blocks `UNDO` holds, `kept` of them, so that a flush or a
-    // discard need not walk the disk. Every change keeps its block first,
-    // so the dirty blocks are among them.
+    // The blocks `UNDO` holds, `nkept` of them, in the order they were
+    // kept: a discard restores just these, and a flush clears just their
+    // marks. A flush finds the dirty blocks by walking `dirty` instead,
+    // which gives ascending order without a sort, and a walk of at most
+    // MAX_BLOCKS flags is cheap.
     kept: [Word; MAX_BLOCKS],
     nkept: Word,
     has_undo: [Word; MAX_BLOCKS],
@@ -130,13 +132,21 @@ impl MemStore {
         self.live();
         // SAFETY: as in `new`.
         unsafe {
+            for b in 0..n {
+                BLOCKS[self.d][b] = [0; W];
+            }
+        }
+        self.reset(n);
+    }
+
+    // This store's disk `n` blocks long, its blocks as they are: nothing
+    // kept, dirty, checked or starving, and no cut. What `renew` and
+    // `assign` leave besides the blocks they write.
+    fn reset(inout self, n: Word) {
+        // SAFETY: as in `new`.
+        unsafe {
             let d = self.d;
             let old = DISK[d].len;
-            for b in 0..n {
-                for i in 0..W {
-                    BLOCKS[d][b][i] = 0;
-                }
-            }
             for b in 0..old.max(n) {
                 DISK[d].has_undo[b] = 0;
                 DISK[d].dirty[b] = 0;
@@ -161,9 +171,7 @@ impl MemStore {
         unsafe {
             self.live();
             for b in 0..n {
-                for i in 0..W {
-                    BLOCKS[copy.d][b][i] = BLOCKS[self.d][b][i];
-                }
+                BLOCKS[copy.d][b] = BLOCKS[self.d][b];
             }
         }
         copy
@@ -225,9 +233,7 @@ impl MemStore {
         unsafe {
             self.live();
             other.live();
-            for i in 0..W {
-                BLOCKS[self.d][b][i] = BLOCKS[other.d][b][i];
-            }
+            BLOCKS[self.d][b] = BLOCKS[other.d][b];
         }
     }
 
@@ -336,29 +342,17 @@ impl MemStore {
             if self.d == other.d {
                 panic("tryfs: a MemStore assigned its own disk");
             }
-            let old = DISK[self.d].len;
             for b in 0..n {
-                for i in 0..W {
-                    BLOCKS[self.d][b][i] = BLOCKS[other.d][b][i];
-                }
-            }
-            for b in 0..old.max(n) {
-                DISK[self.d].has_undo[b] = 0;
-                DISK[self.d].dirty[b] = 0;
-                DISK[self.d].checked[b] = 0;
-            }
-            DISK[self.d].nkept = 0;
-            DISK[self.d].len = n;
-            DISK[self.d].starving = 0;
-            if CUT.owner == self.d + 1 {
-                CUT.owner = 0;
+                BLOCKS[self.d][b] = BLOCKS[other.d][b];
             }
         }
+        self.reset(n);
     }
 
     // Forget that slot `s` was checked, as for a block read again from
     // the disk: what the file server's windows do, and a MemStore never.
     pub fn uncheck(inout self, s: Word) {
+        self.live();
         // SAFETY: as in `new`.
         unsafe {
             DISK[self.d].checked[s] = 0;
@@ -367,6 +361,7 @@ impl MemStore {
 
     // Make the load of block `b` fail with E_NOMEM, until `feed`.
     pub fn starve(inout self, b: Word) {
+        self.live();
         // SAFETY: as in `new`.
         unsafe {
             DISK[self.d].starving = 1;
@@ -375,6 +370,7 @@ impl MemStore {
     }
 
     pub fn feed(inout self) {
+        self.live();
         // SAFETY: as in `new`.
         unsafe {
             DISK[self.d].starving = 0;
@@ -400,9 +396,7 @@ impl MemStore {
                 panic("tryfs: a torn write of more words than a block's");
             }
             for b in 0..n {
-                for i in 0..W {
-                    CUT_DISK[b][i] = BLOCKS[self.d][b][i];
-                }
+                CUT_DISK[b] = BLOCKS[self.d][b];
             }
             CUT = Cut { owner: self.d + 1, budget: writes, torn: torn, writes: 0, off: 0 };
         }
@@ -411,6 +405,7 @@ impl MemStore {
     // The block writes that reached the disk since `cut_after`, a torn
     // one not counted.
     pub fn writes(self) -> Word {
+        self.live();
         // SAFETY: as in `new`.
         unsafe {
             if CUT.owner == self.d + 1 { CUT.writes } else { 0 }
@@ -420,6 +415,7 @@ impl MemStore {
     // A store holding the disk as the writes since `cut_after` left it;
     // without a cut, `image`.
     pub fn disk_image(self) -> MemStore {
+        self.live();
         if !self.is_cut() {
             return self.image();
         }
@@ -428,9 +424,7 @@ impl MemStore {
         // SAFETY: as in `new`.
         unsafe {
             for b in 0..n {
-                for i in 0..W {
-                    BLOCKS[copy.d][b][i] = CUT_DISK[b][i];
-                }
+                BLOCKS[copy.d][b] = CUT_DISK[b];
             }
         }
         copy
@@ -456,22 +450,21 @@ impl MemStore {
                 CUT.off = 1;
                 return false;
             }
-            for i in 0..W {
-                CUT_DISK[s][i] = BLOCKS[self.d][s][i];
-            }
+            CUT_DISK[s] = BLOCKS[self.d][s];
             CUT.writes += 1;
         }
         true
     }
 
     // Save how block `s` was before this flush's first change to it.
+    // Every change to a block comes through here first, so this is where a
+    // stale store stops before it writes.
     fn keep(inout self, s: Word) {
+        self.live();
         // SAFETY: as in `new`.
         unsafe {
             if DISK[self.d].has_undo[s] == 0 {
-                for i in 0..W {
-                    UNDO[self.d][s][i] = BLOCKS[self.d][s][i];
-                }
+                UNDO[self.d][s] = BLOCKS[self.d][s];
                 DISK[self.d].has_undo[s] = 1;
                 DISK[self.d].kept[DISK[self.d].nkept] = s;
                 DISK[self.d].nkept += 1;
@@ -497,15 +490,16 @@ impl Store for MemStore {
         self.keep(s);
         // SAFETY: as in `new`.
         unsafe {
-            for i in 0..W {
-                BLOCKS[self.d][s][i] = 0;
-            }
+            BLOCKS[self.d][s] = [0; W];
             DISK[self.d].dirty[s] = 1;
             DISK[self.d].checked[s] = 1;
         }
         Ok(s)
     }
 
+    // Not checked for a stale store, unlike every other call: it is the
+    // hottest one (a check here costs about 40% more steps over the
+    // tests), and a slot is reached only through `load`, which is.
     fn word(self, s: Word, i: Word) -> Word {
         // SAFETY: as in `new`.
         unsafe { BLOCKS[self.d][s][i] }
@@ -525,9 +519,7 @@ impl Store for MemStore {
         self.keep(t);
         // SAFETY: as in `new`.
         unsafe {
-            for i in 0..W {
-                BLOCKS[self.d][t][i] = BLOCKS[self.d][s][i];
-            }
+            BLOCKS[self.d][t] = BLOCKS[self.d][s];
             DISK[self.d].dirty[t] = 1;
             DISK[self.d].checked[t] = 1;
         }
@@ -535,6 +527,7 @@ impl Store for MemStore {
     }
 
     fn forget(inout self, b: Word) {
+        self.live();
         // SAFETY: as in `new`.
         unsafe {
             if b >= 0 && b < DISK[self.d].len {
@@ -549,6 +542,7 @@ impl Store for MemStore {
     }
 
     fn set_checked(inout self, s: Word) {
+        self.live();
         // SAFETY: as in `new`.
         unsafe {
             DISK[self.d].checked[s] = 1;
@@ -561,6 +555,7 @@ impl Store for MemStore {
     fn set_seq(inout self, _seq: Word) {}
 
     fn flush(inout self) -> Result[(), Word] {
+        self.live();
         let cut = self.is_cut();
         let n = self.len();
         // SAFETY: as in `new`.
@@ -594,14 +589,13 @@ impl Store for MemStore {
     }
 
     fn discard(inout self) {
+        self.live();
         // SAFETY: as in `new`.
         unsafe {
             for k in 0..DISK[self.d].nkept {
                 let s = DISK[self.d].kept[k];
                 if DISK[self.d].has_undo[s] != 0 {
-                    for i in 0..W {
-                        BLOCKS[self.d][s][i] = UNDO[self.d][s][i];
-                    }
+                    BLOCKS[self.d][s] = UNDO[self.d][s];
                     DISK[self.d].has_undo[s] = 0;
                 }
                 DISK[self.d].checked[s] = 0;
