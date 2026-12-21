@@ -61,7 +61,6 @@ enum Goes {
 
 // A write begun (Fs::write_at_begin): the slot and its tryte the trytes
 // go from, and the block write to finish, for one not inline.
-#[derive(Copy, Clone)]
 pub struct WriteAt {
     pub slot: Word,
     pub at: Word,

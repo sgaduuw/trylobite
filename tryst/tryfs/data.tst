@@ -40,7 +40,6 @@ use tree::VALUE_MAX;
 
 // A write begun (Fs::write_begin): the slot to fill, and what write_end
 // needs to finish it.
-#[derive(Copy, Clone)]
 pub struct Write {
     // The slot of the block to fill, loaded and, for a block written
     // again, checked.
