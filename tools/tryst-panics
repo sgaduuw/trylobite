@@ -4,17 +4,30 @@
 #     tools/tryst-panics PROGRAM.tst...
 #
 # Each PROGRAM.tst is built beside itself as PROGRAM.dti (make tryst) and
-# names the panic it must stop with on a line `// panics: MESSAGE`. It
+# names the panic it must stop with on one line `// panics: MESSAGE`. It
 # passes when its run exits 1, a panic's status (detrytus docs/tryst.md
 # section 9), and prints exactly `panicked: MESSAGE`; anything else, such
 # as returning from main or running out of steps, fails, and so does
 # this. These stand for Rust #[should_panic] tests, which a Tryst test
 # cannot be: a panic ends the test image.
+#
+# Every source is read before any program runs: one with no `// panics:`
+# line, more than one, or an empty message is refused, since a program
+# that panics with an empty message would otherwise pass against it.
 set -uo pipefail
 
 for source in "$@"; do
+    lines=$(grep -c '^// panics:' "$source")
+    message=$(sed -n 's|^// panics: *||p' "$source")
+    if [ "$lines" -ne 1 ] || [ -z "$message" ]; then
+        echo "$source: wanted one \`// panics: MESSAGE\` line with a message" >&2
+        exit 1
+    fi
+done
+
+for source in "$@"; do
     image=${source%.tst}.dti
-    want="panicked: $(sed -n 's|^// panics: ||p' "$source")"
+    want="panicked: $(sed -n 's|^// panics: *||p' "$source")"
     got=$(detrytus run --max-steps 10000000 "$image")
     status=$?
     echo "$source: exit $status: $got"
