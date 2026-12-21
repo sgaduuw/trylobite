@@ -14,3 +14,5 @@ test-failures/
 crates/tryhttp/Cargo.lock
 crates/trynum/Cargo.lock
 httpbench.jsonl
+tryst/tryfs/layout.tst
+tryst/tryfs/escape-tst

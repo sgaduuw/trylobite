@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Write include/layout.s's numbers as a Tryst module (make tryst).
+
+    tools/layout-tst [OUT]    write OUT, by default tryst/tryfs/layout.tst
+
+Every `.equ` that tools/fs.py can work out (numbers, earlier names,
++ - * and parentheses) becomes `pub const NAME: Word = value;`, so the
+Tryst tree repeats none of the kernel's numbers, as
+crates/trystd/build.rs gives the Rust crates theirs. A number past a
+word (a count of ticks) is a `DWord`, which holds it. One that needs a
+name from a build, such as NPROG, is left out. The file is generated
+and git ignores it.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+try:
+    from tools import fs
+except ImportError:  # run as a script: tools/ is on the path, not the repository
+    import fs  # type: ignore[no-redef]
+
+ROOT = Path(__file__).resolve().parent.parent
+WORD_MAX = (3**27 - 1) // 2
+
+
+def module(values: dict[str, int]) -> str:
+    """The module's text: one constant a name, in the file's order."""
+    lines = ["// Written by tools/layout-tst from include/layout.s.\n"]
+    for name, value in values.items():
+        ty = "Word" if abs(value) <= WORD_MAX else "DWord"
+        lines.append(f"pub const {name}: {ty} = {value};\n")
+    return "".join(lines)
+
+
+def main() -> None:
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "tryst/tryfs/layout.tst"
+    out.write_text(module(fs.L))
+
+
+if __name__ == "__main__":
+    main()

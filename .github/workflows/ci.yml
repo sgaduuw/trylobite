@@ -6,6 +6,42 @@ on:
     branches: [main]
 
 jobs:
+  # The port of crates/tryfs to Tryst, its tests carried from the Rust,
+  # built by detrytus tryst and run on the emulator: minutes of emulated
+  # steps, so a job of its own beside `test`, its four test images and
+  # the panic programs run side by side (make -j), one to each of the
+  # runner's four processors.
+  tryst:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Detrytus built before
+        # As in `test`, the same key, so either job's build serves both.
+        id: detrytus
+        uses: actions/cache@v4
+        with:
+          path: ~/.detrytus
+          key: detrytus-${{ runner.os }}-${{ hashFiles('detrytus.rev', 'rust-toolchain.toml', 'tools/install-detrytus') }}
+      - name: Toolchain
+        # Only to build detrytus; nothing else here is Rust.
+        if: steps.detrytus.outputs.cache-hit != 'true'
+        run: rustup toolchain install
+      - name: Install detrytus
+        if: steps.detrytus.outputs.cache-hit != 'true'
+        run: tools/install-detrytus --root ~/.detrytus
+      - name: Use that detrytus
+        run: echo ~/.detrytus/bin >> "$GITHUB_PATH"
+      - name: Check detrytus
+        # As in `test`: the commit detrytus.rev pins.
+        run: |
+          grep -qF "?rev=$(tr -d '[:space:]' < detrytus.rev)#$(tr -d '[:space:]' < detrytus.rev)" ~/.detrytus/.crates.toml
+          test "$(command -v detrytus)" = "$HOME/.detrytus/bin/detrytus"
+          detrytus --version
+      - name: tryfs in Tryst
+        # Each target's output held until it ends (GNU make 4), so the
+        # images' runs do not interleave in the log.
+        run: make -j4 --output-sync=target tryst-test
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -61,6 +97,12 @@ jobs:
       - name: tryfs's host tests, debug
         run: cargo test --features std
         working-directory: crates/tryfs
+      # The Tryst checker's escaped code points against the Unicode tables
+      # of the pinned Rust: here, since only this job always has the
+      # toolchain rust-toolchain.toml pins, whose tables escape.tst
+      # records.
+      - name: Tryst tryfs's escape.tst is Rust's
+        run: make tryst-escape
       - name: tryhttp's host tests
         run: cargo test
         working-directory: crates/tryhttp
