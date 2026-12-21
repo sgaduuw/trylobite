@@ -9421,9 +9421,10 @@ the way:
   each. Tryst has no binary integers to hold bits in.
 - The tests' random generators are ternary (`Rand`, an LCG modulo 3^27,
   the word's own wrap, drawing from its high trits) where the Rust's are
-  binary (a 64-bit LCG in bits.rs's model test, xorshift64* in
-  model_tests.rs). The draws differ; the kinds of call and the
-  assertions that every kind was taken do not.
+  binary: a 64-bit LCG in bits.rs's model test and in tests.rs's
+  a_mixed_workload_against_a_model, a xorshift in the sweeps' shuffle of
+  probe orders, and xorshift64* in model_tests.rs. The draws differ; the
+  kinds of call and the assertions that every kind was taken do not.
 - Tryst has no debug-only assert, so the guards the Rust keeps to debug
   builds run in every build: put refusing an inline key, and `index`
   refusing a negative word, which here is Bits' assert on each block it
@@ -9454,7 +9455,10 @@ the way:
 
 **Left out.** consts.rs's two `#[should_panic]` tests of `index`, which
 turns a Word into a usize, and build.rs's test of layout.rs's usize
-views: Tryst has no usize, so there is nothing to convert. The reserve's
+views: Tryst has no usize, so there is nothing to convert.
+`an_image_with_a_tryte_past_its_range_is_refused`: it reads the host's
+disk image file, little-endian i16s, and Tryst has no binary data to
+read one from, nor a MemStore an image file. The reserve's
 sizing on a 7,000-block disk, past a MemStore's: it waits for a disk
 sized at run time, the heap's (STAGE3.md). The power tests that run the
 Rust's script of ops are carried: the Rust holds the script's 25 images

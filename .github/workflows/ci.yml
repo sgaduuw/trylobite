@@ -98,7 +98,9 @@ jobs:
         run: cargo test --features std
         working-directory: crates/tryfs
       # The Tryst checker's escaped code points against the Unicode tables
-      # of the pinned Rust; here, since the tryst job has no rustc.
+      # of the pinned Rust: here, since only this job always has the
+      # toolchain rust-toolchain.toml pins, whose tables escape.tst
+      # records.
       - name: Tryst tryfs's escape.tst is Rust's
         run: make tryst-escape
       - name: tryhttp's host tests

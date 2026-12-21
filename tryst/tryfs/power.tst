@@ -32,7 +32,6 @@ use layout::E_IO;
 use layout::E_NOSPC;
 use check;
 use fs::Fs;
-use fs::Time;
 use inline::Span;
 use key::NAME_LEN;
 use mem::MemStore;
@@ -52,14 +51,10 @@ use common::mount_fresh;
 use common::same_state;
 use common::newest_of;
 use common::falls_back;
-
-const DISK_BLOCKS: Word = 60;
-
-// A time after `when`, for a call whose modification time must tell
-// whether it reached the disk.
-fn later() -> Time {
-    Time { secs: 1800000060, nanos: 0 }
-}
+use power_ops::DISK_BLOCKS;
+use power_ops::later;
+use power_ops::spare;
+use power_ops::mount_onto;
 
 // A change, committed on its own as the file server commits each call.
 #[derive(Copy, Clone)]
@@ -112,21 +107,6 @@ fn apply(inout fs: Fs[MemStore], op: Op) -> Result[(), Word] {
             fs.iput(node)
         }
     }
-}
-
-// A filesystem of its own for a test to mount images onto.
-fn spare() -> Fs[MemStore] {
-    Fs::new(MemStore::new(0))
-}
-
-// Mount a copy of `image` onto `fs`'s disk, as another program would:
-// the Rust's `mounted`.
-fn mount_onto(inout fs: Fs[MemStore], image: MemStore) {
-    fs.store.assign(image);
-    fs.reset();
-    fs.now = when();
-    fs.mount().unwrap();
-    counts_ok(fs);
 }
 
 // The block writes committing `op` on `before` takes, run on `run`.

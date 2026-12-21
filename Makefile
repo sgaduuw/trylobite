@@ -166,21 +166,29 @@ httpbench: $(DISK)
 # budget is in steps, past detrytus' default 10 million for a scripted
 # run, from detrytus --stats (2026-12-21, at detrytus.rev 8834845), with
 # about a fifth to spare, so a test that runs away fails on it:
-# TRYST_STEPS for 69,397,634,450 steps (five minutes), TRYST_SWEEP_STEPS
+# TRYST_STEPS for 69,450,076,121 steps (five minutes), TRYST_SWEEP_STEPS
 # for 100,136,536,695 (six minutes), TRYST_MODEL_STEPS for
 # 57,174,950,886 (three minutes), TRYST_POWER_STEPS for 65,234,996,717
 # (five minutes).
 TRYST_TRYFS := tryst/tryfs
 TRYST_LAYOUT := $(TRYST_TRYFS)/layout.tst
 TRYST_SOURCES := $(filter-out $(TRYST_LAYOUT),$(wildcard $(TRYST_TRYFS)/*.tst))
+# Each image's root, its image and its budget. TRYST_ROOTS are the roots
+# the images are built from, which tools/tryst-carried checks every test
+# module is in.
+TRYST_TESTS_ROOT := $(TRYST_TRYFS)/lib.tst
 TRYST_TESTS := $(TRYST_TRYFS)/tests.dti
 TRYST_STEPS := 83500000000
+TRYST_SWEEPS_ROOT := $(TRYST_TRYFS)/sweeps_image.tst
 TRYST_SWEEPS := $(TRYST_TRYFS)/sweeps_image.dti
 TRYST_SWEEP_STEPS := 120000000000
+TRYST_MODEL_ROOT := $(TRYST_TRYFS)/model_image.tst
 TRYST_MODEL := $(TRYST_TRYFS)/model_image.dti
 TRYST_MODEL_STEPS := 69000000000
+TRYST_POWER_ROOT := $(TRYST_TRYFS)/power_image.tst
 TRYST_POWER := $(TRYST_TRYFS)/power_image.dti
 TRYST_POWER_STEPS := 78500000000
+TRYST_ROOTS := $(TRYST_TESTS_ROOT) $(TRYST_SWEEPS_ROOT) $(TRYST_MODEL_ROOT) $(TRYST_POWER_ROOT)
 # Programs that must panic, standing for Rust #[should_panic] tests,
 # which a Tryst test cannot be: each panic_*.tst is built as a program
 # and run by tools/tryst-panics, which says what passes.
@@ -193,16 +201,16 @@ $(TRYST_LAYOUT): include/layout.s tools/layout-tst tools/fs.py
 	tools/layout-tst $@
 
 $(TRYST_TESTS): $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
-	detrytus tryst --test $(TRYST_TRYFS)/lib.tst -o $@
+	detrytus tryst --test $(TRYST_TESTS_ROOT) -o $@
 
 $(TRYST_SWEEPS): $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
-	detrytus tryst --test $(TRYST_TRYFS)/sweeps_image.tst -o $@
+	detrytus tryst --test $(TRYST_SWEEPS_ROOT) -o $@
 
 $(TRYST_MODEL): $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
-	detrytus tryst --test $(TRYST_TRYFS)/model_image.tst -o $@
+	detrytus tryst --test $(TRYST_MODEL_ROOT) -o $@
 
 $(TRYST_POWER): $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
-	detrytus tryst --test $(TRYST_TRYFS)/power_image.tst -o $@
+	detrytus tryst --test $(TRYST_POWER_ROOT) -o $@
 
 $(TRYST_PANICS): %.dti: %.tst $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst $< -o $@
@@ -225,12 +233,12 @@ tryst-run-panics: $(TRYST_PANICS)
 	tools/tryst-panics $(TRYST_PANIC_SOURCES)
 
 tryst-carried:
-	tools/tryst-carried
+	tools/tryst-carried $(TRYST_ROOTS)
 
 # escape.tst against what tools/escape-tst.rs writes from the Unicode
 # tables of the Rust rust-toolchain.toml pins: they part when that Rust
-# moves, or when escape.tst is edited by hand. It needs rustc, so CI runs
-# it in the `test` job, not the tryst one.
+# moves, or when escape.tst is edited by hand. It needs that pinned
+# Rust, so CI runs it in the `test` job, the one that always installs it.
 TRYST_ESCAPE := $(TRYST_TRYFS)/escape-tst
 
 tryst-escape:

@@ -44,3 +44,4 @@ mod reserve_tests;
 mod power;
 mod power_ops;
 mod power_torn;
+mod same_state_tests;

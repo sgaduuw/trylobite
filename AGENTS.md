@@ -279,9 +279,13 @@ pipe.
   pass `files=True` to `run`). The format itself is the
   `crates/tryfs` crate, which the host's disk tool
   (`tools/rust/tryfs`, run by `tools/fs.py`) shares, so a format change
-  is made once, there, with its cargo tests (`cargo test --release
-  --features std` in `crates/tryfs`). `tools/server.py` builds the
-  server with `detrytus ll` into `servers/fsd/fsd-rust.s` (not committed), which
+  is made there, with its cargo tests (`cargo test --release
+  --features std` in `crates/tryfs`). Until the Rust copy goes, the
+  same change is made in its Tryst port, `tryst/tryfs`, with the test
+  carried from the Rust one, and `make tryst-test` run: the two are
+  kept in step by hand (CONTEXT.md, tryfs in Tryst), and a Tryst test
+  of the same name keeps passing against an unchanged port.
+  `tools/server.py` builds the server with `detrytus ll` into `servers/fsd/fsd-rust.s` (not committed), which
   `servers/fsd/fsd.s` includes after its start code and leaves; the tests build it once per run
   with the kernel (`tests/conftest.py`), and `make kernel` builds both.
   Its system calls go through `crates/trysys`, in whole words, over

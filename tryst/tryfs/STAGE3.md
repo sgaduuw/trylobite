@@ -13,17 +13,18 @@ A list entry is one line, `` - `name` ``, then what the test needs.
 ## A larger disk
 
 Tryst stage 2 has fixed arrays and statics, no heap: a MemStore is one
-of four fixed static disks of at most 729 blocks (mem.tst), each
-`DISK_BLOCKS` words of 2,187 twice over (the blocks and their undo).
+of four fixed static disks of at most `MAX_BLOCKS` (729) blocks
+(mem.tst), each block `BLOCK_WORDS` (6,561) words, held twice over (the
+blocks and their undo).
 
 - `every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree`
   (reserve_tests.rs): a 7,000-block disk, past a MemStore's 729, grown
   to a three-level tree with files of 400, 1,000 and full extents, then
   each call that frees space tried on a copy mounted afresh. A static
-  disk that size, with its undo, is 30 million words, which every test
-  image would reserve; what it needs is a disk sized at run time, which
-  is the heap's. It is the reserve's sizing, which include/layout.s and
-  CONTEXT.md cite from the Rust run.
+  disk that size, with its undo, is about 92 million words, which every
+  test image would reserve; what it needs is a disk sized at run time,
+  which is the heap's. It is the reserve's sizing, which
+  include/layout.s and CONTEXT.md cite from the Rust run.
 
 ## Binary
 

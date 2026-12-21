@@ -2,7 +2,10 @@
 # Check that every crates/tryfs test is carried to the Tryst tree or
 # listed as staying for Tryst stage 3 (make tryst-test).
 #
-#     tools/tryst-carried
+#     tools/tryst-carried ROOT.tst...
+#
+# from the checkout's top, as `make tryst-carried` runs it. Each ROOT.tst
+# is the root of a test image the Makefile builds (TRYST_ROOTS).
 #
 # A Rust test is a `#[test]` function in crates/tryfs/src, or one that
 # crates/trystd/build.rs (tryfs's build script) writes into the layout.rs
@@ -16,11 +19,22 @@
 # - a name two Rust tests share;
 # - a Rust test neither carried nor listed, or both;
 # - a name STAGE3.md lists that no Rust test has;
-# - a Tryst file with tests that no test image holds (lib.tst and each
-#   *_image.tst, by `mod NAME;`), whose tests would never run.
+# - a Tryst file with tests that no ROOT.tst holds (by `mod NAME;`),
+#   whose tests no image would run.
 set -uo pipefail
 
-cd "$(dirname "$0")/.." || exit 1
+if [ "$#" -eq 0 ]; then
+    echo "usage: tools/tryst-carried ROOT.tst..." >&2
+    exit 2
+fi
+if [ ! -d crates/tryfs/src ] || [ ! -d tryst/tryfs ]; then
+    echo "tools/tryst-carried: run it from the checkout's top" >&2
+    exit 2
+fi
+roots=("$@")
+for root in "${roots[@]}"; do
+    [ -f "$root" ] || { echo "tools/tryst-carried: no $root" >&2; exit 2; }
+done
 
 # The `fn` names after `#[test]`, on its line or a later one: other
 # attributes, comments and blank lines between are skipped.
@@ -80,7 +94,7 @@ while read -r name; do
     [ -n "$name" ] && refuse "tryst/tryfs/STAGE3.md lists $name, which no Rust test is"
 done < <(comm -13 <(echo "$rust") <(echo "$listed"))
 
-held=$(sed -n 's/^mod \([a-z0-9_]*\);.*/\1/p' tryst/tryfs/lib.tst tryst/tryfs/*_image.tst | sort -u)
+held=$(sed -n 's/^mod \([a-z0-9_]*\);.*/\1/p' "${roots[@]}" | sort -u)
 for file in tryst/tryfs/*.tst; do
     module=$(basename "$file" .tst)
     case $module in panic_*) continue ;; esac

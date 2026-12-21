@@ -39,6 +39,8 @@ pub const DISK_BLOCKS: Word = 60;
 // The ops of the Rust's OPS.
 pub const OPS: Word = 24;
 
+// A time after `when`, for a call whose modification time must tell
+// whether it reached the disk.
 pub fn later() -> Time {
     Time { secs: 1800000060, nanos: 0 }
 }
