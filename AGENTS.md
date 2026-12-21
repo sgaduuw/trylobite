@@ -39,6 +39,7 @@ make kernel      # kernel/trykern.s, servers/fsd/fsd-rust.s and servers/ipd/ipd-
 uv run pytest    # builds both itself first
 uv run ruff check tests tools
 uv run ruff format --check tests tools
+make tryst-test  # tryst/tryfs: crates/tryfs in Tryst, its tests built by detrytus tryst and run on the emulator
 detrytus run demo.s --ram-pages 81
 make BLOCKS=243  # disk.img: the kernel in its boot blocks, bin/ in /bin, sbin/ in /sbin (Makefile)
 printf 'hello\nls bin\necho a b | upper\nexit\n' | detrytus run --max-steps 18000000 --input - --disk disk.img

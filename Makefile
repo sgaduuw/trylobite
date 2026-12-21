@@ -30,7 +30,13 @@
 #                  huge1 and huge4 (150 MiB, opt-in) need a disk of BLOCKS=8400
 #                  or more, which they say if it has none: make BLOCKS=8400
 #                  DISK=disk-huge.img httpbench HTTPBENCH="--workload huge1"
-#   make clean     remove disk.img, kernel/trykern.s and servers/*/*-rust.s
+#   make tryst     tryst/tryfs/layout.tst, include/layout.s's numbers for the
+#                  Tryst tree (tools/layout-tst), and the tree's test image,
+#                  tryst/tryfs/tests.dti (detrytus tryst --test)
+#   make tryst-test run that image on the emulator: the port of crates/tryfs
+#                  to Tryst, its tests carried from the Rust (tryst/tryfs/lib.tst)
+#   make clean     remove disk.img, kernel/trykern.s, servers/*/*-rust.s and
+#                  the Tryst tree's layout.tst and test image
 #   make clean-rust remove this checkout's Rust build directories in the
 #                  temporary directory (1.9 GB: run it before removing a
 #                  worktree; tools/clean-rust)
@@ -92,7 +98,7 @@ SOURCES := $(shell find lib crates include -type f -not -path '*/target/*')
 # What the kernel on the disk is built from.
 BOOT_SOURCES := shell.s $(wildcard firmware/*.s kernel/*.s servers/*/*.s examples/*.s) $(KERNEL_RUST) $(SERVERS_RUST)
 
-.PHONY: all disk kernel run benchmark fsbench clean clean-rust
+.PHONY: all disk kernel run benchmark fsbench tryst tryst-test clean clean-rust
 
 all: disk kernel
 
@@ -142,8 +148,32 @@ fsbench: $(KERNEL_RUST) $(SERVERS_RUST)
 httpbench: $(DISK)
 	tools/httpbench.py $(DISK) $(HTTPBENCH)
 
+# The Tryst tree: crates/tryfs ported to Tryst (tryst/tryfs/lib.tst says
+# how far). A module's paths start at the root, lib.tst, so the tree is
+# one test image, and its tests run in the order of lib.tst's `mod`s.
+# The run's budget is in steps, past detrytus' default 10 million for a
+# scripted run: 2,310,209,884 (detrytus --stats, 2026-12-21, at
+# detrytus.rev 8834845), most of it bits' model test; TRYST_STEPS leaves
+# about a fifth to spare, so a test that runs away fails on it.
+TRYST_TRYFS := tryst/tryfs
+TRYST_LAYOUT := $(TRYST_TRYFS)/layout.tst
+TRYST_SOURCES := $(filter-out $(TRYST_LAYOUT),$(wildcard $(TRYST_TRYFS)/*.tst))
+TRYST_TESTS := $(TRYST_TRYFS)/tests.dti
+TRYST_STEPS := 2800000000
+
+tryst: $(TRYST_TESTS)
+
+$(TRYST_LAYOUT): include/layout.s tools/layout-tst tools/fs.py
+	tools/layout-tst $@
+
+$(TRYST_TESTS): $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
+	detrytus tryst --test $(TRYST_TRYFS)/lib.tst -o $@
+
+tryst-test: $(TRYST_TESTS)
+	detrytus run --max-steps $(TRYST_STEPS) $(TRYST_TESTS)
+
 clean:
-	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) servers/*/*-rust.s
+	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) servers/*/*-rust.s $(TRYST_LAYOUT) $(TRYST_TESTS)
 
 clean-rust:
 	tools/clean-rust

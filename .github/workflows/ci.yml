@@ -38,6 +38,10 @@ jobs:
           grep -qF "?rev=$(tr -d '[:space:]' < detrytus.rev)#$(tr -d '[:space:]' < detrytus.rev)" ~/.detrytus/.crates.toml
           test "$(command -v detrytus)" = "$HOME/.detrytus/bin/detrytus"
           detrytus --version
+      - name: tryfs in Tryst
+        # The port of crates/tryfs to Tryst, its tests carried from the
+        # Rust, built by detrytus tryst and run on the emulator.
+        run: make tryst-test
       - run: uv sync
       - name: Build the kernel's Rust
         run: make kernel

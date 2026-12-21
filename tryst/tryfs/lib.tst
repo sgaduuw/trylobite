@@ -1,0 +1,21 @@
+// The trylobite filesystem (docs/filesystem.md) in Tryst, detrytus's
+// own language (detrytus docs/tryst.md): crates/tryfs ported a module at
+// a time, each with its Rust tests carried as #[test] functions. The
+// Rust crate stays, and stays the one the file server and the host's
+// disk tool build on, until its last Rust user moves.
+//
+// `make tryst-test` builds this file's test image and runs it on the
+// emulator. A module's paths start here, at the root, so the modules
+// build as one image, and its tests run in the order of the `mod`
+// items below.
+//
+// layout.tst is include/layout.s's numbers, every one a Word, written
+// by tools/layout-tst (`make tryst`), so that no number is repeated.
+
+mod layout;
+mod consts;
+mod sum;
+mod key;
+mod tree;
+mod extent;
+mod bits;
