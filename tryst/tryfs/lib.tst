@@ -9,8 +9,9 @@
 // build as one image, and its tests run in the order of the `mod`
 // items below.
 //
-// layout.tst is include/layout.s's numbers, every one a Word, written
-// by tools/layout-tst (`make tryst`), so that no number is repeated.
+// layout.tst is include/layout.s's numbers, each a Word, or a DWord
+// past one, written by tools/layout-tst (`make tryst`), so that no
+// number is repeated.
 
 mod layout;
 mod consts;

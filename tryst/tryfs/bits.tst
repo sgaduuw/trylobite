@@ -48,6 +48,18 @@ fn one(p: Word) -> Word {
     1 << p
 }
 
+// A word that is a block or an end, as an index: a negative one is a
+// bug, as the Rust's `index` says, and stops here, in every build.
+// Tryst's indexing would not catch it: -26 to -1 divide down to word 0,
+// and their trit, 3^-1, is 0, so `set` would count a block it never put
+// in.
+fn index(b: Word) -> Word {
+    if b < 0 {
+        panic("tryfs: a word is not an index");
+    }
+    b
+}
+
 // The blocks of `a` that are not in `b`.
 fn without(a: Word, b: Word) -> Word {
     a & (FULL - b)
@@ -86,10 +98,12 @@ impl Bits {
     }
 
     pub fn has(self, b: Word) -> bool {
+        let b = index(b);
         (self.w[b / TRITS] & one(b % TRITS)) != 0
     }
 
     pub fn set(inout self, b: Word) {
+        let b = index(b);
         let i = b / TRITS;
         let m = one(b % TRITS);
         if (self.w[i] & m) == 0 {
@@ -101,6 +115,7 @@ impl Bits {
     }
 
     pub fn clear(inout self, b: Word) {
+        let b = index(b);
         let i = b / TRITS;
         let m = one(b % TRITS);
         if (self.w[i] & m) != 0 {
@@ -174,7 +189,8 @@ impl Bits {
     // The first block from `start` up to `end` - 1 that is not in the
     // set, if any.
     pub fn first_clear(self, start: Word, end: Word) -> Option[Word] {
-        let mut b = start;
+        let mut b = index(start);
+        let end = index(end);
         while b < end {
             if self.w[b / TRITS] == FULL && b % TRITS == 0 {
                 b += TRITS; // a whole word in use
@@ -192,7 +208,8 @@ impl Bits {
     // set, if any.
     pub fn last_clear(self, start: Word, end: Word) -> Option[Word] {
         // b is one past the block looked at, as the Rust's is.
-        let mut b = end;
+        let start = index(start);
+        let mut b = index(end);
         while b > start {
             let c = b - 1;
             if self.w[c / TRITS] == FULL && c % TRITS == TRITS - 1 {
@@ -211,6 +228,7 @@ impl Bits {
     // word is marked in the summary, so only the marked words are
     // walked.
     pub fn count(self, end: Word) -> Word {
+        let end = index(end);
         let words = (end + TRITS - 1) / TRITS;
         let mut n = 0;
         let mut marks = Marks::of(self);

@@ -31,12 +31,14 @@
 #                  or more, which they say if it has none: make BLOCKS=8400
 #                  DISK=disk-huge.img httpbench HTTPBENCH="--workload huge1"
 #   make tryst     tryst/tryfs/layout.tst, include/layout.s's numbers for the
-#                  Tryst tree (tools/layout-tst), and the tree's test image,
-#                  tryst/tryfs/tests.dti (detrytus tryst --test)
+#                  Tryst tree (tools/layout-tst), the tree's test image,
+#                  tryst/tryfs/tests.dti (detrytus tryst --test), and its
+#                  programs that must panic, tryst/tryfs/panic_*.dti
 #   make tryst-test run that image on the emulator: the port of crates/tryfs
-#                  to Tryst, its tests carried from the Rust (tryst/tryfs/lib.tst)
+#                  to Tryst, its tests carried from the Rust (tryst/tryfs/lib.tst);
+#                  then each program that must panic (tools/tryst-panics)
 #   make clean     remove disk.img, kernel/trykern.s, servers/*/*-rust.s and
-#                  the Tryst tree's layout.tst and test image
+#                  the Tryst tree's layout.tst and images
 #   make clean-rust remove this checkout's Rust build directories in the
 #                  temporary directory (1.9 GB: run it before removing a
 #                  worktree; tools/clean-rust)
@@ -152,16 +154,21 @@ httpbench: $(DISK)
 # how far). A module's paths start at the root, lib.tst, so the tree is
 # one test image, and its tests run in the order of lib.tst's `mod`s.
 # The run's budget is in steps, past detrytus' default 10 million for a
-# scripted run: 2,310,209,884 (detrytus --stats, 2026-12-21, at
+# scripted run: 2,606,439,335 (detrytus --stats, 2026-12-21, at
 # detrytus.rev 8834845), most of it bits' model test; TRYST_STEPS leaves
 # about a fifth to spare, so a test that runs away fails on it.
 TRYST_TRYFS := tryst/tryfs
 TRYST_LAYOUT := $(TRYST_TRYFS)/layout.tst
 TRYST_SOURCES := $(filter-out $(TRYST_LAYOUT),$(wildcard $(TRYST_TRYFS)/*.tst))
 TRYST_TESTS := $(TRYST_TRYFS)/tests.dti
-TRYST_STEPS := 2800000000
+TRYST_STEPS := 3100000000
+# Programs that must panic, standing for Rust #[should_panic] tests,
+# which a Tryst test cannot be: each panic_*.tst is built as a program
+# and run by tools/tryst-panics, which says what passes.
+TRYST_PANIC_SOURCES := $(wildcard $(TRYST_TRYFS)/panic_*.tst)
+TRYST_PANICS := $(TRYST_PANIC_SOURCES:.tst=.dti)
 
-tryst: $(TRYST_TESTS)
+tryst: $(TRYST_TESTS) $(TRYST_PANICS)
 
 $(TRYST_LAYOUT): include/layout.s tools/layout-tst tools/fs.py
 	tools/layout-tst $@
@@ -169,11 +176,15 @@ $(TRYST_LAYOUT): include/layout.s tools/layout-tst tools/fs.py
 $(TRYST_TESTS): $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test $(TRYST_TRYFS)/lib.tst -o $@
 
-tryst-test: $(TRYST_TESTS)
+$(TRYST_PANICS): %.dti: %.tst $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
+	detrytus tryst $< -o $@
+
+tryst-test: $(TRYST_TESTS) $(TRYST_PANICS)
 	detrytus run --max-steps $(TRYST_STEPS) $(TRYST_TESTS)
+	tools/tryst-panics $(TRYST_PANIC_SOURCES)
 
 clean:
-	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) servers/*/*-rust.s $(TRYST_LAYOUT) $(TRYST_TESTS)
+	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) servers/*/*-rust.s $(TRYST_LAYOUT) $(TRYST_TESTS) $(TRYST_PANICS)
 
 clean-rust:
 	tools/clean-rust
