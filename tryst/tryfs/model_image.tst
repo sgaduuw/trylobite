@@ -1,6 +1,6 @@
 // The third test image: model_tests.rs's random calls against a model
 // (model_tests.tst), 8,000 calls each checked whole, so that `make -j
-// tryst-test` runs them beside the other two images. Like the sweeps'
+// tryst-test` runs them beside the other images. Like the sweeps'
 // image, it runs the leaf modules' own tests again, which are short.
 
 mod layout;

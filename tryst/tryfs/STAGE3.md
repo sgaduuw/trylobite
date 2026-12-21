@@ -10,37 +10,20 @@ crate is carried or listed in the same change.
 
 A list entry is one line, `` - `name` ``, then what the test needs.
 
-## A heap
+## A larger disk
 
 Tryst stage 2 has fixed arrays and statics, no heap: a MemStore is one
-of four fixed disks of at most 729 blocks (mem.tst), and a list is a
-fixed array and a count.
+of four fixed static disks of at most 729 blocks (mem.tst), each
+`DISK_BLOCKS` words of 2,187 twice over (the blocks and their undo).
 
 - `every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree`
-  (reserve_tests.rs): a 7,000-block disk, past a MemStore's, mounted
-  afresh from a copy hundreds of times. It is the reserve's sizing,
-  which include/layout.s and CONTEXT.md cite from the Rust run.
-- `every_cut_leaves_the_state_before_or_after` (power.rs): the script's
-  25 disk images held at once (`images`), and each state, a map of every
-  path to its contents (`State`).
-- `every_cut_in_one_mount_leaves_the_state_before_or_after` (power.rs):
-  the same images and states.
-- `every_torn_superblock_length_is_before_or_after` (power.rs): the same.
-- `a_torn_superblock_heals_at_the_next_commit` (power.rs): the same
-  images.
-- `a_superblock_torn_past_its_summed_words_is_whole` (power.rs): the
-  same images and states.
-- `the_last_but_one_tree_survives_a_cut_in_the_next_commit` (power.rs):
-  the same images and states.
-- `a_reboot_between_two_cuts_keeps_the_fallback` (power.rs): the same.
-- `the_script_keeps_inline_files_moves_one_and_splits_a_leaf_growing_one`
-  (power.rs): the same images, and reserve_tests' `leaves`, a Vec of
-  Vecs.
-- `every_cut_of_a_delete_at_the_reserve_is_before_or_after` (power.rs):
-  a state before and after (`State`) to compare each cut's with.
-- `a_torn_release_superblock_is_after` (power.rs): the same.
-- `the_commit_after_a_release_restores_the_fallback` (power.rs): the
-  same, through `falls_back`.
+  (reserve_tests.rs): a 7,000-block disk, past a MemStore's 729, grown
+  to a three-level tree with files of 400, 1,000 and full extents, then
+  each call that frees space tried on a copy mounted afresh. A static
+  disk that size, with its undo, is 30 million words, which every test
+  image would reserve; what it needs is a disk sized at run time, which
+  is the heap's. It is the reserve's sizing, which include/layout.s and
+  CONTEXT.md cite from the Rust run.
 
 ## Binary
 
@@ -56,13 +39,11 @@ fixed array and a count.
   Tryst has no usize, so there is no conversion to refuse; Bits refuses
   a negative block itself (the panic_negative_*.tst programs).
 - `an_index_past_a_word_aborts_in_tests` (consts.rs): the same.
-
-One test is not in crates/tryfs/src, so tools/tryst-carried does not
-read it: `typed_views_equal_the_raw_constants`, which
-crates/trystd/build.rs writes into the layout.rs it generates, checks
-that the usize and Word views of include/layout.s's numbers equal the
-raw ones. layout.tst (tools/layout-tst) holds each number once, a Word,
-so there are no views to compare.
+- `typed_views_equal_the_raw_constants` (written by
+  crates/trystd/build.rs into the layout.rs it generates): the usize and
+  Word views of include/layout.s's numbers equal the raw ones.
+  layout.tst (tools/layout-tst) holds each number once, a Word, so there
+  are no views to compare.
 
 ## Code, not tests
 

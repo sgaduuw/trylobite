@@ -3,19 +3,16 @@
 // that leaves mounted again, must hold the state before the change or
 // the state after it, and nothing else.
 //
-// What is carried, and what differs from the Rust:
-// - The tests on a disk filled to the reserve and on file data: a
-//   commit after a refused one, a delete whose commit lands, a cut
-//   before a release, and a cut overwrite or move of a file's data.
-// - Not carried: the tests that run the Rust's script of ops (`OPS`) and
-//   compare what a cut leaves with the state before and after each op.
-//   They hold the script's 25 disk images at once (`images`) and each
-//   state as a map of every path to its contents (`State`), a heap's
-//   worth that a MemStore's fixed disks and Tryst's fixed arrays do not
-//   hold (Tryst stage 3), and so are the tests that compare a state:
-//   every_cut_of_a_delete_at_the_reserve_is_before_or_after,
-//   a_torn_release_superblock_is_after and
-//   the_commit_after_a_release_restores_the_fallback.
+// Here are its tests on a disk filled to the reserve and on file data:
+// a commit after a refused one, a delete at the reserve cut at every
+// write, a torn release superblock, the commit after a release, a delete
+// whose commit lands, a cut before a release, and a cut overwrite or move
+// of a file's data. The tests that run its script of ops (`OPS`) are in
+// power_script.tst and power_torn.tst (power_ops.tst runs the script).
+//
+// What differs from the Rust:
+// - The Rust compares two `State`s, maps of every path to its contents;
+//   these walk two mounts side by side (common.tst's `same_state`).
 // - A test keeps to a MemStore's four disks (mem.tst): each mount is onto
 //   one of two filesystems kept for it (`mount_onto`), and each disk a
 //   cut leaves is copied onto the second (`cut_run`), where the Rust
@@ -28,6 +25,9 @@ use layout::PAGE;
 use layout::ROOT_INO;
 use layout::T_FILE;
 use layout::MODE_FILE;
+use layout::T_DIR;
+use layout::MODE_DIR;
+use layout::SB_WORDS;
 use layout::E_IO;
 use layout::E_NOSPC;
 use check;
@@ -47,6 +47,11 @@ use common::put;
 use common::count_extents;
 use common::inline_of;
 use common::VALUE_WORDS;
+use common::contains;
+use common::mount_fresh;
+use common::same_state;
+use common::newest_of;
+use common::falls_back;
 
 const DISK_BLOCKS: Word = 60;
 
@@ -196,6 +201,82 @@ fn full_image() -> MemStore {
     fs.commit().unwrap();
     fill(inout fs, big);
     fs.store.image()
+}
+
+#[test]
+fn every_cut_of_a_delete_at_the_reserve_is_before_or_after() {
+    // DISK_BLOCKS (60) keeps a reserve of 2. /keep, then /big filled a
+    // block a commit until E_NOSPC (the refused call aborted).
+    let mut before = Fs::new(full_image()); // asserts the fill ended in E_NOSPC
+    let mut after = spare();
+    let mut run = spare();
+    let mut view = spare();
+    mount_onto(inout after, before.store);
+    apply(inout after, Op::UnlinkBig).unwrap();
+    after.commit().unwrap();
+    after.settle().unwrap();
+    assert_eq(after.held_count(), 0); // precondition: the release commit ran
+    mount_fresh(inout after);
+    mount_fresh(inout before);
+    assert(!same_state(inout before, inout after)); // the delete changes something
+    let w = writes_of(inout run, before.store, Op::UnlinkBig);
+    assert(w >= 2); // a node and the superblock
+    let mut cuts = 0;
+    for k in 0..w + 1 {
+        let _ = cut_run(inout run, before.store, Op::UnlinkBig, k, 0, inout view);
+        assert(same_state(inout view, inout before) || same_state(inout view, inout after));
+        assert(check::check(inout view).is_empty());
+        cuts += 1;
+    }
+    assert_eq(cuts, w + 1);
+}
+
+#[test]
+fn a_torn_release_superblock_is_after() {
+    let mut before = Fs::new(full_image());
+    let mut after = spare();
+    let mut run = spare();
+    let mut view = spare();
+    mount_onto(inout after, before.store);
+    apply(inout after, Op::UnlinkBig).unwrap();
+    after.commit().unwrap();
+    mount_fresh(inout after);
+    mount_fresh(inout before);
+    assert(!same_state(inout after, inout before));
+    let w = writes_of(inout run, before.store, Op::UnlinkBig); // the delete's own commit
+    for torn in 1..SB_WORDS + 1 {
+        mount_onto(inout run, before.store);
+        run.store.cut_after(w, torn);
+        apply(inout run, Op::UnlinkBig).unwrap();
+        assert(run.commit() == Ok(()));
+        assert(run.settle() == Err(E_IO));
+        view.store.assign_disk_image(run.store);
+        mount_fresh(inout view);
+        assert(same_state(inout view, inout after));
+        let c = check::check(inout view);
+        for f in 0..c.n {
+            assert(contains(c.text(f).text(), "damaged (its sum"));
+        }
+    }
+}
+
+#[test]
+fn the_commit_after_a_release_restores_the_fallback() {
+    let mut fs = Fs::new(full_image());
+    mount_fresh(inout fs);
+    apply(inout fs, Op::UnlinkBig).unwrap();
+    fs.commit().unwrap();
+    fs.settle().unwrap();
+    assert_eq(fs.held_count(), 0);
+    let mut after = spare();
+    after.store.assign(fs.store);
+    mount_fresh(inout after);
+    fs.create(ROOT_INO, "next", T_DIR, MODE_DIR).unwrap();
+    fs.commit().unwrap();
+    let newest = newest_of(fs);
+    let mut view = spare();
+    // release, then a commit, newest damaged
+    falls_back(inout view, fs.store, newest, inout after);
 }
 
 // A commit the disk refuses leaves nothing for a later commit to write.

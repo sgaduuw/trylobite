@@ -9,7 +9,8 @@
 //     /tmp/escape-tst > tryst/tryfs/escape.tst
 //
 // with the toolchain of rust-toolchain.toml. Run it again when that
-// moves to a Rust of a newer Unicode, and commit what it writes.
+// moves to a Rust of a newer Unicode, and commit what it writes. `make
+// tryst-escape` (CI's `test` job) fails while the two differ.
 
 fn main() {
     let mut runs: Vec<(u32, u32)> = Vec::new();

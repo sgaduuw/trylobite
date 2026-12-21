@@ -1,6 +1,5 @@
-// Helpers the tests share: tests.tst's, sweeps.tst's (a test image of
-// their own), data_tests.tst's and inline_tests.tst's. A module of its
-// own with no tests in it, since an image runs every test of every
+// Helpers the test modules share, across the test images. A module of
+// its own with no tests in it, since an image runs every test of every
 // module it holds: sweeps.tst's image takes these without tests.tst's
 // tests.
 
@@ -12,10 +11,14 @@ use layout::EXT_MAX;
 use layout::INLINE_MAX;
 use layout::CH_BLOCK;
 use layout::K_EXTENT;
+use layout::N_ITEMS;
 use check;
 use extent::Extent;
 use fs::Fs;
 use fs::Time;
+use fs::Super;
+use inline::Span;
+use store::Store;
 use key::Key;
 use key::NAME_LEN;
 use key::cmp;
@@ -74,6 +77,143 @@ pub fn remount_onto(fs: Fs[MemStore], inout again: Fs[MemStore]) {
     again.store.assign(fs.store);
     again.reset();
     again.mount().unwrap();
+}
+
+// Mount afresh what `fs`'s disk holds, as another program would: the
+// Rust's `mounted`, onto a disk the test has already.
+pub fn mount_fresh(inout fs: Fs[MemStore]) {
+    fs.reset();
+    fs.now = when();
+    fs.mount().unwrap();
+    counts_ok(fs);
+}
+
+// Whether the files and directories under the roots of `a` and `b` are
+// the same: every path, and every file's trytes. The Rust compares two
+// `state`s, maps of every path to its contents, which want a heap; this
+// walks the two trees side by side instead.
+pub fn same_state(inout a: Fs[MemStore], inout b: Fs[MemStore]) -> bool {
+    same_dir(inout a, inout b, ROOT_INO, ROOT_INO)
+}
+
+// Directory `da` of `a` and `db` of `b`: as many names, and each of
+// `a`'s in `b`, of the same kind, and the same within.
+fn same_dir(inout a: Fs[MemStore], inout b: Fs[MemStore], da: Word, db: Word) -> bool {
+    if count_names(inout a, da) != count_names(inout b, db) {
+        return false;
+    }
+    let mut it = Item::new();
+    let mut after: Option[Key] = None;
+    let mut name: [Tryte; NAME_LEN] = [0; NAME_LEN];
+    while a.next_entry(da, after, inout it).unwrap() {
+        after = Some(it.key);
+        let m = it.key.name(inout name);
+        let dir_a = a.iget(da).unwrap();
+        let ia = a.lookup(dir_a, name[0..m]).unwrap().unwrap();
+        let dir_b = b.iget(db).unwrap();
+        let ib = match b.lookup(dir_b, name[0..m]).unwrap() {
+            Some(ino) => ino,
+            None => return false,
+        };
+        let is_dir = a.iget(ia).unwrap().is_dir();
+        if is_dir != b.iget(ib).unwrap().is_dir() {
+            return false;
+        }
+        let same = if is_dir { same_dir(inout a, inout b, ia, ib) } else { same_file(inout a, inout b, ia, ib) };
+        if !same {
+            return false;
+        }
+    }
+    true
+}
+
+// Word `i` of what `span` reads, which starts at a word.
+fn span_word(st: MemStore, span: Span, i: Word) -> Word {
+    match span {
+        Span::Zeros => 0,
+        // A MemStore's slot is its block.
+        Span::At(s, t) => st.word(s, t / 3 + i),
+    }
+}
+
+// Tryte `k` of what `span` reads.
+fn span_tryte(st: MemStore, span: Span, k: Word) -> Tryte {
+    match span {
+        Span::Zeros => 0,
+        Span::At(s, t) => st.tryte(s, t + k),
+    }
+}
+
+// File `ia` of `a` and `ib` of `b`: the same size and trytes, read
+// through read_at a block at a time, a word at a time where they cover
+// one.
+fn same_file(inout a: Fs[MemStore], inout b: Fs[MemStore], ia: Word, ib: Word) -> bool {
+    let size = a.iget(ia).unwrap().size;
+    if b.iget(ib).unwrap().size != size {
+        return false;
+    }
+    let mut pos = 0;
+    while pos < size {
+        let n = (PAGE - pos % PAGE).min(size - pos);
+        let sa = a.read_at(ia, pos).unwrap();
+        let sb = b.read_at(ib, pos).unwrap();
+        // Each position read is a block's start, and a block or an
+        // inline value starts at a word.
+        if let Span::At(_, t) = sa {
+            assert(t % 3 == 0);
+        }
+        if let Span::At(_, t) = sb {
+            assert(t % 3 == 0);
+        }
+        for i in 0..n / 3 {
+            if span_word(a.store, sa, i) != span_word(b.store, sb, i) {
+                return false;
+            }
+        }
+        for k in n - n % 3..n {
+            if span_tryte(a.store, sa, k) != span_tryte(b.store, sb, k) {
+                return false;
+            }
+        }
+        pos += n;
+    }
+    true
+}
+
+// The newest tree's root, its commit and the superblock holding it: the
+// Rust's power.rs `newest_of`.
+pub struct Newest {
+    pub root: Word,
+    pub seq: Word,
+    pub b: Word,
+}
+
+pub fn newest_of(fs: Fs[MemStore]) -> Newest {
+    let b = if fs.supers[0] == Super::Good(fs.seq) { 0 } else { 1 };
+    assert(fs.supers[b] == Super::Good(fs.seq));
+    Newest { root: fs.live.root, seq: fs.seq, b: b }
+}
+
+// `disk`, left by a cut in the commit after `at`'s, with that newest
+// tree's root damaged, mounted on `view`: it must mount from the older
+// superblock, hold the state `want` has, and check must name only the
+// damage. The Rust's power.rs `falls_back`.
+pub fn falls_back(inout view: Fs[MemStore], disk: MemStore, at: Newest, inout want: Fs[MemStore]) {
+    view.store.assign_disk_image(disk);
+    view.store.flip(at.root, N_ITEMS + 2);
+    mount_fresh(inout view);
+    assert(view.super_used == 1 - at.b);
+    assert(view.seq == at.seq - 1);
+    assert(same_state(inout view, inout want));
+    let bad = check::check(inout view);
+    let mut t = check::Text::new();
+    t.s("superblock ");
+    t.num(at.b);
+    t.s(": commit ");
+    t.num(at.seq);
+    t.s("'s tree is damaged");
+    assert_eq(bad.n, 1);
+    assert(same(bad.text(0).text(), t.text()));
 }
 
 // The error of a result, 0 for none: the Rust's `.err()` and

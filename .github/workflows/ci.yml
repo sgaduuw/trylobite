@@ -8,8 +8,9 @@ on:
 jobs:
   # The port of crates/tryfs to Tryst, its tests carried from the Rust,
   # built by detrytus tryst and run on the emulator: minutes of emulated
-  # steps, so a job of its own beside `test`, its three test images and
-  # the panic programs run side by side (make -j).
+  # steps, so a job of its own beside `test`, its four test images and
+  # the panic programs run side by side (make -j), one to each of the
+  # runner's four processors.
   tryst:
     runs-on: ubuntu-latest
     steps:
@@ -39,7 +40,7 @@ jobs:
       - name: tryfs in Tryst
         # Each target's output held until it ends (GNU make 4), so the
         # images' runs do not interleave in the log.
-        run: make -j3 --output-sync=target tryst-test
+        run: make -j4 --output-sync=target tryst-test
 
   test:
     runs-on: ubuntu-latest
@@ -96,6 +97,10 @@ jobs:
       - name: tryfs's host tests, debug
         run: cargo test --features std
         working-directory: crates/tryfs
+      # The Tryst checker's escaped code points against the Unicode tables
+      # of the pinned Rust; here, since the tryst job has no rustc.
+      - name: Tryst tryfs's escape.tst is Rust's
+        run: make tryst-escape
       - name: tryhttp's host tests
         run: cargo test
         working-directory: crates/tryhttp
