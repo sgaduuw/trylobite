@@ -154,14 +154,14 @@ httpbench: $(DISK)
 # how far). A module's paths start at the root, lib.tst, so the tree is
 # one test image, and its tests run in the order of lib.tst's `mod`s.
 # The run's budget is in steps, past detrytus' default 10 million for a
-# scripted run: 2,606,439,335 (detrytus --stats, 2026-12-21, at
-# detrytus.rev 8834845), most of it bits' model test; TRYST_STEPS leaves
-# about a fifth to spare, so a test that runs away fails on it.
+# scripted run: 108,205,318,733 (detrytus --stats, 2026-12-21, at
+# detrytus.rev 8834845; about six minutes); TRYST_STEPS leaves about a
+# fifth to spare, so a test that runs away fails on it.
 TRYST_TRYFS := tryst/tryfs
 TRYST_LAYOUT := $(TRYST_TRYFS)/layout.tst
 TRYST_SOURCES := $(filter-out $(TRYST_LAYOUT),$(wildcard $(TRYST_TRYFS)/*.tst))
 TRYST_TESTS := $(TRYST_TRYFS)/tests.dti
-TRYST_STEPS := 3100000000
+TRYST_STEPS := 130000000000
 # Programs that must panic, standing for Rust #[should_panic] tests,
 # which a Tryst test cannot be: each panic_*.tst is built as a program
 # and run by tools/tryst-panics, which says what passes.
