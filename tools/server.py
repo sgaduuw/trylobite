@@ -21,9 +21,9 @@ boot (stack_budget).
 
 The file server has two sources: servers/fsd in Rust and tryst/fsd in Tryst,
 which `detrytus tryst` builds as a section of the same prefix (detrytus
-docs/tryst.md, section 28), and the same budget checks it. FSD_IMPL (tryst, the default, or rust)
-says which of the two servers/fsd/fsd.s includes, through the generated
-servers/fsd/fsd-impl.s.
+docs/tryst.md, section 28), and the same budget checks it. FSD_IMPL (tryst,
+the default, or rust) says which of the two servers/fsd/fsd.s includes,
+through the generated servers/fsd/fsd-impl.s.
 
 A program of the image shares the build's one symbol table with the
 kernel and every other program (AGENTS.md), and the kernel's Rust has
