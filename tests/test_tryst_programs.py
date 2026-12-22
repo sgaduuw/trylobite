@@ -112,7 +112,16 @@ def test_echo_fails_when_its_output_does(shell):
 
 @pytest.mark.parametrize(
     "text",
-    ["", "a", "a b", "x" * CHUNK, "x" * (CHUNK + 1), "ab " * CHUNK, "h\u00e9 \u20ac\n"],
+    [
+        "",
+        "a",
+        "a b",
+        "x" * CHUNK,
+        "x" * (CHUNK + 1),
+        "ab " * CHUNK,
+        "a\tb\n",
+        "h\u00e9 \u20ac\n",
+    ],
 )
 def test_wc_counts_across_reads(shell, text):
     counts = f"{text.count(chr(10))} {len(text.split())} {len(text)}"
@@ -121,10 +130,12 @@ def test_wc_counts_across_reads(shell, text):
     )
 
 
-def test_wc_goes_on_after_a_stop_during_its_read(shell):
-    # The stop cuts the read short with E_INTR: lib/tryst-sys.s makes it
-    # again from kept registers, as the call's own come back changed.
-    out = said(shell, "wc\n\x1afg\none two\n", bin_disk())
+def test_wc_reads_again_after_a_stop_cut_its_read_short(shell):
+    # In the background it may not read the console: SIGTTIN stops it and
+    # its read ends with E_INTR (servers/consd/consd.s). lib/tryst-sys.s
+    # makes it again from kept registers, as the call's own come back
+    # changed; without that wc gives up with exit 1.
+    out = said(shell, "wc &\nwait\nfg\none two\n", bin_disk())
     assert "stopped  wc\n" in out
     assert "\n1 2 8\n" in out
 

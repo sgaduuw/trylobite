@@ -1,14 +1,11 @@
 // Files, through the file server. A path is an argument's address
 // (env::args): a string ended by a 0, as the server takes it.
 
-use env::length;
-use layout::E_NAMETOOLONG;
 use layout::FS_OPEN;
 use layout::FS_UTIMES;
 use layout::MODE_OPEN;
 use layout::O_CREAT;
 use layout::O_RDONLY;
-use layout::PATH_MAX;
 use layout::SYS_CALL;
 use layout::SYS_CLOSE;
 use layout::UTIME_NOW;
@@ -45,13 +42,9 @@ pub fn touch_now(path: Word) -> Result[Word, Word] {
     call(FS_UTIMES, path, at, 0)
 }
 
-// The file server's call `op` on `path`. A path past PATH_MAX is refused
-// here, as the Rust trystd does, so that the server is never asked to
-// read one.
+// The file server's call `op` on `path`. The server refuses a path past
+// PATH_MAX (E_NAMETOOLONG), so nothing here measures it.
 fn call(op: Word, path: Word, a: Word, b: Word) -> Result[Word, Word] {
-    if length(path) > PATH_MAX {
-        return Err(E_NAMETOOLONG);
-    }
     // SAFETY: path is a string ended by a 0, and a and b are numbers or
     // an address the caller keeps alive for the call.
     let got = unsafe { tst_sys(SYS_CALL, fs_server(), op, path, a, b) };

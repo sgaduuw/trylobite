@@ -436,7 +436,7 @@ SSH keys.
 | `examples/` | demonstration programs of the kernel image: `ping`, `pong` and the demo's `init` |
 | `bin/`, `sbin/` | the programs for the disk's `/bin` and `/sbin`, one directory each (`bin/ls/main.rs` is `/bin/ls`, `bin/wc/main.tst` is `/bin/wc`) |
 | `crates/` | `trystd` (the standard library), `tryfs` (the disk format), `tryssh` and `trycrypto` (SSH and audited cryptography), and the other shared Rust crates |
-| `lib/` | Trice and assembly libraries, and `rust-start.s`, the Rust programs' start code |
+| `lib/` | Trice and assembly libraries, and the programs' start code, `rust-start.s` and `tryst-start.s` |
 | `etc/` | `/etc/init`, `passwd`, `group` and `shadow` for new disks |
 | `usr/share/svc/` | the services that ship, off; `make` enables `dhcp` and `sshd` |
 | `tools/` | host tools: `fs.py` for disk images, the build scripts, `install-detrytus`, `benchmark.py` |

@@ -49,6 +49,7 @@ LIBS = [
     "lib/ipcalls.s",
     "lib/rust-start.s",
     "lib/start.s",
+    "lib/tryst-start.s",
 ]
 ROOTS = ["shell.s", "demo.s", "tests/crash.s", "tests/adev.s", "tests/nomemd.s"]
 ALONE = LIBS
@@ -209,11 +210,10 @@ def sources(tmp_path_factory):
     files = reachable(roots + libs)
     mirror(where, files, own)
     for lib in ALONE:
-        stub = (
-            ""
-            if re.search(r"^main:", (ROOT / lib).read_text(), re.M)
-            else "main: ret\n"
-        )
+        # The program each start file calls: main, or a Tryst program's run.
+        entry = "prog$run" if lib == "lib/tryst-start.s" else "main"
+        text = (ROOT / lib).read_text()
+        stub = "" if re.search(r"^main:", text, re.M) else f"{entry}: ret\n"
         (where / f"wrap_{Path(lib).stem}.s").write_text(
             f'        .include "include/layout.s"\n        .include "{lib}"\n{stub}'
         )
