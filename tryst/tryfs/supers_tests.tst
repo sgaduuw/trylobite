@@ -301,12 +301,14 @@ fn a_root_entry_reads_and_writes_each_field_at_its_offset() {
     assert(read_root(other, slot2, at) == r);
 }
 
-// Not in the Rust, where the entry's size is a constant the compiler
-// holds: RT_WORDS is include/layout.s's `RT_NAME + NAME_WORDS`, and
-// Tryst has no compile-time assertion to say so, so a test does. A table
-// entry is its fields, then its name, and the next entry begins where the
-// name ends: write_root fills every word of one and no word of a
-// neighbour.
+// Not in the Rust. RT_WORDS is include/layout.s's `RT_NAME + NAME_WORDS`,
+// which tools/layout-tst and the Rust's build.rs each work out from that
+// one line, and neither language checks it against `Root`. Tryst cannot
+// assert at compile time, so a test stands in for the check. The first
+// assert holds the generator to the layout's own sum; the rest hold
+// `Root` to it: a table entry is its fields, then its name, and the next
+// entry begins where the name ends, so write_root must fill every word of
+// one and no word of a neighbour. That fill check is the guard.
 #[test]
 fn a_root_entry_is_its_fields_and_its_name_and_no_more() {
     assert_eq(RT_NAME + NAME_WORDS, RT_WORDS);
