@@ -37,6 +37,8 @@ tools/install-detrytus
 uv sync
 make kernel      # kernel/trykern.s, the IP server's Rust (servers/ipd/ipd-rust.s) and the Tryst fsd (servers/fsd/fsd-tryst.s)
 uv run pytest    # builds both itself first
+FSD_CHECKS=1 make kernel     # the fsd with its debug asserts in (Fs::settle's counts)
+FSD_CHECKS=1 uv run pytest   # the tests against that fsd (CI's fsd-checks job runs the file system's)
 uv run ruff check tests tools
 uv run ruff format --check tests tools
 make tryst-test  # tryst/tryfs (crates/tryfs in Tryst) and tryst/fsd (its file server), their tests built by detrytus tryst and run on the emulator
@@ -320,7 +322,12 @@ pipe.
   on the stack only in the call that uses them, and no recursion but the
   mount's walk. Every call that changes the disk is a transaction
   (`Fs::commit` or `Fs::abort`): change only through tryfs, and never
-  reply before the commit.
+  reply before the commit. A check too costly for every call of the
+  shipped server is a `debug_assert` (Fs::settle's counts of the block
+  sets): the Tryst test images run it, and so does a server built with
+  `FSD_CHECKS=1`, which make and pytest both read and CI's `fsd-checks`
+  job runs the file system's tests on; any other build has none of it.
+  A cheap check stays an `assert`.
 - **Devices are their drivers', not the kernel's.** The disk server,
   `servers/diskd/diskd.s` (labels `dk_`), drives the block device: `SYS_DRIVE` maps its registers at `V_DEVICE`, `SYS_ARM` lets
   it interrupt once, and the interrupt reaches the server as a
