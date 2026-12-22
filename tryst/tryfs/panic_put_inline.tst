@@ -3,8 +3,8 @@
 // these run). put takes no inline key: an inline value is longer than an
 // Item, and seek cuts what it copies to VALUE_MAX words, so a value put
 // back from an Item would lose its tail. The Rust checks it in a debug
-// build only; Tryst has no debug-only check, so tree.tst checks it in
-// every build.
+// build only; tree.tst checks it in every build, so this program, built
+// without checks, panics.
 //
 // carries: put_refuses_an_inline_key
 // panics: an inline value is never put: it would be cut to an Item's

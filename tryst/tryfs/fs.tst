@@ -26,8 +26,8 @@
 // the blocks the newer one shares, and holds the blocks the older one's
 // boot record alone names.
 //
-// Tryst has no debug-only assert, so the Rust's debug_asserts here are
-// checks in every build.
+// Of the Rust's debug_asserts here, settle's two are debug asserts too;
+// mount's check of the root's number, one compare, is kept in every build.
 
 use layout::BLOCK_W0;
 use layout::FS_SUPERS;
@@ -1014,10 +1014,10 @@ impl[S: Store] Fs[S] {
     // filesystem, before it changes anything. E_IO if the disk refuses it.
     pub fn settle(inout self) -> Result[(), Word] {
         // The counts read here are kept as blocks change (Bits::len). The
-        // Rust checks them against a walk of the words in debug builds
-        // only, and Tryst has no such assert: a check here would walk the
-        // block sets on every changing call of the server. The tests hold
-        // them instead (common.tst's counts_ok).
+        // walk of the words that checks them would cost every changing call
+        // of a shipped server, so only tests and a checks build make it.
+        debug_assert_eq(self.used.len(), self.used.count(self.blocks));
+        debug_assert_eq(self.held.len(), self.held.count(self.blocks));
         if self.changed() || self.held.is_empty() || self.free_blocks() >= self.reserve() + self.held_count() {
             return Ok(());
         }
