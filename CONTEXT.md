@@ -9647,3 +9647,23 @@ And what shaped the rest:
   `cp` still does; the other Rust tools were not tried.
 - **The error texts are a second copy** of `Error::message`'s, which a
   test holds to the Rust's (`tests/test_tryst_programs.py`).
+
+### 2026-12-22 · Programs in Tryst: eight more small ones
+
+`chmod`, `fail`, `hello`, `nologin`, `printenv`, `spin`, `uname` and
+`upper`, on the terms of the four before them (Programs in Tryst: echo,
+head, touch and wc, above): the Rust copies stay, unbuilt, until part 2 is
+in. What they added to `tryst/trystd`:
+
+- **The environment is read where spawnw put it.** `lib/tryst-start.s`
+  keeps a2, its address, in a word that `env::var`, `first_var` and
+  `next_var` start from, rather than passing it to `run`, which would give
+  every program a parameter only `printenv` wants. A variable is its
+  string's address, as an argument is. Nothing sets one: that needs a new
+  block, so a heap.
+- **`os::release` adds the kernel's version to an `Out`** instead of
+  giving back a record, as `uname` is the only one to ask. `free` and
+  `uptime` will want the rest of SYS_INFO, and a record then.
+- **The tests were run on the Rust programs first,** so what they hold the
+  Tryst ones to is what the Rust did. One differs: `uname é` says its
+  usage, where the Rust panics on an argument past ASCII.

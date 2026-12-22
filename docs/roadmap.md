@@ -241,8 +241,9 @@ Roughly in order. Each pays off on its own before the next starts.
       through trystd. The servers and programs move, fsd first: the
       file server is Tryst (`tryst/fsd`), and the Rust one it replaced
       is gone (CONTEXT.md, fsd in Tryst, and The Rust fsd removed).
-      Four programs that need no heap went ahead: `echo`, `head`,
-      `touch` and `wc`.
+      Twelve programs that need no heap went ahead: `echo`, `head`,
+      `touch` and `wc`, then `chmod`, `fail`, `hello`, `nologin`,
+      `printenv`, `spin`, `uname` and `upper`.
    4. **Kernel features:** named sections, signed pointers, the
       remaining `detrytus.*` builtins. The kernel moves.
    5. **The compiler in itself.** Tryst's compiler is ported to Tryst
