@@ -1026,7 +1026,7 @@ impl Server {
         let first = as_index(pos - 2).unwrap_or(0);
         // The Rust's (first..NDEV).find(..), as a loop: `find` takes its
         // iterator inout, which a range is not (neither a place nor can be
-        // bound to one), and no slice's indices start at `first`.
+        // bound to one), so the gap is `find` on a temporary range.
         let mut found: Option[Word] = None;
         let mut k = first;
         while found.is_none() && k < NDEV {

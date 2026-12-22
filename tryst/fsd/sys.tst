@@ -1,8 +1,9 @@
 // servers/fsd/src/sys.rs's counterpart: the kernel's calls and the
 // leaves of servers/fsd/fsd.s, which the Tryst file server reaches as
 // `extern fn`s, and the word-aligned buffers fsd.s lays out, as `extern
-// static`s. The leaves' names are fsd.s's own; fs_syscall, fs_tmove and
-// fs_tfill are servers/fsd/fs_tryst.s's, the host's part for Tryst alone.
+// static`s. The leaves' names are fsd.s's own; fs_syscall is
+// servers/fsd/fs_tryst.s's, and fs_tmove and fs_tfill servers/fsd/fs_tcopy.s's,
+// the host's part for Tryst alone.
 //
 // The Rust passes a call's words through six words at tp (lib/rust-sys.s,
 // crates/trysys), since its 32-bit target would cut a word in a register.
