@@ -5,6 +5,8 @@ directory with two main files is one program, the same one everywhere."""
 import subprocess
 import sys
 
+import pytest
+
 from tests import kernel
 from tools import fs
 
@@ -53,3 +55,10 @@ def test_make_and_the_tests_build_the_same_programs():
     makefile = (kernel.ROOT / "Makefile").read_text()
     assert "PROGRAMS := $(shell tools/fs.py programs bin)\n" in makefile
     assert "SYSTEM := $(shell tools/fs.py programs sbin)\n" in makefile
+
+
+@pytest.mark.parametrize("name", ["shell.s", "docs/kernel.md", "docs/filesystem.md"])
+def test_no_command_we_document_puts_the_rust_beside_a_tryst_program(name):
+    text = (kernel.ROOT / name).read_text()
+    assert "bin/*/main.rs" not in text
+    assert "tools/fs.py programs bin" in text

@@ -189,8 +189,8 @@ pipe.
   console's foreground (`console`), threads
   (`thread`, `sync`) and the time of day (`time`), the heap for `Vec`,
   `String` and `Box`, and `say!` and its kin for printing. A program says `use
-  trystd::prelude::*;` and `trystd::main!(run);` (`bin/echo/main.rs` is the
-  smallest, `bin/cp/main.rs` a full one, `sbin/httpd/main.rs` a larger).
+  trystd::prelude::*;` and `trystd::main!(run);` (`bin/hello/main.rs` is a
+  small one, `bin/cp/main.rs` a full one, `sbin/httpd/main.rs` a larger).
   **A Tryst program** is a `main.tst` with a `pub fn run(argc: Word,
   argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far for
   programs that need no heap (`bin/echo/main.tst` is the smallest,
@@ -198,8 +198,8 @@ pipe.
   `detrytus tryst --section prog` and `lib/tryst-start.s`, and gives it
   two crates, `trystd` and `layout`, the numbers of `include/layout.s`.
   Where a directory has a `main.tst` and a `main.rs`, the Tryst one is
-  the program (`program_sources`), and the Rust is no longer built, only
-  kept for now.
+  the program (`program_sources`): make and the tests no longer build the
+  Rust, which is only kept for now.
   Each program is a directory of its own, named as the program is on
   the disk, with its main file in it and its modules beside that
   (`bin/sh/`); a guest test program is `tests/NAME.rs`, with its modules
@@ -233,7 +233,7 @@ pipe.
   trytes, and its arithmetic needs a thread with a deep stack
   (`thread::with_stack(177_147, ...)`). Random numbers are
   `trystd::random`, the kernel's `random()`. Userland is meant to
-  be Rust alone, so trystd sits on the kernel's calls with no C library
+  be Rust, and in time Tryst, so trystd sits on the kernel's calls with no C library
   under it; its numbers come from `include/layout.s`, which its
   `build.rs` reads, so none is repeated. When a tool needs a call trystd
   lacks, add it to trystd, typed, rather than calling `sys::call` in the

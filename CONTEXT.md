@@ -144,7 +144,8 @@ domain term or changes what one means updates this list.
 - **Process record**: a slot's words, at the `PCB_` offsets in
   `include/layout.s` (`kernel/rust/trykern/src/proc.rs`).
 - **Program directory**: a program's directory in `bin/` or `sbin/`,
-  named as the program is on the disk, with its main file (`main.rs`)
+  named as the program is on the disk, with its main file (`main.rs`, or
+  `main.tst`, which wins)
   and its modules in it: `bin/ls/main.rs` is `/bin/ls`
   (`tools/fs.py`, `program_name`).
 - **Reserve**: the blocks ordinary allocations leave free,
@@ -9624,7 +9625,7 @@ owner's:
   said none but `sort`, `grep` and `ls` would move.
 - **The Rust copies stay for now, and `main.tst` wins** where a directory
   has both. One function says so, `program_sources` in `tools/fs.py`, and
-  make and the tests both ask it. Nothing builds those four `main.rs` any
+  make and the tests both ask it. Neither builds those four `main.rs` any
   more, so they can go stale: they go once part 2 is in.
 - **A panic says its message** on standard error before the program ends
   with `RUST_PANIC`. A Rust program's says nothing.
@@ -9641,5 +9642,8 @@ And what shaped the rest:
 - **Output is one 243-tryte buffer** (`io::Out`), written whole however
   long the line. The Rust's `Line` drops what runs past its buffer; no
   program's output within that differs. `Show` and `format` replace it.
+- **An argument is code points, not UTF-8.** `touch hé` works, where the
+  Rust `head`, `touch` and `wc` panic: their `env::args` wants bytes.
+  `cp` still does; the other Rust tools were not tried.
 - **The error texts are a second copy** of `Error::message`'s, which a
   test holds to the Rust's (`tests/test_tryst_programs.py`).

@@ -110,6 +110,33 @@ def test_echo_fails_when_its_output_does(shell):
     assert out == "$ echo a < notes >&0\nsh: exit 1\n$ \n"
 
 
+def test_a_write_that_takes_nothing_is_an_error_not_a_loop(shell):
+    zerodev = ROOT / "tests" / "zerodev.rs"
+    on = bin_disk(etc_init="device null /bin/zerodev\n", programs=(zerodev,))
+    out = said(shell, "echo a > /dev/null\necho ended $?\nexit\n", on)
+    assert "\nended 1\n" in out
+
+
+def test_a_write_cut_at_a_blocks_end_goes_on(shell):
+    # The file server writes to the end of a block and says how much; the
+    # "ab" before puts the ends of head's writes out of step with blocks'.
+    text = "".join(f"line {n}\n" for n in range(3000))
+    on = bin_disk(notes=text)
+    said(shell, "echo ab > z\nhead -n 3000 notes >> z\n", on)
+    assert fs.Filesystem.load(on[0]).read("z") == "ab\n" + text
+
+
+def test_each_file_is_closed(shell):
+    many = "a " * (fs.L["NDESC"] + 1)
+    on = bin_disk(a="x\n")
+    out = said(
+        shell,
+        f"wc {many}> z\nhead {many}> z\ntouch {many}\n",
+        on,
+    )
+    assert "sh: exit" not in out
+
+
 @pytest.mark.parametrize(
     "text",
     [

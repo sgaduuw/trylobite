@@ -30,7 +30,6 @@ tst_sys:
 # tryst_panic(message, length): say the message on standard error, a
 # line of its own, and end as a Rust program's panic does, with
 # RUST_PANIC. Whether the write works changes nothing: the program ends.
-# Takes no stack, which may be what ran out.
 tryst_panic:
         mv    a2, a0
         mv    a3, a1

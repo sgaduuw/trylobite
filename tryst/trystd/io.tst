@@ -4,6 +4,7 @@
 
 use env::length;
 use env::tryte;
+use layout::E_IO;
 use layout::SYS_READ;
 use layout::SYS_WRITE;
 use sys::tst_sys;
@@ -26,15 +27,16 @@ pub fn read(fd: Word, inout buf: [Tryte; CHUNK]) -> Result[Word, Word] {
     if n < 0 { Err(n) } else { Ok(n) }
 }
 
-// Write all of `s` to descriptor `fd`, in as many writes as it takes.
+// Write all of `s` to descriptor `fd`, in as many writes as it takes. A
+// server that takes nothing would have it try for ever, so that is E_IO.
 pub fn write_all(fd: Word, s: [Tryte]) -> Result[(), Word] {
     let mut at = 0;
     while at < s.len() {
         // SAFETY: at is below the length, so the kernel reads the trytes of
         // s from at to its end, which the borrow keeps in place.
         let n = unsafe { tst_sys(SYS_WRITE, fd, builtin::addr(s[at]) as Word, s.len() - at, 0, 0) };
-        if n < 0 {
-            return Err(n);
+        if n <= 0 {
+            return Err(if n < 0 { n } else { E_IO });
         }
         at += n;
     }

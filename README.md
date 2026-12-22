@@ -328,7 +328,8 @@ packet straight back.
 
 ## What's on the disk
 
-Every program here is written in Rust.
+The programs are written in Rust, but for `echo`, `head`, `touch` and
+`wc`, which are in Tryst.
 
 | Kind | Programs |
 |------|----------|
