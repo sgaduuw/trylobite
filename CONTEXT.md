@@ -9533,10 +9533,11 @@ no JIT, detrytus pinned at 4190fab, in steps:
 The Tryst build first took 30 to 46% more steps than the Rust. Three
 changes in the port closed it: `holding` as an index loop, the single-bit
 `has_one` and `without_one`, and the root table read and written by field
-(`read_root` and `write_root`). Two in detrytus' compiler did the rest:
-a crate's statics are emitted only where code uses them (detrytus #216,
-without which tryfs's test disks overflowed the image), and inlining by
-cost, constant folding and `tfill` for repeats (detrytus #218).
+(`read_root` and `write_root`), and in detrytus' compiler inlining by
+cost, constant folding and `tfill` for repeats (#218) did the rest. #216,
+which emits a crate's statics only where code uses them, did not move the
+count: without it tryfs's test disks overflowed the image, so the server
+could not link.
 
 **Left open.** Removing the Rust fsd is the owner's call. The hand-kept
 parity between the two grows with every change until it is made.

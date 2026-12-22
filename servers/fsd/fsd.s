@@ -15,7 +15,8 @@
 # (IMAGE_PAGES), so the build starts the next program's section
 # FS_PAGES pages after this one's. Every label here starts with fs_, and
 # every one the translation defines with fs$, since a build has one
-# symbol table.
+# symbol table; tryst_panic, which fs_tryst.s defines for the Tryst
+# section, is the one bare name (fs_tryst.s says why).
 
         .equ  FS_I32_MASK, 4294967295  # 2^32 - 1
 
@@ -27,7 +28,7 @@
         .gp   USER_GP
 
 # Start: a stack below the image, tp at the system-call entry's words,
-# and the Rust, which never returns.
+# and the file server's entry, which never returns.
 # The store into the lowest word of leaf page -FS_STACK_PAGES faults
 # once, and the kernel maps every stack page down to it (rk_fault): the
 # pages tools/server.py fits the deepest call in are all there before
@@ -83,7 +84,8 @@ fs$memcmp:
         ret
         .nocompress
 
-# Word-aligned buffers, which Rust cannot lay out itself (sys.rs).
+# Word-aligned buffers, which neither Rust (sys.rs) nor Tryst (sys.tst, as
+# extern statics) can lay out itself.
 fs_sysw:    .words 6                   # a system call's a0 to a5, at tp
 fs_pathbuf: .words (PATH_MAX + 3) / 3  # a path coming in, PATH_MAX + 1 trytes
 fs_words:   .words (PATH_MAX + 3) / 3  # what goes out: stat's words, a name,

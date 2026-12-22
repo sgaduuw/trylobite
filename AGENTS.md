@@ -39,7 +39,7 @@ make kernel      # kernel/trykern.s, the servers' Rust (servers/*/*-rust.s) and 
 uv run pytest    # builds both itself first
 uv run ruff check tests tools
 uv run ruff format --check tests tools
-make tryst-test  # tryst/tryfs: crates/tryfs in Tryst, its tests built by detrytus tryst and run on the emulator
+make tryst-test  # tryst/tryfs (crates/tryfs in Tryst) and tryst/fsd (its file server), their tests built by detrytus tryst and run on the emulator
 detrytus run demo.s --ram-pages 81
 make BLOCKS=243  # disk.img: the kernel in its boot blocks, bin/ in /bin, sbin/ in /sbin (Makefile)
 printf 'hello\nls bin\necho a b | upper\nexit\n' | detrytus run --max-steps 18000000 --input - --disk disk.img
@@ -300,7 +300,9 @@ pipe.
   at the entry's six words. The Tryst source's go through `fs_syscall`
   (`servers/fsd/fs_tryst.s`).
   The server shares its build's symbol table, so its translated labels
-  all start with `fs$`, its assembly ones with `fs_`. Its image is
+  all start with `fs$`, its assembly ones with `fs_` (but `tryst_panic`,
+  which the Tryst section calls by that name: `fs_tryst.s` says why). Its
+  image is
   `FS_PAGES` (5) pages (the `IMAGE_PAGES` word), so programs after it in
   a build sit `FS_PAGES - 1` pages further on (`shell.s`,
   `tests/kernel.py`), and each extra page costs two of RAM, one for the
