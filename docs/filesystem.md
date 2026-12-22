@@ -1072,7 +1072,7 @@ tools/fs.py put disk.img README.md docs          # into a directory
 tools/fs.py put disk.img notes.txt docs/old      # or at a path
 tools/fs.py cat disk.img docs/old
 tools/fs.py rm disk.img docs/old
-tools/fs.py put disk.img bin/hello/main.rs            # built first: /bin/hello
+tools/fs.py put disk.img bin/hello/main.tst           # built first: /bin/hello
 tools/fs.py mkdir disk.img etc
 tools/fs.py put disk.img etc/init etc/init       # what init starts (kernel.md)
 tools/fs.py check disk.img                       # fsck: says what is wrong

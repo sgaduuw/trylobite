@@ -68,6 +68,7 @@ PAGES = {
     "sbin/svctl": 2,
     "tests/asuser.rs": 1,
     "tests/fill.rs": 1,
+    "tests/oddenv.rs": 1,
     "tests/rcclone.rs": 1,
     "tests/rclock.rs": 0,
     "tests/rclone.rs": 1,

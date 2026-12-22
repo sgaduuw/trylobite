@@ -191,11 +191,11 @@ pipe.
   console's foreground (`console`), threads
   (`thread`, `sync`) and the time of day (`time`), the heap for `Vec`,
   `String` and `Box`, and `say!` and its kin for printing. A program says `use
-  trystd::prelude::*;` and `trystd::main!(run);` (`bin/hello/main.rs` is a
+  trystd::prelude::*;` and `trystd::main!(run);` (`bin/df/main.rs` is a
   small one, `bin/cp/main.rs` a full one, `sbin/httpd/main.rs` a larger).
   **A Tryst program** is a `main.tst` with a `pub fn run(argc: Word,
   argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far for
-  programs that need no heap (`bin/echo/main.tst` is the smallest,
+  programs that need no heap (`bin/hello/main.tst` is a small one,
   `bin/wc/main.tst` a fuller one). `tools/fs.py` builds it with
   `detrytus tryst --section prog` and `lib/tryst-start.s`, and gives it
   two crates, `trystd` and `layout`, the numbers of `include/layout.s`.
