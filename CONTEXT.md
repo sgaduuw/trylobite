@@ -9512,8 +9512,8 @@ suite passes on both. What changed shape, and why:
   (`servers/fsd/fs_tcopy.s`), which the Tryst test image shares.
 - The Tryst section is checked as the Rust translation is: the deepest
   chain of calls must fit the stack the server maps at boot
-  (`tools/server.py`). It takes 5,877 of 29,508 trytes, a write through
-  `Fs::put` down to the disk call.
+  (`tools/server.py`). At 4190fab it takes 5,838 of 29,508 trytes, a write
+  through `Fs::put` down to the disk call.
 - `tryst/tryfs/layout.tst` is generated and git ignores it, so
   `tools/server.py` writes it when it is missing or older than what it
   is written from, and pytest's own build, which is not make's, no longer

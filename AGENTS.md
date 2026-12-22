@@ -276,10 +276,10 @@ pipe.
   program that registers as `fs`, with two sources: `tryst/fsd` (Tryst,
   the default) and `servers/fsd` (Rust, `FSD_IMPL=rust`). Until the Rust
   fsd goes, a behaviour change is made in both, and CI builds and tests
-  both. A file call is a `SYS_CALL` to the process `lookup` gives (trystd keeps it in
-  `sys::FS`; tests write `CALL_FS`, which `tests/kernel.py` expands, and
-  pass `files=True` to `run`). The format itself is the
-  `crates/tryfs` crate, which the host's disk tool
+  both. A file call is a `SYS_CALL` to the process `lookup` gives
+  (trystd keeps it in `sys::FS`; tests write `CALL_FS`, which
+  `tests/kernel.py` expands, and pass `files=True` to `run`). The format
+  itself is the `crates/tryfs` crate, which the host's disk tool
   (`tools/rust/tryfs`, run by `tools/fs.py`) shares, so a format change
   is made there, with its cargo tests (`cargo test --release
   --features std` in `crates/tryfs`). Until the Rust copy goes, the
