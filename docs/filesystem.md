@@ -855,7 +855,7 @@ into `servers/fsd/fsd-rust.s` (`FSD_IMPL=rust`) until it goes.
 names the files of the one in use; `make kernel` builds both with the
 kernel's Rust. Its image takes `FS_PAGES` (5) pages, the only
 built-in program of more than one (its `IMAGE_PAGES` word, kernel.md,
-Memory): 70,704 trytes for the Tryst build and 79,233 for the Rust one,
+Memory): 70,458 trytes for the Tryst build and 79,233 for the Rust one,
 both at 4190fab, of the 88,573 five pages hold. The Rust build's earlier
 sizes: 82,482 measured at 3b2e3f4 (92,859 on 2026-12-02, six pages of
 108,256; 84,483 at e227af2, before small files; 77,199 at 7c230dc),

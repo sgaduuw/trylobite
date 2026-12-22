@@ -9510,6 +9510,16 @@ suite passes on both. What changed shape, and why:
   host supplies `tryst_panic` (`servers/fsd/fs_tryst.s`), which ends the
   server as a Rust panic does, and `fs_tmove` and `fs_tfill`
   (`servers/fsd/fs_tcopy.s`), which the Tryst test image shares.
+- `Fs::settle`'s two checks that the kept counts of the used and held
+  blocks agree with a walk of the words are `debug_assert!`s in the Rust,
+  so the release server has neither. The Tryst port had them as `assert`s,
+  which run in every build and, on every call that changes the disk, walk
+  both sets (about 11,000 steps at 6,300 blocks in use, enough to cost the
+  port its lead over the Rust server there), and stop the server where the
+  Rust carries on. They
+  are gone; `counts_ok` (`tryst/tryfs/common.tst`) holds the counts in the
+  tests, and `tests/test_fsd_build.py` fails if the server's section calls
+  `Bits::count` at all.
 - The Tryst section is checked as the Rust translation is: the deepest
   chain of calls must fit the stack the server maps at boot
   (`tools/server.py`). At 4190fab it takes 5,838 of 29,508 trytes, a write
@@ -9524,11 +9534,11 @@ no JIT, detrytus pinned at 4190fab, in steps:
 
 | | Rust fsd | Tryst fsd |
 |---|---:|---:|
-| boot | 1,860,009 | 1,599,150 |
-| create (2,000 entries) | 155,279,290 | 126,815,242 |
-| ls (2,000 entries) | 149,537,824 | 131,206,635 |
-| lookups (1,000) | 27,855,435 | 25,524,283 |
-| make benchmark | 152,783,833 | 146,624,922 |
+| boot | 1,860,009 | 1,597,490 |
+| create (2,000 entries) | 155,279,290 | 125,849,540 |
+| ls (2,000 entries) | 149,537,824 | 128,799,677 |
+| lookups (1,000) | 27,855,435 | 25,495,283 |
+| make benchmark | 152,783,833 | 145,857,714 |
 
 The Tryst build first took 30 to 46% more steps than the Rust. Three
 changes in the port closed it: `holding` as an index loop, the single-bit
