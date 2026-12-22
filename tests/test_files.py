@@ -34,6 +34,33 @@ def fs_more_pages() -> int:
     return 2 * (k["FS_PAGES"] - 1) + k["FS_STACK_PAGES"]
 
 
+# Exits with the file server's process number, once it has registered.
+FS_PID = """
+        li    a0, SYS_LOOKUP
+        la    a1, fs_name
+        li    a2, LOOKUP_WAIT
+        sys
+        mv    a1, a0
+        li    a0, SYS_EXIT
+        sys
+fs_name: .string "fs"
+"""
+
+
+def fs_heap_pages() -> int:
+    """The pages of heap the file server's state takes: the record it makes
+    at start, whose size is the build's (the Rust server's and the Tryst
+    one's lay it out apart). Read from its process record after a boot with
+    no disk, so that the run can be read again (Run.words): the record is
+    made before the server looks for a filesystem."""
+    result = run(FS_PID)
+    k = result.image.symbols
+    at = result.procs() + result.code_of(0) * k["PCB_SIZE"]
+    (heap,) = result.words([at + k["PCB_HEAP"]])
+    assert heap is not None and heap > 0
+    return heap
+
+
 # putn: print a0 in decimal and a space, in one puts, so that a child's
 # output cannot come between them. Clobbers a0, a1, t0..t3.
 PUTN = """
@@ -516,12 +543,12 @@ def test_a_server_without_pages_for_its_windows_says_so():
     # for each block until there are NWIN, win.rs). Each page the file
     # server's image takes past one costs two
     # more: one in the image, one in its process; it maps its stack
-    # pages at boot (fs_more_pages has both); and its state takes
-    # four pages of heap (with a record for each of NFILE files and a
-    # directory for each of NPROC processes). The process table's pages
-    # come before them all.
+    # pages at boot (fs_more_pages has both); and its state takes pages
+    # of heap (a record for each of NFILE files and a directory for each
+    # of NPROC processes), as many as fs_heap_pages reads. The process
+    # table's pages come before them all.
     program = report(open_("f"), data=string("f", "f"))
-    pages = L["P_PROG0"] + 5 + 19 + fs_more_pages() + TABLE_PAGES
+    pages = L["P_PROG0"] + 5 + 15 + fs_more_pages() + fs_heap_pages() + TABLE_PAGES
     assert said(run(program, ram_pages=pages, disk=disk(f="x"))) == [L["E_NOMEM"]]
     assert said(run(program, ram_pages=pages + 1, disk=disk(f="x"))) == [0]
 
