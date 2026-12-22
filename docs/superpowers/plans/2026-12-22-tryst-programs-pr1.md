@@ -29,7 +29,7 @@ Measured 2026-12-22 on detrytus cf07c39, in a scratch directory, on a copy of a 
 
 Not tested: signals during a call, `head`, speed, and the test suite with these programs in it.
 
-**This laptop cannot run the suite as it stands:** `rustup` and `detrytus` are not installed here, and the kernel's Rust needs the toolchain `rust-toolchain.toml` pins. Implement where they are installed, or install both first.
+**Corrected while implementing:** this plan first said the suite could not run on the laptop it was written on. It can: the Rust installed there is the version `rust-toolchain.toml` pins, with its `src`, and a detrytus built at the pinned commit only has to be on the PATH.
 
 ## Constraints
 

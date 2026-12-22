@@ -179,9 +179,9 @@ pipe.
   with it, so `sbin/svcd`'s services go with svcd.
 - **A new program goes in `bin/`, on the disk**, unless another program
   spawns it by number (ping, pong and the servers) or the kernel
-  starts it (init); the shell is one too (`bin/sh/main.rs`). Every program
-  of `bin/` is Rust (`.rs`, `no_std`,
-  detrytus `docs/rust.md`), over **trystd**, the system library in
+  starts it (init); the shell is one too (`bin/sh/main.rs`). The programs
+  of `bin/` are Rust, but for those with a `main.tst`, which are Tryst
+  (below). A Rust one is `no_std` (detrytus `docs/rust.md`), over **trystd**, the system library in
   `crates/trystd`: a crate every Rust program depends on, with std's
   names for files (`fs`), standard I/O (`io`), arguments (`env`), child
   processes (`process`), sockets and the IP server's setup (`net`), the
@@ -191,6 +191,15 @@ pipe.
   `String` and `Box`, and `say!` and its kin for printing. A program says `use
   trystd::prelude::*;` and `trystd::main!(run);` (`bin/echo/main.rs` is the
   smallest, `bin/cp/main.rs` a full one, `sbin/httpd/main.rs` a larger).
+  **A Tryst program** is a `main.tst` with a `pub fn run(argc: Word,
+  argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far for
+  programs that need no heap (`bin/echo/main.tst` is the smallest,
+  `bin/wc/main.tst` a fuller one). `tools/fs.py` builds it with
+  `detrytus tryst --section prog` and `lib/tryst-start.s`, and gives it
+  two crates, `trystd` and `layout`, the numbers of `include/layout.s`.
+  Where a directory has a `main.tst` and a `main.rs`, the Tryst one is
+  the program (`program_sources`), and the Rust is no longer built, only
+  kept for now.
   Each program is a directory of its own, named as the program is on
   the disk, with its main file in it and its modules beside that
   (`bin/sh/`); a guest test program is `tests/NAME.rs`, with its modules
