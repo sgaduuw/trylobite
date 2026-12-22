@@ -2,6 +2,10 @@
 it found before it starts init, and init's lines in shell.s as it starts
 each server."""
 
+import os
+import shutil
+import subprocess
+import threading
 import tomllib
 
 from tests.kernel import (
@@ -214,3 +218,104 @@ def test_the_same_disk_runs_with_the_kernel_loaded_as_a_file():
 def test_a_disk_without_a_kernel_does_not_boot():
     status, console = boot_from(bin_disk(), "", 1)
     assert (status, console) == (1, "boot: no boot record in block 0\n")
+
+
+def boot_typing(disk: tuple, typed: str, harts: int) -> tuple[int, str]:
+    """`detrytus run --live --disk` with someone at the console: `typed`
+    goes in once the boot ROM has shown its prompt, so its first line is
+    the ROM's, and then the console closes."""
+    from tests.kernel import disk_options
+
+    binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
+    command = [binary, "run", "--live", "--console-size", "24x80"]
+    with subprocess.Popen(
+        [*command, "--ram-pages", "729", "--harts", str(harts), *disk_options(disk)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as machine:
+        # Killed after a minute, so that a machine that waits for good (a
+        # boot ROM without a prompt, say) fails the test.
+        deadline = threading.Timer(60, machine.kill)
+        deadline.start()
+        try:
+            out = ""
+            while not out.endswith("boot> "):
+                c = machine.stdout.read(1)
+                assert c, f"no prompt: {out}"
+                out += c
+            out += machine.communicate(typed)[0]
+        finally:
+            deadline.cancel()
+            machine.kill()  # if it has not ended
+    return machine.returncode, out
+
+
+# What a disk that asks who you are starts, each line of it something
+# single-user leaves out.
+LOGIN_INIT = "login\npipe\ndevice null /sbin/nulld\n/bin/hello\n"
+
+
+def test_boot_s_is_a_root_shell_before_etc_init_and_exit_goes_on(harts):
+    disk = bootable_disk(etc_init=LOGIN_INIT, users=True)
+    status, console = boot_typing(
+        disk, "boot -s\nid | upper\nexit\nroot\nid\nexit\n", harts
+    )
+    assert status == 0, console
+    single, found, multi = console.partition("init: starting login\n")
+    assert found, console
+    # Only what the shell needs, and pipes: nothing /etc/init says.
+    lines = [x for x in single.splitlines() if x.startswith("init:")]
+    assert lines == [
+        "init: started console, process 1",
+        "init: started disk, process 2",
+        "init: started fs, process 3",
+        "init: started pipe, process 4",
+        "init: single-user: exit the shell to go on with the boot",
+        "init: starting sh",
+        # The shell's exit: the rest of /etc/init, but for the pipe server,
+        # which is up.
+        "init: started /sbin/nulld, process 8",
+        "init: started /bin/hello, process 9",
+    ], console
+    assert "UID=0(ROOT)" in single
+    assert "login: " not in single
+    assert (
+        "hello from a balanced-ternary machine"
+        not in single.partition("init: started /sbin/nulld")[0]
+    )
+    # Then login asks, as it would have.
+    assert "login: root\n" in multi
+    assert "uid=0(root)" in multi
+
+
+def test_a_plain_boot_at_the_prompt_is_not_single_user(harts):
+    disk = bootable_disk(etc_init=LOGIN_INIT, users=True)
+    status, console = boot_typing(disk, "boot\nroot\nexit\n", harts)
+    assert status == 0, console
+    assert "init: starting login\n" in console
+    assert "init: starting sh\n" not in console
+    assert "single-user" not in console
+
+
+def test_boot_s_does_not_need_etc_init(harts):
+    # Without /etc/init every server starts, once the single-user shell ends.
+    status, console = boot_typing(
+        bootable_disk(), "boot -s\nexit\nhello\nexit\n", harts
+    )
+    assert status == 0, console
+    single, _, multi = console.partition("init: started net, process ")
+    assert single.count("init: starting sh\n") == 1, console
+    assert multi.count("init: starting sh\n") == 1, console
+    assert "hello from a balanced-ternary machine\n" in multi
+
+
+def test_a_killed_single_user_shell_starts_again_still_single_user(harts):
+    # Three times, all init allows it, and the next shell has its own three.
+    disk = bootable_disk(etc_init="pipe\n")
+    typed = "boot -s\n" + "kill -9 $$\n" * 3 + "exit\n" + "kill -9 $$\nid\nexit\n"
+    status, console = boot_typing(disk, typed, harts)
+    assert status == 0, console
+    assert console.count("init: starting sh\n") == 6, console
+    assert console.count("init: sh ended, starting it again\n") == 4, console
+    assert "\nuid=0 " in console  # no /etc/passwd here to name it

@@ -99,7 +99,8 @@ Then boot it and type at it:
 make run
 ```
 
-You get the boot messages and then a `$` prompt. Try `ls`, `ls bin`,
+detrytus stops at a `boot>` prompt first: press Enter, or wait five
+seconds. You get the boot messages and then a `$` prompt. Try `ls`, `ls bin`,
 `hello | upper`, `ps`, `rmandel` or `vi notes`. `exit` (or Ctrl-D)
 powers the machine off, and Ctrl-] stops it from outside.
 
@@ -347,6 +348,11 @@ with `svc.disabled=1`. `svctl` lists, starts, stops, enables and
 disables them (`svctl ls all`, `svctl enable httpd`). Uncomment `login` in
 `/etc/init` to have the console ask who you are instead of handing you
 a root shell. Root has no password on a new disk.
+
+If `/etc/init` keeps the machine from starting, type `boot -s` at the
+`boot>` prompt: you get a root shell before `/etc/init` is read, and
+`exit` goes on with the boot. (Not Ctrl-D, which closes the console:
+the machine then boots and powers off.)
 
 ## How it works
 

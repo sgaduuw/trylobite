@@ -27,6 +27,12 @@
 # Without /etc/init, or with no file server to read it, every server of
 # init_rows starts and no program.
 #
+# Started with a0 = BOOT_SINGLE (`boot -s` at detrytus' boot prompt), init
+# starts the shell first, as root and whatever /etc/init says of login,
+# with no servers but the bootstrap ones and the pipe server, so that
+# /etc/init can be mended from there. When that shell exits, init goes on:
+# it reads /etc/init and boots as it would have.
+#
 # - When the shell exits, so does init, with the shell's exit code,
 #   once it has ended the programs; the servers left asleep in receive
 #   then let the machine power off. A shell that faults or is killed is
@@ -71,6 +77,7 @@
         .equ  INIT_TAB, 729            # the most of /etc/init's words init keeps
         .equ  INIT_RBUF, 243           # trytes of it read at a time
         .equ  INIT_PROGS, 9            # the most programs it may name
+        .equ  BOOT_SINGLE, 1           # in a0 at the start: single-user
         .equ  INIT_RETRIES, 3          # starts again each may have
         .equ  INIT_LOST, 1             # init's exit code once it gives up on
                                        # the shell
@@ -80,11 +87,24 @@
         .equ  ROW_NAME, 6              # the name it registers,
         .equ  ROW_NEED, 9              # and the row it needs up, or INIT_NONE
 
-init:   li    a0, SYS_NAME             # for ps: a program of the image
+init:   sw    a0, init_how
+        li    a0, SYS_NAME             # for ps: a program of the image
         la    a1, init_myname          # has no argv[0] to name it
         sys
         li    a0, 0                    # the bootstrap rows, from the first
         call  init_start
+        lw    t0, init_how
+        li    t1, BOOT_SINGLE
+        bne   t0, t1, init_multi
+        sw    t1, init_wantpipe        # for the shell's |
+        li    a0, INIT_BOOT
+        call  init_start
+        la    a1, init_single
+        li    a2, 0
+        call  init_say
+        call  init_startsh
+        j     init_watch
+init_multi:
         call  init_readtab             # which others /etc/init wants
         li    a0, INIT_BOOT
         call  init_start
@@ -196,13 +216,21 @@ init_progend:
         call  init_startprogs
         j     init_watch
 
-# The shell has ended: on its own, init too; else start it again.
+# The shell has ended: on its own, init too, or single-user, on with the
+# boot; else start it again.
 init_shend:
         mv    a1, a2
         li    a0, SYS_WAIT
         sys
         bnez  a0, 1f                   # not WAIT_EXITED
-        j     init_exit                # a1: its exit code
+        lw    t0, init_how
+        li    t1, BOOT_SINGLE
+        bne   t0, t1, init_exit        # a1: its exit code
+        sw    zero, init_how
+        sw    zero, init_shtries       # the next shell has its own
+        li    t0, INIT_DOWN
+        sw    t0, init_sh
+        j     init_multi
 1:      li    t0, INIT_DOWN
         sw    t0, init_sh
         lw    t0, init_shtries
@@ -931,11 +959,14 @@ init_rows:
         .word INIT_NETD, NET_PROTOCOL, init_net, INIT_NONE        # row 4
         .word INIT_IPD, IP_PROTOCOL, init_ip, 4                   # row 5
         .word 0
-init_want:  .word 1, 1, 1, 0, 0, 0     # each row: 1 if it is to run
+init_want:  .word 1, 1, 1              # each row: 1 if it is to run
+init_wantpipe: .word 0, 0, 0           # (from the pipe server's on)
 init_pids:  .word INIT_DOWN, INIT_DOWN # each row's process: the console's,
 init_fspid: .word INIT_DOWN            # the file server's,
             .word INIT_DOWN, INIT_DOWN, INIT_DOWN
 init_tries: .words 6                   # and how often it has started again
+init_how:   .word 0                    # how to boot: BOOT_SINGLE until its
+                                       # shell exits
 init_sh:    .word INIT_DOWN            # the shell's process
 init_shtries: .word 0                  # and how often it has started again
 
@@ -956,6 +987,7 @@ init_line_end: .zero 2                 # most, then a newline and a 0
 init_digits:   .zero 9                 # init_number's digits, and its 0
 init_digits_end: .zero 1
 init_started:  .string "started "
+init_single:   .string "single-user: exit the shell to go on with the boot"
 init_process:  .string ", process "
 init_starting: .string "starting "
 init_noserver: .string "no server named "

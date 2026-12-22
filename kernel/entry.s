@@ -8,6 +8,7 @@
 kentry:
         la    gp, kgp                  # every global is reached through gp
         mv    tp, a1                   # the hart's number, from the firmware
+        mv    s1, a2                   # how to boot, from the boot ROM: init's
         la    t0, ktrap
         csrw  stvec, t0
         li    t0, 0                    # csrw from zero would only read
@@ -17,6 +18,7 @@ kentry:
         call  rk_page_init             # the free pages (mm.rs)
         call  log_init                 # the log keeps the boot report too
         call  rk_boot_report           # what it found, before init runs
+        mv    a0, s1
         call  rk_spawn_init            # init: everything else is its to start
         beqz  a0, 1f
         call  rk_start_harts

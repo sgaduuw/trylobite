@@ -469,13 +469,20 @@ pub fn ptbr(root: Word, s: Proc) -> Word {
     phys(root) + (3 * s.pid() as i32 + 4) as Word
 }
 
-/// Spawn init, program 0, at boot (kernel/entry.s): 1 if it started.
+/// Spawn init, program 0, at boot (kernel/entry.s): 1 if it started. It
+/// has no arguments, so where others have argc, in a0, it has `how`: what
+/// the boot ROM left in a2, 1 for single-user (servers/init/init.s).
 #[unsafe(no_mangle)]
-pub extern "C" fn rk_spawn_init() -> i32 {
+pub extern "C" fn rk_spawn_init(how: Word) -> i32 {
     write::next_slot(kdata::procs_base() as isize as Word); // spawn starts with slot 0
     let none = Proc(core::ptr::null_mut());
     let (page, above) = image(0);
-    (spawn(none, NO_PARENT, page as i32, above, (0, 0, 0)) >= 0) as i32
+    let pid = spawn(none, NO_PARENT, page as i32, above, (0, 0, 0));
+    if pid < 0 {
+        return 0;
+    }
+    Proc::of(pid).set(PCB_A0, how);
+    1
 }
 
 /// spawn(program): start program image a1 as the caller's child. Its
