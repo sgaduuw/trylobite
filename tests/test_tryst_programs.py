@@ -111,10 +111,15 @@ def test_echo_fails_when_its_output_does(shell):
 
 
 def test_a_write_that_takes_nothing_is_an_error_not_a_loop(shell):
+    # Only zerodev's first write takes nothing: the rest of a line longer
+    # than one write would go, and must not hide that its start did not.
     zerodev = ROOT / "tests" / "zerodev.rs"
     on = bin_disk(etc_init="device null /bin/zerodev\n", programs=(zerodev,))
-    out = said(shell, "echo a > /dev/null\necho ended $?\nexit\n", on)
+    typed = typed_long("T", "x" * (CHUNK + 5))
+    typed += "echo $T > /dev/null\necho ended $?\necho a > /dev/null\necho then $?\n"
+    out = said(shell, typed + "exit\n", on)
     assert "\nended 1\n" in out
+    assert "\nthen 0\n" in out
 
 
 def test_a_write_cut_at_a_blocks_end_goes_on(shell):

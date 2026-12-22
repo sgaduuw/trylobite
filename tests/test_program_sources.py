@@ -58,7 +58,7 @@ def test_make_and_the_tests_build_the_same_programs():
 
 
 @pytest.mark.parametrize("name", ["shell.s", "docs/kernel.md", "docs/filesystem.md"])
-def test_no_command_we_document_puts_the_rust_beside_a_tryst_program(name):
+def test_no_command_we_document_puts_the_rust_in_place_of_tryst(name):
     text = (kernel.ROOT / name).read_text()
     assert "bin/*/main.rs" not in text
     assert "tools/fs.py programs bin" in text
