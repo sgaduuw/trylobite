@@ -9665,5 +9665,7 @@ in. What they added to `tryst/trystd`:
   giving back a record, as `uname` is the only one to ask. `free` and
   `uptime` will want the rest of SYS_INFO, and a record then.
 - **The tests were run on the Rust programs first,** so what they hold the
-  Tryst ones to is what the Rust did. One differs: `uname é` says its
-  usage, where the Rust panics on an argument past ASCII.
+  Tryst ones to is what the Rust did. Two things differ, both past ASCII:
+  `uname é` says its usage, where the Rust panics, and `upper` leaves a
+  letter such as š (353) alone, where the Rust, which reads bytes, takes
+  it for the a (97) it is modulo 256 and changes it.

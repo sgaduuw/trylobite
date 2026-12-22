@@ -10,7 +10,7 @@ pub fn run(argc: Word, argv: Word) -> Word {
     let args = env::args(argc, argv);
     let mut out = io::out(io::STDOUT);
     let mut status = 0;
-    if args.count <= 1 {
+    if args.count == 1 {
         let mut entry = env::first_var();
         while env::tryte(entry, 0) as Word != 0 {
             out.arg(entry);

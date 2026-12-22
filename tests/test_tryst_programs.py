@@ -262,12 +262,13 @@ def test_nologin_says_so_and_fails(shell):
 
 
 def test_upper_changes_a_to_z_alone(shell):
-    # What is next to a and z, and letters past ASCII, stay as they are.
-    text = "`az{ @AZ[ h\u00e9 \u20ac 09\n"
+    # What is next to a and z, and letters past ASCII, stay as they are:
+    # \u0161 too, which is an a (97) when cut to a byte.
+    text = "`az{ @AZ[ h\u00e9 \u20ac \u0161 09\n"
     text += "x" * (2 * CHUNK) + "z"  # over two reads, no newline at the end
     on = bin_disk(notes=text)
     said(shell, "upper < notes > out\n", on)
-    want = "`AZ{ @AZ[ H\u00e9 \u20ac 09\n" + "X" * (2 * CHUNK) + "Z"
+    want = "`AZ{ @AZ[ H\u00e9 \u20ac \u0161 09\n" + "X" * (2 * CHUNK) + "Z"
     assert fs.Filesystem.load(on[0]).read("out") == want
 
 
@@ -296,14 +297,26 @@ def test_printenv_reads_a_block_the_shell_would_not_make(shell):
     )
 
 
+def test_printenv_without_even_its_name_says_nothing(shell):
+    on = bin_disk(programs=(ROOT / "tests" / "noargs.rs",))
+    assert said(shell, "noargs\n", on) == "$ noargs\n$ \n"
+
+
 def test_uname_knows_one_argument(shell):
     usage = "usage: uname [-a]\nsh: exit 2\n"
-    typed = ["uname -a x", "uname -", "uname -ab", "uname ''", "uname \u00e9"]
+    typed = [
+        "uname -a x",
+        "uname -",
+        "uname -ab",
+        "uname xa",
+        "uname ''",
+        "uname \u00e9",
+    ]
     want = "".join(f"$ {t}\n{usage}" for t in typed) + "$ \n"
     assert said(shell, "\n".join(typed) + "\n", bin_disk()) == want
 
 
-@pytest.mark.parametrize("mode", ["0", "7", "644", "0644", "7777"])
+@pytest.mark.parametrize("mode", ["0", "7", "640", "0640", "7777"])
 def test_chmod_sets_the_mode(shell, mode):
     on = bin_disk(notes="x\n", more="y\n")
     assert "sh: exit" not in said(shell, f"chmod {mode} notes more\n", on)
@@ -311,7 +324,9 @@ def test_chmod_sets_the_mode(shell, mode):
     assert [made.stat(n).mode for n in ("notes", "more")] == [int(mode, 8)] * 2
 
 
-@pytest.mark.parametrize("args", ["", "644", "'' notes", "8 notes", "00644 notes"])
+@pytest.mark.parametrize(
+    "args", ["", "644", "'' notes", "8 notes", "-1 notes", "64/ notes", "00644 notes"]
+)
 def test_chmod_refuses_what_is_not_a_mode_or_names_no_file(shell, args):
     on = bin_disk(notes="x\n")
     before = fs.Filesystem.load(on[0]).stat("notes").mode
