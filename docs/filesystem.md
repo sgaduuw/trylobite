@@ -854,13 +854,13 @@ Rust), a section with no start code: `servers/fsd/fsd.s` has its start,
 the leaves it calls and the buffers it reads, and includes the section
 after them. Its image takes `FS_PAGES` (5) pages, the only
 built-in program of more than one (its `IMAGE_PAGES` word, kernel.md,
-Memory): 70,407 trytes at 1bad71e, of the 88,573 five pages hold,
+Memory): 70,494 trytes at f905edb, of the 88,573 five pages hold,
 `servers/fsd/fsd.s` working the count out from the image's end. Built
 with its debug asserts (`FSD_CHECKS=1`, which make and pytest read, and
 `tools/server.py --checks`), it checks on every call that may change the
 disk that the counts of blocks in use and held, which the free count and
 the release read, agree with a walk of the two sets (`Fs::settle`); that
-build is 70,647 trytes at 1bad71e, and any other has none of the checks'
+build is 70,731 trytes at f905edb, and any other has none of the checks'
 code. A Rust
 build of the same server came before it (removed 2026-12-22,
 CONTEXT.md): 79,233 trytes at 4190fab, 82,482 at 3b2e3f4 (92,859 on
@@ -875,7 +875,7 @@ deepest chain of calls fits in what boot mapped, down to the lowest
 word of those pages less the largest frame of its assembly
 (`fs_slot_verify`'s 5 words), 29,508 trytes, a call through a pointer counted as
 a call to every function whose address the compiled code stores, and fails
-the build if it does not; it measures 5,838 at 1bad71e. The Rust build
+the build if it does not; it measures 5,823 at f905edb. The Rust build
 took 11,871 at 4190fab (9,570 on 2026-12-06, 9,504 on 2026-12-03; 9,225 at
 e227af2, 9,114 at 7c230dc, each then checked against a limit of 9,597
 that dated from before stacks grew, CONTEXT.md).
