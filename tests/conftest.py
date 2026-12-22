@@ -34,12 +34,14 @@ FAILURES = Path(os.environ.get("TRYLOBITE_FAILURES") or kernel.ROOT / "test-fail
 
 def pytest_configure(config):
     """Build kernel/trykern.s, which include/kernel.s includes
-    (tools/kernel.py), and the servers' Rust, servers/fsd/fsd-rust.s, which
-    servers/fsd/fsd.s includes (tools/server.py), once, before any test. In a
-    parallel run (pytest -n, pytest-xdist) the first process builds them,
-    and every program the tests use (those of bin/, sbin/ and tests/,
-    which tests/kernel.py keeps built; `prebuild` makes them in
-    parallel), before its workers start, and the host tools
+    (tools/kernel.py), and the servers' Rust, servers/fsd/fsd-rust.s among
+    them, once, before any test, and the Tryst file server, tryst/fsd. The
+    generated servers/fsd/fsd-impl.s, which servers/fsd/fsd.s includes
+    (tools/server.py), names the Tryst one unless FSD_IMPL=rust says the
+    Rust one. In a parallel run (pytest -n, pytest-xdist) the first
+    process builds them, and every program the tests use (those of bin/,
+    sbin/ and tests/, which tests/kernel.py keeps built; `prebuild` makes
+    them in parallel), before its workers start, and the host tools
     tools/rust/tryfs and tools/rust/subset, which the workers run as
     $TRYFS and $RUST_SUBSET; a worker builds other Rust in a directory of
     its own."""
@@ -52,6 +54,13 @@ def pytest_configure(config):
         for name, server in server_rust.SERVERS.items():
             if server.crate.exists():  # ipd's has to be written first
                 server_rust.build(name, server.out)
+        # The file server servers/fsd/fsd.s includes: FSD_IMPL's, the Tryst
+        # one unless it says rust (tools/server.py, write_impl).
+        impl = server_rust.impl_of()
+        fsd = server_rust.SERVERS["fsd"]
+        if impl == "tryst":
+            server_rust.build_tryst("fsd", fsd.tryst.out)
+        server_rust.write_impl("fsd", impl)
     except kernel_rust.BuildError as e:
         pytest.exit(f"cannot build the kernel's or a server's Rust: {e}", returncode=1)
     if config.getoption("numprocesses", None):

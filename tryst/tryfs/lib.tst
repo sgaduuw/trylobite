@@ -17,23 +17,26 @@
 // layout.tst is include/layout.s's numbers, each a Word, or a DWord
 // past one, written by tools/layout-tst (`make tryst`), so that no
 // number is repeated.
+//
+// The modules crates/tryfs makes public are public here too, for the
+// file server (tryst/fsd), which names this crate with --crate tryfs.
 
-mod layout;
-mod consts;
-mod sum;
-mod key;
-mod tree;
-mod extent;
-mod bits;
-mod store;
-mod mem;
-mod node;
-mod fs;
-mod ops;
-mod data;
-mod inline;
+pub mod layout;
+pub mod consts;
+pub mod sum;
+pub mod key;
+pub mod tree;
+pub mod extent;
+pub mod bits;
+pub mod store;
+pub mod mem;
+pub mod node;
+pub mod fs;
+pub mod ops;
+pub mod data;
+pub mod inline;
 mod escape;
-mod check;
+pub mod check;
 mod common;
 mod tests;
 mod data_tests;

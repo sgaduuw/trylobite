@@ -209,72 +209,41 @@ impl Root {
             name: [0; NAME_WORDS],
         }
     }
-
-    // Word `k` of the entry, as the disk has it.
-    fn word(self, k: Word) -> Word {
-        if k == RT_KIND {
-            self.kind
-        } else if k == RT_ROOT {
-            self.root
-        } else if k == RT_SUM {
-            self.sum
-        } else if k == RT_ORIGIN {
-            self.origin
-        } else if k == RT_BASE {
-            self.base
-        } else if k == RT_ATTACH {
-            self.attach
-        } else if k == RT_TIME {
-            self.made.secs
-        } else if k == RT_TIME + 1 {
-            self.made.nanos
-        } else if k == RT_OWNER {
-            self.owner
-        } else {
-            self.name[k - RT_NAME]
-        }
-    }
-
-    // Set word `k` of the entry.
-    fn set_word(inout self, k: Word, w: Word) {
-        if k == RT_KIND {
-            self.kind = w;
-        } else if k == RT_ROOT {
-            self.root = w;
-        } else if k == RT_SUM {
-            self.sum = w;
-        } else if k == RT_ORIGIN {
-            self.origin = w;
-        } else if k == RT_BASE {
-            self.base = w;
-        } else if k == RT_ATTACH {
-            self.attach = w;
-        } else if k == RT_TIME {
-            self.made.secs = w;
-        } else if k == RT_TIME + 1 {
-            self.made.nanos = w;
-        } else if k == RT_OWNER {
-            self.owner = w;
-        } else {
-            self.name[k - RT_NAME] = w;
-        }
-    }
 }
 
 // The root table entry whose first word is word `at` of slot `s`.
 pub fn read_root[S: Store](st: S, s: Word, at: Word) -> Root {
     let mut r = Root::empty();
-    for k in 0..RT_WORDS {
-        r.set_word(k, st.word(s, at + k));
+    r.kind = st.word(s, at + RT_KIND);
+    r.root = st.word(s, at + RT_ROOT);
+    r.sum = st.word(s, at + RT_SUM);
+    r.origin = st.word(s, at + RT_ORIGIN);
+    r.base = st.word(s, at + RT_BASE);
+    r.attach = st.word(s, at + RT_ATTACH);
+    r.made.secs = st.word(s, at + RT_TIME);
+    r.made.nanos = st.word(s, at + RT_TIME + 1);
+    r.owner = st.word(s, at + RT_OWNER);
+    for i in 0..NAME_WORDS {
+        r.name[i] = st.word(s, at + RT_NAME + i);
     }
     r
 }
 
 // Write `r` as the root table entry whose first word is word `at` of
-// slot `s`.
+// slot `s`. Field by field, not word by word through a chain of tests
+// on the word's number: the table is written whole at every commit.
 pub fn write_root[S: Store](inout st: S, s: Word, at: Word, r: Root) {
-    for k in 0..RT_WORDS {
-        st.set_word(s, at + k, r.word(k));
+    st.set_word(s, at + RT_KIND, r.kind);
+    st.set_word(s, at + RT_ROOT, r.root);
+    st.set_word(s, at + RT_SUM, r.sum);
+    st.set_word(s, at + RT_ORIGIN, r.origin);
+    st.set_word(s, at + RT_BASE, r.base);
+    st.set_word(s, at + RT_ATTACH, r.attach);
+    st.set_word(s, at + RT_TIME, r.made.secs);
+    st.set_word(s, at + RT_TIME + 1, r.made.nanos);
+    st.set_word(s, at + RT_OWNER, r.owner);
+    for i in 0..NAME_WORDS {
+        st.set_word(s, at + RT_NAME + i, r.name[i]);
     }
 }
 
@@ -1044,10 +1013,11 @@ impl[S: Store] Fs[S] {
     // are held. Called at the start of a call that may change the
     // filesystem, before it changes anything. E_IO if the disk refuses it.
     pub fn settle(inout self) -> Result[(), Word] {
-        // The counts read here are kept as blocks change (Bits::len); they
-        // are checked against a walk of the words.
-        assert(self.used.len() == self.used.count(self.blocks));
-        assert(self.held.len() == self.held.count(self.blocks));
+        // The counts read here are kept as blocks change (Bits::len). The
+        // Rust checks them against a walk of the words in debug builds
+        // only, and Tryst has no such assert: a check here would walk the
+        // block sets on every changing call of the server. The tests hold
+        // them instead (common.tst's counts_ok).
         if self.changed() || self.held.is_empty() || self.free_blocks() >= self.reserve() + self.held_count() {
             return Ok(());
         }

@@ -27,6 +27,7 @@ from pathlib import Path
 import pytest
 
 from tests.kernel import ROOT, detrytus
+from tools import server
 
 GENERATED = "@gen"
 # What the assembler's listing prints, in fixed columns: the address, 27 trits,
@@ -50,6 +51,18 @@ LIBS = [
     "lib/start.s",
 ]
 ROOTS = ["shell.s", "demo.s", "tests/crash.s", "tests/adev.s", "tests/nomemd.s"]
+# The Tryst file server's host assembly, which fsd-impl.s includes only
+# when FSD_IMPL is tryst (tools/server.py): scanned alone, as LIBS are,
+# whichever server this run's image has.
+_TRYST = server.SERVERS["fsd"].tryst
+assert _TRYST is not None, "the file server has a Tryst build"
+TRYST_HOST = [str(p.relative_to(ROOT)) for p in _TRYST.asm]
+ALONE = LIBS + TRYST_HOST
+# Tracked assembly that no root reaches and none is scanned alone: the
+# Tryst file server's test image (make tryst-test), which includes the
+# compiled tests (tests.s) that only make writes. Its own lines are stubs
+# that jump to tryst_panic; its copy and fill are fs_tcopy.s's, scanned.
+UNSCANNED = ["tryst/fsd/host.s"]
 
 
 def regs(operands: str) -> list[str]:
@@ -198,10 +211,10 @@ def sources(tmp_path_factory):
     where = tmp_path_factory.mktemp("shi")
     own = tracked()
     roots = [ROOT / r for r in ROOTS]
-    libs = [ROOT / r for r in LIBS]
+    libs = [ROOT / r for r in ALONE]
     files = reachable(roots + libs)
     mirror(where, files, own)
-    for lib in LIBS:
+    for lib in ALONE:
         stub = (
             ""
             if re.search(r"^main:", (ROOT / lib).read_text(), re.M)
@@ -216,11 +229,13 @@ def sources(tmp_path_factory):
 def test_every_assembly_file_is_scanned(sources):
     """A new .s file must be reachable from a root here, or it escapes."""
     files, own, _ = sources
-    assert own - files == set(), sorted(map(str, own - files))
+    unscanned = {(ROOT / name).resolve() for name in UNSCANNED}
+    assert unscanned <= own, "an UNSCANNED file is gone: take it out of the list"
+    assert own - files - unscanned == set(), sorted(map(str, own - files))
 
 
 def all_listings(where: Path) -> dict[str, str]:
-    names = ROOTS + [f"wrap_{Path(lib).stem}.s" for lib in LIBS]
+    names = ROOTS + [f"wrap_{Path(lib).stem}.s" for lib in ALONE]
     return {name: listing_of(where, name) for name in names}
 
 

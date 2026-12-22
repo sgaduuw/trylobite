@@ -126,12 +126,15 @@ def pages_and_free(pages: str, free: str) -> str:
 
 
 def test_the_deepest_call_takes_no_page():
-    # The measured deepest chain (tools/server.py's stack_depth) is a
-    # rename that replaces a file with extents, which go: rename_into,
-    # drop_link, free_data, then the tree's put. Reading a tryte from
-    # each of ten blocks first makes all NWIN block windows, which are
-    # made as blocks come in (win.rs), so that a page the rename takes
-    # could only be its stack's; the heap is the server's from its start.
+    # The Rust build's deepest chain when this was written (tools/server.py's
+    # stack_depth) is a rename that replaces a file with extents, which go:
+    # rename_into, drop_link, free_data, then the tree's put. The Tryst
+    # build's is a write down through Fs::put to the disk call; the page
+    # check below holds for either, but it drives the Rust one's chain.
+    # Reading a tryte from each of ten blocks first makes all NWIN block
+    # windows, which are made as blocks come in (win.rs), so that a page
+    # the rename takes could only be its stack's; the heap is the server's
+    # from its start.
     assert L["NWIN"] < 10
     program = report(
         """
