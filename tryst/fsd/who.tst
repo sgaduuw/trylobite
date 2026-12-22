@@ -32,8 +32,10 @@ pub struct Who {
 }
 
 impl Who {
-    // Nobody yet: no call has come.
-    pub fn nobody() -> Who {
+    // All zeros, as the Rust server's zeroed record holds before its first
+    // call: uid and gid 0, which are root's ids, and no groups. A call
+    // that checks them sets the caller's first (Server::whom).
+    pub fn zeroed() -> Who {
         Who { uid: 0, gid: 0, ngroups: 0, groups: [0; NGROUPS] }
     }
 
@@ -102,7 +104,7 @@ fn node(mode: Word, uid: Word, gid: Word, dir: bool) -> Inode {
 
 // uid 5, in group 7 and, beside it, 9.
 fn user() -> Who {
-    let mut w = Who::nobody();
+    let mut w = Who::zeroed();
     w.uid = 5;
     w.gid = 7;
     w.ngroups = 2;
@@ -121,7 +123,7 @@ fn a_caller_is_in_its_group_and_its_supplementary_ones() {
     // Only the first ngroups count: the rest of the array is 0.
     assert(!u.in_group(0));
     assert(!u.root());
-    assert(Who::nobody().root());
+    assert(Who::zeroed().root());
 }
 
 #[test]
@@ -145,7 +147,7 @@ fn the_owner_then_the_group_then_others_decide() {
 
 #[test]
 fn root_runs_only_what_some_class_may_run() {
-    let r = Who::nobody();
+    let r = Who::zeroed();
     assert(r.may(node(0, 5, 8, false), MAY_READ + MAY_WRITE));
     assert(!r.may(node(438, 5, 8, false), MAY_EXEC)); // 0o666
     assert(r.may(node(8, 5, 8, false), MAY_EXEC)); // the group's
@@ -160,8 +162,8 @@ fn setgid_is_kept_by_root_directories_and_the_group() {
     assert(u.keeps_setgid(9, false));
     assert(!u.keeps_setgid(8, false));
     assert(u.keeps_setgid(8, true));
-    assert(Who::nobody().keeps_setgid(8, false));
+    assert(Who::zeroed().keeps_setgid(8, false));
     assert(u.owns(node(0, 5, 8, false)));
     assert(!u.owns(node(0, 6, 7, false)));
-    assert(Who::nobody().owns(node(0, 6, 7, false)));
+    assert(Who::zeroed().owns(node(0, 6, 7, false)));
 }

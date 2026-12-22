@@ -36,12 +36,12 @@ fn two_to(k: Word) -> Word {
 
 // Mode `m`'s row, as mode_table.tst's columns lay it out.
 fn row(m: Word) -> [Word; 8] {
-    let mut user = Who::nobody();
+    let mut user = Who::zeroed();
     user.uid = 5;
     user.gid = 7;
     user.ngroups = 1;
     user.groups[0] = 9;
-    let mut root = Who::nobody();
+    let mut root = Who::zeroed();
     root.uid = ROOT_UID;
     let flags = flag(mode::any(m, MODE_SETGID), 1)
         + flag(mode::any(m, MODE_SETUID), 2)

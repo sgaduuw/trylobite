@@ -260,12 +260,11 @@ impl Dev {
         if self.len != name.len() {
             return false;
         }
-        for i in 0..self.len {
-            if self.name[i] != name[i] {
-                return false;
-            }
-        }
-        true
+        // name's positions, which are this name's too: `all` takes its
+        // iterator inout, which a range (0..self.len) cannot be, as it is
+        // neither a place nor can be bound to one.
+        let mut each = name.indices();
+        each.all(fn(i) self.name[i] == name[i])
     }
 }
 
@@ -411,7 +410,7 @@ fn server() -> *mut Server {
         }
         (*p).caller = 0;
         (*p).whose = 0;
-        (*p).who = Who::nobody();
+        (*p).who = Who::zeroed();
         (*p).a = [0; 3];
         (*p).moved = None;
         (*p).taken = None;
@@ -1025,6 +1024,9 @@ impl Server {
     // at slot k leaves the listing at k + 3.
     fn readdir_dev(inout self, h: Word, pos: Word) -> Result[Word, Word] {
         let first = as_index(pos - 2).unwrap_or(0);
+        // The Rust's (first..NDEV).find(..), as a loop: `find` takes its
+        // iterator inout, which a range is not (neither a place nor can be
+        // bound to one), and no slice's indices start at `first`.
         let mut found: Option[Word] = None;
         let mut k = first;
         while found.is_none() && k < NDEV {
