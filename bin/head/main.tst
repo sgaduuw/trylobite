@@ -74,9 +74,7 @@ fn number(s: Word) -> Option[Word] {
 }
 
 fn usage() -> Word {
-    let mut o = io::out(io::STDERR);
-    o.str("usage: head [-n N] [FILE]...");
-    let _ = o.line();
+    io::eprint("usage: head [-n N] [FILE]...");
     1
 }
 

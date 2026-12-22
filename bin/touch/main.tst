@@ -17,9 +17,7 @@ fn touch(name: Word) -> Result[Word, Word] {
 pub fn run(argc: Word, argv: Word) -> Word {
     let args = env::args(argc, argv);
     if args.count <= 1 {
-        let mut o = io::out(io::STDERR);
-        o.str("usage: touch FILE...");
-        let _ = o.line();
+        io::eprint("usage: touch FILE...");
         return 1;
     }
     let mut status = 0;

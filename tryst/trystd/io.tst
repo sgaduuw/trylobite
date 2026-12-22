@@ -42,7 +42,7 @@ pub fn write_all(fd: Word, s: [Tryte]) -> Result[(), Word] {
 }
 
 // Output for one descriptor, written when CHUNK trytes are there and at
-// `end` or `line`. The first error is kept, and nothing is written after
+// `line`. The first error is kept, and nothing is written after
 // it. Unlike the Rust's Line, which drops what runs past its buffer, a
 // long line is written whole.
 pub struct Out { fd: Word, n: Word, done: Result[(), Word], buf: [Tryte; CHUNK] }
@@ -81,16 +81,12 @@ impl Out {
         self.put(('0' as Word + n % 10) as Tryte);
     }
 
-    // Write what is there: Err with the first error there was.
-    pub fn end(inout self) -> Result[(), Word] {
-        self.write();
-        self.done
-    }
-
-    // End the line, then `end`.
+    // End the line and write what is there: Err with the first error there
+    // was.
     pub fn line(inout self) -> Result[(), Word] {
         self.put(NEWLINE);
-        self.end()
+        self.write();
+        self.done
     }
 
     fn write(inout self) {
@@ -99,4 +95,12 @@ impl Out {
         }
         self.n = 0;
     }
+}
+
+// Say `s`, a line on standard error. With that gone there is nowhere left
+// to complain, so its own error is dropped.
+pub fn eprint(s: [Tryte]) {
+    let mut o = out(STDERR);
+    o.str(s);
+    let _ = o.line();
 }

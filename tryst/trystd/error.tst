@@ -37,7 +37,7 @@ use layout::E_RESET;
 use layout::E_TIMEDOUT;
 
 // Add what went wrong with a call that gave `code`.
-pub fn say(inout o: Out, code: Word) {
+fn say(inout o: Out, code: Word) {
     match code {
         E_NOENT => o.str("no such file or directory"),
         E_NOTDIR => o.str("not a directory"),
