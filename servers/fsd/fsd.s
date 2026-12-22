@@ -15,8 +15,6 @@
 # symbol table; tryst_panic, which fs_tryst.s defines for the Tryst
 # section, is the one bare name (fs_tryst.s says why).
 
-        .equ  FS_I32_MASK, 4294967295  # 2^32 - 1
-
         .org  V_USER + IMAGE_PAGES     # how many pages the image takes
         .word FS_PAGES
         .org  V_USER
@@ -52,34 +50,6 @@ fs_clock:
         .include "fs_sum.s"
 
         .include "fs_find.s"
-
-        .include "fs_copy.s"
-
-# memset(dst, byte, n): dst, by tfill, which stores the tryte n times
-# (detrytus isa.md 7.14). Clobbers t0 and a2.
-fs$memset:
-        mv    t0, a0
-        tfill t0, a1, a2
-        ret
-
-# memcmp(a, b, n) and bcmp(a, b, n): below, at or above 0 as the first
-# tryte that differs is lower, the same or higher in a, as an i32.
-fs$bcmp:
-fs$memcmp:
-        add   t2, a0, a2
-1:      bge   a0, t2, 2f
-        lt    t0, 0(a0)
-        lt    t1, 0(a1)
-        bne   t0, t1, 3f
-        addi  a0, a0, 1
-        addi  a1, a1, 1
-        j     1b
-2:      li    a0, 0
-        ret
-3:      sub   a0, t0, t1
-        li    t0, FS_I32_MASK
-        band  a0, a0, t0
-        ret
         .nocompress
 
 # Word-aligned buffers, which Tryst cannot lay out itself (sys.tst names
