@@ -1,29 +1,32 @@
-"""The servers tools/server.py builds Rust for: each one's crate, output,
-entry, prefix and stack, and which one a bare run builds."""
+"""The servers tools/server.py builds: each one's source, output, entry,
+prefix and stack, and which one a bare run builds."""
 
 from pathlib import Path
 
 import pytest
 
 from tools import server
+from tools.kernel import BuildError
 
 
-def test_the_file_server_is_described_as_it_always_was():
+def test_the_file_server_is_described():
     fsd = server.SERVERS["fsd"]
-    assert fsd.crate == server.ROOT / "servers" / "fsd"
-    assert fsd.out == server.ROOT / "servers" / "fsd" / "fsd-rust.s"
-    assert (fsd.entry, fsd.prefix) == ("fsd_main", "fs$")
-    assert fsd.crates == ("fsd", "tryfs", "trysys", "trynum", "core")
+    assert isinstance(fsd, server.TrystServer)
+    assert fsd.root == Path("tryst/fsd/lib.tst")
+    assert fsd.crates == {"tryfs": Path("tryst/tryfs/lib.tst")}
+    assert fsd.out == server.ROOT / "servers" / "fsd" / "fsd-tryst.s"
+    assert (fsd.entry, fsd.prefix) == ("fs$fsd_main", "fs$")
     assert fsd.asm == tuple(
         server.ROOT / "servers" / "fsd" / f
-        for f in ("fsd.s", "fs_sum.s", "fs_find.s", "fs_copy.s")
+        for f in ("fsd.s", "fs_sum.s", "fs_find.s", "fs_tryst.s", "fs_tcopy.s")
     )
-    assert fsd.recursive == {"4walk": 8}
+    assert fsd.recursive == {"Fs.walk$": 8}
     assert fsd.stack_pages_symbol == "FS_STACK_PAGES"
 
 
 def test_the_ip_server_is_described():
     ipd = server.SERVERS["ipd"]
+    assert isinstance(ipd, server.RustServer)
     assert ipd.crate == server.ROOT / "servers" / "ipd"
     assert ipd.out == server.ROOT / "servers" / "ipd" / "ipd-rust.s"
     assert (ipd.entry, ipd.prefix) == ("ipd_main", "ip$")
@@ -36,11 +39,10 @@ def test_the_ip_server_is_described():
     assert ipd.stack_pages_symbol == "IP_STACK_PAGES"
 
 
-@pytest.mark.parametrize("name", ["fsd", "ipd"])
-def test_each_servers_translation_has_its_own_system_call_entry(name):
+def test_the_rust_translation_has_its_own_system_call_entry():
     # lib/rust-sys.s, prefixed as the translation (conftest built it):
     # its labels, and never the instruction its entry makes.
-    s = server.SERVERS[name]
+    s = server.SERVERS["ipd"]
     text = s.out.read_text()
     for label in ("syscall", "rt_words", "abort"):
         assert text.count(f"\n{s.prefix}{label}:") == 1
@@ -48,14 +50,15 @@ def test_each_servers_translation_has_its_own_system_call_entry(name):
     assert f"{s.prefix}sys\n" not in text
 
 
-def test_each_server_has_its_own_work_directory():
-    names = {server.work_dir(s).name.split("-")[1] for s in server.SERVERS.values()}
-    assert names == {"fsd", "ipd"}
+def test_each_rust_server_has_its_own_work_directory():
+    rust = [s for s in server.SERVERS.values() if isinstance(s, server.RustServer)]
+    assert {server.work_dir(s).name.split("-")[1] for s in rust} == {"ipd"}
 
 
 @pytest.fixture
 def built(monkeypatch):
-    """What a run of server.main asked build for: (server name, out)."""
+    """What a run of server.main asked build for: (server name, out,
+    source root)."""
     asked = []
     monkeypatch.setattr(server, "build", lambda *args: asked.append(args))
     return asked
@@ -63,17 +66,73 @@ def built(monkeypatch):
 
 def test_a_bare_run_builds_the_file_server(built):
     assert server.main([]) == 0
-    assert built == [("fsd", server.SERVERS["fsd"].out)]
+    assert built == [("fsd", server.SERVERS["fsd"].out, server.ROOT)]
 
 
 def test_a_run_names_its_server_and_where_to_write(built):
     assert server.main(["--server", "ipd", "-o", "x.s"]) == 0
-    assert built == [("ipd", Path("x.s"))]
+    assert built == [("ipd", Path("x.s"), server.ROOT)]
     assert server.main(["--server", "ipd"]) == 0
-    assert built[-1] == ("ipd", server.SERVERS["ipd"].out)
+    assert built[-1] == ("ipd", server.SERVERS["ipd"].out, server.ROOT)
+    assert server.main(["--tryst-root", "elsewhere"]) == 0
+    assert built[-1] == ("fsd", server.SERVERS["fsd"].out, Path("elsewhere"))
 
 
 def test_an_unknown_server_is_refused(built):
     with pytest.raises(SystemExit):
         server.main(["--server", "nope"])
     assert built == []
+
+
+def test_a_source_root_is_a_tryst_servers_alone(built):
+    # The IP server builds from the repository's crate: a root for it is a
+    # mistake, said, not ignored.
+    with pytest.raises(SystemExit):
+        server.main(["--server", "ipd", "--tryst-root", "elsewhere"])
+    assert built == []
+
+
+def test_build_refuses_a_source_root_for_a_rust_server(tmp_path):
+    with pytest.raises(BuildError, match="ipd is Rust"):
+        server.build("ipd", tmp_path / "x.s", root=tmp_path)
+    assert not (tmp_path / "x.s").exists()
+
+
+def through_a_pointer(depth: int) -> str:
+    """ipd_main calls f, which calls g only through a pointer, g's
+    address in data as the translation writes a vtable."""
+    return f"""
+ipd_main:
+        addi  sp, sp, -366
+        call  f
+f:
+        addi  sp, sp, -6
+        lw    t4, 0(a0)
+        jalr  ra, 0(t4)
+        addi  sp, sp, 6
+        ret
+g:
+        addi  sp, sp, -{depth - 372}
+        addi  sp, sp, {depth - 372}
+        ret
+vtable:
+        .tryte (g) % 256, (g) / 256 % 256, (g) / 65536 % 256, (g) / 16777216 % 256
+"""
+
+
+def test_a_call_through_a_pointer_counts_against_the_stack():
+    # The Rust translation's walk (no headers): the IP server's.
+    ipd = server.SERVERS["ipd"]
+    stack = server.stack_budget(ipd)
+    with pytest.raises(BuildError):
+        server.check_stack(through_a_pointer(stack + 3), ipd)
+    assert server.check_stack(through_a_pointer(stack), ipd) == stack
+    # Any entry of a vtable's line, not only its first.
+    shallow = (
+        through_a_pointer(stack + 3).replace(
+            ".tryte (g) % 256,", ".tryte (h) % 256, (h) / 256 % 256, (g) % 256,"
+        )
+        + "h:\n        ret\n"
+    )
+    with pytest.raises(BuildError):
+        server.check_stack(shallow, ipd)

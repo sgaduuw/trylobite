@@ -10,7 +10,6 @@ disk-huge.img.tmp
 kernel/trykern.s
 servers/*/*-rust.s
 servers/*/*-tryst.s
-servers/fsd/fsd-impl.s
 target/
 test-failures/
 crates/tryhttp/Cargo.lock

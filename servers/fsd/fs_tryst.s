@@ -1,10 +1,8 @@
-# What the Tryst file server (tryst/fsd, built into fsd-tryst.s by
-# tools/server.py --tryst) takes of its host: the section is code and
-# data with no start code, and calls tryst_panic where a Tryst panic or a
-# failed check stops it (detrytus docs/tryst.md, section 28). The
-# Rust server has its own, abort, in lib/rust-sys.s. Included by
-# fsd-impl.s only when FSD_IMPL is tryst, so the Rust build has none of
-# it.
+# What the file server (tryst/fsd, built into fsd-tryst.s by
+# tools/server.py) takes of its host: the section is code and data with
+# no start code, and calls tryst_panic where a Tryst panic or a failed
+# check stops it (detrytus docs/tryst.md, section 28). fsd.s includes
+# this before the section.
 #
 # tryst_panic(message, length): ends the server as a Rust panic does,
 # with the same exit code, which init reads as a fault to start it
@@ -18,11 +16,13 @@
 # definition of it would clash on the label, since an image has one
 # symbol table.
 #
-# The Rust reaches the kernel through lib/rust-sys.s, which the Tryst
-# build leaves out: a Tryst word is a whole register, so the call needs
-# no words at tp on the way in. fs_syscall is the extern fn
-# tryst/fsd/sys.tst names in its place; fs_tmove and fs_tfill, the
-# others, are in fs_tcopy.s, which fsd-impl.s includes after this.
+# A Rust server reaches the kernel through lib/rust-sys.s, which passes a
+# call's words through the six at tp because its 32-bit target would cut
+# a word in a register; a Tryst word is a whole register, so fs_syscall,
+# the extern fn tryst/fsd/sys.tst names, takes the call in a0 to a5 and
+# uses the words at tp only for what comes back. fs_tmove and fs_tfill,
+# the other extern fns, are in fs_tcopy.s, which fsd.s includes after
+# this.
 
         .compress
 
