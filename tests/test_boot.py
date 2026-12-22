@@ -275,9 +275,10 @@ def test_boot_s_is_a_root_shell_before_etc_init_and_exit_goes_on(harts):
     ], console
     assert "UID=0(ROOT)" in single
     assert "login: " not in single
-    assert "hello from a balanced-ternary machine" not in single.partition(
-        "init: started /sbin/nulld"
-    )[0]
+    assert (
+        "hello from a balanced-ternary machine"
+        not in single.partition("init: started /sbin/nulld")[0]
+    )
     # Then login asks, as it would have.
     assert "login: root\n" in multi
     assert "uid=0(root)" in multi

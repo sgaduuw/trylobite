@@ -99,7 +99,8 @@ Then boot it and type at it:
 make run
 ```
 
-You get the boot messages and then a `$` prompt. Try `ls`, `ls bin`,
+detrytus stops at a `boot>` prompt first: press Enter, or wait five
+seconds. You get the boot messages and then a `$` prompt. Try `ls`, `ls bin`,
 `hello | upper`, `ps`, `rmandel` or `vi notes`. `exit` (or Ctrl-D)
 powers the machine off, and Ctrl-] stops it from outside.
 
