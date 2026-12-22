@@ -68,7 +68,8 @@ impl Out {
         }
     }
 
-    // The argument at `s` (env::args).
+    // The string at `s`, ended by a 0: an argument or one of the
+    // environment's (env).
     pub fn arg(inout self, s: Word) {
         for i in 0..length(s) {
             self.put(tryte(s, i));

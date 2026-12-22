@@ -78,17 +78,12 @@ fn usage() -> Word {
     1
 }
 
-// Whether the argument at `s` is -n.
-fn is_n(s: Word) -> bool {
-    env::length(s) == 2 && env::tryte(s, 0) == '-' && env::tryte(s, 1) == 'n'
-}
-
 pub fn run(argc: Word, argv: Word) -> Word {
     let args = env::args(argc, argv);
     let mut lines = 10;
     let mut first = 1; // the first file's argument
     if args.count > 1 && env::tryte(args.at(1), 0) == '-' {
-        if args.count < 3 || !is_n(args.at(1)) {
+        if args.count < 3 || !env::is(args.at(1), "-n") {
             return usage();
         }
         match number(args.at(2)) {
