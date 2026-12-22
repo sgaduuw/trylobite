@@ -161,6 +161,46 @@ fs$b:
     assert frames == {"a": 9, "b": 0}
 
 
+def unheaded(header_of_b: str) -> str:
+    """fsd_main calls b, whose frame alone is past the budget; c, which
+    nobody calls, sits above b in the text."""
+    over = server.stack_budget(server.tryst_checked(FSD)) + 3
+    return f"""# fn fsd_main, x.tst:1
+fs$fsd_main:
+        addi  sp, sp, -6
+        call  fs$b
+        ret
+
+# fn c, x.tst:3
+fs$c:
+        addi  sp, sp, -6
+        ret
+
+{header_of_b}
+fs$b:
+        addi  sp, sp, -{over}
+        ret
+"""
+
+
+def test_a_callee_under_a_known_header_is_counted():
+    with pytest.raises(BuildError, match="may take"):
+        server.check_stack(unheaded("# fn b, x.tst:2"), server.tryst_checked(FSD))
+
+
+def test_a_callee_under_a_header_the_walk_does_not_know_fails_the_build():
+    # A kind of function a later compiler might head differently: its frame
+    # must not be folded into the function above it, and its call dropped.
+    with pytest.raises(BuildError, match="fs\\$b"):
+        server.check_stack(unheaded("# method b, x.tst:2"), server.tryst_checked(FSD))
+
+
+def test_a_call_to_the_hosts_assembly_is_no_unknown_callee():
+    host = server.tryst_checked(FSD)
+    text = unheaded("# fn b, x.tst:2").replace("call  fs$b", "call  fs_syscall")
+    server.check_stack(text, host)  # fs_syscall is fs_tryst.s's: no error
+
+
 def test_the_tryst_server_is_checked_by_its_own_symbols():
     t = server.tryst_checked(FSD)
     assert t.entry == "fs$fsd_main"
@@ -285,8 +325,10 @@ def make(*args: str) -> str:
 def test_make_builds_both_servers_and_names_the_chosen_one():
     # -n -B: what a build would run, the files out of date or not.
     everything = make("-B", "kernel")
-    assert "tools/server.py --server fsd" in everything
-    assert "tools/server.py --server fsd --tryst" in everything
+    assert "tools/server.py --server fsd -o servers/fsd/fsd-rust.s" in everything
+    assert (
+        "tools/server.py --server fsd --tryst -o servers/fsd/fsd-tryst.s" in everything
+    )
     # FSD_IMPL's default, which is also where pytest's own build starts
     # (tests/conftest.py), so the two are one.
     chosen = server.impl_of({})

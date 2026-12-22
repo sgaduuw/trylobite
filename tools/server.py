@@ -276,17 +276,36 @@ def is_function(label: str, names: set[str], by_header: bool) -> bool:
     return label in names if by_header else not LOCAL.search(label)
 
 
+def own_labels(text: str, names: set[str]) -> dict[str, set[str]]:
+    """The labels each function holds: those between its own and the next
+    function's (its loops and its return, and the copies of what the
+    compiler inlined into it, which keep their callee's names)."""
+    held: dict[str, set[str]] = {}
+    current = None
+    for m in LABEL.finditer(text):
+        if m[1] in names:
+            current = m[1]
+            held[current] = set()
+        elif current is not None:
+            held[current].add(m[1])
+    return held
+
+
 def functions(
-    text: str, by_header: bool = False
+    text: str, by_header: bool = False, external: frozenset[str] = frozenset()
 ) -> tuple[dict[str, int], dict[str, set[str]]]:
     """Each function's frame in trytes, and the functions it calls (by_header:
-    Tryst's, whose jumps to its own labels are no calls)."""
+    Tryst's, whose jumps to its own labels are no calls). There a call or jump
+    to anything else must be a label of the server's assembly (external), or
+    a jump to the function's own label: a function the headers do not name
+    would otherwise drop out of the walk, and its frame with it."""
     frames: dict[str, int] = {}
     first: dict[str, int] = {}
     pushed: dict[str, int] = {}
     calls: dict[str, set[str]] = {}
     pointers: set[str] = set()
     names = function_labels(text, by_header)
+    held = own_labels(text, names) if by_header else {}
     current = None
     for line in text.splitlines():
         m = LABEL.match(line)
@@ -304,9 +323,19 @@ def functions(
             else:
                 pushed[current] = max(pushed.get(current, 0), n)
             frames[current] = first[current] + pushed.get(current, 0)
-        m = re.search(r"\b(?:call|tail|j)\s+([\w$.]+)", line)
-        if m and is_function(m[1], names, by_header):  # a call or a jump to one
-            calls[current].add(m[1])
+        m = re.search(r"\b(call|tail|j)\s+([\w$.]+)", line)
+        if m and is_function(m[2], names, by_header):  # a call or a jump to one
+            calls[current].add(m[2])
+        elif (
+            m
+            and by_header
+            and m[2] not in external
+            and not (m[1] == "j" and m[2] in held[current])
+        ):
+            raise BuildError(
+                f"{current} {m[1]}s {m[2]}, which is under no header the walk "
+                "knows and is no label of the server's assembly"
+            )
         if re.search(r"\bjalr\s+ra,", line):  # a call through a pointer
             pointers.add(current)
     # A call through a pointer may reach any function whose address the
@@ -324,6 +353,11 @@ def functions(
     return frames, calls
 
 
+def assembly_labels(path: Path) -> set[str]:
+    """The labels the host's assembly file defines."""
+    return set(LABEL.findall(path.read_text()))
+
+
 def stack_depth(text: str, server: Server) -> tuple[int, list[str]]:
     """The most stack the translation can take from entry down: each
     function's frame (its first addi sp, sp, -N, and the largest after it,
@@ -333,7 +367,13 @@ def stack_depth(text: str, server: Server) -> tuple[int, list[str]]:
     writes as data. A function that
     calls itself counts the server's recursive bound times; any other
     recursion is a BuildError."""
-    frames, calls = functions(text, server.by_header)
+    external = frozenset(
+        name
+        for path in server.asm
+        if server.by_header
+        for name in assembly_labels(path)
+    )
+    frames, calls = functions(text, server.by_header, external)
     memo: dict[str, tuple[int, list[str]]] = {}
 
     def deepest(f: str, chain: tuple[str, ...]) -> tuple[int, list[str]]:
@@ -427,8 +467,10 @@ def tryst_checked(server: Server) -> Server:
 
 def named_crates(tryst: Tryst, root: Path) -> dict[str, Path]:
     """The crates the section's sources name (`use tryfs::...`, `tryfs::fs::
-    Fs`). The compiler writes every static of a crate it is told of, used
-    or not, and a crate's can be large: so only the ones in use are told."""
+    Fs`). Only the crates in use are told to the compiler, so that a source
+    root that uses none (the tests' scratch ones, which have no tryst/tryfs)
+    builds, and so that tryfs's generated layout.tst is written only for a
+    source that needs it (ensure_layout)."""
     sources = [p.read_text() for p in (root / tryst.root).parent.rglob("*.tst")]
     return {
         name: path
