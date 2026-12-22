@@ -104,9 +104,17 @@ pub fn least_used(w: [Win], dirty: bool) -> Option[Word] {
     best
 }
 
-// The window holding block `b`, if one does.
+// The window holding block `b`, if one does. Every block read comes
+// through here, so it is a plain index loop: the slice's `position` with a
+// closure costs about 17 steps a window probed and 46 a lookup on top,
+// against about 6 a window here.
 pub fn holding(w: [Win], b: Word) -> Option[Word] {
-    w.position(fn(x) x.block == b)
+    for k in 0..w.len() {
+        if w[k].block == b {
+            return Some(k);
+        }
+    }
+    None
 }
 
 impl Windows {
