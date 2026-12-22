@@ -1,6 +1,7 @@
 // Files, through the file server. A path is an argument's address
 // (env::args): a string ended by a 0, as the server takes it.
 
+use layout::FS_CHMOD;
 use layout::FS_OPEN;
 use layout::FS_UTIMES;
 use layout::MODE_OPEN;
@@ -40,6 +41,11 @@ pub fn touch_now(path: Word) -> Result[Word, Word] {
     // during the call, while times is alive.
     let at = unsafe { builtin::addr(times[0]) as Word };
     call(FS_UTIMES, path, at, 0)
+}
+
+// Give the file at `path` the permission bits `mode`.
+pub fn chmod(path: Word, mode: Word) -> Result[Word, Word] {
+    call(FS_CHMOD, path, mode, 0)
 }
 
 // The file server's call `op` on `path`. The server refuses a path past
