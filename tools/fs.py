@@ -30,7 +30,8 @@ stores it as a program file in /bin (in /sbin if its program's
 directory is in one named sbin), where the shell finds it, and
 given a .s file assembles it first, or a Trice .tc file builds it
 first, linked with the .tc files it imports, or a Rust .rs file builds
-it with cargo and `detrytus ll` (docs/rust.md) (with $DETRYTUS, or
+it with cargo and `detrytus ll` (docs/rust.md), or a Tryst .tst file
+with `detrytus tryst` (docs/tryst.md) (with $DETRYTUS, or
 detrytus on the PATH). Paths start at the
 root, with or without a leading slash.
 
@@ -880,9 +881,47 @@ def libraries_used(source: Path) -> list[str]:
     return [n for n in LIBRARIES if re.search(rf"\b{n}::", text)]
 
 
+def layout_module(values: dict[str, int]) -> str:
+    """include/layout.s's numbers as a Tryst module, one constant a name,
+    in the file's order. A number past a word (a count of ticks) is a
+    DWord, which holds it."""
+    lines = ["// Written by tools/fs.py (layout_module) from include/layout.s.\n"]
+    for name, value in values.items():
+        ty = "Word" if abs(value) <= WORD_MAX else "DWord"
+        lines.append(f"pub const {name}: {ty} = {value};\n")
+    return "".join(lines)
+
+
+# The start of every symbol a Tryst program defines: lib/tryst-start.s
+# calls its `run` as prog$run.
+TRYST_PREFIX = "prog"
+TRYST_LIBRARY = ROOT / "tryst" / "trystd" / "lib.tst"
+
+
+def tryst_host(binary: str, source: Path, work: Path) -> Path:
+    """Compile a Tryst program in `work` and write the assembly file that
+    makes a whole program of it: the layout, the start code, then the
+    program, as `detrytus tryst --section` wrote it (detrytus
+    docs/tryst.md, section 28)."""
+    layout = work / "layout.tst"
+    layout.write_text(layout_module(L))
+    body = work / "body.s"
+    command = [binary, "tryst", str(source)]
+    command += ["--crate", f"layout={layout}", "--crate", f"trystd={TRYST_LIBRARY}"]
+    command += ["--section", TRYST_PREFIX, "-S", "-o", str(body)]
+    done = subprocess.run(command, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise FsError(done.stderr.strip())
+    host = work / "host.s"
+    parts = (LAYOUT, ROOT / "lib" / "tryst-start.s", body)
+    host.write_text("".join(f'        .include "{part}"\n' for part in parts))
+    return host
+
+
 def assemble(source: Path) -> bytes:
     """The image detrytus makes of a program's source: `detrytus asm` for
-    assembly, `detrytus ll` of rustc's IR for Rust (.rs), and for Trice
+    assembly, `detrytus ll` of rustc's IR for Rust (.rs), `detrytus
+    tryst` and then `asm` for Tryst (.tst, tryst_host), and for Trice
     (.tc) `detrytus link` of the program with the Trice files it imports,
     each compiled on its own (detrytus docs/linker.md), so the program
     carries only the library functions it calls."""
@@ -904,6 +943,8 @@ def assemble(source: Path) -> bytes:
             command = ["ll", "--no-binary-float", *map(str, rust_ir(source))]
             for include in includes:
                 command += ["--include", str(include)]
+        elif source.suffix == ".tst":
+            command = ["asm", str(tryst_host(binary, source, Path(work)))]
         else:
             command = ["asm", str(source)]
         done = subprocess.run(
@@ -922,7 +963,14 @@ CACHE = Path(os.environ.get("TRYLOBITE_CACHE") or Path.home() / ".cache" / "tryl
 # What a program of bin/ is built from besides its own source (and its
 # directory of parts, as bin/sh/): change any of these and every program
 # is built again.
-_BUILD_INPUTS = ("lib", "crates", "include", "tools/fs.py", "tools/toolchain.py")
+_BUILD_INPUTS = (
+    "lib",
+    "crates",
+    "include",
+    "tryst/trystd",
+    "tools/fs.py",
+    "tools/toolchain.py",
+)
 _BUILD_FILES = ("rust-toolchain.toml", "detrytus.rev")
 
 
@@ -996,9 +1044,9 @@ def kernel(file: Path) -> bytes:
 
 
 def put(fs: Filesystem, file: Path, path: str | None = None) -> str:
-    """Add a host file: an assembled image, or a .s, .tc or .rs file built
+    """Add a host file: an assembled image, or a .s, .tc, .rs or .tst file built
     here, as a program, anything else as text. A program is named after its
-    file without .dti, .s, .tc or .rs (its directory's for a main file,
+    file without .dti or its PROGRAM_SUFFIXES one (its directory's for a main file,
     program_name) and goes in /bin, made if missing, or in /sbin if its
     program_dir is named sbin (the system's programs: sbin/ in the
     repository); text keeps its file's name and goes
