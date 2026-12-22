@@ -201,6 +201,66 @@ def test_a_call_to_the_hosts_assembly_is_no_unknown_callee():
     server.check_stack(text, host)  # fs_syscall is fs_tryst.s's: no error
 
 
+HOST = server.tryst_checked(FSD)
+OVER = server.stack_budget(HOST) + 3
+BIG = f"""
+# fn big, x.tst:9
+fs$big:
+        addi  sp, sp, -{OVER}
+        ret
+"""
+
+
+def test_an_entry_under_no_known_header_fails_the_build():
+    text = f"""# entry fsd_main, x.tst:1
+fs$fsd_main:
+        addi  sp, sp, -6
+        call  fs$big
+        ret
+{BIG}"""
+    with pytest.raises(BuildError):
+        server.check_stack(text, HOST)
+
+
+def test_a_call_through_a_register_with_no_table_fails_the_build():
+    text = f"""# fn fsd_main, x.tst:1
+fs$fsd_main:
+        addi  sp, sp, -6
+        la    t0, fs$big
+        jalr  ra, 0(t0)
+        ret
+{BIG}"""
+    with pytest.raises(BuildError):
+        server.check_stack(text, HOST)
+
+
+def test_a_branch_to_another_function_fails_the_build():
+    text = f"""# fn fsd_main, x.tst:1
+fs$fsd_main:
+        addi  sp, sp, -6
+        beqz  a0, fs$big
+        ret
+{BIG}"""
+    with pytest.raises(BuildError):
+        server.check_stack(text, HOST)
+
+
+def callers_of(text: str, callee: str) -> set[str]:
+    external = frozenset(n for p in HOST.asm for n in server.assembly_labels(p))
+    _, calls = server.functions(text, True, external)
+    return {f for f, called in calls.items() if any(callee in c for c in called)}
+
+
+def test_the_server_does_not_count_the_block_sets(tmp_path):
+    # The Rust checks Fs::settle's counts in debug builds only: the server
+    # must not pay for the walk on every changing call.
+    out = tmp_path / "fsd-tryst.s"
+    server.build_tryst("fsd", out)
+    text = out.read_text()
+    assert "fs$tryfs$fs.Fs.settle" in text
+    assert callers_of(text, "bits.Bits.count") == set()
+
+
 def test_the_tryst_server_is_checked_by_its_own_symbols():
     t = server.tryst_checked(FSD)
     assert t.entry == "fs$fsd_main"

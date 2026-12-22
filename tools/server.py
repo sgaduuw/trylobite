@@ -252,6 +252,8 @@ def prefixed(text: str, server: Server) -> str:
 # SYMBOL, ...`) and its division helpers.
 HEADER = re.compile(r"# (?:fn |closure |\S+: DWord )")
 LOCAL = re.compile(r"\$[LS]\d+$")  # the translation's own labels
+# A conditional branch (not band, bor and the other binary ops), its operands.
+BRANCH = re.compile(r"\s*(?:c\.)?b(?:eq|ne|lt|ge|le|gt)z?(?:\.\w+)?\s+(.*)$")
 
 
 def function_labels(text: str, by_header: bool) -> set[str]:
@@ -291,6 +293,59 @@ def own_labels(text: str, names: set[str]) -> dict[str, set[str]]:
     return held
 
 
+def placed(
+    line: str,
+    call: re.Match | None,
+    current: str,
+    own: set[str],
+    external: frozenset[str],
+) -> None:
+    """In Tryst's output, a transfer that reaches no function must be to
+    the host's assembly or, for a jump or branch, to a label the function
+    holds; anything else is a BuildError, since the walk would not count what
+    it reaches."""
+    if call and call[2] not in external and not (call[1] == "j" and call[2] in own):
+        raise BuildError(
+            f"{current} {call[1]}s {call[2]}, which is under no header the walk "
+            "knows and is no label of the server's assembly"
+        )
+    branch = BRANCH.match(line)
+    where = branch and branch[1].split("#")[0].split(",")[-1].strip()
+    if where and where not in external and where not in own:
+        raise BuildError(
+            f"{current} branches to {where}, which is none of its own labels "
+            "and none of the server's assembly"
+        )
+
+
+def pointer_calls(
+    text: str,
+    frames: dict[str, int],
+    calls: dict[str, set[str]],
+    pointers: set[str],
+    by_header: bool,
+) -> None:
+    # A call through a pointer may reach any function whose address the
+    # translation writes as data (a dyn's vtable, every entry of a line):
+    # count each as its callee. Not seen: a function's address taken with
+    # `la`, or a tail call through a register (`jalr zero, 0(reg)`); the
+    # translation has neither today (checked 2026-12-03).
+    taken = {
+        name
+        for line in re.findall(r"^\s*\.tryte\b.*$", text, re.M)
+        for name in re.findall(r"\(([\w$.]+)\)", line)
+    } & set(frames)
+    if by_header and pointers and not taken:
+        # Tryst writes no function pointer today: a call through a register
+        # that no table names would reach a function the walk cannot find.
+        raise BuildError(
+            f"{', '.join(sorted(pointers))} call through a register, and no "
+            "function's address is written as data for it to reach"
+        )
+    for f in pointers:
+        calls[f] |= taken
+
+
 def functions(
     text: str, by_header: bool = False, external: frozenset[str] = frozenset()
 ) -> tuple[dict[str, int], dict[str, set[str]]]:
@@ -326,30 +381,11 @@ def functions(
         m = re.search(r"\b(call|tail|j)\s+([\w$.]+)", line)
         if m and is_function(m[2], names, by_header):  # a call or a jump to one
             calls[current].add(m[2])
-        elif (
-            m
-            and by_header
-            and m[2] not in external
-            and not (m[1] == "j" and m[2] in held[current])
-        ):
-            raise BuildError(
-                f"{current} {m[1]}s {m[2]}, which is under no header the walk "
-                "knows and is no label of the server's assembly"
-            )
+        elif by_header:
+            placed(line, m, current, held[current], external)
         if re.search(r"\bjalr\s+ra,", line):  # a call through a pointer
             pointers.add(current)
-    # A call through a pointer may reach any function whose address the
-    # translation writes as data (a dyn's vtable, every entry of a line):
-    # count each as its callee. Not seen: a function's address taken with
-    # `la`, or a tail call through a register (`jalr zero, 0(reg)`); the
-    # translation has neither today (checked 2026-12-03).
-    taken = {
-        name
-        for line in re.findall(r"^\s*\.tryte\b.*$", text, re.M)
-        for name in re.findall(r"\(([\w$.]+)\)", line)
-    } & set(frames)
-    for f in pointers:
-        calls[f] |= taken
+    pointer_calls(text, frames, calls, pointers, by_header)
     return frames, calls
 
 
@@ -374,6 +410,11 @@ def stack_depth(text: str, server: Server) -> tuple[int, list[str]]:
         for name in assembly_labels(path)
     )
     frames, calls = functions(text, server.by_header, external)
+    if server.by_header and server.entry not in frames:
+        raise BuildError(
+            f"{server.entry}, the server's entry, is under no header the walk "
+            "knows: it would count no frame and no call"
+        )
     memo: dict[str, tuple[int, list[str]]] = {}
 
     def deepest(f: str, chain: tuple[str, ...]) -> tuple[int, list[str]]:

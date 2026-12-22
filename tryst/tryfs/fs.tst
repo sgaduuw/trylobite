@@ -1013,10 +1013,11 @@ impl[S: Store] Fs[S] {
     // are held. Called at the start of a call that may change the
     // filesystem, before it changes anything. E_IO if the disk refuses it.
     pub fn settle(inout self) -> Result[(), Word] {
-        // The counts read here are kept as blocks change (Bits::len); they
-        // are checked against a walk of the words.
-        assert(self.used.len() == self.used.count(self.blocks));
-        assert(self.held.len() == self.held.count(self.blocks));
+        // The counts read here are kept as blocks change (Bits::len). The
+        // Rust checks them against a walk of the words in debug builds
+        // only, and Tryst has no such assert: a check here would walk the
+        // block sets on every changing call of the server. The tests hold
+        // them instead (common.tst's counts_ok).
         if self.changed() || self.held.is_empty() || self.free_blocks() >= self.reserve() + self.held_count() {
             return Ok(());
         }
