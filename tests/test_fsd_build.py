@@ -230,8 +230,16 @@ def test_the_tool_writes_the_include(tmp_path):
 
 
 def make(*args: str) -> str:
+    """What make would run, with FSD_IMPL only as args say: the suite may
+    itself run with FSD_IMPL=tryst, and these check the Makefile's default."""
+    env = {k: v for k, v in os.environ.items() if k != "FSD_IMPL"}
     done = subprocess.run(
-        ["make", "-n", *args], cwd=ROOT, capture_output=True, text=True, timeout=120
+        ["make", "-n", *args],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=env,
     )
     assert done.returncode == 0, done.stderr
     return done.stdout
@@ -303,12 +311,6 @@ def test_the_rust_image_is_the_same_whichever_way_fsd_s_names_it(tree):
     assert before.image.read_bytes() == after.image.read_bytes()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="detrytus tryst stores every static of a crate it is named in a "
-    "section, those of tryfs's tests and models included (over 100 million "
-    "trytes of zeros), so the image takes more pages than an address space",
-)
 def test_the_tryst_fsd_links_into_the_kernel_image(tree):
     server.build_tryst("fsd", tree / "servers" / "fsd" / "fsd-tryst.s")
     done = assemble(tree, "tryst")
