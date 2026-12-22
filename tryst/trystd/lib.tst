@@ -7,8 +7,10 @@
 // numbers of include/layout.s, which it writes for each build. An address
 // is a Word throughout, made a pointer only where memory is read or
 // written, since a pointer to a slice does not exist. A failed call's
-// error is its negative code, an E_ number.
+// error is its negative code, an E_ number, which error.tst puts in words.
 
 pub mod sys;
 pub mod env;
 pub mod io;
+pub mod fs;
+pub mod error;

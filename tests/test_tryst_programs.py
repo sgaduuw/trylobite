@@ -69,7 +69,7 @@ def typed_long(name: str, text: str) -> str:
     return "".join(f"{name}=${{{name}}}{part}\n" for part in parts)
 
 
-PORTED = ("echo",)
+PORTED = ("echo", "wc")
 CHUNK = 243  # trytes tryst/trystd/io.tst reads and writes at a time
 
 
@@ -77,6 +77,15 @@ CHUNK = 243  # trytes tryst/trystd/io.tst reads and writes at a time
 def test_the_program_on_the_disk_is_the_tryst_one(name):
     # The tests here and those of the Rust programs run what this names.
     assert ROOT / "bin" / name / "main.tst" in fs.program_sources(ROOT / "bin")
+
+
+def test_errors_are_said_in_the_words_of_the_rust_trystd():
+    rust = (ROOT / "crates/trystd/src/io.rs").read_text()
+    tryst = (ROOT / "tryst/trystd/error.tst").read_text()
+    want = dict(re.findall(r'sys::(E_\w+) => "([^"]+)"', rust))
+    have = dict(re.findall(r'^ +(E_\w+) => o\.str\("([^"]+)"\)', tryst, re.M))
+    assert len(want) >= 25
+    assert have == want
 
 
 @pytest.mark.parametrize("length", [1, CHUNK - 2, CHUNK - 1, CHUNK, 2 * CHUNK + 5])
@@ -99,3 +108,38 @@ def test_echo_fails_when_its_output_does(shell):
     # Descriptor 1 is a file open only to read: the write is refused.
     out = said(shell, "echo a < notes >&0\n", bin_disk(notes="x\n"))
     assert out == "$ echo a < notes >&0\nsh: exit 1\n$ \n"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "a", "a b", "x" * CHUNK, "x" * (CHUNK + 1), "ab " * CHUNK, "h\u00e9 \u20ac\n"],
+)
+def test_wc_counts_across_reads(shell, text):
+    counts = f"{text.count(chr(10))} {len(text.split())} {len(text)}"
+    assert said(shell, "wc notes\nwc < notes\n", bin_disk(notes=text)) == (
+        f"$ wc notes\n{counts} notes\n$ wc < notes\n{counts}\n$ \n"
+    )
+
+
+def test_wc_goes_on_after_a_stop_during_its_read(shell):
+    # The stop cuts the read short with E_INTR: lib/tryst-sys.s makes it
+    # again from kept registers, as the call's own come back changed.
+    out = said(shell, "wc\n\x1afg\none two\n", bin_disk())
+    assert "stopped  wc\n" in out
+    assert "\n1 2 8\n" in out
+
+
+def test_wc_says_why_it_cannot_read(shell):
+    assert said(shell, "wc bin\n", bin_disk()) == (
+        "$ wc bin\nwc: bin: is a directory\nsh: exit 1\n$ \n"
+    )
+
+
+@pytest.mark.parametrize("past", [0, 1])
+def test_a_path_past_the_longest_is_refused_by_name(shell, past):
+    # Whole, though the complaint is longer than what is written at once.
+    path = "./" * 100 + "p" * (fs.L["PATH_MAX"] + past - 200)
+    on = bin_disk()
+    said(shell, typed_long("P", path) + "wc $P 2> err\n", on)
+    why = "name too long" if past else "no such file or directory"
+    assert fs.Filesystem.load(on[0]).read("err") == f"wc: {path}: {why}\n"
