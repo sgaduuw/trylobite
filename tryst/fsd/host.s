@@ -1,7 +1,8 @@
 # The file server's test image (tests.tst, make tryst-test): the
 # compiled tests, then stand-ins for what the server takes of its host,
 # servers/fsd/fsd.s and fs_tryst.s, which sys.tst names. The buffers are
-# real, and so are fs_tmove and fs_tfill, an instruction each; a system
+# real, and so are fs_tmove and fs_tfill (the server's own,
+# servers/fsd/fs_tcopy.s), an instruction each; a system
 # call or a leaf of fsd.s has no machine to run on here, so a test that
 # reaches one fails by name rather than return a made-up answer.
 
@@ -24,17 +25,9 @@ fs_slot_resize:
         li    a1, HOST_UNREACHED_LEN
         j     tryst_panic
 
-fs_tmove:
-        mv    t0, a0
-        tmove t0, a1, a2
-        ret
-
-fs_tfill:
-        mv    t0, a0
-        tfill t0, a1, a2
-        ret
-
         .nocompress
+
+        .include "../../servers/fsd/fs_tcopy.s"
 
 host$unreached: .tryte 97, 32, 104, 111, 115, 116, 32, 99, 97, 108, 108, 32, 116, 104, 101, 32, 116, 101, 115, 116, 115, 32, 100, 111, 32, 110, 111, 116, 32, 109, 97, 107, 101
 

@@ -74,7 +74,7 @@ class Tryst:
     # the source names it (named_crates).
     crates: dict[str, Path]
     # The assembly the section calls that the Rust server does not: the host's
-    # tryst_panic.
+    # tryst_panic and system call, and the copy and fill.
     asm: tuple[Path, ...]
     # What the server's assembly includes (FSD_IMPL): the Rust translation
     # alone, or this section with its assembly.
@@ -130,7 +130,10 @@ SERVERS = {
             root=Path("tryst/fsd/lib.tst"),
             out=SERVERS_DIR / "fsd" / "fsd-tryst.s",
             crates={"tryfs": Path("tryst/tryfs/lib.tst")},
-            asm=(SERVERS_DIR / "fsd" / "fs_tryst.s",),
+            asm=(
+                SERVERS_DIR / "fsd" / "fs_tryst.s",
+                SERVERS_DIR / "fsd" / "fs_tcopy.s",
+            ),
             include=SERVERS_DIR / "fsd" / "fsd-impl.s",
             # The mount's walk of the tree, at most tryfs's DEPTH (8) deep
             # as the Rust's, under the symbol Tryst gives Fs::walk for the

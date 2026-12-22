@@ -196,9 +196,11 @@ def test_fsd_impl_selects_the_include(tmp_path):
     server.write_impl("fsd", "rust", rust)
     server.write_impl("fsd", "tryst", tryst)
     assert rust.read_text() == '        .include "fsd-rust.s"\n'
-    # The Tryst server's panic hook goes with it, and only with it.
+    # The Tryst server's host assembly goes with it, and only with it.
     assert tryst.read_text() == (
-        '        .include "fs_tryst.s"\n        .include "fsd-tryst.s"\n'
+        '        .include "fs_tryst.s"\n'
+        '        .include "fs_tcopy.s"\n'
+        '        .include "fsd-tryst.s"\n'
     )
 
 

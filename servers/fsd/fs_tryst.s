@@ -13,8 +13,9 @@
 #
 # The Rust reaches the kernel through lib/rust-sys.s, which the Tryst
 # build leaves out: a Tryst word is a whole register, so the call needs
-# no words at tp on the way in. fs_syscall, fs_tmove and fs_tfill are
-# the extern fns tryst/fsd/sys.tst names in their place.
+# no words at tp on the way in. fs_syscall is the extern fn
+# tryst/fsd/sys.tst names in its place; fs_tmove and fs_tfill, the
+# others, are in fs_tcopy.s, which fsd-impl.s includes after this.
 
         .compress
 
@@ -52,20 +53,6 @@ fs_syscall:
         sw    a3, 9(tp)
         sw    a4, 12(tp)
         sw    a5, 15(tp)
-        ret
-
-# fs_tmove(dst, src, n): the n trytes from src to dst, as through a
-# temporary, whatever the overlap (detrytus isa.md 7.14). tmove moves
-# its registers, so it works on a copy of dst. Clobbers t0, a1 and a2.
-fs_tmove:
-        mv    t0, a0
-        tmove t0, a1, a2
-        ret
-
-# fs_tfill(dst, c, n): n trytes c from dst. Clobbers t0 and a2.
-fs_tfill:
-        mv    t0, a0
-        tfill t0, a1, a2
         ret
 
         .nocompress

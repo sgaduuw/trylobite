@@ -237,7 +237,7 @@ TRYST_FSD_STEPS := 73000000
 $(TRYST_FSD_ASM): $(wildcard $(TRYST_FSD)/*.tst) $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test $(TRYST_FSD_ROOT) --crate tryfs=$(TRYST_TESTS_ROOT) -S -o $@
 
-$(TRYST_FSD_TESTS): $(TRYST_FSD_ASM) $(TRYST_FSD)/host.s include/layout.s
+$(TRYST_FSD_TESTS): $(TRYST_FSD_ASM) $(TRYST_FSD)/host.s include/layout.s servers/fsd/fs_tcopy.s
 	detrytus asm $(TRYST_FSD)/host.s -o $@
 
 tryst: $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_PANICS) $(TRYST_FSD_TESTS)
