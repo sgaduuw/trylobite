@@ -1,11 +1,12 @@
-"""ip$memcpy and ip$memmove (servers/ipd/ip_rt.s), the IP server's copies:
-its Rust copies its records, and the headers and replies it builds, with
-them, so a tryte they get wrong is a packet or a record gone wrong. Each
-case fills a region with distinct trytes of the whole range, runs the
-routine on part of it and compares every tryte of the region with a copy
-through a temporary worked out here, guards before and after included:
-dst gets exactly n trytes, nothing else changes, and the routine returns
-dst.
+"""ip$memcpy, ip$memmove and ip$memset (servers/ipd/ip_rt.s), the IP
+server's copies and fill: its Rust copies its records, and the headers
+and replies it builds, with them, and clears its buffers with the fill,
+so a tryte they get wrong is a packet or a record gone wrong. Each case
+fills a region with distinct trytes of the whole range, runs the routine
+on part of it and compares every tryte of the region with what a copy
+through a temporary, or the fill, leaves as worked out here, guards
+before and after included: dst gets exactly n trytes, nothing else
+changes, and the routine returns dst.
 
 The cases run on the bare machine, not under the kernel, so that they
 can run at negative addresses too, where the kernel's data is and a
@@ -54,31 +55,40 @@ TRAPPED = 10**12  # exit codes from here on: a trap, its cause added
 # when these cases were written for its copy (an Item's value is 120
 # trytes, an Inode 128, a Key 184).
 LENGTHS = [*range(32), 40, 59, 60, 61, 120, 128, 184]
-MEMCPY, MEMMOVE = 0, 1
+MEMCPY, MEMMOVE, MEMSET = 0, 1, 2
+NAMES = ["memcpy", "memmove", "memset"]
 
 
 @dataclass
 class Case:
-    fn: int  # MEMCPY or MEMMOVE
+    fn: int  # MEMCPY, MEMMOVE or MEMSET
     dst: int  # trytes from the region's first, as the region is laid out
-    src: int
+    src: int  # the same, or for MEMSET the tryte it stores
     n: int
     region: list[int]  # what the region holds before the call
 
     def expected(self) -> list[int]:
-        """The region after a copy through a temporary: what memmove
-        must leave whatever the overlap, and memcpy where there is none."""
+        """The region after a copy through a temporary, what memmove
+        must leave whatever the overlap and memcpy where there is none,
+        or after n trytes of the fill's tryte."""
         after = self.region[:]
-        after[self.dst : self.dst + self.n] = self.region[self.src : self.src + self.n]
+        if self.fn == MEMSET:
+            after[self.dst : self.dst + self.n] = [self.src] * self.n
+        else:
+            after[self.dst : self.dst + self.n] = self.region[
+                self.src : self.src + self.n
+            ]
         return after
 
     def addresses(self, region: int) -> tuple[int, int]:
-        """dst and src, the region at region."""
+        """dst and src (memset's tryte as it is), the region at region."""
+        if self.fn == MEMSET:
+            return region + self.dst, self.src
         return region + self.dst, region + self.src
 
     def __str__(self) -> str:
-        fn = "memmove" if self.fn else "memcpy"
-        return f"{fn} dst +{self.dst} src +{self.src} n {self.n}"
+        what = "tryte" if self.fn == MEMSET else "src +"
+        return f"{NAMES[self.fn]} dst +{self.dst} {what}{self.src} n {self.n}"
 
 
 def up3(k: int) -> int:
@@ -109,12 +119,29 @@ def memmove_case(s: int, delta: int, n: int) -> Case:
     return Case(MEMMOVE, dst, src, n, trytes(f"memmove {s} {delta} {n}", size))
 
 
+def memset_case(d: int, c: int, n: int) -> Case:
+    """dst d trytes past a word's first tryte, with guards, filled with c:
+    the region holds no other c, so a tryte stored past either end shows."""
+    size = up3(G + d + n + G)
+    region = [t for t in trytes(f"memset {d} {c} {n}", size + 1) if t != c]
+    return Case(MEMSET, G + d, c, n, region[:size])
+
+
+# The trytes the fill stores: zero, as a Rust buffer is cleared, either
+# end of the range, and one of each sign within it.
+FILLS = [0, 1, -1, 4321, -4321, TRYTE_MAX, -TRYTE_MAX]
+
+
 def memcpy_cases(n: int) -> list[Case]:
     return [memcpy_case(d, s, n) for d in range(6) for s in range(6)]
 
 
 def memmove_cases(n: int) -> list[Case]:
     return [memmove_case(s, delta, n) for s in range(6, 12) for delta in range(-6, 8)]
+
+
+def memset_cases(n: int) -> list[Case]:
+    return [memset_case(d, c, n) for d in range(3) for c in FILLS]
 
 
 def words(t: list[int]) -> list[int]:
@@ -143,9 +170,10 @@ def first(page: int) -> int:
 # ring 0; a sys from there, or any trap, comes back here to power off.
 # The runner calls the routine for each record at cases (fn, dst, src,
 # n, region, expected, size: dst, src, region and expected are
-# addresses), counting its steps, and compares the region's size trytes
-# with expected's. It ends with sys, a0 the steps of every call if every
-# case was right, else -(failures * 10^6 + the first failing case + 1).
+# addresses, but memset's src is its tryte), counting its steps, and
+# compares the region's size trytes with expected's. It ends with sys,
+# a0 the steps of every call if every case was right, else
+# -(failures * 10^6 + the first failing case + 1).
 PROGRAM = """
         .include "include/layout.s"
         .equ  IP_I32_MASK, 4294967295  # 2^32 - 1, as servers/ipd/ipd.s has
@@ -210,7 +238,11 @@ runner:
         bnez  t0, 2f
         call  ip$memcpy
         j     3f
-2:      call  ip$memmove
+2:      addi  t0, t0, -1
+        bnez  t0, 5f
+        call  ip$memmove
+        j     3f
+5:      call  ip$memset
 3:      csrr  t0, instret
         sub   t0, t0, s7
         add   s5, s5, t0
@@ -372,6 +404,16 @@ def test_memmove_is_a_copy_through_a_temporary(n: int, negative: bool) -> None:
     assert out.failures == 0, f"{out.failures} wrong, first {cases[out.first]}"
 
 
+@BASES
+@pytest.mark.parametrize("n", LENGTHS)
+def test_memset_stores_n_trytes_and_nothing_else(n: int, negative: bool) -> None:
+    cases = memset_cases(n)
+    assert all(c.src not in c.region for c in cases)  # a stray store shows
+    out = check(cases, negative)
+    assert out.trap is None, f"trapped, cause {out.trap}"
+    assert out.failures == 0, f"{out.failures} wrong, first {cases[out.first]}"
+
+
 # A source at either edge of a page whose neighbours are not mapped, at
 # each of a word's three trytes: a read of a word holding none of its
 # trytes would cross into an unmapped page and fault. Forward (memcpy)
@@ -399,8 +441,7 @@ class EdgeCase:
         return region + G + self.d, self.src
 
     def __str__(self) -> str:
-        fn = "memmove" if self.fn else "memcpy"
-        return f"{fn} dst +{self.d} src {self.src} n {self.n}"
+        return f"{NAMES[self.fn]} dst +{self.d} src {self.src} n {self.n}"
 
 
 def edge_cases(page: int) -> tuple[list[EdgeCase], list[str]]:
