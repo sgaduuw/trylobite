@@ -19,9 +19,9 @@ program's section, after its start code and runtime. The build fails if
 the deepest chain of calls could take more stack than the server maps at
 boot (stack_budget).
 
-The file server has a second source, tryst/fsd, in Tryst: `detrytus tryst`
-builds it as a section of the same prefix (detrytus docs/tryst.md, section
-28), and the same budget checks it. FSD_IMPL (rust, the default, or tryst)
+The file server has two sources: servers/fsd in Rust and tryst/fsd in Tryst,
+which `detrytus tryst` builds as a section of the same prefix (detrytus
+docs/tryst.md, section 28), and the same budget checks it. FSD_IMPL (tryst, the default, or rust)
 says which of the two servers/fsd/fsd.s includes, through the generated
 servers/fsd/fsd-impl.s.
 
@@ -493,7 +493,7 @@ IMPLS = ("rust", "tryst")
 def impl_of(environ: dict[str, str] | os._Environ[str] | None = None) -> str:
     """Which file server the build includes, from FSD_IMPL."""
     environ = os.environ if environ is None else environ
-    impl = environ.get("FSD_IMPL") or "rust"
+    impl = environ.get("FSD_IMPL") or "tryst"
     if impl not in IMPLS:
         raise BuildError(f"FSD_IMPL is one of {', '.join(IMPLS)}, not {impl}")
     return impl

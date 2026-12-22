@@ -42,14 +42,15 @@ jobs:
         # images' runs do not interleave in the log.
         run: make -j4 --output-sync=target tryst-test
 
-  # The file tests again, with the file server built from Tryst
-  # (tryst/fsd, FSD_IMPL=tryst) in place of the Rust one that `test` runs:
-  # a job of its own, so that each kernel image is built and tested
-  # apart. The setup is `test`'s, with the same caches.
-  fsd-tryst:
+  # The file tests again, with the file server built from Rust
+  # (servers/fsd, FSD_IMPL=rust) in place of the Tryst one (tryst/fsd)
+  # that `test` runs: until the Rust one goes, each kernel image is built
+  # and tested apart, in a job of its own. The setup is `test`'s, with the
+  # same caches.
+  fsd-rust:
     runs-on: ubuntu-latest
     env:
-      FSD_IMPL: tryst
+      FSD_IMPL: rust
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.3
@@ -73,7 +74,7 @@ jobs:
           test "$(command -v detrytus)" = "$HOME/.detrytus/bin/detrytus"
           detrytus --version
       - run: uv sync
-      - name: Build the kernel with the Tryst file server
+      - name: Build the kernel with the Rust file server
         run: make kernel
       - name: Programs built before
         # As in `test`: the same key, so either job's programs serve both.
@@ -89,7 +90,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: test-failures-fsd-tryst
+          name: test-failures-fsd-rust
           path: test-failures/
           if-no-files-found: ignore
 
@@ -126,7 +127,7 @@ jobs:
           test "$(command -v detrytus)" = "$HOME/.detrytus/bin/detrytus"
           detrytus --version
       - run: uv sync
-      - name: Build the kernel's Rust
+      - name: Build the kernel's Rust and the Tryst file server
         run: make kernel
       - name: trystd's host tests
         run: cargo test

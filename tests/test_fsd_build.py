@@ -239,10 +239,10 @@ def test_fsd_impl_selects_the_include(tmp_path):
     )
 
 
-def test_fsd_impl_is_rust_unless_the_environment_says_tryst():
-    assert server.impl_of({}) == "rust"
-    assert server.impl_of({"FSD_IMPL": ""}) == "rust"
-    assert server.impl_of({"FSD_IMPL": "tryst"}) == "tryst"
+def test_fsd_impl_is_tryst_unless_the_environment_says_rust():
+    assert server.impl_of({}) == "tryst"
+    assert server.impl_of({"FSD_IMPL": ""}) == "tryst"
+    assert server.impl_of({"FSD_IMPL": "rust"}) == "rust"
     with pytest.raises(BuildError, match=r"FSD_IMPL.*nope"):
         server.impl_of({"FSD_IMPL": "nope"})
 
@@ -268,7 +268,7 @@ def test_the_tool_writes_the_include(tmp_path):
 
 def make(*args: str) -> str:
     """What make would run, with FSD_IMPL only as args say: the suite may
-    itself run with FSD_IMPL=tryst, and these check the Makefile's default."""
+    itself run with FSD_IMPL=rust, and these check the Makefile's default."""
     env = {k: v for k, v in os.environ.items() if k != "FSD_IMPL"}
     done = subprocess.run(
         ["make", "-n", *args],
@@ -287,15 +287,20 @@ def test_make_builds_both_servers_and_names_the_chosen_one():
     everything = make("-B", "kernel")
     assert "tools/server.py --server fsd" in everything
     assert "tools/server.py --server fsd --tryst" in everything
-    assert "--include rust" in everything  # FSD_IMPL's default
-    assert "--include tryst" in make("-B", "kernel", "FSD_IMPL=tryst")
-    assert "--include rust" not in make("-B", "kernel", "FSD_IMPL=tryst")
+    # FSD_IMPL's default, which is also where pytest's own build starts
+    # (tests/conftest.py), so the two are one.
+    chosen = server.impl_of({})
+    assert f"--include {chosen}" in everything
+    other = "rust" if chosen == "tryst" else "tryst"
+    assert f"--include {other}" in make("-B", "kernel", f"FSD_IMPL={other}")
+    assert f"--include {chosen}" not in make("-B", "kernel", f"FSD_IMPL={other}")
 
 
 def test_the_disk_is_rebuilt_when_the_include_changes():
     # A prerequisite of the disk, as the servers' Rust is: building it
     # first is part of building the disk.
-    assert "tools/server.py --server fsd --include rust" in make("-B", "disk.img")
+    include = f"tools/server.py --server fsd --include {server.impl_of({})}"
+    assert include in make("-B", "disk.img")
 
 
 # What the include does to the image: an image of the kernel (shell.s) with

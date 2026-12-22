@@ -36,8 +36,9 @@ def pytest_configure(config):
     """Build kernel/trykern.s, which include/kernel.s includes
     (tools/kernel.py), and the servers' Rust, servers/fsd/fsd-rust.s, which
     servers/fsd/fsd.s includes (tools/server.py), once, before any test, and
-    with FSD_IMPL=tryst the Tryst file server instead of that one's Rust. In a
-    parallel run (pytest -n, pytest-xdist) the first process builds them,
+    the Tryst file server, tryst/fsd, which is the one the kernel image
+    includes unless FSD_IMPL=rust says the Rust one. In a parallel run
+    (pytest -n, pytest-xdist) the first process builds them,
     and every program the tests use (those of bin/, sbin/ and tests/,
     which tests/kernel.py keeps built; `prebuild` makes them in
     parallel), before its workers start, and the host tools
@@ -53,8 +54,8 @@ def pytest_configure(config):
         for name, server in server_rust.SERVERS.items():
             if server.crate.exists():  # ipd's has to be written first
                 server_rust.build(name, server.out)
-        # The file server servers/fsd/fsd.s includes: FSD_IMPL's, the Rust
-        # one unless it says tryst (tools/server.py, write_impl).
+        # The file server servers/fsd/fsd.s includes: FSD_IMPL's, the Tryst
+        # one unless it says rust (tools/server.py, write_impl).
         impl = server_rust.impl_of()
         fsd = server_rust.SERVERS["fsd"]
         if impl == "tryst":

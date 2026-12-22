@@ -67,9 +67,9 @@
 # scratch when a program or library changes, losing what sessions wrote
 # to it; copy it first to keep that.
 #
-# FSD_IMPL says which file server the kernel image includes: rust (the
-# default, servers/fsd) or tryst (tryst/fsd, where the port to Tryst is
-# made); both are built, and servers/fsd/fsd-impl.s names the one in use.
+# FSD_IMPL says which file server the kernel image includes: tryst (the
+# default, tryst/fsd) or rust (servers/fsd, until it goes); both are
+# built, and servers/fsd/fsd-impl.s names the one in use.
 #
 # BENCH passes options to the benchmark's detrytus run (BENCH=--no-jit),
 # and to fsbench's (BENCH="--seed 7"). HTTPBENCH is httpbench's own options
@@ -94,7 +94,7 @@ BLOCKS ?= 243
 DISK ?= disk.img
 NET ?= user
 RAM_PAGES ?=
-FSD_IMPL ?= rust
+FSD_IMPL ?= tryst
 
 KERNEL_RUST := kernel/trykern.s
 KERNEL_SOURCES := $(shell find kernel/rust -type f -not -path '*/target/*') crates/trystd/build.rs include/layout.s
