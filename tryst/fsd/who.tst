@@ -1,4 +1,4 @@
-// Who a call is for, and what it may do: servers/fsd/src/lib.rs's `Who`,
+// Who a call is for, and what it may do: the Rust server's `Who`,
 // its permission checks by mode.tst's arithmetic rather than B32's binary
 // operators.
 

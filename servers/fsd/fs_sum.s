@@ -7,7 +7,7 @@
 # word at out. wsum (detrytus isa.md 7.14) is that sum, s = 2s + w
 # through wrap as sum.rs keeps it within a word, a page of words a step:
 # over the words before skip, then a doubling for skip, then over the
-# rest. skip is never negative (the Rust passes a usize); n or more
+# rest. skip is never negative (tryfs passes an offset); n or more
 # means no word is skipped. Clobbers a0, t0 and t1.
 fs_sum:
         li    t0, 0                    # t0: the sum

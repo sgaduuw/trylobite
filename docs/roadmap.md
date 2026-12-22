@@ -90,9 +90,10 @@ do its job.
    trit-wise operations, `tex`/`tins`, binary operations and `sys` as
    builtins, and `asm { ... }` for an instruction it lacks. Its compiler
    goes straight to detrytus, with no LLVM and no 32/64 friction. That
-   suits the speed leaves Rust calls into (`servers/fsd/fs_find.s`, the sums and
-   copies, `servers/ipd/ip_order.s`) and parts of program start-up: code that is
-   assembly today only because Rust was slow on the binary path.
+   suits the speed leaves the servers call into (`servers/fsd/fs_find.s`, the
+   sums, the IP server's copies and `servers/ipd/ip_order.s`) and parts of
+   program start-up: code that is assembly today only because Rust was slow
+   on the binary path.
 3. **Assembly, only where nothing else can work:** trap entry and exit,
    context switches, boot entry, locks, and the boot ROM.
 
@@ -237,10 +238,9 @@ Roughly in order. Each pays off on its own before the next starts.
       crates/tryfs in Tryst with its tests carried, and
       `tryst/tryfs/STAGE3.md` lists the tests that wait for stage 3.
    3. **Closures, iterators, `Vec`, `String` and `Box`,** with a heap
-      through trystd. The servers and programs move, fsd first: fsd in
-      Tryst (`tryst/fsd`) is the default file server, and the Rust one
-      stays under `FSD_IMPL=rust` until the owner removes it
-      (CONTEXT.md, fsd in Tryst).
+      through trystd. The servers and programs move, fsd first: the
+      file server is Tryst (`tryst/fsd`), and the Rust one it replaced
+      is gone (CONTEXT.md, fsd in Tryst, and The Rust fsd removed).
    4. **Kernel features:** named sections, signed pointers, the
       remaining `detrytus.*` builtins. The kernel moves.
    5. **The compiler in itself.** Tryst's compiler is ported to Tryst

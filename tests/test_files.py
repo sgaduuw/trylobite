@@ -540,7 +540,7 @@ def test_a_server_without_pages_for_its_windows_says_so():
     # and the two servers take 4 each, the disk server a window more,
     # leaving two windows, and an open needs three: blocks 0 and 1, the
     # superblocks the mount reads, and the tree's root (a window is made
-    # for each block until there are NWIN, win.rs). Each page the file
+    # for each block until there are NWIN, win.tst). Each page the file
     # server's image takes past one costs two
     # more: one in the image, one in its process; it maps its stack
     # pages at boot (fs_more_pages has both); and its state takes pages

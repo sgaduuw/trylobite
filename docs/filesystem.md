@@ -10,11 +10,13 @@ copy-on-write B-tree, after bcachefs: a change never writes over what
 the disk's tree points to, so the disk always holds the tree as the last
 call left it.
 
-One Rust crate, `crates/tryfs`, is the format: the file server
-(`servers/fsd`, a process answering other processes' calls) and the
-host's disk tool (`tools/rust/tryfs`, which `tools/fs.py` runs) are both
-built on it. Every number below is named in `include/layout.s`, which
-the crate reads too.
+The format is a Rust crate, `crates/tryfs`, which the host's disk tool
+(`tools/rust/tryfs`, which `tools/fs.py` runs) and `sbin/fsck` build on,
+and its port to Tryst, `tryst/tryfs`, which the file server (`tryst/fsd`,
+a process answering other processes' calls) runs. The two are kept in
+step by hand, the port's tests carried from the crate's (CONTEXT.md,
+tryfs in Tryst). Every number below is named in `include/layout.s`,
+which both read too.
 
 ## Blocks
 
@@ -846,22 +848,19 @@ may not be removed or renamed (`E_BUSY`). Whatever the disk holds in
 
 ## The file server
 
-The server has its start and leaves in `servers/fsd/fsd.s`, and two
-sources of the same behaviour. `tryst/fsd` is Tryst, the default, built by
-`tools/server.py --tryst` into `servers/fsd/fsd-tryst.s`; `servers/fsd` is
-Rust, with its system calls in whole words through `crates/trysys`, built
-into `servers/fsd/fsd-rust.s` (`FSD_IMPL=rust`) until it goes.
-`servers/fsd/fsd.s` includes the generated `servers/fsd/fsd-impl.s`, which
-names the files of the one in use; `make kernel` builds both with the
-kernel's Rust. Its image takes `FS_PAGES` (5) pages, the only
+The server is Tryst, `tryst/fsd`, which `tools/server.py` builds into
+`servers/fsd/fsd-tryst.s` (`make kernel` builds it with the kernel's
+Rust), a section with no start code: `servers/fsd/fsd.s` has its start,
+the leaves it calls and the buffers it reads, and includes the section
+after them. Its image takes `FS_PAGES` (5) pages, the only
 built-in program of more than one (its `IMAGE_PAGES` word, kernel.md,
-Memory): 70,458 trytes for the Tryst build and 79,233 for the Rust one,
-both at 4190fab, of the 88,573 five pages hold. The Rust build's earlier
-sizes: 82,482 measured at 3b2e3f4 (92,859 on 2026-12-02, six pages of
-108,256; 84,483 at e227af2, before small files; 77,199 at 7c230dc),
-`servers/fsd/fsd.s` working the count out from the
-image's end (2026-12-06: five pages, 71,346 trytes on main, 82,227 with
-the slot arrays below, 9,936 of them the arrays). Its stack runs down from `V_USER` like any process's, and
+Memory): 70,458 trytes at 4190fab, of the 88,573 five pages hold,
+`servers/fsd/fsd.s` working the count out from the image's end. A Rust
+build of the same server came before it (removed 2026-12-22,
+CONTEXT.md): 79,233 trytes at 4190fab, 82,482 at 3b2e3f4 (92,859 on
+2026-12-02, six pages of 108,256; 84,483 at e227af2, before small files;
+77,199 at 7c230dc; 2026-12-06: five pages, 71,346 trytes on main, 82,227
+with the slot arrays below, 9,936 of them the arrays). Its stack runs down from `V_USER` like any process's, and
 `fs_main` maps the `FS_STACK_PAGES` (1) pages below its own page at
 boot, with one store into the lowest of them, so that no page is taken
 while it serves a call: one the kernel had run out of then would end
@@ -869,32 +868,33 @@ the server with the call half done. `tools/server.py` checks that its
 deepest chain of calls fits in what boot mapped, down to the lowest
 word of those pages less the largest frame of its assembly
 (`fs_slot_verify`'s 5 words), 29,508 trytes, a call through a pointer counted as
-a call to every function whose address the translation stores, and fails
-the build if it does not; it measures 5,838 for the Tryst build and
-11,871 for the Rust one at 4190fab. The Rust build's earlier figures:
-9,570 on 2026-12-06, 9,504 on 2026-12-03 (9,225 at e227af2, 9,114 at
-7c230dc, each then checked against a limit of 9,597 that dated from
-before stacks grew, CONTEXT.md).
-The Rust build's state, 65,784 trytes measured on 2026-12-01, most of it the records
-of its `NFILE` open files, then four sets of blocks (in use, fresh,
-freed and held) and each process's current directory and umask, is in
-its heap (`brk`), not its image, where those zeros would take pages.
+a call to every function whose address the compiled code stores, and fails
+the build if it does not; it measures 5,838 at 4190fab. The Rust build
+took 11,871 there (9,570 on 2026-12-06, 9,504 on 2026-12-03; 9,225 at
+e227af2, 9,114 at 7c230dc, each then checked against a limit of 9,597
+that dated from before stacks grew, CONTEXT.md).
+The server's state, most of it the records of its `NFILE` open files,
+then four sets of blocks (in use, fresh, freed and held) and each
+process's current directory and umask (65,784 trytes in the Rust build,
+measured on 2026-12-01), is in its heap (`brk`), not its image, where
+those zeros would take pages.
 Searching a leaf (a name's code points are its words' trytes) is a
 binary search of the window's slot array in `servers/fsd/fs_find.s`: the word
 offset of each item of the leaf in the window, in key order, a tryte each,
 kept in memory only, so that the format on the disk has none (CONTEXT.md,
 Slot arrays). It is made by the walk that verifies the leaf as it is read,
-and kept by the three calls the crate's `node::insert`, `remove` and
-`resize` make first through the `Store` trait; a leaf of more than 1,092
+and kept by the three calls tryfs's `node::insert`, `remove` and
+`resize` make first through its `Store`; a leaf of more than 1,092
 items is walked instead, as the server did before, from where the last
 search in the same leaf ended (the leaf cursor, CONTEXT.md) when the tree
 has not changed since and the item there is no more than the key; and
 summing a block, a node or a data block, is
 `servers/fsd/fs_sum.s`, which `servers/fsd/fsd.s` includes with it: ISA 0.15's `wsum`, this
 very sum as one instruction, over the words before the one counted as
-0 and over those after it. Both avoid Rust's 64-bit arithmetic, which
-takes dozens of steps for each number; the crate's `Store` trait lets a
-store do these its own way.
+0 and over those after it. Both were written for the Rust build, to
+avoid its 64-bit arithmetic, which took dozens of steps for each number,
+and the Tryst server calls them as its leaves for the same speed;
+tryfs's `Store` lets a store do these its own way.
 
 It keeps blocks in its `NWIN` (9) block windows, as a cache: a block
 it needs and has not got is read into the window used least recently,
@@ -1082,8 +1082,8 @@ read writes its access time (relatime, Inodes). `TRYFS_TIME=SECONDS`
 in the environment stamps another time; set empty, the host's.
 
 `tools/fs.py` is a Python front end over `tools/rust/tryfs`, a host
-program built on the same `crates/tryfs` crate as the file server,
-which it builds with `cargo` the first time (or runs the one `$TRYFS`
+program built on `crates/tryfs`, the crate the file server's Tryst
+tryfs is a port of, which it builds with `cargo` the first time (or runs the one `$TRYFS`
 names). That program takes the commands above and more (`mv`, `rmdir`,
 `chmod`, `chown`, `utimes`, `stat`, `info`, `get`, and `size` and
 `extent-len`, damage for tests) on an image, and

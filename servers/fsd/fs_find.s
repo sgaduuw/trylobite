@@ -8,21 +8,20 @@
 # word offset of each item of the leaf in the window, in key order, a
 # tryte each. fs_find binary-searches it. The array is made by
 # fs_slot_verify, the walk node::verify makes over a leaf's items when
-# it is read from the disk (the Rust asks it of the store, node.rs), or,
+# it is read from the disk (tryfs asks it of the store, node.tst), or,
 # for a leaf made here (a split's right half), by the first search of
-# it. It is kept up to date by the three calls below, which the Rust
+# it. It is kept up to date by the three calls below, which tryfs
 # makes as it puts an item in, takes one out or resizes one
-# (crates/tryfs/src/node.rs, through the Store trait, servers/fsd/
-# src/win.rs). Each window has a record of three words and the array:
+# (tryst/tryfs/node.tst, through its Store, tryst/fsd/win.tst). Each window has a record of three words and the array:
 # n (the items the array has, SL_NONE for none yet, SL_OFF for a leaf not
 # to be slotted), used (N_USED as the array saw it) and id (the window's
 # residency number, below), then FS_SLOT_CAP trytes: 1,104 trytes in all.
-# The residency number is what ties an array to its leaf: the Rust gives
-# every block it puts in a window a number no other has had (win.rs, not
+# The residency number is what ties an array to its leaf: the server
+# gives every block it puts in a window a number no other has had (win.tst, not
 # the tree's generation of CONTEXT.md, the leaf cursor), passes it at out
 # + 6 to fs_find and fs_slot_verify, and keeps it when a leaf is copied to
 # another block. A search first compares the record's id with it, so an
-# array can never be used for another leaf, whatever the Rust forgot; then
+# array can never be used for another leaf, whatever the server forgot; then
 # n and used against the leaf's N_COUNT and N_USED, which show a split's
 # cut leaf, and makes the array again if any differs. A leaf of more than
 # FS_SLOT_CAP items has no array, and is walked.
@@ -138,8 +137,9 @@ fs_slot_search:
 # KEY_MAX words or fewer and a value of ROOM or fewer, one after another, from
 # N_ITEMS to where N_USED says they end), and then window k's array is the
 # leaf's, for the residency number at out + 6; 0 if not, and SL_OFF either way
-# for a leaf of more than FS_SLOT_CAP items. It does not rely on the Rust's
-# check of the header, which sees a word as 32 bits. Clobbers the temporaries
+# for a leaf of more than FS_SLOT_CAP items. It does not rely on the
+# compiled check of the header, which the Rust server made on a word as 32
+# bits. Clobbers the temporaries
 # and a1 to a4.
 fs_slot_verify:
         addi  sp, sp, -15
@@ -321,9 +321,8 @@ fs_slot_resize:
 # or where the items end, at out, and 1 at out + 3 if its key is key.
 # The walk starts at the position at out on entry, N_ITEMS or an item's
 # (N_ITEMS for one at or past the end), and from N_ITEMS again if the
-# item there is past the key. The Rust
-# takes dozens of steps an item, masking and splitting every number;
-# this takes a few.
+# item there is past the key. The Rust server's walk took dozens of
+# steps an item, masking and splitting every number; this takes a few.
 fs_walk:
         addi  sp, sp, -3
         sw    a4, 0(sp)                # out, while a4 compares

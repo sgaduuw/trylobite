@@ -487,6 +487,9 @@ needs its reason in this pull request too.
 What of Rust's `core` and `alloc` trylobite's code reaches today, as a
 measure of how small a core of its own the subset compiler would need.
 A one-off, 2026-12-06, on this branch; no tool is committed for it.
+The file server was Rust then; it has been Tryst since 2026-12-22
+(CONTEXT.md), so the script below would now have to leave it out of its
+servers' loop, since `server.rust_ir` takes only a `RustServer`.
 
 **Method.** The pinned toolchain (rustc 1.100.1, `rust-toolchain.toml`)
 and detrytus at `detrytus.rev` (e94591b). The LLVM IR of every Rust

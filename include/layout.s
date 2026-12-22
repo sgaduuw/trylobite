@@ -1663,7 +1663,8 @@
 # so a block's words sit at -9840, -9837, ..., 9840, and its trytes run
 # from -9841 to 9841. The superblocks' and nodes' fields after the boot
 # record are numbered in words instead, from the block's first (word 0
-# at BLOCK_W0, word k at BLOCK_W0 + 3 * k), as crates/tryfs reads them.
+# at BLOCK_W0, word k at BLOCK_W0 + 3 * k), as tryfs reads them
+# (crates/tryfs, and tryst/tryfs, the port the file server runs).
 
         .equ  BLOCK_W0, -9840             # a block's first word
         .equ  BLOCK_T0, -9841             # ... and its first tryte, where
