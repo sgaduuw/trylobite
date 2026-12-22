@@ -69,7 +69,7 @@ def typed_long(name: str, text: str) -> str:
     return "".join(f"{name}=${{{name}}}{part}\n" for part in parts)
 
 
-PORTED = ("echo", "wc")
+PORTED = ("echo", "head", "wc")
 CHUNK = 243  # trytes tryst/trystd/io.tst reads and writes at a time
 
 
@@ -143,3 +143,26 @@ def test_a_path_past_the_longest_is_refused_by_name(shell, past):
     said(shell, typed_long("P", path) + "wc $P 2> err\n", on)
     why = "name too long" if past else "no such file or directory"
     assert fs.Filesystem.load(on[0]).read("err") == f"wc: {path}: {why}\n"
+
+
+@pytest.mark.parametrize("before", [CHUNK - 1, CHUNK])
+def test_head_stops_at_a_newline_on_either_side_of_a_read(shell, before):
+    on = bin_disk(notes="x" * before + "\nsecond\n")
+    said(shell, "head -n 1 notes > out\n", on)
+    assert fs.Filesystem.load(on[0]).read("out") == "x" * before + "\n"
+
+
+def test_head_takes_at_most_nine_digits(shell):
+    usage = "usage: head [-n N] [FILE]...\nsh: exit 1\n"
+    typed = ["head -n 999999999 notes", "head -n 1234567890 notes", "head -n", "head -"]
+    assert said(shell, "\n".join(typed) + "\n", bin_disk(notes="a\n")) == (
+        f"$ {typed[0]}\na\n$ {typed[1]}\n{usage}$ {typed[2]}\n{usage}"
+        f"$ {typed[3]}\n{usage}$ \n"
+    )
+
+
+def test_a_file_head_cannot_open_leaves_no_blank_line(shell):
+    assert said(shell, "head nope a b\n", bin_disk(a="1\n", b="2\n")) == (
+        "$ head nope a b\nhead: nope: no such file or directory\n"
+        "==> a <==\n1\n\n==> b <==\n2\nsh: exit 1\n$ \n"
+    )
