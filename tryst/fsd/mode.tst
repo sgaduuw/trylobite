@@ -58,6 +58,20 @@ pub fn and(a: Word, b: Word) -> Word {
     both
 }
 
+// Whether `mode` has the bit `one`, a power of two from 1 to 2^31 (a
+// named bit such as MODE_SETGID): the digit mode / one % 2, in one
+// division where `any` walks the bits. The same answer as `any(mode,
+// one)`; the file server asks it of a mode on most calls.
+pub fn has_one(mode: Word, one: Word) -> bool {
+    bits(mode) / one % 2 == 1
+}
+
+// `mode` less the bit `one`, as `has_one` takes it: the same as
+// `without(mode, one)`.
+pub fn without_one(mode: Word, one: Word) -> Word {
+    if has_one(mode, one) { mode - one } else { mode }
+}
+
 // Whether `mode` has any of the bits `set`.
 pub fn any(mode: Word, set: Word) -> bool {
     and(mode, set) != 0
@@ -113,6 +127,21 @@ fn sets_meet_join_and_part() {
     assert(!all(6, 5));
     assert_eq(shr(448, 6), 7);
     assert_eq(shr(TWO_32 - 1, 31), 1);
+}
+
+#[test]
+fn a_single_bit_asked_alone_agrees_with_the_set_walk() {
+    let modes = [0, 1, 5, 511, 512, 1024, 2048, 3072, 3583, 4095, TWO_32 - 1,
+                 2147483648, 2147483649, -1, -5, TWO_32, TWO_32 + 1024];
+    let mut one = 1;
+    for k in 0..BITS {
+        for i in 0..modes.len() {
+            let m = modes[i];
+            assert_eq(has_one(m, one), any(m, one));
+            assert_eq(without_one(m, one), without(m, one));
+        }
+        one *= 2;
+    }
 }
 
 #[test]

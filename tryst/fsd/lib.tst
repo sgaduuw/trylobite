@@ -781,14 +781,14 @@ impl Server {
     // after, so tryfs and the host tool stay as they are.
     fn make(inout self, dir: Inode, name: [Tryte], typ: Word, asked: Word) -> Result[Inode, Word] {
         let mut m = self.new_mode(asked)?;
-        let inherit = mode::any(dir.mode, MODE_SETGID);
+        let inherit = mode::has_one(dir.mode, MODE_SETGID);
         // The caller's group is fs.owner's, which whom() set.
         let gid = if inherit { dir.gid } else { self.fs.owner.1 };
         if typ == T_DIR && inherit {
             m = mode::with(m, MODE_SETGID);
         }
-        if mode::any(m, MODE_SETGID) && !self.who.keeps_setgid(gid, typ == T_DIR) {
-            m = mode::without(m, MODE_SETGID);
+        if mode::has_one(m, MODE_SETGID) && !self.who.keeps_setgid(gid, typ == T_DIR) {
+            m = mode::without_one(m, MODE_SETGID);
         }
         let owner = self.fs.owner;
         self.fs.owner = (owner.0, gid);
@@ -1063,7 +1063,7 @@ impl Server {
     // it may write in: unless the directory is sticky, where only the
     // file's owner, the directory's or root may (E_PERM, as Unix's).
     fn removable(inout self, dir: Inode, ino: Word) -> Result[(), Word] {
-        if !mode::any(dir.mode, MODE_STICKY) || self.who.owns(dir) {
+        if !mode::has_one(dir.mode, MODE_STICKY) || self.who.owns(dir) {
             return Ok(());
         }
         let node = self.fs.iget(ino)?;
@@ -1165,7 +1165,8 @@ impl Server {
         }
         if !node.is_dir() && access != O_RDONLY && trunc && !made && node.size > 0 {
             self.fs.truncate(ino)?;
-            if !self.who.root() && mode::any(node.mode, SPECIAL) {
+            let special = mode::has_one(node.mode, MODE_SETUID) || mode::has_one(node.mode, MODE_SETGID);
+            if !self.who.root() && special {
                 // The same rule as write: emptying a file is changing it.
                 let mut emptied = self.fs.iget(ino)?;
                 emptied.mode = mode::without(emptied.mode, SPECIAL);
@@ -1306,10 +1307,10 @@ impl Server {
         // exec after setresuid would: the real ids are what was asked (the
         // caller's for spawnf), the supplementary groups the caller's.
         let runas = sys::runas();
-        if mode::any(node.mode, MODE_SETUID) {
+        if mode::has_one(node.mode, MODE_SETUID) {
             sys::set_word(runas, (SA_RUNAS + RA_UID) / 3, node.uid);
         }
-        if mode::any(node.mode, MODE_SETGID) {
+        if mode::has_one(node.mode, MODE_SETGID) {
             sys::set_word(runas, (SA_RUNAS + RA_GID) / 3, node.gid);
         }
         // The first block is checked like any read (damage would pass for a
@@ -1731,7 +1732,7 @@ impl Server {
             // its setgid bit: it would run the file with a group it is not
             // in. The same predicate as creation (Who::keeps_setgid).
             if !who.keeps_setgid(node.gid, node.is_dir()) {
-                node.mode = mode::without(node.mode, MODE_SETGID);
+                node.mode = mode::without_one(node.mode, MODE_SETGID);
             }
             Ok(())
         })

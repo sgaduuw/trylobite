@@ -43,9 +43,9 @@ fn row(m: Word) -> [Word; 8] {
     user.groups[0] = 9;
     let mut root = Who::zeroed();
     root.uid = ROOT_UID;
-    let flags = flag(mode::any(m, MODE_SETGID), 1)
-        + flag(mode::any(m, MODE_SETUID), 2)
-        + flag(mode::any(m, MODE_STICKY), 4)
+    let flags = flag(mode::has_one(m, MODE_SETGID), 1)
+        + flag(mode::has_one(m, MODE_SETUID), 2)
+        + flag(mode::has_one(m, MODE_STICKY), 4)
         + flag(mode::any(m, SPECIAL), 8);
     // Owner, group, others: the file's uid and gid for `user`.
     let classes: [(Word, Word); 3] = [(5, 8), (6, 7), (6, 8)];
@@ -68,7 +68,7 @@ fn row(m: Word) -> [Word; 8] {
     }
     [
         mode::without(m, SPECIAL),
-        mode::without(m, MODE_SETGID),
+        mode::without_one(m, MODE_SETGID),
         mode::without(m, UMASK_DEFAULT),
         mode::without(m, GROUP_OTHER),
         mode::with(m, MODE_SETGID),
