@@ -655,21 +655,18 @@ _SH: list[list[int]] = []
 
 def bin_sources() -> list[Path]:
     """The programs of bin/ and of sbin/ (the system's), each a directory
-    with its main file, assembly, Trice (.tc) and Rust (.rs) alike, in the
-    order make lists them: by path, as text."""
-    found = []
-    for name in ("bin", "sbin"):
-        d = ROOT / name
-        mains = [*d.glob("*/main.s"), *d.glob("*/main.tc"), *d.glob("*/main.rs")]
-        found += sorted(mains, key=str)
-    return found
+    with its main file, in the order make lists them (fs.program_sources)."""
+    return [
+        source for home in ("bin", "sbin") for source in fs.program_sources(ROOT / home)
+    ]
 
 
 def own_sources() -> list[Path]:
-    """The programs the tests build themselves, beside them: assembly,
-    Trice and Rust sources directly in tests/ (bin_disk's `programs`)."""
-    d = ROOT / "tests"
-    return sorted([*d.glob("*.s"), *d.glob("*.tc"), *d.glob("*.rs")])
+    """The programs the tests build themselves, beside them: sources of
+    any kind directly in tests/ (bin_disk's `programs`)."""
+    return sorted(
+        p for p in (ROOT / "tests").iterdir() if p.suffix in fs.PROGRAM_SUFFIXES
+    )
 
 
 def heaviest_first(sources: list[Path]) -> list[Path]:

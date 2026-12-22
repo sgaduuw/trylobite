@@ -21,6 +21,8 @@
     tools/fs.py hash PASSWORD                 a password's hash, for
                                               /etc/shadow
     tools/fs.py check IMAGE                   check it all (fsck)
+    tools/fs.py programs DIR ...              the main file of each program
+                                              in DIR (bin, sbin), a line each
 
 A file is text, each code point one tryte between 1 and 9,841, or a
 program: `put` given an image assembled by `detrytus asm` (a .dti file)
@@ -28,7 +30,8 @@ stores it as a program file in /bin (in /sbin if its program's
 directory is in one named sbin), where the shell finds it, and
 given a .s file assembles it first, or a Trice .tc file builds it
 first, linked with the .tc files it imports, or a Rust .rs file builds
-it with cargo and `detrytus ll` (docs/rust.md) (with $DETRYTUS, or
+it with cargo and `detrytus ll` (docs/rust.md), or a Tryst .tst file
+with `detrytus tryst` (docs/tryst.md) (with $DETRYTUS, or
 detrytus on the PATH). Paths start at the
 root, with or without a leading slash.
 
@@ -832,6 +835,24 @@ def rust_ir(source: Path) -> list[Path]:
     return [program, core, *filter(None, (ir(c) for c in rest))]
 
 
+# What a program is written in, by its file's suffix. Where a directory
+# has more than one main file, the first of these is the program: Tryst
+# before the Rust it is ported from, which stays beside it for now
+# (docs/superpowers/plans/2026-12-22-tryst-programs-pr1.md).
+PROGRAM_SUFFIXES = (".tst", ".rs", ".tc", ".s")
+
+
+def program_sources(home: Path) -> list[Path]:
+    """The main file of each program directory of `home` (bin/, sbin/), in
+    the order of their paths as text. The one place that says so: make
+    asks through `programs`, the tests through kernel.bin_sources."""
+    found = []
+    for directory in home.iterdir():
+        mains = (directory / f"main{suffix}" for suffix in PROGRAM_SUFFIXES)
+        found += [main for main in mains if main.is_file()][:1]
+    return sorted(found, key=str)
+
+
 def program_name(source: Path) -> str:
     """A program's name on the disk: its directory's for a main file
     (bin/ls/main.rs is ls), else its file's without the suffix (a test's
@@ -860,9 +881,47 @@ def libraries_used(source: Path) -> list[str]:
     return [n for n in LIBRARIES if re.search(rf"\b{n}::", text)]
 
 
+def layout_module(values: dict[str, int]) -> str:
+    """include/layout.s's numbers as a Tryst module, one constant a name,
+    in the file's order. A number past a word (a count of ticks) is a
+    DWord, which holds it."""
+    lines = ["// Written by tools/fs.py (layout_module) from include/layout.s.\n"]
+    for name, value in values.items():
+        ty = "Word" if abs(value) <= WORD_MAX else "DWord"
+        lines.append(f"pub const {name}: {ty} = {value};\n")
+    return "".join(lines)
+
+
+# The start of every symbol a Tryst program defines: lib/tryst-start.s
+# calls its `run` as prog$run.
+TRYST_PREFIX = "prog"
+TRYST_LIBRARY = ROOT / "tryst" / "trystd" / "lib.tst"
+
+
+def tryst_host(binary: str, source: Path, work: Path) -> Path:
+    """Compile a Tryst program in `work` and write the assembly file that
+    makes a whole program of it: the layout, the start code, then the
+    program, as `detrytus tryst --section` wrote it (detrytus
+    docs/tryst.md, section 28)."""
+    layout = work / "layout.tst"
+    layout.write_text(layout_module(L))
+    body = work / "body.s"
+    command = [binary, "tryst", str(source)]
+    command += ["--crate", f"layout={layout}", "--crate", f"trystd={TRYST_LIBRARY}"]
+    command += ["--section", TRYST_PREFIX, "-S", "-o", str(body)]
+    done = subprocess.run(command, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise FsError(done.stderr.strip())
+    host = work / "host.s"
+    parts = (LAYOUT, ROOT / "lib" / "tryst-start.s", body)
+    host.write_text("".join(f'        .include "{part}"\n' for part in parts))
+    return host
+
+
 def assemble(source: Path) -> bytes:
     """The image detrytus makes of a program's source: `detrytus asm` for
-    assembly, `detrytus ll` of rustc's IR for Rust (.rs), and for Trice
+    assembly, `detrytus ll` of rustc's IR for Rust (.rs), `detrytus
+    tryst` and then `asm` for Tryst (.tst, tryst_host), and for Trice
     (.tc) `detrytus link` of the program with the Trice files it imports,
     each compiled on its own (detrytus docs/linker.md), so the program
     carries only the library functions it calls."""
@@ -884,6 +943,8 @@ def assemble(source: Path) -> bytes:
             command = ["ll", "--no-binary-float", *map(str, rust_ir(source))]
             for include in includes:
                 command += ["--include", str(include)]
+        elif source.suffix == ".tst":
+            command = ["asm", str(tryst_host(binary, source, Path(work)))]
         else:
             command = ["asm", str(source)]
         done = subprocess.run(
@@ -902,7 +963,14 @@ CACHE = Path(os.environ.get("TRYLOBITE_CACHE") or Path.home() / ".cache" / "tryl
 # What a program of bin/ is built from besides its own source (and its
 # directory of parts, as bin/sh/): change any of these and every program
 # is built again.
-_BUILD_INPUTS = ("lib", "crates", "include", "tools/fs.py", "tools/toolchain.py")
+_BUILD_INPUTS = (
+    "lib",
+    "crates",
+    "include",
+    "tryst/trystd",
+    "tools/fs.py",
+    "tools/toolchain.py",
+)
 _BUILD_FILES = ("rust-toolchain.toml", "detrytus.rev")
 
 
@@ -976,15 +1044,15 @@ def kernel(file: Path) -> bytes:
 
 
 def put(fs: Filesystem, file: Path, path: str | None = None) -> str:
-    """Add a host file: an assembled image, or a .s, .tc or .rs file built
+    """Add a host file: an assembled image, or a .s, .tc, .rs or .tst file built
     here, as a program, anything else as text. A program is named after its
-    file without .dti, .s, .tc or .rs (its directory's for a main file,
+    file without .dti or its PROGRAM_SUFFIXES one (its directory's for a main file,
     program_name) and goes in /bin, made if missing, or in /sbin if its
     program_dir is named sbin (the system's programs: sbin/ in the
     repository); text keeps its file's name and goes
     in /. A path puts it there instead, or in that directory if one is
     there. Returns where it went."""
-    source = file.suffix in (".s", ".tc", ".rs")
+    source = file.suffix in PROGRAM_SUFFIXES
     trytes: list[int] | None = None
     if source and program_dir(file.resolve()) in (ROOT / "bin", ROOT / "sbin"):
         trytes = built(file)  # the repository's own: kept, as the tests keep them
@@ -1153,6 +1221,17 @@ def change(args: argparse.Namespace) -> None:
     fs.save(args.image)
 
 
+def new(args: argparse.Namespace) -> None:
+    """new: make a filesystem, with files and a kernel to boot, and save it."""
+    fs = Filesystem.new(args.blocks)
+    if args.boot:
+        image = kernel(args.boot)
+        fs.set_boot(boot_image(image), boot_entry(image))
+    for file in args.files:
+        put(fs, file)
+    fs.save(args.image)
+
+
 def list_dir(image: Path, path: str) -> None:
     """ls: a directory's files and sizes."""
     for name, node in Filesystem.load(image).listdir(path):
@@ -1206,6 +1285,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("path")
     p = sub.add_parser("check", help="check the filesystem (fsck)")
     p.add_argument("image", type=Path)
+    p = sub.add_parser("programs", help="list the main files of programs")
+    p.add_argument("dirs", type=Path, nargs="+")
     args = parser.parse_args(argv)
     if args.command == "hash":
         print(password_hash(args.password))
@@ -1213,13 +1294,10 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "new":
-            fs = Filesystem.new(args.blocks)
-            if args.boot:
-                image = kernel(args.boot)
-                fs.set_boot(boot_image(image), boot_entry(image))
-            for file in args.files:
-                put(fs, file)
-            fs.save(args.image)
+            new(args)
+        elif args.command == "programs":
+            for home in args.dirs:
+                print(*program_sources(home), sep="\n")
         elif args.command == "ls":
             list_dir(args.image, args.path)
         elif args.command == "check":

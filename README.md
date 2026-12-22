@@ -328,7 +328,8 @@ packet straight back.
 
 ## What's on the disk
 
-Every program here is written in Rust.
+The programs are written in Rust, but for `echo`, `head`, `touch` and
+`wc`, which are in Tryst.
 
 | Kind | Programs |
 |------|----------|
@@ -398,8 +399,9 @@ of it:
 trylobite works and is still growing. It has never run on hardware,
 because the machine exists only as a specification and its emulator.
 
-The kernel is partly detrytus assembly and partly Rust, and every
-program on the disk is Rust. There is no Rust compiler for the machine
+The kernel is partly detrytus assembly and partly Rust. The programs on
+the disk are Rust, but for four small ones (`echo`, `head`, `touch` and
+`wc`) in **Tryst**, detrytus's own language. There is no Rust compiler for the machine
 as such: Rust is compiled as usual to LLVM's intermediate code, and
 detrytus's own tool, `detrytus ll`, translates that to detrytus machine
 code. The programs use **trystd**, trylobite's own small version of
@@ -433,9 +435,9 @@ SSH keys.
 | `include/` | shared constants: memory map, system calls, error numbers, service protocols |
 | `servers/` | the programs built into the kernel image that run the system, one directory each: the file, disk, console, pipe, network and IP servers, and `init` |
 | `examples/` | demonstration programs of the kernel image: `ping`, `pong` and the demo's `init` |
-| `bin/`, `sbin/` | the programs for the disk's `/bin` and `/sbin`, one directory each (`bin/ls/main.rs` is `/bin/ls`) |
+| `bin/`, `sbin/` | the programs for the disk's `/bin` and `/sbin`, one directory each (`bin/ls/main.rs` is `/bin/ls`, `bin/wc/main.tst` is `/bin/wc`) |
 | `crates/` | `trystd` (the standard library), `tryfs` (the disk format), `tryssh` and `trycrypto` (SSH and audited cryptography), and the other shared Rust crates |
-| `lib/` | Trice and assembly libraries, and `rust-start.s`, the Rust programs' start code |
+| `lib/` | Trice and assembly libraries, and the programs' start code, `rust-start.s` and `tryst-start.s` |
 | `etc/` | `/etc/init`, `passwd`, `group` and `shadow` for new disks |
 | `usr/share/svc/` | the services that ship, off; `make` enables `dhcp` and `sshd` |
 | `tools/` | host tools: `fs.py` for disk images, the build scripts, `install-detrytus`, `benchmark.py` |

@@ -144,7 +144,8 @@ domain term or changes what one means updates this list.
 - **Process record**: a slot's words, at the `PCB_` offsets in
   `include/layout.s` (`kernel/rust/trykern/src/proc.rs`).
 - **Program directory**: a program's directory in `bin/` or `sbin/`,
-  named as the program is on the disk, with its main file (`main.rs`)
+  named as the program is on the disk, with its main file (`main.rs`, or
+  `main.tst`, which wins)
   and its modules in it: `bin/ls/main.rs` is `/bin/ls`
   (`tools/fs.py`, `program_name`).
 - **Reserve**: the blocks ordinary allocations leave free,
@@ -237,7 +238,8 @@ domain term or changes what one means updates this list.
   by a commit or an abort (`Fs::abort`), so the disk holds the tree as
   the last commit left it.
 - **trystd**: the system library every Rust program depends on, with
-  std's names over the kernel's calls (`crates/trystd`).
+  std's names over the kernel's calls (`crates/trystd`); and its part
+  so far in Tryst, for the Tryst programs (`tryst/trystd`).
 - **tryfs**: the filesystem format as one `no_std` crate, shared by the
   host tool and fsck (`crates/tryfs`), and its port to Tryst, which the
   file server runs (`tryst/tryfs`), kept in step by hand.
@@ -9610,3 +9612,38 @@ assembly and the section directly. What stayed, and why:
 **Tests.** `make clean`, `make kernel`, then the suite (`uv run pytest
 -n auto --dist worksteal`), and the cargo tests of the crates whose
 comments or build script changed.
+
+### 2026-12-22 · Programs in Tryst: echo, head, touch and wc
+
+The first programs of `bin/` in Tryst, over the first modules of a trystd
+in Tryst (`tryst/trystd`). None needs a heap, which Tryst does not have
+yet; they prove the start code, the system calls and the build that its
+stage 3, part 2 needs for `sort`, `grep` and `ls`. Three decisions are the
+owner's:
+
+- **Four more programs than the stage 3 design names, and earlier.** It
+  said none but `sort`, `grep` and `ls` would move.
+- **The Rust copies stay for now, and `main.tst` wins** where a directory
+  has both. One function says so, `program_sources` in `tools/fs.py`, and
+  make and the tests both ask it. Neither builds those four `main.rs` any
+  more, so they can go stale: they go once part 2 is in.
+- **A panic says its message** on standard error before the program ends
+  with `RUST_PANIC`. A Rust program's says nothing.
+
+And what shaped the rest:
+
+- **The entry is `run`, not `main`.** Tryst keeps `main` for a program on
+  the bare machine and refuses it parameters; a program here gets argc
+  and argv in a0 and a1 from `spawnw`, which is already a call of
+  `run(argc, argv)`.
+- **An address is a `Word`,** as in `tryst/fsd`, since Tryst has no raw
+  pointer to a slice. An argument is its string's address, ended by a 0,
+  and a path goes to the file server as it came.
+- **Output is one 243-tryte buffer** (`io::Out`), written whole however
+  long the line. The Rust's `Line` drops what runs past its buffer; no
+  program's output within that differs. `Show` and `format` replace it.
+- **An argument is code points, not UTF-8.** `touch hé` works, where the
+  Rust `head`, `touch` and `wc` panic: their `env::args` wants bytes.
+  `cp` still does; the other Rust tools were not tried.
+- **The error texts are a second copy** of `Error::message`'s, which a
+  test holds to the Rust's (`tests/test_tryst_programs.py`).

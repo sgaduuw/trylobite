@@ -101,15 +101,16 @@ FSD_TRYST := servers/fsd/fsd-tryst.s
 SERVERS_BUILT := $(IPD_RUST) $(FSD_TRYST)
 
 # One directory a program, named as the program is on the disk, with its
-# main file in it (bin/ls/main.rs is /bin/ls).
-PROGRAMS := $(sort $(wildcard bin/*/main.s bin/*/main.tc bin/*/main.rs))
+# main file in it (bin/ls/main.rs is /bin/ls). tools/fs.py says which
+# file that is where there are two (program_sources).
+PROGRAMS := $(shell tools/fs.py programs bin)
 # The system's programs: daemons that /etc/init starts, and tools for
 # running the machine (fsck, ifconfig). They go in /sbin.
-SYSTEM := $(sort $(wildcard sbin/*/main.s sbin/*/main.tc sbin/*/main.rs))
+SYSTEM := $(shell tools/fs.py programs sbin)
 # The modules beside a program's main file, such as bin/sh/'s.
-MODULES := $(shell find bin sbin -mindepth 2 -type f -name "*.rs")
+MODULES := $(shell find bin sbin -mindepth 2 -type f \( -name "*.rs" -o -name "*.tst" \))
 # What a program can include, import or link against.
-SOURCES := $(shell find lib crates include -type f -not -path '*/target/*')
+SOURCES := $(shell find lib crates include tryst/trystd -type f -not -path '*/target/*')
 # What the kernel on the disk is built from.
 BOOT_SOURCES := shell.s $(wildcard firmware/*.s kernel/*.s servers/*/*.s examples/*.s) $(KERNEL_RUST) $(SERVERS_BUILT)
 

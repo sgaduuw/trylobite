@@ -17,7 +17,7 @@ def test_the_tests_own_programs_are_every_source_beside_them():
     assert found == {
         p.name
         for p in kernel.ROOT.joinpath("tests").iterdir()
-        if p.suffix in (".s", ".tc", ".rs")
+        if p.suffix in fs.PROGRAM_SUFFIXES
     }
 
 
