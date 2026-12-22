@@ -2,7 +2,7 @@
 name = "tryfs"
 version = "0.1.0"
 edition = "2024"
-description = "The trylobite filesystem: a copy-on-write B-tree of inodes, directory entries and extents, shared by the file server and the host disk tool"
+description = "The trylobite filesystem: a copy-on-write B-tree of inodes, directory entries and extents, shared by the host disk tool and sbin/fsck"
 # include/layout.s's numbers, each an i64: the filesystem works in words.
 build = "../trystd/build.rs"
 
@@ -19,10 +19,10 @@ trynum = { path = "../trynum", features = ["debug"] }
 
 [features]
 # The checker (fsck), which needs a heap: the host's disk tool and
-# sbin/fsck build with it; the file server builds without.
+# sbin/fsck build with it.
 alloc = []
 # The host's side: a store holding a whole disk image in memory, and the
-# checker. The file server builds without it, for detrytus.
+# checker. sbin/fsck builds without it, for detrytus.
 std = ["alloc"]
 
 # The tests walk thousands of files through a whole disk image.

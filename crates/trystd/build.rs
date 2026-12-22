@@ -4,9 +4,9 @@
 //! the kernel's numbers (AGENTS.md). One that fits an i32 is an i32, any
 //! other an i64; one that needs a name from a build (such as NPROG) is
 //! left out. The kernel's crate (kernel/rust/trykern), the filesystem's
-//! (crates/tryfs), the file server (servers/fsd), the IP server
-//! (servers/ipd) and the host disk tool (tools/rust/tryfs) share this
-//! script and get every one as an i64, since they work in words.
+//! (crates/tryfs), the IP server (servers/ipd) and the host disk tool
+//! (tools/rust/tryfs) share this script and get every one as an i64,
+//! since they work in words.
 //!
 //! A crate that depends on trynum (its Cargo.toml names it) also gets two
 //! typed views of every constant: `word::NAME: Word`, and, for one that
@@ -45,7 +45,7 @@ fn main() {
     let words = std::env::var("CARGO_PKG_NAME").is_ok_and(|name| {
         matches!(
             name.as_str(),
-            "trykern" | "tryfs" | "fsd" | "ipd" | "tryfs-tool"
+            "trykern" | "tryfs" | "ipd" | "tryfs-tool"
         )
     });
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");

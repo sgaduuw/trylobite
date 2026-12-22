@@ -2,7 +2,7 @@
 name = "tryfs-tool"
 version = "0.1.0"
 edition = "2024"
-description = "The host's disk tool: makes and changes trylobite filesystem images with crates/tryfs, the file server's own code (tools/fs.py drives it)"
+description = "The host's disk tool: makes and changes trylobite filesystem images with crates/tryfs, the format the file server's Tryst port is held to (tools/fs.py drives it)"
 
 [[bin]]
 name = "tryfs"

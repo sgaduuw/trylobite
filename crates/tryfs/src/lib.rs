@@ -2,12 +2,13 @@
 //! B-tree holding every inode, directory entry and extent, after
 //! bcachefs, on a disk of ternary blocks.
 //!
-//! The file server (servers/fsd) and the host's disk tool
-//! (tools/rust/tryfs) both build on this crate, so there is one
-//! implementation of the format. Each brings a [`Store`]: the file
-//! server's is its block windows, read and written through the disk
-//! server; the host's ([`mem::MemStore`], with the `std` feature) is a
-//! whole disk image in memory.
+//! The host's disk tool (tools/rust/tryfs) and sbin/fsck build on this
+//! crate. The file server runs its port to Tryst, tryst/tryfs, module for
+//! module, which its tests, carried from these, hold to the same
+//! behaviour: a change to the format is made in both (AGENTS.md). Each
+//! user brings a [`Store`]: fsck's is its block windows, read through the
+//! file server's FS_BLOCK; the host's ([`mem::MemStore`], with the `std` feature) is
+//! a whole disk image in memory.
 //!
 //! A word is a [`trynum::Word`] here: every number on the disk is a word,
 //! and include/layout.s names them all. [`layout`] has them as the `i64`s

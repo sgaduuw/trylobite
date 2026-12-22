@@ -1,6 +1,6 @@
-//! The kernel's calls, in whole words through crates/trysys, as the file
-//! server has them (servers/fsd/src/sys.rs), the clock, and the leaves of
-//! servers/ipd/ipd.s, which frame.rs calls, checking what each touches.
+//! The kernel's calls, in whole words through crates/trysys, the clock,
+//! and the leaves of servers/ipd/ipd.s, which frame.rs calls, checking
+//! what each touches.
 
 use crate::layout::word::{ALARM_NOTICE, SYS_ALARM, SYS_BRK, SYS_COPYIN, SYS_COPYOUT};
 use crate::layout::word::{SYS_FILL, SYS_RECEIVE, SYS_REPLY, SYS_RESERVE, SYS_WINDOW};

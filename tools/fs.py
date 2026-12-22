@@ -325,8 +325,10 @@ def write_blocks(path: Path, blocks: list[Block]) -> None:
 
 # --- the filesystem --------------------------------------------------------------
 #
-# The format is crates/tryfs's, the code the file server runs; its host
-# tool, tools/rust/tryfs, does the work here, so the two cannot disagree.
+# The format is crates/tryfs's, which its host tool, tools/rust/tryfs,
+# does the work here with. The file server runs tryst/tryfs, its port to
+# Tryst, which the carried tests and every test that reads back a disk
+# the server wrote (Filesystem.load checks each) hold to the same format.
 
 TRYFS_CRATE = Path(__file__).resolve().parent / "rust" / "tryfs"
 _tryfs: list[str] = []
