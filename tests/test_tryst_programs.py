@@ -69,7 +69,7 @@ def typed_long(name: str, text: str) -> str:
     return "".join(f"{name}=${{{name}}}{part}\n" for part in parts)
 
 
-PORTED = ("echo", "head", "wc")
+PORTED = ("echo", "head", "touch", "wc")
 CHUNK = 243  # trytes tryst/trystd/io.tst reads and writes at a time
 
 
@@ -166,3 +166,24 @@ def test_a_file_head_cannot_open_leaves_no_blank_line(shell):
         "$ head nope a b\nhead: nope: no such file or directory\n"
         "==> a <==\n1\n\n==> b <==\n2\nsh: exit 1\n$ \n"
     )
+
+
+def test_touch_sets_the_time_and_keeps_what_is_there(shell):
+    on = bin_disk(notes="kept\n")
+    before = fs.Filesystem.load(on[0]).stat("notes")
+    assert before.mtime.secs < 1_800_000_000
+    result = run_image(
+        shell,
+        input="touch notes new\n",
+        disk=on,
+        max_steps=25_000_000,
+        clock=1_800_000_000,
+    )
+    assert "sh: exit" not in result.console
+    after = fs.Filesystem.load(on[0])
+    assert after.read("notes") == "kept\n"
+    assert after.read("new") == ""
+    for name in ("notes", "new"):
+        node = after.stat(name)
+        assert 0 <= node.mtime.secs - 1_800_000_000 < 60
+        assert 0 <= node.atime.secs - 1_800_000_000 < 60
