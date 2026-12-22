@@ -237,7 +237,10 @@ Roughly in order. Each pays off on its own before the next starts.
       crates/tryfs in Tryst with its tests carried, and
       `tryst/tryfs/STAGE3.md` lists the tests that wait for stage 3.
    3. **Closures, iterators, `Vec`, `String` and `Box`,** with a heap
-      through trystd. The servers and programs move, fsd first.
+      through trystd. The servers and programs move, fsd first: fsd in
+      Tryst (`tryst/fsd`) is the default file server, and the Rust one
+      stays under `FSD_IMPL=rust` until the owner removes it
+      (CONTEXT.md, fsd in Tryst).
    4. **Kernel features:** named sections, signed pointers, the
       remaining `detrytus.*` builtins. The kernel moves.
    5. **The compiler in itself.** Tryst's compiler is ported to Tryst

@@ -1,13 +1,14 @@
 # The file server (docs/filesystem.md): a process that owns the
 # filesystem on the disk and answers other processes' calls to open,
-# read, write, make and remove its files and directories. It is Rust,
-# servers/fsd over crates/tryfs, which the host's disk tool shares;
-# tools/server.py translates it into servers/fsd/fsd-rust.s, with the
-# system-call entry (lib/rust-sys.s) ahead of it, which this file
-# includes after the start code and runtime the Rust calls (through
-# fsd-impl.s, which tools/server.py writes: with FSD_IMPL=tryst it names
-# the Tryst port, tryst/fsd, in its place). It registers as "fs",
-# protocol FS_PROTOCOL, before it takes its first call.
+# read, write, make and remove its files and directories. It has two
+# sources of the same behaviour: tryst/fsd, in Tryst, which tools/server.py
+# builds into servers/fsd/fsd-tryst.s (the default), and servers/fsd,
+# Rust over crates/tryfs, which the host's disk tool shares, translated
+# into servers/fsd/fsd-rust.s with the system-call entry (lib/rust-sys.s)
+# ahead of it (FSD_IMPL=rust). This file includes the one in use after
+# the start code and runtime it calls, through fsd-impl.s, which
+# tools/server.py writes. It registers as "fs", protocol FS_PROTOCOL,
+# before it takes its first call.
 #
 # Not a program on its own: a build includes it in a program's section.
 # Its image takes more than one page, which its first word says

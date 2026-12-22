@@ -846,11 +846,14 @@ may not be removed or renamed (`E_BUSY`). Whatever the disk holds in
 
 ## The file server
 
-The server (`servers/fsd`, with its start and leaves in
-`servers/fsd/fsd.s`, and its system calls in whole words through
-`crates/trysys`) is Rust built with `tools/server.py` into
-`servers/fsd/fsd-rust.s`, which `servers/fsd/fsd.s` includes; `make kernel` builds it
-with the kernel's Rust. Its image takes `FS_PAGES` (5) pages, the only
+The server has its start and leaves in `servers/fsd/fsd.s`, and two
+sources of the same behaviour. `tryst/fsd` is Tryst, the default, built by
+`tools/server.py --tryst` into `servers/fsd/fsd-tryst.s`; `servers/fsd` is
+Rust, with its system calls in whole words through `crates/trysys`, built
+into `servers/fsd/fsd-rust.s` (`FSD_IMPL=rust`) until it goes.
+`servers/fsd/fsd.s` includes the generated `servers/fsd/fsd-impl.s`, which
+names the files of the one in use; `make kernel` builds both with the
+kernel's Rust. Its image takes `FS_PAGES` (5) pages, the only
 built-in program of more than one (its `IMAGE_PAGES` word, kernel.md,
 Memory): 82,482 trytes measured at 3b2e3f4, of the 88,573 five pages hold
 (92,859 on 2026-12-02, six pages of 108,256; 84,483 at e227af2, before

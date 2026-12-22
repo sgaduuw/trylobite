@@ -35,7 +35,7 @@ unclear, that is a detrytus change, made there, not worked around here.
 ```sh
 tools/install-detrytus
 uv sync
-make kernel      # kernel/trykern.s, servers/fsd/fsd-rust.s and servers/ipd/ipd-rust.s, the Rust of the kernel and servers
+make kernel      # kernel/trykern.s, the servers' Rust (servers/*/*-rust.s) and the Tryst fsd (servers/fsd/fsd-tryst.s)
 uv run pytest    # builds both itself first
 uv run ruff check tests tools
 uv run ruff format --check tests tools
@@ -272,9 +272,11 @@ pipe.
   `register` once it is ready, and a client calls `lookup`, with
   `LOOKUP_WAIT` when it may start before its server, and checks the
   version. Never give a server a fixed process number.
-- **Files are the file server's, not the kernel's.** The server is
-  Rust, `servers/fsd`, a program that registers as `fs`; a file call is
-  a `SYS_CALL` to the process `lookup` gives (trystd keeps it in
+- **Files are the file server's, not the kernel's.** The server is a
+  program that registers as `fs`, with two sources: `tryst/fsd` (Tryst,
+  the default) and `servers/fsd` (Rust, `FSD_IMPL=rust`). Until the Rust
+  fsd goes, a behaviour change is made in both, and CI builds and tests
+  both. A file call is a `SYS_CALL` to the process `lookup` gives (trystd keeps it in
   `sys::FS`; tests write `CALL_FS`, which `tests/kernel.py` expands, and
   pass `files=True` to `run`). The format itself is the
   `crates/tryfs` crate, which the host's disk tool
@@ -285,12 +287,18 @@ pipe.
   carried from the Rust one, and `make tryst-test` run: the two are
   kept in step by hand (CONTEXT.md, tryfs in Tryst), and a Tryst test
   of the same name keeps passing against an unchanged port.
-  `tools/server.py` builds the server with `detrytus ll` into `servers/fsd/fsd-rust.s` (not committed), which
-  `servers/fsd/fsd.s` includes after its start code and leaves; the tests build it once per run
-  with the kernel (`tests/conftest.py`), and `make kernel` builds both.
-  Its system calls go through `crates/trysys`, in whole words, over
-  `lib/rust-sys.s`'s entry, which `tools/server.py` puts ahead of the
-  translation; `fs_main` points `tp` at the entry's six words.
+  `tools/server.py` builds the Rust source with `detrytus ll` into
+  `servers/fsd/fsd-rust.s` and the Tryst one with `detrytus tryst` into
+  `servers/fsd/fsd-tryst.s` (neither committed); `servers/fsd/fsd.s`
+  includes the generated `servers/fsd/fsd-impl.s`, which names the files
+  of the one `FSD_IMPL` picks, after its start code and leaves. `make
+  kernel` builds both; the tests build the Rust one and, unless
+  `FSD_IMPL=rust`, the Tryst one, once per run with the kernel
+  (`tests/conftest.py`). The Rust source's system calls go through
+  `crates/trysys`, in whole words, over `lib/rust-sys.s`'s entry, which
+  `tools/server.py` puts ahead of the translation; `fs_main` points `tp`
+  at the entry's six words. The Tryst source's go through `fs_syscall`
+  (`servers/fsd/fs_tryst.s`).
   The server shares its build's symbol table, so its translated labels
   all start with `fs$`, its assembly ones with `fs_`. Its image is
   `FS_PAGES` (5) pages (the `IMAGE_PAGES` word), so programs after it in
