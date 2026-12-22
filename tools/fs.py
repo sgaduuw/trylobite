@@ -21,6 +21,8 @@
     tools/fs.py hash PASSWORD                 a password's hash, for
                                               /etc/shadow
     tools/fs.py check IMAGE                   check it all (fsck)
+    tools/fs.py programs DIR ...              the main file of each program
+                                              in DIR (bin, sbin), a line each
 
 A file is text, each code point one tryte between 1 and 9,841, or a
 program: `put` given an image assembled by `detrytus asm` (a .dti file)
@@ -832,6 +834,24 @@ def rust_ir(source: Path) -> list[Path]:
     return [program, core, *filter(None, (ir(c) for c in rest))]
 
 
+# What a program is written in, by its file's suffix. Where a directory
+# has more than one main file, the first of these is the program: Tryst
+# before the Rust it is ported from, which stays beside it for now
+# (docs/superpowers/plans/2026-12-22-tryst-programs-pr1.md).
+PROGRAM_SUFFIXES = (".tst", ".rs", ".tc", ".s")
+
+
+def program_sources(home: Path) -> list[Path]:
+    """The main file of each program directory of `home` (bin/, sbin/), in
+    the order of their paths as text. The one place that says so: make
+    asks through `programs`, the tests through kernel.bin_sources."""
+    found = []
+    for directory in home.iterdir():
+        mains = (directory / f"main{suffix}" for suffix in PROGRAM_SUFFIXES)
+        found += [main for main in mains if main.is_file()][:1]
+    return sorted(found, key=str)
+
+
 def program_name(source: Path) -> str:
     """A program's name on the disk: its directory's for a main file
     (bin/ls/main.rs is ls), else its file's without the suffix (a test's
@@ -984,7 +1004,7 @@ def put(fs: Filesystem, file: Path, path: str | None = None) -> str:
     repository); text keeps its file's name and goes
     in /. A path puts it there instead, or in that directory if one is
     there. Returns where it went."""
-    source = file.suffix in (".s", ".tc", ".rs")
+    source = file.suffix in PROGRAM_SUFFIXES
     trytes: list[int] | None = None
     if source and program_dir(file.resolve()) in (ROOT / "bin", ROOT / "sbin"):
         trytes = built(file)  # the repository's own: kept, as the tests keep them
@@ -1153,6 +1173,17 @@ def change(args: argparse.Namespace) -> None:
     fs.save(args.image)
 
 
+def new(args: argparse.Namespace) -> None:
+    """new: make a filesystem, with files and a kernel to boot, and save it."""
+    fs = Filesystem.new(args.blocks)
+    if args.boot:
+        image = kernel(args.boot)
+        fs.set_boot(boot_image(image), boot_entry(image))
+    for file in args.files:
+        put(fs, file)
+    fs.save(args.image)
+
+
 def list_dir(image: Path, path: str) -> None:
     """ls: a directory's files and sizes."""
     for name, node in Filesystem.load(image).listdir(path):
@@ -1206,6 +1237,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("path")
     p = sub.add_parser("check", help="check the filesystem (fsck)")
     p.add_argument("image", type=Path)
+    p = sub.add_parser("programs", help="list the main files of programs")
+    p.add_argument("dirs", type=Path, nargs="+")
     args = parser.parse_args(argv)
     if args.command == "hash":
         print(password_hash(args.password))
@@ -1213,13 +1246,10 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "new":
-            fs = Filesystem.new(args.blocks)
-            if args.boot:
-                image = kernel(args.boot)
-                fs.set_boot(boot_image(image), boot_entry(image))
-            for file in args.files:
-                put(fs, file)
-            fs.save(args.image)
+            new(args)
+        elif args.command == "programs":
+            for home in args.dirs:
+                print(*program_sources(home), sep="\n")
         elif args.command == "ls":
             list_dir(args.image, args.path)
         elif args.command == "check":
