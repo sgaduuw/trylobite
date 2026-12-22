@@ -51,7 +51,10 @@ def pytest_configure(config):
     try:
         kernel_rust.build()
         for name, server in server_build.SERVERS.items():
-            server_build.build(name, server.out)
+            # FSD_CHECKS, as the Makefile reads it: the file server with its
+            # debug asserts, for a run that checks what the shipped one skips.
+            checks = name == "fsd" and bool(os.environ.get("FSD_CHECKS"))
+            server_build.build(name, server.out, checks=checks)
     except kernel_rust.BuildError as e:
         pytest.exit(f"cannot build the kernel or a server: {e}", returncode=1)
     if config.getoption("numprocesses", None):
