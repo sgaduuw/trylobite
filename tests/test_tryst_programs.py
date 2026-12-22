@@ -69,14 +69,28 @@ def typed_long(name: str, text: str) -> str:
     return "".join(f"{name}=${{{name}}}{part}\n" for part in parts)
 
 
-PORTED = ("echo", "head", "touch", "wc")
+PORTED = (
+    "bin/chmod",
+    "bin/echo",
+    "bin/fail",
+    "bin/head",
+    "bin/hello",
+    "bin/printenv",
+    "bin/spin",
+    "bin/touch",
+    "bin/uname",
+    "bin/upper",
+    "bin/wc",
+    "sbin/nologin",
+)
 CHUNK = 243  # trytes tryst/trystd/io.tst reads and writes at a time
 
 
 @pytest.mark.parametrize("name", PORTED)
 def test_the_program_on_the_disk_is_the_tryst_one(name):
     # The tests here and those of the Rust programs run what this names.
-    assert ROOT / "bin" / name / "main.tst" in fs.program_sources(ROOT / "bin")
+    home = (ROOT / name).parent
+    assert ROOT / name / "main.tst" in fs.program_sources(home)
 
 
 def test_errors_are_said_in_the_words_of_the_rust_trystd():
@@ -230,3 +244,88 @@ def test_touch_sets_the_time_and_keeps_what_is_there(shell):
         node = after.stat(name)
         assert 0 <= node.mtime.secs - 1_800_000_000 < 60
         assert 0 <= node.atime.secs - 1_800_000_000 < 60
+
+
+@pytest.mark.parametrize(
+    "typed", ["hello", "printenv", "printenv HOME", "uname", "upper"]
+)
+def test_a_program_whose_output_fails_exits_with_1(shell, typed):
+    # As echo above: descriptor 1 is a file open only to read.
+    out = said(shell, f"{typed} < notes >&0\n", bin_disk(notes="x\n"))
+    assert out == f"$ {typed} < notes >&0\nsh: exit 1\n$ \n"
+
+
+def test_nologin_says_so_and_fails(shell):
+    assert said(shell, "nologin\n", bin_disk()) == (
+        "$ nologin\nThis account is currently not available.\nsh: exit 1\n$ \n"
+    )
+
+
+def test_upper_changes_a_to_z_alone(shell):
+    # What is next to a and z, and letters past ASCII, stay as they are.
+    text = "`az{ @AZ[ h\u00e9 \u20ac 09\n"
+    text += "x" * (2 * CHUNK) + "z"  # over two reads, no newline at the end
+    on = bin_disk(notes=text)
+    said(shell, "upper < notes > out\n", on)
+    want = "`AZ{ @AZ[ H\u00e9 \u20ac 09\n" + "X" * (2 * CHUNK) + "Z"
+    assert fs.Filesystem.load(on[0]).read("out") == want
+
+
+def test_printenv_takes_a_whole_name_and_a_whole_value(shell):
+    # A name is what comes before the first =, so A=1 is none; AB and an
+    # empty name are not A; and a missing one does not stop the rest.
+    typed = "export A='1=2 =' ABC=no\nprintenv A=1 AB '' A\nprintenv ABC\n"
+    assert said(shell, typed, bin_disk()) == (
+        "$ export A='1=2 =' ABC=no\n$ printenv A=1 AB '' A\n1=2 =\nsh: exit 1\n"
+        "$ printenv ABC\nno\n$ \n"
+    )
+
+
+def test_printenv_says_what_is_past_ascii(shell):
+    on = bin_disk()
+    said(shell, "export A='h\u00e9 \u20ac'\nprintenv A > out\n", on)
+    assert fs.Filesystem.load(on[0]).read("out") == "h\u00e9 \u20ac\n"
+
+
+def test_printenv_reads_a_block_the_shell_would_not_make(shell):
+    # A name with no =, which is an empty value, an empty name, and a name
+    # twice, of which the first counts.
+    on = bin_disk(programs=(ROOT / "tests" / "oddenv.rs",))
+    assert said(shell, "oddenv\noddenv A '' B\n", on) == (
+        "$ oddenv\nA=\n=x\nB=1\nB=2\n$ oddenv A '' B\n\nx\n1\n$ \n"
+    )
+
+
+def test_uname_knows_one_argument(shell):
+    usage = "usage: uname [-a]\nsh: exit 2\n"
+    typed = ["uname -a x", "uname -", "uname -ab", "uname ''", "uname \u00e9"]
+    want = "".join(f"$ {t}\n{usage}" for t in typed) + "$ \n"
+    assert said(shell, "\n".join(typed) + "\n", bin_disk()) == want
+
+
+@pytest.mark.parametrize("mode", ["0", "7", "644", "0644", "7777"])
+def test_chmod_sets_the_mode(shell, mode):
+    on = bin_disk(notes="x\n", more="y\n")
+    assert "sh: exit" not in said(shell, f"chmod {mode} notes more\n", on)
+    made = fs.Filesystem.load(on[0])
+    assert [made.stat(n).mode for n in ("notes", "more")] == [int(mode, 8)] * 2
+
+
+@pytest.mark.parametrize("args", ["", "644", "'' notes", "8 notes", "00644 notes"])
+def test_chmod_refuses_what_is_not_a_mode_or_names_no_file(shell, args):
+    on = bin_disk(notes="x\n")
+    before = fs.Filesystem.load(on[0]).stat("notes").mode
+    assert said(shell, f"chmod {args}\n", on) == (
+        f"$ chmod {args}\n"
+        + "usage: chmod MODE FILE... (MODE in octal, such as 644)\nsh: exit 2\n$ \n"
+    )
+    assert fs.Filesystem.load(on[0]).stat("notes").mode == before
+
+
+def test_chmod_goes_on_after_a_file_it_cannot_change(shell):
+    on = bin_disk(notes="x\n")
+    assert said(shell, "chmod 600 nope notes\n", on) == (
+        "$ chmod 600 nope notes\nchmod: nope: no such file or directory\n"
+        "sh: exit 1\n$ \n"
+    )
+    assert fs.Filesystem.load(on[0]).stat("notes").mode == 0o600
