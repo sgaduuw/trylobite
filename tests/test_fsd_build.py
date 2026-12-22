@@ -462,3 +462,33 @@ def test_the_tryst_fsd_links_into_the_kernel_image(tree):
     assert (tree / "tryst.dti").stat().st_size > 0
     labels = fs.dti_metadata((tree / "tryst.dti").read_bytes())["labels"]
     assert "fs$fsd_main" in labels and "tryst_panic" in labels
+
+
+def main_with(*body: str) -> str:
+    lines = "".join(f"        {line}\n" for line in body)
+    return (
+        "# fn fsd_main, x.tst:1\nfs$fsd_main:\n        addi  sp, sp, -6\n"
+        f"{lines}fs$fsd_main$1:\n        ret\n{BIG}"
+    )
+
+
+@pytest.mark.parametrize(
+    "branch",
+    [
+        "br3   t1, fs$big, fs$fsd_main$1",
+        "br3   t1, fs$fsd_main$1, fs$big",
+        "br3.likely t1, fs$fsd_main$1, fs$big",
+    ],
+)
+def test_a_three_way_branch_to_another_function_fails_the_build(branch):
+    with pytest.raises(BuildError):
+        server.check_stack(main_with(branch), HOST)
+
+
+def test_a_three_way_branch_to_its_own_labels_is_no_error():
+    server.check_stack(main_with("br3   t1, fs$fsd_main$1, fs$fsd_main$1"), HOST)
+
+
+def test_a_tail_call_through_a_register_fails_the_build():
+    with pytest.raises(BuildError):
+        server.check_stack(main_with("la    t0, fs$big", "jalr  zero, 0(t0)"), HOST)

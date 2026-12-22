@@ -9480,8 +9480,8 @@ call, and `make fsbench` counts it.
 for the same protocol, disk format and permission rules, and it is the
 default: `FSD_IMPL` is `tryst`, and `servers/fsd/fsd.s` includes it
 through the generated `servers/fsd/fsd-impl.s`. The Rust fsd stays, built
-by `FSD_IMPL=rust` and by a CI job of its own (`fsd-rust`, the file
-tests), until the owner removes it; until then a change to fsd's
+by `FSD_IMPL=rust` and by a CI job of its own (`fsd-rust`, the whole
+suite), until the owner removes it; until then a change to fsd's
 behaviour is made in both, as tryfs's is (AGENTS.md). The kernel image
 is the one that differs: the guest's tests run against either, and the
 suite passes on both. What changed shape, and why:
@@ -9553,7 +9553,7 @@ could not link.
 parity between the two grows with every change until it is made.
 
 **Tests.** The suite on both builds (`uv run pytest -n auto --dist
-worksteal`, and again with `FSD_IMPL=rust`: 2,730 passed, 1 skipped and 2
+worksteal`, and again with `FSD_IMPL=rust`: 2,737 passed, 1 skipped and 2
 xfailed each), `make tryst-test` (which has
 `tryst/fsd/tests.dti`: the mode arithmetic against the Rust's table, and
 `who`, `win` and `sys`), and `tests/test_fsd_build.py` for the build.

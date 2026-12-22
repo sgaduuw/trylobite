@@ -254,6 +254,8 @@ HEADER = re.compile(r"# (?:fn |closure |\S+: DWord )")
 LOCAL = re.compile(r"\$[LS]\d+$")  # the translation's own labels
 # A conditional branch (not band, bor and the other binary ops), its operands.
 BRANCH = re.compile(r"\s*(?:c\.)?b(?:eq|ne|lt|ge|le|gt)z?(?:\.\w+)?\s+(.*)$")
+# The three-way branch a match on a Trit writes: its last two are labels.
+BRANCH3 = re.compile(r"\s*br3(?:\.\w+)?\s+(.*)$")
 
 
 def function_labels(text: str, by_header: bool) -> set[str]:
@@ -309,13 +311,14 @@ def placed(
             f"{current} {call[1]}s {call[2]}, which is under no header the walk "
             "knows and is no label of the server's assembly"
         )
-    branch = BRANCH.match(line)
-    where = branch and branch[1].split("#")[0].split(",")[-1].strip()
-    if where and where not in external and where not in own:
-        raise BuildError(
-            f"{current} branches to {where}, which is none of its own labels "
-            "and none of the server's assembly"
-        )
+    two, three = BRANCH.match(line), BRANCH3.match(line)
+    operands = (two or three) and (two or three)[1].split("#")[0].split(",")
+    for where in (o.strip() for o in (operands or [])[-2 if three else -1 :]):
+        if where not in external and where not in own:
+            raise BuildError(
+                f"{current} branches to {where}, which is none of its own "
+                "labels and none of the server's assembly"
+            )
 
 
 def pointer_calls(
@@ -328,8 +331,8 @@ def pointer_calls(
     # A call through a pointer may reach any function whose address the
     # translation writes as data (a dyn's vtable, every entry of a line):
     # count each as its callee. Not seen: a function's address taken with
-    # `la`, or a tail call through a register (`jalr zero, 0(reg)`); the
-    # translation has neither today (checked 2026-12-03).
+    # `la`, or (in the Rust translation) a tail call through a register
+    # (`jalr zero, 0(reg)`); it has neither today (checked 2026-12-03).
     taken = {
         name
         for line in re.findall(r"^\s*\.tryte\b.*$", text, re.M)
@@ -383,7 +386,9 @@ def functions(
             calls[current].add(m[2])
         elif by_header:
             placed(line, m, current, held[current], external)
-        if re.search(r"\bjalr\s+ra,", line):  # a call through a pointer
+        # A call through a pointer, and in Tryst's output a tail call through
+        # one too, which must also reach a function a table names.
+        if re.search(r"\bjalr\s+(?:ra|zero)," if by_header else r"\bjalr\s+ra,", line):
             pointers.add(current)
     pointer_calls(text, frames, calls, pointers, by_header)
     return frames, calls
