@@ -187,6 +187,41 @@ def test_a_crate_is_named_to_the_compiler_when_the_source_names_it(tmp_path):
     }
 
 
+# tryst/tryfs/layout.tst is generated (tools/layout-tst) and git ignores it,
+# so a build that starts from a clean tree has to write it.
+
+
+def layout_scratch(tmp_path: Path) -> Path:
+    """A source root whose fsd names a tryfs crate that has the generated
+    layout module and nothing else, so that only the build's writing of
+    layout.tst is under test."""
+    root = scratch(tmp_path, "pub fn fsd_main() -> Word { tryfs::layout::PAGE }\n")
+    (root / "tryst" / "tryfs").mkdir()
+    (root / "tryst" / "tryfs" / "lib.tst").write_text("pub mod layout;\n")
+    return root
+
+
+def test_a_tryst_fsd_build_writes_the_layout_it_needs(tmp_path):
+    root = layout_scratch(tmp_path)
+    layout = root / "tryst" / "tryfs" / "layout.tst"
+    assert not layout.exists()
+    server.build_tryst("fsd", tmp_path / "x.s", root=root)
+    assert "pub const PAGE: Word = " in layout.read_text()
+
+
+def test_a_layout_older_than_what_it_is_written_from_is_written_again(tmp_path):
+    root = layout_scratch(tmp_path)
+    layout = root / "tryst" / "tryfs" / "layout.tst"
+    layout.write_text("pub const PAGE: Word = 1;\n")
+    os.utime(layout, (1, 1))
+    server.build_tryst("fsd", tmp_path / "x.s", root=root)
+    assert "pub const PAGE: Word = 1;\n" not in layout.read_text()
+    # A layout that is current is left as it is: make's rule is the same.
+    layout.write_text("pub const PAGE: Word = 1;\n")
+    server.build_tryst("fsd", tmp_path / "x.s", root=root)
+    assert layout.read_text() == "pub const PAGE: Word = 1;\n"
+
+
 # What servers/fsd/fsd.s includes: the generated servers/fsd/fsd-impl.s.
 
 

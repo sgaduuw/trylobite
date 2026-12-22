@@ -437,6 +437,26 @@ def named_crates(tryst: Tryst, root: Path) -> dict[str, Path]:
     }
 
 
+# What tryst/tryfs/layout.tst is written from: the Makefile's rule for it
+# has the same three prerequisites.
+LAYOUT_TOOL = ROOT / "tools" / "layout-tst"
+LAYOUT_FROM = (ROOT / "include" / "layout.s", LAYOUT_TOOL, ROOT / "tools" / "fs.py")
+
+
+def ensure_layout(root: Path) -> None:
+    """Write tryst/tryfs/layout.tst under root if it is missing or older than
+    what it is written from. It is generated and git ignores it, so a clean
+    checkout has none, and the compiler refuses a tryfs without it: the
+    Makefile writes it first, but a build that is not run by make (pytest's,
+    the tool's own) would fail on it."""
+    layout = root / "tryst" / "tryfs" / "layout.tst"
+    if layout.exists() and all(
+        layout.stat().st_mtime >= source.stat().st_mtime for source in LAYOUT_FROM
+    ):
+        return
+    run([sys.executable, str(LAYOUT_TOOL), str(layout)])
+
+
 def build_tryst(name: str, out: Path, root: Path = ROOT) -> Path:
     """The server's Tryst section, from the source root's tryst/, checked as
     the Rust translation is. The compiler runs in the root, so that the
@@ -450,10 +470,11 @@ def build_tryst(name: str, out: Path, root: Path = ROOT) -> Path:
         raise BuildError(
             "no detrytus command: run tools/install-detrytus, or set DETRYTUS"
         )
+    named = named_crates(tryst, root)
+    if "tryfs" in named:
+        ensure_layout(root)
     crates = [
-        arg
-        for crate, path in named_crates(tryst, root).items()
-        for arg in ("--crate", f"{crate}={path}")
+        arg for crate, path in named.items() for arg in ("--crate", f"{crate}={path}")
     ]
     with tempfile.TemporaryDirectory() as work:
         raw = Path(work) / f"{name}.s"
