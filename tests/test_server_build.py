@@ -58,7 +58,7 @@ def test_each_rust_server_has_its_own_work_directory():
 @pytest.fixture
 def built(monkeypatch):
     """What a run of server.main asked build for: (server name, out,
-    source root)."""
+    source root, checks)."""
     asked = []
     monkeypatch.setattr(server, "build", lambda *args: asked.append(args))
     return asked
@@ -66,16 +66,18 @@ def built(monkeypatch):
 
 def test_a_bare_run_builds_the_file_server(built):
     assert server.main([]) == 0
-    assert built == [("fsd", server.SERVERS["fsd"].out, server.ROOT)]
+    assert built == [("fsd", server.SERVERS["fsd"].out, server.ROOT, False)]
 
 
 def test_a_run_names_its_server_and_where_to_write(built):
     assert server.main(["--server", "ipd", "-o", "x.s"]) == 0
-    assert built == [("ipd", Path("x.s"), server.ROOT)]
+    assert built == [("ipd", Path("x.s"), server.ROOT, False)]
     assert server.main(["--server", "ipd"]) == 0
-    assert built[-1] == ("ipd", server.SERVERS["ipd"].out, server.ROOT)
+    assert built[-1] == ("ipd", server.SERVERS["ipd"].out, server.ROOT, False)
     assert server.main(["--tryst-root", "elsewhere"]) == 0
-    assert built[-1] == ("fsd", server.SERVERS["fsd"].out, Path("elsewhere"))
+    assert built[-1] == ("fsd", server.SERVERS["fsd"].out, Path("elsewhere"), False)
+    assert server.main(["--checks"]) == 0
+    assert built[-1] == ("fsd", server.SERVERS["fsd"].out, server.ROOT, True)
 
 
 def test_an_unknown_server_is_refused(built):
@@ -95,6 +97,19 @@ def test_a_source_root_is_a_tryst_servers_alone(built):
 def test_build_refuses_a_source_root_for_a_rust_server(tmp_path):
     with pytest.raises(BuildError, match="ipd is Rust"):
         server.build("ipd", tmp_path / "x.s", root=tmp_path)
+    assert not (tmp_path / "x.s").exists()
+
+
+def test_checks_are_a_tryst_servers_alone(built):
+    # detrytus tryst's debug asserts: a Rust server has none to build in.
+    with pytest.raises(SystemExit):
+        server.main(["--server", "ipd", "--checks"])
+    assert built == []
+
+
+def test_build_refuses_checks_for_a_rust_server(tmp_path):
+    with pytest.raises(BuildError, match="ipd is Rust"):
+        server.build("ipd", tmp_path / "x.s", checks=True)
     assert not (tmp_path / "x.s").exists()
 
 

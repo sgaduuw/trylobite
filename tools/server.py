@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
 """Build the compiled part of a server of the kernel image (docs/kernel.md).
 
-    tools/server.py [--server {fsd,ipd}] [--tryst-root DIR] [-o FILE]
+    tools/server.py [--server {fsd,ipd}] [--tryst-root DIR] [--checks] [-o FILE]
                     servers/fsd/fsd-tryst.s from tryst/fsd (the default), or
                     servers/ipd/ipd-rust.s from servers/ipd
 
 The file server is Tryst: `detrytus tryst` builds tryst/fsd as a section
 (detrytus docs/tryst.md, section 28), its names under the server's prefix,
 with the Tryst tryfs it names; --tryst-root gives it another source root,
-as the tests do. The IP server is Rust: cargo builds its crate, the crates
-it uses and core for detrytus's Rust target, and `detrytus ll` translates
-their LLVM IR into assembly, only the server's entry (ipd_main) and what it
-calls. The server's assembly (servers/fsd/fsd.s, servers/ipd/ipd.s)
-includes the result in its program's section, after its start code and
-runtime. Either build fails if the deepest chain of calls could take more
-stack than the server maps at boot (stack_budget).
+as the tests do. --checks builds it with its debug asserts, which any other
+build leaves out (`detrytus tryst --checks`, tryst.md section 9), and says
+so on the section's first line (CHECKS_LINE). The IP server is Rust:
+cargo builds its crate, the crates it uses and core for detrytus's Rust
+target, and `detrytus ll` translates their LLVM IR into assembly, only the
+server's entry (ipd_main) and what it calls. The server's assembly
+(servers/fsd/fsd.s, servers/ipd/ipd.s) includes the result in its
+program's section, after its start code and runtime. Either build fails if
+the deepest chain of calls could take more stack than the server maps at
+boot (stack_budget).
 
 A program of the image shares the build's one symbol table with the
 kernel and every other program (AGENTS.md), and the kernel's Rust has
@@ -462,14 +465,17 @@ def check_stack(text: str, server: Server) -> int:
     return depth
 
 
-def build(name: str, out: Path, root: Path = ROOT) -> Path:
+def build(name: str, out: Path, root: Path = ROOT, checks: bool = False) -> Path:
     """The server's compiled code, written to out: its Tryst section or its
-    Rust translation. root, the source root, is a Tryst server's alone."""
+    Rust translation. root, the source root, and checks, the debug asserts,
+    are a Tryst server's alone."""
     server = SERVERS[name]
     if isinstance(server, TrystServer):
-        return build_tryst(server, out, root)
+        return build_tryst(server, out, root, checks)
     if root != ROOT:
         raise BuildError(f"{name} is Rust: a source root is a Tryst server's")
+    if checks:
+        raise BuildError(f"{name} is Rust: checks are a Tryst server's")
     return build_rust(server, out)
 
 
@@ -526,10 +532,19 @@ def ensure_layout(root: Path) -> None:
     run([sys.executable, str(LAYOUT_TOOL), str(layout)])
 
 
-def build_tryst(server: TrystServer, out: Path, root: Path = ROOT) -> Path:
+# The first line of a section built with its debug asserts. The compiler's
+# output does not say, and the Makefile reads this to build the section
+# again when FSD_CHECKS asks for the other kind.
+CHECKS_LINE = "# Built with --checks: the debug asserts are in."
+
+
+def build_tryst(
+    server: TrystServer, out: Path, root: Path = ROOT, checks: bool = False
+) -> Path:
     """The server's Tryst section, from the source root's tryst/, checked as
-    the Rust translation is. The compiler runs in the root, so that the
-    paths it writes into its comments are the root's own."""
+    the Rust translation is, with its debug asserts if checks. The compiler
+    runs in the root, so that the paths it writes into its comments are the
+    root's own."""
     binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
     if binary is None:
         raise BuildError(
@@ -545,10 +560,11 @@ def build_tryst(server: TrystServer, out: Path, root: Path = ROOT) -> Path:
         raw = Path(work) / f"{server.name}.s"
         command = [binary, "tryst", str(server.root), *crates]
         command += ["--section", server.prefix.rstrip("$"), "-S", "-o", str(raw)]
+        command += ["--checks"] if checks else []
         run(command, cwd=root)
         text = raw.read_text()
     check_stack(text, server)
-    out.write_text(text)
+    out.write_text(f"{CHECKS_LINE}\n{text}" if checks else text)
     return out
 
 
@@ -564,14 +580,21 @@ def main(argv: list[str] | None = None) -> int:
         "(default: the repository)",
     )
     parser.add_argument(
+        "--checks",
+        action="store_true",
+        help="for a Tryst server, build its debug asserts in",
+    )
+    parser.add_argument(
         "-o", type=Path, help="where (default: the server's out, in its directory)"
     )
     args = parser.parse_args(argv)
     server = SERVERS[args.server]
     if args.tryst_root is not None and not isinstance(server, TrystServer):
         parser.error(f"{args.server} is Rust: --tryst-root is a Tryst server's")
+    if args.checks and not isinstance(server, TrystServer):
+        parser.error(f"{args.server} is Rust: --checks is a Tryst server's")
     try:
-        build(args.server, args.o or server.out, args.tryst_root or ROOT)
+        build(args.server, args.o or server.out, args.tryst_root or ROOT, args.checks)
     except BuildError as e:
         print(f"tools/server.py: {e}", file=sys.stderr)
         return 1

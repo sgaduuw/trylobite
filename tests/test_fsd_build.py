@@ -251,13 +251,23 @@ def callers_of(text: str, callee: str) -> set[str]:
 
 
 def test_the_server_does_not_count_the_block_sets(tmp_path):
-    # The Rust checks Fs::settle's counts in debug builds only: the server
-    # must not pay for the walk on every changing call.
+    # Fs::settle's counts are debug asserts: the server must not pay for
+    # the walk on every changing call.
     out = tmp_path / "fsd-tryst.s"
     server.build("fsd", out)
     text = out.read_text()
     assert "fs$tryfs$fs.Fs.settle" in text
     assert callers_of(text, "bits.Bits.count") == set()
+    assert not text.startswith(server.CHECKS_LINE)
+
+
+def test_a_build_with_checks_counts_the_block_sets_in_settle(tmp_path):
+    out = tmp_path / "fsd-tryst.s"
+    server.build("fsd", out, checks=True)
+    text = out.read_text()
+    assert text.startswith(server.CHECKS_LINE + "\n")
+    counting = callers_of(text, "bits.Bits.count")
+    assert any("fs$tryfs$fs.Fs.settle" in f for f in counting), counting
 
 
 def test_the_file_server_is_checked_by_its_sections_symbols():
@@ -313,16 +323,39 @@ def test_a_layout_older_than_what_it_is_written_from_is_written_again(tmp_path):
 
 
 def make(*args: str) -> str:
-    """What make would run."""
+    """What make would run, with FSD_CHECKS as args say: a checks run of
+    the suite has it in the environment, which make would read too."""
+    env = {k: v for k, v in os.environ.items() if k != "FSD_CHECKS"}
     done = subprocess.run(
         ["make", "-n", *args],
         cwd=ROOT,
+        env=env,
         capture_output=True,
         text=True,
         timeout=120,
     )
     assert done.returncode == 0, done.stderr
     return done.stdout
+
+
+def test_make_builds_the_file_server_with_checks_when_asked():
+    build = "tools/server.py --server fsd --checks -o servers/fsd/fsd-tryst.s"
+    assert build in make("-B", "kernel", "FSD_CHECKS=1")
+
+
+@pytest.mark.parametrize(
+    "built_with, asked, again",
+    [(False, "", False), (False, "1", True), (True, "", True), (True, "1", False)],
+)
+def test_a_section_built_the_other_way_is_built_again(
+    tmp_path, built_with, asked, again
+):
+    # Newer than all it is built from, so only the setting can remake it.
+    section = tmp_path / "fsd-tryst.s"
+    first = server.CHECKS_LINE + "\n" if built_with else ""
+    section.write_text(first + "# Compiled by detrytus tryst\n")
+    ran = make(f"FSD_TRYST={section}", f"FSD_CHECKS={asked}", str(section))
+    assert ("tools/server.py --server fsd" in ran) is again, ran
 
 
 def test_make_builds_the_file_server_from_tryst_for_the_kernel_and_the_disk():

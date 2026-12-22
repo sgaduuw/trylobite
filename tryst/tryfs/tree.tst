@@ -198,8 +198,8 @@ impl[S: Store] Fs[S] {
     // Put an item of key `k` and value `v`, in place of one of that key if
     // there is one. Never an inline value: those are sized in their leaf
     // (size_value), and one put back from an Item would lose every word
-    // past VALUE_MAX. The Rust checks it in debug builds only; Tryst has
-    // no debug-only check, so it is checked in every build.
+    // past VALUE_MAX. The Rust checks it in debug builds only; every build
+    // checks it here, at one compare, and panic_put_inline.tst holds it.
     pub fn put(inout self, k: Key, v: [Word]) -> Result[(), Word] {
         if k.kind() == K_INLINE {
             panic("an inline value is never put: it would be cut to an Item's");

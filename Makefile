@@ -77,7 +77,10 @@
 # docs/filesystem.md), DISK its file
 # name, and NET the network (user, loop, udp:LOCAL,PEER, or empty for
 # none). RAM_PAGES gives make run that many pages of RAM instead of
-# detrytus' default (59,049). Building the Rust programs needs rustup,
+# detrytus' default (59,049). FSD_CHECKS=1 (any value but none) builds the
+# file server with its debug asserts (tools/server.py --checks), which a
+# build without leaves out entirely; FSD_CHECKS=1 uv run pytest tests
+# against that server too. Building the Rust programs needs rustup,
 # which installs the Rust that rust-toolchain.toml pins
 # (tools/toolchain.py), and so does the kernel: build kernel/trykern.s,
 # servers/ipd/ipd-rust.s and servers/fsd/fsd-tryst.s (make kernel) before
@@ -90,6 +93,7 @@ BLOCKS ?= 243
 DISK ?= disk.img
 NET ?= user
 RAM_PAGES ?=
+FSD_CHECKS ?=
 
 KERNEL_RUST := kernel/trykern.s
 KERNEL_SOURCES := $(shell find kernel/rust -type f -not -path '*/target/*') crates/trystd/build.rs include/layout.s
@@ -114,7 +118,7 @@ SOURCES := $(shell find lib crates include tryst/trystd -type f -not -path '*/ta
 # What the kernel on the disk is built from.
 BOOT_SOURCES := shell.s $(wildcard firmware/*.s kernel/*.s servers/*/*.s examples/*.s) $(KERNEL_RUST) $(SERVERS_BUILT)
 
-.PHONY: all disk kernel run benchmark fsbench tryst tryst-test tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-panics tryst-run-fsd tryst-carried tryst-escape clean clean-rust
+.PHONY: all disk kernel run benchmark fsbench tryst tryst-test tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-panics tryst-run-fsd tryst-carried tryst-escape clean clean-rust FORCE
 
 all: disk kernel
 
@@ -201,9 +205,16 @@ TRYST_PANIC_SOURCES := $(wildcard $(TRYST_TRYFS)/panic_*.tst)
 TRYST_PANICS := $(TRYST_PANIC_SOURCES:.tst=.dti)
 
 # The file server: tryst/fsd as a section of the kernel image
-# (tools/server.py), with the Tryst tryfs it names.
+# (tools/server.py), with the Tryst tryfs it names, and its debug asserts
+# with FSD_CHECKS. A section built with them says so on its first line
+# (tools/server.py's CHECKS_LINE), so one built the other way, by make or
+# by pytest, is built again rather than taken as up to date.
+FSD_CHECKED := $(if $(findstring Built with --checks: the debug asserts are in.,$(shell head -n 1 $(FSD_TRYST) 2>/dev/null)),1)
+ifneq ($(FSD_CHECKED),$(if $(FSD_CHECKS),1))
+$(FSD_TRYST): FORCE
+endif
 $(FSD_TRYST): $(wildcard tryst/fsd/*.tst) $(TRYST_SOURCES) $(TRYST_LAYOUT) tools/server.py detrytus.rev
-	tools/server.py --server fsd -o $@
+	tools/server.py --server fsd$(if $(FSD_CHECKS), --checks) -o $@
 
 # The file server's tests (tryst/fsd/tests.tst): its modules but the
 # root, compiled to assembly and assembled with tryst/fsd/host.s, which
