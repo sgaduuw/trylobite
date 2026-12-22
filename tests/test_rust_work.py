@@ -15,7 +15,8 @@ from tools import fs, toolchain
 from tools import kernel as kernel_rust
 from tools import server as server_rust
 
-FSD = server_rust.SERVERS["fsd"]
+# The one server built from Rust (the file server is Tryst).
+IPD = server_rust.SERVERS["ipd"]
 
 
 def test_two_checkouts_build_in_different_directories(tmp_path, monkeypatch):
@@ -75,7 +76,7 @@ def test_a_build_holds_its_directory_against_another(tmp_path, monkeypatch):
         fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)  # free again
 
 
-def test_the_kernels_and_file_servers_builds_have_directories_for_each_checkout(
+def test_the_kernels_and_ip_servers_builds_have_directories_for_each_checkout(
     tmp_path, monkeypatch
 ):
     """The same naming as the programs': a build of a checkout never
@@ -84,15 +85,15 @@ def test_the_kernels_and_file_servers_builds_have_directories_for_each_checkout(
     monkeypatch.setattr(kernel_rust, "ROOT", tmp_path / "one")
     monkeypatch.setattr(server_rust, "ROOT", tmp_path / "one")
     monkeypatch.setattr(fs, "ROOT", tmp_path / "one")
-    one = (kernel_rust.work_dir(), server_rust.work_dir(FSD), fs.rust_work_dir())
+    one = (kernel_rust.work_dir(), server_rust.work_dir(IPD), fs.rust_work_dir())
     assert len(set(one)) == 3
     monkeypatch.setattr(kernel_rust, "ROOT", tmp_path / "two")
     monkeypatch.setattr(server_rust, "ROOT", tmp_path / "two")
     monkeypatch.setattr(fs, "ROOT", tmp_path / "two")
-    two = (kernel_rust.work_dir(), server_rust.work_dir(FSD), fs.rust_work_dir())
+    two = (kernel_rust.work_dir(), server_rust.work_dir(IPD), fs.rust_work_dir())
     assert not set(one) & set(two)
     assert kernel_rust.work_dir().name.startswith("trylobite-kernel-")
-    assert server_rust.work_dir(FSD).name.startswith("trylobite-fsd-")
+    assert server_rust.work_dir(IPD).name.startswith("trylobite-ipd-")
 
 
 def test_a_kernel_build_holds_its_directory_against_another(tmp_path, monkeypatch):
@@ -153,11 +154,11 @@ def test_a_kernel_build_waits_for_its_directory(tmp_path, monkeypatch):
     )
 
 
-def test_a_file_server_build_waits_for_its_directory(tmp_path, monkeypatch):
+def test_an_ip_server_build_waits_for_its_directory(tmp_path, monkeypatch):
     monkeypatch.setattr(server_rust, "work_dir", lambda _server: tmp_path)
     build_waits_for_the_lock(
         tmp_path,
-        lambda: server_rust.build("fsd", tmp_path / "out.s"),
+        lambda: server_rust.build("ipd", tmp_path / "out.s"),
         monkeypatch,
         server_rust,
     )
@@ -204,13 +205,13 @@ def test_a_server_takes_this_builds_crates_not_newer_ones(tmp_path):
     started = time.time() - 1
     mine = {
         c: _ir(tmp_path, c, "a" * (i + 1), started - 100)
-        for i, c in enumerate(FSD.crates)
+        for i, c in enumerate(IPD.crates)
     }
-    for c in FSD.crates:
+    for c in IPD.crates:
         _ir(tmp_path, c, "ffff", started - 10)  # the other rustc's, newer
     messages = "\n".join(
-        _artifact(c, f"/t/lib{c}-{mine[c].stem.split('-')[1]}.rlib") for c in FSD.crates
+        _artifact(c, f"/t/lib{c}-{mine[c].stem.split('-')[1]}.rlib") for c in IPD.crates
     )
-    assert server_rust.pick_ir(FSD, tmp_path, messages, started) == [
-        mine[c] for c in FSD.crates
+    assert server_rust.pick_ir(IPD, tmp_path, messages, started) == [
+        mine[c] for c in IPD.crates
     ]

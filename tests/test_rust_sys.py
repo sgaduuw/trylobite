@@ -13,10 +13,10 @@ from tests.test_files import L, report, said
 from tests.test_signals import READY, RECV_WORD, SPAWN, WAIT, catch, child, kill, send
 from tools import server
 
-# The file as a server gets it, under a prefix no server has.
+# The file as a Rust server gets it, under a prefix no server has.
 SHARED = server.prefixed(
     server.SHARED.read_text(),
-    dataclasses.replace(server.SERVERS["fsd"], prefix="tt$"),
+    dataclasses.replace(server.SERVERS["ipd"], prefix="tt$"),
 )
 
 BIG = 2**33 + 5  # past an i32 both ways; putn prints up to 11 digits

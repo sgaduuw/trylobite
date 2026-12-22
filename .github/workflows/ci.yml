@@ -42,61 +42,6 @@ jobs:
         # images' runs do not interleave in the log.
         run: make -j4 --output-sync=target tryst-test
 
-  # The suite again, with the file server built from Rust (servers/fsd,
-  # FSD_IMPL=rust) in place of the Tryst one (tryst/fsd) that `test` runs:
-  # until the Rust one goes, each kernel image is built and tested apart,
-  # in a job of its own. The setup is `test`'s, with the
-  # same caches.
-  fsd-rust:
-    runs-on: ubuntu-latest
-    env:
-      FSD_IMPL: rust
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.3.3
-      - name: Toolchain
-        # The kernel's Rust and the programs the tests put on their disks.
-        run: rustup toolchain install
-      - name: Detrytus built before
-        id: detrytus
-        uses: actions/cache@v4
-        with:
-          path: ~/.detrytus
-          key: detrytus-${{ runner.os }}-${{ hashFiles('detrytus.rev', 'rust-toolchain.toml', 'tools/install-detrytus') }}
-      - name: Install detrytus
-        if: steps.detrytus.outputs.cache-hit != 'true'
-        run: tools/install-detrytus --root ~/.detrytus
-      - name: Use that detrytus
-        run: echo ~/.detrytus/bin >> "$GITHUB_PATH"
-      - name: Check detrytus
-        run: |
-          grep -qF "?rev=$(tr -d '[:space:]' < detrytus.rev)#$(tr -d '[:space:]' < detrytus.rev)" ~/.detrytus/.crates.toml
-          test "$(command -v detrytus)" = "$HOME/.detrytus/bin/detrytus"
-          detrytus --version
-      - run: uv sync
-      - name: Build the kernel with the Rust file server
-        run: make kernel
-      - name: Programs built before
-        # As in `test`: the same key, so either job's programs serve both.
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/trylobite
-          key: programs-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'crates/**', 'include/**', 'tests/*.rs', 'tests/*.s', 'tests/*.tc', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
-          restore-keys: programs-
-      - name: Test
-        # The whole suite, as `test` runs it on the Tryst file server: a
-        # change to fsd's behaviour is made in both sources, and every test
-        # that reaches the file server (devices, spawn, fsck, init) checks
-        # both.
-        run: uv run pytest -n auto --dist worksteal
-      - name: Keep damaged disks
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-failures-fsd-rust
-          path: test-failures/
-          if-no-files-found: ignore
-
   test:
     runs-on: ubuntu-latest
     steps:
@@ -130,7 +75,7 @@ jobs:
           test "$(command -v detrytus)" = "$HOME/.detrytus/bin/detrytus"
           detrytus --version
       - run: uv sync
-      - name: Build the kernel's Rust and the Tryst file server
+      - name: Build the kernel's Rust and the servers
         run: make kernel
       - name: trystd's host tests
         run: cargo test

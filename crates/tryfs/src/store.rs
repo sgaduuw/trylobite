@@ -1,7 +1,7 @@
 //! Where blocks live while the filesystem works on them.
 //!
-//! A [`Store`] holds copies of blocks in slots: the file server's slots
-//! are its block windows, the host's are a whole disk image in memory.
+//! A [`Store`] holds copies of blocks in slots: fsck's slots are its block
+//! windows, the host's are a whole disk image in memory.
 //! The filesystem asks for a block by number ([`Store::load`]) and then
 //! reads and writes its words through the slot it gets back. A slot
 //! stays the block's through the next three loads at least: the tree
@@ -91,7 +91,8 @@ pub trait Store {
 
     /// (Of the hooks that follow and `find`: a store may note state in them
     /// though they take `&self` or `&mut self` as they do; the file server's
-    /// slot arrays live in its own memory, which these calls write.)
+    /// slot arrays, which the Tryst port's store keeps through the same
+    /// hooks, live in its own memory, which these calls write.)
     ///
     /// A store that keeps an index of the leaf in slot `s` is told, just
     /// before node::insert puts an item of `size` words in at `pos`

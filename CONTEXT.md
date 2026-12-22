@@ -20,7 +20,7 @@ domain term or changes what one means updates this list.
 - **Block window**: a page of a process's at `V_BLOCK + PAGE * k`, for
   k below `NWIN` (9), made with `SYS_WINDOW`; disk calls copy a block
   into or out of one. The file server keeps its block cache in its
-  windows (`servers/fsd/src/win.rs`).
+  windows (`tryst/fsd/win.tst`).
 - **Calling slots**: a server's `PCB_CALL_LO` to `PCB_CALL_HI`, the
   slots that hold every process waiting in a call to it while
   `PCB_CALLERS` counts any; `call` keeps them and `receive` walks only
@@ -72,7 +72,7 @@ domain term or changes what one means updates this list.
   the child's ids: its record is the arguments, their length and a
   run-as record at `SA_RUNAS`, which the server hands the kernel's
   `spawnas` from inside its own buffer; naming any id is root's
-  (`Server::spawnfas`, `servers/fsd/src/lib.rs`; trystd's
+  (`Server::spawnfas`, `tryst/fsd/lib.tst`; trystd's
   `process::spawn_file_as`). Prose calls it `spawnfas`, so that
   `spawnas` means the kernel's call.
 - **Held block, the hold**: a block freed by the last commit, or used
@@ -111,7 +111,7 @@ domain term or changes what one means updates this list.
   `FS_SLOT_CAP` (1,092) items; none on the disk (`servers/fsd/fs_find.s`,
   "Slot arrays for fsd's leaves" below). `fs_find` binary-searches it,
   and walks a leaf of more items.
-- **Window residency number**: `Win::id` in fsd's `win.rs`, a number from one
+- **Window residency number**: `Win::id` in fsd's `win.tst`, a number from one
   counter, given to each block put in a block window and kept when `copy_to`
   moves the same leaf to another block; the slot array's record stores the one
   it was built for. Not the tree's generation (the **Leaf cursor** entry), which
@@ -239,7 +239,8 @@ domain term or changes what one means updates this list.
 - **trystd**: the system library every Rust program depends on, with
   std's names over the kernel's calls (`crates/trystd`).
 - **tryfs**: the filesystem format as one `no_std` crate, shared by the
-  file server and the host tool (`crates/tryfs`).
+  host tool and fsck (`crates/tryfs`), and its port to Tryst, which the
+  file server runs (`tryst/tryfs`), kept in step by hand.
 - **trysvc**: the service-file reader as one `no_std` crate,
   `crates/trysvc`, shared by svcd and svctl so that what one starts and
   the other reports cannot disagree about a file (`parse`, `valid_name`,
@@ -252,8 +253,8 @@ domain term or changes what one means updates this list.
 - **trysys**: the system calls of trylobite's Rust as one `no_std`
   crate, `crates/trysys`, over trynum's `Word` and the entry
   `syscall` in `lib/rust-sys.s`: a call's number and arguments go as
-  six whole words at `tp`, and a0 to a5 come back there (#241). fsd
-  makes its calls through it; trystd and ipd follow.
+  six whole words at `tp`, and a0 to a5 come back there (#241). The
+  Rust fsd made its calls through it first; trystd and ipd do.
 - **Twin, `_w` form**: the ternary-typed form of a library function,
   field accessor or constant whose old form has a binary integer in it
   (`process::id_w` beside `process::id`). Both have their own bodies
@@ -9481,10 +9482,11 @@ for the same protocol, disk format and permission rules, and it is the
 default: `FSD_IMPL` is `tryst`, and `servers/fsd/fsd.s` includes it
 through the generated `servers/fsd/fsd-impl.s`. The Rust fsd stays, built
 by `FSD_IMPL=rust` and by a CI job of its own (`fsd-rust`, the whole
-suite), until the owner removes it; until then a change to fsd's
-behaviour is made in both, as tryfs's is (AGENTS.md). The kernel image
-is the one that differs: the guest's tests run against either, and the
-suite passes on both. What changed shape, and why:
+suite), until the owner removes it (done the same day: The Rust fsd
+removed, below); until then a change to fsd's behaviour is made in both,
+as tryfs's is (AGENTS.md). The kernel image is the one that differs:
+the guest's tests run against either, and the suite passes on both.
+What changed shape, and why:
 
 - A mode is a binary set, which the Rust reads as trynum's `B32` with
   binary operators and Tryst has none of. Bit k of a mode is the digit
@@ -9550,10 +9552,61 @@ count: without it tryfs's test disks overflowed the image, so the server
 could not link.
 
 **Left open.** Removing the Rust fsd is the owner's call. The hand-kept
-parity between the two grows with every change until it is made.
+parity between the two grows with every change until it is made. (Made:
+The Rust fsd removed, below.)
 
 **Tests.** The suite on both builds (`uv run pytest -n auto --dist
 worksteal`, and again with `FSD_IMPL=rust`: 2,737 passed, 1 skipped and 2
 xfailed each), `make tryst-test` (which has
 `tryst/fsd/tests.dti`: the mode arithmetic against the Rust's table, and
 `who`, `win` and `sys`), and `tests/test_fsd_build.py` for the build.
+
+### 2026-12-22 · The Rust fsd removed
+
+**Why.** With the Tryst file server the default, the Rust one was kept
+only as an alternative, and every change to fsd's behaviour had to be
+made twice and tested twice (the `fsd-rust` CI job ran the whole suite
+on it). The Tryst server is also the better of the two on every measure
+taken (fsd in Tryst, above, all at detrytus 4190fab):
+
+| | Rust fsd | Tryst fsd |
+|---|---:|---:|
+| `make fsbench` create (2,000 entries), steps | 155,279,290 | 125,849,540 |
+| image, trytes | 79,233 | 70,458 |
+| deepest call chain, trytes of stack | 11,871 | 5,838 |
+
+**Decision.** One fsd, in Tryst. Gone: `servers/fsd/src` with its
+`Cargo.toml` and `Cargo.lock`, the Makefile's `FSD_IMPL` and the
+generated `servers/fsd/fsd-impl.s` it chose through, the `fsd-rust` job,
+the tests of the switch, and `tests/test_fsd_calls.py`, which read the
+Rust translation's calls. `servers/fsd/fsd.s` includes the Tryst host
+assembly and the section directly. What stayed, and why:
+
+- `servers/fsd` keeps its name and its assembly: `fsd.s` (start code,
+  `fs_clock`, the buffers the section names as `extern static`s),
+  `fs_find.s` and `fs_sum.s` (leaves the section calls), `fs_tryst.s`
+  and `fs_tcopy.s` (the host's part for Tryst). It is the server's
+  directory of `servers/` as every image program has one, and
+  `tryst/fsd` the source, as `crates/` holds the IP server's crates; a
+  move would rename the host assembly for no gain.
+- The memcpy, memmove, memset, memcmp and bcmp only the Rust
+  translation called went (`fs_copy.s` among them). `servers/ipd/ip_rt.s`
+  had a copy of them, kept alike by a test; the bare-machine copy cases
+  (once `tests/test_fsd_copy.py`) now run on `ip_rt.s` itself as
+  `tests/test_ip_rt.py`, so the IP server's copies stay tested.
+- `crates/tryfs` stays whole: the host's disk tool and `sbin/fsck` build
+  on it, and the Tryst port is held to it, so a format change is still
+  made in both. Its `Store` hooks that only the Rust server overrode
+  (`find`, `verify_items`, `item_added` and its kin, `trytes`,
+  `sum_words`) stay too: their defaults are what fsck and the host tool
+  run, the port's store overrides the same hooks, and keeping the two
+  copies module for module is what makes carrying a change by hand
+  tractable. Taking them out is a refactor of its own.
+- `tools/server.py` describes each server by its one source
+  (`TrystServer` for fsd, `RustServer` for ipd), so the stack check
+  reads the section as it reads a translation, and the Rust walk's own
+  tests moved to the IP server.
+
+**Tests.** `make clean`, `make kernel`, then the suite (`uv run pytest
+-n auto --dist worksteal`), and the cargo tests of the crates whose
+comments or build script changed.

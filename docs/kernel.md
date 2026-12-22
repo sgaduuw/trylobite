@@ -1487,9 +1487,9 @@ permissions, owners and times, nested directories with `.` and `..`,
 and files reached by path through file descriptors, all kept in one
 copy-on-write B-tree ([`docs/filesystem.md`](filesystem.md)). The
 kernel knows nothing of it: a process, the **file server**
-(`tryst/fsd` in Tryst on `tryst/tryfs`, or `servers/fsd` in Rust on the
-`crates/tryfs` crate that the host's disk tool shares, with
-`servers/fsd/fsd.s` the start of either), reads it into its block
+(`tryst/fsd`, in Tryst on `tryst/tryfs`, the port of the `crates/tryfs`
+crate that the host's disk tool builds on, with `servers/fsd/fsd.s` its
+start), reads it into its block
 windows and answers `call`s to open files and to make and
 remove files and directories, and descriptor calls to read, write and
 list what was opened, keeping each open file and each process's current

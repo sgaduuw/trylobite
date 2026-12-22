@@ -1,5 +1,6 @@
 //! tryfs: make and change trylobite filesystem images on the host, with
-//! crates/tryfs, the code the file server runs (docs/filesystem.md).
+//! crates/tryfs, the format the file server's Tryst port is held to
+//! (docs/filesystem.md).
 //! tools/fs.py drives it; tests and `make` reach it through that.
 //!
 //!     tryfs new IMAGE BLOCKS [DISK_BLOCKS]   a new, empty filesystem

@@ -1,9 +1,7 @@
 # The Tryst file server's copy and fill, alone in a file so that a test
-# image can assemble them without the server (tryst/fsd/host.s): the
-# Tryst build's include, fsd-impl.s, names it after fs_tryst.s
-# (tools/server.py, write_impl). tryst/fsd/sys.tst names them as extern
-# fns in place of fsd.s's fs$memmove and fs$memset, whose `$` names Tryst
-# cannot write.
+# image can assemble them without the server (tryst/fsd/host.s):
+# servers/fsd/fsd.s includes it after fs_tryst.s. tryst/fsd/sys.tst names
+# them as extern fns.
 
         .compress
 

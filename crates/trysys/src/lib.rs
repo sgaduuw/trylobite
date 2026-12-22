@@ -5,8 +5,8 @@
 //! a0 to a5 there. Rust stores and loads them with detrytus' word
 //! builtins, so nothing is cut to 32 bits on the way, and a call a
 //! caught signal cut short is made again before it comes back here. The
-//! servers (fsd, ipd) and trystd share this crate; each server's start
-//! code points `tp` at six words of its own before its first call.
+//! IP server and trystd share this crate; a server's start code points
+//! `tp` at six words of its own before its first call.
 
 #![no_std]
 

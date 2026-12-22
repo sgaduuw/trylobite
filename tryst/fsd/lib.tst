@@ -1,7 +1,8 @@
-// The file server (docs/filesystem.md) in Tryst: servers/fsd/src/lib.rs
-// ported, built as a section of the kernel image (tools/server.py --tryst,
-// FSD_IMPL=tryst, the default) beside the Rust. Its entry is fsd_main,
-// which servers/fsd/fsd.s calls as it calls the Rust one's. A process that owns
+// The file server (docs/filesystem.md) in Tryst: the Rust server's lib.rs
+// (servers/fsd/src, removed 2026-12-22) ported, built as a section of the
+// kernel image (tools/server.py). Its entry is fsd_main, which
+// servers/fsd/fsd.s calls. "The Rust" in these files is that server, the
+// shape a port kept or left, and why. A process that owns
 // the filesystem on the disk and answers other processes' calls to open,
 // read, write, make and remove its files and directories. The filesystem
 // itself is tryst/tryfs, the port of crates/tryfs; this is the protocol

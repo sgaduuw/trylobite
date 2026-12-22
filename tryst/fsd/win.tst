@@ -1,4 +1,4 @@
-// servers/fsd/src/win.rs's counterpart: the file server's store, its
+// The Rust server's win.rs's counterpart: the file server's store, its
 // NWIN block windows, which the disk server reads blocks into and writes
 // them from, a call each on the disk's descriptor, DISK_FD, which init
 // lets only the file server inherit (include/layout.s). They are a

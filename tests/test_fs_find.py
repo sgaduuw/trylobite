@@ -760,7 +760,7 @@ def test_an_array_of_another_leaf_is_not_used_though_no_call_dropped_it() -> Non
     """A missed drop: the window's leaf is another, with the same N_COUNT
     and N_USED and items of other sizes (a pair of values swapped), so
     that the count and used checks see nothing; its residency number, which the
-    Rust gives each leaf put in a window, is another, and that is all
+    server gives each leaf put in a window, is another, and that is all
     there is to see."""
     vlens = [0, 2, 1, 0, 3, 1, 0, 2]
     a = [((1, 1, i), v) for i, v in enumerate(vlens)]
@@ -781,8 +781,8 @@ def test_an_array_of_another_leaf_is_not_used_though_no_call_dropped_it() -> Non
 
 
 def test_slot_verify_writes_no_other_record_for_a_leaf_with_a_count_below_0() -> None:
-    """A count of -2^32 + n reads as n to fsd's 32-bit usize, so the Rust
-    check of the header passes it; the assembly must refuse it itself, or
+    """A count of -2^32 + n read as n to the Rust fsd's 32-bit usize, so its
+    check of the header passed it; the assembly must refuse it itself, or
     its walk keeps an entry for each of n items in the next window's record
     (or past the last, for the last window). From Granny's review."""
     for count in (-(2**32) + 1500, -(2**32) + 300, 1500):  # the last: a control
@@ -899,11 +899,11 @@ def run_program(body: str, data: str) -> int:
 
 
 def test_a_residency_that_will_not_match_is_walked_not_answered() -> None:
-    """What sys::find (win.rs's caller) relies on: when fs_slot_verify's
+    """What sys::find (win.tst's caller) relies on: when fs_slot_verify's
     array is for another residency than fs_find's (a number cut to 32 bits
     on one side, say), fs_find keeps saying 1, and a k of NWIN walks, to the
-    right answer. The Rust that makes the third call is not run here (the
-    bare machine cannot run it): see sys.rs find."""
+    right answer. The Tryst that makes the third call is not run here (the
+    bare machine cannot run it): see sys.tst find."""
     items = some_items()
     words, _ = leaf_words(items)
     rows = question_rows(items, all_keys(items, 10))

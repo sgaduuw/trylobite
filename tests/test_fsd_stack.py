@@ -55,13 +55,16 @@ def test_the_file_server_has_its_stack_pages_from_boot():
 
 
 def chain(depth: int) -> str:
-    """A translation whose one chain of calls takes depth trytes: the
-    entry's frame and its callee's."""
-    return f"""
-fsd_main:
+    """A section whose one chain of calls takes depth trytes: the entry's
+    frame and its callee's, under the headers Tryst writes."""
+    return f"""# fn fsd_main, x.tst:1
+fs$fsd_main:
         addi  sp, sp, -366
-        call  f
-f:
+        call  fs$f
+        ret
+
+# fn f, x.tst:2
+fs$f:
         addi  sp, sp, -{depth - 366}
         ret
 """
@@ -70,7 +73,7 @@ f:
 def test_the_build_fits_the_deepest_call_in_the_stack_mapped_at_boot():
     # Down to the lowest word fs_main's store maps, V_USER - 9840 -
     # FS_STACK_PAGES * PAGE, less the assembly's largest frame, which the
-    # translation's frames leave out.
+    # section's frames leave out.
     leaf = server.asm_leaf([p.read_text() for p in FSD.asm])
     budget = 9840 + L["FS_STACK_PAGES"] * L["PAGE"] - leaf
     assert server.stack_budget(FSD) == budget
@@ -82,7 +85,7 @@ def test_the_build_fits_the_deepest_call_in_the_stack_mapped_at_boot():
 
 
 def test_the_largest_assembly_frame_is_kept_off_the_stack():
-    # A frame the translation cannot see: the largest of the assembly's,
+    # A frame the compiled code cannot see: the largest of the assembly's,
     # however many functions there are and however a frame is made.
     fsd = "fs_a:\n        addi  sp, sp, -3\n        ret\n"
     more = "fs_b:\n        addi  sp, sp, -12\n        addi  sp, sp, -6\n        ret\n"
@@ -126,13 +129,13 @@ def pages_and_free(pages: str, free: str) -> str:
 
 
 def test_the_deepest_call_takes_no_page():
-    # The Rust build's deepest chain when this was written (tools/server.py's
-    # stack_depth) is a rename that replaces a file with extents, which go:
-    # rename_into, drop_link, free_data, then the tree's put. The Tryst
-    # build's is a write down through Fs::put to the disk call; the page
-    # check below holds for either, but it drives the Rust one's chain.
+    # A rename that replaces a file with extents, which go: rename_into,
+    # drop_link, free_data, then the tree's put. It was the deepest chain
+    # of the Rust server this was written for (tools/server.py's
+    # stack_depth); the Tryst server's is a write down through Fs::put to
+    # the disk call, and the page check below holds for any call.
     # Reading a tryte from each of ten blocks first makes all NWIN block
-    # windows, which are made as blocks come in (win.rs), so that a page
+    # windows, which are made as blocks come in (win.tst), so that a page
     # the rename takes could only be its stack's; the heap is the server's
     # from its start.
     assert L["NWIN"] < 10
@@ -173,41 +176,3 @@ info:   .words SYSINFO / 3
     assert len(made.free_blocks()) == free_blocks + 2  # b's extent freed
     assert more_pages == 0  # the server's pages, its stack's among them
     assert less_free == 0  # and the machine's free pages
-
-
-def through_a_pointer(depth: int) -> str:
-    """fsd_main calls f, which calls g only through a pointer, g's
-    address in data as the translation writes a vtable."""
-    return f"""
-fsd_main:
-        addi  sp, sp, -366
-        call  f
-f:
-        addi  sp, sp, -6
-        lw    t4, 0(a0)
-        jalr  ra, 0(t4)
-        addi  sp, sp, 6
-        ret
-g:
-        addi  sp, sp, -{depth - 372}
-        addi  sp, sp, {depth - 372}
-        ret
-vtable:
-        .tryte (g) % 256, (g) / 256 % 256, (g) / 65536 % 256, (g) / 16777216 % 256
-"""
-
-
-def test_a_call_through_a_pointer_counts_against_the_stack():
-    stack = server.stack_budget(FSD)
-    with pytest.raises(BuildError):
-        server.check_stack(through_a_pointer(stack + 3), FSD)
-    assert server.check_stack(through_a_pointer(stack), FSD) == stack
-    # Any entry of a vtable's line, not only its first.
-    shallow = (
-        through_a_pointer(stack + 3).replace(
-            ".tryte (g) % 256,", ".tryte (h) % 256, (h) / 256 % 256, (g) % 256,"
-        )
-        + "h:\n        ret\n"
-    )
-    with pytest.raises(BuildError):
-        server.check_stack(shallow, FSD)

@@ -1,6 +1,6 @@
 // mode.tst's and who.tst's arithmetic held to the Rust's binary reading
 // of a mode, row for row: mode_table.tst, which a program on the host
-// wrote once from servers/fsd/src/lib.rs's own functions over trynum's
+// wrote once from the Rust server's own functions over trynum's
 // B32. Every mode a mode can be (0 to MODE_MAX), and words no mode can
 // be, either side of 32 bits. A module of the test image's root
 // (tests.tst) alone, so that the server's section, which stores every

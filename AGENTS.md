@@ -35,7 +35,7 @@ unclear, that is a detrytus change, made there, not worked around here.
 ```sh
 tools/install-detrytus
 uv sync
-make kernel      # kernel/trykern.s, the servers' Rust (servers/*/*-rust.s) and the Tryst fsd (servers/fsd/fsd-tryst.s)
+make kernel      # kernel/trykern.s, the IP server's Rust (servers/ipd/ipd-rust.s) and the Tryst fsd (servers/fsd/fsd-tryst.s)
 uv run pytest    # builds both itself first
 uv run ruff check tests tools
 uv run ruff format --check tests tools
@@ -80,7 +80,9 @@ checkout (`tools/toolchain.py`, `work_dir`), about 1.9 GB each, which
 nothing removes: run `make clean-rust` before removing a worktree. (The
 older `trylobite-rust-<uid>*`, `trylobite-kernel-<uid>` and
 `trylobite-fsd-<uid>` directories, with no checkout digest in the name,
-are not used any more and can be deleted.)
+are not used any more and can be deleted, and nor is a checkout's
+`trylobite-fsd-*` one since the file server stopped being Rust, which
+`make clean-rust` still removes.)
 
 Judge each check by its exit status, run on its own, never through a
 pipe.
@@ -273,33 +275,27 @@ pipe.
   `LOOKUP_WAIT` when it may start before its server, and checks the
   version. Never give a server a fixed process number.
 - **Files are the file server's, not the kernel's.** The server is a
-  program that registers as `fs`, with two sources: `tryst/fsd` (Tryst,
-  the default) and `servers/fsd` (Rust, `FSD_IMPL=rust`). Until the Rust
-  fsd goes, a behaviour change is made in both, and CI builds and tests
-  both. A file call is a `SYS_CALL` to the process `lookup` gives
-  (trystd keeps it in `sys::FS`; tests write `CALL_FS`, which
-  `tests/kernel.py` expands, and pass `files=True` to `run`). The format
-  itself is the `crates/tryfs` crate, which the host's disk tool
-  (`tools/rust/tryfs`, run by `tools/fs.py`) shares, so a format change
-  is made there, with its cargo tests (`cargo test --release
-  --features std` in `crates/tryfs`). Until the Rust copy goes, the
-  same change is made in its Tryst port, `tryst/tryfs`, with the test
-  carried from the Rust one, and `make tryst-test` run: the two are
-  kept in step by hand (CONTEXT.md, tryfs in Tryst), and a Tryst test
-  of the same name keeps passing against an unchanged port.
-  `tools/server.py` builds the Rust source with `detrytus ll` into
-  `servers/fsd/fsd-rust.s` and the Tryst one with `detrytus tryst` into
-  `servers/fsd/fsd-tryst.s` (neither committed); `servers/fsd/fsd.s`
-  includes the generated `servers/fsd/fsd-impl.s`, which names the files
-  of the one `FSD_IMPL` picks, after its start code and leaves. `make
-  kernel` builds both; the tests build the Rust one and, unless
-  `FSD_IMPL=rust`, the Tryst one, once per run with the kernel
-  (`tests/conftest.py`). The Rust source's system calls go through
-  `crates/trysys`, in whole words, over `lib/rust-sys.s`'s entry, which
-  `tools/server.py` puts ahead of the translation; `fs_main` points `tp`
-  at the entry's six words. The Tryst source's go through `fs_syscall`
-  (`servers/fsd/fs_tryst.s`).
-  The server shares its build's symbol table, so its translated labels
+  program that registers as `fs`, written in Tryst, `tryst/fsd` (the
+  Rust one it replaced is gone: CONTEXT.md, 2026-12-22). A file call is
+  a `SYS_CALL` to the process `lookup` gives (trystd keeps it in
+  `sys::FS`; tests write `CALL_FS`, which `tests/kernel.py` expands, and
+  pass `files=True` to `run`). The format itself is the `crates/tryfs`
+  crate, which the host's disk tool (`tools/rust/tryfs`, run by
+  `tools/fs.py`) and `sbin/fsck` build on, and its Tryst port,
+  `tryst/tryfs`, which the server runs: a format change is made in both,
+  with the crate's cargo tests (`cargo test --release --features std` in
+  `crates/tryfs`), the test carried to the port, and `make tryst-test`
+  run. The two are kept in step by hand (CONTEXT.md, tryfs in Tryst),
+  and a Tryst test of the same name keeps passing against an unchanged
+  port. `tools/server.py` builds the server with `detrytus tryst` into
+  `servers/fsd/fsd-tryst.s` (not committed), a section with no start
+  code, which `servers/fsd/fsd.s` includes after its start code, its
+  leaves and its buffers; `make kernel` builds it, and the tests once
+  per run with the kernel (`tests/conftest.py`). Its system calls go
+  through `fs_syscall` (`servers/fsd/fs_tryst.s`), a call in `a0` to
+  `a5` as the kernel takes it, with what comes back past `a0` left in
+  the six words `fs_main` points `tp` at.
+  The server shares its build's symbol table, so its compiled labels
   all start with `fs$`, its assembly ones with `fs_` (but `tryst_panic`,
   which the Tryst section calls by that name: `fs_tryst.s` says why). Its
   image is
@@ -311,9 +307,9 @@ pipe.
   `tools/server.py` refuses a build whose image outgrows that or whose
   deepest call chain outgrows the stack mapped at boot (a call through
   a pointer counted against every function whose address the
-  translation stores), so that no page is taken mid-call: keep op
-  methods `#[inline(never)]`, paths on the stack only in the call that
-  uses them, and no recursion but the mount's walk. Every call that changes the disk is a transaction
+  compiled code stores), so that no page is taken mid-call: keep paths
+  on the stack only in the call that uses them, and no recursion but the
+  mount's walk. Every call that changes the disk is a transaction
   (`Fs::commit` or `Fs::abort`): change only through tryfs, and never
   reply before the commit.
 - **Devices are their drivers', not the kernel's.** The disk server,

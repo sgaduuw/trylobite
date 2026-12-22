@@ -1,36 +1,27 @@
 #!/usr/bin/env python3
-"""Build the Rust part of a server of the kernel image (docs/kernel.md).
+"""Build the compiled part of a server of the kernel image (docs/kernel.md).
 
-    tools/server.py [--server {fsd,ipd}] [-o FILE]
-                    servers/fsd/fsd-rust.s from servers/fsd (the default), or
+    tools/server.py [--server {fsd,ipd}] [--tryst-root DIR] [-o FILE]
+                    servers/fsd/fsd-tryst.s from tryst/fsd (the default), or
                     servers/ipd/ipd-rust.s from servers/ipd
-    tools/server.py --tryst [--tryst-root DIR] [-o FILE]
-                    servers/fsd/fsd-tryst.s from tryst/fsd, the file server
-                    in Tryst (detrytus docs/tryst.md, a server section)
-    tools/server.py --include {rust,tryst} [-o FILE]
-                    servers/fsd/fsd-impl.s, which servers/fsd/fsd.s includes:
-                    the one translation it takes (FSD_IMPL, the Makefile's)
 
-cargo builds the crate, the crates it uses and core for detrytus's Rust
-target, and `detrytus ll` translates their LLVM IR into assembly, only
-the server's entry (fsd_main, ipd_main) and what it calls. The server's
-assembly (servers/fsd/fsd.s, servers/ipd/ipd.s) includes the result in its
-program's section, after its start code and runtime. The build fails if
-the deepest chain of calls could take more stack than the server maps at
-boot (stack_budget).
-
-The file server has two sources: servers/fsd in Rust and tryst/fsd in Tryst,
-which `detrytus tryst` builds as a section of the same prefix (detrytus
-docs/tryst.md, section 28), and the same budget checks it. FSD_IMPL (tryst,
-the default, or rust) says which of the two servers/fsd/fsd.s includes,
-through the generated servers/fsd/fsd-impl.s.
+The file server is Tryst: `detrytus tryst` builds tryst/fsd as a section
+(detrytus docs/tryst.md, section 28), its names under the server's prefix,
+with the Tryst tryfs it names; --tryst-root gives it another source root,
+as the tests do. The IP server is Rust: cargo builds its crate, the crates
+it uses and core for detrytus's Rust target, and `detrytus ll` translates
+their LLVM IR into assembly, only the server's entry (ipd_main) and what it
+calls. The server's assembly (servers/fsd/fsd.s, servers/ipd/ipd.s)
+includes the result in its program's section, after its start code and
+runtime. Either build fails if the deepest chain of calls could take more
+stack than the server maps at boot (stack_budget).
 
 A program of the image shares the build's one symbol table with the
 kernel and every other program (AGENTS.md), and the kernel's Rust has
 core's functions and runtime helpers of the same names: so every name
-the translation defines, and the runtime functions it calls (memcpy and
-the rest, which the server's assembly provides), get the server's prefix
-(`fs$`, `ip$`).
+the Rust translation defines, and the runtime functions it calls (memcpy
+and the rest, which the server's assembly provides), get the server's
+prefix (`ip$`), as the Tryst compiler gives the section's (`fs$`).
 """
 
 from __future__ import annotations
@@ -42,9 +33,10 @@ import shutil
 import sys
 import tempfile
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
+from typing import ClassVar
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -62,87 +54,78 @@ SHARED = ROOT / "lib" / "rust-sys.s"
 
 
 @dataclass(frozen=True)
-class Tryst:
-    """A server's Tryst source, built by `detrytus tryst` as a section."""
+class Server:
+    """A server of the kernel image, as its build is checked: what the stack
+    walk needs, whichever language the server is in."""
+
+    name: str
+    out: Path  # the compiled code, which the server's assembly includes
+    # The root of the compiled code, as the output names it: what the
+    # assembly calls.
+    entry: str
+    prefix: str  # on every name the compiled code defines
+    asm: tuple[Path, ...]  # the assembly the compiled code calls (leaves, runtime)
+    # Functions that call themselves, and how deep they may go: a name is
+    # matched as part of the output's symbol.
+    recursive: dict[str, int]
+    # The stack pages below its own that the server maps at boot
+    # (include/layout.s).
+    stack_pages_symbol: str
+    # Whether a function begins after a `# fn` header, as in Tryst's
+    # output, where a function's own labels look like any other symbol,
+    # not at every label that is not a local one, as in the translation's.
+    by_header: ClassVar[bool] = False
+
+
+@dataclass(frozen=True)
+class RustServer(Server):
+    """A server in Rust, translated by `detrytus ll`."""
+
+    crate: Path  # its Rust crate
+    crates: tuple[str, ...]  # whose IR is translated: the crate, what it uses, core
+
+
+@dataclass(frozen=True)
+class TrystServer(Server):
+    """A server in Tryst, built by `detrytus tryst` as a section."""
 
     # Paths relative to the source root (the repository's, unless the tool is
     # given another), so that the comments the compiler writes name them, and
     # the output is the same wherever the checkout is.
     root: Path  # the section's root file
-    out: Path  # the section, which the server's assembly includes
     # The crates the compiler is told of (--crate NAME=PATH), each only when
     # the source names it (named_crates).
     crates: dict[str, Path]
-    # The assembly the section calls that the Rust server does not: the host's
-    # tryst_panic and system call, and the copy and fill.
-    asm: tuple[Path, ...]
-    # What the server's assembly includes (FSD_IMPL): the Rust translation
-    # alone, or this section with its assembly.
-    include: Path
-    # Functions that call themselves, and how deep they may go.
-    recursive: dict[str, int]
+    by_header: ClassVar[bool] = True
 
 
-@dataclass(frozen=True)
-class Server:
-    crate: Path  # its Rust crate
-    out: Path  # the translation, which the server's assembly includes
-    entry: str  # what the assembly calls, and the root of the translation
-    prefix: str  # on every name the translation defines
-    crates: tuple[str, ...]  # whose IR is translated: the crate, what it uses, core
-    asm: tuple[Path, ...]  # the assembly the translation calls (leaves, runtime)
-    # Functions that call themselves, and how deep they may go.
-    recursive: dict[str, int]
-    # The stack pages below its own that the server maps at boot
-    # (include/layout.s).
-    stack_pages_symbol: str
-    tryst: Tryst | None = None
-    # Whether a function begins after a `# fn` header, as in Tryst's
-    # output, where a function's own labels look like any other symbol,
-    # not at every label that is not a local one, as in the translation's.
-    by_header: bool = False
-
-    @property
-    def name(self) -> str:
-        return self.crate.name
-
-
-# Each server keeps its crate, its assembly and the translation in its
-# directory of servers/.
+# Each server keeps its assembly and its compiled code in its directory of
+# servers/, and the IP server its crate.
 SERVERS_DIR = ROOT / "servers"
 
-SERVERS = {
-    # tryfs's mount walks the tree, which is at most DEPTH (tree.rs) levels.
-    # servers/fsd/fsd.s includes fs_sum.s, fs_find.s and fs_copy.s.
-    "fsd": Server(
-        crate=SERVERS_DIR / "fsd",
-        out=SERVERS_DIR / "fsd" / "fsd-rust.s",
-        entry="fsd_main",
+SERVERS: dict[str, RustServer | TrystServer] = {
+    # servers/fsd/fsd.s includes fs_sum.s, fs_find.s, fs_tryst.s (the host's
+    # tryst_panic and system call) and fs_tcopy.s (the copy and fill).
+    "fsd": TrystServer(
+        name="fsd",
+        root=Path("tryst/fsd/lib.tst"),
+        out=SERVERS_DIR / "fsd" / "fsd-tryst.s",
+        crates={"tryfs": Path("tryst/tryfs/lib.tst")},
+        entry="fs$fsd_main",
         prefix="fs$",
-        crates=("fsd", "tryfs", "trysys", "trynum", "core"),
         asm=tuple(
             SERVERS_DIR / "fsd" / f
-            for f in ("fsd.s", "fs_sum.s", "fs_find.s", "fs_copy.s")
+            for f in ("fsd.s", "fs_sum.s", "fs_find.s", "fs_tryst.s", "fs_tcopy.s")
         ),
-        recursive={"4walk": 8},
+        # The mount's walk of the tree, at most tryfs's DEPTH (8) deep, under
+        # the symbol Tryst gives Fs::walk for the windows (`Fs.walk$`, not
+        # Fs.walk_path_with's).
+        recursive={"Fs.walk$": 8},
         stack_pages_symbol="FS_STACK_PAGES",
-        tryst=Tryst(
-            root=Path("tryst/fsd/lib.tst"),
-            out=SERVERS_DIR / "fsd" / "fsd-tryst.s",
-            crates={"tryfs": Path("tryst/tryfs/lib.tst")},
-            asm=(
-                SERVERS_DIR / "fsd" / "fs_tryst.s",
-                SERVERS_DIR / "fsd" / "fs_tcopy.s",
-            ),
-            include=SERVERS_DIR / "fsd" / "fsd-impl.s",
-            # The mount's walk of the tree, at most tryfs's DEPTH (8) deep
-            # as the Rust's, under the symbol Tryst gives Fs::walk for the
-            # windows (`Fs.walk$`, not Fs.walk_path_with's).
-            recursive={"Fs.walk$": 8},
-        ),
     ),
     # servers/ipd/ipd.s includes ip_sum.s, ip_copy.s, ip_order.s and ip_rt.s.
-    "ipd": Server(
+    "ipd": RustServer(
+        name="ipd",
         crate=SERVERS_DIR / "ipd",
         out=SERVERS_DIR / "ipd" / "ipd-rust.s",
         entry="ipd_main",
@@ -169,12 +152,12 @@ def asm_leaf(texts: list[str]) -> int:
     return max((n for t in texts for n in functions(t)[0].values()), default=0)
 
 
-def work_dir(server: Server) -> Path:
+def work_dir(server: RustServer) -> Path:
     """This checkout's directory for the server's crates' cargo target."""
     return toolchain.work_dir(server.name, root=ROOT)
 
 
-def project(server: Server) -> Path:
+def project(server: RustServer) -> Path:
     """The server's crate as cargo builds it: in the work directory, with
     its manifest naming the crates beside it through `root`
     (toolchain.link_root), so that the build does not depend on where the
@@ -198,7 +181,7 @@ def project(server: Server) -> Path:
     return where
 
 
-def rust_ir(server: Server) -> list[Path]:
+def rust_ir(server: RustServer) -> list[Path]:
     """The LLVM IR of the server's crates and of core."""
     cargo = shutil.which("cargo")
     if cargo is None:
@@ -226,7 +209,9 @@ def rust_ir(server: Server) -> list[Path]:
     return pick_ir(server, release, messages, started)
 
 
-def pick_ir(server: Server, release: Path, messages: str, started: float) -> list[Path]:
+def pick_ir(
+    server: RustServer, release: Path, messages: str, started: float
+) -> list[Path]:
     """The IR of the server's crates, in server.crates' order, from what
     cargo left in release: each of the hash cargo's messages name for this
     build, as the kernel's (kernel.pick_ir, #198); the server's own crate,
@@ -332,7 +317,8 @@ def pointer_calls(
     # translation writes as data (a dyn's vtable, every entry of a line):
     # count each as its callee. Not seen: a function's address taken with
     # `la`, or (in the Rust translation) a tail call through a register
-    # (`jalr zero, 0(reg)`); it has neither today (checked 2026-12-03).
+    # (`jalr zero, 0(reg)`); the IP server's translation has neither
+    # (checked 2026-12-22).
     taken = {
         name
         for line in re.findall(r"^\s*\.tryte\b.*$", text, re.M)
@@ -476,8 +462,19 @@ def check_stack(text: str, server: Server) -> int:
     return depth
 
 
-def build(name: str, out: Path) -> Path:
+def build(name: str, out: Path, root: Path = ROOT) -> Path:
+    """The server's compiled code, written to out: its Tryst section or its
+    Rust translation. root, the source root, is a Tryst server's alone."""
     server = SERVERS[name]
+    if isinstance(server, TrystServer):
+        return build_tryst(server, out, root)
+    if root != ROOT:
+        raise BuildError(f"{name} is Rust: a source root is a Tryst server's")
+    return build_rust(server, out)
+
+
+def build_rust(server: RustServer, out: Path) -> Path:
+    """The server's Rust, translated, checked and prefixed."""
     binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
     if binary is None:
         raise BuildError(
@@ -485,7 +482,7 @@ def build(name: str, out: Path) -> Path:
         )
     with toolchain.locked(work_dir(server)), tempfile.TemporaryDirectory() as work:
         ir = rust_ir(server)
-        raw = Path(work) / f"{name}.s"
+        raw = Path(work) / f"{server.name}.s"
         command = [binary, "ll", "--no-binary-float", "--root", server.entry]
         run([*command, *map(str, ir), "-o", str(raw)])
         text = raw.read_text()
@@ -495,32 +492,16 @@ def build(name: str, out: Path) -> Path:
     return out
 
 
-def tryst_checked(server: Server) -> Server:
-    """The server as its Tryst section is checked: the symbols are already
-    the server's (the compiler prefixes them), the host's panic hook is
-    assembly the stack leaves room for, and the section has its own
-    recursion bounds."""
-    tryst = server.tryst
-    assert tryst is not None, f"{server.name} has no Tryst source"
-    return replace(
-        server,
-        entry=server.prefix + server.entry,
-        asm=(*server.asm, *tryst.asm),
-        recursive=tryst.recursive,
-        by_header=True,
-    )
-
-
-def named_crates(tryst: Tryst, root: Path) -> dict[str, Path]:
+def named_crates(server: TrystServer, root: Path) -> dict[str, Path]:
     """The crates the section's sources name (`use tryfs::...`, `tryfs::fs::
     Fs`). Only the crates in use are told to the compiler, so that a source
     root that uses none (the tests' scratch ones, which have no tryst/tryfs)
     builds, and so that tryfs's generated layout.tst is written only for a
     source that needs it (ensure_layout)."""
-    sources = [p.read_text() for p in (root / tryst.root).parent.rglob("*.tst")]
+    sources = [p.read_text() for p in (root / server.root).parent.rglob("*.tst")]
     return {
         name: path
-        for name, path in tryst.crates.items()
+        for name, path in server.crates.items()
         if any(re.search(rf"\b{name}::", text) for text in sources)
     }
 
@@ -545,63 +526,30 @@ def ensure_layout(root: Path) -> None:
     run([sys.executable, str(LAYOUT_TOOL), str(layout)])
 
 
-def build_tryst(name: str, out: Path, root: Path = ROOT) -> Path:
+def build_tryst(server: TrystServer, out: Path, root: Path = ROOT) -> Path:
     """The server's Tryst section, from the source root's tryst/, checked as
     the Rust translation is. The compiler runs in the root, so that the
     paths it writes into its comments are the root's own."""
-    server = SERVERS[name]
-    tryst = server.tryst
-    if tryst is None:
-        raise BuildError(f"{name} has no Tryst source")
     binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
     if binary is None:
         raise BuildError(
             "no detrytus command: run tools/install-detrytus, or set DETRYTUS"
         )
-    named = named_crates(tryst, root)
+    named = named_crates(server, root)
     if "tryfs" in named:
         ensure_layout(root)
     crates = [
         arg for crate, path in named.items() for arg in ("--crate", f"{crate}={path}")
     ]
     with tempfile.TemporaryDirectory() as work:
-        raw = Path(work) / f"{name}.s"
-        command = [binary, "tryst", str(tryst.root), *crates]
+        raw = Path(work) / f"{server.name}.s"
+        command = [binary, "tryst", str(server.root), *crates]
         command += ["--section", server.prefix.rstrip("$"), "-S", "-o", str(raw)]
         run(command, cwd=root)
         text = raw.read_text()
-    check_stack(text, tryst_checked(server))
+    check_stack(text, server)
     out.write_text(text)
     return out
-
-
-IMPLS = ("rust", "tryst")
-
-
-def impl_of(environ: dict[str, str] | os._Environ[str] | None = None) -> str:
-    """Which file server the build includes, from FSD_IMPL."""
-    environ = os.environ if environ is None else environ
-    impl = environ.get("FSD_IMPL") or "tryst"
-    if impl not in IMPLS:
-        raise BuildError(f"FSD_IMPL is one of {', '.join(IMPLS)}, not {impl}")
-    return impl
-
-
-def write_impl(name: str, impl: str, path: Path | None = None) -> Path:
-    """The assembly the server's assembly includes for impl: the Rust
-    translation, or the Tryst section with the assembly it needs of the
-    host. Written only when it changes, so that the disk, which depends on
-    it, is not rebuilt for nothing."""
-    server = SERVERS[name]
-    tryst = server.tryst
-    if tryst is None:
-        raise BuildError(f"{name} has no Tryst source")
-    files = [server.out] if impl == "rust" else [*tryst.asm, tryst.out]
-    path = path or tryst.include
-    text = "".join(f'        .include "{f.name}"\n' for f in files)
-    if not path.exists() or path.read_text() != text:
-        path.write_text(text)
-    return path
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -609,35 +557,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--server", choices=SERVERS, default="fsd", help="which one (default fsd)"
     )
-    what = parser.add_mutually_exclusive_group()
-    what.add_argument(
-        "--tryst", action="store_true", help="build its Tryst section instead"
-    )
     parser.add_argument(
         "--tryst-root",
         type=Path,
-        default=ROOT,
-        help="with --tryst, the directory its tryst/ is in (default: the repository)",
-    )
-    what.add_argument(
-        "--include",
-        choices=IMPLS,
-        help="write the assembly its assembly includes: the Rust one's, or the Tryst's",
+        help="for a Tryst server, the directory its tryst/ is in "
+        "(default: the repository)",
     )
     parser.add_argument(
         "-o", type=Path, help="where (default: the server's out, in its directory)"
     )
     args = parser.parse_args(argv)
-    tryst = SERVERS[args.server].tryst
-    if (args.tryst or args.include) and tryst is None:
-        parser.error(f"{args.server} has no Tryst source")
+    server = SERVERS[args.server]
+    if args.tryst_root is not None and not isinstance(server, TrystServer):
+        parser.error(f"{args.server} is Rust: --tryst-root is a Tryst server's")
     try:
-        if args.include:
-            write_impl(args.server, args.include, args.o)
-        elif args.tryst:
-            build_tryst(args.server, args.o or tryst.out, args.tryst_root)
-        else:
-            build(args.server, args.o or SERVERS[args.server].out)
+        build(args.server, args.o or server.out, args.tryst_root or ROOT)
     except BuildError as e:
         print(f"tools/server.py: {e}", file=sys.stderr)
         return 1

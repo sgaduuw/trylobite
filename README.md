@@ -367,7 +367,7 @@ other processes send messages to:
 | Service | Name | Job |
 |---------|------|-----|
 | `servers/init/init.s` | | starts the services, then what `/etc/init` names, then the shell |
-| `tryst/fsd`, `servers/fsd` | `fs` | the filesystem: paths, directories, open files, starting programs (Tryst, the default, and the Rust it replaces) |
+| `tryst/fsd` | `fs` | the filesystem: paths, directories, open files, starting programs (in Tryst) |
 | `servers/diskd/diskd.s` | `disk` | drives the disk, for the file server alone |
 | `servers/consd/consd.s` | `console` | drives the console, and turns Ctrl-C and Ctrl-Z into signals |
 | `servers/piped/piped.s` | `pipe` | pipes |

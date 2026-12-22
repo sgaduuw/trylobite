@@ -1,10 +1,12 @@
-"""A Rust build comes out the same wherever the checkout is (#248).
+"""A build comes out the same wherever the checkout is (#248).
 
 Cargo hashes a path dependency outside the project's directory by its
 absolute path, and that hash goes into every symbol the crate defines. So
 the same commit built in two worktrees gave two images, and the program
 cache, keyed by contents alone, served one to the other. The builds name
 those crates through a link in the project (tools/toolchain.py link_root).
+The file server is Tryst, which the compiler builds from paths relative to
+the source root, and is held to the same.
 """
 
 import os
@@ -17,7 +19,16 @@ import pytest
 from tools import fs
 
 # What a build reads, so that a copy of the checkout is small.
-NEEDED = ("crates", "include", "lib", "tools", "servers", "kernel", "bin/hello")
+NEEDED = (
+    "crates",
+    "include",
+    "lib",
+    "tools",
+    "servers",
+    "kernel",
+    "tryst",
+    "bin/hello",
+)
 NEEDED_FILES = ("rust-toolchain.toml", "detrytus.rev")
 
 # Run in a copy of the checkout, printing a digest of what it builds. A
