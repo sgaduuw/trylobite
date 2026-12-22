@@ -12,6 +12,7 @@
 
 use tryfs::layout::MODE_SETGID;
 use tryfs::layout::MODE_SETUID;
+use tryfs::layout::MODE_STICKY;
 
 // 2^32: the first word past a binary set of 32 bits.
 pub const TWO_32: Word = 4294967296;
@@ -62,6 +63,12 @@ pub fn and(a: Word, b: Word) -> Word {
 // named bit such as MODE_SETGID): the digit mode / one % 2, in one
 // division where `any` walks the bits. The same answer as `any(mode,
 // one)`; the file server asks it of a mode on most calls.
+//
+// `one` is not checked: a set of several bits reads as some other digit
+// and 0 divides by zero, and a check on every call is steps the server
+// does not spend. Callers pass the named bits alone, which the test
+// `the_named_bits_are_single_bits` holds to be single ones: a new bit a
+// caller names goes in its list.
 pub fn has_one(mode: Word, one: Word) -> bool {
     bits(mode) / one % 2 == 1
 }
@@ -129,18 +136,38 @@ fn sets_meet_join_and_part() {
     assert_eq(shr(TWO_32 - 1, 31), 1);
 }
 
+// Whether `x` is one bit, as has_one takes it: a power of two, 1 to 2^31.
+fn is_single_bit(x: Word) -> bool {
+    x >= 1 && x < TWO_32 && and(x, x - 1) == 0
+}
+
+#[test]
+fn the_named_bits_are_single_bits() {
+    let named = [MODE_SETUID, MODE_SETGID, MODE_STICKY];
+    for i in 0..named.len() {
+        assert(is_single_bit(named[i]));
+    }
+    // The check tells one from none, from several, and from no mode.
+    assert(is_single_bit(1));
+    assert(is_single_bit(2147483648));
+    assert(!is_single_bit(0));
+    assert(!is_single_bit(6));
+    assert(!is_single_bit(SPECIAL));
+    assert(!is_single_bit(TWO_32));
+    assert(!is_single_bit(-1));
+}
+
 #[test]
 fn a_single_bit_asked_alone_agrees_with_the_set_walk() {
     let modes = [0, 1, 5, 511, 512, 1024, 2048, 3072, 3583, 4095, TWO_32 - 1,
                  2147483648, 2147483649, -1, -5, TWO_32, TWO_32 + 1024];
-    let mut one = 1;
     for k in 0..BITS {
+        let one = TWO_TO[k];
         for i in 0..modes.len() {
             let m = modes[i];
             assert_eq(has_one(m, one), any(m, one));
             assert_eq(without_one(m, one), without(m, one));
         }
-        one *= 2;
     }
 }
 

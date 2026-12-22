@@ -301,6 +301,43 @@ fn a_root_entry_reads_and_writes_each_field_at_its_offset() {
     assert(read_root(other, slot2, at) == r);
 }
 
+// Not in the Rust, where the entry's size is a constant the compiler
+// holds: RT_WORDS is include/layout.s's `RT_NAME + NAME_WORDS`, and
+// Tryst has no compile-time assertion to say so, so a test does. A table
+// entry is its fields, then its name, and the next entry begins where the
+// name ends: write_root fills every word of one and no word of a
+// neighbour.
+#[test]
+fn a_root_entry_is_its_fields_and_its_name_and_no_more() {
+    assert_eq(RT_NAME + NAME_WORDS, RT_WORDS);
+    assert_eq(RT_TIME + 2, RT_OWNER);
+    assert_eq(RT_OWNER + 1, RT_NAME);
+    let mut r = Root::empty();
+    r.kind = 1;
+    r.root = 1;
+    r.sum = 1;
+    r.origin = 1;
+    r.base = 1;
+    r.attach = 1;
+    r.made = Time { secs: 1, nanos: 1 };
+    r.owner = 1;
+    for i in 0..NAME_WORDS {
+        r.name[i] = 1;
+    }
+    let at = SB_TABLE + RT_WORDS;
+    let mut st = MemStore::new(2);
+    let s = st.load(0).unwrap();
+    // The precondition: a fresh store is all zeros around the entry.
+    assert_eq(st.word(s, at - 1), 0);
+    assert_eq(st.word(s, at + RT_WORDS), 0);
+    write_root(inout st, s, at, r);
+    for k in 0..RT_WORDS {
+        assert_eq(st.word(s, at + k), 1);
+    }
+    assert_eq(st.word(s, at - 1), 0);
+    assert_eq(st.word(s, at + RT_WORDS), 0);
+}
+
 #[test]
 fn the_boot_record_is_kept_through_commits() {
     let mut fs = new(20);

@@ -11,6 +11,13 @@
 # again. The message has nowhere to go: the server has no console.
 # Takes no stack.
 #
+# The name is bare, not under the server's prefix (fs$) as the section's
+# own are: the compiler's panic calls tryst_panic by that name and the
+# host supplies it (detrytus docs/tryst.md, section 28). A second Tryst
+# section in the same image would call this one, and a second host
+# definition of it would clash on the label, since an image has one
+# symbol table.
+#
 # The Rust reaches the kernel through lib/rust-sys.s, which the Tryst
 # build leaves out: a Tryst word is a whole register, so the call needs
 # no words at tp on the way in. fs_syscall is the extern fn
