@@ -132,8 +132,10 @@ SERVERS = {
             crates={"tryfs": Path("tryst/tryfs/lib.tst")},
             asm=(SERVERS_DIR / "fsd" / "fs_tryst.s",),
             include=SERVERS_DIR / "fsd" / "fsd-impl.s",
-            # Named when the port has a function that calls itself.
-            recursive={},
+            # The mount's walk of the tree, at most tryfs's DEPTH (8) deep
+            # as the Rust's, under the symbol Tryst gives Fs::walk for the
+            # windows (`Fs.walk$`, not Fs.walk_path_with's).
+            recursive={"Fs.walk$": 8},
         ),
     ),
     # servers/ipd/ipd.s includes ip_sum.s, ip_copy.s, ip_order.s and ip_rt.s.
