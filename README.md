@@ -348,6 +348,10 @@ disables them (`svctl ls all`, `svctl enable httpd`). Uncomment `login` in
 `/etc/init` to have the console ask who you are instead of handing you
 a root shell. Root has no password on a new disk.
 
+If `/etc/init` keeps the machine from starting, type `boot -s` at the
+`boot>` prompt: you get a root shell before `/etc/init` is read, and
+`exit` goes on with the boot.
+
 ## How it works
 
 trylobite is a **microkernel**. The kernel itself does only a few

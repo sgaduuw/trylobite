@@ -1649,9 +1649,22 @@ shell (Users): it asks who you are, and runs their shell; when that
 exits it asks again, and at the end of input (Ctrl-D at its prompt) it
 exits, which powers the machine off as the shell's exit does.
 
+**Single-user.** `boot -s` at detrytus' `boot> ` prompt (its
+docs/platform.md, Booting from a disk) has init start the shell before
+it reads `/etc/init`: root's, whatever `/etc/init` says of `login`, with
+the console, disk, file and pipe servers up and nothing else (no
+network, no `/dev/null`, no services). It is the way in when `/etc/init`
+is what is broken. Init says `init: single-user: exit the shell to go on
+with the boot`, and when the shell exits, it does: it reads `/etc/init`
+as it then is and boots as usual. The pipe server stays up, named there
+or not. The boot ROM leaves 1 in `a2`, the firmware leaves that alone,
+and the kernel gives it to init in `a0`; any other boot has 0 there.
+Nobody is asked for a password, so whoever can type at the boot prompt is
+root.
+
 Then:
 
-- When the shell exits, init exits with its code, and the machine
+- When the shell exits (but for single-user's), init exits with its code, and the machine
   powers off once only servers asleep in `receive` are left. A shell
   that faults or is killed is started again.
   Init ends the programs from `/etc/init` first, each with its process

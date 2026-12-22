@@ -6,7 +6,9 @@
 # Every hart runs it. Hart 0 starts here with a0 = 0 and enters the
 # kernel at kentry; the kernel starts the others here with a0 = the
 # kernel address to enter instead. Each enters with its hart number in
-# a1, since hartid is a ring +1 CSR the kernel cannot read.
+# a1, since hartid is a ring +1 CSR the kernel cannot read. Nothing here
+# touches a2: on hart 0 it is how detrytus' boot ROM was asked to boot
+# (its docs/platform.md, Booting from a disk), which kentry passes to init.
 #
 # Hart 0 comes here from the boot page. Booting from a disk, detrytus'
 # boot ROM loads the image's RAM pages and jumps to FW_BOOT, the boot
