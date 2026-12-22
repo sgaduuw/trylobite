@@ -9718,12 +9718,19 @@ the server runs them in a checks build:
 
 What stayed an `assert`, or unchecked, and why:
 
-- Mount's check that the root's inode is `ROOT_INO`, the Rust's other
-  `debug_assert!` in `fs.rs`, and `Tree::put`'s refusal of an inline
-  key, the Rust's `debug_assert!` in `tree.rs`: a compare each, kept in
-  every build. `panic_put_inline.tst`, built as a program without
-  checks, holds the second. Making them debug asserts would change the
-  shipped server; that is the owner's call.
+- `Fs::format`'s check that the first inode it makes is `ROOT_INO`, the
+  Rust's other `debug_assert!` in `fs.rs`, and `Tree::put`'s refusal of
+  an inline key, the Rust's `debug_assert!` in `tree.rs`: a compare
+  each, kept in every build, by the owner's decision. The format check
+  runs once per file system made, so a debug assert would save nothing.
+  The put check costs a compare against a put's descent and copies of
+  thousands of steps, and it stops a loss that would otherwise be
+  silent and written to disk: an inline value put back from an Item
+  keeps only its first VALUE_MAX words. `panic_put_inline.tst`, built
+  as a program without checks, holds it. The rule: a check whose cost
+  matters (settle's walk of every block) is a debug assert; a cheap
+  one, or one that guards against damage the disk would keep, stays an
+  `assert`, whatever the Rust had.
 - `has_one` and `without_one` (`tryst/fsd/mode.tst`) do not check that
   their bit is a single one, for the steps; the test
   `the_named_bits_are_single_bits` holds what callers pass. A debug
