@@ -35,7 +35,8 @@ FAILURES = Path(os.environ.get("TRYLOBITE_FAILURES") or kernel.ROOT / "test-fail
 def pytest_configure(config):
     """Build kernel/trykern.s, which include/kernel.s includes
     (tools/kernel.py), and the servers' Rust, servers/fsd/fsd-rust.s, which
-    servers/fsd/fsd.s includes (tools/server.py), once, before any test. In a
+    servers/fsd/fsd.s includes (tools/server.py), once, before any test, and
+    with FSD_IMPL=tryst the Tryst file server instead of that one's Rust. In a
     parallel run (pytest -n, pytest-xdist) the first process builds them,
     and every program the tests use (those of bin/, sbin/ and tests/,
     which tests/kernel.py keeps built; `prebuild` makes them in
@@ -52,6 +53,13 @@ def pytest_configure(config):
         for name, server in server_rust.SERVERS.items():
             if server.crate.exists():  # ipd's has to be written first
                 server_rust.build(name, server.out)
+        # The file server servers/fsd/fsd.s includes: FSD_IMPL's, the Rust
+        # one unless it says tryst (tools/server.py, write_impl).
+        impl = server_rust.impl_of()
+        fsd = server_rust.SERVERS["fsd"]
+        if impl == "tryst":
+            server_rust.build_tryst("fsd", fsd.tryst.out)
+        server_rust.write_impl("fsd", impl)
     except kernel_rust.BuildError as e:
         pytest.exit(f"cannot build the kernel's or a server's Rust: {e}", returncode=1)
     if config.getoption("numprocesses", None):

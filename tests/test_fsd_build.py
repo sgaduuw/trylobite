@@ -1,0 +1,312 @@
+"""The file server in Tryst, as a build (tools/server.py --tryst, the
+Makefile's FSD_IMPL): the Tryst translation gets the stack check the Rust
+one has, and FSD_IMPL says which of the two servers/fsd/fsd.s includes."""
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from tools import fs, server
+from tools.kernel import BuildError
+
+ROOT = server.ROOT
+FSD = server.SERVERS["fsd"]
+SERVER_PY = ROOT / "tools" / "server.py"
+
+
+@pytest.fixture
+def harts() -> int:
+    """Overrides tests/conftest.py's: a build has nothing to do with the
+    machine's harts, so a second run would only repeat the first."""
+    return 1
+
+
+def run_tool(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(SERVER_PY), *args],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+
+
+def scratch(tmp_path: Path, source: str) -> Path:
+    """A source root with tryst/fsd/lib.tst the given source, for the tool's
+    --tryst-root: a fsd that is not the repository's."""
+    root = tmp_path / "root"
+    (root / "tryst" / "fsd").mkdir(parents=True)
+    (root / "tryst" / "fsd" / "lib.tst").write_text(source)
+    return root
+
+
+def test_the_tryst_fsd_builds_with_its_stack_checked(tmp_path):
+    out = tmp_path / "fsd-tryst.s"
+    done = run_tool("--tryst", "-o", str(out))
+    assert done.returncode == 0, done.stderr
+    text = out.read_text()
+    # A section (no start code), its entry under the server's prefix.
+    assert "\nfs$fsd_main:\n" in text
+    assert "\n_start:" not in text
+    # The tool's default is the file servers/fsd/fsd.s includes.
+    assert FSD.tryst.out == ROOT / "servers" / "fsd" / "fsd-tryst.s"
+
+
+def test_the_stack_check_fails_a_deep_tryst_fsd(tmp_path):
+    # One local of more than the stack mapped at boot, under fsd_main.
+    over = server.stack_budget(FSD) // 3 + 1
+    root = scratch(
+        tmp_path,
+        f"""
+fn deep(n: Word) -> Word {{
+    let buf: [Word; {over}] = [n; {over}];
+    buf[n]
+}}
+
+pub fn fsd_main() -> Word {{
+    deep(3)
+}}
+""",
+    )
+    done = run_tool("--tryst", "--tryst-root", str(root), "-o", str(tmp_path / "x.s"))
+    assert done.returncode == 1
+    assert "may take" in done.stderr
+    assert "fs$fsd_main -> fs$deep" in done.stderr
+    assert not (tmp_path / "x.s").exists()
+
+
+def test_a_tryst_fsd_that_recurses_without_a_bound_fails_the_build(tmp_path):
+    root = scratch(
+        tmp_path,
+        """
+fn down(n: Word) -> Word {
+    if n < 1 { return 0; }
+    down(n - 1) + 1
+}
+
+pub fn fsd_main() -> Word {
+    down(3)
+}
+""",
+    )
+    done = run_tool("--tryst", "--tryst-root", str(root), "-o", str(tmp_path / "x.s"))
+    assert done.returncode == 1
+    assert "recurses without a bound: fs$down" in done.stderr
+
+
+def test_the_stack_walk_reads_what_tryst_writes(tmp_path):
+    # A function's own labels (loops, branches, its return) are not
+    # functions: a call after one is still the function's, and a jump to
+    # one is no call. The chain runs through f, past its loop, to g.
+    root = scratch(
+        tmp_path,
+        """
+fn g(n: Word) -> Word {
+    let buf: [Word; 100] = [n; 100];
+    buf[n]
+}
+
+fn f(n: Word) -> Word {
+    let mut s = 0;
+    for i in 0..n {
+        if i > 3 { s = s + i; } else { s = s - 1; }
+    }
+    s + g(n)
+}
+
+pub fn fsd_main() -> Word {
+    f(3)
+}
+""",
+    )
+    out = tmp_path / "x.s"
+    server.build_tryst("fsd", out, root=root)
+    depth, chain = server.stack_depth(out.read_text(), server.tryst_checked(FSD))
+    assert chain == ["fs$fsd_main", "fs$f", "fs$g"]
+    assert depth > 300  # g's hundred words alone
+
+
+def test_a_tryst_label_is_a_function_only_after_its_header():
+    # Tryst's own labels are the function's name and $1, $oob, $ret: the
+    # same shape as an instance's mangled name, so the header, not the
+    # label, says where a function begins.
+    text = """# Compiled by detrytus tryst from x.tst: docs/tryst.md, docs/abi.md.
+
+# fn a, x.tst:1
+fs$a:
+        addi  sp, sp, -9
+fs$a$1:
+        call  fs$b
+        j     fs$a$1
+fs$a$ret:
+        ret
+
+# fn b, x.tst:2
+fs$b:
+        addi  sp, sp, -6
+        ret
+
+.fs$tryst$str$1:.tryte 1, 2
+        .nocompress
+"""
+    frames, calls = server.functions(text, by_header=True)
+    assert frames == {"fs$a": 9, "fs$b": 6}
+    assert calls["fs$a"] == {"fs$b"}
+    # The Rust translation has no such headers: every label but its local
+    # ones is a function, as before.
+    frames, _ = server.functions("a:\n        addi  sp, sp, -9\nb:\n        ret\n")
+    assert frames == {"a": 9, "b": 0}
+
+
+def test_the_tryst_server_is_checked_by_its_own_symbols():
+    t = server.tryst_checked(FSD)
+    assert t.entry == "fs$fsd_main"
+    assert t.by_header
+    assert FSD.by_header is False  # the Rust translation's checks are as they were
+    # The panic hook the section calls is assembly the stack leaves room for.
+    assert set(FSD.tryst.asm) <= set(t.asm)
+    assert server.stack_budget(t) <= server.stack_budget(FSD)
+
+
+def test_the_ip_server_has_no_tryst_build():
+    assert server.SERVERS["ipd"].tryst is None
+    done = run_tool("--server", "ipd", "--tryst")
+    assert done.returncode != 0
+    assert "ipd" in done.stderr
+
+
+def test_a_crate_is_named_to_the_compiler_when_the_source_names_it(tmp_path):
+    root = scratch(tmp_path, "pub fn fsd_main() {}\n")
+    assert server.named_crates(FSD.tryst, root) == {}
+    (root / "tryst" / "fsd" / "more.tst").write_text("use tryfs::fs::Fs;\n")
+    assert server.named_crates(FSD.tryst, root) == {
+        "tryfs": Path("tryst/tryfs/lib.tst")
+    }
+
+
+# What servers/fsd/fsd.s includes: the generated servers/fsd/fsd-impl.s.
+
+
+def test_fsd_impl_selects_the_include(tmp_path):
+    rust = tmp_path / "rust.s"
+    tryst = tmp_path / "tryst.s"
+    server.write_impl("fsd", "rust", rust)
+    server.write_impl("fsd", "tryst", tryst)
+    assert rust.read_text() == '        .include "fsd-rust.s"\n'
+    # The Tryst server's panic hook goes with it, and only with it.
+    assert tryst.read_text() == (
+        '        .include "fs_tryst.s"\n        .include "fsd-tryst.s"\n'
+    )
+
+
+def test_fsd_impl_is_rust_unless_the_environment_says_tryst():
+    assert server.impl_of({}) == "rust"
+    assert server.impl_of({"FSD_IMPL": ""}) == "rust"
+    assert server.impl_of({"FSD_IMPL": "tryst"}) == "tryst"
+    with pytest.raises(BuildError, match=r"FSD_IMPL.*nope"):
+        server.impl_of({"FSD_IMPL": "nope"})
+
+
+def test_the_include_is_written_only_when_it_changes(tmp_path):
+    # The disk depends on it: rewriting it would rebuild the disk.
+    path = tmp_path / "fsd-impl.s"
+    server.write_impl("fsd", "rust", path)
+    os.utime(path, (1, 1))
+    server.write_impl("fsd", "rust", path)
+    assert path.stat().st_mtime == 1
+    server.write_impl("fsd", "tryst", path)
+    assert path.stat().st_mtime > 1
+
+
+def test_the_tool_writes_the_include(tmp_path):
+    path = tmp_path / "fsd-impl.s"
+    done = run_tool("--include", "tryst", "-o", str(path))
+    assert done.returncode == 0, done.stderr
+    assert "fsd-tryst.s" in path.read_text()
+    assert run_tool("--include", "nope").returncode != 0
+
+
+def make(*args: str) -> str:
+    done = subprocess.run(
+        ["make", "-n", *args], cwd=ROOT, capture_output=True, text=True, timeout=120
+    )
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def test_make_builds_both_servers_and_names_the_chosen_one():
+    # -n -B: what a build would run, the files out of date or not.
+    everything = make("-B", "kernel")
+    assert "tools/server.py --server fsd" in everything
+    assert "tools/server.py --server fsd --tryst" in everything
+    assert "--include rust" in everything  # FSD_IMPL's default
+    assert "--include tryst" in make("-B", "kernel", "FSD_IMPL=tryst")
+    assert "--include rust" not in make("-B", "kernel", "FSD_IMPL=tryst")
+
+
+def test_the_disk_is_rebuilt_when_the_include_changes():
+    # A prerequisite of the disk, as the servers' Rust is: building it
+    # first is part of building the disk.
+    assert "tools/server.py --server fsd --include rust" in make("-B", "disk.img")
+
+
+# What the include does to the image: an image of the kernel (shell.s) with
+# each include, assembled in a copy of what shell.s reads.
+
+SHELL_NEEDS = ("firmware", "include", "kernel", "servers", "lib", "examples")
+
+
+@pytest.fixture(scope="module")
+def tree(tmp_path_factory):
+    where = tmp_path_factory.mktemp("image")
+    for name in SHELL_NEEDS:
+        shutil.copytree(
+            ROOT / name, where / name, ignore=shutil.ignore_patterns("target")
+        )
+    shutil.copy(ROOT / "shell.s", where / "shell.s")
+    return where
+
+
+def assemble(tree: Path, impl: str | None = None) -> subprocess.CompletedProcess:
+    """shell.s as an image; impl names which include servers/fsd/fsd.s has
+    (None: fsd.s with the Rust translation named directly, as it was)."""
+    fsd = tree / "servers" / "fsd"
+    if impl is None:
+        text = (ROOT / "servers" / "fsd" / "fsd.s").read_text()
+        (fsd / "fsd.s").write_text(
+            text.replace('.include "fsd-impl.s"', '.include "fsd-rust.s"')
+        )
+    else:
+        (fsd / "fsd.s").write_text((ROOT / "servers" / "fsd" / "fsd.s").read_text())
+        server.write_impl("fsd", impl, fsd / "fsd-impl.s")
+    image = tree / f"{impl}.dti"
+    done = subprocess.run(
+        ["detrytus", "asm", "shell.s", "-o", str(image)],
+        cwd=tree,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    done.image = image  # type: ignore[attr-defined]
+    return done
+
+
+def test_the_rust_image_is_the_same_whichever_way_fsd_s_names_it(tree):
+    server.build_tryst("fsd", tree / "servers" / "fsd" / "fsd-tryst.s")
+    before = assemble(tree, None)
+    after = assemble(tree, "rust")
+    assert before.returncode == 0, before.stderr
+    assert after.returncode == 0, after.stderr
+    assert before.image.read_bytes() == after.image.read_bytes()
+
+
+def test_the_tryst_stub_links_into_the_kernel_image(tree):
+    server.build_tryst("fsd", tree / "servers" / "fsd" / "fsd-tryst.s")
+    done = assemble(tree, "tryst")
+    assert done.returncode == 0, done.stderr
+    assert (tree / "tryst.dti").stat().st_size > 0
+    labels = fs.dti_metadata((tree / "tryst.dti").read_bytes())["labels"]
+    assert "fs$fsd_main" in labels and "tryst_panic" in labels

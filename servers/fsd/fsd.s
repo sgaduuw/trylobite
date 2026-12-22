@@ -4,8 +4,10 @@
 # servers/fsd over crates/tryfs, which the host's disk tool shares;
 # tools/server.py translates it into servers/fsd/fsd-rust.s, with the
 # system-call entry (lib/rust-sys.s) ahead of it, which this file
-# includes after the start code and runtime the Rust calls. It registers
-# as "fs", protocol FS_PROTOCOL, before it takes its first call.
+# includes after the start code and runtime the Rust calls (through
+# fsd-impl.s, which tools/server.py writes: with FSD_IMPL=tryst it names
+# the Tryst port, tryst/fsd, in its place). It registers as "fs",
+# protocol FS_PROTOCOL, before it takes its first call.
 #
 # Not a program on its own: a build includes it in a program's section.
 # Its image takes more than one page, which its first word says
@@ -91,7 +93,7 @@ fs_key:     .words KEY_MAX             # a key fs_find looks for
 fs_found:   .words 3                   # and what it found, and the window's generation
 fs_slots:   .words NWIN * FS_SLOT_STRIDE  # each window's slot array (fs_find.s)
 
-        .include "fsd-rust.s"
+        .include "fsd-impl.s"
 fs_end: .word 0                        # where the image ends
         .equ  FS_PAGES, 1 + (fs_end - V_USER - 9841 + PAGE - 1) / PAGE
         .assert FS_PAGES <= 1 + LEAF_HALF, "the file server's image takes more pages than an address space has"
