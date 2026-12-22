@@ -70,8 +70,8 @@ pub fn call(n: Word, args: [Word]) -> Word {
 
 // System call `n` with no arguments: its a0.
 pub fn call0(n: Word) -> Word {
-    let none: [Word; 0] = [];
-    call(n, none[..])
+    // SAFETY: as in `call`.
+    unsafe { fs_syscall(n, 0, 0, 0, 0, 0) }
 }
 
 // Argument `k` of a call, 0 past those given.
