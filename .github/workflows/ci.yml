@@ -37,15 +37,15 @@ jobs:
           grep -qF "?rev=$(tr -d '[:space:]' < detrytus.rev)#$(tr -d '[:space:]' < detrytus.rev)" ~/.detrytus/.crates.toml
           test "$(command -v detrytus)" = "$HOME/.detrytus/bin/detrytus"
           detrytus --version
-      - name: tryfs in Tryst
+      - name: tryfs and fsd in Tryst
         # Each target's output held until it ends (GNU make 4), so the
         # images' runs do not interleave in the log.
         run: make -j4 --output-sync=target tryst-test
 
-  # The file tests again, with the file server built from Rust
-  # (servers/fsd, FSD_IMPL=rust) in place of the Tryst one (tryst/fsd)
-  # that `test` runs: until the Rust one goes, each kernel image is built
-  # and tested apart, in a job of its own. The setup is `test`'s, with the
+  # The suite again, with the file server built from Rust (servers/fsd,
+  # FSD_IMPL=rust) in place of the Tryst one (tryst/fsd) that `test` runs:
+  # until the Rust one goes, each kernel image is built and tested apart,
+  # in a job of its own. The setup is `test`'s, with the
   # same caches.
   fsd-rust:
     runs-on: ubuntu-latest
@@ -83,9 +83,12 @@ jobs:
           path: ~/.cache/trylobite
           key: programs-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'crates/**', 'include/**', 'tests/*.rs', 'tests/*.s', 'tests/*.tc', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
           restore-keys: programs-
-      - name: The file tests
-        # tests/test_fs*.py has test_fsd*.py's too.
-        run: uv run pytest -n auto --dist worksteal tests/test_files*.py tests/test_fs*.py tests/test_permissions.py
+      - name: Test
+        # The whole suite, as `test` runs it on the Tryst file server: a
+        # change to fsd's behaviour is made in both sources, and every test
+        # that reaches the file server (devices, spawn, fsck, init) checks
+        # both.
+        run: uv run pytest -n auto --dist worksteal
       - name: Keep damaged disks
         if: failure()
         uses: actions/upload-artifact@v4
