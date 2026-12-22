@@ -3,7 +3,7 @@
 # in whole words, and read, write and brk, in registers (#223, PR 8b).
 # A server gets its own copy: tools/server.py puts this file ahead of
 # the translation and prefixes its labels with the server's
-# (fs$syscall), as every name the translation defines. So no label
+# (ip$syscall), as every name the translation defines. So no label
 # here may be an instruction's name (`sys`), which the prefixing would
 # rewrite too.
 #

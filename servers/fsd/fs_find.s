@@ -12,7 +12,8 @@
 # for a leaf made here (a split's right half), by the first search of
 # it. It is kept up to date by the three calls below, which tryfs
 # makes as it puts an item in, takes one out or resizes one
-# (tryst/tryfs/node.tst, through its Store, tryst/fsd/win.tst). Each window has a record of three words and the array:
+# (tryst/tryfs/node.tst, through its Store, tryst/fsd/win.tst). Each
+# window has a record of three words and the array:
 # n (the items the array has, SL_NONE for none yet, SL_OFF for a leaf not
 # to be slotted), used (N_USED as the array saw it) and id (the window's
 # residency number, below), then FS_SLOT_CAP trytes: 1,104 trytes in all.
