@@ -9,24 +9,6 @@ use trystd::error;
 use trystd::fs;
 use trystd::io;
 
-// The argument at `s` as a mode: one to four octal digits, which cannot
-// pass MODE_MAX, 0o7777.
-fn octal(s: Word) -> Option[Word] {
-    let len = env::length(s);
-    if len == 0 || len > 4 {
-        return None;
-    }
-    let mut n = 0;
-    for i in 0..len {
-        let t = env::tryte(s, i);
-        if t < '0' || t > '7' {
-            return None;
-        }
-        n = n * 8 + (t as Word - '0' as Word);
-    }
-    Some(n)
-}
-
 fn usage() -> Word {
     io::eprint("usage: chmod MODE FILE... (MODE in octal, such as 644)");
     2
@@ -37,7 +19,8 @@ pub fn run(argc: Word, argv: Word) -> Word {
     if args.count < 3 {
         return usage();
     }
-    let mode = match octal(args.at(1)) {
+    // Four octal digits cannot pass MODE_MAX, 0o7777.
+    let mode = match env::number(args.at(1), 8, 4) {
         Some(m) => m,
         None => return usage(),
     };

@@ -12,8 +12,9 @@ fn copy() -> Result[(), Word] {
             return Ok(());
         }
         for i in 0..n {
-            if buf[i] >= 'a' && buf[i] <= 'z' {
-                buf[i] -= 'a' - 'A';
+            let t = buf[i];
+            if t >= 'a' && t <= 'z' {
+                buf[i] = t - ('a' - 'A');
             }
         }
         io::write_all(io::STDOUT, buf[0..n])?;

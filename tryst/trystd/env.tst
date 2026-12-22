@@ -54,6 +54,24 @@ pub fn is(s: Word, text: [Tryte]) -> bool {
     tryte(s, text.len()) as Word == 0
 }
 
+// The string at `s` as a number of one to `most` digits in `base`, at
+// most 10. The caller's `most` keeps it within a word.
+pub fn number(s: Word, base: Word, most: Word) -> Option[Word] {
+    let len = length(s);
+    if len == 0 || len > most {
+        return None;
+    }
+    let mut n = 0;
+    for i in 0..len {
+        let digit = tryte(s, i) as Word - '0' as Word;
+        if digit < 0 || digit >= base {
+            return None;
+        }
+        n = n * base + digit;
+    }
+    Some(n)
+}
+
 // The environment's first string: NAME=value, or an empty one at its end.
 pub fn first_var() -> Word {
     // SAFETY: it only reads the word the start code kept.

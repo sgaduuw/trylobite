@@ -56,23 +56,6 @@ fn body(fd: Word, name: Word, lines: Word, headed: bool, inout said: bool) -> Re
     copy(fd, lines)
 }
 
-// The argument at `s` as a count in decimal digits, at most 9 of them.
-fn number(s: Word) -> Option[Word] {
-    let len = env::length(s);
-    if len == 0 || len > 9 {
-        return None;
-    }
-    let mut n = 0;
-    for i in 0..len {
-        let t = env::tryte(s, i);
-        if t < '0' || t > '9' {
-            return None;
-        }
-        n = n * 10 + (t as Word - '0' as Word);
-    }
-    Some(n)
-}
-
 fn usage() -> Word {
     io::eprint("usage: head [-n N] [FILE]...");
     1
@@ -86,7 +69,7 @@ pub fn run(argc: Word, argv: Word) -> Word {
         if args.count < 3 || !env::is(args.at(1), "-n") {
             return usage();
         }
-        match number(args.at(2)) {
+        match env::number(args.at(2), 10, 9) {
             Some(n) => lines = n,
             None => return usage(),
         }
