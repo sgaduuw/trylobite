@@ -5,6 +5,7 @@ each server."""
 import os
 import shutil
 import subprocess
+import threading
 import tomllib
 
 from tests.kernel import (
@@ -233,16 +234,20 @@ def boot_typing(disk: tuple, typed: str, harts: int) -> tuple[int, str]:
         stdout=subprocess.PIPE,
         text=True,
     ) as machine:
-        out = ""
-        while not out.endswith("boot> "):
-            c = machine.stdout.read(1)
-            assert c, f"no prompt: {out}"
-            out += c
+        # Killed after a minute, so that a machine that waits for good (a
+        # boot ROM without a prompt, say) fails the test.
+        deadline = threading.Timer(60, machine.kill)
+        deadline.start()
         try:
-            out += machine.communicate(typed, timeout=60)[0]
-        except subprocess.TimeoutExpired:
-            machine.kill()
-            raise
+            out = ""
+            while not out.endswith("boot> "):
+                c = machine.stdout.read(1)
+                assert c, f"no prompt: {out}"
+                out += c
+            out += machine.communicate(typed)[0]
+        finally:
+            deadline.cancel()
+            machine.kill()  # if it has not ended
     return machine.returncode, out
 
 
@@ -303,3 +308,14 @@ def test_boot_s_does_not_need_etc_init(harts):
     assert single.count("init: starting sh\n") == 1, console
     assert multi.count("init: starting sh\n") == 1, console
     assert "hello from a balanced-ternary machine\n" in multi
+
+
+def test_a_killed_single_user_shell_starts_again_still_single_user(harts):
+    # Three times, all init allows it, and the next shell has its own three.
+    disk = bootable_disk(etc_init="pipe\n")
+    typed = "boot -s\n" + "kill -9 $$\n" * 3 + "exit\n" + "kill -9 $$\nid\nexit\n"
+    status, console = boot_typing(disk, typed, harts)
+    assert status == 0, console
+    assert console.count("init: starting sh\n") == 6, console
+    assert console.count("init: sh ended, starting it again\n") == 4, console
+    assert "\nuid=0 " in console  # no /etc/passwd here to name it

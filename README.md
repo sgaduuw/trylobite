@@ -351,7 +351,8 @@ a root shell. Root has no password on a new disk.
 
 If `/etc/init` keeps the machine from starting, type `boot -s` at the
 `boot>` prompt: you get a root shell before `/etc/init` is read, and
-`exit` goes on with the boot.
+`exit` goes on with the boot. (Not Ctrl-D, which closes the console:
+the machine then boots and powers off.)
 
 ## How it works
 

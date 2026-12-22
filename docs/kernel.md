@@ -1657,14 +1657,16 @@ network, no `/dev/null`, no services). It is the way in when `/etc/init`
 is what is broken. Init says `init: single-user: exit the shell to go on
 with the boot`, and when the shell exits, it does: it reads `/etc/init`
 as it then is and boots as usual. The pipe server stays up, named there
-or not. The boot ROM leaves 1 in `a2`, the firmware leaves that alone,
+or not, and so does a job left running in the background. Leave with
+`exit`: Ctrl-D closes detrytus' console for good, so the machine boots,
+finds no more input and powers off. The boot ROM leaves 1 in `a2`, the firmware leaves that alone,
 and the kernel gives it to init in `a0`; any other boot has 0 there.
 Nobody is asked for a password, so whoever can type at the boot prompt is
 root.
 
-Then:
+Then, once any single-user shell is done:
 
-- When the shell exits (but for single-user's), init exits with its code, and the machine
+- When the shell exits, init exits with its code, and the machine
   powers off once only servers asleep in `receive` are left. A shell
   that faults or is killed is started again.
   Init ends the programs from `/etc/init` first, each with its process
