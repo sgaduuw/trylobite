@@ -76,11 +76,32 @@ fn say(inout o: Out, code: Word) {
 // the program `name` and the argument `what`. With standard error
 // gone there is nowhere left to complain, so its own error is dropped.
 pub fn complain(name: [Tryte], what: [Tryte], code: Word) {
+    let mut o = begin(name, what);
+    say(inout o, code);
+    let _ = o.line();
+}
+
+// The same with a reason of the program's own.
+pub fn because(name: [Tryte], what: [Tryte], why: [Tryte]) {
+    let mut o = begin(name, what);
+    o.str(why);
+    let _ = o.line();
+}
+
+// The same for what has no name, such as standard input: NAME: why.
+pub fn failed(name: [Tryte], code: Word) {
+    let mut o = Out::to(STDERR);
+    o.str(name);
+    o.str(": ");
+    say(inout o, code);
+    let _ = o.line();
+}
+
+fn begin(name: [Tryte], what: [Tryte]) -> Out {
     let mut o = Out::to(STDERR);
     o.str(name);
     o.str(": ");
     o.str(what);
     o.str(": ");
-    say(inout o, code);
-    let _ = o.line();
+    o
 }

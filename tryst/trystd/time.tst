@@ -1,4 +1,21 @@
-// The calendar: Utc of crates/trystd/src/time.rs, to the minute.
+// The clocks, and the calendar: SystemTime and Utc of
+// crates/trystd/src/time.rs, as much as the programs need.
+
+use layout::SYS_CLOCK;
+use layout::SYS_MONOTONIC;
+use sys::tst_sys;
+
+// The time of day, in seconds since 1970 began.
+pub fn now() -> Word {
+    // SAFETY: the call takes nothing, and cannot fail.
+    unsafe { tst_sys(SYS_CLOCK, 0, 0, 0, 0, 0) }
+}
+
+// How long the machine has run, in seconds.
+pub fn uptime() -> Word {
+    // SAFETY: the call takes nothing, and cannot fail.
+    unsafe { tst_sys(SYS_MONOTONIC, 0, 0, 0, 0, 0) }
+}
 
 // A moment in UTC, in the proleptic Gregorian calendar, as Unix time
 // counts it: every day 86,400 seconds.
@@ -9,6 +26,9 @@ pub struct Utc {
     pub day: Word,
     pub hour: Word,
     pub minute: Word,
+    pub second: Word,
+    pub weekday: Word, // 0, Sunday, to 6
+    pub yday: Word, // 1 to 366
 }
 
 // `a / b`, rounded down, for a `b` above 0: `/` rounds toward 0, which
@@ -31,12 +51,19 @@ impl Utc {
         let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // 0 to 365
         let mp = (5 * doy + 2) / 153; // 0 to 11, March first
         let month = if mp < 10 { mp + 3 } else { mp - 9 };
+        // Of the year this March is in.
+        let leap = yoe % 4 == 0 && (yoe % 100 != 0 || yoe == 0);
         Utc {
             year: yoe + era * 400 + (if month <= 2 { 1 } else { 0 }),
             month: month,
             day: doy - (153 * mp + 2) / 5 + 1,
             hour: rest / 3600,
             minute: rest / 60 % 60,
+            second: rest % 60,
+            // 1970 began on a Thursday.
+            weekday: days + 4 - floor(days + 4, 7) * 7,
+            // From March, day 0 is the 60th of the year, or the 61st.
+            yday: if month <= 2 { doy - 305 } else { doy + (if leap { 61 } else { 60 }) },
         }
     }
 }

@@ -209,9 +209,41 @@ def test_df_counts_blocks_and_inodes(shell):
     before, after = ([int(n.rstrip("%")) for n in row[1:7]] for row in rows)
     assert before[0] == after[0] == blocks
     assert before[1] + before[2] == blocks
+    assert before[1] * 100 % blocks  # so that rounding shows
+    assert before[3] == -(-before[1] * 100 // blocks)
     assert after[1] == before[1]  # the new file is inline: no block
     # Inodes take no room of their own: the free ones are as many as the
     # free blocks would hold, and the total those and the ones in use.
     per = fs.L["INODES_PER_BLOCK"]
     assert (before[5], after[5]) == (before[2] * per, after[2] * per)
     assert after[4] - after[5] == before[4] - before[5] + 1  # its inode
+
+
+@pytest.mark.parametrize("command", ["free", "df", "dmesg", "uptime"])
+def test_a_report_that_cannot_be_written_exits_with_1(shell, command):
+    # Standard output is /bin, open only to read.
+    typed = f"{command} < /bin >&0\n"
+    assert said(shell, typed, bin_disk()) == f"$ {typed}sh: exit 1\n$ \n"
+
+
+def test_uptime_counts_days(shell):
+    out = said(shell, "sleep 90000s\nuptime\nsleep 90000s\nuptime\n", clock=0)
+    assert re.search(r"\nup 1 day, 01:00:\d\d, \d+ ticks", out), out
+    assert re.search(r"\nup 2 days, 02:00:\d\d, \d+ ticks", out), out
+
+
+def test_uptime_counts_ticks_past_a_word(shell):
+    # The low word of the clock ends at 3,812,798,742,493 ticks.
+    typed = "sleep 4320000s\nuptime\n"
+    out = said(shell, typed, clock=0, max_steps=250_000_000)
+    assert re.search(r"\nup 50 days, 00:00:\d\d, 432000\d{7} ticks", out), out
+
+
+def test_dmesg_ends_after_the_log_has_wrapped(shell):
+    size = fs.L["LOG_SIZE"]
+    n = size // len("trylobite: process 9 exited with code 3\n") + 20
+    on = bin_disk()
+    said(shell, "fail\n" * n + "dmesg > out\n", on, max_steps=100_000_000)
+    log = fs.Filesystem.load(on[0]).read("out")
+    assert size - 200 < len(log) < size + 200
+    assert log.count("exited with code 3\n") > 400

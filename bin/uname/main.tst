@@ -17,7 +17,8 @@ pub fn run(argc: Word, argv: Word) -> Word {
             return 2;
         }
         out.put(' ');
-        os::release(inout out);
+        let info = os::info();
+        out.str(info.release());
         out.str(" detrytus");
     }
     if out.line().is_ok() { 0 } else { 1 }

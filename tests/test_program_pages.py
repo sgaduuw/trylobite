@@ -33,8 +33,6 @@ EXEC_HEAD = L["EXEC_HEAD"]
 # that moves the program, and say so in its pull request.
 PAGES = {
     "bin/chown": 1,
-    "bin/cp": 1,
-    "bin/date": 1,
     "bin/diff": 1,
     "bin/fetch": 1,
     "bin/find": 1,
@@ -49,10 +47,8 @@ PAGES = {
     "bin/rsort": 1,
     "bin/rthreads": 1,
     "bin/sh": 5,
-    "bin/stat": 1,
     "bin/su": 1,
     "bin/tar": 1,
-    "bin/tee": 1,
     "bin/top": 1,
     "bin/vi": 1,
     "bin/whoami": 1,

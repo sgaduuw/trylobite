@@ -237,3 +237,44 @@ def test_the_time_of_day_is_right_on_a_thread_of_its_own(shell):
     )
     assert m, out
     assert NOW <= int(m[1]) <= int(m[2]) <= NOW + 2, out
+
+
+def test_date_writes_every_conversion(shell):
+    typed = (
+        "D='-d @951868799'\n"  # 2000-02-29 23:59:59
+        "date $D '+%Y %y %m %d %e %j|%H %M %S %s|%a %b|%F %T %Z'\n"
+        "date $D '+a%nb%tc%%d'\n"
+        "date $D '+%q %'\n"  # unknown, and one at the end, as written
+        "date $D +\n"
+        "date -d @-62135596801 '+%Y %y %j %a'\n"  # the last second of year 0
+        "date -d @-1 -d @1709251199 +%j_%e\n"  # the last -d; 2024-02-29
+        "date -d @1709251200 +%j_%e_%b\n"
+        "date -d @1735689599 +%j_%b\n"  # day 366
+    )
+    out = session(shell, typed)
+    assert [r for r in out.split("\n") if not r.startswith("$ ")] == [
+        "2000 00 02 29 29 060|23 59 59 951868799|Tue Feb|2000-02-29 23:59:59 UTC",
+        "a",
+        "b\tc%d",
+        "%q %",
+        "",
+        "0 00 366 Sun",
+        "060_29",
+        "061_ 1_Mar",
+        "366_Dec",
+        "",
+    ]
+
+
+@pytest.mark.parametrize(
+    "args", ["-d", "-d 5", "-d @", "-d @-", "-d @1x", "-d @1234567890123", "now"]
+)
+def test_what_date_cannot_read_it_says(shell, args):
+    usage = "usage: date [-u] [-d @SECONDS] [+FORMAT]\nsh: exit 2\n"
+    assert session(shell, f"date {args}\n") == f"$ date {args}\n{usage}$ \n"
+
+
+def test_a_long_date_is_written_whole(shell):
+    # Past a write's 243 trytes.
+    out = session(shell, "F=%F%F%F%F%F%F%F%F%F%F\ndate -d @0 +$F$F$F\n")
+    assert "\n" + "1970-01-01" * 30 + "\n" in out

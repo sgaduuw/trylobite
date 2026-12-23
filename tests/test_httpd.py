@@ -1264,10 +1264,16 @@ def fsd_time(shell, httpd: str, n: int, path: str = "/page.html") -> tuple[int, 
     """fsd's user time (ps) after httpd answers n requests of path,
     pipelined on one connection, and what wc counted of the replies: one
     nc and one wc whatever n is, and httpd's log goes to the pipe, not a
-    file, so what fsd does past one request is httpd's files' work."""
-    disk = www_disk(
-        {**FILES, "page.html": PAGE}, requests=[get11(path) * n], blocks=200
-    )
+    file, so what fsd does past one request is httpd's files' work. The
+    requests' file is one size whatever n is, by a header httpd ignores:
+    a small file is kept in the tree, so another size of it is another
+    tree, and other work for fsd in all it does."""
+    pad = "X-Pad: \r\n"
+    room = len(get11(path)) * 7 - len(get11(path)) * n - len(pad)
+    first = get11(path, headers=f"X-Pad: {'x' * room}\r\n")
+    requests = first + get11(path) * (n - 1)
+    assert len(requests) == len(get11(path)) * 7
+    disk = www_disk({**FILES, "page.html": PAGE}, requests=[requests], blocks=200)
     clients = f"nc 10.0.0.2 {PORT} < req1 | wc > count; ps -e > ps"
     line = f"{httpd.format(f'-n {n} -p {PORT}')} 2>&1 | {{ read url; {clients}; }}\n"
     result = run_image(

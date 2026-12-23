@@ -191,17 +191,19 @@ pipe.
   console's foreground (`console`), threads
   (`thread`, `sync`) and the time of day (`time`), the heap for `Vec`,
   `String` and `Box`, and `say!` and its kin for printing. A program says `use
-  trystd::prelude::*;` and `trystd::main!(run);` (`bin/df/main.rs` is a
-  small one, `bin/cp/main.rs` a full one, `sbin/httpd/main.rs` a larger).
+  trystd::prelude::*;` and `trystd::main!(run);` (`bin/sleep/main.rs` is a
+  small one, `bin/find/main.rs` a full one, `sbin/httpd/main.rs` a larger).
   **A Tryst program** is a `main.tst` with a `pub fn run(argc: Word,
   argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far:
   arguments and environment (`env`), files and directories (`fs`),
   descriptors and buffered output (`io`), errors in words (`error`),
-  `os` and `time` (`bin/hello/main.tst` is a small one, `bin/ls/main.tst`
+  the machine and the kernel's log (`os`), the clocks and the calendar
+  (`time`) (`bin/hello/main.tst` is a small one, `bin/ls/main.tst`
   a fuller one). `Vec`, `String`, `Box`, `print` and `write` are Tryst's
   own. `tools/fs.py` builds it with `detrytus tryst --section prog` and
-  `lib/tryst-start.s`, with `lib/tryst-brk.s` if it uses the heap and
-  `lib/tryst-write.s` if it uses the print forms, and gives it two crates,
+  `lib/tryst-start.s`, with `lib/tryst-brk.s` if it uses the heap,
+  `lib/tryst-write.s` if it uses the print forms, and `lib/tryst-sys2.s`
+  if it makes a call that answers in more than a0, and gives it two crates,
   `trystd` and `layout`, the numbers of `include/layout.s`. A program that
   keeps off the heap needs a page less.
   While a program is being ported its directory may have a `main.tst` and

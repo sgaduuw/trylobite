@@ -26,7 +26,9 @@ fn vars(args: Args) {
 fn utc(args: Args) {
     for i in 2..args.count() {
         let t = Utc::of(parse_word(args.at(i)).unwrap());
-        println("{:04}-{:02}-{:02} {:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute);
+        print("{:04}-{:02}-{:02} ", t.year, t.month, t.day);
+        print("{:02}:{:02}:{:02} ", t.hour, t.minute, t.second);
+        println("{} {:03}", t.weekday, t.yday);
     }
 }
 
@@ -35,7 +37,7 @@ fn stat(args: Args) -> Result[(), Word] {
         let s = fs::stat(args.at(i))?;
         println(
             "{} {} {} {} {} {} {} {} {}",
-            s.kind, s.links, s.size, s.mode, s.uid, s.gid, s.mtime, s.is_dir(), s.is_device(),
+            s.kind, s.links, s.size, s.mode, s.uid, s.gid, s.mtime.secs, s.is_dir(), s.is_device(),
         );
     }
     Ok(())

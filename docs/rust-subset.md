@@ -413,14 +413,14 @@ as `tests/test_rust_subset.py::test_the_tree_is_within_its_baseline`.
 and the baseline's:
 
 ```
-bin/date/main.rs: fmt-macro: 23, baseline 22: outside the Rust subset (docs/rust-subset.md)
+bin/find/main.rs: fmt-macro: 23, baseline 22: outside the Rust subset (docs/rust-subset.md)
 ```
 
 means the change added a `format!`, `write!` or `eprintln!` to
-`bin/date/main.rs`. Run the checker on the file to find the line:
+`bin/find/main.rs`. Run the checker on the file to find the line:
 
 ```sh
-cargo run --release --quiet --manifest-path tools/rust/subset/Cargo.toml -- bin/date/main.rs
+cargo run --release --quiet --manifest-path tools/rust/subset/Cargo.toml -- bin/find/main.rs
 ```
 
 It prints `FILE<TAB>LINE<TAB>RULE` for every violation. Write the code
@@ -428,14 +428,14 @@ the "Instead" column gives. A new file or rule that is not in the
 baseline at all reads the same way, with `baseline 0`.
 
 ```
-bin/date/main.rs: fmt-macro: 21, baseline 22: lower the baseline (uv run python tools/subset.py --update)
+bin/find/main.rs: fmt-macro: 21, baseline 22: lower the baseline (uv run python tools/subset.py --update)
 ```
 
 means the change removed one: good, and the baseline has to say so, or
 the next change could add one back unnoticed. Run `--update` and commit
 the lowered baseline with the change. `--update` only lowers counts and
 drops entries that reach zero, printing each as
-`bin/date/main.rs: fmt-macro: 22 -> 21`; it refuses when anything is over
+`bin/find/main.rs: fmt-macro: 22 -> 21`; it refuses when anything is over
 the baseline.
 
 A count in the baseline is raised by hand only with the reason stated in
