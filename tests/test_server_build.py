@@ -1,6 +1,7 @@
 """The servers tools/server.py builds: each one's source, output, entry,
 prefix and stack, and which one a bare run builds."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,34 @@ def test_the_file_server_is_described():
     )
     assert fsd.recursive == {"Fs.walk$": 8}
     assert fsd.stack_pages_symbol == "FS_STACK_PAGES"
+
+
+def test_the_disk_server_is_described():
+    diskd = server.SERVERS["diskd"]
+    assert isinstance(diskd, server.TrystServer)
+    assert diskd.root == Path("tryst/diskd/lib.tst")
+    assert diskd.crates == {"layout": Path("tryst/tryfs/layout.tst")}
+    assert diskd.out == server.ROOT / "servers" / "diskd" / "diskd-tryst.s"
+    assert (diskd.entry, diskd.prefix) == ("dk$diskd_main", "dk$")
+    assert diskd.asm == (server.ROOT / "servers" / "diskd" / "diskd.s",)
+    assert diskd.recursive == {}
+    # No stack pages of its own: its image's first page's lower half alone.
+    assert diskd.stack_pages_symbol is None
+    assert server.stack_budget(diskd) == 9840
+
+
+def test_each_tryst_server_panics_through_its_own_host():
+    # One symbol table for the image: by its bare name, one server's panic
+    # would jump to another's tryst_panic, an address where its own process
+    # has other code.
+    tryst = [s for s in server.SERVERS.values() if isinstance(s, server.TrystServer)]
+    assert {s.name for s in tryst} == {"fsd", "diskd"}
+    for s in tryst:
+        text = s.out.read_text()  # conftest built it
+        assert f"call  {s.prefix}tryst_panic\n" in text
+        assert not re.search(r"(?<![\w$.])tryst_panic", text), s.name
+        hosts = [p for p in s.asm if f"\n{s.prefix}tryst_panic:" in p.read_text()]
+        assert len(hosts) == 1, s.name
 
 
 def test_the_ip_server_is_described():
@@ -151,3 +180,14 @@ def test_a_call_through_a_pointer_counts_against_the_stack():
     )
     with pytest.raises(BuildError):
         server.check_stack(shallow, ipd)
+
+
+def test_the_disk_server_builds_from_a_root_of_its_own(tmp_path):
+    # A root with no tryst/tryfs, where the layout it names is written.
+    root = tmp_path / "root"
+    (root / "tryst" / "diskd").mkdir(parents=True)
+    (root / "tryst" / "diskd" / "lib.tst").write_text(
+        "pub fn diskd_main() -> Word { layout::PAGE }\n"
+    )
+    out = server.build("diskd", tmp_path / "x.s", root=root)
+    assert "\ndk$diskd_main:\n" in out.read_text()

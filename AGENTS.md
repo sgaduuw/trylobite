@@ -35,13 +35,13 @@ unclear, that is a detrytus change, made there, not worked around here.
 ```sh
 tools/install-detrytus
 uv sync
-make kernel      # kernel/trykern.s, the IP server's Rust (servers/ipd/ipd-rust.s) and the Tryst fsd (servers/fsd/fsd-tryst.s)
+make kernel      # kernel/trykern.s, the IP server's Rust (servers/ipd/ipd-rust.s) and the Tryst servers (servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s)
 uv run pytest    # builds both itself first
 FSD_CHECKS=1 make kernel     # the fsd with its debug asserts in (Fs::settle's counts)
 FSD_CHECKS=1 uv run pytest   # the tests against that fsd (CI's fsd-checks job runs the file system's)
 uv run ruff check tests tools
 uv run ruff format --check tests tools
-make tryst-test  # tryst/tryfs (crates/tryfs in Tryst) and tryst/fsd (its file server), their tests built by detrytus tryst and run on the emulator
+make tryst-test  # tryst/tryfs (crates/tryfs in Tryst), tryst/fsd (its file server) and tryst/diskd (the disk server), their tests built by detrytus tryst and run on the emulator
 detrytus run demo.s --ram-pages 81
 make BLOCKS=243  # disk.img: the kernel in its boot blocks, bin/ in /bin, sbin/ in /sbin (Makefile)
 printf 'hello\nls bin\necho a b | upper\nexit\n' | detrytus run --max-steps 18000000 --input - --disk disk.img
@@ -316,9 +316,9 @@ pipe.
   `a5` as the kernel takes it, with what comes back past `a0` left in
   the six words `fs_main` points `tp` at.
   The server shares its build's symbol table, so its compiled labels
-  all start with `fs$`, its assembly ones with `fs_` (but `tryst_panic`,
-  which the Tryst section calls by that name: `fs_tryst.s` says why). Its
-  image is
+  all start with `fs$`, its assembly ones with `fs_`; the `tryst_panic`
+  the section calls is `fs$tryst_panic` (`tools/server.py` gives each
+  Tryst server its own). Its image is
   `FS_PAGES` (5) pages (the `IMAGE_PAGES` word), so programs after it in
   a build sit `FS_PAGES - 1` pages further on (`shell.s`,
   `tests/kernel.py`), and each extra page costs two of RAM, one for the
@@ -337,13 +337,15 @@ pipe.
   `FSD_CHECKS=1`, which make and pytest both read and CI's `fsd-checks`
   job runs the file system's tests on; any other build has none of it.
   A cheap check stays an `assert`.
-- **Devices are their drivers', not the kernel's.** The disk server,
-  `servers/diskd/diskd.s` (labels `dk_`), drives the block device: `SYS_DRIVE` maps its registers at `V_DEVICE`, `SYS_ARM` lets
+- **Devices are their drivers', not the kernel's.** The disk server is
+  Tryst, `tryst/diskd`, which `servers/diskd/diskd.s` starts (labels `dk_`,
+  the section's `dk$`; its waiting calls are `queue.tst`, tested in
+  `make tryst-test`). It drives the block device: `SYS_DRIVE` maps its registers at `V_DEVICE`, `SYS_ARM` lets
   it interrupt once, and the interrupt reaches the server as a
   `NOTE_IRQ` notice (`kernel/rust/trykern/src/devices.rs`). Arm only when an interrupt is
   due: an armed source keeps `pick` waiting instead of reporting a
-  deadlock. Blocks reach other processes as disk calls (`DK_READ`,
-  `DK_WRITE`, tests write `CALL_DISK` and pass `disk_server=True`),
+  deadlock. Blocks reach other processes as disk calls (`IO_READ`,
+  `IO_WRITE` on its descriptor, tests write `CALL_DISK` and pass `disk_server=True`),
   copied between windows; only a program in the kernel image may drive
   a device, since DMA can write any page.
 - **The console is the console server's**, `servers/consd/consd.s` (labels

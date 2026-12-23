@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 """Build the compiled part of a server of the kernel image (docs/kernel.md).
 
-    tools/server.py [--server {fsd,ipd}] [--tryst-root DIR] [--checks] [-o FILE]
-                    servers/fsd/fsd-tryst.s from tryst/fsd (the default), or
+    tools/server.py [--server {fsd,diskd,ipd}] [--tryst-root DIR] [--checks] [-o FILE]
+                    servers/fsd/fsd-tryst.s from tryst/fsd (the default),
+                    servers/diskd/diskd-tryst.s from tryst/diskd, or
                     servers/ipd/ipd-rust.s from servers/ipd
 
-The file server is Tryst: `detrytus tryst` builds tryst/fsd as a section
-(detrytus docs/tryst.md, section 28), its names under the server's prefix,
-with the Tryst tryfs it names; --tryst-root gives it another source root,
-as the tests do. --checks builds it with its debug asserts, which any other
-build leaves out (`detrytus tryst --checks`, tryst.md section 9), and says
-so on the section's first line (CHECKS_LINE). The IP server is Rust:
+The file server and the disk server are Tryst: `detrytus tryst` builds
+tryst/fsd or tryst/diskd as a section (detrytus docs/tryst.md, section 28),
+its names under the server's prefix, with the crates it names;
+--tryst-root gives it another source root, as the tests do. --checks
+builds it with its debug asserts, which any other build leaves out
+(`detrytus tryst --checks`, tryst.md section 9), and says so on the
+section's first line (CHECKS_LINE). The IP server is Rust:
 cargo builds its crate, the crates it uses and core for detrytus's Rust
 target, and `detrytus ll` translates their LLVM IR into assembly, only the
 server's entry (ipd_main) and what it calls. The server's assembly
-(servers/fsd/fsd.s, servers/ipd/ipd.s) includes the result in its
+(servers/fsd/fsd.s and the like) includes the result in its
 program's section, after its start code and runtime. Either build fails if
 the deepest chain of calls could take more stack than the server maps at
 boot (stack_budget).
@@ -24,7 +26,8 @@ kernel and every other program (AGENTS.md), and the kernel's Rust has
 core's functions and runtime helpers of the same names: so every name
 the Rust translation defines, and the runtime functions it calls (memcpy
 and the rest, which the server's assembly provides), get the server's
-prefix (`ip$`), as the Tryst compiler gives the section's (`fs$`).
+prefix (`ip$`), as the Tryst compiler gives the section's (`fs$`). The
+one name it leaves bare, tryst_panic, gets the prefix here (own_panic).
 """
 
 from __future__ import annotations
@@ -72,8 +75,8 @@ class Server:
     # matched as part of the output's symbol.
     recursive: dict[str, int]
     # The stack pages below its own that the server maps at boot
-    # (include/layout.s).
-    stack_pages_symbol: str
+    # (include/layout.s), or None: it has its image's first page alone.
+    stack_pages_symbol: str | None
     # Whether a function begins after a `# fn` header, as in Tryst's
     # output, where a function's own labels look like any other symbol,
     # not at every label that is not a local one, as in the translation's.
@@ -125,6 +128,18 @@ SERVERS: dict[str, RustServer | TrystServer] = {
         # Fs.walk_path_with's).
         recursive={"Fs.walk$": 8},
         stack_pages_symbol="FS_STACK_PAGES",
+    ),
+    # servers/diskd/diskd.s has all the section takes of its host.
+    "diskd": TrystServer(
+        name="diskd",
+        root=Path("tryst/diskd/lib.tst"),
+        out=SERVERS_DIR / "diskd" / "diskd-tryst.s",
+        crates={"layout": Path("tryst/tryfs/layout.tst")},
+        entry="dk$diskd_main",
+        prefix="dk$",
+        asm=(SERVERS_DIR / "diskd" / "diskd.s",),
+        recursive={},
+        stack_pages_symbol=None,
     ),
     # servers/ipd/ipd.s includes ip_sum.s, ip_copy.s, ip_order.s and ip_rt.s.
     "ipd": RustServer(
@@ -449,7 +464,9 @@ def stack_depth(text: str, server: Server) -> tuple[int, list[str]]:
 def stack_budget(server: Server) -> int:
     """The trytes of stack the server has for the translation's frames."""
     leaf = asm_leaf([p.read_text() for p in server.asm])
-    return 9840 + fs.L[server.stack_pages_symbol] * fs.PAGE - leaf
+    symbol = server.stack_pages_symbol
+    pages = 0 if symbol is None else fs.L[symbol]
+    return 9840 + pages * fs.PAGE - leaf
 
 
 def check_stack(text: str, server: Server) -> int:
@@ -529,6 +546,7 @@ def ensure_layout(root: Path) -> None:
         layout.stat().st_mtime >= source.stat().st_mtime for source in LAYOUT_FROM
     ):
         return
+    layout.parent.mkdir(parents=True, exist_ok=True)  # a root with no tryfs
     run([sys.executable, str(LAYOUT_TOOL), str(layout)])
 
 
@@ -536,6 +554,17 @@ def ensure_layout(root: Path) -> None:
 # output does not say, and the Makefile reads this to build the section
 # again when FSD_CHECKS asks for the other kind.
 CHECKS_LINE = "# Built with --checks: the debug asserts are in."
+
+
+def own_panic(text: str, server: TrystServer) -> str:
+    """The section with its panics sent to its own host's tryst_panic, under
+    the server's prefix. The compiler calls it by its bare name, which the
+    image's one symbol table could give to one server only: every other's
+    panic would jump to that one's address, in a process that has other code
+    there."""
+    return re.sub(
+        r"(?<![\w$.])tryst_panic(?![\w$.])", f"{server.prefix}tryst_panic", text
+    )
 
 
 def build_tryst(
@@ -551,7 +580,7 @@ def build_tryst(
             "no detrytus command: run tools/install-detrytus, or set DETRYTUS"
         )
     named = named_crates(server, root)
-    if "tryfs" in named:
+    if "tryfs" in named or "layout" in named:
         ensure_layout(root)
     crates = [
         arg for crate, path in named.items() for arg in ("--crate", f"{crate}={path}")
@@ -562,7 +591,7 @@ def build_tryst(
         command += ["--section", server.prefix.rstrip("$"), "-S", "-o", str(raw)]
         command += ["--checks"] if checks else []
         run(command, cwd=root)
-        text = raw.read_text()
+        text = own_panic(raw.read_text(), server)
     check_stack(text, server)
     out.write_text(f"{CHECKS_LINE}\n{text}" if checks else text)
     return out

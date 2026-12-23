@@ -1161,7 +1161,8 @@ travel through **block windows**: up to nine pages, window `k` at
 `V_BLOCK + PAGE × k`, at the bottom of the process's leaf table, clear
 of its image and heap, each made by
 `window` and freed when the process ends. The disk belongs to a
-process, the **disk server** (`servers/diskd/diskd.s`), which registers as
+process, the **disk server** (`tryst/diskd`, started by
+`servers/diskd/diskd.s`), which registers as
 `disk`, protocol `DISK_PROTOCOL`: `IO_READ` or `IO_WRITE` on its
 descriptor, with a block and a buffer (a window's address), fills the
 buffer from the block or writes it to the block.
