@@ -1,6 +1,6 @@
 """bin/grep past what tests/test_file_tools.py asks of it: lines at the edge
 of what it looks at whole, endings, and output that fails. Each test passed
-on the Rust grep first (bin/grep/main.rs), but for those that say how the
+on the Rust grep first (CONTEXT.md, 2026-12-23), but for those that say how the
 two differ."""
 
 import pytest

@@ -9799,8 +9799,9 @@ since the ROM asks nothing of a run with `--input`.
 
 Tryst has a heap, `Vec`, `String`, `Drop` and print forms (detrytus
 0737da9, the second part of its stage 3), and these three programs, which
-its design named as the proof, are written on them. The Rust copies stay,
-unbuilt, as the twelve before them; whether they go is the owner's to say.
+its design named as the proof, are written on them. The Rust copies of all
+fifteen ported programs are gone (the owner's decision); 4457dd2 is the
+last commit that has them.
 
 - **The heap's memory is `brk`'s.** Tryst's allocator asks its host for one
   function, `tryst_brk`, and its print forms for `tryst_write`: they are
