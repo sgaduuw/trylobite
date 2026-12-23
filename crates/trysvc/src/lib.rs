@@ -18,10 +18,25 @@ pub struct File<'a> {
     pub user: Option<&'a str>,
     pub after: Vec<&'a str>,
     pub disabled: bool,
+    pub log: Log<'a>,
     /// Keys that are the service's own, in order: its environment.
     pub own: Vec<(&'a str, &'a str)>,
-    /// `svc.` keys that are not svcd's, for the caller to say.
+    /// `svc.` and `log.` keys that are not svcd's, for the caller to say.
     pub unknown: Vec<&'a str>,
+}
+
+/// The `log.` keys: what logd is to do with what the service writes, each
+/// None where the file does not say. Numbers as written: one that is none
+/// is no reason to leave the service out, so it is the caller's to say.
+#[derive(Default)]
+pub struct Log<'a> {
+    pub size: Option<&'a str>,
+    pub keep: Option<&'a str>,
+    pub age: Option<&'a str>,
+    /// Whether the lines go to the console too.
+    pub console: Option<bool>,
+    /// No log: the console alone.
+    pub disabled: bool,
 }
 
 /// Read `text`, comments (`#`) and empty lines left out. The last of a
@@ -30,7 +45,15 @@ pub struct File<'a> {
 /// everything that makes a file bad by what it says (not by who owns it
 /// or what user it names) is decided here: an `svc.cmd` of no words too.
 pub fn parse(text: &str) -> Result<File<'_>, &'static str> {
-    let mut file = File { cmd: None, user: None, after: Vec::new(), disabled: false, own: Vec::new(), unknown: Vec::new() };
+    let mut file = File {
+        cmd: None,
+        user: None,
+        after: Vec::new(),
+        disabled: false,
+        log: Log::default(),
+        own: Vec::new(),
+        unknown: Vec::new(),
+    };
     for line in text.lines() {
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -43,17 +66,26 @@ pub fn parse(text: &str) -> Result<File<'_>, &'static str> {
             "svc.cmd" => file.cmd = Some(value),
             "svc.user" => file.user = Some(value),
             "svc.after" => file.after = value.split(' ').filter(|w| !w.is_empty()).collect(),
-            "svc.disabled" => match value {
-                "0" => file.disabled = false,
-                "1" => file.disabled = true,
-                _ => return Err("svc.disabled is neither 0 nor 1"),
-            },
+            "svc.disabled" => file.disabled = flag(value).ok_or("svc.disabled is neither 0 nor 1")?,
+            "log.size" => file.log.size = Some(value),
+            "log.keep" => file.log.keep = Some(value),
+            "log.age" => file.log.age = Some(value),
+            "log.console" => file.log.console = Some(flag(value).ok_or("log.console is neither 0 nor 1")?),
+            "log.disabled" => file.log.disabled = flag(value).ok_or("log.disabled is neither 0 nor 1")?,
             "" => return Err("a line with no key"),
-            _ if key.starts_with("svc.") => file.unknown.push(key),
+            _ if key.starts_with("svc.") || key.starts_with("log.") => file.unknown.push(key),
             _ => file.own.push((key, value)),
         }
     }
     Ok(file)
+}
+
+fn flag(value: &str) -> Option<bool> {
+    match value {
+        "0" => Some(false),
+        "1" => Some(true),
+        _ => None,
+    }
 }
 
 /// Whether `line` (with its newline, if it has one) is a `key=` line of

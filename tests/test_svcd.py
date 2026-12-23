@@ -258,6 +258,10 @@ def test_trysvc_and_the_disk_tool_read_a_service_file_alike(shell):
         # The last of a repeated key wins, on both readers.
         "t6": "svc.user=root\nsvc.user=_dhcp\n",
         "t7": "svc.disabled=1\nsvc.disabled=0\n",
+        "t8": "log.size=9\nlog.size=8\nlog.keep=x\nlog.age=0\n"
+        "log.console=0\nlog.disabled=1\n",
+        "t9": "log.console=2\n",
+        "u0": "log.disabled=\n",
     }
     disk = bin_disk(etc_init="\n", programs=(SVCPARSE,), **files)
     typed = "".join(f"svcparse /{n}\n" for n in files) + "exit\n"
@@ -268,6 +272,8 @@ def test_trysvc_and_the_disk_tool_read_a_service_file_alike(shell):
         "t2": "svc.disabled is neither 0 nor 1",
         "t3": "a line with no =",
         "t5": "a line with no key",
+        "t9": "log.console is neither 0 nor 1",
+        "u0": "log.disabled is neither 0 nor 1",
     }
     # Every file was read: a missing line would let the loop below pass
     # on fewer than it should.
@@ -277,7 +283,10 @@ def test_trysvc_and_the_disk_tool_read_a_service_file_alike(shell):
             assert line == f"error={errors[name]}", result.console
             continue
         user, disabled = service_settings(text)
-        own = " own=KEY:a=b" if name == "t4" else ""
+        own = {
+            "t4": " own=KEY:a=b",
+            "t8": " log=size:8 log=keep:x log=age:0 log=console:0 log=disabled:1",
+        }.get(name, "")
         assert line == f"user={user or '-'} disabled={int(disabled)}{own}", (
             result.console
         )

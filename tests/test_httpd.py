@@ -4,7 +4,8 @@ and files streamed in pieces, as nc sees its replies on a looped link;
 and as svcd runs it from its service file: vhosts, a refused config,
 the shipped page. Each test's requests are text files of the disk; nc's
 replies, and httpd's log when the shell runs it, go to files that the
-test reads back from the disk (under svcd the log is on the console)."""
+test reads back from the disk (under svcd the log is on the console, as
+these disks start no logd)."""
 
 import re
 from email.utils import formatdate

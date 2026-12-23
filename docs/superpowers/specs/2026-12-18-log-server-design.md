@@ -143,7 +143,7 @@ Eelco chose 1 (2026-12-18).
   - `log.disabled=1`, which gives the service the console, as today.
 - **Starting a service:** svcd opens the log named after the service, sends `IO_LOGSET`, and starts the service with that one descriptor as both standard output and standard error, as a terminal would be.
   - `spawn_file_as` takes no descriptors. svcd puts the log descriptor in its own 1 and 2 around the spawn, keeping its own aside and putting them back after, as `Command::spawn` already does in trystd. It then closes its copy, so that `NOTE_CLOSED` comes when the service's last holder goes.
-- **If logd cannot be reached,** because `/dev/log` is not there yet when svcd starts its first services or the open fails, svcd says so on the console and gives that service the console, as today. svcd may wait a little for `/dev/log`, since init starts logd first, but it must never wait without a bound. How it bounds the wait is left to the builder.
+- **If logd cannot be reached,** because `/dev/log` is not there yet when svcd starts its first services or the open fails, svcd says so on the console and gives that service the console, as today. svcd may wait a little for `/dev/log`, since init starts logd first, but it must never wait without a bound. *As built:* 2 seconds at most, once, before the first service starts, and only while `/dev/log` does not exist. A service whose name no log can have gets the console too.
 - **If logd dies and init starts it again,** the services already running hold descriptors naming the dead logd's handles. Their writes then fail (`E_NOPROC`), and they carry on unlogged until they are restarted. Known limit, recorded in the docs. A fix (svcd reopening and handing over a new descriptor) is a follow-up.
 
 ### trystd's part
@@ -184,7 +184,6 @@ Eelco chose 1 (2026-12-18).
 
 - **The constant values:** the next free `IO_` values for `IO_LOGNAME` and `IO_LOGSET`.
 - **Thread structure** inside logd beyond "the main thread never touches the file server".
-- **How svcd bounds its wait** for `/dev/log`.
 - **The exact console wording.**
 
 ## Decided (Eelco, 2026-12-18)
