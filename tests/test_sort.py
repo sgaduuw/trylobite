@@ -34,6 +34,7 @@ def test_n_orders_numbers_as_written(shell):
         "-9.5",
         "-9.25",
         "-0.5",
+        "+0",  # and no 0 is below another for its sign
         "-0",
         "0",
         "00.0",
@@ -67,11 +68,11 @@ def test_a_key_past_the_last_field_is_empty_and_comes_first(shell, args):
     assert sort(shell, args, text) == lines("c", "z", "b x", "a y")
 
 
-def test_a_key_that_ends_before_it_starts_is_empty(shell):
+@pytest.mark.parametrize("args", ["-k 2,1", "-k 3,1"])
+def test_a_key_that_ends_before_it_starts_is_empty(shell, args):
     # All alike, so the whole lines decide.
-    assert sort(shell, "-k 2,1", lines("b 1", "a 2", "c 0")) == lines(
-        "a 2", "b 1", "c 0"
-    )
+    want = lines("a 2 x", "b 1 y", "c 0 w")
+    assert sort(shell, args, lines("b 1 y", "a 2 x", "c 0 w")) == want
 
 
 def test_fields_with_a_separator_may_be_empty(shell):

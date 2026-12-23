@@ -203,15 +203,13 @@ pub fn run(argc: Word, argv: Word) -> Word {
     let mut lines = find_lines(text);
     lines[..].sort_by(fn(a, b) order.lines(text[a.start..a.end], text[b.start..b.end]));
     if order.unique {
-        let mut kept: Option[Line] = None;
+        let mut before: Option[Line] = None;
         lines.retain(fn(l) {
-            let again = match kept {
-                Some(k) => order.keys(text[k.start..k.end], text[l.start..l.end]) == Trit::Zero,
+            let again = match before {
+                Some(b) => order.keys(text[b.start..b.end], text[l.start..l.end]) == Trit::Zero,
                 None => false,
             };
-            if !again {
-                kept = Some(l);
-            }
+            before = Some(l);
             !again
         });
     }
