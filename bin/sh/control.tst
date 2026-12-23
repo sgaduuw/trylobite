@@ -1,18 +1,17 @@
 // The built-ins about jobs: wait, jobs, fg, bg and kill.
 
 use builtins::Args;
-use jobs::WaitFor;
 use jobs::check_jobs;
 use jobs::find_job;
+use jobs::wait_at;
 use jobs::wait_job;
-use jobs::wait_jobs;
 use layout::E_NOPROC;
 use layout::E_PERM;
-use layout::NSIG;
 use layout::SIGCONT;
 use layout::SIGTERM;
 use number::parse_number;
 use shell::FAILED;
+use shell::NOT_FOUND;
 use shell::SYNTAX;
 use shell::Shell;
 use shell::complaint;
@@ -28,24 +27,25 @@ fn is_spec(s: [Tryte]) -> bool { s.len() > 0 && s[0] == '%' }
 // wait [%JOB | PID]...: wait for those background jobs, or every one that
 // is running; the last one's status.
 pub fn wait(inout sh: Shell, args: Args) -> Word {
-    if args.count() == 1 {
-        return wait_jobs(inout sh, WaitFor::All);
-    }
     let mut status = 0;
+    if args.count() == 1 {
+        while let Some(k) = sh.jobs[..].position(fn(j) !j.stopped) {
+            status = wait_at(inout sh, k);
+        }
+    }
     for k in 1..args.count() {
         let s = args.at(k);
-        let which = if is_spec(s) {
-            find_job(sh, s).map(fn(at) WaitFor::Job(at))
+        let pid = parse_number(s);
+        let found = if is_spec(s) {
+            find_job(sh, s)
         } else {
-            parse_number(s).map(fn(pid) WaitFor::Pid(pid))
+            sh.jobs[..].position(fn(j) j.children[..].any(fn(c) pid == Some(c)))
         };
-        match which {
-            Some(which) => status = wait_jobs(inout sh, which),
-            None => {
-                say_of("wait: not a job: ", s);
-                return SYNTAX;
-            }
+        if found.is_none() && pid.is_none() {
+            say_of("wait: not a job: ", s);
+            return SYNTAX;
         }
+        status = found.map(fn(k) wait_at(inout sh, k)).unwrap_or(NOT_FOUND);
     }
     status
 }
@@ -120,7 +120,7 @@ pub fn bg(inout sh: Shell, args: Args) -> Word {
 pub fn kill(inout sh: Shell, args: Args) -> Word {
     let option = args.at_or(1, "");
     if option[..].same("-l") {
-        return list();
+        return if signal::list().is_ok() { 0 } else { FAILED };
     }
     let mut sig = SIGTERM;
     let mut first = 1;
@@ -128,7 +128,7 @@ pub fn kill(inout sh: Shell, args: Args) -> Word {
         let apart = option[..].same("-s");
         first = if apart { 3 } else { 2 };
         let given = if apart { args.at_or(2, "") } else { Vec::of(option[1..]) };
-        sig = match signal_of(given[..]) {
+        sig = match signal::parse(given[..]) {
             Some(sig) => sig,
             None => {
                 say_of("kill: no such signal: ", if apart { given[..] } else { option[..] });
@@ -177,27 +177,4 @@ fn send(inout sh: Shell, to: [Tryte], sig: Word) -> Vec[Tryte] {
         Err(E_PERM) => Vec::of("not allowed"),
         Err(_) => Vec::of("cannot signal it"),
     }
-}
-
-// The signal `s` names, by number or name.
-fn signal_of(s: [Tryte]) -> Option[Word] {
-    match parse_number(s) {
-        Some(n) => if n >= 0 && n < NSIG { Some(n) } else { None },
-        None => signal::by_name(s),
-    }
-}
-
-// Say every signal that has a name, by number.
-fn list() -> Word {
-    let mut out = Out::to(STDOUT);
-    let mut name = String::new();
-    for sig in 1..NSIG {
-        name.clear();
-        signal::say_name(sig, inout name);
-        if name.len() > 0 {
-            write(inout out, "{:>2} {}", sig, name);
-            let _ = out.line();
-        }
-    }
-    0
 }

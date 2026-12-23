@@ -122,14 +122,3 @@ pub fn put(copy: Option[Word], fd: Word) {
         None => fd::close(fd),
     }
 }
-
-// Close whatever a pipeline that stopped partway left open, so that its
-// programs see their pipes end: every descriptor past 2 that holds nothing
-// saved.
-pub fn close_strays(sh: Shell) {
-    for fd in STDERR + 1..NDESC {
-        if !sh.saves[..].any(fn(s) s.copy == Some(fd)) {
-            fd::close(fd);
-        }
-    }
-}

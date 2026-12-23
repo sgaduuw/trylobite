@@ -177,10 +177,7 @@ fn interactive(inout sh: Shell) -> Word {
         text.append(editor.line[..]);
         text.push('\n');
         // A line ending in an odd number of \ goes on to the next.
-        let kept = match editor.line[..].rposition(fn(c) c != '\\') {
-            Some(k) => k + 1,
-            None => 0,
-        };
+        let kept = editor.line[..].rposition(fn(c) c != '\\').unwrap_or(-1) + 1;
         if (editor.line.len() - kept) % 2 == 1 {
             continue;
         }

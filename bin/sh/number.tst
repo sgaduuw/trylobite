@@ -40,14 +40,8 @@ pub fn parse_number(s: [Tryte]) -> Option[Word] {
 
 // `s` without the blanks at its ends.
 pub fn trim(s: [Tryte]) -> [Tryte] from s {
-    let mut start = 0;
-    let mut end = s.len();
-    while start < end && is_space(s[start]) {
-        start += 1;
-    }
-    while end > start && is_space(s[end - 1]) {
-        end -= 1;
-    }
+    let end = s.rposition(fn(c) !is_space(c)).unwrap_or(-1) + 1;
+    let start = s[..end].position(fn(c) !is_space(c)).unwrap_or(0);
     s[start..end]
 }
 

@@ -112,14 +112,18 @@ fn start(args: [Tryte]) -> Result[Word, Word] {
     }
     let vars = env::vars();
     match vars.find("PATH") {
-        Some(i) => search(env::value(vars.at(i)), name, args),
-        None => search("/bin:/sbin", name, args),
+        Some(i) => search(env::value(vars.at(i)), name, fn(path) fs::spawn(path, args)),
+        None => search("/bin:/sbin", name, fn(path) fs::spawn(path, args)),
     }
 }
 
-// Start `name` from the first of `dirs`, which have a : between them, that
-// has it. An empty one is the current directory.
-fn search(dirs: [Tryte], name: [Tryte], args: [Tryte]) -> Result[Word, Word] {
+// Start `name`, by `spawn` of a path, from the first of `dirs`, which have a
+// : between them, that has it. An empty one is the current directory.
+pub fn search[F: FnMut([Tryte]) -> Result[Word, Word]](
+    dirs: [Tryte],
+    name: [Tryte],
+    inout spawn: F,
+) -> Result[Word, Word] {
     let mut path: [Tryte; PATH_MAX] = [0; PATH_MAX];
     let mut last = E_NOENT;
     let mut at = 0;
@@ -131,7 +135,7 @@ fn search(dirs: [Tryte], name: [Tryte], args: [Tryte]) -> Result[Word, Word] {
             fs::into(inout path[..], dirs[at..end], name)
         };
         let got = match made {
-            Some(n) => fs::spawn(path[..n], args),
+            Some(n) => spawn(path[..n]),
             None => Err(E_NAMETOOLONG),
         };
         match got {

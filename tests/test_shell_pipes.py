@@ -94,7 +94,7 @@ def test_pipelines_that_stop_partway_leave_nothing_open(shell):
     # them than the shell has descriptors, so a pipe end left open would
     # be seen by the last line. The shell closes the pipe's ends and a
     # parked built-in's descriptors on that path itself (sh/run.tst,
-    # stages), not close_strays.
+    # several).
     typed = "pwd | nope\n" * 70 + "hello | nope\n" * 10 + "hello | upper | wc\n"
     out = said(shell, typed)
     assert out.count("sh: no such program: nope\n") == 80
@@ -105,9 +105,9 @@ def test_a_built_in_short_of_descriptors_leaves_none_open(shell):
     # A built-in inside a pipeline is parked on two spare descriptors.
     # Blocks that each save two (< and 2>) nest so deep that, after the
     # pipeline's own two saves and its pipe, one spare is left: the
-    # built-in takes it, finds no second, and the pipeline stops with it
-    # open. Only close_strays (sh/redirect.tst) closes it, so the same line fails
-    # the same way again; left open, the pipe it needs runs out first.
+    # built-in takes it, finds no second, and must close it (sh/run.tst,
+    # start_all), so the same line fails the same way again; left open, the
+    # pipe it needs runs out first.
     depth = (L["NDESC"] - 7) // 2
     line = "hello | pwd | wc"
     for _ in range(depth):
@@ -121,8 +121,7 @@ def test_a_built_in_short_of_descriptors_leaves_none_open(shell):
 def test_single_commands_leave_no_descriptor_open(shell):
     # Every way a single command opens a descriptor, 90 times over, more
     # than the shell's 81: then a pipeline and a redirection that need
-    # spares. No pipeline runs in the loop, so close_strays never sweeps
-    # it: a descriptor left open would run them out.
+    # spares: a descriptor left open would run them out.
     typed = (
         "f() { echo fn; }\n"
         "i=0; while [ $i -lt 90 ]; do "
@@ -146,6 +145,19 @@ def test_ctrl_c_ends_every_program_of_a_pipeline(shell):
     assert out.startswith("$ spin | wc\n")
     assert "0 0 0\n" not in out and out.count("sh: killed") == 2
     assert out.endswith(f"$ hello\n{HELLO}$ \n")
+
+
+def test_a_built_in_substitution_leaves_the_outer_job_held(shell):
+    # Its own pipeline has nothing to set going: the outer one's programs
+    # wait, stopped, for the last of them to start.
+    out = said(shell, "hello | upper $(true)\necho end\n")
+    assert "HELLO FROM" in out
+    assert out.endswith("$ echo end\nend\n$ \n")
+
+
+def test_a_pipeline_in_an_argument_leaves_the_outer_pipe_open(shell):
+    out = said(shell, "echo a b | upper $(hello | cat > o) | wc\n")
+    assert "\n1 2 4\n" in out
 
 
 def test_why_a_program_did_not_start_is_not_lost_in_a_pipe(shell):

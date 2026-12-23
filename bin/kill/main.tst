@@ -8,12 +8,10 @@
 
 use layout::E_NOPROC;
 use layout::E_PERM;
-use layout::NSIG;
 use layout::SIGTERM;
 use trystd::env;
 use trystd::error;
 use trystd::io;
-use trystd::io::Out;
 use trystd::signal;
 
 pub fn run(argc: Word, argv: Word) -> Word {
@@ -23,16 +21,16 @@ pub fn run(argc: Word, argv: Word) -> Word {
     if args.count() > 1 {
         let option = args.at(1);
         if option.same("-l") {
-            return list();
+            return if signal::list().is_ok() { 0 } else { 1 };
         }
         if option.same("-s") {
-            sig = match if args.count() > 2 { signal_of(args.at(2)) } else { None } {
+            sig = match if args.count() > 2 { signal::parse(args.at(2)) } else { None } {
                 Some(s) => s,
                 None => return usage(),
             };
             first = 3;
         } else if option.len() > 1 && option[0] == '-' {
-            sig = match signal_of(option[1..]) {
+            sig = match signal::parse(option[1..]) {
                 Some(s) => s,
                 None => {
                     error::because("kill", option, "no such signal");
@@ -66,26 +64,4 @@ pub fn run(argc: Word, argv: Word) -> Word {
 fn usage() -> Word {
     io::eprint("usage: kill [-SIGNAL] PID... | kill -l");
     2
-}
-
-// The signal `s` names, by number or name.
-fn signal_of(s: [Tryte]) -> Option[Word] {
-    match env::number(s, 10, 6) {
-        Some(n) => if n < NSIG { Some(n) } else { None },
-        None => signal::by_name(s),
-    }
-}
-
-// Say every signal that has a name, by number.
-fn list() -> Word {
-    let mut out = Out::to(io::STDOUT);
-    let mut name = String::new();
-    for sig in 1..NSIG {
-        name.clear();
-        signal::say_name(sig, inout name);
-        if name.len() > 0 {
-            write(inout out, "{:>2} {}\n", sig, name);
-        }
-    }
-    if out.flush().is_ok() { 0 } else { 1 }
 }

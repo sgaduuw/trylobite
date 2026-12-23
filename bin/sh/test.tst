@@ -11,7 +11,6 @@ use number::trim;
 use shell::SYNTAX;
 use shell::say;
 use trystd::fs;
-use trystd::fs::Stat;
 
 pub fn test(args: Args) -> Word {
     let mut end = args.count();
@@ -136,18 +135,11 @@ impl Test {
         match op[1] {
             'z' => Some(b.len() == 0),
             'n' => Some(b.len() > 0),
-            'e' => Some(stat(b).is_some()),
-            'f' => Some(stat(b).is_some_and(fn(s) s.kind == T_FILE)),
+            'e' => Some(fs::stat(b).is_ok()),
+            'f' => Some(fs::stat(b).map(fn(s) s.kind == T_FILE).unwrap_or(false)),
             'd' => Some(fs::is_dir(b)),
-            's' => Some(stat(b).is_some_and(fn(s) s.size > 0)),
+            's' => Some(fs::stat(b).map(fn(s) s.size > 0).unwrap_or(false)),
             _ => None,
         }
-    }
-}
-
-fn stat(path: [Tryte]) -> Option[Stat] {
-    match fs::stat(path) {
-        Ok(s) => Some(s),
-        Err(_) => None,
     }
 }

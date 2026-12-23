@@ -3,7 +3,6 @@
 
 use layout::PGRP_SAME;
 use lex::lex;
-use number::number;
 use parse::Error;
 use parse::parser;
 use redirect::restore_to;
@@ -75,10 +74,8 @@ fn refuse(name: [Tryte], why: [Tryte], status: Word) -> Word {
 // can run anything, built-ins and all, with no fork and no pipe to fill.
 pub fn substitute(inout sh: Shell, text: [Tryte]) -> Vec[Tryte] {
     sh.substs += 1;
-    let mut path = Vec::of(if fs::is_dir("/tmp") { "/tmp/.sh" } else { "/.sh" });
-    path.append(number(process::id())[..]);
-    path.push('.');
-    path.append(number(sh.substs)[..]);
+    let dir = String::of(if fs::is_dir("/tmp") { "/tmp" } else { "" });
+    let path = format("{}/.sh{}.{}", dir, process::id(), sh.substs);
     let mark = sh.saves.len();
     // Its owner's alone, whatever the umask: another user who could write
     // it while the command runs could change what the shell reads back.
@@ -100,9 +97,12 @@ pub fn substitute(inout sh: Shell, text: [Tryte]) -> Vec[Tryte] {
         let interactive = replace(inout sh.interactive, false);
         let group = sh.child_group;
         let held = sh.child_held;
+        // Not to be set going by the pipelines in here (release).
+        let waiting = sh.held.take();
         set_child_group(inout sh, PGRP_SAME, false);
         source(inout sh, text, "$(...)");
         set_child_group(inout sh, group, held);
+        sh.held = waiting;
         sh.interactive = interactive;
         sh.flow = None;
     }

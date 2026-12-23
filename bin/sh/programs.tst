@@ -60,26 +60,7 @@ pub fn start_program(vars: Vars, args: Args) -> Result[Word, Word] {
         return start_file(name, args);
     }
     let path = vars.get("PATH").unwrap_or(default_path());
-    let mut last = E_NOENT;
-    let mut at = 0;
-    while at <= path.len() {
-        let end = dir_end(path[..], at);
-        let mut file = Vec::of(if end == at { "." } else { path[at..end] });
-        file.push('/');
-        file.append(name);
-        match start_file(file[..], args) {
-            Ok(pid) => return Ok(pid),
-            Err(e) => {
-                // Not in this one: try the next.
-                if e != E_NOENT && e != E_NOTDIR && e != E_NAMETOOLONG {
-                    return Err(e);
-                }
-                last = e;
-            }
-        }
-        at = end + 1;
-    }
-    Err(last)
+    process::search(path[..], name, fn(file) start_file(file, args))
 }
 
 // Say why program `name` did not start: the status that leaves.

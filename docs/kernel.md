@@ -1878,8 +1878,7 @@ the shell ends, its stopped jobs sent `SIGHUP` and `SIGCONT`.
 
 A script nests deeper than the half page below a program's image
 holds, and the kernel maps the stack's next pages as the shell reaches
-them (`PCB_STACK`, above). Its image is some 73,000 trytes, and it takes
-9 pages of RAM at its first prompt.
+them (`PCB_STACK`, above).
 
 **Variables.** `NAME=VALUE` alone sets a shell variable; before a
 command (`X=1 Y=2 prog`) it sets them in that command's environment

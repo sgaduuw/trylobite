@@ -10262,21 +10262,37 @@ Rust. Said before, `nope 2>&1 | cat` wrote it to a pipe whose reader never
 starts, and it was lost. So `nope 2> f` says it on the console, unlike other
 shells.
 
+**Three faults the Rust had too,** found in review and fixed here, each with
+a test:
+
+- `hello | wc $(true)` at the prompt hung. The pipeline inside `$( )` set the
+  outer job's programs going and forgot them, so the one started after it
+  stayed stopped. A substitution now keeps the outer job's to itself.
+- `echo a b | upper $(hello | cat > o) | wc` lost its input. Each pipeline
+  ended by closing every descriptor it did not know, the outer one's pipe
+  among them. That sweep is gone: `start_all` closes what it opened.
+- `wait %1` went on to the job that took the ended one's place in the list.
+
+**`trystd::pattern`** is what the shell and `find` match names with, and
+`process::search` is the walk along `$PATH` the shell shares with `xargs`.
+
 **Measured** (one hart, seed 1, clock 1,800,000,000, less the same boot with
-nothing typed). The image is 73,116 trytes, 105,877 in Rust, and takes 4
+nothing typed). The image is 73,758 trytes, 105,877 in Rust, and takes 4
 pages past the process's own, not 5. `loop` counts to 200 with `while [ ]`
 and `$(( ))`, `for` makes ten `$(echo $i)`, and `fact` is `fact 8` by
 recursion through `$( )`:
 
 | Steps of | Rust | Tryst |
 | --- | ---: | ---: |
-| the boot, to `exit` | 521,310 | 509,771 |
-| `echo a b c` | 262,293 | 267,329 |
-| `echo /bin/*` | 777,821 | 863,179 |
-| `ls bin \| sort \| wc` | 2,114,417 | 2,115,779 |
-| `loop` | 7,267,017 | 6,651,398 |
-| `for` | 4,365,164 | 4,441,447 |
-| `fact` | 3,437,230 | 3,526,244 |
+| the boot, to `exit` | 521,310 | 509,763 |
+| `echo a b c` | 262,293 | 266,139 |
+| `echo /bin/*` | 777,821 | 862,377 |
+| `hello` | 203,225 | 210,491 |
+| `ls bin \| sort \| wc` | 2,114,379 | 2,085,125 |
+| `loop` | 7,267,017 | 6,656,257 |
+| `for` | 4,365,164 | 4,400,275 |
+| `fact` | 3,437,230 | 3,505,711 |
 
-A variable of thousands of characters costs about half as much again to
-build and to export as in Rust.
+Long values cost more. With 4,096 characters in `x`, the steps a character
+are 117 for `y=$x` (53 in Rust), 180 for `export Y=$x$k` (107), 125 for `: $x`
+(79) and 9 for `y=${#x}` (none: it copied nothing).

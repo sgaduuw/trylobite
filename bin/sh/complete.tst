@@ -27,21 +27,12 @@ const COLS: Word = 80;
 // Complete the word before the cursor; `again` for a Tab after one that
 // found several names.
 pub fn complete(inout ed: Editor, vars: Vars, again: bool) {
-    let mut start = ed.cur;
-    while start > 0 && !ends_word(ed.line[start - 1]) {
-        start -= 1;
-    }
-    let mut before = start;
-    while before > 0 && ed.line[before - 1] == ' ' {
-        before -= 1;
-    }
+    let start = ed.line[..ed.cur].rposition(fn(c) ends_word(c)).unwrap_or(-1) + 1;
+    let before = ed.line[..start].rposition(fn(c) c != ' ').unwrap_or(-1) + 1;
     let word = Vec::of(ed.line[start..ed.cur]);
     // Where what is completed starts, past the word's last slash.
     let slash = word[..].rposition(fn(c) c == '/');
-    let at = match slash {
-        Some(k) => k + 1,
-        None => 0,
-    };
+    let at = slash.unwrap_or(-1) + 1;
     let dir = word[..at];
     let typed = word[at..];
     let command = slash.is_none() && (before == 0 || ed.line[before - 1] == '|');

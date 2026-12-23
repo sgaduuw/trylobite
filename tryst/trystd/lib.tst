@@ -18,6 +18,7 @@ pub mod io;
 pub mod fs;
 pub mod error;
 pub mod os;
+pub mod pattern;
 pub mod process;
 pub mod signal;
 pub mod time;

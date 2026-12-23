@@ -32,6 +32,7 @@ use lex::is_digit;
 use number::number;
 use script::substitute;
 use shell::Shell;
+use trystd::pattern;
 use trystd::process;
 use vars::is_name;
 use vars::name_part;
@@ -59,12 +60,22 @@ impl Fields {
 
     // Add a value: `split`, which is one from outside quotes, at its blanks.
     fn add(inout self, value: [Tryte], quoted: bool, split: bool) {
-        for c in value {
-            if split && (c == ' ' || c == '\t' || c == '\n') {
-                self.end();
-            } else {
-                self.push(c, quoted);
+        let mut at = 0;
+        while at < value.len() {
+            // Up to the next blank whole: a value can be long.
+            let blank = value[at..].position(fn(c) split && (c == ' ' || c == '\t' || c == '\n'));
+            let end = at + blank.unwrap_or(value.len() - at);
+            if end > at {
+                self.cur.text.append(value[at..end]);
+                for _ in at..end {
+                    self.cur.quoted.push(quoted);
+                }
+                self.real = true;
             }
+            if blank.is_some() {
+                self.end();
+            }
+            at = end + 1;
         }
     }
 
@@ -95,7 +106,7 @@ pub fn expand(inout sh: Shell, word: [Tryte], inout out: Vec[Vec[Tryte]]) {
     expand_into(inout sh, word, inout f, true);
     f.end();
     for a in f.done[..] {
-        if glob::is_pattern(a.text[..], a.quoted[..]) {
+        if pattern::is_pattern(a.text[..], a.quoted[..]) {
             let found = glob::expand(a.text[..], a.quoted[..]);
             for path in found[..] {
                 out.push(Vec::of(path[..]));

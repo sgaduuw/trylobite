@@ -109,20 +109,12 @@ pub fn read(inout vars: Vars, args: Args) -> Word {
     let mut at = 0;
     let last = args.count().max(first + 1) - 1;
     for k in first..last + 1 {
-        while at < line.len() && blank[at] {
-            at += 1;
-        }
-        let mut end = at;
-        if k < last {
-            while end < line.len() && !blank[end] {
-                end += 1;
-            }
+        at += blank[at..].position(fn(b) !b).unwrap_or(line.len() - at);
+        let end = if k < last {
+            at + blank[at..].position(fn(b) b).unwrap_or(line.len() - at)
         } else {
-            end = line.len();
-            while end > at && blank[end - 1] {
-                end -= 1;
-            }
-        }
+            at + blank[at..].rposition(fn(b) !b).unwrap_or(-1) + 1
+        };
         let name = args.at_or(k, "REPLY");
         if !is_name(name[..]) {
             say_of("read: not a name: ", name[..]);

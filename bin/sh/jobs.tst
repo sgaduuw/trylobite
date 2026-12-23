@@ -14,7 +14,6 @@ use layout::ST_STOPPED;
 use layout::ST_ZOMBIE;
 use number::parse_number;
 use shell::FAILED;
-use shell::NOT_FOUND;
 use shell::Shell;
 use shell::complaint;
 use trystd::console;
@@ -29,17 +28,12 @@ use trystd::signal;
 // program.
 pub const SIGNALLED: Word = 128;
 
-// A program the shell started, and how it ended once waited for: the
-// kernel says so only once.
-#[derive(Copy, Clone)]
-pub struct Child { pub pid: Word, pub end: Option[End] }
-
 pub struct Job {
     // Its number, %N; 0 until it has one.
     pub id: Word,
     // The process group its programs are in, with job control.
     pub group: Option[Word],
-    pub children: Vec[Child],
+    pub children: Vec[Word],
     // How many of its programs, in order, have been waited for.
     pub done: Word,
     // As typed, for `jobs`.
@@ -50,7 +44,7 @@ pub struct Job {
 }
 
 impl Job {
-    pub fn new(sink children: Vec[Child], group: Option[Word], sink text: Vec[Tryte]) -> Job {
+    pub fn new(sink children: Vec[Word], group: Option[Word], sink text: Vec[Tryte]) -> Job {
         Job {
             id: 0,
             group: group,
@@ -64,21 +58,21 @@ impl Job {
 
     // Wait for its programs in turn, up to its end or, with `stops`, until
     // one stops, which stops the job: the signal. `ended` gets the end of
-    // each, and whether it is the last's; Err for one that is not there.
-    fn wait[F: FnMut(Result[End, Word], bool)](
+    // each, Err for one that is not there.
+    fn wait[F: FnMut(Result[End, Word])](
         inout self,
         stops: bool,
         inout ended: F,
     ) -> Option[Word] {
         while self.done < self.children.len() {
-            let r = wait_child(inout self.children[self.done], stops);
+            let r = process::wait(self.children[self.done], stops);
             if let Ok(End::Stopped(sig)) = r {
                 self.stopped = true;
                 self.stop_signal = sig;
                 return Some(sig);
             }
             self.done += 1;
-            ended(r, self.done == self.children.len());
+            ended(r);
         }
         None
     }
@@ -90,7 +84,7 @@ impl Job {
             return;
         }
         for c in self.children[self.done..] {
-            let _ = signal::kill_child(c.pid, sig);
+            let _ = signal::kill_child(c, sig);
         }
     }
 
@@ -106,18 +100,6 @@ impl Job {
         write(inout o, "{}[{}]{}{}", before, self.id, what, self.text[..]);
         let _ = o.line();
     }
-}
-
-fn wait_child(inout c: Child, stops: bool) -> Result[End, Word] {
-    if let Some(end) = c.end {
-        return Ok(end);
-    }
-    let end = process::wait(c.pid, stops)?;
-    if let End::Stopped(_) = end {
-        return Ok(end);
-    }
-    c.end = Some(end);
-    Ok(end)
 }
 
 // The status an end leaves.
@@ -213,17 +195,14 @@ pub fn wait_job(inout sh: Shell, sink mut job: Job, go_on: bool) -> Word {
         job.go_on();
     }
     let mut status = 0;
-    let stop = job.wait(sh.interactive, fn(r, last) {
-        let code = match r {
+    let stop = job.wait(sh.interactive, fn(r) {
+        status = match r {
             Ok(end) => {
                 report(sh, end);
                 status_of(end)
             }
             Err(_) => FAILED,
         };
-        if last {
-            status = code;
-        }
     });
     // The console is the shell's again before another program can have this
     // one's number.
@@ -258,7 +237,7 @@ pub fn check_jobs(inout sh: Shell) {
         let mut running = false;
         let mut stopped = false;
         for c in sh.jobs[k].children[sh.jobs[k].done..] {
-            if let Some(p) = os::process(c.pid) {
+            if let Some(p) = os::process(c) {
                 running = running || p.state() != ST_ZOMBIE;
                 stopped = stopped || p.state() == ST_STOPPED;
             }
@@ -271,10 +250,10 @@ pub fn check_jobs(inout sh: Shell) {
             k += 1;
             continue;
         }
-        let mut job = sh.jobs.remove(k);
+        let job = sh.jobs.remove(k);
         let mut status = 0;
-        for inout c in job.children[..] {
-            status = match wait_child(inout c, false) {
+        for c in job.children[job.done..] {
+            status = match process::wait(c, false) {
                 Ok(end) => status_of(end),
                 Err(_) => 0,
             };
@@ -315,53 +294,23 @@ pub fn starts_with(s: [Tryte], start: [Tryte]) -> bool {
     s.len() >= start.len() && s[..start.len()].same(start)
 }
 
-// What `wait` waits for.
-#[derive(Copy, Clone)]
-pub enum WaitFor {
-    // Every job that is running.
-    All,
-    // A job, by its place in the list.
-    Job(Word),
-    // The job that has process `pid`.
-    Pid(Word),
-}
-
-// Wait for background jobs: the last one's status. A job that stops
-// meanwhile (it read the console), or has stopped, is waited for no
-// longer: 128 and the signal.
-pub fn wait_jobs(inout sh: Shell, which: WaitFor) -> Word {
-    let mut status = 0;
-    let mut k = 0;
-    let mut found = false;
-    while k < sh.jobs.len() {
-        let hit = match which {
-            WaitFor::All => !sh.jobs[k].stopped,
-            WaitFor::Job(at) => k == at,
-            WaitFor::Pid(pid) => sh.jobs[k].children[..].any(fn(c) c.pid == pid),
-        };
-        if !hit {
-            k += 1;
-            continue;
-        }
-        found = true;
-        if !sh.jobs[k].stopped {
-            let stops = sh.interactive;
-            let stop = sh.jobs[k].wait(stops, fn(r, _last) {
-                if let Ok(end) = r {
-                    status = status_of(end);
-                }
-            });
-            if stop.is_none() {
-                sh.jobs.remove(k);
-                continue;
+// Wait for the background job at `k` of the list, and forget it: its
+// status. One that stops meanwhile (it read the console), or has stopped,
+// stays, and is waited for no longer: 128 and the signal.
+pub fn wait_at(inout sh: Shell, k: Word) -> Word {
+    if !sh.jobs[k].stopped {
+        let mut status = 0;
+        let stops = sh.interactive;
+        let stop = sh.jobs[k].wait(stops, fn(r) {
+            if let Ok(end) = r {
+                status = status_of(end);
             }
-            sh.jobs[k].say("", " stopped  ");
+        });
+        if stop.is_none() {
+            sh.jobs.remove(k);
+            return status;
         }
-        status = SIGNALLED + sh.jobs[k].stop_signal;
-        k += 1;
+        sh.jobs[k].say("", " stopped  ");
     }
-    match which {
-        WaitFor::All => status,
-        _ => if found { status } else { NOT_FOUND },
-    }
+    SIGNALLED + sh.jobs[k].stop_signal
 }

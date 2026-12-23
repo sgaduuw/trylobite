@@ -199,7 +199,8 @@ pipe.
   buffered output (`io`), descriptors and pipes (`fd`), errors in words (`error`),
   the machine, its processes and the kernel's log (`os`), users and groups
   (`users`), the console's keys and foreground (`console`), the clocks and the calendar
-  (`time`), starting programs, waiting for them and their groups (`process`), signals (`signal`)
+  (`time`), starting programs, waiting for them and their groups (`process`), signals (`signal`),
+  file name patterns (`pattern`)
   (`bin/hello/main.tst` is a small one, `bin/ls/main.tst` a fuller one). `Vec`, `String`, `Box`, `print` and `write` are Tryst's
   own. `tools/fs.py` builds it with `detrytus tryst --section prog` and
   `lib/tryst-start.s`, with `lib/tryst-brk.s` if it uses the heap,

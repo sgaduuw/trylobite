@@ -1,6 +1,9 @@
 // Signals, as crates/trystd's signal has them: their names, sending one,
 // and catching one to do nothing.
 
+use env;
+use io::Out;
+use io::STDOUT;
 use layout::FOR_SELF;
 use layout::KILL_ANY;
 use layout::NSIG;
@@ -59,6 +62,28 @@ pub fn by_name(name: [Tryte]) -> Option[Word] {
         }
     }
     None
+}
+
+// The signal `s` names, by number or name.
+pub fn parse(s: [Tryte]) -> Option[Word] {
+    match env::number(s, 10, 6) {
+        Some(n) => if n < NSIG { Some(n) } else { None },
+        None => by_name(s),
+    }
+}
+
+// Print every signal that has a name, by number.
+pub fn list() -> Result[(), Word] {
+    let mut out = Out::to(STDOUT);
+    let mut name = String::new();
+    for sig in 1..NSIG {
+        name.clear();
+        say_name(sig, inout name);
+        if name.len() > 0 {
+            write(inout out, "{:>2} {}\n", sig, name);
+        }
+    }
+    out.flush()
 }
 
 // Whether `s` is `upper`, but for the case of its letters.

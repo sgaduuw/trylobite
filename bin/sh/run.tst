@@ -27,8 +27,6 @@ use expand::assignment;
 use expand::expand;
 use expand::expand_one;
 use expand::expand_quoted;
-use glob;
-use jobs::Child;
 use jobs::Job;
 use jobs::SIGNALLED;
 use jobs::next_id;
@@ -48,7 +46,6 @@ use programs::Setting;
 use programs::exchange;
 use programs::not_started;
 use programs::start_program;
-use redirect::close_strays;
 use redirect::park;
 use redirect::put;
 use redirect::redirect_all;
@@ -66,6 +63,7 @@ use trystd::io::Out;
 use trystd::io::STDERR;
 use trystd::io::STDIN;
 use trystd::io::STDOUT;
+use trystd::pattern;
 
 // Something that runs in the shell, waiting for the programs of its
 // pipeline to start: a built-in and its assignments, a function, or the
@@ -88,7 +86,7 @@ enum Started {
 // A pipeline as it starts.
 struct Line {
     // Its programs, and whether its last command is one.
-    children: Vec[Child],
+    children: Vec[Word],
     last_ran: bool,
     // The read end of the pipe from the last command to the next.
     read_end: Option[Word],
@@ -170,18 +168,13 @@ fn pipeline(inout sh: Shell, src: [Tryte], cmds: [Command], background: bool) ->
     }
     release(inout sh);
     restore_to(inout sh, mark);
-    // Only a pipeline of more than one command makes pipes; a single
-    // command's descriptors are put back by restore_to.
-    if cmds.len() > 1 {
-        close_strays(sh);
-    }
     if line.children.is_empty() {
         return match r {
             Ok(status) => status.unwrap_or(0),
             Err(status) => status,
         };
     }
-    let group = if monitor { Some(line.children[0].pid) } else { None };
+    let group = if monitor { Some(line.children[0]) } else { None };
     let last_ran = line.last_ran;
     let job = Job::new(line.children, group, describe(src, cmds));
     if background {
@@ -198,7 +191,7 @@ fn pipeline(inout sh: Shell, src: [Tryte], cmds: [Command], background: bool) ->
 
 // Leave a job running in the background.
 fn leave(inout sh: Shell, sink mut job: Job) {
-    let last = job.children[job.children.len() - 1].pid;
+    let last = job.children[job.children.len() - 1];
     sh.last_bg = Some(last);
     job.id = next_id(sh);
     if sh.interactive {
@@ -317,7 +310,13 @@ fn start_all(
                     return Err(FAILED);
                 }
                 let input = park(STDIN)?;
-                let output = park(STDOUT)?;
+                let output = match park(STDOUT) {
+                    Ok(fd) => fd,
+                    Err(status) => {
+                        fd::close(input);
+                        return Err(status);
+                    }
+                };
                 line.parked = Some(Parked { work: work, at: k, input: input, output: output });
             }
             Started::Done => {}
@@ -328,7 +327,7 @@ fn start_all(
 
 fn add(inout sh: Shell, inout line: Line, pid: Word) {
     started(inout sh, pid);
-    line.children.push(Child { pid: pid, end: None });
+    line.children.push(pid);
     line.last_ran = true;
 }
 
@@ -468,9 +467,11 @@ fn call(inout sh: Shell, sink mut f: Function, sink mut args: Args) -> Word {
         say("functions call each other too deep");
         return FAILED;
     }
-    let body = match body_of(inout f) {
-        Some(body) => body,
-        None => return FAILED, // it was parsed when it was defined
+    let toks = replace(inout f.toks, Vec::new());
+    let mut p = parser(f.text[..], toks);
+    let body = match p.command() {
+        Ok(body) => body,
+        Err(_) => return FAILED, // it was parsed when it was defined
     };
     args.words.remove(0);
     let saved = replace(inout sh.params, args.words);
@@ -482,15 +483,6 @@ fn call(inout sh: Shell, sink mut f: Function, sink mut args: Args) -> Word {
         sh.flow = None;
     }
     status
-}
-
-fn body_of(inout f: Function) -> Option[Command] {
-    let toks = replace(inout f.toks, Vec::new());
-    let mut p = parser(f.text[..], toks);
-    match p.command() {
-        Ok(body) => Some(body),
-        Err(_) => None,
-    }
 }
 
 fn compound(inout sh: Shell, src: [Tryte], node: Node) -> Word {
@@ -526,9 +518,7 @@ fn compound(inout sh: Shell, src: [Tryte], node: Node) -> Word {
                 Some(words) => for w in words[..] {
                     expand(inout sh, w.text(src), inout values);
                 },
-                None => for p in sh.params[..] {
-                    values.push(Vec::of(p[..]));
-                },
+                None => values = builtins::copies(sh.params[..]),
             }
             let mut status = 0;
             for v in values[..] {
@@ -547,7 +537,7 @@ fn compound(inout sh: Shell, src: [Tryte], node: Node) -> Word {
             for c in choices[..] {
                 for p in c.patterns[..] {
                     let pat = expand_quoted(inout sh, p.text(src));
-                    if glob::matches(pat.text[..], pat.quoted[..], w[..]) {
+                    if pattern::matches(pat.text[..], pat.quoted[..], w[..]) {
                         return run_list(inout sh, src, c.body[..]);
                     }
                 }

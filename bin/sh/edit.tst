@@ -175,13 +175,8 @@ impl Editor {
             CTRL_U => self.erase_before(self.cur),
             CTRL_K => self.erase(self.line.len() - self.cur),
             CTRL_W => {
-                let mut start = self.cur;
-                while start > 0 && self.line[start - 1] == ' ' {
-                    start -= 1;
-                }
-                while start > 0 && self.line[start - 1] != ' ' {
-                    start -= 1;
-                }
+                let end = self.line[..self.cur].rposition(fn(c) c != ' ').unwrap_or(-1) + 1;
+                let start = self.line[..end].rposition(fn(c) c == ' ').unwrap_or(-1) + 1;
                 self.erase_before(self.cur - start);
             }
             CTRL_L => {

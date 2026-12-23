@@ -6,8 +6,6 @@
 // program does and nothing writes them again, which is why a view of one
 // is sound.
 
-use layout::ENV_MAX;
-use layout::E_2BIG;
 use layout::E_INVAL;
 use layout::SYS_ENVIRON;
 use sys::length;
@@ -152,9 +150,6 @@ impl Environ {
         }
         if left {
             add(inout new, name, to);
-        }
-        if new.len() >= ENV_MAX {
-            return Err(E_2BIG);
         }
         new.push(0);
         // SAFETY: the kernel reads the block when a child starts: strings,
