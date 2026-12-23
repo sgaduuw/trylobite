@@ -197,7 +197,8 @@ pipe.
   argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far:
   arguments and environment (`env`), files and directories (`fs`),
   descriptors and buffered output (`io`), errors in words (`error`),
-  the machine and the kernel's log (`os`), the clocks and the calendar
+  the machine, its processes and the kernel's log (`os`), users and groups
+  (`users`), the clocks and the calendar
   (`time`) (`bin/hello/main.tst` is a small one, `bin/ls/main.tst`
   a fuller one). `Vec`, `String`, `Box`, `print` and `write` are Tryst's
   own. `tools/fs.py` builds it with `detrytus tryst --section prog` and

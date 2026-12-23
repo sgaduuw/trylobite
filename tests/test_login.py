@@ -208,3 +208,189 @@ def test_the_host_and_the_machine_agree_on_hashes():
     h = password_hash("secret", salt=b"0123456789abcdef", rounds=1000)
     assert h == ("$pbkdf2-sha256$1000$MDEyMzQ1Njc4OWFiY2RlZg$" + h.rsplit("$", 1)[1])
     assert len(h.rsplit("$", 1)[1]) == 43  # 32 bytes, unpadded
+
+
+# --- text the machine's Rust cannot take for UTF-8 ----------------------------
+
+# One tryte on the disk, 233: as a byte it begins a character and nothing
+# follows it.
+E_ACUTE = "\u00e9"
+
+
+def disk_with(shadow: str | None = None, etc_init: str = "login\n", **users):
+    """bin_disk with ada and her password `secret`, and a line more, or
+    None for a directory in its place, in /etc/shadow."""
+    users.setdefault("passwd", ADA)
+    on = bin_disk(
+        etc_init=etc_init,
+        users=True,
+        group=users.pop("group", USERS_GROUP),
+        passwords={"ada": "secret"},
+        **users,
+    )
+    made = Filesystem.load(on[0])
+    if shadow is None:
+        made.remove("etc/shadow")
+        made.mkdir("etc/shadow")
+    else:
+        made.write("etc/shadow", made.read("etc/shadow") + shadow)
+        made.chmod("etc/shadow", 0o600)
+    made.save(on[0])
+    return on
+
+
+@pytest.mark.parametrize("line", [f"zo{E_ACUTE}:*:\n", ""], ids=["odd", "plain"])
+def test_an_odd_line_of_shadow_lets_no_one_in(shell, line):
+    out = console(
+        shell, "ada\nwrong\nada\nsecret\nwhoami\nexit\n", disk=disk_with(line)
+    )
+    assert out == (
+        "login: ada\nPassword: \nLogin incorrect\n"
+        "login: ada\nPassword: \n$ whoami\nada\n$ exit\nlogin: \n"
+    ), out
+
+
+def test_a_shadow_that_cannot_be_read_lets_no_one_in(shell):
+    # Not root either, though its password is empty: that is not known.
+    out = console(shell, "ada\nsecret\nroot\n\n", disk=disk_with(None))
+    assert out == (
+        "login: ada\nPassword: \nLogin incorrect\n"
+        "login: root\nPassword: \nLogin incorrect\nlogin: \n"
+    ), out
+
+
+def test_a_users_full_name_may_be_any_text(shell):
+    odd = f"zo{E_ACUTE}:x:1001:100::/:/bin/sh\n"
+    on = disk_with(
+        "",
+        etc_init="",
+        passwd=odd + f"ada:x:1000:100:Ad{E_ACUTE} L:/etc:/bin/sh\n",
+        group=f"caf{E_ACUTE}:x:7:\nusers:x:100:zo{E_ACUTE}\nstaff:x:50:ada\n",
+    )
+    out = console(shell, "su -c id ada\nsu nemo\n", disk=on)
+    assert out == (
+        "$ su -c id ada\n"
+        "uid=1000(ada) gid=100(users) groups=100(users),50(staff)\n"
+        "$ su nemo\nsu: no such user: nemo\nsh: exit 1\n$ \n"
+    ), out
+
+
+@pytest.mark.parametrize("pad", range(4))
+def test_a_name_with_an_odd_character_is_no_ones(shell, pad):
+    # Such names would read alike, to the Rust: passwd is, and says whose
+    # password it changes. The next line with the id names it. The
+    # character before it is past a byte, and pad moves where both stand.
+    odd = f"{'a' * 21}\u0161{E_ACUTE}{'b' * 9}"
+    lines = "#" * pad + f"\n{odd}:x:1001:100::/:/bin/sh\nzoe:x:1001:100::/:/bin/sh\n"
+    out = console(shell, "su zoe\npasswd\n", etc_init="", passwd=lines)
+    assert "Changing password for zoe\n" in out, out
+
+
+def test_passwd_keeps_the_odd_lines_of_shadow(shell):
+    odd = f"zo{E_ACUTE}:*:\nzo\u00e8::\n\u0161da:*:\nad\u013aa::\nn\u20ac:*:\n"
+    on = disk_with(odd, etc_init="")
+    out = console(shell, "passwd ada\nnew\nnew\n", disk=on)
+    assert "passwd: password changed\n" in out, out
+    text = Filesystem.load(on[0]).read("etc/shadow")
+    assert odd in text and text.count("ada:") == 1, text
+
+
+@pytest.mark.parametrize("name", ["\u0161da", "ad\u013a", "ada\u010a", "\u0261da"])
+def test_a_name_with_a_character_past_a_byte_is_not_the_one_its_low_byte_spells(
+    shell, name
+):
+    # U+0161 is 97, an a, in its low byte; U+013A a colon; U+010A a newline.
+    on = disk_with("", etc_init="", passwd=f"{name}:x:0:0::/:/bin/sh\n")
+    out = console(shell, "su -c id ada\nsu -c id ad\n", disk=on)
+    assert out == (
+        "$ su -c id ada\nsu: no such user: ada\nsh: exit 1\n"
+        "$ su -c id ad\nsu: no such user: ad\nsh: exit 1\n$ \n"
+    ), out
+
+
+# U+0161 is one tryte, 353, and U+00E9 written as its two UTF-8 bytes is two:
+# both are text to the machine's Rust, and so names that can be typed.
+WIDE = "zo\u0161"
+UTF8 = "zo\u00c3\u00a9"
+
+
+def disk_of(name: str, shadow_line: str, pads: tuple[int, int] = (0, 0), **options):
+    """A disk with user `name`, 1001. Each of pads moves the lines after it
+    along in passwd and shadow."""
+    passwd, shadow = ("#" * pad + "\n" for pad in pads)
+    passwd += f"{name}:x:1001:100::/:/bin/sh\n"
+    return disk_with(shadow + shadow_line, passwd=ADA + passwd, **options)
+
+
+@pytest.mark.parametrize("pads", [(i, j) for i in range(4) for j in range(4)])
+def test_a_colon_after_a_wide_character_is_seen(shell, pads):
+    # A search of four trytes at a time misses it in some places: seen in
+    # passwd and not in shadow, the user has no password.
+    line = f"{WIDE}:{password_hash('secret', rounds=10)}:\n"
+    out = console(shell, f"{WIDE}\nwrong\n", disk=disk_of(WIDE, line, pads))
+    assert out == f"login: {WIDE}\nPassword: \nLogin incorrect\nlogin: \n", out
+
+
+def test_an_odd_field_does_not_hide_the_password_before_it(shell):
+    line = f"{UTF8}:{password_hash('secret', rounds=10)}:{E_ACUTE}\n"
+    out = console(shell, f"{UTF8}\nwrong\n", disk=disk_of(UTF8, line))
+    assert "Login incorrect" in out and "$ " not in out, out
+
+
+def test_passwd_asks_for_the_password_before_an_odd_field(shell):
+    line = f"{UTF8}:{password_hash('secret', rounds=10)}:{E_ACUTE}\n"
+    on = disk_of(UTF8, line, etc_init="")
+    out = console(shell, f"su {UTF8}\npasswd\nnew\nnew\n", disk=on)
+    assert "Current password: " in out, out
+    assert "passwd: incorrect password" in out and "changed" not in out, out
+
+
+def test_passwd_changes_nothing_while_shadow_cannot_be_read(shell):
+    on = disk_with(None, etc_init="")
+    out = console(shell, "su ada\npasswd\nsu\nexit\n", disk=on)
+    assert "passwd: cannot read /etc/shadow: is a directory\n" in out, out
+    assert "New password" not in out and "su: cannot read /etc/shadow\n" in out, out
+
+
+def test_a_wide_character_in_a_line_moves_none_of_its_fields(shell):
+    users = "".join(
+        f"u{k}:x:{1001 + k}:100:{'x' * k}\u0161:/var/empty:/sbin/nologin\n"
+        for k in range(4)
+    )
+    typed = "".join(f"su -c id u{k}\n" for k in range(4))
+    out = console(shell, typed, etc_init="", passwd=users)
+    assert "uid=" not in out and "no such user" not in out, out
+
+
+@pytest.mark.parametrize("pad", range(4))
+def test_a_comma_after_a_wide_character_is_seen(shell, pad):
+    group = "#" * pad + "\nusers:x:100:\n"
+    for k in range(4):
+        group += f"g{k}:x:{50 + k}:{'x' * (8 + k)}\u0161,ada,{'y' * 16}\n"
+    out = console(shell, "su -c id ada\n", etc_init="", group=group)
+    assert "groups=100(users),50(g0),51(g1),52(g2),53(g3)\n" in out, out
+
+
+@pytest.mark.parametrize("pads", [(i, j) for i in range(4) for j in range(4)])
+def test_a_name_that_is_text_in_one_place_only_keeps_its_password(shell, pads):
+    # -200 is no character, but passes for one where a check of UTF-8 goes
+    # four trytes at a time. zed has the same id, to become that user.
+    name = "aaa~bbbb"
+    line = f"{name}:{password_hash('secret', rounds=10)}:\n"
+    on = disk_of(name, line, pads, etc_init="")
+    made = Filesystem.load(on[0])
+    made.write("etc/passwd", made.read("etc/passwd") + "zed:x:1001:100::/:/bin/sh\n")
+    for path in ("etc/passwd", "etc/shadow"):
+        trytes = [-200 if t == ord("~") else t for t in made.read_trytes(path)]
+        made.write_trytes(path, trytes)
+    made.chmod("etc/shadow", 0o600)
+    made.save(on[0])
+    out = console(shell, "su zed\npasswd\nnew\nnew\n", disk=on)
+    assert "for zed\n" in out or "Current password: " in out, out
+    assert "for zed\n" in out or "password changed" not in out, out
+
+
+def test_a_hash_with_an_odd_character_opens_to_no_password(shell):
+    line = f"{WIDE}:{E_ACUTE}:\n"
+    out = console(shell, f"{WIDE}\n\n", disk=disk_of(WIDE, line))
+    assert "Login incorrect" in out and "$ " not in out, out

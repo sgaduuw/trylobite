@@ -82,11 +82,16 @@ fn run() -> Word {
 /// The user `name` is, if they know its password.
 fn check(name: &str) -> Option<users::User> {
     let user = users::user_by_name(name);
-    let hash = user.as_ref().and_then(|u| users::shadow_hash(&u.name)).unwrap_or_default();
-    if hash.is_empty() && user.is_some() {
-        // No password: enough at the console.
-        return user;
-    }
+    let hash = match &user {
+        Some(u) => match users::shadow_hash(&u.name) {
+            Ok(Some(hash)) if !hash.is_empty() => hash,
+            // No password: enough at the console.
+            Ok(_) => return user,
+            // There may be one, which cannot be read: none opens it.
+            Err(_) => String::new(),
+        },
+        None => String::new(),
+    };
     let typed = users::ask("Password: ", false)?;
     let good = password::verify(typed.as_bytes(), &hash);
     if good { user } else { None }

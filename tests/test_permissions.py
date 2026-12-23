@@ -8,6 +8,7 @@ import re
 import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+from tools.fs import Filesystem
 
 ASUSER = ROOT / "tests" / "asuser.rs"
 MKMODE = ROOT / "tests" / "mkmode.rs"
@@ -427,3 +428,208 @@ def test_tar_x_never_lets_another_user_plant_a_file_in_a_private_directory(shell
     tries = re.search(r"dirgrab: refused, tries (\d+)\n", out)
     assert tries and int(tries[1]) > 0, out  # it tried while the directories were there
     assert out.endswith("-rw-------  1    0    0       4 s\n$ \n"), out
+
+
+# --- the names of users and groups --------------------------------------------
+
+# After the lines every disk has: a line of each kind that is left out, and a
+# name and an id given twice, whose first counts.
+ODD_PASSWD = """
+# ada:x:1:1::/:
+short:x:5
+badid:x:5x:5::/:
+badgid:x:5:x::/:
+minus:x:-5:5::/:
+large:x:4294967296:5::/:
+ada:x:1000:100:Ada:/:/bin/sh
+ada:x:1001:101:another:/:/bin/sh
+other:x:1000:102::/:
+most:x:4294967295:100
+long_name_here:x:1002:100::/:/bin/sh:more:fields
+last:x:1003:7::/:"""
+ODD_GROUP = """
+#staff:x:1:ada
+none:x
+users:x:100:
+adas:x:100:ada
+staff:x:50:bob,ada
+almost:x:51:adam,bada
+wide:x:52:,ada,
+last:x:53:ada"""
+
+
+def named(shell, typed: str, **options) -> str:
+    return said(shell, typed, passwd=ODD_PASSWD, group=ODD_GROUP, **options)
+
+
+def test_id_reads_the_files_as_unix_does(shell):
+    names = "ada most long_name_here last short badid badgid minus large other"
+    out = named(shell, "".join(f"id {n}\n" for n in names.split()) + "id ''\n")
+    known = {
+        "ada": "uid=1000(ada) gid=100(users) "
+        "groups=100(users),50(staff),52(wide),53(last)",
+        "most": "uid=4294967295(most) gid=100(users) groups=100(users)",
+        "long_name_here": "uid=1002(long_name_here) gid=100(users) groups=100(users)",
+        "last": "uid=1003(last) gid=7 groups=7",
+        "other": "uid=1000(other) gid=102 groups=102",
+    }
+    want = "".join(
+        f"$ id {n}\n" + (known.get(n) or f"id: {n}: no such user\nsh: exit 1") + "\n"
+        for n in names.split()
+    )
+    assert out == want + "$ id ''\nid: : no such user\nsh: exit 1\n$ \n"
+
+
+def test_id_and_whoami_say_who_runs_them(shell):
+    # Setuid and setgid: the effective ids are not the real ones.
+    typed = (
+        "cp /bin/id /myid\nchmod 755 /myid\nchown 1003:53 /myid\nchmod 6755 /myid\n"
+        "asuser 1000 100 /myid\nasuser 1000 7 id\nasuser 9 50 id\n"
+        "asuser 1000 100 whoami\nasuser 9 9 whoami\nid ada x\n"
+    )
+    out = named(shell, typed).split("$ chmod 6755 /myid\n")[1]
+    assert out == (
+        "$ asuser 1000 100 /myid\nuid=1000(ada) gid=100(users) euid=1003(last) "
+        "egid=53(last) groups=100(users)\n"
+        "$ asuser 1000 7 id\nuid=1000(ada) gid=7 groups=7\n"
+        "$ asuser 9 50 id\nuid=9 gid=50(staff) groups=50(staff)\n"
+        "$ asuser 1000 100 whoami\nada\n"
+        "$ asuser 9 9 whoami\nwhoami: cannot find name for user ID 9\nsh: exit 1\n"
+        "$ id ada x\nusage: id [USER]\nsh: exit 2\n$ \n"
+    )
+
+
+def test_chown_takes_names_and_numbers(shell):
+    # Each on a file of 5:6, so that what is left alone shows.
+    specs = {
+        "ada": (1000, 6),
+        "ada:staff": (1000, 50),
+        ":staff": (5, 50),
+        "ada:": (1000, 6),
+        "7": (7, 6),
+        "7:9": (7, 9),
+        "4294967295:4294967295": (4294967295, 4294967295),
+        "+7:007": (7, 7),
+        "last:last": (1003, 53),
+        "last:53": (1003, 53),
+    }
+    typed = "".join(
+        f"touch /f{i}\nchown 5:6 /f{i}\nchown {spec} /f{i}\n"
+        for i, spec in enumerate(specs)
+    )
+    disk = bin_disk(users=True, passwd=ODD_PASSWD, group=ODD_GROUP)
+    result = run_image(shell, input=typed, disk=disk, max_steps=40_000_000)
+    assert result.exit_code == 0 and "chown:" not in result.console, result.console
+    made = Filesystem.load(disk[0])
+    owners = [made.stat(f"f{i}") for i in range(len(specs))]
+    assert [(s.uid, s.gid) for s in owners] == list(specs.values())
+
+
+def test_what_chown_cannot_do_it_says(shell):
+    usage = "usage: chown OWNER[:GROUP] FILE... | chown :GROUP FILE...\nsh: exit 2\n"
+    said_of = {
+        "chown": usage,
+        "chown ada": usage,
+        "chown '' /f": usage,
+        "chown : /f": usage,
+        "chown nemo /f": "chown: no such user: nemo\nsh: exit 2\n",
+        "chown -1 /f": "chown: no such user: -1\nsh: exit 2\n",
+        "chown 4294967296 /f": "chown: no such user: 4294967296\nsh: exit 2\n",
+        "chown ada:nemo /f": "chown: no such group: nemo\nsh: exit 2\n",
+        "chown ada:1:2 /f": "chown: no such group: 1:2\nsh: exit 2\n",
+        "chown 8:9 /nope /f": "chown: /nope: no such file or directory\nsh: exit 1\n",
+        "ls -l /f": "-rw-r--r--  1    8    9       0 /f\n",
+    }
+    out = named(shell, "touch /f\n" + "".join(f"{c}\n" for c in said_of))
+    want = "".join(f"$ {c}\n{o}" for c, o in said_of.items())
+    assert out == "$ touch /f\n" + want + "$ \n"
+
+
+def test_ps_names_users_and_pads_them(shell):
+    typed = (
+        "asuser 1002 100 sleep 3s &\nasuser 1000 100 sleep 3s &\n"
+        "asuser 4294967295 100 sleep 3s &\nasuser 12 100 sleep 3s &\n"
+        "sleep 1s\nps\nwait\n"
+    )
+    out = named(shell, typed, max_steps=400_000_000)
+    rows = [r for r in out.splitlines() if r.endswith(" sleep") and r[:1] == " "]
+    parts = [re.fullmatch(r" +\d+ +\d+ (.*?) +\d+ +\d+ sleep", r)[1] for r in rows]
+    assert sorted(parts) == [
+        "12       sleep",
+        "ada      sleep",
+        "long_name_here sleep",
+        "most     sleep",
+    ], out
+
+
+ADA = "ada:x:1000:100::/:/bin/sh\n"
+
+
+def test_whoami_says_the_effective_user(shell):
+    typed = "cp /bin/whoami /who\nchown ada /who\nchmod 4755 /who\nasuser 7 7 /who\n"
+    out = said(shell, typed, passwd=ADA)
+    assert "$ asuser 7 7 /who\nada\n$ \n" in out, out
+
+
+def test_ps_says_the_effective_user_in_its_columns(shell):
+    typed = "cp /bin/ps /myps\nchown ada /myps\nchmod 4755 /myps\nasuser 7 7 /myps\n"
+    out = said(shell, typed, passwd=ADA)
+    rows = [r for r in out.splitlines() if r.endswith(" myps") and r[:1] == " "]
+    assert len(rows) == 1, out
+    row = r" {3}\d\d {4}\d\d ada      run {9}\d {3,10}\d+ myps"
+    assert re.fullmatch(row, rows[0]) and len(rows[0]) == 50, rows
+
+
+def test_a_number_is_an_id_before_it_is_a_name(shell):
+    typed = "touch /f\nchown 77:78 /f\nls -l /f\n"
+    out = said(shell, typed, passwd="77:x:5:5::/:\n", group="78:x:6:\n")
+    assert re.search(r"  1   77   78 ", out), out
+
+
+def test_an_empty_name_is_no_member(shell):
+    group = "z:x:90:,\ny:x:91:a,,b\n"
+    out = said(shell, "id ''\n", passwd=":x:9:7::/:\n", group=group)
+    assert out == "$ id ''\nuid=9() gid=7 groups=7\n$ \n"
+
+
+def ps_among(shell, uid: int) -> tuple[str, int]:
+    """ps with the jobs of user uid there is memory for, of 12, two
+    processes each, and 100 users added,
+    numbered from 2000: the console, and the steps ps took."""
+    passwd = "".join(f"user{i}:x:{2000 + i}:7::/:/bin/sh\n" for i in range(100))
+    jobs = f"asuser {uid} 7 sleep 9s &\n" * 12 + "sleep 4s\n"
+    runs = [
+        run_image(
+            shell,
+            input=jobs + last,
+            disk=bin_disk(200, programs=(ASUSER,), users=True, passwd=passwd),
+            clock=1_800_000_000,
+            harts=1,
+            seed=1,
+            max_steps=400_000_000,
+        )
+        for last in ("", "ps\n")
+    ]
+    assert all(r.exit_code == 0 for r in runs), runs[1].console
+    return runs[1].console, runs[1].steps - runs[0].steps
+
+
+@pytest.mark.parametrize("harts", [1], indirect=True)
+def test_ps_reads_the_users_once(shell):
+    first_console, first = ps_among(shell, 2000)
+    console, last = ps_among(shell, 2099)
+    for text, name in ((first_console, "user0"), (console, "user99")):
+        pids = re.findall(rf"(?m)^ +(\d+) +\d+ {name} .* sleep$", text)
+        assert pids and int(pids[-1]) > 20, text
+    assert last < 1.5 * first, (first, last)
+
+
+def test_ps_writes_each_row_whole(shell):
+    # Several write to the console at once: a row in two writes would have
+    # another's in it.
+    typed = "sleep 3s &\n" * 6 + "ps & ps & ps & ps\nwait\n"
+    out = said(shell, typed, max_steps=400_000_000)
+    rows = [r for r in out.split("$ ps & ps")[1].splitlines() if "root" in r]
+    row = r" +\d+ +[-\d]+ root     \w+ +\d+ +\d+ \w+"
+    assert len(rows) > 4 * 14, out
+    assert all(re.fullmatch(row, r) for r in rows), out
