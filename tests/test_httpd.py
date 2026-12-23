@@ -4,7 +4,8 @@ and files streamed in pieces, as nc sees its replies on a looped link;
 and as svcd runs it from its service file: vhosts, a refused config,
 the shipped page. Each test's requests are text files of the disk; nc's
 replies, and httpd's log when the shell runs it, go to files that the
-test reads back from the disk (under svcd the log is on the console)."""
+test reads back from the disk (under svcd the log is on the console, on
+the disks that start no logd)."""
 
 import re
 from email.utils import formatdate
@@ -1134,6 +1135,22 @@ def test_httpd_vhosts_by_host(shell):
         ("-", "GET / HTTP/1.0"),
         ("b.test", "GET http://b.test/ HTTP/1.0"),
     ], console
+
+
+def test_httpds_log_is_in_its_file_under_logd(shell):
+    disk = www_disk(
+        FILES,
+        requests=[get("/")],
+        etc_init="pipe\nnet\nip\ndevice log /sbin/logd\n/sbin/svcd\n",
+        services={"httpd": "svc.cmd=httpd -p 8080\n"},
+    )
+    console, made = boot(shell, disk, sends(1) + "\nsleep 3000000\n")
+    stamped = made.read("var/log/httpd/current").splitlines()
+    # Without logd's stamp, the time and the process, what httpd wrote.
+    assert logged("\n".join(line.split(" ", 2)[2] for line in stamped)) == [
+        ("-", "GET / HTTP/1.0")
+    ]
+    assert "httpd: 10.0.0.2" not in console, console
 
 
 @pytest.mark.parametrize(

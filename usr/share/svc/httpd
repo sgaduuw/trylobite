@@ -24,5 +24,7 @@
 #   cache=2048
 #   cache_file=256
 #   recheck=0
+# Its log is /var/log/httpd/current; this has it on the console too:
+#   log.console=1
 svc.cmd=httpd
 svc.disabled=1

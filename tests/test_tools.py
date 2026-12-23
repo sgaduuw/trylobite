@@ -202,11 +202,16 @@ def test_top_shows_a_screen_each_period(shell):
 
 
 def test_df_counts_blocks_and_inodes(shell):
-    on = bin_disk()
-    blocks = on[1]
-    out = said(shell, "df\nwrite notes hello\ndf\n", on)
-    rows = [line.split() for line in out.splitlines() if line.startswith("disk0")]
-    before, after = ([int(n.rstrip("%")) for n in row[1:7]] for row in rows)
+    # Another file if the programs happen to fill a whole percentage, for
+    # rounding is to show.
+    for files in ({}, {"filler": "x" * 5000}):
+        on = bin_disk(**files)
+        blocks = on[1]
+        out = said(shell, "df\nwrite notes hello\ndf\n", on)
+        rows = [line.split() for line in out.splitlines() if line.startswith("disk0")]
+        before, after = ([int(n.rstrip("%")) for n in row[1:7]] for row in rows)
+        if before[1] * 100 % blocks:
+            break
     assert before[0] == after[0] == blocks
     assert before[1] + before[2] == blocks
     assert before[1] * 100 % blocks  # so that rounding shows

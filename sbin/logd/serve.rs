@@ -18,6 +18,9 @@ const SWEEP: DWord = DWord::new(3_600_000_000);
 /// One open of /dev/log.
 struct Handle {
     log: Option<usize>, // once it is named
+    /// Its rules are set: once, for svcd sets them and then gives the
+    /// descriptor to a service, which is not to change them.
+    set: bool,
     lines: Splitter,
     /// The last process to write, for a line the closing ends.
     process: Word,
@@ -67,7 +70,7 @@ fn open(handles: &mut [Option<Handle>], from: Word) -> Word {
     };
     let fd = sys::call(word::SYS_GIVE, &[from, sys::len(free)]);
     if fd >= Word::ZERO {
-        handles[free] = Some(Handle { log: None, lines: Splitter::default(), process: Word::ZERO });
+        handles[free] = Some(Handle { log: None, set: false, lines: Splitter::default(), process: Word::ZERO });
     }
     fd
 }
@@ -93,9 +96,9 @@ fn name(shared: &Shared, h: &mut Handle, from: Word, at: Word, n: Word) -> Word 
     }
 }
 
-/// IO_LOGSET: the rules of the log the handle names.
-fn set(shared: &Shared, h: &Handle, from: Word, at: Word) -> Word {
-    let Some(log) = h.log else {
+/// IO_LOGSET: the rules of the log the handle names, once.
+fn set(shared: &Shared, h: &mut Handle, from: Word, at: Word) -> Word {
+    let (Some(log), false) = (h.log, h.set) else {
         return word::E_INVAL;
     };
     let mut rules: Words<{ index::LOG_RULES + 4 }> = Words::new();
@@ -105,6 +108,7 @@ fn set(shared: &Shared, h: &Handle, from: Word, at: Word) -> Word {
     let asked = [index::LR_SIZE, index::LR_KEEP, index::LR_AGE, index::LR_CONSOLE]
         .map(|k| Some(rules.word(k)).filter(|&w| w != word::LOG_DEFAULT));
     shared.set(log, asked);
+    h.set = true;
     Word::ZERO
 }
 

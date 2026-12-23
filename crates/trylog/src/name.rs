@@ -4,6 +4,9 @@
 /// sbin/logd holds this to.
 pub const NAME_MAX: usize = 32;
 
+/// logd's own log, for what it has to say itself: no service's.
+pub const OWN: &str = "logd";
+
 /// Whether `name` can be a log: 1 to `NAME_MAX` of a-z, 0-9, `_` and `-`.
 /// It becomes a directory of /var/log, so nothing that means something in
 /// a path is let in.

@@ -2006,7 +2006,7 @@ it never exits on its own, and init starts it again if it faults.
 Each file of **`/etc/svc.d`** is a service of that name (the ones that ship
 are in `/usr/share/svc`, off, below), `key=value` a
 line at a time, empty lines and lines starting with `#` saying nothing.
-The `svc.` keys are svcd's:
+The `svc.` and `log.` keys are svcd's:
 
 | Key | Says | If not given |
 |-----|------|--------------|
@@ -2014,16 +2014,19 @@ The `svc.` keys are svcd's:
 | `svc.user` | the user it runs as, from `/etc/passwd`; its group from there, its supplementary groups from `/etc/group`. `root` for a daemon that becomes the user who signs in (`sshd`) | `_NAME` |
 | `svc.after` | services to start first, names split at spaces; a cycle is said, and its services not started | name order |
 | `svc.disabled` | `1`: keep the entry, start nothing; `0`: start it. Any other value makes the entry bad | started |
+| `log.size`, `log.keep`, `log.age` | the rules of its log: the KiB a file may take, the full files kept, the days they are (Logs, with the ranges). One that is no number, or out of range, is said and is the default | logd's defaults |
+| `log.console` | `1`: its lines go to the console too, as it wrote them; `0`: they do not. Any other value makes the entry bad | `0` |
+| `log.disabled` | `1`: no log, the console alone; `0`: a log. Any other value makes the entry bad | a log |
 
-Another `svc.` key is said and left out, so a newer key breaks no file.
+Another `svc.` or `log.` key is said and left out, so a newer key breaks no file.
 Every other key is the service's own, and goes in its environment as
 written, with `PATH` (`/bin:/sbin`, unless the file gives one) and `HOME`
 (the user's): nothing of svcd's own environment, another service's, or
-an `svc.` key reaches it. A file must be root's, in the service user's
+an `svc.` or `log.` key reaches it. A file must be root's, in the service user's
 group, and neither writable by that group nor open to others (mode 640
 or less), since it says what root starts: its owner and mode are
 checked before it is read, its group once its user is known, and
-nothing it says is repeated on the console (an unknown `svc.` key, say)
+nothing it says is repeated on the console (an unknown `svc.` or `log.` key, say)
 before both have passed. One that is not so, that names no user there
 is, has a line with no `=` or an empty `svc.cmd`, is said
 (`svcd: /etc/svc.d/web: no such user`) and left out, and the others
@@ -2037,8 +2040,17 @@ stays root throughout. Its own user and group ids never change, so there
 is no moment in which the service's user may signal it (Users); the
 groups it lends open none, since the signal rule looks at user ids
 alone. The service so has all its ids its user's, and cannot become
-root again. It stays in the foreground, its standard output and
-error on the console, as init's programs' are. svcd says each start
+root again. It stays in the foreground, and what it writes to standard output
+and error goes to its log, `/var/log/<service>/current` (Logs), with
+nothing in its file asking for it. svcd opens the log at each start,
+sends its rules, and holds none of it once the service runs. If it
+cannot, it says so (`svcd: web: no log, its output is on the console:
+no such file or directory`) and the service writes to the console, as
+one does whose name no log can have (`Web.2`, say) or that is called
+`logd`, whose log is logd's own. Before the first
+start svcd waits for `/dev/log` to be there, 2 seconds at most and never
+again: init starts logd first, but does not wait for it. svcd's own
+lines go to the console. It says each start
 (`svcd: started dhcp, process 10`). A service that exits is done; one
 that faults or is killed starts again, at most 3 times
 (`svcd: dhcp ended, starting it again`), then svcd gives up on it
@@ -2306,8 +2318,9 @@ way round, a name is given by two vhosts, a root is not an absolute
 path, does not exist or is not a directory, or a `vhost.` key is neither
 `name` nor `wwwroot`. svcd counts any exit as done (`failed` is for faults, above),
 so the service shows in `svctl ls stopped`, not `svctl ls failed`, and
-`svctl check httpd` says `httpd(failed)` and exits 1. The reason is on
-the console only: svctl does not show the last exit.
+`svctl check httpd` says `httpd(failed)` and exits 1. The reason is in
+its log, `/var/log/httpd/current` (on the console if it has none): svctl
+does not show the last exit.
 
 **Several clients at once.** `main` accepts and queues each connection
 for a pool of `workers` threads (1 to 24, 8 if not given); one logger
@@ -2391,11 +2404,13 @@ a handle of its own, and several may name the same log.
 | Call | Does |
 |------|------|
 | `iocall(fd, IO_LOGNAME, name, n)` | names the handle's log, in `n` characters of `a` to `z`, `0` to `9`, `_` and `-`, at most `LOG_NAME_MAX` (32): 0; `E_INVAL` for another name, or a second one; `E_NOMEM`; `E_FAULT` |
-| `iocall(fd, IO_LOGSET, rules, 0)` | sets the log's rules, `LOG_RULES` trytes of words at `rules`, below: 0; `E_INVAL` before the name; `E_FAULT` |
+| `iocall(fd, IO_LOGSET, rules, 0)` | sets the log's rules, `LOG_RULES` trytes of words at `rules`, below: 0; `E_INVAL` before the name, or a second time; `E_FAULT` |
 | `write(fd, buffer, n)` | logs `n` trytes of text: `n`, whether or not they can be kept, or less if the buffer runs out of the caller's memory; `E_INVAL` before the name; `E_FAULT` |
 
 A read is `E_BADF`. The rules are the log's, not the handle's, and the
-last `IO_LOGSET` holds. `LOG_DEFAULT` (−1) in any word is its default;
+last `IO_LOGSET` holds. A handle sets them once: svcd does, and then gives
+it to a service, which so cannot lift its own limits (one that runs as
+root can still open `/dev/log` itself). `LOG_DEFAULT` (−1) in any word is its default;
 a value out of range is said on the console, and is the default too:
 
 | Word | Is | Range | Default |
@@ -2443,7 +2458,8 @@ logd itself has to say goes to the console and to its own log, `logd`.
 
 Lines still queued when the machine is powered off are lost. If logd
 faults or is killed init starts it again, but descriptors opened before that name the
-old one, and writes to them fail.
+old one, and writes to them fail: a service is then not logged until it
+is started again (`svctl restart`).
 
 What decides all this without I/O, the lines, the stamp, the rules and
 the rotation, is `crates/trylog`, with host tests (`cargo test` there).
