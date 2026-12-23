@@ -42,7 +42,7 @@ def spin(count: int) -> str:
         bnez  s4, 8b"""
 
 
-LISTEN_AND_TAKE = f"""
+LISTEN_UNTIL_TOLD = f"""
         {net_call("NT_LISTEN")}
         bnez  a0, 9f
 1:      li    a0, SYS_RECEIVE
@@ -54,7 +54,7 @@ LISTEN_AND_TAKE = f"""
 """
 
 
-@pytest.mark.parametrize("first", ["", LISTEN_AND_TAKE], ids=["reader", "listener"])
+@pytest.mark.parametrize("first", ["", LISTEN_UNTIL_TOLD], ids=["reader", "listener"])
 def test_a_frame_from_outside_wakes_who_waits_for_it(first):
     # Nothing but the frame can wake the machine: the child waits for it,
     # and init for the child. Init's own frame tells the test that they do.
@@ -144,12 +144,13 @@ def test_a_frame_nobody_takes_leaves_the_device_unarmed():
     # The listener is told of the frame and does not take it: the server
     # waits for a reader now, not for the device.
     listener = f"""
-        {net_call("NT_LISTEN")}
-1:      li    a0, SYS_RECEIVE
+        {LISTEN_UNTIL_TOLD}
+        li    a0, SYS_PUTS
+        la    a1, told
         sys
-        li    t0, FROM_KERNEL
-        bne   a0, t0, 1b
         {WAIT_FOR_EVER}
+9:      {exit_with("a0")}
+told:   .string "told of it\\n"
 """
     result = run(
         f"""
@@ -162,4 +163,5 @@ def test_a_frame_nobody_takes_leaves_the_device_unarmed():
         listener,
         max_steps=1_000_000,
     )
+    assert "told of it" in result.console, result.console
     assert "deadlock" in result.console, result.console

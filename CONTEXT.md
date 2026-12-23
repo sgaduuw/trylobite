@@ -10312,9 +10312,9 @@ disk server: to be settled for both at once, not inside a port.
 
 **A process's own sends are dropped when it ends, and no test on the
 machine sees it:** the unit tests cover the queue and the flight, not that
-`notice` tells them. Its number comes round again after every other has been used,
-when a send is long over; a read can wait that long, and
-`tests/test_net_ended.py` has one do so.
+`notice` tells them. A process's number comes round again only after every
+other has been used, when a send is long over; a read can wait that long,
+and `tests/test_net_ended.py` has one do so.
 
 **Measured** (one hart, a lone client, a loopback link, realistic
 latency, steps a call, the server's and the caller's):
