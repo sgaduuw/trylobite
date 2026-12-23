@@ -261,8 +261,11 @@ def test_httpd_not_modified(shell):
 # (tests/kernel.py's ipd_pages); httpd's threads 2 more, one worker's
 # stack and the logger's, 16,384 trytes each from its heap (the default
 # 8 workers wanted 176, measured 2026-12-05); and a file of 408,000
-# bytes, more than all the memory free on it before httpd starts.
-SMALL_RAM_PAGES = L["P_PROG0"] + 160
+# bytes, more than all the memory free on it before httpd starts. The
+# shell in Tryst takes 10 pages less than the Rust one did, at 160: 147 was
+# the smallest of those tried that worked, and 145 failed (measured
+# 2026-12-23).
+SMALL_RAM_PAGES = L["P_PROG0"] + 150
 BIG = "".join(f"line {i:06d}\n" for i in range(34_000))
 
 
