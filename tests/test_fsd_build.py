@@ -406,7 +406,7 @@ def test_the_tryst_fsd_links_into_the_kernel_image(tree):
     assert done.returncode == 0, done.stderr
     assert done.image.stat().st_size > 0
     labels = fs.dti_metadata(done.image.read_bytes())["labels"]
-    assert "fs$fsd_main" in labels and "tryst_panic" in labels
+    assert "fs$fsd_main" in labels and "fs$tryst_panic" in labels
 
 
 def main_with(*body: str) -> str:
