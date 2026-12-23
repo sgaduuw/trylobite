@@ -771,7 +771,8 @@ def test_enable_refuses_a_service_whose_user_does_not_exist(shell):
 def test_restart_of_a_disabled_service_started_by_hand_starts_it_again(shell):
     console = session(
         shell,
-        {"b": spinner(disabled=True)},
+        # No log: there is no logd here, which svcd would say.
+        {"b": spinner(disabled=True) + "log.disabled=1\n"},
         "svctl start b\nsvctl restart b\necho $?\nsvctl check b\n",
         programs=(SVCASK,),
     )

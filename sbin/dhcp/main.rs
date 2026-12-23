@@ -148,7 +148,7 @@ fn set(lease: &Lease) -> io::Result<()> {
     Ok(())
 }
 
-/// Print it, as ifconfig does, with "dhcp: " in front for the console.
+/// Print it, as ifconfig does, with "dhcp: " in front for a log or the console.
 fn say(lease: &Lease, named: bool) -> Word {
     let mut line = Line::new();
     if named {

@@ -61,7 +61,7 @@ pub fn asked<F: FnMut(&'static str)>(asked: [Option<Word>; 4], defaults: &Rules,
 
 /// `text` as a whole number of digits only, or None. Held once it is past
 /// every range, so that no run of digits leaves a word.
-fn number(text: &str) -> Option<Word> {
+pub fn number(text: &str) -> Option<Word> {
     if text.is_empty() || !text.bytes().all(|c| c.is_ascii_digit()) {
         return None;
     }

@@ -7,8 +7,9 @@
 //! `svc.` keys are svcd's: `svc.cmd`, the program and its words (split
 //! at spaces, no shell; the name, from /sbin then /bin, if not given),
 //! `svc.user` (`_NAME` if not given), `svc.after`, services to start
-//! first, and `svc.disabled=1`. Any other key is the service's own, and
-//! goes in its environment, with PATH and HOME. A file must be root's,
+//! first, and `svc.disabled=1`; the `log.` keys are the rules of its log
+//! (log.rs), which its standard output and error are. Any other key is the
+//! service's own, and goes in its environment, with PATH and HOME. A file must be root's,
 //! in the service user's group, and neither writable by that group nor
 //! open to others, since it says what root starts: one that is not, or
 //! that names no user there is, is said and left out.
@@ -36,6 +37,8 @@ use trystd::prelude::*;
 use trystd::process::{Child, ExitStatus, RunAs};
 use trystd::sys::{self, Received, index, word};
 use trystd::users;
+
+mod log;
 
 trystd::main!(run);
 
@@ -113,6 +116,8 @@ struct Service {
     /// Its environment, in the order set: PATH and HOME, then its keys.
     env: Vec<(String, String)>,
     after: Vec<String>,
+    /// The rules of its log, or None to write to the console.
+    log: Option<log::Rules>,
     state: State,
     listed: Listed,
     child: Option<Child>,
@@ -138,6 +143,9 @@ fn run() -> Word {
         if s.state == State::Waiting && !first.contains(&i) {
             s.state = State::Failed; // in a cycle: said by order
         }
+    }
+    if first.iter().any(|&i| all[i].log.is_some()) {
+        log::wait();
     }
     for i in first {
         start(&mut all[i], &me);
@@ -416,6 +424,7 @@ fn service(name: &str, known: &[users::User], listed: &[users::Group]) -> Option
     for key in file.unknown {
         say(&[&path, ": ", key, ": not svcd's, left out"]);
     }
+    let log = log::rules(name, &file.log, |what, why| say(&[&path, ": ", what, why]));
     let mut args = Vec::new();
     for word in cmd.split(' ').filter(|w| !w.is_empty()) {
         args.extend_from_slice(word.as_bytes());
@@ -439,6 +448,7 @@ fn service(name: &str, known: &[users::User], listed: &[users::Group]) -> Option
         groups,
         env,
         after: file.after.iter().map(|&w| String::from(w)).collect(),
+        log,
         state: if file.disabled { State::Disabled } else { State::Waiting },
         listed: if file.disabled { Listed::Off } else { Listed::On },
         child: None,
@@ -483,6 +493,12 @@ fn order(all: &[Service]) -> Vec<usize> {
 /// Only a start asked for by a call is answered; the others are said on
 /// the console.
 fn start(s: &mut Service, me: &users::Cred) -> Word {
+    // No log is no reason not to run: the console, then.
+    let log = s.log.as_ref().and_then(|rules| {
+        log::open(&s.name, rules)
+            .inspect_err(|e| say(&[&s.name, ": no log, its output is on the console: ", e.description()]))
+            .ok()
+    });
     let mut started = Err(io::Error::from_raw(word::E_INVAL));
     let mut set = true;
     for (key, value) in &s.env {
@@ -498,7 +514,7 @@ fn start(s: &mut Service, me: &users::Cred) -> Word {
     let became = users::setgroups(&s.groups);
     if set && became.is_ok() {
         let (uid, gid) = (Some(s.uid), Some(s.gid));
-        started = spawn(&s.args, RunAs { uid, gid, ruid: uid, rgid: gid });
+        started = log::lend(log, || spawn(&s.args, RunAs { uid, gid, ruid: uid, rgid: gid }));
     }
     // Back to root's groups: its effective id never left, so it may.
     let back = users::setgroups(me.groups());

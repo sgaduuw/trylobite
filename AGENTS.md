@@ -232,7 +232,7 @@ pipe.
   the service-file reader they share (`LIBRARIES`), and one that names
   `tryhttp::` (`sbin/httpd/main.rs`) with `crates/tryhttp`, httpd's I/O-free
   logic, host-tested with `cargo test` there, as `trylog::`
-  (`sbin/logd/main.rs`) with `crates/trylog`. **No cryptography of
+  (`sbin/logd`, `sbin/svcd/log.rs`) with `crates/trylog`. **No cryptography of
   our own:** hashing, ciphers, MACs, key exchange and signatures come
   from `crates/trycrypto`, which re-exports audited `no_std` crates
   (RustCrypto, dalek) pinned by its `Cargo.lock`; add a crate there,

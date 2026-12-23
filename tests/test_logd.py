@@ -181,7 +181,8 @@ def test_the_console_copy_has_no_stamp(shell):
 
 def test_logds_own_lines_always_reach_the_console(shell):
     console, made = run(
-        shell, f"logc open name:logd set:-1,-1,-1,0 set:0,-1,-1,0 {SETTLE}\n"
+        shell,
+        f"logc open name:logd set:-1,-1,-1,0 open name:logd set:0,-1,-1,0 {SETTLE}\n",
     )
     said = "logd: logd: log.size is out of range: the default is used"
     assert said in console.splitlines(), console
@@ -361,3 +362,14 @@ def test_a_long_rotation_fits_the_spare_memory(shell):
     ]
     assert sum(t.startswith("line ") for t in said) + sum(gaps) == 120, kept
     assert said.count("line 1") == 3 and "line 1" not in kept["current"], kept
+
+
+def test_a_handle_sets_the_rules_once(shell):
+    # svcd sets them and hands the descriptor to a service, which may not.
+    console, made = run(
+        shell,
+        f"logc open name:once set:1,1,-1,-1 set:9,9,9,1 many:120 {SETTLE}\n",
+        steps=400_000_000,
+    )
+    assert f"\nset 0\nset {L['E_INVAL']}\n" in console, console
+    assert numbers(made, "once") == ["1", "current"]
