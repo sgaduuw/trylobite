@@ -232,10 +232,10 @@ $(FSD_TRYST): $(wildcard tryst/fsd/*.tst) $(TRYST_SOURCES) $(TRYST_LAYOUT) tools
 $(DISKD_TRYST): $(wildcard tryst/diskd/*.tst) $(TRYST_LAYOUT) tools/server.py detrytus.rev
 	tools/server.py --server diskd -o $@
 
-# The disk server's tests (tryst/diskd/tests.tst): the module that needs
-# no kernel, so no host file. 7,446 steps, 2026-12-23.
+# The disk server's tests (tryst/diskd/tests.tst): the modules that need
+# no kernel, so no host file. 8,665 steps, 2026-12-23.
 TRYST_DISKD_TESTS := tryst/diskd/tests.dti
-TRYST_DISKD_STEPS := 9000
+TRYST_DISKD_STEPS := 10500
 
 $(TRYST_DISKD_TESTS): $(wildcard tryst/diskd/*.tst) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test tryst/diskd/tests.tst --crate layout=$(TRYST_LAYOUT) -o $@
