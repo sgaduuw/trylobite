@@ -3,7 +3,10 @@
 
 use layout::SYS_CLOCK;
 use layout::SYS_MONOTONIC;
+use layout::SYS_SLEEP;
+use os;
 use sys::tst_sys;
+use sys::tst_sys2;
 
 // The time of day, in seconds since 1970 began.
 pub fn now() -> Word {
@@ -15,6 +18,26 @@ pub fn now() -> Word {
 pub fn uptime() -> Word {
     // SAFETY: the call takes nothing, and cannot fail.
     unsafe { tst_sys(SYS_MONOTONIC, 0, 0, 0, 0, 0) }
+}
+
+// The same in nanoseconds.
+pub fn uptime_nanos() -> DWord {
+    let mut more: [Word; 2] = [0; 2];
+    // SAFETY: the call takes nothing, and the rest of its answer goes to
+    // both words of more, which is this call's alone.
+    let secs = unsafe { tst_sys2(SYS_MONOTONIC, 0, 0, 0, builtin::addr_mut(more[0]) as Word) };
+    secs as DWord * 1000000000 + more[0] as DWord
+}
+
+// The machine's clock, in ticks since boot.
+pub fn ticks() -> DWord { os::info().time() }
+
+// Wait until that clock reaches `until`.
+pub fn sleep_until(until: DWord) {
+    let low = until as Word; // as cuts to the low word
+    let high = ((until - low as DWord) / 7625597484987) as Word;
+    // SAFETY: the call names no memory.
+    unsafe { tst_sys(SYS_SLEEP, low, high, 0, 0, 0) };
 }
 
 // A moment in UTC, in the proleptic Gregorian calendar, as Unix time

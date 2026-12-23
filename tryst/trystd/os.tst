@@ -1,6 +1,13 @@
 // What the kernel reports about the machine, as crates/trystd's os has it.
 
 use io::Out;
+use layout::HARTINFO;
+use layout::HI_IDLE;
+use layout::HI_STARTED;
+use layout::HI_STARTEDH;
+use layout::HI_TIME;
+use layout::HI_TIMEH;
+use layout::HI_USER;
 use layout::PI_CPU;
 use layout::PI_NAME;
 use layout::PI_PAGES;
@@ -9,6 +16,9 @@ use layout::PI_STATE;
 use layout::PROCINFO;
 use layout::SI_FREE;
 use layout::SI_HARTS;
+use layout::SI_LOAD15;
+use layout::SI_LOAD1;
+use layout::SI_LOAD5;
 use layout::SI_PAGES;
 use layout::SI_PROCS;
 use layout::SI_RELEASE;
@@ -30,6 +40,7 @@ use layout::ST_STOPPED;
 use layout::ST_WAIT;
 use layout::ST_ZOMBIE;
 use layout::SYSINFO;
+use layout::SYS_HARTINFO;
 use layout::SYS_INFO;
 use layout::SYS_LOG;
 use layout::SYS_PROC;
@@ -52,8 +63,7 @@ pub fn info() -> Info {
 impl Info {
     // Ticks since boot.
     pub fn time(self) -> DWord {
-        // The high word counts 3^27s.
-        self.words[SI_TIMEH / 3] as DWord * 7625597484987 + self.words[SI_TIME / 3] as DWord
+        wide(self.words[SI_TIMEH / 3], self.words[SI_TIME / 3])
     }
 
     // Pages of memory the kernel uses, and those of them free.
@@ -65,6 +75,12 @@ impl Info {
 
     pub fn harts(self) -> Word { self.words[SI_HARTS / 3] }
 
+    // The load averages over 1, 5 and 15 minutes' worth of ticks, in
+    // LOAD_ONE parts of a process.
+    pub fn load(self) -> [Word; 3] {
+        [self.words[SI_LOAD1 / 3], self.words[SI_LOAD5 / 3], self.words[SI_LOAD15 / 3]]
+    }
+
     // The kernel's version, such as 0.1.0.
     pub fn release(self) -> [Tryte] from self {
         // SAFETY: the kernel left a string there, of at most RELEASE_MAX code
@@ -74,6 +90,34 @@ impl Info {
             builtin::slice(at as *const Tryte, length(at))
         }
     }
+}
+
+// A clock reading: its high word counts 3^27s.
+fn wide(high: Word, low: Word) -> DWord {
+    high as DWord * 7625597484987 + low as DWord
+}
+
+// A hart's use of its time: the clock as it was read and when the hart
+// started, and of the ticks between those, those in user mode and those
+// it waited for work, each of which wraps as a word does.
+#[derive(Copy, Clone)]
+pub struct Hart { pub time: DWord, pub started: DWord, pub user: Word, pub idle: Word }
+
+// Hart `h`, -HART_MAX to HART_MAX: None if it is not there.
+pub fn hart(h: Word) -> Option[Hart] {
+    let mut w: [Word; HARTINFO / 3] = [0; HARTINFO / 3];
+    // SAFETY: the kernel writes HARTINFO trytes, from the first of the word
+    // at this address: all of w, which is this call's alone.
+    let got = unsafe { tst_sys(SYS_HARTINFO, h, builtin::addr_mut(w[0]) as Word, 0, 0, 0) };
+    if got < 0 {
+        return None;
+    }
+    Some(Hart {
+        time: wide(w[HI_TIMEH / 3], w[HI_TIME / 3]),
+        started: wide(w[HI_STARTEDH / 3], w[HI_STARTED / 3]),
+        user: w[HI_USER / 3],
+        idle: w[HI_IDLE / 3],
+    })
 }
 
 // Read the kernel's log into `buf`, which is not empty, from the `start`th
@@ -127,6 +171,9 @@ impl Process {
             builtin::slice(at as *const Tryte, length(at))
         }
     }
+
+    // What it is doing: an ST_ number.
+    pub fn state(self) -> Word { self.words[PI_STATE / 3] }
 
     // Add what it is doing, in at most seven letters.
     pub fn say_state(self, inout o: String) {

@@ -1,6 +1,6 @@
 //! The machine and its processes, as the kernel reports them: what a
-//! platform's `std::os` module adds to std, here for the system tools
-//! (bin/ps, bin/free, bin/uptime, bin/uname, bin/dmesg, bin/top).
+//! platform's `std::os` module adds to std. The system tools (bin/ps,
+//! bin/top and others) have theirs in Tryst, tryst/trystd/os.tst.
 //!
 //! The kernel only reports (`SYS_INFO`, `SYS_PROC`, `SYS_HARTINFO`,
 //! `SYS_LOG`); these types read its words and leave the formatting to

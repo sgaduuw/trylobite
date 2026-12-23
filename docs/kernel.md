@@ -262,8 +262,8 @@ program images (`rk_page_init`).
 `bin/` has tools that look at the system as Unix's do: `ps`, `top`,
 `kill`, `free`, `uptime`, `uname`, `dmesg`, `sleep`, `df` and `date`. The kernel
 only reports; the tools read it with a few calls and format it
-(`kernel/rust/trykern/src/info.rs` and `procinfo.rs`; trystd's `os` module reads
-the calls' words for the Rust tools), and `df` asks the file server
+(`kernel/rust/trykern/src/info.rs` and `procinfo.rs`; the `os` module of
+`tryst/trystd` reads the calls' words for the tools), and `df` asks the file server
 (`FS_STATFS`, docs/filesystem.md).
 
 **The log.** Everything the kernel prints (its own lines, and `putc` and
@@ -441,11 +441,8 @@ The time of day is the real-time clock's, the uptime the monotonic
 clock's,
 the load averages the kernel's, and a `%Cpu` line gives each hart's
 shares of the ticks since the last screen in user mode, in the kernel
-and idle (`hartinfo`). It is in Rust, and writes each screen by hand
-into one buffer with 32-bit arithmetic: on detrytus a 64-bit division
-is a helper of some 3,000 steps and core's formatting costs over a
-thousand a number, which made a first version cost a quarter of a hart
-to watch. It waits with `sleep`,
+and idle (`hartinfo`). It reads all a screen shows first, and then
+writes the screen in one write. It waits with `sleep`,
 whose time is absolute, so the screens keep step. A sleeper is woken
 by the hart that next schedules, and a hart with nothing to run sets
 its timer for the earliest sleeper, so sleeping is neither a busy wait
@@ -460,10 +457,10 @@ sleeper beside a busy process still wakes on time.
 
 `kill [-SIGNAL] PID...` sends each process `SIGTERM`, or the signal
 named (`-INT`, `-SIGUSR1`, `-s HUP`, `-9`), to any process but init
-(`KILL_ANY`): there are no users to tell apart, so this is Unix's root.
+(`KILL_ANY`) that its user may signal.
 `kill -l` lists the signals. A server ended this way is started again
-by init, with what needs it, the shell included. `bin/kill` is Rust,
-over trystd's `signal`.
+by init, with what needs it, the shell included. `bin/kill` is Tryst,
+over its trystd's `signal`.
 
 ## Messages for servers
 
