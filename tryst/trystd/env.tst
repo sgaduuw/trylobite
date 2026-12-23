@@ -6,7 +6,12 @@
 // program does and nothing writes them again, which is why a view of one
 // is sound.
 
+use layout::ENV_MAX;
+use layout::E_2BIG;
+use layout::E_INVAL;
+use layout::SYS_ENVIRON;
 use sys::length;
+use sys::tst_sys;
 
 // lib/tryst-start.s: the environment's address.
 extern fn tst_environ() -> Word;
@@ -77,6 +82,111 @@ impl Vars {
         }
         None
     }
+}
+
+// The environment of the programs this one starts, for one that changes
+// it: the one it was started with, until the first `set` or `remove`. The
+// kernel copies the block for each child, and is told of the new one while
+// the old is still there. The block's last tryte is the empty string that
+// ends it.
+pub struct Environ { block: Vec[Tryte] }
+
+impl Environ {
+    // This program's own. An entry with no = gets one.
+    pub fn new() -> Environ {
+        let own = vars();
+        let mut block: Vec[Tryte] = Vec::new();
+        for i in 0..own.count() {
+            let entry = own.at(i);
+            add(inout block, entry[..name_length(entry)], value(entry));
+        }
+        block.push(0);
+        Environ { block: block }
+    }
+
+    // Its entries, NAME=value, each ended by a 0.
+    pub fn entries(self) -> [Tryte] from self { self.block[..self.block.len() - 1] }
+
+    // A copy of what `name` is set to.
+    pub fn get(self, name: [Tryte]) -> Option[Vec[Tryte]] {
+        let mut at = 0;
+        while at < self.entries().len() {
+            let entry = entry_at(self.entries(), at);
+            if entry[..name_length(entry)].same(name) {
+                return Some(Vec::of(value(entry)));
+            }
+            at += entry.len() + 1;
+        }
+        None
+    }
+
+    // Give `name`, which has no = in it, the value `to`, where it is or else
+    // at the end: E_INVAL for a 0 in either, and E_2BIG when it would pass
+    // ENV_MAX. The environment is then as it was.
+    pub fn set(inout self, name: [Tryte], to: [Tryte]) -> Result[(), Word] {
+        if name.any(fn(t) t as Word == 0) || to.any(fn(t) t as Word == 0) {
+            return Err(E_INVAL);
+        }
+        self.change(name, to, true)
+    }
+
+    // Take `name` out, if it is there.
+    pub fn remove(inout self, name: [Tryte]) -> Result[(), Word] {
+        self.change(name, "", false)
+    }
+
+    // The block again, with `name` set to `to` if `there`, else without it.
+    fn change(inout self, name: [Tryte], to: [Tryte], there: bool) -> Result[(), Word] {
+        let mut new: Vec[Tryte] = Vec::new();
+        let mut left = there;
+        let mut at = 0;
+        while at < self.entries().len() {
+            let entry = entry_at(self.entries(), at);
+            if !entry[..name_length(entry)].same(name) {
+                new.append(self.block[at..at + entry.len() + 1]);
+            } else if left {
+                add(inout new, name, to);
+                left = false; // a name twice: the first is kept
+            }
+            at += entry.len() + 1;
+        }
+        if left {
+            add(inout new, name, to);
+        }
+        if new.len() >= ENV_MAX {
+            return Err(E_2BIG);
+        }
+        new.push(0);
+        // SAFETY: the kernel reads the block when a child starts: strings,
+        // then an empty one, which stay where they are until the next change
+        // or drop has told it of another block.
+        let got = unsafe { tst_sys(SYS_ENVIRON, builtin::addr(new[0]) as Word, 0, 0, 0, 0) };
+        if got < 0 {
+            return Err(got);
+        }
+        self.block = new;
+        Ok(())
+    }
+}
+
+impl Drop for Environ {
+    fn drop(inout self) {
+        // SAFETY: the block this program started with, which lives as long as
+        // it does. The kernel took it once, so it cannot refuse.
+        unsafe { tst_sys(SYS_ENVIRON, tst_environ(), 0, 0, 0, 0) };
+    }
+}
+
+fn entry_at(block: [Tryte], at: Word) -> [Tryte] from block {
+    let end = block[at..].position(fn(t) t as Word == 0).unwrap_or(block.len() - at);
+    block[at..at + end]
+}
+
+fn add(inout block: Vec[Tryte], name: [Tryte], to: [Tryte]) {
+    block.append(name);
+    block.push('=');
+    block.append(to);
+    block.push(0);
 }
 
 fn name_length(entry: [Tryte]) -> Word {

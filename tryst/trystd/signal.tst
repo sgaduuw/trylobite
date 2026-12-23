@@ -1,6 +1,7 @@
-// Signals, as crates/trystd's signal has them: their names, and sending
-// one.
+// Signals, as crates/trystd's signal has them: their names, sending one,
+// and catching one to do nothing.
 
+use layout::FOR_SELF;
 use layout::KILL_ANY;
 use layout::NSIG;
 use layout::SIGALRM;
@@ -20,6 +21,7 @@ use layout::SIGTTOU;
 use layout::SIGUSR1;
 use layout::SIGUSR2;
 use layout::SYS_KILL;
+use layout::SYS_KILLPG;
 use sys::tst_sys;
 
 // Add the name of signal `sig`, without SIG: nothing for one without a name.
@@ -76,7 +78,34 @@ fn alike(s: [Tryte], upper: [Tryte]) -> bool {
 // Send signal `sig` to process `pid`, any but init; 0 only checks that it
 // is there.
 pub fn kill(pid: Word, sig: Word) -> Result[(), Word] {
-    // SAFETY: the call names no memory.
-    let got = unsafe { tst_sys(SYS_KILL, pid, KILL_ANY, sig, 0, 0) };
+    send(SYS_KILL, pid, KILL_ANY, sig)
+}
+
+// Send it to `pid`, a child of this program, whoever it runs as.
+pub fn kill_child(pid: Word, sig: Word) -> Result[(), Word] {
+    send(SYS_KILL, pid, FOR_SELF, sig)
+}
+
+// Send it to each process of group `group` that this program started, or
+// that those started.
+pub fn kill_group(group: Word, sig: Word) -> Result[(), Word] {
+    send(SYS_KILLPG, group, FOR_SELF, sig)
+}
+
+fn send(call: Word, to: Word, whose: Word, sig: Word) -> Result[(), Word] {
+    // SAFETY: neither call names memory.
+    let got = unsafe { tst_sys(call, to, whose, sig, 0, 0) };
+    if got < 0 { Err(got) } else { Ok(()) }
+}
+
+// lib/tryst-catch.s: catch it, and come straight back.
+extern fn tst_catch(sig: Word) -> Word;
+
+// Catch signal `sig` and do nothing: it neither ends nor stops this
+// program, and its children start with the default again, which they would
+// not if it were ignored.
+pub fn catch(sig: Word) -> Result[(), Word] {
+    // SAFETY: the entry it names only goes back to where the signal came.
+    let got = unsafe { tst_catch(sig) };
     if got < 0 { Err(got) } else { Ok(()) }
 }

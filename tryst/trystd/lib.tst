@@ -13,6 +13,7 @@
 mod sys;
 pub mod console;
 pub mod env;
+pub mod fd;
 pub mod io;
 pub mod fs;
 pub mod error;

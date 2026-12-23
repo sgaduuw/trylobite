@@ -720,12 +720,12 @@ def disk_path(source: Path) -> str:
 
 def shell_filesystem(blocks: int):
     """A new filesystem of `blocks` blocks holding only /bin/sh, the shell
-    init starts (bin/sh/main.rs), for a shell test that wants its disk bare;
+    init starts (bin/sh/main.tst), for a shell test that wants its disk bare;
     and how many blocks /bin and the shell take past an empty one's."""
     from tools.fs import Filesystem
 
     if not _SH:
-        _SH.append(_BIN.get("bin/sh") or built(ROOT / "bin" / "sh" / "main.rs"))
+        _SH.append(_BIN.get("bin/sh") or built(ROOT / "bin" / "sh" / "main.tst"))
     made = Filesystem.new(blocks)
     free = len(made.free_blocks())
     made.mkdir("bin")
