@@ -62,11 +62,8 @@ def disk(path: Path) -> None:
     image = fs.kernel(ROOT / "shell.s")
     made.set_boot(fs.boot_image(image), fs.boot_entry(image))
     made.mkdir("bin")
-    for source in (
-        ROOT / "bin/sh/main.rs",
-        ROOT / "bin/ls/main.rs",
-        ROOT / "tools/fsbench/main.rs",
-    ):
+    programs = {fs.program_name(p): p for p in fs.program_sources(ROOT / "bin")}
+    for source in (programs["sh"], programs["ls"], ROOT / "tools/fsbench/main.rs"):
         made.write_trytes(f"bin/{fs.program_name(source)}", fs.built(source))
     made.mkdir("etc")
     made.write("etc/init", INIT)

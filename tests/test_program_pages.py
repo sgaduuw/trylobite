@@ -42,7 +42,6 @@ PAGES = {
     "bin/id": 1,
     "bin/less": 1,
     "bin/login": 2,
-    "bin/ls": 1,
     "bin/nc": 1,
     "bin/passwd": 1,
     "bin/ping": 1,

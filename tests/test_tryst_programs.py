@@ -121,6 +121,7 @@ PORTED = (
     "bin/grep",
     "bin/head",
     "bin/hello",
+    "bin/ls",
     "bin/printenv",
     "bin/sort",
     "bin/spin",
