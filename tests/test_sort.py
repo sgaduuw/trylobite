@@ -1,6 +1,6 @@
 """bin/sort past what tests/test_text_tools.py asks of it: numbers, keys,
 which line stays, and how it fails. Each test passed on the Rust sort first
-(bin/sort/main.rs), but for those that say they are the Tryst one's alone."""
+(CONTEXT.md, 2026-12-23), but for those that say they are the Tryst one's alone."""
 
 import random
 

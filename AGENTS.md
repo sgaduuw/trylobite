@@ -204,9 +204,9 @@ pipe.
   `lib/tryst-write.s` if it uses the print forms, and gives it two crates,
   `trystd` and `layout`, the numbers of `include/layout.s`. A program that
   keeps off the heap needs a page less.
-  Where a directory has a `main.tst` and a `main.rs`, the Tryst one is
-  the program (`program_sources`): make and the tests no longer build the
-  Rust, which is only kept for now.
+  While a program is being ported its directory may have a `main.tst` and
+  a `main.rs`: the Tryst one is the program (`program_sources`). The Rust
+  goes in the pull request that ports it.
   Each program is a directory of its own, named as the program is on
   the disk, with its main file in it and its modules beside that
   (`bin/sh/`); a guest test program is `tests/NAME.rs`, with its modules

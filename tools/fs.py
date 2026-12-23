@@ -837,8 +837,7 @@ def rust_ir(source: Path) -> list[Path]:
 
 # What a program is written in, by its file's suffix. Where a directory
 # has more than one main file, the first of these is the program: Tryst
-# before the Rust it is ported from, which stays beside it for now
-# (docs/superpowers/plans/2026-12-22-tryst-programs-pr1.md).
+# before the Rust it is being ported from.
 PROGRAM_SUFFIXES = (".tst", ".rs", ".tc", ".s")
 
 
