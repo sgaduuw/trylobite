@@ -360,13 +360,13 @@ keeps the clock right over the network (SNTP, RFC 4330): started from
 `/etc/init` (the repository's starts it), it looks up `pool.ntp.org`,
 or the server it is given, and each round asks up to four of its
 addresses, its sources, steps the clock by the offset the one with the
-shortest round trip found, says so on the console the first time and
-for a step of 128 ms or more, and waits 1,024,000,000 ticks (about 17
-minutes on a live machine; 64,000,000 after a round nobody answered,
-which it reports once three have come in a row, and which looks the
-name up again). `ntpd -q SERVER` steps the clock once and exits, and
-`ntpd -n SERVER`, which anyone may run, only prints each source's
-offset, round trip and stratum.
+shortest round trip found, says so in its log (`/var/log/ntpd`, Logs;
+the console with no logd) the first time and for a step of 128 ms or
+more, and waits 1,024,000,000 ticks (about 17 minutes on a live machine;
+64,000,000 after a round nobody answered, which it reports once three
+have come in a row, and which looks the name up again). `ntpd -q SERVER`
+steps the clock once and exits, and `ntpd -n SERVER`, which anyone may
+run, only prints each source's offset, round trip and stratum.
 
 Between rounds ntpd serves as `ntp` (`NTP_PROTOCOL` 1), and
 `sbin/ntpctl` asks it, as OpenNTPD's `ntpctl` or `ntpq -p` do: `ntpctl
@@ -2411,6 +2411,12 @@ a handle of its own, and several may name the same log.
 | `iocall(fd, IO_LOGNAME, name, n)` | names the handle's log, in `n` characters of `a` to `z`, `0` to `9`, `_` and `-`, at most `LOG_NAME_MAX` (32): 0; `E_INVAL` for another name, or a second one; `E_NOMEM`; `E_FAULT` |
 | `iocall(fd, IO_LOGSET, rules, 0)` | sets the log's rules, `LOG_RULES` trytes of words at `rules`, below: 0; `E_INVAL` before the name, or a second time; `E_FAULT` |
 | `write(fd, buffer, n)` | logs `n` trytes of text: `n`, whether or not they can be kept, or less if the buffer runs out of the caller's memory; `E_INVAL` before the name; `E_FAULT` |
+
+In Rust, `trystd::log` makes these calls: `log::open("ntpd")` gives a
+`File` to write to, and `log::set` its rules. `ntpd` keeps its log so,
+opening it for each of the few lines it has, and svcd opens the services'
+with them; a service itself needs none of it, as its standard output and
+error are its log.
 
 A read is `E_BADF`. The rules are the log's, not the handle's, and the
 last `IO_LOGSET` holds. A handle sets them once: svcd does, and then gives
