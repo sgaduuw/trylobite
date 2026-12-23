@@ -17,3 +17,4 @@ pub mod fs;
 pub mod error;
 pub mod os;
 pub mod time;
+pub mod users;

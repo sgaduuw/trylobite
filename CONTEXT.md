@@ -10036,3 +10036,39 @@ with nothing typed; `big` is 59,049 trytes):
 takes a page less (`tests/test_program_pages.py`). `ls` grew by 387 trytes
 for the times `stat` now gives, the others of the earlier programs by at
 most 96; none takes a page more.
+
+## 2026-12-23 · Programs in Tryst: `whoami`, `id`, `chown` and `ps`
+
+`bin/whoami`, `bin/id`, `bin/chown` and `bin/ps` are Tryst, over
+`tryst/trystd/users.tst`: a process's ids, and the names for them.
+
+**A lookup gives a row, not a line's text.** Tryst takes no borrow as a type
+argument, so there is no `Option[[Tryte]]`. A `Table` holds a file's text, and
+a `Row` where a line is in it, which `field` turns into text on demand. No
+line is copied, and each file is read once: the Rust `id` read /etc/group
+again for each group it named, which is what its steps went on.
+
+**An id is what the Rust takes for one:** digits, with a `+` before them or
+not, to 4,294,967,295. `login`, `su` and `sshd` still read these files with
+the Rust, so a line must count for both or for neither. One difference is
+left: the Rust drops a CR at a line's end, and this does not, as Unix does
+not.
+
+With `whoami` out of Rust, two tests need another small Rust
+program to build: `test_path_independent_builds.py` and
+`test_rust_work.py` build `bin/rfact` where they built `bin/whoami`.
+
+**Measured** (one hart, seed 1, clock 1,800,000,000, less the same boot
+with nothing typed):
+
+| | Rust, trytes | Tryst | Steps of | Rust | Tryst |
+| --- | ---: | ---: | --- | ---: | ---: |
+| `whoami` | 11,491 | 4,515 | `whoami` | 265,118 | 261,275 |
+| `id` | 15,716 | 5,961 | `id` | 308,206 | 265,805 |
+| | | | `id nobody` | 417,043 | 353,567 |
+| `chown` | 13,906 | 5,973 | `chown nobody small` | 426,334 | 414,456 |
+| | | | `chown 5:6 small` | 336,027 | 333,541 |
+| `ps` | 13,253 | 5,682 | `ps` | 374,356 | 331,341 |
+
+Each shares the process's own page now, so each takes a page less
+(`tests/test_program_pages.py`).
