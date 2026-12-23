@@ -8,25 +8,26 @@ use trystd::io;
 
 pub fn run(argc: Word, argv: Word) -> Word {
     let args = env::args(argc, argv);
-    let mut out = io::out(io::STDOUT);
+    let vars = env::vars();
+    let mut out = io::Out::to(io::STDOUT);
     let mut status = 0;
-    if args.count == 1 {
-        let mut entry = env::first_var();
-        while env::tryte(entry, 0) as Word != 0 {
-            out.arg(entry);
-            if !has_value(entry) {
+    if args.count() == 1 {
+        for i in 0..vars.count() {
+            let entry = vars.at(i);
+            out.str(entry);
+            // A name alone is one with an empty value.
+            if !entry.any(fn(t) t == '=') {
                 out.put('=');
             }
             if out.line().is_err() {
                 return 1;
             }
-            entry = env::next_var(entry);
         }
     }
-    for i in 1..args.count {
-        match env::var(args.at(i)) {
-            Some(value) => {
-                out.arg(value);
+    for i in 1..args.count() {
+        match vars.find(args.at(i)) {
+            Some(k) => {
+                out.str(env::value(vars.at(k)));
                 if out.line().is_err() {
                     return 1;
                 }
@@ -35,14 +36,4 @@ pub fn run(argc: Word, argv: Word) -> Word {
         }
     }
     status
-}
-
-// Whether `entry` has an =: a name alone is one with an empty value.
-fn has_value(entry: Word) -> bool {
-    for i in 0..env::length(entry) {
-        if env::tryte(entry, i) == '=' {
-            return true;
-        }
-    }
-    false
 }

@@ -194,11 +194,16 @@ pipe.
   trystd::prelude::*;` and `trystd::main!(run);` (`bin/df/main.rs` is a
   small one, `bin/cp/main.rs` a full one, `sbin/httpd/main.rs` a larger).
   **A Tryst program** is a `main.tst` with a `pub fn run(argc: Word,
-  argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far for
-  programs that need no heap (`bin/hello/main.tst` is a small one,
-  `bin/wc/main.tst` a fuller one). `tools/fs.py` builds it with
-  `detrytus tryst --section prog` and `lib/tryst-start.s`, and gives it
-  two crates, `trystd` and `layout`, the numbers of `include/layout.s`.
+  argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far:
+  arguments and environment (`env`), files and directories (`fs`),
+  descriptors and buffered output (`io`), errors in words (`error`),
+  `os` and `time` (`bin/hello/main.tst` is a small one, `bin/ls/main.tst`
+  a fuller one). `Vec`, `String`, `Box`, `print` and `write` are Tryst's
+  own. `tools/fs.py` builds it with `detrytus tryst --section prog` and
+  `lib/tryst-start.s`, with `lib/tryst-brk.s` if it uses the heap and
+  `lib/tryst-write.s` if it uses the print forms, and gives it two crates,
+  `trystd` and `layout`, the numbers of `include/layout.s`. A program that
+  keeps off the heap needs a page less.
   Where a directory has a `main.tst` and a `main.rs`, the Tryst one is
   the program (`program_sources`): make and the tests no longer build the
   Rust, which is only kept for now.

@@ -936,7 +936,7 @@ and file servers are up, has eight file
 built-ins. `ls [DIR]` lists a directory,
 the current one when none is given, leaving out names that start with a dot: a
 file's size and name, a directory's name and a slash. Given an option
-first (`ls -l`, `ls -la`), it runs `/bin/ls` instead, which says each
+first (`ls -l`, `ls -la`), it runs `/bin/ls` (`bin/ls/main.tst`) instead, which says each
 name's type and permissions, links, owner, group, size and modification
 time as Unix's `ls -l` does (`-a` keeps the names starting with a dot,
 `.` and `..` among them). `cat PATH` prints

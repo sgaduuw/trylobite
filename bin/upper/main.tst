@@ -7,7 +7,7 @@ use trystd::io;
 fn copy() -> Result[(), Word] {
     let mut buf: [Tryte; io::CHUNK] = [0; io::CHUNK];
     loop {
-        let n = io::read(io::STDIN, inout buf)?;
+        let n = io::read(io::STDIN, inout buf[..])?;
         if n == 0 {
             return Ok(());
         }

@@ -4,7 +4,6 @@
 
 use io::Out;
 use io::STDERR;
-use io::out;
 use layout::E_2BIG;
 use layout::E_ACCES;
 use layout::E_AGAIN;
@@ -74,13 +73,13 @@ fn say(inout o: Out, code: Word) {
 }
 
 // The whole complaint, a line on standard error: NAME: WHAT: why, for
-// the program `name` and the argument at `what`. With standard error
+// the program `name` and the argument `what`. With standard error
 // gone there is nowhere left to complain, so its own error is dropped.
-pub fn complain(name: [Tryte], what: Word, code: Word) {
-    let mut o = out(STDERR);
+pub fn complain(name: [Tryte], what: [Tryte], code: Word) {
+    let mut o = Out::to(STDERR);
     o.str(name);
     o.str(": ");
-    o.arg(what);
+    o.str(what);
     o.str(": ");
     say(inout o, code);
     let _ = o.line();
