@@ -118,6 +118,7 @@ PORTED = (
     "bin/chmod",
     "bin/echo",
     "bin/fail",
+    "bin/grep",
     "bin/head",
     "bin/hello",
     "bin/printenv",
