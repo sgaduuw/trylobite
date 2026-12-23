@@ -60,7 +60,12 @@ ktrap:
 # needs no fence.vm, except when the slot has been reused since this hart
 # last ran it: then this hart's TLB may still hold the old tenant's
 # translations for that ASID. spawn counts each slot's tenants in epochs;
-# each hart flushes an ASID when it first sees a new epoch for it.
+# each hart flushes an ASID when it first sees a new epoch for it. A new
+# epoch is also where new text may be: spawn, spawnw, spawnas and loadw
+# copy a program only into a slot claim has just given a new epoch, so
+# the same branch runs fence.i, and the hart drops any code it decoded
+# from those pages before (isa.md 5.5, #278). The kernel lock orders the
+# copying hart's stores before it.
 resume:
         lw    t0, PCB_KILLED(s0)       # killed while it waited or was ready
         bnez  t0, on_kill
@@ -86,6 +91,7 @@ resume:
         sw    t4, 0(t0)
         addi  t2, t2, 1                # the ASID
         fence.vm zero, t2
+        fence.i                        # its text may be new (#278)
 1:      sw    tp, PCB_HART(s0)         # for ktrap, which cannot read hartid
         csrr  t0, time                 # it runs from now (ktrap counts);
         sw    t0, PCB_RAN(s0)          # its slice ends when pick said, not
