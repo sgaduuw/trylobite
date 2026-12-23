@@ -307,6 +307,13 @@ fn machine() -> io::Result<()> {
         " ",
         info.release()
     );
+    // A report says the same once it has moved: remove(0) moves the rest
+    // of a Vec down.
+    let mut infos = Vec::from([os::info(), os::info()]);
+    let said = |i: &os::SysInfo| (i.pages(), i.slots(), i.harts(), i.booted());
+    let was = said(&infos[1]);
+    infos.remove(0);
+    sayln!("os moved ", yes(said(&infos[0]) == was), " ", infos[0].release());
     sayln!("os log ", yes(os::log()?.starts_with(b"trylobite: ")));
     sayln!("os hart ", yes(os::hart(Word::ZERO).is_some_and(|h| h.started() <= h.time())));
     let a = trystd::time::Instant::now();

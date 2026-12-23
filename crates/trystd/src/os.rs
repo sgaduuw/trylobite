@@ -17,70 +17,91 @@ use crate::sys::{self, Words, index, word};
 
 /// What `info` reports about the machine as a whole (SYS_INFO).
 pub struct SysInfo {
-    words: Words<{ sys::SYSINFO as usize + 4 }>,
+    time: DWord,
+    timer_interrupts: Word,
+    pages: Word,
+    free_pages: Word,
+    slots: Word,
+    processes: Word,
+    harts: Word,
+    release: [u8; index::RELEASE_MAX],
+    booted: Word,
+    load: [Word; 3],
 }
 
 /// The machine as it is now.
 pub fn info() -> SysInfo {
-    let words = Words::new();
+    let w: Words<{ sys::SYSINFO as usize + 4 }> = Words::new();
     // info fails only for a bad buffer, and this one is good.
-    sys::call(word::SYS_INFO, &[words.ptr()]);
-    SysInfo { words }
+    sys::call(word::SYS_INFO, &[w.ptr()]);
+    let mut release = [0; index::RELEASE_MAX];
+    release.copy_from_slice(w.trytes(index::SI_RELEASE, index::RELEASE_MAX));
+    SysInfo {
+        time: w.time(index::SI_TIME, index::SI_TIMEH),
+        timer_interrupts: w.word(index::SI_TICKS),
+        pages: w.word(index::SI_PAGES),
+        free_pages: w.word(index::SI_FREE),
+        slots: w.word(index::SI_NPROC),
+        processes: w.word(index::SI_PROCS),
+        harts: w.word(index::SI_HARTS),
+        release,
+        booted: w.word(index::SI_BOOTED),
+        load: [index::SI_LOAD1, index::SI_LOAD5, index::SI_LOAD15].map(|at| w.word(at)),
+    }
 }
 
 impl SysInfo {
     /// The clock, both its words, when the kernel read the rest: ticks
     /// since boot.
     pub fn time(&self) -> DWord {
-        self.words.time(index::SI_TIME, index::SI_TIMEH)
+        self.time
     }
 
     /// Timer interrupts taken since boot.
     pub fn timer_interrupts(&self) -> Word {
-        self.words.word(index::SI_TICKS)
+        self.timer_interrupts
     }
 
     /// Pages of memory the kernel uses.
     pub fn pages(&self) -> Word {
-        self.words.word(index::SI_PAGES)
+        self.pages
     }
 
     /// Pages of them free.
     pub fn free_pages(&self) -> Word {
-        self.words.word(index::SI_FREE)
+        self.free_pages
     }
 
     /// Slots in the process table.
     pub fn slots(&self) -> Word {
-        self.words.word(index::SI_NPROC)
+        self.slots
     }
 
     /// Slots in use, zombies and threads included.
     pub fn processes(&self) -> Word {
-        self.words.word(index::SI_PROCS)
+        self.processes
     }
 
     /// Harts present.
     pub fn harts(&self) -> Word {
-        self.words.word(index::SI_HARTS)
+        self.harts
     }
 
     /// The kernel's version, such as "0.1.0".
     pub fn release(&self) -> &str {
-        let bytes = self.words.trytes(index::SI_RELEASE, index::RELEASE_MAX);
-        let n = bytes.iter().position(|&c| c == 0).unwrap_or(bytes.len());
-        core::str::from_utf8(&bytes[..n]).unwrap_or("?")
+        let n = self.release.iter().position(|&c| c == 0).unwrap_or(self.release.len());
+        core::str::from_utf8(&self.release[..n]).unwrap_or("?")
     }
 
     /// The time of day at boot, in Unix seconds.
     pub fn booted(&self) -> Word {
-        self.words.word(index::SI_BOOTED)
+        self.booted
     }
 
     /// The load averages over 1, 5 and 15 minutes' worth of ticks, in
     /// `sys::LOAD_ONE` parts of a process.
     pub fn load(&self) -> [Word; 3] {
-        [index::SI_LOAD1, index::SI_LOAD5, index::SI_LOAD15].map(|at| self.words.word(at))
+        self.load
     }
 }
 

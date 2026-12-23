@@ -65,6 +65,7 @@ def test_files_directories_and_processes_from_rust(shell):
         "os me rstd run\n"
         'os init Some(("init", None))\n'
         "os info true true 0.1.0\n"
+        "os moved true 0.1.0\n"
         "os log true\n"
         "os hart true\n"
         "instant true true true true\n"
