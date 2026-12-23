@@ -89,8 +89,11 @@ fn copy_of(blocks: [Box[[Word; W]]]) -> Vec[Box[[Word; W]]] {
 }
 
 impl MemStore {
-    // A disk of `n` blocks of zeros.
+    // A disk of `n` blocks of zeros. The Rust's `n` is a usize.
     pub fn new(n: Word) -> MemStore {
+        if n < 0 {
+            panic("tryfs: a MemStore holds 0 blocks or more");
+        }
         let mut blocks: Vec[Box[[Word; W]]] = Vec::new();
         for _ in 0..n {
             blocks.push(Box::new([0; W]));
@@ -194,12 +197,6 @@ impl MemStore {
 
     pub fn is_empty(self) -> bool {
         self.blocks.is_empty()
-    }
-
-    // Write trytes into the block in slot `s` from its first, the rest
-    // left as it was.
-    pub fn set_trytes(inout self, s: Word, ts: [Tryte]) {
-        self.set_trytes_at(s, 0, ts);
     }
 
     // Write trytes into the block in slot `s` from its tryte `at`, the

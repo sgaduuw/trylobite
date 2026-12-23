@@ -9462,7 +9462,7 @@ the way:
   panic ends a test image, so each `#[should_panic]` test is a
   `panic_*.tst` program that tools/tryst-panics runs. Each run's budget
   is in steps with about a fifth to spare, so a test that runs away
-  fails.
+  fails. (A fifth since 2026-12-23: the reserve's sizing.)
 
 **Left out.** consts.rs's two `#[should_panic]` tests of `index`, which
 turns a Word into a usize, and build.rs's test of layout.rs's usize
@@ -9471,11 +9471,12 @@ views: Tryst has no usize, so there is nothing to convert.
 disk image file, little-endian i16s, and Tryst has no binary data to
 read one from, nor a MemStore an image file. The reserve's
 sizing on a 7,000-block disk, past a MemStore's: it waits for a disk
-sized at run time, the heap's (STAGE3.md). The power tests that run the
+sized at run time, the heap's (carried 2026-12-23, "A MemStore owns its
+blocks"). The power tests that run the
 Rust's script of ops are carried: the Rust holds the script's 25 images
 and each state as a map of paths to contents, but each test reads only
 the image before an op and the one after it, so here the images roll on
-the four disks and two mounts are compared by walking both trees.
+the disks a test keeps and two mounts are compared by walking both trees.
 
 **Tests.** `make tryst-test`: the carried tests on the emulator, the
 panic programs, and the carried-or-listed check.
@@ -9906,11 +9907,9 @@ disk is any size and a test holds as many as it has memory for.
   this: `reserve_size.tst`, a 7,000-block disk in an image of its own
   (`reserve_image.tst`). Its twelve peaks are the Rust's, figure for
   figure (the ones include/layout.s cites), run 2026-12-23.
-- **The images' memory is said in the Makefile** (`TRYST_PAGES`,
-  `TRYST_RESERVE_PAGES`), since an image no longer reserves it. 6,561
-  pages is what the static disks took; it is enough, not the least. The
-  new image needs two disks of 7,000 pages at once: the one the calls
-  start from, and the copy a call is tried on.
+- **The memory needs nothing said.** The new image has two disks of
+  7,000 pages at once, the one the calls start from and the copy a call
+  is tried on; `detrytus run` gives 59,049 pages by default.
 
 **Measured**, `detrytus run --stats`, detrytus 4b53dc1, the same tests
 with the same output but for the last row:

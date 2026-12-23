@@ -1,7 +1,6 @@
 // The fifth test image: the reserve's sizing on a 7,000-block disk
-// (reserve_size.tst), apart from the others for the memory it takes
-// (the Makefile's TRYST_RESERVE_PAGES). It runs the leaf modules' own
-// tests again, as sweeps_image.tst does.
+// (reserve_size.tst), apart from the others for its steps. It runs the
+// leaf modules' own tests again, as sweeps_image.tst does.
 
 mod layout;
 mod consts;

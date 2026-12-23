@@ -36,8 +36,9 @@
 #                  Tryst tree (tools/layout-tst), the tree's five test
 #                  images, tryst/tryfs/tests.dti, sweeps_image.dti,
 #                  model_image.dti, power_image.dti and
-#                  reserve_image.dti (detrytus tryst --test), its programs that must panic, panic_*.dti, and
-#                  the file server's, tryst/fsd/tests.dti
+#                  reserve_image.dti (detrytus tryst --test), its
+#                  programs that must panic, panic_*.dti, and the file
+#                  server's, tryst/fsd/tests.dti
 #   make tryst-test run those on the emulator: the port of crates/tryfs to
 #                  Tryst, its tests carried from the Rust (tryst/tryfs/lib.tst),
 #                  each program that must panic (tools/tryst-panics), and the
@@ -179,10 +180,7 @@ httpbench: $(DISK)
 # TRYST_STEPS for 40,420,108,289 steps, TRYST_SWEEP_STEPS for
 # 61,890,673,279, TRYST_MODEL_STEPS for 43,185,069,415, TRYST_POWER_STEPS
 # for 39,573,466,182 and TRYST_RESERVE_STEPS for 26,932,369,702 (two to
-# four minutes each, run together). The tests' disks are on the heap
-# (tryst/tryfs/mem.tst), so each run also says how many pages of RAM it
-# has, enough and not the least: TRYST_PAGES, and TRYST_RESERVE_PAGES for
-# two disks of 7,000 blocks, a page each.
+# four minutes each, run together).
 TRYST_TRYFS := tryst/tryfs
 TRYST_LAYOUT := $(TRYST_TRYFS)/layout.tst
 TRYST_SOURCES := $(filter-out $(TRYST_LAYOUT),$(wildcard $(TRYST_TRYFS)/*.tst))
@@ -191,7 +189,6 @@ TRYST_SOURCES := $(filter-out $(TRYST_LAYOUT),$(wildcard $(TRYST_TRYFS)/*.tst))
 # module is in.
 TRYST_TESTS_ROOT := $(TRYST_TRYFS)/lib.tst
 TRYST_TESTS := $(TRYST_TRYFS)/tests.dti
-TRYST_PAGES := 6561
 TRYST_STEPS := 48500000000
 TRYST_SWEEPS_ROOT := $(TRYST_TRYFS)/sweeps_image.tst
 TRYST_SWEEPS := $(TRYST_TRYFS)/sweeps_image.dti
@@ -205,7 +202,6 @@ TRYST_POWER_STEPS := 47500000000
 TRYST_RESERVE_ROOT := $(TRYST_TRYFS)/reserve_image.tst
 TRYST_RESERVE := $(TRYST_TRYFS)/reserve_image.dti
 TRYST_RESERVE_STEPS := 32500000000
-TRYST_RESERVE_PAGES := 15000
 TRYST_ROOTS := $(TRYST_TESTS_ROOT) $(TRYST_SWEEPS_ROOT) $(TRYST_MODEL_ROOT) $(TRYST_POWER_ROOT) $(TRYST_RESERVE_ROOT)
 # Programs that must panic, standing for Rust #[should_panic] tests,
 # which a Tryst test cannot be: each panic_*.tst is built as a program
@@ -268,19 +264,19 @@ $(TRYST_PANICS): %.dti: %.tst $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
 tryst-test: tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-carried
 
 tryst-run-tests: $(TRYST_TESTS)
-	detrytus run --ram-pages $(TRYST_PAGES) --max-steps $(TRYST_STEPS) $(TRYST_TESTS)
+	detrytus run --max-steps $(TRYST_STEPS) $(TRYST_TESTS)
 
 tryst-run-sweeps: $(TRYST_SWEEPS)
-	detrytus run --ram-pages $(TRYST_PAGES) --max-steps $(TRYST_SWEEP_STEPS) $(TRYST_SWEEPS)
+	detrytus run --max-steps $(TRYST_SWEEP_STEPS) $(TRYST_SWEEPS)
 
 tryst-run-model: $(TRYST_MODEL)
-	detrytus run --ram-pages $(TRYST_PAGES) --max-steps $(TRYST_MODEL_STEPS) $(TRYST_MODEL)
+	detrytus run --max-steps $(TRYST_MODEL_STEPS) $(TRYST_MODEL)
 
 tryst-run-power: $(TRYST_POWER)
-	detrytus run --ram-pages $(TRYST_PAGES) --max-steps $(TRYST_POWER_STEPS) $(TRYST_POWER)
+	detrytus run --max-steps $(TRYST_POWER_STEPS) $(TRYST_POWER)
 
 tryst-run-reserve: $(TRYST_RESERVE)
-	detrytus run --ram-pages $(TRYST_RESERVE_PAGES) --max-steps $(TRYST_RESERVE_STEPS) $(TRYST_RESERVE)
+	detrytus run --max-steps $(TRYST_RESERVE_STEPS) $(TRYST_RESERVE)
 
 tryst-run-panics: $(TRYST_PANICS)
 	tools/tryst-panics $(TRYST_PANIC_SOURCES)

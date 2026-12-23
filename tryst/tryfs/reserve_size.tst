@@ -1,7 +1,6 @@
 // crates/tryfs/src/reserve_tests.rs, its longest test: the reserve's
 // sizing, on a 7,000-block disk. A module and an image of its own
-// (reserve_image.tst), run beside the others, for its steps and for the
-// memory its disks take.
+// (reserve_image.tst), run beside the others, for its steps.
 //
 // What differs from the Rust:
 // - The records and leaves of a file are counted in a walk of the tree
