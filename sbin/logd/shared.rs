@@ -13,10 +13,23 @@ use trystd::time::SystemTime;
 /// lines go to the console too.
 pub const OWN: usize = 0;
 
+/// How writing a log has gone: the writer's, kept with the log.
+#[derive(Clone, Copy, Default)]
+pub struct Trouble {
+    /// Lines not written, and not yet said in the log: some whenever the
+    /// last try failed.
+    pub owed: usize,
+    /// Whether `current` is known to end with a whole line. Not when logd
+    /// starts, nor after a failure: a write stops at the end of a block, so
+    /// a full disk or the power going can leave part of a line.
+    pub whole: bool,
+}
+
 struct Log {
     name: String,
     rules: Rules,
     queue: Queue,
+    trouble: Trouble,
 }
 
 struct State {
@@ -38,7 +51,7 @@ pub struct Shared {
 /// What the writer does next.
 pub enum Work {
     /// Write the lines `next` put in its batch.
-    Lines { log: usize, name: String, rules: Rules },
+    Lines { log: usize, name: String, rules: Rules, trouble: Trouble },
     Sweep,
 }
 
@@ -50,7 +63,7 @@ pub fn origin(process: Word) -> Origin {
 
 impl Shared {
     pub fn new(defaults: Rules) -> Shared {
-        let own = Log { name: String::from("logd"), rules: Rules { console: true, ..defaults }, queue: Queue::default() };
+        let own = Log { name: String::from("logd"), rules: Rules { console: true, ..defaults }, queue: Queue::default(), trouble: Trouble::default() };
         let state = State { logs: Vec::from([own]), next: OWN, sweep: false };
         Shared { state: Mutex::new(state), work: Condvar::new(), defaults }
     }
@@ -59,14 +72,18 @@ impl Shared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The log called `name`, made if there is none.
-    pub fn log(&self, name: &str) -> usize {
+    /// The log called `name`, made if there is none: None if there is no
+    /// memory for it.
+    pub fn log(&self, name: &str) -> Option<usize> {
         let mut state = self.lock();
         if let Some(i) = state.logs.iter().position(|l| l.name == name) {
-            return i;
+            return Some(i);
         }
-        state.logs.push(Log { name: String::from(name), rules: self.defaults, queue: Queue::default() });
-        state.logs.len() - 1
+        if !trylog::grow(&mut state.logs, 1) {
+            return None;
+        }
+        state.logs.push(Log { name: String::from(name), rules: self.defaults, queue: Queue::default(), trouble: Trouble::default() });
+        Some(state.logs.len() - 1)
     }
 
     /// Set a log's rules to what `asked` says, None for a default.
@@ -131,14 +148,19 @@ impl Shared {
                 state.next = (i + 1) % n;
                 let log = &mut state.logs[i];
                 core::mem::swap(&mut log.queue, batch);
-                return Work::Lines { log: i, name: log.name.clone(), rules: log.rules };
+                return Work::Lines { log: i, name: log.name.clone(), rules: log.rules, trouble: log.trouble };
             }
             state = self.work.wait(state).unwrap_or_else(PoisonError::into_inner);
         }
     }
 
-    /// Every log's name and rules.
-    pub fn all(&self) -> Vec<(String, Rules)> {
-        self.lock().logs.iter().map(|l| (l.name.clone(), l.rules)).collect()
+    /// Keep how writing a log went, for the next time.
+    pub fn wrote(&self, log: usize, trouble: Trouble) {
+        self.lock().logs[log].trouble = trouble;
+    }
+
+    /// The name and rules of log `i`, None past the last.
+    pub fn nth(&self, i: usize) -> Option<(String, Rules)> {
+        self.lock().logs.get(i).map(|l| (l.name.clone(), l.rules))
     }
 }

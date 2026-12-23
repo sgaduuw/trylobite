@@ -112,7 +112,7 @@ Eelco chose 1 (2026-12-18).
 - **Deletion:**
   - **By count:** the rotation itself deletes past `keep`.
   - **By age:** a rotated file whose modification time (its last line) is older than `age` days is deleted.
-  - **When age is checked:** at each rotation, and once an hour from logd's alarm.
+  - **When age is checked:** at each rotation, and once an hour from logd's alarm, for logs opened since logd started. The rules of any other log are not known, and the defaults could delete what its own would keep.
 - **A service never holds a log file.** Its descriptor names a handle of logd's, and only logd opens the files. So rotation and deletion never wait on a service, need no signal to it, and cannot leave it writing into a renamed or deleted file, which is the problem logrotate's `copytruncate` and SIGHUP exist for. A service that keeps its descriptor forever costs logd one handle.
 - **Compression (later):** it will be one more step after a file becomes `1`, renaming it `1.z`. Deletion by count and by age treats `k` and `k.z` alike.
 - **Defaults:** `size=64` (KiB), `keep=4`, `age=0` (no age limit). That is at most 320 KiB per log with nothing set.
@@ -132,7 +132,7 @@ Eelco chose 1 (2026-12-18).
 - **The main thread replies at once.** logd's main thread only receives calls, copies bytes into a log's buffer, and replies. A writer thread drains the buffers to the files, rotating as it goes.
 - **A full buffer drops whole lines and counts them.** Each log's buffer is 8 KiB. When the writer thread next writes that log, it first writes a line `logd: N lines dropped`.
 - **What is still in memory is lost at power-off.** The writer thread swaps a log's buffer for an empty one, so that is up to 16 KiB of a log.
-- **Running out of memory for buffers** is handled the same way.
+- **Running out of memory for buffers** is handled the same way, and no memory for a new log is `E_NOMEM`. logd keeps a few KiB spare for its own names and lists, since a Rust program that finds no memory ends.
 - **A file server error** (disk full, say) is said once on the console. That log's lines are then dropped, and counted, until a write works again.
 
 ### svcd's part

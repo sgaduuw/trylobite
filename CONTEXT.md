@@ -9895,6 +9895,11 @@ has no threads, locks, file calls or calendar yet, and logd needs all four.
 - **How a file ends is looked at,** the first time and after a failure. A
   write ends at a block's end, so a full disk or a power cut can leave
   half a line, which the next line would be glued to.
+- **Memory is asked for with some to spare.** A `push` that finds none
+  ends the program, and init does not restart one that exits. So whatever
+  a caller can make grow goes through `trylog::grow`, which first checks
+  that 4 KiB would be left. The heap keeps what it has, so those stay
+  there for the paths and lists logd and trystd make without asking.
 - **After a dropped line, every later one is dropped** until the writer
   takes the queue. The gap is then in one place, and the count can stand
   where the lines are missing.

@@ -1,5 +1,6 @@
 //! The lines of one log that wait to be written, in bounded room.
 
+use crate::grow;
 use alloc::vec::Vec;
 use trynum::Word;
 
@@ -47,8 +48,8 @@ impl Queue {
         let cost = self.bytes.len() + text.len() + (self.entries.len() + 1) * LINE_COST;
         if self.dropped > 0
             || cost > QUEUE_MAX
-            || self.bytes.try_reserve(text.len()).is_err()
-            || self.entries.try_reserve(1).is_err()
+            || !grow(&mut self.bytes, text.len())
+            || !grow(&mut self.entries, 1)
         {
             return self.drop_line();
         }

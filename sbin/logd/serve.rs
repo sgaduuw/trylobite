@@ -86,8 +86,8 @@ fn name(shared: &Shared, h: &mut Handle, from: Word, at: Word, n: Word) -> Word 
     }
     match core::str::from_utf8(name) {
         Ok(text) if trylog::valid_name(name) => {
-            h.log = Some(shared.log(text));
-            Word::ZERO
+            h.log = shared.log(text);
+            if h.log.is_some() { Word::ZERO } else { word::E_NOMEM }
         }
         _ => word::E_INVAL,
     }

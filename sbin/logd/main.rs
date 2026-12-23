@@ -38,6 +38,8 @@ fn run() -> io::Result<()> {
             trylog::DEFAULTS
         }
     };
+    // Have the spare memory before anything can want it.
+    trylog::grow(&mut Vec::<u8>::new(), 1);
     // For both threads, for as long as the program runs.
     let shared: &'static Shared = Box::leak(Box::new(Shared::new(defaults)));
     for line in &bad {

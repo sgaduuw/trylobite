@@ -10,6 +10,9 @@
 //!   many:N          N writes, `line 1` to `line N`; says how many failed
 //!   burst:N         N lines of 80 bytes in one write
 //!   long:N          a line of N bytes
+//!   eat             take all the memory the machine has left
+//!   logs:N          open, name and write N logs (up to 255), each with a
+//!                   long name; says how many could not be
 //!   bad             a write from no memory of this process
 //!   read            a read
 //!   close           close the handle
@@ -90,6 +93,34 @@ fn run() -> io::Result<()> {
             }
             "burst" => write(fd, ("b".repeat(79) + "\n").repeat(number(rest).to_usize().unwrap_or(0)).as_bytes()),
             "long" => write(fd, ("x".repeat(number(rest).to_usize().unwrap_or(0)) + "\n").as_bytes()),
+            "eat" => {
+                for size in [index::PAGE, 2187, 243] {
+                    let mut v: Vec<u8> = Vec::new();
+                    while v.try_reserve_exact(size).is_ok() {
+                        core::mem::forget(core::mem::take(&mut v));
+                    }
+                }
+                Word::ZERO
+            }
+            "logs" => {
+                let mut failed = Word::ZERO;
+                for i in 0..number(rest).to_u8().unwrap_or(0) {
+                    let path = b"/dev/log\0";
+                    let args = [sys::len(path.as_ptr() as usize), word::O_RDWR, Word::ZERO];
+                    let mut name = [b'a'; index::LOG_NAME_MAX];
+                    name[..2].copy_from_slice(&[b'a' + i / 26, b'a' + i % 26]);
+                    let Ok(new) = sys::FS.call(word::FS_OPEN, &args) else {
+                        failed += Word::ONE;
+                        continue;
+                    };
+                    let named = iocall(new, word::IO_LOGNAME, sys::len(name.as_ptr() as usize), sys::len(name.len()));
+                    if named != Word::ZERO || write(new, b"hello\n") != Word::new(6) {
+                        failed += Word::ONE;
+                    }
+                    fs::close(new);
+                }
+                failed
+            }
             "bad" => iocall(fd, word::IO_WRITE, Word::ZERO, Word::new(10)),
             "read" => {
                 let mut buf = [0u8; 8];

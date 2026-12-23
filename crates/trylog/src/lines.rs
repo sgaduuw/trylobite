@@ -1,5 +1,6 @@
 //! The bytes a program writes on one handle, made into lines.
 
+use crate::grow;
 use alloc::vec::Vec;
 
 /// Bytes of a line at most: a longer one is cut there, and the rest is a
@@ -76,7 +77,7 @@ impl Splitter {
             // One past the limit, so that the next byte decides: a cut,
             // or for a `\r` perhaps the end of the line.
             let n = part.len().min(LINE_MAX + 1 - self.held.len());
-            if self.held.try_reserve(n).is_err() {
+            if !grow(&mut self.held, n) {
                 self.lost = true;
                 self.held = Vec::new();
                 return;

@@ -255,3 +255,56 @@ def test_old_files_go_by_age(shell):
     )
     assert numbers(made, "aged") == ["note"]
     assert numbers(made, "kept") == ["1", "2", "note"]
+
+
+def test_what_was_written_before_a_disk_filled_is_not_counted_as_dropped(shell):
+    # fill takes the last block between the two writes a chunk that crosses
+    # a block's end is made with. When that is, is a matter of timing, so
+    # these are several tries, and the count holds in each.
+    head = "2027-01-15T11:59:59.000Z 9 "
+    old = (head + "a" * (99 - len(head)) + "\n") * 181  # 1,583 short of a block
+    for ms in (1030, 1060, 1090):
+        console, made = run(
+            shell,
+            f"fill /fill & logc sleep:{ms} open name:part burst:50 {SETTLE}\n"
+            f"rm /fill\nlogc open name:part say:after {SETTLE}\n",
+            files={"var/log/part/current": old},
+            steps=900_000_000,
+        )
+        assert "logd: part: no space left" in console, console
+        lines = [
+            m[4]
+            for line in made.read("var/log/part/current").splitlines()
+            if (m := LINE.fullmatch(line))
+        ]
+        gaps = [
+            int(m[1])
+            for t in lines
+            if (m := re.fullmatch(r"logd: (\d+) lines dropped", t))
+        ]
+        assert lines.count("b" * 79) + sum(gaps) == 50, (ms, lines[181:])
+
+
+def test_a_directory_with_a_number_for_a_name_costs_no_lines(shell):
+    console, made = run(
+        shell,
+        "logc open name:turn set:1,1,-1,-1 "
+        + " ".join(f"many:30 {SETTLE}" for _ in range(4))
+        + "\n",
+        files={"var/log/turn/7/note": "x"},
+        steps=400_000_000,
+    )
+    assert "logd:" not in console, console
+    assert numbers(made, "turn") == ["1", "7", "current"]
+
+
+def test_logd_outlives_a_machine_out_of_memory(shell):
+    console, made = run(
+        shell,
+        f"logc open name:a say:one {SETTLE} eat logs:200 {SETTLE}\n"
+        f"logc open name:a say:two {SETTLE}\n",
+        steps=1_900_000_000,
+    )
+    refused = re.search(r"^logs (\d+)$", console, re.M)
+    assert refused and int(refused[1]) > 0, console  # it did run out
+    assert texts(made, "a") == ["one", "two"]

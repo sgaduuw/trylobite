@@ -2377,9 +2377,9 @@ a handle of its own, and several may name the same log.
 
 | Call | Does |
 |------|------|
-| `iocall(fd, IO_LOGNAME, name, n)` | names the handle's log, in `n` characters of `a` to `z`, `0` to `9`, `_` and `-`, at most `LOG_NAME_MAX` (32): 0; `E_INVAL` for another name, or a second one; `E_FAULT` |
+| `iocall(fd, IO_LOGNAME, name, n)` | names the handle's log, in `n` characters of `a` to `z`, `0` to `9`, `_` and `-`, at most `LOG_NAME_MAX` (32): 0; `E_INVAL` for another name, or a second one; `E_NOMEM`; `E_FAULT` |
 | `iocall(fd, IO_LOGSET, rules, 0)` | sets the log's rules, `LOG_RULES` trytes of words at `rules`, below: 0; `E_INVAL` before the name; `E_FAULT` |
-| `write(fd, buffer, n)` | logs `n` trytes of text: always `n`, whether or not they can be kept; `E_INVAL` before the name; `E_FAULT` |
+| `write(fd, buffer, n)` | logs `n` trytes of text: `n`, whether or not they can be kept, or less if the buffer runs out of the caller's memory; `E_INVAL` before the name; `E_FAULT` |
 
 A read is `E_BADF`. The rules are the log's, not the handle's, and the
 last `IO_LOGSET` holds. `LOG_DEFAULT` (−1) in any word is its default;
@@ -2414,7 +2414,9 @@ A line that would take `current` past its size has it rotated first: the
 full files are renamed one number up, `current` becomes `1`, and those
 past `keep` or `age` are deleted. One that somebody reads cannot be
 deleted (`E_BUSY`), and goes at the next rotation. Age is checked each
-hour too. With nothing set a log takes at most 320 KiB, or a line more.
+hour too, for the logs that have been opened since logd started: the rules
+of any other are not known. A program sets its rules before it writes, for
+the same reason: until then the defaults hold, and may delete more. With nothing set a log takes at most 320 KiB, or a line more.
 
 **A writer never waits for the disk.** logd's first thread answers each
 call at once and only queues the lines, up to 8 KiB for each log; a
@@ -2425,7 +2427,7 @@ another reason, which logd says once on the console when it begins. What
 logd itself has to say goes to the console and to its own log, `logd`.
 
 Lines still queued when the machine is powered off are lost. If logd
-dies init starts it again, but descriptors opened before that name the
+faults or is killed init starts it again, but descriptors opened before that name the
 old one, and writes to them fail.
 
 What decides all this without I/O, the lines, the stamp, the rules and
