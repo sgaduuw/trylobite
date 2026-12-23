@@ -45,10 +45,14 @@ def test_the_access_and_its_fence_are_one_function(name, function):
 
 @pytest.mark.parametrize("name", DRIVERS)
 def test_a_driver_uses_them_for_every_command_and_status(name):
-    text = code(ROOT / "tryst" / name / "lib.tst")
-    accesses = re.findall(r"sys::(command|status|register|set_register)\((\w+)", text)
-    assert {way for way, _ in accesses} >= FENCED.keys()
-    for way, register in accesses:
-        assert re.match("(DISK|NET)_", register), register  # by its name
-        kind = register.rsplit("_", 1)[1].lower()
-        assert (way in FENCED or kind in FENCED) == (way == kind), (way, register)
+    modules = sorted((ROOT / "tryst" / name).glob("*.tst"))
+    text = "".join(code(p) for p in modules if p.name != "sys.tst")
+    for kind in FENCED:
+        registers = rf"\b(?:DISK|NET)_(?:[A-Z]+_)?{kind.upper()}\b"
+        named = re.findall(registers, text)
+        assert named, f"{name} has no {kind}"
+        # Named only as the argument of the function with the fence.
+        assert len(re.findall(rf"\bsys::{kind}\(\s*{registers}", text)) == len(named)
+    # And no register is reached but by its name.
+    for register in re.findall(r"\b(?:set_)?register\(\s*([^,)]*)", text):
+        assert re.fullmatch(r"(DISK|NET)_\w+", register.strip()), register
