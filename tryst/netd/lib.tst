@@ -133,7 +133,7 @@ fn set_up() -> Result[Word, Word] {
     sys::set_register(NET_TX_ADDR, window(0)?);
     sys::set_register(NET_RX_ADDR, window(1)?);
     sys::set_register(NET_RX_SIZE, FRAME_MAX);
-    sys::set_register(NET_RX_COMMAND, NET_RECEIVE);
+    sys::command(NET_RX_COMMAND, NET_RECEIVE);
     // The parent, read into window 0 before any frame is sent.
     let failed = sys::procinfo(sys::getpid(), V_BLOCK);
     if failed != 0 {
@@ -251,7 +251,7 @@ impl Server {
         if !self.flight.busy {
             return;
         }
-        let status = sys::register(NET_TX_STATUS);
+        let status = sys::status(NET_TX_STATUS);
         if status == NET_BUSY {
             return;
         }
@@ -280,8 +280,8 @@ impl Server {
             return;
         }
         sys::set_register(NET_TX_LEN, call.length);
-        sys::set_register(NET_TX_COMMAND, NET_SEND);
-        let status = sys::register(NET_TX_STATUS);
+        sys::command(NET_TX_COMMAND, NET_SEND);
+        let status = sys::status(NET_TX_STATUS);
         if status == NET_BUSY {
             self.flight.begin(who);
         } else {
@@ -309,7 +309,7 @@ impl Server {
     // Take the frame the device has put in window 1: whether there is one.
     fn take_frame(inout self) -> bool {
         loop {
-            let status = sys::register(NET_RX_STATUS);
+            let status = sys::status(NET_RX_STATUS);
             if status == NET_BUSY {
                 return false; // nothing yet
             }
@@ -341,7 +341,7 @@ impl Server {
     // Window 1 to the device again.
     fn free_window(inout self) {
         self.arrival.given();
-        sys::set_register(NET_RX_COMMAND, NET_RECEIVE);
+        sys::command(NET_RX_COMMAND, NET_RECEIVE);
     }
 }
 

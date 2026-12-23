@@ -178,7 +178,7 @@ impl Server {
         if !self.flight.busy {
             return; // nothing was asked of it
         }
-        let status = sys::register(DISK_STATUS);
+        let status = sys::status(DISK_STATUS);
         sys::set_register(DISK_ACK, 0);
         self.flight.busy = false;
         if !self.flight.gone {
@@ -215,7 +215,7 @@ impl Server {
         }
         self.flight.begin(who, call);
         sys::set_register(DISK_BLOCK, call.block);
-        sys::set_register(DISK_COMMAND, command);
+        sys::command(DISK_COMMAND, command);
         // After the command: the interrupt is level-triggered, so one that
         // came first is not lost.
         sys::arm();
