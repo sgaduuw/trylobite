@@ -821,8 +821,8 @@ registration's time for all four times. `IO_READDIR` on `/dev` lists
 `.`, `..` and the devices, in the order of their slots.
 
 The devices are programs of `sbin/`, which init starts from `/etc/init`
-lines `device NAME PATH` (docs/kernel.md, The shell), each built on
-trystd's `device::serve`: it registers the grant at `DEV_FD` (and closes
+lines `device NAME PATH` (docs/kernel.md, The shell). All but
+`/dev/log`'s, below, are built on trystd's `device::serve`: it registers the grant at `DEV_FD` (and closes
 it), gives a descriptor (handle 0) for each open the file server passes
 it, from that server alone, and answers its reads and writes. A read
 gives up to 243 trytes at a time; a write is taken whole and kept
@@ -834,7 +834,10 @@ nowhere.
 | `/dev/zero` | `sbin/zerod` | zeros |
 | `/dev/random` | `sbin/randomd` | random bytes, 0 to 255 a tryte, from the kernel's entropy source (`SYS_RANDOM`, docs/kernel.md, Random numbers) |
 
-All three are 0o666, and `ls -l` shows them as `c`, Unix's character
+`/dev/log` is `sbin/logd`'s, the log server (docs/kernel.md, Logs): each
+open is a handle of its own, and it is written, not read.
+
+`/dev/log` is 0o600 and the others 0o666, and `ls -l` shows them as `c`, Unix's character
 devices (trystd's `FileType::is_char_device`).
 
 Nothing else is ever in `/dev`. A name no server has registered is
