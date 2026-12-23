@@ -8,10 +8,11 @@
 
 The file server and the disk server are Tryst: `detrytus tryst` builds
 tryst/fsd or tryst/diskd as a section (detrytus docs/tryst.md, section 28),
-its names under the server's prefix, with the crates it names; --tryst-root gives it another source root,
-as the tests do. --checks builds it with its debug asserts, which any other
-build leaves out (`detrytus tryst --checks`, tryst.md section 9), and says
-so on the section's first line (CHECKS_LINE). The IP server is Rust:
+its names under the server's prefix, with the crates it names;
+--tryst-root gives it another source root, as the tests do. --checks
+builds it with its debug asserts, which any other build leaves out
+(`detrytus tryst --checks`, tryst.md section 9), and says so on the
+section's first line (CHECKS_LINE). The IP server is Rust:
 cargo builds its crate, the crates it uses and core for detrytus's Rust
 target, and `detrytus ll` translates their LLVM IR into assembly, only the
 server's entry (ipd_main) and what it calls. The server's assembly
@@ -545,6 +546,7 @@ def ensure_layout(root: Path) -> None:
         layout.stat().st_mtime >= source.stat().st_mtime for source in LAYOUT_FROM
     ):
         return
+    layout.parent.mkdir(parents=True, exist_ok=True)  # a root with no tryfs
     run([sys.executable, str(LAYOUT_TOOL), str(layout)])
 
 

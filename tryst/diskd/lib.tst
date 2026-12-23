@@ -26,8 +26,10 @@
 // when the one in flight is done. The disk is idle only when none waits.
 
 mod queue;
+mod flight;
 mod sys;
 
+use flight::Flight;
 use queue::Call;
 use queue::Queue;
 use layout::BLOCK_FAILED;
@@ -66,12 +68,7 @@ static mut LIST: Word = 0;
 struct Server {
     parent: Word, // the process DK_OPEN serves: init
     queue: Queue,
-    // The command in flight.
-    busy: bool, // there is one
-    who: Word, // whose it is
-    gone: bool, // that process has ended since, and it is nobody's
-    op: Word,
-    buffer: Word,
+    flight: Flight,
 }
 
 pub fn diskd_main() {
@@ -115,11 +112,7 @@ fn serve(parent: Word) {
     let mut server = Server {
         parent: parent,
         queue: Queue::new(),
-        busy: false,
-        who: 0,
-        gone: false,
-        op: 0,
-        buffer: 0,
+        flight: Flight::none(),
     };
     let mut words: [Word; 5] = [0; 5];
     loop {
@@ -159,7 +152,7 @@ impl Server {
         let why = refused(handle, call);
         if why != 0 {
             sys::reply(who, why);
-        } else if self.busy {
+        } else if self.flight.busy {
             self.queue.put(who, call);
         } else {
             self.queue.started(who);
@@ -175,34 +168,32 @@ impl Server {
             self.finish();
         } else if what == NOTE_ENDED {
             self.queue.forget(who); // its waiting call failed with it
-            if self.busy && who == self.who {
-                self.gone = true; // and the number may come back
-            }
+            self.flight.ended(who);
         }
     }
 
     // The command in flight has finished. Tell its caller how it went,
     // copying a block it read out to it, then start the next.
     fn finish(inout self) {
-        if !self.busy {
+        if !self.flight.busy {
             return; // nothing was asked of it
         }
         let status = sys::register(DISK_STATUS);
         sys::set_register(DISK_ACK, 0);
-        self.busy = false;
-        if !self.gone {
+        self.flight.busy = false;
+        if !self.flight.gone {
             let mut answer = 0;
             if status == BLOCK_FAILED {
                 answer = E_IO;
-            } else if self.op == IO_READ
-                && sys::copy_out(self.who, V_BLOCK + BLOCK_T0, self.buffer + BLOCK_T0, PAGE) != 0
+            } else if self.flight.op == IO_READ
+                && sys::copy_out(self.flight.who, V_BLOCK + BLOCK_T0, self.flight.buffer + BLOCK_T0, PAGE) != 0
             {
                 answer = E_FAULT;
             }
-            sys::reply(self.who, answer);
+            sys::reply(self.flight.who, answer);
         }
         // A call that cannot be started is answered: try the next.
-        while !self.busy {
+        while !self.flight.busy {
             match self.queue.next() {
                 Some((who, call)) => self.start(who, call),
                 None => return,
@@ -222,11 +213,7 @@ impl Server {
                 return;
             }
         }
-        self.busy = true;
-        self.who = who;
-        self.gone = false;
-        self.op = call.op;
-        self.buffer = call.buffer;
+        self.flight.begin(who, call);
         sys::set_register(DISK_BLOCK, call.block);
         sys::set_register(DISK_COMMAND, command);
         // After the command: the interrupt is level-triggered, so one that

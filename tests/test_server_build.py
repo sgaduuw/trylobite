@@ -180,3 +180,14 @@ def test_a_call_through_a_pointer_counts_against_the_stack():
     )
     with pytest.raises(BuildError):
         server.check_stack(shallow, ipd)
+
+
+def test_the_disk_server_builds_from_a_root_of_its_own(tmp_path):
+    # A root with no tryst/tryfs, where the layout it names is written.
+    root = tmp_path / "root"
+    (root / "tryst" / "diskd").mkdir(parents=True)
+    (root / "tryst" / "diskd" / "lib.tst").write_text(
+        "pub fn diskd_main() -> Word { layout::PAGE }\n"
+    )
+    out = server.build("diskd", tmp_path / "x.s", root=root)
+    assert "\ndk$diskd_main:\n" in out.read_text()

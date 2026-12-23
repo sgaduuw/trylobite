@@ -10238,14 +10238,17 @@ less (`tests/test_program_pages.py`).
 assembly. Its protocol is as it was. `servers/diskd/diskd.s` keeps the
 start code, the panic and `dk_receive`, since `SYS_RECEIVE` answers in six
 registers; every other call answers in `a0` alone and is `builtin::sys`,
-in place. The calls that wait are a module of their own (`queue.tst`) with
-tests that need no kernel.
+in place. The calls that wait and the command in flight are modules of
+their own (`queue.tst`, `flight.tst`) with tests that need no kernel: a
+process that ends with a command in flight, and another given its number,
+is a case no test on the machine reaches.
 
 **The device's registers are plain loads and stores through a pointer.**
-The compiler reuses loads of a named static only, never one through a
-pointer, and drops no store, so each access is made, in order. detrytus'
-docs/tryst.md does not promise that yet; its back end's comments do
-(`rust/tc/src/alloc.rs`).
+The compiler keeps every store, and never reuses a load through a pointer,
+but it drops a load whose result nothing uses. The disk server has none of
+those; a server that reads a register only for what the read does needs
+more. This is from the back end (`rust/tc/src/alloc.rs`), as detrytus'
+docs/tryst.md says nothing of it yet.
 
 **Each Tryst server has its own `tryst_panic`.** The compiler calls it by
 its bare name, and the image has one symbol table, so the disk server's
@@ -10265,6 +10268,6 @@ caller's):
 | --- | ---: | ---: |
 | `IO_READ` | 3,452 | 3,500 |
 | `IO_WRITE` | 3,454 | 3,504 |
-| image, trytes | 2,728 | 1,409 |
+| image, trytes | 2,728 | 1,412 |
 
 The image had the queue's 2,187 trytes of tables in it.

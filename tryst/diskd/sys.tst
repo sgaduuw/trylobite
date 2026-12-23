@@ -32,8 +32,10 @@ const REGS: Word = V_DEVICE + PAGE * (SRC_DISK - 1);
 // The register at `at` from REGS (DISK_, include/layout.s).
 pub fn register(at: Word) -> Word {
     // SAFETY: lib.tst drives the disk before it reads one, so the page is
-    // mapped, and each DISK_ offset is a word's in it. The compiler makes
-    // every load and store through a pointer, in order.
+    // mapped, and each DISK_ offset is a word's in it. The compiler
+    // makes each store through a pointer, and each load whose result is
+    // used, in order; a register read only for what the read does would
+    // need more.
     unsafe { *((REGS + at) as *const Word) }
 }
 

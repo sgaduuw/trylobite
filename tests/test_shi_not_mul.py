@@ -10,9 +10,9 @@ and fails for a `mul` that takes a register `li` set to +-3^k (k >= 1)
 earlier in the same basic block, however many instructions between.
 
 What the compilers emit (`detrytus ll`: kernel/trykern.s,
-servers/ipd/ipd-rust.s; `detrytus tryst`: servers/fsd/fsd-tryst.s) is not
-looked at: it is not ours to write, and the share of it is measured, not
-guarded (CONTEXT.md, #265).
+servers/ipd/ipd-rust.s; `detrytus tryst`: servers/fsd/fsd-tryst.s,
+servers/diskd/diskd-tryst.s) is not looked at: it is not ours to write,
+and the share of it is measured, not guarded (CONTEXT.md, #265).
 
 A constant that is also something else's operand stays: `li t0, 3` that
 a `div` reads too is no reason to keep the `mul` on it, so the `mul`

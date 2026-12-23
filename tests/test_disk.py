@@ -1,6 +1,7 @@
-"""The disk server (tryst/diskd, servers/diskd/diskd.s) and what the kernel gives a driver
-(kernel/rust/trykern/src/devices.rs): a disk call moves one block between the disk and a
-page-sized buffer of the caller's, usually a block window, which
+"""The disk server (tryst/diskd, servers/diskd/diskd.s) and what the
+kernel gives a driver (kernel/rust/trykern/src/devices.rs): a disk call
+moves one block between the disk and a page-sized buffer of the caller's,
+usually a block window, which
 SYS_WINDOW makes. The server drives the block device: its registers are
 mapped into it, and its interrupts come to it as notices."""
 
@@ -93,6 +94,7 @@ def test_a_disk_call_says_what_is_wrong_with_it():
         disk_call("IO_WRITE", -1),
         disk_call("IO_READ", 3),
         disk_call("IO_LSEEK", 3),  # no such operation
+        disk_call("IO_LSEEK", -1),  # said before the block is
         disk_call("IO_READ", 3, "V_BLOCK + PAGE"),  # no window there
         disk_call("IO_WRITE", 3, "V_BLOCK + 9"),  # runs off the window
     )
@@ -101,6 +103,7 @@ def test_a_disk_call_says_what_is_wrong_with_it():
         L["E_NOBLOCK"],
         L["E_NOBLOCK"],
         0,
+        L["E_INVAL"],
         L["E_INVAL"],
         L["E_FAULT"],
         L["E_FAULT"],
