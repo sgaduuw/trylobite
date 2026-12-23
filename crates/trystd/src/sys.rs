@@ -269,7 +269,7 @@ impl CPath {
 /// Room for `N` words, aligned, in a buffer of trytes: where a call
 /// leaves words (stat, statfs) for `word` to read.
 /// Read them out before it moves: where the first word is depends on the
-/// buffer's own address, so one that has moved is read shifted.
+/// buffer's own address, so one that has moved may be read shifted.
 pub struct Words<const T: usize> {
     buf: [u8; T],
 }
