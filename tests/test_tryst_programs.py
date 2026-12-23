@@ -118,6 +118,7 @@ def typed_long(name: str, text: str) -> str:
 
 PORTED = (
     "bin/chmod",
+    "bin/chown",
     "bin/cp",
     "bin/date",
     "bin/df",
@@ -128,9 +129,11 @@ PORTED = (
     "bin/grep",
     "bin/head",
     "bin/hello",
+    "bin/id",
     "bin/ls",
     "bin/mv",
     "bin/printenv",
+    "bin/ps",
     "bin/sort",
     "bin/spin",
     "bin/stat",
@@ -141,6 +144,7 @@ PORTED = (
     "bin/upper",
     "bin/uptime",
     "bin/wc",
+    "bin/whoami",
     "sbin/nologin",
 )
 CHUNK = 243  # trytes tryst/trystd/io.tst reads and writes at a time
