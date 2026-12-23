@@ -198,6 +198,40 @@ def test_a_recycled_page_table_starts_empty():
     assert entries[3280] != 0  # index 0: the process's page
 
 
+def test_a_program_copied_over_run_code_runs_its_own_code():
+    # Program 1 runs from its page and exits; program 2's text is then
+    # copied into that page. A hart that ran program 1 may still hold its
+    # instructions, so it must fence.i before it runs program 2 (#278).
+    # Under --strict-fence-i a hart keeps what it decoded until its own
+    # fence.i, so at one hart, without the fence, program 2 runs program
+    # 1's code and exits 1. (words() reruns the image in the debugger,
+    # without the option: the pages a spawn takes do not depend on it.)
+    first = (
+        "li a0, SYS_SEND\n        li a1, 0\n        li a2, 1\n        sys\n        "
+        "li a1, 1\n        " + EXIT
+    )
+    second = "li a1, 2\n        " + EXIT
+    init = f"""
+        {spawn(1)}
+        li    a0, SYS_RECV
+        sys
+        li    a0, SYS_YIELD
+        sys
+        {spawn(2)}
+        {DONE}
+    """
+    image = build(init, first, second)
+    result = run_image(image, options=("--strict-fence-i", "--no-jit"))
+    k = image.symbols
+    procs = result.procs()
+    (a, b) = result.words(
+        [procs + slot * k["PCB_SIZE"] + k["PCB_USERPG"] for slot in (1, 2)]
+    )
+    assert a is not None and a == b  # precondition: the page really was reused
+    assert result.code_of(1) == 1
+    assert result.code_of(2) == 2
+
+
 def test_a_build_may_add_up_to_nprog_max_programs():
     # Program n is loaded at page P_PROG0 + n: the last one, NPROG_MAX - 1,
     # starts and exits with its own number; one past it is no program.
