@@ -37,7 +37,7 @@ jobs:
           grep -qF "?rev=$(tr -d '[:space:]' < detrytus.rev)#$(tr -d '[:space:]' < detrytus.rev)" ~/.detrytus/.crates.toml
           test "$(command -v detrytus)" = "$HOME/.detrytus/bin/detrytus"
           detrytus --version
-      - name: tryfs, fsd and diskd in Tryst
+      - name: tryfs, fsd, diskd and netd in Tryst
         # Each target's output held until it ends (GNU make 4), so the
         # images' runs do not interleave in the log.
         run: make -j4 --output-sync=target tryst-test

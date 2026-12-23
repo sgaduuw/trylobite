@@ -1188,7 +1188,8 @@ next run.
 ## The network
 
 The network device (detrytus `docs/platform.md`, page −16) belongs to a
-process, the **network server** (`servers/netd/netd.s`), which drives source
+process, the **network server** (`tryst/netd`, started by
+`servers/netd/netd.s`), which drives source
 `SRC_NET` and registers as `net`, protocol `NET_PROTOCOL`. It moves
 Ethernet frames, octets one to a tryte from the header on, and nothing
 above them: ARP, IP and TCP are for a network stack to build on it.

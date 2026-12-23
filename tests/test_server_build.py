@@ -39,12 +39,25 @@ def test_the_disk_server_is_described():
     assert server.stack_budget(diskd) == 9840
 
 
+def test_the_network_server_is_described():
+    netd = server.SERVERS["netd"]
+    assert isinstance(netd, server.TrystServer)
+    assert netd.root == Path("tryst/netd/lib.tst")
+    assert netd.crates == {"layout": Path("tryst/tryfs/layout.tst")}
+    assert netd.out == server.ROOT / "servers" / "netd" / "netd-tryst.s"
+    assert (netd.entry, netd.prefix) == ("nt$netd_main", "nt$")
+    assert netd.asm == (server.ROOT / "servers" / "netd" / "netd.s",)
+    assert netd.recursive == {}
+    assert netd.stack_pages_symbol is None
+    assert server.stack_budget(netd) == 9840
+
+
 def test_each_tryst_server_panics_through_its_own_host():
     # One symbol table for the image: by its bare name, one server's panic
     # would jump to another's tryst_panic, an address where its own process
     # has other code.
     tryst = [s for s in server.SERVERS.values() if isinstance(s, server.TrystServer)]
-    assert {s.name for s in tryst} == {"fsd", "diskd"}
+    assert {s.name for s in tryst} == {"fsd", "diskd", "netd"}
     for s in tryst:
         text = s.out.read_text()  # conftest built it
         assert f"call  {s.prefix}tryst_panic\n" in text

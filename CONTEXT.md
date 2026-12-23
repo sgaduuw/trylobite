@@ -10234,65 +10234,6 @@ which takes two runs:
 `xargs` and `top` share the process's own page now, so each takes a page
 less (`tests/test_program_pages.py`).
 
-## 2026-12-23 · The assembly servers go straight to Tryst
-
-**Decision (owner).** `init`, `consd`, `piped`, `netd` and `diskd` are
-ported from assembly to Tryst, with no Rust version between (#226). This
-replaces the part of the language tiers (2026-12-06) that sent them to Rust
-first.
-
-**Why.** The Rust step was chosen when Tryst could not hold a server and
-ipd's port had shown that Rust could. The file server is Tryst now, smaller
-and faster than its Rust was, so a Rust port of these five would be about
-2,200 lines written to be replaced.
-
-**What does not change.** One server for each pull request, smallest first
-(`diskd`, `netd`, `piped`, `consd`, `init`), and each keeps its protocol
-exactly: the messages, the error answers and the signals, held by the tests
-that cover it today. The IP server moves to Tryst from its Rust, once
-Tryst has an octet layer to read its frames with (#371). What only
-assembly can do in a server's start stays assembly, as in `servers/fsd`.
-
-## 2026-12-23 · The disk server in Tryst (#226)
-
-`diskd` is Tryst, `tryst/diskd`, the first server to go there from
-assembly. Its protocol is as it was. `servers/diskd/diskd.s` keeps the
-start code, the panic and `dk_receive`, since `SYS_RECEIVE` answers in six
-registers; every other call answers in `a0` alone and is `builtin::sys`,
-in place. The calls that wait and the command in flight are modules of
-their own (`queue.tst`, `flight.tst`) with tests that need no kernel: a
-process that ends with a command in flight, and another given its number,
-is a case no test on the machine reaches.
-
-**The device's registers are plain loads and stores through a pointer.**
-The compiler keeps every store, and never reuses a load through a pointer,
-but it drops a load whose result nothing uses. The disk server has none of
-those; a server that reads a register only for what the read does needs
-more. This is from the back end (`rust/tc/src/alloc.rs`), as detrytus'
-docs/tryst.md says nothing of it yet.
-
-**Each Tryst server has its own `tryst_panic`.** The compiler calls it by
-its bare name, and the image has one symbol table, so the disk server's
-panic would have jumped to the file server's address, in a process with
-other code there. `tools/server.py` puts the name under the server's prefix
-(`fs$tryst_panic`, `dk$tryst_panic`).
-
-**The queue is on the stack,** a local of `serve`, not in statics, so that
-the server's state is reached without `unsafe`. It is 2,241 trytes of the
-9,840 the first page's lower half has, and the build checks that the
-deepest call fits; the server maps no other stack page.
-
-**Measured** (one hart, a lone client, steps a call, the server's and the
-caller's):
-
-| | Assembly | Tryst |
-| --- | ---: | ---: |
-| `IO_READ` | 3,452 | 3,500 |
-| `IO_WRITE` | 3,454 | 3,504 |
-| image, trytes | 2,728 | 1,412 |
-
-The image had the queue's 2,187 trytes of tables in it.
-
 ## 2026-12-23 · Programs in Tryst: `sh`
 
 `bin/sh` is Tryst, the largest program ported so far. It brought to
@@ -10359,3 +10300,103 @@ recursion through `$( )`:
 Long values cost more. With 4,096 characters in `x`, the steps a character
 are 117 for `y=$x` (53 in Rust), 180 for `export Y=$x$k` (107), 125 for `: $x`
 (79) and 9 for `y=${#x}` (none: it copied nothing).
+
+## 2026-12-23 · The assembly servers go straight to Tryst
+
+**Decision (owner).** `init`, `consd`, `piped`, `netd` and `diskd` are
+ported from assembly to Tryst, with no Rust version between (#226). This
+replaces the part of the language tiers (2026-12-06) that sent them to Rust
+first.
+
+**Why.** The Rust step was chosen when Tryst could not hold a server and
+ipd's port had shown that Rust could. The file server is Tryst now, smaller
+and faster than its Rust was, so a Rust port of these five would be about
+2,200 lines written to be replaced.
+
+**What does not change.** One server for each pull request, smallest first
+(`diskd`, `netd`, `piped`, `consd`, `init`), and each keeps its protocol
+exactly: the messages, the error answers and the signals, held by the tests
+that cover it today. The IP server moves to Tryst from its Rust, once
+Tryst has an octet layer to read its frames with (#371). What only
+assembly can do in a server's start stays assembly, as in `servers/fsd`.
+
+## 2026-12-23 · The disk server in Tryst (#226)
+
+`diskd` is Tryst, `tryst/diskd`, the first server to go there from
+assembly. Its protocol is as it was. `servers/diskd/diskd.s` keeps the
+start code, the panic and `dk_receive`, since `SYS_RECEIVE` answers in six
+registers; every other call answers in `a0` alone and is `builtin::sys`,
+in place. The calls that wait and the command in flight are modules of
+their own (`queue.tst`, `flight.tst`) with tests that need no kernel: a
+process that ends with a command in flight, and another given its number,
+is a case no test on the machine reaches.
+
+**The device's registers are plain loads and stores through a pointer.**
+The compiler keeps every store, and never reuses a load through a pointer,
+but it drops a load whose result nothing uses. The disk server has none of
+those; a server that reads a register only for what the read does needs
+more. This is from the back end (`rust/tc/src/alloc.rs`), as detrytus'
+docs/tryst.md says nothing of it yet.
+
+**Each Tryst server has its own `tryst_panic`.** The compiler calls it by
+its bare name, and the image has one symbol table, so the disk server's
+panic would have jumped to the file server's address, in a process with
+other code there. `tools/server.py` puts the name under the server's prefix
+(`fs$tryst_panic`, `dk$tryst_panic`).
+
+**The queue is on the stack,** a local of `serve`, not in statics, so that
+the server's state is reached without `unsafe`. It is 2,241 trytes of the
+9,840 the first page's lower half has, and the build checks that the
+deepest call fits; the server maps no other stack page.
+
+**Measured** (one hart, a lone client, steps a call, the server's and the
+caller's):
+
+| | Assembly | Tryst |
+| --- | ---: | ---: |
+| `IO_READ` | 3,452 | 3,500 |
+| `IO_WRITE` | 3,454 | 3,504 |
+| image, trytes | 2,728 | 1,412 |
+
+The image had the queue's 2,187 trytes of tables in it.
+
+## 2026-12-23 · The network server in Tryst (#226)
+
+`netd` is Tryst, `tryst/netd`, made as `tryst/diskd` is, and its protocol
+is as it was, down to the order in which a call is checked: the handle, the
+length, the link. `servers/netd/netd.s` keeps the start code, the panic and
+`nt_receive`. The calls that wait (`queue.tst`, one for sends and one for
+receives), the send in flight (`flight.tst`) and the frame that has come
+(`arrival.tst`) are modules with tests that need no kernel.
+
+**No register is read only for what the read does,** so the loads the
+compiler may drop (the disk server, above) are none of this server's.
+
+**No fences, as before.** detrytus' docs/platform.md asks for a fence
+between a frame and the command that hands it over when harts run in
+parallel. The assembly server had none and neither has this one, nor the
+disk server: to be settled for both at once, not inside a port.
+
+**A process's own sends are dropped when it ends, and no test on the
+machine sees it:** the unit tests cover the queue and the flight, not that
+`notice` tells them. A process's number comes round again only after every
+other has been used, when a send is long over; a read can wait that long,
+and `tests/test_net_ended.py` has one do so.
+
+**Measured** (one hart, a lone client, a loopback link, realistic
+latency, steps a call, the server's and the caller's):
+
+| | Assembly | Tryst |
+| --- | ---: | ---: |
+| address | 2,074 | 2,093 |
+| listen | 1,844 | 1,955 |
+| send, 25 octets | 3,049 | 3,308 |
+| send, 1,514 octets | 3,515 | 3,774 |
+| send and receive, 25 octets | 5,322 | 5,718 |
+| send and receive, 1,514 octets | 5,788 | 6,184 |
+| image, trytes | 3,758 | 2,192 |
+
+The extra 7 to 9% of a send is calls between small functions and the
+registers they save. A listener kept as a number and not an `Option`, and
+a queue not asked when it is empty, took 28 steps off a send together, and
+were not worth the plainer code. The image had 2,934 trytes of tables in it.
