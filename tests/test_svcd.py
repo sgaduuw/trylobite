@@ -259,7 +259,7 @@ def test_trysvc_and_the_disk_tool_read_a_service_file_alike(shell):
         "t6": "svc.user=root\nsvc.user=_dhcp\n",
         "t7": "svc.disabled=1\nsvc.disabled=0\n",
         "t8": "log.size=9\nlog.size=8\nlog.keep=x\nlog.age=0\n"
-        "log.console=0\nlog.disabled=1\n",
+        "log.console=1\nlog.disabled=1\n",
         "t9": "log.console=2\n",
         "u0": "log.disabled=\n",
     }
@@ -285,7 +285,7 @@ def test_trysvc_and_the_disk_tool_read_a_service_file_alike(shell):
         user, disabled = service_settings(text)
         own = {
             "t4": " own=KEY:a=b",
-            "t8": " log=size:8 log=keep:x log=age:0 log=console:0 log=disabled:1",
+            "t8": " log=size:8 log=keep:x log=age:0 log=console:1 log=disabled:1",
         }.get(name, "")
         assert line == f"user={user or '-'} disabled={int(disabled)}{own}", (
             result.console

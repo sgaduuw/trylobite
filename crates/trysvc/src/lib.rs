@@ -25,8 +25,8 @@ pub struct File<'a> {
     pub unknown: Vec<&'a str>,
 }
 
-/// The `log.` keys: what logd is to do with what the service writes, each
-/// None where the file does not say. Numbers as written: one that is none
+/// The `log.` keys: what logd is to do with what the service writes.
+/// Numbers as written, None where the file does not say: one that is none
 /// is no reason to leave the service out, so it is the caller's to say.
 #[derive(Default)]
 pub struct Log<'a> {
@@ -34,7 +34,7 @@ pub struct Log<'a> {
     pub keep: Option<&'a str>,
     pub age: Option<&'a str>,
     /// Whether the lines go to the console too.
-    pub console: Option<bool>,
+    pub console: bool,
     /// No log: the console alone.
     pub disabled: bool,
 }
@@ -70,7 +70,7 @@ pub fn parse(text: &str) -> Result<File<'_>, &'static str> {
             "log.size" => file.log.size = Some(value),
             "log.keep" => file.log.keep = Some(value),
             "log.age" => file.log.age = Some(value),
-            "log.console" => file.log.console = Some(flag(value).ok_or("log.console is neither 0 nor 1")?),
+            "log.console" => file.log.console = flag(value).ok_or("log.console is neither 0 nor 1")?,
             "log.disabled" => file.log.disabled = flag(value).ok_or("log.disabled is neither 0 nor 1")?,
             "" => return Err("a line with no key"),
             _ if key.starts_with("svc.") || key.starts_with("log.") => file.unknown.push(key),

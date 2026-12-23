@@ -41,7 +41,7 @@ pub fn rules<F: Fn(&str, &str)>(name: &str, keys: &trysvc::Log, say: F) -> Optio
         number("log.size", keys.size),
         number("log.keep", keys.keep),
         number("log.age", keys.age),
-        keys.console.map_or(word::LOG_DEFAULT, Word::from),
+        Word::from(keys.console),
     ]))
 }
 
