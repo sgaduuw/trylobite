@@ -102,6 +102,19 @@ before the process ends, and records only how many it has
 every page the process owns (`uva` and `release` read it). trystd's heap
 (`crates/trystd/src/heap.rs`) is Rust's allocator over it.
 
+The copied text is new code at addresses a hart may already have run
+other code from, so a hart must `fence.i` before it runs it (isa.md
+5.5). Each slot counts its tenants, its epoch, and each hart notes the
+last epoch it ran in each slot (kernel/trap.s `resume`). `resume` fences
+in the branch where a hart first sees a slot's new epoch, beside the
+`fence.vm` for the slot's ASID: every copy of a
+program (`spawn`, `spawnw`, `spawnas`, `loadw`) goes into a slot `claim`
+has just given a new epoch, and the child is ready only after the last
+of it. A new thread claims a slot of its own, so each hart's first run
+of it costs one fence more. `tests/test_spawn.py` runs a program over
+another's page under detrytus `--strict-fence-i`, where a hart keeps
+what it decoded until its own `fence.i` (#278).
+
 The binary floating point coprocessor (detrytus platform.md, page −15)
 is not mapped: a process's floats are the machine's own ternary ones,
 each operation an instruction (`trynum::Float`; detrytus isa.md 7.11),
