@@ -260,11 +260,18 @@ def test_old_files_go_by_age(shell):
 
 def test_what_was_written_before_a_disk_filled_is_not_counted_as_dropped(shell):
     # fill takes the last block between the two writes a chunk that crosses
-    # a block's end is made with. When that is, is a matter of timing, so
-    # these are several tries, and the count holds in each.
+    # a block's end is made with. When that is depends on the harts and on
+    # the blocks free: some 40 ms long, and the later the lines come, the
+    # fewer are written. So it is searched for, and the count holds in
+    # every try.
+    cut = 14  # of the 50 lines, those written before the block's end
     head = "2027-01-15T11:59:59.000Z 9 "
     old = (head + "a" * (99 - len(head)) + "\n") * 181  # 1,583 short of a block
-    for ms in (1030, 1060, 1090):
+    early, late = 0, 3000
+    written = 50
+    while written != cut:
+        assert late - early > 5, "the disk never filled between the two writes"
+        ms = (early + late) // 2
         console, made = run(
             shell,
             f"fill /fill & logc sleep:{ms} open name:part burst:50 {SETTLE}\n"
@@ -272,7 +279,6 @@ def test_what_was_written_before_a_disk_filled_is_not_counted_as_dropped(shell):
             files={"var/log/part/current": old},
             steps=900_000_000,
         )
-        assert "logd: part: no space left" in console, console
         lines = [
             m[4]
             for line in made.read("var/log/part/current").splitlines()
@@ -283,7 +289,10 @@ def test_what_was_written_before_a_disk_filled_is_not_counted_as_dropped(shell):
             for t in lines
             if (m := re.fullmatch(r"logd: (\d+) lines dropped", t))
         ]
-        assert lines.count("b" * 79) + sum(gaps) == 50, (ms, lines[181:])
+        written = lines.count("b" * 79)
+        assert written + sum(gaps) == 50, (ms, lines[181:])
+        early, late = (ms, late) if written > cut else (early, ms)
+    assert "logd: part: no space left" in console, console
 
 
 def test_a_directory_with_a_number_for_a_name_costs_no_lines(shell):

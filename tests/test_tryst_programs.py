@@ -69,18 +69,20 @@ def test_the_print_forms_write_output_and_errors_apart(shell):
 
 def test_a_program_without_a_heap_carries_none(tmp_path):
     """Only a program that calls them has the heap's and the print forms'
-    system calls: the rest stay as small as they were."""
+    system calls, and the one that answers in more than a0: the rest stay
+    as small as they were."""
 
     def parts(source):
         binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
         host = fs.tryst_host(binary, source, tmp_path)
         return [
             name
-            for name in ("tryst-brk.s", "tryst-write.s")
+            for name in ("tryst-brk.s", "tryst-write.s", "tryst-sys2.s")
             if name in host.read_text()
         ]
 
     assert parts(HEAP) == ["tryst-brk.s", "tryst-write.s"]
+    assert parts(ROOT / "bin/dmesg/main.tst") == ["tryst-sys2.s"]
     assert parts(ARGS) == []
     assert parts(ROOT / "bin/hello/main.tst") == []
 
@@ -116,18 +118,28 @@ def typed_long(name: str, text: str) -> str:
 
 PORTED = (
     "bin/chmod",
+    "bin/cp",
+    "bin/date",
+    "bin/df",
+    "bin/dmesg",
     "bin/echo",
     "bin/fail",
+    "bin/free",
     "bin/grep",
     "bin/head",
     "bin/hello",
     "bin/ls",
+    "bin/mv",
     "bin/printenv",
     "bin/sort",
     "bin/spin",
+    "bin/stat",
+    "bin/stty",
+    "bin/tee",
     "bin/touch",
     "bin/uname",
     "bin/upper",
+    "bin/uptime",
     "bin/wc",
     "sbin/nologin",
 )
@@ -402,3 +414,11 @@ def test_chmod_goes_on_after_a_file_it_cannot_change(shell):
         "sh: exit 1\n$ \n"
     )
     assert fs.Filesystem.load(on[0]).stat("notes").mode == 0o600
+
+
+def test_cp_mv_and_date_take_text_past_ascii(shell):
+    # The Rust ones panicked.
+    on = bin_disk(notes="x\n")
+    typed = "cp notes š\nmv š é\nmkdir ü\nmv é ü\ndate -d @0 +š%Yé\n"
+    assert said(shell, typed, on).endswith("$ date -d @0 +š%Yé\nš1970é\n$ \n")
+    assert fs.Filesystem.load(on[0]).read("ü/é") == "x\n"

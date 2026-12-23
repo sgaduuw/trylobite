@@ -5,18 +5,31 @@ use layout::E_INVAL;
 use layout::E_NAMETOOLONG;
 use layout::FS_CHMOD;
 use layout::FS_OPEN;
+use layout::FS_RENAME;
 use layout::FS_STAT;
+use layout::FS_STATFS;
 use layout::FS_UTIMES;
 use layout::IO_READDIR;
 use layout::MODE_OPEN;
 use layout::NAME_MAX;
+use layout::O_APPEND;
 use layout::O_CREAT;
 use layout::O_RDONLY;
 use layout::O_TRUNC;
 use layout::O_WRONLY;
 use layout::PATH_MAX;
+use layout::SF_BFREE;
+use layout::SF_BLOCKS;
+use layout::SF_IFREE;
+use layout::SF_INODES;
 use layout::STAT;
+use layout::STATFS;
+use layout::ST_ATIME;
+use layout::ST_BLOCKS;
+use layout::ST_BTIME;
+use layout::ST_CTIME;
 use layout::ST_GID;
+use layout::ST_INO;
 use layout::ST_LINKS;
 use layout::ST_MODE;
 use layout::ST_MTIME;
@@ -53,23 +66,34 @@ impl Drop for File {
 
 // Open the file or directory at `path` for reading.
 pub fn open(path: [Tryte]) -> Result[File, Word] {
-    file(path, O_RDONLY)
+    file(path, O_RDONLY, MODE_OPEN)
 }
 
 // Open the file at `path` for writing, made if it is not there, emptied
 // if it is.
 pub fn create(path: [Tryte]) -> Result[File, Word] {
-    file(path, O_WRONLY + O_CREAT + O_TRUNC)
+    create_as(path, MODE_OPEN)
+}
+
+// The same, a file it makes with the permission bits `mode`, less the
+// umask's.
+pub fn create_as(path: [Tryte], mode: Word) -> Result[File, Word] {
+    file(path, O_WRONLY + O_CREAT + O_TRUNC, mode)
+}
+
+// Open the file at `path` for writing at its end, made if it is not there.
+pub fn append(path: [Tryte]) -> Result[File, Word] {
+    file(path, O_WRONLY + O_CREAT + O_APPEND, MODE_OPEN)
 }
 
 // Make the file at `path`, empty, if it is not there.
 pub fn make(path: [Tryte]) -> Result[(), Word] {
-    file(path, O_RDONLY + O_CREAT)?;
+    file(path, O_RDONLY + O_CREAT, MODE_OPEN)?;
     Ok(())
 }
 
-fn file(path: [Tryte], flags: Word) -> Result[File, Word] {
-    Ok(File { fd: call(FS_OPEN, path, flags, MODE_OPEN)? })
+fn file(path: [Tryte], flags: Word, mode: Word) -> Result[File, Word] {
+    Ok(File { fd: call(FS_OPEN, path, flags, mode)? })
 }
 
 // Set the access and modification times of the file at `path` to now.
@@ -90,17 +114,87 @@ pub fn chmod(path: [Tryte], mode: Word) -> Result[(), Word] {
     Ok(())
 }
 
+// Give what `old` names the name `new`, replacing a file there.
+pub fn rename(old: [Tryte], new: [Tryte]) -> Result[(), Word] {
+    let mut s: [Tryte; PATH_MAX + 1] = [0; PATH_MAX + 1];
+    c_path(inout s[..], new)?;
+    // SAFETY: only the address is taken; the server reads the string during
+    // the call, while s is alive.
+    let at = unsafe { builtin::addr(s[0]) as Word };
+    call(FS_RENAME, old, at, 0)?;
+    Ok(())
+}
+
+// `dir`/the last name of `path`, made in `buf`: its length, or None if
+// `buf` has no room for it.
+pub fn into(inout buf: [Tryte], dir: [Tryte], path: [Tryte]) -> Option[Word] {
+    let mut end = path.len();
+    while end > 0 && path[end - 1] == '/' {
+        end -= 1;
+    }
+    let mut start = end;
+    while start > 0 && path[start - 1] != '/' {
+        start -= 1;
+    }
+    let slash = if dir.len() > 0 && dir[dir.len() - 1] == '/' { 0 } else { 1 };
+    let n = dir.len() + slash + end - start;
+    if n > buf.len() {
+        return None;
+    }
+    if slash == 1 {
+        buf[dir.len()] = '/';
+    }
+    for i in 0..dir.len() {
+        buf[i] = dir[i];
+    }
+    for i in start..end {
+        buf[dir.len() + slash + i - start] = path[i];
+    }
+    Some(n)
+}
+
+// How full the disk is: its blocks and inodes, and those of them free.
+pub struct Space { pub blocks: Word, pub blocks_free: Word, pub inodes: Word, pub inodes_free: Word }
+
+pub fn space() -> Result[Space, Word] {
+    let mut w: [Word; STATFS / 3] = [0; STATFS / 3];
+    // SAFETY: the server writes STATFS trytes from the first of the word at
+    // this address during the call: all of w, which is this call's alone.
+    let got = unsafe {
+        tst_sys(SYS_CALL, fs_server(), FS_STATFS, builtin::addr_mut(w[0]) as Word, 0, 0)
+    };
+    if got < 0 {
+        return Err(got);
+    }
+    Ok(Space {
+        blocks: w[SF_BLOCKS / 3],
+        blocks_free: w[SF_BFREE / 3],
+        inodes: w[SF_INODES / 3],
+        inodes_free: w[SF_IFREE / 3],
+    })
+}
+
+// A moment, in seconds since 1970 began and nanoseconds past that second.
+#[derive(Copy, Clone)]
+pub struct Time { pub secs: Word, pub nanos: Word }
+
 // What the file server says of a file: `kind` is a T_ number, `mode` its
-// permission bits, `mtime` when it was last written, in seconds.
+// permission bits, `blocks` the disk blocks its data takes, and the times
+// when it was last read, written, changed in any way, and made.
 #[derive(Copy, Clone)]
 pub struct Stat {
+    pub ino: Word,
     pub kind: Word,
     pub links: Word,
     pub size: Word,
     pub mode: Word,
     pub uid: Word,
     pub gid: Word,
-    pub mtime: Word,
+    pub atime: Time,
+    pub mtime: Time,
+    pub ctime: Time,
+    pub btime: Time,
+    pub blocks: Word,
 }
 
 impl Stat {
@@ -115,14 +209,31 @@ pub fn stat(path: [Tryte]) -> Result[Stat, Word] {
     let at = unsafe { builtin::addr_mut(w[0]) as Word };
     call(FS_STAT, path, at, 0)?;
     Ok(Stat {
+        ino: w[ST_INO / 3],
         kind: w[ST_TYPE / 3],
         links: w[ST_LINKS / 3],
         size: w[ST_SIZE / 3],
         mode: w[ST_MODE / 3],
         uid: w[ST_UID / 3],
         gid: w[ST_GID / 3],
-        mtime: w[ST_MTIME / 3],
+        atime: time(w, ST_ATIME),
+        mtime: time(w, ST_MTIME),
+        ctime: time(w, ST_CTIME),
+        btime: time(w, ST_BTIME),
+        blocks: w[ST_BLOCKS / 3],
     })
+}
+
+fn time(w: [Word; STAT / 3], at: Word) -> Time {
+    Time { secs: w[at / 3], nanos: w[at / 3 + 1] }
+}
+
+// Whether there is a directory at `path`.
+pub fn is_dir(path: [Tryte]) -> bool {
+    match stat(path) {
+        Ok(s) => s.is_dir(),
+        Err(_) => false,
+    }
 }
 
 // A directory's names, in the file server's order.
@@ -159,14 +270,14 @@ impl Dir {
     }
 }
 
-// The file server's call `op` on `path`. A path longer than one may be is
-// refused here, as the string made of it has no room for more, and so is
-// one with a 0 in it, which would name another file.
-fn call(op: Word, path: [Tryte], a: Word, b: Word) -> Result[Word, Word] {
-    if path.len() > PATH_MAX {
+// `path` as the string the server takes, in `s`, which is all 0 and one
+// longer than a path may be. One longer than a path may be is
+// refused here, as there is no room for more, and so is one with a 0 in
+// it, which would name another file.
+fn c_path(inout s: [Tryte], path: [Tryte]) -> Result[(), Word] {
+    if path.len() >= s.len() {
         return Err(E_NAMETOOLONG);
     }
-    let mut s: [Tryte; PATH_MAX + 1] = [0; PATH_MAX + 1];
     for i in 0..path.len() {
         let t = path[i];
         if t as Word == 0 {
@@ -174,6 +285,13 @@ fn call(op: Word, path: [Tryte], a: Word, b: Word) -> Result[Word, Word] {
         }
         s[i] = t;
     }
+    Ok(())
+}
+
+// The file server's call `op` on `path`.
+fn call(op: Word, path: [Tryte], a: Word, b: Word) -> Result[Word, Word] {
+    let mut s: [Tryte; PATH_MAX + 1] = [0; PATH_MAX + 1];
+    c_path(inout s[..], path)?;
     // SAFETY: s is a string ended by a 0, alive for the call, and a and b
     // are numbers or an address the caller keeps alive for it.
     let got = unsafe { tst_sys(SYS_CALL, fs_server(), op, builtin::addr(s[0]) as Word, a, b) };
