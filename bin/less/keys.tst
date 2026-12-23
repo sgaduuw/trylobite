@@ -1,6 +1,6 @@
 // Keys, as a terminal sends them. A key is a tryte: what was typed, or
 // for one with a sequence of its own the control character that does the
-// same, or a number below 0, which nothing typed gives.
+// same, or a number below 0, which `key` gives for nothing else.
 
 use trystd::io;
 
@@ -51,7 +51,9 @@ impl Input {
             if before == CR && t == '\n' {
                 continue;
             }
-            return Some(t);
+            // The console cuts a character past 9,841 to a tryte, which may
+            // be below 0: 0 is no key.
+            return Some(t.max(0));
         }
     }
 

@@ -380,6 +380,16 @@ def test_find_goes_on_past_a_directory_it_may_not_read(shell):
     )
 
 
+def test_find_stops_once_its_output_fails(shell):
+    out = said(shell, "find numbers nope < numbers >&0\n", bin_disk(numbers="x\n"))
+    assert out == "$ find numbers nope < numbers >&0\nsh: exit 1\n$ \n"
+    # Nor does it walk on in silence: 20 walks of the disk take 36 million
+    # steps.
+    walks = "find" + " /" * 20 + " < numbers >&0\n"
+    out = said(shell, walks, bin_disk(numbers="x\n"), max_steps=10_000_000)
+    assert out.endswith("sh: exit 1\n$ \n")
+
+
 def test_find_complains(shell):
     out = said(shell, "find nothing docs\nfind -size 3\n", tree_disk())
     assert out.startswith(

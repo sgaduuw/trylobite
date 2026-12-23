@@ -182,9 +182,10 @@ impl Pager {
         self.top = self.above(self.top, n);
     }
 
-    // Put line `i` (from 0) on the first row, or as near as the end allows.
+    // Put line `i` (from 0), or the last if there is none, on the first row,
+    // or as near as the end allows.
     fn go(inout self, i: Word) {
-        let to = Pos { line: i.max(0), row: 0 };
+        let to = Pos { line: i.min(self.lines.len() - 1).max(0), row: 0 };
         let end = self.last_top();
         self.top = if to < end { to } else { end };
     }
@@ -279,8 +280,10 @@ impl Pager {
             'd' | CTRL_D => self.down(half),
             'u' | CTRL_U => self.up(half),
             'g' | '<' | HOME => self.go(one - 1),
-            // Past the last line is as near as the end allows.
-            'G' | '>' | END => self.go(count.unwrap_or(self.lines.len() + 1) - 1),
+            'G' | '>' | END => match count {
+                Some(n) => self.go(n - 1),
+                None => self.top = self.last_top(),
+            },
             '/' | '?' => {
                 self.prompt = Some(key);
                 self.typed.truncate(0);
@@ -312,7 +315,8 @@ impl Pager {
             if on {
                 lit -= 1;
             }
-            for c in 0..width(t, col) {
+            let wide = width(t, col);
+            for c in 0..wide {
                 if col + c < first || col + c >= last {
                     continue;
                 }
@@ -332,7 +336,7 @@ impl Pager {
                     t + '@'
                 });
             }
-            col += width(t, col);
+            col += wide;
         }
         if reverse {
             self.out("[27m");

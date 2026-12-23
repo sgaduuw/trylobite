@@ -10142,7 +10142,8 @@ since the console prints nothing for it.
 
 **A key in `less` is a tryte.** The Rust had an enum of keys. Here an arrow
 is the control character that does the same (Up is Ctrl-P), and Home and End
-are numbers below 0, which nothing typed gives. With the enum the program was
+are numbers below 0. (A character typed past 9,841 reaches a reader cut to a
+tryte, which may be below 0; `less` takes that for no key.) With the enum the program was
 10,260 trytes, a page more than it takes now.
 
 **Two differences on `less`'s last row.** `(END)` is cut to the screen's
@@ -10155,14 +10156,14 @@ with nothing typed). `a` and `b` are 400 lines with 25 lines written over;
 
 | | Rust, trytes | Tryst | Steps of | Rust | Tryst |
 | --- | ---: | ---: | --- | ---: | ---: |
-| `find` | 12,019 | 7,764 | `find /` | 1,993,931 | 1,868,093 |
-| | | | `find / -name '*s*'` | 2,001,134 | 1,977,081 |
+| `find` | 12,019 | 7,824 | `find /` | 1,993,931 | 1,868,320 |
+| | | | `find / -name '*s*'` | 2,001,134 | 1,977,308 |
 | `diff` | 15,407 | 8,121 | `diff a a` | 666,621 | 638,437 |
 | | | | `diff a b` | 1,199,999 | 900,318 |
 | | | | `diff -u a b` | 1,435,502 | 982,889 |
-| `less` | 15,028 | 9,750 | `less a > z` | 399,610 | 397,370 |
-| | | | `less a` | 954,025 | 966,145 |
+| `less` | 15,028 | 9,735 | `less a > z` | 399,610 | 397,370 |
+| | | | `less a` | 954,025 | 942,324 |
 
 Each shares the process's own page now, so each takes a page less
-(`tests/test_program_pages.py`). `less` has 93 trytes left before it takes
+(`tests/test_program_pages.py`). `less` has 108 trytes left before it takes
 one again.

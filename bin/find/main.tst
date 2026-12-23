@@ -44,17 +44,22 @@ struct Find { out: Out, failed: bool }
 impl Find {
     // Say `e` of `path`, after what was found before it.
     fn fail(inout self, path: [Tryte], e: Word) {
-        let _ = self.out.flush();
-        error::complain("find", path, e);
         self.failed = true;
+        if self.out.flush().is_ok() {
+            error::complain("find", path, e);
+        }
     }
 
     // Test and say each path under `start`, a directory before what it
-    // holds. `name` is the pattern its last name is to match.
+    // holds. `name` is the pattern its last name is to match. Once output
+    // has failed the walk ends, and so do those after it.
     fn walk(inout self, start: [Tryte], name: [Tryte], tests: Tests) {
         let mut todo: Vec[Place] = Vec::new();
         todo.push(Place { path: String::of(start), depth: 0 });
         while let Some(at) = todo.pop() {
+            if self.out.failed() {
+                return;
+            }
             let path = at.path.as_str();
             let dir = match fs::stat(path) {
                 Ok(s) => s.is_dir(),
@@ -82,6 +87,7 @@ impl Find {
                 }
             }
         }
+        let _ = self.out.flush();
     }
 }
 
@@ -92,7 +98,7 @@ fn children(at: Place, inout todo: Vec[Place]) -> Result[(), Word] {
     let mut name = String::new();
     while dir.next(inout name)? {
         let mut child = String::of(path);
-        if path.len() == 0 || path[path.len() - 1] != '/' {
+        if path[path.len() - 1] != '/' {
             child.push('/');
         }
         child.append(name.as_str());
@@ -155,5 +161,5 @@ fn find(args: Args, first: Word, name: [Tryte], tests: Tests) -> Word {
     for k in 1..first {
         find.walk(args.at(k), name, tests);
     }
-    if find.out.flush().is_err() || find.failed { 1 } else { 0 }
+    if find.out.failed() || find.failed { 1 } else { 0 }
 }

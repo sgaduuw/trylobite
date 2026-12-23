@@ -123,6 +123,9 @@ impl Out {
         self.done
     }
 
+    // Whether a write has failed: what comes after goes nowhere.
+    pub fn failed(self) -> bool { self.done.is_err() }
+
     // End the line and flush.
     pub fn line(inout self) -> Result[(), Word] {
         self.put(NEWLINE);

@@ -118,7 +118,8 @@ def test_a_terminals_own_keys(shell):
     # of its own: the first row after each key's last tryte.
     tops = [s[0] for s in screens(out)][2::2]
     want = [2, 3, 2, 11, 2, 22, 1, 22, 1, 2, 11]
-    assert tops[: len(want)] == [f"line {n}" for n in want]
+    # `9~` draws none: with one of its own the list would be longer.
+    assert tops == [f"line {n}" for n in want]
 
 
 def test_ctrl_c_is_a_key_that_ends_a_search(shell):
@@ -195,3 +196,37 @@ def test_less_refuses_options_and_directories(shell):
         "$ less ''\nless: : no such file or directory\nsh: exit 1\n"
         "$ less /bin\nless: /bin: is a directory\nsh: exit 1\n$ \n"
     )
+
+
+def test_a_typed_character_is_not_home(shell):
+    # \u4ce2 is 19,682: the console gives it as a tryte of -1.
+    out = session(shell, "less numbers\rj\u4ce2q")
+    assert [s[0] for s in screens(out)] == ["line 1", "line 2", "line 2"]
+
+
+def test_a_line_past_the_last_is_the_last_lines_start(shell):
+    wrapped = "a\nb\n" + "".join(chr(33 + i % 90) for i in range(100))
+    out = session(shell, "less wrapped\r9GGq", size=(5, 10), wrapped=wrapped)
+    _, _, start, end = screens(out)
+    assert start[0] == "".join(chr(33 + i) for i in range(10))
+    assert end[-1] == "(END)" and start[-1] == ":"
+
+
+def test_half_a_screen_down_and_up(shell):
+    out = session(shell, "less numbers\rdd\x15q")
+    assert [s[0] for s in screens(out)] == ["line 1", "line 6", "line 11", "line 6"]
+
+
+def test_enter_as_two_characters_is_one_key(shell):
+    out = session(shell, "less numbers\r\r\n\n\rq")
+    assert [s[0] for s in screens(out)] == ["line 1", "line 2", "line 3", "line 4"]
+
+
+def test_n_goes_on_the_way_the_search_went(shell):
+    out = session(shell, "less numbers\r20g?line\rnNq")
+    assert [s[0] for s in screens(out)][-3:] == ["line 19", "line 18", "line 19"]
+
+
+def test_a_search_wider_than_the_screen_shows_its_end(shell):
+    out = session(shell, "less numbers\r/abcdefgh\x1bq", size=(3, 6))
+    assert screens(out)[-2][-1] == "/efgh"
