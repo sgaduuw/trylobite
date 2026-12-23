@@ -2417,6 +2417,8 @@ deleted (`E_BUSY`), and goes at the next rotation. Age is checked each
 hour too, for the logs that have been opened since logd started: the rules
 of any other are not known. A program sets its rules before it writes, for
 the same reason: until then the defaults hold, and may delete more. With nothing set a log takes at most 320 KiB, or a line more.
+Size is what bounds a log; age is off unless asked for, and never
+applies to `current`, so a log too quiet to fill it keeps its old lines.
 
 **A writer never waits for the disk.** logd's first thread answers each
 call at once and only queues the lines, up to 8 KiB for each log; a
