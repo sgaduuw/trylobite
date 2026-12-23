@@ -9835,9 +9835,8 @@ separator's for `sort`, still ends the line or the field there, as it did
 in the Rust and does in `wc`: text on the disk is one code point a tryte
 (docs/filesystem.md), and what a line is belongs to the whole system.
 `grep -v` no longer says an empty line after a line of exactly 729 trytes,
-or a multiple. `ls -a` complains of `.` and `..` in a directory it may read but
-not search, where the Rust left them out in silence, and `ls` without `-a`
-does not look up the names it leaves out, so it has no complaint of them.
+or a multiple. `ls` without `-a` does not look up the names it leaves out,
+so it has no complaint of them.
 
 **Measured** (one hart, seed 1, clock 1,800,000,000, less the same
 boot with nothing typed; `words` is tools/benchmark.py's, `nums` 10,000
@@ -9847,14 +9846,14 @@ numbers):
 | --- | ---: | ---: |
 | `grep`, trytes | 9,390 | 3,227 |
 | `sort`, trytes | 14,774 | 8,421 |
-| `ls`, trytes | 18,106 | 6,126 |
+| `ls`, trytes | 18,106 | 6,153 |
 | `sort words`, steps | 303,866,089 | 43,219,216 |
 | `sort -n nums` | 340,764,463 | 85,752,434 |
 | `sort -u words` | 305,325,642 | 45,922,285 |
 | `grep ab words` | 6,419,998 | 5,752,226 |
 | `grep -v e words` | 211,238,139 | 14,468,889 |
-| `/bin/ls -l bin` | 2,909,208 | 1,956,826 |
-| `/bin/ls bin` | 2,581,026 | 1,545,934 |
+| `/bin/ls -l bin` | 2,909,208 | 1,956,930 |
+| `/bin/ls bin` | 2,581,026 | 1,546,038 |
 
 `sort` and `ls` now share the process's own page, so each takes a page
 less (`tests/test_program_pages.py`).

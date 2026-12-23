@@ -154,16 +154,20 @@ def test_a_directory_it_may_not_read_is_said(shell):
 
 
 def test_entries_it_may_not_look_up_are_said_and_the_rest_goes_on(shell):
-    # Read but not search: the names are there and nothing of the files. (The
-    # Rust ls said nothing of . and .. there.)
+    # Read but not search: the names are there and nothing of the files.
     on = bin_disk(programs=(ROOT / "tests" / "asuser.rs",))
     said(shell, "mkdir d\ntouch d/f\nchmod 744 d\nmkdir e\n", on)
     out = said(shell, "asuser 7 7 /bin/ls -a d e\n", on)
     assert out == (
-        "$ asuser 7 7 /bin/ls -a d e\nd:\n"
-        + "ls: d: permission denied\n" * 3
-        + "e:\n./\n../\nsh: exit 1\n$ \n"
+        "$ asuser 7 7 /bin/ls -a d e\nd:\nls: d: permission denied\n"
+        "e:\n./\n../\nsh: exit 1\n$ \n"
     )
+
+
+def test_a_directory_with_no_dots_to_look_up_is_no_failure(shell):
+    # /dev is the device server's, which has neither.
+    on = bin_disk(etc_init="device null /sbin/nulld\n")
+    assert output(shell, "/bin/ls -a /dev", on) == "0 null\n"
 
 
 def test_it_lists_an_entry_whose_path_just_fits_after_a_slash(shell):

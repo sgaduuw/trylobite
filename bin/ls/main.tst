@@ -82,29 +82,31 @@ impl Ls {
         }
         let mut dir = Dir::open(path)?;
         if self.all {
-            self.inside(path, ".");
-            self.inside(path, "..");
+            // Not there to look up in every directory: /dev has neither.
+            let _ = self.inside(path, ".");
+            let _ = self.inside(path, "..");
         }
         let mut name = String::new();
         while dir.next(inout name)? {
             if self.all || name.as_str()[0] != '.' {
-                self.inside(path, name.as_str());
+                match self.inside(path, name.as_str()) {
+                    Ok(_) => {}
+                    Err(e) => self.fail(path, e),
+                }
             }
         }
         Ok(())
     }
 
-    // The entry `name` of the directory at `path`.
-    fn inside(inout self, path: [Tryte], name: [Tryte]) {
+    // List the entry `name` of the directory at `path`.
+    fn inside(inout self, path: [Tryte], name: [Tryte]) -> Result[(), Word] {
         let mut whole = String::of(path);
         if whole.as_str()[whole.len() - 1] != '/' {
             whole.push('/');
         }
         whole.append(name);
-        match fs::stat(whole.as_str()) {
-            Ok(s) => self.entry(name, s),
-            Err(e) => self.fail(path, e),
-        }
+        self.entry(name, fs::stat(whole.as_str())?);
+        Ok(())
     }
 
     fn entry(inout self, name: [Tryte], s: Stat) {

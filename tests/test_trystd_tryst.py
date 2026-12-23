@@ -151,16 +151,21 @@ def test_a_print_a_stop_cut_short_is_made_again(shell):
     assert fs.Filesystem.load(on[0]).read("out") == LINES
 
 
-def test_safe_code_cannot_read_past_the_arguments(tmp_path):
-    # `count` is what `at` trusts, so a program must not be able to set it.
+@pytest.mark.parametrize("made", ["env::args(argc, argv)", "env::vars()"])
+def test_a_program_cannot_set_how_many_there_are(tmp_path, made):
     source = tmp_path / "past.tst"
-    source.write_text(
-        "use trystd::env;\n"
-        "pub fn run(argc: Word, argv: Word) -> Word {\n"
-        "    let mut a = env::args(argc, argv);\n"
-        "    a.count = 100;\n"
-        "    a.at(50).len()\n"
-        "}\n"
-    )
-    with pytest.raises(fs.FsError):
-        fs.assemble(source)
+
+    def build(line):
+        source.write_text(
+            "use trystd::env;\n"
+            "pub fn run(argc: Word, argv: Word) -> Word {\n"
+            f"    let mut a = {made};\n"
+            f"    {line}\n"
+            "    a.at(0).len()\n"
+            "}\n"
+        )
+        return fs.assemble(source)
+
+    build("")  # so that what is refused is the assignment
+    with pytest.raises(fs.FsError, match="private"):
+        build("a.n = 100;")
