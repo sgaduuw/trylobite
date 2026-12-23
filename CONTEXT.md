@@ -9997,21 +9997,35 @@ were missing for them were written first and run on the Rust.
 - **Only `tee` has a heap,** for its list of open files. `cp` and `mv` make
   a path in an array on the stack.
 
+**Two tests had held only for the disk these programs made.** A program of
+at most 2,187 trytes is kept in the file system's tree, and five more are
+now, so the disk has five blocks more free and another tree. The assertions
+stay; what they stood on is fixed instead:
+
+- `test_httpd_sends_a_page_again_without_reading_it` compared fsd's time
+  over one request and six, whose request files, kept in the tree too, were
+  of two sizes: here, two shapes of tree, and 17,814 ticks between them
+  that no request had cost. The file is one size now, and a request more
+  costs fsd 4 ticks, on this disk and on the one before.
+- `test_what_was_written_before_a_disk_filled_is_not_counted_as_dropped`
+  times its writes to a disk filling at about 40 ms a block, so its disk
+  has a fixed number of blocks free now.
+
 What differs from the Rust: `cp`, `mv` and `date` take text past ASCII,
-where the Rust panicked; and an error or a date is written whole, where the
-Rust's line held 512 bytes.
+where the Rust panicked; and an error is written whole, where the Rust's
+line held 512 bytes.
 
 **Measured** (one hart, seed 1, clock 1,800,000,000, less the same boot
 with nothing typed; `big` is 59,049 trytes):
 
 | | Rust, trytes | Tryst | Steps of | Rust | Tryst |
 | --- | ---: | ---: | --- | ---: | ---: |
-| `cp` | 10,741 | 4,092 | `cp big b2` | 633,378 | 621,174 |
+| `cp` | 10,741 | 4,101 | `cp big b2` | 633,378 | 621,174 |
 | `date` | 11,016 | 2,472 | `date` | 183,159 | 177,577 |
 | `df` | 5,273 | 1,386 | `df` | 164,847 | 163,670 |
 | `dmesg` | 3,085 | 567 | `dmesg > /dev/null` | 339,430 | 336,349 |
 | `free` | 3,982 | 1,109 | `free` | 186,569 | 184,293 |
-| `mv` | 8,549 | 3,542 | `mv small s2` | 300,545 | 299,501 |
+| `mv` | 8,549 | 3,551 | `mv small s2` | 300,545 | 299,501 |
 | `stat` | 11,175 | 3,829 | `stat small` | 286,823 | 267,679 |
 | `stty` | 4,899 | 1,306 | | | |
 | `tee` | 10,442 | 4,461 | `tee t < big > /dev/null` | 8,634,397 | 765,452 |

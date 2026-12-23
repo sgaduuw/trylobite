@@ -114,7 +114,7 @@ pub fn chmod(path: [Tryte], mode: Word) -> Result[(), Word] {
     Ok(())
 }
 
-// Give what `from` names the name `to`, replacing a file there.
+// Give what `old` names the name `new`, replacing a file there.
 pub fn rename(old: [Tryte], new: [Tryte]) -> Result[(), Word] {
     let mut s: [Tryte; PATH_MAX + 1] = [0; PATH_MAX + 1];
     c_path(inout s[..], new)?;
@@ -141,7 +141,9 @@ pub fn into(inout buf: [Tryte], dir: [Tryte], path: [Tryte]) -> Option[Word] {
     if n > buf.len() {
         return None;
     }
-    buf[dir.len()] = '/';
+    if slash == 1 {
+        buf[dir.len()] = '/';
+    }
     for i in 0..dir.len() {
         buf[i] = dir[i];
     }

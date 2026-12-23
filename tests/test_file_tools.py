@@ -265,7 +265,9 @@ def test_stat_says_what_the_disk_has(shell):
     made.chmod("notes", 0o4751)
     made.utimes("notes", -1, 951_782_400)
     made.save(on[0])
-    out = said(shell, "stat notes nope /bin\nstat /dev/null\nstat\n", on)
+    # The chmod is so that it was changed later than it was made.
+    typed = "chmod 4750 notes\nstat notes nope /bin\nstat /dev/null\nstat\n"
+    out = said(shell, typed, on).removeprefix("$ chmod 4750 notes\n")
     made = Filesystem.load(on[0])
 
     def block(path: str, name: str, kind: str) -> str:
@@ -286,6 +288,8 @@ def test_stat_says_what_the_disk_has(shell):
             rows.append(f"{what}: {day:%Y-%m-%d %H:%M:%S}.{t.nanos:09} +0000")
         return "\n".join(rows) + "\n"
 
+    s = made.stat("notes")
+    assert len({(t.secs, t.nanos) for t in (s.atime, s.mtime, s.ctime, s.btime)}) == 4
     notes = block("notes", "notes", "regular file")
     assert "1969-12-31 23:59:59" in notes and "2000-02-29" in notes
     assert out.startswith(
@@ -294,3 +298,44 @@ def test_stat_says_what_the_disk_has(shell):
     ), out
     assert "character special file\n" in out.split("$ stat /dev/null\n")[1]
     assert out.endswith("$ stat\nusage: stat PATH...\nsh: exit 2\n$ \n")
+
+
+@pytest.mark.parametrize("program, why", [("cp", "is a directory"), ("mv", "in use")])
+def test_a_root_into_a_directory_of_path_max_is_refused(shell, program, why):
+    # / has no last name, so the path made is DIR, with no room past it.
+    typed = typed_long("D", "d" + "/" * (L["PATH_MAX"] - 1)) + "mkdir d\n"
+    out = said(shell, typed + f"{program} / $D\n", bin_disk())
+    assert out.endswith(f"$ {program} / $D\n{program}: /: {why}\nsh: exit 1\n$ \n"), out
+
+
+def test_a_name_one_past_path_max_is_refused(shell):
+    typed = typed_long("N", "/" * (L["PATH_MAX"] - 4) + "notes")
+    out = said(shell, typed + "stat $N\n")
+    assert out.endswith(": name too long\nsh: exit 1\n$ \n"), out
+
+
+def test_tee_leaves_out_a_file_once_a_write_to_it_fails(shell):
+    on = bin_disk(
+        programs=(ROOT / "tests/fill.rs",),
+        etc_init="device null /sbin/nulld\n",
+        notes="x" * 19_000,
+    )
+    typed = "touch t u\nfill /fill\ntee t /dev/null u < notes > /dev/null\n"
+    assert said(shell, typed, on).endswith(
+        "> /dev/null\ntee: t: no space left\ntee: u: no space left\nsh: exit 1\n$ \n"
+    )
+
+
+def test_cp_says_that_a_write_failed(shell):
+    on = bin_disk(programs=(ROOT / "tests/fill.rs",), notes="x" * 19_000)
+    out = said(shell, "touch t\nfill /fill\ncp notes t\n", on)
+    assert out.endswith("$ cp notes t\ncp: t: no space left\nsh: exit 1\n$ \n"), out
+
+
+def test_tee_writes_much_at_a_time(shell):
+    # 1,404,825 steps at 1 hart and 1,460,217 at 3, detrytus --stats,
+    # 2026-12-23, boot and all; 17,710,799 and 18,728,690 with 243 trytes
+    # a write, each of which copies and sums its whole block.
+    on = bin_disk(big="x" * 3 * PAGE)
+    said(shell, "tee t < big > u\n", on, max_steps=5_000_000)
+    assert Filesystem.load(on[0]).read("t") == "x" * 3 * PAGE

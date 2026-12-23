@@ -15,7 +15,7 @@ use trystd::error;
 use trystd::fs;
 use trystd::io;
 
-// Say why `from` was not moved: what a rename refuses, as what it would
+// Say why `old` was not moved: what a rename refuses, as what it would
 // have done.
 fn failed(old: [Tryte], e: Word) {
     match e {
