@@ -131,8 +131,9 @@ shows with it. What makes the shipped boot cheaper is that `/etc/svc.d`
 now holds the two enabled files and svcd never lists, stats or reads
 `/usr/share/svc`: 825,691 steps fewer in the boot and 821,842 in the
 session, on one hart, than the same branch with four files (a first read
-of a file is about 274,000 steps, a stat about 90,000, as measured
-above). The 3-hart session went the other way, 9,256,094 where the base
+of a file is about 274,000 steps, a stat about 90,000, as
+[svcd: daemons as their own users](2026-12-01-svcd-daemons-as-their-own-users.md)
+measured). The 3-hart session went the other way, 9,256,094 where the base
 had 7,798,382, while the 3-hart boot with the sleep fell (8,438,936 to
 7,819,482), so it is the session's, not the boot's. It is in no budget.
 A guess, not tested: on three harts the session ends when the shell

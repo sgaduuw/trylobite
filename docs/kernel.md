@@ -2391,6 +2391,8 @@ httpd's program is 61,879 trytes (4 image pages), up from 48,698 (3) on
 main before HTTP/1.1 and the pool (measured 2026-12-05, `built`), and from
 27,778 (2 pages) for the demo it replaced (2026-12-03, b92a52c).
 The figures and what they cost are in
+[httpd serves static sites](decisions/2026-12-03-httpd-serves-static-sites.md)
+(the demo) and
 [httpd, second batch: workers, timeouts, HTTP/1.1, sizes](decisions/2026-12-05-httpd-second-batch-workers-timeouts-http-1-1-sizes.md).
 
 **A process that leaves the group.** svcd's services are in svcd's

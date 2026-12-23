@@ -21,8 +21,8 @@ beyond paths (the plan is
 `servers/` holds the programs built into the kernel image that run the
 system: the servers that hold calls, and init; programs that run in the
 background (httpd, sshd, ntpd, svcd, dhcp, telnetd) stay in `sbin/`
-(AGENTS.md). The entries dated before this one, and the plans and specs
-before this one, keep the old paths. A checkout from before the move
+(AGENTS.md). The entries written before this one, those of the same
+day included, and the plans and specs before it, keep the old paths. A checkout from before the move
 keeps untracked leftovers after pulling it (the generated
 `user/fsd-rust.s` and `user/ipd-rust.s`, Cargo.lock files): `rm -rf user
 lib/rust`.
