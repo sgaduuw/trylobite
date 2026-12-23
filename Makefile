@@ -20,9 +20,10 @@
 #                  and servers/netd/netd-tryst.s, the file server, the disk
 #                  server and the network server in Tryst (tryst/fsd,
 #                  tryst/diskd, tryst/netd, tools/server.py), which each
-#                  one's own .s in servers/ includes, then assemble demo.s and say how much room the
-#                  kernel's code and data have left (tools/room.py): a kernel
-#                  that has outgrown its pages fails here
+#                  one's own .s in servers/ includes, then assemble demo.s and
+#                  say how much room the kernel's code and data have left
+#                  (tools/room.py): a kernel that has outgrown its pages
+#                  fails here
 #   make run       boot disk.img: detrytus' boot ROM loads the kernel from
 #                  it (NET=user by default)
 #   make benchmark time the emulator sorting 10,000 lines on disk.img

@@ -10310,8 +10310,9 @@ between a frame and the command that hands it over when harts run in
 parallel. The assembly server had none and neither has this one, nor the
 disk server: to be settled for both at once, not inside a port.
 
-**A process's own sends are dropped when it ends, and only the unit tests
-see it.** Its number comes round again after every other has been used,
+**A process's own sends are dropped when it ends, and no test on the
+machine sees it:** the unit tests cover the queue and the flight, not that
+`notice` tells them. Its number comes round again after every other has been used,
 when a send is long over; a read can wait that long, and
 `tests/test_net_ended.py` has one do so.
 
@@ -10331,4 +10332,4 @@ latency, steps a call, the server's and the caller's):
 The extra 7 to 9% of a send is calls between small functions and the
 registers they save. A listener kept as a number and not an `Option`, and
 a queue not asked when it is empty, took 28 steps off a send together, and
-were not worth the plainer code. The image had 2,933 trytes of tables in it.
+were not worth the plainer code. The image had 2,934 trytes of tables in it.

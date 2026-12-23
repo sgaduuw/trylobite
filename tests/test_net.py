@@ -657,3 +657,58 @@ mbuf:   .zero 1800
     assert said(result)[:6] == [0, e_perm, e_perm, e_perm, 0, e_badf], result.console
     assert result.code_of(0) == MARK_LEN, result.console
     assert MARK in result.console and PAYLOAD not in result.console
+
+
+def test_a_listen_is_told_of_a_frame_that_already_waits():
+    # The address call after the wait has the server look at nothing: only
+    # the listen itself can have it tell of the frame.
+    result = run(
+        f"""
+        {SEND}
+        li    s4, 5000                 # time for the frame to come back
+1:      addi  s4, s4, -1
+        bnez  s4, 1b
+        {net_call("NT_ADDRESS")}
+        {net_call("NT_LISTEN")}
+        li    a0, SYS_RECEIVE
+        sys
+        {exit_with("a1")}
+{FRAME}
+"""
+    )
+    assert result.code_of(0) == fs.L["NOTE_SIGNAL"], result.console
+
+
+def test_a_bad_length_is_refused_before_the_link_is_looked_at():
+    result = run(
+        f"""
+        li    s2, 13
+        {net_call("NT_SEND", "zero", "s2")}
+        mv    s3, a0
+        {net_call("NT_RECEIVE", "zero", "s2")}
+        li    t0, 100
+        mul   s3, s3, t0
+        add   a0, a0, s3
+        {exit_with("a0")}
+""",
+        link=None,
+    )
+    assert result.code_of(0) == 101 * fs.L["E_INVAL"], result.console
+
+
+def test_a_listen_needs_no_link():
+    result = run(f"{net_call('NT_LISTEN')}\n{exit_with('a0')}", link=None)
+    assert result.code_of(0) == 0, result.console
+
+
+def test_a_frame_of_a_header_alone_is_sent():
+    result = run(
+        f"""
+        la    s1, frame
+        li    s2, FRAME_MIN
+        {net_call("NT_SEND", "s1", "s2")}
+        {exit_with("a0")}
+{FRAME}
+"""
+    )
+    assert result.code_of(0) == 0, result.console

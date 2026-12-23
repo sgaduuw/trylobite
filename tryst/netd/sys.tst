@@ -17,7 +17,6 @@ use layout::SYS_NAME;
 use layout::SYS_NOTIFY;
 use layout::SYS_PHYS;
 use layout::SYS_PROC;
-use layout::SYS_RECEIVE;
 use layout::SYS_REGISTER;
 use layout::SYS_REPLY;
 use layout::SYS_WINDOW;

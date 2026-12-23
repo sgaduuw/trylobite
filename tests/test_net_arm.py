@@ -138,3 +138,28 @@ def test_a_refused_send_leaves_no_interrupt_behind():
     )
     assert result.code_of(0) == L["E_IO"], result.console
     assert result.exit_code is not None, "the machine never stopped"
+
+
+def test_a_frame_nobody_takes_leaves_the_device_unarmed():
+    # The listener is told of the frame and does not take it: the server
+    # waits for a reader now, not for the device.
+    listener = f"""
+        {net_call("NT_LISTEN")}
+1:      li    a0, SYS_RECEIVE
+        sys
+        li    t0, FROM_KERNEL
+        bne   a0, t0, 1b
+        {WAIT_FOR_EVER}
+"""
+    result = run(
+        f"""
+        {start(1)}
+        {spin(3000)}
+        {SEND}
+        {WAIT_FOR_EVER}
+{FRAME}
+""",
+        listener,
+        max_steps=1_000_000,
+    )
+    assert "deadlock" in result.console, result.console
