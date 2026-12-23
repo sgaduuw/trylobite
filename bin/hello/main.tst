@@ -4,7 +4,7 @@
 use trystd::io;
 
 pub fn run(argc: Word, argv: Word) -> Word {
-    let mut out = io::out(io::STDOUT);
+    let mut out = io::Out::to(io::STDOUT);
     out.str("hello from a balanced-ternary machine");
     if out.line().is_ok() { 0 } else { 1 }
 }

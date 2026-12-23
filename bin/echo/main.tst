@@ -7,12 +7,12 @@ use trystd::io;
 
 pub fn run(argc: Word, argv: Word) -> Word {
     let args = env::args(argc, argv);
-    let mut out = io::out(io::STDOUT);
+    let mut out = io::Out::to(io::STDOUT);
     for i in 1..args.count {
         if i > 1 {
             out.put(' ');
         }
-        out.arg(args.at(i));
+        out.str(args.at(i));
     }
     if out.line().is_ok() { 0 } else { 1 }
 }

@@ -44,8 +44,8 @@ fn say() -> Word {
 
 pub fn run(argc: Word, argv: Word) -> Word {
     let args = env::args(argc, argv);
-    if env::is(args.at(1), "free") {
+    if args.at(1).same("free") {
         return free();
     }
-    if env::is(args.at(1), "full") { full() } else { say() }
+    if args.at(1).same("full") { full() } else { say() }
 }

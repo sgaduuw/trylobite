@@ -1,8 +1,12 @@
 // The program's arguments and environment, as spawnw lays them out
 // (include/layout.s, ARG_MAX and ENV_MAX). argv is the address of argc
 // words, each the address of a string ended by a 0; the command as typed
-// is argument 0. The environment is NAME=value strings, each ended by a
-// 0, one after the other, and an empty one after the last.
+// is argument 0. The environment is strings, each ended by a 0, one after
+// the other, and an empty one after the last. Both live as long as the
+// program does and nothing writes them again, which is why a view of one
+// is sound.
+
+use sys::length;
 
 // lib/tryst-start.s: the environment's address.
 extern fn tst_environ() -> Word;
@@ -15,103 +19,83 @@ pub fn args(argc: Word, argv: Word) -> Args {
 }
 
 impl Args {
-    // Argument `i`'s address: a string ended by a 0, which lives as long
-    // as the program does.
-    pub fn at(self, i: Word) -> Word {
+    // Argument `i`, without its 0.
+    pub fn at(self, i: Word) -> [Tryte] from self {
         assert(i >= 0 && i < self.count);
-        // SAFETY: i is below argc, and argv is argc words the kernel wrote
-        // above the stack, which nothing writes again.
-        unsafe { *((self.argv + i * 3) as *const Word) }
-    }
-}
-
-// Tryte `i` of the string at `s`, which must be an argument's or one of
-// the environment's, or another ended by a 0, with `i` no further than
-// that 0.
-pub fn tryte(s: Word, i: Word) -> Tryte {
-    // SAFETY: the caller's promise above: inside a string.
-    unsafe { *((s + i) as *const Tryte) }
-}
-
-// How many trytes the string at `s` has before its 0.
-pub fn length(s: Word) -> Word {
-    let mut n = 0;
-    while tryte(s, n) as Word != 0 {
-        n += 1;
-    }
-    n
-}
-
-// Whether the string at `s` is `text`, which has no 0 in it.
-pub fn is(s: Word, text: [Tryte]) -> bool {
-    for i in 0..text.len() {
-        // The string's 0 differs from every tryte of text, so this stops
-        // there at the latest.
-        if tryte(s, i) != text[i] {
-            return false;
+        // SAFETY: i is below argc, and argv is argc words the kernel wrote,
+        // each the address of a string.
+        unsafe {
+            let s = *((self.argv + i * 3) as *const Word);
+            builtin::slice(s as *const Tryte, length(s))
         }
     }
-    tryte(s, text.len()) as Word == 0
 }
 
-// The string at `s` as a number of one to `most` digits in `base`, at
-// most 10. The caller's `most` keeps it within a word.
-pub fn number(s: Word, base: Word, most: Word) -> Option[Word] {
-    let len = length(s);
-    if len == 0 || len > most {
+// The environment's entries, each NAME=value as the shell makes them,
+// though a program may have started this one with others.
+pub struct Vars { first: Word, pub count: Word }
+
+pub fn vars() -> Vars {
+    // SAFETY: it only reads the word the start code kept.
+    let first = unsafe { tst_environ() };
+    let mut count = 0;
+    let mut s = first;
+    loop {
+        let n = length(s);
+        if n == 0 {
+            return Vars { first: first, count: count };
+        }
+        s += n + 1;
+        count += 1;
+    }
+}
+
+impl Vars {
+    // Entry `i`. It walks there from the first: an environment is short.
+    pub fn at(self, i: Word) -> [Tryte] from self {
+        assert(i >= 0 && i < self.count);
+        let mut s = self.first;
+        for k in 0..i {
+            s += length(s) + 1;
+        }
+        // SAFETY: s is where entry i starts, as `vars` counted them.
+        unsafe { builtin::slice(s as *const Tryte, length(s)) }
+    }
+
+    // The first entry whose name, all before its first =, is `name`.
+    pub fn find(self, name: [Tryte]) -> Option[Word] {
+        for i in 0..self.count {
+            let entry = self.at(i);
+            if entry[..name_length(entry)].same(name) {
+                return Some(i);
+            }
+        }
+        None
+    }
+}
+
+fn name_length(entry: [Tryte]) -> Word {
+    entry.position(fn(t) t == '=').unwrap_or(entry.len())
+}
+
+// What `entry` has after its first =: empty for one with none.
+pub fn value(entry: [Tryte]) -> [Tryte] from entry {
+    entry[(name_length(entry) + 1).min(entry.len())..]
+}
+
+// `s` as a number of one to `most` digits in `base`, at most 10. The
+// caller's `most` keeps it within a word.
+pub fn number(s: [Tryte], base: Word, most: Word) -> Option[Word] {
+    if s.len() == 0 || s.len() > most {
         return None;
     }
     let mut n = 0;
-    for i in 0..len {
-        let digit = tryte(s, i) as Word - '0' as Word;
+    for t in s {
+        let digit = t as Word - '0' as Word;
         if digit < 0 || digit >= base {
             return None;
         }
         n = n * base + digit;
     }
     Some(n)
-}
-
-// The environment's first string: NAME=value, or an empty one at its end.
-pub fn first_var() -> Word {
-    // SAFETY: it only reads the word the start code kept.
-    unsafe { tst_environ() }
-}
-
-// The string after `entry`, one of the environment's that is not empty.
-pub fn next_var(entry: Word) -> Word {
-    entry + length(entry) + 1
-}
-
-// The value of the variable whose name is the string at `name`: the first
-// of that name, and empty for one with no =.
-pub fn var(name: Word) -> Option[Word] {
-    let mut entry = first_var();
-    while tryte(entry, 0) as Word != 0 {
-        match value_if(entry, name) {
-            Some(v) => return Some(v),
-            None => {}
-        }
-        entry = next_var(entry);
-    }
-    None
-}
-
-// The value in `entry`, if its name, all before its first =, is `name`.
-fn value_if(entry: Word, name: Word) -> Option[Word] {
-    let mut i = 0;
-    loop {
-        let e = tryte(entry, i);
-        let c = tryte(name, i);
-        if e == '=' || e as Word == 0 {
-            if c as Word != 0 {
-                return None;
-            }
-            return Some(if e == '=' { entry + i + 1 } else { entry + i });
-        }
-        if c != e {
-            return None;
-        }
-        i += 1;
-    }
 }

@@ -8,9 +8,8 @@ use trystd::error;
 use trystd::fs;
 use trystd::io;
 
-fn touch(name: Word) -> Result[Word, Word] {
-    let fd = fs::create(name)?;
-    fs::close(fd);
+fn touch(name: [Tryte]) -> Result[(), Word] {
+    fs::make(name)?;
     fs::touch_now(name)
 }
 

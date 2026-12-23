@@ -20,10 +20,10 @@ def shell():
     return assemble_file(ROOT / "shell.s")
 
 
-def said(shell, typed: str, on) -> str:
+def said(shell, typed: str, on, max_steps: int = 25_000_000) -> str:
     """What the shell printed between booting and its exit, without the
     kernel's lines."""
-    result = run_image(shell, input=typed, disk=on, max_steps=25_000_000)
+    result = run_image(shell, input=typed, disk=on, max_steps=max_steps)
     assert result.exit_code == 0, result.console
     return re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
 
@@ -267,6 +267,16 @@ def test_a_file_head_cannot_open_leaves_no_blank_line(shell):
     assert said(shell, "head nope a b\n", bin_disk(a="1\n", b="2\n")) == (
         "$ head nope a b\nhead: nope: no such file or directory\n"
         "==> a <==\n1\n\n==> b <==\n2\nsh: exit 1\n$ \n"
+    )
+
+
+def test_an_empty_argument_is_a_name_there_is_no_file_of(shell):
+    # It has no first tryte to look for a dash in.
+    typed = "head ''\nwc ''\ntouch ''\nchmod 600 ''\n"
+    why = "no such file or directory\nsh: exit 1\n"
+    assert said(shell, typed, bin_disk()) == (
+        f"$ head ''\nhead: : {why}$ wc ''\nwc: : {why}"
+        f"$ touch ''\ntouch: : {why}$ chmod 600 ''\nchmod: : {why}$ \n"
     )
 
 

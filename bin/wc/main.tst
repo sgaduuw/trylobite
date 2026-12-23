@@ -20,7 +20,7 @@ fn count(fd: Word) -> Result[Counts, Word] {
     let mut inside = false; // inside a word
     let mut buf: [Tryte; io::CHUNK] = [0; io::CHUNK];
     loop {
-        let n = io::read(fd, inout buf)?;
+        let n = io::read(fd, inout buf[..])?;
         if n == 0 {
             return Ok(c);
         }
@@ -41,25 +41,19 @@ fn count(fd: Word) -> Result[Counts, Word] {
     }
 }
 
-fn count_file(name: Word) -> Result[Counts, Word] {
-    let fd = fs::open(name)?;
-    let got = count(fd);
-    fs::close(fd);
-    got
+fn count_file(name: [Tryte]) -> Result[Counts, Word] {
+    let file = fs::open(name)?;
+    count(file.fd())
 }
 
 // The counts, side by side.
 fn numbers(inout o: Out, c: Counts) {
-    o.num(c.lines);
-    o.put(' ');
-    o.num(c.words);
-    o.put(' ');
-    o.num(c.points);
+    write(inout o, "{} {} {}", c.lines, c.words, c.points);
 }
 
 pub fn run(argc: Word, argv: Word) -> Word {
     let args = env::args(argc, argv);
-    let mut o = io::out(io::STDOUT);
+    let mut o = io::Out::to(io::STDOUT);
     if args.count <= 1 {
         return match count(io::STDIN) {
             Ok(c) => {
@@ -80,7 +74,7 @@ pub fn run(argc: Word, argv: Word) -> Word {
                 total.points += c.points;
                 numbers(inout o, c);
                 o.put(' ');
-                o.arg(name);
+                o.str(name);
                 if o.line().is_err() {
                     return 1;
                 }
