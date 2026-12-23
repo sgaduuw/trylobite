@@ -157,7 +157,7 @@ fn run() -> Word {
                 all.retain(|s| s.listed != Listed::Gone || s.child.is_some());
             }
             Received::Notice { note, .. } if note == word::NOTE_ALARM => kill_overdue(&mut all),
-            Received::Call { from, words } => {
+            Received::Call { from, words, .. } => {
                 let r = call(&mut all, &me, from, words);
                 let _ = sys::reply(from, r);
             }

@@ -711,6 +711,7 @@ LIBRARIES = {
     "tryssh": 'path = "root/crates/tryssh"',
     "trysvc": 'path = "root/crates/trysvc"',
     "tryhttp": 'path = "root/crates/tryhttp"',
+    "trylog": 'path = "root/crates/trylog"',
     "tryfs": 'path = "root/crates/tryfs", features = ["alloc"]',
     "trynum": 'path = "root/crates/trynum"',
 }

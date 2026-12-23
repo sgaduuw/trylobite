@@ -12,7 +12,7 @@ fn run() -> io::Result<()> {
     sys::check(sys::call(word::SYS_IOCALL, &[word::DEV_FD, word::IO_MKDEV, Word::new(0o666)]))?;
     let mut first = true;
     loop {
-        let Received::Call { from, words: [op, _, _, n, ..] } = sys::receive() else { continue };
+        let Received::Call { from, words: [op, _, _, n], .. } = sys::receive() else { continue };
         let answer = if op == word::PASSED {
             sys::call(word::SYS_GIVE, &[from, Word::ZERO])
         } else if op == word::IO_WRITE && !first {

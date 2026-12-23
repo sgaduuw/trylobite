@@ -77,7 +77,10 @@ Eelco chose 1 (2026-12-18).
 - **`IO_LOGNAME(handle, name, len)`**, an iocall on that descriptor, names the log. It comes first, once.
   - A name is 1 to 32 characters of `[a-z0-9_-]`, and is the directory under `/var/log`.
   - A write or `IO_LOGSET` before it is `E_INVAL`, and so is a second `IO_LOGNAME`.
-- **`IO_LOGSET(handle, size, keep, age)`**, an iocall on that descriptor, sets the log's rules. svcd sends it right after the open, from the service file. 0 for any of the three means logd's default. The values are in Lifecycle.
+- **`IO_LOGSET(handle, rules)`**, an iocall on that descriptor, sets the log's rules. svcd sends it right after the open, from the service file.
+  - `rules` is the address of four words: `size`, `keep`, `age` and `console` (0 or 1). An iocall carries only two words, so logd copies them in.
+  - `LOG_DEFAULT` (-1) for any of the four means logd's default. 0 is a value like any other: no age limit, whatever `/etc/logd` says.
+  - The ranges are in Lifecycle. `console` is what `log.console` sets.
 - **`IO_WRITE`** on the descriptor:
   - logd copies the bytes in, splits them at `\n`, and holds an unfinished line for that handle until its newline, or until it is closed.
   - It answers at once with `n`, whether or not the bytes are kept (Never stalling).
@@ -104,11 +107,12 @@ Eelco chose 1 (2026-12-18).
 - **Files:** `/var/log/<name>/` holds `current`, then `1`, `2`, ... `keep`, with `1` the newest rotated file.
 - **Rotation:**
   - **When:** a write that would take `current` past `size` KiB rotates first.
-  - **How:** `keep` is deleted, each `k` is renamed `k+1`, then `current` becomes `1` and a new `current` is made.
+  - **How:** each `k` is renamed `k+1`, the highest first, then `current` becomes `1` and a new `current` is made. Then every number past `keep` is deleted.
+  - **A file someone reads** cannot be deleted or renamed onto (`E_BUSY`). In this order it only stays until the next rotation, and no rename finds its name taken.
 - **Deletion:**
   - **By count:** the rotation itself deletes past `keep`.
   - **By age:** a rotated file whose modification time (its last line) is older than `age` days is deleted.
-  - **When age is checked:** at each rotation, and once an hour from logd's alarm.
+  - **When age is checked:** at each rotation, and once an hour from logd's alarm, for logs opened since logd started. The rules of any other log are not known, and the defaults could delete what its own would keep.
 - **A service never holds a log file.** Its descriptor names a handle of logd's, and only logd opens the files. So rotation and deletion never wait on a service, need no signal to it, and cannot leave it writing into a renamed or deleted file, which is the problem logrotate's `copytruncate` and SIGHUP exist for. A service that keeps its descriptor forever costs logd one handle.
 - **Compression (later):** it will be one more step after a file becomes `1`, renaming it `1.z`. Deletion by count and by age treats `k` and `k.z` alike.
 - **Defaults:** `size=64` (KiB), `keep=4`, `age=0` (no age limit). That is at most 320 KiB per log with nothing set.
@@ -127,14 +131,15 @@ Eelco chose 1 (2026-12-18).
 
 - **The main thread replies at once.** logd's main thread only receives calls, copies bytes into a log's buffer, and replies. A writer thread drains the buffers to the files, rotating as it goes.
 - **A full buffer drops whole lines and counts them.** Each log's buffer is 8 KiB. When the writer thread next writes that log, it first writes a line `logd: N lines dropped`.
-- **Running out of memory for buffers** is handled the same way.
+- **What is still in memory is lost at power-off.** The writer thread swaps a log's buffer for an empty one, so that is up to 16 KiB of a log.
+- **Running out of memory for buffers** is handled the same way, and no memory for a new log is `E_NOMEM`. logd keeps a few KiB spare for its own names and lists, since a Rust program that finds no memory ends.
 - **A file server error** (disk full, say) is said once on the console. That log's lines are then dropped, and counted, until a write works again.
 
 ### svcd's part
 
 - **Reading the keys:** `trysvc` reads the `log.` keys as svcd's own, like `svc.`, and they no longer go into the service's environment:
   - `log.size`, `log.keep` and `log.age`;
-  - `log.console=1`, which also copies the lines to the console. logd's writer thread does the copying, so a slow console can stall that thread but never a service;
+  - `log.console=1`, which also copies the lines to the console, as they were written, with no stamp. logd's writer thread does the copying, so a slow console can stall that thread but never a service;
   - `log.disabled=1`, which gives the service the console, as today.
 - **Starting a service:** svcd opens the log named after the service, sends `IO_LOGSET`, and starts the service with that one descriptor as both standard output and standard error, as a terminal would be.
   - `spawn_file_as` takes no descriptors. svcd puts the log descriptor in its own 1 and 2 around the spawn, keeping its own aside and putting them back after, as `Command::spawn` already does in trystd. It then closes its copy, so that `NOTE_CLOSED` comes when the service's last holder goes.
