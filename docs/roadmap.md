@@ -81,10 +81,10 @@ do its job.
 
 1. **Tryst, once it can do the job; Rust until then.** Each crate
    moves to Tryst when the stage it needs has landed. Until then Rust,
-   for its safety. That includes the servers still written in assembly
-   (`init`, `consd`, `piped`, `netd`, `diskd`): ipd's port (#194) showed
-   a server can move to Rust, so they move to Rust (#226), not to Trice,
-   and on to Tryst with the rest.
+   for its safety. The servers still written in assembly (`init`,
+   `consd`, `piped`, `netd`, `diskd`) go straight to Tryst, with no Rust
+   version between (#226; decided 2026-12-23): the file server showed
+   that a server can be Tryst, and a Rust port would be written twice.
 2. **Trice, where Rust is a poor fit but a compiler still beats hand
    assembly.** Trice computes in words, trytes and trits natively, with
    trit-wise operations, `tex`/`tins`, binary operations and `sys` as
@@ -245,7 +245,9 @@ Roughly in order. Each pays off on its own before the next starts.
       `touch` and `wc`, then `chmod`, `fail`, `hello`, `nologin`,
       `printenv`, `spin`, `uname` and `upper`. With the heap came
       `sort` and `ls`, and `grep` (CONTEXT.md, Programs in Tryst: grep,
-      sort and ls). The other programs, and the servers, are to come.
+      sort and ls). The other programs are to come, and so are the
+      servers: the IP server from its Rust, and `init`, `consd`,
+      `piped`, `netd` and `diskd` from their assembly (#226).
    4. **Kernel features:** named sections, signed pointers, the
       remaining `detrytus.*` builtins. The kernel moves.
    5. **The compiler in itself.** Tryst's compiler is ported to Tryst
