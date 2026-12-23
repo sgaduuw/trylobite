@@ -83,11 +83,12 @@ fn run() -> Word {
 fn check(name: &str) -> Option<users::User> {
     let user = users::user_by_name(name);
     let hash = match &user {
-        Some(u) => match users::shadow_hash(&u.name).map(Option::unwrap_or_default) {
+        Some(u) => match users::shadow_hash(&u.name) {
+            Ok(Some(hash)) if !hash.is_empty() => hash,
             // No password: enough at the console.
-            Ok(hash) if hash.is_empty() => return user,
-            // One that cannot be read may be there: no password opens it.
-            hash => hash.unwrap_or_default(),
+            Ok(_) => return user,
+            // There may be one, which cannot be read: none opens it.
+            Err(_) => String::new(),
         },
         None => String::new(),
     };

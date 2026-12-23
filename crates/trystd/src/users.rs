@@ -174,34 +174,38 @@ const SUBSTITUTE: u8 = 0x1a;
 /// The fields of each line of the file at `path` with at least `n` of
 /// them, comments and blank lines left out: Err if it cannot be read.
 ///
-/// In a line that is not UTF-8 (with one character from U+0080 to U+00FF
-/// it is not, as the disk has it) all past ASCII reads as SUBSTITUTE, so
-/// that it costs no other line. Two names may then read the same, so a
-/// line whose name has one is no one's. `String::from_utf8_lossy` would do
-/// it too, for some 1,800 trytes more: a page more for su.
+/// In a field that is not UTF-8 (one character from U+0080 to U+00FF is
+/// not, as the disk has it) what is not ASCII reads as SUBSTITUTE, so that
+/// it costs nothing else. Two names may then read the same, so a line
+/// whose name is such a field is no one's. `String::from_utf8_lossy` would
+/// do it too, for some 1,800 trytes more: a page more for su.
+///
+/// The fields are cut a byte at a time, not by `str::split(':')`: that
+/// looks at four trytes as one number, where a character past U+00FF
+/// reaches into the next, and a colon after it goes unseen. A password
+/// gone unseen is no password.
 fn lines(path: &str, n: usize, mut each: impl FnMut(&[&str]) -> bool) -> io::Result<()> {
     let mut bytes = crate::fs::read(path)?;
     for line in bytes.split_mut(|&b| b == b'\n') {
-        if core::str::from_utf8(line).is_err() {
-            for b in line.iter_mut().filter(|b| !b.is_ascii()) {
-                *b = SUBSTITUTE;
-            }
-        }
-        let Ok(line) = core::str::from_utf8(line) else { continue };
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        if line.is_empty() || line.starts_with('#') {
+        let end = line.len() - usize::from(line.last() == Some(&b'\r'));
+        let line = &mut line[..end];
+        if line.is_empty() || line[0] == b'#' {
             continue;
         }
         let mut f = [""; 7];
         let mut k = 0;
-        for field in line.split(':') {
-            if k == f.len() {
-                break;
+        let mut named = true;
+        for field in line.split_mut(|&b| b == b':').take(f.len()) {
+            if core::str::from_utf8(field).is_err() {
+                named &= k > 0;
+                for b in field.iter_mut().filter(|b| !b.is_ascii()) {
+                    *b = SUBSTITUTE;
+                }
             }
-            f[k] = field;
+            f[k] = core::str::from_utf8(field).unwrap_or("?");
             k += 1;
         }
-        if k >= n && !f[0].as_bytes().contains(&SUBSTITUTE) && each(&f[..k]) {
+        if named && k >= n && each(&f[..k]) {
             break;
         }
     }
@@ -233,7 +237,8 @@ fn group_from(f: &[&str]) -> Option<Group> {
     Some(Group {
         name: String::from(f[0]),
         gid: id(f[2])?,
-        members: members.split(',').filter(|m| !m.is_empty()).map(String::from).collect(),
+        // [','] goes by characters, ',' four trytes at a time (`lines`).
+        members: members.split([',']).filter(|m| !m.is_empty()).map(String::from).collect(),
     })
 }
 

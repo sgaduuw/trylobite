@@ -275,20 +275,18 @@ def test_a_users_full_name_may_be_any_text(shell):
     ), out
 
 
-def test_names_that_differ_only_in_odd_characters_are_not_each_other(shell):
-    # Neither can be typed as it is on the disk, so neither is anyone.
-    on = disk_with(
-        f"zo{E_ACUTE}::\n",
-        passwd=ADA + f"zo{E_ACUTE}:x:1001:100::/:/bin/sh\nzo\u00e8:x:0:0::/:/bin/sh\n",
-    )
-    out = console(shell, f"zo{E_ACUTE}\nx\nzo\u00e8\nx\n", disk=on)
-    assert "$ " not in out and out.count("Login incorrect") == 2, out
+@pytest.mark.parametrize("pad", range(4))
+def test_a_name_with_an_odd_character_is_no_ones(shell, pad):
+    # Such names would read alike. The next line with the id names it. The
+    # character before it is past a byte, and pad moves where both stand.
+    odd = f"{'a' * 21}\u0161{E_ACUTE}{'b' * 9}"
+    lines = "#" * pad + f"\n{odd}:x:1001:100::/:/bin/sh\nzoe:x:1001:100::/:/bin/sh\n"
+    out = console(shell, "su -c whoami zoe\n", etc_init="", passwd=lines)
+    assert out == "$ su -c whoami zoe\nzoe\n$ \n", out
 
 
 def test_passwd_keeps_the_odd_lines_of_shadow(shell):
-    odd = (
-        f"zo{E_ACUTE}:*:\nzo\u00e8::\n\u0161da:*:\nad\u013aa::\nn\u20ac:*:\n"
-    )
+    odd = f"zo{E_ACUTE}:*:\nzo\u00e8::\n\u0161da:*:\nad\u013aa::\nn\u20ac:*:\n"
     on = disk_with(odd, etc_init="")
     out = console(shell, "passwd ada\nnew\nnew\n", disk=on)
     assert "passwd: password changed\n" in out, out
@@ -307,3 +305,61 @@ def test_a_name_with_a_character_past_a_byte_is_not_the_one_its_low_byte_spells(
         "$ su -c id ada\nsu: no such user: ada\nsh: exit 1\n"
         "$ su -c id ad\nsu: no such user: ad\nsh: exit 1\n$ \n"
     ), out
+
+
+# U+0161 is one tryte, 353, and U+00E9 written as its two UTF-8 bytes is two:
+# both are text to the machine's Rust, and so names that can be typed.
+WIDE = "zo\u0161"
+UTF8 = "zo\u00c3\u00a9"
+
+
+def disk_of(name: str, shadow_line: str, pads: tuple[int, int] = (0, 0), **options):
+    """A disk with user `name`, 1001. Each of pads moves the lines after it
+    along in passwd and shadow."""
+    passwd, shadow = ("#" * pad + "\n" for pad in pads)
+    passwd += f"{name}:x:1001:100::/:/bin/sh\n"
+    return disk_with(shadow + shadow_line, passwd=ADA + passwd, **options)
+
+
+@pytest.mark.parametrize("pads", [(i, j) for i in range(4) for j in range(4)])
+def test_a_colon_after_a_wide_character_is_seen(shell, pads):
+    # A search of four trytes at a time misses it in some places: seen in
+    # passwd and not in shadow, the user has no password.
+    line = f"{WIDE}:{password_hash('secret', rounds=10)}:\n"
+    out = console(shell, f"{WIDE}\nwrong\n", disk=disk_of(WIDE, line, pads))
+    assert out == f"login: {WIDE}\nPassword: \nLogin incorrect\nlogin: \n", out
+
+
+def test_an_odd_field_does_not_hide_the_password_before_it(shell):
+    line = f"{UTF8}:{password_hash('secret', rounds=10)}:{E_ACUTE}\n"
+    out = console(shell, f"{UTF8}\nwrong\n", disk=disk_of(UTF8, line))
+    assert "Login incorrect" in out and "$ " not in out, out
+
+
+def test_passwd_asks_for_the_password_before_an_odd_field(shell):
+    line = f"{UTF8}:{password_hash('secret', rounds=10)}:{E_ACUTE}\n"
+    on = disk_of(UTF8, line, etc_init="")
+    out = console(shell, f"su {UTF8}\npasswd\nnew\nnew\n", disk=on)
+    assert "Current password: " in out, out
+    assert "passwd: incorrect password" in out and "changed" not in out, out
+
+
+def test_passwd_changes_nothing_while_shadow_cannot_be_read(shell):
+    on = disk_with(None, etc_init="")
+    out = console(shell, "su ada\npasswd\nsu\nexit\n", disk=on)
+    assert "passwd: cannot read /etc/shadow: is a directory\n" in out, out
+    assert "New password" not in out and "su: root has no password" in out, out
+
+
+def test_a_wide_character_in_a_line_moves_none_of_its_fields(shell):
+    users = "".join(
+        f"u{k}:x:{1001 + k}:100:{'x' * k}\u0161:/var/empty:/sbin/nologin\n"
+        for k in range(4)
+    )
+    group = "users:x:100:\n" + "".join(
+        f"g{k}:x:{50 + k}:{'x' * k}\u0161,ada\n" for k in range(4)
+    )
+    typed = "".join(f"su -c id u{k}\n" for k in range(4)) + "su -c id ada\n"
+    out = console(shell, typed, etc_init="", passwd=ADA + users, group=group)
+    assert out.count("uid=") == 1, out
+    assert "groups=100(users),50(g0),51(g1),52(g2),53(g3)\n" in out, out
