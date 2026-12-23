@@ -277,12 +277,13 @@ def test_a_users_full_name_may_be_any_text(shell):
 
 @pytest.mark.parametrize("pad", range(4))
 def test_a_name_with_an_odd_character_is_no_ones(shell, pad):
-    # Such names would read alike. The next line with the id names it. The
+    # Such names would read alike, to the Rust: passwd is, and says whose
+    # password it changes. The next line with the id names it. The
     # character before it is past a byte, and pad moves where both stand.
     odd = f"{'a' * 21}\u0161{E_ACUTE}{'b' * 9}"
     lines = "#" * pad + f"\n{odd}:x:1001:100::/:/bin/sh\nzoe:x:1001:100::/:/bin/sh\n"
-    out = console(shell, "su -c whoami zoe\n", etc_init="", passwd=lines)
-    assert out == "$ su -c whoami zoe\nzoe\n$ \n", out
+    out = console(shell, "su zoe\npasswd\n", etc_init="", passwd=lines)
+    assert "Changing password for zoe\n" in out, out
 
 
 def test_passwd_keeps_the_odd_lines_of_shadow(shell):
