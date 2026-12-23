@@ -50,7 +50,7 @@ pub fn origin(process: Word) -> Origin {
 
 impl Shared {
     pub fn new(defaults: Rules) -> Shared {
-        let own = Log { name: String::from("logd"), rules: Rules { console: true, ..defaults }, queue: Queue::new() };
+        let own = Log { name: String::from("logd"), rules: Rules { console: true, ..defaults }, queue: Queue::default() };
         let state = State { logs: Vec::from([own]), next: OWN, sweep: false };
         Shared { state: Mutex::new(state), work: Condvar::new(), defaults }
     }
@@ -65,7 +65,7 @@ impl Shared {
         if let Some(i) = state.logs.iter().position(|l| l.name == name) {
             return i;
         }
-        state.logs.push(Log { name: String::from(name), rules: self.defaults, queue: Queue::new() });
+        state.logs.push(Log { name: String::from(name), rules: self.defaults, queue: Queue::default() });
         state.logs.len() - 1
     }
 

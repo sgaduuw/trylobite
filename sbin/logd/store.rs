@@ -20,9 +20,8 @@ const STAMP_MAX: usize = 64;
 /// How writing a log has gone.
 #[derive(Clone, Default)]
 struct Trouble {
-    /// The last try failed, and that has been said.
-    failing: bool,
-    /// Lines not written, and not yet said in the log.
+    /// Lines not written, and not yet said in the log: some whenever the
+    /// last try failed.
     owed: usize,
     /// Whether `current` is known to end with a whole line. Not when logd
     /// starts, nor after a failure: a write stops at the end of a block, so
@@ -32,7 +31,7 @@ struct Trouble {
 
 /// Write what `shared` has, for ever.
 pub fn run(shared: &Shared) {
-    let mut batch = Queue::new();
+    let mut batch = Queue::default();
     let mut troubles: Vec<Trouble> = Vec::new();
     // Taken once: writing a line needs no more of the heap for its text.
     let mut text: Vec<u8> = Vec::with_capacity(CHUNK + LINE_MAX + STAMP_MAX);
@@ -79,12 +78,11 @@ fn store(shared: &Shared, trouble: &mut Trouble, name: &str, rules: &Rules, batc
         current.flush()
     });
     match written {
-        Ok(()) => *trouble = Trouble { whole: true, ..Trouble::default() },
+        Ok(()) => *trouble = Trouble { owed: 0, whole: true },
         Err(e) => {
-            if !trouble.failing {
+            if owed == 0 {
                 shared.say(&[name, ": ", e.description(), ": its lines are dropped until it can be written"]);
             }
-            trouble.failing = true;
             trouble.whole = false;
         }
     }

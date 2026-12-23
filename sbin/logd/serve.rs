@@ -67,7 +67,7 @@ fn open(handles: &mut [Option<Handle>], from: Word) -> Word {
     };
     let fd = sys::call(word::SYS_GIVE, &[from, sys::len(free)]);
     if fd >= Word::ZERO {
-        handles[free] = Some(Handle { log: None, lines: Splitter::new(), process: Word::ZERO });
+        handles[free] = Some(Handle { log: None, lines: Splitter::default(), process: Word::ZERO });
     }
     fd
 }

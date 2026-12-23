@@ -43,10 +43,6 @@ pub struct Queue {
 }
 
 impl Queue {
-    pub fn new() -> Queue {
-        Queue::default()
-    }
-
     pub fn push(&mut self, origin: Origin, continues: bool, text: &[u8]) {
         let cost = self.bytes.len() + text.len() + (self.entries.len() + 1) * LINE_COST;
         if self.dropped > 0
@@ -108,7 +104,7 @@ mod tests {
 
     #[test]
     fn lines_come_out_as_they_went_in() {
-        let mut q = Queue::new();
+        let mut q = Queue::default();
         assert!(q.is_empty());
         q.push(origin(1), false, b"one");
         q.push(origin(2), true, b"");
@@ -125,7 +121,7 @@ mod tests {
     fn what_does_not_fit_is_dropped_whole_and_counted() {
         for len in [0, 1, 80, 1000, LINE_MAX] {
             let text = vec![b'x'; len];
-            let mut q = Queue::new();
+            let mut q = Queue::default();
             for i in 0..1000 {
                 q.push(origin(i), false, &text);
             }
@@ -138,7 +134,7 @@ mod tests {
 
     #[test]
     fn after_a_drop_nothing_is_kept_until_it_is_emptied() {
-        let mut q = Queue::new();
+        let mut q = Queue::default();
         q.push(origin(0), false, &[b'x'; LINE_MAX]);
         q.push(origin(1), false, &[b'x'; LINE_MAX]);
         assert_eq!((q.len(), q.dropped()), (1, 1));
@@ -151,7 +147,7 @@ mod tests {
 
     #[test]
     fn a_drop_alone_is_something_to_say() {
-        let mut q = Queue::new();
+        let mut q = Queue::default();
         q.drop_line();
         assert!(!q.is_empty());
     }

@@ -26,10 +26,6 @@ pub struct Splitter {
 }
 
 impl Splitter {
-    pub fn new() -> Splitter {
-        Splitter::default()
-    }
-
     /// Take `bytes`, giving `out` each line they finish or cut.
     pub fn push<F: FnMut(Piece)>(&mut self, mut bytes: &[u8], out: &mut F) {
         while let Some(end) = bytes.iter().position(|&b| b == b'\n') {
@@ -102,7 +98,7 @@ mod tests {
     /// The lines `writes` make, then what closing gives.
     fn lines(writes: &[&[u8]]) -> Vec<(Vec<u8>, bool)> {
         let mut got = Vec::new();
-        let mut s = Splitter::new();
+        let mut s = Splitter::default();
         let mut out = |p: Piece| match p {
             Piece::Line { text, continues } => got.push((text.to_vec(), continues)),
             Piece::Lost => panic!("lost a line"),
