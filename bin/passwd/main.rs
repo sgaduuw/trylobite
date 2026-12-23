@@ -52,7 +52,13 @@ fn run() -> Word {
     }
     let _ = Line::new().str("Changing password for ").str(&user.name).print();
     if me != users::ROOT {
-        let hash = users::shadow_hash(&user.name).unwrap_or_default();
+        let hash = match users::shadow_hash(&user.name) {
+            Ok(hash) => hash.unwrap_or_default(),
+            Err(e) => {
+                Line::new().str("passwd: cannot read /etc/shadow: ").error(&e).eprint();
+                return Word::ONE;
+            }
+        };
         if !hash.is_empty() {
             let Some(old) = users::ask("Current password: ", false) else {
                 return Word::ONE;

@@ -987,7 +987,10 @@ trystd has the calls as `users::cred`, `getuid`, `geteuid`,
 of `name:x:uid:gid:gecos:home:shell` and `name:x:gid:member,member`.
 Its ids are whole words, as the kernel holds them (#223). A line of
 `/etc/passwd` or `/etc/group` gives an id from 0 to u32::MAX; one with a
-larger id is skipped.
+larger id is skipped. A field that is not UTF-8 on the disk, as one with a
+single character from U+0080 to U+00FF is not, is read with substitutes, and
+the line skipped if that field is its name, as two such names would read
+alike. The other fields and lines are read as they are.
 `bin/id` and `bin/whoami` say who a process is.
 
 **Logging in.** Passwords are in `/etc/shadow`, a line per user,
@@ -1000,7 +1003,9 @@ our own: `trycrypto::password` puts the RustCrypto crates' `pbkdf2`,
 `hmac` and `sha2` together, and compares in constant time with
 `subtle`. `tools/fs.py hash PASSWORD` makes the same hash on the host
 with Python's hashlib. An empty hash is no password; one that is not a
-hash (`*`, `!`) is an account no password opens.
+hash (`*`, `!`) is an account no password opens. While `/etc/shadow` is
+there and cannot be read, no password opens any account, and no account
+counts as having none.
 
 - **`bin/login`** reads a name and a password, not echoed, checks
   the hash, then becomes the user (`users::become_user`: their groups,

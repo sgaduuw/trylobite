@@ -10092,11 +10092,10 @@ not, to 4,294,967,295. `login`, `su` and `sshd` still read these files with
 the Rust. Two differences are left:
 
 - The Rust drops a CR at a line's end; this does not, and nor does Unix.
-- **One character from U+0080 to U+00FF makes the Rust see no users at all.**
-  It is one tryte on the disk, and the Rust takes the file for UTF-8 and
-  refuses it whole. With an e-acute in a user's full name `su` knows nobody,
-  while these programs read every line. The fault is the Rust's and older
-  than this change, which does not touch it.
+- **A name with a single character from U+0080 to U+00FF is no one's to the
+  Rust.** It is one tryte on the disk and not UTF-8, so two such names would
+  read alike there, and the line is skipped. These programs compare trytes,
+  and take it as any other name.
 
 **`ps` writes a row at a time and finds the ids once.** Written 243 trytes
 at a time, a row could be cut by what others say on the console. Now only
