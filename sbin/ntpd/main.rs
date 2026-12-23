@@ -4,11 +4,12 @@
 //! /etc/init starts it: each round it asks every source, steps the clock
 //! by the offset the one with the shortest round trip found, then waits
 //! POLL ticks (about 17 minutes on a live machine), RETRY after a round
-//! with no answer, which also looks the name up again. It tells the
-//! console when it first sets the clock and when it has to step it by
-//! more than STEP_LOUD. A failure it reports once it has failed QUIET
-//! rounds in a row, and not again until an answer comes: a machine run
-//! without a network should not have it in the middle of a session.
+//! with no answer, which also looks the name up again. It keeps a log,
+//! /var/log/ntpd (sbin/logd), of when it first sets the clock and when it
+//! has to step it by more than STEP_LOUD. A failure it reports once it has
+//! failed QUIET rounds in a row, and not again until an answer comes: with
+//! no logd the console has these lines, and a machine run without a
+//! network should not have it in the middle of a session.
 //!
 //! While it waits it serves as "ntp" (NTP_PROTOCOL): NTP_STATUS gives
 //! its state as text, which sbin/ntpctl shows (docs/kernel.md, The time
@@ -40,7 +41,7 @@ const RETRY: Word = Word::new(64_000_000); // and after a round with no answer, 
 const WAIT: Word = Word::new(1_000_000); // ticks to wait for each answer,
 const TRIES: usize = 3; // and how many times to ask
 const QUIET: Word = Word::new(3); // failed rounds in a row before one is reported
-/// µs: a step this large is worth a line on the console.
+/// µs: a step this large is worth a line in the log.
 const STEP_LOUD: DWord = DWord::from_words(Word::ZERO, Word::new(128_000));
 
 /// Seconds from 1900-01-01, where NTP counts from, to 1970-01-01.
@@ -98,13 +99,26 @@ fn run() -> Word {
         None => Word::ONE,
         Some(_) if mode == Mode::Show => Word::ZERO,
         Some(i) => match ntp.step(i) {
-            Ok(()) => Word::ZERO,
+            Ok(()) => {
+                let _ = ntp.stepped_by(i).print();
+                Word::ZERO
+            }
             Err(e) => cannot_set(&e),
         },
     }
 }
 
-/// The clock may not be set: say so, and exit with 1.
+/// Say `line` in the daemon's log, or on the console if it has none. The
+/// log is opened for each, there being few: no wait for logd at boot, and
+/// one started again is found. Closing it ends the line.
+fn tell(line: &mut Line) {
+    if trystd::log::open("ntpd").and_then(|mut log| log.write_all(line.as_bytes())).is_err() {
+        line.eprint();
+    }
+}
+
+/// The clock may not be set: say so, to whoever started this, and exit
+/// with 1.
 fn cannot_set(e: &io::Error) -> Word {
     esayln!("ntpd: setting the clock: ", e);
     Word::ONE
@@ -128,9 +142,11 @@ fn daemon(server: &str) -> Word {
         let wait = match answered {
             Some(i) => {
                 let loud = !ntp.synced || abs(ntp.sources[i].sample().offset) >= STEP_LOUD;
-                let stepped = if loud { ntp.step(i) } else { ntp.step_quietly(i) };
-                if let Err(e) = stepped {
+                if let Err(e) = ntp.step(i) {
                     return cannot_set(&e);
+                }
+                if loud {
+                    tell(&mut ntp.stepped_by(i));
                 }
                 failures = Word::ZERO;
                 POLL
@@ -138,7 +154,7 @@ fn daemon(server: &str) -> Word {
             None => {
                 failures = failures + Word::ONE;
                 if failures == QUIET {
-                    esayln!("ntpd: ", server, ": ", ntp.failure);
+                    tell(say!(Line::new(); "ntpd: ", server, ": ", ntp.failure));
                 }
                 RETRY
             }
@@ -280,15 +296,16 @@ impl<'a> Ntp<'a> {
         best
     }
 
-    /// Step the clock by what source `i` found, and say so.
-    fn step(&mut self, i: usize) -> io::Result<()> {
-        self.step_quietly(i)?;
+    /// What there is to say of the step by what source `i` found.
+    fn stepped_by(&self, i: usize) -> Line {
         let s = &self.sources[i];
-        sayln!("ntpd: clock stepped by ", Secs(s.sample().offset), " s (", self.name(s.ip), ")");
-        Ok(())
+        let mut line = Line::new();
+        say!(line; "ntpd: clock stepped by ", Secs(s.sample().offset), " s (", self.name(s.ip), ")");
+        line
     }
 
-    fn step_quietly(&mut self, i: usize) -> io::Result<()> {
+    /// Step the clock by what source `i` found.
+    fn step(&mut self, i: usize) -> io::Result<()> {
         let offset = self.sources[i].sample().offset;
         clock::step_clock(offset)?;
         self.sources[i].selected = true;

@@ -5,7 +5,7 @@
 use trynum::{DWord, Word};
 use trystd::fs::{OwnedFd, dup2};
 use trystd::prelude::*;
-use trystd::sys::{self, Words, index, word};
+use trystd::sys::{self, word};
 
 /// Ticks svcd waits at boot, at most, for logd to serve /dev/log. With
 /// /etc/init as it ships the first look finds it; with logd listed after
@@ -45,16 +45,12 @@ pub fn rules<F: Fn(&str, &str)>(name: &str, keys: &trysvc::Log, say: F) -> Optio
     ]))
 }
 
-fn device() -> io::Result<OwnedFd> {
-    fs::OpenOptions::new().write(true).open("/dev/log").map(fs::File::into_fd)
-}
-
 /// Wait for /dev/log to be there, until WAIT is over: init starts logd
 /// first, but does not wait for it. Once, at boot, so that no call of
 /// svctl's is held up later.
 pub fn wait() {
     let until = sys::ticks() + WAIT;
-    while device().is_err_and(|e| e.raw_os_error() == Some(sys::E_NOENT)) && sys::ticks() < until {
+    while fs::OpenOptions::new().write(true).open("/dev/log").is_err_and(|e| e.raw_os_error() == Some(sys::E_NOENT)) && sys::ticks() < until {
         sys::sleep_until(sys::ticks() + LOOK);
     }
 }
@@ -62,19 +58,10 @@ pub fn wait() {
 /// The log `name` with these rules, which come before anything is
 /// written: until then logd's defaults hold, and may delete more.
 pub fn open(name: &str, rules: &Rules) -> io::Result<OwnedFd> {
-    let log = device()?;
-    log.set_inherit(false)?; // the service has it as 1 and 2 only
-    let mut words: Words<{ index::LOG_RULES + 4 }> = Words::new();
-    for (at, w) in [index::LR_SIZE, index::LR_KEEP, index::LR_AGE, index::LR_CONSOLE].into_iter().zip(rules.0) {
-        words.set_word(at, w);
-    }
-    for (op, x, y) in [
-        (word::IO_LOGNAME, sys::len(name.as_ptr() as usize), sys::len(name.len())),
-        (word::IO_LOGSET, words.ptr(), Word::ZERO),
-    ] {
-        sys::check(sys::call(word::SYS_IOCALL, &[log.raw(), op, x, y]))?;
-    }
-    Ok(log)
+    let log = trystd::log::open(name)?;
+    trystd::log::set(&log, rules.0)?;
+    log.as_fd().set_inherit(false)?; // the service has it as 1 and 2 only
+    Ok(log.into_fd())
 }
 
 /// Do `spawn` with `log`, if there is one, as svcd's standard output and

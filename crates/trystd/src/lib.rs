@@ -50,6 +50,7 @@ pub mod device;
 pub mod env;
 pub mod fs;
 pub mod io;
+pub mod log;
 pub mod net;
 pub mod os;
 pub mod process;
