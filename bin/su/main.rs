@@ -43,7 +43,7 @@ fn run() -> Word {
         return Word::ONE;
     }
     if users::getuid() != users::ROOT {
-        let hash = users::shadow_hash(&user.name).unwrap_or_default();
+        let hash = users::shadow_hash(&user.name).ok().flatten().unwrap_or_default();
         if hash.is_empty() {
             Line::new().str("su: ").str(&user.name).str(" has no password; set one with passwd").eprint();
             return Word::ONE;

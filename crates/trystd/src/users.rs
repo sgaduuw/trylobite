@@ -23,7 +23,7 @@ pub const ROOT: Word = word::ROOT_UID;
 
 /// Where the users are listed.
 pub const PASSWD: &str = "/etc/passwd";
-/// Where the groups are listed.
+/// Where the groups are listed. Either, if it cannot be read, lists none.
 pub const GROUP: &str = "/etc/group";
 
 /// The ids a process runs as (SYS_GETCRED), each read whole: an id past
@@ -168,13 +168,27 @@ pub struct Group {
     pub members: Vec<String>,
 }
 
+/// ASCII's character for one that cannot be read.
+const SUBSTITUTE: u8 = 0x1a;
+
 /// The fields of each line of the file at `path` with at least `n` of
-/// them, comments and blank lines left out. A missing file has none.
-fn lines(path: &str, n: usize, mut each: impl FnMut(&[&str]) -> bool) {
-    let Ok(text) = crate::fs::read_to_string(path) else {
-        return;
-    };
-    for line in text.lines() {
+/// them, comments and blank lines left out: Err if it cannot be read.
+///
+/// In a line that is not UTF-8 (with one character from U+0080 to U+00FF
+/// it is not, as the disk has it) all past ASCII reads as SUBSTITUTE, so
+/// that it costs no other line. Two names may then read the same, so a
+/// line whose name has one is no one's. `String::from_utf8_lossy` would do
+/// it too, for some 1,800 trytes more: a page more for su.
+fn lines(path: &str, n: usize, mut each: impl FnMut(&[&str]) -> bool) -> io::Result<()> {
+    let mut bytes = crate::fs::read(path)?;
+    for line in bytes.split_mut(|&b| b == b'\n') {
+        if core::str::from_utf8(line).is_err() {
+            for b in line.iter_mut().filter(|b| !b.is_ascii()) {
+                *b = SUBSTITUTE;
+            }
+        }
+        let Ok(line) = core::str::from_utf8(line) else { continue };
+        let line = line.strip_suffix('\r').unwrap_or(line);
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -187,10 +201,11 @@ fn lines(path: &str, n: usize, mut each: impl FnMut(&[&str]) -> bool) {
             f[k] = field;
             k += 1;
         }
-        if k >= n && each(&f[..k]) {
-            return;
+        if k >= n && !f[0].as_bytes().contains(&SUBSTITUTE) && each(&f[..k]) {
+            break;
         }
     }
+    Ok(())
 }
 
 /// An id as /etc/passwd and /etc/group give it, or a command line: a
@@ -225,7 +240,7 @@ fn group_from(f: &[&str]) -> Option<Group> {
 /// The first user of /etc/passwd that `matches`.
 fn find_user(matches: impl Fn(&User) -> bool) -> Option<User> {
     let mut found = None;
-    lines(PASSWD, 4, |f| {
+    let _ = lines(PASSWD, 4, |f| {
         found = user_from(f).filter(&matches);
         found.is_some()
     });
@@ -235,7 +250,7 @@ fn find_user(matches: impl Fn(&User) -> bool) -> Option<User> {
 /// The first group of /etc/group that `matches`.
 fn find_group(matches: impl Fn(&Group) -> bool) -> Option<Group> {
     let mut found = None;
-    lines(GROUP, 3, |f| {
+    let _ = lines(GROUP, 3, |f| {
         found = group_from(f).filter(&matches);
         found.is_some()
     });
@@ -266,7 +281,7 @@ pub fn group_by_name(name: &str) -> Option<Group> {
 /// them (its own group, which /etc/passwd gives, not included).
 pub fn groups_of(name: &str) -> Vec<Word> {
     let mut gids = Vec::new();
-    lines(GROUP, 3, |f| {
+    let _ = lines(GROUP, 3, |f| {
         if let Some(g) = group_from(f) {
             if g.members.iter().any(|m| m == name) {
                 gids.push(g.gid);
@@ -281,7 +296,7 @@ pub fn groups_of(name: &str) -> Vec<Word> {
 /// otherwise read the file once for each name it looks up (svcd).
 pub fn groups() -> Vec<Group> {
     let mut all = Vec::new();
-    lines(GROUP, 3, |f| {
+    let _ = lines(GROUP, 3, |f| {
         all.extend(group_from(f));
         false
     });
@@ -291,7 +306,7 @@ pub fn groups() -> Vec<Group> {
 /// Every user of /etc/passwd, in its order.
 pub fn users() -> Vec<User> {
     let mut all = Vec::new();
-    lines(PASSWD, 4, |f| {
+    let _ = lines(PASSWD, 4, |f| {
         all.extend(user_from(f));
         false
     });
@@ -303,52 +318,58 @@ pub fn users() -> Vec<User> {
 /// one that is not a hash (`*`, `!`) is an account no password opens.
 pub const SHADOW: &str = "/etc/shadow";
 
-/// User `name`'s password hash from /etc/shadow: None if the file has
-/// no line for it, or cannot be read (not root).
-pub fn shadow_hash(name: &str) -> Option<String> {
+/// User `name`'s password hash from /etc/shadow: None if there is no line
+/// for it, or no file. A file that cannot be read is an error, never None,
+/// which is no password and lets anyone in at the console.
+pub fn shadow_hash(name: &str) -> io::Result<Option<String>> {
     let mut found = None;
-    lines(SHADOW, 2, |f| {
+    let read = lines(SHADOW, 2, |f| {
         if f[0] == name {
             found = Some(String::from(f[1]));
         }
         found.is_some()
     });
-    found
+    match read {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(found),
+    }
 }
 
 /// Set user `name`'s password hash in /etc/shadow, adding a line for it
 /// if there is none: the file is written anew beside the old one, mode
 /// 600 and root's (a setuid program makes it, whose group is still its
 /// user's), and renamed over it, so that a reader sees one or the other.
+/// The other lines are kept as they are, UTF-8 or not.
 pub fn set_shadow_hash(name: &str, hash: &str) -> io::Result<()> {
-    let old = match crate::fs::read_to_string(SHADOW) {
-        Ok(text) => text,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+    let old = match crate::fs::read(SHADOW) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(e),
     };
-    let mut text = String::new();
+    let mut text: Vec<u8> = Vec::new();
     let mut done = false;
-    for line in old.lines() {
-        if line.split(':').next() == Some(name) && !done {
-            let rest = line.splitn(3, ':').nth(2);
-            text.push_str(name);
-            text.push(':');
-            text.push_str(hash);
-            if let Some(rest) = rest {
-                text.push(':');
-                text.push_str(rest);
+    for line in old.split_inclusive(|&b| b == b'\n') {
+        let line = line.strip_suffix(b"\n").unwrap_or(line);
+        let mut fields = line.splitn(3, |&b| b == b':');
+        if !done && fields.next() == Some(name.as_bytes()) {
+            text.extend_from_slice(name.as_bytes());
+            text.push(b':');
+            text.extend_from_slice(hash.as_bytes());
+            if let Some(rest) = fields.nth(1) {
+                text.push(b':');
+                text.extend_from_slice(rest);
             }
             done = true;
         } else {
-            text.push_str(line);
+            text.extend_from_slice(line);
         }
-        text.push('\n');
+        text.push(b'\n');
     }
     if !done {
-        text.push_str(name);
-        text.push(':');
-        text.push_str(hash);
-        text.push('\n');
+        text.extend_from_slice(name.as_bytes());
+        text.push(b':');
+        text.extend_from_slice(hash.as_bytes());
+        text.push(b'\n');
     }
     let new = "/etc/shadow.new";
     let _ = crate::fs::remove_file(new);
@@ -360,7 +381,7 @@ pub fn set_shadow_hash(name: &str, hash: &str) -> io::Result<()> {
         crate::fs::OpenOptions::new().write(true).create_new(true).mode(Word::new(0o600)).open(new)?;
     crate::fs::set_permissions(new, crate::fs::Permissions::from_mode(Word::new(0o600)))?;
     crate::fs::chown(new, Some(ROOT), Some(word::ROOT_GID))?;
-    io::Write::write_all(&mut f, text.as_bytes())?;
+    io::Write::write_all(&mut f, &text)?;
     drop(f);
     crate::fs::rename(new, SHADOW)
 }

@@ -350,7 +350,7 @@ fn by_password(r: &mut Reader, account: Option<&User>) -> io::Result<bool> {
     let typed = r.string()?;
     let hash = account
         .filter(|a| a.uid != users::ROOT)
-        .and_then(|a| users::shadow_hash(&a.name))
+        .and_then(|a| users::shadow_hash(&a.name).ok().flatten())
         .filter(|h| !h.is_empty());
     let good = password::verify(typed, hash.as_deref().unwrap_or(NO_HASH));
     // A new password with the old one is a change, which is not offered.
