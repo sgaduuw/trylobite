@@ -3,8 +3,10 @@
 Where trylobite is going, and the decisions that shape the way there.
 Status: direction agreed 2026-12-06; the language and milestone 4
 revised 2026-12-13 for Tryst. The milestones are a plan, not a schedule.
-CONTEXT.md records why (2026-12-06, "Self-hosting, packages, static
-programs"; 2026-12-13, "The roadmap moves to Tryst").
+[Self-hosting, packages, static programs](decisions/2026-12-06-self-hosting-packages-static-programs.md)
+(2026-12-06)
+and [The roadmap moves to Tryst](decisions/2026-12-13-the-roadmap-moves-to-tryst.md)
+(2026-12-13) record why.
 
 ## The goal
 
@@ -240,12 +242,14 @@ Roughly in order. Each pays off on its own before the next starts.
    3. **Closures, iterators, `Vec`, `String` and `Box`,** with a heap
       through trystd. The servers and programs move, fsd first: the
       file server is Tryst (`tryst/fsd`), and the Rust one it replaced
-      is gone (CONTEXT.md, fsd in Tryst, and The Rust fsd removed).
+      is gone ([fsd in Tryst](decisions/2026-12-22-fsd-in-tryst.md),
+      [The Rust fsd removed](decisions/2026-12-22-the-rust-fsd-removed.md)).
       Twelve programs that need no heap went ahead: `echo`, `head`,
       `touch` and `wc`, then `chmod`, `fail`, `hello`, `nologin`,
       `printenv`, `spin`, `uname` and `upper`. With the heap came
-      `sort` and `ls`, and `grep` (CONTEXT.md, Programs in Tryst: grep,
-      sort and ls). The other programs are to come, and so are the
+      `sort` and `ls`, and `grep`
+      ([Programs in Tryst: grep, sort and ls](decisions/2026-12-23-programs-in-tryst-grep-sort-and-ls.md)).
+      The other programs are to come, and so are the
       servers: the IP server from its Rust, and `init`, `consd` and
       `piped` from their assembly (#226), as the disk server and the
       network server have (`tryst/diskd`, `tryst/netd`).

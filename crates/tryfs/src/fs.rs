@@ -944,7 +944,7 @@ impl<S: Store> Fs<S> {
     /// commit that frees a hold at once is the next changing call's
     /// ([`Fs::settle`]), not a second write here, which could be refused
     /// after this one landed and leave the call to report a failure that
-    /// had happened (CONTEXT.md, "Answers that tell the truth").
+    /// had happened (docs/decisions/2026-12-02-answers-that-tell-the-truth.md).
     pub fn commit(&mut self) -> Result<()> {
         if !self.changed() {
             return Ok(());
@@ -976,7 +976,7 @@ impl<S: Store> Fs<S> {
         // commit, the older superblock names this same tree, so a
         // damaged newest tree has no older one to fall back to; that
         // follows any delete bigger than the free space beyond the
-        // reserve (CONTEXT.md, "A full disk stops writes, not reads", its
+        // reserve (docs/decisions/2026-12-01-a-full-disk-stops-writes-not-reads.md, its
         // accepted limits). Both superblocks keep their parity and the
         // root table's sum: the release writes the other block, naming
         // the root the last commit sealed.

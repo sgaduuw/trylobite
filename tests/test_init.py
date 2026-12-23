@@ -423,8 +423,9 @@ def test_the_repository_daemons_start_sshd_and_not_httpd():
 # four service files its /etc/svc.d had (two of them off), takes
 # 11,599,756 on one hart, and this branch on the same four 11,796,329, so
 # its control channel and reread cost about 197,000 steps; the rest of
-# the drop is two files fewer for svcd to list, stat and read (CONTEXT.md,
-# svcd). svcd's boot is most of what is over the old 10 million: a first
+# the drop is two files fewer for svcd to list, stat and read
+# (docs/decisions/2026-12-03-svctl-and-svcds-control-channel.md).
+# svcd's boot is most of what is over the old 10 million: a first
 # read of a service file measured about 274,000 steps, its access-time
 # commit most of that, a stat about 90,000.
 # The budget is 18% over the one-hart figure (main's own was 12% over),

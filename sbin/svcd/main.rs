@@ -370,7 +370,7 @@ fn load() -> Vec<Service> {
     }
     // /etc/passwd and /etc/group once for all of them, not both for each
     // service as a lookup by name reads them: a file read measured about
-    // 270,000 steps on format 4, a stat about 90,000 (CONTEXT.md, svcd).
+    // 270,000 steps on format 4, a stat about 90,000 (docs/decisions/2026-12-01-svcd-daemons-as-their-own-users.md).
     let known = users::users();
     let groups = users::groups();
     names.iter().filter_map(|n| service(n, &known, &groups)).collect()

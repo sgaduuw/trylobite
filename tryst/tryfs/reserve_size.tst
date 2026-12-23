@@ -106,7 +106,7 @@ const FULL_EXTENTS: Word = 400;
 
 // The reserve's sizing, re-runnable: each call that may take the
 // reserve, on a three-level tree, needs no more than RESERVE_BLOCKS
-// free blocks. include/layout.s and CONTEXT.md cite what the Rust's run
+// free blocks. include/layout.s and docs/decisions cite what the Rust's run
 // prints, and this prints the same. DISK blocks keep the full reserve of
 // 27 (a 27th of the disk is 259) and hold the files below. Two
 // directories of 59-code-point names grow the tree to three levels. Then

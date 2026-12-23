@@ -304,7 +304,7 @@ two words too, low then high: the timer's compare value, each slice's
 end, sleep's and alarm's times, the earliest sleeper's and when the
 next load sample is due. A time in one word would be in the past for
 good once the low word passed the largest word, +H27, some 44 days of
-idle time at a microsecond a tick (CONTEXT.md, Times are two words).
+idle time at a microsecond a tick ([Times are two words](decisions/2026-12-04-times-are-two-words.md)).
 Lengths of time, such as the ticks a process ran, are still differences
 of low words, which the machine's `sub` gets right across that wrap.
 trystd's `sys::ticks`, `sleep_until` and `alarm_until` keep a time as
@@ -2291,7 +2291,9 @@ a 19,629-byte buffer (`CHUNK`), so its size is not bounded by the heap: a
 (tests/test_httpd.py, first measured 2026-12-03 at d2acd8f). The floors
 move with the worker pool, each thread costing a stack page: measured
 156-159 pages for `workers=1`, 171-175 for the default 8 and 201-205 for
-24, all past `P_PROG0` (CONTEXT.md has the runs). The file's first
+24, all past `P_PROG0` (the runs are in
+[httpd, second batch: workers, timeouts, HTTP/1.1, sizes](decisions/2026-12-05-httpd-second-batch-workers-timeouts-http-1-1-sizes.md)).
+The file's first
 piece is read before the head is sent, so a read that fails there is
 the status: `503 Service Unavailable` when the machine is out of memory
 (fsd with no page for a window, 158 pages past `P_PROG0` with
@@ -2388,7 +2390,8 @@ and exit 1, so it shows in `svctl ls stopped`, as a refused config does.
 httpd's program is 61,879 trytes (4 image pages), up from 48,698 (3) on
 main before HTTP/1.1 and the pool (measured 2026-12-05, `built`), and from
 27,778 (2 pages) for the demo it replaced (2026-12-03, b92a52c).
-CONTEXT.md has the figures and what they cost.
+The figures and what they cost are in
+[httpd, second batch: workers, timeouts, HTTP/1.1, sizes](decisions/2026-12-05-httpd-second-batch-workers-timeouts-http-1-1-sizes.md).
 
 **A process that leaves the group.** svcd's services are in svcd's
 process group (init's `killpg` ends them with it), and so are their
