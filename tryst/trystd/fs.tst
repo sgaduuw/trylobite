@@ -4,6 +4,7 @@
 use layout::E_INVAL;
 use layout::E_NAMETOOLONG;
 use layout::FS_CHMOD;
+use layout::FS_CHOWN;
 use layout::FS_OPEN;
 use layout::FS_RENAME;
 use layout::FS_STAT;
@@ -111,6 +112,13 @@ pub fn touch_now(path: [Tryte]) -> Result[(), Word] {
 // Give the file at `path` the permission bits `mode`.
 pub fn chmod(path: [Tryte], mode: Word) -> Result[(), Word] {
     call(FS_CHMOD, path, mode, 0)?;
+    Ok(())
+}
+
+// Give the file at `path` the owner `uid` and the group `gid`, KEEP_ID to
+// leave one.
+pub fn chown(path: [Tryte], uid: Word, gid: Word) -> Result[(), Word] {
+    call(FS_CHOWN, path, uid, gid)?;
     Ok(())
 }
 

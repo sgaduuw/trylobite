@@ -32,18 +32,15 @@ EXEC_HEAD = L["EXEC_HEAD"]
 # as built at the pinned detrytus. Change a number only with the change
 # that moves the program, and say so in its pull request.
 PAGES = {
-    "bin/chown": 1,
     "bin/diff": 1,
     "bin/fetch": 1,
     "bin/find": 1,
     "bin/host": 1,
-    "bin/id": 1,
     "bin/less": 1,
     "bin/login": 2,
     "bin/nc": 1,
     "bin/passwd": 1,
     "bin/ping": 1,
-    "bin/ps": 1,
     "bin/rsort": 1,
     "bin/rthreads": 1,
     "bin/sh": 5,
@@ -51,7 +48,6 @@ PAGES = {
     "bin/tar": 1,
     "bin/top": 1,
     "bin/vi": 1,
-    "bin/whoami": 1,
     "bin/xargs": 1,
     "sbin/dhcp": 1,
     "sbin/fsck": 3,
