@@ -2,9 +2,12 @@
 // written.
 
 use layout::E_IO;
+use layout::IO_WINSIZE;
+use layout::SYS_IOCALL;
 use layout::SYS_READ;
 use layout::SYS_WRITE;
 use sys::tst_sys;
+use sys::tst_sys2;
 
 // The descriptors every program starts with.
 pub const STDIN: Word = 0;
@@ -38,6 +41,22 @@ pub fn read_to_end(fd: Word, inout v: Vec[Tryte]) -> Result[(), Word] {
     }
 }
 
+// How much to read and write at a time to copy to a file: a third of a disk
+// block, as each write copies and sums its block whole.
+pub const COPY_CHUNK: Word = 6561;
+
+// Copy all that `input` has left to `output`.
+pub fn copy(input: Word, output: Word) -> Result[(), Word] {
+    let mut buf: [Tryte; COPY_CHUNK] = [0; COPY_CHUNK];
+    loop {
+        let n = read(input, inout buf[..])?;
+        if n == 0 {
+            return Ok(());
+        }
+        write_all(output, buf[..n])?;
+    }
+}
+
 // Write all of `s` to descriptor `fd`, in as many writes as it takes. A
 // server that takes nothing would have it try for ever, so that is E_IO.
 pub fn write_all(fd: Word, s: [Tryte]) -> Result[(), Word] {
@@ -52,6 +71,18 @@ pub fn write_all(fd: Word, s: [Tryte]) -> Result[(), Word] {
         at += n;
     }
     Ok(())
+}
+
+// The rows and columns of the terminal behind descriptor `fd`: None if it
+// is not the console, or the machine does not know them.
+pub fn terminal_size(fd: Word) -> Option[(Word, Word)] {
+    let mut size: [Word; 2] = [0; 2];
+    // SAFETY: the call names no memory, and its answer goes to both words of
+    // size, which is this call's alone.
+    let got = unsafe {
+        tst_sys2(SYS_IOCALL, fd, IO_WINSIZE, 0, builtin::addr_mut(size[0]) as Word)
+    };
+    if got < 0 || size[0] <= 0 || size[1] <= 0 { None } else { Some((size[0], size[1])) }
 }
 
 // Output for one descriptor, written when CHUNK trytes are there and at

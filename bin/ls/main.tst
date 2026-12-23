@@ -128,7 +128,7 @@ impl Ls {
         self.class(s.mode / 8, s.mode / 1024, 's', 'S');
         self.class(s.mode, s.mode / 512, 't', 'T');
         write(inout self.out, "{:>3} {:>4} {:>4}{:>8} ", s.links, s.uid, s.gid, s.size);
-        let t = Utc::of(s.mtime);
+        let t = Utc::of(s.mtime.secs);
         write(inout self.out, "{}-{:02}-{:02} ", t.year, t.month, t.day);
         write(inout self.out, "{:02}:{:02} ", t.hour, t.minute);
     }

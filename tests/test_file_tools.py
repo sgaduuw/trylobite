@@ -3,12 +3,16 @@ takes its operands as arguments, and head and grep read standard input
 when no file is named, so they work in pipes and with redirection. mv is
 the file server's rename (tests/test_files_rename.py)."""
 
+import datetime
 import re
 
 import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
-from tools.fs import PAGE, Filesystem
+from tests.test_tryst_programs import typed_long
+from tools.fs import PAGE, Filesystem, L
+
+EPOCH = datetime.datetime(1970, 1, 1)
 
 NOTES = "one apple\ntwo pear\nthree apple pie\nfour\n"
 
@@ -177,3 +181,116 @@ def test_what_mv_cannot_do_it_says(shell):
     )
     made = Filesystem.load(on[0])
     assert made.read("bin/notes") == NOTES
+
+
+def test_mv_says_what_a_rename_refuses(shell):
+    on = bin_disk(notes=NOTES, old="x")
+    typed = (
+        "mkdir d\nmkdir e\nmkdir d/notes\nmkdir d/e\ntouch d/e/f\n"
+        "mv notes d\nmv e d\nmv e old\nmv notes old < old\n"
+    )
+    out = said(shell, typed, on).split("$ touch d/e/f\n")[1]
+    assert out == (
+        "$ mv notes d\nmv: notes: would replace a directory\nsh: exit 1\n"
+        "$ mv e d\nmv: e: would replace what is there\nsh: exit 1\n"
+        "$ mv e old\nmv: e: would replace what is there\nsh: exit 1\n"
+        "$ mv notes old < old\nmv: notes: in use\nsh: exit 1\n$ \n"
+    )
+    assert Filesystem.load(on[0]).read("notes") == NOTES
+
+
+def test_cp_and_mv_take_the_last_name_past_slashes_and_go_on(shell):
+    # What cannot be moved or copied does not stop the rest.
+    on = bin_disk(notes=NOTES, a="1", b="2")
+    typed = "mkdir d\nmkdir e\nmkdir f\nmv a nope e// d/\ncp /b nope notes d/\ncp d f\n"
+    out = said(shell, typed, on).split("$ mkdir f\n")[1]
+    assert out == (
+        "$ mv a nope e// d/\nmv: nope: no such file or directory\nsh: exit 1\n"
+        "$ cp /b nope notes d/\ncp: nope: no such file or directory\nsh: exit 1\n"
+        "$ cp d f\ncp: d: is a directory\nsh: exit 1\n$ \n"
+    )
+    made = Filesystem.load(on[0])
+    assert [made.read(f"d/{n}") for n in ("a", "b", "notes")] == ["1", "2", NOTES]
+    assert made.stat("d/e")
+
+
+@pytest.mark.parametrize("program", ["cp", "mv"])
+def test_a_path_made_too_long_is_refused(shell, program):
+    # DIR ends in slashes, so that DIR and notes are PATH_MAX, then one more.
+    fits = "d" + "/" * (L["PATH_MAX"] - len("d" + "notes"))
+    for directory, error in (
+        (fits, ""),
+        (fits + "/", f"{program}: notes: name too long\nsh: exit 1\n"),
+    ):
+        on = bin_disk(notes=NOTES)
+        typed = typed_long("D", directory) + "mkdir d\n"
+        out = said(shell, typed + f"{program} notes $D\n", on)
+        assert out.endswith(f"$ {program} notes $D\n{error}$ \n")
+        made = Filesystem.load(on[0])
+        assert made.read("notes" if error else "d/notes") == NOTES
+
+
+def test_a_copy_has_no_setuid_setgid_or_sticky(shell):
+    on = bin_disk(notes=NOTES)
+    said(shell, "chmod 7751 notes\ncp notes copy\n", on)
+    assert Filesystem.load(on[0]).stat("copy").mode == 0o751
+
+
+def test_tee_goes_on_past_a_file_that_fails(shell):
+    # 20,000 trytes: more than a read, a pipe or a block. A -a after a
+    # name is a name.
+    big = "".join(chr(ord("a") + n % 26) for n in range(20_000)) + "\n"
+    on = bin_disk(big=big, t1="what was there")
+    out = said(shell, "tee bin t1 -a < big > out\ntee < big > out2\n", on)
+    assert out == (
+        "$ tee bin t1 -a < big > out\ntee: bin: is a directory\nsh: exit 1\n"
+        "$ tee < big > out2\n$ \n"
+    )
+    made = Filesystem.load(on[0])
+    assert all(made.read(n) == big for n in ("out", "out2", "t1", "-a"))
+
+
+def test_tee_ends_when_standard_output_or_input_fails(shell):
+    on = bin_disk(notes=NOTES)
+    assert said(shell, "tee t < notes >&0\ntee < bin\n", on) == (
+        "$ tee t < notes >&0\nsh: exit 1\n"
+        "$ tee < bin\ntee: is a directory\nsh: exit 1\n$ \n"
+    )
+
+
+def test_stat_says_what_the_disk_has(shell):
+    on = bin_disk(etc_init="device null /sbin/nulld\n", notes="x" * (PAGE + 1))
+    made = Filesystem.load(on[0])
+    made.chown("notes", 7, 9)
+    made.chmod("notes", 0o4751)
+    made.utimes("notes", -1, 951_782_400)
+    made.save(on[0])
+    out = said(shell, "stat notes nope /bin\nstat /dev/null\nstat\n", on)
+    made = Filesystem.load(on[0])
+
+    def block(path: str, name: str, kind: str) -> str:
+        s = made.stat(name)
+        rows = [
+            f"  File: {path}",
+            f"  Size: {s.size}  Blocks: {s.blocks}  {kind}",
+            f" Inode: {s.number}  Links: {s.links}",
+            f"Access: (0{s.mode % 512:03o})  Uid: {s.uid}  Gid: {s.gid}",
+        ]
+        for what, t in (
+            ("Access", s.atime),
+            ("Modify", s.mtime),
+            ("Change", s.ctime),
+            (" Birth", s.btime),
+        ):
+            day = EPOCH + datetime.timedelta(seconds=t.secs)
+            rows.append(f"{what}: {day:%Y-%m-%d %H:%M:%S}.{t.nanos:09} +0000")
+        return "\n".join(rows) + "\n"
+
+    notes = block("notes", "notes", "regular file")
+    assert "1969-12-31 23:59:59" in notes and "2000-02-29" in notes
+    assert out.startswith(
+        f"$ stat notes nope /bin\n{notes}stat: nope: no such file or directory\n"
+        f"{block('/bin', 'bin', 'directory')}sh: exit 1\n$ stat /dev/null\n"
+    ), out
+    assert "character special file\n" in out.split("$ stat /dev/null\n")[1]
+    assert out.endswith("$ stat\nusage: stat PATH...\nsh: exit 2\n$ \n")

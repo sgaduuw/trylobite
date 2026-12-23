@@ -440,7 +440,8 @@ more (6,774 against 6,666, the same way). Write calls of `cp` are the
 size of the chunk `io::copy` writes, then 256 trytes, so a block of
 19,683 trytes took about 77 of them, each copying and summing the
 block. The chunk is now 6,561 trytes, three calls a block (`COPY_CHUNK`
-in `crates/trystd/src/io.rs`, which says why not a whole block): `cp`'s
+in `crates/trystd/src/io.rs`, which says why not a whole block, and in
+`tryst/trystd/io.tst`): `cp`'s
 test took 10,403,075 steps with it on 2026-12-02, one hart, and its
 budget is 11.5M.
 

@@ -215,3 +215,16 @@ def test_df_counts_blocks_and_inodes(shell):
     per = fs.L["INODES_PER_BLOCK"]
     assert (before[5], after[5]) == (before[2] * per, after[2] * per)
     assert after[4] - after[5] == before[4] - before[5] + 1  # its inode
+
+
+@pytest.mark.parametrize("command", ["free", "df", "dmesg", "uptime"])
+def test_a_report_that_cannot_be_written_exits_with_1(shell, command):
+    # Standard output is /bin, open only to read.
+    typed = f"{command} < /bin >&0\n"
+    assert said(shell, typed, bin_disk()) == f"$ {typed}sh: exit 1\n$ \n"
+
+
+def test_uptime_counts_days(shell):
+    out = said(shell, "sleep 90000s\nuptime\nsleep 90000s\nuptime\n", clock=0)
+    assert re.search(r"\nup 1 day, 01:00:\d\d, \d+ ticks", out), out
+    assert re.search(r"\nup 2 days, 02:00:\d\d, \d+ ticks", out), out

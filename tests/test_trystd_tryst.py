@@ -55,6 +55,10 @@ def test_utc_agrees_with_python(shell):
         datetime.datetime(2100, 2, 28, 23, 59, 59),
         datetime.datetime(2100, 3, 1),
         datetime.datetime(1600, 2, 29),
+        datetime.datetime(1600, 12, 31),
+        datetime.datetime(1900, 3, 1),
+        datetime.datetime(2000, 12, 31),
+        datetime.datetime(2024, 3, 1),
         epoch + datetime.timedelta(seconds=int(time.time())),
     ]
     seconds = [str(int((d - epoch).total_seconds())) for d in dates]
@@ -63,7 +67,7 @@ def test_utc_agrees_with_python(shell):
     on = disk()
     said(shell, typed + " > out\n", on)
     lines = fs.Filesystem.load(on[0]).read("out").splitlines()
-    assert lines == [f"{d:%Y-%m-%d %H:%M}" for d in dates]
+    assert lines == [f"{d:%Y-%m-%d %H:%M:%S %w %j}" for d in dates]
 
 
 def test_stat_gives_what_the_disk_has(shell):
