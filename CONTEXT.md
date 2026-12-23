@@ -10091,7 +10091,8 @@ three rules, as svcd sets that.
   holding its descriptor does not.
 - **What cannot be logged goes to the console,** with no word on why.
 - **`ntpd -q` and `-n`, and "setting the clock: not allowed", stay where
-  they were:** they answer whoever started them.
+  they were:** they answer whoever started them. A daemon that root types
+  at the shell is a daemon still: that nobody answers it is in the log.
 
 **Left out.** A line for each small step, which would be one every 17
 minutes; `log` in Tryst's trystd, until a program there wants it.

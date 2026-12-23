@@ -172,19 +172,31 @@ def test_ntpds_next_line_finds_a_new_logd(shell):
     # the two after it, 64 s apart, find nobody.
     out, fs = logged(
         shell,
-        "sleep 5000000\nkill -9 7\nsleep 1300s\nps\n",
+        "sleep 5000000\nps\nkill -9 7\nsleep 1300s\nps\n",
         "/bin/ntpsd 3600\n/sbin/ntpd 10.0.0.2\n",
     )
-    logds = re.findall(r"^ *(\d+) .*\blogd\b", out, re.M)
-    assert logds and logds != ["7"], out  # 7 was logd, and it is another now
+    # init's child, not its thread, which ps gives no parent.
+    before, after = re.findall(r"^ *(\d+) +0 .*\blogd$", out, re.M)
+    assert before == "7" and after != "7", out
     first, second = texts(fs, "ntpd")
     assert re.fullmatch(STEPPED, first) and second == "ntpd: 10.0.0.2: no answer"
     assert "ntpd:" not in out, out
 
 
-def test_what_is_typed_is_answered_where_it_was(shell):
+def test_ntpd_q_says_its_step_on_the_console(shell):
     out, fs = logged(
-        shell, "ntpsd 3600 | ntpd -n 10.0.0.2\nntpsd 3600 | ntpd 10.0.0.2\n", ""
+        shell, "sleep 5000000\n", "/bin/ntpsd 3600\n/sbin/ntpd -q 10.0.0.2\n"
+    )
+    assert len(re.findall(STEPPED + r"\n", out)) == 1, out
+    assert fs.lookup("var/log/ntpd") is None
+
+
+def test_what_is_typed_is_answered_where_it_was(shell):
+    # The sleep gives logd the time to write what it might have been sent.
+    out, fs = logged(
+        shell,
+        "ntpsd 3600 | ntpd -n 10.0.0.2\nntpsd 3600 | ntpd 10.0.0.2\nsleep 5000000\n",
+        "",
     )
     assert "\n10.0.0.2: offset +3600." in out, out
     assert "\nntpd: setting the clock: not allowed\nsh: exit 1\n" in out, out

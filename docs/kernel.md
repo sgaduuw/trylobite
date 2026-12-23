@@ -360,13 +360,13 @@ keeps the clock right over the network (SNTP, RFC 4330): started from
 `/etc/init` (the repository's starts it), it looks up `pool.ntp.org`,
 or the server it is given, and each round asks up to four of its
 addresses, its sources, steps the clock by the offset the one with the
-shortest round trip found, says so in its log (`/var/log/ntpd`, Logs; the
-console with no logd) the first time and for a step of 128 ms or more, and waits 1,024,000,000 ticks (about 17
-minutes on a live machine; 64,000,000 after a round nobody answered,
-which it reports once three have come in a row, and which looks the
-name up again). `ntpd -q SERVER` steps the clock once and exits, and
-`ntpd -n SERVER`, which anyone may run, only prints each source's
-offset, round trip and stratum.
+shortest round trip found, says so in its log (`/var/log/ntpd`, Logs;
+the console with no logd) the first time and for a step of 128 ms or
+more, and waits 1,024,000,000 ticks (about 17 minutes on a live machine;
+64,000,000 after a round nobody answered, which it reports once three
+have come in a row, and which looks the name up again). `ntpd -q SERVER`
+steps the clock once and exits, and `ntpd -n SERVER`, which anyone may
+run, only prints each source's offset, round trip and stratum.
 
 Between rounds ntpd serves as `ntp` (`NTP_PROTOCOL` 1), and
 `sbin/ntpctl` asks it, as OpenNTPD's `ntpctl` or `ntpq -p` do: `ntpctl
