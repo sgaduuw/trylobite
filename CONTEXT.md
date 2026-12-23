@@ -9454,7 +9454,8 @@ the way:
   writes; which characters a name's `{:?}` writes as `\u{...}` comes
   from Rust's Unicode tables, in `escape.tst`, written by
   `tools/escape-tst.rs`.
-- Four test images, run side by side by `make -j tryst-test`, so that
+- Four test images (five since 2026-12-23, with the reserve's sizing),
+  run side by side by `make -j tryst-test`, so that
   none takes much longer than the sweeps: lib.tst's (every module's
   tests but these three), the sweeps' (sweeps_image.tst, tests.rs's two
   longest), the model test's (model_image.tst) and the power script's
@@ -9462,7 +9463,7 @@ the way:
   panic ends a test image, so each `#[should_panic]` test is a
   `panic_*.tst` program that tools/tryst-panics runs. Each run's budget
   is in steps with about a fifth to spare, so a test that runs away
-  fails. (A fifth since 2026-12-23: the reserve's sizing.)
+  fails.
 
 **Left out.** consts.rs's two `#[should_panic]` tests of `index`, which
 turns a Word into a usize, and build.rs's test of layout.rs's usize
