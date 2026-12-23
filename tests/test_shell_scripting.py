@@ -591,3 +591,16 @@ def test_a_job_set_going_can_be_waited_for_in_the_same_line(shell):
         shell, "spin &\nkill -STOP %1\nkill -CONT %1; kill %1; wait %1; echo $?\n"
     )
     assert "\n143\n" in out
+
+
+def test_wait_takes_a_number_for_the_process_that_has_it_now(shell):
+    # hello's number, which the first job had, comes round again.
+    typed = (
+        "hello | hello | spin &\nkill -STOP %1; wait %1\n"
+        "k=0; while [ $k -lt 300 ]; do fail & wait $!; s=$?; "
+        "[ $s = 3 ] || echo wrong $s; k=$((k+1)); done 2> e\n"
+        "echo $k\nkill -9 %1\n"
+    )
+    out = said(shell, typed, max_steps=120_000_000)
+    assert "\n300\n" in out
+    assert not re.search(r"^wrong", out, re.M)

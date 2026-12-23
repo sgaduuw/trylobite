@@ -10267,7 +10267,9 @@ a test:
 
 - `hello | wc $(true)` at the prompt hung. The pipeline inside `$( )` set the
   outer job's programs going and forgot them, so the one started after it
-  stayed stopped. A substitution now keeps the outer job's to itself.
+  stayed stopped. A substitution now sets the outer job going itself, before
+  it runs, as it may read from it (`hello | echo $(upper)`), and what starts
+  after it starts going.
 - `echo a b | upper $(hello | cat > o) | wc` lost its input. Each pipeline
   ended by closing every descriptor it did not know, the outer one's pipe
   among them. That sweep is gone: `start_all` closes what it opened.

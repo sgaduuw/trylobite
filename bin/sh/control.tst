@@ -39,7 +39,8 @@ pub fn wait(inout sh: Shell, args: Args) -> Word {
         let found = if is_spec(s) {
             find_job(sh, s)
         } else {
-            sh.jobs[..].position(fn(j) j.children[..].any(fn(c) pid == Some(c)))
+            // Not one waited for already: its number may be another's now.
+            sh.jobs[..].position(fn(j) j.children[j.done..].any(fn(c) pid == Some(c)))
         };
         if found.is_none() && pid.is_none() {
             say_of("wait: not a job: ", s);

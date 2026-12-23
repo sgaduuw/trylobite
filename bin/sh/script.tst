@@ -8,6 +8,7 @@ use parse::parser;
 use redirect::restore_to;
 use redirect::save_fd;
 use run::run_list;
+use jobs::release;
 use jobs::set_child_group;
 use shell::FAILED;
 use shell::Flow;
@@ -96,13 +97,13 @@ pub fn substitute(inout sh: Shell, text: [Tryte]) -> Vec[Tryte] {
         // group, not that of a job starting meanwhile.
         let interactive = replace(inout sh.interactive, false);
         let group = sh.child_group;
-        let held = sh.child_held;
-        // Not to be set going by the pipelines in here (release).
-        let waiting = sh.held.take();
+        // The programs of a job that have started are set going first, as
+        // what runs here may read from them, and the rest of it as they start.
+        let held = sh.child_held && sh.held.is_none();
+        release(inout sh);
         set_child_group(inout sh, PGRP_SAME, false);
         source(inout sh, text, "$(...)");
         set_child_group(inout sh, group, held);
-        sh.held = waiting;
         sh.interactive = interactive;
         sh.flow = None;
     }

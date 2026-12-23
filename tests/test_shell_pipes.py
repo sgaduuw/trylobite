@@ -147,9 +147,19 @@ def test_ctrl_c_ends_every_program_of_a_pipeline(shell):
     assert out.endswith(f"$ hello\n{HELLO}$ \n")
 
 
-def test_a_built_in_substitution_leaves_the_outer_job_held(shell):
-    # Its own pipeline has nothing to set going: the outer one's programs
-    # wait, stopped, for the last of them to start.
+@pytest.mark.parametrize(
+    "line",
+    ["hello | echo $(upper)", "hello | X=$(upper) | wc", "hello | upper | echo $(wc)"],
+)
+def test_a_substitution_can_read_its_pipelines_input(shell, line):
+    # What writes it is of the outer job, which must be going by then.
+    out = said(shell, line + "\necho end\n")
+    assert out.endswith("$ echo end\nend\n$ \n")
+    assert ("HELLO FROM" in out) == line.endswith("$(upper)")
+
+
+def test_programs_started_after_a_substitution_are_set_going(shell):
+    # The outer job's first programs are, before the substitution runs.
     out = said(shell, "hello | upper $(true)\necho end\n")
     assert "HELLO FROM" in out
     assert out.endswith("$ echo end\nend\n$ \n")
