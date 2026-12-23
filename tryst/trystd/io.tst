@@ -73,6 +73,12 @@ pub fn write_all(fd: Word, s: [Tryte]) -> Result[(), Word] {
     Ok(())
 }
 
+// Whether descriptor `fd` is the console: nothing else answers IO_WINSIZE.
+pub fn is_terminal(fd: Word) -> bool {
+    // SAFETY: the call names no memory.
+    unsafe { tst_sys(SYS_IOCALL, fd, IO_WINSIZE, 0, 0, 0) >= 0 }
+}
+
 // The rows and columns of the terminal behind descriptor `fd`: None if it
 // is not the console, or the machine does not know them.
 pub fn terminal_size(fd: Word) -> Option[(Word, Word)] {
