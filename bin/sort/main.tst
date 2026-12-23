@@ -135,7 +135,7 @@ pub fn run(argc: Word, argv: Word) -> Word {
     let mut files: Vec[Word] = Vec::new(); // the arguments that name one
     let mut options = true;
     let mut i = 1;
-    while i < args.count {
+    while i < args.count() {
         let arg = args.at(i);
         i += 1;
         if !options || arg.len() < 2 || arg[0] != '-' {
@@ -159,7 +159,7 @@ pub fn run(argc: Word, argv: Word) -> Word {
             // The value is the rest of the argument, or the next.
             let mut k = i - 1;
             if at == arg.len() {
-                if i == args.count {
+                if i == args.count() {
                     return usage();
                 }
                 k = i;

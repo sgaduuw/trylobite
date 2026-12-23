@@ -16,7 +16,7 @@ fn usage() -> Word {
 
 pub fn run(argc: Word, argv: Word) -> Word {
     let args = env::args(argc, argv);
-    if args.count < 3 {
+    if args.count() < 3 {
         return usage();
     }
     // Four octal digits cannot pass MODE_MAX, 0o7777.
@@ -25,7 +25,7 @@ pub fn run(argc: Word, argv: Word) -> Word {
         None => return usage(),
     };
     let mut status = 0;
-    for i in 2..args.count {
+    for i in 2..args.count() {
         match fs::chmod(args.at(i), mode) {
             Ok(_) => {}
             Err(e) => {

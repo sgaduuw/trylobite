@@ -1,6 +1,6 @@
 // The kernel's calls, over lib/tryst-sys.s, and the strings it leaves in
-// a program's memory. Private to trystd: a program's own safe code can
-// name no address.
+// a program's memory. Private to trystd, so that a program's own
+// safe code names no address but the argv it hands to env::args.
 
 // System call `n` with `a` to `e` in a1 to a5, made again after a caught
 // signal's E_INTR: its a0. Unsafe to call: an address among them must be

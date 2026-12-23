@@ -11,8 +11,8 @@ pub fn run(argc: Word, argv: Word) -> Word {
     let vars = env::vars();
     let mut out = io::Out::to(io::STDOUT);
     let mut status = 0;
-    if args.count == 1 {
-        for i in 0..vars.count {
+    if args.count() == 1 {
+        for i in 0..vars.count() {
             let entry = vars.at(i);
             out.str(entry);
             // A name alone is one with an empty value.
@@ -24,7 +24,7 @@ pub fn run(argc: Word, argv: Word) -> Word {
             }
         }
     }
-    for i in 1..args.count {
+    for i in 1..args.count() {
         match vars.find(args.at(i)) {
             Some(k) => {
                 out.str(env::value(vars.at(k)));

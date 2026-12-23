@@ -29,7 +29,7 @@ pub fn run(argc: Word, argv: Word) -> Word {
     let args = env::args(argc, argv);
     let mut ls = Ls { long: false, all: false, out: Out::to(io::STDOUT), ok: true };
     let mut paths = 0;
-    for i in 1..args.count {
+    for i in 1..args.count() {
         let arg = args.at(i);
         if !is_options(arg) {
             paths += 1;
@@ -49,7 +49,7 @@ pub fn run(argc: Word, argv: Word) -> Word {
     if paths == 0 {
         ls.path(".", false);
     }
-    for i in 1..args.count {
+    for i in 1..args.count() {
         let arg = args.at(i);
         if !is_options(arg) {
             ls.path(arg, paths > 1);
@@ -97,7 +97,9 @@ impl Ls {
     // The entry `name` of the directory at `path`.
     fn inside(inout self, path: [Tryte], name: [Tryte]) {
         let mut whole = String::of(path);
-        whole.push('/');
+        if whole.as_str()[whole.len() - 1] != '/' {
+            whole.push('/');
+        }
         whole.append(name);
         match fs::stat(whole.as_str()) {
             Ok(s) => self.entry(name, s),

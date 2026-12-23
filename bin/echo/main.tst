@@ -8,7 +8,7 @@ use trystd::io;
 pub fn run(argc: Word, argv: Word) -> Word {
     let args = env::args(argc, argv);
     let mut out = io::Out::to(io::STDOUT);
-    for i in 1..args.count {
+    for i in 1..args.count() {
         if i > 1 {
             out.put(' ');
         }

@@ -68,7 +68,7 @@ def test_utc_agrees_with_python(shell):
 
 def test_stat_gives_what_the_disk_has(shell):
     # Its owner, group and times all differ, so that none can be another's.
-    on = disk(notes="four\n")
+    on = disk(etc_init="device null /sbin/nulld\n", notes="four\n")
     typed = "chown 7:9 notes\nchmod 4751 notes\ncat notes\n"
     out = said(shell, typed + "tststd stat notes bin /dev/null\n", on)
     got = [r.split() for r in out.splitlines() if r[0].isdigit()]
@@ -80,9 +80,10 @@ def test_stat_gives_what_the_disk_has(shell):
         s = made.stat(name)
         want = [s.links, s.size, s.mode, s.uid, s.gid, s.mtime.secs]
         assert [int(w) for w in row[1:7]] == want
-    assert [(int(r[0]), *r[7:]) for r in got[:2]] == [
+    assert [(int(r[0]), *r[7:]) for r in got] == [
         (L["T_FILE"], "false", "false"),
         (L["T_DIR"], "true", "false"),
+        (L["T_DEV"], "false", "true"),
     ]
 
 
@@ -148,3 +149,18 @@ def test_a_print_a_stop_cut_short_is_made_again(shell):
     out = said(shell, typed, on)
     assert "stopped" in out, out
     assert fs.Filesystem.load(on[0]).read("out") == LINES
+
+
+def test_safe_code_cannot_read_past_the_arguments(tmp_path):
+    # `count` is what `at` trusts, so a program must not be able to set it.
+    source = tmp_path / "past.tst"
+    source.write_text(
+        "use trystd::env;\n"
+        "pub fn run(argc: Word, argv: Word) -> Word {\n"
+        "    let mut a = env::args(argc, argv);\n"
+        "    a.count = 100;\n"
+        "    a.at(50).len()\n"
+        "}\n"
+    )
+    with pytest.raises(fs.FsError):
+        fs.assemble(source)

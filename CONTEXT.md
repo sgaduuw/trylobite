@@ -9813,8 +9813,9 @@ unbuilt, as the twelve before them; whether they go is the owner's to say.
   `env::args`. A path is copied, with its 0,
   into a buffer of its own for each call: one too long, or with a 0 in it,
   is refused there. An open file closes when its `File` goes out of scope.
-  The twelve programs moved to these calls and grew for it, by up to 366
-  trytes (`wc`, which prints with `write` now); none takes a page more.
+  The programs before them moved to these calls. All but `fail` and
+  `spin`, which call nothing, grew for it, by up to 366 trytes (`wc`, which
+  prints with `write` now); none takes a page more.
 - **`grep` keeps off the heap.** Its line is an array of 729 trytes on the
   stack, as the Rust's was, which saves the heap's page.
 - **`sort` sorts pairs of numbers,** where a line starts and ends in one
@@ -9827,11 +9828,16 @@ unbuilt, as the twelve before them; whether they go is the owner's to say.
 
 **What differs from the Rust.** Text past ASCII: the Rust cut each tryte
 to a byte, or panicked. Here `sort` orders by code point, two-tryte
-characters included, `grep` finds such a character, but not inside
-another, and does not cut one in two at the 729th tryte. `grep -v` no
+characters included, and `grep` finds such a character, but not inside
+another, and does not cut one in two at the 729th tryte. A character
+whose second tryte is a newline's number (U+1F3D4 is -13 and 10), or a
+separator's for `sort`, still ends the line or the field there, as it did
+in the Rust and does in `wc`: text on the disk is one code point a tryte
+(docs/filesystem.md), and what a line is belongs to the whole system. `grep -v` no
 longer says an empty line after a line of exactly 729 trytes, or a
 multiple. `ls -a` complains of `.` and `..` in a directory it may read but
-not search; the Rust left them out in silence.
+not search, where the Rust left them out in silence, and `ls` without `-a`
+does not look up the names it leaves out, so it has no complaint of them.
 
 **Measured** (one hart, seed 1, clock 1,800,000,000, less the same
 boot with nothing typed; `words` is tools/benchmark.py's, `nums` 10,000

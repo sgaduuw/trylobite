@@ -6,8 +6,9 @@
 //
 // tools/fs.py names it to the compiler as `trystd`, with `layout`, the
 // numbers of include/layout.s, which it writes for each build. Text is a
-// [Tryte], and an address stays inside trystd. A failed call's error is
-// its negative code, an E_ number, which error.tst puts in words.
+// [Tryte], and no address leaves trystd or comes in but `run`'s argv. A
+// failed call's error is its negative code, an E_ number, which error.tst
+// puts in words.
 
 mod sys;
 pub mod env;

@@ -9,7 +9,7 @@ import stat
 import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk
-from tests.test_tryst_programs import said
+from tests.test_tryst_programs import said, typed_long
 from tools import fs
 
 L = fs.L
@@ -164,3 +164,31 @@ def test_entries_it_may_not_look_up_are_said_and_the_rest_goes_on(shell):
         + "ls: d: permission denied\n" * 3
         + "e:\n./\n../\nsh: exit 1\n$ \n"
     )
+
+
+def test_it_lists_an_entry_whose_path_just_fits_after_a_slash(shell):
+    # DIR/ and the name are PATH_MAX together: one more / is one too many.
+    part = "n" * L["NAME_MAX"]
+    on = bin_disk()
+    made = fs.Filesystem.load(on[0])
+    made.mkdir(part)
+    made.mkdir(f"{part}/{part}")
+    made.mkdir(f"{part}/{part}/{part}")
+    made.mkdir(f"{part}/{part}/{part}/aa")
+    made.save(on[0])
+    path = f"{part}/{part}/{part}/aa/"
+    name = "f" * (L["PATH_MAX"] - len(path))
+    assert 0 < len(name) <= L["NAME_MAX"]
+    typed = typed_long("N", path) + f"touch ${{N}}{name}\n/bin/ls $N > out 2> err\n"
+    said(shell, typed, on)
+    made = fs.Filesystem.load(on[0])
+    assert (made.read("out"), made.read("err")) == (f"0 {name}\n", "")
+
+
+def test_a_hidden_entry_is_no_complaint_without_a(shell):
+    # Read but not search, and only a hidden name. (The Rust ls looked it up
+    # before it left it out, and complained.)
+    on = bin_disk(programs=(ROOT / "tests" / "asuser.rs",))
+    said(shell, "mkdir d\ntouch d/.f\nchmod 744 d\n", on)
+    line = "asuser 7 7 /bin/ls d"
+    assert said(shell, f"{line}\n", on) == f"$ {line}\n$ \n"

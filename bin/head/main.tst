@@ -59,8 +59,8 @@ pub fn run(argc: Word, argv: Word) -> Word {
     let args = env::args(argc, argv);
     let mut lines = 10;
     let mut first = 1; // the first file's argument
-    if args.count > 1 && args.at(1).len() > 0 && args.at(1)[0] == '-' {
-        if args.count < 3 || !args.at(1).same("-n") {
+    if args.count() > 1 && args.at(1).len() > 0 && args.at(1)[0] == '-' {
+        if args.count() < 3 || !args.at(1).same("-n") {
             return usage();
         }
         match env::number(args.at(2), 10, 9) {
@@ -69,13 +69,13 @@ pub fn run(argc: Word, argv: Word) -> Word {
         }
         first = 3;
     }
-    if args.count <= first {
+    if args.count() <= first {
         return if copy(io::STDIN, lines).is_ok() { 0 } else { 1 };
     }
-    let headed = args.count - first > 1;
+    let headed = args.count() - first > 1;
     let mut said = false;
     let mut status = 0;
-    for i in first..args.count {
+    for i in first..args.count() {
         match head(args.at(i), lines, headed, inout said) {
             Ok(_) => {}
             Err(e) => {

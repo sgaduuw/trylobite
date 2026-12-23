@@ -14,7 +14,7 @@ use trystd::time::Utc;
 // Each entry as its value, and where the name ARG is.
 fn vars(args: Args) {
     let v = env::vars();
-    for i in 0..v.count {
+    for i in 0..v.count() {
         println("{}", env::value(v.at(i)));
     }
     match v.find(args.at(2)) {
@@ -24,14 +24,14 @@ fn vars(args: Args) {
 }
 
 fn utc(args: Args) {
-    for i in 2..args.count {
+    for i in 2..args.count() {
         let t = Utc::of(parse_word(args.at(i)).unwrap());
         println("{:04}-{:02}-{:02} {:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute);
     }
 }
 
 fn stat(args: Args) -> Result[(), Word] {
-    for i in 2..args.count {
+    for i in 2..args.count() {
         let s = fs::stat(args.at(i))?;
         println(
             "{} {} {} {} {} {} {} {} {}",

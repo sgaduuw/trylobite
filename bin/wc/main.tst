@@ -54,7 +54,7 @@ fn numbers(inout o: Out, c: Counts) {
 pub fn run(argc: Word, argv: Word) -> Word {
     let args = env::args(argc, argv);
     let mut o = io::Out::to(io::STDOUT);
-    if args.count <= 1 {
+    if args.count() <= 1 {
         return match count(io::STDIN) {
             Ok(c) => {
                 numbers(inout o, c);
@@ -65,7 +65,7 @@ pub fn run(argc: Word, argv: Word) -> Word {
     }
     let mut status = 0;
     let mut total = Counts { lines: 0, words: 0, points: 0 };
-    for i in 1..args.count {
+    for i in 1..args.count() {
         let name = args.at(i);
         match count_file(name) {
             Ok(c) => {
@@ -85,7 +85,7 @@ pub fn run(argc: Word, argv: Word) -> Word {
             }
         }
     }
-    if args.count > 2 {
+    if args.count() > 2 {
         numbers(inout o, total);
         o.str(" total");
         if o.line().is_err() {

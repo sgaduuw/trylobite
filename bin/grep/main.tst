@@ -99,28 +99,28 @@ fn usage() -> Word {
 pub fn run(argc: Word, argv: Word) -> Word {
     let args = env::args(argc, argv);
     let mut at = 1; // the text's argument
-    if args.count > 1 && args.at(1).len() > 0 && args.at(1)[0] == '-' {
+    if args.count() > 1 && args.at(1).len() > 0 && args.at(1)[0] == '-' {
         if !args.at(1).same("-v") {
             return usage();
         }
         at = 2;
     }
-    if args.count <= at {
+    if args.count() <= at {
         return usage();
     }
     let text = args.at(at);
     let invert = at == 2;
     let mut found = false;
     let mut failed = false;
-    if args.count == at + 1 {
+    if args.count() == at + 1 {
         let input = Search { text: text, name: "", invert: invert };
         failed = input.all(io::STDIN, inout found).is_err();
     }
-    for i in at + 1..args.count {
+    for i in at + 1..args.count() {
         let name = args.at(i);
         let search = Search {
             text: text,
-            name: if args.count > at + 2 { name } else { "" },
+            name: if args.count() > at + 2 { name } else { "" },
             invert: invert,
         };
         match one(name, search, inout found) {

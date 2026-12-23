@@ -11,8 +11,8 @@ pub fn run(argc: Word, argv: Word) -> Word {
     let args = env::args(argc, argv);
     let mut out = io::Out::to(io::STDOUT);
     out.str("trylobite");
-    if args.count > 1 {
-        if args.count > 2 || !args.at(1).same("-a") {
+    if args.count() > 1 {
+        if args.count() > 2 || !args.at(1).same("-a") {
             io::eprint("usage: uname [-a]");
             return 2;
         }
