@@ -10050,9 +10050,19 @@ again for each group it named, which is what its steps went on.
 
 **An id is what the Rust takes for one:** digits, with a `+` before them or
 not, to 4,294,967,295. `login`, `su` and `sshd` still read these files with
-the Rust, so a line must count for both or for neither. One difference is
-left: the Rust drops a CR at a line's end, and this does not, as Unix does
-not.
+the Rust. Two differences are left:
+
+- The Rust drops a CR at a line's end; this does not, and nor does Unix.
+- **One character from U+0080 to U+00FF makes the Rust see no users at all.**
+  It is one tryte on the disk, and the Rust takes the file for UTF-8 and
+  refuses it whole. With an e-acute in a user's full name `su` knows nobody,
+  while these programs read every line. The fault is the Rust's and older
+  than this change, which does not touch it.
+
+**`ps` writes a row at a time and finds the ids once.** Written 243 trytes
+at a time, a row could be cut by what others say on the console; and read
+again for each process, /etc/passwd with 100 users more cost twice what the
+Rust `ps` did.
 
 With `whoami` out of Rust, two tests need another small Rust
 program to build: `test_path_independent_builds.py` and
@@ -10068,7 +10078,7 @@ with nothing typed):
 | | | | `id nobody` | 417,043 | 353,567 |
 | `chown` | 13,906 | 5,973 | `chown nobody small` | 426,334 | 414,456 |
 | | | | `chown 5:6 small` | 336,027 | 333,541 |
-| `ps` | 13,253 | 5,682 | `ps` | 374,356 | 331,341 |
+| `ps` | 13,253 | 5,952 | `ps` | 374,356 | 342,417 |
 
 Each shares the process's own page now, so each takes a page less
 (`tests/test_program_pages.py`).

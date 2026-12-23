@@ -32,12 +32,12 @@ pub fn run(argc: Word, argv: Word) -> Word {
             }
         };
         let gid = known.number(user, users::USER_GID);
-        write(inout out, "uid={}({})", known.number(user, users::UID), name);
+        write(inout out, "uid={}({})", known.number(user, users::ID), name);
         say(inout out, " gid=", groups, gid);
         say(inout out, " groups=", groups, gid);
         let mut at = 0;
         while let Some(row) = groups.next(inout at) {
-            let g = groups.number(row, users::GID);
+            let g = groups.number(row, users::ID);
             if g != gid && groups.lists(row, name) {
                 say(inout out, ",", groups, g);
             }

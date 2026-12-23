@@ -51,9 +51,8 @@ impl Cred {
 // The fields of a line, by number: name:x:uid:gid:gecos:home:shell of a
 // user, name:x:gid:member,member of a group.
 pub const NAME: Word = 0;
-pub const UID: Word = 2;
+pub const ID: Word = 2;
 pub const USER_GID: Word = 3;
-pub const GID: Word = 2;
 pub const MEMBERS: Word = 3;
 
 // The text of /etc/passwd or /etc/group. A line counts if it is no comment
@@ -61,7 +60,7 @@ pub const MEMBERS: Word = 3;
 pub struct Table { text: Vec[Tryte], last: Word }
 
 pub fn users() -> Table { table("/etc/passwd", USER_GID) }
-pub fn groups() -> Table { table("/etc/group", GID) }
+pub fn groups() -> Table { table("/etc/group", ID) }
 
 // The id `s` gives, a number or a user's name; the file is read only for a
 // name.
@@ -158,11 +157,11 @@ impl Table {
         None
     }
 
-    // The first line with the id `n`: field 2, in both files.
+    // The first line with the id `n`.
     pub fn with(self, n: Word) -> Option[Row] {
         let mut at = 0;
         while let Some(row) = self.next(inout at) {
-            if self.number(row, UID) == n {
+            if self.number(row, ID) == n {
                 return Some(row);
             }
         }
@@ -171,7 +170,7 @@ impl Table {
 
     fn id_of(self, name: [Tryte]) -> Option[Word] {
         let row = self.named(name)?;
-        Some(self.number(row, UID))
+        Some(self.number(row, ID))
     }
 
     // Whether the group of `row` lists user `name` as a member.

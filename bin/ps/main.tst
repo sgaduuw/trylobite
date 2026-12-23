@@ -10,26 +10,40 @@ use trystd::io;
 use trystd::io::Out;
 use trystd::os;
 use trystd::users;
-use trystd::users::Table;
+use trystd::users::Row;
 
 pub fn run(_argc: Word, _argv: Word) -> Word {
     let known = users::users();
+    // Each user's id and line, found once: there may be many processes.
+    let mut ids: Vec[(Word, Row)] = Vec::new();
+    let mut at = 0;
+    while let Some(row) = known.next(inout at) {
+        ids.push((known.number(row, users::ID), row));
+    }
     let mut out = Out::to(io::STDOUT);
     out.str("  PID  PPID USER     STATE    PAGES       TIME NAME\n");
     let mut text = String::new();
     for pid in 0..NPROC {
         if let Some(p) = os::process(pid) {
+            // A row is one write, so that what others write to the console
+            // meanwhile does not cut it.
+            let _ = out.flush();
             write(inout out, "{:>5}", pid);
             match p.parent() {
                 Some(n) => write(inout out, "{:>6} ", n),
                 None => out.str("     - "),
             }
-            user(inout text, known, pid);
-            left(inout out, text, 8);
+            match users::cred(pid) {
+                Ok(c) => match ids[..].position(fn(i) i.0 == c.euid()) {
+                    Some(k) => text.append(known.field(ids[k].1, users::NAME)),
+                    None => write(inout text, "{}", c.euid()),
+                },
+                Err(_) => text.append("-"),
+            }
+            left(inout out, inout text, 8);
             out.put(' ');
-            text.clear();
             p.say_state(inout text);
-            left(inout out, text, 7);
+            left(inout out, inout text, 7);
             write(inout out, "{:>6}{:>11} ", p.pages(), p.cpu());
             out.str(if p.name().len() == 0 { "-" } else { p.name() });
             out.put('\n');
@@ -38,23 +52,11 @@ pub fn run(_argc: Word, _argv: Word) -> Word {
     if out.flush().is_ok() { 0 } else { 1 }
 }
 
-// Make `text` the user process `pid` runs as: its name, or its number when
-// /etc/passwd has none.
-fn user(inout text: String, known: Table, pid: Word) {
-    text.clear();
-    match users::cred(pid) {
-        Ok(c) => match known.with(c.euid()) {
-            Some(row) => text.append(known.field(row, users::NAME)),
-            None => write(inout text, "{}", c.euid()),
-        },
-        Err(_) => text.append("-"),
-    }
-}
-
-// `text`, with spaces after it to a width of `width`.
-fn left(inout out: Out, text: String, width: Word) {
+// `text`, with spaces after it to a width of `width`, which leaves it empty.
+fn left(inout out: Out, inout text: String, width: Word) {
     out.str(text[..]);
     for _ in text.len()..width {
         out.put(' ');
     }
+    text.clear();
 }
