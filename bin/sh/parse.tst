@@ -285,7 +285,8 @@ impl Parser {
         let start = self.at;
         let body = self.command()?;
         if let Node::Simple(_) = body.node {
-            return Err(Error::Syntax(name.line, Vec::of("a function's body is a compound command")));
+            let said = "a function's body is a compound command";
+            return Err(Error::Syntax(name.line, Vec::of(said)));
         }
         Ok(Command {
             node: Node::Function(name, Vec::of(self.toks[start..self.at])),

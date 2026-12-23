@@ -46,6 +46,7 @@ use parse::Pipeline;
 use parse::parser;
 use programs::Setting;
 use programs::exchange;
+use programs::not_started;
 use programs::start_program;
 use redirect::close_strays;
 use redirect::park;
@@ -209,7 +210,13 @@ fn leave(inout sh: Shell, sink mut job: Job) {
 }
 
 // Start a pipeline's only command: its status if it ran in the shell.
-fn single(inout sh: Shell, src: [Tryte], cmd: Command, background: bool, inout line: Line) -> Result[Option[Word], Word] {
+fn single(
+    inout sh: Shell,
+    src: [Tryte],
+    cmd: Command,
+    background: bool,
+    inout line: Line,
+) -> Result[Option[Word], Word] {
     match start(inout sh, src, cmd)? {
         Started::Program(pid) => {
             add(inout sh, inout line, pid);
@@ -228,7 +235,13 @@ fn single(inout sh: Shell, src: [Tryte], cmd: Command, background: bool, inout l
 
 // Start two commands or more, then run the one that runs in the shell, if
 // there is one: its status if it is the last.
-fn several(inout sh: Shell, src: [Tryte], cmds: [Command], background: bool, inout line: Line) -> Result[Option[Word], Word] {
+fn several(
+    inout sh: Shell,
+    src: [Tryte],
+    cmds: [Command],
+    background: bool,
+    inout line: Line,
+) -> Result[Option[Word], Word] {
     let r = start_all(inout sh, src, cmds, background, inout line);
     if let Some(end) = line.read_end {
         fd::close(end);
@@ -253,7 +266,13 @@ fn several(inout sh: Shell, src: [Tryte], cmds: [Command], background: bool, ino
     Ok(None)
 }
 
-fn start_all(inout sh: Shell, src: [Tryte], cmds: [Command], background: bool, inout line: Line) -> Result[(), Word] {
+fn start_all(
+    inout sh: Shell,
+    src: [Tryte],
+    cmds: [Command],
+    background: bool,
+    inout line: Line,
+) -> Result[(), Word] {
     // The shell's standard input and output, which the first and last
     // commands get.
     let mark = sh.saves.len();
@@ -403,7 +422,12 @@ fn simple(inout sh: Shell, src: [Tryte], words: [Tok], cmd: Command) -> Result[S
     let got = start_program(sh.vars, args);
     exchange(inout sh.vars.environ, old);
     restore_to(inout sh, mark);
-    Ok(Started::Program(got?))
+    // Said once standard error is the shell's again: it may have been a pipe
+    // that nothing will read.
+    match got {
+        Ok(pid) => Ok(Started::Program(pid)),
+        Err(e) => Err(not_started(args.at(0), e)),
+    }
 }
 
 // A copy of function `name`: one that is running outlives its

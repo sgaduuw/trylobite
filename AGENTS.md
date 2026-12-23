@@ -165,7 +165,7 @@ pipe.
   `/etc/init` names (pipe, network, IP in the repository's `etc/init`,
   which `make` puts on the disk, and all of them when there is no such
   file), then the programs it names, then the shell, `/bin/sh` from
-  the disk (`bin/sh/main.rs`, through the file server, as the programs), as
+  the disk (`bin/sh/main.tst`, through the file server, as the programs), as
   process 7 with the default list; it exits when the shell does, and starts again a
   server that ends (with what needs it), a program or a shell that
   faults, at most `INIT_RETRIES` (3) times each (docs/kernel.md, The
@@ -181,7 +181,7 @@ pipe.
   with it, so `sbin/svcd`'s services go with svcd.
 - **A new program goes in `bin/`, on the disk**, unless another program
   spawns it by number (ping, pong and the servers) or the kernel
-  starts it (init); the shell is one too (`bin/sh/main.rs`). The programs
+  starts it (init); the shell is one too (`bin/sh/main.tst`). The programs
   of `bin/` are Rust, but for those with a `main.tst`, which are Tryst
   (below). A Rust one is `no_std` (detrytus `docs/rust.md`), over **trystd**, the system library in
   `crates/trystd`: a crate every Rust program depends on, with std's
@@ -196,15 +196,16 @@ pipe.
   **A Tryst program** is a `main.tst` with a `pub fn run(argc: Word,
   argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far:
   arguments and environment (`env`), files and directories (`fs`),
-  descriptors and buffered output (`io`), errors in words (`error`),
+  buffered output (`io`), descriptors and pipes (`fd`), errors in words (`error`),
   the machine, its processes and the kernel's log (`os`), users and groups
-  (`users`), the console's keys (`console`), the clocks and the calendar
-  (`time`), starting programs (`process`), signals (`signal`)
+  (`users`), the console's keys and foreground (`console`), the clocks and the calendar
+  (`time`), starting programs, waiting for them and their groups (`process`), signals (`signal`)
   (`bin/hello/main.tst` is a small one, `bin/ls/main.tst` a fuller one). `Vec`, `String`, `Box`, `print` and `write` are Tryst's
   own. `tools/fs.py` builds it with `detrytus tryst --section prog` and
   `lib/tryst-start.s`, with `lib/tryst-brk.s` if it uses the heap,
-  `lib/tryst-write.s` if it uses the print forms, and `lib/tryst-sys2.s`
-  if it makes a call that answers in more than a0, and gives it two crates,
+  `lib/tryst-write.s` if it uses the print forms, `lib/tryst-sys2.s`
+  if it makes a call that answers in more than a0, and `lib/tryst-catch.s`
+  if it catches a signal, and gives it two crates,
   `trystd` and `layout`, the numbers of `include/layout.s`. A program that
   keeps off the heap needs a page less.
   While a program is being ported its directory may have a `main.tst` and

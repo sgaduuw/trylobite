@@ -330,7 +330,7 @@ packet straight back.
 ## What's on the disk
 
 The programs of `/bin` are written in Tryst, but for `fetch`, `host`,
-`login`, `nc`, `passwd`, `ping`, `sh`, `ssh`, `ssh-keygen`, `su`, `tar`,
+`login`, `nc`, `passwd`, `ping`, `ssh`, `ssh-keygen`, `su`, `tar`,
 `vi` and the examples `rfact`, `rmandel`, `rsort`, `rsqrt` and
 `rthreads`, which are in Rust. Those of `/sbin` are in Rust, but for
 `nologin`.

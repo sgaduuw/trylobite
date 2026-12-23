@@ -34,6 +34,16 @@ def outputs(shell, typed: str, disk=None) -> list[str]:
     return lines
 
 
+def test_every_built_in_is_one_that_call_runs():
+    # any_name's list says what is a built-in, and call finds it: a name of
+    # the list alone would run as `.`, the last of call's chain.
+    source = (ROOT / "bin/sh/builtins.tst").read_text()
+    listed = re.search(r'let names = "([^"]+)"', source)[1].split()
+    called = re.search(r"pub fn call\(.*?\n}\n", source, re.S)[0]
+    run = [*re.findall(r'name\.same\("([^"]+)"\)', called), ".", "source"]
+    assert len(listed) == 32 and sorted(listed) == sorted(run)
+
+
 def test_lists_run_in_turn_and_on_status(shell):
     typed = (
         "echo a; echo b\n"
@@ -104,9 +114,8 @@ def test_functions_parameters_and_return(shell):
 def test_functions_nest_to_the_limit_through_compound_commands(shell):
     # Each call goes through { }, while and if, with a redirection: three
     # compound commands, each a pipeline's frames on the shell's stack.
-    # MAX_DEPTH (40) calls must fit in STACK (sh/main.rs) and end with the
-    # limit's message: past the stack is the heap, which nothing guards.
-    # PR 5 of #223 grew the frames, and this ran out at 22.
+    # MAX_DEPTH (sh/shell.tst, 40) calls must fit in the stack the kernel
+    # grows and end with the limit's message.
     typed = (
         "echo > o\n"
         "g() { while true; do if [ $1 -lt 99 ]; then "

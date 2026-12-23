@@ -14,37 +14,38 @@
 // (glob.tst). Variables (vars.tst) are the shell's, or exported:
 // the environment of the programs it starts.
 //
-// Some words are built in (builtins.tst): exit; ls, cat, write, rm,
+// Some words are built in (builtins.tst names them; files.tst, names.tst,
+// test.tst and control.tst hold most of them): exit; ls, cat, write, rm,
 // mkdir, rmdir, cd and pwd, which use the filesystem through the file
 // server; export, unset, env and set; true, false, :, test and [, read,
 // shift, break, continue, return, wait, jobs, fg, bg, kill, . and
 // source, eval.
 // pingpong is a program of the kernel image. Any other word names a
-// program file: a path if it has a slash, else the first file of that
+// program file (programs.tst): a path if it has a slash, else the first file of that
 // name in the directories $PATH lists; a file starting with #! runs
 // the program its first line names.
 //
 // The line is edited as typed (edit.tst): the cursor keys, the Ctrl
-// keys of a Unix shell, a history on up and down, and Tab completion.
+// keys of a Unix shell, a history on up and down, and Tab completion
+// (complete.tst).
 //
 // The console is the console server's. A shell that has no standard
 // input (as init starts it) opens the console as its standard input,
 // output and error, which the programs it starts inherit; one started
 // with them (sh from the shell) keeps its own.
 //
-// At its prompt the shell has job control (run.tst): it leads a
-// process group of its own, starts each job in a new group, and gives
-// the job's group the console's foreground while it waits for it, if
+// At its prompt the shell has job control (jobs.tst): it leads a process
+// group of its own, starts each job in a new group, and gives the job's
+// group the console's foreground while it waits for it, if
 // its standard input is the console (a remote shell's is a connection,
 // sbin/sshd), so that Ctrl-C ends the whole job and Ctrl-Z stops it;
 // at the prompt the console is the shell's, with Ctrl-C a key that
 // drops the line. A stopped job, or one started with &, is listed by
 // `jobs`, and `fg` and `bg` set it going again, in the foreground or
 // not. A script runs without job control: its programs stay in the
-// script's group, the job its own shell started. Its own complaints go to standard error, so they
-// reach the console whatever a command redirects. It catches SIGPIPE,
-// so that a built-in writing to a pipe whose reader has gone carries on,
-// while the programs it starts have SIGPIPE's default.
+// script's group, the job its own shell started. The shell catches
+// SIGPIPE, so that a built-in writing to a pipe whose reader has gone
+// carries on, while the programs it starts have SIGPIPE's default.
 
 mod arith;
 mod builtins;
@@ -67,7 +68,6 @@ mod shell;
 mod test;
 mod vars;
 
-use builtins::copies;
 use edit::Editor;
 use edit::Got;
 use jobs::check_jobs;

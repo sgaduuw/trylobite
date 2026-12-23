@@ -50,29 +50,9 @@ pub fn exchange(inout environ: Environ, sink mut settings: Vec[Setting]) -> Vec[
 }
 
 // Start the program a command names: one of the image's, a path, or a file
-// in one of $PATH's directories, the first that has it. Its process number,
-// or, having said why not, the status that leaves.
+// in one of $PATH's directories, the first that has it. Its process number.
 pub fn start_program(vars: Vars, args: Args) -> Result[Word, Word] {
     let name = args.at(0);
-    let e = match find_and_start(vars, name, args) {
-        Ok(pid) => return Ok(pid),
-        Err(e) => e,
-    };
-    let mut o = complaint();
-    match e {
-        E_NOEXEC => write(inout o, "not a program: {}", name),
-        E_NOENT | E_NOTDIR | E_NOFS | E_NOPROC | E_NAMETOOLONG => {
-            write(inout o, "no such program: {}", name);
-        }
-        E_2BIG => write(inout o, "the environment is too large for {}", name),
-        E_ACCES => write(inout o, "{}: permission denied", name),
-        _ => write(inout o, "cannot start it: {}", e),
-    }
-    let _ = o.line();
-    Err(if e == E_NOEXEC || e == E_ACCES { NOT_STARTED } else { NOT_FOUND })
-}
-
-fn find_and_start(vars: Vars, name: [Tryte], args: Args) -> Result[Word, Word] {
     if name.same("pingpong") {
         return process::spawn_image(PINGPONG);
     }
@@ -102,6 +82,22 @@ fn find_and_start(vars: Vars, name: [Tryte], args: Args) -> Result[Word, Word] {
     Err(last)
 }
 
+// Say why program `name` did not start: the status that leaves.
+pub fn not_started(name: [Tryte], e: Word) -> Word {
+    let mut o = complaint();
+    match e {
+        E_NOEXEC => write(inout o, "not a program: {}", name),
+        E_NOENT | E_NOTDIR | E_NOFS | E_NOPROC | E_NAMETOOLONG => {
+            write(inout o, "no such program: {}", name);
+        }
+        E_2BIG => write(inout o, "the environment is too large for {}", name),
+        E_ACCES => write(inout o, "{}: permission denied", name),
+        _ => write(inout o, "cannot start it: {}", e),
+    }
+    let _ = o.line();
+    if e == E_NOEXEC || e == E_ACCES { NOT_STARTED } else { NOT_FOUND }
+}
+
 // Where the directory of $PATH that starts at `at` ends.
 pub fn dir_end(path: [Tryte], at: Word) -> Word {
     at + path[at..].position(fn(c) c == ':').unwrap_or(path.len() - at)
@@ -128,7 +124,8 @@ fn start_file(path: [Tryte], args: Args) -> Result[Word, Word] {
     let mut words: Vec[Vec[Tryte]] = Vec::new();
     let mut at = 2;
     while at < n && head[at] != '\n' && words.len() < 2 {
-        let end = at + head[at..n].position(fn(c) c == ' ' || c == '\t' || c == '\n').unwrap_or(n - at);
+        let gap = head[at..n].position(fn(c) c == ' ' || c == '\t' || c == '\n');
+        let end = at + gap.unwrap_or(n - at);
         if end > at {
             words.push(Vec::of(head[at..end]));
             at = end;

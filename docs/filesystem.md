@@ -935,7 +935,7 @@ the disk server's descriptor, so its windows are never stale.
 
 ## The shell
 
-`sh` (`bin/sh/main.rs`), which init starts from `/bin/sh` once the disk
+`sh` (`bin/sh/main.tst`), which init starts from `/bin/sh` once the disk
 and file servers are up, has eight file
 built-ins. `ls [DIR]` lists a directory,
 the current one when none is given, leaving out names that start with a dot: a

@@ -93,7 +93,7 @@ def test_pipelines_that_stop_partway_leave_nothing_open(shell):
     # its pipe: a built-in parked before it, or a program started. More of
     # them than the shell has descriptors, so a pipe end left open would
     # be seen by the last line. The shell closes the pipe's ends and a
-    # parked built-in's descriptors on that path itself (sh/run.rs,
+    # parked built-in's descriptors on that path itself (sh/run.tst,
     # stages), not close_strays.
     typed = "pwd | nope\n" * 70 + "hello | nope\n" * 10 + "hello | upper | wc\n"
     out = said(shell, typed)
@@ -106,7 +106,7 @@ def test_a_built_in_short_of_descriptors_leaves_none_open(shell):
     # Blocks that each save two (< and 2>) nest so deep that, after the
     # pipeline's own two saves and its pipe, one spare is left: the
     # built-in takes it, finds no second, and the pipeline stops with it
-    # open. Only close_strays (sh/run.rs) closes it, so the same line fails
+    # open. Only close_strays (sh/redirect.tst) closes it, so the same line fails
     # the same way again; left open, the pipe it needs runs out first.
     depth = (L["NDESC"] - 7) // 2
     line = "hello | pwd | wc"
@@ -146,6 +146,12 @@ def test_ctrl_c_ends_every_program_of_a_pipeline(shell):
     assert out.startswith("$ spin | wc\n")
     assert "0 0 0\n" not in out and out.count("sh: killed") == 2
     assert out.endswith(f"$ hello\n{HELLO}$ \n")
+
+
+def test_why_a_program_did_not_start_is_not_lost_in_a_pipe(shell):
+    # The pipeline stops there, so nothing would read a pipe it was said in.
+    out = said(shell, "nope 2>&1 | cat\n")
+    assert out == "$ nope 2>&1 | cat\nsh: no such program: nope\n$ \n"
 
 
 def test_pipelines_leave_nothing_open(shell):

@@ -18,7 +18,6 @@ use shell::Shell;
 use shell::complaint;
 use shell::fail;
 use shell::say;
-use shell::say_of;
 use test::test;
 use trystd::process;
 

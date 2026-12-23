@@ -138,6 +138,7 @@ PORTED = (
     "bin/mv",
     "bin/printenv",
     "bin/ps",
+    "bin/sh",
     "bin/sleep",
     "bin/sort",
     "bin/spin",

@@ -65,7 +65,11 @@ impl Job {
     // Wait for its programs in turn, up to its end or, with `stops`, until
     // one stops, which stops the job: the signal. `ended` gets the end of
     // each, and whether it is the last's; Err for one that is not there.
-    fn wait[F: FnMut(Result[End, Word], bool)](inout self, stops: bool, inout ended: F) -> Option[Word] {
+    fn wait[F: FnMut(Result[End, Word], bool)](
+        inout self,
+        stops: bool,
+        inout ended: F,
+    ) -> Option[Word] {
         while self.done < self.children.len() {
             let r = wait_child(inout self.children[self.done], stops);
             if let Ok(End::Stopped(sig)) = r {
