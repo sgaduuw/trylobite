@@ -383,11 +383,18 @@ def test_find_goes_on_past_a_directory_it_may_not_read(shell):
 def test_find_stops_once_its_output_fails(shell):
     out = said(shell, "find numbers nope < numbers >&0\n", bin_disk(numbers="x\n"))
     assert out == "$ find numbers nope < numbers >&0\nsh: exit 1\n$ \n"
-    # Nor does it walk on in silence: 20 walks of the disk take 36 million
-    # steps.
+    # Nor does it walk on in silence: 20 walks of the disk take some 34
+    # million steps.
     walks = "find" + " /" * 20 + " < numbers >&0\n"
     out = said(shell, walks, bin_disk(numbers="x\n"), max_steps=10_000_000)
     assert out.endswith("sh: exit 1\n$ \n")
+
+
+def test_find_does_not_complain_after_its_output_failed(shell):
+    # The directory's own path is not written yet when it cannot be read.
+    disk = tree_disk(programs=(ROOT / "tests" / "asuser.rs",))
+    typed = "chmod 700 docs/sub\nasuser 7 7 /bin/find docs/sub < docs/a.txt >&0\n"
+    assert said(shell, typed, disk).endswith(">&0\nsh: exit 1\n$ \n")
 
 
 def test_find_complains(shell):
