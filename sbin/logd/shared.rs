@@ -79,10 +79,13 @@ impl Shared {
         if let Some(i) = state.logs.iter().position(|l| l.name == name) {
             return Some(i);
         }
-        if !trylog::grow(&mut state.logs, 1) {
+        let mut own = Vec::new();
+        if !trylog::grow(&mut state.logs, 1) || !trylog::grow(&mut own, name.len()) {
             return None;
         }
-        state.logs.push(Log { name: String::from(name), rules: self.defaults, queue: Queue::default(), trouble: Trouble::default() });
+        own.extend_from_slice(name.as_bytes());
+        let name = String::from_utf8(own).ok()?;
+        state.logs.push(Log { name, rules: self.defaults, queue: Queue::default(), trouble: Trouble::default() });
         Some(state.logs.len() - 1)
     }
 

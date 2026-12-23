@@ -11,6 +11,8 @@
 //!   burst:N         N lines of 80 bytes in one write
 //!   long:N          a line of N bytes
 //!   eat             take all the memory the machine has left
+//!   soak            leave unfinished lines on many handles, long ones first,
+//!                   until logd has only what it keeps to spare
 //!   logs:N          open, name and write N logs (up to 255), each with a
 //!                   long name; says how many could not be
 //!   bad             a write from no memory of this process
@@ -98,6 +100,21 @@ fn run() -> io::Result<()> {
                     let mut v: Vec<u8> = Vec::new();
                     while v.try_reserve_exact(size).is_ok() {
                         core::mem::forget(core::mem::take(&mut v));
+                    }
+                }
+                Word::ZERO
+            }
+            "soak" => {
+                let path = b"/dev/log\0";
+                let sizes =
+                    [(4000, 6), (2000, 5), (1000, 5), (500, 8), (250, 8), (120, 8), (60, 8), (30, 10), (8, 8)];
+                for (size, times) in sizes {
+                    for _ in 0..times {
+                        let args = [sys::len(path.as_ptr() as usize), word::O_RDWR, Word::ZERO];
+                        if let Ok(new) = sys::FS.call(word::FS_OPEN, &args) {
+                            iocall(new, word::IO_LOGNAME, sys::len(b"soak".as_ptr() as usize), Word::new(4));
+                            write(new, &[b'p'; 4000][..size]);
+                        }
                     }
                 }
                 Word::ZERO

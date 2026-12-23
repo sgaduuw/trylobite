@@ -308,3 +308,29 @@ def test_logd_outlives_a_machine_out_of_memory(shell):
     refused = re.search(r"^logs (\d+)$", console, re.M)
     assert refused and int(refused[1]) > 0, console  # it did run out
     assert texts(made, "a") == ["one", "two"]
+
+
+def test_names_do_not_eat_the_spare_memory(shell):
+    # The list of logs doubles while there is memory, so that the later
+    # names are all that is asked for.
+    console, _ = run(
+        shell,
+        f"logc logs:130 {SETTLE} eat soak logs:255 {SETTLE}\nls /dev\n",
+        steps=1_900_000_000,
+    )
+    assert console.split("$ ls /dev\n")[1].startswith("0 log\n"), console
+
+
+def test_a_long_rotation_fits_the_spare_memory(shell):
+    files = {f"var/log/k/{i}": "old\n" for i in range(1, 200)}
+    files["var/log/k/current"] = "x" * 1000 + "\n"
+    console, made = run(
+        shell,
+        "logc open name:k set:1,243,-1,-1 "
+        + "many:40 sleep:200000 " * 2
+        + "eat soak many:40 sleep:200000\nls /dev\n",
+        files=files,
+        steps=2_900_000_000,
+    )
+    assert console.split("$ ls /dev\n")[1].startswith("0 log\n"), console
+    assert len(numbers(made, "k")) > 201  # it was rotated

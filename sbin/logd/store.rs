@@ -223,16 +223,28 @@ fn rotated(dir: &str) -> io::Result<Vec<Word>> {
 }
 
 /// Delete the rotated files of a log that are past their count or their
-/// age. One that cannot be is said, and is no reason to keep the others,
-/// or to stop writing.
+/// age. That one cannot be is no reason to keep the others, or to stop
+/// writing. Only the first is said: in logd's own log a line for each
+/// could fill `current`, and so bring on the next sweep.
 fn sweep(shared: &Shared, name: &str, rules: &Rules) {
     let dir = [ROOT, "/", name].concat();
     let now = SystemTime::now().unix_seconds();
-    let all = rotated(&dir).unwrap_or_default(); // none: not written yet
+    let mut said = false;
+    let mut say = |path: &str, e: io::Error| {
+        if !said {
+            shared.say(&[path, ": ", e.description()]);
+        }
+        said = true;
+    };
+    let all = match rotated(&dir) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return, // not written yet
+        Err(e) => return say(&dir, e),
+        Ok(all) => all,
+    };
     for n in all {
         let path = [&dir, "/", &decimal(n)].concat();
         if let Err(e) = delete_expired(&path, n, now, rules) {
-            shared.say(&[&path, ": ", e.description()]);
+            say(&path, e);
         }
     }
 }

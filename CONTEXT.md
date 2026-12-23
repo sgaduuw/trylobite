@@ -9898,7 +9898,7 @@ has no threads, locks, file calls or calendar yet, and logd needs all four.
 - **Memory is asked for with some to spare.** A `push` that finds none
   ends the program, and init does not restart one that exits. So whatever
   a caller can make grow goes through `trylog::grow`, which first checks
-  that 4 KiB would be left. The heap keeps what it has, so those stay
+  that 8 KiB would be left. The heap keeps what it has, so those stay
   there for the paths and lists logd and trystd make without asking.
 - **After a dropped line, every later one is dropped** until the writer
   takes the queue. The gap is then in one place, and the count can stand
