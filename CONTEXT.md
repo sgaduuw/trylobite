@@ -7573,7 +7573,8 @@ it. The rule, in `docs/roadmap.md`:
 - **Rust wherever it works,** including the five servers still in
   assembly (`init`, `consd`, `piped`, `netd`, `diskd`), which move to
   Rust as ipd did (#194). Trice would port them faster but give up the
-  safety Rust was kept for.
+  safety Rust was kept for. (Superseded 2026-12-23, see "The assembly
+  servers go straight to Tryst": they skip Rust.)
 - **Trice where Rust is a poor fit but a compiler still beats hand
   assembly:** the speed leaves Rust calls into (`servers/fsd/fs_find.s` first, as a
   pilot), which are assembly only because Rust was slow on the binary
@@ -8529,7 +8530,8 @@ language"). `docs/roadmap.md` follows:
   `docs/rust-subset.md` and checked by host rustc. The trynum migration
   (#223, #224) continues, since ternary-shaped Rust is what porting
   needs. Trice keeps the speed leaves until Tryst can take them, and the
-  servers in assembly still move to Rust first (#226).
+  servers in assembly still move to Rust first (#226). (Superseded
+  2026-12-23, see "The assembly servers go straight to Tryst".)
 
 ### 2026-12-13 · Only the file server may use the disk (#275)
 
@@ -10247,5 +10249,6 @@ and faster than its Rust was, so a Rust port of these five would be about
 **What does not change.** One server for each pull request, smallest first
 (`diskd`, `netd`, `piped`, `consd`, `init`), and each keeps its protocol
 exactly: the messages, the error answers and the signals, held by the tests
-that cover it today. The IP server moves to Tryst from its Rust. What only
+that cover it today. The IP server moves to Tryst from its Rust, once
+Tryst has an octet layer to read its frames with (#371). What only
 assembly can do in a server's start stays assembly, as in `servers/fsd`.
