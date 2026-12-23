@@ -9,7 +9,7 @@ import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 from tests.test_logd import LINE, NOON
-from tools.fs import Filesystem
+from tools.fs import Filesystem, L
 
 SVCSAY = ROOT / "tests" / "svcsay.rs"
 SVCSET = ROOT / "tests" / "svcset.rs"
@@ -187,10 +187,13 @@ def test_one_log_over_starts(shell):
 
 def test_a_service_cannot_change_its_logs_rules(shell):
     # It holds the descriptor svcd set them on.
-    console, fs = boot(shell, {"sly": "svcset\nlog.size=1\nlog.keep=2\n"})
+    console, fs = boot(shell, {"sly": "svcset\nlog.size=1\nlog.keep=99\n"})
+    full = len(fs.listdir("var/log/sly")) - 1
+    assert full > 1  # still 1 KiB a file, and all of them kept
+    oldest = texts(fs, "sly", str(full))
+    assert oldest[:2] == [f"set {L['E_INVAL']}", "a line of the service's, 1"]
     assert texts(fs, "sly")[-1] == "a line of the service's, 100"
     assert "a line of the service's" not in console
-    assert sorted(n for n, _ in fs.listdir("var/log/sly")) == ["1", "2", "current"]
 
 
 def test_a_service_called_logd_does_not_write_logds_own_log(shell):

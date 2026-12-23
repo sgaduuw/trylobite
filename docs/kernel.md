@@ -2409,7 +2409,8 @@ a handle of its own, and several may name the same log.
 
 A read is `E_BADF`. The rules are the log's, not the handle's, and the
 last `IO_LOGSET` holds. A handle sets them once: svcd does, and then gives
-it to a service, which so cannot lift its own limits. `LOG_DEFAULT` (−1) in any word is its default;
+it to a service, which so cannot lift its own limits (one that runs as
+root can still open `/dev/log` itself). `LOG_DEFAULT` (−1) in any word is its default;
 a value out of range is said on the console, and is the default too:
 
 | Word | Is | Range | Default |

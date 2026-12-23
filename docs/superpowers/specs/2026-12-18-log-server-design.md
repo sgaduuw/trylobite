@@ -149,7 +149,7 @@ Eelco chose 1 (2026-12-18).
 ### trystd's part
 
 - **`trystd::log::open(name) -> io::Result<File>`** opens `/dev/log` and sends `IO_LOGNAME`, for a program that keeps its own log. This is the "register" step.
-- **`trystd::log::set(&File, size, keep, age)`** sends `IO_LOGSET`.
+- **`trystd::log::set(&File, size, keep, age)`** sends `IO_LOGSET`, which an open takes once.
 
 ### logd's own messages
 

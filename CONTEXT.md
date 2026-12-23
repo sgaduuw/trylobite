@@ -9992,7 +9992,9 @@ lends it to the spawn as svcd's own standard output and error.
   2 only, and logd hears `NOTE_CLOSED` when the last process with it ends.
 - **A handle's rules are set once** (logd). The service holds the very
   handle svcd set them on, so one that is broken into could else lift its
-  limits and fill the disk. Once, not "root only", for sshd is root.
+  limits and fill the disk. Once, not "root only", so that it holds for
+  the handle whoever has it; a service that is root, as sshd, can still
+  open `/dev/log` anew.
 - **A service called `logd` has no log:** it would write in logd's own.
 - **svcd kills itself if it cannot take 1 and 2 back,** as with its groups:
   its messages would go to a service's log for good.
@@ -10009,5 +10011,5 @@ detrytus-site relies on for httpd.
 
 **Left out.** A new descriptor for the services that outlive a logd.
 
-**Tests.** `tests/test_svcd_log.py`, with `tests/svcsay.rs` as the
-service; the keys in `tests/test_svcd.py`, with `tests/svcparse.rs`.
+**Tests.** `tests/test_svcd_log.py`, with `tests/svcsay.rs` and
+`tests/svcset.rs` as the services; the keys in `tests/test_svcd.py`, with `tests/svcparse.rs`.
