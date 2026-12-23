@@ -9,6 +9,8 @@ import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 from tests.test_clock import NOW
+from tests.test_logd import log, texts
+from tools.fs import Filesystem
 
 NTPSD = ROOT / "tests" / "ntpsd.rs"
 
@@ -18,12 +20,12 @@ def shell():
     return assemble_file(ROOT / "shell.s")
 
 
-def session(shell, typed: str, etc_init: str | None = None) -> str:
+def session(shell, typed: str, etc_init: str | None = None, disk=None) -> str:
     """What the shell said to typed, the kernel's messages left out."""
     result = run_image(
         shell,
         input=typed,
-        disk=bin_disk(programs=(NTPSD,), etc_init=etc_init),
+        disk=disk or bin_disk(programs=(NTPSD,), etc_init=etc_init),
         link="loop",
         clock=NOW,
         ram_pages=729,  # Rust programs beside the shell's
@@ -134,3 +136,56 @@ def test_ntpd_steps_the_clock_back(shell):
     ), out
     # The test machine boots at 01:30 (test_ntpd_asks_..., date +%T).
     assert re.search(r"\$ date \+%T\n00:30:\d\d\n", out), out
+
+
+LOGGED = "pipe\nnet\nip\ndevice log /sbin/logd\n"
+
+
+def logged(shell, typed: str, daemons: str) -> tuple[str, Filesystem]:
+    """What the shell said, and the disk, with logd before `daemons`."""
+    disk = bin_disk(programs=(NTPSD,), etc_init=LOGGED + daemons)
+    out = session(shell, typed, disk=disk)
+    return out, Filesystem.load(disk[0])
+
+
+STEPPED = r"ntpd: clock stepped by \+3600\.[0-4]\d{5} s \(10\.0\.0\.2\)"
+
+
+def test_ntpd_keeps_a_log(shell):
+    out, fs = logged(shell, "sleep 5000000\n", "/bin/ntpsd 3600\n/sbin/ntpd 10.0.0.2\n")
+    [(when, _, _, text)] = log(fs, "ntpd")
+    assert re.fullmatch(STEPPED, text)
+    # By the clock it had just set: the machine boots at 01:30.
+    assert re.search(r"T02:30:\d\d\.", when), when
+    assert "ntpd:" not in out, out
+
+
+def test_ntpd_logs_that_nobody_answers(shell):
+    # Once, after the third round, 64 s after the one before.
+    out, fs = logged(shell, "sleep 300s\n", "/sbin/ntpd 10.0.0.9\n")
+    assert texts(fs, "ntpd") == ["ntpd: 10.0.0.9: timed out"]
+    assert "ntpd:" not in out, out
+
+
+def test_ntpds_next_line_finds_a_new_logd(shell):
+    # The server leaves after the first round; the next, 1,024 s later, and
+    # the two after it, 64 s apart, find nobody.
+    out, fs = logged(
+        shell,
+        "sleep 5000000\nkill -9 7\nsleep 1300s\nps\n",
+        "/bin/ntpsd 3600\n/sbin/ntpd 10.0.0.2\n",
+    )
+    logds = re.findall(r"^ *(\d+) .*\blogd\b", out, re.M)
+    assert logds and logds != ["7"], out  # 7 was logd, and it is another now
+    first, second = texts(fs, "ntpd")
+    assert re.fullmatch(STEPPED, first) and second == "ntpd: 10.0.0.2: no answer"
+    assert "ntpd:" not in out, out
+
+
+def test_what_is_typed_is_answered_where_it_was(shell):
+    out, fs = logged(
+        shell, "ntpsd 3600 | ntpd -n 10.0.0.2\nntpsd 3600 | ntpd 10.0.0.2\n", ""
+    )
+    assert "\n10.0.0.2: offset +3600." in out, out
+    assert "\nntpd: setting the clock: not allowed\nsh: exit 1\n" in out, out
+    assert fs.lookup("var/log/ntpd") is None
