@@ -1,8 +1,9 @@
-"""The network server (servers/netd/netd.s): it drives the network device
+"""The network server (tryst/netd, servers/netd/netd.s): it drives the network device
 (detrytus platform.md, The network device) and gives frames to and takes
 them from its clients. A frame is octets, one per tryte. The tests give
 the device a loopback link, which hands every frame sent straight back."""
 
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from tests import kernel
 from tests.kernel import EXIT, OPEN_NET, ROOT, exit_with, start, wait_for
 from tests.kernel import run as run_kernel
 from tests.test_files import L, report, said
-from tools import fs
+from tools import fs, server
 
 PAYLOAD = "hello, wire"
 FRAME_LEN = 14 + len(PAYLOAD)
@@ -506,44 +507,42 @@ def test_a_listener_alone_does_not_keep_the_machine_on():
     assert "all processes exited" in result.console, result.console
 
 
-# netd's failed reply (nt_rx): a reader that ends after its frame is
-# copied out but before its answer never had it, so the frame stays for
-# the next reader. Nothing lands a kill between the copy and the reply,
-# so this runs a copy of netd that kills its first reader there: the
+# netd's failed reply (give_frame, tryst/netd/lib.tst): a reader that ends
+# after its frame is copied out but before its answer never had it, so the
+# frame stays for the next reader. Nothing lands a kill between the copy
+# and the reply, so this runs a netd that kills its first reader there: the
 # reply then fails as it does for a reader that ended on its own.
-ANSWER = """        bnez  a0, 2f
-        li    a0, SYS_REPLY
-        mv    a1, s0
-        mv    a2, s3
-        sys
-"""
-KILL_FIRST_READER = """        bnez  a0, 2f
-        lw    t0, nt_killed
-        bnez  t0, 7f
-        li    t0, 1
-        sw    t0, nt_killed
-        li    a0, SYS_KILL             # the reader ends between copy and reply
-        mv    a1, s0
-        li    a2, KILL_ANY             # any process it may signal
-        li    a3, SIGKILL
-        sys
-7:      li    a0, SYS_REPLY
-        mv    a1, s0
-        mv    a2, s3
-        sys
+ANSWER = "sys::reply(who, length) != 0"
+KILL_FIRST_READER = """
+static mut KILLED: Word = 0;
+
+// The reader ends between copy and reply, if it is the first.
+fn reply_to_killed(who: Word, length: Word) -> Word {
+    // SAFETY: one thread, and the call names no memory.
+    unsafe {
+        if KILLED == 0 {
+            KILLED = 1;
+            // KILL_ANY: any process it may signal.
+            builtin::sys(layout::SYS_KILL, who, layout::KILL_ANY, layout::SIGKILL);
+        }
+    }
+    sys::reply(who, length)
+}
 """
 
 
 def netd_killing_its_first_reader() -> Path:
-    text = (ROOT / "servers" / "netd" / "netd.s").read_text()
-    assert text.count(ANSWER) == 1, "servers/netd/netd.s has changed"
-    assert text.count('nt_name: .string "net"') == 1, "servers/netd/netd.s has changed"
-    text = text.replace(ANSWER, KILL_FIRST_READER).replace(
-        'nt_name: .string "net"', 'nt_killed: .word 0\nnt_name: .string "net"'
+    where = Path(tempfile.mkdtemp(dir=kernel._WORK))
+    shutil.copytree(ROOT / "tryst" / "netd", where / "tryst" / "netd")
+    lib = where / "tryst" / "netd" / "lib.tst"
+    text = lib.read_text()
+    assert text.count(ANSWER) == 1, "tryst/netd/lib.tst has changed"
+    lib.write_text(
+        text.replace(ANSWER, "reply_to_killed(who, length) != 0") + KILL_FIRST_READER
     )
-    path = Path(tempfile.mkdtemp(dir=kernel._WORK)) / "netd.s"
-    path.write_text(text)
-    return path
+    # netd.s includes the section beside it.
+    server.build("netd", where / "netd-tryst.s", root=where)
+    return shutil.copy(ROOT / "servers" / "netd" / "netd.s", where / "netd.s")
 
 
 def test_a_frame_whose_reader_ends_before_its_answer_stays(monkeypatch):

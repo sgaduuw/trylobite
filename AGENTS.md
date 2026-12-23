@@ -35,13 +35,13 @@ unclear, that is a detrytus change, made there, not worked around here.
 ```sh
 tools/install-detrytus
 uv sync
-make kernel      # kernel/trykern.s, the IP server's Rust (servers/ipd/ipd-rust.s) and the Tryst servers (servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s)
+make kernel      # kernel/trykern.s, the IP server's Rust (servers/ipd/ipd-rust.s) and the Tryst servers (servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s)
 uv run pytest    # builds both itself first
 FSD_CHECKS=1 make kernel     # the fsd with its debug asserts in (Fs::settle's counts)
 FSD_CHECKS=1 uv run pytest   # the tests against that fsd (CI's fsd-checks job runs the file system's)
 uv run ruff check tests tools
 uv run ruff format --check tests tools
-make tryst-test  # tryst/tryfs (crates/tryfs in Tryst), tryst/fsd (its file server) and tryst/diskd (the disk server), their tests built by detrytus tryst and run on the emulator
+make tryst-test  # tryst/tryfs (crates/tryfs in Tryst), tryst/fsd (its file server), tryst/diskd (the disk server) and tryst/netd (the network server), their tests built by detrytus tryst and run on the emulator
 detrytus run demo.s --ram-pages 81
 make BLOCKS=243  # disk.img: the kernel in its boot blocks, bin/ in /bin, sbin/ in /sbin (Makefile)
 printf 'hello\nls bin\necho a b | upper\nexit\n' | detrytus run --max-steps 18000000 --input - --disk disk.img
@@ -347,7 +347,9 @@ pipe.
   deadlock. Blocks reach other processes as disk calls (`IO_READ`,
   `IO_WRITE` on its descriptor, tests write `CALL_DISK` and pass `disk_server=True`),
   copied between windows; only a program in the kernel image may drive
-  a device, since DMA can write any page.
+  a device, since DMA can write any page. The network server is made the
+  same way: `tryst/netd`, started by `servers/netd/netd.s` (labels `nt_`,
+  the section's `nt$`).
 - **The console is the console server's**, `servers/consd/consd.s` (labels
   `cn_`): programs read and print through it (`CN_GETC`, `CN_WRITE`;
   tests write `CALL_CONSOLE` or `GETC` and pass `console=True`), and it
