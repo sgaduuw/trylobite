@@ -25,8 +25,9 @@ pub fn run(_argc: Word, _argv: Word) -> Word {
     let mut text = String::new();
     for pid in 0..NPROC {
         if let Some(p) = os::process(pid) {
-            // A row is one write, so that what others write to the console
-            // meanwhile does not cut it.
+            // A row of at most io::CHUNK is one write, so that what others
+            // write to the console meanwhile does not cut it. A longer one
+            // takes a user name of some 200 trytes.
             let _ = out.flush();
             write(inout out, "{:>5}", pid);
             match p.parent() {

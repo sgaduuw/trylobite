@@ -10060,9 +10060,16 @@ the Rust. Two differences are left:
   than this change, which does not touch it.
 
 **`ps` writes a row at a time and finds the ids once.** Written 243 trytes
-at a time, a row could be cut by what others say on the console; and read
-again for each process, /etc/passwd with 100 users more cost twice what the
-Rust `ps` did.
+at a time, a row could be cut by what others say on the console. Now only
+one over 243 can, which takes a user name of some 200. Going through
+/etc/passwd again for each process cost less while they all ran as root, on
+its first line, and far more when they did not. Steps, with 100 users more:
+
+| `ps` | Rust | again for each | once |
+| --- | ---: | ---: | ---: |
+| all root's | 736,513 | 347,131 | 527,512 |
+| and 12 jobs of the last user | 935,678 | 3,238,794 | 744,483 |
+
 
 With `whoami` out of Rust, two tests need another small Rust
 program to build: `test_path_independent_builds.py` and
