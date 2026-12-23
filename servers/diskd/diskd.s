@@ -40,6 +40,26 @@ dk_receive:
         sw    a4, 9(t0)
         sw    a5, 12(t0)
         ret
+
+# The two accesses that hand the disk's pages and its scatter list over, each with
+# its fence: a device reads and writes RAM for a command, and only a fence
+# orders a hart's own RAM accesses against its registers (detrytus isa.md
+# 5.5, platform.md Ordering). They are here since Tryst has no fence of
+# its own for device accesses.
+#
+# dk_command(register, value): give the device a command, after every
+# access to RAM before it.
+dk_command:
+        fence rw, o
+        sw    a1, 0(a0)
+        ret
+
+# dk_status(register): how a command went, before every access to RAM
+# after it.
+dk_status:
+        lw    a0, 0(a0)
+        fence i, rw
+        ret
         .nocompress
 
         .include "diskd-tryst.s"

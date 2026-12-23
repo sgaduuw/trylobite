@@ -26,6 +26,10 @@ use layout::V_DEVICE;
 // five words at `out`.
 extern fn nt_receive(out: *mut Word) -> Word;
 
+// A command's store and a status's load, with their fences.
+extern fn nt_command(register: *mut Word, value: Word);
+extern fn nt_status(register: *const Word) -> Word;
+
 // The centre of the device's page of registers, where SYS_DRIVE maps it.
 const REGS: Word = V_DEVICE + PAGE * (SRC_NET - 1);
 
@@ -44,6 +48,21 @@ pub fn set_register(at: Word, value: Word) {
     // and NET_RX_SIZE, which name window 1, where no Tryst value is, and
     // nothing else (lib.tst).
     unsafe { *((REGS + at) as *mut Word) = value; }
+}
+
+// Give the device a command, in the register at `at`: it finds in RAM all
+// that was stored there before. A command goes no other way.
+pub fn command(at: Word, value: Word) {
+    // SAFETY: as set_register's.
+    unsafe { nt_command((REGS + at) as *mut Word, value); }
+}
+
+// The status register at `at`. Of a command that is done, what the device
+// wrote is in RAM for any load after this, and what it read may be written
+// over. A status is read no other way.
+pub fn status(at: Word) -> Word {
+    // SAFETY: as register's.
+    unsafe { nt_status((REGS + at) as *const Word) }
 }
 
 // The next message: who sent it, and its five words.

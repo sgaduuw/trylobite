@@ -1185,6 +1185,14 @@ while the disk works, and starts them in turn. Run with `detrytus run
 --disk FILE --disk-blocks N`; the file keeps what was written for the
 next run.
 
+A driver's memory and its device's registers are ordered only by fences
+(detrytus isa.md 5.5): `fence rw, o` before a command's store, so that the
+device finds in RAM what the driver put there, and `fence i, rw` after the
+load of a status that says a command is done, before the driver touches
+that memory again. The disk server and the network server each have one
+function for either access, with its fence (`dk_command`, `dk_status`,
+`nt_command`, `nt_status`), and make those accesses no other way.
+
 ## The network
 
 The network device (detrytus `docs/platform.md`, page −16) belongs to a
