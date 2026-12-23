@@ -13,10 +13,10 @@
 // What differs from the Rust:
 // - The Rust compares two `State`s, maps of every path to its contents;
 //   these walk two mounts side by side (common.tst's `same_state`).
-// - A test keeps to a MemStore's four disks (mem.tst): each mount is onto
-//   one of two filesystems kept for it (`mount_onto`), and each disk a
-//   cut leaves is copied onto the second (`cut_run`), where the Rust
-//   makes a store afresh from an image each time.
+// - Each mount is onto one of two filesystems a test keeps for it
+//   (`mount_onto`), and each disk a cut leaves is copied onto the second
+//   (`cut_run`), where the Rust makes a store afresh from an image each
+//   time.
 // - The ops are an enum of the three this file runs, each written out
 //   (`apply`); a name the Rust makes with `format!` is made by
 //   `numbered`.

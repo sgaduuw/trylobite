@@ -9,9 +9,11 @@
 // build as one image, and its tests run in the order of the `mod`
 // items below. tests.rs's two longest tests, its sweeps, are a second
 // image (sweeps_image.tst), model_tests.rs's test a third
-// (model_image.tst), and power.rs's tests of its script of ops but the
-// torn superblocks' (power_script.tst) a fourth (power_image.tst), run
-// beside this one, so that no image takes much longer than the sweeps.
+// (model_image.tst), power.rs's tests of its script of ops but the torn
+// superblocks' (power_script.tst) a fourth (power_image.tst), and
+// reserve_tests.rs's longest (reserve_size.tst) a fifth
+// (reserve_image.tst), run beside this one, so that no image takes much
+// longer than the sweeps.
 // The Rust tests not carried are in STAGE3.md, with what each needs.
 //
 // layout.tst is include/layout.s's numbers, each a Word, or a DWord

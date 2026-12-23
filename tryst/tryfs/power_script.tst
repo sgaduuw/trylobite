@@ -170,8 +170,7 @@ fn the_last_but_one_tree_survives_a_cut_in_the_next_commit() {
 // whole: with the newest tree damaged, the mount falls back to it.
 //
 // The disk the first cut leaves is held on `newest`'s disk, which is
-// made again from `prev` for each first cut: the four disks are `prev`,
-// `newest`, `run` and `view`.
+// made again from `prev` for each first cut.
 #[test]
 fn a_reboot_between_two_cuts_keeps_the_fallback() {
     let mut runs = 0;

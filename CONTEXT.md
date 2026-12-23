@@ -9446,14 +9446,16 @@ the way:
   disk: a store whose disk a newer one took stops at its next write,
   load or flush. Its `word` is deliberately not checked, for speed (a
   check there cost about 40% more steps), so a slot loaded before the
-  disk was taken still reads the newer store's block silently.
+  disk was taken still reads the newer store's block silently. (Until
+  2026-12-23, "A MemStore owns its blocks".)
 - The checker keeps what its walk finds in fixed tables, 6,561 rows of
   each kind, and stops, naming the limit, past them. Its messages are
   written as code points (`check::Text`), the same characters the Rust
   writes; which characters a name's `{:?}` writes as `\u{...}` comes
   from Rust's Unicode tables, in `escape.tst`, written by
   `tools/escape-tst.rs`.
-- Four test images, run side by side by `make -j tryst-test`, so that
+- Four test images (five since 2026-12-23, with the reserve's sizing),
+  run side by side by `make -j tryst-test`, so that
   none takes much longer than the sweeps: lib.tst's (every module's
   tests but these three), the sweeps' (sweeps_image.tst, tests.rs's two
   longest), the model test's (model_image.tst) and the power script's
@@ -9470,11 +9472,12 @@ views: Tryst has no usize, so there is nothing to convert.
 disk image file, little-endian i16s, and Tryst has no binary data to
 read one from, nor a MemStore an image file. The reserve's
 sizing on a 7,000-block disk, past a MemStore's: it waits for a disk
-sized at run time, the heap's (STAGE3.md). The power tests that run the
+sized at run time, the heap's (carried 2026-12-23, "A MemStore owns its
+blocks"). The power tests that run the
 Rust's script of ops are carried: the Rust holds the script's 25 images
 and each state as a map of paths to contents, but each test reads only
 the image before an op and the one after it, so here the images roll on
-the four disks and two mounts are compared by walking both trees.
+the disks a test keeps and two mounts are compared by walking both trees.
 
 **Tests.** `make tryst-test`: the carried tests on the emulator, the
 panic programs, and the carried-or-listed check.
@@ -9937,3 +9940,37 @@ written, goes with it.
 **Tests.** `cargo test` in `crates/trylog`; `tests/test_logd.py`, with
 `tests/logc.rs` as the client, reads `/var/log` off the disk when the
 machine has stopped. `tests/rcaller.rs` is for the caller's process.
+
+### 2026-12-23 · A MemStore owns its blocks
+
+The Tryst tests' store (`tryst/tryfs/mem.tst`) was a handle to one of
+four fixed static disks of at most 729 blocks, from before Tryst had a
+heap. It now holds its blocks as the Rust's does, each in a `Box`, so a
+disk is any size and a test holds as many as it has memory for.
+
+- **The stale-store check is gone with what it was for.** No store can
+  take another's disk, so the turns, the panic at a stale store's next
+  use and `panic_stale_discard.tst` went, and so did every `unsafe` in
+  the file. `word`, which skipped the check for speed, has nothing left
+  to skip.
+- **The reserve's sizing is carried**, the last test that waited for
+  this: `reserve_size.tst`, a 7,000-block disk in an image of its own
+  (`reserve_image.tst`). Its twelve peaks are the Rust's, figure for
+  figure (the ones include/layout.s cites), run 2026-12-23.
+- **The memory needs nothing said.** The new image has two disks of
+  7,000 pages at once, the one the calls start from and the copy a call
+  is tried on; `detrytus run` gives 59,049 pages by default.
+
+**Measured**, `detrytus run --stats`, detrytus 4b53dc1, the same tests
+with the same output but for the last row:
+
+| Image | Static disks, steps | Heap, steps |
+| --- | ---: | ---: |
+| lib.tst | 47,258,856,409 | 40,420,108,289 |
+| sweeps_image.tst | 74,245,608,806 | 61,890,673,279 |
+| model_image.tst | 46,600,548,819 | 43,185,069,415 |
+| power_image.tst | 46,896,392,939 | 39,573,466,182 |
+| reserve_image.tst | | 26,932,369,702 |
+
+The file server's section and its tests compile to the same bytes: they
+use the crate, not this store.
