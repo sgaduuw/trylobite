@@ -10,18 +10,20 @@
 #                  (root's, each in its user's group, mode 640, without
 #                  svc.disabled); var/www, httpd's default site (root's,
 #                  755 and 644), in /var/www; and kernel/trykern.s,
-#                  servers/ipd/ipd-rust.s, servers/fsd/fsd-tryst.s and
-#                  servers/diskd/diskd-tryst.s, the compiled parts of the
-#                  kernel, the IP server, the file server and the disk server
+#                  servers/ipd/ipd-rust.s, servers/fsd/fsd-tryst.s,
+#                  servers/diskd/diskd-tryst.s and servers/netd/netd-tryst.s,
+#                  the compiled parts of the kernel, the IP server, the file
+#                  server, the disk server and the network server
 #   make kernel    kernel/trykern.s and servers/ipd/ipd-rust.s, the kernel's
 #                  and the IP server's Rust (tools/kernel.py, tools/server.py),
-#                  and servers/fsd/fsd-tryst.s and
-#                  servers/diskd/diskd-tryst.s, the file server and the disk
-#                  server in Tryst (tryst/fsd, tryst/diskd, tools/server.py),
-#                  which servers/fsd/fsd.s and servers/diskd/diskd.s
-#                  include, then assemble demo.s and say how much room the
-#                  kernel's code and data have left (tools/room.py): a kernel
-#                  that has outgrown its pages fails here
+#                  and servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s
+#                  and servers/netd/netd-tryst.s, the file server, the disk
+#                  server and the network server in Tryst (tryst/fsd,
+#                  tryst/diskd, tryst/netd, tools/server.py), which each
+#                  one's own .s in servers/ includes, then assemble demo.s and
+#                  say how much room the kernel's code and data have left
+#                  (tools/room.py): a kernel that has outgrown its pages
+#                  fails here
 #   make run       boot disk.img: detrytus' boot ROM loads the kernel from
 #                  it (NET=user by default)
 #   make benchmark time the emulator sorting 10,000 lines on disk.img
@@ -40,22 +42,25 @@
 #                  model_image.dti, power_image.dti and
 #                  reserve_image.dti (detrytus tryst --test), its
 #                  programs that must panic, panic_*.dti, and the file
-#                  server's and the disk server's, tryst/fsd/tests.dti and
-#                  tryst/diskd/tests.dti
+#                  server's, the disk server's and the network server's,
+#                  tryst/fsd/tests.dti, tryst/diskd/tests.dti and
+#                  tryst/netd/tests.dti
 #   make tryst-test run those on the emulator: the port of crates/tryfs to
 #                  Tryst, its tests carried from the Rust (tryst/tryfs/lib.tst),
 #                  each program that must panic (tools/tryst-panics), and the
-#                  Tryst servers' tests (tryst/fsd/tests.tst and
-#                  tryst/diskd/tests.tst);
+#                  Tryst servers' tests (tryst/fsd/tests.tst,
+#                  tryst/diskd/tests.tst and tryst/netd/tests.tst);
 #                  make -j runs the images side by side. And check that
 #                  every Rust test is carried or listed in
 #                  tryst/tryfs/STAGE3.md (tools/tryst-carried)
 #   make tryst-escape check that tryst/tryfs/escape.tst is what
 #                  tools/escape-tst.rs writes (needs rustc)
 #   make clean     remove disk.img, kernel/trykern.s, servers/*/*-rust.s,
-#                  servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s, and
-#                  the Tryst tree's layout.tst, images and escape-tst, and
-#                  tryst/fsd/tests.s and tests.dti and tryst/diskd/tests.dti
+#                  servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s,
+#                  servers/netd/netd-tryst.s, and the Tryst tree's
+#                  layout.tst, images and escape-tst, and tryst/fsd/tests.s
+#                  and tests.dti, tryst/diskd/tests.dti and
+#                  tryst/netd/tests.dti
 #   make clean-rust remove this checkout's Rust build directories in the
 #                  temporary directory (1.9 GB: run it before removing a
 #                  worktree; tools/clean-rust)
@@ -89,9 +94,9 @@
 # against that server too. Building the Rust programs needs rustup,
 # which installs the Rust that rust-toolchain.toml pins
 # (tools/toolchain.py), and so does the kernel: build kernel/trykern.s,
-# servers/ipd/ipd-rust.s, servers/fsd/fsd-tryst.s and
-# servers/diskd/diskd-tryst.s (make kernel) before assembling shell.s or
-# demo.s.
+# servers/ipd/ipd-rust.s, servers/fsd/fsd-tryst.s,
+# servers/diskd/diskd-tryst.s and servers/netd/netd-tryst.s (make kernel)
+# before assembling shell.s or demo.s.
 # tools/fs.py builds tools/rust/tryfs, the host's disk tool, with cargo,
 # and stamps what it makes 2026-01-01 (TRYFS_TIME, #304): the same tree
 # builds the same disk.img on any day.
@@ -108,9 +113,10 @@ IPD_RUST := servers/ipd/ipd-rust.s
 IPD_SOURCES := $(shell find servers/ipd crates/trysys crates/trynum -type f -not -path '*/target/*' -not -name '*.s') crates/trystd/build.rs include/layout.s lib/rust-sys.s
 FSD_TRYST := servers/fsd/fsd-tryst.s
 DISKD_TRYST := servers/diskd/diskd-tryst.s
+NETD_TRYST := servers/netd/netd-tryst.s
 # What the kernel image takes of the servers: the IP server's Rust, and the
-# file server's and the disk server's Tryst.
-SERVERS_BUILT := $(IPD_RUST) $(FSD_TRYST) $(DISKD_TRYST)
+# file server's, the disk server's and the network server's Tryst.
+SERVERS_BUILT := $(IPD_RUST) $(FSD_TRYST) $(DISKD_TRYST) $(NETD_TRYST)
 
 # One directory a program, named as the program is on the disk, with its
 # main file in it (bin/cp/main.tst is /bin/cp). tools/fs.py says which
@@ -126,7 +132,7 @@ SOURCES := $(shell find lib crates include tryst/trystd -type f -not -path '*/ta
 # What the kernel on the disk is built from.
 BOOT_SOURCES := shell.s $(wildcard firmware/*.s kernel/*.s servers/*/*.s examples/*.s) $(KERNEL_RUST) $(SERVERS_BUILT)
 
-.PHONY: all disk kernel run benchmark fsbench tryst tryst-test tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-carried tryst-escape clean clean-rust FORCE
+.PHONY: all disk kernel run benchmark fsbench tryst tryst-test tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-run-netd tryst-carried tryst-escape clean clean-rust FORCE
 
 all: disk kernel
 
@@ -240,6 +246,19 @@ TRYST_DISKD_STEPS := 10500
 $(TRYST_DISKD_TESTS): $(wildcard tryst/diskd/*.tst) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test tryst/diskd/tests.tst --crate layout=$(TRYST_LAYOUT) -o $@
 
+# The network server: tryst/netd as a section of the kernel image.
+$(NETD_TRYST): $(wildcard tryst/netd/*.tst) $(TRYST_LAYOUT) tools/server.py detrytus.rev
+	tools/server.py --server netd -o $@
+
+# The network server's tests (tryst/netd/tests.tst), as the disk server's.
+# 286,849 steps, 2026-12-23, most of them the queue held against a lap of
+# every slot.
+TRYST_NETD_TESTS := tryst/netd/tests.dti
+TRYST_NETD_STEPS := 345000
+
+$(TRYST_NETD_TESTS): $(wildcard tryst/netd/*.tst) $(TRYST_LAYOUT) detrytus.rev
+	detrytus tryst --test tryst/netd/tests.tst --crate layout=$(TRYST_LAYOUT) -o $@
+
 # The file server's tests (tryst/fsd/tests.tst): its modules but the
 # root, compiled to assembly and assembled with tryst/fsd/host.s, which
 # stands in for what they take of servers/fsd/fsd.s. Its budget, from
@@ -257,7 +276,7 @@ $(TRYST_FSD_ASM): $(wildcard $(TRYST_FSD)/*.tst) $(TRYST_SOURCES) $(TRYST_LAYOUT
 $(TRYST_FSD_TESTS): $(TRYST_FSD_ASM) $(TRYST_FSD)/host.s include/layout.s servers/fsd/fs_tcopy.s
 	detrytus asm $(TRYST_FSD)/host.s -o $@
 
-tryst: $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_RESERVE) $(TRYST_PANICS) $(TRYST_FSD_TESTS) $(TRYST_DISKD_TESTS)
+tryst: $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_RESERVE) $(TRYST_PANICS) $(TRYST_FSD_TESTS) $(TRYST_DISKD_TESTS) $(TRYST_NETD_TESTS)
 
 $(TRYST_LAYOUT): include/layout.s tools/layout-tst tools/fs.py
 	tools/layout-tst $@
@@ -280,7 +299,7 @@ $(TRYST_RESERVE): $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
 $(TRYST_PANICS): %.dti: %.tst $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst $< -o $@
 
-tryst-test: tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-carried
+tryst-test: tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-run-netd tryst-carried
 
 tryst-run-tests: $(TRYST_TESTS)
 	detrytus run --max-steps $(TRYST_STEPS) $(TRYST_TESTS)
@@ -306,6 +325,9 @@ tryst-run-fsd: $(TRYST_FSD_TESTS)
 tryst-run-diskd: $(TRYST_DISKD_TESTS)
 	detrytus run --max-steps $(TRYST_DISKD_STEPS) $(TRYST_DISKD_TESTS)
 
+tryst-run-netd: $(TRYST_NETD_TESTS)
+	detrytus run --max-steps $(TRYST_NETD_STEPS) $(TRYST_NETD_TESTS)
+
 tryst-carried:
 	tools/tryst-carried $(TRYST_ROOTS)
 
@@ -320,7 +342,7 @@ tryst-escape:
 	$(TRYST_ESCAPE) | diff -u $(TRYST_TRYFS)/escape.tst -
 
 clean:
-	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) servers/*/*-rust.s $(FSD_TRYST) $(DISKD_TRYST) $(TRYST_LAYOUT) $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_RESERVE) $(TRYST_PANICS) $(TRYST_FSD_ASM) $(TRYST_FSD_TESTS) $(TRYST_DISKD_TESTS) $(TRYST_ESCAPE)
+	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) servers/*/*-rust.s $(FSD_TRYST) $(DISKD_TRYST) $(NETD_TRYST) $(TRYST_LAYOUT) $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_RESERVE) $(TRYST_PANICS) $(TRYST_FSD_ASM) $(TRYST_FSD_TESTS) $(TRYST_DISKD_TESTS) $(TRYST_NETD_TESTS) $(TRYST_ESCAPE)
 
 clean-rust:
 	tools/clean-rust

@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Build the compiled part of a server of the kernel image (docs/kernel.md).
 
-    tools/server.py [--server {fsd,diskd,ipd}] [--tryst-root DIR] [--checks] [-o FILE]
+    tools/server.py [--server {fsd,diskd,netd,ipd}] [--tryst-root DIR] [--checks]
+                    [-o FILE]
                     servers/fsd/fsd-tryst.s from tryst/fsd (the default),
-                    servers/diskd/diskd-tryst.s from tryst/diskd, or
+                    servers/diskd/diskd-tryst.s from tryst/diskd,
+                    servers/netd/netd-tryst.s from tryst/netd, or
                     servers/ipd/ipd-rust.s from servers/ipd
 
-The file server and the disk server are Tryst: `detrytus tryst` builds
-tryst/fsd or tryst/diskd as a section (detrytus docs/tryst.md, section 28),
-its names under the server's prefix, with the crates it names;
+The file server, the disk server and the network server are Tryst:
+`detrytus tryst` builds tryst/fsd, tryst/diskd or tryst/netd as a section
+(detrytus docs/tryst.md, section 28), its names under the server's prefix,
+with the crates it names;
 --tryst-root gives it another source root, as the tests do. --checks
 builds it with its debug asserts, which any other build leaves out
 (`detrytus tryst --checks`, tryst.md section 9), and says so on the
@@ -138,6 +141,18 @@ SERVERS: dict[str, RustServer | TrystServer] = {
         entry="dk$diskd_main",
         prefix="dk$",
         asm=(SERVERS_DIR / "diskd" / "diskd.s",),
+        recursive={},
+        stack_pages_symbol=None,
+    ),
+    # servers/netd/netd.s too.
+    "netd": TrystServer(
+        name="netd",
+        root=Path("tryst/netd/lib.tst"),
+        out=SERVERS_DIR / "netd" / "netd-tryst.s",
+        crates={"layout": Path("tryst/tryfs/layout.tst")},
+        entry="nt$netd_main",
+        prefix="nt$",
+        asm=(SERVERS_DIR / "netd" / "netd.s",),
         recursive={},
         stack_pages_symbol=None,
     ),
