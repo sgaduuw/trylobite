@@ -329,9 +329,11 @@ packet straight back.
 
 ## What's on the disk
 
-The programs are written in Rust, but for `chmod`, `echo`, `fail`,
-`grep`, `head`, `hello`, `ls`, `nologin`, `printenv`, `sort`, `spin`,
-`touch`, `uname`, `upper` and `wc`, which are in Tryst.
+The programs of `/bin` are written in Tryst, but for `fetch`, `host`,
+`login`, `nc`, `passwd`, `ping`, `sh`, `ssh`, `ssh-keygen`, `su`, `tar`,
+`vi` and the examples `rfact`, `rmandel`, `rsort`, `rsqrt` and
+`rthreads`, which are in Rust. Those of `/sbin` are in Rust, but for
+`nologin`.
 
 | Kind | Programs |
 |------|----------|
@@ -407,8 +409,8 @@ trylobite works and is still growing. It has never run on hardware,
 because the machine exists only as a specification and its emulator.
 
 The kernel is partly detrytus assembly and partly Rust. The programs on
-the disk are Rust, but for twelve small ones (`echo`, `wc`, `chmod` and
-others) in **Tryst**, detrytus's own language. There is no Rust compiler for the machine
+the disk are Rust or, most of those in `/bin`, **Tryst**, detrytus's own
+language. There is no Rust compiler for the machine
 as such: Rust is compiled as usual to LLVM's intermediate code, and
 detrytus's own tool, `detrytus ll`, translates that to detrytus machine
 code. The programs use **trystd**, trylobite's own small version of

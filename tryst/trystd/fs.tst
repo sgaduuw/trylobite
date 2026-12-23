@@ -7,6 +7,7 @@ use layout::FS_CHMOD;
 use layout::FS_CHOWN;
 use layout::FS_OPEN;
 use layout::FS_RENAME;
+use layout::FS_SPAWN;
 use layout::FS_STAT;
 use layout::FS_STATFS;
 use layout::FS_UTIMES;
@@ -131,6 +132,15 @@ pub fn rename(old: [Tryte], new: [Tryte]) -> Result[(), Word] {
     let at = unsafe { builtin::addr(s[0]) as Word };
     call(FS_RENAME, old, at, 0)?;
     Ok(())
+}
+
+// Start the program file at `path` as a child, with the arguments `args`,
+// each ended by a 0: its process number.
+pub fn spawn(path: [Tryte], args: [Tryte]) -> Result[Word, Word] {
+    // SAFETY: only the address is taken; the server reads that many trytes
+    // from it during the call, while the borrow keeps them in place.
+    let at = unsafe { builtin::addr(args[0]) as Word };
+    call(FS_SPAWN, path, at, args.len())
 }
 
 // `dir`/the last name of `path`, made in `buf`: its length, or None if

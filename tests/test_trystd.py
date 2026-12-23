@@ -8,7 +8,7 @@ import re
 import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
-from tools.fs import Filesystem
+from tools.fs import Filesystem, L
 
 RSTD = ROOT / "tests" / "rstd.rs"
 NOTES = "hello notes\n"
@@ -173,6 +173,53 @@ def test_xargs_runs_a_command_on_the_words_it_reads(shell):
         "sh: exit 127\n"
         "$ echo 3 | xargs fail\nsh: exit 123\n$ \n"
     )
+
+
+def test_xargs_runs_the_command_as_often_as_its_words_need(shell):
+    # 9,000 words of 9 letters are 90,000 trytes: more than ARG_MAX takes
+    # with echo's 5, so two lines. A word that never fits is refused.
+    most = (L["ARG_MAX"] - len("echo ")) // 10
+    words = [f"word{k:05}" for k in range(9000)]
+    disk = bin_disk(words=" ".join(words), huge="x" * L["ARG_MAX"])
+    out = session(shell, "xargs < words > out\nxargs < huge\n", disk)
+    assert out == (
+        "$ xargs < words > out\n"
+        "$ xargs < huge\nxargs: echo: invalid argument\nsh: exit 127\n$ \n"
+    )
+    assert Filesystem.load(disk[0]).read("out") == (
+        " ".join(words[:most]) + "\n" + " ".join(words[most:]) + "\n"
+    )
+
+
+def test_xargs_splits_at_any_space_and_keeps_every_character(shell):
+    disk = bin_disk(odd="  a\tb\x0cc\r\n\n \u20ac2 \xe9\x0bd ", spaces=" \n ")
+    out = session(shell, "xargs echo < odd > out\nxargs echo x < spaces\n", disk)
+    assert out == "$ xargs echo < odd > out\n$ xargs echo x < spaces\nx\n$ \n"
+    assert Filesystem.load(disk[0]).read("out") == "a b c \u20ac2 \xe9\x0bd\n"
+
+
+def test_xargs_finds_its_command_as_the_shell_does(shell):
+    # A name in PATH's directories in turn, an empty one the current one;
+    # /bin:/sbin with no PATH; a file that may not be run ends it.
+    out = session(
+        shell,
+        "PATH=/nope:/bin/\nxargs echo < notes\nPATH=/notes:/bin\nxargs echo < notes\n"
+        "PATH=/nope\n/bin/xargs echo < notes\n/bin/xargs /bin/echo < notes\n"
+        "cd /bin\nPATH=:/nope\n./xargs echo < /notes\ncd /\n"
+        "PATH=:/bin\nxargs notes < notes\nunset PATH\n/bin/xargs echo < notes\n",
+    )
+    said = [line for line in out.splitlines() if not line.startswith("$ ")]
+    assert said == [
+        "hello notes",
+        "hello notes",
+        "xargs: echo: no such file or directory",
+        "sh: exit 127",
+        "hello notes",
+        "hello notes",
+        "xargs: notes: permission denied",
+        "sh: exit 127",
+        "hello notes",
+    ], out
 
 
 def test_httpd_serves_files_that_fetch_gets(shell):

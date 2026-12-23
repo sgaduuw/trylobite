@@ -462,8 +462,8 @@ sleeper beside a busy process still wakes on time.
 named (`-INT`, `-SIGUSR1`, `-s HUP`, `-9`), to any process but init
 (`KILL_ANY`): there are no users to tell apart, so this is Unix's root.
 `kill -l` lists the signals. A server ended this way is started again
-by init, with what needs it, the shell included. `bin/kill` is Rust,
-over trystd's `signal`.
+by init, with what needs it, the shell included. `bin/kill` is Tryst,
+over its trystd's `signal`.
 
 ## Messages for servers
 

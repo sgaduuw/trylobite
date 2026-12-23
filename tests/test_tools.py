@@ -127,6 +127,42 @@ def test_kill_ends_a_server_and_init_starts_it_again(shell):
     assert re.search(rf" 0 +0 +receive +{pages} +\d+ piped\n", out), out
 
 
+def test_kill_takes_a_signal_by_name_or_number(shell):
+    # Each names a signal, or there would be no word on process 99.
+    good = ("-INT", "-int", "-SigInt", "-s TERM", "-s 9", "-0", "-30", "-ttou")
+    bad = ("-SIG", "-IN", "-INTS", "-31", "-1234567")
+    typed = "".join(f"/bin/kill {s} 99\n" for s in good + bad)
+    typed += "/bin/kill -s IN 99\n/bin/kill -s\n/bin/kill -\n/bin/kill -9 -4\n"
+    out = said(shell, typed)
+    usage = "usage: kill [-SIGNAL] PID... | kill -l\nsh: exit 2\n"
+    assert out == (
+        "".join(
+            f"$ /bin/kill {s} 99\nkill: 99: no such process\nsh: exit 1\n" for s in good
+        )
+        + "".join(
+            f"$ /bin/kill {s} 99\nkill: {s}: no such signal\nsh: exit 2\n" for s in bad
+        )
+        + "".join(f"$ /bin/kill {s}\n{usage}" for s in ("-s IN 99", "-s", "-", "-9 -4"))
+        + "$ \n"
+    ), out
+
+
+def test_kill_lists_every_signal(shell):
+    names = {n for n in fs.L if re.fullmatch(r"SIG[A-Z]+[12]?", n)} - {"SIGFRAME"}
+    want = sorted((fs.L[n], n[3:]) for n in names)
+    assert len(want) == 16, want
+    listed = "".join(f"{n:>2} {name}\n" for n, name in want)
+    assert said(shell, "/bin/kill -l\n") == f"$ /bin/kill -l\n{listed}$ \n"
+
+
+def test_kill_goes_on_after_a_process_that_is_not_there(shell):
+    out = said(shell, "spin &\n/bin/kill 98 $! 99\nwait\n")
+    assert re.search(
+        r"\nkill: 98: no such process\nkill: 99: no such process\nsh: exit 1\n", out
+    ), out
+    assert "[1] exit 143  spin\n" in out, out  # SIGTERM
+
+
 def test_sleep_waits_its_ticks(shell):
     out = said(shell, "uptime\nsleep 3000000\nuptime\nsleep\n")
     ups = [int(n) for n in re.findall(r"(\d+) ticks", out)]
@@ -152,6 +188,45 @@ def test_sleep_waits_real_time(shell):
     assert abs(seconds - ticks) < 100_000 and abs(millis - ticks) < 100_000
     usage = "usage: sleep TICKS | sleep NUMBER{s|ms|us}\nsh: exit 2\n"
     assert out.endswith(f"$ sleep 2x\n{usage}$ sleep .5s\n{usage}$ \n"), out
+
+
+def test_sleep_takes_a_fraction_of_any_unit(shell):
+    # 1.25 s three ways; the digits past a nanosecond count for nothing.
+    times = ("1.25s", "1250.0ms", "1249999.999999us")
+    typed = "uptime\n" + "".join(f"sleep {t}\nuptime\n" for t in times)
+    bad = ("1.s", "1.5", "1.5m", "1s2", "-1", "1234567890")
+    out = said(
+        shell,
+        typed + "".join(f"sleep {t}\n" for t in bad),
+        clock=1795829400,
+        max_steps=30_000_000,
+    )
+    ups = [int(n) for n in re.findall(r"(\d+) ticks", out)]
+    for k in range(3):
+        # Starting sleep and uptime takes some 450,000 more.
+        assert 1_249_999 <= ups[k + 1] - ups[k] < 1_900_000, ups
+    usage = "usage: sleep TICKS | sleep NUMBER{s|ms|us}\nsh: exit 2\n"
+    assert out.endswith("".join(f"$ sleep {t}\n{usage}" for t in bad) + "$ \n"), out
+
+
+def test_top_gives_a_busy_process_its_share_and_a_stopped_one_its_state(shell):
+    # On one hart: spin has all top leaves it between two screens, and
+    # nothing once it is stopped.
+    typed = "spin &\ntop -n 2\n/bin/kill -STOP $!\ntop -n 2\n/bin/kill -9 $!\n"
+    result = run_image(
+        shell, input=typed, disk=bin_disk(), harts=1, max_steps=60_000_000
+    )
+    out = result.after_boot
+    rows = re.findall(r"^ +\d+ +7 (\w+) +\d+ +([\d.]+) +\d+ spin$", out, re.M)
+    assert [r[0] for r in rows] == ["ready", "ready", "stopped", "stopped"], out
+    assert 50.0 < float(rows[1][1]) <= 100.0 and rows[3][1] == "0.0", rows
+    tasks = re.findall(r"^Tasks:.*$", out, re.M)
+    assert tasks[1] == (
+        "Tasks:  10 total,   1 running,   1 ready,   8 waiting,   0 zombie"
+    )
+    assert tasks[3] == (
+        "Tasks:  10 total,   1 running,   0 ready,   9 waiting,   0 zombie"
+    )
 
 
 def test_top_shows_a_screen_each_period(shell):
@@ -225,7 +300,18 @@ def test_df_counts_blocks_and_inodes(shell):
 
 
 @pytest.mark.parametrize(
-    "command", ["free", "df", "dmesg", "uptime", "ps", "id", "whoami"]
+    "command",
+    [
+        "free",
+        "df",
+        "dmesg",
+        "uptime",
+        "ps",
+        "id",
+        "whoami",
+        "top -n 1",
+        "/bin/kill -l",
+    ],
 )
 def test_a_report_that_cannot_be_written_exits_with_1(shell, command):
     # Standard output is /bin, open only to read.
