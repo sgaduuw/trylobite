@@ -11,6 +11,7 @@
 // puts in words.
 
 mod sys;
+pub mod console;
 pub mod env;
 pub mod io;
 pub mod fs;

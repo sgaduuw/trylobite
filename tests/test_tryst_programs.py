@@ -122,14 +122,17 @@ PORTED = (
     "bin/cp",
     "bin/date",
     "bin/df",
+    "bin/diff",
     "bin/dmesg",
     "bin/echo",
     "bin/fail",
+    "bin/find",
     "bin/free",
     "bin/grep",
     "bin/head",
     "bin/hello",
     "bin/id",
+    "bin/less",
     "bin/ls",
     "bin/mv",
     "bin/printenv",
@@ -321,7 +324,7 @@ def test_touch_sets_the_time_and_keeps_what_is_there(shell):
 
 
 @pytest.mark.parametrize(
-    "typed", ["hello", "printenv", "printenv HOME", "uname", "upper"]
+    "typed", ["hello", "find", "less", "printenv", "printenv HOME", "uname", "upper"]
 )
 def test_a_program_whose_output_fails_exits_with_1(shell, typed):
     # As echo above: descriptor 1 is a file open only to read.
