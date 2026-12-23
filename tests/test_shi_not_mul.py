@@ -51,6 +51,7 @@ LIBS = [
     "lib/rust-start.s",
     "lib/start.s",
     "lib/tryst-brk.s",
+    "lib/tryst-catch.s",
     "lib/tryst-start.s",
     "lib/tryst-sys2.s",
     "lib/tryst-write.s",

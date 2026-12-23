@@ -34,6 +34,16 @@ def outputs(shell, typed: str, disk=None) -> list[str]:
     return lines
 
 
+def test_every_built_in_is_one_that_call_runs():
+    # any_name's list says what is a built-in, and call finds it: a name of
+    # the list alone would run as `.`, the last of call's chain.
+    source = (ROOT / "bin/sh/builtins.tst").read_text()
+    listed = re.search(r'let names = "([^"]+)"', source)[1].split()
+    called = re.search(r"pub fn call\(.*?\n}\n", source, re.S)[0]
+    run = [*re.findall(r'name\.same\("([^"]+)"\)', called), ".", "source"]
+    assert len(listed) == 32 and sorted(listed) == sorted(run)
+
+
 def test_lists_run_in_turn_and_on_status(shell):
     typed = (
         "echo a; echo b\n"
@@ -104,9 +114,8 @@ def test_functions_parameters_and_return(shell):
 def test_functions_nest_to_the_limit_through_compound_commands(shell):
     # Each call goes through { }, while and if, with a redirection: three
     # compound commands, each a pipeline's frames on the shell's stack.
-    # MAX_DEPTH (40) calls must fit in STACK (sh/main.rs) and end with the
-    # limit's message: past the stack is the heap, which nothing guards.
-    # PR 5 of #223 grew the frames, and this ran out at 22.
+    # MAX_DEPTH (sh/shell.tst, 40) calls must fit in the stack the kernel
+    # grows and end with the limit's message.
     typed = (
         "echo > o\n"
         "g() { while true; do if [ $1 -lt 99 ]; then "
@@ -476,3 +485,122 @@ def test_background_needs_programs(shell):
         "sh: only programs run in the background",
         "sh: only a pipeline of programs runs in the background",
     ]
+
+
+def test_a_call_gives_the_parameters_back(shell):
+    typed = "f() { echo $1 $#; }\ng() { f x y; echo $1 $#; }\ng a\necho $# [$1]\n"
+    assert outputs(shell, typed) == ["x 2", "a 1", "0 []"]
+
+
+def test_how_a_value_splits_into_arguments(shell):
+    # "$@" with no parameters is no argument, "" is one; blanks around a
+    # value end arguments, and quotes keep them.
+    typed = (
+        'n() { echo $#; }\nV=\' a  b \'\nn "$@"; n ""; n $V; n "$V"; n x$V; n x"$V"$V\n'
+    )
+    assert outputs(shell, typed) == ["0", "1", "2", "1", "3", "3"]
+
+
+def test_defaults_tell_an_empty_variable_from_an_unset_one(shell):
+    typed = "E=\necho [${E-d}] [${E:-d}] [${U-d}] [${U:-d}] [${E+p}] [${E:+p}]\n"
+    assert outputs(shell, typed) == ["[] [d] [d] [d] [p] []"]
+
+
+def test_a_bracket_first_in_a_set_is_one_of_it(shell):
+    typed = (
+        "case ']' in []]) echo in;; *) echo out;; esac\n"
+        "case x in [!]]) echo in;; *) echo out;; esac\n"
+    )
+    assert outputs(shell, typed) == ["in", "in"]
+
+
+def test_a_tested_command_does_not_say_how_it_ended(shell):
+    typed = (
+        "fail && echo no\nfail || echo or\n! fail\nif fail; then echo no; fi\nfail\n"
+    )
+    assert outputs(shell, typed) == ["or", "sh: exit 3"]
+
+
+def test_an_exported_variable_is_in_the_environment_once(shell):
+    typed = (
+        "export A=1; A=2; export A=3\n/bin/printenv A; env | grep A=\n"
+        "A=4 A=5 printenv A; printenv A\n"
+    )
+    assert outputs(shell, typed) == ["3", "A=3", "5", "3"]
+
+
+def test_a_full_environment_is_said_and_left_as_it_was(shell):
+    # 65,610 trytes, past ENV_MAX.
+    typed = "A=0123456789\n" + "A=$A$A$A$A$A$A$A$A$A\n" * 4
+    typed += "B=1; export B; echo ${#A}\nexport A; echo $?\nprintenv A; printenv B\n"
+    assert outputs(shell, typed) == [
+        "65610",
+        "sh: A: the environment is full",
+        "1",
+        "sh: exit 1",
+        "1",
+    ]
+
+
+def test_a_built_in_outlives_the_reader_of_its_pipe(shell):
+    # SIGPIPE, caught: the shell goes on, and says nothing.
+    assert outputs(shell, "cat /bin/sh | fail\necho $?\n") == [
+        "sh: exit 3",
+        "3",
+    ]
+
+
+def test_a_writer_holds_no_read_end_of_its_pipe(shell):
+    # sort's output fills the pipe, which only SIGPIPE ends once hello has ended.
+    lines = "".join(f"{k:040}\n" for k in range(800))
+    out = outputs(shell, "sort big | hello\necho $?\n", bin_disk(big=lines))
+    assert out[-1] == "0"
+
+
+def test_kill_cont_sets_a_stopped_job_running(shell):
+    typed = (
+        "spin &\nkill -STOP %1\njobs\nkill -CONT %1\njobs\n"
+        "kill -STOP %1\nbg\njobs\nkill %1\nwait\n"
+    )
+    said_jobs = re.findall(r"^\[1\]\+ (\w+)  spin$", said(shell, typed), re.M)
+    assert [s for s in said_jobs if s in ("stopped", "running")] == [
+        "stopped",
+        "running",
+        "running",
+    ]
+
+
+def test_a_pipeline_stopped_before_its_last_command_leaves_that_status(shell):
+    assert "148\n" in said(shell, "spin | X=1\n\x1aecho $?\nkill %1\n")
+
+
+def test_waiting_for_one_job_does_not_wait_for_the_next(shell):
+    # In one line, as the shell drops a job that is done at its next prompt.
+    typed = "sleep 0 & spin & wait %1; echo waited; kill %2\n"
+    assert "waited\n" in said(shell, typed)
+
+
+def test_waiting_for_one_job_leaves_the_next_ones_status(shell):
+    # The next is stopped, reading the console.
+    out = said(shell, "spin &\nupper &\nkill %1; wait %1; echo $?\nkill -9 %%\n")
+    assert "\n143\n" in out
+
+
+def test_a_job_set_going_can_be_waited_for_in_the_same_line(shell):
+    out = said(
+        shell, "spin &\nkill -STOP %1\nkill -CONT %1; kill %1; wait %1; echo $?\n"
+    )
+    assert "\n143\n" in out
+
+
+def test_wait_takes_a_number_for_the_process_that_has_it_now(shell):
+    # hello's number, which the first job had, comes round again.
+    typed = (
+        "hello | hello | spin &\nkill -STOP %1; wait %1\n"
+        "k=0; while [ $k -lt 300 ]; do fail & wait $!; s=$?; "
+        "[ $s = 3 ] || echo wrong $s; k=$((k+1)); done 2> e\n"
+        "echo $k\nkill -9 %1\n"
+    )
+    out = said(shell, typed, max_steps=120_000_000)
+    assert "\n300\n" in out
+    assert not re.search(r"^wrong", out, re.M)

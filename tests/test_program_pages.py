@@ -40,7 +40,7 @@ PAGES = {
     "bin/ping": 1,
     "bin/rsort": 1,
     "bin/rthreads": 1,
-    "bin/sh": 5,
+    "bin/sh": 4,
     "bin/su": 1,
     "bin/tar": 1,
     "bin/vi": 1,

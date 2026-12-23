@@ -21,8 +21,6 @@
 // directory closed. The paths still to visit wait on the heap, not in a
 // recursion, so a deep tree needs no deep stack.
 
-mod pattern;
-
 use trystd::env;
 use trystd::env::Args;
 use trystd::error;
@@ -30,6 +28,7 @@ use trystd::fs;
 use trystd::fs::Dir;
 use trystd::io;
 use trystd::io::Out;
+use trystd::pattern;
 
 // A path to visit, and how far below its PATH it is.
 struct Place { path: String, depth: Word }
@@ -54,6 +53,10 @@ impl Find {
     // holds. `name` is the pattern its last name is to match. Once output
     // has failed the walk ends, and so do those after it.
     fn walk(inout self, start: [Tryte], name: [Tryte], tests: Tests) {
+        let mut quoted: Vec[bool] = Vec::new();
+        for _ in name {
+            quoted.push(false);
+        }
         let mut todo: Vec[Place] = Vec::new();
         todo.push(Place { path: String::of(start), depth: 0 });
         while let Some(at) = todo.pop() {
@@ -69,7 +72,7 @@ impl Find {
                 }
             };
             if tests.dirs.is_none_or(fn(d) d == dir)
-                && pattern::matches(name, last_name(path))
+                && pattern::matches(name, quoted[..], last_name(path))
             {
                 self.out.str(path);
                 self.out.put('\n');

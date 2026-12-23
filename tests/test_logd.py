@@ -8,7 +8,7 @@ import re
 import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
-from tools.fs import Filesystem, L
+from tools.fs import BLOCK_BYTES, Filesystem, L
 
 LOGC, FILL, ASUSER = (ROOT / "tests" / n for n in ("logc.rs", "fill.rs", "asuser.rs"))
 NOON = 1_800_014_400  # 2027-01-15T12:00:00Z
@@ -263,20 +263,23 @@ def test_what_was_written_before_a_disk_filled_is_not_counted_as_dropped(shell):
     # a block's end is made with. When that is depends on the harts and on
     # the blocks free: some 40 ms long, and the later the lines come, the
     # fewer are written. So it is searched for, and the count holds in
-    # every try.
+    # every try. With some numbers of free blocks there is no such moment,
+    # so a file of a few blocks more is put on the disk until there is.
     cut = 14  # of the 50 lines, those written before the block's end
     head = "2027-01-15T11:59:59.000Z 9 "
     old = (head + "a" * (99 - len(head)) + "\n") * 181  # 1,583 short of a block
     early, late = 0, 3000
-    written = 50
+    written, spare = 50, 0
     while written != cut:
-        assert late - early > 5, "the disk never filled between the two writes"
+        if late - early <= 5:
+            early, late, spare = 0, 3000, spare + 1
+            assert spare < 4, "the disk never filled between the two writes"
         ms = (early + late) // 2
         console, made = run(
             shell,
             f"fill /fill & logc sleep:{ms} open name:part burst:50 {SETTLE}\n"
             f"rm /fill\nlogc open name:part say:after {SETTLE}\n",
-            files={"var/log/part/current": old},
+            files={"var/log/part/current": old, "spare": "x" * (BLOCK_BYTES * spare)},
             steps=900_000_000,
         )
         lines = [

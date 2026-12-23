@@ -897,12 +897,13 @@ def layout_module(values: dict[str, int]) -> str:
 TRYST_PREFIX = "prog"
 TRYST_LIBRARY = ROOT / "tryst" / "trystd" / "lib.tst"
 # What a Tryst program's compiled code calls of its host only if it has a
-# heap, prints with the print forms, or makes a system call that gives more
-# than a0, and the file of lib/ that has it.
+# heap, prints with the print forms, makes a system call that gives more
+# than a0, or catches a signal, and the file of lib/ that has it.
 TRYST_CALLS = {
     "tryst_brk": "tryst-brk.s",
     "tryst_write": "tryst-write.s",
     "tst_sys2": "tryst-sys2.s",
+    "tst_catch": "tryst-catch.s",
 }
 
 

@@ -3,15 +3,22 @@
 
 use layout::E_INVAL;
 use layout::E_NAMETOOLONG;
+use layout::FS_CHDIR;
 use layout::FS_CHMOD;
 use layout::FS_CHOWN;
+use layout::FS_GETCWD;
+use layout::FS_MKDIR;
 use layout::FS_OPEN;
 use layout::FS_RENAME;
+use layout::FS_RMDIR;
 use layout::FS_SPAWN;
 use layout::FS_STAT;
 use layout::FS_STATFS;
+use layout::FS_UMASK;
+use layout::FS_UNLINK;
 use layout::FS_UTIMES;
 use layout::IO_READDIR;
+use layout::MODE_MKDIR;
 use layout::MODE_OPEN;
 use layout::NAME_MAX;
 use layout::O_APPEND;
@@ -56,6 +63,13 @@ pub struct File { fd: Word }
 impl File {
     // Its descriptor, for io's calls while the file is there.
     pub fn fd(self) -> Word { self.fd }
+
+    // Its descriptor, open from now on until something closes it by number.
+    pub fn into_fd(sink mut self) -> Word {
+        let fd = self.fd;
+        self.fd = -1; // no descriptor: closing it does nothing
+        fd
+    }
 }
 
 impl Drop for File {
@@ -132,6 +146,51 @@ pub fn rename(old: [Tryte], new: [Tryte]) -> Result[(), Word] {
     let at = unsafe { builtin::addr(s[0]) as Word };
     call(FS_RENAME, old, at, 0)?;
     Ok(())
+}
+
+// Remove the file at `path`.
+pub fn remove(path: [Tryte]) -> Result[(), Word] {
+    call(FS_UNLINK, path, 0, 0)?;
+    Ok(())
+}
+
+// Make a directory at `path`.
+pub fn make_dir(path: [Tryte]) -> Result[(), Word] {
+    call(FS_MKDIR, path, MODE_MKDIR, 0)?;
+    Ok(())
+}
+
+// Remove the directory at `path`, which is to be empty.
+pub fn remove_dir(path: [Tryte]) -> Result[(), Word] {
+    call(FS_RMDIR, path, 0, 0)?;
+    Ok(())
+}
+
+// Make `path` the current directory, for this program and the children it
+// starts from now on.
+pub fn change_dir(path: [Tryte]) -> Result[(), Word] {
+    call(FS_CHDIR, path, 0, 0)?;
+    Ok(())
+}
+
+// Put the current directory's path, from the root, in `buf`, which has
+// PATH_MAX + 1 trytes or more to have room for any: its length.
+pub fn current_dir(inout buf: [Tryte]) -> Result[Word, Word] {
+    let most = buf.len();
+    // SAFETY: the server writes at most that many trytes from buf's first
+    // during the call, and buf is this call's alone.
+    let got = unsafe {
+        tst_sys(SYS_CALL, fs_server(), FS_GETCWD, builtin::addr_mut(buf[0]) as Word, most, 0)
+    };
+    if got < 0 { Err(got) } else { Ok(got) }
+}
+
+// Make `mask` the permission bits that no file or directory this program
+// or its children make gets, or with KEEP_ID leave them: what they were.
+pub fn umask(mask: Word) -> Result[Word, Word] {
+    // SAFETY: the call names no memory.
+    let got = unsafe { tst_sys(SYS_CALL, fs_server(), FS_UMASK, mask, 0, 0) };
+    if got < 0 { Err(got) } else { Ok(got) }
 }
 
 // Start the program file at `path` as a child, with the arguments `args`,

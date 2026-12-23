@@ -41,7 +41,7 @@ def test_baseline_round_trips(tmp_path):
 
 def test_scope():
     files = subset.scope_files()
-    assert "kernel/rust/trykern/src/word.rs" in files and "bin/sh/glob.rs" in files
+    assert "kernel/rust/trykern/src/word.rs" in files and "bin/vi/main.rs" in files
     # tools/fsbench is a guest program (tools/subset.py, SCOPE_DIRS); the
     # rest of tools/ is host code.
     assert "tools/fsbench/main.rs" in files

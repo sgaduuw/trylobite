@@ -1611,7 +1611,7 @@ Program 0 of the `shell.s` build is `servers/init/init.s`. It starts the
 console, disk and file servers in that order, waiting for each to
 register its name before the next, then reads **`/etc/init`**, which
 says what else to start, then starts that, then the shell, `/bin/sh`
-(`bin/sh/main.rs`), through the file server as it starts the programs of
+(`bin/sh/main.tst`), through the file server as it starts the programs of
 `/etc/init`, and then waits in `receive` for its children to end.
 
 `/etc/init` is text, a line at a time; an empty line, or one that
@@ -1722,9 +1722,9 @@ shell, which prints its prompt at once. Init waits for each name with
 wait: it counts as a start, as if it had ended later, and init starts
 it again until it gives up on it.
 
-The shell is a Rust program of `bin/` like the tools, over trystd
-(`bin/sh/main.rs`, with its parts beside it in `bin/sh/`: the line editor, the lexer,
-expansion, variables, running a line, the built-ins). Its words,
+The shell is a Tryst program of `bin/` like most of the tools, over
+trystd (`bin/sh/main.tst`, with its parts beside it in `bin/sh/`: the line
+editor, the lexer, expansion, variables, running a line, the built-ins). Its words,
 arguments and variables are on the heap. Started with no standard
 input, as init starts it, it opens the console as descriptor 0 and
 copies it to 1 and 2; started from another shell (`sh`), it keeps the
@@ -1878,17 +1878,15 @@ and `bg` with none take the current one. `exit` with jobs stopped says
 `sh: there are stopped jobs` the first time; exit again at once, and
 the shell ends, its stopped jobs sent `SIGHUP` and `SIGCONT`.
 
-The shell moves to a stack of 177,147 trytes from the heap as it
-starts (`trystd::thread::with_stack`, nine pages, not zeroed), since a
-script nests deeper than the half page below a program's image holds;
-it stays one thread, in one process slot. Its image is some 99,000
-trytes.
+A script nests deeper than the half page below a program's image
+holds, and the kernel maps the stack's next pages as the shell reaches
+them (`PCB_STACK`, above).
 
 **Variables.** `NAME=VALUE` alone sets a shell variable; before a
 command (`X=1 Y=2 prog`) it sets them in that command's environment
 alone. `export` makes a variable part of the environment of every
 program the shell starts from then on, and an exported variable's
-every change goes there at once (`trystd::env::set_var`). The shell
+every change goes there at once (`trystd::env::Environ`). The shell
 starts with its own environment's variables, exported, and gives `PATH`
 (`/bin:/sbin`) and `HOME` (`/`) those values if it came without them. In a
 word, `$NAME` and `${NAME}` are a variable's value, nothing if it is not
