@@ -25,24 +25,12 @@ def shell():
 
 
 def run(
-    shell,
-    typed: str,
-    conf: str | None = None,
-    files=None,
-    steps=100_000_000,
-    free: int | None = None,
-    **options,
+    shell, typed: str, conf: str | None = None, files=None, steps=100_000_000, **options
 ):
     """What the console showed after the boot, without the kernel's lines,
     and the disk; conf is /etc/logd and files, path to text, are put on
-    the disk first. free, if given, is how many blocks are free before
-    that, whatever size the programs on it are."""
-    made_with = dict(programs=(LOGC, FILL, ASUSER), etc_init="device log /sbin/logd\n")
-    disk = bin_disk(**made_with)
-    if free is not None:
-        spare = len(Filesystem.load(disk[0]).free_blocks()) - free
-        disk = bin_disk(disk[1] - spare, **made_with)
-        assert len(Filesystem.load(disk[0]).free_blocks()) == free
+    the disk first."""
+    disk = bin_disk(programs=(LOGC, FILL, ASUSER), etc_init="device log /sbin/logd\n")
     if conf is not None or files:
         made = Filesystem(disk[0].read_bytes())
         if conf is not None:
@@ -271,21 +259,25 @@ def test_old_files_go_by_age(shell):
 
 def test_what_was_written_before_a_disk_filled_is_not_counted_as_dropped(shell):
     # fill takes the last block between the two writes a chunk that crosses
-    # a block's end is made with. When that is, is a matter of timing, so
-    # these are several tries, and the count holds in each. fill takes
-    # about 40 ms a block, so the blocks free are fixed.
+    # a block's end is made with. When that is depends on the harts and on
+    # the blocks free: some 40 ms long, and the later the lines come, the
+    # fewer are written. So it is searched for, and the count holds in
+    # every try.
+    cut = 14  # of the 50 lines, those written before the block's end
     head = "2027-01-15T11:59:59.000Z 9 "
     old = (head + "a" * (99 - len(head)) + "\n") * 181  # 1,583 short of a block
-    for ms in (1030, 1060, 1090):
+    early, late = 0, 3000
+    written = 50
+    while written != cut:
+        assert late - early > 5, "the disk never filled between the two writes"
+        ms = (early + late) // 2
         console, made = run(
             shell,
             f"fill /fill & logc sleep:{ms} open name:part burst:50 {SETTLE}\n"
             f"rm /fill\nlogc open name:part say:after {SETTLE}\n",
             files={"var/log/part/current": old},
             steps=900_000_000,
-            free=48,
         )
-        assert "logd: part: no space left" in console, console
         lines = [
             m[4]
             for line in made.read("var/log/part/current").splitlines()
@@ -296,7 +288,10 @@ def test_what_was_written_before_a_disk_filled_is_not_counted_as_dropped(shell):
             for t in lines
             if (m := re.fullmatch(r"logd: (\d+) lines dropped", t))
         ]
-        assert lines.count("b" * 79) + sum(gaps) == 50, (ms, lines[181:])
+        written = lines.count("b" * 79)
+        assert written + sum(gaps) == 50, (ms, lines[181:])
+        early, late = (ms, late) if written > cut else (early, ms)
+    assert "logd: part: no space left" in console, console
 
 
 def test_a_directory_with_a_number_for_a_name_costs_no_lines(shell):

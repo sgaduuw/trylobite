@@ -10005,11 +10005,12 @@ stay; what they stood on is fixed instead:
 - `test_httpd_sends_a_page_again_without_reading_it` compared fsd's time
   over one request and six, whose request files, kept in the tree too, were
   of two sizes: here, two shapes of tree, and 17,814 ticks between them
-  that no request had cost. The file is one size now, and a request more
-  costs fsd 4 ticks, on this disk and on the one before.
+  that no request had cost. The file is one size now, and a request
+  more for the index, unchecked, costs fsd 4 ticks at one hart.
 - `test_what_was_written_before_a_disk_filled_is_not_counted_as_dropped`
-  times its writes to a disk filling at about 40 ms a block, so its disk
-  has a fixed number of blocks free now.
+  has to have the disk fill between two writes, about 40 ms in which only
+  one of its three guessed times had been, at one hart. It searches for
+  the time now, and fails if there is none.
 
 What differs from the Rust: `cp`, `mv` and `date` take text past ASCII,
 where the Rust panicked; and an error is written whole, where the Rust's
