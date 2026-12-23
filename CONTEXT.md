@@ -9814,7 +9814,7 @@ unbuilt, as the twelve before them; whether they go is the owner's to say.
   into a buffer of its own for each call: one too long, or with a 0 in it,
   is refused there. An open file closes when its `File` goes out of scope.
   The programs before them moved to these calls. All but `fail` and
-  `spin`, which call nothing, grew for it, by up to 366 trytes (`wc`, which
+  `spin`, which call nothing, grew for it, by up to 378 trytes (`wc`, which
   prints with `write` now); none takes a page more.
 - **`grep` keeps off the heap.** Its line is an array of 729 trytes on the
   stack, as the Rust's was, which saves the heap's page.
@@ -9833,9 +9833,9 @@ another, and does not cut one in two at the 729th tryte. A character
 whose second tryte is a newline's number (U+1F3D4 is -13 and 10), or a
 separator's for `sort`, still ends the line or the field there, as it did
 in the Rust and does in `wc`: text on the disk is one code point a tryte
-(docs/filesystem.md), and what a line is belongs to the whole system. `grep -v` no
-longer says an empty line after a line of exactly 729 trytes, or a
-multiple. `ls -a` complains of `.` and `..` in a directory it may read but
+(docs/filesystem.md), and what a line is belongs to the whole system.
+`grep -v` no longer says an empty line after a line of exactly 729 trytes,
+or a multiple. `ls -a` complains of `.` and `..` in a directory it may read but
 not search, where the Rust left them out in silence, and `ls` without `-a`
 does not look up the names it leaves out, so it has no complaint of them.
 
@@ -9845,16 +9845,16 @@ numbers):
 
 | | Rust | Tryst |
 | --- | ---: | ---: |
-| `grep`, trytes | 9,390 | 3,212 |
+| `grep`, trytes | 9,390 | 3,227 |
 | `sort`, trytes | 14,774 | 8,421 |
-| `ls`, trytes | 18,106 | 6,078 |
-| `sort words`, steps | 303,866,089 | 43,219,214 |
-| `sort -n nums` | 340,764,463 | 85,752,431 |
-| `sort -u words` | 305,325,642 | 45,942,622 |
-| `grep ab words` | 6,419,998 | 5,752,220 |
-| `grep -v e words` | 211,238,139 | 14,468,883 |
-| `/bin/ls -l bin` | 2,909,208 | 1,956,094 |
-| `/bin/ls bin` | 2,581,026 | 1,545,202 |
+| `ls`, trytes | 18,106 | 6,126 |
+| `sort words`, steps | 303,866,089 | 43,219,216 |
+| `sort -n nums` | 340,764,463 | 85,752,434 |
+| `sort -u words` | 305,325,642 | 45,922,285 |
+| `grep ab words` | 6,419,998 | 5,752,226 |
+| `grep -v e words` | 211,238,139 | 14,468,889 |
+| `/bin/ls -l bin` | 2,909,208 | 1,956,826 |
+| `/bin/ls bin` | 2,581,026 | 1,545,934 |
 
 `sort` and `ls` now share the process's own page, so each takes a page
 less (`tests/test_program_pages.py`).
