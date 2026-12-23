@@ -50,7 +50,6 @@ PAGES = {
     "bin/rsort": 1,
     "bin/rthreads": 1,
     "bin/sh": 5,
-    "bin/sort": 1,
     "bin/stat": 1,
     "bin/su": 1,
     "bin/tar": 1,

@@ -122,6 +122,7 @@ PORTED = (
     "bin/head",
     "bin/hello",
     "bin/printenv",
+    "bin/sort",
     "bin/spin",
     "bin/touch",
     "bin/uname",
