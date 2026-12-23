@@ -43,7 +43,12 @@ fn run() -> Word {
         return Word::ONE;
     }
     if users::getuid() != users::ROOT {
-        let hash = users::shadow_hash(&user.name).ok().flatten().unwrap_or_default();
+        // Why not is left out: the words for it are a page more.
+        let Ok(hash) = users::shadow_hash(&user.name) else {
+            Line::new().str("su: cannot read /etc/shadow").eprint();
+            return Word::ONE;
+        };
+        let hash = hash.unwrap_or_default();
         if hash.is_empty() {
             Line::new().str("su: ").str(&user.name).str(" has no password; set one with passwd").eprint();
             return Word::ONE;

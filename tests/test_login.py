@@ -348,7 +348,7 @@ def test_passwd_changes_nothing_while_shadow_cannot_be_read(shell):
     on = disk_with(None, etc_init="")
     out = console(shell, "su ada\npasswd\nsu\nexit\n", disk=on)
     assert "passwd: cannot read /etc/shadow: is a directory\n" in out, out
-    assert "New password" not in out and "su: root has no password" in out, out
+    assert "New password" not in out and "su: cannot read /etc/shadow\n" in out, out
 
 
 def test_a_wide_character_in_a_line_moves_none_of_its_fields(shell):
@@ -356,10 +356,40 @@ def test_a_wide_character_in_a_line_moves_none_of_its_fields(shell):
         f"u{k}:x:{1001 + k}:100:{'x' * k}\u0161:/var/empty:/sbin/nologin\n"
         for k in range(4)
     )
-    group = "users:x:100:\n" + "".join(
-        f"g{k}:x:{50 + k}:{'x' * k}\u0161,ada\n" for k in range(4)
-    )
-    typed = "".join(f"su -c id u{k}\n" for k in range(4)) + "su -c id ada\n"
-    out = console(shell, typed, etc_init="", passwd=ADA + users, group=group)
-    assert out.count("uid=") == 1, out
+    typed = "".join(f"su -c id u{k}\n" for k in range(4))
+    out = console(shell, typed, etc_init="", passwd=users)
+    assert "uid=" not in out and "no such user" not in out, out
+
+
+@pytest.mark.parametrize("pad", range(4))
+def test_a_comma_after_a_wide_character_is_seen(shell, pad):
+    group = "#" * pad + "\nusers:x:100:\n"
+    for k in range(4):
+        group += f"g{k}:x:{50 + k}:{'x' * (8 + k)}\u0161,ada,{'y' * 16}\n"
+    out = console(shell, "su -c id ada\n", etc_init="", group=group)
     assert "groups=100(users),50(g0),51(g1),52(g2),53(g3)\n" in out, out
+
+
+@pytest.mark.parametrize("pads", [(i, j) for i in range(4) for j in range(4)])
+def test_a_name_that_is_text_in_one_place_only_keeps_its_password(shell, pads):
+    # -200 is no character, but passes for one where a check of UTF-8 goes
+    # four trytes at a time. zed has the same id, to become that user.
+    name = "aaa~bbbb"
+    line = f"{name}:{password_hash('secret', rounds=10)}:\n"
+    on = disk_of(name, line, pads, etc_init="")
+    made = Filesystem.load(on[0])
+    made.write("etc/passwd", made.read("etc/passwd") + "zed:x:1001:100::/:/bin/sh\n")
+    for path in ("etc/passwd", "etc/shadow"):
+        trytes = [-200 if t == ord("~") else t for t in made.read_trytes(path)]
+        made.write_trytes(path, trytes)
+    made.chmod("etc/shadow", 0o600)
+    made.save(on[0])
+    out = console(shell, "su zed\npasswd\nnew\nnew\n", disk=on)
+    assert "for zed\n" in out or "Current password: " in out, out
+    assert "for zed\n" in out or "password changed" not in out, out
+
+
+def test_a_hash_with_an_odd_character_opens_to_no_password(shell):
+    line = f"{WIDE}:{E_ACUTE}:\n"
+    out = console(shell, f"{WIDE}\n\n", disk=disk_of(WIDE, line))
+    assert "Login incorrect" in out and "$ " not in out, out

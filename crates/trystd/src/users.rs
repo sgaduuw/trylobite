@@ -172,20 +172,21 @@ pub struct Group {
 const SUBSTITUTE: u8 = 0x1a;
 
 /// The fields of each line of the file at `path` with at least `n` of
-/// them, comments and blank lines left out: Err if it cannot be read.
+/// them, comments and blank lines left out: none if it cannot be read.
 ///
-/// In a field that is not UTF-8 (one character from U+0080 to U+00FF is
-/// not, as the disk has it) what is not ASCII reads as SUBSTITUTE, so that
-/// it costs nothing else. Two names may then read the same, so a line
+/// One character from U+0080 to U+00FF is not UTF-8, as the disk has it. In
+/// a field with one, each of them reads as SUBSTITUTE, so that it costs
+/// nothing else. Two names may then read the same, so a line
 /// whose name is such a field is no one's. `String::from_utf8_lossy` would
 /// do it too, for some 1,800 trytes more: a page more for su.
 ///
 /// The fields are cut a byte at a time, not by `str::split(':')`: that
 /// looks at four trytes as one number, where a character past U+00FF
-/// reaches into the next, and a colon after it goes unseen. A password
-/// gone unseen is no password.
-fn lines(path: &str, n: usize, mut each: impl FnMut(&[&str]) -> bool) -> io::Result<()> {
-    let mut bytes = crate::fs::read(path)?;
+/// reaches into the next, and a colon after it goes unseen.
+fn lines(path: &str, n: usize, mut each: impl FnMut(&[&str]) -> bool) {
+    let Ok(mut bytes) = crate::fs::read(path) else {
+        return;
+    };
     for line in bytes.split_mut(|&b| b == b'\n') {
         let end = line.len() - usize::from(line.last() == Some(&b'\r'));
         let line = &mut line[..end];
@@ -206,10 +207,9 @@ fn lines(path: &str, n: usize, mut each: impl FnMut(&[&str]) -> bool) -> io::Res
             k += 1;
         }
         if named && k >= n && each(&f[..k]) {
-            break;
+            return;
         }
     }
-    Ok(())
 }
 
 /// An id as /etc/passwd and /etc/group give it, or a command line: a
@@ -245,7 +245,7 @@ fn group_from(f: &[&str]) -> Option<Group> {
 /// The first user of /etc/passwd that `matches`.
 fn find_user(matches: impl Fn(&User) -> bool) -> Option<User> {
     let mut found = None;
-    let _ = lines(PASSWD, 4, |f| {
+    lines(PASSWD, 4, |f| {
         found = user_from(f).filter(&matches);
         found.is_some()
     });
@@ -255,7 +255,7 @@ fn find_user(matches: impl Fn(&User) -> bool) -> Option<User> {
 /// The first group of /etc/group that `matches`.
 fn find_group(matches: impl Fn(&Group) -> bool) -> Option<Group> {
     let mut found = None;
-    let _ = lines(GROUP, 3, |f| {
+    lines(GROUP, 3, |f| {
         found = group_from(f).filter(&matches);
         found.is_some()
     });
@@ -286,7 +286,7 @@ pub fn group_by_name(name: &str) -> Option<Group> {
 /// them (its own group, which /etc/passwd gives, not included).
 pub fn groups_of(name: &str) -> Vec<Word> {
     let mut gids = Vec::new();
-    let _ = lines(GROUP, 3, |f| {
+    lines(GROUP, 3, |f| {
         if let Some(g) = group_from(f) {
             if g.members.iter().any(|m| m == name) {
                 gids.push(g.gid);
@@ -301,7 +301,7 @@ pub fn groups_of(name: &str) -> Vec<Word> {
 /// otherwise read the file once for each name it looks up (svcd).
 pub fn groups() -> Vec<Group> {
     let mut all = Vec::new();
-    let _ = lines(GROUP, 3, |f| {
+    lines(GROUP, 3, |f| {
         all.extend(group_from(f));
         false
     });
@@ -311,7 +311,7 @@ pub fn groups() -> Vec<Group> {
 /// Every user of /etc/passwd, in its order.
 pub fn users() -> Vec<User> {
     let mut all = Vec::new();
-    let _ = lines(PASSWD, 4, |f| {
+    lines(PASSWD, 4, |f| {
         all.extend(user_from(f));
         false
     });
@@ -326,18 +326,26 @@ pub const SHADOW: &str = "/etc/shadow";
 /// User `name`'s password hash from /etc/shadow: None if there is no line
 /// for it, or no file. A file that cannot be read is an error, never None,
 /// which is no password and lets anyone in at the console.
+///
+/// So that no line is missed, it is found by the name's very trytes, as
+/// `set_shadow_hash` finds it, and not by `lines`, which skips a name that
+/// is not text. A hash that is not text is one no password matches.
 pub fn shadow_hash(name: &str) -> io::Result<Option<String>> {
-    let mut found = None;
-    let read = lines(SHADOW, 2, |f| {
-        if f[0] == name {
-            found = Some(String::from(f[1]));
+    let bytes = match crate::fs::read(SHADOW) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    for line in bytes.split(|&b| b == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let mut fields = line.splitn(3, |&b| b == b':');
+        if fields.next() == Some(name.as_bytes()) {
+            if let Some(hash) = fields.next() {
+                return Ok(Some(String::from(core::str::from_utf8(hash).unwrap_or("*"))));
+            }
         }
-        found.is_some()
-    });
-    match read {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(found),
     }
+    Ok(None)
 }
 
 /// Set user `name`'s password hash in /etc/shadow, adding a line for it
