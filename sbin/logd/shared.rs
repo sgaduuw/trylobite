@@ -63,7 +63,7 @@ pub fn origin(process: Word) -> Origin {
 
 impl Shared {
     pub fn new(defaults: Rules) -> Shared {
-        let own = Log { name: String::from("logd"), rules: Rules { console: true, ..defaults }, queue: Queue::default(), trouble: Trouble::default() };
+        let own = Log { name: String::from(trylog::OWN), rules: Rules { console: true, ..defaults }, queue: Queue::default(), trouble: Trouble::default() };
         let state = State { logs: Vec::from([own]), next: OWN, sweep: false };
         Shared { state: Mutex::new(state), work: Condvar::new(), defaults }
     }

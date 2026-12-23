@@ -441,8 +441,10 @@
                                           # the log the handle names, from the
                                           # LOG_RULES trytes of words at the
                                           # (word-aligned) rules: 0; E_INVAL (not
-                                          # named yet), E_FAULT. The log's, not
-                                          # the handle's: the last set holds
+                                          # named yet, or set already), E_FAULT.
+                                          # Once a handle, as whoever is given it
+                                          # may not; the log's, not the handle's:
+                                          # the last set holds
         .equ  LR_SIZE,   0                # KiB current may take before it rotates
         .equ  LR_KEEP,   3                # rotated files kept
         .equ  LR_AGE,    6                # days a rotated file is kept, 0 for ever

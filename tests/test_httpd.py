@@ -1137,6 +1137,22 @@ def test_httpd_vhosts_by_host(shell):
     ], console
 
 
+def test_httpds_log_is_in_its_file_under_logd(shell):
+    disk = www_disk(
+        FILES,
+        requests=[get("/")],
+        etc_init="pipe\nnet\nip\ndevice log /sbin/logd\n/sbin/svcd\n",
+        services={"httpd": "svc.cmd=httpd -p 8080\n"},
+    )
+    console, made = boot(shell, disk, sends(1) + "\nsleep 3000000\n")
+    stamped = made.read("var/log/httpd/current").splitlines()
+    # Without logd's stamp, the time and the process, what httpd wrote.
+    assert logged("\n".join(line.split(" ", 2)[2] for line in stamped)) == [
+        ("-", "GET / HTTP/1.0")
+    ]
+    assert "httpd: 10.0.0.2" not in console, console
+
+
 @pytest.mark.parametrize(
     ("config", "why"),
     [

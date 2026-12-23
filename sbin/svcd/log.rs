@@ -19,12 +19,12 @@ pub struct Rules([Word; 4]);
 
 /// The rules of service `name`'s log as its file's keys have them, or
 /// None if it is to have none. `say` hears what is wrong with a key, and
-/// that no log can have the name, a service's being freer.
+/// that no log can have the name: a service's is freer, and one is logd's.
 pub fn rules<F: Fn(&str, &str)>(name: &str, keys: &trysvc::Log, say: F) -> Option<Rules> {
     if keys.disabled {
         return None;
     }
-    if !trylog::valid_name(name.as_bytes()) {
+    if !trylog::valid_name(name.as_bytes()) || name == trylog::OWN {
         say("", "no log can have this name, its output is on the console");
         return None;
     }

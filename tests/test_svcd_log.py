@@ -12,6 +12,7 @@ from tests.test_logd import LINE, NOON
 from tools.fs import Filesystem
 
 SVCSAY = ROOT / "tests" / "svcsay.rs"
+SVCSET = ROOT / "tests" / "svcset.rs"
 LOGD = "device log /sbin/logd\n"
 SVCD = "/sbin/svcd\n"
 # Idle time for the services to end and logd's writer to be done.
@@ -29,8 +30,9 @@ def boot(shell, services: dict[str, str], init=LOGD + SVCD, typed=""):
     made = {}
     for name, text in services.items():
         words, _, rest = text.partition("\n")
-        made[name] = f"svc.cmd=/bin/svcsay {words}\nsvc.user=_httpd\n{rest}"
-    disk = bin_disk(etc_init=init, programs=(SVCSAY,), services=made)
+        cmd = words if words == "svcset" else f"svcsay {words}"
+        made[name] = f"svc.cmd=/bin/{cmd}\nsvc.user=_httpd\n{rest}"
+    disk = bin_disk(etc_init=init, programs=(SVCSAY, SVCSET), services=made)
     result = run_image(
         shell,
         input=SETTLE + typed + "exit\n",
@@ -181,3 +183,36 @@ def test_one_log_over_starts(shell):
     assert log(fs, "held") == [(first, "held"), (second, "held")]
     assert console.splitlines().count("held") == 1, console  # the new rule
     assert "svcd: gone: cannot start: no such file or directory" in console
+
+
+def test_a_service_cannot_change_its_logs_rules(shell):
+    # It holds the descriptor svcd set them on.
+    console, fs = boot(shell, {"sly": "svcset\nlog.size=1\nlog.keep=2\n"})
+    assert texts(fs, "sly")[-1] == "a line of the service's, 100"
+    assert "a line of the service's" not in console
+    assert sorted(n for n, _ in fs.listdir("var/log/sly")) == ["1", "2", "current"]
+
+
+def test_a_service_called_logd_does_not_write_logds_own_log(shell):
+    console, fs = boot(shell, {"logd": "err:mine"})
+    assert started(console, "logd") and "mine" in console.splitlines(), console
+    assert "no log can have this name, its output is on the console" in console
+    assert fs.lookup("var/log/logd/current") is None
+
+
+def test_the_wait_is_bounded_and_once(shell):
+    # svcd has waited its 2 s and registered by 3 s, and no later start
+    # waits: six commands and three starts in less than two waits.
+    again = "svctl stop alpha\nsvctl start alpha\n" * 3
+    disk = bin_disk(
+        etc_init=SVCD,
+        programs=(SVCSAY,),
+        services={"alpha": "svc.cmd=svcsay sleep:900000000\nsvc.user=_httpd\n"},
+    )
+    typed = f"sleep 3000000\nsvctl check alpha\ndate\n{again}date\nexit\n"
+    result = run_image(shell, input=typed, disk=disk, clock=NOON, max_steps=200_000_000)
+    assert "alpha(ok)" in result.console, result.console
+    assert len(started(result.console, "alpha")) == 4, result.console
+    times = re.findall(r"(\d\d):(\d\d):(\d\d)", result.console)[-2:]
+    first, last = (int(h) * 3600 + int(m) * 60 + int(s) for h, m, s in times)
+    assert last - first <= 4, result.console

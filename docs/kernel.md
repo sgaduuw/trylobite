@@ -2026,7 +2026,7 @@ an `svc.` or `log.` key reaches it. A file must be root's, in the service user's
 group, and neither writable by that group nor open to others (mode 640
 or less), since it says what root starts: its owner and mode are
 checked before it is read, its group once its user is known, and
-nothing it says is repeated on the console (an unknown `svc.` key, say)
+nothing it says is repeated on the console (an unknown `svc.` or `log.` key, say)
 before both have passed. One that is not so, that names no user there
 is, has a line with no `=` or an empty `svc.cmd`, is said
 (`svcd: /etc/svc.d/web: no such user`) and left out, and the others
@@ -2046,7 +2046,8 @@ nothing in its file asking for it. svcd opens the log at each start,
 sends its rules, and holds none of it once the service runs. If it
 cannot, it says so (`svcd: web: no log, its output is on the console:
 no such file or directory`) and the service writes to the console, as
-one does whose name no log can have (`Web.2`, say). Before the first
+one does whose name no log can have (`Web.2`, say) or that is called
+`logd`, whose log is logd's own. Before the first
 start svcd waits for `/dev/log` to be there, 2 seconds at most and never
 again: init starts logd first, but does not wait for it. svcd's own
 lines go to the console. It says each start
@@ -2317,8 +2318,9 @@ way round, a name is given by two vhosts, a root is not an absolute
 path, does not exist or is not a directory, or a `vhost.` key is neither
 `name` nor `wwwroot`. svcd counts any exit as done (`failed` is for faults, above),
 so the service shows in `svctl ls stopped`, not `svctl ls failed`, and
-`svctl check httpd` says `httpd(failed)` and exits 1. The reason is on
-the console only: svctl does not show the last exit.
+`svctl check httpd` says `httpd(failed)` and exits 1. The reason is in
+its log, `/var/log/httpd/current` (on the console if it has none): svctl
+does not show the last exit.
 
 **Several clients at once.** `main` accepts and queues each connection
 for a pool of `workers` threads (1 to 24, 8 if not given); one logger
@@ -2402,11 +2404,12 @@ a handle of its own, and several may name the same log.
 | Call | Does |
 |------|------|
 | `iocall(fd, IO_LOGNAME, name, n)` | names the handle's log, in `n` characters of `a` to `z`, `0` to `9`, `_` and `-`, at most `LOG_NAME_MAX` (32): 0; `E_INVAL` for another name, or a second one; `E_NOMEM`; `E_FAULT` |
-| `iocall(fd, IO_LOGSET, rules, 0)` | sets the log's rules, `LOG_RULES` trytes of words at `rules`, below: 0; `E_INVAL` before the name; `E_FAULT` |
+| `iocall(fd, IO_LOGSET, rules, 0)` | sets the log's rules, `LOG_RULES` trytes of words at `rules`, below: 0; `E_INVAL` before the name, or a second time; `E_FAULT` |
 | `write(fd, buffer, n)` | logs `n` trytes of text: `n`, whether or not they can be kept, or less if the buffer runs out of the caller's memory; `E_INVAL` before the name; `E_FAULT` |
 
 A read is `E_BADF`. The rules are the log's, not the handle's, and the
-last `IO_LOGSET` holds. `LOG_DEFAULT` (−1) in any word is its default;
+last `IO_LOGSET` holds. A handle sets them once: svcd does, and then gives
+it to a service, which so cannot lift its own limits. `LOG_DEFAULT` (−1) in any word is its default;
 a value out of range is said on the console, and is the default too:
 
 | Word | Is | Range | Default |

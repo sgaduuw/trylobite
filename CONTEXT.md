@@ -9990,6 +9990,10 @@ lends it to the spawn as svcd's own standard output and error.
   start would hold up svctl's calls, which svcd answers in turn.
 - **The descriptor is `FD_NOINHERIT`,** so a service has its log as 1 and
   2 only, and logd hears `NOTE_CLOSED` when the last process with it ends.
+- **A handle's rules are set once** (logd). The service holds the very
+  handle svcd set them on, so one that is broken into could else lift its
+  limits and fill the disk. Once, not "root only", for sshd is root.
+- **A service called `logd` has no log:** it would write in logd's own.
 - **svcd kills itself if it cannot take 1 and 2 back,** as with its groups:
   its messages would go to a service's log for good.
 - **What is wrong with the log never stops the service.** A number that is
