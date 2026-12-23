@@ -70,9 +70,8 @@ pub fn remount(fs: Fs[MemStore]) -> Fs[MemStore] {
     again
 }
 
-// remount, onto `again`'s disk rather than another: for a test that
-// mounts afresh at every turn of a loop, which would otherwise take every
-// disk in turn (mem.tst).
+// remount, onto `again` rather than another: for a test that mounts
+// afresh at every turn of a loop.
 pub fn remount_onto(fs: Fs[MemStore], inout again: Fs[MemStore]) {
     again.store.assign(fs.store);
     again.reset();

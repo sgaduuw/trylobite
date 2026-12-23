@@ -10,23 +10,6 @@ crate is carried or listed in the same change.
 
 A list entry is one line, `` - `name` ``, then what the test needs.
 
-## A larger disk
-
-Tryst has a heap, in a test image too, but the tests' store does not use
-it yet: a MemStore is one of four fixed static disks of at most
-`MAX_BLOCKS` (729) blocks (mem.tst), each block `BLOCK_WORDS` (6,561)
-words, held twice over (the blocks and their undo). The
-test below waits for a store that owns its blocks on the heap.
-
-- `every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree`
-  (reserve_tests.rs): a 7,000-block disk, past a MemStore's 729, grown
-  to a three-level tree with files of 400, 1,000 and full extents, then
-  each call that frees space tried on a copy mounted afresh. A static
-  disk that size, with its undo, is about 92 million words, which every
-  test image would reserve; what it needs is a disk sized at run time,
-  from the heap. It is the reserve's sizing, which
-  include/layout.s and CONTEXT.md cite from the Rust run.
-
 ## Binary
 
 - `an_image_with_a_tryte_past_its_range_is_refused` (tests.rs): the

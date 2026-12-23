@@ -11,9 +11,7 @@
 //   fixed arrays and counts; a name the Rust makes with `format!` is
 //   made by `numbered`.
 // - every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree
-//   is not carried: its 7,000-block disk is past what a MemStore holds
-//   (mem.tst), and it mounts copies of it hundreds of times. It is the
-//   reserve's sizing, which the Rust test still runs.
+//   is in reserve_size.tst, an image of its own.
 
 use layout::PAGE;
 use layout::ROOT_INO;

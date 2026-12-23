@@ -10,8 +10,7 @@
 //   (`images`), but each test reads only the image before an op and the
 //   one after it, so here the images roll: a test holds the image before
 //   op `i` on a disk of its own, and op `i` committed on a mount of it
-//   afresh (`next_image`) makes the next. A test keeps to a MemStore's
-//   four disks (mem.tst).
+//   afresh (`next_image`) makes the next.
 // - The Rust compares two `State`s, maps of every path to its contents;
 //   the tests walk two mounts side by side (common.tst's `same_state`).
 // - The ops are numbered, as they stand in the Rust's OPS, and written

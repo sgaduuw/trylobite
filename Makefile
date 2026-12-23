@@ -33,10 +33,10 @@
 #                  or more, which they say if it has none: make BLOCKS=8400
 #                  DISK=disk-huge.img httpbench HTTPBENCH="--workload huge1"
 #   make tryst     tryst/tryfs/layout.tst, include/layout.s's numbers for the
-#                  Tryst tree (tools/layout-tst), the tree's four test
+#                  Tryst tree (tools/layout-tst), the tree's five test
 #                  images, tryst/tryfs/tests.dti, sweeps_image.dti,
-#                  model_image.dti and power_image.dti (detrytus tryst
-#                  --test), its programs that must panic, panic_*.dti, and
+#                  model_image.dti, power_image.dti and
+#                  reserve_image.dti (detrytus tryst --test), its programs that must panic, panic_*.dti, and
 #                  the file server's, tryst/fsd/tests.dti
 #   make tryst-test run those on the emulator: the port of crates/tryfs to
 #                  Tryst, its tests carried from the Rust (tryst/tryfs/lib.tst),
@@ -118,7 +118,7 @@ SOURCES := $(shell find lib crates include tryst/trystd -type f -not -path '*/ta
 # What the kernel on the disk is built from.
 BOOT_SOURCES := shell.s $(wildcard firmware/*.s kernel/*.s servers/*/*.s examples/*.s) $(KERNEL_RUST) $(SERVERS_BUILT)
 
-.PHONY: all disk kernel run benchmark fsbench tryst tryst-test tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-panics tryst-run-fsd tryst-carried tryst-escape clean clean-rust FORCE
+.PHONY: all disk kernel run benchmark fsbench tryst tryst-test tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-carried tryst-escape clean clean-rust FORCE
 
 all: disk kernel
 
@@ -168,17 +168,21 @@ httpbench: $(DISK)
 # The Tryst tree: crates/tryfs ported to Tryst (tryst/tryfs/lib.tst says
 # how far). A module's paths start at its root, so a root and its `mod`s
 # are one test image, whose tests run in the order of the `mod`s. There
-# are four: lib.tst's; sweeps_image.tst's, tests.rs's two sweeps;
-# model_image.tst's, model_tests.rs's random calls; and power_image.tst's,
-# power.rs's script cut at every write. Apart so that make -j runs them
+# are five: lib.tst's; sweeps_image.tst's, tests.rs's two sweeps;
+# model_image.tst's, model_tests.rs's random calls; power_image.tst's,
+# power.rs's script cut at every write; and reserve_image.tst's, the
+# reserve's sizing on a 7,000-block disk. Apart so that make -j runs them
 # side by side, each no longer than the sweeps, the longest. Each run's
 # budget is in steps, past detrytus' default 10 million for a scripted
-# run, from detrytus --stats (2026-12-21, at detrytus.rev 8834845), with
+# run, from detrytus --stats (2026-12-23, at detrytus.rev 4b53dc1), with
 # about a fifth to spare, so a test that runs away fails on it:
-# TRYST_STEPS for 69,450,076,121 steps (five minutes), TRYST_SWEEP_STEPS
-# for 100,136,536,695 (six minutes), TRYST_MODEL_STEPS for
-# 57,174,950,886 (three minutes), TRYST_POWER_STEPS for 65,234,996,717
-# (five minutes).
+# TRYST_STEPS for 40,420,108,289 steps, TRYST_SWEEP_STEPS for
+# 61,890,673,279, TRYST_MODEL_STEPS for 43,185,069,415, TRYST_POWER_STEPS
+# for 39,573,466,182 and TRYST_RESERVE_STEPS for 26,932,369,702 (two to
+# four minutes each, run together). The tests' disks are on the heap
+# (tryst/tryfs/mem.tst), so each run also says how many pages of RAM it
+# has, enough and not the least: TRYST_PAGES, and TRYST_RESERVE_PAGES for
+# two disks of 7,000 blocks, a page each.
 TRYST_TRYFS := tryst/tryfs
 TRYST_LAYOUT := $(TRYST_TRYFS)/layout.tst
 TRYST_SOURCES := $(filter-out $(TRYST_LAYOUT),$(wildcard $(TRYST_TRYFS)/*.tst))
@@ -187,17 +191,22 @@ TRYST_SOURCES := $(filter-out $(TRYST_LAYOUT),$(wildcard $(TRYST_TRYFS)/*.tst))
 # module is in.
 TRYST_TESTS_ROOT := $(TRYST_TRYFS)/lib.tst
 TRYST_TESTS := $(TRYST_TRYFS)/tests.dti
-TRYST_STEPS := 83500000000
+TRYST_PAGES := 6561
+TRYST_STEPS := 48500000000
 TRYST_SWEEPS_ROOT := $(TRYST_TRYFS)/sweeps_image.tst
 TRYST_SWEEPS := $(TRYST_TRYFS)/sweeps_image.dti
-TRYST_SWEEP_STEPS := 120000000000
+TRYST_SWEEP_STEPS := 74500000000
 TRYST_MODEL_ROOT := $(TRYST_TRYFS)/model_image.tst
 TRYST_MODEL := $(TRYST_TRYFS)/model_image.dti
-TRYST_MODEL_STEPS := 69000000000
+TRYST_MODEL_STEPS := 52000000000
 TRYST_POWER_ROOT := $(TRYST_TRYFS)/power_image.tst
 TRYST_POWER := $(TRYST_TRYFS)/power_image.dti
-TRYST_POWER_STEPS := 78500000000
-TRYST_ROOTS := $(TRYST_TESTS_ROOT) $(TRYST_SWEEPS_ROOT) $(TRYST_MODEL_ROOT) $(TRYST_POWER_ROOT)
+TRYST_POWER_STEPS := 47500000000
+TRYST_RESERVE_ROOT := $(TRYST_TRYFS)/reserve_image.tst
+TRYST_RESERVE := $(TRYST_TRYFS)/reserve_image.dti
+TRYST_RESERVE_STEPS := 32500000000
+TRYST_RESERVE_PAGES := 15000
+TRYST_ROOTS := $(TRYST_TESTS_ROOT) $(TRYST_SWEEPS_ROOT) $(TRYST_MODEL_ROOT) $(TRYST_POWER_ROOT) $(TRYST_RESERVE_ROOT)
 # Programs that must panic, standing for Rust #[should_panic] tests,
 # which a Tryst test cannot be: each panic_*.tst is built as a program
 # and run by tools/tryst-panics, which says what passes.
@@ -233,7 +242,7 @@ $(TRYST_FSD_ASM): $(wildcard $(TRYST_FSD)/*.tst) $(TRYST_SOURCES) $(TRYST_LAYOUT
 $(TRYST_FSD_TESTS): $(TRYST_FSD_ASM) $(TRYST_FSD)/host.s include/layout.s servers/fsd/fs_tcopy.s
 	detrytus asm $(TRYST_FSD)/host.s -o $@
 
-tryst: $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_PANICS) $(TRYST_FSD_TESTS)
+tryst: $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_RESERVE) $(TRYST_PANICS) $(TRYST_FSD_TESTS)
 
 $(TRYST_LAYOUT): include/layout.s tools/layout-tst tools/fs.py
 	tools/layout-tst $@
@@ -250,22 +259,28 @@ $(TRYST_MODEL): $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
 $(TRYST_POWER): $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test $(TRYST_POWER_ROOT) -o $@
 
+$(TRYST_RESERVE): $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
+	detrytus tryst --test $(TRYST_RESERVE_ROOT) -o $@
+
 $(TRYST_PANICS): %.dti: %.tst $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst $< -o $@
 
-tryst-test: tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-panics tryst-run-fsd tryst-carried
+tryst-test: tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-carried
 
 tryst-run-tests: $(TRYST_TESTS)
-	detrytus run --max-steps $(TRYST_STEPS) $(TRYST_TESTS)
+	detrytus run --ram-pages $(TRYST_PAGES) --max-steps $(TRYST_STEPS) $(TRYST_TESTS)
 
 tryst-run-sweeps: $(TRYST_SWEEPS)
-	detrytus run --max-steps $(TRYST_SWEEP_STEPS) $(TRYST_SWEEPS)
+	detrytus run --ram-pages $(TRYST_PAGES) --max-steps $(TRYST_SWEEP_STEPS) $(TRYST_SWEEPS)
 
 tryst-run-model: $(TRYST_MODEL)
-	detrytus run --max-steps $(TRYST_MODEL_STEPS) $(TRYST_MODEL)
+	detrytus run --ram-pages $(TRYST_PAGES) --max-steps $(TRYST_MODEL_STEPS) $(TRYST_MODEL)
 
 tryst-run-power: $(TRYST_POWER)
-	detrytus run --max-steps $(TRYST_POWER_STEPS) $(TRYST_POWER)
+	detrytus run --ram-pages $(TRYST_PAGES) --max-steps $(TRYST_POWER_STEPS) $(TRYST_POWER)
+
+tryst-run-reserve: $(TRYST_RESERVE)
+	detrytus run --ram-pages $(TRYST_RESERVE_PAGES) --max-steps $(TRYST_RESERVE_STEPS) $(TRYST_RESERVE)
 
 tryst-run-panics: $(TRYST_PANICS)
 	tools/tryst-panics $(TRYST_PANIC_SOURCES)
@@ -287,7 +302,7 @@ tryst-escape:
 	$(TRYST_ESCAPE) | diff -u $(TRYST_TRYFS)/escape.tst -
 
 clean:
-	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) servers/*/*-rust.s $(FSD_TRYST) $(TRYST_LAYOUT) $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_PANICS) $(TRYST_FSD_ASM) $(TRYST_FSD_TESTS) $(TRYST_ESCAPE)
+	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) servers/*/*-rust.s $(FSD_TRYST) $(TRYST_LAYOUT) $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_RESERVE) $(TRYST_PANICS) $(TRYST_FSD_ASM) $(TRYST_FSD_TESTS) $(TRYST_ESCAPE)
 
 clean-rust:
 	tools/clean-rust
