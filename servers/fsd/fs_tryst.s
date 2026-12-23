@@ -1,20 +1,17 @@
 # What the file server (tryst/fsd, built into fsd-tryst.s by
 # tools/server.py) takes of its host: the section is code and data with
-# no start code, and calls tryst_panic where a Tryst panic or a failed
+# no start code, and calls fs$tryst_panic where a Tryst panic or a failed
 # check stops it (detrytus docs/tryst.md, section 28). fsd.s includes
 # this before the section.
 #
-# tryst_panic(message, length): ends the server as a Rust panic does,
+# fs$tryst_panic(message, length): ends the server as a Rust panic does,
 # with the same exit code, which init reads as a fault to start it
 # again. The message has nowhere to go: the server has no console.
 # Takes no stack.
 #
-# The name is bare, not under the server's prefix (fs$) as the section's
-# own are: the compiler's panic calls tryst_panic by that name and the
-# host supplies it (detrytus docs/tryst.md, section 28). A second Tryst
-# section in the same image would call this one, and a second host
-# definition of it would clash on the label, since an image has one
-# symbol table.
+# The compiler's panic calls tryst_panic by its bare name, which the host
+# supplies; tools/server.py puts it under the server's prefix (own_panic),
+# since an image has one symbol table and each Tryst server its own.
 #
 # A Rust server reaches the kernel through lib/rust-sys.s, which passes a
 # call's words through the six at tp because its 32-bit target would cut
@@ -26,7 +23,7 @@
 
         .compress
 
-tryst_panic:
+fs$tryst_panic:
         li    a1, RUST_PANIC
         li    a0, SYS_EXIT
         sys

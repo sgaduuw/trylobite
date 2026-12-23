@@ -378,7 +378,7 @@ other processes send messages to:
 |---------|------|-----|
 | `servers/init/init.s` | | starts the services, then what `/etc/init` names, then the shell |
 | `tryst/fsd` | `fs` | the filesystem: paths, directories, open files, starting programs (in Tryst) |
-| `servers/diskd/diskd.s` | `disk` | drives the disk, for the file server alone |
+| `tryst/diskd` | `disk` | drives the disk, for the file server alone |
 | `servers/consd/consd.s` | `console` | drives the console, and turns Ctrl-C and Ctrl-Z into signals |
 | `servers/piped/piped.s` | `pipe` | pipes |
 | `servers/netd/netd.s` | `net` | drives the network device, for the IP server alone |

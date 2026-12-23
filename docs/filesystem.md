@@ -908,7 +908,7 @@ tryfs's `Store` lets a store do these its own way.
 
 It keeps blocks in its `NWIN` (9) block windows, as a cache: a block
 it needs and has not got is read into the window used least recently,
-by an `IO_READ` call on the disk server's descriptor (`servers/diskd/diskd.s`), while the
+by an `IO_READ` call on the disk server's descriptor (`tryst/diskd`), while the
 server, and so every call waiting for it, sleeps. The tree never needs
 more than four blocks at once, so none it is using goes. A window that
 changed is dirty until the commit writes it; one may be written early

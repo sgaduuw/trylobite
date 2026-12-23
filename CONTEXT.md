@@ -7573,7 +7573,8 @@ it. The rule, in `docs/roadmap.md`:
 - **Rust wherever it works,** including the five servers still in
   assembly (`init`, `consd`, `piped`, `netd`, `diskd`), which move to
   Rust as ipd did (#194). Trice would port them faster but give up the
-  safety Rust was kept for.
+  safety Rust was kept for. (Superseded 2026-12-23, see "The assembly
+  servers go straight to Tryst": they skip Rust.)
 - **Trice where Rust is a poor fit but a compiler still beats hand
   assembly:** the speed leaves Rust calls into (`servers/fsd/fs_find.s` first, as a
   pilot), which are assembly only because Rust was slow on the binary
@@ -8529,7 +8530,8 @@ language"). `docs/roadmap.md` follows:
   `docs/rust-subset.md` and checked by host rustc. The trynum migration
   (#223, #224) continues, since ternary-shaped Rust is what porting
   needs. Trice keeps the speed leaves until Tryst can take them, and the
-  servers in assembly still move to Rust first (#226).
+  servers in assembly still move to Rust first (#226). (Superseded
+  2026-12-23, see "The assembly servers go straight to Tryst".)
 
 ### 2026-12-13 · Only the file server may use the disk (#275)
 
@@ -10247,8 +10249,49 @@ and faster than its Rust was, so a Rust port of these five would be about
 **What does not change.** One server for each pull request, smallest first
 (`diskd`, `netd`, `piped`, `consd`, `init`), and each keeps its protocol
 exactly: the messages, the error answers and the signals, held by the tests
-that cover it today. The IP server moves to Tryst from its Rust. What only
+that cover it today. The IP server moves to Tryst from its Rust, once
+Tryst has an octet layer to read its frames with (#371). What only
 assembly can do in a server's start stays assembly, as in `servers/fsd`.
+
+## 2026-12-23 · The disk server in Tryst (#226)
+
+`diskd` is Tryst, `tryst/diskd`, the first server to go there from
+assembly. Its protocol is as it was. `servers/diskd/diskd.s` keeps the
+start code, the panic and `dk_receive`, since `SYS_RECEIVE` answers in six
+registers; every other call answers in `a0` alone and is `builtin::sys`,
+in place. The calls that wait and the command in flight are modules of
+their own (`queue.tst`, `flight.tst`) with tests that need no kernel: a
+process that ends with a command in flight, and another given its number,
+is a case no test on the machine reaches.
+
+**The device's registers are plain loads and stores through a pointer.**
+The compiler keeps every store, and never reuses a load through a pointer,
+but it drops a load whose result nothing uses. The disk server has none of
+those; a server that reads a register only for what the read does needs
+more. This is from the back end (`rust/tc/src/alloc.rs`), as detrytus'
+docs/tryst.md says nothing of it yet.
+
+**Each Tryst server has its own `tryst_panic`.** The compiler calls it by
+its bare name, and the image has one symbol table, so the disk server's
+panic would have jumped to the file server's address, in a process with
+other code there. `tools/server.py` puts the name under the server's prefix
+(`fs$tryst_panic`, `dk$tryst_panic`).
+
+**The queue is on the stack,** a local of `serve`, not in statics, so that
+the server's state is reached without `unsafe`. It is 2,241 trytes of the
+9,840 the first page's lower half has, and the build checks that the
+deepest call fits; the server maps no other stack page.
+
+**Measured** (one hart, a lone client, steps a call, the server's and the
+caller's):
+
+| | Assembly | Tryst |
+| --- | ---: | ---: |
+| `IO_READ` | 3,452 | 3,500 |
+| `IO_WRITE` | 3,454 | 3,504 |
+| image, trytes | 2,728 | 1,412 |
+
+The image had the queue's 2,187 trytes of tables in it.
 
 ## 2026-12-23 · Programs in Tryst: `sh`
 

@@ -1,6 +1,7 @@
-"""The disk server (servers/diskd/diskd.s) and what the kernel gives a driver
-(kernel/rust/trykern/src/devices.rs): a disk call moves one block between the disk and a
-page-sized buffer of the caller's, usually a block window, which
+"""The disk server (tryst/diskd, servers/diskd/diskd.s) and what the
+kernel gives a driver (kernel/rust/trykern/src/devices.rs): a disk call
+moves one block between the disk and a page-sized buffer of the caller's,
+usually a block window, which
 SYS_WINDOW makes. The server drives the block device: its registers are
 mapped into it, and its interrupts come to it as notices."""
 
@@ -93,6 +94,7 @@ def test_a_disk_call_says_what_is_wrong_with_it():
         disk_call("IO_WRITE", -1),
         disk_call("IO_READ", 3),
         disk_call("IO_LSEEK", 3),  # no such operation
+        disk_call("IO_LSEEK", -1),  # said before the block is
         disk_call("IO_READ", 3, "V_BLOCK + PAGE"),  # no window there
         disk_call("IO_WRITE", 3, "V_BLOCK + 9"),  # runs off the window
     )
@@ -101,6 +103,7 @@ def test_a_disk_call_says_what_is_wrong_with_it():
         L["E_NOBLOCK"],
         L["E_NOBLOCK"],
         0,
+        L["E_INVAL"],
         L["E_INVAL"],
         L["E_FAULT"],
         L["E_FAULT"],
@@ -167,7 +170,7 @@ def test_two_processes_using_the_disk_at_once_each_get_their_block():
 def test_several_processes_waiting_for_the_disk_are_all_served():
     # Four copies of one program each write their own number to the
     # block of that number. Calls that come while one is in flight wait
-    # in the server together, which counts them (dk_queued) and starts
+    # in the server together, which counts them (queue.tst) and starts
     # each in turn; then init reads every block back and counts the
     # ones that hold their writer's number, 10 more for each writer that
     # did not end with 0.
@@ -236,6 +239,7 @@ def disk_steps(rounds: int) -> int:
 # call and again to start it, 7,648 with dk_queued sparing the first
 # look, 4,980 with a call that finds the disk idle and no other waiting
 # started at once. The bound sits about halfway between the last two.
+# 3,500 in Tryst (2026-12-23), where the assembly server took 3,452.
 STEPS_PER_DISK_CALL = 6_300
 
 

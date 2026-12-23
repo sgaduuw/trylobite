@@ -11,9 +11,8 @@
 # Its image takes more than one page, which its first word says
 # (IMAGE_PAGES), so the build starts the next program's section
 # FS_PAGES pages after this one's. Every label here starts with fs_, and
-# every one the section defines with fs$, since a build has one
-# symbol table; tryst_panic, which fs_tryst.s defines for the Tryst
-# section, is the one bare name (fs_tryst.s says why).
+# every one the section defines or panics through with fs$, since a build
+# has one symbol table.
 
         .org  V_USER + IMAGE_PAGES     # how many pages the image takes
         .word FS_PAGES
