@@ -311,13 +311,14 @@ def test_logd_outlives_a_machine_out_of_memory(shell):
 
 
 def test_names_do_not_eat_the_spare_memory(shell):
-    # The list of logs doubles while there is memory, so that the later
-    # names are all that is asked for.
+    # The list of logs doubles to 512 while there is memory, so that the
+    # later names, more than the spare holds, are all that is asked for.
     console, _ = run(
         shell,
-        f"logc logs:130 {SETTLE} eat soak logs:255 {SETTLE}\nls /dev\n",
+        f"logc logs:260 {SETTLE} eat soak logs:510 {SETTLE}\nls /dev\n",
         steps=1_900_000_000,
     )
+    assert "\nsoak 0\n" in console, console
     assert console.split("$ ls /dev\n")[1].startswith("0 log\n"), console
 
 
@@ -332,5 +333,22 @@ def test_a_long_rotation_fits_the_spare_memory(shell):
         files=files,
         steps=2_900_000_000,
     )
+    assert "\nsoak 0\n" in console, console
     assert console.split("$ ls /dev\n")[1].startswith("0 log\n"), console
-    assert len(numbers(made, "k")) > 201  # it was rotated
+    # Every line of the three batches is there or counted: with no memory
+    # some of the last are dropped. That batch began in a file since
+    # rotated, so there was a rotation after `soak`.
+    kept = {
+        n: [
+            m[4]
+            for t in made.read(f"var/log/k/{n}").splitlines()
+            if (m := LINE.fullmatch(t))
+        ]
+        for n in ("current", "1", "2", "3", "4", "5")
+    }
+    said = [t for texts_ in kept.values() for t in texts_]
+    gaps = [
+        int(m[1]) for t in said if (m := re.fullmatch(r"logd: (\d+) lines dropped", t))
+    ]
+    assert sum(t.startswith("line ") for t in said) + sum(gaps) == 120, kept
+    assert said.count("line 1") == 3 and "line 1" not in kept["current"], kept

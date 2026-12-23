@@ -9871,7 +9871,7 @@ and nothing bounded what was kept. The design is
 docs/superpowers/specs/2026-12-18-log-server-design.md; this is its first
 part, `sbin/logd` and `crates/trylog` with no user yet (svcd is the
 second, `trystd::log` the third). In Rust, not Tryst: the Tryst library
-has no threads, locks, file calls or calendar yet, and logd needs all four.
+has no threads or locks yet, and the two threads are the point of it.
 
 **Decision.** Where building it changed the design:
 

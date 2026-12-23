@@ -13,7 +13,7 @@
 //!   eat             take all the memory the machine has left
 //!   soak            leave unfinished lines on many handles, long ones first,
 //!                   until logd has only what it keeps to spare
-//!   logs:N          open, name and write N logs (up to 255), each with a
+//!   logs:N          open, name and write N logs (up to 676), each with a
 //!                   long name; says how many could not be
 //!   bad             a write from no memory of this process
 //!   read            a read
@@ -30,6 +30,8 @@ use trystd::sys::{self, Words, index, word};
 use trystd::time::Duration;
 
 trystd::main!(run);
+
+const LETTERS: &[u8; 26] = b"abcdefghijklmnopqrstuvwxyz";
 
 fn number(s: &str) -> Word {
     let (minus, digits) = s.strip_prefix('-').map_or((false, s), |d| (true, d));
@@ -105,27 +107,29 @@ fn run() -> io::Result<()> {
                 Word::ZERO
             }
             "soak" => {
+                let mut failed = Word::ZERO;
                 let path = b"/dev/log\0";
                 let sizes =
                     [(4000, 6), (2000, 5), (1000, 5), (500, 8), (250, 8), (120, 8), (60, 8), (30, 10), (8, 8)];
                 for (size, times) in sizes {
                     for _ in 0..times {
                         let args = [sys::len(path.as_ptr() as usize), word::O_RDWR, Word::ZERO];
-                        if let Ok(new) = sys::FS.call(word::FS_OPEN, &args) {
-                            iocall(new, word::IO_LOGNAME, sys::len(b"soak".as_ptr() as usize), Word::new(4));
-                            write(new, &[b'p'; 4000][..size]);
+                        let new = sys::FS.call(word::FS_OPEN, &args)?;
+                        let named = iocall(new, word::IO_LOGNAME, sys::len(b"soak".as_ptr() as usize), Word::new(4));
+                        if named != Word::ZERO || write(new, &[b'p'; 4000][..size]) != sys::len(size) {
+                            failed += Word::ONE;
                         }
                     }
                 }
-                Word::ZERO
+                failed
             }
             "logs" => {
                 let mut failed = Word::ZERO;
-                for i in 0..number(rest).to_u8().unwrap_or(0) {
+                for i in 0..number(rest).to_usize().unwrap_or(0) {
                     let path = b"/dev/log\0";
                     let args = [sys::len(path.as_ptr() as usize), word::O_RDWR, Word::ZERO];
                     let mut name = [b'a'; index::LOG_NAME_MAX];
-                    name[..2].copy_from_slice(&[b'a' + i / 26, b'a' + i % 26]);
+                    name[..2].copy_from_slice(&[LETTERS[i / 26], LETTERS[i % 26]]);
                     let Ok(new) = sys::FS.call(word::FS_OPEN, &args) else {
                         failed += Word::ONE;
                         continue;
