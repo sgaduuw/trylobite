@@ -164,6 +164,9 @@ jobs:
       - name: tryhttp's host tests
         run: cargo test
         working-directory: crates/tryhttp
+      - name: trylog's host tests
+        run: cargo test
+        working-directory: crates/trylog
       - name: rust-subset's tests
         run: cargo test
         working-directory: tools/rust/subset
@@ -207,7 +210,7 @@ jobs:
           grep -qx '/docs' out.txt
           grep -qx '1 5 38' out.txt
           grep -q ' inodes, .* blocks in use' out.txt
-          grep -qE '^ +[0-9]+ +12 root +run +[0-9]+ +[0-9]+ ps$' out.txt  # sh is 12, after /etc/init's devices, ntpd and svcd
+          grep -qE '^ +[0-9]+ +[0-9]+ root +run +[0-9]+ +[0-9]+ ps$' out.txt
           grep -qE '^disk0 +243 ' out.txt
           grep -qx 'trylobite 0.1.0 detrytus' out.txt
           tools/fs.py ls disk.img docs

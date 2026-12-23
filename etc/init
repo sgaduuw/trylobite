@@ -20,6 +20,10 @@ pipe
 net
 ip
 
+# The log server (sbin/logd, #333), at /dev/log: before the rest, which
+# may have something to log. It keeps /var/log.
+device log /sbin/logd
+
 # The devices of /dev (#297), each served by a program of its own, which
 # init gives the grant for the name: nothing else can make a name there.
 device null /sbin/nulld

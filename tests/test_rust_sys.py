@@ -8,7 +8,7 @@ import dataclasses
 
 import pytest
 
-from tests.kernel import run
+from tests.kernel import ROOT, assemble_file, bin_disk, run, run_image
 from tests.test_files import L, report, said
 from tests.test_signals import READY, RECV_WORD, SPAWN, WAIT, catch, child, kill, send
 from tools import server
@@ -125,3 +125,18 @@ c_words: .words 6"""
         max_steps=2_000_000,
     )
     assert said(result) == [1, 1, L["KILL_CAUGHT"], 0, L["WAIT_EXITED"], 42]
+
+
+def test_receive_tells_the_calling_thread_from_its_process():
+    # rcaller's child calls from its first thread, whose number is the
+    # process's, then from a second: `from` is that thread's, `process`
+    # still the child's.
+    result = run_image(
+        assemble_file(ROOT / "shell.s"),
+        input="rcaller\nexit\n",
+        disk=bin_disk(programs=(ROOT / "tests" / "rcaller.rs",), etc_init=""),
+        max_steps=60_000_000,
+    )
+    assert result.exit_code == 0, result.console
+    said = "$ rcaller\nfrom 1 process 1\nfrom 0 process 1\n"
+    assert said in result.console, result.console

@@ -246,10 +246,11 @@ ends keeps its slot until its parent waits for it, or until the parent
 ends too.
 
 The `IO_` operations `iocall` takes run from `IO_READ` (−1) down to
-`IO_FIRST` (−8): `IO_READ` and `IO_WRITE` (what `read` and `write`
+`IO_FIRST` (−12): `IO_READ` and `IO_WRITE` (what `read` and `write`
 send), `IO_LSEEK` and `IO_READDIR` (files), `IO_SHUTDOWN` and
-`IO_TIMEOUT` (TCP connections, The network), `IO_LISTEN` (the network server) and `IO_WINSIZE` (the
-console). A server answers one it does not take with −10.
+`IO_TIMEOUT` (TCP connections, The network), `IO_LISTEN` (the network server), `IO_WINSIZE` (the
+console), `IO_GRANT` and `IO_MKDEV` (devices, docs/filesystem.md), and
+`IO_LOGNAME` and `IO_LOGSET` (the log server, Logs). A server answers one it does not take with −10.
 
 Process numbers are handed out round-robin, so a number is not reused
 until the table of `NPROC` (243) wraps around. The table lives in
@@ -1524,12 +1525,13 @@ one descriptor that grants names; an `open` of a device is checked
 there and handed to its server with `pass` (docs/filesystem.md,
 Devices). `/dev/null`, `/dev/zero` and `/dev/random` are
 `sbin/nulld`, `sbin/zerod` and `sbin/randomd`, which `/etc/init` starts
-(The shell, below).
+(The shell, below), as it does `sbin/logd`, which serves `/dev/log`
+(Logs, below).
 
 **`/bin` and `/sbin`.** As on Unix, `/bin` holds the tools anyone uses
 and `/sbin` the system's own programs: the daemons (`dhcp`, `ntpd`,
 `sshd`, `httpd`, and `svcd`, which starts most of them), the
-device servers (`nulld`, `zerod`, `randomd`), the
+device servers (`nulld`, `zerod`, `randomd`, `logd`), the
 tools for running the machine (`fsck`, `ifconfig`, `ntpctl`, `svctl`) and
 `nologin`, the shell of an account nobody logs in to. Their sources are in `bin/` and
 `sbin/`, and `make` and the tests put each directory's programs in its
@@ -1632,7 +1634,8 @@ starts with `#`, says nothing. A line names either
   only a program `/etc/init` names as a device's can register one;
   `init: /etc/init: device needs a name and a program's path` for a line
   without both. The repository's `sbin/nulld`, `sbin/zerod` and
-  `sbin/randomd` serve `/dev/null`, `/dev/zero` and `/dev/random`.
+  `sbin/randomd` serve `/dev/null`, `/dev/zero` and `/dev/random`, and
+  `sbin/logd` serves `/dev/log`.
 
 Init reads all of it, a piece at a time, and keeps the words of the
 lines that say something, at most 729 characters of them (`INIT_TAB`;
@@ -1650,6 +1653,7 @@ and has the line `login` commented out:
 pipe
 net
 ip
+device log /sbin/logd
 device null /sbin/nulld
 device zero /sbin/zerod
 device random /sbin/randomd
@@ -2375,6 +2379,74 @@ keeps the machine on, or has the kernel power it off reporting a
 deadlock, rather than cleanly. (Reasoned from the code, not tested
 here.) Ending a session's group belongs with the remote logins, not
 with init.
+
+## Logs
+
+**`sbin/logd`** keeps the logs, in `/var/log`, and is the only program
+that writes there (#333). `/etc/init` starts it as root, for `/dev/log`
+(`device log /sbin/logd`). A program that wants a log opens `/dev/log`,
+which only root may (its mode is 0600), and names the log; each open is
+a handle of its own, and several may name the same log.
+
+| Call | Does |
+|------|------|
+| `iocall(fd, IO_LOGNAME, name, n)` | names the handle's log, in `n` characters of `a` to `z`, `0` to `9`, `_` and `-`, at most `LOG_NAME_MAX` (32): 0; `E_INVAL` for another name, or a second one; `E_NOMEM`; `E_FAULT` |
+| `iocall(fd, IO_LOGSET, rules, 0)` | sets the log's rules, `LOG_RULES` trytes of words at `rules`, below: 0; `E_INVAL` before the name; `E_FAULT` |
+| `write(fd, buffer, n)` | logs `n` trytes of text: `n`, whether or not they can be kept, or less if the buffer runs out of the caller's memory; `E_INVAL` before the name; `E_FAULT` |
+
+A read is `E_BADF`. The rules are the log's, not the handle's, and the
+last `IO_LOGSET` holds. `LOG_DEFAULT` (−1) in any word is its default;
+a value out of range is said on the console, and is the default too:
+
+| Word | Is | Range | Default |
+|------|----|-------|---------|
+| `LR_SIZE` | the KiB a file may take | 1 to 65,536 | 64 |
+| `LR_KEEP` | how many full files are kept | 1 to 243 | 4 |
+| `LR_AGE` | the days a full file is kept, 0 for no limit | 0 to 3,650 | 0 |
+| `LR_CONSOLE` | 1 to copy the lines to the console too, as written | 0 or 1 | 0 |
+
+`/etc/logd`, which need not be there, changes the first three defaults,
+in lines `size=`, `keep=` and `age=`; `#` starts a comment. logd reads
+it once, as it starts.
+
+**The files.** The log `httpd` is the directory `/var/log/httpd` (mode
+0755), with files of mode 0640: `current`, which is written, and the full
+ones, `1` the newest. A line is the time logd took it (UTC), the process that
+wrote it, and the text:
+
+```text
+2026-12-18T10:15:42.123Z 412 the text as written
+```
+
+A `\r` before the newline is dropped. A line over 4,096 characters is cut
+there, and the rest is a line of its own with a `+` after the process
+(`412+`). What a handle leaves unfinished is a line once its last
+descriptor is closed.
+
+A line that would take `current` past its size has it rotated first: the
+full files are renamed one number up, `current` becomes `1`, and those
+past `keep` or `age` are deleted. One that somebody reads cannot be
+deleted (`E_BUSY`), and goes at the next rotation. Age is checked each
+hour too, for the logs that have been opened since logd started: the rules
+of any other are not known. A program sets its rules before it writes, for
+the same reason: until then the defaults hold, and may delete more. With nothing set a log takes at most 320 KiB, or a line more.
+Size is what bounds a log; age is off unless asked for, and never
+applies to `current`, so a log too quiet to fill it keeps its old lines.
+
+**A writer never waits for the disk.** logd's first thread answers each
+call at once and only queues the lines, up to 8 KiB for each log; a
+second thread writes them. Lines that find the queue full are dropped,
+and `logd: 12 lines dropped` stands in the log where they would have
+been. So does it after the disk was full, or would not be written for
+another reason, which logd says once on the console when it begins. What
+logd itself has to say goes to the console and to its own log, `logd`.
+
+Lines still queued when the machine is powered off are lost. If logd
+faults or is killed init starts it again, but descriptors opened before that name the
+old one, and writes to them fail.
+
+What decides all this without I/O, the lines, the stamp, the rules and
+the rotation, is `crates/trylog`, with host tests (`cargo test` there).
 
 ## Rust in the kernel
 

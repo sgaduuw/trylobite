@@ -100,8 +100,10 @@ pub fn alarm_until(until: DWord) {
 pub enum Received {
     /// Process `from` called with these words (its a2..a5), and waits
     /// for `reply`: a descriptor call's are the operation, the handle,
-    /// and its two arguments.
-    Call { from: Word, words: [Word; 4] },
+    /// and its two arguments. `from` is the thread that called, which
+    /// `reply` and the copies name; `process` is its process, the same
+    /// number unless a thread past the first called.
+    Call { from: Word, process: Word, words: [Word; 4] },
     /// A NOTE_ notice and its word (FROM_KERNEL).
     Notice { note: Word, about: Word },
 }
@@ -119,7 +121,7 @@ pub fn receive() -> Received {
     if from == word::FROM_KERNEL {
         Received::Notice { note: words[0], about: words[1] }
     } else {
-        Received::Call { from, words }
+        Received::Call { from, process: more(4), words }
     }
 }
 
@@ -140,6 +142,15 @@ pub fn copy_out(to: Word, data: &[u8], at: Word) -> crate::io::Result<()> {
 /// server reads a path.
 pub fn copy_in(from: Word, at: Word, buf: &mut [u8]) -> crate::io::Result<()> {
     let args = [from, at, len(buf.as_mut_ptr() as usize), len(buf.len())];
+    check(call(word::SYS_COPYIN, &args)).map(|_| ())
+}
+
+/// As `copy_in`, for the `n` trytes of words at `at`, a word's address, so
+/// from the tryte below it: into `words`, for its `word` to read.
+pub fn copy_in_words<const T: usize>(from: Word, at: Word, n: usize, words: &mut Words<T>) -> crate::io::Result<()> {
+    // `Words` leaves up to three trytes unused before its first word.
+    assert!(n + 4 <= T);
+    let args = [from, at - Word::ONE, words.ptr() - Word::ONE, len(n)];
     check(call(word::SYS_COPYIN, &args)).map(|_| ())
 }
 
