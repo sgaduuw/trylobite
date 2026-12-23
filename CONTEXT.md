@@ -10213,6 +10213,8 @@ as it draws.
 **Differences.** `xargs` takes any character: the Rust read its input as
 UTF-8 and so refused any past ASCII (`stream did not contain valid UTF-8`). `top` says every state in `ps`'s words, where it had `?` for a
 stopped process and some others. `kill -l` exits with 1 if its output fails.
+`sleep` reads the real clock again after an hour of ticks at most, where the
+Rust did after 35 minutes.
 
 **Measured** (one hart, seed 1, clock 1,800,000,000, less the same boot
 with nothing typed). `words` is 1,000 words of 9 letters and `big` 9,000,
@@ -10222,10 +10224,10 @@ which takes two runs:
 | --- | ---: | ---: | --- | ---: | ---: |
 | `kill` | 8,802 | 4,317 | `/bin/kill -l` | 310,244 | 285,063 |
 | | | | `/bin/kill -USR1 99` | 331,250 | 342,972 |
-| `sleep` | 5,334 | 2,013 | `sleep 0` | 212,739 | 232,922 |
+| `sleep` | 5,334 | 2,040 | `sleep 0` | 212,739 | 232,922 |
 | `xargs` | 15,193 | 5,700 | `xargs fail < words` | 1,790,716 | 1,957,318 |
 | | | | `xargs fail < big` | 12,365,024 | 13,713,102 |
-| `top` | 12,518 | 6,969 | `top -n 1` | 397,454 | 404,682 |
+| `top` | 12,518 | 6,933 | `top -n 1` | 397,454 | 404,594 |
 
 `xargs` and `top` share the process's own page now, so each takes a page
 less (`tests/test_program_pages.py`).

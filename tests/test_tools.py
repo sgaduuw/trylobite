@@ -209,6 +209,23 @@ def test_sleep_takes_a_fraction_of_any_unit(shell):
     assert out.endswith("".join(f"$ sleep {t}\n{usage}" for t in bad) + "$ \n"), out
 
 
+def test_sleep_counts_the_fraction_of_a_millisecond(shell):
+    def slept(time):
+        result = run_image(
+            shell,
+            input=f"uptime\nsleep {time}\nuptime\n",
+            disk=bin_disk(),
+            clock=1795829400,
+            max_steps=30_000_000,
+            harts=1,
+            seed=1,
+        )
+        before, after = map(int, re.findall(r"(\d+) ticks", result.after_boot))
+        return after - before
+
+    assert 800 <= slept("900.900ms") - slept("900.000ms") <= 1000
+
+
 def test_top_gives_a_busy_process_its_share_and_a_stopped_one_its_state(shell):
     # On one hart: spin has all top leaves it between two screens, and
     # nothing once it is stopped.

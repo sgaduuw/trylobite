@@ -84,8 +84,6 @@ struct Sample {
 
 fn sample() -> Sample {
     let info = os::info();
-    let clock = time::now();
-    let up = time::uptime();
     let mut harts: [Option[Hart]; NHART] = [None; NHART];
     for k in 0..NHART {
         harts[k] = os::hart(k - HART_MAX);
@@ -94,7 +92,7 @@ fn sample() -> Sample {
     for pid in 0..NPROC {
         procs.push(os::process(pid));
     }
-    Sample { info: info, clock: clock, up: up, harts: harts, procs: procs }
+    Sample { info: info, clock: time::now(), up: time::uptime(), harts: harts, procs: procs }
 }
 
 // Add the screen for `now`, `was` being the last one's sample.
@@ -132,9 +130,10 @@ fn render(inout o: String, was: Option[Sample], now: Sample) {
                 },
                 None => 0,
             };
-            // Less than before is a new tenant of the slot.
-            let ran = if p.cpu() < before { p.cpu() } else { p.cpu() - before };
-            row(inout o, pid, p, tenths(ran, span));
+            // The difference is right across the count's wrap, too. Below 0,
+            // the slot has a new tenant.
+            let ran = p.cpu() - before;
+            row(inout o, pid, p, tenths(if ran < 0 { p.cpu() } else { ran }, span));
         }
     }
 }

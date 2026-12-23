@@ -99,7 +99,7 @@ fn wide(high: Word, low: Word) -> DWord {
 
 // A hart's use of its time: the clock as it was read and when the hart
 // started, and of the ticks between those, those in user mode and those
-// it waited for work.
+// it waited for work, each of which wraps as a word does.
 #[derive(Copy, Clone)]
 pub struct Hart { pub time: DWord, pub started: DWord, pub user: Word, pub idle: Word }
 
