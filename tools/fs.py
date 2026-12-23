@@ -896,13 +896,16 @@ def layout_module(values: dict[str, int]) -> str:
 # calls its `run` as prog$run.
 TRYST_PREFIX = "prog"
 TRYST_LIBRARY = ROOT / "tryst" / "trystd" / "lib.tst"
+# What a Tryst program's compiled code calls of its host only if it has a
+# heap, or prints with the print forms, and the file of lib/ that has it.
+TRYST_CALLS = {"tryst_brk": "tryst-brk.s", "tryst_write": "tryst-write.s"}
 
 
 def tryst_host(binary: str, source: Path, work: Path) -> Path:
     """Compile a Tryst program in `work` and write the assembly file that
     makes a whole program of it: the layout, the start code, then the
     program, as `detrytus tryst --section` wrote it (detrytus
-    docs/tryst.md, section 28)."""
+    docs/tryst.md, section 28), and the TRYST_CALLS it makes."""
     layout = work / "layout.tst"
     layout.write_text(layout_module(L))
     body = work / "body.s"
@@ -913,7 +916,9 @@ def tryst_host(binary: str, source: Path, work: Path) -> Path:
     if done.returncode != 0:
         raise FsError(done.stderr.strip())
     host = work / "host.s"
-    parts = (LAYOUT, ROOT / "lib" / "tryst-start.s", body)
+    calls = set(re.findall(r"\w+", body.read_text()))
+    asked = [ROOT / "lib" / f for name, f in TRYST_CALLS.items() if name in calls]
+    parts = (LAYOUT, ROOT / "lib" / "tryst-start.s", *asked, body)
     host.write_text("".join(f'        .include "{part}"\n' for part in parts))
     return host
 
