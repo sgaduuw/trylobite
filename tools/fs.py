@@ -855,13 +855,13 @@ def program_sources(home: Path) -> list[Path]:
 
 def program_name(source: Path) -> str:
     """A program's name on the disk: its directory's for a main file
-    (bin/ls/main.rs is ls), else its file's without the suffix (a test's
+    (bin/ls/main.tst is ls), else its file's without the suffix (a test's
     own program, tests/NAME.rs)."""
     return source.parent.name if source.stem == "main" else source.stem
 
 
 def program_dir(source: Path) -> Path:
-    """The directory a program is one of: bin/ for bin/ls/main.rs, whose
+    """The directory a program is one of: bin/ for bin/ls/main.tst, whose
     own directory holds it and its modules, tests/ for tests/NAME.rs."""
     return source.parent.parent if source.stem == "main" else source.parent
 

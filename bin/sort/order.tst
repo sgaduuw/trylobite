@@ -2,10 +2,10 @@
 // line that is its key, and how two keys compare.
 
 pub struct Order {
-    pub numeric: bool,
-    pub fold: bool,
-    pub blanks: bool,
-    pub reverse: bool,
+    numeric: bool,
+    fold: bool,
+    blanks: bool,
+    reverse: bool,
     pub unique: bool,
     // The field separator, or None for runs of blanks.
     pub sep: Option[Tryte],

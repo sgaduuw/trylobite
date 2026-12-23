@@ -135,7 +135,8 @@ def test_a_dash_alone_is_a_path_and_an_empty_one_is_no_file(shell):
     typed = "/bin/ls -\ntouch ./-\n/bin/ls - -a\n/bin/ls ''\n"
     why = "no such file or directory\nsh: exit 1\n"
     assert said(shell, typed, on) == (
-        f"$ /bin/ls -\nls: -: {why}$ touch ./-\n$ /bin/ls - -a\n0 -\n$ /bin/ls ''\nls: : {why}$ \n"
+        f"$ /bin/ls -\nls: -: {why}$ touch ./-\n$ /bin/ls - -a\n0 -\n"
+        f"$ /bin/ls ''\nls: : {why}$ \n"
     )
 
 

@@ -70,8 +70,8 @@ What follows now:
   `Word`, `match` arms), and a person does the rest in the same pull
   request. A crate moves when the Tryst stage it needs has landed
   (milestone 4).
-- **New tools are written in Rust** until Tryst can take them (its
-  third stage brings the heap), not in Python, so they can run in the
+- **New tools are written in Tryst** where `tryst/trystd` has what they
+  need, and in Rust until then, not in Python, so they can run in the
   guest.
 
 ### Which language where
@@ -243,7 +243,9 @@ Roughly in order. Each pays off on its own before the next starts.
       is gone (CONTEXT.md, fsd in Tryst, and The Rust fsd removed).
       Twelve programs that need no heap went ahead: `echo`, `head`,
       `touch` and `wc`, then `chmod`, `fail`, `hello`, `nologin`,
-      `printenv`, `spin`, `uname` and `upper`.
+      `printenv`, `spin`, `uname` and `upper`. With the heap came
+      `sort` and `ls`, and `grep` (CONTEXT.md, Programs in Tryst: grep,
+      sort and ls). The other programs, and the servers, are to come.
    4. **Kernel features:** named sections, signed pointers, the
       remaining `detrytus.*` builtins. The kernel moves.
    5. **The compiler in itself.** Tryst's compiler is ported to Tryst

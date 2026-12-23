@@ -26,14 +26,13 @@ pub fn read(fd: Word, inout buf: [Tryte]) -> Result[Word, Word] {
     if n < 0 { Err(n) } else { Ok(n) }
 }
 
-// Add all that `fd` has left to `v`: how many trytes.
-pub fn read_to_end(fd: Word, inout v: Vec[Tryte]) -> Result[Word, Word] {
-    let had = v.len();
+// Add all that `fd` has left to `v`.
+pub fn read_to_end(fd: Word, inout v: Vec[Tryte]) -> Result[(), Word] {
     let mut buf: [Tryte; 3 * CHUNK] = [0; 3 * CHUNK];
     loop {
         let n = read(fd, inout buf[..])?;
         if n == 0 {
-            return Ok(v.len() - had);
+            return Ok(());
         }
         v.append(buf[..n]);
     }

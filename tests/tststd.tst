@@ -81,14 +81,12 @@ fn with_a_0(args: Args) -> Result[(), Word] {
 fn copy(args: Args) -> Result[(), Word] {
     let mut text: Vec[Tryte] = Vec::new();
     text.push('>');
-    let n = {
-        let f = fs::open(args.at(2))?;
-        io::read_to_end(f.fd(), inout text)?
-    };
+    let f = fs::open(args.at(2))?;
+    io::read_to_end(f.fd(), inout text)?;
     let to = fs::create(args.at(3))?;
     let mut out = Out::to(to.fd());
     out.str(text[..]);
-    write(inout out, "{}{:>4}", n, -5);
+    write(inout out, "{}{:>4}", text.len() - 1, -5);
     out.flush()
 }
 
@@ -97,8 +95,7 @@ fn refused() -> Result[(), Word] {
     let mut out = Out::to(io::STDOUT);
     out.str("lost");
     let first = out.flush();
-    out.str("more");
-    assert(out.flush().is_err());
+    assert(out.flush().is_err()); // though there is nothing left to write
     first
 }
 

@@ -4,8 +4,8 @@
 // come (`cut_after`) it also keeps a disk of its own, which gets each
 // flushed block in the order a disk would, until the power goes.
 //
-// The Rust's store owns its blocks on the heap, which Tryst has not yet
-// (stage 3). Here the disks are fixed static arrays, DISKS of them of up
+// The Rust's store owns its blocks on the heap. This one is from before
+// Tryst had one: its disks are fixed static arrays, DISKS of them of up
 // to MAX_BLOCKS blocks each (the largest carried test's disk), and a
 // MemStore is a handle to one: `new` takes the next in turn, and the
 // handle notes which turn it was, so that a store whose disk was taken
