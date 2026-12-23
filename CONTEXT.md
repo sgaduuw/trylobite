@@ -10297,7 +10297,7 @@ a test:
 `process::search` is the walk along `$PATH` the shell shares with `xargs`.
 
 **Measured** (one hart, seed 1, clock 1,800,000,000, less the same boot with
-nothing typed). The image is 73,758 trytes, 105,877 in Rust, and takes 4
+nothing typed). The image is 73,761 trytes, 105,877 in Rust, and takes 4
 pages past the process's own, not 5. `loop` counts to 200 with `while [ ]`
 and `$(( ))`, `for` makes ten `$(echo $i)`, and `fact` is `fact 8` by
 recursion through `$( )`:
