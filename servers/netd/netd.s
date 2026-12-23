@@ -41,11 +41,8 @@ nt_receive:
         sw    a5, 12(t0)
         ret
 
-# The two accesses that hand the frames over, each with
-# its fence: a device reads and writes RAM for a command, and only a fence
-# orders a hart's own RAM accesses against its registers (detrytus isa.md
-# 5.5, platform.md Ordering). They are here since Tryst has no fence of
-# its own for device accesses.
+# The two accesses that hand a frame to the device and take one back, each
+# with its fence, as the disk server's (servers/diskd/diskd.s says why).
 #
 # nt_command(register, value): give the device a command, after every
 # access to RAM before it.
