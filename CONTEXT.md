@@ -10417,9 +10417,9 @@ everything, and parallel mode takes one lock for every device access,
 which is more than the ISA promises (detrytus docs/platform.md, Fences).
 So no run can test it, and `tests/test_driver_fences.py` reads the code.
 
-**The kernel needs none.** Its own device writes ring another hart's
-doorbell, with nothing in RAM for the hart to find by that alone: the hart
-takes the kernel lock before it looks.
+**The kernel needs none.** Of its own device writes, those that ring or
+start another hart are the ones with something in RAM to find, and that
+hart takes the kernel lock before it looks.
 
 **In assembly, for want of a word in Tryst,** whose only fences come with
 its atomics and are of `r` and `w`, not of device accesses. The compiler

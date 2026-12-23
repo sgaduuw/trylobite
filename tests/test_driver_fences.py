@@ -10,12 +10,15 @@ import re
 
 import pytest
 
-from tools import server
+from tools.server import ROOT
 
-ROOT = server.ROOT
-# Every server that drives a device whose commands use RAM: one with a
-# COMMAND or a STATUS register in its Tryst.
-REGISTER = r"\b[A-Z]+_(?:[A-Z]+_)?(?:COMMAND|STATUS)\b"
+# The servers that drive a device whose commands use RAM, and the prefix of
+# their assembly's labels.
+DRIVERS = {"diskd": "dk", "netd": "nt"}
+FENCED = {
+    "command": ["fence rw, o", "sw a1, 0(a0)", "ret"],
+    "status": ["lw a0, 0(a0)", "fence i, rw", "ret"],
+}
 
 
 def code(path) -> str:
@@ -24,37 +27,28 @@ def code(path) -> str:
     return re.sub(r"^use .*;$", "", text, flags=re.M)
 
 
-def drivers() -> dict[str, str]:
-    found = {}
-    for root in sorted((ROOT / "tryst").iterdir()):
-        text = "".join(code(p) for p in sorted(root.glob("*.tst")))
-        if (ROOT / "servers" / root.name).is_dir() and re.search(REGISTER, text):
-            found[root.name] = text
-    return found
+@pytest.mark.parametrize("function", FENCED)
+@pytest.mark.parametrize("name", DRIVERS)
+def test_the_access_and_its_fence_are_one_function(name, function):
+    label = f"{DRIVERS[name]}_{function}"
+    assembly = (ROOT / "servers" / name / f"{name}.s").read_text()
+    m = re.search(rf"^{label}:\n(.*?^ +ret)$", assembly, re.M | re.S)
+    assert m, f"servers/{name}/{name}.s has no {label}"
+    lines = [" ".join(line.split("#")[0].split()) for line in m[1].splitlines()]
+    assert lines == FENCED[function]
+    # And sys.tst's function is a call to it, and nothing else.
+    tryst = code(ROOT / "tryst" / name / "sys.tst")
+    m = re.search(rf"^pub fn {function}\(.*?\{{\n(.*?)^\}}", tryst, re.M | re.S)
+    assert m, f"tryst/{name}/sys.tst has no {function}"
+    assert re.fullmatch(rf"\s*unsafe \{{ {label}\([^;]*;? \}}\s*", m[1]), m[1]
 
 
-def body(name: str, function: str) -> list[str]:
-    """The instructions of a function of servers/NAME/NAME.s, to its ret."""
-    text = (ROOT / "servers" / name / f"{name}.s").read_text()
-    m = re.search(rf"^\w+_{function}:\n(.*?^ +ret)$", text, re.M | re.S)
-    assert m, f"servers/{name}/{name}.s has no {function}"
-    return [" ".join(line.split("#")[0].split()) for line in m[1].splitlines()]
-
-
-def test_the_drivers_are_the_disk_and_the_network_server():
-    assert list(drivers()) == ["diskd", "netd"]
-
-
-@pytest.mark.parametrize("name", ["diskd", "netd"])
-def test_a_command_is_after_its_fence_and_a_status_before_its_own(name):
-    assert body(name, "command") == ["fence rw, o", "sw a1, 0(a0)", "ret"]
-    assert body(name, "status") == ["lw a0, 0(a0)", "fence i, rw", "ret"]
-
-
-@pytest.mark.parametrize("name", ["diskd", "netd"])
-def test_a_driver_reaches_those_registers_through_them_alone(name):
-    text = drivers()[name]
-    for register in set(re.findall(REGISTER, text)):
-        way = "status" if register.endswith("STATUS") else "command"
-        uses = len(re.findall(rf"\b{register}\b", text))
-        assert uses == len(re.findall(rf"sys::{way}\({register}\b", text)), register
+@pytest.mark.parametrize("name", DRIVERS)
+def test_a_driver_uses_them_for_every_command_and_status(name):
+    text = code(ROOT / "tryst" / name / "lib.tst")
+    accesses = re.findall(r"sys::(command|status|register|set_register)\((\w+)", text)
+    assert {way for way, _ in accesses} >= FENCED.keys()
+    for way, register in accesses:
+        assert re.match("(DISK|NET)_", register), register  # by its name
+        kind = register.rsplit("_", 1)[1].lower()
+        assert (way in FENCED or kind in FENCED) == (way == kind), (way, register)
