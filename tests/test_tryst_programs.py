@@ -1,7 +1,9 @@
 """Programs written in Tryst: tools/fs.py builds one from its .tst file,
 lib/tryst-start.s and tryst/trystd, and the guest runs it as any other."""
 
+import os
 import re
+import shutil
 
 import pytest
 
@@ -10,6 +12,7 @@ from tools import fs
 
 ARGS = ROOT / "tests" / "tstargs.tst"
 PANIC = ROOT / "tests" / "tstpanic.tst"
+HEAP = ROOT / "tests" / "tstheap.tst"
 
 
 @pytest.fixture(scope="module")
@@ -17,10 +20,10 @@ def shell():
     return assemble_file(ROOT / "shell.s")
 
 
-def said(shell, typed: str, on) -> str:
+def said(shell, typed: str, on, max_steps: int = 25_000_000) -> str:
     """What the shell printed between booting and its exit, without the
     kernel's lines."""
-    result = run_image(shell, input=typed, disk=on, max_steps=25_000_000)
+    result = run_image(shell, input=typed, disk=on, max_steps=max_steps)
     assert result.exit_code == 0, result.console
     return re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
 
@@ -38,6 +41,48 @@ def test_a_panic_is_said_on_standard_error_and_ends_the_program(shell):
     assert said(shell, "tstpanic > out\ncat out\n", on) == (
         f"$ tstpanic > out\nindex out of bounds\nsh: exit {code}\n$ cat out\n$ \n"
     )
+
+
+def test_a_program_grows_its_heap_and_frees_it(shell):
+    # 12 rounds of 27 pages: 324, on a machine of 243.
+    assert said(shell, "tstheap free\n", bin_disk(programs=(HEAP,))) == (
+        f"$ tstheap free\n{12 * (sum(range(27)) + 27 * 7)}\n$ \n"
+    )
+
+
+def test_out_of_memory_is_said_and_ends_the_program(shell):
+    on = bin_disk(programs=(HEAP,))
+    code = fs.L["RUST_PANIC"]
+    assert said(shell, "tstheap full > out\ncat out\n", on) == (
+        f"$ tstheap full > out\nout of memory\nsh: exit {code}\n$ cat out\n$ \n"
+    )
+
+
+def test_the_print_forms_write_output_and_errors_apart(shell):
+    on = bin_disk(programs=(HEAP,))
+    out = said(shell, "tstheap say > out 2> err\n", on)
+    assert out == "$ tstheap say > out 2> err\n$ \n"
+    made = fs.Filesystem.load(on[0])
+    assert made.read("out") == "  -42|h\u00e9 7\n"
+    assert made.read("err") == "to the errors\n"
+
+
+def test_a_program_without_a_heap_carries_none(tmp_path):
+    """Only a program that calls them has the heap's and the print forms'
+    system calls: the rest stay as small as they were."""
+
+    def parts(source):
+        binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
+        host = fs.tryst_host(binary, source, tmp_path)
+        return [
+            name
+            for name in ("tryst-brk.s", "tryst-write.s")
+            if name in host.read_text()
+        ]
+
+    assert parts(HEAP) == ["tryst-brk.s", "tryst-write.s"]
+    assert parts(ARGS) == []
+    assert parts(ROOT / "bin/hello/main.tst") == []
 
 
 def test_a_program_is_built_again_when_trystd_changes(monkeypatch):
@@ -73,9 +118,12 @@ PORTED = (
     "bin/chmod",
     "bin/echo",
     "bin/fail",
+    "bin/grep",
     "bin/head",
     "bin/hello",
+    "bin/ls",
     "bin/printenv",
+    "bin/sort",
     "bin/spin",
     "bin/touch",
     "bin/uname",
@@ -222,6 +270,16 @@ def test_a_file_head_cannot_open_leaves_no_blank_line(shell):
     assert said(shell, "head nope a b\n", bin_disk(a="1\n", b="2\n")) == (
         "$ head nope a b\nhead: nope: no such file or directory\n"
         "==> a <==\n1\n\n==> b <==\n2\nsh: exit 1\n$ \n"
+    )
+
+
+def test_an_empty_argument_is_a_name_there_is_no_file_of(shell):
+    # It has no first tryte to look for a dash in.
+    typed = "head ''\nwc ''\ntouch ''\nchmod 600 ''\n"
+    why = "no such file or directory\nsh: exit 1\n"
+    assert said(shell, typed, bin_disk()) == (
+        f"$ head ''\nhead: : {why}$ wc ''\nwc: : {why}"
+        f"$ touch ''\ntouch: : {why}$ chmod 600 ''\nchmod: : {why}$ \n"
     )
 
 

@@ -16,7 +16,7 @@ fn copy(fd: Word, lines: Word) -> Result[(), Word] {
     let mut left = lines;
     let mut buf: [Tryte; io::CHUNK] = [0; io::CHUNK];
     while left > 0 {
-        let n = io::read(fd, inout buf)?;
+        let n = io::read(fd, inout buf[..])?;
         if n == 0 {
             break;
         }
@@ -34,26 +34,20 @@ fn copy(fd: Word, lines: Word) -> Result[(), Word] {
 
 // The file `name`'s first `lines` lines, after its heading when `headed`;
 // `said` is whether a heading came before.
-fn head(name: Word, lines: Word, headed: bool, inout said: bool) -> Result[(), Word] {
-    let fd = fs::open(name)?;
-    let done = body(fd, name, lines, headed, inout said);
-    fs::close(fd);
-    done
-}
-
-fn body(fd: Word, name: Word, lines: Word, headed: bool, inout said: bool) -> Result[(), Word] {
+fn head(name: [Tryte], lines: Word, headed: bool, inout said: bool) -> Result[(), Word] {
+    let file = fs::open(name)?;
     if headed {
-        let mut o = io::out(io::STDOUT);
+        let mut o = io::Out::to(io::STDOUT);
         if said {
             o.put('\n'); // a blank line between files
         }
         said = true;
         o.str("==> ");
-        o.arg(name);
+        o.str(name);
         o.str(" <==");
         o.line()?;
     }
-    copy(fd, lines)
+    copy(file.fd(), lines)
 }
 
 fn usage() -> Word {
@@ -65,8 +59,8 @@ pub fn run(argc: Word, argv: Word) -> Word {
     let args = env::args(argc, argv);
     let mut lines = 10;
     let mut first = 1; // the first file's argument
-    if args.count > 1 && env::tryte(args.at(1), 0) == '-' {
-        if args.count < 3 || !env::is(args.at(1), "-n") {
+    if args.count() > 1 && args.at(1).len() > 0 && args.at(1)[0] == '-' {
+        if args.count() < 3 || !args.at(1).same("-n") {
             return usage();
         }
         match env::number(args.at(2), 10, 9) {
@@ -75,13 +69,13 @@ pub fn run(argc: Word, argv: Word) -> Word {
         }
         first = 3;
     }
-    if args.count <= first {
+    if args.count() <= first {
         return if copy(io::STDIN, lines).is_ok() { 0 } else { 1 };
     }
-    let headed = args.count - first > 1;
+    let headed = args.count() - first > 1;
     let mut said = false;
     let mut status = 0;
-    for i in first..args.count {
+    for i in first..args.count() {
         match head(args.at(i), lines, headed, inout said) {
             Ok(_) => {}
             Err(e) => {

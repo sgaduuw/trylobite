@@ -5,7 +5,7 @@
 use trystd::io;
 
 pub fn run(argc: Word, argv: Word) -> Word {
-    let mut out = io::out(io::STDOUT);
+    let mut out = io::Out::to(io::STDOUT);
     out.str("This account is currently not available.");
     let _ = out.line(); // the answer is the same with nowhere to say it
     1

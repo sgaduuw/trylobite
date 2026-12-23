@@ -12,10 +12,11 @@ A list entry is one line, `` - `name` ``, then what the test needs.
 
 ## A larger disk
 
-Tryst stage 2 has fixed arrays and statics, no heap: a MemStore is one
-of four fixed static disks of at most `MAX_BLOCKS` (729) blocks
-(mem.tst), each block `BLOCK_WORDS` (6,561) words, held twice over (the
-blocks and their undo).
+Tryst has a heap, in a test image too, but the tests' store does not use
+it yet: a MemStore is one of four fixed static disks of at most
+`MAX_BLOCKS` (729) blocks (mem.tst), each block `BLOCK_WORDS` (6,561)
+words, held twice over (the blocks and their undo). The
+test below waits for a store that owns its blocks on the heap.
 
 - `every_call_that_frees_space_fits_the_reserve_on_a_three_level_tree`
   (reserve_tests.rs): a 7,000-block disk, past a MemStore's 729, grown
@@ -23,7 +24,7 @@ blocks and their undo).
   each call that frees space tried on a copy mounted afresh. A static
   disk that size, with its undo, is about 92 million words, which every
   test image would reserve; what it needs is a disk sized at run time,
-  which is the heap's. It is the reserve's sizing, which
+  from the heap. It is the reserve's sizing, which
   include/layout.s and CONTEXT.md cite from the Rust run.
 
 ## Binary
@@ -50,7 +51,7 @@ blocks and their undo).
 
 - `Key::name_with` (key.rs) takes a closure that splits a word into
   trytes; key.tst's `name` splits with `trytes`, the one split the
-  crate's callers use. A closure is stage 3's.
+  crate's callers use.
 - `Fs::with_reserve`, `Fs::with_inode` and `Fs::walk_path_with` take
   closures too: fs.tst and ops.tst open the reserve around a call, lend
   the cache slot, and ask a trait (`Search`, `Clock`) instead.

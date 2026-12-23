@@ -8,20 +8,19 @@ use trystd::error;
 use trystd::fs;
 use trystd::io;
 
-fn touch(name: Word) -> Result[Word, Word] {
-    let fd = fs::create(name)?;
-    fs::close(fd);
+fn touch(name: [Tryte]) -> Result[(), Word] {
+    fs::make(name)?;
     fs::touch_now(name)
 }
 
 pub fn run(argc: Word, argv: Word) -> Word {
     let args = env::args(argc, argv);
-    if args.count <= 1 {
+    if args.count() <= 1 {
         io::eprint("usage: touch FILE...");
         return 1;
     }
     let mut status = 0;
-    for i in 1..args.count {
+    for i in 1..args.count() {
         match touch(args.at(i)) {
             Ok(_) => {}
             Err(e) => {

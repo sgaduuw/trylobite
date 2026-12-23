@@ -105,7 +105,7 @@ FSD_TRYST := servers/fsd/fsd-tryst.s
 SERVERS_BUILT := $(IPD_RUST) $(FSD_TRYST)
 
 # One directory a program, named as the program is on the disk, with its
-# main file in it (bin/ls/main.rs is /bin/ls). tools/fs.py says which
+# main file in it (bin/cp/main.rs is /bin/cp). tools/fs.py says which
 # file that is where there are two (program_sources).
 PROGRAMS := $(shell tools/fs.py programs bin)
 # The system's programs: daemons that /etc/init starts, and tools for

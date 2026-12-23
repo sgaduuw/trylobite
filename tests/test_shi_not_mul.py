@@ -49,7 +49,9 @@ LIBS = [
     "lib/ipcalls.s",
     "lib/rust-start.s",
     "lib/start.s",
+    "lib/tryst-brk.s",
     "lib/tryst-start.s",
+    "lib/tryst-write.s",
 ]
 ROOTS = ["shell.s", "demo.s", "tests/crash.s", "tests/adev.s", "tests/nomemd.s"]
 ALONE = LIBS
