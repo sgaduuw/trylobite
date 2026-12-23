@@ -212,6 +212,50 @@ def test_diff_finds_a_shortest_script_that_patches(shell):
     assert result == new
 
 
+@pytest.mark.parametrize("gap", [6, 7])
+def test_diff_joins_hunks_whose_context_touches(shell, gap):
+    lines = [f"{i}\n" for i in range(30)]
+    new = list(lines)
+    new[8] = new[8 + gap + 1] = "new\n"
+    on = bin_disk(old="".join(lines), new="".join(new))
+    # `gap` lines alike are between the two changes: 2 * 3 of context.
+    assert output(shell, "diff -u old new", on).count("@@ -") == gap - 5
+
+
+def test_diff_with_an_empty_file(shell):
+    on = bin_disk(empty="", two="x\ny")
+    note = "\\ No newline at end of file\n"
+    assert said(shell, "diff empty two\ndiff -u two empty\n", on) == (
+        f"$ diff empty two\n0a1,2\n> x\n> y\n{note}sh: exit 1\n"
+        f"$ diff -u two empty\n--- two\n+++ empty\n@@ -1,2 +0,0 @@\n-x\n-y\n{note}"
+        "sh: exit 1\n$ \n"
+    )
+
+
+def test_diff_complains_of_both_files(shell):
+    assert output(shell, "diff nope nada", bin_disk()) == (
+        "diff: nope: no such file or directory\n"
+        "diff: nada: no such file or directory\nsh: exit 2\n"
+    )
+
+
+def test_diff_tells_characters_past_a_byte_apart(shell):
+    # \u01e9 is \u00e9 and 256: the same to a program that reads octets.
+    on = bin_disk(old="\u00e9\n", new="\u01e9\n")
+    assert output(shell, "diff old new", on) == (
+        "1c1\n< \u00e9\n---\n> \u01e9\nsh: exit 1\n"
+    )
+
+
+def test_diff_fails_with_2_when_its_output_does(shell):
+    # Descriptor 1 is a file open only to read. The same files need none.
+    on = bin_disk(old="a\n", new="b\n")
+    out = said(shell, "diff old new < old >&0\ndiff old old < old >&0\n", on)
+    assert out == (
+        "$ diff old new < old >&0\nsh: exit 2\n$ diff old old < old >&0\n$ \n"
+    )
+
+
 # --- find -----------------------------------------------------------------------
 
 
@@ -251,6 +295,88 @@ def test_find_goes_deeper_than_its_descriptors(shell):
     fs.save(disk[0])
     assert output(shell, "find d0 -name end", disk) == (
         "d0/d1/d2/d3/d4/d5/d6/d7/d8/d9/end\n"
+    )
+
+
+# Names for find's patterns, and what each pattern finds of them.
+NAMES = ("a-b", "a[x", "aXbXb", "]z", "b.md")
+PATTERNS = {
+    "*b": ["a-b", "aXbXb"],
+    "*X*b": ["aXbXb"],
+    "*[X]b": ["aXbXb"],
+    "**": list(NAMES),
+    "a?b": ["a-b"],
+    "a[x": ["a[x"],  # a [ with no ] is itself
+    "a[a-]b": ["a-b"],  # a - at the end is one of the set
+    "[!a]*": ["]z", "b.md"],
+    "[^a]*": ["]z", "b.md"],
+    "[]b]*": ["]z", "b.md"],  # a ] at the start is one of the set
+    "[c-a]*": [],
+    "a": [],
+    "": [],
+}
+
+
+def test_find_patterns(shell):
+    disk = bin_disk()
+    fs = Filesystem.load(disk[0])
+    fs.mkdir("d")
+    for name in NAMES:
+        fs.write(f"d/{name}", "")
+    fs.save(disk[0])
+    typed = "".join(f"find d -name '{p}' -type f\n" for p in PATTERNS)
+    out = said(shell, typed, disk)
+    found = [x.splitlines()[1:] for x in out.split("$ ")[1:-1]]
+    want = [[f"d/{n}" for n in names] for names in PATTERNS.values()]
+    assert [sorted(x) for x in found] == [sorted(x) for x in want]
+
+
+def test_find_matches_characters_past_a_byte(shell):
+    disk = bin_disk()
+    fs = Filesystem.load(disk[0])
+    fs.mkdir("d")
+    for name in ("h\u20ac", "h\u00e9", "h\u01e9"):
+        fs.write(f"d/{name}", "")
+    fs.save(disk[0])
+    out = said(shell, "find d -name 'h?'\nfind d -name '*\u00e9'\n", disk)
+    first, second = out.split("$ ")[1:-1]
+    assert len(first.splitlines()) == 4
+    assert second.splitlines()[1:] == ["d/h\u00e9"]
+
+
+def test_find_says_a_path_as_it_was_given(shell):
+    typed = "find docs/ -name docs\nfind docs/sub/\nfind / -maxdepth 0 -name ''\n"
+    assert said(shell, typed + "find ''\n", tree_disk()) == (
+        "$ find docs/ -name docs\ndocs/\n"
+        "$ find docs/sub/\ndocs/sub/\ndocs/sub/c.txt\n"
+        "$ find / -maxdepth 0 -name ''\n/\n"
+        "$ find ''\nfind: : no such file or directory\nsh: exit 1\n$ \n"
+    )
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        "-name",
+        "-type",
+        "-type x",
+        "-type ''",
+        "-maxdepth x",
+        "-maxdepth 12345",
+        "-name a b",
+    ],
+)
+def test_find_refuses_what_it_does_not_know(shell, args):
+    out = output(shell, f"find docs {args}", tree_disk())
+    assert out.startswith("usage: find ") and out.endswith("sh: exit 2\n")
+
+
+def test_find_goes_on_past_a_directory_it_may_not_read(shell):
+    disk = tree_disk(programs=(ROOT / "tests" / "asuser.rs",))
+    out = said(shell, "chmod 700 docs/sub\nasuser 7 7 /bin/find docs /bin/find\n", disk)
+    assert out.endswith(
+        "docs\ndocs/a.txt\ndocs/b.md\ndocs/sub\n"
+        "find: docs/sub: permission denied\n/bin/find\nsh: exit 1\n$ \n"
     )
 
 

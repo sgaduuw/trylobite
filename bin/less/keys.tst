@@ -1,14 +1,21 @@
-// Keys, as a terminal sends them.
+// Keys, as a terminal sends them. A key is a tryte: what was typed, or
+// for one with a sequence of its own the control character that does the
+// same, or a number below 0, which nothing typed gives.
 
 use trystd::io;
 
 pub const ESC: Tryte = 27;
-const CTRL_H: Tryte = 8;
+pub const CTRL_B: Tryte = 2;
+pub const CTRL_F: Tryte = 6;
+pub const CTRL_H: Tryte = 8;
+pub const CTRL_N: Tryte = 14;
+pub const CTRL_P: Tryte = 16;
 pub const CR: Tryte = 13;
 pub const DEL: Tryte = 127;
 
-#[derive(Copy, Clone)]
-pub enum Key { Char(Tryte), Enter, Backspace, Up, Down, Home, End, PageUp, PageDown, Other }
+pub const HOME: Tryte = -1;
+pub const END: Tryte = -2;
+const OTHER: Tryte = -3;
 
 // Keys from descriptor `fd`, read a tryte at a time so that what is typed
 // after quitting is left for the shell. An escape followed by `[` or `O`
@@ -30,49 +37,46 @@ impl Input {
     }
 
     // The next key: None at the end of input.
-    pub fn key(inout self) -> Option[Key] {
+    pub fn key(inout self) -> Option[Tryte] {
         loop {
             let t = self.read()?;
             let before = replace(inout self.before, t);
             if before == ESC && (t == '[' || t == 'O') {
-                match self.sequence()? {
-                    Key::Other => continue,
-                    k => return Some(k),
+                let key = self.sequence()?;
+                if key == OTHER {
+                    continue;
                 }
+                return Some(key);
             }
             if before == CR && t == '\n' {
                 continue;
             }
-            return Some(match t {
-                CR | '\n' => Key::Enter,
-                DEL | CTRL_H => Key::Backspace,
-                _ => Key::Char(t),
-            });
+            return Some(t);
         }
     }
 
     // The rest of ESC [ ... or ESC O ...: parameters, then a final tryte.
-    fn sequence(inout self) -> Option[Key] {
+    fn sequence(inout self) -> Option[Tryte] {
         let mut n = 0; // the last parameter
         loop {
             let t = self.read()?;
             match t {
                 '0'..='9' => n = n * 10 + (t - '0') as Word,
                 ';' => n = 0,
-                'A' => return Some(Key::Up),
-                'B' => return Some(Key::Down),
-                'H' => return Some(Key::Home),
-                'F' => return Some(Key::End),
+                'A' => return Some(CTRL_P),
+                'B' => return Some(CTRL_N),
+                'H' => return Some(HOME),
+                'F' => return Some(END),
                 '~' => {
                     return Some(match n {
-                        1 | 7 => Key::Home,
-                        4 | 8 => Key::End,
-                        5 => Key::PageUp,
-                        6 => Key::PageDown,
-                        _ => Key::Other,
+                        1 | 7 => HOME,
+                        4 | 8 => END,
+                        5 => CTRL_B,
+                        6 => CTRL_F,
+                        _ => OTHER,
                     });
                 }
-                _ => return Some(Key::Other),
+                _ => return Some(OTHER),
             }
         }
     }

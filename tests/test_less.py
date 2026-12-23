@@ -9,6 +9,7 @@ import re
 import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+from tools.fs import Filesystem
 
 NUMBERS = "".join(f"line {i}\n" for i in range(1, 31))
 SIZE = (10, 40)  # rows, columns: 9 rows of text and the status line
@@ -19,11 +20,11 @@ def shell():
     return assemble_file(ROOT / "shell.s")
 
 
-def session(shell, typed: str, size=SIZE, **texts: str) -> str:
+def session(shell, typed: str, size=SIZE, disk=None, **texts: str) -> str:
     result = run_image(
         shell,
         input=typed,
-        disk=bin_disk(numbers=NUMBERS, **texts),
+        disk=disk or bin_disk(numbers=NUMBERS, **texts),
         console_size=size,
         max_steps=60_000_000,
     )
@@ -107,3 +108,90 @@ def test_without_a_console_less_copies(shell):
     assert "$ less numbers | wc\n30 60 231\n" in out
     assert "less: nothing: no such file or directory\nsh: exit 1\n" in out
     assert "$ less\nless: missing filename\nsh: exit 1\n" in out
+
+
+def test_a_terminals_own_keys(shell):
+    keys = ["B", "OB", "A", "6~", "5~", "F", "H", "4~", "1~", "1;5B", "5;6~", "9~"]
+    typed = "".join("\x1b" + (k if k[0] == "O" else f"[{k}") for k in keys)
+    out = session(shell, f"less numbers\r{typed}q")
+    # An escape draws a screen too, and a sequence less does not know none
+    # of its own: the first row after each key's last tryte.
+    tops = [s[0] for s in screens(out)][2::2]
+    want = [2, 3, 2, 11, 2, 22, 1, 22, 1, 2, 11]
+    assert tops[: len(want)] == [f"line {n}" for n in want]
+
+
+def test_ctrl_c_is_a_key_that_ends_a_search(shell):
+    # The console server holds 81 keys nobody has read: past them, Ctrl-C
+    # comes once less has the console, and not to the shell's child.
+    out = session(shell, "less numbers\r" + "r" * 100 + "/ab\x03jq")
+    last = [s[-1] for s in screens(out)][-5:]
+    assert last == ["/", "/a", "/ab", "numbers", ":"]
+    assert "killed" not in out
+
+
+def test_typing_a_search(shell):
+    # Backspace takes a character back, and with none left the search; an
+    # empty search is the one before; Escape ends it.
+    out = session(shell, "less numbers\r/x\x7f\x08/\r/line 9\r/\x1b?\rq")
+    rows = [s[-1] for s in screens(out)]
+    assert rows[:6] == ["numbers", "/", "/x", "/", "numbers", "/"]
+    assert rows[6] == "No previous search"
+    found = [s for s in screens(out) if s[0] == "line 9"]
+    assert [s[-1] for s in found] == [":", "/", ":", "?", "Pattern not found"]
+
+
+def test_characters_past_a_byte_take_a_column_each(shell):
+    out = session(shell, "less wide\r/\u20ac\rq", wide="\u20ac" * 45 + "\n\u00ac\n")
+    first = screens(out)[0]
+    assert first[:3] == ["\u20ac" * 40, "\u20ac" * 5, "\u00ac"]
+    # \u00ac is \u20ac's low octet, and no match for it.
+    assert out.count("\x1b[7m\u00ac") == 0
+    assert "\x1b[7m" + "\u20ac" * 40 + "\x1b[27m" in out
+
+
+def test_a_character_of_two_trytes_is_one_column(shell):
+    # The console prints its second tryte alone, and nothing for the first,
+    # which is below 0: 40 of them fill the row.
+    disk = bin_disk()
+    fs = Filesystem.load(disk[0])
+    fs.write_trytes("wide", [-12, ord("x")] * 40 + [ord(c) for c in "\nend\n"])
+    fs.save(disk[0])
+    out = session(shell, "less wide\rq", disk=disk)
+    assert screens(out)[0][:2] == ["x" * 40, "end"]
+
+
+def test_a_file_on_standard_input(shell):
+    out = session(shell, "less < numbers\rGq\rless - < numbers\rq\recho after\r")
+    first, end, dash = screens(out)
+    assert first == dash and first[-1] == ":"
+    assert end[-1] == "(END)"
+    assert "$ echo after\nafter\n" in out
+
+
+def test_an_empty_file_and_line_ends(shell):
+    out = session(shell, "less none\r jq\rless dos\rq", none="", dos="a\r\nb\rc")
+    *none, dos = screens(out)
+    assert none == [["~"] * 9 + ["(END)"]] * 3
+    assert dos[:3] == ["a", "b^Mc", "~"]
+
+
+def test_a_console_that_does_not_know_its_size_is_24_by_80(shell):
+    out = session(shell, "less numbers\rq", size=None)
+    (first,) = screens(out)
+    assert first == [f"line {i}" for i in range(1, 24)] + ["numbers"]
+
+
+def test_a_status_line_is_no_wider_than_the_screen(shell):
+    out = session(shell, "less numbers\rGq", size=(3, 5))
+    assert [s[-1] for s in screens(out)] == ["numb", "(END"]
+
+
+def test_less_refuses_options_and_directories(shell):
+    out = session(shell, "less -x\rless a b\rless ''\rless /bin\r")
+    usage = "usage: less [FILE]\nsh: exit 1\n"
+    assert out == (
+        f"$ less -x\n{usage}$ less a b\n{usage}"
+        "$ less ''\nless: : no such file or directory\nsh: exit 1\n"
+        "$ less /bin\nless: /bin: is a directory\nsh: exit 1\n$ \n"
+    )

@@ -192,13 +192,13 @@ pipe.
   (`thread`, `sync`) and the time of day (`time`), the heap for `Vec`,
   `String` and `Box`, and `say!` and its kin for printing. A program says `use
   trystd::prelude::*;` and `trystd::main!(run);` (`bin/sleep/main.rs` is a
-  small one, `bin/find/main.rs` a full one, `sbin/httpd/main.rs` a larger).
+  small one, `bin/tar/main.rs` a full one, `sbin/httpd/main.rs` a larger).
   **A Tryst program** is a `main.tst` with a `pub fn run(argc: Word,
   argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far:
   arguments and environment (`env`), files and directories (`fs`),
   descriptors and buffered output (`io`), errors in words (`error`),
   the machine, its processes and the kernel's log (`os`), users and groups
-  (`users`), the clocks and the calendar
+  (`users`), the console's keys (`console`), the clocks and the calendar
   (`time`) (`bin/hello/main.tst` is a small one, `bin/ls/main.tst`
   a fuller one). `Vec`, `String`, `Box`, `print` and `write` are Tryst's
   own. `tools/fs.py` builds it with `detrytus tryst --section prog` and

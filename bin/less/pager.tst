@@ -1,9 +1,15 @@
 // The text, the part of it on the screen, and what each key does.
 
 use keys::CR;
+use keys::CTRL_B;
+use keys::CTRL_F;
+use keys::CTRL_H;
+use keys::CTRL_N;
+use keys::CTRL_P;
 use keys::DEL;
+use keys::END;
 use keys::ESC;
-use keys::Key;
+use keys::HOME;
 use trystd::io;
 
 // The screen when the console does not know its size.
@@ -11,13 +17,9 @@ const ROWS: Word = 24;
 const COLS: Word = 80;
 const TAB: Word = 8;
 
-const CTRL_B: Tryte = 2;
 const CTRL_C: Tryte = 3;
 const CTRL_D: Tryte = 4;
 const CTRL_E: Tryte = 5;
-const CTRL_F: Tryte = 6;
-const CTRL_N: Tryte = 14;
-const CTRL_P: Tryte = 16;
 const CTRL_U: Tryte = 21;
 const CTRL_V: Tryte = 22;
 const CTRL_Y: Tryte = 25;
@@ -224,15 +226,15 @@ impl Pager {
     }
 
     // A key while a search is typed after `kind`.
-    fn search_key(inout self, kind: Tryte, key: Key) {
+    fn search_key(inout self, kind: Tryte, key: Tryte) {
         match key {
-            Key::Char(CTRL_C | ESC) => self.prompt = None,
-            Key::Backspace => {
+            CTRL_C | ESC => self.prompt = None,
+            CTRL_H | DEL => {
                 if self.typed.pop().is_none() {
                     self.prompt = None;
                 }
             }
-            Key::Enter => {
+            CR | '\n' => {
                 self.prompt = None;
                 self.back = kind == '?';
                 if !self.typed.is_empty() {
@@ -240,55 +242,51 @@ impl Pager {
                 }
                 self.search(self.back);
             }
-            Key::Char(c) => {
-                if c >= ' ' {
-                    self.typed.push(c);
+            _ => {
+                if key >= ' ' {
+                    self.typed.push(key);
                 }
             }
-            _ => {}
         }
     }
 
     // Do what `key` asks: false to quit.
-    pub fn key(inout self, key: Key) -> bool {
+    pub fn key(inout self, key: Tryte) -> bool {
         let prompt = self.prompt;
         if let Some(kind) = prompt {
             self.search_key(kind, key);
             return true;
         }
-        if let Key::Char(c) = key {
-            if c >= '0' && c <= '9' {
-                let n = self.count.unwrap_or(0);
-                if n < 100000000 {
-                    self.count = Some(n * 10 + (c - '0') as Word);
-                }
-                return true;
+        if key >= '0' && key <= '9' {
+            let n = self.count.unwrap_or(0);
+            if n < 100000000 {
+                self.count = Some(n * 10 + (key - '0') as Word);
             }
+            return true;
         }
+        // How far a move goes: the count typed, or a row, half a screen or
+        // a screen.
         let count = self.count.take();
-        let screen = self.text_rows();
-        let half = (screen + 1) / 2;
+        let one = count.unwrap_or(1);
+        let half = count.unwrap_or(self.rows / 2);
+        let screen = count.unwrap_or(self.text_rows());
         match key {
-            Key::Char('q' | 'Q') => return false,
-            Key::Char(' ' | 'f' | CTRL_F | CTRL_V) | Key::PageDown => self.down(count.unwrap_or(screen)),
-            Key::Char('b' | CTRL_B) | Key::PageUp => self.up(count.unwrap_or(screen)),
-            Key::Char('j' | 'e' | CTRL_N | CTRL_E) | Key::Enter | Key::Down => {
-                self.down(count.unwrap_or(1));
-            }
-            Key::Char('k' | 'y' | CTRL_P | CTRL_Y) | Key::Up => self.up(count.unwrap_or(1)),
-            Key::Char('d' | CTRL_D) => self.down(count.unwrap_or(half)),
-            Key::Char('u' | CTRL_U) => self.up(count.unwrap_or(half)),
-            Key::Char('g' | '<') | Key::Home => self.go(count.unwrap_or(1) - 1),
+            'q' | 'Q' => return false,
+            ' ' | 'f' | CTRL_F | CTRL_V => self.down(screen),
+            'b' | CTRL_B => self.up(screen),
+            'j' | 'e' | CTRL_N | CTRL_E | CR | '\n' => self.down(one),
+            'k' | 'y' | CTRL_P | CTRL_Y => self.up(one),
+            'd' | CTRL_D => self.down(half),
+            'u' | CTRL_U => self.up(half),
+            'g' | '<' | HOME => self.go(one - 1),
             // Past the last line is as near as the end allows.
-            Key::Char('G' | '>') | Key::End => self.go(count.unwrap_or(self.lines.len() + 1) - 1),
-            Key::Char('/' | '?') => {
-                if let Key::Char(c) = key {
-                    self.prompt = Some(c);
-                    self.typed.truncate(0);
-                }
+            'G' | '>' | END => self.go(count.unwrap_or(self.lines.len() + 1) - 1),
+            '/' | '?' => {
+                self.prompt = Some(key);
+                self.typed.truncate(0);
             }
-            Key::Char('n') => self.search(self.back),
-            Key::Char('N') => self.search(!self.back),
+            'n' => self.search(self.back),
+            'N' => self.search(!self.back),
             _ => {} // r and Ctrl-L too: every key draws the screen again
         }
         true
@@ -418,15 +416,15 @@ impl Pager {
         let most = self.cols - 1;
         let at_end = self.top >= self.last_top();
         match replace(inout self.note, Note::None) {
-            Note::NoSearch => self.screen.append(cut("No previous search", most)),
-            Note::NotFound => self.screen.append(cut("Pattern not found", most)),
+            Note::NoSearch => say(inout self.screen, most, "No previous search"),
+            Note::NotFound => say(inout self.screen, most, "Pattern not found"),
             Note::None => {
                 if at_end {
-                    self.screen.append("(END)");
+                    say(inout self.screen, most, "(END)");
                 } else if self.top == START && !self.name.is_empty() {
-                    self.screen.append(cut(self.name.as_str(), most));
+                    say(inout self.screen, most, self.name.as_str());
                 } else {
-                    self.screen.push(':');
+                    say(inout self.screen, most, ":");
                 }
             }
         }
@@ -439,7 +437,7 @@ impl Pager {
     }
 }
 
-// At most the first `most` trytes of `s`.
-fn cut(s: [Tryte], most: Word) -> [Tryte] from s {
-    s[..most.min(s.len())]
+// Add at most the first `most` trytes of `s`.
+fn say(inout screen: Vec[Tryte], most: Word, s: [Tryte]) {
+    screen.append(s[..s.len().min(most)]);
 }
