@@ -154,7 +154,7 @@ fn daemon(server: &str) -> Word {
             match sys::receive() {
                 Received::Notice { note, .. } if note == word::NOTE_ALARM => break,
                 Received::Notice { .. } => {}
-                Received::Call { from, words } => {
+                Received::Call { from, words, .. } => {
                     let r = match words {
                         [op, at, size, _] if op == word::NTP_STATUS => {
                             let text = ntp.status();

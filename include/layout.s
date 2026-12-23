@@ -431,7 +431,26 @@
                                           # server's devices descriptor (FS_DEVICES):
                                           # it; E_INVAL (a bad name), E_NOROOM (no
                                           # slot), E_FAULT (#297)
-        .equ  IO_FIRST,  -10              # the lowest IO_ operation
+        .equ  IO_LOGNAME, -11             # logname(handle, name, n): names the
+                                          # log an open of /dev/log writes: 1 to
+                                          # LOG_NAME_MAX of a-z, 0-9, _ and -.
+                                          # First, and once: 0; E_INVAL (a bad
+                                          # name, or named already), E_FAULT
+                                          # (sbin/logd, #333)
+        .equ  IO_LOGSET, -12              # logset(handle, rules): the rules of
+                                          # the log the handle names, from the
+                                          # LOG_RULES trytes of words at the
+                                          # (word-aligned) rules: 0; E_INVAL (not
+                                          # named yet), E_FAULT. The log's, not
+                                          # the handle's: the last set holds
+        .equ  LR_SIZE,   0                # KiB current may take before it rotates
+        .equ  LR_KEEP,   3                # rotated files kept
+        .equ  LR_AGE,    6                # days a rotated file is kept, 0 for ever
+        .equ  LR_CONSOLE, 9               # 1: the lines go to the console too
+        .equ  LOG_RULES, 12               # trytes of the four words
+        .equ  LOG_DEFAULT, -1             # in any of them: logd's own default
+        .equ  LOG_NAME_MAX, 32            # characters in a log's name
+        .equ  IO_FIRST,  -12              # the lowest IO_ operation
 
 # Messages for servers (docs/kernel.md, Messages for servers). A message is four words, a2 to
 # a5 as sent; a server answers each call with a reply of four words.
