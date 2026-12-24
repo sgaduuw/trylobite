@@ -24,9 +24,12 @@ sees the rest.
 
 **Other differences.** A key vi does not know, such as F5, leaves insert
 mode as it was. A character past ASCII is a letter for `w`, `b` and `e`,
-and shows, where the Rust drew a blank; one past 9,841, two trytes that
-the console cannot show, is one blank, and the cursor still stops at each
-of its trytes. A count, and two multiplied, stop at 99,999.
+and shows, where the Rust drew a blank; the control characters from 128 to
+159 are still blanks. One past 9,841, two trytes that the console cannot
+show, is one blank, and the cursor still stops at each of its trytes; when
+the second is 10, as in U+267C, it ends the line, as in the Rust. Two
+counts multiplied stop at 99,999, as one did. Ctrl-L does not clear the
+screen first: every key writes every row.
 
 **An undo copy is the file's text in one piece,** not a vector of lines.
 Each change makes one, so a change to a big file costs less than in the
@@ -38,7 +41,7 @@ trytes, `huge` 4,000:
 
 | | Rust | Tryst |
 | --- | ---: | ---: |
-| image, trytes | 28,288 | 22,698 |
+| image, trytes | 28,288 | 22,704 |
 | open and quit, `small` | 326,346 | 349,388 |
 | 20 characters typed, `small` | 410,101 | 520,476 |
 | 20 `x`, `big` | 8,130,713 | 5,771,631 |
