@@ -406,21 +406,30 @@ catches. `PI_SIGIGN` and `PI_SIGCATCH` are the same for each of its
 threads. A process's name is the
 last part of the first argument `spawnw` gave it (`/bin/ps` is `ps`), or
 for a program of the kernel image what it gave `name` as it started:
-`init`, `consd`, `piped`, `diskd`, `fsd`. Init starts the shell from
-the disk with `sh` as its first argument, so it is `sh`. `ps` adds
+`init`, `consd`, `diskd`, `fsd`, `piped`, `netd`, `ipd`. Init starts
+the shell from the disk with `sh` as its first argument, so it is `sh`. `ps` adds
 the user each runs as, its effective id (`getcred`), by its name in
 /etc/passwd, or as a number when that has none (Users).
 
 ```text
 $ ps
   PID  PPID USER     STATE    PAGES       TIME NAME
-    0     - root     receive     4       2515 init
-    1     0 root     receive     4       7976 consd
-    2     0 root     receive     4        253 piped
-    3     0 root     receive     5       5840 diskd
-    4     0 root     receive     9       2785 fsd
-    5     0 root     wait        5       1939 sh
-    6     5 root     run         4       3502 ps
+    0     - root     receive     4      27426 init
+    1     0 root     receive     5       9279 consd
+    2     0 root     receive     5      26130 diskd
+    3     0 root     receive    20     478552 fsd
+    4     0 root     receive     9       3406 piped
+    5     0 root     receive     6       1550 netd
+    6     0 root     receive    19      22930 ipd
+    7     0 root     receive     8       8719 logd
+    8     - root     futex       4       1013 logd
+    9     0 root     receive     4        761 nulld
+   10     0 root     receive     4        764 zerod
+   11     0 root     receive     4        764 randomd
+   12     0 root     receive     6       4236 ntpd
+   13     0 root     reply       7      46714 svcd
+   14     0 root     wait        9      28040 sh
+   15    14 root     run         5      64479 ps
 ```
 
 `top [-n COUNT]` clears the terminal and shows a header in the shape
@@ -429,12 +438,12 @@ clock since the last screen (`CPU%`), every million ticks, until Ctrl-C
 or COUNT screens (here `spin | top` on three harts):
 
 ```
-top - 00:41:47 up 00:01:47, trylobite 0.1.0, load average: 0.24, 0.06, 0.02
-Tasks:  10 total,   2 running,   0 ready,   8 waiting,   0 zombie
-%Cpu-1:  64.8 us,  35.2 sy,   0.0 id
-%Cpu0 :   0.4 us,   1.9 sy,  97.7 id
-%Cpu1 :   7.8 us,   9.1 sy,  83.1 id
-Mem   :  59049 pages total,  58971 free,     78 used  (19,683 trytes a page)
+top - 08:59:37 up 00:00:00, trylobite 0.1.0, load average: 0.08, 0.02, 0.01
+Tasks:  19 total,   2 running,   0 ready,  17 waiting,   0 zombie
+%Cpu-1:   0.2 us,   1.3 sy,  98.5 id
+%Cpu0 :  96.3 us,   3.7 sy,   0.0 id
+%Cpu1 :  12.8 us,   7.3 sy,  79.9 id
+Mem   :  59049 pages total,  58844 free,    205 used  (19,683 trytes a page)
 ```
 
 The time of day is the real-time clock's, the uptime the monotonic
@@ -1068,11 +1077,11 @@ not set.
 
 ## The console
 
-The console belongs to a process, the **console server**
-(`servers/consd/consd.s`), which drives it and registers as `console`, protocol
-`CONSOLE_PROTOCOL`. A call to it with `CN_WRITE`, a buffer and a count
+The console belongs to a process, the **console server** (`tryst/consd`,
+started by `servers/consd/consd.s`), which drives it and registers as
+`console`, protocol `CONSOLE_PROTOCOL`. A call to it with `CN_WRITE`, a buffer and a count
 prints that many trytes and answers the count. The server copies the
-buffer in and prints it 243 trytes at a time (`CN_CHUNK`), so when part
+buffer in and prints it 243 trytes at a time (`CHUNK`), so when part
 of it is not the caller's, what came before that part is already
 printed: the answer is then how many trytes were, as a pipe write's is,
 and `E_FAULT` only when none were, so a caller that writes the rest

@@ -250,9 +250,9 @@ Roughly in order. Each pays off on its own before the next starts.
       `sort` and `ls`, and `grep`
       ([Programs in Tryst: grep, sort and ls](decisions/2026-12-23-programs-in-tryst-grep-sort-and-ls.md)).
       The other programs are to come, and so are the
-      servers: the IP server from its Rust, and `init` and `consd`
-      from their assembly (#226), as the disk, network and pipe servers
-      have (`tryst/diskd`, `tryst/netd`, `tryst/piped`).
+      servers: the IP server from its Rust, and `init` from its
+      assembly (#226), as the disk, network, pipe and console servers
+      have (`tryst/diskd`, `tryst/netd`, `tryst/piped`, `tryst/consd`).
    4. **Kernel features:** named sections, signed pointers, the
       remaining `detrytus.*` builtins. The kernel moves.
    5. **The compiler in itself.** Tryst's compiler is ported to Tryst

@@ -11,7 +11,6 @@ use layout::SRC_NET;
 use layout::SYS_ARM;
 use layout::SYS_DRIVE;
 use layout::SYS_NOTIFY;
-use layout::SYS_REPLY;
 use layout::SYS_WINDOW;
 use layout::V_DEVICE;
 
@@ -64,16 +63,9 @@ pub fn receive(inout words: [Word; 5]) -> Word {
     unsafe { nt_receive(builtin::addr_mut(words[0])) }
 }
 
-// Answer process `who` 0, and two words more.
-pub fn reply_with(who: Word, first: Word, second: Word) {
-    // SAFETY: names no memory; a process that has gone is the kernel's to
-    // refuse.
-    unsafe { builtin::sys(SYS_REPLY, who, 0, first, second) };
-}
-
 // Send process `who` a NOTE_SIGNAL notice.
 pub fn notify(who: Word) {
-    // SAFETY: as reply_with's.
+    // SAFETY: names no memory.
     unsafe { builtin::sys(SYS_NOTIFY, who) };
 }
 

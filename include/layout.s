@@ -1146,7 +1146,7 @@
                                           # caught signal or a stop ended the
                                           # wait: call again; E_IO from the
                                           # background with SIGTTIN ignored or
-                                          # blocked (consd.s, cn_ttin)
+                                          # blocked (tryst/consd/lib.tst)
         .equ  CN_WRITE,   1               # write(buffer, n): print n trytes from
                                           # the caller's memory: n; E_INVAL; or
                                           # if part of the buffer is not the

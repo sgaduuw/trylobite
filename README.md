@@ -379,7 +379,7 @@ other processes send messages to:
 | `servers/init/init.s` | | starts the services, then what `/etc/init` names, then the shell |
 | `tryst/fsd` | `fs` | the filesystem: paths, directories, open files, starting programs (in Tryst) |
 | `tryst/diskd` | `disk` | drives the disk, for the file server alone |
-| `servers/consd/consd.s` | `console` | drives the console, and turns Ctrl-C and Ctrl-Z into signals |
+| `tryst/consd` | `console` | drives the console, and turns Ctrl-C and Ctrl-Z into signals |
 | `tryst/piped` | `pipe` | pipes |
 | `tryst/netd` | `net` | drives the network device, for the IP server alone |
 | `servers/ipd` | `ip` | IPv4: ARP, ping, UDP and TCP |

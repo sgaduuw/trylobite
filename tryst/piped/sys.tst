@@ -4,10 +4,8 @@
 // through servers/piped/piped.s. The server catches no signals, so no call
 // comes back with E_INTR.
 
-use layout::BRK_QUERY;
 use layout::KILL_ANY;
 use layout::SIGPIPE;
-use layout::SYS_BRK;
 use layout::SYS_FILL;
 use layout::SYS_KILL;
 use layout::SYS_REPLY;
@@ -28,19 +26,6 @@ pub fn reply_with(who: Word, first: Word, second: Word) {
     // SAFETY: names no memory; a process that has gone is the kernel's to
     // refuse.
     unsafe { builtin::sys(SYS_REPLY, who, first, second) };
-}
-
-// Where the heap starts, with nothing in it yet.
-pub fn heap() -> Word {
-    // SAFETY: only asks.
-    unsafe { builtin::sys(SYS_BRK, BRK_QUERY) }
-}
-
-// Make the heap reach `end`: a failure if it is negative.
-pub fn grow(end: Word) -> Word {
-    // SAFETY: maps pages past the image, where nothing else is; the server
-    // never shrinks its heap.
-    unsafe { builtin::sys(SYS_BRK, end) }
 }
 
 // Reserve a descriptor of process `who`, which waits in a call: the

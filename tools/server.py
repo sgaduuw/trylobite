@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Build the compiled part of a server of the kernel image (docs/kernel.md).
 
-    tools/server.py [--server {fsd,diskd,netd,piped,ipd}] [--tryst-root DIR] [--checks]
-                    [-o FILE]
+    tools/server.py [--server {fsd,diskd,netd,piped,consd,ipd}]
+                    [--tryst-root DIR] [--checks] [-o FILE]
                     servers/fsd/fsd-tryst.s from tryst/fsd (the default),
                     servers/diskd/diskd-tryst.s from tryst/diskd,
                     servers/netd/netd-tryst.s from tryst/netd,
-                    servers/piped/piped-tryst.s from tryst/piped, or
+                    servers/piped/piped-tryst.s from tryst/piped,
+                    servers/consd/consd-tryst.s from tryst/consd, or
                     servers/ipd/ipd-rust.s from servers/ipd
 
-The file, disk, network and pipe servers are Tryst: `detrytus tryst`
-builds tryst/fsd, tryst/diskd, tryst/netd or tryst/piped as a section
+The file, disk, network, pipe and console servers are Tryst: `detrytus
+tryst` builds tryst/fsd, tryst/diskd and so on as a section
 (detrytus docs/tryst.md, section 28), its names under the server's prefix,
 with the crates it names;
 --tryst-root gives it another source root, as the tests do. --checks
@@ -173,6 +174,18 @@ SERVERS: dict[str, RustServer | TrystServer] = {
         entry="pp$piped_main",
         prefix="pp$",
         asm=(SERVERS_DIR / "piped" / "piped.s",),
+        recursive={},
+        stack_pages_symbol=None,
+    ),
+    # servers/consd/consd.s too.
+    "consd": TrystServer(
+        name="consd",
+        root=Path("tryst/consd/lib.tst"),
+        out=SERVERS_DIR / "consd" / "consd-tryst.s",
+        crates=SERVER_CRATES,
+        entry="cn$consd_main",
+        prefix="cn$",
+        asm=(SERVERS_DIR / "consd" / "consd.s",),
         recursive={},
         stack_pages_symbol=None,
     ),
