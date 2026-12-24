@@ -44,9 +44,8 @@ groups than the 9 there is room for, that one could be left out.
 number, and renames it over `/etc/shadow`. The Rust's was `/etc/shadow.new`
 for all. The first port emptied that one if another run had just written it,
 which with delays put in left `/etc/shadow` empty, and so no one with a
-password. Two runs at once can still cost one of them its change, as with
-the Rust: there is no lock. A `passwd` that is killed leaves its file, root's
-alone to read, until a later one has its number; the Rust left one at most.
+password. Since then there is
+[a lock](2026-12-24-one-passwd-at-a-time.md), and the new file is it.
 
 **Measured** (one hart, seed 1, clock 1,800,000,000; steps less the same
 boot without the command):

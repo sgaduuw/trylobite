@@ -671,26 +671,65 @@ def test_a_session_starts_at_the_root_without_a_home(shell):
     assert "$ pwd\n/\n$ echo $USER $LOGNAME $HOME\nned ned /none\n" in out, out
 
 
-def test_passwd_leaves_another_ones_new_shadow_alone(shell):
-    # Two runs at once that shared a file could empty it for each other, and
-    # an empty /etc/shadow is no password for anyone. This one is another's.
-    on = disk_with("", etc_init="")
+def test_passwds_at_once_each_make_their_change(shell):
+    # Each reads /etc/shadow, changes a line and puts it back: without a lock
+    # one that read before another wrote undoes the other's change.
+    names = ["ann", "bob", "cat", "dan", "eve"]
+    on = disk_with("".join(f"{name}:*:1\n" for name in names), etc_init="")
     made = Filesystem.load(on[0])
-    made.write("etc/shadow.new", "another's\n")
+    made.write(
+        "etc/passwd",
+        made.read("etc/passwd")
+        + "".join(f"{name}:x:{2000 + i}:100::/:\n" for i, name in enumerate(names)),
+    )
     made.save(on[0])
-    out = console(shell, "passwd -d ada\n", disk=on)
-    assert "passwd: password changed\n" in out, out
-    after = Filesystem.load(on[0])
-    assert after.read("etc/shadow.new") == "another's\n"
-    assert after.read("etc/shadow").startswith("root::\n")
+    before = made.read("etc/shadow")
+    assert before.count(":*:1\n") == 5, before
+    typed = "".join(f"passwd -d {name} &\n" for name in names) + "wait\nls /etc\n"
+    out = console(shell, typed, disk=on)
+    assert out.count("password changed") == 5, out
+    assert "shadow." not in out.split("ls /etc\n")[1], out
+    assert Filesystem.load(on[0]).read("etc/shadow") == before.replace(":*:1", "::1")
 
 
-def test_many_passwds_at_once_keep_every_line_and_leave_no_file(shell):
-    # Those that find /etc/shadow busy fail, and are to clean up. That each
-    # has a file of its own is what shadowgrab checks, above.
+@pytest.mark.parametrize("held", [">/etc/shadow.lock", "</etc/shadow"])
+def test_passwd_waits_for_another_to_be_done(shell, held):
+    # A passwd has the lock open while it works, and login /etc/shadow while
+    # it reads.
     on = disk_with("", etc_init="")
-    before = Filesystem.load(on[0]).read("etc/shadow").count("\n")
-    out = console(shell, "passwd -d ada &\n" * 5 + "wait\nls /etc\n", disk=on)
-    assert "password changed" in out and "shadow." not in out, out
-    text = Filesystem.load(on[0]).read("etc/shadow")
-    assert text.count("\n") == before and text.startswith("root::\n"), text
+    out = console(shell, f"sleep 500ms {held} &\npasswd -d ada\nls /etc\n", disk=on)
+    assert "passwd: password changed\n" in out, out
+    assert "shadow." not in out.split("ls /etc\n")[1], out
+    assert "ada::" in Filesystem.load(on[0]).read("etc/shadow")
+
+
+@pytest.mark.parametrize("held", [">/etc/shadow.lock", "</etc/shadow"])
+def test_passwd_does_not_wait_for_ever(shell, held):
+    on = disk_with("", etc_init="")
+    before = Filesystem.load(on[0]).read("etc/shadow")
+    typed = f"sleep 1000s {held} &\npasswd -d ada\nls /etc\nkill $!\n"
+    out = console(shell, typed, disk=on)
+    assert "passwd: cannot write /etc/shadow: busy\n" in out, out
+    # It leaves no file of its own, and what the other has.
+    assert out.split("ls /etc\n")[1].count("shadow.") == held.count("lock"), out
+    assert Filesystem.load(on[0]).read("etc/shadow") == before
+
+
+def test_a_lock_whose_holder_was_killed_is_free(shell):
+    # What a killed passwd leaves, here for anyone to read, is none of the
+    # new /etc/shadow, nor are its permissions.
+    on = disk_with("", etc_init="")
+    out = console(
+        shell,
+        "sleep 1000s >/etc/shadow.lock &\nkill $!\nwait\n"
+        "echo old:: >/etc/shadow.lock\nls -l /etc/shadow.lock\n"
+        "passwd -d ada\nls -l /etc\n",
+        disk=on,
+    )
+    assert re.search(r"^-rw-r--r-- .*shadow.lock$", out, re.M), out
+    assert "passwd: password changed\n" in out, out
+    listed = out.split("password changed\n")[1]
+    assert re.search(r"^-rw------- .*shadow$", listed, re.M), out
+    assert "shadow." not in listed, out
+    after = Filesystem.load(on[0]).read("etc/shadow")
+    assert after.startswith("root::\n") and "ada::" in after and "old" not in after
