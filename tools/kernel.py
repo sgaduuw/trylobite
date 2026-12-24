@@ -157,6 +157,8 @@ def check_stack(text: str) -> int:
 def build_tryst(out: Path = TRYST_OUT, checks: bool = False, rust: Path = OUT) -> Path:
     """The kernel's Tryst section, written to out, the stack checked with
     the Rust part's."""
+    if not rust.exists():
+        raise BuildError(f"{rust} is not built: build the Rust part first")
     text = section(TRYST, "k$", {"layout": LAYOUT}, checks=checks)
     check_stack(f"{rust.read_text()}\n{text}")
     out.write_text(text)

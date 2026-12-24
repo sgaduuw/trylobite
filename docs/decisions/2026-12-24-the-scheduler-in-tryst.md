@@ -12,11 +12,14 @@ Rust takes an `i32` as its unsigned value; and Tryst's `false` is -1, which
 the Rust reads as true. So a time does not cross: `k$sleeps` and `k$alarmed`
 take the record and read the time where the Rust has just stored it.
 
-**The build checks the kernel's stack.** It has 2,187 trytes above the
+**The build checks the kernel's stack.** It lies above the
 kernel's data, on the same page, so a chain of calls too deep would write
-over the data and no fault would say so. `tools/stack.py`, the servers'
+over the data and no fault would say so. The build promises it 2,187 trytes
+and no more (`KSTACK_ROOM`), and the check holds it to those. `tools/stack.py`, the servers'
 walk moved out of `tools/server.py`, now reads jump tables and `detrytus
-ll`'s output, and `tools/kernel.py` walks both languages as one graph. A ring
+ll`'s output, and `tools/kernel.py` walks both languages as one graph. What it
+cannot count it refuses: a stack pointer moved in a way it does not know, and
+assembly that compiled code calls and that calls compiled code back. A ring
 of calls must be named with how often it can go round. There is one: a
 signal that stops a process sends its parent SIGCHLD, which stops nobody.
 The deepest chain takes 1,437 trytes of 2,180, as before the port.
@@ -37,6 +40,11 @@ see:
   another process's state does so to one that sleeps or has ended. The checks
   stay: they are cheap, and a freed slot that ran would be hard to find.
 
+The Tryst was then broken the same way, and two breaks more got a test:
+an alarm a thread sets must signal its process, and each sleeper woken must
+ring a hart. One is left that no program can see: `k$alarmed` could as well
+read the time from the call's own registers, where it still is.
+
 **`FSD_CHECKS=1` builds this section with its debug asserts too**: that a
 record's address is one, that a process number is in range, that neither list
 outgrows its table. CI's `fsd-checks` job runs the kernel's tests on it.
@@ -45,13 +53,13 @@ outgrows its table. CI's `fsd-checks` job runs the kernel's tests on it.
 
 | | Rust | Tryst |
 | --- | ---: | ---: |
-| `make benchmark` | 153,872,461 | 149,473,588 |
+| `make benchmark` | 153,872,461 | 149,474,844 |
 | yield, alone | 411 | 363 |
 | sleep, and its wake | 943 | 831 |
 | call and reply | 1,463 | 1,293 |
 | spawn, exit and wait | 22,382 | 22,216 |
 | alarm | 276 | 294 |
-| kernel code, trytes | 44,396 | 43,430 |
+| kernel code, trytes | 44,396 | 43,421 |
 
 An alarm costs more because putting a process on the sleepers' list is now
 a call from the Rust, which had it inline. It comes back when `alarm` itself

@@ -20,7 +20,7 @@ NAME = re.compile(r"[A-Za-z_$.][\w$.]*")
 def asm_leaf(texts: list[str]) -> int:
     """The largest frame any function of the assembly takes, each label a
     function (functions(), not by_header): the walk sees only the compiled
-    code, and these functions are its leaves (they call nothing back)."""
+    code, and these functions are its leaves (calls_nothing_back)."""
     return max((n for t in texts for n in functions(t)[0].values()), default=0)
 
 
@@ -32,6 +32,12 @@ HEADER = re.compile(r"# (?:fn |closure |@|\S+: DWord )")
 # table of the function's own labels right after it: a label, then `.word` lines.
 REGISTER = re.compile(r"\s*jalr\s+(ra|zero),")
 TABLE_WORDS = re.compile(r"\s*\.word\s+(.*)$")
+# What the compilers write that moves the stack pointer: a frame made or
+# given back, and a return to the frame pointer.
+SP_KNOWN = re.compile(r"\s*(?:addi\s+sp, sp, -?\d+|mv\s+sp, s\d+)\s*(?:#|$)")
+SP_MOVED = re.compile(r"\s*(?!s[wht]\b|b)[\w.]+\s+sp,")
+# The instructions after which the next label is not fallen into.
+LEAVES = re.compile(r"\s*(?:ret|j|jr|tail|sret)\b")
 # A conditional branch (not band, bor and the other binary ops), its operands.
 BRANCH = re.compile(r"\s*(?:c\.)?b(?:eq|ne|lt|ge|le|gt)z?(?:\.\w+)?\s+(.*)$")
 # The three-way branch a match on a Trit writes: its last two are labels.
@@ -120,13 +126,15 @@ def pointer_calls(
     by_header: bool,
 ) -> None:
     # A call through a pointer may reach any function whose address the
-    # section writes as data (every entry of a `.tryte` line): count each
-    # as its callee. Not seen: a function's address taken with `la`.
+    # section writes as data (every entry of a `.tryte` line) or takes with
+    # `la`: count each as its callee.
     taken = {
         name
         for line in re.findall(r"^\s*\.tryte\b.*$", text, re.M)
         for name in re.findall(r"\(([\w$.]+)\)", line)
-    } & set(frames)
+    }
+    taken |= set(re.findall(r"^\s*la\s+\w+, ([\w$.]+)", text, re.M))
+    taken &= set(frames)
     if by_header and pointers and not taken:
         # Tryst writes no function pointer today: a call through a register
         # that no table names would reach a function the walk cannot find.
@@ -163,6 +171,11 @@ def functions(
             continue
         if current is None:
             continue
+        if by_header and SP_MOVED.match(line) and not SP_KNOWN.match(line):
+            raise BuildError(
+                f"{current} moves the stack pointer in a way the walk does not "
+                f"count: {line.strip()}"
+            )
         m = re.search(r"addi\s+sp, sp, -(\d+)", line)
         if m:  # the frame, then room for a call's arguments on the stack
             n = int(m[1])
@@ -190,6 +203,42 @@ def functions(
 def assembly_labels(path: Path) -> set[str]:
     """The labels the host's assembly file defines."""
     return set(LABEL.findall(path.read_text()))
+
+
+def goes_to(line: str) -> set[str]:
+    """What a line calls, jumps to or branches to, by name."""
+    m = BRANCH.match(line) or BRANCH3.match(line)
+    names = m[1].split(",") if m else re.findall(r"\b(?:call|tail|j)\s+(.*)", line)
+    return {name.strip() for name in names}
+
+
+def calls_nothing_back(text: str, asm: Iterable[Path], compiled: set[str]) -> None:
+    """A BuildError if assembly that the compiled text calls can come to a
+    compiled function, by a call, a jump, a branch or falling into the next
+    label: the walk does not follow it there. Not seen: a call through a
+    register in the assembly."""
+    goes: dict[str, set[str]] = {f: set() for f in compiled}
+    for path in asm:
+        current, last = None, ""
+        for line in path.read_text().splitlines():
+            if m := LABEL.match(line):
+                if current and not LEAVES.match(last):
+                    goes[current].add(m[1])
+                current = m[1]
+                goes[current] = set()
+                line = line[m.end() :]
+            code = line.split("#")[0]
+            if current and code.strip():
+                goes[current] |= goes_to(code)
+                last = code
+    calls = {f: called & set(goes) for f, called in goes.items()}
+    called = set().union(*(goes_to(line.split("#")[0]) for line in text.splitlines()))
+    for f in sorted(called & set(goes) - compiled):
+        if back := reached([f], calls) & compiled:
+            raise BuildError(
+                f"{f}, assembly the compiled code calls, comes back to "
+                f"{', '.join(sorted(back))}: the walk would not count it"
+            )
 
 
 # Functions that call themselves, or each other in a ring, and how many times
@@ -227,8 +276,10 @@ def stack_depth(
     through a pointer as a call to every function whose address the text
     writes as data. Functions that call each other in a ring count all their
     frames as often as bounds says; any other recursion is a BuildError."""
+    asm = list(asm)
     external = frozenset(name for path in asm for name in assembly_labels(path))
     frames, calls = functions(text, True, external)
+    calls_nothing_back(text, asm, set(frames))
     if lost := set(entries) - set(frames):
         raise BuildError(
             f"{', '.join(sorted(lost))}, an entry of {who}, is under no header "

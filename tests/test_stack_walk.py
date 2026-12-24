@@ -135,3 +135,45 @@ def test_a_kernel_that_could_outgrow_its_stack_fails_the_build():
 def test_the_entries_are_what_the_assembly_calls_not_what_it_mentions():
     text = rust("rk_syscall", 3) + rust("rk_unheard_of", 9)
     assert kernel.entries(text) == ["rk_syscall"]
+
+
+def test_a_function_whose_address_is_taken_by_la_is_counted_or_refused():
+    # A table of other functions, as the kernel's CALLS, must not hide it.
+    text = (
+        rust("rk_syscall", 3, "la    a1, x4deep", "call  x5apply")
+        + rust("x5apply", 3, "jalr  ra, 0(a1)")
+        + rust("x4deep", 3009)
+        + rust("x7nocall", 3)
+        + "CALLS:\n        .tryte (x7nocall) % 256\n"
+    )
+    assert depth(text, "rk_syscall") == 3 + 3 + 3009
+
+
+def test_assembly_between_two_compiled_functions_is_refused(tmp_path, monkeypatch):
+    # Straight, or by falling into the next label or branching to another.
+    bridges = {
+        "calls": "bridge:\n        call  rk_low\n        ret\n",
+        "falls": "bridge:\n        nop\nnext:\n        call  rk_low\n        ret\n",
+        "branches": "bridge:\n        beqz  a0, far\n        ret\n"
+        "far:\n        j     rk_low\n",
+    }
+    text = rust("rk_top", 1500, "call  bridge") + rust("rk_low", 1500)
+    assembly = kernel.ASSEMBLY
+    for how, body in bridges.items():
+        bridge = tmp_path / f"{how}.s"
+        bridge.write_text(f"{body}start:\n        call  rk_top\n")
+        monkeypatch.setattr(kernel, "ASSEMBLY", [*assembly, bridge])
+        with pytest.raises(BuildError, match=r"bridge.*rk_low"):
+            kernel.check_stack(text)
+
+
+def test_a_stack_pointer_moved_in_a_way_the_walk_does_not_know_is_refused():
+    # What the compiler writes for a frame past addi's reach.
+    for move in ("add   sp, sp, t0", "sub   sp, sp, t0", "lw    sp, 0(a0)"):
+        with pytest.raises(BuildError, match="k\\$a moves the stack pointer"):
+            depth(tryst("k$a", 9, "li    t0, -24000006", move), "k$a")
+
+
+def test_the_tryst_build_says_when_the_rust_part_is_not_built(tmp_path):
+    with pytest.raises(BuildError, match=r"trykern\.s.*first"):
+        kernel.build_tryst(tmp_path / "x.s", rust=tmp_path / "trykern.s")

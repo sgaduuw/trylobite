@@ -7,8 +7,6 @@ use layout::PCB_A1;
 use layout::PCB_A2;
 use layout::PCB_ALARM;
 use layout::PCB_ALARMH;
-use layout::PCB_CALLERS;
-use layout::PCB_PEER;
 use layout::PCB_PENDING;
 use layout::PCB_RETRY;
 use layout::PCB_SIZE;
@@ -105,14 +103,11 @@ impl Proc {
         self.set(PCB_ALARM, 0);
     }
 
-    // Make it ready and ring a hart for it.
+    // Make it ready and ring a hart for it: one that sleeps or receives.
+    // One whose call is dropped is the Rust's to ready (proc.rs), which
+    // also counts its server one caller fewer.
     pub fn ready(self) {
-        if self.state() == ST_CALL {
-            // Its call is off (killed, or the server ended): the server
-            // counts one caller fewer.
-            let q = Proc::of(self.get(PCB_PEER));
-            q.set(PCB_CALLERS, q.get(PCB_CALLERS) - 1);
-        }
+        debug_assert(self.state() != ST_CALL);
         self.set(PCB_STATE, ST_READY);
         sched::enqueue(self);
         // SAFETY: the Rust's wake_one (harts.rs), under the kernel lock.

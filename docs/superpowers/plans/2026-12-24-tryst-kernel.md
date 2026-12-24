@@ -174,6 +174,8 @@ Break these in the Rust, one at a time, and see which tests notice.
 - The entries are the compiled functions the assembly names, found in it, so
   no list of them can go stale.
 - Tasks 3 and 5 are one commit: a section with nothing in it has no entry.
+- No test compares the names the two files take from each other: the walk
+  refuses a name neither file nor the assembly defines.
 - `nready` is gone from both languages, since nothing read it.
 
 ## What could go wrong in PR 1

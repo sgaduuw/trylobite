@@ -121,6 +121,28 @@ def test_a_message_wakes_an_idle_hart_for_its_receiver(harts):
     assert (result.code_of(1) != result.code_of(2)) == (harts > 1)
 
 
+def test_each_sleeper_whose_time_has_come_rings_a_hart():
+    # Init and two children sleep until the same time. The children both ran
+    # on the first hart that waits, one after the other, so the third hart has
+    # waited since before anyone slept, with no timer set: three run at once
+    # only if waking them rang it.
+    sleep = """
+        li    a1, 900000
+        li    a2, 0                    # the time's high word
+        li    a0, SYS_SLEEP
+        sys
+"""
+    spawn = f"""
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        {SETTLE}
+"""
+    child = f"{sleep}\n{SPIN_THEN_HART}"
+    result = run(f"{SETTLE}\n{spawn}\n{spawn}\n{child}", child, harts=3)
+    assert {result.code_of(pid) for pid in (0, 1, 2)} == {-1, 0, 1}
+
+
 def test_each_wake_up_goes_to_a_different_hart(harts):
     # Three busy children: with three harts each gets one.
     init = f"""

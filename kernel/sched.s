@@ -9,10 +9,9 @@ schedule:
         mv    a0, s0                   # preempted or yielded: it can run
         call  k$requeue                # again, after those ready (sched.tst)
 
-# pick: run the next ready process after s0, any record: s0's turn last
-# (k$pick, tryst/kernel/sched.tst, which also wakes the
-# sleepers whose time has come); or leave, if the platform asked this
-# hart to go.
+# pick: run the process that has been ready longest (k$pick,
+# tryst/kernel/sched.tst, which also wakes the sleepers whose time has
+# come); or leave, if the platform asked this hart to go.
 pick:
         addi  t0, tp, HART_MAX
         shi   t0, t0, 1
