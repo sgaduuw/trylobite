@@ -12,6 +12,7 @@ from tests.kernel import (
     run_image,
     wait_for,
 )
+from tests.test_disk import drive
 from tests.test_wait import process_states
 
 E_PERM, E_INVAL, E_NOCHILD, E_BUSY, E_AGAIN = -21, -10, -2, -19, -27  # include/layout.s
@@ -376,3 +377,23 @@ worker: {spin(100000)}
         assert one == other == 2  # hart 0
     else:
         assert one != other
+
+
+def test_a_thread_cannot_drive_a_device():
+    # Only a process can: the registers are mapped in its page tables, and
+    # its end is what lets go of the device. So init still can after.
+    init = f"""
+        {thread("worker")}
+        mv    s1, a0
+        {join("s1")}
+        mv    s2, a1
+        {drive("SRC_CONSOLE")}
+        add   a0, a0, s2
+        {EXIT}
+worker: {drive("SRC_CONSOLE")}
+        mv    a1, a0
+        li    a0, SYS_TEXIT
+        sys
+"""
+    result = run(init)
+    assert result.code_of(0) == E_PERM, result.console

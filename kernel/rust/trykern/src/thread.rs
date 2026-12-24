@@ -29,7 +29,7 @@ use crate::proc::Proc;
 use crate::syscall::{RELEASE, RESUME, SCHEDULE};
 use crate::trytes;
 use crate::word::Word;
-use crate::{devices, ipc, names};
+use crate::{ipc, names};
 
 unsafe extern "C" {
     static msg_proc: u8;
@@ -221,15 +221,14 @@ pub extern "C" fn rk_on_kill(p: *mut u8) {
     p.set(PCB_A1, 0);
 }
 
-/// Thread `t` of process `sp` has ended (rk_release). Servers, devices
-/// and names hear of it, as of a process; its descriptors are the
-/// process's, and stay. Its code goes to a thread waiting in join for
+/// Thread `t` of process `sp` has ended (rk_release). Servers and
+/// names hear of it, as of a process; its descriptors are the
+/// process's, and stay, and it drives no device (rk_sys_drive). Its code goes to a thread waiting in join for
 /// it, else it stays as ST_ZOMBIE for one; when the process is ending,
 /// nobody will join, and the slot is free at once.
 pub fn bury(t: Proc, sp: Proc) {
     let tid = t.pid();
     ipc::rk_ipc_ended(t.0, tid as i32);
-    devices::rk_drv_ended(t.0);
     names::rk_srv_ended(tid as i32);
     sp.set(PCB_THREADS, sp.get(PCB_THREADS) - 1);
     if sp.get(PCB_ENDING) != 0 {

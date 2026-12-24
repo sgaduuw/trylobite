@@ -48,14 +48,15 @@ fn disarm(src: Word) {
 
 /// drive(source): make the caller source a1's driver, and map the
 /// device's registers at V_DEVICE + PAGE * (a1 - 1). A program file may
-/// not drive a device.
+/// not drive a device, and nor may a thread: the registers are mapped in the
+/// process's leaf table, and would stay there after the thread's end.
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_sys_drive(p: *mut u8) {
     let p = Proc(p);
     let src = p.get(PCB_A1);
     let r = if src <= 0 || src > NSRC {
         E_INVAL
-    } else if p.get(PCB_FILE) != 0 {
+    } else if p.get(PCB_FILE) != 0 || p.is_thread() {
         E_PERM
     } else {
         let s = slot(src);
