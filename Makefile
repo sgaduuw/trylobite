@@ -270,8 +270,8 @@ TRYST_NETD_STEPS := 345000
 $(TRYST_NETD_TESTS): $(wildcard tryst/netd/*.tst) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test tryst/netd/tests.tst --crate layout=$(TRYST_LAYOUT) -o $@
 
-# The IP server in Tryst (tryst/ipd, #385), as the network server is, with
-# servers/ipd/ipd-host.s for its host until it replaces the Rust.
+# The IP server in Tryst (tryst/ipd, #385), as the network server is:
+# servers/ipd/ipd.s is its host and includes it.
 $(IPD_TRYST): $(wildcard tryst/ipd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) $(wildcard tryst/octets/*.tst) tools/server.py detrytus.rev
 	tools/server.py --server ipd-tryst -o $@
 

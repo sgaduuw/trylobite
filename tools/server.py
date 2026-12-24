@@ -181,9 +181,8 @@ SERVERS: dict[str, RustServer | TrystServer] = {
         recursive={},
         stack_pages_symbol="IP_STACK_PAGES",
     ),
-    # The IP server in Tryst, being ported (#385): built and checked, but
-    # nothing includes it yet. servers/ipd/ipd-host.s is its start code and
-    # all it takes of its host, and becomes servers/ipd/ipd.s once it serves.
+    # The IP server in Tryst (#385), which servers/ipd/ipd.s includes: that
+    # file is its start code and all it takes of its host.
     "ipd-tryst": TrystServer(
         name="ipd",
         root=Path("tryst/ipd/lib.tst"),
@@ -191,7 +190,7 @@ SERVERS: dict[str, RustServer | TrystServer] = {
         crates={**SERVER_CRATES, "octets": Path("tryst/octets/lib.tst")},
         entry="ip$ipd_main",
         prefix="ip$",
-        asm=(SERVERS_DIR / "ipd" / "ipd-host.s",),
+        asm=(SERVERS_DIR / "ipd" / "ipd.s",),
         recursive={},
         stack_pages_symbol="IP_STACK_PAGES",
     ),

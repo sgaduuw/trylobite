@@ -73,7 +73,7 @@ def test_the_ip_server_in_tryst_is_described():
     }
     assert ipd.out == server.ROOT / "servers" / "ipd" / "ipd-tryst.s"
     assert (ipd.entry, ipd.prefix) == ("ip$ipd_main", "ip$")
-    assert ipd.asm == (server.ROOT / "servers" / "ipd" / "ipd-host.s",)
+    assert ipd.asm == (server.ROOT / "servers" / "ipd" / "ipd.s",)
     assert ipd.recursive == {}
     assert ipd.stack_pages_symbol == "IP_STACK_PAGES"
 

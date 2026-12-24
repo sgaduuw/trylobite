@@ -3,7 +3,7 @@
 // The calls another server makes just as this one does are tryst/trysrv's
 // (copy_in, copy_out, exit, register_as, set_name). A call that answers in
 // a0 alone is builtin::sys, in place; one that answers in more registers
-// goes through a leaf of servers/ipd/ipd-host.s, as the network server's
+// goes through a leaf of servers/ipd/ipd.s, as the network server's
 // receive does, and so does the clock, a CSR, which Tryst has no builtin
 // to read. The server catches no signals, so no call comes back with
 // E_INTR, which the Rust's trysys made again.
@@ -13,7 +13,7 @@
 // not given holds whatever was there.
 //
 // heap.tst's brk and frame.tst's two descriptor calls are there, in place,
-// so that those modules' tests need none of ipd-host.s.
+// so that those modules' tests need none of ipd.s.
 
 use frame::Piece;
 use layout::ALARM_NOTICE;

@@ -1,7 +1,7 @@
 // The IP server: the layer of the network stack above the network
 // server, speaking ARP, ICMP, UDP and TCP over IPv4 for the calls of
 // IP_PROTOCOL (include/layout.s), built as a section of the kernel image
-// (tools/server.py). Its entry is ipd_main, which servers/ipd/ipd-host.s
+// (tools/server.py). Its entry is ipd_main, which servers/ipd/ipd.s
 // calls. It is servers/ipd/src in Tryst, behaviour for behaviour (#385),
 // as that was the assembly server's (#189; "the assembly server" in
 // these comments is that one, in the history): ARP, IPv4, ICMP echo, UDP
@@ -200,7 +200,7 @@ fn must(r: Word) -> Word {
     r
 }
 
-// Start here (servers/ipd/ipd-host.s): find the network server, waiting
+// Start here (servers/ipd/ipd.s): find the network server, waiting
 // for it to start, learn its address and listen on its descriptor (NET_FD,
 // inherited from init: the only one it gives out), make the windows the
 // frames pass through (frame.tst), then register, then answer calls for
