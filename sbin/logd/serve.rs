@@ -3,6 +3,7 @@
 //! here calls the file or the console server.
 
 use crate::shared::{self, Shared};
+use core::sync::atomic::{AtomicBool, Ordering};
 use trylog::{Piece, Queue, Splitter};
 use trynum::{DWord, Word};
 use trystd::prelude::*;
@@ -14,6 +15,16 @@ const PIECE: usize = 729;
 /// Ticks between two looks for files past their age: an hour, as an idle
 /// machine counts them.
 const SWEEP: DWord = DWord::new(3_600_000_000);
+
+/// SIGTERM came.
+static STOP: AtomicBool = AtomicBool::new(false);
+
+/// SIGTERM's handler. It may have cut in while this thread holds the lock,
+/// so it does no more than have `receive` return, now or when next called.
+pub fn stop(_: Word) {
+    STOP.store(true, Ordering::SeqCst);
+    sys::alarm_until(sys::ticks());
+}
 
 /// One open of /dev/log.
 struct Handle {
@@ -32,8 +43,23 @@ pub fn run(shared: &Shared, fs: Word) -> ! {
     let mut handles: Vec<Option<Handle>> = Vec::new();
     handles.resize_with(index::NHANDLE, || None);
     sys::alarm_until(sys::ticks() + SWEEP);
+    let mut ending = false;
     loop {
+        // After the alarm is set, here and below, so that one set over
+        // `stop`'s is seen here.
+        if !ending && STOP.load(Ordering::SeqCst) {
+            ending = true;
+            // Writes and opens from now on are refused, not taken and lost.
+            for i in 0..handles.len() {
+                close(shared, &mut handles, sys::len(i));
+            }
+            shared.stop();
+        }
         match sys::receive() {
+            // An old descriptor would name a new open's handle.
+            Received::Call { from, words: [op, ..], .. } if ending && op == word::PASSED => {
+                let _ = sys::reply(from, word::E_NOPROC);
+            }
             Received::Call { from, words: [op, by, ..], .. } if op == word::PASSED => {
                 let answer = if by == fs { open(&mut handles, from) } else { word::E_PERM };
                 let _ = sys::reply(from, answer);
@@ -50,7 +76,9 @@ pub fn run(shared: &Shared, fs: Word) -> ! {
                 let _ = sys::reply(from, answer);
             }
             Received::Notice { note, about } if note == word::NOTE_CLOSED => close(shared, &mut handles, about),
-            Received::Notice { note, .. } if note == word::NOTE_ALARM => {
+            // Not `stop`'s alarm: the lines go first, and init waits for them
+            // only so long.
+            Received::Notice { note, .. } if note == word::NOTE_ALARM && !STOP.load(Ordering::SeqCst) => {
                 shared.sweep();
                 sys::alarm_until(sys::ticks() + SWEEP);
             }

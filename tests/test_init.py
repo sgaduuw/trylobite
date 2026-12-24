@@ -389,6 +389,43 @@ def test_init_ends_a_program_with_its_group():
     assert lines[-1].startswith("trylobite: all processes exited")
 
 
+def test_init_ends_the_programs_last_named_first():
+    result = boot("/bin/spin\n/bin/spin\n/bin/spin\n")
+    assert result.exit_code == 0, result.console
+    killed = re.findall(r"process (\d+) killed\n", result.console)
+    assert killed == ["6", "5", "4"]
+
+
+# More steps than these runs take, unless init waits out the whole time it
+# gives a program to end (sys.tst, NAPS): 3.3 million with it, at most 1.6
+# without (2026-12-24).
+WAITED = 2_500_000
+
+
+def test_init_kills_a_program_that_ignores_sigterm():
+    # Ready before the shell exits: until then SIGTERM would end it.
+    programs = (ROOT / "tests" / "svcterm.rs",)
+    result = boot("/bin/svcterm -i\n", input="sleep 2000000\nexit\n", programs=programs)
+    assert result.exit_code == 0, result.console
+    assert "trylobite: process 4 killed\n" in result.console
+    assert result.steps > WAITED
+
+
+def test_a_program_in_a_group_may_save_after_the_leader_has_ended():
+    # The script's shell ends at SIGTERM; vi, in its group, saves its text.
+    disk = bin_disk(
+        etc_init="pipe\n/bin/sh /script\n",
+        script="sh -c 'echo dd; sleep 9000000' | vi /notes\n",
+        notes="one\ntwo\n",
+    )
+    image = assemble_file(ROOT / "shell.s")
+    result = run_image(image, input="sleep 2000000\nexit\n", disk=disk)
+    assert result.exit_code == 0, result.console
+    assert "vi: input ended, changes saved in /notes.save\n" in result.console
+    assert Filesystem.load(disk[0]).read("notes.save") == "two\n"
+    assert result.steps < WAITED
+
+
 def test_programs_start_again_with_a_server_that_ends():
     # Killing the file server from the shell ends spin too, and both start
     # again.
@@ -812,6 +849,7 @@ def test_init_ends_a_program_that_has_left_its_group():
     assert result.exit_code == 0, result.console
     assert trouble(result.console) == []
     assert "trylobite: process 4 killed\n" in result.console
+    assert result.steps < WAITED  # asked by its number, it ended at once
     assert result.code_of(0) == 0
 
 

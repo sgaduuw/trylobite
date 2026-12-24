@@ -9,7 +9,7 @@ import re
 import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
-from tools.fs import Filesystem
+from tools.fs import Filesystem, L
 
 ESC = "\x1b"
 UP = ESC + "[A"
@@ -182,9 +182,72 @@ def test_command_line_and_writing_elsewhere(shell):
 
 def test_input_ending_with_changes_unwritten(shell):
     out, fs = edit(shell, "vi notes\rdd", notes=NOTES)
-    assert "vi: input ended, changes not written" in out
+    assert "vi: input ended, changes saved in notes.save\n" in out
     assert vi_exit(out) == 1
     assert fs.read("notes") == NOTES
+    assert fs.read("notes.save") == "two\nthree\n"
+    assert fs.stat("notes.save").mode == 0o600
+
+
+def test_input_ending_saves_over_no_earlier_copy(shell):
+    texts = {"notes": NOTES, "notes.save": "first\n", "notes.save.1": "second\n"}
+    out, fs = edit(shell, "vi notes\rdd", **texts)
+    assert "changes saved in notes.save.2\n" in out
+    assert fs.read("notes.save") == "first\n"
+    assert fs.read("notes.save.1") == "second\n"
+    assert fs.read("notes.save.2") == "two\nthree\n"
+
+
+def test_input_ending_with_no_file_name(shell):
+    out, fs = edit(shell, "vi\rinew")
+    assert "changes saved in vi.save\n" in out
+    assert fs.read("vi.save") == "new\n"
+
+
+def test_input_ending_where_nothing_can_be_saved(shell):
+    # The name is as long as one may be, so .save does not fit.
+    name = "n" * L["NAME_MAX"]
+    out, fs = edit(shell, f"vi {name}\rdd", **{name: NOTES})
+    assert "vi: input ended, changes not saved: name too long\n" in out
+    assert vi_exit(out) == 1
+    assert fs.read(name) == NOTES
+
+
+def signalled(shell, keys: str, *signals: str, notes: str = NOTES):
+    """vi, process 11, waiting for a key on a pipe that stays open after
+    keys, gets signals; its output up to its end, and the filesystem."""
+    kills = "sleep 4000000\n" + "".join(f"kill -{s} 11\n" for s in signals)
+    typed = "sh /kills &\r"
+    typed += f"sh -c 'echo {keys}; sleep 9000000' | vi notes\rexit\r"
+    disk = bin_disk(notes=notes, kills=kills)
+    result = run_image(shell, input=typed, disk=disk, max_steps=80_000_000)
+    before, ended, _ = result.after_boot.partition("process 11 exited with code ")
+    assert ended, result.console
+    # The signal ended it, not the pipe, which its writer still held.
+    assert "process 13 exited" not in before, before
+    return before, Filesystem.load(disk[0])
+
+
+@pytest.mark.parametrize("signals", [("TERM",), ("HUP",), ("PIPE",)])
+def test_a_signal_saves_changes_unwritten(shell, signals):
+    out, fs = signalled(shell, "dd", *signals)
+    assert "vi: input ended, changes saved in notes.save\n" in out
+    assert fs.read("notes") == NOTES
+    assert fs.read("notes.save") == "two\nthree\n"
+
+
+def test_signals_while_it_saves_do_not_stop_it(shell):
+    # Standard input's number is free once a signal closed it, so the copy
+    # gets it: one more signal must not close that.
+    notes = "one\n" + "x" * 80 + "\n" + "a line of text\n" * 1000
+    out, fs = signalled(shell, "dd", "HUP", *["TERM"] * 40, notes=notes)
+    assert "vi: input ended, changes saved in notes.save\n" in out
+    assert fs.read("notes.save") == notes.removeprefix("one\n")
+
+
+def test_a_signal_with_nothing_changed_saves_nothing(shell):
+    _, fs = signalled(shell, "j", "TERM")
+    assert "notes.save" not in [name for name, _ in fs.listdir("/")]
 
 
 def pairs(text: str) -> list[int]:

@@ -36,6 +36,21 @@ init_sys:
         sw    a2, 3(t0)
         ret
 
+# init_nap(ticks): sleep that long. The clock is read high, low, high until
+# the high word held, so that the two agree; a low word past the largest
+# word wraps, and carries into the high.
+init_nap:
+1:      csrr  a2, timeh
+        csrr  t0, time
+        csrr  t1, timeh
+        bne   a2, t1, 1b
+        add   a1, t0, a0
+        bge   a1, t0, 2f
+        addi  a2, a2, 1
+2:      li    a0, SYS_SLEEP
+        sys
+        ret
+
 # The program each server is, in the order of tryst/init/servers.tst, and
 # the shell's, or 0 for /bin/sh.
 init_programs:

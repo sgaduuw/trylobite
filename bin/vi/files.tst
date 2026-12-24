@@ -1,4 +1,4 @@
-// Reading the file and writing it.
+// Reading the file, writing it, and saving changes nobody wrote.
 
 use editor::Editor;
 use layout::E_NOENT;
@@ -18,6 +18,10 @@ fn write_file(name: [Tryte], all: [Tryte]) -> Result[(), Word] {
     let file = fs::create(name)?;
     io::write_all(file.fd(), all)
 }
+
+// The permission bits of a saved copy, 0o600: its owner's alone, as the
+// file itself may be.
+const SAVED_MODE: Word = 384;
 
 impl Editor {
     // Read the file `name` in, or start it empty when there is none.
@@ -66,5 +70,28 @@ impl Editor {
         }
         self.msg = format("\"{}\" {}L, {}B written", name, self.text.lines.len(), all.len());
         true
+    }
+
+    // Save the text beside the file, since the editor ends with changes not
+    // written: as NAME.save, or NAME.save.1 and on, so that what an earlier
+    // end saved stays. The name it has.
+    pub fn rescue(self) -> Result[String, Word] {
+        let base = format("{}.save", if self.name.is_empty() { "vi" } else { self.name.as_str() });
+        let mut name = String::of(base.as_str());
+        let mut n = 0;
+        loop {
+            match fs::stat(name.as_str()) {
+                Ok(_) => {
+                    n += 1;
+                    name = format("{}.{}", base, n);
+                }
+                Err(E_NOENT) => break,
+                Err(e) => return Err(e),
+            }
+        }
+        let file = fs::create_as(name.as_str(), SAVED_MODE)?;
+        let all = self.text.whole();
+        io::write_all(file.fd(), all[..])?;
+        Ok(name)
     }
 }
