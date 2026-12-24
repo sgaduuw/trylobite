@@ -1,26 +1,30 @@
 // The text, the part of it on the screen, and what each key does.
 
-use keys::CR;
-use keys::CTRL_B;
-use keys::CTRL_F;
-use keys::CTRL_H;
-use keys::CTRL_N;
-use keys::CTRL_P;
-use keys::DEL;
-use keys::END;
-use keys::ESC;
-use keys::HOME;
 use trystd::io;
+use trystd::keys::CR;
+use trystd::keys::CTRL_B;
+use trystd::keys::CTRL_C;
+use trystd::keys::CTRL_D;
+use trystd::keys::CTRL_F;
+use trystd::keys::CTRL_H;
+use trystd::keys::CTRL_N;
+use trystd::keys::CTRL_P;
+use trystd::keys::CTRL_U;
+use trystd::keys::DEL;
+use trystd::keys::DOWN;
+use trystd::keys::END;
+use trystd::keys::ESC;
+use trystd::keys::HOME;
+use trystd::keys::PAGE_DOWN;
+use trystd::keys::PAGE_UP;
+use trystd::keys::UP;
 
 // The screen when the console does not know its size.
 const ROWS: Word = 24;
 const COLS: Word = 80;
 const TAB: Word = 8;
 
-const CTRL_C: Tryte = 3;
-const CTRL_D: Tryte = 4;
 const CTRL_E: Tryte = 5;
-const CTRL_U: Tryte = 21;
 const CTRL_V: Tryte = 22;
 const CTRL_Y: Tryte = 25;
 
@@ -230,12 +234,12 @@ impl Pager {
     fn search_key(inout self, kind: Tryte, key: Tryte) {
         match key {
             CTRL_C | ESC => self.prompt = None,
-            CTRL_H | DEL => {
+            CTRL_H => {
                 if self.typed.pop().is_none() {
                     self.prompt = None;
                 }
             }
-            CR | '\n' => {
+            CR => {
                 self.prompt = None;
                 self.back = kind == '?';
                 if !self.typed.is_empty() {
@@ -273,10 +277,10 @@ impl Pager {
         let screen = count.unwrap_or(self.text_rows());
         match key {
             'q' | 'Q' => return false,
-            ' ' | 'f' | CTRL_F | CTRL_V => self.down(screen),
-            'b' | CTRL_B => self.up(screen),
-            'j' | 'e' | CTRL_N | CTRL_E | CR | '\n' => self.down(one),
-            'k' | 'y' | CTRL_P | CTRL_Y => self.up(one),
+            ' ' | 'f' | CTRL_F | CTRL_V | PAGE_DOWN => self.down(screen),
+            'b' | CTRL_B | PAGE_UP => self.up(screen),
+            'j' | 'e' | CTRL_N | CTRL_E | CR | DOWN => self.down(one),
+            'k' | 'y' | CTRL_P | CTRL_Y | UP => self.up(one),
             'd' | CTRL_D => self.down(half),
             'u' | CTRL_U => self.up(half),
             'g' | '<' | HOME => self.go(one - 1),
