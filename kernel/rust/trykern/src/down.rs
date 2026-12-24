@@ -30,7 +30,7 @@ unsafe extern "C" {
     static msg_off: u8;
     static msg_busy: u8;
     /// kernel/sched.s: power off with code a0.
-    fn halt(code: i32) -> !;
+    fn halt(code: Word) -> !;
 }
 
 /// Whether init has died: no program is started any more.
@@ -40,6 +40,7 @@ pub fn going() -> bool {
 
 /// Init has died, by a fault, a panic among them: start.
 pub fn begin() {
+    // SAFETY: only its address is taken (kernel/data.s).
     puts(unsafe { &raw const msg_down });
     start(OTHERS);
 }
@@ -82,6 +83,7 @@ pub fn step(mut late: bool) {
         let stage = read::down();
         if stage == LAST {
             if late {
+                // SAFETY: only its address is taken (kernel/data.s).
                 off(unsafe { &raw const msg_busy });
             }
             return;
@@ -113,11 +115,13 @@ pub fn idle() {
     if read::down() == LAST
         && Proc::table().all(|q| q.is(ST_EXITED) || q.is(ST_ZOMBIE) || q.is(ST_RECEIVE))
     {
+        // SAFETY: only its address is taken (kernel/data.s).
         off(unsafe { &raw const msg_off });
     }
 }
 
 fn off(why: *const u8) -> ! {
     puts(why);
-    unsafe { halt(HALT_INIT as i32) }
+    // SAFETY: the kernel lock is held, and nothing runs after it.
+    unsafe { halt(HALT_INIT) }
 }

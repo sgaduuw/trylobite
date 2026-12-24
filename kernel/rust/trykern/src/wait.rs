@@ -145,7 +145,7 @@ pub fn drives_any(p: Proc) -> bool {
 /// Servers, names and descriptors hear of it first (its devices did
 /// before its pages went, rk_release). Then orphan
 /// its children, freeing those already ended, since nobody can wait for
-/// them now; hand how it ended to its parent if the parent waits for it,
+/// them now (init's stay as they are once it has died, down.rs); hand how it ended to its parent if the parent waits for it,
 /// else stay as a zombie until the parent does. A process with no
 /// parent simply goes.
 pub fn bury(p: Proc) {

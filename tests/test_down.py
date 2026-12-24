@@ -11,9 +11,7 @@ from tools.fs import Filesystem, L
 
 PANIC = "j     init$tryst_panic"
 FAULT = "lw    t0, 0(zero)  # nothing is there"
-LOGC, SVCTERM, RESPAWN = (
-    ROOT / "tests" / n for n in ("logc.rs", "svcterm.rs", "respawn.rs")
-)
+LOGC, RESPAWN = (ROOT / "tests" / n for n in ("logc.rs", "respawn.rs"))
 DOWN = "trylobite: init has died, shutting down\n"
 OFF = "trylobite: every server is done, powering off\n"
 BUSY = "trylobite: a server is still busy, powering off\n"
@@ -59,7 +57,7 @@ def run(image, typed: str, etc: str = "pipe\n", after: int = 5_000_000, **files)
     that dies `after` ticks from the start of /etc/init's programs."""
     disk = bin_disk(
         etc_init=f"{etc}/bin/sleep {after}\n",
-        programs=(LOGC, SVCTERM, RESPAWN),
+        programs=(LOGC, RESPAWN),
         **files,
     )
     result = run_image(image, input=typed, disk=disk, max_steps=100_000_000)
@@ -124,8 +122,10 @@ def test_logd_outlives_what_logs_to_it_and_writes_its_lines(panics):
 def test_no_program_starts_and_one_that_stays_is_killed(panics):
     console, _ = run(panics, "respawn\n", after=2_000_000)
     assert "respawn: started" not in console
-    # Refused for as long as it may stay, ten times a second.
-    assert 20 < console.count("respawn: not allowed\n") < 110, console
+    # Refused ten times a second for as long as it may stay: both rounds, 76
+    # times, where one is 38 (2026-12-24). Without the second, init's own
+    # programs would be killed unasked.
+    assert 60 < console.count("respawn: not allowed\n") < 110, console
     assert re.search(r"process \d+ killed\n", console)
     assert console.endswith(OFF)
 

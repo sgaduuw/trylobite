@@ -1760,7 +1760,8 @@ down`, refuses to start any program (`E_PERM`), and then:
    and `logd`, which so outlives most of what logs to it;
 3. once those have ended too, waits until every server sleeps in
    `receive`, the file server having finished the last call it took, and
-   powers off with code 97 (`HALT_INIT`).
+   powers off with code 97 (`HALT_INIT`). It does not wait for a server's
+   alarm, so what a TCP peer has not acknowledged yet may be lost.
 
 Each step takes 5 seconds at most (`DOWN_WAIT`): programs that are left
 after the second are ended with `SIGKILL`, and a server still busy after
