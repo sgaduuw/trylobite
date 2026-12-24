@@ -44,7 +44,7 @@ FSD_CHECKS=1 make kernel     # the fsd with its debug asserts in (Fs::settle's c
 FSD_CHECKS=1 uv run pytest   # the tests against that fsd (CI's fsd-checks job runs the file system's)
 uv run ruff check tests tools
 uv run ruff format --check tests tools
-make tryst-test  # tryst/tryfs (crates/tryfs in Tryst), tryst/fsd (its file server), tryst/diskd (the disk server) and tryst/netd (the network server), their tests built by detrytus tryst and run on the emulator
+make tryst-test  # tryst/tryfs (crates/tryfs in Tryst), tryst/fsd (its file server), tryst/diskd (the disk server), tryst/netd (the network server) and tryst/octets (binary data: fields, a 32-bit value, the checksum), their tests built by detrytus tryst and run on the emulator
 detrytus run demo.s --ram-pages 81
 make BLOCKS=243  # disk.img: the kernel in its boot blocks, bin/ in /bin, sbin/ in /sbin (Makefile)
 printf 'hello\nls bin\necho a b | upper\nexit\n' | detrytus run --max-steps 18000000 --input - --disk disk.img
@@ -196,7 +196,7 @@ pipe.
   (`thread`, `sync`) and the time of day (`time`), the heap for `Vec`,
   `String` and `Box`, and `say!` and its kin for printing. A program says `use
   trystd::prelude::*;` and `trystd::main!(run);` (`bin/host/main.rs` is a
-  small one, `bin/tar/main.rs` a full one, `sbin/httpd/main.rs` a larger).
+  small one, `bin/vi/main.rs` a full one, `sbin/httpd/main.rs` a larger).
   **A Tryst program** is a `main.tst` with a `pub fn run(argc: Word,
   argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far:
   arguments and environment (`env`), files and directories (`fs`),
@@ -361,6 +361,8 @@ pipe.
   reads a status with `sys::status`, never `set_register` or `register`:
   they hold the fences between RAM and the device, and since no run shows
   one missing, `tests/test_driver_fences.py` reads the code for them.
+  The kernel calls that two Tryst servers make alike are in
+  `tryst/trysrv`; one that a single server makes stays in its `sys.tst`.
 - **The console is the console server's**, `servers/consd/consd.s` (labels
   `cn_`): programs read and print through it (`CN_GETC`, `CN_WRITE`;
   tests write `CALL_CONSOLE` or `GETC` and pass `console=True`), and it

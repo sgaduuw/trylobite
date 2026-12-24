@@ -112,6 +112,13 @@ class TrystServer(Server):
 # servers/, and the IP server its crate.
 SERVERS_DIR = ROOT / "servers"
 
+# What a server names that needs no filesystem: include/layout.s's numbers,
+# and the kernel calls the servers share, which name those (named_crates).
+SERVER_CRATES = {
+    "trysrv": Path("tryst/trysrv/lib.tst"),
+    "layout": Path("tryst/tryfs/layout.tst"),
+}
+
 SERVERS: dict[str, RustServer | TrystServer] = {
     # servers/fsd/fsd.s includes fs_sum.s, fs_find.s, fs_tryst.s (the host's
     # tryst_panic and system call) and fs_tcopy.s (the copy and fill).
@@ -137,7 +144,7 @@ SERVERS: dict[str, RustServer | TrystServer] = {
         name="diskd",
         root=Path("tryst/diskd/lib.tst"),
         out=SERVERS_DIR / "diskd" / "diskd-tryst.s",
-        crates={"layout": Path("tryst/tryfs/layout.tst")},
+        crates=SERVER_CRATES,
         entry="dk$diskd_main",
         prefix="dk$",
         asm=(SERVERS_DIR / "diskd" / "diskd.s",),
@@ -149,7 +156,7 @@ SERVERS: dict[str, RustServer | TrystServer] = {
         name="netd",
         root=Path("tryst/netd/lib.tst"),
         out=SERVERS_DIR / "netd" / "netd-tryst.s",
-        crates={"layout": Path("tryst/tryfs/layout.tst")},
+        crates=SERVER_CRATES,
         entry="nt$netd_main",
         prefix="nt$",
         asm=(SERVERS_DIR / "netd" / "netd.s",),
@@ -535,13 +542,16 @@ def named_crates(server: TrystServer, root: Path) -> dict[str, Path]:
     Fs`). Only the crates in use are told to the compiler, so that a source
     root that uses none (the tests' scratch ones, which have no tryst/tryfs)
     builds, and so that tryfs's generated layout.tst is written only for a
-    source that needs it (ensure_layout)."""
+    source that needs it (ensure_layout). A crate in use may name another
+    in its root file, which server.crates lists after it."""
     sources = [p.read_text() for p in (root / server.root).parent.rglob("*.tst")]
-    return {
-        name: path
-        for name, path in server.crates.items()
-        if any(re.search(rf"\b{name}::", text) for text in sources)
-    }
+    named = {}
+    for name, path in server.crates.items():
+        if any(re.search(rf"\b{name}::", text) for text in sources):
+            named[name] = path
+            if (root / path).exists():  # layout.tst may not be written yet
+                sources.append((root / path).read_text())
+    return named
 
 
 # What tryst/tryfs/layout.tst is written from: the Makefile's rule for it

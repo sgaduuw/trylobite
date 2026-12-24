@@ -132,7 +132,7 @@ SOURCES := $(shell find lib crates include tryst/trystd -type f -not -path '*/ta
 # What the kernel on the disk is built from.
 BOOT_SOURCES := shell.s $(wildcard firmware/*.s kernel/*.s servers/*/*.s examples/*.s) $(KERNEL_RUST) $(SERVERS_BUILT)
 
-.PHONY: all disk kernel run benchmark fsbench tryst tryst-test tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-run-netd tryst-carried tryst-escape clean clean-rust FORCE
+.PHONY: all disk kernel run benchmark fsbench tryst tryst-test tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-run-netd tryst-run-octets tryst-carried tryst-escape clean clean-rust FORCE
 
 all: disk kernel
 
@@ -219,7 +219,7 @@ TRYST_ROOTS := $(TRYST_TESTS_ROOT) $(TRYST_SWEEPS_ROOT) $(TRYST_MODEL_ROOT) $(TR
 # Programs that must panic, standing for Rust #[should_panic] tests,
 # which a Tryst test cannot be: each panic_*.tst is built as a program
 # and run by tools/tryst-panics, which says what passes.
-TRYST_PANIC_SOURCES := $(wildcard $(TRYST_TRYFS)/panic_*.tst)
+TRYST_PANIC_SOURCES := $(wildcard $(TRYST_TRYFS)/panic_*.tst) $(wildcard tryst/octets/panic_*.tst)
 TRYST_PANICS := $(TRYST_PANIC_SOURCES:.tst=.dti)
 
 # The file server: tryst/fsd as a section of the kernel image
@@ -234,8 +234,11 @@ endif
 $(FSD_TRYST): $(wildcard tryst/fsd/*.tst) $(TRYST_SOURCES) $(TRYST_LAYOUT) tools/server.py detrytus.rev
 	tools/server.py --server fsd$(if $(FSD_CHECKS), --checks) -o $@
 
+# The kernel calls the Tryst servers share, a crate their sections name.
+TRYST_TRYSRV := $(wildcard tryst/trysrv/*.tst)
+
 # The disk server: tryst/diskd as a section of the kernel image.
-$(DISKD_TRYST): $(wildcard tryst/diskd/*.tst) $(TRYST_LAYOUT) tools/server.py detrytus.rev
+$(DISKD_TRYST): $(wildcard tryst/diskd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) tools/server.py detrytus.rev
 	tools/server.py --server diskd -o $@
 
 # The disk server's tests (tryst/diskd/tests.tst): the modules that need
@@ -247,7 +250,7 @@ $(TRYST_DISKD_TESTS): $(wildcard tryst/diskd/*.tst) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test tryst/diskd/tests.tst --crate layout=$(TRYST_LAYOUT) -o $@
 
 # The network server: tryst/netd as a section of the kernel image.
-$(NETD_TRYST): $(wildcard tryst/netd/*.tst) $(TRYST_LAYOUT) tools/server.py detrytus.rev
+$(NETD_TRYST): $(wildcard tryst/netd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) tools/server.py detrytus.rev
 	tools/server.py --server netd -o $@
 
 # The network server's tests (tryst/netd/tests.tst), as the disk server's.
@@ -258,6 +261,16 @@ TRYST_NETD_STEPS := 345000
 
 $(TRYST_NETD_TESTS): $(wildcard tryst/netd/*.tst) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test tryst/netd/tests.tst --crate layout=$(TRYST_LAYOUT) -o $@
+
+# The octet crate's tests (tryst/octets): fields, the 32-bit value and
+# the checksum. 9,311,530 steps, 2026-12-24, most of them the round trip
+# of every two-octet field and the checksum against RFC 1071's sum. Its
+# panic_*.tst programs run with tryfs's (tryst-run-panics).
+TRYST_OCTETS_TESTS := tryst/octets/tests.dti
+TRYST_OCTETS_STEPS := 11200000
+
+$(TRYST_OCTETS_TESTS): $(wildcard tryst/octets/*.tst) detrytus.rev
+	detrytus tryst --test tryst/octets/lib.tst -o $@
 
 # The file server's tests (tryst/fsd/tests.tst): its modules but the
 # root, compiled to assembly and assembled with tryst/fsd/host.s, which
@@ -276,7 +289,7 @@ $(TRYST_FSD_ASM): $(wildcard $(TRYST_FSD)/*.tst) $(TRYST_SOURCES) $(TRYST_LAYOUT
 $(TRYST_FSD_TESTS): $(TRYST_FSD_ASM) $(TRYST_FSD)/host.s include/layout.s servers/fsd/fs_tcopy.s
 	detrytus asm $(TRYST_FSD)/host.s -o $@
 
-tryst: $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_RESERVE) $(TRYST_PANICS) $(TRYST_FSD_TESTS) $(TRYST_DISKD_TESTS) $(TRYST_NETD_TESTS)
+tryst: $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_RESERVE) $(TRYST_PANICS) $(TRYST_FSD_TESTS) $(TRYST_DISKD_TESTS) $(TRYST_NETD_TESTS) $(TRYST_OCTETS_TESTS)
 
 $(TRYST_LAYOUT): include/layout.s tools/layout-tst tools/fs.py
 	tools/layout-tst $@
@@ -296,10 +309,10 @@ $(TRYST_POWER): $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
 $(TRYST_RESERVE): $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test $(TRYST_RESERVE_ROOT) -o $@
 
-$(TRYST_PANICS): %.dti: %.tst $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
+$(TRYST_PANICS): %.dti: %.tst $(TRYST_SOURCES) $(wildcard tryst/octets/*.tst) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst $< -o $@
 
-tryst-test: tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-run-netd tryst-carried
+tryst-test: tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-run-netd tryst-run-octets tryst-carried
 
 tryst-run-tests: $(TRYST_TESTS)
 	detrytus run --max-steps $(TRYST_STEPS) $(TRYST_TESTS)
@@ -328,6 +341,9 @@ tryst-run-diskd: $(TRYST_DISKD_TESTS)
 tryst-run-netd: $(TRYST_NETD_TESTS)
 	detrytus run --max-steps $(TRYST_NETD_STEPS) $(TRYST_NETD_TESTS)
 
+tryst-run-octets: $(TRYST_OCTETS_TESTS)
+	detrytus run --max-steps $(TRYST_OCTETS_STEPS) $(TRYST_OCTETS_TESTS)
+
 tryst-carried:
 	tools/tryst-carried $(TRYST_ROOTS)
 
@@ -342,7 +358,7 @@ tryst-escape:
 	$(TRYST_ESCAPE) | diff -u $(TRYST_TRYFS)/escape.tst -
 
 clean:
-	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) servers/*/*-rust.s $(FSD_TRYST) $(DISKD_TRYST) $(NETD_TRYST) $(TRYST_LAYOUT) $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_RESERVE) $(TRYST_PANICS) $(TRYST_FSD_ASM) $(TRYST_FSD_TESTS) $(TRYST_DISKD_TESTS) $(TRYST_NETD_TESTS) $(TRYST_ESCAPE)
+	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) servers/*/*-rust.s $(FSD_TRYST) $(DISKD_TRYST) $(NETD_TRYST) $(TRYST_LAYOUT) $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_RESERVE) $(TRYST_PANICS) $(TRYST_FSD_ASM) $(TRYST_FSD_TESTS) $(TRYST_DISKD_TESTS) $(TRYST_NETD_TESTS) $(TRYST_OCTETS_TESTS) $(TRYST_ESCAPE)
 
 clean-rust:
 	tools/clean-rust
