@@ -204,6 +204,12 @@
         .equ  SRC_NET, 3                  # network device: a send or receive
                                           # has finished
 
+# A device that writes RAM has a RESET register, at the same offset from
+# its page's centre on each (detrytus platform.md, Resetting a device): any
+# write makes it forget what its driver gave it, and it reads 0 once it
+# has. The kernel resets a driver's device as the driver ends.
+        .equ  DEV_RESET, 21
+
 # The block device (detrytus platform.md, The block device): registers at
 # DISK_* from the centre of its page, physical page P_DISK; its driver,
 # the disk server, reaches them at V_DEVICE + PAGE * (SRC_DISK - 1). A

@@ -16,16 +16,18 @@ use crate::mem::page_at;
 use crate::proc::Proc;
 use crate::word::{Word, addr, load, load_at, store, store_at};
 
-/// The leaf entry mapping each source's registers into its driver, by
-/// source from 1: its register page, read and written by the process.
-const DEV_PTE: [Word; NSRC as usize] = {
-    const FLAGS: Word = PTE_LEAF + PTE_R + PTE_W + PTE_U + PTE_A + PTE_D;
-    [
-        P_CONSOLE * PAGE + FLAGS,
-        P_DISK * PAGE + FLAGS,
-        P_NET * PAGE + FLAGS,
-    ]
-};
+unsafe extern "C" {
+    /// kernel/sched.s: reset the device whose registers are centred here.
+    fn device_reset(registers: *mut u8);
+}
+
+/// Each source's register page, its centre's physical address, by source
+/// from 1.
+const DEV_REGS: [Word; NSRC as usize] = [P_CONSOLE * PAGE, P_DISK * PAGE, P_NET * PAGE];
+
+/// What a leaf entry adds to that to map it into its driver, to read and
+/// write.
+const DEV_FLAGS: Word = PTE_LEAF + PTE_R + PTE_W + PTE_U + PTE_A + PTE_D;
 
 /// Source `src`'s entry in `drivers`, for `src` from 1 to NSRC.
 fn slot(src: Word) -> *mut u8 {
@@ -71,7 +73,7 @@ pub extern "C" fn rk_sys_drive(p: *mut u8) {
             // Leaf entry NWIN - LEAF_HALF + source - 1, at V_DEVICE + PAGE * (source - 1).
             let entry = page_at(p.get(PCB_LEAFPG))
                 .wrapping_offset(3 * (NWIN - LEAF_HALF - 1) as isize + 3 * src as i32 as isize);
-            store(entry, DEV_PTE[src as usize - 1]);
+            store(entry, DEV_REGS[src as usize - 1] + DEV_FLAGS);
             0
         }
     };
@@ -122,8 +124,11 @@ pub extern "C" fn rk_device_irqs() {
     }
 }
 
-/// Process `p` has ended (bury): it drives nothing now, and what it
-/// armed is masked. Its mapping went with its page tables.
+/// Process or thread `p` has ended: it drives nothing now, what it armed
+/// is masked, and its devices are reset, so that none writes the pages it
+/// was given once they are someone else's. So a process's end calls this
+/// before it frees any page (rk_release). The console writes no RAM and
+/// ignores a reset. A process's mapping goes with its page tables.
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_drv_ended(p: *mut u8) {
     let me = Proc(p).addr_word();
@@ -132,6 +137,9 @@ pub extern "C" fn rk_drv_ended(p: *mut u8) {
         if load(s) == me {
             store(s, 0);
             disarm(src);
+            // SAFETY: the page is the device's registers, through the direct
+            // map, and nothing in the kernel refers to them.
+            unsafe { device_reset(addr(DEV_REGS[src as usize - 1] + DMAP)) };
         }
     }
 }

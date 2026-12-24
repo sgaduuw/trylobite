@@ -581,6 +581,14 @@ reach servers with nobody left to serve. A device like the disk moves memory by 
 address, which `phys` gives; it could write any page, which is why a
 program file read from the disk may not drive one.
 
+When a driver ends, the kernel resets its devices (`device_reset`,
+detrytus `docs/platform.md`, Resetting a device) before it frees the
+driver's pages. Until then a device may still hold a buffer: the network
+device nearly always has one, and would write the next frame into it,
+whoever has the page by then. A command in flight and frames waiting in
+the device are dropped, and the next driver finds the device as at boot.
+The console moves no memory by itself and ignores a reset.
+
 ## Random numbers
 
 The kernel keeps an entropy pool, as Linux does, and every random byte
@@ -1579,17 +1587,17 @@ unusable`. `-v` adds the inodes and blocks in use. It repairs nothing.
 
 ## Pipes
 
-Pipes come from a process, the **pipe server** (`servers/piped/piped.s`,
-registered as `pipe`): `PP_PIPE` gives the caller a read end and a write
-end as descriptors. It reserves both before it takes a pipe and fills
-them last (Descriptors), so a caller with fewer than two free hears
-`E_MFILE` with neither given and no pipe taken. A read waits for
-something to read and gives 0 once no write end is left; a write waits
-until all of it is in (a pipe holds 729 trytes) and is `E_PIPE` once no
-read end is left, with `SIGPIPE` (Signals). A write that has put some
-of itself in when the last read end goes answers how much went in, with
-`SIGPIPE` all the same, as Linux's does: a reader may have had that part
-before it went. The next write is `E_PIPE`.
+Pipes come from a process, the **pipe server** (`tryst/piped`, started
+by `servers/piped/piped.s`, registered as `pipe`): `PP_PIPE` gives the
+caller a read end and a write end as descriptors. It reserves both
+before it takes a pipe and fills them last (Descriptors), so a caller
+with fewer than two free hears `E_MFILE` with neither given and no pipe
+taken. A read waits for something to read and gives 0 once no write end
+is left; a write waits until all of it is in (a pipe holds 729 trytes)
+and is `E_PIPE` once no read end is left, with `SIGPIPE` (Signals). A
+write that has put some of itself in when the last read end goes answers
+how much went in, with `SIGPIPE` all the same, as Linux's does: a reader
+may have had that part before it went. The next write is `E_PIPE`.
 
 A read or write whose copy fails takes or adds nothing. A read whose
 copy into the caller's buffer fails is `E_FAULT` and leaves the trytes
