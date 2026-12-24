@@ -377,12 +377,6 @@ def check_stack(text: str, server: TrystServer) -> int:
     return depth
 
 
-def build(name: str, out: Path, root: Path = ROOT, checks: bool = False) -> Path:
-    """The server's Tryst section, written to out, from the source root
-    root, with its debug asserts if checks."""
-    return build_tryst(SERVERS[name], out, root, checks)
-
-
 def named_crates(server: TrystServer, root: Path) -> dict[str, Path]:
     """The crates the section's sources name (`use tryfs::...`, `tryfs::fs::
     Fs`). Only the crates in use are told to the compiler, so that a source
@@ -438,13 +432,12 @@ def own_panic(text: str, server: TrystServer) -> str:
     )
 
 
-def build_tryst(
-    server: TrystServer, out: Path, root: Path = ROOT, checks: bool = False
-) -> Path:
-    """The server's Tryst section, from the source root's tryst/, its stack
-    checked, with its debug asserts if checks. The compiler
-    runs in the root, so that the paths it writes into its comments are the
-    root's own."""
+def build(name: str, out: Path, root: Path = ROOT, checks: bool = False) -> Path:
+    """The server's Tryst section, written to out, from the source root's
+    tryst/, its stack checked, with its debug asserts if checks. The
+    compiler runs in the root, so that the paths it writes into its
+    comments are the root's own."""
+    server = SERVERS[name]
     binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
     if binary is None:
         raise BuildError(

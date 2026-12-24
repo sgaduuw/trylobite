@@ -360,9 +360,6 @@ def test_make_builds_the_file_server_from_tryst_for_the_kernel_and_the_disk():
     build = "tools/server.py --server fsd -o servers/fsd/fsd-tryst.s"
     for target in ("kernel", "disk.img"):
         assert build in make("-B", target), target
-    # And no server from Rust.
-    rust = [line for line in make("-B", "kernel").splitlines() if "-rust.s" in line]
-    assert rust == []
 
 
 # The image: the kernel (shell.s) with the file server, assembled in a copy

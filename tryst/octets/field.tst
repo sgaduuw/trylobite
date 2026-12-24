@@ -1,7 +1,8 @@
 // Header fields: an octet, and fields of 1 to 4 octets most significant
-// first, as every Ethernet, IP, UDP and TCP header keeps them. ipd's Rust
-// read them with Frame::get_n and put_n over ip_order.s (bldn, bldnh,
-// bstn, bstnh, isa.md 7.8); these are plain Tryst, a tryte at a time.
+// first, as every Ethernet, IP, UDP and TCP header keeps them. The IP
+// server's Rust once read them with Frame::get_n and put_n over an
+// assembly leaf of bldn, bldnh, bstn and bstnh (isa.md 7.8); these are
+// plain Tryst, a tryte at a time.
 // Indexing is checked, so a field past the slice's end panics: the caller
 // checks a frame's length before it reads its headers.
 
@@ -73,8 +74,8 @@ fn get_n_reads_the_largest_field() {
     assert_eq(get_n(o[..], 0, 4).word(), 4294967295);
 }
 
-// tests/test_ipd_order.py's: at every offset and width, a field written
-// reads back, and nothing outside it changes.
+// What the Rust server's test of that leaf checked: at every offset and
+// width, a field written reads back, and nothing outside it changes.
 #[test]
 fn put_n_writes_the_low_octets_and_nothing_else() {
     let mut o: [Tryte; 64] = [0; 64];
