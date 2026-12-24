@@ -6,14 +6,15 @@
 //
 // The header's offsets and the arithmetic that needs no server (the hop,
 // the identification, the pseudo-header, the header head() writes) are
-// ipv4.tst's, so that tests.tst can reach them; the pub offsets other
-// modules read are named here as well, from there.
+// ipv4.tst's, so that tests.tst can reach them; the other modules take
+// what they need of it (IHDR, ISRC, pseudo) from ip::ipv4 by its own
+// names.
 //
 // As every module here: what the Rust held as B32 is octets::u32::U32,
 // a usize is a Word, a u8 field value is a Word, and a function on the
 // server takes `inout srv: Server`.
 
-mod ipv4;
+pub mod ipv4;
 
 use Server;
 use Time;
@@ -26,6 +27,8 @@ use frame::SRC;
 use frame::field;
 use ip::ipv4::CSUM;
 use ip::ipv4::IDST;
+use ip::ipv4::IHDR;
+use ip::ipv4::ISRC;
 use ip::ipv4::LOW16;
 use ip::ipv4::PROTO;
 use ip::ipv4::TOTAL;
@@ -37,9 +40,6 @@ use octets::u32::U32;
 use sys;
 use tcp;
 use udp;
-
-pub const ISRC: Word = ipv4::ISRC; // the source address in a frame
-pub const IHDR: Word = ipv4::IHDR; // where what IP carries starts
 
 // The protocols, one octet: ICMP, and UDP, the one a packet to everyone
 // may carry.
@@ -150,12 +150,6 @@ pub fn input(inout srv: Server, len: Word) {
     }
 }
 
-// The pseudo-header's sum, the start of a UDP or TCP checksum (ipv4.tst
-// says how).
-pub fn pseudo(a: U32, b: U32, proto: Word, len: Word) -> U32 {
-    ipv4::pseudo(a, b, proto, len)
-}
-
 // The ICMP message at `at` in `Frame::recv()`, `n` octets long: answer an
 // echo request, and take the reply the ping waits for.
 fn icmp(inout srv: Server, at: Word, n: Word) {
@@ -243,9 +237,8 @@ pub fn ping(inout srv: Server, pid: Word, a: [Word; 3]) -> Option[Word] {
     match arp::resolve(srv, hop) {
         Some(mac) => echo(inout srv, mac),
         None => {
-            match srv.ping {
-                Some(p) => p.arp = true,
-                None => {}
+            if let Some(p) = srv.ping {
+                p.arp = true;
             }
             if let Err(e) = arp::ask(inout srv, hop) {
                 done(inout srv, e);
@@ -291,14 +284,12 @@ fn echo(inout srv: Server, to: Mac) {
     }
     let sum = f.sum(m, CDATA + DATA, field(0));
     f.put_n(m + CCSUM, sum, 2);
-    match srv.ping {
-        Some(q) => q.arp = false,
-        None => {}
+    if let Some(q) = srv.ping {
+        q.arp = false;
     }
     head(inout srv, to, p.target, ICMP, CDATA + DATA);
-    match srv.ping {
-        Some(q) => q.start = Time::now().low,
-        None => {}
+    if let Some(q) = srv.ping {
+        q.start = Time::now().low;
     }
     if let Err(e) = frame::send(IHDR + CDATA + DATA) {
         done(inout srv, e);

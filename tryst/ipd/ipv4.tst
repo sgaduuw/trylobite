@@ -17,7 +17,6 @@ use frame::SRC;
 use frame::TYPE;
 use frame::T_IP;
 use frame::field;
-use frame::octet;
 use octets::u32::U32;
 
 // An IPv4 header after the Ethernet header: version and length,
@@ -70,7 +69,7 @@ pub fn pseudo(a: U32, b: U32, proto: Word, len: Word) -> U32 {
         .wrapping_add(U32::wrap(builtin::band(a.word(), LOW16)))
         .wrapping_add(U32::wrap(builtin::bsh(b.word(), -16)))
         .wrapping_add(U32::wrap(builtin::band(b.word(), LOW16)));
-    halves.wrapping_add(octet(proto)).wrapping_add(field(len))
+    halves.wrapping_add(field(proto)).wrapping_add(field(len))
 }
 
 // Write the Ethernet and IPv4 headers, without options, into the first

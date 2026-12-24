@@ -15,10 +15,11 @@ use layout::E_BUSY;
 use layout::E_INVAL;
 use layout::NPROC;
 use octets::u32::U32;
+use time::earliest;
 
 // The first port bind(0) and a connect try, and the ports there are: a
-// search goes from EPHEMERAL up, below PORTS. udp.tst gives these to the
-// other modules, as the Rust's udp.rs did.
+// search goes from EPHEMERAL up, below PORTS. tcp.tst and lib.tst take
+// these, and next_port, from here.
 pub const EPHEMERAL: Word = 49152;
 pub const PORTS: Word = 65536;
 // How many ports a search from EPHEMERAL has to try.
@@ -88,18 +89,6 @@ pub struct Ports[T] {
     slots: [Slot; SLOTS],
     next: Word,              // the next kept datagram's number
     send: Option[Waiting[T]],
-}
-
-// The earlier of two times, either of which may be none: lib.tst's
-// earliest, which this module cannot name.
-fn first[T: Copy + Ord](a: Option[T], b: Option[T]) -> Option[T] {
-    match a {
-        Some(x) => match b {
-            Some(y) => Some(if y < x { y } else { x }),
-            None => a,
-        },
-        None => b,
-    }
 }
 
 impl[T: Copy + Ord] Ports[T] {
@@ -216,13 +205,7 @@ impl[T: Copy + Ord] Ports[T] {
     // Whether process `p`'s receive has run out of time at `now`: then it
     // waits no more.
     pub fn due(inout self, p: Word, now: T) -> bool {
-        let out = match self.procs[p].recv {
-            Some(r) => match r.dead {
-                Some(t) => t <= now,
-                None => false,
-            },
-            None => false,
-        };
+        let out = self.procs[p].recv.is_some_and(fn(r) r.dead.is_some_and(fn(t) t <= now));
         if out {
             self.take(p);
         }
@@ -282,26 +265,18 @@ impl[T: Copy + Ord] Ports[T] {
     // The send that waits for ARP, if its time is up at `now`: then it
     // waits no more.
     pub fn send_due(inout self, now: T) -> Option[Waiting[T]] {
-        let w = self.send; // a copy, so that the field may change
-        match w {
-            Some(s) => if s.dead <= now {
-                self.send = None;
-                return w;
-            },
-            None => {}
+        let w = self.send.filter(fn(s) s.dead <= now);
+        if w.is_some() {
+            self.send = None;
         }
-        None
+        w
     }
 
     // Process `p` has ended: its port, receive, kept datagrams and any
     // send waiting for ARP go with it.
     pub fn ended(inout self, p: Word) {
         self.unbind(p);
-        let mine = match self.send {
-            Some(w) => w.pid == p,
-            None => false,
-        };
-        if mine {
+        if self.send.is_some_and(fn(w) w.pid == p) {
             self.send = None;
         }
     }
@@ -309,14 +284,11 @@ impl[T: Copy + Ord] Ports[T] {
     // The earliest time anything here waits for: the send's ARP wait and
     // each receive's time limit.
     pub fn earliest(self) -> Option[T] {
-        let mut t = match self.send {
-            Some(w) => Some(w.dead),
-            None => None,
-        };
+        let mut t = self.send.map(fn(w) w.dead);
         if self.held > 0 {
             for p in 0..NPROC {
                 match self.procs[p].recv {
-                    Some(r) => t = first(t, r.dead),
+                    Some(r) => t = earliest(t, r.dead),
                     None => {}
                 }
             }

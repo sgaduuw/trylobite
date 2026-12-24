@@ -60,11 +60,6 @@ pub fn field(n: Word) -> U32 {
     U32::wrap(n)
 }
 
-// A one-octet field as a number a sum adds (a protocol in `ip::pseudo`).
-pub fn octet(v: Word) -> U32 {
-    U32::wrap(v)
-}
-
 // An Ethernet address, as two halves of 24 bits, high first, as NT_ADDRESS
 // gives the interface's.
 #[derive(Copy, Clone, Eq)]

@@ -20,21 +20,22 @@
 // waits for ARP, is ports.tst's, which needs no kernel and so has tests
 // of its own (tests.tst); this module does the copies, replies and frames
 // around it. The Rust's Udp held its table of NPROC entries through a
-// `&'static mut` into the heap, which Tryst cannot store: the table is a
-// field of Udp, in the server's record in the heap (lib.tst), and `init`
+// `&'static mut` into the heap, which Tryst cannot store: the table is the
+// server's field `udp`, in its record in the heap (lib.tst), and `init`
 // writes it in place, since the heap's zeros are no Tryst `false` and a
-// Udp made on the stack and copied would not fit it.
+// table made on the stack and copied would not fit it. The other modules
+// take the ports and their search (EPHEMERAL, PORTS, next_port) from
+// ports.tst by its own names.
 //
 // As every module here: what the Rust held as B32 is octets::u32::U32,
 // a usize is a Word, and a function on the server takes `inout srv:
 // Server`.
 
-mod ports;
+pub mod ports;
 
 use Server;
 use Time;
 use index;
-use NP;
 use arp;
 use ip;
 use sys;
@@ -42,8 +43,8 @@ use frame::Frame;
 use frame::Mac;
 use frame::SRC;
 use frame::field;
-use ip::IHDR;
-use ip::ISRC;
+use ip::ipv4::IHDR;
+use ip::ipv4::ISRC;
 use ip::UDP;
 use layout::DATAGRAM_MAX;
 use layout::E_BUSY;
@@ -51,6 +52,7 @@ use layout::E_FAULT;
 use layout::E_INVAL;
 use layout::E_NOROUTE;
 use layout::E_TIMEDOUT;
+use layout::NPROC;
 use layout::PAGE;
 use octets::u32::U32;
 use udp::ports::Ports;
@@ -78,29 +80,17 @@ const SLOT: Word = 1602;
 // A sum of 0 sent as its other form, all ones: 0 says there is none.
 const NO_SUM: Word = 0xffff;
 
-pub struct Udp {
-    ports: Ports[Time],
-}
-
-impl Udp {
-    // Every process with no port, no receive waiting and nothing kept,
-    // and no send waiting for ARP, written in place in the server's
-    // record. Tryst has no assertion at compile time, so the layout's three
-    // facts, which the Rust asserted as it built, are checked here, once,
-    // before the server serves: a slot holds a datagram from a word,
-    // window 2 holds every slot, and Frame::send() a client's datagram.
-    pub fn init(inout self) {
-        assert(SLOT % 3 == 0 && MOST <= SLOT);
-        assert(SLOTS * SLOT <= PAGE);
-        assert(CLIENT + MOST <= PAGE);
-        self.ports.init();
-    }
-
-    // The earliest time anything here waits for: the send's ARP wait and
-    // each receive's time limit.
-    pub fn earliest(self) -> Option[Time] {
-        self.ports.earliest()
-    }
+// Every process with no port, no receive waiting and nothing kept, and
+// no send waiting for ARP, written in place in the server's record. Tryst
+// has no assertion at compile time, so the layout's three facts, which the
+// Rust asserted as it built, are checked here, once, before the server
+// serves: a slot holds a datagram from a word, window 2 holds every slot,
+// and Frame::send() a client's datagram.
+pub fn init(inout ports: Ports[Time]) {
+    assert(SLOT % 3 == 0 && MOST <= SLOT);
+    assert(SLOTS * SLOT <= PAGE);
+    assert(CLIENT + MOST <= PAGE);
+    ports.init();
 }
 
 // IP_BIND: bind(port) for process `pid`: give it `port`, or with 0 a free
@@ -110,7 +100,7 @@ pub fn bind(inout srv: Server, pid: Word, port: Word) -> Word {
         Some(p) => p,
         None => return E_INVAL,
     };
-    srv.udp.ports.bind(inout srv.ephem, me, port)
+    srv.udp.bind(inout srv.ephem, me, port)
 }
 
 // IP_SEND: send(buffer a[0], n a[1]) for process `pid`: the answer now,
@@ -122,7 +112,7 @@ pub fn send(inout srv: Server, pid: Word, a: [Word; 3]) -> Option[Word] {
         Some(p) => p,
         None => return Some(E_INVAL),
     };
-    let port = srv.udp.ports.port(me);
+    let port = srv.udp.port(me);
     if n < PEER || n > MOST || port == field(0) {
         return Some(E_INVAL); // n out of range, or no port to send from
     }
@@ -147,14 +137,14 @@ pub fn send(inout srv: Server, pid: Word, a: [Word; 3]) -> Option[Word] {
     if let Some(mac) = arp::resolve(srv, hop) {
         return Some(out(inout srv, mac, port, n));
     }
-    if srv.udp.ports.sending().is_some() {
+    if srv.udp.sending().is_some() {
         return Some(E_BUSY); // one may wait for ARP
     }
     if let Err(e) = arp::ask(inout srv, hop) {
         return Some(e);
     }
     let w = Waiting { pid: me, buf: buf, n: n, hop: hop, dead: Time::later(arp::WAIT) };
-    srv.udp.ports.wait_send(Some(w));
+    srv.udp.wait_send(Some(w));
     srv.rearm();
     None
 }
@@ -163,7 +153,7 @@ pub fn send(inout srv: Server, pid: Word, a: [Word; 3]) -> Option[Word] {
 // it now, from the caller's buffer again, as Frame::send() has been used
 // since.
 pub fn ready(inout srv: Server) {
-    let w = match srv.udp.ports.sending() {
+    let w = match srv.udp.sending() {
         Some(w) => w,
         None => return,
     };
@@ -171,11 +161,11 @@ pub fn ready(inout srv: Server) {
         Some(m) => m,
         None => return,
     };
-    srv.udp.ports.wait_send(None);
+    srv.udp.wait_send(None);
     let r = if copyin(w.pid, w.buf, w.n) != 0 {
         E_FAULT
     } else {
-        let port = srv.udp.ports.port(w.pid);
+        let port = srv.udp.port(w.pid);
         out(inout srv, mac, port, w.n)
     };
     srv.rearm();
@@ -211,7 +201,7 @@ fn out(inout srv: Server, to: Mac, sport: U32, n: Word) -> Word {
     f.tput_n(IHDR + DPORT, dport, 2);
     f.put_n(IHDR + ULEN, field(len), 2);
     f.put_n(IHDR + UCSUM, field(0), 2);
-    let sum = f.sum(IHDR, len, ip::pseudo(srv.addr, dst, UDP, len));
+    let sum = f.sum(IHDR, len, ip::ipv4::pseudo(srv.addr, dst, UDP, len));
     let sum = if sum == field(0) { field(NO_SUM) } else { sum }; // 0 would say there is none
     f.put_n(IHDR + UCSUM, sum, 2);
     match ip::send(inout srv, to, dst, UDP, len) {
@@ -231,19 +221,19 @@ pub fn receive(inout srv: Server, pid: Word, a: [Word; 3]) -> Option[Word] {
         None => return Some(E_INVAL),
     };
     // Room for any datagram, so that none is too long to give.
-    if srv.udp.ports.port(me) == field(0) || size < MOST || wait < 0 {
+    if srv.udp.port(me) == field(0) || size < MOST || wait < 0 {
         return Some(E_INVAL);
     }
-    if let Some(k) = srv.udp.ports.oldest(me) {
-        let len = srv.udp.ports.kept(k);
+    if let Some(k) = srv.udp.oldest(me) {
+        let len = srv.udp.kept(k);
         if sys::copyout(pid, Frame::kept().piece(k * SLOT, len), buf) != 0 {
             return Some(E_FAULT); // not given: kept for the next receive
         }
-        srv.udp.ports.given(k);
+        srv.udp.given(k);
         return Some(len);
     }
     let dead: Option[Time] = if wait == 0 { None } else { Some(Time::later(wait)) };
-    srv.udp.ports.hold(me, buf, dead);
+    srv.udp.hold(me, buf, dead);
     srv.rearm();
     None
 }
@@ -263,7 +253,7 @@ pub fn input(inout srv: Server, at: Word, n: Word, dst: U32) {
         return;
     }
     let src = f.get_n(ISRC, 4); // who sent it
-    if f.get_n(at + UCSUM, 2) != field(0) && f.sum(at, len, ip::pseudo(src, dst, UDP, len)) != field(0) {
+    if f.get_n(at + UCSUM, 2) != field(0) && f.sum(at, len, ip::ipv4::pseudo(src, dst, UDP, len)) != field(0) {
         return; // damaged; a checksum of 0 says it was sent without one
     }
     let dport = f.get_n(at + DPORT, 2);
@@ -273,7 +263,7 @@ pub fn input(inout srv: Server, at: Word, n: Word, dst: U32) {
     f.put_n(d, src, 4);
     f.put_n(d + 4, sport, 2);
     let len = len - UDATA + PEER;
-    match srv.udp.ports.owner(dport) {
+    match srv.udp.owner(dport) {
         Some(p) => deliver(inout srv, p, d, len),
         None => echo(inout srv, d, len, dport, dst),
     }
@@ -282,7 +272,7 @@ pub fn input(inout srv: Server, at: Word, n: Word, dst: U32) {
 // Give process `p` the client's datagram at `d` in Frame::recv(), `len`
 // octets, if a receive waits; keep it if none does, or if the copy fails.
 fn deliver(inout srv: Server, p: Word, d: Word, len: Word) {
-    if let Some(r) = srv.udp.ports.take(p) {
+    if let Some(r) = srv.udp.take(p) {
         let given = sys::copyout(p, Frame::recv().piece(d, len), r.buf) == 0;
         let answer = if given { len } else { E_FAULT };
         sys::reply(p, [answer, 0, 0, 0]);
@@ -297,8 +287,8 @@ fn deliver(inout srv: Server, p: Word, d: Word, len: Word) {
 // Keep the client's datagram at `d` in Frame::recv(), `len` octets, for
 // process `p`'s next receive, in a free slot; with none free it is
 // dropped.
-fn keep(inout u: Udp, p: Word, d: Word, len: Word) {
-    if let Some(k) = u.ports.keep(p, len) {
+fn keep(inout u: Ports[Time], p: Word, d: Word, len: Word) {
+    if let Some(k) = u.keep(p, len) {
         Frame::kept().copy(k * SLOT, Frame::recv(), d, len);
     }
 }
@@ -317,11 +307,11 @@ fn echo(inout srv: Server, d: Word, len: Word, port: U32, dst: U32) {
 
 // The alarm: fail each receive whose time is up at `now`.
 pub fn expire(inout srv: Server, now: Time) {
-    if !srv.udp.ports.holding() {
+    if !srv.udp.holding() {
         return; // no receive waits: no need to look
     }
-    for p in 0..NP {
-        if srv.udp.ports.due(p, now) {
+    for p in 0..NPROC {
+        if srv.udp.due(p, now) {
             sys::reply(p, [E_TIMEDOUT, 0, 0, 0]);
         }
     }
@@ -330,7 +320,7 @@ pub fn expire(inout srv: Server, now: Time) {
 // The alarm: fail the send waiting for ARP if its time is up at `now`:
 // ARP never answered.
 pub fn expire_send(inout srv: Server, now: Time) {
-    if let Some(w) = srv.udp.ports.send_due(now) {
+    if let Some(w) = srv.udp.send_due(now) {
         sys::reply(w.pid, [E_TIMEDOUT, 0, 0, 0]);
     }
 }
@@ -339,24 +329,9 @@ pub fn expire_send(inout srv: Server, now: Time) {
 // waiting for ARP go with it.
 pub fn ended(inout srv: Server, pid: Word) {
     if let Some(p) = index(pid) {
-        srv.udp.ports.ended(p);
+        srv.udp.ended(p);
     }
 }
 
-// What the other modules take of this one (ip.tst and tcp.tst are written
-// against these signatures). The ports and their search are ports.tst's,
-// given here under the names the Rust's udp.rs gave them.
-
-// The echo service's port, UDP's and TCP's; bind(0) and a connect choose
-// a port from EPHEMERAL up, below PORTS.
+// The echo service's port, UDP's and TCP's (tcp.tst takes it from here).
 pub const ECHO: Word = 7;
-pub const EPHEMERAL: Word = ports::EPHEMERAL;
-pub const PORTS: Word = ports::PORTS;
-// How many ports a search from EPHEMERAL has to try.
-pub const EPHEMERALS: Word = ports::EPHEMERALS;
-
-// The port the search tries after `p`: on up, below PORTS, and round to
-// EPHEMERAL again.
-pub fn next_port(p: U32) -> U32 {
-    ports::next_port(p)
-}

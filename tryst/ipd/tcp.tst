@@ -90,8 +90,8 @@ use frame::TBUF;
 use frame::field;
 use held::calls::Calls;
 use held::calls::Held;
-use ip::IHDR;
-use ip::ISRC;
+use ip::ipv4::IHDR;
+use ip::ipv4::ISRC;
 use layout::E_BADF;
 use layout::E_BUSY;
 use layout::E_INVAL;
@@ -105,6 +105,8 @@ use layout::IO_SHUTDOWN;
 use layout::IO_TIMEOUT;
 use layout::IO_WRITE;
 use layout::LISTEN_DEFAULT;
+use layout::NPROC;
+use layout::NTCP;
 use layout::UNRESERVED;
 use octets::u32::U32;
 use tcp::tcb::Head;
@@ -121,13 +123,12 @@ use tcp::tcb::next_segment;
 use tcp::tcb::rewind;
 use tcp::tcb::ttime;
 use udp::ECHO;
-use udp::EPHEMERALS;
-use udp::PORTS;
-use udp::next_port;
-use NP;
+use udp::ports::EPHEMERALS;
+use udp::ports::PORTS;
+use udp::ports::next_port;
 use Server;
 use Time;
-use earliest;
+use time::earliest;
 use index;
 use arp;
 use frame;
@@ -135,9 +136,6 @@ use held;
 use ip;
 use sys;
 
-// Connections, their handles 0 to NTCP - 1 (include/layout.s), as an
-// index.
-pub const NTCP: Word = layout::NTCP;
 // A segment, when the other end does not say.
 const MSS_DEFAULT: Word = 536;
 // How many times a segment is sent again before giving up.
@@ -165,8 +163,8 @@ const F_ACK: Word = 16;
 
 pub struct Tcp {
     pub tcbs: [Tcb[Time]; NTCP],
-    ports: [U32; NP],  // each process's listening port, 0 for none,
-    limits: [Word; NP], // and the most connections it may hold, 0 for none
+    ports: [U32; NPROC],  // each process's listening port, 0 for none,
+    limits: [Word; NPROC], // and the most connections it may hold, 0 for none
     pub calls: Calls[Time],
 }
 
@@ -174,7 +172,7 @@ impl Tcp {
     // Every port and limit 0, every call none and every entry free, entry
     // 0 with the rings `first`: written in place in the server's record.
     pub fn init(inout self, first: Ring) {
-        for p in 0..NP {
+        for p in 0..NPROC {
             self.ports[p] = field(0);
             self.limits[p] = 0;
         }
@@ -316,7 +314,7 @@ pub fn listen(inout srv: Server, pid: Word, port: Word, limit: Word) -> Word {
     // the Rust's usize::MAX for one past what a usize held.
     let limit = if limit == 0 { LISTEN_DEFAULT } else { limit };
     let mut others = 0; // everyone else's limits: each checked here, so their sum is small
-    for p in 0..NP {
+    for p in 0..NPROC {
         if p != me {
             if srv.tcp.ports[p] == port {
                 return E_BUSY; // another listens there
@@ -470,7 +468,7 @@ fn count(srv: Server, port: U32) -> Word {
 // least 0.
 fn reserved(srv: Server) -> Word {
     let mut n = 0;
-    for p in 0..NP {
+    for p in 0..NPROC {
         let port = srv.tcp.ports[p];
         if port != field(0) {
             n += builtin::max(srv.tcp.limits[p] - count(srv, port), 0);
@@ -484,7 +482,7 @@ fn free(srv: Server) -> Word {
     srv.tcp.tcbs[..].count(fn(t) t.state == State::Free)
 }
 
-// A port from udp::EPHEMERAL up that no connection or listener has, the
+// A port from udp::ports::EPHEMERAL up that no connection or listener has, the
 // search going on from where the last left off (bind(0)'s too); None if
 // every one is taken.
 fn port_free(inout srv: Server) -> Option[U32] {
@@ -623,8 +621,7 @@ pub fn timers(inout srv: Server) {
                 if state == State::Est {
                     rst(inout srv, k);
                 }
-                srv.tcp.tcbs[k].state = State::Dead;
-                srv.tcp.tcbs[k].err = E_TIMEDOUT;
+                die(inout srv.tcp.tcbs[k], E_TIMEDOUT);
             }
             continue;
         }
@@ -651,7 +648,7 @@ pub fn input(inout srv: Server, at: Word, n: Word) {
         return;
     }
     let src = f.get_n(ISRC, 4);
-    if f.sum(at, n, ip::pseudo(src, srv.addr, TCP, n)) != field(0) {
+    if f.sum(at, n, ip::ipv4::pseudo(src, srv.addr, TCP, n)) != field(0) {
         return; // damaged
     }
     let hl = builtin::bsh(f.get(at + OFF), -4) * 4; // the header's length, at most 60
@@ -1046,7 +1043,7 @@ fn send(inout srv: Server, h: Head, flags: Word, seq: U32, d: [Piece; 2]) {
     let n = d[0].len() + d[1].len();
     frame::copy(d, [f.piece(t + hl, n), Piece::none()]);
     let len = hl + n;
-    let sum = f.sum(t, len, ip::pseudo(srv.addr, h.raddr, TCP, len));
+    let sum = f.sum(t, len, ip::ipv4::pseudo(srv.addr, h.raddr, TCP, len));
     f.put_n(t + CSUM, sum, 2);
     let _ = ip::send(inout srv, h.mac, h.raddr, TCP, len);
 }

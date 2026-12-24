@@ -266,10 +266,11 @@ $(IPD_TRYST): $(wildcard tryst/ipd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) $(wild
 
 # The IP server's tests (tryst/ipd/tests.tst): the modules that need no
 # kernel: the frames', the heap's, ARP's cache (arp_cache.tst), IPv4's
-# numbers (ipv4.tst), UDP's table (ports.tst), a connection's (tcb.tst)
-# and the held calls' table (calls.tst). 634,976 steps, 2026-12-24.
+# numbers (ipv4.tst), UDP's table (ports.tst), a connection's (tcb.tst),
+# the held calls' table (calls.tst) and time.tst. 635,710 steps,
+# 2026-12-24.
 TRYST_IPD_TESTS := tryst/ipd/tests.dti
-TRYST_IPD_STEPS := 762000
+TRYST_IPD_STEPS := 763000
 
 $(TRYST_IPD_TESTS): $(wildcard tryst/ipd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) $(wildcard tryst/octets/*.tst) detrytus.rev
 	detrytus tryst --test tryst/ipd/tests.tst --crate layout=$(TRYST_LAYOUT) --crate trysrv=tryst/trysrv/lib.tst --crate octets=tryst/octets/lib.tst -o $@

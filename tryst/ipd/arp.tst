@@ -5,17 +5,16 @@
 // The Rust server's arp.rs in Tryst.
 //
 // The cache itself is arp_cache.tst's, a module that needs nothing of the
-// server, so that tests.tst can reach it; `Cache` here is what the
-// server's record holds of it.
+// server, so that tests.tst can reach it; the server's record holds its
+// Table as `arp`.
 //
 // As every module here: what the Rust held as B32 is octets::u32::U32,
 // a usize is a Word, and a function on the server takes `inout srv:
 // Server`.
 
-mod arp_cache;
+pub mod arp_cache;
 
 use Server;
-use arp::arp_cache::Table;
 use frame;
 use frame::DST;
 use frame::Frame;
@@ -48,26 +47,9 @@ const AFORM: Word = 0x08000604;
 const REQUEST: Word = 1;
 const REPLY: Word = 2;
 
-pub struct Cache {
-    table: Table,
-}
-
-impl Cache {
-    // Empty: no address known. Small enough to make on the stack and
-    // store in the server's record (lib.tst's server()).
-    pub fn new() -> Cache {
-        Cache { table: Table::new() }
-    }
-}
-
 // The Ethernet address of `hop`, if ARP has said it.
 pub fn resolve(srv: Server, hop: U32) -> Option[Mac] {
-    srv.arp.table.find(hop)
-}
-
-// Keep `addr` at `mac` (arp_cache.tst says how).
-fn learn(inout srv: Server, addr: U32, mac: Mac) {
-    srv.arp.table.learn(addr, mac);
+    srv.arp.find(hop)
 }
 
 // Ask every host on the wire for `hop`'s Ethernet address: what the send
@@ -107,7 +89,7 @@ pub fn input(inout srv: Server, len: Word) {
     }
     let spa = f.get_n(ASPA, 4);
     let sha = f.get_mac(ASHA);
-    learn(inout srv, spa, sha);
+    srv.arp.learn(spa, sha); // arp_cache.tst says how
     if f.get_n(AOP, 2) == field(REQUEST) {
         // A reply that fails to leave is the asker's to ask again.
         let _ = send(inout srv, REPLY, sha, spa);

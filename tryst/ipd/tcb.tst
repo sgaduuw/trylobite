@@ -448,8 +448,8 @@ fn open(len: Word, flight: Word) -> Tcb[Word] {
 }
 
 // What tcp.rs asserted when it was built: here a test, as Tryst has no
-// assert a build checks. ip::IHDR is HDR and an IP header of 20, which
-// this image has no ip.tst for.
+// assert a build checks. ipv4.tst's IHDR is HDR and an IP header of 20,
+// which this module cannot name: ipv4 is ip::ipv4 in the server.
 #[test]
 fn the_builds_asserts_hold() {
     assert(TBUF % 3 == 0); // each buffer starts a word

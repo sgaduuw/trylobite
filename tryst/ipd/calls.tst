@@ -2,7 +2,7 @@
 // most, by its number, and what is due when the alarm goes off: held.tst's
 // half that needs no kernel, so that tests.tst can drive it. It is the
 // module held::calls in the server and calls in the test image, so it
-// names only the crates.
+// names only the crates, and time.tst, which the test root holds too.
 //
 // A held call's deadline is a `T`: the server's Time, which is lib.tst's
 // and so out of a test image's reach, and a Word in the tests. The
@@ -12,6 +12,7 @@
 
 use layout::E_TIMEDOUT;
 use layout::NPROC;
+use time::earliest;
 
 // A held call: on which connection, the caller's buffer and its n, as
 // the client gave them (n more than 0); and, writing, how much has gone
@@ -36,11 +37,7 @@ impl[T: Copy + Ord] Held[T] {
     // deadline is then or before: a read E_TIMEDOUT, taking nothing; a
     // write how much went in, or E_TIMEDOUT when none did.
     pub fn expiry(self, now: T) -> Option[Word] {
-        let due = match self.dead() {
-            Some(dead) => dead <= now,
-            None => false,
-        };
-        if !due {
+        if !self.dead().is_some_and(fn(dead) dead <= now) {
             return None;
         }
         match self {
@@ -96,16 +93,7 @@ impl[T: Copy + Ord] Calls[T] {
             let slot = self.table[p];
             if let Some(call) = slot {
                 left -= 1;
-                // The earlier of the two, either of which may be none, as
-                // lib.tst's earliest takes them.
-                let dead = call.dead();
-                first = match first {
-                    Some(x) => match dead {
-                        Some(y) => Some(if y < x { y } else { x }),
-                        None => first,
-                    },
-                    None => dead,
-                };
+                first = earliest(first, call.dead());
             }
         }
         first

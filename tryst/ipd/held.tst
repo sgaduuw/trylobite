@@ -27,8 +27,8 @@ use frame::Piece;
 use frame::TBUF;
 use held::calls::Held;
 use layout::E_FAULT;
+use layout::NPROC;
 use tcp::tcb::State;
-use NP;
 use Server;
 use Time;
 use sys;
@@ -45,7 +45,7 @@ pub fn deadline(limit: Word) -> Option[Time] {
 // the last held, so a few calls do not cost a look at every process.
 pub fn serve(inout srv: Server) {
     let mut left = srv.tcp.calls.held;
-    for p in 0..NP {
+    for p in 0..NPROC {
         if left == 0 {
             break;
         }
@@ -66,7 +66,7 @@ pub fn serve(inout srv: Server) {
 // is `now` or before (Held::expiry). The connection stays as it is.
 pub fn expire(inout srv: Server, now: Time) {
     let mut left = srv.tcp.calls.held;
-    for p in 0..NP {
+    for p in 0..NPROC {
         if left == 0 {
             break;
         }

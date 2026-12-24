@@ -39,6 +39,7 @@ mod held;
 mod ip;
 mod sys;
 mod tcp;
+mod time;
 mod udp;
 
 use frame::Frame;
@@ -81,6 +82,7 @@ use layout::NO_ALARM;
 use layout::NPROC;
 use layout::NT_ADDRESS;
 use octets::u32::U32;
+use time::earliest;
 
 // The address, prefix length, gateway and name server until told
 // otherwise: 10.0.0.2/24, 10.0.0.1 and 10.0.0.3.
@@ -97,9 +99,9 @@ pub struct Server {
     pub gateway: U32,        // and the way off it (0 for none)
     pub dns: U32,            // the name server, for resolvers
     pub ident: U32,          // the next packet's identification, below 2^16
-    pub arp: arp::Cache,     // what ARP has said
+    pub arp: arp::arp_cache::Table, // what ARP has said
     pub ping: Option[ip::Ping], // the ping under way
-    pub udp: udp::Udp,       // the ports, and what waits on them
+    pub udp: udp::ports::Ports[Time], // the ports, and what waits on them
     pub tcp: tcp::Tcp,       // the connections, listeners and held calls
     pub ephem: U32,          // the port bind(0) or a connect tries next
     pub heap: Heap,          // where it ends
@@ -128,23 +130,10 @@ impl Time {
     }
 }
 
-// The earlier of two times, either of which may be none.
-pub fn earliest(a: Option[Time], b: Option[Time]) -> Option[Time] {
-    match a {
-        Some(x) => match b {
-            Some(y) => Some(if y < x { y } else { x }),
-            None => a,
-        },
-        None => b,
-    }
-}
-
-// Processes, each with an entry in the per-process tables.
-pub const NP: Word = NPROC;
-
-// A process number from the kernel, as a table index.
+// A process number from the kernel, as an index into the per-process
+// tables, which have NPROC entries.
 pub fn index(pid: Word) -> Option[Word] {
-    if pid >= 0 && pid < NP { Some(pid) } else { None }
+    if pid >= 0 && pid < NPROC { Some(pid) } else { None }
 }
 
 // End with `code`: the server cannot serve. Gives any type, for a value a
@@ -181,11 +170,11 @@ fn server() -> *mut Server {
         (*p).gateway = U32::wrap(GATEWAY);
         (*p).dns = U32::wrap(NAMESERVER);
         (*p).ident = frame::field(0);
-        (*p).arp = arp::Cache::new();
+        (*p).arp = arp::arp_cache::Table::new();
         (*p).ping = None;
-        (*p).udp.init();
+        udp::init(inout (*p).udp);
         (*p).tcp.init(first);
-        (*p).ephem = U32::wrap(udp::EPHEMERAL);
+        (*p).ephem = U32::wrap(udp::ports::EPHEMERAL);
         (*p).heap = heap;
     }
     p
@@ -351,11 +340,7 @@ impl Server {
             }
             udp::ended(inout self, pid);
             tcp::ended(inout self, pid);
-            let pinged = match self.ping {
-                Some(p) => p.pid == pid,
-                None => false,
-            };
-            if pinged {
+            if self.ping.is_some_and(fn(p) p.pid == pid) {
                 ip::forget(inout self); // nobody to answer
             } else {
                 self.rearm();
@@ -371,11 +356,7 @@ impl Server {
         tcp::timers(inout self);
         let now = Time::now(); // read again, after the connections' work
         udp::expire_send(inout self, now);
-        let due = match self.ping {
-            Some(p) => p.dead <= now,
-            None => false,
-        };
-        if due {
+        if self.ping.is_some_and(fn(p) p.dead <= now) {
             ip::done(inout self, E_TIMEDOUT);
         } else {
             self.rearm();
@@ -402,11 +383,7 @@ impl Server {
     // connection's, each held call's on one; cancel it if nothing waits
     // for a time.
     pub fn rearm(inout self) {
-        let pinged = match self.ping {
-            Some(p) => Some(p.dead),
-            None => None,
-        };
-        let first = earliest(pinged, self.udp.earliest());
+        let first = earliest(self.ping.map(fn(p) p.dead), self.udp.earliest());
         let first = earliest(first, self.tcp.earliest());
         match first {
             Some(t) => sys::alarm(t.low, t.high),

@@ -9,8 +9,10 @@
 // E_INTR, which the Rust's trysys made again.
 //
 // Where the Rust's trysys passed fewer words than a call takes, it passed
-// 0 for the rest, and so does every call here: a register builtin::sys is
-// not given holds whatever was there.
+// 0 for the rest, and so does each call this module makes. The ones the
+// server makes through trysrv, and heap.tst's brk, pass only the words
+// they name, so the other registers hold whatever was there: harmless,
+// since the kernel reads no more of a call's words than it takes.
 //
 // heap.tst's brk and frame.tst's two descriptor calls are there, in place,
 // so that those modules' tests need none of ipd.s.
