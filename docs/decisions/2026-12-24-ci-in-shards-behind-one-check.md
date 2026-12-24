@@ -6,10 +6,15 @@ CI took 17 to 29 minutes, and one job, `test`, was all of it: pytest for
 pytest on two runners and 17 to 19 on the other four, and a job cannot
 choose its runner, so the way to a shorter run is less work in each job.
 
-- **Three shards**, `TRYLOBITE_SHARD=1/3` to `3/3`: `tests/conftest.py`
-  keeps every third test of the collected order. By a whole run's
-  durations (3,807 tests, an M3 Pro, `--durations=0`) they hold 31, 38 and
-  32% of the work. No recorded timings and no plugin, for the reasons
+- **Five shards**, `TRYLOBITE_SHARD=1/5` to `5/5`: `tests/conftest.py`
+  keeps every fifth test of the collected order. By a whole run's
+  durations (an M3 Pro, `--durations=0`, 3,486 of today's 4,025 tests)
+  they hold 18 to 23% of the work. They were three at first, of 31 to 37%,
+  and a shard was the last job in all but one of the 12 runs after
+  `tryst` was split, which took 8 to 11 minutes. More would gain little:
+  each spends about 2 minutes before its first test, and `checks` and
+  `tryst` take 3 to 7 themselves. And each adds a runner: a run has up to
+  ten at once, of the 20 that GitHub's free plan gives an account. No recorded timings and no plugin, for the reasons
   `2026-11-29-tests-that-keep-every-worker-busy.md` gives. An odd number,
   because a test's one-hart and three-hart runs alternate: two shards would
   be one of each. A shard that is not one (`4/3`) is refused, and CI takes

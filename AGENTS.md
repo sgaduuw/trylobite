@@ -532,8 +532,8 @@ are built from, so a later run builds only what changed (`tools/fs.py`'s
 so that a worker that runs dry takes tests from another's queue, and
 `tests/conftest.py` starts the slowest modules first under `-n`
 (`SLOW_FIRST`); a plain `pytest` keeps the files' order.
-CI runs the suite in three jobs, each a third of it
-(`TRYLOBITE_SHARD=2/3 uv run pytest ...` runs the second), and its `test`
+CI runs the suite in five jobs, each a fifth of it
+(`TRYLOBITE_SHARD=2/5 uv run pytest ...` runs the second), and its `test`
 job, the check `main` requires, passes only when every other job did: a
 new job goes in its `needs` and in the results it compares. A pull request that
 changes only the Markdown of `docs/` and at the root runs `test_decisions.py` alone

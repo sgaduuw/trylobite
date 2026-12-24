@@ -119,8 +119,8 @@ jobs:
           path: test-failures/
           if-no-files-found: ignore
 
-  # The suite, in three shards of about the same work: tests/conftest.py
-  # keeps every third test (TRYLOBITE_SHARD). The check main requires is
+  # The suite, in five shards of about the same work: tests/conftest.py
+  # keeps every fifth test (TRYLOBITE_SHARD). The check main requires is
   # `test`, below, and no shard by name, so their number is free to change.
   pytest:
     needs: changes
@@ -129,7 +129,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     env:
       TRYLOBITE_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
     steps:
