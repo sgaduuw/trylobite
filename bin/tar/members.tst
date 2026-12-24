@@ -85,25 +85,16 @@ fn data(input: Word, size: Word, file: Option[File]) -> Result[Result[(), Word],
     Ok(done)
 }
 
-// Say each member's name, and with `verbose` its type and size.
+// Say each member's name, and with `verbose` its type and size: a line at a
+// time, since the next header may be long in coming.
 pub fn list(input: Word, verbose: bool) -> Result[(), Bad] {
     let mut out = Out::to(io::STDOUT);
-    let read = names(input, verbose, inout out);
-    // The names before what is wrong with the archive.
-    let said = out.flush().map_err(fn(e) Bad::Call(e));
-    if read.is_err() { read } else { said }
-}
-
-fn names(input: Word, verbose: bool, inout out: Out) -> Result[(), Bad] {
     while let Some(m) = next(input)? {
         if verbose {
             write(inout out, "{} {:>8} ", if m.is_dir { "d" } else { "-" }, m.size);
         }
         out.str(m.name[..]);
-        out.put('\n');
-        if out.failed() {
-            break;
-        }
+        out.line().map_err(fn(e) Bad::Call(e))?;
         data(input, m.size, None)?;
     }
     Ok(())

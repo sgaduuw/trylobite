@@ -600,8 +600,8 @@ def ustar(*members, **fields) -> list[int]:
     return list(made.getvalue())
 
 
-def with_archive(trytes: list[int]):
-    disk = bin_disk()
+def with_archive(trytes: list[int], **disk_of):
+    disk = bin_disk(**disk_of)
     fs = Filesystem.load(disk[0])
     fs.write_trytes("a.tar", trytes)
     fs.save(disk[0])
@@ -734,3 +734,42 @@ def test_tar_closes_each_file_and_directory(shell):
     out = said(shell, typed, on, max_steps=100_000_000)
     assert "tar:" not in out
     assert Filesystem.load(on[0]).read(f"x/d{L['NDESC']}/f") == "f"
+
+
+def test_tar_lists_a_member_before_the_next_one_comes(shell):
+    # The archive has no end yet: tar waits for its next header.
+    on = with_archive(ustar(("one", b"1"))[:1024])
+    typed = "sh -c 'cat a.tar; sleep 20000000; echo late >&2' | tar t"
+    assert output(shell, typed, on) == "one\nlate\n"
+
+
+def test_tar_gives_a_directory_its_mode_and_time_back(shell):
+    on = with_archive(ustar("d", mode=0o701, mtime=12345))
+    assert output(shell, "tar xf a.tar", on) == ""
+    d = Filesystem.load(on[0]).stat("d")
+    assert (d.mode % 0o1000, d.mtime.secs) == (0o701, 12345)
+
+
+def test_tar_keeps_the_checksum_of_a_name_past_latin_1_in_its_field(shell):
+    # 81 trytes of 8,364 are past the 262,143 its six digits hold.
+    name = "/".join(["\u20ac" * 27] * 3)
+    on = bin_disk()
+    fs = Filesystem.load(on[0])
+    fs.mkdir(name[:27])
+    fs.mkdir(name[:55])
+    fs.write(name, "x\n")
+    fs.save(on[0])
+    out = said(shell, "tar cf a.tar \u20ac*\ntar tf a.tar\n", on)
+    assert out.endswith(f"$ tar tf a.tar\n{name[:28]}\n{name[:56]}\n{name}\n$ \n")
+
+
+def test_tar_says_a_write_that_fails_and_goes_on(shell):
+    on = with_archive(
+        ustar(("big", b"b" * 19_000), ("small", b"s")),
+        programs=(ROOT / "tests/fill.rs",),
+    )
+    typed = "touch big small\nfill /fill\ntar xvf a.tar\n"
+    assert said(shell, typed, on).endswith(
+        "big\ntar: big: no space left\nsmall\nsh: exit 2\n$ \n"
+    )
+    assert Filesystem.load(on[0]).read("small") == "s"
