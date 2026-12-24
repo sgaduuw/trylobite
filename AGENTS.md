@@ -38,13 +38,13 @@ unclear, that is a detrytus change, made there, not worked around here.
 ```sh
 tools/install-detrytus
 uv sync
-make kernel      # kernel/trykern.s, the IP server's Rust (servers/ipd/ipd-rust.s) and the Tryst servers (servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s)
+make kernel      # kernel/trykern.s, the IP server's Rust (servers/ipd/ipd-rust.s) and the Tryst servers (servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s, servers/piped/piped-tryst.s)
 uv run pytest    # builds both itself first
 FSD_CHECKS=1 make kernel     # the fsd with its debug asserts in (Fs::settle's counts)
 FSD_CHECKS=1 uv run pytest   # the tests against that fsd (CI's fsd-checks job runs the file system's)
 uv run ruff check tests tools
 uv run ruff format --check tests tools
-make tryst-test  # tryst/tryfs (crates/tryfs in Tryst), tryst/fsd (its file server), tryst/diskd (the disk server), tryst/netd (the network server) and tryst/octets (binary data: fields, a 32-bit value, the checksum), their tests built by detrytus tryst and run on the emulator
+make tryst-test  # tryst/tryfs (crates/tryfs in Tryst), tryst/fsd (its file server), tryst/diskd (the disk server), tryst/netd (the network server), tryst/piped (the pipe server) and tryst/octets (binary data: fields, a 32-bit value, the checksum), their tests built by detrytus tryst and run on the emulator
 detrytus run demo.s --ram-pages 81
 make BLOCKS=243  # disk.img: the kernel in its boot blocks, bin/ in /bin, sbin/ in /sbin (Makefile)
 printf 'hello\nls bin\necho a b | upper\nexit\n' | detrytus run --max-steps 18000000 --input - --disk disk.img
@@ -425,8 +425,9 @@ pipe.
   `E_INTR` (docs/kernel.md, Signals). A handler (trystd's or not) runs
   between two instructions of the interrupted code: it sets an atomic
   or ends the process, never takes a lock.
-- **Pipes are the pipe server's**, `servers/piped/piped.s` (labels `pp_`; tests
-  pass `pipes=True` and write `CALL_PIPE`).
+- **Pipes are the pipe server's**, `tryst/piped`, started by
+  `servers/piped/piped.s` (labels `pp_`, the section's `pp$`; tests pass
+  `pipes=True` and write `CALL_PIPE`).
 - **A server asleep in `receive` runs it again when woken**
   (`PCB_RETRY`, `kernel/rust/trykern/src/ipc.rs`), so `receive` must change nothing
   before it finds work. Arguments are read from the saved registers,
@@ -491,7 +492,7 @@ pipe.
   register. `tests/test_shi_not_mul.py` reads the assembler's listing and
   fails for a `mul` by a register `li` set to 3^k in the same basic
   block (an `li` hoisted out of a loop is not seen); a named constant that
-  is a power of 3 (`NPROC`, `PAGE`, `PP_SIZE`) gets an `.assert` beside
+  is a power of 3 (`NPROC`, `PAGE`) gets an `.assert` beside
   the shift, so a change to it cannot leave the shift behind.
 - **Comments explain why.** No em-dashes or double hyphens in prose.
 - One concern per file, as in `kernel/`.

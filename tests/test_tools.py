@@ -122,7 +122,7 @@ def test_kill_ends_a_server_and_init_starts_it_again(shell):
     assert "init: pipe ended, starting it again" in result.console
     # Its pages: its own four, and its pipes' buffers in its heap.
     k = result.image.symbols
-    ring = k["PP_NPIPE"] * k["PP_SIZE"]
+    ring = k["NHANDLE"] // 2 * 729  # tryst/piped: NPIPE pipes of SIZE trytes
     pages = k["PAGES_PER_PROCESS"] + -(-ring // k["PAGE"])
     assert re.search(rf" 0 +0 +receive +{pages} +\d+ piped\n", out), out
 

@@ -59,12 +59,28 @@ def test_the_network_server_is_described():
     assert server.stack_budget(netd) == 9840
 
 
+def test_the_pipe_server_is_described():
+    piped = server.SERVERS["piped"]
+    assert isinstance(piped, server.TrystServer)
+    assert piped.root == Path("tryst/piped/lib.tst")
+    assert piped.crates == {
+        "layout": Path("tryst/tryfs/layout.tst"),
+        "trysrv": Path("tryst/trysrv/lib.tst"),
+    }
+    assert piped.out == server.ROOT / "servers" / "piped" / "piped-tryst.s"
+    assert (piped.entry, piped.prefix) == ("pp$piped_main", "pp$")
+    assert piped.asm == (server.ROOT / "servers" / "piped" / "piped.s",)
+    assert piped.recursive == {}
+    assert piped.stack_pages_symbol is None
+    assert server.stack_budget(piped) == 9840
+
+
 def test_each_tryst_server_panics_through_its_own_host():
     # One symbol table for the image: by its bare name, one server's panic
     # would jump to another's tryst_panic, an address where its own process
     # has other code.
     tryst = [s for s in server.SERVERS.values() if isinstance(s, server.TrystServer)]
-    assert {s.name for s in tryst} == {"fsd", "diskd", "netd"}
+    assert {s.name for s in tryst} == {"fsd", "diskd", "netd", "piped"}
     for s in tryst:
         text = s.out.read_text()  # conftest built it
         assert f"call  {s.prefix}tryst_panic\n" in text

@@ -1579,8 +1579,8 @@ unusable`. `-v` adds the inodes and blocks in use. It repairs nothing.
 
 ## Pipes
 
-Pipes come from a process, the **pipe server** (`servers/piped/piped.s`,
-registered as `pipe`): `PP_PIPE` gives the caller a read end and a write
+Pipes come from a process, the **pipe server** (`tryst/piped`, started
+by `servers/piped/piped.s`, registered as `pipe`): `PP_PIPE` gives the caller a read end and a write
 end as descriptors. It reserves both before it takes a pipe and fills
 them last (Descriptors), so a caller with fewer than two free hears
 `E_MFILE` with neither given and no pipe taken. A read waits for
