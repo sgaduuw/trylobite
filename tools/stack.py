@@ -20,7 +20,7 @@ NAME = re.compile(r"[A-Za-z_$.][\w$.]*")
 def asm_leaf(texts: list[str]) -> int:
     """The largest frame any function of the assembly takes, each label a
     function (functions(), not by_header): the walk sees only the compiled
-    code, and these functions are its leaves (calls_nothing_back)."""
+    code, and these functions are its leaves (check_assembly)."""
     return max((n for t in texts for n in functions(t)[0].values()), default=0)
 
 
@@ -205,39 +205,69 @@ def assembly_labels(path: Path) -> set[str]:
     return set(LABEL.findall(path.read_text()))
 
 
-def goes_to(line: str) -> set[str]:
-    """What a line calls, jumps to or branches to, by name."""
-    m = BRANCH.match(line) or BRANCH3.match(line)
-    names = m[1].split(",") if m else re.findall(r"\b(?:call|tail|j)\s+(.*)", line)
-    return {name.strip() for name in names}
+# A call or a jump by name, the register it links in left out.
+GOES = re.compile(r"\s*(?:c\.)?(?:call|tail|j|jal)\s+(?:\w+\s*,)?(.*)")
 
 
-def calls_nothing_back(text: str, asm: Iterable[Path], compiled: set[str]) -> None:
-    """A BuildError if assembly that the compiled text calls can come to a
-    compiled function, by a call, a jump, a branch or falling into the next
-    label: the walk does not follow it there. Not seen: a call through a
-    register in the assembly."""
-    goes: dict[str, set[str]] = {f: set() for f in compiled}
-    for path in asm:
-        current, last = None, ""
-        for line in path.read_text().splitlines():
-            if m := LABEL.match(line):
-                if current and not LEAVES.match(last):
-                    goes[current].add(m[1])
-                current = m[1]
-                goes[current] = set()
-                line = line[m.end() :]
-            code = line.split("#")[0]
-            if current and code.strip():
-                goes[current] |= goes_to(code)
-                last = code
-    calls = {f: called & set(goes) for f, called in goes.items()}
+def goes_to(code: str) -> set[str]:
+    """What a line, its label and comment cut off, calls, jumps to or
+    branches to, by name."""
+    m = BRANCH.match(code) or BRANCH3.match(code) or GOES.match(code)
+    return {name.strip() for name in m[1].split(",")} if m else set()
+
+
+def read_assembly(texts: list[str]) -> tuple[dict[str, set[str]], dict[str, str]]:
+    """What each function of hand-written assembly, each label one, goes to
+    by a call, a jump, a branch or falling into the next label; and, for those
+    that move the stack pointer in a way the walk does not count, how. A new
+    stack (`la sp`) is no frame: only a panic takes one."""
+    goes: dict[str, set[str]] = {}
+    odd: dict[str, str] = {}
+    current, last = "", "j"
+    for line in "\n".join(texts).splitlines():
+        if m := LABEL.match(line):
+            if not LEAVES.match(last):
+                goes[current].add(m[1])
+            current, last = m[1], ""
+            goes[current] = set()
+        code = re.sub(r"^[\w.$]+:", "", line).split("#")[0].strip()
+        if current and code and code[0] != ".":  # .align, .nocompress
+            goes[current] |= goes_to(code)
+            last = code
+            if SP_MOVED.match(code) and not re.match(f"{SP_KNOWN.pattern}|la ", code):
+                odd[current] = code
+    return goes, odd
+
+
+def check_assembly(text: str, asm: Iterable[Path], compiled: set[str]) -> None:
+    """A BuildError if assembly that the compiled text calls is not what the
+    budget takes it for (asm_leaf): if it can come to a compiled function; if
+    its frames, with those of the assembly it calls, are more than the largest
+    one; or if it moves the stack pointer in a way the walk does not count.
+    Not seen: a call through a register in the assembly, or of an address
+    handed across to it or from it."""
+    texts = [p.read_text() for p in asm]
+    goes, odd = read_assembly(texts)
+    frames = {f: n for t in texts for f, n in functions(t)[0].items()}
+    calls = {f: to & {*goes, *compiled} for f, to in goes.items()}
+    calls |= {f: set() for f in compiled}
     called = set().union(*(goes_to(line.split("#")[0]) for line in text.splitlines()))
-    for f in sorted(called & set(goes) - compiled):
-        if back := reached([f], calls) & compiled:
+    for f in sorted(called & set(goes)):
+        below = reached([f], calls)
+        if back := below & compiled:
             raise BuildError(
                 f"{f}, assembly the compiled code calls, comes back to "
                 f"{', '.join(sorted(back))}: the walk would not count it"
+            )
+        if g := min(below & set(odd), default=None):
+            raise BuildError(
+                f"{g} moves the stack pointer in a way the walk does not count: "
+                f"{odd[g]}"
+            )
+        if (most := sum(frames[g] for g in below)) > asm_leaf(texts):
+            raise BuildError(
+                f"{f} and the assembly it calls may take {most} trytes of stack, "
+                f"and the budget leaves room for one frame of {asm_leaf(texts)}"
             )
 
 
@@ -274,12 +304,13 @@ def stack_depth(
     addi sp, sp, -N, and the largest after it, which makes room for a call's
     arguments), a jump to another function counted as a call, and a call
     through a pointer as a call to every function whose address the text
-    writes as data. Functions that call each other in a ring count all their
-    frames as often as bounds says; any other recursion is a BuildError."""
+    writes as data or takes with `la`. Functions that call each other in a
+    ring count all their frames as often as bounds says; any other recursion
+    is a BuildError."""
     asm = list(asm)
     external = frozenset(name for path in asm for name in assembly_labels(path))
     frames, calls = functions(text, True, external)
-    calls_nothing_back(text, asm, set(frames))
+    check_assembly(text, asm, set(frames))
     if lost := set(entries) - set(frames):
         raise BuildError(
             f"{', '.join(sorted(lost))}, an entry of {who}, is under no header "

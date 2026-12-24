@@ -3,9 +3,11 @@
 (tests/test_fsd_build.py, tests/test_server_build.py): Rust and Tryst in one
 text, functions that call each other in a ring, and a match's jump table."""
 
+from dataclasses import replace
+
 import pytest
 
-from tools import kernel, stack
+from tools import kernel, server, stack
 from tools.build import BuildError
 
 
@@ -165,6 +167,57 @@ def test_assembly_between_two_compiled_functions_is_refused(tmp_path, monkeypatc
         monkeypatch.setattr(kernel, "ASSEMBLY", [*assembly, bridge])
         with pytest.raises(BuildError, match=r"bridge.*rk_low"):
             kernel.check_stack(text)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # Two labels for one function, as memmove and memcpy: what is before
+        # them does not fall into them, but the first falls into the second.
+        "other:\n        ret\nbridge:\nalso:\n        call  rk_low\n        ret\n",
+        # A branch on a line with a numeric label.
+        "bridge:\n        nop\n1:      bnez  a0, rk_low\n        ret\n",
+        # The other ways the assembler writes a call.
+        "bridge:\n        jal   ra, rk_low\n        ret\n",
+        "bridge:\n        c.jal rk_low\n        c.nop\n        ret\n",
+    ],
+)
+def test_assembly_that_calls_back_is_refused_however_it_is_written(
+    body, tmp_path, monkeypatch
+):
+    bridge = tmp_path / "bridge.s"
+    bridge.write_text(f"{body}start:\n        call  rk_top\n")
+    monkeypatch.setattr(kernel, "ASSEMBLY", [*kernel.ASSEMBLY, bridge])
+    text = rust("rk_top", 1500, "call  bridge") + rust("rk_low", 1500)
+    with pytest.raises(BuildError, match=r"bridge.*rk_low"):
+        kernel.check_stack(text)
+
+
+def test_server_assembly_that_calls_assembly_counts_both_frames(tmp_path):
+    asm = tmp_path / "chain.s"
+    asm.write_text(
+        "outer:\n        addi  sp, sp, -3000\n        call  inner\n"
+        "        addi  sp, sp, 3000\n        ret\n"
+        "inner:\n        addi  sp, sp, -3000\n        addi  sp, sp, 3000\n"
+        "        ret\n"
+    )
+    diskd = replace(server.SERVERS["diskd"], asm=(asm,))
+    # 6000 + 3000 + 3000 trytes, and diskd has 9840.
+    with pytest.raises(BuildError, match=r"outer.*6000"):
+        server.check_stack(tryst("dk$diskd_main", 6000, "call  outer"), diskd)
+
+
+@pytest.mark.parametrize(
+    "move", ["li    t0, -3000\n        add   sp, sp, t0", "addi  sp, sp, -3 * 1000"]
+)
+def test_an_assembly_frame_the_walk_cannot_read_is_refused(move, tmp_path, monkeypatch):
+    asm = tmp_path / "frame.s"
+    asm.write_text(
+        f"leaf:\n        {move}\n        ret\nstart:\n        call  rk_top\n"
+    )
+    monkeypatch.setattr(kernel, "ASSEMBLY", [*kernel.ASSEMBLY, asm])
+    with pytest.raises(BuildError, match="leaf moves the stack pointer"):
+        kernel.check_stack(rust("rk_top", 3, "call  leaf"))
 
 
 def test_a_stack_pointer_moved_in_a_way_the_walk_does_not_know_is_refused():

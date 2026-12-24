@@ -126,8 +126,13 @@ def test_each_sleeper_whose_time_has_come_rings_a_hart():
     # on the first hart that waits, one after the other, so the third hart has
     # waited since before anyone slept, with no timer set: three run at once
     # only if waking them rang it.
-    sleep = """
+    sleep = f"""
         li    a1, 900000
+        csrr  t0, time
+        blt   t0, a1, 1f
+        li    t0, 99
+        {exit_with("t0")}
+1:
         li    a2, 0                    # the time's high word
         li    a0, SYS_SLEEP
         sys

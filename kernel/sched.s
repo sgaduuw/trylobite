@@ -147,5 +147,6 @@ device_reset:
 # Power off with exit code a0.
 halt:
         li    t0, V_POWER
-        sw    a0, 0(t0)
+        sw    a0, 0(t0)                # the machine stops here
+1:      j     1b
         .nocompress

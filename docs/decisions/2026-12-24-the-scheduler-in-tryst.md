@@ -19,7 +19,9 @@ and no more (`KSTACK_ROOM`), and the check holds it to those. `tools/stack.py`, 
 walk moved out of `tools/server.py`, now reads jump tables and `detrytus
 ll`'s output, and `tools/kernel.py` walks both languages as one graph. What it
 cannot count it refuses: a stack pointer moved in a way it does not know, and
-assembly that compiled code calls and that calls compiled code back. A ring
+assembly that compiled code calls and that calls compiled code back, or takes
+more stack than the one frame the budget leaves it. It does not see an address
+handed from one to the other and called there. A ring
 of calls must be named with how often it can go round. There is one: a
 signal that stops a process sends its parent SIGCHLD, which stops nobody.
 The deepest chain takes 1,437 trytes of 2,180, as before the port.
@@ -59,7 +61,7 @@ outgrows its table. CI's `fsd-checks` job runs the kernel's tests on it.
 | call and reply | 1,463 | 1,291 |
 | spawn, exit and wait | 22,382 | 22,214 |
 | alarm | 276 | 294 |
-| kernel code, trytes | 44,396 | 43,379 |
+| kernel code, trytes | 44,396 | 43,382 |
 
 An alarm costs more because putting a process on the sleepers' list is now
 a call from the Rust, which had it inline. It comes back when `alarm` itself
