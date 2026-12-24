@@ -117,7 +117,7 @@ def test_the_shell_does_not_run_out_of_descriptors(shell):
 
 def test_without_a_filesystem_there_is_no_shell(shell):
     # The shell is a file: on a blank disk, or with none, init says it
-    # cannot start it and gives up (INIT_LOST).
+    # cannot start it and gives up (LOST).
     for blank in ((new_disk(), 3), None):
         result = run_image(shell, input="ls\n", disk=blank)
         assert result.after_boot == (

@@ -37,7 +37,8 @@ def pytest_configure(config):
     (tools/kernel.py), and the servers' compiled code (tools/server.py:
     servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s,
     servers/netd/netd-tryst.s, servers/ipd/ipd-tryst.s,
-    servers/piped/piped-tryst.s and servers/consd/consd-tryst.s from Tryst),
+    servers/piped/piped-tryst.s, servers/consd/consd-tryst.s and
+    servers/init/init-tryst.s from Tryst),
     once, before any test. In a parallel run (pytest -n, pytest-xdist)
     the first process builds them, and every program the tests use (those
     of bin/, sbin/ and tests/, which tests/kernel.py keeps built;

@@ -46,7 +46,7 @@ LOOKUPS = 1_000
 SEED = 1958
 CLOCK = 1767225600
 # What init starts: no server but those it needs to read this, so that
-# nothing but the workload and the shell runs (servers/init/init.s).
+# nothing but the workload and the shell runs (tryst/init).
 INIT = "# fsbench: nothing but the shell\n"
 WORKLOADS = {
     "create": f"fsbench create /c {MANY}\n",

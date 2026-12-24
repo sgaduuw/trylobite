@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """Build the compiled part of a server of the kernel image (docs/kernel.md).
 
-    tools/server.py [--server {fsd,diskd,netd,piped,consd,ipd}]
+    tools/server.py [--server {fsd,diskd,netd,piped,consd,init,ipd}]
                     [--tryst-root DIR] [--checks] [-o FILE]
                     servers/fsd/fsd-tryst.s from tryst/fsd (the default),
                     servers/diskd/diskd-tryst.s from tryst/diskd,
                     servers/netd/netd-tryst.s from tryst/netd,
                     servers/piped/piped-tryst.s from tryst/piped,
-                    servers/consd/consd-tryst.s from tryst/consd, or
+                    servers/consd/consd-tryst.s from tryst/consd,
+                    servers/init/init-tryst.s from tryst/init, or
                     servers/ipd/ipd-tryst.s from tryst/ipd
 
-Every server is Tryst: `detrytus tryst` builds tryst/fsd, tryst/diskd and
-so on as a section (detrytus docs/tryst.md, section 28), its names under
-the server's prefix, with the crates it names;
+Every server is Tryst, and so is init: `detrytus tryst` builds tryst/fsd,
+tryst/diskd and so on as a section (detrytus docs/tryst.md, section 28),
+its names under the server's prefix, with the crates it names;
 --tryst-root gives it another source root, as the tests do. --checks
 builds it with its debug asserts, which any other build leaves out
 (`detrytus tryst --checks`, tryst.md section 9), and says so on the
@@ -151,6 +152,18 @@ SERVERS: dict[str, TrystServer] = {
         entry="cn$consd_main",
         prefix="cn$",
         asm=(SERVERS_DIR / "consd" / "consd.s",),
+        recursive={},
+        stack_pages_symbol=None,
+    ),
+    # servers/init/init.s too.
+    "init": TrystServer(
+        name="init",
+        root=Path("tryst/init/lib.tst"),
+        out=SERVERS_DIR / "init" / "init-tryst.s",
+        crates=SERVER_CRATES,
+        entry="init$init_main",
+        prefix="init$",
+        asm=(SERVERS_DIR / "init" / "init.s",),
         recursive={},
         stack_pages_symbol=None,
     ),
