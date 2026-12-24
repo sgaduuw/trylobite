@@ -1,7 +1,12 @@
-"""The network server ends with a receive buffer given to its device,
-which writes the next frame there whoever has the page by then."""
+"""A driver ends with its device still holding what it gave it. The
+network server nearly always has a receive buffer given, and the device
+would write the next frame there whoever has the page by then; so the
+kernel resets a driver's device before it frees the driver's pages."""
 
-from tests.kernel import OPEN_NET, exit_with, start, wait_for
+from tests.kernel import OPEN_DISK, OPEN_NET, disk_io, exit_with, new_disk, start, wait_for
+from tests.kernel import run as run_kernel
+from tests.test_disk import WINDOW, drive
+from tests.test_files import report, said
 from tests.test_net import BUFFER, FRAME, FRAME_LEN, RECEIVE, SEND, net_call, run
 
 HEAP = "V_USER + 9842"
@@ -97,3 +102,25 @@ def test_a_network_server_started_again_gets_the_frames():
 """
     result = run(init)
     assert result.code_of(0) == 1000 * FRAME_LEN + ord("h"), result.console
+
+
+def test_the_next_driver_finds_the_disk_as_at_reset():
+    # No run was found in which a dying disk server's command did harm, so
+    # this looks at the device instead: the server left the last command's
+    # block, count and list in its registers, and no command waits.
+    def register(name):
+        return f"li t0, V_DEVICE + PAGE * (SRC_DISK - 1)\n        lw a0, {name}(t0)"
+
+    init = OPEN_DISK + report(
+        WINDOW,
+        disk_io("IO_READ", 3),
+        KILL_DRIVER + "\n        li    a0, 0",
+        drive(),
+        register("DISK_BLOCKS"),
+        register("DISK_BLOCK"),
+        register("DISK_COUNT"),
+        register("DISK_LIST"),
+        register("DISK_STATUS"),
+    )
+    result = run_kernel(init, disk=(new_disk(), 4), disk_server=True)
+    assert said(result) == [0, 0, 0, 0, 4, 0, 1, 0, 0], result.console

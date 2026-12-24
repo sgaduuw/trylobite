@@ -43,6 +43,14 @@ def test_the_access_and_its_fence_are_one_function(name, function):
     assert re.fullmatch(rf"\s*unsafe \{{ {label}\([^;]*;? \}}\s*", m[1]), m[1]
 
 
+def test_the_kernel_fences_a_device_reset():
+    # Before the pages the device had are used again (kernel/sched.s).
+    assembly = (ROOT / "kernel" / "sched.s").read_text()
+    m = re.search(r"^device_reset:\n(.*?^ +ret)$", assembly, re.M | re.S)
+    lines = [" ".join(line.split("#")[0].split()) for line in m[1].splitlines()]
+    assert lines == ["sw zero, DEV_RESET(a0)", "lw t0, DEV_RESET(a0)", "fence i, rw", "ret"]
+
+
 @pytest.mark.parametrize("name", DRIVERS)
 def test_a_driver_uses_them_for_every_command_and_status(name):
     modules = sorted((ROOT / "tryst" / name).glob("*.tst"))

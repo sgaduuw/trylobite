@@ -135,6 +135,17 @@ slice_end:
 2:      mv    a0, t0
         ret
 
+# Reset the device whose registers are centred on a0: once this returns
+# it writes no RAM until a driver gives it a command, so the pages the last
+# one gave it may be freed. The load shows every earlier command done, and
+# the fence keeps the pages' next use after it (detrytus platform.md,
+# Resetting a device). Clobbers t0.
+device_reset:
+        sw    zero, DEV_RESET(a0)
+        lw    t0, DEV_RESET(a0)
+        fence i, rw
+        ret
+
 # Power off with exit code a0.
 halt:
         li    t0, V_POWER
