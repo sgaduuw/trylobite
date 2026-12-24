@@ -53,7 +53,6 @@ pub fn sys_thread(p: Proc) -> i32 {
     };
     mm::claim(t, sp);
     t.set(PCB_PARENT, NO_PARENT); // the process's children are its own
-    t.set(PCB_FILE, sp.get(PCB_FILE)); // what it may drive
     trytes::copy(sp.at(PCB_NAME), t.at(PCB_NAME), PROC_NAME as usize);
     t.set(PCB_PTBR, mm::ptbr(sp.get(PCB_ROOTPG), t));
     t.set(PCB_PC, p.get(PCB_A1));
