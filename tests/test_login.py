@@ -109,7 +109,7 @@ def test_passwd_changes_your_own_password(shell):
 
 
 def test_a_caller_with_umask_0_never_holds_the_new_shadow(shell):
-    # passwd runs with its caller's umask, so /etc/shadow.new must be made
+    # passwd runs with its caller's umask, so the new /etc/shadow must be made
     # 600, not chmodded to it afterwards: a descriptor taken before the
     # chmod is checked only at open, and outlives the chmod and the rename.
     # It is a race, so only [3harts] can lose it; [1hart] passes either way.
@@ -439,10 +439,15 @@ def test_each_new_hash_has_a_salt_of_its_own(shell):
     text = Filesystem.load(on[0]).read("etc/shadow")
     salts = [x.split("$")[3] for x in text.splitlines() if "$" in x]
     assert len(salts) == 2 and salts[0] != salts[1], text
+    both = []
     for salt in salts:
-        # Every byte is drawn: none is left 0, or is another one again.
+        # Every byte is drawn, four at a time. By chance, one draw in 2^32
+        # is another's, and one byte in 2^16 is 0 in both salts.
         raw = base64.b64decode(salt.replace(".", "+") + "==")
-        assert all(len(set(raw[k : k + 4])) > 1 for k in range(0, 16, 4)), raw
+        draws = [raw[k : k + 4] for k in range(0, 16, 4)]
+        assert len(set(draws)) == 4 and all(len(set(d)) > 1 for d in draws), raw
+        both.append(raw)
+    assert all(a or b for a, b in zip(*both, strict=True)), both
 
 
 def test_the_keys_that_erase_take_back_characters(shell):
@@ -508,7 +513,7 @@ def test_passwd_changes_one_line_of_shadow(shell, before, after):
 def test_lines_that_end_with_a_return_read_as_the_others(shell):
     on = disk_with(
         "",
-        passwd="\n" + ADA.replace("\n", "\r\n"),
+        passwd=ADA.replace("\n", "\r\n"),
         group=USERS_GROUP.replace("\n", "\r\n"),
     )
     made = Filesystem.load(on[0])
@@ -516,6 +521,7 @@ def test_lines_that_end_with_a_return_read_as_the_others(shell):
     text = made.read("etc/shadow").replace(":\n", "\n")
     assert "root:\n" in text and re.search("^ada:[^:\n]+\n", text, re.M), text
     made.write("etc/shadow", "\n" + text.replace("\n", "\r\n"))
+    made.write("etc/passwd", "\n" + made.read("etc/passwd"))
     made.chmod("etc/shadow", 0o600)
     made.save(on[0])
     out = console(shell, "ada\nsecret\necho $SHELL.\nid\nexit\nroot\nexit\n", disk=on)
@@ -663,3 +669,26 @@ def test_a_session_starts_at_the_root_without_a_home(shell):
         passwd="ned:x:6:6::/none:/bin/sh\n",
     )
     assert "$ pwd\n/\n$ echo $USER $LOGNAME $HOME\nned ned /none\n" in out, out
+
+
+def test_passwd_leaves_another_ones_new_shadow_alone(shell):
+    # Two runs at once that shared a file could empty it for each other, and
+    # an empty /etc/shadow is no password for anyone. This one is another's.
+    on = disk_with("", etc_init="")
+    made = Filesystem.load(on[0])
+    made.write("etc/shadow.new", "another's\n")
+    made.save(on[0])
+    out = console(shell, "passwd -d ada\n", disk=on)
+    assert "passwd: password changed\n" in out, out
+    after = Filesystem.load(on[0])
+    assert after.read("etc/shadow.new") == "another's\n"
+    assert after.read("etc/shadow").startswith("root::\n")
+
+
+def test_many_passwds_at_once_keep_every_line_and_leave_no_file(shell):
+    on = disk_with("", etc_init="")
+    before = Filesystem.load(on[0]).read("etc/shadow").count("\n")
+    out = console(shell, "passwd -d ada &\n" * 5 + "wait\nls /etc\n", disk=on)
+    assert "password changed" in out and "shadow." not in out, out
+    text = Filesystem.load(on[0]).read("etc/shadow")
+    assert text.count("\n") == before and text.startswith("root::\n"), text

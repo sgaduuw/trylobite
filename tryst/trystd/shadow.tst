@@ -3,10 +3,10 @@
 
 use fs;
 use io;
-use layout::E_EXIST;
 use layout::E_NOENT;
 use layout::ROOT_GID;
 use layout::ROOT_UID;
+use process;
 
 // Root's to read and write, and nobody else's: 0600.
 const MODE: Word = 384;
@@ -57,17 +57,25 @@ pub fn set_hash(name: [Tryte], hash: [Tryte]) -> Result[(), Word] {
         add(inout text, name, hash);
         text.push('\n');
     }
-    let new = "/etc/shadow.new";
-    // One left behind may be anyone's to read, and opening it keeps that.
+    // This process's own: two at once that shared one could empty it for each
+    // other. The later rename still wins, and the earlier change is lost.
+    let mut new = String::new();
+    write(inout new, "/etc/shadow.{}", process::id());
+    let made = replace(new.as_str(), text[..]);
+    if made.is_err() {
+        let _ = fs::remove(new.as_str());
+    }
+    made
+}
+
+// Put `text` in /etc/shadow's place, by way of a file at `new`.
+fn replace(new: [Tryte], text: [Tryte]) -> Result[(), Word] {
+    // One a killed passwd left may be anyone's to read, and opening it keeps
+    // that.
     if let Err(e) = fs::remove(new) {
         if e != E_NOENT {
             return Err(e);
         }
-    }
-    // Another passwd's, made since: opening it would empty it.
-    // ponytail: two that look at once still pass; a lock would stop them.
-    if fs::stat(new).is_ok() {
-        return Err(E_EXIST);
     }
     // Made 0600 from the start: a setuid program has its caller's umask, and
     // a descriptor taken before a chmod outlives it. The chmod is for a
@@ -75,7 +83,7 @@ pub fn set_hash(name: [Tryte], hash: [Tryte]) -> Result[(), Word] {
     let file = fs::create_as(new, MODE)?;
     fs::chmod(new, MODE)?;
     fs::chown(new, ROOT_UID, ROOT_GID)?;
-    io::write_all(file.fd(), text[..])?;
+    io::write_all(file.fd(), text)?;
     fs::rename(new, "/etc/shadow")
 }
 

@@ -40,8 +40,12 @@ alike. Tryst compares trytes, so such a user can log in.
 `/etc/group` if it listed the user in their own group too, so with more
 groups than the 9 there is room for, that one could be left out.
 
-**Two `passwd` runs at once** can still cost one of them its change, as with
-the Rust: `/etc/shadow` has no lock.
+**Each `passwd` writes a file of its own,** `/etc/shadow.` and its process
+number, and renames it over `/etc/shadow`. The Rust's was `/etc/shadow.new`
+for all. The first port emptied that one if another run had just written it,
+which with delays put in left `/etc/shadow` empty, and so no one with a
+password. Two runs at once can still cost one of them its change, as with
+the Rust: there is no lock.
 
 **Measured** (one hart, seed 1, clock 1,800,000,000; steps less the same
 boot without the command):
