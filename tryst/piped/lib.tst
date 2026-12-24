@@ -79,8 +79,8 @@ fn tried(answer: Word) -> Result[Word, Word] {
 // Make the buffers and register: where the buffers are, or why it cannot
 // serve.
 fn set_up() -> Result[Word, Word] {
-    let buffers = sys::heap();
-    tried(sys::grow(buffers + NPIPE * SIZE))?;
+    let buffers = trysrv::heap();
+    tried(trysrv::grow(buffers + NPIPE * SIZE))?;
     tried(trysrv::register_as("pipe\0", PIPE_PROTOCOL))?;
     Ok(buffers)
 }

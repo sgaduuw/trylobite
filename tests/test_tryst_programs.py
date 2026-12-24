@@ -252,7 +252,7 @@ def test_wc_counts_across_reads(shell, text):
 
 def test_wc_reads_again_after_a_stop_cut_its_read_short(shell):
     # In the background it may not read the console: SIGTTIN stops it and
-    # its read ends with E_INTR (servers/consd/consd.s). lib/tryst-sys.s
+    # its read ends with E_INTR (tryst/consd). lib/tryst-sys.s
     # makes it again from kept registers, as the call's own come back
     # changed; without that wc gives up with exit 1.
     out = said(shell, "wc &\nwait\nfg\none two\n", bin_disk())

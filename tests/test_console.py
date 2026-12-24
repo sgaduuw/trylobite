@@ -1,4 +1,4 @@
-"""The console server (servers/consd/consd.s): it drives the console, prints what
+"""The console server (tryst/consd): it drives the console, prints what
 it is given, and keeps the foreground that Ctrl-C ends. Getc and Ctrl-C
 themselves are in test_getc.py, test_waiting_getc.py and test_kill.py.
 In these builds the console server is process 1, so init's children are
@@ -32,7 +32,7 @@ def write(label: str, n: int | str) -> str:
 
 
 def test_a_write_that_faults_part_way_says_how_much_it_printed():
-    # The last CN_CHUNK (243) trytes of the page are Qs; a write of 248
+    # The last CHUNK (243) trytes of the page are Qs; a write of 248
     # from there prints that chunk, then cannot copy in the 5 past the
     # page: it answers 243, so a caller that writes the rest again
     # prints nothing twice. One wholly past the page prints nothing and

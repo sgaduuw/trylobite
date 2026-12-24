@@ -323,8 +323,8 @@ def test_a_background_read_of_the_console_stops_the_reader_with_sigttin(harts):
 
 # A background read whose SIGTTIN would do nothing is answered E_IO, and
 # the server sends no signal: E_INTR would have it read again, for ever
-# (consd.s, cn_ttin). Init's first steps: name itself the foreground,
-# then start its children in a group of their own.
+# (tryst/consd/lib.tst, refuse_background). Init's first steps: name
+# itself the foreground, then start its children in a group of their own.
 BACKGROUND = (
     "li s0, 0\n        CALL_CONSOLE\n        li a2, CN_FOREGROUND\n"
     "        mv a3, s0\n        sys",

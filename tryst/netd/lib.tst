@@ -167,7 +167,7 @@ fn serve(parent: Word) {
             let call = Call { length: words[3], buffer: words[2] };
             server.frame_call(sender, op, words[1], call);
         } else if op == NT_ADDRESS {
-            sys::reply_with(sender, sys::register(NET_MAC_HI), sys::register(NET_MAC_LO));
+            trysrv::reply_with(sender, sys::register(NET_MAC_HI), sys::register(NET_MAC_LO));
         } else if words[4] == server.parent && op == NT_OPEN {
             trysrv::reply(sender, trysrv::give(sender, NET_HANDLE));
         } else {
