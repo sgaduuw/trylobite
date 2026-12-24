@@ -9,9 +9,9 @@ named constant (PAGE, NPROC, a stride) is resolved to the number it is,
 and fails for a `mul` that takes a register `li` set to +-3^k (k >= 1)
 earlier in the same basic block, however many instructions between.
 
-What the compilers emit (`detrytus ll`: kernel/trykern.s,
-servers/ipd/ipd-rust.s; `detrytus tryst`: servers/fsd/fsd-tryst.s,
-servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s,
+What the compilers emit (`detrytus ll`: kernel/trykern.s; `detrytus
+tryst`: servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s,
+servers/netd/netd-tryst.s, servers/ipd/ipd-tryst.s,
 servers/piped/piped-tryst.s, servers/consd/consd-tryst.s,
 servers/init/init-tryst.s) is not looked at: it is not ours to write, and the
 share of it is measured, not guarded
@@ -54,6 +54,7 @@ LIBS = [
     "lib/start.s",
     "lib/tryst-brk.s",
     "lib/tryst-catch.s",
+    "lib/tryst-rust.s",
     "lib/tryst-start.s",
     "lib/tryst-sys2.s",
     "lib/tryst-write.s",

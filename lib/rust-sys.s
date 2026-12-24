@@ -1,11 +1,8 @@
-# The system-call entries Rust makes every call through (#241), shared
-# by the servers and, from #241's second step, the programs: syscall,
+# The system-call entries Rust makes every call through (#241): syscall,
 # in whole words, and read, write and brk, in registers (#223, PR 8b).
-# A server gets its own copy: tools/server.py puts this file ahead of
-# the translation and prefixes its labels with the server's
-# (ip$syscall), as every name the translation defines. So no label
-# here may be an instruction's name (`sys`), which the prefixing would
-# rewrite too.
+# lib/rust-start.s includes it in every Rust program. No label here may
+# be an instruction's name (`sys`): tests/test_rust_sys.py prefixes the
+# labels to give each of its programs a copy of its own.
 #
 # A call's number and arguments are six whole words at tp, a0 to a5,
 # and the call leaves a0 to a5 there: Rust stores and loads each with

@@ -330,7 +330,7 @@ packet straight back.
 ## What's on the disk
 
 The programs of `/bin` are written in Tryst, but for `fetch`, `host`,
-`login`, `nc`, `passwd`, `ping`, `ssh`, `ssh-keygen`, `su`
+`nc`, `ping`, `ssh`, `ssh-keygen`
 and the examples `rfact`, `rmandel`, `rsort`, `rsqrt` and
 `rthreads`, which are in Rust. Those of `/sbin` are in Rust, but for
 `nologin`.
@@ -382,7 +382,7 @@ other processes send messages to:
 | `tryst/consd` | `console` | drives the console, and turns Ctrl-C and Ctrl-Z into signals |
 | `tryst/piped` | `pipe` | pipes |
 | `tryst/netd` | `net` | drives the network device, for the IP server alone |
-| `servers/ipd` | `ip` | IPv4: ARP, ping, UDP and TCP |
+| `tryst/ipd` | `ip` | IPv4: ARP, ping, UDP and TCP |
 
 A program finds a service by name and sends it messages, or uses a
 file descriptor the service handed it. The kernel never touches file
@@ -447,7 +447,7 @@ SSH keys.
 | `examples/` | demonstration programs of the kernel image: `ping`, `pong` and the demo's `init` |
 | `bin/`, `sbin/` | the programs for the disk's `/bin` and `/sbin`, one directory each (`bin/nc/main.rs` is `/bin/nc`, `bin/wc/main.tst` is `/bin/wc`) |
 | `crates/` | `trystd` (the standard library), `tryfs` (the disk format), `tryssh` and `trycrypto` (SSH and audited cryptography), and the other shared Rust crates |
-| `lib/` | Trice and assembly libraries, and the programs' start code, `rust-start.s` and `tryst-start.s` |
+| `lib/` | Trice and assembly libraries, the Rust that Tryst programs call, and the programs' start code, `rust-start.s` and `tryst-start.s` |
 | `etc/` | `/etc/init`, `passwd`, `group` and `shadow` for new disks |
 | `usr/share/svc/` | the services that ship, off; `make` enables `dhcp` and `sshd` |
 | `tools/` | host tools: `fs.py` for disk images, the build scripts, `install-detrytus`, `benchmark.py` |

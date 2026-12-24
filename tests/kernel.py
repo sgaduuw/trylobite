@@ -169,7 +169,7 @@ def assemble_file(path: Path) -> Image:
 # 19 pages serving, less its image's second page and its stack page,
 # against the 11 of the assembly server RAM_PAGES was set for); and the
 # buffers of each connection open at once past the first, two of four
-# pages (tcp.rs, TBUF). A machine is provisioned for IPD_DEFAULT_CONNECTIONS
+# pages (tryst/ipd/tcp.tst, TBUF). A machine is provisioned for IPD_DEFAULT_CONNECTIONS
 # of ipd's NTCP (32), to keep test machines small; a test that needs more
 # passes connections= to ipd_pages, or its own ram_pages to run_image.
 IPD_HEAP_PAGES = 6

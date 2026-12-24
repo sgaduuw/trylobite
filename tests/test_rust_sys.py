@@ -2,21 +2,23 @@
 a call's number and arguments as six whole words at tp and leaves a0 to
 a5 there, makes a call a caught signal cut short again, and abort ends
 with RUST_PANIC. Each program here includes its own copy of the file,
-prefixed tt$, as tools/server.py gives each server one."""
+its labels prefixed tt$, so that none is a name the image already has."""
 
-import dataclasses
+import re
 
 import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run, run_image
 from tests.test_files import L, report, said
 from tests.test_signals import READY, RECV_WORD, SPAWN, WAIT, catch, child, kill, send
-from tools import server
 
-# The file as a Rust server gets it, under a prefix no server has.
-SHARED = server.prefixed(
-    server.SHARED.read_text(),
-    dataclasses.replace(server.SERVERS["ipd"], prefix="tt$"),
+# The file, every label it defines and every use of one under tt$. No
+# label is an instruction's name (the file keeps to that), so the rewrite
+# touches only the labels.
+_TEXT = (ROOT / "lib" / "rust-sys.s").read_text()
+_LABELS = set(re.findall(r"^([A-Za-z_$.][\w$.]*):", _TEXT, re.M))
+SHARED = re.sub(
+    r"[A-Za-z_$.][\w$.]*", lambda m: "tt$" + m[0] if m[0] in _LABELS else m[0], _TEXT
 )
 
 BIG = 2**33 + 5  # past an i32 both ways; putn prints up to 11 digits

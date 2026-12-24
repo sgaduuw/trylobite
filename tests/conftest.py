@@ -35,8 +35,8 @@ FAILURES = Path(os.environ.get("TRYLOBITE_FAILURES") or kernel.ROOT / "test-fail
 def pytest_configure(config):
     """Build kernel/trykern.s, which include/kernel.s includes
     (tools/kernel.py), and the servers' compiled code (tools/server.py:
-    servers/ipd/ipd-rust.s from Rust, servers/fsd/fsd-tryst.s,
-    servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s,
+    servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s,
+    servers/netd/netd-tryst.s, servers/ipd/ipd-tryst.s,
     servers/piped/piped-tryst.s, servers/consd/consd-tryst.s and
     servers/init/init-tryst.s from Tryst),
     once, before any test. In a parallel run (pytest -n, pytest-xdist)

@@ -1,6 +1,6 @@
-// The kernel calls the Tryst servers and init share: the disk, network,
-// pipe and console servers and init (tryst/diskd, tryst/netd, tryst/piped,
-// tryst/consd, tryst/init) name this crate with --crate trysrv
+// The kernel calls the Tryst servers and init share: the disk, network, IP,
+// pipe and console servers and init (tryst/diskd, tryst/netd, tryst/ipd,
+// tryst/piped, tryst/consd, tryst/init) name this crate with --crate trysrv
 // (tools/server.py). A call comes here once a second one needs it as it is;
 // what each makes in a way of its own stays in its sys.tst, as its receive
 // does, whose assembly is its own.

@@ -38,13 +38,13 @@ unclear, that is a detrytus change, made there, not worked around here.
 ```sh
 tools/install-detrytus
 uv sync
-make kernel      # kernel/trykern.s, the IP server's Rust (servers/ipd/ipd-rust.s) and the Tryst servers (servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s, servers/piped/piped-tryst.s, servers/consd/consd-tryst.s, servers/init/init-tryst.s)
+make kernel      # kernel/trykern.s, the kernel's Rust, and the Tryst servers (servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s, servers/ipd/ipd-tryst.s, servers/piped/piped-tryst.s, servers/consd/consd-tryst.s, servers/init/init-tryst.s)
 uv run pytest    # builds both itself first
 FSD_CHECKS=1 make kernel     # the fsd with its debug asserts in (Fs::settle's counts)
 FSD_CHECKS=1 uv run pytest   # the tests against that fsd (CI's fsd-checks job runs the file system's)
 uv run ruff check tests tools
 uv run ruff format --check tests tools
-make tryst-test  # tryst/tryfs (crates/tryfs in Tryst), tryst/fsd (its file server), tryst/diskd (the disk server), tryst/netd (the network server), tryst/piped (the pipe server), tryst/consd (the console server), tryst/init (init) and tryst/octets (binary data: fields, a 32-bit value, the checksum), their tests built by detrytus tryst and run on the emulator
+make tryst-test  # tryst/tryfs (crates/tryfs in Tryst), tryst/fsd (its file server), tryst/diskd (the disk server), tryst/netd (the network server), tryst/ipd (the IP server), tryst/piped (the pipe server), tryst/consd (the console server), tryst/init (init) and tryst/octets (binary data: fields, a 32-bit value, the checksum), their tests built by detrytus tryst and run on the emulator
 detrytus run demo.s --ram-pages 81
 make BLOCKS=243  # disk.img: the kernel in its boot blocks, bin/ in /bin, sbin/ in /sbin (Makefile)
 printf 'hello\nls bin\necho a b | upper\nexit\n' | detrytus run --max-steps 18000000 --input - --disk disk.img
@@ -71,7 +71,9 @@ is the shell build (init starts the servers, then the shell), which CI also runs
 The `detrytus` command is detrytus' Rust tool, installed with cargo at
 the commit `detrytus.rev` pins. Move the pin by writing a newer commit
 of detrytus' `main` there, in its own commit, reinstall, and run the
-tests. The tests are Python but drive the binary as a subprocess
+tests. CI downloads that commit's published binary, and builds it when
+there is none, as for the first minutes after a push
+(`docs/decisions/2026-12-24-ci-downloads-detrytus.md`). The tests are Python but drive the binary as a subprocess
 (`tests/kernel.py`): `asm` builds a kernel, `run` runs it, and a
 `debug` script reads memory afterwards with `xp`. If something about
 the machine looks wrong, that is a detrytus change, made there.
@@ -86,9 +88,9 @@ checkout (`tools/toolchain.py`, `work_dir`), about 1.9 GB each, which
 nothing removes: run `make clean-rust` before removing a worktree. (The
 older `trylobite-rust-<uid>*`, `trylobite-kernel-<uid>` and
 `trylobite-fsd-<uid>` directories, with no checkout digest in the name,
-are not used any more and can be deleted, and nor is a checkout's
-`trylobite-fsd-*` one since the file server stopped being Rust, which
-`make clean-rust` still removes.)
+are not used any more and can be deleted, and nor are a checkout's
+`trylobite-fsd-*` and `trylobite-ipd-*` ones since the file server and
+the IP server stopped being Rust, which `make clean-rust` still removes.)
 
 Judge each check by its exit status, run on its own, never through a
 pipe.
@@ -205,13 +207,17 @@ pipe.
   the machine, its processes and the kernel's log (`os`), users and groups
   (`users`), the console's foreground (`console`) and its keys (`keys`), the clocks and the calendar
   (`time`), starting programs, waiting for them and their groups (`process`), signals (`signal`),
-  file name patterns (`pattern`)
+  file name patterns (`pattern`), and what logging in takes: a question at
+  the terminal (`prompt`), `/etc/shadow` (`shadow`), password hashes
+  (`password`) and a user's shell (`session`)
   (`bin/hello/main.tst` is a small one, `bin/ls/main.tst` a fuller one). `Vec`, `String`, `Box`, `print` and `write` are Tryst's
   own. `tools/fs.py` builds it with `detrytus tryst --section prog` and
   `lib/tryst-start.s`, with `lib/tryst-brk.s` if it uses the heap,
   `lib/tryst-write.s` if it uses the print forms, `lib/tryst-sys2.s`
   if it makes a call that answers in more than a0, and `lib/tryst-catch.s`
-  if it catches a signal, and gives it two crates,
+  if it catches a signal, and with the Rust that hashes passwords,
+  `lib/tryst-password.rs`, translated, if it calls that (`TRYST_RUST`),
+  and gives it two crates,
   `trystd` and `layout`, the numbers of `include/layout.s`. A program that
   keeps off the heap needs a page less.
   While a program is being ported its directory may have a `main.tst` and
@@ -232,7 +238,7 @@ pipe.
   that hold calls (fsd, ipd, netd, diskd, consd, piped), and init;
   background programs on the disk (httpd, sshd, ntpd, svcd, dhcp)
   stay in `sbin/`.
-  The Rust crates programs and servers share are in `crates/`, and
+  The Rust crates programs share are in `crates/`, and
   `examples/` holds the demonstration programs of the image (ping,
   pong). A program whose source names `tryfs::` (`sbin/fsck/main.rs`)
   is built with `crates/tryfs` too (tools/fs.py, `rust_ir`), and one that
@@ -244,7 +250,10 @@ pipe.
   our own:** hashing, ciphers, MACs, key exchange and signatures come
   from `crates/trycrypto`, which re-exports audited `no_std` crates
   (RustCrypto, dalek) pinned by its `Cargo.lock`; add a crate there,
-  with `default-features = false`, rather than writing one.
+  with `default-features = false`, rather than writing one. A Tryst
+  program has it too: `lib/tryst-password.rs` gives `trycrypto::password`
+  to `tryst/trystd/password.tst` as `extern "C"` functions, with no heap
+  and no system calls, as neither would be the Tryst program's own.
   `tools/fs.py` links trycrypto and `crates/tryssh` into a program
   whose source names them (`LIBRARIES`), builds those crates at
   opt-level z, and they are big: curve25519 alone is about 70,000

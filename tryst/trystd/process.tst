@@ -93,11 +93,8 @@ fn group(who: Word, g: Word, held: Word) -> Result[(), Word] {
     if got < 0 { Err(got) } else { Ok(()) }
 }
 
-// Run a program with this one's descriptors and environment, and wait for
-// it to end: whether it gave 0. `args` is its arguments, each ended by a
-// 0. The first is the program: a path if it has a slash, else the first
-// file of that name in the directories $PATH lists (/bin:/sbin if it is
-// not set). Err if it could not be started.
+// Run a program and wait for it to end: whether it gave 0. Err if it could
+// not be started.
 pub fn run(args: [Tryte]) -> Result[bool, Word] {
     match wait(start(args)?, false)? {
         End::Exited(code) => Ok(code == 0),
@@ -105,7 +102,11 @@ pub fn run(args: [Tryte]) -> Result[bool, Word] {
     }
 }
 
-fn start(args: [Tryte]) -> Result[Word, Word] {
+// Start a program with this one's descriptors and environment: its process
+// number. `args` is its arguments, each ended by a 0. The first is the
+// program: a path if it has a slash, else the first file of that name in
+// the directories $PATH lists (/bin:/sbin if it is not set).
+pub fn start(args: [Tryte]) -> Result[Word, Word] {
     let name = args[..args.position(fn(t) t as Word == 0).unwrap_or(args.len())];
     if name.position(fn(t) t == '/').is_some() {
         return fs::spawn(name, args);

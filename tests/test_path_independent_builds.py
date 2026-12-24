@@ -5,8 +5,8 @@ absolute path, and that hash goes into every symbol the crate defines. So
 the same commit built in two worktrees gave two images, and the program
 cache, keyed by contents alone, served one to the other. The builds name
 those crates through a link in the project (tools/toolchain.py link_root).
-The file server is Tryst, which the compiler builds from paths relative to
-the source root, and is held to the same.
+The servers are Tryst, which the compiler builds from paths relative to
+the source root, and are held to the same.
 """
 
 import os
