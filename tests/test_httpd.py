@@ -12,6 +12,7 @@ from email.utils import formatdate
 
 import pytest
 
+from tests import tcp_peer
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 from tests.test_svctl import output_of
 from tools.fs import Filesystem, L, main, put_shipped
@@ -1410,3 +1411,30 @@ def test_httpd_sends_a_kept_index_unchecked_as_html(shell):
         assert reply.startswith("HTTP/1.1 200 OK\r\n"), reply
         assert "\r\nContent-Type: text/html; charset=utf-8\r\n" in reply, reply
         assert reply.endswith(INDEX), reply
+
+
+def test_httpd_streams_a_file_in_whole_segments(shell):
+    """A streamed file goes out in segments as full as they can be. fsd's
+    reads stop at the end of a block, so a reply that sent each read as it
+    came would send the last 54 octets of every block (19,683 less CHUNK)
+    in a frame of their own. The client is a peer that sees each segment."""
+    blocks = 12
+    page = "".join(f"line {i:06d}\n" for i in range(blocks * L["PAGE"] // 12))
+    disk = www_disk({**FILES, "big": page}, blocks=200)
+    peer = None
+
+    def talk(wire):
+        nonlocal peer
+        peer = tcp_peer.Peer(wire, PORT)
+        peer.open()
+        peer.ask(get("/big").encode())
+        peer.take()
+
+    # cache=0: the file is read and sent a piece at a time.
+    line = f"cache=0 httpd -n 1 -p {PORT} 2> log\n"
+    result = tcp_peer.run_with_peer(shell, shell.ram_pages, talk, disk, line)
+    assert result.exit_code == 0, result.console
+    assert parse(peer.data.decode())[2] == page
+    sizes = [len(s.data) for s in peer.segments if s.data]
+    assert max(sizes) == 19_629, sizes
+    assert 54 not in sizes, sizes

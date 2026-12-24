@@ -2338,7 +2338,9 @@ form), and a head not ended within 4,096 bytes `431`. A file streams in
 a 19,629-byte buffer (`CHUNK`), so its size is not bounded by the heap: a
 408,000-byte file was served byte-identical on the test's smallest machine
 (160 RAM pages past `P_PROG0`) with `workers=1`, where the earlier httpd, which read it whole, exited 101
-(tests/test_httpd.py, first measured 2026-12-03 at d2acd8f). The floors
+(tests/test_httpd.py, first measured 2026-12-03 at d2acd8f). The buffer is
+filled before each send: a read of fsd's stops at the end of a block, and
+the 54 bytes left of each would go out in a frame of their own. The floors
 move with the worker pool, each thread costing a stack page: measured
 156-159 pages for `workers=1`, 171-175 for the default 8 and 201-205 for
 24, all past `P_PROG0` (the runs are in
