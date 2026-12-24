@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Build the compiled part of a server of the kernel image (docs/kernel.md).
 
-    tools/server.py [--server {fsd,diskd,netd,ipd}] [--tryst-root DIR] [--checks]
-                    [-o FILE]
+    tools/server.py [--server {fsd,diskd,netd,ipd,ipd-tryst}] [--tryst-root DIR]
+                    [--checks] [-o FILE]
                     servers/fsd/fsd-tryst.s from tryst/fsd (the default),
                     servers/diskd/diskd-tryst.s from tryst/diskd,
-                    servers/netd/netd-tryst.s from tryst/netd, or
-                    servers/ipd/ipd-rust.s from servers/ipd
+                    servers/netd/netd-tryst.s from tryst/netd,
+                    servers/ipd/ipd-rust.s from servers/ipd, or
+                    servers/ipd/ipd-tryst.s from tryst/ipd (#385)
 
 The file server, the disk server and the network server are Tryst:
 `detrytus tryst` builds tryst/fsd, tryst/diskd or tryst/netd as a section
@@ -15,7 +16,9 @@ with the crates it names;
 --tryst-root gives it another source root, as the tests do. --checks
 builds it with its debug asserts, which any other build leaves out
 (`detrytus tryst --checks`, tryst.md section 9), and says so on the
-section's first line (CHECKS_LINE). The IP server is Rust:
+section's first line (CHECKS_LINE). tryst/ipd, the IP server's port to
+Tryst (ipd-tryst, #385), builds the same way. The IP server the image
+runs is Rust:
 cargo builds its crate, the crates it uses and core for detrytus's Rust
 target, and `detrytus ll` translates their LLVM IR into assembly, only the
 server's entry (ipd_main) and what it calls. The server's assembly
@@ -175,6 +178,20 @@ SERVERS: dict[str, RustServer | TrystServer] = {
             SERVERS_DIR / "ipd" / f
             for f in ("ipd.s", "ip_sum.s", "ip_copy.s", "ip_order.s", "ip_rt.s")
         ),
+        recursive={},
+        stack_pages_symbol="IP_STACK_PAGES",
+    ),
+    # The IP server in Tryst, being ported (#385): built and checked, but
+    # nothing includes it yet. servers/ipd/ipd-host.s is its start code and
+    # all it takes of its host, and becomes servers/ipd/ipd.s once it serves.
+    "ipd-tryst": TrystServer(
+        name="ipd",
+        root=Path("tryst/ipd/lib.tst"),
+        out=SERVERS_DIR / "ipd" / "ipd-tryst.s",
+        crates={**SERVER_CRATES, "octets": Path("tryst/octets/lib.tst")},
+        entry="ip$ipd_main",
+        prefix="ip$",
+        asm=(SERVERS_DIR / "ipd" / "ipd-host.s",),
         recursive={},
         stack_pages_symbol="IP_STACK_PAGES",
     ),

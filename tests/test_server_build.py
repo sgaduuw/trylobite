@@ -59,12 +59,31 @@ def test_the_network_server_is_described():
     assert server.stack_budget(netd) == 9840
 
 
+def test_the_ip_server_in_tryst_is_described():
+    # Being ported (#385): built and checked beside the Rust, which the
+    # image still includes.
+    ipd = server.SERVERS["ipd-tryst"]
+    assert isinstance(ipd, server.TrystServer)
+    assert ipd.name == "ipd"
+    assert ipd.root == Path("tryst/ipd/lib.tst")
+    assert ipd.crates == {
+        "layout": Path("tryst/tryfs/layout.tst"),
+        "trysrv": Path("tryst/trysrv/lib.tst"),
+        "octets": Path("tryst/octets/lib.tst"),
+    }
+    assert ipd.out == server.ROOT / "servers" / "ipd" / "ipd-tryst.s"
+    assert (ipd.entry, ipd.prefix) == ("ip$ipd_main", "ip$")
+    assert ipd.asm == (server.ROOT / "servers" / "ipd" / "ipd-host.s",)
+    assert ipd.recursive == {}
+    assert ipd.stack_pages_symbol == "IP_STACK_PAGES"
+
+
 def test_each_tryst_server_panics_through_its_own_host():
     # One symbol table for the image: by its bare name, one server's panic
     # would jump to another's tryst_panic, an address where its own process
     # has other code.
     tryst = [s for s in server.SERVERS.values() if isinstance(s, server.TrystServer)]
-    assert {s.name for s in tryst} == {"fsd", "diskd", "netd"}
+    assert {s.name for s in tryst} == {"fsd", "diskd", "netd", "ipd"}
     for s in tryst:
         text = s.out.read_text()  # conftest built it
         assert f"call  {s.prefix}tryst_panic\n" in text
