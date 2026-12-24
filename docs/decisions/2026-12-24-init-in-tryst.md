@@ -22,8 +22,8 @@ with a test.
 0 as any other: it prints `process 0 exited with code 101`, and what init
 started runs on, but nothing that ends is started again, and when the shell
 exits the programs are not ended: the machine powers off only if `/etc/init`
-named none that goes on running. A fault in the assembly did the same. Whether the kernel should stop the machine instead is not decided
-here.
+named none that goes on running. A fault in the assembly did the same.
+Whether the kernel should stop the machine instead is not decided here.
 
 **A 0 in `/etc/init` ends a word.** To the assembly it ended the line, or
 between lines the text. `tools/fs.py` refuses a file with one.
@@ -38,13 +38,13 @@ thousand more.
 
 | | Assembly | Tryst |
 | --- | ---: | ---: |
-| boot, then `exit`, steps | 1,425,652 | 1,443,557 |
-| of those, init's own | 23,460 | 44,042 |
-| a session that kills a program, steps | 3,655,037 | 3,674,304 |
-| one that kills `piped`, steps | 4,593,074 | 4,616,128 |
-| one that kills `fsd`, steps | 5,940,535 | 5,963,816 |
-| `make benchmark`, steps | 155,051,180 | 154,725,407 |
-| image, trytes | 3,255 | 6,611 |
+| boot, then `exit`, steps | 1,425,652 | 1,443,554 |
+| of those, init's own | 23,460 | 44,039 |
+| a session that kills a program, steps | 3,655,037 | 3,674,301 |
+| one that kills `piped`, steps | 4,593,074 | 4,616,146 |
+| one that kills `fsd`, steps | 5,940,535 | 5,963,834 |
+| `make benchmark`, steps | 155,051,180 | 154,725,404 |
+| image, trytes | 3,255 | 5,978 |
 
-The deepest stack is 1,785 trytes of the 9,840 there are (`tools/server.py`
+The deepest stack is 1,611 trytes of the 9,840 there are (`tools/server.py`
 checks it at each build), and there is no heap.
