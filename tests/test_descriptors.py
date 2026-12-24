@@ -1017,16 +1017,34 @@ h_end:  mv    a1, a0
     assert out[11:] == [5, 4, 0, L["WAIT_KILLED"], 0, 0, 0]
 
 
+def test_a_server_that_ends_leaves_another_servers_descriptors():
+    init = report(
+        sys("SYS_SPAWN", 1),
+        sys("SYS_SPAWN", 1),
+        rcall(R_GIVE, 5, to=2),
+        rcall(R_GIVE, 6),
+        rcall(R_GIVE, 7, to=2),
+        sys("SYS_KILL", 1, "FOR_SELF", "SIGKILL"),
+        "li s1, 1\n" + wait_for("s1"),
+        iocall(0),
+        iocall(1),
+        iocall(2),
+    )
+    out = said(kernel.run(init, RESERVER))
+    assert out == [1, 2, 0, 1, 2, 0, L["WAIT_KILLED"], 5, L["E_BADF"], 7]
+
+
 def test_a_server_ending_costs_no_walk_of_every_descriptor():
-    # Two descriptors name the server, both in init, the first process.
-    # The whole run is far less than looking at each descriptor of each
-    # slot (19,683, at 12 steps or more), and 1.4 million was once spent
-    # on that, with the kernel's lock held.
+    # One descriptor names the server, in init, the first process, and
+    # one that did is closed: counted still, it would be looked for to the
+    # end. The whole run takes far fewer steps than looking at every
+    # descriptor of every slot (19,683, at 12 steps or more), which once
+    # took 1.4 million with the kernel's lock held.
     init = f"""
         {sys("SYS_SPAWN", 1)}
         {rcall(R_GIVE, 5)}
         {sys("SYS_DUP2", 0, 1)}
-        {sys("SYS_DUP2", 0, 1)}
+        {sys("SYS_CLOSE", 1)}
         {sys("SYS_KILL", 1, "FOR_SELF", "SIGKILL")}
         li    s1, 1
         {wait_for("s1")}
