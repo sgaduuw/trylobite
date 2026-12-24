@@ -136,7 +136,8 @@ pub extern "C" fn rk_drv_ended(p: *mut u8) {
         if load(s) == me {
             store(s, 0);
             disarm(src);
-            // Through the direct map.
+            // SAFETY: the page is the device's registers, through the direct
+            // map, and nothing in the kernel refers to them.
             unsafe { device_reset(addr(DEV_REGS[src as usize - 1] + DMAP)) };
         }
     }

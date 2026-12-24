@@ -48,7 +48,12 @@ def test_the_kernel_fences_a_device_reset():
     assembly = (ROOT / "kernel" / "sched.s").read_text()
     m = re.search(r"^device_reset:\n(.*?^ +ret)$", assembly, re.M | re.S)
     lines = [" ".join(line.split("#")[0].split()) for line in m[1].splitlines()]
-    assert lines == ["sw zero, DEV_RESET(a0)", "lw t0, DEV_RESET(a0)", "fence i, rw", "ret"]
+    assert lines == [
+        "sw zero, DEV_RESET(a0)",
+        "lw t0, DEV_RESET(a0)",
+        "fence i, rw",
+        "ret",
+    ]
 
 
 @pytest.mark.parametrize("name", DRIVERS)

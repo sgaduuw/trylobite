@@ -3,7 +3,15 @@ network server nearly always has a receive buffer given, and the device
 would write the next frame there whoever has the page by then; so the
 kernel resets a driver's device before it frees the driver's pages."""
 
-from tests.kernel import OPEN_DISK, OPEN_NET, disk_io, exit_with, new_disk, start, wait_for
+from tests.kernel import (
+    OPEN_DISK,
+    OPEN_NET,
+    disk_io,
+    exit_with,
+    new_disk,
+    start,
+    wait_for,
+)
 from tests.kernel import run as run_kernel
 from tests.test_disk import WINDOW, drive
 from tests.test_files import report, said
