@@ -56,7 +56,8 @@ _start: la    tp, rt$more              # the first thread's own words (syscall)
         sys
 
 # syscall, rt_words and abort (what a panic does): the system-call
-# entry Rust shares with the servers, over six words at tp (#241).
+# entry every Rust program makes its calls through, over six words at tp
+# (#241).
         .include "rust-sys.s"
 
 # on_stack(top, f, data): call f(data) on another stack, which starts

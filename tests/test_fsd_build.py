@@ -1,6 +1,6 @@
 """The file server, tryst/fsd, as a build (tools/server.py, the Makefile's
-servers/fsd/fsd-tryst.s): its section gets the stack check a Rust
-translation has, and links into the kernel image."""
+servers/fsd/fsd-tryst.s): its section gets its stack checked, and links
+into the kernel image."""
 
 import os
 import shutil
@@ -155,8 +155,8 @@ fs$b:
     frames, calls = server.functions(text, by_header=True)
     assert frames == {"fs$a": 9, "fs$b": 6}
     assert calls["fs$a"] == {"fs$b"}
-    # The Rust translation has no such headers: every label but its local
-    # ones is a function, as before.
+    # Hand-written assembly has no such headers: there every label is a
+    # function (asm_leaf reads it so).
     frames, _ = server.functions("a:\n        addi  sp, sp, -9\nb:\n        ret\n")
     assert frames == {"a": 9, "b": 0}
 
@@ -272,9 +272,6 @@ def test_a_build_with_checks_counts_the_block_sets_in_settle(tmp_path):
 
 def test_the_file_server_is_checked_by_its_sections_symbols():
     assert FSD.entry == "fs$fsd_main"
-    assert FSD.by_header
-    # The Rust translation's checks are as they were.
-    assert server.SERVERS["ipd"].by_header is False
     # The panic hook and system call the section calls are assembly the
     # stack leaves room for.
     assert ROOT / "servers" / "fsd" / "fs_tryst.s" in FSD.asm
@@ -363,10 +360,9 @@ def test_make_builds_the_file_server_from_tryst_for_the_kernel_and_the_disk():
     build = "tools/server.py --server fsd -o servers/fsd/fsd-tryst.s"
     for target in ("kernel", "disk.img"):
         assert build in make("-B", target), target
-    # And the file server from nothing else: the one Rust translation of a
-    # server is the IP server's.
+    # And no server from Rust.
     rust = [line for line in make("-B", "kernel").splitlines() if "-rust.s" in line]
-    assert rust == ["tools/server.py --server ipd -o servers/ipd/ipd-rust.s"]
+    assert rust == []
 
 
 # The image: the kernel (shell.s) with the file server, assembled in a copy

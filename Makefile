@@ -10,20 +10,17 @@
 #                  (root's, each in its user's group, mode 640, without
 #                  svc.disabled); var/www, httpd's default site (root's,
 #                  755 and 644), in /var/www; and kernel/trykern.s,
-#                  servers/ipd/ipd-rust.s, servers/fsd/fsd-tryst.s,
-#                  servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s
-#                  and servers/ipd/ipd-tryst.s, the compiled parts of the
-#                  kernel, the IP server, the file server, the disk server,
-#                  the network server and the IP server being ported (#385)
-#   make kernel    kernel/trykern.s and servers/ipd/ipd-rust.s, the kernel's
-#                  and the IP server's Rust (tools/kernel.py, tools/server.py),
-#                  and servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s
-#                  and servers/netd/netd-tryst.s, the file server, the disk
-#                  server and the network server in Tryst (tryst/fsd,
-#                  tryst/diskd, tryst/netd, tools/server.py), which each
-#                  one's own .s in servers/ includes, and
-#                  servers/ipd/ipd-tryst.s, the IP server in Tryst
-#                  (tryst/ipd), which nothing includes yet, then assemble demo.s and
+#                  servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s,
+#                  servers/netd/netd-tryst.s and servers/ipd/ipd-tryst.s,
+#                  the compiled parts of the kernel, the file server, the
+#                  disk server, the network server and the IP server
+#   make kernel    kernel/trykern.s, the kernel's Rust (tools/kernel.py),
+#                  and servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s,
+#                  servers/netd/netd-tryst.s and servers/ipd/ipd-tryst.s,
+#                  the file server, the disk server, the network server and
+#                  the IP server in Tryst (tryst/fsd, tryst/diskd,
+#                  tryst/netd, tryst/ipd, tools/server.py), which each
+#                  one's own .s in servers/ includes, then assemble demo.s and
 #                  say how much room the kernel's code and data have left
 #                  (tools/room.py): a kernel that has outgrown its pages
 #                  fails here
@@ -60,8 +57,8 @@
 #                  tryst/tryfs/STAGE3.md (tools/tryst-carried)
 #   make tryst-escape check that tryst/tryfs/escape.tst is what
 #                  tools/escape-tst.rs writes (needs rustc)
-#   make clean     remove disk.img, kernel/trykern.s, servers/*/*-rust.s,
-#                  servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s,
+#   make clean     remove disk.img, kernel/trykern.s, any servers/*/*-rust.s
+#                  an older checkout built, servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s,
 #                  servers/netd/netd-tryst.s, servers/ipd/ipd-tryst.s, and
 #                  the Tryst tree's layout.tst, images and escape-tst, and
 #                  tryst/fsd/tests.s and tests.dti, tryst/diskd/tests.dti,
@@ -99,8 +96,8 @@
 # against that server too. Building the Rust programs needs rustup,
 # which installs the Rust that rust-toolchain.toml pins
 # (tools/toolchain.py), and so does the kernel: build kernel/trykern.s,
-# servers/ipd/ipd-rust.s, servers/fsd/fsd-tryst.s,
-# servers/diskd/diskd-tryst.s and servers/netd/netd-tryst.s (make kernel)
+# servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s,
+# servers/netd/netd-tryst.s and servers/ipd/ipd-tryst.s (make kernel)
 # before assembling shell.s or demo.s.
 # tools/fs.py builds tools/rust/tryfs, the host's disk tool, with cargo,
 # and stamps what it makes 2026-01-01 (TRYFS_TIME, #304): the same tree
@@ -114,17 +111,12 @@ FSD_CHECKS ?=
 
 KERNEL_RUST := kernel/trykern.s
 KERNEL_SOURCES := $(shell find kernel/rust -type f -not -path '*/target/*') crates/trystd/build.rs include/layout.s
-IPD_RUST := servers/ipd/ipd-rust.s
-IPD_SOURCES := $(shell find servers/ipd crates/trysys crates/trynum -type f -not -path '*/target/*' -not -name '*.s') crates/trystd/build.rs include/layout.s lib/rust-sys.s
 FSD_TRYST := servers/fsd/fsd-tryst.s
 DISKD_TRYST := servers/diskd/diskd-tryst.s
 NETD_TRYST := servers/netd/netd-tryst.s
 IPD_TRYST := servers/ipd/ipd-tryst.s
-# What the kernel image takes of the servers: the IP server's Rust, and the
-# file server's, the disk server's and the network server's Tryst; and the
-# IP server's Tryst, built and checked while it is ported (#385), though
-# nothing includes it yet.
-SERVERS_BUILT := $(IPD_RUST) $(FSD_TRYST) $(DISKD_TRYST) $(NETD_TRYST) $(IPD_TRYST)
+# What the kernel image takes of the servers: each one's Tryst.
+SERVERS_BUILT := $(FSD_TRYST) $(DISKD_TRYST) $(NETD_TRYST) $(IPD_TRYST)
 
 # One directory a program, named as the program is on the disk, with its
 # main file in it (bin/cp/main.tst is /bin/cp). tools/fs.py says which
@@ -151,9 +143,6 @@ kernel: $(KERNEL_RUST) $(SERVERS_BUILT)
 
 $(KERNEL_RUST): $(KERNEL_SOURCES) tools/kernel.py
 	tools/kernel.py -o $@
-
-$(IPD_RUST): $(IPD_SOURCES) tools/server.py
-	tools/server.py --server ipd -o $@
 
 # The services ship off, in /usr/share/svc; the build enables these in
 # /etc/svc.d (svctl enable does the same on a running machine).
@@ -270,10 +259,10 @@ TRYST_NETD_STEPS := 345000
 $(TRYST_NETD_TESTS): $(wildcard tryst/netd/*.tst) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test tryst/netd/tests.tst --crate layout=$(TRYST_LAYOUT) -o $@
 
-# The IP server in Tryst (tryst/ipd, #385), as the network server is:
+# The IP server: tryst/ipd as a section, as the network server is;
 # servers/ipd/ipd.s is its host and includes it.
 $(IPD_TRYST): $(wildcard tryst/ipd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) $(wildcard tryst/octets/*.tst) tools/server.py detrytus.rev
-	tools/server.py --server ipd-tryst -o $@
+	tools/server.py --server ipd -o $@
 
 # The IP server's tests (tryst/ipd/tests.tst): the modules that need no
 # kernel: the frames', the heap's, ARP's cache (arp_cache.tst), IPv4's
