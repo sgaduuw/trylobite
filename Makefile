@@ -268,7 +268,7 @@ $(PIPED_TRYST): $(wildcard tryst/piped/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) to
 	tools/server.py --server piped -o $@
 
 # The pipe server's tests (tryst/piped/tests.tst), as the disk server's.
-# 1,226,087 steps, 2026-12-24, most of them trytes through a pipe one by one.
+# 1,226,446 steps, 2026-12-24, most of them trytes through a pipe one by one.
 TRYST_PIPED_TESTS := tryst/piped/tests.dti
 TRYST_PIPED_STEPS := 1480000
 

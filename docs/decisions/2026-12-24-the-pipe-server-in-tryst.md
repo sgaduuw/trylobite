@@ -28,7 +28,7 @@ detrytus 0a41a5d:
 | a write or a read of 5 trytes, steps | 2,182.5 | 2,328.9 |
 | the same of 100 | 2,214.4 | 2,393.3 |
 | the same of 243 | 2,180.0 | 2,324.2 |
-| image, trytes | 6,500 | 2,002 |
+| image, trytes | 6,548 | 2,002 |
 
 The server's own steps in the benchmark about doubled, from 6.1 to 12.1
 million. Much of that is the bounds of an array checked again for each field

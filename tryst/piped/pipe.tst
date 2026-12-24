@@ -145,3 +145,12 @@ fn a_pipe_is_in_use_until_both_ends_close() {
     }
     assert(!Pipe::unused().used);
 }
+
+#[test]
+fn a_late_notice_leaves_an_unused_pipe_unused() {
+    for write_end in [false, true][..] {
+        let mut p = Pipe::unused();
+        p.close(write_end);
+        assert(!p.used);
+    }
+}
