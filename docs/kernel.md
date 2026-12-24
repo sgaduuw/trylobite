@@ -2508,8 +2508,10 @@ logd itself has to say goes to the console and to its own log, `logd`.
 At `SIGTERM`, which init sends it when the shell exits, logd refuses more
 writes, writes every line it holds, unfinished ones too, and only then
 ends, by that signal, so that init starts it again if it was sent by hand.
-Lines still queued when the machine's power is cut, or when logd faults or
-gets `SIGKILL`, are lost. If logd ends init starts it again, but descriptors opened before that name the
+When the shell exits it has init's 3 seconds for that: enough for full
+queues of six logs, but not of twelve, and of fewer when logs are rotated
+meanwhile (2026-12-24). Lines still queued then, or when the machine's power
+is cut or logd faults, are lost. If logd ends init starts it again, but descriptors opened before that name the
 old one, and writes to them fail: a service is then not logged until it
 is started again (`svctl restart`).
 

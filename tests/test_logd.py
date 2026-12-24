@@ -417,13 +417,16 @@ def test_sigterm_has_the_lines_written_and_no_files_deleted_by_age(shell):
         clock=int(time.time()) + 40 * 86400,
     )
     assert texts(made, "log3") == ["b" * 79] * 60
+    for k in range(4):
+        assert {str(i) for i in range(1, 41)} <= set(numbers(made, f"log{k}"))
 
 
-@pytest.mark.parametrize("spin", (410, 510, 610))
+@pytest.mark.parametrize("spin", range(410, 660, 25))
 def test_a_logd_told_more_than_once_to_end_is_not_done(shell, spin):
     # One that exits is not started again. The spinners keep the harts busy,
-    # so that a signal comes while the other thread is in its handler; they
-    # never end, and the run stops at its step limit.
+    # so that a signal comes while the other thread is in its handler, at
+    # some of these spacings; they never end, and the run stops at its step
+    # limit.
     disk = bin_disk(programs=(SPACED,), etc_init="device log /sbin/logd\n")
     typed = "spin &\n" * 3 + f"spaced 4 60 {spin} 0\nexit\n"
     result = run_image(shell, input=typed, disk=disk, max_steps=30_000_000)

@@ -30,7 +30,8 @@ that was killed and lets one be that exited, so a `logd` that exited after
 `kill` would stay down. Its handler sets a flag and an alarm for now, which
 has `receive` return. From then on it refuses opens and writes: a new open
 would get the handle of an old descriptor, whose writes would go to the wrong
-log. It deletes no files by age first, which can take longer than init waits.
+log. It starts no search of every log for files past their age, which can take
+longer than init waits; a log that is rotated meanwhile still loses its own.
 The signal may come twice, for init sends it to the group and to its leader,
 so the writer lets it in itself when it ends logd.
 
