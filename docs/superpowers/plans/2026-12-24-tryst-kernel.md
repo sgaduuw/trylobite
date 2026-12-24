@@ -166,8 +166,18 @@ Break these in the Rust, one at a time, and see which tests notice.
 - [ ] Reviews, the decision record, the documents.
 - [ ] Open the PR, "The scheduler in Tryst, and a Tryst section in the kernel", with the measurements. Stop for the owner's merge.
 
+## Where PR 1 departed from this
+
+- What the Rust calls is declared in one file, `tryst.rs`, not in each module.
+- The walk over both files is part of the section's own Makefile rule, not a
+  third step: that rule already depends on the Rust's file and the assembly.
+- The entries are the compiled functions the assembly names, found in it, so
+  no list of them can go stale.
+- Tasks 3 and 5 are one commit: a section with nothing in it has no entry.
+- `nready` is gone from both languages, since nothing read it.
+
 ## What could go wrong in PR 1
 
-- **Two copies of `Proc`.** `ready` is in both languages, and each keeps `nready`. Task 4's tests run a wake from each side.
+- **Two copies of `Proc`.** `ready` is in both languages. Task 4's tests run a wake from each side.
 - **The benchmark gain shrinks.** Each `enqueue` from Rust is now a call where it was inlined. The trial kept both copies of it. Measured in Task 5.
 - **`rk_post` hides a cycle:** `k$pick`, `rk_post`, a wake, `k$enqueue`. It does not return to `k$pick`, and the walk over both files would say if it did.
