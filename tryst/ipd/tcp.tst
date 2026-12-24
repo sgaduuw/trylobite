@@ -91,3 +91,13 @@ pub fn closed(inout srv: Server, h: Word) {
 pub fn ended(inout srv: Server, pid: Word) {
     panic("ipd: not ported");
 }
+
+// What the other modules take of this one (the port keeps these
+// signatures, which ip.tst is written against).
+
+pub const TCP: Word = 6; // the protocol number
+
+// The frame received holds a TCP segment of `n` octets at `at`.
+pub fn input(inout srv: Server, at: Word, n: Word) {
+    panic("ipd: not ported");
+}

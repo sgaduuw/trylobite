@@ -13,6 +13,8 @@
 // Server`.
 
 use Server;
+use frame::Mac;
+use octets::u32::U32;
 
 pub struct Cache {}
 
@@ -26,5 +28,21 @@ impl Cache {
 
 // The frame received, of `len` octets, is ARP.
 pub fn input(inout srv: Server, len: Word) {
+    panic("ipd: not ported");
+}
+
+// What the other modules take of this one (the port keeps these
+// signatures, which udp.tst and tcp.tst are written against).
+
+// How long a ping, send or connect waits for ARP, in ticks.
+pub const WAIT: Word = 100000;
+
+// The Ethernet address of `hop`, if ARP has said it.
+pub fn resolve(srv: Server, hop: U32) -> Option[Mac] {
+    panic("ipd: not ported");
+}
+
+// Ask who has `hop`.
+pub fn ask(inout srv: Server, hop: U32) -> Result[(), Word] {
     panic("ipd: not ported");
 }

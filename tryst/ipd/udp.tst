@@ -23,6 +23,7 @@
 // Server`.
 
 use Server;
+use octets::u32::U32;
 use Time;
 
 // The first port bind(0) or a connect tries.
@@ -76,5 +77,23 @@ pub fn expire_send(inout srv: Server, now: Time) {
 
 // Process `pid` has ended: what it held goes with it.
 pub fn ended(inout srv: Server, pid: Word) {
+    panic("ipd: not ported");
+}
+
+// What the other modules take of this one (the port keeps these
+// signatures, which ip.tst and tcp.tst are written against).
+
+pub const ECHO: Word = 7;          // the port that echoes
+pub const PORTS: Word = 65536;     // the ports there are
+pub const EPHEMERALS: Word = PORTS - EPHEMERAL;
+
+// The port after `p`, from EPHEMERAL on, round again past the last.
+pub fn next_port(p: U32) -> U32 {
+    panic("ipd: not ported");
+}
+
+// The frame received holds a UDP datagram of `n` octets at `at`, sent to
+// `dst`.
+pub fn input(inout srv: Server, at: Word, n: Word, dst: U32) {
     panic("ipd: not ported");
 }

@@ -14,6 +14,8 @@
 // server takes `inout srv: Server`.
 
 use Server;
+use frame::Mac;
+use octets::u32::U32;
 use Time;
 
 // The ping under way: whose it is and when it runs out of time. The port
@@ -47,5 +49,35 @@ pub fn done(inout srv: Server, r: Word) {
 
 // Forget the ping under way, answering nobody.
 pub fn forget(inout srv: Server) {
+    panic("ipd: not ported");
+}
+
+// What the other modules take of this one (the port keeps these
+// signatures, which udp.tst and tcp.tst are written against).
+
+pub const ISRC: Word = 26; // the source address in a frame
+pub const IHDR: Word = 34; // where what IP carries starts
+pub const UDP: Word = 17;  // the protocol numbers
+
+// 255.255.255.255, every host on the network. A function, since a
+// struct is no constant.
+pub fn everyone() -> U32 {
+    U32::wrap(4294967295)
+}
+
+// The next hop toward `addr`: itself on our network, else the gateway;
+// None with no way there.
+pub fn route(srv: Server, addr: U32) -> Option[U32] {
+    panic("ipd: not ported");
+}
+
+// Send the `len` octets at IHDR in the frame being sent, as protocol
+// `proto`, to `dst` by Ethernet address `to`.
+pub fn send(inout srv: Server, to: Mac, dst: U32, proto: Word, len: Word) -> Result[(), Word] {
+    panic("ipd: not ported");
+}
+
+// The pseudo-header's sum, the start of a UDP or TCP checksum.
+pub fn pseudo(a: U32, b: U32, proto: Word, len: Word) -> U32 {
     panic("ipd: not ported");
 }
