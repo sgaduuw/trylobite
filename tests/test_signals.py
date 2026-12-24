@@ -685,3 +685,15 @@ def test_a_dividing_thread_that_blocks_it_faults_the_process(harts):
     prog = fpe_threads("nop", sigmask("SIG_BLOCK", "256"))
     result = run_kernel(report(SPAWN, WAIT), prog, harts=harts)
     assert said(result) == [1, L["WAIT_FAULTED"], L["CAUSE_DIV_ZERO"]], result.console
+
+
+def test_sigreturn_refuses_a_frame_that_is_misaligned_or_not_there():
+    # The kernel loads the frame's words itself: an address that is no
+    # word's would trap in the kernel.
+    program = report(
+        *(
+            f"li a0, SYS_SIGRETURN\n        li a1, {frame}\n        sys"
+            for frame in ("V_USER - 5999", "V_USER - 6001", "0")
+        )
+    )
+    assert said(run_kernel(program)) == [L["E_FAULT"]] * 3

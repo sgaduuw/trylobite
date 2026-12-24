@@ -29,7 +29,7 @@ BASELINE = ROOT / "tools" / "rust-subset-baseline.txt"
 # tools/fsbench is a guest program, built for detrytus and run inside the
 # system by tools/fsbench.py, so it follows the subset as bin/ does; the
 # rest of tools/ runs on the host.
-SCOPE_DIRS = ("kernel/rust", "crates", "servers", "bin", "sbin", "tools/fsbench")
+SCOPE_DIRS = ("kernel/rust", "crates", "lib", "servers", "bin", "sbin", "tools/fsbench")
 # The suite's own programs: tests/NAME.rs, built for detrytus and run inside
 # the system. The owner's rule (2026-12-06) is that in-system tests follow
 # the subset, so these are checked although they sit under a tests/ path.
@@ -52,6 +52,8 @@ EXEMPT: dict[str, tuple[frozenset[str], str]] = {
     "kernel/rust/trykern/src/random.rs": (frozenset({"int-binary"}), _CRYPTO),
     "crates/trycrypto/src/lib.rs": (frozenset({"int-binary"}), _CRYPTO),
     "crates/trycrypto/src/password.rs": (frozenset({"int-binary"}), _CRYPTO),
+    # trycrypto's bytes and lengths again, as Tryst passes them.
+    "lib/tryst-password.rs": (frozenset({"int-binary"}), _CRYPTO),
     # A cargo build script runs on the host, never on detrytus: host-only
     # code is exempt from the integer rules and follows the rest.
     "crates/trystd/build.rs": (

@@ -38,13 +38,13 @@ unclear, that is a detrytus change, made there, not worked around here.
 ```sh
 tools/install-detrytus
 uv sync
-make kernel      # kernel/trykern.s, the kernel's Rust, and the Tryst servers (servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s, servers/ipd/ipd-tryst.s)
+make kernel      # kernel/trykern.s, the kernel's Rust, and the Tryst servers (servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s, servers/ipd/ipd-tryst.s, servers/piped/piped-tryst.s, servers/consd/consd-tryst.s)
 uv run pytest    # builds both itself first
 FSD_CHECKS=1 make kernel     # the fsd with its debug asserts in (Fs::settle's counts)
 FSD_CHECKS=1 uv run pytest   # the tests against that fsd (CI's fsd-checks job runs the file system's)
 uv run ruff check tests tools
 uv run ruff format --check tests tools
-make tryst-test  # tryst/tryfs (crates/tryfs in Tryst), tryst/fsd (its file server), tryst/diskd (the disk server), tryst/netd (the network server), tryst/ipd (the IP server) and tryst/octets (binary data: fields, a 32-bit value, the checksum), their tests built by detrytus tryst and run on the emulator
+make tryst-test  # tryst/tryfs (crates/tryfs in Tryst), tryst/fsd (its file server), tryst/diskd (the disk server), tryst/netd (the network server), tryst/ipd (the IP server), tryst/piped (the pipe server), tryst/consd (the console server) and tryst/octets (binary data: fields, a 32-bit value, the checksum), their tests built by detrytus tryst and run on the emulator
 detrytus run demo.s --ram-pages 81
 make BLOCKS=243  # disk.img: the kernel in its boot blocks, bin/ in /bin, sbin/ in /sbin (Makefile)
 printf 'hello\nls bin\necho a b | upper\nexit\n' | detrytus run --max-steps 18000000 --input - --disk disk.img
@@ -71,7 +71,9 @@ is the shell build (init starts the servers, then the shell), which CI also runs
 The `detrytus` command is detrytus' Rust tool, installed with cargo at
 the commit `detrytus.rev` pins. Move the pin by writing a newer commit
 of detrytus' `main` there, in its own commit, reinstall, and run the
-tests. The tests are Python but drive the binary as a subprocess
+tests. CI downloads that commit's published binary, and builds it when
+there is none, as for the first minutes after a push
+(`docs/decisions/2026-12-24-ci-downloads-detrytus.md`). The tests are Python but drive the binary as a subprocess
 (`tests/kernel.py`): `asm` builds a kernel, `run` runs it, and a
 `debug` script reads memory afterwards with `xp`. If something about
 the machine looks wrong, that is a detrytus change, made there.
@@ -196,21 +198,25 @@ pipe.
   (`thread`, `sync`) and the time of day (`time`), the heap for `Vec`,
   `String` and `Box`, and `say!` and its kin for printing. A program says `use
   trystd::prelude::*;` and `trystd::main!(run);` (`bin/host/main.rs` is a
-  small one, `bin/vi/main.rs` a full one, `sbin/httpd/main.rs` a larger).
+  small one, `bin/fetch/main.rs` a full one, `sbin/httpd/main.rs` a larger).
   **A Tryst program** is a `main.tst` with a `pub fn run(argc: Word,
   argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far:
   arguments and environment (`env`), files and directories (`fs`),
   buffered output (`io`), descriptors and pipes (`fd`), errors in words (`error`),
   the machine, its processes and the kernel's log (`os`), users and groups
-  (`users`), the console's keys and foreground (`console`), the clocks and the calendar
+  (`users`), the console's foreground (`console`) and its keys (`keys`), the clocks and the calendar
   (`time`), starting programs, waiting for them and their groups (`process`), signals (`signal`),
-  file name patterns (`pattern`)
+  file name patterns (`pattern`), and what logging in takes: a question at
+  the terminal (`prompt`), `/etc/shadow` (`shadow`), password hashes
+  (`password`) and a user's shell (`session`)
   (`bin/hello/main.tst` is a small one, `bin/ls/main.tst` a fuller one). `Vec`, `String`, `Box`, `print` and `write` are Tryst's
   own. `tools/fs.py` builds it with `detrytus tryst --section prog` and
   `lib/tryst-start.s`, with `lib/tryst-brk.s` if it uses the heap,
   `lib/tryst-write.s` if it uses the print forms, `lib/tryst-sys2.s`
   if it makes a call that answers in more than a0, and `lib/tryst-catch.s`
-  if it catches a signal, and gives it two crates,
+  if it catches a signal, and with the Rust that hashes passwords,
+  `lib/tryst-password.rs`, translated, if it calls that (`TRYST_RUST`),
+  and gives it two crates,
   `trystd` and `layout`, the numbers of `include/layout.s`. A program that
   keeps off the heap needs a page less.
   While a program is being ported its directory may have a `main.tst` and
@@ -243,7 +249,10 @@ pipe.
   our own:** hashing, ciphers, MACs, key exchange and signatures come
   from `crates/trycrypto`, which re-exports audited `no_std` crates
   (RustCrypto, dalek) pinned by its `Cargo.lock`; add a crate there,
-  with `default-features = false`, rather than writing one.
+  with `default-features = false`, rather than writing one. A Tryst
+  program has it too: `lib/tryst-password.rs` gives `trycrypto::password`
+  to `tryst/trystd/password.tst` as `extern "C"` functions, with no heap
+  and no system calls, as neither would be the Tryst program's own.
   `tools/fs.py` links trycrypto and `crates/tryssh` into a program
   whose source names them (`LIBRARIES`), builds those crates at
   opt-level z, and they are big: curve25519 alone is about 70,000
@@ -363,9 +372,10 @@ pipe.
   one missing, `tests/test_driver_fences.py` reads the code for them.
   The kernel calls that two Tryst servers make alike are in
   `tryst/trysrv`; one that a single server makes stays in its `sys.tst`.
-- **The console is the console server's**, `servers/consd/consd.s` (labels
-  `cn_`): programs read and print through it (`CN_GETC`, `CN_WRITE`;
-  tests write `CALL_CONSOLE` or `GETC` and pass `console=True`), and it
+- **The console is the console server's**, `tryst/consd`, started by
+  `servers/consd/consd.s` (labels `cn_`, the section's `cn$`): programs
+  read and print through it (`CN_GETC`, `CN_WRITE`; tests write
+  `CALL_CONSOLE` or `GETC` and pass `console=True`), and it
   keeps the foreground that Ctrl-C ends, killing on behalf of the
   process that named it (`kill(pid, for)`, drivers only). The kernel's
   own messages, `SYS_PUTC` and `SYS_PUTS`, still go straight to the
@@ -425,8 +435,9 @@ pipe.
   `E_INTR` (docs/kernel.md, Signals). A handler (trystd's or not) runs
   between two instructions of the interrupted code: it sets an atomic
   or ends the process, never takes a lock.
-- **Pipes are the pipe server's**, `servers/piped/piped.s` (labels `pp_`; tests
-  pass `pipes=True` and write `CALL_PIPE`).
+- **Pipes are the pipe server's**, `tryst/piped`, started by
+  `servers/piped/piped.s` (labels `pp_`, the section's `pp$`; tests pass
+  `pipes=True` and write `CALL_PIPE`).
 - **A server asleep in `receive` runs it again when woken**
   (`PCB_RETRY`, `kernel/rust/trykern/src/ipc.rs`), so `receive` must change nothing
   before it finds work. Arguments are read from the saved registers,
@@ -491,7 +502,7 @@ pipe.
   register. `tests/test_shi_not_mul.py` reads the assembler's listing and
   fails for a `mul` by a register `li` set to 3^k in the same basic
   block (an `li` hoisted out of a loop is not seen); a named constant that
-  is a power of 3 (`NPROC`, `PAGE`, `PP_SIZE`) gets an `.assert` beside
+  is a power of 3 (`NPROC`, `PAGE`) gets an `.assert` beside
   the shift, so a change to it cannot leave the shift behind.
 - **Comments explain why.** No em-dashes or double hyphens in prose.
 - One concern per file, as in `kernel/`.
@@ -521,6 +532,12 @@ are built from, so a later run builds only what changed (`tools/fs.py`'s
 so that a worker that runs dry takes tests from another's queue, and
 `tests/conftest.py` starts the slowest modules first under `-n`
 (`SLOW_FIRST`); a plain `pytest` keeps the files' order.
+CI runs the suite in three jobs, each a third of it
+(`TRYLOBITE_SHARD=2/3 uv run pytest ...` runs the second), and its `test`
+job, the check `main` requires, passes only when every other job did: a
+new job goes in its `needs` and in the results it compares. A pull request that
+changes only the Markdown of `docs/` and at the root runs `test_decisions.py` alone
+(`docs/decisions/2026-12-24-ci-in-shards-behind-one-check.md`).
 A program of `bin/` or `sbin/` that grows into a page more fails
 `tests/test_program_pages.py`, and one that shrinks out of one fails it
 until its number in `PAGES` is lowered in the same change: a crossing is
@@ -535,7 +552,7 @@ reads), `tests/conftest.py` keeps it in `test-failures/<test>/` with the
 image, the input, the disk as the run found it, the emulator's standard
 error, and in `replay.txt` the command to run the machine again, its
 clock fixed at the second the run started. CI uploads that directory as
-the `test-failures` artifact when the tests fail.
+a `test-failures-*` artifact, one for each job, when the tests fail.
 Everything else a test makes (disks, images, typed input) goes in one
 `trylobite-*` directory under `$TMPDIR` per run, which the run's first
 process removes as it exits, failed or interrupted; xdist workers and

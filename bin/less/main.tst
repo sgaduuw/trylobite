@@ -28,16 +28,15 @@
 // and ends, as Unix's does. Exit with 0, or with 1 if the file cannot be
 // read (said on standard error).
 
-mod keys;
 mod pager;
 
-use keys::Input;
 use pager::Pager;
 use trystd::console;
 use trystd::env;
 use trystd::error;
 use trystd::fs;
 use trystd::io;
+use trystd::keys::Input;
 
 fn read_file(name: [Tryte], inout text: Vec[Tryte]) -> Result[(), Word] {
     let file = fs::open(name)?;
@@ -95,7 +94,7 @@ fn show(name: [Tryte]) -> Word {
 
     // The keys are the pager's, Ctrl-C too.
     let _ = console::free_keys();
-    let mut input = Input::of(fd);
+    let mut input = Input::of(fd, true);
     let mut pager = Pager::of(text, if piped { "" } else { name });
     pager.begin();
     while let Some(key) = input.key() {

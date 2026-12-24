@@ -188,7 +188,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 28 | `register(name, version)` | gives the caller the server name at `name` (a string of 1 to 8 code points) with protocol version `version`: 0; −15 another process has it, −16 all 9 names are taken, −10 `version` below 1 or an empty name, −11 a name too long, −12 not in the caller's memory. Registering a name it has again changes the version |
 | 29 | `lookup(name, how, pid)` | `a0` the process that registered `name`, `a1` its version; −5 nobody has it (`how` `LOOKUP_NOW`, 0), or with `LOOKUP_WAIT` (1) waits until somebody registers it, or with `LOOKUP_WHILE` (2) waits only while process `pid` lives: −2 once it has ended (or if it never was); −10, −11 and −12 as `register` |
 | 30 | `window(k)` | makes block window `k`, 0 to 8, a zeroed page at `V_BLOCK + PAGE × k` (leaf entry `k − LEAF_HALF`), unless the caller has it already: 0; −10 no such window, −3 no memory |
-| 31 | `drive(source)` | makes the caller the driver of device source `source` (`SRC_CONSOLE`, 1, `SRC_DISK`, 2, or `SRC_NET`, 3), its registers mapped at `V_DEVICE + PAGE × (source − 1)` until it ends: 0; −19 it has a driver, −10 no such source, −21 the caller runs a program file |
+| 31 | `drive(source)` | makes the caller the driver of device source `source` (`SRC_CONSOLE`, 1, `SRC_DISK`, 2, or `SRC_NET`, 3), its registers mapped at `V_DEVICE + PAGE × (source − 1)` until it ends: 0; −19 it has a driver, −10 no such source, −21 the caller runs a program file or is a thread other than its process's first |
 | 32 | `arm(source)` | lets the source the caller drives interrupt once: 0; −21 it does not drive it |
 | 33 | `phys(address)` | the physical address of the caller's `address`, for a device to use: −12 nothing there, −21 the caller drives no device |
 | 34 | `log(buffer, n, from)` | copies the kernel's log from the `from`-th code point it ever printed (the oldest it keeps, if that one is gone) to `buffer`, at most `n`, and as many as fit in its page: `a0` how many, 0 once there are no more, `a1` where the next read starts; −10 `n` below 0, −12 not in the caller's memory |
@@ -208,7 +208,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 48 | `gettid()` | the calling thread's number; a process's first thread's is the process's (`getpid`) |
 | 50 | `sigaction(sig, action, entry)` | what signal `sig` does to the caller's process from now: `SIG_DFL` (0) its default, `SIG_IGN` (1) nothing, `SIG_CATCH` (2) run `entry`, which becomes the process's signal entry (Signals): the action it had; −10 (`E_INVAL`) no such signal or action, or any but `SIG_DFL` for `SIGKILL` |
 | 51 | `sigmask(how, set)` | changes the calling thread's set of blocked signals, a bit 2^`sig` for each: `SIG_BLOCK` (0) adds `set`, `SIG_UNBLOCK` (1) takes it away, `SIG_SETMASK` (2) makes it `set`: the set it had; −10 another `how`, or `set` outside 0 to 2^`NSIG` − 1. `SIGKILL` is never blocked, and a signal it lets in is taken before the call returns |
-| 52 | `sigreturn(frame)` | goes back from a signal's handler to where the thread was, with the registers and mask the frame at `frame` keeps; does not return, but −12 if the frame is not all in the caller's memory |
+| 52 | `sigreturn(frame)` | goes back from a signal's handler to where the thread was, with the registers and mask the frame at `frame` keeps; does not return, but −12 if `frame` is not word-aligned or the frame is not all in the caller's memory |
 | 53 | `monotonic()` | the machine's monotonic clock, for intervals: `a0` whole seconds since the machine started, `a1` the nanoseconds past that second, 0 to 999,999,999; real time, steady, and never stepped; it cannot fail (The time of day) |
 | 54 | `environ(address)` | makes the block at `address` the caller's process's environment, which every process it starts from then on gets a copy of (The environment): 0; −12 (`E_FAULT`) if the block is not all in its memory, −29 (`E_2BIG`) if no empty string ends it within `ENV_MAX` trytes |
 | 55 | `waitpid(pid, options)` | as `wait`, and with `options` `WAIT_UNTRACED` (1) also when child `pid` stops: `a0` 3 (`WAIT_STOPPED`), `a1` the signal, once for each stop (Job control); −10 another option |
@@ -406,21 +406,30 @@ catches. `PI_SIGIGN` and `PI_SIGCATCH` are the same for each of its
 threads. A process's name is the
 last part of the first argument `spawnw` gave it (`/bin/ps` is `ps`), or
 for a program of the kernel image what it gave `name` as it started:
-`init`, `consd`, `piped`, `diskd`, `fsd`. Init starts the shell from
-the disk with `sh` as its first argument, so it is `sh`. `ps` adds
+`init`, `consd`, `diskd`, `fsd`, `piped`, `netd`, `ipd`. Init starts
+the shell from the disk with `sh` as its first argument, so it is `sh`. `ps` adds
 the user each runs as, its effective id (`getcred`), by its name in
 /etc/passwd, or as a number when that has none (Users).
 
 ```text
 $ ps
   PID  PPID USER     STATE    PAGES       TIME NAME
-    0     - root     receive     4       2515 init
-    1     0 root     receive     4       7976 consd
-    2     0 root     receive     4        253 piped
-    3     0 root     receive     5       5840 diskd
-    4     0 root     receive     9       2785 fsd
-    5     0 root     wait        5       1939 sh
-    6     5 root     run         4       3502 ps
+    0     - root     receive     4      27426 init
+    1     0 root     receive     5       9279 consd
+    2     0 root     receive     5      26130 diskd
+    3     0 root     receive    20     478552 fsd
+    4     0 root     receive     9       3406 piped
+    5     0 root     receive     6       1550 netd
+    6     0 root     receive    19      22930 ipd
+    7     0 root     receive     8       8719 logd
+    8     - root     futex       4       1013 logd
+    9     0 root     receive     4        761 nulld
+   10     0 root     receive     4        764 zerod
+   11     0 root     receive     4        764 randomd
+   12     0 root     receive     6       4236 ntpd
+   13     0 root     reply       7      46714 svcd
+   14     0 root     wait        9      28040 sh
+   15    14 root     run         5      64479 ps
 ```
 
 `top [-n COUNT]` clears the terminal and shows a header in the shape
@@ -429,12 +438,12 @@ clock since the last screen (`CPU%`), every million ticks, until Ctrl-C
 or COUNT screens (here `spin | top` on three harts):
 
 ```
-top - 00:41:47 up 00:01:47, trylobite 0.1.0, load average: 0.24, 0.06, 0.02
-Tasks:  10 total,   2 running,   0 ready,   8 waiting,   0 zombie
-%Cpu-1:  64.8 us,  35.2 sy,   0.0 id
-%Cpu0 :   0.4 us,   1.9 sy,  97.7 id
-%Cpu1 :   7.8 us,   9.1 sy,  83.1 id
-Mem   :  59049 pages total,  58971 free,     78 used  (19,683 trytes a page)
+top - 08:59:37 up 00:00:00, trylobite 0.1.0, load average: 0.08, 0.02, 0.01
+Tasks:  19 total,   2 running,   0 ready,  17 waiting,   0 zombie
+%Cpu-1:   0.2 us,   1.3 sy,  98.5 id
+%Cpu0 :  96.3 us,   3.7 sy,   0.0 id
+%Cpu1 :  12.8 us,   7.3 sy,  79.9 id
+Mem   :  59049 pages total,  58844 free,    205 used  (19,683 trytes a page)
 ```
 
 The time of day is the real-time clock's, the uptime the monotonic
@@ -580,6 +589,14 @@ armed source does not keep the machine on: a frame or a key could only
 reach servers with nobody left to serve. A device like the disk moves memory by physical
 address, which `phys` gives; it could write any page, which is why a
 program file read from the disk may not drive one.
+
+When a driver ends, the kernel resets its devices (`device_reset`,
+detrytus `docs/platform.md`, Resetting a device) before it frees the
+driver's pages. Until then a device may still hold a buffer: the network
+device nearly always has one, and would write the next frame into it,
+whoever has the page by then. A command in flight and frames waiting in
+the device are dropped, and the next driver finds the device as at boot.
+The console moves no memory by itself and ignores a reset.
 
 ## Random numbers
 
@@ -987,7 +1004,8 @@ Its ids are whole words, as the kernel holds them (#223). A line of
 larger id is skipped. A field that is not UTF-8 on the disk, as one with a
 single character from U+0080 to U+00FF is not, is read with substitutes, and
 the line skipped if that field is its name, as two such names would read
-alike. The other fields and lines are read as they are.
+alike. The other fields and lines are read as they are. The programs in
+Tryst read a name as the trytes it is, whichever they are.
 `bin/id` and `bin/whoami` say who a process is.
 
 **Logging in.** Passwords are in `/etc/shadow`, a line per user,
@@ -998,14 +1016,17 @@ random 16-byte salt from the kernel's `random` and 2,000 rounds; each
 hash keeps its rounds, so a later default can be higher. None of it is
 our own: `trycrypto::password` puts the RustCrypto crates' `pbkdf2`,
 `hmac` and `sha2` together, and compares in constant time with
-`subtle`. `tools/fs.py hash PASSWORD` makes the same hash on the host
+`subtle`. The programs, which are Tryst, are linked with it
+(`lib/tryst-password.rs`). A password is hashed as UTF-8, also one typed
+at the console with characters past ASCII; past U+4CE2 the console gives
+another character than the one typed. `tools/fs.py hash PASSWORD` makes the same hash on the host
 with Python's hashlib. An empty hash is no password; one that is not a
 hash (`*`, `!`) is an account no password opens. While `/etc/shadow` is
 there and cannot be read, no password opens any account, and no account
 counts as having none.
 
 - **`bin/login`** reads a name and a password, not echoed, checks
-  the hash, then becomes the user (`users::become_user`: their groups,
+  the hash, then becomes the user (`trystd::session`: their groups,
   as `/etc/group` lists them and their own, then their group and user
   ids, all three), goes to their home, sets `USER`, `LOGNAME`, `HOME`
   and `SHELL` and runs their shell. A user with no password needs
@@ -1019,7 +1040,7 @@ counts as having none.
   `tools/fs.py` makes them): anyone may change their own, giving the
   old password first if there is one, root anyone's. The file is
   written anew beside the old and renamed over it
-  (`users::set_shadow_hash`).
+  (`trystd::shadow`).
 - **`bin/su [-c COMMAND] [NAME]`**, setuid root too, becomes NAME (root
   if none) and runs their shell or `sh -c COMMAND`, asking for NAME's
   password unless root runs it. A user with no password cannot be
@@ -1060,11 +1081,11 @@ not set.
 
 ## The console
 
-The console belongs to a process, the **console server**
-(`servers/consd/consd.s`), which drives it and registers as `console`, protocol
-`CONSOLE_PROTOCOL`. A call to it with `CN_WRITE`, a buffer and a count
+The console belongs to a process, the **console server** (`tryst/consd`,
+started by `servers/consd/consd.s`), which drives it and registers as
+`console`, protocol `CONSOLE_PROTOCOL`. A call to it with `CN_WRITE`, a buffer and a count
 prints that many trytes and answers the count. The server copies the
-buffer in and prints it 243 trytes at a time (`CN_CHUNK`), so when part
+buffer in and prints it 243 trytes at a time (`CHUNK`), so when part
 of it is not the caller's, what came before that part is already
 printed: the answer is then how many trytes were, as a pipe write's is,
 and `E_FAULT` only when none were, so a caller that writes the rest
@@ -1577,17 +1598,17 @@ unusable`. `-v` adds the inodes and blocks in use. It repairs nothing.
 
 ## Pipes
 
-Pipes come from a process, the **pipe server** (`servers/piped/piped.s`,
-registered as `pipe`): `PP_PIPE` gives the caller a read end and a write
-end as descriptors. It reserves both before it takes a pipe and fills
-them last (Descriptors), so a caller with fewer than two free hears
-`E_MFILE` with neither given and no pipe taken. A read waits for
-something to read and gives 0 once no write end is left; a write waits
-until all of it is in (a pipe holds 729 trytes) and is `E_PIPE` once no
-read end is left, with `SIGPIPE` (Signals). A write that has put some
-of itself in when the last read end goes answers how much went in, with
-`SIGPIPE` all the same, as Linux's does: a reader may have had that part
-before it went. The next write is `E_PIPE`.
+Pipes come from a process, the **pipe server** (`tryst/piped`, started
+by `servers/piped/piped.s`, registered as `pipe`): `PP_PIPE` gives the
+caller a read end and a write end as descriptors. It reserves both
+before it takes a pipe and fills them last (Descriptors), so a caller
+with fewer than two free hears `E_MFILE` with neither given and no pipe
+taken. A read waits for something to read and gives 0 once no write end
+is left; a write waits until all of it is in (a pipe holds 729 trytes)
+and is `E_PIPE` once no read end is left, with `SIGPIPE` (Signals). A
+write that has put some of itself in when the last read end goes answers
+how much went in, with `SIGPIPE` all the same, as Linux's does: a reader
+may have had that part before it went. The next write is `E_PIPE`.
 
 A read or write whose copy fails takes or adds nothing. A read whose
 copy into the caller's buffer fails is `E_FAULT` and leaves the trytes

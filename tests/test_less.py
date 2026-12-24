@@ -114,11 +114,11 @@ def test_a_terminals_own_keys(shell):
     keys = ["B", "OB", "A", "6~", "5~", "F", "H", "4~", "1~", "1;5B", "5;6~", "9~"]
     typed = "".join("\x1b" + (k if k[0] == "O" else f"[{k}") for k in keys)
     out = session(shell, f"less numbers\r{typed}q")
-    # An escape draws a screen too, and a sequence less does not know none
-    # of its own: the first row after each key's last tryte.
+    # An escape draws a screen too: the first row after each key's last
+    # tryte.
     tops = [s[0] for s in screens(out)][2::2]
-    want = [2, 3, 2, 11, 2, 22, 1, 22, 1, 2, 11]
-    # `9~` draws none: with one of its own the list would be longer.
+    # `9~`, which less does not know, moves nothing.
+    want = [2, 3, 2, 11, 2, 22, 1, 22, 1, 2, 11, 11]
     assert tops == [f"line {n}" for n in want]
 
 

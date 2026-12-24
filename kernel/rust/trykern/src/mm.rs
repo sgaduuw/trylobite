@@ -11,6 +11,7 @@
 
 use crate::cred::RunAs;
 use crate::desc;
+use crate::devices;
 use crate::ipc;
 use crate::kdata::{self, read, write};
 use crate::layout::*;
@@ -885,6 +886,7 @@ pub extern "C" fn rk_release(p: *mut u8) {
         sp.set(PCB_STATE, ST_DYING); // its last thread frees it
         return;
     }
+    devices::rk_drv_ended(sp.0); // its devices let go of its pages
     free_space(sp);
     wait::bury(sp);
 }

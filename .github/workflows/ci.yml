@@ -5,42 +5,75 @@ on:
   push:
     branches: [main]
 
+# A push to a pull request stops the run of the push before it. Each run
+# on main is a group of its own, and goes on.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
-  # The port of crates/tryfs to Tryst, its tests carried from the Rust,
-  # built by detrytus tryst and run on the emulator: minutes of emulated
-  # steps, so a job of its own beside `test`, its five test images and
-  # the panic programs run side by side (make -j), four at a time, one to
-  # each of the runner's processors.
-  tryst:
+  # Whether a pull request changes only documents: the Markdown of docs/
+  # and at the root, which no build and no test but test_decisions.py reads
+  # (Markdown elsewhere may be read: tools/tryst-carried reads STAGE3.md).
+  # The jobs that build are then skipped. Not `paths-ignore`, which would
+  # leave the required check waiting for ever. A push to main runs them all,
+  # and so does a pull request on another branch: its check would still
+  # stand when it is moved to main, with that branch's code untested.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      docs-only: ${{ steps.diff.outputs.docs-only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The merge GitHub made of the pull request, and its parents, the
+          # first of which is the base.
+          fetch-depth: 2
+      - name: What changed
+        id: diff
+        # Without renames, so that a file moved into docs/ counts as gone
+        # from where it was. No change at all is not documents only.
+        run: |
+          docs=false
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$GITHUB_BASE_REF" = main ]; then
+            git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+            cat "$RUNNER_TEMP/changed"
+            if [ -s "$RUNNER_TEMP/changed" ] && ! grep -qvE '^(docs/.*|[^/]+)\.md$' "$RUNNER_TEMP/changed"; then
+              docs=true
+            fi
+          fi
+          echo "docs-only=$docs" | tee -a "$GITHUB_OUTPUT"
+
+  # Beside `changes`, not in it: a bad link should not cost a change to the
+  # code its test results.
+  documents:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Detrytus built before
-        # As in `test`, the same key, so either job's build serves both.
-        id: detrytus
-        uses: actions/cache@v4
-        with:
-          path: ~/.detrytus
-          key: detrytus-${{ runner.os }}-${{ hashFiles('detrytus.rev', 'rust-toolchain.toml', 'tools/install-detrytus') }}
-      - name: Toolchain
-        # Only to build detrytus; nothing else here is Rust.
-        if: steps.detrytus.outputs.cache-hit != 'true'
-        run: rustup toolchain install
-      - name: Install detrytus
-        if: steps.detrytus.outputs.cache-hit != 'true'
-        run: tools/install-detrytus --root ~/.detrytus
-      - name: Use that detrytus
-        run: echo ~/.detrytus/bin >> "$GITHUB_PATH"
-      - name: Check detrytus
-        # As in `test`: the commit detrytus.rev pins.
-        run: |
-          grep -qF "?rev=$(tr -d '[:space:]' < detrytus.rev)#$(tr -d '[:space:]' < detrytus.rev)" ~/.detrytus/.crates.toml
-          test "$(command -v detrytus)" = "$HOME/.detrytus/bin/detrytus"
-          detrytus --version
-      - name: tryfs, fsd, diskd and netd in Tryst
+      - uses: astral-sh/setup-uv@v10.3.3
+      - name: The documents' own tests
+        # Without tests/conftest.py, which builds the kernel first.
+        run: uv run pytest --noconftest tests/test_decisions.py
+
+  # The port of crates/tryfs to Tryst, its tests carried from the Rust,
+  # built by detrytus tryst and run on the emulator: minutes of emulated
+  # steps, so jobs of its own beside `pytest`: the Makefile's two halves
+  # of tryst-test, each one's images run side by side (make -j).
+  tryst:
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [long, rest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/detrytus
+      - name: This half of the Tryst tests
         # Each target's output held until it ends (GNU make 4), so the
         # images' runs do not interleave in the log.
-        run: make -j4 --output-sync=target tryst-test
+        run: make -j4 --output-sync=target tryst-test-${{ matrix.half }}
 
   # The file server built with its debug asserts (FSD_CHECKS, which the
   # Makefile and tests/conftest.py both read), which the shipped one leaves
@@ -48,6 +81,8 @@ jobs:
   # file system's guest tests run against it, the calls that change the
   # disk, a full disk's reserve and release, and fsck after them.
   fsd-checks:
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
     env:
       FSD_CHECKS: 1
@@ -55,36 +90,20 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.3
       - name: Toolchain
-        # As in `test`: the programs on the tests' disks are Rust.
+        # As in `pytest`: the programs on the tests' disks are Rust.
         run: rustup toolchain install
-      - name: Detrytus built before
-        # As in `test`, the same key, so any job's build serves the others.
+      - uses: ./.github/actions/detrytus
         id: detrytus
-        uses: actions/cache@v4
-        with:
-          path: ~/.detrytus
-          key: detrytus-${{ runner.os }}-${{ hashFiles('detrytus.rev', 'rust-toolchain.toml', 'tools/install-detrytus') }}
-      - name: Install detrytus
-        if: steps.detrytus.outputs.cache-hit != 'true'
-        run: tools/install-detrytus --root ~/.detrytus
-      - name: Use that detrytus
-        run: echo ~/.detrytus/bin >> "$GITHUB_PATH"
-      - name: Check detrytus
-        # As in `test`: the commit detrytus.rev pins.
-        run: |
-          grep -qF "?rev=$(tr -d '[:space:]' < detrytus.rev)#$(tr -d '[:space:]' < detrytus.rev)" ~/.detrytus/.crates.toml
-          test "$(command -v detrytus)" = "$HOME/.detrytus/bin/detrytus"
-          detrytus --version
       - run: uv sync
       - name: Build the kernel's Rust and the servers, the file server with checks
         run: make kernel
       - name: Programs built before
-        # As in `test`, the same key.
+        # As in `pytest`, the same key.
         uses: actions/cache@v4
         with:
           path: ~/.cache/trylobite
-          key: programs-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'crates/**', 'include/**', 'tryst/trystd/**', 'tests/*.tst', 'tests/*.rs', 'tests/*.s', 'tests/*.tc', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
-          restore-keys: programs-
+          key: programs-${{ steps.detrytus.outputs.digest }}-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'crates/**', 'include/**', 'tryst/trystd/**', 'tests/*.tst', 'tests/*.rs', 'tests/*.s', 'tests/*.tc', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
+          restore-keys: programs-${{ steps.detrytus.outputs.digest }}-
       - name: Test the file system against it
         run: uv run pytest -n auto --dist worksteal tests/test_files*.py tests/test_full_disk.py tests/test_fsck.py tests/test_fsd_slots.py
       - name: The tests ran the server with checks
@@ -100,8 +119,19 @@ jobs:
           path: test-failures/
           if-no-files-found: ignore
 
-  test:
+  # The suite, in three shards of about the same work: tests/conftest.py
+  # keeps every third test (TRYLOBITE_SHARD). The check main requires is
+  # `test`, below, and no shard by name, so their number is free to change.
+  pytest:
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      TRYLOBITE_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.3
@@ -109,32 +139,63 @@ jobs:
         # The release rust-toolchain.toml pins, with rust-src and the
         # target, builds the kernel's Rust and the programs of bin/ and sbin/.
         run: rustup toolchain install
-      - name: Detrytus built before
-        # Building it takes one to a minute and a half. It is installed
-        # into a directory of its own, so that what is kept is only it
-        # and cargo's record of what it is. The key has no restore-keys:
-        # a partial match would be another pin's detrytus.
+      - uses: ./.github/actions/detrytus
         id: detrytus
-        uses: actions/cache@v4
-        with:
-          path: ~/.detrytus
-          key: detrytus-${{ runner.os }}-${{ hashFiles('detrytus.rev', 'rust-toolchain.toml', 'tools/install-detrytus') }}
-      - name: Install detrytus
-        if: steps.detrytus.outputs.cache-hit != 'true'
-        run: tools/install-detrytus --root ~/.detrytus
-      - name: Use that detrytus
-        run: echo ~/.detrytus/bin >> "$GITHUB_PATH"
-      - name: Check detrytus
-        # Built or restored, it is the commit detrytus.rev pins, by what
-        # cargo recorded when it installed it (not by anything this
-        # workflow writes), and the one the steps below run.
-        run: |
-          grep -qF "?rev=$(tr -d '[:space:]' < detrytus.rev)#$(tr -d '[:space:]' < detrytus.rev)" ~/.detrytus/.crates.toml
-          test "$(command -v detrytus)" = "$HOME/.detrytus/bin/detrytus"
-          detrytus --version
       - run: uv sync
       - name: Build the kernel's Rust and the servers
         run: make kernel
+      - name: Programs built before
+        # The programs of bin/ and sbin/ and those of tests/ that
+        # tools/fs.py `built` keeps, under a digest of everything each is
+        # built from, so a stale one is never used; `make` uses them too.
+        # That digest takes in the detrytus binary, so the key does: jobs
+        # that each build a new pin's detrytus may not get the same bytes,
+        # and one's programs are no use to a run that restored another's.
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/trylobite
+          key: programs-${{ steps.detrytus.outputs.digest }}-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'crates/**', 'include/**', 'tryst/trystd/**', 'tests/*.tst', 'tests/*.rs', 'tests/*.s', 'tests/*.tc', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
+          restore-keys: programs-${{ steps.detrytus.outputs.digest }}-
+      - name: Test
+        run: uv run pytest -n auto --dist worksteal
+      - name: Keep damaged disks
+        # tests/conftest.py keeps each disk a test found damaged, with how
+        # to replay the run that wrote it.
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-failures-${{ matrix.shard }}
+          path: test-failures/
+          if-no-files-found: ignore
+
+  # What needs no pytest: the crates' own tests, the lint, and the demo and
+  # the shell run as a person would run them.
+  checks:
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+      - name: Toolchain
+        # As in `pytest`.
+        run: rustup toolchain install
+      - uses: ./.github/actions/detrytus
+        id: detrytus
+      - run: uv sync
+      - name: Build the kernel's Rust and the servers
+        run: make kernel
+      - name: Programs built before
+        # As in `pytest`, but never saved from here: this job builds only
+        # the programs of bin/ and sbin/, and a cache under this key
+        # without those of tests/ would keep the whole one from being saved.
+        # Before the cargo tests, whose target directories in crates/ would
+        # change the key.
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/trylobite
+          key: programs-${{ steps.detrytus.outputs.digest }}-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'crates/**', 'include/**', 'tryst/trystd/**', 'tests/*.tst', 'tests/*.rs', 'tests/*.s', 'tests/*.tc', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
+          restore-keys: programs-${{ steps.detrytus.outputs.digest }}-
       - name: trystd's host tests
         run: cargo test
         working-directory: crates/trystd
@@ -156,9 +217,9 @@ jobs:
         run: cargo test --features std
         working-directory: crates/tryfs
       # The Tryst checker's escaped code points against the Unicode tables
-      # of the pinned Rust: here, since only this job always has the
-      # toolchain rust-toolchain.toml pins, whose tables escape.tst
-      # records.
+      # of the pinned Rust: here and not in `tryst`, which has the toolchain
+      # rust-toolchain.toml pins, whose tables escape.tst records, only when
+      # it builds detrytus.
       - name: Tryst tryfs's escape.tst is Rust's
         run: make tryst-escape
       - name: tryhttp's host tests
@@ -174,26 +235,6 @@ jobs:
         run: uv run ruff check tests tools
       - name: Format
         run: uv run ruff format --check tests tools
-      - name: Programs built before
-        # The programs of bin/ and sbin/ and those of tests/ that
-        # tools/fs.py `built` keeps, under a digest of everything each is
-        # built from, so a stale one is never used; `make` uses them too.
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/trylobite
-          key: programs-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'crates/**', 'include/**', 'tryst/trystd/**', 'tests/*.tst', 'tests/*.rs', 'tests/*.s', 'tests/*.tc', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
-          restore-keys: programs-
-      - name: Test
-        run: uv run pytest -n auto --dist worksteal
-      - name: Keep damaged disks
-        # tests/conftest.py keeps each disk a test found damaged, with how
-        # to replay the run that wrote it.
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-failures
-          path: test-failures/
-          if-no-files-found: ignore
       - name: Boot the demo
         run: detrytus run demo.s --ram-pages 81
       - name: Boot the demo on three harts
@@ -237,3 +278,26 @@ jobs:
           grep -qE '^reply from 10\.0\.0\.2: seq 2, [0-9]+\.[0-9]{3} ms$' ping.txt
           grep -qx 'over udp' ping.txt
           grep -qx 'over tcp' ping.txt
+
+  # The one check main requires, whatever the jobs above are. always(),
+  # because GitHub takes a required check that is skipped, as this would be
+  # when a job it needs fails, for one that passed. For the same reason a
+  # job skipped is a failure here, but for the four a change to documents
+  # only skips.
+  test:
+    if: always()
+    needs: [changes, documents, tryst, fsd-checks, pytest, checks]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed
+        env:
+          # By name: GitHub does not promise the order of needs.*.
+          ALWAYS: ${{ needs.changes.result }} ${{ needs.documents.result }}
+          BUILDS: ${{ needs.tryst.result }} ${{ needs.fsd-checks.result }} ${{ needs.pytest.result }} ${{ needs.checks.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs-only }}
+        run: |
+          echo "$ALWAYS, $BUILDS (documents only: $DOCS_ONLY)"
+          want=success
+          if [ "$DOCS_ONLY" = true ]; then want=skipped; fi
+          test "$ALWAYS" = 'success success'
+          test "$BUILDS" = "$want $want $want $want"

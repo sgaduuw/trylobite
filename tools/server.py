@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Build the compiled part of a server of the kernel image (docs/kernel.md).
 
-    tools/server.py [--server {fsd,diskd,netd,ipd}] [--tryst-root DIR]
-                    [--checks] [-o FILE]
+    tools/server.py [--server {fsd,diskd,netd,piped,consd,ipd}]
+                    [--tryst-root DIR] [--checks] [-o FILE]
                     servers/fsd/fsd-tryst.s from tryst/fsd (the default),
                     servers/diskd/diskd-tryst.s from tryst/diskd,
-                    servers/netd/netd-tryst.s from tryst/netd, or
+                    servers/netd/netd-tryst.s from tryst/netd,
+                    servers/piped/piped-tryst.s from tryst/piped,
+                    servers/consd/consd-tryst.s from tryst/consd, or
                     servers/ipd/ipd-tryst.s from tryst/ipd
 
-Every server is Tryst: `detrytus tryst` builds tryst/fsd, tryst/diskd,
-tryst/netd or tryst/ipd as a section (detrytus docs/tryst.md, section 28),
-its names under the server's prefix, with the crates it names;
+Every server is Tryst: `detrytus tryst` builds tryst/fsd, tryst/diskd and
+so on as a section (detrytus docs/tryst.md, section 28), its names under
+the server's prefix, with the crates it names;
 --tryst-root gives it another source root, as the tests do. --checks
 builds it with its debug asserts, which any other build leaves out
 (`detrytus tryst --checks`, tryst.md section 9), and says so on the
@@ -125,6 +127,30 @@ SERVERS: dict[str, TrystServer] = {
         entry="nt$netd_main",
         prefix="nt$",
         asm=(SERVERS_DIR / "netd" / "netd.s",),
+        recursive={},
+        stack_pages_symbol=None,
+    ),
+    # servers/piped/piped.s too.
+    "piped": TrystServer(
+        name="piped",
+        root=Path("tryst/piped/lib.tst"),
+        out=SERVERS_DIR / "piped" / "piped-tryst.s",
+        crates=SERVER_CRATES,
+        entry="pp$piped_main",
+        prefix="pp$",
+        asm=(SERVERS_DIR / "piped" / "piped.s",),
+        recursive={},
+        stack_pages_symbol=None,
+    ),
+    # servers/consd/consd.s too.
+    "consd": TrystServer(
+        name="consd",
+        root=Path("tryst/consd/lib.tst"),
+        out=SERVERS_DIR / "consd" / "consd-tryst.s",
+        crates=SERVER_CRATES,
+        entry="cn$consd_main",
+        prefix="cn$",
+        asm=(SERVERS_DIR / "consd" / "consd.s",),
         recursive={},
         stack_pages_symbol=None,
     ),

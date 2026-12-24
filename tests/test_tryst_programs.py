@@ -69,20 +69,21 @@ def test_the_print_forms_write_output_and_errors_apart(shell):
 
 def test_a_program_without_a_heap_carries_none(tmp_path):
     """Only a program that calls them has the heap's and the print forms'
-    system calls, and the one that answers in more than a0: the rest stay
-    as small as they were."""
+    system calls, the one that answers in more than a0, and the Rust that
+    hashes passwords: the rest stay as small as they were."""
 
     def parts(source):
         binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
         host = fs.tryst_host(binary, source, tmp_path)
         return [
             name
-            for name in ("tryst-brk.s", "tryst-write.s", "tryst-sys2.s")
+            for name in ("tryst-brk.s", "tryst-write.s", "tryst-sys2.s", "tryst-rust.s")
             if name in host.read_text()
         ]
 
     assert parts(HEAP) == ["tryst-brk.s", "tryst-write.s"]
     assert parts(ROOT / "bin/dmesg/main.tst") == ["tryst-sys2.s"]
+    assert "tryst-rust.s" in parts(ROOT / "bin/su/main.tst")
     assert parts(ARGS) == []
     assert parts(ROOT / "bin/hello/main.tst") == []
 
@@ -134,8 +135,10 @@ PORTED = (
     "bin/id",
     "bin/kill",
     "bin/less",
+    "bin/login",
     "bin/ls",
     "bin/mv",
+    "bin/passwd",
     "bin/printenv",
     "bin/ps",
     "bin/sh",
@@ -144,6 +147,7 @@ PORTED = (
     "bin/spin",
     "bin/stat",
     "bin/stty",
+    "bin/su",
     "bin/tar",
     "bin/tee",
     "bin/top",
@@ -151,6 +155,7 @@ PORTED = (
     "bin/uname",
     "bin/upper",
     "bin/uptime",
+    "bin/vi",
     "bin/wc",
     "bin/whoami",
     "bin/xargs",
@@ -170,7 +175,7 @@ def test_errors_are_said_in_the_words_of_the_rust_trystd():
     rust = (ROOT / "crates/trystd/src/io.rs").read_text()
     tryst = (ROOT / "tryst/trystd/error.tst").read_text()
     want = dict(re.findall(r'sys::(E_\w+) => "([^"]+)"', rust))
-    have = dict(re.findall(r'^ +(E_\w+) => o\.str\("([^"]+)"\)', tryst, re.M))
+    have = dict(re.findall(r'^ +(E_\w+) => o\.write\("([^"]+)"\)', tryst, re.M))
     assert len(want) >= 25
     assert have == want
 
@@ -251,7 +256,7 @@ def test_wc_counts_across_reads(shell, text):
 
 def test_wc_reads_again_after_a_stop_cut_its_read_short(shell):
     # In the background it may not read the console: SIGTTIN stops it and
-    # its read ends with E_INTR (servers/consd/consd.s). lib/tryst-sys.s
+    # its read ends with E_INTR (tryst/consd). lib/tryst-sys.s
     # makes it again from kept registers, as the call's own come back
     # changed; without that wc gives up with exit 1.
     out = said(shell, "wc &\nwait\nfg\none two\n", bin_disk())

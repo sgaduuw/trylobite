@@ -298,6 +298,18 @@ def test_what_a_console_read_refuses():
     ]
 
 
+def test_a_console_read_at_the_end_of_input_does_not_look_at_the_buffer():
+    program = report(CONSOLE_FDS + read("STDIN", 0, 1), data=CON_NAME)
+    assert said(run(program)) == [0]
+
+
+def test_a_console_read_of_nothing_does_not_wait_for_input():
+    # Nothing is typed, and the console stays open (the debugger's does).
+    program = report(CONSOLE_FDS + read("STDIN", "buf", 0), data=CON_NAME)
+    session = kernel.debug_session(kernel.build(program, console=True), "step 300000\n")
+    assert "process 0 exited with code 0" in session, session
+
+
 def test_children_inherit_descriptors_and_closing_one_is_the_holders_own():
     # Program 1, started after init points its descriptors at the console,
     # writes on standard output and then closes it; init's stays open.

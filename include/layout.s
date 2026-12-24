@@ -204,6 +204,12 @@
         .equ  SRC_NET, 3                  # network device: a send or receive
                                           # has finished
 
+# A device that writes RAM has a RESET register, at the same offset from
+# its page's centre on each (detrytus platform.md, Resetting a device): any
+# write makes it forget what its driver gave it, and it reads 0 once it
+# has. The kernel resets a driver's device as the driver ends.
+        .equ  DEV_RESET, 21
+
 # The block device (detrytus platform.md, The block device): registers at
 # DISK_* from the centre of its page, physical page P_DISK; its driver,
 # the disk server, reaches them at V_DEVICE + PAGE * (SRC_DISK - 1). A
@@ -547,7 +553,7 @@
                                           # V_DEVICE + PAGE * (a1 - 1), until it
                                           # ends: 0; E_BUSY (another process drives
                                           # it), E_INVAL (no such source),
-                                          # E_PERM (a program file)
+                                          # E_PERM (a program file, a thread)
         .equ  SYS_ARM, 32                 # arm(source): let source a1 interrupt
                                           # once; that interrupt masks it again and
                                           # becomes a NOTE_IRQ notice. 0; E_PERM (the
@@ -799,7 +805,8 @@
                                           # entry to where the thread was, with
                                           # its registers and mask as the frame
                                           # at a1 keeps them; E_FAULT if it is not
-                                          # all in the caller's memory
+                                          # word-aligned or not all in the
+                                          # caller's memory
         # A signal frame, words from its address up: the registers as the
         # record keeps them (PCB_SP to PCB_T6, word k at PCB_ offset 3k),
         # then these.
@@ -1139,7 +1146,7 @@
                                           # caught signal or a stop ended the
                                           # wait: call again; E_IO from the
                                           # background with SIGTTIN ignored or
-                                          # blocked (consd.s, cn_ttin)
+                                          # blocked (tryst/consd/lib.tst)
         .equ  CN_WRITE,   1               # write(buffer, n): print n trytes from
                                           # the caller's memory: n; E_INVAL; or
                                           # if part of the buffer is not the

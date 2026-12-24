@@ -18,7 +18,7 @@
   races with anything else making files in the process).
 - **A program makes its own-use files with the mode it wants.** Any
   program inherits its caller's umask, setuid or not, so a file it
-  makes for its own use (passwd's `/etc/shadow.new`, an ssh key, the
+  makes for its own use (passwd's new `/etc/shadow`, an ssh key, the
   shell's `$(...)` file) is created with that mode, 0o600 for a private
   one, not chmodded to it afterwards: a chmod leaves a window, and a
   descriptor taken in it is checked only at open, so it outlives the

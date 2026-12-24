@@ -1,8 +1,8 @@
-// The kernel calls the Tryst servers share: the disk server (tryst/diskd)
-// and the network server (tryst/netd) name this crate with --crate
-// trysrv (tools/server.py). A call comes here once a second server needs
-// it as it is; what each makes in a way of its own stays in its sys.tst,
-// as its receive does, whose assembly is its own.
+// The kernel calls the Tryst servers share: the disk, network, pipe and
+// console servers (tryst/diskd, tryst/netd, tryst/piped, tryst/consd) name
+// this crate with --crate trysrv (tools/server.py). A call comes here once a second server
+// needs it as it is; what each makes in a way of its own stays in its
+// sys.tst, as its receive does, whose assembly is its own.
 //
 // Each call answers in a0 alone, so it is builtin::sys, in place. The
 // servers catch no signals, so none comes back with E_INTR.
@@ -11,6 +11,8 @@
 // their caller: it must be memory of the server's own that no Tryst value
 // is in. Tryst has no `unsafe fn` to say so.
 
+use layout::BRK_QUERY;
+use layout::SYS_BRK;
 use layout::SYS_COPYIN;
 use layout::SYS_COPYOUT;
 use layout::SYS_EXIT;
@@ -27,6 +29,12 @@ pub fn reply(who: Word, answer: Word) -> Word {
     // SAFETY: names no memory; a process that has gone is the kernel's to
     // refuse.
     unsafe { builtin::sys(SYS_REPLY, who, answer) }
+}
+
+// Answer process `who` 0, and two words more.
+pub fn reply_with(who: Word, first: Word, second: Word) {
+    // SAFETY: as reply's.
+    unsafe { builtin::sys(SYS_REPLY, who, 0, first, second) };
 }
 
 // Process `who`'s `n` trytes from `src` to `to`, here: 0, or a failure.
@@ -54,6 +62,19 @@ pub fn give(who: Word, handle: Word) -> Word {
 pub fn physical(at: Word) -> Word {
     // SAFETY: only looks the address up.
     unsafe { builtin::sys(SYS_PHYS, at) }
+}
+
+// Where the heap starts, with nothing in it yet.
+pub fn heap() -> Word {
+    // SAFETY: only asks.
+    unsafe { builtin::sys(SYS_BRK, BRK_QUERY) }
+}
+
+// Make the heap reach `end`: a failure if it is negative.
+pub fn grow(end: Word) -> Word {
+    // SAFETY: maps pages past the image, where nothing else is; the server
+    // never shrinks its heap.
+    unsafe { builtin::sys(SYS_BRK, end) }
 }
 
 pub fn getpid() -> Word {

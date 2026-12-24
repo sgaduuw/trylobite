@@ -76,11 +76,45 @@ def test_the_ip_server_is_described():
     assert ipd.stack_pages_symbol == "IP_STACK_PAGES"
 
 
+def test_the_pipe_server_is_described():
+    piped = server.SERVERS["piped"]
+    assert isinstance(piped, server.TrystServer)
+    assert piped.root == Path("tryst/piped/lib.tst")
+    assert piped.crates == {
+        "layout": Path("tryst/tryfs/layout.tst"),
+        "trysrv": Path("tryst/trysrv/lib.tst"),
+    }
+    assert piped.out == server.ROOT / "servers" / "piped" / "piped-tryst.s"
+    assert (piped.entry, piped.prefix) == ("pp$piped_main", "pp$")
+    assert piped.asm == (server.ROOT / "servers" / "piped" / "piped.s",)
+    assert piped.recursive == {}
+    assert piped.stack_pages_symbol is None
+    assert server.stack_budget(piped) == 9840
+
+
+def test_the_console_server_is_described():
+    consd = server.SERVERS["consd"]
+    assert isinstance(consd, server.TrystServer)
+    assert consd.root == Path("tryst/consd/lib.tst")
+    assert consd.crates == {
+        "layout": Path("tryst/tryfs/layout.tst"),
+        "trysrv": Path("tryst/trysrv/lib.tst"),
+    }
+    assert consd.out == server.ROOT / "servers" / "consd" / "consd-tryst.s"
+    assert (consd.entry, consd.prefix) == ("cn$consd_main", "cn$")
+    assert consd.asm == (server.ROOT / "servers" / "consd" / "consd.s",)
+    assert consd.recursive == {}
+    assert consd.stack_pages_symbol is None
+    assert server.stack_budget(consd) == 9840
+
+
 def test_each_server_panics_through_its_own_host():
     # One symbol table for the image: by its bare name, one server's panic
     # would jump to another's tryst_panic, an address where its own process
     # has other code.
-    assert {s.name for s in server.SERVERS.values()} == {"fsd", "diskd", "netd", "ipd"}
+    assert {s.name for s in server.SERVERS.values()} == {
+        "fsd", "diskd", "netd", "ipd", "piped", "consd"
+    }
     for s in server.SERVERS.values():
         text = s.out.read_text()  # conftest built it
         assert f"call  {s.prefix}tryst_panic\n" in text
