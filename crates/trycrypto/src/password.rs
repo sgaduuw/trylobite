@@ -6,7 +6,6 @@
 //! "adapted" alphabet). The rounds are each hash's own, so that a later
 //! default can be higher without the old hashes going bad.
 
-use alloc::string::String;
 use base64ct::{Base64Unpadded, Encoding};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
@@ -15,13 +14,12 @@ use subtle::ConstantTimeEq;
 pub const PREFIX: &str = "$pbkdf2-sha256$";
 /// Rounds of a new hash.
 pub const ROUNDS: u32 = 2000;
-const SALT: usize = 16;
+/// Bytes of a new hash's salt.
+pub const SALT: usize = 16;
 const KEY: usize = 32;
-
-fn ab64(src: &[u8], buf: &mut [u8; 64]) -> String {
-    let s = Base64Unpadded::encode(src, buf).unwrap_or("");
-    s.replace('+', ".")
-}
+/// The most a hash with a salt of SALT takes: the prefix, the rounds in
+/// at most 10 digits, a `$`, 22 characters of salt, a `$` and 43 of key.
+pub const HASH_MAX: usize = PREFIX.len() + 10 + 1 + 22 + 1 + 43;
 
 fn un_ab64<'a>(src: &str, buf: &'a mut [u8; 64]) -> Option<&'a [u8]> {
     let mut plain = [0u8; 88];
@@ -36,28 +34,32 @@ fn un_ab64<'a>(src: &str, buf: &'a mut [u8; 64]) -> Option<&'a [u8]> {
     Base64Unpadded::decode(s, buf).ok()
 }
 
-/// The hash of `password` with salt `salt` and `rounds` rounds.
-pub fn hash_with(password: &[u8], salt: &[u8], rounds: u32) -> String {
+/// The hash of `password` with salt `salt` and `rounds` rounds, put in
+/// `out`: its length. No heap, since the Tryst programs that call it
+/// (lib/tryst-password.rs) have one of their own.
+pub fn hash_with(password: &[u8], salt: &[u8; SALT], rounds: u32, out: &mut [u8; HASH_MAX]) -> usize {
     let mut key = [0u8; KEY];
     pbkdf2::pbkdf2_hmac::<Sha256>(password, salt, rounds, &mut key);
-    let mut buf = [0u8; 64];
-    let mut out = String::from(PREFIX);
     // In decimal, through trystd's Line rather than core::fmt; a u32
     // is at most 10 digits, so it is never cut.
     let mut digits = trystd::io::Line::new();
     digits.emit(rounds as usize);
-    out.push_str(core::str::from_utf8(digits.as_bytes()).unwrap_or(""));
-    out.push('$');
-    out.push_str(&ab64(salt, &mut buf));
-    out.push('$');
-    out.push_str(&ab64(&key, &mut buf));
-    out
-}
-
-/// A new hash of `password`: a fresh random salt, ROUNDS rounds.
-pub fn hash(password: &[u8]) -> String {
-    let salt: [u8; SALT] = trystd::random::array();
-    hash_with(password, &salt, ROUNDS)
+    let mut n = 0;
+    let mut add = |part: &[u8]| {
+        out[n..n + part.len()].copy_from_slice(part);
+        n += part.len();
+    };
+    let mut buf = [0u8; 64];
+    add(PREFIX.as_bytes());
+    add(digits.as_bytes());
+    add(b"$");
+    add(Base64Unpadded::encode(salt, &mut buf).unwrap_or("").as_bytes());
+    add(b"$");
+    add(Base64Unpadded::encode(&key, &mut buf).unwrap_or("").as_bytes());
+    for c in out[PREFIX.len()..n].iter_mut().filter(|c| **c == b'+') {
+        *c = b'.';
+    }
+    n
 }
 
 /// Whether `password` is the one `stored` was made from. Anything that

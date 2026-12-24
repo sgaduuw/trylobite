@@ -905,13 +905,29 @@ TRYST_CALLS = {
     "tst_sys2": "tryst-sys2.s",
     "tst_catch": "tryst-catch.s",
 }
+# The Rust it may call, translated for a program that calls one of its
+# `extern "C"` functions. Cryptography only, of which there is to be none of
+# our own.
+TRYST_RUST = ROOT / "lib" / "tryst-password.rs"
+
+
+def tryst_rust(binary: str, names: list[str], out: Path) -> None:
+    """Translate what the functions `names` of TRYST_RUST reach."""
+    roots = [word for name in names for word in ("--root", name)]
+    with rust_lock():
+        command = [binary, "ll", "--no-binary-float", *roots]
+        command += [*map(str, rust_ir(TRYST_RUST)), "-o", str(out)]
+        done = subprocess.run(command, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise FsError(done.stderr.strip())
 
 
 def tryst_host(binary: str, source: Path, work: Path) -> Path:
     """Compile a Tryst program in `work` and write the assembly file that
     makes a whole program of it: the layout, the start code, then the
     program, as `detrytus tryst --section` wrote it (detrytus
-    docs/tryst.md, section 28), and the TRYST_CALLS it makes."""
+    docs/tryst.md, section 28), and the TRYST_CALLS and TRYST_RUST it
+    calls."""
     layout = work / "layout.tst"
     layout.write_text(layout_module(L))
     body = work / "body.s"
@@ -924,6 +940,11 @@ def tryst_host(binary: str, source: Path, work: Path) -> Path:
     host = work / "host.s"
     calls = set(re.findall(r"\w+", body.read_text()))
     asked = [ROOT / "lib" / f for name, f in TRYST_CALLS.items() if name in calls]
+    names = re.findall(r'extern "C" fn (\w+)', TRYST_RUST.read_text())
+    if calls.intersection(names):
+        rust = work / "rust.s"
+        tryst_rust(binary, names, rust)
+        asked += [ROOT / "lib" / "tryst-rust.s", rust]
     parts = (LAYOUT, ROOT / "lib" / "tryst-start.s", *asked, body)
     host.write_text("".join(f'        .include "{part}"\n' for part in parts))
     return host

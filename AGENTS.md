@@ -204,13 +204,17 @@ pipe.
   the machine, its processes and the kernel's log (`os`), users and groups
   (`users`), the console's foreground (`console`) and its keys (`keys`), the clocks and the calendar
   (`time`), starting programs, waiting for them and their groups (`process`), signals (`signal`),
-  file name patterns (`pattern`)
+  file name patterns (`pattern`), and what logging in takes: a question at
+  the terminal (`prompt`), `/etc/shadow` (`shadow`), password hashes
+  (`password`) and a user's shell (`session`)
   (`bin/hello/main.tst` is a small one, `bin/ls/main.tst` a fuller one). `Vec`, `String`, `Box`, `print` and `write` are Tryst's
   own. `tools/fs.py` builds it with `detrytus tryst --section prog` and
   `lib/tryst-start.s`, with `lib/tryst-brk.s` if it uses the heap,
   `lib/tryst-write.s` if it uses the print forms, `lib/tryst-sys2.s`
   if it makes a call that answers in more than a0, and `lib/tryst-catch.s`
-  if it catches a signal, and gives it two crates,
+  if it catches a signal, and with the Rust that hashes passwords,
+  `lib/tryst-password.rs`, translated, if it calls that (`TRYST_RUST`),
+  and gives it two crates,
   `trystd` and `layout`, the numbers of `include/layout.s`. A program that
   keeps off the heap needs a page less.
   While a program is being ported its directory may have a `main.tst` and
@@ -243,7 +247,10 @@ pipe.
   our own:** hashing, ciphers, MACs, key exchange and signatures come
   from `crates/trycrypto`, which re-exports audited `no_std` crates
   (RustCrypto, dalek) pinned by its `Cargo.lock`; add a crate there,
-  with `default-features = false`, rather than writing one.
+  with `default-features = false`, rather than writing one. A Tryst
+  program has it too: `lib/tryst-password.rs` gives `trycrypto::password`
+  to `tryst/trystd/password.tst` as `extern "C"` functions, with no heap
+  and no system calls, as neither would be the Tryst program's own.
   `tools/fs.py` links trycrypto and `crates/tryssh` into a program
   whose source names them (`LIBRARIES`), builds those crates at
   opt-level z, and they are big: curve25519 alone is about 70,000

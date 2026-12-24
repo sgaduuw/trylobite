@@ -1004,7 +1004,8 @@ Its ids are whole words, as the kernel holds them (#223). A line of
 larger id is skipped. A field that is not UTF-8 on the disk, as one with a
 single character from U+0080 to U+00FF is not, is read with substitutes, and
 the line skipped if that field is its name, as two such names would read
-alike. The other fields and lines are read as they are.
+alike. The other fields and lines are read as they are. The programs in
+Tryst read a name as the trytes it is, whichever they are.
 `bin/id` and `bin/whoami` say who a process is.
 
 **Logging in.** Passwords are in `/etc/shadow`, a line per user,
@@ -1015,14 +1016,17 @@ random 16-byte salt from the kernel's `random` and 2,000 rounds; each
 hash keeps its rounds, so a later default can be higher. None of it is
 our own: `trycrypto::password` puts the RustCrypto crates' `pbkdf2`,
 `hmac` and `sha2` together, and compares in constant time with
-`subtle`. `tools/fs.py hash PASSWORD` makes the same hash on the host
+`subtle`. The programs, which are Tryst, are linked with it
+(`lib/tryst-password.rs`). A password is hashed as UTF-8, also one typed
+at the console with characters past ASCII; past U+4CE2 the console gives
+another character than the one typed. `tools/fs.py hash PASSWORD` makes the same hash on the host
 with Python's hashlib. An empty hash is no password; one that is not a
 hash (`*`, `!`) is an account no password opens. While `/etc/shadow` is
 there and cannot be read, no password opens any account, and no account
 counts as having none.
 
 - **`bin/login`** reads a name and a password, not echoed, checks
-  the hash, then becomes the user (`users::become_user`: their groups,
+  the hash, then becomes the user (`trystd::session`: their groups,
   as `/etc/group` lists them and their own, then their group and user
   ids, all three), goes to their home, sets `USER`, `LOGNAME`, `HOME`
   and `SHELL` and runs their shell. A user with no password needs
@@ -1036,7 +1040,7 @@ counts as having none.
   `tools/fs.py` makes them): anyone may change their own, giving the
   old password first if there is one, root anyone's. The file is
   written anew beside the old and renamed over it
-  (`users::set_shadow_hash`).
+  (`trystd::shadow`).
 - **`bin/su [-c COMMAND] [NAME]`**, setuid root too, becomes NAME (root
   if none) and runs their shell or `sh -c COMMAND`, asking for NAME's
   password unless root runs it. A user with no password cannot be

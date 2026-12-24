@@ -53,7 +53,11 @@ impl Cred {
 pub const NAME: Word = 0;
 pub const ID: Word = 2;
 pub const USER_GID: Word = 3;
+pub const HOME: Word = 5;
+pub const SHELL: Word = 6;
 pub const MEMBERS: Word = 3;
+
+const RETURN: Tryte = 13;
 
 // The text of /etc/passwd or /etc/group. A line counts if it is no comment
 // and its fields from 2 to `last` are ids.
@@ -104,8 +108,11 @@ impl Table {
     pub fn next(self, inout at: Word) -> Option[Row] {
         while at < self.text.len() {
             let rest = self.text[at..];
-            let row = Row { start: at, end: at + rest.position(fn(t) t == '\n').unwrap_or(rest.len()) };
-            at = row.end + 1;
+            let end = at + rest.position(fn(t) t == '\n').unwrap_or(rest.len());
+            // A return before it is no part of the last field, the shell.
+            let cut = if end > at && self.text[end - 1] == RETURN { 1 } else { 0 };
+            let row = Row { start: at, end: end - cut };
+            at = end + 1;
             if self.counts(row) {
                 return Some(row);
             }
