@@ -53,7 +53,9 @@
 #                  tryst/piped/tests.tst);
 #                  make -j runs the images side by side. And check that
 #                  every Rust test is carried or listed in
-#                  tryst/tryfs/STAGE3.md (tools/tryst-carried)
+#                  tryst/tryfs/STAGE3.md (tools/tryst-carried).
+#                  make tryst-test-long and make tryst-test-rest are its
+#                  two halves, a CI job each
 #   make tryst-escape check that tryst/tryfs/escape.tst is what
 #                  tools/escape-tst.rs writes (needs rustc)
 #   make clean     remove disk.img, kernel/trykern.s, servers/*/*-rust.s,

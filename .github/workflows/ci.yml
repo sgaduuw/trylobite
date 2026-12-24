@@ -70,7 +70,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/detrytus
-      - name: tryfs, fsd, diskd, netd and piped in Tryst
+      - name: This half of the Tryst tests
         # Each target's output held until it ends (GNU make 4), so the
         # images' runs do not interleave in the log.
         run: make -j4 --output-sync=target tryst-test-${{ matrix.half }}
