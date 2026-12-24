@@ -380,7 +380,8 @@ and `derive-debug` is held at its baseline like the others.
   crates directly and convert at their interface, so they are exempt
   from `int-binary` (`EXEMPT` in `tools/subset.py`):
   `kernel/rust/trykern/src/random.rs`, `crates/trycrypto/src/lib.rs`
-  and `crates/trycrypto/src/password.rs`. The rest of `trycrypto`, and
+  and `crates/trycrypto/src/password.rs`. So is `lib/tryst-password.rs`,
+  which hands the last one's bytes and lengths to Tryst. The rest of `trycrypto`, and
   every caller of it (`tryssh` included), follows the subset.
 - **The crates.io crates,** a known gap. `sha2`, `chacha20`, `poly1305`,
   `curve25519-dalek`, `ed25519-dalek`, `x25519-dalek`, `subtle`,
@@ -546,7 +547,8 @@ these are a floor. The counts for `ssh`, `sshd`, `ssh-keygen`, `passwd`,
 crates reach.
 
 **Per translation** (functions from `core`, from `alloc`, and all
-defined):
+defined), as counted then: `login`, `passwd`, `su`, `vi`, `sh` and
+`date` have since moved to Tryst.
 
 | | core | alloc | all |
 |---|---:|---:|---:|

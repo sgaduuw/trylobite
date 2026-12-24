@@ -210,7 +210,7 @@ def test_the_host_and_the_machine_agree_on_hashes():
     assert len(h.rsplit("$", 1)[1]) == 43  # 32 bytes, unpadded
 
 
-# --- text the machine's Rust cannot take for UTF-8 ----------------------------
+# --- text that is not UTF-8, or past a byte ------------------------------------
 
 # One tryte on the disk, 233: as a byte it begins a character and nothing
 # follows it.
@@ -276,14 +276,14 @@ def test_a_users_full_name_may_be_any_text(shell):
 
 
 @pytest.mark.parametrize("pad", range(4))
-def test_a_name_with_an_odd_character_is_no_ones(shell, pad):
-    # Such names would read alike, to the Rust: passwd is, and says whose
-    # password it changes. The next line with the id names it. The
-    # character before it is past a byte, and pad moves where both stand.
+def test_a_name_with_an_odd_character_is_read_whole(shell, pad):
+    # passwd says whose password it changes: the first line with the id
+    # names it, as it is. The character before the odd one is past a byte,
+    # and pad moves where both stand.
     odd = f"{'a' * 21}\u0161{E_ACUTE}{'b' * 9}"
     lines = "#" * pad + f"\n{odd}:x:1001:100::/:/bin/sh\nzoe:x:1001:100::/:/bin/sh\n"
     out = console(shell, "su zoe\npasswd\n", etc_init="", passwd=lines)
-    assert "Changing password for zoe\n" in out, out
+    assert f"Changing password for {odd}\n" in out, out
 
 
 def test_passwd_keeps_the_odd_lines_of_shadow(shell):
@@ -394,3 +394,215 @@ def test_a_hash_with_an_odd_character_opens_to_no_password(shell):
     line = f"{WIDE}:{E_ACUTE}:\n"
     out = console(shell, f"{WIDE}\n\n", disk=disk_of(WIDE, line))
     assert "Login incorrect" in out and "$ " not in out, out
+
+
+# Two and three bytes in UTF-8, at the ends of each; past U+2671 a tryte is
+# negative, and U+4CE2 is the last the console gives as itself.
+PAST_ASCII = ["h\u00e9", "\u0080\u07ff", "\u0800x", "\u2671\u2672", "\u4ce2"]
+
+
+@pytest.mark.parametrize("password", PAST_ASCII)
+def test_a_password_past_ascii_is_hashed_as_utf_8(shell, password):
+    # As the host hashes it, both ways: its hash opens, and passwd makes the
+    # same one. A password that differs only there does not open it.
+    on = bin_disk(
+        etc_init="login\n",
+        users=True,
+        passwd=ADA,
+        group=USERS_GROUP,
+        passwords={"ada": password},
+    )
+    other = password.translate({ord(c): ord(c) - 1 for c in password if c > "~"})
+    out = console(
+        shell,
+        f"ada\n{other}\nada\n{password}\npasswd\n{password}\n"
+        f"{password}!\n{password}!\nexit\n",
+        disk=on,
+    )
+    assert out == (
+        "login: ada\nPassword: \nLogin incorrect\nlogin: ada\nPassword: \n"
+        "$ passwd\nChanging password for ada\nCurrent password: \nNew password: \n"
+        "Retype new password: \npasswd: password changed\n$ exit\nlogin: \n"
+    ), out
+    text = Filesystem.load(on[0]).read("etc/shadow")
+    written = re.search(r"^ada:([^:]*)", text, re.M)[1]
+    salt = written.split("$")[3]
+    salt = base64.b64decode(salt.replace(".", "+") + "=" * (-len(salt) % 4))
+    assert len(salt) == 16
+    assert written == password_hash(password + "!", salt=salt, rounds=2000), written
+
+
+def test_each_new_hash_has_a_salt_of_its_own(shell):
+    on = bin_disk(etc_init="", users=True, passwd=ADA, group=USERS_GROUP)
+    console(shell, "passwd ada\npw\npw\npasswd\npw\npw\n", disk=on)
+    text = Filesystem.load(on[0]).read("etc/shadow")
+    salts = [x.split("$")[3] for x in text.splitlines() if "$" in x]
+    assert len(salts) == 2 and salts[0] != salts[1], text
+
+
+def test_the_keys_that_erase_take_back_characters(shell):
+    out = console(
+        shell,
+        "ax\x7f\u0161\x08da\nz\u267c\x7f\x7fsecret\nexit\n"
+        "zed\x15ada\nzed\x15secret\nexit\n",
+        passwords={"ada": "secret"},
+    )
+    back = "\b \b"
+    assert out == (
+        f"login: ax{back}\u0161{back}da\nPassword: \n$ exit\n"
+        f"login: zed{3 * back}ada\nPassword: \n$ exit\nlogin: \n"
+    ), out
+
+
+def test_a_prompt_left_with_ctrl_d_or_the_end_of_input(shell):
+    # Ctrl-D counts on an empty line alone, and at the password only ends
+    # the try.
+    out = console(shell, "a\x04da\n\x04zed\n\x04\x04", passwords={"ada": "secret"})
+    assert out == (
+        "login: ada\nPassword: \nLogin incorrect\n"
+        "login: zed\nPassword: \nLogin incorrect\nlogin: \n"
+    ), out
+
+
+def test_without_a_shadow_file_no_one_has_a_password(shell):
+    on = disk_with("")
+    made = Filesystem.load(on[0])
+    made.remove("etc/shadow")
+    made.save(on[0])
+    out = console(shell, "ada\nwhoami\nexit\nroot\npasswd -d ada\nexit\n", disk=on)
+    assert out == (
+        "login: ada\n$ whoami\nada\n$ exit\n"
+        "login: root\n$ passwd -d ada\npasswd: password changed\n$ exit\nlogin: \n"
+    ), out
+    assert Filesystem.load(on[0]).read("etc/shadow") == "ada:\n"
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (
+            "#c\nroot::1:2\nada:x:7:8:9\nada:y\nada",
+            "#c\nroot::1:2\nada::7:8:9\nada:y\nada\n",
+        ),
+        ("adam:x\nxada:x", "adam:x\nxada:x\nada:\n"),
+        ("root::\r\nada:x\r\n\n", "root::\r\nada:\n\n"),
+        ("ada", "ada:\n"),
+    ],
+    ids=["first", "none", "return", "bare"],
+)
+def test_passwd_changes_one_line_of_shadow(shell, before, after):
+    on = disk_with("", etc_init="")
+    made = Filesystem.load(on[0])
+    made.write("etc/shadow", before)
+    made.save(on[0])
+    out = console(shell, "passwd -d ada\n", disk=on)
+    assert "passwd: password changed\n" in out, out
+    assert Filesystem.load(on[0]).read("etc/shadow") == after
+
+
+def test_lines_that_end_with_a_return_read_as_the_others(shell):
+    on = disk_with(
+        "",
+        passwd=ADA.replace("\n", "\r\n"),
+        group=USERS_GROUP.replace("\n", "\r\n"),
+    )
+    made = Filesystem.load(on[0])
+    made.write("etc/shadow", made.read("etc/shadow").replace("\n", "\r\n"))
+    made.chmod("etc/shadow", 0o600)
+    made.save(on[0])
+    out = console(shell, "ada\nsecret\necho $SHELL.\nid\nexit\nroot\nexit\n", disk=on)
+    assert out == (
+        "login: ada\nPassword: \n$ echo $SHELL.\n/bin/sh.\n"
+        "$ id\nuid=1000(ada) gid=100(users) groups=100(users),50(staff)\n$ exit\n"
+        "login: root\n$ exit\nlogin: \n"
+    ), out
+
+
+WHOLE = password_hash("secret", salt=b"0123456789abcdef", rounds=5)
+
+
+@pytest.mark.parametrize(
+    "hash",
+    [
+        "$pbkdf2-sha256$0$MDEy$" + "A" * 43,  # no rounds
+        "$pbkdf2-sha256$5$MDEy$MDEy",  # a key too short
+        "$pbkdf2-sha256$5$MDEy",  # none
+        "$pbkdf2-sha256$x$MDEy$" + "A" * 43,
+        WHOLE + "$",
+        WHOLE[1:],
+        WHOLE + "\u0161",
+        "!" + WHOLE,
+    ],
+)
+def test_what_is_no_whole_hash_opens_to_no_password(shell, hash):
+    on = disk_of("eve", f"eve:{hash}\n")
+    out = console(shell, "eve\nsecret\neve\n\n", disk=on)
+    assert out == 2 * "login: eve\nPassword: \nLogin incorrect\n" + "login: \n", out
+
+
+def test_what_they_say_to_a_wrong_command_line(shell):
+    typed = {
+        "su -c": 2,
+        "su -x": 2,
+        "su ada bob": 2,
+        "su bob": 1,
+        "su ''": 1,
+        "su ada -c 'exit 5'": 5,
+        "su -c 'kill $$' ada": 1,
+        "passwd -x": 2,
+        "passwd ada bob": 2,
+        "passwd bob": 1,
+        "login ada": 2,
+        "login -s": 1,
+        "login -s bob": 1,
+        "su -c 'login -s ada' ada": 1,
+        "su -c login ada": 1,
+    }
+    said = {
+        "su bob": "su: no such user: bob\n",
+        "su ''": "su: no such user: \n",
+        "passwd bob": "passwd: no such user\n",
+        "su -c login ada": "login: must be run as root\n",
+    }
+    usage = {
+        "su": "usage: su [-c COMMAND] [NAME]\n",
+        "passwd": "usage: passwd [NAME], passwd -d NAME\n",
+        "login": "usage: login\n",
+    }
+    want = ""
+    for line, code in typed.items():
+        why = usage[line.split()[0]] if code == 2 else said.get(line, "")
+        want += f"$ {line}\n{why}sh: exit {code}\n"
+    out = console(shell, "".join(f"{line}\n" for line in typed), etc_init="")
+    assert out == want + "$ \n", out
+
+
+def test_a_user_with_no_home_or_shell_gets_the_usual_ones(shell):
+    on = disk_with(
+        "",
+        etc_init="",
+        passwd="eve:x:5:5:::\nzed:x:6:6::/none:/bin/none\n",
+    )
+    out = console(
+        shell,
+        "cd /etc\nsu -c 'echo $HOME $SHELL; pwd' eve\nsu zed\nlogin -s zed\n"
+        "login -s eve\npwd\nexit\n",
+        disk=on,
+    )
+    assert out == (
+        "$ cd /etc\n$ su -c 'echo $HOME $SHELL; pwd' eve\n/ /bin/sh\n/etc\n"
+        "$ su zed\nsu: cannot start /bin/none\nsh: exit 1\n"
+        "$ login -s zed\nlogin: cannot start /bin/none\nsh: exit 1\n"
+        "$ login -s eve\n$ pwd\n/\n$ exit\n$ \n"
+    ), out
+
+
+@pytest.mark.parametrize("own", [False, True])
+def test_a_user_in_many_groups_gets_as_many_as_there_is_room_for(shell, own):
+    # Their own first and once, listed in it or not, then the file's order:
+    # 9 in all (NGROUPS).
+    many = "".join(f"g{k}:x:{200 + k}:zed,ada\n" for k in range(12))
+    group = f"users:x:100:{'ada' if own else ''}\n" + many
+    out = console(shell, "su -c id ada\n", etc_init="", group=group)
+    listed = "".join(f",{200 + k}(g{k})" for k in range(8))
+    assert f"uid=1000(ada) gid=100(users) groups=100(users){listed}\n" in out, out

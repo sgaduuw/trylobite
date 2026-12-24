@@ -1,0 +1,53 @@
+# 2026-12-24 · Programs in Tryst: `login`, `passwd` and `su`
+
+The three programs that check a password are Tryst. What they share is in
+`tryst/trystd`: asking at the terminal (`prompt.tst`), `/etc/shadow`
+(`shadow.tst`), the hashes (`password.tst`), and becoming a user and
+running their shell (`session.tst`), which `login` and `su` each had a
+copy of.
+
+**The hash stays RustCrypto's, linked in.** Tryst has no SHA-256, and
+[there is no cryptography of our own](2026-11-28-logging-in.md). Eelco
+chose linking the Rust over writing it in Tryst. So
+`lib/tryst-password.rs` gives `trycrypto::password` to Tryst as two
+`extern "C"` functions, and `tools/fs.py` (`TRYST_RUST`) translates what
+those reach with `detrytus ll` and puts it before the program, only for a
+program that calls them. `sshd` checks with the same code.
+
+- **No heap and no system calls in that part.** Tryst has a heap of its
+  own over the same break, and Rust's calls go through words at `tp` that
+  a Tryst program does not set up. So `hash_with` writes to a buffer, and
+  the salt comes from the caller. Rust that needs either cannot be linked
+  in this way.
+- **`lib/rust-mem.s`** is the memory routines LLVM calls, out of
+  `lib/rust-start.s`, for both.
+- `ssh`, `ssh-keygen` and `sshd` could reach their cryptography the same
+  way. Not tried.
+
+**A password is hashed as UTF-8.** The Rust `login` hashed a character
+past ASCII, one tryte from the console, as a replacement character or as
+its number. So a hash `tools/fs.py` made of `hé` opened to nothing at
+the console (measured), and one that `passwd` made of it would not match
+the UTF-8 `ssh` sends (from the code). Now all agree, up to
+U+4CE2: past it the console gives another character. **A password with
+such a character set with the old `passwd` has to be set again.**
+
+**A user name is the trytes it is.** The Rust skipped a line of
+`/etc/passwd` whose name was not UTF-8, as two such names would have read
+alike. Tryst compares trytes, so such a user can log in.
+
+**Measured** (one hart, seed 1, clock 1,800,000,000; steps less the same
+boot without the command):
+
+| | Rust | Tryst |
+|---|---:|---:|
+| `su -c true ada`, by root | 585,199 | 526,254 |
+| a login, 5 rounds | 780,200 | 718,622 |
+| a login, 2,000 rounds | 48,238,793 | 48,177,877 |
+| `passwd ada`, by root | 48,329,793 | 48,288,417 |
+| image of `login`, trytes | 30,424 | 21,789 |
+| image of `passwd` | 26,375 | 19,641 |
+| image of `su` | 29,302 | 21,618 |
+
+43 sessions gave the same output from both: options, erase keys, damaged
+hashes, lines that end with a return, more groups than there is room for.

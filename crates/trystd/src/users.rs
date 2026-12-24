@@ -328,8 +328,8 @@ pub const SHADOW: &str = "/etc/shadow";
 /// which is no password and lets anyone in at the console.
 ///
 /// So that no line is missed, it is found by the name's very trytes, as
-/// `set_shadow_hash` finds it, and not by `lines`, which skips a name that
-/// is not text. A hash that is not text is one no password matches.
+/// passwd finds it (tryst/trystd/shadow.tst), and not by `lines`, which
+/// skips a name that is not text. A hash that is not text is one no password matches.
 pub fn shadow_hash(name: &str) -> io::Result<Option<String>> {
     let bytes = match crate::fs::read(SHADOW) {
         Ok(bytes) => bytes,
@@ -348,119 +348,7 @@ pub fn shadow_hash(name: &str) -> io::Result<Option<String>> {
     Ok(None)
 }
 
-/// Set user `name`'s password hash in /etc/shadow, adding a line for it
-/// if there is none: the file is written anew beside the old one, mode
-/// 600 and root's (a setuid program makes it, whose group is still its
-/// user's), and renamed over it, so that a reader sees one or the other.
-/// The other lines are kept as they are, UTF-8 or not.
-pub fn set_shadow_hash(name: &str, hash: &str) -> io::Result<()> {
-    let old = match crate::fs::read(SHADOW) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => return Err(e),
-    };
-    let mut text: Vec<u8> = Vec::new();
-    let mut done = false;
-    for line in old.split_inclusive(|&b| b == b'\n') {
-        let line = line.strip_suffix(b"\n").unwrap_or(line);
-        let mut fields = line.splitn(3, |&b| b == b':');
-        if !done && fields.next() == Some(name.as_bytes()) {
-            text.extend_from_slice(name.as_bytes());
-            text.push(b':');
-            text.extend_from_slice(hash.as_bytes());
-            if let Some(rest) = fields.nth(1) {
-                text.push(b':');
-                text.extend_from_slice(rest);
-            }
-            done = true;
-        } else {
-            text.extend_from_slice(line);
-        }
-        text.push(b'\n');
-    }
-    if !done {
-        text.extend_from_slice(name.as_bytes());
-        text.push(b':');
-        text.extend_from_slice(hash.as_bytes());
-        text.push(b'\n');
-    }
-    let new = "/etc/shadow.new";
-    let _ = crate::fs::remove_file(new);
-    // Made 600 from the start: a setuid caller's umask is its user's, so
-    // the default 0o666 would leave it open to them until the chmod, and
-    // a descriptor taken in that moment outlives the chmod. The chmod
-    // stays, to make it exactly 600 whatever the mask.
-    let mut f =
-        crate::fs::OpenOptions::new().write(true).create_new(true).mode(Word::new(0o600)).open(new)?;
-    crate::fs::set_permissions(new, crate::fs::Permissions::from_mode(Word::new(0o600)))?;
-    crate::fs::chown(new, Some(ROOT), Some(word::ROOT_GID))?;
-    io::Write::write_all(&mut f, &text)?;
-    drop(f);
-    crate::fs::rename(new, SHADOW)
-}
-
-/// Print `prompt` on standard output and read a line from standard
-/// input, as typed at the console or over a connection: echoed if `echo` (a
-/// name), not if not (a password, as Unix's getpass). Backspace erases,
-/// Ctrl-U the whole line, Ctrl-C drops it (an empty line). None at the
-/// end of the input, or Ctrl-D on an empty line.
-pub fn ask(prompt: &str, echo: bool) -> Option<String> {
-    const BS: u8 = 8;
-    const DEL: u8 = 127;
-    const CTRL_D: u8 = 4;
-    const CTRL_U: u8 = 21;
-    const CR: u8 = 13;
-    let out = |b: &[u8]| {
-        let _ = io::write_fd(sys::STDOUT, b);
-    };
-    out(prompt.as_bytes());
-    let mut line: Vec<u8> = Vec::new();
-    let mut key = [0u8; 1];
-    loop {
-        match io::read_fd(sys::STDIN, &mut key) {
-            Ok(1) => {}
-            _ => {
-                out(b"\n");
-                return None;
-            }
-        }
-        match key[0] {
-            CR | b'\n' => break,
-            CTRL_D if line.is_empty() => {
-                out(b"\n");
-                return None;
-            }
-            k if k == sys::CTRL_C as u8 => {
-                line.clear();
-                break;
-            }
-            BS | DEL => {
-                if line.pop().is_some() && echo {
-                    out(b"\x08 \x08");
-                }
-            }
-            CTRL_U => {
-                if echo {
-                    for _ in 0..line.len() {
-                        out(b"\x08 \x08");
-                    }
-                }
-                line.clear();
-            }
-            k if k >= b' ' => {
-                line.push(k);
-                if echo {
-                    out(&key);
-                }
-            }
-            _ => {}
-        }
-    }
-    out(b"\n");
-    Some(String::from_utf8_lossy(&line).into_owned())
-}
-
-/// Become `user` for good, as login and su do (root only, E_PERM): its
+/// Become `user` for good, as sshd does (root only, E_PERM): its
 /// groups (its own and those /etc/group lists it in) as the
 /// supplementary ones, its group and then its user id, all three each.
 pub fn become_user(user: &User) -> io::Result<()> {

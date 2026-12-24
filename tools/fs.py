@@ -905,13 +905,32 @@ TRYST_CALLS = {
     "tst_sys2": "tryst-sys2.s",
     "tst_catch": "tryst-catch.s",
 }
+# The Rust it calls, as TRYST_CALLS: the start of the names, and the file of
+# lib/ that has them, whose crates `libraries_used` finds. Cryptography only,
+# of which there is to be none of our own.
+TRYST_RUST = {"tst_password_": "tryst-password.rs"}
+
+
+def tryst_rust(binary: str, source: Path, out: Path) -> None:
+    """Translate the Rust a Tryst program calls: what its `extern "C"`
+    functions reach, with the program's own start code and heap left to
+    Tryst."""
+    names = re.findall(r'extern "C" fn (\w+)', source.read_text())
+    roots = [word for name in names for word in ("--root", name)]
+    with rust_lock():
+        command = [binary, "ll", "--no-binary-float", *roots]
+        command += [*map(str, rust_ir(source)), "-o", str(out)]
+        done = subprocess.run(command, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise FsError(done.stderr.strip())
 
 
 def tryst_host(binary: str, source: Path, work: Path) -> Path:
     """Compile a Tryst program in `work` and write the assembly file that
     makes a whole program of it: the layout, the start code, then the
     program, as `detrytus tryst --section` wrote it (detrytus
-    docs/tryst.md, section 28), and the TRYST_CALLS it makes."""
+    docs/tryst.md, section 28), and the TRYST_CALLS and TRYST_RUST it
+    calls."""
     layout = work / "layout.tst"
     layout.write_text(layout_module(L))
     body = work / "body.s"
@@ -924,6 +943,11 @@ def tryst_host(binary: str, source: Path, work: Path) -> Path:
     host = work / "host.s"
     calls = set(re.findall(r"\w+", body.read_text()))
     asked = [ROOT / "lib" / f for name, f in TRYST_CALLS.items() if name in calls]
+    for start, f in TRYST_RUST.items():
+        if any(name.startswith(start) for name in calls):
+            rust = work / f"{Path(f).stem}.s"
+            tryst_rust(binary, ROOT / "lib" / f, rust)
+            asked += [ROOT / "lib" / "tryst-rust.s", rust]
     parts = (LAYOUT, ROOT / "lib" / "tryst-start.s", *asked, body)
     host.write_text("".join(f'        .include "{part}"\n' for part in parts))
     return host
