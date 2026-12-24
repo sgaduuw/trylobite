@@ -25,7 +25,7 @@
 use crate::ipc;
 use crate::layout::*;
 use crate::proc::Proc;
-use crate::word::{Word, load, load_at, load_small_at, store_at};
+use crate::word::{Word, load, load_at, load_small_at, offset, store_at};
 
 /// A descriptor, by address.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -40,7 +40,7 @@ impl Desc {
 
     fn all(p: Proc) -> Descs {
         let at = Desc::of(p, 0).0;
-        Descs { at, end: at.wrapping_offset((NDESC * DESC) as isize) }
+        Descs { at, end: offset(at, NDESC * DESC) }
     }
 
     /// The server plus 1, or 0 when it names nothing.
@@ -116,7 +116,7 @@ impl Iterator for Descs {
             return None;
         }
         let d = Desc(self.at);
-        self.at = self.at.wrapping_offset(DESC as isize);
+        self.at = offset(self.at, DESC);
         Some(d)
     }
 }
