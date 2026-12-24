@@ -53,13 +53,6 @@ def function_labels(text: str, by_header: bool) -> set[str]:
     return {m[1] for m in under if m}
 
 
-def is_function(label: str, names: set[str], by_header: bool) -> bool:
-    """Whether a call or jump to label reaches a function, not one of the
-    function's own labels. Tryst's calls to the host's assembly are left out:
-    the stack leaves room for its largest frame (asm_leaf)."""
-    return label in names if by_header else True
-
-
 def own_labels(text: str, names: set[str]) -> dict[str, set[str]]:
     """The labels each function holds: those between its own and the next
     function's (its loops and its return, and the copies of what the
@@ -179,7 +172,9 @@ def functions(
                 pushed[current] = max(pushed.get(current, 0), n)
             frames[current] = first[current] + pushed.get(current, 0)
         m = re.search(r"\b(call|tail|j)\s+([\w$.]+)", line)
-        if m and is_function(m[2], names, by_header):  # a call or a jump to one
+        # A call or a jump to a function. Tryst's calls to the host's assembly
+        # are left out: the stack leaves room for its largest frame (asm_leaf).
+        if m and (not by_header or m[2] in names):
             calls[current].add(m[2])
         elif by_header:
             placed(line, m, current, held[current], external)

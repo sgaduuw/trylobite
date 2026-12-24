@@ -7,7 +7,7 @@ schedule:
         li    t1, ST_RUNNING
         bne   t0, t1, pick             # it blocked or exited
         mv    a0, s0                   # preempted or yielded: it can run
-        call  k$requeue               # again, after those ready (sched.tst)
+        call  k$requeue                # again, after those ready (sched.tst)
 
 # pick: run the next ready process after s0, any record: s0's turn last
 # (k$pick, tryst/kernel/sched.tst, which also wakes the
@@ -20,7 +20,6 @@ pick:
         add   t0, t0, t1
         lw    t1, 0(t0)
         bnez  t1, hart_leave
-        mv    a0, s0                   # the Tryst picks (sched.tst)
         call  k$pick
         beqz  a0, 1f
         mv    s0, a0                   # it is ST_RUNNING now
@@ -28,7 +27,7 @@ pick:
         sw    a0, PCB_SLICE(s0)        # which each resume arms until the
         sw    a1, PCB_SLICEH(s0)       # next pick, its calls included
         j     resume
-1:      call  k$stuck                 # nobody is ready: why?
+1:      call  k$stuck                  # nobody is ready: why?
         beqz  a0, idle                 # someone may yet wake
         li    t0, 1
         bne   a0, t0, 5f

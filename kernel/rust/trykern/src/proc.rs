@@ -7,11 +7,14 @@ use crate::kdata;
 use crate::layout::*;
 use crate::word::{Time, Word, load_at, load_small_at, store_at};
 
-/// The record's words for no alarm (`Proc::alarm`).
+/// The time that means no alarm (PCB_ALARM and PCB_ALARMH, both 0): never
+/// one a process waits for, as every time at or below 1 has come once the
+/// kernel runs (proc.tst, has_alarm).
 const NO_TIME: Time = Time { high: 0, low: 0 };
 
 /// A process's record, by address.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)] // tryst.rs hands it over as its address
 pub struct Proc(pub *mut u8);
 
 impl Proc {
