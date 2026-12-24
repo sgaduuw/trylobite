@@ -84,7 +84,7 @@ do its job.
 1. **Tryst, once it can do the job; Rust until then.** Each crate
    moves to Tryst when the stage it needs has landed. Until then Rust,
    for its safety. The servers still written in assembly (`init`,
-   `consd`, `piped`) go straight to Tryst, with no Rust
+   `consd`) go straight to Tryst, with no Rust
    version between (#226; decided 2026-12-23): the file server showed
    that a server can be Tryst, and a Rust port would be written twice.
 2. **Trice, where Rust is a poor fit but a compiler still beats hand
@@ -250,9 +250,9 @@ Roughly in order. Each pays off on its own before the next starts.
       `sort` and `ls`, and `grep`
       ([Programs in Tryst: grep, sort and ls](decisions/2026-12-23-programs-in-tryst-grep-sort-and-ls.md)).
       The other programs are to come, and so are the
-      servers: the IP server from its Rust, and `init`, `consd` and
-      `piped` from their assembly (#226), as the disk server and the
-      network server have (`tryst/diskd`, `tryst/netd`).
+      servers: the IP server from its Rust, and `init` and `consd`
+      from their assembly (#226), as the disk, network and pipe servers
+      have (`tryst/diskd`, `tryst/netd`, `tryst/piped`).
    4. **Kernel features:** named sections, signed pointers, the
       remaining `detrytus.*` builtins. The kernel moves.
    5. **The compiler in itself.** Tryst's compiler is ported to Tryst

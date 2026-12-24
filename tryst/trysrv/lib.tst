@@ -1,8 +1,8 @@
-// The kernel calls the Tryst servers share: the disk server (tryst/diskd)
-// and the network server (tryst/netd) name this crate with --crate
-// trysrv (tools/server.py). A call comes here once a second server needs
-// it as it is; what each makes in a way of its own stays in its sys.tst,
-// as its receive does, whose assembly is its own.
+// The kernel calls the Tryst servers share: the disk, network and pipe
+// servers (tryst/diskd, tryst/netd, tryst/piped) name this crate with
+// --crate trysrv (tools/server.py). A call comes here once a second server
+// needs it as it is; what each makes in a way of its own stays in its
+// sys.tst, as its receive does, whose assembly is its own.
 //
 // Each call answers in a0 alone, so it is builtin::sys, in place. The
 // servers catch no signals, so none comes back with E_INTR.
