@@ -73,20 +73,12 @@ pub fn ex(inout ed: Editor, typed: [Tryte]) {
     } else if word.same("q") {
         ed.say("No write since last change (add ! to override)");
     } else if word.same("$") {
-        let last = ed.text.last();
-        go(inout ed, last);
+        ed.go(ed.text.last());
     } else if word.len() > 0 {
-        match parse_word(word) {
-            Some(n) => go(inout ed, n - 1),
-            None => {
-                ed.say("Not an editor command: ");
-                ed.msg.append(cmd);
-            }
+        let digits = word.len() <= 9 && word.all(fn(t) t >= '0' && t <= '9');
+        match parse_word(if digits { word } else { "" }) {
+            Some(n) => ed.go(n - 1),
+            None => ed.msg = format("Not an editor command: {}", cmd),
         }
     }
-}
-
-fn go(inout ed: Editor, y: Word) {
-    ed.to_line(y);
-    ed.to_first_text();
 }

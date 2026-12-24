@@ -65,8 +65,8 @@ pub struct Editor {
     // An operator's motion is moving: the cursor may go past the line's
     // last character.
     pub oping: bool,
-    // Insert mode was left from this column by the last key.
-    pub left_insert: Option[Word],
+    // Insert mode was left by the last key: `at.x` and `want` before it.
+    pub left_insert: Option[(Word, Word)],
     pub quit: bool,
 }
 
@@ -137,6 +137,12 @@ impl Editor {
         self.set_x(self.first_text());
     }
 
+    // To the first text of line `y`.
+    pub fn go(inout self, y: Word) {
+        self.to_line(y);
+        self.to_first_text();
+    }
+
     pub fn first_text(self) -> Word {
         self.line().position(fn(t) t != ' ' && t != '\t').unwrap_or(0)
     }
@@ -150,12 +156,12 @@ impl Editor {
     pub fn key(inout self, key: Tryte) {
         if key < 0 {
             // The Escape that left insert mode was the start of this key's
-            // sequence: back to where it was typed.
-            let was = self.left_insert.take();
-            if let Some(x) = was {
+            // sequence: back to where it was typed. `.` does the same with
+            // both keys.
+            if let Some((x, want)) = self.left_insert.take() {
                 self.insert_mode();
-                self.set_x(x);
-                let _ = self.rec.pop();
+                self.at.x = x;
+                self.want = want;
             }
         } else {
             self.end_insert();

@@ -12,7 +12,7 @@ use ex::ex;
 use motion::is_letter;
 use motion::Kind;
 use motion::motion;
-use text::Pos;
+use motion::other_case;
 use trystd::keys::CTRL_B;
 use trystd::keys::CTRL_C;
 use trystd::keys::CTRL_F;
@@ -93,13 +93,13 @@ pub fn run_keys(inout ed: Editor) {
         }
         arg = keys[i + 1];
     }
+    ed.msg.clear();
     if m == '/' || m == '?' {
         ed.mode = Mode::Command(m);
         ed.cmd.truncate(0);
         return;
     }
     ed.keys.truncate(0);
-    ed.msg.clear();
     let given = if n1 == 0 && n2 == 0 { 0 } else { (n1.max(1) * n2.max(1)).min(COUNT_MAX) };
     let n = given.max(1);
     // Some commands are an operator and a motion.
@@ -118,8 +118,8 @@ pub fn run_keys(inout ed: Editor) {
         }
     };
     if op != 0 {
-        operate(inout ed, op, m, arg, n, given);
-    } else if motion(inout ed, m, arg, n, given) == Kind::No {
+        operate(inout ed, op, m, arg, given);
+    } else if motion(inout ed, m, arg, given) == Kind::No {
         command(inout ed, m, arg, n);
     }
     let change = if op != 0 { op != 'y' } else { holds("rJpP~", m) };
@@ -137,7 +137,7 @@ fn command(inout ed: Editor, m: Tryte, arg: Tryte, n: Word) {
                 over(inout ed, n, true, fn(_t) arg);
             }
         }
-        '~' => over(inout ed, n, false, swap_case),
+        '~' => over(inout ed, n, false, fn(t) if is_letter(t) { other_case(t) } else { t }),
         'J' => {
             save(inout ed);
             for _ in 0..(n - 1).max(1) {
@@ -211,16 +211,6 @@ fn over[F: Fn(Tryte) -> Tryte](inout ed: Editor, n: Word, on_last: bool, f: F) {
     ed.set_x(if on_last { end - 1 } else { end });
 }
 
-fn swap_case(t: Tryte) -> Tryte {
-    if !is_letter(t) {
-        t
-    } else if t >= 'a' {
-        t - 32
-    } else {
-        t + 32
-    }
-}
-
 fn insert_at(inout ed: Editor, x: Word) {
     save(inout ed);
     ed.insert_mode();
@@ -231,7 +221,7 @@ fn insert_at(inout ed: Editor, x: Word) {
 fn open_line(inout ed: Editor, y: Word) {
     save(inout ed);
     ed.text.lines.insert(y, Vec::new());
-    ed.at = Pos { y: y, x: 0 };
+    ed.at.y = y;
     ed.insert_mode();
     ed.set_x(0);
 }

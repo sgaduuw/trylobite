@@ -23,16 +23,13 @@ impl Editor {
     // Read the file `name` in, or start it empty when there is none.
     pub fn load(inout self, name: [Tryte]) -> Result[(), Word] {
         self.name = String::of(name);
+        self.quoted_name();
         match read_file(name) {
             Ok(all) => {
                 self.text = Text::of(all[..]);
-                self.quoted_name();
                 write(inout self.msg, " {}L, {}B", self.text.lines.len(), all.len());
             }
-            Err(E_NOENT) => {
-                self.quoted_name();
-                self.msg.append(" [New]");
-            }
+            Err(E_NOENT) => self.msg.append(" [New]"),
             Err(e) => return Err(e),
         }
         Ok(())
@@ -40,9 +37,8 @@ impl Editor {
 
     // The message: the file's name.
     pub fn quoted_name(inout self) {
-        self.say("\"");
-        self.msg.append(if self.name.is_empty() { "[No Name]" } else { self.name.as_str() });
-        self.msg.append("\"");
+        let name = String::of(if self.name.is_empty() { "[No Name]" } else { self.name.as_str() });
+        self.msg = format("\"{}\"", name);
     }
 
     // Write the text to `to`, or to the file's own name when that is empty.
@@ -58,8 +54,7 @@ impl Editor {
         let name = String::of(if to.len() == 0 { self.name.as_str() } else { to });
         let all = self.text.whole();
         if let Err(e) = write_file(name.as_str(), all[..]) {
-            self.say(name.as_str());
-            self.msg.append(": ");
+            self.msg = format("{}: ", name);
             error::say(inout self.msg, e);
             return false;
         }
@@ -69,8 +64,7 @@ impl Editor {
             self.undo[..].for_each_mut(fn(s) s.changed = true);
             self.redo[..].for_each_mut(fn(s) s.changed = true);
         }
-        self.msg.clear();
-        write(inout self.msg, "\"{}\" {}L, {}B written", name, self.text.lines.len(), all.len());
+        self.msg = format("\"{}\" {}L, {}B written", name, self.text.lines.len(), all.len());
         true
     }
 }

@@ -20,10 +20,10 @@ pub fn insert_key(inout ed: Editor, key: Tryte) {
     let p = ed.at;
     match key {
         ESC | CTRL_C => {
+            ed.left_insert = Some((p.x, ed.want));
             ed.mode = Mode::Normal;
             ed.msg.clear();
             ed.set_x(p.x - 1);
-            ed.left_insert = Some(p.x);
         }
         CR => {
             let rest = ed.text.split(p);

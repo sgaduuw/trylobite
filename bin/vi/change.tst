@@ -57,22 +57,21 @@ pub fn undo(inout ed: Editor, redo: bool) -> bool {
 
 // Operator `op` (d, c or y) over what motion `m` moves across, or over `n`
 // whole lines when `m` is the operator again (dd, cc, yy).
-pub fn operate(inout ed: Editor, op: Tryte, m: Tryte, arg: Tryte, n: Word, given: Word) {
+pub fn operate(inout ed: Editor, op: Tryte, m: Tryte, arg: Tryte, given: Word) {
     let start = ed.at;
     let kind = if m == op {
-        ed.at.y = (start.y + n - 1).min(ed.text.last());
+        ed.at.y = (start.y + given.max(1) - 1).min(ed.text.last());
         Kind::Lines
     } else {
         // cw changes the word, not the blanks after it, as ce does.
-        let to_end = op == 'c' && m == 'w' && class(ed.text.at(start)) != Class::Blank;
+        let to_end = op == 'c' && m == 'w' && class(ed.text, start) != Class::Blank;
         ed.oping = true;
-        let kind = motion(inout ed, if to_end { 'e' } else { m }, arg, n, given);
+        let kind = motion(inout ed, if to_end { 'e' } else { m }, arg, given);
         ed.oping = false;
         kind
     };
     let to = replace(inout ed.at, start);
-    let a = if to < start { to } else { start };
-    let b = if to < start { start } else { to };
+    let (a, b) = if to < start { (to, start) } else { (start, to) };
     match kind {
         Kind::No => ed.say("Unknown command"),
         Kind::Fail => {}
@@ -121,16 +120,14 @@ fn take_piece(inout ed: Editor, op: Tryte, a: Pos, end: Pos) {
         ed.yank = ed.text.copy(a, b);
         ed.yank_lines = false;
     }
+    ed.at.y = a.y; // where u comes back to
     if op == 'c' || (op == 'd' && some) {
         save(inout ed);
-        if some {
-            ed.text.cut(a, b);
-        }
+        ed.text.cut(a, b);
     }
     if op == 'c' {
         ed.insert_mode();
     }
-    ed.at.y = a.y;
     ed.set_x(a.x);
 }
 
@@ -142,8 +139,7 @@ pub fn put(inout ed: Editor, after: bool) {
         for k in 0..ed.yank.len() {
             ed.text.lines.insert(first + k, Vec::of(ed.yank[k][..]));
         }
-        ed.at.y = first;
-        ed.to_first_text();
+        ed.go(first);
         return;
     }
     let x = if after { ed.at.x + 1 } else { ed.at.x }.min(ed.line().len());

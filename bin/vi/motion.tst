@@ -4,6 +4,7 @@ use editor::Editor;
 use editor::FAR;
 use search::search;
 use text::Pos;
+use text::Text;
 use trystd::keys::CR;
 use trystd::keys::CTRL_B;
 use trystd::keys::CTRL_D;
@@ -32,8 +33,13 @@ pub enum Kind {
 #[derive(Copy, Clone, Eq)]
 pub enum Class { Blank, Word, Other }
 
-// Everything past ASCII counts as a letter.
-pub fn class(t: Tryte) -> Class {
+// The class of what is at `p`. Everything past ASCII counts as a letter, so
+// both trytes of a character past 9,841, the first of them below 0.
+pub fn class(text: Text, p: Pos) -> Class {
+    if p.x > 0 && text.at(Pos { y: p.y, x: p.x - 1 }) < 0 {
+        return Class::Word;
+    }
+    let t = text.at(p);
     match t {
         ' ' | '\t' => Class::Blank,
         '0'..='9' | '_' => Class::Word,
@@ -47,7 +53,8 @@ pub fn is_letter(t: Tryte) -> bool {
 
 // Move as motion `m` (with its character `arg`) does, `n` times; `given` is
 // the count as typed, 0 for none.
-pub fn motion(inout ed: Editor, m: Tryte, arg: Tryte, n: Word, given: Word) -> Kind {
+pub fn motion(inout ed: Editor, m: Tryte, arg: Tryte, given: Word) -> Kind {
+    let n = given.max(1);
     match m {
         'h' | CTRL_H => ed.set_x(ed.at.x - n),
         'l' | ' ' => ed.set_x(ed.at.x + n),
@@ -105,26 +112,19 @@ fn line_motion(inout ed: Editor, m: Tryte, arg: Tryte, n: Word, given: Word) -> 
             ed.top = (ed.top - page).max(0);
             ed.to_line(ed.at.y.min(ed.top + rows - 1));
         }
-        '+' | CR => {
-            ed.to_line(ed.at.y + n);
-            ed.to_first_text();
-        }
-        '-' => {
-            ed.to_line(ed.at.y - n);
-            ed.to_first_text();
-        }
+        '+' | CR => ed.go(ed.at.y + n),
+        '-' => ed.go(ed.at.y - n),
         'G' | 'g' => {
             if m == 'g' && arg != 'g' {
                 return Kind::No;
             }
-            ed.to_line(if given > 0 {
+            ed.go(if given > 0 {
                 given - 1
             } else if m == 'G' {
                 ed.text.last()
             } else {
                 0
             });
-            ed.to_first_text();
         }
         _ => return Kind::No,
     }
@@ -146,15 +146,15 @@ fn repeat[F: Fn(Editor) -> Pos](inout ed: Editor, n: Word, step: F) {
 // `w`: the next word's start. An empty line is a word.
 fn word_forward(ed: Editor) -> Pos {
     let mut p = ed.at;
-    let c = class(ed.text.at(p));
+    let c = class(ed.text, p);
     while let Some(q) = ed.text.next(p) {
         let same_line = q.y == p.y;
         p = q;
-        if !same_line || class(ed.text.at(p)) != c {
+        if !same_line || class(ed.text, p) != c {
             break;
         }
     }
-    while class(ed.text.at(p)) == Class::Blank && !ed.text.lines[p.y].is_empty() {
+    while class(ed.text, p) == Class::Blank && !ed.text.lines[p.y].is_empty() {
         match ed.text.next(p) {
             Some(q) => p = q,
             None => break,
@@ -168,12 +168,12 @@ fn word_back(ed: Editor) -> Pos {
     let mut p = ed.at;
     while let Some(q) = ed.text.prev(p) {
         p = q;
-        if class(ed.text.at(p)) != Class::Blank || ed.text.lines[p.y].is_empty() {
+        if class(ed.text, p) != Class::Blank || ed.text.lines[p.y].is_empty() {
             break;
         }
     }
-    let c = class(ed.text.at(p));
-    while c != Class::Blank && p.x > 0 && class(ed.text.at(Pos { y: p.y, x: p.x - 1 })) == c {
+    let c = class(ed.text, p);
+    while c != Class::Blank && p.x > 0 && class(ed.text, Pos { y: p.y, x: p.x - 1 }) == c {
         p.x -= 1;
     }
     p
@@ -184,18 +184,18 @@ fn word_end(ed: Editor) -> Pos {
     let mut p = ed.at;
     while let Some(q) = ed.text.next(p) {
         p = q;
-        if class(ed.text.at(p)) != Class::Blank {
+        if class(ed.text, p) != Class::Blank {
             break;
         }
     }
-    let c = class(ed.text.at(p));
-    while c != Class::Blank && class(ed.text.at(Pos { y: p.y, x: p.x + 1 })) == c {
+    let c = class(ed.text, p);
+    while c != Class::Blank && class(ed.text, Pos { y: p.y, x: p.x + 1 }) == c {
         p.x += 1;
     }
     p
 }
 
-fn other_case(t: Tryte) -> Tryte {
+pub fn other_case(t: Tryte) -> Tryte {
     if t >= 'a' { t - 32 } else { t + 32 }
 }
 
@@ -205,10 +205,7 @@ fn find_char(inout ed: Editor, kind: Tryte, c: Tryte, n: Word, again: bool) -> K
     let step = if kind == 'f' || kind == 't' { 1 } else { -1 };
     let short = if kind == 't' || kind == 'T' { step } else { 0 };
     let len = ed.line().len();
-    let mut x = ed.at.x;
-    if again {
-        x += short;
-    }
+    let mut x = ed.at.x + if again { short } else { 0 };
     for _ in 0..n {
         x += step;
         while x >= 0 && x < len && ed.line()[x] != c {

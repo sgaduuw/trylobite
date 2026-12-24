@@ -14,8 +14,8 @@ sees the rest.
 - With nothing typed yet, the Escape also dropped the insert's undo copy
   and its mark of a change, and that was not taken back. So `i`, an arrow,
   some text, Escape and `:q` quit without a word, the text lost. An insert
-  is now over at the next key that is not the rest of a sequence. The
-  Escape is no longer among the keys that `.` repeats, either.
+  is now over at the next key that is not the rest of a sequence. Up and
+  Down in an insert keep the column they started from, too.
 - `O` after an Escape was taken for the start of a sequence, so Escape and
   `O`, to open a line above, lost the `O` and the character after it.
   Terminals send `ESC O A` for an arrow only in application mode, which vi

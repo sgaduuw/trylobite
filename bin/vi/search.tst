@@ -3,7 +3,6 @@
 
 use editor::Editor;
 use editor::FAR;
-use text::Pos;
 
 // Where the pattern matches line `y`: the first place from `start` on, or
 // with `back` the last, before `to` both ways.
@@ -62,13 +61,12 @@ pub fn search(inout ed: Editor, back: bool) -> bool {
                     "search hit BOTTOM, continuing at TOP"
                 });
             }
-            ed.at = Pos { y: y, x: x };
+            ed.at.y = y;
             ed.set_x(x);
             return true;
         }
         y = (y + step) % n;
     }
-    ed.say("Pattern not found: ");
-    ed.msg.append(ed.pattern[..]);
+    ed.msg = format("Pattern not found: {}", ed.pattern[..]);
     false
 }

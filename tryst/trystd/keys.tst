@@ -18,10 +18,11 @@ pub const CTRL_U: Tryte = 21;
 pub const ESC: Tryte = 27;
 pub const DEL: Tryte = 127;
 
+// The arrows, in the order of their sequences' last characters, A to D.
 pub const UP: Tryte = -1;
 pub const DOWN: Tryte = -2;
-pub const LEFT: Tryte = -3;
-pub const RIGHT: Tryte = -4;
+pub const RIGHT: Tryte = -3;
+pub const LEFT: Tryte = -4;
 pub const HOME: Tryte = -5;
 pub const END: Tryte = -6;
 pub const DELETE: Tryte = -7;
@@ -78,27 +79,28 @@ impl Input {
         let mut n = 0; // the last parameter
         loop {
             let t = self.read()?;
-            match t {
-                '0'..='9' => n = n * 10 + (t - '0') as Word,
-                ';' => n = 0,
-                'A' => return Some(UP),
-                'B' => return Some(DOWN),
-                'C' => return Some(RIGHT),
-                'D' => return Some(LEFT),
-                'H' => return Some(HOME),
-                'F' => return Some(END),
-                '~' => {
-                    return Some(match n {
-                        1 | 7 => HOME,
-                        3 => DELETE,
-                        4 | 8 => END,
-                        5 => PAGE_UP,
-                        6 => PAGE_DOWN,
-                        _ => OTHER,
-                    });
+            return Some(match t {
+                '0'..='9' => {
+                    n = n * 10 + (t - '0') as Word;
+                    continue;
                 }
-                _ => return Some(OTHER),
-            }
+                ';' => {
+                    n = 0;
+                    continue;
+                }
+                'A'..='D' => UP - (t - 'A'),
+                'H' => HOME,
+                'F' => END,
+                '~' => match n {
+                    1 | 7 => HOME,
+                    3 => DELETE,
+                    4 | 8 => END,
+                    5 => PAGE_UP,
+                    6 => PAGE_DOWN,
+                    _ => OTHER,
+                },
+                _ => OTHER,
+            });
         }
     }
 }
