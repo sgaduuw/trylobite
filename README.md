@@ -408,7 +408,8 @@ of it:
 trylobite works and is still growing. It has never run on hardware,
 because the machine exists only as a specification and its emulator.
 
-The kernel is partly detrytus assembly and partly Rust. The programs on
+The kernel is partly detrytus assembly, partly Rust and, where the port
+has reached, partly Tryst. The programs on
 the disk are Rust or, most of those in `/bin`, **Tryst**, detrytus's own
 language. There is no Rust compiler for the machine
 as such: Rust is compiled as usual to LLVM's intermediate code, and
@@ -440,7 +441,7 @@ SSH keys.
 
 | Path | Contents |
 |------|----------|
-| `kernel/` | the kernel: assembly for traps, scheduling, locks and the process table, and `kernel/rust/trykern`, its Rust part |
+| `kernel/` | the kernel: assembly for traps, scheduling, locks and the process table, and `kernel/rust/trykern`, its Rust part (its Tryst part is `tryst/kernel`) |
 | `firmware/` | the first code to run, which hands over to the kernel |
 | `include/` | shared constants: memory map, system calls, error numbers, service protocols |
 | `servers/` | the programs built into the kernel image that run the system, one directory each: the file, disk, console, pipe, network and IP servers, and `init` |

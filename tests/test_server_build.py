@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from tools import server
-from tools.kernel import BuildError
+from tools.build import BuildError
 
 
 def test_the_file_server_is_described():
@@ -22,7 +22,7 @@ def test_the_file_server_is_described():
         server.ROOT / "servers" / "fsd" / f
         for f in ("fsd.s", "fs_sum.s", "fs_find.s", "fs_tryst.s", "fs_tcopy.s")
     )
-    assert fsd.recursive == {"Fs.walk$": 8}
+    assert fsd.recursive == {("Fs.walk$",): 8}
     assert fsd.stack_pages_symbol == "FS_STACK_PAGES"
 
 

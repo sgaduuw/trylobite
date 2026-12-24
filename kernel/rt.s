@@ -1,6 +1,6 @@
-# What the kernel's Rust (kernel/rust/trykern, built into kernel/trykern.s
-# by tools/kernel.py) calls that Rust does not write itself: abort, which a
-# panic ends in, and the memory routines LLVM calls by name. Each tryte is
+# What the kernel's compiled code calls that its compilers do not write:
+# where a panic ends, for the Rust (kernel/rust/trykern) and the Tryst
+# (tryst/kernel), and the memory routines LLVM calls by name. Each tryte is
 # copied as it is, so these serve code points (up to 9,841) as well as
 # bytes.
 
@@ -9,6 +9,24 @@ abort:  la    gp, kgp
         la    sp, kstack_top
         la    a0, msg_rpanic
         call  kputs
+        li    a0, 99
+        j     halt
+
+# k$tryst_panic(message, length): a panic in the kernel's Tryst (tryst/kernel),
+# a failed check of its own among them, is a kernel panic too, and says
+# what failed.
+k$tryst_panic:
+        la    gp, kgp
+        la    sp, kstack_top
+        mv    s0, a0
+        mv    s1, a1
+        la    a0, msg_tpanic
+        call  kputs
+        mv    a0, s0
+        mv    a1, s1
+        call  kputs_upto               # no message is empty
+        li    a0, '\n'
+        call  kputc
         li    a0, 99
         j     halt
 

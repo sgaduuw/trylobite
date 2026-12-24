@@ -135,6 +135,40 @@ SPIN = """
         li    a0, 0"""
 
 
+def next_load(old: int, exp: int, runnable: int) -> int:
+    """An average that keeps `exp` of itself, one LOAD_PERIOD later (Unix's
+    calc_load): rounded up while it climbs, else down."""
+    one = L["LOAD_ONE"]
+    up = one - 1 if runnable * one > old else 0
+    return (old * exp + runnable * one * (one - exp) + up) // one
+
+
+def test_load_averages_fall_while_nothing_runs():
+    # Init spins through three samples (at 0 and after two periods) and
+    # sleeps through three more. The pick that wakes it takes those at once:
+    # two of no load, and the last of init, ready again.
+    period = L["LOAD_PERIOD"]
+    program = report(
+        SPIN.format(until=2 * period + L["QUANTUM"] + 1000),
+        f"""
+        li    a1, {5 * period + 1000}
+        li    a2, 0
+        li    a0, SYS_SLEEP
+        sys""",
+        info(),
+        *(word("info", f"SI_LOAD{m}") for m in (1, 5, 15)),
+        data=WORDS,
+    )
+    loads = said(run(program, max_steps=25_000_000))[-3:]
+    expected = [0, 0, 0]
+    for runnable in (1, 1, 1, 0, 0, 1):
+        expected = [
+            next_load(old, L[f"LOAD_EXP{m}"], runnable)
+            for old, m in zip(expected, (1, 5, 15), strict=True)
+        ]
+    assert loads == expected
+
+
 def test_load_averages_follow_the_processes_ready_or_running():
     # One process runs throughout: each LOAD_PERIOD the averages move a
     # share towards 1, the 1-minute one fastest (Unix's calc_load). It
@@ -152,9 +186,7 @@ def test_load_averages_follow_the_processes_ready_or_running():
     loads = [0, 0, 0]
     for _ in range(5):  # at time 0 and after each of four periods
         for k, e in enumerate(("LOAD_EXP1", "LOAD_EXP5", "LOAD_EXP15")):
-            exp, old = L[e], loads[k]
-            up = one - 1 if one > old else 0
-            loads[k] = (old * exp + one * (one - exp) + up) // one
+            loads[k] = next_load(loads[k], L[e], 1)
     assert [load1, load5, load15] == loads
     assert 0.3 < load1 / one < 0.4 and load15 < load5 < load1
 
@@ -572,6 +604,22 @@ def test_an_alarm_set_by_a_busy_process_rings_on_time():
     assert busy - calm < L["QUANTUM"] // 4, (calm, busy)
 
 
+def test_a_process_is_on_the_sleepers_list_once_however_often_it_sets_its_alarm():
+    # The list has a word for each slot of the process table, and the run
+    # queue comes right after it: a program that sets its alarm again and
+    # again must not grow the one into the other.
+    alarm = """
+        li    a1, 1000000000
+        li    a2, 0                    # the time's high word
+        li    a3, ALARM_NOTICE
+        li    a0, SYS_ALARM
+        sys"""
+    result = run(report(alarm, alarm, alarm))
+    assert said(result) == [0, 0, 0]
+    at = result.image.labels["nsleep"] + result.image.symbols["KOFF"]
+    assert result.words([at]) == [1]
+
+
 def test_sleep_waits_for_the_clock_and_is_not_a_deadlock():
     # The only process sleeps: nothing runs or waits for anything else,
     # which without sleep in the kernel's reckoning would read as stuck.
@@ -636,6 +684,45 @@ def test_a_sleeper_can_be_killed():
     result = run(init, sleeper)
     assert result.code_of(0) == L["WAIT_KILLED"]
     assert "process 1 killed" in result.console
+
+
+def test_a_killed_sleepers_slot_leaves_the_sleepers_list_with_it():
+    # Each child is killed asleep, so its record stays on the list until its
+    # slot is taken again. More children than the table has slots: the list,
+    # a word a slot with the run queue right after it, holds each slot once.
+    init = f"""
+        .gp   USER_GP
+        li    s1, {L["NPROC"] + 5}
+1:      li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s0, a0
+        li    a0, SYS_YIELD            # let it fall asleep
+        sys
+        li    a0, SYS_KILL
+        li    a3, SIGKILL
+        mv    a1, s0
+        li    a2, FOR_SELF
+        sys
+        li    a0, SYS_WAIT
+        mv    a1, s0
+        sys
+        addi  s1, s1, -1
+        bnez  s1, 1b
+        li    a0, SYS_EXIT
+        li    a1, 0
+        sys
+"""
+    sleeper = """
+        li    a1, 1000000000000
+        li    a2, 0                    # the time's high word
+        li    a0, SYS_SLEEP
+        sys
+"""
+    result = run(init, sleeper, harts=1, max_steps=60_000_000)
+    assert result.code_of(0) == 0, result.console[-300:]
+    at = result.image.labels["nsleep"] + result.image.symbols["KOFF"]
+    assert result.words([at]) == [L["NPROC"] - 1]  # every slot but init's
 
 
 # --- kill ----------------------------------------------------------------------

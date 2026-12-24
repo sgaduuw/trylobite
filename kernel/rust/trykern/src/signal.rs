@@ -143,6 +143,13 @@ pub fn post(sp: Proc, sig: Word) -> Word {
     act_on(sp, sig)
 }
 
+/// post for the Tryst part (sched.tst: an alarm that rings as SIGALRM),
+/// which has no use for the result.
+#[unsafe(no_mangle)]
+pub extern "C" fn rk_post(p: *mut u8, sig: i32) {
+    post(Proc(p), sig as Word);
+}
+
 /// post's work once a stop and a continue have undone each other: end or
 /// stop process `sp` if a thread lets signal `sig` in and that is what it
 /// does, else leave it waiting, and see that a thread that lets it in

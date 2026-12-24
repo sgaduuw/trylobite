@@ -30,6 +30,10 @@
         .include "../kernel/harts.s"
         .include "../kernel/rt.s"
 
+        # The Tryst part (tools/kernel.py builds it), code and data both in this
+        # section: so before kernel/data.s, which changes to its own.
+        .include "../kernel/kernel-tryst.s"
+
         .include "../kernel/data.s"
         # The Rust part (tools/kernel.py builds it): its code goes on in the
         # kernel section, its data at the end of the data section.

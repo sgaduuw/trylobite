@@ -218,6 +218,36 @@ def test_an_alarm_can_send_sigalrm():
     assert said(result) == [1, L["WAIT_KILLED"], L["SIGALRM"]]
 
 
+def test_a_threads_alarm_sends_sigalrm_to_its_process():
+    # The process catches it: sent to the thread's own record, which has no
+    # actions, it would end the thread.
+    handler = """
+t_main: csrr  a1, time
+        addi  a1, a1, 2000
+        li    a2, 0                    # the time's high word
+        li    a3, ALARM_SIGNAL
+        li    a0, SYS_ALARM
+        sys
+1:      li    a0, SYS_YIELD
+        sys
+        j     1b
+i_h:    sw    a0, i_got
+        li    a0, SYS_SIGRETURN
+        sys
+        .align 1
+i_got:  .word 0
+"""
+    init = report(
+        catch("SIGALRM", "i_h"),
+        "li a0, SYS_THREAD\n        la a1, t_main\n        li a2, V_USER - 3000\n"
+        "        li a3, 0\n        li a4, 0\n        sys",
+        "li s0, 0\n1:      li a0, SYS_YIELD\n        sys\n        addi s0, s0, 1\n"
+        "        li t0, 200\n        blt s0, t0, 1b\n        lw a0, i_got",
+        data=handler,
+    )
+    assert said(run_kernel(init, max_steps=4_000_000))[-1] == L["SIGALRM"]
+
+
 def test_alarm_refuses_an_unknown_how():
     init = report(
         "li a0, SYS_ALARM\n        li a1, NO_ALARM\n        li a2, 0\n"

@@ -23,7 +23,6 @@ kentry:
         beqz  a0, 1f
         call  rk_start_harts
         call  timer_on
-        lw    s0, procs_at
         j     pick                     # init, the only process
 
 ksecondary:
@@ -36,7 +35,6 @@ ksecondary:
         call  klock_take
         la    sp, kstack_top
         call  timer_on
-        lw    s0, procs_at
         j     pick
 
 # timer_on: this hart's first slice, and its timer interrupt enabled;
