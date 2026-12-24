@@ -36,18 +36,25 @@ such a character set with the old `passwd` has to be set again.**
 `/etc/passwd` whose name was not UTF-8, as two such names would have read
 alike. Tryst compares trytes, so such a user can log in.
 
+**A user's own group always comes first.** The Rust kept the order of
+`/etc/group` if it listed the user in their own group too, so with more
+groups than the 9 there is room for, that one could be left out.
+
+**Two `passwd` runs at once** can still cost one of them its change, as with
+the Rust: `/etc/shadow` has no lock.
+
 **Measured** (one hart, seed 1, clock 1,800,000,000; steps less the same
 boot without the command):
 
 | | Rust | Tryst |
 |---|---:|---:|
-| `su -c true ada`, by root | 585,199 | 526,254 |
-| a login, 5 rounds | 780,200 | 718,622 |
-| a login, 2,000 rounds | 48,238,793 | 48,177,877 |
-| `passwd ada`, by root | 48,329,793 | 48,288,417 |
-| image of `login`, trytes | 30,424 | 21,789 |
-| image of `passwd` | 26,375 | 19,641 |
-| image of `su` | 29,302 | 21,618 |
+| `su -c true ada`, by root | 584,033 | 526,679 |
+| a login, 5 rounds | 780,701 | 719,110 |
+| a login, 2,000 rounds | 48,239,294 | 48,178,303 |
+| `passwd ada`, by root | 48,330,203 | 48,307,413 |
+| image of `login`, trytes | 30,424 | 21,687 |
+| image of `passwd` | 26,375 | 20,079 |
+| image of `su` | 29,302 | 21,492 |
 
 43 sessions gave the same output from both: options, erase keys, damaged
 hashes, lines that end with a return, more groups than there is room for.

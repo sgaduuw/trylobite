@@ -14,6 +14,7 @@ from tools.fs import Filesystem, password_hash
 ADA = "ada:x:1000:100:Ada:/etc:/bin/sh\n"
 USERS_GROUP = "users:x:100:\nstaff:x:50:ada\n"
 SHADOWGRAB = ROOT / "tests" / "shadowgrab.rs"
+REGAIN = ROOT / "tests" / "regain.rs"
 
 
 @pytest.fixture(scope="module")
@@ -438,6 +439,10 @@ def test_each_new_hash_has_a_salt_of_its_own(shell):
     text = Filesystem.load(on[0]).read("etc/shadow")
     salts = [x.split("$")[3] for x in text.splitlines() if "$" in x]
     assert len(salts) == 2 and salts[0] != salts[1], text
+    for salt in salts:
+        # Every byte is drawn: none is left 0, or is another one again.
+        raw = base64.b64decode(salt.replace(".", "+") + "==")
+        assert all(len(set(raw[k : k + 4])) > 1 for k in range(0, 16, 4)), raw
 
 
 def test_the_keys_that_erase_take_back_characters(shell):
@@ -503,11 +508,14 @@ def test_passwd_changes_one_line_of_shadow(shell, before, after):
 def test_lines_that_end_with_a_return_read_as_the_others(shell):
     on = disk_with(
         "",
-        passwd=ADA.replace("\n", "\r\n"),
+        passwd="\n" + ADA.replace("\n", "\r\n"),
         group=USERS_GROUP.replace("\n", "\r\n"),
     )
     made = Filesystem.load(on[0])
-    made.write("etc/shadow", made.read("etc/shadow").replace("\n", "\r\n"))
+    # Nothing between the hash and the return, and an empty line first.
+    text = made.read("etc/shadow").replace(":\n", "\n")
+    assert "root:\n" in text and re.search("^ada:[^:\n]+\n", text, re.M), text
+    made.write("etc/shadow", "\n" + text.replace("\n", "\r\n"))
     made.chmod("etc/shadow", 0o600)
     made.save(on[0])
     out = console(shell, "ada\nsecret\necho $SHELL.\nid\nexit\nroot\nexit\n", disk=on)
@@ -606,3 +614,52 @@ def test_a_user_in_many_groups_gets_as_many_as_there_is_room_for(shell, own):
     out = console(shell, "su -c id ada\n", etc_init="", group=group)
     listed = "".join(f",{200 + k}(g{k})" for k in range(8))
     assert f"uid=1000(ada) gid=100(users) groups=100(users){listed}\n" in out, out
+
+
+@pytest.mark.parametrize("line", ["eve:\r:1:2", "eve:\r:", "eve\neve:*"])
+def test_only_an_empty_hash_is_no_password(shell, line):
+    # A return ends a line, not a field; a line with no colon has no hash.
+    out = console(shell, "eve\n\nid\n\n", disk=disk_of("eve", line + "\n"))
+    assert "Login incorrect" in out and "$ " not in out, out
+
+
+def test_become_leaves_no_saved_id_of_root(shell):
+    out = console(
+        shell,
+        "ada\nregain\nexit\nroot\nsu -c regain ada\nexit\n",
+        programs=(REGAIN,),
+    )
+    assert out.count("gid gone, uid gone\n") == 2, out
+
+
+def test_passwd_leaves_shadow_roots_to_read_whatever_the_umask(shell):
+    on = disk_with("", etc_init="")
+    out = console(shell, "umask 777\npasswd -d ada\nls -l /etc/shadow\n", disk=on)
+    assert "passwd: password changed\n" in out, out
+    assert re.search(r"^-rw------- .*shadow$", out, re.M), out
+
+
+def test_a_new_password_is_not_empty(shell):
+    out = console(shell, "passwd ada\n\n\n", etc_init="")
+    assert "New password: \npasswd: a password cannot be empty" in out, out
+    assert "changed" not in out, out
+
+
+def test_ctrl_c_drops_what_was_typed(shell):
+    out = console(
+        shell, "ada\x03ada\nsecret\x03ada\nsecret\nexit\n", passwords={"ada": "secret"}
+    )
+    assert out == (
+        "login: ada\nlogin: ada\nPassword: \nLogin incorrect\n"
+        "login: ada\nPassword: \n$ exit\nlogin: \n"
+    ), out
+
+
+def test_a_session_starts_at_the_root_without_a_home(shell):
+    out = console(
+        shell,
+        "cd /etc\nlogin -s ned\npwd\necho $USER $LOGNAME $HOME\nexit\n",
+        etc_init="",
+        passwd="ned:x:6:6::/none:/bin/sh\n",
+    )
+    assert "$ pwd\n/\n$ echo $USER $LOGNAME $HOME\nned ned /none\n" in out, out

@@ -905,21 +905,18 @@ TRYST_CALLS = {
     "tst_sys2": "tryst-sys2.s",
     "tst_catch": "tryst-catch.s",
 }
-# The Rust it calls, as TRYST_CALLS: the start of the names, and the file of
-# lib/ that has them, whose crates `libraries_used` finds. Cryptography only,
-# of which there is to be none of our own.
-TRYST_RUST = {"tst_password_": "tryst-password.rs"}
+# The Rust it may call, translated for a program that calls one of its
+# `extern "C"` functions. Cryptography only, of which there is to be none of
+# our own.
+TRYST_RUST = ROOT / "lib" / "tryst-password.rs"
 
 
-def tryst_rust(binary: str, source: Path, out: Path) -> None:
-    """Translate the Rust a Tryst program calls: what its `extern "C"`
-    functions reach, with the program's own start code and heap left to
-    Tryst."""
-    names = re.findall(r'extern "C" fn (\w+)', source.read_text())
+def tryst_rust(binary: str, names: list[str], out: Path) -> None:
+    """Translate what the functions `names` of TRYST_RUST reach."""
     roots = [word for name in names for word in ("--root", name)]
     with rust_lock():
         command = [binary, "ll", "--no-binary-float", *roots]
-        command += [*map(str, rust_ir(source)), "-o", str(out)]
+        command += [*map(str, rust_ir(TRYST_RUST)), "-o", str(out)]
         done = subprocess.run(command, capture_output=True, text=True)
     if done.returncode != 0:
         raise FsError(done.stderr.strip())
@@ -943,11 +940,11 @@ def tryst_host(binary: str, source: Path, work: Path) -> Path:
     host = work / "host.s"
     calls = set(re.findall(r"\w+", body.read_text()))
     asked = [ROOT / "lib" / f for name, f in TRYST_CALLS.items() if name in calls]
-    for start, f in TRYST_RUST.items():
-        if any(name.startswith(start) for name in calls):
-            rust = work / f"{Path(f).stem}.s"
-            tryst_rust(binary, ROOT / "lib" / f, rust)
-            asked += [ROOT / "lib" / "tryst-rust.s", rust]
+    names = re.findall(r'extern "C" fn (\w+)', TRYST_RUST.read_text())
+    if calls.intersection(names):
+        rust = work / "rust.s"
+        tryst_rust(binary, names, rust)
+        asked += [ROOT / "lib" / "tryst-rust.s", rust]
     parts = (LAYOUT, ROOT / "lib" / "tryst-start.s", *asked, body)
     host.write_text("".join(f'        .include "{part}"\n' for part in parts))
     return host

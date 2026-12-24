@@ -333,7 +333,7 @@ and `derive-debug` is held at its baseline like the others.
   as `#[cfg_attr(test, derive(...))]`, for tests; review catches the
   rest until the checker learns it.
 - **Host-only code.** `tools/rust/*` is outside the checker's scope (it
-  covers `kernel/rust`, `crates`, `servers`, `bin`, `sbin`,
+  covers `kernel/rust`, `crates`, `lib`, `servers`, `bin`, `sbin`,
   `tools/fsbench`, the guest program `make fsbench` runs, and the guest
   programs `tests/*.rs`).
   Inside the scope, items under exactly `#[cfg(feature = "std")]`, the

@@ -75,19 +75,18 @@ pub fn run(argc: Word, argv: Word) -> Word {
 
 // Whether there is a user `name` and whoever is there knows its password.
 fn knows_password(name: [Tryte]) -> bool {
-    let there = users::users().named(name).is_some();
-    let mut hash: Vec[Tryte] = Vec::new();
-    if there {
-        // One that cannot be read may be there, and nothing opens it.
+    // What nothing opens, for no such user and for a hash that cannot be read.
+    let mut hash = Vec::of("*");
+    if users::users().named(name).is_some() {
         if let Ok(h) = shadow::hash_of(name) {
-            if h.is_empty() {
-                return true;
-            }
             hash = h;
         }
     }
+    if hash.is_empty() {
+        return true;
+    }
     match prompt::ask("Password: ", false) {
-        Some(typed) => password::verify(typed[..], hash[..]) && there,
+        Some(typed) => password::verify(typed[..], hash[..]),
         None => false,
     }
 }

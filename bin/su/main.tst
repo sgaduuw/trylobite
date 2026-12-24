@@ -24,7 +24,7 @@ fn usage() -> Word {
 
 pub fn run(argc: Word, argv: Word) -> Word {
     let args = env::args(argc, argv);
-    let mut name: Vec[Tryte] = Vec::new();
+    let mut name = Vec::of("root");
     let mut command: Vec[Tryte] = Vec::new(); // the shell's arguments
     let mut named = false;
     let mut i = 1;
@@ -45,9 +45,6 @@ pub fn run(argc: Word, argv: Word) -> Word {
             named = true;
         }
         i += 1;
-    }
-    if !named {
-        name = Vec::of("root");
     }
     let known = users::users();
     let user = match known.named(name[..]) {

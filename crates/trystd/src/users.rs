@@ -178,7 +178,7 @@ const SUBSTITUTE: u8 = 0x1a;
 /// a field with one, each of them reads as SUBSTITUTE, so that it costs
 /// nothing else. Two names may then read the same, so a line
 /// whose name is such a field is no one's. `String::from_utf8_lossy` would
-/// do it too, for some 1,800 trytes more: a page more for su.
+/// do it too, for some 1,800 trytes more.
 ///
 /// The fields are cut a byte at a time, not by `str::split(':')`: that
 /// looks at four trytes as one number, where a character past U+00FF

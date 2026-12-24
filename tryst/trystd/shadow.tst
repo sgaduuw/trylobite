@@ -1,9 +1,9 @@
 // /etc/shadow, where the password hashes are: a line per user, name:hash,
-// which only root may read or write. An empty hash is no password. As
-// crates/trystd's users has it.
+// which only root may read or write. An empty hash is no password.
 
 use fs;
 use io;
+use layout::E_EXIST;
 use layout::E_NOENT;
 use layout::ROOT_GID;
 use layout::ROOT_UID;
@@ -18,16 +18,15 @@ pub fn hash_of(name: [Tryte]) -> Result[Vec[Tryte], Word] {
     let text = read()?;
     let mut at = 0;
     while at < text.len() {
-        let end = until(text[..], at, '\n');
+        let next = until(text[..], at, '\n');
+        // A return that ends the line is none of the hash; one before another
+        // field is, or the hash would read as empty.
+        let end = if next > at && text[next - 1] == RETURN { next - 1 } else { next };
         let colon = until(text[..end], at, ':');
         if colon < end && text[at..colon].same(name) {
-            let mut hash = Vec::of(text[colon + 1..until(text[..end], colon + 1, ':')]);
-            if hash.len() > 0 && hash[hash.len() - 1] == RETURN {
-                hash.pop();
-            }
-            return Ok(hash);
+            return Ok(Vec::of(text[colon + 1..until(text[..end], colon + 1, ':')]));
         }
-        at = end + 1;
+        at = next + 1;
     }
     Ok(Vec::new())
 }
@@ -64,6 +63,11 @@ pub fn set_hash(name: [Tryte], hash: [Tryte]) -> Result[(), Word] {
         if e != E_NOENT {
             return Err(e);
         }
+    }
+    // Another passwd's, made since: opening it would empty it.
+    // ponytail: two that look at once still pass; a lock would stop them.
+    if fs::stat(new).is_ok() {
+        return Err(E_EXIST);
     }
     // Made 0600 from the start: a setuid program has its caller's umask, and
     // a descriptor taken before a chmod outlives it. The chmod is for a

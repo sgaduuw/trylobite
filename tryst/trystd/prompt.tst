@@ -1,5 +1,4 @@
-// Asking at the terminal, a key at a time, as crates/trystd's users::ask
-// does.
+// Asking at the terminal, a key at a time.
 
 use io;
 
