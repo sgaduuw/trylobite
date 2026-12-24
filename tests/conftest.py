@@ -17,6 +17,7 @@ from tests import kernel
 from tools import fs, subset
 from tools import kernel as kernel_rust
 from tools import server as server_build
+from tools.build import BuildError
 from tools.fs import FsError
 
 # The modules that take longest, slowest first (a run's --durations shows
@@ -59,7 +60,7 @@ def pytest_configure(config):
             # debug asserts, for a run that checks what the shipped one skips.
             checks = name == "fsd" and bool(os.environ.get("FSD_CHECKS"))
             server_build.build(name, server.out, checks=checks)
-    except kernel_rust.BuildError as e:
+    except BuildError as e:
         pytest.exit(f"cannot build the kernel or a server: {e}", returncode=1)
     if config.getoption("numprocesses", None):
         # Workers inherit $TRYFS and $RUST_SUBSET and never run cargo for

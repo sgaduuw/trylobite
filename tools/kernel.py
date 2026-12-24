@@ -15,18 +15,16 @@ Rust toolchain with rust-src and the riscv32imac-unknown-none-elf target.
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import shutil
-import subprocess
 import sys
 import time
 from pathlib import Path
 
-try:
-    from tools import toolchain
-except ImportError:  # run as a script: tools/ is on the path, not the repository
-    import toolchain  # type: ignore[no-redef]
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from tools import toolchain
+from tools.build import BuildError, detrytus, run
 
 ROOT = Path(__file__).resolve().parent.parent
 CRATE = ROOT / "kernel" / "rust" / "trykern"
@@ -35,18 +33,6 @@ RUST_TARGET = "riscv32imac-unknown-none-elf"
 SECTIONS = "kernel,kdata"  # include/kernel.s and kernel/data.s place them
 # What build-std builds beside core, which the kernel does not take.
 TOOLCHAIN_CRATES = ("compiler_builtins", "rustc_std_workspace_core")
-
-
-class BuildError(Exception):
-    pass
-
-
-def run(command: list[str], **kwargs) -> str:
-    """Run command; what it wrote to stdout."""
-    done = subprocess.run(command, capture_output=True, text=True, **kwargs)
-    if done.returncode != 0:
-        raise BuildError(done.stderr.strip() or done.stdout.strip())
-    return done.stdout
 
 
 def work_dir() -> Path:
@@ -99,11 +85,7 @@ def roots(ir: Path) -> list[str]:
 
 
 def build(out: Path = OUT) -> Path:
-    binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
-    if binary is None:
-        raise BuildError(
-            "no detrytus command: run tools/install-detrytus, or set DETRYTUS"
-        )
+    binary = detrytus()
     with toolchain.locked(work_dir()):
         ir = rust_ir()
         names = roots(ir[0])

@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from tools import fs, server
-from tools.kernel import BuildError
+from tools import build, fs, server, stack
+from tools.build import BuildError
 
 ROOT = server.ROOT
 FSD = server.SERVERS["fsd"]
@@ -124,7 +124,9 @@ pub fn fsd_main() -> Word {
     )
     out = tmp_path / "x.s"
     server.build("fsd", out, root=root)
-    depth, chain = server.stack_depth(out.read_text(), FSD)
+    depth, chain = stack.stack_depth(
+        out.read_text(), [FSD.entry], FSD.asm, FSD.recursive, FSD.name
+    )
     assert chain == ["fs$fsd_main", "fs$f", "fs$g"]
     assert depth > 300  # g's hundred words alone
 
@@ -152,12 +154,12 @@ fs$b:
 .fs$tryst$str$1:.tryte 1, 2
         .nocompress
 """
-    frames, calls = server.functions(text, by_header=True)
+    frames, calls = stack.functions(text, by_header=True)
     assert frames == {"fs$a": 9, "fs$b": 6}
     assert calls["fs$a"] == {"fs$b"}
     # Hand-written assembly has no such headers: there every label is a
     # function (asm_leaf reads it so).
-    frames, _ = server.functions("a:\n        addi  sp, sp, -9\nb:\n        ret\n")
+    frames, _ = stack.functions("a:\n        addi  sp, sp, -9\nb:\n        ret\n")
     assert frames == {"a": 9, "b": 0}
 
 
@@ -245,8 +247,8 @@ fs$fsd_main:
 
 
 def callers_of(text: str, callee: str) -> set[str]:
-    external = frozenset(n for p in HOST.asm for n in server.assembly_labels(p))
-    _, calls = server.functions(text, True, external)
+    external = frozenset(n for p in HOST.asm for n in stack.assembly_labels(p))
+    _, calls = stack.functions(text, True, external)
     return {f for f, called in calls.items() if any(callee in c for c in called)}
 
 
@@ -258,14 +260,14 @@ def test_the_server_does_not_count_the_block_sets(tmp_path):
     text = out.read_text()
     assert "fs$tryfs$fs.Fs.settle" in text
     assert callers_of(text, "bits.Bits.count") == set()
-    assert not text.startswith(server.CHECKS_LINE)
+    assert not text.startswith(build.CHECKS_LINE)
 
 
 def test_a_build_with_checks_counts_the_block_sets_in_settle(tmp_path):
     out = tmp_path / "fsd-tryst.s"
     server.build("fsd", out, checks=True)
     text = out.read_text()
-    assert text.startswith(server.CHECKS_LINE + "\n")
+    assert text.startswith(build.CHECKS_LINE + "\n")
     counting = callers_of(text, "bits.Bits.count")
     assert any("fs$tryfs$fs.Fs.settle" in f for f in counting), counting
 
@@ -279,9 +281,11 @@ def test_the_file_server_is_checked_by_its_sections_symbols():
 
 def test_a_crate_is_named_to_the_compiler_when_the_source_names_it(tmp_path):
     root = scratch(tmp_path, "pub fn fsd_main() {}\n")
-    assert server.named_crates(FSD, root) == {}
+    assert build.named_crates(FSD.root, FSD.crates, root) == {}
     (root / "tryst" / "fsd" / "more.tst").write_text("use tryfs::fs::Fs;\n")
-    assert server.named_crates(FSD, root) == {"tryfs": Path("tryst/tryfs/lib.tst")}
+    assert build.named_crates(FSD.root, FSD.crates, root) == {
+        "tryfs": Path("tryst/tryfs/lib.tst")
+    }
 
 
 # tryst/tryfs/layout.tst is generated (tools/layout-tst) and git ignores it,
@@ -349,7 +353,7 @@ def test_a_section_built_the_other_way_is_built_again(
 ):
     # Newer than all it is built from, so only the setting can remake it.
     section = tmp_path / "fsd-tryst.s"
-    first = server.CHECKS_LINE + "\n" if built_with else ""
+    first = build.CHECKS_LINE + "\n" if built_with else ""
     section.write_text(first + "# Compiled by detrytus tryst\n")
     ran = make(f"FSD_TRYST={section}", f"FSD_CHECKS={asked}", str(section))
     assert ("tools/server.py --server fsd" in ran) is again, ran

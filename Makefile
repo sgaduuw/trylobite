@@ -131,6 +131,8 @@ IPD_TRYST := servers/ipd/ipd-tryst.s
 PIPED_TRYST := servers/piped/piped-tryst.s
 CONSD_TRYST := servers/consd/consd-tryst.s
 INIT_TRYST := servers/init/init-tryst.s
+# What tools/kernel.py and tools/server.py share.
+BUILD_TOOLS := tools/build.py tools/stack.py
 # What the kernel image takes of the servers and init: each one's Tryst.
 SERVERS_BUILT := $(FSD_TRYST) $(DISKD_TRYST) $(NETD_TRYST) $(IPD_TRYST) $(PIPED_TRYST) $(CONSD_TRYST) $(INIT_TRYST)
 
@@ -157,7 +159,7 @@ disk: $(DISK)
 kernel: $(KERNEL_RUST) $(SERVERS_BUILT)
 	tools/room.py
 
-$(KERNEL_RUST): $(KERNEL_SOURCES) tools/kernel.py
+$(KERNEL_RUST): $(KERNEL_SOURCES) $(BUILD_TOOLS) tools/kernel.py detrytus.rev
 	tools/kernel.py -o $@
 
 # The services ship off, in /usr/share/svc; the build enables these in
@@ -244,14 +246,14 @@ FSD_CHECKED := $(if $(findstring Built with --checks: the debug asserts are in.,
 ifneq ($(FSD_CHECKED),$(if $(FSD_CHECKS),1))
 $(FSD_TRYST): FORCE
 endif
-$(FSD_TRYST): $(wildcard tryst/fsd/*.tst) $(TRYST_SOURCES) $(TRYST_LAYOUT) tools/server.py detrytus.rev
+$(FSD_TRYST): $(wildcard tryst/fsd/*.tst) $(TRYST_SOURCES) $(TRYST_LAYOUT) $(BUILD_TOOLS) tools/server.py detrytus.rev
 	tools/server.py --server fsd$(if $(FSD_CHECKS), --checks) -o $@
 
 # The kernel calls the Tryst servers share, a crate their sections name.
 TRYST_TRYSRV := $(wildcard tryst/trysrv/*.tst)
 
 # The disk server: tryst/diskd as a section of the kernel image.
-$(DISKD_TRYST): $(wildcard tryst/diskd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) tools/server.py detrytus.rev
+$(DISKD_TRYST): $(wildcard tryst/diskd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) $(BUILD_TOOLS) tools/server.py detrytus.rev
 	tools/server.py --server diskd -o $@
 
 # The disk server's tests (tryst/diskd/tests.tst): the modules that need
@@ -263,7 +265,7 @@ $(TRYST_DISKD_TESTS): $(wildcard tryst/diskd/*.tst) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test tryst/diskd/tests.tst --crate layout=$(TRYST_LAYOUT) -o $@
 
 # The network server: tryst/netd as a section of the kernel image.
-$(NETD_TRYST): $(wildcard tryst/netd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) tools/server.py detrytus.rev
+$(NETD_TRYST): $(wildcard tryst/netd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) $(BUILD_TOOLS) tools/server.py detrytus.rev
 	tools/server.py --server netd -o $@
 
 # The network server's tests (tryst/netd/tests.tst), as the disk server's.
@@ -277,7 +279,7 @@ $(TRYST_NETD_TESTS): $(wildcard tryst/netd/*.tst) $(TRYST_LAYOUT) detrytus.rev
 
 # The IP server: tryst/ipd as a section, as the network server is;
 # servers/ipd/ipd.s is its host and includes it.
-$(IPD_TRYST): $(wildcard tryst/ipd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) $(wildcard tryst/octets/*.tst) tools/server.py detrytus.rev
+$(IPD_TRYST): $(wildcard tryst/ipd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) $(wildcard tryst/octets/*.tst) $(BUILD_TOOLS) tools/server.py detrytus.rev
 	tools/server.py --server ipd -o $@
 
 # The IP server's tests (tryst/ipd/tests.tst): the modules that need no
@@ -292,7 +294,7 @@ $(TRYST_IPD_TESTS): $(wildcard tryst/ipd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) 
 	detrytus tryst --test tryst/ipd/tests.tst --crate layout=$(TRYST_LAYOUT) --crate trysrv=tryst/trysrv/lib.tst --crate octets=tryst/octets/lib.tst -o $@
 
 # The pipe server: tryst/piped as a section of the kernel image.
-$(PIPED_TRYST): $(wildcard tryst/piped/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) tools/server.py detrytus.rev
+$(PIPED_TRYST): $(wildcard tryst/piped/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) $(BUILD_TOOLS) tools/server.py detrytus.rev
 	tools/server.py --server piped -o $@
 
 # The pipe server's tests (tryst/piped/tests.tst), as the disk server's.
@@ -304,7 +306,7 @@ $(TRYST_PIPED_TESTS): $(wildcard tryst/piped/*.tst) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test tryst/piped/tests.tst --crate layout=$(TRYST_LAYOUT) -o $@
 
 # The console server: tryst/consd as a section of the kernel image.
-$(CONSD_TRYST): $(wildcard tryst/consd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) tools/server.py detrytus.rev
+$(CONSD_TRYST): $(wildcard tryst/consd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) $(BUILD_TOOLS) tools/server.py detrytus.rev
 	tools/server.py --server consd -o $@
 
 # The console server's tests (tryst/consd/tests.tst), as the disk server's.
@@ -316,7 +318,7 @@ $(TRYST_CONSD_TESTS): $(wildcard tryst/consd/*.tst) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test tryst/consd/tests.tst --crate layout=$(TRYST_LAYOUT) -o $@
 
 # init: tryst/init as a section of the kernel image.
-$(INIT_TRYST): $(wildcard tryst/init/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) tools/server.py detrytus.rev
+$(INIT_TRYST): $(wildcard tryst/init/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) $(BUILD_TOOLS) tools/server.py detrytus.rev
 	tools/server.py --server init -o $@
 
 # init's tests (tryst/init/tests.tst), as the disk server's.
