@@ -110,7 +110,8 @@ def test_cp_copies_a_file_and_into_a_directory(shell):
     # 10,403,075 steps at 1 hart (10,140,987 at 3), detrytus --stats,
     # 2026-12-02, with io::copy writing 6,561-tryte chunks; 28,016,930
     # at 8803633, with 256-tryte ones, the figure docs/filesystem.md and
-    # CONTEXT.md give. Each write copies its block on write and sums it
+    # docs/decisions/2026-12-02-io-copy-writes-a-third-of-a-block-at-a-time.md
+    # give. Each write copies its block on write and sums it
     # whole, so the count of writes is most of the cost. About a tenth
     # to spare.
     assert said(shell, typed, on, max_steps=11_500_000) == (

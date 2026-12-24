@@ -14,8 +14,9 @@ The format is a Rust crate, `crates/tryfs`, which the host's disk tool
 (`tools/rust/tryfs`, which `tools/fs.py` runs) and `sbin/fsck` build on,
 and its port to Tryst, `tryst/tryfs`, which the file server (`tryst/fsd`,
 a process answering other processes' calls) runs. The two are kept in
-step by hand, the port's tests carried from the crate's (CONTEXT.md,
-tryfs in Tryst). Every number below is named in `include/layout.s`,
+step by hand, the port's tests carried from the crate's
+([tryfs in Tryst](decisions/2026-12-21-tryfs-in-tryst.md)).
+Every number below is named in `include/layout.s`,
 which both read too.
 
 ## Blocks
@@ -552,10 +553,12 @@ file server's `memcpy` then copied word by word when its two ends fell alike
 against the three-tryte words and tryte by tryte when not, about 270
 against 770 steps for an inode's 128 trytes, and where a copy's ends
 fall shifts with every build. (It copies by words at any alignment
-since 2026-12-03, 240 to 314 steps for the inode: CONTEXT.md, "The file
-server copies by words at any alignment"; and since 2026-12-05 with one
-`tmove`, a few steps whatever the length: CONTEXT.md, "trylobite uses
-ISA 0.15".) The place cache, which runs on neither
+since 2026-12-03, 240 to 314 steps for the inode:
+[The file server copies by words at any alignment](decisions/2026-12-03-the-file-server-copies-by-words-at-any-alignment.md);
+and since 2026-12-05 with one
+`tmove`, a few steps whatever the length:
+[trylobite uses ISA 0.15](decisions/2026-12-05-trylobite-uses-isa-0-15.md).)
+The place cache, which runs on neither
 row, moved the 2,500-tryte read 6,040 steps higher (6,149 ticks) by
 that alone: the same 55 copies a command, 5,478 steps more in them. Reading the size from the
 inode cache without a copy took out the copy and cost more, since the
@@ -866,8 +869,9 @@ disk that the counts of blocks in use and held, which the free count and
 the release read, agree with a walk of the two sets (`Fs::settle`); that
 build is 70,731 trytes at f905edb, and any other has none of the checks'
 code. A Rust
-build of the same server came before it (removed 2026-12-22,
-CONTEXT.md): 79,233 trytes at 4190fab, 82,482 at 3b2e3f4 (92,859 on
+build of the same server came before it (removed 2026-12-22:
+[The Rust fsd removed](decisions/2026-12-22-the-rust-fsd-removed.md)):
+79,233 trytes at 4190fab, 82,482 at 3b2e3f4 (92,859 on
 2026-12-02, six pages of 108,256; 84,483 at e227af2, before small files;
 77,199 at 7c230dc; 2026-12-06: five pages, 71,346 trytes on main, 82,227
 with the slot arrays below, 9,936 of them the arrays). Its stack runs down from `V_USER` like any process's, and
@@ -882,7 +886,8 @@ a call to every function whose address the compiled code stores, and fails
 the build if it does not; it measures 5,823 at f905edb. The Rust build
 took 11,871 at 4190fab (9,570 on 2026-12-06, 9,504 on 2026-12-03; 9,225 at
 e227af2, 9,114 at 7c230dc, each then checked against a limit of 9,597
-that dated from before stacks grew, CONTEXT.md).
+that dated from before stacks grew:
+[The file server maps its stack at boot](decisions/2026-12-03-the-file-server-maps-its-stack-at-boot.md)).
 The server's state, most of it the records of its `NFILE` open files,
 then four sets of blocks (in use, fresh, freed and held) and each
 process's current directory and umask (65,784 trytes in the Rust build,
@@ -891,12 +896,13 @@ those zeros would take pages.
 Searching a leaf (a name's code points are its words' trytes) is a
 binary search of the window's slot array in `servers/fsd/fs_find.s`: the word
 offset of each item of the leaf in the window, in key order, a tryte each,
-kept in memory only, so that the format on the disk has none (CONTEXT.md,
-Slot arrays). It is made by the walk that verifies the leaf as it is read,
+kept in memory only, so that the format on the disk has none
+([Slot arrays for fsd's leaves: a prototype for #201](decisions/2026-12-06-slot-arrays-for-fsds-leaves-a-prototype-for-201.md)).
+It is made by the walk that verifies the leaf as it is read,
 and kept by the three calls tryfs's `node::insert`, `remove` and
 `resize` make first through its `Store`; a leaf of more than 1,092
 items is walked instead, as the server did before, from where the last
-search in the same leaf ended (the leaf cursor, CONTEXT.md) when the tree
+search in the same leaf ended (the leaf cursor, CONTEXT.md's Glossary) when the tree
 has not changed since and the item there is no more than the key; and
 summing a block, a node or a data block, is
 `servers/fsd/fs_sum.s`, which `servers/fsd/fsd.s` includes with it: ISA 0.15's `wsum`, this

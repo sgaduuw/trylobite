@@ -1,7 +1,7 @@
 //! A service file of /etc/svc.d: the `key=value` lines `sbin/svcd` and
 //! `bin/svctl` both read, and the names a service may have. One reader,
 //! so that what svcd starts and what svctl reports cannot disagree
-//! about a file (CONTEXT.md, svcd).
+//! about a file (docs/decisions/2026-12-03-svctl-and-svcds-control-channel.md).
 #![no_std]
 
 extern crate alloc;

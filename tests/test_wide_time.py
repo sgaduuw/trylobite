@@ -1,7 +1,8 @@
 """The clock past +H27 (detrytus#94, #95). `time` counts in 54 trits,
 read as two words, timeh x 3^27 + time, and every time the kernel keeps
 is two words too: the timer's slices, sleep's and alarm's times
-(CONTEXT.md, Times are two words). Once the low word has passed the
+(docs/decisions/2026-12-04-times-are-two-words.md).
+Once the low word has passed the
 largest word, +H27 (3,812,798,742,493 ticks, some 44 days of idle time
 at a microsecond a tick), a one-word compare value is in the past for
 good and a one-word deadline reads as long gone.

@@ -427,8 +427,9 @@ SSH keys.
   full, with every system call.
 - [`docs/filesystem.md`](docs/filesystem.md): the disk format, the
   filesystem's protocol and how programs get their arguments.
-- [`CONTEXT.md`](CONTEXT.md): the design decisions and why they were
-  made, as they happened.
+- [`docs/decisions/`](docs/decisions/): the design decisions and why
+  they were made, a file each, by date.
+- [`CONTEXT.md`](CONTEXT.md): the glossary.
 - [`AGENTS.md`](AGENTS.md): how changes are made, and the conventions.
 - The machine: detrytus's
   [README](https://github.com/sgaduuw/detrytus#readme) and its

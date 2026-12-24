@@ -291,7 +291,7 @@ fn next_caller(after: *mut u8, start: *mut u8, end: *mut u8, me: Word) -> *mut u
 /// whose queued threads thread::end has already taken out of their calls;
 /// and unpark recomputes it only once the process may go on. Checking
 /// halted alone cost the benchmark 0.69% of its steps with no process
-/// stopped (CONTEXT.md, 2026-12-03).
+/// stopped (docs/decisions/2026-12-03-receive-takes-no-queued-call-of-a-stopped-process.md).
 #[inline(always)]
 fn first_caller(mut at: *mut u8, end: *mut u8, me: Word) -> *mut u8 {
     while at < end {

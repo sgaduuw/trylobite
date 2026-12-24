@@ -1,6 +1,8 @@
 """bin/ls's listing against what the disk holds (tools/fs.py): the long
 form's columns, dots, several paths, and what cannot be listed. Each test
-passed on the Rust ls first (CONTEXT.md, 2026-12-23), but for the one that says how
+passed on the Rust ls first
+(docs/decisions/2026-12-23-programs-in-tryst-grep-sort-and-ls.md),
+but for the one that says how
 the two differ. It is named by its path, as
 the shell has an ls of its own for what needs no option."""
 

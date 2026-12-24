@@ -496,7 +496,7 @@ fn ls(which: &str) -> Word {
 /// Put `name` into `names` in order, once: a file in /etc/svc.d and its
 /// shipped copy are one service, but a program of init's is another
 /// entry. Insertion rather than a sort, which would cost the program
-/// some 6,000 trytes of the library's, as it does svcd (CONTEXT.md).
+/// some 6,000 trytes of the library's, as it does svcd (docs/decisions/2026-12-01-svcd-daemons-as-their-own-users.md).
 fn add(names: &mut Vec<(String, bool)>, name: String, init: bool) {
     let at = names.iter().position(|(n, i)| (n, i) >= (&name, &init)).unwrap_or(names.len());
     if names.get(at).is_none_or(|(n, i)| (n, i) != (&name, &init)) {

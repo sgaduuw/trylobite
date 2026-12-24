@@ -588,7 +588,8 @@ def test_a_held_reader_killed_before_it_is_answered_leaves_the_trytes():
     # another order, the server hears NOTE_ENDED first, and the test
     # passes without exercising it. A kill after the copy but before the
     # answer has no test: nothing lands one in those few instructions
-    # deterministically (CONTEXT.md, 2026-12-03).
+    # deterministically
+    # (docs/decisions/2026-12-03-a-failed-pipe-read-or-write-takes-or-adds-nothing.md).
     child = f"""
         .gp   USER_GP
         {io("SYS_READ", 0, "cbuf", 5)}

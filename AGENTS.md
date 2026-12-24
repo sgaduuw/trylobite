@@ -1,9 +1,12 @@
 # AGENTS.md
 
 Instructions for AI coding agents working on trylobite. Read this before
-your first change; [`CONTEXT.md`](CONTEXT.md) records why things are the
-way they are, and gets a new entry when you make a decision of the same
-weight. Its Glossary, near the top, defines the domain terms: a change
+your first change. [`docs/decisions/`](docs/decisions/) records why
+things are the way they are, a file for each decision, named by date and
+title: search it before you change something that looks odd, and add a
+file when you make a decision of the same weight
+([`CONTEXT.md`](CONTEXT.md) says how). Do not read it whole.
+`CONTEXT.md` is the Glossary, which defines the domain terms: a change
 that adds a term or changes what one means updates it.
 
 [`docs/kernel.md`](docs/kernel.md) is the reference: the memory map,
@@ -59,7 +62,8 @@ million for a scripted run: 14,407,107 steps (detrytus `--stats`, one
 hart, a fresh `make BLOCKS=243` disk, 2026-12-04, with 6 kernel code
 pages), 10,225,842 on another such disk with the `/sbin/svcd` line taken out
 of `/etc/init`. The difference is svcd's boot and the services it starts
-(CONTEXT.md, svcd); 18 million leaves about a fifth to spare.
+(`docs/decisions/2026-12-01-svcd-daemons-as-their-own-users.md`);
+18 million leaves about a fifth to spare.
 
 `demo.s` is the multi-hart demo (init starts ping and pong); `shell.s`
 is the shell build (init starts the servers, then the shell), which CI also runs with a disk made by `tools/fs.py`.
@@ -273,8 +277,9 @@ pipe.
   `io::Line` on the stack, written at once. The small tools
   also return an exit code, take readers generically and walk
   `env::args()` rather than collecting it: `wc` is 8,000 trytes, `echo`
-  3,000. Why tryhttp writes to an `FnMut(&[u8])`: CONTEXT.md
-  (2026-12-09) and docs/rust-subset.md.
+  3,000. Why tryhttp writes to an `FnMut(&[u8])`:
+  `docs/decisions/2026-12-09-trystd-and-the-small-libraries-on-trynum.md`
+  and docs/rust-subset.md.
   Assembly (`.s`) and Trice (`.tc`, detrytus `docs/trice.md`) still
   build, for test programs: a Trice program imports `include/layout.s`,
   then `lib/start.s`, which places it at `V_USER` and calls `main(argc,
@@ -298,7 +303,8 @@ pipe.
   version. Never give a server a fixed process number.
 - **Files are the file server's, not the kernel's.** The server is a
   program that registers as `fs`, written in Tryst, `tryst/fsd` (the
-  Rust one it replaced is gone: CONTEXT.md, 2026-12-22). A file call is
+  Rust one it replaced is gone:
+  `docs/decisions/2026-12-22-the-rust-fsd-removed.md`). A file call is
   a `SYS_CALL` to the process `lookup` gives (trystd keeps it in
   `sys::FS`; tests write `CALL_FS`, which `tests/kernel.py` expands, and
   pass `files=True` to `run`). The format itself is the `crates/tryfs`
@@ -307,7 +313,7 @@ pipe.
   `tryst/tryfs`, which the server runs: a format change is made in both,
   with the crate's cargo tests (`cargo test --release --features std` in
   `crates/tryfs`), the test carried to the port, and `make tryst-test`
-  run. The two are kept in step by hand (CONTEXT.md, tryfs in Tryst),
+  run. The two are kept in step by hand (`docs/decisions/2026-12-21-tryfs-in-tryst.md`),
   and a Tryst test of the same name keeps passing against an unchanged
   port. `tools/server.py` builds the server with `detrytus tryst` into
   `servers/fsd/fsd-tryst.s` (not committed), a section with no start
@@ -384,7 +390,7 @@ pipe.
   A length of time (ticks run, ticks waited) may stay a difference of
   low words where the machine's `sub` takes it, which wraps; Rust's
   arithmetic on a `Word` does not wrap at a word, and a value outside one
-  does not survive a store (CONTEXT.md, Times are two words).
+  does not survive a store (`docs/decisions/2026-12-04-times-are-two-words.md`).
 - **Descriptors are capabilities** (`kernel/rust/trykern/src/desc.rs`). A descriptor is
   (server, handle) in the process record, put there only by that server
   (`SYS_GIVE`, or `SYS_FILL` into one it reserved, to a process whose
@@ -424,7 +430,8 @@ pipe.
   before it finds work. Arguments are read from the saved registers,
   `a3` to `a5` included (`PCB_A3`..`PCB_A5`).
 - **The kernel is being ported to Rust**, a subsystem at a time
-  (CONTEXT.md, 2026-11-27). The Rust part is one crate,
+  (`docs/decisions/2026-11-27-the-first-rust-in-the-kernel.md`).
+  The Rust part is one crate,
   `kernel/rust/trykern`, with a module per subsystem, as `kernel/` has a
   file per subsystem. `tools/kernel.py` builds it with cargo and
   `detrytus ll --signed-pointers --sections kernel,kdata`, rooted at
@@ -457,7 +464,7 @@ pipe.
   pointers, without wrapping (`rk_pick`). Name strings are trytes, not
   bytes (`trytes.rs`). Prefer plain loops to `flat_map` on hot or
   step-counted paths: it is right, but keeps the inner iterator's
-  state in memory (CONTEXT.md, "flat_map was slow, not wrong").
+  state in memory (`docs/decisions/2026-11-28-flat-map-was-slow-not-wrong.md`).
   The crate is built with `opt-level = "z"`: the kernel's code
   has `NKCODE` pages (`include/layout.s`), and `include/kernel.s`
   checks that it fits (`make kernel` prints the room left): when it

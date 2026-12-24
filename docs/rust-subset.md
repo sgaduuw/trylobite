@@ -3,9 +3,10 @@
 Which Rust trylobite's code may use, and why each line is drawn where it
 is. Status: agreed 2026-12-06, `derive-debug` included (the owner's rule is
 under that rule's section; issue #210, design in
-`docs/superpowers/specs/2026-12-06-rust-subset-design.md`). CONTEXT.md
-(2026-12-06, "The Rust subset, PR 1" and "The guest test programs and
-`derive-debug`") records the rulings.
+`docs/superpowers/specs/2026-12-06-rust-subset-design.md`).
+[The Rust subset, PR 1](decisions/2026-12-06-the-rust-subset-pr-1.md) and
+[The guest test programs and `derive-debug`](decisions/2026-12-06-the-guest-test-programs-and-derive-debug.md)
+record the rulings.
 
 ## Purpose
 
@@ -488,7 +489,8 @@ What of Rust's `core` and `alloc` trylobite's code reaches today, as a
 measure of how small a core of its own the subset compiler would need.
 A one-off, 2026-12-06, on this branch; no tool is committed for it.
 The file server was Rust then; it has been Tryst since 2026-12-22
-(CONTEXT.md), so the script below would now have to leave it out of its
+([The Rust fsd removed](decisions/2026-12-22-the-rust-fsd-removed.md)),
+so the script below would now have to leave it out of its
 servers' loop, since `server.rust_ir` takes only a `RustServer`.
 
 **Method.** The pinned toolchain (rustc 1.100.1, `rust-toolchain.toml`)
