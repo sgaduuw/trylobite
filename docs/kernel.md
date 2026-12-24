@@ -1039,8 +1039,9 @@ counts as having none.
   or remove one (root only). They are setuid root (mode 4755, as
   `tools/fs.py` makes them): anyone may change their own, giving the
   old password first if there is one, root anyone's. The file is
-  written anew beside the old and renamed over it
-  (`trystd::shadow`).
+  written anew beside the old, as `/etc/shadow.lock`, and renamed over
+  it, by one `passwd` at a time (`trystd::shadow`); another waits up to
+  5 seconds for it, and then says `busy`.
 - **`bin/su [-c COMMAND] [NAME]`**, setuid root too, becomes NAME (root
   if none) and runs their shell or `sh -c COMMAND`, asking for NAME's
   password unless root runs it. A user with no password cannot be

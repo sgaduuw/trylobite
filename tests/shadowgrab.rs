@@ -1,6 +1,7 @@
 //! shadowgrab: try, as whoever runs it, to get the new /etc/shadow open for
-//! writing while passwd (setuid root) has it, and once passwd has renamed
-//! it over /etc/shadow, write through that descriptor. Says
+//! writing while passwd (setuid root) has it, under either name it has in
+//! turn, and once passwd has renamed it over /etc/shadow, write through that
+//! descriptor. Says
 //! `shadowgrab: held` if it ever got one, `shadowgrab: refused` if it was
 //! only ever refused one, and `shadowgrab: missed` if /etc/shadow was
 //! replaced and it never saw the file: how tests/test_login.py checks that
@@ -22,10 +23,12 @@ fn run() -> Word {
         return Word::new(2);
     };
     let before = before.ino();
-    // passwd's file has its process number, one of the next after this.
-    let mut names = [Line::new(), Line::new(), Line::new()];
+    // passwd's file has its process number, one of the next after this, and
+    // then the lock's name.
+    let mut names = [Line::new(), Line::new(), Line::new(), Line::new()];
+    names[3].str("/etc/shadow.lock");
     let mut number = process::id();
-    for name in &mut names {
+    for name in &mut names[..3] {
         number += Word::ONE;
         name.str("/etc/shadow.").emit(number);
     }
@@ -36,7 +39,10 @@ fn run() -> Word {
                 Ok(mut f) => {
                     // Held. Wait for passwd to rename it over /etc/shadow,
                     // then write: the descriptor was checked once, at open.
-                    while fs::metadata(new.as_bytes()).is_ok() {}
+                    while names
+                        .iter()
+                        .any(|name| fs::metadata(name.as_bytes()).is_ok())
+                    {}
                     let _ = f.write_all(b"root::\n");
                     sayln!("shadowgrab: held");
                     return Word::ZERO;
