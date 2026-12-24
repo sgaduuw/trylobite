@@ -805,7 +805,8 @@
                                           # entry to where the thread was, with
                                           # its registers and mask as the frame
                                           # at a1 keeps them; E_FAULT if it is not
-                                          # all in the caller's memory
+                                          # word-aligned or not all in the
+                                          # caller's memory
         # A signal frame, words from its address up: the registers as the
         # record keeps them (PCB_SP to PCB_T6, word k at PCB_ offset 3k),
         # then these.

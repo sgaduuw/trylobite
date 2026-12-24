@@ -480,6 +480,10 @@ fn deliver(t: Proc, sp: Proc, sig: Word, trap: (Word, Word)) -> bool {
 /// nothing of its own: a0 is the frame's.
 pub fn sys_sigreturn(t: Proc) -> i32 {
     let frame = t.get(PCB_A1);
+    if frame % 3 != 0 {
+        t.set(PCB_A0, E_FAULT); // words must be aligned
+        return RESUME;
+    }
     for k in 0..SIGFRAME / 3 {
         if user_at(t, frame + 3 * k).is_null() {
             t.set(PCB_A0, E_FAULT);
