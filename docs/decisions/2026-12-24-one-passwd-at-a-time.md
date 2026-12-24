@@ -13,7 +13,8 @@ the place of one that a process has open (`E_BUSY`), and it does one call at
 a time. So one process at a time has its file at `/etc/shadow.lock`, and when
 it ends, killed or not, the file is closed and the next `passwd` puts its own
 there. Nothing has to tell an old lock from a live one, and only root can
-make one, as `/etc` is root's.
+make one, as `/etc` is root's. What is open is in the file server's memory,
+so a `passwd` that outlived the server would no longer have the lock.
 
 **Not a directory made with `mkdir`.** That fails if it is there, too, but a
 `passwd` that is killed would leave it, and no password could be changed

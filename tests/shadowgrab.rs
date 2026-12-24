@@ -39,7 +39,10 @@ fn run() -> Word {
                 Ok(mut f) => {
                     // Held. Wait for passwd to rename it over /etc/shadow,
                     // then write: the descriptor was checked once, at open.
-                    while names.iter().any(|name| fs::metadata(name.as_bytes()).is_ok()) {}
+                    while names
+                        .iter()
+                        .any(|name| fs::metadata(name.as_bytes()).is_ok())
+                    {}
                     let _ = f.write_all(b"root::\n");
                     sayln!("shadowgrab: held");
                     return Word::ZERO;

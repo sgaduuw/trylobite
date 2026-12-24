@@ -673,7 +673,8 @@ def test_a_session_starts_at_the_root_without_a_home(shell):
 
 def test_passwds_at_once_each_make_their_change(shell):
     # Each reads /etc/shadow, changes a line and puts it back: without a lock
-    # one that read before another wrote undoes the other's change.
+    # one that read before another wrote undoes the other's change. It is a
+    # race, which [1hart] may miss.
     names = ["ann", "bob", "cat", "dan", "eve"]
     on = disk_with("".join(f"{name}:*:1\n" for name in names), etc_init="")
     made = Filesystem.load(on[0])
@@ -689,6 +690,25 @@ def test_passwds_at_once_each_make_their_change(shell):
     out = console(shell, typed, disk=on)
     assert out.count("password changed") == 5, out
     assert "shadow." not in out.split("ls /etc\n")[1], out
+    assert Filesystem.load(on[0]).read("etc/shadow") == before.replace(":*:1", "::1")
+
+
+def test_the_lock_is_kept_until_the_rename(shell):
+    # /etc/shadow is held, so the first passwd has written its file and waits
+    # to rename it when the second comes. Were the file closed by then, the
+    # second's, still empty, could take its place and become /etc/shadow.
+    on = disk_with(
+        "ann:*:1\nbob:*:1\n",
+        etc_init="",
+        passwd=ADA + "ann:x:2000:100::/:\nbob:x:2001:100::/:\n",
+    )
+    before = Filesystem.load(on[0]).read("etc/shadow")
+    out = console(
+        shell,
+        "sleep 500ms </etc/shadow &\npasswd -d ann &\npasswd -d bob &\nwait\n",
+        disk=on,
+    )
+    assert out.count("password changed") == 2, out
     assert Filesystem.load(on[0]).read("etc/shadow") == before.replace(":*:1", "::1")
 
 

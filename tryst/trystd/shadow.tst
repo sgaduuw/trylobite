@@ -38,7 +38,7 @@ pub fn hash_of(name: [Tryte]) -> Result[Vec[Tryte], Word] {
 // that is stopped would keep it for ever. And how long between two looks,
 // in ticks, each about a microsecond.
 const PATIENCE: DWord = 5000000000;
-const PAUSE: DWord = 20000;
+const PAUSE: DWord = 100000;
 
 // Set user `name`'s hash, in a line of its own at the end if there is
 // none. The file is written anew beside the old one and renamed over it, so
@@ -80,7 +80,8 @@ fn when_free[T, F: FnMut() -> Result[T, Word]](inout f: F) -> Result[T, Word] {
 
 // Put an empty file at /etc/shadow.lock, open: E_BUSY if another process
 // has one there. It is made under a name of this process's own, as opening
-// what is there would empty it for the one who has it.
+// what is there would empty it for the one who has it, and anew at each
+// try, so that one killed while it waits leaves nothing.
 fn lock() -> Result[File, Word] {
     let mut own = String::new();
     write(inout own, "/etc/shadow.{}", process::id());
