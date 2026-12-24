@@ -61,3 +61,9 @@ pub fn alarmed(p: Word) {
     let p = Proc::at(p);
     sched::sleeps_until(p, p.alarm())
 }
+
+// A stage of the shutdown begins, which has DOWN_WAIT ticks (the Rust's
+// down.rs).
+pub fn down_waits() {
+    sched::down_waits()
+}

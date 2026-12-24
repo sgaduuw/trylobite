@@ -36,6 +36,7 @@ unsafe extern "C" {
     static hart_waits: u8;
     static booted: u8;
     static load_avg: u8;
+    static down: u8;
 }
 
 macro_rules! word_of {
@@ -52,7 +53,7 @@ pub mod read {
     use crate::word::{Word, load};
     word_of!(
         ticks, ram_pages, free_count, log_base, log_pos, irq_armed, free_head, fresh_page,
-        next_slot, nprog, nidle, booted, clock_secs, clock_us
+        next_slot, nprog, nidle, booted, clock_secs, clock_us, down
     );
 }
 
@@ -70,7 +71,7 @@ pub mod write {
     use crate::word::{Word, store};
     set_word_of!(
         ram_pages, free_count, free_head, fresh_page, next_slot, irq_armed, nidle, booted,
-        clock_secs, clock_us
+        clock_secs, clock_us, down
     );
 }
 

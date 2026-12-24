@@ -12,6 +12,7 @@
 use crate::cred::RunAs;
 use crate::desc;
 use crate::devices;
+use crate::down;
 use crate::ipc;
 use crate::kdata::{self, read, write};
 use crate::layout::*;
@@ -86,14 +87,14 @@ fn too_small(ram: Word, need: Word) -> ! {
         static msg_toosmall: u8;
         static msg_needs: u8;
         /// kernel/sched.s: power off with code a0.
-        fn halt(code: i32) -> !;
+        fn halt(code: Word) -> !;
     }
     crate::console::puts(unsafe { &raw const msg_toosmall });
     crate::console::putn(ram as i32);
     crate::console::puts(unsafe { &raw const msg_needs });
     crate::console::putn(need as i32);
     crate::console::putc(b'\n' as i32);
-    unsafe { halt(HALT_NOINIT as i32) }
+    unsafe { halt(HALT_NOINIT) }
 }
 
 /// Stop: program `n`'s first word says it takes `says` pages, more than
@@ -105,14 +106,14 @@ fn bad_image(n: i32, says: Word) -> ! {
         static msg_badimage: u8;
         static msg_badpages: u8;
         /// kernel/sched.s: power off with code a0.
-        fn halt(code: i32) -> !;
+        fn halt(code: Word) -> !;
     }
     crate::console::puts(unsafe { &raw const msg_badimage });
     crate::console::putn(n);
     crate::console::puts(unsafe { &raw const msg_badpages });
     crate::console::putw(says);
     crate::console::putc(b'\n' as i32);
-    unsafe { halt(HALT_NOINIT as i32) }
+    unsafe { halt(HALT_NOINIT) }
 }
 
 /// The pages the process table, the slots' epochs, the harts' seen
@@ -216,6 +217,9 @@ fn spawn(caller: Proc, parent: Word, image: i32, above: i32, args: (Word, Word, 
             Err(e) => return e,
         }
     };
+    if down::going() {
+        return E_PERM; // init has died: programs only end now
+    }
     let Some(s) = free_slot() else {
         return E_NOSLOT;
     };
@@ -888,7 +892,11 @@ pub extern "C" fn rk_release(p: *mut u8) {
     }
     devices::rk_drv_ended(sp.0); // its devices let go of its pages
     free_space(sp);
+    if sp.pid() == 0 && sp.get(PCB_HOW) != WAIT_EXITED {
+        down::begin(); // init: nobody can start it again
+    }
     wait::bury(sp);
+    down::step(false); // if init has: this may be the one it waits for
 }
 
 /// Give back the pages of process `p`, whose address space no hart uses:

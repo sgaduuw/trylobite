@@ -5,6 +5,7 @@
 
 use kdata;
 use layout::ALARM_SIGNAL;
+use layout::DOWN_WAIT;
 use layout::LOAD_EXP1;
 use layout::LOAD_EXP15;
 use layout::LOAD_EXP5;
@@ -35,6 +36,8 @@ use word::load;
 use word::store;
 
 extern fn rk_post(p: Word, sig: Word);
+extern fn rk_down_late();
+extern fn rk_down_idle();
 
 // pick (lib.tst): the oldest on the run queue that is still ready. One that
 // stopped or ended since it joined is passed over: it joins again when ready.
@@ -190,6 +193,15 @@ fn wake_sleepers() {
     }
     kdata::set_nsleep(n);
     kdata::set_sleepers(if any { 1 } else { 0 });
+    if kdata::down() != 0 {
+        if kdata::down_end() <= now {
+            // SAFETY: the Rust's down.rs, under the kernel lock, with the
+            // list as it is to be: it may set the next stage's time.
+            unsafe { rk_down_late() };
+        } else {
+            wake_at(kdata::down_end());
+        }
+    }
 }
 
 // Process `p` now sleeps or has an alarm, until `at`: it joins the sleepers'
@@ -202,8 +214,20 @@ pub fn sleeps_until(p: Proc, at: Time) {
         kdata::set_nsleep(n + 1);
         p.set(PCB_LISTED, 1);
     }
+    wake_at(at);
+}
+
+// Have the clock call wake_sleepers at `at`, or before.
+fn wake_at(at: Time) {
     later(at, kdata::sleepers() != 0);
     kdata::set_sleepers(1);
+}
+
+// down_waits (lib.tst).
+pub fn down_waits() {
+    let end = Time::now().plus(DOWN_WAIT);
+    kdata::set_down_end(end);
+    wake_at(end);
 }
 
 // One waits until `at`: next_wake keeps the earliest, of `any` before it.
@@ -253,6 +277,11 @@ pub fn unlist(s: Proc) {
 
 // stuck (lib.tst).
 pub fn stuck() -> Word {
+    if kdata::down() != 0 {
+        // SAFETY: the Rust's down.rs, under the kernel lock.
+        unsafe { rk_down_idle() }; // it may power off
+        return 0; // the clock goes on with it
+    }
     // A process running on another hart can still send or spawn, and an armed
     // device can still wake its driver: wait for work. A device is worth
     // waiting for only while some process waits on something (a call, a

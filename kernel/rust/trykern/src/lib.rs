@@ -12,6 +12,7 @@ mod console;
 mod cred;
 mod desc;
 mod devices;
+mod down;
 mod harts;
 mod info;
 mod ipc;

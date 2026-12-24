@@ -110,7 +110,7 @@ jobs:
       - name: Test the kernel with its checks
         # What its Tryst part does: the scheduler, sleep, alarms and what
         # makes processes ready.
-        run: uv run pytest -n auto --dist worksteal tests/test_kernel.py tests/test_sysinfo.py tests/test_wide_time.py tests/test_threads.py tests/test_harts.py tests/test_net_arm.py tests/test_signals.py tests/test_job_control.py tests/test_ipc.py tests/test_wait.py tests/test_kill.py
+        run: uv run pytest -n auto --dist worksteal tests/test_kernel.py tests/test_down.py tests/test_sysinfo.py tests/test_wide_time.py tests/test_threads.py tests/test_harts.py tests/test_net_arm.py tests/test_signals.py tests/test_job_control.py tests/test_ipc.py tests/test_wait.py tests/test_kill.py
       - name: The tests ran the server and the kernel with checks
         # tests/conftest.py builds both again for the run: it must have
         # read FSD_CHECKS, or the job tested the shipped builds.

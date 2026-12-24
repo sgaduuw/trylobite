@@ -42,7 +42,7 @@ kernel/rust/trykern/src/kdata.rs	unsafe-no-safety	2
 kernel/rust/trykern/src/lib.rs	unsafe-no-safety	1
 kernel/rust/trykern/src/mem.rs	int-binary	21
 kernel/rust/trykern/src/mem.rs	unsafe-no-safety	1
-kernel/rust/trykern/src/mm.rs	int-binary	58
+kernel/rust/trykern/src/mm.rs	int-binary	56
 kernel/rust/trykern/src/mm.rs	unsafe-no-safety	11
 kernel/rust/trykern/src/names.rs	int-binary	5
 kernel/rust/trykern/src/proc.rs	int-binary	8

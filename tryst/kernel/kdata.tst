@@ -117,6 +117,26 @@ pub fn irq_armed() -> Word {
     unsafe { globals::irq_armed }
 }
 
+// Not 0 once init has died and the kernel shuts down (the Rust's down.rs).
+pub fn down() -> Word {
+    // SAFETY: a word of kernel/data.s, under the kernel lock.
+    unsafe { globals::down }
+}
+
+// When the stage that is at goes on at the latest, while down is not 0.
+pub fn down_end() -> Time {
+    // SAFETY: two words of kernel/data.s, under the kernel lock.
+    unsafe { Time { high: globals::down_ath, low: globals::down_at } }
+}
+
+pub fn set_down_end(at: Time) {
+    // SAFETY: as down_end's.
+    unsafe {
+        globals::down_ath = at.high;
+        globals::down_at = at.low;
+    }
+}
+
 // The process table's address: NPROC records.
 pub fn procs_at() -> Word {
     // SAFETY: a word of kernel/data.s, under the kernel lock.

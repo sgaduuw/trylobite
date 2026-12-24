@@ -83,6 +83,9 @@
         .equ  V_POWER,   -5 * PAGE        # power-off register
         .equ  V_CONSOLE, -4 * PAGE        # console output register
         .equ  HALT_NOINIT, 98             # power-off code: init could not start
+        .equ  HALT_INIT, 97               # ... or it died, and the kernel shut down
+        .equ  DOWN_WAIT, 5000000          # ticks each stage of that may take
+                                          # (kernel/rust/trykern/src/down.rs)
         .equ  CONSOLE_IN, 3               # with V_CONSOLE: the next input code
                                           # point, or one of these when there is none:
         .equ  CONSOLE_EMPTY, -1           # nothing yet: more may come
@@ -282,7 +285,8 @@
         .equ  SYS_PUTS,   6               # print the string at a1, whole: 0 done,
                                           # E_RANGE (outside its page and window)
         .equ  SYS_SPAWN,  7               # start program a1: its process number,
-                                          # E_NOSLOT, E_NOPROG, E_NOMEM
+                                          # E_NOSLOT, E_NOPROG, E_NOMEM, and as
+                                          # any spawn E_PERM once init has died
         .equ  SYS_HART,   8               # a0 = the hart running the caller,
                                           # -4 to +4
         # 9 was getc: console input is the console server's now

@@ -143,11 +143,11 @@ pub fn drives_any(p: Proc) -> bool {
 /// Process `p` has ended, after every thread of it, and its pages are
 /// free (release, mm.rs).
 /// Servers, names and descriptors hear of it first (its devices did
-/// before its pages went, rk_release). Then orphan
-/// its children, freeing those already ended, since nobody can wait for
-/// them now; hand how it ended to its parent if the parent waits for it,
-/// else stay as a zombie until the parent does. A process with no
-/// parent simply goes.
+/// before its pages went, rk_release). Then orphan its children, freeing
+/// those already ended, since nobody can wait for them now (init's stay as
+/// they are once it has died, down.rs); hand how it ended to its parent if
+/// the parent waits for it, else stay as a zombie until the parent does. A
+/// process with no parent simply goes.
 pub fn bury(p: Proc) {
     let pid = p.pid();
     // How it ended, as rk_release recorded it when it began to end.
@@ -159,6 +159,9 @@ pub fn bury(p: Proc) {
     crate::mm::loader_ended(p); // and any program it was loading
     for q in Proc::table() {
         if q.get(PCB_PARENT) == pid {
+            if crate::down::going() && pid == 0 {
+                continue; // init has died: down.rs asks which were its own
+            }
             q.set(PCB_PARENT, NO_PARENT);
             if q.is(ST_ZOMBIE) {
                 q.set(PCB_STATE, ST_EXITED);

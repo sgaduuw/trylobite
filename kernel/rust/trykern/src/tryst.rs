@@ -18,4 +18,8 @@ unsafe extern "C" {
     /// Process `p` has an alarm set (`Proc::set_alarm`).
     #[link_name = "k$alarmed"]
     pub safe fn alarmed(p: Proc);
+    /// A stage of the shutdown begins: DOWN_WAIT ticks from now the clock
+    /// calls rk_down_late (down.rs).
+    #[link_name = "k$down_waits"]
+    pub safe fn down_waits();
 }
