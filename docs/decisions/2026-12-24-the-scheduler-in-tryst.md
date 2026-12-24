@@ -54,12 +54,12 @@ outgrows its table. CI's `fsd-checks` job runs the kernel's tests on it.
 | | Rust | Tryst |
 | --- | ---: | ---: |
 | `make benchmark` | 153,872,461 | 149,474,844 |
-| yield, alone | 411 | 363 |
-| sleep, and its wake | 943 | 831 |
-| call and reply | 1,463 | 1,293 |
-| spawn, exit and wait | 22,382 | 22,216 |
+| yield, alone | 411 | 362 |
+| sleep, and its wake | 943 | 826 |
+| call and reply | 1,463 | 1,291 |
+| spawn, exit and wait | 22,382 | 22,214 |
 | alarm | 276 | 294 |
-| kernel code, trytes | 44,396 | 43,421 |
+| kernel code, trytes | 44,396 | 43,379 |
 
 An alarm costs more because putting a process on the sleepers' list is now
 a call from the Rust, which had it inline. It comes back when `alarm` itself
