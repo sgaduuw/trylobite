@@ -95,10 +95,7 @@ pub fn run(argc: Word, argv: Word) -> Word {
         let own: Option[Word] = if std {
             None
         } else {
-            match fs::stat(archive[..]) {
-                Ok(s) => Some(s.ino),
-                Err(_) => None,
-            }
+            fs::stat(archive[..]).map(fn(s) Some(s.ino)).unwrap_or(None)
         };
         create(inout report, fd, own, args, at)
     } else if mode == 't' {

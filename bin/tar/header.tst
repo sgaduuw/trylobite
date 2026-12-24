@@ -4,7 +4,6 @@
 pub const RECORD: Word = 512;
 
 // Where a field starts, and its size.
-#[derive(Copy, Clone)]
 pub struct Field { at: Word, width: Word }
 
 static NAME: Field = Field { at: 0, width: 100 };

@@ -521,12 +521,9 @@ def test_tar_reads_base_256_numbers(shell):
     raw[124:136] = b"\x80" + (3).to_bytes(11, "big")  # the size, in base 256
     raw[148:156] = b" " * 8
     raw[148:156] = b"%06o\0 " % sum(raw[:512])
-    disk = bin_disk()
-    fs = Filesystem.load(disk[0])
-    fs.write_trytes("big.tar", list(raw))
-    fs.save(disk[0])
-    out = said(shell, "tar tvf big.tar\ntar xf big.tar\n", disk)
-    assert out == "$ tar tvf big.tar\n-        3 big\n$ tar xf big.tar\n$ \n"
+    disk = with_archive(list(raw))
+    out = said(shell, "tar tvf a.tar\ntar xf a.tar\n", disk)
+    assert out == "$ tar tvf a.tar\n-        3 big\n$ tar xf a.tar\n$ \n"
     fs = Filesystem.load(disk[0])
     assert fs.read("big") == "abc"
     assert fs.stat("big").mtime.secs == 2**34
@@ -556,34 +553,17 @@ def test_tar_refuses_a_base_256_size_past_a_word(shell):
     raw[124:136] = b"\x80\x01" + bytes(10)  # 2**80, more than a word holds
     raw[148:156] = b" " * 8
     raw[148:156] = b"%06o\0 " % sum(raw[:512])
-    disk = bin_disk()
-    fs = Filesystem.load(disk[0])
-    fs.write_trytes("huge.tar", list(raw))
-    fs.save(disk[0])
-    out = said(shell, "tar tf huge.tar\n", disk)
-    assert (
-        out == "$ tar tf huge.tar\ntar: huge.tar: not a tar archive\nsh: exit 2\n$ \n"
-    )
+    disk = with_archive(list(raw))
+    out = said(shell, "tar tf a.tar\n", disk)
+    assert out == "$ tar tf a.tar\ntar: a.tar: not a tar archive\nsh: exit 2\n$ \n"
 
 
 def test_tar_takes_an_archive_python_made(shell):
-    made = io.BytesIO()
-    with tarfile.open(fileobj=made, mode="w", format=tarfile.USTAR_FORMAT) as tar:
-        for name, data in [("t/one", b"1\n"), ("t/deep/two", b"2" * 700)]:
-            info = tarfile.TarInfo(name)
-            info.size = len(data)
-            tar.addfile(info, io.BytesIO(data))
-        info = tarfile.TarInfo("../escape")
-        info.size = 1
-        tar.addfile(info, io.BytesIO(b"!"))
-    disk = bin_disk()
-    fs = Filesystem.load(disk[0])
-    fs.write_trytes("py.tar", list(made.getvalue()))
-    fs.save(disk[0])
-    out = said(shell, "tar xf py.tar\n", disk)
-    assert out == (
-        "$ tar xf py.tar\ntar: ../escape: member name contains '..'\nsh: exit 2\n$ \n"
+    disk = with_archive(
+        ustar(("t/one", b"1\n"), ("t/deep/two", b"2" * 700), ("../escape", b"!"))
     )
+    out = output(shell, "tar xf a.tar", disk)
+    assert out == "tar: ../escape: member name contains '..'\nsh: exit 2\n"
     fs = Filesystem.load(disk[0])
     assert fs.read("t/one") == "1\n"
     assert fs.read("t/deep/two") == "2" * 700
@@ -717,12 +697,11 @@ def test_tar_skips_what_is_no_file_or_directory(shell):
 
 def test_tar_reads_the_headers_of_an_old_tar(shell):
     # No type but a 0: a directory is a name that ends with /.
-    trytes = []
-    for header in (ustar("d"), ustar(("d/f", b"f"))):
-        header[156] = 0
-        header[148:156] = b" " * 8
-        header[148:156] = b"%06o\0 " % sum(header[:512])
-        trytes += header[: 1024 if trytes else 512]
+    trytes = ustar("d", ("d/f", b"f"))
+    for at in (0, 512):
+        trytes[at + 156] = 0
+        trytes[at + 148 : at + 156] = b" " * 8
+        trytes[at + 148 : at + 156] = b"%06o\0 " % sum(trytes[at : at + 512])
     on = with_archive(trytes)
     assert output(shell, "tar xf a.tar; ls d", on) == "1 f\n"
 
@@ -751,6 +730,7 @@ def test_tar_closes_each_file_and_directory(shell):
         fs.mkdir(f"d{n}")
         fs.write(f"d{n}/f", "f")
     fs.save(on[0])
-    typed = "tar cf a.tar d*\nmkdir x\ncd x\ntar xf ../a.tar\nls | wc\n"
+    typed = "tar cf a.tar d*\nmkdir x\ncd x\ntar xf ../a.tar\n"
     out = said(shell, typed, on, max_steps=100_000_000)
     assert "tar:" not in out
+    assert Filesystem.load(on[0]).read(f"x/d{L['NDESC']}/f") == "f"

@@ -62,9 +62,9 @@ fn next(input: Word) -> Result[Option[Member], Bad] {
 }
 
 // Read a member's `size` of data and its padding, and write it to `file`,
-// if there is one, until that fails: with what error.
-fn data(input: Word, size: Word, file: Option[File]) -> Result[Option[Word], Bad] {
-    let mut failed: Option[Word] = None;
+// if there is one, until that fails: how the writing went.
+fn data(input: Word, size: Word, file: Option[File]) -> Result[Result[(), Word], Bad] {
+    let mut done: Result[(), Word] = Ok(());
     let mut left = size;
     let mut buf: [Tryte; CHUNK] = [0; CHUNK];
     while left > 0 {
@@ -72,11 +72,9 @@ fn data(input: Word, size: Word, file: Option[File]) -> Result[Option[Word], Bad
         let whole = (some + RECORD - 1) / RECORD * RECORD;
         let n = fill(input, inout buf[..whole]).map_err(fn(e) Bad::Call(e))?;
         if let Some(f) = file {
-            if failed.is_none() {
+            if done.is_ok() {
                 // Of an archive cut short, what there is.
-                if let Err(e) = io::write_all(f.fd(), buf[..some.min(n)]) {
-                    failed = Some(e);
-                }
+                done = io::write_all(f.fd(), buf[..some.min(n)]);
             }
         }
         if n < whole {
@@ -84,38 +82,31 @@ fn data(input: Word, size: Word, file: Option[File]) -> Result[Option[Word], Bad
         }
         left -= some;
     }
-    Ok(failed)
-}
-
-fn skip(input: Word, size: Word) -> Result[(), Bad] {
-    data(input, size, None)?;
-    Ok(())
+    Ok(done)
 }
 
 // Say each member's name, and with `verbose` its type and size.
 pub fn list(input: Word, verbose: bool) -> Result[(), Bad] {
     let mut out = Out::to(io::STDOUT);
-    let mut r: Result[(), Bad] = Ok(());
-    loop {
-        match next(input) {
-            Ok(Some(m)) => {
-                if verbose {
-                    write(inout out, "{} {:>8} ", if m.is_dir { "d" } else { "-" }, m.size);
-                }
-                out.str(m.name[..]);
-                out.put('\n');
-                r = skip(input, m.size);
-            }
-            Ok(None) => break,
-            Err(bad) => r = Err(bad),
-        }
-        if r.is_err() || out.failed() {
-            break;
-        }
-    }
+    let read = names(input, verbose, inout out);
     // The names before what is wrong with the archive.
     let said = out.flush().map_err(fn(e) Bad::Call(e));
-    if r.is_err() { r } else { said }
+    if read.is_err() { read } else { said }
+}
+
+fn names(input: Word, verbose: bool, inout out: Out) -> Result[(), Bad] {
+    while let Some(m) = next(input)? {
+        if verbose {
+            write(inout out, "{} {:>8} ", if m.is_dir { "d" } else { "-" }, m.size);
+        }
+        out.str(m.name[..]);
+        out.put('\n');
+        if out.failed() {
+            break;
+        }
+        data(input, m.size, None)?;
+    }
+    Ok(())
 }
 
 // Make each member here that a PATH, one of the arguments from `first` on,
@@ -129,18 +120,18 @@ pub fn extract(inout report: Report, input: Word, args: Args, first: Word) -> Re
         let path = m.name[start..end.max(start)];
         let kind = m.header.kind();
         if !wanted(args, first, path) {
-            skip(input, m.size)?;
+            data(input, m.size, None)?;
         } else if climbs(path) {
             report.because(name, "member name contains '..'");
-            skip(input, m.size)?;
+            data(input, m.size, None)?;
         } else {
             report.name(name);
             if path.len() == 0 {
-                skip(input, m.size)?;
+                data(input, m.size, None)?;
             } else if m.is_dir {
                 make_parents(path);
                 make_dir(inout report, path, m.header.get(MODE).unwrap_or(MODE_MKDIR));
-                skip(input, m.size)?;
+                data(input, m.size, None)?;
                 restore(m.header, path);
             } else if kind == REGULAR || kind == 0 {
                 make_parents(path);
@@ -157,13 +148,13 @@ pub fn extract(inout report: Report, input: Word, args: Args, first: Word) -> Re
                         None
                     }
                 };
-                if let Some(e) = data(input, m.size, file)? {
+                if let Err(e) = data(input, m.size, file)? {
                     report.complain(path, e);
                 }
                 restore(m.header, path);
             } else {
                 report.because(path, "not a file or directory; skipped");
-                skip(input, m.size)?;
+                data(input, m.size, None)?;
             }
         }
     }
@@ -223,10 +214,9 @@ fn restore(h: Header, path: [Tryte]) {
     if let Some(mode) = h.get(MODE) {
         // As GNU tar does: a directory keeps the setgid bit it inherited
         // from a setgid parent, so what goes in it takes that group too.
-        let kept = match fs::stat(path) {
-            Ok(s) => s.is_dir() && has_setgid(s.mode) && !has_setgid(mode),
-            Err(_) => false,
-        };
+        let kept = fs::stat(path)
+            .map(fn(s) s.is_dir() && has_setgid(s.mode) && !has_setgid(mode))
+            .unwrap_or(false);
         let _ = fs::chmod(path, if kept { mode + MODE_SETGID } else { mode });
     }
     if let Some(secs) = h.get(MTIME) {

@@ -26,7 +26,7 @@ without the command). `big` is a file of 39,000 trytes, `d` a directory of
 
 | | Rust | Tryst |
 | --- | ---: | ---: |
-| image, trytes | 22,937 | 13,875 |
+| image, trytes | 22,937 | 14,205 |
 | `tar cf a.tar big` | 3,529,338 | 864,195 |
 | `tar xf a.tar`, `big` | 3,461,041 | 734,827 |
 | `tar cf a.tar d` | 3,256,241 | 3,211,394 |
