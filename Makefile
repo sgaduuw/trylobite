@@ -350,7 +350,7 @@ tryst-carried:
 # escape.tst against what tools/escape-tst.rs writes from the Unicode
 # tables of the Rust rust-toolchain.toml pins: they part when that Rust
 # moves, or when escape.tst is edited by hand. It needs that pinned
-# Rust, so CI runs it in the `test` job, the one that always installs it.
+# Rust, so CI runs it in the `checks` job, which always installs it.
 TRYST_ESCAPE := $(TRYST_TRYFS)/escape-tst
 
 tryst-escape:

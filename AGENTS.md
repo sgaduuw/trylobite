@@ -524,8 +524,8 @@ so that a worker that runs dry takes tests from another's queue, and
 CI runs the suite in three jobs, each a third of it
 (`TRYLOBITE_SHARD=2/3 uv run pytest ...` runs the second), and its `test`
 job, the check `main` requires, passes only when every other job did: a
-new job goes in its `needs` and its count of results. A pull request that
-changes only `docs/` and the Markdown at the root runs `test_decisions.py` alone
+new job goes in its `needs` and in the results it compares. A pull request that
+changes only the Markdown of `docs/` and at the root runs `test_decisions.py` alone
 (`docs/decisions/2026-12-24-ci-in-shards-behind-one-check.md`).
 A program of `bin/` or `sbin/` that grows into a page more fails
 `tests/test_program_pages.py`, and one that shrinks out of one fails it

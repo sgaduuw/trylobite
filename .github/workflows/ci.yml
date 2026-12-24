@@ -12,11 +12,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Whether a pull request changes only documents: docs/ and the Markdown
-  # at the root, which no build and no test but test_decisions.py reads
+  # Whether a pull request changes only documents: the Markdown of docs/
+  # and at the root, which no build and no test but test_decisions.py reads
   # (Markdown elsewhere may be read: tools/tryst-carried reads STAGE3.md).
   # The jobs that build are then skipped. Not `paths-ignore`, which would
-  # leave the required check waiting for ever. A push to main runs them all.
+  # leave the required check waiting for ever. A push to main runs them all,
+  # and so does a pull request on another branch: its check would still
+  # stand when it is moved to main, with that branch's code untested.
   changes:
     runs-on: ubuntu-latest
     outputs:
@@ -33,14 +35,21 @@ jobs:
         # from where it was. No change at all is not documents only.
         run: |
           docs=false
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$GITHUB_BASE_REF" = main ]; then
             git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed"
             cat "$RUNNER_TEMP/changed"
-            if [ -s "$RUNNER_TEMP/changed" ] && ! grep -qvE '^(docs/.*|[^/]+\.md)$' "$RUNNER_TEMP/changed"; then
+            if [ -s "$RUNNER_TEMP/changed" ] && ! grep -qvE '^(docs/.*|[^/]+)\.md$' "$RUNNER_TEMP/changed"; then
               docs=true
             fi
           fi
           echo "docs-only=$docs" | tee -a "$GITHUB_OUTPUT"
+
+  # Beside `changes`, not in it: a bad link should not cost a change to the
+  # code its test results.
+  documents:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.3
       - name: The documents' own tests
         # Without tests/conftest.py, which builds the kernel first.
@@ -266,17 +275,18 @@ jobs:
   # only skips.
   test:
     if: always()
-    needs: [changes, tryst, fsd-checks, pytest, checks]
+    needs: [changes, documents, tryst, fsd-checks, pytest, checks]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          # By name: GitHub does not promise the order of needs.*.
+          ALWAYS: ${{ needs.changes.result }} ${{ needs.documents.result }}
+          BUILDS: ${{ needs.tryst.result }} ${{ needs.fsd-checks.result }} ${{ needs.pytest.result }} ${{ needs.checks.result }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs-only }}
         run: |
-          echo "$RESULTS (documents only: $DOCS_ONLY)"
-          if [ "$DOCS_ONLY" = true ]; then
-            test "$RESULTS" = 'success skipped skipped skipped skipped'
-          else
-            test "$RESULTS" = 'success success success success success'
-          fi
+          echo "$ALWAYS, $BUILDS (documents only: $DOCS_ONLY)"
+          want=success
+          if [ "$DOCS_ONLY" = true ]; then want=skipped; fi
+          test "$ALWAYS" = 'success success'
+          test "$BUILDS" = "$want $want $want $want"
