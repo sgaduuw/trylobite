@@ -11,9 +11,9 @@ earlier in the same basic block, however many instructions between.
 
 What the compilers emit (`detrytus ll`: kernel/trykern.s,
 servers/ipd/ipd-rust.s; `detrytus tryst`: servers/fsd/fsd-tryst.s,
-servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s) is not looked
-at: it is not ours to write, and the share of it is measured, not
-guarded
+servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s,
+servers/piped/piped-tryst.s) is not looked at: it is not ours to write,
+and the share of it is measured, not guarded
 (docs/decisions/2026-12-12-fs-slot-del-by-binary-search-shi-for-a-power-of-3.md).
 
 A constant that is also something else's operand stays: `li t0, 3` that

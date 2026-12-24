@@ -1,15 +1,19 @@
-"""Pipes (servers/piped/piped.s): PP_PIPE gives a read end and a write end, as
-descriptors; a read waits for something to read and gives 0 once no
-write end is left, a write waits until all of it is in and fails with
-E_PIPE once no read end is left. FD_NOINHERIT (kernel/desc.s) keeps a
-descriptor out of children, as a shell keeps a pipe's other end."""
+"""Pipes (tryst/piped, started by servers/piped/piped.s): PP_PIPE gives a
+read end and a write end, as descriptors; a read waits for something to
+read and gives 0 once no write end is left, a write waits until all of it
+is in and fails with E_PIPE once no read end is left.
+FD_NOINHERIT (kernel/desc.s) keeps a descriptor out of children, as a
+shell keeps a pipe's other end."""
 
 import re
+import shutil
+import tempfile
+from pathlib import Path
 
 from tests import kernel
 from tests.kernel import EXIT, ROOT, assemble_file, bin_disk, run_image, wait_for
 from tests.test_files import report, said
-from tools import fs
+from tools import fs, server
 
 L = fs.L
 
@@ -57,12 +61,14 @@ def test_the_wrong_end_and_a_reader_gone():
         PIPE,
         io("SYS_WRITE", 0, "buf", 1),  # the read end
         io("SYS_READ", 1, "buf", 1),  # the write end
+        io("SYS_READ", 1, "buf", -1),  # which end comes before how much
         io("SYS_READ", 0, "buf", -1),
         sys("SYS_CLOSE", 0),
         io("SYS_WRITE", 1, "buf", 1),  # nobody can read it
     )
     assert said(run(program)) == [
         0,
+        L["E_BADF"],
         L["E_BADF"],
         L["E_BADF"],
         L["E_INVAL"],
@@ -182,10 +188,10 @@ cmsg:   .string "x"
 
 
 # The order the pipe server serves held calls in: by process number, not
-# by arrival, since pp_serve walks the slots in order. Nothing promises
-# it; these pin today's order, so a change to it is a decision. Process
-# 2 waits for init's word (SYS_RECV) before it calls, and init waits
-# until each is held, so the higher number is held first on any number
+# by arrival, since move_all (tryst/piped/lib.tst) walks the slots in
+# order. Nothing promises it; these pin today's order, so a change to it is a
+# decision. Process 2 waits for init's word (SYS_RECV) before it calls, and
+# init waits until each is held, so the higher number is held first on any number
 # of harts.
 PINFO = """
         .align 1
@@ -586,10 +592,8 @@ def test_a_held_reader_killed_before_it_is_answered_leaves_the_trytes():
     # for init. That path is exercised only on one hart, and only while
     # the run queue is first come, first served; on three harts, or with
     # another order, the server hears NOTE_ENDED first, and the test
-    # passes without exercising it. A kill after the copy but before the
-    # answer has no test: nothing lands one in those few instructions
-    # deterministically
-    # (docs/decisions/2026-12-03-a-failed-pipe-read-or-write-takes-or-adds-nothing.md).
+    # passes without exercising it. The next test has a kill after the
+    # copy but before the answer.
     child = f"""
         .gp   USER_GP
         {io("SYS_READ", 0, "cbuf", 5)}
@@ -619,6 +623,88 @@ cbuf:   .zero 5
     assert said(result) == [*(0,) * 9, 5, 0, 5, ord("a"), 0]
 
 
+# Nothing lands a kill while the pipe server is at work on a call, so these
+# run one that kills its caller there, as tests/test_net.py does with the
+# network server.
+KILL = """
+fn kill(who: Word) {
+    // SAFETY: the call names no memory.
+    unsafe { builtin::sys(layout::SYS_KILL, who, layout::KILL_ANY, layout::SIGKILL) };
+}
+"""
+
+
+def piped_with(old: str, new: str) -> str:
+    """The pipe server with new for old, which may call kill(who)."""
+    where = Path(tempfile.mkdtemp(dir=kernel._WORK))
+    for part in ("piped", "trysrv"):
+        shutil.copytree(ROOT / "tryst" / part, where / "tryst" / part)
+    lib = where / "tryst" / "piped" / "lib.tst"
+    text = lib.read_text()
+    assert text.count(old) == 1, "tryst/piped/lib.tst has changed"
+    lib.write_text(text.replace(old, new) + KILL)
+    # piped.s includes the section beside it.
+    server.build("piped", where / "piped-tryst.s", root=where)
+    return str(shutil.copy(ROOT / "servers" / "piped" / "piped.s", where / "piped.s"))
+
+
+def test_a_caller_killed_between_its_two_descriptors_leaves_no_pipe_in_use(monkeypatch):
+    # As many children as there are pipes ask for one, and each has its
+    # read end when it is killed. Nobody will write to such a pipe: it is
+    # free once the read end closes with the child, and init gets one.
+    fill = "let failed = sys::fill(who, write_end, 2 * k + 1);"
+    piped = piped_with(fill, "if who != 0 { kill(who); }\n        " + fill)
+    monkeypatch.setitem(kernel.SERVERS, "pipe", piped)
+    child = f"""
+        .gp   USER_GP
+        {PIPE}
+        li    a1, 0
+        {EXIT}
+"""
+    children = f"""
+        li    s2, NHANDLE / 2
+        li    s3, 0                    # s3: how many were killed
+1:      {spawn(1, "s1")}
+        {wait_for("s1")}
+        li    t0, SIGKILL
+        bne   a1, t0, 2f
+        addi  s3, s3, 1
+2:      addi  s2, s2, -1
+        bnez  s2, 1b
+        mv    a0, s3"""
+    result = run(report(children, PIPE), child, max_steps=100_000_000)
+    assert said(result) == [L["NHANDLE"] // 2, 0]
+
+
+def test_a_reader_killed_between_copy_and_answer_leaves_the_trytes(monkeypatch):
+    # The read happens when its answer arrives, so the child, killed before
+    # that, has taken nothing, and init (process 0) reads the 5.
+    answer = "} else if answer(who, inout call, n) == 0 {"
+    killing = (
+        "} else if { if who != 0 { kill(who); } answer(who, inout call, n) } == 0 {"
+    )
+    monkeypatch.setitem(kernel.SERVERS, "pipe", piped_with(answer, killing))
+    child = f"""
+        .gp   USER_GP
+        {io("SYS_READ", 0, "cbuf", 5)}
+        li    a1, 0
+        {EXIT}
+cbuf:   .zero 5
+"""
+    program = report(
+        PIPE,
+        spawn(1, "s1"),
+        held("s1"),
+        io("SYS_WRITE", 1, "msg", 5),
+        f"{wait_for('s1')}\n        mv a0, a1",  # killed: not 0
+        io("SYS_READ", 0, "buf", 9),
+        "lt a0, buf",
+        data='msg: .string "abcde"\n' + PINFO,
+    )
+    result = run(program, child)
+    assert said(result) == [0, 0, 0, 5, L["SIGKILL"], 5, ord("a")]
+
+
 def test_a_write_that_cannot_copy_in_adds_nothing():
     program = report(
         PIPE,
@@ -628,6 +714,22 @@ def test_a_write_that_cannot_copy_in_adds_nothing():
         io("SYS_READ", 0, "buf", 9),  # nothing went in: the end
     )
     assert said(run(program)) == [0, L["E_FAULT"], L["E_FAULT"], 0, 0]
+
+
+def test_a_write_round_the_ring_that_fails_in_its_second_part_adds_nothing():
+    # The free part starts 2 trytes from the end of the pipe's buffer, as
+    # in the read's test, and the caller has the first 2 only.
+    chunk = 243
+    program = report(
+        PIPE,
+        io("SYS_WRITE", 1, "big", 727),
+        *[io("SYS_READ", 0, "big", chunk)] * 3,
+        at("SYS_WRITE", 1, "V_USER + 9840", 5),
+        sys("SYS_CLOSE", 1),
+        io("SYS_READ", 0, "buf", 9),  # nothing went in: the end
+        data="big: .zero 729\n",
+    )
+    assert said(run(program)) == [0, 727, chunk, chunk, 241, L["E_FAULT"], 0, 0]
 
 
 def test_a_write_whose_buffer_fails_part_way_says_how_much_went_in():
@@ -726,6 +828,123 @@ def test_a_write_with_none_in_when_the_reader_goes_is_e_pipe():
     assert said(result) == [0, 0, 729, 0, 0, 0, L["E_PIPE"] * 1000 + 2 * 10 + 1]
 
 
+# A writer whose reader goes gets SIGPIPE, by its process number: a call
+# the pipe server keeps once it is over would send it to whoever has the
+# number then. Each program that must not get one waits for init's word and
+# exits with it.
+EXIT_AS_TOLD = f"""{GO}
+        {EXIT}
+"""
+
+
+def test_a_writer_already_answered_gets_no_sigpipe():
+    # 2 and 4 are held reading A, so that the server looks in 3's slot as
+    # well. 3 writes 1000 to B, which init reads, and then B's reader goes.
+    worker = f"""
+        .gp   USER_GP{GO}
+        bnez  a1, 2f
+        {io("SYS_READ", 0, "wbuf", 1)}
+        mv    a1, a0
+        {EXIT}
+2:      {io("SYS_WRITE", 3, "wbuf", 1000)}
+        {EXIT_AS_TOLD}
+wbuf:   .zero 1000
+"""
+    program = report(
+        PIPE,  # A: 0 and 1
+        PIPE,  # B: 2 and 3
+        sys("SYS_FDFLAGS", 2, "FD_NOINHERIT"),  # init alone reads B
+        started(1, "s1", 0),
+        started(1, "s2", 3),
+        started(1, "s3", 0),
+        *[io("SYS_READ", 2, "big", 243)] * 5,
+        sys("SYS_CLOSE", 2),
+        io("SYS_WRITE", 1, "big", 2),  # after the close: 1 for each reader
+        *(f"{wait_for(s)}\n        mv a0, a1" for s in ("s1", "s3")),
+        tell("s2", 7),
+        f"{wait_for('s2')}\n        mv a0, a1",
+        data="big: .zero 243\n" + PINFO,
+    )
+    result = run(program, worker)
+    assert said(result) == [
+        *(0, 2, 0, 2, 3, 4),
+        *(243, 243, 243, 243, 28, 0, 2),
+        *(1, 1, 0, 7),
+    ]
+
+
+def test_a_writer_cut_short_by_a_signal_gets_no_sigpipe():
+    # Its write is answered with what went in, by the caught signal; then
+    # the pipe's reader goes.
+    writer = f"""
+        .gp   USER_GP
+        li    a0, SYS_SIGACTION
+        li    a1, SIGINT
+        li    a2, SIG_CATCH
+        la    a3, h
+        sys
+        {io("SYS_WRITE", 1, "wbuf", 1000)}
+        {EXIT_AS_TOLD}
+h:      li    a0, SYS_SIGRETURN
+        sys
+        .align 1
+wbuf:   .zero 1000
+"""
+    program = report(
+        PIPE,
+        sys("SYS_FDFLAGS", 0, "FD_NOINHERIT"),  # init is the only reader
+        spawn(1, "s1"),
+        held("s1"),
+        "li a0, SYS_KILL\n        mv a1, s1\n        li a2, FOR_SELF"
+        "\n        li a3, SIGINT\n        sys",
+        held("s1").replace("ST_REPLY", "ST_RECV"),  # its write is answered
+        sys("SYS_CLOSE", 0),
+        io("SYS_WRITE", 1, "buf", 0),  # after the close
+        tell("s1", 7),
+        f"{wait_for('s1')}\n        mv a0, a1",
+        data=PINFO,
+    )
+    assert said(run(program, writer)) == [
+        *(0, 0, 0, 0, L["KILL_CAUGHT"], 0, 0, 0, 0, 7)
+    ]
+
+
+def test_a_process_with_a_dead_writers_number_gets_no_sigpipe():
+    # 2 is killed while its write is held; processes come and go until one
+    # has its number, and then the pipe's reader goes.
+    writer = f"""
+        .gp   USER_GP
+        {io("SYS_WRITE", 1, "wbuf", 1000)}
+        li    a1, 0
+        {EXIT}
+wbuf:   .zero 1000
+"""
+    again = f"""
+1:      {spawn(2, "s2")}
+        beq   s2, s1, 2f
+        {tell("s2", 0)}
+        {wait_for("s2")}
+        j     1b
+2:      mv    a0, s2"""
+    program = report(
+        PIPE,
+        sys("SYS_FDFLAGS", 0, "FD_NOINHERIT"),  # init is the only reader
+        spawn(1, "s1"),
+        held("s1"),
+        "li a0, SYS_KILL\n        mv a1, s1\n        li a2, FOR_SELF"
+        "\n        li a3, SIGKILL\n        sys",
+        f"{wait_for('s1')}\n        mv a0, s1",
+        again,
+        sys("SYS_CLOSE", 0),
+        io("SYS_WRITE", 1, "buf", 0),  # after the close
+        tell("s2", 7),
+        f"{wait_for('s2')}\n        mv a0, a1",
+        data=PINFO,
+    )
+    result = run(program, writer, EXIT_AS_TOLD, max_steps=100_000_000)
+    assert said(result) == [0, 0, 0, 0, 0, 2, 2, 0, 0, 0, 7]
+
+
 # --- a pipe for a caller with no descriptor to spare ------------------------
 
 
@@ -815,7 +1034,8 @@ def test_a_pipe_with_one_descriptor_free_gives_neither_end():
     ]
 
 
-# PP_NPIPE + 1 pipe() calls as trystd makes them: a0 = how many were E_MFILE.
+# One more pipe() call than there are pipes, as trystd makes them: a0 = how
+# many were E_MFILE.
 MANY_PIPE0 = """
         li    s6, NHANDLE / 2 + 1
         li    s7, 0

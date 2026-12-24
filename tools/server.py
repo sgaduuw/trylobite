@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Build the compiled part of a server of the kernel image (docs/kernel.md).
 
-    tools/server.py [--server {fsd,diskd,netd,ipd}] [--tryst-root DIR] [--checks]
+    tools/server.py [--server {fsd,diskd,netd,piped,ipd}] [--tryst-root DIR] [--checks]
                     [-o FILE]
                     servers/fsd/fsd-tryst.s from tryst/fsd (the default),
                     servers/diskd/diskd-tryst.s from tryst/diskd,
-                    servers/netd/netd-tryst.s from tryst/netd, or
+                    servers/netd/netd-tryst.s from tryst/netd,
+                    servers/piped/piped-tryst.s from tryst/piped, or
                     servers/ipd/ipd-rust.s from servers/ipd
 
-The file server, the disk server and the network server are Tryst:
-`detrytus tryst` builds tryst/fsd, tryst/diskd or tryst/netd as a section
+The file, disk, network and pipe servers are Tryst: `detrytus tryst`
+builds tryst/fsd, tryst/diskd, tryst/netd or tryst/piped as a section
 (detrytus docs/tryst.md, section 28), its names under the server's prefix,
 with the crates it names;
 --tryst-root gives it another source root, as the tests do. --checks
@@ -160,6 +161,18 @@ SERVERS: dict[str, RustServer | TrystServer] = {
         entry="nt$netd_main",
         prefix="nt$",
         asm=(SERVERS_DIR / "netd" / "netd.s",),
+        recursive={},
+        stack_pages_symbol=None,
+    ),
+    # servers/piped/piped.s too.
+    "piped": TrystServer(
+        name="piped",
+        root=Path("tryst/piped/lib.tst"),
+        out=SERVERS_DIR / "piped" / "piped-tryst.s",
+        crates=SERVER_CRATES,
+        entry="pp$piped_main",
+        prefix="pp$",
+        asm=(SERVERS_DIR / "piped" / "piped.s",),
         recursive={},
         stack_pages_symbol=None,
     ),

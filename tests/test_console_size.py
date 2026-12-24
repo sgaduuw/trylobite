@@ -48,6 +48,15 @@ def test_vi_fills_the_console(shell):
     assert tildes(None) == 22  # 24 by 80 when the size is not known
 
 
+def test_vi_clears_the_screen_at_a_new_size(shell):
+    # It starts from 24 by 80; the other clear is the one at its end.
+    clears = [
+        said(shell, "vi f\n:q\n", size, max_steps=80_000_000).count("\x1b[2J")
+        for size in [(24, 80), (10, 40)]
+    ]
+    assert clears == [1, 2]
+
+
 def test_vi_cuts_lines_at_the_console_width(shell):
     disk = bin_disk(f="x" * 50 + "\n")
     result = run_image(

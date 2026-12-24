@@ -151,6 +151,7 @@ PORTED = (
     "bin/uname",
     "bin/upper",
     "bin/uptime",
+    "bin/vi",
     "bin/wc",
     "bin/whoami",
     "bin/xargs",
@@ -170,7 +171,7 @@ def test_errors_are_said_in_the_words_of_the_rust_trystd():
     rust = (ROOT / "crates/trystd/src/io.rs").read_text()
     tryst = (ROOT / "tryst/trystd/error.tst").read_text()
     want = dict(re.findall(r'sys::(E_\w+) => "([^"]+)"', rust))
-    have = dict(re.findall(r'^ +(E_\w+) => o\.str\("([^"]+)"\)', tryst, re.M))
+    have = dict(re.findall(r'^ +(E_\w+) => o\.write\("([^"]+)"\)', tryst, re.M))
     assert len(want) >= 25
     assert have == want
 

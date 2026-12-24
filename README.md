@@ -330,7 +330,7 @@ packet straight back.
 ## What's on the disk
 
 The programs of `/bin` are written in Tryst, but for `fetch`, `host`,
-`login`, `nc`, `passwd`, `ping`, `ssh`, `ssh-keygen`, `su`, `vi`
+`login`, `nc`, `passwd`, `ping`, `ssh`, `ssh-keygen`, `su`
 and the examples `rfact`, `rmandel`, `rsort`, `rsqrt` and
 `rthreads`, which are in Rust. Those of `/sbin` are in Rust, but for
 `nologin`.
@@ -380,7 +380,7 @@ other processes send messages to:
 | `tryst/fsd` | `fs` | the filesystem: paths, directories, open files, starting programs (in Tryst) |
 | `tryst/diskd` | `disk` | drives the disk, for the file server alone |
 | `servers/consd/consd.s` | `console` | drives the console, and turns Ctrl-C and Ctrl-Z into signals |
-| `servers/piped/piped.s` | `pipe` | pipes |
+| `tryst/piped` | `pipe` | pipes |
 | `tryst/netd` | `net` | drives the network device, for the IP server alone |
 | `servers/ipd` | `ip` | IPv4: ARP, ping, UDP and TCP |
 

@@ -36,7 +36,8 @@ def pytest_configure(config):
     """Build kernel/trykern.s, which include/kernel.s includes
     (tools/kernel.py), and the servers' compiled code (tools/server.py:
     servers/ipd/ipd-rust.s from Rust, servers/fsd/fsd-tryst.s,
-    servers/diskd/diskd-tryst.s and servers/netd/netd-tryst.s from Tryst),
+    servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s and
+    servers/piped/piped-tryst.s from Tryst),
     once, before any test. In a parallel run (pytest -n, pytest-xdist)
     the first process builds them, and every program the tests use (those
     of bin/, sbin/ and tests/, which tests/kernel.py keeps built;
