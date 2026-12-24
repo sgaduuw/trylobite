@@ -113,7 +113,12 @@ def test_each_server_panics_through_its_own_host():
     # would jump to another's tryst_panic, an address where its own process
     # has other code.
     assert {s.name for s in server.SERVERS.values()} == {
-        "fsd", "diskd", "netd", "ipd", "piped", "consd"
+        "fsd",
+        "diskd",
+        "netd",
+        "ipd",
+        "piped",
+        "consd",
     }
     for s in server.SERVERS.values():
         text = s.out.read_text()  # conftest built it
