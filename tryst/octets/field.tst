@@ -19,9 +19,16 @@ pub fn put(inout octets: [Tryte], at: Word, v: Word) {
     octets[at] = low(v, 256) as Tryte;
 }
 
+// A field is 1 to 4 octets: more would not fit a U32.
+fn width(n: Word) {
+    if n < 1 || n > 4 {
+        panic("octets: a field is 1 to 4 octets");
+    }
+}
+
 // The n octets at `at`, 1 to 4, most significant first.
 pub fn get_n(octets: [Tryte], at: Word, n: Word) -> U32 {
-    assert(n >= 1 && n <= 4);
+    width(n);
     let mut v = 0;
     for i in at..at + n {
         v = v * 256 + get(octets, i);
@@ -32,7 +39,7 @@ pub fn get_n(octets: [Tryte], at: Word, n: Word) -> U32 {
 // Write the low n octets of v at `at`, 1 to 4, most significant first:
 // the bits above the field's are dropped, as Frame::put_n dropped them.
 pub fn put_n(inout octets: [Tryte], at: Word, v: U32, n: Word) {
-    assert(n >= 1 && n <= 4);
+    width(n);
     let mut rest = v.word();
     let mut i = at + n;
     while i > at {

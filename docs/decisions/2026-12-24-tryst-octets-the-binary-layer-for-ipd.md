@@ -14,8 +14,10 @@ something reads its headers. `tryst/octets` is that, and only that:
   (`wrap`) conversions, and no operators, so a sequence number is never
   added with a bare `+`.
 - **`sum`**: the Internet checksum over `builtin::bsum`, which
-  sgaduuw/detrytus#232 added for this crate; the pseudo-header is
-  ipd's, summed into the start.
+  sgaduuw/detrytus#232 asked for and #233 added; the pseudo-header is
+  ipd's, summed into the start. The start is a `U32`, because `bsum`
+  takes it modulo 2³² and 2³² is not 0 modulo 65,535: a Word start
+  past the range would give a checksum RFC 1071 does not.
 
 **A crate, not a trystd module**, because servers do not link trystd.
 Named with `--crate`, as fsd names tryfs. It makes no kernel calls, so
@@ -33,16 +35,24 @@ both sides of 0 and of 2³² − 1.
 
 **A field read is plain Tryst, a tryte at a time.** Measured
 2026-12-24 (detrytus `--stats`, at detrytus.rev 0a41a5d, 10,000 reads
-in a loop): a four-octet `get_n` costs 50 steps more than reading one
-tryte by index, where `bldn` is one instruction. An Ethernet, IP and TCP
-header hold about 23 fields between them (counted from the RFCs, not
-from ipd), so about 1,150 steps a frame, against the 3,000 to
-6,000 a network call costs ([The network server in
-Tryst](2026-12-23-the-network-server-in-tryst.md)). Whether that earns
-a builtin is decided at ipd's port, by measuring a frame there, not
-here.
+in a loop at the offset `i % 60`): `get_n` costs 30, 40 and 50 steps
+more than reading one tryte at that offset, for 2, 3 and 4 octets,
+where `bldnh` and `bldn` are one instruction. The baseline matters: a
+reviewer's loop at a constant offset measured 84 more for four octets,
+since a constant index is cheaper than the one compared against. How
+many fields ipd reads a frame, and so what that costs a frame against
+the 3,000 to 6,000 steps a network call takes ([The network server in
+Tryst](2026-12-23-the-network-server-in-tryst.md)), is not measured:
+whether the fields earn a builtin is decided at ipd's port, by
+measuring a frame there.
 
 **`get` reads a tryte as it is, as `bldn` does**, with no check that it
 holds an octet: the device puts only octets in a frame. `get_n` wraps
 its result, so a `U32` stays in range whatever the trytes held, and
 `bsum` takes each tryte modulo 256.
+
+**Not covered: `Frame::tget_n` and `tput_n`**, which `udp.rs` uses
+three times (`address` and `out`) to read the address and port a
+client's send gives as trytes, each with its sign, as the assembly
+server read them. That is ipd's interface to its clients, not network
+data, so it stays with ipd's port.

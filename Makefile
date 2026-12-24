@@ -219,7 +219,7 @@ TRYST_ROOTS := $(TRYST_TESTS_ROOT) $(TRYST_SWEEPS_ROOT) $(TRYST_MODEL_ROOT) $(TR
 # Programs that must panic, standing for Rust #[should_panic] tests,
 # which a Tryst test cannot be: each panic_*.tst is built as a program
 # and run by tools/tryst-panics, which says what passes.
-TRYST_PANIC_SOURCES := $(wildcard $(TRYST_TRYFS)/panic_*.tst)
+TRYST_PANIC_SOURCES := $(wildcard $(TRYST_TRYFS)/panic_*.tst) $(wildcard tryst/octets/panic_*.tst)
 TRYST_PANICS := $(TRYST_PANIC_SOURCES:.tst=.dti)
 
 # The file server: tryst/fsd as a section of the kernel image
@@ -260,7 +260,8 @@ $(TRYST_NETD_TESTS): $(wildcard tryst/netd/*.tst) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test tryst/netd/tests.tst --crate layout=$(TRYST_LAYOUT) -o $@
 
 # The octet crate's tests (tryst/octets): fields, the 32-bit value and
-# the checksum. 9,299,843 steps, 2026-12-24, most of them the round trip
+# the checksum; its panic_*.tst programs run with tryfs's (tryst-run-panics).
+# the checksum. 9,305,315 steps, 2026-12-24, most of them the round trip
 # of every two-octet field and the checksum against RFC 1071's sum.
 TRYST_OCTETS_TESTS := tryst/octets/tests.dti
 TRYST_OCTETS_STEPS := 11200000
@@ -305,7 +306,7 @@ $(TRYST_POWER): $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
 $(TRYST_RESERVE): $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test $(TRYST_RESERVE_ROOT) -o $@
 
-$(TRYST_PANICS): %.dti: %.tst $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
+$(TRYST_PANICS): %.dti: %.tst $(TRYST_SOURCES) $(wildcard tryst/octets/*.tst) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst $< -o $@
 
 tryst-test: tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-run-netd tryst-run-octets tryst-carried
