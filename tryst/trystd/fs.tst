@@ -51,6 +51,7 @@ use layout::SYS_IOCALL;
 use layout::T_DEV;
 use layout::T_DIR;
 use layout::UTIME_NOW;
+use layout::UTIME_OMIT;
 use sys::tst_sys;
 
 // lib/fs.s: the file server's process number, or an error, which
@@ -114,9 +115,18 @@ fn file(path: [Tryte], flags: Word, mode: Word) -> Result[File, Word] {
 
 // Set the access and modification times of the file at `path` to now.
 pub fn touch_now(path: [Tryte]) -> Result[(), Word] {
-    // Seconds and nanoseconds of each time; UTIME_NOW in the second says
-    // now, whatever the first.
-    let times: [Word; 4] = [0, UTIME_NOW, 0, UTIME_NOW];
+    // UTIME_NOW for the nanoseconds says now, whatever the seconds.
+    set_times(path, [0, UTIME_NOW, 0, UTIME_NOW])
+}
+
+// Set the modification time of the file at `path` to `secs`, in seconds
+// since 1970 began, and leave the access time.
+pub fn set_modified(path: [Tryte], secs: Word) -> Result[(), Word] {
+    set_times(path, [0, UTIME_OMIT, secs, 0])
+}
+
+// Seconds and nanoseconds of the access and the modification time.
+fn set_times(path: [Tryte], times: [Word; 4]) -> Result[(), Word] {
     // SAFETY: only the address is taken; the server reads the four words
     // during the call, while times is alive.
     let at = unsafe { builtin::addr(times[0]) as Word };
@@ -156,7 +166,12 @@ pub fn remove(path: [Tryte]) -> Result[(), Word] {
 
 // Make a directory at `path`.
 pub fn make_dir(path: [Tryte]) -> Result[(), Word] {
-    call(FS_MKDIR, path, MODE_MKDIR, 0)?;
+    make_dir_as(path, MODE_MKDIR)
+}
+
+// The same with the permission bits `mode`, less the umask's.
+pub fn make_dir_as(path: [Tryte], mode: Word) -> Result[(), Word] {
+    call(FS_MKDIR, path, mode, 0)?;
     Ok(())
 }
 
