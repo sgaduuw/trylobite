@@ -106,11 +106,6 @@ pub fn run(argc: Word, argv: Word) -> Word {
         screen.end();
         return 0;
     }
-    // Another of these must not close the file that is saved to, which may
-    // have standard input's number.
-    for i in 0..ENDS.len() {
-        let _ = signal::catch(ENDS[i]);
-    }
     let saved = ed.rescue();
     screen.end();
     match saved {

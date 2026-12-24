@@ -4,6 +4,7 @@ opens /dev/log and writes, and what is in /var/log is read from the disk
 once the machine has stopped."""
 
 import re
+import time
 
 import pytest
 
@@ -11,6 +12,7 @@ from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 from tools.fs import BLOCK_BYTES, Filesystem, L
 
 LOGC, FILL, ASUSER = (ROOT / "tests" / n for n in ("logc.rs", "fill.rs", "asuser.rs"))
+SPACED, LATEOPEN = (ROOT / "tests" / n for n in ("spaced.rs", "lateopen.rs"))
 NOON = 1_800_014_400  # 2027-01-15T12:00:00Z
 LINE = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z) (\d+)(\+?) (.*)")
 # Long enough for the writer thread to have written and rotated what was
@@ -401,3 +403,36 @@ def test_a_killed_logd_writes_its_lines_and_is_started_again(shell):
     before = console.partition("bad -")[0]  # the call's failure
     assert "init: /sbin/logd ended, starting it again\n" in before
     assert texts(made, "one") == ["b" * 79] * 60 + ["after"]
+
+
+def test_sigterm_has_the_lines_written_and_no_files_deleted_by_age(shell):
+    # Going through this many old files takes longer than init waits.
+    old = {f"var/log/log{k}/{i}": "x\n" for k in range(4) for i in range(1, 41)}
+    _, made = run(
+        shell,
+        "logc open name:log0 open name:log1 open name:log2 open name:log3 burst:60\n",
+        conf="age=1\nkeep=243\n",
+        files=old,
+        # The files are as old as the host's clock makes them.
+        clock=int(time.time()) + 40 * 86400,
+    )
+    assert texts(made, "log3") == ["b" * 79] * 60
+
+
+@pytest.mark.parametrize("spin", (410, 510, 610))
+def test_a_logd_told_more_than_once_to_end_is_not_done(shell, spin):
+    # One that exits is not started again. The spinners keep the harts busy,
+    # so that a signal comes while the other thread is in its handler; they
+    # never end, and the run stops at its step limit.
+    disk = bin_disk(programs=(SPACED,), etc_init="device log /sbin/logd\n")
+    typed = "spin &\n" * 3 + f"spaced 4 60 {spin} 0\nexit\n"
+    result = run_image(shell, input=typed, disk=disk, max_steps=30_000_000)
+    assert "process 4 killed" in result.console
+    assert "process 4 exited" not in result.console
+
+
+def test_a_logd_that_is_ending_takes_no_new_opens(shell):
+    disk = bin_disk(programs=(LATEOPEN,), etc_init="device log /sbin/logd\n")
+    typed = "lateopen\nsleep 5000000\nexit\n"
+    result = run_image(shell, input=typed, disk=disk, max_steps=100_000_000)
+    assert " stray 0\n" in result.console

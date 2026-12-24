@@ -21,7 +21,7 @@ mod store;
 use shared::Shared;
 use trynum::Word;
 use trystd::prelude::*;
-use trystd::sys::index;
+use trystd::sys::{index, word};
 use trystd::signal::{self, Handler, SigSet};
 use trystd::{device, thread};
 
@@ -52,9 +52,9 @@ fn run() -> io::Result<()> {
     let fs = device::register(Word::new(0o600))?;
     // Taken in this thread alone, whose alarm it sets: the writer starts
     // with it blocked, and it is let in here once it is caught.
-    let before = signal::block(SigSet::empty().with(trystd::sys::word::SIGTERM))?;
+    let before = signal::block(SigSet::empty().with(word::SIGTERM))?;
     drop(thread::Builder::new().spawn(|| store::run(shared))?);
-    signal::signal(trystd::sys::word::SIGTERM, Handler::Catch(serve::stop))?;
+    signal::signal(word::SIGTERM, Handler::Catch(serve::stop))?;
     signal::set_mask(before)?;
     serve::run(shared, fs)
 }

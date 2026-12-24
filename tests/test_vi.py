@@ -228,7 +228,7 @@ def signalled(shell, keys: str, *signals: str, notes: str = NOTES):
     return before, Filesystem.load(disk[0])
 
 
-@pytest.mark.parametrize("signals", [("TERM",), ("HUP",)])
+@pytest.mark.parametrize("signals", [("TERM",), ("HUP",), ("PIPE",)])
 def test_a_signal_saves_changes_unwritten(shell, signals):
     out, fs = signalled(shell, "dd", *signals)
     assert "vi: input ended, changes saved in notes.save\n" in out

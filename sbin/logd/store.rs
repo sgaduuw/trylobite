@@ -7,7 +7,7 @@ use trynum::Word;
 use trystd::fs::{DirBuilder, File, OpenOptions};
 use trystd::prelude::*;
 use trystd::process;
-use trystd::signal::{self, Handler};
+use trystd::signal::{self, Handler, SigSet};
 use trystd::sys::word::SIGTERM;
 use trystd::time::{SystemTime, Utc};
 
@@ -41,11 +41,13 @@ pub fn run(shared: &Shared) {
 }
 
 /// End logd by the signal that asked for it: init starts a program again
-/// that was killed, and not one that exited.
+/// that was killed, and not one that exited. Let in here, since the other
+/// thread blocks it while it is in the handler.
 fn end() -> ! {
     let _ = signal::signal(SIGTERM, Handler::Default);
+    let _ = signal::unblock(SigSet::empty().with(SIGTERM));
     let _ = signal::raise(SIGTERM);
-    process::exit(Word::ONE) // not reached: the other thread lets it in
+    process::exit(Word::ONE) // not reached
 }
 
 /// The lines as they were written, with no stamp.

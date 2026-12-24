@@ -15,8 +15,9 @@ can only ask programs to end if they do something with the question.
 the editor leaves the way it does when its input ends. A flag set by the
 handler would be missed if the signal came between the look at the flag and
 the read, for the library makes a call that a signal cut short again. The
-descriptor's number is free afterwards, and the file saved to may get it, so
-the editor puts a handler that does nothing in place before it saves.
+descriptor's number is free afterwards, and the file that `:w` or the editor's
+end writes may get it, so the handler closes it once and does nothing from
+then on: closing it again emptied the user's file in the middle of a `:w`.
 
 **The copy is beside the file**, `FILE.save`, or `FILE.save.1` and on when
 there is one, never over the file itself, which the user did not ask to
@@ -27,7 +28,11 @@ same name.
 **`logd` ends by the signal, not by exiting.** Init starts a program again
 that was killed and lets one be that exited, so a `logd` that exited after
 `kill` would stay down. Its handler sets a flag and an alarm for now, which
-has `receive` return.
+has `receive` return. From then on it refuses opens and writes: a new open
+would get the handle of an old descriptor, whose writes would go to the wrong
+log. It deletes no files by age first, which can take longer than init waits.
+The signal may come twice, for init sends it to the group and to its leader,
+so the writer lets it in itself when it ends logd.
 
 **Init waits with naps.** `receive` would take the notice of another child's
 end while init waits for this one. It gives a program 3 seconds, as svcd
