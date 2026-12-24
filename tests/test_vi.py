@@ -21,10 +21,16 @@ def shell():
     return assemble_file(ROOT / "shell.s")
 
 
-def edit(shell, typed: str, **texts: str):
-    """Run typed through the shell on a disk with texts; the console's
-    output after boot, and the filesystem afterwards."""
+def edit(shell, typed: str, trytes: dict[str, list[int]] | None = None, **texts: str):
+    """Run typed through the shell on a disk with texts, and files of
+    trytes; the console's output after boot, and the filesystem
+    afterwards."""
     disk = bin_disk(**texts)
+    if trytes:
+        fs = Filesystem.load(disk[0])
+        for name, content in trytes.items():
+            fs.write_trytes(name, content)
+        fs.save(disk[0])
     result = run_image(shell, input=typed, disk=disk, max_steps=80_000_000)
     assert result.exit_code == 0, result.console
     return result.after_boot, Filesystem.load(disk[0])
@@ -179,6 +185,78 @@ def test_input_ending_with_changes_unwritten(shell):
     assert "vi: input ended, changes not written" in out
     assert vi_exit(out) == 1
     assert fs.read("notes") == NOTES
+
+
+def pairs(text: str) -> list[int]:
+    """text as a file holds it: a character past 9,841 is two trytes."""
+    out: list[int] = []
+    for c in map(ord, text):
+        lead, rest = divmod(c - 9842, 9842)
+        out += [c] if c < 9842 else [-1 - lead, rest]
+    return out
+
+
+def last_screen(out: str) -> list[str]:
+    """The rows of the last screen the first editor in out drew."""
+    drawn = out.partition("\x1b[?1049l")[0].rpartition(ESC + "[H")[0]
+    drawn = drawn.rpartition(ESC + "[H")[2]
+    return [row.partition(ESC)[0] for row in drawn.replace("\r", "").split("\n")]
+
+
+def test_text_typed_after_an_arrow_is_not_lost(shell):
+    # The arrow starts as an Escape, which with nothing typed yet undoes
+    # the insert's copy: what comes after the arrow is still a change, one
+    # that :q refuses to lose and u takes back.
+    out, fs = edit(shell, f"vi notes\ri{ESC}[CZ{ESC}:q\ru:w u\r:q!\r", notes=NOTES)
+    assert "No write since last change" in out
+    assert fs.read("u") == NOTES
+    assert fs.read("notes") == NOTES
+
+
+def test_repeating_an_insert_with_an_arrow_in_it(shell):
+    # . types what was typed: a, b, left, c.
+    out, fs = edit(shell, f"vi notes\riab{ESC}[Dc{ESC}j0.:wq\r", notes=NOTES)
+    assert vi_exit(out) == 0
+    assert fs.read("notes") == "acbone\nacbtwo\nthree\n"
+
+
+def test_an_unknown_key_changes_nothing(shell):
+    # F5 (ESC [ 1 5 ~) while inserting, and in normal mode.
+    out, fs = edit(shell, f"vi notes\ria{ESC}[15~b{ESC}{ESC}[15~x:wq\r", notes=NOTES)
+    assert vi_exit(out) == 0
+    assert fs.read("notes") == "aone\ntwo\nthree\n"
+
+
+def test_escape_then_o_opens_a_line(shell):
+    # Not a key's sequence, though some terminals can send ESC O A.
+    out, fs = edit(shell, f"vi notes\rjiA{ESC}OAbc{ESC}:wq\r", notes=NOTES)
+    assert vi_exit(out) == 0
+    assert fs.read("notes") == "one\nAbc\nAtwo\nthree\n"
+
+
+def test_input_ending_after_an_insert_of_nothing(shell):
+    # Escape is the last key: the insert is over, and changed nothing.
+    out, _ = edit(shell, f"vi notes\rix\x7f{ESC}", notes=NOTES)
+    assert "changes not written" not in out
+    assert vi_exit(out) == 0
+
+
+def test_characters_past_ascii(shell):
+    # A word may hold them, and they show. One past 9,841 is two trytes,
+    # which the console cannot show: one blank, though the second has a
+    # tab's code (U+267B).
+    text = "caf\u00e9 \u20ac5 \u267b|\u0085|\n"
+    out, fs = edit(shell, f"vi t\rdw$iz{ESC}:wq\r", {"t": pairs(text)})
+    assert last_screen(out)[0] == "\u20ac5  | z|"
+    assert f"{ESC}[1;7H" in out  # the cursor on the z
+    assert fs.read_trytes("t") == pairs("\u20ac5 \u267b|\u0085z|\n")
+
+
+def test_a_screen_scrolled_sideways(shell):
+    # The cursor at column 100 of 80: the tab before column 21 shows its
+    # last blanks only.
+    out, _ = edit(shell, "vi t\r$:q!\r", t="a" * 18 + "\t" + "b" * 77 + "\nc\n")
+    assert last_screen(out)[:2] == ["  " + " " + "b" * 77, ""]
 
 
 def test_usage(shell):
