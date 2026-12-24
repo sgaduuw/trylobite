@@ -55,8 +55,8 @@ pub fn undo(inout ed: Editor, redo: bool) -> bool {
     }
 }
 
-// Operator `op` (d, c or y) over what motion `m` moves across, or over `n`
-// whole lines when `m` is the operator again (dd, cc, yy).
+// Operator `op` (d, c or y) over what motion `m` moves across, or over
+// `given` whole lines when `m` is the operator again (dd, cc, yy).
 pub fn operate(inout ed: Editor, op: Tryte, m: Tryte, arg: Tryte, given: Word) {
     let start = ed.at;
     let kind = if m == op {
@@ -104,7 +104,7 @@ fn take_lines(inout ed: Editor, op: Tryte, first: Word, last: Word) {
         ed.text.cut_lines(first, last + 1);
     }
     ed.at.y = first.min(ed.text.last());
-    ed.at.x = 0;
+    ed.set_x(0);
     if op == 'c' {
         ed.insert_mode();
     } else {

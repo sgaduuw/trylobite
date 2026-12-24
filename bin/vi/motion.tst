@@ -34,9 +34,10 @@ pub enum Kind {
 pub enum Class { Blank, Word, Other }
 
 // The class of what is at `p`. Everything past ASCII counts as a letter, so
-// both trytes of a character past 9,841, the first of them below 0.
+// both trytes of a character past 9,841, the first of them below 0. A
+// line's end is a blank, whatever is before it.
 pub fn class(text: Text, p: Pos) -> Class {
-    if p.x > 0 && text.at(Pos { y: p.y, x: p.x - 1 }) < 0 {
+    if p.x > 0 && p.x < text.lines[p.y].len() && text.at(Pos { y: p.y, x: p.x - 1 }) < 0 {
         return Class::Word;
     }
     let t = text.at(p);
@@ -51,8 +52,8 @@ pub fn is_letter(t: Tryte) -> bool {
     (t >= 'a' && t <= 'z') || (t >= 'A' && t <= 'Z')
 }
 
-// Move as motion `m` (with its character `arg`) does, `n` times; `given` is
-// the count as typed, 0 for none.
+// Move as motion `m` (with its character `arg`) does, `given` times: the
+// count as typed, 0 for none.
 pub fn motion(inout ed: Editor, m: Tryte, arg: Tryte, given: Word) -> Kind {
     let n = given.max(1);
     match m {

@@ -223,6 +223,7 @@ def test_repeating_an_insert_with_an_arrow_in_it(shell):
 def test_an_unknown_key_changes_nothing(shell):
     # F5 (ESC [ 1 5 ~) while inserting, and in normal mode.
     out, fs = edit(shell, f"vi notes\ria{ESC}[15~b{ESC}{ESC}[15~x:wq\r", notes=NOTES)
+    assert "Unknown command" not in out
     assert vi_exit(out) == 0
     assert fs.read("notes") == "aone\ntwo\nthree\n"
 
@@ -245,11 +246,11 @@ def test_characters_past_ascii(shell):
     # A word may hold them, and they show. One past 9,841 is two trytes,
     # which the console cannot show: one blank, though the second has a
     # tab's code (U+267B).
-    text = "caf\u00e9 \u20ac5 \u267b|\u0085|\n"
+    text = "caf\u00e9 \u20ac5 \u267b\u26d3|\u0085|\n"
     out, fs = edit(shell, f"vi t\rdw$iz{ESC}:wq\r", {"t": pairs(text)})
-    assert last_screen(out)[0] == "\u20ac5  | z|"
-    assert f"{ESC}[1;7H" in out  # the cursor on the z
-    assert fs.read_trytes("t") == pairs("\u20ac5 \u267b|\u0085z|\n")
+    assert last_screen(out)[0] == "\u20ac5   | z|"
+    assert f"{ESC}[1;8H" in out  # the cursor on the z
+    assert fs.read_trytes("t") == pairs("\u20ac5 \u267b\u26d3|\u0085z|\n")
 
 
 def test_a_screen_scrolled_sideways(shell):
@@ -270,6 +271,20 @@ def test_repeating_an_insert_with_two_arrows_up(shell):
     part = "abcdef\nx\nabcdef\n"
     _, fs = edit(shell, f"vi t\r3G$i{UP}{UP}Z{ESC}G$.:wq\r", t=part + part)
     assert fs.read("t") == "abcdeZf\nx\nabcdef\n" * 2
+
+
+@pytest.mark.parametrize("keys", ["$cc", "lllcc", "$cj"])
+def test_an_arrow_after_cc_goes_to_the_same_column(shell, keys):
+    # The new line is empty and the cursor at its start: down is there too.
+    typed = f"vi t\r{keys}{ESC}[BZ{ESC}:w u\r:q!\r"
+    _, fs = edit(shell, typed, t="abcdef\nabcdef\nabcdef\n")
+    assert fs.read("u").splitlines()[1] == "Zabcdef"
+
+
+def test_e_goes_on_from_half_a_character(shell):
+    # U+267C's second tryte is a line's end, so its first ends a line.
+    _, fs = edit(shell, "vi t\reeex:wq\r", {"t": pairs("a\u267cbcd ef\n")})
+    assert fs.read_trytes("t") == pairs("a\u267cbcd e\n")
 
 
 def test_a_line_number_has_no_sign(shell):
@@ -317,6 +332,7 @@ COMMANDS = [
     ("ab\n\ncd\n", f"wiX{ESC}", "ab\nX\ncd\n"),
     ("ab\n\ncd\n", f"GbiX{ESC}", "ab\nX\ncd\n"),
     ("ab cd\nef\n", "wdw", "ab \nef\n"),
+    ("a\n\n\nb\n", f"jwiX{ESC}", "a\n\nX\nb\n"),
     ("ab cd ef\n", "2ex", "ab c ef\n"),
     # $ keeps to the line's end, up and down.
     ("abc\na\nabcdef\n", "$jjx", "abc\na\nabcde\n"),
@@ -332,6 +348,7 @@ COMMANDS = [
     ("xa\na\n", "/^a\rx", "xa\n\n"),
     ("ab x\n", "$/ab\rx", "b x\n"),
     ("ab\n", ":\x7fx", "b\n"),
+    ("ab\nab\nab\n", ":2\rx", "ab\nb\nab\n"),
     # Changes, and where they leave the cursor.
     ("abc\n", f"2rXiY{ESC}", "XYXc\n"),
     ("abc\n", "rXl.", "XXc\n"),
@@ -374,7 +391,7 @@ def test_what_counts_as_a_change(shell):
     # not save the file; and :x with nothing changed writes nothing.
     out, fs = edit(
         shell,
-        "vi a\rx:w\ru:q\r:wq\rvi b\rxu:w\r\x12:q\r:wq\r"
+        "vi a\rx:w\ru:q\r:wq\rvi b\rx:w\ru:w\r\x12:q\r:wq\r"
         "vi c\rx:w d\r:q\r:wq\rvi e\r:x\r",
         a="ab\n",
         b="ab\n",
@@ -401,6 +418,16 @@ def test_an_empty_text_is_an_empty_file(shell):
     out, fs = edit(shell, "vi new\r:wq\r")
     assert '"new" 1L, 0B written' in out
     assert fs.read("new") == ""
+
+
+def test_a_tab_reaches_to_the_next_column_of_eight(shell):
+    out, _ = edit(shell, "vi t\r:q!\r", t="ab\tc\n\td\n")
+    assert last_screen(out)[:3] == ["ab      c", "        d", "~"]
+
+
+def test_a_search_round_to_its_own_line_says_so(shell):
+    out, _ = edit(shell, "vi t\r$/ab\r:q!\r", t="ab x\n")
+    assert "search hit BOTTOM, continuing at TOP" in out
 
 
 def test_the_screen_follows_the_cursor(shell):
