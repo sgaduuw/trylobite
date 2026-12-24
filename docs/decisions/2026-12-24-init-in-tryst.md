@@ -23,9 +23,8 @@ with a test.
 started runs on, but nothing that ends is started again, and when the shell
 exits the programs are not ended: the machine powers off only if `/etc/init`
 named none that goes on running. A fault in the assembly did the same.
-Whether the kernel should stop the machine instead is not decided here (what
-programs do when told to end is: [Programs save when told to
-end](2026-12-24-programs-save-when-told-to-end.md)).
+Now the kernel stops the machine instead: [The kernel shuts down when init
+dies](2026-12-24-the-kernel-shuts-down-when-init-dies.md).
 
 **A 0 in `/etc/init` ends a word.** To the assembly it ended the line, or
 between lines the text. `tools/fs.py` refuses a file with one.

@@ -7,7 +7,7 @@ The file server has nothing of the kind to save, since each call that
 changes something is on the disk before its caller hears.
 
 This is the first half of having the kernel stop the machine in order when
-init dies ([Init in Tryst](2026-12-24-init-in-tryst.md) left that open): it
+init dies ([the other half](2026-12-24-the-kernel-shuts-down-when-init-dies.md)): it
 can only ask programs to end if they do something with the question.
 
 **A signal ends `vi`'s input.** Its handler closes standard input

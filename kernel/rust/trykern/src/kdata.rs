@@ -45,6 +45,9 @@ unsafe extern "C" {
     static load_avg: u8;
     static next_load: u8;
     static next_loadh: u8;
+    static down: u8;
+    static down_at: u8;
+    static down_ath: u8;
 }
 
 macro_rules! word_of {
@@ -62,7 +65,7 @@ pub mod read {
     word_of!(
         ticks, ram_pages, free_count, log_base, log_pos, sleepers, next_wake, next_wakeh,
         irq_armed, free_head, fresh_page, next_slot, nprog, nready, nidle, booted, next_load,
-        next_loadh, clock_secs, clock_us, nsleep, run_head, nrun
+        next_loadh, clock_secs, clock_us, nsleep, run_head, nrun, down, down_at, down_ath
     );
 }
 
@@ -81,7 +84,7 @@ pub mod write {
     set_word_of!(
         sleepers, next_wake, next_wakeh, ram_pages, free_count, free_head, fresh_page, next_slot,
         irq_armed, nready, nidle, booted, next_load, next_loadh, clock_secs, clock_us, nsleep,
-        run_head, nrun
+        run_head, nrun, down, down_at, down_ath
     );
 }
 

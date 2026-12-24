@@ -19,13 +19,15 @@ init:   li    sp, USER_SP
         call  init$init_main
 
 # init$tryst_panic(message, length): where a Tryst panic or a failed check
-# stops init (detrytus docs/tryst.md, section 28), with the exit code of a
-# Rust panic, which the kernel reports. Nobody starts init again: what it
-# started runs on without it. Takes no stack.
+# stops init (detrytus docs/tryst.md, section 28): it faults, where an exit
+# would look like the shell's, whose code init exits with. Nobody starts init
+# again: the kernel shuts the machine down (docs/kernel.md, When init dies).
+# Takes no stack.
 init$tryst_panic:
-        li    a1, RUST_PANIC
-        li    a0, SYS_EXIT
+        la    a1, init_panicked
+        li    a0, SYS_PUTS
         sys
+        brk
 
 # init_sys(n, a, b, c, out): system call n with a, b and c in its a1 to a3:
 # its a0, and its a1 and a2 in the two words at out. The kernel keeps t0.
@@ -59,5 +61,7 @@ init_programs:
         .nocompress
 
         .include "init-tryst.s"
+init_panicked:
+        .string "init: panic\n"
 init_end:
         .assert init_end <= V_USER + 9842, "init's image outgrew its page: say IMAGE_PAGES, as fsd.s does"

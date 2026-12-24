@@ -12,6 +12,7 @@
 use crate::cred::RunAs;
 use crate::desc;
 use crate::devices;
+use crate::down;
 use crate::ipc;
 use crate::kdata::{self, read, write};
 use crate::layout::*;
@@ -216,6 +217,9 @@ fn spawn(caller: Proc, parent: Word, image: i32, above: i32, args: (Word, Word, 
             Err(e) => return e,
         }
     };
+    if down::going() {
+        return E_PERM; // init has died: programs only end now
+    }
     let Some(s) = free_slot() else {
         return E_NOSLOT;
     };
@@ -888,7 +892,11 @@ pub extern "C" fn rk_release(p: *mut u8) {
     }
     devices::rk_drv_ended(sp.0); // its devices let go of its pages
     free_space(sp);
+    if sp.pid() == 0 && sp.get(PCB_HOW) != WAIT_EXITED {
+        down::begin(); // init: nobody can start it again
+    }
     wait::bury(sp);
+    down::step(false); // if init has: this may be the one it waits for
 }
 
 /// Give back the pages of process `p`, whose address space no hart uses:

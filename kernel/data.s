@@ -67,6 +67,10 @@ booted:     .word 0                    # the real-time clock at boot, Unix secon
 load_avg:   .words 3                   # load averages, LOAD_ONE a process (sched.rs)
 next_load:  .word 0                    # when the next sample is due, low word
 next_loadh: .word 0                    # and high
+down:       .word 0                    # 0, or how far shutting down has come once
+                                       # init has died (down.rs),
+down_at:    .word 0                    # and when it goes on at the latest, low word
+down_ath:   .word 0                    # and high
 
 names:  .words NSRV * SRV / 3          # server names (rust/trykern/src/names.rs)
 
@@ -109,6 +113,9 @@ msg_done:     .string "trylobite: all processes exited after "
 msg_ticks:    .string " timer interrupts\n"
 msg_deadlock: .string "trylobite: deadlock, every process is waiting\n"
 msg_panic:    .string "trylobite: panic, trap in the kernel, cause "
+msg_down:     .string "trylobite: init has died, shutting down\n"
+msg_off:      .string "trylobite: every server is done, powering off\n"
+msg_busy:     .string "trylobite: a server is still busy, powering off\n"
 msg_noinit:   .string "trylobite: cannot start init\n"
 msg_toosmall: .string "trylobite: too little memory: "
 msg_needs:    .string " pages of RAM, the kernel needs "

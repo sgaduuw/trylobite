@@ -168,7 +168,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 4 | `exit(code)` | does not return |
 | 5 | `getpid()` | this process's number; in a thread, its process's (`gettid`) |
 | 6 | `puts(address)` | 0; −2 if the string is outside the process's page and block windows |
-| 7 | `spawn(program)` | the new process's number; −1 no free slot, −2 no such program, −3 not enough memory |
+| 7 | `spawn(program)` | the new process's number; −1 no free slot, −2 no such program, −3 not enough memory, −21 init has died |
 | 8 | `hart()` | the number of the hart running the caller, −4 to +4 |
 | 10 | `wait(pid)` | how child `pid` ended, once it has: `a0` 0 exited, 1 faulted or 2 killed, `a1` its exit code, trap cause, or the signal that ended it; `a0` −2 if `pid` is not the caller's child |
 | 13 | `kill(pid, for, sig)` | sends signal `sig` (Signals; 0 only checks) to `pid`'s process, a child of the caller when `for` is `FOR_SELF` (−1), or, for a driver, a child of process `for`: 0, and it ends before it runs again; 2 (`KILL_CAUGHT`) it goes on, catching, ignoring or blocking the signal; 3 (`KILL_STOPPED`) it stopped (Job control); 1 (`KILL_ENDED`) if it had ended already; −2 if `pid` is not that process's child, −10 no such signal, −21 `for` from a process that drives nothing. With `for` `KILL_ANY` (−2), any process but init that the caller may signal (Users): as before, or −2 none, or it has ended; −21 for init or another user's |
@@ -1747,6 +1747,27 @@ Then, once any single-user shell is done:
   code 1. Init exits with code 1 too when it cannot start the shell at
   all, with no file server or no `/bin/sh` (`init: cannot start
   /bin/sh`): without a filesystem there is nothing to run.
+
+**When init dies**, by a fault or a panic (it says `init: panic`, then
+faults with cause 5, a breakpoint), nobody starts it again, nor anything
+else that ends, so the kernel stops the machine in order
+(`kernel/rust/trykern/src/down.rs`). It says `init has died, shutting
+down`, refuses to start any program (`E_PERM`), and then:
+
+1. sends `SIGTERM` to the programs that init did not start itself, such as
+   the shell's jobs and the services of `svcd`;
+2. once those have ended, sends it to every program: `svcd`, the shell,
+   and `logd`, which so outlives most of what logs to it;
+3. once those have ended too, waits until every server sleeps in
+   `receive`, the file server having finished the last call it took, and
+   powers off with code 97 (`HALT_INIT`).
+
+Each step takes 5 seconds at most (`DOWN_WAIT`): programs that are left
+after the second are ended with `SIGKILL`, and a server still busy after
+the third does not keep the machine on. A stopped program is set going, to
+take its `SIGTERM`. A server is a process started from the kernel's image;
+every other one runs a program file. When init exits, with the shell's code
+or its own, none of this happens: it has ended the programs itself.
 
 A server that cannot start, or registers another protocol version than
 init expects, is said on the kernel's log (`init: no server named

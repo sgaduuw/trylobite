@@ -159,6 +159,9 @@ pub fn bury(p: Proc) {
     crate::mm::loader_ended(p); // and any program it was loading
     for q in Proc::table() {
         if q.get(PCB_PARENT) == pid {
+            if crate::down::going() && pid == 0 {
+                continue; // init has died: down.rs asks which were its own
+            }
             q.set(PCB_PARENT, NO_PARENT);
             if q.is(ST_ZOMBIE) {
                 q.set(PCB_STATE, ST_EXITED);

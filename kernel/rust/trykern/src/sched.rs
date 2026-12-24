@@ -183,6 +183,7 @@ fn wake_sleepers() {
     }
     write::nsleep(n as Word);
     write::sleepers(any as Word);
+    crate::down::tick(now);
 }
 
 /// Word `k` of the words from `at`.
@@ -201,6 +202,11 @@ pub fn sleeps_until(p: Proc, at: Time) {
         write::nsleep(n + 1);
         p.set(PCB_LISTED, 1);
     }
+    wake_at(at);
+}
+
+/// Have the clock call wake_sleepers at `at`, or before.
+pub fn wake_at(at: Time) {
     let mut any = read::sleepers() != 0;
     later(at, &mut any);
     write::sleepers(1);
@@ -249,6 +255,10 @@ fn later(at: Time, any: &mut bool) {
 /// ended, 2 when some wait and nothing can wake them (a deadlock).
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_stuck() -> i32 {
+    if crate::down::going() {
+        crate::down::idle();
+        return 0; // the clock goes on with it
+    }
     // A process running on another hart can still send or spawn, and an
     // armed device can still wake its driver: wait for work. A device is
     // worth waiting for only while some process waits on something (a
