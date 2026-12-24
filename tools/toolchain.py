@@ -42,7 +42,7 @@ RUSTFLAGS = [
 
 
 def work_dir(kind: str, slot: str = "", root: Path = ROOT) -> Path:
-    """Where a build of `kind` ("rust" for the programs, "kernel", "ipd")
+    """Where a build of `kind` ("rust" for the programs, "kernel")
     keeps its cargo projects and target directory: one per user, per
     checkout (a digest of its path) and per slot (a test worker, a prebuild
     process). Their Cargo.toml and sources name one checkout's files, so
