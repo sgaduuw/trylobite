@@ -41,9 +41,9 @@ choose its runner, so the way to a shorter run is less work in each job.
   fourth job, are one action, `.github/actions/detrytus`.
 
 **The program cache's key names the detrytus binary**, by its digest, as
-each program's own key does (`tools/fs.py`, `build_key`). Without it, a run
-whose jobs each built a new pin's detrytus kept one job's binary and
-another's programs, under a key that then matched exactly and so was never
+each program's own key does (`tools/fs.py`, `build_key`). Without it, two
+runs on `main` at once, whose jobs each built a new pin's detrytus, kept
+one job's binary and another's programs, under a key that then matched exactly and so was never
 saved again. Nine jobs that restored such a cache built every program
 again, 76 to 123 s before the first test; two that restored a cache made
 with the kept binary took 14 and 20 s. That the binaries differ is

@@ -39,4 +39,5 @@ runs:
         grep -qF "?rev=$(tr -d '[:space:]' < detrytus.rev)#$(tr -d '[:space:]' < detrytus.rev)" ~/.detrytus/.crates.toml
         test "$(command -v detrytus)" = "$HOME/.detrytus/bin/detrytus"
         detrytus --version
-        echo "digest=$(sha256sum ~/.detrytus/bin/detrytus | cut -c1-16)" | tee -a "$GITHUB_OUTPUT"
+        digest=$(sha256sum ~/.detrytus/bin/detrytus | cut -c1-16)
+        echo "digest=$digest" | tee -a "$GITHUB_OUTPUT"

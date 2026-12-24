@@ -987,8 +987,8 @@ _BUILD_FILES = ("rust-toolchain.toml", "detrytus.rev")
 
 @functools.cache
 def _detrytus_digest() -> bytes:
-    """A digest of the detrytus binary itself, which a fresh install of
-    the same commit leaves the same."""
+    """A digest of the detrytus binary itself. Two installs of the same
+    commit may differ in it, and then build every program again."""
     binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
     return hashlib.sha256(Path(binary).read_bytes()).digest() if binary else b""
 

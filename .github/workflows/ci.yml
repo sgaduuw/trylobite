@@ -185,6 +185,17 @@ jobs:
       - run: uv sync
       - name: Build the kernel's Rust and the servers
         run: make kernel
+      - name: Programs built before
+        # As in `pytest`, but never saved from here: this job builds only
+        # the programs of bin/ and sbin/, and a cache under this key
+        # without those of tests/ would keep the whole one from being saved.
+        # Before the cargo tests, whose target directories in crates/ would
+        # change the key.
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/trylobite
+          key: programs-${{ steps.detrytus.outputs.digest }}-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'crates/**', 'include/**', 'tryst/trystd/**', 'tests/*.tst', 'tests/*.rs', 'tests/*.s', 'tests/*.tc', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
+          restore-keys: programs-${{ steps.detrytus.outputs.digest }}-
       - name: trystd's host tests
         run: cargo test
         working-directory: crates/trystd
@@ -224,15 +235,6 @@ jobs:
         run: uv run ruff check tests tools
       - name: Format
         run: uv run ruff format --check tests tools
-      - name: Programs built before
-        # As in `pytest`, but never saved from here: this job builds only
-        # the programs of bin/ and sbin/, and a cache under this key
-        # without those of tests/ would keep the whole one from being saved.
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.cache/trylobite
-          key: programs-${{ steps.detrytus.outputs.digest }}-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'crates/**', 'include/**', 'tryst/trystd/**', 'tests/*.tst', 'tests/*.rs', 'tests/*.s', 'tests/*.tc', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
-          restore-keys: programs-${{ steps.detrytus.outputs.digest }}-
       - name: Boot the demo
         run: detrytus run demo.s --ram-pages 81
       - name: Boot the demo on three harts
