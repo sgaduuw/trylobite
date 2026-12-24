@@ -941,3 +941,97 @@ t_side: {rcall(R_GIVE, 5)}
         data=side,
     )
     assert said(kernel.run(init, RESERVER, child)) == [1, 0, 0, 506]
+
+
+def count_open(label: str) -> str:
+    """A function: a0 is how many of the caller's descriptors name something."""
+    return f"""
+{label}:
+        li    t5, 0
+        li    t6, 0
+1:      li    a0, SYS_IOCALL
+        mv    a1, t6
+        li    a2, IO_LSEEK
+        li    a3, 0
+        li    a4, 0
+        sys
+        li    t0, E_BADF
+        beq   a0, t0, 2f
+        addi  t5, t5, 1
+2:      addi  t6, t6, 1
+        li    t0, NDESC
+        blt   t6, t0, 1b
+        mv    a0, t5
+        ret
+"""
+
+
+def test_a_server_that_ends_leaves_no_descriptor_naming_it_anywhere():
+    # Init and program 2 hold copies made every way there is, and an
+    # earlier run of program 2 ended with some. The kernel stops looking
+    # at the count it kept of them, so one missed on the way would leave
+    # the last, here in program 2: E_NOPROC to use, and in time a call to
+    # another process with the server's number.
+    holder = f"""
+        {sys("SYS_DUP2", 40, 79)}
+        bltz  a0, h_end                # the earlier run: init has no 40 yet
+        {sys("SYS_DUP2", 1, 80)}
+        {sys("SYS_CLOSE", 0)}
+        {rcall(R_GIVE, 8)}
+        call  h_open
+        mv    a2, a0
+        li    a0, SYS_CALL             # tell init, which answers once
+        li    a1, 0                    # the server has ended
+        sys
+        call  h_open
+h_end:  mv    a1, a0
+        {EXIT}
+{count_open("h_open")}
+"""
+    init = report(
+        sys("SYS_SPAWN", 1),
+        rcall(R_GIVE, 5),
+        rcall(R_GIVE, 6),
+        sys("SYS_SPAWN", 2) + WAIT_A0,
+        sys("SYS_DUP2", 0, 40),
+        sys("SYS_DUP2", 1, 40),  # over one naming the same server
+        sys("SYS_DUP2", 0, 80),
+        sys("SYS_FDFLAGS", 80, "FD_NOINHERIT"),  # so not a child's
+        sys("SYS_CLOSE", 1),
+        rcall(R_SLEEPFILL, 7, 0),  # 1 again, by reserve and fill
+        sys("SYS_SPAWN", 2) + "\n        mv s2, a0",
+        "1: li a0, SYS_RECEIVE\n        sys\n        mv s3, a0\n"
+        "        bltz a0, 1b\n        mv a0, a1",  # past a child's end
+        "call i_open",
+        sys("SYS_KILL", 1, "FOR_SELF", "SIGKILL"),
+        "li s1, 1\n" + wait_for("s1"),
+        "call i_open",
+        "li a0, SYS_REPLY\n        mv a1, s3\n        sys",
+        wait_for("s2") + "\n        mv a0, a1",
+        data=count_open("i_open"),
+    )
+    out = said(kernel.run(init, RESERVER, holder))
+    assert out[:10] == [1, 0, 1, L["E_BADF"], 40, 40, 80, 0, 0, 1]
+    # Held as the server ends: 0, 1, 40, 80, and in program 2 also 79.
+    # None after.
+    assert out[11:] == [5, 4, 0, L["WAIT_KILLED"], 0, 0, 0]
+
+
+def test_a_server_ending_costs_no_walk_of_every_descriptor():
+    # Two descriptors name the server, both in init, the first process.
+    # The whole run is far less than looking at each descriptor of each
+    # slot (19,683, at 12 steps or more), and 1.4 million was once spent
+    # on that, with the kernel's lock held.
+    init = f"""
+        {sys("SYS_SPAWN", 1)}
+        {rcall(R_GIVE, 5)}
+        {sys("SYS_DUP2", 0, 1)}
+        {sys("SYS_DUP2", 0, 1)}
+        {sys("SYS_KILL", 1, "FOR_SELF", "SIGKILL")}
+        li    s1, 1
+        {wait_for("s1")}
+        {exit_with("a0")}
+"""
+    result = kernel.run(init, RESERVER)
+    assert result.code_of(0) == L["WAIT_KILLED"]
+    assert result.steps < 200_000

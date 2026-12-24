@@ -38,8 +38,9 @@ impl Desc {
         Desc(p.space().at(PCB_DESCS + (fd as i32 * DESC as i32) as Word)) // 32-bit: no helper call
     }
 
-    fn all(p: Proc) -> impl Iterator<Item = Desc> {
-        (0..NDESC).map(move |fd| Desc::of(p, fd))
+    fn all(p: Proc) -> Descs {
+        let at = Desc::of(p, 0).0;
+        Descs { at, end: at.wrapping_offset((NDESC * DESC) as isize) }
     }
 
     /// The server plus 1, or 0 when it names nothing.
@@ -95,6 +96,28 @@ impl Desc {
     fn clear(self) {
         self.set(0, 0);
         self.set_flags(0);
+    }
+}
+
+/// A process's descriptors in order (Desc::all): stepping a pointer and
+/// inlined, as proc::Table is and for its reason. A range mapped to
+/// descriptors was two calls for each.
+struct Descs {
+    at: *mut u8,
+    end: *mut u8,
+}
+
+impl Iterator for Descs {
+    type Item = Desc;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Desc> {
+        if self.at >= self.end {
+            return None;
+        }
+        let d = Desc(self.at);
+        self.at = self.at.wrapping_offset(DESC as isize);
+        Some(d)
     }
 }
 
@@ -372,7 +395,8 @@ fn unref(p: Proc, server: Word, handle: Word) {
 /// descriptors close, and those reserved in it are free (its calls ended
 /// with it); and those naming it, which no call can reach now, go: a
 /// later process with its number never sees calls for handles it did not
-/// give.
+/// give. PCB_NAMED says how many those are, so the search stops at the
+/// last: it must count every one, or some would stay.
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_desc_ended(p: *mut u8, pid: i32) {
     let p = Proc(p);
@@ -383,7 +407,8 @@ pub extern "C" fn rk_desc_ended(p: *mut u8, pid: i32) {
             unref(p, server, handle);
         }
     }
-    if p.get(PCB_NAMED) == 0 {
+    let mut left = p.get(PCB_NAMED);
+    if left == 0 {
         return; // nothing names it: no need to look
     }
     let it = pid as Word + 1;
@@ -391,6 +416,10 @@ pub extern "C" fn rk_desc_ended(p: *mut u8, pid: i32) {
         for d in Desc::all(q) {
             if d.server() == it {
                 d.set(0, 0);
+                left -= 1;
+                if left == 0 {
+                    return;
+                }
             }
         }
     }
