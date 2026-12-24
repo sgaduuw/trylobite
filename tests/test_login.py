@@ -112,7 +112,7 @@ def test_a_caller_with_umask_0_never_holds_the_new_shadow(shell):
     # passwd runs with its caller's umask, so the new /etc/shadow must be made
     # 600, not chmodded to it afterwards: a descriptor taken before the
     # chmod is checked only at open, and outlives the chmod and the rename.
-    # It is a race, so only [3harts] can lose it; [1hart] passes either way.
+    # It is a race, which either of [1hart] and [3harts] may miss.
     out = console(
         shell,
         "ada\nsecret\numask 0\nshadowgrab &\npasswd\nsecret\nnew one\nnew one\n"
@@ -686,6 +686,8 @@ def test_passwd_leaves_another_ones_new_shadow_alone(shell):
 
 
 def test_many_passwds_at_once_keep_every_line_and_leave_no_file(shell):
+    # Those that find /etc/shadow busy fail, and are to clean up. That each
+    # has a file of its own is what shadowgrab checks, above.
     on = disk_with("", etc_init="")
     before = Filesystem.load(on[0]).read("etc/shadow").count("\n")
     out = console(shell, "passwd -d ada &\n" * 5 + "wait\nls /etc\n", disk=on)

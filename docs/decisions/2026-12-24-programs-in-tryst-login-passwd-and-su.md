@@ -45,7 +45,8 @@ number, and renames it over `/etc/shadow`. The Rust's was `/etc/shadow.new`
 for all. The first port emptied that one if another run had just written it,
 which with delays put in left `/etc/shadow` empty, and so no one with a
 password. Two runs at once can still cost one of them its change, as with
-the Rust: there is no lock.
+the Rust: there is no lock. A `passwd` that is killed leaves its file, root's
+alone to read, until a later one has its number; the Rust left one at most.
 
 **Measured** (one hart, seed 1, clock 1,800,000,000; steps less the same
 boot without the command):
@@ -55,9 +56,9 @@ boot without the command):
 | `su -c true ada`, by root | 584,033 | 526,679 |
 | a login, 5 rounds | 780,701 | 719,110 |
 | a login, 2,000 rounds | 48,239,294 | 48,178,303 |
-| `passwd ada`, by root | 48,330,203 | 48,307,413 |
+| `passwd ada`, by root | 48,330,203 | 48,292,745 |
 | image of `login`, trytes | 30,424 | 21,687 |
-| image of `passwd` | 26,375 | 20,079 |
+| image of `passwd` | 26,375 | 19,956 |
 | image of `su` | 29,302 | 21,492 |
 
 43 sessions gave the same output from both: options, erase keys, damaged

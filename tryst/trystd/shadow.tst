@@ -58,7 +58,8 @@ pub fn set_hash(name: [Tryte], hash: [Tryte]) -> Result[(), Word] {
         text.push('\n');
     }
     // This process's own: two at once that shared one could empty it for each
-    // other. The later rename still wins, and the earlier change is lost.
+    // other. One of the two changes can still be lost: there is no lock. One
+    // killed leaves its file, until a passwd with its number comes.
     let mut new = String::new();
     write(inout new, "/etc/shadow.{}", process::id());
     let made = replace(new.as_str(), text[..]);
@@ -70,8 +71,8 @@ pub fn set_hash(name: [Tryte], hash: [Tryte]) -> Result[(), Word] {
 
 // Put `text` in /etc/shadow's place, by way of a file at `new`.
 fn replace(new: [Tryte], text: [Tryte]) -> Result[(), Word] {
-    // One a killed passwd left may be anyone's to read, and opening it keeps
-    // that.
+    // One already there may be anyone's to read, whoever made it, and opening
+    // it would keep that.
     if let Err(e) = fs::remove(new) {
         if e != E_NOENT {
             return Err(e);
