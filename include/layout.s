@@ -553,7 +553,7 @@
                                           # V_DEVICE + PAGE * (a1 - 1), until it
                                           # ends: 0; E_BUSY (another process drives
                                           # it), E_INVAL (no such source),
-                                          # E_PERM (a program file)
+                                          # E_PERM (a program file, a thread)
         .equ  SYS_ARM, 32                 # arm(source): let source a1 interrupt
                                           # once; that interrupt masks it again and
                                           # becomes a NOTE_IRQ notice. 0; E_PERM (the

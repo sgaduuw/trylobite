@@ -15,8 +15,8 @@ page at each death and the next driver its first frame.
 
 **Before the pages are freed.** `rk_drv_ended` ran from `wait::bury`,
 after them; it now runs from `rk_release`, before. Only a process matters
-here: a thread's `drive` panics the kernel, as it did before this change
-(a thread has no leaf table of its own to map the registers in).
+here: a thread may not `drive` a device (its registers are mapped in the
+process's leaf table, and would stay there after the thread's end).
 
 **A disk write in flight is dropped,** as in a crash (the owner's choice).
 The disk server answers a call only when its command is done, so nobody
