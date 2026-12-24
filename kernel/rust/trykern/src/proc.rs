@@ -114,15 +114,6 @@ impl Proc {
         Time { high: self.get(high), low: self.get(low) }
     }
 
-    /// When its alarm goes off, if it has one (PCB_ALARM, PCB_ALARMH).
-    /// No alarm is both words 0, never a time it waits for, since every
-    /// time at or below 1 has come once the kernel runs.
-    #[inline(always)]
-    pub fn alarm(self) -> Option<Time> {
-        let t = self.time(PCB_ALARM, PCB_ALARMH);
-        (t != NO_TIME).then_some(t)
-    }
-
     /// Set its alarm, or clear it with None; a time of 0, which has come
     /// as surely as 1, is kept as 1.
     #[inline(always)]

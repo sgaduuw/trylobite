@@ -13,9 +13,6 @@ unsafe extern "C" {
     pub static procs_at: u8;
     static kversion: u8;
     static names: u8;
-    static sleepers: u8;
-    static next_wake: u8;
-    static next_wakeh: u8;
     static clock_secs: u8;
     static clock_us: u8;
     static nidle: u8;
@@ -28,10 +25,7 @@ unsafe extern "C" {
     pub static epochs_at: u8;
     pub static seen_at: u8;
     pub static sleep_at: u8;
-    static nsleep: u8;
     pub static run_at: u8;
-    static run_head: u8;
-    static nrun: u8;
     static idle_harts: u8;
     static leaving: u8;
     static hart_started: u8;
@@ -42,8 +36,6 @@ unsafe extern "C" {
     static hart_waits: u8;
     static booted: u8;
     static load_avg: u8;
-    static next_load: u8;
-    static next_loadh: u8;
 }
 
 macro_rules! word_of {
@@ -59,9 +51,8 @@ macro_rules! word_of {
 pub mod read {
     use crate::word::{Word, load};
     word_of!(
-        ticks, ram_pages, free_count, log_base, log_pos, sleepers, next_wake, next_wakeh,
-        irq_armed, free_head, fresh_page, next_slot, nprog, nidle, booted, next_load,
-        next_loadh, clock_secs, clock_us, nsleep, run_head, nrun
+        ticks, ram_pages, free_count, log_base, log_pos, irq_armed, free_head, fresh_page,
+        next_slot, nprog, nidle, booted, clock_secs, clock_us
     );
 }
 
@@ -78,9 +69,8 @@ macro_rules! set_word_of {
 pub mod write {
     use crate::word::{Word, store};
     set_word_of!(
-        sleepers, next_wake, next_wakeh, ram_pages, free_count, free_head, fresh_page, next_slot,
-        irq_armed, nidle, booted, next_load, next_loadh, clock_secs, clock_us, nsleep,
-        run_head, nrun
+        ram_pages, free_count, free_head, fresh_page, next_slot, irq_armed, nidle, booted,
+        clock_secs, clock_us
     );
 }
 
@@ -109,18 +99,6 @@ pub fn drivers_base() -> *mut u8 {
 /// Each slot's tenants so far: NPROC words (see resume).
 pub fn epochs_base() -> *mut u8 {
     addr(load(unsafe { &raw const epochs_at }))
-}
-
-/// The sleepers' list: NPROC words, nsleep of them process numbers
-/// (sched.tst).
-pub fn sleep_base() -> *mut u8 {
-    addr(load(unsafe { &raw const sleep_at }))
-}
-
-/// The run queue: a ring of NPROC words, nrun of them process numbers
-/// from run_head on (sched.tst).
-pub fn run_base() -> *mut u8 {
-    addr(load(unsafe { &raw const run_at }))
 }
 
 /// 1 for each hart that waits for work, by hart + HART_MAX: NHART words.

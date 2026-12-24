@@ -79,7 +79,8 @@ jobs:
   # Makefile and tests/conftest.py both read), which the shipped one leaves
   # out: Fs::settle's count of the block sets, on every changing call. The
   # file system's guest tests run against it, the calls that change the
-  # disk, a full disk's reserve and release, and fsck after them.
+  # disk, a full disk's reserve and release, and fsck after them. The
+  # kernel's Tryst is built with its own, and the kernel's tests run on it.
   fsd-checks:
     needs: changes
     if: needs.changes.outputs.docs-only != 'true'

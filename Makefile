@@ -10,6 +10,7 @@
 #                  (root's, each in its user's group, mode 640, without
 #                  svc.disabled); var/www, httpd's default site (root's,
 #                  755 and 644), in /var/www; and kernel/trykern.s,
+#                  kernel/kernel-tryst.s,
 #                  servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s,
 #                  servers/netd/netd-tryst.s, servers/ipd/ipd-tryst.s,
 #                  servers/piped/piped-tryst.s,
@@ -17,8 +18,10 @@
 #                  servers/init/init-tryst.s, the compiled parts of the
 #                  kernel, of the file, disk, network, IP, pipe and
 #                  console servers, and of init
-#   make kernel    kernel/trykern.s, the kernel's Rust (tools/kernel.py),
-#                  and servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s,
+#   make kernel    kernel/trykern.s and kernel/kernel-tryst.s, the kernel's
+#                  Rust and Tryst (tools/kernel.py), which checks that
+#                  their calls fit the kernel's stack, and
+#                  servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s,
 #                  servers/netd/netd-tryst.s, servers/ipd/ipd-tryst.s,
 #                  servers/piped/piped-tryst.s,
 #                  servers/consd/consd-tryst.s and
@@ -66,8 +69,9 @@
 #                  two halves, a CI job each
 #   make tryst-escape check that tryst/tryfs/escape.tst is what
 #                  tools/escape-tst.rs writes (needs rustc)
-#   make clean     remove disk.img, kernel/trykern.s, any servers/*/*-rust.s
-#                  an older checkout built, servers/fsd/fsd-tryst.s,
+#   make clean     remove disk.img, kernel/trykern.s, kernel/kernel-tryst.s,
+#                  any servers/*/*-rust.s an older checkout built,
+#                  servers/fsd/fsd-tryst.s,
 #                  servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s,
 #                  servers/ipd/ipd-tryst.s, servers/piped/piped-tryst.s,
 #                  servers/consd/consd-tryst.s, servers/init/init-tryst.s,
@@ -102,10 +106,10 @@
 # name, and NET the network (user, loop, udp:LOCAL,PEER, or empty for
 # none). RAM_PAGES gives make run that many pages of RAM instead of
 # detrytus' default (59,049). FSD_CHECKS=1 (any value but none) builds the
-# file server with its debug asserts (tools/server.py --checks), which a
-# build without leaves out entirely; FSD_CHECKS=1 uv run pytest tests
-# against that server too. Building the Rust programs needs rustup,
-# which installs the Rust that rust-toolchain.toml pins
+# file server and the kernel's Tryst with their debug asserts (--checks to
+# tools/server.py and tools/kernel.py), which a build without leaves out
+# entirely; FSD_CHECKS=1 uv run pytest tests against those too. Building
+# the Rust programs needs rustup, which installs the Rust that rust-toolchain.toml pins
 # (tools/toolchain.py), and so does the kernel: build kernel/trykern.s,
 # servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s,
 # servers/netd/netd-tryst.s, servers/ipd/ipd-tryst.s,

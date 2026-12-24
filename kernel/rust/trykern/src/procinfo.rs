@@ -131,8 +131,9 @@ pub extern "C" fn rk_sys_alarm(p: *mut u8) {
     }
     p.set(PCB_SIGALRM, how);
     let until = p.time(PCB_A1, PCB_A2);
-    p.set_alarm((until >= Time { high: 0, low: 0 }).then_some(until));
-    if p.alarm().is_some() {
+    let on = until >= Time { high: 0, low: 0 };
+    p.set_alarm(on.then_some(until));
+    if on {
         crate::tryst::alarmed(p);
     }
     p.set(PCB_A0, 0);
