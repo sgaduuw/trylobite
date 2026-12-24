@@ -601,6 +601,7 @@ init_readtab:
         la    a1, init_tabname         # "/etc/init: too many programs, ..."
         la    a2, init_toomany
         mv    a3, s2
+        li    a4, 0
         call  init_say
         j     4b
 21:     shi   t1, t0, 1

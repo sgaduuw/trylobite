@@ -3,6 +3,8 @@ order and then the shell."""
 
 import re
 
+import pytest
+
 from tests.kernel import (
     ROOT,
     _assemble,
@@ -461,3 +463,335 @@ def test_etc_init_with_more_words_than_init_keeps():
     ]
     assert result.console.count("init: started /bin/spin, process ") == 8
     assert "started /bin/touch" not in result.console
+
+
+# What init does that its own lines do not say, asked by programs of the
+# image in the shell's place (INIT_SH), so that nothing waits on typing.
+
+STAY = """
+1:      li    a0, SYS_RECEIVE
+        sys
+        j     1b
+"""
+
+
+def killing_shell(server: str, first: int, before: str = "", after: str = "") -> str:
+    """A shell that kills `server`, process `first`, and waits to be ended;
+    started again beside the new one, it runs `after` and exits."""
+    return f"""
+        li    a0, SYS_LOOKUP
+        la    a1, 90f
+        li    a2, LOOKUP_NOW
+        sys
+        li    t0, {first}
+        bne   a0, t0, 80f
+        {before}
+        li    a0, SYS_KILL
+        li    a1, {first}
+        li    a2, KILL_ANY
+        li    a3, SIGKILL
+        sys
+70:     li    a0, SYS_RECV
+        sys
+        j     70b
+80:     {after}
+        li    a0, SYS_EXIT
+        li    a1, 0
+        sys
+90:     .string "{server}"
+"""
+
+
+def puts(label: int) -> str:
+    """Print the string at numeric label `label`, below."""
+    return f"""
+        li    a0, SYS_PUTS
+        la    a1, {label}f
+        sys
+"""
+
+
+def test_init_refuses_a_call_and_ignores_a_notify():
+    # The second call is answered only if the notify did not pass for the
+    # end of the shell, whose number it carries.
+    call = """
+        li    a0, SYS_CALL
+        li    a1, 0
+        li    a2, 1
+        sys
+        li    t0, E_INVAL
+        bne   a0, t0, 1f
+"""
+    body = f"""
+        {call}
+        li    a0, SYS_NOTIFY
+        li    a1, 0
+        sys
+        bnez  a0, 1f
+        {call}
+        {puts(2)}
+1:      li    a0, SYS_EXIT
+        li    a1, 0
+        sys
+2:      .string "refused twice\\n"
+"""
+    result = run_image(build_with({"INIT_SH": 10}, body), disk=bin_disk())
+    assert result.exit_code == 0, result.console
+    assert "refused twice\n" in result.console
+    assert trouble(result.console) == []
+
+
+def test_init_reaps_every_server_that_ends_and_the_shell():
+    # The pipe server's first start, process 4, exits before it registers;
+    # the shell then kills the disk server, with which the file server and
+    # the shell go. The next shell finds no zombie.
+    pipe = f"""
+        li    a0, SYS_GETPID
+        sys
+        li    t0, 4
+        bne   a0, t0, 2f
+        li    a0, SYS_EXIT
+        li    a1, 3
+        sys
+2:      li    a0, SYS_REGISTER
+        la    a1, 3f
+        li    a2, PIPE_PROTOCOL
+        sys
+{STAY}
+3:      .string "pipe"
+"""
+    scan = f"""
+        addi  sp, sp, -81
+        li    s0, 0                    # each process number
+        li    s1, 0                    # how many processes there are
+1:      li    a0, SYS_PROC
+        mv    a1, s0
+        mv    a2, sp
+        sys
+        bnez  a0, 2f
+        addi  s1, s1, 1
+        lw    t0, PI_STATE(sp)
+        li    t1, ST_ZOMBIE
+        bne   t0, t1, 2f
+        {puts(91)}
+2:      addi  s0, s0, 1
+        li    t0, 40
+        blt   s0, t0, 1b
+        li    t0, 8                    # init, six servers and this shell
+        bne   s1, t0, 3f
+        {puts(92)}
+3:
+"""
+    shell = killing_shell("disk", 2, after=scan)
+    shell += """
+91:     .string "a zombie\\n"
+92:     .string "eight processes\\n"
+"""
+    image = build_with({"INIT_PIPED": 10, "INIT_SH": 11}, pipe, shell)
+    result = run_image(image, disk=bin_disk())
+    assert result.exit_code == 0, result.console
+    assert trouble(result.console) == [
+        "init: pipe ended, starting it again",
+        "init: disk ended, starting it again",
+    ]
+    assert "a zombie\n" not in result.console
+    assert "eight processes\n" in result.console
+
+
+def test_what_is_done_or_given_up_on_stays_so_when_a_server_ends():
+    # touch, process 4, has exited and been reaped before the shell kills
+    # the disk server: it is not run again, the pipe server and the program
+    # that could not start are not tried again, and spin, which init ends
+    # itself, does not count as having ended.
+    reaped = """
+        addi  sp, sp, -81
+60:     li    a0, SYS_PROC
+        li    a1, 4
+        mv    a2, sp
+        sys
+        beqz  a0, 60b
+"""
+    image = build_with(
+        {"INIT_PIPED": 27, "INIT_SH": 10}, killing_shell("disk", 2, before=reaped)
+    )
+    etc = "pipe\n/bin/touch /made\n/bin/spin\n/bin/nothing\n"
+    result = run_image(image, disk=bin_disk(etc_init=etc))
+    assert result.exit_code == 0, result.console
+    console = result.console
+    assert trouble(console) == [
+        "init: no server named pipe",
+        "init: cannot start /bin/nothing",
+        "init: disk ended, starting it again",
+    ]
+    assert console.count("init: started /bin/touch, ") == 1
+    assert console.count("init: started /bin/spin, ") == 2
+
+
+def fd_probe(*names: str) -> str:
+    """Say each descriptor of `names` that this program holds."""
+    return "".join(
+        f"""
+        li    a0, SYS_FDFLAGS
+        li    a1, {name}
+        li    a2, 0
+        sys
+        li    t0, E_BADF
+        beq   a0, t0, {10 + i}f
+        {puts(30 + i)}
+{10 + i}:
+"""
+        for i, name in enumerate(names)
+    )
+
+
+def fd_names(*names: str) -> str:
+    return "".join(
+        f'{30 + i}:     .string "holds {name}\\n"\n' for i, name in enumerate(names)
+    )
+
+
+KEPT = ("STDIN", "STDOUT", "STDERR", "DISK_FD", "NET_FD", "DEV_FD", "DEVICES_FD")
+
+
+@pytest.mark.parametrize("servers", ["net\n", "net\nip\n"])
+def test_the_shell_gets_no_descriptor_of_inits_and_inits_group(servers):
+    # init holds the disk's, the network's and the devices' descriptors,
+    # and while it starts programs the console's and a device's grant.
+    body = f"""
+        {fd_probe(*KEPT)}
+        li    a0, SYS_GETPGRP
+        li    a1, FOR_SELF
+        sys
+        mv    s0, a0
+        li    a0, SYS_GETPGRP
+        li    a1, 0
+        sys
+        bne   a0, s0, 1f
+        {puts(2)}
+1:      li    a0, SYS_EXIT
+        li    a1, 0
+        sys
+2:      .string "init's group\\n"
+{fd_names(*KEPT)}
+"""
+    etc = servers + "device null /sbin/nulld\n"
+    result = run_image(build_with({"INIT_SH": 10}, body), disk=bin_disk(etc_init=etc))
+    assert result.exit_code == 0, result.console
+    assert "init: started /sbin/nulld, process " in result.console
+    assert "holds" not in result.console, result.console
+    assert "init's group\n" in result.console
+
+
+def test_a_server_started_again_does_not_get_the_devices():
+    # The pipe server's second start is after init has the network's
+    # descriptor, which is the IP server's alone.
+    names = ("DISK_FD", "NET_FD", "DEVICES_FD")
+    pipe = f"""
+        {fd_probe(*names)}
+        li    a0, SYS_REGISTER
+        la    a1, 3f
+        li    a2, PIPE_PROTOCOL
+        sys
+{STAY}
+3:      .string "pipe"
+{fd_names(*names)}
+"""
+    image = build_with(
+        {"INIT_PIPED": 10, "INIT_SH": 11}, pipe, killing_shell("pipe", 4)
+    )
+    result = run_image(image, disk=bin_disk())
+    assert result.exit_code == 0, result.console
+    assert trouble(result.console) == ["init: pipe ended, starting it again"]
+    assert "holds" not in result.console, result.console
+
+
+def test_a_server_of_another_protocol_version_is_left_down():
+    pipe = f"""
+        li    a0, SYS_REGISTER
+        la    a1, 3f
+        li    a2, PIPE_PROTOCOL + 1
+        sys
+{STAY}
+3:      .string "pipe"
+"""
+    result = run_image(
+        build_with({"INIT_PIPED": 10}, pipe), input="exit\n", disk=bin_disk()
+    )
+    assert result.exit_code == 0, result.console
+    assert trouble(result.console) == ["init: no server named pipe"]
+    assert "init: started pipe" not in result.console
+
+
+def test_init_ends_an_orphan_in_a_programs_group():
+    # Program 11 spins, no longer init's descendant: the machine powers off
+    # only if init ends it with the group.
+    image = build_with(
+        {},
+        """
+        li    a0, SYS_SPAWN
+        li    a1, 11
+        sys
+        li    a0, SYS_EXIT
+        li    a1, 0
+        sys
+""",
+        "1:      j     1b",
+    )
+    disk = bin_disk(
+        etc_init="/bin/orphaner\n", programs=(ROOT / "tests" / "orphaner.s",)
+    )
+    result = run_image(image, input="sleep 2000000\nexit\n", disk=disk)
+    assert result.exit_code == 0, result.console
+    # The program and program 11, whose parent had exited before.
+    assert result.console.count(" killed\n") == 2, result.console
+
+
+def test_init_ends_a_program_that_has_left_its_group():
+    image = build_with({}, STAY)
+    disk = bin_disk(etc_init="/bin/leaver\n", programs=(ROOT / "tests" / "leaver.s",))
+    result = run_image(image, input="sleep 2000000\nexit\n", disk=disk)
+    assert result.exit_code == 0, result.console
+    assert trouble(result.console) == []
+    assert "trylobite: process 4 killed\n" in result.console
+    assert result.code_of(0) == 0
+
+
+def test_a_space_after_a_programs_last_argument_adds_none():
+    # touch would be given an empty name, and fail.
+    result = boot("/bin/touch /made \n", input="sleep 2000000\nexit\n")
+    assert "trylobite: process 4 exited with code 0\n" in result.console
+
+
+@pytest.mark.parametrize("line", ["device", "device x", "device x nulld"])
+def test_a_device_line_without_a_name_or_a_path_is_said(line):
+    result = boot(f"{line}\npipe\n")
+    assert trouble(result.console) == [
+        "init: /etc/init: device needs a name and a program's path"
+    ]
+    assert "init: started pipe, process 4" in result.console
+
+
+def test_etc_init_with_more_programs_than_init_keeps():
+    lines = [f"/bin/touch /made{n}\n" for n in range(9)]
+    result = boot("".join(lines) + "/bin/spin\npipe\n")
+    assert trouble(result.console) == [
+        "init: /etc/init: too many programs, leaving out /bin/spin"
+    ]
+    assert result.console.count("init: started /bin/touch, process ") == 9
+    assert "init: started pipe, process 4" in result.console
+
+
+@pytest.mark.parametrize("last, started", [(70, 9), (71, 8)])
+def test_etc_init_with_as_many_words_as_init_keeps(last, started):
+    # Nine lines of 81 trytes are all 729 (INIT_TAB); one more is too many.
+    lines = [f"/bin/spin {'a' * 70}\n" for _ in range(8)]
+    result = boot("".join(lines) + f"/bin/spin {'a' * last}\n")
+    assert result.console.count("init: started /bin/spin, process ") == started
+    assert len(trouble(result.console)) == 9 - started
+
+
+def test_a_line_too_long_to_say_is_cut_short():
+    result = boot("x" * 200 + "\n")
+    line = "init: /etc/init: no server named " + "x" * 200
+    assert trouble(result.console) == [line[:79]]
+    assert "$ exit\n" in result.console
