@@ -1591,7 +1591,7 @@
         .equ  PCB_SGID,   PCB_EGID + 3
         .equ  PCB_NGROUPS, PCB_SGID + 3   # how many supplementary groups,
         .equ  PCB_GROUPS, PCB_NGROUPS + 3 # and they, NGROUPS words
-        # A server's own, in the record of the thread that gave the handles:
+        # A server's own, in its process's record, whichever thread gave them:
         .equ  PCB_REFS,   PCB_GROUPS + 3 * NGROUPS   # NHANDLE words: how many
                                           # descriptors, in every process, name
                                           # each of its handles (desc.rs); at 0
