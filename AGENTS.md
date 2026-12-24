@@ -214,8 +214,9 @@ pipe.
   own. `tools/fs.py` builds it with `detrytus tryst --section prog` and
   `lib/tryst-start.s`, with `lib/tryst-brk.s` if it uses the heap,
   `lib/tryst-write.s` if it uses the print forms, `lib/tryst-sys2.s`
-  if it makes a call that answers in more than a0, and `lib/tryst-catch.s`
-  if it catches a signal, and with the Rust that hashes passwords,
+  if it makes a call that answers in more than a0, `lib/tryst-catch.s`
+  if it catches a signal, and `lib/tryst-end-input.s` if one is to end its
+  input, and with the Rust that hashes passwords,
   `lib/tryst-password.rs`, translated, if it calls that (`TRYST_RUST`),
   and gives it two crates,
   `trystd` and `layout`, the numbers of `include/layout.s`. A program that
