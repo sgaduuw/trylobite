@@ -780,3 +780,61 @@ def test_tar_says_a_write_that_fails_and_goes_on(shell):
         "big\ntar: big: no space left\nsmall\nsh: exit 2\n$ \n"
     )
     assert Filesystem.load(on[0]).read("small") == "s"
+
+
+@pytest.mark.parametrize(
+    ("mode", "old", "got"),
+    [
+        (b"0100600", "old", 0o600),
+        (b"0100666", None, 0o666),
+        (b"0104755", None, 0o4755),
+    ],
+)
+def test_tar_takes_the_permissions_of_a_mode_with_the_type_in_it(shell, mode, old, got):
+    # Some archivers put a file's type in its mode, above the permissions.
+    raw = ustar(("f", b"f"))
+    raw[100:108] = mode + b"\0"
+    raw[148:156] = b" " * 8
+    raw[148:156] = b"%06o\0 " % sum(raw[:512])
+    on = with_archive(raw)
+    if old:
+        fs = Filesystem.load(on[0])
+        fs.write("f", old)
+        fs.save(on[0])
+    assert output(shell, "tar xf a.tar", on) == ""
+    assert Filesystem.load(on[0]).stat("f").mode == got
+
+
+def test_tar_says_a_failed_write_of_a_member_cut_short(shell):
+    on = with_archive(
+        ustar(("big", b"b" * 19_000))[: 512 + 1024 * 9],
+        programs=(ROOT / "tests/fill.rs",),
+    )
+    out = said(shell, "touch big\nfill /fill\ntar xf a.tar\n", on)
+    assert out.endswith(
+        "tar: big: no space left\n"
+        "tar: a.tar: the archive ends inside a member\nsh: exit 2\n$ \n"
+    )
+
+
+def test_tar_gives_the_whole_mode_back(shell):
+    # Past what the umask lets a new file or directory have.
+    on = with_archive(ustar("d", ("f", b"f"), mode=0o4777))
+    assert output(shell, "tar xf a.tar", on) == ""
+    fs = Filesystem.load(on[0])
+    assert (fs.stat("d").mode, fs.stat("f").mode) == (0o4777, 0o4777)
+
+
+def test_tar_adds_setgid_only_to_a_directory_whose_header_has_none(shell):
+    on = with_archive(ustar("d", mode=0o2755)[:512] + ustar(("f", b"f"), mode=0o644))
+    typed = "mkdir o; chmod 2777 o; cd o; touch f; chmod 2755 f; tar xf ../a.tar"
+    assert output(shell, typed, on) == ""
+    fs = Filesystem.load(on[0])
+    assert (fs.stat("o/d").mode, fs.stat("o/f").mode) == (0o2755, 0o644)
+
+
+def test_tar_stops_listing_when_its_output_fails(shell):
+    names = [(f"{n:02}" + "n" * 97, b"") for n in range(60)]
+    on = with_archive(ustar(*names), programs=(ROOT / "tests/fill.rs",))
+    out = said(shell, "touch l\nfill /fill\ntar tf a.tar > l\n", on)
+    assert out.endswith("> l\ntar: a.tar: no space left\nsh: exit 2\n$ \n")

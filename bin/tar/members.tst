@@ -8,6 +8,7 @@ use header::MTIME;
 use header::RECORD;
 use header::REGULAR;
 use header::SIZE;
+use layout::MODE_MAX;
 use layout::MODE_MKDIR;
 use layout::MODE_OPEN;
 use layout::MODE_SETGID;
@@ -62,9 +63,9 @@ fn next(input: Word) -> Result[Option[Member], Bad] {
 }
 
 // Read a member's `size` of data and its padding, and write it to `file`,
-// if there is one, until that fails: how the writing went.
-fn data(input: Word, size: Word, file: Option[File]) -> Result[Result[(), Word], Bad] {
-    let mut done: Result[(), Word] = Ok(());
+// if there is one, until that fails: `done` is how the writing went, also
+// when the archive ends too soon.
+fn data(input: Word, size: Word, file: Option[File], inout done: Result[(), Word]) -> Result[(), Bad] {
     let mut left = size;
     let mut buf: [Tryte; CHUNK] = [0; CHUNK];
     while left > 0 {
@@ -82,7 +83,12 @@ fn data(input: Word, size: Word, file: Option[File]) -> Result[Result[(), Word],
         }
         left -= some;
     }
-    Ok(done)
+    Ok(())
+}
+
+fn skip(input: Word, size: Word) -> Result[(), Bad] {
+    let mut done: Result[(), Word] = Ok(());
+    data(input, size, None, inout done)
 }
 
 // Say each member's name, and with `verbose` its type and size: a line at a
@@ -95,7 +101,7 @@ pub fn list(input: Word, verbose: bool) -> Result[(), Bad] {
         }
         out.str(m.name[..]);
         out.line().map_err(fn(e) Bad::Call(e))?;
-        data(input, m.size, None)?;
+        skip(input, m.size)?;
     }
     Ok(())
 }
@@ -111,18 +117,18 @@ pub fn extract(inout report: Report, input: Word, args: Args, first: Word) -> Re
         let path = m.name[start..end.max(start)];
         let kind = m.header.kind();
         if !wanted(args, first, path) {
-            data(input, m.size, None)?;
+            skip(input, m.size)?;
         } else if climbs(path) {
             report.because(name, "member name contains '..'");
-            data(input, m.size, None)?;
+            skip(input, m.size)?;
         } else {
             report.name(name);
             if path.len() == 0 {
-                data(input, m.size, None)?;
+                skip(input, m.size)?;
             } else if m.is_dir {
                 make_parents(path);
                 make_dir(inout report, path, m.header.get(MODE).unwrap_or(MODE_MKDIR));
-                data(input, m.size, None)?;
+                skip(input, m.size)?;
                 restore(m.header, path);
             } else if kind == REGULAR || kind == 0 {
                 make_parents(path);
@@ -139,13 +145,16 @@ pub fn extract(inout report: Report, input: Word, args: Args, first: Word) -> Re
                         None
                     }
                 };
-                if let Err(e) = data(input, m.size, file)? {
+                let mut done: Result[(), Word] = Ok(());
+                let read = data(input, m.size, file, inout done);
+                if let Err(e) = done {
                     report.complain(path, e);
                 }
+                read?;
                 restore(m.header, path);
             } else {
                 report.because(path, "not a file or directory; skipped");
-                data(input, m.size, None)?;
+                skip(input, m.size)?;
             }
         }
     }
@@ -202,7 +211,10 @@ fn make_dir(inout report: Report, path: [Tryte], mode: Word) {
 // Give what was taken out the header's mode and modification time, as far
 // as the filesystem allows.
 fn restore(h: Header, path: [Tryte]) {
-    if let Some(mode) = h.get(MODE) {
+    if let Some(all) = h.get(MODE) {
+        // Some archivers put the file's type above the permissions, which
+        // chmod would refuse.
+        let mode = all % (MODE_MAX + 1);
         // As GNU tar does: a directory keeps the setgid bit it inherited
         // from a setgid parent, so what goes in it takes that group too.
         let kept = fs::stat(path)

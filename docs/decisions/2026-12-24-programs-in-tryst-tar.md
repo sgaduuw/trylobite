@@ -13,7 +13,7 @@ writes of 512 trytes cost four to five times the steps.
 of its last record that was there. A size past 4,294,967,295 is a
 size, where the Rust, whose sizes were 32 bits, said `not a tar archive`. A
 file whose header has a mode past 32 bits, which no tar writes, gets that
-mode's permission bits, less the umask's; the Rust gave it none.
+mode's last twelve bits; the Rust gave it none.
 The checksum of a header with a name past Latin-1 is kept within its six
 digits.
 
