@@ -93,6 +93,7 @@ jobs:
         # As in `pytest`: the programs on the tests' disks are Rust.
         run: rustup toolchain install
       - uses: ./.github/actions/detrytus
+        id: detrytus
       - run: uv sync
       - name: Build the kernel's Rust and the servers, the file server with checks
         run: make kernel
@@ -101,8 +102,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/trylobite
-          key: programs-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'crates/**', 'include/**', 'tryst/trystd/**', 'tests/*.tst', 'tests/*.rs', 'tests/*.s', 'tests/*.tc', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
-          restore-keys: programs-
+          key: programs-${{ steps.detrytus.outputs.digest }}-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'crates/**', 'include/**', 'tryst/trystd/**', 'tests/*.tst', 'tests/*.rs', 'tests/*.s', 'tests/*.tc', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
+          restore-keys: programs-${{ steps.detrytus.outputs.digest }}-
       - name: Test the file system against it
         run: uv run pytest -n auto --dist worksteal tests/test_files*.py tests/test_full_disk.py tests/test_fsck.py tests/test_fsd_slots.py
       - name: The tests ran the server with checks
@@ -139,6 +140,7 @@ jobs:
         # target, builds the kernel's Rust and the programs of bin/ and sbin/.
         run: rustup toolchain install
       - uses: ./.github/actions/detrytus
+        id: detrytus
       - run: uv sync
       - name: Build the kernel's Rust and the servers
         run: make kernel
@@ -146,11 +148,14 @@ jobs:
         # The programs of bin/ and sbin/ and those of tests/ that
         # tools/fs.py `built` keeps, under a digest of everything each is
         # built from, so a stale one is never used; `make` uses them too.
+        # That digest takes in the detrytus binary, so the key does: jobs
+        # that each build a new pin's detrytus may not get the same bytes,
+        # and one's programs are no use to a run that restored another's.
         uses: actions/cache@v4
         with:
           path: ~/.cache/trylobite
-          key: programs-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'crates/**', 'include/**', 'tryst/trystd/**', 'tests/*.tst', 'tests/*.rs', 'tests/*.s', 'tests/*.tc', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
-          restore-keys: programs-
+          key: programs-${{ steps.detrytus.outputs.digest }}-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'crates/**', 'include/**', 'tryst/trystd/**', 'tests/*.tst', 'tests/*.rs', 'tests/*.s', 'tests/*.tc', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
+          restore-keys: programs-${{ steps.detrytus.outputs.digest }}-
       - name: Test
         run: uv run pytest -n auto --dist worksteal
       - name: Keep damaged disks
@@ -176,6 +181,7 @@ jobs:
         # As in `pytest`.
         run: rustup toolchain install
       - uses: ./.github/actions/detrytus
+        id: detrytus
       - run: uv sync
       - name: Build the kernel's Rust and the servers
         run: make kernel
@@ -225,8 +231,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/trylobite
-          key: programs-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'crates/**', 'include/**', 'tryst/trystd/**', 'tests/*.tst', 'tests/*.rs', 'tests/*.s', 'tests/*.tc', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
-          restore-keys: programs-
+          key: programs-${{ steps.detrytus.outputs.digest }}-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'crates/**', 'include/**', 'tryst/trystd/**', 'tests/*.tst', 'tests/*.rs', 'tests/*.s', 'tests/*.tc', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
+          restore-keys: programs-${{ steps.detrytus.outputs.digest }}-
       - name: Boot the demo
         run: detrytus run demo.s --ram-pages 81
       - name: Boot the demo on three harts
