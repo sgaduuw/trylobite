@@ -5,38 +5,23 @@ on:
   push:
     branches: [main]
 
+# A push to a pull request stops the run of the push before it. Each run
+# on main is a group of its own, and goes on.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   # The port of crates/tryfs to Tryst, its tests carried from the Rust,
   # built by detrytus tryst and run on the emulator: minutes of emulated
-  # steps, so a job of its own beside `test`, its five test images and
+  # steps, so a job of its own beside `pytest`, its five test images and
   # the panic programs run side by side (make -j), four at a time, one to
   # each of the runner's processors.
   tryst:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Detrytus built before
-        # As in `test`, the same key, so either job's build serves both.
-        id: detrytus
-        uses: actions/cache@v4
-        with:
-          path: ~/.detrytus
-          key: detrytus-${{ runner.os }}-${{ hashFiles('detrytus.rev', 'rust-toolchain.toml', 'tools/install-detrytus') }}
-      - name: Toolchain
-        # Only to build detrytus; nothing else here is Rust.
-        if: steps.detrytus.outputs.cache-hit != 'true'
-        run: rustup toolchain install
-      - name: Install detrytus
-        if: steps.detrytus.outputs.cache-hit != 'true'
-        run: tools/install-detrytus --root ~/.detrytus
-      - name: Use that detrytus
-        run: echo ~/.detrytus/bin >> "$GITHUB_PATH"
-      - name: Check detrytus
-        # As in `test`: the commit detrytus.rev pins.
-        run: |
-          grep -qF "?rev=$(tr -d '[:space:]' < detrytus.rev)#$(tr -d '[:space:]' < detrytus.rev)" ~/.detrytus/.crates.toml
-          test "$(command -v detrytus)" = "$HOME/.detrytus/bin/detrytus"
-          detrytus --version
+      - uses: ./.github/actions/detrytus
       - name: tryfs, fsd, diskd and netd in Tryst
         # Each target's output held until it ends (GNU make 4), so the
         # images' runs do not interleave in the log.
@@ -55,31 +40,14 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.3
       - name: Toolchain
-        # As in `test`: the programs on the tests' disks are Rust.
+        # As in `pytest`: the programs on the tests' disks are Rust.
         run: rustup toolchain install
-      - name: Detrytus built before
-        # As in `test`, the same key, so any job's build serves the others.
-        id: detrytus
-        uses: actions/cache@v4
-        with:
-          path: ~/.detrytus
-          key: detrytus-${{ runner.os }}-${{ hashFiles('detrytus.rev', 'rust-toolchain.toml', 'tools/install-detrytus') }}
-      - name: Install detrytus
-        if: steps.detrytus.outputs.cache-hit != 'true'
-        run: tools/install-detrytus --root ~/.detrytus
-      - name: Use that detrytus
-        run: echo ~/.detrytus/bin >> "$GITHUB_PATH"
-      - name: Check detrytus
-        # As in `test`: the commit detrytus.rev pins.
-        run: |
-          grep -qF "?rev=$(tr -d '[:space:]' < detrytus.rev)#$(tr -d '[:space:]' < detrytus.rev)" ~/.detrytus/.crates.toml
-          test "$(command -v detrytus)" = "$HOME/.detrytus/bin/detrytus"
-          detrytus --version
+      - uses: ./.github/actions/detrytus
       - run: uv sync
       - name: Build the kernel's Rust and the servers, the file server with checks
         run: make kernel
       - name: Programs built before
-        # As in `test`, the same key.
+        # As in `pytest`, the same key.
         uses: actions/cache@v4
         with:
           path: ~/.cache/trylobite
@@ -100,8 +68,17 @@ jobs:
           path: test-failures/
           if-no-files-found: ignore
 
-  test:
+  # The suite, in three shards of about the same work: tests/conftest.py
+  # keeps every third test (TRYLOBITE_SHARD). The check main requires is
+  # `test`, below, and no shard by name, so their number is free to change.
+  pytest:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      TRYLOBITE_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.3
@@ -109,29 +86,42 @@ jobs:
         # The release rust-toolchain.toml pins, with rust-src and the
         # target, builds the kernel's Rust and the programs of bin/ and sbin/.
         run: rustup toolchain install
-      - name: Detrytus built before
-        # Building it takes one to a minute and a half. It is installed
-        # into a directory of its own, so that what is kept is only it
-        # and cargo's record of what it is. The key has no restore-keys:
-        # a partial match would be another pin's detrytus.
-        id: detrytus
+      - uses: ./.github/actions/detrytus
+      - run: uv sync
+      - name: Build the kernel's Rust and the servers
+        run: make kernel
+      - name: Programs built before
+        # The programs of bin/ and sbin/ and those of tests/ that
+        # tools/fs.py `built` keeps, under a digest of everything each is
+        # built from, so a stale one is never used; `make` uses them too.
         uses: actions/cache@v4
         with:
-          path: ~/.detrytus
-          key: detrytus-${{ runner.os }}-${{ hashFiles('detrytus.rev', 'rust-toolchain.toml', 'tools/install-detrytus') }}
-      - name: Install detrytus
-        if: steps.detrytus.outputs.cache-hit != 'true'
-        run: tools/install-detrytus --root ~/.detrytus
-      - name: Use that detrytus
-        run: echo ~/.detrytus/bin >> "$GITHUB_PATH"
-      - name: Check detrytus
-        # Built or restored, it is the commit detrytus.rev pins, by what
-        # cargo recorded when it installed it (not by anything this
-        # workflow writes), and the one the steps below run.
-        run: |
-          grep -qF "?rev=$(tr -d '[:space:]' < detrytus.rev)#$(tr -d '[:space:]' < detrytus.rev)" ~/.detrytus/.crates.toml
-          test "$(command -v detrytus)" = "$HOME/.detrytus/bin/detrytus"
-          detrytus --version
+          path: ~/.cache/trylobite
+          key: programs-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'crates/**', 'include/**', 'tryst/trystd/**', 'tests/*.tst', 'tests/*.rs', 'tests/*.s', 'tests/*.tc', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
+          restore-keys: programs-
+      - name: Test
+        run: uv run pytest -n auto --dist worksteal
+      - name: Keep damaged disks
+        # tests/conftest.py keeps each disk a test found damaged, with how
+        # to replay the run that wrote it.
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-failures-${{ matrix.shard }}
+          path: test-failures/
+          if-no-files-found: ignore
+
+  # What needs no pytest: the crates' own tests, the lint, and the demo and
+  # the shell run as a person would run them.
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+      - name: Toolchain
+        # As in `pytest`.
+        run: rustup toolchain install
+      - uses: ./.github/actions/detrytus
       - run: uv sync
       - name: Build the kernel's Rust and the servers
         run: make kernel
@@ -156,9 +146,9 @@ jobs:
         run: cargo test --features std
         working-directory: crates/tryfs
       # The Tryst checker's escaped code points against the Unicode tables
-      # of the pinned Rust: here, since only this job always has the
-      # toolchain rust-toolchain.toml pins, whose tables escape.tst
-      # records.
+      # of the pinned Rust: here and not in `tryst`, which has the toolchain
+      # rust-toolchain.toml pins, whose tables escape.tst records, only when
+      # it builds detrytus.
       - name: Tryst tryfs's escape.tst is Rust's
         run: make tryst-escape
       - name: tryhttp's host tests
@@ -175,25 +165,14 @@ jobs:
       - name: Format
         run: uv run ruff format --check tests tools
       - name: Programs built before
-        # The programs of bin/ and sbin/ and those of tests/ that
-        # tools/fs.py `built` keeps, under a digest of everything each is
-        # built from, so a stale one is never used; `make` uses them too.
-        uses: actions/cache@v4
+        # As in `pytest`, but never saved from here: this job builds only
+        # the programs of bin/ and sbin/, and a cache under this key
+        # without those of tests/ would keep the whole one from being saved.
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/trylobite
           key: programs-${{ hashFiles('bin/**', 'sbin/**', 'lib/**', 'crates/**', 'include/**', 'tryst/trystd/**', 'tests/*.tst', 'tests/*.rs', 'tests/*.s', 'tests/*.tc', 'tools/fs.py', 'tools/toolchain.py', 'rust-toolchain.toml', 'detrytus.rev') }}
           restore-keys: programs-
-      - name: Test
-        run: uv run pytest -n auto --dist worksteal
-      - name: Keep damaged disks
-        # tests/conftest.py keeps each disk a test found damaged, with how
-        # to replay the run that wrote it.
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-failures
-          path: test-failures/
-          if-no-files-found: ignore
       - name: Boot the demo
         run: detrytus run demo.s --ram-pages 81
       - name: Boot the demo on three harts
@@ -237,3 +216,18 @@ jobs:
           grep -qE '^reply from 10\.0\.0\.2: seq 2, [0-9]+\.[0-9]{3} ms$' ping.txt
           grep -qx 'over udp' ping.txt
           grep -qx 'over tcp' ping.txt
+
+  # The one check main requires, whatever the jobs above are. always(),
+  # because GitHub takes a required check that is skipped, as this would be
+  # when a job it needs fails, for one that passed.
+  test:
+    if: always()
+    needs: [tryst, fsd-checks, pytest, checks]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do test "$result" = success; done

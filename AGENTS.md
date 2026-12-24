@@ -521,6 +521,11 @@ are built from, so a later run builds only what changed (`tools/fs.py`'s
 so that a worker that runs dry takes tests from another's queue, and
 `tests/conftest.py` starts the slowest modules first under `-n`
 (`SLOW_FIRST`); a plain `pytest` keeps the files' order.
+CI runs the suite in three jobs, each a third of it
+(`TRYLOBITE_SHARD=2/3 uv run pytest ...` runs the second), and its `test`
+job, the check `main` requires, passes only when every other job did: a
+new job goes in its `needs`
+(`docs/decisions/2026-12-24-ci-in-shards-behind-one-check.md`).
 A program of `bin/` or `sbin/` that grows into a page more fails
 `tests/test_program_pages.py`, and one that shrinks out of one fails it
 until its number in `PAGES` is lowered in the same change: a crossing is
@@ -535,7 +540,7 @@ reads), `tests/conftest.py` keeps it in `test-failures/<test>/` with the
 image, the input, the disk as the run found it, the emulator's standard
 error, and in `replay.txt` the command to run the machine again, its
 clock fixed at the second the run started. CI uploads that directory as
-the `test-failures` artifact when the tests fail.
+a `test-failures-*` artifact, one for each job, when the tests fail.
 Everything else a test makes (disks, images, typed input) goes in one
 `trylobite-*` directory under `$TMPDIR` per run, which the run's first
 process removes as it exits, failed or interrupted; xdist workers and
