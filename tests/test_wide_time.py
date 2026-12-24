@@ -155,6 +155,64 @@ def test_a_sleep_that_ends_just_short_of_h27_ends():
     assert result.exit_code == 0, result.console[-300:]
 
 
+def test_info_and_hartinfo_say_the_clocks_high_word_past_h27():
+    # Hart 1 goes and comes back shortly before +H27, and then waits for
+    # work across it: a stretch that counts in full. Hart 2 joins past it,
+    # and its start has a high word too.
+    def look(hart: int, at: str) -> str:
+        return f"""
+        li    a0, SYS_HARTINFO
+        li    a1, {hart}
+        la    a2, {at}
+        sys"""
+
+    def spin(ticks: int) -> str:
+        return f"""
+        csrr  t0, time
+        li    t1, {ticks}
+2:      csrr  t2, time
+        sub   t2, t2, t0
+        blt   t2, t1, 2b"""
+
+    program = report(
+        cross(200_000),
+        look(1, "before"),
+        spin(700_000),
+        look(1, "after"),
+        "li    a0, SYS_INFO\n        la    a1, info\n        sys",
+        "lw    a0, info + SI_TIMEH",
+        "lw    a0, before + HI_TIMEH",
+        "lw    a0, after + HI_TIMEH",
+        "lw    a0, after + HI_STARTEDH",
+        look(2, "joined"),
+        "lw    a0, joined + HI_STARTEDH",
+        """
+        lw    t0, after + HI_IDLE
+        lw    t1, before + HI_IDLE
+        sub   t0, t0, t1               # what it waited in between,
+        lw    t1, after + HI_TIME
+        lw    t2, before + HI_TIME
+        sub   a0, t1, t2
+        sub   a0, a0, t0               # ... and what it did not""",
+        data="""
+        .align 1
+info:   .words SYSINFO / 3
+before: .words HARTINFO / 3
+after:  .words HARTINFO / 3
+joined: .words HARTINFO / 3
+""",
+    )
+    result = run(
+        program,
+        harts=3,
+        unplug=[(H27 - 900_000, 1)],
+        plug=[(H27 - 600_000, 1), (H27 + 300_000, 2)],
+    )
+    *said_, busy = said(result)
+    assert said_ == [0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1], result.console
+    assert 0 <= busy < 5_000
+
+
 def test_a_sleep_across_and_past_h27_lasts_its_length():
     # One sleep starts short of +H27 and ends past it, so its time has a
     # high word of 1; another starts past +H27 and is long enough that

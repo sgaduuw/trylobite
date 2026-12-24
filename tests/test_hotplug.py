@@ -2,7 +2,9 @@
 hand their work back and leave. Events come at fixed times; user code
 first runs at about time 93000, after the kernel has booted."""
 
-from tests.kernel import GETPID_LOOP, SPAWN_BOTH, run, start
+import pytest
+
+from tests.kernel import GETPID_LOOP, SPAWN_BOTH, exit_with, run, start
 from tests.test_harts import spin_then_hart
 
 LONG = spin_then_hart(100_000)  # about 200000 steps of work each
@@ -12,11 +14,12 @@ def finished_on(result):
     return {result.code_of(1), result.code_of(2)}
 
 
-def test_a_plugged_in_hart_joins_and_takes_work():
-    result = run(SPAWN_BOTH, LONG, LONG, harts=1, plug=[(150_000, 1)])
+@pytest.mark.parametrize("hart", [1, -1, 4, -4])
+def test_a_plugged_in_hart_joins_and_takes_work(hart):
+    result = run(SPAWN_BOTH, LONG, LONG, harts=1, plug=[(150_000, hart)])
     assert result.exit_code == 0
-    assert "trylobite: hart 1 joined" in result.console
-    assert finished_on(result) == {0, 1}
+    assert f"trylobite: hart {hart} joined" in result.console
+    assert finished_on(result) == {0, hart}
 
 
 def test_a_hart_asked_to_go_hands_its_work_back_and_leaves():
@@ -160,7 +163,8 @@ def test_a_hart_gone_before_it_was_started_can_join_later():
         unplug=[(160_000, 1)],
     )
     assert result.exit_code == 0
-    assert "trylobite: hart 1 joined" in result.console
+    # Once: it had gone when the first event was seen, and nothing started.
+    assert result.console.count("trylobite: hart 1 joined") == 1
     assert "left" not in result.console
     assert finished_on(result) == {0, 1}
 
@@ -176,3 +180,104 @@ def test_a_hart_held_by_a_process_making_system_calls_still_leaves():
     """
     result = run(init, GETPID_LOOP, harts=3, unplug=[(150_000, 1)], max_steps=600_000)
     assert "trylobite: hart 1 left" in result.console
+
+
+@pytest.mark.parametrize("hart", [4, -4])
+def test_the_ends_of_the_middle_nine_are_woken_for_work(hart):
+    # The hart has waited since it joined when the work is made, and nothing
+    # but its doorbell wakes it.
+    init = f"""
+        li    t1, 300000
+1:      csrr  t0, time
+        blt   t0, t1, 1b
+{SPAWN_BOTH}"""
+    result = run(init, LONG, LONG, harts=1, plug=[(150_000, hart)])
+    assert finished_on(result) == {0, hart}
+
+
+def test_a_hart_that_goes_while_it_works_was_not_one_that_waited():
+    # Hart -1 is asked to go in the middle of the first child. If it were
+    # counted out of those that wait for work, hart 1, which joins later and
+    # does wait, would not count, and nobody would ring it for the second.
+    def spin(until: int) -> str:
+        return f"""
+        li    t1, {until}
+1:      csrr  t0, time
+        blt   t0, t1, 1b"""
+
+    init = f"{start(1)}{spin(400_000)}{start(2)}{spin(700_000)}\n{exit_with('zero')}"
+    first = f"{spin(200_000)}\n{exit_with('zero')}"
+    hotplug = {"unplug": [(150_000, -1)], "plug": [(300_000, 1)]}
+    result = run(init, first, spin_then_hart(), harts=2, **hotplug)
+    assert "trylobite: hart -1 left" in result.console
+    assert result.code_of(2) == 1
+
+
+def test_a_hart_outside_the_middle_nine_goes_without_a_trace():
+    # It has no entry in the tables: the word after the last one of leaving
+    # is irq_armed, and a machine that thinks a device armed never says that
+    # everyone waits for ever.
+    init = """
+        li    t1, 300000
+1:      csrr  t0, time
+        blt   t0, t1, 1b
+        li    a0, SYS_RECV
+        sys
+"""
+    events = {"plug": [(120_000, 5)], "unplug": [(200_000, 5)]}
+    result = run(init, harts=1, max_steps=2_000_000, **events)
+    assert "deadlock" in result.console, result.console[-300:]
+
+
+def test_a_hart_that_comes_back_counts_its_time_from_then():
+    # Hart -1 runs a child, then waits for work until it goes at 150,000, and
+    # again from its return at 400,000: what hartinfo says it spent is of its
+    # second stay, and no more than that has lasted.
+    def look(at: str) -> str:
+        return f"""
+        li    a0, SYS_HARTINFO
+        li    a1, -1
+        la    a2, {at}
+        sys"""
+
+    def spin(until: int) -> str:
+        return f"""
+        li    t1, {until}
+1:      csrr  t0, time
+        blt   t0, t1, 1b"""
+
+    init = f"""
+        .gp   USER_GP
+{start(1)}
+{spin(140_000)}
+{look("before")}
+{spin(600_000)}
+{look("after")}
+        li    a1, 1                    # a1: which check failed, 0 for none
+        lw    t0, before + HI_IDLE
+        blez  t0, 9f                   # it had waited before it went
+        lw    t0, before + HI_USER
+        blez  t0, 9f                   # ... and had run the child
+        li    a1, 2
+        lw    t0, after + HI_STARTED
+        li    t1, 400000
+        blt   t0, t1, 9f
+        li    a1, 3
+        lw    t1, after + HI_TIME
+        sub   t1, t1, t0               # t1: how long it has been back
+        lw    t2, after + HI_USER
+        lw    t3, after + HI_IDLE
+        add   t2, t2, t3
+        blt   t1, t2, 9f
+        li    a1, 0
+9:      li    a0, SYS_EXIT
+        sys
+        .align 1
+before: .words HARTINFO / 3
+after:  .words HARTINFO / 3
+"""
+    child = f"{spin(125_000)}\n{exit_with('zero')}"
+    hotplug = {"unplug": [(150_000, -1)], "plug": [(400_000, -1)]}
+    result = run(init, child, harts=2, **hotplug)
+    assert "trylobite: hart -1 joined" in result.console
+    assert result.code_of(0) == 0, result.console

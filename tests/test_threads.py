@@ -13,6 +13,7 @@ from tests.kernel import (
     wait_for,
 )
 from tests.test_disk import drive
+from tests.test_files import L
 from tests.test_wait import process_states
 
 E_PERM, E_INVAL, E_NOCHILD, E_BUSY, E_AGAIN = -21, -10, -2, -19, -27  # include/layout.s
@@ -115,6 +116,27 @@ worker: li    a0, SYS_GETTID
         sys
 """
     assert run(init).code_of(0) == 1000
+
+
+def test_the_kernel_writes_a_threads_buffer_into_its_processs_memory():
+    # The thread's own record names no pages. The first thread finds what
+    # info wrote for the other: how many slots there are.
+    init = f"""
+        {thread("worker")}
+        mv    s1, a0
+        {join("s1")}
+        bnez  a1, 1f                   # how info went
+        li    t0, {SHARED}
+        lw    a1, SI_NPROC(t0)
+1:      {EXIT}
+worker: li    a0, SYS_INFO
+        li    a1, {SHARED}
+        sys
+        mv    a1, a0
+        li    a0, SYS_TEXIT
+        sys
+"""
+    assert run(init).code_of(0) == L["NPROC"]
 
 
 def test_a_process_whose_threads_ended_frees_every_slot():
