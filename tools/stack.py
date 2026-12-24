@@ -168,7 +168,7 @@ def functions(
         if m and m[1] in names:
             current = m[1]
             frames[current], calls[current] = 0, set()
-            continue
+            line = line[m.end() :]  # assembly may go on after its label
         if current is None:
             continue
         if by_header and SP_MOVED.match(line) and not SP_KNOWN.match(line):
@@ -230,7 +230,7 @@ def read_assembly(texts: list[str]) -> tuple[dict[str, set[str]], dict[str, str]
                 goes[current].add(m[1])
             current, last = m[1], ""
             goes[current] = set()
-        code = re.sub(r"^[\w.$]+:", "", line).split("#")[0].strip()
+        code = re.sub(r"^(\s*[\w.$]+\s*:)+", "", line).split("#")[0].strip()
         if current and code and code[0] != ".":  # .align, .nocompress
             goes[current] |= goes_to(code)
             last = code
@@ -243,9 +243,9 @@ def check_assembly(text: str, asm: Iterable[Path], compiled: set[str]) -> None:
     """A BuildError if assembly that the compiled text calls is not what the
     budget takes it for (asm_leaf): if it can come to a compiled function; if
     its frames, with those of the assembly it calls, are more than the largest
-    one; or if it moves the stack pointer in a way the walk does not count.
-    Not seen: a call through a register in the assembly, or of an address
-    handed across to it or from it."""
+    one, or go round in a ring; or if it moves the stack pointer in a way the
+    walk does not count. Not seen: a call through a register in the assembly,
+    or of an address handed across to it or from it."""
     texts = [p.read_text() for p in asm]
     goes, odd = read_assembly(texts)
     frames = {f: n for t in texts for f, n in functions(t)[0].items()}
@@ -263,6 +263,11 @@ def check_assembly(text: str, asm: Iterable[Path], compiled: set[str]) -> None:
             raise BuildError(
                 f"{g} moves the stack pointer in a way the walk does not count: "
                 f"{odd[g]}"
+            )
+        if ring := {g for g in below if frames[g] and g in reached(calls[g], calls)}:
+            raise BuildError(
+                f"{', '.join(sorted(ring))}, assembly with a frame, comes back to "
+                "itself: the walk cannot bound it"
             )
         if (most := sum(frames[g] for g in below)) > asm_leaf(texts):
             raise BuildError(

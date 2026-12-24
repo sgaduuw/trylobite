@@ -220,6 +220,45 @@ def test_an_assembly_frame_the_walk_cannot_read_is_refused(move, tmp_path, monke
         kernel.check_stack(rust("rk_top", 3, "call  leaf"))
 
 
+def test_a_frame_made_on_its_labels_line_is_counted(tmp_path, monkeypatch):
+    # As kernel/rt.s writes memcpy, memset and memcmp.
+    asm = tmp_path / "frame.s"
+    asm.write_text(
+        "leaf:   addi  sp, sp, -3000\n        addi  sp, sp, 3000\n        ret\n"
+        "start:\n        call  rk_top\n"
+    )
+    assert stack.asm_leaf([asm.read_text()]) == 3000
+    monkeypatch.setattr(kernel, "ASSEMBLY", [*kernel.ASSEMBLY, asm])
+    with pytest.raises(BuildError, match="trytes of stack"):
+        kernel.check_stack(rust("rk_top", 3, "call  leaf"))
+
+
+@pytest.mark.parametrize("label", ["  1:    ", "bridge2: 1: ", "  far:  "])
+def test_assembly_that_calls_back_after_any_label_is_refused(
+    label, tmp_path, monkeypatch
+):
+    asm = tmp_path / "bridge.s"
+    asm.write_text(
+        f"bridge:\n        nop\n{label}call  rk_low\n        ret\n"
+        "start:\n        call  rk_top\n"
+    )
+    monkeypatch.setattr(kernel, "ASSEMBLY", [*kernel.ASSEMBLY, asm])
+    text = rust("rk_top", 1500, "call  bridge") + rust("rk_low", 1500)
+    with pytest.raises(BuildError, match=r"bridge.*rk_low"):
+        kernel.check_stack(text)
+
+
+def test_assembly_that_calls_itself_is_refused(tmp_path, monkeypatch):
+    asm = tmp_path / "ring.s"
+    asm.write_text(
+        "ring:\n        addi  sp, sp, -3\n        call  ring\n"
+        "        addi  sp, sp, 3\n        ret\nstart:\n        call  rk_top\n"
+    )
+    monkeypatch.setattr(kernel, "ASSEMBLY", [*kernel.ASSEMBLY, asm])
+    with pytest.raises(BuildError, match="ring"):
+        kernel.check_stack(rust("rk_top", 3, "call  ring"))
+
+
 def test_a_stack_pointer_moved_in_a_way_the_walk_does_not_know_is_refused():
     # What the compiler writes for a frame past addi's reach.
     for move in ("add   sp, sp, t0", "sub   sp, sp, t0", "lw    sp, 0(a0)"):
