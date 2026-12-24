@@ -87,14 +87,14 @@ fn too_small(ram: Word, need: Word) -> ! {
         static msg_toosmall: u8;
         static msg_needs: u8;
         /// kernel/sched.s: power off with code a0.
-        fn halt(code: i32) -> !;
+        fn halt(code: Word) -> !;
     }
     crate::console::puts(unsafe { &raw const msg_toosmall });
     crate::console::putn(ram as i32);
     crate::console::puts(unsafe { &raw const msg_needs });
     crate::console::putn(need as i32);
     crate::console::putc(b'\n' as i32);
-    unsafe { halt(HALT_NOINIT as i32) }
+    unsafe { halt(HALT_NOINIT) }
 }
 
 /// Stop: program `n`'s first word says it takes `says` pages, more than
@@ -106,14 +106,14 @@ fn bad_image(n: i32, says: Word) -> ! {
         static msg_badimage: u8;
         static msg_badpages: u8;
         /// kernel/sched.s: power off with code a0.
-        fn halt(code: i32) -> !;
+        fn halt(code: Word) -> !;
     }
     crate::console::puts(unsafe { &raw const msg_badimage });
     crate::console::putn(n);
     crate::console::puts(unsafe { &raw const msg_badpages });
     crate::console::putw(says);
     crate::console::putc(b'\n' as i32);
-    unsafe { halt(HALT_NOINIT as i32) }
+    unsafe { halt(HALT_NOINIT) }
 }
 
 /// The pages the process table, the slots' epochs, the harts' seen

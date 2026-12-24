@@ -75,7 +75,8 @@ fn start(stage: Word) {
 
 /// A process has ended, or (`late`) a stage's time is up: go on once
 /// nobody is left that the stage waits for. The servers may still be busy
-/// after the last of the programs: `rk_down_idle` powers off when they are not.
+/// after the last of the programs: `rk_down_idle` powers off when they are
+/// not.
 pub fn step(mut late: bool) {
     while going() {
         let stage = read::down();
@@ -100,8 +101,9 @@ pub extern "C" fn rk_down_late() {
     step(true);
 }
 
-/// Nobody is ready (sched.tst, stuck): power off if every process left is a server asleep in
-/// receive. One that waits for another's reply still has work.
+/// Nobody is ready (sched.tst, stuck): power off if every process left is
+/// a server asleep in receive. One that waits for another's reply still has
+/// work.
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_down_idle() {
     if read::down() == LAST

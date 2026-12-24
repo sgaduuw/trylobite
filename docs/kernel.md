@@ -2614,7 +2614,7 @@ it into `kernel/kernel-tryst.s`, a section of the kernel's code whose names
 start with `k$`.
 
 `lib.tst` holds its entries: `k$pick`, `k$requeue` and `k$stuck`, which
-`kernel/sched.s` calls, and four the Rust calls (`tryst.rs` declares them).
+`kernel/sched.s` calls, and five the Rust calls (`tryst.rs` declares them).
 A Tryst word is one register and a Rust `i64` two, so what crosses is a
 record's address or a number from 0 to 2^31 - 1. A Tryst `false` is -1,
 which the Rust would take for true, and a time stays in the record. A panic
