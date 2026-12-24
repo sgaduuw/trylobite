@@ -133,9 +133,7 @@ pub fn init_main(how: Word) {
     if init.single {
         init.wanted[servers::PIPE] = true; // for the shell's |
         init.start_servers(servers::BOOT);
-        let mut line = Line::new();
-        write(inout line, "single-user: exit the shell to go on with the boot");
-        say(line);
+        say_about("single-user: exit the shell to go on with the boot", "");
     } else {
         init.boot();
     }
@@ -260,7 +258,7 @@ impl Init {
                 continue;
             }
             if self.lacks(row) {
-                say_no_server(row);
+                say_about("no server named ", SERVERS[row].name[..]);
                 continue;
             }
             while self.servers[row].may_start() {
@@ -284,7 +282,7 @@ impl Init {
         }
         if pid < 0 {
             self.servers[row].give_up();
-            say_no_server(row);
+            say_about("no server named ", SERVERS[row].name[..]);
             return;
         }
         let (found, version) = sys::lookup_while(SERVERS[row].name[..], pid);
@@ -296,7 +294,7 @@ impl Init {
         }
         if found < 0 || version != SERVERS[row].version {
             self.servers[row].give_up(); // calls to it would be misread
-            say_no_server(row);
+            say_about("no server named ", SERVERS[row].name[..]);
             return;
         }
         self.servers[row].pid = pid;
@@ -334,7 +332,7 @@ impl Init {
             let pid = self.spawn_file(args, args);
             if pid < 0 {
                 self.programs[k].child.give_up();
-                say_cannot_start(args);
+                say_about("cannot start ", args);
             } else {
                 self.programs[k].child.pid = pid;
                 say_started(args, pid);
@@ -382,9 +380,7 @@ impl Init {
     // nothing left to look after.
     fn start_shell(inout self) {
         let path = SHELLS[self.runs][..];
-        let mut line = Line::new();
-        write(inout line, "starting {}", path[NAME_AT..]);
-        say(line);
+        say_about("starting ", path[NAME_AT..]);
         let program = sys::program(servers::COUNT);
         let pid = if program != 0 {
             sys::spawn(program)
@@ -393,7 +389,7 @@ impl Init {
             self.spawn_file(path, path[NAME_AT..end])
         };
         if pid < 0 {
-            say_cannot_start(path);
+            say_about("cannot start ", path);
             self.quit(LOST);
         }
         self.shell.pid = pid;
@@ -433,16 +429,16 @@ impl Init {
                 Said::Server(name) => self.want_named(name),
                 Said::Program { args, n, device } => {
                     if self.named < PROGRAMS {
-                        let child = Child::new();
-                        self.programs[self.named] = Program { args: args, n: n, device: device, child: child };
+                        self.programs[self.named] =
+                            Program { args: args, n: n, device: device, child: Child::new() };
                         self.named += 1;
                     } else {
-                        say_table("too many programs, leaving out ", self.table.word(args));
+                        say_about("/etc/init: too many programs, leaving out ", self.table.word(args));
                     }
                 },
-                Said::NoDevice => say_table("device needs a name and a program's path", ""),
+                Said::NoDevice => say_about("/etc/init: device needs a name and a program's path", ""),
                 Said::TooLong(first) => {
-                    say_table("too long, leaving out the rest from ", self.table.word(first));
+                    say_about("/etc/init: too long, leaving out the rest from ", self.table.word(first));
                     return false;
                 },
             }
@@ -457,7 +453,7 @@ impl Init {
                 return;
             }
         }
-        say_table("no server named ", self.table.word(name));
+        say_about("/etc/init: no server named ", self.table.word(name));
     }
 
     // Want server `row`, and what it needs.
@@ -507,20 +503,8 @@ fn say_ended(name: [Tryte], child: Child) {
     say(line);
 }
 
-fn say_no_server(row: Word) {
+fn say_about(what: [Tryte], name: [Tryte]) {
     let mut line = Line::new();
-    write(inout line, "no server named {}", SERVERS[row].name[..]);
-    say(line);
-}
-
-fn say_table(what: [Tryte], word: [Tryte]) {
-    let mut line = Line::new();
-    write(inout line, "/etc/init: {}{}", what, word);
-    say(line);
-}
-
-fn say_cannot_start(path: [Tryte]) {
-    let mut line = Line::new();
-    write(inout line, "cannot start {}", path);
+    write(inout line, "{}{}", what, name);
     say(line);
 }

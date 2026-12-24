@@ -20,13 +20,13 @@ with a test.
 
 **A panic ends init, and nobody starts it again.** The kernel treats process
 0 as any other: it prints `process 0 exited with code 101`, and what init
-started runs on, but nothing that ends is started again and the machine no
-longer powers off when the shell exits. A fault in the assembly did the
-same. Whether the kernel should stop the machine instead is not decided
+started runs on, but nothing that ends is started again, and when the shell
+exits the programs are not ended: the machine powers off only if `/etc/init`
+named none that goes on running. A fault in the assembly did the same. Whether the kernel should stop the machine instead is not decided
 here.
 
-**A 0 in `/etc/init` ends a word, not the file.** The assembly took one for
-the end of the text. No editor writes one.
+**A 0 in `/etc/init` ends a word.** To the assembly it ended the line, or
+between lines the text. `tools/fs.py` refuses a file with one.
 
 **`/etc/init` is read a piece at a time.** `Table.take` first took one code
 point a call and returned what it meant, as a value of five words: a boot

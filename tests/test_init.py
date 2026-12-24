@@ -254,6 +254,13 @@ def test_a_shell_that_faults_is_started_again_until_init_gives_up():
     assert result.code_of(0) == 1  # LOST
 
 
+def test_a_login_that_faults_is_said_by_its_name():
+    image = build_with({"INIT_SH": 10}, "lw    t0, 0(zero)")
+    result = run_image(image, disk=bin_disk(etc_init="login\n"))
+    assert result.console.count("init: login ended, starting it again\n") == 3
+    assert result.code_of(0) == 1  # LOST
+
+
 def boot(etc_init: str, input: str = "exit\n", **kwargs):
     """shell.s on a disk whose /etc/init is etc_init."""
     disk = bin_disk(etc_init=etc_init, **kwargs)
@@ -612,8 +619,7 @@ def test_init_reaps_every_server_that_ends_and_the_shell():
 def test_what_is_done_or_given_up_on_stays_so_when_a_server_ends():
     # touch, process 4, has exited and been reaped before the shell kills
     # the disk server: it is not run again, the pipe server and the program
-    # that could not start are not tried again, and spin, which init ends
-    # itself, does not count as having ended.
+    # that could not start are not tried again.
     reaped = """
         addi  sp, sp, -81
 60:     li    a0, SYS_PROC
@@ -691,6 +697,48 @@ def test_the_shell_gets_no_descriptor_of_inits_and_inits_group(servers):
     assert "init: started /sbin/nulld, process " in result.console
     assert "holds" not in result.console, result.console
     assert "init's group\n" in result.console
+
+
+@pytest.mark.parametrize(
+    "etc_init, says",
+    [
+        ("device null /bin/devprobe\n", "holds a grant\n"),
+        ("device null /sbin/nulld\n/bin/devprobe\n", "no grant\n"),
+    ],
+)
+def test_a_devices_grant_is_for_its_own_program(etc_init, says):
+    programs = (ROOT / "tests" / "devprobe.s",)
+    result = boot(etc_init, input="sleep 2000000\nexit\n", programs=programs)
+    assert re.findall(r"(?:holds a|no) grant\n", result.console) == [says]
+
+
+def test_a_program_that_init_ends_itself_uses_up_no_start():
+    # Each shell kills the pipe server, with which init ends the program
+    # and the shell, until init gives up on it, at its fourth end.
+    shell = """
+        li    a0, SYS_LOOKUP
+        la    a1, 90f
+        li    a2, LOOKUP_NOW
+        sys
+        bltz  a0, 80f
+        mv    a1, a0
+        li    a0, SYS_KILL
+        li    a2, KILL_ANY
+        li    a3, SIGKILL
+        sys
+70:     li    a0, SYS_RECV
+        sys
+        j     70b
+80:     li    a0, SYS_EXIT
+        li    a1, 0
+        sys
+90:     .string "pipe"
+"""
+    disk = bin_disk(etc_init="pipe\n/bin/spin\n")
+    result = run_image(build_with({"INIT_SH": 10}, shell), disk=disk)
+    assert result.exit_code == 0, result.console
+    assert "init: pipe ended too often, giving up on it\n" in result.console
+    assert result.console.count("init: started /bin/spin, ") == 5
 
 
 def test_a_server_started_again_does_not_get_the_devices():

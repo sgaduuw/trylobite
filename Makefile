@@ -306,7 +306,7 @@ $(INIT_TRYST): $(wildcard tryst/init/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) tool
 	tools/server.py --server init -o $@
 
 # init's tests (tryst/init/tests.tst), as the disk server's.
-# 250,042 steps, 2026-12-24, most of them reading a file cut in pieces of
+# 249,993 steps, 2026-12-24, most of them reading a file cut in pieces of
 # each size.
 TRYST_INIT_TESTS := tryst/init/tests.dti
 TRYST_INIT_STEPS := 300000

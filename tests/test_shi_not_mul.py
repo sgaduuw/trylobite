@@ -62,6 +62,7 @@ ROOTS = [
     "shell.s",
     "demo.s",
     "tests/crash.s",
+    "tests/devprobe.s",
     "tests/adev.s",
     "tests/leaver.s",
     "tests/nomemd.s",
