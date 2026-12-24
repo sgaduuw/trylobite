@@ -7,14 +7,10 @@
 
 #![no_std]
 
-mod boot;
 mod console;
 mod cred;
 mod desc;
-mod devices;
 mod down;
-mod harts;
-mod info;
 mod ipc;
 mod jobs;
 mod kdata;

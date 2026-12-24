@@ -16,8 +16,6 @@ unsafe extern "C" {
     fn csrr(csr: i32) -> Word;
 }
 
-use crate::layout::TIMEH_TICKS;
-
 /// The wall clock, the `time` CSR (detrytus isa.md 8.2): its low word,
 const CSR_TIME: i32 = -8747;
 /// ... and its high word, `timeh`.
@@ -63,20 +61,6 @@ pub fn load_at(p: *const u8, off: Word) -> Word {
 /// Store `w` in the word `off` trytes from `p`.
 pub fn store_at(p: *mut u8, off: Word, w: Word) {
     store(offset(p, off), w)
-}
-
-/// `now - then` for two low words of the clock, wrapped into a word
-/// as the machine's `sub` wraps it: the length of time between them,
-/// right across +H27 as long as it fits a word.
-pub fn elapsed(now: Word, then: Word) -> Word {
-    let d = now - then;
-    if d > TIMEH_TICKS / 2 {
-        d - TIMEH_TICKS
-    } else if d < -(TIMEH_TICKS / 2) {
-        d + TIMEH_TICKS
-    } else {
-        d
-    }
 }
 
 /// A time on the clock, which counts in 54 trits (detrytus isa.md 8.2):

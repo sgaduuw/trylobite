@@ -4,6 +4,7 @@
 
 use globals;
 use word::Time;
+use word::load_tryte;
 
 // The run queue's address: a ring of NPROC words, nrun of them process
 // numbers from run_head on.
@@ -111,10 +112,18 @@ pub fn set_load_avg(k: Word, w: Word) {
     }
 }
 
-// Not 0 while a driver waits for its device's interrupt.
+// How many sources are armed: not 0 while a driver waits for its device's
+// interrupt.
 pub fn irq_armed() -> Word {
     // SAFETY: a word of kernel/data.s, under the kernel lock.
     unsafe { globals::irq_armed }
+}
+
+pub fn set_irq_armed(w: Word) {
+    // SAFETY: as irq_armed's.
+    unsafe {
+        globals::irq_armed = w;
+    }
 }
 
 // Not 0 once init has died and the kernel shuts down (the Rust's down.rs).
@@ -137,8 +146,174 @@ pub fn set_down_end(at: Time) {
     }
 }
 
+// The record of source `src`'s driver, for `src` from 1 to NSRC, or 0 when
+// nobody drives it.
+pub fn driver(src: Word) -> Word {
+    // SAFETY: a word of the NSRC in kernel/data.s, under the kernel lock.
+    unsafe { globals::drivers[src - 1] }
+}
+
+pub fn set_driver(src: Word, w: Word) {
+    // SAFETY: as driver's.
+    unsafe {
+        globals::drivers[src - 1] = w;
+    }
+}
+
 // The process table's address: NPROC records.
 pub fn procs_at() -> Word {
     // SAFETY: a word of kernel/data.s, under the kernel lock.
     unsafe { globals::procs_at }
+}
+
+// Timer interrupts taken since boot.
+pub fn ticks() -> Word {
+    // SAFETY: a word of kernel/data.s, under the kernel lock.
+    unsafe { globals::ticks }
+}
+
+// Pages of RAM the kernel uses.
+pub fn ram_pages() -> Word {
+    // SAFETY: a word of kernel/data.s, under the kernel lock.
+    unsafe { globals::ram_pages }
+}
+
+// ... of them free.
+pub fn free_count() -> Word {
+    // SAFETY: a word of kernel/data.s, under the kernel lock.
+    unsafe { globals::free_count }
+}
+
+// How many programs the image brings.
+pub fn nprog() -> Word {
+    // SAFETY: a word of kernel/data.s, under the kernel lock.
+    unsafe { globals::nprog }
+}
+
+// The address of the log's first tryte: a ring of LOG_SIZE.
+pub fn log_base() -> Word {
+    // SAFETY: a word of kernel/data.s, under the kernel lock.
+    unsafe { globals::log_base }
+}
+
+// How many code points the kernel ever printed.
+pub fn log_pos() -> Word {
+    // SAFETY: a word of kernel/data.s, under the kernel lock.
+    unsafe { globals::log_pos }
+}
+
+// The real-time clock at boot, in Unix seconds.
+pub fn booted() -> Word {
+    // SAFETY: a word of kernel/data.s, under the kernel lock.
+    unsafe { globals::booted }
+}
+
+pub fn set_booted(w: Word) {
+    // SAFETY: as booted's.
+    unsafe {
+        globals::booted = w;
+    }
+}
+
+// How many harts wait for work.
+pub fn nidle() -> Word {
+    // SAFETY: a word of kernel/data.s, under the kernel lock.
+    unsafe { globals::nidle }
+}
+
+pub fn set_nidle(w: Word) {
+    // SAFETY: as nidle's.
+    unsafe {
+        globals::nidle = w;
+    }
+}
+
+// What follows is a word a hart, hart h's at h + HART_MAX.
+
+// 1 while the hart waits for work.
+pub fn idle_harts(k: Word) -> Word {
+    // SAFETY: a word of the NHART in kernel/data.s, under the kernel lock.
+    unsafe { globals::idle_harts[k] }
+}
+
+pub fn set_idle_harts(k: Word, w: Word) {
+    // SAFETY: as idle_harts's.
+    unsafe {
+        globals::idle_harts[k] = w;
+    }
+}
+
+// Whether the platform asked the hart to go, 1 or 0.
+pub fn set_leaving(k: Word, w: Word) {
+    // SAFETY: a word of the NHART in kernel/data.s, under the kernel lock.
+    unsafe {
+        globals::leaving[k] = w;
+    }
+}
+
+// When the kernel started the hart.
+pub fn hart_started(k: Word) -> Time {
+    // SAFETY: two words of the NHART in kernel/data.s, under the kernel lock.
+    unsafe { Time { high: globals::hart_startedh[k], low: globals::hart_started[k] } }
+}
+
+// The hart starts at `now`: what it did with its time counts from there.
+pub fn start_times(k: Word, now: Time) {
+    // SAFETY: the hart is stopped, so nothing else writes these.
+    unsafe {
+        globals::hart_started[k] = now.low;
+        globals::hart_startedh[k] = now.high;
+        globals::hart_user[k] = 0;
+        globals::hart_idle[k] = 0;
+        globals::hart_ran[k] = 0;
+        globals::hart_waits[k] = 0;
+    }
+}
+
+// Ticks the hart ran processes in user mode (ktrap adds them).
+pub fn hart_user(k: Word) -> Word {
+    // SAFETY: a word of the NHART in kernel/data.s, under the kernel lock.
+    unsafe { globals::hart_user[k] }
+}
+
+// Ticks the hart waited for work (idle, kernel/sched.s).
+pub fn hart_idle(k: Word) -> Word {
+    // SAFETY: a word of the NHART in kernel/data.s, under the kernel lock.
+    unsafe { globals::hart_idle[k] }
+}
+
+// The clock's low word as the hart last resumed a process, 0 while it is in
+// the kernel.
+pub fn hart_ran(k: Word) -> Word {
+    // SAFETY: a word of the NHART in kernel/data.s, under the kernel lock.
+    unsafe { globals::hart_ran[k] }
+}
+
+// The clock's low word as the hart began to wait for work, 0 while it does not.
+pub fn hart_waits(k: Word) -> Word {
+    // SAFETY: a word of the NHART in kernel/data.s, under the kernel lock.
+    unsafe { globals::hart_waits[k] }
+}
+
+// The address of the kernel's version, a 0-ended string.
+pub fn version_at() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::kversion) as Word }
+}
+
+// The version's code point `i`, none past its 0.
+pub fn version(i: Word) -> Word {
+    load_tryte(version_at() + i)
+}
+
+// firmware/boot.s: where every hart starts, untranslated.
+pub fn boot() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::boot) as Word }
+}
+
+// kernel/entry.s: where a hart the kernel starts enters it.
+pub fn ksecondary() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::ksecondary) as Word }
 }

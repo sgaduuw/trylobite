@@ -363,7 +363,7 @@ pipe.
   the section's `dk$`; its waiting calls are `queue.tst`, tested in
   `make tryst-test`). It drives the block device: `SYS_DRIVE` maps its registers at `V_DEVICE`, `SYS_ARM` lets
   it interrupt once, and the interrupt reaches the server as a
-  `NOTE_IRQ` notice (`kernel/rust/trykern/src/devices.rs`). Arm only when an interrupt is
+  `NOTE_IRQ` notice (`tryst/kernel/devices.tst`). Arm only when an interrupt is
   due: an armed source keeps `pick` waiting instead of reporting a
   deadlock. Blocks reach other processes as disk calls (`IO_READ`,
   `IO_WRITE` on its descriptor, tests write `CALL_DISK` and pass `disk_server=True`),
@@ -388,7 +388,7 @@ pipe.
   kernel code prints only through `kout` (`kernel/console.s`), never by
   storing to `V_CONSOLE` itself.
 - **System tools read the kernel, the kernel only reports**
-  (`kernel/rust/trykern/src/info.rs` and `procinfo.rs`): `SYS_INFO`,
+  (`tryst/kernel/info.tst` and `kernel/rust/trykern/src/procinfo.rs`): `SYS_INFO`,
   `SYS_PROC` and `SYS_LOG` fill a caller's buffer, and the bin/ tools
   format. A
   program of the kernel image calls `SYS_NAME` first thing, so ps can

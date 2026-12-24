@@ -9,7 +9,7 @@ use crate::mem::{page_left, user_at};
 use crate::proc::Proc;
 use crate::kdata::{read, write};
 use crate::word::{Word, addr, load_at, load_small_at};
-use crate::{cred, desc, devices, info, ipc, jobs, mm, names, procinfo, random, signal, thread, wait};
+use crate::{cred, desc, ipc, jobs, mm, names, procinfo, random, signal, thread, tryst, wait};
 
 /// The caller goes on (resume).
 pub const RESUME: i32 = 0;
@@ -306,17 +306,13 @@ fn sys_window(p: Proc) -> i32 {
 }
 
 fn sys_drive(p: Proc) -> i32 {
-    {
-        devices::rk_sys_drive(p.0);
-        RESUME
-    }
+    tryst::sys_drive(p);
+    RESUME
 }
 
 fn sys_arm(p: Proc) -> i32 {
-    {
-        devices::rk_sys_arm(p.0);
-        RESUME
-    }
+    tryst::sys_arm(p);
+    RESUME
 }
 
 fn sys_phys(p: Proc) -> i32 {
@@ -327,17 +323,13 @@ fn sys_phys(p: Proc) -> i32 {
 }
 
 fn sys_log(p: Proc) -> i32 {
-    {
-        info::rk_sys_log(p.0);
-        RESUME
-    }
+    tryst::sys_log(p);
+    RESUME
 }
 
 fn sys_info(p: Proc) -> i32 {
-    {
-        info::rk_sys_info(p.0);
-        RESUME
-    }
+    tryst::sys_info(p);
+    RESUME
 }
 
 fn sys_proc(p: Proc) -> i32 {
@@ -449,7 +441,7 @@ fn sys_stepclock(p: Proc) -> i32 {
 }
 
 fn sys_hartinfo(p: Proc) -> i32 {
-    info::rk_sys_hartinfo(p.0);
+    tryst::sys_hartinfo(p);
     RESUME
 }
 

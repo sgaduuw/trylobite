@@ -11,7 +11,6 @@
 
 use crate::cred::RunAs;
 use crate::desc;
-use crate::devices;
 use crate::down;
 use crate::ipc;
 use crate::kdata::{self, read, write};
@@ -22,6 +21,7 @@ use crate::procinfo;
 use crate::signal;
 use crate::thread;
 use crate::trytes;
+use crate::tryst;
 use crate::wait;
 use crate::word::{Word, addr, load, load_at, store};
 
@@ -478,7 +478,7 @@ pub fn ptbr(root: Word, s: Proc) -> Word {
 /// has no arguments, so where others have argc, in a0, it has `how`: what
 /// the boot ROM left in a2, 1 for single-user (tryst/init).
 #[unsafe(no_mangle)]
-pub extern "C" fn rk_spawn_init(how: Word) -> i32 {
+pub extern "C" fn rk_spawn_init(how: i32) -> i32 {
     write::next_slot(kdata::procs_base() as isize as Word); // spawn starts with slot 0
     let none = Proc(core::ptr::null_mut());
     let (page, above) = image(0);
@@ -486,7 +486,7 @@ pub extern "C" fn rk_spawn_init(how: Word) -> i32 {
     if pid < 0 {
         return 0;
     }
-    Proc::of(pid).set(PCB_A0, how);
+    Proc::of(pid).set(PCB_A0, Word::from(how));
     1
 }
 
@@ -756,6 +756,13 @@ pub fn grow_stack(sp: Proc, e: i32) -> bool {
     true
 }
 
+/// grow_stack for the Tryst (mem.tst): process `p`'s stack reaches `pages`
+/// pages below its own page now, 1, or it cannot, 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn rk_grow_stack(p: *mut u8, pages: i32) -> i32 {
+    if grow_stack(Proc(p), -pages) { 1 } else { 0 }
+}
+
 /// A fault (kernel/trap.s, on_fault): a load or store into a page of
 /// the stack's reach it does not have yet maps the pages down to there,
 /// and a division by zero the thread catches runs its SIGFPE handler
@@ -890,7 +897,7 @@ pub extern "C" fn rk_release(p: *mut u8) {
         sp.set(PCB_STATE, ST_DYING); // its last thread frees it
         return;
     }
-    devices::rk_drv_ended(sp.0); // its devices let go of its pages
+    tryst::drv_ended(sp); // its devices let go of its pages
     free_space(sp);
     if sp.pid() == 0 && sp.get(PCB_HOW) != WAIT_EXITED {
         down::begin(); // init: nobody can start it again

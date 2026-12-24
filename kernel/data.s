@@ -34,7 +34,7 @@ leaving: .words NHART                  # 1: the platform asked the hart to go
 
 irq_armed: .word 0                     # sources armed by their drivers
 drivers: .words NSRC                   # each source's driver's record, 0 for
-                                       # none (devices.rs)
+                                       # none (devices.tst)
 
 # The process table and what goes with it are too big for this page:
 # rk_page_init takes pages for them at boot, one after another, and
@@ -53,7 +53,7 @@ run_at:    .word 0                     # NPROC words: the run queue, a ring of
 run_head:  .word 0                     # its oldest's index
 nrun:      .word 0                     # and how many it holds
 
-# What each hart did with its time, for hartinfo (info.rs), by index.
+# What each hart did with its time, for hartinfo (info.tst), by index.
 hart_started: .words NHART             # the time when the kernel started it,
 hart_startedh: .words NHART            # low word and high
 hart_user:  .words NHART               # ticks it ran processes (ktrap adds them)
@@ -80,27 +80,6 @@ numbuf_end:
         .equ  kstack_top, P_KDATA * PAGE + 9843 - KOFF   # top of the data page
 
 kversion:     .string "0.1.0"         # pyproject.toml's version (tests/test_boot.py)
-msg_version:  .string "trylobite: version "
-msg_about:    .string ", a microkernel for detrytus, the balanced-ternary machine\n"
-msg_memory:   .string "trylobite: memory: "
-msg_pages:    .string " pages ("
-msg_trytes:   .string " trytes), "
-msg_free:     .string " free\n"
-msg_harts:    .string "trylobite: harts: "
-msg_irq:      .string "trylobite: irq0: interrupt controller, "
-msg_irq_at:   .string " sources"
-msg_cons:     .string "trylobite: cons0: console"
-msg_disk:     .string "trylobite: disk0: block device, "
-msg_blocks:   .string " blocks"
-msg_nodisk:   .string "no disk"
-msg_net:      .string "trylobite: net0: network device, "
-msg_nolink:   .string "no link"
-msg_empty:    .string ""
-msg_atpage:   .string ", at page "
-msg_slots:    .string "trylobite: process table: "
-msg_progs:    .string " slots, "
-msg_image:    .string " programs in the image\n"
-msg_init:     .string "trylobite: starting init\n"
 msg_proc:     .string "trylobite: process "
 msg_exited:   .string " exited with code "
 msg_killed:   .string " killed\n"
@@ -123,7 +102,6 @@ msg_badpages: .string " has a bad size word: "
 msg_rpanic:   .string "trylobite: panic in the kernel's Rust\n"
 msg_tpanic:   .string "trylobite: panic in the kernel: "
 msg_hart:     .string "trylobite: hart "
-msg_joined:   .string " joined\n"
 msg_left:     .string " left\n"
 
 # The stack grows down from kstack_top towards the data: keep it room.

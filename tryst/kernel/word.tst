@@ -20,6 +20,27 @@ pub fn store(at: Word, w: Word) {
     }
 }
 
+// The tryte at `at`, in the kernel's data.
+pub fn load_tryte(at: Word) -> Word {
+    // SAFETY: as load's.
+    unsafe { *(at as *const Tryte) as Word }
+}
+
+// Store `c` in the tryte at `at`.
+pub fn store_tryte(at: Word, c: Word) {
+    // SAFETY: as load's.
+    unsafe {
+        *(at as *mut Tryte) = c as Tryte;
+    }
+}
+
+// Copy `n` trytes, 0 or more, to `to` from `at`, as they are.
+pub fn copy(to: Word, at: Word, n: Word) {
+    debug_assert(n >= 0);
+    // SAFETY: as load's, of `n` trytes at each.
+    unsafe { builtin::copy(to as *mut Tryte, at as *const Tryte, n) }
+}
+
 // A time on the clock, which counts in 54 trits: `high` x 3^27 + `low`.
 // The fields are in that order so that the derived comparison, the high
 // words first and the low only when they are equal, orders times as the

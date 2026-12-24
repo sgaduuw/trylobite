@@ -1,6 +1,7 @@
 // A process record, the PCB_ words kernel/*.s keeps for each slot of the
 // process table (include/layout.s), by its address.
 
+use harts;
 use kdata;
 use layout::NPROC;
 use layout::PCB_A1;
@@ -19,8 +20,7 @@ use sched;
 use word::Time;
 use word::load;
 use word::store;
-
-extern fn rk_wake_one();
+use word::store_tryte;
 
 // A process's record.
 #[derive(Copy, Clone, Eq)]
@@ -77,6 +77,11 @@ impl Proc {
         store(self.at + field, w)
     }
 
+    // Set the record's tryte at `off`, such as one of PCB_IRQS.
+    pub fn set_tryte(self, off: Word, c: Word) {
+        store_tryte(self.at + off, c)
+    }
+
     pub fn state(self) -> Word {
         self.get(PCB_STATE)
     }
@@ -110,11 +115,10 @@ impl Proc {
         debug_assert(self.state() != ST_CALL);
         self.set(PCB_STATE, ST_READY);
         sched::enqueue(self);
-        // SAFETY: the Rust's wake_one (harts.rs), under the kernel lock.
-        unsafe { rk_wake_one() }
+        harts::wake_one();
     }
 
-    // A notice waits for it (its alarm): note that receive should look,
+    // A notice waits for it (its alarm, an interrupt): note that receive should look,
     // and wake it if it sleeps in receive, to run that call again.
     pub fn rouse(self) {
         self.set(PCB_PENDING, 1);

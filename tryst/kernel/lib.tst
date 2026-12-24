@@ -10,12 +10,19 @@
 // unsigned value, so a negative number would arrive as another, and it
 // takes `false`, which is -1 here, for true.
 
+mod boot;
+mod console;
+mod devices;
 mod globals;
+mod harts;
+mod info;
 mod kdata;
+mod mem;
 mod proc;
 mod sched;
 mod word;
 
+use layout::PCB_A0;
 use proc::Proc;
 
 // The next process to run, made ST_RUNNING: its record, or 0 when none is
@@ -66,4 +73,63 @@ pub fn alarmed(p: Word) {
 // down.rs).
 pub fn down_waits() {
     sched::down_waits()
+}
+
+// What the kernel found, on its log (kernel/entry.s, at boot).
+pub fn boot_report() {
+    boot::report()
+}
+
+// Start every other hart (kernel/entry.s, at boot).
+pub fn start_harts() {
+    harts::start_all()
+}
+
+// Harts came or are to go (kernel/trap.s and sched.s, on hart 0).
+pub fn hotplug_events() {
+    harts::events()
+}
+
+// Something is ready to run: ring a hart that waits for work (the Rust's
+// Proc::ready, and kernel/harts.s as a hart leaves).
+pub fn wake_one() {
+    harts::wake_one()
+}
+
+// Devices want attention (kernel/trap.s and sched.s, on hart 0).
+pub fn device_irqs() {
+    devices::interrupts()
+}
+
+// Process `p` has ended, and drives nothing now (the Rust's rk_release).
+pub fn drv_ended(p: Word) {
+    devices::ended(Proc::at(p))
+}
+
+// The system calls. Each leaves its result, which may be below 0, in the
+// caller's saved a0 (the Rust's syscall.rs calls these).
+
+pub fn sys_drive(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, devices::drive(p))
+}
+
+pub fn sys_arm(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, devices::arm(p))
+}
+
+pub fn sys_log(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, info::log(p))
+}
+
+pub fn sys_info(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, info::info(p))
+}
+
+pub fn sys_hartinfo(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, info::hartinfo(p))
 }

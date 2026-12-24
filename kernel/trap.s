@@ -146,8 +146,8 @@ on_timer:
 # Devices and hot-plug events, on hart 0; the interrupted process carries
 # on. A reader that console input woke waits for a hart like any other.
 on_external:
-        call  rk_hotplug_events
-        call  rk_device_irqs
+        call  k$hotplug_events
+        call  k$device_irqs
         j     resume
 
 # A process faulted: if its stack has reached pages it does not have

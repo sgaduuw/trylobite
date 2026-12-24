@@ -222,7 +222,7 @@ pub extern "C" fn rk_on_kill(p: *mut u8) {
 
 /// Thread `t` of process `sp` has ended (rk_release). Servers and
 /// names hear of it, as of a process; its descriptors are the
-/// process's, and stay, and it drives no device (rk_sys_drive). Its
+/// process's, and stay, and it drives no device (devices.tst). Its
 /// code goes to a thread waiting in join for it, else it stays as
 /// ST_ZOMBIE for one; when the process is ending, nobody will join, and
 /// the slot is free at once.

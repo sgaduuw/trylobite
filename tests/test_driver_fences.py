@@ -60,8 +60,8 @@ def test_a_process_lets_go_of_its_devices_before_its_pages():
     # Too short a time between the two for a run to hit.
     rust = code(ROOT / "kernel" / "rust" / "trykern" / "src" / "mm.rs")
     m = re.search(r"fn rk_release\(.*?^\}", rust, re.M | re.S)
-    calls = re.findall(r"rk_drv_ended|free_space", m[0])
-    assert calls == ["rk_drv_ended", "free_space"]
+    calls = re.findall(r"tryst::drv_ended|free_space", m[0])
+    assert calls == ["tryst::drv_ended", "free_space"]
 
 
 @pytest.mark.parametrize("name", DRIVERS)
