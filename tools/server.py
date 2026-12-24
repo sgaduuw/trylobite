@@ -542,8 +542,8 @@ def named_crates(server: TrystServer, root: Path) -> dict[str, Path]:
     Fs`). Only the crates in use are told to the compiler, so that a source
     root that uses none (the tests' scratch ones, which have no tryst/tryfs)
     builds, and so that tryfs's generated layout.tst is written only for a
-    source that needs it (ensure_layout). A crate in use may name another,
-    which server.crates lists after it."""
+    source that needs it (ensure_layout). A crate in use may name another
+    in its root file, which server.crates lists after it."""
     sources = [p.read_text() for p in (root / server.root).parent.rglob("*.tst")]
     named = {}
     for name, path in server.crates.items():
