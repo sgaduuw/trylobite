@@ -46,9 +46,9 @@ runs on `main` at once, whose jobs each built a new pin's detrytus, kept
 one job's binary and another's programs, under a key that then matched exactly and so was never
 saved again. Nine jobs that restored such a cache built every program
 again, 76 to 123 s before the first test; two that restored a cache made
-with the kept binary took 14 and 20 s. That the binaries differ is
-inferred from this: they were not compared, but the action now prints the
-digest. Programs of another binary are not restored at all, since none of
+with the kept binary took 14 and 20 s. The binaries do
+differ: seven jobs of #387's run built one commit, and the digests the
+action prints were seven. Programs of another binary are not restored at all, since none of
 them could be used.
 
 **`tryst` in two halves.** In the first run of the above it was the last

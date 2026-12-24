@@ -1,9 +1,11 @@
 name: detrytus
-description: Put the detrytus that detrytus.rev pins on PATH, built or from the cache
-# Every job takes the same key, so any job's build serves the others.
-# Building it takes one to two minutes. It is installed into a directory
-# of its own, so that what is kept is only it and cargo's record of what
-# it is.
+description: Put the detrytus that detrytus.rev pins on PATH, downloaded or built
+# detrytus publishes a binary of each push to its main, some three
+# minutes after it. A pin without one (too new, over 90 days old, or not
+# the last commit of its push) is built here, which takes one to two
+# minutes, and kept: every job takes the same key, so any job's build
+# serves later runs. It goes in a directory of its own, so that what is
+# kept is only it and cargo's record of what it is.
 outputs:
   digest:
     description: The binary's own digest, for the key of what it builds
@@ -11,17 +13,43 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Download detrytus
+      id: published
+      # Used only if signed as built by detrytus' own publish.yml, on its
+      # main, from the commit detrytus.rev pins.
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        rev=$(tr -d '[:space:]' < detrytus.rev)
+        file=~/.detrytus/bin/detrytus
+        mkdir -p ~/.detrytus/bin
+        if ! curl -fsSL --retry 2 --max-time 60 -o "$file" "https://github.com/sgaduuw/detrytus/releases/download/ci-builds/detrytus-$rev-x86_64-linux"; then
+          rm -rf ~/.detrytus
+          echo "::warning::no published detrytus for $rev: using one built from source"
+        elif ! timeout 60 gh attestation verify "$file" --repo sgaduuw/detrytus \
+          --signer-workflow sgaduuw/detrytus/.github/workflows/publish.yml \
+          --source-ref refs/heads/main --deny-self-hosted-runners \
+          --source-digest "$rev"
+        then
+          rm -rf ~/.detrytus
+          echo "::error::the published detrytus for $rev did not verify: using one built from source"
+        else
+          chmod +x "$file"
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+        fi
     - name: Detrytus built before
       # The key has no restore-keys: a partial match would be another
       # pin's detrytus.
       id: detrytus
+      if: steps.published.outputs.ok != 'true'
       uses: actions/cache@v4
       with:
         path: ~/.detrytus
         key: detrytus-${{ runner.os }}-${{ hashFiles('detrytus.rev', 'rust-toolchain.toml', 'tools/install-detrytus') }}
     - name: Install detrytus
       # The toolchain here too, for a job that has no other Rust to build.
-      if: steps.detrytus.outputs.cache-hit != 'true'
+      if: steps.published.outputs.ok != 'true' && steps.detrytus.outputs.cache-hit != 'true'
       shell: bash
       run: |
         rustup toolchain install
@@ -31,12 +59,14 @@ runs:
       run: echo ~/.detrytus/bin >> "$GITHUB_PATH"
     - name: Check detrytus
       id: check
-      # Built or restored, it is the commit detrytus.rev pins, by what
-      # cargo recorded when it installed it (not by anything this action
-      # writes), and the one the job's later steps run.
+      # It is the commit detrytus.rev pins: by its signature if downloaded,
+      # else by what cargo recorded when it installed it (not by anything
+      # this action writes). And it is the one the job's later steps run.
       shell: bash
+      env:
+        PUBLISHED: ${{ steps.published.outputs.ok }}
       run: |
-        grep -qF "?rev=$(tr -d '[:space:]' < detrytus.rev)#$(tr -d '[:space:]' < detrytus.rev)" ~/.detrytus/.crates.toml
+        [ "$PUBLISHED" = true ] || grep -qF "?rev=$(tr -d '[:space:]' < detrytus.rev)#$(tr -d '[:space:]' < detrytus.rev)" ~/.detrytus/.crates.toml
         test "$(command -v detrytus)" = "$HOME/.detrytus/bin/detrytus"
         detrytus --version
         digest=$(sha256sum ~/.detrytus/bin/detrytus | cut -c1-16)
