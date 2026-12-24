@@ -512,7 +512,7 @@ def test_a_listener_alone_does_not_keep_the_machine_on():
 # frame stays for the next reader. Nothing lands a kill between the copy
 # and the reply, so this runs a netd that kills its first reader there: the
 # reply then fails as it does for a reader that ended on its own.
-ANSWER = "sys::reply(who, length) != 0"
+ANSWER = "trysrv::reply(who, length) != 0"
 KILL_FIRST_READER = """
 static mut KILLED: Word = 0;
 
@@ -526,14 +526,15 @@ fn reply_to_killed(who: Word, length: Word) -> Word {
             builtin::sys(layout::SYS_KILL, who, layout::KILL_ANY, layout::SIGKILL);
         }
     }
-    sys::reply(who, length)
+    trysrv::reply(who, length)
 }
 """
 
 
 def netd_killing_its_first_reader() -> Path:
     where = Path(tempfile.mkdtemp(dir=kernel._WORK))
-    shutil.copytree(ROOT / "tryst" / "netd", where / "tryst" / "netd")
+    for part in ("netd", "trysrv"):
+        shutil.copytree(ROOT / "tryst" / part, where / "tryst" / part)
     lib = where / "tryst" / "netd" / "lib.tst"
     text = lib.read_text()
     assert text.count(ANSWER) == 1, "tryst/netd/lib.tst has changed"

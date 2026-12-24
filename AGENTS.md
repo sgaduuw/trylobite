@@ -361,6 +361,8 @@ pipe.
   reads a status with `sys::status`, never `set_register` or `register`:
   they hold the fences between RAM and the device, and since no run shows
   one missing, `tests/test_driver_fences.py` reads the code for them.
+  The kernel calls that two Tryst servers make alike are in
+  `tryst/trysrv`; one that a single server makes stays in its `sys.tst`.
 - **The console is the console server's**, `servers/consd/consd.s` (labels
   `cn_`): programs read and print through it (`CN_GETC`, `CN_WRITE`;
   tests write `CALL_CONSOLE` or `GETC` and pass `console=True`), and it

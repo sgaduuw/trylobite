@@ -108,10 +108,10 @@ struct Server {
 }
 
 pub fn netd_main() {
-    sys::set_name("netd\0"); // for ps: a program of the image has no argv[0]
+    trysrv::set_name("netd\0"); // for ps: a program of the image has no argv[0]
     match set_up() {
         Ok(parent) => serve(parent),
-        Err(why) => sys::exit(why),
+        Err(why) => trysrv::exit(why),
     }
 }
 
@@ -123,7 +123,7 @@ fn tried(answer: Word) -> Result[Word, Word] {
 // Make window `k`: the physical address of its first tryte.
 fn window(k: Word) -> Result[Word, Word] {
     tried(sys::window(k))?;
-    Ok(tried(sys::physical(V_BLOCK + PAGE * k))? + BLOCK_T0)
+    Ok(tried(trysrv::physical(V_BLOCK + PAGE * k))? + BLOCK_T0)
 }
 
 // Drive the device, tell it where frames go, and register: the parent, or
@@ -134,15 +134,16 @@ fn set_up() -> Result[Word, Word] {
     sys::set_register(NET_RX_ADDR, window(1)?);
     sys::set_register(NET_RX_SIZE, FRAME_MAX);
     sys::command(NET_RX_COMMAND, NET_RECEIVE);
-    // The parent, read into window 0 before any frame is sent.
-    let failed = sys::procinfo(sys::getpid(), V_BLOCK);
+    // The parent, read into window 0 before any frame is sent: from the
+    // centre of its middle word, and a record is well under half a page.
+    let failed = trysrv::procinfo(trysrv::getpid(), V_BLOCK);
     if failed != 0 {
         return Err(failed);
     }
     // SAFETY: the kernel has just written the record there, a word at
     // PI_PARENT among it.
     let parent = unsafe { *((V_BLOCK + PI_PARENT) as *const Word) };
-    tried(sys::register_as("net\0", NET_PROTOCOL))?;
+    tried(trysrv::register_as("net\0", NET_PROTOCOL))?;
     Ok(parent)
 }
 
@@ -168,9 +169,9 @@ fn serve(parent: Word) {
         } else if op == NT_ADDRESS {
             sys::reply_with(sender, sys::register(NET_MAC_HI), sys::register(NET_MAC_LO));
         } else if words[4] == server.parent && op == NT_OPEN {
-            sys::reply(sender, sys::give(sender, NET_HANDLE));
+            trysrv::reply(sender, trysrv::give(sender, NET_HANDLE));
         } else {
-            sys::reply(sender, E_PERM);
+            trysrv::reply(sender, E_PERM);
         }
     }
 }
@@ -203,12 +204,12 @@ impl Server {
     fn frame_call(inout self, who: Word, op: Word, handle: Word, call: Call) {
         let why = refused(op, handle, call.length);
         if why != 0 {
-            sys::reply(who, why);
+            trysrv::reply(who, why);
             return;
         }
         if op == IO_LISTEN {
             self.arrival.listen(who);
-            sys::reply(who, 0);
+            trysrv::reply(who, 0);
         } else if op == IO_WRITE {
             self.sends.put(who, call);
         } else {
@@ -258,7 +259,7 @@ impl Server {
         sys::set_register(NET_TX_ACK, 0);
         self.flight.busy = false;
         if !self.flight.gone {
-            sys::reply(self.flight.who, sent(status));
+            trysrv::reply(self.flight.who, sent(status));
         }
     }
 
@@ -275,8 +276,10 @@ impl Server {
     }
 
     fn start_send(inout self, who: Word, call: Call) {
-        if sys::copy_in(who, call.buffer, TX_FRAME, call.length) != 0 {
-            sys::reply(who, E_FAULT);
+        // Window 0, which no Tryst value is in: refused saw to it that the
+        // length is at most FRAME_MAX, the window's room.
+        if trysrv::copy_in(who, call.buffer, TX_FRAME, call.length) != 0 {
+            trysrv::reply(who, E_FAULT);
             return;
         }
         sys::set_register(NET_TX_LEN, call.length);
@@ -286,7 +289,7 @@ impl Server {
             self.flight.begin(who);
         } else {
             sys::set_register(NET_TX_ACK, 0);
-            sys::reply(who, sent(status));
+            trysrv::reply(who, sent(status));
         }
     }
 
@@ -328,10 +331,10 @@ impl Server {
     // frame stays for the next reader.
     fn give_frame(inout self, who: Word, buffer: Word) {
         let length = sys::register(NET_RX_LEN); // fits: refused saw to it
-        if sys::copy_out(who, RX_FRAME, buffer, length) != 0 {
-            sys::reply(who, E_FAULT);
+        if trysrv::copy_out(who, RX_FRAME, buffer, length) != 0 {
+            trysrv::reply(who, E_FAULT);
             self.arrival.kept();
-        } else if sys::reply(who, length) != 0 {
+        } else if trysrv::reply(who, length) != 0 {
             self.arrival.kept();
         } else {
             self.free_window();

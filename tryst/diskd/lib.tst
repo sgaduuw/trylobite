@@ -72,10 +72,10 @@ struct Server {
 }
 
 pub fn diskd_main() {
-    sys::set_name("diskd\0"); // for ps: a program of the image has no argv[0]
+    trysrv::set_name("diskd\0"); // for ps: a program of the image has no argv[0]
     match set_up() {
         Ok(parent) => serve(parent),
-        Err(why) => sys::exit(why),
+        Err(why) => trysrv::exit(why),
     }
 }
 
@@ -89,22 +89,23 @@ fn tried(answer: Word) -> Result[Word, Word] {
 fn set_up() -> Result[Word, Word] {
     tried(sys::drive())?;
     tried(sys::window())?;
-    // The parent, read into the window before any block is.
-    let failed = sys::procinfo(sys::getpid(), V_BLOCK);
+    // The parent, read into the window before any block is: from the centre
+    // of its middle word, and a record is well under half a page.
+    let failed = trysrv::procinfo(trysrv::getpid(), V_BLOCK);
     if failed != 0 {
         return Err(failed);
     }
     // SAFETY: the kernel has just written the record there, a word at
     // PI_PARENT among it.
     let parent = unsafe { *((V_BLOCK + PI_PARENT) as *const Word) };
-    let window = tried(sys::physical(V_BLOCK))?;
+    let window = tried(trysrv::physical(V_BLOCK))?;
     // SAFETY: one thread, and the disk reads LIST only for a command.
     let list = unsafe {
         LIST = window / PAGE; // the window's centre: its page number
         builtin::addr(LIST) as Word
     };
-    sys::set_register(DISK_LIST, tried(sys::physical(list))?);
-    tried(sys::register_as("disk\0", DISK_PROTOCOL))?;
+    sys::set_register(DISK_LIST, tried(trysrv::physical(list))?);
+    tried(trysrv::register_as("disk\0", DISK_PROTOCOL))?;
     Ok(parent)
 }
 
@@ -125,9 +126,9 @@ fn serve(parent: Word) {
             let call = Call { op: op, block: words[2], buffer: words[3] };
             server.disk_call(sender, words[1], call);
         } else if words[4] == server.parent && op == DK_OPEN {
-            sys::reply(sender, sys::give(sender, DISK_HANDLE));
+            trysrv::reply(sender, trysrv::give(sender, DISK_HANDLE));
         } else {
-            sys::reply(sender, E_PERM);
+            trysrv::reply(sender, E_PERM);
         }
     }
 }
@@ -151,7 +152,7 @@ impl Server {
     fn disk_call(inout self, who: Word, handle: Word, call: Call) {
         let why = refused(handle, call);
         if why != 0 {
-            sys::reply(who, why);
+            trysrv::reply(who, why);
         } else if self.flight.busy {
             self.queue.put(who, call);
         } else {
@@ -186,11 +187,11 @@ impl Server {
             if status == BLOCK_FAILED {
                 answer = E_IO;
             } else if self.flight.op == IO_READ
-                && sys::copy_out(self.flight.who, V_BLOCK + BLOCK_T0, self.flight.buffer + BLOCK_T0, PAGE) != 0
+                && trysrv::copy_out(self.flight.who, V_BLOCK + BLOCK_T0, self.flight.buffer + BLOCK_T0, PAGE) != 0
             {
                 answer = E_FAULT;
             }
-            sys::reply(self.flight.who, answer);
+            trysrv::reply(self.flight.who, answer);
         }
         // A call that cannot be started is answered: try the next.
         while !self.flight.busy {
@@ -208,8 +209,9 @@ impl Server {
         let mut command = BLOCK_READ;
         if call.op == IO_WRITE {
             command = BLOCK_WRITE;
-            if sys::copy_in(who, call.buffer + BLOCK_T0, V_BLOCK + BLOCK_T0, PAGE) != 0 {
-                sys::reply(who, E_FAULT);
+            // The whole of the window, which no Tryst value is in.
+            if trysrv::copy_in(who, call.buffer + BLOCK_T0, V_BLOCK + BLOCK_T0, PAGE) != 0 {
+                trysrv::reply(who, E_FAULT);
                 return;
             }
         }
