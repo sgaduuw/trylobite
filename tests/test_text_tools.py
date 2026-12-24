@@ -833,8 +833,16 @@ def test_tar_adds_setgid_only_to_a_directory_whose_header_has_none(shell):
     assert (fs.stat("o/d").mode, fs.stat("o/f").mode) == (0o2755, 0o644)
 
 
-def test_tar_stops_listing_when_its_output_fails(shell):
+def test_tar_says_when_its_listing_cannot_be_written(shell):
     names = [(f"{n:02}" + "n" * 97, b"") for n in range(60)]
     on = with_archive(ustar(*names), programs=(ROOT / "tests/fill.rs",))
     out = said(shell, "touch l\nfill /fill\ntar tf a.tar > l\n", on)
     assert out.endswith("> l\ntar: a.tar: no space left\nsh: exit 2\n$ \n")
+
+
+@pytest.mark.parametrize("cut", [512 + 1024, None])
+def test_tar_gives_no_setuid_to_part_of_a_file(shell, cut):
+    on = with_archive(ustar(("f", b"x" * 3000), mode=0o4755)[:cut])
+    output(shell, "tar xf a.tar", on)
+    want = 0o755 if cut else 0o4755
+    assert Filesystem.load(on[0]).stat("f").mode == want
