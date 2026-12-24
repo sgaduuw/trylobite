@@ -1,5 +1,8 @@
 # 2026-11-29 · CI keeps the detrytus it built
 
+Superseded by [CI downloads detrytus](2026-12-24-ci-downloads-detrytus.md).
+The cache and its check stay, for a pin with no published binary.
+
 "Install detrytus" built it with cargo on every run, 55 to 94 seconds.
 
 - **It is cached** (`actions/cache`), in `~/.detrytus` (`tools/install-detrytus

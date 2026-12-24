@@ -71,7 +71,9 @@ is the shell build (init starts the servers, then the shell), which CI also runs
 The `detrytus` command is detrytus' Rust tool, installed with cargo at
 the commit `detrytus.rev` pins. Move the pin by writing a newer commit
 of detrytus' `main` there, in its own commit, reinstall, and run the
-tests. The tests are Python but drive the binary as a subprocess
+tests. CI downloads that commit's published binary, and builds it when
+there is none, as for the first minutes after a push
+(`docs/decisions/2026-12-24-ci-downloads-detrytus.md`). The tests are Python but drive the binary as a subprocess
 (`tests/kernel.py`): `asm` builds a kernel, `run` runs it, and a
 `debug` script reads memory afterwards with `xp`. If something about
 the machine looks wrong, that is a detrytus change, made there.
