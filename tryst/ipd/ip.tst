@@ -2,7 +2,7 @@
 // header of one sent, routing, and ICMP echo both ways: the server
 // answers pings, and IP_PING sends one for a client, one at a time, as
 // the assembly server's ip_ipv4, ip_pong, ip_ping, ip_echo, ip_iphead
-// and ip_route did. servers/ipd/src/ip.rs in Tryst.
+// and ip_route did. The Rust server's ip.rs in Tryst.
 //
 // The header's offsets and the arithmetic that needs no server (the hop,
 // the identification, the pseudo-header, the header head() writes) are

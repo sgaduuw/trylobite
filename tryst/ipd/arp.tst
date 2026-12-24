@@ -2,7 +2,7 @@
 // address, asks for the hops it sends through, and keeps what it hears in
 // a cache of ARPS entries, replacing the oldest when it is full, as the
 // assembly server's ip_arp, ip_arpsend, ip_lookup and ip_learn did.
-// servers/ipd/src/arp.rs in Tryst.
+// The Rust server's arp.rs in Tryst.
 //
 // The cache itself is arp_cache.tst's, a module that needs nothing of the
 // server, so that tests.tst can reach it; `Cache` here is what the

@@ -382,7 +382,7 @@ other processes send messages to:
 | `servers/consd/consd.s` | `console` | drives the console, and turns Ctrl-C and Ctrl-Z into signals |
 | `servers/piped/piped.s` | `pipe` | pipes |
 | `tryst/netd` | `net` | drives the network device, for the IP server alone |
-| `servers/ipd` | `ip` | IPv4: ARP, ping, UDP and TCP |
+| `tryst/ipd` | `ip` | IPv4: ARP, ping, UDP and TCP |
 
 A program finds a service by name and sends it messages, or uses a
 file descriptor the service handed it. The kernel never touches file

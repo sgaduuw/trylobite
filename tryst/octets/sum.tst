@@ -22,7 +22,7 @@ pub fn sum(octets: [Tryte], start: U32) -> U32 {
 }
 
 // RFC 1071's sum, a pair of octets at a time, folded end-around: what
-// tests/test_ipd_sum.py checks ip_sum against.
+// the tests check sum against.
 fn reference(octets: [Tryte], start: Word) -> Word {
     let mut s = start;
     let mut i = 0;

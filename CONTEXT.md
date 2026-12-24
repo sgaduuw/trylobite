@@ -142,7 +142,7 @@ domain term or changes what one means updates this list.
   `lport`, neither the echo service's nor outgoing), and the number ipd
   keeps for it, *reserved* while the port holds fewer. The limits of all
   listeners together are at most `NTCP - UNRESERVED` (28). A SYN past it
-  is dropped (`servers/ipd/src/tcp.rs`, `count`, `reserved`).
+  is dropped (`tryst/ipd/tcp.tst`, `count`, `reserved`).
 - **Live entry**: entry 0 of the root table, kind `RT_LIVE`: the
   filesystem's tree.
 - **Lookup, server**: a server is a process that answers others' calls
@@ -178,7 +178,7 @@ domain term or changes what one means updates this list.
   `TBUF` (four pages, 78,732 octets) on its heap, whose octets start at
   `tstart` or `rstart` and run on past the end to its start; `Tcb::tx`
   and `Tcb::rx` give where some are as at most two pieces
-  (`servers/ipd/src/tcp.rs`, `ring`). An entry's pair is taken the
+  (`tryst/ipd/tcb.tst`, `Ring`). An entry's pair is taken the
   first time it is used and kept for its next connection.
 - **Rogue**: a service whose process is running or stopping while its
   LISTED is not `on`, as in rcctl. `svctl` derives it from the two words
@@ -272,7 +272,7 @@ domain term or changes what one means updates this list.
   crate, `crates/trysys`, over trynum's `Word` and the entry
   `syscall` in `lib/rust-sys.s`: a call's number and arguments go as
   six whole words at `tp`, and a0 to a5 come back there (#241). The
-  Rust fsd made its calls through it first; trystd and ipd do.
+  Rust fsd and the Rust ipd made their calls through it; trystd does.
 - **Twin, `_w` form**: the ternary-typed form of a library function,
   field accessor or constant whose old form has a binary integer in it
   (`process::id_w` beside `process::id`). Both have their own bodies
@@ -292,7 +292,7 @@ domain term or changes what one means updates this list.
 - **Window scale**: RFC 7323's shift of a TCP window field, set by an
   option in both SYNs or not at all: the IP server's own is `WSCALE` (2),
   the other end's what its SYN said, at most 14 (`snd_shift`,
-  `rcv_shift` in `servers/ipd/src/tcp.rs`). A SYN's own window is never
+  `rcv_shift` in `tryst/ipd/tcb.tst`). A SYN's own window is never
   scaled.
 - **wwwroot**: a directory `httpd` serves a site from: the default
   site's (`wwwroot=`, `/var/www` if not given) or a vhost's. `tools/fs.py

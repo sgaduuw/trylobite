@@ -1,5 +1,5 @@
 // UDP: a process binds one port (IP_BIND), sends from it (IP_SEND) and
-// receives what comes to it (IP_RECEIVE), as servers/ipd/src/udp.rs did,
+// receives what comes to it (IP_RECEIVE), as the Rust server's udp.rs did,
 // and the assembly server's ip_bind, ip_usend, ip_urecv, ip_udp, ip_keep,
 // ip_uecho and ip_uout before it.
 //

@@ -2,7 +2,7 @@
 // server, speaking ARP, ICMP, UDP and TCP over IPv4 for the calls of
 // IP_PROTOCOL (include/layout.s), built as a section of the kernel image
 // (tools/server.py). Its entry is ipd_main, which servers/ipd/ipd.s
-// calls. It is servers/ipd/src in Tryst, behaviour for behaviour (#385),
+// calls. It is the Rust server in Tryst, behaviour for behaviour (#385),
 // as that was the assembly server's (#189; "the assembly server" in
 // these comments is that one, in the history): ARP, IPv4, ICMP echo, UDP
 // and TCP (arp.tst, ip.tst, udp.tst, tcp.tst and held.tst), over the

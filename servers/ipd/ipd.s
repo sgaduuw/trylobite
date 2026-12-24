@@ -4,8 +4,8 @@
 # lib.tst says what it does), which tools/server.py builds into
 # servers/ipd/ipd-tryst.s, a section with no start code: this file is the
 # start code and what the section takes of its host, and includes the
-# section after them. It replaced the Rust server, servers/ipd/src,
-# behaviour for behaviour (#385).
+# section after them. It replaced the Rust server behaviour for
+# behaviour (#385).
 #
 # Not a program on its own: a build includes it in a program's section.
 # Its image may take more than one page, which its first word says
