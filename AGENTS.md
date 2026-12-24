@@ -38,13 +38,13 @@ unclear, that is a detrytus change, made there, not worked around here.
 ```sh
 tools/install-detrytus
 uv sync
-make kernel      # kernel/trykern.s, the IP server's Rust (servers/ipd/ipd-rust.s) and the Tryst servers (servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s, servers/piped/piped-tryst.s, servers/consd/consd-tryst.s)
+make kernel      # kernel/trykern.s, the IP server's Rust (servers/ipd/ipd-rust.s) and the Tryst servers (servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s, servers/piped/piped-tryst.s, servers/consd/consd-tryst.s, servers/init/init-tryst.s)
 uv run pytest    # builds both itself first
 FSD_CHECKS=1 make kernel     # the fsd with its debug asserts in (Fs::settle's counts)
 FSD_CHECKS=1 uv run pytest   # the tests against that fsd (CI's fsd-checks job runs the file system's)
 uv run ruff check tests tools
 uv run ruff format --check tests tools
-make tryst-test  # tryst/tryfs (crates/tryfs in Tryst), tryst/fsd (its file server), tryst/diskd (the disk server), tryst/netd (the network server), tryst/piped (the pipe server), tryst/consd (the console server) and tryst/octets (binary data: fields, a 32-bit value, the checksum), their tests built by detrytus tryst and run on the emulator
+make tryst-test  # tryst/tryfs (crates/tryfs in Tryst), tryst/fsd (its file server), tryst/diskd (the disk server), tryst/netd (the network server), tryst/piped (the pipe server), tryst/consd (the console server), tryst/init (init) and tryst/octets (binary data: fields, a 32-bit value, the checksum), their tests built by detrytus tryst and run on the emulator
 detrytus run demo.s --ram-pages 81
 make BLOCKS=243  # disk.img: the kernel in its boot blocks, bin/ in /bin, sbin/ in /sbin (Makefile)
 printf 'hello\nls bin\necho a b | upper\nexit\n' | detrytus run --max-steps 18000000 --input - --disk disk.img
@@ -163,8 +163,9 @@ pipe.
   `ram_pages=` (`build()`'s default, 40, or `SHELL_RAM_PAGES`, 243, for an
   assembled file such as `shell.s`).
 - **Program 0 is init.** The kernel starts it and nothing else. In
-  `demo.s` it is `examples/demo-init.s`; in `shell.s` it is `servers/init/init.s`,
-  which starts the servers from its table `init_rows`, waiting for each
+  `demo.s` it is `examples/demo-init.s`; in `shell.s` it is `tryst/init`, started
+  by `servers/init/init.s` (labels `init_`, the section's `init$`),
+  which starts the servers from its table `SERVERS`, waiting for each
   to register: the console, disk and file servers always, then those
   `/etc/init` names (pipe, network, IP in the repository's `etc/init`,
   which `make` puts on the disk, and all of them when there is no such
@@ -172,9 +173,9 @@ pipe.
   the disk (`bin/sh/main.tst`, through the file server, as the programs), as
   process 7 with the default list; it exits when the shell does, and starts again a
   server that ends (with what needs it), a program or a shell that
-  faults, at most `INIT_RETRIES` (3) times each (docs/kernel.md, The
+  faults, at most `RETRIES` (3) times each (docs/kernel.md, The
   shell). A server init must start is still a program of the image:
-  `/etc/init` only chooses among `init_rows`. A test may give init a
+  `/etc/init` only chooses among `SERVERS`. A test may give init a
   shell of the image instead (`INIT_SH`, `tests/test_init.py`). The shell finds
   the servers with `lookup(LOOKUP_NOW)`; the programs it runs start at
   process 8. Tests build their own init with `run(init, ...)`, which

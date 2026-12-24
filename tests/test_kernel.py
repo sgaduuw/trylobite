@@ -360,8 +360,11 @@ def test_a_test_program_that_fills_its_page_exactly_assembles_and_runs():
 
 def _grown(top: str, program: str, label: str) -> str:
     """top (shell.s or demo.s) with the program file's text in place of its
-    .include, and 9,900 zeros before the label that ends it."""
+    .include, and 9,900 zeros before the label that ends it. The text's own
+    includes, from beside it, are named from the repository's root."""
     text = (ROOT / program).read_text()
+    beside = Path(program).parent
+    text = re.sub(r'\.include "(?!/)', f'.include "{beside}/', text)
     marker = f"\n{label}:\n"
     assert marker in text, f"{program} has no {label}"
     text = text.replace(marker, f"\n        .zero 9900\n{label}:\n")

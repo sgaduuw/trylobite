@@ -1,5 +1,5 @@
-"""init (servers/init/init.s): program 0 of shell.s, which starts the servers in
-order and then the shell."""
+"""init (tryst/init): program 0 of shell.s, which starts the servers in order
+and then the shell."""
 
 import re
 
@@ -186,7 +186,7 @@ def test_a_server_that_ends_before_it_registers_is_started_again():
     # The disk server exits before it registers: init does not wait for
     # the name forever but starts it again, three times, then gives up on
     # it and on the file server, which needs it; with no file server
-    # there is no /bin/sh to start, so init gives up (INIT_LOST).
+    # there is no /bin/sh to start, so init gives up (LOST).
     image = build_with(
         {"INIT_DISKD": 10},
         "li    a0, SYS_EXIT\n        li    a1, 3\n        sys",
@@ -251,7 +251,7 @@ def test_a_shell_that_faults_is_started_again_until_init_gives_up():
     assert console.count(" faulted") == 4  # the first start and three more
     assert console.count("init: sh ended, starting it again\n") == 3
     assert "init: sh ended too often, giving up on it\n" in console
-    assert result.code_of(0) == 1  # INIT_LOST
+    assert result.code_of(0) == 1  # LOST
 
 
 def boot(etc_init: str, input: str = "exit\n", **kwargs):
@@ -300,6 +300,17 @@ def test_an_empty_etc_init_starts_only_the_bootstrap_servers():
 def test_etc_init_names_no_such_server():
     result = boot("pipe\nwhatever\n")
     assert trouble(result.console) == ["init: /etc/init: no server named whatever"]
+    assert "init: started pipe, process 4" in result.console
+
+
+def test_the_shell_is_started_by_its_name_alone():
+    result = boot("pipe\n", input="echo $0\nexit\n")
+    assert "$ echo $0\nsh\n" in result.console
+
+
+def test_etc_init_whose_last_line_has_no_newline():
+    result = boot("# just pipes\npipe")
+    assert trouble(result.console) == []
     assert "init: started pipe, process 4" in result.console
 
 
@@ -394,7 +405,7 @@ def test_a_long_etc_init_is_read_to_its_end():
 def test_the_repository_etc_init_is_read_whole():
     # Its last line, named here, lies past what one read takes.
     etc = (ROOT / "etc" / "init").read_text()
-    assert etc.rstrip().endswith("/sbin/svcd") and len(etc) > 243  # INIT_RBUF
+    assert etc.rstrip().endswith("/sbin/svcd") and len(etc) > 243  # CHUNK
     result = boot(etc.replace("/sbin/svcd", "/bin/spin"))
     assert trouble(result.console) == []
     assert "init: started /bin/spin, process " in result.console
@@ -452,8 +463,8 @@ def test_sshd_makes_its_host_key_for_its_first_client_not_at_boot():
 
 
 def test_etc_init_with_more_words_than_init_keeps():
-    # Each line's words fill INIT_TAB (729 trytes): the line that does not
-    # fit, and the rest, are left out and said.
+    # Each line's words fill the table (table::MOST, 729 trytes): the line
+    # that does not fit, and the rest, are left out and said.
     # Eight lines of 81 trytes each (9 + 1 + 70 + 1) leave 81: not enough.
     lines = [f"/bin/spin {'a' * 70}" for _ in range(8)]
     lines += [f"/bin/spin {'a' * 75}", "/bin/touch /made"]
@@ -783,7 +794,7 @@ def test_etc_init_with_more_programs_than_init_keeps():
 
 @pytest.mark.parametrize("last, started", [(70, 9), (71, 8)])
 def test_etc_init_with_as_many_words_as_init_keeps(last, started):
-    # Nine lines of 81 trytes are all 729 (INIT_TAB); one more is too many.
+    # Nine lines of 81 trytes are all 729 (table::MOST); one more is too many.
     lines = [f"/bin/spin {'a' * 70}\n" for _ in range(8)]
     result = boot("".join(lines) + f"/bin/spin {'a' * last}\n")
     assert result.console.count("init: started /bin/spin, process ") == started

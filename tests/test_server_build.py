@@ -91,12 +91,28 @@ def test_the_console_server_is_described():
     assert server.stack_budget(consd) == 9840
 
 
+def test_init_is_described():
+    init = server.SERVERS["init"]
+    assert isinstance(init, server.TrystServer)
+    assert init.root == Path("tryst/init/lib.tst")
+    assert init.crates == {
+        "layout": Path("tryst/tryfs/layout.tst"),
+        "trysrv": Path("tryst/trysrv/lib.tst"),
+    }
+    assert init.out == server.ROOT / "servers" / "init" / "init-tryst.s"
+    assert (init.entry, init.prefix) == ("init$init_main", "init$")
+    assert init.asm == (server.ROOT / "servers" / "init" / "init.s",)
+    assert init.recursive == {}
+    assert init.stack_pages_symbol is None
+    assert server.stack_budget(init) == 9840
+
+
 def test_each_tryst_server_panics_through_its_own_host():
     # One symbol table for the image: by its bare name, one server's panic
     # would jump to another's tryst_panic, an address where its own process
     # has other code.
     tryst = [s for s in server.SERVERS.values() if isinstance(s, server.TrystServer)]
-    assert {s.name for s in tryst} == {"fsd", "diskd", "netd", "piped", "consd"}
+    assert {s.name for s in tryst} == {"fsd", "diskd", "netd", "piped", "consd", "init"}
     for s in tryst:
         text = s.out.read_text()  # conftest built it
         assert f"call  {s.prefix}tryst_panic\n" in text

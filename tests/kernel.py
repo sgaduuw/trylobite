@@ -790,7 +790,7 @@ def bin_disk(
     and of sbin/ in /sbin, as the shell expects, and these text files in
     /: (path, blocks). Each
     source in programs is built and goes in /bin too. etc_init, if given,
-    is /etc/init, what init starts (servers/init/init.s); without it init starts
+    is /etc/init, what init starts (tryst/init); without it init starts
     every server. users puts the repository's etc/passwd, etc/group and
     etc/shadow (mode 600) in /etc too, with the lines of passwd and group
     added to the first two and a hash of each user's password of

@@ -249,10 +249,10 @@ Roughly in order. Each pays off on its own before the next starts.
       `printenv`, `spin`, `uname` and `upper`. With the heap came
       `sort` and `ls`, and `grep`
       ([Programs in Tryst: grep, sort and ls](decisions/2026-12-23-programs-in-tryst-grep-sort-and-ls.md)).
-      The other programs are to come, and so are the
-      servers: the IP server from its Rust, and `init` from its
-      assembly (#226), as the disk, network, pipe and console servers
-      have (`tryst/diskd`, `tryst/netd`, `tryst/piped`, `tryst/consd`).
+      The other programs are to come, and so is the
+      IP server, from its Rust (#226). The other servers and `init` have
+      come from their assembly (`tryst/diskd`, `tryst/netd`,
+      `tryst/piped`, `tryst/consd`, `tryst/init`).
    4. **Kernel features:** named sections, signed pointers, the
       remaining `detrytus.*` builtins. The kernel moves.
    5. **The compiler in itself.** Tryst's compiler is ported to Tryst

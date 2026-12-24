@@ -472,7 +472,7 @@ pub fn ptbr(root: Word, s: Proc) -> Word {
 
 /// Spawn init, program 0, at boot (kernel/entry.s): 1 if it started. It
 /// has no arguments, so where others have argc, in a0, it has `how`: what
-/// the boot ROM left in a2, 1 for single-user (servers/init/init.s).
+/// the boot ROM left in a2, 1 for single-user (tryst/init).
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_spawn_init(how: Word) -> i32 {
     write::next_slot(kdata::procs_base() as isize as Word); // spawn starts with slot 0

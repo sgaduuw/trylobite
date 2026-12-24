@@ -1632,10 +1632,11 @@ learns how much went in and writes the rest then.
 
 ## The shell
 
-Program 0 of the `shell.s` build is `servers/init/init.s`. It starts the
-console, disk and file servers in that order, waiting for each to
-register its name before the next, then reads **`/etc/init`**, which
-says what else to start, then starts that, then the shell, `/bin/sh`
+Program 0 of the `shell.s` build is init (`tryst/init`, started by
+`servers/init/init.s`). It starts the console, disk and file servers in
+that order, waiting for each to register its name before the next, then
+reads **`/etc/init`**, which says what else to start, then starts that,
+then the shell, `/bin/sh`
 (`bin/sh/main.tst`), through the file server as it starts the programs of
 `/etc/init`, and then waits in `receive` for its children to end.
 
@@ -1667,9 +1668,9 @@ starts with `#`, says nothing. A line names either
   `sbin/logd` serves `/dev/log`.
 
 Init reads all of it, a piece at a time, and keeps the words of the
-lines that say something, at most 729 characters of them (`INIT_TAB`;
+lines that say something, at most 729 characters of them (`MOST` in `tryst/init/table.tst`;
 `init: /etc/init: too long, leaving out the rest from /bin/x` past
-that), and at most 9 programs (`INIT_PROGS`), and says on the
+that), and at most 9 programs (`PROGRAMS`), and says on the
 kernel's log a line it cannot follow (`init: /etc/init: no server named www`, `init: cannot
 start /bin/nothing`). Without `/etc/init`, or without a file server to
 read it, init starts every server and no program, so a disk with no
@@ -1730,7 +1731,7 @@ Then, once any single-user shell is done:
   sends with `KILL_ANY`. Without that a restarted `svcd` would start a
   second copy of every service beside the first.
 - Each server, program and the shell is started again at most 3 times
-  (`INIT_RETRIES`). Then init gives up on it (`init: disk ended too
+  (`RETRIES`). Then init gives up on it (`init: disk ended too
   often, giving up on it`): a server stays down with what needs it, and
   the shell runs without them; giving up on the shell, init exits with
   code 1. Init exits with code 1 too when it cannot start the shell at
