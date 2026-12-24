@@ -234,8 +234,11 @@ endif
 $(FSD_TRYST): $(wildcard tryst/fsd/*.tst) $(TRYST_SOURCES) $(TRYST_LAYOUT) tools/server.py detrytus.rev
 	tools/server.py --server fsd$(if $(FSD_CHECKS), --checks) -o $@
 
+# The kernel calls the Tryst servers share, a crate their sections name.
+TRYST_TRYSRV := tryst/trysrv/lib.tst
+
 # The disk server: tryst/diskd as a section of the kernel image.
-$(DISKD_TRYST): $(wildcard tryst/diskd/*.tst) $(TRYST_LAYOUT) tools/server.py detrytus.rev
+$(DISKD_TRYST): $(wildcard tryst/diskd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) tools/server.py detrytus.rev
 	tools/server.py --server diskd -o $@
 
 # The disk server's tests (tryst/diskd/tests.tst): the modules that need
@@ -247,7 +250,7 @@ $(TRYST_DISKD_TESTS): $(wildcard tryst/diskd/*.tst) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test tryst/diskd/tests.tst --crate layout=$(TRYST_LAYOUT) -o $@
 
 # The network server: tryst/netd as a section of the kernel image.
-$(NETD_TRYST): $(wildcard tryst/netd/*.tst) $(TRYST_LAYOUT) tools/server.py detrytus.rev
+$(NETD_TRYST): $(wildcard tryst/netd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) tools/server.py detrytus.rev
 	tools/server.py --server netd -o $@
 
 # The network server's tests (tryst/netd/tests.tst), as the disk server's.

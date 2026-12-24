@@ -112,6 +112,13 @@ class TrystServer(Server):
 # servers/, and the IP server its crate.
 SERVERS_DIR = ROOT / "servers"
 
+# What a server names that needs no filesystem: include/layout.s's numbers,
+# and the kernel calls the servers share.
+SERVER_CRATES = {
+    "layout": Path("tryst/tryfs/layout.tst"),
+    "trysrv": Path("tryst/trysrv/lib.tst"),
+}
+
 SERVERS: dict[str, RustServer | TrystServer] = {
     # servers/fsd/fsd.s includes fs_sum.s, fs_find.s, fs_tryst.s (the host's
     # tryst_panic and system call) and fs_tcopy.s (the copy and fill).
@@ -137,7 +144,7 @@ SERVERS: dict[str, RustServer | TrystServer] = {
         name="diskd",
         root=Path("tryst/diskd/lib.tst"),
         out=SERVERS_DIR / "diskd" / "diskd-tryst.s",
-        crates={"layout": Path("tryst/tryfs/layout.tst")},
+        crates=SERVER_CRATES,
         entry="dk$diskd_main",
         prefix="dk$",
         asm=(SERVERS_DIR / "diskd" / "diskd.s",),
@@ -149,7 +156,7 @@ SERVERS: dict[str, RustServer | TrystServer] = {
         name="netd",
         root=Path("tryst/netd/lib.tst"),
         out=SERVERS_DIR / "netd" / "netd-tryst.s",
-        crates={"layout": Path("tryst/tryfs/layout.tst")},
+        crates=SERVER_CRATES,
         entry="nt$netd_main",
         prefix="nt$",
         asm=(SERVERS_DIR / "netd" / "netd.s",),

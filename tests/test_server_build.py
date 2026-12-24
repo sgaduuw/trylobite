@@ -29,7 +29,10 @@ def test_the_disk_server_is_described():
     diskd = server.SERVERS["diskd"]
     assert isinstance(diskd, server.TrystServer)
     assert diskd.root == Path("tryst/diskd/lib.tst")
-    assert diskd.crates == {"layout": Path("tryst/tryfs/layout.tst")}
+    assert diskd.crates == {
+        "layout": Path("tryst/tryfs/layout.tst"),
+        "trysrv": Path("tryst/trysrv/lib.tst"),
+    }
     assert diskd.out == server.ROOT / "servers" / "diskd" / "diskd-tryst.s"
     assert (diskd.entry, diskd.prefix) == ("dk$diskd_main", "dk$")
     assert diskd.asm == (server.ROOT / "servers" / "diskd" / "diskd.s",)
@@ -43,7 +46,10 @@ def test_the_network_server_is_described():
     netd = server.SERVERS["netd"]
     assert isinstance(netd, server.TrystServer)
     assert netd.root == Path("tryst/netd/lib.tst")
-    assert netd.crates == {"layout": Path("tryst/tryfs/layout.tst")}
+    assert netd.crates == {
+        "layout": Path("tryst/tryfs/layout.tst"),
+        "trysrv": Path("tryst/trysrv/lib.tst"),
+    }
     assert netd.out == server.ROOT / "servers" / "netd" / "netd-tryst.s"
     assert (netd.entry, netd.prefix) == ("nt$netd_main", "nt$")
     assert netd.asm == (server.ROOT / "servers" / "netd" / "netd.s",)
