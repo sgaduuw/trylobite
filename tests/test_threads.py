@@ -249,6 +249,40 @@ worker: li    a0, SYS_FUTEX
     assert "deadlock" in result.console
 
 
+def test_a_process_asleep_on_a_futex_alone_is_a_deadlock():
+    # Nobody is in join here, which would be a deadlock by itself.
+    init = f"""
+        li    t0, {SHARED}
+        sw    zero, 0(t0)
+        li    a0, SYS_FUTEX
+        li    a1, {SHARED} - 1
+        li    a2, FUTEX_WAIT
+        li    a3, 0
+        sys
+        {exit_with("a0")}
+"""
+    result = run(init)
+    assert result.exit_code == 1, result.console
+    assert "deadlock" in result.console
+
+
+def test_joining_a_thread_that_never_ends_is_a_deadlock():
+    # The joined thread sleeps in receive, which waits for nothing by
+    # itself: only the thread in join says that something is stuck.
+    init = f"""
+        {thread("server")}
+        mv    s1, a0
+        {join("s1")}
+        {exit_with("a0")}
+server: li    a0, SYS_RECEIVE
+        sys
+        j     server
+"""
+    result = run(init)
+    assert result.exit_code == 1, result.console
+    assert "deadlock" in result.console
+
+
 def test_exit_in_any_thread_ends_the_whole_process():
     # Program 1's thread exits with 9 while the first thread spins for
     # ever: the parent's wait reports 9, and every slot is free.

@@ -140,6 +140,26 @@ def test_a_refused_send_leaves_no_interrupt_behind():
     assert result.exit_code is not None, "the machine never stopped"
 
 
+def test_an_ended_child_does_not_keep_the_machine_on_beside_an_armed_device():
+    # The listener arms the device and then all sleep in receive, but for a
+    # child that has ended and whose parent never asks how: it waits for
+    # nothing, so nobody is left to serve and the machine stops.
+    receive_for_ever = """
+1:      li    a0, SYS_RECEIVE
+        sys
+        j     1b
+"""
+    result = run(
+        f"{start(1)}\n{start(2)}\n{receive_for_ever}",
+        f"{net_call('NT_LISTEN')}\n{receive_for_ever}",
+        exit_with("zero"),
+        max_steps=1_000_000,
+    )
+    # Process 1 is the network server, 2 the listener.
+    assert "process 3 exited with code 0" in result.console, result.console
+    assert result.exit_code == 0, result.console[-300:]
+
+
 def test_a_frame_nobody_takes_leaves_the_device_unarmed():
     # The listener is told of the frame and does not take it: the server
     # waits for a reader now, not for the device.
