@@ -646,6 +646,7 @@ def test_tar_splits_a_long_name(shell):
         (300, "record", None),
         (512 + 100, "record", 100),
         (512 + 1024, "member", 1024),
+        (512 + 3010, "record", 3000),  # in its padding
     ],
 )
 def test_tar_says_an_archive_is_cut_short(shell, cut, why, kept):
@@ -676,6 +677,12 @@ def test_tar_takes_only_the_paths_asked_for(shell):
     fs = Filesystem.load(on[0])
     assert fs.read("docs/a") == "a"
     assert fs.lookup("docs/ab") is None
+
+
+def test_tar_does_one_thing_at_a_time(shell):
+    on = with_archive(ustar(("f", b"f")))
+    assert output(shell, "tar txf a.tar", on).startswith("usage: tar ")
+    assert Filesystem.load(on[0]).lookup("f") is None
 
 
 def test_tar_drops_a_leading_slash(shell):
