@@ -10,7 +10,7 @@ import tarfile
 import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
-from tools.fs import Filesystem
+from tools.fs import Filesystem, L
 
 FRUIT = "pear 3\napple 10\nfig 2\nApple 7\npear 3\nbanana -1\n"
 TABLE = "b:2:x\na:10:y\nc:1:x\n"
@@ -521,12 +521,9 @@ def test_tar_reads_base_256_numbers(shell):
     raw[124:136] = b"\x80" + (3).to_bytes(11, "big")  # the size, in base 256
     raw[148:156] = b" " * 8
     raw[148:156] = b"%06o\0 " % sum(raw[:512])
-    disk = bin_disk()
-    fs = Filesystem.load(disk[0])
-    fs.write_trytes("big.tar", list(raw))
-    fs.save(disk[0])
-    out = said(shell, "tar tvf big.tar\ntar xf big.tar\n", disk)
-    assert out == "$ tar tvf big.tar\n-        3 big\n$ tar xf big.tar\n$ \n"
+    disk = with_archive(list(raw))
+    out = said(shell, "tar tvf a.tar\ntar xf a.tar\n", disk)
+    assert out == "$ tar tvf a.tar\n-        3 big\n$ tar xf a.tar\n$ \n"
     fs = Filesystem.load(disk[0])
     assert fs.read("big") == "abc"
     assert fs.stat("big").mtime.secs == 2**34
@@ -556,34 +553,17 @@ def test_tar_refuses_a_base_256_size_past_a_word(shell):
     raw[124:136] = b"\x80\x01" + bytes(10)  # 2**80, more than a word holds
     raw[148:156] = b" " * 8
     raw[148:156] = b"%06o\0 " % sum(raw[:512])
-    disk = bin_disk()
-    fs = Filesystem.load(disk[0])
-    fs.write_trytes("huge.tar", list(raw))
-    fs.save(disk[0])
-    out = said(shell, "tar tf huge.tar\n", disk)
-    assert (
-        out == "$ tar tf huge.tar\ntar: huge.tar: not a tar archive\nsh: exit 2\n$ \n"
-    )
+    disk = with_archive(list(raw))
+    out = said(shell, "tar tf a.tar\n", disk)
+    assert out == "$ tar tf a.tar\ntar: a.tar: not a tar archive\nsh: exit 2\n$ \n"
 
 
 def test_tar_takes_an_archive_python_made(shell):
-    made = io.BytesIO()
-    with tarfile.open(fileobj=made, mode="w", format=tarfile.USTAR_FORMAT) as tar:
-        for name, data in [("t/one", b"1\n"), ("t/deep/two", b"2" * 700)]:
-            info = tarfile.TarInfo(name)
-            info.size = len(data)
-            tar.addfile(info, io.BytesIO(data))
-        info = tarfile.TarInfo("../escape")
-        info.size = 1
-        tar.addfile(info, io.BytesIO(b"!"))
-    disk = bin_disk()
-    fs = Filesystem.load(disk[0])
-    fs.write_trytes("py.tar", list(made.getvalue()))
-    fs.save(disk[0])
-    out = said(shell, "tar xf py.tar\n", disk)
-    assert out == (
-        "$ tar xf py.tar\ntar: ../escape: member name contains '..'\nsh: exit 2\n$ \n"
+    disk = with_archive(
+        ustar(("t/one", b"1\n"), ("t/deep/two", b"2" * 700), ("../escape", b"!"))
     )
+    out = output(shell, "tar xf a.tar", disk)
+    assert out == "tar: ../escape: member name contains '..'\nsh: exit 2\n"
     fs = Filesystem.load(disk[0])
     assert fs.read("t/one") == "1\n"
     assert fs.read("t/deep/two") == "2" * 700
@@ -602,3 +582,267 @@ def test_tar_leaves_out_the_archive_and_complains(shell):
         "$ tar q\nusage: tar -c|-t|-x [-v] [-f ARCHIVE] [PATH]...\nsh: exit 2\n"
         "$ tar xf gone\ntar: gone: no such file or directory\nsh: exit 2\n$ \n"
     )
+
+
+def ustar(*members, **fields) -> list[int]:
+    """The trytes of an archive Python makes: (name, data) each, or a name
+    alone for a directory, with the header's `fields` for all."""
+    made = io.BytesIO()
+    with tarfile.open(fileobj=made, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        for member in members:
+            name, data = (member, None) if isinstance(member, str) else member
+            info = tarfile.TarInfo(name)
+            info.type = tarfile.DIRTYPE if data is None else tarfile.REGTYPE
+            info.size = len(data or b"")
+            for field, value in fields.items():
+                setattr(info, field, value)
+            tar.addfile(info, io.BytesIO(data or b""))
+    return list(made.getvalue())
+
+
+def with_archive(trytes: list[int], **disk_of):
+    disk = bin_disk(**disk_of)
+    fs = Filesystem.load(disk[0])
+    fs.write_trytes("a.tar", trytes)
+    fs.save(disk[0])
+    return disk
+
+
+@pytest.mark.parametrize("size", [0, 1, 511, 512, 513, 6143, 6144, 6145, 13000])
+def test_tar_keeps_a_file_of_any_size_whole(shell, size):
+    # It moves 12 records, 6,144 trytes, at a time.
+    text = "".join(chr(ord("a") + n % 26) for n in range(size))
+    on = bin_disk(big=text)
+    said(shell, "tar cf a.tar big\nmkdir x\ncd x\ntar xf ../a.tar\n", on)
+    fs = Filesystem.load(on[0])
+    with archive(fs, "a.tar") as tar:
+        assert tar.extractfile("big").read() == text.encode()
+    assert len(fs.read_trytes("a.tar")) == 512 * (1 + -(-size // 512) + 2)
+    assert fs.read("x/big") == text
+
+
+def test_tar_splits_a_long_name(shell):
+    part = "n" * 27
+    on = bin_disk()
+    fs = Filesystem.load(on[0])
+    path = ""
+    for depth in range(5):
+        path = f"{path}/{part}".lstrip("/")
+        fs.mkdir(path)
+        fs.write(f"{path}/f{depth}", f"{depth}\n")
+    fs.save(on[0])
+    typed = f"tar cf a.tar {part}\nmkdir x\ncd x\ntar xf ../a.tar\n"
+    out = said(shell, typed, on)
+    assert "tar:" not in out
+    fs = Filesystem.load(on[0])
+    with archive(fs, "a.tar") as tar:
+        assert tar.extractfile(f"{path}/f4").read() == b"4\n"
+    assert fs.read(f"x/{path}/f4") == "4\n"
+
+
+@pytest.mark.parametrize(
+    ("cut", "why", "kept"),
+    [
+        (300, "record", None),
+        (512 + 100, "record", 100),
+        (512 + 1024, "member", 1024),
+        (512 + 3010, "record", 3000),  # in its padding
+    ],
+)
+def test_tar_says_an_archive_is_cut_short(shell, cut, why, kept):
+    # What there was of the member it ends in is taken out.
+    on = with_archive(ustar(("f", b"x" * 3000))[:cut])
+    out = output(shell, "tar xf a.tar", on)
+    assert out == f"tar: a.tar: the archive ends inside a {why}\nsh: exit 2\n"
+    fs = Filesystem.load(on[0])
+    if kept is None:
+        assert fs.lookup("f") is None
+    else:
+        assert fs.read("f") == "x" * kept
+
+
+def test_tar_refuses_a_header_whose_checksum_is_wrong(shell):
+    trytes = ustar(("one", b"1"), ("two", b"2"))
+    trytes[1024] = ord("T")
+    out = output(shell, "tar tf a.tar", with_archive(trytes))
+    assert out == "one\ntar: a.tar: a header's checksum is wrong\nsh: exit 2\n"
+
+
+def test_tar_takes_only_the_paths_asked_for(shell):
+    # do and docs/a are the starts of names, not directories that hold them.
+    members = ustar("docs", ("docs/a", b"a"), ("docs/ab", b"ab"), ("do", b"o"))
+    on = with_archive(members)
+    out = output(shell, "tar xvf a.tar docs/a/ do nothing", on)
+    assert out == "docs/a\ndo\n"
+    fs = Filesystem.load(on[0])
+    assert fs.read("docs/a") == "a"
+    assert fs.lookup("docs/ab") is None
+
+
+def test_tar_does_one_thing_at_a_time(shell):
+    on = with_archive(ustar(("f", b"f")))
+    assert output(shell, "tar txf a.tar", on).startswith("usage: tar ")
+    assert Filesystem.load(on[0]).lookup("f") is None
+
+
+def test_tar_drops_a_leading_slash(shell):
+    on = with_archive(ustar(("//x/y", b"y")))
+    out = output(shell, "mkdir o; cd o; tar xvf ../a.tar; tar cvf b.tar //o/x/", on)
+    assert out == "x/y\no/x/\no/x/y\n"
+    fs = Filesystem.load(on[0])
+    assert fs.read("o/x/y") == "y" and fs.lookup("x") is None
+
+
+def test_tar_skips_what_is_no_file_or_directory(shell):
+    trytes = ustar(("link", b""), type=tarfile.SYMTYPE)[:512] + ustar(("f", b"f"))
+    on = with_archive(trytes)
+    out = output(shell, "tar xf a.tar", on)
+    assert out == "tar: link: not a file or directory; skipped\nsh: exit 2\n"
+    fs = Filesystem.load(on[0])
+    assert fs.read("f") == "f" and fs.lookup("link") is None
+
+
+def test_tar_reads_the_headers_of_an_old_tar(shell):
+    # No type but a 0: a directory is a name that ends with /.
+    trytes = ustar("d", ("d/f", b"f"))
+    for at in (0, 512):
+        trytes[at + 156] = 0
+        trytes[at + 148 : at + 156] = b" " * 8
+        trytes[at + 148 : at + 156] = b"%06o\0 " % sum(trytes[at : at + 512])
+    on = with_archive(trytes)
+    assert output(shell, "tar xf a.tar; ls d", on) == "1 f\n"
+
+
+def test_tar_goes_on_past_what_it_cannot_read(shell):
+    out = said(shell, "tar cvf a.tar gone docs\ntar cf b.tar\n", tree_disk())
+    assert out.startswith(
+        "$ tar cvf a.tar gone docs\ntar: gone: no such file or directory\ndocs/\n"
+    )
+    assert out.endswith(
+        "docs/sub/c.txt\nsh: exit 2\n$ tar cf b.tar\n"
+        "tar: refusing to make an empty archive\nsh: exit 2\n$ \n"
+    )
+
+
+def test_tar_says_names_on_standard_error_when_the_archive_is_its_output(shell):
+    on = tree_disk()
+    out = output(shell, "tar cv docs/a.txt > a.tar; tar t < a.tar", on)
+    assert out == "docs/a.txt\ndocs/a.txt\n"
+
+
+def test_tar_closes_each_file_and_directory(shell):
+    on = bin_disk()
+    fs = Filesystem.load(on[0])
+    for n in range(L["NDESC"] + 1):
+        fs.mkdir(f"d{n}")
+        fs.write(f"d{n}/f", "f")
+    fs.save(on[0])
+    typed = "tar cf a.tar d*\nmkdir x\ncd x\ntar xf ../a.tar\n"
+    out = said(shell, typed, on, max_steps=100_000_000)
+    assert "tar:" not in out
+    assert Filesystem.load(on[0]).read(f"x/d{L['NDESC']}/f") == "f"
+
+
+def test_tar_lists_a_member_before_the_next_one_comes(shell):
+    # The archive has no end yet: tar waits for its next header.
+    on = with_archive(ustar(("one", b"1"))[:1024])
+    typed = "sh -c 'cat a.tar; sleep 20000000; echo late >&2' | tar t"
+    assert output(shell, typed, on) == "one\nlate\n"
+
+
+def test_tar_gives_a_directory_its_mode_and_time_back(shell):
+    on = with_archive(ustar("d", mode=0o701, mtime=12345))
+    assert output(shell, "tar xf a.tar", on) == ""
+    d = Filesystem.load(on[0]).stat("d")
+    assert (d.mode % 0o1000, d.mtime.secs) == (0o701, 12345)
+
+
+def test_tar_keeps_the_checksum_of_a_name_past_latin_1_in_its_field(shell):
+    # 81 trytes of 8,364 are past the 262,143 its six digits hold.
+    name = "/".join(["\u20ac" * 27] * 3)
+    on = bin_disk()
+    fs = Filesystem.load(on[0])
+    fs.mkdir(name[:27])
+    fs.mkdir(name[:55])
+    fs.write(name, "x\n")
+    fs.save(on[0])
+    out = said(shell, "tar cf a.tar \u20ac*\ntar tf a.tar\n", on)
+    assert out.endswith(f"$ tar tf a.tar\n{name[:28]}\n{name[:56]}\n{name}\n$ \n")
+
+
+def test_tar_says_a_write_that_fails_and_goes_on(shell):
+    on = with_archive(
+        ustar(("big", b"b" * 19_000), ("small", b"s")),
+        programs=(ROOT / "tests/fill.rs",),
+    )
+    typed = "touch big small\nfill /fill\ntar xvf a.tar\n"
+    assert said(shell, typed, on).endswith(
+        "big\ntar: big: no space left\nsmall\nsh: exit 2\n$ \n"
+    )
+    assert Filesystem.load(on[0]).read("small") == "s"
+
+
+@pytest.mark.parametrize(
+    ("mode", "old", "got"),
+    [
+        (b"0100600", "old", 0o600),
+        (b"0100666", None, 0o666),
+        (b"0104755", None, 0o4755),
+    ],
+)
+def test_tar_takes_the_permissions_of_a_mode_with_the_type_in_it(shell, mode, old, got):
+    # Some archivers put a file's type in its mode, above the permissions.
+    raw = ustar(("f", b"f"))
+    raw[100:108] = mode + b"\0"
+    raw[148:156] = b" " * 8
+    raw[148:156] = b"%06o\0 " % sum(raw[:512])
+    on = with_archive(raw)
+    if old:
+        fs = Filesystem.load(on[0])
+        fs.write("f", old)
+        fs.save(on[0])
+    assert output(shell, "tar xf a.tar", on) == ""
+    assert Filesystem.load(on[0]).stat("f").mode == got
+
+
+def test_tar_says_a_failed_write_of_a_member_cut_short(shell):
+    on = with_archive(
+        ustar(("big", b"b" * 19_000))[: 512 + 1024 * 9],
+        programs=(ROOT / "tests/fill.rs",),
+    )
+    out = said(shell, "touch big\nfill /fill\ntar xf a.tar\n", on)
+    assert out.endswith(
+        "tar: big: no space left\n"
+        "tar: a.tar: the archive ends inside a member\nsh: exit 2\n$ \n"
+    )
+
+
+def test_tar_gives_the_whole_mode_back(shell):
+    # Past what the umask lets a new file or directory have.
+    on = with_archive(ustar("d", ("f", b"f"), mode=0o4777))
+    assert output(shell, "tar xf a.tar", on) == ""
+    fs = Filesystem.load(on[0])
+    assert (fs.stat("d").mode, fs.stat("f").mode) == (0o4777, 0o4777)
+
+
+def test_tar_adds_setgid_only_to_a_directory_whose_header_has_none(shell):
+    on = with_archive(ustar("d", mode=0o2755)[:512] + ustar(("f", b"f"), mode=0o644))
+    typed = "mkdir o; chmod 2777 o; cd o; touch f; chmod 2755 f; tar xf ../a.tar"
+    assert output(shell, typed, on) == ""
+    fs = Filesystem.load(on[0])
+    assert (fs.stat("o/d").mode, fs.stat("o/f").mode) == (0o2755, 0o644)
+
+
+def test_tar_says_when_its_listing_cannot_be_written(shell):
+    names = [(f"{n:02}" + "n" * 97, b"") for n in range(60)]
+    on = with_archive(ustar(*names), programs=(ROOT / "tests/fill.rs",))
+    out = said(shell, "touch l\nfill /fill\ntar tf a.tar > l\n", on)
+    assert out.endswith("> l\ntar: a.tar: no space left\nsh: exit 2\n$ \n")
+
+
+@pytest.mark.parametrize("cut", [512 + 1024, None])
+def test_tar_gives_no_setuid_to_part_of_a_file(shell, cut):
+    on = with_archive(ustar(("f", b"x" * 3000), mode=0o4755)[:cut])
+    output(shell, "tar xf a.tar", on)
+    want = 0o755 if cut else 0o4755
+    assert Filesystem.load(on[0]).stat("f").mode == want

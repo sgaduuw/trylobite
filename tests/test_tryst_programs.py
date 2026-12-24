@@ -144,6 +144,7 @@ PORTED = (
     "bin/spin",
     "bin/stat",
     "bin/stty",
+    "bin/tar",
     "bin/tee",
     "bin/top",
     "bin/touch",
