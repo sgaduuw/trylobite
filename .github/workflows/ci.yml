@@ -57,20 +57,23 @@ jobs:
 
   # The port of crates/tryfs to Tryst, its tests carried from the Rust,
   # built by detrytus tryst and run on the emulator: minutes of emulated
-  # steps, so a job of its own beside `pytest`, its five test images and
-  # the panic programs run side by side (make -j), four at a time, one to
-  # each of the runner's processors.
+  # steps, so jobs of its own beside `pytest`: the Makefile's two halves
+  # of tryst-test, each one's images run side by side (make -j).
   tryst:
     needs: changes
     if: needs.changes.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [long, rest]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/detrytus
       - name: tryfs, fsd, diskd, netd and piped in Tryst
         # Each target's output held until it ends (GNU make 4), so the
         # images' runs do not interleave in the log.
-        run: make -j4 --output-sync=target tryst-test
+        run: make -j4 --output-sync=target tryst-test-${{ matrix.half }}
 
   # The file server built with its debug asserts (FSD_CHECKS, which the
   # Makefile and tests/conftest.py both read), which the shipped one leaves

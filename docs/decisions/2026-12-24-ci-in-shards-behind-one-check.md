@@ -40,5 +40,11 @@ choose its runner, so the way to a shorter run is less work in each job.
 - The steps that install detrytus, three copies and now needed in a
   fourth job, are one action, `.github/actions/detrytus`.
 
-`tryst` (6 to 13 minutes) is likely the longest job now. Its five images
-could go to two jobs; that waits for a measurement of each.
+**`tryst` in two halves.** In the first run of the above it was the last
+job by two minutes, 11 min 7 s of the run's 11 min 39 s. Building an image
+takes 2 to 7 s (an M3 Pro); the rest is emulated steps, 212 billion of
+them: 62 the sweeps, 43 the model, 40 each lib.tst's and the power cuts,
+27 the reserve. The sweeps and lib.tst's are one job (102) and all the
+rest the other (110), which the Makefile makes by leaving those two out,
+so that a new target runs without being added to a list. No split makes
+the job shorter than the sweeps' image, which is one run.
