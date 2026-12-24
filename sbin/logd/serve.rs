@@ -3,6 +3,7 @@
 //! here calls the file or the console server.
 
 use crate::shared::{self, Shared};
+use core::sync::atomic::{AtomicBool, Ordering};
 use trylog::{Piece, Queue, Splitter};
 use trynum::{DWord, Word};
 use trystd::prelude::*;
@@ -14,6 +15,16 @@ const PIECE: usize = 729;
 /// Ticks between two looks for files past their age: an hour, as an idle
 /// machine counts them.
 const SWEEP: DWord = DWord::new(3_600_000_000);
+
+/// SIGTERM came.
+static STOP: AtomicBool = AtomicBool::new(false);
+
+/// SIGTERM's handler. It may have cut in while this thread holds the lock,
+/// so it does no more than have `receive` return, now or when next called.
+pub fn stop(_: Word) {
+    STOP.store(true, Ordering::SeqCst);
+    sys::alarm_until(sys::ticks());
+}
 
 /// One open of /dev/log.
 struct Handle {
@@ -33,6 +44,15 @@ pub fn run(shared: &Shared, fs: Word) -> ! {
     handles.resize_with(index::NHANDLE, || None);
     sys::alarm_until(sys::ticks() + SWEEP);
     loop {
+        // After the alarm is set, here and below, so that one set over
+        // `stop`'s is seen here.
+        if STOP.swap(false, Ordering::SeqCst) {
+            // Writes from now on are refused, not taken and lost.
+            for i in 0..handles.len() {
+                close(shared, &mut handles, sys::len(i));
+            }
+            shared.stop();
+        }
         match sys::receive() {
             Received::Call { from, words: [op, by, ..], .. } if op == word::PASSED => {
                 let answer = if by == fs { open(&mut handles, from) } else { word::E_PERM };

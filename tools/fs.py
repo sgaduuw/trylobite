@@ -904,6 +904,7 @@ TRYST_CALLS = {
     "tryst_write": "tryst-write.s",
     "tst_sys2": "tryst-sys2.s",
     "tst_catch": "tryst-catch.s",
+    "tst_end_input": "tryst-end-input.s",
 }
 # The Rust it may call, translated for a program that calls one of its
 # `extern "C"` functions. Cryptography only, of which there is to be none of

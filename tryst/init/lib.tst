@@ -40,7 +40,9 @@
 // - Each program runs in a process group of its own, which its children
 //   join unless they choose another, and init ends a program with its
 //   group: when the shell exits, when a server ends, and when the program
-//   itself ends, before it is reaped or started again. A program that
+//   itself ends, before it is reaped or started again. One that init ends
+//   while it runs is sent SIGTERM first, and has a few seconds to save what
+//   it holds (sys::end_program). A program that
 //   starts others (sbin/svcd starts the services of /etc/svc.d) so takes
 //   them with it, rather than leaving them to run on as orphans beside the
 //   copies its next start makes.
@@ -363,12 +365,14 @@ impl Init {
         }
     }
 
-    // End each program that runs, with its group, and wait for it.
+    // End each program that runs, with its group, and wait for it: the last
+    // first, so that logd, which /etc/init names before what logs to it, has
+    // every line when it ends.
     fn stop_programs(inout self) {
-        for k in 0..self.named {
+        for left in 0..self.named {
+            let k = self.named - 1 - left;
             if self.programs[k].child.is_up() {
-                sys::kill_group(self.programs[k].child.pid);
-                sys::stop(self.programs[k].child.pid); // should it have left its group
+                sys::end_program(self.programs[k].child.pid);
                 self.programs[k].child.stopped();
             }
         }

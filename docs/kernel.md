@@ -1162,6 +1162,10 @@ reads keys straight from standard input and draws with ANSI sequences on
 standard output. Any process may name `NO_FOREGROUND`; `vi` does, so
 that a Ctrl-C reaches it as a key instead of ending it with a file
 unsaved, and the shell names the next program it runs as usual.
+When its input ends with changes not written, `vi` saves them beside the
+file, as `FILE.save` (`FILE.save.1` and on if that is there), which only
+its owner may read; `SIGTERM`, `SIGHUP` and `SIGPIPE` end its input
+(`signal::end_input`, `tryst/trystd`).
 
 **The console's size.** `iocall(fd, IO_WINSIZE)` on a console
 descriptor answers 0, with the terminal's rows and columns in the
@@ -1721,7 +1725,10 @@ Then, once any single-user shell is done:
   that faults or is killed is started again.
   Init ends the programs from `/etc/init` first, each with its process
   group (`killpg`), so that only servers are left: `svcd`'s services go
-  with it.
+  with it. The last named goes first, so `logd` goes after what logs to
+  it. Each is sent `SIGTERM`, and `SIGKILL` if any of its group is still
+  there about 3 seconds later (`end_program`, `tryst/init/sys.tst`): time
+  to save what it holds.
 - When a server ends, init ends what needs it (the file server needs the
   disk server, and the programs and the shell need them all, since they
   hold their process numbers and handles), then starts them again, the
@@ -2498,8 +2505,11 @@ been. So does it after the disk was full, or would not be written for
 another reason, which logd says once on the console when it begins. What
 logd itself has to say goes to the console and to its own log, `logd`.
 
-Lines still queued when the machine is powered off are lost. If logd
-faults or is killed init starts it again, but descriptors opened before that name the
+At `SIGTERM`, which init sends it when the shell exits, logd refuses more
+writes, writes every line it holds, unfinished ones too, and only then
+ends, by that signal, so that init starts it again if it was sent by hand.
+Lines still queued when the machine's power is cut, or when logd faults or
+gets `SIGKILL`, are lost. If logd ends init starts it again, but descriptors opened before that name the
 old one, and writes to them fail: a service is then not logged until it
 is started again (`svctl restart`).
 

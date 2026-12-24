@@ -38,9 +38,11 @@
 // resized window is filled, or 24 by 80 when the console does not know
 // it. The console gives each key as it is typed, without echo; the editor
 // also takes its foreground away, so a Ctrl-C is a key, which cancels,
-// instead of ending the editor with the file unsaved. Exit with 0, or
-// with 1 when the input ended with changes not written, or for a file
-// that cannot be read.
+// instead of ending the editor with the file unsaved. When the input ends
+// with changes not written, they are saved beside the file, as FILE.save
+// (vi.save without one); SIGTERM, SIGHUP and the screen going away
+// (SIGPIPE) end the input. Exit with 0, or with 1 when the input ended
+// with changes not written, or for a file that cannot be read.
 
 mod change;
 mod editor;
@@ -54,12 +56,19 @@ mod search;
 mod text;
 
 use editor::Editor;
+use layout::SIGHUP;
+use layout::SIGPIPE;
+use layout::SIGTERM;
 use screen::Screen;
 use trystd::console;
 use trystd::env;
 use trystd::error;
 use trystd::io;
 use trystd::keys::Input;
+use trystd::signal;
+
+// What ends the editor from outside.
+static ENDS: [Word; 3] = [SIGHUP, SIGPIPE, SIGTERM];
 
 pub fn run(argc: Word, argv: Word) -> Word {
     let args = env::args(argc, argv);
@@ -73,6 +82,9 @@ pub fn run(argc: Word, argv: Word) -> Word {
             error::complain("vi", args.at(1), e);
             return 1;
         }
+    }
+    for i in 0..ENDS.len() {
+        let _ = signal::end_input(ENDS[i]);
     }
     // Without a console server (input from a pipe) nobody has the
     // foreground.
@@ -89,11 +101,21 @@ pub fn run(argc: Word, argv: Word) -> Word {
         }
         screen.draw(inout ed);
     }
-    screen.end();
     ed.end_insert();
-    if !ed.quit && ed.changed {
-        io::eprint("vi: input ended, changes not written");
-        return 1;
+    if ed.quit || !ed.changed {
+        screen.end();
+        return 0;
     }
-    0
+    // Another of these must not close the file that is saved to, which may
+    // have standard input's number.
+    for i in 0..ENDS.len() {
+        let _ = signal::catch(ENDS[i]);
+    }
+    let saved = ed.rescue();
+    screen.end();
+    match saved {
+        Ok(name) => io::eprint(format("vi: input ended, changes saved in {}", name).as_str()),
+        Err(e) => error::complain("vi", "input ended, changes not saved", e),
+    }
+    1
 }

@@ -7,6 +7,7 @@
 
 use servers::COUNT;
 use layout::FD_NOINHERIT;
+use layout::E_NOPROC;
 use layout::FOR_SELF;
 use layout::FS_OPEN;
 use layout::FS_SPAWN;
@@ -18,6 +19,7 @@ use layout::PGRP_CHILDREN;
 use layout::PGRP_NEW;
 use layout::PGRP_SAME;
 use layout::SIGKILL;
+use layout::SIGTERM;
 use layout::SYS_CALL;
 use layout::SYS_CLOSE;
 use layout::SYS_DUP2;
@@ -36,6 +38,14 @@ use layout::SYS_WAIT;
 // System call `n` with its a1 to a3: its a0, and its a1 and a2 in the two
 // words at `out`.
 extern fn init_sys(n: Word, a: Word, b: Word, c: Word, out: *mut Word) -> Word;
+
+// Sleep for `ticks` of the clock, microseconds.
+extern fn init_nap(ticks: Word);
+
+// How long a program that catches SIGTERM has to end, as naps: 3 seconds,
+// what svcd gives a service.
+const NAP: Word = 10000;
+const NAPS: Word = 300;
 
 // The program of the image that each server is, in the order of
 // servers.tst, and last the shell's, or 0 for the one on the disk. Numbers
@@ -161,11 +171,36 @@ pub fn stop(pid: Word) {
     wait(pid);
 }
 
-// End every process of the group child `pid` leads. KILL_ANY, since those
-// whose parent has ended are no descendants of init's any more.
+// End every process of the group child `pid` leads.
 pub fn kill_group(pid: Word) {
+    signal(SYS_KILLPG, pid, SIGKILL);
+}
+
+// Send signal `sig`, 0 for none, to process (SYS_KILL) or group
+// (SYS_KILLPG) `pid`: E_NOPROC when it has ended, or all of it has.
+// KILL_ANY, since those whose parent has ended are no descendants of init's
+// any more.
+fn signal(call: Word, pid: Word, sig: Word) -> Word {
     // SAFETY: names no memory.
-    unsafe { builtin::sys(SYS_KILLPG, pid, KILL_ANY, SIGKILL) };
+    unsafe { builtin::sys(call, pid, KILL_ANY, sig) }
+}
+
+// Ask child `pid` and its group to end, which one that catches SIGTERM does
+// once it has saved what it holds (sbin/logd), and end what is left after a
+// while. Waited for with naps and not receive, which would take the notice
+// of another child's end.
+pub fn end_program(pid: Word) {
+    signal(SYS_KILLPG, pid, SIGTERM);
+    signal(SYS_KILL, pid, SIGTERM); // should it have left its group
+    for _ in 0..NAPS {
+        if signal(SYS_KILLPG, pid, 0) == E_NOPROC && signal(SYS_KILL, pid, 0) == E_NOPROC {
+            break;
+        }
+        // SAFETY: names no memory.
+        unsafe { init_nap(NAP) };
+    }
+    kill_group(pid);
+    stop(pid);
 }
 
 // Print `s`, a string that ends with 0, on the kernel's log.

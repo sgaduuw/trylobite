@@ -39,6 +39,8 @@ struct State {
     next: usize,
     /// Whether it is time to delete by age.
     sweep: bool,
+    /// Whether to end once every line is written.
+    stop: bool,
 }
 
 pub struct Shared {
@@ -53,6 +55,8 @@ pub enum Work {
     /// Write the lines `next` put in its batch.
     Lines { log: usize, name: String, rules: Rules, trouble: Trouble },
     Sweep,
+    /// No line waits, and none will: end.
+    Stop,
 }
 
 /// This moment, for a line `process` wrote.
@@ -64,7 +68,7 @@ pub fn origin(process: Word) -> Origin {
 impl Shared {
     pub fn new(defaults: Rules) -> Shared {
         let own = Log { name: String::from(trylog::OWN), rules: Rules { console: true, ..defaults }, queue: Queue::default(), trouble: Trouble::default() };
-        let state = State { logs: Vec::from([own]), next: OWN, sweep: false };
+        let state = State { logs: Vec::from([own]), next: OWN, sweep: false, stop: false };
         Shared { state: Mutex::new(state), work: Condvar::new(), defaults }
     }
 
@@ -136,6 +140,12 @@ impl Shared {
         self.work.notify_one();
     }
 
+    /// Have the writer end logd once it has written every line.
+    pub fn stop(&self) {
+        self.lock().stop = true;
+        self.work.notify_one();
+    }
+
     /// Wait for work. Lines are swapped into `batch`, which is empty, so
     /// the log has room again while they are written.
     pub fn next(&self, batch: &mut Queue) -> Work {
@@ -152,6 +162,9 @@ impl Shared {
                 let log = &mut state.logs[i];
                 core::mem::swap(&mut log.queue, batch);
                 return Work::Lines { log: i, name: log.name.clone(), rules: log.rules, trouble: log.trouble };
+            }
+            if state.stop {
+                return Work::Stop;
             }
             state = self.work.wait(state).unwrap_or_else(PoisonError::into_inner);
         }

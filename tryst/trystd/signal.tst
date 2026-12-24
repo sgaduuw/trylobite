@@ -134,3 +134,16 @@ pub fn catch(sig: Word) -> Result[(), Word] {
     let got = unsafe { tst_catch(sig) };
     if got < 0 { Err(got) } else { Ok(()) }
 }
+
+// lib/tryst-end-input.s: catch it, and close standard input.
+extern fn tst_end_input(sig: Word) -> Word;
+
+// Have signal `sig` end this program's standard input: from then on every
+// read of it fails, one that waits when the signal comes too. For a program
+// that has something to save before it ends, which it does where its input
+// ends. The number is free then, so catch(sig) before opening a file.
+pub fn end_input(sig: Word) -> Result[(), Word] {
+    // SAFETY: the entry it names closes a descriptor and goes back.
+    let got = unsafe { tst_end_input(sig) };
+    if got < 0 { Err(got) } else { Ok(()) }
+}

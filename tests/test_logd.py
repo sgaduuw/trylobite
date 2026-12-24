@@ -376,3 +376,28 @@ def test_a_handle_sets_the_rules_once(shell):
     )
     assert f"\nset 0\nset {L['E_INVAL']}\n" in console, console
     assert numbers(made, "once") == ["1", "current"]
+
+
+def test_what_is_queued_when_the_shell_exits_is_written(shell):
+    # No SETTLE: init asks logd to end, which it does with every line on
+    # the disk, the unfinished one of a program still running too.
+    _, made = run(
+        shell,
+        "logc open name:late part:tail sleep:3000 &\n"
+        "logc sleep:500 open name:last burst:60\n",
+    )
+    assert texts(made, "last") == ["b" * 79] * 60
+    assert texts(made, "late") == ["tail"]
+
+
+def test_a_killed_logd_writes_its_lines_and_is_started_again(shell):
+    console, made = run(
+        shell,
+        "logc open name:one burst:60\nlogc sleep:3000 bad &\nsleep 1000000\n"
+        "kill 4\nsleep 5000000\n"
+        f"logc open name:one say:after {SETTLE}\n",
+    )
+    # At once, not when some program next ends, as the second logc does.
+    before = console.partition("bad -")[0]  # the call's failure
+    assert "init: /sbin/logd ended, starting it again\n" in before
+    assert texts(made, "one") == ["b" * 79] * 60 + ["after"]

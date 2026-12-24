@@ -10,6 +10,8 @@
 //! or console server; a second one (store) writes them. What they share
 //! is in `shared`. init starts logd from /etc/init's `device log
 //! /sbin/logd`, with the grant for the name.
+//!
+//! SIGTERM has it write every line it holds, then ends it.
 #![no_std]
 
 mod serve;
@@ -20,6 +22,7 @@ use shared::Shared;
 use trynum::Word;
 use trystd::prelude::*;
 use trystd::sys::index;
+use trystd::signal::{self, Handler, SigSet};
 use trystd::{device, thread};
 
 trystd::main!(run);
@@ -47,6 +50,11 @@ fn run() -> io::Result<()> {
     }
     // Root's alone: whoever opens it may write into any log.
     let fs = device::register(Word::new(0o600))?;
+    // Taken in this thread alone, whose alarm it sets: the writer starts
+    // with it blocked, and it is let in here once it is caught.
+    let before = signal::block(SigSet::empty().with(trystd::sys::word::SIGTERM))?;
     drop(thread::Builder::new().spawn(|| store::run(shared))?);
+    signal::signal(trystd::sys::word::SIGTERM, Handler::Catch(serve::stop))?;
+    signal::set_mask(before)?;
     serve::run(shared, fs)
 }

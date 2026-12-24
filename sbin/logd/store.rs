@@ -7,6 +7,8 @@ use trynum::Word;
 use trystd::fs::{DirBuilder, File, OpenOptions};
 use trystd::prelude::*;
 use trystd::process;
+use trystd::signal::{self, Handler};
+use trystd::sys::word::SIGTERM;
 use trystd::time::{SystemTime, Utc};
 
 const ROOT: &str = "/var/log";
@@ -25,6 +27,7 @@ pub fn run(shared: &Shared) {
     loop {
         match shared.next(&mut batch) {
             Work::Sweep => sweep_all(shared),
+            Work::Stop => end(),
             Work::Lines { log, name, rules, mut trouble } => {
                 if rules.console {
                     to_console(&batch, &mut text);
@@ -35,6 +38,14 @@ pub fn run(shared: &Shared) {
             }
         }
     }
+}
+
+/// End logd by the signal that asked for it: init starts a program again
+/// that was killed, and not one that exited.
+fn end() -> ! {
+    let _ = signal::signal(SIGTERM, Handler::Default);
+    let _ = signal::raise(SIGTERM);
+    process::exit(Word::ONE) // not reached: the other thread lets it in
 }
 
 /// The lines as they were written, with no stamp.
