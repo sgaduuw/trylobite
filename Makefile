@@ -260,9 +260,9 @@ $(TRYST_NETD_TESTS): $(wildcard tryst/netd/*.tst) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test tryst/netd/tests.tst --crate layout=$(TRYST_LAYOUT) -o $@
 
 # The octet crate's tests (tryst/octets): fields, the 32-bit value and
-# the checksum; its panic_*.tst programs run with tryfs's (tryst-run-panics).
-# the checksum. 9,305,315 steps, 2026-12-24, most of them the round trip
-# of every two-octet field and the checksum against RFC 1071's sum.
+# the checksum. 9,311,530 steps, 2026-12-24, most of them the round trip
+# of every two-octet field and the checksum against RFC 1071's sum. Its
+# panic_*.tst programs run with tryfs's (tryst-run-panics).
 TRYST_OCTETS_TESTS := tryst/octets/tests.dti
 TRYST_OCTETS_STEPS := 11200000
 
