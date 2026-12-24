@@ -26,7 +26,6 @@ next_wake:  .word 0                    # ... and the earliest time one waits for
 next_wakeh: .word 0                    # low word and high (TIMEH_TICKS)
 clock_secs: .word 0                    # the time of day's offset from the real-time
 clock_us:   .word 0                    # clock: seconds, then 0..999,999 µs (SYS_STEPCLOCK)
-nready:     .word 0                    # how many processes are ST_READY (rk_pick)
 
 klock:  .word 0                        # the kernel lock: 1 while a hart holds it
 idle_harts: .words NHART               # 1: the hart waits for work, by index
@@ -47,10 +46,10 @@ seen_at:   .word 0                     # NHART * NPROC words: the epoch each
                                        # hart last flushed, by slot
 sleep_at:  .word 0                     # NPROC words: the sleepers' list, the
                                        # processes that sleep or have an alarm
-                                       # (sched.rs), nsleep of them
+                                       # (sched.tst), nsleep of them
 nsleep:    .word 0
 run_at:    .word 0                     # NPROC words: the run queue, a ring of
-                                       # the ready, oldest first (sched.rs),
+                                       # the ready, oldest first (sched.tst),
 run_head:  .word 0                     # its oldest's index
 nrun:      .word 0                     # and how many it holds
 
@@ -64,7 +63,7 @@ hart_ran:   .words NHART               # the time it last resumed a process, 0
 hart_waits: .words NHART               # the time it began to wait for work, 0
                                        # while not idle (kernel/sched.s)
 booted:     .word 0                    # the real-time clock at boot, Unix seconds
-load_avg:   .words 3                   # load averages, LOAD_ONE a process (sched.rs)
+load_avg:   .words 3                   # load averages, LOAD_ONE a process (sched.tst)
 next_load:  .word 0                    # when the next sample is due, low word
 next_loadh: .word 0                    # and high
 down:       .word 0                    # 0, or how far shutting down has come once
@@ -122,6 +121,7 @@ msg_needs:    .string " pages of RAM, the kernel needs "
 msg_badimage: .string "trylobite: program image "
 msg_badpages: .string " has a bad size word: "
 msg_rpanic:   .string "trylobite: panic in the kernel's Rust\n"
+msg_tpanic:   .string "trylobite: panic in the kernel: "
 msg_hart:     .string "trylobite: hart "
 msg_joined:   .string " joined\n"
 msg_left:     .string " left\n"

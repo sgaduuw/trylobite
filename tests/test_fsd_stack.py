@@ -9,8 +9,9 @@ import pytest
 from tests.test_files import disk, open_, report, run, said, string
 from tests.test_files_rename import rename
 from tools import fs, server
+from tools.build import BuildError
 from tools.fs import PAGE, Filesystem
-from tools.kernel import BuildError
+from tools.stack import asm_leaf
 
 FSD = server.SERVERS["fsd"]
 
@@ -74,7 +75,7 @@ def test_the_build_fits_the_deepest_call_in_the_stack_mapped_at_boot():
     # Down to the lowest word fs_main's store maps, V_USER - 9840 -
     # FS_STACK_PAGES * PAGE, less the assembly's largest frame, which the
     # section's frames leave out.
-    leaf = server.asm_leaf([p.read_text() for p in FSD.asm])
+    leaf = asm_leaf([p.read_text() for p in FSD.asm])
     budget = 9840 + L["FS_STACK_PAGES"] * L["PAGE"] - leaf
     assert server.stack_budget(FSD) == budget
     assert leaf >= 3  # fs_find's word at least (servers/fsd/fs_find.s)
@@ -89,9 +90,9 @@ def test_the_largest_assembly_frame_is_kept_off_the_stack():
     # however many functions there are and however a frame is made.
     fsd = "fs_a:\n        addi  sp, sp, -3\n        ret\n"
     more = "fs_b:\n        addi  sp, sp, -12\n        addi  sp, sp, -6\n        ret\n"
-    assert server.asm_leaf([fsd]) == 3
-    assert server.asm_leaf([fsd, more]) == 18
-    assert server.asm_leaf([]) == 0
+    assert asm_leaf([fsd]) == 3
+    assert asm_leaf([fsd, more]) == 18
+    assert asm_leaf([]) == 0
 
 
 def seek_and_read(block: int) -> str:

@@ -14,8 +14,8 @@
 use crate::kdata::{read, write};
 use crate::layout::*;
 use crate::proc::Proc;
-use crate::word::{Time, Word};
-use crate::{console::puts, sched, signal};
+use crate::word::Word;
+use crate::{console::puts, signal, tryst};
 
 /// What the machine is doing (`down`, kernel/data.s): 0 until init dies.
 /// Asking the programs init did not start to end,
@@ -58,13 +58,11 @@ fn inits(q: Proc) -> bool {
     q.get(PCB_PARENT) == 0
 }
 
-/// Go on to `stage`, which has DOWN_WAIT ticks.
+/// Go on to `stage`, which has DOWN_WAIT ticks: the clock then calls
+/// rk_down_late.
 fn start(stage: Word) {
     write::down(stage);
-    let end = Time::now().plus(DOWN_WAIT);
-    write::down_at(end.low);
-    write::down_ath(end.high);
-    sched::wake_at(end);
+    tryst::down_waits();
     for q in programs() {
         if stage == LAST {
             signal::post(q, SIGKILL);
@@ -77,7 +75,7 @@ fn start(stage: Word) {
 
 /// A process has ended, or (`late`) a stage's time is up: go on once
 /// nobody is left that the stage waits for. The servers may still be busy
-/// after the last of the programs: `idle` powers off when they are not.
+/// after the last of the programs: `rk_down_idle` powers off when they are not.
 pub fn step(mut late: bool) {
     while going() {
         let stage = read::down();
@@ -96,22 +94,16 @@ pub fn step(mut late: bool) {
     }
 }
 
-/// The clock has woken the sleepers (sched.rs): see to the stage's time.
-pub fn tick(now: Time) {
-    if !going() {
-        return;
-    }
-    let end = Time { high: read::down_ath(), low: read::down_at() };
-    if end <= now {
-        step(true);
-    } else {
-        sched::wake_at(end);
-    }
+/// The stage's time is up (tryst/kernel/sched.tst, wake_sleepers).
+#[unsafe(no_mangle)]
+pub extern "C" fn rk_down_late() {
+    step(true);
 }
 
-/// Nobody is ready: power off if every process left is a server asleep in
+/// Nobody is ready (sched.tst, stuck): power off if every process left is a server asleep in
 /// receive. One that waits for another's reply still has work.
-pub fn idle() {
+#[unsafe(no_mangle)]
+pub extern "C" fn rk_down_idle() {
     if read::down() == LAST
         && Proc::table().all(|q| q.is(ST_EXITED) || q.is(ST_ZOMBIE) || q.is(ST_RECEIVE))
     {

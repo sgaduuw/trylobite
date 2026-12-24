@@ -458,7 +458,7 @@ pub fn free_slot() -> Option<Proc> {
 /// translations no hart holds yet. The next free_slot
 /// looks after it.
 pub fn claim(s: Proc, space: Proc) {
-    crate::sched::unlist(s); // its last tenant may still be on the lists
+    crate::tryst::unlist(s); // its last tenant may still be on the lists
     unsafe { core::ptr::write_bytes(s.at(-1), 0, PCB_SIZE as usize) };
     s.set(PCB_SPACE, space.pid()); // before anything reaches its descriptors
     // The slot's last tenant had this ASID: a new epoch makes each hart

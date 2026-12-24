@@ -1602,8 +1602,8 @@
                                           # it gets NOTE_CLOSED
         .equ  PCB_NAMED,  PCB_REFS + 3 * NHANDLE   # ... and how many in all
         .equ  PCB_LISTED, PCB_NAMED + 3   # 1 while on the sleepers' list
-                                          # (sched.rs)
-        .equ  PCB_QUEUED, PCB_LISTED + 3  # 1 while on the run queue (sched.rs)
+                                          # (sched.tst)
+        .equ  PCB_QUEUED, PCB_LISTED + 3  # 1 while on the run queue (sched.tst)
         .equ  PCB_SIZE,   PCB_QUEUED + 3
         .assert (PCB_RUID - CR_RUID == PCB_EGID - CR_EGID) * (PCB_RUID - CR_RUID == PCB_GROUPS - CR_GROUPS), "getcred copies the record's ids in CR_ order"
         .assert PCB_SIZE % 3 == 0, "PCB_SIZE is not whole words"

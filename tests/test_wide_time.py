@@ -24,6 +24,12 @@ QUANTUM = L["QUANTUM"]
 RTIME = ROOT / "tests" / "rtime.rs"
 
 
+EXIT_0 = """
+        li    a0, SYS_EXIT
+        li    a1, 0
+        sys"""
+
+
 def sleep_until(time: int) -> str:
     """sleep(time) for a time within a word: a high word of 0."""
     return f"""
@@ -139,6 +145,14 @@ def test_a_sleeper_beside_a_busy_process_wakes_before_a_slice_past_h27():
     spin = "1:      j     1b"
     result = run(init, spin, harts=1, max_steps=3_000_000)
     assert result.code_of(0) == 0, result.console[-300:]
+
+
+def test_a_sleep_that_ends_just_short_of_h27_ends():
+    # Five ticks short: the clock's low word has wrapped by the time the
+    # kernel asks whether the sleeper is due, so it reads as below the
+    # sleeper's, and only the high words, 1 against 0, say it is.
+    result = run(f"        .gp   USER_GP\n{cross(5)}\n{EXIT_0}", max_steps=3_000_000)
+    assert result.exit_code == 0, result.console[-300:]
 
 
 def test_a_sleep_across_and_past_h27_lasts_its_length():

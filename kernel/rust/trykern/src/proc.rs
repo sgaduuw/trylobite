@@ -7,11 +7,14 @@ use crate::kdata;
 use crate::layout::*;
 use crate::word::{Time, Word, load_at, load_small_at, store_at};
 
-/// The record's words for no alarm (`Proc::alarm`).
+/// The time that means no alarm (PCB_ALARM and PCB_ALARMH, both 0): never
+/// one a process waits for, as every time at or below 1 has come once the
+/// kernel runs (proc.tst, has_alarm).
 const NO_TIME: Time = Time { high: 0, low: 0 };
 
 /// A process's record, by address.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)] // tryst.rs hands it over as its address
 pub struct Proc(pub *mut u8);
 
 impl Proc {
@@ -114,15 +117,6 @@ impl Proc {
         Time { high: self.get(high), low: self.get(low) }
     }
 
-    /// When its alarm goes off, if it has one (PCB_ALARM, PCB_ALARMH).
-    /// No alarm is both words 0, never a time it waits for, since every
-    /// time at or below 1 has come once the kernel runs.
-    #[inline(always)]
-    pub fn alarm(self) -> Option<Time> {
-        let t = self.time(PCB_ALARM, PCB_ALARMH);
-        (t != NO_TIME).then_some(t)
-    }
-
     /// Set its alarm, or clear it with None; a time of 0, which has come
     /// as surely as 1, is kept as 1.
     #[inline(always)]
@@ -155,11 +149,8 @@ impl Proc {
             let q = Proc::of(self.get(PCB_PEER));
             q.set(PCB_CALLERS, q.get(PCB_CALLERS) - 1);
         }
-        if !self.is(ST_READY) {
-            kdata::write::nready(kdata::read::nready() + 1);
-        }
         self.set(PCB_STATE, ST_READY);
-        crate::sched::enqueue(self);
+        crate::tryst::enqueue(self);
         wake_one();
     }
 

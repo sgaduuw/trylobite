@@ -113,6 +113,68 @@ def test_waiting_forever_is_reported_as_deadlock():
     assert "deadlock" in result.console
 
 
+def test_a_call_taken_and_never_answered_is_a_deadlock():
+    # The server sleeps in receive, which waits for nothing by itself, so
+    # only its caller, whose call it took, says that something is stuck.
+    call = """
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    a1, a0
+        li    a0, SYS_CALL
+        sys
+"""
+    server = """
+1:      li    a0, SYS_RECEIVE
+        sys
+        j     1b
+"""
+    result = run(call + DONE, server)
+    assert result.exit_code == 1, result.console
+    assert "deadlock" in result.console
+
+
+def test_a_call_nobody_takes_is_a_deadlock():
+    # Init waits for the child, which calls init: a parent in wait is not
+    # itself counted as stuck, the child in its call is.
+    init = """
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    a1, a0
+        li    a0, SYS_WAIT
+        sys
+"""
+    child = """
+        li    a0, SYS_CALL
+        li    a1, 0
+        sys
+"""
+    result = run(init + DONE, child + DONE)
+    assert result.exit_code == 1, result.console
+    assert "deadlock" in result.console
+
+
+def test_a_stopped_process_nobody_will_continue_is_a_deadlock():
+    # Its parent then sleeps in receive, which waits for nothing by itself.
+    init = """
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    a1, a0
+        li    a0, SYS_KILL
+        li    a2, FOR_SELF
+        li    a3, SIGSTOP
+        sys
+1:      li    a0, SYS_RECEIVE
+        sys
+        j     1b
+"""
+    result = run(init, "1:      j     1b")
+    assert result.exit_code == 1, result.console
+    assert "deadlock" in result.console
+
+
 def test_a_message_reaches_a_process_already_waiting():
     sender = f"""
         li    a0, SYS_YIELD          # let the receiver block first

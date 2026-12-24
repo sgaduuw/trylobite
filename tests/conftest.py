@@ -17,6 +17,7 @@ from tests import kernel
 from tools import fs, subset
 from tools import kernel as kernel_rust
 from tools import server as server_build
+from tools.build import BuildError
 from tools.fs import FsError
 
 # The modules that take longest, slowest first (a run's --durations shows
@@ -33,8 +34,8 @@ FAILURES = Path(os.environ.get("TRYLOBITE_FAILURES") or kernel.ROOT / "test-fail
 
 
 def pytest_configure(config):
-    """Build kernel/trykern.s, which include/kernel.s includes
-    (tools/kernel.py), and the servers' compiled code (tools/server.py:
+    """Build kernel/trykern.s and kernel/kernel-tryst.s, which include/kernel.s
+    includes (tools/kernel.py), and the servers' compiled code (tools/server.py:
     servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s,
     servers/netd/netd-tryst.s, servers/ipd/ipd-tryst.s,
     servers/piped/piped-tryst.s, servers/consd/consd-tryst.s and
@@ -53,13 +54,16 @@ def pytest_configure(config):
         return
     this_shard()  # refuse a wrong one before minutes of building
     try:
+        # FSD_CHECKS, as the Makefile reads it: the file server and the kernel's
+        # Tryst with their debug asserts, for a run that checks what the
+        # shipped ones skip.
+        with_checks = bool(os.environ.get("FSD_CHECKS"))
         kernel_rust.build()
+        kernel_rust.build_tryst(checks=with_checks)
         for name, server in server_build.SERVERS.items():
-            # FSD_CHECKS, as the Makefile reads it: the file server with its
-            # debug asserts, for a run that checks what the shipped one skips.
-            checks = name == "fsd" and bool(os.environ.get("FSD_CHECKS"))
+            checks = with_checks and name == "fsd"
             server_build.build(name, server.out, checks=checks)
-    except kernel_rust.BuildError as e:
+    except BuildError as e:
         pytest.exit(f"cannot build the kernel or a server: {e}", returncode=1)
     if config.getoption("numprocesses", None):
         # Workers inherit $TRYFS and $RUST_SUBSET and never run cargo for

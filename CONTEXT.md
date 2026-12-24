@@ -36,13 +36,13 @@ domain term or changes what one means updates this list.
   (`kernel/rust/trykern/src/ipc.rs`). A caller whose process is stopped
   or held is in them and counted, but `receive` does not take its call
   until it goes on (`signal::halted`).
-- **Checks build**: the file server built with its debug asserts
-  (`FSD_CHECKS=1`, which make and pytest read; `tools/server.py
-  --checks`), which every other build leaves out entirely: the checks too
+- **Checks build**: the file server and the kernel's Tryst built with
+  their debug asserts (`FSD_CHECKS=1`, which make and pytest read;
+  `--checks` to `tools/server.py` and `tools/kernel.py`), which every other build leaves out entirely: the checks too
   costly for every call of the shipped server, such as `Fs::settle`'s
   counts of the block sets. A section built so says it on its first line
-  (`CHECKS_LINE`); CI's `fsd-checks` job runs the file system's tests on
-  it.
+  (`CHECKS_LINE`); CI's `fsd-checks` job runs the file system's and
+  the kernel's tests on it.
 - **Child sum**: the sum (`N_SUM`) of an inner node's child, kept in
   the parent's item value beside the child's block (`CH_SUM`,
   `CH_BLOCK`); a read compares the child with it (docs/filesystem.md,

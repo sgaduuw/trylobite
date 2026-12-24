@@ -103,18 +103,6 @@ impl Time {
             }
         }
     }
-
-    /// `ticks` later, for 0 <= `ticks` < 3^27: the low word's wrap is
-    /// carried into the high.
-    #[inline(always)]
-    pub fn plus(self, ticks: Word) -> Time {
-        let low = self.low + ticks;
-        if low > TIMEH_TICKS / 2 {
-            Time { high: self.high + 1, low: low - TIMEH_TICKS }
-        } else {
-            Time { high: self.high, low }
-        }
-    }
 }
 
 /// The CSR numbered `n` (detrytus isa.md 8.2).

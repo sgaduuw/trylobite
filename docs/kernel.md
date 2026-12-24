@@ -2552,8 +2552,7 @@ and the small calls `putc`, `puts`, `getpid`, `hart`, `yield` and
 `exit`), `info` (the
 `log` and `info` calls above), `names` (`register` and `lookup`),
 `desc` (descriptors), `procinfo` (`proc`, `name`, `sleep`, `alarm`),
-`wait` (`wait`, `waitpid`, `kill`, and burying a process), `signal` (`sigaction`, `sigmask`, `sigreturn`, sending and taking signals, stopping and continuing), `jobs` (process groups: `setpgrp`, `getpgrp`, `killpg`, and telling a parent of a stop), `cred` (users: `getcred`, `setuid`, `setgid`, `setgroups`, `spawnas`'s `run_as`, and who may signal whom), `sched` (which
-process runs next, and the sleepers the clock wakes) and `ipc` (`send`,
+`wait` (`wait`, `waitpid`, `kill`, and burying a process), `signal` (`sigaction`, `sigmask`, `sigreturn`, sending and taking signals, stopping and continuing), `jobs` (process groups: `setpgrp`, `getpgrp`, `killpg`, and telling a parent of a stop), `cred` (users: `getcred`, `setuid`, `setgid`, `setgroups`, `spawnas`'s `run_as`, and who may signal whom) and `ipc` (`send`,
 `recv`, `call`, `receive`, `reply`, `copyin`, `copyout`, `notify`, and
 what servers hear when a process ends) and `mm` (the page allocator,
 `spawn`, `spawnw`, `spawnas`, `window`, `brk`, `phys`, and giving a process's
@@ -2601,3 +2600,27 @@ about 5,900 trytes to 9,000; it has `NKCODE` (6) pages, 118,098 trytes,
 and `include/kernel.s` checks that it fits (`make kernel` says how
 much is left). Speed and size are
 left for a pass after the port.
+
+## Tryst in the kernel
+
+The Rust is on its way to Tryst, detrytus' own language, a module at a time
+([The scheduler in Tryst](decisions/2026-12-24-the-scheduler-in-tryst.md)).
+[`tryst/kernel`](../tryst/kernel) has what has moved: `sched` (which process
+runs next, the sleepers and alarms the clock wakes, the load averages, and
+what to do when nobody is ready), over `proc` (a process's record), `kdata`
+(the kernel's globals) and `word` (words in memory, and the clock), of which
+the Rust keeps its own while it is there. `tools/kernel.py --tryst` builds
+it into `kernel/kernel-tryst.s`, a section of the kernel's code whose names
+start with `k$`.
+
+`lib.tst` holds its entries: `k$pick`, `k$requeue` and `k$stuck`, which
+`kernel/sched.s` calls, and four the Rust calls (`tryst.rs` declares them).
+A Tryst word is one register and a Rust `i64` two, so what crosses is a
+record's address or a number from 0 to 2^31 - 1. A Tryst `false` is -1,
+which the Rust would take for true, and a time stays in the record. A panic
+says `trylobite: panic in the kernel: ` and what failed, and halts.
+
+The build checks the stack. The kernel has one, for the hart that holds the
+lock, at the top of the page its data is on, so a chain of calls too deep
+would write over the data rather than fault. `tools/kernel.py` walks the calls of both parts together and
+fails if the deepest could take more than there is.

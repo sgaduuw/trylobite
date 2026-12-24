@@ -79,7 +79,8 @@ jobs:
   # Makefile and tests/conftest.py both read), which the shipped one leaves
   # out: Fs::settle's count of the block sets, on every changing call. The
   # file system's guest tests run against it, the calls that change the
-  # disk, a full disk's reserve and release, and fsck after them.
+  # disk, a full disk's reserve and release, and fsck after them. The
+  # kernel's Tryst is built with its own, and the kernel's tests run on it.
   fsd-checks:
     needs: changes
     if: needs.changes.outputs.docs-only != 'true'
@@ -95,7 +96,7 @@ jobs:
       - uses: ./.github/actions/detrytus
         id: detrytus
       - run: uv sync
-      - name: Build the kernel's Rust and the servers, the file server with checks
+      - name: Build the kernel and the servers, its Tryst and the file server with checks
         run: make kernel
       - name: Programs built before
         # As in `pytest`, the same key.
@@ -106,11 +107,17 @@ jobs:
           restore-keys: programs-${{ steps.detrytus.outputs.digest }}-
       - name: Test the file system against it
         run: uv run pytest -n auto --dist worksteal tests/test_files*.py tests/test_full_disk.py tests/test_fsck.py tests/test_fsd_slots.py
-      - name: The tests ran the server with checks
-        # tests/conftest.py builds the server again for the run: it must
-        # have read FSD_CHECKS, or the job tested the shipped build.
+      - name: Test the kernel with its checks
+        # What its Tryst part does: the scheduler, sleep, alarms and what
+        # makes processes ready.
+        run: uv run pytest -n auto --dist worksteal tests/test_kernel.py tests/test_down.py tests/test_sysinfo.py tests/test_wide_time.py tests/test_threads.py tests/test_harts.py tests/test_net_arm.py tests/test_signals.py tests/test_job_control.py tests/test_ipc.py tests/test_wait.py tests/test_kill.py
+      - name: The tests ran the server and the kernel with checks
+        # tests/conftest.py builds both again for the run: it must have
+        # read FSD_CHECKS, or the job tested the shipped builds.
         run: |
-          test "$(head -n 1 servers/fsd/fsd-tryst.s)" = '# Built with --checks: the debug asserts are in.'
+          for section in servers/fsd/fsd-tryst.s kernel/kernel-tryst.s; do
+            test "$(head -n 1 $section)" = '# Built with --checks: the debug asserts are in.'
+          done
       - name: Keep damaged disks
         if: failure()
         uses: actions/upload-artifact@v4

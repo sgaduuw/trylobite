@@ -366,8 +366,7 @@ and `derive-debug` is held at its baseline like the others.
     `rk_ipc_ended`;
   - `mm.rs`: `rk_take_page`, `rk_spawn_init`, `rk_fault`;
   - `names.rs`: `rk_sys_lookup`, `rk_srv_ended`;
-  - `procinfo.rs`: `rk_sys_sleep`; `sched.rs`: `rk_stuck`; `signal.rs`:
-    `rk_signal`; `syscall.rs`: `rk_syscall`; `wait.rs`: `rk_sys_wait`;
+  - `procinfo.rs`: `rk_sys_sleep`; `signal.rs`: `rk_post`, `rk_signal`; `syscall.rs`: `rk_syscall`; `wait.rs`: `rk_sys_wait`;
   - `crates/trystd/src/lib.rs`: `main` in the `main!` macro;
     `crates/trystd/src/signal.rs`: `entry`.
 

@@ -38,10 +38,10 @@ unclear, that is a detrytus change, made there, not worked around here.
 ```sh
 tools/install-detrytus
 uv sync
-make kernel      # kernel/trykern.s, the kernel's Rust, and the Tryst servers (servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s, servers/ipd/ipd-tryst.s, servers/piped/piped-tryst.s, servers/consd/consd-tryst.s, servers/init/init-tryst.s)
+make kernel      # kernel/trykern.s, the kernel's Rust, kernel/kernel-tryst.s, its Tryst, and the Tryst servers (servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s, servers/ipd/ipd-tryst.s, servers/piped/piped-tryst.s, servers/consd/consd-tryst.s, servers/init/init-tryst.s)
 uv run pytest    # builds both itself first
-FSD_CHECKS=1 make kernel     # the fsd with its debug asserts in (Fs::settle's counts)
-FSD_CHECKS=1 uv run pytest   # the tests against that fsd (CI's fsd-checks job runs the file system's)
+FSD_CHECKS=1 make kernel     # the fsd (Fs::settle's counts) and the kernel's Tryst with their debug asserts in
+FSD_CHECKS=1 uv run pytest   # the tests against those (CI's fsd-checks job runs the file system's and the kernel's)
 uv run ruff check tests tools
 uv run ruff format --check tests tools
 make tryst-test  # tryst/tryfs (crates/tryfs in Tryst), tryst/fsd (its file server), tryst/diskd (the disk server), tryst/netd (the network server), tryst/ipd (the IP server), tryst/piped (the pipe server), tryst/consd (the console server), tryst/init (init) and tryst/octets (binary data: fields, a 32-bit value, the checksum), their tests built by detrytus tryst and run on the emulator
@@ -356,6 +356,7 @@ pipe.
   sets): the Tryst test images run it, and so does a server built with
   `FSD_CHECKS=1`, which make and pytest both read and CI's `fsd-checks`
   job runs the file system's tests on; any other build has none of it.
+  The kernel's Tryst is built with its own the same way.
   A cheap check stays an `assert`.
 - **Devices are their drivers', not the kernel's.** The disk server is
   Tryst, `tryst/diskd`, which `servers/diskd/diskd.s` starts (labels `dk_`,
@@ -445,7 +446,21 @@ pipe.
   (`PCB_RETRY`, `kernel/rust/trykern/src/ipc.rs`), so `receive` must change nothing
   before it finds work. Arguments are read from the saved registers,
   `a3` to `a5` included (`PCB_A3`..`PCB_A5`).
-- **The kernel is being ported to Rust**, a subsystem at a time
+- **The kernel's Rust is being ported to Tryst**, a module at a time
+  (`docs/decisions/2026-12-24-the-scheduler-in-tryst.md`). `tools/kernel.py
+  --tryst` builds `tryst/kernel` into `kernel/kernel-tryst.s` (not
+  committed), a section under `k$` that `include/kernel.s` includes. Its
+  entries, what `kernel/*.s` and the Rust call, are in `lib.tst` and
+  nowhere else; `kernel/rust/trykern/src/tryst.rs` declares the Rust's.
+  Only a record's address or a number from 0 to 2^31 - 1 may cross between
+  the two: Tryst's `false` is -1, which the Rust reads as true, and a time
+  stays in the record. A bound the code relies on is a `debug_assert`,
+  which the shipped kernel leaves out.
+- **The kernel's stack is checked at each build** (`check_stack`,
+  `tools/kernel.py`): the deepest chain of calls through the Rust and the
+  Tryst must fit under `KSTACK_ROOM`. A new ring of calls fails the build
+  until `BOUNDS` says how often it can go round, with the reason.
+- **The kernel's Rust** came a subsystem at a time
   (`docs/decisions/2026-11-27-the-first-rust-in-the-kernel.md`).
   The Rust part is one crate,
   `kernel/rust/trykern`, with a module per subsystem, as `kernel/` has a
@@ -470,14 +485,13 @@ pipe.
   negative number: Rust reads an `i32` as its unsigned value. A system
   call's routine returns what to do next (`syscall.rs`: RESUME,
   SCHEDULE or RELEASE). Hot paths avoid table walks with counts kept
-  where states change (`nready`, `nidle`, `PCB_CALLERS`,
+  where states change (`nidle`, `PCB_CALLERS`,
   `PCB_PENDING`): keep them right when adding a state change. Arithmetic on a word is 64-bit, done 32 bits at a time,
   and a 64-bit multiplication, division or remainder is a helper call:
-  work out indices and offsets in `i32` (`Proc::of`, `Proc::pid`), as
-  the scheduler runs them on every pick. A word known to be small, such
+  work out indices and offsets in `i32` (`Proc::of`, `Proc::pid`). A word known to be small, such
   as a state, is read with `word::load_small_at` (`detrytus.lw32`) and
-  compared as an `i32` (`Proc::is`); loops on every switch walk
-  pointers, without wrapping (`rk_pick`). Name strings are trytes, not
+  compared as an `i32` (`Proc::is`); loops over the table walk
+  pointers, without wrapping (`Proc::table`). Name strings are trytes, not
   bytes (`trytes.rs`). Prefer plain loops to `flat_map` on hot or
   step-counted paths: it is right, but keeps the inner iterator's
   state in memory (`docs/decisions/2026-11-28-flat-map-was-slow-not-wrong.md`).

@@ -8,6 +8,7 @@ disk.img.tmp
 disk-huge.img
 disk-huge.img.tmp
 kernel/trykern.s
+kernel/kernel-tryst.s
 # What the Rust servers built; a checkout built before they went still
 # has servers/ipd/ipd-rust.s, which nothing reads now.
 servers/*/*-rust.s
