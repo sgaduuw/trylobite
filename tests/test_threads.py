@@ -388,7 +388,7 @@ def test_a_thread_cannot_drive_a_device():
         {join("s1")}
         mv    s2, a1
         {drive("SRC_CONSOLE")}
-        add   a0, a0, s2
+        add   a1, a0, s2
         {EXIT}
 worker: {drive("SRC_CONSOLE")}
         mv    a1, a0
