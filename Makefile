@@ -276,10 +276,10 @@ $(IPD_TRYST): $(wildcard tryst/ipd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) $(wild
 	tools/server.py --server ipd-tryst -o $@
 
 # The IP server's tests (tryst/ipd/tests.tst): the modules that need no
-# kernel: the frames', the heap's, ARP's cache (arp_cache.tst) and IPv4's
-# numbers (ipv4.tst). 20,580 steps, 2026-12-24.
+# kernel: the frames', the heap's, ARP's cache (arp_cache.tst), IPv4's
+# numbers (ipv4.tst) and UDP's table (ports.tst). 603,556 steps, 2026-12-24.
 TRYST_IPD_TESTS := tryst/ipd/tests.dti
-TRYST_IPD_STEPS := 24700
+TRYST_IPD_STEPS := 725000
 
 $(TRYST_IPD_TESTS): $(wildcard tryst/ipd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) $(wildcard tryst/octets/*.tst) detrytus.rev
 	detrytus tryst --test tryst/ipd/tests.tst --crate layout=$(TRYST_LAYOUT) --crate trysrv=tryst/trysrv/lib.tst --crate octets=tryst/octets/lib.tst -o $@
