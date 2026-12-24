@@ -47,10 +47,10 @@ stay in assembly. These were tried:
 **A call that is over must be forgotten.** SIGPIPE goes to a process by its
 number, so a call kept after its answer, or after its process ended, would
 have the server signal whoever has the number when the pipe's reader goes.
-The assembly was right too, but no test saw it.
-`test_a_writer_already_answered_gets_no_sigpipe` and
-`test_a_process_with_a_dead_writers_number_gets_no_sigpipe` do now, and a
-reader killed between the copy and the answer, which [A failed pipe read or
-write takes or adds
+The assembly was right too, but no test saw it. The three `..._gets_no_sigpipe`
+tests of `tests/test_pipes.py` do now, one for each way a call ends: its
+answer, a caught signal, its process's end. A process killed while the
+server is at work on its call has tests as well: a reader between the copy
+and the answer, which [A failed pipe read or write takes or adds
 nothing](2026-12-03-a-failed-pipe-read-or-write-takes-or-adds-nothing.md)
-left untested, has a test as well.
+left untested, and a caller of `PP_PIPE` between its two descriptors.

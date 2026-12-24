@@ -1,8 +1,8 @@
 // The reads and writes that wait, one for each process at most, since a
 // process has one call at a time, and the slots they may be in.
 //
-// The server looks through them after every call and most notices, and
-// nearly every slot holds nothing, so it looks only from `lowest` to
+// The server looks through them each time it holds a call or an end closes,
+// and nearly every slot holds nothing, so it looks only from `lowest` to
 // `highest`, which hold every waiting call: `hold` widens them, and a pass
 // (begin, then keep for each call still waiting) sets them to the calls it
 // leaves waiting. Bounds too wide cost steps; too narrow, a call nobody

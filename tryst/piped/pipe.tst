@@ -63,7 +63,9 @@ impl Pipe {
         } else {
             self.reader_gone = true;
         }
-        self.used = !(self.reader_gone && self.writer_gone);
+        if self.reader_gone && self.writer_gone {
+            self.used = false;
+        }
     }
 }
 
