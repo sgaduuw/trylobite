@@ -12,12 +12,48 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Whether a pull request changes only documents: docs/ and the Markdown
+  # at the root, which no build and no test but test_decisions.py reads
+  # (Markdown elsewhere may be read: tools/tryst-carried reads STAGE3.md).
+  # The jobs that build are then skipped. Not `paths-ignore`, which would
+  # leave the required check waiting for ever. A push to main runs them all.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      docs-only: ${{ steps.diff.outputs.docs-only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The merge GitHub made of the pull request, and its parents, the
+          # first of which is the base.
+          fetch-depth: 2
+      - name: What changed
+        id: diff
+        # Without renames, so that a file moved into docs/ counts as gone
+        # from where it was. No change at all is not documents only.
+        run: |
+          docs=false
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+            cat "$RUNNER_TEMP/changed"
+            if [ -s "$RUNNER_TEMP/changed" ] && ! grep -qvE '^(docs/.*|[^/]+\.md)$' "$RUNNER_TEMP/changed"; then
+              docs=true
+            fi
+          fi
+          echo "docs-only=$docs" | tee -a "$GITHUB_OUTPUT"
+      - uses: astral-sh/setup-uv@v10.3.3
+      - name: The documents' own tests
+        # Without tests/conftest.py, which builds the kernel first.
+        run: uv run pytest --noconftest tests/test_decisions.py
+
   # The port of crates/tryfs to Tryst, its tests carried from the Rust,
   # built by detrytus tryst and run on the emulator: minutes of emulated
   # steps, so a job of its own beside `pytest`, its five test images and
   # the panic programs run side by side (make -j), four at a time, one to
   # each of the runner's processors.
   tryst:
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -33,6 +69,8 @@ jobs:
   # file system's guest tests run against it, the calls that change the
   # disk, a full disk's reserve and release, and fsck after them.
   fsd-checks:
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
     env:
       FSD_CHECKS: 1
@@ -72,6 +110,8 @@ jobs:
   # keeps every third test (TRYLOBITE_SHARD). The check main requires is
   # `test`, below, and no shard by name, so their number is free to change.
   pytest:
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -114,6 +154,8 @@ jobs:
   # What needs no pytest: the crates' own tests, the lint, and the demo and
   # the shell run as a person would run them.
   checks:
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -219,15 +261,22 @@ jobs:
 
   # The one check main requires, whatever the jobs above are. always(),
   # because GitHub takes a required check that is skipped, as this would be
-  # when a job it needs fails, for one that passed.
+  # when a job it needs fails, for one that passed. For the same reason a
+  # job skipped is a failure here, but for the four a change to documents
+  # only skips.
   test:
     if: always()
-    needs: [tryst, fsd-checks, pytest, checks]
+    needs: [changes, tryst, fsd-checks, pytest, checks]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs-only }}
         run: |
-          echo "$RESULTS"
-          for result in $RESULTS; do test "$result" = success; done
+          echo "$RESULTS (documents only: $DOCS_ONLY)"
+          if [ "$DOCS_ONLY" = true ]; then
+            test "$RESULTS" = 'success skipped skipped skipped skipped'
+          else
+            test "$RESULTS" = 'success success success success success'
+          fi

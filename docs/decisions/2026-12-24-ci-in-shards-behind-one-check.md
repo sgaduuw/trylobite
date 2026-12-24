@@ -26,6 +26,14 @@ choose its runner, so the way to a shorter run is less work in each job.
 - **A push to a pull request cancels the run before it.** Runs on `main`
   are never cancelled: pull requests restore the caches they save, and a
   branch may merge without being up to date.
+- **A pull request of documents only skips the four jobs that build**:
+  `docs/` and the Markdown at the root (6 of the last 100 merges).
+  `changes` decides it and runs `tests/test_decisions.py`, the one test
+  that reads them; a new test that reads a document goes there too. Not
+  each test by the files it covers: nearly every test boots the whole
+  kernel with its servers and programs in a subprocess, so nearly every
+  source is an input of nearly every test, and a list kept by hand of
+  which is not would, when stale, skip the test that matters.
 - The steps that install detrytus, three copies and now needed in a
   fourth job, are one action, `.github/actions/detrytus`.
 
