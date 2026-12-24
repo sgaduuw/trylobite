@@ -22,7 +22,7 @@ FENCED = {
 
 
 def code(path) -> str:
-    """A Tryst source without its comments and its `use`s."""
+    """A Tryst or Rust source without its comments and its `use`s."""
     text = re.sub(r"//.*", "", path.read_text())
     return re.sub(r"^use .*;$", "", text, flags=re.M)
 

@@ -29,8 +29,8 @@ KILL_DRIVER = f"""
         li    s4, 1
         {wait_for("s4")}"""
 
-# Take PAGES pages, zeroed, wait, and exit with how many of their words
-# are not 0 any more.
+# Take PAGES pages, zeroed, wait, and exit with twice how many of their
+# words are not 0 any more, and s6.
 TAKE_AND_LOOK = f"""
         li    a0, SYS_BRK
         li    a1, {HEAP} + {PAGES} * PAGE
@@ -48,6 +48,8 @@ TAKE_AND_LOOK = f"""
 6:      addi  t0, t0, 3
         addi  t1, t1, -1
         bnez  t1, 7b
+        add   a0, a0, a0
+        add   a0, a0, s6
 9:      {exit_with("a0")}"""
 
 
@@ -60,7 +62,9 @@ def spin(count: int) -> str:
 
 def test_a_frame_for_a_dead_network_server_lands_in_nobodys_page():
     # The child sends a page of ones, which takes 19,783 rounds to leave
-    # and then comes back, to the window the server gave the device.
+    # and then comes back, to the window the server gave the device. Only a
+    # kill shortly before that shows a fault, so this kills at many moments,
+    # closer together than that, on both sides of the frame's leaving.
     child = f"""
         li    a0, SYS_BRK
         li    a1, {HEAP} + PAGE
@@ -75,18 +79,28 @@ def test_a_frame_for_a_dead_network_server_lands_in_nobodys_page():
         li    s1, {HEAP}
         li    s2, FRAME_MAX
         {net_call("NT_SEND", "s1", "s2")}
-        {exit_with("zero")}
+        beqz  a0, 2f
+        li    a0, 1                    # the server ended first
+2:      {exit_with("a0")}
 """
-    init = f"""
+    ended_first = []
+    for moment in range(31000, 62000, 3000):
+        init = f"""
         {start(1)}
         mv    s5, a0
-        {spin(46000)}                  # the frame is on its way
+        {spin(moment)}
         {KILL_DRIVER}
         {wait_for("s5")}
+        mv    s6, a1
         {TAKE_AND_LOOK}
 """
-    result = run(init, child, ram_pages=120)
-    assert result.code_of(0) == 0, result.console
+        result = run(init, child, ram_pages=120)
+        wrong, first = divmod(result.code_of(0), 2)
+        assert wrong == 0, (moment, result.console)
+        ended_first.append(first)
+    # Early kills came before the send was done and late ones after it.
+    assert ended_first == sorted(ended_first, reverse=True)
+    assert set(ended_first) == {0, 1}
 
 
 def test_a_network_server_started_again_gets_the_frames():

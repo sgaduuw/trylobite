@@ -587,6 +587,7 @@ driver's pages. Until then a device may still hold a buffer: the network
 device nearly always has one, and would write the next frame into it,
 whoever has the page by then. A command in flight and frames waiting in
 the device are dropped, and the next driver finds the device as at boot.
+The console moves no memory by itself and ignores a reset.
 
 ## Random numbers
 

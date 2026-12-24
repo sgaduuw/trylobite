@@ -14,8 +14,9 @@ the kernel to keep the pages while the device has them, would have lost a
 page at each death and the next driver its first frame.
 
 **Before the pages are freed.** `rk_drv_ended` ran from `wait::bury`,
-after them; for a process it now runs from `rk_release`, before. A thread
-that drove a device already had it in the right order.
+after them; it now runs from `rk_release`, before. Only a process matters
+here: a thread's `drive` panics the kernel, as it did before this change
+(a thread has no leaf table of its own to map the registers in).
 
 **A disk write in flight is dropped,** as in a crash (the owner's choice).
 The disk server answers a call only when its command is done, so nobody

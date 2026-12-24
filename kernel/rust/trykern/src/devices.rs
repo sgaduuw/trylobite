@@ -127,7 +127,7 @@ pub extern "C" fn rk_device_irqs() {
 /// is masked, and its devices are reset, so that none writes the pages it
 /// was given once they are someone else's. So a process's end calls this
 /// before it frees any page (rk_release). The console writes no RAM and
-/// ignores a reset. The mapping goes with the page tables.
+/// ignores a reset. A process's mapping goes with its page tables.
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_drv_ended(p: *mut u8) {
     let me = Proc(p).addr_word();
