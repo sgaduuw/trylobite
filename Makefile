@@ -235,7 +235,7 @@ $(FSD_TRYST): $(wildcard tryst/fsd/*.tst) $(TRYST_SOURCES) $(TRYST_LAYOUT) tools
 	tools/server.py --server fsd$(if $(FSD_CHECKS), --checks) -o $@
 
 # The kernel calls the Tryst servers share, a crate their sections name.
-TRYST_TRYSRV := tryst/trysrv/lib.tst
+TRYST_TRYSRV := $(wildcard tryst/trysrv/*.tst)
 
 # The disk server: tryst/diskd as a section of the kernel image.
 $(DISKD_TRYST): $(wildcard tryst/diskd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) tools/server.py detrytus.rev

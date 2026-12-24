@@ -1,15 +1,15 @@
 // The disk server's way to the kernel and to the disk's registers.
 //
-// The calls that other servers make too are in tryst/trysrv. A call that
-// answers in a0 alone is builtin::sys, in place; receive answers in all
-// six registers, so it goes through servers/diskd/diskd.s. The server
-// catches no signals, so no call comes back with E_INTR.
+// The calls that another server makes just as this one does are in
+// tryst/trysrv. A call that answers in a0 alone is builtin::sys, in place;
+// receive answers in all six registers, so it goes through
+// servers/diskd/diskd.s. The server catches no signals, so no call
+// comes back with E_INTR.
 
 use layout::PAGE;
 use layout::SRC_DISK;
 use layout::SYS_ARM;
 use layout::SYS_DRIVE;
-use layout::SYS_RECEIVE;
 use layout::SYS_WINDOW;
 use layout::V_DEVICE;
 

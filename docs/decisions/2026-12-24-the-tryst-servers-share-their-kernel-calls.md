@@ -13,7 +13,7 @@ has each server's own label, and the device's registers with their fences,
 which `tests/test_driver_fences.py` reads in `sys.tst`.
 
 **The file server keeps its own.** It makes its calls through
-`fs_syscall`, not `builtin::sys`, and shares only `exit` by name.
+`fs_syscall`, not `builtin::sys`.
 
 **What a caller must see to moved with the calls:** `copy_in` and
 `procinfo` write where they are told, which `trysrv` cannot check, so the

@@ -1,9 +1,10 @@
 // The network server's way to the kernel and to the device's registers.
 //
-// The calls that other servers make too are in tryst/trysrv. A call that
-// answers in a0 alone is builtin::sys, in place; receive answers in all
-// six registers, so it goes through servers/netd/netd.s. The server
-// catches no signals, so no call comes back with E_INTR.
+// The calls that another server makes just as this one does are in
+// tryst/trysrv. A call that answers in a0 alone is builtin::sys, in place;
+// receive answers in all six registers, so it goes through
+// servers/netd/netd.s. The server catches no signals, so no call
+// comes back with E_INTR.
 
 use layout::PAGE;
 use layout::SRC_NET;

@@ -2,6 +2,7 @@
 prefix and stack, and which one a bare run builds."""
 
 import re
+import shutil
 from pathlib import Path
 
 import pytest
@@ -210,3 +211,14 @@ def test_the_disk_server_builds_from_a_root_of_its_own(tmp_path):
     )
     out = server.build("diskd", tmp_path / "x.s", root=root)
     assert "\ndk$diskd_main:\n" in out.read_text()
+
+
+def test_a_server_gets_the_crates_its_crates_name(tmp_path):
+    # tryst/trysrv names layout, whether or not the server does.
+    root = tmp_path / "root"
+    shutil.copytree(server.ROOT / "tryst" / "trysrv", root / "tryst" / "trysrv")
+    (root / "tryst" / "diskd").mkdir()
+    (root / "tryst" / "diskd" / "lib.tst").write_text(
+        "pub fn diskd_main() { trysrv::exit(0) }\n"
+    )
+    server.build("diskd", tmp_path / "x.s", root=root)

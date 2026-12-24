@@ -113,10 +113,10 @@ class TrystServer(Server):
 SERVERS_DIR = ROOT / "servers"
 
 # What a server names that needs no filesystem: include/layout.s's numbers,
-# and the kernel calls the servers share.
+# and the kernel calls the servers share, which name those (named_crates).
 SERVER_CRATES = {
-    "layout": Path("tryst/tryfs/layout.tst"),
     "trysrv": Path("tryst/trysrv/lib.tst"),
+    "layout": Path("tryst/tryfs/layout.tst"),
 }
 
 SERVERS: dict[str, RustServer | TrystServer] = {
@@ -542,13 +542,16 @@ def named_crates(server: TrystServer, root: Path) -> dict[str, Path]:
     Fs`). Only the crates in use are told to the compiler, so that a source
     root that uses none (the tests' scratch ones, which have no tryst/tryfs)
     builds, and so that tryfs's generated layout.tst is written only for a
-    source that needs it (ensure_layout)."""
+    source that needs it (ensure_layout). A crate in use may name another,
+    which server.crates lists after it."""
     sources = [p.read_text() for p in (root / server.root).parent.rglob("*.tst")]
-    return {
-        name: path
-        for name, path in server.crates.items()
-        if any(re.search(rf"\b{name}::", text) for text in sources)
-    }
+    named = {}
+    for name, path in server.crates.items():
+        if any(re.search(rf"\b{name}::", text) for text in sources):
+            named[name] = path
+            if (root / path).exists():  # layout.tst may not be written yet
+                sources.append((root / path).read_text())
+    return named
 
 
 # What tryst/tryfs/layout.tst is written from: the Makefile's rule for it
