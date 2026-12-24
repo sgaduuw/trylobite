@@ -101,7 +101,7 @@ pub fn name(p: Proc, at: *mut u8, left: Word) {
 
 /// sleep(low, high): wait until the clock reaches the time in a1 and a2,
 /// its low and high words (word.rs, Time). wake_sleepers
-/// (sched.rs), which pick runs while anyone sleeps, makes it ready
+/// (sched.tst), which pick runs while anyone sleeps, makes it ready
 /// again; a hart with nothing to run sets its timer for the earliest
 /// (idle, kernel/sched.s). 1: it sleeps, and the stub schedules.
 #[unsafe(no_mangle)]
@@ -113,7 +113,7 @@ pub extern "C" fn rk_sys_sleep(p: *mut u8) -> i32 {
         return 0; // that time has come
     }
     p.set(PCB_STATE, ST_SLEEP); // its saved a1 and a2 keep the time
-    crate::sched::sleeps_until(p, until);
+    crate::tryst::sleeps(p);
     1
 }
 
@@ -132,8 +132,8 @@ pub extern "C" fn rk_sys_alarm(p: *mut u8) {
     p.set(PCB_SIGALRM, how);
     let until = p.time(PCB_A1, PCB_A2);
     p.set_alarm((until >= Time { high: 0, low: 0 }).then_some(until));
-    if let Some(at) = p.alarm() {
-        crate::sched::sleeps_until(p, at);
+    if p.alarm().is_some() {
+        crate::tryst::alarmed(p);
     }
     p.set(PCB_A0, 0);
 }

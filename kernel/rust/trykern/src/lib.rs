@@ -23,11 +23,11 @@ mod names;
 mod proc;
 mod procinfo;
 mod random;
-mod sched;
 mod signal;
 mod syscall;
 mod thread;
 mod trytes;
+mod tryst;
 mod wait;
 mod word;
 

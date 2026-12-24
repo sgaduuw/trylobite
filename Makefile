@@ -123,6 +123,7 @@ RAM_PAGES ?=
 FSD_CHECKS ?=
 
 KERNEL_RUST := kernel/trykern.s
+KERNEL_TRYST := kernel/kernel-tryst.s
 KERNEL_SOURCES := $(shell find kernel/rust -type f -not -path '*/target/*') crates/trystd/build.rs include/layout.s
 FSD_TRYST := servers/fsd/fsd-tryst.s
 DISKD_TRYST := servers/diskd/diskd-tryst.s
@@ -148,7 +149,7 @@ MODULES := $(shell find bin sbin -mindepth 2 -type f \( -name "*.rs" -o -name "*
 # What a program can include, import or link against.
 SOURCES := $(shell find lib crates include tryst/trystd -type f -not -path '*/target/*')
 # What the kernel on the disk is built from.
-BOOT_SOURCES := shell.s $(wildcard firmware/*.s kernel/*.s servers/*/*.s examples/*.s) $(KERNEL_RUST) $(SERVERS_BUILT)
+BOOT_SOURCES := shell.s $(wildcard firmware/*.s kernel/*.s servers/*/*.s examples/*.s) $(KERNEL_RUST) $(KERNEL_TRYST) $(SERVERS_BUILT)
 
 .PHONY: all disk kernel run benchmark fsbench tryst tryst-test tryst-test-long tryst-test-rest tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-run-netd tryst-run-ipd tryst-run-piped tryst-run-consd tryst-run-init tryst-run-octets tryst-carried tryst-escape clean clean-rust FORCE
 
@@ -156,7 +157,7 @@ all: disk kernel
 
 disk: $(DISK)
 
-kernel: $(KERNEL_RUST) $(SERVERS_BUILT)
+kernel: $(KERNEL_RUST) $(KERNEL_TRYST) $(SERVERS_BUILT)
 	tools/room.py
 
 $(KERNEL_RUST): $(KERNEL_SOURCES) $(BUILD_TOOLS) tools/kernel.py detrytus.rev
@@ -185,10 +186,10 @@ $(DISK): Makefile $(PROGRAMS) $(SYSTEM) $(MODULES) $(SOURCES) $(BOOT_SOURCES) et
 run: $(DISK)
 	detrytus run $(if $(RAM_PAGES),--ram-pages $(RAM_PAGES)) --disk $(DISK) $(if $(NET),--net $(NET))
 
-benchmark: $(DISK) $(KERNEL_RUST)
+benchmark: $(DISK) $(KERNEL_RUST) $(KERNEL_TRYST)
 	tools/benchmark.py $(DISK) $(BENCH)
 
-fsbench: $(KERNEL_RUST) $(SERVERS_BUILT)
+fsbench: $(KERNEL_RUST) $(KERNEL_TRYST) $(SERVERS_BUILT)
 	tools/fsbench.py -- $(BENCH)
 
 httpbench: $(DISK)
@@ -236,6 +237,17 @@ TRYST_ROOTS := $(TRYST_TESTS_ROOT) $(TRYST_SWEEPS_ROOT) $(TRYST_MODEL_ROOT) $(TR
 # and run by tools/tryst-panics, which says what passes.
 TRYST_PANIC_SOURCES := $(wildcard $(TRYST_TRYFS)/panic_*.tst) $(wildcard tryst/octets/panic_*.tst)
 TRYST_PANICS := $(TRYST_PANIC_SOURCES:.tst=.dti)
+
+# The kernel's Tryst: tryst/kernel as a section of the kernel's code, with
+# its debug asserts with FSD_CHECKS, as the file server below. Its rule also
+# checks the kernel's stack, through the Rust and the Tryst, whose frames
+# the assembly calls, so it runs again when any of them changes.
+KERNEL_CHECKED := $(if $(findstring Built with --checks: the debug asserts are in.,$(shell head -n 1 $(KERNEL_TRYST) 2>/dev/null)),1)
+ifneq ($(KERNEL_CHECKED),$(if $(FSD_CHECKS),1))
+$(KERNEL_TRYST): FORCE
+endif
+$(KERNEL_TRYST): $(wildcard tryst/kernel/*.tst) $(TRYST_LAYOUT) $(KERNEL_RUST) $(filter-out $(KERNEL_RUST) $(KERNEL_TRYST),$(wildcard kernel/*.s)) $(BUILD_TOOLS) tools/kernel.py detrytus.rev
+	tools/kernel.py --tryst$(if $(FSD_CHECKS), --checks) -o $@
 
 # The file server: tryst/fsd as a section of the kernel image
 # (tools/server.py), with the Tryst tryfs it names, and its debug asserts
@@ -448,7 +460,7 @@ tryst-escape:
 	$(TRYST_ESCAPE) | diff -u $(TRYST_TRYFS)/escape.tst -
 
 clean:
-	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) servers/*/*-rust.s $(FSD_TRYST) $(DISKD_TRYST) $(NETD_TRYST) $(IPD_TRYST) $(PIPED_TRYST) $(CONSD_TRYST) $(INIT_TRYST) $(TRYST_LAYOUT) $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_RESERVE) $(TRYST_PANICS) $(TRYST_FSD_ASM) $(TRYST_FSD_TESTS) $(TRYST_DISKD_TESTS) $(TRYST_NETD_TESTS) $(TRYST_IPD_TESTS) $(TRYST_PIPED_TESTS) $(TRYST_CONSD_TESTS) $(TRYST_INIT_TESTS) $(TRYST_OCTETS_TESTS) $(TRYST_ESCAPE)
+	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) $(KERNEL_TRYST) servers/*/*-rust.s $(FSD_TRYST) $(DISKD_TRYST) $(NETD_TRYST) $(IPD_TRYST) $(PIPED_TRYST) $(CONSD_TRYST) $(INIT_TRYST) $(TRYST_LAYOUT) $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_RESERVE) $(TRYST_PANICS) $(TRYST_FSD_ASM) $(TRYST_FSD_TESTS) $(TRYST_DISKD_TESTS) $(TRYST_NETD_TESTS) $(TRYST_IPD_TESTS) $(TRYST_PIPED_TESTS) $(TRYST_CONSD_TESTS) $(TRYST_INIT_TESTS) $(TRYST_OCTETS_TESTS) $(TRYST_ESCAPE)
 
 clean-rust:
 	tools/clean-rust

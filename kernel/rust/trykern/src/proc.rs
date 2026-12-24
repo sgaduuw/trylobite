@@ -155,11 +155,8 @@ impl Proc {
             let q = Proc::of(self.get(PCB_PEER));
             q.set(PCB_CALLERS, q.get(PCB_CALLERS) - 1);
         }
-        if !self.is(ST_READY) {
-            kdata::write::nready(kdata::read::nready() + 1);
-        }
         self.set(PCB_STATE, ST_READY);
-        crate::sched::enqueue(self);
+        crate::tryst::enqueue(self);
         wake_one();
     }
 

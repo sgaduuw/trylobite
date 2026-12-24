@@ -18,7 +18,6 @@ unsafe extern "C" {
     static next_wakeh: u8;
     static clock_secs: u8;
     static clock_us: u8;
-    static nready: u8;
     static nidle: u8;
     static irq_armed: u8;
     static drivers: u8;
@@ -61,7 +60,7 @@ pub mod read {
     use crate::word::{Word, load};
     word_of!(
         ticks, ram_pages, free_count, log_base, log_pos, sleepers, next_wake, next_wakeh,
-        irq_armed, free_head, fresh_page, next_slot, nprog, nready, nidle, booted, next_load,
+        irq_armed, free_head, fresh_page, next_slot, nprog, nidle, booted, next_load,
         next_loadh, clock_secs, clock_us, nsleep, run_head, nrun
     );
 }
@@ -80,7 +79,7 @@ pub mod write {
     use crate::word::{Word, store};
     set_word_of!(
         sleepers, next_wake, next_wakeh, ram_pages, free_count, free_head, fresh_page, next_slot,
-        irq_armed, nready, nidle, booted, next_load, next_loadh, clock_secs, clock_us, nsleep,
+        irq_armed, nidle, booted, next_load, next_loadh, clock_secs, clock_us, nsleep,
         run_head, nrun
     );
 }
@@ -113,13 +112,13 @@ pub fn epochs_base() -> *mut u8 {
 }
 
 /// The sleepers' list: NPROC words, nsleep of them process numbers
-/// (sched.rs).
+/// (sched.tst).
 pub fn sleep_base() -> *mut u8 {
     addr(load(unsafe { &raw const sleep_at }))
 }
 
 /// The run queue: a ring of NPROC words, nrun of them process numbers
-/// from run_head on (sched.rs).
+/// from run_head on (sched.tst).
 pub fn run_base() -> *mut u8 {
     addr(load(unsafe { &raw const run_at }))
 }
@@ -159,7 +158,7 @@ pub fn hart_waits_base() -> *mut u8 {
     (&raw const hart_waits).cast_mut()
 }
 
-/// The load averages over 1, 5 and 15 minutes: 3 words (sched.rs).
+/// The load averages over 1, 5 and 15 minutes: 3 words (sched.tst).
 pub fn load_avg_base() -> *mut u8 {
     (&raw const load_avg).cast_mut()
 }

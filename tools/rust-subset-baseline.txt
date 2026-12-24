@@ -49,7 +49,6 @@ kernel/rust/trykern/src/proc.rs	int-binary	8
 kernel/rust/trykern/src/proc.rs	unsafe-no-safety	1
 kernel/rust/trykern/src/procinfo.rs	int-binary	3
 kernel/rust/trykern/src/random.rs	unsafe-no-safety	1
-kernel/rust/trykern/src/sched.rs	int-binary	24
 kernel/rust/trykern/src/signal.rs	int-binary	24
 kernel/rust/trykern/src/syscall.rs	int-binary	56
 kernel/rust/trykern/src/syscall.rs	unsafe-no-safety	3

@@ -5,7 +5,7 @@ text, functions that call each other in a ring, and a match's jump table."""
 
 import pytest
 
-from tools import stack
+from tools import kernel, stack
 from tools.build import BuildError
 
 
@@ -111,3 +111,27 @@ def test_a_jump_by_a_table_to_another_function_fails_the_build():
     for text in (by_table("k$a$1", "k$b"), by_table("k$a$1", "k$b") + pointers):
         with pytest.raises(BuildError, match="by a table to k\\$b"):
             depth(text, "k$a")
+
+
+def test_the_kernel_fits_its_stack():
+    # conftest built both parts. The deepest chain is the entropy pool's.
+    text = kernel.OUT.read_text() + kernel.TRYST_OUT.read_text()
+    most, chain = stack.stack_depth(
+        text, kernel.entries(text), kernel.ASSEMBLY, kernel.BOUNDS, "the kernel"
+    )
+    assert 1000 < most <= kernel.stack_budget() < 2187
+    assert chain[0] == "rk_syscall"
+
+
+def test_a_kernel_that_could_outgrow_its_stack_fails_the_build():
+    over = kernel.stack_budget() + 1
+    with pytest.raises(
+        BuildError, match=f"may take {over} trytes of stack.*rk_syscall"
+    ):
+        kernel.check_stack(rust("rk_syscall", over))
+    assert kernel.check_stack(rust("rk_syscall", over - 1)) == over - 1
+
+
+def test_the_entries_are_what_the_assembly_calls_not_what_it_mentions():
+    text = rust("rk_syscall", 3) + rust("rk_unheard_of", 9)
+    assert kernel.entries(text) == ["rk_syscall"]
