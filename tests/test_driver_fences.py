@@ -22,7 +22,7 @@ FENCED = {
 
 
 def code(path) -> str:
-    """A Tryst source without its comments and its `use`s."""
+    """A Tryst or Rust source without its comments and its `use`s."""
     text = re.sub(r"//.*", "", path.read_text())
     return re.sub(r"^use .*;$", "", text, flags=re.M)
 
@@ -41,6 +41,27 @@ def test_the_access_and_its_fence_are_one_function(name, function):
     m = re.search(rf"^pub fn {function}\(.*?\{{\n(.*?)^\}}", tryst, re.M | re.S)
     assert m, f"tryst/{name}/sys.tst has no {function}"
     assert re.fullmatch(rf"\s*unsafe \{{ {label}\([^;]*;? \}}\s*", m[1]), m[1]
+
+
+def test_the_kernel_fences_a_device_reset():
+    # Before the pages the device had are used again (kernel/sched.s).
+    assembly = (ROOT / "kernel" / "sched.s").read_text()
+    m = re.search(r"^device_reset:\n(.*?^ +ret)$", assembly, re.M | re.S)
+    lines = [" ".join(line.split("#")[0].split()) for line in m[1].splitlines()]
+    assert lines == [
+        "sw zero, DEV_RESET(a0)",
+        "lw t0, DEV_RESET(a0)",
+        "fence i, rw",
+        "ret",
+    ]
+
+
+def test_a_process_lets_go_of_its_devices_before_its_pages():
+    # Too short a time between the two for a run to hit.
+    rust = code(ROOT / "kernel" / "rust" / "trykern" / "src" / "mm.rs")
+    m = re.search(r"fn rk_release\(.*?^\}", rust, re.M | re.S)
+    calls = re.findall(r"rk_drv_ended|free_space", m[0])
+    assert calls == ["rk_drv_ended", "free_space"]
 
 
 @pytest.mark.parametrize("name", DRIVERS)

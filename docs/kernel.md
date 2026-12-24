@@ -581,6 +581,14 @@ reach servers with nobody left to serve. A device like the disk moves memory by 
 address, which `phys` gives; it could write any page, which is why a
 program file read from the disk may not drive one.
 
+When a driver ends, the kernel resets its devices (`device_reset`,
+detrytus `docs/platform.md`, Resetting a device) before it frees the
+driver's pages. Until then a device may still hold a buffer: the network
+device nearly always has one, and would write the next frame into it,
+whoever has the page by then. A command in flight and frames waiting in
+the device are dropped, and the next driver finds the device as at boot.
+The console moves no memory by itself and ignores a reset.
+
 ## Random numbers
 
 The kernel keeps an entropy pool, as Linux does, and every random byte

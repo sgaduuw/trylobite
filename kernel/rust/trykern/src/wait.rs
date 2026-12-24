@@ -9,7 +9,7 @@ use crate::kdata;
 use crate::layout::*;
 use crate::proc::Proc;
 use crate::word::{Word, load_at};
-use crate::{desc, devices, ipc, jobs, names, signal};
+use crate::{desc, ipc, jobs, names, signal};
 
 /// Process `pid` if it is a child of process `parent`, ended or not;
 /// else E_NOCHILD.
@@ -142,7 +142,8 @@ pub fn drives_any(p: Proc) -> bool {
 
 /// Process `p` has ended, after every thread of it, and its pages are
 /// free (release, mm.rs).
-/// Servers, devices, names and descriptors hear of it first. Then orphan
+/// Servers, names and descriptors hear of it first (its devices did
+/// before its pages went, rk_release). Then orphan
 /// its children, freeing those already ended, since nobody can wait for
 /// them now; hand how it ended to its parent if the parent waits for it,
 /// else stay as a zombie until the parent does. A process with no
@@ -153,7 +154,6 @@ pub fn bury(p: Proc) {
     p.set(PCB_A0, p.get(PCB_HOW));
     p.set(PCB_A1, p.get(PCB_CODE));
     ipc::rk_ipc_ended(p.0, pid as i32); // servers learn of it
-    devices::rk_drv_ended(p.0); // its devices go
     names::rk_srv_ended(pid as i32); // and its names
     desc::rk_desc_ended(p.0, pid as i32); // and its descriptors
     crate::mm::loader_ended(p); // and any program it was loading
