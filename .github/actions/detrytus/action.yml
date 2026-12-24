@@ -1,0 +1,36 @@
+name: detrytus
+description: Put the detrytus that detrytus.rev pins on PATH, built or from the cache
+# Every job takes the same key, so any job's build serves the others.
+# Building it takes one to two minutes. It is installed into a directory
+# of its own, so that what is kept is only it and cargo's record of what
+# it is.
+runs:
+  using: composite
+  steps:
+    - name: Detrytus built before
+      # The key has no restore-keys: a partial match would be another
+      # pin's detrytus.
+      id: detrytus
+      uses: actions/cache@v4
+      with:
+        path: ~/.detrytus
+        key: detrytus-${{ runner.os }}-${{ hashFiles('detrytus.rev', 'rust-toolchain.toml', 'tools/install-detrytus') }}
+    - name: Install detrytus
+      # The toolchain here too, for a job that has no other Rust to build.
+      if: steps.detrytus.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        rustup toolchain install
+        tools/install-detrytus --root ~/.detrytus
+    - name: Use that detrytus
+      shell: bash
+      run: echo ~/.detrytus/bin >> "$GITHUB_PATH"
+    - name: Check detrytus
+      # Built or restored, it is the commit detrytus.rev pins, by what
+      # cargo recorded when it installed it (not by anything this action
+      # writes), and the one the job's later steps run.
+      shell: bash
+      run: |
+        grep -qF "?rev=$(tr -d '[:space:]' < detrytus.rev)#$(tr -d '[:space:]' < detrytus.rev)" ~/.detrytus/.crates.toml
+        test "$(command -v detrytus)" = "$HOME/.detrytus/bin/detrytus"
+        detrytus --version

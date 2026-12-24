@@ -50,6 +50,7 @@ def pytest_configure(config):
     if worker:
         os.environ["TRYLOBITE_RUST_DIR"] = str(fs.rust_work_dir(worker))
         return
+    this_shard()  # refuse a wrong one before minutes of building
     try:
         kernel_rust.build()
         for name, server in server_build.SERVERS.items():
@@ -87,10 +88,29 @@ def slow_first(items: list) -> None:
     items.sort(key=lambda item: rank.get(item.path.stem, len(rank)))
 
 
+def this_shard() -> tuple[int, int] | None:
+    """$TRYLOBITE_SHARD, "2/3" for the second of three, or None for the
+    whole suite. One that names no shard is refused: it would run too few
+    tests, or none, and pass."""
+    given = os.environ.get("TRYLOBITE_SHARD")
+    if not given:
+        return None
+    match = re.fullmatch(r"([1-9][0-9]*)/([1-9][0-9]*)", given)
+    if match is None or int(match[1]) > int(match[2]):
+        raise pytest.UsageError(f"TRYLOBITE_SHARD={given}: not a shard such as 2/3")
+    return int(match[1]), int(match[2])
+
+
 def pytest_collection_modifyitems(config, items):
-    """Only under xdist, where a worker is what orders the tests (every
-    worker sorts the same way, as xdist needs): a plain `pytest`, with
-    `-x` or `-k`, keeps the files' order."""
+    """Keep this shard's tests, every nth: a slow module's are spread over
+    the shards, and all of them together run each test once. An odd n
+    spreads a test's one-hart and three-hart runs too, which alternate.
+
+    Then the slow modules first, only under xdist, where a worker is what
+    orders the tests (every worker sorts the same way, as xdist needs): a
+    plain `pytest`, with `-x` or `-k`, keeps the files' order."""
+    if shard := this_shard():
+        items[:] = items[shard[0] - 1 :: shard[1]]
     if hasattr(config, "workerinput"):
         slow_first(items)
 
