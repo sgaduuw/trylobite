@@ -10,18 +10,18 @@
 #                  (root's, each in its user's group, mode 640, without
 #                  svc.disabled); var/www, httpd's default site (root's,
 #                  755 and 644), in /var/www; and kernel/trykern.s,
-#                  servers/ipd/ipd-rust.s, servers/fsd/fsd-tryst.s,
-#                  servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s,
+#                  servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s,
+#                  servers/netd/netd-tryst.s, servers/ipd/ipd-tryst.s,
 #                  servers/piped/piped-tryst.s and
 #                  servers/consd/consd-tryst.s, the compiled parts of the
-#                  kernel and of the IP, file, disk, network, pipe and
+#                  kernel and of the file, disk, network, IP, pipe and
 #                  console servers
-#   make kernel    kernel/trykern.s and servers/ipd/ipd-rust.s, the kernel's
-#                  and the IP server's Rust (tools/kernel.py, tools/server.py),
+#   make kernel    kernel/trykern.s, the kernel's Rust (tools/kernel.py),
 #                  and servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s,
-#                  servers/netd/netd-tryst.s, servers/piped/piped-tryst.s
-#                  and servers/consd/consd-tryst.s, the file, disk,
-#                  network, pipe and console servers in Tryst
+#                  servers/netd/netd-tryst.s, servers/ipd/ipd-tryst.s,
+#                  servers/piped/piped-tryst.s and
+#                  servers/consd/consd-tryst.s, the file, disk, network,
+#                  IP, pipe and console servers in Tryst
 #                  (tryst/fsd and so on, tools/server.py), which each
 #                  one's own .s in servers/ includes, then assemble demo.s and
 #                  say how much room the kernel's code and data have left
@@ -45,16 +45,17 @@
 #                  model_image.dti, power_image.dti and
 #                  reserve_image.dti (detrytus tryst --test), its
 #                  programs that must panic, panic_*.dti, and the file,
-#                  disk, network, pipe and console servers',
+#                  disk, network, IP, pipe and console servers',
 #                  tryst/fsd/tests.dti, tryst/diskd/tests.dti,
-#                  tryst/netd/tests.dti, tryst/piped/tests.dti and
-#                  tryst/consd/tests.dti
+#                  tryst/netd/tests.dti, tryst/ipd/tests.dti,
+#                  tryst/piped/tests.dti and tryst/consd/tests.dti
 #   make tryst-test run those on the emulator: the port of crates/tryfs to
 #                  Tryst, its tests carried from the Rust (tryst/tryfs/lib.tst),
 #                  each program that must panic (tools/tryst-panics), and the
 #                  Tryst servers' tests (tryst/fsd/tests.tst,
 #                  tryst/diskd/tests.tst, tryst/netd/tests.tst,
-#                  tryst/piped/tests.tst and tryst/consd/tests.tst);
+#                  tryst/ipd/tests.tst, tryst/piped/tests.tst and
+#                  tryst/consd/tests.tst);
 #                  make -j runs the images side by side. And check that
 #                  every Rust test is carried or listed in
 #                  tryst/tryfs/STAGE3.md (tools/tryst-carried).
@@ -62,12 +63,13 @@
 #                  two halves, a CI job each
 #   make tryst-escape check that tryst/tryfs/escape.tst is what
 #                  tools/escape-tst.rs writes (needs rustc)
-#   make clean     remove disk.img, kernel/trykern.s, servers/*/*-rust.s,
-#                  servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s,
-#                  servers/netd/netd-tryst.s, servers/piped/piped-tryst.s,
+#   make clean     remove disk.img, kernel/trykern.s, any servers/*/*-rust.s
+#                  an older checkout built, servers/fsd/fsd-tryst.s,
+#                  servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s,
+#                  servers/ipd/ipd-tryst.s, servers/piped/piped-tryst.s,
 #                  servers/consd/consd-tryst.s,
 #                  and the Tryst tree's layout.tst, images and escape-tst,
-#                  and tryst/fsd/tests.s and the five servers' tests.dti
+#                  and tryst/fsd/tests.s and the six servers' tests.dti
 #   make clean-rust remove this checkout's Rust build directories in the
 #                  temporary directory (1.9 GB: run it before removing a
 #                  worktree; tools/clean-rust)
@@ -101,8 +103,8 @@
 # against that server too. Building the Rust programs needs rustup,
 # which installs the Rust that rust-toolchain.toml pins
 # (tools/toolchain.py), and so does the kernel: build kernel/trykern.s,
-# servers/ipd/ipd-rust.s, servers/fsd/fsd-tryst.s,
-# servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s,
+# servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s,
+# servers/netd/netd-tryst.s, servers/ipd/ipd-tryst.s,
 # servers/piped/piped-tryst.s and servers/consd/consd-tryst.s (make kernel)
 # before assembling shell.s or demo.s.
 # tools/fs.py builds tools/rust/tryfs, the host's disk tool, with cargo,
@@ -117,16 +119,14 @@ FSD_CHECKS ?=
 
 KERNEL_RUST := kernel/trykern.s
 KERNEL_SOURCES := $(shell find kernel/rust -type f -not -path '*/target/*') crates/trystd/build.rs include/layout.s
-IPD_RUST := servers/ipd/ipd-rust.s
-IPD_SOURCES := $(shell find servers/ipd crates/trysys crates/trynum -type f -not -path '*/target/*' -not -name '*.s') crates/trystd/build.rs include/layout.s lib/rust-sys.s
 FSD_TRYST := servers/fsd/fsd-tryst.s
 DISKD_TRYST := servers/diskd/diskd-tryst.s
 NETD_TRYST := servers/netd/netd-tryst.s
+IPD_TRYST := servers/ipd/ipd-tryst.s
 PIPED_TRYST := servers/piped/piped-tryst.s
 CONSD_TRYST := servers/consd/consd-tryst.s
-# What the kernel image takes of the servers: the IP server's Rust, and the
-# file, disk, network, pipe and console servers' Tryst.
-SERVERS_BUILT := $(IPD_RUST) $(FSD_TRYST) $(DISKD_TRYST) $(NETD_TRYST) $(PIPED_TRYST) $(CONSD_TRYST)
+# What the kernel image takes of the servers: each one's Tryst.
+SERVERS_BUILT := $(FSD_TRYST) $(DISKD_TRYST) $(NETD_TRYST) $(IPD_TRYST) $(PIPED_TRYST) $(CONSD_TRYST)
 
 # One directory a program, named as the program is on the disk, with its
 # main file in it (bin/cp/main.tst is /bin/cp). tools/fs.py says which
@@ -142,7 +142,7 @@ SOURCES := $(shell find lib crates include tryst/trystd -type f -not -path '*/ta
 # What the kernel on the disk is built from.
 BOOT_SOURCES := shell.s $(wildcard firmware/*.s kernel/*.s servers/*/*.s examples/*.s) $(KERNEL_RUST) $(SERVERS_BUILT)
 
-.PHONY: all disk kernel run benchmark fsbench tryst tryst-test tryst-test-long tryst-test-rest tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-run-netd tryst-run-piped tryst-run-consd tryst-run-octets tryst-carried tryst-escape clean clean-rust FORCE
+.PHONY: all disk kernel run benchmark fsbench tryst tryst-test tryst-test-long tryst-test-rest tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-run-netd tryst-run-ipd tryst-run-piped tryst-run-consd tryst-run-octets tryst-carried tryst-escape clean clean-rust FORCE
 
 all: disk kernel
 
@@ -153,9 +153,6 @@ kernel: $(KERNEL_RUST) $(SERVERS_BUILT)
 
 $(KERNEL_RUST): $(KERNEL_SOURCES) tools/kernel.py
 	tools/kernel.py -o $@
-
-$(IPD_RUST): $(IPD_SOURCES) tools/server.py
-	tools/server.py --server ipd -o $@
 
 # The services ship off, in /usr/share/svc; the build enables these in
 # /etc/svc.d (svctl enable does the same on a running machine).
@@ -272,6 +269,22 @@ TRYST_NETD_STEPS := 345000
 $(TRYST_NETD_TESTS): $(wildcard tryst/netd/*.tst) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst --test tryst/netd/tests.tst --crate layout=$(TRYST_LAYOUT) -o $@
 
+# The IP server: tryst/ipd as a section, as the network server is;
+# servers/ipd/ipd.s is its host and includes it.
+$(IPD_TRYST): $(wildcard tryst/ipd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) $(wildcard tryst/octets/*.tst) tools/server.py detrytus.rev
+	tools/server.py --server ipd -o $@
+
+# The IP server's tests (tryst/ipd/tests.tst): the modules that need no
+# kernel: the frames', the heap's, ARP's cache (arp_cache.tst), IPv4's
+# numbers (ipv4.tst), UDP's table (ports.tst), a connection's (tcb.tst)
+# and the held calls' table (calls.tst), with time.tst built in for
+# them (it has no tests of its own). 635,710 steps, 2026-12-24.
+TRYST_IPD_TESTS := tryst/ipd/tests.dti
+TRYST_IPD_STEPS := 763000
+
+$(TRYST_IPD_TESTS): $(wildcard tryst/ipd/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) $(wildcard tryst/octets/*.tst) detrytus.rev
+	detrytus tryst --test tryst/ipd/tests.tst --crate layout=$(TRYST_LAYOUT) --crate trysrv=tryst/trysrv/lib.tst --crate octets=tryst/octets/lib.tst -o $@
+
 # The pipe server: tryst/piped as a section of the kernel image.
 $(PIPED_TRYST): $(wildcard tryst/piped/*.tst) $(TRYST_TRYSRV) $(TRYST_LAYOUT) tools/server.py detrytus.rev
 	tools/server.py --server piped -o $@
@@ -323,7 +336,7 @@ $(TRYST_FSD_ASM): $(wildcard $(TRYST_FSD)/*.tst) $(TRYST_SOURCES) $(TRYST_LAYOUT
 $(TRYST_FSD_TESTS): $(TRYST_FSD_ASM) $(TRYST_FSD)/host.s include/layout.s servers/fsd/fs_tcopy.s
 	detrytus asm $(TRYST_FSD)/host.s -o $@
 
-tryst: $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_RESERVE) $(TRYST_PANICS) $(TRYST_FSD_TESTS) $(TRYST_DISKD_TESTS) $(TRYST_NETD_TESTS) $(TRYST_PIPED_TESTS) $(TRYST_CONSD_TESTS) $(TRYST_OCTETS_TESTS)
+tryst: $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_RESERVE) $(TRYST_PANICS) $(TRYST_FSD_TESTS) $(TRYST_DISKD_TESTS) $(TRYST_NETD_TESTS) $(TRYST_IPD_TESTS) $(TRYST_PIPED_TESTS) $(TRYST_CONSD_TESTS) $(TRYST_OCTETS_TESTS)
 
 $(TRYST_LAYOUT): include/layout.s tools/layout-tst tools/fs.py
 	tools/layout-tst $@
@@ -349,7 +362,7 @@ $(TRYST_PANICS): %.dti: %.tst $(TRYST_SOURCES) $(wildcard tryst/octets/*.tst) $(
 # The runs of tryst-test, and for CI its halves of about the same steps, a
 # job each: tryst-test-long is the longest image and one more, and
 # tryst-test-rest every other run, so that a new one is in it unasked.
-TRYST_RUNS := tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-run-netd tryst-run-piped tryst-run-consd tryst-run-octets tryst-carried
+TRYST_RUNS := tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-run-netd tryst-run-ipd tryst-run-piped tryst-run-consd tryst-run-octets tryst-carried
 TRYST_LONG := tryst-run-sweeps tryst-run-tests
 
 tryst-test: $(TRYST_RUNS)
@@ -385,6 +398,9 @@ tryst-run-diskd: $(TRYST_DISKD_TESTS)
 tryst-run-netd: $(TRYST_NETD_TESTS)
 	detrytus run --max-steps $(TRYST_NETD_STEPS) $(TRYST_NETD_TESTS)
 
+tryst-run-ipd: $(TRYST_IPD_TESTS)
+	detrytus run --max-steps $(TRYST_IPD_STEPS) $(TRYST_IPD_TESTS)
+
 tryst-run-piped: $(TRYST_PIPED_TESTS)
 	detrytus run --max-steps $(TRYST_PIPED_STEPS) $(TRYST_PIPED_TESTS)
 
@@ -408,7 +424,7 @@ tryst-escape:
 	$(TRYST_ESCAPE) | diff -u $(TRYST_TRYFS)/escape.tst -
 
 clean:
-	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) servers/*/*-rust.s $(FSD_TRYST) $(DISKD_TRYST) $(NETD_TRYST) $(PIPED_TRYST) $(CONSD_TRYST) $(TRYST_LAYOUT) $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_RESERVE) $(TRYST_PANICS) $(TRYST_FSD_ASM) $(TRYST_FSD_TESTS) $(TRYST_DISKD_TESTS) $(TRYST_NETD_TESTS) $(TRYST_PIPED_TESTS) $(TRYST_CONSD_TESTS) $(TRYST_OCTETS_TESTS) $(TRYST_ESCAPE)
+	rm -f $(DISK) $(DISK).tmp $(KERNEL_RUST) servers/*/*-rust.s $(FSD_TRYST) $(DISKD_TRYST) $(NETD_TRYST) $(IPD_TRYST) $(PIPED_TRYST) $(CONSD_TRYST) $(TRYST_LAYOUT) $(TRYST_TESTS) $(TRYST_SWEEPS) $(TRYST_MODEL) $(TRYST_POWER) $(TRYST_RESERVE) $(TRYST_PANICS) $(TRYST_FSD_ASM) $(TRYST_FSD_TESTS) $(TRYST_DISKD_TESTS) $(TRYST_NETD_TESTS) $(TRYST_IPD_TESTS) $(TRYST_PIPED_TESTS) $(TRYST_CONSD_TESTS) $(TRYST_OCTETS_TESTS) $(TRYST_ESCAPE)
 
 clean-rust:
 	tools/clean-rust

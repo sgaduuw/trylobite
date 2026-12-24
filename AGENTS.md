@@ -38,13 +38,13 @@ unclear, that is a detrytus change, made there, not worked around here.
 ```sh
 tools/install-detrytus
 uv sync
-make kernel      # kernel/trykern.s, the IP server's Rust (servers/ipd/ipd-rust.s) and the Tryst servers (servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s, servers/piped/piped-tryst.s, servers/consd/consd-tryst.s)
+make kernel      # kernel/trykern.s, the kernel's Rust, and the Tryst servers (servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s, servers/ipd/ipd-tryst.s, servers/piped/piped-tryst.s, servers/consd/consd-tryst.s)
 uv run pytest    # builds both itself first
 FSD_CHECKS=1 make kernel     # the fsd with its debug asserts in (Fs::settle's counts)
 FSD_CHECKS=1 uv run pytest   # the tests against that fsd (CI's fsd-checks job runs the file system's)
 uv run ruff check tests tools
 uv run ruff format --check tests tools
-make tryst-test  # tryst/tryfs (crates/tryfs in Tryst), tryst/fsd (its file server), tryst/diskd (the disk server), tryst/netd (the network server), tryst/piped (the pipe server), tryst/consd (the console server) and tryst/octets (binary data: fields, a 32-bit value, the checksum), their tests built by detrytus tryst and run on the emulator
+make tryst-test  # tryst/tryfs (crates/tryfs in Tryst), tryst/fsd (its file server), tryst/diskd (the disk server), tryst/netd (the network server), tryst/ipd (the IP server), tryst/piped (the pipe server), tryst/consd (the console server) and tryst/octets (binary data: fields, a 32-bit value, the checksum), their tests built by detrytus tryst and run on the emulator
 detrytus run demo.s --ram-pages 81
 make BLOCKS=243  # disk.img: the kernel in its boot blocks, bin/ in /bin, sbin/ in /sbin (Makefile)
 printf 'hello\nls bin\necho a b | upper\nexit\n' | detrytus run --max-steps 18000000 --input - --disk disk.img
@@ -88,9 +88,9 @@ checkout (`tools/toolchain.py`, `work_dir`), about 1.9 GB each, which
 nothing removes: run `make clean-rust` before removing a worktree. (The
 older `trylobite-rust-<uid>*`, `trylobite-kernel-<uid>` and
 `trylobite-fsd-<uid>` directories, with no checkout digest in the name,
-are not used any more and can be deleted, and nor is a checkout's
-`trylobite-fsd-*` one since the file server stopped being Rust, which
-`make clean-rust` still removes.)
+are not used any more and can be deleted, and nor are a checkout's
+`trylobite-fsd-*` and `trylobite-ipd-*` ones since the file server and
+the IP server stopped being Rust, which `make clean-rust` still removes.)
 
 Judge each check by its exit status, run on its own, never through a
 pipe.
@@ -237,7 +237,7 @@ pipe.
   that hold calls (fsd, ipd, netd, diskd, consd, piped), and init;
   background programs on the disk (httpd, sshd, ntpd, svcd, dhcp)
   stay in `sbin/`.
-  The Rust crates programs and servers share are in `crates/`, and
+  The Rust crates programs share are in `crates/`, and
   `examples/` holds the demonstration programs of the image (ping,
   pong). A program whose source names `tryfs::` (`sbin/fsck/main.rs`)
   is built with `crates/tryfs` too (tools/fs.py, `rust_ir`), and one that

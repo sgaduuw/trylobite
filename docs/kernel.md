@@ -1258,13 +1258,11 @@ the IP server's name, read its traffic, or take its frames by listening,
 however it finds the server by name.
 
 Above it, the **IP server** registers as `ip`, protocol `IP_PROTOCOL`:
-the TCP/IP stack. It is Rust, `servers/ipd`, built as the file
-server is (`tools/server.py`), making its system calls through
-`crates/trysys` in whole words, with its buffers in `servers/ipd/ipd.s`
-and the leaves that file includes: the checksum
-(`ip_sum.s`, one `bsum`), the copy (`ip_copy.s`, one `tmove`) and a
-header field's load and store in network order (`ip_order.s`, `bldn`
-and `bstn`), ISA 0.15 instructions Rust cannot emit. It speaks ARP and ICMP
+the TCP/IP stack. It is Tryst, `tryst/ipd`, built as the file server
+is (`tools/server.py`), with `servers/ipd/ipd.s` its start code and its
+system calls, and `tryst/octets` its binary data: a header's fields in
+network order, a 32-bit value, and the checksum over `bsum`. It speaks
+ARP and ICMP
 echo over IPv4. It answers ARP requests for its address and keeps what
 ARP tells it in an eight-entry cache, and answers pings. `IP_PING`, an
 address, a sequence number and a time limit in ticks sends an echo

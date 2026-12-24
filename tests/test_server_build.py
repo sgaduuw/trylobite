@@ -59,6 +59,23 @@ def test_the_network_server_is_described():
     assert server.stack_budget(netd) == 9840
 
 
+def test_the_ip_server_is_described():
+    ipd = server.SERVERS["ipd"]
+    assert isinstance(ipd, server.TrystServer)
+    assert ipd.name == "ipd"
+    assert ipd.root == Path("tryst/ipd/lib.tst")
+    assert ipd.crates == {
+        "layout": Path("tryst/tryfs/layout.tst"),
+        "trysrv": Path("tryst/trysrv/lib.tst"),
+        "octets": Path("tryst/octets/lib.tst"),
+    }
+    assert ipd.out == server.ROOT / "servers" / "ipd" / "ipd-tryst.s"
+    assert (ipd.entry, ipd.prefix) == ("ip$ipd_main", "ip$")
+    assert ipd.asm == (server.ROOT / "servers" / "ipd" / "ipd.s",)
+    assert ipd.recursive == {}
+    assert ipd.stack_pages_symbol == "IP_STACK_PAGES"
+
+
 def test_the_pipe_server_is_described():
     piped = server.SERVERS["piped"]
     assert isinstance(piped, server.TrystServer)
@@ -91,49 +108,24 @@ def test_the_console_server_is_described():
     assert server.stack_budget(consd) == 9840
 
 
-def test_each_tryst_server_panics_through_its_own_host():
+def test_each_server_panics_through_its_own_host():
     # One symbol table for the image: by its bare name, one server's panic
     # would jump to another's tryst_panic, an address where its own process
     # has other code.
-    tryst = [s for s in server.SERVERS.values() if isinstance(s, server.TrystServer)]
-    assert {s.name for s in tryst} == {"fsd", "diskd", "netd", "piped", "consd"}
-    for s in tryst:
+    assert {s.name for s in server.SERVERS.values()} == {
+        "fsd",
+        "diskd",
+        "netd",
+        "ipd",
+        "piped",
+        "consd",
+    }
+    for s in server.SERVERS.values():
         text = s.out.read_text()  # conftest built it
         assert f"call  {s.prefix}tryst_panic\n" in text
         assert not re.search(r"(?<![\w$.])tryst_panic", text), s.name
         hosts = [p for p in s.asm if f"\n{s.prefix}tryst_panic:" in p.read_text()]
         assert len(hosts) == 1, s.name
-
-
-def test_the_ip_server_is_described():
-    ipd = server.SERVERS["ipd"]
-    assert isinstance(ipd, server.RustServer)
-    assert ipd.crate == server.ROOT / "servers" / "ipd"
-    assert ipd.out == server.ROOT / "servers" / "ipd" / "ipd-rust.s"
-    assert (ipd.entry, ipd.prefix) == ("ipd_main", "ip$")
-    assert ipd.crates == ("ipd", "trysys", "trynum", "core")
-    assert ipd.asm == tuple(
-        server.ROOT / "servers" / "ipd" / f
-        for f in ("ipd.s", "ip_sum.s", "ip_copy.s", "ip_order.s", "ip_rt.s")
-    )
-    assert ipd.recursive == {}
-    assert ipd.stack_pages_symbol == "IP_STACK_PAGES"
-
-
-def test_the_rust_translation_has_its_own_system_call_entry():
-    # lib/rust-sys.s, prefixed as the translation (conftest built it):
-    # its labels, and never the instruction its entry makes.
-    s = server.SERVERS["ipd"]
-    text = s.out.read_text()
-    for label in ("syscall", "rt_words", "abort"):
-        assert text.count(f"\n{s.prefix}{label}:") == 1
-    assert "\n        sys\n" in text
-    assert f"{s.prefix}sys\n" not in text
-
-
-def test_each_rust_server_has_its_own_work_directory():
-    rust = [s for s in server.SERVERS.values() if isinstance(s, server.RustServer)]
-    assert {server.work_dir(s).name.split("-")[1] for s in rust} == {"ipd"}
 
 
 @pytest.fixture
@@ -167,68 +159,46 @@ def test_an_unknown_server_is_refused(built):
     assert built == []
 
 
-def test_a_source_root_is_a_tryst_servers_alone(built):
-    # The IP server builds from the repository's crate: a root for it is a
-    # mistake, said, not ignored.
-    with pytest.raises(SystemExit):
-        server.main(["--server", "ipd", "--tryst-root", "elsewhere"])
-    assert built == []
-
-
-def test_build_refuses_a_source_root_for_a_rust_server(tmp_path):
-    with pytest.raises(BuildError, match="ipd is Rust"):
-        server.build("ipd", tmp_path / "x.s", root=tmp_path)
-    assert not (tmp_path / "x.s").exists()
-
-
-def test_checks_are_a_tryst_servers_alone(built):
-    # detrytus tryst's debug asserts: a Rust server has none to build in.
-    with pytest.raises(SystemExit):
-        server.main(["--server", "ipd", "--checks"])
-    assert built == []
-
-
-def test_build_refuses_checks_for_a_rust_server(tmp_path):
-    with pytest.raises(BuildError, match="ipd is Rust"):
-        server.build("ipd", tmp_path / "x.s", checks=True)
-    assert not (tmp_path / "x.s").exists()
-
-
 def through_a_pointer(depth: int) -> str:
     """ipd_main calls f, which calls g only through a pointer, g's
-    address in data as the translation writes a vtable."""
-    return f"""
-ipd_main:
+    address in data as a table of functions would hold it."""
+    return f"""# fn ipd_main, x.tst:1
+ip$ipd_main:
         addi  sp, sp, -366
-        call  f
-f:
+        call  ip$f
+        ret
+
+# fn f, x.tst:2
+ip$f:
         addi  sp, sp, -6
         lw    t4, 0(a0)
         jalr  ra, 0(t4)
         addi  sp, sp, 6
         ret
-g:
+
+# fn g, x.tst:3
+ip$g:
         addi  sp, sp, -{depth - 372}
         addi  sp, sp, {depth - 372}
         ret
-vtable:
-        .tryte (g) % 256, (g) / 256 % 256, (g) / 65536 % 256, (g) / 16777216 % 256
+ip$table:
+        .tryte (ip$g) % 256, (ip$g) / 256 % 256, (ip$g) / 65536 % 256
 """
 
 
 def test_a_call_through_a_pointer_counts_against_the_stack():
-    # The Rust translation's walk (no headers): the IP server's.
     ipd = server.SERVERS["ipd"]
     stack = server.stack_budget(ipd)
     with pytest.raises(BuildError):
         server.check_stack(through_a_pointer(stack + 3), ipd)
     assert server.check_stack(through_a_pointer(stack), ipd) == stack
-    # Any entry of a vtable's line, not only its first.
+    # Any entry of a table's line, not only its first.
     shallow = (
         through_a_pointer(stack + 3).replace(
-            ".tryte (g) % 256,", ".tryte (h) % 256, (h) / 256 % 256, (g) % 256,"
+            ".tryte (ip$g) % 256,",
+            ".tryte (ip$h) % 256, (ip$h) / 256 % 256, (ip$g) % 256,",
         )
-        + "h:\n        ret\n"
+        + "\n# fn h, x.tst:4\nip$h:\n        ret\n"
     )
     with pytest.raises(BuildError):
         server.check_stack(shallow, ipd)

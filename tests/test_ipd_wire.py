@@ -14,7 +14,7 @@ are compared normalised: each connection's sequence numbers relative to
 ipd's first on it, acknowledgments relative to the peer's (a reset with
 no connection keeps its numbers, which are the peer's), checksums
 verified here, each
-independently of ipd's ip_sum, and then zeroed, and the IP identification
+independently of ipd's own sum, and then zeroed, and the IP identification
 checked to count up by one from 0 and then zeroed. The run is live, so a
 loaded host may make ipd send a frame again (an ARP request its send
 gave up on, a segment past its RTO): a frame alike once normalised to

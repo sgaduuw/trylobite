@@ -16,7 +16,7 @@ use trystd::time::Instant;
 trystd::main!(run);
 
 /// Ticks to wait for each reply: a second, as ipd waits before it sends
-/// a TCP segment again (RTO, servers/ipd/src/tcp.rs). The first ping's
+/// a TCP segment again (RTO, tryst/ipd/tcp.tst). The first ping's
 /// ARP and echo exchange alone takes some 76,000 ticks on one hart, so a
 /// tenth of a second left no room for anything else that runs meanwhile.
 const WAIT: Word = Word::new(1_000_000);

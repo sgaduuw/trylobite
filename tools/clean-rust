@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Remove this checkout's Rust build directories (the programs', the
-kernel's and the IP server's, every test worker's and prebuild
-process's, and any the Rust file server left), about 1.9 GB: nothing
+"""Remove this checkout's Rust build directories (the programs' and the
+kernel's, every test worker's and prebuild process's, and any the Rust
+file server and IP server left), about 1.9 GB: nothing
 else does, so run it before removing a worktree. The next build makes
 them again, building core from scratch."""
 

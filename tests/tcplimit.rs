@@ -1,5 +1,5 @@
 //! tcplimit CASE: ipd's per-listener limits and reservations
-//! (servers/ipd/src/tcp.rs, `count`, `reserved`, admission), one case
+//! (tryst/ipd/tcp.tst, `count`, `reserved`, admission), one case
 //! a run, on a looped link; prints `ok CASE`, or says what went wrong
 //! and exits 1.
 //!

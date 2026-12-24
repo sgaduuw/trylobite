@@ -92,8 +92,8 @@ do its job.
    trit-wise operations, `tex`/`tins`, binary operations and `sys` as
    builtins, and `asm { ... }` for an instruction it lacks. Its compiler
    goes straight to detrytus, with no LLVM and no 32/64 friction. That
-   suits the speed leaves the servers call into (`servers/fsd/fs_find.s`, the
-   sums, the IP server's copies and `servers/ipd/ip_order.s`) and parts of
+   suits the speed leaves the servers call into (`servers/fsd/fs_find.s`
+   and `fs_sum.s`) and parts of
    program start-up: code that is assembly today only because Rust was slow
    on the binary path.
 3. **Assembly, only where nothing else can work:** trap entry and exit,
@@ -249,10 +249,11 @@ Roughly in order. Each pays off on its own before the next starts.
       `printenv`, `spin`, `uname` and `upper`. With the heap came
       `sort` and `ls`, and `grep`
       ([Programs in Tryst: grep, sort and ls](decisions/2026-12-23-programs-in-tryst-grep-sort-and-ls.md)).
-      The other programs are to come, and so are the
-      servers: the IP server from its Rust, and `init` from its
-      assembly (#226), as the disk, network, pipe and console servers
-      have (`tryst/diskd`, `tryst/netd`, `tryst/piped`, `tryst/consd`).
+      The other programs are to come, and so is the
+      server `init` from its assembly (#226), as the disk, network, pipe
+      and console servers have (`tryst/diskd`, `tryst/netd`,
+      `tryst/piped`, `tryst/consd`), and the IP server from its Rust,
+      which is gone (`tryst/ipd`, #385).
    4. **Kernel features:** named sections, signed pointers, the
       remaining `detrytus.*` builtins. The kernel moves.
    5. **The compiler in itself.** Tryst's compiler is ported to Tryst

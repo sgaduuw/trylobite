@@ -1,6 +1,7 @@
 // The Internet checksum (RFC 1071) of a run of octets, over
-// builtin::bsum (isa.md 7.14), which ip_sum.s's one instruction was in
-// ipd's Rust. The pseudo-header is the caller's: sum it into `start`.
+// builtin::bsum (isa.md 7.14), the one instruction an assembly leaf once
+// gave the IP server's Rust. The pseudo-header is the caller's: sum it
+// into `start`.
 
 use u32::U32;
 use u32::low;
@@ -22,7 +23,7 @@ pub fn sum(octets: [Tryte], start: U32) -> U32 {
 }
 
 // RFC 1071's sum, a pair of octets at a time, folded end-around: what
-// tests/test_ipd_sum.py checks ip_sum against.
+// the tests check sum against.
 fn reference(octets: [Tryte], start: Word) -> Word {
     let mut s = start;
     let mut i = 0;
@@ -55,8 +56,8 @@ fn a_header_holding_its_checksum_sums_to_0() {
     assert_eq(sum(o[..], U32::wrap(0)).word(), 0);
 }
 
-// tests/test_ipd_sum.py's: every length to 40 and a frame's, at three
-// offsets and four starts, against the reference.
+// What the Rust server's test of that leaf checked: every length to 40
+// and a frame's, at three offsets and four starts, against the reference.
 #[test]
 fn sum_matches_rfc_1071_at_every_length_offset_and_start() {
     let mut o: [Tryte; 1520] = [0; 1520];
