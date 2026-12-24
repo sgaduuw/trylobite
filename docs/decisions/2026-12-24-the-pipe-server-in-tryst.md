@@ -19,15 +19,16 @@ counts for nothing until the pipe's count grows, so a copy that fails still
 adds nothing.
 
 **It is slower, and that was accepted.** `make benchmark` takes 4.8% more
-steps, where the port was to stop at 1% and ask. Measured on one hart:
+steps, where the port was to stop at 1% and ask. Measured on one hart, with
+detrytus 0a41a5d:
 
 | | Assembly | Tryst |
 | --- | ---: | ---: |
-| `make benchmark`, steps | 147,824,327 | 154,910,279 |
+| `make benchmark`, steps | 147,824,273 | 154,987,765 |
 | a write or a read of 5 trytes, steps | 2,182.5 | 2,328.9 |
 | the same of 100 | 2,214.4 | 2,393.3 |
 | the same of 243 | 2,180.0 | 2,324.2 |
-| image, trytes | 6,500 | 2,014 |
+| image, trytes | 6,500 | 2,002 |
 
 The server's own steps in the benchmark about doubled, from 6.1 to 12.1
 million. Much of that is the bounds of an array checked again for each field
@@ -35,7 +36,8 @@ of the same slot, and calls between small functions. The kernel takes about
 1.3 million more: its copies have a short way to a process's first page,
 where the assembly's own buffer was, and the heap is not in it. The bounds
 are the compiler's to fix, for every server at once, so the hot loop did not
-stay in assembly. These were tried:
+stay in assembly (sgaduuw/detrytus#234). These were tried, with detrytus
+4b53dc1:
 
 - One record for each process's call, not an array for each field, and
   passed `inout` with its pipe, so that its bounds are checked once: this
