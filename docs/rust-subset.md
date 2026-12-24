@@ -359,20 +359,17 @@ and `derive-debug` is held at its baseline like the others.
   rule counts; they are review items for the kernel
   and `trystd` migration PRs:
 
-  - `kernel/rust/trykern/src/desc.rs`: `rk_sys_read` (line 140),
-    `rk_sys_write` (146), `rk_sys_iocall` (152), `rk_desc_ended` (374),
-    `rk_desc_inherit` (400);
-  - `ipc.rs`: `rk_sys_send` (47), `rk_sys_recv` (72), `rk_sys_call` (86),
-    `rk_sys_receive` (129), `rk_sys_reply` (378), `rk_sys_copyin` (394),
-    `rk_sys_copyout` (404), `rk_sys_notify` (417), `rk_ipc_ended` (454);
-  - `mm.rs`: `rk_take_page` (163), `rk_spawn_init` (483), `rk_fault`
-    (764);
-  - `names.rs`: `rk_sys_lookup` (80), `rk_srv_ended` (163);
-  - `procinfo.rs`: `rk_sys_sleep` (114); `sched.rs`: `rk_stuck` (251);
-    `signal.rs`: `rk_signal` (370); `syscall.rs`: `rk_syscall` (32);
-    `wait.rs`: `rk_sys_wait` (32);
-  - `crates/trystd/src/lib.rs`: `main` in the `main!` macro (110);
-    `crates/trystd/src/signal.rs`: `entry` (128).
+  - `kernel/rust/trykern/src/desc.rs`: `rk_sys_read`, `rk_sys_write`,
+    `rk_sys_iocall`, `rk_desc_ended`, `rk_desc_inherit`;
+  - `ipc.rs`: `rk_sys_send`, `rk_sys_recv`, `rk_sys_call`, `rk_sys_receive`,
+    `rk_sys_reply`, `rk_sys_copyin`, `rk_sys_copyout`, `rk_sys_notify`,
+    `rk_ipc_ended`;
+  - `mm.rs`: `rk_take_page`, `rk_spawn_init`, `rk_fault`;
+  - `names.rs`: `rk_sys_lookup`, `rk_srv_ended`;
+  - `procinfo.rs`: `rk_sys_sleep`; `sched.rs`: `rk_stuck`; `signal.rs`:
+    `rk_signal`; `syscall.rs`: `rk_syscall`; `wait.rs`: `rk_sys_wait`;
+  - `crates/trystd/src/lib.rs`: `main` in the `main!` macro;
+    `crates/trystd/src/signal.rs`: `entry`.
 
   So an empty `int-binary` baseline for a crate will not prove it has no
   binary integers: these signatures have to be read.
