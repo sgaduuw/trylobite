@@ -53,7 +53,9 @@
 #                  tryst/piped/tests.tst);
 #                  make -j runs the images side by side. And check that
 #                  every Rust test is carried or listed in
-#                  tryst/tryfs/STAGE3.md (tools/tryst-carried)
+#                  tryst/tryfs/STAGE3.md (tools/tryst-carried).
+#                  make tryst-test-long and make tryst-test-rest are its
+#                  two halves, a CI job each
 #   make tryst-escape check that tryst/tryfs/escape.tst is what
 #                  tools/escape-tst.rs writes (needs rustc)
 #   make clean     remove disk.img, kernel/trykern.s, servers/*/*-rust.s,
@@ -133,7 +135,7 @@ SOURCES := $(shell find lib crates include tryst/trystd -type f -not -path '*/ta
 # What the kernel on the disk is built from.
 BOOT_SOURCES := shell.s $(wildcard firmware/*.s kernel/*.s servers/*/*.s examples/*.s) $(KERNEL_RUST) $(SERVERS_BUILT)
 
-.PHONY: all disk kernel run benchmark fsbench tryst tryst-test tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-run-netd tryst-run-piped tryst-run-octets tryst-carried tryst-escape clean clean-rust FORCE
+.PHONY: all disk kernel run benchmark fsbench tryst tryst-test tryst-test-long tryst-test-rest tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-run-netd tryst-run-piped tryst-run-octets tryst-carried tryst-escape clean clean-rust FORCE
 
 all: disk kernel
 
@@ -325,7 +327,17 @@ $(TRYST_RESERVE): $(TRYST_SOURCES) $(TRYST_LAYOUT) detrytus.rev
 $(TRYST_PANICS): %.dti: %.tst $(TRYST_SOURCES) $(wildcard tryst/octets/*.tst) $(TRYST_LAYOUT) detrytus.rev
 	detrytus tryst $< -o $@
 
-tryst-test: tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-run-netd tryst-run-piped tryst-run-octets tryst-carried
+# The runs of tryst-test, and for CI its halves of about the same steps, a
+# job each: tryst-test-long is the longest image and one more, and
+# tryst-test-rest every other run, so that a new one is in it unasked.
+TRYST_RUNS := tryst-run-tests tryst-run-sweeps tryst-run-model tryst-run-power tryst-run-reserve tryst-run-panics tryst-run-fsd tryst-run-diskd tryst-run-netd tryst-run-piped tryst-run-octets tryst-carried
+TRYST_LONG := tryst-run-sweeps tryst-run-tests
+
+tryst-test: $(TRYST_RUNS)
+
+tryst-test-long: $(TRYST_LONG)
+
+tryst-test-rest: $(filter-out $(TRYST_LONG),$(TRYST_RUNS))
 
 tryst-run-tests: $(TRYST_TESTS)
 	detrytus run --max-steps $(TRYST_STEPS) $(TRYST_TESTS)

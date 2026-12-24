@@ -40,5 +40,25 @@ choose its runner, so the way to a shorter run is less work in each job.
 - The steps that install detrytus, three copies and now needed in a
   fourth job, are one action, `.github/actions/detrytus`.
 
-`tryst` (6 to 13 minutes) is likely the longest job now. Its five images
-could go to two jobs; that waits for a measurement of each.
+**The program cache's key names the detrytus binary**, by its digest, as
+each program's own key does (`tools/fs.py`, `build_key`). Without it, two
+runs on `main` at once, whose jobs each built a new pin's detrytus, kept
+one job's binary and another's programs, under a key that then matched exactly and so was never
+saved again. Nine jobs that restored such a cache built every program
+again, 76 to 123 s before the first test; two that restored a cache made
+with the kept binary took 14 and 20 s. That the binaries differ is
+inferred from this: they were not compared, but the action now prints the
+digest. Programs of another binary are not restored at all, since none of
+them could be used.
+
+**`tryst` in two halves.** In the first run of the above it was the last
+job by two minutes, 11 min 7 s of the run's 11 min 39 s. Building an image
+takes 2 to 7 s (an M3 Pro); the rest is emulated steps, 212 billion of
+them: 62 the sweeps, 43 the model, 40 each lib.tst's and the power cuts,
+27 the reserve. The sweeps and lib.tst's are one job (102) and all the
+rest the other (110), which the Makefile makes by leaving those two out
+of `TRYST_RUNS`, so that a run added there is in a job without CI being
+changed. The sweeps' image is one run and was the last to end, so it was
+probably most of the old job already: the halves save time by as much as
+it runs faster beside one image than beside three, which is not measured
+yet. To go below it, the image itself must be split.
