@@ -187,7 +187,9 @@ def test_dhcp_keeps_the_name_server_when_it_is_given_none(shell):
     assert want in out, out
 
 
-@pytest.mark.parametrize("ticks, lines", [(150_000_000, 0), (600_000_000, 1)])
+@pytest.mark.parametrize(
+    "ticks, lines", [(150_000_000, 0), (180_000_000, 1), (600_000_000, 1)]
+)
 def test_dhcp_d_says_once_that_nobody_answers(shell, ticks, lines):
     # At the end of the third round: each takes 15 s, a minute apart.
     out = session(shell, f"sleep {ticks}\n", "pipe\nnet\nip\n/sbin/dhcp -d\n")
@@ -204,3 +206,9 @@ def test_dhcp_waits_twice_as_long_each_time(shell):
 def test_dhcp_ignores_a_mask_or_lease_of_another_length(shell):
     out = answered(shell, "- 10.0.0.42 t 1 5 255 0 0 0 0 51 5 0 0 0 9 9")
     assert out == ["inet 10.0.0.42/24 gateway none nameserver none lease 0 s\n"]
+
+
+def test_dhcp_ignores_a_server_of_another_length(shell):
+    out = session(shell, "tstdhcp v 10.0.0.42 t 54 5 10 0 0 7 9 | dhcp -n\n")
+    asked = [options for _, _, options in ASKED.findall(out)]
+    assert asked[1] == "53 1 3 50 4 10 0 0 42 54 4 0 0 0 0", out

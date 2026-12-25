@@ -363,7 +363,8 @@ def test_ntpd_takes_the_quickest_of_four_sources(shell):
     rows = re.findall(r"^([*? ]) 10\.0\.0\.2 .* 001 +(\d+\.\d+) ", out, re.M)
     marks, delays = [m for m, _ in rows], [float(d) for _, d in rows]
     assert len(rows) == 4 and delays[0] > 500 > max(delays[1:]), out
-    assert marks[0] == " " and delays[marks.index("*")] == min(delays), out
+    # The first of the quickest: the other three take equally long.
+    assert marks.index("*") == delays.index(min(delays)), out
 
 
 def test_ntpd_steps_by_less_than_a_second_too(shell):
@@ -387,10 +388,11 @@ def test_ntpd_logs_no_small_step_after_the_first(shell):
     assert len(texts(fs, "ntpd")) == 1
 
 
-def test_ntpd_reports_no_failure_before_the_third(shell):
+@pytest.mark.parametrize("wait, lines", [("110s", 0), ("150s", 1)])
+def test_ntpd_reports_the_third_failure(shell, wait, lines):
     # The second is a minute after the first, the third two.
-    out = session(shell, "sleep 110s\n", "pipe\nnet\nip\n/sbin/ntpd 10.0.0.9\n")
-    assert "ntpd:" not in out, out
+    out = session(shell, f"sleep {wait}\n", "pipe\nnet\nip\n/sbin/ntpd 10.0.0.9\n")
+    assert out.count("ntpd: 10.0.0.9: ") == lines, out
 
 
 def test_ntpd_forgets_a_source_silent_for_eight_rounds(shell):
