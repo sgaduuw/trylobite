@@ -15,7 +15,7 @@ ticks:  .word 0                        # timer interrupts taken
 free_head:  .word 0                    # first free page, or 0 for none
 free_count: .word 0                    # how many pages are free
 fresh_page: .word 0                    # the first page never handed out
-ram_pages:  .word 0                    # pages of RAM the kernel uses (rk_page_init)
+ram_pages:  .word 0                    # pages of RAM the kernel uses (pages.tst)
 next_slot:  .word 0                    # where spawn starts looking (set at boot)
 nprog:      .word NPROG                # program images this build loaded
 log_base:   .word 0                    # the log page's first tryte, through the
@@ -37,7 +37,7 @@ drivers: .words NSRC                   # each source's driver's record, 0 for
                                        # none (devices.tst)
 
 # The process table and what goes with it are too big for this page:
-# rk_page_init takes pages for them at boot, one after another, and
+# pages.tst takes pages for them at boot, one after another, and
 # these say where, through the direct map.
 procs_at:  .word 0                     # the process table, NPROC records
 epochs_at: .word 0                     # NPROC words: tenants each slot has had
@@ -94,10 +94,6 @@ msg_down:     .string "trylobite: init has died, shutting down\n"
 msg_off:      .string "trylobite: every server is done, powering off\n"
 msg_busy:     .string "trylobite: a server is still busy, powering off\n"
 msg_noinit:   .string "trylobite: cannot start init\n"
-msg_toosmall: .string "trylobite: too little memory: "
-msg_needs:    .string " pages of RAM, the kernel needs "
-msg_badimage: .string "trylobite: program image "
-msg_badpages: .string " has a bad size word: "
 msg_rpanic:   .string "trylobite: panic in the kernel's Rust\n"
 msg_tpanic:   .string "trylobite: panic in the kernel: "
 msg_hart:     .string "trylobite: hart "

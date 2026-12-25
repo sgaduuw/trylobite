@@ -12,7 +12,7 @@
         .compress
         .gp   USER_GP
 
-# Start, with how to boot in a0 (rk_spawn_init, mm.rs): a stack below the
+# Start, with how to boot in a0 (spawn.tst, init): a stack below the
 # image, in the lower half of its first page (tools/server.py fits the
 # deepest call in it), and init's entry, which never returns.
 init:   li    sp, USER_SP

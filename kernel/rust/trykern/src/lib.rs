@@ -8,15 +8,12 @@
 #![no_std]
 
 mod console;
-mod cred;
 mod down;
 mod kdata;
 mod mem;
-mod mm;
 mod proc;
 mod random;
 mod syscall;
-mod trytes;
 mod tryst;
 mod word;
 

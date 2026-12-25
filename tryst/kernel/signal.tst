@@ -110,8 +110,6 @@ use thread;
 use word::load;
 use word::store;
 
-extern fn rk_may_signal(p: Word, q: Word) -> Word;
-
 // The trap this hart took last, ring 0's `stcause` and `stval` (detrytus
 // isa.md 8.2).
 const CSR_STCAUSE: Word = 2190;
@@ -183,12 +181,6 @@ fn blocks(t: Proc, sig: Word) -> bool {
 // Take the signals in `gone` off those waiting for process `q`.
 fn forget(q: Proc, gone: Word) {
     q.set(PCB_SIGPEND, less(q.get(PCB_SIGPEND), gone));
-}
-
-// Whether `p` may signal any process `q`, by their users (the Rust's cred.rs).
-pub fn allowed(p: Proc, q: Proc) -> bool {
-    // SAFETY: under the kernel lock, as every entry of the section.
-    unsafe { rk_may_signal(p.addr(), q.addr()) != 0 }
 }
 
 // Send signal `sig` (1 to NSIG - 1) to process `q`: 0 if it ends,
@@ -497,8 +489,8 @@ pub fn take(t: Proc) -> bool {
     false
 }
 
-// A fault that is a signal: thread `t` divided by zero (SIGFPE, the Rust's
-// rk_fault). If its process catches the signal and `t` does not block it, `t`
+// A fault that is a signal: thread `t` divided by zero (SIGFPE,
+// space::fault). If its process catches the signal and `t` does not block it, `t`
 // takes it now, synchronously: its frame goes on first, and the frame's pc is the
 // faulting `div`, so a handler that returns runs it again and it traps again, as
 // POSIX has it; the handler moves the frame's pc on, or ends the process. A signal

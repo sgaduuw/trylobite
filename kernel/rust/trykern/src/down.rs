@@ -33,13 +33,14 @@ unsafe extern "C" {
     fn halt(code: Word) -> !;
 }
 
-/// Whether init has died: no program is started any more.
-pub fn going() -> bool {
+/// Whether init has died: no program is started any more (spawn.tst).
+fn going() -> bool {
     read::down() != 0
 }
 
-/// Init has died, by a fault, a panic among them: start.
-pub fn begin() {
+/// Init has died, by a fault, a panic among them: start (wait.tst, release).
+#[unsafe(no_mangle)]
+pub extern "C" fn rk_down_begin() {
     // SAFETY: only its address is taken (kernel/data.s).
     puts(unsafe { &raw const msg_down });
     start(OTHERS);
@@ -77,7 +78,7 @@ fn start(stage: Word) {
 /// nobody is left that the stage waits for. The servers may still be busy
 /// after the last of the programs: `rk_down_idle` powers off when they are
 /// not.
-pub fn step(mut late: bool) {
+fn step(mut late: bool) {
     while going() {
         let stage = read::down();
         if stage == LAST {
@@ -93,6 +94,12 @@ pub fn step(mut late: bool) {
         late = false;
         start(stage + 1);
     }
+}
+
+/// A process has ended (wait.tst, release).
+#[unsafe(no_mangle)]
+pub extern "C" fn rk_down_step() {
+    step(false);
 }
 
 /// The stage's time is up (tryst/kernel/sched.tst, wake_sleepers).
