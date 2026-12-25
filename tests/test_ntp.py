@@ -10,9 +10,13 @@ import pytest
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 from tests.test_clock import NOW
 from tests.test_logd import log, texts
+from tests.test_tryst_programs import NAME, answer, record
 from tools.fs import Filesystem
 
 NTPSD = ROOT / "tests" / "ntpsd.rs"
+ODD = ROOT / "tests" / "tstntp.tst"
+NTPD = ROOT / "tests" / "tstntpd.tst"
+DNSD = ROOT / "tests" / "dnsd.tc"
 
 
 @pytest.fixture(scope="module")
@@ -25,7 +29,7 @@ def session(shell, typed: str, etc_init: str | None = None, disk=None) -> str:
     result = run_image(
         shell,
         input=typed,
-        disk=disk or bin_disk(programs=(NTPSD,), etc_init=etc_init),
+        disk=disk or bin_disk(programs=(NTPSD, ODD, DNSD), etc_init=etc_init),
         link="loop",
         clock=NOW,
         ram_pages=729,  # Rust programs beside the shell's
@@ -143,7 +147,7 @@ LOGGED = "pipe\nnet\nip\ndevice log /sbin/logd\n"
 
 def logged(shell, typed: str, daemons: str) -> tuple[str, Filesystem]:
     """What the shell said, and the disk, with logd before `daemons`."""
-    disk = bin_disk(programs=(NTPSD,), etc_init=LOGGED + daemons)
+    disk = bin_disk(programs=(NTPSD, ODD), etc_init=LOGGED + daemons)
     out = session(shell, typed, disk=disk)
     return out, Filesystem.load(disk[0])
 
@@ -201,3 +205,222 @@ def test_what_is_typed_is_answered_where_it_was(shell):
     assert "\n10.0.0.2: offset +3600." in out, out
     assert "\nntpd: setting the clock: not allowed\nsh: exit 1\n" in out, out
     assert fs.lookup("var/log/ntpd") is None
+
+
+NTP_NOW = NOW + 2_208_988_800  # as NTP counts, from 1900
+
+
+def test_ntpd_reads_the_time_of_either_side_of_2036(shell):
+    # From the clock's NOW to the time an answer gives, in whole seconds, but
+    # for the few the runs before took.
+    top = 2**32
+    times = [
+        (NTP_NOW, 0, 0),
+        (2**31, 0, 2**31 - NTP_NOW),  # 1968, the first of its era
+        (2**31 - 1, 0, top + 2**31 - 1 - NTP_NOW),  # 2104, the last of the next
+        (0, 1, top - NTP_NOW),  # 2036: not no time, for its fraction
+    ]
+    typed = [
+        f"tstntp - 36 2 192 0 2 1 {secs} {part} | ntpd -n 10.0.0.2"
+        for secs, part, _ in times
+    ]
+    out = session(shell, "\n".join(typed) + "\n")
+    offsets = [float(x) for x in re.findall(r"offset ([+-]\d+\.\d{6}) s", out)]
+    assert len(offsets) == len(times), out
+    for offset, (_, _, want) in zip(offsets, times, strict=True):
+        assert want - 60 < offset < want + 1, out
+
+
+def test_ntpd_asks_as_a_client_at_the_time_of_day(shell):
+    out = session(shell, "tstntp v 36 2 1 1 1 1 9 9 | ntpd -n 10.0.0.2\n")
+    [(first, at)] = re.findall(r"^asked (\d+) (\d+)$", out, re.M)
+    assert first == "35" and 0 <= int(at) - NOW < 60, out  # version 4, a client
+
+
+def test_ntpd_takes_no_time_from_a_server_that_has_none(shell):
+    said = {
+        # Not synchronised, by its leap indicator and by its stratum.
+        "- 228 2": "the server is not synchronised",
+        "- 36 16": "the server is not synchronised",
+        "- 36 0": "the server sent a kiss of death",
+        # A client's packet, an answer to another question, one a tryte
+        # short and one from another port are none.
+        "- 35 2": "no answer",
+        "o 36 2": "no answer",
+        "s 36 2": "no answer",
+        "p 36 2": "no answer",
+    }
+    typed = [f"tstntp {a} 1 1 1 1 {NTP_NOW} 0 | ntpd -n 10.0.0.2" for a in said]
+    typed.append("tstntp - 36 2 1 1 1 1 0 0 | ntpd -n 10.0.0.2")
+    out = session(shell, "\n".join(typed) + "\n")
+    assert re.findall(r"^ntpd: 10\.0\.0\.2: (.*)$", out, re.M) == [
+        *said.values(),
+        "the server sent no time",
+    ]
+
+
+def test_ntpd_names_the_addresses_of_a_name(shell):
+    out = session(
+        shell,
+        "ifconfig nameserver 10.0.0.2\n"
+        "dnsd | ntpsd 60 | ntpd -n a.test\n"
+        "dnsd | ntpd -n example.test\n"
+        "dnsd | ntpd -n nx.test\n",
+    )
+    assert re.search(r"^a\.test 10\.0\.0\.2: offset \+(59\.9|60\.0)", out, re.M), out
+    # Every address is asked, and none of these is there.
+    assert "\nntpd: example.test 192.0.2.7: timed out\n" in out, out
+    assert "\nntpd: example.test 192.0.2.8: timed out\n" in out, out
+    assert "\nntpd: nx.test: no such host\nsh: exit 1\n" in out, out
+
+
+def test_ntpctl_shows_a_stratum_1_reference_as_letters(shell):
+    # 65 7 200 0: a letter, what is not printable, and an end.
+    etc_init = (
+        f"pipe\nnet\nip\n/bin/tstntp - 36 1 65 7 200 0 {NTP_NOW} 0\n"
+        "/sbin/ntpd 10.0.0.2\n"
+    )
+    out = session(shell, "sleep 5000000\nntpctl -s peers\n", etc_init)
+    assert re.search(r"^\* 10\.0\.0\.2         A\?\?               1 ", out, re.M), out
+
+
+HEAD = (
+    "  remote           refid            st  when  poll reach    delay ms   offset ms\n"
+)
+
+
+def shown(shell, state: str, how: str = "") -> str:
+    """What ntpctl says when ntpd's state is `state`."""
+    disk = bin_disk(programs=(NTPD,), state=state)
+    typed = f"tstntpd state &\nsleep 1s\nntpctl {how}\nkill %1\n"
+    out = session(shell, typed, disk=disk)
+    return out.split(f"$ ntpctl {how}\n")[1].split("$ kill")[0]
+
+
+def test_ntpctl_shows_each_source_in_its_columns(shell):
+    state = (
+        "server pool.test 1024000000 1 @172800 -90000000001\n"
+        "source 10.0.0.2 2 255 @117 -123456789 1000 0 a.very.long.reference\n"
+        "source 10.0.0.3 15 2 @7190 999 999999 0 GPS\n"
+        "source 10.0.0.4 1 1 @172700 -1 1 1 ab\n"
+        "source 10.0.0.5 0 0 0 0 0 0 -\n"
+        "source 10.0.0.6 3 4 @120 0 0 0 b\n"
+        "source 10.0.0.7 3 4 @7200 0 0 0 c\n"
+    )
+    # A second may pass between the two readings of the clock: so none of
+    # these is the last of its unit, but 120, 7200 and 172800 s are the first.
+    out = shown(shell, state)
+    assert re.fullmatch(
+        r"2/6 sources answering, clock synced to 10\.0\.0\.4, "
+        r"stepped -90000\.000001 s 2d ago\npool\.test asks every 1024 s\n\n"
+        + re.escape(HEAD)
+        + r"  10\.0\.0\.2         a\.very\.long\.reference  2  11[78]s  1024   377 "
+        r"      1\.000 -123456\.789\n"
+        r"\? 10\.0\.0\.3         GPS              15  119m  1024   002 "
+        r"    999\.999      \+0\.999\n"
+        r"\* 10\.0\.0\.4         ab                1   47h  1024   001 "
+        r"      0\.001      -0\.001\n"
+        r"\? 10\.0\.0\.5         -                 -     -  1024   000 "
+        r"          -           -\n"
+        r"\? 10\.0\.0\.6         b                 3    2m  1024   004 "
+        r"      0\.000      \+0\.000\n"
+        r"\? 10\.0\.0\.7         c                 3    2h  1024   004 "
+        r"      0\.000      \+0\.000\n",
+        out,
+    ), out
+
+
+@pytest.mark.parametrize("state", ["\n", "server x 1 1 1\n", "server x y 1 1 0 0\n"])
+def test_ntpctl_says_that_an_answer_makes_no_sense(shell, state):
+    out = shown(shell, state)
+    assert out == "ntpctl: ntpd's answer made no sense\nsh: exit 1\n"
+
+
+def test_ntpd_leaves_out_the_time_the_server_held_the_question(shell):
+    # Half a second: in the round trip when the server does not say so.
+    out = session(
+        shell,
+        f"tstntp d 36 2 1 1 1 1 {NTP_NOW} 0 | ntpd -n 10.0.0.2\n"
+        "tstntp dn 36 2 1 1 1 1 0 0 | ntpd -n 10.0.0.2\n",
+    )
+    unsaid, told = map(float, re.findall(r"delay ([+-]\d+\.\d{6}) s", out))
+    assert unsaid > 0.5 and 0 < told < 0.4, out
+
+
+def test_ntpd_takes_the_quickest_of_four_sources(shell):
+    # Five addresses, all one server's, which is slow to answer the first.
+    five = answer(5 * record("\x0a\0\0\2"), count=5)
+    etc_init = (
+        "pipe\nnet\nip\n/sbin/ifconfig nameserver 10.0.0.2\n/bin/tstname five\n"
+        f"/bin/tstntp d 36 2 1 1 1 1 {NTP_NOW} 0\n/sbin/ntpd pool.test\n"
+    )
+    disk = bin_disk(programs=(NAME, ODD), etc_init=etc_init)
+    made = Filesystem.load(disk[0])
+    made.write_trytes("five", [ord(c) for c in five])
+    made.save(disk[0])
+    out = session(shell, "sleep 5000000\nntpctl\n", disk=disk)
+    assert "\n4/4 sources answering, clock synced to 10.0.0.2, " in out, out
+    rows = re.findall(r"^([*? ]) 10\.0\.0\.2 .* 001 +(\d+\.\d+) ", out, re.M)
+    marks, delays = [m for m, _ in rows], [float(d) for _, d in rows]
+    assert len(rows) == 4 and delays[0] > 500 > max(delays[1:]), out
+    # The first of the quickest: the other three take equally long.
+    assert marks.index("*") == delays.index(min(delays)), out
+
+
+def test_ntpd_steps_by_less_than_a_second_too(shell):
+    # To half past a second, which the log's stamp then shows.
+    _, fs = logged(
+        shell,
+        "sleep 5000000\n",
+        f"/bin/tstntp - 36 2 1 1 1 1 {NTP_NOW + 3600} {2**31}\n/sbin/ntpd 10.0.0.2\n",
+    )
+    [(when, _, _, _)] = log(fs, "ntpd")
+    assert re.search(r"T02:30:00\.[5-9]", when), when
+
+
+def test_ntpd_logs_no_small_step_after_the_first(shell):
+    out, fs = logged(
+        shell,
+        "sleep 1100s\nntpctl -s sources\n",
+        "/bin/tstntp ln 36 2 1 1 1 1 0 0\n/sbin/ntpd 10.0.0.2\n",
+    )
+    assert re.search(r"^\* 10\.0\.0\.2 .* 1024   003 ", out, re.M), out  # two rounds
+    assert len(texts(fs, "ntpd")) == 1
+
+
+@pytest.mark.parametrize("wait, lines", [("110s", 0), ("150s", 1)])
+def test_ntpd_reports_the_third_failure(shell, wait, lines):
+    # The second is a minute after the first, the third two.
+    out = session(shell, f"sleep {wait}\n", "pipe\nnet\nip\n/sbin/ntpd 10.0.0.9\n")
+    assert out.count("ntpd: 10.0.0.9: ") == lines, out
+
+
+def test_ntpd_forgets_a_source_silent_for_eight_rounds(shell):
+    # One answer, then none: 1,024 s, and 64 s after each of eight.
+    etc_init = "pipe\nnet\nip\n/bin/ntpsd 60\n/sbin/ntpd 10.0.0.2\n"
+    out = session(shell, "sleep 2000s\nntpctl -s sources\n", etc_init)
+    assert re.search(r"^\? 10\.0\.0\.2 +- +- +- +64   000 +- +-$", out, re.M), out
+
+
+def test_ntpctl_shows_what_fits_of_a_long_answer(shell):
+    # Past the 4,096 trytes it gives ntpd room for.
+    out = shown(shell, "server x 64000000 0 0 0\n" + "x" * 6000, "-s status")
+    assert out == "0/0 sources answering, clock unsynced\nx asks every 64 s\n"
+
+
+def test_ntpctl_reads_no_more_than_it_gave_room_for(shell):
+    # ntpd says that it wrote 9,999 trytes; it wrote none.
+    disk = bin_disk(programs=(NTPD,), state="")
+    out = session(shell, "tstntpd state 9999 &\nsleep 1s\nntpctl\nkill %1\n", disk=disk)
+    assert "$ ntpctl\nntpctl: ntpd's answer made no sense\nsh: exit 1\n" in out, out
+
+
+def test_ntpd_logs_a_large_step_after_the_first(shell):
+    # The same time in both rounds, 1,024 s apart: back by that at the second.
+    _, fs = logged(
+        shell,
+        "sleep 1100s\n",
+        f"/bin/tstntp l 36 2 1 1 1 1 {NTP_NOW + 3600} 0\n/sbin/ntpd 10.0.0.2\n",
+    )
+    steps = re.findall(r"stepped by ([+-]\d+)\.", "\n".join(texts(fs, "ntpd")))
+    assert len(steps) == 2 and -1040 < int(steps[1]) < -1000, steps

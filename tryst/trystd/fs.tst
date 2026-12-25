@@ -98,6 +98,11 @@ pub fn create_as(path: [Tryte], mode: Word) -> Result[File, Word] {
     file(path, O_WRONLY + O_CREAT + O_TRUNC, mode)
 }
 
+// Open the file at `path` for writing from its start, as it is.
+pub fn open_to_write(path: [Tryte]) -> Result[File, Word] {
+    file(path, O_WRONLY, MODE_OPEN)
+}
+
 // Open the file at `path` for writing at its end, made if it is not there.
 pub fn append(path: [Tryte]) -> Result[File, Word] {
     file(path, O_WRONLY + O_CREAT + O_APPEND, MODE_OPEN)

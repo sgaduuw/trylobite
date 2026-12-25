@@ -21,7 +21,9 @@ use layout::IP_PING;
 use layout::IP_PROTOCOL;
 use layout::IP_RECEIVE;
 use layout::IP_SEND;
+use layout::NET_PROTOCOL;
 use layout::NS_KEEP;
+use layout::NT_ADDRESS;
 use layout::SYS_CALL;
 use layout::SYS_CLOSE;
 use layout::SYS_IOCALL;
@@ -58,6 +60,12 @@ impl Address {
     pub fn read(m: [Tryte], at: Word) -> Address {
         Address { bits: field::get_n(m, at, 4) }
     }
+
+    // Everyone's on this network.
+    pub fn everyone() -> Address { Address { bits: U32::wrap(-1) } }
+
+    // Make the four octets of `m` from `at` this one.
+    pub fn put(self, inout m: [Tryte], at: Word) { field::put_n(inout m, at, self.bits, 4); }
 
     // The address a call gives or takes for one there may not be: 0.0.0.0
     // for none.
@@ -111,6 +119,23 @@ fn call(op: Word, a: Word, b: Word, c: Word) -> Result[Word, Word] {
 #[derive(Copy, Clone)]
 pub struct Config { pub address: Address, pub prefix: Word, pub gateway: Option[Address] }
 
+impl Config {
+    // Add it as ifconfig and dhcp say it, with the name server there is.
+    pub fn describe[W: Writer](self, inout w: W, nameserver: Option[Address]) {
+        write(inout w, "inet {}/{} gateway ", self.address, self.prefix);
+        say_or_none(inout w, self.gateway);
+        w.write(" nameserver ");
+        say_or_none(inout w, nameserver);
+    }
+}
+
+fn say_or_none[W: Writer](inout w: W, a: Option[Address]) {
+    match a {
+        Some(a) => write(inout w, "{}", a),
+        None => w.write("none"),
+    }
+}
+
 pub fn config() -> Result[Config, Word] {
     let pid = ip()?;
     let mut more: [Word; 3] = [0; 3];
@@ -150,6 +175,25 @@ fn or_none(a: Option[Address]) -> Word { a.map(fn(a) a.word()).unwrap_or(0) }
 pub fn ping(to: Address, seq: Word, wait: Word) -> Result[(), Word] {
     call(IP_PING, to.word(), seq, wait)?;
     Ok(())
+}
+
+// The network interface's Ethernet address, six octets, from the network
+// server.
+pub fn hardware_address() -> Result[[Tryte; 6], Word] {
+    let pid = server("net\0", NET_PROTOCOL)?;
+    let mut more: [Word; 3] = [0; 3];
+    // SAFETY: the call names no memory, and the rest of its answer goes to
+    // all words of more, which is this call's alone.
+    let got = unsafe {
+        tst_sys2(SYS_CALL, pid, NT_ADDRESS, 0, builtin::addr_mut(more[0]) as Word)
+    };
+    if got < 0 {
+        return Err(got);
+    }
+    let mut octets: [Tryte; 6] = [0; 6];
+    field::put_n(inout octets[..], 0, U32::wrap(more[0]), 3);
+    field::put_n(inout octets[..], 3, U32::wrap(more[1]), 3);
+    Ok(octets)
 }
 
 // --- TCP ----------------------------------------------------------------------
@@ -213,7 +257,7 @@ pub fn send(to: Address, port: Word, data: [Tryte]) -> Result[(), Word] {
     }
     let pid = ip()?;
     let mut buf: [Tryte; PEER + DATAGRAM_MAX] = [0; PEER + DATAGRAM_MAX];
-    field::put_n(inout buf[..], 0, to.bits, 4);
+    to.put(inout buf[..], 0);
     field::put_n(inout buf[..], 4, U32::wrap(port), 2);
     for i in data.indices() {
         buf[PEER + i] = data[i];
@@ -251,8 +295,11 @@ impl Datagram {
 
     pub fn data(self) -> [Tryte] from self { self.buf[PEER..PEER + self.n] }
 
+    // The port it came from.
+    pub fn port(self) -> Word { field::get_n(self.buf[..], 4, 2).word() }
+
     // Whether it came from `port` at `sender`.
     pub fn is_from(self, sender: Address, port: Word) -> bool {
-        Address::read(self.buf[..], 0) == sender && field::get_n(self.buf[..], 4, 2).word() == port
+        Address::read(self.buf[..], 0) == sender && self.port() == port
     }
 }

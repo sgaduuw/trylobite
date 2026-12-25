@@ -1,8 +1,8 @@
 //! Sockets, from the IP server (docs/kernel.md, Packets), as std::net
 //! has them, for IPv4: `TcpStream`, `TcpListener`, `UdpSocket`, and a
 //! stub resolver, `lookup_host`, which asks the IP server's name server
-//! over UDP, and the IP server's own calls: its setup (`config`,
-//! `set_config`, `set_nameserver`) and `ping`.
+//! over UDP, and the IP server's own calls: its setup (`config`) and
+//! `ping`.
 //!
 //! The IP server gives each process one UDP port and one TCP port to
 //! listen on, so a second `UdpSocket` (or a lookup, which needs a UDP
@@ -470,23 +470,12 @@ impl UdpSocket {
     }
 }
 
-/// The interface's Ethernet address, from the network server
-/// (NT_ADDRESS), as six octets.
-pub fn mac_address() -> io::Result<[u8; 6]> {
-    sys::NET.call(word::NT_ADDRESS, &[])?;
-    let half = |k| sys::more(k).to_u32().unwrap_or(0);
-    let (hi, lo) = (half(0), half(1));
-    let [_, a, b, c] = hi.to_be_bytes();
-    let [_, d, e, f] = lo.to_be_bytes();
-    Ok([a, b, c, d, e, f])
-}
-
 /// The machine's own address (IP_ADDRESS).
 pub fn local_address() -> io::Result<Ipv4Addr> {
     Ok(config()?.address)
 }
 
-/// How the IP server is set up: what `ifconfig` says and sets.
+/// How the IP server is set up: what `ifconfig` says.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 pub struct IpConfig {
@@ -507,14 +496,6 @@ pub fn config() -> io::Result<IpConfig> {
         prefix: sys::more(1).to_u8().unwrap_or(0),
         gateway: (!gateway.is_unspecified()).then_some(gateway),
     })
-}
-
-/// Give the IP server a new address, prefix length and gateway
-/// (IP_CONFIG): InvalidInput for one it refuses.
-pub fn set_config(config: IpConfig) -> io::Result<()> {
-    let gateway = config.gateway.unwrap_or(Ipv4Addr::UNSPECIFIED);
-    let args = [config.address.word(), Word::from(config.prefix), gateway.word()];
-    IP.call(word::IP_CONFIG, &args).map(|_| ())
 }
 
 /// Send an ICMP echo request numbered `seq` to `to` and wait up to
@@ -560,13 +541,6 @@ pub fn host_address(host: &str) -> io::Result<Ipv4Addr> {
 pub fn nameserver() -> io::Result<Option<Ipv4Addr>> {
     let r = IP.call(word::IP_NAMESERVER, &[word::NS_KEEP])?;
     Ok((r != Word::ZERO).then_some(Ipv4Addr::of_word(r)))
-}
-
-/// Make `server` the name server resolvers ask, or have none
-/// (IP_NAMESERVER).
-pub fn set_nameserver(server: Option<Ipv4Addr>) -> io::Result<()> {
-    let to = server.unwrap_or(Ipv4Addr::UNSPECIFIED).word();
-    IP.call(word::IP_NAMESERVER, &[to]).map(|_| ())
 }
 
 /// The IPv4 addresses of `name`, from the IP server's name server: at

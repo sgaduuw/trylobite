@@ -1,10 +1,13 @@
 // The clocks, and the calendar: SystemTime and Utc of
 // crates/trystd/src/time.rs, as much as the programs need.
 
+use layout::E_INVAL;
 use layout::SYS_CLOCK;
 use layout::SYS_MONOTONIC;
 use layout::SYS_SLEEP;
+use layout::SYS_STEPCLOCK;
 use os;
+use sys::halves;
 use sys::tst_sys;
 use sys::tst_sys2;
 
@@ -12,6 +15,29 @@ use sys::tst_sys2;
 pub fn now() -> Word {
     // SAFETY: the call takes nothing, and cannot fail.
     unsafe { tst_sys(SYS_CLOCK, 0, 0, 0, 0, 0) }
+}
+
+// The same in microseconds.
+pub fn now_micros() -> DWord {
+    let mut more: [Word; 3] = [0; 3];
+    // SAFETY: the call takes nothing, and the rest of its answer goes to
+    // all words of more, which is this call's alone.
+    let secs = unsafe { tst_sys2(SYS_CLOCK, 0, 0, 0, builtin::addr_mut(more[0]) as Word) };
+    secs as DWord * 1000000 + more[0] as DWord
+}
+
+// Move the time of day by `micros` microseconds, back if below 0: a word
+// of them is only 44 days, and a clock not yet set is off by decades.
+// E_PERM but for a program /etc/init names.
+pub fn step(micros: DWord) -> Result[(), Word] {
+    let secs = (micros / 1000000) as Word;
+    if secs as DWord != micros / 1000000 {
+        return Err(E_INVAL);
+    }
+    // SAFETY: the call names no memory. / and % round toward 0, so both are
+    // of one sign, as it takes them.
+    let got = unsafe { tst_sys(SYS_STEPCLOCK, secs, (micros % 1000000) as Word, 0, 0, 0) };
+    if got < 0 { Err(got) } else { Ok(()) }
 }
 
 // How long the machine has run, in seconds.
@@ -34,8 +60,7 @@ pub fn ticks() -> DWord { os::info().time() }
 
 // Wait until that clock reaches `until`.
 pub fn sleep_until(until: DWord) {
-    let low = until as Word; // as cuts to the low word
-    let high = ((until - low as DWord) / 7625597484987) as Word;
+    let (low, high) = halves(until);
     // SAFETY: the call names no memory.
     unsafe { tst_sys(SYS_SLEEP, low, high, 0, 0, 0) };
 }

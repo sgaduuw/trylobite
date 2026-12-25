@@ -2,7 +2,6 @@
 //! (SYS_MONOTONIC), for measuring how long something takes;
 //! `SystemTime::now()` reads the time of day (SYS_CLOCK), and
 //! `duration_since` measures from `UNIX_EPOCH` or any other moment.
-//! `step_clock` moves the time of day, for sbin/ntpd.
 //!
 //! The time of day jumps when it is stepped; an `Instant` does not: it
 //! counts real time since the machine started, steadily, to the
@@ -13,7 +12,7 @@
 //! time zones: everything is UTC.
 
 
-use trynum::{DWord, Word};
+use trynum::Word;
 
 use crate::sys::{self, word};
 
@@ -428,20 +427,6 @@ impl SystemTime {
     pub fn subsec_nanos(&self) -> Word {
         self.nanos
     }
-}
-
-/// Move the time of day by `micros` microseconds, later when positive
-/// (SYS_STEPCLOCK): a double word, for a word of microseconds is only
-/// 44 days, and a clock not yet set is off by decades. Not in std, which
-/// cannot set the clock. Only a process init started may
-/// (PermissionDenied for the rest): the servers and the programs
-/// /etc/init names, such as sbin/ntpd.
-pub fn step_clock(micros: DWord) -> crate::io::Result<()> {
-    let million = DWord::from(Word::new(1_000_000));
-    // Both toward 0, so of one sign, as the kernel takes them.
-    let (secs, us) = (micros / million, micros % million);
-    let secs = secs.to_word().ok_or_else(|| crate::io::Error::from_raw(word::E_INVAL))?;
-    sys::check(sys::call(word::SYS_STEPCLOCK, &[secs, us.words().1])).map(|_| ())
 }
 
 impl Utc {

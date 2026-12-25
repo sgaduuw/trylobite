@@ -332,7 +332,7 @@ packet straight back.
 The programs of `/bin` are written in Tryst, but for `ssh`, `ssh-keygen`
 and the examples `rfact`, `rmandel`, `rsort`, `rsqrt` and
 `rthreads`, which are in Rust. Those of `/sbin` are in Rust, but for
-`ifconfig` and `nologin`.
+`dhcp`, `ifconfig`, `nologin`, `ntpctl` and `ntpd`.
 
 | Kind | Programs |
 |------|----------|

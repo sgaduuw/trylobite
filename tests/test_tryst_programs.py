@@ -166,8 +166,11 @@ PORTED = (
     "bin/wc",
     "bin/whoami",
     "bin/xargs",
+    "sbin/dhcp",
     "sbin/ifconfig",
     "sbin/nologin",
+    "sbin/ntpctl",
+    "sbin/ntpd",
 )
 CHUNK = 243  # trytes tryst/trystd/io.tst reads and writes at a time
 
