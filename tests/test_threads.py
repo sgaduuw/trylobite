@@ -862,6 +862,21 @@ def test_futex_compares_every_byte_of_the_u32(k):
     assert threads(init, sleeper) == [E_AGAIN, E_AGAIN, 1]
 
 
+def test_a_futex_byte_is_eight_bits_of_its_tryte():
+    # -1 is 255, and 261 is 5.
+    init = f"""li    t0, -1
+        la    t1, shared - 1
+        st    t0, 0(t1)
+        li    t0, 261
+        st    t0, 1(t1)
+        {start(0)}
+        mv    s1, a0
+        {until("s1", "ST_FUTEX")}
+        {step(futex("FUTEX_WAKE", "1"))}"""
+    sleeper = f"{futex('FUTEX_WAIT', str(255 + 256 * 5))}\n        {texit(0)}"
+    assert threads(init, sleeper) == [1]
+
+
 def test_futex_wakes_no_more_than_asked_and_only_at_the_address():
     # w0 and w1 sleep on shared, w2 on the word after it.
     main = f"""{start(0)}

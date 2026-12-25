@@ -9,7 +9,7 @@ use crate::mem::{page_left, user_at};
 use crate::proc::Proc;
 use crate::kdata::{read, write};
 use crate::word::{Word, addr, load_at, load_small_at};
-use crate::{cred, mm, random, signal, thread, tryst};
+use crate::{cred, mm, random, tryst};
 
 /// The caller goes on (resume).
 pub const RESUME: i32 = 0;
@@ -39,7 +39,7 @@ pub extern "C" fn rk_syscall(p: *mut u8) -> i32 {
     if next == SCHEDULE && load_small_at(p.0, PCB_SIGNOTE) != 0 {
         // A signal came while it ran, and now it would sleep: cut the
         // call short now, as post would have if it had slept already.
-        return signal::interrupt_sleeper(p);
+        tryst::interrupt_sleeper(p);
     }
     next
 }
@@ -91,15 +91,15 @@ static CALLS: [fn(Proc) -> i32; SYS_PASS as usize + 1] = [
     sys_brk,            // 41
     sys_clock,          // 42
     sys_stepclock,      // 43
-    thread::sys_thread, // 44
-    thread::sys_texit,  // 45
-    thread::sys_join,   // 46
-    thread::sys_futex,  // 47
-    thread::sys_gettid, // 48
+    |p| { tryst::sys_thread(p); RESUME }, // 44
+    |p| tryst::sys_texit(p), // 45
+    |p| tryst::sys_join(p), // 46
+    |p| tryst::sys_futex(p), // 47
+    |p| { tryst::sys_gettid(p); RESUME }, // 48
     sys_hartinfo,       // 49
-    signal::sys_sigaction, // 50
-    signal::sys_sigmask, // 51
-    signal::sys_sigreturn, // 52
+    |p| { tryst::sys_sigaction(p); RESUME }, // 50
+    |p| { tryst::sys_sigmask(p); RESUME }, // 51
+    |p| { tryst::sys_sigreturn(p); RESUME }, // 52
     sys_monotonic,      // 53
     sys_environ,        // 54
     |p| tryst::sys_waitpid(p), // 55
