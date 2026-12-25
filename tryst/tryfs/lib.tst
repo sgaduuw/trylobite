@@ -45,6 +45,7 @@ mod data_tests;
 mod inline_tests;
 mod check_tests;
 mod supers_tests;
+mod damaged_tests;
 mod reserve_tests;
 mod power;
 mod power_ops;
