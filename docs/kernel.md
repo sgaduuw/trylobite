@@ -204,7 +204,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 44 | `thread(entry, stack, arg, tp)` | starts a thread of the caller's process at `entry`, with `sp` = `stack`, `a0` = `arg`, `tp` = `tp` and the caller's `gp` (Threads): its number; −1 (`E_NOSLOT`) |
 | 45 | `thread_exit(code)` | ends the calling thread alone, its code kept for `join`; −21 (`E_PERM`) in a process's first thread |
 | 46 | `join(tid, how)` | `a0` 0 and `a1` the code thread `tid` gave `thread_exit`, once it has: `JOIN_WAIT` (0) waits, `JOIN_POLL` (1) gives −19 (`E_BUSY`) while it runs; −2 (`E_NOCHILD`) for what is not another thread of the caller's process, or was joined, −10 (`E_INVAL`) for the caller itself or another `how` |
-| 47 | `futex(address, op, value)` | `FUTEX_WAIT` (0): sleeps while the `u32` at `address` (four trytes, low byte first) is `value`, until a `FUTEX_WAKE`: 0, or −27 (`E_AGAIN`) at once if it is not; `FUTEX_WAKE` (1): wakes at most `value` threads of the caller's process sleeping at `address`: how many; −12 (`E_FAULT`), −10 (`E_INVAL`) |
+| 47 | `futex(address, op, value)` | `FUTEX_WAIT` (0): sleeps while the `u32` at `address` (four trytes, low byte first) is `value`, until a `FUTEX_WAKE`: 0, or −27 (`E_AGAIN`) at once if it is not; `FUTEX_WAKE` (1): wakes at most `value` threads of the caller's process sleeping at `address`, whichever way they wait: how many; `FUTEX_WAIT_WORD` (2): as `FUTEX_WAIT`, for the word at `address`, which must be aligned; −12 (`E_FAULT`, also an unaligned word), −10 (`E_INVAL`) |
 | 48 | `gettid()` | the calling thread's number; a process's first thread's is the process's (`getpid`) |
 | 50 | `sigaction(sig, action, entry)` | what signal `sig` does to the caller's process from now: `SIG_DFL` (0) its default, `SIG_IGN` (1) nothing, `SIG_CATCH` (2) run `entry`, which becomes the process's signal entry (Signals): the action it had; −10 (`E_INVAL`) no such signal or action, or any but `SIG_DFL` for `SIGKILL` |
 | 51 | `sigmask(how, set)` | changes the calling thread's set of blocked signals, a bit 2^`sig` for each: `SIG_BLOCK` (0) adds `set`, `SIG_UNBLOCK` (1) takes it away, `SIG_SETMASK` (2) makes it `set`: the set it had; −10 another `how`, or `set` outside 0 to 2^`NSIG` − 1. `SIGKILL` is never blocked, and a signal it lets in is taken before the call returns |
@@ -721,7 +721,11 @@ locks Rust's atomics make (detrytus docs/rust.md, Atomics): the word
 at `address` is a `u32` as Rust lays one out, four trytes low byte
 first. `FUTEX_WAIT` sleeps there while it holds `value` (`E_AGAIN` at
 once if it does not), and `FUTEX_WAKE` wakes at most `value` of the
-process's threads sleeping there. The kernel lock makes the test and the
+process's threads sleeping there. `FUTEX_WAIT_WORD` is `FUTEX_WAIT` for
+a whole word, an aligned one (its address a multiple of 3, `E_FAULT`
+otherwise), as Tryst's `AtomicWord` keeps its value: a lock there needs
+no `u32` view of its word. A wake finds a thread by the address it waits
+at, so `FUTEX_WAKE` serves both. The kernel lock makes the test and the
 sleep one step, so a wake after the holder's store is never missed.
 Threads asleep on futexes or in `join` with nothing left to wake them
 are a deadlock. trystd's `thread` and `sync` (`spawn`, `JoinHandle`,

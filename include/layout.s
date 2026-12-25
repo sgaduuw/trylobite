@@ -747,9 +747,13 @@
                                           # 0, E_AGAIN (it is not). FUTEX_WAKE:
                                           # wake at most value threads of the
                                           # caller's process sleeping there: how
-                                          # many. E_FAULT, E_INVAL
+                                          # many. FUTEX_WAIT_WORD: as FUTEX_WAIT,
+                                          # for the aligned word at address, as
+                                          # a Tryst AtomicWord is, taken whole.
+                                          # E_FAULT, E_INVAL
         .equ  FUTEX_WAIT, 0
         .equ  FUTEX_WAKE, 1
+        .equ  FUTEX_WAIT_WORD, 2
         .equ  SYS_GETTID, 48              # a0 = the calling thread's number; a
                                           # process's first thread's is the
                                           # process's

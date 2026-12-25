@@ -16,7 +16,7 @@ from tests.test_disk import drive
 from tests.test_files import L
 from tests.test_wait import process_states
 
-E_PERM, E_INVAL, E_NOCHILD, E_BUSY, E_AGAIN = -21, -10, -2, -19, -27  # include/layout.s
+E_PERM, E_INVAL, E_NOCHILD, E_BUSY, E_AGAIN, E_FAULT = -21, -10, -2, -19, -27, -12  # include/layout.s
 WAIT_EXITED, WAIT_FAULTED, WAIT_KILLED = 0, 1, 2
 
 # A thread's stack, below the first thread's (which grows down from
@@ -249,6 +249,85 @@ worker: li    a0, SYS_FUTEX
     result = run(init)
     assert result.exit_code == 0, result.console
     assert result.code_of(0) == E_AGAIN + 100 * 1 + 10000 * 5
+
+
+def test_futex_wait_word_sleeps_until_woken_and_compares_the_whole_word():
+    # As the u32 test above, at the word itself. The first wait's value
+    # agrees with the word in its low 32 bits and not above them, so a
+    # compare that cut the word to a u32 would sleep where this gives
+    # E_AGAIN.
+    init = f"""
+        li    t0, {SHARED}
+        li    t1, 1
+        sw    t1, 0(t0)
+        li    a0, SYS_FUTEX
+        li    a1, {SHARED}
+        li    a2, FUTEX_WAIT_WORD
+        li    a3, 1 + 4294967296
+        sys
+        mv    s2, a0
+        li    t0, {SHARED}
+        sw    zero, 0(t0)
+        {thread("worker")}
+        mv    s1, a0
+        {spin(20000)}
+        li    t0, {SHARED}
+        li    t1, 1
+        sw    t1, 0(t0)
+        li    a0, SYS_FUTEX
+        li    a1, {SHARED}
+        li    a2, FUTEX_WAKE
+        li    a3, 9
+        sys
+        li    t0, 100
+        mul   t0, a0, t0
+        add   s2, s2, t0
+        {join("s1")}
+        li    t0, 10000
+        mul   t0, a1, t0
+        add   s2, s2, t0
+        {exit_with("s2")}
+worker: li    a0, SYS_FUTEX
+        li    a1, {SHARED}
+        li    a2, FUTEX_WAIT_WORD
+        li    a3, 0
+        sys
+        mv    a1, a0
+        addi  a1, a1, 5
+        li    a0, SYS_TEXIT
+        sys
+"""
+    result = run(init)
+    assert result.exit_code == 0, result.console
+    assert result.code_of(0) == E_AGAIN + 100 * 1 + 10000 * 5
+
+
+def test_futex_wait_word_refuses_an_unaligned_word_or_one_not_there():
+    # SHARED + 1 is not a word's address; two pages above V_USER is
+    # aligned, in reach, and nothing the process has. Each is E_FAULT,
+    # and the second counts tens so that both must be.
+    init = f"""
+        li    t0, {SHARED}
+        sw    zero, 0(t0)
+        li    a0, SYS_FUTEX
+        li    a1, {SHARED} + 1
+        li    a2, FUTEX_WAIT_WORD
+        li    a3, 0
+        sys
+        mv    s2, a0
+        li    a0, SYS_FUTEX
+        li    a1, V_USER + 2 * PAGE
+        li    a2, FUTEX_WAIT_WORD
+        li    a3, 0
+        sys
+        li    t0, 10
+        mul   t0, a0, t0
+        add   s2, s2, t0
+        {exit_with("s2")}
+"""
+    result = run(init)
+    assert result.exit_code == 0, result.console
+    assert result.code_of(0) == E_FAULT + 10 * E_FAULT
 
 
 def test_threads_asleep_on_a_futex_with_nobody_left_is_a_deadlock():
