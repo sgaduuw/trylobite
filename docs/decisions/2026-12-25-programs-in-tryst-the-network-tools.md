@@ -32,9 +32,10 @@ from the Rust:
 **Smaller differences, all kept:**
 
 - The resolver reads an answer of any length a datagram has. The Rust cut one
-  at 512 octets, and then said `the name server failed`.
+  at 512 octets, and said `the name server failed` if that cut an address off.
 - `fetch` takes a port as `nc` does: 1 to 5 digits, 1 to 65535. The Rust took
-  a `+` and any number of zeros before it too.
+  a `+` and any number of zeros before it too, and 0, which it could not
+  connect to.
 - `fetch` goes by the status in a line that is not UTF-8, which the Rust took
   for no HTTP response.
 - A URL that `fetch -` reads loses spaces, tabs and CRs around it, not
