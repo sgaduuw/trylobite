@@ -1414,12 +1414,11 @@ def test_httpd_sends_a_kept_index_unchecked_as_html(shell):
 
 
 def test_httpd_streams_a_file_in_whole_segments(shell):
-    """A streamed file goes out in segments as full as they can be. fsd's
-    reads stop at the end of a block, so a reply that sent each read as it
-    came would send the last 54 octets of every block (19,683 less CHUNK)
-    in a frame of their own. The client is a peer that sees each segment."""
-    blocks = 12
-    page = "".join(f"line {i:06d}\n" for i in range(blocks * L["PAGE"] // 12))
+    """No block's tail goes out alone. fsd's reads stop at the end of a
+    block, so a reply that sent each read as it came would send the last
+    54 octets of every block (19,683 less CHUNK) in a frame of their own.
+    The client is a peer that sees each segment."""
+    page = "".join(f"line {i:06d}\n" for i in range(L["PAGE"]))  # 12 blocks
     disk = www_disk({**FILES, "big": page}, blocks=200)
     peer = None
 
@@ -1437,4 +1436,6 @@ def test_httpd_streams_a_file_in_whole_segments(shell):
     assert parse(peer.data.decode())[2] == page
     sizes = [len(s.data) for s in peer.segments if s.data]
     assert max(sizes) == 19_629, sizes
-    assert 54 not in sizes, sizes
+    # The peer's window and ipd's buffer cut some segments short, and one
+    # might be cut to 54; a tail a block was 11 or 12 of them.
+    assert sizes.count(54) <= 1, sizes

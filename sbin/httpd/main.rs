@@ -921,7 +921,8 @@ fn answer(
     // fails then (fsd short of a page for its window, say) is answered
     // with a status that says so, not a 200 with no body (#233). One that
     // fails later ends the connection short of Content-Length, and the
-    // connection's loop logs why.
+    // connection's loop logs why. One read fills it: the file's first
+    // block is longer than it.
     let first = if reply.body {
         let want = meta.len().to_usize().map_or(chunk.len(), |n| n.min(chunk.len()));
         match file.read(&mut chunk[..want]) {
