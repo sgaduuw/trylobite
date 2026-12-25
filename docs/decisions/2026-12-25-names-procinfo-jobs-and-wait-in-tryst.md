@@ -24,11 +24,11 @@ record, as before.
 path as the kernel has copied it, which always ends in a 0, so its length need
 not cross.
 
-**An alarm may ring a few ticks earlier than a sleep of the same length.**
-A test compared the two and wanted the alarm never to be earlier. In the Rust
-they came out equal, at 4,845 ticks; now the alarm is 5 ticks the sooner, as
-the code before each wait takes a different time. The test allows a
-difference either way, as long as neither is early.
+**An alarm past +H27 may be handled a few ticks sooner than one at boot.** A
+test sets the same alarm at both times and wanted the second never to be the
+less late. In the Rust both handlers ran 4,845 ticks after their time. Now it
+is 4,849 at boot and 4,844 past +H27, by where in the loop of yields the time
+comes. The test allows a difference either way, as long as neither is early.
 
 **The rules were tested before the port.** The Rust was broken in 179 ways,
 one at a time. What no test noticed and a program can see has a test now:

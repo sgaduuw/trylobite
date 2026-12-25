@@ -355,17 +355,18 @@ and `derive-debug` is held at its baseline like the others.
   The `extern "C" fn` exemption is wider than the design's ABI call: it
   covers any `extern "C" fn` definition, including the ones trylobite
   defines for its own assembly to call, whose integer types trylobite
-  chose. These 23 definitions have an `i32` in their signatures that no
+  chose. These 26 definitions have an `i32` in their signatures that no
   rule counts; they are review items for the kernel
   and `trystd` migration PRs:
 
   - `kernel/rust/trykern/src/desc.rs`: `rk_sys_read`, `rk_sys_write`,
     `rk_sys_iocall`, `rk_desc_ended`, `rk_desc_inherit`;
   - `ipc.rs`: `rk_sys_send`, `rk_sys_recv`, `rk_sys_call`, `rk_sys_receive`,
-    `rk_sys_reply`, `rk_sys_copyin`, `rk_sys_copyout`, `rk_sys_notify`,
-    `rk_ipc_ended`;
-  - `mm.rs`: `rk_take_page`, `rk_spawn_init`, `rk_fault`;
-  - `cred.rs`: `rk_may_signal`; `signal.rs`: `rk_post`, `rk_signal`; `syscall.rs`: `rk_syscall`;
+    `rk_sys_reply`, `rk_sys_pass`, `rk_sys_copyin`, `rk_sys_copyout`,
+    `rk_sys_notify`, `rk_ipc_ended`;
+  - `mm.rs`: `rk_take_page`, `rk_spawn_init`, `rk_grow_stack`, `rk_fault`;
+  - `cred.rs`: `rk_may_signal`; `random.rs`: `rk_random_event`;
+    `signal.rs`: `rk_post`, `rk_signal`; `syscall.rs`: `rk_syscall`;
   - `crates/trystd/src/lib.rs`: `main` in the `main!` macro;
     `crates/trystd/src/signal.rs`: `entry`.
 

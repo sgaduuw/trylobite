@@ -972,7 +972,8 @@ def test_waitpid_of_a_child_that_stopped_and_then_ended_says_how_it_ended():
 
 def test_a_stop_changes_nothing_in_a_thread_that_does_not_wait():
     # The thread's registers are those of a waitpid for the child, but it works:
-    # they stay as they are.
+    # they stay as they are. On one hart, where it is not running at the stop:
+    # one that runs saves its registers over the record's at its next trap.
     data = """
 t_do:   mv    a1, a0
         li    a0, SYS_WAITPID
@@ -999,7 +1000,7 @@ t_end:  .word 0
         kill("SIGKILL"),
         data=data,
     )
-    result = run_kernel(program, SLEEPER)
+    result = run_kernel(program, SLEEPER, harts=1)
     assert said(result)[2:] == [
         L["KILL_STOPPED"],
         L["WAIT_STOPPED"],
@@ -1302,7 +1303,7 @@ def test_killpg_of_any_process_reaches_only_your_users():
         killpg_for("s1", "0", "KILL_ANY"),
         set_ids("SYS_SETUID", "5", "5", "5"),
         killpg_for("s1", "SIGKILL", "KILL_ANY"),
-        state(),
+        "1:" + state() + "\n        li    t0, ST_RECV\n        bne   a0, t0, 1b",
         kill("SIGKILL"),  # its child all the same
         data=PINFO,
     )

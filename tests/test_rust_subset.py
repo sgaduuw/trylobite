@@ -303,3 +303,18 @@ def test_trynum_debug_allowed_under_dev_dependencies_or_absent(tmp_path):
 
 def test_trynum_debug_on_the_real_tree():
     assert subset.trynum_debug() == []
+
+
+def test_the_document_names_every_i32_signature():
+    # docs/rust-subset.md lists what the exemption lets through, for a reader
+    # to look at.
+    doc = (subset.ROOT / "docs/rust-subset.md").read_text()
+    found = {
+        m[1]
+        for f in (subset.ROOT / "kernel/rust/trykern/src").glob("*.rs")
+        for m in re.finditer(r'extern "C" fn (\w+)\(([^{;]*?)\{', f.read_text())
+        if "i32" in m[2]
+    }
+    assert {name for name in found if f"`{name}`" not in doc} == set()
+    said = int(re.search(r"These (\d+) definitions", doc)[1])
+    assert said == len(found) + 2  # trystd's main and entry
