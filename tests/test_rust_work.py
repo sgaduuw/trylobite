@@ -129,7 +129,7 @@ def test_a_program_build_waits_for_its_directory(tmp_path, monkeypatch):
     monkeypatch.setenv("TRYLOBITE_RUST_DIR", str(tmp_path))
     build_waits_for_the_lock(
         tmp_path,
-        lambda: fs.assemble(fs.ROOT / "bin" / "rfact" / "main.rs"),
+        lambda: fs.assemble(fs.ROOT / "bin" / "rthreads" / "main.rs"),
         monkeypatch,
         fs,
     )

@@ -49,7 +49,7 @@ detrytus run demo.s --ram-pages 81
 make BLOCKS=243  # disk.img: the kernel in its boot blocks, bin/ in /bin, sbin/ in /sbin (Makefile)
 printf 'hello\nls bin\necho a b | upper\nexit\n' | detrytus run --max-steps 18000000 --input - --disk disk.img
 make run         # the shell on detrytus' default 59,049 pages with that disk and the network
-make benchmark   # time the emulator: 3 Rust programs sorting 10,000 lines
+make benchmark   # time the emulator: 4 programs sorting 10,000 lines
 make fsbench     # the file server's steps on #201's workloads: create, ls and lookups of 2,000 names
 make httpbench   # httpd under concurrent load from the host (tools/httpbench.py, HTTPBENCH=options)
                  # huge1/huge4 (150 MiB, opt-in, minutes a run, never in CI) need a disk built for them:
@@ -199,7 +199,7 @@ pipe.
   console's foreground (`console`), threads
   (`thread`, `sync`) and the time of day (`time`), the heap for `Vec`,
   `String` and `Box`, and `say!` and its kin for printing. A program says `use
-  trystd::prelude::*;` and `trystd::main!(run);` (`bin/rfact/main.rs` is a
+  trystd::prelude::*;` and `trystd::main!(run);` (`bin/rthreads/main.rs` is a
   small one, `sbin/logd/main.rs` a full one, `sbin/httpd/main.rs` a larger).
   **A Tryst program** is a `main.tst` with a `pub fn run(argc: Word,
   argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Time the emulator on a fixed piece of work: three Rust programs in a
+"""Time the emulator on a fixed piece of work: four Tryst programs in a
 pipeline sorting 10,000 lines on the shell's disk.
 
     tools/benchmark.py DISK [detrytus run options ...]
@@ -38,7 +38,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LINES = 10_000
-COMMAND = "rsort < words | tee sorted | rsort -r -u | wc"
+COMMAND = "sort < words | tee sorted | sort -r -u | wc"
 SEED = 1958  # the entropy CSR's stream
 CLOCK = 1767225600  # the real-time clock starts at 2026-01-01 00:00 UTC,
 # when the disk's files were stamped (tools/fs.py's BUILD_TIME, #304)

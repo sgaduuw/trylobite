@@ -532,7 +532,7 @@ mod tests {
     }
 
     /// What `{}` writes for the same `i128`, at the edges, at 25!
-    /// (`bin/rfact`'s largest), and over a seeded spread of the range.
+    /// (past 64 bits), and over a seeded spread of the range.
     #[test]
     fn decimal_is_what_format_writes() {
         extern crate std;

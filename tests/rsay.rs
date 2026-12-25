@@ -73,7 +73,7 @@ fn others() {
     sayln!("str ", opaque("abc"), " ", &b"de"[..], " ", b"fg", " ", Octet(opaque(b'h')));
     sayln!("tryte ", opaque(Tryte::MIN), " ", opaque(Tryte::MAX));
     sayln!("trit ", opaque(Trit::NEG), " ", opaque(Trit::ZERO), " ", opaque(Trit::POS));
-    // Past a word, to DWord's edges and 25!, bin/rfact's largest (#223).
+    // Past a word, to DWord's edges and 25!, past 64 bits (#223).
     for d in [
         DWord::ZERO,
         DWord::new(-1),
