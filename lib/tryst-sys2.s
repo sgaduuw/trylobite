@@ -1,5 +1,5 @@
 # tst_sys2(n, a, b, c, at): system call n with a, b and c in a1 to a3 and
-# 0 in a4 and a5, its a1 and a2 left in the two words at `at`: its a0.
+# 0 in a4 and a5, its a1 to a3 left in the three words at `at`: its a0.
 # Made again after E_INTR, as tst_sys (lib/tryst-sys.s) is, from t0 to t4,
 # which the kernel keeps. tools/fs.py adds this to a Tryst program that
 # makes such a call.
@@ -22,4 +22,5 @@ tst_sys2:
         beq   a0, t6, 1b
         sw    a1, 0(t4)
         sw    a2, 3(t4)
+        sw    a3, 6(t4)
         ret

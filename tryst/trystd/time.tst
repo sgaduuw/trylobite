@@ -22,9 +22,9 @@ pub fn uptime() -> Word {
 
 // The same in nanoseconds.
 pub fn uptime_nanos() -> DWord {
-    let mut more: [Word; 2] = [0; 2];
+    let mut more: [Word; 3] = [0; 3];
     // SAFETY: the call takes nothing, and the rest of its answer goes to
-    // both words of more, which is this call's alone.
+    // all words of more, which is this call's alone.
     let secs = unsafe { tst_sys2(SYS_MONOTONIC, 0, 0, 0, builtin::addr_mut(more[0]) as Word) };
     secs as DWord * 1000000000 + more[0] as DWord
 }

@@ -126,9 +126,9 @@ pub fn hart(h: Word) -> Option[Hart] {
 // starts.
 pub fn read_log(inout buf: [Tryte], start: Word) -> Result[(Word, Word), Word] {
     let most = buf.len();
-    let mut more: [Word; 2] = [0; 2];
+    let mut more: [Word; 3] = [0; 3];
     // SAFETY: the kernel writes at most that many trytes from buf's first,
-    // and the rest of its answer goes to both words of more; both are this
+    // and the rest of its answer goes to all words of more; both are this
     // call's alone.
     let n = unsafe {
         let to = builtin::addr_mut(buf[0]) as Word;

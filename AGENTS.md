@@ -199,8 +199,8 @@ pipe.
   console's foreground (`console`), threads
   (`thread`, `sync`) and the time of day (`time`), the heap for `Vec`,
   `String` and `Box`, and `say!` and its kin for printing. A program says `use
-  trystd::prelude::*;` and `trystd::main!(run);` (`bin/host/main.rs` is a
-  small one, `bin/fetch/main.rs` a full one, `sbin/httpd/main.rs` a larger).
+  trystd::prelude::*;` and `trystd::main!(run);` (`sbin/ntpctl/main.rs` is a
+  small one, `sbin/dhcp/main.rs` a full one, `sbin/httpd/main.rs` a larger).
   **A Tryst program** is a `main.tst` with a `pub fn run(argc: Word,
   argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far:
   arguments and environment (`env`), files and directories (`fs`),
@@ -208,7 +208,8 @@ pipe.
   the machine, its processes and the kernel's log (`os`), users and groups
   (`users`), the console's foreground (`console`) and its keys (`keys`), the clocks and the calendar
   (`time`), starting programs, waiting for them and their groups (`process`), signals (`signal`),
-  file name patterns (`pattern`), and what logging in takes: a question at
+  file name patterns (`pattern`), addresses, TCP, UDP and the IP server's setup
+  (`net`), host names (`names`), and what logging in takes: a question at
   the terminal (`prompt`), `/etc/shadow` (`shadow`), password hashes
   (`password`) and a user's shell (`session`)
   (`bin/hello/main.tst` is a small one, `bin/ls/main.tst` a fuller one). `Vec`, `String`, `Box`, `print` and `write` are Tryst's
@@ -219,8 +220,9 @@ pipe.
   if it catches a signal, and `lib/tryst-end-input.s` if one is to end its
   input, and with the Rust that hashes passwords,
   `lib/tryst-password.rs`, translated, if it calls that (`TRYST_RUST`),
-  and gives it two crates,
-  `trystd` and `layout`, the numbers of `include/layout.s`. A program that
+  and gives it three crates,
+  `trystd`, `layout`, the numbers of `include/layout.s`, and `octets`
+  (`tryst/octets`), the fields of binary data. A program that
   keeps off the heap needs a page less.
   While a program is being ported its directory may have a `main.tst` and
   a `main.rs`: the Tryst one is the program (`program_sources`). The Rust

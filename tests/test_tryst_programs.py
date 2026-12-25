@@ -13,6 +13,8 @@ from tools import fs
 ARGS = ROOT / "tests" / "tstargs.tst"
 PANIC = ROOT / "tests" / "tstpanic.tst"
 HEAP = ROOT / "tests" / "tstheap.tst"
+NAME = ROOT / "tests" / "tstname.tst"
+SERVE = ROOT / "tests" / "tstserve.tst"
 
 
 @pytest.fixture(scope="module")
@@ -20,10 +22,10 @@ def shell():
     return assemble_file(ROOT / "shell.s")
 
 
-def said(shell, typed: str, on, max_steps: int = 25_000_000) -> str:
+def said(shell, typed: str, on, max_steps: int = 25_000_000, **machine) -> str:
     """What the shell printed between booting and its exit, without the
     kernel's lines."""
-    result = run_image(shell, input=typed, disk=on, max_steps=max_steps)
+    result = run_image(shell, input=typed, disk=on, max_steps=max_steps, **machine)
     assert result.exit_code == 0, result.console
     return re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
 
@@ -127,18 +129,22 @@ PORTED = (
     "bin/dmesg",
     "bin/echo",
     "bin/fail",
+    "bin/fetch",
     "bin/find",
     "bin/free",
     "bin/grep",
     "bin/head",
     "bin/hello",
+    "bin/host",
     "bin/id",
     "bin/kill",
     "bin/less",
     "bin/login",
     "bin/ls",
     "bin/mv",
+    "bin/nc",
     "bin/passwd",
+    "bin/ping",
     "bin/printenv",
     "bin/ps",
     "bin/sh",
@@ -159,6 +165,7 @@ PORTED = (
     "bin/wc",
     "bin/whoami",
     "bin/xargs",
+    "sbin/ifconfig",
     "sbin/nologin",
 )
 CHUNK = 243  # trytes tryst/trystd/io.tst reads and writes at a time
@@ -440,3 +447,121 @@ def test_cp_mv_and_date_take_text_past_ascii(shell):
     typed = "cp notes š\nmv š é\nmkdir ü\nmv é ü\ndate -d @0 +š%Yé\n"
     assert said(shell, typed, on).endswith("$ date -d @0 +š%Yé\nš1970é\n$ \n")
     assert fs.Filesystem.load(on[0]).read("ü/é") == "x\n"
+
+
+# --- the network's, on a looped link ------------------------------------------
+
+
+REPLIES = {
+    # A server's whole reply: what fetch writes of it, and says of it.
+    "HTTP/1.0 200 OK\r\nA: b\r\n\r\nbody\n": ("body\n", None),
+    "HTTP/1.0 299\r\n\r\n": ("", None),
+    "HTTP/1.0 404 Not Found\r\n\r\ngone\n": ("gone\n", "404 Not Found"),
+    # No empty line ends the header, so all of it is written.
+    "HTTP/1.0 301 Moved\r\nno end\n": ("HTTP/1.0 301 Moved\r\nno end\n", "301 Moved"),
+    # The first empty line ends it, and the body may have more.
+    "junk 200 x\r\n\r\nq\r\n\r\nz\n": ("q\r\n\r\nz\n", "not an HTTP response"),
+    "HTTP/1.0\r\n\r\nx\n": ("x\n", "not an HTTP response"),
+    "": ("", "not an HTTP response"),
+}
+
+
+def test_fetch_writes_the_body_and_says_a_status_that_is_not_2xx(shell):
+    files = {f"r{i}": reply for i, reply in enumerate(REPLIES)}
+    on = bin_disk(programs=(SERVE,), **files)
+    typed = [
+        f"tstserve 81 r{i} | fetch {option}- > {to}{i} 2> why{to}{i}"
+        for i in range(len(REPLIES))
+        for option, to in (("", "body"), ("-i ", "all"))
+    ]
+    said(shell, "\n".join(typed) + "\n", on, 150_000_000, link="loop")
+    made = fs.Filesystem.load(on[0])
+    for i, (reply, (body, why)) in enumerate(REPLIES.items()):
+        line = f"fetch: http://10.0.0.2:81/: {why}\n" if why else ""
+        assert made.read(f"body{i}") == body
+        assert made.read(f"all{i}") == reply
+        assert made.read(f"whybody{i}") == made.read(f"whyall{i}") == line
+
+
+@pytest.mark.parametrize(
+    "url", ["http://10.0.0.2/a b", "http://10.0.0.2/\u00e9", "http://\u0100.test/"]
+)
+def test_fetch_asks_only_for_what_is_a_url(shell, url):
+    # Its request is lines of octets, so no space or other text goes in one.
+    out = said(shell, f"fetch '{url}'\n", bin_disk(), link="loop")
+    assert f"\nfetch: {url}: not a URL\nsh: exit 1\n" in out
+
+
+def answer(records: str, flags: str = "\x81\x80", count: int = 1, asked="\1a\0") -> str:
+    """A name server's answer after its number: one question, `count` records."""
+    return f"{flags}\0\1\0{chr(count)}\0\0\0\0{asked}\0\1\0\1{records}"
+
+
+def record(data: str, kind: int = 1, name: str = "\xc0\x0c", length=None) -> str:
+    length = len(data) if length is None else length
+    return f"{name}\0{chr(kind)}\0\1\0\0\0\1\0{chr(length)}{data}"
+
+
+FAILED = "host: a: the name server failed\n"
+NONE = "host: a: no such host\n"
+SILENT = "host: a: the name server did not answer\n"
+GOOD = record("\1\2\3\xff")
+ANSWERS = [
+    (answer(GOOD), "a has address 1.2.3.255\n"),
+    # Another type's record, and a name in full, come before the address.
+    (answer(record("wxyz", 5) + record("\4\3\2\1", name="\1b\1c\0"), count=2),
+     "a has address 4.3.2.1\n"),
+    (answer(record("\1\2\3\4\5")), NONE),  # no address is five octets
+    (answer("", count=0), NONE),
+    (answer("", flags="\x81\x83", count=0), NONE),
+    (answer(GOOD, flags="\x81\x82"), FAILED),
+    # Cut short, in each part there is.
+    (answer(""), FAILED),
+    (answer("\1"), FAILED),
+    (answer("\xc0"), FAILED),
+    (answer(GOOD[:11]), FAILED),
+    (answer(GOOD[:-1]), FAILED),
+    (answer(record("", length=255)), FAILED),
+    (answer(GOOD, count=2), FAILED),
+    (answer(GOOD, asked="\x40" + 64 * "a" + "\0"), FAILED),  # no label is this long
+    # Not answers: a question, and less than a header.
+    (answer(GOOD, flags="\1\0"), SILENT),
+    ("\x81\x80\0", SILENT),
+]  # fmt: skip
+
+
+def test_the_resolver_takes_no_answer_past_its_end(shell):
+    on = bin_disk(programs=(NAME,))
+    made = fs.Filesystem.load(on[0])
+    for i, (reply, _) in enumerate(ANSWERS):
+        made.write_trytes(f"r{i}", [ord(c) for c in reply])
+    made.save(on[0])
+    typed = "".join(f"tstname r{i} | host a 10.0.0.2\n" for i in range(len(ANSWERS)))
+    out = said(shell, typed, on, 150_000_000, link="loop")
+    want = "".join(
+        f"$ tstname r{i} | host a 10.0.0.2\n{line}"
+        + ("" if "address" in line else "sh: exit 1\n")
+        for i, (_, line) in enumerate(ANSWERS)
+    )
+    assert out == want + "$ \n"
+
+
+@pytest.mark.parametrize("name", ["\u00e9.test", "\u0100.test"])
+def test_a_host_name_past_ascii_is_none(shell, name):
+    out = said(shell, f"host {name} 10.0.0.2\n", bin_disk(), link="loop")
+    assert f"\nhost: {name}: not a host name\nsh: exit 1\n" in out
+
+
+@pytest.mark.parametrize("options", ["", "-u "])
+def test_nc_refuses_what_is_not_octets_rather_than_time_out(shell, options):
+    # The network device takes no frame with such a tryte. U+00FF is the last
+    # that is an octet.
+    on = bin_disk(good="\u00ff\n", past="ok\u0100\n")
+    made = fs.Filesystem.load(on[0])
+    made.write_trytes("low", [-1])
+    made.save(on[0])
+    typed = [f"nc {options}10.0.0.2 7 < {name}" for name in ("good", "past", "low")]
+    no = "nc: the input is not all octets\nsh: exit 1\n"
+    assert said(shell, "\n".join(typed) + "\n", on, link="loop") == (
+        f"$ {typed[0]}\n\u00ff\n$ {typed[1]}\n{no}$ {typed[2]}\n{no}$ \n"
+    )

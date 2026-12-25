@@ -16,6 +16,8 @@ pub mod env;
 pub mod fd;
 pub mod io;
 pub mod keys;
+pub mod names;
+pub mod net;
 pub mod fs;
 pub mod error;
 pub mod os;

@@ -543,8 +543,8 @@ these are a floor. The counts for `ssh`, `sshd`, `ssh-keygen`, `passwd`,
 crates reach.
 
 **Per translation** (functions from `core`, from `alloc`, and all
-defined), as counted then: `login`, `passwd`, `su`, `vi`, `sh` and
-`date` have since moved to Tryst.
+defined), as counted then: `login`, `passwd`, `su`, `vi`, `sh`,
+`date` and `fetch` have since moved to Tryst.
 
 | | core | alloc | all |
 |---|---:|---:|---:|

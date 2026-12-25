@@ -896,6 +896,7 @@ def layout_module(values: dict[str, int]) -> str:
 # calls its `run` as prog$run.
 TRYST_PREFIX = "prog"
 TRYST_LIBRARY = ROOT / "tryst" / "trystd" / "lib.tst"
+TRYST_OCTETS = ROOT / "tryst" / "octets" / "lib.tst"  # what trystd's net reads
 # What a Tryst program's compiled code calls of its host only if it has a
 # heap, prints with the print forms, makes a system call that gives more
 # than a0, or catches a signal, and the file of lib/ that has it.
@@ -934,6 +935,7 @@ def tryst_host(binary: str, source: Path, work: Path) -> Path:
     body = work / "body.s"
     command = [binary, "tryst", str(source)]
     command += ["--crate", f"layout={layout}", "--crate", f"trystd={TRYST_LIBRARY}"]
+    command += ["--crate", f"octets={TRYST_OCTETS}"]
     command += ["--section", TRYST_PREFIX, "-S", "-o", str(body)]
     done = subprocess.run(command, capture_output=True, text=True)
     if done.returncode != 0:
@@ -1000,6 +1002,7 @@ _BUILD_INPUTS = (
     "lib",
     "crates",
     "include",
+    "tryst/octets",
     "tryst/trystd",
     "tools/fs.py",
     "tools/toolchain.py",
