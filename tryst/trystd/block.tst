@@ -9,6 +9,7 @@ use layout::PAGE;
 use layout::SYS_CALL;
 use layout::SYS_WINDOW;
 use layout::V_BLOCK;
+use sync::RawLock;
 use sys::tst_sys;
 
 // Whether there is a file server to ask.
@@ -21,22 +22,28 @@ pub fn served() -> bool {
 // windows), which it keeps until it ends.
 pub struct Window { centre: Word }
 
-// The windows made. No program here has threads.
+// The windows made, which MAKING guards: threads making windows at once
+// would otherwise ask for the same one.
 static mut MADE: Word = 0;
+static MAKING: RawLock = RawLock::new();
 
 impl Window {
     // One more window, all zeros: a program may have NWIN.
     pub fn new() -> Result[Window, Word] {
+        MAKING.lock();
         // SAFETY: the call makes a page where nothing is, and refuses a
-        // window past the last. MADE is this function's alone.
-        unsafe {
+        // window past the last. MADE is this function's alone, under
+        // MAKING.
+        let made: Result[Word, Word] = unsafe {
             let got = tst_sys(SYS_WINDOW, MADE, 0, 0, 0, 0);
-            if got < 0 {
-                return Err(got);
+            if got >= 0 {
+                MADE += 1;
             }
-            MADE += 1;
-            Ok(Window { centre: V_BLOCK + PAGE * (MADE - 1) })
-        }
+            if got < 0 { Err(got) } else { Ok(MADE - 1) }
+        };
+        MAKING.unlock();
+        let n = made?;
+        Ok(Window { centre: V_BLOCK + PAGE * n })
     }
 
     // Read block `b` into it: E_NOBLOCK if the disk has none such, E_PERM

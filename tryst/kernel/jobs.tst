@@ -1,6 +1,6 @@
 // Job control (docs/kernel.md, Job control): process groups, signals to a
 // whole group, and a parent hearing that a child stopped. Stopping and
-// continuing themselves are signals' (the Rust's signal.rs).
+// continuing themselves are signals' (signal.tst).
 //
 // A group is named by its leader's process number and lives in each member's
 // record (PCB_PGRP). A new process joins the group its parent chose for its

@@ -905,7 +905,8 @@ TRYST_OCTETS = ROOT / "tryst" / "octets" / "lib.tst"  # what trystd's net reads
 TRYST_TRYFS = ROOT / "tryst" / "tryfs" / "lib.tst"  # the filesystem, sbin/fsck's
 # What a Tryst program's compiled code calls of its host only if it has a
 # heap, prints with the print forms, makes a system call that gives more
-# than a0, takes calls, or catches a signal, and the file of lib/ that has it.
+# than a0, takes calls, catches a signal or starts a thread, and the file of
+# lib/ that has it.
 TRYST_CALLS = {
     "tryst_brk": "tryst-brk.s",
     "tryst_write": "tryst-write.s",
@@ -913,6 +914,7 @@ TRYST_CALLS = {
     "tst_receive": "tryst-receive.s",
     "tst_catch": "tryst-catch.s",
     "tst_end_input": "tryst-end-input.s",
+    "tst_thread": "tryst-thread.s",
 }
 # The Rust it may call, translated for a program that calls one of its
 # `extern "C"` functions. Cryptography only, of which there is to be none of

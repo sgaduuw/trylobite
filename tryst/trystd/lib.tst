@@ -34,6 +34,8 @@ pub mod service;
 pub mod session;
 pub mod shadow;
 pub mod signal;
+pub mod sync;
 pub mod text;
+pub mod thread;
 pub mod time;
 pub mod users;

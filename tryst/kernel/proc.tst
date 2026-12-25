@@ -103,8 +103,7 @@ impl Proc {
         self.space() != self
     }
 
-    // Whether the process may not run now: stopped, or held since it started
-    // (the Rust's signal.rs has the same, for its callers).
+    // Whether the process may not run now: stopped, or held since it started.
     pub fn halted(self) -> bool {
         self.get(PCB_STOP) != 0 || self.get(PCB_HELD) != 0
     }

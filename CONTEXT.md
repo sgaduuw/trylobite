@@ -100,7 +100,7 @@ domain term or changes what one means updates this list.
   the caller is `ST_REPLY`, with the server as its `PCB_PEER`. Only the
   server ends it, by its reply, or an end of either; a caught signal
   tells the server (`NOTE_INTR`) rather than cutting the call short
-  (`kernel/rust/trykern/src/signal.rs`, `tell_server`).
+  (`tryst/kernel/signal.tst`, `tell_servers`).
 - **Host tool**: `tools/rust/tryfs`, a host program over the tryfs crate
   that makes and reads disk images, run through `tools/fs.py`.
 - **Image**: a program as loaded, in pages from `P_PROG0`; its first

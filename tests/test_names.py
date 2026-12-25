@@ -5,7 +5,7 @@ from tests.kernel import EXIT, exit_with, run, wait_for
 from tests.test_brk import HEAP_START, brk
 from tests.test_files import L, report, said
 from tests.test_files import run as run_files
-from tests.test_threads import join, thread
+from tests.test_threads import join, texit, thread
 
 
 def register(name: str, version: int | str) -> str:
@@ -289,3 +289,13 @@ def test_a_name_may_run_on_into_the_next_page_but_not_out_of_memory():
         data=strings(abcde="abcde"),
     )
     assert said(run(program)) == [0, 0, 0, L["E_FAULT"]]
+
+
+def test_a_name_goes_with_the_thread_that_registered_it():
+    init = report(
+        f"{thread('worker')}\n        mv    s1, a0",
+        join("s1"),
+        lookup("srv"),
+        data=f"worker: {register('srv', 7)}\n        {texit(0)}\n" + strings(srv="srv"),
+    )
+    assert said(run(init, "1:      j 1b"))[1:] == [0, L["E_NOENT"]]

@@ -1,4 +1,4 @@
-"""Job control (tryst/kernel/jobs.tst and the Rust's signal.rs): stop
+"""Job control (tryst/kernel/jobs.tst and signal.tst): stop
 signals stop a process and SIGCONT sets it going, waitpid with
 WAIT_UNTRACED reports a stop, process groups and killpg, children that
 start held, a stopped orphan sent SIGHUP; the console server's Ctrl-Z
@@ -155,6 +155,28 @@ def test_a_stop_is_reported_once_and_plain_wait_waits_for_the_end():
     ]
 
 
+def test_a_second_stop_signal_to_a_stopped_process_does_nothing():
+    # The stop is reported once, and the next waitpid gives the end.
+    program = report(
+        SPAWN,
+        kill("SIGSTOP"),
+        both(waitpid()),
+        kill("SIGTSTP"),
+        kill("SIGKILL"),
+        both(waitpid()),
+    )
+    assert said(run_kernel(program, FOREVER)) == [
+        1,
+        L["KILL_STOPPED"],
+        L["WAIT_STOPPED"],
+        L["SIGSTOP"],
+        L["KILL_STOPPED"],
+        0,
+        L["WAIT_KILLED"],
+        L["SIGKILL"],
+    ]
+
+
 def test_sigstop_cannot_be_caught_ignored_or_blocked_but_sigtstp_can():
     program = report(
         action("SIGSTOP", "SIG_IGN"),
@@ -243,6 +265,23 @@ def test_held_children_start_stopped_and_a_stop_meanwhile_outlasts_the_release()
         L["WAIT_EXITED"],
         7,
     ], result.console
+
+
+def test_sigcont_lets_a_held_child_go():
+    child = f"li a1, 7\n        {EXIT_A1}"
+    program = report(
+        setpgrp("PGRP_CHILDREN", "PGRP_NEW", held=1),
+        SPAWN,
+        kill("SIGCONT"),
+        both(wait_for("s1")),
+    )
+    assert said(run_kernel(program, child)) == [
+        0,
+        1,
+        L["KILL_CAUGHT"],
+        L["WAIT_EXITED"],
+        7,
+    ]
 
 
 def test_a_stopped_process_whose_parent_ends_gets_sighup():

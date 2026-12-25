@@ -70,7 +70,7 @@ resume:
         lw    t0, PCB_KILLED(s0)       # killed while it waited or was ready
         bnez  t0, on_kill
         lw    t0, PCB_SIGNOTE(s0)      # a signal may be there for it: take
-        bnez  t0, on_signal            # it before it runs on (signal.rs)
+        bnez  t0, on_signal            # it before it runs on (signal.tst)
         lw    t0, procs_at
         sub   t0, s0, t0
         li    t1, PCB_SIZE
@@ -188,19 +188,19 @@ on_fault:
         j     release
 
 # The process or thread in s0 was killed (kill_pid, or its process
-# ending): end it, as wait reports (thread.rs says so and sets a0, a1).
+# ending): end it, as wait reports (thread.tst, on_kill, says so).
 on_kill:
         mv    a0, s0
-        call  rk_on_kill
+        call  k$on_kill
         j     release
 
-# The thread in s0 has a signal to take (PCB_SIGNOTE): rk_signal takes
+# The thread in s0 has a signal to take (PCB_SIGNOTE): take_signal takes
 # one, ending the process or starting its handler, or clears the note;
 # then resume looks again. A thread of a stopped process parks instead
 # (ST_STOPPED), and another runs.
 on_signal:
         mv    a0, s0
-        call  rk_signal
+        call  k$take_signal
         beqz  a0, resume
         j     pick
 

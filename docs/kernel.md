@@ -204,7 +204,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 44 | `thread(entry, stack, arg, tp)` | starts a thread of the caller's process at `entry`, with `sp` = `stack`, `a0` = `arg`, `tp` = `tp` and the caller's `gp` (Threads): its number; −1 (`E_NOSLOT`) |
 | 45 | `thread_exit(code)` | ends the calling thread alone, its code kept for `join`; −21 (`E_PERM`) in a process's first thread |
 | 46 | `join(tid, how)` | `a0` 0 and `a1` the code thread `tid` gave `thread_exit`, once it has: `JOIN_WAIT` (0) waits, `JOIN_POLL` (1) gives −19 (`E_BUSY`) while it runs; −2 (`E_NOCHILD`) for what is not another thread of the caller's process, or was joined, −10 (`E_INVAL`) for the caller itself or another `how` |
-| 47 | `futex(address, op, value)` | `FUTEX_WAIT` (0): sleeps while the `u32` at `address` (four trytes, low byte first) is `value`, until a `FUTEX_WAKE`: 0, or −27 (`E_AGAIN`) at once if it is not; `FUTEX_WAKE` (1): wakes at most `value` threads of the caller's process sleeping at `address`: how many; −12 (`E_FAULT`), −10 (`E_INVAL`) |
+| 47 | `futex(address, op, value)` | `FUTEX_WAIT` (0): sleeps while the `u32` at `address` (four trytes, low byte first) is `value`, until a `FUTEX_WAKE`: 0, or −27 (`E_AGAIN`) at once if it is not; `FUTEX_WAKE` (1): wakes at most `value` threads of the caller's process sleeping at `address`, whichever way they wait: how many; `FUTEX_WAIT_WORD` (2): as `FUTEX_WAIT`, for the word at `address`, which must be aligned; −12 (`E_FAULT`, also an unaligned word), −10 (`E_INVAL`) |
 | 48 | `gettid()` | the calling thread's number; a process's first thread's is the process's (`getpid`) |
 | 50 | `sigaction(sig, action, entry)` | what signal `sig` does to the caller's process from now: `SIG_DFL` (0) its default, `SIG_IGN` (1) nothing, `SIG_CATCH` (2) run `entry`, which becomes the process's signal entry (Signals): the action it had; −10 (`E_INVAL`) no such signal or action, or any but `SIG_DFL` for `SIGKILL` |
 | 51 | `sigmask(how, set)` | changes the calling thread's set of blocked signals, a bit 2^`sig` for each: `SIG_BLOCK` (0) adds `set`, `SIG_UNBLOCK` (1) takes it away, `SIG_SETMASK` (2) makes it `set`: the set it had; −10 another `how`, or `set` outside 0 to 2^`NSIG` − 1. `SIGKILL` is never blocked, and a signal it lets in is taken before the call returns |
@@ -697,7 +697,7 @@ own, every call that blocks blocks it alone, and two
 threads run on two harts at once. Its number is its slot's, so calls,
 sends and kills reach it by that number; `gettid` gives it, while
 `getpid` gives its process's. What a process has as a whole, its threads
-share through the record's `PCB_SPACE` (`kernel/rust/trykern/src/thread.rs`):
+share through the record's `PCB_SPACE` (`tryst/kernel/thread.tst`):
 its memory (its pages, block windows and heap, which `brk` grows for all
 of them), its descriptors, its children (a thread's `spawn` makes a
 child of the process, and any thread may `wait` for it) and its end. A
@@ -721,16 +721,23 @@ locks Rust's atomics make (detrytus docs/rust.md, Atomics): the word
 at `address` is a `u32` as Rust lays one out, four trytes low byte
 first. `FUTEX_WAIT` sleeps there while it holds `value` (`E_AGAIN` at
 once if it does not), and `FUTEX_WAKE` wakes at most `value` of the
-process's threads sleeping there. The kernel lock makes the test and the
+process's threads sleeping there. `FUTEX_WAIT_WORD` is `FUTEX_WAIT` for
+a whole word, an aligned one (its address a multiple of 3, `E_FAULT`
+otherwise), as Tryst's `AtomicWord` keeps its value: a lock there needs
+no `u32` view of its word. A wake finds a thread by the address it waits
+at, so `FUTEX_WAKE` serves both. The kernel lock makes the test and the
 sleep one step, so a wake after the holder's store is never missed.
 Threads asleep on futexes or in `join` with nothing left to wake them
 are a deadlock. trystd's `thread` and `sync` (`spawn`, `JoinHandle`,
 `Mutex`, `Condvar`, `Arc`) are built on these, and `bin/rthreads` counts
-primes in threads on two harts.
+primes in threads on two harts. A Tryst program's are `thread::tst_thread`,
+which starts each thread at the program's `fn thread(arg)` on a stack the
+caller gives (lib/tryst-thread.s), `join` and `me`, and `sync::RawLock`,
+which sleeps with `FUTEX_WAIT_WORD`.
 
 ## Signals
 
-Signals are POSIX's, kept small (`kernel/rust/trykern/src/signal.rs`),
+Signals are POSIX's, kept small (`tryst/kernel/signal.tst`),
 and numbered as Linux numbers them: `SIGHUP` 1, `SIGINT` 2, `SIGQUIT` 3,
 `SIGFPE` 8, `SIGKILL` 9, `SIGUSR1` 10, `SIGUSR2` 12, `SIGPIPE` 13, `SIGALRM` 14,
 `SIGTERM` 15, `SIGCHLD` 17, and for job control `SIGCONT` 18,
@@ -760,7 +767,7 @@ signal goes to the process, and is taken by whichever of its threads
 does not block it. One every thread blocks waits, pending, until a
 thread lets it in. Sending marks the signal pending and sets
 `PCB_SIGNOTE` in each thread that lets it in; `resume`, on its way back
-to user mode, looks at that one word and calls `rk_signal`, which takes
+to user mode, looks at that one word and calls `k$take_signal`, which takes
 the lowest signal waiting and acts on it. A signal that ends the process
 ends it at once, as `kill` always has, when some thread lets it in.
 
@@ -895,7 +902,7 @@ tries each.
 
 A process **stops** at `SIGSTOP`, and at `SIGTSTP`, `SIGTTIN` and
 `SIGTTOU` unless it catches, ignores or blocks them, and goes on at
-`SIGCONT`, whatever `SIGCONT` itself then does (`signal.rs`); a stop
+`SIGCONT`, whatever `SIGCONT` itself then does (`signal.tst`); a stop
 and a continue each throw away the other waiting. Stopping sets
 `PCB_STOP` to the signal and the note of each thread, and each thread
 parks as `ST_STOPPED` the next time `resume` would take it back to user
@@ -2605,7 +2612,8 @@ The Rust is on its way to Tryst, detrytus' own language, a module at a time
 ([The scheduler in Tryst](decisions/2026-12-24-the-scheduler-in-tryst.md),
 [Harts, info, boot and devices](decisions/2026-12-25-harts-info-boot-and-devices-in-tryst.md),
 [Names, process info, jobs and wait](decisions/2026-12-25-names-procinfo-jobs-and-wait-in-tryst.md),
-[Messages and descriptors](decisions/2026-12-25-messages-and-descriptors-in-tryst.md)).
+[Messages and descriptors](decisions/2026-12-25-messages-and-descriptors-in-tryst.md),
+[Signals and threads](decisions/2026-12-25-signals-and-threads-in-tryst.md)).
 [`tryst/kernel`](../tryst/kernel) has what has moved: `sched` (which process
 runs next, the sleepers and alarms the clock wakes, the load averages, and
 what to do when nobody is ready), `harts` (starting harts, hot-plug, waking an
@@ -2615,14 +2623,16 @@ idle one), `devices` (`drive`, `arm` and device interrupts), `info` (the
 `wait` (`wait`, `waitpid`, `kill`, and burying a process) and `jobs` (process
 groups: `setpgrp`, `getpgrp`, `killpg`, `orphaned`, and telling a parent of a
 stop), `ipc` (`send`, `recv`, `call`, `receive`, `reply`, `pass`, `copyin`,
-`copyout`, `notify`, and what servers hear when a process ends) and `desc`
+`copyout`, `notify`, and what servers hear when a process ends), `desc`
 (descriptors: `read`, `write`, `iocall`, `close`, `dup2`, `fdflags`, `give`,
-`reserve` and `fill`), over `signal` (what the Rust still does for them), `console` (the
-kernel's messages), `mem` (where a process's address is in the kernel), `proc`
-(a process's record), `kdata` (the kernel's globals) and `word` (words in
-memory, and the clock), of which the Rust keeps its own while it is there.
-`tools/kernel.py --tryst` builds it into `kernel/kernel-tryst.s`, a section of
-the kernel's code whose names start with `k$`.
+`reserve` and `fill`), `signal` (sending, taking and masking signals,
+stopping and continuing) and `thread` (starting, joining and ending
+threads, and `futex`), over `console` (the kernel's messages), `mem`
+(where a process's address is in the kernel), `proc` (a process's
+record), `kdata` (the kernel's globals) and `word` (words in memory, and
+the clock), of which the Rust keeps its own while it is there.
+`tools/kernel.py --tryst` builds it into `kernel/kernel-tryst.s`, a
+section of the kernel's code whose names start with `k$`.
 
 `lib.tst` holds its entries, the only names the assembly (`k$pick` in
 `kernel/sched.s`) and the Rust (`tryst.rs` declares its own) call.

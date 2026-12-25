@@ -19,7 +19,7 @@
 //
 // receive never takes a call queued (ST_CALL) by a process that is stopped or
 // held (halted): the call stays queued, whole, and the server is woken when the
-// process goes on (the Rust's signal::unpark). A stopped job must not have a call
+// process goes on (signal::unpark). A stopped job must not have a call
 // taken that hands it what comes for whoever runs next, such as console input
 // typed after Ctrl-Z. While such a caller waits, PCB_CALLERS counts it, and a
 // receive with nothing else to take walks its calling slots, finds every caller
@@ -289,7 +289,7 @@ fn notice(p: Proc, what: Word, of: Word) -> bool {
     true
 }
 
-// The first caller marked for server `p` (PCB_INTR, the Rust's signal.rs,
+// The first caller marked for server `p` (PCB_INTR, signal.tst,
 // mark_held) that is still held by `p` and should be answered now (a signal its
 // mask lets in waits, or its process is stopped), or NONE. Each mark for `p` it
 // passes is cleared, so a mark names a call at most once, and a mark whose call
@@ -323,16 +323,16 @@ fn next_caller(after: Word, start: Word, end: Word, me: Word) -> Word {
 // The first record from `at` up to `end` calling process `me` whose process is
 // not halted (stopped or held), or 0. A halted caller's call stays queued, whole,
 // until it goes on: taken now, it could be handed what comes for whoever runs
-// next (console input typed after Ctrl-Z). The Rust's unpark wakes the server
+// next (console input typed after Ctrl-Z). signal.tst's unpark wakes the server
 // when it does. The test is here, so that the bounded walk and receive's fallback
 // lap both make it.
 //
 // The caller's own PCB_SIGNOTE filters first, one load, and only a caller with
 // its note set is asked about its process: while a process is halted, each of its
-// threads waiting in a call has its note set. The Rust's stop() and jobs.tst's
+// threads waiting in a call has its note set. signal.tst's stop and jobs.tst's
 // join set the note as they halt it; renote keeps it set while halted, so neither
 // a thread that clears it in sigmask or sigreturn on another hart before it parks
-// nor a thread started then (inherit_thread) is without one; rk_signal clears it
+// nor a thread started then (inherit_mask) is without one; take_signal clears it
 // only for the thread resuming, after its own halted test, or for an ending
 // process, whose queued threads thread::end has already taken out of their calls;
 // and unpark recomputes it only once the process may go on. Checking halted alone
@@ -359,7 +359,7 @@ fn first_caller(start: Word, end: Word, me: Word) -> Word {
 // the kernel lock, rather than kept as a second count through every stop,
 // continue, kill and end. It trusts that PCB_CALLERS never counts fewer callers
 // than wait, which holds because call is the only way into ST_CALL and every way
-// out goes through receive or Proc::ready (the Rust's too).
+// out goes through receive or Proc::ready.
 fn callers_in(start: Word, end: Word, me: Word) -> Word {
     let mut n = 0;
     let mut at = start;
@@ -497,7 +497,7 @@ pub fn client_of(p: Proc, pid: Word) -> Option[Proc] {
     if c.state() == ST_REPLY && c.get(PCB_PEER) == p.pid() { Some(c) } else { None }
 }
 
-// Process or thread `p` has ended (wait.tst, bury; the Rust's thread.rs). Tell
+// Process or thread `p` has ended (bury, of wait.tst and thread.tst). Tell
 // every process that receives, and its parent, whether it has received yet or not
 // (so init hears of a server that ends before init first receives), and fail the
 // calls made to it, freeing what it reserved for those it held.

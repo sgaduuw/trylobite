@@ -59,6 +59,7 @@ LIBS = [
     "lib/tryst-start.s",
     "lib/tryst-receive.s",
     "lib/tryst-sys2.s",
+    "lib/tryst-thread.s",
     "lib/tryst-write.s",
 ]
 ROOTS = [
@@ -229,8 +230,10 @@ def sources(tmp_path_factory):
     files = reachable(roots + libs)
     mirror(where, files, own)
     for lib in ALONE:
-        # The program each start file calls: main, or a Tryst program's run.
-        entry = "prog$run" if lib == "lib/tryst-start.s" else "main"
+        # The program each start file calls: main, or a Tryst program's run
+        # or thread.
+        tryst = {"lib/tryst-start.s": "prog$run", "lib/tryst-thread.s": "prog$thread"}
+        entry = tryst.get(lib, "main")
         text = (ROOT / lib).read_text()
         stub = "" if re.search(r"^main:", text, re.M) else f"{entry}: ret\n"
         (where / f"wrap_{Path(lib).stem}.s").write_text(

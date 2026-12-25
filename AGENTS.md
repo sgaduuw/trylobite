@@ -432,7 +432,7 @@ pipe.
   reply frees a reservation left unfilled. Never probe the table to
   guess whether a caller has one free.
 - **Signals go to a process, masks belong to threads**
-  (`kernel/rust/trykern/src/signal.rs`, docs/kernel.md, Signals).
+  (`tryst/kernel/signal.tst`, docs/kernel.md, Signals).
   `kill(pid, for, sig)` takes the signal in `a3` and `alarm(low, high,
   how)` its kind in `a3`, after its time's two words: a caller sets all
   of them. A process that catches a

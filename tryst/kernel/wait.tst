@@ -99,7 +99,7 @@ pub fn waitpid(p: Proc) -> bool {
 }
 
 // kill(pid, for, sig): send signal sig to pid, a child of the caller, or with
-// for not FOR_SELF a child of process for (the Rust's signal.rs says what it
+// for not FOR_SELF a child of process for (signal.tst says what it
 // does there). One that ends goes the next time the kernel would run it, which
 // for one running on another hart is its next trap, within a timer slice; its
 // parent's wait then reports WAIT_KILLED and the signal. A child that has ended
