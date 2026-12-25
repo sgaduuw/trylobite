@@ -1,9 +1,11 @@
 """Server names (kernel/names.s): register, lookup, waiting for a name,
 and names going with their server."""
 
-from tests.kernel import EXIT, run
+from tests.kernel import EXIT, exit_with, run, wait_for
+from tests.test_brk import HEAP_START, brk
 from tests.test_files import L, report, said
 from tests.test_files import run as run_files
+from tests.test_threads import join, thread
 
 
 def register(name: str, version: int | str) -> str:
@@ -72,8 +74,35 @@ def test_what_cannot_be_registered_says_why():
 def test_the_kernel_keeps_nsrv_names():
     n = L["NSRV"]
     labels = {f"n{i}": f"name{i}" for i in range(n + 1)}
-    program = report(*(register(label, 1) for label in labels), data=strings(**labels))
-    assert said(run(program)) == [0] * n + [L["E_NOSPC"]]
+    program = report(
+        *(register(label, i + 1) for i, label in enumerate(labels)),
+        *(lookup(label) + "\n        mv    a0, a1" for label in list(labels)[:n]),
+        lookup("other"),  # name0 but for its first code point
+        data=strings(**labels, other="game0"),
+    )
+    assert said(run(program)) == [
+        *[0] * n,
+        L["E_NOSPC"],
+        *range(1, n + 1),
+        L["E_NOENT"],
+    ]
+
+
+def test_all_the_names_of_a_server_that_ends_go():
+    labels = {f"n{i}": f"name{i}" for i in range(L["NSRV"])}
+    own = {f"s{label}": name for label, name in labels.items()}
+    server = (
+        "\n".join(register(label, 1) for label in own)
+        + f"\n        {exit_with('a0')}\n"
+        + strings(**own)
+    )
+    program = report(
+        "li a0, SYS_SPAWN\n        li a1, 1\n        sys\n        mv s1, a0",
+        wait_for("s1") + "\n        mv    a0, a1",
+        *(lookup(label) for label in labels),
+        data=strings(**labels),
+    )
+    assert said(run(program, server)) == [1, 0, *[L["E_NOENT"]] * L["NSRV"]]
 
 
 # A server that lets init run first, so that init's lookup waits for it,
@@ -206,3 +235,57 @@ def test_a_lookup_while_no_process_lives_fails_at_once():
         data=strings(srv="srv"),
     )
     assert said(run(init)) == [L["E_NOPROC"]] * 3
+
+
+def test_a_threads_name_is_the_threads_and_goes_with_it():
+    program = report(
+        thread("t_srv") + "\n        mv    s1, a0",
+        lookup("abc", "LOOKUP_WAIT"),
+        register("abc", 2),  # not the first thread's
+        "li a0, 1\n        sw a0, t_go",
+        join("s1"),
+        lookup("abc"),
+        data=strings(abc="abc")
+        + f"""
+t_srv:  {register("abc", 1)}
+1:      li    a0, SYS_YIELD
+        sys
+        lw    t0, t_go
+        beqz  t0, 1b
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys
+        .align 1
+t_go:   .word 0
+""",
+    )
+    assert said(run(program)) == [1, 1, L["E_EXIST"], 1, 0, L["E_NOENT"]]
+
+
+def test_a_lookup_that_asks_for_no_known_way_does_not_wait():
+    program = report(lookup("abc", "-1"), lookup("abc", "3"), data=strings(abc="abc"))
+    assert said(run(program)) == [L["E_NOENT"]] * 2
+
+
+def test_a_name_may_run_on_into_the_next_page_but_not_out_of_memory():
+    # The heap's first two pages, "abcde" with three of it on the second;
+    # and eight code points with no 0 at the end of the last page.
+    def write(at: str, text: str, end: bool = True) -> str:
+        return (
+            f"        li    t0, {at}\n"
+            + "".join(
+                f"        li    t1, {ord(c)}\n        st    t1, {i}(t0)\n"
+                for i, c in enumerate(text)
+            )
+            + (f"        st    zero, {len(text)}(t0)\n" if end else "")
+        )
+
+    cross, last = f"{HEAP_START} + PAGE - 3", f"{HEAP_START} + 2 * PAGE - 8"
+    program = report(
+        brk(f"{HEAP_START} + PAGE + 1") + "\n        li    a0, 0",
+        write(cross, "abcde") + write(last, "abcdefgh", False) + register(cross, 5),
+        lookup("abcde"),
+        register(last, 5),
+        data=strings(abcde="abcde"),
+    )
+    assert said(run(program)) == [0, 0, 0, L["E_FAULT"]]

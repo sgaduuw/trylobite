@@ -31,6 +31,8 @@ from tests.test_signals import (
     kill,
     sigmask,
 )
+from tests.test_threads import join, thread
+from tests.test_users import set_ids
 
 HARTS = pytest.mark.parametrize("harts", [1, 3])
 
@@ -549,6 +551,787 @@ def test_orphaned_refuses_a_group_out_of_range_and_names_an_empty_one():
     assert said(result) == [L["E_INVAL"], L["E_INVAL"], L["E_NOPROC"], 1], (
         result.console
     )
+
+
+SLEEPER = "1:      li a0, SYS_RECV\n        sys\n        j 1b"
+
+
+def in_thread(*calls: str) -> tuple[str, str]:
+    """A step that does the calls in a thread of the program, leaving each
+    a0 in t_got, and the thread's code."""
+    body = "".join(
+        f"        {c}\n        la    t0, t_got\n        sw    a0, {3 * i}(t0)\n"
+        for i, c in enumerate(calls)
+    )
+    step = thread("t_do") + "\n        mv    s8, a0\n        " + join("s8")
+    data = (
+        f"t_do:\n{body}        li a0, SYS_TEXIT\n        li a1, 0\n        sys\n"
+        f"        .align 1\nt_got:  .words {len(calls)}\n"
+    )
+    return step, data
+
+
+def got(i: int) -> str:
+    return f"la    t0, t_got\n        lw    a0, {3 * i}(t0)"
+
+
+def test_a_threads_children_and_group_are_its_processs():
+    # Init's child, seen from init's thread: it may put it in a group, choose
+    # for the children to come, signal its group, and wait for it.
+    step, data = in_thread(
+        "li s0, PGRP_NEW\n" + setpgrp_r("s1", "s0"),
+        setpgrp("PGRP_CHILDREN", "PGRP_NEW"),
+        getpgrp("s1"),
+        f"{setpgrp('FOR_SELF', '1')}\n        li s0, FOR_SELF\n        "
+        + getpgrp("s0"),
+        killpg("s1", "0"),
+        kill("SIGSTOP"),
+        waitpid(),
+        kill("SIGKILL"),
+        wait_for("s1"),
+        setpgrp("FOR_SELF", "PGRP_NEW"),
+    )
+    program = report(
+        "        la    t0, t_pid\n        sw    zero, 0(t0)\n"
+        + SPAWN
+        + "\n        la    t0, t_pid\n        sw    a0, 0(t0)",
+        step,
+        *[got(i) for i in range(10)],
+        spawn_to("s4"),
+        getpgrp("s4"),
+        "li s0, FOR_SELF\n" + getpgrp("s0"),
+        data=data.replace(
+            "t_do:\n", "t_do:   la    t0, t_pid\n        lw    s1, 0(t0)\n"
+        )
+        + "t_pid:  .word 0\n",
+    )
+    result = run_kernel(program, SLEEPER)
+    a = said(result)
+    assert a[2:12] == [
+        0,
+        0,
+        1,
+        1,  # init in its child's
+        0,
+        L["KILL_STOPPED"],
+        L["WAIT_STOPPED"],
+        0,
+        L["WAIT_KILLED"],
+        0,
+    ], result.console
+    assert a[12] == a[13], result.console  # it leads its own group
+    assert a[14] == 0
+
+
+def test_setpgrp_says_why_it_refuses():
+    program = report(
+        SPAWN,
+        spawn_to("s3", 2),
+        "1:" + state("s3") + "\n        li    t0, ST_ZOMBIE\n        bne   a0, t0, 1b",
+        "li s0, PGRP_NEW\n" + setpgrp_r("s3", "s0"),  # it has ended
+        setpgrp("9", "PGRP_NEW"),  # nobody
+        setpgrp("NPROC", "PGRP_NEW"),
+        setpgrp("FOR_SELF", "9"),  # a group with nobody in it
+        setpgrp("FOR_SELF", "NPROC"),
+        setpgrp("FOR_SELF", "-9"),
+        setpgrp("PGRP_CHILDREN", "9"),
+        setpgrp("PGRP_CHILDREN", "NPROC"),
+        setpgrp("PGRP_CHILDREN", "PGRP_SAME", 2),
+        setpgrp("PGRP_CHILDREN", "PGRP_SAME", -1),
+        setpgrp("PGRP_RELEASE", "NPROC"),
+        setpgrp("PGRP_RELEASE", "-1"),
+        "li s0, 0\n" + setpgrp_r("s0", "s0"),  # itself by number, as it is
+        setpgrp_r("s1", "s1"),  # the child, a group of its own by number
+        getpgrp("s1"),
+        setpgrp("PGRP_CHILDREN", "PGRP_NEW"),
+        setpgrp("PGRP_CHILDREN", "PGRP_SAME"),
+        spawn_to("s4"),
+        getpgrp("s4"),
+        "li s0, NPROC\n" + getpgrp("s0"),
+        "li s0, 9\n" + getpgrp("s0"),
+        getpgrp("s3"),  # ended
+        kill("SIGKILL"),
+        kill("SIGKILL", "s4"),
+        data=PINFO,
+    )
+    result = run_kernel(program, SLEEPER, f"li a1, 0\n        {EXIT_A1}")
+    nochild, inval, perm = L["E_NOCHILD"], L["E_INVAL"], L["E_PERM"]
+    assert said(result)[3:] == [
+        nochild,
+        nochild,
+        nochild,
+        perm,
+        inval,
+        inval,
+        perm,
+        inval,
+        inval,
+        inval,
+        inval,
+        inval,
+        0,
+        0,
+        1,
+        0,
+        0,
+        3,
+        0,
+        *[L["E_NOPROC"]] * 3,
+        0,
+        0,
+    ], result.console
+
+
+def killpg_for(group: str, sig: str, on_behalf: str) -> str:
+    return killpg(group, sig).replace("FOR_SELF", on_behalf)
+
+
+def test_killpg_says_what_the_signal_did_to_the_group():
+    # Program 1 ignores SIGTSTP, program 2 does not: whichever comes first,
+    # one that stopped is what killpg says.
+    ignores = (
+        f"{action('SIGTSTP', 'SIG_IGN')}\n        li a0, SYS_SEND\n        li a1, 0\n"
+        f"        sys\n{SLEEPER}"
+    )
+    program = report(
+        setpgrp("PGRP_CHILDREN", "PGRP_NEW"),
+        spawn_to("s1", 1) + "\n        " + RECV_WORD + "\n        li a0, 0",
+        "li a0, SYS_SETPGRP\n        li a1, PGRP_CHILDREN\n        mv a2, s1\n"
+        "        li a3, 0\n        sys",
+        killpg("s1", "SIGTSTP"),  # only the one that ignores it
+        killpg("s1", "0"),
+        spawn_to("s3", 2),
+        killpg("s1", "SIGTSTP"),  # and one after it that stops
+        spawn_to("s4", 1) + "\n        " + RECV_WORD + "\n        li a0, 0",
+        kill("SIGCONT", "s3"),
+        killpg("s1", "SIGTSTP"),  # and one after that ignores it
+        killpg("s1", "-1"),
+        killpg("s1", "NSIG"),
+        "li s0, NPROC\n" + killpg("s0", "0"),
+        "li s0, -1\n" + killpg("s0", "0"),
+        "li s0, 9\n" + killpg("s0", "0"),  # nobody in it
+        "li s0, 0\n" + killpg("s0", "0"),  # init's own: none below it
+        killpg_for("s0", "SIGTERM", "KILL_ANY"),  # nor init itself
+        killpg_for("s1", "0", "0"),  # for itself by number: not a driver
+        killpg_for("s1", "0", "KILL_ANY"),
+        killpg("s1", "SIGKILL"),
+    )
+    result = run_kernel(program, ignores, SLEEPER)
+    caught, stopped = L["KILL_CAUGHT"], L["KILL_STOPPED"]
+    assert said(result) == [
+        0,
+        0,
+        0,
+        caught,
+        0,
+        2,
+        stopped,
+        0,
+        caught,
+        stopped,
+        *[L["E_INVAL"]] * 4,
+        L["E_NOPROC"],
+        L["E_NOPROC"],
+        L["E_NOPROC"],
+        L["E_PERM"],
+        0,
+        0,
+    ], result.console
+
+
+@pytest.mark.parametrize("source", [1, L["NSRC"]])
+def test_a_driver_of_any_device_signals_for_another(source):
+    # Program 1 starts program 2; init, which drives a device, signals 2 for
+    # 1, alone and as a group, though it is not init's child.
+    parent = (
+        f"{spawn_to('s1', 2)}\n        li a0, SYS_SEND\n        mv a2, s1\n"
+        f"        li a1, 0\n        sys\n{SLEEPER}"
+    )
+    program = report(
+        SPAWN,
+        RECV_WORD + "\n        mv    s3, a0",
+        "li s0, 0\n" + killpg_for("s0", "0", "1"),
+        f"li a0, SYS_DRIVE\n        li a1, {source}\n        sys",
+        kill("0", "s3"),  # not its child
+        kill("0", "s3", "1"),
+        kill("0", "s1", "1"),  # nor 1's own
+        "li s0, 0\n" + killpg_for("s0", "0", "1"),
+        killpg_for("s0", "0", "2"),  # 2 has none below it
+        killpg_for("s0", "0", "NPROC"),
+        killpg_for("s0", "0", "-9"),
+        kill("SIGSTOP", "s3", "1"),
+        kill("SIGKILL", "s3", "KILL_ANY"),
+        kill("SIGKILL"),
+    )
+    result = run_kernel(program, parent, SLEEPER)
+    assert said(result) == [
+        1,
+        2,
+        L["E_PERM"],
+        0,
+        L["E_NOCHILD"],
+        0,
+        L["E_NOCHILD"],
+        0,
+        L["E_NOPROC"],
+        L["E_INVAL"],
+        L["E_INVAL"],
+        L["KILL_STOPPED"],
+        0,
+        0,
+    ], result.console
+
+
+def test_kill_refuses_what_it_should_and_says_a_child_had_ended():
+    program = report(
+        thread("t_spin") + "\n        mv    s3, a0",
+        SPAWN,
+        "1:" + state() + "\n        li    t0, ST_ZOMBIE\n        bne   a0, t0, 1b",
+        kill("-1"),
+        kill("NSIG"),
+        kill("SIGKILL"),
+        kill("0"),
+        "li s0, 9\n" + kill("0", "s0", "KILL_ANY"),
+        kill("0", "s1", "KILL_ANY"),  # ended
+        "li s0, NPROC\n" + kill("0", "s0", "KILL_ANY"),
+        "li s0, 0\n" + kill("0", "s0", "KILL_ANY"),
+        kill("0", "s3", "KILL_ANY"),  # init's thread
+        spawn_to("s1", 2),
+        kill("0"),
+        kill("SIGKILL"),
+        data=PINFO + "t_spin: j t_spin\n",
+    )
+    result = run_kernel(program, f"li a1, 0\n        {EXIT_A1}", SLEEPER)
+    noproc, perm = L["E_NOPROC"], L["E_PERM"]
+    assert said(result)[3:] == [
+        L["E_INVAL"],
+        L["E_INVAL"],
+        L["KILL_ENDED"],
+        L["KILL_ENDED"],
+        noproc,
+        noproc,
+        noproc,
+        perm,
+        perm,
+        3,
+        0,
+        0,
+    ], result.console
+
+
+def test_a_signal_to_a_thread_reaches_its_process():
+    prog = (
+        f"{thread('c_spin')}\n        li a0, SYS_SEND\n        li a1, 0\n        sys\n"
+        "c_spin: j c_spin"
+    )
+    program = report(
+        SPAWN,
+        RECV_WORD + "\n        li    s3, 2\n        li    a0, 0",
+        kill("SIGSTOP", "s3", "KILL_ANY"),
+        both(waitpid()),
+        state(),
+        kill("SIGKILL", "s3", "KILL_ANY"),
+        both(wait_for("s1")),
+        data=PINFO,
+    )
+    result = run_kernel(program, prog)
+    assert said(result) == [
+        1,
+        0,
+        L["KILL_STOPPED"],
+        L["WAIT_STOPPED"],
+        L["SIGSTOP"],
+        L["ST_STOPPED"],
+        0,
+        L["WAIT_KILLED"],
+        L["SIGKILL"],
+    ], result.console
+
+
+# The start of a thread of init: s1 = its argument, init's child. Its until_waits
+# goes on once process or thread pid, init unless it says, sleeps in a wait.
+WATCH = "t_do:   mv    s1, a0\n"
+
+
+def until_waits(label: int, pid: int = 0) -> str:
+    return f"""
+        li    s3, {pid}
+{label}:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, s3
+        la    a2, t_info
+        sys
+        lw    a0, t_info + PI_STATE
+        li    t0, ST_WAIT
+        bne   a0, t0, {label}b"""
+
+
+T_INFO = """
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys
+        .align 1
+t_info: .words PROCINFO / 3
+"""
+
+
+@pytest.mark.parametrize("waits_first", [False, True])
+def test_waitpid_says_each_stop_once(waits_first):
+    # The child stops before init waits, or while it does. The next waitpid
+    # sleeps until init's thread, which waits for that, kills the child.
+    stop = kill("SIGSTOP")
+    data = (
+        WATCH
+        + (
+            until_waits(1) + "\n        " + stop + until_waits(2)
+            if waits_first
+            else until_waits(1)
+        )
+        + "\n        "
+        + kill("SIGKILL")
+        + T_INFO
+    )
+    program = report(
+        SPAWN,
+        "li a0, 0" if waits_first else stop,
+        thread("t_do", "mv a3, s1"),
+        both(waitpid()),
+        both(waitpid()),
+        data=data,
+    )
+    result = run_kernel(program, SLEEPER)
+    assert said(result)[3:] == [
+        L["WAIT_STOPPED"],
+        L["SIGSTOP"],
+        L["WAIT_KILLED"],
+        L["SIGKILL"],
+    ], result.console
+
+
+def test_one_of_two_threads_that_wait_hears_of_a_stop():
+    # Init and its thread 2 both wait for the child when thread 3 stops it. The
+    # thread sleeps on until the child ends, and its code is what it heard.
+    data = (
+        f"t_wait: mv    s1, a0\n        {waitpid()}\n        mv    a1, a0\n"
+        "        li    a0, SYS_TEXIT\n        sys\n"
+        + WATCH
+        + until_waits(1)
+        + until_waits(2, 2)
+        + "\n        "
+        + kill("SIGSTOP")
+        + T_INFO
+    )
+    program = report(
+        SPAWN,
+        thread("t_wait", "mv a3, s1") + "\n        mv    s8, a0",
+        thread("t_do", "mv a3, s1"),
+        both(waitpid()),
+        kill("SIGKILL"),
+        both(join("s8")),
+        data=data,
+    )
+    result = run_kernel(program, SLEEPER)
+    assert said(result) == [
+        1,
+        2,
+        3,
+        L["WAIT_STOPPED"],
+        L["SIGSTOP"],
+        0,
+        0,
+        L["WAIT_KILLED"],
+    ], result.console
+
+
+def test_waitpid_without_wait_untraced_sleeps_through_a_stop_before_it():
+    data = WATCH + until_waits(1) + "\n        " + kill("SIGKILL") + T_INFO
+    program = report(
+        SPAWN,
+        kill("SIGSTOP"),
+        thread("t_do", "mv a3, s1"),
+        both(waitpid("s1", "0")),
+        data=data,
+    )
+    result = run_kernel(program, SLEEPER)
+    assert said(result)[3:] == [L["WAIT_KILLED"], L["SIGKILL"]], result.console
+
+
+def test_waitpid_of_a_child_that_stopped_and_then_ended_says_how_it_ended():
+    program = report(
+        SPAWN,
+        kill("SIGSTOP"),
+        kill("SIGKILL"),
+        "1:" + state() + "\n        li    t0, ST_ZOMBIE\n        bne   a0, t0, 1b",
+        both(waitpid()),
+        data=PINFO,
+    )
+    result = run_kernel(program, SLEEPER)
+    assert said(result)[4:] == [L["WAIT_KILLED"], L["SIGKILL"]], result.console
+
+
+def test_a_stop_changes_nothing_in_a_thread_that_does_not_wait():
+    # The thread's registers are those of a waitpid for the child, but it works:
+    # they stay as they are.
+    data = """
+t_do:   mv    a1, a0
+        li    a0, SYS_WAITPID
+        li    a2, WAIT_UNTRACED
+1:      li    t0, SYS_WAITPID
+        bne   a0, t0, 2f
+        lw    t0, t_end
+        beqz  t0, 1b
+        li    a1, 0
+        j     3f
+2:      li    a1, 1
+3:      li    a0, SYS_TEXIT
+        sys
+        .align 1
+t_end:  .word 0
+"""
+    program = report(
+        SPAWN,
+        thread("t_do", "mv a3, s1") + "\n        mv    s8, a0",
+        "li a0, SYS_YIELD\n        sys\n" * 3 + "        " + kill("SIGSTOP"),
+        both(waitpid()),
+        "li a0, SYS_YIELD\n        sys\n        li    t0, 1\n        la    t1, t_end\n"
+        "        sw    t0, 0(t1)\n        " + both(join("s8")),
+        kill("SIGKILL"),
+        data=data,
+    )
+    result = run_kernel(program, SLEEPER)
+    assert said(result)[2:] == [
+        L["KILL_STOPPED"],
+        L["WAIT_STOPPED"],
+        L["SIGSTOP"],
+        0,
+        0,
+        0,
+    ], result.console
+
+
+def test_a_parent_is_sent_sigchld_when_its_child_stops():
+    program = report(
+        catch("SIGCHLD", "a_h"),
+        SPAWN,
+        "li a0, 0\n        lw    a0, a_n",
+        kill("SIGSTOP"),
+        "lw    a0, a_n",
+        kill("SIGKILL"),
+        data="""
+a_h:    lw    t0, a_n
+        addi  t0, t0, 1
+        la    t1, a_n
+        sw    t0, 0(t1)
+        li    a0, SYS_SIGRETURN
+        sys
+        .align 1
+a_n:    .word 0
+""",
+    )
+    result = run_kernel(program, SLEEPER)
+    assert said(result)[2:5] == [0, L["KILL_STOPPED"], 1], result.console
+
+
+def test_a_stopped_orphan_that_ignores_sighup_goes_on():
+    # Program 1 stops program 2 and ends; process 2 is nobody's child then.
+    parent = f"""
+        {spawn_to("s1", 2)}
+        li    a0, SYS_RECV
+        sys
+        {kill("SIGSTOP")}
+        li    a1, 0
+        {EXIT_A1}"""
+    ignores = f"""
+        {action("SIGHUP", "SIG_IGN")}
+        li    a0, SYS_SEND
+        li    a1, 1
+        sys
+{SLEEPER}"""
+    program = report(
+        SPAWN,
+        wait_for("s1"),
+        "li s3, 2\n1:"
+        + state("s3")
+        + "\n        li    t0, ST_RECV\n        bne   a0, t0, 1b",
+        kill("SIGKILL", "s3", "KILL_ANY"),
+        data=PINFO,
+    )
+    result = run_kernel(program, parent, ignores)
+    assert said(result) == [1, 0, L["ST_RECV"], 0], result.console
+
+
+def test_a_parent_in_the_group_does_not_keep_it_from_being_orphaned():
+    # Init's own group: init has no parent, and its child's is in the group.
+    program = report(SPAWN, "li s0, 0\n" + orphaned("s0"), kill("SIGKILL"))
+    result = run_kernel(program, SLEEPER)
+    assert said(result) == [1, 1, 0], result.console
+
+
+@pytest.mark.parametrize(
+    "how, options",
+    [("SYS_WAIT", "WAIT_UNTRACED"), ("SYS_WAITPID", "0")],  # wait takes none
+)
+def test_a_wait_without_wait_untraced_does_not_hear_of_a_stop(how, options):
+    # Init's thread stops the child and sets it going while init waits for it,
+    # and only then ends it.
+    data = f"""
+t_do:   mv    s1, a0
+        li    s7, 20
+1:      li    a0, SYS_YIELD
+        sys
+        addi  s7, s7, -1
+        bnez  s7, 1b
+        {kill("SIGSTOP")}
+        {kill("SIGCONT")}
+        {kill("SIGKILL")}
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys
+"""
+    program = report(
+        SPAWN,
+        thread("t_do", "mv a3, s1") + "\n        mv s8, a0",
+        both(f"li a0, {how}\n        mv a1, s1\n        li a2, {options}\n        sys"),
+        join("s8"),
+        data=data,
+    )
+    result = run_kernel(program, SLEEPER)
+    assert said(result) == [1, 2, L["WAIT_KILLED"], L["SIGKILL"], 0], result.console
+
+
+def test_a_wait_for_one_child_does_not_hear_of_anothers_stop():
+    data = f"""
+t_do:   li    s1, 2
+        li    s7, 20
+1:      li    a0, SYS_YIELD
+        sys
+        addi  s7, s7, -1
+        bnez  s7, 1b
+        {kill("SIGSTOP")}
+        li    s1, 1
+        {kill("SIGTSTP")}
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys
+"""
+    program = report(
+        SPAWN,
+        spawn_to("s3"),
+        thread("t_do") + "\n        mv s8, a0",
+        both(waitpid()),
+        both(waitpid("s3")),
+        kill("SIGKILL", "s3"),
+        kill("SIGKILL"),
+        join("s8"),
+        data=data,
+    )
+    result = run_kernel(program, SLEEPER)
+    a = said(result)
+    assert a[3:7] == [
+        L["WAIT_STOPPED"],
+        L["SIGTSTP"],
+        L["WAIT_STOPPED"],
+        L["SIGSTOP"],
+    ], result.console
+
+
+def test_a_release_reaches_only_the_callers_own():
+    # Program 1 starts process 2 held, in a group of its own. Process 3, which
+    # init starts from the same program, releases the group: process 2 is not
+    # below it, and stays held. Init's release lets it go, a child's child.
+    parent = f"""
+        {setpgrp("PGRP_CHILDREN", "PGRP_NEW", 1)}
+        {spawn_to("s1", 2)}
+        li    a0, SYS_SEND
+        li    a1, 0
+        sys
+{SLEEPER}"""
+    prog = f"""
+        li    a0, SYS_GETPID
+        sys
+        li    t0, 3
+        beq   a0, t0, 2f
+{SLEEPER}
+2:      {setpgrp("PGRP_RELEASE", "2")}
+        mv    a1, a0
+        {EXIT_A1}"""
+    program = report(
+        SPAWN,
+        RECV_WORD + "\n        li    s3, 2\n        li    a0, 0",
+        state("s3"),
+        spawn_to("s4", 2),
+        both(wait_for("s4")),
+        state("s3"),
+        setpgrp("PGRP_RELEASE", "2"),
+        "1:" + state("s3") + "\n        li    t0, ST_RECV\n        bne   a0, t0, 1b",
+        killpg("s3", "SIGKILL"),
+        kill("SIGKILL"),
+        data=PINFO,
+    )
+    result = run_kernel(program, parent, prog)
+    stopped = L["ST_STOPPED"]
+    assert said(result) == [
+        1,
+        0,
+        stopped,
+        3,
+        L["WAIT_EXITED"],
+        0,
+        stopped,
+        0,
+        L["ST_RECV"],
+        0,
+        0,
+    ], result.console
+
+
+def test_a_thread_waiting_hears_of_its_processs_child_and_another_does_not():
+    # Init's thread waits for the second child and init for the first: the
+    # second ends first, and its code goes to the thread.
+    data = f"""
+t_do:   li    s1, 2
+        {wait_for("s1")}
+        la    t0, t_got
+        sw    a1, 0(t0)
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys
+        .align 1
+t_got:  .word 0
+"""
+    prog = f"""
+        li    a0, SYS_RECV
+        sys
+        {EXIT_A1}"""
+
+    def send(pid: int) -> str:
+        return (
+            f"li a0, SYS_SEND\n        li a1, {pid}\n        li a2, {40 + pid}\n"
+            "        sys"
+        )
+
+    program = report(
+        SPAWN,
+        spawn_to("s3"),
+        thread("t_do") + "\n        mv    s8, a0",
+        "li a0, SYS_YIELD\n        sys",
+        send(2),
+        join("s8"),
+        "la    t0, t_got\n        lw    a0, 0(t0)",
+        send(1),
+        both(wait_for("s1")),
+        data=data,
+    )
+    result = run_kernel(program, prog)
+    assert said(result) == [1, 2, 3, 0, 0, 0, 42, 0, L["WAIT_EXITED"], 41], (
+        result.console
+    )
+
+
+def test_a_child_joins_its_parents_group_whoever_leads_it():
+    # Process 2 is in the group process 1 leads, and so is what it starts.
+    prog = f"""
+        li    a0, SYS_GETPID
+        sys
+        li    t0, 2
+        bne   a0, t0, 2f
+        {spawn_to("s1", 2)}
+        li    a0, SYS_SEND
+        li    a1, 0
+        sys
+2:
+{SLEEPER}"""
+    program = report(
+        SPAWN,
+        "li s0, PGRP_NEW\n" + setpgrp_r("s1", "s0"),
+        setpgrp("PGRP_CHILDREN", "1"),
+        spawn_to("s3"),
+        RECV_WORD + "\n        li    s4, 3\n        li    a0, 0",
+        getpgrp("s4"),
+        killpg("s1", "SIGKILL"),
+    )
+    result = run_kernel(program, prog, SLEEPER)
+    assert said(result) == [1, 0, 0, 2, 0, 1, 0], result.console
+
+
+def test_neither_an_ended_process_nor_a_thread_is_in_a_group():
+    # Program 1 leads a group and ends: nobody is in it, before init waits for
+    # it or after. A thread's record names group 0, init's, but only init is in
+    # that, which killpg for any process leaves alone.
+    program = report(
+        setpgrp("PGRP_CHILDREN", "PGRP_NEW"),
+        SPAWN,
+        "1:" + state() + "\n        li    t0, ST_ZOMBIE\n        bne   a0, t0, 1b",
+        orphaned("s1"),
+        killpg("s1", "0"),
+        wait_for("s1"),
+        orphaned("s1"),
+        thread("t_spin"),
+        "li s0, 0\n" + killpg_for("s0", "0", "KILL_ANY"),
+        data=PINFO + "t_spin: j t_spin\n",
+    )
+    result = run_kernel(program, f"li a1, 0\n        {EXIT_A1}")
+    ended, none = L["ST_ZOMBIE"], L["E_NOPROC"]
+    assert said(result) == [0, 1, ended, none, none, 0, none, 2, none], result.console
+
+
+def test_killpg_of_any_process_reaches_only_your_users():
+    program = report(
+        SPAWN,
+        setpgrp_r("s1", "s1"),
+        killpg_for("s1", "0", "KILL_ANY"),
+        set_ids("SYS_SETUID", "5", "5", "5"),
+        killpg_for("s1", "SIGKILL", "KILL_ANY"),
+        state(),
+        kill("SIGKILL"),  # its child all the same
+        data=PINFO,
+    )
+    result = run_kernel(program, SLEEPER)
+    assert said(result) == [1, 0, 0, 0, L["E_NOPROC"], L["ST_RECV"], 0], result.console
+
+
+def test_a_process_may_not_join_a_strangers_group():
+    # Program 2 is alone in its group; program 1, its sibling, names it.
+    prog = f"""
+        {setpgrp("FOR_SELF", "1")}
+        mv    a1, a0
+        {EXIT_A1}"""
+    program = report(
+        SPAWN,
+        setpgrp_r("s1", "s1"),
+        spawn_to("s3", 2),
+        both(wait_for("s3")),
+        kill("SIGKILL"),
+    )
+    result = run_kernel(program, SLEEPER, prog)
+    assert said(result) == [1, 0, 2, L["WAIT_EXITED"], L["E_PERM"], 0], result.console
+
+
+def test_a_thread_chooses_that_its_processs_children_start_held():
+    step, data = in_thread(setpgrp("PGRP_CHILDREN", "PGRP_SAME", 1))
+    program = report(
+        step,
+        SPAWN,
+        "        li    a0, SYS_YIELD\n        sys",
+        state(),
+        kill("SIGKILL"),
+        data=data + PINFO,
+    )
+    result = run_kernel(program, SLEEPER)
+    assert said(result)[1:] == [2, 0, L["ST_STOPPED"], 0], result.console
+
+
+def test_a_process_alone_in_its_group_may_still_name_it():
+    program = report(
+        SPAWN,
+        setpgrp_r("s1", "s1"),
+        "li s0, 0\n" + setpgrp_r("s1", "s0"),  # nobody but init is in group 0
+        getpgrp("s1"),
+        kill("SIGKILL"),
+    )
+    result = run_kernel(program, SLEEPER)
+    assert said(result) == [1, 0, 0, 0, 0], result.console
 
 
 # --- the shell -------------------------------------------------------------

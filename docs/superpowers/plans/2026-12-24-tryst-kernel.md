@@ -196,3 +196,14 @@ Branch `feat/kernel-devices-tryst`. The steps are those of "Every PR".
 - [ ] Reviews, the decision record, the documents. Open the PR and stop for the owner's merge.
 
 What crosses, besides the entries: `rk_grow_stack(p, pages)`, the pages counted from the stack table's first entry, and `rk_random_event(source)`, an `i32`.
+
+# PR 3: names, procinfo, jobs and wait
+
+Branch `feat/kernel-wait-tryst`. The steps are those of "Every PR".
+
+- [ ] **Rules.** Break each rule of `names.rs`, `procinfo.rs`, `jobs.rs` and `wait.rs`; test what nothing notices. Commit: `tests: the rules of names, procinfo, jobs and wait`.
+- [ ] **Port** the four. Commit: `kernel: names, procinfo, jobs and wait are Tryst`.
+- [ ] Break the Tryst the same way. Run the suite, plain and with `FSD_CHECKS=1`. Measure.
+- [ ] Reviews, the decision record, the documents. Open the PR and stop for the owner's merge.
+
+What crosses, besides the entries. The Tryst calls `rk_post` (which now gives what the signal did), `rk_unpark`, `rk_may_signal`, `rk_ipc_ended`, `rk_desc_ended` and `rk_loader_ended`. The Rust calls `bury`, `names_ended`, `drives_any`, `join_group`, `stopped` and `set_name`; `sleeps` and `alarmed` go, as both sides of them are Tryst. `lookup`, `sleep`, `wait` and `waitpid` say 1 when the caller blocks.

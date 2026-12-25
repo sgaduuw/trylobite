@@ -251,7 +251,8 @@ def test_a_sleep_across_and_past_h27_lasts_its_length():
 def test_an_alarm_set_past_h27_rings_on_time():
     # Init catches SIGALRM and sets an alarm 300 ticks away, once at boot
     # and once past +H27, yielding until its handler has run; starting
-    # the handler costs the same both times. An alarm whose time has a
+    # the handler costs the same both times, but for where in the loop the
+    # time comes, so either may be a little the later. An alarm whose time has a
     # high word is no alarm at all to a kernel that reads one word.
     # One hart, so that nothing else delays the handler: its run under
     # the 3harts parameter repeats the 1hart one, as test_sysinfo.py's
@@ -303,7 +304,8 @@ a_high: .word 0
     )
     _, calm, crossed, late = said(run(program, harts=1, max_steps=3_000_000))
     assert crossed == 1
-    assert calm >= 0 and 0 <= late - calm < QUANTUM // 4, (calm, late)
+    assert calm >= 0 and late >= 0, (calm, late)
+    assert abs(late - calm) < QUANTUM // 4, (calm, late)
 
 
 def test_trystd_keeps_time_past_h27():

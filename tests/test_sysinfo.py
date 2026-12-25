@@ -8,7 +8,11 @@ import tomllib
 import pytest
 
 from tests.kernel import RAM_PAGES, ROOT, exit_with, run, start, wait_for
+from tests.test_brk import HEAP_START, brk
 from tests.test_files import L, report, said
+from tests.test_job_control import state
+from tests.test_signals import EXIT_A1, RECV_WORD, SPAWN, kill
+from tests.test_threads import thread
 
 LOG_SIZE = L["PAGE"]
 WORDS = """
@@ -961,3 +965,166 @@ def test_kill_any_ends_a_process_that_is_not_its_child():
     assert said(result)[:4] == [0, L["E_PERM"], L["E_NOPROC"], L["E_NOPROC"]]
     assert result.code_of(0) == L["WAIT_KILLED"]
     assert "process 1 killed" in result.console
+
+
+def test_proc_refuses_the_numbers_past_either_end_of_the_table():
+    pids = ["NPROC", "-1", "NPROC - 1", "1000000", "-1000000"]
+    program = report(*map(proc, pids), data=WORDS)
+    assert said(run(program)) == [L["E_NOPROC"]] * len(pids)
+
+
+def test_procs_buffer_is_the_callers_to_its_last_tryte():
+    # A word is addressed by its middle tryte. The page's last is V_USER + 9841.
+    last = "V_USER + 9841 - PROCINFO + 2"
+    program = report(proc("0", last), proc("0", f"{last} + 3"), data=WORDS)
+    assert said(run(program)) == [0, L["E_FAULT"]]
+
+
+def test_every_thread_of_a_stopped_process_is_stopped():
+    child = f"""
+        .gp   USER_GP
+        {thread("c_spin")}
+        mv    a2, a0
+        li    a0, SYS_SEND
+        li    a1, 0
+        sys
+c_spin: j     c_spin
+"""
+    program = report(
+        SPAWN,
+        RECV_WORD + "\n        mv    s3, a0",
+        kill("SIGSTOP"),
+        state("s1"),
+        state("s3"),
+        word("pinfo", "PI_PARENT"),  # the process's, not the thread's
+        word("pinfo", "PI_PAGES"),
+        data=WORDS,
+    )
+    result = run(program, child)
+    assert said(result) == [
+        1,
+        2,
+        L["KILL_STOPPED"],
+        L["ST_STOPPED"],
+        L["ST_STOPPED"],
+        L["NO_PARENT"],
+        L["PAGES_PER_PROCESS"],
+    ], result.console
+
+
+def test_proc_says_the_parent_and_the_pages_a_process_holds():
+    # Its four and what brk adds; a thread's slot has none of its own, nor a
+    # parent; an ended process holds none.
+    parent, pages = word("pinfo", "PI_PARENT"), word("pinfo", "PI_PAGES")
+    program = report(
+        brk(f"{HEAP_START} + PAGE + 1") + "\n        li    a0, 0",
+        proc("0"),
+        pages,
+        thread("t_spin"),
+        proc("1"),
+        parent,
+        pages,
+        SPAWN,
+        "1:" + state("s1") + "\n        li    t0, ST_ZOMBIE\n        bne   a0, t0, 1b",
+        parent,
+        pages,
+        data=WORDS + "t_spin: j t_spin\n",
+    )
+    own = L["PAGES_PER_PROCESS"]
+    assert said(run(program, f"li a1, 0\n        {EXIT_A1}")) == [
+        0,
+        0,
+        own + 2,
+        1,
+        0,
+        L["NO_PARENT"],
+        own,
+        2,
+        L["ST_ZOMBIE"],
+        0,
+        0,
+    ]
+
+
+def test_a_name_ends_with_its_page_and_leaves_nothing_of_the_last():
+    # A name with no 0 before the end of its page, in each of two heap pages
+    # that both start with an x: whichever lies after the other in memory,
+    # the name does not run on into it.
+    def name(at: str) -> str:
+        return f"        li    a0, SYS_NAME\n        {at}\n        sys"
+
+    def write(at: str, text: str) -> str:
+        return f"        li    t0, {at}\n" + "".join(
+            f"        li    t1, {ord(c)}\n        st    t1, {i}(t0)\n"
+            for i, c in enumerate(text)
+        )
+
+    first, second = f"{HEAP_START} + PAGE - 5", f"{HEAP_START} + 2 * PAGE - 5"
+    forget = "        la    t0, pinfo\n        li    t1, 7\n" + "".join(
+        f"        st    t1, PI_NAME + {k}(t0)\n" for k in range(L["PROC_NAME"])
+    )
+    named = [word_at(k) for k in range(L["PROC_NAME"])]
+    program = report(
+        brk(f"{HEAP_START} + PAGE + 1") + "\n        li    a0, 0",
+        write(HEAP_START, "x")
+        + write(f"{HEAP_START} + PAGE", "x")
+        + write(first, "vwxyz")
+        + write(second, "abcde")
+        + name("la a1, n_long"),
+        name(f"li a1, {first}"),
+        forget + proc("0"),
+        *named,
+        name("la a1, n_long"),
+        name(f"li a1, {second}"),
+        forget + proc("0"),
+        *named,
+        name("la a1, n_short"),
+        proc("0"),
+        *named,
+        name("li a1, 0"),
+        data=WORDS
+        + 'n_long: .string "abcdefghijk"\nn_short: .string "ab"\n .string "cd/ef"\n',
+    )
+    padding = [0] * (L["PROC_NAME"] - 5)
+    assert said(run(program)) == [
+        *[0] * 4,
+        *map(ord, "vwxyz"),
+        *padding,
+        *[0] * 3,
+        *map(ord, "abcde"),
+        *padding,
+        *[0] * 2,
+        *map(ord, "ab"),
+        *[0] * (L["PROC_NAME"] - 2),
+        L["E_FAULT"],
+    ]
+
+
+def word_at(k: int) -> str:
+    return f"        la    t0, pinfo\n        lt    a0, PI_NAME + {k}(t0)"
+
+
+def alarm(low: str, how: str) -> str:
+    return (
+        f"li a0, SYS_ALARM\n        li a1, {low}\n        li a2, 0\n"
+        f"        li a3, {how}\n        sys"
+    )
+
+
+def test_an_alarm_is_a_notice_or_a_signal_and_a_time_of_zero_has_come():
+    receive = "li a0, SYS_RECEIVE\n        sys"
+    program = report(
+        alarm("0", "2"),
+        alarm("0", "-1"),
+        alarm("0", "ALARM_NOTICE"),
+        receive + "\n        mv    a0, a1",
+        alarm("0", "ALARM_NOTICE") + "\n        " + alarm("-1", "2"),
+        receive + "\n        mv    a0, a1",  # what is refused changes nothing
+    )
+    got = said(run(program))
+    assert got == [L["E_INVAL"]] * 2 + [
+        0,
+        L["NOTE_ALARM"],
+        L["E_INVAL"],
+        L["NOTE_ALARM"],
+    ]
