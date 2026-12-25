@@ -804,7 +804,8 @@ impl[S: Store] Fs[S] {
             }
             // The walk meets the keys in order: each is past the last one
             // met, but for a leaf's first, which may be its parent's. An
-            // inner node's first bounds nothing, and no search reads it.
+            // inner node's first bounds nothing, no search reads it, and a
+            // sound one may be past the next (check::collect).
             let first = pos == node::ITEMS;
             if !(inner && first) {
                 let order = node::cmp_key(self.store, s, pos, last.words());

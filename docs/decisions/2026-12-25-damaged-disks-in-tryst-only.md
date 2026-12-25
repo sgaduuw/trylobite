@@ -28,10 +28,13 @@ used. An extent outside the disk was already refused this way.
 
 The keys' check is about 150 steps an item: a boot from a disk of 1,500 small
 files took 2,414,676 steps with it and 1,724,755 without (measured 2026-12-25).
-An inner node's first key is not looked at: no search reads it, so a wrong one
-does no harm, and `fsck` reports it.
+An inner node's first key is not looked at. No search reads it, and it may
+well be past the next: a delete that empties the first leaf leaves the second's
+key first, and lesser keys put in later may split that leaf.
 
 **The checker** (`collect`) stops at a child that is not one level below its
 parent. It walked without end into a node that named itself.
+It passes by an inner node's first key too: it called a sound disk damaged after
+such deletes. The host's `check` still does.
 
 The tests are `tryst/tryfs/damaged_tests.tst`.

@@ -689,13 +689,18 @@ fn collect[S: Store](
     if level > 0 && n == 0 {
         return Err(CheckError::NoChildren { node: b });
     }
+    // An inner node's first key bounds nothing: its child covers every key
+    // below the second's. It may be past the second, or the parent's next:
+    // the key of a child whose left neighbour went, with lesser keys put in
+    // under it since. The Rust takes that for damage.
+    let bounds = if level > 0 { 1 } else { 0 };
     // The keys' order first, as the Rust reads the node's items before it
     // looks at any.
     let mut pos = node::ITEMS;
     let mut prev = Key::empty();
     for i in 0..n {
         let k = node::key(fs.store, s, pos);
-        if i > 0 && cmp(prev.words(), k.words()) != Trit::Neg {
+        if i > bounds && cmp(prev.words(), k.words()) != Trit::Neg {
             return Err(CheckError::KeysOutOfOrder { node: b });
         }
         prev = k;
@@ -709,19 +714,16 @@ fn collect[S: Store](
         };
         let k = node::key(fs.store, s, pos);
         let next = pos + node::size(fs.store, s, pos);
-        // An inner node's first key bounds nothing: its child covers
-        // every key below the second's.
-        let bound = level == 0 || i > 0;
-        if bound {
+        if i >= bounds {
             if let Some(lo) = lo {
                 if cmp(k.words(), lo.words()) == Trit::Neg {
                     return Err(CheckError::KeyBelowParent { node: b });
                 }
             }
-        }
-        if let Some(hi) = hi {
-            if cmp(k.words(), hi.words()) != Trit::Neg {
-                return Err(CheckError::KeyPastParent { node: b });
+            if let Some(hi) = hi {
+                if cmp(k.words(), hi.words()) != Trit::Neg {
+                    return Err(CheckError::KeyPastParent { node: b });
+                }
             }
         }
         if level == 0 {

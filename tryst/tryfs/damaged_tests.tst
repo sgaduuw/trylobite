@@ -1,5 +1,5 @@
 // Disks whose sums are right and whose records no filesystem writes: made
-// on purpose, or by a bug. Not carried: the Rust crate does not refuse
+// on purpose, or by a bug; and two that look so and are sound. Not carried: the Rust crate does not refuse
 // these (docs/decisions/2026-12-25-damaged-disks-in-tryst-only.md).
 
 use layout::ROOT_INO;
@@ -18,14 +18,17 @@ use layout::N_SUM;
 use layout::IT_KEY;
 use layout::E_IO;
 use check;
+use check::CheckError;
 use fs::Fs;
 use fs::SUPERS;
 use fs::word_of;
 use key::Key;
+use key::KEY_WORDS;
 use mem::MemStore;
 use node;
 use store::Store;
 use tree::SIZED_MAX;
+use tree::Item;
 use common::new;
 use common::contains;
 use common::key_of;
@@ -189,6 +192,18 @@ fn leaf_of(inout st: MemStore, b: Word, keys: [Word]) -> Word {
     st.word(s, N_SUM)
 }
 
+// An inner node of `level` in block `b`, its keys `first` and `second`,
+// over the nodes `left` and `right`, each a block and its sum: its sum.
+fn inner_of(inout st: MemStore, b: Word, level: Word, first: Word, left: [Word; 2], second: Word, right: [Word; 2]) -> Word {
+    let s = st.zeros(b).unwrap();
+    node::init(inout st, s, level);
+    node::insert(inout st, s, node::ITEMS, key_of([first, 7][..]), left[..]);
+    let end = node::end(st, s);
+    node::insert(inout st, s, end, key_of([second, 7][..]), right[..]);
+    node::seal(inout st, s, 1);
+    st.word(s, N_SUM)
+}
+
 // A disk whose tree is an inner node, its keys `first` and `second`, over
 // a leaf of `left` and one of `right`.
 fn two_leaves(left: [Word], right: [Word], first: Word, second: Word) -> Fs[MemStore] {
@@ -197,11 +212,7 @@ fn two_leaves(left: [Word], right: [Word], first: Word, second: Word) -> Fs[MemS
     let mut st = fs.store.image();
     let a = [21, leaf_of(inout st, 21, left)];
     let b = [22, leaf_of(inout st, 22, right)];
-    let s = st.zeros(20).unwrap();
-    node::init(inout st, s, 1);
-    node::insert(inout st, s, node::ITEMS, key_of([first, 7][..]), a[..]);
-    let end = node::end(st, s);
-    node::insert(inout st, s, end, key_of([second, 7][..]), b[..]);
+    inner_of(inout st, 20, 1, first, a, second, b);
     st.flush().unwrap();
     rooted(st, 20)
 }
@@ -233,4 +244,67 @@ fn a_mount_refuses_a_key_out_of_its_place() {
 fn misplaced(left: [Word], right: [Word], part: [Tryte]) {
     let mut fs = two_leaves(left, right, 0, 5);
     refused(inout fs, part);
+}
+
+// A tree a mount takes and the checker finds nothing wrong with.
+fn sound(sink mut fs: Fs[MemStore]) {
+    fs.mount().unwrap();
+    let mut found: Vec[CheckError] = Vec::new();
+    if let Err(e) = check::records(inout fs, inout found) {
+        let why = e.text();
+        panic(why.text());
+    }
+}
+
+// A long key: few fill an inner node, so few leaves make it split.
+fn wide(a: Word) -> Key {
+    let mut k = Key::empty();
+    k.w[0] = a;
+    k.w[1] = 7;
+    k.len = KEY_WORDS;
+    k
+}
+
+// A delete that empties an inner node's first leaf leaves the second's
+// key first, and a leaf split under it puts a lesser key after that one.
+#[test]
+fn the_checker_takes_a_first_key_past_the_second() {
+    let mut fs = new(200);
+    let v: [Word; 700] = [0; 700];
+    for a in 100..130 {
+        fs.put(wide(a), v[..]).unwrap();
+    }
+    let mut it = Item::new();
+    let mut k = Key::empty();
+    while fs.seek(k, true, inout it).unwrap() && it.key.ino() < 120 {
+        k = it.key;
+        assert(fs.delete(k).unwrap());
+    }
+    for a in 50..70 {
+        fs.put(wide(a), v[..]).unwrap();
+    }
+    fs.commit_both().unwrap();
+    let root = fs.root;
+    let s = fs.node(root).unwrap();
+    let second = node::ITEMS + node::size(fs.store, s, node::ITEMS);
+    let first = node::key(fs.store, s, node::ITEMS);
+    assert(node::cmp_key(fs.store, s, second, first.words()) == Trit::Neg); // the precondition
+    sound(Fs::new(fs.store.image()));
+}
+
+// The same key past the parent's next, when that inner node splits.
+#[test]
+fn the_checker_takes_a_first_key_past_its_parents_next() {
+    let mut fs = new(40);
+    fs.commit_both().unwrap();
+    let mut st = fs.store.image();
+    let a = [21, leaf_of(inout st, 21, [1, 2][..])];
+    let b = [22, leaf_of(inout st, 22, [3, 4][..])];
+    let c = [23, leaf_of(inout st, 23, [5, 6][..])];
+    let d = [24, leaf_of(inout st, 24, [7, 8][..])];
+    let left = [25, inner_of(inout st, 25, 1, 9, a, 3, b)];
+    let right = [26, inner_of(inout st, 26, 1, 5, c, 7, d)];
+    inner_of(inout st, 20, 2, 0, left, 5, right);
+    st.flush().unwrap();
+    sound(rooted(st, 20));
 }
