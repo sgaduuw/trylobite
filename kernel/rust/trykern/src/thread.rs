@@ -113,16 +113,22 @@ fn thread_of(sp: Proc, tid: Word) -> Option<Proc> {
 }
 
 /// futex(address, op, value): FUTEX_WAIT sleeps while the u32 at
-/// address is value; FUTEX_WAKE wakes at most value of the threads of
-/// the caller's process sleeping at address, and gives how many.
+/// address is value, and FUTEX_WAIT_WORD while the aligned word there
+/// is; FUTEX_WAKE wakes at most value of the threads of the caller's
+/// process sleeping at address, whichever way they wait, and gives how
+/// many.
 pub fn sys_futex(p: Proc) -> i32 {
     let (at, op, value) = (p.get(PCB_A1), p.get(PCB_A2), p.get(PCB_A3));
-    if op == FUTEX_WAIT {
-        let Some(now) = load_u32(p, at) else {
-            return done(p, E_FAULT);
+    if op == FUTEX_WAIT || op == FUTEX_WAIT_WORD {
+        let same = if op == FUTEX_WAIT {
+            load_u32(p, at).map(|now| now == value as u32)
+        } else {
+            load_word(p, at).map(|now| now == value)
         };
-        if now != value as u32 {
-            return done(p, E_AGAIN);
+        match same {
+            None => return done(p, E_FAULT),
+            Some(false) => return done(p, E_AGAIN),
+            Some(true) => {}
         }
         p.set(PCB_STATE, ST_FUTEX); // FUTEX_WAKE makes it ready, with 0
         return SCHEDULE;
@@ -158,6 +164,17 @@ fn load_u32(p: Proc, at: Word) -> Option<u32> {
         v |= (trytes::get(t) as u32 & 255) << (8 * k as u32);
     }
     Some(v)
+}
+
+/// The word at user address `at` of `p`, as Tryst's AtomicWord keeps
+/// one: whole, so a lock's word needs no u32 view. None if `at` is not
+/// aligned or not the caller's; an aligned word never crosses a page.
+fn load_word(p: Proc, at: Word) -> Option<Word> {
+    if at % 3 != 0 {
+        return None; // words must be aligned
+    }
+    let t = user_at(p, at);
+    (!t.is_null()).then(|| crate::word::load(t))
 }
 
 /// gettid(): the caller's own slot; for a process's first thread, the

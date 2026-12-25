@@ -739,17 +739,22 @@
                                           # it), E_INVAL (how, or the caller)
         .equ  JOIN_WAIT, 0
         .equ  JOIN_POLL, 1
-        .equ  SYS_FUTEX, 47               # futex(address, op, value): the u32 at
-                                          # address, four trytes low byte first as
-                                          # Rust lays one out, is a lock's word.
-                                          # FUTEX_WAIT: sleep there if it is value
-                                          # (taken as a u32), until a FUTEX_WAKE:
-                                          # 0, E_AGAIN (it is not). FUTEX_WAKE:
+        .equ  SYS_FUTEX, 47               # futex(address, op, value): a lock's
+                                          # word at address. FUTEX_WAIT: sleep
+                                          # there if the u32 there, four trytes
+                                          # low byte first as Rust lays one out,
+                                          # is value (taken as a u32), until a
+                                          # FUTEX_WAKE: 0, E_AGAIN (it is not).
+                                          # FUTEX_WAKE:
                                           # wake at most value threads of the
                                           # caller's process sleeping there: how
-                                          # many. E_FAULT, E_INVAL
+                                          # many. FUTEX_WAIT_WORD: as FUTEX_WAIT,
+                                          # for the aligned word at address, as
+                                          # a Tryst AtomicWord is, taken whole.
+                                          # E_FAULT, E_INVAL
         .equ  FUTEX_WAIT, 0
         .equ  FUTEX_WAKE, 1
+        .equ  FUTEX_WAIT_WORD, 2
         .equ  SYS_GETTID, 48              # a0 = the calling thread's number; a
                                           # process's first thread's is the
                                           # process's
@@ -1622,7 +1627,7 @@
                                           # its saved a1
         .equ  ST_ZOMBIE, -3               # ended; holds how (saved a0, a1) until
                                           # its parent waits for it
-        .equ  ST_FUTEX,  -4               # blocked in FUTEX_WAIT, at its saved a1
+        .equ  ST_FUTEX,  -4               # blocked in FUTEX_WAIT or _WORD, at its saved a1
                                           # (-4 was ST_GETC, the kernel's console)
         .equ  ST_JOIN,   -5               # blocked in SYS_JOIN, for the thread in
                                           # its saved a1 (-5 was ST_DISK)
