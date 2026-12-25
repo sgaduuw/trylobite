@@ -56,6 +56,7 @@ off, with no logs):
 
 Files that are nearly all comment cost more. With 1,900 trytes of it in each,
 svcd's own ticks for its start were 134,738 and 239,830 for three services, and
-1,445,000 and 2,659,993 for thirty, each after the next (`svc.after`).
+1,445,000 and 2,659,993 for thirty, each after the next (`svc.after`). Long
+values do too: a service with one of 20,000 trytes took 660,288 and 2,590,573.
 
 Each takes a page less (`tests/test_program_pages.py`).
