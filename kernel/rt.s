@@ -31,7 +31,7 @@ k$tryst_panic:
         j     halt
 
 # memcpy(dst, src, n) and memmove(dst, src, n): dst. Most of what
-# servers copy between processes is whole disk blocks (ipc::copy_mem).
+# servers copy between processes is whole disk blocks (ipc.tst, copy_mem).
 # tmove (detrytus isa.md 7.14) copies the n trytes as through a
 # temporary, whatever the overlap and wherever the ends sit on words. It
 # moves its registers, so it works on a copy of dst and a0 comes back as

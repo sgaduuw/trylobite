@@ -488,6 +488,7 @@
         .equ  PASSED,    -81              # a passed call's first word: below
                                           # every IO_ operation, so neither call
                                           # nor a descriptor can send it
+        .assert PASSED < IO_FIRST, "a descriptor call could send PASSED"
         .equ  SYS_COPYIN, 26              # copy a4 trytes from a2 in process a1,
                                           # whose call you hold, to your a3: 0,
                                           # E_NOPROC, E_FAULT (not all in its memory
@@ -1449,7 +1450,7 @@
                                           # s, which it drives, has interrupted
                                           # since receive last told it
         .equ  PCB_RETRY,  129             # 1: run its system call again when it
-                                          # next runs (ipc.rs wakes a server so)
+                                          # next runs (ipc.tst wakes a server so)
         .equ  PCB_PENDING, 135            # 1 when a notice may wait for receive
                                           # (PCB_IRQS, PCB_RANG, PCB_CLOSED,
                                           # PCB_SIGNALS, PCB_NOTES, PCB_INTRS):
@@ -1500,7 +1501,7 @@
                                           # call sets both to the caller's slot
                                           # when there was none, else widens them
                                           # to take it in, and receive walks only
-                                          # those slots (ipc.rs), all of them if
+                                          # those slots (ipc.tst), all of them if
                                           # it finds nobody to take there and not
                                           # every caller counted is among them; a
                                           # caller whose process is stopped or
@@ -1520,7 +1521,7 @@
                                           # next: the low word, PCB_SLICEH the high
         .equ  PCB_RESV,   177             # a thread's own: how many descriptors
                                           # are reserved for its held call and not
-                                          # yet filled (desc.rs): the reply walks
+                                          # yet filled (desc.tst): the reply walks
                                           # its table only when this is not 0
         .equ  PCB_SLICEH, 180             # PCB_SLICE's high word
         .equ  PCB_ALARMH, 183             # PCB_ALARM's high word
@@ -1598,7 +1599,7 @@
         # A server's own, in its process's record, whichever thread gave them:
         .equ  PCB_REFS,   PCB_GROUPS + 3 * NGROUPS   # NHANDLE words: how many
                                           # descriptors, in every process, name
-                                          # each of its handles (desc.rs); at 0
+                                          # each of its handles (desc.tst); at 0
                                           # it gets NOTE_CLOSED
         .equ  PCB_NAMED,  PCB_REFS + 3 * NHANDLE   # ... and how many in all
         .equ  PCB_LISTED, PCB_NAMED + 3   # 1 while on the sleepers' list

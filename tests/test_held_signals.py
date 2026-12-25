@@ -1,7 +1,7 @@
 """A caught signal to a process whose call a server holds (ST_REPLY):
 the kernel does not cut the call short, it tells the server, whose next
 receive gives NOTE_INTR naming the caller (kernel/rust/trykern/src/signal.rs,
-post, and ipc.rs, take_notice). The server alone decides what the call
+post, and ipc.tst, take_notice). The server alone decides what the call
 did. The notice is checked as receive gives it: only a caller still held
 by that server, with a signal its mask lets in, is named, and a signal
 that found it held names it once.

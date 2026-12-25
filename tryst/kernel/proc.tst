@@ -8,7 +8,10 @@ use layout::PCB_A1;
 use layout::PCB_A2;
 use layout::PCB_ALARM;
 use layout::PCB_ALARMH;
+use layout::PCB_CALLERS;
 use layout::PCB_HELD;
+use layout::PCB_NFLAGS;
+use layout::PCB_PEER;
 use layout::PCB_PENDING;
 use layout::PCB_RETRY;
 use layout::PCB_SIZE;
@@ -23,6 +26,7 @@ use layout::ST_ZOMBIE;
 use sched;
 use word::Time;
 use word::load;
+use word::load_tryte;
 use word::store;
 use word::store_tryte;
 
@@ -55,7 +59,13 @@ impl Proc {
 
     // Process `pid`'s record if there is one and it is alive, for any word.
     pub fn alive(pid: Word) -> Option[Proc] {
-        if is_pid(pid) && Proc::of(pid).is_alive() { Some(Proc::of(pid)) } else { None }
+        if Proc::lives(pid) { Some(Proc::of(pid)) } else { None }
+    }
+
+    // Whether `pid`, any word, is the number of one that is alive. An Option goes
+    // through memory, some 30 steps: a call as short as send asks this instead.
+    pub fn lives(pid: Word) -> bool {
+        is_pid(pid) && Proc::of(pid).is_alive()
     }
 
     // Neither a free slot nor ended.
@@ -143,18 +153,41 @@ impl Proc {
         self.set(PCB_ALARM, 0);
     }
 
-    // Make it ready and ring a hart for it: one that sleeps or receives.
-    // One whose call is dropped is the Rust's to ready (proc.rs), which
-    // also counts its server one caller fewer.
+    // Make it ready and ring a hart for it.
     pub fn ready(self) {
-        debug_assert(self.state() != ST_CALL);
+        if self.state() == ST_CALL {
+            // Its call is off (its server ended): the server counts one caller
+            // fewer.
+            let q = Proc::of(self.get(PCB_PEER));
+            debug_assert(q.get(PCB_CALLERS) > 0);
+            q.set(PCB_CALLERS, q.get(PCB_CALLERS) - 1);
+        }
         self.set(PCB_STATE, ST_READY);
         sched::enqueue(self);
         harts::wake_one();
     }
 
-    // A notice waits for it (its alarm, an interrupt): note that receive
-    // should look, and wake it if it sleeps in receive.
+    // Set the PCB_CLOSED, PCB_SIGNALS or PCB_NOTES flag at `off`, counting it
+    // in PCB_NFLAGS if it was not set.
+    pub fn flag_on(self, off: Word) {
+        if load_tryte(self.at + off) == 0 {
+            self.set_tryte(off, 1);
+            self.set(PCB_NFLAGS, self.get(PCB_NFLAGS) + 1);
+        }
+    }
+
+    // Clear such a flag, counting it off if it was set.
+    pub fn flag_off(self, off: Word) {
+        if load_tryte(self.at + off) != 0 {
+            self.set_tryte(off, 0);
+            debug_assert(self.get(PCB_NFLAGS) > 0);
+            self.set(PCB_NFLAGS, self.get(PCB_NFLAGS) - 1);
+        }
+    }
+
+    // A notice waits for it (an interrupt, its alarm, a closed handle, a
+    // notification, an ending): note that receive should look, and wake it if it
+    // sleeps in receive.
     pub fn rouse(self) {
         self.set(PCB_PENDING, 1);
         self.retry_if(ST_RECEIVE);

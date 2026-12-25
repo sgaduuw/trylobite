@@ -1,0 +1,571 @@
+// Messages: send and recv's one-word mailbox, and for servers call, receive and
+// reply, notify, and copying between a server and a process whose call it holds
+// (docs/kernel.md, "Messages for servers").
+//
+// A call is four words, from the caller's a2..a5; the caller sleeps until the
+// server replies with four words of its own, which its call returns in a0..a3.
+// The server takes calls one at a time with receive, which says who sent each;
+// while it holds a call (the caller is ST_REPLY, with the server as its
+// PCB_PEER), it may copy to and from the caller's memory with copyin and copyout.
+//
+// A process that has called receive once is told of every process that ends, by
+// a message from FROM_KERNEL, before any call that came later, so a server can
+// drop what it kept for a process before a new process with the same number
+// reaches it. A process that ends while others call it fails their calls with
+// E_NOPROC.
+//
+// A server asleep in receive is woken by setting PCB_RETRY (rouse, retry_if): it
+// runs receive again and finds the call or the notice itself.
+//
+// receive never takes a call queued (ST_CALL) by a process that is stopped or
+// held (halted): the call stays queued, whole, and the server is woken when the
+// process goes on (the Rust's signal::unpark). A stopped job must not have a call
+// taken that hands it what comes for whoever runs next, such as console input
+// typed after Ctrl-Z. While such a caller waits, PCB_CALLERS counts it, and a
+// receive with nothing else to take walks its calling slots, finds every caller
+// counted halted there, and sleeps without the lap of the whole table.
+
+use desc;
+use layout::E_FAULT;
+use layout::E_FULL;
+use layout::E_INVAL;
+use layout::E_NOPROC;
+use layout::E_SELF;
+use layout::FROM_KERNEL;
+use layout::NHANDLE;
+use layout::NOTE_ALARM;
+use layout::NOTE_CLOSED;
+use layout::NOTE_ENDED;
+use layout::NOTE_INTR;
+use layout::NOTE_IRQ;
+use layout::NOTE_SIGNAL;
+use layout::NPROC;
+use layout::NSRC;
+use layout::PASSED;
+use layout::PCB_A0;
+use layout::PCB_A1;
+use layout::PCB_A2;
+use layout::PCB_A3;
+use layout::PCB_A4;
+use layout::PCB_A5;
+use layout::PCB_CALLERS;
+use layout::PCB_CALL_HI;
+use layout::PCB_CALL_LO;
+use layout::PCB_CLOSED;
+use layout::PCB_FULL;
+use layout::PCB_INTR;
+use layout::PCB_INTRS;
+use layout::PCB_IRQS;
+use layout::PCB_MAIL;
+use layout::PCB_NFLAGS;
+use layout::PCB_NOTES;
+use layout::PCB_PARENT;
+use layout::PCB_PEER;
+use layout::PCB_PENDING;
+use layout::PCB_RANG;
+use layout::PCB_SERVES;
+use layout::PCB_SIGNALS;
+use layout::PCB_SIGNOTE;
+use layout::PCB_STATE;
+use layout::PCB_TURN;
+use layout::ST_CALL;
+use layout::ST_EXITED;
+use layout::ST_RECEIVE;
+use layout::ST_RECV;
+use layout::ST_REPLY;
+use mem::page_left;
+use mem::user_at;
+use proc::Proc;
+use proc::is_pid;
+use signal;
+use word::copy;
+use word::load;
+use word::load_tryte;
+use word::store_tryte;
+
+// No flag set (first_set, first_flag), or no caller to name.
+const NONE: Word = -1;
+
+// send(pid, value): deliver straight to a receiver waiting in recv, else leave
+// the value in its one-word mailbox, else report the mailbox full. recv gives
+// the value in a1 and 0 in a0, so that a value may be any word, E_INTR's too: a0
+// is E_INTR only when a signal cut the wait short.
+pub fn send(p: Proc) -> Word {
+    let pid = p.get(PCB_A1);
+    if !Proc::lives(pid) {
+        return E_NOPROC;
+    }
+    let q = Proc::of(pid);
+    if q.state() == ST_RECV {
+        q.set(PCB_A0, 0); // its recv returns the value
+        q.set(PCB_A1, p.get(PCB_A2));
+        q.ready();
+        return 0;
+    }
+    if q.get(PCB_FULL) != 0 {
+        return E_FULL;
+    }
+    q.set(PCB_MAIL, p.get(PCB_A2));
+    q.set(PCB_FULL, 1);
+    0
+}
+
+// recv(): take the waiting message, or sleep until send delivers one: a0 = 0 and
+// a1 = the value, or a0 = E_INTR if a caught signal cut the wait short. Whether
+// it sleeps.
+pub fn recv(p: Proc) -> bool {
+    if p.get(PCB_FULL) == 0 {
+        p.set(PCB_STATE, ST_RECV);
+        return true;
+    }
+    p.set(PCB_FULL, 0);
+    p.set(PCB_A1, p.get(PCB_MAIL));
+    p.set(PCB_A0, 0);
+    false
+}
+
+// call(pid, w1, w2, w3, w4). A negative w1 is an IO_ operation, which only a
+// descriptor call (desc.tst) sends, through `call`. Whether the caller sleeps.
+pub fn user_call(p: Proc) -> bool {
+    if p.get(PCB_A2) < 0 {
+        p.set(PCB_A0, E_INVAL);
+        return false;
+    }
+    call(p)
+}
+
+// The caller's call to the server its saved a1 names, with its saved a2..a5: it
+// sleeps in ST_CALL until the server replies, unless there is no such server.
+pub fn call(p: Proc) -> bool {
+    let pid = p.get(PCB_A1);
+    if !Proc::lives(pid) {
+        p.set(PCB_A0, E_NOPROC);
+        return false;
+    }
+    let q = Proc::of(pid);
+    if q == p {
+        p.set(PCB_A0, E_SELF);
+        return false;
+    }
+    p.set(PCB_PEER, pid);
+    p.set(PCB_STATE, ST_CALL);
+    // The slots receive walks for q's callers: this one alone if nobody else
+    // calls q, else widened to take this one in. Here is the only place a process
+    // starts to call, so every caller is in them while PCB_CALLERS counts any.
+    let me = p.pid();
+    let n = q.get(PCB_CALLERS);
+    debug_assert(n >= 0);
+    if n == 0 || me < q.get(PCB_CALL_LO) {
+        q.set(PCB_CALL_LO, me);
+    }
+    if n == 0 || me > q.get(PCB_CALL_HI) {
+        q.set(PCB_CALL_HI, me);
+    }
+    q.set(PCB_CALLERS, n + 1); // Proc::ready takes it off
+    q.retry_if(ST_RECEIVE);
+    true
+}
+
+// receive(): a notice first (take_notice), else the next caller by slot after
+// the last one taken, wrapping (round robin, which tests/test_ipc.py pins), else
+// sleep until rouse wakes it. Whether it sleeps.
+pub fn receive(p: Proc) -> bool {
+    p.set(PCB_SERVES, 1);
+    if p.get(PCB_PENDING) != 0 {
+        if take_notice(p) {
+            return false;
+        }
+        p.set(PCB_PENDING, 0); // none left
+    }
+    let callers = p.get(PCB_CALLERS);
+    if callers == 0 {
+        p.set(PCB_STATE, ST_RECEIVE);
+        return true;
+    }
+    // The next caller after the one it took last, that one's turn last, among the
+    // slots call keeps every caller in: no slot outside them calls, so it is the
+    // caller a lap of the whole table would find. One is there, as PCB_CALLERS
+    // counts.
+    let me = p.pid();
+    let after = Proc::of(p.get(PCB_TURN)).next().addr();
+    // Clamped to the table's slots before they become addresses: call only ever
+    // stores a slot's number, but a wrong one must cost time, never send the walk
+    // past the table.
+    let lo = Proc::of(slot(p.get(PCB_CALL_LO))).addr();
+    let hi = Proc::of(slot(p.get(PCB_CALL_HI))).next().addr();
+    let mut c = next_caller(after, lo, hi, me);
+    if c == 0 && callers_in(lo, hi, me) < callers {
+        // None to take there, and not every caller counted is one passed over
+        // there (halted): the slots were kept wrong. The lap of the whole table,
+        // which serves the caller anyway, so a mistake in them costs time, never
+        // a call. When every caller counted is halted in them, there is nothing
+        // to take anywhere, and no lap.
+        c = next_caller(after, Proc::of(0).addr(), Proc::end(), me);
+    }
+    if c == 0 {
+        p.set(PCB_STATE, ST_RECEIVE);
+        return true;
+    }
+    take(p, Proc::at(c));
+    false
+}
+
+// The slot nearest to `n`.
+fn slot(n: Word) -> Word {
+    builtin::min(builtin::max(n, 0), NPROC - 1)
+}
+
+// Server `p` holds the call of `c` from now on: receive's results.
+fn take(p: Proc, c: Proc) {
+    let pid = c.pid();
+    p.set(PCB_TURN, pid);
+    p.set(PCB_CALLERS, p.get(PCB_CALLERS) - 1);
+    c.set(PCB_STATE, ST_REPLY);
+    p.set(PCB_A0, pid);
+    p.set(PCB_A1, c.get(PCB_A2));
+    p.set(PCB_A2, c.get(PCB_A3));
+    p.set(PCB_A3, c.get(PCB_A4));
+    p.set(PCB_A4, c.get(PCB_A5));
+    p.set(PCB_A5, c.space().pid()); // its process: a thread's differs
+}
+
+// receive's notices, in order: a held caller's caught signal or stop, then an
+// interrupt's, then its alarm's, then a closed handle's, then a notification's,
+// then an ending's. Whether there is one, which is then the caller's result.
+fn take_notice(p: Proc) -> bool {
+    // A held caller's first: it is about a call the server holds now, and checked
+    // as it is given, so it costs the others nothing, while any other could have
+    // the server answer that call otherwise (the console's interrupt, a stopped
+    // reader handed what was typed after Ctrl-Z).
+    if p.get(PCB_INTRS) != 0 {
+        let c = interrupted_caller(p);
+        if c != NONE {
+            return notice(p, NOTE_INTR, c);
+        }
+        p.set(PCB_INTRS, 0); // none left
+    }
+    let src = first_set(p.addr() + PCB_IRQS, NSRC);
+    if src != NONE {
+        return notice(p, NOTE_IRQ, src + 1);
+    }
+    if p.get(PCB_RANG) != 0 {
+        p.set(PCB_RANG, 0);
+        return notice(p, NOTE_ALARM, 0);
+    }
+    // The flags below are counted (PCB_NFLAGS): with none set there is nothing to
+    // walk, which is what most receives after a notice find.
+    if p.get(PCB_NFLAGS) == 0 {
+        return false;
+    }
+    let h = first_flag(p.addr() + PCB_CLOSED, NHANDLE);
+    if h != NONE {
+        return flagged(p, NOTE_CLOSED, h);
+    }
+    let sender = first_flag(p.addr() + PCB_SIGNALS, NPROC);
+    if sender != NONE {
+        return flagged(p, NOTE_SIGNAL, sender);
+    }
+    let gone = first_flag(p.addr() + PCB_NOTES, NPROC);
+    if gone != NONE {
+        return flagged(p, NOTE_ENDED, gone);
+    }
+    // Counted but none set: the count was kept wrong. Mend it, so that a mistake
+    // costs walks, never a notice.
+    p.set(PCB_NFLAGS, 0);
+    false
+}
+
+// receive's result for a counted flag first_flag took (and cleared).
+fn flagged(p: Proc, what: Word, of: Word) -> bool {
+    p.set(PCB_NFLAGS, p.get(PCB_NFLAGS) - 1);
+    notice(p, what, of)
+}
+
+// receive's result for a notice: what it is, and of which. True, as there is one.
+fn notice(p: Proc, what: Word, of: Word) -> bool {
+    p.set(PCB_A0, FROM_KERNEL);
+    p.set(PCB_A1, what);
+    p.set(PCB_A2, of);
+    true
+}
+
+// The first caller marked for server `p` (PCB_INTR, the Rust's signal.rs,
+// mark_held) that is still held by `p` and should be answered now (a signal its
+// mask lets in waits, or its process is stopped), or NONE. Each mark for `p` it
+// passes is cleared, so a mark names a call at most once, and a mark whose call
+// was answered, whose signal was taken, or whose stop was undone, since names
+// nobody.
+fn interrupted_caller(p: Proc) -> Word {
+    let me = p.pid();
+    let mut c = Proc::of(0);
+    let end = Proc::end();
+    while c.addr() < end {
+        if c.get(PCB_INTR) != 0 && c.get(PCB_PEER) == me {
+            c.set(PCB_INTR, 0);
+            if c.state() == ST_REPLY && signal::should_answer(c) {
+                return c.pid();
+            }
+        }
+        c = c.next();
+    }
+    NONE
+}
+
+// The address of the first record calling process `me` among those from `start`
+// up to `end`, taken in the order of a lap of the table that starts at `after`
+// and wraps: from `after` (or `start`, if later) up to `end`, then from `start`
+// up to `after`. 0 for none.
+fn next_caller(after: Word, start: Word, end: Word, me: Word) -> Word {
+    let c = first_caller(builtin::max(after, start), end, me);
+    if c != 0 { c } else { first_caller(start, builtin::min(after, end), me) }
+}
+
+// The first record from `at` up to `end` calling process `me` whose process is
+// not halted (stopped or held), or 0. A halted caller's call stays queued, whole,
+// until it goes on: taken now, it could be handed what comes for whoever runs
+// next (console input typed after Ctrl-Z). The Rust's unpark wakes the server
+// when it does. The test is here, so that the bounded walk and receive's fallback
+// lap both make it.
+//
+// The caller's own PCB_SIGNOTE filters first, one load, and only a caller with
+// its note set is asked about its process: while a process is halted, each of its
+// threads waiting in a call has its note set. The Rust's stop() and jobs.tst's
+// join set the note as they halt it; renote keeps it set while halted, so neither
+// a thread that clears it in sigmask or sigreturn on another hart before it parks
+// nor a thread started then (inherit_thread) is without one; rk_signal clears it
+// only for the thread resuming, after its own halted test, or for an ending
+// process, whose queued threads thread::end has already taken out of their calls;
+// and unpark recomputes it only once the process may go on. Checking halted alone
+// cost the benchmark 0.69% of its steps with no process stopped
+// (docs/decisions/2026-12-03-receive-takes-no-queued-call-of-a-stopped-process.md).
+fn first_caller(start: Word, end: Word, me: Word) -> Word {
+    let mut at = start;
+    while at < end {
+        let c = Proc::at(at);
+        if c.state() == ST_CALL && c.get(PCB_PEER) == me {
+            if c.get(PCB_SIGNOTE) == 0 || !c.space().halted() {
+                return at;
+            }
+        }
+        at = c.next().addr();
+    }
+    0
+}
+
+// How many records from `start` up to `end` call process `me`. receive asks once
+// its walk of the calling slots found no caller to take there, so each one
+// counted is halted (first_caller passed it over); when they are every caller
+// PCB_CALLERS counts, it sleeps without the lap of the table. Counted then, under
+// the kernel lock, rather than kept as a second count through every stop,
+// continue, kill and end. It trusts that PCB_CALLERS never counts fewer callers
+// than wait, which holds because call is the only way into ST_CALL and every way
+// out goes through receive or Proc::ready (the Rust's too).
+fn callers_in(start: Word, end: Word, me: Word) -> Word {
+    let mut n = 0;
+    let mut at = start;
+    while at < end {
+        let c = Proc::at(at);
+        if c.state() == ST_CALL && c.get(PCB_PEER) == me {
+            n += 1;
+        }
+        at = c.next().addr();
+    }
+    n
+}
+
+// Which of the `n` flag trytes at `at` is the first set, cleared; or NONE.
+fn first_set(at: Word, n: Word) -> Word {
+    for k in 0..n {
+        if load_tryte(at + k) != 0 {
+            store_tryte(at + k, 0);
+            return k;
+        }
+    }
+    NONE
+}
+
+// first_set for `n` flags, a multiple of 3, from `at`, where `at + 1` is a word's
+// address, so that a word at a time tells whether any of its three is
+// (include/layout.s asserts both).
+fn first_flag(at: Word, n: Word) -> Word {
+    let mut w = at;
+    let end = at + n;
+    while w < end {
+        if load(w + 1) != 0 {
+            return w - at + first_set(w, 3);
+        }
+        w += 3;
+    }
+    NONE
+}
+
+// reply(pid, w1, w2, w3, w4): the caller's call returns them. What the server
+// reserved for the call and did not fill is free again.
+pub fn reply(p: Proc) -> Word {
+    let c = match client_of(p, p.get(PCB_A1)) {
+        Some(c) => c,
+        None => return E_NOPROC,
+    };
+    desc::release(p, c);
+    c.set(PCB_A0, p.get(PCB_A2));
+    c.set(PCB_A1, p.get(PCB_A3));
+    c.set(PCB_A2, p.get(PCB_A4));
+    c.set(PCB_A3, p.get(PCB_A5));
+    c.ready();
+    0
+}
+
+// pass(pid, to, x, y): the call of `pid`, which the caller holds, goes to server
+// `to` as if `pid` had called it there, with the words PASSED, the caller's
+// process, x and y. PASSED is below every IO_ operation (include/layout.s asserts
+// it), so neither a call nor a descriptor sends it, and `to` knows the call came
+// through the passer, and which one. The passer's reservations for the call are
+// freed, as a reply frees them. When it fails the passer still holds the call, to
+// answer itself (#297).
+//
+// The caller's a1..a5 become the passed call's, as a descriptor call's are
+// rewritten (desc.tst, io): its a4 and a5 come back as x and y.
+pub fn pass(p: Proc) -> Word {
+    let c = match client_of(p, p.get(PCB_A1)) {
+        Some(c) => c,
+        None => return E_NOPROC,
+    };
+    let to = p.get(PCB_A2);
+    if !Proc::lives(to) {
+        return E_NOPROC;
+    }
+    let q = Proc::of(to);
+    if q == p || q == c {
+        return E_SELF;
+    }
+    desc::release(p, c);
+    c.set(PCB_A1, to);
+    c.set(PCB_A2, PASSED);
+    c.set(PCB_A3, p.space().pid());
+    c.set(PCB_A4, p.get(PCB_A3));
+    c.set(PCB_A5, p.get(PCB_A4));
+    call(c);
+    // Queued now, as a call is: a caught signal that waits cuts it short, as it
+    // would have one made just now (the Rust's rk_syscall). Nothing of it has
+    // happened at `to` yet.
+    if c.get(PCB_SIGNOTE) != 0 {
+        signal::interrupt_sleeper(c);
+    }
+    0
+}
+
+// copyin(pid, from, to, n): from the caller's memory to the server's.
+pub fn copyin(p: Proc) -> Word {
+    match client_of(p, p.get(PCB_A1)) {
+        Some(c) => copy_mem(c, p.get(PCB_A2), p, p.get(PCB_A3), p.get(PCB_A4)),
+        None => E_NOPROC,
+    }
+}
+
+// copyout(pid, from, to, n): from the server's memory to the caller's.
+pub fn copyout(p: Proc) -> Word {
+    match client_of(p, p.get(PCB_A1)) {
+        Some(c) => copy_mem(p, p.get(PCB_A2), c, p.get(PCB_A3), p.get(PCB_A4)),
+        None => E_NOPROC,
+    }
+}
+
+// notify(pid): mark the caller in process pid's PCB_SIGNALS and wake it if it
+// sleeps in receive. Nothing waits: a process may notify a server it also calls,
+// and the server may notify a process that is calling it.
+pub fn notify(p: Proc) -> Word {
+    let pid = p.get(PCB_A1);
+    if !Proc::lives(pid) {
+        return E_NOPROC;
+    }
+    let q = Proc::of(pid);
+    if q == p {
+        return E_SELF;
+    }
+    q.flag_on(PCB_SIGNALS + p.pid());
+    q.rouse();
+    0
+}
+
+// Process `pid`, any word, if it is waiting for `p`'s reply (ST_REPLY, its
+// PCB_PEER `p`), and so alive; None is E_NOPROC.
+pub fn client_of(p: Proc, pid: Word) -> Option[Proc] {
+    if !is_pid(pid) {
+        return None;
+    }
+    let c = Proc::of(pid);
+    if c.state() == ST_REPLY && c.get(PCB_PEER) == p.pid() { Some(c) } else { None }
+}
+
+// Process or thread `p` has ended (wait.tst, bury; the Rust's thread.rs). Tell
+// every process that receives, and its parent, whether it has received yet or not
+// (so init hears of a server that ends before init first receives), and fail the
+// calls made to it, freeing what it reserved for those it held.
+pub fn ended(p: Proc) {
+    let pid = p.pid();
+    p.clear_alarm(); // nobody to ring for now
+    let parent = p.get(PCB_PARENT); // below 0 for none, so nobody's number
+    let mut q = Proc::of(0);
+    let end = Proc::end();
+    let mut n = 0; // q's number
+    while q.addr() < end {
+        let state = q.state();
+        if q != p && state != ST_EXITED {
+            if q.get(PCB_SERVES) != 0 || n == parent {
+                q.flag_on(PCB_NOTES + pid);
+                q.flag_off(PCB_SIGNALS + pid); // a notification from it is stale
+                q.rouse();
+            }
+            if (state == ST_CALL || state == ST_REPLY) && q.get(PCB_PEER) == pid {
+                desc::release(p, q);
+                q.set(PCB_A0, E_NOPROC); // its call fails
+                q.ready();
+            }
+        }
+        q = q.next();
+        n += 1;
+    }
+}
+
+// Copy `n` trytes from `at` in process `src` to `to` in process `dst`. It
+// checks the whole of both ranges first, so it copies all or nothing: 0, or
+// E_FAULT.
+pub fn copy_mem(src: Proc, at: Word, dst: Proc, to: Word, n: Word) -> Word {
+    if n < 0 {
+        return E_FAULT;
+    }
+    // Most copies are a few trytes, within a page on each side: one look at each,
+    // then one copy.
+    let a = user_at(src, at);
+    let b = user_at(dst, to);
+    if a != 0 && b != 0 && n <= builtin::min(page_left(at), page_left(to)) {
+        copy(b, a, n);
+        return 0;
+    }
+    if !chunks(src, at, dst, to, n, false) {
+        return E_FAULT;
+    }
+    chunks(src, at, dst, to, n, true);
+    0
+}
+
+// Walk copy_mem's pieces, a piece ending where either side's page does, copying
+// each if `copies`; false, having stopped, at a tryte either process does not
+// have.
+fn chunks(src: Proc, at: Word, dst: Proc, to: Word, n: Word, copies: bool) -> bool {
+    let mut done = 0;
+    while done < n {
+        let a = user_at(src, at + done);
+        let b = user_at(dst, to + done);
+        if a == 0 || b == 0 {
+            return false;
+        }
+        let left = builtin::min(page_left(at + done), page_left(to + done));
+        let k = builtin::min(left, n - done);
+        if copies {
+            copy(b, a, k);
+        }
+        done += k;
+    }
+    true
+}

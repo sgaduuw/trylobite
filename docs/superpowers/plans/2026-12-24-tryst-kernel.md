@@ -55,7 +55,7 @@ These need more than that:
 | 3 | `group_orphaned`'s argument, any word from the user, and its errors | takes the process, reads `a1` and writes `a0` itself |
 | 3 | `drives_any`, `signal::halted`, `cred::may_signal` | 0 or 1 |
 | 4 | `client_of`, an `Option<Proc>` | an address or 0 |
-| 4 | `rk_desc_inherit`'s parent, -1 for init | the parent's number and 1 |
+| 4 | `rk_desc_inherit`'s parent, -1 for init | not at all: init inherits nothing, so the Rust does not ask |
 | 4 | `signal::should_answer` | 0 or 1 |
 | 5 | `signal::inherit`'s parent, -1 for init | the parent's number and 1 |
 | 5 | `signal::fault` | 0 or 1 |
@@ -212,9 +212,9 @@ What crosses, besides the entries. The Tryst calls `rk_post` (which now gives wh
 
 Branch `feat/kernel-ipc-tryst`. The steps are those of "Every PR". The two go together, as each calls the other.
 
-- [ ] **Rules.** Break each rule of `ipc.rs`, `desc.rs` and of the parts of `proc.rs` they use; test what nothing notices. Commit: `tests: the rules of desc and ipc`.
-- [ ] **Port** the two. Commit: `kernel: desc and ipc are Tryst`.
-- [ ] Break the Tryst the same way. Run the suite, plain and with `FSD_CHECKS=1`. Measure.
-- [ ] Reviews, the decision record, the documents. Open the PR and stop for the owner's merge.
+- [x] **Rules.** Break each rule of `ipc.rs`, `desc.rs` and of the parts of `proc.rs` they use; test what nothing notices. Commit: `tests: the rules of desc and ipc`.
+- [x] **Port** the two. Commit: `kernel: desc and ipc are Tryst`.
+- [x] Break the Tryst the same way. Run the suite, plain and with `FSD_CHECKS=1`. Measure.
+- [x] Reviews, the decision record, the documents. Open the PR and stop for the owner's merge.
 
 What crosses, besides the entries. The Tryst calls `rk_should_answer` (0 or 1) and `rk_interrupt_sleeper`. The Rust calls `ipc_ended` for a thread that ends, `desc_inherit` for a process with a parent (so no number for "none" crosses), `client_of` (an address or 0; the Rust checks the number's range first, as it may be any word), and `copy_mem`, of ranges it has checked. `recv`, `call`, `receive`, `read`, `write` and `iocall` say 1 when the caller blocks. `rk_ipc_ended` and `rk_desc_ended` go.

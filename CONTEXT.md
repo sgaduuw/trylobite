@@ -33,7 +33,7 @@ domain term or changes what one means updates this list.
   slots that hold every process waiting in a call to it while
   `PCB_CALLERS` counts any; `call` keeps them and `receive` walks only
   them, the whole table if it finds nobody there
-  (`kernel/rust/trykern/src/ipc.rs`). A caller whose process is stopped
+  (`tryst/kernel/ipc.tst`). A caller whose process is stopped
   or held is in them and counted, but `receive` does not take its call
   until it goes on (`signal::halted`).
 - **Checks build**: the file server and the kernel's Tryst built with
@@ -60,7 +60,7 @@ domain term or changes what one means updates this list.
 - **Descriptor, handle**: a descriptor is a (server process, handle) pair in a
   process's record, `NDESC` (81) of them, put there only by that server
   (`SYS_GIVE`, or `SYS_RESERVE` then `SYS_FILL`); the handle is the
-  server's own number for what it gave (`kernel/rust/trykern/src/desc.rs`).
+  server's own number for what it gave (`tryst/kernel/desc.tst`).
   Each is open (it names a handle), free, or reserved.
 - **Direct map**: every physical page up to `MEM_MAX` mapped at
   physical + `DMAP` in every address space, for the kernel, which
@@ -151,7 +151,7 @@ domain term or changes what one means updates this list.
 - **Notice**: what `receive` gives from `FROM_KERNEL` instead of a
   call, before any call: `NOTE_INTR`, `NOTE_IRQ`, `NOTE_ALARM`,
   `NOTE_CLOSED`, `NOTE_SIGNAL` and `NOTE_ENDED`, in that order
-  (`take_notice`, `kernel/rust/trykern/src/ipc.rs`). A server ignores
+  (`take_notice`, `tryst/kernel/ipc.tst`). A server ignores
   any it does not know.
 - **Piece**: what a program prints, written into an `io::Line` by
   `emit` or the `say!` family without `core::fmt`: text, a number, an
@@ -173,7 +173,7 @@ domain term or changes what one means updates this list.
   before it replies. It names nothing (its server word stays 0), so no
   call, close, copy, child or `give` reaches it, and `dup2` onto it is
   `E_BUSY`; it is free again when that call ends unfilled. Not the
-  filesystem's block *reserve* above (`desc.rs`, `Held`).
+  filesystem's block *reserve* above (`desc.tst`, `Held`).
 - **Ring (TCP)**: one of a connection's two buffers in the IP server,
   `TBUF` (four pages, 78,732 octets) on its heap, whose octets start at
   `tstart` or `rstart` and run on past the end to its start; `Tcb::tx`

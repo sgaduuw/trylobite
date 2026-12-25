@@ -138,7 +138,7 @@ pipe.
 - **A thread is a slot with another's address space.** `PCB_SPACE`
   names the process whose pages, descriptors and children a record has
   (itself for a process): reach those through `Proc::space()`
-  (`mem::user_at`, `desc.rs`, `brk`, `window`), never the thread's own
+  (`mem::user_at`, `desc.tst`, `brk`, `window`), never the thread's own
   record, whose page fields are empty. A process's pages go back only
   after its last thread (`PCB_THREADS`), which `rk_release` and
   `thread::end` see to (docs/kernel.md, Threads). In trystd, `tp`
@@ -412,7 +412,7 @@ pipe.
   low words where the machine's `sub` takes it, which wraps; Rust's
   arithmetic on a `Word` does not wrap at a word, and a value outside one
   does not survive a store (`docs/decisions/2026-12-04-times-are-two-words.md`).
-- **Descriptors are capabilities** (`kernel/rust/trykern/src/desc.rs`). A descriptor is
+- **Descriptors are capabilities** (`tryst/kernel/desc.tst`). A descriptor is
   (server, handle) in the process record, put there only by that server
   (`SYS_GIVE`, or `SYS_FILL` into one it reserved, to a process whose
   call it holds); `SYS_READ`,
@@ -448,7 +448,7 @@ pipe.
   `servers/piped/piped.s` (labels `pp_`, the section's `pp$`; tests pass
   `pipes=True` and write `CALL_PIPE`).
 - **A server asleep in `receive` runs it again when woken**
-  (`PCB_RETRY`, `kernel/rust/trykern/src/ipc.rs`), so `receive` must change nothing
+  (`PCB_RETRY`, `tryst/kernel/ipc.tst`), so `receive` must change nothing
   before it finds work. Arguments are read from the saved registers,
   `a3` to `a5` included (`PCB_A3`..`PCB_A5`).
 - **The kernel's Rust is being ported to Tryst**, a module at a time

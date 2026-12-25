@@ -2556,9 +2556,7 @@ the lock, the console, page tables and data). The Rust part is one
 crate, [`kernel/rust/trykern`](../kernel/rust/trykern), a module per
 subsystem: `syscall` (the dispatch, a table of every call's routine,
 and the small calls `putc`, `puts`, `getpid`, `hart`, `yield` and
-`exit`), `desc` (descriptors), `signal` (`sigaction`, `sigmask`, `sigreturn`, sending and taking signals, stopping and continuing), `cred` (users: `getcred`, `setuid`, `setgid`, `setgroups`, `spawnas`'s `run_as`, and who may signal whom) and `ipc` (`send`,
-`recv`, `call`, `receive`, `reply`, `copyin`, `copyout`, `notify`, and
-what servers hear when a process ends) and `mm` (the page allocator,
+`exit`), `signal` (`sigaction`, `sigmask`, `sigreturn`, sending and taking signals, stopping and continuing), `cred` (users: `getcred`, `setuid`, `setgid`, `setgroups`, `spawnas`'s `run_as`, and who may signal whom) and `mm` (the page allocator,
 `spawn`, `spawnw`, `spawnas`, `window`, `brk`, `phys`, and giving a process's
 pages back) and `random` (the entropy pool, above), with `console` (the kernel's messages, through
 kernel/console.s), `mem` (where a process's address is in the kernel), `proc` (a process's record), `kdata` (the kernel's globals),
@@ -2607,7 +2605,8 @@ left for a pass after the port.
 The Rust is on its way to Tryst, detrytus' own language, a module at a time
 ([The scheduler in Tryst](decisions/2026-12-24-the-scheduler-in-tryst.md),
 [Harts, info, boot and devices](decisions/2026-12-25-harts-info-boot-and-devices-in-tryst.md),
-[Names, process info, jobs and wait](decisions/2026-12-25-names-procinfo-jobs-and-wait-in-tryst.md)).
+[Names, process info, jobs and wait](decisions/2026-12-25-names-procinfo-jobs-and-wait-in-tryst.md),
+[Messages and descriptors](decisions/2026-12-25-messages-and-descriptors-in-tryst.md)).
 [`tryst/kernel`](../tryst/kernel) has what has moved: `sched` (which process
 runs next, the sleepers and alarms the clock wakes, the load averages, and
 what to do when nobody is ready), `harts` (starting harts, hot-plug, waking an
@@ -2616,7 +2615,10 @@ idle one), `devices` (`drive`, `arm` and device interrupts), `info` (the
 (`register` and `lookup`), `procinfo` (`proc`, `name`, `sleep`, `alarm`),
 `wait` (`wait`, `waitpid`, `kill`, and burying a process) and `jobs` (process
 groups: `setpgrp`, `getpgrp`, `killpg`, `orphaned`, and telling a parent of a
-stop), over `signal` (what the Rust still does for them), `console` (the
+stop), `ipc` (`send`, `recv`, `call`, `receive`, `reply`, `pass`, `copyin`,
+`copyout`, `notify`, and what servers hear when a process ends) and `desc`
+(descriptors: `read`, `write`, `iocall`, `close`, `dup2`, `fdflags`, `give`,
+`reserve` and `fill`), over `signal` (what the Rust still does for them), `console` (the
 kernel's messages), `mem` (where a process's address is in the kernel), `proc`
 (a process's record), `kdata` (the kernel's globals) and `word` (words in
 memory, and the clock), of which the Rust keeps its own while it is there.

@@ -9,9 +9,7 @@
 
 mod console;
 mod cred;
-mod desc;
 mod down;
-mod ipc;
 mod kdata;
 mod mem;
 mod mm;
