@@ -15,6 +15,7 @@ PANIC = ROOT / "tests" / "tstpanic.tst"
 HEAP = ROOT / "tests" / "tstheap.tst"
 NAME = ROOT / "tests" / "tstname.tst"
 SERVE = ROOT / "tests" / "tstserve.tst"
+SPOOF = ROOT / "tests" / "tstspoof.tst"
 
 
 @pytest.fixture(scope="module")
@@ -492,6 +493,14 @@ def test_fetch_asks_only_for_what_is_a_url(shell, url):
     assert f"\nfetch: {url}: not a URL\nsh: exit 1\n" in out
 
 
+def test_fetch_reads_a_url_from_each_line_less_the_space_around_it(shell):
+    on = bin_disk(urls=" \tftp://a \t\r\n\n \r\nftp://b")
+    assert said(shell, "fetch - < urls\n", on) == (
+        "$ fetch - < urls\nfetch: ftp://a: only http:// URLs\n"
+        "fetch: ftp://b: only http:// URLs\nsh: exit 1\n$ \n"
+    )
+
+
 def answer(records: str, flags: str = "\x81\x80", count: int = 1, asked="\1a\0") -> str:
     """A name server's answer after its number: one question, `count` records."""
     return f"{flags}\0\1\0{chr(count)}\0\0\0\0{asked}\0\1\0\1{records}"
@@ -513,6 +522,8 @@ ANSWERS = [
      "a has address 4.3.2.1\n"),
     (answer(record("\1\2\3\4\5")), NONE),  # no address is five octets
     (answer("", count=0), NONE),
+    # Longer than the 512 octets a server keeps to unless asked otherwise.
+    (answer(40 * GOOD, count=40), 40 * "a has address 1.2.3.255\n"),
     (answer("", flags="\x81\x83", count=0), NONE),
     (answer(GOOD, flags="\x81\x82"), FAILED),
     # Cut short, in each part there is.
@@ -544,6 +555,12 @@ def test_the_resolver_takes_no_answer_past_its_end(shell):
         for i, (_, line) in enumerate(ANSWERS)
     )
     assert out == want + "$ \n"
+
+
+def test_the_resolver_takes_only_its_servers_answer_to_its_question(shell):
+    typed = "tstspoof | host a 10.0.0.2\n"
+    out = said(shell, typed, bin_disk(programs=(SPOOF,)), 100_000_000, link="loop")
+    assert out == f"$ {typed}a has address 1.2.3.4\n$ \n"
 
 
 @pytest.mark.parametrize("name", ["\u00e9.test", "\u0100.test"])

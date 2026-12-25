@@ -31,7 +31,7 @@ const A: Word = 1;
 const IN: Word = 1;
 
 // Why a name gave no address.
-#[derive(Copy, Clone, Eq)]
+#[derive(Copy, Clone)]
 pub enum Failure { NotAName, NoServer, NoAnswer, NoSuchHost, ServerFailed, Call(Word) }
 
 impl Show for Failure {

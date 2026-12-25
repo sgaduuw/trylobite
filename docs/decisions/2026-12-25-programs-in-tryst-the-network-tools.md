@@ -19,7 +19,7 @@ reads headers with, so a datagram's address and a name server's answer are
 read by the same code.
 
 **What is not octets is refused.** A tryte holds more than an octet, and the
-network device takes no frame with one that does not fit. Three differences
+network device takes no frame with one that does not fit. These differ
 from the Rust:
 
 - `nc` says `the input is not all octets`. Over TCP the Rust sent such a
@@ -28,6 +28,17 @@ from the Rust:
   A space in one would also have been read as the end of the request's path.
 - A host name past ASCII is `not a host name`. It would need the form of
   RFC 3492, which neither resolver makes.
+
+**Smaller differences, all kept:**
+
+- The resolver reads an answer of any length a datagram has. The Rust cut one
+  at 512 octets, and then said `the name server failed`.
+- `fetch` takes a port as `nc` does: 1 to 5 digits, 1 to 65535. The Rust took
+  a `+` and any number of zeros before it too.
+- `fetch` goes by the status in a line that is not UTF-8, which the Rust took
+  for no HTTP response.
+- A URL that `fetch -` reads loses spaces, tabs and CRs around it, not
+  every kind of white space.
 
 Otherwise the two say the same: 126 command lines typed to both, with bad HTTP
 replies among them, gave the same output but for the times `ping` says.

@@ -55,15 +55,16 @@ fn read_urls(inout urls: Vec[Vec[Tryte]]) -> Result[(), Word] {
     while at < text.len() {
         let end = at + text[at..].position(fn(t) t == NEWLINE).unwrap_or(text.len() - at);
         let line = text[at..end];
-        // Each URL is visible ASCII, so a space is all up to that.
-        if let Some(first) = line.position(fn(t) t != ' ' && t != RETURN && t != '\t') {
-            let last = line.rposition(fn(t) t != ' ' && t != RETURN && t != '\t').unwrap();
+        if let Some(first) = line.position(fn(t) !is_space(t)) {
+            let last = line.rposition(fn(t) !is_space(t)).unwrap();
             urls.push(Vec::of(line[first..last + 1]));
         }
         at = end + 1;
     }
     Ok(())
 }
+
+fn is_space(t: Tryte) -> bool { t == ' ' || t == '\t' || t == RETURN }
 
 // Get one URL and write what came: why not, for a status other than 2xx,
 // or for no response at all.

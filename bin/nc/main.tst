@@ -12,7 +12,7 @@
 // killed (Ctrl-C) or output fails.
 //
 // As Unix's nc. Exit with 0, 1 if the network fails or standard input
-// gives what is not octets, and 2 for bad arguments or no IP server.
+// cannot be read or gives what is not octets, and 2 for bad arguments or no IP server.
 
 use layout::DATAGRAM_MAX;
 use layout::E_BUSY;
