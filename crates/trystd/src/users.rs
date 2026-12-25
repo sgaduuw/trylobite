@@ -297,27 +297,6 @@ pub fn groups_of(name: &str) -> Vec<Word> {
     gids
 }
 
-/// Every group of /etc/group, in its order: for a program that would
-/// otherwise read the file once for each name it looks up (svcd).
-pub fn groups() -> Vec<Group> {
-    let mut all = Vec::new();
-    lines(GROUP, 3, |f| {
-        all.extend(group_from(f));
-        false
-    });
-    all
-}
-
-/// Every user of /etc/passwd, in its order.
-pub fn users() -> Vec<User> {
-    let mut all = Vec::new();
-    lines(PASSWD, 4, |f| {
-        all.extend(user_from(f));
-        false
-    });
-    all
-}
-
 /// Where the password hashes are: a line per user, `name:hash`, which
 /// only root may read or write (mode 600). An empty hash is no password;
 /// one that is not a hash (`*`, `!`) is an account no password opens.

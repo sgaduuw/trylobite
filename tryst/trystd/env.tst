@@ -102,6 +102,12 @@ impl Environ {
         Environ { block: block }
     }
 
+    // None at all. That of this program goes to its children until the first
+    // `set`, which is what tells the kernel.
+    pub fn empty() -> Environ {
+        Environ { block: Vec::of([0 as Tryte][..]) }
+    }
+
     // Its entries, NAME=value, each ended by a 0.
     pub fn entries(self) -> [Tryte] from self { self.block[..self.block.len() - 1] }
 

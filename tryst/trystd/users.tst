@@ -3,7 +3,6 @@
 // /etc/passwd and /etc/group give and the kernel never reads.
 
 use fs;
-use io;
 use layout::CRED;
 use layout::CR_EGID;
 use layout::CR_EUID;
@@ -12,7 +11,9 @@ use layout::CR_NGROUPS;
 use layout::CR_RGID;
 use layout::CR_RUID;
 use layout::FOR_SELF;
+use layout::NGROUPS;
 use layout::SYS_GETCRED;
+use layout::SYS_SETGROUPS;
 use sys::tst_sys;
 
 // The ids a process runs as.
@@ -46,6 +47,21 @@ impl Cred {
         let first = CR_GROUPS / 3;
         self.words[first..first + self.words[CR_NGROUPS / 3]]
     }
+}
+
+// Put this process in `groups` besides its own, at most NGROUPS of them, and
+// in no other, which only root may. The children it starts are in them too.
+pub fn set_groups(groups: [Word]) -> Result[(), Word] {
+    let mut w: [Word; NGROUPS] = [0; NGROUPS]; // none has no address
+    for i in groups.indices() {
+        w[i] = groups[i];
+    }
+    // SAFETY: the kernel reads that many words from the first of w, which has
+    // them.
+    let got = unsafe {
+        tst_sys(SYS_SETGROUPS, builtin::addr(w[0]) as Word, groups.len(), 0, 0, 0)
+    };
+    if got < 0 { Err(got) } else { Ok(()) }
 }
 
 // The fields of a line, by number: name:x:uid:gid:gecos:home:shell of a
@@ -85,16 +101,7 @@ pub fn group_id(s: [Tryte]) -> Option[Word] {
 
 // One that cannot be read has no lines.
 fn table(path: [Tryte], last: Word) -> Table {
-    let mut text: Vec[Tryte] = Vec::new();
-    if slurp(path, inout text).is_err() {
-        text.truncate(0);
-    }
-    Table { text: text, last: last }
-}
-
-fn slurp(path: [Tryte], inout text: Vec[Tryte]) -> Result[(), Word] {
-    let file = fs::open(path)?;
-    io::read_to_end(file.fd(), inout text)
+    Table { text: fs::read(path).unwrap_or_else(fn(_) Vec::new()), last: last }
 }
 
 // A line of a Table that counts, as the Table's own `next` and the like
@@ -178,6 +185,20 @@ impl Table {
     fn id_of(self, name: [Tryte]) -> Option[Word] {
         let row = self.named(name)?;
         Some(self.number(row, ID))
+    }
+
+    // The groups to put user `name` of group `gid` in, of a table of groups:
+    // that one, then those that list it, as many as a process may have.
+    pub fn groups_of(self, name: [Tryte], gid: Word) -> Vec[Word] {
+        let mut groups = Vec::of([gid][..]);
+        let mut at = 0;
+        while let Some(row) = self.next(inout at) {
+            let g = self.number(row, ID);
+            if groups.len() < NGROUPS && g != gid && self.lists(row, name) {
+                groups.push(g);
+            }
+        }
+        groups
     }
 
     // Whether the group of `row` lists user `name` as a member.

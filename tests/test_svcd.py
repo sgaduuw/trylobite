@@ -1,4 +1,4 @@
-"""svcd (sbin/svcd/main.rs): the services of /etc/svc.d, each started as its
+"""svcd (sbin/svcd/main.tst): the services of /etc/svc.d, each started as its
 own user with its own environment, a bad entry left out, a faulting one
 started again until svcd gives up; and init ending svcd with its process
 group, so that no service outlives it (tryst/init)."""
@@ -18,7 +18,7 @@ from tests.kernel import (
 from tools.fs import Filesystem, service_settings
 
 SVCWHO = ROOT / "tests" / "svcwho.rs"
-SVCPARSE = ROOT / "tests" / "svcparse.rs"
+SVCPARSE = ROOT / "tests" / "svcparse.tst"
 CRASH = ROOT / "tests" / "crash.s"
 DHCP, HTTPD = 80, 81  # the repository's service users (etc/passwd)
 
@@ -244,10 +244,10 @@ def test_the_disk_tool_finds_the_service_user_as_trystd_does():
     assert groups == {"web": 34, "zed": 1}
 
 
-def test_trysvc_and_the_disk_tool_read_a_service_file_alike(shell):
-    # svcd and svctl read a file with crates/trysvc, the disk tool with
+def test_trystd_and_the_disk_tool_read_a_service_file_alike(shell):
+    # svcd and svctl read a file with trystd::service, the disk tool with
     # tools/fs.py: they must agree on the user and on svc.disabled, and
-    # trysvc refuses what svcd said it refused.
+    # trystd refuses what svcd said it refused.
     files = {
         "t0": "svc.cmd=dhcp -d\n",
         "t1": "# c\n\nsvc.user=root\nsvc.disabled=1\n",
@@ -262,6 +262,8 @@ def test_trysvc_and_the_disk_tool_read_a_service_file_alike(shell):
         "log.console=1\nlog.disabled=1\n",
         "t9": "log.console=2\n",
         "u0": "log.disabled=\n",
+        # A return before a newline is not part of the line.
+        "u1": "svc.user=root\r\n\r\nKEY=1\r\n",
     }
     disk = bin_disk(etc_init="\n", programs=(SVCPARSE,), **files)
     typed = "".join(f"svcparse /{n}\n" for n in files) + "exit\n"
@@ -285,6 +287,7 @@ def test_trysvc_and_the_disk_tool_read_a_service_file_alike(shell):
         user, disabled = service_settings(text)
         own = {
             "t4": " own=KEY:a=b",
+            "u1": " own=KEY:1",
             "t8": " log=size:8 log=keep:x log=age:0 log=console:1 log=disabled:1",
         }.get(name, "")
         assert line == f"user={user or '-'} disabled={int(disabled)}{own}", (
@@ -296,7 +299,7 @@ def test_trysvc_and_the_disk_tool_read_a_service_file_alike(shell):
 
 def test_a_file_that_is_no_service_name_is_said_and_left_out(shell):
     # A leading dot is how a writer's half-made .svctl.<pid> stays out of
-    # the list; trysvc.valid_name decides, so svcd and svctl agree.
+    # the list; service::valid_name decides, so svcd and svctl agree.
     def hidden(fs: Filesystem) -> None:
         fs.write("etc/svc.d/.half", "svc.cmd=/bin/svcwho half\nsvc.user=_dhcp\n")
         fs.chmod("etc/svc.d/.half", 0o640)
@@ -310,3 +313,38 @@ def test_a_file_that_is_no_service_name_is_said_and_left_out(shell):
     assert len(who(console, "good")) == 1, console  # precondition: svcd ran
     assert who(console, "half") == [], console
     assert "svcd: /etc/svc.d/.half: not a name for a service, left out" in console
+
+
+def test_a_reread_does_not_pay_for_comments_many_times_over(shell):
+    # A service file is mostly comments (usr/share/svc/httpd is 1,467
+    # trytes, 1,400 of them comments), and svcd answers no one while it
+    # reads them: a tryte of comment is to cost a few steps, not a hundred.
+    # The ticks are svcd's own, from ps, over one svctl enable's reread.
+    def reread(comment: int) -> int:
+        text = "# " + "c" * comment + "\nsvc.cmd=spin\nsvc.user=_dhcp\nsvc.disabled=1\n"
+        disk = bin_disk(
+            etc_init="/sbin/svcd\n", services={n: text for n in ("a", "b", "c")}
+        )
+        typed = "sleep 6000000\nps\nsvctl disable a\nps\nexit\n"
+        run = run_image(shell, input=typed, disk=disk, max_steps=80_000_000)
+        assert run.exit_code == 0, run.console
+        ticks = [int(t) for t in re.findall(r" (\d+) svcd\n", run.console)]
+        assert len(ticks) == 2, run.console
+        return ticks[1] - ticks[0]
+
+    more = 1800
+    each = (reread(more) - reread(0)) / (3 * more)
+    print("steps a tryte", each)
+    assert each < 40, f"{each:.0f} steps for each tryte of comment"
+
+
+def test_svcd_says_a_service_has_no_log_when_its_environment_is_too_big_too(shell):
+    big = "svc.cmd=/bin/echo x\nsvc.user=_dhcp\n" + "".join(
+        f"K{i}={'x' * 2000}\n" for i in range(31)
+    )
+    disk = bin_disk(blocks=300, etc_init="/sbin/svcd\n", services={"big": big})
+    run = run_image(
+        shell, input="sleep 150000000\nexit\n", disk=disk, max_steps=400_000_000
+    )
+    assert "svcd: big: its environment is too big\n" in run.console, run.console
+    assert "svcd: big: no log, its output is on the console: " in run.console

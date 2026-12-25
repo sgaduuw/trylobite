@@ -4,9 +4,7 @@ use env::Environ;
 use fs;
 use io;
 use io::Out;
-use layout::NGROUPS;
 use layout::SYS_SETGID;
-use layout::SYS_SETGROUPS;
 use layout::SYS_SETUID;
 use process;
 use process::End;
@@ -55,21 +53,7 @@ fn start(name: [Tryte], home: [Tryte], shell: [Tryte], args: [Tryte]) -> Result[
 fn become(known: Table, user: Row) -> Result[(), Word] {
     let uid = known.number(user, users::ID);
     let gid = known.number(user, users::USER_GID);
-    let mut groups: [Word; NGROUPS] = [0; NGROUPS];
-    groups[0] = gid;
-    let mut n = 1;
-    let table = users::groups();
-    let mut at = 0;
-    while let Some(row) = table.next(inout at) {
-        let g = table.number(row, users::ID);
-        if n < NGROUPS && g != gid && table.lists(row, known.field(user, users::NAME)) {
-            groups[n] = g;
-            n += 1;
-        }
-    }
-    // SAFETY: the kernel reads n words from the first of groups, which has
-    // them.
-    call(unsafe { tst_sys(SYS_SETGROUPS, builtin::addr(groups[0]) as Word, n, 0, 0, 0) })?;
+    users::set_groups(users::groups().groups_of(known.field(user, users::NAME), gid)[..])?;
     // SAFETY: neither call names memory.
     call(unsafe { tst_sys(SYS_SETGID, gid, gid, gid, 0, 0) })?;
     // SAFETY: as above.

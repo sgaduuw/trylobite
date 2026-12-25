@@ -1,4 +1,4 @@
-"""Review tests for svcd (sbin/svcd/main.rs): a service user must not be able
+"""Review tests for svcd (sbin/svcd/main.tst): a service user must not be able
 to signal svcd, and svcd must put its own ids back after each start."""
 
 import re

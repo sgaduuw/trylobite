@@ -2,7 +2,10 @@
 // starts others, as a shell does. fs::File is for one that a program only
 // reads or writes.
 
+use io::STDERR;
+use layout::E_MFILE;
 use layout::FD_NOINHERIT;
+use layout::NDESC;
 use layout::PIPE_PROTOCOL;
 use layout::PP_PIPE;
 use layout::SYS_CALL;
@@ -31,6 +34,21 @@ pub fn is_open(fd: Word) -> bool {
 // Keep descriptor `fd` from the children this program starts.
 pub fn keep(fd: Word) -> Result[(), Word] {
     call(SYS_FDFLAGS, fd, FD_NOINHERIT)
+}
+
+// Copy descriptor `fd` to the highest that holds nothing, kept from children:
+// which one. For what a standard one holds, while it lends its number.
+pub fn park(fd: Word) -> Result[Word, Word] {
+    let mut to = NDESC - 1;
+    while to > STDERR && is_open(to) {
+        to -= 1;
+    }
+    if to == STDERR {
+        return Err(E_MFILE);
+    }
+    copy(fd, to)?;
+    keep(to)?;
+    Ok(to)
 }
 
 fn call(n: Word, a: Word, b: Word) -> Result[(), Word] {

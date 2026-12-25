@@ -232,12 +232,12 @@ domain term or changes what one means updates this list.
   `SVC_PROTOCOL`), the 8th of the kernel's 9: `SVC_STATUS` for anyone,
   `SVC_START`, `SVC_STOP`, `SVC_RESTART`, `SVC_RELOAD` and `SVC_REREAD`
   for root (docs/kernel.md, Services).
-- **svcd**: `sbin/svcd/main.rs`, the supervisor `/etc/init` starts as root.
+- **svcd**: `sbin/svcd/main.tst`, the supervisor `/etc/init` starts as root.
   It starts each service with all its user's ids through `FS_SPAWNAS`,
   changing only its own environment and supplementary groups around the
   call, so that no service may signal it, and starts again one that
   faults, `RETRIES` (3) times at most (docs/kernel.md, Services).
-- **svctl**: `sbin/svctl/main.rs`, which lists the services and asks svcd to
+- **svctl**: `sbin/svctl/main.tst`, which lists the services and asks svcd to
   start, stop, restart and reload them, and edits the files of
   `/etc/svc.d` as root (`enable`, `disable`, `set`, `get`), rcctl's verbs
   over this machine's files.
@@ -259,10 +259,10 @@ domain term or changes what one means updates this list.
 - **tryfs**: the filesystem format as one `no_std` crate, shared by the
   host tool and its tests (`crates/tryfs`), and its port to Tryst, which the
   file server and fsck run (`tryst/tryfs`), kept in step by hand.
-- **trysvc**: the service-file reader as one `no_std` crate,
-  `crates/trysvc`, shared by svcd and svctl so that what one starts and
-  the other reports cannot disagree about a file (`parse`, `valid_name`,
-  `GRACE`, and `set` and `unset` for svctl's edits).
+- **service**: trystd's service-file reader in Tryst
+  (`tryst/trystd/service.tst`), shared by svcd and svctl so that what one
+  starts and the other reports cannot disagree about a file (`check`, `next`,
+  `value`, `valid_name`, `GRACE`, and `change` for svctl's edits).
 - **trynum**: the ternary number types as one `no_std` crate,
   `crates/trynum`: `Trit`, `Tryte`, `Word` and `DWord` for ordinary
   values, `B32` and `B64` for binary algorithms (docs/rust-subset.md,

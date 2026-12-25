@@ -130,13 +130,6 @@ pub fn reply(to: Word, value: Word) -> crate::io::Result<()> {
     check(call(word::SYS_REPLY, &[to, value])).map(|_| ())
 }
 
-/// Copy `data` to `at` in the memory of process `to`, whose call this
-/// process holds (SYS_COPYOUT).
-pub fn copy_out(to: Word, data: &[u8], at: Word) -> crate::io::Result<()> {
-    let args = [to, len(data.as_ptr() as usize), at, len(data.len())];
-    check(call(word::SYS_COPYOUT, &args)).map(|_| ())
-}
-
 /// Fill `buf` from `at` in the memory of process `from`, whose call this
 /// process holds (SYS_COPYIN): a name or a request's words, as the file
 /// server reads a path.

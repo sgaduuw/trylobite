@@ -2157,7 +2157,7 @@ rest.
 
 `SVC_START`, `SVC_STOP`, `SVC_RESTART` and `SVC_RELOAD` take `(name,
 length)`, the name in the caller's memory, which svcd reads with
-`copyin` (at most 240 trytes, 60 code points of 4) and checks as it
+`copyin` (at most 60 trytes, `NAME_MAX`) and checks as it
 checks a file's name (`E_INVAL` if it is none, `E_FAULT` if it is not
 in the caller's memory), then looks up among its services (`E_NOENT`).
 svcd answers at once, 0, once the signal is sent or the start done: it
@@ -2250,7 +2250,7 @@ lists and changes the services:
   file svcd would leave out is not written: one whose `svc.user` names
   no user, a line with no `=`, or an `svc.cmd` of no words **on any line**
   (`svctl set a svc.cmd ''` is refused). One reader decides what a file
-  says, `crates/trysvc`, which svcd and svctl share; the disk tool's
+  says, `tryst/trystd/service.tst`, which svcd and svctl share; the disk tool's
   (`tools/fs.py`) is Python, and a test pins it to agree. If svcd is not
   running the files change all the same, and svctl says the reread was
   skipped.
@@ -2485,9 +2485,8 @@ a handle of its own, and several may name the same log.
 | `iocall(fd, IO_LOGSET, rules, 0)` | sets the log's rules, `LOG_RULES` trytes of words at `rules`, below: 0; `E_INVAL` before the name, or a second time; `E_FAULT` |
 | `write(fd, buffer, n)` | logs `n` trytes of text: `n`, whether or not they can be kept, or less if the buffer runs out of the caller's memory; `E_INVAL` before the name; `E_FAULT` |
 
-In Rust, `trystd::log` makes these calls: `log::open("ntpd")` gives a
-`File` to write to, and `log::set` its rules; Tryst's `trystd::log` has the
-first. `ntpd` keeps its log so,
+In Tryst, `trystd::log` makes these calls: `log::open("ntpd")` gives a
+`File` to write to, and `log::set` its rules. `ntpd` keeps its log so,
 opening it for each of the few lines it has, and svcd opens the services'
 with them; a service itself needs none of it, as its standard output and
 error are its log.

@@ -200,7 +200,7 @@ pipe.
   (`thread`, `sync`) and the time of day (`time`), the heap for `Vec`,
   `String` and `Box`, and `say!` and its kin for printing. A program says `use
   trystd::prelude::*;` and `trystd::main!(run);` (`bin/rfact/main.rs` is a
-  small one, `sbin/svctl/main.rs` a full one, `sbin/httpd/main.rs` a larger).
+  small one, `sbin/logd/main.rs` a full one, `sbin/httpd/main.rs` a larger).
   **A Tryst program** is a `main.tst` with a `pub fn run(argc: Word,
   argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far:
   arguments and environment (`env`), files and directories (`fs`),
@@ -211,7 +211,8 @@ pipe.
   file name patterns (`pattern`), addresses, TCP, UDP and the IP server's setup
   (`net`), host names (`names`), calls to and from other processes (`ipc`),
   a device of `/dev` (`device`), the disk's blocks for root (`block`),
-  a log of the program's own (`log`), and what logging in takes: a question at
+  a log of the program's own (`log`), the service files svcd and svctl
+  read (`service`), the lines and words of a text (`text`), and what logging in takes: a question at
   the terminal (`prompt`), `/etc/shadow` (`shadow`), password hashes
   (`password`) and a user's shell (`session`)
   (`bin/hello/main.tst` is a small one, `bin/ls/main.tst` a fuller one). `Vec`, `String`, `Box`, `print` and `write` are Tryst's
@@ -248,12 +249,10 @@ pipe.
   stay in `sbin/`.
   The Rust crates programs share are in `crates/`, and
   `examples/` holds the demonstration programs of the image (ping,
-  pong). A program whose source names `trysvc::` (`sbin/svcd/main.rs`,
-  `sbin/svctl/main.rs`) is built with `crates/trysvc` too, the service-file
-  reader they share (tools/fs.py, `LIBRARIES`), and one that names
-  `tryhttp::` (`sbin/httpd/main.rs`) with `crates/tryhttp`, httpd's I/O-free
-  logic, host-tested with `cargo test` there, as `trylog::`
-  (`sbin/logd`, `sbin/svcd/log.rs`) with `crates/trylog`. **No cryptography of
+  pong). A Rust program whose source names `tryhttp::` (`sbin/httpd/main.rs`)
+  is built with `crates/tryhttp` too, httpd's I/O-free logic (tools/fs.py,
+  `LIBRARIES`), host-tested with `cargo test` there, as `trylog::`
+  (`sbin/logd`) with `crates/trylog`. **No cryptography of
   our own:** hashing, ciphers, MACs, key exchange and signatures come
   from `crates/trycrypto`, which re-exports audited `no_std` crates
   (RustCrypto, dalek) pinned by its `Cargo.lock`; add a crate there,

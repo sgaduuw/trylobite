@@ -107,15 +107,22 @@ pub fn run(args: [Tryte]) -> Result[bool, Word] {
 // program: a path if it has a slash, else the first file of that name in
 // the directories $PATH lists (/bin:/sbin if it is not set).
 pub fn start(args: [Tryte]) -> Result[Word, Word] {
-    let name = args[..args.position(fn(t) t as Word == 0).unwrap_or(args.len())];
-    if name.position(fn(t) t == '/').is_some() {
-        return fs::spawn(name, args);
-    }
     let vars = env::vars();
     match vars.find("PATH") {
-        Some(i) => search(env::value(vars.at(i)), name, fn(path) fs::spawn(path, args)),
-        None => search("/bin:/sbin", name, fn(path) fs::spawn(path, args)),
+        Some(i) => start_by(args, env::value(vars.at(i)), fn(path) fs::spawn(path, args)),
+        None => start_by(args, "/bin:/sbin", fn(path) fs::spawn(path, args)),
     }
+}
+
+// The same by `spawn` of a path, with the directories `dirs`, which have a :
+// between them.
+pub fn start_by[F: FnMut([Tryte]) -> Result[Word, Word]](
+    args: [Tryte],
+    dirs: [Tryte],
+    inout spawn: F,
+) -> Result[Word, Word] {
+    let name = args[..args.position(fn(t) t as Word == 0).unwrap_or(args.len())];
+    if name.position(fn(t) t == '/').is_some() { spawn(name) } else { search(dirs, name, inout spawn) }
 }
 
 // Start `name`, by `spawn` of a path, from the first of `dirs`, which have a
