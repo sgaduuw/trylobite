@@ -3,20 +3,18 @@ and copyout while a server holds a call, notices of processes that end,
 and the several block windows a server keeps its blocks in."""
 
 import re
-import tempfile
 from pathlib import Path
 
 import pytest
 
 from tests.kernel import (
-    _WORK,
     EXIT,
     OPEN_DISK,
-    ROOT,
     TABLE_PAGES,
     build,
     disk_io,
     exit_with,
+    kernel_with,
     new_disk,
     run,
     run_image,
@@ -916,33 +914,17 @@ def test_a_child_abandoned_while_loading_is_never_received_as_a_caller():
 
 
 def kernel_with_bounds(lo: int, hi: int) -> Path:
-    """include/kernel.s, but each system call starts by setting the
-    caller's own calling slots to lo and hi, whatever call kept: a copy
-    in the run's work directory, the kernel include for build. Its
-    includes name the repository's files, the changed one excepted."""
-    work = Path(tempfile.mkdtemp(dir=_WORK))
-    syscall = (ROOT / "kernel" / "syscall.s").read_text()
-    assert syscall.count("syscall_again:") == 1, "kernel/syscall.s has changed"
-    entry = f"""syscall_again:
+    """The kernel, but each system call starts by setting the caller's own
+    calling slots to lo and hi, whatever call kept."""
+    return kernel_with(
+        "syscall.s",
+        "syscall_again:",
+        f"""syscall_again:
         li    t0, {lo}
         sw    t0, PCB_CALL_LO(s0)
         li    t0, {hi}
-        sw    t0, PCB_CALL_HI(s0)"""
-    (work / "syscall.s").write_text(syscall.replace("syscall_again:", entry))
-
-    def resolved(m: re.Match) -> str:
-        name = m.group(1)
-        path = (
-            work / "syscall.s"
-            if name == "../kernel/syscall.s"
-            else ROOT / "include" / name
-        )
-        return f'.include "{path.resolve()}"'
-
-    text = (ROOT / "include" / "kernel.s").read_text()
-    assert '.include "../kernel/syscall.s"' in text, "include/kernel.s has changed"
-    (work / "kernel.s").write_text(re.sub(r'\.include "([^"]+)"', resolved, text))
-    return work / "kernel.s"
+        sw    t0, PCB_CALL_HI(s0)""",
+    )
 
 
 @pytest.mark.parametrize(
