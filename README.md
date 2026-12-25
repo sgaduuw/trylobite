@@ -59,7 +59,8 @@ question of what building on it is like.
   give you job control.
 - **Run real programs.** File tools (`grep`, `sort`, `find`, `diff`,
   `tar`, `less`), system tools (`ps`, `top`, `kill`, `free`, `df`), a
-  `vi` editor, and toys like `rmandel`, which draws the Mandelbrot set.
+  `vi` editor, and toys like `mandel`, which shows the Mandelbrot
+  set and lets you zoom in on it.
 - **Keep files.** Files live on a disk image, in a copy-on-write
   filesystem with owners, permissions and timestamps. A tool on your
   computer puts files on the disk and reads them back.
@@ -101,7 +102,7 @@ make run
 
 detrytus stops at a `boot>` prompt first: press Enter, or wait five
 seconds. You get the boot messages and then a `$` prompt. Try `ls`, `ls bin`,
-`hello | upper`, `ps`, `rmandel` or `vi notes`. `exit` (or Ctrl-D)
+`hello | upper`, `ps`, `mandel` or `vi notes`. `exit` (or Ctrl-D)
 powers the machine off, and Ctrl-] stops it from outside.
 
 What you type goes to the machine as if over a serial line: the arrow
@@ -330,10 +331,9 @@ packet straight back.
 ## What's on the disk
 
 The programs of `/bin` are written in Tryst, but for `ssh`, `ssh-keygen`
-and the examples `rfact`, `rmandel`, `rsort`, `rsqrt` and
-`rthreads`, which are in Rust. Those of `/sbin` are in Rust, but for
-`dhcp`, `fsck`, `ifconfig`, `nologin`, `ntpctl`, `ntpd` and the servers of
-`/dev/null`, `/dev/zero` and `/dev/random`.
+and the examples `rfact`, `rsort`, `rsqrt` and `rthreads`, which are in
+Rust. Those of `/sbin` are in Tryst too, but for `httpd`, `logd` and
+`sshd`.
 
 | Kind | Programs |
 |------|----------|
@@ -342,7 +342,7 @@ and the examples `rfact`, `rmandel`, `rsort`, `rsqrt` and
 | Network | `ping`, `ifconfig`, `host`, `nc`, `fetch` (an HTTP client), `ssh`, `ssh-keygen` |
 | Users | `id`, `whoami`, `login`, `passwd`, `su` |
 | Daemons, in `/sbin` | `dhcp`, `ntpd`, `sshd`, `httpd` (a static web server, with a site per host name), and `svcd`, which starts all but `ntpd` |
-| Toys and examples | `hello`, `upper`, `echo`, `fail` (exits with 3), `spin` (loops for ever; try Ctrl-C), `rfact` (factorials up to 25!), `rmandel` (the Mandelbrot set), `rsqrt` (square roots), `rsort`, `rthreads` (counts primes on several cores) |
+| Toys and examples | `hello`, `upper`, `echo`, `fail` (exits with 3), `spin` (loops for ever; try Ctrl-C), `rfact` (factorials up to 25!), `mandel` (the Mandelbrot set: arrows move, `+` and `-` zoom), `rsqrt` (square roots), `rsort`, `rthreads` (counts primes on several cores) |
 
 `/etc/init` lists what starts at boot, and `/etc/svc.d` the daemons
 that run, a file each, copied from `/usr/share/svc`, where they ship

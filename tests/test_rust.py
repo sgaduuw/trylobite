@@ -48,52 +48,6 @@ def test_factorials_past_64_bits_in_a_double_word(shell):
     assert out.endswith("25! =              15511210043330985984000000\n$ \n")
 
 
-def mandelbrot(cols: int = 40, rows: int = 13, steps: int = 24) -> list[str]:
-    """bin/rmandel/main.rs's picture in tests/ternary_float.py's model of
-    the machine's floats, operation for operation, each rounded as the
-    instruction rounds it."""
-
-    def tenths(n: int) -> int:
-        return tf.div(tf.of(n), tf.of(10))
-
-    def escape(cr: int, ci: int) -> int:
-        two, four, zr, zi = tf.of(2), tf.of(4), 0, 0
-        for n in range(steps):
-            rr, ii = tf.mul(zr, zr), tf.mul(zi, zi)
-            if tf.flt(four, tf.add(rr, ii)) > 0:
-                return n
-            zi = tf.add(tf.mul(tf.mul(two, zr), zi), ci)
-            zr = tf.add(tf.sub(rr, ii), cr)
-        return steps
-
-    shades = " .:-=+*%#@"
-    picture = []
-    for row in range(rows):
-        ci = tf.sub(tenths(12), tf.div(tf.mul(tenths(24), tf.of(row)), tf.of(rows - 1)))
-        line = ""
-        for col in range(cols):
-            scaled = tf.div(tf.mul(tenths(28), tf.of(col)), tf.of(cols - 1))
-            n = escape(tf.add(tf.sub(0, tenths(21)), scaled), ci)
-            line += "@" if n == steps else shades[min(n * 9 // steps, 8)]
-        picture.append(line)
-    return picture
-
-
-def test_mandelbrot_in_floating_point(shell):
-    picture = mandelbrot()
-    out = said(shell, "rmandel\n", max_steps=60_000_000)
-    assert out == "$ rmandel\n" + "".join(f"{line}\n" for line in picture) + "$ \n"
-
-
-def test_mandelbrot_uses_the_machines_floats():
-    """The picture is the same in f32 (it was, on the coprocessor), so it
-    alone does not show which floats drew it: the translation does."""
-    from tests.test_trynum import instructions
-
-    ops = instructions(ROOT / "bin" / "rmandel" / "main.rs")
-    assert {"fadd", "fsub", "fmul", "fdiv", "flt", "fcvt.f.i"} <= ops
-
-
 def newton_sqrt(k: int) -> int:
     """bin/rsqrt/main.rs's square root of k, step for step, in
     tests/ternary_float.py's model of the machine's floats."""
