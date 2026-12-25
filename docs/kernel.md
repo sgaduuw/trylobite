@@ -733,7 +733,9 @@ are a deadlock. trystd's `thread` and `sync` (`spawn`, `JoinHandle`,
 primes in threads on two harts. A Tryst program's are `thread::tst_thread`,
 which starts each thread at the program's `fn thread(arg)` on a stack the
 caller gives (lib/tryst-thread.s), `join` and `me`, and `sync::RawLock`,
-which sleeps with `FUTEX_WAIT_WORD`.
+which sleeps with `FUTEX_WAIT_WORD`. The IP server is the first server
+with a second thread, its own start code making it (The network, Its two
+threads).
 
 ## Signals
 
@@ -1438,6 +1440,24 @@ opens; if it stays closed past the timeout, one octet probes it, and
 probing does not count as a try. Sequence numbers start from the clock.
 There is no TIME-WAIT: a connection is forgotten once both ends have
 closed, so a late copy of the other end's FIN gets a reset.
+
+**Its two threads.** The IP server does all its work on one thread, and
+a second, its sender, only puts TCP's frames on the wire
+(`tryst/ipd/tx.tst`), so that the server goes on serving while the
+network server sends one, which it answers only once the device has. A
+segment is built in a slot of a two-frame ring, block windows 3 and 4,
+and queued; the sender sends the slots in order. They share only the
+ring and its record, with no lock: the server's thread alone moves the
+ring's tail, the sender alone its head, every access sequentially
+consistent. The sender, with nothing queued, sleeps in `receive`, woken
+by the server's thread's `notify`, so that it counts as a server asleep
+in `receive` when the machine powers off; the server's thread, with both
+slots queued, sleeps in a futex until the sender has sent one. ARP's,
+ICMP's and UDP's frames are sent by the server's thread from window 0
+and waited for, so a ping still answers with a send's failure. The
+sender is a slot of the process table (`ps` lists it as `ipd`), so every
+process started after the IP server has a number one higher than
+before.
 
 Names come from a name server, whose address the IP server keeps for
 programs but never asks itself: `IP_NAMESERVER` with an address sets

@@ -201,6 +201,14 @@ domain term or changes what one means updates this list.
 - **Sealing**: filling in a node's `N_SEQ` and `N_SUM` before it is
   written (`node::seal`); the commit seals new nodes children first, so
   each parent can record its child sums (`Fs::seal_tree`).
+- **Send ring, sender**: the IP server's second thread and what it
+  takes from the first (`tryst/ipd/tx.tst`): TCP's frames, built in two
+  block windows by the server's thread and put on the wire by the sender,
+  which waits for the network server in its place. The two share only
+  the ring and its `Tx` record, with no lock (one writer and one reader
+  each way); the `Server` record stays the first thread's alone. The
+  sender sleeps in `receive`, woken by `notify`, so the machine still
+  powers off (docs/kernel.md, The network).
 - **Service, service file**: a daemon `svcd` starts, from the file of
   its name in `/etc/svc.d` (shipped in `/usr/share/svc`, off):
   `key=value` lines, the `svc.` keys svcd's and the rest the service's
