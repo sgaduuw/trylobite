@@ -19,6 +19,10 @@ Refused at the mount, not where each is used: the mount walks every node
 anyway, and one check there covers every reader after it. The mount falls back
 to the older superblock's tree, as for any other damage.
 
+**The cost:** when both trees hold such a record, the machine does not boot from
+the disk (`init: cannot start /bin/sh`). Before, it ran until the record was
+used. An extent outside the disk was already refused this way.
+
 **The checker** (`collect`) stops at a child that is not one level below its
 parent. It walked without end into a node that named itself.
 
