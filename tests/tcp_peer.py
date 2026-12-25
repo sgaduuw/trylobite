@@ -36,6 +36,13 @@ PORT = 1000  # the peer's port
 ISS = 70_000  # the peer's first sequence number
 DATAGRAM = 65_536  # more than any frame: a datagram is never cut short
 QUIET = 0.03  # seconds with no segment before the peer acknowledges
+# ... or, while the window has room for another segment and no FIN has
+# come, these: the sender may only have paused. ipd's frames leave from a
+# thread of their own (tryst/ipd/tx.tst), and on a loaded host a guest
+# thread can wait longer than QUIET for a core, which made the peer
+# acknowledge a window ipd was still filling (a flight of 39,664 octets
+# of 72,000, 2026-12-25, the whole suite on 10 workers).
+SLACK = 0.5
 LIMIT = 120  # seconds a run may take
 MOD = 1 << 32
 
@@ -171,6 +178,13 @@ class Peer:
     def allowed(self) -> int:
         return 0 if self.closed else self.window << self.shift()
 
+    def quiet(self) -> float:
+        """How long the wire stays quiet before the peer takes a burst as
+        done: QUIET once the window has no room for another segment, else
+        SLACK, so that a pause in the sender is not taken for its end."""
+        room = self.allowed() - (self.rcv - self.acked)
+        return QUIET if room < (self.mss or 536) else SLACK
+
     def send(self, flags: int, seq: int, opts: bytes = b"", data: bytes = b"") -> None:
         ack = (self.isn + self.rcv) % MOD if flags & F_ACK else 0
         window = 0 if self.closed else self.window
@@ -234,7 +248,7 @@ class Peer:
         owed = False  # something came that is not yet acknowledged
         while not self.fin:
             assert time.monotonic() < end, "the transfer did not finish"
-            seg = self.next(QUIET if owed else 1.0)
+            seg = self.next(self.quiet() if owed else 1.0)
             if seg is None:
                 if owed:
                     self.burst_done()
