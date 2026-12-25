@@ -164,11 +164,13 @@ def test_a_buffer_across_two_pages_prints_whole():
         addi  t2, t2, 1
         addi  t0, t0, 1
         blt   t0, t1, 1b
+        st    t2, 0(t0)                # F, the own page's first
         li    a0, SYS_DRIVE
         li    a1, SRC_CONSOLE
         sys"""
     program = report(fill, conout(f"{first} - 5", 6), conout(f"{first} - 5", 5))
     result = kernel.run(program)
     said = result.console.split("trylobite: starting init\n", 1)[1]
-    assert said.startswith("0 ABCDE"), repr(said)
-    assert said[7 + 1 :].startswith("0 ABCDE0 "), repr(said)
+    # The sixth tryte is the own page's: a print that ran on past the stack
+    # page's end would read another page there.
+    assert said.startswith("0 ABCDEF0 ABCDE0 "), repr(said)
