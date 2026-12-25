@@ -37,7 +37,6 @@ PAGES = {
     "bin/login": 1,
     "bin/nc": 1,
     "bin/passwd": 1,
-    "bin/rsort": 1,
     "bin/rthreads": 1,
     "bin/sh": 4,
     "bin/su": 1,

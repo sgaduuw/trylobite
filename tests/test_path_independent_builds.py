@@ -27,7 +27,7 @@ NEEDED = (
     "servers",
     "kernel",
     "tryst",
-    "bin/rfact",
+    "bin/rthreads",
 )
 NEEDED_FILES = ("rust-toolchain.toml", "detrytus.rev")
 
@@ -43,7 +43,7 @@ from tools import fs, kernel, server
 what = sys.argv[1]
 digest = hashlib.sha256()
 if what == "program":
-    for ll in fs.rust_ir(Path("bin/rfact/main.rs").resolve()):
+    for ll in fs.rust_ir(Path("bin/rthreads/main.rs").resolve()):
         digest.update(ll.read_bytes())
 else:
     out = Path("out.s")
