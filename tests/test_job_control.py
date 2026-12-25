@@ -1276,6 +1276,25 @@ def test_neither_an_ended_process_nor_a_thread_is_in_a_group():
     assert said(result) == [0, 1, ended, none, none, 0, none, 2, none], result.console
 
 
+@pytest.mark.parametrize("pid", ["1000000", "-1000000"])
+def test_a_number_far_from_any_process_is_nobodys(pid):
+    # As far out as this there is no memory to read a record from.
+    program = report(
+        f"li s0, {pid}\n" + wait_for("s0"),
+        waitpid("s0"),
+        kill("0", "s0"),
+        kill("0", "s0", "KILL_ANY"),
+        getpgrp("s0"),
+        orphaned("s0"),
+        killpg("s0", "0"),
+        setpgrp(pid, "PGRP_NEW"),
+        setpgrp("FOR_SELF", pid),
+    )
+    nobody, inval = L["E_NOPROC"], L["E_INVAL"]  # E_NOCHILD is the same number
+    assert L["E_NOCHILD"] == nobody
+    assert said(run_kernel(program)) == [*[nobody] * 5, inval, inval, nobody, inval]
+
+
 def test_killpg_of_any_process_reaches_only_your_users():
     program = report(
         SPAWN,
