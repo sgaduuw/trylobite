@@ -47,10 +47,18 @@ with their page. No program can see the rest:
 - Some checks stay although others cover them: that a thread waiting for a
   child is its parent's, that a child with a stop to tell is stopped, that a
   parent is a process before it is told of a stop, that a thread has no parent
-  to lose, and that a group is one before its members are sought.
-- What `proc` says of number `NPROC`: what lies past the table reads as a free slot.
+  to lose, that a process being buried is not yet a zombie itself, and that a
+  group is one before its members are sought.
+- Once init has died, only its own children keep it as their parent. That
+  those of others would keep theirs shows nowhere, as all are ending.
+- What `proc` says of number `NPROC`: past the table there is what reads as a
+  free slot.
 - What `proc` says of a process that is both stopped and dying. It is dying
   only while a thread of it has yet to leave another hart.
+
+The Tryst was then broken in 209 ways. Two breaks more got a test: a stop is
+told to one of the threads that wait, and a number far outside the table is
+nobody's. An alarm for a time whose low word is 0 could also ring a tick late.
 
 **Measured** on one hart, in steps:
 
