@@ -1,4 +1,4 @@
-"""svcd (sbin/svcd/main.rs): the services of /etc/svc.d, each started as its
+"""svcd (sbin/svcd/main.tst): the services of /etc/svc.d, each started as its
 own user with its own environment, a bad entry left out, a faulting one
 started again until svcd gives up; and init ending svcd with its process
 group, so that no service outlives it (tryst/init)."""
@@ -262,6 +262,8 @@ def test_trystd_and_the_disk_tool_read_a_service_file_alike(shell):
         "log.console=1\nlog.disabled=1\n",
         "t9": "log.console=2\n",
         "u0": "log.disabled=\n",
+        # A return before a newline is not part of the line.
+        "u1": "svc.user=root\r\n\r\nKEY=1\r\n",
     }
     disk = bin_disk(etc_init="\n", programs=(SVCPARSE,), **files)
     typed = "".join(f"svcparse /{n}\n" for n in files) + "exit\n"
@@ -285,6 +287,7 @@ def test_trystd_and_the_disk_tool_read_a_service_file_alike(shell):
         user, disabled = service_settings(text)
         own = {
             "t4": " own=KEY:a=b",
+            "u1": " own=KEY:1",
             "t8": " log=size:8 log=keep:x log=age:0 log=console:1 log=disabled:1",
         }.get(name, "")
         assert line == f"user={user or '-'} disabled={int(disabled)}{own}", (

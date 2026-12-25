@@ -1,4 +1,4 @@
-"""svcd's logs (sbin/svcd/log.rs, #333): what a service writes goes to
+"""svcd's logs (sbin/svcd/log.tst, #333): what a service writes goes to
 /var/log/<service>/current, as its file's `log.` keys say, and to the
 console where there is no log. The files are read from the disk once the
 machine has stopped."""
