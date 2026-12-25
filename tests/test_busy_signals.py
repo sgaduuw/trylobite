@@ -1,5 +1,5 @@
-"""A caught signal that a busy thread lets in (kernel/rust/trykern/src/
-signal.rs, post): the thread is running or ready, so it takes the signal
+"""A caught signal that a busy thread lets in (tryst/kernel/signal.tst,
+post): the thread is running or ready, so it takes the signal
 on its way back to user mode, and post neither wakes a sleeper nor tells
 a server. If that thread then blocks the signal (sigmask, or sigreturn
 putting back a mask) or ends (thread_exit) before it takes it, the

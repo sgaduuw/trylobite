@@ -1,4 +1,4 @@
-"""Signals (kernel/rust/trykern/src/signal.rs): kill sends one, each does
+"""Signals (tryst/kernel/signal.tst): kill sends one, each does
 its default, nothing, or runs the process's handler and comes back with
 sigreturn; a thread's mask holds signals off; a caught signal cuts a
 blocking call short with E_INTR; Ctrl-C is SIGINT; and trystd's signal
@@ -168,9 +168,12 @@ def test_what_cannot_be_asked_is_refused():
         action("SIGKILL", "SIG_IGN"),
         action("0", "SIG_IGN"),
         action("NSIG", "SIG_IGN"),
+        action("-1", "SIG_IGN"),
         action("SIGUSR1", "3"),
+        action("SIGUSR1", "-1"),
         action("SIGUSR1", "SIG_IGN"),  # it had its default
         action("SIGUSR1", "SIG_DFL"),  # it was ignored
+        action("SIGUSR1", "SIG_DFL"),  # and is not now
         sigmask("3", "0"),
         sigmask("SIG_BLOCK", "-1"),
         sigmask("SIG_BLOCK", "1536"),  # SIGKILL and SIGUSR1: SIGKILL stays out
@@ -186,8 +189,8 @@ def test_what_cannot_be_asked_is_refused():
     result = run_kernel(init, FOREVER)
     inval = L["E_INVAL"]
     assert said(result) == (
-        [inval] * 5
-        + [L["SIG_DFL"], L["SIG_IGN"], inval, inval, 0, 1024]
+        [inval] * 7
+        + [L["SIG_DFL"], L["SIG_IGN"], L["SIG_DFL"], inval, inval, 0, 1024]
         + [L["E_PERM"], 1, inval, inval, 0, 0, L["WAIT_KILLED"], L["SIGKILL"]]
     )
 
@@ -727,3 +730,440 @@ def test_sigreturn_refuses_a_frame_that_is_misaligned_or_not_there():
         )
     )
     assert said(run_kernel(program)) == [L["E_FAULT"]] * 3
+
+
+# What follows is a program that signals itself: program 1, any process but
+# init being one it may signal (KILL_ANY). Its handler r_h keeps the signals it
+# was called with in r_log, the latest its last two digits.
+RAISED = """
+r_h:    lw    t0, r_log
+        li    t1, 100
+        mul   t0, t0, t1
+        add   t0, t0, a0
+        sw    t0, r_log
+        li    a0, SYS_SIGRETURN
+        sys
+        .align 1
+r_log:  .word 0
+"""
+LOG = "lw a0, r_log"
+MASK = sigmask("SIG_BLOCK", "0")
+# Every signal a mask may hold.
+ALL = sum(1 << s for s in range(1, 31)) - (1 << L["SIGKILL"]) - (1 << L["SIGSTOP"])
+
+
+def bits(*names: str) -> str:
+    """The set of these signals."""
+    return str(sum(1 << L[name] for name in names))
+
+
+def itself(*steps: str, data: str = RAISED, how: str = "WAIT_EXITED"):
+    """What program 1 prints as it does each step, its own number in s1; and
+    how it must have ended."""
+    init = f"""
+        {SPAWN}
+        {wait_for("s1")}
+        li    t0, 1000
+        mul   a0, a0, t0
+        add   a1, a1, a0
+        {EXIT_A1}"""
+    me = "li a0, SYS_GETPID\n        sys\n        mv s1, a0"
+    result = run_kernel(init, report(me, *steps, data=data))
+    assert result.code_of(0) // 1000 == L[how], result.console
+    return said(result)[1:], result.code_of(0) % 1000
+
+
+def raised(sig: str) -> str:
+    return kill(sig, on_behalf="KILL_ANY")
+
+
+def test_a_mask_holds_every_signal_but_sigkill_and_sigstop():
+    everything = sigmask("SIG_SETMASK", str(2**31 - 1))
+    out, _ = itself(everything, MASK, sigmask("SIG_SETMASK", str(2**31)), MASK)
+    assert out == [0, ALL, L["E_INVAL"], ALL]
+
+
+def test_unblocking_and_blocking_change_only_the_signals_given():
+    out, _ = itself(
+        sigmask("SIG_SETMASK", bits("SIGUSR1", "SIGUSR2")),
+        sigmask("SIG_BLOCK", bits("SIGUSR2", "SIGTERM")),
+        sigmask("SIG_UNBLOCK", bits("SIGUSR1", "SIGHUP")),
+        sigmask("SIG_SETMASK", bits("SIGHUP")),
+        MASK,
+    )
+    want = [
+        "0",
+        bits("SIGUSR1", "SIGUSR2"),
+        bits("SIGUSR1", "SIGUSR2", "SIGTERM"),
+        bits("SIGUSR2", "SIGTERM"),
+        bits("SIGHUP"),
+    ]
+    assert out == [int(w) for w in want]
+
+
+@pytest.mark.parametrize("sig", ["SIGSTOP", "SIGTSTP", "SIGTTIN", "SIGTTOU"])
+def test_each_stop_signal_stops_a_process(sig):
+    steps = (SPAWN, kill(sig), kill("SIGCONT"), kill("SIGKILL"), WAIT)
+    assert said(run_kernel(report(*steps), FOREVER)) == [
+        1,
+        L["KILL_STOPPED"],
+        L["KILL_CAUGHT"],
+        0,
+        L["WAIT_KILLED"],
+        L["SIGKILL"],
+    ]
+
+
+@pytest.mark.parametrize("sig", ["SIGTSTP", "SIGTTIN", "SIGTTOU"])
+def test_a_continue_throws_a_waiting_stop_away(sig):
+    # Else the process would stop as it unblocks it, for good.
+    out, _ = itself(
+        sigmask("SIG_SETMASK", bits(sig)),
+        raised(sig),
+        raised("SIGCONT"),
+        sigmask("SIG_SETMASK", "0"),
+    )
+    assert out == [0, L["KILL_CAUGHT"], L["KILL_CAUGHT"], int(bits(sig))]
+
+
+@pytest.mark.parametrize("sig", ["SIGTSTP", "SIGTTIN", "SIGTTOU"])
+def test_a_stop_throws_a_waiting_continue_away(sig):
+    # Whatever the stop signal itself does: here it is ignored.
+    out, _ = itself(
+        catch("SIGCONT", "r_h"),
+        action(sig, "SIG_IGN"),
+        sigmask("SIG_SETMASK", bits("SIGCONT", "SIGUSR1")),
+        raised("SIGCONT"),
+        raised(sig),
+        sigmask("SIG_SETMASK", "0"),
+        LOG,
+    )
+    assert out[-1] == 0
+
+
+def test_a_blocked_signal_that_ends_the_process_waits_too():
+    out, code = itself(
+        sigmask("SIG_SETMASK", bits("SIGTERM")),
+        raised("SIGTERM"),
+        sigmask("SIG_SETMASK", "0"),
+        "li a0, 77",
+        how="WAIT_KILLED",
+    )
+    assert (out, code) == ([0, L["KILL_CAUGHT"]], L["SIGTERM"])
+
+
+def test_a_blocked_stop_waits_until_the_process_unblocks_it():
+    prog = child(
+        f"""{sigmask("SIG_SETMASK", bits("SIGTSTP"))}
+        {READY}
+        {RECV}
+        {sigmask("SIG_SETMASK", "0")}
+        li    a1, 5
+        {EXIT_A1}"""
+    )
+    stopped = (
+        "li a0, SYS_WAITPID\n        mv a1, s1\n        li a2, WAIT_UNTRACED\n"
+        "        sys\n        mv s2, a1\n        call putn\n        mv a0, s2"
+    )
+    steps = (SPAWN, RECV_WORD, kill("SIGTSTP"), send(1), stopped, kill("SIGCONT"), WAIT)
+    assert said(run_kernel(report(*steps), prog)) == [
+        1,
+        1,
+        L["KILL_CAUGHT"],
+        0,
+        L["WAIT_STOPPED"],
+        L["SIGTSTP"],
+        L["KILL_CAUGHT"],
+        L["WAIT_EXITED"],
+        5,
+    ]
+
+
+def test_a_signal_to_a_process_that_is_ending_does_nothing():
+    # Its parent's kills follow each other, so on one hart it has not run since
+    # the first: it is there still, and catches SIGUSR1 and ignores SIGCHLD.
+    prog = child(f"{catch('SIGUSR1')}\n        {READY}\n        {FOREVER}")
+    kills = [kill(s) for s in ("SIGTERM", "SIGUSR1", "SIGCHLD", "SIGSTOP", "SIGKILL")]
+    keep = "\n        ".join(
+        f"{k}\n        mv s{i + 2}, a0" for i, k in enumerate(kills)
+    )
+    steps = (SPAWN, RECV_WORD, keep, *(f"mv a0, s{i + 2}" for i in range(5)), WAIT)
+    result = run_kernel(report(*steps), prog, harts=1)
+    assert said(result)[3:] == [0] * 5 + [L["WAIT_KILLED"], L["SIGTERM"]]
+
+
+def test_a_signal_to_a_stopped_process_leaves_its_registers_alone():
+    # It is parked, not asleep in a call, so its a0 is its own. It exits with it
+    # once its handler has run.
+    prog = child(
+        f"""{catch("SIGUSR1")}
+        {READY}
+        li    a0, 4242
+1:      lw    t0, c_hits
+        beqz  t0, 1b
+        mv    a1, a0
+        {EXIT_A1}"""
+    )
+    stops = "\n        ".join(["li a0, SYS_YIELD\n        sys"] * 3)
+    steps = (SPAWN, RECV_WORD, stops, kill("SIGSTOP"), stops)
+    steps += (kill("SIGUSR1"), kill("SIGCONT"), WAIT)
+    assert said(run_kernel(report(*steps), prog))[-2:] == [L["WAIT_EXITED"], 4242]
+
+
+def test_the_lowest_signal_waiting_is_taken_first():
+    # Each one's frame goes on the one before, so its handler runs last.
+    out, _ = itself(
+        catch("SIGHUP", "r_h"),
+        catch("SIGUSR1", "r_h"),
+        catch("SIGUSR2", "r_h"),
+        sigmask("SIG_SETMASK", str(ALL)),
+        raised("SIGUSR1"),
+        raised("SIGUSR2"),
+        raised("SIGHUP"),
+        sigmask("SIG_SETMASK", "0"),
+        LOG,
+    )
+    assert out[-1] == L["SIGUSR2"] * 10000 + L["SIGUSR1"] * 100 + L["SIGHUP"]
+
+
+def test_ignoring_a_signal_throws_away_that_one_alone():
+    out, _ = itself(
+        catch("SIGUSR1", "r_h"),
+        catch("SIGUSR2", "r_h"),
+        sigmask("SIG_SETMASK", str(ALL)),
+        raised("SIGUSR1"),
+        raised("SIGUSR2"),
+        action("SIGUSR1", "SIG_IGN"),
+        catch("SIGUSR1", "r_h"),
+        sigmask("SIG_SETMASK", "0"),
+        LOG,
+    )
+    assert out[-4:] == [L["SIG_CATCH"], L["SIG_IGN"], ALL, L["SIGUSR2"]]
+
+
+@pytest.mark.parametrize("sig", ["SIGKILL", "SIGSTOP"])
+def test_sigaction_leaves_sigkill_and_sigstop_their_default(sig):
+    acts = [action(sig, a) for a in ("SIG_DFL", "SIG_IGN", "SIG_CATCH", "SIG_DFL")]
+    want = [L["SIG_DFL"], L["E_INVAL"], L["E_INVAL"], L["SIG_DFL"]]
+    assert said(run_kernel(report(*acts))) == want
+
+
+def test_an_entry_is_kept_when_another_signal_gets_its_default():
+    out, _ = itself(
+        catch("SIGUSR1", "r_h"),
+        "li a3, 0\n        " + action("SIGUSR2", "SIG_DFL"),
+        "li a3, 0\n        " + action("SIGUSR2", "SIG_IGN"),
+        raised("SIGUSR1"),
+        LOG,
+    )
+    assert out[-1] == L["SIGUSR1"]
+
+
+# A handler that keeps its registers and mask as it starts, and what is in its
+# frame: r_got's words are a0, ra, sp - a1, the mask, the frame's address, and
+# its SF_SIG, SF_MASK and pc - the address of r_pc.
+LOOK = f"""
+r_l:    la    t0, r_got
+        sw    a0, 0(t0)
+        sw    ra, 3(t0)
+        sub   t1, sp, a1
+        sw    t1, 6(t0)
+        sw    a1, 12(t0)
+        lw    t1, SF_SIG(a1)
+        sw    t1, 15(t0)
+        lw    t1, SF_MASK(a1)
+        sw    t1, 18(t0)
+        lw    t1, SF_PC(a1)
+        la    t2, r_pc
+        sub   t1, t1, t2
+        sw    t1, 21(t0)
+        mv    s8, a1
+        {MASK}
+        sw    a0, r_got + 9
+        mv    a1, s8
+        li    a0, SYS_SIGRETURN
+        sys
+        .align 1
+r_got:  .words 8
+"""
+
+
+def test_a_handler_starts_as_the_frame_says():
+    # From a stack one tryte off a word's address: the frame goes at the word
+    # below. ra is 0 in it, and what the thread had is back after.
+    kill_at = f"""li    ra, 4242
+        addi  sp, sp, -2
+        mv    s2, sp
+        {raised("SIGUSR1")}
+r_pc:   mv    s3, sp
+        mv    s4, ra
+        addi  sp, sp, 2
+        sub   a0, s3, s2"""
+    words = [f"lw a0, r_got + {3 * k}" for k in range(8)]
+    under = "lw a0, r_got + 12\n        sub a0, s2, a0"
+    out, _ = itself(
+        catch("SIGUSR1", "r_l"),
+        sigmask("SIG_SETMASK", bits("SIGHUP")),
+        kill_at,
+        "mv a0, s4",
+        *words[:4],
+        *words[5:],
+        under,
+        MASK,
+        data=LOOK,
+    )
+    hup = int(bits("SIGHUP"))
+    both = int(bits("SIGHUP", "SIGUSR1"))
+    usr1 = L["SIGUSR1"]
+    assert out[2:4] == [0, 4242]
+    assert out[4:11] == [usr1, 0, 0, both, usr1, hup, 0]
+    assert L["SIGFRAME"] < out[11] < L["SIGFRAME"] + 3
+    assert out[12] == hup
+
+
+def test_a_signal_with_no_room_for_its_frame_ends_the_process():
+    for sp in ("0", f"V_USER + 9842 + {L['SIGFRAME']} - 6"):
+        out, code = itself(
+            catch("SIGUSR1", "r_h"),
+            f"li sp, {sp}\n        {raised('SIGUSR1')}",
+            how="WAIT_KILLED",
+        )
+        assert (len(out), code) == (1, L["SIGUSR1"])
+
+
+def test_a_division_with_no_room_for_its_frame_is_a_fault():
+    out, code = itself(
+        catch("SIGFPE", "r_h"),
+        "li sp, 0\n        li t0, 1\n        div t0, t0, zero",
+        how="WAIT_FAULTED",
+    )
+    assert (len(out), code) == (1, L["CAUSE_DIV_ZERO"])
+
+
+@pytest.mark.parametrize(
+    "mask, then",
+    [("-1", 0), (str(2**31), 0), (str(2**31 - 1), ALL), (str(1 << 10), 1 << 10)],
+)
+def test_sigreturn_takes_a_mask_only_as_far_as_it_is_one(mask, then):
+    # The handler puts mask in its frame, and 4243 where t6 is kept, the last
+    # of the registers.
+    handler = f"""
+r_m:    li    t0, {mask}
+        sw    t0, SF_MASK(a1)
+        li    t0, 4243
+        sw    t0, SF_PC - 3(a1)
+        li    a0, SYS_SIGRETURN
+        sys
+"""
+    out, _ = itself(
+        catch("SIGUSR1", "r_m"),
+        raised("SIGUSR1") + "\n        mv a0, t6",
+        MASK,
+        data=handler,
+    )
+    assert out == [L["SIG_DFL"], 4243, then]
+
+
+def test_a_threads_child_is_its_processs_and_starts_with_its_mask():
+    # A thread of init blocks more than init's first does, and starts the child,
+    # which exits with its mask once a SIGTERM, which init ignores, did nothing.
+    thread = f"""
+t_s:    {sigmask("SIG_BLOCK", bits("SIGUSR2"))}
+        {SPAWN}
+        {kill("SIGTERM")}
+        {send(1)}
+        {wait_for("s1")}
+        li    a0, SYS_TEXIT
+        sys
+"""
+    start = (
+        "li a0, SYS_THREAD\n        la a1, t_s\n        li a2, V_USER - 3000\n"
+        "        li a3, 0\n        li a4, 0\n        sys\n        mv s1, a0"
+    )
+    init = report(
+        action("SIGTERM", "SIG_IGN"),
+        sigmask("SIG_SETMASK", bits("SIGUSR1")),
+        start + "\n        li a0, SYS_JOIN\n        mv a1, s1\n"
+        "        li a2, JOIN_WAIT\n        sys\n        mv a0, a1",
+        MASK,
+        data=thread,
+    )
+    prog = f"""
+        {RECV}
+        {MASK}
+        mv    a1, a0
+        {EXIT_A1}"""
+    first = int(bits("SIGUSR1"))
+    assert said(run_kernel(init, prog)) == [0, 0, first, first]
+
+
+# The handler puts 777 in its frame's word for r0 (word 13), which is no
+# register, and keeps what each frame had there.
+HANDLER = """
+z_h:    lw    t0, z_n
+        addi  t1, t0, 1
+        sw    t1, z_n
+        lw    t1, 39(a1)
+        shi   t0, t0, 1
+        la    t2, z_got
+        add   t2, t2, t0
+        sw    t1, 0(t2)
+        li    t0, 777
+        sw    t0, 39(a1)
+        li    t0, 0
+        sw    t0, SF_MASK(a1)
+        li    a0, SYS_SIGRETURN
+        sys
+        .align 1
+z_n:    .word 0
+z_got:  .words 4
+"""
+
+
+def test_a_frame_holds_0_for_r0_after_a_sigreturn_that_did_not():
+    # SIGUSR2 is blocked and waits while SIGUSR1's handler runs, whose frame
+    # lets it in: sigreturn goes back straight into the second handler.
+    prog = report(
+        "li a0, SYS_GETPID\n        sys\n        mv s1, a0",
+        catch("SIGUSR1", "z_h"),
+        catch("SIGUSR2", "z_h"),
+        sigmask("SIG_SETMASK", str(1 << L["SIGUSR2"])),
+        raised("SIGUSR2"),
+        raised("SIGUSR1"),
+        "lw a0, z_n",
+        "lw a0, z_got",
+        "lw a0, z_got + 3",
+        data=HANDLER,
+    )
+    init = f"{SPAWN}\n        {wait_for('s1')}\n        li a1, 0\n        {EXIT_A1}"
+    result = run_kernel(init, prog)
+    assert said(result)[-3:] == [2, 0, 0], result.console
+
+
+def test_a_signal_that_waits_goes_to_the_handler_it_gets_meanwhile():
+    out, _ = itself(
+        sigmask("SIG_BLOCK", bits("SIGUSR1")),
+        raised("SIGUSR1"),
+        catch("SIGUSR1", "r_h"),
+        sigmask("SIG_UNBLOCK", bits("SIGUSR1")),
+        LOG,
+    )
+    assert out[-1] == L["SIGUSR1"]
+
+
+def test_the_last_register_comes_back_after_a_handler():
+    # t6, r13, is the last word of a frame's registers.
+    out, _ = itself(
+        catch("SIGUSR1", "r_h"),
+        f"li t6, 4242\n        {raised('SIGUSR1')}\n        mv a0, t6",
+        LOG,
+    )
+    assert out[-2:] == [4242, L["SIGUSR1"]]
+
+
+def test_a_frame_that_runs_out_of_the_process_memory_is_refused():
+    # Its first words are at the end of the process's page, the rest past it.
+    out, _ = itself(
+        "li a0, SYS_SIGRETURN\n        li a1, V_USER + 9840 - 30\n        sys"
+    )
+    assert out == [L["E_FAULT"]]

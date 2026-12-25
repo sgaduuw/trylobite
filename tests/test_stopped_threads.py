@@ -1,9 +1,9 @@
-"""A stopped process runs no user code (kernel/rust/trykern/src/signal.rs,
+"""A stopped process runs no user code (tryst/kernel/signal.tst,
 stop and renote): each of its threads parks the next time it would go
 back to user mode, however it got into the kernel. A thread running on
 another hart when the stop comes must not lose its note on the way: not
 in sigmask, not in sigreturn, and a thread it starts then must not begin
-without one (inherit_thread).
+without one (inherit_mask).
 
 Program 1 makes passes, calling init, process 0, on each while its
 process runs. Init answers a call, waits until the caller runs with its

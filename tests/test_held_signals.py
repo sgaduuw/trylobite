@@ -1,6 +1,6 @@
 """A caught signal to a process whose call a server holds (ST_REPLY):
 the kernel does not cut the call short, it tells the server, whose next
-receive gives NOTE_INTR naming the caller (kernel/rust/trykern/src/signal.rs,
+receive gives NOTE_INTR naming the caller (tryst/kernel/signal.tst,
 post, and ipc.tst, take_notice). The server alone decides what the call
 did. The notice is checked as receive gives it: only a caller still held
 by that server, with a signal its mask lets in, is named, and a signal
@@ -18,7 +18,17 @@ from tests.kernel import OPEN_DISK, new_disk, wait_for
 from tests.kernel import run as run_kernel
 from tests.test_files import L, report, said
 from tests.test_pipes import PINFO, held
-from tests.test_signals import EXIT_A1, catch, child, kill, sigmask
+from tests.test_signals import (
+    EXIT_A1,
+    READY,
+    RECV_WORD,
+    SPAWN,
+    WAIT,
+    catch,
+    child,
+    kill,
+    sigmask,
+)
 
 HARTS = pytest.mark.parametrize("harts", [1, 3])
 
@@ -947,3 +957,89 @@ def test_a_held_callers_notice_comes_before_the_other_notices(harts):
         *(L["WAIT_EXITED"], L["E_INTR"] * 100 + 1),
         *(L["WAIT_EXITED"], notice("NOTE_INTR", 2)),
     ]
+
+
+@pytest.mark.parametrize(
+    "other, state", [("1: j 1b", "ST_READY"), ("li a0, SYS_RECV\n sys", "ST_RECV")]
+)
+def test_no_server_is_told_of_a_signal_another_thread_takes(other, state):
+    # Init is the server, and receives at once after the kill, so on one hart the
+    # client's other thread, ready or woken to take the signal, has not run yet:
+    # it hears of its alarm alone.
+    client = child(
+        f"""{catch("SIGUSR1")}
+        li    a0, SYS_THREAD
+        la    a1, t_call
+        li    a2, {STACK}
+        li    a3, 0
+        li    a4, 0
+        sys
+        {other}
+9:      j     9b
+t_call: li    a0, SYS_CALL
+        li    a1, 0
+        li    a2, 1
+        li    a3, 0
+        sys
+1:      j     1b"""
+    )
+    asleep = f"""
+2:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, s2
+        la    a2, pinfo
+        sys
+        lw    t0, pinfo + PI_STATE
+        li    t1, {state}
+        bne   t0, t1, 2b"""
+    after = f"""
+        {kill("SIGUSR1", "s2")}
+        mv    s5, a0
+        csrr  a1, time
+        li    t0, 10 * QUANTUM
+        add   a1, a1, t0
+        li    a0, SYS_ALARM
+        li    a2, 0
+        li    a3, ALARM_NOTICE
+        sys
+        li    a0, SYS_RECEIVE
+        sys
+        mv    a0, a1"""
+    init = report(
+        spawn(1, "s2"),
+        TAKE.replace(".gp   USER_GP", "") + "\n        mv a0, a1",
+        asleep + after,
+        "mv a0, s5",
+        kill("SIGKILL", "s2"),
+        data=PINFO,
+    )
+    assert said(run_kernel(init, client, harts=1)) == [
+        *(1, 1, L["NOTE_ALARM"], L["KILL_CAUGHT"], 0),
+    ]
+
+
+def test_a_server_woken_to_receive_gets_e_intr_from_a_signal_that_comes_first():
+    # The notice makes the sleeping server ready to run its receive again, and on
+    # one hart the signal comes before it has. The handler starts with the signal's
+    # number, not what a receive run in its place gives.
+    server = child(
+        f"""{catch("SIGUSR1")}
+        {READY}
+        li    a0, SYS_RECEIVE
+        sys
+        lw    a1, c_got
+        li    t0, 1000
+        mul   a1, a1, t0
+        sub   a1, a1, a0
+        {EXIT_A1}"""
+    )
+    naps = "\n        ".join(["li a0, SYS_YIELD\n        sys"] * 3)
+    both = f"""{naps}
+        li    a0, SYS_NOTIFY
+        mv    a1, s1
+        sys
+        {kill("SIGUSR1")}"""
+    out = said(run_kernel(report(SPAWN, RECV_WORD, both, WAIT), server, harts=1))
+    code = 1000 * L["SIGUSR1"] - L["E_INTR"]
+    assert out == [1, 1, L["KILL_CAUGHT"], L["WAIT_EXITED"], code]
