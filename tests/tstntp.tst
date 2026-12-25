@@ -3,10 +3,11 @@
 // STRATUM and the reference A B C D, and the time SECONDS and FRACTION, as
 // NTP counts them, for when the question came and the answer left. FLAGS,
 // `-` for none, is letters: an answer `o` to another question, `s` a tryte
-// short, `p` from another port. `n` has the machine's own time in place of those two,
-// and `d` holds the first question for half a second. With `v` it says of each
-// question its first octet and when it was sent, in Unix seconds. It ends once
-// nothing has come for IDLE ticks, or with `l` for LONG.
+// short, `p` from another port. `n` has the machine's own time in place of
+// SECONDS and FRACTION, and `d` holds the first question for half a second.
+// With `v` it says of each question its first octet and when it was sent, in
+// Unix seconds. It ends once nothing has come for IDLE ticks, or with `l` for
+// LONG.
 
 use octets::field;
 use octets::u32::U32;

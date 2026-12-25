@@ -1,8 +1,10 @@
-// Calls between processes (docs/kernel.md, Names): asking a server on the
-// disk for its report, and being such a server.
+// Calls between processes (docs/kernel.md, Names): asking sbin/ntpd for its
+// report, and being a server.
 
 use layout::FROM_KERNEL;
 use layout::ALARM_NOTICE;
+use layout::NTP_PROTOCOL;
+use layout::NTP_STATUS;
 use layout::SYS_ALARM;
 use layout::SYS_CALL;
 use layout::SYS_COPYOUT;
@@ -14,17 +16,18 @@ use sys::server;
 use sys::tst_sys;
 use sys::tst_sys2;
 
-// Have the server `name`, a string ended by a 0, that speaks protocol
-// `version` write its report into `buf`, which is not empty, by its
-// operation `op` of a buffer and its size: the answer, how long the report
-// is. E_NOPROC if it is not there.
-pub fn ask(name: [Tryte], version: Word, op: Word, inout buf: [Tryte]) -> Result[Word, Word] {
-    let pid = server(name, version)?;
+// Have sbin/ntpd write its state into `buf`, which is not empty: how much of
+// `buf` that is. E_NOPROC if it is not there. There is no such function for
+// any server and operation, as what those write, and where, only they say.
+pub fn ntp_status(inout buf: [Tryte]) -> Result[Word, Word] {
+    let pid = server("ntp\0", NTP_PROTOCOL)?;
     let most = buf.len();
-    // SAFETY: the server may write at most that many trytes from buf's
-    // first, and buf is this call's alone.
-    let got = unsafe { tst_sys(SYS_CALL, pid, op, builtin::addr_mut(buf[0]) as Word, most, 0) };
-    if got < 0 { Err(got) } else { Ok(got) }
+    // SAFETY: NTP_STATUS writes at most that many trytes from buf's first,
+    // and buf is this call's alone.
+    let got = unsafe {
+        tst_sys(SYS_CALL, pid, NTP_STATUS, builtin::addr_mut(buf[0]) as Word, most, 0)
+    };
+    if got < 0 { Err(got) } else { Ok(got.min(most)) }
 }
 
 // Take `name`, a string ended by a 0, for a server of protocol `version`:

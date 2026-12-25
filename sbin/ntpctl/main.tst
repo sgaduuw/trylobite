@@ -8,8 +8,6 @@
 // not answered for a round is marked ?. Without -s it shows all. It asks
 // ntpd over IPC (NTP_STATUS), so ntpd must be running: exit 1 if not.
 
-use layout::NTP_PROTOCOL;
-use layout::NTP_STATUS;
 use trystd::env;
 use trystd::io;
 use trystd::io::Out;
@@ -36,8 +34,8 @@ pub fn run(argc: Word, argv: Word) -> Word {
         return usage();
     }
     let mut buf: [Tryte; REPORT_MAX] = [0; REPORT_MAX];
-    let n = match ipc::ask("ntp\0", NTP_PROTOCOL, NTP_STATUS, inout buf[..]) {
-        Ok(n) => n.min(REPORT_MAX),
+    let n = match ipc::ntp_status(inout buf[..]) {
+        Ok(n) => n,
         Err(_) => {
             io::eprint("ntpctl: ntpd is not running");
             return 1;

@@ -314,7 +314,7 @@ impl Client {
             }
             if code == TYPE && len == 1 {
                 kind = m[at] as Word;
-            } else if len >= 4 {
+            } else if len == 4 || len > 4 && (code == ROUTER || code == DNS) {
                 // The first, of several routers or name servers.
                 let first = Address::read(m, at);
                 match code {

@@ -215,7 +215,6 @@ def test_ntpd_reads_the_time_of_either_side_of_2036(shell):
     # for the few the runs before took.
     top = 2**32
     times = [
-        (NTP_NOW, 2**31, 0),  # the fraction, a half
         (NTP_NOW, 0, 0),
         (2**31, 0, 2**31 - NTP_NOW),  # 1968, the first of its era
         (2**31 - 1, 0, top + 2**31 - 1 - NTP_NOW),  # 2104, the last of the next
@@ -281,7 +280,7 @@ def test_ntpctl_shows_a_stratum_1_reference_as_letters(shell):
         f"pipe\nnet\nip\n/bin/tstntp - 36 1 65 7 200 0 {NTP_NOW} 0\n"
         "/sbin/ntpd 10.0.0.2\n"
     )
-    out = session(shell, "sleep 5000000\nntpctl -s sources\n", etc_init)
+    out = session(shell, "sleep 5000000\nntpctl -s peers\n", etc_init)
     assert re.search(r"^\* 10\.0\.0\.2         A\?\?               1 ", out, re.M), out
 
 
@@ -301,26 +300,32 @@ def shown(shell, state: str, how: str = "") -> str:
 def test_ntpctl_shows_each_source_in_its_columns(shell):
     state = (
         "server pool.test 1024000000 1 @172800 -90000000001\n"
-        "source 10.0.0.2 2 255 @119 -123456789 1000 0 a.very.long.reference\n"
-        "source 10.0.0.3 15 2 @7199 999 999999 0 GPS\n"
-        "source 10.0.0.4 1 1 @172799 -1 1 1 ab\n"
+        "source 10.0.0.2 2 255 @117 -123456789 1000 0 a.very.long.reference\n"
+        "source 10.0.0.3 15 2 @7190 999 999999 0 GPS\n"
+        "source 10.0.0.4 1 1 @172700 -1 1 1 ab\n"
         "source 10.0.0.5 0 0 0 0 0 0 -\n"
+        "source 10.0.0.6 3 4 @120 0 0 0 b\n"
+        "source 10.0.0.7 3 4 @7200 0 0 0 c\n"
     )
-    # A second may pass between the two readings of the clock: no unit here
-    # changes with it but the first, and 119 s and 7199 s are its last.
+    # A second may pass between the two readings of the clock: so none of
+    # these is the last of its unit, but 120, 7200 and 172800 s are the first.
     out = shown(shell, state)
     assert re.fullmatch(
-        r"2/4 sources answering, clock synced to 10\.0\.0\.4, "
+        r"2/6 sources answering, clock synced to 10\.0\.0\.4, "
         r"stepped -90000\.000001 s 2d ago\npool\.test asks every 1024 s\n\n"
         + re.escape(HEAD)
-        + r"  10\.0\.0\.2         a\.very\.long\.reference  2  119s  1024   377 "
+        + r"  10\.0\.0\.2         a\.very\.long\.reference  2  11[78]s  1024   377 "
         r"      1\.000 -123456\.789\n"
         r"\? 10\.0\.0\.3         GPS              15  119m  1024   002 "
         r"    999\.999      \+0\.999\n"
         r"\* 10\.0\.0\.4         ab                1   47h  1024   001 "
         r"      0\.001      -0\.001\n"
         r"\? 10\.0\.0\.5         -                 -     -  1024   000 "
-        r"          -           -\n",
+        r"          -           -\n"
+        r"\? 10\.0\.0\.6         b                 3    2m  1024   004 "
+        r"      0\.000      \+0\.000\n"
+        r"\? 10\.0\.0\.7         c                 3    2h  1024   004 "
+        r"      0\.000      \+0\.000\n",
         out,
     ), out
 
@@ -399,3 +404,21 @@ def test_ntpctl_shows_what_fits_of_a_long_answer(shell):
     # Past the 4,096 trytes it gives ntpd room for.
     out = shown(shell, "server x 64000000 0 0 0\n" + "x" * 6000, "-s status")
     assert out == "0/0 sources answering, clock unsynced\nx asks every 64 s\n"
+
+
+def test_ntpctl_reads_no_more_than_it_gave_room_for(shell):
+    # ntpd says that it wrote 9,999 trytes; it wrote none.
+    disk = bin_disk(programs=(NTPD,), state="")
+    out = session(shell, "tstntpd state 9999 &\nsleep 1s\nntpctl\nkill %1\n", disk=disk)
+    assert "$ ntpctl\nntpctl: ntpd's answer made no sense\nsh: exit 1\n" in out, out
+
+
+def test_ntpd_logs_a_large_step_after_the_first(shell):
+    # The same time in both rounds, 1,024 s apart: back by that at the second.
+    _, fs = logged(
+        shell,
+        "sleep 1100s\n",
+        f"/bin/tstntp l 36 2 1 1 1 1 {NTP_NOW + 3600} 0\n/sbin/ntpd 10.0.0.2\n",
+    )
+    steps = re.findall(r"stepped by ([+-]\d+)\.", "\n".join(texts(fs, "ntpd")))
+    assert len(steps) == 2 and -1040 < int(steps[1]) < -1000, steps

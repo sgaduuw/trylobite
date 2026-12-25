@@ -4,7 +4,9 @@
 server on the disk that is.
 
 **`ipc` in `tryst/trystd`.** Taking a name, receiving, answering and the
-alarm, for a server, and `ask` for its client. The image's servers have the
+alarm, for a server, and `ntp_status` for `ntpd`'s client. A function that
+asks any server any operation could not be a safe one, since the operation
+decides what the server writes and where, and Tryst has no `unsafe fn`. The image's servers have the
 same calls in `tryst/trysrv`, which a program does not use: those are made in
 place for programs that catch no signal, and take addresses their caller must
 vouch for. `ipc` takes no address of the program's own. It answers with a text, copied

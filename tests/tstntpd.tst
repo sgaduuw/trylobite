@@ -1,5 +1,6 @@
-// tstntpd FILE: in ntpd's place, answers NTP_STATUS with what FILE has, for
-// sbin/ntpctl to show: each `@N` in it is the time of day N seconds ago.
+// tstntpd FILE [SIZE]: in ntpd's place, answers NTP_STATUS with what FILE has, for
+// sbin/ntpctl to show: each `@N` in it is the time of day N seconds ago. With
+// SIZE it writes nothing and says that it wrote that much.
 
 use layout::NTP_PROTOCOL;
 use trystd::env;
@@ -10,12 +11,17 @@ use trystd::ipc::Received;
 use trystd::time;
 
 pub fn run(argc: Word, argv: Word) -> Word {
+    let args = env::args(argc, argv);
     let mut text: Vec[Tryte] = Vec::new();
-    let file = fs::open(env::args(argc, argv).at(1)).unwrap();
+    let file = fs::open(args.at(1)).unwrap();
     io::read_to_end(file.fd(), inout text).unwrap();
     ipc::register("ntp\0", NTP_PROTOCOL).unwrap();
     loop {
         if let Received::Call(who, words) = ipc::receive() {
+            if args.count() == 3 {
+                ipc::reply(who, env::number(args.at(2), 10, 9).unwrap());
+                continue;
+            }
             let mut out = String::new();
             let mut at = 0;
             while at < text.len() {

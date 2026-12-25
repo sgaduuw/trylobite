@@ -128,26 +128,70 @@ def test_dhcp_takes_no_answer_that_is_not_its_own(shell, answers):
     assert answered(shell, *answers) == [NOBODY] * len(answers)
 
 
+ASKED = re.compile(
+    r"asked 300 (\S+) (\d+) 1 1 6 128 0 2 0 0 0 0 1 : (.*) 55 3 1 3 6 255\n"
+)
+
+
+def kept(shell, flags: str, lease: int, ticks: int) -> tuple[list, list, str]:
+    """What dhcp -d asks for `ticks` after boot, of a server that gives a
+    lease of `lease` s: from where, and with which options; the numbers of
+    those messages; and all there is on the console."""
+    server = f"tstdhcp v{flags} 10.0.0.42 t 54 4 10 0 0 7 51 4 0 0 0 {lease}"
+    etc_init = f"pipe\nnet\nip\n/bin/{server}\n/sbin/dhcp -d\n"
+    # In ticks, as dhcp waits: seconds are of a clock of the host's here.
+    out = session(shell, f"sleep {ticks}\n", etc_init)
+    asked = ASKED.findall(out)
+    assert len(asked) == out.count("asked "), out
+    return [(a, o) for a, _, o in asked], [int(n) for _, n, _ in asked], out
+
+
+FIRST = [
+    ("0.0.0.0", "53 1 1"),
+    ("0.0.0.0", "53 1 3 50 4 10 0 0 42 54 4 10 0 0 7"),
+]
+RENEWAL = ("10.0.0.42", "53 1 3")
+
+
 def test_dhcp_asks_as_rfc_2131_says_and_renews_from_its_address(shell):
     # A lease of 30 s: asked again after a minute, the least dhcp waits.
-    server = "tstdhcp v 10.0.0.42 t 54 4 10 0 0 7 51 4 0 0 0 30"
-    etc_init = f"pipe\nnet\nip\n/bin/{server}\n/sbin/dhcp -d\n"
-    out = session(shell, "sleep 65000000\n", etc_init)
-    want = "55 3 1 3 6 255\n"
-    # DISCOVER, a REQUEST for what 10.0.0.7 offered, then one to renew.
-    assert re.findall(r"asked .*\n", out) == [
-        f"asked 300 0.0.0.0 53 1 1 {want}",
-        f"asked 300 0.0.0.0 53 1 3 50 4 10 0 0 42 54 4 10 0 0 7 {want}",
-        f"asked 300 10.0.0.42 53 1 3 {want}",
-    ]
+    asked, numbers, out = kept(shell, "", 30, 65_000_000)
+    assert asked == [*FIRST, RENEWAL]
+    # One number for a DISCOVER and its REQUEST, the next to renew.
+    assert numbers == [numbers[0], numbers[0], numbers[0] + 1]
     # The same address again is not worth a line.
     assert out.count("dhcp: inet 10.0.0.42/24 ") == 1, out
 
 
-def test_dhcp_d_says_once_that_nobody_answers(shell):
-    # After the third round, each a minute after the one before.
-    out = session(shell, "sleep 600000000\n", "pipe\nnet\nip\n/sbin/dhcp -d\n")
-    assert out.count("dhcp: no DHCP server answered\n") == 1, out
+@pytest.mark.parametrize("ticks, renewals", [(110_000_000, 0), (125_000_000, 1)])
+def test_dhcp_renews_at_half_its_lease(shell, ticks, renewals):
+    asked, _, _ = kept(shell, "", 240, ticks)
+    assert asked == [*FIRST, *renewals * [RENEWAL]]
+
+
+def test_dhcp_starts_over_when_it_may_not_renew(shell):
+    asked, _, out = kept(shell, "n", 30, 65_000_000)
+    assert asked == [
+        *FIRST,
+        RENEWAL,
+        ("0.0.0.0", "53 1 1"),
+        ("0.0.0.0", "53 1 3 50 4 10 0 0 43 54 4 10 0 0 7"),
+    ]
+    # Another address is worth a line.
+    assert re.findall(r"dhcp: inet (\S+)", out) == ["10.0.0.42/24", "10.0.0.43/24"]
+
+
+def test_dhcp_keeps_the_name_server_when_it_is_given_none(shell):
+    out = session(shell, "tstdhcp - 10.0.0.42 t | dhcp\nifconfig\n")
+    want = "$ ifconfig\ninet 10.0.0.42/24 gateway none nameserver 10.0.0.3\n"
+    assert want in out, out
+
+
+@pytest.mark.parametrize("ticks, lines", [(150_000_000, 0), (600_000_000, 1)])
+def test_dhcp_d_says_once_that_nobody_answers(shell, ticks, lines):
+    # At the end of the third round: each takes 15 s, a minute apart.
+    out = session(shell, f"sleep {ticks}\n", "pipe\nnet\nip\n/sbin/dhcp -d\n")
+    assert out.count("dhcp: no DHCP server answered\n") == lines, out
 
 
 def test_dhcp_waits_twice_as_long_each_time(shell):
@@ -155,3 +199,8 @@ def test_dhcp_waits_twice_as_long_each_time(shell):
     out = session(shell, "date +%s\ndhcp\ndate +%s\n", clock=NOW)
     before, after = map(int, re.findall(r"^\d+$", out, re.M))
     assert 15 <= after - before <= 17, out
+
+
+def test_dhcp_ignores_a_mask_or_lease_of_another_length(shell):
+    out = answered(shell, "- 10.0.0.42 t 1 5 255 0 0 0 0 51 5 0 0 0 9 9")
+    assert out == ["inet 10.0.0.42/24 gateway none nameserver none lease 0 s\n"]
