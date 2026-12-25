@@ -25,12 +25,14 @@ it finds waiters by the address they wait at, so it wakes either kind.
 moves to Tryst a module at a time. The change is one function and one
 branch, and it moves with the module when that is ported.
 
-**Tests.** A wait whose value agrees with the word in its low 32 bits and
-not above them gives `E_AGAIN`, so a compare that cut the word to a u32
-fails it. A waiter on a word sleeps until woken, and an unaligned or
-missing word is `E_FAULT`. Each test was seen to fail against a mutant: a
-truncating compare, no alignment check, and the u32 load used for word
-waits.
+**Tests.** The value and the word agree in their low 32 bits and differ
+above them, each way round, so neither a compare nor a load that cut the
+word to a u32 passes. A waiter on a word sleeps until woken. A word at
+either unaligned offset, or one the process doesn't have, is `E_FAULT`;
+an unaligned word that reached the load would trap in the kernel. Each
+test was seen to fail against a mutant: a truncating compare, a truncating
+load, no alignment check, a check of one residue only, and the u32 load
+used for word waits.
 
 Next: trystd's `sync` and `thread` for Tryst, a lock on an `AtomicWord`
 that waits here, and threads started at a fixed-name `prog$thread(arg)`.
