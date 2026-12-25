@@ -71,6 +71,7 @@ use layout::N_SEQ;
 use layout::IT_KEY;
 use layout::CH_BLOCK;
 use layout::CH_SUM;
+use layout::CHILD_WORDS;
 use layout::EX_SUMS;
 use layout::K_EXTENT;
 use layout::K_INODE;
@@ -103,6 +104,7 @@ use key::Key;
 use node;
 use store::Store;
 use tree::DEPTH;
+use tree::SIZED_MAX;
 
 // A time: seconds since 1970-01-01 UTC and nanoseconds.
 #[derive(Copy, Clone, Eq)]
@@ -281,7 +283,7 @@ fn read_boot[S: Store](st: S, s: Word) -> Option[Boot] {
 fn boot_fits(boot: Option[Boot], blocks: Word) -> bool {
     match boot {
         None => true,
-        Some(b) => b.first >= FS_SUPERS && b.count >= 1 && b.first + b.count <= blocks,
+        Some(b) => b.first >= FS_SUPERS && b.count >= 1 && b.count <= blocks - b.first, // a sum could wrap
     }
 }
 
@@ -791,12 +793,24 @@ impl[S: Store] Fs[S] {
         let mut pos = node::ITEMS;
         for _ in 0..n {
             let s = self.node(b)?; // the walk below may have moved it
-            let next = pos + node::size(self.store, s, pos);
+            let size = node::size(self.store, s, pos);
+            let next = pos + size;
+            let klen = node::klen(self.store, s, pos);
+            if size > SIZED_MAX {
+                return Err(E_IO); // a split might not make room (Fs::room_at)
+            }
             if inner {
+                if node::vlen(self.store, s, pos) != CHILD_WORDS {
+                    return Err(E_IO); // and no word past it is read
+                }
                 let child = node::value(self.store, s, pos, CH_BLOCK);
                 let sum = node::value(self.store, s, pos, CH_SUM);
                 self.walk(child, here - 1, sum, hold)?;
-            } else if node::klen(self.store, s, pos) == 3 && self.store.word(s, pos + IT_KEY + 1) == K_EXTENT {
+            } else if klen >= 2 && self.store.word(s, pos + IT_KEY + 1) == K_EXTENT {
+                // What frees or reads an extent goes by its kind alone.
+                if klen != 3 {
+                    return Err(E_IO);
+                }
                 // Only an extent names blocks: an inline value is the
                 // leaf's own words, under the leaf's sum, checked above.
                 let (start, len) = self.leaf_extent(s, pos).ok_or(E_IO)?;

@@ -150,7 +150,7 @@ fn every_message_is_what_format_wrote() {
         w.s("both superblocks are unusable (their sums or their fields are wrong)");
         assert(says(CheckError::SupersUnusable, w));
         let mut w = Want::new();
-        w.s("a block is used twice, or a node is at the wrong level, or an extent is born after its leaf or reaches outside the disk");
+        w.s("a block is used twice, or a node is at the wrong level, or an item is too long, or an extent makes no sense, is born after its leaf or reaches outside the disk");
         assert(says(CheckError::MountRefused, w));
         let mut w = Want::new();
         w.s("directory ");

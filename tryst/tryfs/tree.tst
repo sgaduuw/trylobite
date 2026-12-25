@@ -39,7 +39,7 @@ pub const VALUE_MAX: Word = INODE_WORDS;
 
 // Words the longest item size_value makes may take: an eighth of a
 // leaf's room, so that either half of a split has room for it.
-const SIZED_MAX: Word = ROOM / 8;
+pub const SIZED_MAX: Word = ROOM / 8;
 
 // The way from the root down to a leaf: each node's block, and the
 // position in it of the item leading down.
@@ -352,7 +352,7 @@ impl[S: Store] Fs[S] {
             kept += 1;
         }
         if cut >= end {
-            return Err(E_IO); // one item takes a whole node: cannot happen
+            return Err(E_IO); // one item takes a whole node: a mount refuses it (Fs::walk)
         }
         let rb = self.alloc_node()?;
         let r = self.store.zeros(rb)?;

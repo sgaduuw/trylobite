@@ -331,6 +331,7 @@ pipe.
   with the crate's cargo tests (`cargo test --release --features std` in
   `crates/tryfs`), the test carried to the port, and `make tryst-test`
   run. The two are kept in step by hand (`docs/decisions/2026-12-21-tryfs-in-tryst.md`),
+  but for the damage only the port refuses (`docs/decisions/2026-12-25-damaged-disks-in-tryst-only.md`),
   and a Tryst test of the same name keeps passing against an unchanged
   port. `tools/server.py` builds the server with `detrytus tryst` into
   `servers/fsd/fsd-tryst.s` (not committed), a section with no start

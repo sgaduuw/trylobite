@@ -96,7 +96,7 @@ use common::LISTED;
 
 // Set word `word` of superblock `block` in a disk image, and sum it
 // again, so that the superblock is sound and only says something else.
-fn set_super_word(inout image: MemStore, block: Word, word: Word, value: Word) {
+pub fn set_super_word(inout image: MemStore, block: Word, word: Word, value: Word) {
     let s = image.load(block).unwrap();
     image.set_word(s, word, value);
     let sum = image.sum_words(s, SB_WORDS, SB_SUM);

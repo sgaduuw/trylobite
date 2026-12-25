@@ -341,7 +341,7 @@ impl CheckError {
             CheckError::MayNotBoot => out.s("the disk may not boot until the next commit rewrites block 0"),
             CheckError::SupersUnusable => out.s("both superblocks are unusable (their sums or their fields are wrong)"),
             CheckError::MountRefused => out.s(
-                "a block is used twice, or a node is at the wrong level, or an extent is born after its leaf or reaches outside the disk",
+                "a block is used twice, or a node is at the wrong level, or an item is too long, or an extent makes no sense, is born after its leaf or reaches outside the disk",
             ),
             CheckError::NamePacking { dir: d } => {
                 out.s("directory ");
@@ -742,6 +742,11 @@ fn collect[S: Store](
             };
             if fs.store.word(cs, N_SUM) != sum {
                 return Err(CheckError::ChildSum { node: b, child: c });
+            }
+            if node::level(fs.store, cs) != level - 1 {
+                // The mount's own words for it. And so this walk ends,
+                // though a node be its own child.
+                return Err(CheckError::MountRefused);
             }
             let below = if i > 0 { Some(k) } else { lo };
             collect(inout fs, c, below, above, inout found, inout t)?;

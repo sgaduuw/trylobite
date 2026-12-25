@@ -1139,7 +1139,9 @@ superblock is sound says `both superblocks are unusable (their sums or
 their fields are wrong)`; one whose trees are damaged names the node
 its walk of the newest tree finds wrong, the root among them when it
 is not the node the root table records. Inside the machine, `sbin/fsck` runs the same
-checker, its port to Tryst, on the mounted disk (docs/kernel.md, Files). The tool refuses a
+checker, its port to Tryst, on the mounted disk (docs/kernel.md, Files);
+the port refuses some damage the tool does not
+(docs/decisions/2026-12-25-damaged-disks-in-tryst-only.md). The tool refuses a
 name, text or path that does not fit.
 Given an image assembled by `detrytus asm`, or a `.s` file, which it
 assembles with `detrytus` first, `put` and `new` store it as a program
