@@ -1,6 +1,7 @@
 // Files, through the file server. A path is text; the server takes a
 // string ended by a 0, which `Path` makes of it.
 
+use io;
 use layout::E_INVAL;
 use layout::E_NAMETOOLONG;
 use layout::FS_CHDIR;
@@ -12,6 +13,7 @@ use layout::FS_OPEN;
 use layout::FS_RENAME;
 use layout::FS_RMDIR;
 use layout::FS_SPAWN;
+use layout::FS_SPAWNAS;
 use layout::FS_STAT;
 use layout::FS_STATFS;
 use layout::FS_UMASK;
@@ -27,6 +29,8 @@ use layout::O_RDONLY;
 use layout::O_TRUNC;
 use layout::O_WRONLY;
 use layout::PATH_MAX;
+use layout::SA_RUNAS;
+use layout::SPAWNAS;
 use layout::SF_BFREE;
 use layout::SF_BLOCKS;
 use layout::SF_IFREE;
@@ -50,6 +54,7 @@ use layout::SYS_CLOSE;
 use layout::SYS_IOCALL;
 use layout::T_DEV;
 use layout::T_DIR;
+use layout::T_FILE;
 use layout::UTIME_NOW;
 use layout::UTIME_OMIT;
 use sys::tst_sys;
@@ -84,6 +89,14 @@ impl Drop for File {
 // Open the file or directory at `path` for reading.
 pub fn open(path: [Tryte]) -> Result[File, Word] {
     file(path, O_RDONLY, MODE_OPEN)
+}
+
+// All that the file at `path` holds.
+pub fn read(path: [Tryte]) -> Result[Vec[Tryte], Word] {
+    let file = open(path)?;
+    let mut text: Vec[Tryte] = Vec::new();
+    io::read_to_end(file.fd(), inout text)?;
+    Ok(text)
 }
 
 // Open the file at `path` for writing, made if it is not there, emptied
@@ -222,6 +235,27 @@ pub fn spawn(path: [Tryte], args: [Tryte]) -> Result[Word, Word] {
     call(FS_SPAWN, path, at, args.len())
 }
 
+// The same with the child running as user `uid` and group `gid`, its real ids
+// too, which only root may ask for. The groups it is in besides are this
+// program's (users::set_groups). A setuid file still runs as its owner.
+pub fn spawn_as(path: [Tryte], args: [Tryte], uid: Word, gid: Word) -> Result[Word, Word] {
+    // The arguments' address and length, SA_ARGS and SA_N, then RA_UID, RA_GID,
+    // RA_RUID and RA_RGID.
+    let mut how: [Word; SPAWNAS / 3] = [0; SPAWNAS / 3];
+    how[1] = args.len();
+    for i in 0..2 {
+        how[SA_RUNAS / 3 + 2 * i] = uid;
+        how[SA_RUNAS / 3 + 2 * i + 1] = gid;
+    }
+    // SAFETY: only the addresses are taken; the server reads that many trytes
+    // of args and the words of how during the call, while both are alive.
+    let at = unsafe {
+        how[0] = builtin::addr(args[0]) as Word;
+        builtin::addr(how[0]) as Word
+    };
+    call(FS_SPAWNAS, path, at, 0)
+}
+
 // `dir`/the last name of `path`, made in `buf`: its length, or None if
 // `buf` has no room for it.
 pub fn into(inout buf: [Tryte], dir: [Tryte], path: [Tryte]) -> Option[Word] {
@@ -296,6 +330,7 @@ pub struct Stat {
 
 impl Stat {
     pub fn is_dir(self) -> bool { self.kind == T_DIR }
+    pub fn is_file(self) -> bool { self.kind == T_FILE }
     pub fn is_device(self) -> bool { self.kind == T_DEV }
 }
 

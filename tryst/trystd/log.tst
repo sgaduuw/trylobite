@@ -5,6 +5,8 @@
 use fs;
 use fs::File;
 use layout::IO_LOGNAME;
+use layout::IO_LOGSET;
+use layout::LOG_RULES;
 use layout::SYS_IOCALL;
 use sys::tst_sys;
 
@@ -17,4 +19,19 @@ pub fn open(name: [Tryte]) -> Result[File, Word] {
         tst_sys(SYS_IOCALL, log.fd(), IO_LOGNAME, builtin::addr(name[0]) as Word, name.len(), 0)
     };
     if got < 0 { Err(got) } else { Ok(log) }
+}
+
+// A log's rules, in IO_LOGSET's order: the KiB a file may take, the full files
+// kept, the days they are, and 1 for a copy on the console. LOG_DEFAULT is
+// logd's own.
+pub struct Rules { pub words: [Word; LOG_RULES / 3] }
+
+// Give the log its rules: before the first line, which is kept by those there
+// are, and once an open (E_INVAL).
+pub fn set(log: File, rules: Rules) -> Result[(), Word] {
+    // SAFETY: logd reads the words of rules, which the borrow keeps in place.
+    let got = unsafe {
+        tst_sys(SYS_IOCALL, log.fd(), IO_LOGSET, builtin::addr(rules.words[0]) as Word, 0, 0)
+    };
+    if got < 0 { Err(got) } else { Ok(()) }
 }

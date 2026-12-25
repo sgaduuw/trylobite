@@ -716,7 +716,6 @@ TRYSTD = "root/crates/trystd"  # the system library, a crate
 LIBRARIES = {
     "trycrypto": 'path = "root/crates/trycrypto"',
     "tryssh": 'path = "root/crates/tryssh"',
-    "trysvc": 'path = "root/crates/trysvc"',
     "tryhttp": 'path = "root/crates/tryhttp"',
     "trylog": 'path = "root/crates/trylog"',
     "trynum": 'path = "root/crates/trynum"',
@@ -1157,8 +1156,8 @@ def _id(field: str) -> int | None:
 
 def service_settings(text: str) -> tuple[str | None, bool]:
     """What a service file's text says of its svc.user (None when it
-    gives none) and svc.disabled, the last of each, as crates/trysvc
-    reads them. A line trysvc refuses is not judged here: svcd leaves
+    gives none) and svc.disabled, the last of each, as trystd's service
+    module reads them. A line it refuses is not judged here: svcd leaves
     that service out, so no disk is made to hold one."""
     user, disabled = None, False
     for line in text_lines(text):

@@ -6,7 +6,6 @@
 // NDESC (81) descriptors, so redirections nest only so deep.
 
 use expand::expand;
-use layout::NDESC;
 use lex::Kind;
 use parse::Redirect;
 use shell::FAILED;
@@ -84,21 +83,12 @@ pub fn save_fd(inout sh: Shell, fd: Word) -> Result[(), Word] {
     Ok(())
 }
 
-// Copy descriptor `fd` to the highest that holds nothing, kept out of
-// children: which one, or Err, having said so, if there is none.
+// fd::park, and Err, having said so, if there is no descriptor to copy to.
 pub fn park(fd: Word) -> Result[Word, Word] {
-    let mut to = NDESC - 1;
-    while to > STDERR && fd::is_open(to) {
-        to -= 1;
-    }
-    if to == STDERR {
+    fd::park(fd).map_err(fn(_) {
         say("no descriptor left to redirect with");
-        return Err(FAILED);
-    }
-    if fd::copy(fd, to).is_ok() {
-        let _ = fd::keep(to);
-    }
-    Ok(to)
+        FAILED
+    })
 }
 
 // Put back every descriptor saved since there were `mark`, last first.

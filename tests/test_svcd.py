@@ -18,7 +18,7 @@ from tests.kernel import (
 from tools.fs import Filesystem, service_settings
 
 SVCWHO = ROOT / "tests" / "svcwho.rs"
-SVCPARSE = ROOT / "tests" / "svcparse.rs"
+SVCPARSE = ROOT / "tests" / "svcparse.tst"
 CRASH = ROOT / "tests" / "crash.s"
 DHCP, HTTPD = 80, 81  # the repository's service users (etc/passwd)
 
@@ -244,10 +244,10 @@ def test_the_disk_tool_finds_the_service_user_as_trystd_does():
     assert groups == {"web": 34, "zed": 1}
 
 
-def test_trysvc_and_the_disk_tool_read_a_service_file_alike(shell):
-    # svcd and svctl read a file with crates/trysvc, the disk tool with
+def test_trystd_and_the_disk_tool_read_a_service_file_alike(shell):
+    # svcd and svctl read a file with trystd::service, the disk tool with
     # tools/fs.py: they must agree on the user and on svc.disabled, and
-    # trysvc refuses what svcd said it refused.
+    # trystd refuses what svcd said it refused.
     files = {
         "t0": "svc.cmd=dhcp -d\n",
         "t1": "# c\n\nsvc.user=root\nsvc.disabled=1\n",
@@ -296,7 +296,7 @@ def test_trysvc_and_the_disk_tool_read_a_service_file_alike(shell):
 
 def test_a_file_that_is_no_service_name_is_said_and_left_out(shell):
     # A leading dot is how a writer's half-made .svctl.<pid> stays out of
-    # the list; trysvc.valid_name decides, so svcd and svctl agree.
+    # the list; service::valid_name decides, so svcd and svctl agree.
     def hidden(fs: Filesystem) -> None:
         fs.write("etc/svc.d/.half", "svc.cmd=/bin/svcwho half\nsvc.user=_dhcp\n")
         fs.chmod("etc/svc.d/.half", 0o640)

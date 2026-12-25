@@ -879,7 +879,7 @@ def test_start_of_a_stopping_service_says_so_and_exits_1(shell):
 
 def test_set_refuses_a_cmd_that_names_no_program(shell):
     # svcd leaves such a file out, so svctl must not write it: one
-    # predicate, trysvc's, for what a file says.
+    # predicate, trystd::service's, for what a file says.
     console, disk = boot(
         shell,
         {"a": spinner()},

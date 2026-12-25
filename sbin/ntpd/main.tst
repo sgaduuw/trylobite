@@ -172,8 +172,8 @@ fn serve(ntp: Ntp, until: DWord) {
     ipc::alarm_until(until);
     loop {
         match ipc::receive() {
-            Received::Notice(NOTE_ALARM) => return,
-            Received::Notice(_) => {}
+            Received::Notice(NOTE_ALARM, _) => return,
+            Received::Notice(_, _) => {}
             Received::Call(who, words) => {
                 if words[0] == NTP_STATUS {
                     ipc::reply_text(who, ntp.status()[..], words[1], words[2]);
