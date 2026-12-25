@@ -532,3 +532,50 @@ worker: {drive("SRC_CONSOLE")}
 """
     result = run(init)
     assert result.code_of(0) == E_PERM, result.console
+
+
+def test_futex_wait_word_reads_the_whole_word_not_only_the_value():
+    # The reverse of the whole-word test: here the WORD is past 32 bits
+    # and the value agrees with it below them, so a load that cut the
+    # word (lw32, a u32 view) would sleep forever where this is E_AGAIN.
+    init = f"""
+        li    t0, {SHARED}
+        li    t1, 1 + 4294967296
+        sw    t1, 0(t0)
+        li    a0, SYS_FUTEX
+        li    a1, {SHARED}
+        li    a2, FUTEX_WAIT_WORD
+        li    a3, 1
+        sys
+        {exit_with("a0")}
+"""
+    result = run(init)
+    assert result.exit_code == 0, result.console
+    assert result.code_of(0) == E_AGAIN
+
+
+def test_futex_wait_word_refuses_either_unaligned_offset():
+    # A word's address is a multiple of 3; one above and one below it
+    # are the two residues, and each is E_FAULT.
+    init = f"""
+        li    t0, {SHARED}
+        sw    zero, 0(t0)
+        li    a0, SYS_FUTEX
+        li    a1, {SHARED} + 1
+        li    a2, FUTEX_WAIT_WORD
+        li    a3, 0
+        sys
+        mv    s2, a0
+        li    a0, SYS_FUTEX
+        li    a1, {SHARED} - 1
+        li    a2, FUTEX_WAIT_WORD
+        li    a3, 0
+        sys
+        li    t0, 10
+        mul   t0, a0, t0
+        add   s2, s2, t0
+        {exit_with("s2")}
+"""
+    result = run(init)
+    assert result.exit_code == 0, result.console
+    assert result.code_of(0) == E_FAULT + 10 * E_FAULT
