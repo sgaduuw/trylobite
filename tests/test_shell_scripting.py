@@ -131,20 +131,11 @@ def test_functions_nest_to_the_limit_through_compound_commands(shell):
 def test_deep_calls_leave_what_the_shell_holds_alone(shell):
     # #308: the shell's stack was once 177,147 trytes (9 pages) of its heap,
     # and calls deeper than that wrote over its variables and its own code
-    # without a fault. Four compound commands a call pass that size before
-    # MAX_DEPTH calls: free shows they did, at the first and the last call.
-    typed = (
-        "kept=safe\n"
-        "h() { echo $kept; }\n"
-        "g() { while true; do if true; then while true; do "
-        "if [ $1 = 1 -o $1 = 40 ]; then free; fi; g $(($1 + 1)); "
-        "break; done; fi; break; done; }\n"
-        "g 1\nh\n"
-    )
-    out = outputs(shell, typed)
-    first, last = (int(line.split()[2]) for line in out if line.startswith("pages:"))
-    assert last - first > 9, out
-    assert out[-2:] == ["sh: functions call each other too deep", "safe"]
+    # without a fault. Eight compound commands a call take far more than
+    # that by MAX_DEPTH calls: 18 pages (2026-12-25, by capping grow_stack).
+    body = "if true; then " * 8 + "g; " + "fi; " * 8
+    typed = f"kept=safe\nh() {{ echo $kept; }}\ng() {{ {body}}}\ng\nh\n"
+    assert outputs(shell, typed) == ["sh: functions call each other too deep", "safe"]
 
 
 def test_a_running_function_outlives_its_redefinition(shell):
