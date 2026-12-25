@@ -594,7 +594,8 @@ impl[S: Store] Fs[S] {
             self.mark_boot();
             let root = self.root;
             let sum = self.live.sum;
-            match self.walk(root, -1, sum, false) {
+            let mut last = Key::empty();
+            match self.walk(root, -1, sum, false, inout last) {
                 Ok(_) => {
                     self.super_used = b;
                     self.committed = Head { next_ino: self.next_ino, inodes: self.inodes, boot: self.boot };
@@ -642,7 +643,8 @@ impl[S: Store] Fs[S] {
             let s = self.store.load(b)?;
             let root = self.store.word(s, SB_TABLE + RT_ROOT);
             let sum = self.store.word(s, SB_TABLE + RT_SUM);
-            match self.walk(root, -1, sum, true) {
+            let mut last = Key::empty();
+            match self.walk(root, -1, sum, true, inout last) {
                 Ok(_) => {}
                 Err(e) => {
                     if e != E_IO {
@@ -769,13 +771,14 @@ impl[S: Store] Fs[S] {
 
     // Mark node `b` and everything under it in use: E_IO for a node that
     // is damaged, at the wrong level (`level`, or any at the root: -1),
-    // not of the sum `sum` its parent (or the root table) records, or a
-    // block used twice. With `hold`, for the older superblock's tree
+    // not of the sum `sum` its parent (or the root table) records, or has
+    // a key out of its place (`last` is the last one met), or a block used
+    // twice. With `hold`, for the older superblock's tree
     // after the mounted one's: a block already in use but not held ends
     // its branch, since the mounted tree has it and, copied on write, it
     // is the same node with the same nodes under it; every other block is
     // held as well, and one held twice is used twice.
-    fn walk(inout self, b: Word, level: Word, sum: Word, hold: bool) -> Result[(), Word] {
+    fn walk(inout self, b: Word, level: Word, sum: Word, hold: bool, inout last: Key) -> Result[(), Word] {
         if !self.in_range(b) {
             return Err(E_IO);
         }
@@ -799,13 +802,24 @@ impl[S: Store] Fs[S] {
             if size > SIZED_MAX {
                 return Err(E_IO); // a split might not make room (Fs::room_at)
             }
+            // The walk meets the keys in order: each is past the last one
+            // met, but for a leaf's first, which may be its parent's. An
+            // inner node's first bounds nothing, and no search reads it.
+            let first = pos == node::ITEMS;
+            if !(inner && first) {
+                let order = node::cmp_key(self.store, s, pos, last.words());
+                if order == Trit::Neg || (order == Trit::Zero && !first) {
+                    return Err(E_IO);
+                }
+                node::key_into(self.store, s, pos, inout last);
+            }
             if inner {
                 if node::vlen(self.store, s, pos) != CHILD_WORDS {
                     return Err(E_IO); // and no word past it is read
                 }
                 let child = node::value(self.store, s, pos, CH_BLOCK);
                 let sum = node::value(self.store, s, pos, CH_SUM);
-                self.walk(child, here - 1, sum, hold)?;
+                self.walk(child, here - 1, sum, hold, inout last)?;
             } else if klen >= 2 && self.store.word(s, pos + IT_KEY + 1) == K_EXTENT {
                 // What frees or reads an extent goes by its kind alone.
                 if klen != 3 {

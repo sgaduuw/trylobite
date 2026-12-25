@@ -175,3 +175,62 @@ fn a_boot_record_past_a_word_is_refused() {
         refused(inout fs, "both superblocks are unusable");
     }
 }
+
+// A leaf in block `b` with an item, its value empty, for each word of
+// `keys`: its sum.
+fn leaf_of(inout st: MemStore, b: Word, keys: [Word]) -> Word {
+    let s = st.zeros(b).unwrap();
+    node::init(inout st, s, 0);
+    for i in 0..keys.len() {
+        let end = node::end(st, s);
+        node::insert_zeroed(inout st, s, end, key_of([keys[i], 7][..]), 0);
+    }
+    node::seal(inout st, s, 1);
+    st.word(s, N_SUM)
+}
+
+// A disk whose tree is an inner node, its keys `first` and `second`, over
+// a leaf of `left` and one of `right`.
+fn two_leaves(left: [Word], right: [Word], first: Word, second: Word) -> Fs[MemStore] {
+    let mut fs = new(40);
+    fs.commit_both().unwrap();
+    let mut st = fs.store.image();
+    let a = [21, leaf_of(inout st, 21, left)];
+    let b = [22, leaf_of(inout st, 22, right)];
+    let s = st.zeros(20).unwrap();
+    node::init(inout st, s, 1);
+    node::insert(inout st, s, node::ITEMS, key_of([first, 7][..]), a[..]);
+    let end = node::end(st, s);
+    node::insert(inout st, s, end, key_of([second, 7][..]), b[..]);
+    st.flush().unwrap();
+    rooted(st, 20)
+}
+
+// A key where a search does not look for it is found by a walk and not
+// by its own key: rm looked for such an extent, did not delete it, and
+// looked again, for ever.
+#[test]
+fn a_mount_refuses_a_key_out_of_its_place() {
+    // In place: a leaf's first key its parent's or past it, a leaf with
+    // none, and an inner node's first key any, since no search reads it.
+    let mut fs = two_leaves([1, 2][..], [5, 6][..], 0, 5);
+    fs.mount().unwrap();
+    let mut fs = two_leaves([1, 2][..], [6, 7][..], 9, 5);
+    fs.mount().unwrap();
+    let none: [Word; 1] = [0];
+    let mut fs = two_leaves(none[0..0], [5, 6][..], 0, 5);
+    fs.mount().unwrap();
+
+    misplaced([1, 5][..], [6, 7][..], "a key past its parent's next");
+    misplaced([1, 6][..], [7, 8][..], "a key past its parent's next");
+    misplaced([1, 2][..], [4, 6][..], "a key below its parent's");
+    misplaced([2, 1][..], [5, 6][..], "keys out of order");
+    misplaced([2, 2][..], [5, 6][..], "keys out of order");
+    misplaced([1, 2][..], [5, 5][..], "keys out of order");
+    misplaced([1, 2][..], [6, 5][..], "keys out of order");
+}
+
+fn misplaced(left: [Word], right: [Word], part: [Tryte]) {
+    let mut fs = two_leaves(left, right, 0, 5);
+    refused(inout fs, part);
+}
