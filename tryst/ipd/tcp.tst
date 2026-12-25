@@ -135,6 +135,7 @@ use frame;
 use held;
 use ip;
 use sys;
+use tx;
 
 // A segment, when the other end does not say.
 const MSS_DEFAULT: Word = 536;
@@ -1039,9 +1040,10 @@ fn no_data() -> [Piece; 2] {
 // Send a segment as `h` says: `flags`, sequence number `seq`, the data in
 // `d`'s pieces, acknowledging `h.rcv` if the flags have ACK, and with the
 // MSS option if they have SYN, and the window scale `h.ws` if it has one.
-// How the send went is not looked at: what is lost is sent again.
+// How the send went is not looked at: what is lost is sent again, so it
+// is queued for the sender thread rather than waited for (tx.tst).
 fn send(inout srv: Server, h: Head, flags: Word, seq: U32, d: [Piece; 2]) {
-    let f = Frame::send();
+    let f = tx::next(srv.tx); // a slot of the send ring
     let t = IHDR; // the TCP header
     let syn = builtin::band(flags, F_SYN) != 0;
     let ws = if syn { h.ws } else { None };
@@ -1071,7 +1073,7 @@ fn send(inout srv: Server, h: Head, flags: Word, seq: U32, d: [Piece; 2]) {
     let len = hl + n;
     let sum = f.sum(t, len, ip::ipv4::pseudo(srv.addr, h.raddr, TCP, len));
     f.put_n(t + CSUM, sum, 2);
-    let _ = ip::send(inout srv, h.mac, h.raddr, TCP, len);
+    ip::queue(inout srv, f, h.mac, h.raddr, TCP, len);
 }
 
 // Give connection `t` its first sequence number, from the clock: its

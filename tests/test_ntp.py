@@ -176,12 +176,12 @@ def test_ntpds_next_line_finds_a_new_logd(shell):
     # the two after it, 64 s apart, find nobody.
     out, fs = logged(
         shell,
-        "sleep 5000000\nps\nkill -9 7\nsleep 1300s\nps\n",
+        "sleep 5000000\nps\nkill -9 8\nsleep 1300s\nps\n",
         "/bin/ntpsd 3600\n/sbin/ntpd 10.0.0.2\n",
     )
     # init's child, not its thread, which ps gives no parent.
     before, after = re.findall(r"^ *(\d+) +0 .*\blogd$", out, re.M)
-    assert before == "7" and after != "7", out
+    assert before == "8" and after != "8", out
     first, second = texts(fs, "ntpd")
     assert re.fullmatch(STEPPED, first) and second == "ntpd: 10.0.0.2: no answer"
     assert "ntpd:" not in out, out

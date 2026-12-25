@@ -135,9 +135,9 @@ def test_integers_at_their_edges(shell):
     want += ["timeout_w 2^32 + 5 invalid argument", "timeout_w 5 1"]
     want += ["ping_w seq 65536 + 1 invalid argument"]
     want += ["ping_w wait 2^32 + 1 invalid argument"]
-    # The shell runs its programs from process 8; the child and the
+    # The shell runs its programs from process 9; the child and the
     # thread take the next free slots.
-    want += ["pid 8 thread 8 group 8", "in child 9 parent 8", "child 9", "tid 10 10"]
+    want += ["pid 9 thread 9 group 9", "in child 10 parent 9", "child 10", "tid 11 11"]
     # process's word twins: past an i32 is refused, or a failure.
     want += ["signal_w 2^32 + 15 invalid argument"]
     want += ["exit_w 2^32 code_w 4294967296", "exit_w 2^32 not signalled 1"]
@@ -188,9 +188,9 @@ def test_integers_at_their_edges(shell):
     want += ["user_by_uid_w root 1", "user_by_uid_w 2^32 none 1"]
     # A call's number and arguments reach the kernel whole (#241): getpid
     # answers whatever its argument, and a number past an i32 is no call.
-    want += ["call_w arg 2147483647 8", "call_w arg -2147483648 8"]
-    want += ["call_w arg 2147483648 8", "call_w arg -2147483649 8"]
-    want += ["call_w arg max 8", f"call_w number 2^32 + getpid {L['E_NOCALL']}"]
+    want += ["call_w arg 2147483647 9", "call_w arg -2147483648 9"]
+    want += ["call_w arg 2147483648 9", "call_w arg -2147483649 9"]
+    want += ["call_w arg max 9", f"call_w number 2^32 + getpid {L['E_NOCALL']}"]
     want += [f"call_w proc -5 {L['E_NOPROC']}"]
     # A server's version and its answer reach the other side whole.
     want += ["register_w 2^32 + 5 version 4294967301"]

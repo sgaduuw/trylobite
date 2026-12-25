@@ -1493,6 +1493,10 @@
                                           # half done
         .equ  IP_STACK_PAGES, 1           # and the IP server's, as the file
                                           # server's (servers/ipd/ipd.s, ip_main)
+        .equ  IP_SENDER_STACK, 729        # trytes of its sender thread's stack,
+                                          # from its heap (tryst/ipd/tx.tst):
+                                          # tools/server.py checks the thread's
+                                          # deepest chain of calls fits
         .equ  PCB_HEAP,   132             # pages of heap it has (brk), from leaf
                                           # entry PCB_IMAGE on: those entries say
                                           # which

@@ -265,8 +265,10 @@ def test_httpd_not_modified(shell):
 # bytes, more than all the memory free on it before httpd starts. The
 # shell in Tryst takes 10 pages less than the Rust one did, at 160: 147 was
 # the smallest of those tried that worked, and 145 failed (measured
-# 2026-12-23).
-SMALL_RAM_PAGES = L["P_PROG0"] + 150
+# 2026-12-23). ipd's send ring takes 4 more, its two windows, its sender's
+# stack and its record: 151 was the smallest that worked, and 150 failed
+# (measured 2026-12-25).
+SMALL_RAM_PAGES = L["P_PROG0"] + 154
 BIG = "".join(f"line {i:06d}\n" for i in range(34_000))
 
 
@@ -312,8 +314,18 @@ def test_httpd_answers_503_when_the_first_read_runs_out_of_memory(shell):
     assert '"GET /nomem HTTP/1.0" 503 20 ' in log, log
 
 
+# A file a client that leaves after a line cannot take all of: the
+# connection's rings, nc's and the pipe to head hold some of it before the
+# reset reaches httpd, so a file they could hold lets every write succeed
+# and nothing is cut. With 240,000 bytes httpd sent 176,661 to 215,919 of
+# them before the cut, and all of them with ipd's send ring (tryst/ipd/tx.tst),
+# which makes the server's end faster (measured 2026-12-25, rounds, 1 and
+# 3 harts). Three times the most seen, 720,000 bytes.
+CUT_FILE = "".join(f"line {i:06d}\n" for i in range(60_000))
+
+
 def test_httpd_serves_after_a_short_file(shell):
-    big = "".join(f"line {i:06d}\n" for i in range(20_000))  # 240,000 bytes
+    big = CUT_FILE
     disk = www_disk({**FILES, "big": big}, requests=[get("/big"), get("/")], blocks=200)
     # The first client reads one line, then head ends and nc with it,
     # closing the connection while httpd is still sending.
@@ -688,7 +700,7 @@ def test_httpd_survives_a_client_that_leaves(shell):
     # One worker. A client asks for a big file on a connection it means
     # to keep, reads a line and goes; the worker ends that connection,
     # logging what it sent, and answers the next client.
-    big = "".join(f"line {i:06d}\n" for i in range(20_000))  # 240,000 bytes
+    big = CUT_FILE
     requests = [get11("/big"), get11("/", headers="Connection: close\r\n")]
     disk = www_disk({**FILES, "big": big}, requests=requests, blocks=200)
     sends = (

@@ -2,12 +2,14 @@
 // Ethernet header on. Fields of more than one octet are big-endian, read
 // and written through tryst/octets.
 //
-// The server keeps three, each in a block window of its own, from the
-// window's first tryte, which starts a word: window 0 holds the frame
+// The server keeps its frames each in a block window of its own, from
+// the window's first tryte, which starts a word: window 0 holds the frame
 // being sent (`Frame::send()`), window 1 the one received
 // (`Frame::recv()`) and window 2 the datagrams UDP keeps
-// (`Frame::kept()`). ipd_main makes the three windows, and ends if it
-// cannot, before it serves; nothing touches a frame before that. A window
+// (`Frame::kept()`); windows 3 on are the send ring's slots
+// (`Frame::slot`, tx.tst), where TCP's frames wait for the sender thread.
+// ipd_main makes every window, and ends if it cannot, before it serves;
+// nothing touches a frame before that. A window
 // is a page, and every access here stays inside one: what comes off the
 // wire is looked at only at offsets its length has been checked to hold,
 // so the checks are never what stops a read, but they keep each access
@@ -81,7 +83,7 @@ impl Mac {
 }
 
 // A frame in one of the server's windows, by its first octet's address.
-// Its field is private, so a frame is one of the three below and nothing
+// Its field is private, so a frame is one of the windows below and nothing
 // else.
 #[derive(Copy, Clone)]
 pub struct Frame {
@@ -109,9 +111,16 @@ impl Frame {
         Frame { at: T0 + 2 * PAGE }
     }
 
+    // Slot `k` of the send ring, 0 to tx::SLOTS - 1, in window 3 + k
+    // (below NWIN, or ipd_main's
+    // window call for it fails, and the server ends before it serves).
+    pub fn slot(k: Word) -> Frame {
+        Frame { at: T0 + (3 + k) * PAGE }
+    }
+
     // The window's page of octets, to read.
     fn octets(self) -> [Tryte] from self {
-        // SAFETY: self is one of the three windows, made before any frame
+        // SAFETY: self is one of the windows, made before any frame
         // is touched (the module's head), each a page of mapped trytes
         // from its first, and no Tryst value is in them.
         unsafe { builtin::slice(self.at as *const Tryte, PAGE) }
@@ -363,14 +372,22 @@ pub fn copy(src: [Piece; 2], dst: [Piece; 2]) {
     }
 }
 
-// Put the first `n` octets of `Frame::send()` on the wire, through the
-// network server's descriptor, NET_FD, which init lets only the IP server
-// inherit, waiting until they have left: what the network server said
-// when it failed. In place, not sys.tst's, as heap.tst's brk is.
+// Put the first `n` octets of `Frame::send()` on the wire, waiting until
+// they have left (write): what the network server said when it failed.
 pub fn send(n: Word) -> Result[(), Word] {
+    write(Frame::send(), n)
+}
+
+// Put the first `n` octets of frame `f` on the wire, through the network
+// server's descriptor, NET_FD, which init lets only the IP server
+// inherit, waiting until they have left: what the network server said
+// when it failed. The server's thread sends window 0 so, and the sender
+// thread the ring's slots (tx.tst); the descriptor is the process's, so
+// either may. In place, not sys.tst's, as heap.tst's brk is.
+pub fn write(f: Frame, n: Word) -> Result[(), Word] {
     // SAFETY: the network server reads the frame through the kernel, which
     // checks the window's n trytes are the server's.
-    let r = unsafe { builtin::sys(SYS_IOCALL, NET_FD, IO_WRITE, Frame::send().addr(), n, 0) };
+    let r = unsafe { builtin::sys(SYS_IOCALL, NET_FD, IO_WRITE, f.addr(), n, 0) };
     if r < 0 { Err(r) } else { Ok(()) }
 }
 

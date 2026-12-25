@@ -39,6 +39,7 @@ use layout::E_NOROUTE;
 use octets::u32::U32;
 use sys;
 use tcp;
+use tx;
 use udp;
 
 // The protocols, one octet: ICMP, and UDP, the one a packet to everyone
@@ -85,16 +86,15 @@ pub fn route(srv: Server, addr: U32) -> Option[U32] {
     ipv4::hop(addr, srv.addr, srv.prefix, srv.gateway)
 }
 
-// Write `Frame::send()`'s Ethernet and IPv4 headers, without options: a
+// Write frame `f`'s Ethernet and IPv4 headers, without options: a
 // packet to `dst` at Ethernet address `to`, of protocol `proto`, carrying
 // the `len` octets that follow the header. ipv4::header lays them out in
 // a buffer here, which a test can read, and they go to the frame an octet
 // at a time, since a Frame's window takes nothing larger from outside it.
-fn head(inout srv: Server, to: Mac, dst: U32, proto: Word, len: Word) {
+fn head(inout srv: Server, f: Frame, to: Mac, dst: U32, proto: Word, len: Word) {
     let mut o: [Tryte; IHDR] = [0; IHDR];
     ipv4::header(inout o[..], to, srv.mac, srv.addr, dst, srv.ident, proto, len);
     srv.ident = ipv4::next_ident(srv.ident);
-    let f = Frame::send();
     for i in 0..IHDR {
         f.put(i, o[i] as Word);
     }
@@ -104,8 +104,15 @@ fn head(inout srv: Server, to: Mac, dst: U32, proto: Word, len: Word) {
 // `proto`, to `dst` by Ethernet address `to`: what the send said when it
 // failed.
 pub fn send(inout srv: Server, to: Mac, dst: U32, proto: Word, len: Word) -> Result[(), Word] {
-    head(inout srv, to, dst, proto, len);
+    head(inout srv, Frame::send(), to, dst, proto, len);
     frame::send(IHDR + len)
+}
+
+// The same for the `len` octets at IHDR in `f`, a slot tx::next gave:
+// queued for the sender thread, not waited for (tx.tst).
+pub fn queue(inout srv: Server, f: Frame, to: Mac, dst: U32, proto: Word, len: Word) {
+    head(inout srv, f, to, dst, proto, len);
+    tx::put(srv.tx, IHDR + len);
 }
 
 // The frame received, of `len` octets, is IPv4, HDR of them at least.
@@ -287,7 +294,7 @@ fn echo(inout srv: Server, to: Mac) {
     if let Some(q) = srv.ping {
         q.arp = false;
     }
-    head(inout srv, to, p.target, ICMP, CDATA + DATA);
+    head(inout srv, f, to, p.target, ICMP, CDATA + DATA);
     if let Some(q) = srv.ping {
         q.start = Time::now().low;
     }

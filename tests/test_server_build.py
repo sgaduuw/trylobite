@@ -203,12 +203,24 @@ ip$table:
 """
 
 
+def sender(depth: int) -> str:
+    """ipd's sender thread's entry (tryst/ipd/tx.tst), taking depth trytes
+    of stack: every section of ipd has one, which the walk checks."""
+    return f"""
+# fn sender, x.tst:5
+ip$sender:
+        addi  sp, sp, -{depth}
+        addi  sp, sp, {depth}
+        ret
+"""
+
+
 def test_a_call_through_a_pointer_counts_against_the_stack():
     ipd = server.SERVERS["ipd"]
     stack = server.stack_budget(ipd)
     with pytest.raises(BuildError):
-        server.check_stack(through_a_pointer(stack + 3), ipd)
-    assert server.check_stack(through_a_pointer(stack), ipd) == stack
+        server.check_stack(through_a_pointer(stack + 3) + sender(3), ipd)
+    assert server.check_stack(through_a_pointer(stack) + sender(3), ipd) == stack
     # Any entry of a table's line, not only its first.
     shallow = (
         through_a_pointer(stack + 3).replace(
@@ -216,9 +228,23 @@ def test_a_call_through_a_pointer_counts_against_the_stack():
             ".tryte (ip$h) % 256, (ip$h) / 256 % 256, (ip$g) % 256,",
         )
         + "\n# fn h, x.tst:4\nip$h:\n        ret\n"
+        + sender(3)
     )
     with pytest.raises(BuildError):
         server.check_stack(shallow, ipd)
+
+
+def test_the_sender_thread_must_fit_its_own_stack():
+    # Its stack is IP_SENDER_STACK trytes from ipd's heap, far less than
+    # the first thread's, so it is checked against that, not the first's.
+    ipd = server.SERVERS["ipd"]
+    ((_, symbol),) = ipd.threads
+    room = server.thread_budget(ipd, symbol)
+    assert room < server.stack_budget(ipd)  # precondition: a budget of its own
+    shallow = through_a_pointer(server.stack_budget(ipd))
+    assert server.check_stack(shallow + sender(room), ipd) > 0
+    with pytest.raises(BuildError, match="thread ip\\$sender"):
+        server.check_stack(shallow + sender(room + 3), ipd)
 
 
 def test_the_disk_server_builds_from_a_root_of_its_own(tmp_path):

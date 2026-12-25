@@ -69,6 +69,25 @@ ip_sys2:
         sw    a2, 3(t0)
         ret
 
+# ip_thread(arg, stack): SYS_THREAD at ip_tentry, with sp at stack and
+# a0 arg, and tp 0: the thread's number, or why not. ip_tentry calls the
+# section's sender (lib.tst), which never returns; if it did, the thread
+# would end alone, as trystd's lib/tryst-thread.s does.
+ip_thread:
+        mv    a3, a0
+        mv    a2, a1
+        la    a1, ip_tentry
+        li    a4, 0
+        li    a0, SYS_THREAD
+        sys
+        ret
+ip_tentry:
+        call  ip$sender
+        mv    a1, a0
+        li    a0, SYS_TEXIT
+        sys
+1:      j     1b                       # it never returns here
+
 # ip_now(out): the clock, read high, low, high until the high word held,
 # so that the two agree: the low word at out, the high one at out + 3.
 ip_now:

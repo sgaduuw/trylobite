@@ -69,6 +69,10 @@ class TrystServer:
     # The stack pages below its own that the server maps at boot
     # (include/layout.s), or None: it has its image's first page alone.
     stack_pages_symbol: str | None
+    # The server's other threads: where each starts, as the output names it,
+    # and the include/layout.s symbol for the trytes of stack the server
+    # gives it, which its deepest chain of calls must fit.
+    threads: tuple[tuple[str, str], ...] = ()
 
 
 # Each server keeps its assembly and its compiled code in its directory of
@@ -173,6 +177,7 @@ SERVERS: dict[str, TrystServer] = {
         asm=(SERVERS_DIR / "ipd" / "ipd.s",),
         recursive={},
         stack_pages_symbol="IP_STACK_PAGES",
+        threads=(("ip$sender", "IP_SENDER_STACK"),),  # tryst/ipd/tx.tst
     ),
 }
 
@@ -199,6 +204,13 @@ def stack_budget(server: TrystServer) -> int:
     return 9840 + pages * fs.PAGE - leaf
 
 
+def thread_budget(server: TrystServer, symbol: str) -> int:
+    """The trytes of stack one of the server's other threads has for the
+    section's frames: its stack (symbol, include/layout.s), less what the
+    host's deepest leaf takes, as for the first thread."""
+    return fs.L[symbol] - asm_leaf([p.read_text() for p in server.asm])
+
+
 def check_stack(text: str, server: TrystServer) -> int:
     """The section's deepest chain of calls, in trytes; a BuildError
     naming it if it could take more stack than the server has."""
@@ -211,6 +223,16 @@ def check_stack(text: str, server: TrystServer) -> int:
             f"{server.name} may take {depth} trytes of stack, more than "
             f"{budget}: {' -> '.join(chain)}"
         )
+    for entry, symbol in server.threads:
+        got, path = stack_depth(
+            text, [entry], server.asm, server.recursive, server.name
+        )
+        room = thread_budget(server, symbol)
+        if got > room:
+            raise BuildError(
+                f"{server.name}'s thread {entry} may take {got} trytes of "
+                f"stack, more than {room}: {' -> '.join(path)}"
+            )
     return depth
 
 

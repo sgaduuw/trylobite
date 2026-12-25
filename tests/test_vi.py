@@ -214,17 +214,17 @@ def test_input_ending_where_nothing_can_be_saved(shell):
 
 
 def signalled(shell, keys: str, *signals: str, notes: str = NOTES):
-    """vi, process 11, waiting for a key on a pipe that stays open after
+    """vi, process 12, waiting for a key on a pipe that stays open after
     keys, gets signals; its output up to its end, and the filesystem."""
-    kills = "sleep 4000000\n" + "".join(f"kill -{s} 11\n" for s in signals)
+    kills = "sleep 4000000\n" + "".join(f"kill -{s} 12\n" for s in signals)
     typed = "sh /kills &\r"
     typed += f"sh -c 'echo {keys}; sleep 9000000' | vi notes\rexit\r"
     disk = bin_disk(notes=notes, kills=kills)
     result = run_image(shell, input=typed, disk=disk, max_steps=80_000_000)
-    before, ended, _ = result.after_boot.partition("process 11 exited with code ")
+    before, ended, _ = result.after_boot.partition("process 12 exited with code ")
     assert ended, result.console
     # The signal ended it, not the pipe, which its writer still held.
-    assert "process 13 exited" not in before, before
+    assert "process 14 exited" not in before, before
     return before, Filesystem.load(disk[0])
 
 

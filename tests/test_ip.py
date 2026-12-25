@@ -568,7 +568,7 @@ def test_a_datagram_reaches_the_process_on_its_port():
 """
     result = run(init, "        .gp   USER_GP\n" + child)
     assert result.code_of(0) == 0, result.console
-    assert result.code_of(3) == 5000 * 100 + 6 + 7, result.console
+    assert result.code_of(4) == 5000 * 100 + 6 + 7, result.console
     assert "ternary" in result.console
 
 
@@ -682,7 +682,7 @@ def test_a_waiting_receive_that_cannot_copy_out_keeps_the_datagram():
 """
     result = run(init, "        .gp   USER_GP\n" + child)
     assert result.code_of(0) == 0, result.console
-    assert result.code_of(3) == (6 + 7) * 1000 + L["E_FAULT"], result.console
+    assert result.code_of(4) == (6 + 7) * 1000 + L["E_FAULT"], result.console
 
 
 def test_udp_calls_refuse_what_cannot_be_done():
@@ -1111,18 +1111,20 @@ def test_a_stream_longer_than_the_buffers_arrives_whole_and_in_order(pause):
     result = run(init, child, max_steps=100_000_000)
     assert result.code_of(0) == SENT, result.console
     weighted = sum((i % 251) * (i + 1) for i in range(SENT))
-    assert result.code_of(3) == weighted, result.console
+    assert result.code_of(4) == weighted, result.console
 
 
 def test_a_listener_that_ends_resets_what_it_did_not_accept():
     # Program 1 listens and exits without accepting: the connection init
-    # made to it is reset, and init's read says so.
+    # made to it is reset, and init's read says so. Init tells it when the
+    # connection is made (SYS_NOTIFY), rather than the child waiting a
+    # number of rounds for it: how long a connect takes moves with ipd
+    # (a fixed 30,000 stopped being enough on 1 hart with its send ring).
     child = f"""
         .gp   USER_GP
         {ip_call("IP_LISTEN", 9000, 0)}
-        li    s1, 30000                # time for init to connect
-1:      addi  s1, s1, -1
-        bnez  s1, 1b
+        li    a0, SYS_RECEIVE          # until init says it has connected
+        sys
         li    a1, 0
         li    a0, SYS_EXIT
         sys
@@ -1132,7 +1134,11 @@ def test_a_listener_that_ends_resets_what_it_did_not_accept():
         li    a0, SYS_SPAWN
         li    a1, 1
         sys
+        mv    s2, a0                   # the child
         {connect_retrying(9000)}
+        mv    a1, s2
+        li    a0, SYS_NOTIFY
+        sys
         {io("SYS_READ", "s1")}
         mv    a1, a0
         li    a0, SYS_EXIT
@@ -1780,8 +1786,12 @@ def ipd_pages() -> str:
 
 def connect_and_close() -> str:
     """A connection to our own port 9000, accepted, then closed both
-    ways; the ping after it comes back only once both ends are gone, as
-    the loopback link gives frames back in the order they went."""
+    ways, then a ping. The ping is no barrier for TCP: its frame leaves
+    from the IP server's own thread and TCP's from its sender's
+    (tryst/ipd/tx.tst), and the network server takes the two in turn, so
+    the last segments may still be on their way when it comes back. The
+    next connect's SYN is queued behind them, so a loop of these still
+    opens each connection after the last has closed."""
     return f"""
         {ip_call("IP_CONNECT", OURS, 9000)}
         mv    s1, a0
