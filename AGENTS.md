@@ -140,7 +140,7 @@ pipe.
   (itself for a process): reach those through `Proc::space()`
   (`mem::user_at`, `desc.tst`, `brk`, `window`), never the thread's own
   record, whose page fields are empty. A process's pages go back only
-  after its last thread (`PCB_THREADS`), which `rk_release` and
+  after its last thread (`PCB_THREADS`), which `wait::release` and
   `thread::end` see to (docs/kernel.md, Threads). In trystd, `tp`
   points at each thread's own six words (`lib/rust-sys.s`, `syscall`;
   a signal handler gets six more of its own, `signal_words`), and
@@ -496,8 +496,7 @@ pipe.
   work out indices and offsets in `i32` (`Proc::of`, `Proc::pid`). A word known to be small, such
   as a state, is read with `word::load_small_at` (`detrytus.lw32`) and
   compared as an `i32` (`Proc::is`); loops over the table walk
-  pointers, without wrapping (`Proc::table`). Name strings are trytes, not
-  bytes (`trytes.rs`). Prefer plain loops to `flat_map` on hot or
+  pointers, without wrapping (`Proc::table`). Prefer plain loops to `flat_map` on hot or
   step-counted paths: it is right, but keeps the inner iterator's
   state in memory (`docs/decisions/2026-11-28-flat-map-was-slow-not-wrong.md`).
   The crate is built with `opt-level = "z"`: the kernel's code
