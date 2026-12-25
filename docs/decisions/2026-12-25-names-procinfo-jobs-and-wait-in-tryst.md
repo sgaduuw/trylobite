@@ -30,6 +30,12 @@ less late. In the Rust both handlers ran 4,845 ticks after their time. Now it
 is 4,849 at boot and 4,844 past +H27, by where in the loop of yields the time
 comes. The test allows a difference either way, as long as neither is early.
 
+**Two more tests knew how slow the Rust was.** One tells whether init waited out
+its three seconds by the steps of a run, most of which are its 300 `killpg`
+calls, now 3,385 steps cheaper each. The wait is shorter by what they save, some
+19%, and still over three seconds. The other knew who can still be ready at
+`top`'s first screen, which now comes before the console server is done.
+
 **The rules were tested before the port.** The Rust was broken in 179 ways,
 one at a time. What no test noticed and a program can see has a test now:
 above all what `waitpid` says of stops (each once, to one waiting thread, and
@@ -58,7 +64,8 @@ with their page. No program can see the rest:
 
 The Tryst was then broken in 209 ways. Two breaks more got a test: a stop is
 told to one of the threads that wait, and a number far outside the table is
-nobody's. An alarm for a time whose low word is 0 could also ring a tick late.
+nobody's. One more shows nowhere: an alarm for a time whose low word is 0
+ringing a tick late.
 
 **Measured** on one hart, in steps:
 
