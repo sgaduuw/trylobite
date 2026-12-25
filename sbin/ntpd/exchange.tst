@@ -2,6 +2,7 @@
 
 use layout::E_TIMEDOUT;
 use octets::field;
+use octets::u32::SIZE;
 use octets::u32::U32;
 use octets::u32::low;
 use trystd::error;
@@ -27,7 +28,6 @@ const STAMP: Word = 8;
 // Seconds from 1900-01-01, where NTP counts from, to 1970-01-01.
 const NTP_UNIX: Word = 2208988800;
 const TWO_31: Word = 2147483648;
-const TWO_32: Word = 4294967296;
 const MICROS: Word = 1000000;
 
 // Why a server gave no time.
@@ -131,10 +131,8 @@ fn sample(p: [Tryte], asked: DWord, back: DWord) -> Result[Sample, Trouble] {
     }
     let came = stamp(p, RECEIVE);
     let left = stamp(p, TRANSMIT);
-    let mut id: [Tryte; 4] = [0; 4];
-    for i in id[..].indices() {
-        id[i] = p[REFERENCE + i];
-    }
+    let id: [Tryte; 4] =
+        [p[REFERENCE], p[REFERENCE + 1], p[REFERENCE + 2], p[REFERENCE + 3]];
     Ok(Sample {
         offset: ((came - asked) + (left - back)) / 2,
         delay: (back - asked) - (left - came),
@@ -160,8 +158,8 @@ fn put_stamp(inout p: [Tryte], at: Word, us: DWord) {
 // 4330, section 3), which holds until 2104.
 fn stamp(p: [Tryte], at: Word) -> DWord {
     let secs = field::get_n(p, at, 4).word();
-    let since = (if secs < TWO_31 { secs + TWO_32 } else { secs }) - NTP_UNIX;
+    let since = (if secs < TWO_31 { secs + SIZE } else { secs }) - NTP_UNIX;
     // The fraction's µs, rounded down.
-    let part = field::get_n(p, at + 4, 4).word() as DWord * MICROS as DWord / TWO_32 as DWord;
+    let part = field::get_n(p, at + 4, 4).word() as DWord * MICROS as DWord / SIZE as DWord;
     since as DWord * MICROS as DWord + part
 }

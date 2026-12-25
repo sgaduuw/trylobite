@@ -148,11 +148,7 @@ fn keep(inout client: Client) -> Word {
         let wait = match got {
             Ok(lease) => {
                 let address = lease.config.address;
-                let changed = match held {
-                    Some(h) => h != address,
-                    None => true,
-                };
-                if lease.set().is_ok() && changed {
+                if lease.set().is_ok() && held != Some(address) {
                     lease.say("dhcp: ");
                 }
                 held = Some(address);
@@ -347,12 +343,4 @@ fn option(inout m: Vec[Tryte], code: Word, a: Address) {
 }
 
 // How many of the bits of `n` are 1.
-fn ones(n: Word) -> Word {
-    let mut left = n;
-    let mut count = 0;
-    while left > 0 {
-        count += left % 2;
-        left = left / 2;
-    }
-    count
-}
+fn ones(n: Word) -> Word { if n == 0 { 0 } else { n % 2 + ones(n / 2) } }

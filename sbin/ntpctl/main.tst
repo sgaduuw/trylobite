@@ -187,12 +187,8 @@ fn number(s: [Tryte]) -> DWord {
     if negative { -n } else { n }
 }
 
-// `number`, as a word: 0 past one.
-fn whole(s: [Tryte]) -> Word {
-    let n = number(s);
-    let word = n as Word;
-    if word as DWord == n { word } else { 0 }
-}
+// The same, as a word: 0 past one.
+fn whole(s: [Tryte]) -> Word { parse_word(s).unwrap_or(0) }
 
 // How long ago, in the largest unit that fits, as ntpq: 42s, 17m, 3h, 2d.
 struct Ago { secs: Word }

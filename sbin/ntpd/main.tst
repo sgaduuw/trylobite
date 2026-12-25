@@ -82,9 +82,8 @@ fn once(inout ntp: Ntp, mode: Mode) -> Word {
     for s in ntp.sources[..] {
         let name = Name { server: ntp.server, address: s.address };
         match s.last {
-            Ok(_) => {
+            Ok(x) => {
                 if mode == Mode::Show {
-                    let x = s.good.unwrap();
                     let mut out = Out::to(io::STDOUT);
                     write(inout out, "{}: offset {} s, ", name, Secs { us: x.offset });
                     write(inout out, "delay {} s, stratum {}", Secs { us: x.delay }, x.stratum);
@@ -124,11 +123,7 @@ fn cannot_set(code: Word) -> Word {
 // log is opened for each, there being few: no wait for logd at boot, and
 // one started again is found. Closing it ends the line.
 fn tell(line: [Tryte]) {
-    let said = match log::open("ntpd") {
-        Ok(log) => io::write_all(log.fd(), line),
-        Err(e) => Err(e),
-    };
-    if said.is_err() {
+    if log::open("ntpd").and_then(fn(log) io::write_all(log.fd(), line)).is_err() {
         io::eprint(line);
     }
 }
@@ -140,10 +135,7 @@ fn daemon(inout ntp: Ntp) -> Word {
     let serving = ipc::register("ntp\0", NTP_PROTOCOL).is_ok();
     let mut failures = 0;
     loop {
-        let answered = match ntp.resolve() {
-            Ok(_) => ntp.round(),
-            Err(e) => Err(e),
-        };
+        let answered = ntp.resolve().and_then(fn(_) ntp.round());
         ntp.poll = match answered {
             Ok(i) => {
                 let offset = ntp.sources[i].good.unwrap().offset;
@@ -199,7 +191,7 @@ struct Source {
     address: Address,
     reach: Word, // the last 8 rounds as 8 bits, the newest lowest: 1 for an answer
     when: Word, // its last answer, if there is one
-    last: Result[(), Trouble], // how its last round went
+    last: Result[Sample, Trouble], // how its last round went
     good: Option[Sample], // its last answer
     selected: bool, // its offset set the clock last
 }
@@ -209,14 +201,11 @@ impl Source {
     fn hear(inout self, got: Result[Sample, Trouble]) {
         self.reach = self.reach * 2 % 256;
         self.selected = false;
-        match got {
-            Ok(sample) => {
-                self.reach += 1;
-                self.when = time::uptime();
-                self.good = Some(sample);
-                self.last = Ok(());
-            }
-            Err(e) => self.last = Err(e),
+        self.last = got;
+        if let Ok(sample) = got {
+            self.reach += 1;
+            self.when = time::uptime();
+            self.good = Some(sample);
         }
     }
 }
@@ -245,11 +234,7 @@ impl Ntp {
             return Ok(());
         }
         let found = match Address::parse(self.server) {
-            Some(a) => {
-                let mut one: Vec[Address] = Vec::new();
-                one.push(a);
-                one
-            }
+            Some(a) => Vec::of([a][..]),
             None => names::lookup(self.server).map_err(fn(e) Trouble::Name(e))?,
         };
         self.sources = Vec::new();
@@ -258,7 +243,7 @@ impl Ntp {
                 address: a,
                 reach: 0,
                 when: 0,
-                last: Ok(()),
+                last: Err(Trouble::NoAnswer),
                 good: None,
                 selected: false,
             });
@@ -270,16 +255,14 @@ impl Ntp {
     // round trip), or the last trouble if none answered.
     fn round(inout self) -> Result[Word, Trouble] {
         let mut best: Option[Word] = None;
-        let mut shortest: DWord = 0;
         let mut trouble = Trouble::NoAnswer;
         for i in self.sources[..].indices() {
             let got = exchange::ask(self.sources[i].address);
             self.sources[i].hear(got);
             match got {
                 Ok(sample) => {
-                    if best.is_none() || sample.delay < shortest {
+                    if best.is_none_or(fn(b) sample.delay < self.sources[b].good.unwrap().delay) {
                         best = Some(i);
-                        shortest = sample.delay;
                     }
                 }
                 Err(e) => trouble = e,

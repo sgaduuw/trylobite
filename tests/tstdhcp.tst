@@ -4,7 +4,7 @@
 // message type's, 53 1 TYPE. FLAGS, `-` for none, is letters: an answer
 // `x` to another transaction, `m` to another machine, `c` without the
 // cookie, `r` that is a request, `s` cut before the options, `p` from
-// another port, `n` that refuses a REQUEST. With `v` it says of each message
+// another port. With `v` it says of each message
 // its length, the address it is from and its options, on a line. It ends once
 // nothing has come for IDLE ticks.
 
@@ -33,7 +33,7 @@ pub fn run(argc: Word, argv: Word) -> Word {
             say(got.data());
         }
         let asked = got.data()[OPTIONS + 2] as Word;
-        let kind = if asked == 1 { 2 } else if has('n') { 6 } else { 5 };
+        let kind = if asked == 1 { 2 } else { 5 };
         let mut m = Vec::of(got.data()[..OPTIONS]);
         m[0] = if has('r') { 1 } else { 2 };
         offered.put(inout m[..], 16);
