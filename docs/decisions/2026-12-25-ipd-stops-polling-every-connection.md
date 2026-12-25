@@ -18,14 +18,8 @@ connection that is not `Free`. Only `alloc` makes a connection live, and it
 raises `top`. After stepping, `lower` drops it past freed connections at the
 end. `serve`, `timers` and `Tcp::earliest` walk `0..top`.
 
-**rearm skips an unchanged alarm.** `Server.armed` is the deadline the kernel
-holds for ipd, or None. A NOTE_ALARM clears it, since the kernel cleared the
-alarm when it rang. When the earliest deadline equals `armed`, rearm makes no
-call. Between a ring and its notice rearm may skip the call or set a new
-alarm, and it never leaves a deadline without one.
-
 **Measured**, on coruscant with detrytus e096a4c (steps per request, a long
-run less a short one):
+run less a short one; the measured build also skipped unchanged alarms):
 
 | | before | after |
 |---|---:|---:|
@@ -34,9 +28,9 @@ run less a short one):
 | whole system, small | 220,459 | 204,967 (−7%) |
 | whole system, big4 | 3,139,323 | 2,688,633 (−14%) |
 
-Almost all of it came from the first two changes. The alarm skip saved next
-to nothing, because kernel steps per request barely moved. It stays because
-it is correct and costs one field.
+**No alarm skip.** The measured build also left out `sys::alarm` when the
+deadline had not changed. Kernel steps per request barely moved with it, so
+it was dropped: the saving is in the two changes above.
 
 **Left for later.** `held::serve` and `Calls::earliest` still walk all 243
 slots before each receive, now about 16% of ipd on big4. A compact index of
