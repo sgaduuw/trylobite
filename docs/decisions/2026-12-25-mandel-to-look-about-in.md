@@ -33,9 +33,9 @@ boot's, one hart:
 | four, on the small copy at −1.75 | 5.54 | 5.35 |
 
 Watching for z to come back to an earlier value would know every part,
-but cost more than it saved in four views of these five (the fifth, more
-steps after a zoom, went from 15.88 to 10.66, where the formulas gave
-2.66).
+but cost more than it saved in these four views when an earlier version
+was measured. It did help with more steps after a zoom, from 15.88 to
+10.66, where the formulas gave 2.66.
 
 **Ctrl-C stays a signal**, where `less` and `vi` make it a key. Keys are
 read only between pictures, and one of the small copy with the most steps
@@ -43,5 +43,5 @@ takes tens of millions of steps. So Ctrl-C, Ctrl-Z and `SIGTERM` close
 the input (`signal::end_input`), which `mandel` looks at after each row.
 
 `tests/test_mandel.py` draws each picture in `tests/ternary_float.py`'s
-model, to the closest zoom. The program is 5,700 trytes; `rmandel` was
+model, to the closest zoom. The program is 5,703 trytes; `rmandel` was
 5,860.

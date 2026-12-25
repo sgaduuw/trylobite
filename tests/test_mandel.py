@@ -158,6 +158,11 @@ def test_the_other_keys(shell):
     assert shown[0] == shown[-1] == first  # - goes no further out
 
 
+def test_0_brings_the_cursor_back(shell):
+    *_, again = screens(run(shell, "mandel\rlllljj0q"))
+    assert again[2] == [(6, 21)]
+
+
 def test_the_end_of_the_input(shell):
     assert run(shell, "mandel\r").endswith("\x1b[?1049l$ \n")
 
@@ -203,6 +208,23 @@ def test_the_cursor_stays_on_the_picture(shell):
     assert at[9] == (3, 1) and at[14] == (1, 1)
     assert at[26] == (1, 10) and at[33] == (4, 10)
     assert at[34] == at[33]  # x does nothing
+
+
+def test_ctrl_c_with_no_foreground(shell):
+    # less leaves the console to nobody, and a script gives it to no one
+    # after it: Ctrl-C is then a key.
+    script = "step 1000000\ninput sh s\\n\nstep 3000000\ninput q\nstep 3000000\n"
+    script += "input \x03\nstep 2000000\ninput hello\\n\nstep 2000000\neof\ncontinue\n"
+    out = debug_session(shell, script, disk=bin_disk(s="less n\nmandel\n", n="a\n"))
+    assert "hello from" in out.split("\x1b[?1049l")[-1]
+
+
+def test_sigterm_gives_the_page_back(shell):
+    script = "step 1000000\ninput mandel &\\n\nstep 3000000\n"
+    script += "input kill %1\\n\nstep 2000000\ninput fg\\n\nstep 2000000\n"
+    script += "input hello\\n\nstep 2000000\neof\ncontinue\n"
+    out = debug_session(shell, script, disk=bin_disk())
+    assert "hello from" in out.split("\x1b[?1049l")[1]
 
 
 def test_without_the_console_the_first_picture_is_text(shell):

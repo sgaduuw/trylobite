@@ -32,6 +32,7 @@ use layout::SIGTSTP;
 use trystd::env;
 use trystd::io;
 use trystd::keys::CR;
+use trystd::keys::CTRL_C;
 use trystd::keys::CTRL_H;
 use trystd::keys::DOWN;
 use trystd::keys::ESC;
@@ -147,7 +148,8 @@ impl Screen {
                 self.view = START;
                 self.to_middle();
             }
-            'q' | 'Q' => return Next::Quit,
+            // Ctrl-C is a key when the console has no foreground.
+            'q' | 'Q' | CTRL_C => return Next::Quit,
             _ => return Next::Point,
         }
         Next::Draw
