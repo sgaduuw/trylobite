@@ -49,9 +49,10 @@ TRYST_OUT = ROOT / "kernel" / "kernel-tryst.s"
 # The kernel's assembly: what calls the compiled code, and what it calls.
 ASSEMBLY = sorted({*(ROOT / "kernel").glob("*.s")} - {OUT, TRYST_OUT})
 # A signal that stops a process sends its parent SIGCHLD, which stops
-# nobody: post is entered twice at most. By part of the crate's symbols,
-# which carry a hash.
-BOUNDS: stack.Bounds = {("6signal4post", "6signal6act_on", "6signal4stop"): 2}
+# nobody: post is entered twice at most, whether the Rust or the Tryst
+# (signal.tst) calls it. By part of the crate's symbols, which carry a hash.
+STOPPING = ("6signal4post", "6signal6act_on", "6signal4stop", "rk_post")
+BOUNDS: stack.Bounds = {(*STOPPING, "k$signal.post", "k$jobs.stopped", "k$stopped"): 2}
 
 
 def work_dir() -> Path:

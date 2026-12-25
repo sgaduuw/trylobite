@@ -160,6 +160,12 @@ pub fn set_driver(src: Word, w: Word) {
     }
 }
 
+// The server names' first record's address (names.tst).
+pub fn names_at() -> Word {
+    // SAFETY: only its address.
+    unsafe { builtin::addr(globals::names) as Word }
+}
+
 // The process table's address: NPROC records.
 pub fn procs_at() -> Word {
     // SAFETY: a word of kernel/data.s, under the kernel lock.

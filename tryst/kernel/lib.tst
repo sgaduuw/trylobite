@@ -16,12 +16,18 @@ mod devices;
 mod globals;
 mod harts;
 mod info;
+mod jobs;
 mod kdata;
 mod mem;
+mod names;
 mod proc;
+mod procinfo;
 mod sched;
+mod signal;
+mod wait;
 mod word;
 
+use layout::PATH_MAX;
 use layout::PCB_A0;
 use proc::Proc;
 
@@ -52,21 +58,6 @@ pub fn enqueue(p: Word) {
 // the sleepers' list (the Rust's mm::claim).
 pub fn unlist(p: Word) {
     sched::unlist(Proc::at(p))
-}
-
-// Process `p` sleeps until the time in its saved a1 and a2 (the Rust's
-// sleep). The time stays in the record: a word of it can be any number,
-// which may not cross.
-pub fn sleeps(p: Word) {
-    let p = Proc::at(p);
-    sched::sleeps_until(p, p.until())
-}
-
-// Process `p` has an alarm set, for the time in PCB_ALARM and PCB_ALARMH
-// (the Rust's alarm).
-pub fn alarmed(p: Word) {
-    let p = Proc::at(p);
-    sched::sleeps_until(p, p.alarm())
 }
 
 // A stage of the shutdown begins, which has DOWN_WAIT ticks (the Rust's
@@ -106,6 +97,38 @@ pub fn drv_ended(p: Word) {
     devices::ended(Proc::at(p))
 }
 
+// Process `p` has ended and its pages are free (the Rust's rk_release).
+pub fn bury(p: Word) {
+    wait::bury(Proc::at(p))
+}
+
+// Thread `pid` has ended: any names it registered go (the Rust's thread.rs).
+pub fn names_ended(pid: Word) {
+    names::ended(pid)
+}
+
+// Whether process `p` drives a device (the Rust's mm.rs, phys).
+pub fn drives_any(p: Word) -> Word {
+    if wait::drives_any(Proc::at(p)) { 1 } else { 0 }
+}
+
+// Process `c`, new, joins the group process `par` chose (the Rust's
+// signal.rs, at spawn).
+pub fn join_group(c: Word, par: Word) {
+    jobs::join(Proc::at(c), Proc::at(par))
+}
+
+// Process `c` has just stopped (the Rust's signal.rs).
+pub fn stopped(c: Word) {
+    jobs::stopped(Proc::at(c))
+}
+
+// Name process `p` after the string at `at`, a buffer of PATH_MAX + 1 trytes
+// in the kernel's memory (the Rust's mm.rs, at spawn).
+pub fn set_name(p: Word, at: Word) {
+    procinfo::set_name(Proc::at(p), at, PATH_MAX + 1)
+}
+
 // The system calls. Each leaves its result, which may be below 0, in the
 // caller's saved a0 (the Rust's syscall.rs calls these).
 
@@ -132,4 +155,68 @@ pub fn sys_info(p: Word) {
 pub fn sys_hartinfo(p: Word) {
     let p = Proc::at(p);
     p.set(PCB_A0, info::hartinfo(p))
+}
+
+pub fn sys_register(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, names::register(p))
+}
+
+pub fn sys_proc(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, procinfo::info(p))
+}
+
+pub fn sys_name(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, procinfo::name(p))
+}
+
+pub fn sys_alarm(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, procinfo::alarm(p))
+}
+
+pub fn sys_kill(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, wait::kill(p))
+}
+
+pub fn sys_setpgrp(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, jobs::setpgrp(p))
+}
+
+pub fn sys_getpgrp(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, jobs::getpgrp(p))
+}
+
+pub fn sys_killpg(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, jobs::killpg(p))
+}
+
+pub fn sys_orphaned(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, jobs::group_orphaned(p))
+}
+
+// These may block instead: 1 if the caller does, and another process is to
+// run, else 0. They leave their results, a1 among them, in its record.
+
+pub fn sys_lookup(p: Word) -> Word {
+    if names::lookup(Proc::at(p)) { 1 } else { 0 }
+}
+
+pub fn sys_sleep(p: Word) -> Word {
+    if procinfo::sleep(Proc::at(p)) { 1 } else { 0 }
+}
+
+pub fn sys_wait(p: Word) -> Word {
+    if wait::wait(Proc::at(p)) { 1 } else { 0 }
+}
+
+pub fn sys_waitpid(p: Word) -> Word {
+    if wait::waitpid(Proc::at(p)) { 1 } else { 0 }
 }

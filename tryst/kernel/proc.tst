@@ -8,19 +8,29 @@ use layout::PCB_A1;
 use layout::PCB_A2;
 use layout::PCB_ALARM;
 use layout::PCB_ALARMH;
+use layout::PCB_HELD;
 use layout::PCB_PENDING;
 use layout::PCB_RETRY;
 use layout::PCB_SIZE;
 use layout::PCB_SPACE;
 use layout::PCB_STATE;
+use layout::PCB_STOP;
 use layout::ST_CALL;
+use layout::ST_EXITED;
 use layout::ST_READY;
 use layout::ST_RECEIVE;
+use layout::ST_ZOMBIE;
 use sched;
 use word::Time;
 use word::load;
 use word::store;
 use word::store_tryte;
+
+// Whether `w` is a process number, a slot's: what a register or user memory
+// holds may be any word.
+pub fn is_pid(w: Word) -> bool {
+    w >= 0 && w < NPROC
+}
 
 // A process's record.
 #[derive(Copy, Clone, Eq)]
@@ -39,8 +49,18 @@ impl Proc {
     // Process `pid`'s record. A number from a register or user memory is
     // checked first: one outside 0..NPROC would name other memory.
     pub fn of(pid: Word) -> Proc {
-        debug_assert(pid >= 0 && pid < NPROC);
+        debug_assert(is_pid(pid));
         Proc { at: kdata::procs_at() + pid * PCB_SIZE }
+    }
+
+    // Process `pid`'s record if there is one and it is alive, for any word.
+    pub fn alive(pid: Word) -> Option[Proc] {
+        if is_pid(pid) && Proc::of(pid).is_alive() { Some(Proc::of(pid)) } else { None }
+    }
+
+    // Neither a free slot nor ended.
+    pub fn is_alive(self) -> bool {
+        self.state() != ST_EXITED && self.state() != ST_ZOMBIE
     }
 
     // The address just past the process table. To walk the table, from
@@ -66,6 +86,17 @@ impl Proc {
     // itself, or for a thread the process that started it.
     pub fn space(self) -> Proc {
         Proc::of(self.get(PCB_SPACE))
+    }
+
+    // Whether it is a thread: a slot running in another's space.
+    pub fn is_thread(self) -> bool {
+        self.space() != self
+    }
+
+    // Whether the process may not run now: stopped, or held since it started
+    // (the Rust's signal.rs has the same, for its callers).
+    pub fn halted(self) -> bool {
+        self.get(PCB_STOP) != 0 || self.get(PCB_HELD) != 0
     }
 
     // The record's PCB_ word at `field`.
@@ -97,10 +128,14 @@ impl Proc {
     }
 
     // No alarm is both words 0, never a time it waits for: every time at or
-    // below 1 has come once the kernel runs, and the Rust's set_alarm keeps
-    // 0 as 1.
+    // below 1 has come once the kernel runs, and set_alarm keeps 0 as 1.
     pub fn has_alarm(self) -> bool {
         self.get(PCB_ALARM) != 0 || self.get(PCB_ALARMH) != 0
+    }
+
+    pub fn set_alarm(self, at: Time) {
+        self.set(PCB_ALARMH, at.high);
+        self.set(PCB_ALARM, if at.high == 0 && at.low == 0 { 1 } else { at.low });
     }
 
     pub fn clear_alarm(self) {
@@ -118,11 +153,16 @@ impl Proc {
         harts::wake_one();
     }
 
-    // A notice waits for it (its alarm, an interrupt): note that receive should look,
-    // and wake it if it sleeps in receive, to run that call again.
+    // A notice waits for it (its alarm, an interrupt): note that receive
+    // should look, and wake it if it sleeps in receive.
     pub fn rouse(self) {
         self.set(PCB_PENDING, 1);
-        if self.state() == ST_RECEIVE {
+        self.retry_if(ST_RECEIVE);
+    }
+
+    // Wake it if it sleeps in `state`, to run its system call again.
+    pub fn retry_if(self, state: Word) {
+        if self.state() == state {
             self.set(PCB_RETRY, 1);
             self.ready();
         }

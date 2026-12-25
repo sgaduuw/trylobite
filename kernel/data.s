@@ -71,7 +71,7 @@ down:       .word 0                    # 0, or how far shutting down has come on
 down_at:    .word 0                    # and when it goes on at the latest, low word
 down_ath:   .word 0                    # and high
 
-names:  .words NSRV * SRV / 3          # server names (rust/trykern/src/names.rs)
+names:  .words NSRV * SRV / 3          # server names (tryst/kernel/names.tst)
 
 
 numbuf: .zero 16

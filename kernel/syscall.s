@@ -16,7 +16,7 @@ syscall_again:                         # resume runs a call again (retry)
         beq   a0, t0, schedule
 
 # release: end the process in s0, return its pages, and bury it (mm.rs,
-# wait.rs). Its saved a0 and a1 say how it ended. It leaves its address
+# wait.tst). Its saved a0 and a1 say how it ended. It leaves its address
 # space first: freeing a page writes the free-list link into its centre
 # word, which in a root table is entry 0, and done while that table is
 # live the next walk would read garbage. Does not return.

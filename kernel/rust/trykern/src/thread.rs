@@ -29,7 +29,7 @@ use crate::proc::Proc;
 use crate::syscall::{RELEASE, RESUME, SCHEDULE};
 use crate::trytes;
 use crate::word::Word;
-use crate::{ipc, names};
+use crate::{ipc, tryst};
 
 unsafe extern "C" {
     static msg_proc: u8;
@@ -229,7 +229,7 @@ pub extern "C" fn rk_on_kill(p: *mut u8) {
 pub fn bury(t: Proc, sp: Proc) {
     let tid = t.pid();
     ipc::rk_ipc_ended(t.0, tid as i32);
-    names::rk_srv_ended(tid as i32);
+    tryst::names_ended(tid as i32);
     sp.set(PCB_THREADS, sp.get(PCB_THREADS) - 1);
     if sp.get(PCB_ENDING) != 0 {
         t.set(PCB_STATE, ST_EXITED);

@@ -78,6 +78,12 @@ pub fn may_signal(p: Proc, q: Proc) -> bool {
     mine.contains(&q.get(PCB_RUID)) || mine.contains(&q.get(PCB_SUID))
 }
 
+/// ... for the Tryst (signal.tst): 1 or 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn rk_may_signal(p: *mut u8, q: *mut u8) -> i32 {
+    if may_signal(Proc(p), Proc(q)) { 1 } else { 0 }
+}
+
 /// getcred(pid, buffer).
 pub fn sys_getcred(p: Proc) -> i32 {
     let r = getcred(p);

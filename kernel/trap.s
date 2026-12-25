@@ -111,7 +111,7 @@ resume:
         lw    t0, PCB_PTBR(s0)
         csrw  ptbr, t0
         lw    t0, PCB_RETRY(s0)        # its call runs again: a server woken
-        bnez  t0, retry                # in receive or lookup (ipc.rs, names.rs)
+        bnez  t0, retry                # in receive or lookup (ipc.rs, names.tst)
         addi  t1, tp, HART_MAX         # this hart is in user mode from now
         shi   t1, t1, 1                # (hartinfo)
         la    t2, hart_ran

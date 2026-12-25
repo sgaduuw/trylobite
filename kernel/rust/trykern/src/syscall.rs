@@ -9,7 +9,7 @@ use crate::mem::{page_left, user_at};
 use crate::proc::Proc;
 use crate::kdata::{read, write};
 use crate::word::{Word, addr, load_at, load_small_at};
-use crate::{cred, desc, ipc, jobs, mm, names, procinfo, random, signal, thread, tryst, wait};
+use crate::{cred, desc, ipc, mm, random, signal, thread, tryst};
 
 /// The caller goes on (resume).
 pub const RESUME: i32 = 0;
@@ -102,10 +102,10 @@ static CALLS: [fn(Proc) -> i32; SYS_PASS as usize + 1] = [
     signal::sys_sigreturn, // 52
     sys_monotonic,      // 53
     sys_environ,        // 54
-    wait::sys_waitpid,  // 55
-    jobs::sys_setpgrp,  // 56
-    jobs::sys_getpgrp,  // 57
-    jobs::sys_killpg,   // 58
+    |p| tryst::sys_waitpid(p), // 55
+    |p| { tryst::sys_setpgrp(p); RESUME }, // 56
+    |p| { tryst::sys_getpgrp(p); RESUME }, // 57
+    |p| { tryst::sys_killpg(p); RESUME }, // 58
     cred::sys_getcred,  // 59
     cred::sys_setuid,   // 60
     cred::sys_setgid,   // 61
@@ -115,7 +115,7 @@ static CALLS: [fn(Proc) -> i32; SYS_PASS as usize + 1] = [
     sys_spawnas,        // 65
     desc::sys_reserve,  // 66
     desc::sys_fill,     // 67
-    |p| done(p, jobs::group_orphaned(p.get(PCB_A1))), // 68
+    |p| { tryst::sys_orphaned(p); RESUME }, // 68
     |p| ipc::rk_sys_pass(p.0), // 69
 ];
 
@@ -210,14 +210,12 @@ fn sys_hart(p: Proc) -> i32 {
 }
 
 fn sys_wait(p: Proc) -> i32 {
-    wait::rk_sys_wait(p.0)
+    tryst::sys_wait(p)
 }
 
 fn sys_kill(p: Proc) -> i32 {
-    {
-        wait::rk_sys_kill(p.0);
-        RESUME
-    }
+    tryst::sys_kill(p);
+    RESUME
 }
 
 fn sys_spawnw(p: Proc) -> i32 {
@@ -288,14 +286,12 @@ fn sys_copyout(p: Proc) -> i32 {
 }
 
 fn sys_register(p: Proc) -> i32 {
-    {
-        names::rk_sys_register(p.0);
-        RESUME
-    }
+    tryst::sys_register(p);
+    RESUME
 }
 
 fn sys_lookup(p: Proc) -> i32 {
-    names::rk_sys_lookup(p.0)
+    tryst::sys_lookup(p)
 }
 
 fn sys_window(p: Proc) -> i32 {
@@ -333,21 +329,17 @@ fn sys_info(p: Proc) -> i32 {
 }
 
 fn sys_proc(p: Proc) -> i32 {
-    {
-        procinfo::rk_sys_proc(p.0);
-        RESUME
-    }
+    tryst::sys_proc(p);
+    RESUME
 }
 
 fn sys_name(p: Proc) -> i32 {
-    {
-        procinfo::rk_sys_name(p.0);
-        RESUME
-    }
+    tryst::sys_name(p);
+    RESUME
 }
 
 fn sys_sleep(p: Proc) -> i32 {
-    procinfo::rk_sys_sleep(p.0)
+    tryst::sys_sleep(p)
 }
 
 fn sys_notify(p: Proc) -> i32 {
@@ -355,10 +347,8 @@ fn sys_notify(p: Proc) -> i32 {
 }
 
 fn sys_alarm(p: Proc) -> i32 {
-    {
-        procinfo::rk_sys_alarm(p.0);
-        RESUME
-    }
+    tryst::sys_alarm(p);
+    RESUME
 }
 
 fn sys_brk(p: Proc) -> i32 {

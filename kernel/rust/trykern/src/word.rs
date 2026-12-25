@@ -16,11 +16,6 @@ unsafe extern "C" {
     fn csrr(csr: i32) -> Word;
 }
 
-/// The wall clock, the `time` CSR (detrytus isa.md 8.2): its low word,
-const CSR_TIME: i32 = -8747;
-/// ... and its high word, `timeh`.
-const CSR_TIMEH: i32 = -8744;
-
 /// A fresh random word, the `entropy` CSR (detrytus platform.md, The
 /// entropy source).
 const CSR_ENTROPY: i32 = -2187;
@@ -61,32 +56,6 @@ pub fn load_at(p: *const u8, off: Word) -> Word {
 /// Store `w` in the word `off` trytes from `p`.
 pub fn store_at(p: *mut u8, off: Word, w: Word) {
     store(offset(p, off), w)
-}
-
-/// A time on the clock, which counts in 54 trits (detrytus isa.md 8.2):
-/// `high` x 3^27 + `low`, each a word. The fields are in that order so
-/// that the derived comparison, the high words first and the low only
-/// when they are equal, orders times as the counts: a balanced low word
-/// takes each of the 3^27 values once.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Time {
-    pub high: Word,
-    pub low: Word,
-}
-
-impl Time {
-    /// The clock, its two words read so that they agree: the high word,
-    /// the low, the high again, until it did not change.
-    #[inline(always)]
-    pub fn now() -> Time {
-        loop {
-            let high = unsafe { csrr(CSR_TIMEH) };
-            let low = unsafe { csrr(CSR_TIME) };
-            if unsafe { csrr(CSR_TIMEH) } == high {
-                return Time { high, low };
-            }
-        }
-    }
 }
 
 /// The CSR numbered `n` (detrytus isa.md 8.2).

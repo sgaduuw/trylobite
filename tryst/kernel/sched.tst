@@ -31,11 +31,11 @@ use layout::ST_SLEEP;
 use layout::ST_STOPPED;
 use layout::ST_ZOMBIE;
 use proc::Proc;
+use signal;
 use word::Time;
 use word::load;
 use word::store;
 
-extern fn rk_post(p: Word, sig: Word);
 extern fn rk_down_late();
 extern fn rk_down_idle();
 
@@ -163,8 +163,7 @@ fn wake_sleepers() {
             if q.alarm() <= now {
                 q.clear_alarm(); // it rings
                 if q.get(PCB_SIGALRM) == ALARM_SIGNAL {
-                    // SAFETY: the Rust's signal::post, under the kernel lock.
-                    unsafe { rk_post(q.space().addr(), SIGALRM) };
+                    signal::post(q.space(), SIGALRM);
                 } else {
                     q.set(PCB_RANG, 1);
                     q.rouse();

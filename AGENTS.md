@@ -312,7 +312,7 @@ pipe.
   `cargo test` in `crates/trystd`; the rest is tested from inside, by
   `tests/rstd.rs`. `bin_disk` in `tests/kernel.py` makes room for every
   program; a test that writes much asks for more blocks.
-- **Servers are found by name** (`kernel/rust/trykern/src/names.rs`): a server calls
+- **Servers are found by name** (`tryst/kernel/names.tst`): a server calls
   `register` once it is ready, and a client calls `lookup`, with
   `LOOKUP_WAIT` when it may start before its server, and checks the
   version. Never give a server a fixed process number.
@@ -391,7 +391,7 @@ pipe.
   kernel code prints only through `kout` (`kernel/console.s`), never by
   storing to `V_CONSOLE` itself.
 - **System tools read the kernel, the kernel only reports**
-  (`tryst/kernel/info.tst` and `kernel/rust/trykern/src/procinfo.rs`): `SYS_INFO`,
+  (`info.tst` and `procinfo.tst` in `tryst/kernel`): `SYS_INFO`,
   `SYS_PROC` and `SYS_LOG` fill a caller's buffer, and the bin/ tools
   format. A
   program of the kernel image calls `SYS_NAME` first thing, so ps can

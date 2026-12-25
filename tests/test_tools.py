@@ -259,15 +259,18 @@ def test_top_shows_a_screen_each_period(shell):
             r"load average: \d+\.\d\d, \d+\.\d\d, \d+\.\d\d",
             lines[0],
         ), lines[0]
-        # The first screen may come before the shell has gone on to wait
-        # for top: it may still be ready, or running on another hart.
+        # The first screen may come before the shell has gone on to wait for top
+        # and consd has dealt with its line: either may still be ready, or
+        # running on another hart.
         tasks = r"Tasks: +9 total, +1 running, +0 ready, +8 waiting, +0 zombie"
         if n == 0:
             tasks = (
-                r"Tasks: +9 total, +(1 running, +0 ready, +8|1 running, +1 ready, +7"
-                r"|2 running, +0 ready, +7) waiting, +0 zombie"
+                r"Tasks: +9 total, +[123] running, +[012] ready, +[678] waiting, "
+                r"+0 zombie"
             )
         assert re.fullmatch(tasks, lines[1]), lines[1]
+        total, *states = map(int, re.findall(r"\d+", lines[1]))
+        assert sum(states) == total, lines[1]
         cpus = lines[2 : 2 + kernel.HARTS]
         for cpu in cpus:
             m = re.fullmatch(

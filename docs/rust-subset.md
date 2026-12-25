@@ -362,11 +362,11 @@ and `derive-debug` is held at its baseline like the others.
   - `kernel/rust/trykern/src/desc.rs`: `rk_sys_read`, `rk_sys_write`,
     `rk_sys_iocall`, `rk_desc_ended`, `rk_desc_inherit`;
   - `ipc.rs`: `rk_sys_send`, `rk_sys_recv`, `rk_sys_call`, `rk_sys_receive`,
-    `rk_sys_reply`, `rk_sys_copyin`, `rk_sys_copyout`, `rk_sys_notify`,
-    `rk_ipc_ended`;
-  - `mm.rs`: `rk_take_page`, `rk_spawn_init`, `rk_fault`;
-  - `names.rs`: `rk_sys_lookup`, `rk_srv_ended`;
-  - `procinfo.rs`: `rk_sys_sleep`; `signal.rs`: `rk_post`, `rk_signal`; `syscall.rs`: `rk_syscall`; `wait.rs`: `rk_sys_wait`;
+    `rk_sys_reply`, `rk_sys_pass`, `rk_sys_copyin`, `rk_sys_copyout`,
+    `rk_sys_notify`, `rk_ipc_ended`;
+  - `mm.rs`: `rk_take_page`, `rk_spawn_init`, `rk_grow_stack`, `rk_fault`;
+  - `cred.rs`: `rk_may_signal`; `random.rs`: `rk_random_event`;
+    `signal.rs`: `rk_post`, `rk_signal`; `syscall.rs`: `rk_syscall`;
   - `crates/trystd/src/lib.rs`: `main` in the `main!` macro;
     `crates/trystd/src/signal.rs`: `entry`.
 

@@ -37,8 +37,8 @@ use layout::SI_TIME;
 use layout::SI_TIMEH;
 use layout::ST_EXITED;
 use layout::SYSINFO;
-use mem::Span;
 use mem::page_left;
+use mem::record;
 use mem::user_at;
 use proc::Proc;
 use word::Time;
@@ -74,15 +74,6 @@ pub fn log(p: Proc) -> Word {
     }
     p.set(PCB_A1, next + count);
     count
-}
-
-// The caller's record of `n` trytes at `a`, words all but its first field's
-// lead: None unless `a` is a word's address and all of it the caller's.
-fn record(p: Proc, a: Word, n: Word) -> Option[Span] {
-    if a % 3 != 0 {
-        return None;
-    }
-    Span::of(p, a, -1, n)
 }
 
 // info(buffer): the SI_ words at buffer: the clock, memory, the process table

@@ -17,12 +17,10 @@ use crate::kdata::{self, read, write};
 use crate::layout::*;
 use crate::mem::{page_at, page_left, pages, span, user_at};
 use crate::proc::Proc;
-use crate::procinfo;
 use crate::signal;
 use crate::thread;
 use crate::trytes;
 use crate::tryst;
-use crate::wait;
 use crate::word::{Word, addr, load, load_at, store};
 
 /// Physical page `page`'s address, as a page table entry holds it less
@@ -318,7 +316,8 @@ fn spawn(caller: Proc, parent: Word, image: i32, above: i32, args: (Word, Word, 
         let mut name = [0u8; PATH_MAX as usize + 1];
         let n = nargs.min(PATH_MAX);
         each_tryte(s, str_at, n, |k, t| name[k as usize] = t);
-        procinfo::name(s, name.as_mut_ptr(), n);
+        // SAFETY: `name` ends in a 0, and outlives the call.
+        unsafe { tryst::set_name(s, name.as_ptr()) };
     }
     s.set(PCB_A0, argc);
     s.set(PCB_A1, argv_at);
@@ -682,8 +681,9 @@ pub extern "C" fn rk_sys_loadw(p: *mut u8) {
 
 /// Process `sp` has ended: any process it was loading (spawnw, loadw)
 /// will never get the rest of its image, so it ends too, as killed.
-pub fn loader_ended(sp: Proc) {
-    let me = sp.pid();
+#[unsafe(no_mangle)]
+pub extern "C" fn rk_loader_ended(sp: *mut u8) {
+    let me = Proc(sp).pid();
     for q in Proc::table() {
         if q.is(ST_LOADING) && q.get(PCB_LOADER) == me {
             abandon(q);
@@ -860,7 +860,7 @@ fn brk(p: Proc, end: Word) -> Word {
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_sys_phys(p: *mut u8) {
     let p = Proc(p);
-    let r = if !wait::drives_any(p) {
+    let r = if tryst::drives_any(p) == 0 {
         E_PERM
     } else {
         let at = user_at(p, p.get(PCB_A1));
@@ -902,7 +902,7 @@ pub extern "C" fn rk_release(p: *mut u8) {
     if sp.pid() == 0 && sp.get(PCB_HOW) != WAIT_EXITED {
         down::begin(); // init: nobody can start it again
     }
-    wait::bury(sp);
+    tryst::bury(sp);
     down::step(false); // if init has: this may be the one it waits for
 }
 

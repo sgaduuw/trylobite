@@ -93,3 +93,12 @@ impl Span {
         if off < self.cut { self.low + off } else { self.high + off }
     }
 }
+
+// The caller's record of `n` trytes at `a`, words all but its first field's
+// lead: None unless `a` is a word's address and all of it the caller's.
+pub fn record(p: Proc, a: Word, n: Word) -> Option[Span] {
+    if a % 3 != 0 {
+        return None;
+    }
+    Span::of(p, a, -1, n)
+}

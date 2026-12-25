@@ -12,20 +12,16 @@ mod cred;
 mod desc;
 mod down;
 mod ipc;
-mod jobs;
 mod kdata;
 mod mem;
 mod mm;
-mod names;
 mod proc;
-mod procinfo;
 mod random;
 mod signal;
 mod syscall;
 mod thread;
 mod trytes;
 mod tryst;
-mod wait;
 mod word;
 
 /// Every `.equ` of include/layout.s that needs no build's names, each
