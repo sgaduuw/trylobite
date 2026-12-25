@@ -53,7 +53,7 @@ fn programs() -> impl Iterator<Item = Proc> {
 }
 
 /// Whether init started `q`: a child of its keeps it as its parent
-/// (wait::bury).
+/// (wait.tst, bury).
 fn inits(q: Proc) -> bool {
     q.get(PCB_PARENT) == 0
 }

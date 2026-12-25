@@ -1,0 +1,235 @@
+// Processes ending and their parents waiting: wait, kill, and burying a
+// process once release has freed its pages. Exit codes outlive their process
+// in its record, which stays as ST_ZOMBIE until its parent waits for it. How a
+// process ended is kept in its saved a0 (WAIT_EXITED or WAIT_FAULTED) and a1
+// (the code or the cause): the very registers its parent's wait returns.
+
+use jobs;
+use kdata;
+use layout::E_INVAL;
+use layout::E_NOCHILD;
+use layout::E_NOPROC;
+use layout::E_PERM;
+use layout::FOR_SELF;
+use layout::KILL_ANY;
+use layout::KILL_ENDED;
+use layout::NO_PARENT;
+use layout::NSIG;
+use layout::NSRC;
+use layout::PCB_A0;
+use layout::PCB_A1;
+use layout::PCB_A2;
+use layout::PCB_A3;
+use layout::PCB_CODE;
+use layout::PCB_HOW;
+use layout::PCB_PARENT;
+use layout::PCB_SPACE;
+use layout::PCB_STATE;
+use layout::PCB_STOP;
+use layout::PCB_STOPWAIT;
+use layout::SIGCHLD;
+use layout::ST_EXITED;
+use layout::ST_WAIT;
+use layout::ST_ZOMBIE;
+use layout::WAIT_STOPPED;
+use layout::WAIT_UNTRACED;
+use names;
+use proc::Proc;
+use proc::is_pid;
+use signal;
+
+extern fn rk_ipc_ended(p: Word, pid: Word);
+extern fn rk_desc_ended(p: Word, pid: Word);
+extern fn rk_loader_ended(p: Word);
+
+// Process `pid` if it is a child of process `parent`, ended or not; None is
+// E_NOCHILD.
+pub fn child(pid: Word, parent: Word) -> Option[Proc] {
+    if !is_pid(pid) {
+        return None;
+    }
+    let c = Proc::of(pid);
+    // A free slot is nobody's child.
+    if c.state() != ST_EXITED && c.get(PCB_PARENT) == parent { Some(c) } else { None }
+}
+
+// wait(pid): how child pid ended, in a0 and a1, or block until it has: whether
+// it does. Its bury then hands over a0 and a1.
+pub fn wait(p: Proc) -> bool {
+    match child(p.get(PCB_A1), p.space().pid()) {
+        Some(c) => {
+            if c.state() != ST_ZOMBIE {
+                p.set(PCB_STATE, ST_WAIT);
+                return true;
+            }
+            hand_over(c, p); // it has ended: reap it
+        }
+        None => p.set(PCB_A0, E_NOCHILD),
+    }
+    false
+}
+
+// Hand how `c` ended to `p`, which waits for it: its slot is free.
+fn hand_over(c: Proc, p: Proc) {
+    p.set(PCB_A0, c.get(PCB_A0));
+    p.set(PCB_A1, c.get(PCB_A1));
+    c.set(PCB_STATE, ST_EXITED);
+}
+
+// waitpid(pid, options): wait, but with WAIT_UNTRACED also come back when the
+// child stops, once for each stop (jobs::stopped hands it to a parent already
+// waiting). As wait, whether it blocks.
+pub fn waitpid(p: Proc) -> bool {
+    let opts = p.get(PCB_A2);
+    if opts != 0 && opts != WAIT_UNTRACED {
+        p.set(PCB_A0, E_INVAL);
+        return false;
+    }
+    if opts == WAIT_UNTRACED {
+        if let Some(c) = child(p.get(PCB_A1), p.space().pid()) {
+            if c.state() != ST_ZOMBIE && c.get(PCB_STOP) != 0 && c.get(PCB_STOPWAIT) != 0 {
+                c.set(PCB_STOPWAIT, 0);
+                p.set(PCB_A0, WAIT_STOPPED);
+                p.set(PCB_A1, c.get(PCB_STOP));
+                return false;
+            }
+        }
+    }
+    wait(p)
+}
+
+// kill(pid, for, sig): send signal sig to pid, a child of the caller, or with
+// for not FOR_SELF a child of process for (the Rust's signal.rs says what it
+// does there). One that ends goes the next time the kernel would run it, which
+// for one running on another hart is its next trap, within a timer slice; its
+// parent's wait then reports WAIT_KILLED and the signal. A child that has ended
+// already gives KILL_ENDED instead, and one that goes on (it catches, ignores
+// or blocks the signal) KILL_CAUGHT, so the console server can tell what a
+// Ctrl-C did. Only a driver may signal on another's behalf: the console server,
+// which sends the console's foreground process SIGINT at Ctrl-C with the
+// authority of the process that gave it the console. A driver is trusted with
+// more than that already, since its device can write any page. With KILL_ANY,
+// any process but init (bin/kill). Signal 0 only checks that the process is
+// there.
+pub fn kill(p: Proc) -> Word {
+    let pid = p.get(PCB_A1);
+    let on_behalf = p.get(PCB_A2);
+    let sig = p.get(PCB_A3);
+    if sig < 0 || sig >= NSIG {
+        return E_INVAL;
+    }
+    if on_behalf == KILL_ANY {
+        let q = match Proc::alive(pid) {
+            Some(q) => q,
+            None => return E_NOPROC,
+        };
+        // Init, which the rest needs, or a thread of it; or another user's.
+        if q.space() == Proc::of(0) || !signal::allowed(p, q) {
+            return E_PERM;
+        }
+        return send(q, sig);
+    }
+    let parent = if on_behalf == FOR_SELF {
+        p.space().pid() // a thread's children are its process's
+    } else {
+        if !drives_any(p) {
+            return E_PERM;
+        }
+        on_behalf
+    };
+    match child(pid, parent) {
+        Some(c) => if c.state() == ST_ZOMBIE { KILL_ENDED } else { send(c, sig) },
+        None => E_NOCHILD,
+    }
+}
+
+// Signal `sig` to the process of `q`, which has not ended; a thread's number
+// reaches its whole process.
+fn send(q: Proc, sig: Word) -> Word {
+    if sig == 0 { 0 } else { signal::post(q.space(), sig) }
+}
+
+// Whether process `p` drives a device.
+pub fn drives_any(p: Proc) -> bool {
+    for src in 1..NSRC + 1 {
+        if kdata::driver(src) == p.addr() {
+            return true;
+        }
+    }
+    false
+}
+
+// Process `p` has ended, after every thread of it, and its pages are free
+// (release, the Rust's mm.rs). Servers, names and descriptors hear of it first
+// (its devices did before its pages went). Then orphan its children, freeing
+// those already ended, since nobody can wait for them now; hand how it ended to
+// its parent if the parent waits for it, else stay as a zombie until the parent
+// does. A process with no parent simply goes.
+pub fn bury(p: Proc) {
+    let pid = p.pid();
+    // How it ended, as rk_release recorded it when it began to end.
+    p.set(PCB_A0, p.get(PCB_HOW));
+    p.set(PCB_A1, p.get(PCB_CODE));
+    // SAFETY: the Rust's, under the kernel lock.
+    unsafe {
+        rk_ipc_ended(p.addr(), pid);
+    }
+    names::ended(pid);
+    // SAFETY: as above. The last ends any program it was loading.
+    unsafe {
+        rk_desc_ended(p.addr(), pid);
+        rk_loader_ended(p.addr());
+    }
+    leave(p);
+    let parent = p.get(PCB_PARENT);
+    if parent < 0 {
+        p.set(PCB_STATE, ST_EXITED); // nobody to tell
+        return;
+    }
+    match waiter(parent, pid) {
+        Some(w) => {
+            hand_over(p, w);
+            w.ready(); // a hart waiting for work can run it
+        }
+        None => p.set(PCB_STATE, ST_ZOMBIE), // it waits for another, or none
+    }
+    signal::post(Proc::of(parent), SIGCHLD); // nothing, unless it catches it
+}
+
+// The children of `p`, which has ended, have no parent now, and its threads
+// that nobody joined are free. Once init has died its children stay as they
+// are: the Rust's down.rs asks which were its own.
+fn leave(p: Proc) {
+    let pid = p.pid();
+    let keep = pid == 0 && kdata::down() != 0;
+    let mut q = Proc::of(0);
+    let end = Proc::end();
+    while q.addr() < end {
+        if q.get(PCB_PARENT) == pid {
+            if !keep {
+                q.set(PCB_PARENT, NO_PARENT);
+                if q.state() == ST_ZOMBIE {
+                    q.set(PCB_STATE, ST_EXITED);
+                } else if !q.is_thread() {
+                    jobs::orphaned(q);
+                }
+            }
+        } else if q.state() == ST_ZOMBIE && q != p && q.get(PCB_SPACE) == pid {
+            q.set(PCB_STATE, ST_EXITED);
+        }
+        q = q.next();
+    }
+}
+
+// Whichever of the threads of process `parent` waits for `pid`: any may.
+fn waiter(parent: Word, pid: Word) -> Option[Proc] {
+    let mut q = Proc::of(0);
+    let end = Proc::end();
+    while q.addr() < end {
+        if q.state() == ST_WAIT && q.get(PCB_SPACE) == parent && q.get(PCB_A1) == pid {
+            return Some(q);
+        }
+        q = q.next();
+    }
+    None
+}

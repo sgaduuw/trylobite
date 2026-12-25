@@ -1,4 +1,4 @@
-"""Server names (kernel/names.s): register, lookup, waiting for a name,
+"""Server names (tryst/kernel/names.tst): register, lookup, waiting for a name,
 and names going with their server."""
 
 from tests.kernel import EXIT, exit_with, run, wait_for

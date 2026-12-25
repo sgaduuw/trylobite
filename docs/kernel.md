@@ -262,7 +262,7 @@ program images (`rk_page_init`).
 `bin/` has tools that look at the system as Unix's do: `ps`, `top`,
 `kill`, `free`, `uptime`, `uname`, `dmesg`, `sleep`, `df` and `date`. The kernel
 only reports; the tools read it with a few calls and format it
-(`tryst/kernel/info.tst` and `kernel/rust/trykern/src/procinfo.rs`; the `os` module of
+(`info.tst` and `procinfo.tst` in `tryst/kernel`; the `os` module of
 `tryst/trystd` reads the calls' words for the tools), and `df` asks the file server
 (`FS_STATFS`, docs/filesystem.md).
 
@@ -927,7 +927,7 @@ without the option, go on waiting for the end. A stopped process whose
 parent ends is sent `SIGHUP` and `SIGCONT`, as Unix does to a stopped
 group its session leaves, since nobody is left to set it going.
 
-**Process groups** (`jobs.rs`) are named by the leader's number, kept
+**Process groups** (`tryst/kernel/jobs.tst`) are named by the leader's number, kept
 in each member's record (`PCB_PGRP`). Init leads group 0, which the
 servers join; a new process joins its parent's group unless the parent
 chose another for its children with `setpgrp(PGRP_CHILDREN, ...)`
@@ -2555,9 +2555,7 @@ the lock, the console, page tables and data). The Rust part is one
 crate, [`kernel/rust/trykern`](../kernel/rust/trykern), a module per
 subsystem: `syscall` (the dispatch, a table of every call's routine,
 and the small calls `putc`, `puts`, `getpid`, `hart`, `yield` and
-`exit`), `names` (`register` and `lookup`),
-`desc` (descriptors), `procinfo` (`proc`, `name`, `sleep`, `alarm`),
-`wait` (`wait`, `waitpid`, `kill`, and burying a process), `signal` (`sigaction`, `sigmask`, `sigreturn`, sending and taking signals, stopping and continuing), `jobs` (process groups: `setpgrp`, `getpgrp`, `killpg`, and telling a parent of a stop), `cred` (users: `getcred`, `setuid`, `setgid`, `setgroups`, `spawnas`'s `run_as`, and who may signal whom) and `ipc` (`send`,
+`exit`), `desc` (descriptors), `signal` (`sigaction`, `sigmask`, `sigreturn`, sending and taking signals, stopping and continuing), `cred` (users: `getcred`, `setuid`, `setgid`, `setgroups`, `spawnas`'s `run_as`, and who may signal whom) and `ipc` (`send`,
 `recv`, `call`, `receive`, `reply`, `copyin`, `copyout`, `notify`, and
 what servers hear when a process ends) and `mm` (the page allocator,
 `spawn`, `spawnw`, `spawnas`, `window`, `brk`, `phys`, and giving a process's
@@ -2607,18 +2605,22 @@ left for a pass after the port.
 
 The Rust is on its way to Tryst, detrytus' own language, a module at a time
 ([The scheduler in Tryst](decisions/2026-12-24-the-scheduler-in-tryst.md),
-[Harts, info, boot and devices](decisions/2026-12-25-harts-info-boot-and-devices-in-tryst.md)).
+[Harts, info, boot and devices](decisions/2026-12-25-harts-info-boot-and-devices-in-tryst.md),
+[Names, process info, jobs and wait](decisions/2026-12-25-names-procinfo-jobs-and-wait-in-tryst.md)).
 [`tryst/kernel`](../tryst/kernel) has what has moved: `sched` (which process
 runs next, the sleepers and alarms the clock wakes, the load averages, and
-what to do when nobody is ready), `harts` (starting harts, hot-plug, waking
-an idle one), `devices` (`drive`, `arm` and device interrupts), `info` (the
-`log`, `info` and `hartinfo` calls) and `boot` (the boot report), over
-`console` (the kernel's messages), `mem` (where a process's address is in the
-kernel), `proc` (a process's record), `kdata` (the kernel's globals) and
-`word` (words in memory, and the clock), of which the Rust keeps its own
-while it is there. `tools/kernel.py --tryst` builds
-it into `kernel/kernel-tryst.s`, a section of the kernel's code whose names
-start with `k$`.
+what to do when nobody is ready), `harts` (starting harts, hot-plug, waking an
+idle one), `devices` (`drive`, `arm` and device interrupts), `info` (the
+`log`, `info` and `hartinfo` calls), `boot` (the boot report), `names`
+(`register` and `lookup`), `procinfo` (`proc`, `name`, `sleep`, `alarm`),
+`wait` (`wait`, `waitpid`, `kill`, and burying a process) and `jobs` (process
+groups: `setpgrp`, `getpgrp`, `killpg`, `orphaned`, and telling a parent of a
+stop), over `signal` (what the Rust still does for them), `console` (the
+kernel's messages), `mem` (where a process's address is in the kernel), `proc`
+(a process's record), `kdata` (the kernel's globals) and `word` (words in
+memory, and the clock), of which the Rust keeps its own while it is there.
+`tools/kernel.py --tryst` builds it into `kernel/kernel-tryst.s`, a section of
+the kernel's code whose names start with `k$`.
 
 `lib.tst` holds its entries, the only names the assembly (`k$pick` in
 `kernel/sched.s`) and the Rust (`tryst.rs` declares its own) call.

@@ -1,4 +1,4 @@
-"""Job control (kernel/rust/trykern/src/jobs.rs and signal.rs): stop
+"""Job control (tryst/kernel/jobs.tst and the Rust's signal.rs): stop
 signals stop a process and SIGCONT sets it going, waitpid with
 WAIT_UNTRACED reports a stop, process groups and killpg, children that
 start held, a stopped orphan sent SIGHUP; the console server's Ctrl-Z

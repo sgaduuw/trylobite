@@ -147,7 +147,7 @@ domain term or changes what one means updates this list.
   filesystem's tree.
 - **Lookup, server**: a server is a process that answers others' calls
   and registers a name (`SYS_REGISTER`); a client finds it with
-  `SYS_LOOKUP` and checks its protocol version (`names.rs`).
+  `SYS_LOOKUP` and checks its protocol version (`names.tst`).
 - **Notice**: what `receive` gives from `FROM_KERNEL` instead of a
   call, before any call: `NOTE_INTR`, `NOTE_IRQ`, `NOTE_ALARM`,
   `NOTE_CLOSED`, `NOTE_SIGNAL` and `NOTE_ENDED`, in that order

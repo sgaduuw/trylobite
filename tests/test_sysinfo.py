@@ -1,5 +1,5 @@
 """What the kernel tells system tools about itself (tryst/kernel/info.tst,
-kernel/rust/trykern/src/procinfo.rs): its log, a summary of the machine,
+tryst/kernel/procinfo.tst): its log, a summary of the machine,
 each process, a process's name and the user-mode ticks it ran; and waiting
 for the clock (sleep), and kill from any process."""
 

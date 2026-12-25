@@ -283,7 +283,7 @@ fn next_caller(after: *mut u8, start: *mut u8, end: *mut u8, me: Word) -> *mut u
 /// The caller's own PCB_SIGNOTE filters first, one small load, and only a
 /// caller with its note set is asked about its process: while a process
 /// is halted, each of its threads waiting in a call has its note set.
-/// stop() and jobs::join set the note as they halt it; renote keeps it set
+/// stop() and jobs.tst's join set the note as they halt it; renote keeps it set
 /// while halted, so neither a thread that clears it in sigmask or
 /// sigreturn on another hart before it parks nor a thread started then
 /// (inherit_thread) is without one; rk_signal clears it only for the
@@ -495,7 +495,7 @@ pub fn client_of(p: Proc, pid: Word) -> Option<Proc> {
 pub extern "C" fn rk_ipc_ended(p: *mut u8, pid: i32) {
     let p = Proc(p);
     let pid = pid as Word;
-    p.set_alarm(None); // nobody to ring for now
+    p.clear_alarm(); // nobody to ring for now
     let parent = p.get(PCB_PARENT);
     let parent = (parent >= 0).then(|| Proc::of(parent));
     for q in Proc::table() {

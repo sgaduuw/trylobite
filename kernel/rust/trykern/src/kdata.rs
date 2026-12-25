@@ -7,10 +7,8 @@ unsafe extern "C" {
     static ram_pages: u8;
     static free_count: u8;
     pub static procs_at: u8;
-    static names: u8;
     static clock_secs: u8;
     static clock_us: u8;
-    static drivers: u8;
     static free_head: u8;
     static fresh_page: u8;
     static next_slot: u8;
@@ -64,16 +62,6 @@ pub mod write {
 #[inline(always)]
 pub fn procs_base() -> *mut u8 {
     addr(load(unsafe { &raw const procs_at }))
-}
-
-/// The server names' first record (names.rs).
-pub fn names_base() -> *mut u8 {
-    (&raw const names).cast_mut()
-}
-
-/// Each interrupt source's driver's record, or 0: NSRC words (devices.tst).
-pub fn drivers_base() -> *mut u8 {
-    (&raw const drivers).cast_mut()
 }
 
 /// Each slot's tenants so far: NPROC words (see resume).

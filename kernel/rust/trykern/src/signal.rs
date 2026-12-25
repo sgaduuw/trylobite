@@ -55,7 +55,7 @@ use crate::layout::*;
 use crate::mem::user_at;
 use crate::proc::Proc;
 use crate::syscall::{RESUME, SCHEDULE};
-use crate::{jobs, thread};
+use crate::{thread, tryst};
 use crate::word::{Word, load, load_small_at, store};
 
 /// The bit for signal `sig` in a set.
@@ -143,11 +143,10 @@ pub fn post(sp: Proc, sig: Word) -> Word {
     act_on(sp, sig)
 }
 
-/// post for the Tryst part (sched.tst: an alarm that rings as SIGALRM),
-/// which has no use for the result.
+/// post for the Tryst part (signal.tst): 0, KILL_CAUGHT or KILL_STOPPED.
 #[unsafe(no_mangle)]
-pub extern "C" fn rk_post(p: *mut u8, sig: i32) {
-    post(Proc(p), sig as Word);
+pub extern "C" fn rk_post(p: *mut u8, sig: i32) -> i32 {
+    post(Proc(p), sig as Word) as i32
 }
 
 /// post's work once a stop and a continue have undone each other: end or
@@ -281,7 +280,7 @@ pub fn should_answer(t: Proc) -> bool {
 /// once it starts.
 fn interruptible(t: Proc) -> bool {
     let s = t.state();
-    s < 0 && ![ST_REPLY, ST_ZOMBIE, ST_DYING, ST_STOPPED, ST_LOADING].iter().any(|&x| s == x as i32)
+    s < 0 && ![ST_REPLY, ST_ZOMBIE, ST_DYING, ST_STOPPED, ST_LOADING].iter().any(|&x| t.is(x))
 }
 
 /// Stop process `sp` by signal `sig`: each thread parks on its way to
@@ -297,7 +296,7 @@ fn stop(sp: Proc, sig: Word) {
         t.set(PCB_SIGNOTE, 1);
         mark_held(t); // its server ends the call; it parks as it leaves
     });
-    jobs::stopped(sp, sig);
+    tryst::stopped(sp);
 }
 
 /// Whether process `sp` may not run now: stopped (PCB_STOP) or held
@@ -320,7 +319,7 @@ fn cont(sp: Proc) {
     sp.set(PCB_STOP, 0);
     sp.set(PCB_HELD, 0);
     sp.set(PCB_STOPWAIT, 0); // a stop gone before anyone heard of it
-    unpark(sp);
+    rk_unpark(sp.0);
 }
 
 /// Process `sp` may go on (no longer stopped or held): each thread
@@ -328,7 +327,9 @@ fn cont(sp: Proc) {
 /// goes. One still stopped stays parked. A thread with a call queued
 /// wakes its server, which receive passed over while the process was
 /// halted and may be asleep with nothing else to take.
-pub fn unpark(sp: Proc) {
+#[unsafe(no_mangle)]
+pub extern "C" fn rk_unpark(sp: *mut u8) {
+    let sp = Proc(sp);
     if halted(sp) {
         return;
     }
@@ -571,7 +572,7 @@ pub fn sys_sigmask(p: Proc) -> i32 {
 /// A new process `c` of parent `parent` (spawn): as across fork and
 /// exec, it keeps what its parent ignores and blocks; what the parent
 /// caught is its default again, since the handlers are not there. It
-/// joins the group the parent chose for its children (jobs.rs), and
+/// joins the group the parent chose for its children (jobs.tst), and
 /// runs as its parent's user (cred.rs).
 pub fn inherit(c: Proc, parent: Word) {
     if !(0..NPROC).contains(&parent) {
@@ -580,7 +581,7 @@ pub fn inherit(c: Proc, parent: Word) {
     }
     let par = Proc::of(parent);
     crate::cred::inherit(c, par); // and its user and groups
-    jobs::join(c, par.space());
+    tryst::join_group(c, par.space());
     c.set(PCB_SIGIGN, par.space().get(PCB_SIGIGN));
     c.set(PCB_SIGMASK, par.get(PCB_SIGMASK));
 }
