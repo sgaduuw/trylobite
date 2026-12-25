@@ -249,10 +249,10 @@ What crosses, besides the entries. The Tryst calls `rk_down_begin` and `rk_down_
 
 Branch `feat/kernel-syscall-tryst`. The steps are those of "Every PR".
 
-- [ ] **Rules.** Break each rule of `syscall.rs` and `down.rs`, and of the parts of `mem.rs` and `console.rs` only they use; test what nothing notices. Commit: `tests: the rules of syscall and down`.
-- [ ] **Port** the two. Commit: `kernel: syscall and down are Tryst`.
-- [ ] Break the Tryst the same way. Run the suite, plain and with `FSD_CHECKS=1`. Measure.
-- [ ] Reviews, the decision record, the documents. Open the PR and stop for the owner's merge.
+- [x] **Rules.** Break each rule of `syscall.rs` and `down.rs`, and of the parts of `mem.rs` and `console.rs` only they use; test what nothing notices. Commit: `tests: the rules of syscall and down`.
+- [x] **Port** the two. Commit: `kernel: syscall and down are Tryst`.
+- [x] Break the Tryst the same way. Run the suite, plain and with `FSD_CHECKS=1`. Measure.
+- [x] Reviews, the decision record, the documents. Open the PR and stop for the owner's merge.
 
 `random.rs` stays, with vetted cryptography under it, and of `word.rs` what it uses. `console.rs`, `kdata.rs`, `mem.rs`, `proc.rs` and `tryst.rs` go: no Rust calls Tryst any more.
 
