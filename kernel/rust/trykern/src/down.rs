@@ -15,7 +15,7 @@ use crate::kdata::{read, write};
 use crate::layout::*;
 use crate::proc::Proc;
 use crate::word::Word;
-use crate::{console::puts, signal, tryst};
+use crate::{console::puts, tryst};
 
 /// What the machine is doing (`down`, kernel/data.s): 0 until init dies.
 /// Asking the programs init did not start to end,
@@ -65,10 +65,10 @@ fn start(stage: Word) {
     tryst::down_waits();
     for q in programs() {
         if stage == LAST {
-            signal::post(q, SIGKILL);
+            tryst::post(q, SIGKILL);
         } else if stage == ALL || !inits(q) {
-            signal::post(q, SIGTERM);
-            signal::post(q, SIGCONT); // a stopped one could not act on it
+            tryst::post(q, SIGTERM);
+            tryst::post(q, SIGCONT); // a stopped one could not act on it
         }
     }
 }

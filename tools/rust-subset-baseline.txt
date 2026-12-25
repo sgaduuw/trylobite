@@ -37,11 +37,8 @@ kernel/rust/trykern/src/mm.rs	int-binary	55
 kernel/rust/trykern/src/mm.rs	unsafe-no-safety	11
 kernel/rust/trykern/src/proc.rs	int-binary	7
 kernel/rust/trykern/src/random.rs	unsafe-no-safety	1
-kernel/rust/trykern/src/signal.rs	int-binary	24
 kernel/rust/trykern/src/syscall.rs	int-binary	56
 kernel/rust/trykern/src/syscall.rs	unsafe-no-safety	3
-kernel/rust/trykern/src/thread.rs	int-binary	13
-kernel/rust/trykern/src/thread.rs	unsafe-no-safety	2
 kernel/rust/trykern/src/trytes.rs	unsafe-no-safety	2
 kernel/rust/trykern/src/word.rs	int-binary	7
 kernel/rust/trykern/src/word.rs	unsafe-no-safety	5

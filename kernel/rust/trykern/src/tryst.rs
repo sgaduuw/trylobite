@@ -27,25 +27,36 @@ unsafe extern "C" {
     /// Process `p` has ended, and its pages are free.
     #[link_name = "k$bury"]
     pub safe fn bury(p: Proc);
-    /// Thread `pid` has ended: any names it registered go.
-    #[link_name = "k$names_ended"]
-    pub safe fn names_ended(pid: i32);
+    /// Thread `t` has ended.
+    #[link_name = "k$bury_thread"]
+    pub safe fn bury_thread(t: Proc);
+    /// The process of `p` ends, as p's saved a0 and a1 say, unless it is
+    /// ending already.
+    #[link_name = "k$ends"]
+    pub safe fn ends(p: Proc);
+    /// Process `q` ends, as killed.
+    #[link_name = "k$kill"]
+    pub safe fn kill(q: Proc);
+    #[link_name = "k$post"]
+    safe fn k_post(q: Proc, sig: usize);
+    /// Thread `p` divided by zero: 1 if its handler runs, else 0.
+    #[link_name = "k$sigfpe"]
+    pub safe fn sigfpe(p: Proc) -> i32;
+    /// Thread `p` went to sleep in a system call with PCB_SIGNOTE set: wake
+    /// it if a signal cuts the call short.
+    #[link_name = "k$interrupt_sleeper"]
+    pub safe fn interrupt_sleeper(p: Proc);
     /// Whether `p` drives a device: 1 or 0.
     #[link_name = "k$drives_any"]
     pub safe fn drives_any(p: Proc) -> i32;
-    /// New process `c` joins the group its parent `par` chose for it.
-    #[link_name = "k$join_group"]
-    pub safe fn join_group(c: Proc, par: Proc);
-    /// Process `c` has stopped (PCB_STOP): its parent hears of it.
-    #[link_name = "k$stopped"]
-    pub safe fn stopped(c: Proc);
+    /// New process `c` joins the group its parent `par` chose for it, and
+    /// ignores and blocks the signals par does.
+    #[link_name = "k$inherit"]
+    pub safe fn inherit(c: Proc, par: Proc);
     /// Name `p` after the string at `at`, which ends in a 0 within
     /// PATH_MAX + 1 trytes.
     #[link_name = "k$set_name"]
     pub fn set_name(p: Proc, at: *const u8);
-    /// Thread `t` has ended: the servers hear of it, and calls to it fail.
-    #[link_name = "k$ipc_ended"]
-    pub safe fn ipc_ended(t: Proc);
     /// New process `child` gets its descriptors from process `parent`.
     #[link_name = "k$desc_inherit"]
     pub safe fn desc_inherit(child: Proc, parent: Proc);
@@ -108,6 +119,19 @@ unsafe extern "C" {
     pub safe fn sys_fill(p: Proc);
     #[link_name = "k$sys_fdflags"]
     pub safe fn sys_fdflags(p: Proc);
+    #[link_name = "k$sys_thread"]
+    pub safe fn sys_thread(p: Proc);
+    #[link_name = "k$sys_gettid"]
+    pub safe fn sys_gettid(p: Proc);
+    #[link_name = "k$sys_sigaction"]
+    pub safe fn sys_sigaction(p: Proc);
+    #[link_name = "k$sys_sigmask"]
+    pub safe fn sys_sigmask(p: Proc);
+    #[link_name = "k$sys_sigreturn"]
+    pub safe fn sys_sigreturn(p: Proc);
+    /// RELEASE (2) if `p` ends, else RESUME.
+    #[link_name = "k$sys_texit"]
+    pub safe fn sys_texit(p: Proc) -> i32;
     /// ... and these say whether `p` blocks: SCHEDULE (1), else RESUME (0).
     #[link_name = "k$sys_lookup"]
     pub safe fn sys_lookup(p: Proc) -> i32;
@@ -129,6 +153,10 @@ unsafe extern "C" {
     pub safe fn sys_write(p: Proc) -> i32;
     #[link_name = "k$sys_iocall"]
     pub safe fn sys_iocall(p: Proc) -> i32;
+    #[link_name = "k$sys_join"]
+    pub safe fn sys_join(p: Proc) -> i32;
+    #[link_name = "k$sys_futex"]
+    pub safe fn sys_futex(p: Proc) -> i32;
 }
 
 /// Process `pid`, any word, if it waits for `p`'s reply.
@@ -138,6 +166,11 @@ pub fn client_of(p: Proc, pid: Word) -> Option<Proc> {
     }
     let c = k_client_of(p, pid as usize);
     (!c.is_null()).then_some(Proc(c))
+}
+
+/// Send signal `sig` to process `q`.
+pub fn post(q: Proc, sig: Word) {
+    k_post(q, sig as usize);
 }
 
 /// Copy `n` trytes from `from` in process `src` to `to` in process `dst`: all

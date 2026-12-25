@@ -777,7 +777,7 @@
         .equ  SIGHUP,   1
         .equ  SIGINT,   2                 # Ctrl-C, from the console server
         .equ  SIGQUIT,  3
-        .equ  SIGFPE,   8                 # a division by zero (signal.rs, fault)
+        .equ  SIGFPE,   8                 # a division by zero (signal.tst, fault)
         .equ  SIGKILL,  9
         .equ  SIGUSR1, 10
         .equ  SIGUSR2, 12
@@ -1515,7 +1515,7 @@
         .equ  PCB_INTR,   168             # a thread's own: 1 once a caught
                                           # signal or a stop found it in a held
                                           # call (ST_REPLY) and its PCB_PEER was
-                                          # told (signal.rs, mark_held), until
+                                          # told (signal.tst, mark_held), until
                                           # that server's receive looks
                                           # (NOTE_INTR)
         .equ  PCB_INTRS,  171             # 1 when a NOTE_INTR may wait: some
@@ -1576,7 +1576,7 @@
                                           # mapped as the stack reaches them
         .equ  PCB_SIGMASK, PCB_STACK + 3  # the signals it blocks
         .equ  PCB_SIGNOTE, PCB_SIGMASK + 3   # 1 when a signal may be there for
-                                          # it to take: resume looks (signal.rs)
+                                          # it to take: resume looks (signal.tst)
         .equ  PCB_SIGALRM, PCB_SIGNOTE + 3   # its alarm's how (ALARM_SIGNAL)
         # A process's own, in its first thread's record:
         .equ  PCB_SIGPEND, PCB_SIGALRM + 3   # the signals sent and not yet taken

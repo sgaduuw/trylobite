@@ -82,7 +82,6 @@ numbuf_end:
 kversion:     .string "0.1.0"         # pyproject.toml's version (tests/test_boot.py)
 msg_proc:     .string "trylobite: process "
 msg_exited:   .string " exited with code "
-msg_killed:   .string " killed\n"
 msg_fault:    .string "trylobite: process "
 msg_cause:    .string " faulted, cause "
 msg_at:       .string " at address "

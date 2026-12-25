@@ -26,15 +26,20 @@ mod proc;
 mod procinfo;
 mod sched;
 mod signal;
+mod thread;
 mod wait;
 mod word;
 
+use layout::E_PERM;
 use layout::IO_READ;
 use layout::IO_WRITE;
 use layout::PATH_MAX;
 use layout::PCB_A0;
+use layout::PCB_A1;
 use layout::PCB_A2;
 use layout::PCB_A3;
+use layout::SIGKILL;
+use layout::WAIT_KILLED;
 use proc::Proc;
 
 // The next process to run, made ST_RUNNING: its record, or 0 when none is
@@ -55,7 +60,7 @@ pub fn stuck() -> Word {
     sched::stuck()
 }
 
-// Process `p` is ready: it joins the run queue (the Rust's Proc::ready).
+// Process `p` is ready: it joins the run queue (the Rust's Proc::ready, of a new one).
 pub fn enqueue(p: Word) {
     sched::enqueue(Proc::at(p))
 }
@@ -108,9 +113,50 @@ pub fn bury(p: Word) {
     wait::bury(Proc::at(p))
 }
 
-// Thread `pid` has ended: any names it registered go (the Rust's thread.rs).
-pub fn names_ended(pid: Word) {
-    names::ended(pid)
+// Thread `t` has ended (the Rust's rk_release).
+pub fn bury_thread(t: Word) {
+    thread::bury(Proc::at(t))
+}
+
+// The process of `p`, itself or a thread of it, ends as p's saved a0 and a1 say,
+// unless it is ending already (the Rust's rk_release).
+pub fn ends(p: Word) {
+    let p = Proc::at(p);
+    thread::end(p.space(), p.get(PCB_A0), p.get(PCB_A1))
+}
+
+// Process `q` ends, as killed (the Rust's mm.rs, of one whose image will never
+// be whole).
+pub fn kill(q: Word) {
+    thread::end(Proc::at(q), WAIT_KILLED, SIGKILL)
+}
+
+// The process or thread `p` was found killed: it ends (kernel/trap.s, on_kill).
+pub fn on_kill(p: Word) {
+    thread::on_kill(Proc::at(p))
+}
+
+// Send signal `sig` to process `q` (the Rust's down.rs).
+pub fn post(q: Word, sig: Word) {
+    signal::post(Proc::at(q), sig);
+}
+
+// Thread `p` may have a signal to take: act on one. 1 when it parks instead, its
+// process stopped, and another is to run (kernel/trap.s, on_signal).
+pub fn take_signal(p: Word) -> Word {
+    if signal::take(Proc::at(p)) { 1 } else { 0 }
+}
+
+// Thread `p` divided by zero: 1 if its SIGFPE handler runs, 0 if it is a fault
+// (the Rust's rk_fault).
+pub fn sigfpe(p: Word) -> Word {
+    if signal::fault(Proc::at(p)) { 1 } else { 0 }
+}
+
+// Thread `p` has gone to sleep in a system call with PCB_SIGNOTE set (the Rust's
+// rk_syscall).
+pub fn interrupt_sleeper(p: Word) {
+    signal::interrupt_sleeper(Proc::at(p))
 }
 
 // Whether process `p` drives a device (the Rust's mm.rs, phys).
@@ -118,27 +164,19 @@ pub fn drives_any(p: Word) -> Word {
     if wait::drives_any(Proc::at(p)) { 1 } else { 0 }
 }
 
-// Process `c`, new, joins the group process `par` chose (the Rust's
-// signal.rs, at spawn).
-pub fn join_group(c: Word, par: Word) {
-    jobs::join(Proc::at(c), Proc::at(par))
-}
-
-// Process `c` has just stopped (the Rust's signal.rs).
-pub fn stopped(c: Word) {
-    jobs::stopped(Proc::at(c))
+// Process `c`, new, joins the group its parent, process `par`, chose for it, and
+// ignores and blocks the signals par does (the Rust's mm.rs, at spawn).
+pub fn inherit(c: Word, par: Word) {
+    let c = Proc::at(c);
+    let par = Proc::at(par);
+    jobs::join(c, par);
+    signal::inherit(c, par)
 }
 
 // Name process `p` after the string at `at`, a buffer of PATH_MAX + 1 trytes
 // in the kernel's memory (the Rust's mm.rs, at spawn).
 pub fn set_name(p: Word, at: Word) {
     procinfo::set_name(Proc::at(p), at, PATH_MAX + 1)
-}
-
-// Thread `t` has ended: the servers hear of it, and calls to it fail (the
-// Rust's thread.rs).
-pub fn ipc_ended(t: Word) {
-    ipc::ended(Proc::at(t))
 }
 
 // Process `child`, new, gets its descriptors from process `parent` (the Rust's
@@ -295,6 +333,42 @@ pub fn sys_fdflags(p: Word) {
     p.set(PCB_A0, desc::fdflags(p))
 }
 
+pub fn sys_thread(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, thread::start(p))
+}
+
+// A process's first thread has the process number getpid gives.
+pub fn sys_gettid(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, p.pid())
+}
+
+pub fn sys_sigaction(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, signal::sigaction(p))
+}
+
+pub fn sys_sigmask(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, signal::sigmask(p))
+}
+
+// Its registers are the frame's, a0 with them.
+pub fn sys_sigreturn(p: Word) {
+    signal::sigreturn(Proc::at(p))
+}
+
+// 2 if the caller, a thread, ends, else 0 with its result.
+pub fn sys_texit(p: Word) -> Word {
+    let p = Proc::at(p);
+    if thread::exit(p) {
+        return 2;
+    }
+    p.set(PCB_A0, E_PERM);
+    0
+}
+
 // These may block instead: 1 if the caller does, and another process is to
 // run, else 0. They leave their results, a1 among them, in its record.
 
@@ -328,6 +402,14 @@ pub fn sys_receive(p: Word) -> Word {
 
 pub fn sys_iocall(p: Word) -> Word {
     if desc::iocall(Proc::at(p)) { 1 } else { 0 }
+}
+
+pub fn sys_join(p: Word) -> Word {
+    if thread::join(Proc::at(p)) { 1 } else { 0 }
+}
+
+pub fn sys_futex(p: Word) -> Word {
+    if thread::futex(Proc::at(p)) { 1 } else { 0 }
 }
 
 pub fn sys_read(p: Word) -> Word {

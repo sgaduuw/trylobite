@@ -218,3 +218,14 @@ Branch `feat/kernel-ipc-tryst`. The steps are those of "Every PR". The two go to
 - [x] Reviews, the decision record, the documents. Open the PR and stop for the owner's merge.
 
 What crosses, besides the entries. The Tryst calls `rk_should_answer` (0 or 1) and `rk_interrupt_sleeper`. The Rust calls `ipc_ended` for a thread that ends, `desc_inherit` for a process with a parent (so no number for "none" crosses), `client_of` (an address or 0; the Rust checks the number's range first, as it may be any word), and `copy_mem`, of ranges it has checked. `recv`, `call`, `receive`, `read`, `write` and `iocall` say 1 when the caller blocks. `rk_ipc_ended` and `rk_desc_ended` go.
+
+# PR 5: signal and thread
+
+Branch `feat/kernel-signal-tryst`. The steps are those of "Every PR". The two go together, as each calls the other.
+
+- [x] **Rules.** Break each rule of `signal.rs` and `thread.rs`; test what nothing notices. Commit: `tests: the rules of signal and thread`.
+- [x] **Port** the two. Commit: `kernel: signal and thread are Tryst`.
+- [x] Break the Tryst the same way. Run the suite, plain and with `FSD_CHECKS=1`. Measure.
+- [x] Reviews, the decision record, the documents. Open the PR and stop for the owner's merge.
+
+What crosses, besides the entries. The Tryst calls `rk_new_thread` (the record of a free slot in a process's space, or 0) and `rk_may_signal` (0 or 1), as it did. The Rust calls `bury_thread` and `ends` as it releases a process, `kill` for one whose image will not come, `sigfpe` for a division by zero, `post` as the machine goes down, `interrupt_sleeper`, and `inherit` for a new process. `rk_post`, `rk_should_answer` and `rk_interrupt_sleeper` go, and so do `ipc_ended` and what the Rust's `Proc` did for them.

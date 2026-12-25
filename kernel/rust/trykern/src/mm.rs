@@ -15,8 +15,6 @@ use crate::kdata::{self, read, write};
 use crate::layout::*;
 use crate::mem::{page_at, page_left, pages, span, user_at};
 use crate::proc::Proc;
-use crate::signal;
-use crate::thread;
 use crate::trytes;
 use crate::tryst;
 use crate::word::{Word, addr, load, load_at, store};
@@ -242,9 +240,11 @@ fn spawn(caller: Proc, parent: Word, image: i32, above: i32, args: (Word, Word, 
     s.set(PCB_PARENT, parent);
     s.set(PCB_FILE, (image == 0) as Word); // a program file may not drive a device
     if parent >= 0 {
-        tryst::desc_inherit(s, Proc::of(parent)); // its parent's descriptors
-    }
-    crate::signal::inherit(s, parent); // and what it ignores and blocks
+        let par = Proc::of(parent);
+        tryst::desc_inherit(s, par); // its parent's descriptors
+        crate::cred::inherit(s, par); // its user and groups
+        tryst::inherit(s, par); // its group, and what it ignores and blocks
+    } // init leads group 0, its own, as its cleared record says
 
     let root = alloc_page();
     s.set(PCB_ROOTPG, root);
@@ -465,6 +465,19 @@ pub fn claim(s: Proc, space: Proc) {
     let epoch = words(kdata::epochs_base(), s.pid() as i32);
     store(epoch, load(epoch) + 1);
     write::next_slot(s.at(PCB_SIZE) as isize as Word);
+}
+
+/// The record of a new thread of process `sp`, a free slot in its address
+/// space, or null when every slot is taken (thread.tst, start).
+#[unsafe(no_mangle)]
+pub extern "C" fn rk_new_thread(sp: *mut u8) -> *mut u8 {
+    let sp = Proc(sp);
+    let Some(t) = free_slot() else {
+        return core::ptr::null_mut();
+    };
+    claim(t, sp);
+    t.set(PCB_PTBR, ptbr(sp.get(PCB_ROOTPG), t));
+    t.0
 }
 
 /// The page table base for slot `s` in the address space whose root
@@ -697,7 +710,7 @@ pub extern "C" fn rk_loader_ended(sp: *mut u8) {
 /// before it ran, and its slot and pages go back when it is buried.
 fn abandon(q: Proc) {
     q.set(PCB_LOADER, 0);
-    thread::end(q, WAIT_KILLED, SIGKILL);
+    tryst::kill(q);
 }
 
 /// Call `f` with each of the `n` trytes at `a` in process `p`'s memory
@@ -766,13 +779,13 @@ pub extern "C" fn rk_grow_stack(p: *mut u8, pages: i32) -> i32 {
 /// A fault (kernel/trap.s, on_fault): a load or store into a page of
 /// the stack's reach it does not have yet maps the pages down to there,
 /// and a division by zero the thread catches runs its SIGFPE handler
-/// (signal.rs, `fault`); either way it goes on (1). Anything else ends
+/// (signal.tst, fault); either way it goes on (1). Anything else ends
 /// the process (0).
 #[unsafe(no_mangle)]
 pub extern "C" fn rk_fault(p: *mut u8, cause: i32, a: i32) -> i32 {
     let cause = Word::from(cause);
     if cause == CAUSE_DIV_ZERO {
-        return if signal::fault(Proc(p), SIGFPE) { 1 } else { 0 };
+        return tryst::sigfpe(Proc(p));
     }
     let sp = Proc(p).space();
     if cause != CAUSE_LOAD_PAGE && cause != CAUSE_STORE_PAGE {
@@ -878,7 +891,7 @@ pub extern "C" fn rk_sys_phys(p: *mut u8) {
 /// link into its centre word, which in a root table is entry 0, and done
 /// while that table is live the next walk would read garbage). Its saved
 /// a0 and a1 say how. Unless it is a thread ending alone (thread_exit),
-/// its whole process ends: every thread goes first (thread::end), and
+/// its whole process ends: every thread goes first (thread.tst, end), and
 /// the pages go back once the last has, the process then buried for its
 /// parent's wait; until then the process waits as ST_DYING.
 #[unsafe(no_mangle)]
@@ -886,10 +899,10 @@ pub extern "C" fn rk_release(p: *mut u8) {
     let p = Proc(p);
     let sp = p.space();
     if p.get(PCB_TEXIT) == 0 {
-        thread::end(sp, p.get(PCB_A0), p.get(PCB_A1));
+        tryst::ends(p);
     }
     if p != sp {
-        thread::bury(p, sp);
+        tryst::bury_thread(p);
         if !sp.is(ST_DYING) || sp.get(PCB_THREADS) != 0 {
             return;
         }

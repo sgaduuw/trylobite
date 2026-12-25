@@ -1,0 +1,313 @@
+// Threads (docs/kernel.md, Threads): more than one slot of the process table
+// running in one address space. A thread has a record of its own, so its
+// registers, state, messages, alarm and name are its own, and every call that
+// blocks blocks it alone; what it shares with its process it reaches through
+// PCB_SPACE (Proc::space): memory (mem::user_at, window, brk), descriptors
+// (desc.tst), children (spawn, wait, kill) and the end.
+//
+// The process's first slot owns the pages and stays until the last of its threads
+// has gone. exit, a fault or a kill in any thread ends the whole process (end):
+// every thread is killed, and goes the next time the kernel would run it, as a
+// killed process does; the process waits as ST_DYING until the last has, so no
+// hart is still running in its address space when its pages go back (the Rust's
+// rk_release). A thread that calls thread_exit goes alone, and stays as ST_ZOMBIE
+// until another thread of its process joins it (or the process ends).
+//
+// futex is the one way for threads to wait for each other besides join: atomics
+// make the lock, and a thread that finds it taken sleeps on its word until the
+// holder wakes it. The kernel lock makes the test and the sleep one step, so a wake
+// that comes after the holder's store cannot be missed.
+
+use console::putn;
+use console::puts;
+use ipc;
+use layout::E_AGAIN;
+use layout::E_BUSY;
+use layout::E_FAULT;
+use layout::E_INVAL;
+use layout::E_NOCHILD;
+use layout::E_NOSLOT;
+use layout::FUTEX_WAIT;
+use layout::FUTEX_WAIT_WORD;
+use layout::FUTEX_WAKE;
+use layout::JOIN_POLL;
+use layout::JOIN_WAIT;
+use layout::NO_PARENT;
+use layout::PCB_A0;
+use layout::PCB_A1;
+use layout::PCB_A2;
+use layout::PCB_A3;
+use layout::PCB_A4;
+use layout::PCB_CODE;
+use layout::PCB_ENDING;
+use layout::PCB_GP;
+use layout::PCB_HOW;
+use layout::PCB_KILLED;
+use layout::PCB_NAME;
+use layout::PCB_PARENT;
+use layout::PCB_PC;
+use layout::PCB_SP;
+use layout::PCB_SPACE;
+use layout::PCB_STATE;
+use layout::PCB_TEXIT;
+use layout::PCB_THREADS;
+use layout::PCB_TP;
+use layout::PROC_NAME;
+use layout::ST_DYING;
+use layout::ST_EXITED;
+use layout::ST_FUTEX;
+use layout::ST_JOIN;
+use layout::ST_ZOMBIE;
+use layout::WAIT_KILLED;
+use mem::user_at;
+use names;
+use proc::Proc;
+use proc::is_pid;
+use signal;
+use word::copy;
+use word::load;
+use word::load_tryte;
+
+extern fn rk_new_thread(own: Word) -> Word;
+
+// The one after `t` of process `own` and its threads that have not ended, in a
+// ring: the process itself, its threads in the table's order, and the process
+// again. Most have none, and then there is no walk. To visit each:
+// `let mut t = own; loop { ...; t = after(t, own); if t == own { break; } }`.
+pub fn after(t: Proc, own: Proc) -> Proc {
+    if own.get(PCB_THREADS) == 0 {
+        return own;
+    }
+    let me = own.pid();
+    let end = Proc::end();
+    let mut q = if t == own { Proc::of(0) } else { t.next() };
+    while q.addr() < end {
+        if q.get(PCB_SPACE) == me && q != own && q.is_alive() {
+            return q;
+        }
+        q = q.next();
+    }
+    own
+}
+
+// thread(entry, stack, arg, tp): start a thread of the caller's process. It runs
+// from entry with sp = stack, a0 = arg and tp = tp (the thread's own data, say),
+// and the caller's gp, in a slot of its own; its number, or E_NOSLOT.
+pub fn start(p: Proc) -> Word {
+    let own = p.space();
+    // SAFETY: the Rust's mm.rs, under the kernel lock: the record of a free slot,
+    // cleared and given own's address space, or 0 when every slot is taken.
+    let slot = unsafe { rk_new_thread(own.addr()) };
+    if slot == 0 {
+        return E_NOSLOT;
+    }
+    let t = Proc::at(slot);
+    t.set(PCB_PARENT, NO_PARENT); // the process's children are its own
+    copy(t.addr() + PCB_NAME, own.addr() + PCB_NAME, PROC_NAME);
+    t.set(PCB_PC, p.get(PCB_A1));
+    t.set(PCB_SP, p.get(PCB_A2));
+    t.set(PCB_A0, p.get(PCB_A3));
+    t.set(PCB_TP, p.get(PCB_A4));
+    t.set(PCB_GP, p.get(PCB_GP));
+    signal::inherit_mask(t, p);
+    own.set(PCB_THREADS, own.get(PCB_THREADS) + 1);
+    t.ready(); // a hart waiting for work can run it
+    t.pid()
+}
+
+// thread_exit(code): end the calling thread alone; its code waits in its saved a1
+// for join. A process's first thread cannot, and false: it owns the pages, and
+// ends with exit.
+pub fn exit(p: Proc) -> bool {
+    if !p.is_thread() {
+        return false;
+    }
+    signal::thread_ends(p);
+    p.set(PCB_TEXIT, 1);
+    true
+}
+
+// join(tid, how): the code thread tid ended with, in a1, once it has; with
+// JOIN_WAIT the caller sleeps until then (bury hands it over), with JOIN_POLL it
+// gets E_BUSY. Only another thread of the caller's process can be joined, and only
+// once. true if the caller blocks.
+pub fn join(p: Proc) -> bool {
+    let r = join_now(p, p.get(PCB_A1), p.get(PCB_A2));
+    if r == E_BUSY && p.get(PCB_A2) == JOIN_WAIT {
+        p.set(PCB_STATE, ST_JOIN);
+        return true;
+    }
+    p.set(PCB_A0, r);
+    false
+}
+
+// join's result if thread `tid` has ended or cannot be joined, else E_BUSY.
+fn join_now(p: Proc, tid: Word, how: Word) -> Word {
+    if how != JOIN_WAIT && how != JOIN_POLL || tid == p.pid() {
+        return E_INVAL;
+    }
+    // A slot in its space that is not the process's own, ended or not.
+    if !is_pid(tid) {
+        return E_NOCHILD;
+    }
+    let t = Proc::of(tid);
+    if t.state() == ST_EXITED || !t.is_thread() || t.space() != p.space() {
+        return E_NOCHILD;
+    }
+    if t.state() != ST_ZOMBIE {
+        return E_BUSY;
+    }
+    p.set(PCB_A1, t.get(PCB_A1));
+    t.set(PCB_STATE, ST_EXITED); // the slot is free
+    0
+}
+
+// futex(address, op, value): FUTEX_WAIT sleeps while the u32 at address is value,
+// and FUTEX_WAIT_WORD while the aligned word there is; FUTEX_WAKE wakes at most
+// value of the threads of the caller's process sleeping at address, whichever way
+// they wait, and gives how many. true if the caller blocks.
+pub fn futex(p: Proc) -> bool {
+    let at = p.get(PCB_A1);
+    let op = p.get(PCB_A2);
+    let value = p.get(PCB_A3);
+    let r = if op == FUTEX_WAIT || op == FUTEX_WAIT_WORD {
+        let r = if op == FUTEX_WAIT { u32_is(p, at, value) } else { word_is(p, at, value) };
+        if r == 0 {
+            p.set(PCB_STATE, ST_FUTEX); // FUTEX_WAKE makes it ready, with 0
+            return true;
+        }
+        r
+    } else if op == FUTEX_WAKE && value >= 0 {
+        wake(p.get(PCB_SPACE), at, value)
+    } else {
+        E_INVAL
+    };
+    p.set(PCB_A0, r);
+    false
+}
+
+// Wake at most `most` of the threads of process number `me` that sleep at `at`:
+// how many.
+fn wake(me: Word, at: Word, most: Word) -> Word {
+    let mut woken = 0;
+    let mut q = Proc::of(0);
+    let end = Proc::end();
+    while q.addr() < end && woken < most {
+        if q.state() == ST_FUTEX && q.get(PCB_A1) == at && q.get(PCB_SPACE) == me {
+            q.set(PCB_A0, 0);
+            q.ready();
+            woken += 1;
+        }
+        q = q.next();
+    }
+    woken
+}
+
+const U32_MAX: Word = 4294967295;
+
+// 0 if the u32 at user address `at` of `p` is `value` (taken as a u32), E_AGAIN if
+// not, E_FAULT if any of it is not there: four trytes as Rust keeps one, low byte
+// first, each 0 to 255. Each is looked up alone, as a u32 may straddle two pages.
+fn u32_is(p: Proc, at: Word, value: Word) -> Word {
+    let mut v = 0;
+    let mut k = 3;
+    while k >= 0 {
+        let t = user_at(p, at + k);
+        if t == 0 {
+            return E_FAULT;
+        }
+        v = v * 256 + builtin::band(load_tryte(t), 255);
+        k -= 1;
+    }
+    if v == builtin::band(value, U32_MAX) { 0 } else { E_AGAIN }
+}
+
+// The same of the word at `at`, as Tryst's AtomicWord keeps one: whole, so that a
+// lock's word needs no u32 view. E_FAULT too if `at` is not a word's address; an
+// aligned word never crosses a page.
+fn word_is(p: Proc, at: Word, value: Word) -> Word {
+    let t = if at % 3 == 0 { user_at(p, at) } else { 0 };
+    if t == 0 {
+        E_FAULT
+    } else if load(t) == value {
+        0
+    } else {
+        E_AGAIN
+    }
+}
+
+// End process `own`, as `how` and `code` say (its saved a0 and a1 once it is
+// buried, for its parent's wait), unless it is ending already: mark it and each of
+// its threads killed, so each goes the next time the kernel would run it
+// (on_kill), and make those that wait ready for that.
+pub fn end(own: Proc, how: Word, code: Word) {
+    if own.get(PCB_ENDING) != 0 {
+        return;
+    }
+    own.set(PCB_ENDING, 1);
+    own.set(PCB_HOW, how);
+    own.set(PCB_CODE, code);
+    let mut t = own;
+    loop {
+        // What has ended is not in the ring, or was ending already.
+        debug_assert(t.is_alive() && t.state() != ST_DYING);
+        t.set(PCB_KILLED, 1);
+        if t.state() < 0 {
+            t.ready(); // nothing else would wake it
+        }
+        t = after(t, own);
+        if t == own {
+            return;
+        }
+    }
+}
+
+// The process or thread `p` was found killed (kernel/trap.s, on_kill), and ends as
+// `end` said. Its process says so once, when a kill ended it rather than an exit or a
+// fault in a thread.
+pub fn on_kill(p: Proc) {
+    p.set(PCB_KILLED, 0);
+    let own = p.space();
+    debug_assert(own.get(PCB_ENDING) != 0); // only end marks one killed
+    if p == own && own.get(PCB_HOW) == WAIT_KILLED {
+        puts("trylobite: process ");
+        putn(own.pid());
+        puts(" killed\n");
+    }
+}
+
+// Thread `t` has ended (the Rust's rk_release). Servers and names hear of it, as of
+// a process; its descriptors are the process's, and stay, and it drives no device
+// (devices.tst). Its code goes to a thread waiting in join for it, else it stays as
+// ST_ZOMBIE for one; when the process is ending, nobody will join, and the slot is
+// free at once.
+pub fn bury(t: Proc) {
+    let own = t.space();
+    let tid = t.pid();
+    ipc::ended(t);
+    names::ended(tid);
+    debug_assert(own.get(PCB_THREADS) > 0);
+    own.set(PCB_THREADS, own.get(PCB_THREADS) - 1);
+    if own.get(PCB_ENDING) != 0 {
+        t.set(PCB_STATE, ST_EXITED);
+        return;
+    }
+    let mut taken = false;
+    let me = own.pid();
+    let mut q = Proc::of(0);
+    let end = Proc::end();
+    while q.addr() < end {
+        if q.state() == ST_JOIN && q.get(PCB_A1) == tid && q.get(PCB_SPACE) == me {
+            if taken {
+                q.set(PCB_A0, E_NOCHILD); // another join had it
+            } else {
+                q.set(PCB_A0, 0);
+                q.set(PCB_A1, t.get(PCB_A1));
+                taken = true;
+            }
+            q.ready();
+        }
+        q = q.next();
+    }
+    t.set(PCB_STATE, if taken { ST_EXITED } else { ST_ZOMBIE });
+}

@@ -3,6 +3,8 @@
 and collect one, futex lets them wait for each other, and exit, a fault
 or a kill in any thread ends them all before the pages go back."""
 
+import pytest
+
 from tests.kernel import (
     EXIT,
     LOAD_PAGE_FAULT,
@@ -13,7 +15,8 @@ from tests.kernel import (
     wait_for,
 )
 from tests.test_disk import drive
-from tests.test_files import L
+from tests.test_files import PUTN, L, report, said
+from tests.test_signals import EXIT_A1, READY, RECV_WORD, SPAWN, WAIT, kill, sigmask
 from tests.test_wait import process_states
 
 # include/layout.s
@@ -580,3 +583,521 @@ def test_futex_wait_word_refuses_either_unaligned_offset():
     result = run(init)
     assert result.exit_code == 0, result.console
     assert result.code_of(0) == E_FAULT + 10 * E_FAULT
+
+
+def step(body: str) -> str:
+    """The step, which prints the a0 it leaves."""
+    return f"{body}\n        call  putn"
+
+
+def threads(main: str, *workers: str, whole=False, **options):
+    """What init prints, running main (step) while its threads run the workers,
+    each from w0, w1 and so on, or with whole its result. shared is a word all
+    see."""
+    code = "\n".join(f"w{k}:    {w}" for k, w in enumerate(workers))
+    init = f"""
+        .gp   USER_GP
+        {main}
+        li    a1, 0
+        {EXIT}
+{code}
+{PUTN}
+        .align 1
+shared: .word 0
+info:   .words PROCINFO / 3 + 1
+"""
+    result = run(init, "1:      j 1b", **options)
+    assert result.exit_code == 0, result.console
+    return result if whole else said(result)
+
+
+def start(k: int, stack: int = 3000, arg: str = "0", tp: str = "0") -> str:
+    return f"""li    a0, SYS_THREAD
+        la    a1, w{k}
+        li    a2, V_USER - {stack}
+        li    a3, {arg}
+        li    a4, {tp}
+        sys"""
+
+
+def futex(op: str, value: str, at: str = "shared - 1") -> str:
+    return f"""li    a0, SYS_FUTEX
+        la    a1, {at}
+        li    a2, {op}
+        li    a3, {value}
+        sys"""
+
+
+def until(register: str, state: str) -> str:
+    """Yield until the thread in register is in state."""
+    return f"""
+8:      li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, {register}
+        la    a2, info
+        sys
+        lw    t0, info + PI_STATE
+        li    t1, {state}
+        bne   t0, t1, 8b"""
+
+
+SLEEP = futex("FUTEX_WAIT", "0")
+
+
+def test_a_thread_starts_as_it_was_asked_to():
+    # Its argument, tp and sp are the caller's to say, its gp the caller's own:
+    # what each is off by, and 7, is its code.
+    worker = """addi  a0, a0, -500
+        addi  t0, tp, -70
+        add   a0, a0, t0
+        li    t0, V_USER - 3000
+        sub   t0, sp, t0
+        add   a0, a0, t0
+        li    t0, V_USER + 27
+        sub   t0, gp, t0
+        add   a0, a0, t0
+        addi  a1, a0, 7
+        li    a0, SYS_TEXIT
+        sys"""
+    # la goes by gp, so it is moved for the call alone.
+    asked = start(0, arg="500", tp="70").removesuffix("sys")
+    main = f"""{asked}li    gp, V_USER + 27
+        sys
+        li    gp, USER_GP
+        mv    s1, a0
+        {join("s1")}
+        {step("mv a0, a1")}"""
+    assert threads(main, worker) == [7]
+
+
+def test_a_thread_has_its_processs_name_and_no_parent():
+    # What proc says of it: its parent, and the name from one end to the other.
+    long = "n" * L["PROC_NAME_MAX"]
+    main = f"""li    a0, SYS_NAME
+        la    a1, name
+        sys
+        {start(0)}
+        mv    s1, a0
+        li    a0, SYS_PROC
+        mv    a1, s1
+        la    a2, info
+        sys
+        {step("lw a0, info + PI_PARENT")}
+        li    a0, SYS_PUTS
+        la    a1, info + PI_NAME
+        sys"""
+    worker = f'j w0\n        .align 1\nname:   .string "{long}"'
+    result = threads(main, worker, whole=True)
+    assert said(result) == [L["NO_PARENT"]]
+    assert result.console.count(long) == 1, result.console
+
+
+def test_there_are_threads_until_every_slot_is_taken():
+    # Each sleeps, so no two need stacks at once.
+    main = f"""li    s1, 0
+9:      {start(0)}
+        addi  s1, s1, 1
+        bgtz  a0, 9b
+        {step("nop")}
+        {step("mv a0, s1")}"""
+    out = threads(main, f"{SLEEP}\n        {texit(0)}")
+    assert out == [L["E_NOSLOT"], L["NPROC"]]
+
+
+def test_join_gives_a_threads_code_once():
+    main = f"""{start(0)}
+        mv    s1, a0
+        {until("s1", "ST_ZOMBIE")}
+        {step(join("s1", "JOIN_POLL"))}
+        {step(join("s1"))}"""
+    assert threads(main, texit(7)) == [0, E_NOCHILD]
+
+
+def test_of_two_threads_that_join_one_the_first_gets_its_code():
+    # w0 spins until w1 sleeps in join for it, and main soon does too.
+    ends = f"""{until("s1", "ST_JOIN")}
+        {until("s2", "ST_JOIN")}
+        {texit(70)}"""
+    joiner = f"""lw    s1, shared
+        {join("s1")}
+        sub   a1, a1, a0
+        li    a0, SYS_TEXIT
+        sys"""
+    main = f"""li    a0, SYS_GETTID
+        sys
+        sw    a0, tid
+        {start(0)}
+        sw    a0, shared
+        mv    s1, a0
+        {start(1, 6000)}
+        mv    s3, a0
+        sw    a0, other
+        {join("s1")}
+        sub   s5, a1, a0
+        {join("s3")}
+        add   s5, s5, a1
+        {step("mv a0, s5")}"""
+    data = "\n        .align 1\ntid:    .word 0\nother:  .word 0"
+    ends = f"""lw    s1, tid
+1:      lw    s2, other
+        beqz  s2, 1b
+        {ends}"""
+    # 70 for one. The other's a1 is still JOIN_WAIT's tid, 1, less E_NOCHILD.
+    assert threads(main, ends, joiner + data) == [70 + 1 - E_NOCHILD]
+
+
+@pytest.mark.parametrize("tid", ["-1", "NPROC", "100000000", "0 - 100000000", "1"])
+def test_join_refuses_what_is_no_thread_of_its_process(tid):
+    # 1 is a child, another process.
+    main = f"""li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        li    s1, {tid}
+        {step(join("s1", "JOIN_POLL"))}
+        li    a0, SYS_KILL
+        li    a1, 1
+        li    a2, FOR_SELF
+        li    a3, SIGKILL
+        sys"""
+    assert threads(main) == [E_NOCHILD]
+
+
+def test_a_joined_threads_slot_is_free():
+    # Its end hands its code to the join that waits, so there is no more of it.
+    main = f"""{start(0)}
+        mv    s1, a0
+        {step(join("s1"))}
+        {step(join("s1", "JOIN_POLL"))}"""
+    end = f"{until('zero', 'ST_JOIN')}\n        {texit(7)}"
+    assert threads(main, end) == [0, E_NOCHILD]
+
+
+def test_a_thread_blocks_what_the_thread_that_started_it_does():
+    # w0 blocks SIGHUP, which main does not, and starts w1: its code is its mask.
+    def mask(how: str) -> str:
+        return f"""li    a0, SYS_SIGMASK
+        li    a1, SIG_BLOCK
+        li    a2, {how}
+        sys"""
+
+    middle = f"""{mask("2")}
+        {start(1, 6000)}
+        mv    s1, a0
+        {join("s1")}
+        li    a0, SYS_TEXIT
+        sys"""
+    last = f"""{mask("0")}
+        mv    a1, a0
+        li    a0, SYS_TEXIT
+        sys"""
+    main = f"""{start(0)}
+        mv    s1, a0
+        {join("s1")}
+        {step("mv a0, a1")}"""
+    assert L["SIGHUP"] == 1
+    assert threads(main, middle, last) == [2]
+
+
+def test_a_thread_cannot_join_its_processs_first():
+    worker = f"""{join("zero", "JOIN_POLL")}
+        mv    a1, a0
+        li    a0, SYS_TEXIT
+        sys"""
+    main = f"""{start(0)}
+        mv    s1, a0
+        {join("s1")}
+        {step("mv a0, a1")}"""
+    assert threads(main, worker) == [E_NOCHILD]
+
+
+def test_any_thread_can_wake_another():
+    # w0 sleeps; w1 wakes it, and its code is how many it woke.
+    waker = f"""{futex("FUTEX_WAKE", "9")}
+        mv    a1, a0
+        li    a0, SYS_TEXIT
+        sys"""
+    main = f"""{start(0)}
+        mv    s1, a0
+        {until("s1", "ST_FUTEX")}
+        {start(1, 6000)}
+        mv    s2, a0
+        {join("s2")}
+        {step("mv a0, a1")}"""
+    assert threads(main, f"{SLEEP}\n        {texit(0)}", waker) == [1]
+
+
+def test_futex_refuses_what_it_cannot_do():
+    main = "\n        ".join(
+        step(f)
+        for f in (
+            futex("FUTEX_WAIT", "0", at="V_USER + 9840"),  # half there
+            futex("FUTEX_WAIT", "0", at="V_USER + 20000000"),
+            futex("99", "0"),
+            futex("-1", "0"),
+            futex("FUTEX_WAKE", "-1"),
+            futex("FUTEX_WAKE", "0"),
+            futex("FUTEX_WAIT", "1"),
+        )
+    )
+    want = [E_FAULT, E_FAULT, E_INVAL, E_INVAL, E_INVAL, 0, E_AGAIN]
+    assert threads(main) == want
+
+
+@pytest.mark.parametrize("k", range(4))
+def test_futex_compares_every_byte_of_the_u32(k):
+    # The word's four trytes are bytes, low first, whatever a tryte holds
+    # past its eight bits; the value is taken modulo 2^32.
+    value = 5 * 256**k
+    init = f"""li    t0, 5
+        la    t1, shared - 1
+        st    t0, {k}(t1)
+        {step(futex("FUTEX_WAIT", str(value + 1)))}
+        {step(futex("FUTEX_WAIT", "0"))}
+        {start(0)}
+        mv    s1, a0
+        {until("s1", "ST_FUTEX")}
+        {step(futex("FUTEX_WAKE", "1"))}"""
+    sleeper = f"{futex('FUTEX_WAIT', str(value + 2**32))}\n        {texit(0)}"
+    assert threads(init, sleeper) == [E_AGAIN, E_AGAIN, 1]
+
+
+def test_a_futex_byte_is_eight_bits_of_its_tryte():
+    # -1 is 255, and 261 is 5.
+    init = f"""li    t0, -1
+        la    t1, shared - 1
+        st    t0, 0(t1)
+        li    t0, 261
+        st    t0, 1(t1)
+        {start(0)}
+        mv    s1, a0
+        {until("s1", "ST_FUTEX")}
+        {step(futex("FUTEX_WAKE", "1"))}"""
+    sleeper = f"{futex('FUTEX_WAIT', str(255 + 256 * 5))}\n        {texit(0)}"
+    assert threads(init, sleeper) == [1]
+
+
+def test_futex_wakes_no_more_than_asked_and_only_at_the_address():
+    # w0 and w1 sleep on shared, w2 on the word after it.
+    main = f"""{start(0)}
+        mv    s1, a0
+        {start(1, 5000)}
+        mv    s2, a0
+        {start(2, 7000)}
+        mv    s3, a0
+        {until("s1", "ST_FUTEX")}
+        {until("s2", "ST_FUTEX")}
+        {until("s3", "ST_FUTEX")}
+        {step(futex("FUTEX_WAKE", "0"))}
+        {step(futex("FUTEX_WAKE", "1"))}
+        {step(futex("FUTEX_WAKE", "9"))}
+        {step(futex("FUTEX_WAKE", "9"))}
+        {step(futex("FUTEX_WAKE", "9", at="info - 1"))}
+        {join("s3")}
+        {step("mv a0, a1")}"""
+    sleep = f"{SLEEP}\n        {texit(0)}"
+    other = futex("FUTEX_WAIT", "0", at="info - 1") + "\n        mv a1, a0"
+    other += "\n        addi a1, a1, 3\n        li a0, SYS_TEXIT\n        sys"
+    assert threads(main, sleep, sleep, other, harts=1) == [0, 1, 1, 0, 1, 3]
+
+
+def test_futex_wakes_no_thread_of_another_process():
+    # Both sleep and wake at the same address, each in its own memory.
+    at = "V_USER + 9000"
+    child = futex("FUTEX_WAIT", "0", at=at)
+    init = report(
+        SPAWN,
+        until("s1", "ST_FUTEX").replace("info", "buf + 1")
+        + "\n        "
+        + futex("FUTEX_WAKE", "9", at=at),
+        "li a0, SYS_KILL\n        mv a1, s1\n        li a2, FOR_SELF\n"
+        "        li a3, SIGKILL\n        sys",
+    )
+    assert said(run(init, child)) == [1, 0, 0]
+
+
+def test_a_child_of_a_dead_init_ends_while_a_thread_has_its_slot():
+    init = """
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        li    a0, SYS_SPAWN
+        li    a1, 2
+        sys
+        lw    a0, 0(zero)"""
+    # Thread after thread, each joined, until one gets init's slot, 0.
+    prog1 = """
+1:      li    a0, SYS_THREAD
+        la    a1, z_t
+        li    a2, V_USER - 3000
+        li    a3, 0
+        li    a4, 0
+        sys
+        beqz  a0, 2f
+        mv    a1, a0
+        li    a0, SYS_JOIN
+        li    a2, JOIN_WAIT
+        sys
+        j     1b
+2:      li    a0, SYS_SEND
+        li    a1, 2
+        li    a2, 1
+        sys
+        li    a0, SYS_RECV
+        sys
+z_t:    li    a0, SYS_GETTID
+        sys
+        beqz  a0, 3f
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys
+3:      li    a0, SYS_RECV
+        sys"""
+    prog2 = f"""
+        li    a0, SYS_RECV
+        sys
+        li    a1, 42
+        {EXIT_A1}"""
+    result = run(init, prog1, prog2, harts=1)
+    assert "process 2 exited with code 42" in result.console, result.console
+    assert "panic" not in result.console, result.console
+
+
+def test_a_thread_of_another_process_cannot_be_joined():
+    init = report(
+        SPAWN,
+        "li a0, SYS_RECV\n        sys\n        mv s2, a1\n        li a0, 0",
+        "li a0, SYS_JOIN\n        mv a1, s2\n        li a2, JOIN_POLL\n        sys",
+        kill("SIGKILL"),
+    )
+    prog = f"""
+        {start(0)}
+        mv    a2, a0
+        li    a0, SYS_SEND
+        li    a1, 0
+        sys
+w0:     j     w0"""
+    assert said(run(init, prog)) == [1, 0, E_NOCHILD, 0]
+
+
+def test_a_signal_ends_a_process_when_only_its_second_thread_lets_it_in():
+    init = report(SPAWN, RECV_WORD, kill("SIGUSR2"), WAIT)
+    prog = f"""
+        {start(0)}
+        {sigmask("SIG_BLOCK", str(1 << L["SIGUSR2"]))}
+        {READY}
+w0:     j     w0"""
+    out = said(run(init, prog))
+    assert out == [1, 1, 0, L["WAIT_KILLED"], L["SIGUSR2"]]
+
+
+def test_a_thread_in_a_slot_below_its_process_ends_with_it():
+    # Program 1 leaves slot 1 free below program 2, which starts threads, each
+    # joined, until one has a lower number than its own. That one runs for ever.
+    init = f"""
+        {SPAWN}
+        {wait_for("s1")}
+        li    a0, SYS_SPAWN
+        li    a1, 2
+        sys
+        mv    s1, a0
+        {wait_for("s1")}
+        {EXIT_A1}"""
+    prog2 = f"""
+        li    a0, SYS_GETPID
+        sys
+        mv    s1, a0
+1:      {start(0)}
+        blt   a0, s1, 2f
+        mv    a1, a0
+        li    a0, SYS_JOIN
+        li    a2, JOIN_WAIT
+        sys
+        j     1b
+2:      li    a1, 9
+        {EXIT_A1}
+w0:     li    a0, SYS_GETPID
+        sys
+        mv    s1, a0
+        li    a0, SYS_GETTID
+        sys
+        blt   a0, s1, 3f
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys
+3:      j     3b"""
+    result = run(init, f"li a1, 0\n        {EXIT_A1}", prog2)
+    assert result.code_of(0) == 9, result.console
+
+
+def test_a_futex_value_is_all_32_bits_of_a_u32():
+    # -1 is 4294967295 as a u32: four trytes of 255.
+    main = f"""la    t0, shared - 1
+        li    t1, 255
+        st    t1, 0(t0)
+        st    t1, 1(t0)
+        st    t1, 2(t0)
+        st    t1, 3(t0)
+        {start(0)}
+        mv    s1, a0
+        {until("s1", "ST_FUTEX")}
+        {step(futex("FUTEX_WAKE", "9"))}"""
+    assert threads(main, f"{futex('FUTEX_WAIT', '-1')}\n1:      j 1b") == [1]
+
+
+def test_futex_wakes_only_what_sleeps_there():
+    # One thread yields for ever and one receives, each with the address in a1,
+    # where a sleeper has it.
+    yields = """li    a0, SYS_YIELD
+        la    a1, shared - 1
+        sys
+        j     w0"""
+    receives = """li    a0, SYS_RECV
+        la    a1, shared - 1
+        sys
+1:      j     1b"""
+    main = f"""{start(0)}
+        {start(1, 4000)}
+        mv    s1, a0
+        {until("s1", "ST_RECV")}
+        {step(futex("FUTEX_WAKE", "9"))}"""
+    assert threads(main, yields, receives) == [0]
+
+
+def test_a_thread_that_receives_is_no_joiner():
+    # It receives with the number of the thread that ends in a1, where a joiner
+    # has it, and must not take the join.
+    main = f"""{start(0)}
+        mv    s1, a0
+        li    a0, SYS_THREAD
+        la    a1, w1
+        li    a2, V_USER - 4000
+        mv    a3, s1
+        li    a4, 0
+        sys
+        mv    s2, a0
+        {until("s2", "ST_RECV")}
+        la    t0, shared
+        li    t1, 1
+        sw    t1, 0(t0)
+        {until("s1", "ST_ZOMBIE")}
+        {step(join("s1"))}"""
+    waits = f"""la    t0, shared
+        lw    t0, 0(t0)
+        beqz  t0, w0
+        {texit(0)}"""
+    receives = """mv    a1, a0
+        li    a0, SYS_RECV
+        sys"""
+    assert threads(main, waits, receives) == [0]
+
+
+def test_a_process_whose_thread_exits_is_not_said_to_be_killed():
+    prog = f"""
+        {start(0)}
+1:      j     1b
+w0:     li    a1, 5
+        {EXIT_A1}"""
+    result = run(report(SPAWN, WAIT), prog)
+    assert said(result) == [1, L["WAIT_EXITED"], 5]
+    assert "killed" not in result.console

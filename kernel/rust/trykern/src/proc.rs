@@ -103,34 +103,11 @@ impl Proc {
         self.0.wrapping_offset(off as isize)
     }
 
-    /// Make it ready and ring a hart for it.
+    /// Make it ready, new or its image whole, and ring a hart for it.
     pub fn ready(self) {
-        if self.is(ST_CALL) {
-            // Its call is off (killed, or the server ended): the server
-            // counts one caller fewer.
-            let q = Proc::of(self.get(PCB_PEER));
-            q.set(PCB_CALLERS, q.get(PCB_CALLERS) - 1);
-        }
         self.set(PCB_STATE, ST_READY);
         crate::tryst::enqueue(self);
         crate::tryst::wake_one();
-    }
-
-    /// A notice waits for it (an interrupt, its alarm, a closed handle,
-    /// a notification, an ending): note that receive should look, and
-    /// wake it if it sleeps in receive.
-    pub fn rouse(self) {
-        self.set(PCB_PENDING, 1);
-        self.retry_if(ST_RECEIVE);
-    }
-
-    /// Wake it if it sleeps in `state`, to run its system call again
-    /// (PCB_RETRY): rouse, for ST_RECEIVE.
-    pub fn retry_if(self, state: Word) {
-        if self.is(state) {
-            self.set(PCB_RETRY, 1);
-            self.ready();
-        }
     }
 }
 
