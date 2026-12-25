@@ -157,9 +157,9 @@ impl Proc {
     }
 
     // Put it in state `st`, counting the ticks it spent in the one it
-    // leaves (account). Every change of PCB_STATE comes here, the Rust's
-    // through k$account, so the PCB_T words hold every tick of its life;
-    // tests/test_proc_times.py checks no other store of it is left.
+    // leaves (account). Every change of PCB_STATE comes here, so the PCB_T
+    // words hold every tick of its life; tests/test_proc_times.py checks no
+    // other store of it is left.
     pub fn enter(self, st: Word) {
         self.account();
         self.set(PCB_STATE, st);

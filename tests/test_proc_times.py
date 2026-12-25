@@ -3,6 +3,8 @@ hartinfo's HI_LOCK (docs/kernel.md, Processes)."""
 
 import re
 
+import pytest
+
 from tests.kernel import ROOT, run
 from tests.test_files import PUTN, L, said
 
@@ -122,6 +124,8 @@ def test_every_tick_of_a_process_is_in_one_state():
         for w in STATES:
             want = b["TIME"] - a["TIME"] if w == word else 0
             assert b[w] - a[w] == want, (w, a, b)
+    # No look counts more of user mode than of running.
+    assert all(n["SYS"] >= 0 for n in (first, call1, call2, idle1, idle2))
     # Its spin was in user mode, its sleep in no other state but OTHER.
     assert call1["CPU"] >= 2 * SPIN, call1
     # It reads the clock before it calls sleep: the call's way into the
@@ -220,24 +224,185 @@ CALLS_FOREVER = """
 """
 
 
-def harts_busy(harts: int) -> list[tuple[int, int, int, int]]:
+# The same, with nobody calling: init only counts down, its children spin.
+# Harts still meet at the lock now and then (at boot, on timer ticks).
+HARTS_QUIET = HARTS_BUSY.replace(
+    "1:      li    a0, SYS_GETPID\n        sys\n        addi  s1, s1, -1",
+    "1:      addi  s1, s1, -1",
+)
+assert HARTS_QUIET != HARTS_BUSY
+SPINS_FOREVER = "1:      j     1b"
+
+
+def harts_counts(init: str, child: str, harts: int) -> list[tuple[int, ...]]:
     """(user, idle, lock, ticks run) of harts 0, 1 and -1, those present."""
-    result = run(HARTS_BUSY, CALLS_FOREVER, CALLS_FOREVER, harts=harts)
+    result = run(init, child, child, harts=harts)
     n = said(result)
     got = [tuple(n[i : i + 4]) for i in range(0, len(n), 4)]
     assert len(got) == harts, result.console
     return got
 
 
-def test_a_hart_alone_never_waits_for_the_kernel_lock():
-    [(user, idle, lock, ran)] = harts_busy(1)
-    assert lock == 0, (user, idle, lock, ran)
+def test_harts_wait_for_the_kernel_lock_when_they_call_at_once(harts):
+    busy = harts_counts(HARTS_BUSY, CALLS_FOREVER, harts)
+    quiet = harts_counts(HARTS_QUIET, SPINS_FOREVER, harts)
+    waited = [sum(lock for _, _, lock, _ in got) for got in (busy, quiet)]
+    if harts == 1:
+        assert waited == [0, 0], (busy, quiet)  # a hart alone never waits
+    else:
+        # Three callers on three harts: each call takes the lock, so they
+        # wait for it far more than harts that seldom enter the kernel.
+        assert waited[0] > 10 * waited[1], (busy, quiet)
+    # What each hart counts never comes to more than it ran.
+    for user, idle, lock, ran in busy + quiet:
+        assert min(user, idle, lock) >= 0 and user + idle + lock <= ran, busy
 
 
-def test_harts_that_call_at_once_wait_for_the_lock_and_say_so():
-    got = harts_busy(3)
-    # Three callers on three harts: each call takes the lock, so some take
-    # finds it held. What each hart counts never comes to more than it ran.
-    assert sum(lock for _, _, lock, _ in got) > 0, got
-    for user, idle, lock, ran in got:
-        assert min(user, idle, lock) >= 0 and user + idle + lock <= ran, got
+# Looks that run beside a trap or a lock wait must never go back: the
+# review's probes for d029d13.
+LOOKS = 3000
+
+SPINNER = """
+        .gp   USER_GP
+1:      li    t0, 2000
+2:      addi  t0, t0, -1
+        bnez  t0, 2b
+        li    a0, SYS_GETPID
+        sys
+        j     1b
+"""
+
+# Init looks at the child LOOKS times and counts readings where PI_SYS is
+# negative, and where PI_CPU went down since the last.
+LOOK_AT_CPU = f"""
+        .gp   USER_GP
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        li    s2, {LOOKS}
+        li    s3, 0                    # the last PI_CPU
+        li    s4, 0                    # readings with PI_SYS < 0
+        li    s5, 0                    # readings where PI_CPU fell
+1:      li    a0, SYS_PROC
+        mv    a1, s1
+        la    a2, pinfo
+        sys
+        lw    t0, pinfo + PI_SYS
+        bgez  t0, 2f
+        addi  s4, s4, 1
+2:      lw    t0, pinfo + PI_CPU
+        bge   t0, s3, 3f
+        addi  s5, s5, 1
+3:      mv    s3, t0
+        addi  s2, s2, -1
+        bnez  s2, 1b
+        mv    a0, s4
+        call  putn
+        mv    a0, s5
+        call  putn
+        mv    a0, s3
+        call  putn
+        li    a1, 0
+        li    a0, SYS_EXIT
+        sys
+        .align 1
+pinfo:  .words PROCINFO / 3
+{PUTN}
+"""
+
+
+# The child traps often, so its ktrap prologue (PCB_RAN zeroed, then
+# PCB_CPU added to) runs without the lock beside init's proc calls.
+@pytest.mark.parametrize("harts", [3], indirect=True)
+def test_a_look_at_a_process_never_counts_its_user_time_twice(harts):
+    result = run(LOOK_AT_CPU, SPINNER, harts=harts, files=True, max_steps=200_000_000)
+    negative, fell, cpu = said(result)[:3]
+    assert cpu > 0, result.console  # the child ran, and init saw it
+    assert (negative, fell) == (0, 0), result.console
+
+
+# Neither race showed in the emulator as it is: each was seen only with a
+# delay put in its window (the review's mutants), so these hold the order
+# that closes them, not the timing.
+
+# A sleeper wakes a hart from wfi over and over, while a caller keeps the
+# lock busy, so a woken hart often waits for the lock after wfi. Init
+# reads hart 1 and hart -1 LOOKS times each and counts readings whose
+# HI_IDLE is below the one before.
+NAPPER = """
+        .gp   USER_GP
+1:      csrr  a1, time
+        li    t0, 5000
+        add   a1, a1, t0
+        li    a2, 0
+        li    a0, SYS_SLEEP
+        sys
+        j     1b
+"""
+
+LOOK_AT_IDLE = f"""
+        .gp   USER_GP
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        li    a0, SYS_SPAWN
+        li    a1, 2
+        sys
+        li    s2, {LOOKS}
+        li    s5, 0                    # readings whose HI_IDLE fell
+        li    s4, 0                    # the largest fall
+1:      li    s1, -1                   # harts -1, 0, 1
+2:      li    a0, SYS_HARTINFO
+        mv    a1, s1
+        la    a2, hinfo
+        sys
+        lw    t0, hinfo + HI_IDLE
+        la    t1, last + 3             # last[s1], s1 in -1..1
+        shi   t2, s1, 1
+        add   t1, t1, t2
+        lw    t2, 0(t1)
+        sw    t0, 0(t1)
+        bge   t0, t2, 3f
+        addi  s5, s5, 1
+        sub   t2, t2, t0
+        bge   s4, t2, 3f
+        mv    s4, t2
+3:      addi  s1, s1, 1
+        li    t0, 2
+        bne   s1, t0, 2b
+        addi  s2, s2, -1
+        bnez  s2, 1b
+        mv    a0, s5
+        call  putn
+        mv    a0, s4
+        call  putn
+        lw    a0, last
+        lw    t0, last + 3
+        add   a0, a0, t0
+        lw    t0, last + 6
+        add   a0, a0, t0
+        call  putn
+        li    a1, 0
+        li    a0, SYS_EXIT
+        sys
+        .align 1
+last:   .words 3
+hinfo:  .words HARTINFO / 3
+{PUTN}
+"""
+
+
+@pytest.mark.parametrize("harts", [3], indirect=True)
+def test_a_harts_idle_time_never_goes_back(harts):
+    result = run(
+        LOOK_AT_IDLE,
+        NAPPER,
+        CALLS_FOREVER,
+        harts=harts,
+        files=True,
+        max_steps=200_000_000,
+    )
+    fell, most, idle = said(result)[:3]  # and the largest fall
+    assert idle > 0, result.console  # the other harts did go idle
+    assert fell == 0, (most, result.console)

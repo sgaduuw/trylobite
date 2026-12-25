@@ -66,7 +66,6 @@ use layout::PCB_RANG;
 use layout::PCB_SERVES;
 use layout::PCB_SIGNALS;
 use layout::PCB_SIGNOTE;
-use layout::PCB_STATE;
 use layout::PCB_TURN;
 use layout::ST_CALL;
 use layout::ST_EXITED;

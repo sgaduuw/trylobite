@@ -73,7 +73,6 @@ use layout::PCB_SIGMASK;
 use layout::PCB_SIGNOTE;
 use layout::PCB_SIGPEND;
 use layout::PCB_SP;
-use layout::PCB_STATE;
 use layout::PCB_STOP;
 use layout::PCB_STOPWAIT;
 use layout::SF_CAUSE;

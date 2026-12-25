@@ -45,6 +45,7 @@ pub extern static hart_idle: [Word; NHART];
 pub extern static hart_lock: [Word; NHART];
 pub extern static hart_ran: [Word; NHART];
 pub extern static hart_waits: [Word; NHART];
+pub extern static hart_woke: [Word; NHART];
 pub extern static drivers: [Word; NSRC];
 pub extern static names: Word;
 pub extern static kversion: Tryte;

@@ -49,7 +49,6 @@ use layout::PCB_PC;
 use layout::PCB_PTBR;
 use layout::PCB_SP;
 use layout::PCB_SPACE;
-use layout::PCB_STATE;
 use layout::PCB_TEXIT;
 use layout::PCB_THREADS;
 use layout::PCB_TP;

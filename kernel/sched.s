@@ -76,6 +76,9 @@ idle:
         add   t1, t1, s2
         csrr  t2, time
         sw    t2, 0(t1)
+        la    t6, hart_woke            # t6: when its wfi ends, 0 till then
+        add   t6, t6, s2
+        sw    zero, 0(t6)
         li    t0, PTBR_BOOT            # leave the address space of whatever
         csrw  ptbr, t0                 # ran here last: it may end on another
                                        # hart while this one waits, and its
@@ -83,7 +86,8 @@ idle:
         call  klock_give
         wfi
         csrr  t5, time                 # it has work from now: re-taking the
-        call  klock_take               # lock counts as waiting for it (HI_LOCK)
+        sw    t5, 0(t6)                # lock counts as waiting for it (HI_LOCK),
+        call  klock_take               # and hartinfo ends its idle here
         la    t1, hart_waits           # the ticks it waited, under the lock
         add   t1, t1, s2               # as hartinfo reads them
         lw    t0, 0(t1)

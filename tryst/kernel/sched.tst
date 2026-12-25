@@ -17,7 +17,6 @@ use layout::PCB_LISTED;
 use layout::PCB_QUEUED;
 use layout::PCB_RANG;
 use layout::PCB_SIGALRM;
-use layout::PCB_STATE;
 use layout::SIGALRM;
 use layout::ST_CALL;
 use layout::ST_FUTEX;

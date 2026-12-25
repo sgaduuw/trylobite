@@ -1640,7 +1640,7 @@
         .equ  PCB_QUEUED, PCB_LISTED + 3  # 1 while on the run queue (sched.tst)
 # Where its time went, for proc's PI_ words (proc.tst, Proc::enter): the
 # ticks it spent in each kind of state, each added when it leaves the
-# state. One word each, as PCB_CPU, so they wrap after about 22 days.
+# state. One word each, as PCB_CPU: past +H27 after some 44 days.
         .equ  PCB_SINCE,  PCB_QUEUED + 3  # the clock's low word when it entered
                                           # its state, 0 until its first
         .equ  PCB_TRUN,   PCB_SINCE + 3   # ST_RUNNING: PCB_CPU of it in user mode

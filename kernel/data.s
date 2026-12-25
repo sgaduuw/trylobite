@@ -64,6 +64,8 @@ hart_ran:   .words NHART               # the time it last resumed a process, 0
                                        # while in the kernel (resume, ktrap)
 hart_waits: .words NHART               # the time it began to wait for work, 0
                                        # while not idle (kernel/sched.s)
+hart_woke:  .words NHART               # the time its wfi ended, 0 until then:
+                                       # its idle ends there (hartinfo)
 booted:     .word 0                    # the real-time clock at boot, Unix seconds
 load_avg:   .words 3                   # load averages, LOAD_ONE a process (sched.tst)
 next_load:  .word 0                    # when the next sample is due, low word

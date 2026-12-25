@@ -323,7 +323,9 @@ it has waited for the kernel lock: `klock_take` reads the clock only
 when it finds the lock held, and adds the wait once it holds it); the
 rest of `HI_TIME - HI_STARTED` it spent in the kernel. A stretch of user
 mode or idle still under way counts up to `HI_TIME`, a lock wait only
-once it ends, so a tool that subtracts two readings gets each hart's
+once it ends. A hart that has woken and waits for the lock again was idle
+only until its `wfi` ended (`hart_woke`), so no later reading shows less
+idle than an earlier one, and a tool that subtracts two readings gets each hart's
 shares of the time between them; an absent hart is `E_NOHART`. Each
 hart writes only its own counters, `ktrap` before it takes the lock.
 
@@ -420,7 +422,8 @@ readings' differences add up to the difference of their `PI_TIME`
 exactly. The kernel counts them as it changes a slot's state: every
 change goes through one function (`Proc::enter`, proc.tst), which adds
 the ticks since the last to the word of the state it leaves. Each word
-wraps after about 22 days, as `PI_CPU` does. A process's name is the
+goes past the largest word, +H27, after some 44 days at a microsecond a
+tick, as `PI_CPU` does. A process's name is the
 last part of the first argument `spawnw` gave it (`/bin/ps` is `ps`), or
 for a program of the kernel image what it gave `name` as it started:
 `init`, `consd`, `diskd`, `fsd`, `piped`, `netd`, `ipd`. Init starts

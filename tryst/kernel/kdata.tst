@@ -374,6 +374,7 @@ pub fn start_times(k: Word, now: Time) {
         globals::hart_lock[k] = 0;
         globals::hart_ran[k] = 0;
         globals::hart_waits[k] = 0;
+        globals::hart_woke[k] = 0;
     }
 }
 
@@ -406,6 +407,13 @@ pub fn hart_ran(k: Word) -> Word {
 pub fn hart_waits(k: Word) -> Word {
     // SAFETY: a word of the NHART in kernel/data.s, under the kernel lock.
     unsafe { globals::hart_waits[k] }
+}
+
+// The time the hart's wfi ended, 0 while it still waits: sched.s's idle
+// writes it without the lock, a word at once, before it takes the lock.
+pub fn hart_woke(k: Word) -> Word {
+    // SAFETY: a word of the NHART in kernel/data.s.
+    unsafe { globals::hart_woke[k] }
 }
 
 // The address of the kernel's version, a 0-ended string.

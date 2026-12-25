@@ -143,7 +143,12 @@ pub fn hartinfo(p: Proc) -> Word {
     store(b.at(HI_TIME), now.low);
     store(b.at(HI_TIMEH), now.high);
     store(b.at(HI_USER), kdata::hart_user(k) + since(kdata::hart_ran(k), now));
-    store(b.at(HI_IDLE), kdata::hart_idle(k) + since(kdata::hart_waits(k), now));
+    // An idle hart that woke and now waits for the lock (this hart holds
+    // it) was idle only until its wfi ended: the rest is HI_LOCK's, once
+    // it has the lock. So a later reading never shows less idle.
+    let woke = kdata::hart_woke(k);
+    let until = if woke != 0 { Time { high: now.high, low: woke } } else { now };
+    store(b.at(HI_IDLE), kdata::hart_idle(k) + since(kdata::hart_waits(k), until));
     // A wait for the lock counts once it ends: this hart holds the lock, so
     // only another may be waiting, and its stretch shows at its next call.
     store(b.at(HI_LOCK), kdata::hart_lock(k));
