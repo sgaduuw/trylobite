@@ -5,7 +5,6 @@
 use layout::ROOT_INO;
 use layout::T_FILE;
 use layout::MODE_FILE;
-use layout::BLOCK_WORDS;
 use layout::FS_SUPERS;
 use layout::FS_HEAD_BOOT;
 use layout::BOOT_MAGIC;
@@ -25,7 +24,6 @@ use fs::word_of;
 use key::Key;
 use mem::MemStore;
 use node;
-use node::ROOM;
 use store::Store;
 use tree::SIZED_MAX;
 use common::new;
@@ -57,29 +55,31 @@ fn refused(inout fs: Fs[MemStore], part: [Tryte]) {
     assert(contains(why.text(), part));
 }
 
-// An inner item without a block and a sum, as the last of a full block:
-// the walk read them past the block's end.
+// An inner item's value is a block and a sum, no less and no more: the
+// walk read both without a look at its length, past the block's end when
+// a shorter one was the last of a full block. Here a word too many, so
+// that the child is sound and only the length is wrong.
 #[test]
-fn a_mount_refuses_an_inner_item_without_a_child() {
+fn a_mount_refuses_an_inner_item_that_is_not_a_block_and_a_sum() {
     let mut fs = new(40);
     fs.commit_both().unwrap();
     let leaf = fs.root;
-    let mut st = fs.store.image();
-    let s = st.load(leaf).unwrap();
-    let sum = st.word(s, N_SUM);
-    let s = st.zeros(20).unwrap();
-    node::init(inout st, s, 1);
-    let first = key_of([0, 0][..]);
-    node::insert_zeroed(inout st, s, node::ITEMS, first, ROOM - 2 * (IT_KEY + 2));
-    let at = node::value_at(st, s, node::ITEMS);
-    st.set_word(s, at, leaf);
-    st.set_word(s, at + 1, sum);
-    let end = node::end(st, s);
-    node::insert_zeroed(inout st, s, end, key_of([50, 0][..]), 0);
-    assert_eq(node::end(st, s), BLOCK_WORDS); // the precondition
-    st.flush().unwrap();
-    let mut fs = rooted(st, 20);
-    refused(inout fs, "a child that is not a block and a sum");
+    for len in 2..4 {
+        let mut st = fs.store.image();
+        let s = st.load(leaf).unwrap();
+        let sum = st.word(s, N_SUM);
+        let s = st.zeros(20).unwrap();
+        node::init(inout st, s, 1);
+        let v = [leaf, sum, 0];
+        node::insert(inout st, s, node::ITEMS, key_of([0, 0][..]), v[0..len]);
+        st.flush().unwrap();
+        let mut fs = rooted(st, 20);
+        if len == 2 {
+            fs.mount().unwrap();
+        } else {
+            refused(inout fs, "a child that is not a block and a sum");
+        }
+    }
 }
 
 // An extent is what its kind says, whatever its key's length: rm frees
