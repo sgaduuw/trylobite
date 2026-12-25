@@ -41,8 +41,8 @@ nothing typed):
 
 | | Rust, trytes | Tryst | Steps of | Rust | Tryst |
 | --- | ---: | ---: | --- | ---: | ---: |
-| `fsck` | 50,683 | 34,464 | `fsck -v`, a disk of 243 blocks | 2,844,672 | 1,475,744 |
-| `nulld` | 6,366 | 2,182 | `cat /bin/sh > /dev/null` | 1,786,323 | 1,714,092 |
+| `fsck` | 50,683 | 34,443 | `fsck -v`, a disk of 243 blocks | 2,735,602 | 1,444,274 |
+| `nulld` | 6,366 | 2,182 | `cat /bin/sh > /dev/null` | 1,786,323 | 1,714,370 |
 | `zerod` | 6,438 | 2,179 | | | |
 | `randomd` | 6,630 | 2,361 | | | |
 

@@ -69,10 +69,10 @@ from pathlib import Path
 
 try:
     from tools import toolchain
-    from tools.build import BuildError, ensure_layout, named_crates
+    from tools.build import BuildError, ensure_layout
 except ImportError:  # run as a script: tools/ is on the path, not the repository
     import toolchain  # type: ignore[no-redef]
-    from build import BuildError, ensure_layout, named_crates  # type: ignore[no-redef]
+    from build import BuildError, ensure_layout  # type: ignore[no-redef]
 
 LAYOUT = Path(__file__).resolve().parent.parent / "include" / "layout.s"
 
@@ -938,7 +938,8 @@ def tryst_host(binary: str, source: Path, work: Path) -> Path:
     command = [binary, "tryst", str(source)]
     command += ["--crate", f"layout={layout}", "--crate", f"trystd={TRYST_LIBRARY}"]
     command += ["--crate", f"octets={TRYST_OCTETS}"]
-    if named_crates(source, {"tryfs": TRYST_TRYFS}, ROOT):
+    modules = [source, *program_parts(source).glob("**/*.tst")]
+    if any(re.search(r"\btryfs::", f.read_text()) for f in modules):
         try:
             ensure_layout(ROOT)
         except BuildError as e:
@@ -1027,6 +1028,14 @@ def _detrytus_digest() -> bytes:
     return hashlib.sha256(Path(binary).read_bytes()).digest() if binary else b""
 
 
+def generated(file: Path) -> bool:
+    """Whether make, tools/layout-tst or a crate's own cargo test wrote a
+    file beside the sources, which no program is built from."""
+    if file.name == "Cargo.lock":
+        return file != CRATES_LOCK
+    return file.suffix in (".dti", ".tmp") or file.name in ("layout.tst", "escape-tst")
+
+
 def build_key(source: Path) -> str:
     """A digest of everything source's program is built from, and of the
     detrytus that builds it."""
@@ -1038,9 +1047,7 @@ def build_key(source: Path) -> str:
     for name in _BUILD_INPUTS:
         path = ROOT / name
         files += sorted(path.rglob("*")) if path.is_dir() else [path]
-    # What make and tools/layout-tst build beside the sources is no source.
-    made = {".dti", ".tmp", "layout.tst", "escape-tst"}
-    files = [f for f in files if not made & {f.suffix, f.name}]
+    files = [f for f in files if not generated(f)]
     files += [ROOT / name for name in _BUILD_FILES]
     for file in files:
         if file.is_file() and "target" not in file.relative_to(ROOT).parts:

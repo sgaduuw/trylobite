@@ -103,15 +103,28 @@ def test_a_program_is_built_again_when_trystd_changes(monkeypatch):
     assert fs.build_key(ARGS) != before
 
 
-def test_what_make_builds_beside_the_sources_is_no_input_of_a_program():
+def test_what_is_generated_beside_the_sources_is_no_input_of_a_program():
+    tryfs, crates = ROOT / "tryst" / "tryfs", ROOT / "crates"
+    for made in ("tests.dti", "layout.tst", "layout.7.tmp", "escape-tst"):
+        assert fs.generated(tryfs / made), made
+    assert fs.generated(crates / "trynum" / "Cargo.lock")
+    for source in (tryfs / "lib.tst", crates / "trycrypto" / "Cargo.lock"):
+        assert source.is_file() and not fs.generated(source), source
+
+
+def test_a_build_key_leaves_out_what_is_generated(monkeypatch):
+    library = ROOT / "tryst" / "trystd" / "lib.tst"
     before = fs.build_key(ARGS)
-    made = ROOT / "tryst" / "tryfs" / "escape-tst"  # make tryst-escape's
-    kept = made.read_bytes() if made.exists() else None
-    made.write_bytes(b"another binary")
-    try:
-        assert fs.build_key(ARGS) == before
-    finally:
-        made.unlink() if kept is None else made.write_bytes(kept)
+    monkeypatch.setattr(fs, "generated", lambda file: file == library)
+    assert fs.build_key(ARGS) != before
+
+
+def test_a_file_below_a_program_in_no_directory_of_its_own_is_not_read(tmp_path):
+    source = tmp_path / "a.tst"
+    source.write_text("pub fn run(argc: Word, argv: Word) -> Word {\n    0\n}\n")
+    (tmp_path / "old").mkdir()
+    (tmp_path / "old" / "n.tst").write_bytes(b"// caf\xe9\n")
+    fs.assemble(source)
 
 
 def test_ci_keeps_programs_by_every_input():
