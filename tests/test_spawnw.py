@@ -8,7 +8,16 @@ V_USER."""
 
 import pytest
 
-from tests.kernel import OPEN_DISK, _assemble, disk_io, exit_with, new_disk, wait_for
+from tests.kernel import (
+    OPEN_DISK,
+    _assemble,
+    disk_io,
+    exit_with,
+    join,
+    new_disk,
+    thread,
+    wait_for,
+)
 from tests.kernel import run as run_kernel
 from tools import fs
 from tools.fs import Filesystem, FsError, program_file
@@ -121,7 +130,7 @@ def test_a_program_file_runs_from_the_window():
 
 
 # Exit with 100 * its effective user id + its real one.
-WHO = program("""
+WHO_TEXT = """
         li    a0, SYS_GETCRED
         li    a1, FOR_SELF
         la    a2, cred
@@ -135,7 +144,8 @@ WHO = program("""
         li    a0, SYS_EXIT
         sys
 cred:   .words CRED / 3
-""")
+"""
+WHO = program(WHO_TEXT)
 
 
 def test_a_root_caller_may_start_a_program_as_another_user():
@@ -554,7 +564,10 @@ def test_a_program_still_loading_ends_with_its_loader():
         sys
         mv    s2, a0                   # BIG's process number
         {wait_for("s2")}
-        {exit_with("a0")}
+        li    t0, 100
+        mul   a0, a0, t0
+        add   a1, a1, a0
+        {exit_with("a1")}
 """
     loader = f"""
 {read_into(0, every["big"][0])}
@@ -569,7 +582,7 @@ def test_a_program_still_loading_ends_with_its_loader():
         {exit_with("zero")}
 """
     result = run(init, prog1=loader, disk=disk)
-    assert result.code_of(0) == fs.L["WAIT_KILLED"]
+    assert result.code_of(0) == 100 * fs.L["WAIT_KILLED"] + fs.L["SIGKILL"]
 
 
 def test_a_loader_may_abandon_a_program_it_is_loading():
@@ -653,6 +666,10 @@ def test_an_image_larger_than_an_address_space_is_refused():
     head = fs.split_word(fs.L["EXEC_MAGIC"]) + fs.split_word(most + 1)
     disk, first = disk_with(huge=head + [0] * 30)
     assert run(start_from(first["huge"]), disk=disk).code_of(0) == fs.L["E_2BIG"]
+    # The largest word there is: rounding it up to pages would wrap.
+    head = fs.split_word(fs.L["EXEC_MAGIC"]) + fs.split_word((3**27 - 1) // 2)
+    disk, first = disk_with(vast=head + [0] * 30)
+    assert run(start_from(first["vast"]), disk=disk).code_of(0) == fs.L["E_2BIG"]
     head = fs.split_word(fs.L["EXEC_MAGIC"]) + fs.split_word(-1)
     disk, first = disk_with(neg=head + [0] * 30)
     assert run(start_from(first["neg"]), disk=disk).code_of(0) == E_NOPROG
@@ -741,3 +758,456 @@ def test_a_program_must_run_from_v_user_and_fit_its_address_space():
     # Past nine windows' worth, as many blocks as it takes.
     file = program_file(program(f".zero {10 * fs.PAGE}"))
     assert len(file) == 10 * fs.PAGE + fs.L["EXEC_HEAD"]  # eleven blocks
+
+
+def test_a_programs_start_is_laid_out_as_the_kernel_says():
+    # Below USER_SP: a 0, the environment (init's, empty: its one 0), a
+    # 0, the two strings, then argv on a word's address, and sp below it
+    # on a multiple of SP_ALIGN. It says the first of them that is not so.
+    body = """
+        li    t0, 2
+        li    a3, 1
+        bne   a0, t0, 9f
+        li    t0, USER_SP - 2          # the environment
+        li    a3, 2
+        bne   a2, t0, 9f
+        li    t0, USER_SP - 18         # argv: 3 words, the last a 0
+        li    a3, 3
+        bne   a1, t0, 9f
+        li    t0, USER_SP - SP_ALIGN
+        li    a3, 4
+        bne   sp, t0, 9f
+        lw    t1, 0(a1)
+        li    t0, USER_SP - 8          # "ab"
+        li    a3, 5
+        bne   t1, t0, 9f
+        lw    t1, 3(a1)
+        li    t0, USER_SP - 5          # "c"
+        li    a3, 6
+        bne   t1, t0, 9f
+        lw    t1, 6(a1)
+        li    a3, 7
+        bnez  t1, 9f
+        lt    t1, 0(a2)
+        li    a3, 8
+        bnez  t1, 9f
+        li    a3, 0
+9:      mv    a1, a3
+        li    a0, SYS_EXIT
+        sys
+"""
+    disk, first = disk_with(prog=program_file(program(body)))
+    init = start_from(first["prog"], args="args", n="5").replace(
+        "li    a3, args", "la    a3, args"
+    )
+    data = 'args:   .string "ab"\n        .string "c"\n'
+    assert run(init + data, disk=disk).code_of(0) == 0
+
+
+@pytest.mark.parametrize("short", [0, 1])
+@pytest.mark.parametrize("big", [False, True])
+def test_a_spawn_needs_memory_for_its_image_and_its_stack(big, short):
+    # Init leaves free just the pages the program takes, or one less: its
+    # four, its image's above those, and one of stack for the pointers to
+    # 3,000 empty strings. With one less nothing starts and none is gone.
+    disk, _, every = disk_blocks(8, prog=program_file(BIG if big else GREET))
+    reads = "".join(read_into(k, b) for k, b in enumerate(every["prog"]))
+    free = """
+        li    a0, SYS_INFO
+        la    a1, info
+        sys
+        la    t0, info
+        lw    a0, SI_FREE(t0)"""
+    leave = fs.L["PAGES_PER_PROCESS"] + (3 if big else 0) + 1 - short
+    init = f"""
+{reads}
+        li    a0, SYS_BRK
+        li    a1, BRK_QUERY
+        sys
+        mv    s5, a0                   # the empty strings, on a page of 0s
+        {free}
+        addi  a0, a0, -{leave}
+        li    t0, PAGE
+        mul   a0, a0, t0
+        add   a1, a0, s5
+        li    a0, SYS_BRK
+        sys
+        li    a0, SYS_SPAWNW
+        li    a1, 0
+        li    a2, FOR_SELF
+        mv    a3, s5
+        li    a4, 3000
+        li    a5, KEEP_ID
+        sys
+        mv    s1, a0
+        bltz  s1, 1f
+        {wait_for("s1")}
+        mv    s1, a1
+1:      {free}
+        li    t0, 1000
+        mul   a0, a0, t0
+        add   a0, a0, s1
+        {exit_with("a0")}
+info:   .words SYSINFO / 3
+"""
+    code = fs.L["E_NOMEM"] if short else 123 if big else 42
+    assert run(init, disk=disk).code_of(0) == 1000 * leave + code
+
+
+def test_a_program_is_not_shown_what_its_pages_held():
+    # Program 1 leaves 40s on 12 pages and ends; then a file program whose
+    # image ends early on its second page adds up what is past that, and
+    # what is on its own page below its stack.
+    words = "V_USER + 9843 + 300"
+    body = f"""
+        li    s1, 0
+        li    t0, {words}
+        li    t1, (PAGE - 300) / 3
+        call  sum
+        li    t0, V_USER - 9840
+        li    t1, 2000
+        call  sum
+        mv    a1, s1
+        li    a0, SYS_EXIT
+        sys
+sum:    lw    t2, 0(t0)
+        beqz  t2, 1f
+        addi  s1, s1, 1
+1:      addi  t0, t0, 3
+        addi  t1, t1, -1
+        bnez  t1, sum
+        ret
+        .org  {words} - 30
+        .word 1
+"""
+    disk, _, every = disk_blocks(8, prog=program_file(program(body)))
+    dirty = f"""
+        li    a0, SYS_BRK
+        li    a1, V_USER + 9842 + 12 * PAGE
+        sys
+        li    t0, V_USER + 9843
+        li    t1, 12 * PAGE / 3
+        li    t2, 40 * (1 + PAGE + PAGE * PAGE)  # each tryte 40
+1:      sw    t2, 0(t0)
+        addi  t0, t0, 3
+        addi  t1, t1, -1
+        bnez  t1, 1b
+        {exit_with("zero")}
+"""
+    reads = "".join(read_into(k, b) for k, b in enumerate(every["prog"]))
+    init = f"""
+{reads}
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        {wait_for("s1")}
+        li    t0, FOR_SELF
+{spawnw_from_window_0("t0")}
+        mv    s1, a0
+        {wait_for("s1")}
+        mv    a0, a1
+        {exit_with("a0")}
+"""
+    assert run(init, prog1=dirty, disk=disk).code_of(0) == 0
+
+
+def test_proc_counts_a_file_programs_image():
+    # Three pages past its own, which is one of its four: all of them
+    # from the start, though the child still waits for the last block.
+    disk, _, every = disk_blocks(8, big=program_file(BIG))
+    init = f"""
+{read_into(0, every["big"][0])}
+        li    t0, FOR_SELF
+{spawnw_from_window_0("t0")}
+        mv    s1, a0
+        li    a0, SYS_PROC
+        mv    a1, s1
+        la    a2, pinfo
+        sys
+        la    t0, pinfo
+        lw    s2, PI_PAGES(t0)
+        {exit_with("s2")}
+pinfo:  .words PROCINFO / 3
+"""
+    assert run(init, disk=disk).code_of(0) == fs.L["PAGES_PER_PROCESS"] + 3
+
+
+@pytest.mark.parametrize("uid", ["KEEP_ID", "0"])
+def test_a_thread_starts_a_program_as_its_process(uid):
+    # The process is user 5. Its thread reads the program into the
+    # process's windows, starts it and hands over the rest, and its first
+    # thread waits for the child. It may not name a user: its process is
+    # not root, whatever its own record says.
+    disk, _, every = disk_blocks(8, big=program_file(BIG))
+    first, second, third = every["big"]
+    init = f"""
+        li    a0, SYS_SETUID
+        li    a1, 5
+        li    a2, 5
+        li    a3, 5
+        sys
+        {thread("worker")}
+        mv    s2, a0
+        {join("s2")}
+        mv    s1, a1
+        bltz  s1, 1f
+        {wait_for("s1")}
+        mv    s1, a1
+1:      {exit_with("s1")}
+worker:
+{read_into(0, first)}
+{read_into(1, second)}
+        li    a0, SYS_SPAWNW
+        li    a1, 0
+        li    a2, FOR_SELF
+        li    a3, 0
+        li    a4, 0
+        li    a5, {uid}
+        sys
+        mv    s1, a0
+        bltz  s1, 1f
+{read_into(1, third)}
+{loadw("s1", 1)}
+        beqz  a0, 1f
+        mv    s1, a0
+1:      mv    a1, s1
+        li    a0, SYS_TEXIT
+        sys
+"""
+    want = 123 if uid == "KEEP_ID" else fs.L["E_PERM"]
+    assert run(init, disk=disk).code_of(0) == want
+
+
+@pytest.mark.parametrize("window", [-2, 9, -(10**12), 10**12])
+@pytest.mark.parametrize("call", ["SYS_SPAWNW", "SYS_LOADW"])
+def test_a_window_may_be_any_number_and_most_are_none(call, window):
+    # Of a child still loading for loadw, whose window is its second word.
+    disk, _, every = disk_blocks(8, big=program_file(BIG))
+    init = f"""
+{read_into(0, every["big"][0])}
+        li    t0, FOR_SELF
+{spawnw_from_window_0("t0")}
+        mv    s1, a0
+        li    a0, {call}
+        li    a1, {window}
+        li    a2, FOR_SELF
+        li    a3, 0
+        li    a4, 0
+        li    a5, KEEP_ID
+        {f"mv a2, a1{chr(10)}        mv a1, s1" if call == "SYS_LOADW" else ""}
+        sys
+        {exit_with("a0")}
+"""
+    want = E_NOPROG if call == "SYS_SPAWNW" else fs.L["E_INVAL"]
+    assert run(init, disk=disk).code_of(0) == want
+
+
+# A program that ends with its name's first six letters, 'a' as 1, in base 27.
+SAYS_NAME = """
+        li    a0, SYS_PROC
+        li    a1, 2                    # itself: init is 0, the disk server 1
+        la    a2, pinfo
+        sys
+        la    t0, pinfo
+        li    a1, 0
+        li    t1, 6
+1:      lt    t2, PI_NAME(t0)
+        li    t3, 27
+        mul   a1, a1, t3
+        addi  t2, t2, -96              # 'a' is 1
+        add   a1, a1, t2
+        addi  t0, t0, 1
+        addi  t1, t1, -1
+        bnez  t1, 1b
+        li    a0, SYS_EXIT
+        sys
+        .align 3
+pinfo:  .words PROCINFO / 3
+"""
+ABCDEF = sum(k * 27 ** (6 - k) for k in range(1, 7))
+
+
+def test_a_name_across_a_page_is_whole():
+    # argv[0], "abcdef", starts three trytes below the child's own
+    # page: with an empty environment the arguments start at USER_SP - 3 less
+    # their length, and that page's first tryte is V_USER - 9841.
+    disk, first = disk_with(prog=program_file(program(SAYS_NAME)))
+    init = f"""
+        li    a0, SYS_BRK
+        li    a1, V_USER + 9842 + PAGE
+        sys
+        li    s4, V_USER + 9842
+        li    t2, 'a'
+        li    t3, 6
+1:      st    t2, 0(s4)
+        addi  t2, t2, 1
+        addi  s4, s4, 1
+        addi  t3, t3, -1
+        bnez  t3, 1b
+        {start_from(first["prog"], args="V_USER + 9842", n="9841")}
+"""
+    assert run(init, disk=disk).code_of(0) == ABCDEF
+
+
+def test_a_name_is_the_end_of_a_path_as_long_as_one_may_be():
+    path = "x" * (fs.L["PATH_MAX"] - 7) + "/abcdef"
+    disk, first = disk_with(prog=program_file(program(SAYS_NAME)))
+    start = start_from(first["prog"], args="args", n=str(len(path) + 1))
+    init = start.replace("li    a3, args", "la    a3, args")
+    data = f'args:   .string "{path}"\n'
+    assert run(init + data, disk=disk).code_of(0) == ABCDEF
+
+
+@pytest.mark.parametrize("uid, code", [("KEEP_ID", 505), ("9", 905)])
+def test_a_program_started_for_a_thread_is_its_processs_child(uid, code):
+    # A thread of init, user 5, has its call served with a spawnw for it, as the
+    # file server serves one: the child is init's, as user 5, or as another if
+    # the server, root, says so (a setuid program).
+    disk, _, every = disk_blocks(8, who=program_file(WHO))
+    init = f"""
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        li    a0, SYS_SETUID
+        li    a1, 5
+        li    a2, 5
+        li    a3, 5
+        sys
+        {thread("worker", "mv a3, s1")}
+        mv    s2, a0
+        {join("s2")}
+        mv    s1, a1
+        bltz  s1, 1f
+        {wait_for("s1")}
+        mv    s1, a1
+1:      {exit_with("s1")}
+worker: mv    a1, a0
+        li    a0, SYS_CALL
+        li    a2, 0
+        sys
+        mv    a1, a0
+        li    a0, SYS_TEXIT
+        sys
+"""
+    loader = f"""
+{read_into(0, every["who"][0])}
+        li    a0, SYS_RECEIVE
+        sys
+        mv    s1, a0                   # the calling thread
+{spawnw_from_window_0("s1").replace("KEEP_ID", uid)}
+        mv    a2, a0
+        li    a0, SYS_REPLY
+        mv    a1, s1
+        sys
+        {exit_with("zero")}
+"""
+    assert run(init, prog1=loader, disk=disk).code_of(0) == code
+
+
+def test_a_program_started_as_another_user_keeps_its_groups():
+    # spawnw names a user alone.
+    groups = program(
+        WHO_TEXT.replace("CR_EUID", "CR_EGID").replace("CR_RUID", "CR_RGID")
+    )
+    disk, first = disk_with(prog=program_file(groups))
+    init = f"""
+        li    a0, SYS_SETGID
+        li    a1, 7
+        li    a2, 8
+        li    a3, 8
+        sys
+        {start_from(first["prog"], run_as="5")}
+"""
+    assert run(init, disk=disk).code_of(0) == 807
+
+
+@pytest.mark.parametrize("pid", [str(-(10**12)), str(10**12)])
+def test_loadw_of_no_process(pid):
+    init = f"""
+        li    s1, {pid}
+{loadw("s1", 0)}
+        {exit_with("a0")}
+"""
+    assert (
+        run(init, disk=disk_with(prog=program_file(GREET))[0]).code_of(0)
+        == fs.L["E_NOPROC"]
+    )
+
+
+@pytest.mark.parametrize("abandon", [False, True])
+def test_a_program_loads_on_as_another_process_ends_until_it_is_given_up(abandon):
+    # Program 1 ends while init has a program half loaded: init hands over
+    # the rest, or gives it up, and then the kernel knows it no more.
+    disk, _, every = disk_blocks(8, big=program_file(BIG))
+    first, second, third = every["big"]
+    rest = f"""
+{read_into(0, second)}
+{read_into(1, third)}
+{loadw("s1", 0)}
+        {wait_for("s1")}
+        {exit_with("a1")}"""
+    give_up = f"""
+{loadw("s1", "LOADW_ABANDON")}
+        li    a1, 1                    # it was there to give up
+        bnez  a0, 1f
+        li    a0, SYS_YIELD
+        sys
+        li    a0, SYS_PROC
+        mv    a1, s1
+        la    a2, pinfo
+        sys
+        mv    a1, a0
+1:      {exit_with("a1")}"""
+    init = f"""
+{read_into(0, first)}
+        li    t0, FOR_SELF
+{spawnw_from_window_0("t0")}
+        mv    s1, a0
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s2, a0
+        {wait_for("s2")}
+        {give_up if abandon else rest}
+pinfo:  .words PROCINFO / 3
+"""
+    result = run(init, prog1=exit_with("zero"), disk=disk)
+    assert result.code_of(0) == (fs.L["E_NOPROC"] if abandon else 123), result.console
+
+
+@pytest.mark.parametrize(
+    "size, above",
+    [
+        ("EXEC_LOW", 0),
+        ("EXEC_LOW + 1", 1),
+        ("EXEC_LOW + PAGE", 1),
+        ("EXEC_LOW + PAGE + 1", 2),
+        ("EXEC_LOW + LEAF_HALF * PAGE", None),
+    ],
+)
+def test_an_image_gets_the_pages_its_size_takes(size, above):
+    # Its first block alone, a loop, so it is there to ask about whether it
+    # still loads or runs already: the pages it has. The largest there may be
+    # is refused only for want of memory.
+    n = eval(size, {}, fs.L)
+    head = fs.split_word(fs.L["EXEC_MAGIC"]) + fs.split_word(n)
+    loop = program_file(program("1:      j     1b\n"))[fs.L["EXEC_HEAD"] :]
+    disk, _, every = disk_blocks(8, prog=head + loop)
+    init = f"""
+{read_into(0, every["prog"][0])}
+        li    t0, FOR_SELF
+{spawnw_from_window_0("t0")}
+        mv    a1, a0
+        bltz  a0, 1f
+        li    a0, SYS_PROC
+        la    a2, pinfo
+        sys
+        la    t0, pinfo
+        lw    a0, PI_PAGES(t0)
+1:      {exit_with("a0")}
+pinfo:  .words PROCINFO / 3
+"""
+    want = fs.L["E_NOMEM"] if above is None else fs.L["PAGES_PER_PROCESS"] + above
+    assert run(init, disk=disk).code_of(0) == want

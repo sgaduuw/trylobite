@@ -1,5 +1,7 @@
 """Process creation, the page allocator and reclaimed memory."""
 
+import pytest
+
 from tests.kernel import (
     DONE,
     EXIT,
@@ -7,8 +9,10 @@ from tests.kernel import (
     _assemble,
     build,
     exit_with,
+    join,
     run,
     run_image,
+    thread,
     wait_for,
 )
 from tools import fs
@@ -307,3 +311,374 @@ far:    la    t0, middle
     assert run_image(image, ram_pages=pages).code_of(0) == 7 * 1000 + 42
     short = run_image(image, ram_pages=pages - 1)  # program 1 does not fit
     assert short.code_of(0) == 7 * 1000 + fs.L["E_NOMEM"]
+
+
+@pytest.mark.parametrize("spoil", [False, True])
+def test_a_spawn_reads_the_environment_again(spoil):
+    # environ takes a block at the end of the process's memory, but a
+    # program may write over its end later: the spawn then finds a tryte
+    # that is not there, and starts nothing.
+    init = f"""
+        li    s3, V_USER + 9841 - 3    # "A", its 0, and the block's 0
+        li    t1, 'A'
+        st    t1, 0(s3)
+        st    zero, 1(s3)
+        st    zero, 2(s3)
+        li    a0, SYS_ENVIRON
+        mv    a1, s3
+        sys
+        bnez  a0, 9f
+        li    t1, {"'B'" if spoil else "0"}
+        st    t1, 2(s3)
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+9:      {exit_with("a0")}
+"""
+    result = run(init, exit_with("zero"))
+    assert result.code_of(0) == (fs.L["E_FAULT"] if spoil else 1), result.console
+
+
+def test_no_page_shows_what_its_last_owner_left():
+    # Program 1 fills a heap, its block windows and stack pages with 40s
+    # and ends. Init then takes pages of each kind, the ones just given
+    # back, and adds up every word of them: 0.
+    def fill(at: str, pages: int) -> str:
+        return f"""
+        li    t0, {at}
+        li    t1, {pages} * PAGE / 3
+        li    t2, 40 * (1 + PAGE + PAGE * PAGE)  # each tryte 40
+1:      sw    t2, 0(t0)
+        addi  t0, t0, 3
+        addi  t1, t1, -1
+        bnez  t1, 1b"""
+
+    def look(at: str, pages: int) -> str:
+        return f"""
+        li    t0, {at}
+        li    t1, {pages} * PAGE / 3
+1:      lw    t2, 0(t0)
+        beqz  t2, 2f
+        addi  s1, s1, 1
+2:      addi  t0, t0, 3
+        addi  t1, t1, -1
+        bnez  t1, 1b"""
+
+    def windows(n: int) -> str:
+        return "".join(
+            f"""
+        li    a0, SYS_WINDOW
+        li    a1, {k}
+        sys"""
+            for k in range(n)
+        )
+
+    heap, window = "V_USER + 9843", "V_BLOCK - 9840"
+    stack = "V_USER - 9840 - 3 * PAGE"
+    dirty = f"""
+        li    a0, SYS_BRK
+        li    a1, V_USER + 9842 + 4 * PAGE
+        sys
+        {windows(3)}
+        {fill(heap, 4)}
+        {fill(window, 3)}
+        {fill(stack, 3)}
+        {exit_with("zero")}
+"""
+    init = f"""
+        {spawn(1, "s1")}
+        {wait_for("s1")}
+        li    a0, SYS_BRK
+        li    a1, V_USER + 9842 + 2 * PAGE
+        sys
+        {windows(2)}
+        li    s1, 0
+        {look(heap, 2)}
+        {look(window, 2)}
+        {look(stack, 3)}
+        {exit_with("s1")}
+"""
+    result = run(init, dirty)
+    assert result.code_of(1) == 0, result.console
+    assert result.code_of(0) == 0
+
+
+def test_a_thread_spawns_and_sets_the_environment_for_its_process():
+    # The thread makes "Q" its environment and starts program 1, which
+    # the first thread, its parent, waits for; and one it starts itself
+    # then gets the same.
+    init = f"""
+        {thread("worker")}
+        mv    s2, a0
+        {join("s2")}
+        mv    s1, a1
+        {wait_for("s1")}
+        mv    s2, a1
+        {spawn(1, "s1")}
+        {wait_for("s1")}
+        li    t0, 1000
+        mul   s2, s2, t0
+        add   a1, a1, s2
+        {EXIT}
+worker: li    a0, SYS_ENVIRON
+        la    a1, block
+        sys
+        {spawn(1)}
+        mv    a1, a0
+        li    a0, SYS_TEXIT
+        sys
+block:  .string "Q"
+        .zero 1
+"""
+    child = f"""
+        lt    a1, 0(a2)                # its environment's first tryte
+        {EXIT}
+"""
+    result = run(init, child)
+    assert result.code_of(0) == ord("Q") * 1001, result.console
+
+
+@pytest.mark.parametrize("more, code", [(0, 0), (1, fs.L["E_2BIG"])])
+@pytest.mark.parametrize("at", [0, 100])
+def test_the_longest_environment(at, more, code):
+    # One string and the block's last 0, ENV_MAX trytes in all, or one more,
+    # from a page's first tryte on or from within it.
+    init = f"""
+        li    a0, SYS_BRK
+        li    a1, V_USER + 9842 + 4 * PAGE
+        sys
+        li    s1, V_USER + 9842 + {at}
+        mv    t0, s1
+        li    t1, V_USER + 9842 + {at} + ENV_MAX - 2 + {more}
+        li    t2, 'x'
+1:      st    t2, 0(t0)
+        addi  t0, t0, 1
+        blt   t0, t1, 1b
+        li    a0, SYS_ENVIRON
+        mv    a1, s1
+        sys
+        {exit_with("a0")}
+"""
+    assert run(init).code_of(0) == code
+
+
+def test_the_windows_go_back_when_the_process_ends():
+    # Program 1 takes all it may have, and ends: as many pages are free.
+    free = """
+        li    a0, SYS_INFO
+        la    a1, info
+        sys
+        la    t0, info
+        lw    a0, SI_FREE(t0)"""
+    init = f"""
+        {free}
+        mv    s3, a0
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        {wait_for("s1")}
+        {free}
+        sub   a0, s3, a0
+        {exit_with("a0")}
+info:   .words SYSINFO / 3
+"""
+    takes = "".join(
+        f"""
+        li    a0, SYS_WINDOW
+        li    a1, {k}
+        sys"""
+        for k in range(fs.L["NWIN"])
+    )
+    assert run(init, takes + "\n" + exit_with("zero")).code_of(0) == 0
+
+
+@pytest.mark.parametrize("window", ["-1", "NWIN", str(-(10**12)), str(10**12)])
+def test_there_are_no_more_windows_than_there_are(window):
+    init = f"""
+        li    a0, SYS_WINDOW
+        li    a1, {window}
+        sys
+        {exit_with("a0")}
+"""
+    assert run(init).code_of(0) == fs.L["E_INVAL"]
+
+
+def test_a_window_one_has_stays_as_it_is():
+    # Asked for again, it takes no other page.
+    get = """
+        li    a0, SYS_WINDOW
+        li    a1, 0
+        sys"""
+    free = """
+        li    a0, SYS_INFO
+        la    a1, info
+        sys
+        la    t0, info
+        lw    a0, SI_FREE(t0)"""
+    init = f"""
+        {get}
+        {free}
+        mv    s1, a0
+        {get}
+        mv    s2, a0
+        {free}
+        sub   a0, s1, a0
+        add   a0, a0, s2
+        {exit_with("a0")}
+info:   .words SYSINFO / 3
+"""
+    assert run(init).code_of(0) == 0
+
+
+# Grow the heap until s0 pages are free.
+LEAVE = """
+        li    a0, SYS_INFO
+        la    a1, info
+        sys
+        la    t0, info
+        lw    a1, SI_FREE(t0)
+        sub   a1, a1, s0
+        li    t0, PAGE
+        mul   a1, a1, t0
+        li    t0, V_USER + 9842        # the heap's start
+        add   a1, a1, t0
+        li    a0, SYS_BRK
+        sys"""
+
+
+@pytest.mark.parametrize(
+    "what, free, ends",
+    [
+        ("heap", 2, "0"),
+        ("heap", 1, "E_NOMEM"),
+        ("stack", 2, "0"),
+        ("stack", 1, "E_NOMEM"),
+        ("window", 1, "0"),
+        ("window", 0, "E_NOMEM"),
+    ],
+)
+def test_the_last_free_page_may_be_had_and_no_more(what, free, ends):
+    # Of the free pages it takes them all, or one more than there are. A
+    # stack that cannot grow is a fault.
+    take = free if ends == "0" else free + 1
+    if what == "heap":
+        ask = f"""
+        mv    a1, a0                   # the break now
+        li    t0, {take} * PAGE
+        add   a1, a1, t0
+        li    a0, SYS_BRK
+        sys
+        bltz  a0, 1f
+        li    a0, 0
+1:"""
+    elif what == "window":
+        ask = """
+        li    a0, SYS_WINDOW
+        li    a1, 0
+        sys"""
+    else:
+        ask = f"""
+        li    t0, V_USER - {take} * PAGE
+        st    zero, 0(t0)
+        li    a0, 0"""
+    child = f"""
+        li    s0, {free}
+        {LEAVE}
+        {ask}
+        {exit_with("a0")}
+info:   .words SYSINFO / 3
+"""
+    init = f"""
+        {spawn(1, "s1")}
+        {wait_for("s1")}
+        li    t0, 1000
+        mul   a0, a0, t0
+        add   a1, a1, a0
+        {exit_with("a1")}
+"""
+    fault = 1000 * fs.L["WAIT_FAULTED"] + fs.L["CAUSE_STORE_PAGE"]
+    want = 0 if ends == "0" else fault if what == "stack" else fs.L[ends]
+    assert run(init, child).code_of(0) == want
+
+
+def test_an_image_page_is_copied_to_its_last_tryte():
+    # The last word of a page, whose three trytes are each 40.
+    child = f"""
+        la    t1, last
+        lw    a1, 0(t1)
+        li    t0, 40 * (1 + PAGE + PAGE * PAGE)
+        sub   a1, a1, t0
+        {EXIT}
+        .org  V_USER + 9840
+last:   .word 40 * (1 + PAGE + PAGE * PAGE)
+"""
+    init = f"""
+        {spawn(1, "s1")}
+        {wait_for("s1")}
+        {exit_with("a1")}
+"""
+    result = run(init, child)
+    assert result.code_of(1) == 0, result.console
+
+
+def test_every_slot_is_used_and_the_last_free_one_is_found():
+    # Children that wait fill the table, all slots but init's, each the next
+    # number, until none is free. Then the last one ends: the search, which
+    # starts after it, goes all the way round to it.
+    init = f"""
+        li    s2, 0
+1:      {spawn(1)}
+        bltz  a0, 2f
+        addi  s2, s2, 1
+        mv    s1, a0
+        j     1b
+2:      mv    s3, a0
+        li    a0, SYS_SEND
+        mv    a1, s1
+        li    a2, 1
+        sys
+        {wait_for("s1")}
+        {spawn(1)}
+        sub   a0, a0, s1               # the same number again
+        li    t0, 100
+        mul   a0, a0, t0
+        sub   a0, a0, s3
+        li    t0, 1000
+        mul   a0, a0, t0
+        add   a0, a0, s2
+        {exit_with("a0")}
+"""
+    child = f"""
+        li    a0, SYS_RECV
+        sys
+        {exit_with("zero")}
+"""
+    n = fs.L["NPROC"]
+    result = run(init, child, ram_pages=6 * n, max_steps=100_000_000)
+    assert result.code_of(0) == -1000 * fs.L["E_NOSLOT"] + n - 1
+
+
+def test_a_child_nobody_waited_for_keeps_its_slot():
+    # Its number comes round only when its parent has heard how it ended.
+    init = f"""
+        {spawn(1, "s1")}
+        li    s2, NPROC + 10
+1:      {spawn(2, "s3")}
+        bltz  s3, 2f
+        beq   s3, s1, 2f               # its slot, given to another
+        {wait_for("s3")}
+        addi  s2, s2, -1
+        bnez  s2, 1b
+        {wait_for("s1")}
+        {exit_with("a1")}
+2:      li    a1, -1
+        {exit_with("a1")}
+"""
+    result = run(
+        init,
+        "        li    a1, 77\n" + EXIT,
+        exit_with("zero"),
+        max_steps=100_000_000,
+    )
+    assert result.code_of(0) == 77

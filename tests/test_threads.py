@@ -10,8 +10,10 @@ from tests.kernel import (
     LOAD_PAGE_FAULT,
     build,
     exit_with,
+    join,
     run,
     run_image,
+    thread,
     wait_for,
 )
 from tests.test_disk import drive
@@ -23,28 +25,8 @@ from tests.test_wait import process_states
 E_PERM, E_INVAL, E_NOCHILD, E_BUSY, E_AGAIN, E_FAULT = -21, -10, -2, -19, -27, -12
 WAIT_EXITED, WAIT_FAULTED, WAIT_KILLED = 0, 1, 2
 
-# A thread's stack, below the first thread's (which grows down from
-# V_USER) in the lower half of the process's page, and a word both see.
-STACK = "V_USER - 3000"
+# A word every thread of the process sees, below their stacks.
 SHARED = "V_USER - 6000"
-
-
-def thread(entry: str, arg: str = "li a3, 0", stack: str = STACK) -> str:
-    """Start a thread at entry: its number in a0."""
-    return f"""
-        li    a0, SYS_THREAD
-        la    a1, {entry}
-        li    a2, {stack}
-        {arg}
-        li    a4, 0
-        sys"""
-
-
-def join(register: str, how: str = "JOIN_WAIT") -> str:
-    return f"""li    a0, SYS_JOIN
-        mv    a1, {register}
-        li    a2, {how}
-        sys"""
 
 
 def texit(code: int) -> str:
