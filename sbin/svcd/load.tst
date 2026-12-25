@@ -58,7 +58,8 @@ impl Show for Listed {
 
 pub struct Service {
     pub name: String,
-    // Its file, which `service::check` has passed, and its user's home.
+    // What its file says, which `service::check` has passed, and its user's
+    // home.
     pub text: Vec[Tryte],
     pub home: Vec[Tryte],
     pub uid: Word,
@@ -127,7 +128,7 @@ fn service(name: [Tryte], known: Table, groups: Table) -> Option[Service] {
         return unsafe_file(name);
     }
     let text = match fs::read(path[..]) {
-        Ok(text) => text,
+        Ok(text) => service::said(text[..]),
         Err(e) => return failed(name, e),
     };
     if let Err(why) = service::check(text[..]) {
@@ -189,8 +190,13 @@ fn unsafe_file(name: [Tryte]) -> Option[Service] {
 // by name. One in a cycle is said and has failed; a name with no service, or
 // a disabled one, orders nothing.
 pub fn order(inout all: [Service]) -> Vec[Word] {
+    // Which each is to start after, found once: a name costs a look at all.
+    let mut after: Vec[Vec[Word]] = Vec::new();
+    for s in all {
+        after.push(those_before(all, s));
+    }
     let mut done: Vec[Word] = Vec::new();
-    while let Some(i) = next(all, done[..]) {
+    while let Some(i) = next(all, after[..], done[..]) {
         done.push(i);
     }
     for i in all.indices() {
@@ -203,9 +209,9 @@ pub fn order(inout all: [Service]) -> Vec[Word] {
 }
 
 // The first that waits for none.
-fn next(all: [Service], done: [Word]) -> Option[Word] {
+fn next(all: [Service], after: [Vec[Word]], done: [Word]) -> Option[Word] {
     for i in all.indices() {
-        if left(all, done, i) && !waits(all, done, i) {
+        if left(all, done, i) && !after[i][..].any(fn(k) left(all, done, k)) {
             return Some(i);
         }
     }
@@ -217,22 +223,19 @@ fn left(all: [Service], done: [Word], i: Word) -> bool {
     all[i].state == State::Waiting && !done.any(fn(d) d == i)
 }
 
-// Whether one of those it is to start after is.
-fn waits(all: [Service], done: [Word], i: Word) -> bool {
-    let names = match service::value(all[i].text[..], "svc.after") {
-        Some(v) => v,
-        None => return false,
-    };
-    let names = names.of(all[i].text[..]);
-    let mut at = 0;
-    while let Some(w) = text::next_word(names, inout at) {
-        if let Some(k) = all.position(fn(s) s.name[..].same(w.of(names))) {
-            if left(all, done, k) {
-                return true;
+// The services that the svc.after of `s` names.
+fn those_before(all: [Service], s: Service) -> Vec[Word] {
+    let mut before: Vec[Word] = Vec::new();
+    if let Some(v) = service::value(s.text[..], "svc.after") {
+        let names = v.of(s.text[..]);
+        let mut at = 0;
+        while let Some(w) = text::next_word(names, inout at) {
+            if let Some(k) = all.position(fn(o) o.name[..].same(w.of(names))) {
+                before.push(k);
             }
         }
     }
-    false
+    before
 }
 
 // Read /etc/svc.d again (SVC_REREAD). A service of the same name that is

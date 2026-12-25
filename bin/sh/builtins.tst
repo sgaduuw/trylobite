@@ -9,7 +9,6 @@ use control;
 use files;
 use names;
 use number::parse_number;
-use script::read_file;
 use script::source;
 use shell::FAILED;
 use shell::Flow;
@@ -19,6 +18,7 @@ use shell::complaint;
 use shell::fail;
 use shell::say;
 use test::test;
+use trystd::fs;
 use trystd::process;
 
 // A command's words expanded, its name first, and the spaces typed before
@@ -212,7 +212,7 @@ fn dot(inout sh: Shell, args: Args) -> Word {
         return SYNTAX;
     }
     let file = args.at(1);
-    let text = match read_file(file) {
+    let text = match fs::read(file) {
         Ok(text) => text,
         Err(e) => return fail(file, e),
     };

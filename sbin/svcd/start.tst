@@ -46,10 +46,11 @@ pub fn fresh(inout s: Service, me: Cred) -> Word {
 // a call it refuses, which a bare error (E_NOENT for a missing program, say)
 // would be taken for. Only a start asked for by a call is answered.
 pub fn start(inout s: Service, me: Cred) -> Word {
+    let log = open_log(s);
     let got = match environment(s) {
         Ok(environ) => {
             // Its children's while it is there, so dropped after.
-            let got = begin(s, me);
+            let got = begin(s, me, log);
             drop(environ);
             got
         }
@@ -92,8 +93,7 @@ fn environment(s: Service) -> Result[Environ, Word] {
 
 // Start its program in its groups and with its log, then take back svcd's
 // own: the process's number.
-fn begin(s: Service, me: Cred) -> Result[Word, Word] {
-    let log = open_log(s);
+fn begin(s: Service, me: Cred, sink log: Option[File]) -> Result[Word, Word] {
     let started = match users::set_groups(s.groups[..]) {
         Ok(_) => log::lend(log, fn() spawn(s)),
         Err(e) => Err(e),

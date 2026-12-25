@@ -7,13 +7,6 @@ use trystd::error;
 use trystd::fs;
 use trystd::io;
 
-fn read_file(name: [Tryte]) -> Result[Vec[Tryte], Word] {
-    let file = fs::open(name)?;
-    let mut all: Vec[Tryte] = Vec::new();
-    io::read_to_end(file.fd(), inout all)?;
-    Ok(all)
-}
-
 fn write_file(name: [Tryte], all: [Tryte]) -> Result[(), Word] {
     let file = fs::create(name)?;
     io::write_all(file.fd(), all)
@@ -28,7 +21,7 @@ impl Editor {
     pub fn load(inout self, name: [Tryte]) -> Result[(), Word] {
         self.name = String::of(name);
         self.quoted_name();
-        match read_file(name) {
+        match fs::read(name) {
             Ok(all) => {
                 self.text = Text::of(all[..]);
                 write(inout self.msg, " {}L, {}B", self.text.lines.len(), all.len());

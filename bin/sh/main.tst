@@ -81,7 +81,6 @@ use parse::Error;
 use parse::Item;
 use parse::parser;
 use run::run_list;
-use script::read_file;
 use script::source;
 use shell::NOT_FOUND;
 use shell::SYNTAX;
@@ -92,6 +91,7 @@ use trystd::console;
 use trystd::env;
 use trystd::env::Args;
 use trystd::fd;
+use trystd::fs;
 use trystd::io;
 use trystd::process;
 use trystd::signal;
@@ -115,7 +115,7 @@ pub fn run(argc: Word, argv: Word) -> Word {
         // sh FILE [ARG...]
         sh.arg0 = Vec::of(file);
         params(inout sh, args, 2);
-        return match read_file(file) {
+        return match fs::read(file) {
             Ok(text) => source(inout sh, text[..], file),
             Err(e) => {
                 fail(file, e);

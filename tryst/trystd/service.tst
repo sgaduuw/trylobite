@@ -59,6 +59,18 @@ pub fn next(text: [Tryte], inout at: Word) -> Option[Pair] {
     pair(text, next_said(text, inout at)?)
 }
 
+// `text` without the lines that say nothing, to keep and to look things up in:
+// each look walks all there is, and most of a file is comments. The others are
+// as they were, their ends too.
+pub fn said(text: [Tryte]) -> Vec[Tryte] {
+    let mut out: Vec[Tryte] = Vec::new();
+    let mut at = 0;
+    while let Some(line) = next_said(text, inout at) {
+        out.append(text[line.start..at]);
+    }
+    out
+}
+
 // Whether `text` is a service file: Err with the first thing wrong with it,
 // on any line, one a later line of the same key replaces too.
 pub fn check(text: [Tryte]) -> Result[(), Wrong] {

@@ -313,3 +313,38 @@ def test_a_file_that_is_no_service_name_is_said_and_left_out(shell):
     assert len(who(console, "good")) == 1, console  # precondition: svcd ran
     assert who(console, "half") == [], console
     assert "svcd: /etc/svc.d/.half: not a name for a service, left out" in console
+
+
+def test_a_reread_does_not_pay_for_comments_many_times_over(shell):
+    # A service file is mostly comments (usr/share/svc/httpd is 1,467
+    # trytes, 1,400 of them comments), and svcd answers no one while it
+    # reads them: a tryte of comment is to cost a few steps, not a hundred.
+    # The ticks are svcd's own, from ps, over one svctl enable's reread.
+    def reread(comment: int) -> int:
+        text = "# " + "c" * comment + "\nsvc.cmd=spin\nsvc.user=_dhcp\nsvc.disabled=1\n"
+        disk = bin_disk(
+            etc_init="/sbin/svcd\n", services={n: text for n in ("a", "b", "c")}
+        )
+        typed = "sleep 6000000\nps\nsvctl disable a\nps\nexit\n"
+        run = run_image(shell, input=typed, disk=disk, max_steps=80_000_000)
+        assert run.exit_code == 0, run.console
+        ticks = [int(t) for t in re.findall(r" (\d+) svcd\n", run.console)]
+        assert len(ticks) == 2, run.console
+        return ticks[1] - ticks[0]
+
+    more = 1800
+    each = (reread(more) - reread(0)) / (3 * more)
+    print("steps a tryte", each)
+    assert each < 40, f"{each:.0f} steps for each tryte of comment"
+
+
+def test_svcd_says_a_service_has_no_log_when_its_environment_is_too_big_too(shell):
+    big = "svc.cmd=/bin/echo x\nsvc.user=_dhcp\n" + "".join(
+        f"K{i}={'x' * 2000}\n" for i in range(31)
+    )
+    disk = bin_disk(blocks=300, etc_init="/sbin/svcd\n", services={"big": big})
+    run = run_image(
+        shell, input="sleep 150000000\nexit\n", disk=disk, max_steps=400_000_000
+    )
+    assert "svcd: big: its environment is too big\n" in run.console, run.console
+    assert "svcd: big: no log, its output is on the console: " in run.console

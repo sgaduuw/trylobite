@@ -108,18 +108,10 @@ pub fn substitute(inout sh: Shell, text: [Tryte]) -> Vec[Tryte] {
         sh.flow = None;
     }
     restore_to(inout sh, mark);
-    let mut out = read_file(path[..]).unwrap_or(Vec::new());
+    let mut out = fs::read(path[..]).unwrap_or(Vec::new());
     let _ = fs::remove(path[..]);
     while out.last() == Some('\n') {
         out.pop();
     }
     out
-}
-
-// All that the file at `path` holds.
-pub fn read_file(path: [Tryte]) -> Result[Vec[Tryte], Word] {
-    let file = fs::open(path)?;
-    let mut text: Vec[Tryte] = Vec::new();
-    io::read_to_end(file.fd(), inout text)?;
-    Ok(text)
 }
