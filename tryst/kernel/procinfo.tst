@@ -13,6 +13,7 @@ use layout::PCB_A1;
 use layout::PCB_A2;
 use layout::PCB_A3;
 use layout::PCB_CPU;
+use layout::PCB_LEFT;
 use layout::PCB_MAPPED;
 use layout::PCB_NAME;
 use layout::PCB_PARENT;
@@ -107,13 +108,15 @@ pub fn info(p: Proc) -> Word {
 // A stretch counts in the state the record holds, not the ST_STOPPED that
 // info may show for a halted process: that is where enter will add it.
 fn times(q: Proc, b: Span) {
-    // PCB_CPU before PCB_RAN: ktrap, which runs without the lock, clears
-    // PCB_RAN before it adds to PCB_CPU, so read in this order a stretch
-    // of user mode counts a moment late, never twice (hartinfo does the same).
+    // ktrap counts a stretch of user mode under the lock, as this reads, so
+    // PCB_CPU and PCB_RAN agree. A stretch under way counts up to now, or to
+    // PCB_LEFT if that is after it began: it has trapped and waits for the
+    // lock (kernel/trap.s).
     let now = Time::now().low;
-    let done = q.get(PCB_CPU);
-    let ran = q.get(PCB_RAN); // not 0 while it runs in user mode (trap.s)
-    let cpu = done + if ran != 0 { now - ran } else { 0 };
+    let ran = q.get(PCB_RAN); // not 0 from resume until ktrap counts it
+    let left = q.get(PCB_LEFT);
+    let ended = if left - ran > 0 { left } else { now };
+    let cpu = q.get(PCB_CPU) + if ran != 0 { ended - ran } else { 0 };
     store(b.at(PI_TIME), now);
     store(b.at(PI_CPU), cpu);
     store(b.at(PI_SYS), so_far(q, PCB_TRUN, now) - cpu);

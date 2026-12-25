@@ -375,6 +375,7 @@ pub fn start_times(k: Word, now: Time) {
         globals::hart_ran[k] = 0;
         globals::hart_waits[k] = 0;
         globals::hart_woke[k] = 0;
+        globals::hart_left[k] = 0;
     }
 }
 
@@ -414,6 +415,14 @@ pub fn hart_waits(k: Word) -> Word {
 pub fn hart_woke(k: Word) -> Word {
     // SAFETY: a word of the NHART in kernel/data.s.
     unsafe { globals::hart_woke[k] }
+}
+
+// When the hart last trapped from user mode: ktrap writes it before it takes
+// the lock, a word at once, and a stretch whose start (hart_ran) is before it
+// has ended there (kernel/trap.s).
+pub fn hart_left(k: Word) -> Word {
+    // SAFETY: a word of the NHART in kernel/data.s.
+    unsafe { globals::hart_left[k] }
 }
 
 // The address of the kernel's version, a 0-ended string.

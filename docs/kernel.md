@@ -323,11 +323,14 @@ it has waited for the kernel lock: `klock_take` reads the clock only
 when it finds the lock held, and adds the wait once it holds it); the
 rest of `HI_TIME - HI_STARTED` it spent in the kernel. A stretch of user
 mode or idle still under way counts up to `HI_TIME`, a lock wait only
-once it ends. A hart that has woken and waits for the lock again was idle
-only until its `wfi` ended (`hart_woke`), so no later reading shows less
-idle than an earlier one, and a tool that subtracts two readings gets each hart's
-shares of the time between them; an absent hart is `E_NOHART`. Each
-hart writes only its own counters, `ktrap` before it takes the lock.
+once it ends. Each hart writes only its own counters, under the kernel
+lock as `hartinfo` and `proc` read them; before a trapped or woken hart
+holds the lock it only leaves the time it stopped (`hart_left`,
+`PCB_LEFT`, `hart_woke`), and a reading counts the stretch up to that.
+So no reading shows less than an earlier one, but for the moment between
+the hart reading the clock and storing it, and a tool that subtracts two
+readings gets each hart's shares of the time between them; an absent
+hart is `E_NOHART`.
 
 **The time of day.** `clock` reads the machine's real-time clock
 (detrytus platform.md, The real-time clock): Unix seconds and

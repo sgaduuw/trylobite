@@ -62,6 +62,29 @@ hart_lock:  .words NHART               # ticks it waited for the kernel lock
                                        # (klock_take adds them)
 hart_ran:   .words NHART               # the time it last resumed a process, 0
                                        # while in the kernel (resume, ktrap)
+# The PCB_T word of each state, ST_LOADING (-13) to ST_RUNNING (2), offset
+# into the record: Proc::enter adds a stretch to the one of the state it
+# leaves with one load (proc.tst, time_word).
+        .assert ST_LOADING == -13, "state_word: the states moved"
+        .assert ST_RUNNING == 2, "state_word: the states moved"
+state_word: .word PCB_TOTHER           # ST_LOADING
+            .word PCB_TOTHER           # ST_STOPPED
+            .word PCB_TOTHER           # ST_SLEEP
+            .word PCB_TIDLE            # ST_LOOKUP
+            .word PCB_TIDLE            # ST_RECEIVE
+            .word PCB_TCALL            # ST_REPLY
+            .word PCB_TCALL            # ST_CALL
+            .word PCB_TOTHER           # ST_DYING
+            .word PCB_TFUTEX           # ST_JOIN
+            .word PCB_TFUTEX           # ST_FUTEX
+            .word PCB_TOTHER           # ST_ZOMBIE
+            .word PCB_TOTHER           # ST_WAIT
+            .word PCB_TIDLE            # ST_RECV
+            .word PCB_TOTHER           # ST_EXITED
+            .word PCB_TREADY           # ST_READY
+            .word PCB_TRUN             # ST_RUNNING
+hart_left:  .words NHART               # when it last trapped from user mode
+                                       # (ktrap; after hart_ran, the stretch ended)
 hart_waits: .words NHART               # the time it began to wait for work, 0
                                        # while not idle (kernel/sched.s)
 hart_woke:  .words NHART               # the time its wfi ended, 0 until then:

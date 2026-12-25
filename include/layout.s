@@ -1650,7 +1650,10 @@
         .equ  PCB_TCALL,  PCB_TIDLE + 3   # its call waiting: ST_CALL and ST_REPLY
         .equ  PCB_TFUTEX, PCB_TCALL + 3   # ST_FUTEX and ST_JOIN
         .equ  PCB_TOTHER, PCB_TFUTEX + 3  # every other state
-        .equ  PCB_SIZE,   PCB_TOTHER + 3
+        .equ  PCB_LEFT,   PCB_TOTHER + 3  # when it last trapped from user mode:
+                                          # the one word ktrap writes before the
+                                          # lock; after PCB_RAN, the stretch ended
+        .equ  PCB_SIZE,   PCB_LEFT + 3
         .assert (PCB_RUID - CR_RUID == PCB_EGID - CR_EGID) * (PCB_RUID - CR_RUID == PCB_GROUPS - CR_GROUPS), "getcred copies the record's ids in CR_ order"
         .assert PCB_SIZE % 3 == 0, "PCB_SIZE is not whole words"
         .assert (PCB_NOTES + 1) % 3 == 0, "receive reads PCB_NOTES a word at a time"

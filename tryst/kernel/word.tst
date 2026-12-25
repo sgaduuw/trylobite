@@ -63,6 +63,13 @@ pub struct Time {
 }
 
 impl Time {
+    // The clock's low word alone: one read, for a difference far shorter
+    // than its wrap (Proc::enter's stretches).
+    pub fn now_low() -> Word {
+        // SAFETY: reading the clock changes nothing.
+        unsafe { builtin::csrr(CSR_TIME) }
+    }
+
     // The clock, its two words read so that they agree: the high word, the
     // low, the high again, until it did not change.
     pub fn now() -> Time {

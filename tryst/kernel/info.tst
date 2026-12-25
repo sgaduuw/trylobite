@@ -142,7 +142,12 @@ pub fn hartinfo(p: Proc) -> Word {
     let now = Time::now();
     store(b.at(HI_TIME), now.low);
     store(b.at(HI_TIMEH), now.high);
-    store(b.at(HI_USER), kdata::hart_user(k) + since(kdata::hart_ran(k), now));
+    // A hart in user mode: up to now, or to when it trapped, if it has
+    // since and waits for the lock to count it (kernel/trap.s).
+    let ran = kdata::hart_ran(k);
+    let left = kdata::hart_left(k);
+    let ended = if left - ran > 0 { Time { high: now.high, low: left } } else { now };
+    store(b.at(HI_USER), kdata::hart_user(k) + since(ran, ended));
     // An idle hart that woke and now waits for the lock (this hart holds
     // it) was idle only until its wfi ended: the rest is HI_LOCK's, once
     // it has the lock. So a later reading never shows less idle.
