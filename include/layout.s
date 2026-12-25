@@ -485,6 +485,13 @@
                                           # for you, or no server a2), E_SELF (a2
                                           # is you or the caller), and you still
                                           # hold the call
+        .equ  SYS_CONOUT, 70              # conout(buffer, n): print the n trytes
+                                          # at a1 on the console, whole, as the
+                                          # kernel prints its own lines, but not
+                                          # into its log. Only the console's
+                                          # driver (consd): 0, E_PERM, E_INVAL
+                                          # (n < 0), E_RANGE (outside the
+                                          # caller's pages: nothing printed)
         .equ  PASSED,    -81              # a passed call's first word: below
                                           # every IO_ operation, so neither call
                                           # nor a descriptor can send it

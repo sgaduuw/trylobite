@@ -234,6 +234,11 @@ pub fn sys_reply(p: Word) {
     p.set(PCB_A0, ipc::reply(p))
 }
 
+pub fn sys_conout(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, console::conout(p))
+}
+
 pub fn sys_pass(p: Word) {
     let p = Proc::at(p);
     p.set(PCB_A0, ipc::pass(p))

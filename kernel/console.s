@@ -22,6 +22,18 @@ kout:
         st    t0, 0(t2)
 1:      ret
 
+# kconout: put the a1 (> 0) trytes at a0 on the console, and not in the
+# log: a driver's output (console.tst, conout). Four steps a tryte, as the
+# server's own loop took. Clobbers a0, a1, t0, t5.
+kconout:
+        li    t5, V_CONSOLE
+        add   a1, a1, a0               # a1: just past the last
+1:      lt    t0, 0(a0)
+        sw    t0, 0(t5)
+        addi  a0, a0, 1
+        blt   a0, a1, 1b
+        ret
+
 # kputc: print code point a0.
 kputc:
         mv    t0, a0
