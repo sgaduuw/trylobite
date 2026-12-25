@@ -175,6 +175,7 @@ PORTED = (
     "bin/less",
     "bin/login",
     "bin/ls",
+    "bin/mandel",
     "bin/mv",
     "bin/nc",
     "bin/passwd",
