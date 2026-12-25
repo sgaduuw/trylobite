@@ -3,7 +3,11 @@
 // a process has its own), as a thread waits in one call at a time: a
 // read, a write or an accept, as the assembly server's ip_thold and
 // ip_tserve kept and served them. `serve`, before each receive, moves
-// what it can for each and answers those that are done. A failed read
+// what it can for each read and write and answers those that are done;
+// an accept is answered from tcp::step, which looks at each connection
+// before each receive anyway, when it finds one queued for the caller.
+// Looking for one here cost a walk of every connection for each accept
+// held, before every receive: about a fifth of the server's work (#234). A failed read
 // takes nothing, and a failed write says how much went in before, or
 // E_FAULT when none did.
 //
@@ -56,7 +60,7 @@ pub fn serve(inout srv: Server) {
             match call {
                 Held::Read { tcb, buf, n, .. } => read(inout srv, p, tcb, buf, n),
                 Held::Write { tcb, buf, n, done, .. } => write(inout srv, p, tcb, buf, n, done),
-                Held::Accept => accept(inout srv, p),
+                Held::Accept => {} // tcp::step's, by the connection
             }
         }
     }
@@ -178,14 +182,11 @@ fn write(inout srv: Server, p: Word, k: Word, buf: Word, n: Word, done: Word) {
     srv.tcp.calls.hold(p, Held::Write { tcb: k, buf: buf, n: n, done: done, dead: dead });
 }
 
-// Process `p`'s accept: a connection established for it, not yet
-// accepted, gets a descriptor.
-fn accept(inout srv: Server, p: Word) {
-    let mine = srv.tcp.tcbs[..].position(fn(t) t.parent == Some(p) && t.state == State::Est);
-    let k = match mine {
-        Some(k) => k,
-        None => return,
-    };
+// Process `p`'s held accept takes connection `k`, established for it
+// and not yet accepted: it gets a descriptor. tcp::step comes to the
+// connections lowest first, so the lowest queued is taken first, as the
+// look this replaced took it.
+pub fn accept(inout srv: Server, p: Word, k: Word) {
     // A descriptor first: with none free (E_MFILE) it stays queued,
     // unreset, for an accept that can take it.
     let fd = sys::reserve(p);

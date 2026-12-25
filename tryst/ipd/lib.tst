@@ -105,6 +105,7 @@ pub struct Server {
     pub tcp: tcp::Tcp,       // the connections, listeners and held calls
     pub ephem: U32,          // the port bind(0) or a connect tries next
     pub heap: Heap,          // where it ends
+    armed: Option[Time],     // the alarm the kernel holds for us, None for none
 }
 
 // A time on the clock, which counts in 54 trits: `high` x 3^27 + `low`,
@@ -176,6 +177,7 @@ fn server() -> *mut Server {
         (*p).tcp.init(first);
         (*p).ephem = U32::wrap(udp::ports::EPHEMERAL);
         (*p).heap = heap;
+        (*p).armed = None; // a new process has no alarm
     }
     p
 }
@@ -331,6 +333,7 @@ impl Server {
                 self.frame();
             }
         } else if what == NOTE_ALARM {
+            self.armed = None; // the kernel cleared it as it rang
             self.alarm();
         } else if what == NOTE_CLOSED {
             tcp::closed(inout self, pid);
@@ -381,13 +384,24 @@ impl Server {
     // Set the alarm for the earliest time anything waits for: the ping's
     // time limit, a send's ARP wait, each receive's time limit, each
     // connection's, each held call's on one; cancel it if nothing waits
-    // for a time.
+    // for a time. It runs before every receive, and the time is mostly
+    // what it was, so the system call is made only when it changes: the
+    // kernel keeps an alarm until it rings, and a ring comes as
+    // NOTE_ALARM, which forgets it here (`notice`) before anything sets
+    // another. One that rang while this still thinks it set clears
+    // nothing: its notice is already waiting for the next receive.
     pub fn rearm(inout self) {
         let first = earliest(self.ping.map(fn(p) p.dead), self.udp.earliest());
         let first = earliest(first, self.tcp.earliest());
-        match first {
+        if first == self.armed {
+            return;
+        }
+        let r = match first {
             Some(t) => sys::alarm(t.low, t.high),
             None => sys::alarm(NO_ALARM, 0),
         };
+        if r == 0 {
+            self.armed = first;
+        }
     }
 }
