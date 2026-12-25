@@ -73,6 +73,14 @@ impl[T: Copy + Ord] Calls[T] {
         self.table[p] = Some(call);
     }
 
+    // Whether process `p`'s held call is an accept.
+    pub fn accepts(self, p: Word) -> bool {
+        match self.table[p] {
+            Some(Held::Accept) => true,
+            _ => false,
+        }
+    }
+
     // Process `p` holds no call now.
     pub fn forget(inout self, p: Word) {
         if self.table[p].is_some() {
@@ -126,6 +134,20 @@ fn holding_and_forgetting_keep_the_count() {
     assert(c.table[5].is_none());
     c.forget(5);
     assert_eq(c.held, 1);
+}
+
+// Only an accept held is one, and a read in its place is not.
+#[test]
+fn an_accept_is_told_from_the_rest() {
+    let mut c: Calls[Word] = Calls { table: [None; NPROC], held: 0 };
+    c.init();
+    assert(!c.accepts(3)); // nothing held
+    c.hold(3, Held::Accept);
+    c.hold(4, read(None));
+    assert(c.accepts(3));
+    assert(!c.accepts(4));
+    c.hold(3, write(0, None)); // in place of the accept
+    assert(!c.accepts(3));
 }
 
 // The earliest deadline of those held, a call without one setting none,

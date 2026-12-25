@@ -166,6 +166,11 @@ pub struct Tcp {
     ports: [U32; NPROC],  // each process's listening port, 0 for none,
     limits: [Word; NPROC], // and the most connections it may hold, 0 for none
     pub calls: Calls[Time],
+    // One past the last entry that may be in use: every one from here up
+    // is Free. alloc raises it and `lower` brings it down, so that the
+    // walks before each receive (serve, earliest, timers) pass over only
+    // the entries in use, as the held-call walks stop at the last held.
+    pub top: Word,
 }
 
 impl Tcp {
@@ -181,13 +186,21 @@ impl Tcp {
             self.tcbs[k] = Tcb::free();
         }
         self.tcbs[0].buf = Some(first);
+        self.top = 0;
+    }
+
+    // Bring `top` down past the Free entries at the end.
+    pub fn lower(inout self) {
+        while self.top > 0 && self.tcbs[self.top - 1].state == State::Free {
+            self.top -= 1;
+        }
     }
 
     // The earliest time a connection sends again, or a held call on one
     // times out.
     pub fn earliest(self) -> Option[Time] {
         let mut first = self.calls.earliest();
-        for t in self.tcbs[..] {
+        for t in self.tcbs[..self.top] {
             if t.state != State::Free {
                 first = earliest(first, t.dead);
             }
@@ -333,7 +346,7 @@ pub fn listen(inout srv: Server, pid: Word, port: Word, limit: Word) -> Word {
     0
 }
 
-// IP_ACCEPT for process `pid`: held for `serve`, unless it does not
+// IP_ACCEPT for process `pid`: held for `step`, unless it does not
 // listen.
 pub fn accept(inout srv: Server, pid: Word) -> Option[Word] {
     let me = match index(pid) {
@@ -454,6 +467,7 @@ fn alloc(inout srv: Server) -> Option[Word] {
     };
     srv.tcp.tcbs[k] = Tcb::free();
     srv.tcp.tcbs[k].buf = Some(buf);
+    srv.tcp.top = builtin::max(srv.tcp.top, k + 1);
     Some(k)
 }
 
@@ -499,15 +513,17 @@ fn port_free(inout srv: Server) -> Option[U32] {
 
 // Serving.
 
-// Before each receive: move what can be moved for each held call, then
-// for each connection send its SYN once ARP has answered, give a
-// connecting process its descriptor, send what waits to be sent, and
-// forget a connection that has finished. Then set the alarm.
+// Before each receive: move what can be moved for each held read and
+// write, then for each connection in use answer a held accept it is
+// queued for, send its SYN once ARP has answered, give a connecting
+// process its descriptor, send what waits to be sent, and forget a
+// connection that has finished. Then set the alarm.
 pub fn serve(inout srv: Server) {
     held::serve(inout srv);
-    for k in 0..NTCP {
+    for k in 0..srv.tcp.top {
         step(inout srv, k);
     }
+    srv.tcp.lower();
     srv.rearm();
 }
 
@@ -516,6 +532,15 @@ fn step(inout srv: Server, k: Word) {
     let state = srv.tcp.tcbs[k].state;
     if state == State::Free {
         return;
+    }
+    // Queued for a listener whose accept is held: it takes this one.
+    if state == State::Est {
+        let parent = srv.tcp.tcbs[k].parent; // a copy: the accept clears it
+        if let Some(p) = parent {
+            if srv.tcp.calls.accepts(p) {
+                held::accept(inout srv, p, k);
+            }
+        }
     }
     if state == State::ArpWait {
         // Waiting for ARP: has it answered?
@@ -590,7 +615,7 @@ fn linger(inout t: Tcb[Time]) {
 // window that stayed closed; forget a closed one that has lingered.
 pub fn timers(inout srv: Server) {
     held::expire(inout srv, Time::now());
-    for k in 0..NTCP {
+    for k in 0..srv.tcp.top {
         if srv.tcp.tcbs[k].state == State::Free {
             continue;
         }
