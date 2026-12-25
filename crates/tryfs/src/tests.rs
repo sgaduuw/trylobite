@@ -432,6 +432,19 @@ fn the_checker_reports_an_extent_born_after_its_leaf() {
     assert!(bad[0].contains("an extent born at commit"), "{bad:#?}");
 }
 
+/// A key's length may be any up to KEY_WORDS (node::verify), so also too
+/// short to say its kind, which then reads as K_DIRENT, 0.
+#[test]
+fn the_checker_reports_a_key_too_short_for_a_name() {
+    for len in 0..2 {
+        let mut fs = new(40);
+        let mut k = crate::Key::empty();
+        k.len = len;
+        fs.put(&k, &[Word::ONE; DIRENT_WORDS]).unwrap();
+        assert_eq!(check(&mut fs), ["inode 0: a record of kind 0 that makes no sense"], "{len} words");
+    }
+}
+
 #[test]
 fn a_full_disk_says_so_and_changes_nothing() {
     let mut fs = new(6);

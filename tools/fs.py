@@ -179,21 +179,26 @@ class Block:
         self.trytes[i - 1 : i + 2] = split_word(value)
 
 
-def superblock_sum(block: Block) -> int:
-    """The sum a superblock's SB_SUM word holds, as crates/tryfs's
-    sum.rs works it out: over words 0 to SB_WORDS - 1, SB_SUM taken as 0,
+def block_sum(block: Block, words: int, own: int) -> int:
+    """The sum of a block's first `words` words, as crates/tryfs's
+    sum.rs works it out: the word `own`, which holds it, taken as 0,
     s = s * FS_SUM_RADIX + w, wrapped into a word's range as a 27-trit
-    register would. For a test that changes a superblock and keeps it
+    register would. For a test that changes a block and keeps it
     sound."""
     total = 0
-    for i in range(L["SB_WORDS"]):
-        w = 0 if i == L["SB_SUM"] else block.word(L["BLOCK_W0"] + 3 * i)
+    for i in range(words):
+        w = 0 if i == own else block.word(L["BLOCK_W0"] + 3 * i)
         total = total * L["FS_SUM_RADIX"] + w
         if total > WORD_MAX:
             total -= 2 * WORD_MAX + 1
         elif total < -WORD_MAX:
             total += 2 * WORD_MAX + 1
     return total
+
+
+def superblock_sum(block: Block) -> int:
+    """The sum a superblock's SB_SUM word holds."""
+    return block_sum(block, L["SB_WORDS"], L["SB_SUM"])
 
 
 # --- programs ---------------------------------------------------------------------
