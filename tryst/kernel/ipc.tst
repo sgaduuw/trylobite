@@ -115,7 +115,7 @@ pub fn send(p: Proc) -> Word {
 // it sleeps.
 pub fn recv(p: Proc) -> bool {
     if p.get(PCB_FULL) == 0 {
-        p.set(PCB_STATE, ST_RECV);
+        p.enter(ST_RECV);
         return true;
     }
     p.set(PCB_FULL, 0);
@@ -148,7 +148,7 @@ pub fn call(p: Proc) -> bool {
         return false;
     }
     p.set(PCB_PEER, pid);
-    p.set(PCB_STATE, ST_CALL);
+    p.enter(ST_CALL);
     // The slots receive walks for q's callers: this one alone if nobody else
     // calls q, else widened to take this one in. Here is the only place a process
     // starts to call, so every caller is in them while PCB_CALLERS counts any.
@@ -179,7 +179,7 @@ pub fn receive(p: Proc) -> bool {
     }
     let callers = p.get(PCB_CALLERS);
     if callers == 0 {
-        p.set(PCB_STATE, ST_RECEIVE);
+        p.enter(ST_RECEIVE);
         return true;
     }
     // The next caller after the one it took last, that one's turn last, among the
@@ -203,7 +203,7 @@ pub fn receive(p: Proc) -> bool {
         c = next_caller(after, Proc::of(0).addr(), Proc::end(), me);
     }
     if c == 0 {
-        p.set(PCB_STATE, ST_RECEIVE);
+        p.enter(ST_RECEIVE);
         return true;
     }
     take(p, Proc::at(c));
@@ -220,7 +220,7 @@ fn take(p: Proc, c: Proc) {
     let pid = c.pid();
     p.set(PCB_TURN, pid);
     p.set(PCB_CALLERS, p.get(PCB_CALLERS) - 1);
-    c.set(PCB_STATE, ST_REPLY);
+    c.enter(ST_REPLY);
     p.set(PCB_A0, pid);
     p.set(PCB_A1, c.get(PCB_A2));
     p.set(PCB_A2, c.get(PCB_A3));

@@ -98,7 +98,7 @@ pub fn lookup(p: Proc) -> bool {
             false
         }
         None => {
-            p.set(PCB_STATE, ST_LOOKUP);
+            p.enter(ST_LOOKUP);
             true
         }
     }

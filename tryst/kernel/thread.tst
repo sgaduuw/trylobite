@@ -135,7 +135,7 @@ pub fn exit(p: Proc) -> bool {
 pub fn join(p: Proc) -> bool {
     let r = join_now(p, p.get(PCB_A1), p.get(PCB_A2));
     if r == E_BUSY && p.get(PCB_A2) == JOIN_WAIT {
-        p.set(PCB_STATE, ST_JOIN);
+        p.enter(ST_JOIN);
         return true;
     }
     p.set(PCB_A0, r);
@@ -159,7 +159,7 @@ fn join_now(p: Proc, tid: Word, how: Word) -> Word {
         return E_BUSY;
     }
     p.set(PCB_A1, t.get(PCB_A1));
-    t.set(PCB_STATE, ST_EXITED); // the slot is free
+    t.enter(ST_EXITED); // the slot is free
     0
 }
 
@@ -174,7 +174,7 @@ pub fn futex(p: Proc) -> bool {
     let r = if op == FUTEX_WAIT || op == FUTEX_WAIT_WORD {
         let r = if op == FUTEX_WAIT { u32_is(p, at, value) } else { word_is(p, at, value) };
         if r == 0 {
-            p.set(PCB_STATE, ST_FUTEX); // FUTEX_WAKE makes it ready, with 0
+            p.enter(ST_FUTEX); // FUTEX_WAKE makes it ready, with 0
             return true;
         }
         r
@@ -290,7 +290,7 @@ pub fn bury(t: Proc) {
     debug_assert(own.get(PCB_THREADS) > 0);
     own.set(PCB_THREADS, own.get(PCB_THREADS) - 1);
     if own.get(PCB_ENDING) != 0 {
-        t.set(PCB_STATE, ST_EXITED);
+        t.enter(ST_EXITED);
         return;
     }
     let mut taken = false;
@@ -310,5 +310,5 @@ pub fn bury(t: Proc) {
         }
         q = q.next();
     }
-    t.set(PCB_STATE, if taken { ST_EXITED } else { ST_ZOMBIE });
+    t.enter(if taken { ST_EXITED } else { ST_ZOMBIE });
 }

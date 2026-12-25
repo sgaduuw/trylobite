@@ -642,9 +642,22 @@
         .equ  PI_SIGIGN, 24               # and those its process ignores and
         .equ  PI_SIGCATCH, 27             # catches: sets, as NSIG says (consd's
                                           # SIGTTIN reads them)
-        .equ  PROCINFO,  30               # trytes proc fills, from PI_STATE - 1
+        .equ  PI_TIME,   30               # the clock's low word as proc read
+                                          # the words below. Ticks it has spent
+        .equ  PI_SYS,    33               # running in the kernel (waiting for
+                                          # its lock included),
+        .equ  PI_READY,  36               # ready, waiting for a hart,
+        .equ  PI_IDLE,   39               # waiting for work (receive, recv,
+                                          # lookup),
+        .equ  PI_CALL,   42               # waiting for its call's server,
+        .equ  PI_FUTEX,  45               # in a futex or a join,
+        .equ  PI_OTHER,  48               # and in any other state (sleep,
+                                          # wait, stopped, loading). With PI_CPU
+                                          # they are every tick since it began,
+                                          # the state it is in up to PI_TIME
+        .equ  PROCINFO,  51               # trytes proc fills, from PI_STATE - 1
         .assert PI_NAME + PROC_NAME <= PI_SIGMASK - 1, "the name runs into PI_SIGMASK"
-        .assert PROCINFO == PI_SIGCATCH + 2 - (PI_STATE - 1), "PROCINFO ends at PI_SIGCATCH"
+        .assert PROCINFO == PI_OTHER + 2 - (PI_STATE - 1), "PROCINFO ends at PI_OTHER"
         .equ  SYS_NAME,  37               # name(string): name the caller after the
                                           # string at a1 (its last part after a /,
                                           # PROC_NAME_MAX code points of it): 0,
@@ -716,9 +729,13 @@
         .equ  HI_IDLE,    9               # ticks it has waited for work (idle);
                                           # the rest since HI_STARTED it was in
                                           # the kernel, or waiting for its lock
+                                          # (HI_LOCK)
         .equ  HI_TIMEH,  12
         .equ  HI_STARTEDH, 15
-        .equ  HARTINFO,  18               # trytes hartinfo fills, from HI_TIME - 1
+        .equ  HI_LOCK,   18               # ticks it waited for the kernel lock
+                                          # (klock_take), the rest of what is not
+                                          # user or idle being kernel work
+        .equ  HARTINFO,  21               # trytes hartinfo fills, from HI_TIME - 1
 
 # Threads (docs/kernel.md, Threads). A thread is a process-table slot of
 # its own, with its own registers, state and messages, running in the
@@ -1621,7 +1638,19 @@
         .equ  PCB_LISTED, PCB_NAMED + 3   # 1 while on the sleepers' list
                                           # (sched.tst)
         .equ  PCB_QUEUED, PCB_LISTED + 3  # 1 while on the run queue (sched.tst)
-        .equ  PCB_SIZE,   PCB_QUEUED + 3
+# Where its time went, for proc's PI_ words (proc.tst, Proc::enter): the
+# ticks it spent in each kind of state, each added when it leaves the
+# state. One word each, as PCB_CPU, so they wrap after about 22 days.
+        .equ  PCB_SINCE,  PCB_QUEUED + 3  # the clock's low word when it entered
+                                          # its state, 0 until its first
+        .equ  PCB_TRUN,   PCB_SINCE + 3   # ST_RUNNING: PCB_CPU of it in user mode
+        .equ  PCB_TREADY, PCB_TRUN + 3    # ST_READY
+        .equ  PCB_TIDLE,  PCB_TREADY + 3  # waiting for work: ST_RECEIVE,
+                                          # ST_RECV and ST_LOOKUP
+        .equ  PCB_TCALL,  PCB_TIDLE + 3   # its call waiting: ST_CALL and ST_REPLY
+        .equ  PCB_TFUTEX, PCB_TCALL + 3   # ST_FUTEX and ST_JOIN
+        .equ  PCB_TOTHER, PCB_TFUTEX + 3  # every other state
+        .equ  PCB_SIZE,   PCB_TOTHER + 3
         .assert (PCB_RUID - CR_RUID == PCB_EGID - CR_EGID) * (PCB_RUID - CR_RUID == PCB_GROUPS - CR_GROUPS), "getcred copies the record's ids in CR_ order"
         .assert PCB_SIZE % 3 == 0, "PCB_SIZE is not whole words"
         .assert (PCB_NOTES + 1) % 3 == 0, "receive reads PCB_NOTES a word at a time"

@@ -17,20 +17,38 @@
 # sie is cleared while waiting: a pending enabled interrupt ends a wrs,
 # and a hart entering on a timer trap has its timer pending until
 # on_timer, under the lock, moves stimecmp on. Interrupts are off in the
-# kernel anyway, so sie only decides what ends a wait. Clobbers t0..t2.
+# kernel anyway, so sie only decides what ends a wait.
+#
+# A take that finds the lock free reads no clock. One that has to wait adds
+# the ticks it waited to this hart's hart_lock (hartinfo's HI_LOCK), once
+# it holds the lock, so the word is only written under it. tp must be the
+# hart's number, as it is at every call. Clobbers t0..t4.
 klock_take:
         li    t1, 0                    # csrw from zero would only read
         csrrw t2, sie, t1
         la    t0, klock
+        li    t3, 0                    # t3: when it began to wait, 0 if not
 1:      lr    t1, (t0)
         beqz  t1, 2f
-        wrs   zero                     # held: sleep until it is written
+        bnez  t3, 3f
+        csrr  t3, time                 # the first time it finds it held
+3:      wrs   zero                     # held: sleep until it is written
         j     1b
 2:      li    t1, 1
         sc.aq t1, t1, (t0)             # 0: ours
         bnez  t1, 1b
         csrw  sie, t2
-        ret
+        beqz  t3, 4f
+        csrr  t1, time
+        sub   t1, t1, t3               # the ticks it waited
+        addi  t4, tp, HART_MAX
+        shi   t4, t4, 1
+        la    t2, hart_lock
+        add   t2, t2, t4
+        lw    t4, 0(t2)
+        add   t4, t4, t1
+        sw    t4, 0(t2)
+4:      ret
 
 # klock_give: let the lock go. Clobbers t0.
 klock_give:

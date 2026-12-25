@@ -50,7 +50,6 @@ use layout::PCB_PC;
 use layout::PCB_SIZE;
 use layout::PCB_SP;
 use layout::PCB_SPACE;
-use layout::PCB_STATE;
 use layout::RA_GID;
 use layout::RA_RGID;
 use layout::RA_RUID;
@@ -399,7 +398,7 @@ fn from_windows(p: Proc, as_record: bool) -> Word {
         ids.give(c);
         c.set(PCB_IMGSIZE, size);
         c.set(PCB_LOADER, p.space().pid());
-        c.set(PCB_STATE, ST_LOADING);
+        c.enter(ST_LOADING);
         load_part(p, c, w, EXEC_HEAD);
     }
     pid

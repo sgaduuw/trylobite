@@ -52,7 +52,7 @@ pub fn pick() -> Word {
         kdata::set_nrun(n - 1);
         q.set(PCB_QUEUED, 0);
         if q.state() == ST_READY {
-            q.set(PCB_STATE, ST_RUNNING);
+            q.enter(ST_RUNNING);
             return q.addr();
         }
     }
@@ -86,7 +86,7 @@ pub fn enqueue(p: Proc) {
 // requeue (lib.tst): `p` goes behind those already ready.
 pub fn requeue(p: Proc) {
     due(); // a sleeper whose time has come goes before it
-    p.set(PCB_STATE, ST_READY);
+    p.enter(ST_READY);
     enqueue(p);
 }
 

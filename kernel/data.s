@@ -58,6 +58,8 @@ hart_started: .words NHART             # the time when the kernel started it,
 hart_startedh: .words NHART            # low word and high
 hart_user:  .words NHART               # ticks it ran processes (ktrap adds them)
 hart_idle:  .words NHART               # ticks it waited for work (idle)
+hart_lock:  .words NHART               # ticks it waited for the kernel lock
+                                       # (klock_take adds them)
 hart_ran:   .words NHART               # the time it last resumed a process, 0
                                        # while in the kernel (resume, ktrap)
 hart_waits: .words NHART               # the time it began to wait for work, 0

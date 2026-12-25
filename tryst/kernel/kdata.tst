@@ -371,6 +371,7 @@ pub fn start_times(k: Word, now: Time) {
         globals::hart_startedh[k] = now.high;
         globals::hart_user[k] = 0;
         globals::hart_idle[k] = 0;
+        globals::hart_lock[k] = 0;
         globals::hart_ran[k] = 0;
         globals::hart_waits[k] = 0;
     }
@@ -386,6 +387,12 @@ pub fn hart_user(k: Word) -> Word {
 pub fn hart_idle(k: Word) -> Word {
     // SAFETY: a word of the NHART in kernel/data.s, under the kernel lock.
     unsafe { globals::hart_idle[k] }
+}
+
+// Ticks the hart waited for the kernel lock (klock_take adds them).
+pub fn hart_lock(k: Word) -> Word {
+    // SAFETY: a word of the NHART in kernel/data.s, under the kernel lock.
+    unsafe { globals::hart_lock[k] }
 }
 
 // The clock's low word as the hart last resumed a process, 0 while it is in

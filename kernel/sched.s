@@ -82,13 +82,13 @@ idle:
                                        # tables go back as free pages
         call  klock_give
         wfi
-        call  klock_take
+        csrr  t5, time                 # it has work from now: re-taking the
+        call  klock_take               # lock counts as waiting for it (HI_LOCK)
         la    t1, hart_waits           # the ticks it waited, under the lock
         add   t1, t1, s2               # as hartinfo reads them
         lw    t0, 0(t1)
         sw    zero, 0(t1)
-        csrr  t2, time
-        sub   t0, t2, t0
+        sub   t0, t5, t0
         la    t1, hart_idle
         add   t1, t1, s2
         lw    t2, 0(t1)

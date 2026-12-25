@@ -11,6 +11,7 @@ use layout::E_NOHART;
 use layout::HARTINFO;
 use layout::HART_MAX;
 use layout::HI_IDLE;
+use layout::HI_LOCK;
 use layout::HI_STARTED;
 use layout::HI_STARTEDH;
 use layout::HI_TIME;
@@ -143,6 +144,9 @@ pub fn hartinfo(p: Proc) -> Word {
     store(b.at(HI_TIMEH), now.high);
     store(b.at(HI_USER), kdata::hart_user(k) + since(kdata::hart_ran(k), now));
     store(b.at(HI_IDLE), kdata::hart_idle(k) + since(kdata::hart_waits(k), now));
+    // A wait for the lock counts once it ends: this hart holds the lock, so
+    // only another may be waiting, and its stretch shows at its next call.
+    store(b.at(HI_LOCK), kdata::hart_lock(k));
     0
 }
 

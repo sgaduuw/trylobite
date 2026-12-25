@@ -16,19 +16,34 @@ use layout::PCB_CPU;
 use layout::PCB_MAPPED;
 use layout::PCB_NAME;
 use layout::PCB_PARENT;
+use layout::PCB_RAN;
 use layout::PCB_SIGALRM;
 use layout::PCB_SIGCATCH;
 use layout::PCB_SIGIGN;
 use layout::PCB_SIGMASK;
+use layout::PCB_SINCE;
 use layout::PCB_STATE;
+use layout::PCB_TCALL;
+use layout::PCB_TFUTEX;
+use layout::PCB_TIDLE;
+use layout::PCB_TOTHER;
+use layout::PCB_TREADY;
+use layout::PCB_TRUN;
+use layout::PI_CALL;
 use layout::PI_CPU;
+use layout::PI_FUTEX;
+use layout::PI_IDLE;
 use layout::PI_NAME;
+use layout::PI_OTHER;
 use layout::PI_PAGES;
 use layout::PI_PARENT;
+use layout::PI_READY;
 use layout::PI_SIGCATCH;
 use layout::PI_SIGIGN;
 use layout::PI_SIGMASK;
 use layout::PI_STATE;
+use layout::PI_SYS;
+use layout::PI_TIME;
 use layout::PROCINFO;
 use layout::PROC_NAME;
 use layout::PROC_NAME_MAX;
@@ -37,11 +52,13 @@ use layout::ST_EXITED;
 use layout::ST_SLEEP;
 use layout::ST_STOPPED;
 use layout::ST_ZOMBIE;
+use mem::Span;
 use mem::page_left;
 use mem::record;
 use mem::user_at;
 use proc::Proc;
 use proc::is_pid;
+use proc::time_word;
 use sched;
 use word::Time;
 use word::load_tryte;
@@ -73,7 +90,7 @@ pub fn info(p: Proc) -> Word {
         PAGES_PER_PROCESS - 1 + builtin::max(q.get(PCB_MAPPED), 1)
     };
     store(b.at(PI_PAGES), pages);
-    store(b.at(PI_CPU), q.get(PCB_CPU));
+    times(q, b);
     for k in 0..PROC_NAME {
         store_tryte(b.at(PI_NAME + k), load_tryte(q.addr() + PCB_NAME + k));
     }
@@ -83,6 +100,31 @@ pub fn info(p: Proc) -> Word {
     store(b.at(PI_SIGIGN), q.space().get(PCB_SIGIGN));
     store(b.at(PI_SIGCATCH), q.space().get(PCB_SIGCATCH));
     0
+}
+
+// Where q's time went, into proc's buffer `b`: its PCB_T words, PCB_CPU of
+// them in user mode, each with the stretch it is in now, up to PI_TIME.
+// A stretch counts in the state the record holds, not the ST_STOPPED that
+// info may show for a halted process: that is where enter will add it.
+fn times(q: Proc, b: Span) {
+    let now = Time::now().low;
+    let ran = q.get(PCB_RAN); // not 0 while it runs in user mode (trap.s)
+    let cpu = q.get(PCB_CPU) + if ran != 0 { now - ran } else { 0 };
+    store(b.at(PI_TIME), now);
+    store(b.at(PI_CPU), cpu);
+    store(b.at(PI_SYS), so_far(q, PCB_TRUN, now) - cpu);
+    store(b.at(PI_READY), so_far(q, PCB_TREADY, now));
+    store(b.at(PI_IDLE), so_far(q, PCB_TIDLE, now));
+    store(b.at(PI_CALL), so_far(q, PCB_TCALL, now));
+    store(b.at(PI_FUTEX), so_far(q, PCB_TFUTEX, now));
+    store(b.at(PI_OTHER), so_far(q, PCB_TOTHER, now));
+}
+
+// q's PCB_T word `w`, with the stretch it is in now if that is w's state.
+fn so_far(q: Proc, w: Word, now: Word) -> Word {
+    let since = q.get(PCB_SINCE);
+    let open = since != 0 && time_word(q.state()) == w;
+    q.get(w) + if open { now - since } else { 0 }
 }
 
 // name(string): name the caller after the string at a1.
@@ -125,7 +167,7 @@ pub fn sleep(p: Proc) -> bool {
     if Time::now() >= p.until() {
         return false; // that time has come
     }
-    p.set(PCB_STATE, ST_SLEEP); // its saved a1 and a2 keep the time
+    p.enter(ST_SLEEP); // its saved a1 and a2 keep the time
     sched::sleeps_until(p, p.until());
     true
 }

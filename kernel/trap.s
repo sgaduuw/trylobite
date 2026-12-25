@@ -24,7 +24,9 @@ ktrap:
         csrr  t0, time                 # the ticks it ran since resume
         lw    t1, PCB_RAN(s0)
         sub   t0, t0, t1
-        lw    t1, PCB_CPU(s0)
+        sw    zero, PCB_RAN(s0)        # in the kernel now, before PCB_CPU has
+                                       # them: proc counts a stretch of user
+        lw    t1, PCB_CPU(s0)          # mode a moment late, never twice
         add   t1, t1, t0
         sw    t1, PCB_CPU(s0)
         lw    tp, PCB_HART(s0)         # tp: this hart's number (see resume)
@@ -93,9 +95,8 @@ resume:
         fence.vm zero, t2
         fence.i                        # its text may be new (#278)
 1:      sw    tp, PCB_HART(s0)         # for ktrap, which cannot read hartid
-        csrr  t0, time                 # it runs from now (ktrap counts);
-        sw    t0, PCB_RAN(s0)          # its slice ends when pick said, not
-        lw    t0, PCB_SLICE(s0)        # a slice after each call it makes,
+        lw    t0, PCB_SLICE(s0)        # its slice ends when pick said, not
+                                       # a slice after each call it makes,
         lw    t2, PCB_SLICEH(s0)       # but no later than the earliest
         lw    t1, sleepers             # sleeper's time, which only a pick
         beqz  t1, 3f                   # wakes: a long slice must not make
@@ -113,11 +114,12 @@ resume:
         lw    t0, PCB_RETRY(s0)        # its call runs again: a server woken
         bnez  t0, retry                # in receive or lookup (ipc.tst, names.tst)
         addi  t1, tp, HART_MAX         # this hart is in user mode from now
-        shi   t1, t1, 1                # (hartinfo)
-        la    t2, hart_ran
-        add   t1, t1, t2
-        csrr  t0, time
-        sw    t0, 0(t1)
+        shi   t1, t1, 1                # (hartinfo), and so is the process
+        la    t2, hart_ran             # (ktrap counts it; proc reads it):
+        add   t1, t1, t2               # here, not before retry, which runs
+        csrr  t0, time                 # its call again in the kernel and
+        sw    t0, 0(t1)                # may block it there
+        sw    t0, PCB_RAN(s0)
         lw    t0, PCB_PC(s0)
         csrw  stpc, t0
         li    t0, -1                   # PR = -1: tret returns to user mode

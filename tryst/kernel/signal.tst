@@ -457,7 +457,7 @@ pub fn take(t: Proc) -> bool {
         return false;
     }
     if q.halted() {
-        t.set(PCB_STATE, ST_STOPPED);
+        t.enter(ST_STOPPED);
         return true;
     }
     let open = waiting(t);
@@ -476,7 +476,7 @@ pub fn take(t: Proc) -> bool {
         Action::Stop => {
             // One blocked until now: it stops the process here.
             stop(q, sig);
-            t.set(PCB_STATE, ST_STOPPED);
+            t.enter(ST_STOPPED);
             return true;
         }
         Action::Catch => {

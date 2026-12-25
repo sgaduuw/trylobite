@@ -29,7 +29,6 @@ use layout::PCB_CODE;
 use layout::PCB_HOW;
 use layout::PCB_PARENT;
 use layout::PCB_SPACE;
-use layout::PCB_STATE;
 use layout::PCB_STOP;
 use layout::PCB_STOPWAIT;
 use layout::PCB_TEXIT;
@@ -67,7 +66,7 @@ pub fn wait(p: Proc) -> bool {
     match child(p.get(PCB_A1), p.space().pid()) {
         Some(c) => {
             if c.state() != ST_ZOMBIE {
-                p.set(PCB_STATE, ST_WAIT);
+                p.enter(ST_WAIT);
                 return true;
             }
             hand_over(c, p); // it has ended: reap it
@@ -81,7 +80,7 @@ pub fn wait(p: Proc) -> bool {
 fn hand_over(c: Proc, p: Proc) {
     p.set(PCB_A0, c.get(PCB_A0));
     p.set(PCB_A1, c.get(PCB_A1));
-    c.set(PCB_STATE, ST_EXITED);
+    c.enter(ST_EXITED);
 }
 
 // waitpid(pid, options): wait, but with WAIT_UNTRACED also come back when the
@@ -183,7 +182,7 @@ pub fn release(p: Proc) {
             return;
         }
     } else if own.get(PCB_THREADS) != 0 {
-        own.set(PCB_STATE, ST_DYING); // its last thread frees it
+        own.enter(ST_DYING); // its last thread frees it
         return;
     }
     debug_assert(own.get(PCB_THREADS) == 0); // none runs on in what goes back
@@ -216,7 +215,7 @@ fn bury(p: Proc) {
     leave(p);
     let parent = p.get(PCB_PARENT);
     if parent < 0 {
-        p.set(PCB_STATE, ST_EXITED); // nobody to tell
+        p.enter(ST_EXITED); // nobody to tell
         return;
     }
     match waiter(parent, pid) {
@@ -224,7 +223,7 @@ fn bury(p: Proc) {
             hand_over(p, w);
             w.ready(); // a hart waiting for work can run it
         }
-        None => p.set(PCB_STATE, ST_ZOMBIE), // it waits for another, or none
+        None => p.enter(ST_ZOMBIE), // it waits for another, or none
     }
     signal::post(Proc::of(parent), SIGCHLD); // nothing, unless it catches it
 }
@@ -242,13 +241,13 @@ fn leave(p: Proc) {
             if !keep {
                 q.set(PCB_PARENT, NO_PARENT);
                 if q.state() == ST_ZOMBIE {
-                    q.set(PCB_STATE, ST_EXITED);
+                    q.enter(ST_EXITED);
                 } else if !q.is_thread() {
                     jobs::orphaned(q);
                 }
             }
         } else if q.state() == ST_ZOMBIE && q != p && q.get(PCB_SPACE) == pid {
-            q.set(PCB_STATE, ST_EXITED);
+            q.enter(ST_EXITED);
         }
         q = q.next();
     }
