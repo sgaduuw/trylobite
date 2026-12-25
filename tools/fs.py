@@ -674,6 +674,12 @@ class Filesystem:
         sum sound: damage a test needs, which no sum catches."""
         self._run("size", _path(path), str(size))
 
+    def add_short_key(self, ino: int) -> None:
+        """Put in a record of an inode whose key is too short for its
+        kind, with every sum sound: damage a test needs, which no sum
+        catches."""
+        self._run("short-key", str(ino))
+
 
 # --- the command line --------------------------------------------------------------
 

@@ -394,7 +394,7 @@ pub fn check<S: Store>(fs: &mut Fs<S>) -> Vec<CheckError> {
             K_INODE if r.key.len == 2 && r.value.len() == INODE_WORDS => {
                 inodes.push(Inode::from_words(ino, &r.value));
             }
-            K_DIRENT if r.value.len() == DIRENT_WORDS => {
+            K_DIRENT if r.key.len >= 2 && r.value.len() == DIRENT_WORDS => {
                 let mut name = [Tryte::ZERO; NAME_LEN];
                 let n = r.key.name(&mut name);
                 if Key::dirent(ino, &name[..n]) != r.key {

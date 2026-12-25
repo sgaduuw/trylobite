@@ -781,7 +781,7 @@ fn keep[S: Store](fs: Fs[S], s: Word, pos: Word, k: Key, seq: Word, inout found:
             entries: 0,
             seen: false,
         });
-    } else if kind == K_DIRENT && vlen == DIRENT_WORDS {
+    } else if kind == K_DIRENT && k.len >= 2 && vlen == DIRENT_WORDS {
         let mut name: [Tryte; NAME_LEN] = [0; NAME_LEN];
         let n = k.name(inout name);
         if Key::dirent(ino, name[0..n]) != k {

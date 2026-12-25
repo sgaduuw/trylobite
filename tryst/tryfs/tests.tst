@@ -503,6 +503,21 @@ fn the_checker_reports_an_extent_born_after_its_leaf() {
     assert_eq(saying(bad, "an extent born at commit"), 1);
 }
 
+// A key's length may be any up to KEY_WORDS (node::verify), so also too
+// short to say its kind, which then reads as K_DIRENT, 0.
+#[test]
+fn the_checker_reports_a_key_too_short_for_a_name() {
+    for len in 0..2 {
+        let mut fs = new(40);
+        let mut k = Key::empty();
+        k.len = len;
+        fs.put(k, [1, 1][..]).unwrap();
+        let bad = check::check(inout fs);
+        assert_eq(bad.len(), 1);
+        assert_eq(saying(bad, "inode 0: a record of kind 0 that makes no sense"), 1);
+    }
+}
+
 // Not the Rust's: the port once kept only the first 27.
 #[test]
 fn the_checker_reports_every_finding() {

@@ -65,6 +65,17 @@ def test_fsck_says_what_is_wrong_and_exits_with_4(shell):
     ), out
 
 
+def test_fsck_reports_a_record_with_too_short_a_key(shell):
+    disk = bin_disk()
+    made = fs.Filesystem(disk[0].read_bytes())
+    made.add_short_key(99999)
+    made.save(disk[0])
+    problem = "inode 99999: a record of kind 0 that makes no sense"
+    with pytest.raises(fs.FsError, match=problem):
+        made.check()
+    assert f"$ fsck\n{problem}\nsh: exit 4\n" in said(shell, "fsck\n", disk)
+
+
 def test_a_disk_that_keeps_changing_is_not_judged(shell):
     disk = bin_disk(loop="while true; do echo x > /f; done\n")
     out = said(shell, "sh /loop &\nfsck\nkill %1\nfsck\necho $?\n", disk)
