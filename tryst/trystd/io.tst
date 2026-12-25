@@ -82,8 +82,8 @@ pub fn is_terminal(fd: Word) -> bool {
 // The rows and columns of the terminal behind descriptor `fd`: None if it
 // is not the console, or the machine does not know them.
 pub fn terminal_size(fd: Word) -> Option[(Word, Word)] {
-    let mut size: [Word; 2] = [0; 2];
-    // SAFETY: the call names no memory, and its answer goes to both words of
+    let mut size: [Word; 3] = [0; 3];
+    // SAFETY: the call names no memory, and its answer goes to all words of
     // size, which is this call's alone.
     let got = unsafe {
         tst_sys2(SYS_IOCALL, fd, IO_WINSIZE, 0, builtin::addr_mut(size[0]) as Word)

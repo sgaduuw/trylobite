@@ -1436,12 +1436,14 @@ Names come from a name server, whose address the IP server keeps for
 programs but never asks itself: `IP_NAMESERVER` with an address sets
 it (0 for none) and with `NS_KEEP` only reads it; either way the answer
 is the one it was, 10.0.0.3 at boot, where detrytus's `--net user`
-plays one. trystd's `net::lookup_host` is the resolver, a stub as on Unix: it
+plays one. trystd's `net::lookup_host` is the resolver, a stub as on Unix, and
+`names::lookup` of the Tryst trystd the same one for Tryst programs: it
 binds a free UDP port, sends one query for the name's A records with
 recursion desired, and waits 200,000 ticks for the answer, three times
 before `E_TIMEDOUT`; it gives up to as many addresses as asked for, or
-`E_NOENT` (NotFound) for a name that does not exist or has none. `net::host_address`
-takes a.b.c.d as it stands and resolves anything else, which is how
+`E_NOENT` (NotFound) for a name that does not exist or has none (in Tryst all
+there are, or a `Failure` that says which). `net::host_address`
+(`names::address` in Tryst) takes a.b.c.d as it stands and resolves anything else, which is how
 the tools take names.
 
 A datagram sent to 255.255.255.255 goes to every host on the wire
@@ -1515,7 +1517,9 @@ back until the other end closes; `nc -l PORT` accepts one connection
 and prints what it sends; `-u` before either does the same with UDP
 datagrams. One direction at a time: there is no waiting on two
 descriptors at once, so a peer that sends a lot back before it has
-read everything waits for nc as nc waits for it.
+read everything waits for nc as nc waits for it. What nc sends must be
+octets, 0 to 255: it refuses other input, which the network device does not
+take, and which TCP would send again until it timed out.
 
 Run with `detrytus run --net loop` for a link that hands every frame
 back, where pinging the machine's own address runs the whole exchange,

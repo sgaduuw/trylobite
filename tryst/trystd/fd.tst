@@ -42,9 +42,9 @@ fn call(n: Word, a: Word, b: Word) -> Result[(), Word] {
 // A new pipe: the descriptors of its read and its write end.
 pub fn pipe() -> Result[(Word, Word), Word] {
     let pid = server("pipe\0", PIPE_PROTOCOL)?;
-    let mut more: [Word; 2] = [0; 2];
+    let mut more: [Word; 3] = [0; 3];
     // SAFETY: the call names no memory, and the rest of its answer goes to
-    // both words of more, which is this call's alone.
+    // all words of more, which is this call's alone.
     let got = unsafe { tst_sys2(SYS_CALL, pid, PP_PIPE, 0, builtin::addr_mut(more[0]) as Word) };
     if got < 0 { Err(got) } else { Ok((got, more[0])) }
 }

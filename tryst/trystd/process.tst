@@ -44,10 +44,10 @@ pub enum End { Exited(Word), Faulted(Word), Killed(Word), Stopped(Word) }
 
 // Wait for child `pid` to end or, with `stops`, to stop.
 pub fn wait(pid: Word, stops: bool) -> Result[End, Word] {
-    let mut more: [Word; 2] = [0; 2];
+    let mut more: [Word; 3] = [0; 3];
     let call = if stops { SYS_WAITPID } else { SYS_WAIT };
     // SAFETY: the call names no memory, and the rest of its answer goes to
-    // both words of more, which is this call's alone.
+    // all words of more, which is this call's alone.
     let how = unsafe {
         tst_sys2(call, pid, WAIT_UNTRACED, 0, builtin::addr_mut(more[0]) as Word)
     };

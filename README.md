@@ -329,11 +329,10 @@ packet straight back.
 
 ## What's on the disk
 
-The programs of `/bin` are written in Tryst, but for `fetch`, `host`,
-`nc`, `ping`, `ssh`, `ssh-keygen`
+The programs of `/bin` are written in Tryst, but for `ssh`, `ssh-keygen`
 and the examples `rfact`, `rmandel`, `rsort`, `rsqrt` and
 `rthreads`, which are in Rust. Those of `/sbin` are in Rust, but for
-`nologin`.
+`ifconfig` and `nologin`.
 
 | Kind | Programs |
 |------|----------|
@@ -446,7 +445,7 @@ SSH keys.
 | `include/` | shared constants: memory map, system calls, error numbers, service protocols |
 | `servers/` | the programs built into the kernel image that run the system, one directory each: the file, disk, console, pipe, network and IP servers, and `init` |
 | `examples/` | demonstration programs of the kernel image: `ping`, `pong` and the demo's `init` |
-| `bin/`, `sbin/` | the programs for the disk's `/bin` and `/sbin`, one directory each (`bin/nc/main.rs` is `/bin/nc`, `bin/wc/main.tst` is `/bin/wc`) |
+| `bin/`, `sbin/` | the programs for the disk's `/bin` and `/sbin`, one directory each (`bin/ssh/main.rs` is `/bin/ssh`, `bin/wc/main.tst` is `/bin/wc`) |
 | `crates/` | `trystd` (the standard library), `tryfs` (the disk format), `tryssh` and `trycrypto` (SSH and audited cryptography), and the other shared Rust crates |
 | `lib/` | Trice and assembly libraries, the Rust that Tryst programs call, and the programs' start code, `rust-start.s` and `tryst-start.s` |
 | `etc/` | `/etc/init`, `passwd`, `group` and `shadow` for new disks |
