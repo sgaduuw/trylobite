@@ -47,11 +47,15 @@ impl[T: Copy + Ord] Held[T] {
     }
 }
 
-// Each thread's held call, by its number, and how many are held. The
-// fields are pub because held.tst, the parent, walks them in its serve
-// and expire as held.rs did; only these methods change them.
+// Each thread's held call, by its number, and how many are held, with
+// the numbers of those that hold one, lowest first: the walks before
+// each receive (held::serve, earliest) go through those, not through
+// the table up to the highest caller (#234). The fields are pub because
+// held.tst, the parent, walks them in its serve and expire; only these
+// methods change them.
 pub struct Calls[T] {
     pub table: [Option[Held[T]]; NPROC],
+    pub pids: [Word; NPROC], // the first `held` hold a call, in order
     pub held: Word,
 }
 
@@ -68,6 +72,13 @@ impl[T: Copy + Ord] Calls[T] {
     // Hold process `p`'s call, in place of any it held.
     pub fn hold(inout self, p: Word, call: Held[T]) {
         if self.table[p].is_none() {
+            // In its place among the numbers: those above it move up.
+            let mut i = self.held;
+            while i > 0 && self.pids[i - 1] > p {
+                self.pids[i] = self.pids[i - 1];
+                i -= 1;
+            }
+            self.pids[i] = p;
             self.held += 1;
         }
         self.table[p] = Some(call);
@@ -84,23 +95,34 @@ impl[T: Copy + Ord] Calls[T] {
     // Process `p` holds no call now.
     pub fn forget(inout self, p: Word) {
         if self.table[p].is_some() {
+            // Out of the numbers: those above it move down.
+            let mut i = 0;
+            while self.pids[i] != p {
+                i += 1;
+            }
+            while i + 1 < self.held {
+                self.pids[i] = self.pids[i + 1];
+                i += 1;
+            }
             self.held -= 1;
             self.table[p] = None;
         }
     }
 
-    // The earliest time a held call times out. The look stops at the
-    // last held, as held::serve's does.
+    // Where a walk of the numbers goes after serving `p` at `i`: on, if
+    // `p` still holds its call, or `i` again if it was answered, since
+    // the next has moved down into its place. Serving one call forgets or
+    // holds again only its own, so this sees each once, in order.
+    pub fn after(self, i: Word, p: Word) -> Word {
+        if i < self.held && self.pids[i] == p { i + 1 } else { i }
+    }
+
+    // The earliest time a held call times out.
     pub fn earliest(self) -> Option[T] {
         let mut first: Option[T] = None;
-        let mut left = self.held;
-        for p in 0..NPROC {
-            if left == 0 {
-                break;
-            }
-            let slot = self.table[p];
+        for i in 0..self.held {
+            let slot = self.table[self.pids[i]];
             if let Some(call) = slot {
-                left -= 1;
                 first = earliest(first, call.dead());
             }
         }
@@ -119,7 +141,7 @@ fn write(done: Word, dead: Option[Word]) -> Held[Word] {
 // The count follows what is held: a call in place of another is one.
 #[test]
 fn holding_and_forgetting_keep_the_count() {
-    let mut c: Calls[Word] = Calls { table: [None; NPROC], held: 7 };
+    let mut c: Calls[Word] = Calls { table: [None; NPROC], pids: [0; NPROC], held: 7 };
     c.init();
     assert_eq(c.held, 0);
     c.hold(5, read(None));
@@ -136,10 +158,71 @@ fn holding_and_forgetting_keep_the_count() {
     assert_eq(c.held, 1);
 }
 
+// The numbers of those holding a call stay lowest first however they
+// come, a call in place of another adds none, and each of the first,
+// a middle and the last can go.
+#[test]
+fn the_numbers_held_stay_in_order() {
+    let mut c: Calls[Word] = Calls { table: [None; NPROC], pids: [0; NPROC], held: 0 };
+    c.init();
+    c.hold(40, read(None));
+    c.hold(3, read(None));
+    c.hold(NPROC - 1, Held::Accept);
+    c.hold(9, read(None));
+    c.hold(9, write(0, None)); // in place of the read
+    assert_eq(c.held, 4);
+    assert_eq(c.pids[0], 3);
+    assert_eq(c.pids[1], 9);
+    assert_eq(c.pids[2], 40);
+    assert_eq(c.pids[3], NPROC - 1);
+    c.forget(3); // the first
+    c.forget(40); // a middle one
+    c.forget(NPROC - 1); // the last
+    assert_eq(c.held, 1);
+    assert_eq(c.pids[0], 9);
+    c.forget(9);
+    assert_eq(c.held, 0);
+    assert(c.earliest().is_none());
+}
+
+// A walk that answers some of the calls it comes to, as held::serve's
+// does, sees each held one once, in order, and leaves the rest.
+#[test]
+fn a_walk_that_answers_sees_each_once() {
+    let mut c: Calls[Word] = Calls { table: [None; NPROC], pids: [0; NPROC], held: 0 };
+    c.init();
+    c.hold(2, read(None));
+    c.hold(5, read(None));
+    c.hold(7, read(None));
+    c.hold(11, read(None));
+    let mut seen = [0; 4];
+    let mut n = 0;
+    let mut i = 0;
+    while i < c.held {
+        let p = c.pids[i];
+        seen[n] = p;
+        n += 1;
+        if p == 5 || p == 11 {
+            c.forget(p); // answered, a middle one and the last
+        } else if p == 7 {
+            c.hold(p, write(1, None)); // held again, as a write that put some in
+        }
+        i = c.after(i, p);
+    }
+    assert_eq(n, 4);
+    assert_eq(seen[0], 2);
+    assert_eq(seen[1], 5);
+    assert_eq(seen[2], 7);
+    assert_eq(seen[3], 11);
+    assert_eq(c.held, 2);
+    assert_eq(c.pids[0], 2);
+    assert_eq(c.pids[1], 7);
+}
+
 // Only an accept held is one, and a read in its place is not.
 #[test]
 fn an_accept_is_told_from_the_rest() {
-    let mut c: Calls[Word] = Calls { table: [None; NPROC], held: 0 };
+    let mut c: Calls[Word] = Calls { table: [None; NPROC], pids: [0; NPROC], held: 0 };
     c.init();
     assert(!c.accepts(3)); // nothing held
     c.hold(3, Held::Accept);
@@ -154,7 +237,7 @@ fn an_accept_is_told_from_the_rest() {
 // to the last process's.
 #[test]
 fn the_earliest_deadline_is_of_those_held() {
-    let mut c: Calls[Word] = Calls { table: [None; NPROC], held: 0 };
+    let mut c: Calls[Word] = Calls { table: [None; NPROC], pids: [0; NPROC], held: 0 };
     c.init();
     assert(c.earliest().is_none());
     c.hold(3, Held::Accept);
