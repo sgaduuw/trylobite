@@ -4,6 +4,8 @@
 // process ended is kept in its saved a0 (WAIT_EXITED or WAIT_FAULTED) and a1
 // (the code or the cause): the very registers its parent's wait returns.
 
+use desc;
+use ipc;
 use jobs;
 use kdata;
 use layout::E_INVAL;
@@ -38,8 +40,6 @@ use proc::Proc;
 use proc::is_pid;
 use signal;
 
-extern fn rk_ipc_ended(p: Word, pid: Word);
-extern fn rk_desc_ended(p: Word, pid: Word);
 extern fn rk_loader_ended(p: Word);
 
 // Process `pid` if it is a child of process `parent`, ended or not; None is
@@ -170,14 +170,12 @@ pub fn bury(p: Proc) {
     // How it ended, as rk_release recorded it when it began to end.
     p.set(PCB_A0, p.get(PCB_HOW));
     p.set(PCB_A1, p.get(PCB_CODE));
-    // SAFETY: the Rust's, under the kernel lock.
-    unsafe {
-        rk_ipc_ended(p.addr(), pid);
-    }
+    ipc::ended(p);
     names::ended(pid);
-    // SAFETY: as above. The last ends any program it was loading.
+    desc::ended(p);
+    // SAFETY: the Rust's mm.rs, under the kernel lock. It ends any program `p`
+    // was loading.
     unsafe {
-        rk_desc_ended(p.addr(), pid);
         rk_loader_ended(p.addr());
     }
     leave(p);

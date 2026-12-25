@@ -12,10 +12,12 @@
 
 mod boot;
 mod console;
+mod desc;
 mod devices;
 mod globals;
 mod harts;
 mod info;
+mod ipc;
 mod jobs;
 mod kdata;
 mod mem;
@@ -27,8 +29,12 @@ mod signal;
 mod wait;
 mod word;
 
+use layout::IO_READ;
+use layout::IO_WRITE;
 use layout::PATH_MAX;
 use layout::PCB_A0;
+use layout::PCB_A2;
+use layout::PCB_A3;
 use proc::Proc;
 
 // The next process to run, made ST_RUNNING: its record, or 0 when none is
@@ -129,6 +135,33 @@ pub fn set_name(p: Word, at: Word) {
     procinfo::set_name(Proc::at(p), at, PATH_MAX + 1)
 }
 
+// Thread `t` has ended: the servers hear of it, and calls to it fail (the
+// Rust's thread.rs).
+pub fn ipc_ended(t: Word) {
+    ipc::ended(Proc::at(t))
+}
+
+// Process `child`, new, gets its descriptors from process `parent` (the Rust's
+// mm.rs, at spawn).
+pub fn desc_inherit(child: Word, parent: Word) {
+    desc::inherit(Proc::at(child), Proc::at(parent))
+}
+
+// The record of process `pid` if `p` holds its call, else 0 (the Rust's mm.rs).
+pub fn client_of(p: Word, pid: Word) -> Word {
+    match ipc::client_of(Proc::at(p), pid) {
+        Some(c) => c.addr(),
+        None => 0,
+    }
+}
+
+// Copy `n` trytes from `at` in process `src` to `to` in process `dst`, which
+// the Rust's mm.rs has found to be there.
+pub fn copy_mem(src: Word, at: Word, dst: Word, to: Word, n: Word) {
+    let r = ipc::copy_mem(Proc::at(src), at, Proc::at(dst), to, n);
+    debug_assert(r == 0);
+}
+
 // The system calls. Each leaves its result, which may be below 0, in the
 // caller's saved a0 (the Rust's syscall.rs calls these).
 
@@ -202,6 +235,66 @@ pub fn sys_orphaned(p: Word) {
     p.set(PCB_A0, jobs::group_orphaned(p))
 }
 
+pub fn sys_send(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, ipc::send(p))
+}
+
+pub fn sys_reply(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, ipc::reply(p))
+}
+
+pub fn sys_pass(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, ipc::pass(p))
+}
+
+pub fn sys_copyin(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, ipc::copyin(p))
+}
+
+pub fn sys_copyout(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, ipc::copyout(p))
+}
+
+pub fn sys_notify(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, ipc::notify(p))
+}
+
+pub fn sys_close(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, desc::close(p))
+}
+
+pub fn sys_dup2(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, desc::dup2(p))
+}
+
+pub fn sys_give(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, desc::give(p))
+}
+
+pub fn sys_reserve(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, desc::reserve(p))
+}
+
+pub fn sys_fill(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, desc::fill(p))
+}
+
+pub fn sys_fdflags(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, desc::fdflags(p))
+}
+
 // These may block instead: 1 if the caller does, and another process is to
 // run, else 0. They leave their results, a1 among them, in its record.
 
@@ -219,4 +312,30 @@ pub fn sys_wait(p: Word) -> Word {
 
 pub fn sys_waitpid(p: Word) -> Word {
     if wait::waitpid(Proc::at(p)) { 1 } else { 0 }
+}
+
+pub fn sys_recv(p: Word) -> Word {
+    if ipc::recv(Proc::at(p)) { 1 } else { 0 }
+}
+
+pub fn sys_call(p: Word) -> Word {
+    if ipc::user_call(Proc::at(p)) { 1 } else { 0 }
+}
+
+pub fn sys_receive(p: Word) -> Word {
+    if ipc::receive(Proc::at(p)) { 1 } else { 0 }
+}
+
+pub fn sys_iocall(p: Word) -> Word {
+    if desc::iocall(Proc::at(p)) { 1 } else { 0 }
+}
+
+pub fn sys_read(p: Word) -> Word {
+    let p = Proc::at(p);
+    if desc::io(p, IO_READ, p.get(PCB_A2), p.get(PCB_A3)) { 1 } else { 0 }
+}
+
+pub fn sys_write(p: Word) -> Word {
+    let p = Proc::at(p);
+    if desc::io(p, IO_WRITE, p.get(PCB_A2), p.get(PCB_A3)) { 1 } else { 0 }
 }

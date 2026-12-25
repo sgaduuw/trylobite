@@ -22,7 +22,7 @@
 //! when the call ends; for a call a server holds, the server is told
 //! (`mark_held`), as for a caught signal, and ends it as it stands, and a
 //! call still queued is not taken while the process is stopped or held
-//! (`halted`, ipc.rs first_caller), so a stopped process keeps no call
+//! (`halted`, ipc.tst first_caller), so a stopped process keeps no call
 //! that takes what comes for whoever runs next. SIGCONT, whatever its
 //! action, sets the process going again: its parked threads are ready
 //! once more, and the server of a call it queued is woken (`unpark`).
@@ -37,7 +37,7 @@
 //! when no thread can take a caught signal now, the server holding the
 //! call of each held thread that lets it in is told (`tell_server`), and
 //! its receive gives NOTE_INTR naming that thread if the call is still
-//! held and the signal still waits then (ipc.rs, take_notice). The
+//! held and the signal still waits then (ipc.tst, take_notice). The
 //! server answers E_INTR, or what the call has done, or goes on holding
 //! it. A stop tells the server too (`stop`, `mark_held`); the console
 //! server ends its foreground's reads only on these notices.
@@ -235,7 +235,7 @@ pub fn thread_ends(t: Proc) {
 /// for a reply (ST_REPLY). Each such thread is marked (PCB_INTR) and its
 /// server roused (PCB_INTRS), and that server's receive gives NOTE_INTR
 /// naming the thread if the call is still held and the signal still
-/// waits then (ipc.rs, take_notice). Every one is told, not the first
+/// waits then (ipc.tst, take_notice). Every one is told, not the first
 /// alone, since a server that ignores the notice would otherwise keep
 /// the handler waiting behind a call another server would have answered;
 /// once one thread takes the signal, the other notices name nobody. Two
@@ -265,12 +265,18 @@ fn mark_held(t: Proc) {
 }
 
 /// Whether held thread `t`'s server should answer its call now
-/// (ipc.rs, take_notice): a signal it lets in waits, which its handler
+/// (ipc.tst, take_notice): a signal it lets in waits, which its handler
 /// is to take, or its process is stopped, and a stopped process must not
 /// keep a call that takes what comes for whoever runs next. A SIGCONT
 /// before the server looks makes a stop's mark name nobody.
 pub fn should_answer(t: Proc) -> bool {
     waits_for(t) || t.space().get(PCB_STOP) != 0
+}
+
+/// ... for the Tryst (signal.tst): 1 or 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn rk_should_answer(t: *mut u8) -> i32 {
+    if should_answer(Proc(t)) { 1 } else { 0 }
 }
 
 /// Whether thread `t` waits in a system call a signal may cut short:
@@ -302,7 +308,7 @@ fn stop(sp: Proc, sig: Word) {
 /// Whether process `sp` may not run now: stopped (PCB_STOP) or held
 /// (PCB_HELD, started stopped). Its threads park on their way to user
 /// mode (rk_signal), and receive takes no call they have queued
-/// (ipc.rs, first_caller) until it goes on (unpark).
+/// (ipc.tst, first_caller) until it goes on (unpark).
 #[inline(always)]
 pub fn halted(sp: Proc) -> bool {
     // Small words both (a signal, or 0 or 1), read as such: receive asks
@@ -355,6 +361,12 @@ pub fn interrupt_sleeper(t: Proc) -> i32 {
         t.ready();
     }
     SCHEDULE
+}
+
+/// ... for the Tryst (signal.tst), of a thread whose call is passed on.
+#[unsafe(no_mangle)]
+pub extern "C" fn rk_interrupt_sleeper(t: *mut u8) {
+    interrupt_sleeper(Proc(t));
 }
 
 /// Whether a signal thread `t` lets in is pending for its process.

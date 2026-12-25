@@ -3,7 +3,7 @@
 //! so its registers, state, messages, alarm and name are its own, and
 //! every call that blocks blocks it alone; what it shares with its
 //! process it reaches through PCB_SPACE (Proc::space):
-//! memory (mem::user_at, window, brk), descriptors (desc.rs), children
+//! memory (mem::user_at, window, brk), descriptors (desc.tst), children
 //! (spawn, wait, kill) and the end.
 //!
 //! The process's first slot owns the pages and stays until the last of
@@ -29,7 +29,7 @@ use crate::proc::Proc;
 use crate::syscall::{RELEASE, RESUME, SCHEDULE};
 use crate::trytes;
 use crate::word::Word;
-use crate::{ipc, tryst};
+use crate::tryst;
 
 unsafe extern "C" {
     static msg_proc: u8;
@@ -228,7 +228,7 @@ pub extern "C" fn rk_on_kill(p: *mut u8) {
 /// the slot is free at once.
 pub fn bury(t: Proc, sp: Proc) {
     let tid = t.pid();
-    ipc::rk_ipc_ended(t.0, tid as i32);
+    tryst::ipc_ended(t);
     tryst::names_ended(tid as i32);
     sp.set(PCB_THREADS, sp.get(PCB_THREADS) - 1);
     if sp.get(PCB_ENDING) != 0 {

@@ -98,21 +98,9 @@ impl Proc {
         store_at(self.0, field, w)
     }
 
-    /// It has no alarm set (proc.tst, has_alarm).
-    pub fn clear_alarm(self) {
-        self.set(PCB_ALARMH, 0);
-        self.set(PCB_ALARM, 0);
-    }
-
     /// The address `off` trytes into the record.
     pub fn at(self, off: Word) -> *mut u8 {
         self.0.wrapping_offset(off as isize)
-    }
-
-    /// Set the record's tryte at `off` (such as a PCB_CLOSED flag) to a
-    /// small number.
-    pub fn set_tryte(self, off: Word, v: u8) {
-        unsafe { self.at(off).write_volatile(v) }
     }
 
     /// Make it ready and ring a hart for it.
@@ -126,23 +114,6 @@ impl Proc {
         self.set(PCB_STATE, ST_READY);
         crate::tryst::enqueue(self);
         crate::tryst::wake_one();
-    }
-
-    /// Set the PCB_CLOSED, PCB_SIGNALS or PCB_NOTES flag at `off`,
-    /// counting it in PCB_NFLAGS if it was not set.
-    pub fn flag_on(self, off: Word) {
-        if crate::trytes::get(self.at(off)) == 0 {
-            self.set_tryte(off, 1);
-            self.set(PCB_NFLAGS, self.get(PCB_NFLAGS) + 1);
-        }
-    }
-
-    /// Clear such a flag, counting it off if it was set.
-    pub fn flag_off(self, off: Word) {
-        if crate::trytes::get(self.at(off)) != 0 {
-            self.set_tryte(off, 0);
-            self.set(PCB_NFLAGS, self.get(PCB_NFLAGS) - 1);
-        }
     }
 
     /// A notice waits for it (an interrupt, its alarm, a closed handle,

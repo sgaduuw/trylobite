@@ -251,8 +251,8 @@ def test_what_cannot_be_opened_says_why():
 
 
 def test_descriptors_are_the_lowest_free_and_there_are_ndesc():
-    # Open's descriptor is the kernel's (kernel/desc.s): the caller's lowest
-    # free one, of NDESC.
+    # Open's descriptor is the kernel's (tryst/kernel/desc.tst): the
+    # caller's lowest free one, of NDESC.
     program = report(
         *[open_("f")] * (L["NDESC"] + 1),
         close(3),

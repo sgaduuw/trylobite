@@ -1,4 +1,4 @@
-"""Descriptors (kernel/desc.s): read and write on a number become calls to
+"""Descriptors (tryst/kernel/desc.tst): read and write on a number become calls to
 the server behind it, and children inherit them. Only a server puts one
 in a table (give), for a process whose call it holds, and it hears when
 the last descriptor naming a handle of its goes. The console server
@@ -829,8 +829,12 @@ def test_what_reserve_and_fill_refuse():
         rcall(R_FILLFOR, 0, -1, 5),
         rcall(R_FILLFOR, 0, "NDESC", 5),
         rcall(R_FILLFOR, 0, 0, 5),  # free, reserved for nobody
-        rcall(R_GIVE, 5),
-        rcall(R_FILLFOR, 0, 0, 5),  # open
+        rcall(R_GIVE, 2),
+        # Open, and its handle and flags read as a reservation of process
+        # 1's for init would: its number plus 1, and 0.
+        rcall(R_FILLFOR, 0, 0, 5),
+        iocall(0),  # still that handle
+        sys("SYS_IOCALL", 0, "IO_FIRST", 0, 0),  # the lowest operation
         sys("SYS_RESERVE", 1),  # init holds no call of process 1's
         sys("SYS_FILL", 1, 1, 0),
         sys("SYS_RESERVE", 0),
@@ -845,6 +849,8 @@ def test_what_reserve_and_fill_refuse():
         L["E_BADF"],
         0,
         L["E_BADF"],
+        2,
+        2,
         L["E_NOPROC"],
         L["E_NOPROC"],
         L["E_NOPROC"],
@@ -1053,3 +1059,49 @@ def test_a_server_ending_costs_no_walk_of_every_descriptor():
     result = kernel.run(init, RESERVER)
     assert result.code_of(0) == L["WAIT_KILLED"]
     assert result.steps < 200_000
+
+
+def test_dup2_over_the_last_descriptor_of_a_handle_closes_it():
+    # 1 names handle 6 alone until dup2 makes it another of handle 5's.
+    # Onto itself dup2 changes nothing.
+    init = report(
+        sys("SYS_SPAWN", 1),
+        rcall(R_GIVE, 5),
+        rcall(R_GIVE, 6),
+        sys("SYS_DUP2", 1, 1),
+        iocall(1),
+        rcall(R_CLOSED) + keep("s1"),
+        "mv a0, s1",
+        sys("SYS_DUP2", 0, 1),
+        iocall(1),
+        rcall(R_CLOSED) + keep("s1"),
+        "mv a0, s1",
+    )
+    out = said(kernel.run(init, RESERVER))
+    assert out == [1, 0, 1, 1, 6, 0, 0, 1, 5, 1, 6], out
+
+
+def test_dup2_makes_a_copy_a_child_inherits_whatever_the_flags():
+    # 0 is not to be inherited, nor was 1 until dup2 made it a copy of 0.
+    child = f"""
+        {iocall(0)}
+        li    t0, 100
+        mul   s1, a0, t0
+        {iocall(1)}
+        add   a1, s1, a0
+        {EXIT}
+"""
+    init = report(
+        sys("SYS_SPAWN", 1),
+        rcall(R_GIVE, 5),
+        rcall(R_GIVE, 6),
+        sys("SYS_FDFLAGS", 0, "FD_NOINHERIT"),
+        sys("SYS_FDFLAGS", 1, "FD_NOINHERIT"),
+        sys("SYS_FDFLAGS", 0, "FD_NOINHERIT + 1"),  # no such flags: as it was
+        sys("SYS_DUP2", 0, 1),
+        sys("SYS_DUP2", 0, 0),  # onto itself: as it was
+        sys("SYS_SPAWN", 2) + "\n        mv    s1, a0",
+        wait_for("s1") + "\n        mv a0, a1",
+    )
+    out = said(kernel.run(init, RESERVER, child))
+    assert out == [1, 0, 1, 0, 0, L["E_INVAL"], 1, 0, 2, 100 * L["E_BADF"] + 5], out

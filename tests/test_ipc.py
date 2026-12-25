@@ -1,4 +1,4 @@
-"""Messages for servers (kernel/ipc.s): call, receive and reply, copyin
+"""Messages for servers (tryst/kernel/ipc.tst): call, receive and reply, copyin
 and copyout while a server holds a call, notices of processes that end,
 and the several block windows a server keeps its blocks in."""
 
@@ -154,12 +154,19 @@ def test_calls_and_replies_that_cannot_be_made():
         li    a4, 1
         sys
         call  putn
+        li    a0, SYS_COPYOUT
+        mv    a1, s1
+        li    a2, V_USER
+        li    a3, V_USER
+        li    a4, 1
+        sys
+        call  putn
         li    a1, 0
         {EXIT}
 {PUTN}
 """
     result = run(init, ADDER)
-    assert said(result) == [E_NOPROC, E_SELF, E_NOPROC, E_NOPROC, E_NOPROC]
+    assert said(result) == [E_NOPROC, E_SELF, *4 * [E_NOPROC]]
 
 
 def test_a_server_copies_from_and_to_its_caller():
@@ -986,10 +993,12 @@ def receive_steps(calls: int) -> int:
 
 
 # Steps a call of receive_steps' second part may take. Measured
-# 2026-12-03: 2,753 with receive walking slot 0 alone, 4,675 with call
-# keeping slot 240 in (no reset when nobody calls), 4,493 with the walk
-# of the whole table it had before. The bound sits about halfway.
-STEPS_PER_CALL = 3_600
+# 2026-12-25: 1,220 with receive walking slot 0 alone, 3,379 with call
+# keeping slot 240 in (no reset when nobody calls). The bound sits about
+# halfway. A faster kernel leaves room under it for the walk to come back
+# unseen (the bound of 2026-12-03 no longer caught it), so measure both
+# again when the first has dropped much.
+STEPS_PER_CALL = 2_300
 
 
 # It runs at one hart whatever the suite's count: a second copy would
@@ -1025,11 +1034,11 @@ def notice_steps(rounds: int) -> int:
     return result.steps
 
 
-# Steps a round of notice_steps may take. Measured 2026-12-05: 5,879
+# Steps a round of notice_steps may take. Measured 2026-12-25: 3,713
 # with receive walking PCB_CLOSED, PCB_SIGNALS and PCB_NOTES (81 words
-# each of the last two) once more after the notice to find none left,
-# 4,250 with PCB_NFLAGS saying none is. The bound sits about halfway.
-STEPS_PER_NOTICE = 5_050
+# each) once more after the notice to find none left, 2,255 with
+# PCB_NFLAGS saying none is. The bound sits about halfway.
+STEPS_PER_NOTICE = 3_000
 
 
 @pytest.mark.parametrize("harts", [1], indirect=True)
@@ -1301,10 +1310,10 @@ def idle_receive_steps(rouses: int, stopped: bool) -> int:
 
 
 # Steps a rouse of idle_receive_steps may take with a stopped caller
-# waiting. Measured 2026-12-04: 4,451 with no caller; with a stopped one,
-# 6,856 when an idle receive walked the calling slots and then the whole
-# table, 4,820 with it skipping the lap. The bound sits between.
-STEPS_PER_IDLE_ROUSE = 5_800
+# waiting. Measured 2026-12-25: 1,699 with no caller; with a stopped one,
+# 3,990 when an idle receive walked the calling slots and then the whole
+# table, 1,799 with it skipping the lap. The bound sits between.
+STEPS_PER_IDLE_ROUSE = 2_900
 
 
 @pytest.mark.parametrize("harts", [1], indirect=True)
@@ -1538,3 +1547,933 @@ c_calls: .word 0
         *(1, 0, L["ST_CALL"], L["ST_CALL"], L["KILL_CAUGHT"]),
         *(0, 0, 0, 0, 100 + 3),
     ], result.console
+
+
+# A caller that calls init again whenever init has replied.
+RECALLER = """
+        li    a0, SYS_RECV
+        sys
+1:      li    a0, SYS_CALL
+        li    a1, 0
+        li    a2, 0
+        sys
+        j     1b
+"""
+
+# Receive a call, leaving notices aside, and print the caller; s6 keeps it.
+NEXT_CALLER = """
+7:      li    a0, SYS_RECEIVE
+        sys
+        li    t0, FROM_KERNEL
+        beq   a0, t0, 7b
+        mv    s6, a0
+        call  putn"""
+ANSWER = """
+        li    a0, SYS_REPLY
+        mv    a1, s6
+        li    a2, 0
+        sys"""
+
+
+def test_the_caller_taken_last_has_its_next_turn_last():
+    # 1, answered, calls again before the next receive, which takes 2.
+    result = run(
+        f"""
+        .gp   USER_GP
+        {spawns(1, "s1", "s2")}
+        {go("s1")}
+        {calling("s1")}
+        {go("s2")}
+        {calling("s2")}
+        {NEXT_CALLER}
+        {ANSWER}
+        {calling("s1", "s2")}
+        {NEXT_CALLER}
+        {ANSWER}
+        {calling("s1", "s2")}
+        {NEXT_CALLER}
+{SERVER_DATA}
+""",
+        RECALLER,
+    )
+    assert said(result) == [1, 2, 1], result.console
+
+
+def test_a_call_the_server_holds_is_not_received_again():
+    # The server holds 2's call while 1, the last one taken, and 3 wait: a
+    # walk from after 1 passes 2.
+    result = run(
+        f"""
+        .gp   USER_GP
+        {spawns(1, "s1", "s2", "s3")}
+        {go("s2")}
+        {calling("s2")}
+        {NEXT_CALLER}
+        {go("s1")}
+        {calling("s1")}
+        {NEXT_CALLER}
+        {ANSWER}
+        {go("s3")}
+        {calling("s1", "s3")}
+        {NEXT_CALLER}
+        {NEXT_CALLER}
+{SERVER_DATA}
+""",
+        RECALLER,
+    )
+    assert said(result) == [2, 1, 3, 1], result.console
+
+
+# --- the order of notices ----------------------------------------------------------
+
+# By init's word: 1 gets a descriptor for init's handle 5 and ends, which
+# closes it; 2 notifies init and stays.
+NOTICER = f"""
+        li    a0, SYS_RECV
+        sys
+        li    t0, 2
+        beq   a1, t0, 1f
+        li    a0, SYS_CALL
+        li    a1, 0
+        li    a2, 0
+        sys
+        {exit_with("zero")}
+1:      li    a0, SYS_NOTIFY
+        li    a1, 0
+        sys
+        li    a0, SYS_RECV
+        sys
+"""
+
+
+def test_receive_gives_the_notices_waiting_in_one_order():
+    # One of each kind waits at once: a held caller's signal, the console's
+    # interrupt, the alarm, a closed handle, a notification and an ending
+    # come in that order, whatever came first.
+    result = run(
+        f"""
+        .gp   USER_GP
+        {spawns(1, "s1", "s2")}
+        {spawn(2, "s3")}
+        {go("s3")}
+        {calling("s3")}
+        {NEXT_CALLER}                   # 3's call, held to the end
+        {go("s1")}
+        {calling("s1")}
+        {NEXT_CALLER}
+        li    a0, SYS_GIVE
+        mv    a1, s1
+        li    a2, 5
+        sys
+        {ANSWER}
+        {wait_for("s1")}                # ended, 5 closed
+        {tell("s2", 2)}
+        {until_state("s2", "ST_RECV")}  # it has notified
+        li    a0, SYS_ALARM
+        li    a1, 0                     # long past
+        li    a2, 0
+        li    a3, ALARM_NOTICE
+        sys
+        li    a0, SYS_DRIVE
+        li    a1, SRC_CONSOLE
+        sys
+        call  putn
+        li    a0, SYS_ARM
+        li    a1, SRC_CONSOLE
+        sys
+        call  putn
+        csrr  a1, time                  # until both have come
+        li    t0, 20000
+        add   a1, a1, t0
+        li    a0, SYS_SLEEP
+        li    a2, 0
+        sys
+        {signal("SIGUSR1", "s3")}
+        li    s8, 6
+2:      li    a0, SYS_RECEIVE
+        sys
+        {printed("a0", "a1", "a2")}
+        addi  s8, s8, -1
+        bnez  s8, 2b
+{SERVER_DATA}
+""",
+        NOTICER,
+        CATCHER,
+        input="x",
+    )
+    kernel = L["FROM_KERNEL"]
+    assert said(result) == [
+        *(3, 1, 0, 0),
+        *(kernel, L["NOTE_INTR"], 3),
+        *(kernel, L["NOTE_IRQ"], L["SRC_CONSOLE"]),
+        *(kernel, L["NOTE_ALARM"], 0),
+        *(kernel, L["NOTE_CLOSED"], 5),
+        *(kernel, L["NOTE_SIGNAL"], 2),
+        *(kernel, L["NOTE_ENDED"], 1),
+    ], result.console
+
+
+def test_the_last_process_and_the_last_handle_give_notices_too():
+    # Slot NPROC - 1 is spawned last, gets handle NHANDLE - 1, notifies and
+    # ends: each of the three walks reaches its last flag.
+    last = L["NPROC"] - 1
+    client = f"""
+        li    a0, SYS_GETPID
+        sys
+        li    t0, NPROC - 1
+        bne   a0, t0, 1f
+        li    a0, SYS_CALL
+        li    a1, 0
+        li    a2, 0
+        sys
+        li    a0, SYS_CLOSE
+        li    a1, 0
+        sys
+        li    a0, SYS_NOTIFY
+        li    a1, 0
+        sys
+        li    a0, SYS_RECV
+        sys
+1:      {exit_with("zero")}
+"""
+    result = run(
+        f"""
+        .gp   USER_GP
+1:      {spawn(1, "s1")}
+        li    t0, NPROC - 1
+        beq   s1, t0, 2f
+        {wait_for("s1")}
+        j     1b
+2:      {calling("s1")}
+3:      li    a0, SYS_RECEIVE           # past the others' endings
+        sys
+        li    t0, FROM_KERNEL
+        beq   a0, t0, 3b
+        li    a0, SYS_GIVE
+        mv    a1, s1
+        li    a2, NHANDLE - 1
+        sys
+        li    a0, SYS_REPLY
+        mv    a1, s1
+        sys
+        {until_state("s1", "ST_RECV")}
+        li    s8, 3
+4:      li    a0, SYS_RECEIVE
+        sys
+        {printed("a1", "a2")}
+        li    t0, 2
+        bne   s8, t0, 5f
+        {go("s1")}
+        {wait_for("s1")}
+5:      addi  s8, s8, -1
+        bnez  s8, 4b
+{SERVER_DATA}
+""",
+        client,
+        max_steps=60_000_000,
+    )
+    assert said(result) == [
+        *(L["NOTE_CLOSED"], L["NHANDLE"] - 1),
+        *(L["NOTE_SIGNAL"], last),
+        *(L["NOTE_ENDED"], last),
+    ], result.console
+
+
+# --- a thread's call ---------------------------------------------------------------
+
+# Its second thread calls init; its first waits for that one.
+THREAD_CALLER = f"""
+        .gp   USER_GP
+        li    a0, SYS_THREAD
+        la    a1, tc_call
+        li    a2, V_USER - 3000
+        sys
+        mv    a1, a0
+        li    a0, SYS_JOIN
+        li    a2, JOIN_WAIT
+        sys
+        {exit_with("a1")}
+tc_call:
+        li    a0, SYS_CALL
+        li    a1, 0
+        li    a2, 6
+        sys
+        mv    a1, a0
+        li    a0, SYS_TEXIT
+        sys
+"""
+
+
+def test_a_threads_call_names_the_thread_and_its_process():
+    # ... and waits while the process is stopped: the thread's own record
+    # does not say so.
+    result = run(
+        f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        addi  s2, s1, 1                 # the thread
+        {calling("s2")}
+        {signal("SIGSTOP", "s1")}
+        {ALARMED_RECEIVE}
+        call  putn
+        {signal("SIGCONT", "s1")}
+7:      li    a0, SYS_RECEIVE
+        sys
+        li    t0, FROM_KERNEL
+        beq   a0, t0, 7b
+        {printed("a0", "a1", "a5")}
+        li    a0, SYS_REPLY
+        mv    a1, s5
+        li    a2, 42
+        sys
+        {wait_for("s1")}
+        mv    a0, a1
+        call  putn
+{SERVER_DATA}
+""",
+        THREAD_CALLER,
+    )
+    assert said(result) == [ALARM, 2, 6, 1, 42], result.console
+
+
+def test_a_call_is_answered_only_once_received():
+    # Waiting is not held: neither its answer nor a copy reaches the
+    # caller before receive has taken the call, which then is whole.
+    result = run(
+        f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {go("s1")}
+        {calling("s1")}
+        li    a0, SYS_REPLY
+        mv    a1, s1
+        li    a2, 5
+        sys
+        call  putn
+        li    a0, SYS_COPYIN
+        mv    a1, s1
+        li    a2, V_USER
+        la    a3, pinfo
+        li    a4, 1
+        sys
+        call  putn
+        {NEXT_CALLER}
+        {REPLY_42.replace("s4", "s6")}
+        call  putn
+        {wait_for("s1")}
+        mv    a0, a1
+        call  putn
+{SERVER_DATA}
+""",
+        CALLER,
+    )
+    assert said(result) == [E_NOPROC, E_NOPROC, 1, 0, 42], result.console
+
+
+def test_a_notification_names_the_thread_that_sent_it():
+    notifier = f"""
+        .gp   USER_GP
+        li    a0, SYS_THREAD
+        la    a1, tn_notify
+        li    a2, V_USER - 3000
+        sys
+        mv    a1, a0
+        li    a0, SYS_JOIN
+        li    a2, JOIN_WAIT
+        sys
+        {exit_with("a1")}
+tn_notify:
+        li    a0, SYS_NOTIFY
+        li    a1, 0
+        sys
+        li    a0, SYS_RECV              # its end would take the notice back
+        sys
+"""
+    result = run(
+        f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        li    a0, SYS_RECEIVE
+        sys
+        {printed("a1", "a2")}
+        sub   a0, s6, s1
+        call  putn
+{SERVER_DATA}
+""",
+        notifier,
+    )
+    assert said(result) == [L["NOTE_SIGNAL"], 2, 1], result.console
+
+
+def test_who_hears_that_a_process_ended():
+    # 1 has never received when its sibling 2 ends, so its first receive
+    # gives its alarm. init, their parent, has not either, but hears of the
+    # end, and no longer of 2's notification.
+    first = f"""
+        .gp   USER_GP
+        li    a0, SYS_RECV
+        sys
+        csrr  a1, time
+        addi  a1, a1, 1000
+        li    a0, SYS_ALARM
+        li    a2, 0                    # the time's high word
+        li    a3, ALARM_NOTICE
+        sys
+        li    a0, SYS_RECEIVE
+        sys
+        {EXIT}
+"""
+    second = f"""
+        li    a0, SYS_NOTIFY
+        li    a1, 0
+        sys
+        {exit_with("zero")}
+"""
+    result = run(
+        f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {spawn(2, "s2")}
+        {wait_for("s2")}
+        li    a0, SYS_RECEIVE
+        sys
+        {printed("a1", "a2")}
+        {go("s1")}
+        {wait_for("s1")}
+        mv    a0, a1
+        call  putn
+{SERVER_DATA}
+""",
+        first,
+        second,
+    )
+    assert said(result) == [L["NOTE_ENDED"], 2, L["NOTE_ALARM"]], result.console
+
+
+def test_a_handle_given_again_takes_back_the_notice_that_it_closed():
+    # init gives 5 to process 1, which closes it and waits; before it
+    # receives again it gives 5 to 2, whose call it holds: 5 is not closed.
+    client = f"""
+        li    a0, SYS_RECV
+        sys
+        li    a0, SYS_CALL
+        li    a1, 0
+        li    a2, 0
+        sys
+        li    a0, SYS_CLOSE
+        li    a1, 0
+        sys
+        li    a0, SYS_RECV
+        sys
+        {exit_with("zero")}
+"""
+    give = "li a0, SYS_GIVE\n        mv a1, {}\n        li a2, 5\n        sys"
+    result = run(
+        f"""
+        .gp   USER_GP
+        {spawns(1, "s1", "s2")}
+        {go("s2")}
+        {calling("s2")}
+        {NEXT_CALLER}
+        {go("s1")}
+        {calling("s1")}
+        {NEXT_CALLER}
+        {give.format("s1")}
+        {ANSWER}
+        {until_state("s1", "ST_RECV")}
+        {give.format("s2")}
+        call  putn
+        {ALARMED_RECEIVE}
+        call  putn
+{SERVER_DATA}
+""",
+        client,
+    )
+    assert said(result) == [2, 1, 0, ALARM], result.console
+
+
+def test_recv_gives_0_and_the_value_however_it_came():
+    # Any word may be the value, E_INTR's too, so a0 alone tells. 1 sends
+    # twice before init receives: the mailbox holds one. 2 sleeps in recv.
+    twice = f"""
+        li    a0, SYS_SEND
+        li    a1, 0
+        li    a2, E_INTR
+        sys
+        mv    s1, a0
+        li    a0, SYS_SEND
+        li    a1, 0
+        li    a2, 6
+        sys
+        li    t0, 100
+        mul   s1, s1, t0
+        add   a1, s1, a0
+        {EXIT}
+"""
+    asleep = f"""
+        li    a0, SYS_RECV
+        sys
+        li    t0, 100
+        mul   a0, a0, t0
+        add   a1, a0, a1
+        {EXIT}
+"""
+    receive = f"li a0, SYS_RECV\n        sys\n        {printed('a0', 'a1')}"
+    result = run(
+        f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {wait_for("s1")}
+        mv    a0, a1
+        call  putn
+        {receive}
+        li    a0, SYS_SEND              # empty again: to itself
+        li    a1, 0
+        li    a2, 8
+        sys
+        call  putn
+        {receive}
+        {spawn(2, "s2")}
+        {until_state("s2", "ST_RECV")}
+        li    a0, SYS_SEND
+        mv    a1, s2
+        li    a2, 7
+        sys
+        call  putn
+        {wait_for("s2")}
+        mv    a0, a1
+        call  putn
+{SERVER_DATA}
+""",
+        twice,
+        asleep,
+    )
+    full = L["E_FULL"]
+    assert said(result) == [full, 0, L["E_INTR"], 0, 0, 8, 0, 7], result.console
+
+
+# init, holding a call (s6), reserves a descriptor for it: prints which.
+RESERVE = """
+        li    a0, SYS_RESERVE
+        mv    a1, s6
+        sys
+        call  putn"""
+
+
+def test_a_reply_frees_what_is_left_of_several_reservations():
+    # Two are reserved and the first is filled: the other is free again for
+    # the caller's next call.
+    result = run(
+        f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {go("s1")}
+        {calling("s1")}
+        {NEXT_CALLER}
+        {RESERVE}
+        {RESERVE}
+        li    a0, SYS_FILL
+        mv    a1, s6
+        li    a2, 0
+        li    a3, 5
+        sys
+        call  putn
+        {ANSWER}
+        {calling("s1")}
+        {NEXT_CALLER}
+        {RESERVE}
+{SERVER_DATA}
+""",
+        RECALLER,
+    )
+    assert said(result) == [1, 0, 1, 0, 1, 1], result.console
+
+
+def test_give_and_reserve_fill_a_table_to_its_last_descriptor():
+    give = "li a0, SYS_GIVE\n        mv a1, s6\n        li a2, 5\n        sys"
+    result = run(
+        f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {go("s1")}
+        {calling("s1")}
+        {NEXT_CALLER}
+        li    s7, NDESC - 1
+2:      {give}
+        addi  s7, s7, -1
+        bnez  s7, 2b
+        {RESERVE}                       # the last
+        {RESERVE}
+        {give}
+        call  putn
+{SERVER_DATA}
+""",
+        RECALLER,
+    )
+    full = L["E_MFILE"]
+    assert said(result) == [1, L["NDESC"] - 1, full, full], result.console
+
+
+# No process has these numbers: beside the table, and so far out that a
+# record there would be no memory of the kernel's, or outside a word.
+NOBODY = ("-1", "NPROC", "-NPROC", "100000", "-100000", "3812798742493")
+
+
+@pytest.mark.parametrize("pid", NOBODY)
+def test_a_number_outside_the_table_is_nobodys(pid):
+    calls = [
+        "SEND",
+        "CALL",
+        "NOTIFY",
+        "REPLY",
+        "PASS",
+        "COPYIN",
+        "COPYOUT",
+        "GIVE",
+        "RESERVE",
+        "FILL",
+    ]
+    each = "".join(
+        f"""
+        li    a0, SYS_{name}
+        li    a1, {pid}
+        li    a2, 0
+        li    a3, 0
+        li    a4, 0
+        sys
+        call  putn"""
+        for name in calls
+    )
+    # ... and as the server a held call is passed to.
+    result = run(
+        f"""
+        .gp   USER_GP
+{each}
+        {spawn(1, "s1")}
+        {go("s1")}
+        {calling("s1")}
+        {NEXT_CALLER}
+        li    a0, SYS_PASS
+        mv    a1, s6
+        li    a2, {pid}
+        sys
+        call  putn
+{SERVER_DATA}
+""",
+        RECALLER,
+    )
+    assert said(result) == [E_NOPROC] * len(calls) + [1, E_NOPROC], result.console
+
+
+@pytest.mark.parametrize("fd", ("-1", "NDESC", "100000", "-100000", "3812798742493"))
+def test_a_number_outside_the_descriptors_is_none(fd):
+    calls = {"READ": "0", "WRITE": "0", "IOCALL": "IO_READ", "CLOSE": "0"}
+    calls |= {"DUP2": "0", "FDFLAGS": "0"}
+    each = "".join(
+        f"""
+        li    a0, SYS_{name}
+        li    a1, {fd}
+        li    a2, {a2}
+        li    a3, 0
+        sys
+        call  putn"""
+        for name, a2 in calls.items()
+    )
+    # ... and as the one fill names.
+    result = run(
+        f"""
+        .gp   USER_GP
+{each}
+        {spawn(1, "s1")}
+        {go("s1")}
+        {calling("s1")}
+        {NEXT_CALLER}
+        li    a0, SYS_FILL
+        mv    a1, s6
+        li    a2, {fd}
+        li    a3, 5
+        sys
+        call  putn
+{SERVER_DATA}
+""",
+        RECALLER,
+    )
+    bad = L["E_BADF"]
+    assert said(result) == [bad] * len(calls) + [1, bad], result.console
+
+
+@pytest.mark.parametrize("call", ("COPYIN", "COPYOUT"))
+def test_a_copy_across_pages_ends_where_it_should(call):
+    # 9 trytes, 4 of them before a page boundary on each side: the tryte
+    # after the last stays as it was on the side written. A page is the
+    # addresses 9841 either side of its centre; these two are the stack's.
+    fill = """
+        li    t0, NEXT_PAGE - 4
+        li    t1, 10
+1:      st    s0, 0(t0)
+        addi  t0, t0, 1
+        addi  s0, s0, 1
+        addi  t1, t1, -1
+        bnez  t1, 1b"""
+    show = "".join(
+        f"""
+        li    a0, NEXT_PAGE
+        lt    a0, {i}(a0)
+        call  putn"""
+        for i in (-4, -1, 0, 4, 5)
+    )
+    held = f"""
+        li    a0, SYS_{call}
+        mv    a1, s6
+        li    a2, NEXT_PAGE - 4
+        li    a3, NEXT_PAGE - 4
+        li    a4, 9
+        sys
+        call  putn"""
+    result = run(
+        f"""
+        .gp   USER_GP
+        .equ  NEXT_PAGE, V_USER - PAGE - 9841
+        li    s0, 100
+        {fill}
+        {spawn(1, "s1")}
+        {NEXT_CALLER}
+        {held}
+        {show}
+        {ANSWER}
+        {wait_for("s1")}
+        mv    a0, a1
+        call  putn
+{SERVER_DATA}
+""",
+        f"""
+        li    s0, 200
+        {fill}
+        li    a0, SYS_CALL
+        li    a1, 0
+        li    a2, 0
+        sys
+        li    t0, NEXT_PAGE
+        lt    a1, 4(t0)
+        lt    t0, 5(t0)
+        li    t1, 1000
+        mul   a1, a1, t1
+        add   a1, a1, t0
+        {EXIT}
+""",
+    )
+    init, child = ([200, 203, 204, 208, 109], 208 * 1000 + 209)
+    if call == "COPYOUT":
+        init, child = ([100, 103, 104, 108, 109], 108 * 1000 + 209)
+    assert said(result) == [1, 0, *init, child], result.console
+
+
+def test_a_thread_that_ends_holding_a_call_fails_it():
+    # init's second thread takes 2's call and ends; init goes on.
+    result = run(
+        f"""
+        .gp   USER_GP
+        li    a0, SYS_THREAD
+        la    a1, t_hold
+        li    a2, V_USER - 3000
+        sys
+        {spawn(1, "s1")}
+        {wait_for("s1")}
+        mv    a0, a1
+        call  putn
+        j     t_done
+t_hold: li    a0, SYS_RECEIVE
+        sys
+        li    t0, FROM_KERNEL
+        beq   a0, t0, t_hold
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys
+t_done:
+{SERVER_DATA}
+""",
+        f"""
+        li    a0, SYS_CALL
+        li    a1, 1
+        li    a2, 0
+        sys
+        mv    a1, a0
+        {EXIT}
+""",
+    )
+    assert said(result) == [E_NOPROC], result.console
+
+
+def test_a_server_hears_of_a_handle_its_own_thread_closed():
+    # init's second thread calls init, is given 5 in their shared table and
+    # closes it: the thread is not init's record, so init gets the notice.
+    result = run(
+        f"""
+        .gp   USER_GP
+        li    a0, SYS_THREAD
+        la    a1, th_close
+        li    a2, V_USER - 3000
+        sys
+        {NEXT_CALLER}
+        li    a0, SYS_GIVE
+        mv    a1, s6
+        li    a2, 5
+        sys
+        {ANSWER}
+        {ALARMED_RECEIVE}
+        call  putn
+        li    a1, 0
+        {EXIT}
+th_close:
+        li    a0, SYS_CALL
+        li    a1, 0
+        li    a2, 0
+        sys
+        li    a0, SYS_CLOSE
+        li    a1, 0
+        sys
+        li    a0, SYS_RECV
+        sys
+{PUTN}
+""",
+    )
+    assert said(result) == [1, -1000 + L["NOTE_CLOSED"]], result.console
+
+
+def test_the_number_after_the_last_is_nobodys_once_slots_were_used():
+    # After the table come the slots' epochs, how many tenants each has had:
+    # read as a record, slot 29's is its state. 40 children, one after
+    # another, take slots 1 to 40.
+    result = run(
+        f"""
+        .gp   USER_GP
+        li    s4, 40
+2:      {spawn(1, "s1")}
+        li    a0, SYS_WAIT
+        sys
+        addi  s4, s4, -1
+        bnez  s4, 2b
+        li    a0, SYS_SEND
+        li    a1, NPROC
+        li    a2, 5
+        sys
+        call  putn
+        li    a1, 0
+        {EXIT}
+{SERVER_DATA}
+""",
+        f"""
+        li    a1, 0
+        {EXIT}
+""",
+    )
+    assert said(result) == [E_NOPROC], result.console
+
+
+def test_the_number_before_the_first_is_nobodys():
+    # Before the table lies the last program's image, here full of 5s.
+    full = f"""
+        li    a1, 0
+        {EXIT}
+        .align 3
+        .word {", ".join(["5"] * 3000)}
+"""
+    result = run(
+        f"""
+        .gp   USER_GP
+        li    a0, SYS_SEND
+        li    a1, -1
+        li    a2, 5
+        sys
+        call  putn
+        li    a0, SYS_NOTIFY
+        li    a1, -1
+        sys
+        call  putn
+        li    a1, 0
+        {EXIT}
+{PUTN}
+""",
+        full,
+        full,
+    )
+    assert said(result) == [E_NOPROC] * 2, result.console
+
+
+def test_a_descriptor_below_the_table_is_none_while_an_alarm_is_set():
+    # The alarm's high word lies where descriptor -1 would have its server.
+    calls = (("FDFLAGS", 0), ("DUP2", 0), ("IOCALL", "IO_READ"), ("CLOSE", 0))
+    each = "".join(
+        f"""
+        li    a0, SYS_{name}
+        li    a1, -1
+        li    a2, {a2}
+        li    a3, 0
+        sys
+        call  putn"""
+        for name, a2 in calls
+    )
+    result = run(
+        f"""
+        .gp   USER_GP
+        li    a1, 0
+        li    a2, 1                    # the time's high word
+        li    a3, ALARM_NOTICE
+        li    a0, SYS_ALARM
+        sys
+        call  putn
+{each}
+        li    a1, 0                    # no alarm, so the machine ends
+        li    a2, -1
+        li    a3, ALARM_NOTICE
+        li    a0, SYS_ALARM
+        sys
+        li    a1, 0
+        {EXIT}
+{PUTN}
+"""
+    )
+    assert said(result) == [0] + [L["E_BADF"]] * len(calls), result.console
+
+
+def test_an_ended_threads_alarm_does_not_signal_its_process():
+    # init's thread asks for SIGALRM a little later and ends; init sleeps past
+    # that time, and goes on.
+    result = run(
+        f"""
+        .gp   USER_GP
+        li    a0, SYS_THREAD
+        la    a1, t_alarm
+        li    a2, V_USER - 3000
+        sys
+        mv    a1, a0
+        li    a2, JOIN_WAIT
+        li    a0, SYS_JOIN
+        sys
+        mv    a0, a1
+        call  putn                     # 0: its alarm was set
+        csrr  a1, time
+        li    t0, 1000000
+        add   a1, a1, t0
+        li    a2, 0                    # the time's high word
+        li    a0, SYS_SLEEP
+        sys
+        call  putn
+        li    a1, 0
+        {EXIT}
+t_alarm:
+        csrr  a1, time
+        li    t0, 300000
+        add   a1, a1, t0
+        li    a2, 0
+        li    a3, ALARM_SIGNAL
+        li    a0, SYS_ALARM
+        sys
+        mv    a1, a0
+        li    a0, SYS_TEXIT
+        sys
+{PUTN}
+"""
+    )
+    assert said(result) == [0, 0], result.console
+    assert result.code_of(0) == 0

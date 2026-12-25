@@ -2,7 +2,7 @@
 read end and a write end, as descriptors; a read waits for something to
 read and gives 0 once no write end is left, a write waits until all of it
 is in and fails with E_PIPE once no read end is left.
-FD_NOINHERIT (kernel/desc.s) keeps a descriptor out of children, as a
+FD_NOINHERIT (tryst/kernel/desc.tst) keeps a descriptor out of children, as a
 shell keeps a pipe's other end."""
 
 import re

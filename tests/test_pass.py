@@ -356,3 +356,59 @@ def test_a_handle_a_server_thread_gave_outlives_the_thread():
     # the read only after it has joined the thread that gave the handle,
     # so that thread has ended by then.
     assert (fd, first) == (0, 77), result.console
+
+
+def test_a_call_a_thread_passes_names_its_process():
+    # The front's second thread receives and passes: the back is told the
+    # front's process, whose memory and handles they are, not the thread.
+    front = f"""
+        .gp   USER_GP
+        li    a0, SYS_THREAD
+        la    a1, tp_serve
+        li    a2, V_USER - 3000
+        sys
+        mv    s1, a0
+        li    a0, SYS_SEND              # init: the thread to call
+        li    a1, 0
+        mv    a2, s1
+        sys
+        li    a0, SYS_JOIN
+        mv    a1, s1
+        li    a2, JOIN_WAIT
+        sys
+        li    a1, 0
+        {EXIT}
+tp_serve:
+1:      li    a0, SYS_RECEIVE
+        sys
+        li    t0, FROM_KERNEL
+        beq   a0, t0, 1b
+        mv    a1, a0                    # to the server a2 names, with the
+        mv    t1, a3                    # call's last two words swapped
+        mv    a3, a4
+        mv    a4, t1
+        li    a0, SYS_PASS
+        sys
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys
+"""
+    init = f"""
+        .gp   USER_GP
+        {spawn(1, "s1")}
+        {spawn(2, "s2")}
+        li    a0, SYS_RECV
+        sys
+        mv    s3, a1
+        {call("s3", 0, "s2", 5, 6)}
+        {printed("a0", "a1", "a2", "a3")}
+        sub   a0, s3, s1
+        call  putn
+        li    a1, 0
+        {EXIT}
+{PUTN}
+"""
+    result = run(init, front, BACK)
+    *words, thread = said(result)
+    assert words == [PASSED, 1, 6, 5], result.console
+    assert thread != 0, "the front's first thread served"

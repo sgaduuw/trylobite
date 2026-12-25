@@ -10,9 +10,7 @@
 //! and is never free, so 0 also means "none".
 
 use crate::cred::RunAs;
-use crate::desc;
 use crate::down;
-use crate::ipc;
 use crate::kdata::{self, read, write};
 use crate::layout::*;
 use crate::mem::{page_at, page_left, pages, span, user_at};
@@ -243,7 +241,9 @@ fn spawn(caller: Proc, parent: Word, image: i32, above: i32, args: (Word, Word, 
     claim(s, s);
     s.set(PCB_PARENT, parent);
     s.set(PCB_FILE, (image == 0) as Word); // a program file may not drive a device
-    desc::rk_desc_inherit(s.0, parent as i32); // its parent's descriptors
+    if parent >= 0 {
+        tryst::desc_inherit(s, Proc::of(parent)); // its parent's descriptors
+    }
     crate::signal::inherit(s, parent); // and what it ignores and blocks
 
     let root = alloc_page();
@@ -296,12 +296,12 @@ fn spawn(caller: Proc, parent: Word, image: i32, above: i32, args: (Word, Word, 
     // Its stack's first pages, and what starts on them.
     grow_stack(s, -stack);
     if let Some((from, envp, n)) = env {
-        ipc::copy_mem(from, envp, s, env_at, n); // env_len found it all there
+        tryst::copy_mem(from, envp, s, env_at, n); // env_len found it all there
     }
     s.set(PCB_ENVP, env_at); // all 0 without one: an empty environment
     if argc > 0 {
         let from = Proc::of(parent);
-        ipc::copy_mem(from, args_at, s, str_at, nargs); // spawnw found it all there
+        tryst::copy_mem(from, args_at, s, str_at, nargs); // spawnw found it all there
         // A word for each string: where it starts.
         let mut word = argv_at;
         let mut starts = true;
@@ -371,7 +371,7 @@ fn window_trytes(p: Proc, w: Word) -> Word {
 fn load_part(loader: Proc, s: Proc, from: Word, n: Word) -> Word {
     let done = s.get(PCB_LOADED);
     let n = n.min(s.get(PCB_IMGSIZE) - done);
-    ipc::copy_mem(loader, from, s, V_USER - 1 + done, n);
+    tryst::copy_mem(loader, from, s, V_USER - 1 + done, n);
     let done = done + n;
     s.set(PCB_LOADED, done);
     let left = s.get(PCB_IMGSIZE) - done;
@@ -599,7 +599,7 @@ fn spawn_file(p: Proc, ids: Result<RunAs, Word>) -> Word {
     let (parent, pid) = if to == FOR_SELF {
         (p.space(), p.space().pid())
     } else {
-        match ipc::client_of(p, to) {
+        match tryst::client_of(p, to) {
             // Its child, if we hold its call: a thread's process's.
             Some(c) => (c.space(), c.space().pid()),
             None => return E_NOPROC,

@@ -9,7 +9,7 @@ use crate::mem::{page_left, user_at};
 use crate::proc::Proc;
 use crate::kdata::{read, write};
 use crate::word::{Word, addr, load_at, load_small_at};
-use crate::{cred, desc, ipc, mm, random, signal, thread, tryst};
+use crate::{cred, mm, random, signal, thread, tryst};
 
 /// The caller goes on (resume).
 pub const RESUME: i32 = 0;
@@ -64,7 +64,7 @@ static CALLS: [fn(Proc) -> i32; SYS_PASS as usize + 1] = [
     nocall,             // 14, not a call
     sys_spawnw,         // 15
     sys_close,          // 16
-    desc::sys_give,     // 17
+    |p| { tryst::sys_give(p); RESUME }, // 17
     sys_dup2,           // 18
     sys_iocall,         // 19
     sys_read,           // 20
@@ -113,10 +113,10 @@ static CALLS: [fn(Proc) -> i32; SYS_PASS as usize + 1] = [
     sys_random,         // 63
     sys_loadw,          // 64
     sys_spawnas,        // 65
-    desc::sys_reserve,  // 66
-    desc::sys_fill,     // 67
+    |p| { tryst::sys_reserve(p); RESUME }, // 66
+    |p| { tryst::sys_fill(p); RESUME }, // 67
     |p| { tryst::sys_orphaned(p); RESUME }, // 68
-    |p| ipc::rk_sys_pass(p.0), // 69
+    |p| { tryst::sys_pass(p); RESUME }, // 69
 ];
 
 const _: () = assert!(
@@ -164,11 +164,12 @@ fn sys_putc(p: Proc) -> i32 {
 }
 
 fn sys_send(p: Proc) -> i32 {
-    ipc::rk_sys_send(p.0)
+    tryst::sys_send(p);
+    RESUME
 }
 
 fn sys_recv(p: Proc) -> i32 {
-    ipc::rk_sys_recv(p.0)
+    tryst::sys_recv(p)
 }
 
 fn sys_yield_(p: Proc) -> i32 {
@@ -233,56 +234,53 @@ fn sys_spawnas(p: Proc) -> i32 {
 }
 
 fn sys_close(p: Proc) -> i32 {
-    {
-        desc::rk_sys_close(p.0);
-        RESUME
-    }
+    tryst::sys_close(p);
+    RESUME
 }
 
 fn sys_dup2(p: Proc) -> i32 {
-    {
-        desc::rk_sys_dup2(p.0);
-        RESUME
-    }
+    tryst::sys_dup2(p);
+    RESUME
 }
 
 fn sys_iocall(p: Proc) -> i32 {
-    desc::rk_sys_iocall(p.0)
+    tryst::sys_iocall(p)
 }
 
 fn sys_read(p: Proc) -> i32 {
-    desc::rk_sys_read(p.0)
+    tryst::sys_read(p)
 }
 
 fn sys_write(p: Proc) -> i32 {
-    desc::rk_sys_write(p.0)
+    tryst::sys_write(p)
 }
 
 fn sys_fdflags(p: Proc) -> i32 {
-    {
-        desc::rk_sys_fdflags(p.0);
-        RESUME
-    }
+    tryst::sys_fdflags(p);
+    RESUME
 }
 
 fn sys_call(p: Proc) -> i32 {
-    ipc::rk_sys_call(p.0)
+    tryst::sys_call(p)
 }
 
 fn sys_receive(p: Proc) -> i32 {
-    ipc::rk_sys_receive(p.0)
+    tryst::sys_receive(p)
 }
 
 fn sys_reply(p: Proc) -> i32 {
-    ipc::rk_sys_reply(p.0)
+    tryst::sys_reply(p);
+    RESUME
 }
 
 fn sys_copyin(p: Proc) -> i32 {
-    ipc::rk_sys_copyin(p.0)
+    tryst::sys_copyin(p);
+    RESUME
 }
 
 fn sys_copyout(p: Proc) -> i32 {
-    ipc::rk_sys_copyout(p.0)
+    tryst::sys_copyout(p);
+    RESUME
 }
 
 fn sys_register(p: Proc) -> i32 {
@@ -343,7 +341,8 @@ fn sys_sleep(p: Proc) -> i32 {
 }
 
 fn sys_notify(p: Proc) -> i32 {
-    ipc::rk_sys_notify(p.0)
+    tryst::sys_notify(p);
+    RESUME
 }
 
 fn sys_alarm(p: Proc) -> i32 {

@@ -119,9 +119,14 @@ def test_logd_outlives_what_logs_to_it_and_writes_its_lines(panics):
     assert console.endswith(OFF)
 
 
-def test_no_program_starts_and_one_that_stays_is_killed(panics):
-    console, _ = run(panics, "respawn\n", after=2_000_000)
-    assert "respawn: started" not in console
+# Init dies between two of respawn's programs, or as one runs, which then ends as
+# it would have: which of the two depends on how fast the kernel is.
+@pytest.mark.parametrize("after", (1_960_000, 1_990_000, 2_020_000, 2_050_000))
+def test_no_program_starts_and_one_that_stays_is_killed(panics, after):
+    console, _ = run(panics, "respawn\n", after=after)
+    before, _, refused = console.partition("respawn: not allowed\n")
+    assert before.count("respawn: started\n") <= 1, console
+    assert "respawn: started" not in refused, console
     # Refused ten times a second for as long as it may stay: both rounds, 76
     # times, where one is 38 (2026-12-24). Without the second, init's own
     # programs would be killed unasked.
