@@ -28,13 +28,17 @@ def output(shell, on, line: str) -> str:
 
 def test_threads_under_the_lock_lose_no_adds(shell, on):
     # Four threads, 40 adds each, every add a read, a wait and a write
-    # under the lock: all 160 count. The codes are each thread's argument
-    # plus 1, so join gives each thread's own.
-    assert output(shell, on, "tstthreads count 4 40") == "count 160 codes 10\n"
+    # under the lock: all 160 count, and some found it taken, on one hart
+    # too (a tick inside the wait), else the lock was never tested. The
+    # codes are each thread's argument plus 1, so join gives each its own.
+    out = output(shell, on, "tstthreads count 4 40")
+    assert out == "count 160 codes 10 contended true\n"
 
 
 def test_one_thread_counts_alone(shell, on):
-    assert output(shell, on, "tstthreads count 1 5") == "count 5 codes 1\n"
+    assert (
+        output(shell, on, "tstthreads count 1 5") == "count 5 codes 1 contended false\n"
+    )
 
 
 def test_a_thread_waiting_for_the_lock_sleeps_in_the_kernel(shell, on):

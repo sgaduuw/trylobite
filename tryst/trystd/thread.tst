@@ -22,8 +22,8 @@ use sys::tst_sys2;
 pub extern fn tst_thread(arg: Word, stack: Word) -> Word;
 
 // Wait for thread `tid` of this process to end: the code its `thread`
-// gave, or the negative error (E_NOCHILD for what is not another thread
-// of this process, or was joined).
+// gave, or the negative error: E_INVAL for the caller itself, E_NOCHILD
+// for what is not another thread of this process, or was joined.
 pub fn join(tid: Word) -> Result[Word, Word] {
     let mut more: [Word; 3] = [0; 3];
     // SAFETY: the kernel writes the call's a1 to a3 to all words of more,

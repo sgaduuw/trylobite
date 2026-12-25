@@ -18,6 +18,8 @@ static LOCK: RawLock = RawLock::new();
 static mut STACKS: [Word; 2400] = [0; 2400]; // THREADS * STACK
 static mut COUNT: Word = 0; // LOCK guards it
 static mut ROUNDS: Word = 0; // set before any thread starts
+// Whether a thread found the lock taken: what makes the count a test.
+static CONTENDED: AtomicWord = AtomicWord::new(0);
 
 // Thread `n`'s stack: the word above the last of its part of STACKS.
 fn stack(n: Word) -> Word {
@@ -40,13 +42,16 @@ pub fn thread(arg: Word) -> Word {
     // SAFETY: ROUNDS was set before this thread started.
     let rounds = unsafe { ROUNDS };
     for _ in 0..rounds {
-        LOCK.lock();
+        if !LOCK.try_lock() {
+            CONTENDED.fetch_add(1, Order::Relaxed);
+            LOCK.lock();
+        }
         // Read, wait a little, write: without the lock another thread's
         // add comes in between and one of the two is lost.
         // SAFETY: LOCK is held.
         let was = unsafe { COUNT };
         let mut k = 0;
-        while k < 20 {
+        while k < 300 {
             k += 1;
         }
         // SAFETY: LOCK is held.
@@ -56,8 +61,8 @@ pub fn thread(arg: Word) -> Word {
     arg + 1
 }
 
-// count T N: T threads add 1 N times each; the total, and the sum of
-// their codes.
+// count T N: T threads add 1 N times each; the total, the sum of their
+// codes, and whether any found the lock taken.
 fn count(args: Args) {
     let t = parse_word(args.at(2)).unwrap();
     // SAFETY: no thread runs yet.
@@ -71,7 +76,8 @@ fn count(args: Args) {
         codes += thread::join(tids[n]).unwrap();
     }
     // SAFETY: every thread has been joined.
-    println("count {} codes {}", unsafe { COUNT }, codes);
+    let contended = CONTENDED.load(Order::Relaxed) > 0;
+    println("count {} codes {} contended {}", unsafe { COUNT }, codes, contended);
 }
 
 // sleeps: a thread that wants the lock while this one has it waits in

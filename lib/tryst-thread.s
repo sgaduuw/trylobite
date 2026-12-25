@@ -21,3 +21,4 @@ tst$thread:
         mv    a1, a0
         li    a0, SYS_TEXIT
         sys
+1:      j     1b                       # it never returns here

@@ -39,12 +39,15 @@ change, if it shows. `tst$environ` in tryst-start.s is written before
 
 **Tests** (tests/test_trystd_threads.py, on 1 and 3 harts). Four threads
 add to a count under the lock, each add a read, a wait and a write, and
-none is lost; each thread's code comes back through `join`. A thread that
+none is lost; each thread's code comes back through `join`. The test also
+checks that some thread found the lock taken, on one hart as well (the
+wait is long enough for a tick to land inside it), since a count without
+contention passes with no lock at all. A thread that
 wants the lock while the first holds it is seen asleep in the kernel
 (`ST_FUTEX`), then takes it once let go. `try_lock` takes a free lock and
 not a taken one, and `join` refuses the caller itself. Each test was seen
-to fail against a mutant: a lock that doesn't lock (adds lost on 3 harts,
-and no sleep), a lock that spins instead of sleeping, an `unlock` that
+to fail against a mutant: a lock that doesn't lock (adds lost on 1 and 3
+harts, and no sleep), a lock that spins instead of sleeping, an `unlock` that
 wakes nobody, a stub that drops the thread's code, and a `try_lock` that
 always succeeds.
 
