@@ -103,6 +103,26 @@ def test_a_program_is_built_again_when_trystd_changes(monkeypatch):
     assert fs.build_key(ARGS) != before
 
 
+def test_what_make_builds_beside_the_sources_is_no_input_of_a_program():
+    before = fs.build_key(ARGS)
+    made = ROOT / "tryst" / "tryfs" / "escape-tst"  # make tryst-escape's
+    kept = made.read_bytes() if made.exists() else None
+    made.write_bytes(b"another binary")
+    try:
+        assert fs.build_key(ARGS) == before
+    finally:
+        made.unlink() if kept is None else made.write_bytes(kept)
+
+
+def test_ci_keeps_programs_by_every_input():
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    keys = re.findall(r"key: programs-.*hashFiles\((.*)\)", ci)
+    assert keys
+    for key in keys:
+        for name in fs._BUILD_INPUTS:
+            assert f"'{name}/**'" in key or f"'{name}'" in key, name
+
+
 def test_a_program_that_does_not_compile_says_where(tmp_path):
     source = tmp_path / "bad.tst"
     source.write_text("pub fn run(argc: Word, argv: Word) -> Word {\n    nope\n}\n")

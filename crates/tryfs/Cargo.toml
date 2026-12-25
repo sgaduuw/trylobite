@@ -18,11 +18,9 @@ trynum = { path = "../trynum" }
 trynum = { path = "../trynum", features = ["debug"] }
 
 [features]
-# The checker (fsck), which needs a heap.
-alloc = []
 # The host's side: a store holding a whole disk image in memory, and the
 # checker: the host's disk tool builds with it.
-std = ["alloc"]
+std = []
 
 # The tests walk thousands of files through a whole disk image.
 [profile.test]

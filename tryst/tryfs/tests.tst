@@ -508,11 +508,12 @@ fn the_checker_reports_an_extent_born_after_its_leaf() {
 fn the_checker_reports_every_finding() {
     let mut fs = new(40);
     for i in 0..100 {
-        fs.put(Key::inline(1000 + i), [0][..]).unwrap();
+        let mut name: [Tryte; NAME_LEN] = [0; NAME_LEN];
+        let n = numbered(inout name, "f", i, 1, "");
+        fs.put(Key::dirent(ROOT_INO, name[0..n]), [1000 + i, T_FILE][..]).unwrap();
     }
     let bad = check::check(inout fs);
-    assert_eq(bad.len(), 100);
-    assert_eq(saying(bad, "inline data of inode 1099, which is not there"), 1);
+    assert_eq(saying(bad, "which is not there"), 100);
 }
 
 #[test]

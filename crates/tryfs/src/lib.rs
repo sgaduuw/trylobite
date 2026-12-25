@@ -27,7 +27,7 @@
 
 #[cfg(any(test, feature = "std"))]
 extern crate std;
-#[cfg(feature = "alloc")]
+#[cfg(feature = "std")]
 extern crate alloc;
 
 pub mod layout {
@@ -49,7 +49,7 @@ pub mod store;
 pub mod sum;
 pub mod tree;
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "std")]
 pub mod check;
 #[cfg(feature = "std")]
 pub mod mem;

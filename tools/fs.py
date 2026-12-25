@@ -69,10 +69,10 @@ from pathlib import Path
 
 try:
     from tools import toolchain
-    from tools.build import ensure_layout
+    from tools.build import BuildError, ensure_layout, named_crates
 except ImportError:  # run as a script: tools/ is on the path, not the repository
     import toolchain  # type: ignore[no-redef]
-    from build import ensure_layout  # type: ignore[no-redef]
+    from build import BuildError, ensure_layout, named_crates  # type: ignore[no-redef]
 
 LAYOUT = Path(__file__).resolve().parent.parent / "include" / "layout.s"
 
@@ -938,8 +938,11 @@ def tryst_host(binary: str, source: Path, work: Path) -> Path:
     command = [binary, "tryst", str(source)]
     command += ["--crate", f"layout={layout}", "--crate", f"trystd={TRYST_LIBRARY}"]
     command += ["--crate", f"octets={TRYST_OCTETS}"]
-    if any("tryfs::" in f.read_text() for f in source.parent.glob("*.tst")):
-        ensure_layout(ROOT)
+    if named_crates(source, {"tryfs": TRYST_TRYFS}, ROOT):
+        try:
+            ensure_layout(ROOT)
+        except BuildError as e:
+            raise FsError(str(e)) from e
         command += ["--crate", f"tryfs={TRYST_TRYFS}"]
     command += ["--section", TRYST_PREFIX, "-S", "-o", str(body)]
     done = subprocess.run(command, capture_output=True, text=True)
@@ -1035,8 +1038,9 @@ def build_key(source: Path) -> str:
     for name in _BUILD_INPUTS:
         path = ROOT / name
         files += sorted(path.rglob("*")) if path.is_dir() else [path]
-    # What make builds beside the sources is no source.
-    files = [f for f in files if f.suffix != ".dti" and f.name != "layout.tst"]
+    # What make and tools/layout-tst build beside the sources is no source.
+    made = {".dti", ".tmp", "layout.tst", "escape-tst"}
+    files = [f for f in files if not made & {f.suffix, f.name}]
     files += [ROOT / name for name in _BUILD_FILES]
     for file in files:
         if file.is_file() and "target" not in file.relative_to(ROOT).parts:

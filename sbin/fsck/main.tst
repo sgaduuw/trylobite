@@ -88,10 +88,6 @@ pub fn run(argc: Word, argv: Word) -> Word {
 
 // Say what was found of the filesystem, and how the mount went: the exit code.
 fn say(fs: Fs[Disk], mounted: Result[(), Word], found: [CheckError], verbose: bool) -> Word {
-    if mounted == Err(E_NOFS) {
-        io::eprint("fsck: no filesystem on the disk");
-        return CANNOT;
-    }
     let mut out = Out::to(io::STDOUT);
     for e in found {
         out.str(e.text().text());
@@ -103,6 +99,10 @@ fn say(fs: Fs[Disk], mounted: Result[(), Word], found: [CheckError], verbose: bo
             write(inout out, "{} inodes, {} of {} blocks in use, commit {}\n", fs.inodes, used, fs.blocks, fs.seq);
         },
         Err(E_IO) => {}
+        Err(E_NOFS) => {
+            io::eprint("fsck: no filesystem on the disk");
+            return CANNOT;
+        }
         Err(e) => {
             error::say(inout out, e);
             out.put('\n');
