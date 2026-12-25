@@ -23,7 +23,7 @@
 
 # Start: a stack below the image, and the server's entry, which never
 # returns. The store into the lowest word of leaf page -IP_STACK_PAGES
-# faults once, and the kernel maps every stack page down to it (rk_fault):
+# faults once, and the kernel maps every stack page down to it (space.tst):
 # the pages tools/server.py fits the deepest call in are all there before
 # the first call, so none is taken while one is served, when the kernel
 # might have none left to give.

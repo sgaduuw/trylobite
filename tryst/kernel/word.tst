@@ -5,6 +5,8 @@
 const CSR_TIME: Word = -8747;
 const CSR_TIMEH: Word = -8744;
 
+extern fn memset(at: Word, c: Word, n: Word) -> Word;
+
 // The word at `at`, a word-aligned address in the kernel's own memory.
 pub fn load(at: Word) -> Word {
     // SAFETY: the caller's address is of a word of the kernel's data, a
@@ -39,6 +41,15 @@ pub fn copy(to: Word, at: Word, n: Word) {
     debug_assert(n >= 0);
     // SAFETY: as load's, of `n` trytes at each.
     unsafe { builtin::copy(to as *mut Tryte, at as *const Tryte, n) }
+}
+
+// Clear `n` trytes at `at`.
+pub fn clear(at: Word, n: Word) {
+    debug_assert(n >= 0);
+    // SAFETY: kernel/rt.s's, of memory as load's.
+    unsafe {
+        memset(at, 0, n);
+    }
 }
 
 // A time on the clock, which counts in 54 trits: `high` x 3^27 + `low`.

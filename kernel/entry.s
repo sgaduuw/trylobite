@@ -15,11 +15,11 @@ kentry:
         csrw  sscratch, t0             # zero while in the kernel (see ktrap)
         call  klock_take               # the other harts wait until init runs
         la    sp, kstack_top
-        call  rk_page_init             # the free pages (mm.rs)
+        call  k$page_init              # the free pages (pages.tst)
         call  log_init                 # the log keeps the boot report too
         call  k$boot_report            # what it found, before init runs
         mv    a0, s1
-        call  rk_spawn_init            # init: everything else is its to start
+        call  k$spawn_init             # init: everything else is its to start
         beqz  a0, 1f
         call  k$start_harts
         call  timer_on

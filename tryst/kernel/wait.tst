@@ -4,7 +4,9 @@
 // process ended is kept in its saved a0 (WAIT_EXITED or WAIT_FAULTED) and a1
 // (the code or the cause): the very registers its parent's wait returns.
 
+use cred;
 use desc;
+use devices;
 use ipc;
 use jobs;
 use kdata;
@@ -29,18 +31,26 @@ use layout::PCB_SPACE;
 use layout::PCB_STATE;
 use layout::PCB_STOP;
 use layout::PCB_STOPWAIT;
+use layout::PCB_TEXIT;
+use layout::PCB_THREADS;
 use layout::SIGCHLD;
+use layout::ST_DYING;
 use layout::ST_EXITED;
 use layout::ST_WAIT;
 use layout::ST_ZOMBIE;
+use layout::WAIT_EXITED;
 use layout::WAIT_STOPPED;
 use layout::WAIT_UNTRACED;
 use names;
 use proc::Proc;
 use proc::is_pid;
 use signal;
+use space;
+use spawn;
+use thread;
 
-extern fn rk_loader_ended(p: Word);
+extern fn rk_down_begin();
+extern fn rk_down_step();
 
 // Process `pid` if it is a child of process `parent`, ended or not; None is
 // E_NOCHILD.
@@ -124,7 +134,7 @@ pub fn kill(p: Proc) -> Word {
             None => return E_NOPROC,
         };
         // Init, which the rest needs, or a thread of it; or another user's.
-        if q.space() == Proc::of(0) || !signal::allowed(p, q) {
+        if q.space() == Proc::of(0) || !cred::may_signal(p, q) {
             return E_PERM;
         }
         return send(q, sig);
@@ -159,25 +169,54 @@ pub fn drives_any(p: Proc) -> bool {
     false
 }
 
+// Process or thread `p` has ended, as its saved a0 and a1 say (release in
+// kernel/syscall.s, which left its address space first). Unless it is a thread
+// ending alone (thread_exit), its whole process ends: every thread goes first
+// (thread::end), and the pages go back once the last has, the process then buried;
+// until then it waits as ST_DYING.
+pub fn release(p: Proc) {
+    let own = p.space();
+    if p.get(PCB_TEXIT) == 0 {
+        thread::end(own, p.get(PCB_A0), p.get(PCB_A1));
+    }
+    if p != own {
+        thread::bury(p);
+        if own.state() != ST_DYING || own.get(PCB_THREADS) != 0 {
+            return;
+        }
+    } else if own.get(PCB_THREADS) != 0 {
+        own.set(PCB_STATE, ST_DYING); // its last thread frees it
+        return;
+    }
+    debug_assert(own.get(PCB_THREADS) == 0); // none runs on in what goes back
+    devices::ended(own); // its devices let go of its pages
+    space::free(own);
+    if own.pid() == 0 && own.get(PCB_HOW) != WAIT_EXITED {
+        // Init: nobody can start it again.
+        // SAFETY: the Rust's down.rs, under the kernel lock.
+        unsafe { rk_down_begin() }
+    }
+    bury(own);
+    // If init has died: this may be the one the shutdown waits for.
+    // SAFETY: as rk_down_begin's.
+    unsafe { rk_down_step() }
+}
+
 // Process `p` has ended, after every thread of it, and its pages are free
-// (release, the Rust's mm.rs). Servers, names and descriptors hear of it first
+// (release). Servers, names and descriptors hear of it first
 // (its devices did before its pages went). Then orphan its children, freeing
 // those already ended, since nobody can wait for them now; hand how it ended to
 // its parent if the parent waits for it, else stay as a zombie until the parent
 // does. A process with no parent simply goes.
-pub fn bury(p: Proc) {
+fn bury(p: Proc) {
     let pid = p.pid();
-    // How it ended, as rk_release recorded it when it began to end.
+    // How it ended, as thread::end recorded it.
     p.set(PCB_A0, p.get(PCB_HOW));
     p.set(PCB_A1, p.get(PCB_CODE));
     ipc::ended(p);
     names::ended(pid);
     desc::ended(p);
-    // SAFETY: the Rust's mm.rs, under the kernel lock. It ends any program `p`
-    // was loading.
-    unsafe {
-        rk_loader_ended(p.addr());
-    }
+    spawn::loader_ended(p);
     leave(p);
     let parent = p.get(PCB_PARENT);
     if parent < 0 {

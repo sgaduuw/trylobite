@@ -5,7 +5,7 @@ of the next (HEAP_START here), and may reach the leaf table's last
 entry, LEAF_HALF pages on.
 trystd's heap (crates/trystd) builds Rust's allocator on it (tests/test_rust.py)."""
 
-from tests.kernel import exit_with, run, wait_for
+from tests.kernel import exit_with, join, run, thread, wait_for
 from tools import fs
 
 L = fs.L
@@ -180,3 +180,72 @@ def test_a_heap_may_fill_the_rest_of_its_leaf_table():
 """
     result = run(program, ram_pages=L["LEAF_HALF"] + 100, max_steps=200_000_000)
     assert result.code_of(0) == 7
+
+
+def test_no_end_however_far_away_wraps_round_into_the_heap():
+    # 27-trit words: the lowest less the heap's start is a large positive
+    # number, and the highest is past the top.
+    lowest = -(3**27 - 1) // 2
+    program = f"""
+        {brk(str(lowest))}
+        mv    s1, a0
+        {brk(str(-lowest))}
+        mv    s2, a0
+        {brk(str(L["V_USER"] - 9841 + lowest))}
+        li    t0, 100
+        mul   s1, s1, t0
+        add   s1, s1, s2
+        mul   s1, s1, t0
+        add   a1, s1, a0
+        {exit_with("a1")}
+"""
+    assert run(program).code_of(0) == L["E_INVAL"] * 10101
+
+
+def test_a_threads_heap_is_its_processs():
+    program = f"""
+        {brk(f"{HEAP_START} + 1")}
+        {thread("worker")}
+        mv    s2, a0
+        {join("s2")}
+        li    t0, {HEAP_START} + PAGE + 1   # the page the thread asked for
+        li    t1, 7
+        sw    t1, 0(t0)
+        {brk("BRK_QUERY")}
+        li    t0, {HEAP_START}
+        sub   a1, a0, t0
+        {exit_with("a1")}
+worker: {brk(f"{HEAP_START} + PAGE + 1")}
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys
+"""
+    result = run(program)
+    assert result.code_of(0) == 2 * PAGE, result.console
+
+
+def test_a_heap_keeps_what_it_has_as_it_grows():
+    # Three pages in two steps take three, not the first one again.
+    count = """
+        li    a0, SYS_INFO
+        la    a1, info
+        sys
+        la    t0, info
+        lw    {reg}, SI_FREE(t0)"""
+    program = f"""
+        {count.format(reg="s2")}
+        {brk(f"{HEAP_START} + 1")}
+        li    s1, {HEAP_START} + 1
+        li    t1, 40
+        sw    t1, 0(s1)
+        {brk(f"{HEAP_START} + 2 * PAGE + 1")}
+        {count.format(reg="s3")}
+        sub   t1, s2, s3
+        li    t0, 100
+        mul   t1, t1, t0
+        lw    a1, 0(s1)
+        add   a1, a1, t1
+        {exit_with("a1")}
+info:   .words SYSINFO / 3
+"""
+    assert run(program).code_of(0) == 340

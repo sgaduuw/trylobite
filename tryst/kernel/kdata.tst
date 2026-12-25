@@ -172,6 +172,38 @@ pub fn procs_at() -> Word {
     unsafe { globals::procs_at }
 }
 
+// Each slot's tenants so far: the address of NPROC words (see resume).
+pub fn epochs_at() -> Word {
+    // SAFETY: a word of kernel/data.s, under the kernel lock.
+    unsafe { globals::epochs_at }
+}
+
+// The record, or the table's end, where the search for a free slot starts.
+pub fn next_slot() -> Word {
+    // SAFETY: a word of kernel/data.s, under the kernel lock.
+    unsafe { globals::next_slot }
+}
+
+pub fn set_next_slot(w: Word) {
+    // SAFETY: as next_slot's.
+    unsafe {
+        globals::next_slot = w;
+    }
+}
+
+// Where the tables are, at boot: the process table, the slots' epochs, those each
+// hart has seen, the sleepers' list and the run queue.
+pub fn set_tables(procs: Word, epochs: Word, seen: Word, sleep: Word, run: Word) {
+    // SAFETY: words of kernel/data.s, before anything uses the tables.
+    unsafe {
+        globals::procs_at = procs;
+        globals::epochs_at = epochs;
+        globals::seen_at = seen;
+        globals::sleep_at = sleep;
+        globals::run_at = run;
+    }
+}
+
 // Timer interrupts taken since boot.
 pub fn ticks() -> Word {
     // SAFETY: a word of kernel/data.s, under the kernel lock.
@@ -184,10 +216,50 @@ pub fn ram_pages() -> Word {
     unsafe { globals::ram_pages }
 }
 
+pub fn set_ram_pages(w: Word) {
+    // SAFETY: as ram_pages's.
+    unsafe {
+        globals::ram_pages = w;
+    }
+}
+
 // ... of them free.
 pub fn free_count() -> Word {
     // SAFETY: a word of kernel/data.s, under the kernel lock.
     unsafe { globals::free_count }
+}
+
+pub fn set_free_count(w: Word) {
+    // SAFETY: as free_count's.
+    unsafe {
+        globals::free_count = w;
+    }
+}
+
+// The first page of the list of those given back, or 0 (pages.tst).
+pub fn free_head() -> Word {
+    // SAFETY: a word of kernel/data.s, under the kernel lock.
+    unsafe { globals::free_head }
+}
+
+pub fn set_free_head(w: Word) {
+    // SAFETY: as free_head's.
+    unsafe {
+        globals::free_head = w;
+    }
+}
+
+// The first page never handed out.
+pub fn fresh_page() -> Word {
+    // SAFETY: a word of kernel/data.s, under the kernel lock.
+    unsafe { globals::fresh_page }
+}
+
+pub fn set_fresh_page(w: Word) {
+    // SAFETY: as fresh_page's.
+    unsafe {
+        globals::fresh_page = w;
+    }
 }
 
 // How many programs the image brings.

@@ -9,7 +9,7 @@ use crate::mem::{page_left, user_at};
 use crate::proc::Proc;
 use crate::kdata::{read, write};
 use crate::word::{Word, addr, load_at, load_small_at};
-use crate::{cred, mm, random, tryst};
+use crate::{random, tryst};
 
 /// The caller goes on (resume).
 pub const RESUME: i32 = 0;
@@ -106,10 +106,10 @@ static CALLS: [fn(Proc) -> i32; SYS_PASS as usize + 1] = [
     |p| { tryst::sys_setpgrp(p); RESUME }, // 56
     |p| { tryst::sys_getpgrp(p); RESUME }, // 57
     |p| { tryst::sys_killpg(p); RESUME }, // 58
-    cred::sys_getcred,  // 59
-    cred::sys_setuid,   // 60
-    cred::sys_setgid,   // 61
-    cred::sys_setgroups, // 62
+    |p| { tryst::sys_getcred(p); RESUME }, // 59
+    |p| { tryst::sys_setuid(p); RESUME }, // 60
+    |p| { tryst::sys_setgid(p); RESUME }, // 61
+    |p| { tryst::sys_setgroups(p); RESUME }, // 62
     sys_random,         // 63
     sys_loadw,          // 64
     sys_spawnas,        // 65
@@ -196,13 +196,13 @@ fn sys_puts(p: Proc) -> i32 {
 
 fn sys_spawn(p: Proc) -> i32 {
     {
-        mm::rk_sys_spawn(p.0);
+        tryst::sys_spawn(p);
         RESUME
     }
 }
 
 fn sys_environ(p: Proc) -> i32 {
-    mm::rk_sys_environ(p.0);
+    tryst::sys_environ(p);
     RESUME
 }
 
@@ -221,14 +221,14 @@ fn sys_kill(p: Proc) -> i32 {
 
 fn sys_spawnw(p: Proc) -> i32 {
     {
-        mm::rk_sys_spawnw(p.0);
+        tryst::sys_spawnw(p);
         RESUME
     }
 }
 
 fn sys_spawnas(p: Proc) -> i32 {
     {
-        mm::rk_sys_spawnas(p.0);
+        tryst::sys_spawnas(p);
         RESUME
     }
 }
@@ -294,7 +294,7 @@ fn sys_lookup(p: Proc) -> i32 {
 
 fn sys_window(p: Proc) -> i32 {
     {
-        mm::rk_sys_window(p.0);
+        tryst::sys_window(p);
         RESUME
     }
 }
@@ -311,7 +311,7 @@ fn sys_arm(p: Proc) -> i32 {
 
 fn sys_phys(p: Proc) -> i32 {
     {
-        mm::rk_sys_phys(p.0);
+        tryst::sys_phys(p);
         RESUME
     }
 }
@@ -352,7 +352,7 @@ fn sys_alarm(p: Proc) -> i32 {
 
 fn sys_brk(p: Proc) -> i32 {
     {
-        mm::rk_sys_brk(p.0);
+        tryst::sys_brk(p);
         RESUME
     }
 }
@@ -376,7 +376,7 @@ fn sys_clock(p: Proc) -> i32 {
 /// random(): 32 random bits in a0, 0 to 2^32 - 1, from the kernel's
 /// entropy pool (random.rs), for keys (trystd::random). It cannot fail.
 fn sys_loadw(p: Proc) -> i32 {
-    mm::rk_sys_loadw(p.0);
+    tryst::sys_loadw(p);
     RESUME
 }
 

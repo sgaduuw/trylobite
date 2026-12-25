@@ -229,3 +229,18 @@ Branch `feat/kernel-signal-tryst`. The steps are those of "Every PR". The two go
 - [x] Reviews, the decision record, the documents. Open the PR and stop for the owner's merge.
 
 What crosses, besides the entries. The Tryst calls `rk_new_thread` (the record of a free slot in a process's space, or 0) and `rk_may_signal` (0 or 1), as it did. The Rust calls `bury_thread` and `ends` as it releases a process, `kill` for one whose image will not come, `sigfpe` for a division by zero, `post` as the machine goes down, `interrupt_sleeper`, and `inherit` for a new process. `rk_post`, `rk_should_answer` and `rk_interrupt_sleeper` go, and so do `ipc_ended` and what the Rust's `Proc` did for them.
+
+---
+
+# PR 6: mm and cred
+
+Branch `feat/kernel-mm-tryst`. The steps are those of "Every PR".
+
+- [x] **Rules.** Break each rule of `mm.rs` and `cred.rs`; test what nothing notices. Commit: `tests: the rules of mm and cred`.
+- [x] **Port** the two. Commit: `kernel: mm and cred are Tryst`.
+- [x] Break the Tryst the same way. Run the suite, plain and with `FSD_CHECKS=1`. Measure.
+- [x] Reviews, the decision record, the documents. Open the PR and stop for the owner's merge.
+
+`mm.rs` did three things, so it becomes three modules, where every other module kept its name: `pages` (which pages are free, and the images the build loaded), `space` (a process's page tables, stack, windows and heap) and `spawn` (starting programs). `release`, which ends a process, goes to `wait` beside `bury`.
+
+What crosses, besides the entries. The Tryst calls `rk_down_begin` and `rk_down_step`, as init and any other process ends. The Rust calls `grow_stack`, for `puts`, and still `post`, `down_waits` and `interrupt_sleeper`. Everything the Tryst asked of `mm.rs` and `cred.rs` goes, and with it what they asked of the Tryst: fourteen entries.

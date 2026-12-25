@@ -3,69 +3,23 @@
 //! a number from 0 to 2^31 - 1 may cross, as a Proc or an i32: a `Word` is
 //! two registers here and one there.
 
-use crate::layout::NPROC;
 use crate::proc::Proc;
-use crate::word::{Word, addr};
+use crate::word::Word;
 
 unsafe extern "C" {
-    /// Process `p` is ready: put it on the run queue.
-    #[link_name = "k$enqueue"]
-    pub safe fn enqueue(p: Proc);
-    /// Take record `p` off the run queue and the sleepers' list.
-    #[link_name = "k$unlist"]
-    pub safe fn unlist(p: Proc);
     /// A stage of the shutdown begins: DOWN_WAIT ticks from now the clock
     /// calls rk_down_late (down.rs).
     #[link_name = "k$down_waits"]
     pub safe fn down_waits();
-    /// Something is ready to run: ring a hart that waits for work.
-    #[link_name = "k$wake_one"]
-    pub safe fn wake_one();
-    /// Process `p` has ended, and drives nothing now.
-    #[link_name = "k$drv_ended"]
-    pub safe fn drv_ended(p: Proc);
-    /// Process `p` has ended, and its pages are free.
-    #[link_name = "k$bury"]
-    pub safe fn bury(p: Proc);
-    /// Thread `t` has ended.
-    #[link_name = "k$bury_thread"]
-    pub safe fn bury_thread(t: Proc);
-    /// The process of `p` ends, as p's saved a0 and a1 say, unless it is
-    /// ending already.
-    #[link_name = "k$ends"]
-    pub safe fn ends(p: Proc);
-    /// Process `q` ends, as killed.
-    #[link_name = "k$kill"]
-    pub safe fn kill(q: Proc);
     #[link_name = "k$post"]
     safe fn k_post(q: Proc, sig: usize);
-    /// Thread `p` divided by zero: 1 if its handler runs, else 0.
-    #[link_name = "k$sigfpe"]
-    pub safe fn sigfpe(p: Proc) -> i32;
     /// Thread `p` went to sleep in a system call with PCB_SIGNOTE set: wake
     /// it if a signal cuts the call short.
     #[link_name = "k$interrupt_sleeper"]
     pub safe fn interrupt_sleeper(p: Proc);
-    /// Whether `p` drives a device: 1 or 0.
-    #[link_name = "k$drives_any"]
-    pub safe fn drives_any(p: Proc) -> i32;
-    /// New process `c` joins the group its parent `par` chose for it, and
-    /// ignores and blocks the signals par does.
-    #[link_name = "k$inherit"]
-    pub safe fn inherit(c: Proc, par: Proc);
-    /// Name `p` after the string at `at`, which ends in a 0 within
-    /// PATH_MAX + 1 trytes.
-    #[link_name = "k$set_name"]
-    pub fn set_name(p: Proc, at: *const u8);
-    /// New process `child` gets its descriptors from process `parent`.
-    #[link_name = "k$desc_inherit"]
-    pub safe fn desc_inherit(child: Proc, parent: Proc);
-    /// The record of process `pid` if `p` holds its call, else null.
-    #[link_name = "k$client_of"]
-    safe fn k_client_of(p: Proc, pid: usize) -> *mut u8;
-    /// Copy `n` trytes from `from` in process `src` to `to` in process `dst`.
-    #[link_name = "k$copy_mem"]
-    safe fn k_copy_mem(src: Proc, from: *mut u8, dst: Proc, to: *mut u8, n: usize);
+    /// Process `p`'s stack is to reach `pages` pages below its own page: 1, or 0.
+    #[link_name = "k$grow_stack"]
+    pub safe fn grow_stack(p: Proc, pages: usize) -> i32;
     /// System calls: each leaves its result in `p`'s saved a0.
     #[link_name = "k$sys_drive"]
     pub safe fn sys_drive(p: Proc);
@@ -129,6 +83,30 @@ unsafe extern "C" {
     pub safe fn sys_sigmask(p: Proc);
     #[link_name = "k$sys_sigreturn"]
     pub safe fn sys_sigreturn(p: Proc);
+    #[link_name = "k$sys_spawn"]
+    pub safe fn sys_spawn(p: Proc);
+    #[link_name = "k$sys_spawnw"]
+    pub safe fn sys_spawnw(p: Proc);
+    #[link_name = "k$sys_spawnas"]
+    pub safe fn sys_spawnas(p: Proc);
+    #[link_name = "k$sys_loadw"]
+    pub safe fn sys_loadw(p: Proc);
+    #[link_name = "k$sys_environ"]
+    pub safe fn sys_environ(p: Proc);
+    #[link_name = "k$sys_window"]
+    pub safe fn sys_window(p: Proc);
+    #[link_name = "k$sys_brk"]
+    pub safe fn sys_brk(p: Proc);
+    #[link_name = "k$sys_phys"]
+    pub safe fn sys_phys(p: Proc);
+    #[link_name = "k$sys_getcred"]
+    pub safe fn sys_getcred(p: Proc);
+    #[link_name = "k$sys_setuid"]
+    pub safe fn sys_setuid(p: Proc);
+    #[link_name = "k$sys_setgid"]
+    pub safe fn sys_setgid(p: Proc);
+    #[link_name = "k$sys_setgroups"]
+    pub safe fn sys_setgroups(p: Proc);
     /// RELEASE (2) if `p` ends, else RESUME.
     #[link_name = "k$sys_texit"]
     pub safe fn sys_texit(p: Proc) -> i32;
@@ -159,22 +137,7 @@ unsafe extern "C" {
     pub safe fn sys_futex(p: Proc) -> i32;
 }
 
-/// Process `pid`, any word, if it waits for `p`'s reply.
-pub fn client_of(p: Proc, pid: Word) -> Option<Proc> {
-    if !(0..NPROC).contains(&pid) {
-        return None;
-    }
-    let c = k_client_of(p, pid as usize);
-    (!c.is_null()).then_some(Proc(c))
-}
-
 /// Send signal `sig` to process `q`.
 pub fn post(q: Proc, sig: Word) {
     k_post(q, sig as usize);
-}
-
-/// Copy `n` trytes from `from` in process `src` to `to` in process `dst`: all
-/// of it is there, as the caller has checked, so no number is below 0.
-pub fn copy_mem(src: Proc, from: Word, dst: Proc, to: Word, n: Word) {
-    k_copy_mem(src, addr(from), dst, addr(to), n as usize);
 }

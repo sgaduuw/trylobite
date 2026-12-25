@@ -14,6 +14,7 @@
 // Held is not stopped: a Ctrl-Z typed before the release stops them for real,
 // and the release leaves them stopped.
 
+use cred;
 use layout::E_INVAL;
 use layout::E_NOCHILD;
 use layout::E_NOPROC;
@@ -241,7 +242,7 @@ pub fn killpg(p: Proc) -> Word {
 fn reaches(p: Proc, root: Option[Word], q: Proc) -> bool {
     match root {
         Some(a) => descends(q, a),
-        None => q != Proc::of(0) && signal::allowed(p, q),
+        None => q != Proc::of(0) && cred::may_signal(p, q),
     }
 }
 

@@ -12,6 +12,7 @@
 
 mod boot;
 mod console;
+mod cred;
 mod desc;
 mod devices;
 mod globals;
@@ -22,10 +23,13 @@ mod jobs;
 mod kdata;
 mod mem;
 mod names;
+mod pages;
 mod proc;
 mod procinfo;
 mod sched;
 mod signal;
+mod space;
+mod spawn;
 mod thread;
 mod wait;
 mod word;
@@ -33,13 +37,12 @@ mod word;
 use layout::E_PERM;
 use layout::IO_READ;
 use layout::IO_WRITE;
-use layout::PATH_MAX;
 use layout::PCB_A0;
 use layout::PCB_A1;
 use layout::PCB_A2;
 use layout::PCB_A3;
-use layout::SIGKILL;
-use layout::WAIT_KILLED;
+use layout::PCB_RGID;
+use layout::PCB_RUID;
 use proc::Proc;
 
 // The next process to run, made ST_RUNNING: its record, or 0 when none is
@@ -60,21 +63,27 @@ pub fn stuck() -> Word {
     sched::stuck()
 }
 
-// Process `p` is ready: it joins the run queue (the Rust's Proc::ready, of a new one).
-pub fn enqueue(p: Word) {
-    sched::enqueue(Proc::at(p))
-}
-
-// Record `p` is about to have a new tenant: it leaves the run queue and
-// the sleepers' list (the Rust's mm::claim).
-pub fn unlist(p: Word) {
-    sched::unlist(Proc::at(p))
-}
-
 // A stage of the shutdown begins, which has DOWN_WAIT ticks (the Rust's
 // down.rs).
 pub fn down_waits() {
     sched::down_waits()
+}
+
+// The free pages, and the kernel's tables after the program images
+// (kernel/entry.s, at boot).
+pub fn page_init() {
+    pages::init()
+}
+
+// A free page, not cleared, for the log (kernel/console.s, at boot).
+pub fn take_page() -> Word {
+    pages::take()
+}
+
+// Start init, with `how` in its a0: 1 if it started, else 0 (kernel/entry.s, at
+// boot).
+pub fn spawn_init(how: Word) -> Word {
+    if spawn::init(how) { 1 } else { 0 }
 }
 
 // What the kernel found, on its log (kernel/entry.s, at boot).
@@ -92,8 +101,8 @@ pub fn hotplug_events() {
     harts::events()
 }
 
-// Something is ready to run: ring a hart that waits for work (the Rust's
-// Proc::ready, and kernel/harts.s as a hart leaves).
+// Something is ready to run: ring a hart that waits for work
+// (kernel/harts.s, as a hart leaves).
 pub fn wake_one() {
     harts::wake_one()
 }
@@ -103,32 +112,21 @@ pub fn device_irqs() {
     devices::interrupts()
 }
 
-// Process `p` has ended, and drives nothing now (the Rust's rk_release).
-pub fn drv_ended(p: Word) {
-    devices::ended(Proc::at(p))
+// Process or thread `p` has ended (kernel/syscall.s, release).
+pub fn release(p: Word) {
+    wait::release(Proc::at(p))
 }
 
-// Process `p` has ended and its pages are free (the Rust's rk_release).
-pub fn bury(p: Word) {
-    wait::bury(Proc::at(p))
+// Thread `p` faulted at `a`: 1 if it goes on, 0 if it is to end (kernel/trap.s,
+// on_fault).
+pub fn fault(p: Word, cause: Word, a: Word) -> Word {
+    if space::fault(Proc::at(p), cause, a) { 1 } else { 0 }
 }
 
-// Thread `t` has ended (the Rust's rk_release).
-pub fn bury_thread(t: Word) {
-    thread::bury(Proc::at(t))
-}
-
-// The process of `p`, itself or a thread of it, ends as p's saved a0 and a1 say,
-// unless it is ending already (the Rust's rk_release).
-pub fn ends(p: Word) {
-    let p = Proc::at(p);
-    thread::end(p.space(), p.get(PCB_A0), p.get(PCB_A1))
-}
-
-// Process `q` ends, as killed (the Rust's mm.rs, of one whose image will never
-// be whole).
-pub fn kill(q: Word) {
-    thread::end(Proc::at(q), WAIT_KILLED, SIGKILL)
+// Process `p`'s stack is to reach `pages` pages below its own page: 1, or 0 if it
+// cannot (the Rust's mem.rs).
+pub fn grow_stack(p: Word, pages: Word) -> Word {
+    if space::grow_stack(Proc::at(p), pages) { 1 } else { 0 }
 }
 
 // The process or thread `p` was found killed: it ends (kernel/trap.s, on_kill).
@@ -147,57 +145,10 @@ pub fn take_signal(p: Word) -> Word {
     if signal::take(Proc::at(p)) { 1 } else { 0 }
 }
 
-// Thread `p` divided by zero: 1 if its SIGFPE handler runs, 0 if it is a fault
-// (the Rust's rk_fault).
-pub fn sigfpe(p: Word) -> Word {
-    if signal::fault(Proc::at(p)) { 1 } else { 0 }
-}
-
 // Thread `p` has gone to sleep in a system call with PCB_SIGNOTE set (the Rust's
 // rk_syscall).
 pub fn interrupt_sleeper(p: Word) {
     signal::interrupt_sleeper(Proc::at(p))
-}
-
-// Whether process `p` drives a device (the Rust's mm.rs, phys).
-pub fn drives_any(p: Word) -> Word {
-    if wait::drives_any(Proc::at(p)) { 1 } else { 0 }
-}
-
-// Process `c`, new, joins the group its parent, process `par`, chose for it, and
-// ignores and blocks the signals par does (the Rust's mm.rs, at spawn).
-pub fn inherit(c: Word, par: Word) {
-    let c = Proc::at(c);
-    let par = Proc::at(par);
-    jobs::join(c, par);
-    signal::inherit(c, par)
-}
-
-// Name process `p` after the string at `at`, a buffer of PATH_MAX + 1 trytes
-// in the kernel's memory (the Rust's mm.rs, at spawn).
-pub fn set_name(p: Word, at: Word) {
-    procinfo::set_name(Proc::at(p), at, PATH_MAX + 1)
-}
-
-// Process `child`, new, gets its descriptors from process `parent` (the Rust's
-// mm.rs, at spawn).
-pub fn desc_inherit(child: Word, parent: Word) {
-    desc::inherit(Proc::at(child), Proc::at(parent))
-}
-
-// The record of process `pid` if `p` holds its call, else 0 (the Rust's mm.rs).
-pub fn client_of(p: Word, pid: Word) -> Word {
-    match ipc::client_of(Proc::at(p), pid) {
-        Some(c) => c.addr(),
-        None => 0,
-    }
-}
-
-// Copy `n` trytes from `at` in process `src` to `to` in process `dst`, which
-// the Rust's mm.rs has found to be there.
-pub fn copy_mem(src: Word, at: Word, dst: Word, to: Word, n: Word) {
-    let r = ipc::copy_mem(Proc::at(src), at, Proc::at(dst), to, n);
-    debug_assert(r == 0);
 }
 
 // The system calls. Each leaves its result, which may be below 0, in the
@@ -352,6 +303,66 @@ pub fn sys_sigaction(p: Word) {
 pub fn sys_sigmask(p: Word) {
     let p = Proc::at(p);
     p.set(PCB_A0, signal::sigmask(p))
+}
+
+pub fn sys_spawn(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, spawn::program(p))
+}
+
+pub fn sys_loadw(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, spawn::loadw(p))
+}
+
+pub fn sys_environ(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, spawn::environ(p))
+}
+
+pub fn sys_window(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, space::window(p))
+}
+
+pub fn sys_brk(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, space::brk(p))
+}
+
+pub fn sys_phys(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, space::phys(p))
+}
+
+pub fn sys_getcred(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, cred::getcred(p))
+}
+
+pub fn sys_setuid(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, cred::set_ids(p, PCB_RUID))
+}
+
+pub fn sys_setgid(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, cred::set_ids(p, PCB_RGID))
+}
+
+pub fn sys_setgroups(p: Word) {
+    let p = Proc::at(p);
+    p.set(PCB_A0, cred::setgroups(p))
+}
+
+// These two leave a1 as well.
+
+pub fn sys_spawnw(p: Word) {
+    spawn::file(Proc::at(p))
+}
+
+pub fn sys_spawnas(p: Word) {
+    spawn::file_as(Proc::at(p))
 }
 
 // Its registers are the frame's, a0 with them.
