@@ -4,7 +4,9 @@ the lower half of its own page and on into the pages below, which the
 kernel maps as the stack reaches them: at a page fault, or when a
 kernel copy reaches one (include/layout.s, STACK_LEAF, PCB_STACK)."""
 
-from tests.kernel import exit_with, run, wait_for
+import pytest
+
+from tests.kernel import exit_with, join, run, thread, wait_for
 from tools import fs
 
 L = fs.L
@@ -69,9 +71,67 @@ info:   .words SYSINFO / 3
     assert run(program).code_of(0) == 0
 
 
-def test_the_stack_stops_above_the_device_pages():
-    # A store into the guard page under STACK_LEAF faults, as before;
-    # init hears how its child ended.
+@pytest.mark.parametrize(
+    "low, ends", [("V_STACK_LOW", False), ("V_STACK_LOW - 1", True)]
+)
+def test_the_stack_stops_above_the_device_pages(low, ends):
+    # A store into its lowest page goes on, with RAM for all of it; one into
+    # the guard page under STACK_LEAF faults, as before; init hears how its
+    # child ended.
+    init = f"""
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        {wait_for("s1")}
+        li    t0, 100
+        mul   a0, a0, t0
+        add   a1, a1, a0
+        {exit_with("a1")}
+"""
+    child = f"""
+        li    t0, {low}
+        st    zero, 0(t0)
+        {exit_with("zero")}
+"""
+    result = run(init, child, ram_pages=L["LEAF_HALF"] + 200, max_steps=200_000_000)
+    fault = 100 * L["WAIT_FAULTED"] + L["CAUSE_STORE_PAGE"]
+    assert result.code_of(0) == (fault if ends else 100 * L["WAIT_EXITED"])
+
+
+@pytest.mark.parametrize("at, pages", [(["0"], 1), (["-1"], 2), (["0", "-1"], 2)])
+def test_the_stack_grows_to_the_page_touched_and_no_further(at, pages):
+    # The first tryte of the page below the process's own, and the one under
+    # it. Two pages at once or one after the other are two.
+    touch = "".join(
+        f"""
+        li    t0, V_USER - 9841 - PAGE + {a}
+        st    zero, 0(t0)"""
+        for a in at
+    )
+    program = f"""
+{COUNT_FREE.format(reg="s2")}
+        {touch}
+{COUNT_FREE.format(reg="s3")}
+        sub   a1, s2, s3
+        {exit_with("a1")}
+info:   .words SYSINFO / 3
+"""
+    assert run(program).code_of(0) == pages
+
+
+def test_puts_reads_a_string_on_a_stack_page_not_there_yet():
+    # An empty one: the page comes, zeroed, as for any other call.
+    program = f"""
+        li    a0, SYS_PUTS
+        li    a1, V_USER - 2 * PAGE
+        sys
+        {exit_with("a0")}
+"""
+    assert run(program).code_of(0) == 0
+
+
+def test_a_jump_into_the_stacks_reach_is_a_fault():
     init = f"""
         li    a0, SYS_SPAWN
         li    a1, 1
@@ -84,11 +144,38 @@ def test_the_stack_stops_above_the_device_pages():
         {exit_with("a1")}
 """
     child = """
-        li    t0, V_STACK_LOW - 2      # the guard page's last word
-        sw    t0, 0(t0)
+        li    t0, V_USER - 2 * PAGE
+        jalr  zero, 0(t0)
 """
-    result = run(init, prog1=child)
-    assert result.code_of(0) == 100 * L["WAIT_FAULTED"] + L["CAUSE_STORE_PAGE"]
+    fault = 100 * L["WAIT_FAULTED"] + 6  # a fetch page fault (detrytus isa.md 8.5)
+    assert run(init, child).code_of(0) == fault
+
+
+def test_a_thread_grows_its_processs_stack():
+    # The thread stores two pages down, and its process finds it there: two
+    # pages fewer are free.
+    program = f"""
+{COUNT_FREE.format(reg="s2")}
+        {thread("worker")}
+        mv    s1, a0
+        {join("s1")}
+{COUNT_FREE.format(reg="s3")}
+        sub   a1, s2, s3
+        li    t0, 100
+        mul   a1, a1, t0
+        li    t0, V_USER - 2 * PAGE
+        lw    t1, 0(t0)
+        add   a1, a1, t1
+        {exit_with("a1")}
+worker: li    t0, V_USER - 2 * PAGE
+        li    t1, 7
+        sw    t1, 0(t0)
+        li    a0, SYS_TEXIT
+        li    a1, 0
+        sys
+info:   .words SYSINFO / 3
+"""
+    assert run(program).code_of(0) == 207
 
 
 def test_stack_pages_go_back_when_the_process_ends():

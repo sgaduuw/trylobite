@@ -139,8 +139,8 @@ pub fn interrupts() {
 
 // Process `p` has ended: it drives nothing now, what it armed is masked, and
 // its devices are reset, so that none writes the pages it was given once they
-// are someone else's. So its end calls this before it frees any page (the
-// Rust's rk_release). The console writes no RAM and ignores a reset. The
+// are someone else's. So its end calls this before it frees any page
+// (wait::release). The console writes no RAM and ignores a reset. The
 // mapping goes with the page tables.
 pub fn ended(p: Proc) {
     for src in 1..NSRC + 1 {

@@ -72,7 +72,7 @@ into which `spawn` copies the program image loaded at boot, or
 `V_USER − 1` up and its stack from below its environment and
 arguments, just under `V_USER`, down through the lower half of its
 page and on into the pages below, which the kernel maps as the stack
-reaches them: a page fault there (`rk_fault`), or a kernel copy into
+reaches them: a page fault there (`space::fault`), or a kernel copy into
 it, maps every page from the lowest it has down to that one
 (`PCB_STACK`). The stack may grow down to `STACK_LEAF`, one unmapped
 page above the block windows and device pages, some 3,260 pages; a
@@ -99,7 +99,7 @@ image's last: `brk` maps zeroed pages there, up to the leaf table's
 last entry (`USER_TOP`), as the process asks, never takes one back
 before the process ends, and records only how many it has
 (`PCB_HEAP`); the leaf table says which they are, and is the record of
-every page the process owns (`uva` and `release` read it). trystd's heap
+every page the process owns (`user_at` reads it, and `space::free`). trystd's heap
 (`crates/trystd/src/heap.rs`) is Rust's allocator over it.
 
 The copied text is new code at addresses a hart may already have run
@@ -136,9 +136,9 @@ not build.
 
 No kernel structure grows with memory. Free pages are those never yet
 handed out, counted by `fresh_page` up to `ram_pages`, plus a list of
-pages given back, threaded through their centre words; `take_page`
-(`kernel/rust/trykern/src/mm.rs`) uses the list first. So boot writes no free page, and any amount of RAM
-costs nothing until it is used.
+pages given back, threaded through their centre words; `take`
+(`tryst/kernel/pages.tst`) uses the list first. So boot writes no free
+page, and any amount of RAM costs nothing until it is used.
 
 The kernel reaches physical pages through the **direct map**, kernel
 virtual address = physical + `DMAP`: mid entries −16 to −1 of every
@@ -255,7 +255,7 @@ console), `IO_GRANT` and `IO_MKDEV` (devices, docs/filesystem.md), and
 Process numbers are handed out round-robin, so a number is not reused
 until the table of `NPROC` (243) wraps around. The table lives in
 pages of its own, which the kernel takes at boot right after the
-program images (`rk_page_init`).
+program images (`tryst/kernel/pages.tst`).
 
 ## System tools
 
@@ -965,7 +965,7 @@ and `ExitStatus::stopped`, and `os::State::Stopped`.
 
 ## Users
 
-Each process runs as a user and a group (`cred.rs`): a real, an
+Each process runs as a user and a group (`tryst/kernel/cred.tst`): a real, an
 effective and a saved user id, the same three group ids, and up to
 `NGROUPS` (9) supplementary groups, in its first thread's record
 (`PCB_RUID` to `PCB_GROUPS`), so its threads share them. A new process
@@ -2265,7 +2265,7 @@ lists and changes the services:
   run killed halfway leaves its file, which svcd leaves out as it does any
   name with a leading dot; running svctl again gets another number
   (process numbers are handed out round robin, `free_slot` in
-  `kernel/rust/trykern/src/mm.rs`), so it blocks nothing until the table
+  `tryst/kernel/spawn.tst`), so it blocks nothing until the table
   has wrapped round to that one, and the admin removes it. A
   file svcd would leave out is not written: one whose `svc.user` names
   no user, a line with no `=`, or an `svc.cmd` of no words **on any line**
@@ -2582,12 +2582,11 @@ the lock, the console, page tables and data). The Rust part is one
 crate, [`kernel/rust/trykern`](../kernel/rust/trykern), a module per
 subsystem: `syscall` (the dispatch, a table of every call's routine,
 and the small calls `putc`, `puts`, `getpid`, `hart`, `yield` and
-`exit`), `signal` (`sigaction`, `sigmask`, `sigreturn`, sending and taking signals, stopping and continuing), `cred` (users: `getcred`, `setuid`, `setgid`, `setgroups`, `spawnas`'s `run_as`, and who may signal whom) and `mm` (the page allocator,
-`spawn`, `spawnw`, `spawnas`, `window`, `brk`, `phys`, and giving a process's
-pages back) and `random` (the entropy pool, above), with `console` (the kernel's messages, through
-kernel/console.s), `mem` (where a process's address is in the kernel), `proc` (a process's record), `kdata` (the kernel's globals),
-`trytes` (strings of trytes, which Rust's bytes are not) and `word`
-under them. `make kernel` (`tools/kernel.py`) builds
+`exit`, and the clock's), `down` (the shutdown once init has died) and
+`random` (the entropy pool, above), with `console` (the kernel's messages,
+through kernel/console.s), `mem` (where a process's address is in the
+kernel), `proc` (a process's record), `kdata` (the kernel's globals) and
+`word` under them. `make kernel` (`tools/kernel.py`) builds
 it with cargo for detrytus' Rust target and translates it with `detrytus
 ll` (detrytus docs/rust.md) into `kernel/trykern.s`, which
 `include/kernel.s` includes: its code in the kernel's code page, its
@@ -2633,21 +2632,26 @@ The Rust is on its way to Tryst, detrytus' own language, a module at a time
 [Harts, info, boot and devices](decisions/2026-12-25-harts-info-boot-and-devices-in-tryst.md),
 [Names, process info, jobs and wait](decisions/2026-12-25-names-procinfo-jobs-and-wait-in-tryst.md),
 [Messages and descriptors](decisions/2026-12-25-messages-and-descriptors-in-tryst.md),
-[Signals and threads](decisions/2026-12-25-signals-and-threads-in-tryst.md)).
+[Signals and threads](decisions/2026-12-25-signals-and-threads-in-tryst.md),
+[Memory, spawning and users](decisions/2026-12-25-memory-spawning-and-users-in-tryst.md)).
 [`tryst/kernel`](../tryst/kernel) has what has moved: `sched` (which process
 runs next, the sleepers and alarms the clock wakes, the load averages, and
 what to do when nobody is ready), `harts` (starting harts, hot-plug, waking an
 idle one), `devices` (`drive`, `arm` and device interrupts), `info` (the
 `log`, `info` and `hartinfo` calls), `boot` (the boot report), `names`
 (`register` and `lookup`), `procinfo` (`proc`, `name`, `sleep`, `alarm`),
-`wait` (`wait`, `waitpid`, `kill`, and burying a process) and `jobs` (process
+`wait` (`wait`, `waitpid`, `kill`, and releasing and burying a process) and `jobs` (process
 groups: `setpgrp`, `getpgrp`, `killpg`, `orphaned`, and telling a parent of a
 stop), `ipc` (`send`, `recv`, `call`, `receive`, `reply`, `pass`, `copyin`,
 `copyout`, `notify`, and what servers hear when a process ends), `desc`
 (descriptors: `read`, `write`, `iocall`, `close`, `dup2`, `fdflags`, `give`,
 `reserve` and `fill`), `signal` (sending, taking and masking signals,
-stopping and continuing) and `thread` (starting, joining and ending
-threads, and `futex`), over `console` (the kernel's messages), `mem`
+stopping and continuing), `thread` (starting, joining and ending
+threads, and `futex`), `pages` (the page allocator, and the images the build
+loaded), `space` (address spaces: `window`, `brk`, `phys`, the stack's growth
+and page faults), `spawn` (`spawn`, `spawnw`, `spawnas`, `loadw`, `environ`)
+and `cred` (users: `getcred`, `setuid`, `setgid`, `setgroups`, and who may
+signal whom), over `console` (the kernel's messages), `mem`
 (where a process's address is in the kernel), `proc` (a process's
 record), `kdata` (the kernel's globals) and `word` (words in memory, and
 the clock), of which the Rust keeps its own while it is there.

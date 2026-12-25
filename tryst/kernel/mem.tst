@@ -1,5 +1,5 @@
-// Memory: what a process's addresses are in the kernel (the Rust's mm.rs has
-// the pages themselves).
+// Memory: what a process's addresses are in the kernel (space.tst maps
+// them).
 
 use layout::DMAP;
 use layout::LEAF_HALF;
@@ -11,9 +11,9 @@ use layout::USER_LOW;
 use layout::USER_TOP;
 use layout::V_USER;
 use proc::Proc;
+use space::grow_stack;
+use word::copy;
 use word::load;
-
-extern fn rk_grow_stack(p: Word, pages: Word) -> Word;
 
 // Half a page: a page's first tryte is this far below its centre.
 const HALF: Word = PAGE / 2;
@@ -37,9 +37,8 @@ pub fn user_at(p: Proc, a: Word) -> Word {
     let leaf = above / PAGE - LEAF_HALF; // its page's leaf entry
     let at = page_at(p.get(PCB_LEAFPG)) + 3 * leaf;
     let mut entry = load(at);
-    // SAFETY: the Rust's grow_stack (mm.rs), under the kernel lock. It
-    // refuses what is below the stack's reach.
-    if entry == 0 && leaf < 0 && unsafe { rk_grow_stack(p.addr(), -leaf) } != 0 {
+    // grow_stack refuses what is below the stack's reach.
+    if entry == 0 && leaf < 0 && grow_stack(p, -leaf) {
         entry = load(at);
     }
     let centre = entry - USER_FLAGS; // of the physical page
@@ -58,6 +57,11 @@ pub fn page_left(a: Word) -> Word {
 // Physical page `page`'s centre, through the direct map.
 pub fn page_at(page: Word) -> Word {
     page * PAGE + DMAP
+}
+
+// Physical page `page`'s first tryte.
+pub fn first(page: Word) -> Word {
+    page_at(page) - HALF
 }
 
 // A call's record in the caller's memory, as its offsets see it: the caller's
@@ -91,6 +95,15 @@ impl Span {
     // Where the caller's `a + off` is in the kernel.
     pub fn at(self, off: Word) -> Word {
         if off < self.cut { self.low + off } else { self.high + off }
+    }
+
+    // Copy the kernel's `n` trytes at `src` to the caller's `a + off` on, all of
+    // them within the span, in at most two pieces: a record that is as the caller
+    // gets it costs half the steps of its words one by one.
+    pub fn put(self, off: Word, src: Word, n: Word) {
+        let m = builtin::max(builtin::min(self.cut - off, n), 0);
+        copy(self.at(off), src, m);
+        copy(self.at(off + m), src + m, n - m);
     }
 }
 

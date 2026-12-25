@@ -1,69 +1,17 @@
-//! Memory: what a process's addresses are in the kernel (mm.rs has the
-//! pages themselves).
+//! Memory: what a process's addresses are in the kernel, for the system
+//! calls that are Rust.
 
 use crate::layout::*;
 use crate::proc::Proc;
-use crate::trytes;
 use crate::word::{Word, addr, load_at, offset};
 
-/// Where address `a` of process `p` is in the kernel, through the direct
-/// map, and how many trytes its page has from there; None when the
-/// process has nothing there: no page of its own (image, block window,
-/// heap) at that leaf entry.
-pub fn uva(p: Proc, a: Word) -> Option<(*mut u8, Word)> {
-    let at = user_at(p, a);
-    (!at.is_null()).then(|| (at, page_left(a)))
-}
-
-/// The caller's `n` trytes from `a + from`, `n` at most a page, on one
-/// page of its own or across two, for a call's record of words (#256);
-/// None if any of them is not its own. An aligned word never crosses a
-/// page: every page starts 2 above a multiple of 3, as V_USER - 9841 does.
-pub fn span(p: Proc, a: Word, from: Word, n: Word) -> Option<Span> {
-    let (first, left) = uva(p, a + from)?;
-    let cut = from + left;
-    let second = if left < n { uva(p, a + cut)?.0 } else { first };
-    Some(Span {
-        cut,
-        low: offset(first, -from),
-        high: offset(second, -cut),
-    })
-}
-
-/// The record as its offsets see it: `a + off` is at `low + off` below
-/// `cut`, and at `high + off` from it on. Offsets, not addresses, keep
-/// the pointer arithmetic as small as the record.
-pub struct Span {
-    cut: Word,
-    low: *mut u8,
-    high: *mut u8,
-}
-
-impl Span {
-    /// Where the caller's `a + off` is in the kernel.
-    #[inline]
-    pub fn at(&self, off: Word) -> *mut u8 {
-        offset(if off < self.cut { self.low } else { self.high }, off)
-    }
-
-    /// Copy the kernel's `n` trytes at `from` to the caller's `a + off`
-    /// on, in at most two pieces: getcred's record is the PCB's ids as
-    /// they are, and word by word costs it twice the steps. `off` to
-    /// `off + n` must lie inside the trytes span checked.
-    pub fn put(&self, off: Word, from: *const u8, n: Word) {
-        let m = (self.cut - off).min(n).max(0);
-        trytes::copy(from, self.at(off), m as usize);
-        trytes::copy(offset(from, m), self.at(off + m), (n - m) as usize);
-    }
-}
-
-/// uva's address alone, or null, for process or thread `p`: an Option of two values comes back
-/// through memory, and copies between processes ask this for every page
-/// they touch. Its own page is the common case and needs no table; any
-/// other is whatever its leaf table maps there, if that is a page of RAM
-/// it owns (a device's registers, at a negative page, are not). An
-/// address in the stack's reach that it has no page for yet gets one
-/// (mm::grow_stack), as a fault there would.
+/// Where address `a` of process or thread `p` is in the kernel, through the
+/// direct map, or null when it has nothing there, as mem.tst's user_at has it.
+/// Its own page is the common case and needs no table; any other is
+/// whatever its leaf table maps there, if that is a page of RAM it owns (a
+/// device's registers, at a negative page, are not). An address in the
+/// stack's reach that it has no page for yet gets one (space.tst,
+/// grow_stack), as a fault there would.
 pub fn user_at(p: Proc, a: Word) -> *mut u8 {
     let p = p.space(); // a thread's memory is its process's
     let none = core::ptr::null_mut();
@@ -88,7 +36,10 @@ pub fn user_at(p: Proc, a: Word) -> *mut u8 {
     let off = (unsafe { from.unchecked_add(PAGE as u32) } % PAGE as u32) as i32;
     let leaf = page_at(p.get(PCB_LEAFPG));
     let mut entry = load_at(leaf, 3 * (k - LEAF_HALF as i32) as Word);
-    if entry == 0 && k < LEAF_HALF as i32 && crate::mm::grow_stack(p, k - LEAF_HALF as i32) {
+    if entry == 0
+        && k < LEAF_HALF as i32
+        && crate::tryst::grow_stack(p, (LEAF_HALF as i32 - k) as usize) != 0
+    {
         // In the stack's reach (grow_stack refuses below it): its pages
         // come as anything reaches them, the kernel's copies included.
         entry = load_at(leaf, 3 * (k - LEAF_HALF as i32) as Word);

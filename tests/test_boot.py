@@ -51,6 +51,22 @@ def test_the_kernel_says_what_it_found_before_it_starts_init(harts):
     ]
 
 
+def test_the_kernels_tables_do_not_overlap():
+    # The process table and what goes with it, each on its own trytes, in
+    # the pages after the images. The addresses are of words' centres.
+    result = run(DONE)
+    k = result.image.symbols
+    names = ["procs_at", "epochs_at", "seen_at", "sleep_at", "run_at"]
+    slots, harts = k["NPROC"], k["NHART"]
+    sizes = [slots * k["PCB_SIZE"], 3 * slots, 3 * harts * slots, 3 * slots, 3 * slots]
+    at = result.words([result.image.labels[n] + k["KOFF"] for n in names])
+    first = (k["P_PROG0"] + k["NPROG"]) * k["PAGE"] - k["PAGE"] // 2 + k["DMAP"]
+    assert at[0] - 1 == first
+    for here, size, after in zip(at, sizes, at[1:], strict=False):
+        assert here + size == after
+    assert at[-1] - 1 + sizes[-1] <= first + TABLE_PAGES * k["PAGE"]
+
+
 def test_too_little_memory_for_the_tables_is_said_and_powers_off():
     # The process table and its company come after the images; a
     # machine without room for them stops at once, saying how many it

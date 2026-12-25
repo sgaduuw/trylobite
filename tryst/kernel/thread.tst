@@ -9,9 +9,9 @@
 // has gone. exit, a fault or a kill in any thread ends the whole process (end):
 // every thread is killed, and goes the next time the kernel would run it, as a
 // killed process does; the process waits as ST_DYING until the last has, so no
-// hart is still running in its address space when its pages go back (the Rust's
-// rk_release). A thread that calls thread_exit goes alone, and stays as ST_ZOMBIE
-// until another thread of its process joins it (or the process ends).
+// hart is still running in its address space when its pages go back
+// (wait::release). A thread that calls thread_exit goes alone, and stays as
+// ST_ZOMBIE until another thread of its process joins it (or the process ends).
 //
 // futex is the one way for threads to wait for each other besides join: atomics
 // make the lock, and a thread that finds it taken sleeps on its word until the
@@ -46,6 +46,7 @@ use layout::PCB_KILLED;
 use layout::PCB_NAME;
 use layout::PCB_PARENT;
 use layout::PCB_PC;
+use layout::PCB_PTBR;
 use layout::PCB_SP;
 use layout::PCB_SPACE;
 use layout::PCB_STATE;
@@ -64,11 +65,12 @@ use names;
 use proc::Proc;
 use proc::is_pid;
 use signal;
+use space::ptbr;
+use spawn::claim;
+use spawn::free_slot;
 use word::copy;
 use word::load;
 use word::load_tryte;
-
-extern fn rk_new_thread(own: Word) -> Word;
 
 // The one after `t` of process `own` and its threads that have not ended, in a
 // ring: the process itself, its threads in the table's order, and the process
@@ -95,13 +97,12 @@ pub fn after(t: Proc, own: Proc) -> Proc {
 // and the caller's gp, in a slot of its own; its number, or E_NOSLOT.
 pub fn start(p: Proc) -> Word {
     let own = p.space();
-    // SAFETY: the Rust's mm.rs, under the kernel lock: the record of a free slot,
-    // cleared and given own's address space, or 0 when every slot is taken.
-    let slot = unsafe { rk_new_thread(own.addr()) };
-    if slot == 0 {
-        return E_NOSLOT;
-    }
-    let t = Proc::at(slot);
+    let t = match free_slot() {
+        Some(t) => t,
+        None => return E_NOSLOT,
+    };
+    claim(t, own);
+    t.set(PCB_PTBR, ptbr(t, own));
     t.set(PCB_PARENT, NO_PARENT); // the process's children are its own
     copy(t.addr() + PCB_NAME, own.addr() + PCB_NAME, PROC_NAME);
     t.set(PCB_PC, p.get(PCB_A1));
@@ -276,7 +277,7 @@ pub fn on_kill(p: Proc) {
     }
 }
 
-// Thread `t` has ended (the Rust's rk_release). Servers and names hear of it, as of
+// Thread `t` has ended (wait::release). Servers and names hear of it, as of
 // a process; its descriptors are the process's, and stay, and it drives no device
 // (devices.tst). Its code goes to a thread waiting in join for it, else it stays as
 // ST_ZOMBIE for one; when the process is ending, nobody will join, and the slot is

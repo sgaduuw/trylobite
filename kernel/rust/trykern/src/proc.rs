@@ -15,7 +15,7 @@ impl Proc {
     /// Process `pid`'s record. `pid` must be in 0..NPROC: outside it the
     /// offset arithmetic is undefined behaviour, not merely a wild
     /// pointer, so a pid from a register or user memory is range-checked
-    /// first (`Proc::alive` does).
+    /// first.
     #[inline(always)]
     pub fn of(pid: Word) -> Proc {
         // In 32 bits, unsigned and unwrapped, so that the product is one
@@ -29,16 +29,6 @@ impl Proc {
             let off = (pid as u32).unchecked_mul(PCB_SIZE as u32);
             Proc(kdata::procs_base().add(off as usize))
         }
-    }
-
-    /// Process `pid`'s record if it is alive: neither a free slot nor
-    /// ended.
-    pub fn alive(pid: Word) -> Option<Proc> {
-        if pid < 0 || pid >= NPROC {
-            return None;
-        }
-        let p = Proc::of(pid);
-        (!p.is(ST_EXITED) && !p.is(ST_ZOMBIE)).then_some(p)
     }
 
     /// Every slot of the process table, free ones included.
@@ -96,18 +86,6 @@ impl Proc {
     /// Set the record's PCB_ word at `field`.
     pub fn set(self, field: Word, w: Word) {
         store_at(self.0, field, w)
-    }
-
-    /// The address `off` trytes into the record.
-    pub fn at(self, off: Word) -> *mut u8 {
-        self.0.wrapping_offset(off as isize)
-    }
-
-    /// Make it ready, new or its image whole, and ring a hart for it.
-    pub fn ready(self) {
-        self.set(PCB_STATE, ST_READY);
-        crate::tryst::enqueue(self);
-        crate::tryst::wake_one();
     }
 }
 

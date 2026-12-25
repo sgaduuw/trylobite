@@ -29,7 +29,7 @@ ROOT = Path(__file__).parent.parent
 
 def _table_pages() -> int:
     """The pages the kernel takes at boot for the process table and what
-    goes with it, after the program images (mm.rs, table_pages)."""
+    goes with it, after the program images (tryst/kernel/pages.tst)."""
     from tools import fs
 
     k = fs.L
@@ -253,6 +253,31 @@ def faults(console: str) -> list[tuple[int, int, str, int]]:
     return [
         (int(p), int(c), what, int(v)) for p, c, what, v in FAULT_LINE.findall(console)
     ]
+
+
+# A thread's stack, below the first thread's (which grows down from V_USER)
+# in the lower half of the process's page.
+STACK = "V_USER - 3000"
+
+
+def thread(entry: str, arg: str = "li a3, 0", stack: str = STACK) -> str:
+    """Start a thread at entry: its number in a0."""
+    return f"""
+        li    a0, SYS_THREAD
+        la    a1, {entry}
+        li    a2, {stack}
+        {arg}
+        li    a4, 0
+        sys"""
+
+
+def join(register: str, how: str = "JOIN_WAIT") -> str:
+    """Wait for the thread whose number is in `register`, which is not a0: what
+    it ended with in a1."""
+    return f"""li    a0, SYS_JOIN
+        mv    a1, {register}
+        li    a2, {how}
+        sys"""
 
 
 def wait_for(register: str) -> str:
@@ -524,7 +549,7 @@ class Run:
 
     def procs(self) -> int:
         """The process table's physical address, once the program has
-        stopped: rk_page_init took pages for it and left their address,
+        stopped: pages.tst took pages for it and left their address,
         through the direct map, in procs_at."""
         k = self.image.symbols
         (at,) = self.words([self.image.labels["procs_at"] + k["KOFF"]])

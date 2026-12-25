@@ -1,0 +1,223 @@
+// Address spaces: a process's page tables, and the pages it gets as it goes: its
+// stack, block windows and heap (docs/kernel.md, Memory). mem.tst reads them.
+
+use kdata;
+use layout::BRK_QUERY;
+use layout::CAUSE_DIV_ZERO;
+use layout::CAUSE_LOAD_PAGE;
+use layout::CAUSE_STORE_PAGE;
+use layout::DMAP;
+use layout::DMAP_PTE;
+use layout::DMAP_SUPERS;
+use layout::E_FAULT;
+use layout::E_INVAL;
+use layout::E_NOMEM;
+use layout::E_PERM;
+use layout::KLEAF_PTR;
+use layout::LEAF_HALF;
+use layout::NWIN;
+use layout::PAGE;
+use layout::PCB_A1;
+use layout::PCB_HEAP;
+use layout::PCB_IMAGE;
+use layout::PCB_LEAFPG;
+use layout::PCB_MAPPED;
+use layout::PCB_MIDPG;
+use layout::PCB_PTBR;
+use layout::PCB_ROOTPG;
+use layout::PCB_STACK;
+use layout::PCB_USERPG;
+use layout::PTE_PTR;
+use layout::STACK_LEAF;
+use layout::SUPER;
+use layout::USER_FLAGS;
+use layout::USER_LOW;
+use layout::USER_TOP;
+use layout::V_USER;
+use mem::page_at;
+use mem::user_at;
+use pages;
+use proc::Proc;
+use signal;
+use wait;
+use word::load;
+use word::store;
+
+// Physical page `page` as a page table entry holds it, with `flags`, and the
+// page an entry of a process's own holds.
+fn entry_of(page: Word, flags: Word) -> Word {
+    page * PAGE + flags
+}
+
+fn page_of(entry: Word) -> Word {
+    debug_assert((entry - USER_FLAGS) % PAGE == 0 && entry > PAGE);
+    (entry - USER_FLAGS) / PAGE
+}
+
+// Where leaf entry `e` of process `own` is: 0 is its own page's, at V_USER.
+fn leaf(own: Proc, e: Word) -> Word {
+    debug_assert(e >= -LEAF_HALF && e <= LEAF_HALF);
+    page_at(own.get(PCB_LEAFPG)) + 3 * e
+}
+
+// Map `page` at leaf entry `e` of process `own`.
+fn map(own: Proc, e: Word, page: Word) {
+    store(leaf(own, e), entry_of(page, USER_FLAGS));
+    own.set(PCB_MAPPED, own.get(PCB_MAPPED) + 1);
+}
+
+// The tables of new process `s`, and its image's pages, `above` of them past its
+// own: copies of the build's, from page `image` on, or with `image` 0 zeroed, for
+// what loads it to fill. The caller has checked that the pages are there.
+pub fn make(s: Proc, image: Word, above: Word) {
+    let root = pages::alloc();
+    let mid = pages::alloc();
+    s.set(PCB_ROOTPG, root);
+    s.set(PCB_MIDPG, mid);
+    s.set(PCB_LEAFPG, pages::alloc());
+    s.set(PCB_PTBR, ptbr(s, s));
+    store(page_at(root), entry_of(mid, PTE_PTR)); // its entry 0
+    // Mid entries: -16 to -1 the direct map, 0 the kernel, 1 the process.
+    let m = page_at(mid);
+    let mut e = DMAP_PTE;
+    for k in -DMAP_SUPERS..0 {
+        store(m + 3 * k, e);
+        e += SUPER;
+    }
+    store(m, KLEAF_PTR);
+    store(m + 3, entry_of(s.get(PCB_LEAFPG), PTE_PTR));
+    for k in 0..above + 1 {
+        map(s, k, if image != 0 { pages::copy_of(image + k) } else { pages::alloc() });
+    }
+    s.set(PCB_USERPG, page_of(load(leaf(s, 0))));
+    s.set(PCB_IMAGE, above + 1);
+}
+
+// The page table base for slot `t` in the address space of process `own`: its
+// ASID is its slot plus 1, mode +.
+pub fn ptbr(t: Proc, own: Proc) -> Word {
+    own.get(PCB_ROOTPG) * PAGE + 3 * t.pid() + 4
+}
+
+// Give back the pages of process `own`, whose address space no hart uses: its
+// image's and its heap's, leaf entries 0 on, its stack's, below them, and its
+// block windows', from -LEAF_HALF.
+pub fn free(own: Proc) {
+    for e in -own.get(PCB_STACK)..own.get(PCB_IMAGE) + own.get(PCB_HEAP) {
+        pages::free(page_of(load(leaf(own, e))));
+    }
+    for k in 0..NWIN {
+        let page = window_page(own, k);
+        if page != 0 {
+            pages::free(page);
+        }
+    }
+    pages::free(own.get(PCB_ROOTPG));
+    pages::free(own.get(PCB_MIDPG));
+    pages::free(own.get(PCB_LEAFPG));
+}
+
+// How many pages the stack takes below the process's own page to reach address
+// `a`, any word: 0 when `a` is not below it, or not a process's at all.
+pub fn stack_pages(a: Word) -> Word {
+    let bottom = V_USER - PAGE / 2; // its own page's first tryte
+    if a >= bottom || a < USER_LOW { 0 } else { (bottom - a + PAGE - 1) / PAGE }
+}
+
+// Map process `own`'s stack `need` pages down, zeroed pages from below the lowest
+// it has; true if it reaches there now, false past STACK_LEAF or out of memory.
+pub fn grow_stack(own: Proc, need: Word) -> bool {
+    let have = own.get(PCB_STACK);
+    if need <= have {
+        return true;
+    }
+    if need > -STACK_LEAF || kdata::free_count() < need - have {
+        return false;
+    }
+    for k in have + 1..need + 1 {
+        map(own, -k, pages::alloc());
+    }
+    own.set(PCB_STACK, need);
+    true
+}
+
+// Thread `p` faulted at `a`: true if it goes on. A load or store into a page of
+// the stack's reach it does not have yet maps the pages down to there, and a
+// division by zero the thread catches runs its SIGFPE handler. Anything else ends
+// the process.
+pub fn fault(p: Proc, cause: Word, a: Word) -> bool {
+    if cause == CAUSE_DIV_ZERO {
+        return signal::fault(p);
+    }
+    if cause != CAUSE_LOAD_PAGE && cause != CAUSE_STORE_PAGE {
+        return false;
+    }
+    let own = p.space();
+    let need = stack_pages(a);
+    need > own.get(PCB_STACK) && grow_stack(own, need)
+}
+
+// Window `w`'s page in process `own`, 0 for none, or no such window: `w` is any
+// word.
+pub fn window_page(own: Proc, w: Word) -> Word {
+    if w < 0 || w >= NWIN {
+        return 0;
+    }
+    let entry = load(leaf(own, w - LEAF_HALF));
+    if entry == 0 { 0 } else { page_of(entry) }
+}
+
+// window(k): give the caller block window a1, a zeroed page at V_BLOCK + PAGE * a1,
+// unless it has one there already.
+pub fn window(p: Proc) -> Word {
+    let k = p.get(PCB_A1);
+    let own = p.space(); // a thread's windows are its process's
+    if k < 0 || k >= NWIN {
+        return E_INVAL;
+    }
+    if window_page(own, k) != 0 {
+        return 0;
+    }
+    if kdata::free_count() == 0 {
+        return E_NOMEM;
+    }
+    map(own, k - LEAF_HALF, pages::alloc());
+    0
+}
+
+// brk(end): make the caller's heap reach end, a page at a time from its start, the
+// page after its image, and give back the break. It never shrinks: an end inside
+// it, or BRK_QUERY, only asks. All the pages it needs, or none.
+pub fn brk(p: Proc) -> Word {
+    let own = p.space(); // a thread's heap is its process's
+    let end = p.get(PCB_A1);
+    let base = own.get(PCB_IMAGE); // its first leaf entry
+    let start = V_USER - PAGE / 2 + base * PAGE;
+    let have = own.get(PCB_HEAP);
+    let mut need = have;
+    if end != BRK_QUERY {
+        // Compared, not subtracted: any word may be asked for.
+        if end < start || end > USER_TOP {
+            return E_INVAL;
+        }
+        need = builtin::max(have, (end - start + PAGE - 1) / PAGE);
+    }
+    if kdata::free_count() < need - have {
+        return E_NOMEM;
+    }
+    for k in have..need {
+        map(own, base + k, pages::alloc());
+    }
+    own.set(PCB_HEAP, need);
+    start + need * PAGE
+}
+
+// phys(address): the physical address of the caller's address a1, which only a
+// driver needs: to give a device memory to move to or from.
+pub fn phys(p: Proc) -> Word {
+    if !wait::drives_any(p) {
+        return E_PERM;
+    }
+    let at = user_at(p, p.get(PCB_A1));
+    if at == 0 { E_FAULT } else { at - DMAP }
+}

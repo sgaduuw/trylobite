@@ -3,7 +3,7 @@ one that grows into a page more needs that page more of RAM in every
 process that runs it, so it is a change for the owner to accept, not one
 to find later by comparing sizes by hand.
 
-The pages are the kernel's (kernel/rust/trykern/src/mm.rs, exec): an
+The pages are the kernel's (tryst/kernel/spawn.tst, from_windows): an
 image's first EXEC_LOW (9,843) trytes share the process's own page, and
 each further PAGE (19,683) trytes take a page more. The image is the
 program file less its EXEC_HEAD (6) trytes of header, the size the
@@ -28,7 +28,7 @@ from tools.fs import PAGE, L
 EXEC_LOW = L["EXEC_LOW"]
 EXEC_HEAD = L["EXEC_HEAD"]
 
-# Pages past the process's own page each program takes (above, in mm.rs),
+# Pages past the process's own page each program takes (above, in spawn.tst),
 # as built at the pinned detrytus. Change a number only with the change
 # that moves the program, and say so in its pull request.
 PAGES = {
@@ -92,7 +92,7 @@ def image_size(source) -> int:
 
 def pages_past_own(size: int) -> int:
     """The pages past the process's own an image of `size` trytes takes,
-    by mm.rs's rule."""
+    by spawn.tst's rule."""
     return 0 if size <= EXEC_LOW else -(-(size - EXEC_LOW) // PAGE)
 
 
@@ -132,7 +132,7 @@ def test_pages_names_only_programs_there_are():
 
 
 def test_page_rule_is_the_kernels():
-    """The edges of mm.rs's rule, so a slip here cannot pass every program."""
+    """The edges of spawn.tst's rule, so a slip here cannot pass every program."""
     assert pages_past_own(EXEC_LOW) == 0
     assert pages_past_own(EXEC_LOW + 1) == 1
     assert pages_past_own(EXEC_LOW + PAGE) == 1

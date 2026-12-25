@@ -290,7 +290,7 @@ def test_an_abandoned_spawn_leaves_the_caller_no_child_it_cannot_name():
 """)
     on = disk(48, dirs=("bin",), bin__big=disk_program(BIG_LONG), bin__ok=ok)
     damage(on, "bin/big", L["NWIN"] + 1)
-    # Slots are handed out round robin (mm.rs free_slot), so the spawn
+    # Slots are handed out round robin (spawn.tst, free_slot), so the spawn
     # after a sound one's child takes the next slot: s1 + 1.
     program = report(
         spawn_path("pok") + "\n        mv    s1, a0",

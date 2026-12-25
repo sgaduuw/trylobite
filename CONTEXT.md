@@ -191,9 +191,9 @@ domain term or changes what one means updates this list.
   trytes in the caller's memory: `RA_UID` and `RA_GID`, the user and
   group the child runs as, effective and saved, then `RA_RUID` and
   `RA_RGID`, its real ones, each `KEEP_ID` to leave the parent's
-  (`include/layout.s`; `RunAs` in `cred.rs`).
+  (`include/layout.s`; `RunAs` in `tryst/kernel/cred.tst`).
 - **Run-as user**: the ids a child starts as in place of its parent's,
-  set by `run_as` (`cred.rs`) for a caller whose effective user is root:
+  set by `RunAs::give` (`tryst/kernel/cred.tst`) for a caller whose effective user is root:
   `spawnw` names the user, effective and saved, in `a5`; `spawnas` names
   the group and the real ids as well, in a run-as record. The file
   server applies a setuid or setgid bit this way, always with `spawnas`,
@@ -229,7 +229,7 @@ domain term or changes what one means updates this list.
   `PCB_SPACE` names another's address space.
 - **spawnas**: `SYS_SPAWNAS` (65), `spawnw` with the child's ids in a
   run-as record, since `spawnw` has no register left for a group
-  (`rk_sys_spawnas` in `kernel/rust/trykern/src/mm.rs`).
+  (`file_as` in `tryst/kernel/spawn.tst`).
 - **Stopped**: a service state: its process ended after `SVC_STOP`, and
   svcd does not start it again until `SVC_START` or the next boot.
   `svctl ls stopped` lists it with the ones that are done.
