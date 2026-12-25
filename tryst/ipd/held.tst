@@ -44,42 +44,39 @@ pub fn deadline(limit: Word) -> Option[Time] {
 }
 
 // Move what can be moved for each held call, in the order of the
-// callers' numbers, and answer those that are done. The look stops at
-// the last held, so a few calls do not cost a look at every process.
+// callers' numbers, and answer those that are done. It goes through the
+// numbers of those that hold one (Calls.pids), so a few calls cost a few
+// looks whatever the callers' numbers are.
 pub fn serve(inout srv: Server) {
-    let mut left = srv.tcp.calls.held;
-    for p in 0..NPROC {
-        if left == 0 {
-            break;
-        }
+    let mut i = 0;
+    while i < srv.tcp.calls.held {
+        let p = srv.tcp.calls.pids[i];
         // A copy: what it moves may answer the call and so clear its slot.
         let slot = srv.tcp.calls.table[p];
         if let Some(call) = slot {
-            left -= 1;
             match call {
                 Held::Read { tcb, buf, n, .. } => read(inout srv, p, tcb, buf, n),
                 Held::Write { tcb, buf, n, done, .. } => write(inout srv, p, tcb, buf, n, done),
                 Held::Accept => {} // tcp::step's, by the connection
             }
         }
+        i = srv.tcp.calls.after(i, p);
     }
 }
 
 // The alarm has gone off: answer each held read or write whose deadline
 // is `now` or before (Held::expiry). The connection stays as it is.
 pub fn expire(inout srv: Server, now: Time) {
-    let mut left = srv.tcp.calls.held;
-    for p in 0..NPROC {
-        if left == 0 {
-            break;
-        }
+    let mut i = 0;
+    while i < srv.tcp.calls.held {
+        let p = srv.tcp.calls.pids[i];
         let slot = srv.tcp.calls.table[p];
         if let Some(call) = slot {
-            left -= 1;
             if let Some(r) = call.expiry(now) {
                 answer(inout srv, p, r);
             }
         }
+        i = srv.tcp.calls.after(i, p);
     }
 }
 
