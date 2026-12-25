@@ -434,7 +434,7 @@ def test_a_look_while_a_process_waits_for_the_lock_never_goes_back(harts):
     assert client == server + 1, result.console  # as CLIENT takes it
     # Looks that found it running (the client's call reached it) are the
     # looks that may meet its wait for the lock.
-    assert cpu > 0 and running > 0, result.console
+    assert cpu > 0 and running > LOOKS // 10, result.console
     assert (negative, fell) == (0, 0), result.console
 
 
@@ -570,6 +570,13 @@ WRAP = f"""
         call  putn
         mv    a0, s6
         call  putn
+        lw    a0, hinfo + HI_TIMEH     # the clock was past the wrap: high
+        call  putn                     # word 1, low word negative
+        lw    t0, pinfo + PI_TIME
+        li    a0, 1
+        bltz  t0, 7f
+        li    a0, 0
+7:      call  putn
         li    a1, 0
         li    a0, SYS_EXIT
         sys
@@ -583,6 +590,7 @@ hinfo:  .words HARTINFO / 3
 @pytest.mark.parametrize("harts", [3], indirect=True)
 def test_a_stretch_begun_past_the_low_words_wrap_counts_from_its_start(harts):
     result = run(WRAP, SPINS_FOREVER, harts=harts, max_steps=60_000_000)
-    negative, cpu_far, user_far, running = said(result)[:4]
+    negative, cpu_far, user_far, running, timeh, low_negative = said(result)[:6]
+    assert (timeh, low_negative) == (1, 1), result.console  # the sleep worked
     assert running > 0, result.console  # it was seen mid-stretch
     assert (negative, cpu_far, user_far) == (0, 0, 0), result.console

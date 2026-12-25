@@ -145,8 +145,9 @@ impl Proc {
     // tests/test_proc_times.py checks no other store of it is left. A
     // record claim has just cleared (PCB_SINCE 0) has nothing to count yet.
     // The low word of the clock: a difference is right for a stretch up to
-    // some 44 days (a longer wait, say a server idle in receive, would come
-    // out short), as before. On every change of state, so kept short.
+    // some 44 days; a longer wait (a server idle in receive) comes out wrong
+    // by 3^27, negative even, as hartinfo's idle does. On every change of
+    // state, so kept short.
     pub fn enter(self, st: Word) {
         let now = Time::now_low();
         let since = self.get(PCB_SINCE);
