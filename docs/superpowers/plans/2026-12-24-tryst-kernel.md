@@ -244,3 +244,16 @@ Branch `feat/kernel-mm-tryst`. The steps are those of "Every PR".
 `mm.rs` did three things, so it becomes three modules, where every other module kept its name: `pages` (which pages are free, and the images the build loaded), `space` (a process's page tables, stack, windows and heap) and `spawn` (starting programs). `release`, which ends a process, goes to `wait` beside `bury`.
 
 What crosses, besides the entries. The Tryst calls `rk_down_begin` and `rk_down_step`, as init and any other process ends. The Rust calls `grow_stack`, for `puts`, and still `post`, `down_waits` and `interrupt_sleeper`. Everything the Tryst asked of `mm.rs` and `cred.rs` goes, and with it what they asked of the Tryst: fourteen entries.
+
+# PR 7: syscall, down, and the Rust that is left
+
+Branch `feat/kernel-syscall-tryst`. The steps are those of "Every PR".
+
+- [ ] **Rules.** Break each rule of `syscall.rs` and `down.rs`, and of the parts of `mem.rs` and `console.rs` only they use; test what nothing notices. Commit: `tests: the rules of syscall and down`.
+- [ ] **Port** the two. Commit: `kernel: syscall and down are Tryst`.
+- [ ] Break the Tryst the same way. Run the suite, plain and with `FSD_CHECKS=1`. Measure.
+- [ ] Reviews, the decision record, the documents. Open the PR and stop for the owner's merge.
+
+`random.rs` stays, with vetted cryptography under it, and of `word.rs` what it uses. `console.rs`, `kdata.rs`, `mem.rs`, `proc.rs` and `tryst.rs` go: no Rust calls Tryst any more.
+
+What crosses for good: `rk_random_event(source)` and `rk_random_u32()`, from 0 to 2^32 - 1. The `sys_*` entries go, since the Tryst's own `match` calls the modules, and with them `grow_stack`, `post`, `down_waits` and `interrupt_sleeper`.
