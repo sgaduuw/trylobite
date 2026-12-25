@@ -16,7 +16,8 @@ from tests.test_disk import drive
 from tests.test_files import L
 from tests.test_wait import process_states
 
-E_PERM, E_INVAL, E_NOCHILD, E_BUSY, E_AGAIN, E_FAULT = -21, -10, -2, -19, -27, -12  # include/layout.s
+# include/layout.s
+E_PERM, E_INVAL, E_NOCHILD, E_BUSY, E_AGAIN, E_FAULT = -21, -10, -2, -19, -27, -12
 WAIT_EXITED, WAIT_FAULTED, WAIT_KILLED = 0, 1, 2
 
 # A thread's stack, below the first thread's (which grows down from
