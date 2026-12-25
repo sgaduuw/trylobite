@@ -346,7 +346,7 @@ pub fn listen(inout srv: Server, pid: Word, port: Word, limit: Word) -> Word {
     0
 }
 
-// IP_ACCEPT for process `pid`: held for `serve`, unless it does not
+// IP_ACCEPT for process `pid`: held for `step`, unless it does not
 // listen.
 pub fn accept(inout srv: Server, pid: Word) -> Option[Word] {
     let me = match index(pid) {
@@ -513,10 +513,11 @@ fn port_free(inout srv: Server) -> Option[U32] {
 
 // Serving.
 
-// Before each receive: move what can be moved for each held call, then
-// for each connection send its SYN once ARP has answered, give a
-// connecting process its descriptor, send what waits to be sent, and
-// forget a connection that has finished. Then set the alarm.
+// Before each receive: move what can be moved for each held read and
+// write, then for each connection in use answer a held accept it is
+// queued for, send its SYN once ARP has answered, give a connecting
+// process its descriptor, send what waits to be sent, and forget a
+// connection that has finished. Then set the alarm.
 pub fn serve(inout srv: Server) {
     held::serve(inout srv);
     for k in 0..srv.tcp.top {

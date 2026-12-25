@@ -387,9 +387,10 @@ impl Server {
     // for a time. It runs before every receive, and the time is mostly
     // what it was, so the system call is made only when it changes: the
     // kernel keeps an alarm until it rings, and a ring comes as
-    // NOTE_ALARM, which forgets it here (`notice`) before anything sets
-    // another. One that rang while this still thinks it set clears
-    // nothing: its notice is already waiting for the next receive.
+    // NOTE_ALARM, which forgets it here (`notice`). Between a ring and
+    // its notice this may skip the call (the notice is already waiting
+    // for the next receive) or set a new alarm (and the notice then costs
+    // one call too many); it never leaves a deadline without an alarm.
     pub fn rearm(inout self) {
         let first = earliest(self.ping.map(fn(p) p.dead), self.udp.earliest());
         let first = earliest(first, self.tcp.earliest());

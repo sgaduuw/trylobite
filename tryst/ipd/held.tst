@@ -7,9 +7,8 @@
 // an accept is answered from tcp::step, which looks at each connection
 // before each receive anyway, when it finds one queued for the caller.
 // Looking for one here cost a walk of every connection for each accept
-// held, before every receive: about a fifth of the server's work (#234). A failed read
-// takes nothing, and a failed write says how much went in before, or
-// E_FAULT when none did.
+// held, before every receive (#234). A failed read takes nothing, and a
+// failed write says how much went in before, or E_FAULT when none did.
 //
 // A read or write on a connection with a time limit (IO_TIMEOUT, the
 // Tcb's rlimit and wlimit) carries its deadline: set when it is held,
