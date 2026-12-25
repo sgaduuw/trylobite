@@ -10,8 +10,8 @@
 //   word by word (`same_block`).
 // - A list the Rust collects (keys, children, blocks) is a fixed array
 //   and a count.
-// - The checker's findings are a `check::Found` (check.tst), compared
-//   with the Rust's literal messages by `finds`.
+// - The checker's findings are compared with the Rust's literal
+//   messages by `finds`.
 
 use layout::ROOT_INO;
 use layout::T_FILE;
@@ -119,10 +119,10 @@ fn tree_damaged(s: Super) -> bool {
 // Whether the checker finds just `want`: the Rust's `check(fs) == [want]`.
 fn finds(inout fs: Fs[MemStore], want: [Tryte]) -> bool {
     let bad = check::check(inout fs);
-    if bad.n != 1 {
+    if bad.len() != 1 {
         return false;
     }
-    let t = bad.text(0);
+    let t = bad[0].text();
     same(t.text(), want)
 }
 
@@ -561,10 +561,10 @@ fn a_damaged_block_0_keeps_the_kernels_blocks_and_heals() {
     assert_eq(first, 5);
     assert(back.in_use(5) && back.in_use(6));
     let bad = check::check(inout back);
-    assert_eq(bad.n, 2);
-    let t = bad.text(0);
+    assert_eq(bad.len(), 2);
+    let t = bad[0].text();
     assert(same(t.text(), "superblock 0: damaged (its sum or its fields are wrong)"));
-    let t = bad.text(1);
+    let t = bad[1].text();
     assert(same(t.text(), "the disk may not boot until the next commit rewrites block 0"));
     back.create(ROOT_INO, "f", T_FILE, MODE_FILE).unwrap();
     back.commit().unwrap(); // commit 4 again, into block 0
@@ -918,10 +918,9 @@ fn a_read_through_a_stale_child_fails() {
     assert_eq(err_of(fs.iput(node)), E_IO);
     fs.abort();
     let bad = check::check(inout fs);
-    assert(bad.n <= check::FOUND_MAX);
     let mut any = false;
-    for i in 0..bad.n {
-        let t = bad.text(i);
+    for i in 0..bad.len() {
+        let t = bad[i].text();
         let m = t.text();
         let end = "'s sum is not the one it records";
         if m.len() >= end.len() && same(m[m.len() - end.len()..m.len()], end) {
@@ -1072,8 +1071,8 @@ fn a_root_given_way_to_reads_before_the_commit() {
     // and sums, and the record read again.
     let mut again = remount(fs);
     let left_over = 1 + 500 - gone; // the root directory's inode too
-    let mut found = check::Found::new();
-    assert(check::records(inout again, inout found) == Ok(left_over));
+    let mut found: Vec[CheckError] = Vec::new();
+    assert(check::records(inout again, inout found).map(fn(t) t.items) == Ok(left_over));
     assert(again.get(Key::inode(1499), inout it) == Ok(true));
 }
 

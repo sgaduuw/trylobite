@@ -1,7 +1,7 @@
 //! Where blocks live while the filesystem works on them.
 //!
-//! A [`Store`] holds copies of blocks in slots: fsck's slots are its block
-//! windows, the host's are a whole disk image in memory.
+//! A [`Store`] holds copies of blocks in slots: the host's are a whole disk
+//! image in memory.
 //! The filesystem asks for a block by number ([`Store::load`]) and then
 //! reads and writes its words through the slot it gets back. A slot
 //! stays the block's through the next three loads at least: the tree

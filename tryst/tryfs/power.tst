@@ -234,8 +234,8 @@ fn a_torn_release_superblock_is_after() {
         mount_fresh(inout view);
         assert(same_state(inout view, inout after));
         let c = check::check(inout view);
-        for f in 0..c.n {
-            assert(contains(c.text(f).text(), "damaged (its sum"));
+        for f in 0..c.len() {
+            assert(contains(c[f].text().text(), "damaged (its sum"));
         }
     }
 }

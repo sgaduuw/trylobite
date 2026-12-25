@@ -11,9 +11,9 @@ the disk's tree points to, so the disk always holds the tree as the last
 call left it.
 
 The format is a Rust crate, `crates/tryfs`, which the host's disk tool
-(`tools/rust/tryfs`, which `tools/fs.py` runs) and `sbin/fsck` build on,
+(`tools/rust/tryfs`, which `tools/fs.py` runs) builds on,
 and its port to Tryst, `tryst/tryfs`, which the file server (`tryst/fsd`,
-a process answering other processes' calls) runs. The two are kept in
+a process answering other processes' calls) and `sbin/fsck` run. The two are kept in
 step by hand, the port's tests carried from the crate's
 ([tryfs in Tryst](decisions/2026-12-21-tryfs-in-tryst.md)).
 Every number below is named in `include/layout.s`,
@@ -1139,7 +1139,7 @@ superblock is sound says `both superblocks are unusable (their sums or
 their fields are wrong)`; one whose trees are damaged names the node
 its walk of the newest tree finds wrong, the root among them when it
 is not the node the root table records. Inside the machine, `sbin/fsck` runs the same
-checker on the mounted disk (docs/kernel.md, Files). The tool refuses a
+checker, its port to Tryst, on the mounted disk (docs/kernel.md, Files). The tool refuses a
 name, text or path that does not fit.
 Given an image assembled by `detrytus asm`, or a `.s` file, which it
 assembles with `detrytus` first, `put` and `new` store it as a program

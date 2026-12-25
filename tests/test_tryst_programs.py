@@ -167,10 +167,14 @@ PORTED = (
     "bin/whoami",
     "bin/xargs",
     "sbin/dhcp",
+    "sbin/fsck",
     "sbin/ifconfig",
     "sbin/nologin",
     "sbin/ntpctl",
     "sbin/ntpd",
+    "sbin/nulld",
+    "sbin/randomd",
+    "sbin/zerod",
 )
 CHUNK = 243  # trytes tryst/trystd/io.tst reads and writes at a time
 

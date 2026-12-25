@@ -14,6 +14,7 @@ and git ignores it.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -27,7 +28,10 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def main() -> None:
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "tryst/tryfs/layout.tst"
-    out.write_text(fs.layout_module(fs.L))
+    # Whole or not at all: the tests' workers may write it at the same time.
+    partial = out.with_suffix(f".{os.getpid()}.tmp")
+    partial.write_text(fs.layout_module(fs.L))
+    partial.replace(out)
 
 
 if __name__ == "__main__":

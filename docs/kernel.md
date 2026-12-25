@@ -1579,7 +1579,7 @@ namesake on the disk. Both are on the default `$PATH`, `/bin:/sbin`:
 there are no users yet, so everyone is the administrator.
 
 **fsck.** `sbin/fsck [-v]` checks the filesystem the file server has
-mounted, with `crates/tryfs`'s checker, the code behind the host's
+mounted, with `tryst/tryfs`'s checker, the port of the one behind the host's
 `tools/fs.py check IMAGE` (docs/filesystem.md, The host tool): what
 mounting found wrong with either superblock, each node's sum and the
 one its parent records, levels, no block used twice, keys in order,

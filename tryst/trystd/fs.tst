@@ -56,7 +56,7 @@ use sys::tst_sys;
 
 // lib/fs.s: the file server's process number, or an error, which
 // SYS_CALL then refuses.
-extern fn fs_server() -> Word;
+pub extern fn fs_server() -> Word;
 
 // An open file, or a directory, closed when it goes out of scope.
 pub struct File { fd: Word }

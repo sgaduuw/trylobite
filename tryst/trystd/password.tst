@@ -2,8 +2,7 @@
 // there is no cryptography of our own, through lib/tryst-password.rs,
 // which tools/fs.py links into a program that calls this.
 
-use layout::SYS_RANDOM;
-use sys::tst_sys;
+use random;
 
 // Each tryte these are given, and each at `salt`, is to hold a byte.
 extern fn tst_password_verify(typed: [Tryte], stored: [Tryte]) -> Word;
@@ -27,16 +26,9 @@ pub fn verify(typed: [Tryte], stored: [Tryte]) -> bool {
 pub fn hash(typed: [Tryte]) -> Vec[Tryte] {
     let typed = utf8(typed);
     let mut salt: [Tryte; SALT] = [0; SALT];
-    for i in 0..SALT / 4 {
-        // SAFETY: the call names no memory.
-        let mut bits = unsafe { tst_sys(SYS_RANDOM, 0, 0, 0, 0, 0) };
-        for k in 0..4 {
-            salt[4 * i + k] = (bits % 256) as Tryte;
-            bits /= 256;
-        }
-    }
+    random::fill(inout salt[..]);
     let mut out: [Tryte; HASH_MAX] = [0; HASH_MAX];
-    // SAFETY: utf8 gives bytes, and so does the loop above; the call reads
+    // SAFETY: utf8 gives bytes, and so does random::fill; the call reads
     // all of salt and writes within out, which are this call's alone.
     let n = unsafe {
         tst_password_hash(typed[..], builtin::addr(salt[0]) as Word, builtin::addr_mut(out[0]) as Word)

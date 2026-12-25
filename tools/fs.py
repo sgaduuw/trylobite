@@ -69,8 +69,10 @@ from pathlib import Path
 
 try:
     from tools import toolchain
+    from tools.build import ensure_layout
 except ImportError:  # run as a script: tools/ is on the path, not the repository
     import toolchain  # type: ignore[no-redef]
+    from build import ensure_layout  # type: ignore[no-redef]
 
 LAYOUT = Path(__file__).resolve().parent.parent / "include" / "layout.s"
 
@@ -702,8 +704,7 @@ RUST_TARGET = "riscv32imac-unknown-none-elf"
 TRYSTD = "root/crates/trystd"  # the system library, a crate
 # Libraries a program may use besides trystd, each added to its project
 # only when its source names it (`tryssh::`), so a tool that does not
-# pays nothing to build them: the dependency line for each. tryfs is the
-# filesystem's crate with its checker, which needs alloc (sbin/fsck).
+# pays nothing to build them: the dependency line for each.
 # The crates.io dependencies, all trycrypto's, are locked in CRATES_LOCK,
 # which every program project that uses one of CRYPTO starts from.
 LIBRARIES = {
@@ -712,7 +713,6 @@ LIBRARIES = {
     "trysvc": 'path = "root/crates/trysvc"',
     "tryhttp": 'path = "root/crates/tryhttp"',
     "trylog": 'path = "root/crates/trylog"',
-    "tryfs": 'path = "root/crates/tryfs", features = ["alloc"]',
     "trynum": 'path = "root/crates/trynum"',
 }
 CRYPTO = {"trycrypto", "tryssh"}
@@ -897,13 +897,15 @@ def layout_module(values: dict[str, int]) -> str:
 TRYST_PREFIX = "prog"
 TRYST_LIBRARY = ROOT / "tryst" / "trystd" / "lib.tst"
 TRYST_OCTETS = ROOT / "tryst" / "octets" / "lib.tst"  # what trystd's net reads
+TRYST_TRYFS = ROOT / "tryst" / "tryfs" / "lib.tst"  # the filesystem, sbin/fsck's
 # What a Tryst program's compiled code calls of its host only if it has a
 # heap, prints with the print forms, makes a system call that gives more
-# than a0, or catches a signal, and the file of lib/ that has it.
+# than a0, takes calls, or catches a signal, and the file of lib/ that has it.
 TRYST_CALLS = {
     "tryst_brk": "tryst-brk.s",
     "tryst_write": "tryst-write.s",
     "tst_sys2": "tryst-sys2.s",
+    "tst_receive": "tryst-receive.s",
     "tst_catch": "tryst-catch.s",
     "tst_end_input": "tryst-end-input.s",
 }
@@ -936,6 +938,9 @@ def tryst_host(binary: str, source: Path, work: Path) -> Path:
     command = [binary, "tryst", str(source)]
     command += ["--crate", f"layout={layout}", "--crate", f"trystd={TRYST_LIBRARY}"]
     command += ["--crate", f"octets={TRYST_OCTETS}"]
+    if any("tryfs::" in f.read_text() for f in source.parent.glob("*.tst")):
+        ensure_layout(ROOT)
+        command += ["--crate", f"tryfs={TRYST_TRYFS}"]
     command += ["--section", TRYST_PREFIX, "-S", "-o", str(body)]
     done = subprocess.run(command, capture_output=True, text=True)
     if done.returncode != 0:
@@ -1003,6 +1008,7 @@ _BUILD_INPUTS = (
     "crates",
     "include",
     "tryst/octets",
+    "tryst/tryfs",
     "tryst/trystd",
     "tools/fs.py",
     "tools/toolchain.py",
@@ -1029,6 +1035,8 @@ def build_key(source: Path) -> str:
     for name in _BUILD_INPUTS:
         path = ROOT / name
         files += sorted(path.rglob("*")) if path.is_dir() else [path]
+    # What make builds beside the sources is no source.
+    files = [f for f in files if f.suffix != ".dti" and f.name != "layout.tst"]
     files += [ROOT / name for name in _BUILD_FILES]
     for file in files:
         if file.is_file() and "target" not in file.relative_to(ROOT).parts:

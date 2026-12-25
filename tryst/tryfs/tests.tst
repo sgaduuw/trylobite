@@ -6,8 +6,8 @@
 //   made with `format!` is made by `numbered`; a list of names is
 //   compared as one string, each name followed by a comma (`names`).
 // - A Vec is a fixed array and a count.
-// - The checker's findings are a `check::Found`, each message a
-//   `check::Text` (check.tst), where the Rust's are a Vec of Strings.
+// - The checker's messages are each a `check::Text` (check.tst),
+//   where the Rust's are Strings.
 // - an_image_with_a_tryte_past_its_range_is_refused is not carried: it
 //   loads the host's binary image (little-endian i16s), which a MemStore
 //   has no form for (mem.tst).
@@ -499,8 +499,20 @@ fn the_checker_reports_an_extent_born_after_its_leaf() {
     node.size = PAGE;
     fs.iput(node).unwrap();
     let bad = check::check(inout fs);
-    assert_eq(bad.n, 1);
+    assert_eq(bad.len(), 1);
     assert_eq(saying(bad, "an extent born at commit"), 1);
+}
+
+// Not the Rust's: the port once kept only the first 27.
+#[test]
+fn the_checker_reports_every_finding() {
+    let mut fs = new(40);
+    for i in 0..100 {
+        fs.put(Key::inline(1000 + i), [0][..]).unwrap();
+    }
+    let bad = check::check(inout fs);
+    assert_eq(bad.len(), 100);
+    assert_eq(saying(bad, "inline data of inode 1099, which is not there"), 1);
 }
 
 #[test]
@@ -1098,7 +1110,7 @@ fn check_reports_an_inline_file_that_also_has_an_extent() {
     let one = [1];
     set_inline(inout fs, dir, one[..]);
     let bad = check::check(inout fs);
-    assert_eq(bad.n, 3);
+    assert_eq(bad.len(), 3);
     let mut t = Text::new();
     t.s("file ");
     t.num(both);
@@ -1152,7 +1164,7 @@ fn check_reports_inline_data_past_inline_max_or_of_no_inode() {
     let one = [1];
     set_inline(inout fs, none, one[..]);
     let bad = check::check(inout fs);
-    assert_eq(bad.n, 2);
+    assert_eq(bad.len(), 2);
     let mut t = Text::new();
     t.s("file ");
     t.num(big);

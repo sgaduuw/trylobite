@@ -3,15 +3,19 @@ of sbin/ that /etc/init starts with its name's grant (`device NAME
 PATH`), reached by an open through the file server, from the shell, Rust,
 Trice and assembly."""
 
+import re
+
 import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
-from tools.fs import Filesystem
+from tools.fs import Filesystem, L
 
 DEVICES = (
     "device null /sbin/nulld\ndevice zero /sbin/zerod\ndevice random /sbin/randomd\n"
 )
-PROGRAMS = tuple(ROOT / "tests" / n for n in ("rdev.rs", "tdev.tc", "adev.s"))
+PROGRAMS = tuple(
+    ROOT / "tests" / n for n in ("rdev.rs", "tdev.tc", "adev.s", "tstdev.tst")
+)
 
 
 @pytest.fixture(scope="module")
@@ -67,3 +71,46 @@ def test_without_its_server_a_device_is_nothing_and_nothing_is_made(shell):
     names = [n for n, _ in made.listdir("/")]
     assert "dev" in names  # init took the devices descriptor all the same
     assert made.listdir("dev") == []
+
+
+def answers(console: str, command: str) -> list[int]:
+    """The numbers tstdev said after `command` was typed."""
+    said = console.split(f"$ {command}\n", 1)[1].split("$ ", 1)[0]
+    return [int(line) for line in said.splitlines() if line.lstrip("-").isdigit()]
+
+
+def test_a_device_answers_every_size_and_refuses_what_it_has_not(shell):
+    console, _ = typed(
+        shell,
+        DEVICES,
+        "tstdev /dev/null\ntstdev /dev/zero\ntstdev /dev/random\nexit\n",
+    )
+    fault, invalid = L["E_FAULT"], L["E_INVAL"]
+    # Reads of 0, 1, 243, 244 and -1, one to nowhere, a seek; then writes.
+    writes = [0, 5, 243, 244, invalid, 5, invalid]
+    reads = [0, 1, 243, 243, 0, fault, invalid]
+    assert answers(console, "tstdev /dev/null") == [0, 0, 0, 0, 0, 0, invalid, *writes]
+    assert answers(console, "tstdev /dev/zero") == [*reads, *writes]
+    assert answers(console, "tstdev /dev/random") == [*reads, *writes]
+
+
+def test_a_device_is_given_only_to_whom_the_file_server_passes(shell):
+    # Any process may call a device's server, or pass a call on to it. The
+    # numbers of the processes are a first boot's: a second has the same.
+    def boot(null: int, passer: int) -> str:
+        typing = (
+            f"tstdev ask {null} 0\ntstdev ask {null} 1\ntstdev pass {null} &\n"
+            f"tstdev ask {passer} 0\nsleep 300ms\nexit\n"
+        )
+        return typed(shell, DEVICES, typing)[0]
+
+    first = boot(0, 0)
+    null = int(re.search(r"/sbin/nulld, process (\d+)", first)[1])
+    passer = int(re.search(r"^\[1\] (\d+)$", first, re.M)[1])
+    console = boot(null, passer)
+    assert answers(console, f"tstdev ask {null} 0") == [L["E_INVAL"]]
+    assert answers(console, f"tstdev ask {null} 1") == [L["E_BADF"]]
+    # 0 from the passer, whose pass the kernel took, and the refusal.
+    assert sorted(answers(console, f"tstdev ask {passer} 0")) == [L["E_PERM"], 0], (
+        console
+    )

@@ -1,8 +1,8 @@
 // The trylobite filesystem (docs/filesystem.md) in Tryst, detrytus's
 // own language (detrytus docs/tryst.md): crates/tryfs ported a module at
 // a time, each with its Rust tests carried as #[test] functions. The
-// Rust crate stays, and stays the one the file server and the host's
-// disk tool build on, until its last Rust user moves.
+// Rust crate stays, for the host's disk tool; the file server
+// (tryst/fsd) and sbin/fsck use this one.
 //
 // `make tryst-test` builds this file's test image and runs it on the
 // emulator. A module's paths start here, at the root, so the modules
@@ -21,7 +21,7 @@
 // number is repeated.
 //
 // The modules crates/tryfs makes public are public here too, for the
-// file server (tryst/fsd), which names this crate with --crate tryfs.
+// file server and sbin/fsck, which name this crate with --crate tryfs.
 
 pub mod layout;
 pub mod consts;
