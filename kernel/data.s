@@ -84,7 +84,8 @@ state_word: .word PCB_TOTHER           # ST_LOADING
             .word PCB_TREADY           # ST_READY
             .word PCB_TRUN             # ST_RUNNING
 hart_left:  .words NHART               # when it last trapped from user mode
-                                       # (ktrap; after hart_ran, the stretch ended)
+                                       # (ktrap; hart_ran at resume, later once
+                                       # the stretch ended)
 hart_waits: .words NHART               # the time it began to wait for work, 0
                                        # while not idle (kernel/sched.s)
 hart_woke:  .words NHART               # the time its wfi ended, 0 until then:

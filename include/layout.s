@@ -1652,7 +1652,8 @@
         .equ  PCB_TOTHER, PCB_TFUTEX + 3  # every other state
         .equ  PCB_LEFT,   PCB_TOTHER + 3  # when it last trapped from user mode:
                                           # the one word ktrap writes before the
-                                          # lock; after PCB_RAN, the stretch ended
+                                          # lock; PCB_RAN at resume, later once
+                                          # the stretch ended
         .equ  PCB_SIZE,   PCB_LEFT + 3
         .assert (PCB_RUID - CR_RUID == PCB_EGID - CR_EGID) * (PCB_RUID - CR_RUID == PCB_GROUPS - CR_GROUPS), "getcred copies the record's ids in CR_ order"
         .assert PCB_SIZE % 3 == 0, "PCB_SIZE is not whole words"

@@ -418,8 +418,8 @@ pub fn hart_woke(k: Word) -> Word {
 }
 
 // When the hart last trapped from user mode: ktrap writes it before it takes
-// the lock, a word at once, and a stretch whose start (hart_ran) is before it
-// has ended there (kernel/trap.s).
+// the lock, a word at once; resume sets it to hart_ran, so a later time means
+// the stretch has ended there (kernel/trap.s).
 pub fn hart_left(k: Word) -> Word {
     // SAFETY: a word of the NHART in kernel/data.s.
     unsafe { globals::hart_left[k] }

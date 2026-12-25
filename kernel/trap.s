@@ -123,8 +123,11 @@ resume:
         add   t1, t1, t2               # here, not before retry, which runs
         csrr  t0, time                 # its call again in the kernel and
         sw    t0, 0(t1)                # may block it there. PCB_LEFT and
-        sw    t0, PCB_RAN(s0)          # hart_left keep the last trap's time,
-                                       # before this: the stretch is open
+        sw    t0, PCB_RAN(s0)          # hart_left start where it does: open
+        sw    t0, PCB_LEFT(s0)         # until ktrap leaves a later time. A
+        li    t2, hart_left - hart_ran # time left over would read as after
+        add   t1, t1, t2               # it once the low word wrapped
+        sw    t0, 0(t1)                # (tests/test_proc_times.py)
         lw    t0, PCB_PC(s0)
         csrw  stpc, t0
         li    t0, -1                   # PR = -1: tret returns to user mode

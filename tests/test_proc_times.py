@@ -345,8 +345,8 @@ def test_a_hart_running_a_process_counts_the_stretch_it_is_in(harts):
 # look in that wait must count its stretch of user mode up to the trap
 # (PCB_LEFT), as the next look does once the stretch is counted: up to
 # now, the next look would show less. Init looks at it LOOKS times and
-# prints how many looks had PI_SYS negative, how many PI_CPU fell, and
-# the last PI_CPU.
+# prints how many looks had PI_SYS negative, how many PI_CPU fell, the
+# last PI_CPU, how many found it running, and the two process numbers.
 LOOKS = 3000
 
 LOOK_AT_SERVER = f"""
@@ -358,10 +358,12 @@ LOOK_AT_SERVER = f"""
         li    a0, SYS_SPAWN            # and a client of it
         li    a1, 2
         sys
+        mv    s6, a0
         li    s2, {LOOKS}
         li    s3, 0                    # the last PI_CPU
         li    s4, 0                    # readings with PI_SYS < 0
         li    s5, 0                    # readings where PI_CPU fell
+        li    s7, 0                    # readings with it ST_RUNNING
 1:      li    a0, SYS_PROC
         mv    a1, s1
         la    a2, pinfo
@@ -373,13 +375,23 @@ LOOK_AT_SERVER = f"""
         bge   t0, s3, 3f
         addi  s5, s5, 1
 3:      mv    s3, t0
-        addi  s2, s2, -1
+        lw    t0, pinfo + PI_STATE
+        li    t1, ST_RUNNING
+        bne   t0, t1, 4f
+        addi  s7, s7, 1
+4:      addi  s2, s2, -1
         bnez  s2, 1b
         mv    a0, s4
         call  putn
         mv    a0, s5
         call  putn
         mv    a0, s3
+        call  putn
+        mv    a0, s7
+        call  putn
+        mv    a0, s1
+        call  putn
+        mv    a0, s6
         call  putn
         li    a1, 0
         li    a0, SYS_EXIT
@@ -418,8 +430,11 @@ def test_a_look_while_a_process_waits_for_the_lock_never_goes_back(harts):
     result = run(
         LOOK_AT_SERVER, SERVER, CLIENT, harts=harts, files=True, max_steps=400_000_000
     )
-    negative, fell, cpu = said(result)[:3]
-    assert cpu > 0, result.console  # it only runs when called: it was
+    negative, fell, cpu, running, server, client = said(result)[:6]
+    assert client == server + 1, result.console  # as CLIENT takes it
+    # Looks that found it running (the client's call reached it) are the
+    # looks that may meet its wait for the lock.
+    assert cpu > 0 and running > 0, result.console
     assert (negative, fell) == (0, 0), result.console
 
 
@@ -487,3 +502,87 @@ def test_a_harts_times_never_go_back(harts, word):
     fell, total = said(result)[:2]
     assert total > 0, result.console
     assert fell == 0, result.console
+
+
+# Past +H27 the clock's low word is negative, so a stretch's end left over
+# from before it began (a fresh record's PCB_LEFT 0, a hart's hart_left
+# from before a long idle) would read as after it, unless resume sets it
+# (the review of b4264d8).
+WRAP_LOOKS = 300
+FAR = 10_000_000  # more ticks than the whole run spends running anything
+# Init sleeps until the clock is 3^27 - 3 x 10^12 ticks (high word 1, low
+# word -3 x 10^12): every hart waits, so the machine skips there at once.
+# Then it starts a spinner, whose record claim zeroed (PCB_LEFT 0), and
+# looks at it and at one hart after another (0, 1, -1) LOOKS times. It
+# prints how many looks had PI_SYS < 0, PI_CPU > FAR, HI_USER > FAR, and
+# PI_CPU > 0 with the spinner ST_RUNNING (the looks the test is about:
+# a stretch under way, seen from another hart).
+WRAP = f"""
+        .gp   USER_GP
+        li    a1, -3000000000000
+        li    a2, 1
+        li    a0, SYS_SLEEP
+        sys
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        mv    s1, a0
+        li    s2, {WRAP_LOOKS}
+        li    s3, 0                    # looks with PI_SYS < 0
+        li    s4, 0                    # ... PI_CPU > FAR
+        li    s5, 0                    # ... HI_USER > FAR
+        li    s6, 0                    # ... running, PI_CPU > 0
+        li    s7, 0                    # the hart: 0, 1, -1 in turn
+        li    s8, {FAR}
+1:      li    a0, SYS_PROC
+        mv    a1, s1
+        la    a2, pinfo
+        sys
+        lw    t0, pinfo + PI_SYS
+        bgez  t0, 2f
+        addi  s3, s3, 1
+2:      lw    t0, pinfo + PI_CPU
+        ble   t0, s8, 3f
+        addi  s4, s4, 1
+3:      lw    t1, pinfo + PI_STATE
+        li    t2, ST_RUNNING
+        bne   t1, t2, 6f
+        blez  t0, 6f
+        addi  s6, s6, 1
+6:      li    a0, SYS_HARTINFO
+        mv    a1, s7
+        la    a2, hinfo
+        sys
+        lw    t0, hinfo + HI_USER
+        ble   t0, s8, 4f
+        addi  s5, s5, 1
+4:      addi  s7, s7, 1                # 0, 1, then -1 for 2, then 0
+        li    t0, 2
+        bne   s7, t0, 5f
+        li    s7, -1
+5:      addi  s2, s2, -1
+        bnez  s2, 1b
+        mv    a0, s3
+        call  putn
+        mv    a0, s4
+        call  putn
+        mv    a0, s5
+        call  putn
+        mv    a0, s6
+        call  putn
+        li    a1, 0
+        li    a0, SYS_EXIT
+        sys
+        .align 1
+pinfo:  .words PROCINFO / 3
+hinfo:  .words HARTINFO / 3
+{PUTN}
+"""
+
+
+@pytest.mark.parametrize("harts", [3], indirect=True)
+def test_a_stretch_begun_past_the_low_words_wrap_counts_from_its_start(harts):
+    result = run(WRAP, SPINS_FOREVER, harts=harts, max_steps=60_000_000)
+    negative, cpu_far, user_far, running = said(result)[:4]
+    assert running > 0, result.console  # it was seen mid-stretch
+    assert (negative, cpu_far, user_far) == (0, 0, 0), result.console

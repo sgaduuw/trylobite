@@ -144,8 +144,9 @@ impl Proc {
     // here, so the PCB_T words hold every tick of its life;
     // tests/test_proc_times.py checks no other store of it is left. A
     // record claim has just cleared (PCB_SINCE 0) has nothing to count yet.
-    // The low word of the clock is enough: a stretch is far shorter than
-    // its wrap. On every change of state, so kept short.
+    // The low word of the clock: a difference is right for a stretch up to
+    // some 44 days (a longer wait, say a server idle in receive, would come
+    // out short), as before. On every change of state, so kept short.
     pub fn enter(self, st: Word) {
         let now = Time::now_low();
         let since = self.get(PCB_SINCE);
