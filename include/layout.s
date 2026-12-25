@@ -85,7 +85,7 @@
         .equ  HALT_NOINIT, 98             # power-off code: init could not start
         .equ  HALT_INIT, 97               # ... or it died, and the kernel shut down
         .equ  DOWN_WAIT, 5000000          # ticks each stage of that may take
-                                          # (kernel/rust/trykern/src/down.rs)
+                                          # (tryst/kernel/down.tst)
         .equ  CONSOLE_IN, 3               # with V_CONSOLE: the next input code
                                           # point, or one of these when there is none:
         .equ  CONSOLE_EMPTY, -1           # nothing yet: more may come

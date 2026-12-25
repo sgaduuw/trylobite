@@ -44,7 +44,7 @@ use chacha20::cipher::{KeyIvInit, StreamCipher};
 use sha2::{Digest, Sha256};
 
 use crate::layout::*;
-use crate::word::{Word, addr, csr, entropy, load_at};
+use crate::word::{Word, csr, entropy, load};
 
 /// The `cycle` CSR: this hart's cycles since it started.
 const CSR_CYCLE: i32 = -8748;
@@ -73,13 +73,13 @@ struct Pool {
     reseed_at: Word,
     /// Seconds from one reseed to the next: doubles to RESEED_MAX.
     interval: Word,
-    /// Bytes drawn ahead for `u32`, as Linux batches get_random_u32:
+    /// Bytes drawn ahead for `rk_random_u32`, as Linux batches get_random_u32:
     /// the last `left` of them not given out yet.
     batch: [u8; BATCH],
     left: usize,
 }
 
-/// Bytes `u32` draws at a time: one ChaCha20 block, less the next key.
+/// Bytes `rk_random_u32` draws at a time: one ChaCha20 block, less the next key.
 const BATCH: usize = 32;
 
 /// The one pool, guarded by the kernel lock.
@@ -102,9 +102,8 @@ fn pool() -> &'static mut Pool {
 /// The monotonic clock: (seconds, nanoseconds). Reading the seconds
 /// latches the nanoseconds for this hart.
 fn monotonic() -> (Word, Word) {
-    let power = addr(V_POWER);
-    let s = load_at(power, POWER_MONO);
-    (s, load_at(power, POWER_MONO_NS))
+    let s = load(V_POWER + POWER_MONO);
+    (s, load(V_POWER + POWER_MONO_NS))
 }
 
 /// Note an event from `source` (an interrupt's source number) at this
@@ -151,9 +150,11 @@ fn draw(p: &mut Pool, out: &mut [u8]) {
     p.key = next;
 }
 
-/// 32 random bits, for the random() call: four bytes of a batch drawn
-/// ahead, so most calls cost no ChaCha20 block.
-pub fn u32() -> u32 {
+/// 32 random bits, for the random() call (syscall.tst): four bytes of a batch
+/// drawn ahead, so most calls cost no ChaCha20 block. The Tryst has them as a
+/// word from 0 to 2^32 - 1, as the translated code holds every u32.
+#[unsafe(no_mangle)]
+pub extern "C" fn rk_random_u32() -> u32 {
     let p = pool();
     if p.left < 4 || monotonic().0 >= p.reseed_at {
         let mut batch = [0; BATCH];

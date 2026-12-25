@@ -1,4 +1,4 @@
-"""The kernel's shutdown once init has died (kernel/rust/trykern/src/down.rs,
+"""The kernel's shutdown once init has died (tryst/kernel/down.tst,
 docs/kernel.md, When init dies). init here is made to die as it reaps its
 first child: a sleep that /etc/init names, so that says when."""
 
@@ -7,7 +7,9 @@ import re
 import pytest
 
 from tests.kernel import ROOT, _assemble, bin_disk, run_image
-from tools.fs import Filesystem, L
+from tests.kernel import run as run_kernel
+from tests.test_spawnw import program
+from tools.fs import Filesystem, L, program_file
 
 PANIC = "j     init$tryst_panic"
 FAULT = "lw    t0, 0(zero)  # nothing is there"
@@ -135,6 +137,74 @@ def test_no_program_starts_and_one_that_stays_is_killed(panics, after):
     assert console.endswith(OFF)
 
 
+def test_a_program_of_inits_own_gets_its_round(panics):
+    # respawn, which SIGTERM does not end, is refused ten times a second for all of
+    # the second round, 39 times, the first having nobody to wait for.
+    console, _ = run(panics, "", etc="pipe\n/bin/respawn\n", after=2_000_000)
+    assert 30 < console.count("respawn: not allowed\n") < 55, console
+    assert console.endswith(OFF)
+
+
+def test_a_server_that_waits_for_anothers_answer_is_not_done():
+    # Nobody is ready: one server's call is held by the other, which is in receive
+    # until its alarm, as a disk's server is until its interrupt.
+    init = f"""
+        .gp   USER_GP
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        li    a0, SYS_SPAWN
+        li    a1, 2
+        sys
+        csrr  a1, time
+        li    t0, 200000
+        add   a1, a1, t0
+        li    a2, 0                  # the time's high word
+        li    a0, SYS_SLEEP
+        sys
+        {FAULT}
+"""
+    asks = """
+        .gp   USER_GP
+        li    a0, SYS_CALL
+        li    a1, 1
+        li    a2, 1
+        li    a3, 0
+        sys
+        li    a0, SYS_PUTS
+        la    a1, 2f
+        sys
+1:      li    a0, SYS_RECEIVE
+        sys
+        j     1b
+2:      .string "answered\\n"
+"""
+    answers = """
+        .gp   USER_GP
+        li    a0, SYS_RECEIVE
+        sys
+        mv    s0, a0
+        csrr  a1, time
+        li    t0, 1000000
+        add   a1, a1, t0
+        li    a2, 0                  # the time's high word
+        li    a3, ALARM_NOTICE
+        li    a0, SYS_ALARM
+        sys
+1:      li    a0, SYS_RECEIVE        # init's end is told too
+        sys
+        li    t0, NOTE_ALARM
+        bne   a1, t0, 1b
+        li    a0, SYS_REPLY
+        mv    a1, s0
+        li    a2, 0
+        sys
+        j     1b
+"""
+    console = run_kernel(init, answers, asks).console
+    assert console.endswith(DOWN + "answered\n" + OFF), console
+
+
 def test_a_server_finishes_what_it_was_asked_first():
     # Two million turns for its first call: init dies, and the caller with
     # it, during them.
@@ -175,6 +245,89 @@ def test_a_server_that_never_rests_does_not_keep_the_machine_on():
 """
     console, _ = run(dying(PANIC, pipe), "ls | ls\n", after=2_000_000)
     assert console.endswith(BUSY)
+
+
+def test_a_program_whose_parent_has_ended_goes_in_the_first_round(panics):
+    # The sleep is nobody's once sh has ended, and not init's: it goes before the
+    # shell does, which init started.
+    console, _ = run(panics, "sh -c 'sleep 60000000 & ps'\n", etc="pipe\n")
+    killed = re.findall(r"process (\d+) killed\n", console)
+    assert len(killed) == 2 and int(killed[0]) > int(killed[1]), console
+
+
+def test_no_stage_waits_for_a_program_that_has_ended():
+    # The sleep init was waiting for is a zombie, and the shell ends when asked: so
+    # there is only the last stage to wait for, which a dot every fifth of it counts.
+    pipe = """
+        li    a0, SYS_REGISTER
+        la    a1, 3f
+        li    a2, PIPE_PROTOCOL
+        sys
+1:      csrr  a1, time
+        li    t0, DOWN_WAIT / 5
+        add   a1, a1, t0
+        li    a2, 0                  # the time's high word
+        li    a0, SYS_SLEEP
+        sys
+        li    a0, SYS_PUTC
+        li    a1, '.'
+        sys
+        j     1b
+3:      .string "pipe"
+"""
+    console, _ = run(dying(PANIC, pipe), "", after=2_000_000)
+    assert console.endswith(BUSY)
+    assert 4 <= console.count(".") <= 6, console
+
+
+def test_a_program_asleep_in_receive_is_no_server():
+    # It blocks SIGTERM, so the machine stays on for its rounds, though nothing is
+    # ready and nobody left is asleep in anything but receive.
+    child = f"""
+        li    a0, SYS_SIGMASK
+        li    a1, SIG_BLOCK
+        li    a2, {2 ** L["SIGTERM"]}
+        sys
+1:      li    a0, SYS_RECEIVE
+        sys
+        j     1b
+"""
+    trytes = list(program_file(program(child)))
+    init = f"""
+        .gp   USER_GP
+        li    a0, SYS_WINDOW
+        li    a1, 0
+        sys
+        la    a0, file
+        li    a1, V_BLOCK - 9841
+        li    a2, {len(trytes)}
+        call  copy
+        li    a0, SYS_SPAWNW
+        li    a1, 0
+        li    a2, FOR_SELF
+        li    a3, 0
+        li    a4, 0
+        li    a5, KEEP_ID
+        sys
+        csrr  a1, time
+        li    t0, 100000
+        add   a1, a1, t0
+        li    a2, 0
+        li    a0, SYS_SLEEP
+        sys
+        {FAULT}
+copy:   lt    t0, 0(a0)
+        st    t0, 0(a1)
+        addi  a0, a0, 1
+        addi  a1, a1, 1
+        addi  a2, a2, -1
+        bnez  a2, copy
+        ret
+file:   .tryte {", ".join(map(str, trytes))}
+"""
+    console = run_kernel(init).console
+    assert "trylobite: process 1 killed\n" in console, console
+    assert console.endswith(OFF)
 
 
 def test_the_file_server_may_be_gone_too(panics):

@@ -131,7 +131,7 @@ pub fn interrupts() {
         }
         disarm(src);
         // When it came is a little randomness.
-        // SAFETY: the Rust's (random.rs), under the kernel lock.
+        // SAFETY: kernel/rust/trykern/src/random.rs's, under the kernel lock.
         unsafe { rk_random_event(src) };
         let driver = kdata::driver(src);
         if driver != 0 {

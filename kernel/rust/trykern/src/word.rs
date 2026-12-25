@@ -8,10 +8,6 @@ pub type Word = i64;
 unsafe extern "C" {
     #[link_name = "detrytus.lw"]
     fn lw(p: *const u8) -> Word;
-    #[link_name = "detrytus.lw32"]
-    fn lw32(p: *const u8) -> i32;
-    #[link_name = "detrytus.sw"]
-    fn sw(p: *mut u8, w: Word);
     #[link_name = "detrytus.csrr"]
     fn csrr(csr: i32) -> Word;
 }
@@ -20,51 +16,21 @@ unsafe extern "C" {
 /// entropy source).
 const CSR_ENTROPY: i32 = -2187;
 
-/// The kernel address a word holds, as a pointer. Every kernel address
-/// is within ±2^31 (include/layout.s, MEM_MAX), so the i32 keeps it.
-pub fn addr(w: Word) -> *mut u8 {
-    w as i32 as isize as *mut u8
-}
-
-/// `off` trytes on from `p`.
-#[inline(always)]
-pub fn offset(p: *const u8, off: Word) -> *mut u8 {
-    p.wrapping_offset(off as isize).cast_mut()
-}
-
-/// The word at `p`, which must be aligned.
-pub fn load(p: *const u8) -> Word {
-    unsafe { lw(p) }
-}
-
-/// The word `off` trytes from `p`, which must fit an i32 (a state, a
-/// small count): one instruction fewer than the four that split a word.
-pub fn load_small_at(p: *const u8, off: Word) -> i32 {
-    unsafe { lw32(offset(p, off)) }
-}
-
-/// Store `w` in the word at `p`, which must be aligned.
-pub fn store(p: *mut u8, w: Word) {
-    unsafe { sw(p, w) }
-}
-
-/// The word `off` trytes from `p`.
-pub fn load_at(p: *const u8, off: Word) -> Word {
-    load(offset(p, off))
-}
-
-/// Store `w` in the word `off` trytes from `p`.
-pub fn store_at(p: *mut u8, off: Word, w: Word) {
-    store(offset(p, off), w)
+/// The word at kernel address `at`, which must be aligned. Every kernel
+/// address is within ±2^31 (include/layout.s, MEM_MAX), so an i32 keeps it.
+pub fn load(at: Word) -> Word {
+    // SAFETY: the caller's address is of a word of the kernel's or a device's.
+    unsafe { lw(at as i32 as isize as *const u8) }
 }
 
 /// The CSR numbered `n` (detrytus isa.md 8.2).
 pub fn csr(n: i32) -> Word {
+    // SAFETY: reading a CSR changes no memory.
     unsafe { csrr(n) }
 }
 
 /// A random word from the hardware, every value as likely as any other
 /// (unless the machine runs with a fixed seed, `detrytus run --seed`).
 pub fn entropy() -> Word {
-    unsafe { csrr(CSR_ENTROPY) }
+    csr(CSR_ENTROPY)
 }

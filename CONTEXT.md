@@ -158,7 +158,7 @@ domain term or changes what one means updates this list.
   `&io::Error`, or a format value of `io::form` such as `Pad0`
   (`io::Piece`, docs/rust-subset.md, Printing).
 - **Process record**: a slot's words, at the `PCB_` offsets in
-  `include/layout.s` (`kernel/rust/trykern/src/proc.rs`).
+  `include/layout.s` (`Proc`, `tryst/kernel/proc.tst`).
 - **Program directory**: a program's directory in `bin/` or `sbin/`,
   named as the program is on the disk, with its main file (`main.rs`, or
   `main.tst`, which wins)

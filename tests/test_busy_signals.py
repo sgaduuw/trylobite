@@ -373,6 +373,20 @@ def test_a_busy_thread_that_gives_a_signal_up_wakes_a_sleeper(harts):
     ]
 
 
+@pytest.mark.parametrize("harts", [3])
+def test_a_busy_thread_does_not_go_to_sleep_on_a_signal(harts):
+    # A makes a call that would sleep, with the signal waiting and not yet taken: it
+    # gets E_INTR and runs the handler, where sleeping it would never hear of it.
+    recv = "\n        li    a0, SYS_RECV\n        sys\n        sw    a0, k_cres"
+    got = said(run_kernel(INIT, client(CALL_AND_SPIN + recv), harts=harts))
+    alarm, got[4] = got[4], 0
+    assert 0 < notice("NOTE_ALARM", 0) - alarm < L["NPROC"], got
+    assert got == [
+        *(1, 1, 2, L["KILL_CAUGHT"], 0),
+        *(0, 1000 + L["E_INTR"] * 100 + 12),
+    ]
+
+
 def test_blocking_again_tells_no_server_again():
     # One notice per signal. The first thread already blocks the signal,
     # so the kill tells the server holding the second thread's call; the

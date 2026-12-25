@@ -17,6 +17,8 @@ pub extern static run_at: Word;
 pub extern static nsleep: Word;
 pub extern static sleep_at: Word;
 pub extern static irq_armed: Word;
+pub extern static clock_secs: Word;
+pub extern static clock_us: Word;
 pub extern static down: Word;
 pub extern static down_at: Word;
 pub extern static down_ath: Word;

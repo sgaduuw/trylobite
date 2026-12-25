@@ -50,8 +50,7 @@ kputs:
 2:      jalr  zero, 0(t4)
 
 # kputs_upto: print the string at a0, at most a1 (> 0) trytes of it, as
-# kputs does; a0 = 1 if it ended with its 0, else 0 (puts, syscall.rs, and
-# tryst/kernel/console.tst).
+# kputs does; a0 = 1 if it ended with its 0, else 0 (console.tst).
 kputs_upto:
         mv    t4, ra
         add   a1, a1, a0               # a1: just past the last

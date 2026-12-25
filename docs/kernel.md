@@ -145,8 +145,8 @@ virtual address = physical + `DMAP`: mid entries −16 to −1 of every
 address space are mid-level superpages (3⁸ = 6,561 pages each) of
 physical pages centred on 0, 3⁸, … 15·3⁸. That reaches page 101,695
 (`MEM_MAX`), about 2 × 10⁹ trytes. detrytus allows far more RAM, up to
-page 193,710,244, but the direct map is kept within ±2³¹ so that a
-kernel written in Rust can point at any of it (detrytus' Rust
+page 193,710,244, but the direct map is kept within ±2³¹ so that the
+kernel's Rust can point at any of it (detrytus' Rust
 pointers are signed 32-bit addresses), and the rest stays out of reach
 and goes unused (a 32-bit Linux's "high memory" problem). Using it
 would take mapping it in on demand rather than all the time.
@@ -1790,7 +1790,7 @@ Then, once any single-user shell is done:
 **When init dies**, by a fault or a panic (it says `init: panic`, then
 faults with cause 5, a breakpoint), nobody starts it again, nor anything
 else that ends, so the kernel stops the machine in order
-(`kernel/rust/trykern/src/down.rs`). It says `init has died, shutting
+(`tryst/kernel/down.tst`). It says `init has died, shutting
 down`, refuses to start any program (`E_PERM`), and then:
 
 1. sends `SIGTERM` to the programs that init did not start itself, such as
@@ -2581,72 +2581,28 @@ is started again (`svctl restart`).
 What decides all this without I/O, the lines, the stamp, the rules and
 the rotation, is `crates/trylog`, with host tests (`cargo test` there).
 
-## Rust in the kernel
-
-The kernel was moved from assembly to Rust a subsystem at a time,
-with every test passing at each step; what stays assembly is the
-machine's edge (entry, the trap entry and exit, `schedule` and `idle`,
-the lock, the console, page tables and data). The Rust part is one
-crate, [`kernel/rust/trykern`](../kernel/rust/trykern), a module per
-subsystem: `syscall` (the dispatch, a table of every call's routine,
-and the small calls `putc`, `puts`, `getpid`, `hart`, `yield` and
-`exit`, and the clock's), `down` (the shutdown once init has died) and
-`random` (the entropy pool, above), with `console` (the kernel's messages,
-through kernel/console.s), `mem` (where a process's address is in the
-kernel), `proc` (a process's record), `kdata` (the kernel's globals) and
-`word` under them. `make kernel` (`tools/kernel.py`) builds
-it with cargo for detrytus' Rust target and translates it with `detrytus
-ll` (detrytus docs/rust.md) into `kernel/trykern.s`, which
-`include/kernel.s` includes: its code in the kernel's code page, its
-data after the kernel's own data. It is a build product, not kept in
-the repository; the tests build it before they start.
-
-Three things make kernel Rust different from a program's:
-
-- **Its addresses are below 0.** The kernel runs near −423,000, its
-  devices from page −9 to −1 and the direct map from `DMAP`, all within
-  ±2³¹; `ll --signed-pointers` makes Rust's pointers signed addresses
-  that reach them.
-- **It works in words.** Saved registers, records, page-table entries
-  and system-call arguments are 27-trit words, which Rust has no type
-  for. A word is an `i64` on the Rust side, read and written with
-  detrytus' `lw` and `sw` builtins (`word.rs`); records are reached by
-  their `PCB_` offsets, which stay defined in `include/layout.s`, and
-  every number comes from that file (trystd's `build.rs`).
-- **It has no `main`.** The assembly calls functions named `rk_*`, which
-  are the roots `ll` keeps with what they reach. The system-call trap
-  passes the caller's record to `rk_syscall`, `mv a0, s0; call
-  rk_syscall`, and the Rust leaves the result in the record for
-  `resume` to return; its own result says whether to resume, schedule
-  or release the caller.
-  Rust keeps `s0` to `s8`, `gp` and `tp`, so the kernel's registers
-  survive, and calls the assembly routines it still needs, such as
-  `kputs`, by name. A panic ends in `abort` (`kernel/rt.s`), a
-  kernel panic.
-
-Rust costs room: `info.s`'s two calls were about 180 trytes of
-assembly and became about 3,100 of Rust, mostly 64-bit arithmetic on words
-done 32 bits at a time (the 64-bit division and multiplication helpers
-among them, which later modules share). The kernel's code grew from
-about 5,900 trytes to 9,000; it has `NKCODE` (6) pages, 118,098 trytes,
-and `include/kernel.s` checks that it fits (`make kernel` says how
-much is left). Speed and size are
-left for a pass after the port.
-
 ## Tryst in the kernel
 
-The Rust is on its way to Tryst, detrytus' own language, a module at a time
+The kernel is written in Tryst, detrytus' own language, but for the machine's
+edge, which is assembly (entry, the trap entry and exit, `schedule` and `idle`,
+the lock, the console, page tables and data), and the entropy pool, which is
+Rust (below). It was assembly first, then Rust, and was ported from that a module
+at a time
 ([The scheduler in Tryst](decisions/2026-12-24-the-scheduler-in-tryst.md),
 [Harts, info, boot and devices](decisions/2026-12-25-harts-info-boot-and-devices-in-tryst.md),
 [Names, process info, jobs and wait](decisions/2026-12-25-names-procinfo-jobs-and-wait-in-tryst.md),
 [Messages and descriptors](decisions/2026-12-25-messages-and-descriptors-in-tryst.md),
 [Signals and threads](decisions/2026-12-25-signals-and-threads-in-tryst.md),
-[Memory, spawning and users](decisions/2026-12-25-memory-spawning-and-users-in-tryst.md)).
-[`tryst/kernel`](../tryst/kernel) has what has moved: `sched` (which process
+[Memory, spawning and users](decisions/2026-12-25-memory-spawning-and-users-in-tryst.md),
+[The dispatch and the shutdown](decisions/2026-12-25-the-dispatch-and-the-shutdown-in-tryst.md)).
+Its modules are in [`tryst/kernel`](../tryst/kernel): `syscall` (which routine
+each system call goes to, and the small calls `putc`, `getpid`, `hart`, `yield`,
+`exit`, `random` and the clocks'), `sched` (which process
 runs next, the sleepers and alarms the clock wakes, the load averages, and
 what to do when nobody is ready), `harts` (starting harts, hot-plug, waking an
 idle one), `devices` (`drive`, `arm` and device interrupts), `info` (the
-`log`, `info` and `hartinfo` calls), `boot` (the boot report), `names`
+`log`, `info` and `hartinfo` calls), `boot` (the boot report), `down` (the
+shutdown once init has died), `names`
 (`register` and `lookup`), `procinfo` (`proc`, `name`, `sleep`, `alarm`),
 `wait` (`wait`, `waitpid`, `kill`, and releasing and burying a process) and `jobs` (process
 groups: `setpgrp`, `getpgrp`, `killpg`, `orphaned`, and telling a parent of a
@@ -2659,21 +2615,45 @@ threads, and `futex`), `pages` (the page allocator, and the images the build
 loaded), `space` (address spaces: `window`, `brk`, `phys`, the stack's growth
 and page faults), `spawn` (`spawn`, `spawnw`, `spawnas`, `loadw`, `environ`)
 and `cred` (users: `getcred`, `setuid`, `setgid`, `setgroups`, and who may
-signal whom), over `console` (the kernel's messages), `mem`
+signal whom), over `console` (the kernel's messages, `puts` and `conout`), `mem`
 (where a process's address is in the kernel), `proc` (a process's
 record), `kdata` (the kernel's globals) and `word` (words in memory, and
-the clock), of which the Rust keeps its own while it is there.
+the clock).
 `tools/kernel.py --tryst` builds it into `kernel/kernel-tryst.s`, a
 section of the kernel's code whose names start with `k$`.
 
-`lib.tst` holds its entries, the only names the assembly (`k$pick` in
-`kernel/sched.s`) and the Rust (`tryst.rs` declares its own) call.
-A Tryst word is one register and a Rust `i64` two, so what crosses is a
-record's address or a number from 0 to 2^31 - 1. A Tryst `false` is -1,
-which the Rust would take for true, and a time stays in the record. A panic
+`lib.tst` holds its entries, the only names the assembly calls (`k$pick` in
+`kernel/sched.s`). A record crosses as its address, and a yes or no as 1 or 0,
+since a Tryst `false` is -1. The system-call trap passes the caller's record to
+`k$on_syscall` (`kernel/syscall.s`): the call's routine leaves its result in the
+record for `resume` to return, and what comes back says whether to resume,
+schedule or release the caller. A panic
 says `trylobite: panic in the kernel: ` and what failed, and halts.
 
 The build checks the stack. The kernel has one, for the hart that holds the
 lock, at the top of the page its data is on, so a chain of calls too deep
-would write over the data rather than fault. `tools/kernel.py` walks the calls of both parts together and
-fails if the deepest could take more than there is.
+would write over the data rather than fault. `tools/kernel.py` walks the calls
+of the Tryst and the Rust together and fails if the deepest could take more than
+there is.
+
+## Rust in the kernel
+
+One part stays Rust, the entropy pool (Random numbers, above): it stands on
+vetted cryptography, the RustCrypto crates' ChaCha20 and SHA-256, and there is
+none of our own. It is the crate
+[`kernel/rust/trykern`](../kernel/rust/trykern): `random`, over `word`, which
+reads the machine's words. `make kernel` (`tools/kernel.py`) builds
+it with cargo for detrytus' Rust target and translates it with `detrytus
+ll` (detrytus docs/rust.md) into `kernel/trykern.s`, which
+`include/kernel.s` includes: its code in the kernel's code pages, its
+data after the kernel's own data. It is a build product, not kept in
+the repository; the tests build it before they start.
+
+Its two functions named `rk_*` are the roots `ll` keeps with what they reach. The
+Tryst calls them, under the kernel lock: `rk_random_event(source)` notes an
+interrupt, and `rk_random_u32()` gives 32 random bits. A Rust `i64` is two
+registers and a Tryst word one, and the Rust holds an `i32` or `u32` as its unsigned
+value, so only a number from 0 to 2^31 - 1 goes in, and one from 0 to 2^32 - 1
+comes out. The kernel's addresses are below 0, all within ±2³¹, which
+`ll --signed-pointers` makes Rust's pointers reach. A panic ends in `abort`
+(`kernel/rt.s`), a kernel panic.

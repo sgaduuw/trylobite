@@ -347,7 +347,7 @@ and `derive-debug` is held at its baseline like the others.
   file, not on a `mod` declaration in another).
 - **ABI-forced positions.** Where an interface the subset does not
   control fixes the integer type, `int-binary` is not counted: items in
-  `extern` blocks (`#[link_name]` declarations, the `lw32` builtin),
+  `extern` blocks (`#[link_name]` declarations of the machine's builtins),
   `extern "C" fn` signatures (not their bodies), `extern` function
   pointer types, and the arguments of `#[repr(...)]`. Convert to a
   subset type at once.
@@ -355,11 +355,12 @@ and `derive-debug` is held at its baseline like the others.
   The `extern "C" fn` exemption is wider than the design's ABI call: it
   covers any `extern "C" fn` definition, including the ones trylobite
   defines for its own assembly to call, whose integer types trylobite
-  chose. These 4 definitions have an `i32` in their signatures that no
+  chose. These 4 definitions have an `i32` or a `u32` in their signatures that no
   rule counts; they are review items for the kernel and `trystd`
   migration PRs:
 
-  - `kernel/rust/trykern/src/random.rs`: `rk_random_event`; `syscall.rs`: `rk_syscall`;
+  - `kernel/rust/trykern/src/random.rs`: `rk_random_event`, which has an `i32`, and
+    `rk_random_u32`, which gives a `u32`;
   - `crates/trystd/src/lib.rs`: `main` in the `main!` macro;
     `crates/trystd/src/signal.rs`: `entry`.
 

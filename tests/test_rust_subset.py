@@ -313,7 +313,7 @@ def test_the_document_names_every_i32_signature():
         m[1]
         for f in (subset.ROOT / "kernel/rust/trykern/src").glob("*.rs")
         for m in re.finditer(r'extern "C" fn (\w+)\(([^{;]*?)\{', f.read_text())
-        if "i32" in m[2]
+        if re.search(r"\b[iu]32\b", m[2])
     }
     assert {name for name in found if f"`{name}`" not in doc} == set()
     said = int(re.search(r"These (\d+) definitions", doc)[1])

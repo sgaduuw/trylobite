@@ -122,25 +122,25 @@ def test_the_kernel_fits_its_stack():
         text, kernel.entries(text), kernel.ASSEMBLY, kernel.BOUNDS, "the kernel"
     )
     assert 1000 < most <= kernel.stack_budget() < 2187
-    assert chain[0] == "rk_syscall"
+    assert chain[0] == "k$on_syscall" and "rk_random_u32" in chain
 
 
 def test_a_kernel_that_could_outgrow_its_stack_fails_the_build():
     over = kernel.stack_budget() + 1
     with pytest.raises(
-        BuildError, match=f"may take {over} trytes of stack.*rk_syscall"
+        BuildError, match=f"may take {over} trytes of stack.*k\\$on_syscall"
     ):
-        kernel.check_stack(rust("rk_syscall", over))
-    assert kernel.check_stack(rust("rk_syscall", over - 1)) == over - 1
+        kernel.check_stack(tryst("k$on_syscall", over))
+    assert kernel.check_stack(tryst("k$on_syscall", over - 1)) == over - 1
 
 
 def test_the_entries_are_what_the_assembly_calls_not_what_it_mentions():
-    text = rust("rk_syscall", 3) + rust("rk_unheard_of", 9)
-    assert kernel.entries(text) == ["rk_syscall"]
+    text = tryst("k$on_syscall", 3) + tryst("k$unheard_of", 9)
+    assert kernel.entries(text) == ["k$on_syscall"]
 
 
 def test_a_function_whose_address_is_taken_by_la_is_counted_or_refused():
-    # A table of other functions, as the kernel's CALLS, must not hide it.
+    # A table of other functions must not hide it.
     text = (
         rust("rk_syscall", 3, "la    a1, x4deep", "call  x5apply")
         + rust("x5apply", 3, "jalr  ra, 0(a1)")

@@ -1,7 +1,7 @@
 """How much stack compiled code can take: a walk of the frames and calls in
 the assembly that `detrytus tryst` and `detrytus ll` write. tools/server.py
 checks a server's section with it, and tools/kernel.py the kernel's, whose
-Rust and Tryst call each other and so are walked as one text."""
+Tryst calls its Rust, so the two are walked as one text."""
 
 from __future__ import annotations
 

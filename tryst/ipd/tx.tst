@@ -22,7 +22,7 @@
 // How each sleeps. The sender, with nothing queued, sleeps in `receive`
 // and the server's thread wakes it with a notice (`notify`): the kernel
 // powers the machine off only once every thread left is asleep in
-// `receive` (rk_down_idle), so a sender asleep anywhere else would keep
+// `receive` (down.tst, idle), so a sender asleep anywhere else would keep
 // it on. A notice sent before the sender receives waits for it, so the
 // wake cannot be lost. The server's thread, with every slot queued, sleeps
 // on `head` in a futex: the sender is then always in a send, which the

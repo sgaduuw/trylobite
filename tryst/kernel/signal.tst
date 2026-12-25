@@ -417,8 +417,8 @@ pub fn unpark(q: Proc) {
     }
 }
 
-// Thread `t` has just gone to sleep in a system call with PCB_SIGNOTE set (the
-// Rust's rk_syscall, and ipc.tst's pass): if a signal it lets in waits, and the
+// Thread `t` has just gone to sleep in a system call with PCB_SIGNOTE set
+// (syscall.tst, and ipc.tst's pass): if a signal it lets in waits, and the
 // sleep is one a signal may cut short, wake it with E_INTR, so it takes the signal
 // rather than sleeping on with it.
 pub fn interrupt_sleeper(t: Proc) {

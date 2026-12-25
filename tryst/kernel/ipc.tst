@@ -446,7 +446,7 @@ pub fn pass(p: Proc) -> Word {
     c.set(PCB_A5, p.get(PCB_A4));
     call(c);
     // Queued now, as a call is: a caught signal that waits cuts it short, as it
-    // would have one made just now (the Rust's rk_syscall). Nothing of it has
+    // would have one made just now (syscall.tst). Nothing of it has
     // happened at `to` yet.
     if c.get(PCB_SIGNOTE) != 0 {
         signal::interrupt_sleeper(c);

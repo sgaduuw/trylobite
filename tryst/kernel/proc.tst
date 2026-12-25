@@ -43,7 +43,7 @@ pub struct Proc {
 }
 
 impl Proc {
-    // The record at address `at`, which kernel/*.s and the Rust hand over.
+    // The record at address `at`, which kernel/*.s hands over.
     pub fn at(at: Word) -> Proc {
         debug_assert(at >= kdata::procs_at() && at < Proc::end());
         debug_assert((at - kdata::procs_at()) % PCB_SIZE == 0);

@@ -1,20 +1,11 @@
 //! The Rust part of the trylobite kernel (docs/kernel.md, "Rust in the
-//! kernel"). The assembly kernel calls the functions named `rk_*`; they
-//! work on its data in place, through words (word.rs), and call back into
-//! it where a routine is still assembly. One module per subsystem, as the
-//! assembly has one file per subsystem; a module replaces its file's
-//! routines as the port goes on.
+//! kernel"): the entropy pool, over vetted cryptography. The rest of the
+//! kernel is Tryst (tryst/kernel) and assembly. Tryst calls the functions
+//! named `rk_*`, under the kernel lock.
 
 #![no_std]
 
-mod console;
-mod down;
-mod kdata;
-mod mem;
-mod proc;
 mod random;
-mod syscall;
-mod tryst;
 mod word;
 
 /// Every `.equ` of include/layout.s that needs no build's names, each
@@ -30,5 +21,6 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
         /// kernel/rt.s: a Rust panic is a kernel panic.
         fn abort() -> !;
     }
+    // SAFETY: it ends the machine, and touches no Rust value.
     unsafe { abort() }
 }
