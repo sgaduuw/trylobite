@@ -45,7 +45,7 @@ def test_init_starts_the_servers_before_the_shell_and_ends_after_it():
     assert "$ ls\nbin/\ndev/\nsbin/\n$ exit\n" in result.console
     lines = result.console.splitlines()
     assert lines[-3:-1] == [
-        "trylobite: process 7 exited with code 0",  # the shell,
+        "trylobite: process 8 exited with code 0",  # the shell,
         "trylobite: process 0 exited with code 0",  # then init
     ]
     # Only the boot lines (tests/test_boot.py): nothing went wrong.
@@ -633,7 +633,7 @@ def test_init_reaps_every_server_that_ends_and_the_shell():
 2:      addi  s0, s0, 1
         li    t0, 40
         blt   s0, t0, 1b
-        li    t0, 8                    # init, six servers and this shell
+        li    t0, 9                    # init, six servers, ipd's sender, this shell
         bne   s1, t0, 3f
         {puts(92)}
 3:
@@ -641,7 +641,7 @@ def test_init_reaps_every_server_that_ends_and_the_shell():
     shell = killing_shell("disk", 2, after=scan)
     shell += """
 91:     .string "a zombie\\n"
-92:     .string "eight processes\\n"
+92:     .string "nine processes\\n"
 """
     image = build_with({"INIT_PIPED": 10, "INIT_SH": 11}, pipe, shell)
     result = run_image(image, disk=bin_disk())
@@ -651,7 +651,7 @@ def test_init_reaps_every_server_that_ends_and_the_shell():
         "init: disk ended, starting it again",
     ]
     assert "a zombie\n" not in result.console
-    assert "eight processes\n" in result.console
+    assert "nine processes\n" in result.console
 
 
 def test_what_is_done_or_given_up_on_stays_so_when_a_server_ends():

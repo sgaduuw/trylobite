@@ -234,9 +234,9 @@ def test_the_shell_waits_at_its_prompt_for_what_is_typed():
     assert after_boot(out).startswith(
         "$ hello\n"
         "hello from a balanced-ternary machine\n"
-        "trylobite: process 8 exited with code 0\n"
+        "trylobite: process 9 exited with code 0\n"
         "$ exit\n"
-        "trylobite: process 7 exited with code 0\n"
+        "trylobite: process 8 exited with code 0\n"
         "trylobite: process 0 exited with code 0\n"
     ), out
 

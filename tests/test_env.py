@@ -112,7 +112,7 @@ def test_status_and_process_number(shell):
     assert out == (
         "$ fail\nsh: exit 3\n$ echo $?\n3\n"
         "$ nope\nsh: no such program: nope\n$ echo $?\n127\n"
-        "$ echo $? $$\n0 7\n"
+        "$ echo $? $$\n0 8\n"
         "$ cd /nowhere\nsh: /nowhere: no such file or directory\n$ echo $?\n1\n$ \n"
     )
 

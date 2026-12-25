@@ -81,7 +81,7 @@ def run(session: Session, shell) -> None:
         max_steps=3_000_000_000,
     )
     assert result.exit_code == 0, result.console
-    got = result.after_boot.split("trylobite: process 7 exited")[0]
+    got = result.after_boot.split("trylobite: process 8 exited")[0]
     want = "".join(session.expected) + "$ \n"
     if got != want:
         lines = zip(got.splitlines(), want.splitlines(), strict=False)

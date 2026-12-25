@@ -28,21 +28,22 @@ def session(shell, typed: str, disk=None, max_steps=None):
 
 
 def test_a_session_runs_programs_and_reports_how_they_ended(shell):
-    # Init is process 0; 1 to 4 are the console, pipe, disk and file
-    # servers, which it starts first, and 5 is the shell.
+    # Init is process 0; 1 to 6 are the console, disk, file, pipe, network
+    # and IP servers, which it starts first, 7 is the IP server's sender
+    # thread, and 8 is the shell.
     result = session(shell, "hello\nfail\nnope\nexit 0\n")
     transcript, _ = result.after_boot.rsplit(" timer interrupts", 1)
     assert transcript.rsplit(" ", 1)[0] == (
         "$ hello\n"
         "hello from a balanced-ternary machine\n"
-        "trylobite: process 8 exited with code 0\n"
+        "trylobite: process 9 exited with code 0\n"
         "$ fail\n"
-        "trylobite: process 9 exited with code 3\n"
+        "trylobite: process 10 exited with code 3\n"
         "sh: exit 3\n"
         "$ nope\n"
         "sh: no such program: nope\n"
         "$ exit 0\n"
-        "trylobite: process 7 exited with code 0\n"
+        "trylobite: process 8 exited with code 0\n"
         "trylobite: process 0 exited with code 0\n"
         "trylobite: all processes exited after"
     )
@@ -50,7 +51,7 @@ def test_a_session_runs_programs_and_reports_how_they_ended(shell):
 
 def test_exit_without_a_code_exits_with_the_last_status(shell):
     result = run_image(shell, input="fail\nexit\n", disk=bin_disk())
-    assert result.code_of(7) == 3
+    assert result.code_of(8) == 3
 
 
 def test_backspace_and_delete_erase_what_was_typed(shell):

@@ -51,7 +51,7 @@ def test_uptime_says_time_ticks_processes_and_harts(shell):
     out = said(shell, "uptime\n")
     harts = "1 hart" if kernel.HARTS == 1 else f"{kernel.HARTS} harts"
     assert re.fullmatch(
-        rf"\$ uptime\nup 00:00:\d\d, \d+ ticks, 9 processes, {harts}\n\$ \n", out
+        rf"\$ uptime\nup 00:00:\d\d, \d+ ticks, 10 processes, {harts}\n\$ \n", out
     ), out
 
 
@@ -70,7 +70,7 @@ def test_ps_lists_every_process_by_name(shell):
     rows = [line.split() for line in out.splitlines() if line[:1] == " "]
     assert rows[0] == ["PID", "PPID", "USER", "STATE", "PAGES", "TIME", "NAME"]
     assert {r[2] for r in rows[1:] if r[0] != "PID"} == {"0"}  # no /etc/passwd
-    table = {int(r[0]): (r[1], r[3], r[6]) for r in rows[1:10]}
+    table = {int(r[0]): (r[1], r[3], r[6]) for r in rows[1:11]}
     assert table == {
         0: ("-", "receive", "init"),
         1: ("0", "receive", "consd"),
@@ -79,11 +79,12 @@ def test_ps_lists_every_process_by_name(shell):
         4: ("0", "receive", "piped"),
         5: ("0", "receive", "netd"),
         6: ("0", "receive", "ipd"),
-        7: ("0", "wait", "sh"),
-        8: ("7", "run", "ps"),
+        7: ("-", "receive", "ipd"),  # its sender thread
+        8: ("0", "wait", "sh"),
+        9: ("8", "run", "ps"),
     }
     last = rows[-1]
-    assert [last[1], last[3], last[6]] == ["7", "run", "ps"]  # not /bin/ps
+    assert [last[1], last[3], last[6]] == ["8", "run", "ps"]  # not /bin/ps
 
 
 def test_ps_names_each_process_user(shell):
@@ -234,15 +235,15 @@ def test_top_gives_a_busy_process_its_share_and_a_stopped_one_its_state(shell):
         shell, input=typed, disk=bin_disk(), harts=1, max_steps=60_000_000
     )
     out = result.after_boot
-    rows = re.findall(r"^ +\d+ +7 (\w+) +\d+ +([\d.]+) +\d+ spin$", out, re.M)
+    rows = re.findall(r"^ +\d+ +8 (\w+) +\d+ +([\d.]+) +\d+ spin$", out, re.M)
     assert [r[0] for r in rows] == ["ready", "ready", "stopped", "stopped"], out
     assert 50.0 < float(rows[1][1]) <= 100.0 and rows[3][1] == "0.0", rows
     tasks = re.findall(r"^Tasks:.*$", out, re.M)
     assert tasks[1] == (
-        "Tasks:  10 total,   1 running,   1 ready,   8 waiting,   0 zombie"
+        "Tasks:  11 total,   1 running,   1 ready,   9 waiting,   0 zombie"
     )
     assert tasks[3] == (
-        "Tasks:  10 total,   1 running,   0 ready,   9 waiting,   0 zombie"
+        "Tasks:  11 total,   1 running,   0 ready,  10 waiting,   0 zombie"
     )
 
 
@@ -262,10 +263,10 @@ def test_top_shows_a_screen_each_period(shell):
         # The first screen may come before the shell has gone on to wait for top
         # and consd has dealt with its line: either may still be ready, or
         # running on another hart.
-        tasks = r"Tasks: +9 total, +1 running, +0 ready, +8 waiting, +0 zombie"
+        tasks = r"Tasks: +10 total, +1 running, +0 ready, +9 waiting, +0 zombie"
         if n == 0:
             tasks = (
-                r"Tasks: +9 total, +[123] running, +[012] ready, +[678] waiting, "
+                r"Tasks: +10 total, +[123] running, +[012] ready, +[789] waiting, "
                 r"+0 zombie"
             )
         assert re.fullmatch(tasks, lines[1]), lines[1]
@@ -292,7 +293,7 @@ def test_top_shows_a_screen_each_period(shell):
         table = lines[4 + kernel.HARTS :]
         header = "PID PPID STATE PAGES CPU% TIME NAME"
         assert table[0].split() == header.split()
-        assert re.fullmatch(r" +8 +7 run +\d+ +\d+\.\d +\d+ top", table[9]), table[9]
+        assert re.fullmatch(r" +9 +8 run +\d+ +\d+\.\d +\d+ top", table[10]), table[10]
     assert out.endswith("$ top -n 0\nusage: top [-n COUNT]\nsh: exit 2\n$ \n")
 
 
