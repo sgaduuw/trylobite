@@ -381,12 +381,11 @@ class Phase:
 
     out: Load = field(default_factory=Load)
     began: float = 0.0  # the loop's clock
-    wall: float = 0.0
     cpu: float = 0.0
 
     def start(self, now: float) -> None:
         self.out, self.began = Load(), now
-        self.wall, self.cpu = time.perf_counter(), time.process_time()
+        self.cpu = time.process_time()
 
     def error(self, kind: str, now: float) -> None:
         self.out.errors += 1
@@ -570,7 +569,8 @@ async def drive(
         *(client(port, path, phase, seconds, warm_end, gate) for _ in range(n))
     )
     out = phase.out
-    out.seconds = time.perf_counter() - phase.wall
+    # On the clock the clients stop by, so never short of `seconds`.
+    out.seconds = loop.time() - phase.began
     out.cpu = time.process_time() - phase.cpu
     return out
 
