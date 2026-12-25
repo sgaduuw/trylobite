@@ -8,14 +8,18 @@ import subprocess
 import threading
 import tomllib
 
+import pytest
+
 from tests.kernel import (
     DONE,
     EXIT,
     ROOT,
     TABLE_PAGES,
+    _assemble,
     assemble_file,
     bin_disk,
     build,
+    kernel_with,
     new_disk,
     run,
     run_image,
@@ -67,17 +71,48 @@ def test_the_kernels_tables_do_not_overlap():
     assert at[-1] - 1 + sizes[-1] <= first + TABLE_PAGES * k["PAGE"]
 
 
-def test_too_little_memory_for_the_tables_is_said_and_powers_off():
-    # The process table and its company come after the images; a
-    # machine without room for them stops at once, saying how many it
-    # needs, rather than running off the end of its RAM.
-    symbols = run(DONE).image.symbols
-    need = symbols["P_PROG0"] + symbols["NPROG"] + TABLE_PAGES - 1
-    result = run(DONE, ram_pages=need - 1)
-    assert result.exit_code == symbols["HALT_NOINIT"], result.console
-    assert result.console == (
+@pytest.mark.parametrize("more", [0, 2])
+def test_the_memory_the_kernel_asks_for_is_enough_and_a_page_less_is_not(more):
+    # After the images come the process table and its company, the log's page
+    # and what init takes, with a page for each of its image's above the first
+    # (`more`), not of program 1's four. A machine without room for them stops
+    # at once, saying how many it needs; with exactly that many, init runs.
+    image = _assemble(
+        ["-"],
+        stdin=f"""
+        .equ  NPROG, 2
+        .include "include/kernel.s"
+        .section prog0, P_PROG0 * PAGE, V_USER
+        .org  V_USER + IMAGE_PAGES
+        .word {1 + more}
+        .org  V_USER
+        li    a1, 7
+        {EXIT}
+        .section prog1, (P_PROG0 + 1 + {more}) * PAGE, V_USER
+        .org  V_USER + IMAGE_PAGES
+        .word 4
+""",
+    )
+    k = image.symbols
+    images = k["P_PROG0"] + 1 + more + 4  # and the pages before them
+    need = images - 1 + TABLE_PAGES + 1 + k["PAGES_PER_PROCESS"] + more
+    short = run_image(image, ram_pages=need - 1)
+    assert short.exit_code == k["HALT_NOINIT"], short.console
+    assert short.console == (
         f"trylobite: too little memory: {need - 1} pages of RAM, "
         f"the kernel needs {need}\n"
+    )
+    assert run_image(image, ram_pages=need).code_of(0) == 7
+
+
+def test_an_init_that_cannot_start_is_said_and_powers_off():
+    # On a kernel that is shutting down from the start, where spawn refuses.
+    kernel = kernel_with("data.s", "\ndown:       .word 0", "\ndown:       .word 1")
+    image = build(DONE, kernel=str(kernel))
+    result = run_image(image)
+    assert result.exit_code == image.symbols["HALT_NOINIT"], result.console
+    assert result.console.endswith(
+        "trylobite: starting init\ntrylobite: cannot start init\n"
     )
 
 

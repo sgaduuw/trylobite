@@ -463,8 +463,8 @@ def build(
     (servers/piped/piped.s), and with net the network server
     (servers/netd/netd.s), and with ip the IP server (servers/ipd/ipd.s)
     after it, all of which init starts first. kernel is
-    the file to include for the kernel: a test may give a changed copy of
-    include/kernel.s (tests/test_ipc.py)."""
+    the file to include for the kernel: a test may give a changed copy
+    (kernel_with)."""
     servers = [
         *(["disk"] if files or disk_server else []),
         *(["fs"] if files else []),
@@ -512,6 +512,26 @@ def build(
     image = _assemble(["-"], stdin=source)
     image.ram_pages = ram_pages
     return image
+
+
+def kernel_with(name: str, old: str, new: str) -> Path:
+    """include/kernel.s, but with `new` for `old` in kernel/`name`: a copy
+    in the run's work directory, the kernel for build. Its includes name the
+    repository's files, the changed one excepted."""
+    work = Path(tempfile.mkdtemp(dir=_WORK))
+    text = (ROOT / "kernel" / name).read_text()
+    assert text.count(old) == 1, f"kernel/{name} has changed"
+    (work / name).write_text(text.replace(old, new))
+    include = (ROOT / "include" / "kernel.s").read_text()
+    assert f'.include "../kernel/{name}"' in include, "include/kernel.s has changed"
+
+    def resolved(m: re.Match) -> str:
+        changed = m[1] == f"../kernel/{name}"
+        path = work / name if changed else ROOT / "include" / m[1]
+        return f'.include "{path.resolve()}"'
+
+    (work / "kernel.s").write_text(re.sub(r'\.include "([^"]+)"', resolved, include))
+    return work / "kernel.s"
 
 
 # The kernel's boot report ends with this line, and init in shell.s ends

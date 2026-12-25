@@ -20,7 +20,7 @@ kentry:
         call  k$boot_report            # what it found, before init runs
         mv    a0, s1
         call  k$spawn_init             # init: everything else is its to start
-        beqz  a0, 1f
+        beqz  a0, no_init
         call  k$start_harts
         call  timer_on
         j     pick                     # init, the only process
@@ -53,7 +53,8 @@ timer_on:
 1:      csrw  sie, t0
         ret
 
-1:      la    a0, msg_noinit
+no_init:
+        la    a0, msg_noinit
         call  kputs
         li    a0, HALT_NOINIT
         j     halt

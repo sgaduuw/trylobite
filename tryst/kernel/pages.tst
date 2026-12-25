@@ -17,6 +17,7 @@ use layout::MEM_MAX;
 use layout::NHART;
 use layout::NPROC;
 use layout::PAGE;
+use layout::PAGES_PER_PROCESS;
 use layout::PCB_SIZE;
 use layout::POWER_RAM;
 use layout::P_PROG0;
@@ -50,13 +51,16 @@ pub fn init() {
     let last = image(kdata::nprog() - 1);
     let tables = last.page + last.above + 1;
     let free = tables + (TABLES + PAGE - 1) / PAGE;
-    if free - 1 > ram {
-        // Nothing else could start, so say why and power off with init's code
-        // for not starting (kernel/entry.s).
+    // Boot takes page `free` for the log (kernel/console.s, log_init), and then
+    // what spawn asks for init, which has no arguments for its stack to hold.
+    let need = free + PAGES_PER_PROCESS + image(0).above;
+    if need > ram {
+        // Nothing could start, so say why and power off with init's code for
+        // not starting (kernel/entry.s).
         puts("trylobite: too little memory: ");
         putn(ram);
         puts(" pages of RAM, the kernel needs ");
-        putn(free - 1);
+        putn(need);
         no_start();
     }
     kdata::set_fresh_page(free);
