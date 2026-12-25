@@ -730,7 +730,10 @@ sleep one step, so a wake after the holder's store is never missed.
 Threads asleep on futexes or in `join` with nothing left to wake them
 are a deadlock. trystd's `thread` and `sync` (`spawn`, `JoinHandle`,
 `Mutex`, `Condvar`, `Arc`) are built on these, and `bin/rthreads` counts
-primes in threads on two harts.
+primes in threads on two harts. A Tryst program's are `thread::tst_thread`,
+which starts each thread at the program's `fn thread(arg)` on a stack the
+caller gives (lib/tryst-thread.s), `join` and `me`, and `sync::RawLock`,
+which sleeps with `FUTEX_WAIT_WORD`.
 
 ## Signals
 
