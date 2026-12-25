@@ -65,7 +65,6 @@ impl[T: Copy + Ord] Calls[T] {
     pub fn init(inout self) {
         for p in 0..NPROC {
             self.table[p] = None;
-            self.pids[p] = 0;
         }
         self.held = 0;
     }

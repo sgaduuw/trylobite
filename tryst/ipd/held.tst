@@ -30,7 +30,6 @@ use frame::Piece;
 use frame::TBUF;
 use held::calls::Held;
 use layout::E_FAULT;
-use layout::NPROC;
 use tcp::tcb::State;
 use Server;
 use Time;

@@ -23,6 +23,12 @@ place; a write that put some in holds its call again, in the same place.
 Nothing else changes the list during a walk. `Calls::after` says where the
 walk goes next, so `serve` and `expire` need no copy of the list. A test
 walks a list while answering some of it, and checks each number is seen once.
+That test drives its own copy of the loop: `serve` and `expire` are in
+held.tst, which needs the kernel, so no unit test reaches them, and a review
+found that `i += 1` in place of `after` in `serve` passes every test. A call
+after an answered one would then wait for the next receive, or the next
+alarm. Closing that needs a test that has two held calls become ready in one
+`serve`, which none of the TCP tests sets up yet.
 
 **Measured**, on coruscant with detrytus e096a4c (steps per request, a long
 run less a short one, against main after #408):

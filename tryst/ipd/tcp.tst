@@ -169,7 +169,8 @@ pub struct Tcp {
     // One past the last entry that may be in use: every one from here up
     // is Free. alloc raises it and `lower` brings it down, so that the
     // walks before each receive (serve, earliest, timers) pass over only
-    // the entries in use, as the held-call walks stop at the last held.
+    // the entries in use, as the held-call walks go through only the
+    // callers holding one (Calls.pids).
     pub top: Word,
 }
 
