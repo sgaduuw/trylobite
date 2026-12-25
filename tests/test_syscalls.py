@@ -33,6 +33,12 @@ def test_the_smallest_calls_give_0():
     assert "!0 0 " in result.console and "?" not in result.console, result.console
 
 
+def test_putc_takes_a_whole_word():
+    # Not its low 32 bits, which are an A's.
+    big = run(report(call("SYS_PUTC", 2**32 + ord("A")))).after_boot
+    assert "A" not in big and "0 " in big, big
+
+
 # A thread of process 0, a program of init's image, whose numbers those of its
 # process are not.
 def test_a_threads_process_is_what_getpid_and_exit_name():

@@ -7,6 +7,7 @@
 use cred;
 use desc;
 use devices;
+use down;
 use ipc;
 use jobs;
 use kdata;
@@ -48,9 +49,6 @@ use signal;
 use space;
 use spawn;
 use thread;
-
-extern fn rk_down_begin();
-extern fn rk_down_step();
 
 // Process `pid` if it is a child of process `parent`, ended or not; None is
 // E_NOCHILD.
@@ -193,13 +191,11 @@ pub fn release(p: Proc) {
     space::free(own);
     if own.pid() == 0 && own.get(PCB_HOW) != WAIT_EXITED {
         // Init: nobody can start it again.
-        // SAFETY: the Rust's down.rs, under the kernel lock.
-        unsafe { rk_down_begin() }
+        down::begin();
     }
     bury(own);
     // If init has died: this may be the one the shutdown waits for.
-    // SAFETY: as rk_down_begin's.
-    unsafe { rk_down_step() }
+    down::step(false);
 }
 
 // Process `p` has ended, after every thread of it, and its pages are free
@@ -235,7 +231,7 @@ fn bury(p: Proc) {
 
 // The children of `p`, which has ended, have no parent now, and its threads
 // that nobody joined are free. Once init has died its children stay as they
-// are: the Rust's down.rs asks which were its own.
+// are: down.tst asks which were its own.
 fn leave(p: Proc) {
     let pid = p.pid();
     let keep = pid == 0 && kdata::down() != 0;

@@ -67,7 +67,7 @@ load_avg:   .words 3                   # load averages, LOAD_ONE a process (sche
 next_load:  .word 0                    # when the next sample is due, low word
 next_loadh: .word 0                    # and high
 down:       .word 0                    # 0, or how far shutting down has come once
-                                       # init has died (down.rs),
+                                       # init has died (down.tst),
 down_at:    .word 0                    # and when it goes on at the latest, low word
 down_ath:   .word 0                    # and high
 
@@ -80,8 +80,6 @@ numbuf_end:
         .equ  kstack_top, P_KDATA * PAGE + 9843 - KOFF   # top of the data page
 
 kversion:     .string "0.1.0"         # pyproject.toml's version (tests/test_boot.py)
-msg_proc:     .string "trylobite: process "
-msg_exited:   .string " exited with code "
 msg_fault:    .string "trylobite: process "
 msg_cause:    .string " faulted, cause "
 msg_at:       .string " at address "
@@ -90,9 +88,6 @@ msg_done:     .string "trylobite: all processes exited after "
 msg_ticks:    .string " timer interrupts\n"
 msg_deadlock: .string "trylobite: deadlock, every process is waiting\n"
 msg_panic:    .string "trylobite: panic, trap in the kernel, cause "
-msg_down:     .string "trylobite: init has died, shutting down\n"
-msg_off:      .string "trylobite: every server is done, powering off\n"
-msg_busy:     .string "trylobite: a server is still busy, powering off\n"
 msg_noinit:   .string "trylobite: cannot start init\n"
 msg_rpanic:   .string "trylobite: panic in the kernel's Rust\n"
 msg_tpanic:   .string "trylobite: panic in the kernel: "

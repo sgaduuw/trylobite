@@ -1,8 +1,7 @@
-# System calls, and ending a process. The Rust chooses the routine for
-# each number and runs it (kernel/rust/trykern/src/syscall.rs); the
-# routine leaves the result in the caller's saved a0 and says what comes
-# next: 0 the caller goes on, 1 another process runs, 2 the caller has
-# ended.
+# System calls, and ending a process. syscall.tst chooses the routine for
+# each number and runs it; the routine leaves the result in the caller's
+# saved a0 and says what comes next: 0 the caller goes on, 1 another process
+# runs, 2 the caller has ended.
 
         .compress
 on_syscall:
@@ -10,7 +9,7 @@ on_syscall:
         sw    t0, PCB_PC(s0)           # is wrong when the sys is in a bundle
 syscall_again:                         # resume runs a call again (retry)
         mv    a0, s0
-        call  rk_syscall
+        call  k$on_syscall
         beqz  a0, resume
         li    t0, 1
         beq   a0, t0, schedule

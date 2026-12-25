@@ -16,8 +16,8 @@ Rust toolchain with rust-src and the riscv32imac-unknown-none-elf target.
 
 --tryst builds the kernel's Tryst section, its names under `k$`
 (tools/build.py), with its debug asserts if --checks, and then checks the
-kernel's stack: the build fails if a chain of calls through both parts,
-which call each other, could take more than the stack has (check_stack). So
+kernel's stack: the build fails if a chain of calls through both parts, as
+the Tryst calls the Rust, could take more than the stack has (check_stack). So
 kernel/trykern.s must be built first.
 """
 
@@ -98,7 +98,7 @@ def pick_ir(release: Path, messages: str, started: float) -> list[Path]:
 
 
 def roots(ir: Path) -> list[str]:
-    """The functions the assembly calls: every rk_* the crate defines."""
+    """The functions the Tryst calls: every rk_* the crate defines."""
     return sorted(set(re.findall(r"^define [^@]*@(rk_\w+)\(", ir.read_text(), re.M)))
 
 

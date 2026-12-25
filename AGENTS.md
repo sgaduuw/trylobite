@@ -38,7 +38,7 @@ unclear, that is a detrytus change, made there, not worked around here.
 ```sh
 tools/install-detrytus
 uv sync
-make kernel      # kernel/trykern.s, the kernel's Rust, kernel/kernel-tryst.s, its Tryst, and the Tryst servers (servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s, servers/ipd/ipd-tryst.s, servers/piped/piped-tryst.s, servers/consd/consd-tryst.s, servers/init/init-tryst.s)
+make kernel      # kernel/kernel-tryst.s, the kernel's Tryst, kernel/trykern.s, its Rust (the entropy pool), and the Tryst servers (servers/fsd/fsd-tryst.s, servers/diskd/diskd-tryst.s, servers/netd/netd-tryst.s, servers/ipd/ipd-tryst.s, servers/piped/piped-tryst.s, servers/consd/consd-tryst.s, servers/init/init-tryst.s)
 uv run pytest    # builds both itself first
 FSD_CHECKS=1 make kernel     # the fsd (Fs::settle's counts) and the kernel's Tryst with their debug asserts in
 FSD_CHECKS=1 uv run pytest   # the tests against those (CI's fsd-checks job runs the file system's and the kernel's)
@@ -129,7 +129,7 @@ pipe.
 - **An ended process keeps its record until its parent waits.** Its
   pages go back at once, but its slot stays `ST_ZOMBIE`, with how it
   ended in its saved `a0` and `a1`, until `wait` reaps it or the parent
-  ends (init's stay once it has died, `down.rs`). A program that spawns in
+  ends (init's stay once it has died, `tryst/kernel/down.tst`). A program that spawns in
   a loop must wait for its children, or run out of the table's `NPROC`
   (243) slots.
 - **Hart 0 handles hot-plug.** It is the hart controller's event hart and
@@ -404,14 +404,12 @@ pipe.
   the timer for the earliest, so a sleeper is never counted as a deadlock.
 - **A time is two words, a length one.** The clock counts in 54 trits
   (detrytus isa.md 8.2), so every deadline the kernel keeps or a call
-  takes is a pair, low then high (`word::Time` in the Rust, compared high
+  takes is a pair, low then high (`word::Time` in the Tryst, compared high
   first; `slice_end` and the pair compares in `resume` in the assembly),
   and the timer's compare value is written as `stimecmp` and
   `stimecmph`. Read the clock high, low, high until the high word held.
   A length of time (ticks run, ticks waited) may stay a difference of
-  low words where the machine's `sub` takes it, which wraps; Rust's
-  arithmetic on a `Word` does not wrap at a word, and a value outside one
-  does not survive a store (`docs/decisions/2026-12-04-times-are-two-words.md`).
+  low words: both the machine's `sub` and Tryst's `-` wrap (`docs/decisions/2026-12-04-times-are-two-words.md`).
 - **Descriptors are capabilities** (`tryst/kernel/desc.tst`). A descriptor is
   (server, handle) in the process record, put there only by that server
   (`SYS_GIVE`, or `SYS_FILL` into one it reserved, to a process whose
@@ -451,60 +449,37 @@ pipe.
   (`PCB_RETRY`, `tryst/kernel/ipc.tst`), so `receive` must change nothing
   before it finds work. Arguments are read from the saved registers,
   `a3` to `a5` included (`PCB_A3`..`PCB_A5`).
-- **The kernel's Rust is being ported to Tryst**, a module at a time
-  (`docs/decisions/2026-12-24-the-scheduler-in-tryst.md`). `tools/kernel.py
-  --tryst` builds `tryst/kernel` into `kernel/kernel-tryst.s` (not
+- **The kernel is Tryst**, `tryst/kernel`, with a module per subsystem, but for
+  the assembly at the machine's edge and the entropy pool. `tools/kernel.py
+  --tryst` builds it into `kernel/kernel-tryst.s` (not
   committed), a section under `k$` that `include/kernel.s` includes. Its
-  entries, what `kernel/*.s` and the Rust call, are in `lib.tst` and
-  nowhere else; `kernel/rust/trykern/src/tryst.rs` declares the Rust's.
-  Only a record's address or a number from 0 to 2^31 - 1 may cross between
-  the two: Tryst's `false` is -1, which the Rust reads as true, and a time
-  stays in the record. A bound the code relies on is a `debug_assert`,
-  which the shipped kernel leaves out.
-- **The kernel's stack is checked at each build** (`check_stack`,
-  `tools/kernel.py`): the deepest chain of calls through the Rust and the
-  Tryst must fit under `KSTACK_ROOM`. A new ring of calls fails the build
-  until `BOUNDS` says how often it can go round, with the reason.
-- **The kernel's Rust** came a subsystem at a time
-  (`docs/decisions/2026-11-27-the-first-rust-in-the-kernel.md`).
-  The Rust part is one crate,
-  `kernel/rust/trykern`, with a module per subsystem, as `kernel/` has a
-  file per subsystem. `tools/kernel.py` builds it with cargo and
-  `detrytus ll --signed-pointers --sections kernel,kdata`, rooted at
-  every `rk_*` function, into `kernel/trykern.s` (not committed), which
-  `include/kernel.s` includes after `kernel/data.s`; the tests build it
-  once per run (`tests/conftest.py`). The assembly calls an `rk_*`
-  function with the current record as its argument (`kernel/syscall.s`
-  is the pattern: `mv a0, s0; call rk_syscall`), and the
-  Rust leaves a system call's result in the record itself. Rust keeps
-  `s0` to `s8`, `gp` and `tp`, so the kernel's registers survive a
-  call. Rust reaches the kernel's data as words (`word.rs`: a word is
-  an `i64`, loaded and stored with detrytus' `lw`/`sw` builtins),
-  records by `PCB_` offset (`proc.rs`: the layout stays in
-  `include/layout.s`), globals by name (`kdata.rs`), and every number
-  through `layout` (trystd's `build.rs`, every one an `i64` here). A
-  routine still in assembly that Rust needs is declared `extern "C"`
-  and must keep the ABI (only `a0`..`a5`, `t0`..`t6` and `ra` changed);
-  one Rust needs that the assembly also calls with its own register
-  rules is written again in Rust. Assembly that calls Rust passes no
-  negative number: Rust reads an `i32` as its unsigned value. A system
-  call's routine returns what to do next (`syscall.rs`: RESUME,
-  SCHEDULE or RELEASE). Hot paths avoid table walks with counts kept
-  where states change (`nidle`, `PCB_CALLERS`,
-  `PCB_PENDING`): keep them right when adding a state change. Arithmetic on a word is 64-bit, done 32 bits at a time,
-  and a 64-bit multiplication, division or remainder is a helper call:
-  work out indices and offsets in `i32` (`Proc::of`, `Proc::pid`). A word known to be small, such
-  as a state, is read with `word::load_small_at` (`detrytus.lw32`) and
-  compared as an `i32` (`Proc::is`); loops over the table walk
-  pointers, without wrapping (`Proc::table`). Prefer plain loops to `flat_map` on hot or
-  step-counted paths: it is right, but keeps the inner iterator's
-  state in memory (`docs/decisions/2026-11-28-flat-map-was-slow-not-wrong.md`).
-  The crate is built with `opt-level = "z"`: the kernel's code
+  entries, what `kernel/*.s` calls, are in `lib.tst` and
+  nowhere else; a record crosses as its address, a yes or no as 1 or 0 (Tryst's
+  `false` is -1). A new system call is an arm in `syscall.tst`: its routine takes
+  the caller's `Proc`, reads its saved registers, and gives the result, or, if it
+  may block, stores that itself and gives whether it did. A bound the code
+  relies on is a `debug_assert`, which the shipped kernel leaves out. A sum with
+  a word from a program may wrap: compare first. Hot paths avoid table walks with
+  counts kept where states change (`nidle`, `PCB_CALLERS`,
+  `PCB_PENDING`): keep them right when adding a state change. The kernel's code
   has `NKCODE` pages (`include/layout.s`), and `include/kernel.s`
   checks that it fits (`make kernel` prints the room left): when it
   does not, raise `NKCODE` and remap the
   kernel's leaf table (`kernel/pagetables.s`), which keeps data and
   code just below page −15 (the coprocessor's, which nothing maps).
+- **The kernel's stack is checked at each build** (`check_stack`,
+  `tools/kernel.py`): the deepest chain of calls through the Rust and the
+  Tryst must fit under `KSTACK_ROOM`. A new ring of calls fails the build
+  until `BOUNDS` says how often it can go round, with the reason.
+- **The kernel's Rust** is the entropy pool alone, for the vetted cryptography
+  under it (`kernel/rust/trykern`; docs/kernel.md, Rust in the kernel).
+  `tools/kernel.py` builds it with cargo and
+  `detrytus ll --signed-pointers --sections kernel,kdata`, rooted at
+  every `rk_*` function, into `kernel/trykern.s` (not committed), which
+  `include/kernel.s` includes after `kernel/data.s`; the tests build it
+  once per run (`tests/conftest.py`). The Tryst passes it no
+  negative number: Rust holds an `i32` as its unsigned value, and an `i64` in two
+  registers. The crate is built with `opt-level = "z"`.
 - **Writing zero to a CSR needs a register holding 0.** A CSR
   instruction whose source is `r0` only reads (detrytus isa.md 7.12), so
   `csrw sie, zero` changes nothing: `li t0, 0` first.

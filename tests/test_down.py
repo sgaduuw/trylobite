@@ -1,4 +1,4 @@
-"""The kernel's shutdown once init has died (kernel/rust/trykern/src/down.rs,
+"""The kernel's shutdown once init has died (tryst/kernel/down.tst,
 docs/kernel.md, When init dies). init here is made to die as it reaps its
 first child: a sleep that /etc/init names, so that says when."""
 

@@ -16,7 +16,7 @@ use proc::Proc;
 extern fn kputc(c: Word);
 extern fn kputn(n: Word);
 extern fn kputs(s: Word);
-extern fn kputs_upto(s: [Tryte]) -> Word;
+extern fn kputs_upto(at: Word, n: Word) -> Word;
 extern fn kconout(at: Word, n: Word);
 
 // Print code point `c`.
@@ -36,13 +36,37 @@ pub fn putn(n: Word) {
 pub fn puts(s: [Tryte]) {
     debug_assert(s.len() > 0);
     // SAFETY: as putc's. It reads no further than the length.
-    unsafe { kputs_upto(s) };
+    unsafe { kputs_upto(builtin::addr(s[0]) as Word, s.len()) };
 }
 
 // Print the 0-ended string at address `at`, one of kernel/data.s's.
 pub fn puts_at(at: Word) {
     // SAFETY: as putc's.
     unsafe { kputs(at) }
+}
+
+// puts(address): print a 0-ended string from the caller's memory in one go, so
+// preemption cannot split it. The kernel reads it through the direct map, so a
+// process cannot make it print kernel memory, or fault inside it; the string
+// stops at the end of what the process has mapped. E_RANGE if it has nothing
+// there at all.
+pub fn user_puts(p: Proc) -> Word {
+    let mut at = p.get(PCB_A1);
+    let mut text = user_at(p, at);
+    if text == 0 {
+        return E_RANGE;
+    }
+    while text != 0 {
+        let n = page_left(at);
+        // SAFETY: as putc's. It reads the `n` trytes of the caller's page from
+        // user_at's address on, at most.
+        if unsafe { kputs_upto(text, n) } != 0 {
+            return 0;
+        }
+        at += n; // on into the next page, if mapped
+        text = user_at(p, at);
+    }
+    0
 }
 
 // conout(buffer, n): print the caller's n trytes at buffer on the console,

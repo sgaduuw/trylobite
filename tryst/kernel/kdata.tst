@@ -126,10 +126,17 @@ pub fn set_irq_armed(w: Word) {
     }
 }
 
-// Not 0 once init has died and the kernel shuts down (the Rust's down.rs).
+// How far shutting down has come once init has died (down.tst), else 0.
 pub fn down() -> Word {
     // SAFETY: a word of kernel/data.s, under the kernel lock.
     unsafe { globals::down }
+}
+
+pub fn set_down(w: Word) {
+    // SAFETY: as down's.
+    unsafe {
+        globals::down = w;
+    }
 }
 
 // When the stage that is at goes on at the latest, while down is not 0.
@@ -278,6 +285,27 @@ pub fn log_base() -> Word {
 pub fn log_pos() -> Word {
     // SAFETY: a word of kernel/data.s, under the kernel lock.
     unsafe { globals::log_pos }
+}
+
+// The time of day's offset from the real-time clock: seconds, then
+// microseconds from 0 to 999,999.
+pub fn clock_secs() -> Word {
+    // SAFETY: a word of kernel/data.s, under the kernel lock.
+    unsafe { globals::clock_secs }
+}
+
+pub fn clock_us() -> Word {
+    // SAFETY: as clock_secs's.
+    unsafe { globals::clock_us }
+}
+
+pub fn set_clock(secs: Word, us: Word) {
+    debug_assert(us >= 0 && us < 1000000);
+    // SAFETY: as clock_secs's.
+    unsafe {
+        globals::clock_secs = secs;
+        globals::clock_us = us;
+    }
 }
 
 // The real-time clock at boot, in Unix seconds.
