@@ -1,8 +1,8 @@
 """bin/mandel, driven through the shell on a console of a known size
 (detrytus --console-size), against its pictures in tests/ternary_float.py's
 model of the machine's floats: operation for operation, each rounded as the
-instruction rounds it. The model takes every step, so it also checks what
-mandel knows of the set without taking them."""
+instruction rounds it. The model knows nothing of the set's shape, where
+mandel has formulas for its largest parts."""
 
 import re
 from functools import lru_cache
@@ -10,7 +10,7 @@ from functools import lru_cache
 import pytest
 
 from tests import ternary_float as tf
-from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+from tests.kernel import ROOT, assemble_file, bin_disk, debug_session, run_image
 from tools.fs import Filesystem
 
 SIZE = (12, 40)  # rows, columns: 11 rows of picture and the status line
@@ -93,14 +93,16 @@ def test_the_first_picture(shell):
 
 
 def test_zooming_in_on_the_point_under_the_cursor(shell):
-    # Left 4 and up 2, as a terminal sends the arrows, and back out.
-    out = run(shell, "mandel\r\x1b[D\x1b[D\x1bODh\x1b[Ak+-q")
+    # Left 4 and up 2, as a terminal sends the arrows, and back out, which
+    # keeps the middle and brings the cursor there.
+    out = run(shell, "mandel\r\x1b[D\x1b[D\x1bODh\x1b[Ak+l-q")
     first, close, back = screens(out)
     assert first[2][-1] == (4, 17)
     view = closer(START, -4, 2)
     assert close[0] == picture(view, 54) and close[0] != first[0]
     assert close[1].startswith("zoom 3^1, 54 steps")
-    assert close[2] == [(6, 21)]
+    assert close[2] == [(6, 21), (6, 22)]
+    assert back[2] == [(6, 21)]
     assert back[0] == picture((*view[:2], tf.mul(view[2], tf.of(3))), 27)
 
 
@@ -118,6 +120,62 @@ def test_more_steps_and_fewer(shell):
     tries = [int(re.search(r", (\d+) steps", s[1]).group(1)) for s in shown]
     assert tries == [27, 27, 81, 243, 243, 81]
     assert shown[2][0] == picture(START, 81) != shown[0][0]
+
+
+def test_more_steps_leave_the_cursor_where_it_points(shell):
+    first, sharper = screens(run(shell, "mandel\rhhhk]q"))
+    assert sharper[2] == [first[2][-1]] == [(5, 18)]
+
+
+@pytest.mark.parametrize(
+    "to, right, above, row, col",
+    [("lllkkkk", 3, 4, 2, 16), ("h" * 10 + "k", -10, 1, 2, 34)],
+    ids=["heart", "disc"],
+)
+def test_just_outside_the_parts_it_knows(shell, to, right, above, row, col):
+    # A point that leaves, which a formula one in five hundred too wide
+    # would call in. The model is slow this close, so only it is compared.
+    view = closer(closer(closer(START, right, above)))
+    n = escape(across(view, col - SIZE[1] // 2), up(view, 5 - row), 972)
+    assert 200 < n < 972
+    out = run(shell, f"mandel\r{to}+++]]q")
+    assert screens(out)[-1][0][row][col] == SHADES[n % 9]
+
+
+def test_the_inside_takes_no_steps(shell):
+    # Five zooms into the heart and the disc: every point is in the set.
+    def steps(keys):
+        typed = f"mandel\r{keys}q"
+        return run_image(shell, input=typed, disk=bin_disk(), console_size=SIZE).steps
+
+    assert steps("+++++") - steps("") < 1_500_000
+
+
+def test_the_other_keys(shell):
+    first, *shown = screens(run(shell, "mandel\r-+=  \x7f\x08-\x1b[HQ"))
+    zooms = [int(re.match(r"zoom 3\^(\d+)", s[1])[1]) for s in shown]
+    assert zooms == [0, 1, 2, 3, 4, 3, 2, 1, 0]
+    assert shown[0] == shown[-1] == first  # - goes no further out
+
+
+def test_the_end_of_the_input(shell):
+    assert run(shell, "mandel\r").endswith("\x1b[?1049l$ \n")
+
+
+@pytest.mark.parametrize("key", ["\x03", "\x1a"], ids=["ctrl-c", "ctrl-z"])
+def test_ctrl_c_stops_a_picture_being_drawn(shell, key):
+    # On the small copy of the set, where the pictures the ] ask for take
+    # tens of millions of steps, and the first ones five.
+    slow = "h" * 20 + "++++]]"
+    script = f"step 1000000\ninput mandel\\n\nstep 2000000\ninput {slow}\n"
+    script += f"step 12000000\ninput {key}\nstep 1000000\n"
+    script += "input hello\\n\nstep 1000000\neof\ncontinue\n"
+    out = debug_session(shell, script, disk=bin_disk())
+    page, after = out.split("\x1b[?1049h")[1].split("\x1b[?1049l")
+    drawn = page.split("\x1b[H")
+    assert "steps" in drawn[-3] and "steps" not in drawn[-2], out
+    assert 0 < len(re.findall(r"^.{80}\r?$", drawn[-2], re.M)) < 23
+    assert "hello from" in after
 
 
 def test_as_close_as_it_goes(shell):

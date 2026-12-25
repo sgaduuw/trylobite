@@ -10,6 +10,7 @@
 //                      edge, and back
 //   0 Home             where it began
 //   q Q                quit
+//   Ctrl-C Ctrl-Z      quit at once, in the middle of a picture too
 //
 // A point c is in the set, and shows as @, when z = z² + c, from 0, never
 // leaves the circle of radius 2. One that leaves shows by how many steps
@@ -25,11 +26,12 @@
 // for keys: mandel writes the first picture, 80 by 24, and ends. Exit with
 // 0, with 1 if output fails, or with 2 for an argument.
 
-use trystd::console;
+use layout::SIGINT;
+use layout::SIGTERM;
+use layout::SIGTSTP;
 use trystd::env;
 use trystd::io;
 use trystd::keys::CR;
-use trystd::keys::CTRL_C;
 use trystd::keys::CTRL_H;
 use trystd::keys::DOWN;
 use trystd::keys::ESC;
@@ -38,6 +40,7 @@ use trystd::keys::Input;
 use trystd::keys::LEFT;
 use trystd::keys::RIGHT;
 use trystd::keys::UP;
+use trystd::signal;
 
 // The screen when the console does not know its size.
 const ROWS: Word = 24;
@@ -119,67 +122,66 @@ enum Next { Draw, Point, Quit }
 struct Screen { view: View, rows: Word, cols: Word, row: Word, col: Word }
 
 impl Screen {
-    fn new() -> Screen {
-        Screen { view: START, rows: ROWS, cols: COLS, row: 0, col: 0 }
-    }
-
     fn key(inout self, key: Tryte) -> Next {
         match key {
-            LEFT | 'h' => self.col = (self.col - 1).max(0),
-            RIGHT | 'l' => self.col = (self.col + 1).min(self.cols - 1),
-            UP | 'k' => self.row = (self.row - 1).max(0),
-            DOWN | 'j' => self.row = (self.row + 1).min(self.rows - 1),
+            LEFT | 'h' => return self.go(0, -1),
+            RIGHT | 'l' => return self.go(0, 1),
+            UP | 'k' => return self.go(-1, 0),
+            DOWN | 'j' => return self.go(1, 0),
+            CR => self.centre(),
             '+' | '=' | ' ' => {
                 self.centre();
                 if self.view.zoom < DEEPEST {
                     self.view.zoom += 1;
                     self.view.step /= 3.0;
                 }
-                return Next::Draw;
             }
-            '-' | CTRL_H => {
-                if self.view.zoom > 0 {
-                    self.view.zoom -= 1;
-                    self.view.step *= 3.0;
-                }
-                return Next::Draw;
-            }
-            CR => {
-                self.centre();
-                return Next::Draw;
-            }
-            ']' => {
-                self.view.detail = (self.view.detail + 1).min(MOST_DETAIL);
-                return Next::Draw;
-            }
-            '[' => {
-                self.view.detail = (self.view.detail - 1).max(0);
-                return Next::Draw;
-            }
+            '-' | CTRL_H => if self.view.zoom > 0 {
+                self.view.zoom -= 1;
+                self.view.step *= 3.0;
+                self.to_middle();
+            },
+            ']' => self.view.detail = (self.view.detail + 1).min(MOST_DETAIL),
+            '[' => self.view.detail = (self.view.detail - 1).max(0),
             '0' | HOME => {
                 self.view = START;
-                return Next::Draw;
+                self.to_middle();
             }
-            'q' | 'Q' | CTRL_C => return Next::Quit,
-            _ => {}
+            'q' | 'Q' => return Next::Quit,
+            _ => return Next::Point,
         }
+        Next::Draw
+    }
+
+    // The cursor so many rows down and columns right, on the picture.
+    fn go(inout self, down: Word, right: Word) -> Next {
+        self.row = (self.row + down).max(0).min(self.rows - 1);
+        self.col = (self.col + right).max(0).min(self.cols - 1);
         Next::Point
     }
 
-    // The point under the cursor to the middle.
+    fn to_middle(inout self) {
+        self.row = self.rows / 2;
+        self.col = self.cols / 2;
+    }
+
+    // The point under the cursor to the middle, and the cursor with it.
     fn centre(inout self) {
         self.view.re += (self.col - self.cols / 2) as Float * self.view.step;
         self.view.im += (self.rows / 2 - self.row) as Float * (2.0 * self.view.step);
+        self.to_middle();
     }
 
     // Draw the picture at the size the console has now, a row at a time as
-    // each is worked out, with the cursor in its middle.
+    // each is worked out, unless a signal has closed the input.
     fn draw(inout self) -> Result[(), Word] {
         let (rows, cols) = io::terminal_size(io::STDOUT).unwrap_or((ROWS, COLS));
-        self.rows = (rows - 1).max(1); // the last row is the status
-        self.cols = cols;
-        self.row = self.rows / 2;
-        self.col = self.cols / 2;
+        let rows = (rows - 1).max(1); // the last row is the status
+        if rows != self.rows || cols != self.cols {
+            self.rows = rows;
+            self.cols = cols;
+            self.to_middle();
+        }
         let mut line: Vec[Tryte] = Vec::new();
         out(inout line, "[H");
         for row in 0..self.rows {
@@ -188,6 +190,9 @@ impl Screen {
             line.push('\n');
             io::write_all(io::STDOUT, line[..])?;
             line.truncate(0);
+            if !io::is_terminal(io::STDIN) {
+                return Ok(());
+            }
         }
         let mut said = String::new();
         write(inout said, "zoom 3^{}, {} steps  ", self.view.zoom, self.view.tries());
@@ -227,7 +232,7 @@ fn print() -> Result[(), Word] {
 // Do what the keys say until one quits, or there are no more.
 fn follow_keys() -> Result[(), Word] {
     let mut input = Input::of(io::STDIN, true);
-    let mut screen = Screen::new();
+    let mut screen = Screen { view: START, rows: 0, cols: 0, row: 0, col: 0 };
     screen.draw()?;
     while let Some(key) = input.key() {
         match screen.key(key) {
@@ -239,10 +244,14 @@ fn follow_keys() -> Result[(), Word] {
     Ok(())
 }
 
-// Take the terminal's other page, with Ctrl-C a key so that what was there
-// before comes back, and let the user look about on it.
+// Take the terminal's other page, let the user look about on it, and bring
+// back what was there before. A picture can take seconds and keys are read
+// only between two, so Ctrl-C stays a signal, which ends the input and with
+// it the picture being drawn.
 fn explore() -> Result[(), Word] {
-    let _ = console::free_keys();
+    let _ = signal::end_input(SIGINT);
+    let _ = signal::end_input(SIGTSTP);
+    let _ = signal::end_input(SIGTERM);
     let mut page: Vec[Tryte] = Vec::new();
     out(inout page, "[?1049h");
     out(inout page, "[2J");
