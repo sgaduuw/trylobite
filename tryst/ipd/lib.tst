@@ -40,6 +40,7 @@ mod ip;
 mod sys;
 mod tcp;
 mod time;
+mod tx;
 mod udp;
 
 use frame::Frame;
@@ -57,6 +58,7 @@ use layout::E_NOPROC;
 use layout::E_TIMEDOUT;
 use layout::FRAME_MAX;
 use layout::FROM_KERNEL;
+use layout::IP_SENDER_STACK;
 use layout::IO_READ;
 use layout::IO_SHUTDOWN;
 use layout::IO_TIMEOUT;
@@ -81,6 +83,7 @@ use layout::NOTE_SIGNAL;
 use layout::NO_ALARM;
 use layout::NPROC;
 use layout::NT_ADDRESS;
+use layout::NWIN;
 use octets::u32::U32;
 use time::earliest;
 
@@ -104,8 +107,10 @@ pub struct Server {
     pub udp: udp::ports::Ports[Time], // the ports, and what waits on them
     pub tcp: tcp::Tcp,       // the connections, listeners and held calls
     pub ephem: U32,          // the port bind(0) or a connect tries next
+    pub tx: *mut tx::Tx,     // the send ring's record, shared with the sender
     pub heap: Heap,          // where it ends
 }
+
 
 // A time on the clock, which counts in 54 trits: `high` x 3^27 + `low`,
 // each a word. Times compare the high words first and the low only when
@@ -152,6 +157,8 @@ fn server() -> *mut Server {
     // SAFETY: size reads nothing; it is the record's stride, a constant.
     let size = unsafe { builtin::size(0 as *const Server) };
     let p = heap.record(size) as *mut Server;
+    // SAFETY: as size's above.
+    let ring = tx::init(heap.record(unsafe { builtin::size(0 as *const tx::Tx) }));
     // The first connection's buffers now, so that one connection always
     // opens, though others may take the memory later (tcp::alloc).
     let first = match Ring::take(inout heap) {
@@ -175,6 +182,7 @@ fn server() -> *mut Server {
         udp::init(inout (*p).udp);
         (*p).tcp.init(first);
         (*p).ephem = U32::wrap(udp::ports::EPHEMERAL);
+        (*p).tx = ring;
         (*p).heap = heap;
     }
     p
@@ -217,12 +225,36 @@ pub fn ipd_main() {
     // before these are made: they are, or the server has ended.
     must(sys::window(0)); // the frame sent,
     must(sys::window(1)); // the one received,
-    must(sys::window(2)); // and the datagrams kept
+    must(sys::window(2)); // and the datagrams kept,
+    for k in 0..tx::SLOTS {
+        must(sys::window(3 + k)); // and the send ring's slots (tx.tst)
+    }
+    // The sender thread, which puts the ring's frames on the wire. It
+    // touches only the ring (tx.tst), so the Server record stays this
+    // thread's alone, as every unsafe block here assumes.
+    // SAFETY: as above.
+    let stack = match unsafe { (*srv).heap.words(IP_SENDER_STACK) } {
+        Some(at) => at,
+        None => gone(E_NOMEM),
+    };
+    // The stack runs down from the centre of the word past its room, as
+    // the first thread's does from V_USER's.
+    // SAFETY: the stack's room is the sender's alone, mapped and
+    // word-aligned, and the ring's record lives for ever.
+    let tid = must(unsafe { sys::ip_thread((*srv).tx as Word, stack + IP_SENDER_STACK + 1) });
+    // SAFETY: as above.
+    tx::started(unsafe { (*srv).tx }, tid);
     must(trysrv::register_as("ip\0", IP_PROTOCOL));
     loop {
         // SAFETY: as above.
         unsafe { (*srv).serve() };
     }
+}
+
+// Where the sender thread starts (ipd.s's ip_thread), with the ring's
+// record: it puts the ring's frames on the wire for ever (tx.tst).
+pub fn sender(ring: Word) {
+    tx::send(ring as *mut tx::Tx);
 }
 
 impl Server {
