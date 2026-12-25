@@ -33,7 +33,6 @@ EXEC_HEAD = L["EXEC_HEAD"]
 # that moves the program, and say so in its pull request.
 PAGES = {
     "bin/fetch": 1,
-    "bin/less": 1,
     "bin/login": 1,
     "bin/nc": 1,
     "bin/passwd": 1,
@@ -51,7 +50,6 @@ PAGES = {
     "sbin/svctl": 1,
     "tests/asuser.rs": 1,
     "tests/fill.rs": 1,
-    "tests/lateopen.rs": 1,
     "tests/logc.rs": 1,
     "tests/oddenv.rs": 1,
     "tests/rcaller.rs": 0,
