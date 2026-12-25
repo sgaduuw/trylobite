@@ -207,3 +207,14 @@ Branch `feat/kernel-wait-tryst`. The steps are those of "Every PR".
 - [x] Reviews, the decision record, the documents. Open the PR and stop for the owner's merge.
 
 What crosses, besides the entries. The Tryst calls `rk_post` (which now gives what the signal did), `rk_unpark`, `rk_may_signal`, `rk_ipc_ended`, `rk_desc_ended` and `rk_loader_ended`. The Rust calls `bury`, `names_ended`, `drives_any`, `join_group`, `stopped` and `set_name`; `sleeps` and `alarmed` go, as both sides of them are Tryst. `lookup`, `sleep`, `wait` and `waitpid` say 1 when the caller blocks.
+
+# PR 4: desc and ipc
+
+Branch `feat/kernel-ipc-tryst`. The steps are those of "Every PR". The two go together, as each calls the other.
+
+- [ ] **Rules.** Break each rule of `ipc.rs`, `desc.rs` and of the parts of `proc.rs` they use; test what nothing notices. Commit: `tests: the rules of desc and ipc`.
+- [ ] **Port** the two. Commit: `kernel: desc and ipc are Tryst`.
+- [ ] Break the Tryst the same way. Run the suite, plain and with `FSD_CHECKS=1`. Measure.
+- [ ] Reviews, the decision record, the documents. Open the PR and stop for the owner's merge.
+
+What crosses, besides the entries. The Tryst calls `rk_should_answer` (0 or 1) and `rk_interrupt_sleeper`. The Rust calls `ipc_ended` for a thread that ends, `desc_inherit` for a process with a parent (so no number for "none" crosses), `client_of` (an address or 0; the Rust checks the number's range first, as it may be any word), and `copy_mem`, of ranges it has checked. `recv`, `call`, `receive`, `read`, `write` and `iocall` say 1 when the caller blocks. `rk_ipc_ended` and `rk_desc_ended` go.
