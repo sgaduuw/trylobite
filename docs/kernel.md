@@ -226,7 +226,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 67 | `fill(pid, fd, handle)` | puts the caller's `handle`, 0 to 242, in descriptor `fd`, which it reserved for the call of `pid` it still holds: `fd`; −10 no such handle, −2 `pid` is not waiting for the caller (its process ended, say: then nobody has the handle), −8 `fd` is not reserved for that call |
 | 68 | `orphaned(pgrp)` | 1 if group `pgrp` is orphaned (no process of it has a living parent outside it, so nothing is left to continue it), else 0; −2 an empty group, −10 out of range |
 | 69 | `pass(pid, to, x, y)` | hands the call of process `pid`, which the caller holds, to server `to`, as if `pid` had called it there, with the words `PASSED` (−81), the caller's process, `x` and `y` (Messages for servers): 0; −2 if `pid` is not waiting for the caller or there is no process `to`, −3 if `to` is the caller or `pid`, and then the caller still holds the call |
-| 70 | `conout(buffer, n)` | prints the `n` trytes at `buffer` on the console, whole, under the kernel lock, but not into the kernel's log (The console): 0; −21 for a caller that does not drive the console, −10 for `n` below 0, −2 if any of it is outside the caller's memory, and then nothing is printed |
+| 70 | `conout(buffer, n)` | prints the `n` trytes at `buffer` on the console, whole, under the kernel lock, but not into the kernel's log (The console): 0; −21 for a caller that does not drive the console (a thread of its driver included, as for `arm`), −10 for `n` below 0, −2 if any of it is outside the caller's memory, and then nothing is printed |
 
 Numbers 9, 11, 12 and 14 are free: console input, blocks and
 files are not system calls but calls to the console server, the disk

@@ -57,22 +57,27 @@ pub fn conout(p: Proc) -> Word {
     if n < 0 {
         return E_INVAL;
     }
-    let end = a + n;
+    // Counted down, not up to `a + n`, which a large n would wrap.
     let mut at = a;
-    while at < end {
+    let mut left = n;
+    while left > 0 {
         if user_at(p, at) == 0 {
             return E_RANGE;
         }
-        at += page_left(at);
+        let some = page_left(at).min(left);
+        at += some;
+        left -= some;
     }
     at = a;
-    while at < end {
-        let some = page_left(at).min(end - at);
+    left = n;
+    while left > 0 {
+        let some = page_left(at).min(left);
         // SAFETY: kernel/console.s's, under the kernel lock: `some` (> 0)
         // trytes of the caller's page from user_at's address, which the loop
         // above found.
         unsafe { kconout(user_at(p, at), some) };
         at += some;
+        left -= some;
     }
     0
 }

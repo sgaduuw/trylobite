@@ -115,3 +115,60 @@ def test_a_kernel_line_never_lands_inside_a_programs(delay):
     whole = rf"x{{{WIDE}}}|trylobite: (process \d+|all processes) exited .*"
     assert len(ours) == ROUNDS, result.console
     assert all(re.fullmatch(whole, s) for s in lines), result.console
+
+
+H27 = (3**27 - 1) // 2  # the largest word
+
+
+def test_a_length_past_the_callers_pages_is_e_range_even_when_a_plus_n_wraps():
+    # buf is init's; buf + H27 wraps to a negative address, below buf, so
+    # the loops in conout never run and it says 0 though no tryte of the
+    # range past buf's pages is the caller's (layout.s: E_RANGE).
+    program = report(
+        "li a0, SYS_DRIVE\n        li a1, SRC_CONSOLE\n        sys",
+        conout("buf", H27),
+        conout("buf", H27 - 20000),
+        conout("buf", 2 * 10**12),  # no wrap: E_RANGE, for comparison
+    )
+    result = kernel.run(program)
+    assert result.exit_code == 0, result.console
+    said = result.console.split("trylobite: starting init\n", 1)[1]
+    want = " ".join(str(a) for a in [0, L["E_RANGE"], L["E_RANGE"], L["E_RANGE"]])
+    assert said.startswith(want), said
+
+
+def test_the_consoles_own_registers_are_not_a_buffer():
+    # The driver's mapped register
+    # page is not RAM of its own, so user_at refuses it and the kernel reads
+    # no register (a read of the input register could consume a key).
+    program = report(
+        "li a0, SYS_DRIVE\n        li a1, SRC_CONSOLE\n        sys",
+        conout("V_DEVICE", 1),
+        conout("V_DEVICE + 6", 1),
+    )
+    result = kernel.run(program)
+    said = result.console.split("trylobite: starting init\n", 1)[1]
+    want = " ".join(str(a) for a in [0, L["E_RANGE"], L["E_RANGE"]])
+    assert said.startswith(want), said
+
+
+def test_a_buffer_across_two_pages_prints_whole():
+    # Five trytes at the top of the stack page below init's
+    # own page, then the own page's first: six from two pages.
+    first = "V_USER - 9841"
+    fill = f"""
+        li    t0, {first} - 5
+        li    t1, {first}
+        li    t2, 'A'
+1:      st    t2, 0(t0)
+        addi  t2, t2, 1
+        addi  t0, t0, 1
+        blt   t0, t1, 1b
+        li    a0, SYS_DRIVE
+        li    a1, SRC_CONSOLE
+        sys"""
+    program = report(fill, conout(f"{first} - 5", 6), conout(f"{first} - 5", 5))
+    result = kernel.run(program)
+    said = result.console.split("trylobite: starting init\n", 1)[1]
+    assert said.startswith("0 ABCDE"), repr(said)
+    assert said[7 + 1 :].startswith("0 ABCDE0 "), repr(said)
