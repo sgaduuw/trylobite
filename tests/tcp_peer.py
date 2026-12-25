@@ -23,6 +23,7 @@ import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from tests import kernel
 from tools import fs
@@ -109,15 +110,17 @@ def segment_of(frame: bytes, port: int) -> tuple[int, Segment] | None:
     return int.from_bytes(tcp[4:8]), seg
 
 
-def frame_of(port: int, seq: int, ack: int, flags: int, window: int, opts=b""):
+def frame_of(
+    port: int, seq: int, ack: int, flags: int, window: int, opts=b"", data=b""
+):
     """An Ethernet frame to the machine carrying a TCP segment from the
-    peer, with options opts (a multiple of 4 octets) and no data."""
+    peer, with options opts (a multiple of 4 octets) and data."""
     hl = 20 + len(opts)
     tcp = bytearray(PORT.to_bytes(2) + port.to_bytes(2) + seq.to_bytes(4))
     tcp += ack.to_bytes(4) + bytes([hl // 4 << 4, flags]) + window.to_bytes(2)
-    tcp += bytes(4) + opts
-    tcp[16:18] = checksum(pseudo(PEER, OURS, hl) + tcp).to_bytes(2)
-    ip = bytearray([0x45, 0]) + (20 + hl).to_bytes(2) + bytes([0, 0, 0, 0, 64, 6])
+    tcp += bytes(4) + opts + data
+    tcp[16:18] = checksum(pseudo(PEER, OURS, len(tcp)) + tcp).to_bytes(2)
+    ip = bytearray([0x45, 0]) + (20 + len(tcp)).to_bytes(2) + bytes([0, 0, 0, 0, 64, 6])
     ip += bytes(2) + PEER.to_bytes(4) + OURS.to_bytes(4)
     ip[10:12] = checksum(bytes(ip)).to_bytes(2)
     return MAC + PEER_MAC + b"\x08\x00" + bytes(ip) + bytes(tcp)
@@ -157,6 +160,7 @@ class Peer:
     probes: list[Segment] = field(default_factory=list)
     closed: bool = False  # its window is 0 for now
     fin: bool = False
+    nxt: int = ISS + 1  # the peer's next sequence number, after its SYN
 
     def shift(self) -> int:
         """What the peer's window field counts in: scaled only when both
@@ -167,14 +171,16 @@ class Peer:
     def allowed(self) -> int:
         return 0 if self.closed else self.window << self.shift()
 
-    def send(self, flags: int, seq: int, opts: bytes = b"") -> None:
+    def send(self, flags: int, seq: int, opts: bytes = b"", data: bytes = b"") -> None:
         ack = (self.isn + self.rcv) % MOD if flags & F_ACK else 0
         window = 0 if self.closed else self.window
         if flags & F_SYN:
             window = min(self.window, 65_535)  # a SYN's window is never scaled
         # Refused: the machine has not opened its end yet.
         with contextlib.suppress(ConnectionRefusedError):
-            self.wire.send(frame_of(self.port, seq % MOD, ack, flags, window, opts))
+            self.wire.send(
+                frame_of(self.port, seq % MOD, ack, flags, window, opts, data)
+            )
         if flags & F_ACK:
             self.acked = max(self.acked, self.rcv)
 
@@ -216,6 +222,11 @@ class Peer:
             return seg
         raise AssertionError("no SYN+ACK")
 
+    def ask(self, data: bytes) -> None:
+        """Send data, one segment of it, once: a request."""
+        self.send(F_PSH | F_ACK, self.nxt, data=data)
+        self.nxt += len(data)
+
     def take(self) -> bytes:
         """Take what comes, in order, to the FIN, acknowledging each burst
         once it has all come; then close the peer's end."""
@@ -230,13 +241,13 @@ class Peer:
                     owed = False
             elif self.arrive(seg):
                 owed = True
-        self.send(F_FIN | F_ACK, ISS + 1)
+        self.send(F_FIN | F_ACK, self.nxt)
         # Its ACK of our FIN, or a FIN again if our ACK was lost.
         for _ in range(20):
             seg = self.next(0.2)
-            if seg is not None and seg.ack == ISS + 2 and not seg.flags & F_FIN:
+            if seg is not None and seg.ack == self.nxt + 1 and not seg.flags & F_FIN:
                 break
-            self.send(F_FIN | F_ACK, ISS + 1)
+            self.send(F_FIN | F_ACK, self.nxt)
         return bytes(self.data)
 
     def arrive(self, seg: Segment) -> bool:
@@ -244,7 +255,7 @@ class Peer:
         which it acknowledges with the rest of its burst. What it does not
         take it answers at once, saying what it has."""
         if seg.flags & F_SYN:
-            self.send(F_ACK, ISS + 1)  # our ACK of it was lost
+            self.send(F_ACK, self.nxt)  # our ACK of it was lost
             return False
         self.windows.append(seg.window)
         if not seg.data and not seg.flags & F_FIN:
@@ -255,12 +266,12 @@ class Peer:
             if len(seg.data) == 1 and seg.seq == self.rcv:
                 self.probes.append(seg)
             self.closed = len(self.probes) < self.probes_wanted
-            self.send(F_ACK, ISS + 1)
+            self.send(F_ACK, self.nxt)
             return False
         self.flight = max(self.flight, seg.end - self.acked)
         assert seg.end - self.acked <= self.allowed(), (seg, self.acked)
         if seg.seq != self.rcv:
-            self.send(F_ACK, ISS + 1)  # again, or out of order
+            self.send(F_ACK, self.nxt)  # again, or out of order
             return False
         self.segments.append(seg)
         self.data += seg.data
@@ -276,7 +287,7 @@ class Peer:
         if self.close_at is not None and len(self.data) >= self.close_at:
             self.close_at = None
             self.closed = True
-        self.send(F_ACK, ISS + 1)
+        self.send(F_ACK, self.nxt)
 
 
 def free_port() -> int:
@@ -286,11 +297,16 @@ def free_port() -> int:
 
 
 def run_with_peer(
-    image: kernel.Image, ram_pages: int, talk: Callable[[socket.socket], None]
+    image: kernel.Image,
+    ram_pages: int,
+    talk: Callable[[socket.socket], None],
+    disk: tuple[Path, int] | None = None,
+    typed: str = "",
 ):
     """Run image live with its network device's link a UDP socket of the
     test's, and call talk with that socket while it runs: the Run, once
-    the machine has stopped."""
+    the machine has stopped. disk is as run_image's, and typed what the
+    console has to read, then its end."""
     binary = os.environ.get("DETRYTUS") or shutil.which("detrytus")
     assert binary, "no detrytus command"
     wire = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -305,17 +321,21 @@ def run_with_peer(
         *("run", "--stats", "--live", "--ram-pages", str(ram_pages)),
         *("--max-steps", "2000000000", "--harts", str(kernel.HARTS)),
         *("--net", f"udp:{machine},127.0.0.1:{wire.getsockname()[1]}"),
+        *kernel.disk_options(disk),
         str(image.path),
     ]
     proc = subprocess.Popen(
         [binary, *args],
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
         cwd=kernel.ROOT,
     )
     try:
+        proc.stdin.write(typed)
+        proc.stdin.close()
+        proc.stdin = None  # communicate would flush it
         talk(wire)
         out, err = proc.communicate(timeout=LIMIT)
     finally:

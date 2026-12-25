@@ -114,7 +114,9 @@ const HEAD_MAX: usize = 4096;
 /// Bytes of a file sent at a time: one TCP segment of a page-sized
 /// frame (19,683 less 54 octets of headers). ipd sends each write as it
 /// comes, so this is the size of the segments httpd's replies go out in,
-/// and every write costs system calls and scheduling whatever its size.
+/// and every write costs system calls and scheduling whatever its size:
+/// so a piece is filled (`fill`) before it is sent, where a read alone
+/// would leave the last 54 bytes of each block a segment of their own.
 /// Each worker has one, on the heap, allocated once: a thread's stack is
 /// a fixed thread::DEFAULT_STACK (16,384) trytes, smaller than this.
 const CHUNK: usize = 19_629;
@@ -919,7 +921,8 @@ fn answer(
     // fails then (fsd short of a page for its window, say) is answered
     // with a status that says so, not a 200 with no body (#233). One that
     // fails later ends the connection short of Content-Length, and the
-    // connection's loop logs why.
+    // connection's loop logs why. One read fills it: the file's first
+    // block is longer than it.
     let first = if reply.body {
         let want = meta.len().to_usize().map_or(chunk.len(), |n| n.min(chunk.len()));
         match file.read(&mut chunk[..want]) {
@@ -986,16 +989,23 @@ fn read_whole(file: &mut File, len: usize) -> io::Result<Option<Vec<u8>>> {
         return Ok(None);
     }
     body.resize(len, 0);
+    let got = fill(file, &mut body)?;
+    body.truncate(got);
+    Ok(Some(body))
+}
+
+/// Read into `buf` until it is full or the file ends: how many bytes.
+/// One read stops at the end of a block of the file (fsd).
+fn fill(file: &mut File, buf: &mut [u8]) -> io::Result<usize> {
     let mut got = 0;
-    while got < len {
-        let n = file.read(&mut body[got..])?;
+    while got < buf.len() {
+        let n = file.read(&mut buf[got..])?;
         if n == 0 {
             break;
         }
         got += n;
     }
-    body.truncate(got);
-    Ok(Some(body))
+    Ok(got)
 }
 
 /// `name` added to `path`, after a slash.
@@ -1179,7 +1189,7 @@ fn write_head(reply: &mut Reply, code: Word, head: &Head) -> io::Result<()> {
 fn send_file(reply: &mut Reply, file: &mut File, length: Word, buf: &mut [u8]) -> io::Result<()> {
     while reply.sent < length {
         let want = (length - reply.sent).to_usize().map_or(buf.len(), |n| n.min(buf.len()));
-        let n = file.read(&mut buf[..want])?;
+        let n = fill(file, &mut buf[..want])?;
         if n == 0 {
             reply.keep = false;
             break;
