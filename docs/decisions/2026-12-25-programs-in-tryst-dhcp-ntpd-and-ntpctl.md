@@ -47,9 +47,9 @@ program; the steps include the server's in the pipe):
 
 | | Rust, trytes | Tryst | Steps of | Rust | Tryst |
 | --- | ---: | ---: | --- | ---: | ---: |
-| `dhcp` | 12,136 | 9,474 | `dhcpsd 10.0.0.42 \| dhcp` | 609,696 | 658,529 |
-| `ntpd` | 28,153 | 17,712 | `ntpsd 3600 \| ntpd -n 10.0.0.2` | 639,647 | 613,831 |
-| `ntpctl` | 16,141 | 7,422 | `ntpctl`, four sources | 266,592 | 298,280 |
+| `dhcp` | 12,136 | 9,516 | `dhcpsd 10.0.0.42 \| dhcp` | 609,696 | 659,141 |
+| `ntpd` | 28,153 | 17,973 | `ntpsd 3600 \| ntpd -n 10.0.0.2` | 639,647 | 613,724 |
+| `ntpctl` | 16,141 | 7,641 | `ntpctl`, four sources | 266,592 | 299,100 |
 
 `dhcp` and `ntpctl` share the process's own page now, so each takes a page less
 (`tests/test_program_pages.py`).
