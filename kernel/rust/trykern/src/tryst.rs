@@ -101,6 +101,8 @@ unsafe extern "C" {
     pub safe fn sys_reply(p: Proc);
     #[link_name = "k$sys_pass"]
     pub safe fn sys_pass(p: Proc);
+    #[link_name = "k$sys_conout"]
+    pub safe fn sys_conout(p: Proc);
     #[link_name = "k$sys_copyin"]
     pub safe fn sys_copyin(p: Proc);
     #[link_name = "k$sys_copyout"]

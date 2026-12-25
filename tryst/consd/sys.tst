@@ -13,6 +13,7 @@ use layout::PI_SIGMASK;
 use layout::SIGTTIN;
 use layout::SRC_CONSOLE;
 use layout::SYS_ARM;
+use layout::SYS_CONOUT;
 use layout::SYS_DRIVE;
 use layout::SYS_GETPGRP;
 use layout::SYS_KILL;
@@ -25,10 +26,9 @@ use layout::V_DEVICE;
 extern fn cn_receive(out: *mut Word) -> Word;
 
 // The centre of the console's page of registers, where SYS_DRIVE maps it,
-// and from there the output, and the terminal's rows and columns (detrytus
-// docs/platform.md).
+// and from there the terminal's rows and columns (detrytus
+// docs/platform.md). Its output (offset 0) the kernel writes (print).
 const REGS: Word = V_DEVICE + PAGE * (SRC_CONSOLE - 1);
-const OUT: Word = 0;
 pub const ROWS: Word = 6;
 pub const COLUMNS: Word = 9;
 
@@ -46,23 +46,12 @@ pub fn next_typed() -> Word {
     register(CONSOLE_IN)
 }
 
-pub fn output() -> *mut Word {
-    (REGS + OUT) as *mut Word
-}
-
-// Print the `n` trytes at `at`, one at least, on `output`.
-pub fn print(output: *mut Word, at: Word, n: Word) {
-    let end = at + n;
-    let mut next = at;
-    loop {
-        // SAFETY: `at` is the server's own buffer (lib.tst), with `n` trytes
-        // that copy_in put there; the register is mapped, as register's.
-        unsafe { *output = *(next as *const Tryte) as Word; }
-        next += 1;
-        if next == end {
-            return;
-        }
-    }
+// Print the `n` trytes at `at` on the console: through the kernel, which
+// prints them whole under its lock, so that a kernel line cannot land inside
+// them (SYS_CONOUT). The server drives the console, and `at` is its own.
+pub fn print(at: Word, n: Word) {
+    // SAFETY: a system call; it reads the server's own memory.
+    unsafe { builtin::sys(SYS_CONOUT, at, n) };
 }
 
 // Put `code` in the tryte at `at`.

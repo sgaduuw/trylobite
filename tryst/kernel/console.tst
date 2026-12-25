@@ -1,9 +1,23 @@
-// The kernel's own messages: kernel/console.s prints and keeps the log.
+// The kernel's own messages: kernel/console.s prints and keeps the log. And
+// the console driver's output (conout), printed the same way, under the
+// kernel lock, so that neither lands inside the other's line.
+
+use devices;
+use layout::E_INVAL;
+use layout::E_PERM;
+use layout::E_RANGE;
+use layout::PCB_A1;
+use layout::PCB_A2;
+use layout::SRC_CONSOLE;
+use mem::page_left;
+use mem::user_at;
+use proc::Proc;
 
 extern fn kputc(c: Word);
 extern fn kputn(n: Word);
 extern fn kputs(s: Word);
 extern fn kputs_upto(s: [Tryte]) -> Word;
+extern fn kconout(at: Word, n: Word);
 
 // Print code point `c`.
 pub fn putc(c: Word) {
@@ -29,4 +43,36 @@ pub fn puts(s: [Tryte]) {
 pub fn puts_at(at: Word) {
     // SAFETY: as putc's.
     unsafe { kputs(at) }
+}
+
+// conout(buffer, n): print the caller's n trytes at buffer on the console,
+// not in the log. Only the console's driver may: it prints what programs
+// write to the console (tryst/consd). Every page is checked before any is
+// printed, so a bad buffer prints nothing.
+pub fn conout(p: Proc) -> Word {
+    if !devices::drives(p, SRC_CONSOLE) {
+        return E_PERM;
+    }
+    let (a, n) = (p.get(PCB_A1), p.get(PCB_A2));
+    if n < 0 {
+        return E_INVAL;
+    }
+    let end = a + n;
+    let mut at = a;
+    while at < end {
+        if user_at(p, at) == 0 {
+            return E_RANGE;
+        }
+        at += page_left(at);
+    }
+    at = a;
+    while at < end {
+        let some = page_left(at).min(end - at);
+        // SAFETY: kernel/console.s's, under the kernel lock: `some` (> 0)
+        // trytes of the caller's page from user_at's address, which the loop
+        // above found.
+        unsafe { kconout(user_at(p, at), some) };
+        at += some;
+    }
+    0
 }

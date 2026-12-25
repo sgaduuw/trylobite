@@ -100,10 +100,16 @@ pub fn drive(p: Proc) -> Word {
     0
 }
 
+// Whether `p` drives source `src` (1 to NSRC): its record, a process's
+// first thread, is the one drive gave it to.
+pub fn drives(p: Proc, src: Word) -> bool {
+    kdata::driver(src) == p.addr()
+}
+
 // arm(source): let source a1, which the caller drives, interrupt once.
 pub fn arm(p: Proc) -> Word {
     let src = p.get(PCB_A1);
-    if !is_source(src) || kdata::driver(src) != p.addr() {
+    if !is_source(src) || !drives(p, src) {
         return E_PERM;
     }
     if load(irq(src) + IRQ_ENABLE) == 0 {

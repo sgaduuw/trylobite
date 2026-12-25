@@ -226,6 +226,7 @@ is as it was, since the trap entry saves them all. Trice relies on this
 | 67 | `fill(pid, fd, handle)` | puts the caller's `handle`, 0 to 242, in descriptor `fd`, which it reserved for the call of `pid` it still holds: `fd`; −10 no such handle, −2 `pid` is not waiting for the caller (its process ended, say: then nobody has the handle), −8 `fd` is not reserved for that call |
 | 68 | `orphaned(pgrp)` | 1 if group `pgrp` is orphaned (no process of it has a living parent outside it, so nothing is left to continue it), else 0; −2 an empty group, −10 out of range |
 | 69 | `pass(pid, to, x, y)` | hands the call of process `pid`, which the caller holds, to server `to`, as if `pid` had called it there, with the words `PASSED` (−81), the caller's process, `x` and `y` (Messages for servers): 0; −2 if `pid` is not waiting for the caller or there is no process `to`, −3 if `to` is the caller or `pid`, and then the caller still holds the call |
+| 70 | `conout(buffer, n)` | prints the `n` trytes at `buffer` on the console, whole, under the kernel lock, but not into the kernel's log (The console): 0; −21 for a caller that does not drive the console, −10 for `n` below 0, −2 if any of it is outside the caller's memory, and then nothing is printed |
 
 Numbers 9, 11, 12 and 14 are free: console input, blocks and
 files are not system calls but calls to the console server, the disk
@@ -1110,7 +1111,14 @@ without `--input` passes each key as it is typed and closes at Ctrl-D;
 in `detrytus debug` the console stays open, `input TEXT` types more
 while a program waits, and `eof` closes it. The kernel still writes
 its own messages, and `putc` and `puts`, to the console's output
-directly: they are its log.
+directly: they are its log. The server's output goes through the kernel
+too, a chunk at a time (`conout`, which only the console's driver may
+call), but not into the log: each chunk is printed under the kernel
+lock, as the kernel's own lines are, so that on several harts neither
+lands inside the other. The server stored each tryte to the output
+register itself before, from user mode, and a kernel line printed on
+another hart meanwhile came out mixed into a program's
+(docs/decisions/2026-12-25-the-console-server-prints-through-the-kernel.md).
 
 Ctrl-C (code point 3) sends `SIGINT`, and Ctrl-Z (26) `SIGTSTP`, to
 the console's **foreground**, which `CN_FOREGROUND` names: a process,

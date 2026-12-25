@@ -6,6 +6,8 @@
 // before it takes its first call; clients find it by that name
 // (SYS_LOOKUP). The kernel still prints its own messages to the console's
 // output directly, and SYS_PUTC and SYS_PUTS with them: that is its log.
+// What the server prints goes through the kernel too (SYS_CONOUT, sys.tst),
+// so that neither lands inside the other on several harts.
 //
 // A console call is a SYS_CALL with a CN_ operation. The server also
 // answers descriptor calls, IO_READ, IO_WRITE and IO_WINSIZE, on its one
@@ -80,10 +82,6 @@ use layout::SIGTTIN;
 const CHUNK: Word = 243; // trytes a write copies in at a time
 
 struct Server {
-    // The console's output register: kept here, not a constant where it is
-    // used, since the compiler would load a constant again for each tryte
-    // printed, two more steps on four.
-    output: *mut Word,
     // In the heap, with no Tryst value in them: a procinfo record, at a
     // word's address, and CHUNK trytes for what is on its way.
     record: Word,
@@ -121,7 +119,6 @@ fn serve(heap: Word) {
     // The heap starts at a page's first tryte, and the next is a word's
     // address.
     let mut server = Server {
-        output: sys::output(),
         record: heap + 1,
         chunk: heap + PROCINFO,
         readers: Readers::new(),
@@ -194,7 +191,7 @@ impl Server {
                 trysrv::reply(who, if done != 0 { done } else { E_FAULT });
                 return;
             }
-            sys::print(self.output, self.chunk, some);
+            sys::print(self.chunk, some);
             done += some;
         }
         trysrv::reply(who, n);
