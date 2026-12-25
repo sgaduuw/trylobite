@@ -38,42 +38,6 @@ def miscount_inodes(disk) -> None:
     fs.write_blocks(path, blocks)
 
 
-def add_record(disk, key: list[int], value: list[int]) -> None:
-    """Put a record after all others, with every sum above it made right
-    again: only the checker can see what is wrong with it."""
-    path, _ = disk
-    layout = fs.L
-    blocks = fs.read_blocks(path)
-
-    def get(b: int, i: int) -> int:
-        return blocks[b].word(layout["BLOCK_W0"] + 3 * i)
-
-    def put(b: int, i: int, value: int) -> None:
-        blocks[b].set_word(layout["BLOCK_W0"] + 3 * i, value)
-
-    def add(b: int) -> int:
-        """Into the tree at block b, by its last children: b's new sum."""
-        last = end = layout["N_ITEMS"]
-        for _ in range(get(b, layout["N_COUNT"])):
-            last, end = end, end + layout["IT_KEY"] + get(b, end) + get(b, end + 1)
-        if get(b, layout["N_LEVEL"]) == 0:
-            for word in (len(key), len(value), *key, *value):
-                put(b, end, word)
-                end += 1
-            put(b, layout["N_COUNT"], get(b, layout["N_COUNT"]) + 1)
-            put(b, layout["N_USED"], end - layout["N_ITEMS"])
-        else:
-            child = last + layout["IT_KEY"] + get(b, last)
-            put(b, child + layout["CH_SUM"], add(get(b, child + layout["CH_BLOCK"])))
-        put(b, layout["N_SUM"], fs.block_sum(blocks[b], end, layout["N_SUM"]))
-        return get(b, layout["N_SUM"])
-
-    sb = fs.Filesystem(path.read_bytes()).info()["super"]
-    put(sb, layout["SB_TABLE"] + layout["RT_SUM"], add(get(sb, layout["SB_ROOT"])))
-    put(sb, layout["SB_SUM"], fs.superblock_sum(blocks[sb]))
-    fs.write_blocks(path, blocks)
-
-
 def test_fsck_finds_a_sound_disk_sound(shell):
     out = said(
         shell,
@@ -103,10 +67,12 @@ def test_fsck_says_what_is_wrong_and_exits_with_4(shell):
 
 def test_fsck_reports_a_record_with_too_short_a_key(shell):
     disk = bin_disk()
-    add_record(disk, [99999], [1, 1])
+    made = fs.Filesystem(disk[0].read_bytes())
+    made.add_short_key(99999)
+    made.save(disk[0])
     problem = "inode 99999: a record of kind 0 that makes no sense"
     with pytest.raises(fs.FsError, match=problem):
-        fs.Filesystem(disk[0].read_bytes()).check()
+        made.check()
     assert f"$ fsck\n{problem}\nsh: exit 4\n" in said(shell, "fsck\n", disk)
 
 

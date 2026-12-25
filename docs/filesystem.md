@@ -1101,8 +1101,8 @@ in the environment stamps another time; set empty, the host's.
 program built on `crates/tryfs`, the crate the file server's Tryst
 tryfs is a port of, which it builds with `cargo` the first time (or runs the one `$TRYFS`
 names). That program takes the commands above and more (`mv`, `rmdir`,
-`chmod`, `chown`, `utimes`, `stat`, `info`, `get`, and `size` and
-`extent-len`, damage for tests) on an image, and
+`chmod`, `chown`, `utimes`, `stat`, `info`, `get`, and `size`,
+`extent-len` and `short-key`, damage for tests) on an image, and
 answers in lines of JSON, which is how the tests read a disk:
 `tools.fs.Filesystem` wraps it. `info` gives the filesystem's numbers
 (`blocks`, `disk_blocks`, `inodes`, `next_ino`, `root`, `seq`, `boot`),

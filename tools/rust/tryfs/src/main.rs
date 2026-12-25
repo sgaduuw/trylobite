@@ -18,6 +18,8 @@
 //!     tryfs extent-len IMAGE PATH LEN        the file's first extent's length, its
 //!                                            blocks and sums as they were, the
 //!                                            leaf's sum sound: damage, for tests
+//!     tryfs short-key IMAGE INO              a record of inode INO with a key too
+//!                                            short for its kind: damage, for tests
 //!     tryfs ls IMAGE PATH                    a directory's entries, one JSON object a line
 //!     tryfs stat IMAGE PATH                  what PATH names, as JSON, with
 //!                                            "data": each file block's disk block
@@ -377,6 +379,13 @@ fn command(fs: &mut Disk, args: &[&str]) -> Result<String, String> {
             }
             it.value[EX_LEN] = number(arg(2)?)?;
             fs.put(&it.key, it.value()).map_err(fail)?;
+            String::new()
+        }
+        "short-key" => {
+            let mut k = tryfs::Key::empty();
+            k.w[0] = number(arg(1)?)?;
+            k.len = 1;
+            fs.put(&k, &[Word::ONE; 2]).map_err(fail)?;
             String::new()
         }
         "chmod" | "chown" | "utimes" | "size" => {
