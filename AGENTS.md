@@ -199,8 +199,8 @@ pipe.
   console's foreground (`console`), threads
   (`thread`, `sync`) and the time of day (`time`), the heap for `Vec`,
   `String` and `Box`, and `say!` and its kin for printing. A program says `use
-  trystd::prelude::*;` and `trystd::main!(run);` (`sbin/ntpctl/main.rs` is a
-  small one, `sbin/dhcp/main.rs` a full one, `sbin/httpd/main.rs` a larger).
+  trystd::prelude::*;` and `trystd::main!(run);` (`bin/rfact/main.rs` is a
+  small one, `sbin/svctl/main.rs` a full one, `sbin/httpd/main.rs` a larger).
   **A Tryst program** is a `main.tst` with a `pub fn run(argc: Word,
   argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far:
   arguments and environment (`env`), files and directories (`fs`),
@@ -209,7 +209,8 @@ pipe.
   (`users`), the console's foreground (`console`) and its keys (`keys`), the clocks and the calendar
   (`time`), starting programs, waiting for them and their groups (`process`), signals (`signal`),
   file name patterns (`pattern`), addresses, TCP, UDP and the IP server's setup
-  (`net`), host names (`names`), and what logging in takes: a question at
+  (`net`), host names (`names`), calls to and from other processes (`ipc`),
+  a log of the program's own (`log`), and what logging in takes: a question at
   the terminal (`prompt`), `/etc/shadow` (`shadow`), password hashes
   (`password`) and a user's shell (`session`)
   (`bin/hello/main.tst` is a small one, `bin/ls/main.tst` a fuller one). `Vec`, `String`, `Box`, `print` and `write` are Tryst's

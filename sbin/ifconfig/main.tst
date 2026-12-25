@@ -65,18 +65,8 @@ pub fn run(argc: Word, argv: Word) -> Word {
 
 fn say(c: Config) -> Word {
     let mut out = Out::to(io::STDOUT);
-    write(inout out, "inet {}/{} gateway ", c.address, c.prefix);
-    or_none(inout out, c.gateway);
-    out.str(" nameserver ");
-    or_none(inout out, net::nameserver().unwrap_or(None));
+    c.describe(inout out, net::nameserver().unwrap_or(None));
     if out.line().is_ok() { 0 } else { 1 }
-}
-
-fn or_none(inout out: Out, a: Option[Address]) {
-    match a {
-        Some(a) => write(inout out, "{}", a),
-        None => out.str("none"),
-    }
 }
 
 fn done(set: Result[(), Word]) -> Word {

@@ -8,8 +8,10 @@ import re
 import pytest
 
 from tests.kernel import ROOT, assemble_file, bin_disk, run_image
+from tests.test_clock import NOW
 
 DHCPSD = ROOT / "tests" / "dhcpsd.rs"
+ODD = ROOT / "tests" / "tstdhcp.tst"
 
 
 @pytest.fixture(scope="module")
@@ -17,15 +19,16 @@ def shell():
     return assemble_file(ROOT / "shell.s")
 
 
-def session(shell, typed: str, etc_init: str | None = None) -> str:
+def session(shell, typed: str, etc_init: str | None = None, **machine) -> str:
     """What the shell said to typed, the kernel's messages left out."""
     result = run_image(
         shell,
         input=typed,
-        disk=bin_disk(programs=(DHCPSD,), etc_init=etc_init),
+        disk=bin_disk(programs=(DHCPSD, ODD), etc_init=etc_init),
         link="loop",
         ram_pages=729,  # Rust programs beside the shell's
         max_steps=300_000_000,
+        **machine,
     )
     assert result.exit_code == 0, result.console
     return re.sub(r"trylobite: [^\n]*\n", "", result.after_boot)
@@ -67,3 +70,88 @@ def test_dhcp_from_etc_init_keeps_the_lease(shell):
     )
     assert "$ ifconfig\ninet 10.0.0.42/24 gateway 10.0.0.1 nameserver 10.0.0.9\n" in out
     assert re.search(r"\d+ +\S+ +dhcp\n", out), out
+
+
+def answered(shell, *answers: str) -> list[str]:
+    """What `dhcp -n` says to each of the answers tstdhcp is to give."""
+    typed = [f"tstdhcp {a} | dhcp -n" for a in answers]
+    out = session(shell, "\n".join(typed) + "\n")
+    return re.sub(r"^\$ .*\n", "\0", out, flags=re.M).split("\0")[1:-1]
+
+
+# Router, name server and lease, as options: an octet a word.
+REST = "3 4 10 0 0 1 6 4 10 0 0 9 51 4 0 0 28 32"
+
+
+def test_dhcp_reads_an_answers_options_and_no_further(shell):
+    plain = "inet 10.0.0.42/24 gateway none nameserver none lease 0 s\n"
+    full = "inet 10.0.0.42/22 gateway 10.0.0.1 nameserver 10.0.0.9 lease 7200 s\n"
+    mask = "1 4 255 255 252 0"
+    cases = {
+        f"t {mask} {REST} 255": full,
+        # In any order, padded, with no end, and with one it does not know.
+        f"0 0 {REST} 0 200 5 1 2 3 4 5 {mask} t": full,
+        # Nothing after the end.
+        f"t 255 {mask} {REST}": plain,
+        # Cut in an option: before its length, and within it.
+        "t 3": plain,
+        "t 3 4 10 0 0": plain,
+        # Too short to be an address, and empty.
+        "t 3 3 1 2 3 6 0": plain,
+        # The first of several.
+        "t 3 8 1 2 3 4 5 6 7 8 6 8 9 9 9 9 8 8 8 8": (
+            "inet 10.0.0.42/24 gateway 1.2.3.4 nameserver 9.9.9.9 lease 0 s\n"
+        ),
+        "t 1 4 0 0 0 0 51 4 255 255 255 255": (
+            "inet 10.0.0.42/0 gateway none nameserver none lease 4294967295 s\n"
+        ),
+    }
+    said = answered(shell, *(f"- 10.0.0.42 {options}" for options in cases))
+    assert said == list(cases.values())
+
+
+NOBODY = "dhcp: no DHCP server answered\nsh: exit 1\n"
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        # To another transaction, to another machine, without the cookie.
+        [f"{flag} 10.0.0.42 t {REST}" for flag in "xmc"],
+        # A request, one cut short, from another port.
+        [f"{flag} 10.0.0.42 t {REST}" for flag in "rsp"],
+        # Of no address, and of no type.
+        [f"- 0.0.0.0 t {REST}", f"- 10.0.0.42 {REST}"],
+    ],
+)
+def test_dhcp_takes_no_answer_that_is_not_its_own(shell, answers):
+    assert answered(shell, *answers) == [NOBODY] * len(answers)
+
+
+def test_dhcp_asks_as_rfc_2131_says_and_renews_from_its_address(shell):
+    # A lease of 30 s: asked again after a minute, the least dhcp waits.
+    server = "tstdhcp v 10.0.0.42 t 54 4 10 0 0 7 51 4 0 0 0 30"
+    etc_init = f"pipe\nnet\nip\n/bin/{server}\n/sbin/dhcp -d\n"
+    out = session(shell, "sleep 65000000\n", etc_init)
+    want = "55 3 1 3 6 255\n"
+    # DISCOVER, a REQUEST for what 10.0.0.7 offered, then one to renew.
+    assert re.findall(r"asked .*\n", out) == [
+        f"asked 300 0.0.0.0 53 1 1 {want}",
+        f"asked 300 0.0.0.0 53 1 3 50 4 10 0 0 42 54 4 10 0 0 7 {want}",
+        f"asked 300 10.0.0.42 53 1 3 {want}",
+    ]
+    # The same address again is not worth a line.
+    assert out.count("dhcp: inet 10.0.0.42/24 ") == 1, out
+
+
+def test_dhcp_d_says_once_that_nobody_answers(shell):
+    # After the third round, each a minute after the one before.
+    out = session(shell, "sleep 600000000\n", "pipe\nnet\nip\n/sbin/dhcp -d\n")
+    assert out.count("dhcp: no DHCP server answered\n") == 1, out
+
+
+def test_dhcp_waits_twice_as_long_each_time(shell):
+    # 1, 2, 4 and 8 s, for four questions.
+    out = session(shell, "date +%s\ndhcp\ndate +%s\n", clock=NOW)
+    before, after = map(int, re.findall(r"^\d+$", out, re.M))
+    assert 15 <= after - before <= 17, out

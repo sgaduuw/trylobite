@@ -2479,7 +2479,8 @@ a handle of its own, and several may name the same log.
 | `write(fd, buffer, n)` | logs `n` trytes of text: `n`, whether or not they can be kept, or less if the buffer runs out of the caller's memory; `E_INVAL` before the name; `E_FAULT` |
 
 In Rust, `trystd::log` makes these calls: `log::open("ntpd")` gives a
-`File` to write to, and `log::set` its rules. `ntpd` keeps its log so,
+`File` to write to, and `log::set` its rules; Tryst's `trystd::log` has the
+first. `ntpd` keeps its log so,
 opening it for each of the few lines it has, and svcd opens the services'
 with them; a service itself needs none of it, as its standard output and
 error are its log.

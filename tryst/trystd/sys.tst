@@ -30,6 +30,12 @@ pub fn server(name: [Tryte], version: Word) -> Result[Word, Word] {
     if pid < 0 || more[0] != version { Err(E_NOPROC) } else { Ok(pid) }
 }
 
+// A time in ticks as the calls take it: its low word, then its high one.
+pub fn halves(t: DWord) -> (Word, Word) {
+    let low = t as Word; // as cuts to the low word
+    (low, ((t - low as DWord) / 7625597484987) as Word)
+}
+
 // How many trytes the string at `at` has before its 0. For trystd's own
 // callers, each of which says why there is a string there.
 pub fn length(at: Word) -> Word {
