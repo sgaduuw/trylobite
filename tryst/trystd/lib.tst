@@ -11,7 +11,9 @@
 // puts in words.
 
 mod sys;
+pub mod block;
 pub mod console;
+pub mod device;
 pub mod env;
 pub mod fd;
 pub mod io;
@@ -27,6 +29,7 @@ pub mod password;
 pub mod pattern;
 pub mod process;
 pub mod prompt;
+pub mod random;
 pub mod session;
 pub mod shadow;
 pub mod signal;

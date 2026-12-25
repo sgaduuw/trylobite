@@ -8,13 +8,11 @@ use layout::NTP_STATUS;
 use layout::SYS_ALARM;
 use layout::SYS_CALL;
 use layout::SYS_COPYOUT;
-use layout::SYS_RECEIVE;
 use layout::SYS_REGISTER;
 use layout::SYS_REPLY;
 use sys::halves;
 use sys::server;
 use sys::tst_sys;
-use sys::tst_sys2;
 
 // Have sbin/ntpd write its state into `buf`, which is not empty: how much of
 // `buf` that is. E_NOPROC if it is not there. There is no such function for
@@ -38,17 +36,18 @@ pub fn register(name: [Tryte], version: Word) -> Result[(), Word] {
     if got < 0 { Err(got) } else { Ok(()) }
 }
 
-// What came: a call, of the process to answer and the first three of its
-// words, the operation and two arguments; or a notice of the kernel's, a
-// NOTE_ number.
-pub enum Received { Call(Word, [Word; 3]), Notice(Word) }
+// What came: a call, of the process to answer and its four words, the
+// operation first; or a notice of the kernel's, a NOTE_ number.
+pub enum Received { Call(Word, [Word; 4]), Notice(Word) }
+
+// lib/tryst-receive.s: whose call came, its words left in the four at `at`.
+extern fn tst_receive(at: Word) -> Word;
 
 // Wait for the next call or notice.
 pub fn receive() -> Received {
-    let mut words: [Word; 3] = [0; 3];
-    // SAFETY: the call takes nothing, and the rest of its answer goes to all
-    // words of words, which is this call's alone.
-    let who = unsafe { tst_sys2(SYS_RECEIVE, 0, 0, 0, builtin::addr_mut(words[0]) as Word) };
+    let mut words: [Word; 4] = [0; 4];
+    // SAFETY: it writes all of words, which is this call's alone.
+    let who = unsafe { tst_receive(builtin::addr_mut(words[0]) as Word) };
     if who == FROM_KERNEL { Received::Notice(words[0]) } else { Received::Call(who, words) }
 }
 

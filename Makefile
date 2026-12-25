@@ -151,7 +151,8 @@ SYSTEM := $(shell tools/fs.py programs sbin)
 # The modules beside a program's main file, such as bin/sh/'s.
 MODULES := $(shell find bin sbin -mindepth 2 -type f \( -name "*.rs" -o -name "*.tst" \))
 # What a program can include, import or link against.
-SOURCES := $(shell find lib crates include tryst/octets tryst/trystd -type f -not -path '*/target/*')
+SOURCES := $(shell find lib crates include tryst/octets tryst/trystd -type f -not -path '*/target/*') \
+	$(wildcard tryst/tryfs/*.tst) tryst/tryfs/layout.tst
 # What the kernel on the disk is built from.
 BOOT_SOURCES := shell.s $(wildcard firmware/*.s kernel/*.s servers/*/*.s examples/*.s) $(KERNEL_RUST) $(KERNEL_TRYST) $(SERVERS_BUILT)
 

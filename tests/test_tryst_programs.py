@@ -103,6 +103,39 @@ def test_a_program_is_built_again_when_trystd_changes(monkeypatch):
     assert fs.build_key(ARGS) != before
 
 
+def test_what_is_generated_beside_the_sources_is_no_input_of_a_program():
+    tryfs, crates = ROOT / "tryst" / "tryfs", ROOT / "crates"
+    for made in ("tests.dti", "layout.tst", "layout.7.tmp", "escape-tst"):
+        assert fs.generated(tryfs / made), made
+    assert fs.generated(crates / "trynum" / "Cargo.lock")
+    for source in (tryfs / "lib.tst", crates / "trycrypto" / "Cargo.lock"):
+        assert source.is_file() and not fs.generated(source), source
+
+
+def test_a_build_key_leaves_out_what_is_generated(monkeypatch):
+    library = ROOT / "tryst" / "trystd" / "lib.tst"
+    before = fs.build_key(ARGS)
+    monkeypatch.setattr(fs, "generated", lambda file: file == library)
+    assert fs.build_key(ARGS) != before
+
+
+def test_a_file_below_a_program_in_no_directory_of_its_own_is_not_read(tmp_path):
+    source = tmp_path / "a.tst"
+    source.write_text("pub fn run(argc: Word, argv: Word) -> Word {\n    0\n}\n")
+    (tmp_path / "old").mkdir()
+    (tmp_path / "old" / "n.tst").write_bytes(b"// caf\xe9\n")
+    fs.assemble(source)
+
+
+def test_ci_keeps_programs_by_every_input():
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    keys = re.findall(r"key: programs-.*hashFiles\((.*)\)", ci)
+    assert keys
+    for key in keys:
+        for name in fs._BUILD_INPUTS:
+            assert f"'{name}/**'" in key or f"'{name}'" in key, name
+
+
 def test_a_program_that_does_not_compile_says_where(tmp_path):
     source = tmp_path / "bad.tst"
     source.write_text("pub fn run(argc: Word, argv: Word) -> Word {\n    nope\n}\n")
@@ -167,10 +200,14 @@ PORTED = (
     "bin/whoami",
     "bin/xargs",
     "sbin/dhcp",
+    "sbin/fsck",
     "sbin/ifconfig",
     "sbin/nologin",
     "sbin/ntpctl",
     "sbin/ntpd",
+    "sbin/nulld",
+    "sbin/randomd",
+    "sbin/zerod",
 )
 CHUNK = 243  # trytes tryst/trystd/io.tst reads and writes at a time
 

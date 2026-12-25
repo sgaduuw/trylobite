@@ -544,7 +544,7 @@ crates reach.
 
 **Per translation** (functions from `core`, from `alloc`, and all
 defined), as counted then: `login`, `passwd`, `su`, `vi`, `sh`,
-`date`, `fetch`, `ntpd` and `ntpctl` have since moved to Tryst.
+`date`, `fetch`, `ntpd`, `ntpctl` and `fsck` have since moved to Tryst.
 
 | | core | alloc | all |
 |---|---:|---:|---:|

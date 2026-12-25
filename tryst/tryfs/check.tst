@@ -14,18 +14,13 @@
 // data is not read.
 //
 // What differs from the Rust:
-// - The Rust collects every leaf item into a Vec, and its inodes,
+// - The Rust collects every leaf item into a Vec, and then its inodes,
 //   entries, extents and inline values into sorted Vecs that the checks
-//   after the walk search. Tryst has no heap yet (stage 3), so the walk
-//   keeps what those checks read in fixed tables, static as mem.tst's
-//   disks are, CHECKED rows of each: enough for every disk the tests
-//   make, and a filesystem with more stops the checker, naming the
-//   limit. An entry's name is not kept, only where its item is, and is
-//   read again there when a finding names it. The walk sorts each item
-//   into its table as it goes, so the findings of one item's own (a
-//   name packed wrongly, an extent's birth or shape, a kind that makes
-//   no sense) are its, not `check`'s; `check` puts them where the Rust
-//   does, after the superblocks' and only if the walk ended.
+//   after the walk search. The walk here sorts each item into its Vec as
+//   it goes (`Tables`), so the findings of one item's own (a name packed
+//   wrongly, an extent's birth or shape, a kind that makes no sense) are
+//   its, not `check`'s; `check` puts them where the Rust does, after the
+//   superblocks' and only if the walk ended.
 // - The Rust counts entries by searching a sorted list of the inodes
 //   they name; here each inode's row counts them as the entries are
 //   checked. The counts are the same.
@@ -34,8 +29,6 @@
 //   the same characters. A name is written as the Rust's `{:?}` writes a
 //   String; which characters it writes as `\u{...}` is Rust's Unicode
 //   tables, in escape.tst (tools/escape-tst.rs).
-// - `check` gives a `Found`: the first FOUND_MAX findings, and how many
-//   there were, for a Vec of them all.
 
 use layout::N_SUM;
 use layout::N_SEQ;
@@ -73,10 +66,6 @@ use ops::name_ok;
 use store::Store;
 use tree::VALUE_MAX;
 
-// Rows of each table the walk keeps.
-pub const CHECKED: Word = 6561;
-// Findings `check` keeps.
-pub const FOUND_MAX: Word = 27;
 // Code points of the longest message: a name of NAME_LEN code points,
 // each written as `\u{....}`, and the words around it.
 pub const TEXT_MAX: Word = 729;
@@ -560,41 +549,8 @@ impl CheckError {
     }
 }
 
-// What `check` found: the first FOUND_MAX findings, in the Rust's order,
-// and how many there were.
-pub struct Found {
-    pub n: Word,
-    pub list: [CheckError; FOUND_MAX],
-}
-
-impl Found {
-    pub fn new() -> Found {
-        Found { n: 0, list: [CheckError::MayNotBoot; FOUND_MAX] }
-    }
-
-    pub fn push(inout self, e: CheckError) {
-        if self.n < FOUND_MAX {
-            self.list[self.n] = e;
-        }
-        self.n += 1;
-    }
-
-    pub fn is_empty(self) -> bool {
-        self.n == 0
-    }
-
-    // Finding `i`'s message.
-    pub fn text(self, i: Word) -> Text {
-        if i >= FOUND_MAX {
-            panic("tryfs: a finding past the FOUND_MAX check keeps");
-        }
-        self.list[i].text()
-    }
-}
-
 // What the walk keeps of an inode's record, and what the checks after it
-// count for it. A flag is a Word, 0 or 1, so that the tables are zeros,
-// reserved rather than stored (a `false` is -1).
+// count for it.
 #[derive(Copy, Clone)]
 struct Row {
     ino: Word,
@@ -610,20 +566,18 @@ struct Row {
     named: Word,
     subdirs: Word,
     entries: Word,
-    seen: Word,
+    seen: bool,
 }
 
 // An entry: its directory, the inode it names and that inode's type, as
-// it says, whether its name is one a new entry may have, and where its
-// item is, for its name.
+// it says, and its name, trytes `start` to `end` of the tables' names.
 #[derive(Copy, Clone)]
 struct Entry {
     dir: Word,
     ino: Word,
     typ: Word,
-    bad_name: Word,
-    leaf: Word,
-    pos: Word,
+    start: Word,
+    end: Word,
 }
 
 // An inline value: its inode and its words.
@@ -642,65 +596,68 @@ struct Span {
     len: Word,
 }
 
-struct Tables {
-    rows: [Row; CHECKED],
-    nrows: Word,
-    entries: [Entry; CHECKED],
-    nentries: Word,
-    inline: [Inline; CHECKED],
-    ninline: Word,
-    spans: [Span; CHECKED],
-    nspans: Word,
-    // The directories still to walk down, for reachability.
-    todo: [Word; CHECKED],
+// What the walk found, each in key order, and so by inode or directory.
+pub struct Tables {
+    rows: Vec[Row],
+    entries: Vec[Entry],
+    names: Vec[Tryte],
+    inline: Vec[Inline],
+    spans: Vec[Span],
+    // The items there were, those of no table too.
+    pub items: Word,
 }
 
-// SAFETY, for every use below: the tests run on one hart, and only the
-// checker reaches the tables, which a walk fills from its start.
-static mut T: Tables = Tables {
-    rows: [Row {
-        ino: 0,
-        typ: 0,
-        mode: 0,
-        size: 0,
-        links: 0,
-        parent: 0,
-        nanos: [0; 4],
-        named: 0,
-        subdirs: 0,
-        entries: 0,
-        seen: 0,
-    }; CHECKED],
-    nrows: 0,
-    entries: [Entry { dir: 0, ino: 0, typ: 0, bad_name: 0, leaf: 0, pos: 0 }; CHECKED],
-    nentries: 0,
-    inline: [Inline { ino: 0, words: 0 }; CHECKED],
-    ninline: 0,
-    spans: [Span { ino: 0, end: 0, len: 0 }; CHECKED],
-    nspans: 0,
-    todo: [0; CHECKED],
-};
+// The first of `n` things in order that is not `below`, or `n`.
+fn first[F: Fn(Word) -> bool](n: Word, below: F) -> Word {
+    let mut lo = 0;
+    let mut hi = n;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if below(mid) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
 
-// Stop: a table is full.
-fn full() {
-    panic("tryfs: the checker keeps CHECKED rows of a kind, which this filesystem passes");
+impl Tables {
+    // The row of inode `ino`; -1 for none.
+    fn row(self, ino: Word) -> Word {
+        let i = first(self.rows.len(), fn(i) self.rows[i].ino < ino);
+        if i < self.rows.len() && self.rows[i].ino == ino { i } else { -1 }
+    }
+
+    // Whether inode `ino` has a sound extent.
+    fn has_extents(self, ino: Word) -> bool {
+        let i = first(self.spans.len(), fn(i) self.spans[i].ino < ino);
+        i < self.spans.len() && self.spans[i].ino == ino
+    }
+
+    // The first entry of directory `dir`, or where it would be.
+    fn first_entry(self, dir: Word) -> Word {
+        first(self.entries.len(), fn(i) self.entries[i].dir < dir)
+    }
+
+    fn name(self, e: Entry) -> Name { Name::of(self.names[e.start..e.end]) }
 }
 
 // Every leaf item in key order, checking the tree's shape on the way:
 // keys rise within each node and stay within what their parent says,
 // each child is of the sum its parent records, and the root of the sum
 // the root table records. A root the table does not name yet (a call's
-// own, before its commit) has no recorded sum to compare. How many items
-// there are; each is sorted into the tables, and what is wrong with one
-// on its own goes into `found`.
-pub fn records[S: Store](inout fs: Fs[S], inout found: Found) -> Result[Word, CheckError] {
-    // SAFETY: see `T`.
-    unsafe {
-        T.nrows = 0;
-        T.nentries = 0;
-        T.ninline = 0;
-        T.nspans = 0;
-    }
+// own, before its commit) has no recorded sum to compare. What is wrong
+// with an item on its own goes into `found`.
+pub fn records[S: Store](inout fs: Fs[S], inout found: Vec[CheckError]) -> Result[Tables, CheckError] {
+    let mut t = Tables {
+        rows: Vec::new(),
+        entries: Vec::new(),
+        names: Vec::new(),
+        inline: Vec::new(),
+        spans: Vec::new(),
+        items: 0,
+    };
     let root = fs.root;
     if fs.root == fs.live.root {
         let s = match fs.node(root) {
@@ -711,9 +668,8 @@ pub fn records[S: Store](inout fs: Fs[S], inout found: Found) -> Result[Word, Ch
             return Err(CheckError::RootSum { node: root });
         }
     }
-    let mut n = 0;
-    collect(inout fs, root, None, None, inout found, inout n)?;
-    Ok(n)
+    collect(inout fs, root, None, None, inout found, inout t)?;
+    Ok(t)
 }
 
 fn collect[S: Store](
@@ -721,8 +677,8 @@ fn collect[S: Store](
     b: Word,
     lo: Option[Key],
     hi: Option[Key],
-    inout found: Found,
-    inout out: Word,
+    inout found: Vec[CheckError],
+    inout t: Tables,
 ) -> Result[(), CheckError] {
     let s = match fs.node(b) {
         Ok(s) => s,
@@ -770,8 +726,8 @@ fn collect[S: Store](
         }
         if level == 0 {
             let seq = if fs.is_fresh(b) { fs.this_commit() } else { fs.store.word(s, N_SEQ) };
-            keep(inout fs, s, b, pos, k, seq, inout found);
-            out += 1;
+            keep(fs, s, pos, k, seq, inout found, inout t);
+            t.items += 1;
         } else {
             if node::vlen(fs.store, s, pos) != CHILD_WORDS {
                 return Err(CheckError::NotAChild { node: b });
@@ -788,16 +744,16 @@ fn collect[S: Store](
                 return Err(CheckError::ChildSum { node: b, child: c });
             }
             let below = if i > 0 { Some(k) } else { lo };
-            collect(inout fs, c, below, above, inout found, inout out)?;
+            collect(inout fs, c, below, above, inout found, inout t)?;
         }
         pos = next;
     }
     Ok(())
 }
 
-// Sort leaf `b`'s item at `pos`, key `k`, in slot `s`, of a leaf of commit
+// Sort the item at `pos`, key `k`, of the leaf in slot `s`, of commit
 // `seq`, into the tables, or say what is wrong with it.
-fn keep[S: Store](inout fs: Fs[S], s: Word, b: Word, pos: Word, k: Key, seq: Word, inout found: Found) {
+fn keep[S: Store](fs: Fs[S], s: Word, pos: Word, k: Key, seq: Word, inout found: Vec[CheckError], inout t: Tables) {
     let ino = k.ino();
     let kind = k.kind();
     let vlen = node::vlen(fs.store, s, pos);
@@ -812,41 +768,28 @@ fn keep[S: Store](inout fs: Fs[S], s: Word, b: Word, pos: Word, k: Key, seq: Wor
     }
     if kind == K_INODE && k.len == 2 && vlen == INODE_WORDS {
         let inode = Inode::from_words(ino, v[0..vlen]);
-        // SAFETY: see `T`.
-        unsafe {
-            if T.nrows == CHECKED {
-                full();
-            }
-            T.rows[T.nrows] = Row {
-                ino: ino,
-                typ: inode.typ,
-                mode: inode.mode,
-                size: inode.size,
-                links: inode.links,
-                parent: inode.parent,
-                nanos: [inode.atime.nanos, inode.mtime.nanos, inode.ctime.nanos, inode.btime.nanos],
-                named: 0,
-                subdirs: 0,
-                entries: 0,
-                seen: 0,
-            };
-            T.nrows += 1;
-        }
+        t.rows.push(Row {
+            ino: ino,
+            typ: inode.typ,
+            mode: inode.mode,
+            size: inode.size,
+            links: inode.links,
+            parent: inode.parent,
+            nanos: [inode.atime.nanos, inode.mtime.nanos, inode.ctime.nanos, inode.btime.nanos],
+            named: 0,
+            subdirs: 0,
+            entries: 0,
+            seen: false,
+        });
     } else if kind == K_DIRENT && vlen == DIRENT_WORDS {
         let mut name: [Tryte; NAME_LEN] = [0; NAME_LEN];
         let n = k.name(inout name);
         if Key::dirent(ino, name[0..n]) != k {
             found.push(CheckError::NamePacking { dir: ino });
         }
-        let bad = if name_ok(name[0..n]).is_err() { 1 } else { 0 };
-        // SAFETY: see `T`.
-        unsafe {
-            if T.nentries == CHECKED {
-                full();
-            }
-            T.entries[T.nentries] = Entry { dir: ino, ino: v[DE_INO], typ: v[DE_TYPE], bad_name: bad, leaf: b, pos: pos };
-            T.nentries += 1;
-        }
+        let start = t.names.len();
+        t.names.append(name[0..n]);
+        t.entries.push(Entry { dir: ino, ino: v[DE_INO], typ: v[DE_TYPE], start: start, end: start + n });
     } else if kind == K_EXTENT && k.len == 3 {
         // A value longer than an Item's is no extent's: Extent::from_value
         // refuses it for its length.
@@ -854,14 +797,7 @@ fn keep[S: Store](inout fs: Fs[S], s: Word, b: Word, pos: Word, k: Key, seq: Wor
         match e {
             Some(e) => {
                 if extent_ok(e.head(), seq, FS_SUPERS, fs.blocks - 1) {
-                    // SAFETY: see `T`.
-                    unsafe {
-                        if T.nspans == CHECKED {
-                            full();
-                        }
-                        T.spans[T.nspans] = Span { ino: ino, end: k.w[2], len: e.len };
-                        T.nspans += 1;
-                    }
+                    t.spans.push(Span { ino: ino, end: k.w[2], len: e.len });
                 } else {
                     found.push(CheckError::ExtentBirth { ino: ino, birth: e.birth, seq: seq });
                 }
@@ -869,14 +805,7 @@ fn keep[S: Store](inout fs: Fs[S], s: Word, b: Word, pos: Word, k: Key, seq: Wor
             None => found.push(CheckError::ExtentShape { ino: ino }),
         }
     } else if kind == K_INLINE && k.len == 2 {
-        // SAFETY: see `T`.
-        unsafe {
-            if T.ninline == CHECKED {
-                full();
-            }
-            T.inline[T.ninline] = Inline { ino: ino, words: vlen };
-            T.ninline += 1;
-        }
+        t.inline.push(Inline { ino: ino, words: vlen });
     } else {
         found.push(CheckError::BadKind { ino: ino, kind: kind });
     }
@@ -884,8 +813,8 @@ fn keep[S: Store](inout fs: Fs[S], s: Word, b: Word, pos: Word, k: Key, seq: Wor
 
 // What is wrong with the superblocks, as mounting found them: one the
 // filesystem did not mount from, and that the next commit writes over.
-pub fn supers[S: Store](fs: Fs[S]) -> Found {
-    let mut bad = Found::new();
+pub fn supers[S: Store](fs: Fs[S]) -> Vec[CheckError] {
+    let mut bad: Vec[CheckError] = Vec::new();
     for b in 0..SUPERS {
         match fs.supers[b] {
             Super::Missing => bad.push(CheckError::SuperMissing { block: b }),
@@ -926,79 +855,11 @@ pub fn why_not_mounted[S: Store](inout fs: Fs[S]) -> CheckError {
     if !sound {
         return CheckError::SupersUnusable;
     }
-    let mut ignored = Found::new();
+    let mut ignored: Vec[CheckError] = Vec::new();
     match records(inout fs, inout ignored) {
         Err(e) => e,
         Ok(_) => CheckError::MountRefused,
     }
-}
-
-// The row of inode `ino`, by a search of the rows, which the walk made in
-// key order and so in inode order; -1 for none.
-fn row_of(ino: Word) -> Word {
-    // SAFETY: see `T`.
-    unsafe {
-        let mut lo = 0;
-        let mut hi = T.nrows;
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            if T.rows[mid].ino < ino {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        if lo < T.nrows && T.rows[lo].ino == ino { lo } else { -1 }
-    }
-}
-
-// Whether inode `ino` has a sound extent: a search of the extents, in
-// inode order as the rows are.
-fn has_extents(ino: Word) -> bool {
-    // SAFETY: see `T`.
-    unsafe {
-        let mut lo = 0;
-        let mut hi = T.nspans;
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            if T.spans[mid].ino < ino {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        lo < T.nspans && T.spans[lo].ino == ino
-    }
-}
-
-// The first entry of directory `dir`, or where it would be: entries are
-// in key order, and so by directory.
-fn first_entry(dir: Word) -> Word {
-    // SAFETY: see `T`.
-    unsafe {
-        let mut lo = 0;
-        let mut hi = T.nentries;
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            if T.entries[mid].dir < dir {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        lo
-    }
-}
-
-// Entry `i`'s name, read again from its leaf.
-fn entry_name[S: Store](inout fs: Fs[S], i: Word) -> Name {
-    // SAFETY: see `T`.
-    let (leaf, pos) = unsafe { (T.entries[i].leaf, T.entries[i].pos) };
-    let s = fs.node(leaf).expect("tryfs: a leaf the checker walked");
-    let k = node::key(fs.store, s, pos);
-    let mut name: [Tryte; NAME_LEN] = [0; NAME_LEN];
-    let n = k.name(inout name);
-    Name::of(name[0..n])
 }
 
 // Check the whole filesystem, as mounted or committed (a call's new
@@ -1008,249 +869,225 @@ fn entry_name[S: Store](inout fs: Fs[S], i: Word) -> Name {
 // The inodes, extents and inline data come from `records` in key order,
 // which is inode order, so the tables are sorted and searched; every
 // report walks them in that order, as the Rust's do.
-pub fn check[S: Store](inout fs: Fs[S]) -> Found {
+pub fn check[S: Store](inout fs: Fs[S]) -> Vec[CheckError] {
     let mut bad = supers(fs);
-    let before = bad.n;
-    match records(inout fs, inout bad) {
-        Ok(_) => {}
+    let before = bad.len();
+    let mut t = match records(inout fs, inout bad) {
+        Ok(t) => t,
         Err(e) => {
             // The Rust sorts the items only once the walk has ended.
-            bad.n = before;
+            bad.truncate(before);
             bad.push(e);
             return bad;
         }
-    }
-    inodes(fs, inout bad);
-    entries(inout fs, inout bad);
-    links(inout bad);
-    reachable(inout bad);
-    inline(inout bad);
-    extents(inout bad);
+    };
+    inodes(fs, t, inout bad);
+    entries(inout t, inout bad);
+    links(t, inout bad);
+    reachable(inout t, inout bad);
+    inline(t, inout bad);
+    extents(t, inout bad);
     bad
 }
 
 // Inodes, each on its own, then their count and the root.
-fn inodes[S: Store](fs: Fs[S], inout bad: Found) {
-    // SAFETY: see `T`.
-    unsafe {
-        for r in 0..T.nrows {
-            let row = T.rows[r];
-            let ino = row.ino;
-            if ino < ROOT_INO || ino >= fs.next_ino {
-                bad.push(CheckError::NeverHandedOut { ino: ino });
-            }
-            if row.typ != T_FILE && row.typ != T_DIR {
-                bad.push(CheckError::BadType { ino: ino, typ: row.typ });
-            }
-            if row.mode < 0 || row.mode > MODE_MAX {
-                bad.push(CheckError::BadMode { ino: ino, mode: row.mode });
-            }
-            if row.size < 0 || row.links < 1 {
-                bad.push(CheckError::SizeLinks { ino: ino, size: row.size, links: row.links });
-            }
-            for t in 0..4 {
-                let nanos = row.nanos[t];
-                if nanos < 0 || nanos >= 1000000000 {
-                    bad.push(CheckError::BadNanos { ino: ino, nanos: nanos });
-                }
+fn inodes[S: Store](fs: Fs[S], t: Tables, inout bad: Vec[CheckError]) {
+    for r in 0..t.rows.len() {
+        let row = t.rows[r];
+        let ino = row.ino;
+        if ino < ROOT_INO || ino >= fs.next_ino {
+            bad.push(CheckError::NeverHandedOut { ino: ino });
+        }
+        if row.typ != T_FILE && row.typ != T_DIR {
+            bad.push(CheckError::BadType { ino: ino, typ: row.typ });
+        }
+        if row.mode < 0 || row.mode > MODE_MAX {
+            bad.push(CheckError::BadMode { ino: ino, mode: row.mode });
+        }
+        if row.size < 0 || row.links < 1 {
+            bad.push(CheckError::SizeLinks { ino: ino, size: row.size, links: row.links });
+        }
+        for k in 0..4 {
+            let nanos = row.nanos[k];
+            if nanos < 0 || nanos >= 1000000000 {
+                bad.push(CheckError::BadNanos { ino: ino, nanos: nanos });
             }
         }
-        if fs.inodes != T.nrows {
-            bad.push(CheckError::InodeCount { counted: fs.inodes, held: T.nrows });
-        }
-        let root = row_of(ROOT_INO);
-        if root < 0 || T.rows[root].typ != T_DIR || T.rows[root].parent != ROOT_INO {
-            bad.push(CheckError::BadRoot);
-        }
+    }
+    if fs.inodes != t.rows.len() {
+        bad.push(CheckError::InodeCount { counted: fs.inodes, held: t.rows.len() });
+    }
+    let root = t.row(ROOT_INO);
+    if root < 0 || t.rows[root].typ != T_DIR || t.rows[root].parent != ROOT_INO {
+        bad.push(CheckError::BadRoot);
     }
 }
 
 // Entries, in key order and so by directory; each counted for the inode
 // it names, and for its directory.
-fn entries[S: Store](inout fs: Fs[S], inout bad: Found) {
-    // SAFETY: see `T`.
-    unsafe {
-        for i in 0..T.nentries {
-            let e = T.entries[i];
-            let d = row_of(e.dir);
+fn entries(inout t: Tables, inout bad: Vec[CheckError]) {
+    for i in 0..t.entries.len() {
+        let e = t.entries[i];
+        let d = t.row(e.dir);
+        if d >= 0 {
+            t.rows[d].entries += 1;
+        }
+        if d < 0 || t.rows[d].typ != T_DIR {
+            bad.push(CheckError::EntryOutsideDir { dir: e.dir, name: t.name(e) });
+        }
+        if name_ok(t.names[e.start..e.end]).is_err() {
+            bad.push(CheckError::BadName { dir: e.dir, name: t.name(e) });
+        }
+        let r = t.row(e.ino);
+        if r < 0 {
+            bad.push(CheckError::NamesMissing { dir: e.dir, name: t.name(e), ino: e.ino });
+        } else if t.rows[r].typ != e.typ {
+            bad.push(CheckError::WrongType { dir: e.dir, name: t.name(e) });
+        } else if t.rows[r].typ == T_DIR {
             if d >= 0 {
-                T.rows[d].entries += 1;
+                t.rows[d].subdirs += 1;
             }
-            if d < 0 || T.rows[d].typ != T_DIR {
-                bad.push(CheckError::EntryOutsideDir { dir: e.dir, name: entry_name(inout fs, i) });
+            if t.rows[r].parent != e.dir {
+                bad.push(CheckError::WrongParent { ino: e.ino, parent: t.rows[r].parent, dir: e.dir });
             }
-            if e.bad_name != 0 {
-                bad.push(CheckError::BadName { dir: e.dir, name: entry_name(inout fs, i) });
-            }
-            let r = row_of(e.ino);
-            if r < 0 {
-                bad.push(CheckError::NamesMissing { dir: e.dir, name: entry_name(inout fs, i), ino: e.ino });
-            } else if T.rows[r].typ != e.typ {
-                bad.push(CheckError::WrongType { dir: e.dir, name: entry_name(inout fs, i) });
-            } else if T.rows[r].typ == T_DIR {
-                if d >= 0 {
-                    T.rows[d].subdirs += 1;
-                }
-                if T.rows[r].parent != e.dir {
-                    bad.push(CheckError::WrongParent { ino: e.ino, parent: T.rows[r].parent, dir: e.dir });
-                }
-            }
-            if r >= 0 {
-                T.rows[r].named += 1;
-            }
+        }
+        if r >= 0 {
+            t.rows[r].named += 1;
         }
     }
 }
 
 // Each inode's links and size against the entries counted for it.
-fn links(inout bad: Found) {
-    // SAFETY: see `T`.
-    unsafe {
-        for r in 0..T.nrows {
-            let row = T.rows[r];
-            let ino = row.ino;
-            let named = row.named;
-            if row.typ == T_DIR {
-                if ino != ROOT_INO && named != 1 {
-                    bad.push(CheckError::DirNamed { ino: ino, named: named });
-                }
-                if ino == ROOT_INO && named != 0 {
-                    bad.push(CheckError::RootNamed);
-                }
-                let want = 2 + row.subdirs;
-                if row.links != want {
-                    bad.push(CheckError::DirLinks { ino: ino, links: row.links, want: want });
-                }
-                let want = 2 + row.entries;
-                if row.size != want {
-                    bad.push(CheckError::DirSize { ino: ino, size: row.size, want: want });
-                }
-                if has_extents(ino) {
-                    bad.push(CheckError::DirBlocks { ino: ino });
-                }
-            } else if row.links != named {
-                bad.push(CheckError::FileLinks { ino: ino, links: row.links, named: named });
+fn links(t: Tables, inout bad: Vec[CheckError]) {
+    for r in 0..t.rows.len() {
+        let row = t.rows[r];
+        let ino = row.ino;
+        let named = row.named;
+        if row.typ == T_DIR {
+            if ino != ROOT_INO && named != 1 {
+                bad.push(CheckError::DirNamed { ino: ino, named: named });
             }
+            if ino == ROOT_INO && named != 0 {
+                bad.push(CheckError::RootNamed);
+            }
+            let want = 2 + row.subdirs;
+            if row.links != want {
+                bad.push(CheckError::DirLinks { ino: ino, links: row.links, want: want });
+            }
+            let want = 2 + row.entries;
+            if row.size != want {
+                bad.push(CheckError::DirSize { ino: ino, size: row.size, want: want });
+            }
+            if t.has_extents(ino) {
+                bad.push(CheckError::DirBlocks { ino: ino });
+            }
+        } else if row.links != named {
+            bad.push(CheckError::FileLinks { ino: ino, links: row.links, named: named });
         }
     }
 }
 
 // Reachable from the root, going down.
-fn reachable(inout bad: Found) {
-    // SAFETY: see `T`.
-    unsafe {
-        let root = row_of(ROOT_INO);
-        if root >= 0 {
-            T.rows[root].seen = 1;
-        }
-        T.todo[0] = ROOT_INO;
-        let mut todo = 1;
-        while todo > 0 {
-            todo -= 1;
-            let dir = T.todo[todo];
-            let mut i = first_entry(dir);
-            while i < T.nentries && T.entries[i].dir == dir {
-                let r = row_of(T.entries[i].ino);
-                if r >= 0 && T.rows[r].seen == 0 {
-                    T.rows[r].seen = 1;
-                    if T.rows[r].typ == T_DIR {
-                        // Each directory once, and the root: no more than the
-                        // rows, which CHECKED holds.
-                        T.todo[todo] = T.rows[r].ino;
-                        todo += 1;
-                    }
+fn reachable(inout t: Tables, inout bad: Vec[CheckError]) {
+    let root = t.row(ROOT_INO);
+    if root >= 0 {
+        t.rows[root].seen = true;
+    }
+    let mut todo = Vec::of([ROOT_INO][..]);
+    while let Some(dir) = todo.pop() {
+        let mut i = t.first_entry(dir);
+        while i < t.entries.len() && t.entries[i].dir == dir {
+            let r = t.row(t.entries[i].ino);
+            if r >= 0 && !t.rows[r].seen {
+                t.rows[r].seen = true;
+                if t.rows[r].typ == T_DIR {
+                    todo.push(t.rows[r].ino);
                 }
-                i += 1;
             }
+            i += 1;
         }
-        for r in 0..T.nrows {
-            if T.rows[r].seen == 0 {
-                bad.push(CheckError::Unreachable { ino: T.rows[r].ino });
-            }
+    }
+    for r in 0..t.rows.len() {
+        if !t.rows[r].seen {
+            bad.push(CheckError::Unreachable { ino: t.rows[r].ino });
         }
     }
 }
 
 // Inline data: a regular file's alone, of ceil(size / 3) words.
-fn inline(inout bad: Found) {
-    // SAFETY: see `T`.
-    unsafe {
-        for i in 0..T.ninline {
-            let ino = T.inline[i].ino;
-            let words = T.inline[i].words;
-            let r = row_of(ino);
-            if r < 0 {
-                bad.push(CheckError::InlineOrphan { ino: ino });
-                continue;
+fn inline(t: Tables, inout bad: Vec[CheckError]) {
+    for i in 0..t.inline.len() {
+        let ino = t.inline[i].ino;
+        let words = t.inline[i].words;
+        let r = t.row(ino);
+        if r < 0 {
+            bad.push(CheckError::InlineOrphan { ino: ino });
+            continue;
+        }
+        let row = t.rows[r];
+        if row.typ == T_DIR {
+            bad.push(CheckError::DirInline { ino: ino });
+            continue;
+        }
+        let size = row.size;
+        if row.typ != T_FILE {
+            continue; // its type is reported already
+        }
+        if size > INLINE_MAX {
+            bad.push(CheckError::InlinePast { ino: ino, size: size });
+        } else {
+            let want = (size + 2) / 3;
+            if words != want {
+                bad.push(CheckError::InlineWords { ino: ino, words: words, size: size, want: want });
             }
-            let row = T.rows[r];
-            if row.typ == T_DIR {
-                bad.push(CheckError::DirInline { ino: ino });
-                continue;
-            }
-            let size = row.size;
-            if row.typ != T_FILE {
-                continue; // its type is reported already
-            }
-            if size > INLINE_MAX {
-                bad.push(CheckError::InlinePast { ino: ino, size: size });
-            } else {
-                let want = (size + 2) / 3;
-                if words != want {
-                    bad.push(CheckError::InlineWords { ino: ino, words: words, size: size, want: want });
-                }
-            }
-            if has_extents(ino) {
-                bad.push(CheckError::InlineAndExtents { ino: ino });
-            }
+        }
+        if t.has_extents(ino) {
+            bad.push(CheckError::InlineAndExtents { ino: ino });
         }
     }
 }
 
 // Extents, a file's together.
-fn extents(inout bad: Found) {
-    // SAFETY: see `T`.
-    unsafe {
-        let mut i = 0;
-        while i < T.nspans {
-            let ino = T.spans[i].ino;
-            let mut j = i;
-            while j < T.nspans && T.spans[j].ino == ino {
-                j += 1;
-            }
-            let r = row_of(ino);
-            if r < 0 {
-                bad.push(CheckError::ExtentOrphan { ino: ino });
-                i = j;
-                continue;
-            }
-            let size = T.rows[r].size;
-            // ceil(size / PAGE), as an i64 had it: a size within a block of
-            // the word's end would overflow the plain sum.
-            let blocks = match size.checked_add(PAGE - 1) {
-                Some(s) => s / PAGE,
-                None => size / PAGE + if size % PAGE > 0 { 1 } else { 0 },
-            };
-            let mut prev_end = 0;
-            for k in i..j {
-                let end = T.spans[k].end;
-                let len = T.spans[k].len;
-                // An end past the word's start, less its length, is below
-                // any previous end: as an i64 had it, where the plain
-                // difference would wrap.
-                let overlap = len < 1 || match end.checked_sub(len) {
-                    None => true,
-                    Some(start) => start < prev_end,
-                };
-                if overlap {
-                    bad.push(CheckError::ExtentsOverlap { ino: ino });
-                }
-                if end > blocks {
-                    bad.push(CheckError::PastSize { ino: ino });
-                }
-                prev_end = end;
-            }
-            i = j;
+fn extents(t: Tables, inout bad: Vec[CheckError]) {
+    let mut i = 0;
+    while i < t.spans.len() {
+        let ino = t.spans[i].ino;
+        let mut j = i;
+        while j < t.spans.len() && t.spans[j].ino == ino {
+            j += 1;
         }
+        let r = t.row(ino);
+        if r < 0 {
+            bad.push(CheckError::ExtentOrphan { ino: ino });
+            i = j;
+            continue;
+        }
+        let size = t.rows[r].size;
+        // ceil(size / PAGE), as an i64 had it: a size within a block of
+        // the word's end would overflow the plain sum.
+        let blocks = match size.checked_add(PAGE - 1) {
+            Some(s) => s / PAGE,
+            None => size / PAGE + if size % PAGE > 0 { 1 } else { 0 },
+        };
+        let mut prev_end = 0;
+        for k in i..j {
+            let end = t.spans[k].end;
+            let len = t.spans[k].len;
+            // An end past the word's start, less its length, is below
+            // any previous end: as an i64 had it, where the plain
+            // difference would wrap.
+            let overlap = len < 1 || match end.checked_sub(len) {
+                None => true,
+                Some(start) => start < prev_end,
+            };
+            if overlap {
+                bad.push(CheckError::ExtentsOverlap { ino: ino });
+            }
+            if end > blocks {
+                bad.push(CheckError::PastSize { ino: ino });
+            }
+            prev_end = end;
+        }
+        i = j;
     }
 }

@@ -13,6 +13,7 @@ use layout::CH_BLOCK;
 use layout::K_EXTENT;
 use layout::N_ITEMS;
 use check;
+use check::CheckError;
 use extent::Extent;
 use fs::Fs;
 use fs::Time;
@@ -46,10 +47,10 @@ pub fn ok(inout fs: Fs[MemStore]) {
     counts_ok(fs);
     let bad = check::check(inout fs);
     if !bad.is_empty() {
-        let mut t = bad.text(0);
-        if bad.n > 1 {
+        let mut t = bad[0].text();
+        if bad.len() > 1 {
             t.s(", and ");
-            t.num(bad.n - 1);
+            t.num(bad.len() - 1);
             t.s(" more");
         }
         panic(t.text());
@@ -211,8 +212,8 @@ pub fn falls_back(inout view: Fs[MemStore], disk: MemStore, at: Newest, inout wa
     t.s(": commit ");
     t.num(at.seq);
     t.s("'s tree is damaged");
-    assert_eq(bad.n, 1);
-    assert(same(bad.text(0).text(), t.text()));
+    assert_eq(bad.len(), 1);
+    assert(same(bad[0].text().text(), t.text()));
 }
 
 // The error of a result, 0 for none: the Rust's `.err()` and
@@ -232,13 +233,11 @@ pub fn same_key(a: Key, b: Key) -> bool {
 }
 
 // How many of the checker's findings say `part`: the Rust's
-// `bad.iter().filter(|m| m.contains(part)).count()`. Only the findings
-// `Found` keeps are read; a test that asks has fewer.
-pub fn saying(bad: check::Found, part: [Tryte]) -> Word {
-    assert(bad.n <= check::FOUND_MAX);
+// `bad.iter().filter(|m| m.contains(part)).count()`.
+pub fn saying(bad: Vec[CheckError], part: [Tryte]) -> Word {
     let mut n = 0;
-    for i in 0..bad.n {
-        let t = bad.text(i);
+    for i in 0..bad.len() {
+        let t = bad[i].text();
         if contains(t.text(), part) {
             n += 1;
         }

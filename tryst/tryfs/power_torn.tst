@@ -81,8 +81,8 @@ fn every_torn_superblock_length_is_before_or_after() {
                     whole += 1;
                 } else if view.supers[b] == Super::Damaged {
                     let bad = check::check(inout view);
-                    assert_eq(bad.n, 1);
-                    assert(same(bad.text(0).text(), want.text()));
+                    assert_eq(bad.len(), 1);
+                    assert(same(bad[0].text().text(), want.text()));
                     damaged += 1;
                 } else {
                     panic("the torn block is neither whole nor damaged");

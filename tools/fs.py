@@ -69,8 +69,10 @@ from pathlib import Path
 
 try:
     from tools import toolchain
+    from tools.build import BuildError, ensure_layout
 except ImportError:  # run as a script: tools/ is on the path, not the repository
     import toolchain  # type: ignore[no-redef]
+    from build import BuildError, ensure_layout  # type: ignore[no-redef]
 
 LAYOUT = Path(__file__).resolve().parent.parent / "include" / "layout.s"
 
@@ -702,8 +704,7 @@ RUST_TARGET = "riscv32imac-unknown-none-elf"
 TRYSTD = "root/crates/trystd"  # the system library, a crate
 # Libraries a program may use besides trystd, each added to its project
 # only when its source names it (`tryssh::`), so a tool that does not
-# pays nothing to build them: the dependency line for each. tryfs is the
-# filesystem's crate with its checker, which needs alloc (sbin/fsck).
+# pays nothing to build them: the dependency line for each.
 # The crates.io dependencies, all trycrypto's, are locked in CRATES_LOCK,
 # which every program project that uses one of CRYPTO starts from.
 LIBRARIES = {
@@ -712,7 +713,6 @@ LIBRARIES = {
     "trysvc": 'path = "root/crates/trysvc"',
     "tryhttp": 'path = "root/crates/tryhttp"',
     "trylog": 'path = "root/crates/trylog"',
-    "tryfs": 'path = "root/crates/tryfs", features = ["alloc"]',
     "trynum": 'path = "root/crates/trynum"',
 }
 CRYPTO = {"trycrypto", "tryssh"}
@@ -897,13 +897,15 @@ def layout_module(values: dict[str, int]) -> str:
 TRYST_PREFIX = "prog"
 TRYST_LIBRARY = ROOT / "tryst" / "trystd" / "lib.tst"
 TRYST_OCTETS = ROOT / "tryst" / "octets" / "lib.tst"  # what trystd's net reads
+TRYST_TRYFS = ROOT / "tryst" / "tryfs" / "lib.tst"  # the filesystem, sbin/fsck's
 # What a Tryst program's compiled code calls of its host only if it has a
 # heap, prints with the print forms, makes a system call that gives more
-# than a0, or catches a signal, and the file of lib/ that has it.
+# than a0, takes calls, or catches a signal, and the file of lib/ that has it.
 TRYST_CALLS = {
     "tryst_brk": "tryst-brk.s",
     "tryst_write": "tryst-write.s",
     "tst_sys2": "tryst-sys2.s",
+    "tst_receive": "tryst-receive.s",
     "tst_catch": "tryst-catch.s",
     "tst_end_input": "tryst-end-input.s",
 }
@@ -936,6 +938,13 @@ def tryst_host(binary: str, source: Path, work: Path) -> Path:
     command = [binary, "tryst", str(source)]
     command += ["--crate", f"layout={layout}", "--crate", f"trystd={TRYST_LIBRARY}"]
     command += ["--crate", f"octets={TRYST_OCTETS}"]
+    modules = [source, *program_parts(source).glob("**/*.tst")]
+    if any(re.search(r"\btryfs::", f.read_text()) for f in modules):
+        try:
+            ensure_layout(ROOT)
+        except BuildError as e:
+            raise FsError(str(e)) from e
+        command += ["--crate", f"tryfs={TRYST_TRYFS}"]
     command += ["--section", TRYST_PREFIX, "-S", "-o", str(body)]
     done = subprocess.run(command, capture_output=True, text=True)
     if done.returncode != 0:
@@ -1003,6 +1012,7 @@ _BUILD_INPUTS = (
     "crates",
     "include",
     "tryst/octets",
+    "tryst/tryfs",
     "tryst/trystd",
     "tools/fs.py",
     "tools/toolchain.py",
@@ -1018,6 +1028,14 @@ def _detrytus_digest() -> bytes:
     return hashlib.sha256(Path(binary).read_bytes()).digest() if binary else b""
 
 
+def generated(file: Path) -> bool:
+    """Whether make, tools/layout-tst or a crate's own cargo test wrote a
+    file beside the sources, which no program is built from."""
+    if file.name == "Cargo.lock":
+        return file != CRATES_LOCK
+    return file.suffix in (".dti", ".tmp") or file.name in ("layout.tst", "escape-tst")
+
+
 def build_key(source: Path) -> str:
     """A digest of everything source's program is built from, and of the
     detrytus that builds it."""
@@ -1029,6 +1047,7 @@ def build_key(source: Path) -> str:
     for name in _BUILD_INPUTS:
         path = ROOT / name
         files += sorted(path.rglob("*")) if path.is_dir() else [path]
+    files = [f for f in files if not generated(f)]
     files += [ROOT / name for name in _BUILD_FILES]
     for file in files:
         if file.is_file() and "target" not in file.relative_to(ROOT).parts:

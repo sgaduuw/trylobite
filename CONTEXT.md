@@ -257,8 +257,8 @@ domain term or changes what one means updates this list.
   std's names over the kernel's calls (`crates/trystd`); and its part
   so far in Tryst, for the Tryst programs (`tryst/trystd`).
 - **tryfs**: the filesystem format as one `no_std` crate, shared by the
-  host tool and fsck (`crates/tryfs`), and its port to Tryst, which the
-  file server runs (`tryst/tryfs`), kept in step by hand.
+  host tool and its tests (`crates/tryfs`), and its port to Tryst, which the
+  file server and fsck run (`tryst/tryfs`), kept in step by hand.
 - **trysvc**: the service-file reader as one `no_std` crate,
   `crates/trysvc`, shared by svcd and svctl so that what one starts and
   the other reports cannot disagree about a file (`parse`, `valid_name`,

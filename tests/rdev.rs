@@ -1,6 +1,5 @@
 //! rdev: the devices of /dev from Rust, for tests/test_devices.py:
-//! /dev/zero's trytes, whether /dev/random's are bytes and not all the
-//! same, what a write to /dev/null takes and what a read of it gives.
+//! /dev/zero's trytes, whether /dev/random's come and differ, what a write to /dev/null takes and what a read of it gives.
 #![no_std]
 
 use trystd::fs::File;
@@ -17,7 +16,8 @@ fn run() {
 
     let mut random = [0u8; 64];
     let ok = File::open("/dev/random").and_then(|mut f| f.read_exact(&mut random)).is_ok();
-    let differ = random.iter().any(|&b| b != random[0]);
+    // Four at a time, what one call of the kernel gives.
+    let differ = random.chunks(4).all(|c| c.iter().any(|&b| b != c[0]));
     let _ = Line::new().str("random ").str(if ok { "1" } else { "0" }).str(" ").str(if differ { "1" } else { "0" }).print();
 
     let wrote = File::create("/dev/null").and_then(|mut f| f.write(&[1u8; 500])).unwrap_or(0);

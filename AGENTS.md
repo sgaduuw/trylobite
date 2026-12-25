@@ -205,11 +205,12 @@ pipe.
   argv: Word) -> Word`, over `tryst/trystd`, trystd's part so far:
   arguments and environment (`env`), files and directories (`fs`),
   buffered output (`io`), descriptors and pipes (`fd`), errors in words (`error`),
-  the machine, its processes and the kernel's log (`os`), users and groups
+  the machine, its processes and the kernel's log (`os`), random numbers (`random`), users and groups
   (`users`), the console's foreground (`console`) and its keys (`keys`), the clocks and the calendar
   (`time`), starting programs, waiting for them and their groups (`process`), signals (`signal`),
   file name patterns (`pattern`), addresses, TCP, UDP and the IP server's setup
   (`net`), host names (`names`), calls to and from other processes (`ipc`),
+  a device of `/dev` (`device`), the disk's blocks for root (`block`),
   a log of the program's own (`log`), and what logging in takes: a question at
   the terminal (`prompt`), `/etc/shadow` (`shadow`), password hashes
   (`password`) and a user's shell (`session`)
@@ -217,13 +218,15 @@ pipe.
   own. `tools/fs.py` builds it with `detrytus tryst --section prog` and
   `lib/tryst-start.s`, with `lib/tryst-brk.s` if it uses the heap,
   `lib/tryst-write.s` if it uses the print forms, `lib/tryst-sys2.s`
-  if it makes a call that answers in more than a0, `lib/tryst-catch.s`
+  if it makes a call that answers in more than a0, `lib/tryst-receive.s`
+  if it takes other processes' calls, `lib/tryst-catch.s`
   if it catches a signal, and `lib/tryst-end-input.s` if one is to end its
   input, and with the Rust that hashes passwords,
   `lib/tryst-password.rs`, translated, if it calls that (`TRYST_RUST`),
   and gives it three crates,
   `trystd`, `layout`, the numbers of `include/layout.s`, and `octets`
-  (`tryst/octets`), the fields of binary data. A program that
+  (`tryst/octets`), the fields of binary data, and, if its source names
+  `tryfs::` (`sbin/fsck`), the filesystem, `tryst/tryfs`. A program that
   keeps off the heap needs a page less.
   While a program is being ported its directory may have a `main.tst` and
   a `main.rs`: the Tryst one is the program (`program_sources`). The Rust
@@ -245,10 +248,9 @@ pipe.
   stay in `sbin/`.
   The Rust crates programs share are in `crates/`, and
   `examples/` holds the demonstration programs of the image (ping,
-  pong). A program whose source names `tryfs::` (`sbin/fsck/main.rs`)
-  is built with `crates/tryfs` too (tools/fs.py, `rust_ir`), and one that
-  names `trysvc::` (`sbin/svcd/main.rs`, `sbin/svctl/main.rs`) with `crates/trysvc`,
-  the service-file reader they share (`LIBRARIES`), and one that names
+  pong). A program whose source names `trysvc::` (`sbin/svcd/main.rs`,
+  `sbin/svctl/main.rs`) is built with `crates/trysvc` too, the service-file
+  reader they share (tools/fs.py, `LIBRARIES`), and one that names
   `tryhttp::` (`sbin/httpd/main.rs`) with `crates/tryhttp`, httpd's I/O-free
   logic, host-tested with `cargo test` there, as `trylog::`
   (`sbin/logd`, `sbin/svcd/log.rs`) with `crates/trylog`. **No cryptography of
@@ -324,8 +326,8 @@ pipe.
   `sys::FS`; tests write `CALL_FS`, which `tests/kernel.py` expands, and
   pass `files=True` to `run`). The format itself is the `crates/tryfs`
   crate, which the host's disk tool (`tools/rust/tryfs`, run by
-  `tools/fs.py`) and `sbin/fsck` build on, and its Tryst port,
-  `tryst/tryfs`, which the server runs: a format change is made in both,
+  `tools/fs.py`) builds on, and its Tryst port,
+  `tryst/tryfs`, which the server and `sbin/fsck` run: a format change is made in both,
   with the crate's cargo tests (`cargo test --release --features std` in
   `crates/tryfs`), the test carried to the port, and `make tryst-test`
   run. The two are kept in step by hand (`docs/decisions/2026-12-21-tryfs-in-tryst.md`),

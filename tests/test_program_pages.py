@@ -42,7 +42,7 @@ PAGES = {
     "bin/su": 1,
     "bin/tar": 1,
     "bin/vi": 1,
-    "sbin/fsck": 3,
+    "sbin/fsck": 2,
     "sbin/httpd": 3,
     "sbin/logd": 2,
     "sbin/ntpd": 1,

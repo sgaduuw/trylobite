@@ -1,5 +1,5 @@
 """sbin/fsck checks the mounted filesystem from inside the machine, with
-crates/tryfs's checker, reading the disk's blocks as they are through
+tryst/tryfs's checker, reading the disk's blocks as they are through
 the file server (FS_BLOCK), which alone holds the disk, while it keeps
 working."""
 
@@ -63,6 +63,16 @@ def test_fsck_says_what_is_wrong_and_exits_with_4(shell):
         r"sh: exit 4\n",
         out,
     ), out
+
+
+def test_a_disk_that_keeps_changing_is_not_judged(shell):
+    disk = bin_disk(loop="while true; do echo x > /f; done\n")
+    out = said(shell, "sh /loop &\nfsck\nkill %1\nfsck\necho $?\n", disk)
+    assert (
+        "$ fsck\nfsck: the disk kept changing while it was checked; try again\n"
+        "sh: exit 8\n" in out
+    ), out
+    assert out.endswith("$ fsck\n$ echo $?\n0\n$ \n"), out
 
 
 def test_fsck_takes_only_v(shell):
