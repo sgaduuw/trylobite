@@ -13,9 +13,8 @@
 //! finds is the one giving each back in its place would have made, but
 //! N blocks freed together cost N log N, not a walk of the list each
 //! (10,000 strings, freed in sorted order, so scattered: about a third
-//! of the steps of the sort in Rust this was measured on). Sizes and addresses
-//! are multiples of UNIT, so a free block always has room for its two
-//! fields. Threads share the heap, so once there are any each call
+//! of `make benchmark` when it sorted in Rust). Sizes and addresses are
+//! multiples of UNIT, so a free block always has room for its two fields. Threads share the heap, so once there are any each call
 //! holds LOCK.
 //!
 //! Every `unsafe fn` below is called with LOCK held, by GlobalAlloc's
