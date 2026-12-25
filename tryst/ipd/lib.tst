@@ -83,7 +83,6 @@ use layout::NOTE_SIGNAL;
 use layout::NO_ALARM;
 use layout::NPROC;
 use layout::NT_ADDRESS;
-use layout::NWIN;
 use octets::u32::U32;
 use time::earliest;
 
@@ -110,7 +109,6 @@ pub struct Server {
     pub tx: *mut tx::Tx,     // the send ring's record, shared with the sender
     pub heap: Heap,          // where it ends
 }
-
 
 // A time on the clock, which counts in 54 trits: `high` x 3^27 + `low`,
 // each a word. Times compare the high words first and the low only when

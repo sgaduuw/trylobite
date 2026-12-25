@@ -1786,8 +1786,12 @@ def ipd_pages() -> str:
 
 def connect_and_close() -> str:
     """A connection to our own port 9000, accepted, then closed both
-    ways; the ping after it comes back only once both ends are gone, as
-    the loopback link gives frames back in the order they went."""
+    ways, then a ping. The ping is no barrier for TCP: its frame leaves
+    from the IP server's own thread and TCP's from its sender's
+    (tryst/ipd/tx.tst), and the network server takes the two in turn, so
+    the last segments may still be on their way when it comes back. The
+    next connect's SYN is queued behind them, so a loop of these still
+    opens each connection after the last has closed."""
     return f"""
         {ip_call("IP_CONNECT", OURS, 9000)}
         mv    s1, a0

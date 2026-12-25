@@ -1448,8 +1448,8 @@ network server sends one, which it answers only once the device has. A
 segment is built in a slot of a two-frame ring, block windows 3 and 4,
 and queued; the sender sends the slots in order. They share only the
 ring and its record, with no lock: the server's thread alone moves the
-ring's tail, the sender alone its head, every access sequentially
-consistent. The sender, with nothing queued, sleeps in `receive`, woken
+ring's tail, the sender alone its head, both sequentially consistent,
+and a slot's length is written before the tail passes it. The sender, with nothing queued, sleeps in `receive`, woken
 by the server's thread's `notify`, so that it counts as a server asleep
 in `receive` when the machine powers off; the server's thread, with both
 slots queued, sleeps in a futex until the sender has sent one. ARP's,

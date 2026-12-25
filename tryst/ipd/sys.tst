@@ -43,8 +43,8 @@ extern fn ip_sys2(n: Word, a: Word, b: Word, out: *mut Word) -> Word;
 extern fn ip_now(out: *mut Word);
 // The time CSR alone.
 extern fn ip_time() -> Word;
-// SYS_THREAD: start the sender thread at ipd.s's ip_thread, which calls
-// lib.tst's sender with `arg`, on the stack that runs down from `stack`:
+// SYS_THREAD, from ipd.s's ip_thread: start the sender thread at
+// ip_tentry, which calls lib.tst's sender with `arg`, on the stack that runs down from `stack`:
 // its number, or why not (negative). Unsafe to call: `stack` must be
 // word-aligned room that is the thread's alone.
 pub extern fn ip_thread(arg: Word, stack: Word) -> Word;

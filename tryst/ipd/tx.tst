@@ -13,9 +13,11 @@
 // no lock: the server's thread alone moves `tail`, after the slot's frame
 // and length are written, and the sender alone moves `head`, after the
 // network server has answered for the frame, when its slot may be built
-// in again. Every access to the record's words is SeqCst, so that a
-// thread that says it sleeps (`idle`, `full`) and then looks again cannot
-// miss the other's move made before it looked (as Dekker's two flags).
+// in again. Every access to the record's atomic words is SeqCst, so that
+// a thread that says it sleeps (`idle`, `full`) and then looks again
+// cannot miss the other's move made before it looked (as Dekker's two
+// flags); a slot's `len` is a plain word, published by the `tail` store
+// after it, and `sender` is the server's thread's alone.
 //
 // How each sleeps. The sender, with nothing queued, sleeps in `receive`
 // and the server's thread wakes it with a notice (`notify`): the kernel
