@@ -1,5 +1,5 @@
 """The disk server (tryst/diskd, servers/diskd/diskd.s) and what the
-kernel gives a driver (kernel/rust/trykern/src/devices.rs): a disk call
+kernel gives a driver (tryst/kernel/devices.tst): a disk call
 moves one block between the disk and a page-sized buffer of the caller's,
 usually a block window, which
 SYS_WINDOW makes. The server drives the block device: its registers are
@@ -329,6 +329,67 @@ def test_a_driver_sees_the_device_and_its_own_physical_memory():
     ]
 
 
+def test_a_device_armed_twice_is_armed_once_and_its_drivers_end_disarms_it():
+    # irq_armed counts the armed sources: while it is not 0, a machine whose
+    # processes all wait goes on waiting for an interrupt.
+    def arm(source: int | str) -> str:
+        return f"li a0, SYS_ARM\n        li a1, {source}\n        sys"
+
+    program = report(
+        arm(0),
+        arm("NSRC + 1"),
+        drive("SRC_DISK"),
+        drive("SRC_NET"),  # driven, never armed
+        arm("SRC_DISK"),
+        arm("SRC_DISK"),
+        # A child that ends and one that waits for ever, so that the machine
+        # stops only if nothing is armed once init has ended.
+        "li a0, SYS_SPAWN\n        li a1, 1\n        sys",
+    )
+    waits = "li a0, SYS_RECV\n        sys"
+    result = run_kernel(program, waits, max_steps=1_000_000)
+    assert said(result) == [L["E_PERM"], L["E_PERM"], 0, 0, 0, 0, 1]
+    assert result.exit_code is not None, "still waits for an interrupt"
+    assert "deadlock" in result.console
+    at = result.image.labels["irq_armed"] + result.image.symbols["KOFF"]
+    assert result.words([at]) == [0]
+
+
+def test_an_interrupts_notice_names_its_source():
+    # The servers ignore which source it was, so a wrong one goes unseen. A
+    # block past the disk's end fails, moves nothing, and interrupts.
+    program = report(
+        drive(),
+        "li a0, SYS_ARM\n        li a1, SRC_DISK\n        sys",
+        """
+        li    s1, V_DEVICE + PAGE * (SRC_DISK - 1)
+        li    t0, 1000
+        sw    t0, DISK_BLOCK(s1)
+        li    t0, 1
+        sw    t0, DISK_COUNT(s1)
+        li    t0, BLOCK_READ
+        sw    t0, DISK_COMMAND(s1)
+        li    a0, SYS_RECEIVE
+        sys
+        mv    s2, a1
+        mv    s3, a2""",
+        "mv    a0, s2",
+        "mv    a0, s3",
+    )
+    want = [0, 0, L["FROM_KERNEL"], L["NOTE_IRQ"], L["SRC_DISK"]]
+    assert said(run_kernel(program, disk=(new_disk(), 4))) == want
+
+
+def test_the_kernel_writes_nothing_into_a_drivers_registers():
+    # They are mapped into the driver, but no buffer of a call's may be there.
+    registers = "V_DEVICE + PAGE * (SRC_DISK - 1)"
+    program = report(
+        drive(),
+        f"li a0, SYS_INFO\n        li a1, {registers}\n        sys",
+    )
+    assert said(run_kernel(program)) == [0, L["E_FAULT"]]
+
+
 def test_a_device_has_one_driver_until_it_ends():
     # The disk server drives the disk, so init cannot; once it is killed,
     # init can.
@@ -349,6 +410,18 @@ def test_a_device_has_one_driver_until_it_ends():
         L["SIGKILL"],  # what ended it, as wait says
         0,
     ]
+
+
+def test_each_device_of_a_driver_is_free_again_once_it_ends():
+    sources = "SRC_CONSOLE", "SRC_DISK", "SRC_NET"
+    program = report(
+        "li a0, SYS_SPAWN\n        li a1, 1\n        sys\n        mv s1, a0",
+        wait_for("s1") + "\n        mv    a0, a1",
+        *map(drive, sources),
+    )
+    took = "".join(f"{drive(s)}\n        add s1, s1, a0\n" for s in sources)
+    child = f"        li    s1, 0\n{took}{exit_with('s1')}"
+    assert said(run_kernel(program, child)) == [1, 0, 0, 0, 0]
 
 
 def test_a_program_file_cannot_drive_a_device():

@@ -22,4 +22,21 @@ unsafe extern "C" {
     /// calls rk_down_late (down.rs).
     #[link_name = "k$down_waits"]
     pub safe fn down_waits();
+    /// Something is ready to run: ring a hart that waits for work.
+    #[link_name = "k$wake_one"]
+    pub safe fn wake_one();
+    /// Process `p` has ended, and drives nothing now.
+    #[link_name = "k$drv_ended"]
+    pub safe fn drv_ended(p: Proc);
+    /// System calls: each leaves its result in `p`'s saved a0.
+    #[link_name = "k$sys_drive"]
+    pub safe fn sys_drive(p: Proc);
+    #[link_name = "k$sys_arm"]
+    pub safe fn sys_arm(p: Proc);
+    #[link_name = "k$sys_log"]
+    pub safe fn sys_log(p: Proc);
+    #[link_name = "k$sys_info"]
+    pub safe fn sys_info(p: Proc);
+    #[link_name = "k$sys_hartinfo"]
+    pub safe fn sys_hartinfo(p: Proc);
 }

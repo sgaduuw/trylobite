@@ -1,5 +1,9 @@
-// The kernel's globals by name, defined in kernel/data.s: for kdata.tst
-// alone, whose functions are how the rest of the section reaches them.
+// The kernel's globals by name, defined in kernel/data.s, and two places in
+// its code: for kdata.tst alone, whose functions are how the rest of the
+// section reaches them.
+
+use layout::NHART;
+use layout::NSRC;
 
 pub extern static sleepers: Word;
 pub extern static next_wake: Word;
@@ -17,3 +21,23 @@ pub extern static down: Word;
 pub extern static down_at: Word;
 pub extern static down_ath: Word;
 pub extern static procs_at: Word;
+pub extern static ticks: Word;
+pub extern static ram_pages: Word;
+pub extern static free_count: Word;
+pub extern static nprog: Word;
+pub extern static log_base: Word;
+pub extern static log_pos: Word;
+pub extern static booted: Word;
+pub extern static nidle: Word;
+pub extern static idle_harts: [Word; NHART];
+pub extern static leaving: [Word; NHART];
+pub extern static hart_started: [Word; NHART];
+pub extern static hart_startedh: [Word; NHART];
+pub extern static hart_user: [Word; NHART];
+pub extern static hart_idle: [Word; NHART];
+pub extern static hart_ran: [Word; NHART];
+pub extern static hart_waits: [Word; NHART];
+pub extern static drivers: [Word; NSRC];
+pub extern static kversion: Tryte;
+pub extern static boot: Word;
+pub extern static ksecondary: Word;

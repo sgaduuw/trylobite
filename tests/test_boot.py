@@ -1,4 +1,4 @@
-"""The boot report (kernel/rust/trykern/src/boot.rs): what the kernel says
+"""The boot report (tryst/kernel/boot.tst): what the kernel says
 it found before it starts init, and init's lines in shell.s as it starts
 each server."""
 
@@ -15,6 +15,7 @@ from tests.kernel import (
     TABLE_PAGES,
     assemble_file,
     bin_disk,
+    build,
     new_disk,
     run,
     run_image,
@@ -121,6 +122,14 @@ def test_the_network_device_says_its_address_with_a_link():
     lines = report(run(DONE, link="loop").console)
     line = "trylobite: net0: network device, 02:00:00:00:00:01, at page -16"
     assert line in lines
+
+
+def test_the_network_devices_address_is_in_hexadecimal():
+    # Every octet its own, with a digit's and a letter's first and last.
+    mac = "9a:af:f9:01:e0:bd"
+    result = run_image(build(DONE), options=("--net", "loop", "--mac", mac))
+    line = f"trylobite: net0: network device, {mac}, at page -16"
+    assert line in report(result.console)
 
 
 def test_the_version_is_the_package_version():

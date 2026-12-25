@@ -1,6 +1,6 @@
 # Harts: a hart the platform asked to go leaves here. Starting harts,
-# hot-plug events and waking an idle hart are the Rust's
-# (kernel/rust/trykern/src/harts.rs).
+# hot-plug events and waking an idle hart are the Tryst's
+# (tryst/kernel/harts.tst).
 
         .compress
 # hart_leave: this hart was asked to go (t0: its leaving entry). Whatever
@@ -14,7 +14,7 @@ hart_leave:
         call  kputn
         la    a0, msg_left
         call  kputs
-        call  rk_wake_one
+        call  k$wake_one
         call  klock_give
         li    t0, -1
         li    t1, V_HART

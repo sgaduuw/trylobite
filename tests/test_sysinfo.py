@@ -1,11 +1,13 @@
-"""What the kernel tells system tools about itself (kernel/info.s,
-kernel/proc.s): its log, a summary of the machine, each process, a
-process's name and the user-mode ticks it ran; and waiting for the clock
-(sleep), and kill from any process."""
+"""What the kernel tells system tools about itself (tryst/kernel/info.tst,
+kernel/rust/trykern/src/procinfo.rs): its log, a summary of the machine,
+each process, a process's name and the user-mode ticks it ran; and waiting
+for the clock (sleep), and kill from any process."""
+
+import tomllib
 
 import pytest
 
-from tests.kernel import RAM_PAGES, run
+from tests.kernel import RAM_PAGES, ROOT, exit_with, run, start, wait_for
 from tests.test_files import L, report, said
 
 LOG_SIZE = L["PAGE"]
@@ -289,6 +291,43 @@ def test_hartinfo_counts_each_harts_user_and_idle_ticks():
     ]
 
 
+def test_hartinfo_refuses_any_hart_outside_the_middle_nine():
+    # Present or not: the kernel keeps nothing about it, and the hart
+    # controller has nothing where such a number would point.
+    steps = [hartinfo(h) for h in ("5", "-5", "1000000", "-1000000")]
+    result = run(report(*steps, data=WORDS + HART), harts=11)
+    assert said(result) == [L["E_NOHART"]] * 4
+
+
+def test_hartinfo_counts_the_stretch_a_hart_is_in():
+    # The child spins on the other hart, which adds up its time in user mode
+    # only when an interrupt ends a stretch, once a slice. Asked eight times
+    # in less than half a slice, it has run longer nearly each time: a slice's
+    # end may fall among them, and a look just then misses the whole stretch
+    # (ktrap clears hart_ran before it adds to hart_user). Without the stretch
+    # it is in, only the first look and one past a slice's end find more.
+    look = f"""
+{hartinfo("-1")}
+        lw    t1, hinfo + HI_USER
+        cmp   t2, t1, s2               # 1: more than before
+        add   s3, s3, t2
+        mv    s2, t1"""
+    program = f"""
+        .gp   USER_GP
+        li    s2, 0
+        li    s3, 0
+{start(1)}
+{SPIN.format(until=200_000)}
+{look * 8}
+        mv    a1, s3
+        li    a0, SYS_EXIT
+        sys
+{HART}"""
+    child = SPIN.format(until=400_000) + "\n" + exit_with("zero")
+    result = run(program, child, harts=2)
+    assert result.code_of(0) >= 5
+
+
 def test_hartinfo_tells_harts_apart():
     # On three harts init sleeps; the others, never given work, are idle
     # nearly all the time since they started.
@@ -317,6 +356,101 @@ def test_hartinfo_tells_harts_apart():
         data=WORDS + HART,
     )
     assert said(run(program, harts=3, max_steps=5_000_000)) == [0, 0, 1, 0, 0]
+
+
+def test_all_nine_harts_are_started_and_counted_from_the_lowest_to_the_highest():
+    # Hart 0 starts with the clock, so the kernel keeps no time for it; it
+    # starts each other hart after that.
+    started = "lw    a0, hinfo + HI_STARTED\n        cmp   a0, a0, zero"
+    steps = [s for h in (-4, 0, 4) for s in (hartinfo(str(h)), started)]
+    program = report(
+        info(),
+        word("info", "SI_HARTS"),
+        *steps,
+        hartinfo("-5"),
+        data=WORDS + HART,
+    )
+    result = run(program, harts=9)
+    assert said(result) == [0, 9, 0, 1, 0, 0, 0, 1, L["E_NOHART"]]
+
+
+def test_a_buffer_past_either_end_of_a_processs_memory_is_refused():
+    # A page's word of the leaf table is found from its address, and past the
+    # ends of the table lies RAM: the last word of the page before it, two
+    # pages below the lowest, since the kernel's division rounds towards 0,
+    # and the first word of the page after it, one above the highest. The
+    # first child's own page comes after its table. The second child, whose
+    # pages are the first's in another order, has init's before it. Each
+    # writes there what an entry for page 3, the kernel's, would be.
+    def forge(at: str) -> str:
+        return f"""
+        li    t0, {at}
+        li    t1, 3 * PAGE + USER_FLAGS
+        sw    t1, 0(t0)
+        li    a0, 0"""
+
+    def info_at(at: str) -> str:
+        return f"        li    a0, SYS_INFO\n        li    a1, {at}\n        sys"
+
+    child = f"""
+{forge("V_USER - 9840")}
+{info_at("V_USER + PAGE * (LEAF_HALF + 1)")}
+        li    t0, 1000
+        mul   s1, a0, t0
+{info_at("V_USER - PAGE * (LEAF_HALF + 2)")}
+        add   s1, s1, a0
+        {exit_with("s1")}"""
+    once = f"{start(1)}\n        mv    s1, a0\n{wait_for('s1')}\n        mv    a0, a1"
+    result = run(report(forge("V_USER + 9840"), once, once), child)
+    assert said(result) == [0, 1001 * L["E_FAULT"], 1001 * L["E_FAULT"]]
+    # The pages lie as it says: the children's records are still there.
+    init = result.procs()
+    first, second = init + L["PCB_SIZE"], init + 2 * L["PCB_SIZE"]
+    table, after = result.words([first + L["PCB_LEAFPG"], first + L["PCB_USERPG"]])
+    assert after == table + 1
+    own, before = result.words([init + L["PCB_USERPG"], second + L["PCB_LEAFPG"]])
+    assert before == own + 1
+
+
+def test_the_version_is_padded_with_zeros():
+    # In a buffer full of ones: 9 trytes from SI_RELEASE, the version's and
+    # then nothing of what lies after it in the kernel.
+    fill = """
+        la    t0, info + SI_RELEASE
+        li    t1, 1
+        li    t2, RELEASE_MAX + 1
+1:      st    t1, 0(t0)
+        addi  t0, t0, 1
+        addi  t2, t2, -1
+        bnez  t2, 1b
+        li    a0, 0"""
+    trytes = [
+        f"        la    t0, info + SI_RELEASE\n        lt    a0, {k}(t0)"
+        for k in range(L["RELEASE_MAX"] + 1)
+    ]
+    version = [
+        ord(c)
+        for c in tomllib.loads((ROOT / "pyproject.toml").read_text())["project"][
+            "version"
+        ]
+    ]
+    padded = version + [0] * (L["RELEASE_MAX"] + 1 - len(version))
+    assert len(version) < L["RELEASE_MAX"]
+    assert said(run(report(fill, info(), *trytes, data=WORDS)))[2:] == padded
+
+
+def test_info_counts_the_timers_interrupts():
+    # The kernel says how many it took as it stops; none comes in the few
+    # instructions after the call but the last slice's, at most.
+    program = report(
+        SPIN.format(until=20 * L["QUANTUM"]),
+        info(),
+        word("info", "SI_TICKS"),
+        data=WORDS,
+    )
+    result = run(program, harts=1)
+    ticks = said(result)[2]
+    assert ticks > 5 and result.ticks() - ticks in (0, 1), result.console
 
 
 # --- the log -----------------------------------------------------------------
@@ -389,6 +523,69 @@ line:   .string "{"x" * 80}\\n"
 buf:    .zero 30
 """
     assert run(program, max_steps=4_000_000).code_of(0) == LOG_SIZE - 20
+
+
+def test_a_read_across_the_logs_end_goes_on_at_its_start():
+    # The log is a ring of LOG_SIZE: a read from ten before its end gives
+    # what was printed there and then what was printed next, and says where
+    # to go on. The console shows all the kernel printed, from the first.
+    program = f"""
+        .gp   USER_GP
+        li    s1, 250                  # more than the log keeps, once over
+        la    s2, line
+1:      mv    a1, s2
+        li    a0, SYS_PUTS
+        sys
+        addi  s2, s2, 1                # each line starts one letter on
+        la    t0, line + 26
+        blt   s2, t0, 2f
+        la    s2, line
+2:      addi  s1, s1, -1
+        bnez  s1, 1b
+        li    s0, LOG_SIZE - 10
+{log("buf", "20", "s0")}
+        mv    s3, a0                   # how many
+        sub   s4, a1, s0               # how far on the next starts
+{puts("mark")}
+{puts("buf")}
+        li    t0, 1000
+        mul   s3, s3, t0
+        add   a1, s3, s4
+        li    a0, SYS_EXIT
+        sys
+mark:   .string "\\nread: "
+line:   .string "{"abcdefghijklmnopqrstuvwxyz" * 4}\\n"
+buf:    .zero 21
+"""
+    result = run(program, max_steps=4_000_000)
+    assert result.code_of(0) == 20 * 1000 + 20, result.console[-300:]
+    expected = result.console[LOG_SIZE - 10 : LOG_SIZE + 10]
+    assert expected[:10] != expected[10:]  # else either half would do for both
+    assert f"\nread: {expected}trylobite: " in result.console
+
+
+def test_a_log_read_fills_a_buffer_to_the_end_of_its_page_and_no_further():
+    # Five trytes are left of the page, and there is none after it. A buffer
+    # with no page at all is refused.
+    start = log("buf", "0", "s0") + "\n        mv    s5, a1"
+    short = """
+        li    a0, SYS_LOG
+        li    a1, V_USER + 9841 - 4
+        li    a2, 9
+        li    a3, 7
+        sys"""
+    program = report(
+        "li    s0, 1000000000\n" + start,  # ahead of the log: nothing
+        """
+        li    s0, 7
+        """
+        + short
+        + "\n        mv    s6, a1",
+        "mv    a0, s6",
+        short.replace("V_USER + 9841 - 4", "V_USER + 9842"),
+        short.replace("V_USER + 9841 - 4", "0"),
+    )
+    assert said(run(program)) == [0, 5, 12, L["E_FAULT"], L["E_FAULT"]]
 
 
 # --- processes -----------------------------------------------------------------

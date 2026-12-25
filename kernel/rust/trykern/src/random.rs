@@ -109,13 +109,14 @@ fn monotonic() -> (Word, Word) {
 
 /// Note an event from `source` (an interrupt's source number) at this
 /// moment: two xors into the ring.
-pub fn event(source: Word) {
+#[unsafe(no_mangle)]
+pub extern "C" fn rk_random_event(source: i32) {
     let p = pool();
     let (_, ns) = monotonic();
     let at = p.next;
     p.events[at] ^= csr(CSR_CYCLE);
     // Nanoseconds are below 2^30, and a source fits above them.
-    p.events[at + 1] ^= ns + (source << 30);
+    p.events[at + 1] ^= ns + (Word::from(source) << 30);
     p.next = (at + 2) % EVENT_WORDS;
 }
 

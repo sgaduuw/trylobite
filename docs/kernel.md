@@ -23,7 +23,7 @@ the image is the same either way.
 
 The firmware enters the kernel on hart 0, which sets up its page
 allocator and then says what it found, on its log, before it starts
-init (`kernel/rust/trykern/src/boot.rs`). This is the boot of the `shell.s` build, with
+init (`tryst/kernel/boot.tst`). This is the boot of the `shell.s` build, with
 a disk of 243 blocks:
 
 ```text
@@ -262,7 +262,7 @@ program images (`rk_page_init`).
 `bin/` has tools that look at the system as Unix's do: `ps`, `top`,
 `kill`, `free`, `uptime`, `uname`, `dmesg`, `sleep`, `df` and `date`. The kernel
 only reports; the tools read it with a few calls and format it
-(`kernel/rust/trykern/src/info.rs` and `procinfo.rs`; the `os` module of
+(`tryst/kernel/info.tst` and `kernel/rust/trykern/src/procinfo.rs`; the `os` module of
 `tryst/trystd` reads the calls' words for the tools), and `df` asks the file server
 (`FS_STATFS`, docs/filesystem.md).
 
@@ -2551,17 +2551,13 @@ the lock, the console, page tables and data). The Rust part is one
 crate, [`kernel/rust/trykern`](../kernel/rust/trykern), a module per
 subsystem: `syscall` (the dispatch, a table of every call's routine,
 and the small calls `putc`, `puts`, `getpid`, `hart`, `yield` and
-`exit`), `info` (the
-`log` and `info` calls above), `names` (`register` and `lookup`),
+`exit`), `names` (`register` and `lookup`),
 `desc` (descriptors), `procinfo` (`proc`, `name`, `sleep`, `alarm`),
 `wait` (`wait`, `waitpid`, `kill`, and burying a process), `signal` (`sigaction`, `sigmask`, `sigreturn`, sending and taking signals, stopping and continuing), `jobs` (process groups: `setpgrp`, `getpgrp`, `killpg`, and telling a parent of a stop), `cred` (users: `getcred`, `setuid`, `setgid`, `setgroups`, `spawnas`'s `run_as`, and who may signal whom) and `ipc` (`send`,
 `recv`, `call`, `receive`, `reply`, `copyin`, `copyout`, `notify`, and
 what servers hear when a process ends) and `mm` (the page allocator,
 `spawn`, `spawnw`, `spawnas`, `window`, `brk`, `phys`, and giving a process's
-pages back), `devices` (`drive`, `arm` and device interrupts),
-`random` (the entropy pool, above), `harts`
-(starting harts, hot-plug, waking an idle one) and `boot` (the boot
-report), with `console` (the kernel's messages, through
+pages back) and `random` (the entropy pool, above), with `console` (the kernel's messages, through
 kernel/console.s), `mem` (where a process's address is in the kernel), `proc` (a process's record), `kdata` (the kernel's globals),
 `trytes` (strings of trytes, which Rust's bytes are not) and `word`
 under them. `make kernel` (`tools/kernel.py`) builds
@@ -2591,11 +2587,11 @@ Three things make kernel Rust different from a program's:
   or release the caller.
   Rust keeps `s0` to `s8`, `gp` and `tp`, so the kernel's registers
   survive, and calls the assembly routines it still needs, such as
-  `harts_present`, by name. A panic ends in `abort` (`kernel/rt.s`), a
+  `kputs`, by name. A panic ends in `abort` (`kernel/rt.s`), a
   kernel panic.
 
 Rust costs room: `info.s`'s two calls were about 180 trytes of
-assembly and are about 3,100 of Rust, mostly 64-bit arithmetic on words
+assembly and became about 3,100 of Rust, mostly 64-bit arithmetic on words
 done 32 bits at a time (the 64-bit division and multiplication helpers
 among them, which later modules share). The kernel's code grew from
 about 5,900 trytes to 9,000; it has `NKCODE` (6) pages, 118,098 trytes,
@@ -2606,17 +2602,22 @@ left for a pass after the port.
 ## Tryst in the kernel
 
 The Rust is on its way to Tryst, detrytus' own language, a module at a time
-([The scheduler in Tryst](decisions/2026-12-24-the-scheduler-in-tryst.md)).
+([The scheduler in Tryst](decisions/2026-12-24-the-scheduler-in-tryst.md),
+[Harts, info, boot and devices](decisions/2026-12-25-harts-info-boot-and-devices-in-tryst.md)).
 [`tryst/kernel`](../tryst/kernel) has what has moved: `sched` (which process
 runs next, the sleepers and alarms the clock wakes, the load averages, and
-what to do when nobody is ready), over `proc` (a process's record), `kdata`
-(the kernel's globals) and `word` (words in memory, and the clock), of which
-the Rust keeps its own while it is there. `tools/kernel.py --tryst` builds
+what to do when nobody is ready), `harts` (starting harts, hot-plug, waking
+an idle one), `devices` (`drive`, `arm` and device interrupts), `info` (the
+`log`, `info` and `hartinfo` calls) and `boot` (the boot report), over
+`console` (the kernel's messages), `mem` (where a process's address is in the
+kernel), `proc` (a process's record), `kdata` (the kernel's globals) and
+`word` (words in memory, and the clock), of which the Rust keeps its own
+while it is there. `tools/kernel.py --tryst` builds
 it into `kernel/kernel-tryst.s`, a section of the kernel's code whose names
 start with `k$`.
 
-`lib.tst` holds its entries: `k$pick`, `k$requeue` and `k$stuck`, which
-`kernel/sched.s` calls, and five the Rust calls (`tryst.rs` declares them).
+`lib.tst` holds its entries, the only names the assembly (`k$pick` in
+`kernel/sched.s`) and the Rust (`tryst.rs` declares its own) call.
 A Tryst word is one register and a Rust `i64` two, so what crosses is a
 record's address or a number from 0 to 2^31 - 1. A Tryst `false` is -1,
 which the Rust would take for true, and a time stays in the record. A panic

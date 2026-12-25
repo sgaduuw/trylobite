@@ -2,7 +2,6 @@
 //! the process table (include/layout.s). The layout stays defined in
 //! assembly; Rust reaches a field by its offset.
 
-use crate::harts::wake_one;
 use crate::kdata;
 use crate::layout::*;
 use crate::word::{Time, Word, load_at, load_small_at, store_at};
@@ -151,7 +150,7 @@ impl Proc {
         }
         self.set(PCB_STATE, ST_READY);
         crate::tryst::enqueue(self);
-        wake_one();
+        crate::tryst::wake_one();
     }
 
     /// Set the PCB_CLOSED, PCB_SIGNALS or PCB_NOTES flag at `off`,

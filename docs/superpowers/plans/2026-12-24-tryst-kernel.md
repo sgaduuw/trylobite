@@ -183,3 +183,16 @@ Break these in the Rust, one at a time, and see which tests notice.
 - **Two copies of `Proc`.** `ready` is in both languages. Task 4's tests run a wake from each side.
 - **The benchmark gain shrinks.** Each `enqueue` from Rust is now a call where it was inlined. The trial kept both copies of it. Measured in Task 5.
 - **`rk_post` hides a cycle:** `k$pick`, `rk_post`, a wake, `k$enqueue`. It does not return to `k$pick`, and the walk over both files would say if it did.
+
+---
+
+# PR 2: harts, info, boot and devices
+
+Branch `feat/kernel-devices-tryst`. The steps are those of "Every PR".
+
+- [ ] **Rules.** Break each rule of `harts.rs`, `info.rs`, `boot.rs`, `devices.rs` and of the parts of `mem.rs` and `console.rs` they use; test what nothing notices. Commit: `tests: the rules of harts, info, boot and devices`.
+- [ ] **Port** the four, with `console`, `mem` and the copying of trytes under them. `Span.put` waits for `cred` (PR 6). Commit: `kernel: harts, info, boot and devices are Tryst`.
+- [ ] Break the Tryst the same way. Run the suite, plain and with `FSD_CHECKS=1`. Measure.
+- [ ] Reviews, the decision record, the documents. Open the PR and stop for the owner's merge.
+
+What crosses, besides the entries: `rk_grow_stack(p, pages)`, the pages counted from the stack table's first entry, and `rk_random_event(source)`, an `i32`.
