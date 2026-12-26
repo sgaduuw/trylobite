@@ -184,7 +184,9 @@ impl Proc {
         self.set(PCB_ALARM, 0);
     }
 
-    // Make it ready and ring a hart for it.
+    // Make it ready. A hart is rung for it, if one waits, only as the lock
+    // goes (harts::wake_one, from resume): the hart that made it ready most
+    // often runs it itself, as the caller it blocks does a server.
     pub fn ready(self) {
         if self.state() == ST_CALL {
             // Its call is off (its server ended): the server counts one caller
@@ -195,7 +197,6 @@ impl Proc {
         }
         self.enter(ST_READY);
         sched::enqueue(self);
-        harts::wake_one();
     }
 
     // Set the PCB_CLOSED, PCB_SIGNALS or PCB_NOTES flag at `off`, counting it

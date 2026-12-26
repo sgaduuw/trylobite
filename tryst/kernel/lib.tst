@@ -84,8 +84,8 @@ pub fn hotplug_events() {
     harts::events()
 }
 
-// Something is ready to run: ring a hart that waits for work
-// (kernel/harts.s, as a hart leaves).
+// Ring a hart that waits for work if a process is still ready, as this
+// hart lets the lock go (kernel/trap.s, resume; kernel/harts.s, leaving).
 pub fn wake_one() {
     harts::wake_one()
 }

@@ -109,10 +109,15 @@ fn ask_to_leave(h: Word) {
     }
 }
 
-// Something became ready to run: ring one hart that waits for work, if any.
+// As this hart lets the lock go (resume, or leaving): if a process is still
+// ready, nobody here runs it, so ring one hart that waits for work, if any.
+// Ringing when a process became ready would wake a hart that most often
+// finds nothing, since the hart that made it ready runs it next, and would
+// make it wait for the lock that hart holds (#234). The one rung does the
+// same as it resumes, so a queue of several wakes one hart after another.
 pub fn wake_one() {
-    if kdata::nidle() == 0 {
-        return; // most often: every hart is busy
+    if kdata::nidle() == 0 || kdata::nrun() == 0 {
+        return; // most often: every hart is busy, or nothing waits
     }
     for k in 0..NHART {
         if kdata::idle_harts(k) != 0 {

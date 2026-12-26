@@ -879,3 +879,117 @@ def test_a_process_lock_waits_never_go_back_or_past_its_kernel_time(harts):
     fell, above, last = said(result)[:3]
     assert last > 0, result.console  # it did wait, so the looks saw waits end
     assert (fell, above) == (0, 0), result.console
+
+
+# Init starts a server and a client of it, sleeps while they call and
+# answer, and prints each hart's HI_LOCK, HI_IDLE and ticks run: only one
+# of the two is ever ready, so one hart is enough for them.
+PING_PONG = f"""
+        .gp   USER_GP
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        li    a0, SYS_SPAWN            # the client
+        li    a1, 2
+        sys
+        {nap(200_000)}
+        li    s2, 0                    # harts 0, 1, -1
+3:      li    a0, SYS_HARTINFO
+        mv    a1, s2
+        la    a2, hinfo
+        sys
+        bnez  a0, 5f                   # E_NOHART: no more
+        lw    a0, hinfo + HI_LOCK
+        call  putn
+        lw    a0, hinfo + HI_IDLE
+        call  putn
+        lw    a0, hinfo + HI_TIME
+        lw    t0, hinfo + HI_STARTED
+        sub   a0, a0, t0
+        call  putn
+        li    t0, 1
+        beq   s2, t0, 4f
+        li    t0, -1
+        beq   s2, t0, 5f
+        li    s2, 1
+        j     3b
+4:      li    s2, -1
+        j     3b
+5:      li    a1, 0
+        li    a0, SYS_EXIT
+        sys
+        .align 1
+hinfo:  .words HARTINFO / 3
+{PUTN}
+"""
+
+
+@pytest.mark.parametrize("harts", [3], indirect=True)
+def test_a_call_wakes_no_other_hart(harts):
+    result = run(PING_PONG, SERVER, CLIENT, harts=harts, files=True)
+    n = said(result)
+    got = [tuple(n[i : i + 3]) for i in range(0, len(n), 3)]  # (lock, idle, ran)
+    assert len(got) == harts, result.console
+    # Each call makes the server ready and blocks the client, so the
+    # caller's hart runs the server and nobody is rung. An answer is
+    # different: reply does not block, so the server goes back to user mode
+    # with its client ready, a hart is rung for it, and the two meet at the
+    # lock as the server calls receive (#234; a reply that waits for the
+    # next call would end that too). Ringing on every ready, as before,
+    # made the harts wait for the lock a quarter of the time; ringing as
+    # the lock goes, under a fifth (measured 2026-12-26: 25% and 15%).
+    lock = sum(lock for lock, _, _ in got)
+    assert lock * 5 < sum(ran for *_, ran in got), got
+    assert lock > 0, got  # the answers' wake-ups still meet at the lock
+
+
+# Init starts two children that spin, and spins too: three ready at once
+# get a hart each. It prints each hart's HI_USER and ticks run.
+THREE_SPIN = f"""
+        .gp   USER_GP
+        li    a0, SYS_SPAWN
+        li    a1, 1
+        sys
+        li    a0, SYS_SPAWN
+        li    a1, 2
+        sys
+        li    s1, {SPIN}
+1:      addi  s1, s1, -1
+        bnez  s1, 1b
+        li    s2, 0                    # harts 0, 1, -1
+3:      li    a0, SYS_HARTINFO
+        mv    a1, s2
+        la    a2, hinfo
+        sys
+        bnez  a0, 5f
+        lw    a0, hinfo + HI_USER
+        call  putn
+        lw    a0, hinfo + HI_TIME
+        lw    t0, hinfo + HI_STARTED
+        sub   a0, a0, t0
+        call  putn
+        li    t0, 1
+        beq   s2, t0, 4f
+        li    t0, -1
+        beq   s2, t0, 5f
+        li    s2, 1
+        j     3b
+4:      li    s2, -1
+        j     3b
+5:      li    a1, 0
+        li    a0, SYS_EXIT
+        sys
+        .align 1
+hinfo:  .words HARTINFO / 3
+{PUTN}
+"""
+
+
+@pytest.mark.parametrize("harts", [3], indirect=True)
+def test_processes_ready_at_once_get_a_hart_each(harts):
+    result = run(THREE_SPIN, SPINS_FOREVER, SPINS_FOREVER, harts=harts)
+    n = said(result)
+    got = [tuple(n[i : i + 2]) for i in range(0, len(n), 2)]  # (user, ran)
+    assert len(got) == harts, result.console
+    # Every hart ran a process most of the time: none was left asleep.
+    assert all(user * 2 > ran for user, ran in got), got
