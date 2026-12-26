@@ -4,6 +4,7 @@
 use lines::LINE_MAX;
 use lines::Piece;
 use lines::Splitter;
+use room;
 
 const RETURN: Tryte = 13;
 
@@ -99,4 +100,29 @@ fn the_line_after_a_cut_one_is_no_continuation() {
     text.append("\nnext\n");
     let got = lines(text[..], 729);
     assert(got[LINE_MAX..].same("\n+x\nnext\n"));
+}
+
+#[test]
+fn a_line_there_is_no_memory_for_is_said_to_be_lost() {
+    // Take all there is but less than SPARE.
+    let mut held: Vec[Vec[Tryte]] = Vec::new();
+    assert(held.try_reserve(300));
+    let mut size = 10000000;
+    while size >= room::SPARE {
+        let mut v: Vec[Tryte] = Vec::new();
+        if v.try_reserve(size) { held.push(v); } else { size /= 2; }
+    }
+    let mut s = Splitter::new();
+    let mut lost = 0;
+    let mut whole = 0;
+    let mut out = fn(p: Piece) { if p.lost { lost += 1; } else { whole += 1; } };
+    s.push("no room", inout out);
+    s.push(" for this\nnor this\n", inout out);
+    s.push("or that", inout out);
+    s.finish(inout out);
+    s.finish(inout out);
+    held.truncate(0);
+    s.push("now\n", inout out);
+    assert_eq(lost, 3);
+    assert_eq(whole, 1);
 }

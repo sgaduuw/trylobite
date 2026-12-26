@@ -351,7 +351,7 @@ $(TRYST_INIT_TESTS): $(wildcard tryst/init/*.tst) $(TRYST_LAYOUT) detrytus.rev
 
 # The log server's tests (sbin/logd/tests.tst): the modules that need no
 # kernel. The server itself is a program of the disk, which tools/fs.py
-# builds. 40,310,874 steps, 2026-12-26.
+# builds. 40,421,518 steps, 2026-12-26.
 TRYST_LOGD_TESTS := sbin/logd/tests.dti
 TRYST_LOGD_STEPS := 48500000
 

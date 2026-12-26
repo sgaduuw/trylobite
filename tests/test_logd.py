@@ -12,6 +12,7 @@ from tests.kernel import ROOT, assemble_file, bin_disk, run_image
 from tools.fs import BLOCK_BYTES, Filesystem, L
 
 LOGC, FILL, ASUSER = (ROOT / "tests" / n for n in ("logc.rs", "fill.rs", "asuser.rs"))
+TSTDEV = ROOT / "tests" / "tstdev.tst"
 SPACED, LATEOPEN = (ROOT / "tests" / n for n in ("spaced.rs", "lateopen.rs"))
 NOON = 1_800_014_400  # 2027-01-15T12:00:00Z
 LINE = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z) (\d+)(\+?) (.*)")
@@ -441,3 +442,34 @@ def test_a_logd_that_is_ending_takes_no_new_opens(shell):
     typed = "lateopen\nsleep 5000000\nexit\n"
     result = run_image(shell, input=typed, disk=disk, max_steps=100_000_000)
     assert " stray 0\n" in result.console
+
+
+@pytest.mark.parametrize("long", [5000, 9000])
+def test_a_long_bad_line_of_etc_logd_is_said_within_a_line(shell, long):
+    # 9,000 is past a whole queue, 5,000 past the longest line.
+    console, made = run(
+        shell,
+        f"logc open name:x say:hi {SETTLE}\n",
+        conf="z" * long + "\nsize=0\n",
+    )
+    said = texts(made, "logd")
+    assert "logd: /etc/logd: zzz" in console, said
+    assert len(said) == 2 and said[0].startswith("logd: /etc/logd: zzz"), said
+    assert said[1] == "logd: /etc/logd: size=0: left out"
+    assert max(map(len, said)) <= 4096
+
+
+def test_a_call_on_a_handle_logd_did_not_give(shell):
+    # logd is process 4. An open passed by anyone but the file server has
+    # had no look at who asks.
+    disk = bin_disk(programs=(TSTDEV, LOGC), etc_init="device log /sbin/logd\n")
+    typed = (
+        "tstdev ask 4 0\ntstdev ask 4 243\ntstdev ask 4 1000000\n"
+        "tstdev pass 4 &\ntstdev ask 10 0\nsleep 300000\n"
+        "logc open name:x say:alive\nexit\n"
+    )
+    out = run_image(shell, input=typed, disk=disk, max_steps=100_000_000).console
+    assert "process 4 exited" not in out, out
+    assert out.count(f"\n{L['E_BADF']}\n") == 3, out
+    assert f"\n{L['E_PERM']}\n" in out, out
+    assert "say 6\n" in out

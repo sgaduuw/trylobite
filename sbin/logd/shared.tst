@@ -16,6 +16,10 @@ use trystd::time;
 // go to the console too.
 const OWN: Word = 0;
 
+// Trytes of a line of logd's own at most: what it says may hold a line of
+// /etc/logd, which can be longer than a log's line or its whole queue.
+const SAY_MAX: Word = 512;
+
 // How writing a log has gone: the writer's, kept with the log.
 #[derive(Copy, Clone)]
 pub struct Trouble {
@@ -131,10 +135,11 @@ pub fn queue[F: FnOnce(inout Queue)](log: Word, sink add: F) {
     }
 }
 
-// Say something of logd's own, after `logd: `.
+// Say something of logd's own, after `logd: `, cut at SAY_MAX.
 pub fn say(what: [Tryte]) {
     let mut line = Vec::of("logd: ");
     line.append(what);
+    line.truncate(SAY_MAX);
     let origin = origin(process::id());
     queue(OWN, fn(inout q) q.push(origin, false, line[..]));
 }
