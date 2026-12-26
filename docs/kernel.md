@@ -152,6 +152,14 @@ pointers are signed 32-bit addresses), and the rest stays out of reach
 and goes unused (a 32-bit Linux's "high memory" problem). Using it
 would take mapping it in on demand rather than all the time.
 
+The kernel runs on the boot address space's table (`PTBR_BOOT`) from the
+moment a trap enters it until `resume` returns to a process, which switches
+to that process's table last of all. It reaches a process's memory through
+the direct map alone (`tryst/kernel/mem.tst`), so it needs no process's
+table; once the kernel lock is split (#234), a process may end, and its
+tables go back as free pages, while another hart is in the kernel. Every system call checks it is on the boot
+table, a retried one too, and panics if not (`kernel/syscall.s`).
+
 ## System calls
 
 `sys` with the call number in `a0` and arguments from `a1` on (as many
@@ -2688,13 +2696,19 @@ section of the kernel's code whose names start with `k$`.
 `kernel/sched.s`). A record crosses as its address, and a yes or no as 1 or 0,
 since a Tryst `false` is -1. The system-call trap passes the caller's record to
 `k$on_syscall` (`kernel/syscall.s`): the call's routine leaves its result in the
-record for `resume` to return, and what comes back says whether to resume,
-schedule or release the caller. A panic
+record for `resume` to return, and what comes back says what this hart does
+next: resume the caller, pick another (it sleeps), release it, or queue it
+again and pick (it yields). The outcome alone decides: nothing reads the
+caller's record after a call that put it to sleep (but for one debug
+check, under the lock, that it did sleep, which moves inside the sleep with
+B4), since once the kernel lock is split (#234) another hart may already be
+waking and running it. A panic
 says `trylobite: panic in the kernel: ` and what failed, and halts.
 
-The build checks the stack. The kernel has one, for the hart that holds the
-lock, at the top of the page its data is on, so a chain of calls too deep
-would write over the data rather than fault. `tools/kernel.py` walks the calls
+The build checks the stack. Each hart has one of 2,187 trytes in the
+kernel stacks' page (`P_KSTACK`), and each grows down towards the hart
+below's, so a chain of calls too deep would write over that hart's stack
+(hart −4's, over the page before `P_KSTACK`) rather than fault. `tools/kernel.py` walks the calls
 of the Tryst and the Rust together and fails if the deepest could take more than
 there is.
 

@@ -27,6 +27,7 @@ use layout::POWER_CLOCK;
 use layout::POWER_CLOCK_US;
 use layout::POWER_MONO;
 use layout::POWER_MONO_NS;
+use layout::ST_RUNNING;
 use layout::SYS_ALARM;
 use layout::SYS_ARM;
 use layout::SYS_BRK;
@@ -107,9 +108,13 @@ use wait;
 use word::load;
 
 // What happens once a call has run (kernel/syscall.s, on_syscall).
+// The outcome alone says what this hart does next: once the kernel lock is
+// split another hart may wake, run or bury a sleeper, so nothing reads its
+// state after the call (#234).
 const RESUME: Word = 0; // the caller goes on
-const SCHEDULE: Word = 1; // it sleeps or yields: another process runs
+const BLOCKED: Word = 1; // it sleeps: another process runs
 const RELEASE: Word = 2; // it has ended: its pages go and it is buried
+const YIELD: Word = 3; // it can run again, after those ready
 
 // A second in microseconds.
 const MICROS: Word = 1000000;
@@ -130,7 +135,7 @@ pub fn run(p: Proc) -> Word {
         SYS_RECV => return blocks(p, ipc::recv(p)),
         SYS_YIELD => {
             p.set(PCB_A0, 0);
-            return SCHEDULE;
+            return YIELD;
         }
         SYS_EXIT => {
             exit(p);
@@ -228,7 +233,12 @@ fn blocks(p: Proc, asleep: bool) -> Word {
         // now, as post would have if it had slept already.
         signal::interrupt_sleeper(p);
     }
-    SCHEDULE
+    // A call that said it sleeps and left the thread running would lose it:
+    // nothing queues it again. The one read of a sleeper's record after its
+    // call, safe while the kernel lock holds it: B4 moves it inside the sleep,
+    // under the record's own lock, before the lock is split (#234).
+    debug_assert(p.state() != ST_RUNNING);
+    BLOCKED
 }
 
 // exit(code): say so, and end the process, every thread of it, with

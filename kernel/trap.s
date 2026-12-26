@@ -20,6 +20,10 @@ ktrap:
         sw    t0, PCB_PC(sp)
         li    t0, 0                    # csrw from zero would only read
         csrw  sscratch, t0
+        li    t0, PTBR_BOOT            # the kernel's own page table: the
+        csrw  ptbr, t0                 # process's may be freed by another
+                                       # hart, once the lock is split, while
+                                       # this one is in the kernel (syscall.s)
         mv    s0, sp                   # s0: the current process, from here on
         lw    tp, PCB_HART(s0)         # tp: this hart's number (see resume)
         addi  t5, tp, HART_MAX         # t5: its entry in the hart tables
@@ -72,8 +76,8 @@ ktrap:
         j     on_fault
 
 # Run the process whose record is in s0: switch to its page table (the
-# kernel is mapped, globally, in every one), let the kernel lock go,
-# restore its registers and return to ring -1.
+# kernel is mapped, globally, in every one) just before it returns, let the
+# kernel lock go, restore its registers and return to ring -1.
 #
 # Each process has its own ASID, its slot number plus 1, so switching
 # needs no fence.vm, except when the slot has been reused since this hart
@@ -126,8 +130,6 @@ resume:
         mv    t2, t1
 3:      csrw  stimecmp, t0             # interrupts are off: the two words
         csrw  stimecmph, t2            # go in either order (isa.md 8.4)
-        lw    t0, PCB_PTBR(s0)
-        csrw  ptbr, t0
         lw    t0, PCB_RETRY(s0)        # its call runs again: a server woken
         bnez  t0, retry                # in receive or lookup (ipc.tst, names.tst)
         call  k$wake_one               # what is still ready gets a hart
@@ -150,13 +152,16 @@ resume:
         csrw  stpc, t0
         li    t0, -1                   # PR = -1: tret returns to user mode
         csrw  ststatus, t0
+        lw    t0, PCB_PTBR(s0)         # its page table, last of all: until
+        csrw  ptbr, t0                 # here the kernel runs on its own
         csrw  sscratch, s0
         call  klock_give               # the record is ours: restoring needs no lock
         lwm   sp, t6, (s0)             # every register, sp from its slot at 0
         tret                           # (lwm reads s0 before it loads any)
 
-# retry: run the system call of the process in s0 again, in its own
-# address space, as it reads its arguments from user memory.
+# retry: run the system call of the process in s0 again, on the kernel's
+# page table as every call runs (it reads the arguments through the direct
+# map, mem.tst).
 retry:
         sw    zero, PCB_RETRY(s0)
         li    sp, kstack_mid           # this hart's kernel stack (kernel/data.s):

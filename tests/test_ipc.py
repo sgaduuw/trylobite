@@ -2459,3 +2459,31 @@ t_alarm:
     )
     assert said(result) == [0, 0], result.console
     assert result.code_of(0) == 0
+
+
+KTRAP_TABLE = (
+    "        li    t0, PTBR_BOOT            # the kernel's own page table: the\n"
+)
+RETRY = "        lw    t0, PCB_RETRY(s0)        # its call runs again: a server woken\n"
+
+
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        (KTRAP_TABLE, "        lw    t0, PCB_PTBR(sp)\n"),  # s0 is set below
+        (RETRY, f"        lw    t0, PCB_PTBR(s0)\n        csrw  ptbr, t0\n{RETRY}"),
+    ],
+    ids=["trap", "retry"],
+)
+def test_a_system_call_on_a_process_page_table_panics(old, new):
+    # Every call runs on the kernel's own table, PTBR_BOOT (kernel/syscall.s),
+    # set on each trap and kept until resume returns, a retried call's too:
+    # a kernel that leaves the caller's table live, at either, says so. A
+    # server woken in receive is the retried call (ROUND_ROBIN): at one hart
+    # it sleeps there before the first caller comes; at more it may not.
+    image = build(ROUND_ROBIN, CALLER, kernel=str(kernel_with("trap.s", old, new)))
+    result = run_image(image, harts=1)
+    assert result.exit_code == 99, result.console
+    assert "trylobite: panic, a system call ran on a process's page table\n" in (
+        result.console
+    ), result.console
